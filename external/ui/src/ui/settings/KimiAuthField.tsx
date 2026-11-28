@@ -557,6 +557,14 @@ export function KimiAuthField(props: {
           </button>
         </div>
       ) : null}
+      {!props.hideAction &&
+      !status.connected &&
+      !saveRequired &&
+      (loading || hasActive) ? (
+        <p className="provider-auth__caption" aria-live="polite">
+          {t("kimiAuth.waiting")}
+        </p>
+      ) : null}
       <span
         className={copyState ? "provider-auth__caption" : "sr-only"}
         role="status"
@@ -564,7 +572,7 @@ export function KimiAuthField(props: {
         {copyState
           ? t(
               copyState === "copied"
-                ? "kimiAuth.copied"
+                ? "providerAuth.codeCopied"
                 : "kimiAuth.copyFailed",
             )
           : ""}
@@ -585,7 +593,12 @@ export function KimiAuthField(props: {
           {t("kimiAuth.signOut")}
         </button>
       ) : null}
-      {!status.connected && !saveRequired && !props.hideAction && !login ? (
+      {!status.connected &&
+      !saveRequired &&
+      !props.hideAction &&
+      !login &&
+      !loading &&
+      !hasActive ? (
         <button
           type="button"
           className="settings-btn settings-btn-primary provider-auth__action"

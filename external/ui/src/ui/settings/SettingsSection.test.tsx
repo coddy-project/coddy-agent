@@ -435,6 +435,12 @@ test("Devin account sign-in uses the unsaved proxy and callback paste", async ()
   fireEvent.click(screen.getByTestId("settings-master-item-0"));
   fireEvent.click(await screen.findByTestId("devin-auth-sign-in"));
   expect(await screen.findByTestId("devin-callback-paste")).toBeInTheDocument();
+  expect(
+    screen.getByText("Finish signing in on the Devin page."),
+  ).toBeVisible();
+  expect(screen.getAllByText(/waiting for confirmation/i)).toEqual([
+    screen.getByText("Waiting for confirmation from Devin…"),
+  ]);
   expect(fetchMock).toHaveBeenCalledWith(
     "/coddy/providers/devin/devin-auth/device",
     expect.objectContaining({
@@ -756,7 +762,7 @@ test("Codex Sign In opens ChatGPT and completes device authorization", async () 
           ok: true,
           json: async () => ({
             login_id: "login-1",
-            verification_url: "https://auth.openai.test/codex/device",
+            verification_url: "https://auth.openai.com/codex/device",
             user_code: "ABCD-EFGH",
             status: "pending",
           }),
@@ -781,9 +787,11 @@ test("Codex Sign In opens ChatGPT and completes device authorization", async () 
   fireEvent.click(screen.getByTestId("settings-master-item-0"));
   fireEvent.click(await screen.findByTestId("codex-auth-sign-in"));
 
-  expect(await screen.findByText("ABCD-EFGH")).toBeInTheDocument();
+  expect(
+    await screen.findByRole("textbox", { name: "Device code" }),
+  ).toHaveValue("ABCD-EFGH");
   expect(openMock).toHaveBeenCalledWith(
-    "https://auth.openai.test/codex/device",
+    "https://auth.openai.com/codex/device",
     "_blank",
     "noopener,noreferrer",
   );

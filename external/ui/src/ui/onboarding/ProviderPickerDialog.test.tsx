@@ -1,5 +1,6 @@
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -19,6 +20,14 @@ function renderPicker(onSaved = vi.fn(), onSkip = vi.fn()) {
     </I18nProvider>,
   );
   return onSaved;
+}
+
+function deferredResponse() {
+  let resolve!: (response: Response) => void;
+  const promise = new Promise<Response>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
 }
 
 describe("ProviderPickerDialog", () => {
@@ -117,6 +126,20 @@ describe("ProviderPickerDialog", () => {
             JSON.stringify({ connected: codexConnected, source: "codex_cli" }),
             { status: 200 },
           );
+        }
+        if (
+          url === "/coddy/providers/codex/codex-auth/device" &&
+          method === "POST"
+        ) {
+          return Response.json({
+            login_id: "login-codex",
+            verification_url: "https://auth.openai.com/codex/device",
+            user_code: "ABCD-EFGH",
+            status: "pending",
+          });
+        }
+        if (url === "/coddy/providers/codex/codex-auth/device/login-codex") {
+          return Response.json({ status: "completed", connected: true });
         }
         if (url === "/coddy/providers/devin/devin-auth" && method === "GET") {
           return new Response(
@@ -451,6 +474,9 @@ describe("ProviderPickerDialog", () => {
       ).toBe(true),
     );
     expect(await screen.findByDisplayValue("1234")).toBeTruthy();
+    expect(screen.getAllByText(/waiting/i)).toEqual([
+      screen.getByText("Waiting for confirmation from Kimi…"),
+    ]);
   });
 
   it("saves the generated Kimi identity after a confirmed login", async () => {
@@ -641,6 +667,184 @@ describe("ProviderPickerDialog", () => {
     ).toBeNull();
   });
 
+  it("uses one action for Codex sign-in and clears the device controls before Save", async () => {
+    codexConnected = false;
+    vi.spyOn(window, "open").mockReturnValue(null);
+    renderPicker();
+    fireEvent.click(screen.getByTestId("provider-card-codex"));
+    fireEvent.change(screen.getByTestId("provider-proxy"), {
+      target: { value: "http://proxy.example:8080" },
+    });
+    expect(screen.queryByTestId("provider-save")).toBeNull();
+    fireEvent.click(await screen.findByTestId("provider-sign-in"));
+
+    expect(
+      await screen.findByRole("textbox", { name: "Device code" }),
+    ).toHaveValue("ABCD-EFGH");
+    expect(screen.getAllByText(/waiting/i)).toEqual([
+      screen.getByText("Waiting for confirmation from ChatGPT…"),
+    ]);
+    expect(screen.getByTestId("provider-signing-in")).toBeVisible();
+    expect(screen.queryByTestId("provider-sign-in")).toBeNull();
+    expect(screen.queryByTestId("provider-save")).toBeNull();
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/coddy/providers/codex/codex-auth/device",
+      expect.objectContaining({
+        method: "POST",
+        body: '{"proxy":"http://proxy.example:8080"}',
+      }),
+    );
+
+    expect(
+      await screen.findByText("Connected with ChatGPT.", {}, { timeout: 2000 }),
+    ).toBeVisible();
+    expect(screen.queryByRole("textbox", { name: "Device code" })).toBeNull();
+    expect(
+      screen.queryByRole("link", { name: "Open sign-in page" }),
+    ).toBeNull();
+    expect(screen.queryByRole("button", { name: "Sign out" })).toBeNull();
+    expect(screen.queryByTestId("provider-signing-in")).toBeNull();
+    expect(screen.getByTestId("provider-save")).toBeVisible();
+  });
+
+  it("keeps Codex pending when the initial CLI status arrives during device sign-in", async () => {
+    const status = deferredResponse();
+    const poll = deferredResponse();
+    const defaultFetch = fetchMock.getMockImplementation()!;
+    const endpoint = "/coddy/providers/codex/codex-auth";
+    const modelRequests = () =>
+      fetchMock.mock.calls.filter(
+        ([url, init]) =>
+          url === "/coddy/providers/models" && init?.method === "POST",
+      );
+    fetchMock.mockImplementation(
+      (input: RequestInfo | URL, init?: RequestInit) => {
+        if (String(input) === endpoint && init?.method === "GET")
+          return status.promise;
+        if (String(input) === `${endpoint}/device/login-codex`)
+          return poll.promise;
+        return defaultFetch(input, init);
+      },
+    );
+    vi.spyOn(window, "open").mockReturnValue(null);
+    renderPicker();
+    fireEvent.click(screen.getByTestId("provider-card-codex"));
+    fireEvent.click(await screen.findByTestId("provider-sign-in"));
+    const code = await screen.findByRole("textbox", { name: "Device code" });
+
+    await act(async () =>
+      status.resolve(Response.json({ connected: true, source: "codex_cli" })),
+    );
+    // The device poll starts after the picker's model-discovery debounce.
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith(
+        `${endpoint}/device/login-codex`,
+        expect.objectContaining({ method: "GET" }),
+      ),
+    );
+    expect.soft(modelRequests()).toHaveLength(0);
+    expect.soft(screen.queryByTestId("provider-save")).not.toBeInTheDocument();
+    expect
+      .soft(screen.queryByTestId("provider-signing-in"))
+      .toBeInTheDocument();
+    expect(code).toBeVisible();
+
+    await act(async () =>
+      poll.resolve(Response.json({ status: "completed", connected: true })),
+    );
+    expect(screen.getByText("Connected with ChatGPT.")).toBeVisible();
+    expect(screen.getByTestId("provider-save")).toBeEnabled();
+    expect(code).not.toBeInTheDocument();
+    await waitFor(() => expect(modelRequests()).toHaveLength(1));
+  });
+
+  it("keeps the picker gated during Codex cancellation, then offers a new attempt", async () => {
+    codexConnected = false;
+    const cancellation = deferredResponse();
+    const defaultFetch = fetchMock.getMockImplementation()!;
+    const attempt = "/coddy/providers/codex/codex-auth/device/login-codex";
+    fetchMock.mockImplementation(
+      (input: RequestInfo | URL, init?: RequestInit) => {
+        if (String(input) === attempt)
+          return init?.method === "DELETE"
+            ? cancellation.promise
+            : new Promise<Response>(() => {});
+        return defaultFetch(input, init);
+      },
+    );
+    vi.spyOn(window, "open").mockReturnValue(null);
+    renderPicker();
+    fireEvent.click(screen.getByTestId("provider-card-codex"));
+    fireEvent.click(await screen.findByTestId("provider-sign-in"));
+    await screen.findByRole("textbox", { name: "Device code" });
+    fireEvent.click(screen.getByRole("button", { name: "Cancel sign-in" }));
+    expect(screen.getByTestId("provider-signing-in")).toBeVisible();
+    expect(screen.queryByTestId("provider-save")).toBeNull();
+    await act(async () =>
+      cancellation.resolve(new Response(null, { status: 204 })),
+    );
+    expect(screen.getByTestId("provider-sign-in")).toBeEnabled();
+    expect(screen.queryByTestId("provider-signing-in")).toBeNull();
+    expect(screen.queryByRole("textbox", { name: "Device code" })).toBeNull();
+    expect(
+      fetchMock.mock.calls.filter(
+        ([url, init]) =>
+          url === "/coddy/providers/models" && init?.method === "POST",
+      ),
+    ).toHaveLength(0);
+  });
+
+  it("retries the Codex status read after a completed cancellation conflict without starting another attempt", async () => {
+    const endpoint = "/coddy/providers/codex/codex-auth";
+    const attempt = `${endpoint}/device/login-codex`;
+    const defaultFetch = fetchMock.getMockImplementation()!;
+    let reads = 0;
+    fetchMock.mockImplementation(
+      (input: RequestInfo | URL, init?: RequestInit) => {
+        if (String(input) === endpoint && init?.method === "GET") {
+          reads++;
+          if (reads === 1)
+            return Promise.resolve(Response.json({ connected: false }));
+          if (reads === 2)
+            return Promise.resolve(
+              Response.json({ error: "Status unavailable" }, { status: 503 }),
+            );
+          return Promise.resolve(
+            Response.json({ connected: true, source: "coddy" }),
+          );
+        }
+        if (String(input) === attempt)
+          return init?.method === "DELETE"
+            ? Promise.resolve(new Response(null, { status: 409 }))
+            : new Promise<Response>(() => {});
+        return defaultFetch(input, init);
+      },
+    );
+    vi.spyOn(window, "open").mockReturnValue(null);
+    renderPicker();
+    fireEvent.click(screen.getByTestId("provider-card-codex"));
+    fireEvent.click(await screen.findByTestId("provider-sign-in"));
+    await screen.findByRole("textbox", { name: "Device code" });
+    fireEvent.click(screen.getByRole("button", { name: "Cancel sign-in" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Status unavailable",
+    );
+    expect(screen.queryByRole("textbox", { name: "Device code" })).toBeNull();
+    expect(screen.queryByTestId("provider-save")).toBeNull();
+    expect(
+      fetchMock.mock.calls.filter(([url]) => url === "/coddy/providers/models"),
+    ).toHaveLength(0);
+    fireEvent.click(screen.getByRole("button", { name: "Retry status check" }));
+    expect(await screen.findByText("Connected with ChatGPT.")).toBeVisible();
+    expect(screen.getByTestId("provider-save")).toBeEnabled();
+    expect(
+      fetchMock.mock.calls.filter(
+        ([url, init]) =>
+          url === `${endpoint}/device` && init?.method === "POST",
+      ),
+    ).toHaveLength(1);
+  });
+
   it("keeps the whole catalog in one grid that scrolls", () => {
     renderPicker();
     const grid = screen.getByTestId("provider-grid");
@@ -694,6 +898,10 @@ describe("ProviderPickerDialog", () => {
     // what the page above already asks for.
     const waiting = await screen.findByTestId("provider-signing-in");
     expect(waiting.tagName).toBe("P");
+    expect(await screen.findByTestId("devin-callback-paste")).toBeVisible();
+    expect(screen.getAllByText(/waiting/i)).toEqual([
+      screen.getByText("Waiting for confirmation from Devin…"),
+    ]);
     expect(waiting.className).toContain("settings-field-desc");
   });
 

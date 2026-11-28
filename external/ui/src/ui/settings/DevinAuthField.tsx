@@ -393,6 +393,11 @@ export function DevinAuthField(props: {
           </div>
         </>
       ) : null}
+      {!props.hideAction && !status.connected && waiting ? (
+        <p className="provider-auth__caption" role="status">
+          {actionLabel}
+        </p>
+      ) : null}
       {!compact && status.connected && status.source === "coddy" ? (
         <button
           type="button"
@@ -403,7 +408,7 @@ export function DevinAuthField(props: {
           <AuthIcon glyph="exit" />
           {t("devinAuth.signOut")}
         </button>
-      ) : !compact && !props.hideAction && !status.connected && !pending ? (
+      ) : !compact && !props.hideAction && !status.connected && !waiting ? (
         <button
           type="button"
           className="settings-btn settings-btn-primary provider-auth__action"

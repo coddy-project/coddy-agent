@@ -1479,11 +1479,11 @@ export const messagesRu: Record<string, string> = {
   "onboarding.savedChangesRemain":
     "Предыдущий выбор сохранён. Новые изменения ещё не сохранены.",
   "kimiAuth.account": "Аккаунт Kimi",
-  "kimiAuth.waiting": "Ожидание входа в Kimi",
+  "kimiAuth.waiting": "Ждём подтверждения от Kimi…",
   "kimiAuth.apiKeyPlaceholder": "Оставьте пустым для входа через аккаунт Kimi",
   "kimiAuth.deviceCode": "Код устройства",
   "kimiAuth.copyCode": "Скопировать код",
-  "kimiAuth.copied": "Код скопирован",
+  "providerAuth.codeCopied": "Код скопирован",
   "kimiAuth.copyFailed": "Не удалось скопировать код",
   "kimiAuth.signIn": "Войти через Kimi",
   "kimiAuth.connected": "Вход выполнен через Coddy",
@@ -1534,7 +1534,7 @@ export const messagesRu: Record<string, string> = {
   "devinAuth.shadowedByKey":
     "Явно заданный ключ API имеет приоритет над этим входом.",
   "devinAuth.openSignInPage": "Открыть страницу входа",
-  "devinAuth.waiting": "Ждём Devin…",
+  "devinAuth.waiting": "Ждём подтверждения от Devin…",
   "devinAuth.signOut": "Выйти",
   "devinAuth.signIn": "Войти через Devin",
   "devinAuth.signInHint": "Войдите в браузере, чтобы подключить аккаунт.",
@@ -1586,12 +1586,22 @@ export const messagesRu: Record<string, string> = {
   "codexAuth.fieldLabel": "Аккаунт ChatGPT",
   "codexAuth.description":
     "Codex использует вашу подписку ChatGPT через OAuth. Учётные данные хранятся на сервере Coddy и никогда не добавляются в config.yaml.",
-  "codexAuth.enterCode": "Введите этот одноразовый код на странице ChatGPT:",
   "codexAuth.openSignInPage": "Открыть страницу входа",
-  "codexAuth.waiting": "Ожидание подтверждения…",
+  "codexAuth.error.unsafeURL":
+    "Сервер вернул недопустимую ссылку на страницу входа.",
+  "codexAuth.error.expired":
+    "Срок действия кода истёк. Попробуйте войти снова.",
+  "codexAuth.deviceCode": "Код устройства",
+  "codexAuth.cancel": "Отменить вход",
+  "codexAuth.retryStatus": "Проверить статус ещё раз",
+  "codexAuth.copyCode": "Скопировать код",
+  "codexAuth.copyFailed":
+    "Не удалось скопировать код. Выделите и скопируйте его вручную.",
+  "codexAuth.retrySignIn": "Попробовать войти снова",
+  "codexAuth.signInOwnAccount": "Войти в свой аккаунт",
   "codexAuth.signingOut": "Выход…",
   "codexAuth.signOut": "Выйти",
-  "codexAuth.waitingForChatGpt": "Ожидание ChatGPT…",
+  "codexAuth.waitingForChatGpt": "Ждём подтверждения от ChatGPT…",
   "codexAuth.signInWithChatGpt": "Войти через ChatGPT",
   "codexAuth.enterProviderName": "Введите имя провайдера перед входом.",
 

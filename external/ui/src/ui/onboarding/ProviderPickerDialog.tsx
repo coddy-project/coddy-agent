@@ -834,6 +834,7 @@ export function ProviderPickerDialog(props: {
             // same words twice. The wait reads as the line it belongs to.
             <p
               className="settings-field-desc"
+              role="status"
               data-testid="provider-signing-in"
             >
               {signInKey.label}

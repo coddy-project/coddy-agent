@@ -75,6 +75,9 @@ describe("KimiAuthField", () => {
     expect(link).toHaveAttribute("title", "Open verification page");
     expect(link.textContent?.trim()).toBe("");
     expect(link.querySelector("svg")).not.toBeNull();
+    expect(screen.getAllByText(/waiting/i)).toEqual([
+      screen.getByText("Waiting for confirmation from Kimi…"),
+    ]);
     const cancel = screen.getByRole("button", { name: "Cancel sign-in" });
     expect(cancel).toHaveAttribute("aria-label", "Cancel sign-in");
     expect(cancel).toHaveAttribute("title", "Cancel sign-in");
