@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -47,6 +48,9 @@ func mutateStoredSessionWithTimeout(ctx context.Context, home, root, id, method 
 		}
 	}
 	client, err := localipc.Connect(ctx, home)
+	if errors.Is(err, localipc.ErrUnavailable) {
+		return nil, fmt.Errorf("session mutation: %w; run coddy serve or coddy desktop from a build with the http build tag, using the same home and sessions root", err)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("session mutation: connect to runtime IPC: %w", err)
 	}

@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/EvilFreelancer/coddy-agent/internal/localipc"
 	"github.com/EvilFreelancer/coddy-agent/internal/session"
 )
 
@@ -136,6 +137,38 @@ func TestSessionsManagementReportsManagerFailure(t *testing.T) {
 		err := cmd.run([]string{"delete", "sess_running", "--sessions-dir", store.Root, "--yes"})
 		if !errors.Is(err, cause) || !strings.Contains(err.Error(), "sess_running") || out.Len() != 0 || !store.HasPersistedSnapshot("sess_running") {
 			t.Fatalf("error = %v, stdout = %q, persisted = %v", err, &out, store.HasPersistedSnapshot("sess_running"))
+		}
+	}
+}
+
+func TestSessionsMutationWithoutRuntime(t *testing.T) {
+	t.Setenv("CODDY_HOME", t.TempDir())
+	t.Setenv("CODDY_CONFIG", "")
+	t.Setenv("CODDY_SESSION_ID", "")
+	store := &session.FileStore{Root: t.TempDir()}
+	if err := saveManagedSession(store, "sess_offline", "", false); err != nil {
+		t.Fatal(err)
+	}
+	var out, stderr bytes.Buffer
+	cmd := sessionsCommand{out: &out, errOut: &stderr, mutate: mutateStoredSession}
+	run := func(args ...string) error {
+		out.Reset()
+		return cmd.run(append(args, "--sessions-dir", store.Root, "--format", "json"))
+	}
+	if err := run("show", "sess_off"); err != nil {
+		t.Fatal(err)
+	}
+	before := out.String()
+	for _, args := range [][]string{{"update", "sess_off", "--title", "changed"}, {"delete", "sess_off", "--yes"}} {
+		err := run(args...)
+		if !errors.Is(err, localipc.ErrUnavailable) || !strings.Contains(err.Error(), "coddy serve") || !strings.Contains(err.Error(), "http build tag") {
+			t.Errorf("%s: expected runtime and build requirements, got %v", args[0], err)
+		}
+		if out.Len() != 0 {
+			t.Errorf("%s: unexpected stdout: %q", args[0], &out)
+		}
+		if err := run("show", "sess_off"); err != nil || out.String() != before {
+			t.Fatalf("session changed after %s: %v, %s", args[0], err, &out)
 		}
 	}
 }
