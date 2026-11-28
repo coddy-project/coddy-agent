@@ -169,8 +169,11 @@ func TestConnectRefusesAForgedOrUnauthenticatedEndpoint(t *testing.T) {
 	if err := writeRecord(home, rec); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Connect(context.Background(), home); err == nil {
-		t.Fatal("a record pointing at an endpoint that does not know its token was trusted")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() { _ = owner.Serve(ctx, http.NotFoundHandler()) }()
+	if _, err := Connect(ctx, home); !errors.Is(err, ErrUnsafe) {
+		t.Fatalf("a live owner rejecting the recorded token must not permit standalone fallback: %v", err)
 	}
 }
 

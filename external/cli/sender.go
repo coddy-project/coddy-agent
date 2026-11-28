@@ -70,7 +70,7 @@ func (s *sender) RequestPermission(ctx context.Context, params acp.PermissionReq
 		}
 	}
 	cfgMode := ""
-	if s.app.remoteURL == "" {
+	if !s.app.serviceBacked() {
 		// Local fallback only: a remote server sends a permission event
 		// precisely because ITS policy wants a human answer, so the local
 		// bypass setting must never auto-approve it.

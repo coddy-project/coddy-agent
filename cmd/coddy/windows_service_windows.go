@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/EvilFreelancer/coddy-agent/internal/config"
+	"github.com/EvilFreelancer/coddy-agent/internal/localipc"
 	"github.com/EvilFreelancer/coddy-agent/internal/serve"
 	"golang.org/x/sys/windows/svc/eventlog"
 )
@@ -25,11 +26,21 @@ func runWindowsService(args []string) (retErr error) {
 			}
 		}()
 	}
+	if len(args) >= 2 && args[0] == "--ipc-operator" {
+		if err := localipc.SetServiceOperator(args[1]); err != nil {
+			return err
+		}
+		args = args[2:]
+	}
 	if err := prepareWindowsServiceEnvironment(args); err != nil {
 		return err
 	}
 	return serve.RunWindowsService(serve.WindowsServiceName, args, func(ctx context.Context, serviceArgs []string, ready func()) error {
-		return runServeContext(ctx, serviceArgs, ready)
+		err := runServeContext(ctx, serviceArgs, ready)
+		if err != nil && events != nil {
+			_ = events.Error(1, err.Error())
+		}
+		return err
 	})
 }
 

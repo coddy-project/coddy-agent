@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/cookiejar"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -33,6 +34,31 @@ func (p *runtimeSubsystemProbe) counts() (int, int) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return p.starts, p.stops
+}
+
+// Both systemd and SCM run serve with RoleService. Probe its real startup
+// path; a test that claims the socket itself misses a service skipping IPC.
+func TestDesktopConnectsWhenSupervisedServeReportsReady(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv(serve.EnvRole, serve.RoleService)
+	cfg := filepath.Join(home, "config.yaml")
+	if err := os.WriteFile(cfg, []byte("{}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	connected := false
+	err := runServeContext(ctx, []string{"--home", home, "--cwd", home, "--config", cfg, "--http", "-H", "127.0.0.1", "-P", "0"}, func() {
+		defer cancel()
+		if _, err := connectLocalRuntime(ctx, home); err != nil {
+			t.Errorf("ready service did not accept a local client: %v", err)
+			return
+		}
+		connected = true
+	})
+	if err != nil || !connected {
+		t.Fatalf("serve exited with %v, connected=%t", err, connected)
+	}
 }
 
 func TestDesktopUsesTheServiceRuntimeWithTokenAuthAndNoPublicHTTP(t *testing.T) {
@@ -79,7 +105,7 @@ func TestDesktopUsesTheServiceRuntimeWithTokenAuthAndNoPublicHTTP(t *testing.T) 
 	sup := serve.NewSupervisor(log, all)
 	go func() { serviceDone <- sup.Run(serviceCtx, cfg, nil) }()
 
-	client, err := connectDesktopRuntime(context.Background(), home)
+	client, err := connectLocalRuntime(context.Background(), home)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -217,7 +243,7 @@ func TestDesktopAttachedAuthSupportsPasswordOnlyService(t *testing.T) {
 			t.Error(err)
 		}
 	}()
-	client, err := connectDesktopRuntime(context.Background(), home)
+	client, err := connectLocalRuntime(context.Background(), home)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -267,7 +293,7 @@ func TestDesktopRefusesAnOlderRunningDaemonWithoutIPC(t *testing.T) {
 	if err := serve.WriteRecord(home, rec); err != nil {
 		t.Fatal(err)
 	}
-	_, err := connectDesktopRuntime(context.Background(), home)
+	_, err := connectLocalRuntime(context.Background(), home)
 	if err == nil || !strings.Contains(err.Error(), "restart") || !strings.Contains(err.Error(), "second runtime") {
 		t.Fatalf("the old daemon did not produce a safe refusal: %v", err)
 	}

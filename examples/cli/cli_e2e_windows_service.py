@@ -23,8 +23,8 @@ import urllib.request
 SERVICE = "Coddy"
 
 
-def run(*args: str, timeout: int = 60, check: bool = True) -> subprocess.CompletedProcess[str]:
-    result = subprocess.run(args, text=True, capture_output=True, timeout=timeout, check=False)
+def run(*args: str, timeout: int = 60, check: bool = True, env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
+    result = subprocess.run(args, text=True, capture_output=True, timeout=timeout, check=False, env=env)
     if check and result.returncode != 0:
         raise AssertionError(
             f"command failed ({result.returncode}): {args!r}\nstdout: {result.stdout}\nstderr: {result.stderr}"
@@ -129,9 +129,17 @@ def main() -> int:
         service_control_args = ("--home", str(service_home))
         daemon_args = ("--home", str(daemon_home), "--config", str(daemon_config))
         daemon_control_args = ("--home", str(daemon_home))
+        session_meta = service_home / "sessions" / "scm-test" / "session.json"
+        session_meta.parent.mkdir(parents=True)
+        session_meta.write_text(json.dumps({"id": "scm-test", "pinned": True}), encoding="utf-8")
         try:
             run(coddy, "serve", "install", *service_args, timeout=75)
             wait_for("SCM Running and HTTP readiness", lambda: service_state("RUNNING") and http_ready(service_port))
+            # Session mutations require the running runtime's authenticated IPC.
+            run(coddy, "sessions", "update", "scm-test", "--title", "SCM pipe",
+                env={**os.environ, "CODDY_HOME": str(service_home), "CODDY_CONFIG": str(service_config)})
+            if json.loads(session_meta.read_text(encoding="utf-8"))["title"] != "SCM pipe":
+                raise AssertionError("the SCM runtime did not update the session")
             status = run(coddy, "serve", "status", *service_control_args).stdout.lower()
             if "windows service" not in status or "running" not in status:
                 raise AssertionError(f"unexpected service status: {status}")

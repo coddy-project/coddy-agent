@@ -82,7 +82,7 @@ var clipboardReadTimeout = 15 * time.Second
 // catalogue, which the local config does not mirror; in-process a model with
 // no models row takes none, as the send boundary decides.
 func (a *App) modelTakesPictures() bool {
-	if a.remoteURL != "" {
+	if a.serviceBacked() {
 		return true
 	}
 	entry := a.config().FindModelEntry(a.modelID)

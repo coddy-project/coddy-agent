@@ -33,8 +33,8 @@ type WindowsServiceState struct {
 	Home      string
 }
 
-func serviceArgs(home, config string) []string {
-	args := []string{"__windows-service"}
+func serviceArgs(home, config, operatorSID string) []string {
+	args := []string{"__windows-service", "--ipc-operator", operatorSID}
 	if strings.TrimSpace(home) != "" {
 		args = append(args, "--home", home)
 	}
@@ -135,7 +135,11 @@ func InstallWindowsService(ctx context.Context, exe, home, config string) (retEr
 	}
 	defer func() { _ = m.Disconnect() }()
 
-	args := serviceArgs(home, config)
+	user, err := windows.GetCurrentProcessToken().GetTokenUser()
+	if err != nil {
+		return fmt.Errorf("read installing operator SID: %w", err)
+	}
+	args := serviceArgs(home, config, user.User.Sid.String())
 	s, err := openWindowsService(m, windows.SERVICE_ALL_ACCESS)
 	created := false
 	safeToRollback := true
