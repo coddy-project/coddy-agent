@@ -1490,7 +1490,15 @@ export const messagesEn: Record<string, string> = {
   "devinAuth.waiting": "Waiting for Devin…",
   "devinAuth.signOut": "Sign Out",
   "devinAuth.signIn": "Sign In with Devin",
-  "devinAuth.pasteLabel": "Remote browser? Paste the full callback address",
+  "devinAuth.signInHint": "Continue in your browser to connect your account.",
+  "devinAuth.browserHint": "Finish signing in on the Devin page.",
+  "devinAuth.pasteLabel": "Callback address",
+  "devinAuth.pasteHint":
+    "Using a browser on another computer? Paste the full address you were redirected to.",
+  "devinAuth.source.cli": "Connected through the Devin CLI.",
+  "devinAuth.source.env": "Connected using an environment variable.",
+  "devinAuth.source.key": "Connected using the configured API key.",
+  "devinAuth.source.command": "Connected using the configured API key command.",
   "devinAuth.pasteSubmit": "Complete sign-in",
 
   "tour.stepCounter": "Step {current} of {total}",

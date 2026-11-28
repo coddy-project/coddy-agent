@@ -1524,8 +1524,16 @@ export const messagesRu: Record<string, string> = {
   "devinAuth.waiting": "Ждём Devin…",
   "devinAuth.signOut": "Выйти",
   "devinAuth.signIn": "Войти через Devin",
-  "devinAuth.pasteLabel":
-    "Браузер на другой машине? Вставьте полный callback-адрес",
+  "devinAuth.signInHint": "Войдите в браузере, чтобы подключить аккаунт.",
+  "devinAuth.browserHint": "Завершите вход на странице Devin.",
+  "devinAuth.pasteLabel": "Адрес возврата",
+  "devinAuth.pasteHint":
+    "Входите с другого компьютера? После входа вставьте полный адрес страницы, на которую вас перенаправил Devin.",
+  "devinAuth.source.cli": "Подключено через Devin CLI.",
+  "devinAuth.source.env": "Для подключения используется переменная окружения.",
+  "devinAuth.source.key": "Для подключения используется ключ API из настроек.",
+  "devinAuth.source.command":
+    "Ключ API для подключения возвращает команда из настроек.",
   "devinAuth.pasteSubmit": "Завершить вход",
 
   "tour.stepCounter": "Шаг {current} из {total}",

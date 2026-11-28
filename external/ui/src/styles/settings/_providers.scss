@@ -196,7 +196,7 @@
 }
 
 .provider-models-status {
-  margin: 2px 0 0;
+  margin: 0;
   font-size: 0.8rem;
   line-height: 1.4;
   color: var(--muted);
@@ -205,7 +205,7 @@
 
 /* An error keeps the .settings-error colour, not its margin or size. */
 .provider-models-status.settings-error {
-  margin: 2px 0 0;
+  margin: 0;
   font-size: 0.8rem;
 }
 
@@ -593,4 +593,67 @@
   flex: 0 0 auto;
   color: mix-text(48%);
   font-variant-numeric: tabular-nums;
+}
+
+// The surrounding form supplies the same spacing as for provider type and API key.
+.provider-auth {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.provider-auth__account {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.provider-auth__label,
+.provider-auth__account {
+  margin: 0;
+}
+.provider-auth__label {
+  display: flex;
+  font: inherit;
+}
+.provider-auth__caption {
+  margin: 0;
+  font-size: 0.82rem;
+  line-height: 1.4;
+  color: var(--muted);
+}
+.provider-auth__action {
+  display: inline-flex;
+  align-self: flex-start;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  font: inherit;
+  font-size: 0.85rem;
+  text-decoration: none;
+}
+.provider-auth__action svg,
+.provider-auth__account svg {
+  flex: none;
+}
+.provider-auth__remote {
+  display: grid;
+  min-width: 0;
+  gap: 4px;
+  margin-top: 8px;
+}
+.provider-auth__controls {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+}
+.provider-auth__controls input {
+  flex: 1;
+  min-width: 0;
+  height: 36px;
+}
+.provider-auth__controls .settings-btn-icon {
+  flex: none;
+  width: 36px;
+  height: auto;
+}
+.provider-auth .settings-error {
+  color: var(--coddy-danger);
 }
