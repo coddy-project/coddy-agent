@@ -26,8 +26,10 @@ func connectLocalRuntime(ctx context.Context, home string) (*localipc.Client, er
 	if rec, readErr := serve.ReadRecord(home); readErr == nil && rec.Serving() {
 		return nil, fmt.Errorf("coddy serve (pid %d, worker %d) has no local runtime IPC; restart it with `coddy serve restart` instead of starting a second runtime", rec.PID, rec.WorkerPID)
 	}
-	if err := rejectServiceWithoutIPC(home); err != nil {
-		return nil, err
+	if serviceServesHome(home) {
+		if hint, active := serviceHint(); active {
+			return nil, fmt.Errorf("%s; update and restart the service to enable local runtime IPC", hint)
+		}
 	}
 	return nil, err
 }

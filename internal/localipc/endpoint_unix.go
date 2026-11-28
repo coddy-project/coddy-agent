@@ -19,6 +19,8 @@ import (
 	"github.com/EvilFreelancer/coddy-agent/internal/platform"
 )
 
+func canonicalHome(path string) (string, error) { return filepath.EvalSymlinks(path) }
+
 func endpointAddress(home string) (string, string, error) {
 	// Prefer a socket in the home itself: both processes see the same path
 	// even when their temporary directories or mount namespaces differ. Keep

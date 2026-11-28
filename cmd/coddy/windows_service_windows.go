@@ -36,7 +36,11 @@ func runWindowsService(args []string) (retErr error) {
 		return err
 	}
 	return serve.RunWindowsService(serve.WindowsServiceName, args, func(ctx context.Context, serviceArgs []string, ready func()) error {
-		return runServeContext(ctx, serviceArgs, ready)
+		err := runServeContext(ctx, serviceArgs, ready)
+		if err != nil && events != nil {
+			_ = events.Error(1, err.Error())
+		}
+		return err
 	})
 }
 

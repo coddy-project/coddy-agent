@@ -3,7 +3,9 @@
 package cli
 
 import (
+	"context"
 	"encoding/base64"
+	"errors"
 	"flag"
 	"fmt"
 	"log/slog"
@@ -15,6 +17,22 @@ import (
 	"github.com/EvilFreelancer/coddy-agent/internal/localipc"
 	"github.com/EvilFreelancer/coddy-agent/internal/remote"
 )
+
+func selectLocalRuntime(ctx context.Context, home string, printMode bool, remoteOpts *remote.Options, fs *flag.FlagSet, connect func(context.Context, string) (*localipc.Client, error)) (*localipc.Client, error) {
+	if printMode || remoteOpts != nil || connect == nil {
+		return nil, nil
+	}
+	client, err := connect(ctx, home)
+	if err != nil && (!errors.Is(err, localipc.ErrUnavailable) || ctx.Err() != nil) {
+		return nil, fmt.Errorf("attach console to local runtime: %w", err)
+	}
+	if client != nil {
+		if err := checkAttachedFlags(fs); err != nil {
+			return nil, err
+		}
+	}
+	return client, nil
+}
 
 func checkAttachedFlags(fs *flag.FlagSet) error {
 	var overrides []string

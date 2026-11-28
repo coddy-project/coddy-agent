@@ -6,10 +6,39 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
 )
+
+// Resolve the home itself. filepath.EvalSymlinks enumerates every ancestor on
+// Windows, which a virtual service account cannot do under the user's profile.
+func canonicalHome(path string) (string, error) {
+	name, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		return "", err
+	}
+	h, err := windows.CreateFile(name, windows.FILE_READ_ATTRIBUTES, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE, nil, windows.OPEN_EXISTING, windows.FILE_FLAG_BACKUP_SEMANTICS, 0)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = windows.CloseHandle(h) }()
+	const pathLimit = 32768
+	var buf [pathLimit]uint16
+	n, err := windows.GetFinalPathNameByHandle(h, &buf[0], pathLimit, 0)
+	if err != nil {
+		return "", err
+	}
+	if n >= pathLimit {
+		return "", windows.ERROR_FILENAME_EXCED_RANGE
+	}
+	path = windows.UTF16ToString(buf[:n])
+	if rest, ok := strings.CutPrefix(path, `\\?\UNC\`); ok {
+		return `\\` + rest, nil
+	}
+	return strings.TrimPrefix(path, `\\?\`), nil
+}
 
 // Open the reparse point itself and inspect the same handle we use for I/O.
 func ipcFile(path string, access, share, disposition uint32, sa *windows.SecurityAttributes) (*os.File, error) {

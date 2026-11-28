@@ -68,7 +68,7 @@ func resolveHome(home string, create bool) (string, error) {
 			return "", fmt.Errorf("local IPC: create the agent home: %w", err)
 		}
 	}
-	resolved, err := filepath.EvalSymlinks(abs)
+	resolved, err := canonicalHome(abs)
 	if errors.Is(err, os.ErrNotExist) && !create {
 		return "", ErrUnavailable
 	}

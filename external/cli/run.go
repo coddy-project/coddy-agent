@@ -244,17 +244,9 @@ func Run(args []string, deps CommandDeps) error {
 		permMode: strings.TrimSpace(*permMode),
 	}
 
-	var localClient *localipc.Client
-	if !printMode && ropts == nil && deps.ConnectLocalRuntime != nil {
-		localClient, err = deps.ConnectLocalRuntime(ctx, paths.Home)
-		if err != nil && (!errors.Is(err, localipc.ErrUnavailable) || ctx.Err() != nil) {
-			return fmt.Errorf("attach console to local runtime: %w", err)
-		}
-		if localClient != nil {
-			if err := checkAttachedFlags(fs); err != nil {
-				return err
-			}
-		}
+	localClient, err := selectLocalRuntime(ctx, paths.Home, printMode, ropts, fs, deps.ConnectLocalRuntime)
+	if err != nil {
+		return err
 	}
 	var store *session.FileStore
 	if localClient == nil {
@@ -312,13 +304,12 @@ func Run(args []string, deps CommandDeps) error {
 
 	var app *App
 	if localClient != nil {
-		app, err = buildRemoteApp(cfg, localRuntimeOptions(localClient, paths.CWD, log), log, term, resolveThemeName(*themeFlag, *plainFlag), *plainFlag)
-		if err != nil {
-			return err
-		}
+		ropts = localRuntimeOptions(localClient, paths.CWD, log)
 	} else if ropts != nil {
 		ropts.Log = log
 		warnInsecureRemote(ropts, os.Stderr)
+	}
+	if ropts != nil {
 		app, err = buildRemoteApp(cfg, ropts, log, term, resolveThemeName(*themeFlag, *plainFlag), *plainFlag)
 		if err != nil {
 			return err
@@ -341,9 +332,7 @@ func Run(args []string, deps CommandDeps) error {
 	// The agents of acp providers stop the same way.
 	llm.SetACPLogger(log)
 	defer llm.StopACPAgents()
-	if localClient == nil {
-		llmWarmupNotices(log, cfg)
-	}
+	llmWarmupNotices(log, cfg)
 
 	// Startup that can fail happens before raw mode. With --resume no session
 	// is created here: the picker inside the interactive loop decides first
