@@ -798,6 +798,12 @@ export const messagesEn: Record<string, string> = {
   "settings.schema.providers.type.label": "Provider type",
   "settings.schema.providers.type.desc":
     "Wire protocol for this provider entry.",
+  "settings.schema.providers.region.label": "Kimi region",
+  "settings.schema.providers.mode.label": "Kimi mode",
+  "settings.schema.providers.region.desc":
+    "kimi.ai is the default. Choose kimi.com for an account in China.",
+  "settings.schema.providers.mode.desc":
+    "Use Kimi Code with a subscription or Kimi Platform with an API key.",
   "settings.schema.providers.api_base.label": "API base URL",
   "settings.schema.providers.api_base.ph": "https://api.openai.com/v1",
   "settings.schema.providers.api_base.desc":
@@ -1434,13 +1440,20 @@ export const messagesEn: Record<string, string> = {
   "onboarding.retryKimiStatus": "Retry sign-in status",
   "onboarding.savedChangesRemain":
     "The previous selection was saved. Your newer changes are not saved yet.",
+  "kimiAuth.account": "Kimi account",
+  "kimiAuth.waiting": "Waiting for Kimi sign-in",
+  "kimiAuth.apiKeyPlaceholder": "Leave empty to sign in with your Kimi account",
+  "kimiAuth.deviceCode": "Device code",
+  "kimiAuth.copyCode": "Copy code",
+  "kimiAuth.copied": "Code copied",
+  "kimiAuth.copyFailed": "Could not copy code",
   "kimiAuth.signIn": "Sign in with Kimi",
   "kimiAuth.connected": "Signed in with Coddy",
   "kimiAuth.cli": "Using Kimi CLI credentials",
   "kimiAuth.cliSignOutHint":
     "CLI credentials are managed by Kimi CLI; sign out there.",
   "kimiAuth.open": "Open verification page",
-  "kimiAuth.cancel": "Cancel",
+  "kimiAuth.cancel": "Cancel sign-in",
   "kimiAuth.signOut": "Sign out",
   "kimiAuth.failed": "Kimi sign-in failed",
   "kimiAuth.invalidResponse":

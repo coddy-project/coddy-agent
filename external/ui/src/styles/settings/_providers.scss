@@ -150,6 +150,15 @@
   min-inline-size: 0;
 }
 
+/* A folded final group is a single line, not a framed section. Keep
+   Models closer to that line; expanded or intervening sections keep 12px. */
+.settings-schema-root:has(
+    > .settings-fieldset--collapsible:last-child:not(.is-open)
+  )
+  + .provider-models-box {
+  margin-block-start: -6px;
+}
+
 /* The refresh icon beside the legend: the (i)'s metrics, so the legend line
    reads the same as every other fieldset's. The provider's Models list and
    the Marketplaces of the Skills tab carry it. */
@@ -656,4 +665,27 @@
 }
 .provider-auth .settings-error {
   color: var(--coddy-danger);
+}
+
+.kimi-auth-device-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+
+  .browser-setup-field {
+    min-width: 0;
+  }
+
+  .browser-setup-value {
+    width: auto;
+    max-width: 100%;
+    height: 36px;
+  }
+
+  .settings-btn-icon {
+    flex: none;
+    width: 36px;
+    height: 36px;
+  }
 }

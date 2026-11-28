@@ -12,6 +12,7 @@ import {
   type ModelCascadeState,
 } from "./applyModelsChange";
 import { BrowserSetupField } from "./BrowserSetupField";
+import { Combobox } from "./Combobox";
 import { CodexAuthField } from "./CodexAuthField";
 import { DevinAuthField } from "./DevinAuthField";
 import { FieldLabel } from "./FieldHint";
@@ -576,34 +577,35 @@ function providerFieldOverride(ctx: FieldOverrideContext) {
   ) {
     const mode = ctx.path === "mode";
     return (
-      <div className="settings-row">
-        <FieldLabel label={box.primary} description={box.primaryDesc} />
-        <select
-          className="settings-input"
-          aria-label={box.primary}
-          value={String(ctx.value || (mode ? "subscription" : "global"))}
-          onChange={(event) => ctx.onChange(event.target.value)}
-        >
-          {mode ? (
-            <>
-              <option value="subscription">Kimi Code</option>
-              <option value="platform">Kimi Platform</option>
-            </>
-          ) : (
-            <>
-              <option value="global">kimi.ai</option>
-              <option value="china">kimi.com</option>
-            </>
-          )}
-        </select>
-        {mode &&
-        rowText(ctx.parentObj, "mode") !== "platform" &&
-        (rowText(ctx.parentObj, "api_key").trim() ||
-          rowText(ctx.parentObj, "api_key_command").trim()) ? (
-          <p className="settings-error">
-            {translate("kimiAuth.removePlatformCredentials")}
-          </p>
-        ) : null}
+      <div className="settings-form-group-body">
+        <div className="settings-row">
+          <FieldLabel label={box.primary} description={box.primaryDesc} />
+          <Combobox
+            selectOnly
+            ariaLabel={box.primary}
+            value={String(ctx.value || (mode ? "subscription" : "global"))}
+            onChange={ctx.onChange}
+            options={
+              mode
+                ? [
+                    { value: "subscription", label: "Kimi Code" },
+                    { value: "platform", label: "Kimi Platform" },
+                  ]
+                : [
+                    { value: "global", label: "kimi.ai" },
+                    { value: "china", label: "kimi.com" },
+                  ]
+            }
+          />
+          {mode &&
+          rowText(ctx.parentObj, "mode") !== "platform" &&
+          (rowText(ctx.parentObj, "api_key").trim() ||
+            rowText(ctx.parentObj, "api_key_command").trim()) ? (
+            <p className="settings-error">
+              {translate("kimiAuth.removePlatformCredentials")}
+            </p>
+          ) : null}
+        </div>
         {mode && rowText(ctx.parentObj, "mode") !== "platform" ? (
           <KimiAuthField
             providerName={rowText(ctx.parentObj, "name")}

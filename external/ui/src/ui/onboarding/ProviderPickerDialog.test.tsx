@@ -450,7 +450,7 @@ describe("ProviderPickerDialog", () => {
         ),
       ).toBe(true),
     );
-    expect(await screen.findByText("1234")).toBeTruthy();
+    expect(await screen.findByDisplayValue("1234")).toBeTruthy();
   });
 
   it("saves the generated Kimi identity after a confirmed login", async () => {
@@ -496,7 +496,7 @@ describe("ProviderPickerDialog", () => {
     renderPicker();
     fireEvent.click(screen.getByTestId("provider-card-kimi"));
     fireEvent.click(await screen.findByTestId("provider-sign-in"));
-    await screen.findByText("1234");
+    await screen.findByDisplayValue("1234");
     await waitFor(
       () =>
         expect(

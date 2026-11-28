@@ -100,7 +100,11 @@ Clear the field to use the session model for summarization.
 - Connected state comes from **`GET /coddy/providers/{name}/codex-auth`**. A row the server's Codex CLI login does not serve (several codex rows: that login stands in for the row named **`codex`** only) is not connected until it signs in, and the field names the row the login serves (**`cli_login_row`** of the status). **Sign Out** deletes only the Coddy-managed credential through **`DELETE`** and cancels a sign-in still waiting for confirmation, so approving it in a tab left open afterwards stores nothing; pressing **Sign In** again replaces a pending sign-in the same way. A server-side Codex CLI login may still appear as a compatibility connection.
 - OAuth tokens never enter the settings document or browser. They are stored by the server under **`$CODDY_HOME/providers/<name>/codex-auth.json`**.
 
-In **Settings → LLM providers**, a Kimi subscription row offers device sign-in and shows the source as Coddy or Kimi CLI. **Sign out** removes only the managed credential; sign out of the CLI in Kimi CLI. The form keeps the returned identity on the row, and a completed sign-in can require **Save all** before it is connected to the saved configuration. The current unsaved proxy is used. Platform rows use API keys instead.
+In **Settings → LLM providers**, select **Kimi Code** and use **Sign in with Kimi**. The form adds the returned identity to the provider draft before showing the device code. While sign-in is pending, **Copy code** copies the code, **Open verification page** opens the verification page, and **Cancel sign-in** cancels the attempt. After confirmation, you may be prompted to save the provider settings before using the sign-in with the saved configuration. The **Kimi account** field shows whether credentials are managed by Coddy or Kimi CLI. **Sign out** removes only Coddy-managed credentials; sign out of CLI credentials in Kimi CLI. The current unsaved proxy is used. Platform rows use API keys instead.
+
+![Kimi device sign-in in the provider settings](../assets/web-ui/settings-kimi-signin-dark-1280.png)
+
+*Kimi device sign-in awaiting verification (Dark, 1280 px).*
 
 ## Settings: NeuralDeep sign-in
 

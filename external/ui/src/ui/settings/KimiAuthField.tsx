@@ -6,6 +6,8 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
+import { copyText } from "../clipboard";
+import { IconCheck, IconCopy } from "./icons";
 import { useT } from "../i18n/I18nProvider";
 import { responseError } from "./apiError";
 import {
@@ -54,6 +56,30 @@ function safeURL(raw: string, region: string): boolean {
   }
 }
 
+function AuthIcon({ glyph }: { glyph: "open" | "exit" | "cancel" }) {
+  const path =
+    glyph === "open"
+      ? "M14 3h7v7m0-7L10 14m0-9H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-5"
+      : glyph === "exit"
+        ? "M10 4H5v16h5m-1-8h12m-5-5 5 5-5 5"
+        : "M5 5l14 14M19 5L5 19";
+  return (
+    <svg
+      width="15"
+      height="15"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.9"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d={path} />
+    </svg>
+  );
+}
+
 export function KimiAuthField(props: {
   providerName: string;
   region: string;
@@ -97,6 +123,11 @@ export function KimiAuthField(props: {
   const starting = useRef(false);
   const [startInFlight, setStartInFlight] = useState(false);
   const [error, setError] = useState("");
+  const [copyState, setCopyState] = useState<"" | "copied" | "failed">("");
+  const copyVersion = useRef(0);
+  const startButton = useRef<HTMLButtonElement>(null);
+  const copyButton = useRef<HTMLButtonElement>(null);
+  const restoreFocus = useRef(false);
   const generation = useRef(0);
   const statusVersion = useRef(0);
   const acceptedIdentity = useRef(identity);
@@ -110,6 +141,29 @@ export function KimiAuthField(props: {
       mounted.current = false;
     };
   }, []);
+  useLayoutEffect(() => {
+    copyVersion.current++;
+    setCopyState("");
+  }, [endpoint, props.mode, region, identity]);
+  useLayoutEffect(() => {
+    restoreFocus.current = false;
+  }, [endpoint, props.mode, region]);
+  useEffect(() => {
+    const onFocus = (event: FocusEvent) => {
+      if (event.target !== startButton.current) restoreFocus.current = false;
+    };
+    document.addEventListener("focusin", onFocus);
+    return () => document.removeEventListener("focusin", onFocus);
+  }, []);
+  useLayoutEffect(() => {
+    if (!login || !restoreFocus.current) return;
+    restoreFocus.current = false;
+    if (
+      document.activeElement === document.body ||
+      document.activeElement === startButton.current
+    )
+      copyButton.current?.focus();
+  }, [login]);
   const abandon = useCallback(() => {
     const attempt = active.current;
     active.current = null;
@@ -140,6 +194,7 @@ export function KimiAuthField(props: {
   }, []);
   useLayoutEffect(() => {
     if (acceptedIdentity.current === identity) return;
+    restoreFocus.current = false;
     acceptedIdentity.current = identity;
     generation.current++;
     setStatus({ connected: false });
@@ -270,11 +325,14 @@ export function KimiAuthField(props: {
   }, [login?.login_id, loading, endpoint, query, t]);
   const signIn = async () => {
     if (starting.current || active.current) return;
+    restoreFocus.current =
+      !props.hideAction && document.activeElement === startButton.current;
     starting.current = true;
     setStartInFlight(true);
     const gen = generation.current;
     statusVersion.current++;
     setError("");
+    setCopyState("");
     setLoading(true);
     try {
       const r = await fetch(`${endpoint}/device`, {
@@ -377,9 +435,12 @@ export function KimiAuthField(props: {
       status.connected || saveRequired
         ? null
         : {
-            label: t("kimiAuth.signIn"),
+            label:
+              loading || hasActive
+                ? t("kimiAuth.waiting")
+                : t("kimiAuth.signIn"),
             disabled: !name || loading || hasActive || startInFlight,
-            pending: loading,
+            pending: loading || hasActive,
             run,
           },
     );
@@ -396,14 +457,20 @@ export function KimiAuthField(props: {
     t,
   ]);
   return (
-    <div className="settings-row" data-testid="kimi-auth-field">
+    <div className="settings-row provider-auth" data-testid="kimi-auth-field">
+      {!props.accountOnly ? (
+        <div className="settings-label">{t("kimiAuth.account")}</div>
+      ) : null}
       {saveRequired ? (
-        <p className="settings-muted" data-testid="kimi-auth-save-required">
+        <p
+          className="provider-auth__caption"
+          data-testid="kimi-auth-save-required"
+        >
           {t("kimiAuth.saveRequired")}
         </p>
       ) : null}
       {status.connected && !saveRequired ? (
-        <p className="settings-muted">
+        <p className="provider-auth__caption">
           {status.source === "cli"
             ? t("kimiAuth.cli")
             : t("kimiAuth.connected")}
@@ -413,18 +480,68 @@ export function KimiAuthField(props: {
       status.source === "managed" &&
       identity &&
       !identitySaved ? (
-        <p className="settings-muted">{t("kimiAuth.unsaved")}</p>
+        <p className="provider-auth__caption">{t("kimiAuth.unsaved")}</p>
       ) : null}
       {login?.user_code && login.verification_url ? (
-        <div className="codex-auth-device">
-          <code className="codex-auth-code">{login.user_code}</code>
-          <a href={login.verification_url} target="_blank" rel="noreferrer">
-            {t("kimiAuth.open")}
+        <div className="kimi-auth-device-row">
+          <div className="browser-setup-field">
+            <input
+              className="settings-input browser-setup-value"
+              aria-label={t("kimiAuth.deviceCode")}
+              value={login.user_code}
+              size={login.user_code.length}
+              readOnly
+              spellCheck={false}
+            />
+            <span className="browser-setup-actions">
+              <button
+                type="button"
+                ref={copyButton}
+                className="browser-setup-icon"
+                aria-label={t("kimiAuth.copyCode")}
+                title={t("kimiAuth.copyCode")}
+                onClick={() => {
+                  const version = ++copyVersion.current;
+                  const attempt = active.current;
+                  const gen = generation.current;
+                  setCopyState("");
+                  void copyText(login.user_code!).then((ok) => {
+                    window.setTimeout(() => {
+                      if (
+                        mounted.current &&
+                        version === copyVersion.current &&
+                        attempt &&
+                        active.current === attempt &&
+                        generation.current === gen
+                      )
+                        setCopyState(ok ? "copied" : "failed");
+                    }, 0);
+                  });
+                }}
+              >
+                {copyState === "copied" ? <IconCheck /> : <IconCopy />}
+              </button>
+            </span>
+          </div>
+          <a
+            className="settings-btn settings-btn-icon"
+            title={t("kimiAuth.open")}
+            aria-label={t("kimiAuth.open")}
+            href={login.verification_url}
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            <AuthIcon glyph="open" />
           </a>
           <button
             type="button"
+            className="settings-btn settings-btn-icon"
+            title={t("kimiAuth.cancel")}
+            aria-label={t("kimiAuth.cancel")}
             onClick={() => {
               generation.current++;
+              copyVersion.current++;
+              setCopyState("");
               void cancel()
                 .then(() => {
                   setLogin(null);
@@ -436,30 +553,47 @@ export function KimiAuthField(props: {
                 });
             }}
           >
-            {t("kimiAuth.cancel")}
+            <AuthIcon glyph="cancel" />
           </button>
         </div>
       ) : null}
+      <span
+        className={copyState ? "provider-auth__caption" : "sr-only"}
+        role="status"
+      >
+        {copyState
+          ? t(
+              copyState === "copied"
+                ? "kimiAuth.copied"
+                : "kimiAuth.copyFailed",
+            )
+          : ""}
+      </span>
       {!props.accountOnly &&
       status.connected &&
       (status.source === "managed" || status.source === "cli") ? (
         <button
           type="button"
+          className="settings-btn provider-auth__action"
           disabled={loading || status.source === "cli"}
           title={
             status.source === "cli" ? t("kimiAuth.cliSignOutHint") : undefined
           }
           onClick={() => void signOut()}
         >
+          <AuthIcon glyph="exit" />
           {t("kimiAuth.signOut")}
         </button>
       ) : null}
-      {!status.connected && !saveRequired && !props.hideAction ? (
+      {!status.connected && !saveRequired && !props.hideAction && !login ? (
         <button
           type="button"
+          className="settings-btn settings-btn-primary provider-auth__action"
+          ref={startButton}
           disabled={!name || loading || hasActive || startInFlight}
           onClick={run}
         >
+          <AuthIcon glyph="open" />
           {t("kimiAuth.signIn")}
         </button>
       ) : null}

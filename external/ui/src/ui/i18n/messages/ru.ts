@@ -816,6 +816,12 @@ export const messagesRu: Record<string, string> = {
   "settings.schema.providers.type.label": "Тип провайдера",
   "settings.schema.providers.type.desc":
     "Сетевой протокол для этой записи провайдера.",
+  "settings.schema.providers.region.label": "Регион Kimi",
+  "settings.schema.providers.mode.label": "Режим Kimi",
+  "settings.schema.providers.region.desc":
+    "По умолчанию используется kimi.ai. Для аккаунта в Китае выберите kimi.com.",
+  "settings.schema.providers.mode.desc":
+    "Для подписки выберите Kimi Code, для входа по API-ключу - Kimi Platform.",
   "settings.schema.providers.api_base.label": "Базовый URL API",
   "settings.schema.providers.api_base.ph": "https://api.openai.com/v1",
   "settings.schema.providers.api_base.desc":
@@ -1472,13 +1478,20 @@ export const messagesRu: Record<string, string> = {
   "onboarding.retryKimiStatus": "Повторить проверку входа",
   "onboarding.savedChangesRemain":
     "Предыдущий выбор сохранён. Новые изменения ещё не сохранены.",
+  "kimiAuth.account": "Аккаунт Kimi",
+  "kimiAuth.waiting": "Ожидание входа в Kimi",
+  "kimiAuth.apiKeyPlaceholder": "Оставьте пустым для входа через аккаунт Kimi",
+  "kimiAuth.deviceCode": "Код устройства",
+  "kimiAuth.copyCode": "Скопировать код",
+  "kimiAuth.copied": "Код скопирован",
+  "kimiAuth.copyFailed": "Не удалось скопировать код",
   "kimiAuth.signIn": "Войти через Kimi",
   "kimiAuth.connected": "Вход выполнен через Coddy",
   "kimiAuth.cli": "Используются учётные данные Kimi CLI",
   "kimiAuth.cliSignOutHint":
     "Учётными данными управляет Kimi CLI. Выйдите из аккаунта в нём.",
   "kimiAuth.open": "Открыть страницу входа",
-  "kimiAuth.cancel": "Отменить",
+  "kimiAuth.cancel": "Отменить вход",
   "kimiAuth.signOut": "Выйти",
   "kimiAuth.failed": "Не удалось войти в Kimi",
   "kimiAuth.invalidResponse":

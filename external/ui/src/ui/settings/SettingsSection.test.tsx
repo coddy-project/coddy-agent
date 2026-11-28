@@ -125,9 +125,9 @@ const rootSchema: JsonSchema = {
         "x-coddy-property-order": [
           "name",
           "type",
-          "acp",
-          "mode",
           "region",
+          "mode",
+          "acp",
           "api_base",
           "user_agent",
           "api_key",
@@ -189,8 +189,10 @@ test("Kimi subscription exposes account sign-in in Settings and hides it in plat
         }),
     ),
   );
+  const onDoc = vi.fn();
   render(
     <Harness
+      onDoc={onDoc}
       provider={{
         name: "kimi",
         type: "kimi",
@@ -200,12 +202,34 @@ test("Kimi subscription exposes account sign-in in Settings and hides it in plat
     />,
   );
   fireEvent.click(screen.getByTestId("settings-master-item-0"));
-  expect(await screen.findByTestId("kimi-auth-field")).toBeTruthy();
+  const account = await screen.findByTestId("kimi-auth-field");
+  const mode = screen.getByRole("combobox", { name: "Kimi mode" });
+  const region = screen.getByRole("combobox", { name: "Kimi region" });
+  expect(mode).toHaveValue("Kimi Code");
+  expect(region).toHaveValue("kimi.com");
+  for (const input of [mode, region]) {
+    const combo = input.closest(".settings-combobox");
+    expect(combo).not.toBeNull();
+    expect(
+      combo?.querySelector(".settings-combobox-toggle svg"),
+    ).not.toBeNull();
+  }
+  expect(
+    region.compareDocumentPosition(mode) & Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+  const service = mode.closest(".settings-row");
+  expect(service?.nextElementSibling).toBe(account);
   expect(screen.getByText("Sign in with Kimi")).toBeTruthy();
-  fireEvent.change(screen.getByLabelText("Kimi mode"), {
-    target: { value: "platform" },
-  });
+  fireEvent.click(screen.getByRole("combobox", { name: "Kimi mode" }));
+  fireEvent.mouseDown(screen.getByRole("option", { name: "Kimi Platform" }));
   expect(screen.queryByTestId("kimi-auth-field")).toBeNull();
+  expect(onDoc).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      providers: [
+        expect.objectContaining({ mode: "platform", region: "china" }),
+      ],
+    }),
+  );
 });
 
 test("OpenCode keeps its gateway picker and indexes its displayed description", async () => {
@@ -3363,9 +3387,8 @@ test("Kimi drops a start response after the draft region changes", async () => {
   );
   fireEvent.click(screen.getByTestId("settings-master-item-0"));
   fireEvent.click(await screen.findByText("Sign in with Kimi"));
-  fireEvent.change(screen.getByLabelText("Kimi region"), {
-    target: { value: "china" },
-  });
+  fireEvent.click(screen.getByRole("combobox", { name: "Kimi region" }));
+  fireEvent.mouseDown(screen.getByRole("option", { name: "kimi.com" }));
   await act(async () =>
     finish(
       new Response(
@@ -3390,7 +3413,7 @@ test("Kimi drops a start response after the draft region changes", async () => {
       ),
     ).toBe(true),
   );
-  expect(screen.queryByText("1234")).toBeNull();
+  expect(screen.queryByDisplayValue("1234")).toBeNull();
   expect(onDoc.mock.calls.at(-1)?.[0].providers[0]).not.toHaveProperty(
     "kimi_identity",
   );
@@ -3435,7 +3458,7 @@ test("Kimi keeps accepted identity and sibling metadata across a row rename", as
   );
   fireEvent.click(screen.getByTestId("settings-master-item-0"));
   fireEvent.click(await screen.findByText("Sign in with Kimi"));
-  await screen.findByText("1234");
+  await screen.findByDisplayValue("1234");
   fireEvent.change(screen.getByLabelText("Provider id"), {
     target: { value: "renamed" },
   });
@@ -3515,7 +3538,7 @@ test("a deleted and recreated Kimi row never receives the old login identity", a
   expect(onDoc.mock.calls.at(-1)?.[0].providers[0]).not.toHaveProperty(
     "kimi_identity",
   );
-  expect(screen.queryByText("1234")).toBeNull();
+  expect(screen.queryByDisplayValue("1234")).toBeNull();
 });
 
 test("Kimi subscription retains visible credential fields until explicitly cleared", async () => {
@@ -3541,9 +3564,8 @@ test("Kimi subscription retains visible credential fields until explicitly clear
     />,
   );
   fireEvent.click(screen.getByTestId("settings-master-item-0"));
-  fireEvent.change(screen.getByLabelText("Kimi mode"), {
-    target: { value: "subscription" },
-  });
+  fireEvent.click(screen.getByRole("combobox", { name: "Kimi mode" }));
+  fireEvent.mouseDown(screen.getByRole("option", { name: "Kimi Code" }));
   expect((screen.getByLabelText("API key") as HTMLInputElement).value).toBe(
     "secret",
   );

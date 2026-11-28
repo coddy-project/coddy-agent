@@ -439,7 +439,7 @@ test("Kimi login puts its generated identity in the saved provider row", async (
   render(<Settings onClose={() => {}} initialSection="providers" />);
   fireEvent.click(await screen.findByTestId("settings-master-item-0"));
   fireEvent.click(await screen.findByText("Sign in with Kimi"));
-  await screen.findByText("1234");
+  await screen.findByDisplayValue("1234");
   expect(
     await screen.findByText(
       "Sign-in confirmed. Save the provider settings to use it.",

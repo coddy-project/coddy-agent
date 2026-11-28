@@ -174,7 +174,8 @@ test("a folding legend keeps its chevron on the first line of a name that wraps"
   expect(toggle?.body).toMatch(/text-align: left;/);
   expect(toggle?.body).toMatch(/align-items: flex-start;/);
   const glyph = rules(css).find((r) =>
-    r.selectors.includes(".settings-fieldset-toggle > svg"),
+    r.selectors.includes(".settings-fieldset-toggle > .coddy-chevron"),
   );
-  expect(glyph?.body).toMatch(/margin-top: 1px;/);
+  expect(glyph?.body).toContain("margin-block-start: calc((1lh - 14px) / 2);");
+  expect(glyph?.body).toContain("inset-inline-start: 2px;");
 });
