@@ -150,7 +150,7 @@ func runDesktopWindow(args []string) error {
 	// A running serve owns this home. Attach before constructing anything
 	// stateful: no second manager, MCP pool, metrics registry, gateway,
 	// scheduler or config watcher is created in this mode.
-	if shared, sharedErr := connectDesktopRuntime(ctx, paths.Home); sharedErr == nil {
+	if shared, sharedErr := connectLocalRuntime(ctx, paths.Home); sharedErr == nil {
 		log.Info("attaching the desktop window to the running Coddy service", "config", paths.ConfigPath, "workspace", paths.CWD)
 		windowHandle := desktop.NewWindowHandle()
 		return desktop.Run(ctx, desktop.Options{
@@ -168,7 +168,7 @@ func runDesktopWindow(args []string) error {
 	runtimeOwner, err := claimRuntimeOwner(paths.Home, true)
 	if err != nil {
 		if errors.Is(err, localipc.ErrAlreadyOwned) {
-			shared, sharedErr := connectDesktopRuntime(ctx, paths.Home)
+			shared, sharedErr := connectLocalRuntime(ctx, paths.Home)
 			if sharedErr != nil {
 				return sharedErr
 			}

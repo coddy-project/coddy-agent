@@ -38,7 +38,7 @@ func (a *App) applyLoopMessage(msg updateMsg) {
 			// A remote EOF/error only ends our request. The server may still
 			// own a turn and queue (or already have admitted another client).
 			if u.sessionID == a.sessionID {
-				if a.remoteURL != "" {
+				if a.serviceBacked() {
 					a.refreshRemoteControls()
 				} else {
 					if a.mgr == nil {
@@ -490,7 +490,7 @@ func (a *App) applyFollow(u remote.FollowUpdate) {
 // now when a turn moved it (worktree_open, worktree_exit, /worktree): the
 // header names what the prompt of the next turn carries.
 func (a *App) followSessionFolder() {
-	if a.remoteURL != "" || a.mgr == nil {
+	if a.serviceBacked() || a.mgr == nil {
 		return
 	}
 	if st := a.mgr.SessionByID(a.sessionID); st != nil && !session.SameWorkspacePath(st.GetCWD(), a.headerCWD) {

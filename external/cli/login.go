@@ -55,14 +55,14 @@ func loginTarget(args []string) string {
 // that can answer. Over --remote the server's configuration decides, and this
 // one says nothing about it.
 func (a *App) needsLogin() bool {
-	return a.remoteURL == "" && !providerlogin.Ready(a.config())
+	return !a.serviceBacked() && !providerlogin.Ready(a.config())
 }
 
 // turnFailureHint is the line after a failed turn whose cause is the setup
 // rather than the request: no provider can answer at all, or the session's
 // model runs on one that cannot. "" otherwise, and over --remote.
 func (a *App) turnFailureHint() string {
-	if a.remoteURL != "" {
+	if a.serviceBacked() {
 		return ""
 	}
 	cfg := a.config()
@@ -90,6 +90,9 @@ func (a *App) turnFailureHint() string {
 // to that provider, picker or not.
 func (a *App) dispatchLogin(args []string) {
 	switch {
+	case a.attachedLocal:
+		a.appendStatus(roleWarning, "The local runtime owns provider configuration; sign in through its Settings or coddy providers login")
+		return
 	case a.remoteURL != "":
 		a.appendStatus(roleWarning, "/login signs in a provider of this machine's config.yaml, and this console drives "+
 			tui.SanitizeText(a.remoteURL)+": sign in on that server instead (Settings, or coddy providers login there)")

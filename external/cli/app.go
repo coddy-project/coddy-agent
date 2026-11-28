@@ -70,8 +70,9 @@ type App struct {
 	goalMenu         *selectorModal
 	log              *slog.Logger
 
-	// remoteURL is set when mgr talks to a remote coddy serve server.
-	remoteURL string
+	// remoteURL is set only for an explicit --remote origin.
+	remoteURL     string
+	attachedLocal bool
 	// completion is the editor's autocomplete; rebuilt with the editor.
 	completion *completionProvider
 	// configOpts is the last adopted session option set (model catalog).
@@ -373,7 +374,7 @@ func (a *App) newCompletion() *completionProvider {
 			Lang: docs.LangFromEnv(os.Getenv),
 		})
 	}
-	p := newCompletionProvider(a.slashCatalog, search, a.remoteURL != "")
+	p := newCompletionProvider(a.slashCatalog, search, a.serviceBacked())
 	p.watchIndex(a.postUI, func() {
 		if a.editor != nil {
 			a.editor.RefreshAutocomplete()
@@ -394,6 +395,8 @@ func (a *App) postUI(fn func()) {
 	case <-a.closed:
 	}
 }
+
+func (a *App) serviceBacked() bool { return a.attachedLocal || a.remoteURL != "" }
 
 // Start begins a session (new or pinned) and populates the header.
 func (a *App) Start(ctx context.Context, sessionID string, resume bool) error {
@@ -426,7 +429,9 @@ func (a *App) Start(ctx context.Context, sessionID string, resume bool) error {
 		// fill the channel while nothing consumes it.
 		a.readyPending = res.SessionID
 	}
-	if a.remoteURL != "" {
+	if a.attachedLocal {
+		a.appendStatus(roleDim, "attached to local Coddy runtime")
+	} else if a.remoteURL != "" {
 		a.appendStatus(roleDim, "remote: "+tui.SanitizeText(a.remoteURL))
 	}
 	a.populateHeader()
@@ -830,7 +835,7 @@ func (a *App) handleGlobalKey(data []byte) bool {
 		}
 		if a.remoteTurnActive || (a.turnActive && a.turnSessionID == a.sessionID) {
 			a.mgr.HandleSessionCancel(acp.SessionCancelParams{SessionID: a.sessionID})
-			if a.remoteURL != "" {
+			if a.serviceBacked() {
 				a.appendStatus(roleDim, "Requesting stop…")
 			} else {
 				a.appendStatus(roleWarning, "Interrupted by escape")
@@ -1365,7 +1370,7 @@ func (a *App) loadToolResult(toolCallID string) (string, bool) {
 	if full, ok := a.toolFullCache[toolCallID]; ok {
 		return full, true
 	}
-	if a.remoteURL == "" {
+	if !a.serviceBacked() {
 		return a.mgr.ToolCallResult(a.sessionID, toolCallID)
 	}
 	if a.toolFullPending[toolCallID] {
@@ -1682,7 +1687,7 @@ func (a *App) ExitHint() string {
 	}
 	// A local session that got no prompt was never written: there is nothing
 	// to continue.
-	if st := a.mgr.SessionByID(a.sessionID); a.remoteURL == "" && st != nil && st.BundleDeferred() {
+	if st := a.mgr.SessionByID(a.sessionID); !a.serviceBacked() && st != nil && st.BundleDeferred() {
 		return ""
 	}
 	if a.remoteURL != "" {

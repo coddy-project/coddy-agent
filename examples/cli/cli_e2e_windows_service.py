@@ -132,6 +132,14 @@ def main() -> int:
         try:
             run(coddy, "serve", "install", *service_args, timeout=75)
             wait_for("SCM Running and HTTP readiness", lambda: service_state("RUNNING") and http_ready(service_port))
+            # Exercise the desktop/TUI transport across the service-account boundary.
+            subprocess.run(
+                ["go", "test", "./internal/localipc", "-run", "^TestInstalledSCMPipe$", "-count=1"],
+                cwd=Path(__file__).resolve().parents[2],
+                env={**os.environ, "CODDY_TEST_SCM_HOME": str(service_home)},
+                timeout=180,
+                check=True,
+            )
             status = run(coddy, "serve", "status", *service_control_args).stdout.lower()
             if "windows service" not in status or "running" not in status:
                 raise AssertionError(f"unexpected service status: {status}")

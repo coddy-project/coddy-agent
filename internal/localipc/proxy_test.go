@@ -29,6 +29,9 @@ func TestProxyForwardsBearerAuthAndFlushesStreamingResponses(t *testing.T) {
 			if got := r.Header.Get("Authorization"); got != "Bearer public-token" {
 				t.Errorf("Authorization = %q", got)
 			}
+			if r.Header.Get(ConsoleCWDHeader) != "" {
+				t.Error("the browser proxy forwarded console-only metadata")
+			}
 			w.Header().Set("Content-Type", "text/event-stream")
 			flusher := w.(http.Flusher)
 			_, _ = io.WriteString(w, "data: first\n\n")
@@ -51,6 +54,7 @@ func TestProxyForwardsBearerAuthAndFlushesStreamingResponses(t *testing.T) {
 	defer bridge.Close()
 	req, _ := http.NewRequest(http.MethodGet, bridge.URL+"/events", nil)
 	req.Header.Set("Authorization", "Bearer public-token")
+	req.Header.Set(ConsoleCWDHeader, "injected")
 	res, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)

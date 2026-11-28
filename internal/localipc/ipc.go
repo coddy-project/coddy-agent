@@ -19,8 +19,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-
-	"github.com/EvilFreelancer/coddy-agent/internal/platform"
 )
 
 const (
@@ -42,6 +40,7 @@ var (
 )
 
 type record struct {
+	ownerSID string // Windows: owner of the opened record, never taken from JSON.
 	Version  int    `json:"version"`
 	Network  string `json:"network"`
 	Address  string `json:"address"`
@@ -99,7 +98,7 @@ func Claim(home string) (*Owner, error) {
 	if err != nil {
 		return nil, err
 	}
-	lock, err := os.OpenFile(lockPath(abs), os.O_CREATE|os.O_RDWR, 0o600)
+	lock, err := openOwnerLock(lockPath(abs))
 	if err != nil {
 		return nil, fmt.Errorf("local IPC: open the owner lock: %w", err)
 	}
@@ -259,12 +258,15 @@ func Connect(ctx context.Context, home string) (*Client, error) {
 					return client, nil
 				}
 			}
-			doErr = fmt.Errorf("hello answered %s", res.Status)
+			return nil, fmt.Errorf("%w: local IPC hello did not authenticate the recorded owner (%s)", ErrUnsafe, res.Status)
 		} else {
 			cancel()
 		}
+		if errors.Is(doErr, ErrUnsafe) {
+			return nil, doErr
+		}
 		if time.Now().After(deadline) {
-			return nil, fmt.Errorf("%w: %v", ErrUnavailable, doErr)
+			return nil, fmt.Errorf("local IPC: recorded owner did not answer: %v", doErr)
 		}
 		select {
 		case <-ctx.Done():
@@ -324,20 +326,11 @@ func readRecord(home string) (record, error) {
 	}
 	home = resolved
 	path := recordPath(home)
-	info, err := os.Lstat(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return rec, ErrUnavailable
-	}
+	body, owner, err := readRecordFile(path)
 	if err != nil {
-		return rec, fmt.Errorf("local IPC: inspect the endpoint record: %w", err)
+		return rec, err
 	}
-	if err := privateRecordInfo(info); err != nil {
-		return rec, fmt.Errorf("%w: %v", ErrUnsafe, err)
-	}
-	body, err := os.ReadFile(path)
-	if err != nil {
-		return rec, fmt.Errorf("local IPC: read the endpoint record: %w", err)
-	}
+	rec.ownerSID = owner
 	if err := json.Unmarshal(body, &rec); err != nil {
 		return rec, fmt.Errorf("local IPC: decode the endpoint record: %w", err)
 	}
@@ -349,7 +342,7 @@ func readRecord(home string) (record, error) {
 		rec.PID <= 0 || len(rec.Instance) < 16 || len(rec.Token) < 16 {
 		return rec, fmt.Errorf("%w: the endpoint record is invalid or incompatible", ErrUnsafe)
 	}
-	if !platform.ProcessAlive(rec.PID, time.Time{}) {
+	if !recordPIDAlive(rec.PID) {
 		return rec, ErrUnavailable
 	}
 	return rec, nil
@@ -360,6 +353,5 @@ func writeRecord(home string, rec record) error {
 	if err != nil {
 		return err
 	}
-	_, err = platform.WritePrivateFileReplacing(recordPath(home), append(body, '\n'))
-	return err
+	return writeRecordFile(recordPath(home), append(body, '\n'))
 }

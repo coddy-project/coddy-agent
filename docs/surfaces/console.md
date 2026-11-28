@@ -19,7 +19,9 @@ pipes and CI keep the usage contract), explicitly `coddy cli [flags]`, or with
 flag-style shortcuts routed to the console: `coddy -c` continues the latest
 session in this folder and `coddy -p "..."` runs one non-interactive prompt
 (`coddy -p -` and `coddy -i FILE` read it from stdin or from a file).
-Startup runs before the terminal enters raw mode: the config, the session
+If `coddy serve` is running for the same agent home, interactive `coddy` connects to it over a Unix socket or Windows named pipe. It uses the service's session manager and opens new sessions in the folder where you launched the console. No public HTTP port or bearer token is needed. With no runtime running for that home, the console starts its own manager. An explicit `--remote` still selects the named server; `-p` does not probe for a local runtime.
+
+Standalone startup runs before the terminal enters raw mode: the config, the session
 store, the skills and the rule folders, then the first frame. The skills are
 read from their folders only, never from the marketplaces of
 `marketplaces.json`, so hundreds of installed skills cost a fraction of a

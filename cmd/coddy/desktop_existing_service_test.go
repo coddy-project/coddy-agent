@@ -1,4 +1,4 @@
-//go:build desktop && http && ui
+//go:build !windows && (cli || (desktop && http && ui))
 
 package main
 

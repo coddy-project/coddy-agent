@@ -1327,12 +1327,16 @@ func (s *Server) resolveSession(ctx context.Context, r *http.Request) (st *sessi
 	if !ok {
 		return nil, "", false, errInvalidOriginHeader
 	}
+	cwd := s.defaultCWD
+	if launchCWD, ok := ctx.Value(localConsoleCWDKey{}).(string); ok {
+		cwd = launchCWD
+	}
 	sid := strings.TrimSpace(r.Header.Get("X-Coddy-Session-ID"))
 	if sid != "" {
 		if err := session.ValidateFolderSessionID(sid); err != nil {
 			return nil, "", false, errInvalidSessionHeader
 		}
-		st2, err := s.mgr.EnsureHTTPSessionAs(ctx, sid, s.defaultCWD, origin)
+		st2, err := s.mgr.EnsureHTTPSessionAs(ctx, sid, cwd, origin)
 		if err != nil {
 			return nil, "", false, err
 		}
@@ -1342,7 +1346,7 @@ func (s *Server) resolveSession(ctx context.Context, r *http.Request) (st *sessi
 	// as an argument rather than through the manager's one-shot fields, which
 	// concurrent requests would share.
 	newID := session.NewSessionID()
-	st, err = s.mgr.EnsureHTTPSessionAs(ctx, newID, s.defaultCWD, origin)
+	st, err = s.mgr.EnsureHTTPSessionAs(ctx, newID, cwd, origin)
 	if err != nil {
 		return nil, "", false, err
 	}
