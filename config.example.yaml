@@ -134,6 +134,18 @@ providers:
   #     # env: {OPENAI_API_KEY: "${OPENAI_API_KEY}"}
   #     # process: per_session            # zcode-acp-server: one prompt at a time per process
 
+  # Cursor CLI as an ACP agent. Core ACP stays universal; Cursor's cursor/*
+  # methods load only when this row opts into the client extension.
+  # See https://coddy.dev/docs/features/acp-provider.
+  # - name: cursor
+  #   type: acp
+  #   acp:
+  #     command: agent
+  #     args: [acp]
+  #     auth_method: cursor_login
+  #     extensions: [cursor]              # required for cursor/*; other ACP rows leave unset
+  #     modes: {plan: plan, ask: ask}
+
   # OpenAI-compatible (DeepSeek, Groq, Together, etc.)
   # Use type openai and include /v1 in api_base.
   # - name: deepseek

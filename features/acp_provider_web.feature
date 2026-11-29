@@ -23,6 +23,15 @@ Feature: An ACP agent as a model behind the web UI's API
     Then the stream asked about "Agent: Write a.txt"
     And the chat's answer says the agent heard its allow option
 
+  Scenario: A command the person allowed always is not asked about again
+    Given a server whose acp row "beta" runs an agent that asks to run "make build"
+    When a chat on "beta/default" asks "build it" and the person allows the request always
+    Then the stream asked about "Agent: `make build`"
+    And the chat's answer says the agent heard its always option
+    When the same chat asks "build it again"
+    Then the stream asked about nothing
+    And the chat's answer says the agent heard its allow option
+
   Scenario: Chats on two ACP agents stream at once
     Given a server whose acp rows "alpha" and "beta" run agents that answer only 3 prompts at once
     When 3 chats on "alpha/default" and 3 on "beta/default" ask at once

@@ -134,7 +134,9 @@ function ScopedProviderPickerDialog(props: {
   // the row would save keyless with no destination, so Test and Save wait. An
   // ACP row is its command the same way.
   const apiBaseMissing = preset.id === "compatible" && !effectiveApiBase;
-  const commandMissing = preset.commandTyped === true && !command.trim();
+  const effectiveCommand = command.trim() || preset.commandDefault || "";
+  const commandMissing =
+    preset.commandTyped === true && !effectiveCommand.trim();
   const incomplete =
     apiBaseMissing || commandMissing || (selected === "kimi" && !baseDoc);
   const keyless =
@@ -147,7 +149,28 @@ function ScopedProviderPickerDialog(props: {
       !apiKey.trim() &&
       ["neuraldeep", "opencode", "devin"].includes(preset.providerType));
   const providerRow = useMemo(() => {
-    const words = command.trim().split(/\s+/).filter(Boolean);
+    const words = effectiveCommand.split(/\s+/).filter(Boolean);
+    const acp =
+      preset.commandTyped && words.length > 0
+        ? {
+            command: words[0],
+            ...(words.length > 1 ? { args: words.slice(1) } : {}),
+            ...(preset.acpAuthMethod
+              ? { auth_method: preset.acpAuthMethod }
+              : {}),
+            ...(preset.acpExtensions?.length
+              ? { extensions: [...preset.acpExtensions] }
+              : {}),
+            ...(preset.acpPlanMode || preset.acpAskMode
+              ? {
+                  modes: {
+                    ...(preset.acpPlanMode ? { plan: preset.acpPlanMode } : {}),
+                    ...(preset.acpAskMode ? { ask: preset.acpAskMode } : {}),
+                  },
+                }
+              : {}),
+          }
+        : undefined;
     return {
       name: preset.providerName,
       type: preset.providerType,
@@ -166,13 +189,11 @@ function ScopedProviderPickerDialog(props: {
       proxy,
       // An ACP agent is listed by starting it, so the probe needs the
       // command even before the row is saved.
-      ...(preset.commandTyped && words.length > 0
-        ? { acp: { command: words[0], args: words.slice(1) } }
-        : {}),
+      ...(acp ? { acp } : {}),
     };
   }, [
     apiKey,
-    command,
+    effectiveCommand,
     effectiveApiBase,
     keyless,
     preset,
@@ -275,7 +296,8 @@ function ScopedProviderPickerDialog(props: {
     setManagedLogin(false);
     setApiBase(preset.apiBase || "");
     setApiKey("");
-    setCommand("");
+    // Known ACP agents (Cursor) open with their command already filled in.
+    setCommand(preset.commandDefault || "");
     // The sign-in action is not reset here: a child effect runs before its
     // parent's, so this would wipe what the provider's field just published.
     // The field's own cleanup clears it when it unmounts.
@@ -389,7 +411,7 @@ function ScopedProviderPickerDialog(props: {
         preset,
         apiKey,
         apiBase: effectiveApiBase,
-        command,
+        command: effectiveCommand,
         proxy,
         modelId: startingModelId(preset, catalog),
         baseDoc: base,

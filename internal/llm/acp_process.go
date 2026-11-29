@@ -106,6 +106,12 @@ type acpProcess struct {
 	// permReplies holds the permission requests the router bound to a
 	// prompt, by their params, until the SDK's handler takes them.
 	permReplies map[string][]acpPermissionRoute
+	// extensions answer the methods beyond the core protocol the row opted
+	// into (providers[].acp.extensions); none for most agents. extReplies
+	// holds the requests the router bound to a prompt, by method and params,
+	// until the SDK's handler takes them.
+	extensions []ACPClientExtension
+	extReplies map[string][]acpExtRoute
 	// sent names the requests Coddy wrote (session/prompt aside, which its
 	// track follows) that the agent has not answered yet, by id; reqSeq
 	// numbers them in the order they went out. lateErrors keeps the error
@@ -170,6 +176,8 @@ func startACPProcess(ctx context.Context, spec acpSpec, log *slog.Logger) (*acpP
 		thoughtSet:   map[string]acpThoughtOwnership{},
 		prompts:      map[string]*acpPromptTrack{},
 		permReplies:  map[string][]acpPermissionRoute{},
+		extensions:   loadACPExtensions(spec.extensions, log),
+		extReplies:   map[string][]acpExtRoute{},
 		sent:         map[string]acpSentRequest{},
 		writeTimeout: acpWriteTimeout,
 		done:         make(chan struct{}),
@@ -368,6 +376,10 @@ func (p *acpProcess) route(line []byte) {
 		p.routeUpdate(m.Params)
 	case m.Method == "session/request_permission" && hasID:
 		p.routePermission(m.Params)
+	case m.Method != "" && hasID:
+		if ext := p.extensionFor(m.Method); ext != nil {
+			p.routeExtension(ext, m.Method, m.Params)
+		}
 	case m.Method == "" && hasID:
 		p.noteAnswer(m.ID, acpMessage{Result: m.Result, Error: m.Error})
 	}
@@ -385,6 +397,10 @@ func (p *acpProcess) routeUpdate(params json.RawMessage) {
 	p.noteState(n.SessionID, u)
 	p.mu.Lock()
 	if sink := p.sinks[n.SessionID]; sink != nil {
+		if u.ToolCallID != "" && len(p.extensions) > 0 {
+			// An extension request may name the call and not the session.
+			sink.noteTool(u.ToolCallID)
+		}
 		sink.push(acpEvent{update: &u})
 	}
 	p.mu.Unlock()
@@ -542,6 +558,9 @@ func (p *acpProcess) lateError(method string, after uint64) *acpRPCError {
 // session/update notifications were routed on the way in, and its
 // permission requests bound to their prompt there.
 func (p *acpProcess) handle(ctx context.Context, method string, params json.RawMessage) (any, *acpsdk.RequestError) {
+	if ext := p.extensionFor(method); ext != nil {
+		return p.handleExtension(ctx, ext, method, params)
+	}
 	switch method {
 	case "session/update":
 		return nil, nil
@@ -1124,14 +1143,20 @@ type acpEvent struct {
 	// reply takes the permission request's outcome (buffered, the first
 	// answer stands).
 	reply chan<- acpPermissionOutcome
+	// ext is a request one of the process's extensions answers.
+	ext *acpExtCall
+	// chunk is what an extension shows in the stream. It is queued with the
+	// agent's own updates, so the prompt's goroutine alone writes the stream.
+	chunk *StreamChunk
 }
 
 // actedOn reports whether the event says the agent worked on the prompt:
-// text, thought, a tool call, a plan, a permission request. A status the
-// agent sends on its own (its commands, its usage, its title, its mode) does
-// not, so a prompt that failed after one alone is still safe to send again.
+// text, thought, a tool call, a plan, a permission or an extension request.
+// A status the agent sends on its own (its commands, its usage, its title,
+// its mode) does not, so a prompt that failed after one alone is still safe
+// to send again.
 func (e acpEvent) actedOn() bool {
-	if e.permission != nil {
+	if e.permission != nil || e.ext != nil {
 		return true
 	}
 	if e.update == nil {
@@ -1144,11 +1169,26 @@ func (e acpEvent) actedOn() bool {
 	return false
 }
 
+// refuse answers what the event asks of the client when no prompt will: a
+// permission request cancelled, as the protocol asks, an extension request
+// in its extension's words.
+func (e acpEvent) refuse() {
+	if e.permission != nil {
+		answer(e.reply, acpPermissionOutcome{Outcome: "cancelled"})
+	}
+	if e.ext != nil {
+		e.ext.refuse()
+	}
+}
+
 // acpSink queues the events of one ACP session for the prompt reading them,
 // so the router never waits on a slow consumer or on a person.
 type acpSink struct {
 	mu     sync.Mutex
 	events []acpEvent
+	// tools are the tool calls the agent announced for the prompt, kept only
+	// for a process with extensions.
+	tools  map[string]struct{}
 	signal chan struct{}
 }
 
@@ -1166,6 +1206,24 @@ func (s *acpSink) wake() {
 	case s.signal <- struct{}{}:
 	default:
 	}
+}
+
+// noteTool keeps the id of a tool call the agent announced.
+func (s *acpSink) noteTool(id string) {
+	s.mu.Lock()
+	if s.tools == nil {
+		s.tools = map[string]struct{}{}
+	}
+	s.tools[id] = struct{}{}
+	s.mu.Unlock()
+}
+
+// sawTool reports whether the agent announced the tool call id.
+func (s *acpSink) sawTool(id string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, ok := s.tools[id]
+	return ok
 }
 
 // drain returns the queued events.

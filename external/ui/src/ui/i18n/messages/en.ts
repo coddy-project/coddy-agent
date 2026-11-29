@@ -850,6 +850,9 @@ export const messagesEn: Record<string, string> = {
   "settings.schema.providers.acp.auth_method.ph": "api-key",
   "settings.schema.providers.acp.auth_method.desc":
     "The authentication method Coddy passes to the ACP authenticate call after start, for an agent that refuses sessions until a client authenticates it (codex-acp: api-key). Empty: the agent's own sign-in.",
+  "settings.schema.providers.acp.extensions.label": "Client extensions",
+  "settings.schema.providers.acp.extensions.desc":
+    "Methods beyond the core protocol that Coddy answers for this agent, by the name of the extension: cursor for Cursor's agent. Empty for an agent that needs none.",
   "settings.schema.providers.acp.permissions.label":
     "Agent permission requests",
   "settings.schema.providers.acp.permissions.desc":
@@ -1421,6 +1424,8 @@ export const messagesEn: Record<string, string> = {
     "Ollama, LM Studio, DeepSeek, Groq or any endpoint of your own",
   "onboarding.provider.acp.description":
     "An agent of your own on this machine: Claude Code, Codex, Gemini",
+  "onboarding.provider.cursor.description":
+    "Cursor CLI agent on this machine (agent login first)",
   "onboarding.provider.kimi.description":
     "Kimi Code subscription or Platform API key",
   "onboarding.kimi.existingKey":

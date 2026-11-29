@@ -13,6 +13,7 @@ export type ProviderPresetId =
   | "opencode"
   | "devin"
   | "kimi"
+  | "cursor"
   | "acp";
 
 export type ProviderPreset = {
@@ -38,6 +39,13 @@ export type ProviderPreset = {
   // agent behind it signs itself in.
   commandTyped?: boolean;
   commandExample?: string;
+  // commandDefault prefills the ACP command for a known agent (Cursor).
+  commandDefault?: string;
+  // Fixed ACP row fields written alongside the command for known agents.
+  acpAuthMethod?: string;
+  acpExtensions?: string[];
+  acpPlanMode?: string;
+  acpAskMode?: string;
   multimodal: boolean;
   defaultModel: string;
   maxContextTokens?: number;
@@ -141,6 +149,22 @@ export const PROVIDER_PRESETS: [ProviderPreset, ...ProviderPreset[]] = [
     apiBaseExample: "http://127.0.0.1:11434/v1",
     multimodal: true,
     defaultModel: "custom/gpt-4o",
+  },
+  {
+    id: "cursor",
+    label: "Cursor",
+    descriptionKey: "onboarding.provider.cursor.description",
+    providerName: "cursor",
+    providerType: "acp",
+    commandTyped: true,
+    commandExample: "agent acp",
+    commandDefault: "agent acp",
+    acpAuthMethod: "cursor_login",
+    acpExtensions: ["cursor"],
+    acpPlanMode: "plan",
+    acpAskMode: "ask",
+    multimodal: false,
+    defaultModel: "cursor/default",
   },
   {
     id: "acp",
@@ -289,8 +313,9 @@ export function buildOnboardingConfig(input: {
   }
   if (preset.commandTyped) {
     // The command is what the row is: without it the agent cannot be
-    // started, so an empty answer keeps whatever the row already names.
-    const words = String(input.command || "")
+    // started, so an empty answer falls back to the preset default (Cursor)
+    // or keeps whatever the row already names.
+    const words = String(input.command || preset.commandDefault || "")
       .trim()
       .split(/\s+/)
       .filter(Boolean);
@@ -301,6 +326,15 @@ export function buildOnboardingConfig(input: {
       };
       if (words.length > 1) acp.args = words.slice(1);
       else delete acp.args;
+      if (preset.acpAuthMethod) acp.auth_method = preset.acpAuthMethod;
+      if (preset.acpExtensions?.length)
+        acp.extensions = [...preset.acpExtensions];
+      if (preset.acpPlanMode || preset.acpAskMode) {
+        const modes = object(acp.modes);
+        if (preset.acpPlanMode) modes.plan = preset.acpPlanMode;
+        if (preset.acpAskMode) modes.ask = preset.acpAskMode;
+        acp.modes = modes;
+      }
       provider.acp = acp;
     }
     delete provider.api_base;

@@ -18,8 +18,8 @@
 #
 # Variables:
 #   CODDY_BIN          the coddy binary with the console (tags cli); default: build it
-#   ACP_E2E_AGENTS     agents to try, from: claude codex opencode zcode coddy
-#                      (default: all five)
+#   ACP_E2E_AGENTS     agents to try, from: claude codex opencode zcode coddy cursor
+#                      (default: all five except cursor)
 #   ACP_E2E_<AGENT>_ENV  space-separated NAME=value pairs for that agent's acp.env,
 #                      e.g. ACP_E2E_OPENCODE_ENV="HOME=/tmp/oc XDG_CONFIG_HOME=/tmp/oc/.config"
 #   ACP_E2E_CODEX_AUTH the codex-acp authenticate method (default: api-key)
@@ -43,9 +43,9 @@ WORKSPACE="${ACP_E2E_WORKSPACE:-$WORK/ws}"
 mkdir -p "$WORKSPACE" "$WORK/home"
 AGENTS="${ACP_E2E_AGENTS:-claude codex opencode zcode coddy}"
 
-# row <name> <command> <args yaml> <plan mode> <ask mode> <auth method> <env pairs>
+# row <name> <command> <args yaml> <plan mode> <ask mode> <auth method> <env pairs> [extensions yaml]
 row() {
-  local name="$1" command="$2" args="$3" plan="$4" ask="$5" auth="$6" env="$7"
+  local name="$1" command="$2" args="$3" plan="$4" ask="$5" auth="$6" env="$7" extensions="${8:-}"
   {
     echo "  - name: $name"
     echo "    type: acp"
@@ -53,6 +53,7 @@ row() {
     echo "      command: \"$command\""
     echo "      args: $args"
     [[ -n "$auth" ]] && echo "      auth_method: $auth"
+    [[ -n "$extensions" ]] && echo "      extensions: $extensions"
     echo "      modes: {plan: $plan, ask: $ask}"
     if [[ -n "$env" ]]; then
       echo "      env:"
@@ -84,6 +85,10 @@ for agent in $AGENTS; do
     coddy)
       [[ -n "${ACP_E2E_CHILD_CODDY_HOME:-}" ]] || { echo "skip coddy: set ACP_E2E_CHILD_CODDY_HOME to a home with a model of its own"; continue; }
       row coddy "$CODDY_BIN" "[acp]" plan ask "" "CODDY_HOME=$ACP_E2E_CHILD_CODDY_HOME ${ACP_E2E_CODDY_ENV:-}" ;;
+    cursor)
+      command -v agent >/dev/null || { echo "skip cursor: agent not on PATH"; continue; }
+      # extensions: [cursor] is required; core ACP never infers it from auth_method.
+      row cursor agent "[acp]" plan ask cursor_login "${ACP_E2E_CURSOR_ENV:-}" "[cursor]" ;;
     *) echo "unknown agent $agent" >&2; exit 2 ;;
   esac
   tried+=("$agent")

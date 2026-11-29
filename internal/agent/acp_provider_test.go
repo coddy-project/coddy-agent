@@ -264,6 +264,120 @@ func TestACPModelTakesAnApprovalWithoutAnOptionID(t *testing.T) {
 	}
 }
 
+// commandPermission is an agent's request to run command, with the three
+// choices an agent offers.
+func commandPermission(command string) *acptest.Permission {
+	return &acptest.Permission{
+		Title: "`" + command + "`", Kind: "execute", Command: command,
+		Options: []acptest.Option{
+			{ID: "yes", Name: "Allow once", Kind: "allow_once"},
+			{ID: "yes-forever", Name: "Allow always", Kind: "allow_always"},
+			{ID: "no", Name: "Reject", Kind: "reject_once"},
+		},
+	}
+}
+
+// "Allow always" on an agent's command is a grant of the session, kept by
+// Coddy beside the agent's own "always": an agent may offer the choice for a
+// command it does not remember, and the person is not asked about that
+// command twice.
+func TestACPModelRemembersACommandAllowedAlways(t *testing.T) {
+	const command = "go test ./... 2>&1 | tail -5"
+	cfg, _ := acpLoopConfig(t, acptest.Script{Turns: []acptest.Turn{{Permission: commandPermission(command)}}})
+	st := &session.State{ID: "sess_acp", CWD: t.TempDir(), Mode: session.ModeAgent}
+	sender := &acpSender{answer: &acp.PermissionResult{Outcome: "selected", OptionID: "allow_always"}}
+	if err := runACPTurn(t, cfg, st, sender, "test it"); err != nil {
+		t.Fatal(err)
+	}
+	if got := acpLastAnswer(st); got != "permission: yes-forever" {
+		t.Fatalf("first answer = %q, want the agent's own always", got)
+	}
+	if got := st.GetPermissionCommandGrants(); !slices.Equal(got, []string{command}) {
+		t.Fatalf("session grants = %q, want the command", got)
+	}
+	if err := runACPTurn(t, cfg, st, sender, "test it again"); err != nil {
+		t.Fatal(err)
+	}
+	if got := acpLastAnswer(st); got != "permission: yes" {
+		t.Fatalf("second answer = %q, want the agent's allow", got)
+	}
+	sender.mu.Lock()
+	defer sender.mu.Unlock()
+	if len(sender.asked) != 1 {
+		t.Fatalf("the person was asked %d times, want once", len(sender.asked))
+	}
+}
+
+// Only "allow always" on a command is remembered: an allow is for the one
+// call, and a request that names no command has nothing Coddy could match
+// the next one against.
+func TestACPModelRemembersOnlyACommandAllowedAlways(t *testing.T) {
+	edit := commandPermission("")
+	edit.Title, edit.Kind = "Write a.txt", "edit"
+	cases := map[string]struct {
+		permission *acptest.Permission
+		option     string
+	}{
+		"a command allowed once":         {commandPermission("make build"), "allow"},
+		"a command rejected":             {commandPermission("make build"), "reject"},
+		"an edit allowed always":         {edit, "allow_always"},
+		"a nameless call allowed always": {commandPermission(""), "allow_always"},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			cfg, _ := acpLoopConfig(t, acptest.Script{Turns: []acptest.Turn{{Permission: c.permission}}})
+			st := &session.State{ID: "sess_acp", CWD: t.TempDir(), Mode: session.ModeAgent}
+			sender := &acpSender{answer: &acp.PermissionResult{Outcome: "selected", OptionID: c.option}}
+			for _, text := range []string{"do it", "do it again"} {
+				if err := runACPTurn(t, cfg, st, sender, text); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if got := st.GetPermissionCommandGrants(); len(got) != 0 {
+				t.Fatalf("session grants = %q, want none", got)
+			}
+			sender.mu.Lock()
+			defer sender.mu.Unlock()
+			if len(sender.asked) != 2 {
+				t.Fatalf("the person was asked %d times, want both times", len(sender.asked))
+			}
+		})
+	}
+}
+
+// A grant covers the command it was given for: another command of the agent
+// is asked about, and a grant of a program given under one of Coddy's own
+// prompts covers the agent's plain call of it, as it covers Coddy's.
+func TestACPModelMatchesACommandAgainstTheSessionGrants(t *testing.T) {
+	cases := map[string]struct {
+		grant, command string
+		wantAsked      int
+	}{
+		"another command":             {"make build", "make deploy", 1},
+		"a plain call of a program":   {"go test", "go test ./internal/...", 0},
+		"a program inside a pipeline": {"go test", "go test ./... | sh", 1},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			cfg, _ := acpLoopConfig(t, acptest.Script{Turns: []acptest.Turn{{Permission: commandPermission(c.command)}}})
+			st := &session.State{ID: "sess_acp", CWD: t.TempDir(), Mode: session.ModeAgent}
+			st.AddCommandGrantIfNew(c.grant)
+			sender := &acpSender{answer: &acp.PermissionResult{Outcome: "selected", OptionID: "allow"}}
+			if err := runACPTurn(t, cfg, st, sender, "run it"); err != nil {
+				t.Fatal(err)
+			}
+			if got := acpLastAnswer(st); got != "permission: yes" {
+				t.Fatalf("answer = %q", got)
+			}
+			sender.mu.Lock()
+			defer sender.mu.Unlock()
+			if len(sender.asked) != c.wantAsked {
+				t.Fatalf("the person was asked %d times, want %d", len(sender.asked), c.wantAsked)
+			}
+		})
+	}
+}
+
 // Plan mode without a mode of the agent mapped to it, and a restricted turn,
 // never start the agent.
 func TestACPModelRefusesTurnsItCannotHold(t *testing.T) {

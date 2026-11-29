@@ -28,6 +28,7 @@ Coddy advertises the parameterized model picker capability (`clientCapabilities.
 | OpenCode | `opencode`, `[acp]` | OpenCode's own providers | `plan` |
 | ZCode | `zcode-acp-server` (with `process: per_session`) | ZCode's own provider file | `plan` |
 | Coddy | `coddy`, `[acp]` | its own `config.yaml` (give it a `CODDY_HOME` of its own in `env`) | `plan` / `ask` |
+| Cursor | `agent`, `[acp]` (with `extensions: [cursor]`) | `auth_method: cursor_login`, after `agent login` in a terminal | `plan` / `ask` |
 
 Another Coddy as the agent reads a `config.yaml` of its own and offers the models listed there. The screenshots on this page run this row.
 
@@ -52,7 +53,8 @@ The other keys of the `acp` block:
 
 - `env` - variables added to the environment the agent starts with. The agent inherits Coddy's environment, so an `ANTHROPIC_API_KEY` or `OPENAI_API_KEY` Coddy has may take precedence over the agent's own login; set the variable here, to a value or to an empty string, to choose what the agent sees.
 - `cwd` - a fixed folder for the agent and every session it opens. When it is empty, each session opens in the workspace of the Coddy session it serves. `${CWD}` in any value is that workspace, and the agent is then started once per workspace.
-- `auth_method` - the id of the authentication method Coddy passes to the ACP `authenticate` call after the agent starts, for an agent that refuses sessions until a client authenticates it. `codex-acp` with an API key needs `api-key`.
+- `auth_method` - the id of the authentication method Coddy passes to the ACP `authenticate` call after the agent starts, for an agent that refuses sessions until a client authenticates it. `codex-acp` with an API key needs `api-key`. Cursor needs `cursor_login`.
+- `extensions` - the client extensions Coddy loads for this agent, by name: `cursor` for Cursor's `cursor/*` methods. Coddy never picks one from `auth_method` or the command, so a row that lists none runs on the core protocol alone. See [Client extensions](#client-extensions).
 - `permissions` - `ask` (default), `allow` or `deny`, see [Permissions](#permissions).
 - `modes` - the agent's own mode for each Coddy mode, see [Plan and ask mode](#plan-and-ask-mode).
 - `process` - `shared` (default) or `per_session`, see [The agent process](#the-agent-process).
@@ -106,7 +108,7 @@ When the agent asks before it runs one of its tools, `acp.permissions` decides t
 
 *The agent asks to write a file: the prompt stands under the call's row, as it does for Coddy's own tools.*
 
-A request nobody answers is refused, not cancelled, so the agent goes on with its turn. Allow always is the agent's own "always": the agent keeps it on its own side, not Coddy.
+A request nobody answers is refused, not cancelled, so the agent goes on with its turn. Allow always is the agent's own "always": the agent keeps it on its own side. For a request to run a shell command Coddy keeps the choice with the session as well, among the grants its own `run_command` is checked against: when the agent asks about that command again, Coddy allows it without a prompt.
 
 The Telegram bot approves the tool calls of its chat agent without asking, since the admin who set the bot up decided that. An agent's request is not one of them, so the bot asks in the chat with buttons, as it does for a subagent, and the tap decides.
 
@@ -154,6 +156,40 @@ A logical model of the row is a model of the composer's selector like any other,
 *The model selector with the two logical models of the `coddy` row.*
 
 `coddy --dry-run` starts each agent, opens a session to read its models, checks that the configured model ids are among them, accepts a serialized variant id when the agent offers its base model, and warns about a missing `modes.plan` or `modes.ask`.
+
+## Client extensions
+
+An agent may ask its client for more than the Agent Client Protocol names. Coddy answers such methods through client extensions, and an agent gets only the ones its row lists in `acp.extensions`. A row without the key runs on the core protocol alone: Coddy answers every other method with method-not-found. Coddy logs a name it does not know when the agent starts and loads nothing for it.
+
+Coddy answers the extension requests of a prompt one at a time, in the order the agent sent them, so a todo list the agent reports twice is applied in that order. While a request waits for your answer, the agent does not count as silent. When the prompt ends, Coddy cancels the requests that still wait, after giving the ones the agent sent right before its answer two seconds to finish.
+
+Coddy ships one extension, `cursor`, for Cursor's `agent acp`.
+
+| Method | What Coddy does with it |
+| --- | --- |
+| `cursor/ask_question` | asks you in the session's question prompt and returns your choice |
+| `cursor/create_plan` | saves the plan as a plan file of the session, shows its steps as the session's plan and accepts it without asking |
+| `cursor/update_todos` | replaces the steps of the session's plan, or merges into them when the agent asks for a merge |
+| `cursor/task` | shows the task the agent handed to its subagent as a row of the answer |
+| `cursor/generate_image` | shows the image in the answer, or a row with the file's path when the image cannot be read |
+
+```yaml
+providers:
+  - name: cursor
+    type: acp
+    acp:
+      command: agent
+      args: [acp]
+      auth_method: cursor_login
+      extensions: [cursor]   # required for cursor/*; other ACP rows leave unset
+      modes: {plan: plan, ask: ask}
+models:
+  - model: cursor/default
+```
+
+Run `agent login` once before the first session. The first-run picker of the web UI and of the console writes this row from its **Cursor** card.
+
+An extension is a Go type that implements `llm.ACPClientExtension` and registers its name with `llm.RegisterACPClientExtension` (`internal/llm/acp_ext.go`). `internal/agent/acp_extensions.go` lists the extensions the binary carries.
 
 ## Troubleshooting
 

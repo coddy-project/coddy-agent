@@ -869,6 +869,9 @@ export const messagesRu: Record<string, string> = {
   "settings.schema.providers.acp.auth_method.ph": "api-key",
   "settings.schema.providers.acp.auth_method.desc":
     "Способ аутентификации, который Coddy передаёт в вызов ACP authenticate после запуска. Он нужен агенту, который без этого не открывает сессии (для codex-acp - api-key). Пусто - агент входит сам.",
+  "settings.schema.providers.acp.extensions.label": "Клиентские расширения",
+  "settings.schema.providers.acp.extensions.desc":
+    "Методы сверх основного протокола, на которые Coddy отвечает этому агенту, по имени расширения: cursor для агента Cursor. Пусто - агенту расширения не нужны.",
   "settings.schema.providers.acp.permissions.label":
     "Запросы разрешений агента",
   "settings.schema.providers.acp.permissions.desc":
@@ -1457,7 +1460,9 @@ export const messagesRu: Record<string, string> = {
   "onboarding.provider.compatible.description":
     "Llama.cpp, Ollama, LM Studio, DeepSeek, Groq или другой совместимый API-провайдер",
   "onboarding.provider.acp.description":
-    "Свой агент на этой машине: ClaudeCode, Codex, Gemini, Cursor, Qwen...",
+    "Свой агент на этой машине: Claude Code, Codex, Gemini, Qwen...",
+  "onboarding.provider.cursor.description":
+    "Агент Cursor CLI на этой машине (сначала agent login)",
   "onboarding.provider.kimi.description":
     "Подписка Kimi Code или ключ API платформы",
   "onboarding.kimi.existingKey":
