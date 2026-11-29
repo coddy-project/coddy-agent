@@ -466,6 +466,9 @@ export async function consumeComposerSseReader(
   // The reasoning row the model call in flight wrote, if any: the call's
   // token_usage, which follows it, puts what its reasoning cost there.
   let callThinkingId: string | null = null;
+  // Rows inserted above text already on screen are not the start of a new
+  // reasoning part. A later independent row still parts an ACP agent's answer.
+  const thinkingAttachedLate = new Set<string>();
   const appendThinking = (delta: string) => {
     const freezeAt = eventNow();
     if (!activeThinkingId) {
@@ -489,10 +492,31 @@ export async function consumeComposerSseReader(
       let next: TranscriptItem[];
       if (known) {
         next = prev;
+      } else if (!assistantSegmentDirty) {
+        // Reasoning that arrives after answer text belongs to that answer. Put
+        // its disclosure above the existing bubble and keep subsequent deltas
+        // in the same Markdown document instead of rotating the bubble.
+        const answerIdx = prev.findIndex(
+          (it) =>
+            it.type === "assistant_message" && it.id === currentAssistantId,
+        );
+        next = [...prev];
+        const hasIndependentThinking = prev
+          .slice(0, Math.max(0, answerIdx))
+          .some(
+            (it) =>
+              it.type === "thinking" && !thinkingAttachedLate.has(it.id),
+          );
+        if (answerIdx >= 0 && !hasIndependentThinking) {
+          next.splice(answerIdx, 0, newRow);
+          thinkingAttachedLate.add(id);
+        } else {
+          next.push(newRow);
+          assistantSegmentDirty = true;
+        }
       } else {
-        // Append thinking at the end (arrival order); text after it opens a
-        // new assistant segment below, keeping the live order chronological.
-        assistantSegmentDirty = true;
+        // A tool call or another chronological row already closed the answer:
+        // reasoning lands below it and the next text still opens a new bubble.
         next = [...prev, newRow];
       }
       next = next.map((it) =>
@@ -1362,6 +1386,13 @@ export async function consumeComposerSseReader(
                 finishedAtMs: now,
                 ...(images !== undefined ? { images } : {}),
                 ...(artifacts !== undefined ? { artifacts } : {}),
+              });
+            } else if (status === "pending") {
+              // A pending update replayed from the tail is a progress ping,
+              // not a new start: keep the start time of the existing row.
+              toolQueue.push({
+                toolCallId: u.toolCallId,
+                status,
               });
             } else {
               toolQueue.push({
