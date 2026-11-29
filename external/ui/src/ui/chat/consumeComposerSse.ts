@@ -504,8 +504,7 @@ export async function consumeComposerSseReader(
         const hasIndependentThinking = prev
           .slice(0, Math.max(0, answerIdx))
           .some(
-            (it) =>
-              it.type === "thinking" && !thinkingAttachedLate.has(it.id),
+            (it) => it.type === "thinking" && !thinkingAttachedLate.has(it.id),
           );
         if (answerIdx >= 0 && !hasIndependentThinking) {
           next.splice(answerIdx, 0, newRow);

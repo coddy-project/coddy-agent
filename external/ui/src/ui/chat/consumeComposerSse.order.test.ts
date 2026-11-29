@@ -987,10 +987,7 @@ test("late reasoning moves above the answer without splitting its text", async (
       `data: [DONE]\n\n`,
   );
 
-  expect(items.map((it) => it.type)).toEqual([
-    "thinking",
-    "assistant_message",
-  ]);
+  expect(items.map((it) => it.type)).toEqual(["thinking", "assistant_message"]);
   expect(items[1]).toMatchObject({
     content: "The answer starts and finishes on the same line.",
   });
