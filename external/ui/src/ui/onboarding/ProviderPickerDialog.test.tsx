@@ -619,7 +619,9 @@ describe("ProviderPickerDialog", () => {
     // Its account sign-in is the one on screen, so the dialog configures
     // NeuralDeep without a card being clicked first; the endpoint it opens on
     // is a refinement and lives in the fold.
-    expect(await screen.findByTestId("neuraldeep-auth-field")).toBeTruthy();
+    expect(await screen.findByTestId("provider-sign-in")).toHaveTextContent(
+      "Sign In with NeuralDeep",
+    );
   });
 
   it("goes straight to the models of a Codex this machine already signed in to", async () => {
@@ -861,21 +863,15 @@ describe("ProviderPickerDialog", () => {
     ).toBe(true);
   });
 
-  it("puts the endpoint in the fold where a preset has one, and in the form where it does not", async () => {
+  it("keeps the NeuralDeep region in the main form", async () => {
     renderPicker();
-    // NeuralDeep opens on its own hub, so the choice is a refinement: it
-    // lives in the fold, mounted but hidden until the legend is pressed.
-    const fold = screen.getByTestId("provider-advanced");
-    expect(
-      fold.querySelector(".settings-form-group-body")?.hasAttribute("hidden"),
-    ).toBe(true);
-    fireEvent.click(screen.getByTestId("provider-advanced-toggle"));
-    const advanced = screen.getByTestId("provider-advanced");
-    expect(
-      advanced.contains(
-        await screen.findByTestId("provider-neuraldeep-domain"),
-      ),
-    ).toBe(true);
+    const region = screen.getByRole("combobox", { name: "Region" });
+    expect(screen.getByTestId("provider-advanced").contains(region)).toBe(
+      false,
+    );
+    fireEvent.click(region);
+    fireEvent.mouseDown(screen.getByRole("option", { name: "International" }));
+    expect(region).toHaveValue("International");
 
     // The compatible preset has no endpoint at all and Save waits for one, so
     // its field cannot be behind a fold.
@@ -887,6 +883,149 @@ describe("ProviderPickerDialog", () => {
       (screen.getByTestId("provider-save") as HTMLButtonElement).disabled,
     ).toBe(true);
   });
+
+  it.each([
+    [
+      "en",
+      "Region",
+      "International",
+      "Waiting for confirmation from NeuralDeep…",
+      "Cancel sign-in",
+    ],
+    [
+      "ru",
+      "Регион",
+      "Международный",
+      "Ждём подтверждения от NeuralDeep…",
+      "Отменить вход",
+    ],
+  ] as const)(
+    "NeuralDeep first run offers one pending action (%s)",
+    async (locale, region, international, waiting, cancel) => {
+      initLocale(locale);
+      const fallback = fetchMock.getMockImplementation()!;
+      const endpoint = "/coddy/providers/neuraldeep/neuraldeep-auth";
+      fetchMock.mockImplementation((url, init) => {
+        if (url === `${endpoint}/device` && init?.method === "POST") {
+          return Response.json({
+            login_id: "nd-login",
+            user_code: "MOCK-CODE",
+            status: "pending",
+            verification_url:
+              "https://hub.neuraldeep.tech/app/device?code=MOCK-CODE",
+          });
+        }
+        if (url === `${endpoint}/device/nd-login`) {
+          return init?.method === "DELETE"
+            ? new Response(null, { status: 204 })
+            : Response.json({ status: "pending" });
+        }
+        if (String(url).startsWith(`${endpoint}?`))
+          return Response.json({ connected: false });
+        return fallback(url, init);
+      });
+      const open = vi.spyOn(window, "open").mockReturnValue(null);
+      renderPicker();
+      fireEvent.click(screen.getByRole("combobox", { name: region }));
+      fireEvent.mouseDown(screen.getByRole("option", { name: international }));
+      fireEvent.click(screen.getByTestId("provider-sign-in"));
+      expect(await screen.findByDisplayValue("MOCK-CODE")).toHaveAttribute(
+        "readonly",
+      );
+      expect(screen.getAllByText(waiting)).toHaveLength(1);
+      expect(screen.queryByTestId("provider-save")).toBeNull();
+      expect(open).toHaveBeenCalledWith(
+        "https://hub.neuraldeep.tech/app/device?code=MOCK-CODE",
+        "_blank",
+        "noopener,noreferrer",
+      );
+      fireEvent.click(screen.getByRole("button", { name: cancel }));
+      expect(await screen.findByTestId("provider-sign-in")).toBeEnabled();
+      expect(screen.queryByDisplayValue("MOCK-CODE")).toBeNull();
+      expect(
+        fetchMock.mock.calls
+          .filter(([, init]) => init?.method === "DELETE")
+          .map(([url]) => url),
+      ).toEqual([`${endpoint}/device/nd-login`]);
+      expect(
+        fetchMock.mock.calls.some(([, init]) => init?.method === "PUT"),
+      ).toBe(false);
+    },
+  );
+
+  it.each(["region", "provider"] as const)(
+    "abandons NeuralDeep on a %s switch without saving a late response",
+    async (change) => {
+      const fallback = fetchMock.getMockImplementation()!;
+      const endpoint = "/coddy/providers/neuraldeep/neuraldeep-auth";
+      const device = `${endpoint}/device`;
+      const path = `${device}/nd-original`;
+      const late = deferredResponse();
+      const started = () =>
+        Response.json({
+          login_id: "nd-original",
+          user_code: "MOCK-CODE",
+          status: "pending",
+          verification_url:
+            "https://hub.neuraldeep.ru/app/device?code=MOCK-CODE",
+        });
+      fetchMock.mockImplementation((url, init) => {
+        if (url === device && init?.method === "POST")
+          return change === "provider" ? late.promise : started();
+        if (url === path)
+          return init?.method === "DELETE"
+            ? new Response(null, { status: 204 })
+            : late.promise;
+        if (String(url).startsWith(`${endpoint}?`))
+          return Response.json({ connected: false });
+        return fallback(url, init);
+      });
+      const open = vi.spyOn(window, "open").mockReturnValue(null);
+      const onSaved = renderPicker();
+      fireEvent.click(screen.getByTestId("provider-sign-in"));
+      if (change === "region") {
+        await screen.findByDisplayValue("MOCK-CODE");
+        await waitFor(() =>
+          expect(fetchMock).toHaveBeenCalledWith(
+            path,
+            expect.objectContaining({ method: "GET" }),
+          ),
+        );
+        fireEvent.click(screen.getByRole("combobox", { name: "Region" }));
+        fireEvent.mouseDown(
+          screen.getByRole("option", { name: "International" }),
+        );
+        await act(async () =>
+          late.resolve(Response.json({ status: "completed" })),
+        );
+        expect(screen.queryByTestId("provider-save")).toBeNull();
+      } else {
+        fireEvent.click(screen.getByTestId("provider-card-openai"));
+        await act(async () => late.resolve(started()));
+        expect(open).not.toHaveBeenCalled();
+      }
+      await waitFor(() =>
+        expect(
+          fetchMock.mock.calls
+            .filter(([, init]) => init?.method === "DELETE")
+            .map(([url]) => url),
+        ).toEqual([path]),
+      );
+      expect(
+        fetchMock.mock.calls.filter(
+          ([url, init]) => url === device && init?.method === "POST",
+        ),
+      ).toHaveLength(1);
+      expect(
+        fetchMock.mock.calls.some(
+          ([url, init]) =>
+            url === "/coddy/providers/models" || init?.method === "PUT",
+        ),
+      ).toBe(false);
+      expect(screen.queryByDisplayValue("MOCK-CODE")).toBeNull();
+      expect(onSaved).not.toHaveBeenCalled();
+    },
+  );
 
   it("shows the wait as a line where the button was", async () => {
     renderPicker();

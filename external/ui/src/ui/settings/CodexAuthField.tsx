@@ -5,8 +5,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { copyText } from "../clipboard";
-import { IconCheck, IconCopy } from "./icons";
+import { ProviderDeviceCode } from "./ProviderDeviceCode";
 import { responseError } from "./apiError";
 import { FieldLabel } from "./FieldHint";
 import type { OverrideTexts } from "./settingsSections";
@@ -357,7 +356,7 @@ function CodexAuthRow(props: Props) {
   const actionLabel = pending
     ? t("codexAuth.waitingForChatGpt")
     : refreshRequired
-      ? t("codexAuth.retryStatus")
+      ? t("providerAuth.retryStatus")
       : retry
         ? t("codexAuth.retrySignIn")
         : cli
@@ -408,7 +407,8 @@ function CodexAuthRow(props: Props) {
         </p>
       ) : null}
       {login ? (
-        <CodexDeviceCode
+        <ProviderDeviceCode
+          openLabel={t("codexAuth.openSignInPage")}
           key={login.id}
           code={login.code}
           url={login.url}
@@ -455,115 +455,5 @@ function CodexAuthRow(props: Props) {
         </p>
       ) : null}
     </div>
-  );
-}
-
-function CodexDeviceCode({
-  code,
-  url,
-  cancelling,
-  onCancel,
-}: {
-  code: string;
-  url: string;
-  cancelling: boolean;
-  onCancel: () => void;
-}) {
-  const { t } = useT();
-  const [copyState, setCopyState] = useState<"" | "copied" | "failed">("");
-  const version = useRef(0);
-  useLayoutEffect(
-    () => () => {
-      version.current++;
-    },
-    [],
-  );
-  const copy = async () => {
-    const current = ++version.current;
-    setCopyState("");
-    const ok = await copyText(code);
-    // Reinsert the announcement in a separate task so repeating a successful
-    // copy changes the live region even when the clipboard resolves immediately.
-    window.setTimeout(() => {
-      if (version.current === current) setCopyState(ok ? "copied" : "failed");
-    }, 0);
-  };
-  return (
-    <>
-      <div className="provider-auth__device-row">
-        <div className="browser-setup-field">
-          <input
-            className="settings-input browser-setup-value"
-            aria-label={t("codexAuth.deviceCode")}
-            value={code}
-            size={code.length}
-            readOnly
-            spellCheck={false}
-          />
-          <span className="browser-setup-actions">
-            <button
-              type="button"
-              className="browser-setup-icon"
-              aria-label={t("codexAuth.copyCode")}
-              title={t("codexAuth.copyCode")}
-              onClick={() => void copy()}
-            >
-              {copyState === "copied" ? <IconCheck /> : <IconCopy />}
-            </button>
-          </span>
-        </div>
-        <a
-          className="settings-btn settings-btn-icon"
-          href={url}
-          target="_blank"
-          rel="noopener noreferrer"
-          title={t("codexAuth.openSignInPage")}
-          aria-label={t("codexAuth.openSignInPage")}
-        >
-          <svg
-            width="15"
-            height="15"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.9"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            aria-hidden="true"
-          >
-            <path d="M14 3h7v7m0-7L10 14m0-9H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-5" />
-          </svg>
-        </a>
-        <button
-          type="button"
-          className="settings-btn settings-btn-icon"
-          title={t("codexAuth.cancel")}
-          aria-label={t("codexAuth.cancel")}
-          disabled={cancelling}
-          onClick={onCancel}
-        >
-          <svg
-            width="15"
-            height="15"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.9"
-            strokeLinecap="round"
-            aria-hidden="true"
-          >
-            <path d="M5 5l14 14M19 5L5 19" />
-          </svg>
-        </button>
-      </div>
-      <span className="sr-only" role="status">
-        {copyState === "copied" ? t("providerAuth.codeCopied") : ""}
-      </span>
-      {copyState === "failed" ? (
-        <p className="settings-error" role="alert">
-          {t("codexAuth.copyFailed")}
-        </p>
-      ) : null}
-    </>
   );
 }

@@ -359,7 +359,10 @@ export const SETTINGS_TEXTS = {
     label: "settings.providerProxy.ignoreSystem",
     desc: "settings.gatewayProxy.ignoreSystemDesc",
   },
-  neuralDeepApiBase: { desc: "neuralDeepApiBase.description" },
+  neuralDeepApiBase: {
+    label: "neuralDeepApiBase.label",
+    desc: "neuralDeepApiBase.description",
+  },
   neuralDeepAccount: {
     label: "neuralDeepAuth.fieldLabel",
     desc: "neuralDeepAuth.description",

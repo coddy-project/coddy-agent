@@ -3,7 +3,12 @@ import { useT } from "../i18n/I18nProvider";
 import { errorMessage } from "../settings/apiError";
 import { CollapsibleFieldset } from "../settings/SchemaForm";
 import { CodexAuthField } from "../settings/CodexAuthField";
+import { NeuralDeepRegionField } from "../settings/NeuralDeepRegionField";
 import { NeuralDeepAuthField } from "../settings/NeuralDeepAuthField";
+import {
+  NeuralDeepCleanupNotice,
+  NeuralDeepCleanupScope,
+} from "../settings/NeuralDeepAttemptCleanup";
 import { KimiAuthField } from "../settings/KimiAuthField";
 import { OpenCodeAuthField } from "../settings/OpenCodeAuthField";
 import {
@@ -14,7 +19,6 @@ import { DevinAuthField } from "../settings/DevinAuthField";
 import {
   buildOnboardingConfig,
   startingModelId,
-  NEURALDEEP_API_BASE_OPTIONS,
   OPENCODE_API_BASE_OPTIONS,
   PROVIDER_PRESETS,
   type ProviderPresetId,
@@ -45,7 +49,17 @@ function EyeIcon({ off }: { off: boolean }) {
   );
 }
 
-export function ProviderPickerDialog(props: {
+export function ProviderPickerDialog(
+  props: Parameters<typeof ScopedProviderPickerDialog>[0],
+) {
+  return (
+    <NeuralDeepCleanupScope>
+      <ScopedProviderPickerDialog {...props} />
+    </NeuralDeepCleanupScope>
+  );
+}
+
+function ScopedProviderPickerDialog(props: {
   open: boolean;
   onSaved: () => void;
   onSkip: () => void;
@@ -490,29 +504,22 @@ export function ProviderPickerDialog(props: {
   const keyIsAdvanced =
     !preset.commandTyped &&
     ["neuraldeep", "opencode", "devin"].includes(preset.providerType);
-  // A preset with endpoints of its own opens on the right one, so the choice
-  // is a refinement, not a question of the first run: it sits in the fold
-  // with the key and the proxy. The compatible preset is the exception - it
-  // has no endpoint at all and Save waits for one - so that field stays in
-  // the form where it cannot be missed.
+  const changeApiBase = (value: string) => {
+    setApiBase(value);
+    setManagedLogin(false);
+    resetModels();
+  };
   const apiBaseField =
-    selected === "neuraldeep" || selected === "opencode" ? (
+    selected === "opencode" ? (
       <label className="provider-picker-field">
         <span>{t("onboarding.apiBase")}</span>
         <select
           className="provider-picker-input"
           value={effectiveApiBase}
-          onChange={(event) => {
-            setApiBase(event.target.value);
-            setManagedLogin(false);
-            resetModels();
-          }}
-          data-testid={`provider-${selected}-domain`}
+          onChange={(event) => changeApiBase(event.target.value)}
+          data-testid="provider-opencode-domain"
         >
-          {(selected === "neuraldeep"
-            ? NEURALDEEP_API_BASE_OPTIONS
-            : OPENCODE_API_BASE_OPTIONS
-          ).map((option) => (
+          {OPENCODE_API_BASE_OPTIONS.map((option) => (
             <option key={option.value} value={option.value}>
               {t(option.labelKey)}
             </option>
@@ -557,7 +564,9 @@ export function ProviderPickerDialog(props: {
   // credential and does not want the account flow, so the action goes back to
   // Save. An explicit key wins over a stored login everywhere else too.
   const signInKey =
-    apiKey.trim() && !(selected === "kimi" && kimiMode === "subscription")
+    apiKey.trim() &&
+    !(selected === "kimi" && kimiMode === "subscription") &&
+    !(selected === "neuraldeep" && signInAction?.pending)
       ? null
       : signInAction;
 
@@ -683,17 +692,25 @@ export function ProviderPickerDialog(props: {
           )}
 
           {selected === "neuraldeep" ? (
-            <NeuralDeepAuthField
-              providerName={preset.providerName}
-              hasExplicitKey={apiKey.trim() !== ""}
-              apiBase={effectiveApiBase}
-              proxy={proxy}
-              texts={{ primary: "", second: "" }}
-              onConnectedChange={setManagedLogin}
-              action={setSignInAction}
-              hideAction
-              accountOnly
-            />
+            <>
+              <NeuralDeepRegionField
+                texts={{ primary: t("neuralDeepApiBase.label") }}
+                value={effectiveApiBase}
+                onChange={changeApiBase}
+                testid="provider-neuraldeep-domain"
+              />
+              <NeuralDeepAuthField
+                providerName={preset.providerName}
+                hasExplicitKey={apiKey.trim() !== ""}
+                apiBase={effectiveApiBase}
+                proxy={proxy}
+                texts={{ primary: "", second: "" }}
+                onConnectedChange={setManagedLogin}
+                action={setSignInAction}
+                hideAction
+                accountOnly
+              />
+            </>
           ) : null}
           {selected === "opencode" ? (
             <OpenCodeAuthField
@@ -806,6 +823,7 @@ export function ProviderPickerDialog(props: {
               {error}
             </div>
           ) : null}
+          <NeuralDeepCleanupNotice />
           {baseLoadFailed ? (
             <button
               type="button"

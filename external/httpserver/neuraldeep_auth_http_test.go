@@ -51,8 +51,8 @@ func TestNeuralDeepAuthDeviceHTTPFlow(t *testing.T) {
 		case "/api/cli/device/start":
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"device_code": "dev-http", "user_code": "BCDF-2345",
-				"verification_uri":          "http://hub/app/device",
-				"verification_uri_complete": "http://hub/app/device?code=BCDF-2345",
+				"verification_uri":          "https://hub.neuraldeep.ru/app/device",
+				"verification_uri_complete": "https://hub.neuraldeep.ru/app/device?code=BCDF-2345",
 				"interval":                  0, "expires_in": 900,
 			})
 		case "/api/cli/device/token":
@@ -87,7 +87,7 @@ func TestNeuralDeepAuthDeviceHTTPFlow(t *testing.T) {
 	if err := json.NewDecoder(startRes.Body).Decode(&start); err != nil {
 		t.Fatal(err)
 	}
-	if start.LoginID == "" || start.UserCode != "BCDF-2345" || start.VerificationURL != "http://hub/app/device?code=BCDF-2345" {
+	if start.LoginID == "" || start.UserCode != "BCDF-2345" || start.VerificationURL != "https://hub.neuraldeep.ru/app/device?code=BCDF-2345" {
 		t.Fatalf("unexpected start response: %+v", start)
 	}
 
@@ -181,7 +181,7 @@ func TestNeuralDeepAuthDeviceLoginDrains(t *testing.T) {
 		case "/api/cli/device/start":
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"device_code": "dev-drain", "user_code": "DRAI-NNNN",
-				"verification_uri": "http://hub/app/device", "interval": 0, "expires_in": 900,
+				"verification_uri": "https://hub.neuraldeep.ru/app/device", "interval": 0, "expires_in": 900,
 			})
 		case "/api/cli/device/token":
 			polls.Add(1)
@@ -292,12 +292,14 @@ func TestNeuralDeepAuthDeviceHonorsSelectedEndpoint(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("NEURALDEEP_API_KEY", "")
 	t.Setenv(llm.EnvNeuralDeepHubURL, "")
+	var selectedHub atomic.Value
+	selectedHub.Store("https://hub.neuraldeep.ru")
 	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/api/cli/device/start":
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"device_code": "dev-sel", "user_code": "SELX-0001",
-				"verification_uri": "http://hub/app/device", "interval": 0, "expires_in": 900,
+				"verification_uri": selectedHub.Load().(string) + "/app/device", "interval": 0, "expires_in": 900,
 			})
 		case "/api/cli/device/token":
 			// Never completes: the wait is drained with the server.
@@ -315,6 +317,7 @@ func TestNeuralDeepAuthDeviceHonorsSelectedEndpoint(t *testing.T) {
 	srv.neuralDeepHubFor = func(apiBase string) string {
 		mu.Lock()
 		asked = append(asked, apiBase)
+		selectedHub.Store(llm.NeuralDeepOfficialHubFor(apiBase))
 		mu.Unlock()
 		return hub.URL
 	}
@@ -429,7 +432,7 @@ func blockingStartHub(t *testing.T, key string) (hub *httptest.Server, started <
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"device_code": "dev-block", "user_code": "BLCK-0001",
-				"verification_uri": "http://hub/app/device", "interval": 0, "expires_in": 900,
+				"verification_uri": "https://hub.neuraldeep.ru/app/device", "interval": 0, "expires_in": 900,
 			})
 		case "/api/cli/device/token":
 			_, _ = fmt.Fprint(w, `{"access_token":"`+key+`","token_type":"bearer","label":"coddy @ host"}`)
@@ -683,7 +686,7 @@ func TestNeuralDeepAuthRowSwitchedFromAnotherType(t *testing.T) {
 		case "/api/cli/device/start":
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"device_code": "dev-switch", "user_code": "SWCH-0001",
-				"verification_uri": "http://hub/app/device", "interval": 0, "expires_in": 900,
+				"verification_uri": "https://hub.neuraldeep.ru/app/device", "interval": 0, "expires_in": 900,
 			})
 		case "/api/cli/device/token":
 			_, _ = fmt.Fprint(w, `{"access_token":"sk-switched","token_type":"bearer","label":"coddy @ host"}`)

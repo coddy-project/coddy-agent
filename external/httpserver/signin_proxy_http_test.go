@@ -359,7 +359,7 @@ func neuralDeepSignInHub(t *testing.T) *httptest.Server {
 		case "/api/cli/device/start":
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"device_code": "dc-1", "user_code": "ABCD-EFGH",
-				"verification_uri": "https://hub/device", "interval": 0, "expires_in": 900,
+				"verification_uri": "https://hub.neuraldeep.ru/app/device", "interval": 0, "expires_in": 900,
 			})
 		case "/api/cli/device/token":
 			_ = json.NewEncoder(w).Encode(map[string]any{"access_token": "k"})

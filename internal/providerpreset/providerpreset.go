@@ -68,8 +68,8 @@ type Preset struct {
 // providers that offer a choice, in the order a picker lists them.
 var (
 	NeuralDeepAPIBases = []APIBase{
-		{Value: "https://api.neuraldeep.ru/v1", Label: "api.neuraldeep.ru - Russia"},
-		{Value: "https://api.neuraldeep.tech/v1", Label: "api.neuraldeep.tech - international mirror"},
+		{Value: "https://api.neuraldeep.ru/v1", Label: "Russia"},
+		{Value: "https://api.neuraldeep.tech/v1", Label: "International"},
 	}
 	OpenCodeAPIBases = []APIBase{
 		{Value: "https://opencode.ai/inference/go/v1", Label: "Go - subscription (inference/go/v1)"},

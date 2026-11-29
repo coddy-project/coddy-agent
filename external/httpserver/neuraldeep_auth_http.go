@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -79,6 +80,7 @@ func (s *Server) registerNeuralDeepAuthRoutes() {
 	s.mux.HandleFunc("DELETE /coddy/providers/{name}/neuraldeep-auth", s.coddyProviderNeuralDeepAuthDelete)
 	s.mux.HandleFunc("POST /coddy/providers/{name}/neuraldeep-auth/device", s.coddyProviderNeuralDeepAuthDevicePost)
 	s.mux.HandleFunc("GET /coddy/providers/{name}/neuraldeep-auth/device/{loginID}", s.coddyProviderNeuralDeepAuthDeviceGet)
+	s.mux.HandleFunc("DELETE /coddy/providers/{name}/neuraldeep-auth/device/{loginID}", s.coddyProviderNeuralDeepAuthDeviceDelete)
 }
 
 // neuralDeepAuthStatus reports the stored login for provider; apiBase is the
@@ -216,19 +218,12 @@ func (s *Server) coddyProviderNeuralDeepAuthDevicePost(w http.ResponseWriter, r 
 	// The wait outlives this request but not the server: Drain cancels it.
 	waitCtx, cancel := context.WithCancel(context.Background())
 	attempt := &codexAuthLoginAttempt{ProviderName: name, Status: "pending", CreatedAt: time.Now(), cancel: cancel}
-	// Two racing sign-ins would finish in arbitrary order and the loser
-	// could overwrite the newer credential; the new attempt supersedes. It is
-	// registered before the hub is contacted, so a start still in flight is
-	// already visible to a concurrent start or sign-out and gets cancelled
-	// with everything else instead of slipping through the gap.
+	// Keep a start cancellable by sign-out or a successful newer start without
+	// superseding a working attempt until the hub response is validated.
 	s.codexAuthMu.Lock()
-	err = registerAuthLoginAttempt(s.neuralDeepAuthLogins, loginID, name, attempt)
+	attempt.CreatedAt = time.Now()
+	s.neuralDeepAuthLogins[loginID] = attempt
 	s.codexAuthMu.Unlock()
-	if err != nil {
-		cancel()
-		writeCoddyConfigErr(w, 500, "could not invalidate provider login")
-		return
-	}
 
 	// The hub call answers this request, so it follows the request context,
 	// but a supersede or sign-out in the meantime aborts it as well.
@@ -254,6 +249,45 @@ func (s *Server) coddyProviderNeuralDeepAuthDevicePost(w http.ResponseWriter, r 
 		writeCoddyConfigErr(w, http.StatusBadGateway, err.Error())
 		return
 	}
+
+	if !validNeuralDeepVerificationTargets(login, apiBase) {
+		cancel()
+		s.codexAuthMu.Lock()
+		delete(s.neuralDeepAuthLogins, loginID)
+		s.codexAuthMu.Unlock()
+		writeCoddyConfigErr(w, http.StatusBadGateway, "NeuralDeep hub returned an invalid verification URL")
+		return
+	}
+	s.codexAuthMu.Lock()
+	if waitCtx.Err() != nil {
+		delete(s.neuralDeepAuthLogins, loginID)
+		s.codexAuthMu.Unlock()
+		cancel()
+		writeCoddyConfigErr(w, http.StatusConflict, "NeuralDeep sign-in superseded before the hub answered")
+		return
+	}
+	// A validated newer start supersedes older starts and waits. A start
+	// still being validated cannot cancel an already working attempt, and an
+	// older response must not cancel a newer start still in flight.
+	for id, old := range s.neuralDeepAuthLogins {
+		if id == loginID {
+			continue
+		}
+		stale := time.Since(old.CreatedAt) > authLoginMaxAge
+		if (old.ProviderName == name && !old.CreatedAt.After(attempt.CreatedAt)) || stale {
+			if err := old.stop(); err != nil {
+				delete(s.neuralDeepAuthLogins, loginID)
+				s.codexAuthMu.Unlock()
+				cancel()
+				writeCoddyConfigErr(w, http.StatusInternalServerError, "could not invalidate provider login")
+				return
+			}
+		}
+		if stale {
+			delete(s.neuralDeepAuthLogins, id)
+		}
+	}
+	s.codexAuthMu.Unlock()
 
 	authPath := config.NeuralDeepAuthPath(s.activeCfg().Paths.Home, name)
 	s.bgWG.Add(1)
@@ -303,6 +337,54 @@ func (s *Server) coddyProviderNeuralDeepAuthDeviceGet(w http.ResponseWriter, r *
 	}
 	s.codexAuthMu.Unlock()
 	writeCodexAuthJSON(w, http.StatusOK, response)
+}
+
+func (s *Server) coddyProviderNeuralDeepAuthDeviceDelete(w http.ResponseWriter, r *http.Request) {
+	name, _, ok := s.resolveNeuralDeepAuthProvider(w, r.PathValue("name"))
+	if !ok {
+		return
+	}
+	loginID := r.PathValue("loginID")
+	s.codexAuthMu.Lock()
+	attempt := s.neuralDeepAuthLogins[loginID]
+	if attempt == nil || attempt.ProviderName != name {
+		s.codexAuthMu.Unlock()
+		writeCoddyConfigErr(w, http.StatusNotFound, "unknown NeuralDeep login")
+		return
+	}
+	if attempt.Status == "completed" {
+		s.codexAuthMu.Unlock()
+		writeCoddyConfigErr(w, http.StatusConflict, "NeuralDeep login already completed; refresh the provider status")
+		return
+	}
+	if attempt.Status != "pending" {
+		s.codexAuthMu.Unlock()
+		writeCoddyConfigErr(w, http.StatusNotFound, "NeuralDeep login is not pending")
+		return
+	}
+	// The save checks this context under the same lock.
+	attempt.cancel()
+	delete(s.neuralDeepAuthLogins, loginID)
+	s.codexAuthMu.Unlock()
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// The issuer response is untrusted even when transport uses a stand-in hub.
+func validNeuralDeepVerificationTargets(login *llm.NeuralDeepDeviceLogin, apiBase string) bool {
+	expected, err := url.Parse(llm.NeuralDeepOfficialHubFor(apiBase))
+	if err != nil {
+		return false
+	}
+	for _, raw := range []string{login.VerificationURI, login.VerificationURIComplete} {
+		if raw == "" {
+			continue
+		}
+		u, err := url.Parse(raw)
+		if err != nil || u.Scheme != "https" || u.User != nil || !strings.EqualFold(u.Hostname(), expected.Hostname()) || (u.Port() != "" && u.Port() != "443") || u.EscapedPath() != "/app/device" || u.Opaque != "" {
+			return false
+		}
+	}
+	return true
 }
 
 // resolveNeuralDeepAuthProvider accepts saved neuraldeep providers, valid

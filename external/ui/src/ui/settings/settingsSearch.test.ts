@@ -692,7 +692,7 @@ test("a field of a provider or model row is indexed once per row, under that row
     descriptions: [translate("codexAuth.description")],
   });
   expect(only(index, "providers:api_base", "neuraldeep")).toMatchObject({
-    names: [expect.any(String), translate("neuralDeepAuth.fieldLabel")],
+    names: ["Region", translate("neuralDeepAuth.fieldLabel")],
     descriptions: [
       translate("neuralDeepApiBase.description"),
       translate("neuralDeepAuth.description"),

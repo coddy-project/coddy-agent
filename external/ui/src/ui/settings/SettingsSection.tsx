@@ -18,6 +18,11 @@ import { DevinAuthField } from "./DevinAuthField";
 import { FieldLabel } from "./FieldHint";
 import { ContextWindowField } from "./ContextWindowField";
 import { NeuralDeepAuthField } from "./NeuralDeepAuthField";
+import {
+  NeuralDeepCleanupNotice,
+  NeuralDeepCleanupScope,
+} from "./NeuralDeepAttemptCleanup";
+import { NeuralDeepRegionField } from "./NeuralDeepRegionField";
 import { KimiAuthField } from "./KimiAuthField";
 import { OpenCodeAuthField } from "./OpenCodeAuthField";
 import { ModelField } from "./ModelField";
@@ -61,21 +66,6 @@ const StatisticsSettings = lazy(
   () => import("../statistics/StatisticsSettings"),
 );
 
-// The deployments a neuraldeep provider may point at, mirroring
-// neuralDeepEndpoints in internal/llm/neuraldeep_auth.go. The backend ignores
-// anything else in api_base and falls back to the first entry.
-const NEURALDEEP_API_BASE_OPTIONS = [
-  {
-    value: "https://api.neuraldeep.ru/v1",
-    labelKey: "neuralDeepApiBase.optionRu",
-  },
-  {
-    value: "https://api.neuraldeep.tech/v1",
-    labelKey: "neuralDeepApiBase.optionTech",
-  },
-] as const;
-const NEURALDEEP_DEFAULT_API_BASE = NEURALDEEP_API_BASE_OPTIONS[0].value;
-
 // The gateways an opencode provider may point at, mirroring opencodeEndpoints
 // in internal/llm/opencode.go. The backend ignores anything else in api_base
 // and falls back to the first entry (Go).
@@ -100,19 +90,6 @@ function matchOpenCodeAPIBase(value: unknown): string {
   want = want.toLowerCase();
   return (
     OPENCODE_API_BASE_OPTIONS.find((o) => o.value.toLowerCase() === want)
-      ?.value ?? ""
-  );
-}
-
-/** Canonical spelling of a stored api_base, or "" when it names no NeuralDeep endpoint. */
-function matchNeuralDeepAPIBase(value: unknown): string {
-  let want = String(value ?? "").trim();
-  while (want.endsWith("/")) {
-    want = want.slice(0, -1);
-  }
-  want = want.toLowerCase();
-  return (
-    NEURALDEEP_API_BASE_OPTIONS.find((o) => o.value.toLowerCase() === want)
       ?.value ?? ""
   );
 }
@@ -209,52 +186,6 @@ function stringList(v: unknown, key: string): string[] {
     .filter((s) => s.trim() !== "");
 }
 
-function NeuralDeepAPIBaseField(props: {
-  ctx: FieldOverrideContext;
-  texts: OverrideTexts;
-}) {
-  const { value, onChange } = props.ctx;
-  const { texts } = props;
-  const { t } = useT();
-  const label = texts.primary;
-  const stored = String(value ?? "").trim();
-  const matched = matchNeuralDeepAPIBase(value);
-
-  // NeuralDeep speaks an OpenAI-compatible API at two official deployments:
-  // api.neuraldeep.ru for Russia, api.neuraldeep.tech for everywhere else. Only
-  // those are offered, and the choice also decides which hub mints the key for
-  // the sign-in block below. Nothing is written until the user picks one, so a
-  // base entered for another provider type survives switching to neuraldeep and
-  // back; meanwhile the select shows the endpoint requests really use and the
-  // note below explains why the stored value is not it.
-  return (
-    <div className="settings-row">
-      <FieldLabel label={label} description={texts.primaryDesc} />
-      <select
-        className="settings-input"
-        value={matched || NEURALDEEP_DEFAULT_API_BASE}
-        aria-label={label}
-        data-testid="neuraldeep-api-base"
-        onChange={(e) => onChange(e.target.value)}
-      >
-        {NEURALDEEP_API_BASE_OPTIONS.map((opt) => (
-          <option key={opt.value} value={opt.value}>
-            {t(opt.labelKey)}
-          </option>
-        ))}
-      </select>
-      {stored !== "" && matched === "" ? (
-        <p className="settings-field-desc">
-          {t("neuralDeepApiBase.unknown", {
-            value: stored,
-            fallback: NEURALDEEP_DEFAULT_API_BASE,
-          })}
-        </p>
-      ) : null}
-    </div>
-  );
-}
-
 // A row's text value as the override reads it: absent and null are empty.
 function rowText(row: Record<string, unknown> | undefined, key: string) {
   const v = row?.[key];
@@ -287,21 +218,19 @@ function neuralDeepAPIBaseOverride(
   ctx: FieldOverrideContext,
   texts: OverrideTexts,
 ) {
-  // The overrides stack: the endpoint picker keeps the api_base slot, and the
-  // hub sign-in block renders below it. The manual api_key field above stays
-  // fully functional - an explicit key wins over the stored login, which the
-  // sign-in block reports instead of hiding.
   const providerName = rowText(ctx.parentObj, "name");
   const hasExplicitKey =
     String(ctx.parentObj?.api_key ?? "").trim() !== "" ||
     String(ctx.parentObj?.api_key_command ?? "").trim() !== "";
-  // The endpoint requests really use for this row: the picked one, or the
-  // default when the stored value names no NeuralDeep deployment.
-  const apiBase =
-    matchNeuralDeepAPIBase(ctx.value) || NEURALDEEP_DEFAULT_API_BASE;
+  const apiBase = String(ctx.value ?? "");
   return (
-    <>
-      <NeuralDeepAPIBaseField ctx={ctx} texts={texts} />
+    <div className="settings-form-group-body">
+      <NeuralDeepRegionField
+        texts={texts}
+        value={apiBase}
+        onChange={ctx.onChange}
+        testid="neuraldeep-api-base"
+      />
       <NeuralDeepAuthField
         providerName={providerName}
         hasExplicitKey={hasExplicitKey}
@@ -309,7 +238,7 @@ function neuralDeepAPIBaseOverride(
         texts={texts}
         {...rowProxy(ctx.parentObj)}
       />
-    </>
+    </div>
   );
 }
 
@@ -482,7 +411,7 @@ export function overrideTexts(
     }
     if (providerType === "neuraldeep" && path === "api_base") {
       return {
-        primary: label(),
+        primary: translate(SETTINGS_TEXTS.neuralDeepApiBase.label),
         primaryDesc: translate(SETTINGS_TEXTS.neuralDeepApiBase.desc),
         second: translate(SETTINGS_TEXTS.neuralDeepAccount.label),
         secondDesc: translate(SETTINGS_TEXTS.neuralDeepAccount.desc),
@@ -771,7 +700,14 @@ export function SettingsSection(
   ]).has(props.section.kind);
   return (
     <>
-      <BuiltinSettingsSection {...props} />
+      {props.section.id === "providers" ? (
+        <NeuralDeepCleanupScope>
+          <BuiltinSettingsSection {...props} />
+          <NeuralDeepCleanupNotice />
+        </NeuralDeepCleanupScope>
+      ) : (
+        <BuiltinSettingsSection {...props} />
+      )}
       {specialBody ? null : (
         <SpecialRows
           section={props.section.id}

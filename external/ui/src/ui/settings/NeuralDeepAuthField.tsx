@@ -4,7 +4,16 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
+import {
+  deviceAttempt,
+  NeuralDeepCleanupNotice,
+  NeuralDeepCleanupScope,
+  useNeuralDeepCleanup,
+} from "./NeuralDeepAttemptCleanup";
+import { ProviderDeviceCode } from "./ProviderDeviceCode";
+import { matchNeuralDeepRegion, neuralDeepRegions } from "./neuralDeepRegions";
 import { responseError } from "./apiError";
 import { FieldLabel } from "./FieldHint";
 import type { OverrideTexts } from "./settingsSections";
@@ -15,7 +24,6 @@ import { providerAPIKeyEnvVarName } from "./providerApiKeyPlaceholder";
 type AuthStatus = {
   connected: boolean;
   masked?: string;
-  key_name?: string;
   /** Credential requests actually use: oauth | api_key | api_key_command | env | none. */
   source?: string;
   /** Hub that issued the stored login (recorded in the credential file). */
@@ -29,7 +37,6 @@ type DeviceLogin = {
   verification_url?: string;
   user_code?: string;
   status?: string;
-  connected?: boolean;
   error?: string;
 };
 
@@ -40,7 +47,7 @@ type DeviceLogin = {
  * manual api_key field stays available above; when an explicit key shadows a
  * stored login the widget says so instead of pretending the login is active.
  */
-export function NeuralDeepAuthField(props: {
+type Props = {
   providerName: string;
   hasExplicitKey: boolean;
   /**
@@ -81,198 +88,299 @@ export function NeuralDeepAuthField(props: {
   accountOnly?: boolean | undefined;
 
   onConnectedChange?: (connected: boolean) => void;
-}) {
+};
+
+export function NeuralDeepAuthField(props: Props) {
+  const cleanup = useNeuralDeepCleanup();
+  if (cleanup) return <ScopedNeuralDeepAuthField {...props} />;
+  return (
+    <NeuralDeepCleanupScope>
+      <ScopedNeuralDeepAuthField {...props} />
+      <NeuralDeepCleanupNotice />
+    </NeuralDeepCleanupScope>
+  );
+}
+
+function ScopedNeuralDeepAuthField(props: Props) {
   const providerName = props.providerName.trim();
-  const apiBase = props.apiBase.trim();
+  const region = matchNeuralDeepRegion(props.apiBase) ?? neuralDeepRegions[0];
+  return (
+    <NeuralDeepAuthRow
+      key={JSON.stringify([providerName, region.value])}
+      {...props}
+      providerName={providerName}
+      region={region}
+    />
+  );
+}
+
+function safeVerificationURL(raw: string, hub: string): string | null {
+  try {
+    const url = new URL(raw);
+    return url.origin === hub &&
+      !url.username &&
+      !url.password &&
+      url.pathname === "/app/device"
+      ? url.href
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+function NeuralDeepAuthRow(
+  props: Props & { region: (typeof neuralDeepRegions)[number] },
+) {
+  const { providerName, region, proxy } = props;
+  const apiBase = region.value;
   const endpoint = `/coddy/providers/${encodeURIComponent(providerName)}/neuraldeep-auth`;
-  const statusEndpoint = apiBase
-    ? `${endpoint}?api_base=${encodeURIComponent(apiBase)}`
-    : endpoint;
+  const statusEndpoint = `${endpoint}?api_base=${encodeURIComponent(apiBase)}`;
+  const cleanup = useNeuralDeepCleanup()!;
+  const { phase: cleanupPhase, revision } = useSyncExternalStore(
+    cleanup.subscribe,
+    cleanup.getSnapshot,
+  );
+  const [statusRevision, setStatusRevision] = useState(revision === 0 ? 0 : -1);
+  const cleanupBlocked = cleanupPhase !== "idle" || statusRevision !== revision;
+  const attempt = useRef<ReturnType<typeof deviceAttempt> | null>(null);
   const [status, setStatus] = useState<AuthStatus>({ connected: false });
-  const [login, setLogin] = useState<DeviceLogin | null>(null);
-  const [loading, setLoading] = useState(false);
+  const [login, setLogin] = useState<{
+    id: string;
+    code: string;
+    url: string;
+  } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [pending, setPending] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
+  const [pollVersion, setPollVersion] = useState(0);
+  const [refreshRequired, setRefreshRequired] = useState(false);
   const [error, setError] = useState("");
-  // A pending login is tied to the provider it was started for, not to the
-  // endpoint currently picked: switching the endpoint mid-flow keeps polling
-  // (the key is minted by the hub the flow started with, and the status read
-  // afterwards flags a mismatch), while a different provider name discards it.
-  const lastProviderRef = useRef<string | null>(null);
+  const statusRead = useRef<AbortController | null>(null);
+  const operation = useRef<AbortController | null>(null);
+  const { t } = useT();
+
+  const readStatus = useCallback(
+    async (signal: AbortSignal) => {
+      const response = await fetch(statusEndpoint, { method: "GET", signal });
+      if (!response.ok) throw new Error(await responseError(response));
+      const next = (await response.json()) as AuthStatus;
+      if (!signal.aborted) setStatus(next);
+    },
+    [statusEndpoint],
+  );
+
+  useLayoutEffect(
+    () => () => {
+      statusRead.current?.abort();
+      operation.current?.abort();
+      if (attempt.current) {
+        cleanup.abandon(attempt.current);
+        attempt.current = null;
+      }
+    },
+    [cleanup],
+  );
 
   useEffect(() => {
-    if (lastProviderRef.current !== providerName) {
-      lastProviderRef.current = providerName;
-      setLogin(null);
-      setError("");
-    }
-    if (!providerName) {
-      setStatus({ connected: false });
-      return;
-    }
+    if (!providerName) return;
     const controller = new AbortController();
-    void (async () => {
-      try {
-        const response = await fetch(statusEndpoint, {
-          method: "GET",
-          signal: controller.signal,
-        });
-        if (!response.ok) {
-          throw new Error(await responseError(response));
-        }
-        setStatus((await response.json()) as AuthStatus);
-      } catch (err) {
-        if (!controller.signal.aborted) {
+    statusRead.current = controller;
+    void readStatus(controller.signal)
+      .catch((err: unknown) => {
+        if (!controller.signal.aborted && !operation.current) {
+          if (revision > 0) setRefreshRequired(true);
           setError(err instanceof Error ? err.message : String(err));
         }
-      }
-    })();
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setStatusRevision(revision);
+      });
     return () => controller.abort();
-  }, [statusEndpoint, providerName]);
+  }, [providerName, readStatus, revision]);
+
+  function finish(controller: AbortController) {
+    if (controller.signal.aborted) return;
+    operation.current = null;
+    setLogin(null);
+    setPending(false);
+    setBusy(false);
+  }
+
+  const refreshStatus = useCallback(
+    async (controller: AbortController) => {
+      statusRead.current?.abort();
+      setLogin(null);
+      setPending(false);
+      setRefreshRequired(true);
+      try {
+        await readStatus(controller.signal);
+        if (!controller.signal.aborted) setRefreshRequired(false);
+      } catch (err) {
+        if (!controller.signal.aborted)
+          setError(err instanceof Error ? err.message : String(err));
+      } finally {
+        finish(controller);
+      }
+    },
+    [readStatus],
+  );
 
   useEffect(() => {
-    const loginID = login?.login_id;
-    if (!loginID || login.status === "completed" || login.status === "failed") {
+    const controller = operation.current;
+    if (!login || !controller || controller.signal.aborted || cancelling)
       return;
-    }
-    let cancelled = false;
-    let timer: ReturnType<typeof setTimeout> | undefined;
+    let timer: ReturnType<typeof setTimeout>;
     const poll = async () => {
       try {
         const response = await fetch(
-          `${endpoint}/device/${encodeURIComponent(loginID)}`,
-          { method: "GET" },
+          `${endpoint}/device/${encodeURIComponent(login.id)}`,
+          {
+            method: "GET",
+            signal: controller.signal,
+          },
         );
-        if (!response.ok) {
-          throw new Error(await responseError(response));
-        }
+        if (controller.signal.aborted) return;
+        if (response.status === 404) attempt.current = null;
+        if (!response.ok) throw new Error(await responseError(response));
         const next = (await response.json()) as DeviceLogin;
-        if (cancelled) return;
-        setLogin((current) => ({ ...current, ...next }));
-        if (next.status === "completed") {
-          // Re-read the stored status: the poll response carries no masked
-          // key, and "Signed in ()" with an empty mask reads as a bug.
-          try {
-            const statusResponse = await fetch(statusEndpoint, {
-              method: "GET",
-            });
-            if (statusResponse.ok) {
-              setStatus((await statusResponse.json()) as AuthStatus);
-            } else {
-              setStatus({ connected: true, source: "oauth" });
-            }
-          } catch {
-            setStatus({ connected: true, source: "oauth" });
-          }
-          // The code is spent, and "enter this code" beside "signed in"
-          // reads as a contradiction: the success line is all that is left.
-          setLogin(null);
-          setLoading(false);
-          return;
-        }
-        if (next.status === "failed") {
-          setError(
+        if (controller.signal.aborted) return;
+        if (next.status === "pending") {
+          timer = setTimeout(() => void poll(), 1000);
+        } else if (next.status === "completed") {
+          attempt.current = null;
+          setError("");
+          await refreshStatus(controller);
+        } else {
+          if (next.status === "failed") attempt.current = null;
+          throw new Error(
             next.error || translate("neuralDeepAuth.error.signInFailed"),
           );
-          setLoading(false);
-          return;
         }
-        timer = setTimeout(() => void poll(), 1000);
       } catch (err) {
-        if (!cancelled) {
-          setError(err instanceof Error ? err.message : String(err));
-          setLoading(false);
-        }
+        if (controller.signal.aborted) return;
+        setError(err instanceof Error ? err.message : String(err));
+        if (attempt.current) timer = setTimeout(() => void poll(), 1000);
+        else finish(controller);
       }
     };
     timer = setTimeout(() => void poll(), 500);
-    return () => {
-      cancelled = true;
-      if (timer) clearTimeout(timer);
-    };
-  }, [endpoint, statusEndpoint, login?.login_id, login?.status]);
+    return () => clearTimeout(timer);
+  }, [endpoint, login, cancelling, pollVersion, refreshStatus]);
 
   const signIn = async () => {
-    if (!providerName) return;
-    setLoading(true);
+    if (
+      !providerName ||
+      operation.current ||
+      cleanupBlocked ||
+      cleanup.getSnapshot().phase !== "idle"
+    )
+      return;
+    const controller = new AbortController();
+    operation.current = controller;
+    setBusy(true);
     setError("");
-    setLogin(null);
-    try {
-      // Always JSON: the server refuses any other content type, the ones a
-      // cross-site page could send without a preflight.
+    if (refreshRequired) {
+      await refreshStatus(controller);
+      return;
+    }
+    setPending(true);
+    // Do not abort the start on a scope change: the response is the only way
+    // to learn the attempt ID. Row cleanup can already be waiting for it.
+    const started = (async () => {
       const response = await fetch(`${endpoint}/device`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          ...(apiBase ? { api_base: apiBase } : {}),
-          ...(props.proxy === undefined ? {} : { proxy: props.proxy }),
+          api_base: apiBase,
+          ...(proxy === undefined ? {} : { proxy }),
         }),
       });
-      if (!response.ok) {
-        throw new Error(await responseError(response));
-      }
-      const next = (await response.json()) as DeviceLogin;
-      if (!next.login_id || !next.verification_url || !next.user_code) {
+      if (!response.ok) throw new Error(await responseError(response));
+      return (await response.json()) as DeviceLogin;
+    })();
+    const startedAttempt = deviceAttempt(endpoint, started);
+    attempt.current = startedAttempt;
+    let next: DeviceLogin | undefined;
+    try {
+      next = await started;
+      if (controller.signal.aborted) return;
+      if (
+        !next.login_id ||
+        !next.verification_url ||
+        !next.user_code ||
+        next.status !== "pending"
+      ) {
         throw new Error(translate("neuralDeepAuth.error.incompleteResponse"));
       }
-      setLogin(next);
-      window.open(next.verification_url, "_blank", "noopener,noreferrer");
+      const url = safeVerificationURL(next.verification_url, region.hub);
+      if (!url) throw new Error(translate("neuralDeepAuth.error.unsafeURL"));
+      setLogin({ id: next.login_id, url, code: next.user_code });
+      window.open(url, "_blank", "noopener,noreferrer");
     } catch (err) {
-      setLoading(false);
+      if (controller.signal.aborted) return;
       setError(err instanceof Error ? err.message : String(err));
+      attempt.current = null;
+      // A rejected verification URL must not leave a known attempt active.
+      if (next?.login_id) {
+        cleanup.abandon(startedAttempt);
+      }
+      finish(controller);
+    }
+  };
+
+  const cancelSignIn = async () => {
+    const current = attempt.current;
+    if (!login || !current || !operation.current || cancelling) return;
+    operation.current.abort();
+    const controller = new AbortController();
+    operation.current = controller;
+    setCancelling(true);
+    setError("");
+    try {
+      const result = await current.cancel();
+      if (controller.signal.aborted) return;
+      attempt.current = null;
+      if (result === "completed") await refreshStatus(controller);
+      else finish(controller);
+    } catch (err) {
+      // Keep the attempt visible and resume polling if cancellation failed.
+      if (!controller.signal.aborted) {
+        setError(err instanceof Error ? err.message : String(err));
+        setPollVersion((version) => version + 1);
+      }
+    } finally {
+      if (!controller.signal.aborted) setCancelling(false);
     }
   };
 
   const signOut = async () => {
-    setLoading(true);
+    if (operation.current || cleanupBlocked) return;
+    statusRead.current?.abort();
+    const controller = new AbortController();
+    operation.current = controller;
+    setBusy(true);
     setError("");
     try {
       const response = await fetch(
-        props.proxy === undefined
+        proxy === undefined
           ? endpoint
-          : `${endpoint}?proxy=${encodeURIComponent(props.proxy)}`,
-        { method: "DELETE" },
+          : `${endpoint}?proxy=${encodeURIComponent(proxy)}`,
+        {
+          method: "DELETE",
+          signal: controller.signal,
+        },
       );
-      if (!response.ok) {
-        throw new Error(await responseError(response));
-      }
-      setStatus((await response.json()) as AuthStatus);
-      setLogin(null);
+      if (!response.ok) throw new Error(await responseError(response));
+      const next = (await response.json()) as AuthStatus;
+      if (!controller.signal.aborted) setStatus(next);
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      if (!controller.signal.aborted)
+        setError(err instanceof Error ? err.message : String(err));
     } finally {
-      setLoading(false);
+      finish(controller);
     }
   };
 
-  const { t } = useT();
-
-  // What the outside primary would do right now. A layout effect so the
-  // picker's button and this field never disagree within a paint.
-  const publish = props.action;
-  // A ref keeps `run` the same function across renders, so the effect below
-  // publishes only when what the action says or does actually changes. A
-  // fresh object every render would be a new state in the picker every
-  // render, which is a loop React stops with "maximum update depth".
-  const signInRef = useRef(signIn);
-  signInRef.current = signIn;
-  const run = useCallback(() => void signInRef.current(), []);
-  const actionLabel = loading
-    ? t("neuralDeepAuth.waitingForHub")
-    : t("neuralDeepAuth.signIn");
-  const actionDisabled = !providerName || loading;
-  useLayoutEffect(() => {
-    if (!publish) return;
-    publish(
-      status.connected
-        ? null
-        : {
-            label: actionLabel,
-            disabled: actionDisabled,
-            pending: loading,
-            run,
-          },
-    );
-    return () => publish(null);
-  }, [publish, status.connected, actionLabel, actionDisabled, loading, run]);
   const shadowed =
     status.connected &&
     (props.hasExplicitKey ||
@@ -293,41 +401,68 @@ export function NeuralDeepAuthField(props: {
     !!status.endpoint_hub &&
     status.hub.replace(/\/+$/, "").toLowerCase() !==
       status.endpoint_hub.replace(/\/+$/, "").toLowerCase();
-  const onConnectedChange = props.onConnectedChange;
+  const ready =
+    status.connected &&
+    !hubMismatch &&
+    !pending &&
+    !refreshRequired &&
+    !cleanupBlocked;
+  const showConnected = props.accountOnly
+    ? ready
+    : status.connected && statusRevision === revision;
+  const { onConnectedChange, action: publish } = props;
+  const signInRef = useRef(signIn);
+  signInRef.current = signIn;
+  const run = useCallback(() => void signInRef.current(), []);
+  const actionLabel = pending
+    ? t("neuralDeepAuth.waiting")
+    : refreshRequired
+      ? t("providerAuth.retryStatus")
+      : t("neuralDeepAuth.signIn");
+  const actionDisabled = !providerName || busy || cleanupBlocked;
   useLayoutEffect(() => {
-    onConnectedChange?.(status.connected && !hubMismatch);
-  }, [status.connected, hubMismatch, onConnectedChange]);
+    onConnectedChange?.(ready);
+  }, [ready, onConnectedChange]);
+  useLayoutEffect(() => {
+    if (!publish) return;
+    publish(
+      ready
+        ? null
+        : { label: actionLabel, disabled: actionDisabled, pending, run },
+    );
+    return () => publish(null);
+  }, [publish, ready, actionLabel, actionDisabled, pending, run]);
 
-  // With the action drawn elsewhere and nothing else to say - no label, no
-  // account, no device code, no error - this field renders nothing at all.
-  // An empty box still took a row of the form's column and pushed what
-  // follows a gap further down.
   if (
     props.hideAction &&
-    !status.connected &&
+    !showConnected &&
     !login &&
     !error &&
     !props.texts.second
-  ) {
+  )
     return null;
-  }
 
   return (
-    <div className="settings-row" data-testid="neuraldeep-auth-field">
+    <div
+      className="settings-row provider-auth neuraldeep-auth"
+      data-testid="neuraldeep-auth-field"
+    >
       {props.texts.second ? (
         <FieldLabel
           label={props.texts.second}
           description={props.texts.secondDesc}
         />
       ) : null}
-      {status.connected ? (
-        <p className="settings-muted codex-auth-status">
-          {t("neuralDeepAuth.connected", { masked: status.masked || "" })}
+      {showConnected ? (
+        <p className="provider-auth__caption" role="status">
+          {status.masked
+            ? t("neuralDeepAuth.connected", { masked: status.masked })
+            : t("neuralDeepAuth.connectedUnmasked")}
         </p>
       ) : null}
-      {!props.accountOnly && shadowed ? (
+      {!props.accountOnly && showConnected && shadowed ? (
         <p
-          className="settings-field-desc"
+          className="provider-auth__caption"
           data-testid="neuraldeep-auth-shadowed"
         >
           {shadowEnv
@@ -335,9 +470,9 @@ export function NeuralDeepAuthField(props: {
             : t("neuralDeepAuth.shadowedByKey")}
         </p>
       ) : null}
-      {!props.accountOnly && hubMismatch ? (
+      {!props.accountOnly && showConnected && hubMismatch ? (
         <p
-          className="settings-field-desc"
+          className="provider-auth__caption"
           data-testid="neuraldeep-auth-hub-mismatch"
         >
           {t("neuralDeepAuth.hubMismatch", {
@@ -346,61 +481,57 @@ export function NeuralDeepAuthField(props: {
           })}
         </p>
       ) : null}
-      {/* The code and its page belong to a sign-in still running: a connected
-          row says so and nothing else (CodexAuthField). */}
-      {!status.connected && login?.user_code && login.verification_url ? (
-        <div className="codex-auth-device">
-          <p className="settings-field-desc">{t("neuralDeepAuth.enterCode")}</p>
-          <code className="codex-auth-code">{login.user_code}</code>
-          <a
-            className="settings-btn"
-            href={login.verification_url}
-            target="_blank"
-            rel="noreferrer"
-          >
-            {t("neuralDeepAuth.openSignInPage")}
-          </a>
-          {login.status !== "failed" && login.status !== "completed" ? (
-            <span className="settings-muted">
-              {t("neuralDeepAuth.waiting")}
-            </span>
-          ) : null}
-        </div>
+      {login ? (
+        <ProviderDeviceCode
+          key={login.id}
+          code={login.code}
+          url={login.url}
+          openLabel={t("neuralDeepAuth.openSignInPage")}
+          cancelling={cancelling}
+          onCancel={() => void cancelSignIn()}
+        />
       ) : null}
-      {props.accountOnly ? null : (
-        <div className="codex-auth-actions">
-          {status.connected ? (
-            <button
-              type="button"
-              className="settings-btn settings-btn-danger"
-              disabled={loading}
-              onClick={() => void signOut()}
-            >
-              {loading
-                ? t("neuralDeepAuth.signingOut")
-                : t("neuralDeepAuth.signOut")}
-            </button>
-          ) : props.hideAction ? null : (
-            <button
-              type="button"
-              className="settings-btn settings-btn-primary"
-              data-testid="neuraldeep-auth-sign-in"
-              disabled={!providerName || loading}
-              onClick={() => void signIn()}
-            >
-              {loading
-                ? t("neuralDeepAuth.waitingForHub")
-                : t("neuralDeepAuth.signIn")}
-            </button>
-          )}
-        </div>
-      )}
+      {!props.hideAction && pending ? (
+        <p className="provider-auth__caption" role="status">
+          {actionLabel}
+        </p>
+      ) : null}
+      {!props.accountOnly &&
+      !pending &&
+      !refreshRequired &&
+      status.connected ? (
+        <button
+          type="button"
+          className="settings-btn settings-btn-danger provider-auth__action"
+          disabled={busy || cleanupBlocked}
+          onClick={() => void signOut()}
+        >
+          {t("neuralDeepAuth.signOut")}
+        </button>
+      ) : !props.hideAction &&
+        !props.accountOnly &&
+        !pending &&
+        (!status.connected || refreshRequired) ? (
+        <button
+          type="button"
+          className="settings-btn settings-btn-primary provider-auth__action"
+          data-testid="neuraldeep-auth-sign-in"
+          disabled={actionDisabled}
+          onClick={run}
+        >
+          {actionLabel}
+        </button>
+      ) : null}
       {!providerName ? (
-        <p className="settings-field-desc">
+        <p className="provider-auth__caption">
           {t("neuralDeepAuth.enterProviderName")}
         </p>
       ) : null}
-      {error ? <p className="settings-error">{error}</p> : null}
+      {error ? (
+        <p className="settings-error" role="alert">
+          {error}
+        </p>
+      ) : null}
     </div>
   );
 }

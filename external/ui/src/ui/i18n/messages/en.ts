@@ -1553,11 +1553,11 @@ export const messagesEn: Record<string, string> = {
   "codexAuth.error.unsafeURL":
     "The server returned an invalid verification page.",
   "codexAuth.error.expired": "This sign-in has expired. Try again.",
-  "codexAuth.deviceCode": "Device code",
-  "codexAuth.cancel": "Cancel sign-in",
-  "codexAuth.retryStatus": "Retry status check",
-  "codexAuth.copyCode": "Copy code",
-  "codexAuth.copyFailed":
+  "providerAuth.deviceCode": "Device code",
+  "providerAuth.cancel": "Cancel sign-in",
+  "providerAuth.retryStatus": "Retry status check",
+  "providerAuth.copyCode": "Copy code",
+  "providerAuth.copyFailed":
     "Could not copy the code. Select it and copy it manually.",
   "codexAuth.retrySignIn": "Try signing in again",
   "codexAuth.signInOwnAccount": "Sign in with your own account",
@@ -1567,10 +1567,11 @@ export const messagesEn: Record<string, string> = {
   "codexAuth.signInWithChatGpt": "Sign In with ChatGPT",
   "codexAuth.enterProviderName": "Enter a provider name before signing in.",
 
+  "neuralDeepApiBase.label": "Region",
   "neuralDeepApiBase.description":
     "NeuralDeep runs the same API at two deployments: api.neuraldeep.ru serves Russia, api.neuraldeep.tech is the mirror for everywhere else. The choice also decides which hub the sign-in below talks to. The model list below is fetched with the row as it stands in the form.",
-  "neuralDeepApiBase.optionRu": "api.neuraldeep.ru - Russia",
-  "neuralDeepApiBase.optionTech": "api.neuraldeep.tech - international mirror",
+  "neuralDeepApiBase.optionRu": "Russia",
+  "neuralDeepApiBase.optionTech": "International",
   "neuralDeepApiBase.unknown":
     "The saved api_base {value} is not a NeuralDeep endpoint, so requests go to {fallback}. Pick an endpoint to replace it.",
 
@@ -1601,12 +1602,21 @@ export const messagesEn: Record<string, string> = {
   "openCodeAuth.signIn": "Sign In with OpenCode",
   "openCodeAuth.enterProviderName": "Enter a provider name before signing in.",
 
+  "neuralDeepAuth.retryCancellation": "Retry cancellation",
+  "neuralDeepAuth.checkStatus": "Check account status",
+  "neuralDeepAuth.error.cancelPrevious":
+    "Could not cancel the previous NeuralDeep sign-in. Close its verification page without approving, then retry cancellation.",
+  "neuralDeepAuth.error.unknownAttempt":
+    "Could not identify the previous NeuralDeep sign-in to cancel it. Close its verification page without approving, then check the account status.",
   "neuralDeepAuth.error.signInFailed": "NeuralDeep sign in failed.",
   "neuralDeepAuth.error.incompleteResponse":
     "The hub returned an incomplete sign-in response.",
+  "neuralDeepAuth.error.unsafeURL":
+    "NeuralDeep returned a verification link outside the selected region’s official hub.",
   "neuralDeepAuth.fieldLabel": "NeuralDeep account",
   "neuralDeepAuth.description":
     "Sign in with your NeuralDeep hub account instead of pasting a key: the hub issues a personal key for Coddy. The key is stored on the Coddy server and is never added to config.yaml. To use your tier's models, add them under Logical models (the model picker fetches the catalog with this login).",
+  "neuralDeepAuth.connectedUnmasked": "Signed in to NeuralDeep.",
   "neuralDeepAuth.connected": "Signed in to NeuralDeep ({masked}).",
   "neuralDeepAuth.shadowedByKey":
     "An explicit API key is configured, so requests use it instead of this login. Clear the api_key field to use the login.",
@@ -1614,13 +1624,9 @@ export const messagesEn: Record<string, string> = {
     "The {env} environment variable is set on the Coddy server, so requests use it instead of this login. Unset it, or give the provider a name whose variable is not set.",
   "neuralDeepAuth.hubMismatch":
     "This login was issued by {hub}, but {endpoint} is served by a different hub, so requests with it are rejected. Sign in again to get a key for this endpoint.",
-  "neuralDeepAuth.enterCode":
-    "Enter this one-time code on the NeuralDeep page:",
   "neuralDeepAuth.openSignInPage": "Open sign-in page",
-  "neuralDeepAuth.waiting": "Waiting for confirmation…",
-  "neuralDeepAuth.signingOut": "Signing Out…",
-  "neuralDeepAuth.signOut": "Sign Out",
-  "neuralDeepAuth.waitingForHub": "Waiting for NeuralDeep…",
+  "neuralDeepAuth.waiting": "Waiting for confirmation from NeuralDeep…",
+  "neuralDeepAuth.signOut": "Sign out",
   "neuralDeepAuth.signIn": "Sign In with NeuralDeep",
   "neuralDeepAuth.enterProviderName":
     "Enter a provider name before signing in.",
