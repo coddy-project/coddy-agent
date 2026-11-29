@@ -1249,6 +1249,14 @@
                 "title": "Environment",
                 "type": "object"
               },
+              "extensions": {
+                "description": "Methods beyond the core protocol that Coddy answers for this agent, by the name of the extension: cursor for Cursor's agent. Empty for an agent that needs none.",
+                "items": {
+                  "type": "string"
+                },
+                "title": "Client extensions",
+                "type": "array"
+              },
               "idle_timeout_ms": {
                 "description": "Stop the agent this long after its last call; the next call starts it again and replays the conversation into a new session. 0 means sixty minutes.",
                 "title": "Idle stop (ms)",
@@ -1315,6 +1323,7 @@
               "env",
               "cwd",
               "auth_method",
+              "extensions",
               "permissions",
               "modes",
               "process",

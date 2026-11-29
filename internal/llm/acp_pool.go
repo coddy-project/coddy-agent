@@ -52,6 +52,9 @@ type acpSpec struct {
 	env        []string
 	dir        string
 	authMethod string
+	// extensions names optional ACP client extensions to load for this agent
+	// (e.g. "cursor"). Empty keeps core ACP only.
+	extensions []string
 	idle       time.Duration
 	// sessionCWD is the folder ACP sessions are opened in when the call names
 	// none: acp.cwd, else the process's own working directory.
@@ -93,6 +96,7 @@ func resolveACPSpec(in ProviderInput, sessionID, workspace string) (acpSpec, err
 		name:       in.Name,
 		command:    expand(strings.TrimSpace(c.Command)),
 		authMethod: strings.TrimSpace(c.AuthMethod),
+		extensions: acpExtensionNames(c.Extensions),
 		idle:       time.Duration(c.IdleTimeoutMS) * time.Millisecond,
 	}
 	if spec.idle <= 0 {
@@ -152,6 +156,9 @@ func resolveACPSpec(in ProviderInput, sessionID, workspace string) (acpSpec, err
 	}
 	write(spec.dir)
 	write(spec.authMethod)
+	for _, ext := range spec.extensions {
+		write("ext:" + ext)
+	}
 	write(in.ProxyURL)
 	for _, k := range keys {
 		write(k + "=" + overrides[k])

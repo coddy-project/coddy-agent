@@ -23,8 +23,40 @@ describe("PROVIDER_PRESETS", () => {
       "devin",
       "kimi",
       "compatible",
+      "cursor",
       "acp",
     ]);
+  });
+
+  it("writes Cursor ACP auth_method, extensions and modes", () => {
+    const doc = buildOnboardingConfig({
+      preset: preset("cursor"),
+      apiKey: "",
+      apiBase: "",
+      command: "",
+      proxy: "",
+      modelId: "",
+      baseDoc: {},
+      catalog: [],
+      managedLogin: false,
+    });
+    const provider = (doc.providers as Record<string, unknown>[])[0]!;
+    expect(provider).toEqual(
+      expect.objectContaining({
+        name: "cursor",
+        type: "acp",
+        acp: {
+          command: "agent",
+          args: ["acp"],
+          auth_method: "cursor_login",
+          extensions: ["cursor"],
+          modes: { plan: "plan", ask: "ask" },
+        },
+      }),
+    );
+    expect(doc.agent).toEqual(
+      expect.objectContaining({ model: "cursor/default" }),
+    );
   });
 });
 

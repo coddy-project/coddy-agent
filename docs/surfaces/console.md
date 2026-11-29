@@ -104,6 +104,7 @@ the same order, and the row it opens on is the same one:
 | **Devin** | Devin models with browser sign-in | the browser sign-in, or nothing when this machine has one |
 | **Kimi** | Kimi Code subscription or Kimi Platform API key | the service and region, then device sign-in or an API key |
 | **OpenAI-compatible** | Ollama, LM Studio, DeepSeek, Groq or any endpoint of your own | the address of the endpoint, then the API key |
+| **Cursor** | the Cursor CLI agent on this machine, after `agent login` | nothing: the row runs `agent acp` |
 | **ACP agent** | an agent of your own this machine runs: Claude Code, Codex, Gemini | the command that speaks ACP |
 
 Kimi offers Kimi Code and Kimi Platform in global (`kimi.ai`, the default) and China (`kimi.com`) variants. The picker asks for a Platform key. For a subscription it uses an eligible existing login or starts device sign-in. An existing `kimi` row with another mode or region is left unchanged. An eligible existing Kimi CLI login is read without modification from `KIMI_CODE_HOME` (default `~/.kimi-code`); its source is separate from a Coddy-managed login. Provider requests, including sign-in, use the row proxy.
@@ -117,7 +118,9 @@ away: the header keeps pointing at `/login`, which opens it again, so nothing
 about it is a one-shot screen. A row that signs in runs the sign-in below; a
 row that takes a key is asked for its endpoint where it has none of its own and
 then for the key; an ACP agent is asked only for the command that starts it,
-because the agent signs itself in and Coddy stores no credential for it. Every
+because the agent signs itself in and Coddy stores no credential for it. The
+Cursor row already names its command, so the console asks nothing and goes on
+to the agent's models. Every
 field of the setup takes a paste from the terminal as well as typing, and Enter
 confirms what the field holds. A key copied with the newline after it loses
 that newline there. An empty answer at the key prompt changes no credential: a row

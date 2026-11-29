@@ -272,12 +272,10 @@ func (p *acpProvider) runPrompt(ctx context.Context, proc *acpProcess, sessionID
 	detach := proc.attach(sessionID, sink)
 	defer func() {
 		detach()
-		// A permission request queued behind the prompt's response is still
-		// owed an answer: the protocol wants cancelled.
+		// A permission or an extension request queued behind the prompt's
+		// response is still owed an answer: the protocol wants cancelled.
 		for _, ev := range sink.drain() {
-			if ev.permission != nil {
-				answer(ev.reply, acpPermissionOutcome{Outcome: "cancelled"})
-			}
+			ev.refuse()
 		}
 	}()
 	respCh, err := proc.startPrompt(ctx, acpsdk.PromptRequest{SessionId: acpsdk.SessionId(sessionID), Prompt: acpSDKBlocks(blocks)})
@@ -289,9 +287,7 @@ func (p *acpProvider) runPrompt(ctx context.Context, proc *acpProcess, sessionID
 			if ev.actedOn() {
 				updated = true
 			}
-			if ev.permission != nil {
-				answer(ev.reply, acpPermissionOutcome{Outcome: "cancelled"})
-			}
+			ev.refuse()
 		}
 		return acpPromptOutcome{err: withUpdated(err, updated), updated: updated}
 	}
@@ -300,6 +296,14 @@ func (p *acpProvider) runPrompt(ctx context.Context, proc *acpProcess, sessionID
 	st.cwd = conv.CWD
 	perms := newACPPermissions(proc)
 	defer perms.cancelAll()
+	// What an extension shows goes through the sink like the agent's own
+	// updates: this goroutine alone writes the stream, in the agent's order.
+	exts := newACPExtCalls(ctx, &ACPExtHost{
+		SessionID: sessionID,
+		Conv:      conv,
+		Emit:      func(c StreamChunk) { sink.push(acpEvent{chunk: &c}) },
+	})
+	defer exts.cancelAll()
 	handle := func(events []acpEvent) {
 		for _, ev := range events {
 			if ev.actedOn() {
@@ -313,8 +317,25 @@ func (p *acpProvider) runPrompt(ctx context.Context, proc *acpProcess, sessionID
 				perms.handle(ctx, ev.reply, func(pctx context.Context) acpPermissionOutcome {
 					return p.decidePermission(pctx, conv, req)
 				})
+			case ev.ext != nil:
+				exts.handle(ev.ext)
+			case ev.chunk != nil:
+				st.show(*ev.chunk)
 			}
 		}
+	}
+	// done ends a prompt the agent answered. The extension requests it sent
+	// right before its answer are let run out first, and what they show is
+	// part of the answer; anything else that came after the answer is not.
+	done := func(res acpsdk.PromptResponse) acpPromptOutcome {
+		exts.finish(acpExtGrace)
+		for _, ev := range sink.drain() {
+			if ev.chunk != nil {
+				st.show(*ev.chunk)
+			}
+			ev.refuse()
+		}
+		return acpPromptOutcome{resp: st.finish(res), updated: st.updated}
 	}
 	fail := func(err error) acpPromptOutcome {
 		return acpPromptOutcome{resp: st.partial(), err: withUpdated(err, st.updated), updated: st.updated}
@@ -352,12 +373,14 @@ func (p *acpProvider) runPrompt(ctx context.Context, proc *acpProcess, sessionID
 				}
 				return fail(&ACPError{Kind: ACPErrorCancelled, Agent: proc.spec.label()})
 			}
-			return acpPromptOutcome{resp: st.finish(res), updated: st.updated}
+			return done(res)
 		case <-sink.signal:
 			handle(sink.drain())
 			quiet()
 		case <-perms.settled:
 			// A person answered: the silence bound starts over.
+			quiet()
+		case <-exts.settled:
 			quiet()
 		case <-proc.done:
 			handle(sink.drain())
@@ -371,7 +394,7 @@ func (p *acpProvider) runPrompt(ctx context.Context, proc *acpProcess, sessionID
 				if res.StopReason == acpsdk.StopReasonCancelled {
 					return fail(&ACPError{Kind: ACPErrorCancelled, Agent: proc.spec.label()})
 				}
-				return acpPromptOutcome{resp: st.finish(res), updated: st.updated}
+				return done(res)
 			}
 			// The router read every line of the agent's before the
 			// connection ended: an answer it kept stands at once, whether
@@ -394,7 +417,7 @@ func (p *acpProvider) runPrompt(ctx context.Context, proc *acpProcess, sessionID
 			}
 			return fail(proc.exitError())
 		case <-silence.C:
-			if perms.waiting() {
+			if perms.waiting() || exts.waiting() {
 				quiet()
 				continue
 			}
@@ -409,6 +432,7 @@ func (p *acpProvider) runPrompt(ctx context.Context, proc *acpProcess, sessionID
 	// waited for a bounded time.
 	proc.notify("session/cancel", acpsdk.CancelNotification{SessionId: acpsdk.SessionId(sessionID)})
 	perms.cancelAll()
+	exts.cancelAll()
 	deadline := time.NewTimer(acpCancelWait)
 	defer deadline.Stop()
 	// A write hanging for longer than the grace - the cancellation itself, a
@@ -424,9 +448,7 @@ func (p *acpProvider) runPrompt(ctx context.Context, proc *acpProcess, sessionID
 			if ev.actedOn() {
 				st.updated = true
 			}
-			if ev.permission != nil {
-				answer(ev.reply, acpPermissionOutcome{Outcome: "cancelled"})
-			}
+			ev.refuse()
 		}
 	}
 	for {
@@ -499,6 +521,13 @@ func (s *acpStreamState) emit(c StreamChunk) {
 	if s.onChunk != nil {
 		s.onChunk(c)
 	}
+}
+
+// show puts a row or an image of an extension into the stream: like a tool
+// call of the agent's, it parts the text before it from the text after.
+func (s *acpStreamState) show(c StreamChunk) {
+	s.textBroken = true
+	s.emit(c)
 }
 
 func (s *acpStreamState) addText(t string) {
@@ -988,6 +1017,7 @@ func (p *acpProvider) decidePermission(ctx context.Context, conv *Conversation, 
 		Title:      req.ToolCall.Title,
 		Kind:       req.ToolCall.Kind,
 		Body:       acpPermissionBody(req.ToolCall),
+		Command:    acpPermissionCommand(req.ToolCall),
 		Options:    options,
 	})
 	if ctx.Err() != nil {
@@ -1065,6 +1095,27 @@ func acpPromptOptions(agent []acpPermissionOption) ([]PermissionOption, map[stri
 		out = append(out, PermissionOption{ID: coddyOptionReject, Name: "Reject", Kind: "reject_once"})
 	}
 	return out, back
+}
+
+// acpPermissionCommand is the shell command a permission request asks to
+// run: the command (or cmd) an execute call carries in its input, the field
+// agents name it by. A request of another kind, or one whose input names no
+// command as a string, is about no command Coddy could tell from another.
+func acpPermissionCommand(tc acpPermissionToolCall) string {
+	if tc.Kind != "execute" {
+		return ""
+	}
+	var input map[string]json.RawMessage
+	if json.Unmarshal(tc.RawInput, &input) != nil {
+		return ""
+	}
+	for _, key := range []string{"command", "cmd"} {
+		var command string
+		if json.Unmarshal(input[key], &command) == nil && strings.TrimSpace(command) != "" {
+			return strings.TrimSpace(command)
+		}
+	}
+	return ""
 }
 
 // acpPermissionBody renders a tool call's content for the permission prompt.

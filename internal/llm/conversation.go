@@ -26,6 +26,15 @@ type Conversation struct {
 	// surface answers the session's own permission prompts. Nil when nobody
 	// can be asked.
 	AskPermission func(ctx context.Context, req PermissionRequest) (PermissionAnswer, error)
+	// AskQuestion asks the person structured multiple-choice questions.
+	// ACP client extensions use it; nil skips with a cancelled outcome.
+	AskQuestion func(ctx context.Context, req QuestionRequest) (QuestionAnswer, error)
+	// ApplyPlan presents a design plan for acceptance. Nil skips with a
+	// cancelled outcome.
+	ApplyPlan func(ctx context.Context, req PlanApplyRequest) (PlanApplyResult, error)
+	// UpdateTodos replaces or merges the session todo plan. Nil skips with a
+	// cancelled outcome.
+	UpdateTodos func(ctx context.Context, req TodoUpdateRequest) (TodoUpdateResult, error)
 }
 
 // PermissionRequest is a permission prompt a provider forwards to the person:
@@ -37,7 +46,10 @@ type PermissionRequest struct {
 	// Kind is the ACP tool kind (read, edit, execute, ...).
 	Kind string
 	// Body is what the prompt shows: the tool call's content as text.
-	Body    string
+	Body string
+	// Command is the shell command the agent asks to run, when the request
+	// is for one and names it; empty for any other request.
+	Command string
 	Options []PermissionOption
 }
 
@@ -54,6 +66,90 @@ type PermissionOption struct {
 type PermissionAnswer struct {
 	OptionID  string
 	Cancelled bool
+}
+
+// QuestionRequest is a multiple-choice prompt a provider (or ACP client
+// extension) forwards to the person.
+type QuestionRequest struct {
+	ToolCallID string
+	Title      string
+	Questions  []QuestionItem
+}
+
+// QuestionItem is one question of a QuestionRequest.
+type QuestionItem struct {
+	ID            string
+	Prompt        string
+	Options       []QuestionChoice
+	AllowMultiple bool
+}
+
+// QuestionChoice is one selectable option of a QuestionItem.
+type QuestionChoice struct {
+	ID    string
+	Label string
+}
+
+// QuestionAnswer is the person's reply to a QuestionRequest.
+type QuestionAnswer struct {
+	// Outcome is answered, skipped or cancelled.
+	Outcome string
+	Reason  string
+	Answers []QuestionAnswerItem
+}
+
+// QuestionAnswerItem is the selected option ids for one question.
+type QuestionAnswerItem struct {
+	QuestionID        string
+	SelectedOptionIDs []string
+}
+
+// PlanApplyRequest is a design plan an ACP client extension asks the person
+// to accept.
+type PlanApplyRequest struct {
+	ToolCallID string
+	Name       string
+	Overview   string
+	Plan       string
+	Todos      []AgentTodo
+	IsProject  bool
+	Phases     []PlanPhase
+}
+
+// AgentTodo is one todo step in a plan or todo update from an ACP agent.
+type AgentTodo struct {
+	ID      string
+	Content string
+	Status  string
+}
+
+// PlanPhase groups todos under a named phase.
+type PlanPhase struct {
+	Name  string
+	Todos []AgentTodo
+}
+
+// PlanApplyResult is the person's decision on a PlanApplyRequest.
+type PlanApplyResult struct {
+	// Outcome is accepted, rejected or cancelled.
+	Outcome string
+	Reason  string
+	PlanURI string
+}
+
+// TodoUpdateRequest is a todo list update from an ACP agent extension.
+type TodoUpdateRequest struct {
+	ToolCallID string
+	Todos      []AgentTodo
+	Merge      bool
+}
+
+// TodoUpdateResult acknowledges a TodoUpdateRequest.
+type TodoUpdateResult struct {
+	// Outcome is accepted, rejected or cancelled.
+	Outcome string
+	Reason  string
+	Todos   []AgentTodo
 }
 
 type conversationKey struct{}

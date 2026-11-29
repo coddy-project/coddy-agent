@@ -51,6 +51,16 @@ type Preset struct {
 	CommandTyped bool
 	// CommandExample is the placeholder of that command field.
 	CommandExample string
+	// CommandDefault prefills the ACP command (and is used when the operator
+	// leaves the field empty on a known agent). Empty leaves the field blank.
+	CommandDefault string
+	// ACPAuthMethod, when set, is written as providers[].acp.auth_method.
+	ACPAuthMethod string
+	// ACPExtensions, when set, are written as providers[].acp.extensions.
+	ACPExtensions []string
+	// ACPPlanMode / ACPAskMode, when set, are written as acp.modes.plan/ask.
+	ACPPlanMode string
+	ACPAskMode  string
 	// Multimodal is what models[].multimodal gets for a model no catalog
 	// describes.
 	Multimodal bool
@@ -93,8 +103,8 @@ var KimiServices = []KimiService{
 // Presets is the catalog, in the order the pickers offer it: the sign-ins
 // that need no key first, NeuralDeep at the head as the one a picker opens
 // on, then the two big key providers, the two account sign-ins, and last the
-// two an operator brings themselves - any OpenAI-compatible endpoint, Ollama
-// and LM Studio among them, and an ACP agent this machine runs.
+// endpoints an operator brings themselves - any OpenAI-compatible endpoint,
+// a known local ACP agent (Cursor), and a generic ACP agent this machine runs.
 var Presets = []Preset{
 	{
 		ID:               "neuraldeep",
@@ -170,6 +180,21 @@ var Presets = []Preset{
 		APIBaseExample: "http://127.0.0.1:11434/v1",
 		Multimodal:     true,
 		DefaultModel:   "custom/gpt-4o",
+	},
+	{
+		ID:             "cursor",
+		Label:          "Cursor",
+		Description:    "Cursor CLI agent on this machine (agent login first)",
+		ProviderName:   "cursor",
+		ProviderType:   "acp",
+		CommandTyped:   true,
+		CommandExample: "agent acp",
+		CommandDefault: "agent acp",
+		ACPAuthMethod:  "cursor_login",
+		ACPExtensions:  []string{"cursor"},
+		ACPPlanMode:    "plan",
+		ACPAskMode:     "ask",
+		DefaultModel:   "cursor/default",
 	},
 	{
 		ID:             "acp",

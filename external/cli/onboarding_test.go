@@ -304,6 +304,34 @@ func TestProviderListInputCarriesTheACPCommand(t *testing.T) {
 	}
 }
 
+// Cursor is a known ACP agent: empty typed command falls back to the preset
+// default and the row carries auth_method, extensions and modes.
+func TestProviderSetupWritesCursorACPExtras(t *testing.T) {
+	cfg := &config.Config{}
+	run := &providerSetupRun{preset: preset(t, "cursor")}
+	cmds, added := providerSetupCommands(cfg, run, "cursor/default", nil)
+	row, ok := valueAt(cmds, "providers[name=cursor]")
+	if !ok {
+		t.Fatalf("no provider row staged: %v", paths(cmds))
+	}
+	for _, want := range []string{
+		`"type":"acp"`,
+		`"command":"agent"`,
+		`"args":["acp"]`,
+		`"auth_method":"cursor_login"`,
+		`"extensions":["cursor"]`,
+		`"plan":"plan"`,
+		`"ask":"ask"`,
+	} {
+		if !strings.Contains(row, want) {
+			t.Errorf("the staged row %s lacks %s", row, want)
+		}
+	}
+	if !slices.Contains(added, "provider cursor") {
+		t.Fatalf("what was added is not reported: %v", added)
+	}
+}
+
 // The listing of a provider's models is the one step of the setup with no
 // modal on screen. A permission or question modal that opens meanwhile keeps
 // the screen: taking it would leave its asker waiting for an answer nobody

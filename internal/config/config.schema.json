@@ -135,6 +135,13 @@
                 "type": "string",
                 "description": "The id of the authentication method Coddy passes to the ACP authenticate call after initialize, for an agent that refuses a session until a client authenticates it (codex-acp: api-key, with OPENAI_API_KEY in env). Empty calls none: the agent uses the sign-in it has on its own."
               },
+              "extensions": {
+                "type": "array",
+                "description": "Optional ACP client extensions to load for this agent only (for example \"cursor\" for Cursor's cursor/* methods). Empty keeps core ACP. Extensions are never inferred from auth_method or command: list them explicitly. Other ACP agents (Claude, Codex, OpenCode, ...) leave this unset.",
+                "items": {
+                  "type": "string"
+                }
+              },
               "permissions": {
                 "type": "string",
                 "description": "What Coddy answers when the agent asks permission to run one of its tools: ask forwards the request to the person through the session's permission prompt (allowed without asking in a session whose permission mode is bypass, and an edit under accept_edits), allow approves it once, deny refuses it. In the plan and ask modes every request is refused.",

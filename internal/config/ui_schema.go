@@ -235,6 +235,12 @@ func acpProviderSchema() map[string]interface{} {
 		"description":          "Variables added to the environment the agent starts with, such as a key it reads. ${CWD} is the session's workspace.",
 		"additionalProperties": map[string]interface{}{"type": "string"},
 	}
+	extensions := map[string]interface{}{
+		"type":        "array",
+		"title":       "Client extensions",
+		"description": "Methods beyond the core protocol that Coddy answers for this agent, by the name of the extension: cursor for Cursor's agent. Empty for an agent that needs none.",
+		"items":       map[string]interface{}{"type": "string"},
+	}
 	modes := objectSchema("Agent modes",
 		"The agent's own mode for each Coddy mode (an ACP mode id such as plan or read-only); empty keeps the agent's default. Put an agent that writes without asking into a read-only mode for plan and ask.",
 		map[string]interface{}{
@@ -254,13 +260,14 @@ func acpProviderSchema() map[string]interface{} {
 				"A fixed folder for the agent and every session it opens. Empty opens each session in the workspace of the Coddy session it serves."),
 			"auth_method": strProp("Authentication method",
 				"The ACP authenticate method to call after start, for an agent that refuses sessions until a client does (codex-acp: api-key). Empty: the agent's own sign-in."),
+			"extensions":  extensions,
 			"permissions": permissions,
 			"modes":       modes,
 			"idle_timeout_ms": intProp("Idle stop (ms)",
 				"Stop the agent this long after its last call; the next call starts it again and replays the conversation into a new session. 0 means sixty minutes."),
 			"process": process,
 		},
-		[]string{"command", "args", "env", "cwd", "auth_method", "permissions", "modes", "process", "idle_timeout_ms"},
+		[]string{"command", "args", "env", "cwd", "auth_method", "extensions", "permissions", "modes", "process", "idle_timeout_ms"},
 		[]string{"command"})
 }
 
