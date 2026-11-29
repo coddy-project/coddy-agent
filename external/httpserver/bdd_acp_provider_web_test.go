@@ -225,31 +225,64 @@ func (s *acpWebState) ask(model, question string, onPermission func(sid string, 
 	return s.askIn("", model, question, onPermission)
 }
 
+// postTurn sends a turn's POST /v1/responses and returns the open response
+// with the cancel of its request context, which the caller ends once the
+// stream is read.
+//
+// [DONE] is what the previous turn's stream says, not what the server has
+// finished with: the handler gives up the session's turn lock as the last of
+// its defers, after [DONE] is on the wire. A second turn of the same session
+// posted straight from the first stream's [DONE] can therefore reach a lock
+// still held and be refused 409 - the server's correct answer and the
+// harness's own race - so the post waits out a held lock and posts again
+// while its deadline holds.
+func (s *acpWebState) postTurn(sid, model, question string) (*http.Response, context.CancelFunc, error) {
+	body, _ := json.Marshal(map[string]any{"model": "agent", "stream": true, "input": question, "metadata": map[string]any{"model": model}})
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+		// One request and one reader per attempt: a request built once would
+		// post an empty body from the second attempt on, its reader already
+		// drained by the first.
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.ts.URL+"/v1/responses", bytes.NewReader(body))
+		if err != nil {
+			cancel()
+			return nil, nil, err
+		}
+		req.Header.Set("Content-Type", "application/json")
+		if sid != "" {
+			req.Header.Set("X-Coddy-Session-ID", sid)
+		}
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			cancel()
+			return nil, nil, err
+		}
+		if res.StatusCode == http.StatusOK {
+			return res, cancel, nil
+		}
+		raw, _ := io.ReadAll(res.Body)
+		_ = res.Body.Close()
+		if res.StatusCode != http.StatusConflict || !strings.Contains(string(raw), "session busy") || time.Now().After(deadline) {
+			cancel()
+			return nil, nil, fmt.Errorf("POST /v1/responses: %d %s", res.StatusCode, raw)
+		}
+		cancel()
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
 // askIn is ask in the session sid, a new one when sid is empty.
 func (s *acpWebState) askIn(sid, model, question string, onPermission func(sid string, payload string) error) (*acpChat, error) {
 	if err := s.server(); err != nil {
 		return nil, err
 	}
-	body, _ := json.Marshal(map[string]any{"model": "agent", "stream": true, "input": question, "metadata": map[string]any{"model": model}})
-	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	res, cancel, err := s.postTurn(sid, model, question)
+	if err != nil {
+		return nil, err
+	}
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.ts.URL+"/v1/responses", bytes.NewReader(body))
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	if sid != "" {
-		req.Header.Set("X-Coddy-Session-ID", sid)
-	}
-	res, err := http.DefaultClient.Do(req)
-	if err != nil {
-		return nil, err
-	}
 	defer func() { _ = res.Body.Close() }()
-	if res.StatusCode != http.StatusOK {
-		raw, _ := io.ReadAll(res.Body)
-		return nil, fmt.Errorf("POST /v1/responses: %d %s", res.StatusCode, raw)
-	}
 	chat := &acpChat{sid: res.Header.Get("X-Coddy-Session-ID"), question: question, model: model, rows: map[string]*webToolRow{}}
 	var all strings.Builder
 	sc := bufio.NewScanner(res.Body)
@@ -306,8 +339,11 @@ func (s *acpWebState) askIn(sid, model, question string, onPermission func(sid s
 
 func (s *acpWebState) chatAsks(model, question string) error {
 	chat, err := s.ask(model, question, nil)
+	if err != nil {
+		return err
+	}
 	s.chat = chat
-	return err
+	return nil
 }
 
 func (s *acpWebState) chatAsksAndAllows(model, question string) error {
@@ -324,8 +360,13 @@ func (s *acpWebState) sameChatAsks(question string) error {
 		return fmt.Errorf("no chat to continue")
 	}
 	chat, err := s.askIn(s.chat.sid, s.chat.model, question, nil)
+	if err != nil {
+		// A failed turn keeps the chat the scenario holds: the sid it
+		// continues is still the session's, and a step after this one reads it.
+		return err
+	}
 	s.chat = chat
-	return err
+	return nil
 }
 
 // chatAsksAndAnswers answers every permission prompt of the chat with option
@@ -349,8 +390,11 @@ func (s *acpWebState) chatAsksAndAnswers(model, question, option string) error {
 		}
 		return nil
 	})
+	if err != nil {
+		return err
+	}
 	s.chat = chat
-	return err
+	return nil
 }
 
 func (s *acpWebState) chatsAtOnce(n int, modelA string, m int, modelB string) error {

@@ -346,7 +346,7 @@ func readImageFile(path string) ([]byte, bool) {
 	if err != nil || !info.Mode().IsRegular() || info.Size() == 0 || info.Size() > llm.MaxGeneratedImageBytes {
 		return nil, false
 	}
-	f, err := os.Open(path) //nolint:gosec // path comes from the local Cursor agent
+	f, err := os.Open(path)
 	if err != nil {
 		return nil, false
 	}
