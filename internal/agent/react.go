@@ -2458,12 +2458,23 @@ func (a *Agent) executeToolCall(ctx context.Context, tc llm.ToolCall, env *tools
 	// call's dialog, and the rest of the batch runs under that.
 	env.PermissionMode = effectivePermMode(a.state, a.cfg)
 	env.Confined = false
+	env.ReadPathAllowed = nil
 	env.Lang = ""
 	if st := sessionStatePtr(a.state); st != nil {
 		env.Lang = st.GetTurnLang()
 		if r := st.GetTurnRestriction(); r != nil {
 			env.Confined = r.ConfineToWorkspace
-			if err := checkRestrictedCall(r, tc, env.CWD, st.GetAdditionalDirectories(), a.cfg); err != nil {
+			additionalDirs := st.GetAdditionalDirectories()
+			if env.Confined {
+				home := ""
+				if a.cfg != nil {
+					home = a.cfg.Paths.Home
+				}
+				env.ReadPathAllowed = func(p string) bool {
+					return session.PathInWorkspace(p, env.CWD, home, additionalDirs)
+				}
+			}
+			if err := checkRestrictedCall(r, tc, env.CWD, additionalDirs, a.cfg); err != nil {
 				return "", err
 			}
 		}

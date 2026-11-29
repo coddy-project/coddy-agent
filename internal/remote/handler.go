@@ -29,8 +29,10 @@ type Options struct {
 	Token string
 	// Log receives client diagnostics; nil uses slog.Default().
 	Log *slog.Logger
-	// HTTPClient overrides the transport (tests); nil uses a dedicated client.
+	// HTTPClient overrides the transport; nil uses a dedicated client.
 	HTTPClient *http.Client
+	// LocalCWD scopes --continue to the launch folder when using private IPC.
+	LocalCWD string
 	// Insecure marks a plain-http non-loopback target: the bearer token
 	// travels cleartext, so surfaces warn the operator once.
 	Insecure bool
@@ -536,7 +538,7 @@ func (h *Handler) HandleSessionList(ctx context.Context, params acp.SessionListP
 // the newest stamp of the page rather than its first row; includePrint counts
 // the runs of one-shot print mode, which only a print run continues.
 func (h *Handler) LatestSessionID(ctx context.Context, includePrint bool) (string, error) {
-	res, err := h.listSessions(ctx, "", "", includePrint)
+	res, err := h.listSessions(ctx, "", h.opts.LocalCWD, includePrint)
 	if err != nil {
 		return "", fmt.Errorf("list remote sessions: %w", err)
 	}
@@ -551,6 +553,9 @@ func (h *Handler) LatestSessionID(ctx context.Context, includePrint bool) (strin
 		}
 	}
 	if latest == "" {
+		if h.opts.LocalCWD != "" {
+			return "", fmt.Errorf("no previous session in %s (start one with `coddy` or use --resume)", h.opts.LocalCWD)
+		}
 		return "", errors.New(`no previous session on the remote server (run one first, e.g. coddy --remote <server> -p "...")`)
 	}
 	return latest, nil

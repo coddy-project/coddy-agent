@@ -213,9 +213,9 @@
     "cached": 0.075
   },
   "gemini-4-argon": {
-    "input": 2,
-    "output": 10,
-    "cached": 0.1
+    "input": 4,
+    "output": 20,
+    "cached": 0.2
   },
   "gemini-4-argon-contributor": {
     "input": 4,
@@ -223,9 +223,9 @@
     "cached": 0.2
   },
   "gemini-4-carbon": {
-    "input": 2,
-    "output": 10,
-    "cached": 0.1
+    "input": 4,
+    "output": 20,
+    "cached": 0.2
   },
   "gemini-4-hydrogen": {
     "input": 1.5,

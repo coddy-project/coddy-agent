@@ -635,7 +635,7 @@ func TestNativeGlobSupportsDoubleStarWithoutRipgrep(t *testing.T) {
 	writeSearchFixture(t, want, "package nested\n")
 	writeSearchFixture(t, filepath.Join(root, "file.txt"), "not go\n")
 
-	paths, err := nativeGlob(context.Background(), root, "**/*.go", "")
+	paths, err := nativeGlob(context.Background(), root, "**/*.go", "", nil)
 	if err != nil {
 		t.Fatalf("nativeGlob: %v", err)
 	}
@@ -652,7 +652,7 @@ func TestNativeGlobSupportsDoublestarAlternatives(t *testing.T) {
 	writeSearchFixture(t, markdownFile, "# Readme\n")
 	writeSearchFixture(t, filepath.Join(root, "notes.txt"), "notes\n")
 
-	paths, err := nativeGlob(context.Background(), root, "**/*.{go,md}", "")
+	paths, err := nativeGlob(context.Background(), root, "**/*.{go,md}", "", nil)
 	if err != nil {
 		t.Fatalf("nativeGlob: %v", err)
 	}

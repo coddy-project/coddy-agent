@@ -30,6 +30,11 @@ type Env struct {
 	// tree does not follow symbolic links out of it.
 	Confined bool
 
+	// ReadPathAllowed authorizes the root and every entry of a recursive read.
+	// The agent sets it for a confined turn so search tools can prune the agent
+	// home before reading it or letting its entries consume the result budget.
+	ReadPathAllowed func(string) bool
+
 	// Lang is the language of the surface running the turn (session
 	// PromptRunOpts.Lang): the documentation tools read Coddy's pages in it
 	// unless the call names a language. Empty when the surface named none.

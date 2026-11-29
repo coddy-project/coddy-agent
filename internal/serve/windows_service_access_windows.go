@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 
 	"golang.org/x/sys/windows"
 )
@@ -27,6 +28,15 @@ func grantWindowsServiceAccess(exe, home, config string) error {
 	if err := filepath.WalkDir(home, func(path string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
+		}
+		// The owner replaces IPC credentials atomically. In particular a
+		// stale service-owned credential after a crash has a protected DACL;
+		// a reinstall must neither open it for WRITE_DAC nor follow it.
+		if !entry.IsDir() && sameWindowsPath(filepath.Dir(path), home) {
+			name := strings.ToLower(entry.Name())
+			if name == ".local-ipc.json" || strings.HasPrefix(name, ".local-ipc.json.") {
+				return nil
+			}
 		}
 		if entry.Type()&os.ModeSymlink != 0 {
 			if entry.IsDir() {

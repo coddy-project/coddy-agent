@@ -46,7 +46,7 @@ func (a *App) startSuggestion(sessionID string) {
 	a.clearSuggestion()
 	// A bare App (tests drive the loop without a configuration) asks nothing.
 	cfg := a.config()
-	if cfg == nil || (a.remoteURL == "" && !cfg.Agent.EffectivePromptSuggestions()) {
+	if cfg == nil || (!a.serviceBacked() && !cfg.Agent.EffectivePromptSuggestions()) {
 		return
 	}
 	sb, ok := a.mgr.(suggestionBackend)

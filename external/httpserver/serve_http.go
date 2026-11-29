@@ -4,17 +4,20 @@ package httpserver
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
+	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/EvilFreelancer/coddy-agent/internal/agent"
 	"github.com/EvilFreelancer/coddy-agent/internal/httpx"
 	"github.com/EvilFreelancer/coddy-agent/internal/llm"
+	"github.com/EvilFreelancer/coddy-agent/internal/localipc"
 	"github.com/EvilFreelancer/coddy-agent/internal/serve"
 	"github.com/EvilFreelancer/coddy-agent/internal/wallpaper"
 )
@@ -108,8 +111,21 @@ func LocalHandler(ctx context.Context, opts Options) (http.Handler, func(), erro
 	if err != nil {
 		return nil, nil, err
 	}
-	return s.Handler(), cleanup, nil
+	next := s.Handler()
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if raw := r.Header.Get(localipc.ConsoleCWDHeader); raw != "" {
+			// This handler is reachable only after the IPC owner authenticates
+			// the request. The public listener never installs this context.
+			if cwd, err := base64.RawURLEncoding.DecodeString(raw); err == nil && filepath.IsAbs(string(cwd)) {
+				r = r.WithContext(context.WithValue(r.Context(), localConsoleCWDKey{}, string(cwd)))
+			}
+			r.Header.Del(localipc.ConsoleCWDHeader)
+		}
+		next.ServeHTTP(w, r)
+	}), cleanup, nil
 }
+
+type localConsoleCWDKey struct{}
 
 // configuredServer is the listener-independent half of Serve. The cleanup
 // withdraws every registration and drains the server after its listener shuts.

@@ -131,7 +131,7 @@ func startDesktopSecurityStand(t *testing.T, attached, noAuth bool, adjust ...fu
 				t.Error("service did not stop")
 			}
 		})
-		client, err := connectDesktopRuntime(context.Background(), home)
+		client, err := connectLocalRuntime(context.Background(), home)
 		if err != nil {
 			t.Fatal(err)
 		}

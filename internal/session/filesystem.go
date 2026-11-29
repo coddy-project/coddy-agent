@@ -140,13 +140,13 @@ const messagesFileTail = "\n  ]\n}\n"
 // difference between the two paths observable to a test - encoding a long
 // history is slow rather than allocation-heavy, so the work cannot be measured
 // any other way without timing.
-func encodeMessagesFile(msgs []llm.Message, base *persistedMessages) ([]byte, int, error) {
+func encodeMessagesFile(msgs []llm.Message, base *persistedMessages, rewriteID string) ([]byte, int, error) {
 	if base != nil && base.count > 0 && len(msgs) > base.count {
 		if out, ok := spliceMessages(base.bytes, msgs[base.count:]); ok {
 			return out, len(msgs) - base.count, nil
 		}
 	}
-	data, err := json.MarshalIndent(messagesFileData{Version: messagesLayout, Messages: msgs}, "", "  ")
+	data, err := json.MarshalIndent(messagesFileData{Version: messagesLayout, RewriteID: rewriteID, Messages: msgs}, "", "  ")
 	if err != nil {
 		return nil, 0, err
 	}
@@ -516,8 +516,9 @@ func (m SessionMeta) IsSubagentRun() bool {
 }
 
 type messagesFileData struct {
-	Version  int           `json:"version"`
-	Messages []llm.Message `json:"messages"`
+	Version   int           `json:"version"`
+	RewriteID string        `json:"rewriteId,omitempty"`
+	Messages  []llm.Message `json:"messages"`
 }
 
 type uiLogFileData struct {
@@ -537,6 +538,7 @@ type LoadedSnapshot struct {
 	Dir                 string
 	Meta                SessionMeta
 	Messages            []llm.Message
+	HistoryRewriteID    string
 	UILog               []UILogEntry
 	Plan                []acp.PlanEntry
 	PermissionCommands  []string
@@ -627,13 +629,10 @@ func (f *FileStore) readSnapshotAt(dir, sessionID string) (*LoadedSnapshot, erro
 	if err := json.Unmarshal(metaBytes, &meta); err != nil {
 		return nil, fmt.Errorf("session.json: %w", err)
 	}
-	var msgs []llm.Message
+	var history messagesFileData
 	msgPath := filepath.Join(dir, messagesFile)
 	if b, readErr := readFileWithRetry(msgPath); readErr == nil {
-		var wrap messagesFileData
-		if jsonErr := json.Unmarshal(b, &wrap); jsonErr == nil {
-			msgs = wrap.Messages
-		}
+		_ = json.Unmarshal(b, &history)
 	}
 
 	var uiEntries []UILogEntry
@@ -672,7 +671,8 @@ func (f *FileStore) readSnapshotAt(dir, sessionID string) (*LoadedSnapshot, erro
 	return &LoadedSnapshot{
 		Dir:                 dir,
 		Meta:                meta,
-		Messages:            msgs,
+		Messages:            history.Messages,
+		HistoryRewriteID:    history.RewriteID,
 		UILog:               uiEntries,
 		Plan:                plan,
 		PermissionCommands:  permCmds,
@@ -1188,6 +1188,21 @@ func (f *FileStore) FilterSnapshotListForSearch(entries []SessionListEntry, q st
 	return out, nil
 }
 
+// sameSessionMetaContents ignores timestamps, activity counters and message
+// statistics, which can advance in another process without this State changing
+// its own metadata.
+func sameSessionMetaContents(a, b SessionMeta) bool {
+	a.UpdatedAt, b.UpdatedAt = "", ""
+	a.CreatedAt, b.CreatedAt = "", ""
+	a.ActivitySeq, b.ActivitySeq = 0, 0
+	a.ReadActivitySeq, b.ReadActivitySeq = 0, 0
+	a.LastErrorSeq, b.LastErrorSeq = 0, 0
+	a.MessageCount, b.MessageCount = nil, nil
+	a.MessagesSize, b.MessagesSize = nil, nil
+	a.MessagesModTime, b.MessagesModTime = nil, nil
+	return reflect.DeepEqual(a, b)
+}
+
 // Save persists session state into the directory named by state.ID.
 func (f *FileStore) Save(state *State) error {
 	if f == nil || f.Root == "" || state == nil {
@@ -1221,7 +1236,7 @@ func (f *FileStore) Save(state *State) error {
 		return nil
 	}
 
-	msgs, msgRev, msgEditRev, stateID := state.MessagesForPersist()
+	msgs, msgRev, msgEditRev, stateID, rewriteID := state.MessagesForPersist()
 	title := conversationTitle(state, msgs)
 
 	var prevMeta SessionMeta
@@ -1234,10 +1249,16 @@ func (f *FileStore) Save(state *State) error {
 	newActivitySeq := state.GetActivitySeq()
 	newReadSeq := state.GetReadActivitySeq()
 	newLastErrorSeq := state.GetLastErrorSeq()
-	mergeActivityMeta(&prevMeta, newActivitySeq, newReadSeq, newLastErrorSeq)
-	newActivitySeq = prevMeta.ActivitySeq
-	newReadSeq = prevMeta.ReadActivitySeq
-	newLastErrorSeq = prevMeta.LastErrorSeq
+	activityMeta := prevMeta
+	mergeActivityMeta(&activityMeta, newActivitySeq, newReadSeq, newLastErrorSeq)
+	newActivitySeq = activityMeta.ActivitySeq
+	newReadSeq = activityMeta.ReadActivitySeq
+	newLastErrorSeq = activityMeta.LastErrorSeq
+
+	// A State whose history has not moved since it last saw messages.json must
+	// not replace a newer history another process wrote. Its local metadata and
+	// sidecar changes still persist; the next turn re-reads the transcript.
+	stale := state.staleAgainstDisk(dir, msgs, msgRev, msgEditRev, rewriteID)
 
 	// What was last written is remembered rather than read back and compared:
 	// the old code encoded the history a second time only to diff it against
@@ -1251,7 +1272,7 @@ func (f *FileStore) Save(state *State) error {
 	usable := cached != nil && cached.owner == stateID && cached.matchesFile(msgPath)
 
 	var pending []byte
-	messagesUnchanged := usable && cached.rev == msgRev
+	messagesUnchanged := stale || (usable && cached.rev == msgRev)
 	if !messagesUnchanged {
 		// Only a history that grew purely at the end can be spliced onto what
 		// was written last; an edit or a replacement re-encodes everything.
@@ -1259,7 +1280,7 @@ func (f *FileStore) Save(state *State) error {
 		if usable && cached.editRev == msgEditRev {
 			base = cached
 		}
-		data, _, err := encodeMessagesFile(msgs, base)
+		data, _, err := encodeMessagesFile(msgs, base, rewriteID)
 		if err != nil {
 			return err
 		}
@@ -1278,7 +1299,7 @@ func (f *FileStore) Save(state *State) error {
 			// this, archiving a conversation the server had not touched since
 			// it started moved updatedAt and sent it to the top of the list.
 			onDisk, readErr := os.ReadFile(msgPath)
-			if readErr == nil && sameTranscript(onDisk, data, msgs) {
+			if readErr == nil && sameTranscript(onDisk, data, msgs, rewriteID) {
 				messagesUnchanged = true
 				// Remember it, so the read happens once rather than on every
 				// save that follows.
@@ -1359,6 +1380,17 @@ func (f *FileStore) Save(state *State) error {
 		meta.SessionPermissionMode = state.GetPermissionMode()
 	}
 
+	// A sidecar-only save must leave newer session.json changes from another
+	// process intact, even if neither process added a message. A local mode or
+	// model switch still writes its change.
+	skipMeta := false
+	if messagesUnchanged && metaExisted {
+		if saved, ok := state.lastPersistedMeta(); ok {
+			skipMeta = sameSessionMetaContents(meta, saved) &&
+				newActivitySeq == prevMeta.ActivitySeq && newReadSeq == prevMeta.ReadActivitySeq && newLastErrorSeq == prevMeta.LastErrorSeq
+		}
+	}
+
 	// The stamp stands only when this save puts nothing new anywhere - not the
 	// history, and not a field of the meta either.
 	//
@@ -1421,27 +1453,62 @@ func (f *FileStore) Save(state *State) error {
 	// Write the transcript before metadata that identifies it. A crash or write
 	// failure between the two leaves no trusted count rather than a count for
 	// bytes that never reached messages.json.
-	meta.setMessageCountMetadata(msgPath, len(msgs))
-	if err := writeJSONAtomic(metaPath, meta); err != nil {
-		return err
+	if stale {
+		meta.MessageCount, meta.MessagesSize, meta.MessagesModTime = prevMeta.MessageCount, prevMeta.MessagesSize, prevMeta.MessagesModTime
+	} else {
+		meta.setMessageCountMetadata(msgPath, len(msgs))
 	}
-	uiWrap := uiLogFileData{
-		Version: uiLogLayout,
-		Entries: state.GetUILog(),
+	if !skipMeta {
+		if err := writeJSONAtomic(metaPath, meta); err != nil {
+			return err
+		}
+		state.recordPersistedMeta(meta)
 	}
-	if err := writeJSONAtomic(filepath.Join(dir, uiLogFile), uiWrap); err != nil {
-		return err
+	// A stale State may still have changed a sidecar in this process. Write only
+	// those local changes, leaving every untouched sidecar to the newer writer.
+	revs, savedRevs := state.sidecarVersions()
+	writeUILog := !stale || revs.uiLog != savedRevs.uiLog
+	writeGrants := !stale || revs.grants != savedRevs.grants
+	writePlan := !stale || revs.plan != savedRevs.plan
+	if writeUILog {
+		uiWrap := uiLogFileData{Version: uiLogLayout, Entries: state.GetUILog()}
+		if err := writeJSONAtomic(filepath.Join(dir, uiLogFile), uiWrap); err != nil {
+			return err
+		}
 	}
-	pg := permissionGrantsFileData{
-		Version:  permissionGrantsVer,
-		Commands: state.GetPermissionCommandGrants(),
-		Writes:   state.GetPermissionWriteGrants(),
-		HTTP:     state.GetPermissionHTTPGrants(),
+	if writeGrants {
+		pg := permissionGrantsFileData{
+			Version:  permissionGrantsVer,
+			Commands: state.GetPermissionCommandGrants(),
+			Writes:   state.GetPermissionWriteGrants(),
+			HTTP:     state.GetPermissionHTTPGrants(),
+		}
+		if err := writeJSONAtomic(filepath.Join(dir, permissionGrantsFile), pg); err != nil {
+			return err
+		}
 	}
-	if err := writeJSONAtomic(filepath.Join(dir, permissionGrantsFile), pg); err != nil {
-		return err
+	if writePlan {
+		if err := SyncActiveTodoFile(dir, state.GetPlan()); err != nil {
+			return err
+		}
 	}
-	return SyncActiveTodoFile(dir, state.GetPlan())
+	state.markSidecarsSaved(revs, writePlan, writeUILog, writeGrants)
+	if stale {
+		// The transcript still belongs to the other process. Only the metadata
+		// written above is marked as seen; the next turn still refreshes history.
+		if !skipMeta {
+			state.stampCurrentMeta(statMeta(dir))
+		}
+		return nil
+	}
+	if skipMeta {
+		// Keep the old meta stamp so a later turn notices another process's mode
+		// or model change.
+		state.stampCurrentMessages(statMessages(dir), msgRev, msgEditRev)
+		return nil
+	}
+	state.setDiskStamp(statMessages(dir), statMeta(dir), msgRev, msgEditRev)
+	return nil
 }
 
 // PatchSessionMetaActivitySync writes only activity counters into session.json,
@@ -1601,7 +1668,7 @@ func truncateRunes(s string, max int) string {
 // it is worth doing; calling it a change to the conversation is not, because the
 // listing is ordered by when a conversation last changed - and archiving one
 // would then send it to the top of the list, which is the opposite of archiving.
-func sameTranscript(onDisk, encoded []byte, msgs []llm.Message) bool {
+func sameTranscript(onDisk, encoded []byte, msgs []llm.Message, rewriteID string) bool {
 	if bytes.Equal(onDisk, encoded) {
 		return true
 	}
@@ -1609,7 +1676,7 @@ func sameTranscript(onDisk, encoded []byte, msgs []llm.Message) bool {
 	if err := json.Unmarshal(onDisk, &stored); err != nil {
 		return false
 	}
-	return reflect.DeepEqual(stored.Messages, msgs)
+	return stored.RewriteID == rewriteID && reflect.DeepEqual(stored.Messages, msgs)
 }
 
 // writeBytesAtomic writes data to path using a unique temp file in the same directory

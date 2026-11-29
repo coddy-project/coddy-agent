@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"syscall"
 
 	"github.com/EvilFreelancer/coddy-agent/internal/serve"
@@ -85,6 +84,14 @@ func serviceHint() (hint string, active bool) {
 }
 
 func serviceServesHome(home string) bool {
-	agentHome := serve.ServiceAgentHome()
-	return agentHome != "" && filepath.Clean(home) == filepath.Clean(agentHome)
+	return sameServiceHome(home, serve.ServiceAgentHome())
+}
+
+func sameServiceHome(home, serviceHome string) bool {
+	a, err := os.Stat(home)
+	if err != nil {
+		return false
+	}
+	b, err := os.Stat(serviceHome)
+	return err == nil && os.SameFile(a, b)
 }

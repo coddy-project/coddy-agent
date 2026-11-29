@@ -15,7 +15,11 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/EvilFreelancer/coddy-agent/internal/platform"
 )
+
+func canonicalHome(path string) (string, error) { return filepath.EvalSymlinks(path) }
 
 func endpointAddress(home string) (string, string, error) {
 	// Prefer a socket in the home itself: both processes see the same path
@@ -117,4 +121,33 @@ func privateRecordInfo(info os.FileInfo) error {
 		return errors.New("the endpoint record belongs to another user")
 	}
 	return nil
+}
+
+func readRecordFile(path string) ([]byte, string, error) {
+	info, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, "", ErrUnavailable
+	}
+	if err != nil {
+		return nil, "", fmt.Errorf("local IPC: inspect the endpoint record: %w", err)
+	}
+	if err := privateRecordInfo(info); err != nil {
+		return nil, "", fmt.Errorf("%w: %v", ErrUnsafe, err)
+	}
+	body, err := os.ReadFile(path)
+	if err != nil {
+		return nil, "", fmt.Errorf("local IPC: read the endpoint record: %w", err)
+	}
+	return body, "", nil
+}
+
+func writeRecordFile(path string, body []byte) error {
+	_, err := platform.WritePrivateFileReplacing(path, body)
+	return err
+}
+
+func recordPIDAlive(pid int) bool { return platform.ProcessAlive(pid, time.Time{}) }
+
+func openOwnerLock(path string) (*os.File, error) {
+	return os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0600)
 }

@@ -296,7 +296,7 @@ func runServeContext(ctx context.Context, args []string, ready func()) error {
 	// serve therefore fails here instead of opening another manager, scheduler
 	// and MCP set on different public ports. The endpoint itself does not
 	// depend on httpserver.enable or the configured public port.
-	runtimeOwner, err := claimRuntimeOwner(paths.Home, shouldClaimRuntimeOwner(httpserver.Available))
+	runtimeOwner, err := claimRuntimeOwner(paths.Home, httpserver.Available)
 	if err != nil {
 		return err
 	}

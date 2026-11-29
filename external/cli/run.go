@@ -13,6 +13,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -24,6 +25,7 @@ import (
 	"github.com/EvilFreelancer/coddy-agent/internal/config"
 	"github.com/EvilFreelancer/coddy-agent/internal/dryrun"
 	"github.com/EvilFreelancer/coddy-agent/internal/llm"
+	"github.com/EvilFreelancer/coddy-agent/internal/localipc"
 	"github.com/EvilFreelancer/coddy-agent/internal/logger"
 	"github.com/EvilFreelancer/coddy-agent/internal/remote"
 	"github.com/EvilFreelancer/coddy-agent/internal/session"
@@ -33,6 +35,9 @@ import (
 
 // CommandDeps carries the cmd/coddy helpers the console surface needs.
 type CommandDeps struct {
+	// ConnectLocalRuntime returns ErrUnavailable only when standalone startup is safe.
+	ConnectLocalRuntime func(context.Context, string) (*localipc.Client, error)
+
 	EnsureHome func(home string) error
 	OpenStore  func(flagValue string, cfg *config.Config) (*session.FileStore, error)
 	// TestConfig runs the -t / --test-config check; nil falls back to
@@ -214,11 +219,6 @@ func Run(args []string, deps CommandDeps) error {
 	}
 	log.Info("starting interactive console", "version", version.Get())
 
-	store, err := deps.OpenStore(*sessionsRoot, cfg)
-	if err != nil {
-		return err
-	}
-
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 	// The first interrupt cancels the context so the startup can unwind
@@ -242,6 +242,18 @@ func Run(args []string, deps CommandDeps) error {
 		model:    strings.TrimSpace(*modelFlag),
 		mode:     strings.TrimSpace(*modeFlag),
 		permMode: strings.TrimSpace(*permMode),
+	}
+
+	localClient, err := selectLocalRuntime(ctx, paths.Home, printMode, ropts, fs, deps.ConnectLocalRuntime)
+	if err != nil {
+		return err
+	}
+	var store *session.FileStore
+	if localClient == nil {
+		store, err = deps.OpenStore(*sessionsRoot, cfg)
+		if err != nil {
+			return err
+		}
 	}
 
 	if printMode {
@@ -291,15 +303,25 @@ func Run(args []string, deps CommandDeps) error {
 	term.SetPlain(*plainFlag)
 
 	var app *App
-	if ropts != nil {
+	if localClient != nil {
+		ropts = localRuntimeOptions(localClient, paths.CWD, log)
+	} else if ropts != nil {
 		ropts.Log = log
 		warnInsecureRemote(ropts, os.Stderr)
+	}
+	if ropts != nil {
 		app, err = buildRemoteApp(cfg, ropts, log, term, resolveThemeName(*themeFlag, *plainFlag), *plainFlag)
 		if err != nil {
 			return err
 		}
 	} else {
 		app = buildApp(cfg, store, log, term, resolveThemeName(*themeFlag, *plainFlag), *plainFlag, applyProcessOverrides)
+	}
+	// StartEvents runs before session startup, which may fail before raw mode.
+	var closeBackend func()
+	if c, ok := app.mgr.(interface{ Close() }); ok {
+		closeBackend = sync.OnceFunc(c.Close)
+		defer closeBackend()
 	}
 	// The global MCP servers start with a local manager: they stop with the
 	// console on every way out, a startup that fails before the terminal is
@@ -330,7 +352,7 @@ func Run(args []string, deps CommandDeps) error {
 		}
 	}
 
-	if err := runInteractive(ctx, app, term, *resume, opts); err != nil {
+	if err := runInteractive(ctx, app, term, *resume, opts, closeBackend); err != nil {
 		return err
 	}
 	// The resume hint prints after the terminal is fully restored, so it
@@ -436,7 +458,11 @@ func buildRemoteApp(cfg *config.Config, ropts *remote.Options, log *slog.Logger,
 	if mode, err := h.QueueModePreference(); err == nil && session.ValidQueueMode(mode) {
 		app.queuePreference = mode
 	}
-	app.remoteURL = h.BaseURL()
+	if ropts.LocalCWD != "" {
+		app.attachedLocal = true
+	} else {
+		app.remoteURL = h.BaseURL()
+	}
 	h.SetServer(app.Sender())
 	// A session on the server is shared: this is how the console hears that
 	// someone queued a follow-up onto the turn it is watching from a browser.
@@ -511,7 +537,7 @@ type startupOptions struct {
 
 // runInteractive owns the raw-mode lifecycle: every exit path restores the
 // terminal (normal quit, error, panic, signal).
-func runInteractive(ctx context.Context, app *App, term *tui.ProcessTerminal, resume bool, opts startupOptions) (err error) {
+func runInteractive(ctx context.Context, app *App, term *tui.ProcessTerminal, resume bool, opts startupOptions, closeBackend func()) (err error) {
 	buf := tui.NewStdinBuffer(tui.EscTimeout())
 	buf.Emit = app.OnTerminalInput
 	buf.EmitPaste = app.OnTerminalPaste
@@ -535,10 +561,10 @@ func runInteractive(ctx context.Context, app *App, term *tui.ProcessTerminal, re
 				w.WaitCancels(5 * time.Second)
 			}
 		}
-		if c, ok := app.mgr.(interface{ Close() }); ok {
+		if closeBackend != nil {
 			// A remote backend refuses further usage pulls and drops the ones
 			// in flight: nothing may fire into the closed console.
-			c.Close()
+			closeBackend()
 		}
 		app.Close()
 		app.JoinWorkers(3 * time.Second)

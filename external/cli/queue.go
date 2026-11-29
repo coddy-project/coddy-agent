@@ -231,7 +231,7 @@ func (a *App) enqueuePromptFor(text string, mode session.QueueMode, savePreferen
 	// A queued goal command runs at the turn boundary and answers for itself
 	// there, like a typed one.
 	a.expectGoalEcho(body)
-	sessionID, mgr, local := a.sessionID, a.mgr, a.remoteURL == ""
+	sessionID, mgr, local := a.sessionID, a.mgr, !a.serviceBacked()
 	preferred := a.queuePreference
 	parts := a.imagePartsFor(body)
 	a.runQueueRequest(sessionID, func() queueResult {
@@ -309,7 +309,7 @@ type queueResult struct {
 // Only remote queue operations involve network I/O. Their rows arrive as
 // versioned backend updates; the worker result carries receipts and errors.
 func (a *App) runQueueRequest(sessionID string, work func() queueResult) {
-	if a.remoteURL == "" {
+	if !a.serviceBacked() {
 		a.applyQueueResult(work())
 		return
 	}
@@ -349,7 +349,7 @@ func (a *App) applyQueueResult(u queueResult) {
 	if u.action == "settings" {
 		return
 	}
-	if a.remoteURL == "" && u.action != "list" {
+	if !a.serviceBacked() && u.action != "list" {
 		a.setQueueRows(session.QueuedMessagesWire(u.rows))
 	}
 	switch u.action {

@@ -18,6 +18,9 @@ import (
 // than the folder the console was started in.
 func (h *Handler) SearchMentions(ctx context.Context, req session.MentionSearch) (session.MentionSearchResult, error) {
 	q := url.Values{"q": {req.Query}}
+	if h.opts.LocalCWD != "" {
+		q.Set("cwd", h.opts.LocalCWD)
+	}
 	if req.Limit > 0 {
 		q.Set("limit", strconv.Itoa(req.Limit))
 	}

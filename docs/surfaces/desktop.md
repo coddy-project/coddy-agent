@@ -104,10 +104,11 @@ coddy desktop [--window auto|browser|native] [--browser PATH] [--frame] [--auth]
 | `-t`, `--test-config` | check the configuration file and exit, starting nothing |
 
 The desktop runs the same site `coddy serve` runs. If a service for the same agent home is already
-running, the window connects to that process over a private local channel and starts no second
+running, the window connects to that process over a Unix socket or Windows named pipe and starts no second
 session manager, scheduler or gateway. The service keeps running when the window closes. This also
-works when the public HTTP listener is disabled. Restart an older background service that does not
-yet offer the channel before opening the window.
+works when the public HTTP listener is disabled. If the service predates this support, update its binary and restart it.
+On Windows, rerun `coddy serve install` with the same home and config from an elevated shell
+as the user who will open the window. This grants that user access to the pipe.
 
 Otherwise the desktop starts the surfaces the configuration enables - the public HTTP surface, the
 Telegram and Pachca bots, the swarm relay, the scheduler, the exporter and the browser endpoint -
