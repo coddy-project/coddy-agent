@@ -1059,6 +1059,10 @@ func (m *Manager) loadSessionFromDisk(ctx context.Context, params acp.SessionLoa
 	if !m.store.HasPersistedSnapshot(params.SessionID) {
 		return nil, acp.SessionNotFound(params.SessionID)
 	}
+	// Stat before the read: a write racing it still looks changed at the next
+	// turn instead of being stamped as already seen.
+	diskDir := m.store.SessionPath(params.SessionID)
+	diskFile, metaFile := statMessages(diskDir), statMeta(diskDir)
 	snap, err := m.store.ReadSnapshot(params.SessionID)
 	if err != nil {
 		return nil, err
@@ -1160,11 +1164,15 @@ func (m *Manager) loadSessionFromDisk(ctx context.Context, params acp.SessionLoa
 		st.SetACPSystemPromptWithoutPersist(snap.Meta.ACPSystemPrompt)
 	}
 	st.RestoreHookContextWithoutPersist(snap.Meta.HookContext)
-	st.ReplaceMessagesWithoutPersist(snap.Messages)
+	st.replaceMessagesWithRewrite(snap.Messages, false, &snap.HistoryRewriteID)
 	st.SetPlanWithoutPersist(snap.Plan)
 	st.RestorePermissionGrantsWithoutPersist(snap.PermissionCommands, snap.PermissionWriteKeys, snap.PermissionHTTPKeys)
 	st.RestoreUILogWithoutPersist(snap.UILog)
 	st.RestoreActivityFromSnapshot(snap.Meta.ActivitySeq, snap.Meta.ReadActivitySeq, snap.Meta.LastErrorSeq)
+	st.markRestoredSidecarsSaved()
+	st.recordPersistedMeta(snap.Meta)
+	_, rev, editRev, _, _ := st.MessagesForPersist()
+	st.setDiskStamp(diskFile, metaFile, rev, editRev)
 	restoreContextBreakdown(st)
 
 	st.SetPersistHook(m.makePersist(st))
@@ -2908,6 +2916,9 @@ func (m *Manager) acquireTurnLockWithReloadDrain(sessionID string, st *State) (f
 	if err != nil {
 		return nil, err
 	}
+	// Under the lock another process holding the same bundle is not in a turn,
+	// so what it wrote is complete.
+	m.refreshFromDiskIfChanged(st)
 	if err := m.synchronizeActivityAfterTurnLock(st); err != nil {
 		unlock()
 		return nil, err

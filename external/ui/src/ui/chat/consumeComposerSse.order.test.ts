@@ -978,3 +978,52 @@ test("rejoin replay updates the persisted image row without duplicating it", asy
     files: [{ name: "new.png" }],
   });
 });
+
+test("late reasoning moves above the answer without splitting its text", async () => {
+  const items = await drive(
+    textEvent("The answer starts ") +
+      reasoningEvent("a late thought") +
+      textEvent("and finishes on the same line.") +
+      `data: [DONE]\n\n`,
+  );
+
+  expect(items.map((it) => it.type)).toEqual(["thinking", "assistant_message"]);
+  expect(items[1]).toMatchObject({
+    content: "The answer starts and finishes on the same line.",
+  });
+});
+
+test("reasoning after a tool call keeps the next text in a new segment", async () => {
+  const items = await drive(
+    textEvent("The answer starts ") +
+      `event: tool_call\ndata: ${JSON.stringify({ toolCallId: "tc-late", title: "read", status: "pending" })}\n\n` +
+      reasoningEvent("a late thought") +
+      textEvent("and finishes below the action.") +
+      `data: [DONE]\n\n`,
+  );
+
+  expect(items.map((it) => it.type)).toEqual([
+    "assistant_message",
+    "tool_call",
+    "thinking",
+    "assistant_message",
+  ]);
+  expect(items[3]).toMatchObject({
+    content: "and finishes below the action.",
+  });
+});
+
+test("a pending tool update from the tail buffer keeps the row's start time", async () => {
+  const now = Date.now();
+  vi.spyOn(Date, "now").mockReturnValue(now);
+  const sse =
+    `age: 12000\nevent: tool_call\ndata: ${JSON.stringify({ toolCallId: "tail-pending", title: "edit", status: "pending" })}\n\n` +
+    `age: 5000\nevent: tool_call_update\ndata: ${JSON.stringify({ toolCallId: "tail-pending", status: "pending" })}`;
+
+  const items = await drive(sse);
+  vi.restoreAllMocks();
+
+  const call = items.find((it) => it.type === "tool_call");
+  expect(call?.type === "tool_call" && call.startedAtMs).toBe(now - 12000);
+  expect(call?.type === "tool_call" && call.status).toBe("pending");
+});

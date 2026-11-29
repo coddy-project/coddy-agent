@@ -770,11 +770,11 @@ func acceptRisks(msgs []llm.Message, goal *GoalState, files goalFiles) (st *Stat
 	st.mu.Lock()
 	st.Messages = append([]llm.Message(nil), msgs...)
 	st.mu.Unlock()
-	_, _, edits[0], _ = st.MessagesForPersist()
+	_, _, edits[0], _, _ = st.MessagesForPersist()
 	st.mu.Lock()
 	st.acceptGoalRisksLocked(goal, files)
 	st.mu.Unlock()
-	_, _, edits[1], _ = st.MessagesForPersist()
+	_, _, edits[1], _, _ = st.MessagesForPersist()
 	return st, edits
 }
 
@@ -791,7 +791,7 @@ func TestAcceptGoalRisksMarksTheGoalsCountingDockerRowsAndRecordsFiles(t *testin
 	next.AcceptedFiles = map[string]string{"migrations/a.sql": "old", "migrations/keep.sql": "k"}
 	st, edits := acceptRisks(msgs, &next, goalFiles{changed: map[string]string{"migrations/a.sql": "new", "migrations/gone.sql": ""}})
 
-	rows, _, _, _ := st.MessagesForPersist()
+	rows, _, _, _, _ := st.MessagesForPersist()
 	for i, m := range rows {
 		if m.RiskAcknowledged != wantAck[i] {
 			t.Errorf("row %d acknowledged = %v, want %v", i, m.RiskAcknowledged, wantAck[i])
@@ -835,7 +835,7 @@ func TestAcceptGoalRisksLeavesTheRowsOfNoGoalAlone(t *testing.T) {
 	other, _ := NewGoal("clean up")
 	noID := GoalState{Objective: "clean up", Status: GoalBlocked}
 	st, _ := acceptRisks(acceptFixture(goal, other), &noID, goalFiles{})
-	rows, _, _, _ := st.MessagesForPersist()
+	rows, _, _, _, _ := st.MessagesForPersist()
 	for _, i := range []int{0, 6, 7} {
 		if rows[i].RiskAcknowledged {
 			t.Errorf("row %d was accepted for a goal that has no id", i)

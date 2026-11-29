@@ -159,6 +159,7 @@ func (s *State) appendUILog(level string, userTurnIndex int, msg, source string)
 		CreatedAt:     time.Now().UTC().Format(time.RFC3339Nano),
 		Source:        source,
 	})
+	s.sidecarRev.uiLog++
 	s.mu.Unlock()
 	s.touchPersist()
 }

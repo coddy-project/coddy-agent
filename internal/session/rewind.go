@@ -1,6 +1,7 @@
 package session
 
 import (
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"os"
@@ -73,6 +74,8 @@ func (m *Manager) RewindSession(sessionID string, userMessageIndex int) (uint64,
 		return 0, err
 	}
 	defer unlock()
+	m.refreshFromDiskIfChanged(st)
+	rewriteID := rand.Text()
 	// The previous snapshot goes before the cut, not after it: a crash between
 	// the save below and its removal would otherwise leave the tail of the
 	// earlier edit offered as the undo of this one.
@@ -80,7 +83,7 @@ func (m *Manager) RewindSession(sessionID string, userMessageIndex int) (uint64,
 	_ = os.RemoveAll(undoDir)
 	// The flock is ours, so TurnLockHeld would see only ourselves: the recheck
 	// under the state lock looks at the in-process flag alone.
-	cutMsgs, cutUILog, err := st.TruncateMessagesBeforeUserN(userMessageIndex, func() bool {
+	cutMsgs, cutUILog, err := st.truncateMessagesBeforeUserN(userMessageIndex, rewriteID, func() bool {
 		return m.SessionTurnActiveInProcess(sessionID)
 	})
 	if err != nil {
@@ -128,6 +131,13 @@ func (m *Manager) RewindSession(sessionID string, userMessageIndex int) (uint64,
 // after the caller's own check still refuses instead of appending onto a
 // rewound history.
 func (s *State) TruncateMessagesBeforeUserN(n int, turnActive func() bool) (cutMsgs []llm.Message, cutUILog []UILogEntry, err error) {
+	s.mu.RLock()
+	rewriteID := s.historyRewriteID
+	s.mu.RUnlock()
+	return s.truncateMessagesBeforeUserN(n, rewriteID, turnActive)
+}
+
+func (s *State) truncateMessagesBeforeUserN(n int, rewriteID string, turnActive func() bool) (cutMsgs []llm.Message, cutUILog []UILogEntry, err error) {
 	s.mu.Lock()
 	idx := nthUserMessageIndex(s.Messages, n)
 	if idx < 0 {
@@ -153,6 +163,7 @@ func (s *State) TruncateMessagesBeforeUserN(n int, turnActive func() bool) (cutM
 		}
 	}
 	s.UILog = kept
+	s.historyRewriteID = rewriteID
 	s.markMessagesEdited()
 	s.mu.Unlock()
 	s.touchPersist()

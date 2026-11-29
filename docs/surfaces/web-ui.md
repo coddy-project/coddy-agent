@@ -852,6 +852,12 @@ SSE payloads
   - `usage_update` (`used` / `size` for the current model context; emitted again after compaction)
   - Default (no `event:`): chat completion chunk deltas, including `delta.content` and optional `delta.reasoning_content`, which carries the model's reasoning whichever field the provider sent it in (`reasoning_content`, `reasoning` or `thinking`)
 
+Reasoning that arrives after answer text moves its **Thinking** disclosure above the existing answer instead of splitting the answer's Markdown into separate bubbles. Reasoning after a tool call stays in stream order, and the next text opens a new bubble. A pending tool update replayed from the stream's tail buffer does not reset the row's start time.
+
+![Late reasoning above one complete answer](../assets/web-ui/late-reasoning-after-dark-1280.png)
+
+*Late reasoning stays with one complete answer while the stream is still open. Dark theme, 1280 px.*
+
 ## Long sessions
 
 ![The top of a long transcript while the page above it is read, dark theme at 1280 px](../assets/transcript-earlier-loading-dark-1280.png)
