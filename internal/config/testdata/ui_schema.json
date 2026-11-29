@@ -1422,8 +1422,8 @@
         "x-coddy-property-order": [
           "name",
           "type",
-          "mode",
           "region",
+          "mode",
           "kimi_identity",
           "acp",
           "api_base",

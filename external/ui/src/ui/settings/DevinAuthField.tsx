@@ -1,13 +1,15 @@
 import {
   useCallback,
   useEffect,
+  useId,
   useLayoutEffect,
   useRef,
   useState,
 } from "react";
 import { useT } from "../i18n/I18nProvider";
 import { responseError } from "../settings/apiError";
-import { FieldLabel } from "../settings/FieldHint";
+import { IconCheck } from "./icons";
+import { FieldHint, FieldLabel } from "../settings/FieldHint";
 import type { OverrideTexts } from "../settings/settingsSections";
 
 type AuthStatus = {
@@ -23,6 +25,30 @@ type DeviceLogin = {
   connected?: boolean;
   error?: string;
 };
+
+function AuthIcon({ glyph }: { glyph: "open" | "exit" }) {
+  return (
+    <svg
+      width="15"
+      height="15"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.9"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path
+        d={
+          glyph === "open"
+            ? "M14 3h7v7m0-7L10 14m0-9H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-5"
+            : "M10 4H5v16h5m-1-8h12m-5-5 5 5-5 5"
+        }
+      />
+    </svg>
+  );
+}
 
 export function DevinAuthField(props: {
   providerName: string;
@@ -68,6 +94,9 @@ export function DevinAuthField(props: {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [paste, setPaste] = useState("");
+  const callbackId = useId();
+  const captionId = useId();
+  const pending = login?.status === "pending";
   const generation = useRef(0);
   const onConnectedChange = props.onConnectedChange;
 
@@ -81,6 +110,7 @@ export function DevinAuthField(props: {
   useEffect(() => {
     const mine = ++generation.current;
     setStatus({ connected: false });
+    setPaste("");
     setLogin(null);
     setLoading(false);
     setError("");
@@ -117,8 +147,14 @@ export function DevinAuthField(props: {
           `${endpoint}/device/${encodeURIComponent(login.login_id!)}`,
           { signal: controller.signal },
         );
-        if (!response.ok) throw new Error(await responseError(response));
-        const next = (await response.json()) as DeviceLogin;
+        // A restarted server no longer knows the attempt. Transient failures
+        // still retry, but a missing attempt needs a fresh sign-in.
+        if (!response.ok && response.status !== 404)
+          throw new Error(await responseError(response));
+        const next: DeviceLogin =
+          response.status === 404
+            ? { status: "failed", error: await responseError(response) }
+            : await response.json();
         if (controller.signal.aborted || mine !== generation.current) return;
         if (next.status === "completed") {
           const account = await fetch(endpoint, { signal: controller.signal })
@@ -129,14 +165,16 @@ export function DevinAuthField(props: {
             )
             .catch((): AuthStatus => ({ connected: true, source: "coddy" }));
           if (controller.signal.aborted || mine !== generation.current) return;
+          generation.current++;
+          setError("");
           setStatus(account);
           setLogin(null);
           setLoading(false);
           setPaste("");
         } else if (next.status === "failed") {
-          setLogin((current) =>
-            current ? { ...current, status: "failed" } : current,
-          );
+          generation.current++;
+          setLogin(null);
+          setPaste("");
           setLoading(false);
           setError(next.error || t("devinAuth.error.signInFailed"));
         } else {
@@ -156,7 +194,7 @@ export function DevinAuthField(props: {
   }, [endpoint, login?.login_id, login?.status, t]);
 
   const signIn = async () => {
-    if (!name) return;
+    if (!name || pending || loading || status.connected) return;
     const mine = ++generation.current;
     setLoading(true);
     setError("");
@@ -204,7 +242,8 @@ export function DevinAuthField(props: {
   };
 
   const submitPaste = async () => {
-    if (!login?.login_id || !paste.trim()) return;
+    if (!pending || loading || !login?.login_id || !paste.trim()) return;
+    const mine = generation.current;
     setError("");
     setLoading(true);
     try {
@@ -216,13 +255,14 @@ export function DevinAuthField(props: {
           body: JSON.stringify({ url: paste.trim() }),
         },
       );
-      if (!response.ok) setError(await responseError(response));
+      if (!response.ok) throw new Error(await responseError(response));
     } catch (err) {
       // A dropped connection must show why the paste did not arrive, not
       // leave the field silent with an unhandled rejection.
-      setError(err instanceof Error ? err.message : String(err));
+      if (mine === generation.current)
+        setError(err instanceof Error ? err.message : String(err));
     } finally {
-      setLoading(false);
+      if (mine === generation.current) setLoading(false);
     }
   };
 
@@ -234,8 +274,9 @@ export function DevinAuthField(props: {
   const signInRef = useRef(signIn);
   signInRef.current = signIn;
   const run = useCallback(() => void signInRef.current(), []);
-  const actionLabel = loading ? t("devinAuth.waiting") : t("devinAuth.signIn");
-  const actionDisabled = !name || loading;
+  const waiting = loading || pending;
+  const actionLabel = waiting ? t("devinAuth.waiting") : t("devinAuth.signIn");
+  const actionDisabled = !name || waiting;
   useLayoutEffect(() => {
     if (!publish) return;
     publish(
@@ -244,110 +285,147 @@ export function DevinAuthField(props: {
         : {
             label: actionLabel,
             disabled: actionDisabled,
-            pending: loading,
+            pending: waiting,
             run,
           },
     );
     return () => publish(null);
-  }, [publish, status.connected, actionLabel, actionDisabled, loading, run]);
+  }, [publish, status.connected, actionLabel, actionDisabled, waiting, run]);
 
-  // With the action drawn elsewhere and nothing else to say - no label, no
-  // account, no device code, no error - this field renders nothing at all.
-  // An empty box still took a row of the form's column and pushed what
-  // follows a gap further down.
-  if (
-    props.hideAction &&
-    !status.connected &&
-    !login &&
-    !error &&
-    !(props.texts.second ?? props.texts.primary)
-  ) {
+  const title = props.texts.second ?? props.texts.primary;
+  const description = props.texts.secondDesc ?? props.texts.primaryDesc;
+  const compact = props.accountOnly;
+  if (props.hideAction && !title && !status.connected && !pending && !error) {
     return null;
   }
 
+  const account = t("devinAuth.connected", {
+    account: status.email || status.masked || "Devin",
+  });
+  const sources: Record<string, string | undefined> = {
+    devin_cli: t("devinAuth.source.cli"),
+    env: t("devinAuth.source.env"),
+    api_key: t("devinAuth.source.key"),
+    api_key_command: t("devinAuth.source.command"),
+  };
+  const externalSource = sources[status.source ?? ""];
+
   return (
-    <div className="settings-row" data-testid="devin-auth-field">
-      {(props.texts.second ?? props.texts.primary) ? (
-        <FieldLabel
-          label={props.texts.second ?? props.texts.primary}
-          description={props.texts.secondDesc ?? props.texts.primaryDesc}
-        />
+    <div className="settings-row provider-auth" data-testid="devin-auth-field">
+      {!compact && title ? (
+        <>
+          <h3 className="provider-auth__label">
+            <FieldLabel label={title} description={description} />
+          </h3>
+          <p id={captionId} className="provider-auth__caption" role="status">
+            {status.connected
+              ? externalSource || account
+              : pending
+                ? t("devinAuth.browserHint")
+                : t("devinAuth.signInHint")}
+          </p>
+        </>
       ) : null}
-      {status.connected ? (
-        <p className="settings-muted codex-auth-status">
-          {t("devinAuth.connected", {
-            account: status.email || status.masked || "Devin",
-          })}
+      {compact && status.connected ? (
+        <p className="provider-auth__account" role="status">
+          <IconCheck />
+          {account}
         </p>
       ) : null}
-      {!props.accountOnly && status.connected && props.hasExplicitKey ? (
-        <p className="settings-field-desc">{t("devinAuth.shadowedByKey")}</p>
+      {!compact &&
+      status.connected &&
+      props.hasExplicitKey &&
+      !externalSource ? (
+        <p className="provider-auth__caption">{t("devinAuth.shadowedByKey")}</p>
       ) : null}
-      {/* The sign-in page and the callback to paste belong to a sign-in still
-          running: a connected row says so and nothing else (CodexAuthField). */}
-      {!status.connected && login?.verification_url ? (
-        <div className="codex-auth-device">
+      {pending && login?.verification_url ? (
+        <>
           <a
-            className="settings-btn"
+            className="settings-btn provider-auth__action"
             href={login.verification_url}
             target="_blank"
-            rel="noreferrer"
+            rel="noopener noreferrer"
           >
+            <AuthIcon glyph="open" />
             {t("devinAuth.openSignInPage")}
           </a>
-          {login.status === "pending" ? (
-            <span className="settings-muted">{t("devinAuth.waiting")}</span>
-          ) : null}
-          <label
-            className="provider-picker-field"
-            htmlFor="devin-callback-paste"
-          >
-            <span>{t("devinAuth.pasteLabel")}</span>
-            <input
-              id="devin-callback-paste"
-              className="provider-picker-input"
-              value={paste}
-              onChange={(event) => setPaste(event.target.value)}
-              placeholder="http://127.0.0.1:…/callback?code=…&state=…"
-              data-testid="devin-callback-paste"
-            />
-          </label>
-          <button
-            type="button"
-            className="settings-btn"
-            disabled={!paste.trim() || loading}
-            onClick={() => void submitPaste()}
-            data-testid="devin-paste-submit"
-          >
-            {t("devinAuth.pasteSubmit")}
-          </button>
-        </div>
+          <div className="provider-auth__remote">
+            <div className="settings-label-with-hint">
+              <label className="settings-label" htmlFor={callbackId}>
+                {t("devinAuth.pasteLabel")}
+              </label>
+              <FieldHint
+                label={t("devinAuth.pasteLabel")}
+                text={t("devinAuth.pasteHint")}
+              />
+            </div>
+            <div className="provider-auth__controls">
+              <input
+                id={callbackId}
+                className="provider-picker-input"
+                inputMode="url"
+                spellCheck={false}
+                autoComplete="off"
+                autoCapitalize="none"
+                placeholder="http://127.0.0.1:…/callback"
+                value={paste}
+                onChange={(event) => setPaste(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter" && !event.nativeEvent.isComposing) {
+                    event.preventDefault();
+                    void submitPaste();
+                  }
+                }}
+                data-testid="devin-callback-paste"
+              />
+              <button
+                type="button"
+                className="settings-btn settings-btn-icon"
+                title={t("devinAuth.pasteSubmit")}
+                aria-label={t("devinAuth.pasteSubmit")}
+                disabled={!paste.trim() || loading}
+                onClick={() => void submitPaste()}
+                data-testid="devin-paste-submit"
+              >
+                <IconCheck />
+              </button>
+            </div>
+          </div>
+        </>
       ) : null}
-      {props.accountOnly ? null : (
-        <div className="codex-auth-actions">
-          {status.connected || login?.status === "pending" ? (
-            <button
-              type="button"
-              className="settings-btn settings-btn-danger"
-              disabled={loading && !login}
-              onClick={() => void signOut()}
-            >
-              {t("devinAuth.signOut")}
-            </button>
-          ) : props.hideAction ? null : (
-            <button
-              type="button"
-              className="settings-btn settings-btn-primary"
-              data-testid="devin-auth-sign-in"
-              disabled={!name || loading}
-              onClick={() => void signIn()}
-            >
-              {loading ? t("devinAuth.waiting") : t("devinAuth.signIn")}
-            </button>
-          )}
-        </div>
-      )}
-      {error ? <p className="settings-error">{error}</p> : null}
+      {!props.hideAction && !status.connected && waiting ? (
+        <p className="provider-auth__caption" role="status">
+          {actionLabel}
+        </p>
+      ) : null}
+      {!compact && status.connected && status.source === "coddy" ? (
+        <button
+          type="button"
+          className="settings-btn provider-auth__action"
+          disabled={loading}
+          onClick={() => void signOut()}
+        >
+          <AuthIcon glyph="exit" />
+          {t("devinAuth.signOut")}
+        </button>
+      ) : !compact && !props.hideAction && !status.connected && !waiting ? (
+        <button
+          type="button"
+          className="settings-btn settings-btn-primary provider-auth__action"
+          aria-describedby={title ? captionId : undefined}
+          data-testid="devin-auth-sign-in"
+          disabled={actionDisabled}
+          onClick={run}
+        >
+          <AuthIcon glyph="open" />
+          {actionLabel}
+        </button>
+      ) : null}
+      {error ? (
+        <p className="settings-error" role="alert">
+          {error}
+        </p>
+      ) : null}
     </div>
   );
 }

@@ -5,6 +5,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { ProviderDeviceCode } from "./ProviderDeviceCode";
 import { responseError } from "./apiError";
 import { FieldLabel } from "./FieldHint";
 import type { OverrideTexts } from "./settingsSections";
@@ -14,7 +15,6 @@ import { translate } from "../i18n/i18n";
 type AuthStatus = {
   connected: boolean;
   source?: string;
-  account_id?: string;
   /**
    * The row the Codex CLI login on the server serves, when this row may not
    * use it: that login is one account and stands in for one codex row.
@@ -27,11 +27,10 @@ type DeviceLogin = {
   verification_url?: string;
   user_code?: string;
   status?: string;
-  connected?: boolean;
   error?: string;
 };
 
-export function CodexAuthField(props: {
+type Props = {
   providerName: string;
   proxy?: string;
   /** The account's name and description (primary). */
@@ -63,39 +62,96 @@ export function CodexAuthField(props: {
   accountOnly?: boolean | undefined;
 
   onConnectedChange?: (connected: boolean) => void;
-}) {
+};
+
+const verificationPage = "https://auth.openai.com/codex/device";
+
+function safeVerificationURL(raw: string): string | null {
+  try {
+    const url = new URL(raw);
+    return url.href === verificationPage ? url.href : null;
+  } catch {
+    return null;
+  }
+}
+
+export function CodexAuthField(props: Props) {
   const providerName = props.providerName.trim();
+  return (
+    <CodexAuthRow key={providerName} {...props} providerName={providerName} />
+  );
+}
+
+function CodexAuthRow(props: Props) {
+  const { providerName, onConnectedChange } = props;
   const endpoint = `/coddy/providers/${encodeURIComponent(providerName)}/codex-auth`;
   const [status, setStatus] = useState<AuthStatus>({ connected: false });
-  const [login, setLogin] = useState<DeviceLogin | null>(null);
-  const [loading, setLoading] = useState(false);
+  const [login, setLogin] = useState<{
+    id: string;
+    code: string;
+    url: string;
+  } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
+  const [pollVersion, setPollVersion] = useState(0);
+  const [refreshRequired, setRefreshRequired] = useState(false);
+  const [retry, setRetry] = useState(false);
   const [error, setError] = useState("");
-  const onConnectedChange = props.onConnectedChange;
+  const statusRead = useRef<AbortController | null>(null);
+  const operation = useRef<AbortController | null>(null);
+  const cancellingRef = useRef(false);
+  const { t } = useT();
+  const managed = status.connected && status.source === "coddy";
+  const cli = status.connected && status.source === "codex_cli";
+  const pending = busy && (!managed || login !== null || refreshRequired);
+  // A CLI fallback arriving mid-sign-in must not unlock the picker or start
+  // its model discovery while the user is still connecting another account.
+  const ready = status.connected && !pending && !refreshRequired;
+  const showConnected = props.accountOnly ? ready : status.connected;
 
   useLayoutEffect(() => {
-    onConnectedChange?.(status.connected);
-  }, [status.connected, onConnectedChange]);
+    onConnectedChange?.(ready);
+  }, [ready, onConnectedChange]);
+
+  // Invalidate before a new row can publish actions or receive old responses,
+  // even if fetch (or its body reader) doesn't honor the abort signal.
+  useLayoutEffect(
+    () => () => {
+      statusRead.current?.abort();
+      operation.current?.abort();
+      operation.current = null;
+    },
+    [],
+  );
 
   useEffect(() => {
-    setLogin(null);
-    setError("");
-    if (!providerName) {
-      setStatus({ connected: false });
-      return;
-    }
+    if (!providerName) return;
     const controller = new AbortController();
+    statusRead.current = controller;
     void (async () => {
       try {
         const response = await fetch(endpoint, {
           method: "GET",
           signal: controller.signal,
         });
-        if (!response.ok) {
-          throw new Error(await responseError(response));
+        if (!response.ok) throw new Error(await responseError(response));
+        const next = (await response.json()) as AuthStatus;
+        if (controller.signal.aborted) return;
+        // A CLI login is a fallback and doesn't end a managed sign-in.
+        if (
+          next.connected &&
+          next.source !== "codex_cli" &&
+          !cancellingRef.current
+        ) {
+          operation.current?.abort();
+          operation.current = null;
+          setLogin(null);
+          setBusy(false);
+          setError("");
         }
-        setStatus((await response.json()) as AuthStatus);
+        setStatus(next);
       } catch (err) {
-        if (!controller.signal.aborted) {
+        if (!controller.signal.aborted && !operation.current) {
           setError(err instanceof Error ? err.message : String(err));
         }
       }
@@ -103,142 +159,223 @@ export function CodexAuthField(props: {
     return () => controller.abort();
   }, [endpoint, providerName]);
 
+  function finish(controller: AbortController) {
+    if (controller.signal.aborted) return;
+    operation.current = null;
+    setLogin(null);
+    setBusy(false);
+  }
+
   useEffect(() => {
-    const loginID = login?.login_id;
-    if (!loginID || login.status === "completed" || login.status === "failed") {
+    const controller = operation.current;
+    if (!login || !controller || controller.signal.aborted || cancelling)
       return;
-    }
-    let cancelled = false;
-    let timer: ReturnType<typeof setTimeout> | undefined;
+    let timer: ReturnType<typeof setTimeout>;
     const poll = async () => {
+      if (controller.signal.aborted) return;
       try {
         const response = await fetch(
-          `${endpoint}/device/${encodeURIComponent(loginID)}`,
-          { method: "GET" },
+          `${endpoint}/device/${encodeURIComponent(login.id)}`,
+          {
+            method: "GET",
+            signal: controller.signal,
+          },
         );
         if (!response.ok) {
-          throw new Error(await responseError(response));
+          throw new Error(
+            response.status === 404
+              ? translate("codexAuth.error.expired")
+              : await responseError(response),
+          );
         }
         const next = (await response.json()) as DeviceLogin;
-        if (cancelled) return;
-        setLogin((current) => ({ ...current, ...next }));
-        if (next.status === "completed") {
-          setStatus({ connected: true, source: "coddy" });
-          // The code is spent, and "enter this code" beside "signed in"
-          // reads as a contradiction: the success line is all that is left.
-          setLogin(null);
-          setLoading(false);
+        if (controller.signal.aborted) return;
+        if (next.status === "pending") {
+          timer = setTimeout(() => void poll(), 1000);
           return;
         }
-        if (next.status === "failed") {
-          setError(next.error || translate("codexAuth.error.signInFailed"));
-          setLoading(false);
-          return;
+        if (next.status !== "completed") {
+          throw new Error(
+            next.error || translate("codexAuth.error.signInFailed"),
+          );
         }
-        timer = setTimeout(() => void poll(), 1000);
+        statusRead.current?.abort();
+        setStatus({ connected: true, source: "coddy" });
+        setError("");
+        finish(controller);
       } catch (err) {
-        if (!cancelled) {
-          setError(err instanceof Error ? err.message : String(err));
-          setLoading(false);
-        }
+        if (controller.signal.aborted) return;
+        setError(err instanceof Error ? err.message : String(err));
+        setRetry(true);
+        finish(controller);
       }
     };
     timer = setTimeout(() => void poll(), 500);
-    return () => {
-      cancelled = true;
-      if (timer) clearTimeout(timer);
-    };
-  }, [endpoint, login?.login_id, login?.status]);
+    return () => clearTimeout(timer);
+  }, [endpoint, login, cancelling, pollVersion]);
 
   const signIn = async () => {
-    if (!providerName) return;
-    setLoading(true);
+    if (!providerName || operation.current || managed || refreshRequired)
+      return;
+    const controller = new AbortController();
+    operation.current = controller;
+    setBusy(true);
     setError("");
-    setLogin(null);
+    setRetry(false);
     try {
-      // JSON even without a payload: the server refuses any other content
-      // type, the ones a cross-site page could send without a preflight.
+      // JSON even without a payload: the server refuses any other content type.
       const response = await fetch(`${endpoint}/device`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(
           props.proxy === undefined ? {} : { proxy: props.proxy },
         ),
+        signal: controller.signal,
       });
-      if (!response.ok) {
-        throw new Error(await responseError(response));
-      }
+      if (!response.ok) throw new Error(await responseError(response));
       const next = (await response.json()) as DeviceLogin;
-      if (!next.login_id || !next.verification_url || !next.user_code) {
+      if (controller.signal.aborted) return;
+      if (
+        !next.login_id ||
+        !next.verification_url ||
+        !next.user_code ||
+        next.status !== "pending"
+      ) {
         throw new Error(translate("codexAuth.error.incompleteResponse"));
       }
-      setLogin(next);
-      window.open(next.verification_url, "_blank", "noopener,noreferrer");
+      const url = safeVerificationURL(next.verification_url);
+      if (!url) throw new Error(translate("codexAuth.error.unsafeURL"));
+      setLogin({ id: next.login_id, code: next.user_code, url });
+      window.open(url, "_blank", "noopener,noreferrer");
     } catch (err) {
-      setLoading(false);
+      if (controller.signal.aborted) return;
       setError(err instanceof Error ? err.message : String(err));
+      setRetry(true);
+      finish(controller);
+    }
+  };
+
+  const refreshStatus = async (controller: AbortController) => {
+    try {
+      const response = await fetch(endpoint, {
+        method: "GET",
+        signal: controller.signal,
+      });
+      if (!response.ok) throw new Error(await responseError(response));
+      const next = (await response.json()) as AuthStatus;
+      if (controller.signal.aborted) return;
+      setStatus(next);
+      setRefreshRequired(false);
+    } catch (err) {
+      if (!controller.signal.aborted)
+        setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      finish(controller);
+    }
+  };
+
+  const retryStatus = async () => {
+    if (operation.current) return;
+    const controller = new AbortController();
+    operation.current = controller;
+    setBusy(true);
+    setError("");
+    await refreshStatus(controller);
+  };
+
+  const cancelSignIn = async () => {
+    if (!login || !operation.current || cancellingRef.current) return;
+    // An outstanding poll may already have a response; discard it and let
+    // DELETE settle which side won the race with confirmation.
+    operation.current.abort();
+    const controller = new AbortController();
+    operation.current = controller;
+    cancellingRef.current = true;
+    setCancelling(true);
+    setError("");
+    try {
+      const response = await fetch(
+        `${endpoint}/device/${encodeURIComponent(login.id)}`,
+        {
+          method: "DELETE",
+          signal: controller.signal,
+        },
+      );
+      if (controller.signal.aborted) return;
+      if (response.status === 204 || response.status === 404) {
+        finish(controller);
+      } else if (response.status === 409) {
+        statusRead.current?.abort();
+        setLogin(null);
+        setRefreshRequired(true);
+        await refreshStatus(controller);
+      } else {
+        throw new Error(await responseError(response));
+      }
+    } catch (err) {
+      // The attempt may still be active. Keep its controls and resume the poll
+      // with the new controller, so the user can retry cancellation or finish.
+      if (!controller.signal.aborted) {
+        setError(err instanceof Error ? err.message : String(err));
+        setPollVersion((version) => version + 1);
+      }
+    } finally {
+      if (!controller.signal.aborted) {
+        cancellingRef.current = false;
+        setCancelling(false);
+      }
     }
   };
 
   const signOut = async () => {
-    setLoading(true);
+    if (!managed || operation.current) return;
+    const controller = new AbortController();
+    operation.current = controller;
+    setBusy(true);
     setError("");
     try {
-      const response = await fetch(endpoint, { method: "DELETE" });
-      if (!response.ok) {
-        throw new Error(await responseError(response));
-      }
-      setStatus((await response.json()) as AuthStatus);
-      setLogin(null);
+      const response = await fetch(endpoint, {
+        method: "DELETE",
+        signal: controller.signal,
+      });
+      if (!response.ok) throw new Error(await responseError(response));
+      const next = (await response.json()) as AuthStatus;
+      if (!controller.signal.aborted) setStatus(next);
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      if (!controller.signal.aborted)
+        setError(err instanceof Error ? err.message : String(err));
     } finally {
-      setLoading(false);
+      finish(controller);
     }
   };
 
-  const { t } = useT();
-
-  // What the outside primary would do right now. A layout effect so the
-  // picker's button and this field never disagree within a paint.
   const publish = props.action;
-  // A ref keeps `run` the same function across renders, so the effect below
-  // publishes only when what the action says or does actually changes. A
-  // fresh object every render would be a new state in the picker every
-  // render, which is a loop React stops with "maximum update depth".
   const signInRef = useRef(signIn);
-  signInRef.current = signIn;
+  signInRef.current = refreshRequired ? retryStatus : signIn;
   const run = useCallback(() => void signInRef.current(), []);
-  const actionLabel = loading
+  const actionLabel = pending
     ? t("codexAuth.waitingForChatGpt")
-    : t("codexAuth.signInWithChatGpt");
-  const actionDisabled = !providerName || loading;
+    : refreshRequired
+      ? t("providerAuth.retryStatus")
+      : retry
+        ? t("codexAuth.retrySignIn")
+        : cli
+          ? t("codexAuth.signInOwnAccount")
+          : t("codexAuth.signInWithChatGpt");
+  const actionDisabled = !providerName || busy;
   useLayoutEffect(() => {
     if (!publish) return;
     publish(
-      status.connected
+      ready
         ? null
-        : {
-            label: actionLabel,
-            disabled: actionDisabled,
-            pending: loading,
-            run,
-          },
+        : { label: actionLabel, disabled: actionDisabled, pending, run },
     );
     return () => publish(null);
-  }, [publish, status.connected, actionLabel, actionDisabled, loading, run]);
-  const connectedLabel =
-    status.source === "codex_cli"
-      ? t("codexAuth.connected.viaCli")
-      : t("codexAuth.connected.withChatGpt");
+  }, [publish, ready, actionLabel, actionDisabled, pending, run]);
 
-  // With the action drawn elsewhere and nothing else to say - no label, no
-  // account, no device code, no error - this field renders nothing at all.
-  // An empty box still took a row of the form's column and pushed what
-  // follows a gap further down.
   if (
     props.hideAction &&
-    !status.connected &&
+    !showConnected &&
     !login &&
     !error &&
     !props.texts.primary
@@ -247,77 +384,76 @@ export function CodexAuthField(props: {
   }
 
   return (
-    <div className="settings-row" data-testid="codex-auth-field">
+    <div className="settings-row provider-auth" data-testid="codex-auth-field">
       {props.texts.primary ? (
         <FieldLabel
           label={props.texts.primary}
           description={props.texts.primaryDesc}
         />
       ) : null}
-      {status.connected ? (
-        <p className="settings-muted codex-auth-status">{connectedLabel}</p>
+      {showConnected ? (
+        <p className="provider-auth__caption" role="status">
+          {cli
+            ? t("codexAuth.connected.viaCli")
+            : t("codexAuth.connected.withChatGpt")}
+        </p>
       ) : null}
       {!props.accountOnly && !status.connected && status.cli_login_row ? (
         <p
-          className="settings-field-desc"
+          className="provider-auth__caption"
           data-testid="codex-auth-cli-other-row"
         >
           {t("codexAuth.cliLoginOtherRow", { row: status.cli_login_row })}
         </p>
       ) : null}
-      {/* A one-time code and the page to type it on belong to a sign-in that
-          is still running. Once the row is connected the success line is all
-          there is to say, whatever a poll that never saw the end left behind:
-          "enter this code" under "signed in" reads as a contradiction. */}
-      {!status.connected && login?.user_code && login.verification_url ? (
-        <div className="codex-auth-device">
-          <p className="settings-field-desc">{t("codexAuth.enterCode")}</p>
-          <code className="codex-auth-code">{login.user_code}</code>
-          <a
-            className="settings-btn"
-            href={login.verification_url}
-            target="_blank"
-            rel="noreferrer"
-          >
-            {t("codexAuth.openSignInPage")}
-          </a>
-          {login.status !== "failed" && login.status !== "completed" ? (
-            <span className="settings-muted">{t("codexAuth.waiting")}</span>
-          ) : null}
-        </div>
+      {login ? (
+        <ProviderDeviceCode
+          openLabel={t("codexAuth.openSignInPage")}
+          key={login.id}
+          code={login.code}
+          url={login.url}
+          cancelling={cancelling}
+          onCancel={() => void cancelSignIn()}
+        />
       ) : null}
-      {props.accountOnly ? null : (
-        <div className="codex-auth-actions">
-          {status.connected && status.source === "coddy" ? (
-            <button
-              type="button"
-              className="settings-btn settings-btn-danger"
-              disabled={loading}
-              onClick={() => void signOut()}
-            >
-              {loading ? t("codexAuth.signingOut") : t("codexAuth.signOut")}
-            </button>
-          ) : props.hideAction ? null : (
-            <button
-              type="button"
-              className="settings-btn settings-btn-primary"
-              data-testid="codex-auth-sign-in"
-              disabled={!providerName || loading}
-              onClick={() => void signIn()}
-            >
-              {loading
-                ? t("codexAuth.waitingForChatGpt")
-                : t("codexAuth.signInWithChatGpt")}
-            </button>
-          )}
-        </div>
-      )}
+      {!props.hideAction && pending ? (
+        <p className="provider-auth__caption" role="status">
+          {actionLabel}
+        </p>
+      ) : null}
+      {!props.accountOnly && managed && !login && !refreshRequired ? (
+        <button
+          type="button"
+          className="settings-btn settings-btn-danger provider-auth__action"
+          disabled={busy}
+          onClick={() => void signOut()}
+        >
+          {busy ? t("codexAuth.signingOut") : t("codexAuth.signOut")}
+        </button>
+      ) : !props.hideAction &&
+        !props.accountOnly &&
+        !pending &&
+        (!status.connected || cli || refreshRequired) ? (
+        <button
+          type="button"
+          className="settings-btn settings-btn-primary provider-auth__action"
+          data-testid="codex-auth-sign-in"
+          disabled={actionDisabled}
+          onClick={run}
+        >
+          {actionLabel}
+        </button>
+      ) : null}
       {!providerName ? (
-        <p className="settings-field-desc">
+        <p className="provider-auth__caption">
           {t("codexAuth.enterProviderName")}
         </p>
       ) : null}
-      {error ? <p className="settings-error">{error}</p> : null}
+      {error ? (
+        <p className="settings-error" role="alert">
+          {error}
+        </p>
+      ) : null}
     </div>
   );
 }

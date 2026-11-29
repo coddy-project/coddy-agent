@@ -112,8 +112,11 @@ func (s *neuralDeepBDDState) reset() error {
 // standInHub serves the hub endpoints the sign-in flows touch (browser
 // callback start page, device flow, whoami/status/revoke) and mints key.
 func standInHub(key string) *httptest.Server {
-	var self *httptest.Server
-	self = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	verificationHub := llm.NeuralDeepOfficialHubFor("")
+	if key == neuralDeepBDDMirrorKey {
+		verificationHub = llm.NeuralDeepOfficialHubFor(neuralDeepMirrorAPIBase)
+	}
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/api/cli/auth/start":
 			q := r.URL.Query()
@@ -127,8 +130,8 @@ func standInHub(key string) *httptest.Server {
 		case "/api/cli/device/start":
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"device_code": "dev-bdd", "user_code": "BDDX-CODE",
-				"verification_uri":          self.URL + "/app/device",
-				"verification_uri_complete": self.URL + "/app/device?code=BDDX-CODE",
+				"verification_uri":          verificationHub + "/app/device",
+				"verification_uri_complete": verificationHub + "/app/device?code=BDDX-CODE",
 				"interval":                  0, "expires_in": 900,
 			})
 		case "/api/cli/device/token":
@@ -157,7 +160,6 @@ func standInHub(key string) *httptest.Server {
 			http.NotFound(w, r)
 		}
 	}))
-	return self
 }
 
 func (s *neuralDeepBDDState) close() {

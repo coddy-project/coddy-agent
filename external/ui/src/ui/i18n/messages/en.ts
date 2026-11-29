@@ -798,6 +798,12 @@ export const messagesEn: Record<string, string> = {
   "settings.schema.providers.type.label": "Provider type",
   "settings.schema.providers.type.desc":
     "Wire protocol for this provider entry.",
+  "settings.schema.providers.region.label": "Kimi region",
+  "settings.schema.providers.mode.label": "Kimi mode",
+  "settings.schema.providers.region.desc":
+    "kimi.ai is the default. Choose kimi.com for an account in China.",
+  "settings.schema.providers.mode.desc":
+    "Use Kimi Code with a subscription or Kimi Platform with an API key.",
   "settings.schema.providers.api_base.label": "API base URL",
   "settings.schema.providers.api_base.ph": "https://api.openai.com/v1",
   "settings.schema.providers.api_base.desc":
@@ -1434,13 +1440,20 @@ export const messagesEn: Record<string, string> = {
   "onboarding.retryKimiStatus": "Retry sign-in status",
   "onboarding.savedChangesRemain":
     "The previous selection was saved. Your newer changes are not saved yet.",
+  "kimiAuth.account": "Kimi account",
+  "kimiAuth.waiting": "Waiting for confirmation from Kimi…",
+  "kimiAuth.apiKeyPlaceholder": "Leave empty to sign in with your Kimi account",
+  "kimiAuth.deviceCode": "Device code",
+  "kimiAuth.copyCode": "Copy code",
+  "providerAuth.codeCopied": "Code copied",
+  "kimiAuth.copyFailed": "Could not copy code",
   "kimiAuth.signIn": "Sign in with Kimi",
   "kimiAuth.connected": "Signed in with Coddy",
   "kimiAuth.cli": "Using Kimi CLI credentials",
   "kimiAuth.cliSignOutHint":
     "CLI credentials are managed by Kimi CLI; sign out there.",
   "kimiAuth.open": "Open verification page",
-  "kimiAuth.cancel": "Cancel",
+  "kimiAuth.cancel": "Cancel sign-in",
   "kimiAuth.signOut": "Sign out",
   "kimiAuth.failed": "Kimi sign-in failed",
   "kimiAuth.invalidResponse":
@@ -1487,10 +1500,18 @@ export const messagesEn: Record<string, string> = {
   "devinAuth.shadowedByKey":
     "The explicit API key takes priority over this login.",
   "devinAuth.openSignInPage": "Open sign-in page",
-  "devinAuth.waiting": "Waiting for Devin…",
+  "devinAuth.waiting": "Waiting for confirmation from Devin…",
   "devinAuth.signOut": "Sign Out",
   "devinAuth.signIn": "Sign In with Devin",
-  "devinAuth.pasteLabel": "Remote browser? Paste the full callback address",
+  "devinAuth.signInHint": "Continue in your browser to connect your account.",
+  "devinAuth.browserHint": "Finish signing in on the Devin page.",
+  "devinAuth.pasteLabel": "Callback address",
+  "devinAuth.pasteHint":
+    "Using a browser on another computer? Paste the full address you were redirected to.",
+  "devinAuth.source.cli": "Connected through the Devin CLI.",
+  "devinAuth.source.env": "Connected using an environment variable.",
+  "devinAuth.source.key": "Connected using the configured API key.",
+  "devinAuth.source.command": "Connected using the configured API key command.",
   "devinAuth.pasteSubmit": "Complete sign-in",
 
   "tour.stepCounter": "Step {current} of {total}",
@@ -1528,19 +1549,29 @@ export const messagesEn: Record<string, string> = {
   "codexAuth.fieldLabel": "ChatGPT account",
   "codexAuth.description":
     "Codex uses your ChatGPT subscription through OAuth. Credentials are stored on the Coddy server and are never added to config.yaml.",
-  "codexAuth.enterCode": "Enter this one-time code in the ChatGPT page:",
   "codexAuth.openSignInPage": "Open sign-in page",
-  "codexAuth.waiting": "Waiting for confirmation…",
-  "codexAuth.signingOut": "Signing Out…",
-  "codexAuth.signOut": "Sign Out",
-  "codexAuth.waitingForChatGpt": "Waiting for ChatGPT…",
+  "codexAuth.error.unsafeURL":
+    "The server returned an invalid verification page.",
+  "codexAuth.error.expired": "This sign-in has expired. Try again.",
+  "providerAuth.deviceCode": "Device code",
+  "providerAuth.cancel": "Cancel sign-in",
+  "providerAuth.retryStatus": "Retry status check",
+  "providerAuth.copyCode": "Copy code",
+  "providerAuth.copyFailed":
+    "Could not copy the code. Select it and copy it manually.",
+  "codexAuth.retrySignIn": "Try signing in again",
+  "codexAuth.signInOwnAccount": "Sign in with your own account",
+  "codexAuth.signingOut": "Signing out…",
+  "codexAuth.signOut": "Sign out",
+  "codexAuth.waitingForChatGpt": "Waiting for confirmation from ChatGPT…",
   "codexAuth.signInWithChatGpt": "Sign In with ChatGPT",
   "codexAuth.enterProviderName": "Enter a provider name before signing in.",
 
+  "neuralDeepApiBase.label": "Region",
   "neuralDeepApiBase.description":
     "NeuralDeep runs the same API at two deployments: api.neuraldeep.ru serves Russia, api.neuraldeep.tech is the mirror for everywhere else. The choice also decides which hub the sign-in below talks to. The model list below is fetched with the row as it stands in the form.",
-  "neuralDeepApiBase.optionRu": "api.neuraldeep.ru - Russia",
-  "neuralDeepApiBase.optionTech": "api.neuraldeep.tech - international mirror",
+  "neuralDeepApiBase.optionRu": "Russia",
+  "neuralDeepApiBase.optionTech": "International",
   "neuralDeepApiBase.unknown":
     "The saved api_base {value} is not a NeuralDeep endpoint, so requests go to {fallback}. Pick an endpoint to replace it.",
 
@@ -1571,12 +1602,21 @@ export const messagesEn: Record<string, string> = {
   "openCodeAuth.signIn": "Sign In with OpenCode",
   "openCodeAuth.enterProviderName": "Enter a provider name before signing in.",
 
+  "neuralDeepAuth.retryCancellation": "Retry cancellation",
+  "neuralDeepAuth.checkStatus": "Check account status",
+  "neuralDeepAuth.error.cancelPrevious":
+    "Could not cancel the previous NeuralDeep sign-in. Close its verification page without approving, then retry cancellation.",
+  "neuralDeepAuth.error.unknownAttempt":
+    "Could not identify the previous NeuralDeep sign-in to cancel it. Close its verification page without approving, then check the account status.",
   "neuralDeepAuth.error.signInFailed": "NeuralDeep sign in failed.",
   "neuralDeepAuth.error.incompleteResponse":
     "The hub returned an incomplete sign-in response.",
+  "neuralDeepAuth.error.unsafeURL":
+    "NeuralDeep returned a verification link outside the selected region’s official hub.",
   "neuralDeepAuth.fieldLabel": "NeuralDeep account",
   "neuralDeepAuth.description":
     "Sign in with your NeuralDeep hub account instead of pasting a key: the hub issues a personal key for Coddy. The key is stored on the Coddy server and is never added to config.yaml. To use your tier's models, add them under Logical models (the model picker fetches the catalog with this login).",
+  "neuralDeepAuth.connectedUnmasked": "Signed in to NeuralDeep.",
   "neuralDeepAuth.connected": "Signed in to NeuralDeep ({masked}).",
   "neuralDeepAuth.shadowedByKey":
     "An explicit API key is configured, so requests use it instead of this login. Clear the api_key field to use the login.",
@@ -1584,13 +1624,9 @@ export const messagesEn: Record<string, string> = {
     "The {env} environment variable is set on the Coddy server, so requests use it instead of this login. Unset it, or give the provider a name whose variable is not set.",
   "neuralDeepAuth.hubMismatch":
     "This login was issued by {hub}, but {endpoint} is served by a different hub, so requests with it are rejected. Sign in again to get a key for this endpoint.",
-  "neuralDeepAuth.enterCode":
-    "Enter this one-time code on the NeuralDeep page:",
   "neuralDeepAuth.openSignInPage": "Open sign-in page",
-  "neuralDeepAuth.waiting": "Waiting for confirmation…",
-  "neuralDeepAuth.signingOut": "Signing Out…",
-  "neuralDeepAuth.signOut": "Sign Out",
-  "neuralDeepAuth.waitingForHub": "Waiting for NeuralDeep…",
+  "neuralDeepAuth.waiting": "Waiting for confirmation from NeuralDeep…",
+  "neuralDeepAuth.signOut": "Sign out",
   "neuralDeepAuth.signIn": "Sign In with NeuralDeep",
   "neuralDeepAuth.enterProviderName":
     "Enter a provider name before signing in.",

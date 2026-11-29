@@ -135,6 +135,15 @@ func NeuralDeepHubFor(apiBase string) string {
 	return NeuralDeepHubURL
 }
 
+// NeuralDeepOfficialHubFor returns the selected deployment's canonical hub,
+// without the transport override used by test stands.
+func NeuralDeepOfficialHubFor(apiBase string) string {
+	if e, ok := neuralDeepEndpointFor(apiBase); ok {
+		return e.Hub
+	}
+	return NeuralDeepHubURL
+}
+
 // NeuralDeepHub returns the default hub base URL, honoring the env override.
 func NeuralDeepHub() string { return NeuralDeepHubFor("") }
 

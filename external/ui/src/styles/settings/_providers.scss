@@ -150,6 +150,15 @@
   min-inline-size: 0;
 }
 
+/* A folded final group is a single line, not a framed section. Keep
+   Models closer to that line; expanded or intervening sections keep 12px. */
+.settings-schema-root:has(
+    > .settings-fieldset--collapsible:last-child:not(.is-open)
+  )
+  + .provider-models-box {
+  margin-block-start: -6px;
+}
+
 /* The refresh icon beside the legend: the (i)'s metrics, so the legend line
    reads the same as every other fieldset's. The provider's Models list and
    the Marketplaces of the Skills tab carry it. */
@@ -196,7 +205,7 @@
 }
 
 .provider-models-status {
-  margin: 2px 0 0;
+  margin: 0;
   font-size: 0.8rem;
   line-height: 1.4;
   color: var(--muted);
@@ -205,7 +214,7 @@
 
 /* An error keeps the .settings-error colour, not its margin or size. */
 .provider-models-status.settings-error {
-  margin: 2px 0 0;
+  margin: 0;
   font-size: 0.8rem;
 }
 
@@ -593,4 +602,91 @@
   flex: 0 0 auto;
   color: mix-text(48%);
   font-variant-numeric: tabular-nums;
+}
+
+// The surrounding form supplies the same spacing as for provider type and API key.
+.provider-auth {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.provider-auth__account {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.provider-auth__label,
+.provider-auth__account {
+  margin: 0;
+}
+.provider-auth__label {
+  display: flex;
+  font: inherit;
+}
+.provider-auth__caption {
+  margin: 0;
+  font-size: 0.82rem;
+  line-height: 1.4;
+  color: var(--muted);
+}
+.provider-auth__action {
+  display: inline-flex;
+  align-self: flex-start;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  font: inherit;
+  font-size: 0.85rem;
+  text-decoration: none;
+}
+.provider-auth__action svg,
+.provider-auth__account svg {
+  flex: none;
+}
+.provider-auth__remote {
+  display: grid;
+  min-width: 0;
+  gap: 4px;
+  margin-top: 8px;
+}
+.provider-auth__controls {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+}
+.provider-auth__controls input {
+  flex: 1;
+  min-width: 0;
+  height: 36px;
+}
+.provider-auth__controls .settings-btn-icon {
+  flex: none;
+  width: 36px;
+  height: auto;
+}
+.provider-auth .settings-error {
+  color: var(--coddy-danger);
+}
+
+.provider-auth__device-row,
+.kimi-auth-device-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+
+  .browser-setup-field {
+    min-width: 0;
+  }
+
+  .browser-setup-value {
+    width: auto;
+    max-width: 100%;
+    height: 36px;
+  }
+
+  .settings-btn-icon {
+    flex: none;
+    width: 36px;
+    height: 36px;
+  }
 }

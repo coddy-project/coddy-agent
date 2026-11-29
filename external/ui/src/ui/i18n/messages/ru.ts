@@ -816,6 +816,12 @@ export const messagesRu: Record<string, string> = {
   "settings.schema.providers.type.label": "Тип провайдера",
   "settings.schema.providers.type.desc":
     "Сетевой протокол для этой записи провайдера.",
+  "settings.schema.providers.region.label": "Регион Kimi",
+  "settings.schema.providers.mode.label": "Режим Kimi",
+  "settings.schema.providers.region.desc":
+    "По умолчанию используется kimi.ai. Для аккаунта в Китае выберите kimi.com.",
+  "settings.schema.providers.mode.desc":
+    "Для подписки выберите Kimi Code, для входа по API-ключу - Kimi Platform.",
   "settings.schema.providers.api_base.label": "Базовый URL API",
   "settings.schema.providers.api_base.ph": "https://api.openai.com/v1",
   "settings.schema.providers.api_base.desc":
@@ -1472,13 +1478,20 @@ export const messagesRu: Record<string, string> = {
   "onboarding.retryKimiStatus": "Повторить проверку входа",
   "onboarding.savedChangesRemain":
     "Предыдущий выбор сохранён. Новые изменения ещё не сохранены.",
+  "kimiAuth.account": "Аккаунт Kimi",
+  "kimiAuth.waiting": "Ждём подтверждения от Kimi…",
+  "kimiAuth.apiKeyPlaceholder": "Оставьте пустым для входа через аккаунт Kimi",
+  "kimiAuth.deviceCode": "Код устройства",
+  "kimiAuth.copyCode": "Скопировать код",
+  "providerAuth.codeCopied": "Код скопирован",
+  "kimiAuth.copyFailed": "Не удалось скопировать код",
   "kimiAuth.signIn": "Войти через Kimi",
   "kimiAuth.connected": "Вход выполнен через Coddy",
   "kimiAuth.cli": "Используются учётные данные Kimi CLI",
   "kimiAuth.cliSignOutHint":
     "Учётными данными управляет Kimi CLI. Выйдите из аккаунта в нём.",
   "kimiAuth.open": "Открыть страницу входа",
-  "kimiAuth.cancel": "Отменить",
+  "kimiAuth.cancel": "Отменить вход",
   "kimiAuth.signOut": "Выйти",
   "kimiAuth.failed": "Не удалось войти в Kimi",
   "kimiAuth.invalidResponse":
@@ -1521,11 +1534,19 @@ export const messagesRu: Record<string, string> = {
   "devinAuth.shadowedByKey":
     "Явно заданный ключ API имеет приоритет над этим входом.",
   "devinAuth.openSignInPage": "Открыть страницу входа",
-  "devinAuth.waiting": "Ждём Devin…",
+  "devinAuth.waiting": "Ждём подтверждения от Devin…",
   "devinAuth.signOut": "Выйти",
   "devinAuth.signIn": "Войти через Devin",
-  "devinAuth.pasteLabel":
-    "Браузер на другой машине? Вставьте полный callback-адрес",
+  "devinAuth.signInHint": "Войдите в браузере, чтобы подключить аккаунт.",
+  "devinAuth.browserHint": "Завершите вход на странице Devin.",
+  "devinAuth.pasteLabel": "Адрес возврата",
+  "devinAuth.pasteHint":
+    "Входите с другого компьютера? После входа вставьте полный адрес страницы, на которую вас перенаправил Devin.",
+  "devinAuth.source.cli": "Подключено через Devin CLI.",
+  "devinAuth.source.env": "Для подключения используется переменная окружения.",
+  "devinAuth.source.key": "Для подключения используется ключ API из настроек.",
+  "devinAuth.source.command":
+    "Ключ API для подключения возвращает команда из настроек.",
   "devinAuth.pasteSubmit": "Завершить вход",
 
   "tour.stepCounter": "Шаг {current} из {total}",
@@ -1565,20 +1586,30 @@ export const messagesRu: Record<string, string> = {
   "codexAuth.fieldLabel": "Аккаунт ChatGPT",
   "codexAuth.description":
     "Codex использует вашу подписку ChatGPT через OAuth. Учётные данные хранятся на сервере Coddy и никогда не добавляются в config.yaml.",
-  "codexAuth.enterCode": "Введите этот одноразовый код на странице ChatGPT:",
   "codexAuth.openSignInPage": "Открыть страницу входа",
-  "codexAuth.waiting": "Ожидание подтверждения…",
+  "codexAuth.error.unsafeURL":
+    "Сервер вернул недопустимую ссылку на страницу входа.",
+  "codexAuth.error.expired":
+    "Срок действия кода истёк. Попробуйте войти снова.",
+  "providerAuth.deviceCode": "Код устройства",
+  "providerAuth.cancel": "Отменить вход",
+  "providerAuth.retryStatus": "Проверить статус ещё раз",
+  "providerAuth.copyCode": "Скопировать код",
+  "providerAuth.copyFailed":
+    "Не удалось скопировать код. Выделите и скопируйте его вручную.",
+  "codexAuth.retrySignIn": "Попробовать войти снова",
+  "codexAuth.signInOwnAccount": "Войти в свой аккаунт",
   "codexAuth.signingOut": "Выход…",
   "codexAuth.signOut": "Выйти",
-  "codexAuth.waitingForChatGpt": "Ожидание ChatGPT…",
+  "codexAuth.waitingForChatGpt": "Ждём подтверждения от ChatGPT…",
   "codexAuth.signInWithChatGpt": "Войти через ChatGPT",
   "codexAuth.enterProviderName": "Введите имя провайдера перед входом.",
 
+  "neuralDeepApiBase.label": "Регион",
   "neuralDeepApiBase.description":
     "NeuralDeep держит одно и то же API в двух развёртываниях: api.neuraldeep.ru обслуживает Россию, а api.neuraldeep.tech служит зеркалом для остальных стран. Выбор определяет и хаб, через который идёт вход ниже. Список моделей ниже запрашивается с настройками из этой формы, сохранять перед этим не нужно.",
-  "neuralDeepApiBase.optionRu": "api.neuraldeep.ru - Россия",
-  "neuralDeepApiBase.optionTech":
-    "api.neuraldeep.tech - зеркало для остального мира",
+  "neuralDeepApiBase.optionRu": "Россия",
+  "neuralDeepApiBase.optionTech": "Международный",
   "neuralDeepApiBase.unknown":
     "Сохранённый api_base {value} не является эндпоинтом NeuralDeep, поэтому запросы пойдут на {fallback}. Выберите эндпоинт, чтобы заменить его.",
 
@@ -1610,11 +1641,20 @@ export const messagesRu: Record<string, string> = {
   "openCodeAuth.signIn": "Войти через OpenCode",
   "openCodeAuth.enterProviderName": "Введите имя провайдера перед входом.",
 
+  "neuralDeepAuth.retryCancellation": "Повторить отмену",
+  "neuralDeepAuth.checkStatus": "Проверить статус аккаунта",
+  "neuralDeepAuth.error.cancelPrevious":
+    "Не удалось отменить предыдущий вход в NeuralDeep. Закройте страницу входа без подтверждения и повторите отмену.",
+  "neuralDeepAuth.error.unknownAttempt":
+    "Не удалось определить, какую попытку входа в NeuralDeep отменить. Закройте страницу входа без подтверждения и проверьте статус аккаунта.",
   "neuralDeepAuth.error.signInFailed": "Не удалось войти в NeuralDeep.",
   "neuralDeepAuth.error.incompleteResponse": "Хаб вернул неполный ответ входа.",
+  "neuralDeepAuth.error.unsafeURL":
+    "NeuralDeep вернул ссылку для входа не на официальный хаб выбранного региона.",
   "neuralDeepAuth.fieldLabel": "Аккаунт NeuralDeep",
   "neuralDeepAuth.description":
     "Войдите под учёткой хаба NeuralDeep вместо ручной вставки ключа: хаб выдаст персональный ключ для Coddy. Ключ хранится на сервере Coddy и не попадает в config.yaml. Модели тарифа добавьте в разделе Логические модели - пикер моделей подтянет каталог с этим входом.",
+  "neuralDeepAuth.connectedUnmasked": "Выполнен вход в NeuralDeep.",
   "neuralDeepAuth.connected": "Выполнен вход в NeuralDeep ({masked}).",
   "neuralDeepAuth.shadowedByKey":
     "Задан явный API-ключ, поэтому запросы используют его, а не этот вход. Очистите поле api_key, чтобы использовать вход.",
@@ -1622,13 +1662,9 @@ export const messagesRu: Record<string, string> = {
     "На сервере Coddy задана переменная окружения {env}, поэтому запросы используют её, а не этот вход. Уберите её или дайте провайдеру имя, для которого переменная не задана.",
   "neuralDeepAuth.hubMismatch":
     "Этот вход выдан хабом {hub}, а {endpoint} обслуживает другой хаб, поэтому запросы с этим ключом отклоняются. Войдите заново, чтобы получить ключ для этого эндпоинта.",
-  "neuralDeepAuth.enterCode":
-    "Введите этот одноразовый код на странице NeuralDeep:",
   "neuralDeepAuth.openSignInPage": "Открыть страницу входа",
-  "neuralDeepAuth.waiting": "Ожидание подтверждения…",
-  "neuralDeepAuth.signingOut": "Выход…",
+  "neuralDeepAuth.waiting": "Ждём подтверждения от NeuralDeep…",
   "neuralDeepAuth.signOut": "Выйти",
-  "neuralDeepAuth.waitingForHub": "Ожидание NeuralDeep…",
   "neuralDeepAuth.signIn": "Войти через NeuralDeep",
   "neuralDeepAuth.enterProviderName": "Введите имя провайдера перед входом.",
 

@@ -152,6 +152,11 @@
   background: none;
 }
 
+.provider-picker-form > .neuraldeep-region-field,
+.provider-picker-form > .neuraldeep-auth {
+  gap: 4px;
+}
+
 .provider-picker-field {
   display: flex;
   flex-direction: column;

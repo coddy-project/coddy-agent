@@ -127,6 +127,7 @@ func (s *Server) registerCodexAuthRoutes() {
 	s.mux.HandleFunc("DELETE /coddy/providers/{name}/codex-auth", s.coddyProviderCodexAuthDelete)
 	s.mux.HandleFunc("POST /coddy/providers/{name}/codex-auth/device", s.coddyProviderCodexAuthDevicePost)
 	s.mux.HandleFunc("GET /coddy/providers/{name}/codex-auth/device/{loginID}", s.coddyProviderCodexAuthDeviceGet)
+	s.mux.HandleFunc("DELETE /coddy/providers/{name}/codex-auth/device/{loginID}", s.coddyProviderCodexAuthDeviceDelete)
 }
 
 // codexAuthStatusResponse is the Codex sign-in status of a row, plus the row
@@ -306,8 +307,8 @@ func applySignInProxy(provider *config.ProviderConfig, override *string) error {
 }
 
 // persistCodexLogin stores the credential a device login obtained and marks
-// the attempt completed, both under the attempt lock: a sign-out or a newer
-// login cancels attempts under the same lock, so the cancellation check here
+// the attempt completed, both under the attempt lock: per-attempt cancellation,
+// sign-out and a newer login all cancel under the same lock, so the check here
 // cannot be overtaken by a removal that has already happened, and a
 // cancelled attempt never resurrects a credential the user just removed.
 func (s *Server) persistCodexLogin(ctx context.Context, attempt *codexAuthLoginAttempt, authPath string, credential []byte) error {
@@ -347,6 +348,39 @@ func (s *Server) coddyProviderCodexAuthDeviceGet(w http.ResponseWriter, r *http.
 	}
 	s.codexAuthMu.Unlock()
 	writeCodexAuthJSON(w, http.StatusOK, response)
+}
+
+func (s *Server) coddyProviderCodexAuthDeviceDelete(w http.ResponseWriter, r *http.Request) {
+	name, _, ok := s.resolveCodexAuthProvider(w, r.PathValue("name"))
+	if !ok {
+		return
+	}
+	loginID := r.PathValue("loginID")
+	s.codexAuthMu.Lock()
+	attempt := s.codexAuthLogins[loginID]
+	// Only Codex uses an unprefixed row name in this map; Kimi keys contain
+	// a colon, which isn't valid in a provider name.
+	if attempt == nil || attempt.ProviderName != name {
+		s.codexAuthMu.Unlock()
+		writeCoddyConfigErr(w, http.StatusNotFound, "unknown Codex login")
+		return
+	}
+	if attempt.Status == "completed" {
+		s.codexAuthMu.Unlock()
+		writeCoddyConfigErr(w, http.StatusConflict, "Codex login already completed; refresh the provider status")
+		return
+	}
+	if attempt.Status != "pending" {
+		s.codexAuthMu.Unlock()
+		writeCoddyConfigErr(w, http.StatusNotFound, "Codex login is not pending")
+		return
+	}
+	// Cancel the wait before releasing the lock persistCodexLogin uses to
+	// check its context and save. Forgetting the ID alone would not stop it.
+	attempt.cancel()
+	delete(s.codexAuthLogins, loginID)
+	s.codexAuthMu.Unlock()
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // resolveCodexAuthProvider accepts saved Codex providers, valid unsaved names

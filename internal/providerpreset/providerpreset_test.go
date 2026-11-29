@@ -1,6 +1,7 @@
 package providerpreset
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -40,23 +41,17 @@ func TestPresetsMatchTheWebPicker(t *testing.T) {
 	}
 }
 
-// The endpoints a preset offers are a line a person reads, and the two
-// pickers must offer the same line: the console takes it from APIBases here,
-// the web UI from a dictionary key, and nothing but this test connects them.
-// They drifted once already - an em dash in the dictionary against a hyphen
-// here - because the structural parity above compares values, not labels.
+// Compare ordered endpoint choices, including their exact URLs and English
+// labels. Field titles are surface-specific: the web calls NeuralDeep's field
+// "Region", while the console asks which endpoint and shows the URL separately.
 func TestTheEndpointLabelsMatchTheWebPicker(t *testing.T) {
-	web := readWebAPIBases(t)
+	web := map[string][]APIBase{}
+	for _, preset := range readWebPresets(t) {
+		web[preset.ID] = preset.APIBases
+	}
 	english := readWebMessages(t)
 	for _, preset := range Presets {
-		if len(preset.APIBases) == 0 {
-			continue
-		}
-		list, ok := web[preset.ID]
-		if !ok {
-			t.Errorf("%s offers %d endpoints here and none in the web picker", preset.ID, len(preset.APIBases))
-			continue
-		}
+		list := web[preset.ID]
 		if len(list) != len(preset.APIBases) {
 			t.Errorf("%s offers %d endpoints in the web picker and %d here", preset.ID, len(list), len(preset.APIBases))
 			continue
@@ -132,39 +127,33 @@ func TestDefaultAPIBase(t *testing.T) {
 	}
 }
 
-// webPresetsFile is the TypeScript catalog, relative to this package.
-const webPresetsFile = "../../external/ui/src/ui/onboarding/providerConfig.ts"
+const (
+	webPresetsFile           = "../../external/ui/src/ui/onboarding/providerConfig.ts"
+	webNeuralDeepRegionsFile = "../../external/ui/src/ui/settings/neuralDeepRegions.ts"
+)
 
 var (
 	webEntryRe = regexp.MustCompile(`(?s)\{\s*\n\s*id: "([a-z]+)",(.*?)\n  \}`)
 	webFieldRe = regexp.MustCompile(`\b(providerName|providerType|defaultModel|apiBase): "([^"]*)"`)
 	webBoolRe  = regexp.MustCompile(`\bmultimodal: (true|false)`)
 	webNumRe   = regexp.MustCompile(`\bmaxContextTokens: (\d+)`)
-	// An endpoint written as the first entry of a named option list rather
+	// An endpoint written as an entry of a named option list rather
 	// than as a literal: NeuralDeep's hubs and OpenCode's gateways.
-	webOptionRe  = regexp.MustCompile(`\bapiBase: ([A-Z_]+)\[0]\.value`)
-	webOptionsRe = regexp.MustCompile(
-		`(?s)export const ([A-Z_]+) = \[\s*\{\s*\n\s*value: "([^"]*)"`)
+	webOptionRe = regexp.MustCompile(`(?m)^\s*apiBase: ([A-Za-z_][A-Za-z0-9_]*)\[(\d+)\]\.value,\s*$`)
 	webArrayRe  = regexp.MustCompile(`(?s)export const PROVIDER_PRESETS[^=]*= \[(.*?)\n\];`)
 	errNoWebArr = "external/ui/src/ui/onboarding/providerConfig.ts has no PROVIDER_PRESETS array; keep the two catalogs in step by hand"
 )
 
 func readWebPresets(t *testing.T) []Preset {
 	t.Helper()
-	raw, err := os.ReadFile(filepath.FromSlash(webPresetsFile))
-	if err != nil {
-		t.Fatalf("read the web catalog: %v", err)
-	}
+	raw := readWebSource(t, webPresetsFile)
 	body := webArrayRe.FindSubmatch(raw)
 	if body == nil {
 		t.Fatal(errNoWebArr)
 	}
-	// The first value of every exported option list, for an apiBase written
-	// as OPTIONS[0].value instead of a literal.
-	options := map[string]string{}
-	for _, m := range webOptionsRe.FindAllSubmatch(raw, -1) {
-		options[string(m[1])] = string(m[2])
-	}
+	options := map[string][]APIBase{}
+	readWebOptionLists(t, raw, options)
+	readWebOptionLists(t, readWebSource(t, webNeuralDeepRegionsFile), options)
 	var out []Preset
 	for _, entry := range webEntryRe.FindAllSubmatch(body[1], -1) {
 		p := Preset{ID: string(entry[1])}
@@ -181,11 +170,16 @@ func readWebPresets(t *testing.T) []Preset {
 			}
 		}
 		if m := webOptionRe.FindSubmatch(entry[2]); m != nil {
-			base, ok := options[string(m[1])]
+			list, ok := options[string(m[1])]
 			if !ok {
-				t.Fatalf("%s: the web catalog names the option list %s, which it does not export", p.ID, m[1])
+				t.Fatalf("%s: the web catalog names an unknown option list %s", p.ID, m[1])
 			}
-			p.APIBaseDefault = base
+			index, err := strconv.Atoi(string(m[2]))
+			if err != nil || index >= len(list) {
+				t.Fatalf("%s: default %s[%s] is outside the %d endpoint choices", p.ID, m[1], m[2], len(list))
+			}
+			p.APIBases = list
+			p.APIBaseDefault = list[index].Value
 		}
 		if m := webBoolRe.FindSubmatch(entry[2]); m != nil {
 			p.Multimodal = string(m[1]) == "true"
@@ -218,11 +212,10 @@ func ids(list []Preset) []string {
 const webMessagesFile = "../../external/ui/src/ui/i18n/messages/en.ts"
 
 var (
-	// One entry of an exported option list: its value and the dictionary key
-	// its label is written as.
-	webOptionEntryRe = regexp.MustCompile(
-		`value: "([^"]*)",\s*\n\s*labelKey: "([^"]*)"`)
-	webOptionListRe = regexp.MustCompile(`(?s)export const ([A-Z_]+) = \[(.*?)\n\] as const;`)
+	webOptionListRe  = regexp.MustCompile(`(?s)export const ([A-Za-z_][A-Za-z0-9_]*) = \[(.*?)\n\] as const;`)
+	webOptionEntryRe = regexp.MustCompile(`\{([^{}]*)\}`)
+	webOptionValueRe = regexp.MustCompile(`(?m)^\s*value: "([^"]+)",`)
+	webOptionLabelRe = regexp.MustCompile(`(?m)^\s*labelKey: "([^"]+)",`)
 	// A dictionary entry, whose value Prettier may have moved to the next
 	// line. Only the single-line string form is read; a label long enough to
 	// be split over several string literals would need more than this, and
@@ -230,50 +223,42 @@ var (
 	webMessageRe = regexp.MustCompile(`\n  "([^"]+)":\s*\n?\s*"((?:[^"\\]|\\.)*)",`)
 )
 
-// readWebAPIBases reads the endpoint lists the web catalog exports, keyed by
-// the preset that names one, each entry carrying its value and the dictionary
-// key of its label.
-func readWebAPIBases(t *testing.T) map[string][]APIBase {
+// readWebOptionLists reads the exported endpoint tables. Extra fields (such
+// as NeuralDeep's sign-in hub) do not change the endpoint value or label key.
+func readWebOptionLists(t *testing.T, raw []byte, lists map[string][]APIBase) {
 	t.Helper()
-	raw, err := os.ReadFile(filepath.FromSlash(webPresetsFile))
-	if err != nil {
-		t.Fatalf("read the web catalog: %v", err)
-	}
-	lists := map[string][]APIBase{}
 	for _, m := range webOptionListRe.FindAllSubmatch(raw, -1) {
+		name := string(m[1])
+		if _, exists := lists[name]; exists {
+			t.Fatalf("duplicate web endpoint list %s", name)
+		}
 		var entries []APIBase
 		for _, e := range webOptionEntryRe.FindAllSubmatch(m[2], -1) {
-			entries = append(entries, APIBase{Value: string(e[1]), Label: string(e[2])})
+			value := webOptionValueRe.FindSubmatch(e[1])
+			label := webOptionLabelRe.FindSubmatch(e[1])
+			if value == nil || label == nil {
+				t.Fatalf("web endpoint list %s choice %d must have a value and labelKey", name, len(entries))
+			}
+			entries = append(entries, APIBase{Value: string(value[1]), Label: string(label[1])})
 		}
-		lists[string(m[1])] = entries
+		lists[name] = entries
 	}
-	body := webArrayRe.FindSubmatch(raw)
-	if body == nil {
-		t.Fatal(errNoWebArr)
+}
+
+func readWebSource(t *testing.T, path string) []byte {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.FromSlash(path))
+	if err != nil {
+		t.Fatalf("read %s: %v", path, err)
 	}
-	out := map[string][]APIBase{}
-	for _, entry := range webEntryRe.FindAllSubmatch(body[1], -1) {
-		m := webOptionRe.FindSubmatch(entry[2])
-		if m == nil {
-			continue
-		}
-		list, ok := lists[string(m[1])]
-		if !ok {
-			t.Fatalf("%s: the web catalog names the option list %s, which it does not export", entry[1], m[1])
-		}
-		out[string(entry[1])] = list
-	}
-	return out
+	return bytes.ReplaceAll(raw, []byte("\r\n"), []byte("\n"))
 }
 
 // readWebMessages reads the English dictionary into a map. A key whose value
 // the regexp cannot read is left out, and the caller reports it as missing.
 func readWebMessages(t *testing.T) map[string]string {
 	t.Helper()
-	raw, err := os.ReadFile(filepath.FromSlash(webMessagesFile))
-	if err != nil {
-		t.Fatalf("read the English dictionary: %v", err)
-	}
+	raw := readWebSource(t, webMessagesFile)
 	out := map[string]string{}
 	for _, m := range webMessageRe.FindAllSubmatch(raw, -1) {
 		out[string(m[1])] = string(m[2])

@@ -251,11 +251,12 @@
   transition: color 120ms ease;
 }
 
-/* On the middle of the first line's lowercase letters, as every glyph beside
-   a word in this app stands. */
-.settings-fieldset-toggle > svg {
-  flex: none;
-  margin-top: 1px;
+/* Centre the marker on the first line, even when the legend wraps. Move
+   only the marker towards the label, leaving the legend text aligned. */
+.settings-fieldset-toggle > .coddy-chevron {
+  margin-block-start: calc((1lh - 14px) / 2);
+  position: relative;
+  inset-inline-start: 2px;
 }
 
 .settings-fieldset-toggle:hover,

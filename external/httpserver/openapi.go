@@ -3366,6 +3366,25 @@ func openAPISpec() map[string]interface{} {
 						"404": errorResponseRef(),
 					},
 				},
+				"delete": map[string]interface{}{
+					"summary":     "Cancel a pending Codex device authorization",
+					"description": "Cancels only the pending attempt matching the provider name and login ID. A later approval cannot store credentials, and existing credentials are not removed. Returns 404 if the attempt is unknown, does not match the provider, or has failed. If it already completed, returns 409; refresh the provider's connection status.",
+					"operationId": "cancelProviderCodexDeviceAuth",
+					"parameters": []interface{}{
+						codexProviderNameParameter(),
+						map[string]interface{}{
+							"name": "loginID", "in": "path", "required": true,
+							"schema": map[string]string{"type": "string"},
+						},
+					},
+					"responses": map[string]interface{}{
+						"204": map[string]interface{}{"description": "Pending attempt cancelled. No response body."},
+						"400": errorResponseRef(),
+						"404": errorResponseRef(),
+						"409": errorResponseRef(),
+						"500": errorResponseRef(),
+					},
+				},
 			},
 			"/coddy/providers/{name}/neuraldeep-auth": map[string]interface{}{
 				"get": map[string]interface{}{
@@ -3530,6 +3549,25 @@ func openAPISpec() map[string]interface{} {
 						"200": jsonSchemaResponse("Current device authorization state.", "#/components/schemas/CodexAuthDeviceStatus"),
 						"400": errorResponseRef(),
 						"404": errorResponseRef(),
+					},
+				},
+				"delete": map[string]interface{}{
+					"summary":     "Cancel a pending NeuralDeep device authorization",
+					"description": "Cancels only the pending attempt matching the provider name and login ID. A later approval cannot store credentials, and existing credentials are not removed or revoked. Returns 404 if the attempt is unknown, does not match the provider, or has failed. If it already completed, returns 409; refresh the provider's connection status.",
+					"operationId": "cancelProviderNeuralDeepDeviceAuth",
+					"parameters": []interface{}{
+						codexProviderNameParameter(),
+						map[string]interface{}{
+							"name": "loginID", "in": "path", "required": true,
+							"schema": map[string]string{"type": "string"},
+						},
+					},
+					"responses": map[string]interface{}{
+						"204": map[string]interface{}{"description": "Pending attempt cancelled. No response body."},
+						"400": errorResponseRef(),
+						"404": errorResponseRef(),
+						"409": errorResponseRef(),
+						"500": errorResponseRef(),
 					},
 				},
 			},

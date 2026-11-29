@@ -9,7 +9,11 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { SettingsSection } from "./SettingsSection";
+import {
+  SettingsRowAlterContext,
+  renameSettingsRow,
+} from "../extensions/settingsRowAlter";
+import { SettingsSection, overrideTexts } from "./SettingsSection";
 import type { JsonSchema } from "./SchemaForm";
 import {
   buildSettingsSearchIndex,
@@ -125,9 +129,9 @@ const rootSchema: JsonSchema = {
         "x-coddy-property-order": [
           "name",
           "type",
-          "acp",
-          "mode",
           "region",
+          "mode",
+          "acp",
           "api_base",
           "user_agent",
           "api_key",
@@ -189,8 +193,10 @@ test("Kimi subscription exposes account sign-in in Settings and hides it in plat
         }),
     ),
   );
+  const onDoc = vi.fn();
   render(
     <Harness
+      onDoc={onDoc}
       provider={{
         name: "kimi",
         type: "kimi",
@@ -200,12 +206,34 @@ test("Kimi subscription exposes account sign-in in Settings and hides it in plat
     />,
   );
   fireEvent.click(screen.getByTestId("settings-master-item-0"));
-  expect(await screen.findByTestId("kimi-auth-field")).toBeTruthy();
+  const account = await screen.findByTestId("kimi-auth-field");
+  const mode = screen.getByRole("combobox", { name: "Kimi mode" });
+  const region = screen.getByRole("combobox", { name: "Kimi region" });
+  expect(mode).toHaveValue("Kimi Code");
+  expect(region).toHaveValue("kimi.com");
+  for (const input of [mode, region]) {
+    const combo = input.closest(".settings-combobox");
+    expect(combo).not.toBeNull();
+    expect(
+      combo?.querySelector(".settings-combobox-toggle svg"),
+    ).not.toBeNull();
+  }
+  expect(
+    region.compareDocumentPosition(mode) & Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+  const service = mode.closest(".settings-row");
+  expect(service?.nextElementSibling).toBe(account);
   expect(screen.getByText("Sign in with Kimi")).toBeTruthy();
-  fireEvent.change(screen.getByLabelText("Kimi mode"), {
-    target: { value: "platform" },
-  });
+  fireEvent.click(screen.getByRole("combobox", { name: "Kimi mode" }));
+  fireEvent.mouseDown(screen.getByRole("option", { name: "Kimi Platform" }));
   expect(screen.queryByTestId("kimi-auth-field")).toBeNull();
+  expect(onDoc).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      providers: [
+        expect.objectContaining({ mode: "platform", region: "china" }),
+      ],
+    }),
+  );
 });
 
 test("OpenCode keeps its gateway picker and indexes its displayed description", async () => {
@@ -411,6 +439,12 @@ test("Devin account sign-in uses the unsaved proxy and callback paste", async ()
   fireEvent.click(screen.getByTestId("settings-master-item-0"));
   fireEvent.click(await screen.findByTestId("devin-auth-sign-in"));
   expect(await screen.findByTestId("devin-callback-paste")).toBeInTheDocument();
+  expect(
+    screen.getByText("Finish signing in on the Devin page."),
+  ).toBeVisible();
+  expect(screen.getAllByText(/waiting for confirmation/i)).toEqual([
+    screen.getByText("Waiting for confirmation from Devin…"),
+  ]);
   expect(fetchMock).toHaveBeenCalledWith(
     "/coddy/providers/devin/devin-auth/device",
     expect.objectContaining({
@@ -584,32 +618,72 @@ test("OpenCode names the status of an answer that is not JSON", async () => {
   expect(screen.queryByText(/Unexpected token/)).not.toBeInTheDocument();
 });
 
-test("NeuralDeep provider picks the API endpoint from the two official ones", async () => {
-  render(<Harness />);
-  fireEvent.click(screen.getByTestId("settings-master-item-0"));
+function pickInternationalRegion() {
+  fireEvent.click(screen.getByRole("combobox", { name: "Region" }));
+  fireEvent.mouseDown(screen.getByRole("option", { name: "International" }));
+}
 
-  const base = screen.getByLabelText("API base URL") as HTMLSelectElement;
-  await waitFor(() => {
-    expect(base.value).toBe("https://api.neuraldeep.ru/v1");
-  });
-  expect([...base.options].map((o) => o.value)).toEqual([
-    "https://api.neuraldeep.ru/v1",
-    "https://api.neuraldeep.tech/v1",
-  ]);
-});
-
-test("NeuralDeep provider stores the mirror endpoint when it is picked", async () => {
-  render(<Harness />);
-  fireEvent.click(screen.getByTestId("settings-master-item-0"));
-
-  fireEvent.change(screen.getByLabelText("API base URL"), {
-    target: { value: "https://api.neuraldeep.tech/v1" },
-  });
-  await waitFor(() => {
+test.each([
+  ["en", "Region", "Russia", "International", "NeuralDeep account"],
+  ["ru", "Регион", "Россия", "Международный", "Аккаунт NeuralDeep"],
+] as const)(
+  "NeuralDeep shows a fixed region choice before the account (%s)",
+  async (locale, label, russia, international, account) => {
+    initLocale(locale);
+    const onDoc = vi.fn();
+    render(<Harness onDoc={onDoc} />);
+    fireEvent.click(screen.getByTestId("settings-master-item-0"));
+    const region = screen.getByRole("combobox", { name: label });
+    expect(region).toHaveValue(russia);
+    const type = screen.getByLabelText(
+      translate("settings.schema.providers.type.label"),
+    );
     expect(
-      (screen.getByLabelText("API base URL") as HTMLSelectElement).value,
-    ).toBe("https://api.neuraldeep.tech/v1");
+      type.compareDocumentPosition(region) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      region.compareDocumentPosition(screen.getByText(account)) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    fireEvent.click(region);
+    expect(
+      screen
+        .getAllByRole("option")
+        .filter((option) => option.closest('[role="listbox"]'))
+        .map((option) => option.textContent),
+    ).toEqual([russia, international]);
+    fireEvent.mouseDown(screen.getByRole("option", { name: international }));
+    expect(region).toHaveValue(international);
+    expect(onDoc).toHaveBeenLastCalledWith({
+      providers: [
+        expect.objectContaining({ api_base: "https://api.neuraldeep.tech/v1" }),
+      ],
+    });
+  },
+);
+
+test("NeuralDeep region uses the same Settings row override in the form and search", () => {
+  const provider = { name: "neuraldeep", type: "neuraldeep" };
+  const alters = [renameSettingsRow("providers", "api_base", "Deployment")];
+  render(
+    <SettingsRowAlterContext.Provider value={{ alters, texts: overrideTexts }}>
+      <Harness provider={provider} />
+    </SettingsRowAlterContext.Provider>,
+  );
+  fireEvent.click(screen.getByTestId("settings-master-item-0"));
+  expect(screen.getByRole("combobox", { name: "Deployment" })).toHaveValue(
+    "Russia",
+  );
+  expect(screen.getByText("NeuralDeep account")).toBeVisible();
+  const index = buildSettingsSearchIndex({
+    sections: [providersSection],
+    schema: rootSchema,
+    doc: { providers: [provider] },
+    rowAlters: alters,
   });
+  expect(
+    index.find((entry) => entry.anchor === "providers:api_base")?.names,
+  ).toEqual(["Deployment", "NeuralDeep account"]);
 });
 
 test("NeuralDeep provider flags a stored api_base that is not a NeuralDeep endpoint", async () => {
@@ -627,12 +701,11 @@ test("NeuralDeep provider flags a stored api_base that is not a NeuralDeep endpo
 
   // The select shows the endpoint requests actually use, and the note explains
   // why the stored value is not it.
-  const base = screen.getByLabelText("API base URL") as HTMLSelectElement;
-  await waitFor(() => {
-    expect(base.value).toBe("https://api.neuraldeep.ru/v1");
-  });
+  expect(screen.getByRole("combobox", { name: "Region" })).toHaveValue(
+    "Russia",
+  );
   expect(document.body.textContent).toContain(
-    "The saved api_base https://custom.example/v1 is not a NeuralDeep endpoint",
+    "The saved api_base https://custom.example/v1 is not a NeuralDeep endpoint, so requests go to https://api.neuraldeep.ru/v1",
   );
 });
 
@@ -732,7 +805,7 @@ test("Codex Sign In opens ChatGPT and completes device authorization", async () 
           ok: true,
           json: async () => ({
             login_id: "login-1",
-            verification_url: "https://auth.openai.test/codex/device",
+            verification_url: "https://auth.openai.com/codex/device",
             user_code: "ABCD-EFGH",
             status: "pending",
           }),
@@ -757,9 +830,11 @@ test("Codex Sign In opens ChatGPT and completes device authorization", async () 
   fireEvent.click(screen.getByTestId("settings-master-item-0"));
   fireEvent.click(await screen.findByTestId("codex-auth-sign-in"));
 
-  expect(await screen.findByText("ABCD-EFGH")).toBeInTheDocument();
+  expect(
+    await screen.findByRole("textbox", { name: "Device code" }),
+  ).toHaveValue("ABCD-EFGH");
   expect(openMock).toHaveBeenCalledWith(
-    "https://auth.openai.test/codex/device",
+    "https://auth.openai.com/codex/device",
     "_blank",
     "noopener,noreferrer",
   );
@@ -797,8 +872,9 @@ test("NeuralDeep provider keeps the manual api_key and offers hub sign in", asyn
   ).toHaveTextContent("Sign In with NeuralDeep");
   // The endpoint picker keeps its slot above the sign-in block, and the
   // status is read for the endpoint it shows (the default when none is stored).
-  const base = screen.getByLabelText("API base URL") as HTMLSelectElement;
-  expect(base.tagName).toBe("SELECT");
+  expect(screen.getByRole("combobox", { name: "Region" })).toHaveAttribute(
+    "readonly",
+  );
   expect(fetchMock).toHaveBeenCalledWith(
     "/coddy/providers/neuraldeep/neuraldeep-auth?api_base=" +
       encodeURIComponent("https://api.neuraldeep.ru/v1"),
@@ -817,7 +893,7 @@ test("NeuralDeep Sign In opens the hub and completes device authorization", asyn
           json: async () => ({
             login_id: "login-nd",
             verification_url:
-              "https://hub.neuraldeep.test/app/device?code=BCDF-2345",
+              "https://hub.neuraldeep.ru/app/device?code=BCDF-2345",
             user_code: "BCDF-2345",
             status: "pending",
           }),
@@ -848,9 +924,9 @@ test("NeuralDeep Sign In opens the hub and completes device authorization", asyn
   fireEvent.click(screen.getByTestId("settings-master-item-0"));
   fireEvent.click(await screen.findByTestId("neuraldeep-auth-sign-in"));
 
-  expect(await screen.findByText("BCDF-2345")).toBeInTheDocument();
+  expect(await screen.findByDisplayValue("BCDF-2345")).toBeInTheDocument();
   expect(openMock).toHaveBeenCalledWith(
-    "https://hub.neuraldeep.test/app/device?code=BCDF-2345",
+    "https://hub.neuraldeep.ru/app/device?code=BCDF-2345",
     "_blank",
     "noopener,noreferrer",
   );
@@ -895,11 +971,9 @@ test("NeuralDeep Sign In carries the endpoint picked in the form", async () => {
 
   render(<Harness />);
   fireEvent.click(screen.getByTestId("settings-master-item-0"));
-  fireEvent.change(await screen.findByTestId("neuraldeep-api-base"), {
-    target: { value: "https://api.neuraldeep.tech/v1" },
-  });
+  pickInternationalRegion();
   fireEvent.click(await screen.findByTestId("neuraldeep-auth-sign-in"));
-  expect(await screen.findByText("MRRR-0001")).toBeInTheDocument();
+  expect(await screen.findByDisplayValue("MRRR-0001")).toBeInTheDocument();
 
   // The pick has not been saved, so the device start must carry it: the hub
   // that mints the key is decided by the endpoint, not by the saved row.
@@ -917,59 +991,6 @@ test("NeuralDeep Sign In carries the endpoint picked in the form", async () => {
   expect(
     new Headers((start?.[1] as RequestInit).headers).get("Content-Type"),
   ).toBe("application/json");
-});
-
-test("NeuralDeep keeps polling a pending login when the endpoint changes", async () => {
-  let polls = 0;
-  const fetchMock = vi.fn(
-    async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = String(input);
-      if (init?.method === "POST") {
-        return {
-          ok: true,
-          json: async () => ({
-            login_id: "login-pending",
-            verification_url:
-              "https://hub.neuraldeep.test/app/device?code=PEND-0001",
-            user_code: "PEND-0001",
-            status: "pending",
-          }),
-        };
-      }
-      if (url.includes("/device/login-pending")) {
-        polls += 1;
-        return {
-          ok: true,
-          json: async () => ({ status: "pending", connected: false }),
-        };
-      }
-      return {
-        ok: true,
-        json: async () => ({ connected: false, source: "none" }),
-      };
-    },
-  );
-  vi.stubGlobal("fetch", fetchMock);
-  vi.spyOn(window, "open").mockImplementation(() => null);
-
-  render(<Harness />);
-  fireEvent.click(screen.getByTestId("settings-master-item-0"));
-  fireEvent.click(await screen.findByTestId("neuraldeep-auth-sign-in"));
-  expect(await screen.findByText("PEND-0001")).toBeInTheDocument();
-  await waitFor(() => expect(polls).toBeGreaterThan(0), { timeout: 2000 });
-
-  // The endpoint pick changes while the hub wait is still running: the code
-  // stays on screen and the poll goes on, instead of the widget forgetting
-  // the login and sitting in "Waiting for NeuralDeep…" forever.
-  const before = polls;
-  fireEvent.change(screen.getByTestId("neuraldeep-api-base"), {
-    target: { value: "https://api.neuraldeep.tech/v1" },
-  });
-  expect(screen.getByText("PEND-0001")).toBeInTheDocument();
-  await waitFor(() => expect(polls).toBeGreaterThan(before), {
-    timeout: 3000,
-  });
-  expect(screen.getByText("PEND-0001")).toBeInTheDocument();
 });
 
 test("NeuralDeep flags a stored login issued by the other deployment's hub", async () => {
@@ -1003,9 +1024,7 @@ test("NeuralDeep flags a stored login issued by the other deployment's hub", asy
 
   // Picking the mirror re-reads the status for that endpoint and, since the
   // stored key came from the default hub, says the login will not be honored.
-  fireEvent.change(screen.getByTestId("neuraldeep-api-base"), {
-    target: { value: "https://api.neuraldeep.tech/v1" },
-  });
+  pickInternationalRegion();
   const note = await screen.findByTestId("neuraldeep-auth-hub-mismatch");
   expect(note).toHaveTextContent("https://hub.neuraldeep.ru");
   expect(note).toHaveTextContent("https://api.neuraldeep.tech/v1");
@@ -1539,12 +1558,9 @@ test("switching type away from NeuralDeep restores the previously entered API ba
   // endpoint requests use, and the stored value is not overwritten.
   const type = screen.getByLabelText("Provider type") as HTMLInputElement;
   fireEvent.change(type, { target: { value: "neuraldeep" } });
-  await waitFor(() => {
-    expect(screen.getByLabelText("API base URL").tagName).toBe("SELECT");
-  });
-  expect(
-    (screen.getByLabelText("API base URL") as HTMLSelectElement).value,
-  ).toBe("https://api.neuraldeep.ru/v1");
+  expect(screen.getByRole("combobox", { name: "Region" })).toHaveValue(
+    "Russia",
+  );
 
   // Switch back to openai: the original value is restored.
   fireEvent.change(type, { target: { value: "openai" } });
@@ -3363,9 +3379,8 @@ test("Kimi drops a start response after the draft region changes", async () => {
   );
   fireEvent.click(screen.getByTestId("settings-master-item-0"));
   fireEvent.click(await screen.findByText("Sign in with Kimi"));
-  fireEvent.change(screen.getByLabelText("Kimi region"), {
-    target: { value: "china" },
-  });
+  fireEvent.click(screen.getByRole("combobox", { name: "Kimi region" }));
+  fireEvent.mouseDown(screen.getByRole("option", { name: "kimi.com" }));
   await act(async () =>
     finish(
       new Response(
@@ -3390,7 +3405,7 @@ test("Kimi drops a start response after the draft region changes", async () => {
       ),
     ).toBe(true),
   );
-  expect(screen.queryByText("1234")).toBeNull();
+  expect(screen.queryByDisplayValue("1234")).toBeNull();
   expect(onDoc.mock.calls.at(-1)?.[0].providers[0]).not.toHaveProperty(
     "kimi_identity",
   );
@@ -3435,7 +3450,7 @@ test("Kimi keeps accepted identity and sibling metadata across a row rename", as
   );
   fireEvent.click(screen.getByTestId("settings-master-item-0"));
   fireEvent.click(await screen.findByText("Sign in with Kimi"));
-  await screen.findByText("1234");
+  await screen.findByDisplayValue("1234");
   fireEvent.change(screen.getByLabelText("Provider id"), {
     target: { value: "renamed" },
   });
@@ -3515,7 +3530,7 @@ test("a deleted and recreated Kimi row never receives the old login identity", a
   expect(onDoc.mock.calls.at(-1)?.[0].providers[0]).not.toHaveProperty(
     "kimi_identity",
   );
-  expect(screen.queryByText("1234")).toBeNull();
+  expect(screen.queryByDisplayValue("1234")).toBeNull();
 });
 
 test("Kimi subscription retains visible credential fields until explicitly cleared", async () => {
@@ -3541,9 +3556,8 @@ test("Kimi subscription retains visible credential fields until explicitly clear
     />,
   );
   fireEvent.click(screen.getByTestId("settings-master-item-0"));
-  fireEvent.change(screen.getByLabelText("Kimi mode"), {
-    target: { value: "subscription" },
-  });
+  fireEvent.click(screen.getByRole("combobox", { name: "Kimi mode" }));
+  fireEvent.mouseDown(screen.getByRole("option", { name: "Kimi Code" }));
   expect((screen.getByLabelText("API key") as HTMLInputElement).value).toBe(
     "secret",
   );

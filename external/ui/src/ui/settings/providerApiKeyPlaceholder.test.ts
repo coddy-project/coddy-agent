@@ -20,9 +20,14 @@ describe("providerAPIKeyEnvVarName", () => {
 describe("providerApiKeyFieldPlaceholder", () => {
   it("does not advertise an environment key for Kimi Code", () => {
     expect(providerApiKeyFieldPlaceholder("kimi", "kimi", "subscription")).toBe(
-      "",
+      "Leave empty to sign in with your Kimi account",
     );
-    expect(providerApiKeyFieldPlaceholder("kimi", "kimi", "")).toBe("");
+    expect(providerApiKeyFieldPlaceholder("kimi", "kimi", "")).toBe(
+      providerApiKeyFieldPlaceholder("kimi", "kimi", "subscription"),
+    );
+    expect(
+      providerApiKeyFieldPlaceholder("my-kimi", "kimi", "platform"),
+    ).toContain("${MY_KIMI_API_KEY}");
     expect(
       providerApiKeyFieldPlaceholder("kimi", "kimi", "platform"),
     ).toContain("KIMI_API_KEY");

@@ -25,6 +25,8 @@ export function Combobox(props: {
   ariaLabel?: string | undefined;
   testid?: string | undefined;
   disabled?: boolean | undefined;
+  /** Only listed values may be selected; display their labels in the field. */
+  selectOnly?: boolean;
   /** Let options take space inside a scrolling panel instead of overlapping it. */
   inlineOptions?: boolean;
 }) {
@@ -86,6 +88,13 @@ export function Combobox(props: {
     } else if (e.key === "ArrowUp") {
       e.preventDefault();
       setHighlight((h) => Math.max(h - 1, 0));
+    } else if (
+      props.selectOnly &&
+      !open &&
+      (e.key === "Enter" || e.key === " ")
+    ) {
+      e.preventDefault();
+      setOpen(true);
     } else if (e.key === "Enter") {
       if (open && highlight >= 0 && highlight < filtered.length) {
         e.preventDefault();
@@ -111,13 +120,19 @@ export function Combobox(props: {
         type="text"
         role="combobox"
         aria-expanded={open}
-        aria-autocomplete="list"
+        aria-autocomplete={props.selectOnly ? "none" : "list"}
+        readOnly={props.selectOnly}
         aria-label={ariaLabel}
         data-testid={testid}
-        value={value}
+        value={
+          props.selectOnly
+            ? (options.find((o) => o.value === value)?.label ?? value)
+            : value
+        }
         placeholder={placeholder}
         disabled={disabled}
         onChange={(e) => {
+          if (props.selectOnly) return;
           onChange(e.target.value);
           setTyped(true);
           setOpen(true);
@@ -127,6 +142,8 @@ export function Combobox(props: {
           setTyped(false);
           setOpen(true);
         }}
+        onClick={props.selectOnly ? () => setOpen(true) : undefined}
+        onBlur={props.selectOnly ? () => setOpen(false) : undefined}
         onKeyDown={onKeyDown}
       />
       <button

@@ -1,3 +1,4 @@
+import { neuralDeepRegions } from "../settings/neuralDeepRegions";
 import {
   kimiSourceMatches,
   type FetchedModel,
@@ -43,16 +44,6 @@ export type ProviderPreset = {
   envKey?: string;
 };
 
-export const NEURALDEEP_API_BASE_OPTIONS = [
-  {
-    value: "https://api.neuraldeep.ru/v1",
-    labelKey: "neuralDeepApiBase.optionRu",
-  },
-  {
-    value: "https://api.neuraldeep.tech/v1",
-    labelKey: "neuralDeepApiBase.optionTech",
-  },
-] as const;
 export const OPENCODE_API_BASE_OPTIONS = [
   {
     value: "https://opencode.ai/inference/go/v1",
@@ -76,7 +67,7 @@ export const PROVIDER_PRESETS: [ProviderPreset, ...ProviderPreset[]] = [
     descriptionKey: "onboarding.provider.neuraldeep.description",
     providerName: "neuraldeep",
     providerType: "neuraldeep",
-    apiBase: NEURALDEEP_API_BASE_OPTIONS[0].value,
+    apiBase: neuralDeepRegions[0].value,
     multimodal: false,
     defaultModel: "neuraldeep/qwen3.6-35b-a3b",
     maxContextTokens: 46112,

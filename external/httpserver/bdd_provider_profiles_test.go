@@ -327,7 +327,7 @@ func (s *providerProfilesState) startNeuralDeepProfiles(a, b string) error {
 			n := starts.Add(1)
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"device_code": fmt.Sprintf("dev-%d", n), "user_code": fmt.Sprintf("PROF-%04d", n),
-				"verification_uri": "http://hub/app/device", "interval": 0, "expires_in": 900,
+				"verification_uri": "https://hub.neuraldeep.ru/app/device", "interval": 0, "expires_in": 900,
 			})
 		case "/api/cli/device/token":
 			var body struct {
