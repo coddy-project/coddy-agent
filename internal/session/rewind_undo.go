@@ -1,6 +1,7 @@
 package session
 
 import (
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -220,6 +221,7 @@ func (m *Manager) UndoRewind(sessionID string) (uint64, error) {
 		return 0, err
 	}
 	defer unlock()
+	m.refreshFromDiskIfChanged(st)
 	snap := readRewindUndoSnapshot(dir)
 	if snap == nil {
 		return 0, ErrRewindUndoUnavailable
@@ -231,7 +233,7 @@ func (m *Manager) UndoRewind(sessionID string) (uint64, error) {
 		_ = os.RemoveAll(undoDir)
 		return 0, ErrRewindUndoUnavailable
 	}
-	if err := st.restoreRewoundTail(snap.BaseLen, snap.Messages, snap.UILog, func() bool {
+	if err := st.restoreRewoundTail(snap.BaseLen, snap.Messages, snap.UILog, rand.Text(), func() bool {
 		return m.SessionTurnActiveInProcess(sessionID)
 	}); err != nil {
 		return 0, err
@@ -258,7 +260,7 @@ func (m *Manager) UndoRewind(sessionID string) (uint64, error) {
 // prompt and its turn - with the tail a rewind kept. turnActive is re-checked
 // under the state lock, like TruncateMessagesBeforeUserN does, so a turn
 // admitted after the caller's own check still refuses.
-func (s *State) restoreRewoundTail(baseLen int, tail []llm.Message, tailLog []UILogEntry, turnActive func() bool) error {
+func (s *State) restoreRewoundTail(baseLen int, tail []llm.Message, tailLog []UILogEntry, rewriteID string, turnActive func() bool) error {
 	s.mu.Lock()
 	if turnActive != nil && turnActive() {
 		s.mu.Unlock()
@@ -280,6 +282,7 @@ func (s *State) restoreRewoundTail(baseLen int, tail []llm.Message, tailLog []UI
 		}
 	}
 	s.UILog = append(kept, tailLog...)
+	s.historyRewriteID = rewriteID
 	s.markMessagesEdited()
 	s.mu.Unlock()
 	s.touchPersist()
