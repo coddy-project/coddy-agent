@@ -669,7 +669,7 @@ make build TAGS=http
 make build TAGS="http ui"
 ```
 
-`go test ./...` пропускает **`external/httpserver`**, если не запустить **`go test -tags=http`**. Тесты, относящиеся к SPA, компилируются при **`go test -tags=http,ui`** (**`make test`** из Makefile один раз запускает **`ui-build`**, а затем один **`go test`** со всеми тегами; матрица по сочетаниям тегов - **`make test-matrix`**, её запускает CI).
+`go test ./...` пропускает **`external/httpserver`**, если не запустить **`go test -tags=http`**. Тесты для SPA компилируются при **`go test -tags=http,ui`** (**`make test`** из Makefile один раз запускает **`ui-build`**, а затем один **`go test`** со всеми тегами; CI запускает этот набор тестов с тегами релизной сборки один раз в каждом пул-реквесте; **`make test-matrix`** остаётся необязательной исчерпывающей локальной проверкой).
 
 Для ручной проверки шлюза на одноразовом процессе **`coddy serve`** скрипт **`examples/test_httpserver.sh`** запускает демо на Python из **`examples/httpserver/`** (см. **`examples/README.md`**). Шагам, которые обращаются к chat или responses, нужен работающий бэкенд **`models`**.
 
@@ -815,4 +815,4 @@ PATCH `/coddy/sessions/{id}` принимает `selectedServiceTier`.
 Проверка версии настроек не даёт устаревшим метаданным профиля заменить более новый выбор.
 Начатый ход сохраняет свой режим до завершения.
 
-<!-- docsgen:source sha256=0c28455d38876b66 -->
+<!-- docsgen:source sha256=d582076c953e8ce3 -->

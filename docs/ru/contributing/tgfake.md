@@ -101,8 +101,8 @@ go tool tgfake --llm --llm-strip-tag turn_context
    `examples/gateway/tg_e2e_offline.sh` с заданными `CODDY_TGFAKE_BIN` и
    `TG_E2E_METRICS=1`.
 
-Ни токен, ни модель, ни сеть, кроме скачивания, не нужны. Наборы тестов
-внутри процесса идут в матрице тестов, как и все остальные тесты.
+Ни токен, ни модель, ни сеть, кроме скачивания, не нужны. Тесты, выполняющиеся внутри процесса, входят в задание
+**`Test suite (all tags)`**.
 
 ## Значения по умолчанию, которые полезно знать
 
@@ -164,4 +164,4 @@ GOWORK=$PWD/../coddy-tgfake.work go test -tags gateway ./external/gateway/telegr
 рабочего пространства никогда не коммитится - CI и все остальные чекауты
 используют зафиксированный релиз.
 
-<!-- docsgen:source sha256=d9117e6a969e0277 -->
+<!-- docsgen:source sha256=deeadd8a7385b471 -->

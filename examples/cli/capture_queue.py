@@ -41,7 +41,7 @@ FIRST = [
 PROMPT = "Check that a renamed CLI flag is carried into the man page and the completions."
 FOLLOW_UPS = [
     "Check the Windows path too, the completions ship for bash and zsh only.",
-    "And skip the integration suite for now, the tag matrix covers it on the PR.",
+    "And skip the integration suite for now, the Surface end-to-end tests job covers it on the PR.",
 ]
 
 calls = {"n": 0}
