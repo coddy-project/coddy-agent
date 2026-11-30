@@ -1,5 +1,5 @@
-# Run the full test matrix (one job per tag combination), the Telegram stand
-# against tgfake, the race detector and golangci-lint on pull requests.
+# Run the full shipped-tag test suite, the Telegram stand against tgfake, the
+# race detector and golangci-lint on pull requests.
 
 name: Tests on PR
 
@@ -13,49 +13,12 @@ defaults:
     shell: bash
 
 jobs:
-  # The tag combinations are written down once, in the Makefile (TEST_TAG_SETS),
-  # and read from there so this file cannot drift from `make test-matrix`. The
-  # OpenCode rules plugin test and the SPA's vitest suite ride along: they need
-  # Node and nothing else, and they run once rather than in every combination.
-  plan:
-    name: Test matrix
-    runs-on: ubuntu-latest
-    outputs:
-      sets: ${{ steps.sets.outputs.sets }}
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v5
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v5
-        with:
-          node-version: "26"
-          cache: npm
-          cache-dependency-path: external/ui/package-lock.json
-
-      - name: Test project rule adapters
-        run: make test-agent-rules
-
-      - name: Test the web UI
-        run: make ui-test
-
-      - name: Read the tag combinations
-        id: sets
-        run: echo "sets=$(make -s print-test-tag-sets)" >> "$GITHUB_OUTPUT"
-
-  # One job per combination, none cancelled by another's failure, so a broken
-  # stub behind one tag is reported by name instead of hiding the combinations
-  # a sequential run never reached. Locally `make test` is the express run over
-  # the shipped tag set only; this matrix is where the partial builds are proven.
+  # Run the Go suite once with the full tag set used by the shipped binary.
+  # `make test` also checks project rule adapters and the SPA before Go tests.
+  # The platform jobs below and the lint job cover OS-specific and untagged builds.
   test:
-    name: Test suite (${{ matrix.tags || 'untagged' }})
-    needs: plan
+    name: Test suite (all tags)
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        tags: ${{ fromJSON(needs.plan.outputs.sets) }}
 
     steps:
       - name: Checkout repository
@@ -67,20 +30,13 @@ jobs:
           go-version-file: go.mod
           cache: true
 
-      # The ui tag embeds assets that exist only after the SPA is bundled, and
-      # the MCP scenarios of the http and cli combinations start a server
-      # through the real npx (features/mcp_tool_calls.feature,
-      # examples/cli/cli_e2e_mcp_servers.py).
+      # `make test` bundles the SPA before compiling the full shipped tag set.
       - name: Set up Node.js
         uses: actions/setup-node@v5
         with:
           node-version: "26"
           cache: npm
           cache-dependency-path: external/ui/package-lock.json
-
-      - name: Build the embedded UI
-        if: contains(matrix.tags, 'ui')
-        run: make ui-build
 
       - name: Install ripgrep
         run: |
@@ -91,14 +47,36 @@ jobs:
           sudo install "$RUNNER_TEMP/ripgrep/ripgrep-15.1.0-x86_64-unknown-linux-musl/rg" /usr/local/bin/rg
 
       - name: Run tests
-        run: go test -tags=${{ matrix.tags }} ./...
+        run: make test
+
+  # Surface-level stands use real binaries and run in parallel with the single
+  # Go test run above. They do not fan out over build-tag combinations.
+  surfaces:
+    name: Surface end-to-end tests
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Set up Go
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: "26"
+          cache: npm
+          cache-dependency-path: external/ui/package-lock.json
 
       # Package init runs before Coddy reads its config. Give the binary a v2
       # cgroup membership but no pressure files, regardless of the runner's PSI.
       - name: Start a metrics build without PSI
-        if: matrix.tags == 'metrics'
         run: |
-          make build TAGS=metrics
+          make build BUILD_DIR=build/metrics TAGS=metrics
           fixture=$(mktemp -d)
           printf '0::/coddy-psi-test-missing\n' > "$fixture/cgroup"
           printf 'metrics:\n  enable: false\n' > "$fixture/config.yaml"
@@ -106,25 +84,22 @@ jobs:
           sudo unshare --mount --propagation private sh -ec '
             mount --bind "$1/cgroup" "/proc/$$/cgroup"
             exec setpriv --reuid="$SUDO_UID" --regid="$SUDO_GID" --clear-groups \
-              ./build/coddy --config "$1/config.yaml" -t
+              ./build/metrics/coddy --config "$1/config.yaml" -t
           ' sh "$fixture" 2>"$fixture/stderr" || { cat "$fixture/stderr"; exit 1; }
           if grep -F 'disable exposing PSI metrics' "$fixture/stderr"; then exit 1; fi
 
-      # The console suite drives the app over a fake terminal. In the one
-      # combination that is the console alone, this opens the real binary on a
-      # real pty and checks the first frame, the keyboard and the exit, so the
-      # tty path is proven on Linux too (test-macos does the same on macOS).
+      # The console suite drives the app over a fake terminal. This also opens
+      # the real binary on a real pty and checks the first frame, keyboard and
+      # exit, so the tty path is proven on Linux too (test-macos does the same).
       - name: Build the console
-        if: matrix.tags == 'cli'
-        run: make build TAGS=cli
+        run: make build BUILD_DIR=build/cli TAGS=cli
 
       - name: Drive the console through a real pty
-        if: matrix.tags == 'cli'
         run: |
           python3 -m venv .venv
           .venv/bin/pip install -r examples/cli/requirements.txt
-          CODDY_BIN="$PWD/build/coddy" .venv/bin/python examples/cli/cli_e2e_startup.py
-          CODDY_BIN="$PWD/build/coddy" .venv/bin/python examples/cli/cli_e2e_mcp.py
+          CODDY_BIN="$PWD/build/cli/coddy" .venv/bin/python examples/cli/cli_e2e_startup.py
+          CODDY_BIN="$PWD/build/cli/coddy" .venv/bin/python examples/cli/cli_e2e_mcp.py
 
       # One MCP server of every kind a user configures, on a real pty against
       # a scripted model the script serves: a native binary (built with go),
@@ -133,23 +108,20 @@ jobs:
       # console draws first, connects them in the background, and a turn
       # calls the tool of each.
       - name: Drive the console's MCP servers of every kind through a real pty
-        if: matrix.tags == 'cli'
-        run: CODDY_BIN="$PWD/build/coddy" .venv/bin/python examples/cli/cli_e2e_mcp_servers.py
+        run: CODDY_BIN="$PWD/build/cli/coddy" .venv/bin/python examples/cli/cli_e2e_mcp_servers.py
 
       # One-shot input through a real shell: pipes, redirects, a 200 KiB prompt
       # file, a while-read loop and a terminal, against a scripted model the
       # script serves itself (no key, no network).
       - name: Feed one-shot prompts from files and stdin
-        if: matrix.tags == 'cli'
         run: |
-          CODDY_BIN="$PWD/build/coddy" .venv/bin/python examples/cli/cli_e2e_print_input.py
+          CODDY_BIN="$PWD/build/cli/coddy" .venv/bin/python examples/cli/cli_e2e_print_input.py
 
       # The console's message queue (issue #364) on a real pty against a
       # scripted model the script serves: the first-use question, steer and
       # after-turn messages, /queue drop, the deferred prompt after the answer.
       - name: Drive the console's message queue through a real pty
-        if: matrix.tags == 'cli'
-        run: CODDY_BIN="$PWD/build/coddy" .venv/bin/python examples/cli/cli_e2e_queue.py
+        run: CODDY_BIN="$PWD/build/cli/coddy" .venv/bin/python examples/cli/cli_e2e_queue.py
 
       # A long conversation in the web UI (issue #338): the real binary with a
       # 3306-message session and a swarm relay in front of it, driven in
@@ -158,8 +130,7 @@ jobs:
       # browser and reads through the relay. At full speed here, where the
       # runner's own pace varies; locally it runs at CPU x4.
       - name: Build the web UI and the swarm relay
-        if: matrix.tags == 'http,scheduler,ui,memory,cli,swarm'
-        run: make build TAGS="http ui swarm"
+        run: make build BUILD_DIR=build/swarm TAGS="http ui swarm"
 
       # check:desktop walks the rail and drives the `coddy desktop` verb, which
       # the lean binary above carries neither of, so it gets one of its own
@@ -168,17 +139,15 @@ jobs:
       # playwright of package-lock.json back over the one the next step
       # installs with --no-save and leaves its browser undownloaded.
       - name: Build the desktop binary for its browser check
-        if: matrix.tags == 'http,scheduler,ui,memory,cli,swarm'
         run: make build BUILD_DIR=build/desktop TAGS="http ui swarm scheduler desktop"
 
       - name: Drive a long transcript in a browser
-        if: matrix.tags == 'http,scheduler,ui,memory,cli,swarm'
         run: |
           npm --prefix external/ui i --no-save playwright
           # The runner image supplies the shared libraries; download only the
           # browser so a failing Ubuntu mirror cannot block the test.
           (cd external/ui && npx playwright install --only-shell chromium)
-          CODDY_BIN="$PWD/build/coddy" CODDY_CPU_THROTTLE=1 npm --prefix external/ui run check:transcript
+          CODDY_BIN="$PWD/build/swarm/coddy" CODDY_CPU_THROTTLE=1 npm --prefix external/ui run check:transcript
 
       # The message queue (issue #364) through the same kind of stand: the
       # first-use question, steer and after-turn messages with an image, a mode
@@ -186,21 +155,18 @@ jobs:
       # deferred prompt answered above its answer, the browser's Stop continuing
       # with what waits, and a plain cancel that keeps it.
       - name: Drive the message queue through a swarm relay
-        if: matrix.tags == 'http,scheduler,ui,memory,cli,swarm'
-        run: CODDY_BIN="$PWD/build/coddy" npm --prefix external/ui run check:queue
+        run: CODDY_BIN="$PWD/build/swarm/coddy" npm --prefix external/ui run check:queue
 
       # Pictures from a screenshot tool: files on disk dropped and pasted, then
       # deleted the way the tool deletes them, followed to the model byte for
       # byte, and a queued picture's row while the model is still answering it.
       - name: Follow attachments from disk to the model in a browser
-        if: matrix.tags == 'http,scheduler,ui,memory,cli,swarm'
-        run: CODDY_BIN="$PWD/build/coddy" npm --prefix external/ui run check:attachments
+        run: CODDY_BIN="$PWD/build/swarm/coddy" npm --prefix external/ui run check:attachments
 
       # The simplified mode: the computed style of every element, in every theme
       # at three widths, has no soft shadow, blur, gradient, mask or animation.
       - name: Walk the simplified mode through every theme in a browser
-        if: matrix.tags == 'http,scheduler,ui,memory,cli,swarm'
-        run: CODDY_BIN="$PWD/build/coddy" npm --prefix external/ui run check:simple
+        run: CODDY_BIN="$PWD/build/swarm/coddy" npm --prefix external/ui run check:simple
 
       # The views of a chat through the same kind of stand, the node asking for
       # a token of its own: the header's views menu, the edits and the
@@ -209,14 +175,12 @@ jobs:
       # grid in English and in Russian, and a sound playing through the relay
       # from its signed address alone.
       - name: Drive the views of a chat through a swarm relay
-        if: matrix.tags == 'http,scheduler,ui,memory,cli,swarm'
-        run: CODDY_BIN="$PWD/build/coddy" npm --prefix external/ui run check:files
+        run: CODDY_BIN="$PWD/build/swarm/coddy" npm --prefix external/ui run check:files
 
       # The Settings search in Chromium, in English and Russian, from a desktop
       # to a phone: a result must reveal its setting, on an agent and on a relay.
       - name: Drive the Settings search in a browser
-        if: matrix.tags == 'http,scheduler,ui,memory,cli,swarm'
-        run: CODDY_BIN="$PWD/build/coddy" npm --prefix external/ui run check:settings-search
+        run: CODDY_BIN="$PWD/build/swarm/coddy" npm --prefix external/ui run check:settings-search
 
       # The desktop tab shell against the real binary: tabs, the chords, links
       # out of Coddy through a stub of this machine's opener, the menu, and the
@@ -224,7 +188,6 @@ jobs:
       # not CODDY_BIN, and takes the one built for it above, so the lean binary
       # the checks before it drive is left alone.
       - name: Drive the desktop tab shell in a browser
-        if: matrix.tags == 'http,scheduler,ui,memory,cli,swarm'
         run: CODDY_DESKTOP_BIN="$PWD/build/desktop/coddy" npm --prefix external/ui run check:desktop
 
   # The integration layer against tgfake (github.com/EvilFreelancer/tgfake),

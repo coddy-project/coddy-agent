@@ -15,7 +15,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"reflect"
 	"strconv"
 	"strings"
 	"sync"
@@ -1147,7 +1146,6 @@ func (s *Server) coddySessionsList(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	includeScheduler := strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("include_scheduler")), "true")
-	includeSubagents := strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("include_subagents")), "true")
 	includePrint := strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("include_print")), "true")
 	archived, ok := session.ParseArchiveFilter(r.URL.Query().Get("archived"))
 	if !ok {
@@ -1172,7 +1170,6 @@ func (s *Server) coddySessionsList(w http.ResponseWriter, r *http.Request) {
 	listOpts := session.ListOptions{
 		CWD:                  strings.TrimSpace(r.URL.Query().Get("cwd")),
 		IncludeSchedulerRuns: includeScheduler,
-		IncludeSubagents:     includeSubagents,
 		Archived:             archived,
 		Tags:                 session.ParseTagList(r.URL.Query().Get("tags")),
 		Origin:               origin,
@@ -1184,11 +1181,8 @@ func (s *Server) coddySessionsList(w http.ResponseWriter, r *http.Request) {
 		// the activity of a session is known.
 		IncludeEmpty: true,
 	}
-	// The rail badge is global to History, not to the page or any filter the
-	// reader currently has open. Active child sessions contribute even though
-	// History itself keeps their rows hidden. The plain History page is that
-	// scope without the child rows, so one scan serves both; a filtered page
-	// needs a scan of its own.
+	// The badge uses the unfiltered, parent-only History scope.
+	// Filtered pages need their own scan.
 	rows, historyRows, err := listSessionRows(fs.ListSnapshotsWith, listOpts)
 	if err != nil {
 		s.log.Error("coddy sessions list", "error", err)
@@ -1198,15 +1192,16 @@ func (s *Server) coddySessionsList(w http.ResponseWriter, r *http.Request) {
 	turnActive := func(id string) bool {
 		return s.mgr.SessionTurnActiveInProcess(id) || session.TurnLockHeld(fs.SessionPath(id))
 	}
+	backgroundRunning := bgtask.Default().RunningHistoryCountsBySession()
 	activeCount := 0
 	for _, row := range historyRows {
-		if turnActive(row.SessionID) {
+		if turnActive(row.SessionID) || backgroundRunning[row.SessionID] > 0 {
 			activeCount++
 		}
 	}
 	kept := rows[:0]
 	for _, row := range rows {
-		if !row.HoldsNoMessage() || turnActive(row.SessionID) {
+		if !row.HoldsNoMessage() || turnActive(row.SessionID) || backgroundRunning[row.SessionID] > 0 {
 			kept = append(kept, row)
 		}
 	}
@@ -1270,11 +1265,7 @@ func (s *Server) coddySessionsList(w http.ResponseWriter, r *http.Request) {
 		// counts are decoded only after sorting and paging have selected them.
 		fs.EnrichMessageCounts(slice)
 	}
-	// One walk of the task pool for the whole listing, rather than one per row.
-	var backgroundRunning map[string]int
-	if includeActivity {
-		backgroundRunning = bgtask.Default().RunningCountsBySession()
-	}
+
 	sessions := make([]map[string]interface{}, 0, len(slice))
 	repoRoots := make(map[string]string)
 	for _, row := range slice {
@@ -1316,11 +1307,7 @@ func (s *Server) coddySessionsList(w http.ResponseWriter, r *http.Request) {
 				ent["pinnedAt"] = row.PinnedAt
 			}
 		}
-		if includeSubagents {
-			if link := subagentRowLink(row); link != nil {
-				ent["subagent"] = link
-			}
-		}
+
 		if includeStats {
 			// createdAt is absent for a bundle stored before the field existed;
 			// model is absent for a session that never overrode the configured
@@ -1371,7 +1358,7 @@ func (s *Server) coddySessionsList(w http.ResponseWriter, r *http.Request) {
 }
 
 func listSessionRows(scan func(session.ListOptions) ([]session.SessionListEntry, error), listOpts session.ListOptions) ([]session.SessionListEntry, []session.SessionListEntry, error) {
-	historyOpts := session.ListOptions{IncludeSubagents: true, IncludeEmpty: true, Archived: session.ArchiveExclude}
+	historyOpts := session.ListOptions{IncludeEmpty: true, Archived: session.ArchiveExclude}
 	historyRows, err := scan(historyOpts)
 	if err != nil {
 		return nil, nil, err
@@ -1379,8 +1366,6 @@ func listSessionRows(scan func(session.ListOptions) ([]session.SessionListEntry,
 	var rows []session.SessionListEntry
 	switch {
 	case isNormalHistoryList(listOpts):
-		rows = session.WithoutSubagentRuns(historyRows)
-	case reflect.DeepEqual(listOpts, historyOpts):
 		rows = append([]session.SessionListEntry(nil), historyRows...)
 	default:
 		rows, err = scan(listOpts)
@@ -1389,12 +1374,10 @@ func listSessionRows(scan func(session.ListOptions) ([]session.SessionListEntry,
 }
 
 // isNormalHistoryList reports whether opts are the unfiltered History page:
-// the active_count scope without its child rows, so the page is derived from
-// that one scan (session.WithoutSubagentRuns) instead of a second one.
+// the active_count scope, so the page shares its scan.
 func isNormalHistoryList(opts session.ListOptions) bool {
 	return strings.TrimSpace(opts.CWD) == "" &&
 		!opts.IncludeSchedulerRuns &&
-		!opts.IncludeSubagents &&
 		opts.Archived == session.ArchiveExclude &&
 		len(opts.Tags) == 0 &&
 		opts.Origin == session.OriginAny &&

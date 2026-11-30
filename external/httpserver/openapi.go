@@ -290,13 +290,13 @@ func openAPISpec() map[string]interface{} {
 				"get": map[string]interface{}{
 					"summary": "List persisted chat sessions",
 					"description": "Rows are ordered by **session.json** **updatedAt** (newest first), then **id** when timestamps tie. " +
-						"The envelope's **active_count** is the global number of currently active turns in History's normal eligible scope (not the page or active filters). It counts the turns of chats and of their subagents alike, and excludes archived sessions, scheduler job sessions with their runs and print runs with their children. " +
+						"The envelope's **active_count** is the global number of eligible active parent conversations in History's normal scope (not the page or active filters). Each parent counts once when its own turn is active or it has a running background process or subagent. Archived sessions, scheduler job sessions with their runs and print runs with their children are excluded. " +
 						"**updatedAt** advances when session state is persisted (messages, titles, etc.); loading a snapshot into memory for HTTP does not rewrite it. " +
 						"Bundles created for **scheduler runs** (cron or manual) carry **schedulerRun** metadata and are **hidden** from this list unless **include_scheduler=true**. " +
-						"Child sessions of subagent runs (**subagentRun** metadata, stored inside the parent's bundle) are hidden unless **include_subagents=true**; an included child row carries **subagent** **`{parentSessionId, name, taskId}`** so a client can route back to the parent chat and to the task in its drawer. " +
+						"Only root conversations are listed. Child sessions of subagent runs (**subagentRun** metadata, stored inside the parent's bundle) never become rows; the listing does not enumerate **subagents/** directories. " +
 						"The runs of one-shot print mode (**`coddy -p`**, **origin** **`print`**) are hidden unless **include_print=true** or **origin=print**, and the children they spawned with them. " +
 						"Sessions the operator **archived** are hidden unless **archived** says otherwise, and a row carries **tags**, **archived** / **archivedAt**, **origin** and **pinned** / **pinnedAt** when it has them. " +
-						"A session that holds no message - opened and left without a prompt - is not listed unless it is pinned or its first turn is running; the **all** and **archived** scopes of **POST /coddy/sessions/bulk-delete** still remove it. " +
+						"A session that holds no message - opened and left without a prompt - is not listed unless it is pinned or has an active turn or running background work; the **all** and **archived** scopes of **POST /coddy/sessions/bulk-delete** still remove it. " +
 						"A **pinned** session leads the listing whatever **sort** says - a pin that worked in one order only would not be one - and the pins are ordered among themselves by **pinnedRank**, the order the operator dragged them into, newest pin first until one is dragged. " +
 						"A row inside a git checkout also carries **repoRoot**, the main checkout path shared by its worktrees, so clients can group conversations by project. " +
 						"**sort** and **order** replace the default ordering; they are applied to the whole filtered listing before paging, so page two of a sorted listing continues page one.",
@@ -311,11 +311,6 @@ func openAPISpec() map[string]interface{} {
 						"in":          "query",
 						"schema":      map[string]string{"type": "boolean"},
 						"description": "When true, include scheduler-run session directories in the list.",
-					}, map[string]interface{}{
-						"name":        "include_subagents",
-						"in":          "query",
-						"schema":      map[string]string{"type": "boolean"},
-						"description": "When true, include child sessions spawned by **spawn_agent**; each such row carries **subagent** **`{parentSessionId, name, taskId}`** read from its bundle. The default listing hides them and opens no child bundle.",
 					}, map[string]interface{}{
 						"name":        "include_print",
 						"in":          "query",
@@ -353,8 +348,8 @@ func openAPISpec() map[string]interface{} {
 						"name":   "include_activity",
 						"in":     "query",
 						"schema": map[string]string{"type": "boolean"},
-						"description": "When true, each session row includes **turnActive**, **activitySeq**, **readActivitySeq**, **lastErrorSeq**, **unreadComplete**, **permissionPending**, **questionPending** and **backgroundRunning** for composer UI. **questionPending** is process-local: it is reported only by the Coddy server process that owns the interactive wait. " +
-							"**backgroundRunning** is how many of the session's background tasks are still in flight - detached work outlives the turn that started it, so it can be above zero while **turnActive** is false. " +
+						"description": "When true, each session row includes **turnActive**, **activitySeq**, **readActivitySeq**, **lastErrorSeq**, **unreadComplete**, **permissionPending**, **questionPending** and **backgroundRunning** for composer UI. **turnActive** describes only the session's own turn. **questionPending** is process-local: it is reported only by the Coddy server process that owns the interactive wait. " +
+							"**backgroundRunning** is how many of the session's background processes and delegated subagent runs are still in flight - detached work outlives the turn that started it, so it can be above zero while **turnActive** is false. " +
 							"System tasks (the runtime's own children) and finished tasks are not counted.",
 					}, map[string]interface{}{
 						"name":   "include_stats",
@@ -367,7 +362,7 @@ func openAPISpec() map[string]interface{} {
 					}),
 					"responses": map[string]interface{}{
 						"200": map[string]interface{}{
-							"description": "Paged session identifiers with a global active turn count",
+							"description": "Paged session identifiers with a global count of active parent conversations",
 							"content": map[string]interface{}{
 								"application/json": map[string]interface{}{
 									"schema": map[string]interface{}{
@@ -391,7 +386,7 @@ func openAPISpec() map[string]interface{} {
 											}},
 											"nextCursor":   map[string]interface{}{"type": "string", "nullable": true},
 											"hasMore":      map[string]string{"type": "boolean"},
-											"active_count": map[string]string{"type": "integer", "minimum": "0", "description": "Currently active turns in the normal History scope, independent of pagination and filters."},
+											"active_count": map[string]string{"type": "integer", "minimum": "0", "description": "Eligible active parent conversations in the normal History scope, each counted once for its own active turn or any running background process or subagent, independent of pagination and filters."},
 										},
 									},
 								},

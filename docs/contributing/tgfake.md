@@ -98,7 +98,7 @@ is the integration layer:
    `TG_E2E_METRICS=1` set.
 
 No token, no model and no network beyond the download are involved. The
-in-process suites run in the test matrix like every other test.
+in-process suites run in the **`Test suite (all tags)`** job.
 
 ## Defaults worth knowing
 

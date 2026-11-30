@@ -1644,6 +1644,8 @@ export function App() {
   // listing, which the offset of the next page has to account for.
   const archiveMovesRef = useRef<Map<string, ArchiveMove>>(new Map());
   const sessionsListSeqRef = useRef(0);
+  const sessionsCountSeqRef = useRef(0);
+  const sessionsHasLoadedMoreRef = useRef(false);
   const sessionsListOpenRef = useRef<Set<number>>(new Set());
   // The number of the latest listing read from the first page: a page issued
   // before it belongs to the list that read replaced.
@@ -3569,23 +3571,27 @@ export function App() {
   }, []);
 
   const loadSessionsList = useCallback(
-    async (reset: boolean): Promise<SessionRow[] | null> => {
+    async (
+      reset: boolean,
+      activityOnly = false,
+    ): Promise<SessionRow[] | null> => {
       if (reset) {
+        sessionsHasLoadedMoreRef.current = false;
         sessionsCursorRef.current = null;
         setSessionsCursor(null);
       } else if (
-        !sessionsHasMoreRef.current ||
-        sessionsLoadingMoreRef.current
+        !activityOnly &&
+        (!sessionsHasMoreRef.current || sessionsLoadingMoreRef.current)
       ) {
         return null;
       }
-      if (!reset) {
+      if (!reset && !activityOnly) {
         sessionsLoadingMoreRef.current = true;
         setSessionsLoadingMore(true);
       }
       const ps = new URLSearchParams();
       ps.set("limit", "30");
-      if (!reset) {
+      if (!reset && !activityOnly) {
         // An archive still in flight may reach the server before this page
         // does and move every row after it up by one; starting a row earlier
         // per such archive costs at worst a row fetched twice, which the merge
@@ -3627,7 +3633,7 @@ export function App() {
       } finally {
         sessionsListOpenRef.current.delete(seq);
       }
-      if (!reset) {
+      if (!reset && !activityOnly) {
         sessionsLoadingMoreRef.current = false;
         setSessionsLoadingMore(false);
       }
@@ -3638,13 +3644,47 @@ export function App() {
         pruneArchiveLists();
         return null;
       }
+      if (!reset && !activityOnly && seq < sessionsCountSeqRef.current) {
+        pruneArchiveLists();
+        return null;
+      }
       if (!res.ok || !res.data) {
+        if (activityOnly) return null;
         setSessionsError(t("app.backendUnavailable", { status: res.status }));
         return null;
       }
-      setSessionsError(null);
-      if (typeof res.data.active_count === "number") {
+      if (activityOnly && seq < sessionsCountSeqRef.current) return null;
+      if (!activityOnly) setSessionsError(null);
+      if (
+        typeof res.data.active_count === "number" &&
+        seq > sessionsCountSeqRef.current
+      ) {
+        sessionsCountSeqRef.current = seq;
         setHistoryActiveCount(res.data.active_count);
+      }
+      if (activityOnly) {
+        if (!sessionsHasLoadedMoreRef.current) {
+          const rows = new Map(
+            (res.data.sessions || []).map((row) => [row.id, row]),
+          );
+          setSessions((prev) =>
+            prev.map((row) => {
+              const fresh = rows.get(row.id);
+              return fresh
+                ? {
+                    ...row,
+                    ...(fresh.turnActive !== undefined && {
+                      turnActive: fresh.turnActive,
+                    }),
+                    ...(fresh.backgroundRunning !== undefined && {
+                      backgroundRunning: fresh.backgroundRunning,
+                    }),
+                  }
+                : row;
+            }),
+          );
+        }
+        return res.data.sessions || [];
       }
       // A listing issued before an archive this tab made had settled still
       // lists the row as it was, and counts it in the offset it hands back.
@@ -3665,6 +3705,7 @@ export function App() {
         const seen = new Set(prev.map((s) => s.id));
         return [...prev, ...next.filter((s) => !seen.has(s.id))];
       });
+      if (!reset) sessionsHasLoadedMoreRef.current = true;
       const nextCur = cursorAfterRemovals(
         res.data.nextCursor ?? null,
         removedSince,
@@ -3748,16 +3789,24 @@ export function App() {
       (s) => !!s.turnActive && s.id !== sessionId,
     );
     const anyLocalComposer = activeComposerSidRef.current.size > 0;
-    // With the events stream up, a background turn announces itself, so the poll only
-    // has to keep a local composer's stats and unread flags fresh. When it is down (an
-    // older server, a proxy that eats SSE) the previous behaviour is restored verbatim
-    // rather than leaving the sidebar frozen.
-    const pollForBackground = hasBackgroundTurn && !serverEventsConnected;
-    if (!anyLocalComposer && !pollForBackground) {
+    const knownTurns = new Set(
+      sessions.filter((s) => s.turnActive).map((s) => s.id),
+    );
+    const detachedWork =
+      historyActiveCount > 0 &&
+      sessions.some((s) => (s.backgroundRunning ?? 0) > 0);
+    const unknownActivity = historyActiveCount > knownTurns.size;
+    const pollForTurns =
+      !serverEventsConnected && (hasBackgroundTurn || anyLocalComposer);
+    if (!pollForTurns && !detachedWork && !unknownActivity) {
       return;
     }
     const timer = window.setInterval(() => {
-      if (document.visibilityState !== "hidden") void loadSessionsList(true);
+      // Turn recovery needs the full reset read: it refreshes every row field
+      // (unread, permissions, stats) and drops rows whose turn ended. Only the
+      // detached-work case uses the pagination-preserving count/activity read.
+      if (document.visibilityState !== "hidden")
+        void loadSessionsList(pollForTurns, !pollForTurns);
     }, 2000);
     return () => window.clearInterval(timer);
   }, [
@@ -3766,6 +3815,7 @@ export function App() {
     sessionId,
     loadSessionsList,
     serverEventsConnected,
+    historyActiveCount,
   ]);
 
   // The Scheduler's rail count is the scheduler's runs_active, read with the

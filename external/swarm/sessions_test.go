@@ -76,11 +76,10 @@ func edgesAlong(routes [][]string) []TopologyEdge {
 // caller asked for them, and then from every node.
 func TestNodeListQueryForwardsWhichSessionsTheCallerWants(t *testing.T) {
 	q := nodeListQuery(fanoutParams{limit: 50, query: url.Values{
-		"include_print":     {"true"},
-		"include_subagents": {"true"},
-		"origin":            {"print"},
+		"include_print": {"true"},
+		"origin":        {"print"},
 	}}, "release")
-	if q.Get("include_print") != "true" || q.Get("include_subagents") != "true" {
+	if q.Get("include_print") != "true" {
 		t.Fatalf("child query %q drops the caller's switches", q.Encode())
 	}
 	if q.Get("origin") != "print" {

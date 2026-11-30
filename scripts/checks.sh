@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # checks.sh — the project's commit-time gate. By default it runs the linter
 # only (quick); tests are opt-in here - the express run belongs before the
-# push, the per-combination tag matrix in CI. Invoked by .githooks/pre-commit;
+# push, the shipped-tag test suite in CI. Invoked by .githooks/pre-commit;
 # also runnable by hand. Exits non-zero when a requested check fails.
 #
 # Knobs (env vars) so the gate has one shared policy:
@@ -12,7 +12,7 @@
 #       off     no tests (lint only — the quick default)
 #       fast    go test ./...          quick base-tag unit tests (~seconds)
 #       full    make test              express run: UI + every tag once (minutes)
-#       matrix  make test-matrix       every build-tag combination (what CI runs)
+#       matrix  make test-matrix       every build-tag combination (optional local check)
 #
 #   CODDY_HOOK_DOCS   0|1              (default: 1)   when the commit touches the documentation
 #                                      (docs/, README.md, AGENTS.md, DESIGN.md, CONTRIBUTING.md,

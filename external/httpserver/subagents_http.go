@@ -239,16 +239,6 @@ func subagentMetaLink(meta *session.SubagentMeta) map[string]interface{} {
 	return link
 }
 
-// subagentRowLink is the parent link of a session-list row, or nil when the
-// row is not a spawned run. The listing already parsed the bundle the row came
-// from, so this costs no second read.
-func subagentRowLink(row session.SessionListEntry) map[string]interface{} {
-	if !row.SubagentRun {
-		return nil
-	}
-	return subagentLink(row.ParentSessionID, row.SubagentName, row.SubagentTaskID)
-}
-
 // subagentReadOnlyMessage names what a caller should do instead: prompt the
 // parent of a child session, or open the runs of a scheduler job's session.
 func subagentReadOnlyMessage(st *session.State) string {

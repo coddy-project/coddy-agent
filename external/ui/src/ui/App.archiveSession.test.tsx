@@ -35,7 +35,11 @@ vi.mock("./chat/ChatScreen", () => ({
 }));
 
 type SidebarProps = {
-  sessions?: Array<{ id: string; archived?: boolean }>;
+  sessions?: Array<{
+    id: string;
+    archived?: boolean;
+    backgroundRunning?: number;
+  }>;
   error?: string | null;
   loadingMore?: boolean;
   onArchiveFilterChange?: (value: "exclude" | "only" | "all") => void;
@@ -72,12 +76,15 @@ const patchGate: Array<() => void> = [];
 // real server, a page is an offset into the rows the filter keeps, so a row
 // archived since the last page shifts the ones after it up by one.
 let storedIds: string[] = [];
+let historyActive = 0;
+let backgroundRunning = 0;
 // The PATCH reaches the disk only when the test releases it, so a listing
 // read while it is in flight still carries the row.
 let applyPatchOnRelease = false;
 let failArchivePatch = false;
 // Later pages (a request with a cursor) wait for the test, or fail outright.
 let holdCursorPages = false;
+let snapshotHeldPage = false;
 let throwCursorPages = false;
 const pageGate: Array<() => void> = [];
 
@@ -91,6 +98,7 @@ function listPage(url: string) {
       id,
       title: id,
       archived: archivedById.get(id) ?? false,
+      backgroundRunning: id === "sess_00" ? backgroundRunning : 0,
     }))
     .filter((row) =>
       filter === "all"
@@ -102,6 +110,7 @@ function listPage(url: string) {
   const end = offset + limit;
   return json({
     sessions: rows.slice(offset, end),
+    active_count: historyActive,
     nextCursor: end < rows.length ? String(end) : null,
     hasMore: end < rows.length,
   });
@@ -149,9 +158,10 @@ const fetchStub = vi.fn(
       if (url.includes("cursor=")) {
         if (throwCursorPages) throw new TypeError("Failed to fetch");
         if (holdCursorPages) {
+          const snapshot = snapshotHeldPage ? listPage(url) : null;
           // The page is read when it is answered, like the real server's.
           return new Promise<Response>((resolve) => {
-            pageGate.push(() => resolve(listPage(url)));
+            pageGate.push(() => resolve(snapshot ?? listPage(url)));
           });
         }
       }
@@ -208,9 +218,12 @@ beforeEach(() => {
   sidebarOnPick = undefined;
   sidebar = {};
   storedIds = [];
+  historyActive = 0;
+  backgroundRunning = 0;
   applyPatchOnRelease = false;
   failArchivePatch = false;
   holdCursorPages = false;
+  snapshotHeldPage = false;
   throwCursorPages = false;
   pageGate.length = 0;
   archivedById.clear();
@@ -595,3 +608,64 @@ test("a page that fails to load leaves History able to load it again", async () 
   await loadNextPage();
   expect(shownIds()).toHaveLength(45);
 });
+
+test("detached activity polling preserves loaded pages and the archive-adjusted cursor", async () => {
+  storedIds = sessionIds(75);
+  historyActive = 1;
+  renderApp();
+  await openHistory();
+  await loadNextPage();
+  expect(shownIds()).toHaveLength(60);
+  const before = listCalls().length;
+  await waitFor(() => expect(listCalls().length).toBeGreaterThan(before), {
+    timeout: 3500,
+  });
+  expect(shownIds()).toHaveLength(60);
+  await act(async () => {
+    sidebar.onArchive?.("sess_03", true);
+  });
+  await waitFor(() => expect(archivedById.get("sess_03")).toBe(true));
+  await loadNextPage();
+  expect(listCalls().at(-1)).toContain("cursor=59");
+  expect(shownIds()).toEqual(sessionIds(75).filter((id) => id !== "sess_03"));
+}, 10000);
+
+test("a detached row on the first page refreshes when its work ends", async () => {
+  storedIds = sessionIds(2);
+  historyActive = 1;
+  backgroundRunning = 1;
+  renderApp();
+  await openHistory();
+  expect(sidebar.sessions?.[0]?.backgroundRunning).toBe(1);
+  historyActive = 0;
+  backgroundRunning = 0;
+  await waitFor(
+    () => expect(sidebar.sessions?.[0]?.backgroundRunning).toBe(0),
+    { timeout: 3500 },
+  );
+}, 10000);
+
+test("a page older than an activity refresh is retried at the same cursor", async () => {
+  storedIds = sessionIds(45);
+  historyActive = 1;
+  holdCursorPages = true;
+  snapshotHeldPage = true;
+  renderApp();
+  await openHistory();
+  await act(async () => {
+    sidebar.onLoadMore?.();
+  });
+  await waitFor(() => expect(pageGate).toHaveLength(1));
+  const before = listCalls().length;
+  await waitFor(() => expect(listCalls().length).toBeGreaterThan(before), {
+    timeout: 3500,
+  });
+  holdCursorPages = false;
+  await act(async () => {
+    pageGate.splice(0).forEach((release) => release());
+  });
+  expect(shownIds()).toHaveLength(30);
+  await loadNextPage();
+  expect(listCalls().at(-1)).toContain("cursor=30");
+  expect(shownIds()).toEqual(sessionIds(45));
+}, 10000);

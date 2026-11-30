@@ -1,7 +1,7 @@
 Feature: The HTTP surface exposes subagent runs and definitions
   A subagent run is a background task of the parent session, so the tasks drawer already
   polls it. The REST surface tells the drawer that a task is an agent and which child
-  session holds its transcript, keeps child sessions out of the History list unless asked,
+  session holds its transcript, keeps child sessions out of the History list,
   lists the definitions a workspace offers with their trust state, and removes a whole
   session tree when the parent goes.
 
@@ -12,13 +12,11 @@ Feature: The HTTP surface exposes subagent runs and definitions
     Then the response lists a task of kind "agent"
     And that task row names the agent "reviewer" and the child session "sess_bdd_child"
 
-  Scenario: Child sessions stay out of the History list unless asked
+  Scenario: Child sessions stay out of the History list
     Given a running coddy serve server with a session
     And a persisted child session "sess_bdd_hidden" spawned by that session
     When I GET the sessions list
     Then the sessions list does not include "sess_bdd_hidden"
-    When I GET the sessions list with include_subagents
-    Then the sessions list includes "sess_bdd_hidden"
 
   Scenario: A child transcript is readable while the child runs and after it finished
     Given a running coddy serve server with a session

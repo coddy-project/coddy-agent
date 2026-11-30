@@ -1204,8 +1204,7 @@ which is how the state before a fix is captured beside the state after it.
   `make bench-cli-startup-real` does it on a private copy of the operator's
   `~/.coddy`, MCP servers included, reporting when every server settled and
   which failed (`docs/plans/console-mcp-startup.md` keeps the numbers a
-  change cited). CI runs it in the `cli` job of the Linux test
-  matrix and on `macos-latest` (job `test-macos`, which also runs the platform packages and
+  change cited). CI runs it in the **`Surface end-to-end tests`** job on Linux and on `macos-latest` (job `test-macos`, which also runs the platform packages and
   the console suite on macOS), because the Go suite never opens a pty and the
   console's terminal path is exactly what differs between hosts.
 - MCP servers of every kind on a real pty: `examples/cli/cli_e2e_mcp_servers.py`
@@ -1215,8 +1214,7 @@ which is how the state before a fix is captured beside the state after it.
   over SSE, and serves a scripted model that calls the tool of each in turn.
   It checks the first frame, the four tokens in the answer, what the model
   received from each server, and the four servers listed as connected in
-  `/mcp`. It needs `go` and `npx` on `PATH`; CI runs it in the `cli` job of
-  the Linux test matrix. `features/cli_tui.feature` holds the same story in
+  `/mcp`. It needs `go` and `npx` on `PATH`; CI runs it in the **`Surface end-to-end tests`** job on Linux. `features/cli_tui.feature` holds the same story in
   the Go suite for a program, streamable HTTP and SSE, and
   `features/mcp_tool_calls.feature` runs every kind, `npx` included, through
   a real ReAct turn of the HTTP surface.
@@ -1225,8 +1223,7 @@ which is how the state before a fix is captured beside the state after it.
   the first-use question and the saved `agent.queue_mode`, Tab queueing the
   other mode, `/queue drop` putting a message back into the input, and, once
   the answer is released, the steer message read in the turn and the deferred
-  one answered after it, shown between the two answers. CI runs it in the
-  `cli` job of the Linux test matrix.
+  one answered after it, shown between the two answers. CI runs it in the **`Surface end-to-end tests`** job on Linux.
 - Live e2e: `./examples/test_cli.sh` drives the real binary in a pty
   (pexpect + pyte, Linux-only) against `neuraldeep/qwen3.8-27b` by default —
   see `examples/README.md`.
