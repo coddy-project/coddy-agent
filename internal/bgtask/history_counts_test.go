@@ -77,9 +77,9 @@ func TestRunningHistoryCountsBySessionFoldsChildWorkIntoTheRoot(t *testing.T) {
 // conversation. No directory is read.
 func TestRunningHistoryCountsBySessionDerivesTheRootFromTheBundle(t *testing.T) {
 	pool := NewWithRunner(Config{}, &stubRunner{})
-	t.Cleanup(pool.StopAll)
 
 	root := filepath.Join(t.TempDir(), "sess_root")
+	t.Cleanup(pool.StopAll)
 	pool.SetSessionDir("root", root)
 	pool.SetSessionDir("child", filepath.Join(root, "subagents", "sess_child"))
 	pool.SetSessionDir("grand", filepath.Join(root, "subagents", "sess_child", "subagents", "sess_grand"))
