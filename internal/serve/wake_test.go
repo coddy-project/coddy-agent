@@ -2,6 +2,7 @@ package serve
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -105,6 +106,44 @@ func TestRuntimeOffersAWakeToTheConversationOwnerFirst(t *testing.T) {
 	}
 	if rt.AddWakeSurface(nil, agent.WakeHost) == nil {
 		t.Fatal("offering nil must still return a callable withdraw")
+	}
+}
+
+func TestRuntimePrefersPublicWakeHostAndFallsBackToIPC(t *testing.T) {
+	for _, ipcFirst := range []bool{true, false} {
+		t.Run(fmt.Sprintf("ipcFirst=%t", ipcFirst), func(t *testing.T) {
+			rt := &Runtime{}
+			var order []string
+			ipc := &fakeWakeSurface{name: "ipc", order: &order}
+			public := &fakeWakeSurface{name: "public", order: &order}
+			owner := &fakeWakeSurface{name: "owner", order: &order, owns: func(id string) bool { return id == "chat" }}
+			var withdrawPublic func()
+			if ipcFirst {
+				rt.AddWakeSurface(ipc, agent.WakeFallbackHost)
+				withdrawPublic = rt.AddWakeSurface(public, agent.WakeHost)
+			} else {
+				withdrawPublic = rt.AddWakeSurface(public, agent.WakeHost)
+				rt.AddWakeSurface(ipc, agent.WakeFallbackHost)
+			}
+			rt.AddWakeSurface(owner, agent.WakeOwner)
+			for _, tc := range []struct{ id, want string }{{"chat", "owner"}, {"web", "owner,public"}} {
+				order = nil
+				if err := rt.runBackgroundWake(context.Background(), wakeFor(tc.id)); err != nil {
+					t.Fatal(err)
+				}
+				if got := strings.Join(order, ","); got != tc.want {
+					t.Fatalf("%s: got %s, want %s", tc.id, got, tc.want)
+				}
+			}
+			withdrawPublic()
+			order = nil
+			if err := rt.runBackgroundWake(context.Background(), wakeFor("web")); err != nil {
+				t.Fatal(err)
+			}
+			if got := strings.Join(order, ","); got != "owner,ipc" {
+				t.Fatalf("fallback order = %s", got)
+			}
+		})
 	}
 }
 

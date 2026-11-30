@@ -30,7 +30,7 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
-FAIL_COMMAND = "echo 'tests failed' >&2; exit 2"
+FAIL_COMMAND = "sleep 3; echo 'tests failed' >&2; exit 2"
 FIX_COMMAND = "touch fixed.txt"
 START_PROMPT = "start the tests"
 ANSWER_STARTED = "Started the tests in the background."
@@ -83,7 +83,7 @@ def rules(fixes: bool) -> list[dict]:
                 "command": FAIL_COMMAND,
                 "background": True,
                 "notify_on_finish": True,
-                "expected_seconds": 1,
+                "expected_seconds": 4,
             },
         },
         "answer": ANSWER_STARTED,
@@ -103,8 +103,8 @@ def config_yaml(model_port: int, *, http: bool, log_file: Path) -> str:
     """A config pointing coddy at the scripted model.
 
     Commands are asked about - `ask`, which `WakeStand` writes into
-    <home>/permission-mode.json - except `echo`, the one the first turn
-    starts, so the only prompt a harness meets is the woken turn's own.
+    <home>/permission-mode.json - except the exact failing command the first
+    turn starts, so the only prompt a harness meets is the woken turn's own.
     """
     return f"""providers:
   - name: stub
@@ -117,7 +117,7 @@ models:
 agent:
   model: stub/coddy-demo
 tools:
-  command_allowlist: ["echo"]
+  command_allowlist: [{json.dumps(FAIL_COMMAND)}]
 httpserver:
   enable: {"true" if http else "false"}
 logger:

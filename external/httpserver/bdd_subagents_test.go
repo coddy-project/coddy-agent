@@ -560,10 +560,6 @@ func (s *subagentsHTTPState) listSessions() error {
 	return s.do(http.MethodGet, "/coddy/sessions", "")
 }
 
-func (s *subagentsHTTPState) listSessionsWithSubagents() error {
-	return s.do(http.MethodGet, "/coddy/sessions?include_subagents=true", "")
-}
-
 func (s *subagentsHTTPState) getMessages(id string) error {
 	return s.do(http.MethodGet, "/coddy/sessions/"+id+"/messages", "")
 }
@@ -914,7 +910,6 @@ func initializeSubagentsHTTPScenario(sc *godog.ScenarioContext) {
 
 	sc.Step(`^I GET the background tasks of that session$`, s.listTasks)
 	sc.Step(`^I GET the sessions list$`, s.listSessions)
-	sc.Step(`^I GET the sessions list with include_subagents$`, s.listSessionsWithSubagents)
 	sc.Step(`^I GET the messages of "([^"]*)"$`, s.getMessages)
 	sc.Step(`^I GET the subagent catalog for the server workspace$`, s.getCatalog)
 	sc.Step(`^I POST trust for the subagent "([^"]*)" in the server workspace$`, s.postTrust)

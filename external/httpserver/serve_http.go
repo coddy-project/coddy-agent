@@ -107,7 +107,7 @@ func Serve(ctx context.Context, opts Options) error {
 // listener. It deliberately does not join a swarm: the public listener, when
 // enabled, owns those registrations, and a second set would duplicate them.
 func LocalHandler(ctx context.Context, opts Options) (http.Handler, func(), error) {
-	s, cleanup, err := configuredServer(ctx, opts)
+	s, cleanup, err := configuredServerWithWakeRank(ctx, opts, agent.WakeFallbackHost)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -130,6 +130,10 @@ type localConsoleCWDKey struct{}
 // configuredServer is the listener-independent half of Serve. The cleanup
 // withdraws every registration and drains the server after its listener shuts.
 func configuredServer(ctx context.Context, opts Options) (*Server, func(), error) {
+	return configuredServerWithWakeRank(ctx, opts, agent.WakeHost)
+}
+
+func configuredServerWithWakeRank(ctx context.Context, opts Options, rank agent.WakeRank) (*Server, func(), error) {
 	if opts.Cfg == nil || opts.Mgr == nil || opts.Log == nil {
 		return nil, nil, errors.New("httpserver: Cfg, Mgr and Log are required")
 	}
@@ -174,7 +178,7 @@ func configuredServer(ctx context.Context, opts Options) (*Server, func(), error
 	}
 	withdrawWakes := func() {}
 	if opts.Wakes != nil {
-		withdrawWakes = opts.Wakes.AddWakeSurface(s, agent.WakeHost)
+		withdrawWakes = opts.Wakes.AddWakeSurface(s, rank)
 	} else {
 		s.AttachBackgroundWaker()
 	}

@@ -354,9 +354,7 @@ is a deliberate limitation of the wire. Consumers:
   memory run would stall its own turn on work that was never meant to wake
   it; the drawer and the HTTP routes are the operator's, and they show it.
 
-**HTTP.** `GET .../background-tasks` rows gain `agent.system`. `GET
-/coddy/sessions?include_subagents=true` includes memory children like any
-child. The messages route loses `memoryTurns`. `openapi.go` follows.
+**HTTP.** `GET .../background-tasks` rows gain `agent.system`. History excludes memory children like any other child. The messages route loses `memoryTurns`. `openapi.go` follows.
 
 ### 3.4 Retention
 

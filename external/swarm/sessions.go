@@ -277,7 +277,7 @@ func (s *Server) fanOut(ctx context.Context, nodes []Node, p fanoutParams) map[s
 // forwardedListParams are the switches of a listing a relay hands every child
 // as the caller sent them: what kinds of sessions the page holds is the
 // caller's question, not the relay's.
-var forwardedListParams = []string{"include_activity", "include_scheduler", "include_subagents", "include_print", "origin"}
+var forwardedListParams = []string{"include_activity", "include_scheduler", "include_print", "origin"}
 
 // nodeListQuery is the query one child is asked with.
 func nodeListQuery(p fanoutParams, search string) url.Values {

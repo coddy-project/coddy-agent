@@ -5,6 +5,7 @@ package httpserver
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -12,10 +13,11 @@ import (
 	"time"
 
 	"github.com/EvilFreelancer/coddy-agent/internal/acp"
+	"github.com/EvilFreelancer/coddy-agent/internal/bgtask"
 	"github.com/EvilFreelancer/coddy-agent/internal/session"
 )
 
-func TestCoddySessionsListCountsActiveSubagentTurns(t *testing.T) {
+func TestCoddySessionsListCountsActiveParentsOnce(t *testing.T) {
 	started := make(chan string, 3)
 	release := make(chan struct{})
 	runner := func(_ context.Context, st *session.State, _ []acp.ContentBlock, _ acp.UpdateSender) (string, error) {
@@ -70,6 +72,12 @@ func TestCoddySessionsListCountsActiveSubagentTurns(t *testing.T) {
 		wg.Wait()
 	})
 
+	handle := &backgroundStubHandle{done: make(chan struct{})}
+	if _, err := bgtask.Default().Launch(bgtask.Spec{SessionID: parent.SessionID, Kind: bgtask.KindCommand, Command: "stub", Label: "stub"}, func(string, io.Writer) (bgtask.Handle, error) { return handle, nil }); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { bgtask.Default().StopSession(parent.SessionID) })
+
 	ts := httptest.NewServer(srv.Handler())
 	defer ts.Close()
 	res, err := http.Get(ts.URL + "/coddy/sessions?limit=1")
@@ -86,15 +94,15 @@ func TestCoddySessionsListCountsActiveSubagentTurns(t *testing.T) {
 	if err := json.NewDecoder(res.Body).Decode(&body); err != nil {
 		t.Fatal(err)
 	}
-	if body.ActiveCount != 3 {
-		t.Fatalf("active_count = %d, want 3 including the subagent turn", body.ActiveCount)
+	if body.ActiveCount != 2 {
+		t.Fatalf("active_count = %d, want 2 parent turns", body.ActiveCount)
 	}
 }
 
 // A scheduler run is ordinary work of the scheduler: its turn runs in a child
 // session inside the bundle of its job's session, and it counts on the
 // Scheduler's rail item (runs_active), never on History's. A subagent of a
-// chat still counts there.
+// chat is counted through its parent task.
 func TestCoddySessionsListLeavesSchedulerRunsOutOfActiveCount(t *testing.T) {
 	started := make(chan string, 2)
 	release := make(chan struct{})
@@ -152,7 +160,7 @@ func TestCoddySessionsListLeavesSchedulerRunsOutOfActiveCount(t *testing.T) {
 
 	ts := httptest.NewServer(srv.Handler())
 	defer ts.Close()
-	for _, query := range []string{"?limit=1", "?limit=50&include_subagents=true"} {
+	for _, query := range []string{"?limit=1", "?limit=50"} {
 		res, err := http.Get(ts.URL + "/coddy/sessions" + query)
 		if err != nil {
 			t.Fatal(err)

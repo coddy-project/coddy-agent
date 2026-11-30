@@ -1740,6 +1740,32 @@ func TestCoddySessionsListIncludeActivityCountsBackgroundTasks(t *testing.T) {
 	if got := readBackgroundRunning(); got != 1 {
 		t.Fatalf("want backgroundRunning 1 while a task runs, got %v", got)
 	}
+	for _, query := range []string{"?include_activity=true", "?limit=1&cursor=99", "?archived=only", "?q=not-present", "?include_print=true&include_scheduler=true"} {
+		resHTTP, err := http.Get(ts.URL + "/coddy/sessions" + query)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var body struct {
+			ActiveCount int `json:"active_count"`
+			Sessions    []struct {
+				ID         string `json:"id"`
+				TurnActive bool   `json:"turnActive"`
+			} `json:"sessions"`
+		}
+		err = json.NewDecoder(resHTTP.Body).Decode(&body)
+		_ = resHTTP.Body.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if body.ActiveCount != 1 {
+			t.Fatalf("%s: active_count = %d, want 1", query, body.ActiveCount)
+		}
+		for _, row := range body.Sessions {
+			if row.ID == sid && row.TurnActive {
+				t.Fatalf("%s: background work marked turn active", query)
+			}
+		}
+	}
 }
 
 func TestCoddySessionsListFilterByQUserMessage(t *testing.T) {

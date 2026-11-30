@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"reflect"
 	"testing"
 )
 
@@ -33,9 +32,8 @@ func writeBundle(t *testing.T, dir string, meta map[string]any, messages int) {
 	}
 }
 
-// One scan with IncludeSubagents, its subagent rows dropped, is the listing
-// without them: the same rows in the same order, whatever the bundles hold.
-func TestWithoutSubagentRunsIsTheListingWithoutSubagents(t *testing.T) {
+// Explicit internal listings can traverse child bundles; normal listings do not.
+func TestListSnapshotsChildTraversal(t *testing.T) {
 	root := t.TempDir()
 	cwd := t.TempDir()
 	at := func(day int) string {
@@ -58,36 +56,27 @@ func TestWithoutSubagentRunsIsTheListingWithoutSubagents(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	full, err := fs.ListSnapshotsWith(ListOptions{IncludeSubagents: true, IncludeEmpty: true})
+	full, err := fs.statisticsSessionIDs()
 	if err != nil {
 		t.Fatal(err)
 	}
-	for id, parent := range map[string]string{"sess_unmarked": "sess_parent", "sess_orphan_child": "sess_orphan", "sess_nested": "sess_orphan_child"} {
+	for _, id := range []string{"sess_unmarked", "sess_orphan_child", "sess_nested"} {
 		found := false
 		for _, row := range full {
-			if row.SessionID == id {
+			if row == id {
 				found = true
-				if !row.SubagentRun || row.ParentSessionID != parent {
-					t.Errorf("%s: subagent=%v parent=%q, want true and %q", id, row.SubagentRun, row.ParentSessionID, parent)
-				}
 			}
 		}
 		if !found {
-			t.Errorf("missing child %s", id)
+			t.Errorf("statistics missing child %s", id)
 		}
 	}
 	if len(full) <= len(want) {
 		t.Fatalf("the fixture has no subagent rows: full %d, normal %d", len(full), len(want))
 	}
-	if got := WithoutSubagentRuns(full); !reflect.DeepEqual(got, want) {
-		t.Fatalf("rows differ:\n got  %v\n want %v", ids(got), ids(want))
+	for _, row := range want {
+		if row.SubagentRun {
+			t.Fatalf("normal listing contains child %s", row.SessionID)
+		}
 	}
-}
-
-func ids(rows []SessionListEntry) []string {
-	out := make([]string, len(rows))
-	for i, r := range rows {
-		out[i] = r.SessionID
-	}
-	return out
 }

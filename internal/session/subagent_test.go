@@ -215,59 +215,6 @@ func TestCreateSubagentSessionRegistersPersistsAndLinksToTheParent(t *testing.T)
 	}
 }
 
-func TestSubagentSessionsStayOutOfTheListUnlessAsked(t *testing.T) {
-	m, store, root := newSubagentTestManager(t)
-	parent := newParent(t, m, root)
-	childID := session.NewSessionID()
-	if _, err := m.CreateSubagentSession(context.Background(), session.SubagentSpec{
-		ID: childID, ParentSessionID: parent.ID, Name: "reviewer", TaskID: "bg_1", CWD: root,
-	}); err != nil {
-		t.Fatal(err)
-	}
-
-	rows, err := store.ListSnapshots("", false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, r := range rows {
-		if r.SessionID == childID {
-			t.Fatal("a subagent session must not appear in the default list")
-		}
-	}
-	// A child of the child: the listing descends the whole nesting, not one
-	// level of it, and every row carries the link a client routes back with,
-	// so nothing has to open the bundle a second time.
-	grandID := session.NewSessionID()
-	if _, err := m.CreateSubagentSession(context.Background(), session.SubagentSpec{
-		ID: grandID, ParentSessionID: childID, Name: "explore", TaskID: "bg_2", CWD: root, Depth: 1,
-	}); err != nil {
-		t.Fatal(err)
-	}
-
-	rows, err = store.ListSnapshotsWith(session.ListOptions{IncludeSubagents: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	byID := map[string]session.SessionListEntry{}
-	for _, r := range rows {
-		byID[r.SessionID] = r
-	}
-	child, ok := byID[childID]
-	if !ok {
-		t.Fatal("include_subagents must list the child")
-	}
-	if !child.SubagentRun || child.ParentSessionID != parent.ID || child.SubagentName != "reviewer" || child.SubagentTaskID != "bg_1" {
-		t.Fatalf("child row = %+v", child)
-	}
-	grand, ok := byID[grandID]
-	if !ok {
-		t.Fatal("include_subagents must list the child of the child")
-	}
-	if !grand.SubagentRun || grand.ParentSessionID != childID {
-		t.Fatalf("grandchild row = %+v", grand)
-	}
-}
-
 func TestSubagentTurnRunsWhileExternalPromptsAreRefused(t *testing.T) {
 	m, _, root := newSubagentTestManager(t)
 	parent := newParent(t, m, root)

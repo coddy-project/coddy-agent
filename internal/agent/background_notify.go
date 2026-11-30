@@ -424,6 +424,8 @@ const (
 	// WakeHost is a surface that can run any session's woken turn where
 	// watchers can follow it: the HTTP server's composer relay.
 	WakeHost
+	// WakeFallbackHost serves a wake when no public host is available.
+	WakeFallbackHost
 )
 
 // WakeSurface runs a woken turn when it is the surface that should.

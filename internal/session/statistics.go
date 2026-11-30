@@ -55,7 +55,7 @@ func (m *Manager) StartStatisticsImport() error {
 				m.log.Warn("statistics import status could not be saved", "error", err)
 			}
 		}()
-		rows, err := m.store.ListSnapshotsWith(ListOptions{IncludeSchedulerRuns: true, IncludeSubagents: true, IncludePrintRuns: true, IncludeEmpty: true, Archived: ArchiveAll})
+		rows, err := m.store.statisticsSessionIDs()
 		if err != nil {
 			status.Error = err.Error()
 			return
@@ -86,12 +86,12 @@ func (m *Manager) StartStatisticsImport() error {
 				return
 			}
 			before := importBefore
-			if at, ok := firstLive[row.SessionID]; ok && at.Before(before) {
+			if at, ok := firstLive[row]; ok && at.Before(before) {
 				before = at
 			}
-			if err := m.importStatisticsSession(s, row.SessionID, before); err != nil {
+			if err := m.importStatisticsSession(s, row, before); err != nil {
 				status.Failed++
-				m.log.Warn("statistics could not import a chat", "session", row.SessionID, "error", err)
+				m.log.Warn("statistics could not import a chat", "session", row, "error", err)
 			}
 			status.Done++
 			if err := s.UpdateSettings(func(st *statistics.Settings) error { st.Import = status; return nil }); err != nil {
@@ -101,6 +101,40 @@ func (m *Manager) StartStatisticsImport() error {
 		}
 	}()
 	return nil
+}
+
+// statisticsSessionIDs enumerates every bundle, including nested runs, for import.
+// User-facing listings never traverse child directories.
+func (f *FileStore) statisticsSessionIDs() ([]string, error) {
+	if f.Root == "" {
+		return nil, nil
+	}
+	entries, err := os.ReadDir(f.Root)
+	if os.IsNotExist(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var ids []string
+	var visit func(string, int)
+	visit = func(dir string, depth int) {
+		if meta, err := f.readListMetaAt(dir, filepath.Base(dir)); err == nil {
+			ids = append(ids, meta.ID)
+		}
+		if depth >= maxChildNesting {
+			return
+		}
+		for _, child := range f.childBundleDirs(dir) {
+			visit(child, depth+1)
+		}
+	}
+	for _, entry := range entries {
+		if entry.IsDir() && !strings.HasPrefix(entry.Name(), ".") {
+			visit(filepath.Join(f.Root, entry.Name()), 0)
+		}
+	}
+	return ids, nil
 }
 
 func (m *Manager) StatisticsImportStatus() (statistics.Settings, error) {

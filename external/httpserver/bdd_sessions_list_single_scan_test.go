@@ -41,9 +41,9 @@ func TestSessionsListSingleScanFeature(t *testing.T) {
 				fs = &session.FileStore{Root: root}
 				return nil
 			})
-			sc.Step(`^I list History with include_subagents set to "([^"]*)"$`, func(include string) error {
+			sc.Step(`^I list History$`, func() error {
 				response = httptest.NewRecorder()
-				srv.Handler().ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/coddy/sessions?include_subagents="+include, nil))
+				srv.Handler().ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/coddy/sessions", nil))
 				if response.Code != http.StatusOK {
 					return fmt.Errorf("status %d: %s", response.Code, response.Body.String())
 				}
@@ -52,7 +52,7 @@ func TestSessionsListSingleScanFeature(t *testing.T) {
 					scans++
 					return fs.ListSnapshotsWith(o)
 				}
-				_, _, err := listSessionRows(scan, session.ListOptions{Archived: session.ArchiveExclude, IncludeEmpty: true, IncludeSubagents: include == "true"})
+				_, _, err := listSessionRows(scan, session.ListOptions{Archived: session.ArchiveExclude, IncludeEmpty: true})
 				return err
 			})
 			sc.Step(`^the HTTP response contains "([^"]*)" and global active count 0$`, func(expected string) error {

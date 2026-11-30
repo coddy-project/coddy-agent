@@ -116,6 +116,7 @@ Every reviewer applies this section to changed files. Keep entries behavioral an
 ### HTTP surface
 
 - Do not change routes, request or response shapes, or status codes in `external/httpserver/server.go` without updating `external/httpserver/openapi.go` in the same change. The served spec is what `/docs/` and generated clients consume, so drift is a silent API break. Safe path: update both, then reconcile `docs/reference/http-api.md`.
+- Keep History and its activity badge at root-conversation scope. `GET /coddy/sessions` never returns child rows, and neither listing nor `active_count` enumerates `subagents/` directories. Count each eligible parent once for its own active turn or any running background process or subagent. `turnActive` remains the parent's own-turn state; delegated work contributes to `backgroundRunning`. Safe path: derive rows and counts from one root scan and test root-only listing and detached subagent activity in `features/sessions_list_single_scan.feature`.
 
 ### Provider transport
 

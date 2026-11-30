@@ -43,6 +43,8 @@ class EventsStream {
 }
 
 let runsActive = 0;
+let historyActive = 0;
+let historyRows: Array<{ id: string; turnActive: boolean }> = [];
 let streams: EventsStream[] = [];
 /** Answers of GET /coddy/scheduler/jobs a test holds back, in request order. */
 let holdJobs: Array<Promise<void>> = [];
@@ -67,7 +69,7 @@ const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
   }
   if (path === "/v1/models") return json({ data: [] });
   if (path.startsWith("/coddy/sessions?"))
-    return json({ sessions: [], active_count: 0 });
+    return json({ sessions: historyRows, active_count: historyActive });
   if (path.startsWith("/coddy/workspace/context")) {
     return json({ path: "/projects/demo", name: "demo", is_git_repo: false });
   }
@@ -81,6 +83,8 @@ beforeEach(() => {
   localStorage.clear();
   history.replaceState(null, "", "/");
   runsActive = 0;
+  historyActive = 0;
+  historyRows = [];
   streams = [];
   holdJobs = [];
   fetchMock.mockClear();
@@ -144,3 +148,55 @@ test("a late answer from an earlier read does not put an ended run back", async 
   await new Promise((resolve) => setTimeout(resolve, 30));
   expect(count()).toBeNull();
 });
+
+test("History refreshes an off-page detached parent until it finishes, then stops polling", async () => {
+  historyActive = 1;
+  mountApp();
+  await waitFor(() =>
+    expect(screen.getByTestId("nav-history-active-count")).toHaveTextContent(
+      "1",
+    ),
+  );
+  await waitFor(() => expect(streams.length).toBeGreaterThan(0));
+  await act(async () => {
+    streams[0]!.frame("ready", {});
+  });
+  historyActive = 0;
+  await waitFor(
+    () => expect(screen.queryByTestId("nav-history-active-count")).toBeNull(),
+    { timeout: 3500 },
+  );
+  const reads = fetchMock.mock.calls.filter(([input]) =>
+    String(input).startsWith("/coddy/sessions?"),
+  ).length;
+  await new Promise((resolve) => setTimeout(resolve, 2200));
+  expect(
+    fetchMock.mock.calls.filter(([input]) =>
+      String(input).startsWith("/coddy/sessions?"),
+    ).length,
+  ).toBe(reads);
+}, 10000);
+
+test("a connected events stream covers known active turns without polling", async () => {
+  historyActive = 1;
+  historyRows = [{ id: "sess_running", turnActive: true }];
+  mountApp();
+  await waitFor(() =>
+    expect(screen.getByTestId("nav-history-active-count")).toHaveTextContent(
+      "1",
+    ),
+  );
+  await waitFor(() => expect(streams.length).toBeGreaterThan(0));
+  await act(async () => {
+    streams[0]!.frame("ready", {});
+  });
+  const reads = fetchMock.mock.calls.filter(([input]) =>
+    String(input).startsWith("/coddy/sessions?"),
+  ).length;
+  await new Promise((resolve) => setTimeout(resolve, 2400));
+  expect(
+    fetchMock.mock.calls.filter(([input]) =>
+      String(input).startsWith("/coddy/sessions?"),
+    ).length,
+  ).toBe(reads);
+}, 10000);

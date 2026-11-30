@@ -62,7 +62,6 @@ func (s *printSessionsScenario) runPrintedTheAnswer() error {
 func (s *printSessionsScenario) allStored() ([]session.SessionListEntry, error) {
 	return s.store().ListSnapshotsWith(session.ListOptions{
 		IncludePrintRuns: true,
-		IncludeSubagents: true,
 		Archived:         session.ArchiveAll,
 	})
 }

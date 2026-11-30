@@ -217,6 +217,12 @@ type task struct {
 	sink *OutputSink
 	dir  string
 
+	// owner is the root conversation the task's session descends from,
+	// decided once at admission while the relation is still known: history
+	// counting folds a child's work into the root row, and the record that
+	// named the child may be forgotten while the child still runs.
+	owner string
+
 	handle Handle
 	done   chan struct{}
 
@@ -402,6 +408,7 @@ func (p *Pool) start(spec Spec, launch LaunchFunc) (Snapshot, error) {
 	// admission must count this task meanwhile: otherwise two concurrent Start
 	// calls both see room under the limit, and a drain that snapshots the task
 	// map in between never learns the process exists.
+	t.owner = p.historyOwnerLocked(spec.SessionID)
 	p.registerLocked(t)
 	p.mu.Unlock()
 
@@ -1079,6 +1086,102 @@ func (p *Pool) RunningCountsBySession() map[string]int {
 		}
 	}
 	return counts
+}
+
+// RunningHistoryCountsBySession is RunningCountsBySession folded onto the
+// conversation a sessions listing shows: each task counts under the root
+// conversation its session descends from, captured once at admission while
+// the relation was known, so a child's work - a nested subagent or a
+// background command a run left behind - keeps the root conversation's row
+// busy even after the record that named the child is forgotten.
+func (p *Pool) RunningHistoryCountsBySession() map[string]int {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	counts := make(map[string]int, len(p.tasks))
+	for _, t := range p.tasks {
+		t.mu.Lock()
+		if !t.snap.SystemTask() && !t.snap.Status.Finished() {
+			counts[t.owner]++
+		}
+		t.mu.Unlock()
+	}
+	return counts
+}
+
+// historyOwnerLocked answers the session a history row stands for: the root
+// of the chain of child sessions that ends in sessionID. The parent a
+// KindAgent record names is the first source; where the chain stops short -
+// the finished run's record was already forgotten - the session bundle's
+// registered place on disk climbs the rest, since a child's bundle nests
+// under its parent's. sessionID answers when neither knows a parent. The
+// pool lock must be held.
+func (p *Pool) historyOwnerLocked(sessionID string) string {
+	parents := make(map[string]string, len(p.tasks))
+	for _, t := range p.tasks {
+		t.mu.Lock()
+		if agent := t.snap.Agent; agent != nil {
+			if child := strings.TrimSpace(agent.SessionID); child != "" && child != t.snap.SessionID {
+				parents[child] = t.snap.SessionID
+			}
+		}
+		t.mu.Unlock()
+	}
+	if root := rootSession(parents, sessionID); root != sessionID {
+		sessionID = root
+	}
+	return rootViaSessionDirs(p.sessionDirs, sessionID)
+}
+
+// childBundlesDirName mirrors session.ChildSessionsDirName: a child session's
+// bundle nests under <parent bundle>/subagents/<child>. The bgtask package
+// sits below the session package and cannot import it, so the layout the
+// store writes is restated here.
+const childBundlesDirName = "subagents"
+
+// rootViaSessionDirs answers the session whose registered bundle is the
+// outermost ancestor of sessionID's bundle through the subagents nesting -
+// the conversation at the top of the chain. Only the registered map is read;
+// no directory is touched. sessionID answers when the map knows no ancestor.
+func rootViaSessionDirs(dirs map[string]string, sessionID string) string {
+	self := dirs[sessionID]
+	if self == "" {
+		return sessionID
+	}
+	root := ""
+	for id, dir := range dirs {
+		if id == sessionID || dir == "" {
+			continue
+		}
+		rel, err := filepath.Rel(dir, self)
+		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			continue
+		}
+		if head, _, _ := strings.Cut(rel, string(filepath.Separator)); head != childBundlesDirName {
+			continue
+		}
+		if root == "" || len(dir) < len(dirs[root]) {
+			root = id
+		}
+	}
+	if root == "" {
+		return sessionID
+	}
+	return root
+}
+
+// rootSession walks the chain of subagent parents until a session that is
+// nobody's child answers; a cycle, which the pool's data does not produce,
+// stops at the session the walk would revisit.
+func rootSession(parents map[string]string, sessionID string) string {
+	seen := map[string]bool{sessionID: true}
+	for {
+		next, ok := parents[sessionID]
+		if !ok || seen[next] {
+			return sessionID
+		}
+		seen[next] = true
+		sessionID = next
+	}
 }
 
 // CountUnfinished counts the tasks still queued or running in every session,
