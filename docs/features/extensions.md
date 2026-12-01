@@ -628,6 +628,10 @@ The module has no ambient filesystem, process, network or credential access. `pe
 
 These scopes constrain the WASM backend only. JavaScript UI still runs in the application origin with the risk described above; backend sandboxing does not turn same-origin JavaScript into a permission boundary.
 
+### Scheduled backend calls
+
+With `scheduler.enable: true`, a package can declare `contributes.schedules[]` with `id`, `interval_seconds`, optional `timeout_seconds` and a JSON `payload`. The scheduler invokes `schedule.run` directly, without an LLM, agent turn or run transcript. Intervals use seconds, state persists through KV and one schedule never overlaps itself. The [`schedules.run` permission](../operate/scheduler.md#extension-schedules) and the scheduler build tag are required. See `examples/extensions/scheduled-task`.
+
 ### Extension channels
 
 A v2 backend can expose Coddy through a host-managed channel beside Telegram and Pachca. The first driver is `telnet`. The package declares a numeric loopback listener and the `channels.listen` permission; WASM never binds a socket itself.

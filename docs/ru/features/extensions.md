@@ -628,6 +628,10 @@ Backend ссылается на WebAssembly-файл в том же ZIP:
 
 Эти области ограничивают только backend WASM. JavaScript-интерфейс по-прежнему работает в origin приложения с риском, описанным выше; изоляция backend не ограничивает JavaScript, выполняющийся в том же origin.
 
+### Вызовы backend по расписанию
+
+При `scheduler.enable: true` пакет объявляет `contributes.schedules[]` с `id`, `interval_seconds`, необязательными `timeout_seconds` и JSON `payload`. Планировщик напрямую вызывает `schedule.run` без LLM, хода агента и транскрипта запуска. Интервал задаётся в секундах, состояние сохраняется в KV, а вызовы одного расписания не пересекаются. Нужны [разрешение `schedules.run`](../operate/scheduler.md#расписания-расширений) и тег сборки scheduler. Пример находится в `examples/extensions/scheduled-task`.
+
 ### Каналы расширений
 
 Backend v2 может открыть доступ к Coddy через канал, который работает рядом с Telegram и Pachca под управлением хоста. Первый driver - `telnet`. Пакет задаёт числовой loopback-адрес и разрешение `channels.listen`; WASM сам не открывает сокет.
@@ -785,4 +789,4 @@ export async function activate(coddy) {
 - одновременно открыта одна панель, какому бы расширению она ни принадлежала;
 - якорный блок - пустой `div`, который приложение держит в именованном месте и монтирует, только пока открыт его интерфейс; в остальное время `ui.anchor(name)` возвращает `null`, а `ui.onAnchor` - способ дождаться блока.
 
-<!-- docsgen:source sha256=22cda68a5b5bf8c1 -->
+<!-- docsgen:source sha256=21cc4f8d046db361 -->

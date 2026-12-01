@@ -68,6 +68,13 @@ type PromptContextManifest struct {
 	Modes []string `json:"modes"`
 }
 
+type ScheduleManifest struct {
+	ID              string          `json:"id"`
+	IntervalSeconds int             `json:"interval_seconds"`
+	TimeoutSeconds  int             `json:"timeout_seconds,omitempty"`
+	Payload         json.RawMessage `json:"payload,omitempty"`
+}
+
 type ChannelManifest struct {
 	ID     string `json:"id"`
 	Driver string `json:"driver"`
@@ -87,6 +94,7 @@ type ContributionsManifest struct {
 	Events        []string               `json:"events,omitempty"`
 	PromptContext *PromptContextManifest `json:"prompt_context,omitempty"`
 	Channels      []ChannelManifest      `json:"channels,omitempty"`
+	Schedules     []ScheduleManifest     `json:"schedules,omitempty"`
 	Workspace     WorkspaceManifest      `json:"workspace,omitempty"`
 }
 
@@ -110,9 +118,9 @@ func validateV2(b *bundle) error {
 			return fmt.Errorf("%w: backend must be wazero abi 1 with a nonempty .wasm entry", ErrInvalid)
 		}
 	}
-	backendRequired := len(m.Contributes.Tools) > 0 || len(m.Contributes.Commands) > 0 || len(m.Contributes.Mentions) > 0 || len(m.Contributes.Channels) > 0 || m.Contributes.PromptContext != nil
+	backendRequired := len(m.Contributes.Tools) > 0 || len(m.Contributes.Commands) > 0 || len(m.Contributes.Mentions) > 0 || len(m.Contributes.Channels) > 0 || len(m.Contributes.Schedules) > 0 || m.Contributes.PromptContext != nil
 	if backendRequired && m.Backend.Type == "" {
-		return fmt.Errorf("%w: tools, commands, mentions, prompt context and workspace providers require a backend", ErrInvalid)
+		return fmt.Errorf("%w: tools, commands, mentions, channels, schedules and prompt context require a backend", ErrInvalid)
 	}
 	if m.Backend.Type != "" && len(m.Backend.Entry) > 0 && b.entry.EntrySHA256 == "" {
 		b.entry.EntrySHA256 = digest(b.files[m.Backend.Entry])
@@ -247,6 +255,29 @@ func validateV2(b *bundle) error {
 		}
 		if !permissions["channels.listen"] {
 			return fmt.Errorf("%w: channel %s requires the channels.listen permission", ErrInvalid, channel.ID)
+		}
+	}
+	schedules := map[string]bool{}
+	for i := range m.Contributes.Schedules {
+		schedule := &m.Contributes.Schedules[i]
+		if !contributionIDPattern.MatchString(schedule.ID) || schedules[schedule.ID] {
+			return fmt.Errorf("%w: schedule %q is invalid or duplicated", ErrInvalid, schedule.ID)
+		}
+		schedules[schedule.ID] = true
+		if !permissions["schedules.run"] {
+			return fmt.Errorf("%w: schedule %s requires the schedules.run permission", ErrInvalid, schedule.ID)
+		}
+		if schedule.IntervalSeconds < 1 || schedule.IntervalSeconds > 86400 {
+			return fmt.Errorf("%w: schedule %s interval_seconds must be 1-86400", ErrInvalid, schedule.ID)
+		}
+		if schedule.TimeoutSeconds == 0 {
+			schedule.TimeoutSeconds = 30
+		}
+		if schedule.TimeoutSeconds < 1 || schedule.TimeoutSeconds > 3600 {
+			return fmt.Errorf("%w: schedule %s timeout_seconds must be 1-3600", ErrInvalid, schedule.ID)
+		}
+		if len(schedule.Payload) > 64<<10 || len(schedule.Payload) > 0 && !json.Valid(schedule.Payload) {
+			return fmt.Errorf("%w: schedule %s payload must be JSON of at most 64 KiB", ErrInvalid, schedule.ID)
 		}
 	}
 	if m.Contributes.Workspace.StatusProvider {

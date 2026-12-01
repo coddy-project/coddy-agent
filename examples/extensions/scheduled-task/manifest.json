@@ -1,0 +1,19 @@
+{
+  "api": 2,
+  "id": "scheduled-task",
+  "name": "Scheduled WASM task",
+  "version": "1.0.0",
+  "description": "A direct scheduler invocation without an agent turn",
+  "backend": { "type": "wazero", "entry": "backend.wasm", "abi": 1 },
+  "permissions": ["schedules.run"],
+  "contributes": {
+    "schedules": [
+      {
+        "id": "heartbeat",
+        "interval_seconds": 10,
+        "timeout_seconds": 5,
+        "payload": { "source": "scheduled-task" }
+      }
+    ]
+  }
+}

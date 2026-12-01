@@ -55,6 +55,7 @@ var knownScopes = map[string]bool{
 	"process.exec":          true,
 	"net.fetch":             true,
 	"channels.listen":       true,
+	"schedules.run":         true,
 }
 
 var locks sync.Map
