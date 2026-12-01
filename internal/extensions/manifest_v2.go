@@ -68,6 +68,12 @@ type PromptContextManifest struct {
 	Modes []string `json:"modes"`
 }
 
+type ChannelManifest struct {
+	ID     string `json:"id"`
+	Driver string `json:"driver"`
+	Listen string `json:"listen"`
+}
+
 type WorkspaceManifest struct {
 	IgnoreDirs     []string `json:"ignore_dirs,omitempty"`
 	StatusProvider bool     `json:"status_provider,omitempty"`
@@ -80,6 +86,7 @@ type ContributionsManifest struct {
 	Mentions      []MentionManifest      `json:"mentions,omitempty"`
 	Events        []string               `json:"events,omitempty"`
 	PromptContext *PromptContextManifest `json:"prompt_context,omitempty"`
+	Channels      []ChannelManifest      `json:"channels,omitempty"`
 	Workspace     WorkspaceManifest      `json:"workspace,omitempty"`
 }
 
@@ -103,7 +110,7 @@ func validateV2(b *bundle) error {
 			return fmt.Errorf("%w: backend must be wazero abi 1 with a nonempty .wasm entry", ErrInvalid)
 		}
 	}
-	backendRequired := len(m.Contributes.Tools) > 0 || len(m.Contributes.Commands) > 0 || len(m.Contributes.Mentions) > 0 || m.Contributes.PromptContext != nil
+	backendRequired := len(m.Contributes.Tools) > 0 || len(m.Contributes.Commands) > 0 || len(m.Contributes.Mentions) > 0 || len(m.Contributes.Channels) > 0 || m.Contributes.PromptContext != nil
 	if backendRequired && m.Backend.Type == "" {
 		return fmt.Errorf("%w: tools, commands, mentions, prompt context and workspace providers require a backend", ErrInvalid)
 	}
@@ -224,6 +231,22 @@ func validateV2(b *bundle) error {
 	for _, event := range m.Contributes.Events {
 		if !knownExtensionEvent(event) {
 			return fmt.Errorf("%w: unknown event subscription %q", ErrInvalid, event)
+		}
+	}
+	channels := map[string]bool{}
+	for _, channel := range m.Contributes.Channels {
+		if !contributionIDPattern.MatchString(channel.ID) || channels[channel.ID] {
+			return fmt.Errorf("%w: channel %q is invalid or duplicated", ErrInvalid, channel.ID)
+		}
+		channels[channel.ID] = true
+		if channel.Driver != "telnet" {
+			return fmt.Errorf("%w: channel %s has unsupported driver %q", ErrInvalid, channel.ID, channel.Driver)
+		}
+		if err := validateChannelListen(channel.Listen); err != nil {
+			return fmt.Errorf("%w: channel %s: %v", ErrInvalid, channel.ID, err)
+		}
+		if !permissions["channels.listen"] {
+			return fmt.Errorf("%w: channel %s requires the channels.listen permission", ErrInvalid, channel.ID)
 		}
 	}
 	if m.Contributes.Workspace.StatusProvider {

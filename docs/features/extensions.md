@@ -628,6 +628,34 @@ The module has no ambient filesystem, process, network or credential access. `pe
 
 These scopes constrain the WASM backend only. JavaScript UI still runs in the application origin with the risk described above; backend sandboxing does not turn same-origin JavaScript into a permission boundary.
 
+### Extension channels
+
+A v2 backend can expose Coddy through a host-managed channel beside Telegram and Pachca. The first driver is `telnet`. The package declares a numeric loopback listener and the `channels.listen` permission; WASM never binds a socket itself.
+
+```json
+{
+  "api": 2,
+  "id": "telnet",
+  "name": "Telnet channel",
+  "version": "1.0.0",
+  "backend": { "type": "wazero", "entry": "backend.wasm", "abi": 1 },
+  "permissions": ["channels.listen"],
+  "contributes": {
+    "channels": [
+      { "id": "local", "driver": "telnet", "listen": "127.0.0.1:2323" }
+    ]
+  }
+}
+```
+
+For every nonempty line, the host calls `channel.message` with the full channel id, driver, peer address and text. The backend returns `{"prompt":true}` to run that text through the shared session manager, `{"message":"..."}` for a local answer, or `{"ignore":true}` to stay silent. A prompt has a stable session per extension and channel, is mirrored into the web UI and uses the ordinary agent loop. Turns of one channel are serialized.
+
+Telnet listeners accept only numeric loopback addresses, at most eight clients, 64 KiB per line and 1 MiB per answer. `/quit` and `/exit` close the client connection. The loopback peer is treated like an administrator and permission requests are allowed; structured questions are unavailable. Do not expose this unencrypted listener through a proxy or port forward. Enable, disable or change a channel and then restart `coddy serve`; the supervisor reads the enabled package set at startup.
+
+The complete example is under `examples/extensions/telnet`. Package `manifest.json` and `backend.wasm` from that directory, install and enable the ZIP, restart Coddy, then run `telnet 127.0.0.1 2323`. The server also accepts raw line-oriented TCP for tests and local tooling.
+
+A full messenger adapter such as [M-G](https://github.com/mrbp-20/M-G) needs more than this line channel: a long-lived polling loop, chat/user identity and ACL persistence, attachments, inline prompts, delivery retries and platform-specific rendering. Those belong in a later channel driver or separate host capabilities; the Telnet driver does not hide that scope.
+
 ### WASM ABI and compilation
 
 The ABI is versioned separately as `backend.abi: 1`. The guest exports `memory`, `coddy_alloc(size)` and `coddy_invoke(pointer, length)`. The host imports `coddy.host_call(pointer, length)`. Invocation and host-call payloads are JSON with bounded binary data. SDKs hide allocation and the packed pointer/length result from extension authors.

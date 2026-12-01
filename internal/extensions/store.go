@@ -54,6 +54,7 @@ var knownScopes = map[string]bool{
 	"workspace.write":       true,
 	"process.exec":          true,
 	"net.fetch":             true,
+	"channels.listen":       true,
 }
 
 var locks sync.Map

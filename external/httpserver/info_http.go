@@ -49,7 +49,7 @@ func (s *Server) coddyInfoGet(w http.ResponseWriter, _ *http.Request) {
 		"permissionMode": permissionMode,
 		"toolsets":       toolsets,
 		"extension_features": []string{
-			"assets.bytes", "backend.wazero", "tools.v1", "modes.v1", "commands.v1", "mentions.v1", "prompt.context", "events.v1", "host.llm",
+			"assets.bytes", "backend.wazero", "tools.v1", "modes.v1", "commands.v1", "mentions.v1", "prompt.context", "events.v1", "host.llm", "channels.telnet",
 		},
 	}
 	// Whether this home records usage at all. The rail asks before any
