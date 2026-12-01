@@ -96,17 +96,18 @@ type SessionState interface {
 
 // Agent runs the ReAct loop for a single session turn.
 type Agent struct {
-	cfg                  *config.Config
-	state                SessionState
-	server               acp.UpdateSender
-	log                  *slog.Logger
-	registry             *tools.Registry
-	environment          platform.Environment
-	providerFactory      func(llm.ProviderInput) (llm.Provider, error)
-	configReloader       func(context.Context) (*config.Config, []string, error)
-	workspaceSwitcher    func(context.Context, string) error
-	workspaceContextCWD  string
-	workspaceContextText string
+	cfg                      *config.Config
+	state                    SessionState
+	server                   acp.UpdateSender
+	log                      *slog.Logger
+	registry                 *tools.Registry
+	environment              platform.Environment
+	providerFactory          func(llm.ProviderInput) (llm.Provider, error)
+	configReloader           func(context.Context) (*config.Config, []string, error)
+	workspaceSwitcher        func(context.Context, string) error
+	workspaceContextCWD      string
+	workspaceContextText     string
+	messageTransformBuffered bool
 	// stepAgentTools are the tool calls the agent behind an acp model ran
 	// during the provider call under way (agent_tools.go); what persists that
 	// call's answer keeps them.
@@ -275,9 +276,14 @@ func (a *Agent) Run(ctx context.Context, prompt []acp.ContentBlock) (turnStop st
 	ctx, finishStatistics := a.beginStatistics(ctx)
 	defer finishStatistics()
 	mode := a.state.EffectiveMode()
+	a.messageTransformBuffered = extensions.HasMessageTransformers(a.extensionHome())
+	defer func() { a.messageTransformBuffered = false }()
 	a.publishExtensionEvent("turn.started", map[string]any{"session_id": a.state.GetID(), "mode": mode})
 	defer func() {
 		a.publishExtensionEvent("turn.ended", map[string]any{"session_id": a.state.GetID(), "stop_reason": turnStop, "error": turnErr != nil})
+		if turnStop == string(acp.StopReasonCancelled) {
+			a.publishExtensionEvent("turn.cancelled", map[string]any{"session_id": a.state.GetID()})
+		}
 	}()
 	// Hook definitions are re-read for every turn.
 	a.resetHooks()
@@ -301,6 +307,7 @@ func (a *Agent) Run(ctx context.Context, prompt []acp.ContentBlock) (turnStop st
 
 	// Build the user message from prompt content blocks.
 	userText := contentBlocksToText(prompt)
+	a.publishExtensionEvent("message.user_received", map[string]any{"session_id": a.state.GetID(), "bytes": len(userText)})
 
 	if queued, batch := session.TakeQueuedPromptBatch(ctx, a.state.GetID()); batch {
 		if !session.BeginQueuedPromptRead(ctx, a.state.GetID()) {
@@ -1168,6 +1175,7 @@ func (a *Agent) runReActLoop(
 		// call. A provider that fails mid-stream returns no response, so this
 		// is what the transcript keeps of what the user already watched.
 		var answerBuf strings.Builder
+		firstTextAnnounced := false
 
 		reasonClockStart := time.Time{}
 		reasonClockEnd := time.Time{}
@@ -1259,11 +1267,18 @@ func (a *Agent) runReActLoop(
 				maybeMarkReasonEnd(now)
 			}
 			a.progress.streamed(delta, now)
-			_ = a.server.SendSessionUpdate(sessionID, acp.MessageChunkUpdate{
-				SessionUpdate: acp.UpdateTypeAgentMessageChunk,
-				Content:       acp.ContentBlock{Type: acp.ContentTypeText, Text: delta},
-				MessageID:     callMessageID,
-			})
+			if delta != "" && !firstTextAnnounced {
+				firstTextAnnounced = true
+				a.publishExtensionEvent("turn.first_answer", map[string]any{"session_id": sessionID, "mode": mode})
+				a.publishExtensionEvent("message.assistant_started", map[string]any{"session_id": sessionID, "message_id": callMessageID})
+			}
+			if !a.messageTransformBuffered {
+				_ = a.server.SendSessionUpdate(sessionID, acp.MessageChunkUpdate{
+					SessionUpdate: acp.UpdateTypeAgentMessageChunk,
+					Content:       acp.ContentBlock{Type: acp.ContentTypeText, Text: delta},
+					MessageID:     callMessageID,
+				})
+			}
 		}
 
 		// Prune superseded read, grep and listing (glob, print_tree, websearch,
@@ -1774,8 +1789,8 @@ func (a *Agent) runReActLoop(
 						CreatedAt:           time.Now().UTC().Format(time.RFC3339),
 						AgentTools:          agentToolsKept,
 					}
+					assistantMsg = a.addAssistantMessage(assistantMsg)
 					messages = append(messages, assistantMsg)
-					a.addAssistantMessage(assistantMsg)
 					if hasTools {
 						// The response never reached the execution loop, so every
 						// announced call is still unstarted. Keep the assistant
@@ -1988,8 +2003,8 @@ func (a *Agent) runReActLoop(
 			CreatedAt:           time.Now().UTC().Format(time.RFC3339),
 			AgentTools:          agentTools.stored(),
 		}
+		assistantMsg = a.addAssistantMessage(assistantMsg)
 		messages = append(messages, assistantMsg)
-		a.addAssistantMessage(assistantMsg)
 		if stored := a.state.GetMessages(); len(stored) > 0 {
 			if markers := session.ArtifactMarkers(stored[len(stored)-1].Artifacts); markers != "" {
 				_ = a.server.SendSessionUpdate(sessionID, acp.MessageChunkUpdate{
@@ -2467,6 +2482,7 @@ func loopAbortError(c loopAbortChannel) error {
 
 // executeToolCall runs a single tool call and reports updates to the client.
 func (a *Agent) executeToolCall(ctx context.Context, tc llm.ToolCall, env *tools.Env, mode, sessionID string, skipPermission bool) (string, error) {
+	a.publishExtensionEvent("tool.started", map[string]any{"session_id": sessionID, "name": tc.Name, "call_id": tc.ID})
 	noteRequestToolDispatch(ctx)
 	// The permission mode is read on every call, not once per turn: the
 	// operator may have switched the session to bypass from the previous
@@ -2737,6 +2753,7 @@ func (a *Agent) executeToolCall(ctx context.Context, tc llm.ToolCall, env *tools
 		// Notification hooks learn that a prompt is about to wait for the
 		// operator (a chat ping, a desktop notification); they cannot answer it.
 		a.runNotificationHooks(ctx, mode, hookNotificationPermissionPrompt, tc, promptBody)
+		a.publishExtensionEvent("permission.requested", map[string]any{"session_id": sessionID, "name": tc.Name, "call_id": tc.ID, "forced": forced})
 		// The mode this prompt is asked under: the session's, or ask when the
 		// prompt is forced - a sender must not wave that one through.
 		askedUnder := env.PermissionMode
@@ -2768,6 +2785,8 @@ func (a *Agent) executeToolCall(ctx context.Context, tc llm.ToolCall, env *tools
 		})
 		answered()
 		resumeStatistics()
+		a.publishExtensionEvent("permission.answered", map[string]any{"session_id": sessionID, "name": tc.Name, "call_id": tc.ID, "answered": err == nil && permResult != nil})
+		a.publishExtensionEvent("tool.updated", map[string]any{"session_id": sessionID, "name": tc.Name, "call_id": tc.ID, "status": "permission_answered"})
 
 		if err == nil && safetyRefusal != "" && (permResult == nil || permResult.Outcome == permission.OutcomeCancelled) {
 			// Nobody answered the check's prompt: its verdict is the call's
@@ -2852,11 +2871,15 @@ func (a *Agent) executeToolCall(ctx context.Context, tc llm.ToolCall, env *tools
 		answered := func() {}
 		if tc.Name == "question" {
 			a.runQuestionHooks(ctx, mode, tc)
+			a.publishExtensionEvent("question.asked", map[string]any{"session_id": sessionID, "call_id": tc.ID})
 			answered = waitingFor(&pendingQuestions)
 			defer answered()
 		}
 		result, execErr = a.registry.Execute(ctx, tc.Name, tc.InputJSON, env)
 		answered()
+		if tc.Name == "question" {
+			a.publishExtensionEvent("question.answered", map[string]any{"session_id": sessionID, "call_id": tc.ID, "answered": execErr == nil})
+		}
 	}
 	ranFor = time.Since(started)
 	outcome = ToolOutcomeOK

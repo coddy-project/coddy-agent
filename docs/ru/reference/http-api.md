@@ -25,7 +25,11 @@ HTTP-интерфейс входит в бинарник, только если 
 | `DELETE /coddy/extensions/{id}` | Удаляет пакет, `204`. Перезагрузите затронутые браузеры, чтобы выгрузить уже выполненный код. |
 | `GET /coddy/extensions/{id}/assets/{file}?sha256=...` | Байты из конкретного включённого пакета: загружаются как вложения с `no-store` и изолирующей CSP; `409` для выключенного или изменённого пакета. В SDK это `assets.text()` и `assets.bytes()`; второй метод можно передать прямо в `WebAssembly.instantiate`. |
 | `GET /coddy/modes` | `{items: [{id, base, label, description, color, source}]}` со встроенными режимами и всеми включёнными режимами расширений v2. |
-| `GET /coddy/extensions-events` | SSE-поток `extension_backend_event` с `{type, session_id, data}` для подписок backend, событий хода и инструментов и `file.edit_proposed` / `file.edit_applied`. |
+| `GET /coddy/extensions-events` | SSE-поток `extension_backend_event` с `{type, session_id, data}` для подписок backend, событий сессии, хода, инструментов и вопросов и `file.edit_proposed` / `file.edit_applied`. |
+| `POST /coddy/extensions/{id}/tools/call` | Вызывает разрешённый инструмент с `{sha256, session_id, name, arguments}` через обычный путь исполнения и разрешений. |
+| `POST /coddy/extensions/{id}/questions/ask` | Публикует вопрос и ждёт ответ или тайм-аут. Тело: `{sha256, session_id, payload: {questions, timeout_ms?}}`. |
+| `POST /coddy/extensions/{id}/questions/answer` | Отвечает на вопрос этого расширения с `{sha256, session_id, request_id, payload: {answers}}`. |
+| `POST /coddy/sessions/{id}/messages/append` | Добавляет сообщение user или assistant с `{extension, sha256, role, content}`, не меняя прежнюю историю. |
 | `ANY /coddy/extensions/{id}/api/{path}?sha256=...` | Вызывает backend WASM включённого пакета с точным хешем через `http.request`. Модуль задаёт статус, заголовки и ответ в base64 или JSON. `409` - пакет выключен или изменён, `502` - неверный ответ backend. |
 | `POST /coddy/extensions/{id}/fetch` | `application/json` `{sha256, url, method?, headers?, body?}` с необязательным `body` в base64. Выполняет HTTP(S)-запрос с сервера для включённого пакета с точно совпадающим хешем, в том числе к локальным адресам и частной сети; возвращает `200` с ответом целевого сервиса `{status, status_text, headers, body}` (байты в base64, массивы заголовков), включая HTTP-ошибки и перенаправления. Учётные данные и cookies автоматически не передаются, переходов по перенаправлениям нет. Ограничения: 6 МиБ JSON, 4 МиБ тела запроса, 8 МиБ тела ответа, 32/64 КиБ заголовков запроса/ответа, 30 секунд. `400` - неверный запрос или запрещённые заголовки, `409` - недоступный пакет или отменённый вызов, `413` - слишком большой запрос, `415` - неверный тип содержимого, `502` - ошибка целевого сервиса, чтения или размера ответа, `504` - тайм-аут. |
 | `POST /coddy/extensions/{id}/events` | `application/json` `{sha256, type, data}` - одно событие приложения для включённого пакета с точно совпадающим хешем. `type` соответствует `^[a-z][a-z0-9-]{0,63}$`, `data` - одно значение JSON. Публикует `event: extension_event` на `GET /coddy/events` (`{object: coddy.extension_event, extension, type, data}`) для обработчиков хуков и моста IDE, чтобы они могли ответить; SDK доставляет событие и обработчикам `ext.<id>.<type>`. `204`; `400` - неверный запрос, `409` - недоступный пакет. |
@@ -818,4 +822,4 @@ PATCH `/coddy/sessions/{id}` принимает `selectedServiceTier`.
 Проверка версии настроек не даёт устаревшим метаданным профиля заменить более новый выбор.
 Начатый ход сохраняет свой режим до завершения.
 
-<!-- docsgen:source sha256=13eaacb2cc80bd86 -->
+<!-- docsgen:source sha256=744b846411355aea -->

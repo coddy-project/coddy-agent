@@ -628,6 +628,28 @@ The module has no ambient filesystem, process, network or credential access. `pe
 
 These scopes constrain the WASM backend only. JavaScript UI still runs in the application origin with the risk described above; backend sandboxing does not turn same-origin JavaScript into a permission boundary.
 
+### Events, session actions and message transformation
+
+Backend subscriptions use `contributes.events` and require `events.read`. The event vocabulary includes session creation/loading/viewing/closing/deletion, `turn.started`, `turn.first_answer`, `turn.ended`, `turn.cancelled`, `message.user_received`, `message.assistant_started`, `message.assistant_completed`, `message.appended`, `tool.started`, `tool.updated`, `tool.finished`, `permission.requested`, `permission.answered`, `question.asked` and `question.answered`. Events carry identifiers and metadata by default. `question.asked` includes question content and requires `events.content.read`. The stream is ephemeral, not a durable queue; reconnect and read the session when continuity matters.
+
+In JavaScript, `coddy.events.onBackend(type, listener)` subscribes to these events over `/coddy/extensions-events`. The `events.read` declaration is checked by the SDK, but same-origin JavaScript remains outside the backend permission boundary. `sessions.onMessage` already decodes live text and tool rows for one session.
+
+WASM and JavaScript share these action contracts:
+
+| Action | Permission and behavior |
+| --- | --- |
+| `tools.call` | Calls `name` with JSON `arguments`; requires `tools.call` and a nonempty `grants.tools.allow` list (`*` or exact names). The call uses the ordinary mode, hook, permission, output-limit and tool-event path. |
+| `questions.ask` | Publishes `question.asked` with a request id and waits for answers or a timeout; requires `questions.ask`. |
+| `questions.answer` | Resolves an extension-owned question, or an ordinary pending question when the active surface supports it; requires `questions.answer`. Another extension cannot consume the wait entry. |
+| `permissions.answer` | Resolves a pending permission through the active surface; requires `permissions.answer`. |
+| `sessions.stop` | Cancels the named session through the ordinary cancellation path; requires `sessions.stop`. |
+| `sessions.append` | Appends a nonempty user or assistant message of at most 1 MiB without rewriting earlier history; requires `sessions.append`. |
+| `sessions.prompt` | Sends a prompt to the explicit session id, or the current backend session; requires `sessions.prompt`. |
+
+The JavaScript counterparts are `coddy.tools.call`, `coddy.questions.ask`, `coddy.questions.answer`, `coddy.sessions.stop`, `coddy.sessions.append` and `coddy.sessions.send`. Existing `chat.answerPermission` answers permission prompts. Every action endpoint checks the enabled package digest.
+
+A package with `contributes.message_transform: true` and the `messages.transform` permission receives the full assistant text through synchronous `message.transform` before that message is streamed, persisted and used by the next model request. Transformers run in extension-id order, each receives `{"text":"..."}`, and each returns the same shape. Each call has a 100 ms budget and a 1 MiB text limit. A failure keeps the last valid text. While a transformer is enabled, incremental text streaming becomes one final chunk so no unmodified answer is shown first. The browser-only `stream.transformText` remains display-only and does not alter the server transcript.
+
 ### Scheduled backend calls
 
 With `scheduler.enable: true`, a package can declare `contributes.schedules[]` with `id`, `interval_seconds`, optional `timeout_seconds` and a JSON `payload`. The scheduler invokes `schedule.run` directly, without an LLM, agent turn or run transcript. Intervals use seconds, state persists through KV and one schedule never overlaps itself. The [`schedules.run` permission](../operate/scheduler.md#extension-schedules) and the scheduler build tag are required. See `examples/extensions/scheduled-task`.
@@ -658,7 +680,7 @@ Telnet listeners accept only numeric loopback addresses, at most eight clients, 
 
 The complete example is under `examples/extensions/telnet`. Package `manifest.json` and `backend.wasm` from that directory, install and enable the ZIP, restart Coddy, then run `telnet 127.0.0.1 2323`. The server also accepts raw line-oriented TCP for tests and local tooling.
 
-A full messenger adapter such as [M-G](https://github.com/mrbp-20/M-G) needs more than this line channel: a long-lived polling loop, chat/user identity and ACL persistence, attachments, inline prompts, delivery retries and platform-specific rendering. Those belong in a later channel driver or separate host capabilities; the Telnet driver does not hide that scope.
+A full messenger adapter such as [M-G](https://github.com/mrbp-20/M-G) needs more than this line channel: chat/user identity and ACL persistence, attachments, delivery retries and platform-specific rendering. Polling can use scheduled backend calls; a long-lived service is a separate lifecycle capability. Those belong in a later channel driver or separate host capabilities; the Telnet driver does not hide that scope.
 
 ### WASM ABI and compilation
 
@@ -735,9 +757,9 @@ Reading, stopping and clearing tasks and answering permission prompts ship as `c
 
 ### Events and lifecycle
 
-Surface openings and closings, window focus, unloading and the configuration swap ship as the `surfaceChanged`, `overlaysChanged`, `focusChanged`, `beforeUnload` and `configReloaded` events; the specification's full host set and synchronous decisions remain.
+Surface openings and closings, window focus, unloading and the configuration swap ship as the `surfaceChanged`, `overlaysChanged`, `focusChanged`, `beforeUnload` and `configReloaded` events. Backend session, turn, tool, permission and question events ship on the extension event stream, and assistant text has a synchronous transform path.
 
-- **The full host event set** of the specification (`session.created`, `turn.started`, `tool.finished`, `config.reloaded`, ...) - host;
+- **The host event set** (`session.created`, `turn.started`, `tool.finished`, `question.asked`, ...) ships through backend subscriptions - host;
 - **Synchronous hooks with a decision**, the `handled` shape of the PreToolUse handlers - host;
 - **Surface events** - opened, closed, focus and beforeunload ship; `beforeUnload` is observational and cannot cancel the unload - frontend.
 

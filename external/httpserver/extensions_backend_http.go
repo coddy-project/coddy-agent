@@ -9,8 +9,10 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strings"
 	"time"
 
+	"github.com/EvilFreelancer/coddy-agent/internal/agent"
 	"github.com/EvilFreelancer/coddy-agent/internal/extensions"
 )
 
@@ -21,6 +23,10 @@ func (s *Server) registerExtensionBackendRoutes() {
 		_ = json.NewEncoder(w).Encode(map[string]any{"items": extensions.ListModes(s.activeCfg().Paths.Home)})
 	})
 	s.mux.HandleFunc("/coddy/extensions/{id}/api/{path...}", s.extensionBackendAPI)
+	s.mux.HandleFunc("POST /coddy/extensions/{id}/tools/call", s.extensionToolCall)
+	s.mux.HandleFunc("POST /coddy/extensions/{id}/questions/ask", s.extensionQuestionAsk)
+	s.mux.HandleFunc("POST /coddy/extensions/{id}/questions/answer", s.extensionQuestionAnswer)
+	s.mux.HandleFunc("POST /coddy/sessions/{id}/messages/append", s.extensionMessageAppend)
 }
 
 func (s *Server) extensionEventsStream(w http.ResponseWriter, r *http.Request) {
@@ -164,4 +170,121 @@ func (s *Server) tryExtensionHostRequest(ctx context.Context, id, digest string,
 		result.Data = json.RawMessage("null")
 	}
 	return result.Data, true, nil
+}
+
+func extensionActionEntry(home, id, digest, operation string) (extensions.Entry, bool) {
+	entry, ok := extensions.FindEnabledEntry(home, id)
+	return entry, ok && entry.API == 2 && entry.SHA256 == digest && entry.AllowsHostOperation(operation)
+}
+
+func extensionActionBody(w http.ResponseWriter, r *http.Request) (map[string]json.RawMessage, bool) {
+	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
+	if err != nil {
+		http.Error(w, errorJSON("extension action body exceeds 1 MiB"), http.StatusRequestEntityTooLarge)
+		return nil, false
+	}
+	var body map[string]json.RawMessage
+	if err := json.Unmarshal(data, &body); err != nil {
+		http.Error(w, errorJSON("extension action must be a JSON object"), http.StatusBadRequest)
+		return nil, false
+	}
+	return body, true
+}
+
+func extensionActionDigest(body map[string]json.RawMessage) string {
+	var digest string
+	_ = json.Unmarshal(body["sha256"], &digest)
+	return digest
+}
+
+func extensionActionString(body map[string]json.RawMessage, name string) string {
+	var value string
+	_ = json.Unmarshal(body[name], &value)
+	return strings.TrimSpace(value)
+}
+
+func (s *Server) extensionToolCall(w http.ResponseWriter, r *http.Request) {
+	body, ok := extensionActionBody(w, r)
+	if !ok {
+		return
+	}
+	entry, allowed := extensionActionEntry(s.activeCfg().Paths.Home, r.PathValue("id"), extensionActionDigest(body), "tools.call")
+	if !allowed {
+		http.Error(w, errorJSON("tool calling is not granted to this extension digest"), http.StatusForbidden)
+		return
+	}
+	name := extensionActionString(body, "name")
+	arguments := body["arguments"]
+	sessionID := extensionActionString(body, "session_id")
+	if name == "" || !json.Valid(arguments) || sessionID == "" {
+		http.Error(w, errorJSON("tools.call requires name, arguments and session_id"), http.StatusBadRequest)
+		return
+	}
+	state, err := s.mgr.LoadHTTPSession(r.Context(), sessionID)
+	if err != nil || state == nil {
+		http.Error(w, errorJSON("session does not exist"), http.StatusNotFound)
+		return
+	}
+	result, err := agent.NewAgent(s.activeCfg(), state, nil, s.log).CallExtensionTool(r.Context(), entry.ID, name, arguments)
+	if err != nil {
+		http.Error(w, errorJSON(err.Error()), http.StatusBadRequest)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_, _ = w.Write(result)
+}
+
+func (s *Server) extensionQuestionAsk(w http.ResponseWriter, r *http.Request) {
+	body, ok := extensionActionBody(w, r)
+	if !ok {
+		return
+	}
+	entry, allowed := extensionActionEntry(s.activeCfg().Paths.Home, r.PathValue("id"), extensionActionDigest(body), "questions.ask")
+	if !allowed {
+		http.Error(w, errorJSON("question asking is not granted to this extension digest"), http.StatusForbidden)
+		return
+	}
+	result, err := extensions.QuestionBrokerForHome(s.activeCfg().Paths.Home).Ask(r.Context(), s.activeCfg().Paths.Home, entry.ID, extensionActionString(body, "session_id"), body["payload"])
+	if err != nil {
+		http.Error(w, errorJSON(err.Error()), http.StatusBadRequest)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_, _ = w.Write(result)
+}
+
+func (s *Server) extensionQuestionAnswer(w http.ResponseWriter, r *http.Request) {
+	body, ok := extensionActionBody(w, r)
+	if !ok {
+		return
+	}
+	entry, allowed := extensionActionEntry(s.activeCfg().Paths.Home, r.PathValue("id"), extensionActionDigest(body), "questions.answer")
+	if !allowed {
+		http.Error(w, errorJSON("question answering is not granted to this extension digest"), http.StatusForbidden)
+		return
+	}
+	if err := extensions.QuestionBrokerForHome(s.activeCfg().Paths.Home).Answer(entry.ID, extensionActionString(body, "session_id"), extensionActionString(body, "request_id"), body["payload"]); err != nil {
+		http.Error(w, errorJSON(err.Error()), http.StatusConflict)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_, _ = io.WriteString(w, `{"ok":true}`)
+}
+
+func (s *Server) extensionMessageAppend(w http.ResponseWriter, r *http.Request) {
+	body, ok := extensionActionBody(w, r)
+	if !ok {
+		return
+	}
+	_, allowed := extensionActionEntry(s.activeCfg().Paths.Home, extensionActionString(body, "extension"), extensionActionDigest(body), "sessions.append")
+	if !allowed {
+		http.Error(w, errorJSON("message appending is not granted to this extension digest"), http.StatusForbidden)
+		return
+	}
+	if err := s.mgr.AppendSessionMessage(r.Context(), r.PathValue("id"), extensionActionString(body, "role"), extensionActionString(body, "content")); err != nil {
+		http.Error(w, errorJSON(err.Error()), http.StatusBadRequest)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_, _ = io.WriteString(w, `{"ok":true}`)
 }

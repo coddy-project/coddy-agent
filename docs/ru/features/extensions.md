@@ -628,6 +628,28 @@ Backend ссылается на WebAssembly-файл в том же ZIP:
 
 Эти области ограничивают только backend WASM. JavaScript-интерфейс по-прежнему работает в origin приложения с риском, описанным выше; изоляция backend не ограничивает JavaScript, выполняющийся в том же origin.
 
+### События, действия с сессиями и преобразование сообщений
+
+Подписки backend используют `contributes.events` и требуют `events.read`. Поддерживаются создание, загрузка, просмотр, закрытие и удаление сессии, `turn.started`, `turn.first_answer`, `turn.ended`, `turn.cancelled`, `message.user_received`, `message.assistant_started`, `message.assistant_completed`, `message.appended`, `tool.started`, `tool.updated`, `tool.finished`, `permission.requested`, `permission.answered`, `question.asked` и `question.answered`. По умолчанию события содержат идентификаторы и метаданные. Событие `question.asked` включает текст вопросов и требует `events.content.read`. Поток не является постоянной очередью; если нельзя потерять событие, переподключитесь и прочитайте сессию.
+
+В JavaScript `coddy.events.onBackend(type, listener)` подписывается на эти события через `/coddy/extensions-events`. SDK проверяет объявление `events.read`, но JavaScript в том же origin остаётся вне permission boundary backend. Метод `sessions.onMessage` уже возвращает живой текст и события инструментов одной сессии.
+
+WASM и JavaScript используют одинаковые действия:
+
+| Действие | Разрешение и поведение |
+| --- | --- |
+| `tools.call` | Вызывает `name` с JSON `arguments`; требует `tools.call` и непустой список `grants.tools.allow` (`*` или точные имена). Вызов проходит обычные проверки режима, хуков, разрешений, ограничений вывода и событий инструмента. |
+| `questions.ask` | Публикует `question.asked` с request id и ждёт ответ или тайм-аут; требует `questions.ask`. |
+| `questions.answer` | Отвечает на вопрос этого расширения или обычный ожидающий вопрос, если активная поверхность это поддерживает; требует `questions.answer`. Другое расширение не может удалить чужое ожидание. |
+| `permissions.answer` | Отвечает на ожидающее разрешение через активную поверхность; требует `permissions.answer`. |
+| `sessions.stop` | Останавливает указанную сессию обычным путём отмены; требует `sessions.stop`. |
+| `sessions.append` | Добавляет непустое сообщение user или assistant размером до 1 МиБ, не меняя прежнюю историю; требует `sessions.append`. |
+| `sessions.prompt` | Отправляет промпт в явно указанную сессию или текущую сессию backend; требует `sessions.prompt`. |
+
+Аналоги в JavaScript: `coddy.tools.call`, `coddy.questions.ask`, `coddy.questions.answer`, `coddy.sessions.stop`, `coddy.sessions.append` и `coddy.sessions.send`. Существующий `chat.answerPermission` отвечает на permission prompts. Каждый endpoint действия проверяет хеш включённого пакета.
+
+Пакет с `contributes.message_transform: true` и разрешением `messages.transform` получает полный текст assistant через синхронный `message.transform` до потоковой отправки, сохранения и использования в следующем запросе модели. Преобразования выполняются по id расширения, получают `{"text":"..."}` и возвращают ту же форму. На вызов отводится 100 мс, размер текста ограничен 1 МиБ. Ошибка сохраняет последний корректный текст. Пока transformer включён, incremental streaming заменяется одним итоговым chunk, поэтому исходный текст не показывается раньше результата. Браузерный `stream.transformText` по-прежнему меняет только отображение и не затрагивает транскрипт сервера.
+
 ### Вызовы backend по расписанию
 
 При `scheduler.enable: true` пакет объявляет `contributes.schedules[]` с `id`, `interval_seconds`, необязательными `timeout_seconds` и JSON `payload`. Планировщик напрямую вызывает `schedule.run` без LLM, хода агента и транскрипта запуска. Интервал задаётся в секундах, состояние сохраняется в KV, а вызовы одного расписания не пересекаются. Нужны [разрешение `schedules.run`](../operate/scheduler.md#расписания-расширений) и тег сборки scheduler. Пример находится в `examples/extensions/scheduled-task`.
@@ -658,7 +680,7 @@ Telnet принимает только числовые loopback-адреса, �
 
 Полный пример находится в `examples/extensions/telnet`. Упакуйте `manifest.json` и `backend.wasm` из этого каталога, установите и включите ZIP, перезапустите Coddy и выполните `telnet 127.0.0.1 2323`. Сервер также принимает строки по обычному TCP для тестов и локальных инструментов.
 
-Полноценному мессенджеру вроде [M-G](https://github.com/mrbp-20/M-G) нужны возможности за пределами строкового канала: постоянный polling, идентификаторы чатов и пользователей, сохранение ACL, вложения, интерактивные вопросы, повторная доставка и форматирование под платформу. Для них нужен отдельный channel driver или новые возможности хоста; Telnet не закрывает этот объём.
+Полноценному мессенджеру вроде [M-G](https://github.com/mrbp-20/M-G) нужны возможности за пределами строкового канала: идентификаторы чатов и пользователей, сохранение ACL, вложения, повторная доставка и форматирование под платформу. Polling работает через вызовы backend по расписанию; долгоживущий сервис требует отдельного lifecycle. Для них нужен отдельный channel driver или новые возможности хоста; Telnet не закрывает этот объём.
 
 ### ABI WASM и компиляция
 
@@ -735,9 +757,9 @@ export async function activate(coddy) {
 
 ### События и жизненный цикл
 
-События `surfaceChanged` и `overlaysChanged` уже сообщают об открытии и закрытии интерфейсов. Событие `focusChanged` сообщает о фокусе окна, `beforeUnload` - о начале выгрузки страницы, а `configReloaded` - о замене конфигурации; полный набор событий приложения из спецификации и синхронные решения пока впереди.
+События `surfaceChanged` и `overlaysChanged` сообщают об открытии и закрытии интерфейсов. Событие `focusChanged` сообщает о фокусе окна, `beforeUnload` - о начале выгрузки страницы, а `configReloaded` - о замене конфигурации. События сессий, ходов, инструментов, разрешений и вопросов доступны через поток расширений, а текст assistant проходит синхронное преобразование.
 
-- **Полный набор событий приложения** из спецификации (`session.created`, `turn.started`, `tool.finished`, `config.reloaded`, ...) - приложение;
+- **События приложения** (`session.created`, `turn.started`, `tool.finished`, `question.asked`, ...) доступны через подписки backend - приложение;
 - **Синхронные хуки с решением**, форма `handled` из обработчиков PreToolUse - приложение;
 - **События интерфейсов** - открытие, закрытие, фокус и `beforeUnload` уже есть; `beforeUnload` только наблюдает за выгрузкой и не может её отменить - фронтенд.
 
@@ -789,4 +811,4 @@ export async function activate(coddy) {
 - одновременно открыта одна панель, какому бы расширению она ни принадлежала;
 - якорный блок - пустой `div`, который приложение держит в именованном месте и монтирует, только пока открыт его интерфейс; в остальное время `ui.anchor(name)` возвращает `null`, а `ui.onAnchor` - способ дождаться блока.
 
-<!-- docsgen:source sha256=21cc4f8d046db361 -->
+<!-- docsgen:source sha256=67eff7799bff1fc2 -->

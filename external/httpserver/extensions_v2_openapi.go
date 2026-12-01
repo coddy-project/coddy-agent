@@ -25,4 +25,16 @@ func mergeExtensionV2OpenAPI(paths map[string]interface{}, str map[string]any, r
 		}
 	}
 	paths["/coddy/extensions/{id}/api/{path}"] = operations
+	actionRequest := map[string]any{"required": true, "content": map[string]any{"application/json": map[string]any{"schema": map[string]any{"type": "object", "additionalProperties": true}}}}
+	actionResponses := map[string]any{"200": response("Extension action result", object(map[string]any{})), "400": errResponse, "403": errResponse, "404": errResponse, "409": errResponse}
+	for _, route := range []struct {
+		path, id, summary string
+	}{
+		{"/coddy/extensions/{id}/tools/call", "callExtensionTool", "Call an allowed tool with JSON arguments through the ordinary permission and output boundaries"},
+		{"/coddy/extensions/{id}/questions/ask", "askExtensionQuestion", "Publish a question and wait for its answers or timeout"},
+		{"/coddy/extensions/{id}/questions/answer", "answerExtensionQuestion", "Answer a question owned by this extension"},
+		{"/coddy/sessions/{id}/messages/append", "appendExtensionSessionMessage", "Append a user or assistant message without rewriting history"},
+	} {
+		paths[route.path] = map[string]any{"post": map[string]any{"operationId": route.id, "summary": route.summary, "parameters": params, "requestBody": actionRequest, "responses": actionResponses}}
+	}
 }

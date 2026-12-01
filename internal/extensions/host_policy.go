@@ -37,6 +37,12 @@ var hostOperationScopes = map[string]string{
 	"net.fetch":             "net.fetch",
 	"sessions.read":         "sessions.read",
 	"sessions.prompt":       "sessions.prompt",
+	"sessions.stop":         "sessions.stop",
+	"sessions.append":       "sessions.append",
+	"tools.call":            "tools.call",
+	"questions.ask":         "questions.ask",
+	"questions.answer":      "questions.answer",
+	"permissions.answer":    "permissions.answer",
 	"sessions.title":        "sessions.title",
 	"sessions.assets.read":  "sessions.read",
 	"sessions.assets.write": "sessions.assets.write",
@@ -54,6 +60,28 @@ func (e Entry) AllowsHostOperation(operation string) bool {
 	}
 	for _, granted := range e.Permissions {
 		if granted == scope {
+			return true
+		}
+	}
+	return false
+}
+
+func FindEnabledEntry(home, id string) (Entry, bool) {
+	entries, err := NewStore(home).List()
+	if err != nil {
+		return Entry{}, false
+	}
+	for _, entry := range entries {
+		if entry.ID == id && entry.Enabled {
+			return entry, true
+		}
+	}
+	return Entry{}, false
+}
+
+func (e Entry) AllowsTool(name string) bool {
+	for _, allowed := range e.Grants.Tools.Allow {
+		if allowed == "*" || allowed == name {
 			return true
 		}
 	}

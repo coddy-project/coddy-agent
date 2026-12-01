@@ -22,16 +22,22 @@ import (
 )
 
 type LocalHost struct {
-	Home            string
-	CWD             string
-	SwitchWorkspace func(context.Context, string) error
-	ReadSession     func() any
-	PromptSession   func(context.Context, string) (any, error)
-	TitleSession    func(string) error
-	WriteAsset      func(string, string, []byte) (string, error)
-	ReadConfig      func(string) (any, error)
-	Complete        func(context.Context, json.RawMessage) (json.RawMessage, error)
-	Events          *EventBus
+	Home             string
+	CWD              string
+	SwitchWorkspace  func(context.Context, string) error
+	ReadSession      func() any
+	PromptSession    func(context.Context, string, string) (any, error)
+	TitleSession     func(string) error
+	WriteAsset       func(string, string, []byte) (string, error)
+	ReadConfig       func(string) (any, error)
+	Complete         func(context.Context, json.RawMessage) (json.RawMessage, error)
+	CallTool         func(context.Context, string, string, json.RawMessage) (json.RawMessage, error)
+	StopSession      func(string) error
+	AppendMessage    func(string, string, string) error
+	AskQuestion      func(context.Context, string, json.RawMessage) (json.RawMessage, error)
+	AnswerQuestion   func(string, string, string, json.RawMessage) error
+	AnswerPermission func(string, string, json.RawMessage) error
+	Events           *EventBus
 }
 
 func (h *LocalHost) Call(ctx context.Context, request HostRequest) (json.RawMessage, error) {
@@ -72,11 +78,72 @@ func (h *LocalHost) Call(ctx context.Context, request HostRequest) (json.RawMess
 		if err := json.Unmarshal(request.Data, &body); err != nil || strings.TrimSpace(body.Text) == "" || h.PromptSession == nil {
 			return nil, errors.New("sessions.prompt requires text and a session runtime")
 		}
-		result, err := h.PromptSession(ctx, body.Text)
+		result, err := h.PromptSession(ctx, request.SessionID, body.Text)
 		if err != nil {
 			return nil, err
 		}
 		return json.Marshal(result)
+	case "sessions.stop":
+		if h.StopSession == nil {
+			return nil, errors.New("session cancellation is unavailable")
+		}
+		if err := h.StopSession(request.SessionID); err != nil {
+			return nil, err
+		}
+		return json.RawMessage(`{"ok":true}`), nil
+	case "sessions.append":
+		var body struct {
+			Role    string `json:"role"`
+			Content string `json:"content"`
+		}
+		if err := json.Unmarshal(request.Data, &body); err != nil || body.Role != "user" && body.Role != "assistant" || strings.TrimSpace(body.Content) == "" || h.AppendMessage == nil {
+			return nil, errors.New("sessions.append requires role user or assistant, content and a session runtime")
+		}
+		if err := h.AppendMessage(request.SessionID, body.Role, body.Content); err != nil {
+			return nil, err
+		}
+		return json.RawMessage(`{"ok":true}`), nil
+	case "tools.call":
+		var body struct {
+			Name      string          `json:"name"`
+			Arguments json.RawMessage `json:"arguments"`
+		}
+		if err := json.Unmarshal(request.Data, &body); err != nil || strings.TrimSpace(body.Name) == "" || !json.Valid(body.Arguments) || h.CallTool == nil {
+			return nil, errors.New("tools.call requires a name, JSON arguments and a tool runtime")
+		}
+		return h.CallTool(ctx, request.Extension, body.Name, body.Arguments)
+	case "questions.ask":
+		if h.AskQuestion != nil {
+			return h.AskQuestion(ctx, request.SessionID, request.Data)
+		}
+		return QuestionBrokerForHome(h.Home).Ask(ctx, h.Home, request.Extension, request.SessionID, request.Data)
+	case "questions.answer":
+		var body struct {
+			RequestID string `json:"request_id"`
+		}
+		if err := json.Unmarshal(request.Data, &body); err != nil || strings.TrimSpace(body.RequestID) == "" {
+			return nil, errors.New("questions.answer requires request_id")
+		}
+		if h.AnswerQuestion == nil {
+			h.AnswerQuestion = func(owner, sessionID, requestID string, data json.RawMessage) error {
+				return QuestionBrokerForHome(h.Home).Answer(owner, sessionID, requestID, data)
+			}
+		}
+		if err := h.AnswerQuestion(request.Extension, request.SessionID, body.RequestID, request.Data); err != nil {
+			return nil, err
+		}
+		return json.RawMessage(`{"ok":true}`), nil
+	case "permissions.answer":
+		var body struct {
+			ToolCallID string `json:"tool_call_id"`
+		}
+		if err := json.Unmarshal(request.Data, &body); err != nil || strings.TrimSpace(body.ToolCallID) == "" || h.AnswerPermission == nil {
+			return nil, errors.New("permissions.answer requires tool_call_id and a permission runtime")
+		}
+		if err := h.AnswerPermission(request.SessionID, body.ToolCallID, request.Data); err != nil {
+			return nil, err
+		}
+		return json.RawMessage(`{"ok":true}`), nil
 	case "sessions.title":
 		var body struct {
 			Title string `json:"title"`

@@ -4,12 +4,16 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
+	"github.com/EvilFreelancer/coddy-agent/internal/acp"
 	"github.com/EvilFreelancer/coddy-agent/internal/config"
 	"github.com/EvilFreelancer/coddy-agent/internal/extensions"
+	"github.com/EvilFreelancer/coddy-agent/internal/llm"
 	"github.com/EvilFreelancer/coddy-agent/internal/session"
 )
 
@@ -175,5 +179,124 @@ func TestExtensionCommandRefusesRecursion(t *testing.T) {
 	handled, _, err := agent.runExtensionCommand(ctx, "/demo-run", "/demo-run")
 	if !handled || err == nil {
 		t.Fatalf("recursive command was not refused: handled=%t err=%v", handled, err)
+	}
+}
+
+func TestExtensionToolCallUsesGrantAndOrdinaryExecution(t *testing.T) {
+	home := t.TempDir()
+	wasm, err := os.ReadFile(filepath.Join("..", "extensions", "testdata", "call_tool.wasm"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifest := `{"api":2,"id":"caller","name":"Caller","version":"1","permissions":["tools.call"],"grants":{"tools":{"allow":["read"]}},"backend":{"type":"wazero","entry":"backend.wasm","abi":1}}`
+	store := extensions.NewStore(home)
+	entry, err := store.Install(extensionTestArchive(t, map[string]string{"manifest.json": manifest, "backend.wasm": string(wasm)}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.SetEnabled(entry.ID, entry.SHA256, true); err != nil {
+		t.Fatal(err)
+	}
+	cwd := t.TempDir()
+	if err := os.WriteFile(filepath.Join(cwd, "go.mod"), []byte("module fixture"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	state := &session.State{ID: "sess_tool", CWD: cwd, Mode: "agent", PermissionMode: "bypass"}
+	agent := NewAgent(&config.Config{Paths: config.Paths{Home: home}}, state, nil, nil)
+	if _, err := agent.CallExtensionTool(context.Background(), entry.ID, "write", json.RawMessage(`{}`)); err == nil {
+		t.Fatal("tool outside grants.tools.allow ran")
+	}
+	runtime, err := extensions.NewRuntime(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = runtime.Close(context.Background()) }()
+	events, unsubscribe := extensions.EventBusForHome(home).Subscribe()
+	defer unsubscribe()
+	response, err := runtime.InvokeSession(context.Background(), entry, "test", extensions.SessionContext{ID: state.ID, CWD: cwd}, nil, extensions.HostFunc(agent.callExtensionHost))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(response, []byte("module fixture")) {
+		t.Fatalf("tool response: %s", response)
+	}
+	seen := map[string]bool{}
+	for len(seen) < 2 {
+		select {
+		case event := <-events:
+			seen[event.Type] = true
+		case <-time.After(2 * time.Second):
+			t.Fatalf("tool events: %v", seen)
+		}
+	}
+	if !seen["tool.started"] || !seen["tool.finished"] {
+		t.Fatalf("tool events: %v", seen)
+	}
+}
+
+type extensionAnswerProvider struct{}
+
+func (extensionAnswerProvider) Complete(context.Context, []llm.Message, []llm.ToolDefinition) (*llm.Response, error) {
+	return &llm.Response{Content: "original", UsageKnown: true}, nil
+}
+
+func (extensionAnswerProvider) Stream(_ context.Context, _ []llm.Message, _ []llm.ToolDefinition, onChunk func(llm.StreamChunk)) (*llm.Response, error) {
+	onChunk(llm.StreamChunk{TextDelta: "original"})
+	return &llm.Response{Content: "original", UsageKnown: true}, nil
+}
+
+func TestExtensionMessageTransformPrecedesStreamAndPersistence(t *testing.T) {
+	home := t.TempDir()
+	wasm, err := os.ReadFile(filepath.Join("..", "extensions", "testdata", "transform.wasm"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifest := `{"api":2,"id":"redactor","name":"Redactor","version":"1","permissions":["messages.transform"],"backend":{"type":"wazero","entry":"backend.wasm","abi":1},"contributes":{"message_transform":true}}`
+	store := extensions.NewStore(home)
+	entry, err := store.Install(extensionTestArchive(t, map[string]string{"manifest.json": manifest, "backend.wasm": string(wasm)}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.SetEnabled(entry.ID, entry.SHA256, true); err != nil {
+		t.Fatal(err)
+	}
+	cfg := &config.Config{
+		Paths:     config.Paths{Home: home},
+		Providers: []config.ProviderConfig{{Name: "fake", Type: "openai"}},
+		Models:    []config.ModelEntry{{Model: "fake/test", MaxContextTokens: 128000}},
+		Agent:     config.Agent{Model: "fake/test"},
+	}
+	cfg.Agent.ApplyDefaults()
+	cfg.Prompts.ApplyDefaults()
+	state := &session.State{ID: "sess_transform", CWD: t.TempDir(), Mode: "agent", PermissionMode: "bypass"}
+	sender := &acpSender{}
+	agent := NewAgent(cfg, state, sender, nil)
+	agent.SetProviderFactory(func(llm.ProviderInput) (llm.Provider, error) { return extensionAnswerProvider{}, nil })
+	events, unsubscribe := extensions.EventBusForHome(home).Subscribe()
+	defer unsubscribe()
+	if _, err := agent.Run(context.Background(), []acp.ContentBlock{{Type: acp.ContentTypeText, Text: "test"}}); err != nil {
+		t.Fatal(err)
+	}
+	if got := acpLastAnswer(state); got != "transformed" {
+		t.Fatalf("stored answer = %q", got)
+	}
+	for _, update := range sender.updates {
+		if chunk, ok := update.(acp.MessageChunkUpdate); ok && chunk.Content.Type == acp.ContentTypeText {
+			if chunk.Content.Text != "transformed" {
+				t.Fatalf("untransformed text reached the surface: %+v", chunk)
+			}
+		}
+	}
+	seen := map[string]bool{}
+	for !seen["turn.first_answer"] || !seen["message.assistant_completed"] {
+		select {
+		case event := <-events:
+			seen[event.Type] = true
+		case <-time.After(2 * time.Second):
+			t.Fatalf("message events: %v", seen)
+		}
+	}
+	if !seen["turn.first_answer"] || !seen["message.assistant_completed"] {
+		t.Fatalf("message events: %v", seen)
 	}
 }

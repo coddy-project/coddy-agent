@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/EvilFreelancer/coddy-agent/internal/acp"
@@ -51,7 +52,12 @@ func (a *Agent) callExtensionHost(ctx context.Context, request extensions.HostRe
 		ReadSession: func() any {
 			return map[string]any{"id": a.state.GetID(), "cwd": a.state.GetCWD(), "mode": a.state.GetMode(), "messages": a.state.GetMessages()}
 		},
-		PromptSession: a.promptExtensionSession,
+		PromptSession:    a.promptExtensionSession,
+		CallTool:         a.CallExtensionTool,
+		StopSession:      a.stopExtensionSession,
+		AppendMessage:    a.appendExtensionSessionMessage,
+		AnswerPermission: a.answerExtensionPermission,
+		AnswerQuestion:   a.answerExtensionQuestion,
 		TitleSession: func(title string) error {
 			state := sessionStatePtr(a.state)
 			if state == nil {
@@ -77,15 +83,18 @@ func (a *Agent) callExtensionHost(ctx context.Context, request extensions.HostRe
 	return host.Call(ctx, request)
 }
 
-func (a *Agent) promptExtensionSession(ctx context.Context, text string) (any, error) {
+func (a *Agent) promptExtensionSession(ctx context.Context, sessionID, text string) (any, error) {
 	runner, ok := a.subagentRuntime.(interface {
 		HandleSessionPromptWithSender(context.Context, acp.SessionPromptParams, acp.UpdateSender, *session.PromptRunOpts) (*acp.SessionPromptResult, error)
 	})
 	if !ok {
 		return nil, errors.New("the session manager cannot accept extension prompts")
 	}
+	if strings.TrimSpace(sessionID) == "" {
+		sessionID = a.state.GetID()
+	}
 	return runner.HandleSessionPromptWithSender(ctx, acp.SessionPromptParams{
-		SessionID: a.state.GetID(), Prompt: []acp.ContentBlock{{Type: acp.ContentTypeText, Text: text}},
+		SessionID: sessionID, Prompt: []acp.ContentBlock{{Type: acp.ContentTypeText, Text: text}},
 	}, a.server, &session.PromptRunOpts{})
 }
 

@@ -4,11 +4,16 @@ package daemon
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"log/slog"
 	"time"
 
+	"github.com/EvilFreelancer/coddy-agent/internal/acp"
+	"github.com/EvilFreelancer/coddy-agent/internal/agent"
 	"github.com/EvilFreelancer/coddy-agent/internal/config"
 	"github.com/EvilFreelancer/coddy-agent/internal/extensions"
+	"github.com/EvilFreelancer/coddy-agent/internal/session"
 )
 
 type extensionScheduleRunner struct {
@@ -17,13 +22,14 @@ type extensionScheduleRunner struct {
 	done   chan struct{}
 }
 
-func runExtensionSchedules(ctx context.Context, cfg func() *config.Config, log *slog.Logger, processCWD string) {
+func runExtensionSchedules(ctx context.Context, cfg func() *config.Config, log *slog.Logger, processCWD string, mgr *session.Manager) {
 	runners := map[string]extensionScheduleRunner{}
 	ticker := time.NewTicker(500 * time.Millisecond)
 	defer ticker.Stop()
 	for {
 		home, cwd := "", processCWD
-		if current := cfg(); current != nil {
+		current := cfg()
+		if current != nil {
 			home = current.Paths.Home
 		}
 		desired := map[string]extensions.ScheduleBinding{}
@@ -47,7 +53,7 @@ func runExtensionSchedules(ctx context.Context, cfg func() *config.Config, log *
 			runCtx, cancel := context.WithCancel(ctx)
 			runner := extensionScheduleRunner{digest: binding.Entry.SHA256, cancel: cancel, done: make(chan struct{})}
 			runners[key] = runner
-			go runExtensionSchedule(runCtx, home, cwd, binding, runner.done, log)
+			go runExtensionSchedule(runCtx, home, cwd, binding, runner.done, log, mgr, current)
 		}
 		select {
 		case <-ctx.Done():
@@ -63,14 +69,14 @@ func runExtensionSchedules(ctx context.Context, cfg func() *config.Config, log *
 	}
 }
 
-func runExtensionSchedule(ctx context.Context, home, cwd string, binding extensions.ScheduleBinding, done chan<- struct{}, log *slog.Logger) {
+func runExtensionSchedule(ctx context.Context, home, cwd string, binding extensions.ScheduleBinding, done chan<- struct{}, log *slog.Logger, mgr *session.Manager, cfg *config.Config) {
 	defer close(done)
 	schedule := binding.Schedule
 	entry := binding.Entry
 	interval := time.Duration(schedule.IntervalSeconds) * time.Second
 	failures := 0
 	for {
-		if err := invokeExtensionSchedule(ctx, home, cwd, entry, schedule); err != nil {
+		if err := invokeExtensionSchedule(ctx, home, cwd, entry, schedule, mgr, cfg, log); err != nil {
 			if ctx.Err() == nil {
 				failures++
 				if failures == 1 || failures%60 == 0 {
@@ -91,19 +97,56 @@ func runExtensionSchedule(ctx context.Context, home, cwd string, binding extensi
 	}
 }
 
-func invokeExtensionSchedule(ctx context.Context, home, cwd string, entry extensions.Entry, schedule extensions.ScheduleManifest) error {
+func invokeExtensionSchedule(ctx context.Context, home, cwd string, entry extensions.Entry, schedule extensions.ScheduleManifest, mgr *session.Manager, cfg *config.Config, log *slog.Logger) error {
 	runtime, err := extensions.RuntimeForHome(home)
 	if err != nil {
 		return err
 	}
 	callCtx, cancel := context.WithTimeout(ctx, time.Duration(schedule.TimeoutSeconds)*time.Second)
 	defer cancel()
+	host := &extensions.LocalHost{Home: home, CWD: cwd, Events: extensions.EventBusForHome(home)}
+	host.CallTool = func(callCtx context.Context, extensionID, name string, arguments json.RawMessage) (json.RawMessage, error) {
+		state := &session.State{ID: "schedule:" + entry.ID + "/" + schedule.ID, CWD: cwd, Mode: "agent"}
+		return agent.NewAgent(cfg, state, nil, log).CallExtensionTool(callCtx, extensionID, name, arguments)
+	}
+	if mgr != nil {
+		host.StopSession = func(id string) error {
+			mgr.HandleSessionCancel(acp.SessionCancelParams{SessionID: id})
+			return nil
+		}
+		host.AppendMessage = func(id, role, content string) error {
+			return mgr.AppendSessionMessage(ctx, id, role, content)
+		}
+		host.PromptSession = func(promptCtx context.Context, id, text string) (any, error) {
+			if id == "" {
+				return nil, errors.New("sessions.prompt requires a session id outside an active session")
+			}
+			return mgr.HandleSessionPromptWithSender(promptCtx, acp.SessionPromptParams{SessionID: id, Prompt: []acp.ContentBlock{{Type: acp.ContentTypeText, Text: text}}}, extensionSchedulePromptSender{}, &session.PromptRunOpts{})
+		}
+		host.AnswerPermission = func(id, callID string, data json.RawMessage) error {
+			var result acp.PermissionResult
+			if err := json.Unmarshal(data, &result); err != nil {
+				return err
+			}
+			return session.AnswerInteractivePermission(id, callID, &result)
+		}
+	}
 	_, err = runtime.InvokeSession(callCtx, entry, "schedule.run", extensions.SessionContext{
 		ID: "schedule:" + entry.ID + "/" + schedule.ID, CWD: cwd,
 	}, map[string]any{
 		"schedule": entry.ID + "/" + schedule.ID,
 		"fired_at": time.Now().UTC().Format(time.RFC3339Nano),
 		"payload":  schedule.Payload,
-	}, &extensions.LocalHost{Home: home, CWD: cwd, Events: extensions.EventBusForHome(home)})
+	}, host)
 	return err
+}
+
+type extensionSchedulePromptSender struct{}
+
+func (extensionSchedulePromptSender) SendSessionUpdate(string, interface{}) error { return nil }
+func (extensionSchedulePromptSender) RequestPermission(context.Context, acp.PermissionRequestParams) (*acp.PermissionResult, error) {
+	return &acp.PermissionResult{Outcome: "cancelled", OptionID: "reject"}, nil
+}
+func (extensionSchedulePromptSender) RequestQuestion(context.Context, acp.QuestionRequestParams) (*acp.QuestionResult, error) {
+	return nil, errors.New("no interactive question surface is available")
 }

@@ -56,6 +56,15 @@ var knownScopes = map[string]bool{
 	"net.fetch":             true,
 	"channels.listen":       true,
 	"schedules.run":         true,
+	"events.read":           true,
+	"events.content.read":   true,
+	"sessions.stop":         true,
+	"sessions.append":       true,
+	"tools.call":            true,
+	"questions.ask":         true,
+	"questions.answer":      true,
+	"permissions.answer":    true,
+	"messages.transform":    true,
 }
 
 var locks sync.Map

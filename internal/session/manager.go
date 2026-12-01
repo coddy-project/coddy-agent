@@ -924,6 +924,7 @@ func (m *Manager) newSession(ctx context.Context, params acp.SessionNewParams, p
 	}
 
 	m.log.Info("session created", "id", id, "cwd", cwd, "mode", state.Mode)
+	m.publishExtensionSessionEvent("session.created", id)
 
 	return &acp.SessionNewResult{
 		SessionID:     id,
@@ -1242,6 +1243,7 @@ func (m *Manager) loadSessionFromDisk(ctx context.Context, params acp.SessionLoa
 	}
 
 	m.log.Info("session loaded", "id", params.SessionID, "cwd", cwd)
+	m.publishExtensionSessionEvent("session.loaded", params.SessionID)
 
 	return &acp.SessionLoadResult{
 		Modes:         m.sessionResultModes(st),
@@ -1319,6 +1321,7 @@ func (m *Manager) HandleSessionClose(_ context.Context, params acp.SessionCloseP
 	}
 	m.ForgetLiveSession(sessionID)
 	m.log.Info("session closed", "id", sessionID)
+	m.publishExtensionSessionEvent("session.closed", sessionID)
 	return &acp.SessionCloseResult{}, nil
 }
 
@@ -2417,6 +2420,7 @@ func (m *Manager) ToolCallResult(sessionID, toolCallID string) (string, bool) {
 // HandleSessionReady publishes notifications that require the ACP client to
 // have registered the session after receiving session/new or session/load.
 func (m *Manager) HandleSessionReady(sessionID string) {
+	m.publishExtensionSessionEvent("session.viewed", sessionID)
 	st := m.getSession(sessionID)
 	if st != nil {
 		if publish := st.takePendingReadyNotify(); publish != nil {

@@ -81,6 +81,12 @@ export type ExtensionSessionsAPI = {
     model?: string;
     reasoning?: string;
   }) => Promise<SessionSendResult>;
+  /** Appends a message without changing earlier history. */
+  append: (req: {
+    sessionId: string;
+    role: "user" | "assistant";
+    text: string;
+  }) => Promise<void>;
   /** Writes the listing's own fields of a session. */
   rename: (sessionId: string, title: string) => Promise<void>;
   setTags: (sessionId: string, tags: readonly string[]) => Promise<void>;
@@ -225,6 +231,8 @@ export function extensionSessions(
   opts: {
     /** The transport; tests swap it for a stub. */
     request?: (input: string, init?: RequestInit) => Promise<Response>;
+    owner?: string;
+    sha256?: string;
   } = {},
 ): ExtensionSessionsAPI {
   const call = opts.request ?? fetch;
@@ -330,6 +338,24 @@ export function extensionSessions(
         /* Status is enough for non-JSON errors. */
       }
       return Object.freeze({ accepted: false, status: response.status, error });
+    },
+    async append(req) {
+      active();
+      const response = await call(
+        `/coddy/sessions/${encodeURIComponent(req.sessionId)}/messages/append`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            extension: opts.owner,
+            sha256: opts.sha256,
+            role: req.role,
+            content: req.text,
+          }),
+          signal,
+        },
+      );
+      if (!response.ok) throw new Error(`Session API: HTTP ${response.status}`);
     },
     async rename(sessionId, title) {
       await patch(sessionId, { title });

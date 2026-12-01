@@ -87,15 +87,16 @@ type WorkspaceManifest struct {
 }
 
 type ContributionsManifest struct {
-	Tools         []ToolManifest         `json:"tools,omitempty"`
-	Modes         []ModeManifest         `json:"modes,omitempty"`
-	Commands      []CommandManifest      `json:"commands,omitempty"`
-	Mentions      []MentionManifest      `json:"mentions,omitempty"`
-	Events        []string               `json:"events,omitempty"`
-	PromptContext *PromptContextManifest `json:"prompt_context,omitempty"`
-	Channels      []ChannelManifest      `json:"channels,omitempty"`
-	Schedules     []ScheduleManifest     `json:"schedules,omitempty"`
-	Workspace     WorkspaceManifest      `json:"workspace,omitempty"`
+	Tools            []ToolManifest         `json:"tools,omitempty"`
+	Modes            []ModeManifest         `json:"modes,omitempty"`
+	Commands         []CommandManifest      `json:"commands,omitempty"`
+	Mentions         []MentionManifest      `json:"mentions,omitempty"`
+	Events           []string               `json:"events,omitempty"`
+	PromptContext    *PromptContextManifest `json:"prompt_context,omitempty"`
+	Channels         []ChannelManifest      `json:"channels,omitempty"`
+	Schedules        []ScheduleManifest     `json:"schedules,omitempty"`
+	Workspace        WorkspaceManifest      `json:"workspace,omitempty"`
+	MessageTransform bool                   `json:"message_transform,omitempty"`
 }
 
 type ProcessExecGrant struct {
@@ -106,9 +107,14 @@ type WorkspaceWriteGrant struct {
 	Globs []string `json:"globs,omitempty"`
 }
 
+type ToolCallGrant struct {
+	Allow []string `json:"allow,omitempty"`
+}
+
 type GrantsManifest struct {
 	ProcessExec    ProcessExecGrant    `json:"process.exec,omitempty"`
 	WorkspaceWrite WorkspaceWriteGrant `json:"workspace.write,omitempty"`
+	Tools          ToolCallGrant       `json:"tools,omitempty"`
 }
 
 func validateV2(b *bundle) error {
@@ -118,7 +124,7 @@ func validateV2(b *bundle) error {
 			return fmt.Errorf("%w: backend must be wazero abi 1 with a nonempty .wasm entry", ErrInvalid)
 		}
 	}
-	backendRequired := len(m.Contributes.Tools) > 0 || len(m.Contributes.Commands) > 0 || len(m.Contributes.Mentions) > 0 || len(m.Contributes.Channels) > 0 || len(m.Contributes.Schedules) > 0 || m.Contributes.PromptContext != nil
+	backendRequired := len(m.Contributes.Tools) > 0 || len(m.Contributes.Commands) > 0 || len(m.Contributes.Mentions) > 0 || len(m.Contributes.Channels) > 0 || len(m.Contributes.Schedules) > 0 || m.Contributes.MessageTransform || m.Contributes.PromptContext != nil
 	if backendRequired && m.Backend.Type == "" {
 		return fmt.Errorf("%w: tools, commands, mentions, channels, schedules and prompt context require a backend", ErrInvalid)
 	}
@@ -236,7 +242,26 @@ func validateV2(b *bundle) error {
 			}
 		}
 	}
+	if permissions["tools.call"] {
+		if len(m.Grants.Tools.Allow) == 0 || len(m.Grants.Tools.Allow) > 64 {
+			return fmt.Errorf("%w: tools.call requires 1-64 allowed tool names", ErrInvalid)
+		}
+		for _, name := range m.Grants.Tools.Allow {
+			if strings.TrimSpace(name) == "" || strings.ContainsAny(name, "\x00\r\n") {
+				return fmt.Errorf("%w: invalid tools.allow entry", ErrInvalid)
+			}
+		}
+	}
+	if m.Contributes.MessageTransform && !permissions["messages.transform"] {
+		return fmt.Errorf("%w: message_transform requires the messages.transform permission", ErrInvalid)
+	}
+	if len(m.Contributes.Events) > 0 && !permissions["events.read"] {
+		return fmt.Errorf("%w: event subscriptions require the events.read permission", ErrInvalid)
+	}
 	for _, event := range m.Contributes.Events {
+		if event == "question.asked" && !permissions["events.content.read"] {
+			return fmt.Errorf("%w: question.asked requires the events.content.read permission", ErrInvalid)
+		}
 		if !knownExtensionEvent(event) {
 			return fmt.Errorf("%w: unknown event subscription %q", ErrInvalid, event)
 		}
@@ -298,7 +323,9 @@ func validModeReference(id string) bool {
 func knownExtensionEvent(event string) bool {
 	switch event {
 	case "session.created", "session.loaded", "session.closed", "session.deleted", "session.viewed",
-		"turn.started", "turn.first_answer", "turn.ended", "tool.finished",
+		"turn.started", "turn.first_answer", "turn.ended", "turn.cancelled", "tool.started", "tool.updated", "tool.finished",
+		"message.user_received", "message.assistant_started", "message.assistant_completed", "message.appended",
+		"permission.requested", "permission.answered", "question.asked", "question.answered",
 		"file.edit_proposed", "file.edit_applied", "config.reloaded", "host.shutdown":
 		return true
 	}
