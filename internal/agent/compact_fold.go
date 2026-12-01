@@ -195,6 +195,20 @@ func (a *Agent) foldFlattened(
 	instructions string,
 	progress compactionProgress,
 ) (summary, modelID string, steps int, err error) {
+	if strings.TrimSpace(a.cfg.Compaction.Instructions) != "" {
+		var eligible []compactionCandidate
+		minimum := estimateMessagesTokens(compactionRequest("", "", "", instructions))
+		for _, cand := range chain {
+			window, _ := a.contextWindowFor(cand.modelID)
+			if window <= 0 || minimum < window-a.compactionOutputRoom(cand.modelID) {
+				eligible = append(eligible, cand)
+			}
+		}
+		if len(eligible) == 0 {
+			return "", "", 0, fmt.Errorf("compaction.instructions and the summary output do not fit any summarizer's context window; shorten the instructions or choose a model with a larger window")
+		}
+		chain = eligible
+	}
 	// Lines the history already carried go before anything is measured: a
 	// session fills its window by repeating itself, and the repeats are what
 	// push a fold past the summarizer's window.

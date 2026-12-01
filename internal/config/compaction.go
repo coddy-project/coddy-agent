@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"strings"
+	"unicode/utf8"
 )
 
 // Defaults for the compaction section when YAML omits values.
@@ -59,6 +60,8 @@ type Compaction struct {
 	// Model optionally selects the models[].model used for the summarization
 	// call. Empty means the session's effective model.
 	Model string `yaml:"model"`
+	// Instructions are optional standing preferences for summaries.
+	Instructions string `yaml:"instructions"`
 	// FallbackModels are the models[].model ids tried, in order, when the
 	// summarizer above them fails. A compaction is what a session out of room
 	// has left, so one unreachable or overloaded model must not be the end of
@@ -180,6 +183,9 @@ func (c *Compaction) ApplyDefaults() {
 
 // Validate checks bounds after defaults.
 func (c *Compaction) Validate() error {
+	if utf8.RuneCountInString(c.Instructions) > 1024 {
+		return fmt.Errorf("compaction.instructions: must be at most 1024 Unicode codepoints")
+	}
 	if c.ThresholdPercent < 1 || c.ThresholdPercent > 100 {
 		return fmt.Errorf("compaction.threshold_percent: must be within 1..100")
 	}

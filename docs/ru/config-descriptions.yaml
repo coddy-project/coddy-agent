@@ -503,6 +503,9 @@ compaction.keep_recent_turns:
 compaction.model:
   en: "Optional models[].model used for the summarization call. Empty uses the session's effective model."
   ru: "Необязательная модель из models[].model для вызова, который составляет сводку. Пусто - действующая модель сессии."
+compaction.instructions:
+  en: "Optional standing instructions for every compaction summary. Maximum 1024 Unicode codepoints, including whitespace."
+  ru: "Необязательные постоянные инструкции для каждой сводки при сжатии контекста. Не более 1024 кодовых точек Unicode, включая пробельные символы."
 compaction.fallback_models:
   en: "Summarizer models tried in order when the one before them fails (models[].model ids). The session's own model is the last resort whether or not it is listed, so a compaction is not blocked by one unreachable summarizer."
   ru: "Модели для составления сводки, которые пробуются по порядку, если предыдущая не сработала (id из models[].model). Собственная модель сессии - последний вариант, указана она в списке или нет, поэтому одна недоступная модель не блокирует сжатие."

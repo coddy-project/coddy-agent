@@ -1183,6 +1183,12 @@
           "description": "Optional models[].model used for the summarization call. Empty uses the session's effective model.",
           "default": ""
         },
+        "instructions": {
+          "type": "string",
+          "description": "Optional standing instructions for every compaction summary. Maximum 1024 Unicode codepoints, including whitespace.",
+          "default": "",
+          "maxLength": 1024
+        },
         "fallback_models": {
           "type": "array",
           "items": {

@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	"github.com/cucumber/godog"
+	"gopkg.in/yaml.v3"
 
 	"github.com/EvilFreelancer/coddy-agent/internal/acp"
 	"github.com/EvilFreelancer/coddy-agent/internal/config"
@@ -140,6 +141,34 @@ func (s *pccState) build(summarizer string, tune func(*config.Config)) error {
 
 func (s *pccState) session() error                { return s.build("", nil) }
 func (s *pccState) sessionOtherSummarizer() error { return s.build("fake/other", nil) }
+
+func (s *pccState) standingCompactionGuidance() error {
+	return yaml.Unmarshal([]byte("instructions: STANDING-GUIDANCE"), &s.ag.cfg.Compaction)
+}
+
+func (s *pccState) operatorCompactsWithNote() error {
+	s.foldsBefore = append(s.foldsBefore, len(s.provider.folds))
+	s.turnsBefore = append(s.turnsBefore, len(s.provider.turns))
+	_, err := s.ag.Run(context.Background(), []acp.ContentBlock{{Type: "text", Text: "/compact ONE-TIME-NOTE"}})
+	return err
+}
+
+func (s *pccState) foldCarriesGuidanceAndNote() error {
+	req, _, err := s.fold(1)
+	if err != nil {
+		return err
+	}
+	text := transcriptText(req)
+	standing, once := "STANDING-GUIDANCE", "ONE-TIME-NOTE"
+	if strings.Count(text, standing) != 1 || strings.Count(text, once) != 1 || strings.Index(text, standing) > strings.Index(text, once) {
+		return fmt.Errorf("summarization request must carry standing guidance then one-time note once each: %q", text)
+	}
+	last := req[len(req)-1]
+	if !strings.Contains(last.Content, standing) || !strings.Contains(last.Content, once) {
+		return fmt.Errorf("guidance and note must be in the last message")
+	}
+	return nil
+}
 
 // pccFirstPromptContext is what the FirstPrompt hook hands over: a one-time
 // enrichment that rides the turn-scoped block of the first turn's requests and
@@ -580,6 +609,9 @@ func initializePromptCacheCompactionScenario(sc *godog.ScenarioContext) {
 	sc.Step(`^an agent session whose hooks enrich the first message and every turn$`, s.sessionWithHooks)
 	sc.Step(`^the model works through a few turns$`, s.worksThroughAFewTurns)
 	sc.Step(`^the operator compacts the conversation$`, s.operatorCompacts)
+	sc.Step(`^standing compaction guidance is configured$`, s.standingCompactionGuidance)
+	sc.Step(`^the operator compacts with a one-time note$`, s.operatorCompactsWithNote)
+	sc.Step(`^the summarization instruction carries the standing guidance followed by the note once each$`, s.foldCarriesGuidanceAndNote)
 	sc.Step(`^the model reads one file per step until results are collapsed twice$`, s.readsUntilCollapsedTwice)
 
 	sc.Step(`^the summarization request repeats, message for message, what the turn had already sent$`, func() error {

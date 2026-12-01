@@ -102,9 +102,11 @@ Feature: Context compaction
 
   Scenario: A chain of summaries that outgrew its share of the window is merged from its earliest rows
     Given a session with 4 completed exchanges
+    And standing guidance is configured for compaction
     And the model's context window is 30000 tokens
     And the summarizer writes summaries of 2000 tokens
     When the session is compacted 6 times, with 2 exchanges added before each compaction after the first
     Then a compaction merged the earliest summaries into one row that starts the chain
+    And every fold and merge request carries the standing guidance once
     And the transcript still contains every summary row that was written
     And the next LLM request carries less than a third of the window in summaries

@@ -217,6 +217,7 @@ compaction:
   threshold_percent: 80    # auto-compact at this percent of the model's context window (1..100)
   keep_recent_turns: 2     # user turns kept verbatim; 0 summarises everything
   model: ""                # models[].model for the summariser; empty = the session's model
+  instructions: ""         # standing guidance for every summary request
   fallback_models: []      # summarisers tried in order when the one before fails; the session's model is always in the chain
   result_eviction:
     enable: true           # read, grep and the listings of glob, print_tree, websearch and webfetch
@@ -232,11 +233,26 @@ compaction:
 | `threshold_percent` | `80` | the automatic trigger, as a percent of the model's [context window](#the-context-window) |
 | `keep_recent_turns` | `2` | user turns (with the activity after each) that stay verbatim |
 | `model` | `""` | a `models[].model` for the summariser when the session's model should not summarise its own history |
+| `instructions` | `""` | what to preserve on every compaction; up to 1024 Unicode code points |
 | `fallback_models` | `[]` | the summarisers tried, in order, when the one before them fails; the session's model is always in the chain, last unless it already has an earlier place in it ([A history larger than one summarization request](#a-history-larger-than-one-summarization-request)) |
 | `result_eviction.enable` | `true` | collapse superseded `read`, `grep` and listing results |
 | `result_eviction.keep_recent` | `2` | the fewest most recent `read` and `grep` results kept as the working window; above zero they leave it four at a time, so up to three more stay |
 | `result_eviction.min_result_bytes` | `2000` | results at or below this size are left alone |
 | `result_eviction.start_percent` | `50` | how full the context must be before eviction starts; `0` evicts from the first result |
+
+To ask the summarizer to keep the source of each quote, add a standing instruction to `config.yaml`:
+
+```yaml
+compaction:
+  instructions: |-
+    Keep the speaker and the source message or file path with every quotation.
+```
+
+The instruction supplements the built-in brief on manual and automatic compaction, on recovery from an oversized request, and when merging older summaries. Directions from `/compact`, `compact_context` or the HTTP request follow the standing instruction and can refine it for that call. An omitted, empty or whitespace-only value leaves the request unchanged.
+
+Each model that writes a summary receives the text, including fallback models. Keep secrets out of it. The `config.yaml` loader expands environment variables before checking the length; write `$$` for a literal `$`. For an exact quote, follow the saved reference back to the original: a merge reads summaries, not the source messages.
+
+![Standing instructions in the Context compaction settings](../assets/compaction/summary-instructions-dark-1280.png)
 
 `start_percent` exists because eviction and the provider's prompt cache pull in
 opposite directions. A placeholder is written **into the middle of the replayed

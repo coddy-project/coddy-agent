@@ -336,6 +336,7 @@ type CompactionJSON struct {
 	ThresholdPercent int                `json:"threshold_percent,omitempty"`
 	KeepRecentTurns  *int               `json:"keep_recent_turns,omitempty"`
 	Model            string             `json:"model,omitempty"`
+	Instructions     string             `json:"instructions,omitempty"`
 	FallbackModels   []string           `json:"fallback_models,omitempty"`
 	ResultEviction   ResultEvictionJSON `json:"result_eviction,omitempty"`
 }
@@ -708,6 +709,7 @@ func ConfigToJSONDTO(c *Config) *ConfigJSON {
 		ThresholdPercent: c.Compaction.ThresholdPercent,
 		KeepRecentTurns:  cloneIntPtr(c.Compaction.KeepRecentTurns),
 		Model:            c.Compaction.Model,
+		Instructions:     c.Compaction.Instructions,
 		FallbackModels:   append([]string(nil), c.Compaction.FallbackModels...),
 		ResultEviction: ResultEvictionJSON{
 			Enabled:        cloneBoolPtr(c.Compaction.ResultEviction.Enabled),
@@ -990,6 +992,7 @@ func JSONDTOToConfig(j *ConfigJSON, paths Paths) *Config {
 		ThresholdPercent: j.Compaction.ThresholdPercent,
 		KeepRecentTurns:  cloneIntPtr(j.Compaction.KeepRecentTurns),
 		Model:            j.Compaction.Model,
+		Instructions:     j.Compaction.Instructions,
 		FallbackModels:   append([]string(nil), j.Compaction.FallbackModels...),
 		ResultEviction: ResultEviction{
 			Enabled:        cloneBoolPtr(j.Compaction.ResultEviction.Enabled),
@@ -1323,6 +1326,7 @@ func preserveSwarmSecrets(next, current *SwarmConfig) {
 // It copies each collection it mutates, leaving the caller's live values untouched.
 func escapeYAMLSecrets(cfg *Config) *Config {
 	out := *cfg
+	out.Compaction.Instructions = escapeYAMLDollar(cfg.Compaction.Instructions)
 	// Extension variables are literal values written by the SDK. Copy the maps
 	// before escaping dollars so a save cannot mutate the live configuration.
 	out.ExtensionValues = cloneExtensionValues(cfg.ExtensionValues)

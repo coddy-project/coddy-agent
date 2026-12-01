@@ -1242,6 +1242,9 @@ export const messagesRu: Record<string, string> = {
     "Сохранять последние ходы",
   "settings.schema.compaction.keep_recent_turns.desc":
     "Сколько последних ходов пользователя остаются дословными после сжатия (по умолчанию 2; 0 — суммируется всё). Если ходов не больше, автоматическое сжатие всё равно сворачивает более ранние, а запрос, на который идёт ответ, оставляет дословным.",
+  "settings.schema.compaction.instructions.label": "Инструкции для сводки",
+  "settings.schema.compaction.instructions.desc":
+    "Дополнительные инструкции для каждой сводки при сжатии контекста. Оставьте поле пустым, чтобы использовать стандартные инструкции.",
   "settings.schema.compaction.model.label": "Модель суммаризации",
   "settings.schema.compaction.model.desc":
     "Необязательный models[].model для вызова суммаризации; пусто — модель сессии.",
