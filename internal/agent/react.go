@@ -19,6 +19,7 @@ import (
 
 	"github.com/EvilFreelancer/coddy-agent/internal/acp"
 	"github.com/EvilFreelancer/coddy-agent/internal/config"
+	"github.com/EvilFreelancer/coddy-agent/internal/extensions"
 	"github.com/EvilFreelancer/coddy-agent/internal/hooks"
 	"github.com/EvilFreelancer/coddy-agent/internal/llm"
 	"github.com/EvilFreelancer/coddy-agent/internal/logger"
@@ -132,7 +133,9 @@ type Agent struct {
 	currentToolCallID string
 	// callImages are the pictures the running tool call handed the model
 	// (Env.AttachImage, tool_images.go); they ride on that call's result.
-	callImages []llm.ImagePart
+	callImages  []llm.ImagePart
+	callDisplay json.RawMessage
+	callData    json.RawMessage
 	// offer is what the tools of the request being worked on were offered
 	// for (toolsets.go): the model of the turn's transport and its row's
 	// lists, made again only when the loop builds a transport for another
@@ -198,6 +201,7 @@ func NewAgent(cfg *config.Config, state SessionState, server acp.UpdateSender, l
 		environment:     environment,
 		providerFactory: llm.NewProvider,
 	}
+	a.registerExtensionTools()
 	if st := sessionStatePtr(state); st != nil {
 		a.subagent = st.Subagent()
 	}
@@ -271,6 +275,10 @@ func (a *Agent) Run(ctx context.Context, prompt []acp.ContentBlock) (turnStop st
 	ctx, finishStatistics := a.beginStatistics(ctx)
 	defer finishStatistics()
 	mode := a.state.EffectiveMode()
+	a.publishExtensionEvent("turn.started", map[string]any{"session_id": a.state.GetID(), "mode": mode})
+	defer func() {
+		a.publishExtensionEvent("turn.ended", map[string]any{"session_id": a.state.GetID(), "stop_reason": turnStop, "error": turnErr != nil})
+	}()
 	// Hook definitions are re-read for every turn.
 	a.resetHooks()
 	hasTurnEnd := a.hooksFor(mode) != nil && a.hooksFor(mode).HasHandlers(hooks.EventTurnEnd)
@@ -330,6 +338,9 @@ func (a *Agent) Run(ctx context.Context, prompt []acp.ContentBlock) (turnStop st
 			// checkout and a worktree, as worktree_open and worktree_exit do.
 			if c, ok := parseWorktreeCommand(typed); ok {
 				return a.runWorktreeCommand(ctx, c, userText)
+			}
+			if handled, stop, err := a.runExtensionCommand(ctx, typed, userText); handled {
+				return stop, err
 			}
 		}
 		// The bodies of the skills the prompt invokes as /name, and the rules its
@@ -491,20 +502,23 @@ func (a *Agent) Run(ctx context.Context, prompt []acp.ContentBlock) (turnStop st
 		PersistPlanDocument: func(doc plans.Document) {
 			a.state.AppendPlanDocument(doc)
 		},
-		SSHConnectTimeout:  a.cfg.Tools.SSHConnectTimeout,
-		LoadSkillBody:      a.loadSkillBody,
-		ConfigPath:         a.cfg.Paths.ConfigPath,
-		ConfigHome:         a.cfg.Paths.Home,
-		ConfigCWD:          a.cfg.Paths.CWD,
-		OutputLineLimits:   a.cfg.Tools.OutputLimits.AsMap(),
-		Background:         a.backgroundPool(sd),
-		BackgroundEnabled:  a.cfg.Tools.Background.ResolvedEnabled(),
-		WebSearch:          webSearchSettings(a.cfg),
-		PreviewServer:      previewServerSettings(a.cfg),
-		PreviewPublish:     previewPublishSettings(a.cfg),
-		CanvasProjectTrust: a.cfg.Tools.Canvas.ResolvedProjectTrust(),
-		AttachImage:        a.attachToolImage,
-		ImageRefusal:       a.toolImageRefusal,
+		SSHConnectTimeout:   a.cfg.Tools.SSHConnectTimeout,
+		LoadSkillBody:       a.loadSkillBody,
+		ConfigPath:          a.cfg.Paths.ConfigPath,
+		ConfigHome:          a.cfg.Paths.Home,
+		ConfigCWD:           a.cfg.Paths.CWD,
+		WorkspaceIgnoreDirs: extensions.WorkspaceIgnoreDirs(a.extensionHome()),
+		OutputLineLimits:    a.cfg.Tools.OutputLimits.AsMap(),
+		Background:          a.backgroundPool(sd),
+		BackgroundEnabled:   a.cfg.Tools.Background.ResolvedEnabled(),
+		WebSearch:           webSearchSettings(a.cfg),
+		PreviewServer:       previewServerSettings(a.cfg),
+		PreviewPublish:      previewPublishSettings(a.cfg),
+		CanvasProjectTrust:  a.cfg.Tools.Canvas.ResolvedProjectTrust(),
+		AttachImage:         a.attachToolImage,
+		AttachResultDisplay: a.attachToolDisplay,
+		PublishFileEdit:     a.publishFileEdit,
+		ImageRefusal:        a.toolImageRefusal,
 	}
 	httpRequestEnv(toolEnv, a.cfg)
 	a.wireWorkspaceTool(toolEnv)
@@ -520,6 +534,7 @@ func (a *Agent) Run(ctx context.Context, prompt []acp.ContentBlock) (turnStop st
 			}
 			a.cfg = next
 			a.registry = tools.NewRegistryForEnvironment(next, a.environment)
+			a.registerExtensionTools()
 			return warnings, nil
 		}
 	}
@@ -1108,7 +1123,7 @@ func (a *Agent) runReActLoop(
 			sys = a.buildSystemPromptParts(mode, activeSkills, toolDefs)
 			messages[0].Content = sys.Content
 		}
-		turnCtx := a.buildTurnContext(sys)
+		turnCtx := a.buildTurnContext(sys, ctx)
 
 		// Tool results can grow the context mid-turn; compact between LLM calls
 		// when the refreshed estimate crossed the threshold. Run already checked
@@ -1125,7 +1140,7 @@ func (a *Agent) runReActLoop(
 			sys = a.buildSystemPromptParts(mode, activeSkills, toolDefs)
 			messages = a.buildMessages(sys.Content)
 			messages = restoreRecoveries(messages, standing)
-			turnCtx = a.buildTurnContext(sys)
+			turnCtx = a.buildTurnContext(sys, ctx)
 			// The rebuilt estimate above was taken without the block; the call
 			// below sends it, so the accounting has to see it too.
 			contextStart = latency.clock()
@@ -2187,7 +2202,7 @@ func (a *Agent) runReActLoop(
 		if toolEnv.ContextCompacted {
 			toolEnv.ContextCompacted = false
 			messages = a.buildMessages(sys.Content)
-			turnCtx = a.buildTurnContext(sys)
+			turnCtx = a.buildTurnContext(sys, ctx)
 			a.refreshContextBreakdown(sys, turnCtx)
 		}
 		if toolEnv.WorkspaceChanged {
@@ -2195,7 +2210,7 @@ func (a *Agent) runReActLoop(
 			toolDefs = a.currentToolDefinitions(mode)
 			sys = a.buildSystemPromptParts(mode, activeSkills, toolDefs)
 			messages = a.buildMessages(sys.Content)
-			turnCtx = a.buildTurnContext(sys)
+			turnCtx = a.buildTurnContext(sys, ctx)
 			a.refreshContextBreakdown(sys, turnCtx)
 			toolEnv.WorkspaceChanged = false
 		}
@@ -2427,7 +2442,7 @@ func (a *Agent) persistSkippedToolCallResults(calls []llm.ToolCall, reason strin
 		if err := session.WriteToolCallResult(sessionDir, tc.ID, reason); err != nil && a.log != nil {
 			a.log.Error("failed to persist skipped tool result", "tool_call_id", tc.ID, "error", err)
 		}
-		if err := session.MarkToolCallFinished(sessionDir, tc.ID, tc.Name, session.ToolKind(tc.Name), "cancelled"); err != nil && a.log != nil {
+		if err := session.MarkToolCallFinished(sessionDir, tc.ID, tc.Name, a.toolKind(tc.Name), "cancelled"); err != nil && a.log != nil {
 			a.log.Error("failed to persist skipped tool metadata", "tool_call_id", tc.ID, "error", err)
 		}
 	}
@@ -2482,6 +2497,8 @@ func (a *Agent) executeToolCall(ctx context.Context, tc llm.ToolCall, env *tools
 	env.ToolCallID = strings.TrimSpace(tc.ID)
 	a.currentToolCallID = env.ToolCallID
 	a.callImages = nil
+	a.callDisplay = nil
+	a.callData = nil
 	defer func() {
 		env.ToolCallID = ""
 		a.currentToolCallID = ""
@@ -2501,7 +2518,7 @@ func (a *Agent) executeToolCall(ctx context.Context, tc llm.ToolCall, env *tools
 	// any prompt instead of leaving a resume nothing trustworthy to run.
 	var argsPersistErr error
 	if sessionDir != "" && strings.TrimSpace(tc.ID) != "" {
-		_ = session.MarkToolCallStarted(sessionDir, tc.ID, tc.Name, session.ToolKind(tc.Name), "in_progress")
+		_ = session.MarkToolCallStarted(sessionDir, tc.ID, tc.Name, a.toolKind(tc.Name), "in_progress")
 		argsPersistErr = session.WriteToolCallArgs(sessionDir, tc.ID, tc.InputJSON)
 	}
 
@@ -2735,7 +2752,7 @@ func (a *Agent) executeToolCall(ctx context.Context, tc llm.ToolCall, env *tools
 				ToolCallID: tc.ID,
 				Title:      fmt.Sprintf("Run: %s", tc.Name),
 				Name:       tc.Name,
-				Kind:       session.ToolKind(tc.Name),
+				Kind:       a.toolKind(tc.Name),
 				Status:     "pending",
 				Content: []acp.ToolCallResultItem{
 					{Type: "content", Content: acp.ContentBlock{Type: "text", Text: promptBody}},
@@ -2913,7 +2930,10 @@ func (a *Agent) finishToolCall(sessionDir, sessionID string, tc llm.ToolCall, re
 			finalText = fmt.Sprintf("error: %v", execErr)
 		}
 		_ = session.WriteToolCallResult(sessionDir, tc.ID, finalText)
-		_ = session.MarkToolCallFinished(sessionDir, tc.ID, tc.Name, session.ToolKind(tc.Name), status)
+		_ = session.MarkToolCallFinished(sessionDir, tc.ID, tc.Name, a.toolKind(tc.Name), status)
+		if len(a.callDisplay)+len(a.callData) > 0 {
+			_ = session.WriteToolCallDisplay(sessionDir, tc.ID, a.callDisplay, a.callData)
+		}
 		if len(todoPlanSnapshot) > 0 {
 			_ = session.WriteToolCallPlanSnapshot(sessionDir, tc.ID, todoPlanSnapshot)
 		}
@@ -2956,6 +2976,8 @@ func (a *Agent) finishToolCall(sessionDir, sessionID string, tc llm.ToolCall, re
 		previewMeta = session.ToolImagesMeta(previewMeta, toolImagesForSurfaces(sessionID, a.callImages))
 	}
 
+	previewMeta = toolDisplayMeta(previewMeta, a.callDisplay, a.callData)
+
 	// The digest of the whole result, not of the preview the update carries:
 	// the session supervisor tells a repeated call that returned the same
 	// thing from one whose output changed past the preview's lines.
@@ -2971,6 +2993,7 @@ func (a *Agent) finishToolCall(sessionDir, sessionID string, tc llm.ToolCall, re
 		coddyMeta[session.ToolResultDigestMetaKey] = session.ToolResultDigest(payload)
 	}
 
+	a.publishExtensionEvent("tool.finished", map[string]any{"session_id": sessionID, "name": tc.Name, "call_id": tc.ID, "status": status})
 	_ = a.server.SendSessionUpdate(sessionID, acp.ToolCallStatusUpdate{
 		SessionUpdate: acp.UpdateTypeToolCallUpdate,
 		ToolCallID:    tc.ID,
@@ -3088,7 +3111,6 @@ func (a *Agent) currentToolDefinitions(mode string) []llm.ToolDefinition {
 // the parent's model bound what the parent is shown, not what a child on
 // another model is.
 func (a *Agent) sessionToolDefinitions(mode string) []llm.ToolDefinition {
-	toolSet := ToolSetForMode(mode)
 	available := a.registry.AllToolDefinitions()
 	if a.configReloader == nil {
 		// Without a runtime reloader the staged config flow cannot commit, so
@@ -3103,7 +3125,7 @@ func (a *Agent) sessionToolDefinitions(mode string) []llm.ToolDefinition {
 		}
 		available = filtered
 	}
-	defs := FilterToolDefinitions(available, toolSet)
+	defs := a.modeToolDefinitions(mode, available)
 	if a.workspaceSwitcher == nil || a.subagent != nil {
 		filtered := defs[:0]
 		for _, def := range defs {
@@ -3113,7 +3135,7 @@ func (a *Agent) sessionToolDefinitions(mode string) []llm.ToolDefinition {
 		}
 		defs = filtered
 	}
-	if modeOffersMCP(mode) {
+	if a.modeAllowsMCP(mode) {
 		defs = append(defs, mcpToolDefinitions(a.state.GetMCPClients(), a.state.GetMCPToolFilter())...)
 	}
 	if a.subagent != nil {

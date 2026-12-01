@@ -29,6 +29,8 @@ export type ToolViewProps = {
   resultText?: string | undefined;
   fullResultText?: string | undefined;
   resultWasTruncated?: boolean | undefined;
+  display?: unknown;
+  data?: unknown;
   permissionWaiting?: boolean | undefined;
   durationMs?: number | undefined;
   startedAtMs?: number | undefined;
@@ -76,6 +78,8 @@ function RegisteredTool(
             resultWasTruncated:
               props.resultWasTruncated === true &&
               props.fullResultText === undefined,
+            display: props.display,
+            data: props.data,
             permissionWaiting: props.permissionWaiting === true,
             durationMs: props.durationMs ?? null,
             startedAtMs: props.startedAtMs ?? null,
@@ -91,6 +95,8 @@ function RegisteredTool(
       props.resultText,
       props.fullResultText,
       props.resultWasTruncated,
+      props.display,
+      props.data,
       props.permissionWaiting,
       props.durationMs,
       props.startedAtMs,

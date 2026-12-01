@@ -18,6 +18,7 @@ import (
 
 	"github.com/EvilFreelancer/coddy-agent/internal/config"
 	"github.com/EvilFreelancer/coddy-agent/internal/docs"
+	"github.com/EvilFreelancer/coddy-agent/internal/extensions"
 	"github.com/EvilFreelancer/coddy-agent/internal/mention"
 	"github.com/EvilFreelancer/coddy-agent/internal/plans"
 	"github.com/EvilFreelancer/coddy-agent/internal/rules"
@@ -225,11 +226,16 @@ func insertForPath(p string, quoted bool) string {
 // the scheme hints and the top of the workspace.
 func (m *Manager) searchWorkspace(st *State, cwd, q string, limit int, refresh bool, wait time.Duration) MentionSearchResult {
 	idx := mention.DefaultIndexes()
+	home := ""
+	if cfg := m.Cfg(); cfg != nil {
+		home = cfg.Paths.Home
+	}
+	ignored := extensions.WorkspaceIgnoreDirs(home)
 	var snap mention.Snapshot
 	if refresh {
-		snap = idx.Refresh(cwd, wait)
+		snap = idx.Refresh(cwd, wait, ignored)
 	} else {
-		snap = idx.Get(cwd, wait)
+		snap = idx.Get(cwd, wait, ignored)
 	}
 	res := MentionSearchResult{Indexing: snap.Building && len(snap.Entries) == 0, IndexTruncated: snap.Truncated}
 	quoted := false
@@ -242,6 +248,11 @@ func (m *Manager) searchWorkspace(st *State, cwd, q string, limit int, refresh b
 			}
 			items = append(items, MentionCandidate{Kind: MentionKindScheme, Insert: "@" + string(sc) + ":", Label: string(sc) + ":", Detail: schemeHint(sc), Continue: true})
 		}
+		home := ""
+		if cfg := m.Cfg(); cfg != nil {
+			home = cfg.Paths.Home
+		}
+		items = append(items, extensionMentionHints(home, "")...)
 		var top []mention.Entry
 		for _, e := range snap.Entries {
 			if !strings.Contains(strings.TrimSuffix(e.Path, "/"), "/") {
@@ -321,6 +332,11 @@ func (m *Manager) schemePrefixHints(st *State, query string) []MentionCandidate 
 		}
 		out = append(out, MentionCandidate{Kind: MentionKindScheme, Insert: "@" + string(sc) + ":", Label: string(sc) + ":", Detail: schemeHint(sc), Continue: true})
 	}
+	home := ""
+	if cfg := m.Cfg(); cfg != nil {
+		home = cfg.Paths.Home
+	}
+	out = append(out, extensionMentionHints(home, q)...)
 	return out
 }
 
@@ -566,7 +582,7 @@ func (m *Manager) sessionsMentionable(st *State) bool {
 }
 
 // searchScheme lists one kind: "@session:", "@rule:", "@agent:", "@coddy:".
-func (m *Manager) searchScheme(_ context.Context, st *State, cwd string, sc mention.Scheme, q string, limit int, lang string) MentionSearchResult {
+func (m *Manager) searchScheme(ctx context.Context, st *State, cwd string, sc mention.Scheme, q string, limit int, lang string) MentionSearchResult {
 	if sc == mention.SchemeCoddy {
 		return docCandidates(q, limit, lang)
 	}
@@ -578,6 +594,8 @@ func (m *Manager) searchScheme(_ context.Context, st *State, cwd string, sc ment
 		items = m.ruleSchemeCandidates(st, cwd, q)
 	case mention.SchemeAgent:
 		items = m.agentCandidates(cwd)
+	default:
+		items = m.extensionMentionCandidates(ctx, st, cwd, string(sc), q, limit)
 	}
 	q = strings.TrimSpace(q)
 	if q != "" {

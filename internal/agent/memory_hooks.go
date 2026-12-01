@@ -9,6 +9,7 @@ import (
 
 	"github.com/EvilFreelancer/coddy-agent/external/memory"
 	"github.com/EvilFreelancer/coddy-agent/internal/config"
+	"github.com/EvilFreelancer/coddy-agent/internal/extensions"
 	"github.com/EvilFreelancer/coddy-agent/internal/session"
 )
 
@@ -75,7 +76,8 @@ func (a *Agent) memorySpawnVisible(cfg *config.Config) bool {
 // mode: its allowlist is the fixed memory set, and a plan or ask parent's
 // tool policy would empty it; the recall-only set covers the read-only case.
 func (a *Agent) memorySpawnSpec(cfg *config.Config, spec *session.SubagentSpec, prompt *string, parentMode, sessionModel string) {
-	readOnly := parentMode == string(session.ModePlan) || parentMode == string(session.ModeAsk)
+	base := extensions.BaseMode(a.extensionHome(), parentMode)
+	readOnly := base == string(session.ModePlan) || base == string(session.ModeAsk) || base == "empty"
 	spec.Kind = session.SubagentKindMemory
 	spec.Mode = string(session.ModeAgent)
 	spec.PromptTemplate = memory.PromptTemplate(readOnly)

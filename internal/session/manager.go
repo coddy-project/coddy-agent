@@ -19,6 +19,7 @@ import (
 	"github.com/EvilFreelancer/coddy-agent/internal/bgtask"
 	"github.com/EvilFreelancer/coddy-agent/internal/config"
 	"github.com/EvilFreelancer/coddy-agent/internal/docs"
+	"github.com/EvilFreelancer/coddy-agent/internal/extensions"
 	"github.com/EvilFreelancer/coddy-agent/internal/llm"
 	"github.com/EvilFreelancer/coddy-agent/internal/logger"
 	"github.com/EvilFreelancer/coddy-agent/internal/mcp"
@@ -718,14 +719,15 @@ func (m *Manager) makePersist(st *State) func() {
 }
 
 func (m *Manager) sessionResultModes(st *State) *acp.ModeState {
-	return &acp.ModeState{
-		CurrentModeID: string(st.Mode),
-		AvailableModes: []acp.SessionMode{
-			{ID: "agent", Name: "Agent", Description: "Execute tasks with full tool access"},
-			{ID: "plan", Name: "Plan", Description: "Plan and design without code execution"},
-			{ID: "ask", Name: "Ask", Description: "Answer questions with read-only research tools"},
-		},
+	modes := &acp.ModeState{CurrentModeID: string(st.Mode)}
+	for _, offered := range extensions.ListModes(m.activeCfg().Paths.Home) {
+		name := offered.Label["en"]
+		if name == "" {
+			name = offered.ID
+		}
+		modes.AvailableModes = append(modes.AvailableModes, acp.SessionMode{ID: offered.ID, Name: name, Description: offered.Description})
 	}
+	return modes
 }
 
 // ---- acp.Handler implementation ----
@@ -1095,7 +1097,7 @@ func (m *Manager) loadSessionFromDisk(ctx context.Context, params acp.SessionLoa
 	}
 
 	mode := Mode(snap.Meta.Mode)
-	if !IsValidMode(string(mode)) {
+	if !IsValidMode(string(mode)) && !IsExtensionMode(string(mode)) {
 		mode = ModeAgent
 	}
 	st.RestoreMetaWithoutPersist(mode, snap.Meta.SelectedModelID, snap.Meta.SelectedReasoning, snap.Meta.SelectedServiceTier, snap.Meta.AgentMemory)
@@ -1406,7 +1408,7 @@ func (m *Manager) PreviewHTTPSession(sessionID string) (*State, error) {
 	}
 	st := &State{ID: sessionID, CWD: snap.Meta.CWD, SessionDir: snap.Dir, contextWindows: m}
 	mode := Mode(snap.Meta.Mode)
-	if !IsValidMode(string(mode)) {
+	if !IsValidMode(string(mode)) && !IsExtensionMode(string(mode)) {
 		mode = ModeAgent
 	}
 	st.RestoreMetaWithoutPersist(mode, snap.Meta.SelectedModelID, snap.Meta.SelectedReasoning, snap.Meta.SelectedServiceTier, snap.Meta.AgentMemory)
@@ -2472,6 +2474,9 @@ func (m *Manager) sendAvailableSlashCommands(sessionID string, st *State) {
 	}
 	sums := skills.ListSkills(st.GetSkills())
 	builtins := BuiltinCommandRows(m.activeCfg(), st, ActionCommandRows(m.activeCfg()))
+	for _, command := range extensions.ListCommands(m.activeCfg().Paths.Home) {
+		builtins = append(builtins, CommandRow{Name: command.Name, Description: command.Description, Kind: CommandKindAction, Hint: command.Hint})
+	}
 	cmds := make([]acp.AvailableCommand, 0, len(sums)+len(builtins))
 	for _, b := range builtins {
 		cmd := acp.AvailableCommand{Name: b.Name, Description: b.Description}

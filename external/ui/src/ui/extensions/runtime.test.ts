@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { createHash, webcrypto } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import {
   ExtensionRuntime,
   type ExtensionAPI,
@@ -49,6 +50,14 @@ describe("extension lifetime", () => {
     expect(fetch).not.toHaveBeenCalled();
     expect(load).not.toHaveBeenCalled();
   });
+  test("a backend-only v2 package has no browser activation", async () => {
+    setup();
+    const load = vi.fn();
+    const runtime = new ExtensionRuntime(vi.fn(), load);
+    await runtime.reconcile([{ ...entry, api: 2, ui: { entry: "" } }]);
+    expect(load).not.toHaveBeenCalled();
+    expect(fetch).not.toHaveBeenCalled();
+  });
   test("an unsupported required feature fails before the package is read or imported", async () => {
     setup();
     vi.stubGlobal(
@@ -67,6 +76,69 @@ describe("extension lifetime", () => {
     expect(runtime.snapshot().errors.demo).toMatch(/future\.feature/);
     expect(load).not.toHaveBeenCalled();
     expect(fetch).toHaveBeenCalledOnce();
+  });
+  test("assets.bytes returns the exact binary resource", async () => {
+    setup();
+    const wasm = new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0]);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) =>
+        String(url).includes("module.wasm")
+          ? new Response(wasm)
+          : new Response(url.includes("main.css") ? ".demo {}" : source),
+      ),
+    );
+    let api!: ExtensionAPI;
+    const runtime = new ExtensionRuntime(vi.fn(), async () => ({
+      activate(value) {
+        api = value;
+      },
+    }));
+    await runtime.reconcile([entry]);
+    const actual = new Uint8Array(await api.assets.bytes("module.wasm"));
+    expect(actual).toEqual(wasm);
+    expect(fetch).toHaveBeenCalledWith(
+      "/coddy/extensions/demo/assets/module.wasm?sha256=package",
+      { signal: api.signal },
+    );
+    runtime.stop();
+  });
+  test("the WASM UI example loads its archived module and computes the page", async () => {
+    setup();
+    const [main, wasm] = await Promise.all([
+      readFile("../../examples/extensions/wasm-ui/main.js", "utf8"),
+      readFile("../../examples/extensions/wasm-ui/module.wasm"),
+    ]);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) =>
+        String(url).includes("module.wasm")
+          ? new Response(wasm)
+          : new Response(main),
+      ),
+    );
+    const wasmEntry: ExtensionEntry = {
+      ...entry,
+      api: 2,
+      id: "wasm-ui",
+      ui: { entry: "main.js" },
+      entry_sha256: createHash("sha256").update(main).digest("hex"),
+    };
+    const runtime = new ExtensionRuntime(vi.fn(), async () => {
+      const encoded = Buffer.from(main).toString("base64");
+      return import(`data:text/javascript;base64,${encoded}`);
+    });
+    await runtime.reconcile([wasmEntry]);
+    const page = runtime.snapshot().pages[0];
+    expect(page?.title).toBe("WASM demo");
+    const element = document.createElement("div");
+    page?.mount(element, page.api);
+    expect(element.textContent).toBe("2 + 3 = 5");
+    expect(fetch).toHaveBeenCalledWith(
+      expect.stringContaining("/wasm-ui/assets/module.wasm?sha256="),
+      { signal: expect.any(AbortSignal) },
+    );
+    runtime.stop();
   });
   test("every extension gets the theme API of the active theme", async () => {
     setup();

@@ -710,6 +710,8 @@ type coddyToolCallRow struct {
 	ResultTotalLines       int                      `json:"resultTotalLines,omitempty"`
 	PlanSnapshot           []acp.PlanEntry          `json:"planSnapshot,omitempty"`
 	Artifacts              []map[string]interface{} `json:"artifacts,omitempty"`
+	Display                json.RawMessage          `json:"display,omitempty"`
+	Data                   json.RawMessage          `json:"data,omitempty"`
 }
 
 // artifactDTOs describes the shared files of a message for its cards. cwd is
@@ -942,6 +944,8 @@ func (s *Server) coddyToolCallsList(w http.ResponseWriter, r *http.Request) {
 				ordered[i].row.StartedAt = meta.StartedAt
 				ordered[i].row.FinishedAt = meta.FinishedAt
 				ordered[i].row.PlanSnapshot = append([]acp.PlanEntry(nil), meta.PlanSnapshot...)
+				ordered[i].row.Display = meta.Display
+				ordered[i].row.Data = meta.Data
 			}
 			if args, err := session.ReadToolCallArgs(sd, id); err == nil {
 				ordered[i].row.ArgsPreview = previewText(args, 200)

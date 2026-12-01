@@ -108,6 +108,7 @@ export type ExtensionEntry = {
    * the declaration is the vocabulary a later phase enforces. */
   permissions?: readonly string[];
   required_features?: readonly string[];
+  backend?: { type: string; entry: string; abi: number };
   engines?: { coddy?: string };
   ui: { entry: string; styles?: string[]; compat_styles?: string[] };
 };
@@ -130,7 +131,10 @@ export type ExtensionAPI = {
   id: string;
   signal: AbortSignal;
   React: typeof React;
-  assets: { text: (path: string) => Promise<string> };
+  assets: {
+    text: (path: string) => Promise<string>;
+    bytes: (path: string) => Promise<ArrayBuffer>;
+  };
   net: ExtensionNetwork;
   events: ExtensionEventAPI;
   theme: ExtensionThemeAPI;
@@ -549,6 +553,7 @@ export class ExtensionRuntime {
     );
   }
   private async activate(entry: ExtensionEntry) {
+    if (!entry.ui.entry) return;
     // A new attempt replaces the report of the previous one as it starts, so
     // one that succeeds leaves no stale failure on the card. Nothing else has
     // reported for this owner yet: the extension has no registration alive.
@@ -660,7 +665,7 @@ export class ExtensionRuntime {
       id: entry.id,
       signal: controller.signal,
       React,
-      assets: { text: assetText },
+      assets: { text: assetText, bytes: assetBytes },
       net: extensionNetwork(entry.id, entry.sha256, controller.signal),
       events: {
         on: (type, listener) =>

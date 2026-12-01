@@ -48,6 +48,9 @@ func (s *Server) coddyInfoGet(w http.ResponseWriter, _ *http.Request) {
 		"hostname":       host,
 		"permissionMode": permissionMode,
 		"toolsets":       toolsets,
+		"extension_features": []string{
+			"assets.bytes", "backend.wazero", "tools.v1", "modes.v1", "commands.v1", "mentions.v1", "prompt.context", "events.v1", "host.llm",
+		},
 	}
 	// Whether this home records usage at all. The rail asks before any
 	// statistics route, so the page it offers is one the server would answer.

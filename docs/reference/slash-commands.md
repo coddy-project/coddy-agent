@@ -33,6 +33,7 @@ The built-in commands on each surface and how skills become commands. A slash co
 | `/context` | Telegram, Pachca | The context window usage of the chat's session by category. | [Telegram gateway](../surfaces/gateway.md#commands) |
 | `/clear` | Telegram, Pachca | Starts a new session for the chat (in a group the bots take it from their admins only, like the settings commands); the old one stays on disk. In Telegram `/resume` brings it back; Pachca has no `/resume`, and the web UI or the console continues it. | [Telegram gateway](../surfaces/gateway.md#session-lifecycle), [Pachca gateway](../surfaces/pachca.md#commands) |
 | `/<skill>` | console, web UI, ACP editors, `POST /v1/responses` | Runs a skill: the full `SKILL.md` body is written into the message that invokes it, as an attachment after the typed text, and later turns replay it. | [Skills](../features/skills.md#how-skills-are-applied) |
+| `/<extension-command>` | console, web UI, ACP editors, `POST /v1/responses` | Runs a v2 extension command through its WASM backend. The response can show a message, start a prompt or switch to a registered mode. Names are declared in `contributes.commands[]` and use the extension id as a prefix. | [Extensions API v2](../features/extensions.md#extensions-api-v2) |
 
 Four boundaries follow from the code:
 

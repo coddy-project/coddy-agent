@@ -114,11 +114,11 @@ export const messagesEn: Record<string, string> = {
   "extensions.title": "Extensions",
   "extensions.originalToolDetails": "Original tool details",
   "extensions.close": "Close",
-  "extensions.description": "JavaScript pages and actions",
+  "extensions.description": "JavaScript UI and server backends",
   "extensions.lead":
-    "Install a ZIP containing a single JavaScript bundle and optional CSS and HTML. Packages are stored on this server. Installation leaves them disabled.",
+    "Install a ZIP containing JavaScript UI, a WASM backend, or both. Packages are stored on this server. Installation leaves them disabled.",
   "extensions.risk":
-    "Enable extensions at your own risk. Their JavaScript can access chats, credentials and server APIs, and send HTTP requests from the Coddy server to local and external services. Only enable code you trust. Extensions are not sandboxed.",
+    "Enable extensions only when you trust them. JavaScript UI runs without sandboxing and can access chats, credentials and server APIs. A WASM backend runs on the Coddy server with the capabilities declared by the package.",
   "extensions.install": "Install ZIP",
   "extensions.refresh": "Refresh",
   "extensions.tooLarge": "The ZIP must be no larger than 8 MiB.",
@@ -141,7 +141,9 @@ export const messagesEn: Record<string, string> = {
   "extensions.removeTitle": "Remove {name}?",
   "extensions.manage": "Manage extensions…",
   "extensions.format":
-    "ZIP format: manifest.json at the root; api: 1, id, name, version and ui.entry. The entry is one ES module exporting activate(coddy), with no relative imports. Optional ui.styles lists CSS files. JavaScript loading requires HTTPS or localhost.",
+    "ZIP format: manifest.json at the root with api 1 or 2. API 1 uses a JavaScript ui.entry. API 2 may add backend.type wazero, a .wasm entry and static tools, modes, commands or mention providers. JavaScript loading requires HTTPS or localhost.",
+  "extensions.backend": "Backend: {type}",
+  "extensions.permissions": "Server capabilities: {list}",
   "stats.durationSeconds": "{seconds}s",
   "stats.durationMinutes": "{minutes}m",
   "stats.source.console": "Console",

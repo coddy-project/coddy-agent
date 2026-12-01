@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -31,6 +32,32 @@ func archive(t *testing.T, files map[string]string) []byte {
 
 func fixture(t *testing.T) []byte {
 	return archive(t, map[string]string{"manifest.json": `{"api":1,"id":"demo","name":"Demo","version":"1.0","ui":{"entry":"main.js","styles":["style.css"]}}`, "main.js": "export function activate(coddy) {}", "style.css": ".demo {}"})
+}
+
+func TestManifestAPICompatibility(t *testing.T) {
+	for _, tc := range []struct {
+		api  int
+		ok   bool
+		want string
+	}{
+		{api: 1, ok: true},
+		{api: 2, ok: true},
+		{api: 3, want: "extension api 3 is not supported"},
+		{api: 40, want: "extension api 40 is not supported"},
+		{api: 0, want: "expected api 1 or 2"},
+		{api: -1, want: "expected api 1 or 2"},
+	} {
+		t.Run(fmt.Sprintf("api_%d", tc.api), func(t *testing.T) {
+			manifest := fmt.Sprintf(`{"api":%d,"id":"demo","name":"Demo","version":"1","ui":{"entry":"main.js"}}`, tc.api)
+			_, err := NewStore(t.TempDir()).Install(archive(t, map[string]string{"manifest.json": manifest, "main.js": "export {}"}))
+			if tc.ok && err != nil {
+				t.Fatal(err)
+			}
+			if !tc.ok && (err == nil || !strings.Contains(err.Error(), tc.want)) {
+				t.Fatalf("error = %v, want substring %q", err, tc.want)
+			}
+		})
+	}
 }
 
 func TestLifecycle(t *testing.T) {

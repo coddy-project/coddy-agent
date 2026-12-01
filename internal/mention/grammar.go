@@ -36,14 +36,23 @@ const (
 // Schemes lists the meta schemes in the order a picker offers them.
 var Schemes = []Scheme{SchemeSession, SchemeRule, SchemeAgent, SchemeCoddy}
 
-// ParseScheme reports whether s names a meta scheme.
+// ParseScheme reports whether s names a built-in or extension meta scheme.
 func ParseScheme(s string) (Scheme, bool) {
 	for _, sc := range Schemes {
 		if s == string(sc) {
 			return sc, true
 		}
 	}
-	return "", false
+	if s == "" || s[0] < 'a' || s[0] > 'z' {
+		return "", false
+	}
+	for i := 1; i < len(s); i++ {
+		c := s[i]
+		if c != '-' && (c < 'a' || c > 'z') && (c < '0' || c > '9') {
+			return "", false
+		}
+	}
+	return Scheme(s), true
 }
 
 // Range is a 1-based inclusive line range. The zero value is the whole file.

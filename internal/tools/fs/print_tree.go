@@ -89,7 +89,7 @@ func executePrintTree(_ context.Context, argsJSON string, env *tooling.Env) (str
 	b.WriteString(root)
 	b.WriteByte('\n')
 	count := 0
-	truncated := walkTree(&b, root, "", depth, store, env.ReadPathAllowed, &count)
+	truncated := walkTree(&b, root, "", depth, store, env.ReadPathAllowed, &count, env.WorkspaceIgnoreDirs)
 	out := strings.TrimRight(b.String(), "\n")
 	if truncated {
 		out += fmt.Sprintf("\n\n(truncated at %d entries)", printTreeMaxEntries)
@@ -99,7 +99,7 @@ func executePrintTree(_ context.Context, argsJSON string, env *tooling.Env) (str
 
 // walkTree renders the children of dir with the given line prefix, descending up
 // to depthLeft more levels. It returns true when the entry cap was reached.
-func walkTree(b *strings.Builder, dir, prefix string, depthLeft int, store string, allowPath func(string) bool, count *int) bool {
+func walkTree(b *strings.Builder, dir, prefix string, depthLeft int, store string, allowPath func(string) bool, count *int, ignored map[string]bool) bool {
 	if depthLeft <= 0 {
 		return false
 	}
@@ -119,7 +119,7 @@ func walkTree(b *strings.Builder, dir, prefix string, depthLeft int, store strin
 			continue
 		}
 		if e.IsDir() {
-			if _, skip := printTreeSkipDirs[e.Name()]; skip {
+			if _, skip := printTreeSkipDirs[e.Name()]; skip || ignored[e.Name()] {
 				continue
 			}
 		}
@@ -153,7 +153,7 @@ func walkTree(b *strings.Builder, dir, prefix string, depthLeft int, store strin
 		b.WriteString(name)
 		b.WriteByte('\n')
 		if e.IsDir() {
-			if walkTree(b, filepath.Join(dir, e.Name()), childPrefix, depthLeft-1, store, allowPath, count) {
+			if walkTree(b, filepath.Join(dir, e.Name()), childPrefix, depthLeft-1, store, allowPath, count, ignored) {
 				return true
 			}
 		}

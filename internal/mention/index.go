@@ -54,15 +54,56 @@ func SkippedDir(name string) bool { return skippedDirs[name] }
 // caches. Folders
 // are listed too, derived from the files they hold. At most limit entries are
 // returned; truncated says the tree held more.
-func BuildIndex(ctx context.Context, root string, limit int) (entries []Entry, source string, truncated bool, err error) {
+func BuildIndex(ctx context.Context, root string, limit int, ignored ...map[string]bool) (entries []Entry, source string, truncated bool, err error) {
 	if limit <= 0 {
 		limit = MaxIndexEntries
 	}
 	if files, trunc, gitErr := gitListFiles(ctx, root, limit); gitErr == nil {
+		files = withoutIgnoredDirs(files, firstIgnoredDirs(ignored))
 		return withDirs(files, limit), SourceGit, trunc, nil
 	}
-	entries, truncated, err = walkListFiles(ctx, root, limit)
+	entries, truncated, err = walkListFiles(ctx, root, limit, ignored...)
 	return entries, SourceWalk, truncated, err
+}
+
+func firstIgnoredDirs(ignored []map[string]bool) map[string]bool {
+	if len(ignored) == 0 {
+		return nil
+	}
+	return ignored[0]
+}
+
+func ignoredDirPath(name string, ignored map[string]bool) bool {
+	for _, part := range strings.Split(filepath.ToSlash(name), "/") {
+		if ignored[part] {
+			return true
+		}
+	}
+	return false
+}
+
+func withoutIgnoredDirs(files []string, ignored map[string]bool) []string {
+	if len(ignored) == 0 {
+		return files
+	}
+	kept := files[:0]
+	for _, name := range files {
+		if !ignoredDirPath(name, ignored) {
+			kept = append(kept, name)
+		}
+	}
+	return kept
+}
+
+func ignoredDirsKey(ignored map[string]bool) string {
+	names := make([]string, 0, len(ignored))
+	for name, skip := range ignored {
+		if skip {
+			names = append(names, name)
+		}
+	}
+	sort.Strings(names)
+	return strings.Join(names, "\x00")
 }
 
 // ListGitFolder lists dir as git offers it at this moment: tracked files and
@@ -198,7 +239,8 @@ func withDirs(files []string, limit int) []Entry {
 
 // walkListFiles walks root breadth-first enough to be fair: WalkDir's lexical
 // order, capped by entry count, with the skipped folders pruned.
-func walkListFiles(ctx context.Context, root string, limit int) ([]Entry, bool, error) {
+func walkListFiles(ctx context.Context, root string, limit int, ignored ...map[string]bool) ([]Entry, bool, error) {
+	ignoredDirs := firstIgnoredDirs(ignored)
 	var out []Entry
 	truncated := false
 	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
@@ -227,7 +269,7 @@ func walkListFiles(ctx context.Context, root string, limit int) ([]Entry, bool, 
 		if d.IsDir() {
 			// Without git to say what is ignored, a hidden folder (.cache,
 			// .local, .idea) is somebody's state, not the project.
-			if skippedDirs[name] || strings.HasPrefix(name, ".") {
+			if skippedDirs[name] || ignoredDirs[name] || strings.HasPrefix(name, ".") {
 				return filepath.SkipDir
 			}
 			out = append(out, Entry{Path: rel + "/", Dir: true})
@@ -305,29 +347,31 @@ func (c *IndexCache) now() time.Time {
 // Get returns the index of root. The first call for a root waits up to wait
 // for the first build and returns whatever is there by then; every later call
 // returns at once.
-func (c *IndexCache) Get(root string, wait time.Duration) Snapshot {
-	return c.get(root, wait, false)
+func (c *IndexCache) Get(root string, wait time.Duration, ignored ...map[string]bool) Snapshot {
+	return c.get(root, wait, false, ignored...)
 }
 
 // Refresh is Get that starts a rebuild even when the last build is fresh.
-func (c *IndexCache) Refresh(root string, wait time.Duration) Snapshot {
-	return c.get(root, wait, true)
+func (c *IndexCache) Refresh(root string, wait time.Duration, ignored ...map[string]bool) Snapshot {
+	return c.get(root, wait, true, ignored...)
 }
 
-func (c *IndexCache) get(root string, wait time.Duration, force bool) Snapshot {
+func (c *IndexCache) get(root string, wait time.Duration, force bool, ignored ...map[string]bool) Snapshot {
 	root = filepath.Clean(root)
+	ignoredDirs := firstIgnoredDirs(ignored)
+	cacheKey := root + "\x00" + ignoredDirsKey(ignoredDirs)
 	c.mu.Lock()
 	now := c.now()
 	c.evictIdleLocked(now)
-	ri := c.roots[root]
+	ri := c.roots[cacheKey]
 	if ri == nil {
 		ri = &rootIndex{}
-		c.roots[root] = ri
+		c.roots[cacheKey] = ri
 	}
 	ri.lastUsed = now
 	stale := !ri.built || force || now.Sub(ri.snap.BuiltAt) >= ri.ttl
 	if stale && !ri.building {
-		c.startBuildLocked(root, ri)
+		c.startBuildLocked(root, ri, ignoredDirs)
 	}
 	snap := ri.snap
 	snap.Building = ri.building
@@ -348,14 +392,14 @@ func (c *IndexCache) get(root string, wait time.Duration, force bool) Snapshot {
 	return snap
 }
 
-func (c *IndexCache) startBuildLocked(root string, ri *rootIndex) {
+func (c *IndexCache) startBuildLocked(root string, ri *rootIndex, ignored map[string]bool) {
 	ri.building = true
 	ri.done = make(chan struct{})
 	done := ri.done
 	build := c.Build
 	if build == nil {
 		build = func(ctx context.Context, root string) ([]Entry, string, bool, error) {
-			return BuildIndex(ctx, root, MaxIndexEntries)
+			return BuildIndex(ctx, root, MaxIndexEntries, ignored)
 		}
 	}
 	go func() {

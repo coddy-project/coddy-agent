@@ -1,8 +1,8 @@
-# JavaScript extensions
+# Extensions
 
 The web UI can load operator-installed JavaScript extensions. Open **Extensions** in the navigation menu, or **Settings → Extensions**, to install a ZIP and switch extensions on or off.
 
-An extension can add pages, panels and menu actions, process incoming turn data, observe lifecycle events and every stream frame, render tool calls and transcript rows, decorate permission prompts, paint with and override the app's theme colours, translate its own strings, add fields and sections to Settings and narrow the session list. This first version covers the browser UI. Native executables, agent tools, composer controls and marketplaces from the [extension issue](https://github.com/coddy-project/coddy-agent/issues/347) and [expanded specification](https://gist.github.com/hijera/95b016e1721608e8c3974fe3b80e29dc) are not implemented.
+An extension can add pages, panels and menu actions, process incoming turn data, observe lifecycle events and every stream frame, render tool calls and transcript rows, decorate permission prompts, paint with and override the app's theme colours, translate its own strings, add fields and sections to Settings and narrow the session list. The browser UI is available in both API versions. API v2 also runs WASM backends with agent tools, modes, commands, mentions and host capabilities. Native executables and marketplaces from the [extension issue](https://github.com/coddy-project/coddy-agent/issues/347) and [expanded specification](https://gist.github.com/hijera/95b016e1721608e8c3974fe3b80e29dc) are not implemented.
 
 Start with [Your first JavaScript extension](../tutorials/first-extension.md) for a short walkthrough, or use the [example index](https://github.com/coddy-project/coddy-extentions/blob/main/README.md).
 
@@ -52,7 +52,7 @@ The id uses lowercase ASCII letters, digits and hyphens, starts with a letter an
 
 Before the first app render, the browser fetches the enabled packages' `ui.styles` and the legacy engine's `ui.compat_styles` and installs them. Activation adopts the same nodes later, so nothing flashes or loads twice. This gate waits for CSS only, never for JavaScript evaluation or `activate()`; a stalled or broken asset gives up after five seconds and is reported on the extension card instead of holding the app off the screen.
 
-The optional top-level `permissions` lists the scopes the package declares: `ui.page`, `ui.alter`, `sessions.read`, `sessions.assets.write`, `sessions.title`, `sessions.prompt`, `workspace.switch`, `events.publish`, `ide.actions`, `kv`, `config.read`, `config.write` and `llm.complete`. The vocabulary is closed - at most 32 dotted lowercase names, and an unknown one is refused at install. Enablement stays the authority gate: the declaration is the vocabulary a later phase enforces, and nothing checks the code against it today.
+The optional top-level `permissions` lists the scopes the package declares: `ui.page`, `ui.alter`, `sessions.read`, `sessions.assets.write`, `sessions.title`, `sessions.prompt`, `workspace.switch`, `workspace.read`, `workspace.write`, `process.exec`, `net.fetch`, `events.publish`, `ide.actions`, `kv`, `config.read`, `config.write` and `llm.complete`. The vocabulary is closed - at most 32 dotted lowercase names, and an unknown one is refused at install. Enablement stays the authority gate for browser code; v2 backend host calls also check these scopes and the calling tool's `uses`.
 
 `required_features` names the API capabilities the package needs, such as `composer.controls`, `stream.text`, `providers.upsert` or `theme.color`. `engines.coddy` holds space-separated semver comparisons, for example `>=1.4.23 <2.0.0`. Coddy checks both before it reads or imports the module. A missing feature or an incompatible host leaves an actionable error in Settings and runs no package code.
 
@@ -564,6 +564,97 @@ From `stream-tools` in a clone of the [coddy-extentions repository](https://gith
 python -m zipfile -c stream-tools.zip manifest.json main.js
 ```
 
+## Extensions API v2
+
+API v2 adds server-side WASM backends, agent tools, custom modes, commands, mention providers and turn context. A package may be manifest-only, UI-only, backend-only or combine both sides. API 1 packages keep the existing browser behavior. A package with `api` 3 or higher is refused at installation with an unsupported-version error.
+
+![Extensions v2 package, backend runtime and browser WebAssembly paths](../assets/diagrams/extensions-v2.png)
+
+*Static validation, wazero compilation, capability checks and frontend WebAssembly use the same approved ZIP.*
+
+![Extensions v2 packages in Settings](../assets/extensions/extensions-v2-settings-dark-1280.png)
+
+*Manifest-only, backend and browser packages share the same enable and approval lifecycle; only a package with a backend shows its runtime.*
+
+A backend package names a WebAssembly file of the same ZIP:
+
+```json
+{
+  "api": 2,
+  "id": "demo",
+  "name": "Demo backend",
+  "version": "1.0.0",
+  "backend": { "type": "wazero", "entry": "backend.wasm", "abi": 1 },
+  "permissions": ["kv", "workspace.read"],
+  "contributes": {
+    "tools": [
+      {
+        "name": "demo_echo",
+        "description": "Return data computed by the backend",
+        "input_schema": { "type": "object" },
+        "modes": ["agent", "plan", "demo/review"],
+        "effect": "read",
+        "uses": ["workspace.read"],
+        "requires_permission": false,
+        "kind": "read"
+      }
+    ],
+    "modes": [
+      {
+        "id": "demo/review",
+        "base": "ask",
+        "label": { "en": "Demo review", "ru": "Demo-ревью" },
+        "tools": ["demo_echo"],
+        "prompt": { "file": "review.md", "inherit": true }
+      }
+    ]
+  }
+}
+```
+
+The manifest is validated before any WASM executes. Tool names use the extension id as a snake_case prefix and cannot contain the MCP separator `__`. A mode id is `<extension-id>/<name>` and uses `agent`, `plan`, `ask` or `empty` as its base. `empty` starts without built-in tools, MCP or subagents; the mode's own `tools` list defines its set. A custom prompt can append to the base prompt or replace the base text of that custom mode. Host identity, project instructions and safety blocks remain mandatory. A disabled custom mode falls back to read-only `ask`.
+
+A tool listed in a built-in `modes` array adds only itself. An extension cannot remove or replace a built-in tool, change the permission engine, replace the ReAct loop or override a built-in command. Definitions and the execution-time mode check use the same resolved set. Toolsets and subagent restrictions still narrow it afterwards.
+
+The backend answers `tool.call` with JSON containing `content`, optional `is_error`, `display`, `data` and `images`. `content` is the standalone text the model and every surface read. `display` supports UI-specific data, while `data` is opaque JSON for the extension's registered tool renderer. Both survive a reload through the tool-call store. Images use base64 and the ordinary session-asset and multimodal checks. The host applies the usual output limits.
+
+Other backend operations are `command.run`, `prompt.context`, `mention.search`, `mention.resolve`, `event.notify`, `extension.request` and `http.request`. Prompt context travels in the trailing ephemeral turn-context message, never in the cached system prompt or the stored user message. A resolved mention is persisted with the message like any other mention. Commands can return `message`, `prompt` or `mode`. Custom HTTP APIs live at `/coddy/extensions/{id}/api/{path}` and require the enabled package digest. `/coddy/modes` lists every mode, and `/coddy/extensions-events` provides backend and file-edit events over SSE.
+
+### Backend host capabilities
+
+The module has no ambient filesystem, process, network or credential access. `permissions` grant host operations; `uses` narrows them again for one tool call. Available groups include `workspace.read`, `workspace.write`, `workspace.switch`, `process.exec`, `net.fetch`, `sessions.read`, `sessions.prompt`, `sessions.title`, `sessions.assets.write`, `kv`, `events.publish`, `llm.complete`, `ide.actions` and `config.read`.
+
+`grants.process.exec.programs` is a required allowlist for process execution. Programs run directly with an argument array, not through a shell, and return binary-safe base64 stdout and stderr. `grants.workspace.write.globs` can limit writes to paths such as `**/*.md`. Filesystem operations stay in the workspace and use rooted paths. `contributes.workspace.ignore_dirs` prunes directories by name from workspace mentions, `print_tree`, `glob` and `grep`. KV values are JSON, at most 64 KiB, stored per extension under the Coddy home. `llm.complete` supports chat and raw completion on providers that implement it, with model selection, stop sequences and a private timeout; provider credentials and proxy settings stay in Coddy.
+
+These scopes constrain the WASM backend only. JavaScript UI still runs in the application origin with the risk described above; backend sandboxing does not turn same-origin JavaScript into a permission boundary.
+
+### WASM ABI and compilation
+
+The ABI is versioned separately as `backend.abi: 1`. The guest exports `memory`, `coddy_alloc(size)` and `coddy_invoke(pointer, length)`. The host imports `coddy.host_call(pointer, length)`. Invocation and host-call payloads are JSON with bounded binary data. SDKs hide allocation and the packed pointer/length result from extension authors.
+
+Coddy uses `wazero` with its compiler where the platform supports it and the interpreter elsewhere. `CompileModule` performs AOT compilation into machine code of the current OS and architecture. The compilation cache under `<home>/extensions/.wazero-cache` is shared across calls and persisted between restarts. It is tied to the platform and `wazero` version; it is not a portable bytecode artifact and is not part of the extension package. There is no separate build step or user action. The first uncached call pays compilation, later calls reuse it. Each invocation has a separate runtime, a 64 MiB memory limit, cancellation and the tool's timeout.
+
+### WebAssembly in the browser
+
+`coddy.assets.bytes(path)` returns the exact enabled package resource as an `ArrayBuffer`, alongside `assets.text()`. Use it directly with the browser's WebAssembly API:
+
+```js
+export async function activate(coddy) {
+  const bytes = await coddy.assets.bytes("module.wasm");
+  const { instance } = await WebAssembly.instantiate(bytes, {});
+  coddy.ui.registerPage({
+    id: "wasm-demo",
+    title: "WASM demo",
+    mount(element) {
+      element.textContent = `2 + 3 = ${instance.exports.add(2, 3)}`;
+    },
+  });
+}
+```
+
+No manifest key is needed for a frontend `.wasm` file. The complete `wasm-ui` example is under `examples/extensions/wasm-ui`; `wasm-backend` and the manifest-only `debug-mode` show the other package forms.
+
+
 ## Gaps for alternative interfaces
 
 An alternative interface built as an extension - the `ok-coddy` panel after the coddy-duck-prototype - draws its own surfaces, reads the theme layer, observes the live stream, and reaches the network, the configuration and the hook slots. What the API still owes such an interface is listed below by area. Every item marks where the work lands: **frontend** is the SPA layer of the SDK (wrappers, placements and registries over routes the server already serves), and **host** is Go and server work. Most of the conversation surface is frontend: the endpoints exist and the SPA already calls them.
@@ -605,7 +696,7 @@ These ship as `coddy.nav`, `coddy.chat`, `openModal`/`openOverlay`, `takeOverShe
 
 Reading, stopping and clearing tasks and answering permission prompts ship as `coddy.tasks` and `coddy.chat.answerPermission`; an agent's own tools, spawning a subagent and handling a call from the interface stay with the host.
 
-- **Own agent tools** (`manifest.tools[]` with execution in the ReAct loop) - host;
+- **Own agent tools** (`contributes.tools[]` with execution in the ReAct loop) - ship in the v2 WASM backend;
 - **A say in tool execution** - allow, deny or handle a call from the UI, the browser side of the PreToolUse `handled` outcome - host;
 - **Subagents** - spawn, observe, approve - host;
 - **Background tasks as an API** - list, stop, read output - frontend.
@@ -646,14 +737,14 @@ Token contract version `1` pins both the keys `theme.tokens()` returns and the n
 
 ### Trust
 
-- **Enforcement of `permissions`** - scopes are declared and not checked; enablement is the whole gate - host;
+- **Enforcement of `permissions`** - backend host calls check scopes and per-tool `uses`; the same-origin JavaScript UI remains outside that boundary - host;
 - **Revocation without a reload** - frontend for the cooperative part, host for isolation;
 - **Sandboxed rendering** - the specification's later iframe option - frontend architecture.
 
 ### Platforms
 
 - **The IDE action bridge** (`ide.actions`) - open a file, a terminal, a notification in the editor; `coddy.host.request` already carries the call and its answer, the shape the IDE tool-delegation bridge speaks - the contract is missing, the pieces are not;
-- **Console, Telegram and `coddy -p`** - extensions are a browser surface only - host;
+- **Console, Telegram and `coddy -p`** - v2 backend tools, modes, commands and mentions work there; UI contributions remain browser-only - host;
 - **Native executables and marketplaces** - the later phases of the specification - host.
 
 Each of these lands with the phase of the specification that owns it. The frontend-marked conversation items are the ones that turn an interface mock into a working client.
@@ -662,6 +753,6 @@ Each of these lands with the phase of the specification that owns it. The fronte
 
 - `ext_frame` rows are live only. They are never persisted, and a later history read replaces them with the original data.
 - `host.capabilities()` names honoured manifest permissions, while `host.info()` reports the SDK and Coddy versions and the feature contract. Compatibility checks run before module import.
-- A declared `permissions` list is vocabulary, not enforcement: every scope, `ui.alter` included, is declared but not yet checked, and enablement stays the authority gate. `ide.actions` is reserved for an IDE action bridge that no build honours yet.
+- Backend `permissions`, grants and per-tool `uses` are enforced by the host. UI declarations do not sandbox same-origin JavaScript. `ide.actions` uses the host request bridge and the extension event stream.
 - One panel is open at a time, whatever extension owns it.
 - An anchor box is an empty div the host keeps at a named place, and the host mounts it only while its surface is open: `ui.anchor(name)` is `null` otherwise, and `ui.onAnchor` is how an extension waits for one.

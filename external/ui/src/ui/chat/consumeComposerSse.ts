@@ -81,6 +81,8 @@ type ToolCallStatusUpdate = {
       images?: unknown;
       /** Downloadable files a share_file tool call deliberately shared. */
       artifacts?: unknown;
+      display?: unknown;
+      data?: unknown;
     };
   };
   /** ACP uses `meta`, while Responses streams use `_meta`. */
@@ -106,6 +108,15 @@ function imagesFromToolStatus(u: ToolCallStatusUpdate) {
   if (raw === undefined) return undefined;
   const images = sessionMessageFiles(raw, "");
   return images.length > 0 ? images : undefined;
+}
+
+function structuredResultFromToolStatus(u: ToolCallStatusUpdate) {
+  const display = u._meta?.coddy?.display;
+  const data = u._meta?.coddy?.data;
+  return {
+    ...(display !== undefined ? { display } : {}),
+    ...(data !== undefined ? { data } : {}),
+  };
 }
 
 function artifactsFromToolStatus(u: ToolCallStatusUpdate) {
@@ -1096,6 +1107,7 @@ export async function consumeComposerSseReader(
               ...(todoPlan !== undefined ? { todoPlan } : {}),
               ...(images !== undefined ? { images } : {}),
               ...(artifacts !== undefined ? { artifacts } : {}),
+              ...structuredResultFromToolStatus(u),
             });
             scheduleToolFlush();
           } else {
@@ -1112,6 +1124,7 @@ export async function consumeComposerSseReader(
                 finishedAtMs: now,
                 ...(images !== undefined ? { images } : {}),
                 ...(artifacts !== undefined ? { artifacts } : {}),
+                ...structuredResultFromToolStatus(u),
               });
             } else if (status === "pending") {
               // A pending update is a progress ping (streamed file
@@ -1369,6 +1382,7 @@ export async function consumeComposerSseReader(
               ...(todoPlan !== undefined ? { todoPlan } : {}),
               ...(images !== undefined ? { images } : {}),
               ...(artifacts !== undefined ? { artifacts } : {}),
+              ...structuredResultFromToolStatus(u),
             });
             scheduleToolFlush();
           } else {
@@ -1385,6 +1399,7 @@ export async function consumeComposerSseReader(
                 finishedAtMs: now,
                 ...(images !== undefined ? { images } : {}),
                 ...(artifacts !== undefined ? { artifacts } : {}),
+                ...structuredResultFromToolStatus(u),
               });
             } else if (status === "pending") {
               // A pending update replayed from the tail is a progress ping,

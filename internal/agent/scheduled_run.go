@@ -11,6 +11,7 @@ import (
 
 	"github.com/EvilFreelancer/coddy-agent/internal/bgtask"
 	"github.com/EvilFreelancer/coddy-agent/internal/config"
+	"github.com/EvilFreelancer/coddy-agent/internal/extensions"
 	"github.com/EvilFreelancer/coddy-agent/internal/llm"
 	"github.com/EvilFreelancer/coddy-agent/internal/platform"
 	"github.com/EvilFreelancer/coddy-agent/internal/session"
@@ -101,7 +102,7 @@ func RunScheduledJob(ctx context.Context, cfg *config.Config, rt SubagentRuntime
 	}
 
 	mode := strings.ToLower(strings.TrimSpace(spec.Mode))
-	if !session.IsValidMode(mode) {
+	if !session.IsValidMode(mode) && !session.IsExtensionMode(mode) {
 		mode = string(session.ModeAgent)
 	}
 	perm := strings.TrimSpace(spec.PermissionMode)
@@ -131,7 +132,7 @@ func RunScheduledJob(ctx context.Context, cfg *config.Config, rt SubagentRuntime
 	if cfg.Subagents.EffectiveMaxDepth() <= 0 {
 		exclusions = append(exclusions, tools.ToolSpawnAgent)
 	}
-	connectMCP := scheduledRunDialsMCP(mode, def, spec.MCPServerNames)
+	connectMCP := scheduledRunDialsMCP(mode, def, spec.MCPServerNames, cfg)
 
 	model := strings.TrimSpace(spec.Model)
 	unknownModel := ""
@@ -164,7 +165,11 @@ func RunScheduledJob(ctx context.Context, cfg *config.Config, rt SubagentRuntime
 	runToolset := cfg.ResolveToolset(session.ResolveModelID(cfg, model), "")
 	resolve := func(mcpTools []string) []string {
 		all := append(append([]string(nil), registryNames...), mcpTools...)
-		effective := subagents.EffectiveTools(all, modeToolNames(mode, all), def, exclusions)
+		allowed := append([]string(nil), registryNames...)
+		if (&Agent{cfg: cfg}).modeAllowsMCP(mode) {
+			allowed = append(allowed, mcpTools...)
+		}
+		effective := subagents.EffectiveTools(all, allowed, def, exclusions)
 		if len(narrowToolNamesByToolset(effective, runToolset)) == 0 {
 			return nil
 		}
@@ -265,8 +270,12 @@ func RunScheduledJob(ctx context.Context, cfg *config.Config, rt SubagentRuntime
 // definition only when it can admit a tool of one of them. The tool names are
 // not known before a server is dialed, so the definition is asked about the
 // server (MayAdmitServer), and the run's tool set then narrows by name.
-func scheduledRunDialsMCP(mode string, def *subagents.Definition, servers []string) bool {
-	if !modeOffersMCP(mode) {
+func scheduledRunDialsMCP(mode string, def *subagents.Definition, servers []string, configs ...*config.Config) bool {
+	offers := modeOffersMCP(mode)
+	if len(configs) > 0 {
+		offers = (&Agent{cfg: configs[0]}).modeAllowsMCP(mode)
+	}
+	if !offers {
 		return false
 	}
 	if def == nil {
@@ -286,7 +295,11 @@ func scheduledRunDialsMCP(mode string, def *subagents.Definition, servers []stri
 // with its parent's names.
 func registryToolNamesForMode(cfg *config.Config, mode string) []string {
 	registry := tools.NewRegistryForEnvironment(cfg, platform.CurrentEnvironment())
-	defs := FilterToolDefinitions(registry.AllToolDefinitions(), ToolSetForMode(mode))
+	if cfg != nil {
+		_, _ = extensions.RegisterTools(registry, cfg.Paths.Home, nil)
+	}
+	agent := &Agent{cfg: cfg, registry: registry}
+	defs := agent.modeToolDefinitions(mode, registry.AllToolDefinitions())
 	names := make([]string, 0, len(defs))
 	for _, d := range defs {
 		names = append(names, d.Name)

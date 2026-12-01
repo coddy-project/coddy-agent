@@ -2,6 +2,10 @@
 
 [Design index](../../DESIGN.md)
 
+### Extension tool results
+
+A v2 backend result may carry JSON `display` and `data` beside its model-readable `content`. Live `tool_call_update` frames carry them under `_meta.coddy`; the tool-call list persists the same values in `meta.json`. `ExtensionToolCall` exposes both as frozen UI-only snapshots to the registered renderer. The original details and the model-readable result remain available as the fallback and after a reload. A failed renderer falls back to the built-in card without changing the stored tool result.
+
 ## Components
 
 ### User and assistant messages

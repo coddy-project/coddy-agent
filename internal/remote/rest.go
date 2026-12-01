@@ -200,6 +200,7 @@ func (h *Handler) patchJSON(ctx context.Context, path string, in interface{}) er
 type modelRow struct {
 	ID                 string   `json:"id"`
 	OwnedBy            string   `json:"owned_by"`
+	Profile            bool     `json:"profile,omitempty"`
 	Multimodal         bool     `json:"multimodal,omitempty"`
 	ServiceTierChoices []string `json:"service_tier_choices,omitempty"`
 	ReasoningLevels    []string `json:"reasoning_levels,omitempty"`
@@ -215,6 +216,9 @@ type modelRow struct {
 // provider row may itself be named coddy (a coddy acp agent served as a
 // model). The server knows a profile by its id, and so does this.
 func isProfileModel(row modelRow) bool {
+	if row.Profile {
+		return true
+	}
 	if row.OwnedBy != "coddy" {
 		return false
 	}
@@ -243,10 +247,12 @@ func (h *Handler) ensureModels(ctx context.Context) error {
 		return err
 	}
 	var models []remoteModel
+	var profiles []acp.SessionMode
 	defModel := ""
 	for _, row := range res.Data {
 		if isProfileModel(row) {
-			continue // "agent"/"plan"/"ask" profiles, not selectable backends
+			profiles = append(profiles, acp.SessionMode{ID: row.ID, Name: row.ID})
+			continue
 		}
 		if row.Default && defModel == "" {
 			defModel = row.ID
@@ -273,6 +279,7 @@ func (h *Handler) ensureModels(ctx context.Context) error {
 	h.mu.Lock()
 	h.serverToolsets = info.Toolsets
 	h.models = models
+	h.profiles = profiles
 	// A server that marks no row (agent.model empty, or an older server)
 	// leaves the first backend as the best guess.
 	h.defModel = defModel

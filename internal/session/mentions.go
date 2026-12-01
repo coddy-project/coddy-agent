@@ -289,6 +289,10 @@ func (r *mentionResolver) resolveToken(text string, tok mention.Token) (res *acp
 		res, ok = r.resolveDoc(tok.Ref, typed, r.docLang(text))
 		return res, -1, ok
 	}
+	if tok.Scheme != "" {
+		res, ok = r.resolveExtensionMention(tok, typed)
+		return res, -1, ok
+	}
 	for i, rd := range tok.Readings {
 		// The label is the path as typed, without its quotes or the range
 		// the lines attribute carries: what ForDisplay matches the text by.

@@ -1,0 +1,257 @@
+package extensions
+
+import (
+	"encoding/json"
+	"fmt"
+	"path"
+	"regexp"
+	"strings"
+
+	"github.com/bmatcuk/doublestar/v4"
+)
+
+var contributionNamePattern = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
+var contributionIDPattern = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
+var modeIDPattern = regexp.MustCompile(`^[a-z][a-z0-9-]*/[a-z][a-z0-9-]*$`)
+
+type BackendManifest struct {
+	Type  string `json:"type"`
+	Entry string `json:"entry"`
+	ABI   int    `json:"abi"`
+}
+
+type ToolManifest struct {
+	Name               string          `json:"name"`
+	Description        string          `json:"description"`
+	InputSchema        json.RawMessage `json:"input_schema"`
+	Modes              []string        `json:"modes,omitempty"`
+	Effect             string          `json:"effect,omitempty"`
+	Uses               []string        `json:"uses,omitempty"`
+	RequiresPermission *bool           `json:"requires_permission,omitempty"`
+	Kind               string          `json:"kind,omitempty"`
+	TimeoutSeconds     int             `json:"timeout_seconds,omitempty"`
+}
+
+func (t ToolManifest) PermissionRequired() bool {
+	return t.RequiresPermission == nil || *t.RequiresPermission
+}
+
+type PromptManifest struct {
+	File    string `json:"file,omitempty"`
+	Text    string `json:"text,omitempty"`
+	Inherit *bool  `json:"inherit,omitempty"`
+}
+
+func (p PromptManifest) InheritsBase() bool { return p.Inherit == nil || *p.Inherit }
+
+type ModeManifest struct {
+	ID          string            `json:"id"`
+	Base        string            `json:"base"`
+	Label       map[string]string `json:"label,omitempty"`
+	Description string            `json:"description,omitempty"`
+	Color       string            `json:"color,omitempty"`
+	Tools       []string          `json:"tools,omitempty"`
+	Prompt      PromptManifest    `json:"prompt,omitempty"`
+}
+
+type CommandManifest struct {
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
+	Hint        string `json:"hint,omitempty"`
+}
+
+type MentionManifest struct {
+	Scheme string `json:"scheme"`
+}
+
+type PromptContextManifest struct {
+	Modes []string `json:"modes"`
+}
+
+type WorkspaceManifest struct {
+	IgnoreDirs     []string `json:"ignore_dirs,omitempty"`
+	StatusProvider bool     `json:"status_provider,omitempty"`
+}
+
+type ContributionsManifest struct {
+	Tools         []ToolManifest         `json:"tools,omitempty"`
+	Modes         []ModeManifest         `json:"modes,omitempty"`
+	Commands      []CommandManifest      `json:"commands,omitempty"`
+	Mentions      []MentionManifest      `json:"mentions,omitempty"`
+	Events        []string               `json:"events,omitempty"`
+	PromptContext *PromptContextManifest `json:"prompt_context,omitempty"`
+	Workspace     WorkspaceManifest      `json:"workspace,omitempty"`
+}
+
+type ProcessExecGrant struct {
+	Programs []string `json:"programs,omitempty"`
+}
+
+type WorkspaceWriteGrant struct {
+	Globs []string `json:"globs,omitempty"`
+}
+
+type GrantsManifest struct {
+	ProcessExec    ProcessExecGrant    `json:"process.exec,omitempty"`
+	WorkspaceWrite WorkspaceWriteGrant `json:"workspace.write,omitempty"`
+}
+
+func validateV2(b *bundle) error {
+	m := &b.entry.Manifest
+	if m.Backend.Type != "" || m.Backend.Entry != "" || m.Backend.ABI != 0 {
+		if m.Backend.Type != "wazero" || m.Backend.ABI != 1 || !validPath(m.Backend.Entry) || path.Ext(m.Backend.Entry) != ".wasm" || len(b.files[m.Backend.Entry]) == 0 {
+			return fmt.Errorf("%w: backend must be wazero abi 1 with a nonempty .wasm entry", ErrInvalid)
+		}
+	}
+	backendRequired := len(m.Contributes.Tools) > 0 || len(m.Contributes.Commands) > 0 || len(m.Contributes.Mentions) > 0 || m.Contributes.PromptContext != nil
+	if backendRequired && m.Backend.Type == "" {
+		return fmt.Errorf("%w: tools, commands, mentions, prompt context and workspace providers require a backend", ErrInvalid)
+	}
+	if m.Backend.Type != "" && len(m.Backend.Entry) > 0 && b.entry.EntrySHA256 == "" {
+		b.entry.EntrySHA256 = digest(b.files[m.Backend.Entry])
+	}
+	permissions := map[string]bool{}
+	for _, scope := range m.Permissions {
+		permissions[scope] = true
+	}
+	if permissions["process.exec"] {
+		if len(m.Grants.ProcessExec.Programs) == 0 || len(m.Grants.ProcessExec.Programs) > 32 {
+			return fmt.Errorf("%w: process.exec requires 1-32 allowed programs", ErrInvalid)
+		}
+		for _, program := range m.Grants.ProcessExec.Programs {
+			if strings.TrimSpace(program) == "" || strings.ContainsAny(program, "\x00\r\n") {
+				return fmt.Errorf("%w: invalid process.exec program", ErrInvalid)
+			}
+		}
+	}
+	if len(m.Grants.WorkspaceWrite.Globs) > 32 {
+		return fmt.Errorf("%w: workspace.write accepts at most 32 globs", ErrInvalid)
+	}
+	for _, pattern := range m.Grants.WorkspaceWrite.Globs {
+		if strings.TrimSpace(pattern) == "" {
+			return fmt.Errorf("%w: workspace.write glob cannot be empty", ErrInvalid)
+		}
+		if _, err := doublestar.Match(pattern, "validation"); err != nil {
+			return fmt.Errorf("%w: invalid workspace.write glob %q", ErrInvalid, pattern)
+		}
+	}
+	tools := map[string]bool{}
+	for i := range m.Contributes.Tools {
+		t := &m.Contributes.Tools[i]
+		if !contributionNamePattern.MatchString(t.Name) || strings.Contains(t.Name, "__") || !strings.HasPrefix(t.Name, strings.ReplaceAll(m.ID, "-", "_")+"_") {
+			return fmt.Errorf("%w: tool %q must start with the extension id and use lowercase snake_case without __", ErrInvalid, t.Name)
+		}
+		if tools[t.Name] || strings.TrimSpace(t.Description) == "" {
+			return fmt.Errorf("%w: duplicate tool or empty description: %s", ErrInvalid, t.Name)
+		}
+		tools[t.Name] = true
+		var schema any
+		if err := json.Unmarshal(t.InputSchema, &schema); err != nil {
+			return fmt.Errorf("%w: tool %s input_schema must be JSON", ErrInvalid, t.Name)
+		}
+		if object, ok := schema.(map[string]any); !ok || object["type"] != "object" {
+			return fmt.Errorf("%w: tool %s input_schema must be an object schema", ErrInvalid, t.Name)
+		}
+		if t.Effect == "" {
+			t.Effect = "read"
+		}
+		if t.Effect != "read" && t.Effect != "write" && t.Effect != "execute" {
+			return fmt.Errorf("%w: tool %s has an unknown effect", ErrInvalid, t.Name)
+		}
+		if t.TimeoutSeconds == 0 {
+			t.TimeoutSeconds = 120
+		}
+		if t.TimeoutSeconds < 1 || t.TimeoutSeconds > 3600 {
+			return fmt.Errorf("%w: tool %s timeout_seconds must be 1-3600", ErrInvalid, t.Name)
+		}
+		for _, scope := range t.Uses {
+			if !permissions[scope] {
+				return fmt.Errorf("%w: tool %s uses undeclared permission %s", ErrInvalid, t.Name, scope)
+			}
+		}
+		for _, mode := range t.Modes {
+			if !validModeReference(mode) {
+				return fmt.Errorf("%w: tool %s names invalid mode %s", ErrInvalid, t.Name, mode)
+			}
+		}
+	}
+	modes := map[string]bool{"agent": true, "plan": true, "ask": true, "empty": true}
+	for i := range m.Contributes.Modes {
+		mode := &m.Contributes.Modes[i]
+		if !modeIDPattern.MatchString(mode.ID) || !strings.HasPrefix(mode.ID, m.ID+"/") || modes[mode.ID] {
+			return fmt.Errorf("%w: mode %q must be a unique <extension-id>/<name>", ErrInvalid, mode.ID)
+		}
+		if _, ok := modes[mode.Base]; !ok || mode.Base == "empty" && mode.ID == "" {
+			return fmt.Errorf("%w: mode %s has invalid base %q", ErrInvalid, mode.ID, mode.Base)
+		}
+		modes[mode.ID] = true
+		for _, name := range mode.Tools {
+			if !tools[name] && !contributionNamePattern.MatchString(name) {
+				return fmt.Errorf("%w: mode %s names invalid tool %s", ErrInvalid, mode.ID, name)
+			}
+		}
+		if mode.Prompt.File != "" {
+			if !validPath(mode.Prompt.File) || path.Ext(mode.Prompt.File) != ".md" || len(b.files[mode.Prompt.File]) == 0 {
+				return fmt.Errorf("%w: mode %s prompt must name a nonempty Markdown asset", ErrInvalid, mode.ID)
+			}
+			mode.Prompt.Text = string(b.files[mode.Prompt.File])
+		}
+		if len(mode.Prompt.Text) > 256<<10 {
+			return fmt.Errorf("%w: mode %s prompt exceeds 256 KiB", ErrInvalid, mode.ID)
+		}
+	}
+	commands := map[string]bool{}
+	for _, command := range m.Contributes.Commands {
+		if !contributionIDPattern.MatchString(command.Name) || !strings.HasPrefix(command.Name, m.ID+"-") || commands[command.Name] {
+			return fmt.Errorf("%w: command %q must be a unique <extension-id>-<name>", ErrInvalid, command.Name)
+		}
+		commands[command.Name] = true
+	}
+	mentions := map[string]bool{}
+	for _, mention := range m.Contributes.Mentions {
+		if !contributionIDPattern.MatchString(mention.Scheme) || mentions[mention.Scheme] {
+			return fmt.Errorf("%w: mention scheme %q is invalid or duplicated", ErrInvalid, mention.Scheme)
+		}
+		mentions[mention.Scheme] = true
+	}
+	if m.Contributes.PromptContext != nil {
+		for _, mode := range m.Contributes.PromptContext.Modes {
+			if mode != "*" && !validModeReference(mode) {
+				return fmt.Errorf("%w: prompt context names invalid mode %s", ErrInvalid, mode)
+			}
+		}
+	}
+	for _, event := range m.Contributes.Events {
+		if !knownExtensionEvent(event) {
+			return fmt.Errorf("%w: unknown event subscription %q", ErrInvalid, event)
+		}
+	}
+	if m.Contributes.Workspace.StatusProvider {
+		return fmt.Errorf("%w: workspace.status_provider is reserved for a later API", ErrInvalid)
+	}
+	for _, dir := range m.Contributes.Workspace.IgnoreDirs {
+		if dir == "" || dir == "." || dir == ".." || strings.ContainsAny(dir, "/\\") {
+			return fmt.Errorf("%w: workspace.ignore_dirs accepts directory names only", ErrInvalid)
+		}
+	}
+	return nil
+}
+
+func validModeReference(id string) bool {
+	return id == "agent" || id == "plan" || id == "ask" || modeIDPattern.MatchString(id)
+}
+
+func knownExtensionEvent(event string) bool {
+	switch event {
+	case "session.created", "session.loaded", "session.closed", "session.deleted", "session.viewed",
+		"turn.started", "turn.first_answer", "turn.ended", "tool.finished",
+		"file.edit_proposed", "file.edit_applied", "config.reloaded", "host.shutdown":
+		return true
+	}
+	return strings.HasPrefix(event, "ext.") && isCustomEventName(event)
+}
+
+func isCustomEventName(event string) bool {
+	parts := strings.Split(event, ".")
+	return len(parts) == 3 && parts[0] == "ext" && contributionIDPattern.MatchString(parts[1]) && contributionIDPattern.MatchString(parts[2])
+}

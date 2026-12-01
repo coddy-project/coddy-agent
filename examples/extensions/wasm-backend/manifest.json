@@ -1,0 +1,33 @@
+{
+  "api": 2,
+  "id": "demo",
+  "name": "WASM backend",
+  "version": "1.0.0",
+  "description": "A wazero-backed agent tool and review mode",
+  "backend": { "type": "wazero", "entry": "backend.wasm", "abi": 1 },
+  "contributes": {
+    "tools": [
+      {
+        "name": "demo_echo",
+        "description": "Return a response computed by the WebAssembly backend",
+        "input_schema": { "type": "object" },
+        "modes": ["agent", "plan", "demo/review"],
+        "effect": "read",
+        "requires_permission": false,
+        "kind": "read"
+      }
+    ],
+    "modes": [
+      {
+        "id": "demo/review",
+        "base": "ask",
+        "label": { "en": "WASM review", "ru": "WASM-ревью" },
+        "tools": ["demo_echo"],
+        "prompt": {
+          "text": "Review the workspace read-only and use demo_echo when it helps.",
+          "inherit": true
+        }
+      }
+    ]
+  }
+}

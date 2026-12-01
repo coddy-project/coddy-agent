@@ -118,11 +118,12 @@ export const messagesRu: Record<string, string> = {
   "extensions.title": "Расширения",
   "extensions.originalToolDetails": "Исходные данные вызова инструмента",
   "extensions.close": "Закрыть",
-  "extensions.description": "Страницы и действия на JavaScript",
+  "extensions.description":
+    "Интерфейс на JavaScript и серверные backend-модули",
   "extensions.lead":
-    "Установите ZIP с одним JavaScript-модулем и, при необходимости, CSS и HTML. Пакеты хранятся на этом сервере. После установки расширение выключено.",
+    "Установите ZIP с интерфейсом на JavaScript, backend-модулем WASM или обеими частями. Пакеты хранятся на этом сервере. После установки расширение выключено.",
   "extensions.risk":
-    "Вы включаете расширения на свой страх и риск. Их JavaScript получает доступ к чатам, учётным данным и API сервера, а также отправляет HTTP-запросы с сервера Coddy к локальным и внешним сервисам. Включайте только код, которому доверяете. Расширения работают без изоляции.",
+    "Включайте только расширения, которым доверяете. JavaScript-интерфейс работает без изоляции и получает доступ к чатам, учётным данным и API сервера. WASM-модуль работает на сервере Coddy и использует только возможности, объявленные в пакете.",
   "extensions.install": "Установить ZIP",
   "extensions.refresh": "Обновить список",
   "extensions.tooLarge": "Размер ZIP не должен превышать 8 МиБ.",
@@ -145,7 +146,9 @@ export const messagesRu: Record<string, string> = {
   "extensions.removeTitle": "Удалить {name}?",
   "extensions.manage": "Управление расширениями…",
   "extensions.format":
-    "Формат ZIP: manifest.json в корне; поля api: 1, id, name, version и ui.entry. Точка входа - один ES-модуль с экспортом activate(coddy), без относительных импортов. Необязательное поле ui.styles перечисляет CSS-файлы. Для загрузки JavaScript нужен HTTPS или localhost.",
+    "Формат ZIP: manifest.json в корне, api 1 или 2. Для api 1 задаётся JavaScript ui.entry. Для api 2 можно добавить backend.type wazero, WASM-файл и статические инструменты, режимы, команды или mention-провайдеры. Для загрузки JavaScript нужен HTTPS или localhost.",
+  "extensions.backend": "Backend: {type}",
+  "extensions.permissions": "Возможности на сервере: {list}",
   "stats.durationSeconds": "{seconds} с",
   "stats.durationMinutes": "{minutes} мин",
   "stats.source.console": "Консоль",
