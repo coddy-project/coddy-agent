@@ -291,11 +291,14 @@ func (a *Agent) cachedFoldFits(req []llm.Message) bool {
 	if window <= 0 {
 		return false
 	}
-	room := cachedCompactionOutputRoom
-	if ent := a.cfg.FindModelEntry(a.state.EffectiveModelID(a.cfg)); ent != nil && ent.MaxTokens > 0 {
-		room = ent.MaxTokens
+	return estimateMessagesTokens(req)+a.requestOverhead()+a.compactionOutputRoom(a.state.EffectiveModelID(a.cfg)) <= window
+}
+
+func (a *Agent) compactionOutputRoom(modelID string) int {
+	if ent := a.cfg.FindModelEntry(modelID); ent != nil && ent.MaxTokens > 0 {
+		return ent.MaxTokens
 	}
-	return estimateMessagesTokens(req)+a.requestOverhead()+room <= window
+	return cachedCompactionOutputRoom
 }
 
 // compactionOutcomeLog is the one line a fold writes about how it was made, so

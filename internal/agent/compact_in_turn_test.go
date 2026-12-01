@@ -1155,10 +1155,13 @@ func TestMaybeAutoCompactFoldsTheTurnInProgressWhenNoEarlierTurnExists(t *testin
 	const prompt = "Audit every module and report."
 	st := inTurnSession(t, prompt, 6)
 	provider := &compactCannedProvider{t: t, summary: "the first modules were audited"}
-	ag, logs := overThresholdAgent(t, st, config.Compaction{}, provider)
+	ag, logs := overThresholdAgent(t, st, config.Compaction{Instructions: "keep source dates"}, provider)
 
 	if !ag.maybeAutoCompact(context.Background()) {
 		t.Fatalf("a turn over the threshold with six steps must be folded:\n%s", logs)
+	}
+	if len(provider.requests) == 0 || strings.Count(transcriptText(provider.requests[0]), "keep source dates") != 1 {
+		t.Fatal("automatic fold did not receive the standing instructions once")
 	}
 	window := windowOf(st)
 	if !window[0].CompactionSummary || !strings.HasPrefix(window[0].Content, prompt) {
@@ -1186,10 +1189,13 @@ func TestMaybeAutoCompactStillFoldsEarlierTurnsFirst(t *testing.T) {
 	st := stateOf(t, seededCompactState(t, 3).GetMessages(), fixtureTurn("current prompt", 4, 1, 600))
 	keep := 1
 	provider := &compactCannedProvider{t: t, summary: "the earlier turns"}
-	ag, logs := overThresholdAgent(t, st, config.Compaction{KeepRecentTurns: &keep}, provider)
+	ag, logs := overThresholdAgent(t, st, config.Compaction{KeepRecentTurns: &keep, Instructions: "keep source dates"}, provider)
 
 	if !ag.maybeAutoCompact(context.Background()) {
 		t.Fatalf("did not compact:\n%s", logs)
+	}
+	if len(provider.requests) == 0 || strings.Count(transcriptText(provider.requests[0]), "keep source dates") != 1 {
+		t.Fatal("automatic fold did not receive the standing instructions once")
 	}
 	row := windowOf(st)[0]
 	if !strings.HasPrefix(row.Content, "The earlier conversation was compacted.") {

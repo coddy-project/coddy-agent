@@ -25,6 +25,7 @@ import {
 import { NeuralDeepRegionField } from "./NeuralDeepRegionField";
 import { KimiAuthField } from "./KimiAuthField";
 import { OpenCodeAuthField } from "./OpenCodeAuthField";
+import { MarkdownLineEditor } from "../markdown/MarkdownLineEditor";
 import { ModelField } from "./ModelField";
 import { ModelPicker } from "./ModelPicker";
 import { ProviderModelList } from "./ProviderModelList";
@@ -1215,7 +1216,34 @@ function BuiltinSettingsSection(props: {
             key === "compaction" ||
             key === "supervisor"
           ? (ctx) =>
-              ctx.path === "model" ? (
+              key === "compaction" && ctx.path === "instructions" ? (
+                <div className="settings-row">
+                  <FieldLabel
+                    label={schemaFieldLabel(
+                      key,
+                      ctx.path,
+                      ctx.schema.title,
+                      ctx.path,
+                    )}
+                    description={schemaFieldDesc(
+                      key,
+                      ctx.path,
+                      ctx.schema.description,
+                    )}
+                  />
+                  <MarkdownLineEditor
+                    minRows={4}
+                    aria-label={schemaFieldLabel(
+                      key,
+                      ctx.path,
+                      ctx.schema.title,
+                      ctx.path,
+                    )}
+                    value={String(ctx.value ?? "")}
+                    onChange={ctx.onChange}
+                  />
+                </div>
+              ) : ctx.path === "model" ? (
                 <ModelPicker
                   value={
                     ctx.value === undefined || ctx.value === null
@@ -1369,7 +1397,7 @@ export function objectSectionGroups(
       {
         id: "summary",
         legend: translate("settings.group.compaction.summary"),
-        paths: ["keep_recent_turns", "model"],
+        paths: ["keep_recent_turns", "model", "instructions"],
       },
     ];
   }
