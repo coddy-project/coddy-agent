@@ -3644,9 +3644,7 @@ func (a *Agent) llmProviderInput(rm *config.ResolvedLLM) llm.ProviderInput {
 		DisableStream: !rm.Stream,
 		Timeout:       time.Duration(rm.TimeoutMS) * time.Millisecond,
 		ACP:           rm.ACP,
-		// The opencode gateway routes a conversation and reuses its prompt
-		// cache by a stable per-conversation id; every other provider ignores
-		// it. The session id is that stable value.
+		// OpenCode and Codex use this to keep a stable conversation identity.
 		SessionID: a.state.GetID(),
 	}
 	if st := sessionStatePtr(a.state); st != nil {

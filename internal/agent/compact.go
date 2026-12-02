@@ -768,6 +768,11 @@ func (a *Agent) compactionChain(override, reasoning string) ([]compactionCandida
 		}
 		if err == nil {
 			in := a.llmProviderInput(rm)
+			if in.Type == "codex" {
+				// The flattened transcript is not a continuation of the turn.
+				// cachedFold instead rebuilds from the saved turn input.
+				in.SessionID = ""
+			}
 			// The level asked for goes to every model of the chain that
 			// offers it; a fallback that does not runs at its own.
 			if reasoning != "" && offersReasoning(a.cfg, modelID, reasoning) {
