@@ -15,10 +15,9 @@ import { initLocale } from "./i18n/i18n";
 /**
  * The mode, the model and the reasoning level the composer shows belong to the
  * session on screen. The page keeps one set of selectors for the whole tab, so
- * two things used to let one session's values leave it: a new chat started on
- * the values of the chat just left, and a prompt sent while the opened
- * session's own settings were still being read carried the previous session's
- * values, which the server applies to the session and keeps.
+ * a prompt sent while the opened session's own settings were still being read
+ * used to carry the previous session's values, which the server applied and
+ * kept. New-chat defaults must not replace an opened session's snapshot either.
  */
 
 const ALPHA = "fake/alpha-model";
@@ -311,6 +310,7 @@ beforeEach(() => {
   localStorage.clear();
   document.cookie = "coddy_llm_reasoning=; Path=/; Max-Age=0";
   document.cookie = "coddy_llm_model=; Path=/; Max-Age=0";
+  document.cookie = "coddy_mode=; Path=/; Max-Age=0";
   history.replaceState(null, "", "/");
   fetchMock.mockClear();
   vi.stubGlobal("fetch", fetchMock);
@@ -385,7 +385,7 @@ async function send(text: string) {
   return posted[0]!;
 }
 
-test("a new chat starts in Agent mode, not in the mode of the chat just left", async () => {
+test("a new chat starts in Agent mode when no mode was picked", async () => {
   await mountSession(S_PLAN);
   expect(modePill()).toHaveTextContent("Plan");
 
@@ -397,6 +397,26 @@ test("a new chat starts in Agent mode, not in the mode of the chat just left", a
   const prompt = await send("hello");
   expect(prompt.model).toBe("agent");
   expect(sessions[prompt.sid]?.mode).toBe("agent");
+});
+
+test("a new chat ignores a remembered mode that is no longer available", async () => {
+  document.cookie = "coddy_mode=removed-mode; Path=/";
+  await mountHome();
+  await waitFor(() => expect(modePill()).toHaveTextContent("Agent"));
+});
+
+test("a new chat starts in the mode last picked in the composer", async () => {
+  await mountSession(S_AGENT);
+  await pickMode("Ask");
+  await waitFor(() => expect(modePill()).toHaveTextContent("Ask"));
+
+  fireEvent.click(screen.getByTestId("nav-new-chat"));
+  await settle();
+  expect(modePill()).toHaveTextContent("Ask");
+
+  const prompt = await send("hello");
+  expect(prompt.model).toBe("ask");
+  expect(sessions[prompt.sid]?.mode).toBe("ask");
 });
 
 test("the Back button to the start page leaves the chat's settings behind", async () => {

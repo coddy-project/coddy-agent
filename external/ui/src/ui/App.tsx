@@ -201,6 +201,7 @@ import {
 import { readNavRailCookie, writeNavRailCookie } from "./nav/navRailCookie";
 import { railCloseGuard, useRailScreenEscape } from "./nav/railEscape";
 import { readLlmModelCookie, writeLlmModelCookie } from "./chat/llmModelCookie";
+import { readModeCookie, writeModeCookie } from "./chat/modeCookie";
 import {
   configuredBackendIds,
   isProfileModelRow,
@@ -455,6 +456,19 @@ type ModelInfo = {
 };
 
 const DEFAULT_PROFILE_MODES = ["agent", "plan", "ask"] as const;
+
+function listedProfileModes(rows: readonly ModelInfo[]): string[] {
+  const modes = rows.filter((row) => row.profile).map((row) => row.id);
+  return modes.length > 0 ? modes : [...DEFAULT_PROFILE_MODES];
+}
+
+function pickDefaultModeForNewChat(
+  modes: readonly string[],
+  cookie: string | null,
+): string {
+  const remembered = (cookie || "").trim();
+  return remembered && modes.includes(remembered) ? remembered : "agent";
+}
 
 // SessionContextWindow is the window GET .../stats reports for a session,
 // named with the model it belongs to.
@@ -1349,10 +1363,10 @@ export function App() {
     new Map(),
   );
   const [modelInfos, setModelInfos] = useState<ModelInfo[]>([]);
-  const profileModes = useMemo(() => {
-    const modes = modelInfos.filter((row) => row.profile).map((row) => row.id);
-    return modes.length > 0 ? modes : [...DEFAULT_PROFILE_MODES];
-  }, [modelInfos]);
+  const profileModes = useMemo(
+    () => listedProfileModes(modelInfos),
+    [modelInfos],
+  );
   /**
    * Bumped whenever the server's configuration moved: a settings save here, or a
    * `config_reloaded` event from a swap made elsewhere (the agent's `config_commit`,
@@ -1678,7 +1692,7 @@ export function App() {
   const sessionsLoadingMoreRef = useRef(false);
   const [viewportXL, setViewportXL] = useState(false);
   const [railLabelsWide, setRailLabelsWide] = useState(false);
-  const [mode, setMode] = useState<string>("agent");
+  const [mode, setMode] = useState<string>(() => readModeCookie() ?? "agent");
   /**
    * The viewed session's permission mode and the configuration's one, which
    * it follows until it is switched, the settings changed for the next turns, and the version of the
@@ -3419,6 +3433,9 @@ export function App() {
       const backends = configuredBackendIds(raw);
       setLlmModelIds(backends);
       if (!viewedSessionIdRef.current.trim()) {
+        setMode(
+          pickDefaultModeForNewChat(listedProfileModes(rows), readModeCookie()),
+        );
         setLlmModel(
           pickDefaultLlmModelForNewChat({
             backends,
@@ -4699,11 +4716,11 @@ export function App() {
   }
 
   /**
-   * Puts the composer's selectors back to a new chat's: Agent mode, the default
-   * model and level, the configured permission mode. goHome does it, and so
-   * does every other way to the start screen (the Back button to "#/", a draft
-   * in History) and a session the server does not have: the first message
-   * creates the session with whatever the selectors show.
+   * Puts the composer's selectors back to a new chat's: the remembered mode,
+   * the default model and level, the configured permission mode. goHome does
+   * it, and so does every other way to the start screen (the Back button to
+   * "#/", a draft in History) and a session the server does not have: the
+   * first message creates the session with whatever the selectors show.
    */
   function resetNewChatSettings() {
     // Drop any stashed session selection so its restore effect cannot reapply
@@ -4716,9 +4733,9 @@ export function App() {
     reasoningImpliedRef.current = false;
     // A new chat runs under the configured permission mode until it is changed.
     settingsVersionRef.current = { sid: "", version: 0 };
-    // The mode is one more of the session's settings: the chat left may have
-    // been in Plan or Ask, and a new one is created in the mode shown.
-    setMode("agent");
+    // The last mode picked in this browser is the next chat's default. An
+    // existing session's snapshot restores its own mode without rewriting it.
+    setMode(pickDefaultModeForNewChat(profileModes, readModeCookie()));
     // The start screen's chip names the configured mode again (or a mode
     // picked there): it is derived, so nothing of the session left is shown.
     setPendingPermissionMode("");
@@ -7067,6 +7084,15 @@ export function App() {
     [headers, applySessionSettings],
   );
 
+  const onModeChange = useCallback((next: string) => {
+    const value = next.trim();
+    if (!value) {
+      return;
+    }
+    setMode(value);
+    writeModeCookie(value);
+  }, []);
+
   const onPermissionModeChange = useCallback(
     (next: string) => {
       const pm = next.trim();
@@ -8917,7 +8943,7 @@ export function App() {
                     : {}),
                 }
               : {})}
-            onModeChange={setMode}
+            onModeChange={onModeChange}
             permissionMode={
               sessionId.trim() ? permissionMode : startPermissionMode
             }
