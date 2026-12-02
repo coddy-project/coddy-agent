@@ -14,6 +14,7 @@ import (
 	"github.com/EvilFreelancer/coddy-agent/internal/bgtask"
 	"github.com/EvilFreelancer/coddy-agent/internal/config"
 	"github.com/EvilFreelancer/coddy-agent/internal/docs"
+	"github.com/EvilFreelancer/coddy-agent/internal/extensions"
 	"github.com/EvilFreelancer/coddy-agent/internal/permission"
 	"github.com/EvilFreelancer/coddy-agent/internal/remote"
 	"github.com/EvilFreelancer/coddy-agent/internal/session"
@@ -96,7 +97,10 @@ type printSender struct {
 	wrote  bool
 	// remote suppresses the local bypass fallback: a permission event from a
 	// remote server means its policy wants an explicit answer.
-	remote bool
+	remote         bool
+	patchMessages  map[string]string
+	patchRevisions map[string]uint64
+	patchOrder     []string
 }
 
 func (p *printSender) SendSessionUpdate(_ string, update interface{}) error {
@@ -119,6 +123,24 @@ func (p *printSender) SendSessionUpdate(_ string, update interface{}) error {
 			_, _ = fmt.Fprintln(p.errOut, "[goal] "+note)
 		}
 		return nil
+	case acp.MessagePatchUpdate:
+		if p.patchMessages == nil {
+			p.patchMessages = map[string]string{}
+			p.patchRevisions = map[string]uint64{}
+		}
+		if u.Revision == 0 || u.Revision <= p.patchRevisions[u.MessageID] {
+			return nil
+		}
+		current, err := extensions.ApplyMessagePatches(p.patchMessages[u.MessageID], u.Patches)
+		if err != nil {
+			return nil
+		}
+		if _, exists := p.patchMessages[u.MessageID]; !exists {
+			p.patchOrder = append(p.patchOrder, u.MessageID)
+		}
+		p.patchMessages[u.MessageID] = current
+		p.patchRevisions[u.MessageID] = u.Revision
+		return nil
 	}
 	if chunk, ok := update.(acp.MessageChunkUpdate); ok {
 		if chunk.SessionUpdate == "agent_message_chunk" && chunk.Content.Type == "text" && chunk.Content.Text != "" {
@@ -136,6 +158,24 @@ func (p *printSender) SendSessionUpdate(_ string, update interface{}) error {
 		}
 	}
 	return nil
+}
+
+func (p *printSender) FlushPatches() {
+	for _, id := range p.patchOrder {
+		text := p.patchMessages[id]
+		if text == "" {
+			continue
+		}
+		if !p.wrote {
+			text = strings.TrimLeft(text, "\r\n")
+		}
+		if text == "" {
+			continue
+		}
+		if _, err := io.WriteString(p.out, text); err == nil {
+			p.wrote = true
+		}
+	}
 }
 
 func (p *printSender) RequestPermission(_ context.Context, params acp.PermissionRequestParams) (*acp.PermissionResult, error) {
@@ -249,6 +289,7 @@ func PrintPrompt(ctx context.Context, mgr backend, opts PrintOptions) error {
 		SessionID: res.SessionID,
 		Prompt:    promptBlocks(opts),
 	}, snd, &session.PromptRunOpts{SkipUsagePublish: true, Lang: docs.TurnLangFromEnv(os.Getenv)})
+	snd.FlushPatches()
 	if snd.wrote {
 		_, _ = io.WriteString(opts.Out, "\n")
 	}

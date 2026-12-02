@@ -16,7 +16,6 @@ import (
 	"time"
 
 	"github.com/EvilFreelancer/coddy-agent/internal/acp"
-	"github.com/EvilFreelancer/coddy-agent/internal/extensions"
 	"github.com/EvilFreelancer/coddy-agent/internal/hooks"
 	"github.com/EvilFreelancer/coddy-agent/internal/llm"
 	"github.com/EvilFreelancer/coddy-agent/internal/session"
@@ -487,19 +486,8 @@ func (a *Agent) runNotificationHooks(ctx context.Context, mode, kind string, tc 
 // persisting it. TurnEnd uses that value instead of a transcript index, which
 // an in-turn compaction can invalidate.
 func (a *Agent) addAssistantMessage(msg llm.Message) llm.Message {
-	if a.messageTransformBuffered {
-		transformed, err := extensions.TransformMessage(context.Background(), a.extensionHome(), a.state.GetID(), a.state.GetCWD(), a.state.EffectiveMode(), msg.Content)
-		if err != nil && a.log != nil {
-			a.log.Warn("extension message transform failed; using the last valid text", "error", err)
-		}
-		msg.Content = transformed
-		if msg.Content != "" {
-			_ = a.server.SendSessionUpdate(a.state.GetID(), acp.MessageChunkUpdate{
-				SessionUpdate: acp.UpdateTypeAgentMessageChunk,
-				Content:       acp.ContentBlock{Type: acp.ContentTypeText, Text: msg.Content},
-				MessageID:     acp.MessageID(len(a.state.GetMessages())),
-			})
-		}
+	if a.messageTransforms != nil {
+		msg.Content = a.messageTransforms.Finish(context.Background(), acp.MessageID(len(a.state.GetMessages())), msg.Content)
 	}
 	if strings.TrimSpace(msg.Content) != "" {
 		a.turnEndAssistantText = msg.Content

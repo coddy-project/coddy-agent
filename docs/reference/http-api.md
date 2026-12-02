@@ -25,7 +25,7 @@ The [JavaScript extensions guide](../features/extensions.md) describes package c
 | `DELETE /coddy/extensions/{id}` | Removes the package, `204`. Reload affected browsers to revoke code already executed. |
 | `GET /coddy/extensions/{id}/assets/{file}?sha256=...` | Bytes from the exact enabled bundle, fetched as attachments with `no-store` and a sandbox CSP; `409` for a disabled or changed bundle. The browser SDK exposes this as `assets.text()` and `assets.bytes()`; the latter feeds `WebAssembly.instantiate` directly. |
 | `GET /coddy/modes` | `{items: [{id, base, label, description, color, source}]}` with the built-in modes and every enabled v2 extension mode. |
-| `GET /coddy/extensions-events` | SSE stream of `extension_backend_event` with `{type, session_id, data}` for backend subscriptions, session/turn/tool/question lifecycle and `file.edit_proposed` / `file.edit_applied`. |
+| `GET /coddy/extensions-events` | SSE stream of `extension_backend_event` with `{type, session_id, data}` for backend subscriptions, session/turn/step/tool/question lifecycle, `message.updated` revisions and `file.edit_proposed` / `file.edit_applied`. Assistant patches use the named `message_patch` frame on the turn stream with `{messageId, revision, patches}`. |
 | `POST /coddy/extensions/{id}/tools/call` | Calls an allowed tool with `{sha256, session_id, name, arguments}` through the ordinary execution and permission path. |
 | `POST /coddy/extensions/{id}/questions/ask` | Publishes a question and waits for an answer or timeout. Body: `{sha256, session_id, payload: {questions, timeout_ms?}}`. |
 | `POST /coddy/extensions/{id}/questions/answer` | Resolves an extension-owned question with `{sha256, session_id, request_id, payload: {answers}}`. |

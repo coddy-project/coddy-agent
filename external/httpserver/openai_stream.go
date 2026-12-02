@@ -12,6 +12,7 @@ import (
 	"github.com/tidwall/gjson"
 
 	"github.com/EvilFreelancer/coddy-agent/internal/acp"
+	"github.com/EvilFreelancer/coddy-agent/internal/extensions"
 )
 
 // The strict OpenAI view of a coddy turn.
@@ -72,6 +73,11 @@ type openAIStreamFilter struct {
 	serviceTier string
 	// usage sums the provider counters of every model call in the turn.
 	usage completionUsage
+	// Strict OpenAI clients cannot apply patches, so their final text is emitted
+	// only once the transformer can no longer replace or roll it back.
+	patchMessages  map[string]string
+	patchRevisions map[string]uint64
+	patchOrder     []string
 }
 
 // newOpenAIStreamFilter wraps the client's response writer. model is the id the
@@ -178,7 +184,7 @@ func (f *openAIStreamFilter) frame(frame string) error {
 	return f.chunk(data)
 }
 
-// named records what the terminal chunks need out of coddy's own events: coddy_meta
+// named records terminal metadata and accumulates message patches: coddy_meta
 // carries the ACP stop reason, token_usage the counters.
 func (f *openAIStreamFilter) named(event, data string) {
 	switch event {
@@ -190,6 +196,27 @@ func (f *openAIStreamFilter) named(event, data string) {
 		if err := json.Unmarshal([]byte(data), &u); err == nil {
 			f.usage.add(u)
 		}
+	case "message_patch":
+		var u acp.MessagePatchUpdate
+		if err := json.Unmarshal([]byte(data), &u); err != nil || u.MessageID == "" {
+			return
+		}
+		if f.patchMessages == nil {
+			f.patchMessages = map[string]string{}
+			f.patchRevisions = map[string]uint64{}
+		}
+		if u.Revision == 0 || u.Revision <= f.patchRevisions[u.MessageID] {
+			return
+		}
+		text, err := extensions.ApplyMessagePatches(f.patchMessages[u.MessageID], u.Patches)
+		if err != nil {
+			return
+		}
+		if _, exists := f.patchMessages[u.MessageID]; !exists {
+			f.patchOrder = append(f.patchOrder, u.MessageID)
+		}
+		f.patchMessages[u.MessageID] = text
+		f.patchRevisions[u.MessageID] = u.Revision
 	}
 }
 
@@ -255,6 +282,14 @@ func (f *openAIStreamFilter) finish() error {
 	if err := f.open(); err != nil {
 		return err
 	}
+	for _, id := range f.patchOrder {
+		if text := f.patchMessages[id]; text != "" {
+			if err := f.emitChunk(map[string]any{"content": text}, nil); err != nil {
+				return err
+			}
+		}
+	}
+	f.patchOrder = nil
 	if !f.finished {
 		if err := f.emitChunk(map[string]any{}, openAIFinishReason(f.stopReason)); err != nil {
 			return err

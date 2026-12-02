@@ -324,7 +324,8 @@ func knownExtensionEvent(event string) bool {
 	switch event {
 	case "session.created", "session.loaded", "session.closed", "session.deleted", "session.viewed",
 		"turn.started", "turn.first_answer", "turn.ended", "turn.cancelled", "tool.started", "tool.updated", "tool.finished",
-		"message.user_received", "message.assistant_started", "message.assistant_completed", "message.appended",
+		"message.user_received", "message.assistant_started", "message.assistant_completed", "message.appended", "message.updated",
+		"step.started", "step.completed",
 		"permission.requested", "permission.answered", "question.asked", "question.answered",
 		"file.edit_proposed", "file.edit_applied", "config.reloaded", "host.shutdown":
 		return true

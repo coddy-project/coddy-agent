@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/EvilFreelancer/coddy-agent/internal/acp"
 	"github.com/EvilFreelancer/coddy-agent/internal/extensions"
 	"github.com/cucumber/godog"
 )
@@ -40,13 +41,19 @@ func TestExtensionActionsFeature(t *testing.T) {
 	var response json.RawMessage
 	var transformed string
 	var runtime *extensions.Runtime
+	var transformer *extensions.StreamTransformer
 	suite := godog.TestSuite{Name: "extension_actions", Options: &godog.Options{Format: "progress", Paths: []string{"../../features/extension_actions.feature"}, TestingT: t}, ScenarioInitializer: func(sc *godog.ScenarioContext) {
 		sc.Before(func(ctx context.Context, _ *godog.Scenario) (context.Context, error) {
 			home = t.TempDir()
 			response, transformed = nil, ""
+			transformer = nil
 			return ctx, nil
 		})
 		sc.After(func(ctx context.Context, _ *godog.Scenario, _ error) (context.Context, error) {
+			if transformer != nil {
+				_ = transformer.Close(context.Background())
+				transformer = nil
+			}
 			if runtime != nil {
 				_ = runtime.Close(context.Background())
 				runtime = nil
@@ -136,8 +143,31 @@ func TestExtensionActionsFeature(t *testing.T) {
 		})
 		sc.Step(`^assistant text passes through the transformer$`, func() error {
 			var err error
-			transformed, err = extensions.TransformMessage(context.Background(), home, "sess_bdd_transform", t.TempDir(), "agent", "original")
-			return err
+			transformer, err = runtime.NewStreamTransformer(context.Background(), entry)
+			if err != nil {
+				return err
+			}
+			session := extensions.SessionContext{ID: "sess_bdd_transform", CWD: t.TempDir(), Mode: "agent"}
+			if _, err := transformer.Call(context.Background(), "message.transform_begin", session, map[string]any{"message_id": "msg_bdd"}); err != nil {
+				return err
+			}
+			for _, operation := range []string{"message.transform_delta", "message.transform_end"} {
+				response, err = transformer.Call(context.Background(), operation, session, map[string]any{"message_id": "msg_bdd", "delta": "original", "text": transformed})
+				if err != nil {
+					return err
+				}
+				var result struct {
+					Patches []acp.MessagePatch `json:"patches"`
+				}
+				if err := json.Unmarshal(response, &result); err != nil {
+					return err
+				}
+				transformed, err = extensions.ApplyMessagePatches(transformed, result.Patches)
+				if err != nil {
+					return err
+				}
+			}
+			return nil
 		})
 		sc.Step(`^the transformed text is the one retained for every surface$`, func() error {
 			if transformed != "transformed" {

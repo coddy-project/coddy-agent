@@ -249,6 +249,8 @@ func (a *App) applyLoopMessage(msg updateMsg) {
 		a.refreshTasks()
 	case acp.MessageChunkUpdate:
 		a.applyMessageChunk(u)
+	case acp.MessagePatchUpdate:
+		a.applyMessagePatch(u)
 	case acp.ToolCallUpdate:
 		if _, exists := a.toolBoxes[u.ToolCallID]; exists {
 			break
@@ -351,6 +353,33 @@ func (a *App) applyLoopMessage(msg updateMsg) {
 		// the same update can arrive down.
 		a.queue.Apply(u.Messages, u.Version)
 	}
+}
+
+func (a *App) applyMessagePatch(u acp.MessagePatchUpdate) {
+	if a.messagePatchAssistants == nil {
+		a.messagePatchAssistants = map[string]*assistantMessage{}
+	}
+	if a.messagePatchRevisions == nil {
+		a.messagePatchRevisions = map[string]uint64{}
+	}
+	if u.Revision == 0 || u.Revision <= a.messagePatchRevisions[u.MessageID] {
+		return
+	}
+	assistant := a.messagePatchAssistants[u.MessageID]
+	if assistant == nil {
+		assistant = a.curAssistant
+	}
+	if assistant == nil {
+		assistant = newAssistantMessage(a.theme, a.mdTheme, a.hideThink)
+		a.chat.AddChild(assistant)
+		a.curAssistant = assistant
+	}
+	if err := assistant.ApplyPatches(u.Patches); err != nil {
+		return
+	}
+	a.messagePatchAssistants[u.MessageID] = assistant
+	a.messagePatchRevisions[u.MessageID] = u.Revision
+	a.setStatus(newModelStatus("Responding"))
 }
 
 func (a *App) applyMessageChunk(u acp.MessageChunkUpdate) {

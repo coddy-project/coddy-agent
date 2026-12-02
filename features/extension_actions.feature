@@ -1,6 +1,6 @@
-Feature: Extension actions and synchronous message transformation
+Feature: Extension actions and streaming message transformation
   Extensions call tools with parameters, ask the user questions and transform
-  assistant text through the same versioned backend ABI.
+  assistant deltas through the same versioned backend ABI.
 
   Scenario: A backend calls an allowed tool with parameters
     Given an enabled extension allowed to call read
