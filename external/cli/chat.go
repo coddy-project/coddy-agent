@@ -8,6 +8,8 @@ import (
 	"strings"
 
 	"github.com/EvilFreelancer/coddy-agent/external/cli/tui"
+	"github.com/EvilFreelancer/coddy-agent/internal/acp"
+	"github.com/EvilFreelancer/coddy-agent/internal/extensions"
 )
 
 // userMessage renders one submitted prompt inside a full-width background box
@@ -57,6 +59,16 @@ func (a *assistantMessage) AppendThinking(delta string) {
 func (a *assistantMessage) AppendText(delta string) {
 	a.answerText += tui.SanitizeText(delta)
 	a.rebuild()
+}
+
+func (a *assistantMessage) ApplyPatches(patches []acp.MessagePatch) error {
+	text, err := extensions.ApplyMessagePatches(a.answerText, patches)
+	if err != nil {
+		return err
+	}
+	a.answerText = tui.SanitizeText(text)
+	a.rebuild()
+	return nil
 }
 
 // SetHideThinking collapses or expands the thinking block.

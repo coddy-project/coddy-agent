@@ -96,18 +96,18 @@ type SessionState interface {
 
 // Agent runs the ReAct loop for a single session turn.
 type Agent struct {
-	cfg                      *config.Config
-	state                    SessionState
-	server                   acp.UpdateSender
-	log                      *slog.Logger
-	registry                 *tools.Registry
-	environment              platform.Environment
-	providerFactory          func(llm.ProviderInput) (llm.Provider, error)
-	configReloader           func(context.Context) (*config.Config, []string, error)
-	workspaceSwitcher        func(context.Context, string) error
-	workspaceContextCWD      string
-	workspaceContextText     string
-	messageTransformBuffered bool
+	cfg                  *config.Config
+	state                SessionState
+	server               acp.UpdateSender
+	log                  *slog.Logger
+	registry             *tools.Registry
+	environment          platform.Environment
+	providerFactory      func(llm.ProviderInput) (llm.Provider, error)
+	configReloader       func(context.Context) (*config.Config, []string, error)
+	workspaceSwitcher    func(context.Context, string) error
+	workspaceContextCWD  string
+	workspaceContextText string
+	messageTransforms    *extensionMessageStream
 	// stepAgentTools are the tool calls the agent behind an acp model ran
 	// during the provider call under way (agent_tools.go); what persists that
 	// call's answer keeps them.
@@ -276,8 +276,17 @@ func (a *Agent) Run(ctx context.Context, prompt []acp.ContentBlock) (turnStop st
 	ctx, finishStatistics := a.beginStatistics(ctx)
 	defer finishStatistics()
 	mode := a.state.EffectiveMode()
-	a.messageTransformBuffered = extensions.HasMessageTransformers(a.extensionHome())
-	defer func() { a.messageTransformBuffered = false }()
+	stream, err := newExtensionMessageStream(ctx, a.extensionHome(), a.state.GetID(), a.state.GetCWD(), mode, a.server)
+	if err != nil && a.log != nil {
+		a.log.Warn("extension streaming transformers are unavailable", "error", err)
+	}
+	a.messageTransforms = stream
+	defer func() {
+		if stream != nil {
+			_ = stream.Close(context.Background())
+		}
+		a.messageTransforms = nil
+	}()
 	a.publishExtensionEvent("turn.started", map[string]any{"session_id": a.state.GetID(), "mode": mode})
 	defer func() {
 		a.publishExtensionEvent("turn.ended", map[string]any{"session_id": a.state.GetID(), "stop_reason": turnStop, "error": turnErr != nil})
@@ -1200,6 +1209,7 @@ func (a *Agent) runReActLoop(
 		// start of the next message, which is exactly the boundary between two
 		// model calls divided by their tool calls.
 		callMessageID := acp.MessageID(len(a.state.GetMessages()))
+		a.publishExtensionEvent("step.started", map[string]any{"session_id": sessionID, "step": turn + 1, "message_id": callMessageID})
 
 		// Cancel the stream if no tokens arrive within the configured window
 		// (agent.llm_first_token_timeout_ms, default 90 s; the API hang guard). A model
@@ -1272,7 +1282,9 @@ func (a *Agent) runReActLoop(
 				a.publishExtensionEvent("turn.first_answer", map[string]any{"session_id": sessionID, "mode": mode})
 				a.publishExtensionEvent("message.assistant_started", map[string]any{"session_id": sessionID, "message_id": callMessageID})
 			}
-			if !a.messageTransformBuffered {
+			if a.messageTransforms != nil {
+				a.messageTransforms.Delta(ctx, callMessageID, delta)
+			} else {
 				_ = a.server.SendSessionUpdate(sessionID, acp.MessageChunkUpdate{
 					SessionUpdate: acp.UpdateTypeAgentMessageChunk,
 					Content:       acp.ContentBlock{Type: acp.ContentTypeText, Text: delta},
@@ -2005,6 +2017,7 @@ func (a *Agent) runReActLoop(
 		}
 		assistantMsg = a.addAssistantMessage(assistantMsg)
 		messages = append(messages, assistantMsg)
+		a.publishExtensionEvent("step.completed", map[string]any{"session_id": sessionID, "step": turn + 1, "message_id": callMessageID})
 		if stored := a.state.GetMessages(); len(stored) > 0 {
 			if markers := session.ArtifactMarkers(stored[len(stored)-1].Artifacts); markers != "" {
 				_ = a.server.SendSessionUpdate(sessionID, acp.MessageChunkUpdate{

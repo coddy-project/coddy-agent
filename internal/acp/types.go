@@ -528,6 +528,7 @@ type SessionUpdate map[string]interface{}
 const (
 	UpdateTypePlan                    = "plan"
 	UpdateTypeAgentMessageChunk       = "agent_message_chunk"
+	UpdateTypeMessagePatch            = "message_patch"
 	UpdateTypeUserMessageChunk        = "user_message_chunk"
 	UpdateTypeToolCall                = "tool_call"
 	UpdateTypeToolCallUpdate          = "tool_call_update"
@@ -1524,4 +1525,22 @@ type FSReadResult struct {
 type FSWriteParams struct {
 	Path    string `json:"path"`
 	Content string `json:"content"`
+}
+
+// MessagePatch is one append, range replacement or clear of an assistant message.
+// Start and End are Unicode code-point offsets, with End excluded.
+type MessagePatch struct {
+	Op    string `json:"op"`
+	Start *int   `json:"start,omitempty"`
+	End   *int   `json:"end,omitempty"`
+	Text  string `json:"text,omitempty"`
+}
+
+// MessagePatchUpdate carries an atomic patch sequence of one assistant message.
+// Revision increases once per update; clients ignore older revisions.
+type MessagePatchUpdate struct {
+	SessionUpdate string         `json:"sessionUpdate"`
+	MessageID     string         `json:"messageId"`
+	Revision      uint64         `json:"revision"`
+	Patches       []MessagePatch `json:"patches"`
 }

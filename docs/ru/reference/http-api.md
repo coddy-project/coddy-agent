@@ -25,7 +25,7 @@ HTTP-интерфейс входит в бинарник, только если 
 | `DELETE /coddy/extensions/{id}` | Удаляет пакет, `204`. Перезагрузите затронутые браузеры, чтобы выгрузить уже выполненный код. |
 | `GET /coddy/extensions/{id}/assets/{file}?sha256=...` | Байты из конкретного включённого пакета: загружаются как вложения с `no-store` и изолирующей CSP; `409` для выключенного или изменённого пакета. В SDK это `assets.text()` и `assets.bytes()`; второй метод можно передать прямо в `WebAssembly.instantiate`. |
 | `GET /coddy/modes` | `{items: [{id, base, label, description, color, source}]}` со встроенными режимами и всеми включёнными режимами расширений v2. |
-| `GET /coddy/extensions-events` | SSE-поток `extension_backend_event` с `{type, session_id, data}` для подписок backend, событий сессии, хода, инструментов и вопросов и `file.edit_proposed` / `file.edit_applied`. |
+| `GET /coddy/extensions-events` | SSE-поток `extension_backend_event` с `{type, session_id, data}` для подписок backend, событий сессии, хода, шага, инструментов и вопросов, revisions `message.updated` и `file.edit_proposed` / `file.edit_applied`. Патчи assistant используют `message_patch` в потоке хода с `{messageId, revision, patches}`. |
 | `POST /coddy/extensions/{id}/tools/call` | Вызывает разрешённый инструмент с `{sha256, session_id, name, arguments}` через обычный путь исполнения и разрешений. |
 | `POST /coddy/extensions/{id}/questions/ask` | Публикует вопрос и ждёт ответ или тайм-аут. Тело: `{sha256, session_id, payload: {questions, timeout_ms?}}`. |
 | `POST /coddy/extensions/{id}/questions/answer` | Отвечает на вопрос этого расширения с `{sha256, session_id, request_id, payload: {answers}}`. |
@@ -822,4 +822,4 @@ PATCH `/coddy/sessions/{id}` принимает `selectedServiceTier`.
 Проверка версии настроек не даёт устаревшим метаданным профиля заменить более новый выбор.
 Начатый ход сохраняет свой режим до завершения.
 
-<!-- docsgen:source sha256=744b846411355aea -->
+<!-- docsgen:source sha256=0a7e19c1425efe2b -->

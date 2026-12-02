@@ -630,7 +630,7 @@ Backend ссылается на WebAssembly-файл в том же ZIP:
 
 ### События, действия с сессиями и преобразование сообщений
 
-Подписки backend используют `contributes.events` и требуют `events.read`. Поддерживаются создание, загрузка, просмотр, закрытие и удаление сессии, `turn.started`, `turn.first_answer`, `turn.ended`, `turn.cancelled`, `message.user_received`, `message.assistant_started`, `message.assistant_completed`, `message.appended`, `tool.started`, `tool.updated`, `tool.finished`, `permission.requested`, `permission.answered`, `question.asked` и `question.answered`. По умолчанию события содержат идентификаторы и метаданные. Событие `question.asked` включает текст вопросов и требует `events.content.read`. Поток не является постоянной очередью; если нельзя потерять событие, переподключитесь и прочитайте сессию.
+Подписки backend используют `contributes.events` и требуют `events.read`. Поддерживаются создание, загрузка, просмотр, закрытие и удаление сессии, `turn.started`, `turn.first_answer`, `turn.ended`, `turn.cancelled`, `message.user_received`, `message.assistant_started`, `message.assistant_completed`, `message.appended`, `message.updated`, `step.started`, `step.completed`, `tool.started`, `tool.updated`, `tool.finished`, `permission.requested`, `permission.answered`, `question.asked` и `question.answered`. По умолчанию события содержат идентификаторы и метаданные. Событие `question.asked` включает текст вопросов и требует `events.content.read`. Поток не является постоянной очередью; если нельзя потерять событие, переподключитесь и прочитайте сессию.
 
 В JavaScript `coddy.events.onBackend(type, listener)` подписывается на эти события через `/coddy/extensions-events`. SDK проверяет объявление `events.read`, но JavaScript в том же origin остаётся вне permission boundary backend. Метод `sessions.onMessage` уже возвращает живой текст и события инструментов одной сессии.
 
@@ -648,7 +648,9 @@ WASM и JavaScript используют одинаковые действия:
 
 Аналоги в JavaScript: `coddy.tools.call`, `coddy.questions.ask`, `coddy.questions.answer`, `coddy.sessions.stop`, `coddy.sessions.append` и `coddy.sessions.send`. Существующий `chat.answerPermission` отвечает на permission prompts. Каждый endpoint действия проверяет хеш включённого пакета.
 
-Пакет с `contributes.message_transform: true` и разрешением `messages.transform` получает полный текст assistant через синхронный `message.transform` до потоковой отправки, сохранения и использования в следующем запросе модели. Преобразования выполняются по id расширения, получают `{"text":"..."}` и возвращают ту же форму. На вызов отводится 100 мс, размер текста ограничен 1 МиБ. Ошибка сохраняет последний корректный текст. Пока transformer включён, incremental streaming заменяется одним итоговым chunk, поэтому исходный текст не показывается раньше результата. Браузерный `stream.transformText` по-прежнему меняет только отображение и не затрагивает транскрипт сервера.
+Пакет с `contributes.message_transform: true` и разрешением `messages.transform` получает stateful-цикл `message.transform_begin`, `message.transform_delta` и `message.transform_end`. Один WASM-экземпляр расширения живёт весь ход сессии, поэтому расширение само собирает входящие дельты. Вызовы содержат `message_id`, `sequence`, новую `delta`, текущий `text` и флаг `final`. Transformer отвечает операциями `patches`: `append` добавляет текст, `replace` заменяет диапазон, `clear` очищает сообщение. Смещения считаются в кодовых точках Unicode, а итоговый текст ограничен 1 МиБ.
+
+Преобразования выполняются по id расширения с бюджетом 50 мс на операцию. Coddy применяет patches к текущему тексту, отправляет нормализованный `message_patch` с растущей `revision`, а затем сохраняет и использует тот же итоговый текст. Клиенты игнорируют старые revisions. Ошибка после видимых patches откатывает сообщение к полному исходному тексту через замену, поэтому транскрипт не расходится с потоком. Интерактивные клиенты применяют patches сразу; одноразовый вывод консоли и строгий OpenAI-поток `/v1/chat/completions` показывают итоговый patched текст в конце, потому что stdout и этот протокол не могут отменить уже отправленное. Браузерный `stream.transformText` по-прежнему меняет только отображение и не затрагивает транскрипт сервера.
 
 ### Вызовы backend по расписанию
 
@@ -811,4 +813,4 @@ export async function activate(coddy) {
 - одновременно открыта одна панель, какому бы расширению она ни принадлежала;
 - якорный блок - пустой `div`, который приложение держит в именованном месте и монтирует, только пока открыт его интерфейс; в остальное время `ui.anchor(name)` возвращает `null`, а `ui.onAnchor` - способ дождаться блока.
 
-<!-- docsgen:source sha256=67eff7799bff1fc2 -->
+<!-- docsgen:source sha256=648640efd0157568 -->

@@ -280,12 +280,23 @@ func TestExtensionMessageTransformPrecedesStreamAndPersistence(t *testing.T) {
 	if got := acpLastAnswer(state); got != "transformed" {
 		t.Fatalf("stored answer = %q", got)
 	}
+	streamed := ""
 	for _, update := range sender.updates {
-		if chunk, ok := update.(acp.MessageChunkUpdate); ok && chunk.Content.Type == acp.ContentTypeText {
-			if chunk.Content.Text != "transformed" {
-				t.Fatalf("untransformed text reached the surface: %+v", chunk)
+		switch value := update.(type) {
+		case acp.MessageChunkUpdate:
+			if value.Content.Type == acp.ContentTypeText && value.Content.Text != "transformed" {
+				t.Fatalf("untransformed text reached the surface: %+v", value)
+			}
+		case acp.MessagePatchUpdate:
+			var err error
+			streamed, err = extensions.ApplyMessagePatches(streamed, value.Patches)
+			if err != nil {
+				t.Fatal(err)
 			}
 		}
+	}
+	if streamed != "transformed" {
+		t.Fatalf("streamed answer = %q", streamed)
 	}
 	seen := map[string]bool{}
 	for !seen["turn.first_answer"] || !seen["message.assistant_completed"] {
@@ -298,5 +309,67 @@ func TestExtensionMessageTransformPrecedesStreamAndPersistence(t *testing.T) {
 	}
 	if !seen["turn.first_answer"] || !seen["message.assistant_completed"] {
 		t.Fatalf("message events: %v", seen)
+	}
+}
+
+type extensionTwoDeltaProvider struct{}
+
+func (extensionTwoDeltaProvider) Complete(context.Context, []llm.Message, []llm.ToolDefinition) (*llm.Response, error) {
+	return &llm.Response{Content: "firstsecond", UsageKnown: true}, nil
+}
+
+func (extensionTwoDeltaProvider) Stream(_ context.Context, _ []llm.Message, _ []llm.ToolDefinition, onChunk func(llm.StreamChunk)) (*llm.Response, error) {
+	onChunk(llm.StreamChunk{TextDelta: "first"})
+	onChunk(llm.StreamChunk{TextDelta: "second"})
+	return &llm.Response{Content: "firstsecond", UsageKnown: true}, nil
+}
+
+func TestExtensionStreamingTransformerRollsBackAfterInvalidPatch(t *testing.T) {
+	home := t.TempDir()
+	wasm, err := os.ReadFile(filepath.Join("..", "extensions", "testdata", "transform_fail.wasm"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifest := `{"api":2,"id":"redactor","name":"Redactor","version":"1","permissions":["messages.transform"],"backend":{"type":"wazero","entry":"backend.wasm","abi":1},"contributes":{"message_transform":true}}`
+	store := extensions.NewStore(home)
+	entry, err := store.Install(extensionTestArchive(t, map[string]string{"manifest.json": manifest, "backend.wasm": string(wasm)}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.SetEnabled(entry.ID, entry.SHA256, true); err != nil {
+		t.Fatal(err)
+	}
+	cfg := &config.Config{
+		Paths:     config.Paths{Home: home},
+		Providers: []config.ProviderConfig{{Name: "fake", Type: "openai"}},
+		Models:    []config.ModelEntry{{Model: "fake/test", MaxContextTokens: 128000}},
+		Agent:     config.Agent{Model: "fake/test"},
+	}
+	cfg.Agent.ApplyDefaults()
+	cfg.Prompts.ApplyDefaults()
+	state := &session.State{ID: "sess_transform_rollback", CWD: t.TempDir(), Mode: "agent", PermissionMode: "bypass"}
+	sender := &acpSender{}
+	agent := NewAgent(cfg, state, sender, nil)
+	agent.SetProviderFactory(func(llm.ProviderInput) (llm.Provider, error) { return extensionTwoDeltaProvider{}, nil })
+	if _, err := agent.Run(context.Background(), []acp.ContentBlock{{Type: acp.ContentTypeText, Text: "test"}}); err != nil {
+		t.Fatal(err)
+	}
+	streamed := ""
+	changedSeen := false
+	for _, update := range sender.updates {
+		if patch, ok := update.(acp.MessagePatchUpdate); ok {
+			var err error
+			streamed, err = extensions.ApplyMessagePatches(streamed, patch.Patches)
+			if err != nil {
+				t.Fatal(err)
+			}
+			changedSeen = changedSeen || streamed == "changed"
+		}
+	}
+	if !changedSeen || streamed != "firstsecond" {
+		t.Fatalf("streamed=%q changedSeen=%t", streamed, changedSeen)
+	}
+	if got := acpLastAnswer(state); got != "firstsecond" {
+		t.Fatalf("stored answer = %q", got)
 	}
 }
