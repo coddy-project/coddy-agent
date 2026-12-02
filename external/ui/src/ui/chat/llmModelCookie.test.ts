@@ -14,3 +14,8 @@ test("write then read llm model cookie", () => {
   writeLlmModelCookie("openai/gpt-4o-mini");
   expect(readLlmModelCookie()).toBe("openai/gpt-4o-mini");
 });
+
+test("a malformed percent-escape is read as no remembered model", () => {
+  document.cookie = `${CODDY_LLM_MODEL_COOKIE}=%E0%A4; Path=/`;
+  expect(readLlmModelCookie()).toBeNull();
+});

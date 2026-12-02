@@ -13,6 +13,7 @@ Feature: The composer's mode, model and level belong to the session on screen
     Then a new chat starts in Agent mode when no mode was picked
     And a new chat ignores a remembered mode that is no longer available
     And a new chat starts in the mode last picked in the composer
+    And a mode typed in front of a message is remembered for the next chat
     And a mode picked on the start page creates the chat in that mode
     And a prompt sent while the opened session's settings are read carries nothing of the previous session
     And a mode picked in a session is sent with its next prompt, and stays in that session

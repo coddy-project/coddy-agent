@@ -14,3 +14,8 @@ test("write then read nav rail cookie mode", () => {
   writeNavRailCookie("wide");
   expect(readNavRailCookie()).toBe("wide");
 });
+
+test("a malformed percent-escape is read as no remembered rail width", () => {
+  document.cookie = `${CODDY_NAV_RAIL_COOKIE}=%E0%A4; Path=/`;
+  expect(readNavRailCookie()).toBeNull();
+});

@@ -11,6 +11,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { App } from "./App";
 import { ConfirmProvider } from "./components/useConfirm";
 import { initLocale } from "./i18n/i18n";
+import { readModeCookie } from "./chat/modeCookie";
 
 /**
  * The mode, the model and the reasoning level the composer shows belong to the
@@ -401,8 +402,59 @@ test("a new chat starts in Agent mode when no mode was picked", async () => {
 
 test("a new chat ignores a remembered mode that is no longer available", async () => {
   document.cookie = "coddy_mode=removed-mode; Path=/";
-  await mountHome();
+  // The list that would say the mode is gone is still on its way: the
+  // remembered mode is never shown and never sent, before or after it.
+  const [models, releaseModels] = gate();
+  heldModels = models;
+  mount();
+  await settle();
+  expect(modePill()).toHaveTextContent("Agent");
+
+  const prompt = await send("hello");
+  expect(prompt.model).toBe("agent");
+
+  await act(async () => releaseModels());
+  await settle();
+  expect(modePill()).toHaveTextContent("Agent");
+});
+
+test("an address the server does not have starts a new chat in the remembered mode", async () => {
+  document.cookie = "coddy_mode=plan; Path=/";
+  mount(`/#/s/${S_UNKNOWN}`);
+  await waitFor(() => expect(modePill()).toHaveTextContent("Plan"));
+  const prompt = await send("first words");
+  expect(prompt.sid).toBe(S_UNKNOWN);
+  expect(prompt.model).toBe("plan");
+});
+
+test("an address the server does not have drops a remembered mode that is gone", async () => {
+  document.cookie = "coddy_mode=removed-mode; Path=/";
+  mount(`/#/s/${S_UNKNOWN}`);
   await waitFor(() => expect(modePill()).toHaveTextContent("Agent"));
+  const prompt = await send("first words");
+  expect(prompt.sid).toBe(S_UNKNOWN);
+  expect(prompt.model).toBe("agent");
+});
+
+test("a mode typed in front of a message is remembered for the next chat", async () => {
+  await mountHome();
+  const prompt = await send("/plan draft the migration");
+  // The pill's mode travels as the top-level model; the typed command is
+  // what switches the session, and it is a pick of this surface too.
+  expect(prompt.model).toBe("agent");
+  expect(readModeCookie()).toBe("plan");
+
+  fireEvent.click(screen.getByTestId("nav-new-chat"));
+  await settle();
+  expect(modePill()).toHaveTextContent("Plan");
+});
+
+test("a turn-scoped mode command is not remembered for the next chat", async () => {
+  await mountHome();
+  await pickMode("Ask");
+  await waitFor(() => expect(modePill()).toHaveTextContent("Ask"));
+  await send("/plan --once draft the migration");
+  expect(readModeCookie()).toBe("ask");
 });
 
 test("a new chat starts in the mode last picked in the composer", async () => {

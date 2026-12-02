@@ -14,3 +14,8 @@ test("write then read mode cookie", () => {
   writeModeCookie("ask");
   expect(readModeCookie()).toBe("ask");
 });
+
+test("a malformed percent-escape is read as no remembered mode", () => {
+  document.cookie = `${CODDY_MODE_COOKIE}=%E0%A4; Path=/`;
+  expect(readModeCookie()).toBeNull();
+});

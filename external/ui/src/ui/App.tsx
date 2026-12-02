@@ -203,6 +203,10 @@ import { railCloseGuard, useRailScreenEscape } from "./nav/railEscape";
 import { readLlmModelCookie, writeLlmModelCookie } from "./chat/llmModelCookie";
 import { readModeCookie, writeModeCookie } from "./chat/modeCookie";
 import {
+  pickDefaultModeForNewChat,
+  sessionScopedModeCommand,
+} from "./chat/modeSelection";
+import {
   configuredBackendIds,
   isProfileModelRow,
   pickDefaultLlmModelForNewChat,
@@ -460,14 +464,6 @@ const DEFAULT_PROFILE_MODES = ["agent", "plan", "ask"] as const;
 function listedProfileModes(rows: readonly ModelInfo[]): string[] {
   const modes = rows.filter((row) => row.profile).map((row) => row.id);
   return modes.length > 0 ? modes : [...DEFAULT_PROFILE_MODES];
-}
-
-function pickDefaultModeForNewChat(
-  modes: readonly string[],
-  cookie: string | null,
-): string {
-  const remembered = (cookie || "").trim();
-  return remembered && modes.includes(remembered) ? remembered : "agent";
 }
 
 // SessionContextWindow is the window GET .../stats reports for a session,
@@ -1692,7 +1688,10 @@ export function App() {
   const sessionsLoadingMoreRef = useRef(false);
   const [viewportXL, setViewportXL] = useState(false);
   const [railLabelsWide, setRailLabelsWide] = useState(false);
-  const [mode, setMode] = useState<string>(() => readModeCookie() ?? "agent");
+  // Agent until the remembered pick is validated against what the server
+  // offers: the cookie is read only through pickDefaultModeForNewChat, so a
+  // mode the server no longer has can never be shown or sent as the pick.
+  const [mode, setMode] = useState<string>("agent");
   /**
    * The viewed session's permission mode and the configuration's one, which
    * it follows until it is switched, the settings changed for the next turns, and the version of the
@@ -3432,7 +3431,13 @@ export function App() {
       setModelInfos(rows);
       const backends = configuredBackendIds(raw);
       setLlmModelIds(backends);
-      if (!viewedSessionIdRef.current.trim()) {
+      // A new chat re-picks its defaults from the list that just arrived: no
+      // session on screen, or an address the server does not have, which
+      // settles as a new chat with no snapshot of its own. An open session
+      // keeps what its snapshot said, whatever order the two reads land in.
+      const viewing = viewedSessionIdRef.current.trim();
+      const heldSid = settingsVersionRef.current.sid;
+      if (!viewing || (heldSid !== viewing && !sessionLoadingRef.current)) {
         setMode(
           pickDefaultModeForNewChat(listedProfileModes(rows), readModeCookie()),
         );
@@ -4171,12 +4176,21 @@ export function App() {
    * wait for, and the first message creates it with what the selectors show.
    * They must not show another session's settings, so a snapshot of another
    * session gives way to a new chat's; the start screen's picks for a chat
-   * this tab is creating (no snapshot held yet) stay.
+   * this tab is creating (no snapshot held yet) stay - and the remembered
+   * mode among them is taken again through the pick that validates it, so a
+   * mode the server no longer offers falls back to Agent here too.
    */
   function settleUnknownSession(sid: string) {
     if (viewedSessionIdRef.current.trim() !== sid) return;
     const held = settingsVersionRef.current.sid;
-    if (held !== "" && held !== sid) resetNewChatSettings();
+    if (held !== "" && held !== sid) {
+      resetNewChatSettings();
+    } else if (held !== sid) {
+      // Nothing is held for any session: the mode showing is this tab's own
+      // pick, and the cookie is its memory. A pick made here wrote the
+      // cookie, so this keeps it and drops only one the server cannot run.
+      setMode(pickDefaultModeForNewChat(profileModes, readModeCookie()));
+    }
     setSessionLoading(false);
   }
 
@@ -6150,15 +6164,25 @@ export function App() {
         }
       }
 
+      // The mode the request carries as its top-level model. One the server
+      // no longer offers is not sent: it falls back to Agent, as a new chat
+      // whose remembered mode is gone does. Only a real list says what is
+      // offered - while GET /v1/models is still out, what the selectors show
+      // is what goes.
+      const requestedMode = opts?.modeOverride || mode || "agent";
+      const sendMode =
+        modelInfos.length > 0 && !profileModes.includes(requestedMode)
+          ? pickDefaultModeForNewChat(profileModes, null)
+          : requestedMode;
       const reqBody: Record<string, unknown> = {
-        model: opts?.modeOverride || mode || "agent",
+        model: sendMode,
         input: text,
         stream: true,
       };
       // The "@" mentions of the text are resolved by the server, when the
       // message is sent (internal/session/mentions.go): one grammar for
       // every surface, so nothing is derived here but the recent picks.
-      const profileModel = profileModes.includes(mode);
+      const profileModel = profileModes.includes(sendMode);
       if (profileModel) {
         const wk = sid.trim() || WORKSPACE_AT_RECENTS_NO_SESSION_KEY;
         for (const a of extractAtFileAttachments(text)) {
@@ -6170,6 +6194,14 @@ export function App() {
       const typedModel = sessionScopedModelCommand(text);
       if (typedModel && llmModelIds.includes(typedModel)) {
         writeLlmModelCookie(typedModel);
+      }
+      // A typed "/plan", "/ask" or "/agent" ahead of a message is a pick the
+      // same way: the server takes it off the text and switches the session,
+      // and the next new chat starts there. A turn-scoped form is not a pick
+      // (turn-scoped forms return null).
+      const typedMode = sessionScopedModeCommand(text);
+      if (typedMode && profileModes.includes(typedMode)) {
+        writeModeCookie(typedMode);
       }
       if (opts?.files && opts.files.length > 0) {
         let unreadable: { name: string; reason: string } | null = null;

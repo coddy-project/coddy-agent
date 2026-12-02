@@ -22,7 +22,11 @@ function readCookie(name: string): string | null {
   for (const part of document.cookie.split(";")) {
     const s = part.trim();
     if (s.startsWith(`${name}=`)) {
-      return decodeURIComponent(s.slice(name.length + 1).trim());
+      try {
+        return decodeURIComponent(s.slice(name.length + 1).trim());
+      } catch {
+        return null;
+      }
     }
   }
   return null;

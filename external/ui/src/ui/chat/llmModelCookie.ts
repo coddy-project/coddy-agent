@@ -13,10 +13,15 @@ export function readLlmModelCookie(): string | null {
     if (!s.startsWith(`${CODDY_LLM_MODEL_COOKIE}=`)) {
       continue;
     }
-    const v = decodeURIComponent(
-      s.slice(CODDY_LLM_MODEL_COOKIE.length + 1).trim(),
-    );
-    const t = v.trim();
+    // A malformed percent-escape is not a remembered model: the cookie is read
+    // from the first render, so a throw here would take the whole UI down.
+    let t: string;
+    try {
+      t = decodeURIComponent(s.slice(CODDY_LLM_MODEL_COOKIE.length + 1).trim());
+    } catch {
+      return null;
+    }
+    t = t.trim();
     return t.length > 0 ? t : null;
   }
   return null;

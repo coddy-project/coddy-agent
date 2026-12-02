@@ -18,3 +18,8 @@ test("empty value is not written", () => {
   writeReasoningCookie("");
   expect(readReasoningCookie()).toBeNull();
 });
+
+test("a malformed percent-escape is read as no remembered level", () => {
+  document.cookie = `${CODDY_LLM_REASONING_COOKIE}=%E0%A4; Path=/`;
+  expect(readReasoningCookie()).toBeNull();
+});

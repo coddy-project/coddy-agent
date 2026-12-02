@@ -14,9 +14,12 @@ export function readNavRailCookie(): NavRailCookieMode | null {
     if (!s.startsWith(`${CODDY_NAV_RAIL_COOKIE}=`)) {
       continue;
     }
-    const v = decodeURIComponent(
-      s.slice(CODDY_NAV_RAIL_COOKIE.length + 1).trim(),
-    );
+    let v: string;
+    try {
+      v = decodeURIComponent(s.slice(CODDY_NAV_RAIL_COOKIE.length + 1).trim());
+    } catch {
+      return null;
+    }
     if (v === "wide" || v === "narrow") {
       return v;
     }

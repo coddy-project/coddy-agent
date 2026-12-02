@@ -13,8 +13,15 @@ export function readModeCookie(): string | null {
     if (!s.startsWith(`${CODDY_MODE_COOKIE}=`)) {
       continue;
     }
-    const v = decodeURIComponent(s.slice(CODDY_MODE_COOKIE.length + 1).trim());
-    const t = v.trim();
+    // A malformed percent-escape is not a remembered mode: the cookie is read
+    // from the first render, so a throw here would take the whole UI down.
+    let t: string;
+    try {
+      t = decodeURIComponent(s.slice(CODDY_MODE_COOKIE.length + 1).trim());
+    } catch {
+      return null;
+    }
+    t = t.trim();
     return t.length > 0 ? t : null;
   }
   return null;
