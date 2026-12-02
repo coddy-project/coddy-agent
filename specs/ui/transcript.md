@@ -6,7 +6,11 @@
 
 ### User and assistant messages
 
-`UserMessage` and `AssistantMessage` render as semantic `<article>` elements with localized accessible names from `messages.userHeading` and `messages.assistantHeading`. The article labels identify prompts and replies without adding synthetic headings to the outline. Markdown headings in assistant content retain their original levels. Text messages and attachment-only messages both keep their article names.
+`UserMessage` and `AssistantMessage` render as semantic `<article>` elements with localized accessible names from `messages.userHeading` and `messages.assistantHeading`, respectively.
+Each article starts with a native `<h6>` with the same localized text, including for attachment-only messages.
+The heading is visually hidden but remains available to screen readers.
+It does not change message geometry or add a Tab stop or an application shortcut.
+Markdown headings in assistant content retain their original levels.
 
 ### Repo links
 

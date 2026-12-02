@@ -9,6 +9,12 @@
   line-height: 1.5;
 }
 
+// Keep the accessible message names out of cross-message selections and quotes.
+.msg-heading {
+  -webkit-user-select: none;
+  user-select: none;
+}
+
 .msg-user-stack {
   --user-foot-height: 28px;
   --user-foot-gap: 6px;
