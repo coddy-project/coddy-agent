@@ -5,11 +5,14 @@ Feature: The composer's mode, model and level belong to the session on screen
   chat used to be created in the mode of the chat just left, and a prompt sent
   while the opened session's settings were still being read rewrote that
   session's mode, model and level with the previous session's. A new chat now
-  starts on a new chat's settings, Send waits for the opened session's own
-  snapshot, and only a pick made in a session is ever sent to it.
+  remembers the last mode picked in the composer and otherwise uses a new
+  chat's settings, Send waits for the opened session's own snapshot, and only
+  a pick made in a session is ever sent to it.
 
   Scenario: The settings follow the session, not the tab
-    Then a new chat starts in Agent mode, not in the mode of the chat just left
+    Then a new chat starts in Agent mode when no mode was picked
+    And a new chat ignores a remembered mode that is no longer available
+    And a new chat starts in the mode last picked in the composer
     And a mode picked on the start page creates the chat in that mode
     And a prompt sent while the opened session's settings are read carries nothing of the previous session
     And a mode picked in a session is sent with its next prompt, and stays in that session

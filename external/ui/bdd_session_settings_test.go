@@ -16,7 +16,9 @@ import (
 func TestWebUISessionSettingsFeature(t *testing.T) {
 	const file = "src/ui/App.settingsPerSession.test.tsx"
 	steps := []string{
-		"a new chat starts in Agent mode, not in the mode of the chat just left",
+		"a new chat starts in Agent mode when no mode was picked",
+		"a new chat ignores a remembered mode that is no longer available",
+		"a new chat starts in the mode last picked in the composer",
 		"a mode picked on the start page creates the chat in that mode",
 		"a prompt sent while the opened session's settings are read carries nothing of the previous session",
 		"a mode picked in a session is sent with its next prompt, and stays in that session",
