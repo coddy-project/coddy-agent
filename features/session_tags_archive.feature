@@ -27,6 +27,14 @@ Feature: Tags and the archive over the stored sessions
     And the archived listing holds session 2
     And the full listing holds every session
 
+  Scenario: Reading the title directly from an archived transcript
+    Given 3 stored sessions
+    When I archive session 2
+    Then the default listing holds sessions 1 and 3
+    And the transcript of session 2 from message index 1 reports title "question 2"
+    When I title session 2 "Archive notes"
+    Then the transcript of session 2 from message index 1 reports title "Archive notes"
+
   Scenario: Emptying the archive in one request
     Given 3 stored sessions
     And session 1 is archived

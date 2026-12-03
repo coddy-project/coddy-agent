@@ -6,6 +6,8 @@
 
 `#/s/<sessionId>` survives reload/share as long as the browser hits the **same Coddy http instance** backing the **`sessions`** root hash. SPA keeps **`X-Coddy-Session-ID`** synced with whichever id anchors the fragment.
 
+The browser tab shows **chat title · project**. The tab and chat header use the same title from the open conversation, even if the corresponding row is missing from History. The project is the name of the main Git checkout, including for chats in a linked worktree, or the workspace folder name outside Git. While the project is unknown, the tab can show the chat title alone; with neither name it keeps **Coddy Agent**. On the start screen with a known folder it shows **New chat · project**.
+
 ### Multi-session streaming and Stop
 
 - The SPA may run **more than one** **`POST /v1/responses`** at a time, each with its own **`X-Coddy-Session-ID`**, while the user switches **`#/s/...`** quickly. Each session keeps a **shadow transcript** in memory so streamed rows from session **A** are never appended to session **B**. Routing uses **`pickStreamMutationBase`** in **`external/ui/src/ui/chat/streamMutationBase.ts`**.

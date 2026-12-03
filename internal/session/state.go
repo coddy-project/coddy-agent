@@ -1430,6 +1430,15 @@ func (s *State) ConversationTitle() string {
 	return persistedConversationTitle(s)
 }
 
+// ConversationTitleFromMessages is ConversationTitle for a full history snapshot
+// the caller already holds, avoiding a second copy of the messages.
+func (s *State) ConversationTitleFromMessages(msgs []llm.Message) string {
+	if p := strings.TrimSpace(s.GetTitlePinned()); p != "" {
+		return p
+	}
+	return titleFromMessages(msgs)
+}
+
 // GetTitlePinned returns the user-pinned session title shown in snapshots, if any.
 func (s *State) GetTitlePinned() string {
 	s.mu.RLock()

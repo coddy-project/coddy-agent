@@ -139,10 +139,16 @@ test("retries PATCH when session returns 404 until ok", async () => {
       if (patchAttempts < 3) {
         return new Response("missing", { status: 404 });
       }
-      return new Response(JSON.stringify({ object: "coddy.session_patched" }), {
-        status: 200,
-        headers: { "Content-Type": "application/json" },
-      });
+      return new Response(
+        JSON.stringify({
+          object: "coddy.session_patched",
+          title: "Pinned title",
+        }),
+        {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        },
+      );
     }
     return new Response("no", { status: 404 });
   });
@@ -157,7 +163,7 @@ test("retries PATCH when session returns 404 until ok", async () => {
   });
 
   await vi.waitFor(() => {
-    expect(applied).toEqual([{ sid: "sid1", title: "T" }]);
+    expect(applied).toEqual([{ sid: "sid1", title: "Pinned title" }]);
   });
 });
 

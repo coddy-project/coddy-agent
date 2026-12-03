@@ -1217,7 +1217,7 @@ func (f *FileStore) Save(state *State) error {
 	}
 
 	msgs, msgRev, msgEditRev, stateID, rewriteID := state.MessagesForPersist()
-	title := conversationTitle(state, msgs)
+	title := state.ConversationTitleFromMessages(msgs)
 
 	var prevMeta SessionMeta
 	metaExisted := false
@@ -1621,16 +1621,7 @@ func stripCoddyAttachmentXML(s string) string {
 
 // persistedConversationTitle selects the snapshot title saved to session.json.
 func persistedConversationTitle(s *State) string {
-	return conversationTitle(s, s.GetMessages())
-}
-
-// conversationTitle is persistedConversationTitle over a history the caller
-// already has.
-func conversationTitle(s *State, msgs []llm.Message) string {
-	if p := strings.TrimSpace(s.GetTitlePinned()); p != "" {
-		return p
-	}
-	return titleFromMessages(msgs)
+	return s.ConversationTitleFromMessages(s.GetMessages())
 }
 
 func truncateRunes(s string, max int) string {

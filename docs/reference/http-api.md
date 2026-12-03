@@ -657,6 +657,8 @@ Chat Completions and profile Responses non-stream replies include **`metadata`**
 
 Malformed ids (**HTTP 400**). Dedicated **`/coddy/*`** helpers return **503** if persistence is unavailable (`Manager` lacked a **`FileStore`**, primarily in tests).
 
+**`GET /coddy/sessions/{id}/messages`** includes a **`title`** string. It holds the session's saved title or, when none is set, the title Coddy derives from the conversation. The string is empty if the session has no title. It does not depend on the requested message page or on whether History lists the session.
+
 ### Per-session model (bundled UI)
 
 - **`GET /coddy/sessions/{id}/messages`** returns **`model`** (effective YAML backend for the session), **`selectedModelId`** (stored override in **`session.json`**, may be empty), **`selectedReasoning`** (effective reasoning level for the session, empty when the model has none), and **`mode`** (session profile `agent`, `plan`, or `ask`; remote clients restore it on load).
