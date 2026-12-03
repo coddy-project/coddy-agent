@@ -87,7 +87,7 @@ func executeGlob(ctx context.Context, argsJSON string, env *tooling.Env) (string
 
 	storeRoot := sessionStoreRoot(env.SessionDir)
 	var paths []string
-	if rgPath, lookupErr := exec.LookPath("rg"); env.ReadPathAllowed == nil && lookupErr == nil {
+	if rgPath, lookupErr := exec.LookPath("rg"); env.ReadPathAllowed == nil && len(env.WorkspaceIgnoreDirs) == 0 && lookupErr == nil {
 		cmd := exec.CommandContext(ctx, rgPath, rgArgs...)
 		var stdout, stderr bytes.Buffer
 		cmd.Stdout = &stdout
@@ -101,7 +101,7 @@ func executeGlob(ctx context.Context, argsJSON string, env *tooling.Env) (string
 				return "", fmt.Errorf("glob: %s", stderr.String())
 			}
 			// Fall through to the built-in walker if rg disappeared after lookup.
-			paths, err = nativeGlob(ctx, searchPath, pattern, storeRoot, env.ReadPathAllowed)
+			paths, err = nativeGlob(ctx, searchPath, pattern, storeRoot, env.ReadPathAllowed, env.WorkspaceIgnoreDirs)
 			if err != nil {
 				return "", fmt.Errorf("glob: %w", err)
 			}
@@ -114,7 +114,7 @@ func executeGlob(ctx context.Context, argsJSON string, env *tooling.Env) (string
 			}
 		}
 	} else {
-		paths, err = nativeGlob(ctx, searchPath, pattern, storeRoot, env.ReadPathAllowed)
+		paths, err = nativeGlob(ctx, searchPath, pattern, storeRoot, env.ReadPathAllowed, env.WorkspaceIgnoreDirs)
 		if err != nil {
 			return "", fmt.Errorf("glob: %w", err)
 		}

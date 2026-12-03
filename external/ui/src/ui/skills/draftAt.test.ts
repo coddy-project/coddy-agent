@@ -35,15 +35,17 @@ const grammarCases = JSON.parse(
 ) as GrammarCase[];
 
 function readingsOf(tok: MentionToken): string[] {
+  const rs: string[] = [];
   if (tok.kind === "url") {
     return [`url:${tok.url}`];
   }
   if (tok.kind === "scheme") {
-    return [`${tok.scheme}:${tok.ref}`];
+    rs.push(`${tok.scheme}:${tok.ref}`);
   }
-  return tok.readings.map((r) =>
-    r.lines ? `${r.path}#${r.lines.start}-${r.lines.end}` : r.path,
-  );
+  for (const r of tok.readings) {
+    rs.push(r.lines ? `${r.path}#${r.lines.start}-${r.lines.end}` : r.path);
+  }
+  return rs;
 }
 
 describe("parseMentions matches the Go grammar", () => {
@@ -94,6 +96,21 @@ test("a scheme without a reference falls back to a path", () => {
   // Go's parseAt tries the path run when parseScheme finds no reference.
   expect(listAtPathSpans("@session: hi")).toEqual([
     { start: 0, end: 8, path: "session" },
+  ]);
+});
+
+test("an extension scheme token carries its path readings", () => {
+  // Until an extension claims the scheme, the token also stands for the
+  // path and its range (mention.resolveToken falls back to them).
+  const [tok] = parseMentions("@src:10-20");
+  expect(tok).toMatchObject({
+    kind: "scheme",
+    scheme: "src",
+    ref: "10-20",
+    readings: [{ path: "src", lines: { start: 10, end: 20 } }],
+  });
+  expect(extractAtFileAttachments("@src:10-20")).toEqual([
+    { path: "src", startLine: 10, endLine: 20 },
   ]);
 });
 

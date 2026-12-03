@@ -39,6 +39,18 @@ test("required features and the Coddy engine range are checked together", () => 
   ).toThrow(/engines\.coddy/);
 });
 
+test("host info includes backend features advertised by the server", async () => {
+  const read = await fetchExtensionHostInfo(async () =>
+    Response.json({
+      version: "1.4.23",
+      extension_features: ["backend.wazero", "assets.bytes"],
+    }),
+  );
+  expect(read.features).toContain("backend.wazero");
+  expect(read.features).toContain("assets.bytes");
+  expect(read.features).toContain("ui.pages");
+});
+
 test("host info exposes the SDK version, server version and stable feature list", async () => {
   const request = vi.fn(async () => Response.json({ version: "1.4.23" }));
   const read = await fetchExtensionHostInfo(request);

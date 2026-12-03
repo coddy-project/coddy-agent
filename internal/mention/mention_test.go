@@ -18,9 +18,11 @@ import (
 // The cases live in testdata/grammar_cases.json, which
 // external/ui/src/ui/skills/draftAt.test.ts reads too: both twins of the
 // grammar are held to the same literals. A token is its span (the text a
-// surface highlights) and its readings, longest first: a path, a path with
-// "#start-end" for a range, "session:<id>" (or rule, agent) for a meta
-// reference, "url:<address>" for a web page.
+// surface highlights) and its readings: "session:<id>" (or rule, agent) for a
+// meta reference, "url:<address>" for a web page, then the path readings,
+// longest first - a path, a path with "#start-end" for a range. An
+// extension-scheme token lists the scheme reading first and the path
+// readings it also stands for after it.
 
 type grammarCase struct {
 	In     string `json:"in"`
@@ -31,13 +33,13 @@ type grammarCase struct {
 }
 
 func readingsOf(tk Token) []string {
+	var rs []string
 	switch {
 	case tk.URL != "":
 		return []string{"url:" + tk.URL}
-	case !tk.IsPath():
-		return []string{string(tk.Scheme) + ":" + tk.Ref}
+	case tk.Scheme != "":
+		rs = append(rs, string(tk.Scheme)+":"+tk.Ref)
 	}
-	var rs []string
 	for _, r := range tk.Readings {
 		s := r.Path
 		if !r.Range.IsZero() {
@@ -271,6 +273,46 @@ func TestBuildIndexWalksOutsideGit(t *testing.T) {
 	_, _, truncated, _ = BuildIndex(context.Background(), root, 2)
 	if !truncated {
 		t.Fatal("a capped walk must say it was cut")
+	}
+}
+
+func TestBuildIndexHonoursExtensionIgnoredDirs(t *testing.T) {
+	root := t.TempDir()
+	for _, rel := range []string{"src/main.go", "vendor/generated.go", "nested/vendor/other.go"} {
+		name := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(name), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(name, []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("GIT_CEILING_DIRECTORIES", filepath.Dir(root))
+	entries, _, _, err := BuildIndex(context.Background(), root, 100, map[string]bool{"vendor": true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if strings.Contains(entry.Path, "vendor") {
+			t.Fatalf("ignored directory indexed: %+v", entries)
+		}
+	}
+}
+
+func TestIndexCacheSeparatesIgnoredDirs(t *testing.T) {
+	cache := NewIndexCache()
+	cache.Build = func(_ context.Context, _ string) ([]Entry, string, bool, error) {
+		return []Entry{{Path: "main.go"}}, SourceWalk, false, nil
+	}
+	first := cache.Get(t.TempDir(), time.Second, map[string]bool{"vendor": true})
+	if len(first.Entries) != 1 {
+		t.Fatalf("first index: %+v", first)
+	}
+	root := t.TempDir()
+	_ = cache.Get(root, time.Second, map[string]bool{"vendor": true})
+	_ = cache.Get(root, time.Second, map[string]bool{"dist": true})
+	if len(cache.roots) != 3 {
+		t.Fatalf("cache roots=%d, want one per ignore policy", len(cache.roots))
 	}
 }
 

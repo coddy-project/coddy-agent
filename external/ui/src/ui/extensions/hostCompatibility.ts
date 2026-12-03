@@ -35,14 +35,24 @@ export async function fetchExtensionHostInfo(
   const response = await request("/coddy/info");
   if (!response.ok)
     throw new Error(`Host compatibility: HTTP ${response.status}`);
-  const body = (await response.json()) as { version?: unknown };
+  const body = (await response.json()) as {
+    version?: unknown;
+    extension_features?: unknown;
+  };
   if (typeof body.version !== "string" || !body.version.trim()) {
     throw new Error("Host compatibility: the server reported no version");
   }
+  const serverFeatures = Array.isArray(body.extension_features)
+    ? body.extension_features.filter(
+        (feature): feature is string => typeof feature === "string",
+      )
+    : [];
   return Object.freeze({
     sdk_version: 1 as const,
     coddy_version: body.version,
-    features: Object.freeze([...EXTENSION_FEATURES]),
+    features: Object.freeze([
+      ...new Set([...EXTENSION_FEATURES, ...serverFeatures]),
+    ]),
   });
 }
 

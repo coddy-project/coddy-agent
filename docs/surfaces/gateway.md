@@ -2,7 +2,7 @@
 
 The messenger gateway lets you drive a Coddy agent directly from a chat application such as Telegram. The agent runs the same ReAct loop, tools, and skills as in the HTTP UI or ACP mode — the gateway is only a transport layer.
 
-This page is about the Telegram bot and the gateway's common parts. The Pachca (Пачка) integration bot has a page of its own: [Pachca gateway](pachca.md).
+This page is about the Telegram bot and the gateway's common parts. The Pachca (Пачка) integration bot has a page of its own: [Pachca gateway](pachca.md). An installed extension can also contribute a host-managed channel without a native gateway build; the [Extensions API v2](../features/extensions.md#extension-channels) page describes the loopback Telnet driver.
 
 ## Contents
 

@@ -189,7 +189,7 @@ func diskHistoryIsNewer(disk, ours []llm.Message) bool {
 // session from it share the same rules.
 func restorePersistedNonMessageFields(st *State, snap *LoadedSnapshot) {
 	mode := Mode(snap.Meta.Mode)
-	if !IsValidMode(string(mode)) {
+	if !IsValidMode(string(mode)) && !IsExtensionMode(string(mode)) {
 		mode = ModeAgent
 	}
 	st.RestoreMetaWithoutPersist(mode, snap.Meta.SelectedModelID, snap.Meta.SelectedReasoning, snap.Meta.SelectedServiceTier, snap.Meta.AgentMemory)

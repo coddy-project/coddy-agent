@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Extensions API v2</title>
+    <link rel="stylesheet" href="diagram.css" />
+    <style>
+      .pipeline { grid-template-columns: repeat(4, 1fr); gap: 42px; }
+      .runtime { grid-template-columns: 1fr 1fr; gap: 48px; margin-top: 28px; }
+      .box { min-height: 104px; }
+    </style>
+  </head>
+  <body style="--width: 1280px">
+    <h1>Extensions API v2</h1>
+    <p class="lead">One approved ZIP can contribute browser UI and a server-side WASM backend. Coddy keeps the agent loop and permission boundary.</p>
+    <div class="cols pipeline">
+      <div class="box amber" id="package">ZIP + manifest v2<br /><code>backend.wasm</code>, tools, modes, commands</div>
+      <div class="box core" id="validate">Validate before execution<br />Digest, capabilities, tool and mode schemas</div>
+      <div class="box blue" id="compile">wazero compiler<br />Platform-native AOT + persistent compilation cache</div>
+      <div class="box green" id="contribute">Shared registries<br />Tools, modes, mentions and commands on every surface</div>
+    </div>
+    <div class="cols runtime">
+      <section>
+        <h2>Backend call</h2>
+        <div class="box blue" id="call">Agent or UI request<br /><code>coddy_invoke</code> with a versioned JSON envelope</div>
+        <div class="box core" id="broker">Host capability broker<br /><code>permissions</code> + tool <code>uses</code> + grants</div>
+        <div class="box green" id="result">Text for the model<br />Structured <code>display</code> / <code>data</code> for the UI</div>
+      </section>
+      <section>
+        <h2>Browser WebAssembly</h2>
+        <div class="box blue" id="bytes"><code>assets.bytes(path)</code><br />Exact enabled package resource as ArrayBuffer</div>
+        <div class="box green" id="browser"><code>WebAssembly.instantiate</code><br />Frontend computation without a server runtime</div>
+        <div class="box core">JavaScript stays in the app origin<br />Backend scopes do not sandbox same-origin UI</div>
+      </section>
+    </div>
+    <p class="note">A disabled package fails closed. A removed custom mode falls back to read-only Ask. Cached native code is platform- and wazero-version-specific.</p>
+    <script src="diagram.js"></script>
+    <script>
+      wires([
+        { from: "#package", to: "#validate", color: "blue" },
+        { from: "#validate", to: "#compile", color: "blue" },
+        { from: "#compile", to: "#contribute", color: "green" },
+        { from: "#call", to: "#broker", fromSide: "bottom", toSide: "top", color: "blue" },
+        { from: "#broker", to: "#result", fromSide: "bottom", toSide: "top", color: "green" },
+        { from: "#bytes", to: "#browser", fromSide: "bottom", toSide: "top", color: "blue" },
+      ]);
+    </script>
+  </body>
+</html>

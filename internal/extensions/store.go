@@ -50,6 +50,21 @@ var knownScopes = map[string]bool{
 	"config.read":           true,
 	"config.write":          true,
 	"llm.complete":          true,
+	"workspace.read":        true,
+	"workspace.write":       true,
+	"process.exec":          true,
+	"net.fetch":             true,
+	"channels.listen":       true,
+	"schedules.run":         true,
+	"events.read":           true,
+	"events.content.read":   true,
+	"sessions.stop":         true,
+	"sessions.append":       true,
+	"tools.call":            true,
+	"questions.ask":         true,
+	"questions.answer":      true,
+	"permissions.answer":    true,
+	"messages.transform":    true,
 }
 
 var locks sync.Map
@@ -70,6 +85,9 @@ type Manifest struct {
 		Styles       []string `json:"styles,omitempty"`
 		CompatStyles []string `json:"compat_styles,omitempty"`
 	} `json:"ui"`
+	Backend     BackendManifest       `json:"backend,omitempty"`
+	Grants      GrantsManifest        `json:"grants,omitempty"`
+	Contributes ContributionsManifest `json:"contributes,omitempty"`
 }
 
 type Entry struct {
@@ -164,8 +182,11 @@ func parse(data []byte) (*bundle, error) {
 	if err := json.Unmarshal(b.files["manifest.json"], &m); err != nil {
 		return bad("manifest.json is missing or invalid")
 	}
-	if m.API != 1 || !validID(m.ID) || strings.TrimSpace(m.Name) == "" || len(m.Name) > 120 || strings.TrimSpace(m.Version) == "" || len(m.Version) > 64 || len(m.Description) > 2000 {
-		return bad("expected api 1, an id (up to 32 lowercase letters, digits and hyphens), name and version")
+	if m.API > 2 {
+		return bad(fmt.Sprintf("extension api %d is not supported; this Coddy supports api 1 and 2", m.API))
+	}
+	if (m.API != 1 && m.API != 2) || !validID(m.ID) || strings.TrimSpace(m.Name) == "" || len(m.Name) > 120 || strings.TrimSpace(m.Version) == "" || len(m.Version) > 64 || len(m.Description) > 2000 {
+		return bad("expected api 1 or 2, an id (up to 32 lowercase letters, digits and hyphens), name and version")
 	}
 	if len(m.Permissions) > 32 {
 		return bad("too many permissions")
@@ -214,7 +235,7 @@ func parse(data []byte) (*bundle, error) {
 			}
 		}
 	}
-	if !validPath(m.UI.Entry) || !strings.HasSuffix(m.UI.Entry, ".js") || len(b.files[m.UI.Entry]) == 0 {
+	if (m.API == 1 || m.UI.Entry != "") && (!validPath(m.UI.Entry) || !strings.HasSuffix(m.UI.Entry, ".js") || len(b.files[m.UI.Entry]) == 0) {
 		return bad("ui.entry must name a nonempty .js file")
 	}
 	for _, style := range m.UI.Styles {
@@ -227,7 +248,17 @@ func parse(data []byte) (*bundle, error) {
 			return bad("ui.compat_styles must name CSS files in the archive")
 		}
 	}
-	b.entry = Entry{Manifest: m, SHA256: b.SHA256, EntrySHA256: digest(b.files[m.UI.Entry])}
+	b.entry.Manifest = m
+	if m.API == 2 {
+		if err := validateV2(b); err != nil {
+			return nil, err
+		}
+	}
+	entryBody := b.files[m.UI.Entry]
+	if len(entryBody) == 0 && m.Backend.Entry != "" {
+		entryBody = b.files[m.Backend.Entry]
+	}
+	b.entry = Entry{Manifest: m, SHA256: b.SHA256, EntrySHA256: digest(entryBody)}
 	return b, nil
 }
 

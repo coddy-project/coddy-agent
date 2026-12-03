@@ -148,3 +148,24 @@ describe("the sessions API", () => {
     window.location.hash = "";
   });
 });
+
+test("append sends the owner, digest, role and text", async () => {
+  const request = vi.fn(async () => new Response(null, { status: 200 }));
+  const api = extensionSessions(new AbortController().signal, {
+    request,
+    owner: "demo",
+    sha256: "package",
+  });
+  await api.append({ sessionId: "s1", role: "user", text: "from extension" });
+  const [path, init] = request.mock.calls[0] as unknown as [
+    string,
+    RequestInit,
+  ];
+  expect(path).toBe("/coddy/sessions/s1/messages/append");
+  expect(JSON.parse(String(init.body))).toMatchObject({
+    extension: "demo",
+    sha256: "package",
+    role: "user",
+    content: "from extension",
+  });
+});

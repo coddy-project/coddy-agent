@@ -115,6 +115,36 @@ test("custom MCP card updates and preserves original details", async () => {
   expect(dispose).toHaveBeenCalledOnce();
 });
 
+test("a backend tool renderer receives its structured data", async () => {
+  const { runtime, api } = setup();
+  runtime.renderers.register(
+    "demo",
+    api,
+    {
+      id: "card",
+      tool: "demo_echo",
+      mount(element, call) {
+        element.textContent = JSON.stringify(call.data);
+      },
+    },
+    validateRenderer,
+  );
+  render(
+    <I18nProvider>
+      <ExtensionToolView
+        toolCallId="call-1"
+        title="demo_echo"
+        status="completed"
+        resultText="ok"
+        data={{ files: [{ path: "main.go" }] }}
+        fallback={<p>Default call</p>}
+        original={<p>Raw tool details</p>}
+      />
+    </I18nProvider>,
+  );
+  await screen.findByText('{"files":[{"path":"main.go"}]}');
+});
+
 test("registered Agent field updates its configuration namespace", () => {
   const { runtime, api } = setup();
   runtime.fields.register(

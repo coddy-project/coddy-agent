@@ -2,6 +2,14 @@
 
 [Design index](../../DESIGN.md)
 
+### Extension tool results
+
+A v2 backend result may carry JSON `display` and `data` beside its model-readable `content`. Live `tool_call_update` frames carry them under `_meta.coddy`; the tool-call list persists the same values in `meta.json`. `ExtensionToolCall` exposes both as frozen UI-only snapshots to the registered renderer. The original details and the model-readable result remain available as the fallback and after a reload. A failed renderer falls back to the built-in card without changing the stored tool result.
+
+### Streaming message patches
+
+Server-side WASM transformers keep one instance per extension for the session turn and answer `message.transform_begin` / `message.transform_delta` / `message.transform_end` with append, replace or clear patches. The host normalizes each change into a `message_patch` frame carrying `messageId` and a monotonically increasing `revision`. Patch ranges count Unicode code points in both Go and the SPA. A frame for an existing message finds it by `messageId`; a new frame opens an assistant row. Older revisions and invalid ranges leave the last valid text unchanged. A transformer failure after visible patches produces a full replacement with the original text, and the same final text is what the session persists. One-shot console output and the strict OpenAI chat-completions stream flush only the final patched content; interactive surfaces apply patches live.
+
 ## Components
 
 ### User and assistant messages

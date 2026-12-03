@@ -182,18 +182,17 @@ function mentionedBefore(
 ): boolean {
   const want = comparablePath(label);
   for (const tok of tokens) {
-    if (tok.kind === "scheme") {
-      if (`${tok.scheme}:${tok.ref}` === label) {
-        return true;
-      }
-      continue;
-    }
     if (tok.kind === "url") {
       // A page attachment is labelled with the address it was read from.
       if (tok.url === label) {
         return true;
       }
       continue;
+    }
+    // An extension-scheme token matches its scheme reference and its path
+    // readings alike; a built-in scheme has no path readings to check.
+    if (tok.kind === "scheme" && `${tok.scheme}:${tok.ref}` === label) {
+      return true;
     }
     for (const r of tok.readings) {
       if (comparablePath(r.path) === want && sameLines(r.lines, lines)) {

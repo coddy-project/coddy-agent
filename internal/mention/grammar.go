@@ -22,8 +22,10 @@ import (
 // path.
 type Scheme string
 
-// The meta schemes the grammar recognises. Anything else before a colon is
-// read as a path, so "@C:\x" stays a Windows path and "@f.go:21-31" a range.
+// The meta schemes the grammar recognises. An extension may declare more,
+// spelled with the same shape; until one does, a colon after any other name
+// leaves the token its path readings, so "@C:\x" stays a Windows path and
+// "@f.go:21-31" a range.
 const (
 	SchemeSession Scheme = "session"
 	SchemeRule    Scheme = "rule"
@@ -36,14 +38,35 @@ const (
 // Schemes lists the meta schemes in the order a picker offers them.
 var Schemes = []Scheme{SchemeSession, SchemeRule, SchemeAgent, SchemeCoddy}
 
-// ParseScheme reports whether s names a meta scheme.
+// ParseScheme reports whether s names a built-in or extension meta scheme.
 func ParseScheme(s string) (Scheme, bool) {
 	for _, sc := range Schemes {
 		if s == string(sc) {
 			return sc, true
 		}
 	}
-	return "", false
+	if s == "" || s[0] < 'a' || s[0] > 'z' {
+		return "", false
+	}
+	for i := 1; i < len(s); i++ {
+		c := s[i]
+		if c != '-' && (c < 'a' || c > 'z') && (c < '0' || c > '9') {
+			return "", false
+		}
+	}
+	return Scheme(s), true
+}
+
+// IsBuiltinScheme reports whether s is one of the schemes the grammar itself
+// defines. Any other scheme name is only a shape an extension may declare:
+// until one does, a token spelled like it is also a path reading.
+func IsBuiltinScheme(s Scheme) bool {
+	for _, sc := range Schemes {
+		if s == sc {
+			return true
+		}
+	}
+	return false
 }
 
 // Range is a 1-based inclusive line range. The zero value is the whole file.
@@ -80,11 +103,15 @@ type Token struct {
 	URL string
 	// Quoted marks a path written as @"a path with spaces".
 	Quoted bool
-	// Readings are the path readings of a path token, longest first.
+	// Readings are the path readings of a path token, longest first. An
+	// extension-scheme token carries them too, as what the token means until
+	// an extension claims the scheme.
 	Readings []PathReading
 }
 
-// IsPath reports whether the token names a filesystem path.
+// IsPath reports whether the token was read as a plain filesystem path: no
+// scheme and no URL. A token that also carries an extension scheme is not a
+// path here even when it holds path readings.
 func (t Token) IsPath() bool { return t.Scheme == "" && t.URL == "" }
 
 // Parse returns the "@" references of text in document order. A reference
@@ -224,13 +251,20 @@ func parseURL(text string, at int) (Token, bool) {
 	return Token{Start: at, End: end, URL: u}, true
 }
 
-// parseScheme reads "@session:<ref>", "@rule:<ref>", "@agent:<ref>" and
-// "@coddy:<ref>". A reference is a run of letters, digits, "_", "-" and ".";
-// a rule also takes "/", for a rule of a subfolder's rule folder named with
-// its folder (rule:db/deploy), and a documentation page "/" and "#"
+// parseScheme reads "@session:<ref>", "@rule:<ref>", "@agent:<ref>",
+// "@coddy:<ref>" and the shape an extension scheme takes ("@myext:<ref>"). A
+// reference is a run of letters, digits, "_", "-" and "."; a rule also takes
+// "/", for a rule of a subfolder's rule folder named with its folder
+// (rule:db/deploy), and a documentation page "/" and "#"
 // (features/mentions#completion). A trailing ".", and for a rule or a page a
 // trailing "/" (and "#" for a page), is the end of a sentence or of an
 // unfinished reference, not part of the name.
+//
+// An extension scheme is only a shape until an extension declares it, so the
+// token also carries the path readings the same text may stand for
+// ("@src:10-20" is a range of a file named "src") and the resolver takes the
+// scheme only when a provider claims it. Built-in schemes are reserved: their
+// tokens carry no path readings.
 func parseScheme(text string, at int) (Token, bool) {
 	rest := text[at+1:]
 	colon := strings.IndexByte(rest, ':')
@@ -264,7 +298,17 @@ func parseScheme(text string, at int) (Token, bool) {
 	if ref == "" {
 		return Token{}, false
 	}
-	return Token{Start: at, End: refStart + len(ref), Scheme: scheme, Ref: ref}, true
+	tok := Token{Start: at, End: refStart + len(ref), Scheme: scheme, Ref: ref}
+	if IsBuiltinScheme(scheme) {
+		return tok, true
+	}
+	if pathTok, ok := parsePathRun(text, at); ok {
+		tok.Readings = pathTok.Readings
+		if pathTok.End > tok.End {
+			tok.End = pathTok.End
+		}
+	}
+	return tok, true
 }
 
 // refChar reports whether c belongs to a meta reference: an ASCII letter, a

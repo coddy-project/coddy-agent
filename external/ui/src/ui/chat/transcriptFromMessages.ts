@@ -37,6 +37,8 @@ export type ToolCallListRow = {
   resultPreviewTruncated?: boolean;
   planSnapshot?: unknown;
   artifacts?: unknown;
+  display?: unknown;
+  data?: unknown;
 };
 
 type ToolCallItem = Extract<TranscriptItem, { type: "tool_call" }>;
@@ -473,6 +475,8 @@ export function applyToolCallRows(
     if (todoPlan !== undefined) merged.todoPlan = todoPlan;
     const artifacts = parseToolArtifacts(row.artifacts);
     if (artifacts.length > 0) merged.artifacts = artifacts;
+    if (row.display !== undefined) merged.display = row.display;
+    if (row.data !== undefined) merged.data = row.data;
     const st = parseRFC3339ms(row.startedAt);
     const fin = parseRFC3339ms(row.finishedAt);
     if (st != null && fin != null && fin >= st) {

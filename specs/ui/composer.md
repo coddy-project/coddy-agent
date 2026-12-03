@@ -2,6 +2,10 @@
 
 [Design index](../../DESIGN.md)
 
+### Extension modes
+
+The mode menu lists every `/v1/models` row marked `profile: true`, including enabled v2 extension modes. The built-in `agent`, `plan` and `ask` rows remain the fallback before the catalog loads and on an older server. A custom mode shows the segment after its final slash and uses the default chip styling. Selecting one uses the ordinary session-settings path on every surface. No provider row is classified as a profile merely because its id contains a slash or its provider is named `coddy`.
+
 ### Composer pill
 
 Muted **Auto** pill tracks future modality toggles; UI copy stays English everywhere.

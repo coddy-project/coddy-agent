@@ -7,6 +7,7 @@ import (
 
 	"github.com/EvilFreelancer/coddy-agent/internal/acp"
 	"github.com/EvilFreelancer/coddy-agent/internal/bgtask"
+	"github.com/EvilFreelancer/coddy-agent/internal/extensions"
 	"github.com/EvilFreelancer/coddy-agent/internal/llm"
 	"github.com/EvilFreelancer/coddy-agent/internal/prompts"
 	"github.com/EvilFreelancer/coddy-agent/internal/session"
@@ -179,6 +180,10 @@ func (a *Agent) buildSystemPromptParts(mode string, activeSkills []*skills.Skill
 		// available to an operator's own prompts.dir template, at that cost.
 		UTCNow: clock.Format(time.RFC3339),
 	})
+	customPrompt, customInherit, customMode := extensions.ModePrompt(a.extensionHome(), mode)
+	if customMode && customInherit {
+		full = joinNonEmptyPromptBlocks(full, customPrompt)
+	}
 	full = joinNonEmptyPromptBlocks(full, a.environment.PromptContext())
 	// Context handed over by SessionStart and UserPromptSubmit hooks; appended
 	// like the environment block so a custom template carries it too.
@@ -211,11 +216,21 @@ func (a *Agent) buildSystemPromptParts(mode string, activeSkills []*skills.Skill
 		RulesMD:  joinNonEmptyPromptBlocks(rulesMD, standing.User),
 		ToolDefs: toolDefs,
 		Clock:    clock,
-		Volatile: prompts.RendersVolatile(mode, tpl),
+		Volatile: modePromptVolatile(a.extensionHome(), mode, tpl, customPrompt, customInherit, customMode),
 	}
 	a.setDocumentKeys(standing.Keys)
 	a.refreshContextBreakdown(build, "")
 	return build
+}
+
+func modePromptVolatile(home, mode string, tpl prompts.Templates, source string, inherit, custom bool) bool {
+	if custom && !inherit {
+		return strings.Contains(source, ".UTCNow") || strings.Contains(source, ".TodoList")
+	}
+	if custom {
+		mode = extensions.BaseMode(home, mode)
+	}
+	return prompts.RendersVolatile(mode, tpl)
 }
 
 // promptTemplates says where the session's mode templates are read from:
@@ -246,8 +261,17 @@ func (a *Agent) promptTemplates() prompts.Templates {
 // Every decision depends on the template and the generation's files only, so
 // the system message is the same on every turn of a generation.
 func (a *Agent) renderWithDocuments(mode string, tpl prompts.Templates, standing *session.RulesPrompt, data prompts.TemplateData) string {
+	customPrompt, inherit, custom := extensions.ModePrompt(a.extensionHome(), mode)
+	base := mode
+	if custom || strings.Contains(mode, "/") {
+		base = extensions.BaseMode(a.extensionHome(), mode)
+	}
 	render := func(d prompts.TemplateData) (string, bool) {
-		return prompts.RenderChecked(mode, tpl, d)
+		if custom && !inherit {
+			text, err := prompts.RenderSource(mode, customPrompt, d)
+			return text, err == nil
+		}
+		return prompts.RenderChecked(base, tpl, d)
 	}
 	full, ok := render(data)
 	if !ok {

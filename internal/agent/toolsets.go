@@ -382,7 +382,7 @@ func (a *Agent) toolCallRefusedByToolset(name string) (string, bool) {
 // Both the first run of a call and its resume after a permission answer go
 // through it.
 func (a *Agent) toolCallRefused(mode, name string) (string, bool) {
-	if refusal, refused := toolCallRefusedByMode(mode, name); refused {
+	if refusal, refused := a.refuseByMode(mode, name); refused {
 		return refusal, true
 	}
 	return a.toolCallRefusedByToolset(name)
