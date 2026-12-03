@@ -202,6 +202,11 @@ import { readNavRailCookie, writeNavRailCookie } from "./nav/navRailCookie";
 import { railCloseGuard, useRailScreenEscape } from "./nav/railEscape";
 import { readLlmModelCookie, writeLlmModelCookie } from "./chat/llmModelCookie";
 import {
+  PROFILE_MODES,
+  readChatModeCookie,
+  writeChatModeCookie,
+} from "./chat/chatModeCookie";
+import {
   configuredBackendIds,
   isProfileModelRow,
   pickDefaultLlmModelForNewChat,
@@ -452,8 +457,6 @@ type ModelInfo = {
   /** The toolsets[] preset the model names (models[].toolset). */
   toolset?: string;
 };
-
-const PROFILE_MODES = ["agent", "plan", "ask"] as const;
 
 // SessionContextWindow is the window GET .../stats reports for a session,
 // named with the model it belongs to.
@@ -1673,7 +1676,7 @@ export function App() {
   const sessionsLoadingMoreRef = useRef(false);
   const [viewportXL, setViewportXL] = useState(false);
   const [railLabelsWide, setRailLabelsWide] = useState(false);
-  const [mode, setMode] = useState<string>("agent");
+  const [mode, setMode] = useState<string>(readChatModeCookie);
   /**
    * The viewed session's permission mode and the configuration's one, which
    * it follows until it is switched, the settings changed for the next turns, and the version of the
@@ -4691,8 +4694,8 @@ export function App() {
   }
 
   /**
-   * Puts the composer's selectors back to a new chat's: Agent mode, the default
-   * model and level, the configured permission mode. goHome does it, and so
+   * Restores the new-chat preferences for mode, model and reasoning, and the
+   * configured permission mode. goHome does it, and so
    * does every other way to the start screen (the Back button to "#/", a draft
    * in History) and a session the server does not have: the first message
    * creates the session with whatever the selectors show.
@@ -4708,9 +4711,7 @@ export function App() {
     reasoningImpliedRef.current = false;
     // A new chat runs under the configured permission mode until it is changed.
     settingsVersionRef.current = { sid: "", version: 0 };
-    // The mode is one more of the session's settings: the chat left may have
-    // been in Plan or Ask, and a new one is created in the mode shown.
-    setMode("agent");
+    setMode(readChatModeCookie());
     // The start screen's chip names the configured mode again (or a mode
     // picked there): it is derived, so nothing of the session left is shown.
     setPendingPermissionMode("");
@@ -8909,7 +8910,10 @@ export function App() {
                     : {}),
                 }
               : {})}
-            onModeChange={setMode}
+            onModeChange={(value) => {
+              setMode(value);
+              writeChatModeCookie(value);
+            }}
             permissionMode={
               sessionId.trim() ? permissionMode : startPermissionMode
             }
