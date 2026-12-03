@@ -84,7 +84,7 @@ func newInstallFlagSet(name string) *installFlags {
 	f.StringVar(&out.Home, "home", "", "agent state directory (CODDY_HOME, default ~/.coddy)")
 	f.StringVar(&out.Config, "config", "", "path to config.yaml")
 	f.Usage = func() {
-		_, _ = fmt.Fprintf(f.Output(), "Usage: coddy serve %s [--home DIR] [--config PATH]\nWindows Service (systemd on Unix)\n", name)
+		_, _ = fmt.Fprint(f.Output(), serveVerbUsage(name))
 	}
 	return out
 }

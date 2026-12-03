@@ -263,13 +263,15 @@ Usage of serve (runs every subsystem enabled in config.yaml):
 ### coddy serve install
 
 ```text
-Usage: coddy serve install (check ~/.coddy/config.yaml, install the systemd user unit for this binary when the package did not, enable coddy.service and start it working in ~/Coddy)
+Usage: coddy serve install
+Check the configuration and register the serve service of this binary, then start it (Windows: the SCM service, from an elevated shell; --home and --config name the paths the registration stores; Linux: the systemd user service in ~/Coddy).
 ```
 
 ### coddy serve uninstall
 
 ```text
-Usage: coddy serve uninstall (stop and disable coddy.service and remove the unit that install wrote; ~/.coddy and ~/Coddy are kept)
+Usage: coddy serve uninstall
+Stop and remove the serve service install wrote; the agent home and ~/Coddy are kept (Windows: --home and --config name the paths the registration holds, and the service goes only when its registered executable matches this binary; Linux: the systemd user unit).
 ```
 
 ### coddy serve status | stop | restart

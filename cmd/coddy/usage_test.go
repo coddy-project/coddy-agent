@@ -282,6 +282,33 @@ func TestPackagingFilesCarryTheAddExtensionFlag(t *testing.T) {
 	}
 }
 
+// TestServiceVerbUsageIsShared pins the usage screen of `serve install` and
+// `serve uninstall`: the verb prints the one text that names every platform's
+// service and arguments, not this platform's own shape. The CLI reference is
+// generated from one binary, so a platform-specific screen here made
+// `make docs` write a different page on Windows and on Linux.
+func TestServiceVerbUsageIsShared(t *testing.T) {
+	for _, verb := range []string{"install", "uninstall"} {
+		withTempHome(t)
+		var runErr error
+		out, err := captureOutput(func() {
+			runErr = runServe([]string{verb, "--help"})
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if runErr != nil {
+			t.Errorf("coddy serve %s --help: %v", verb, runErr)
+		}
+		if want := serveVerbUsage(verb); !strings.Contains(out, want) {
+			t.Errorf("coddy serve %s --help printed %q, want the shared text %q", verb, out, want)
+		}
+		if !strings.Contains(out, "Windows") || !strings.Contains(out, "systemd") {
+			t.Errorf("coddy serve %s --help names not every platform: %q", verb, out)
+		}
+	}
+}
+
 // TestServiceVerbsTakeNoArguments pins the argument handling of `serve install`
 // and `serve uninstall`: --help answers without touching systemd, and a stray
 // argument is refused rather than read as something it is not.

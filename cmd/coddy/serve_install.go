@@ -19,7 +19,7 @@ import (
 // script, a release archive, a local build) or taken from the package, then
 // enabled and started.
 func runServeInstall(args []string) error {
-	if done, err := parseServiceVerb("install", "check ~/.coddy/config.yaml, install the systemd user unit for this binary when the package did not, enable coddy.service and start it working in ~/Coddy", args); done || err != nil {
+	if done, err := parseServiceVerb("install", args); done || err != nil {
 		return err
 	}
 	svc, err := serve.NewUserService(os.Stdout)
@@ -35,7 +35,7 @@ func runServeInstall(args []string) error {
 // disabled, and the unit install wrote removed. Configuration, sessions and the
 // workspace stay where they are.
 func runServeUninstall(args []string) error {
-	if done, err := parseServiceVerb("uninstall", "stop and disable coddy.service and remove the unit that install wrote; ~/.coddy and ~/Coddy are kept", args); done || err != nil {
+	if done, err := parseServiceVerb("uninstall", args); done || err != nil {
 		return err
 	}
 	svc, err := serve.NewUserService(os.Stdout)
@@ -48,12 +48,13 @@ func runServeUninstall(args []string) error {
 }
 
 // parseServiceVerb parses the arguments of a verb that takes none. It reports
-// true when the caller only asked for the usage text.
-func parseServiceVerb(verb, summary string, args []string) (bool, error) {
+// true when the caller only asked for the usage text, which is the shared
+// serveVerbUsage rather than this platform's own.
+func parseServiceVerb(verb string, args []string) (bool, error) {
 	fs := flag.NewFlagSet("serve "+verb, flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
 	fs.Usage = func() {
-		_, _ = fmt.Fprintf(fs.Output(), "Usage: coddy serve %s (%s)\n", verb, summary)
+		_, _ = fmt.Fprint(fs.Output(), serveVerbUsage(verb))
 	}
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
