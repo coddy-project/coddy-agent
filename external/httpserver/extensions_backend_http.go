@@ -9,11 +9,13 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/textproto"
 	"strings"
 	"time"
 
 	"github.com/EvilFreelancer/coddy-agent/internal/agent"
 	"github.com/EvilFreelancer/coddy-agent/internal/extensions"
+	"golang.org/x/net/http/httpguts"
 )
 
 func (s *Server) registerExtensionBackendRoutes() {
@@ -109,46 +111,88 @@ func (s *Server) extensionBackendAPI(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, errorJSON(err.Error()), http.StatusBadGateway)
 		return
 	}
-	var result struct {
-		Status  int               `json:"status,omitempty"`
-		Headers map[string]string `json:"headers,omitempty"`
-		Base64  string            `json:"base64,omitempty"`
-		Data    json.RawMessage   `json:"data,omitempty"`
-	}
+	var result extensionAPIResult
 	if err := json.Unmarshal(response, &result); err != nil {
 		http.Error(w, errorJSON("extension returned an invalid HTTP response"), http.StatusBadGateway)
 		return
 	}
-	for name, value := range result.Headers {
-		w.Header().Set(name, value)
-	}
-	if result.Base64 != "" {
-		content, err := base64.StdEncoding.DecodeString(result.Base64)
-		if err != nil {
-			http.Error(w, errorJSON("extension returned invalid binary content"), http.StatusBadGateway)
-			return
-		}
-		if result.Status == 0 {
-			result.Status = http.StatusOK
-		}
-		w.WriteHeader(result.Status)
-		_, _ = w.Write(content)
+	if err := writeExtensionAPIResult(w, result); err != nil {
+		http.Error(w, errorJSON(err.Error()), http.StatusBadGateway)
 		return
+	}
+}
+
+// extensionAPIResult is a v2 WASM backend's answer to http.request as it comes
+// off the wire; writeExtensionAPIResult maps it onto the Coddy origin.
+type extensionAPIResult struct {
+	Status  int               `json:"status,omitempty"`
+	Headers map[string]string `json:"headers,omitempty"`
+	Base64  string            `json:"base64,omitempty"`
+	Data    json.RawMessage   `json:"data,omitempty"`
+}
+
+// extensionAPIContentHeaders lists the response headers an extension backend
+// may set on the Coddy origin: content metadata only. An allowlist, so
+// Set-Cookie, Location, WWW-Authenticate and the hop-by-hop headers are never
+// copied - an enabled extension must not set cookies for the origin, redirect
+// it or answer with an authentication challenge.
+var extensionAPIContentHeaders = map[string]bool{
+	"Content-Disposition": true,
+	"Content-Language":    true,
+	"Content-Type":        true,
+}
+
+// extensionAPIStatus maps a backend-chosen status onto one the Coddy origin may
+// emit. The route serves content or an error: anything outside 2xx and
+// 4xx-5xx - a 3xx above all, which would turn the origin into a redirector -
+// becomes 502.
+func extensionAPIStatus(status int) int {
+	if (status >= 200 && status <= 299) || (status >= 400 && status <= 599) {
+		return status
+	}
+	return http.StatusBadGateway
+}
+
+// writeExtensionAPIResult writes a backend's http.request answer onto the
+// Coddy origin, copying only the content headers of extensionAPIContentHeaders
+// and clamping the status with extensionAPIStatus. It writes nothing when the
+// base64 body does not decode.
+func writeExtensionAPIResult(w http.ResponseWriter, result extensionAPIResult) error {
+	var content []byte
+	hasBody := false
+	if result.Base64 != "" {
+		decoded, err := base64.StdEncoding.DecodeString(result.Base64)
+		if err != nil {
+			return errors.New("extension returned invalid binary content")
+		}
+		content, hasBody = decoded, true
+	} else if len(result.Data) > 0 {
+		content, hasBody = result.Data, true
+	}
+	for name, value := range result.Headers {
+		canonical := textproto.CanonicalMIMEHeaderKey(name)
+		if !extensionAPIContentHeaders[canonical] || !httpguts.ValidHeaderFieldValue(value) {
+			continue
+		}
+		w.Header().Set(canonical, value)
 	}
 	if len(result.Data) > 0 {
 		w.Header().Set("Content-Type", "application/json")
-		if result.Status == 0 {
-			result.Status = http.StatusOK
-		}
-		w.WriteHeader(result.Status)
-		_, _ = w.Write(result.Data)
-		return
 	}
 	status := result.Status
 	if status == 0 {
-		status = http.StatusNoContent
+		status = http.StatusOK
+		if !hasBody {
+			status = http.StatusNoContent
+		}
+	} else {
+		status = extensionAPIStatus(status)
 	}
 	w.WriteHeader(status)
+	if hasBody {
+		_, _ = w.Write(content)
+	}
+	return nil
 }
 
 func (s *Server) tryExtensionHostRequest(ctx context.Context, id, digest string, body any) (json.RawMessage, bool, error) {

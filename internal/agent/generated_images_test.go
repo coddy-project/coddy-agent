@@ -26,7 +26,7 @@ func TestGeneratedImagesAreAssistantOwnedAssets(t *testing.T) {
 		t.Fatalf("parts = %+v", parts)
 	}
 	msg := llm.Message{Role: llm.RoleAssistant, ImageParts: parts}
-	a.addAssistantMessage(msg)
+	a.addAssistantMessage(msg, "")
 	saved := st.GetMessages()
 	if len(saved) != 1 || saved[0].Role != llm.RoleAssistant || len(saved[0].ImageParts) != 1 {
 		t.Fatalf("history = %+v", saved)

@@ -78,7 +78,7 @@ func TestToolPairingLoopAbortClosesStoredCalls(t *testing.T) {
 	st := &session.State{ID: "loop-abort", CWD: t.TempDir(), Mode: session.ModeAgent, SessionDir: t.TempDir()}
 	a := newPairingAgent(&pairingProvider{legacy: true}, st, resumePermissionSender{})
 	var reasoning strings.Builder
-	a.persistLoopAbortedMessage("fake/model", &llm.Response{ToolCalls: []llm.ToolCall{{ID: "unstarted", Name: "read"}}}, &reasoning, time.Time{}, time.Time{}, 3)
+	a.persistLoopAbortedMessage("fake/model", &llm.Response{ToolCalls: []llm.ToolCall{{ID: "unstarted", Name: "read"}}}, &reasoning, time.Time{}, time.Time{}, 3, "")
 	messages := st.GetMessages()
 	if len(messages) != 2 || messages[1].Content != toolCallInterruptedResult || len(session.ValidateToolPairing(messages)) != 0 {
 		t.Fatalf("loop abort left incomplete history: %+v", messages)

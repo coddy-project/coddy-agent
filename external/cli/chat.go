@@ -43,6 +43,10 @@ type assistantMessage struct {
 	answerText    string
 	hideThinking  bool
 	thinkingLabel *tui.Text
+	// messageID is the message a patch stream claimed this block for, empty
+	// while only chunks reached it. Patch streams of two message ids never
+	// share a block: their patches are computed against different bases.
+	messageID string
 }
 
 func newAssistantMessage(theme *tui.Theme, mdTheme tui.MarkdownTheme, hideThinking bool) *assistantMessage {

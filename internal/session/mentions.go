@@ -290,8 +290,12 @@ func (r *mentionResolver) resolveToken(text string, tok mention.Token) (res *acp
 		return res, -1, ok
 	}
 	if tok.Scheme != "" {
-		res, ok = r.resolveExtensionMention(tok, typed)
-		return res, -1, ok
+		// An extension scheme is only real while a provider declares it: one
+		// that does not exist leaves the token its path readings ("@src:10-20"
+		// is a range of a file named "src").
+		if res, ok := r.resolveExtensionMention(tok, typed); ok {
+			return res, -1, true
+		}
 	}
 	for i, rd := range tok.Readings {
 		// The label is the path as typed, without its quotes or the range

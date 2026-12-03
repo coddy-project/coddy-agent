@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"sync"
 	"time"
@@ -12,14 +13,22 @@ import (
 	"github.com/tetratelabs/wazero/api"
 )
 
+// streamTransformBudget bounds one message transform call. Transforms run on
+// every delta of a streaming message, so the budget stays close to the latency
+// a redactor should have (well under the 5s a dispatched event gets) while
+// leaving room for a long message; a call that overruns it is cut off and the
+// next call gets a fresh module instance.
+const streamTransformBudget = time.Second
+
 type StreamTransformer struct {
-	home    string
-	entry   Entry
-	runtime wazero.Runtime
-	module  api.Module
-	call    wasmCall
-	mu      sync.Mutex
-	closed  bool
+	home     string
+	entry    Entry
+	runtime  wazero.Runtime
+	compiled wazero.CompiledModule
+	module   api.Module
+	call     wasmCall
+	mu       sync.Mutex
+	closed   bool
 }
 
 func (r *Runtime) NewStreamTransformer(ctx context.Context, entry Entry) (*StreamTransformer, error) {
@@ -53,6 +62,7 @@ func (r *Runtime) NewStreamTransformer(ctx context.Context, entry Entry) (*Strea
 		_ = runtime.Close(context.Background())
 		return nil, err
 	}
+	stream.compiled = compiled
 	stream.module = module
 	return stream, nil
 }
@@ -83,16 +93,47 @@ func (s *StreamTransformer) Call(ctx context.Context, operation string, session 
 	}
 	s.call.operation = operation
 	s.call.session = session
-	callCtx, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
+	callCtx, cancel := context.WithTimeout(ctx, streamTransformBudget)
 	defer cancel()
-	response, err := s.call.invokeGuest(callCtx, s.module, request)
+	module, err := s.ensureModule(callCtx)
 	if err != nil {
-		return nil, err
+		return nil, transformCallError(callCtx, ctx, operation, err)
+	}
+	response, err := s.call.invokeGuest(callCtx, module, request)
+	if err != nil {
+		return nil, transformCallError(callCtx, ctx, operation, err)
 	}
 	if !json.Valid(response) {
 		return nil, errors.New("message transformer returned invalid JSON")
 	}
 	return json.RawMessage(response), nil
+}
+
+// ensureModule re-instantiates the module after wazero closed it: the runtime
+// is built WithCloseOnContextDone, so a call that overruns its budget is cut
+// off by closing the instance underneath it. The compiled module is kept for
+// the transformer's lifetime, so the next call gets a fresh instance instead
+// of failing until the whole stream is rebuilt.
+func (s *StreamTransformer) ensureModule(ctx context.Context) (api.Module, error) {
+	if s.module != nil && !s.module.IsClosed() {
+		return s.module, nil
+	}
+	module, err := s.runtime.InstantiateModule(ctx, s.compiled, wazero.NewModuleConfig().WithName(""))
+	if err != nil {
+		return nil, err
+	}
+	s.module = module
+	return module, nil
+}
+
+// transformCallError reports a budget overrun as its own error instead of the
+// bare wazero exit error, so a caller can tell a slow transform from a broken
+// one. The module is already closed at this point; ensureModule recovers it.
+func transformCallError(callCtx, ctx context.Context, operation string, err error) error {
+	if callCtx.Err() != nil && ctx.Err() == nil {
+		return fmt.Errorf("message transform %s exceeded the %v budget: %w", operation, streamTransformBudget, err)
+	}
+	return err
 }
 
 func (s *StreamTransformer) Close(ctx context.Context) error {

@@ -295,15 +295,20 @@ func (h *LocalHost) workspaceWrite(request HostRequest) (json.RawMessage, error)
 		return nil, err
 	}
 	defer func() { _ = root.Close() }()
-	if entry, ok := h.entry(request.Extension); ok && len(entry.Grants.WorkspaceWrite.Globs) > 0 {
-		allowed := false
-		for _, pattern := range entry.Grants.WorkspaceWrite.Globs {
-			matched, matchErr := doublestar.Match(pattern, filepath.ToSlash(name))
-			allowed = allowed || matchErr == nil && matched
-		}
-		if !allowed {
-			return nil, errors.New("workspace write is outside the extension's allowed globs")
-		}
+	// Writes fail closed like process.exec: the entry must be installed and
+	// enabled at the moment of the call, and the grant must list a glob that
+	// matches the path. An allowlist with no globs writes nothing.
+	entry, ok := h.entry(request.Extension)
+	if !ok {
+		return nil, ErrUnavailable
+	}
+	allowed := false
+	for _, pattern := range entry.Grants.WorkspaceWrite.Globs {
+		matched, matchErr := doublestar.Match(pattern, filepath.ToSlash(name))
+		allowed = allowed || matchErr == nil && matched
+	}
+	if !allowed {
+		return nil, errors.New("workspace write is outside the extension's allowed globs")
 	}
 	before := []byte{}
 	if existing, openErr := root.Open(name); openErr == nil {

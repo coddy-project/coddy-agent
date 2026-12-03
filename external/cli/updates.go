@@ -367,16 +367,22 @@ func (a *App) applyMessagePatch(u acp.MessagePatchUpdate) {
 	}
 	assistant := a.messagePatchAssistants[u.MessageID]
 	if assistant == nil {
-		assistant = a.curAssistant
-	}
-	if assistant == nil {
-		assistant = newAssistantMessage(a.theme, a.mdTheme, a.hideThink)
-		a.chat.AddChild(assistant)
-		a.curAssistant = assistant
+		// The streamed block takes the patch stream only while it carries no
+		// other message id. A second message opens a block of its own, the way
+		// the web UI splits its segments: the patches of two messages are
+		// computed against different bases and one text block cannot hold both.
+		if a.curAssistant != nil && (a.curAssistant.messageID == "" || a.curAssistant.messageID == u.MessageID) {
+			assistant = a.curAssistant
+		} else {
+			assistant = newAssistantMessage(a.theme, a.mdTheme, a.hideThink)
+			a.chat.AddChild(assistant)
+			a.curAssistant = assistant
+		}
 	}
 	if err := assistant.ApplyPatches(u.Patches); err != nil {
 		return
 	}
+	assistant.messageID = u.MessageID
 	a.messagePatchAssistants[u.MessageID] = assistant
 	a.messagePatchRevisions[u.MessageID] = u.Revision
 	a.setStatus(newModelStatus("Responding"))

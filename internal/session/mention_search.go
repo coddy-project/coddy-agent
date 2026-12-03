@@ -124,7 +124,18 @@ func (m *Manager) searchMentions(ctx context.Context, req MentionSearch) Mention
 
 	if scheme, rest, ok := strings.Cut(q, ":"); ok {
 		if sc, known := mention.ParseScheme(scheme); known {
-			return m.searchScheme(ctx, st, cwd, sc, rest, limit, req.Lang)
+			// Only a built-in scheme or one an extension declares is a scheme
+			// to complete; anything else before a colon is a path being typed
+			// ("src:10"), and the workspace completes it.
+			home := ""
+			if m != nil {
+				if cfg := m.Cfg(); cfg != nil {
+					home = cfg.Paths.Home
+				}
+			}
+			if mention.IsBuiltinScheme(sc) || len(extensionMentionProviders(home, string(sc))) > 0 {
+				return m.searchScheme(ctx, st, cwd, sc, rest, limit, req.Lang)
+			}
 		}
 	}
 	if browsesDirectory(q) {

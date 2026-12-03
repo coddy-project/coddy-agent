@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"log/slog"
 	"sort"
 	"strings"
 
@@ -30,17 +31,18 @@ type extensionMessageStream struct {
 	cwd          string
 	mode         string
 	sender       acp.UpdateSender
+	log          *slog.Logger
 	transformers []extensionStreamTransformer
 	messages     map[string]*extensionMessageState
 }
 
-func newExtensionMessageStream(ctx context.Context, home, sessionID, cwd, mode string, sender acp.UpdateSender) (*extensionMessageStream, error) {
+func newExtensionMessageStream(ctx context.Context, home, sessionID, cwd, mode string, sender acp.UpdateSender, log *slog.Logger) (*extensionMessageStream, error) {
 	entries, err := extensions.NewStore(home).List()
 	if err != nil {
 		return nil, err
 	}
 	sort.SliceStable(entries, func(i, j int) bool { return entries[i].ID < entries[j].ID })
-	stream := &extensionMessageStream{home: home, sessionID: sessionID, cwd: cwd, mode: mode, sender: sender, messages: map[string]*extensionMessageState{}}
+	stream := &extensionMessageStream{home: home, sessionID: sessionID, cwd: cwd, mode: mode, sender: sender, log: log, messages: map[string]*extensionMessageState{}}
 	for _, entry := range entries {
 		if !entry.Enabled || entry.API != 2 || !entry.Contributes.MessageTransform {
 			continue
@@ -97,7 +99,14 @@ func (s *extensionMessageStream) sendDiff(messageID string, state *extensionMess
 	})
 }
 
-func (s *extensionMessageStream) fail(messageID string, state *extensionMessageState) {
+// fail rolls one message back to its original text and says why: a transform
+// that silently drops out leaves the user watching text revert for no reason
+// they can report.
+func (s *extensionMessageStream) fail(messageID string, state *extensionMessageState, err error) {
+	if s.log != nil {
+		s.log.Warn("message transform failed; keeping the original text",
+			"session_id", s.sessionID, "message_id", messageID, "error", err)
+	}
 	before := state.current
 	state.failed = true
 	state.current = state.original.String()
@@ -108,7 +117,7 @@ func (s *extensionMessageStream) call(ctx context.Context, messageID string, sta
 	if operation == "message.transform_begin" {
 		for _, transformer := range s.transformers {
 			if _, err := transformer.stream.Call(ctx, operation, extensions.SessionContext{ID: s.sessionID, CWD: s.cwd, Mode: s.mode}, map[string]any{"message_id": messageID}); err != nil {
-				s.fail(messageID, state)
+				s.fail(messageID, state, err)
 				return false
 			}
 		}
@@ -124,19 +133,19 @@ func (s *extensionMessageStream) call(ctx context.Context, messageID string, sta
 			"final":      operation == "message.transform_end",
 		})
 		if err != nil {
-			s.fail(messageID, state)
+			s.fail(messageID, state, err)
 			return false
 		}
 		var result struct {
 			Patches []acp.MessagePatch `json:"patches"`
 		}
 		if err := json.Unmarshal(response, &result); err != nil {
-			s.fail(messageID, state)
+			s.fail(messageID, state, err)
 			return false
 		}
 		updated, err := extensions.ApplyMessagePatches(state.current, result.Patches)
 		if err != nil {
-			s.fail(messageID, state)
+			s.fail(messageID, state, err)
 			return false
 		}
 		state.current = updated

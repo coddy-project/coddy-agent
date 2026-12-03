@@ -145,6 +145,9 @@ func validateV2(b *bundle) error {
 			}
 		}
 	}
+	if permissions["workspace.write"] && len(m.Grants.WorkspaceWrite.Globs) == 0 {
+		return fmt.Errorf("%w: workspace.write requires 1-32 allowed globs", ErrInvalid)
+	}
 	if len(m.Grants.WorkspaceWrite.Globs) > 32 {
 		return fmt.Errorf("%w: workspace.write accepts at most 32 globs", ErrInvalid)
 	}

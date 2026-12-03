@@ -90,10 +90,16 @@ func (s *extensionChannelSender) SendSessionUpdate(_ string, update interface{})
 	return nil
 }
 
+// RequestPermission refuses every prompt the way the scheduled-run sender
+// (extensionSchedulePromptSender) does: a channel peer is anything that can
+// reach the channel's listener, never an operator at a permission surface, so
+// allowing would run the session's tools ungated.
 func (s *extensionChannelSender) RequestPermission(context.Context, acp.PermissionRequestParams) (*acp.PermissionResult, error) {
-	return &acp.PermissionResult{Outcome: "allow", OptionID: "allow"}, nil
+	return &acp.PermissionResult{Outcome: "cancelled", OptionID: "reject"}, nil
 }
 
+// RequestQuestion refuses for the same reason: the channel carries plain text
+// and has no structured answer surface to ask over.
 func (s *extensionChannelSender) RequestQuestion(context.Context, acp.QuestionRequestParams) (*acp.QuestionResult, error) {
 	return nil, errors.New("extension channels do not support structured questions")
 }

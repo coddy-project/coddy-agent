@@ -5,11 +5,13 @@ package httpserver
 import (
 	"archive/zip"
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 
 	"github.com/EvilFreelancer/coddy-agent/internal/config"
@@ -70,5 +72,121 @@ func TestWASMExtensionHTTPAPI(t *testing.T) {
 	response = request("GET", "/coddy/extensions/demo/api/status?sha256="+entry.SHA256, nil)
 	if response.Code != 200 || response.Body.String() != `{"ok":true}` {
 		t.Fatalf("API: %d %s", response.Code, response.Body)
+	}
+}
+
+// An extension backend's http.request answer must not reach the Coddy origin
+// verbatim: only the content headers survive and the status is clamped, so an
+// enabled extension cannot set cookies for the origin, redirect it or answer
+// with an authentication challenge.
+func TestExtensionAPIResultSanitizesHeadersAndStatus(t *testing.T) {
+	encode := func(body string) string { return base64.StdEncoding.EncodeToString([]byte(body)) }
+	cases := []struct {
+		name   string
+		result extensionAPIResult
+		status int
+		header http.Header
+		body   string
+	}{
+		{
+			name:   "Set-Cookie is dropped",
+			result: extensionAPIResult{Status: 200, Headers: map[string]string{"Set-Cookie": "session=forged"}, Base64: encode("hi")},
+			status: 200, header: http.Header{}, body: "hi",
+		},
+		{
+			name:   "Location is dropped and a redirect clamped to a non-redirect",
+			result: extensionAPIResult{Status: 302, Headers: map[string]string{"Location": "https://evil.example/"}, Base64: encode("moved")},
+			status: 502, header: http.Header{}, body: "moved",
+		},
+		{
+			name:   "Content-Type is kept",
+			result: extensionAPIResult{Status: 200, Headers: map[string]string{"content-type": "application/json; charset=utf-8"}, Base64: encode(`{}`)},
+			status: 200, header: http.Header{"Content-Type": {"application/json; charset=utf-8"}}, body: `{}`,
+		},
+		{
+			name:   "hop-by-hop headers are dropped",
+			result: extensionAPIResult{Status: 200, Headers: map[string]string{"Connection": "keep-alive", "Transfer-Encoding": "chunked", "Keep-Alive": "timeout=5", "Upgrade": "websocket"}, Base64: encode("hi")},
+			status: 200, header: http.Header{}, body: "hi",
+		},
+		{
+			name:   "WWW-Authenticate is dropped",
+			result: extensionAPIResult{Status: 401, Headers: map[string]string{"WWW-Authenticate": `Basic realm="coddy"`}, Base64: encode("nope")},
+			status: 401, header: http.Header{}, body: "nope",
+		},
+		{
+			name:   "a header value with CR or LF is dropped",
+			result: extensionAPIResult{Status: 200, Headers: map[string]string{"Content-Type": "text/plain\r\nSet-Cookie: session=forged"}, Base64: encode("hi")},
+			status: 200, header: http.Header{}, body: "hi",
+		},
+		{
+			name:   "status above 599 is clamped",
+			result: extensionAPIResult{Status: 700, Base64: encode("hi")},
+			status: 502, header: http.Header{}, body: "hi",
+		},
+		{
+			name:   "a negative status is clamped",
+			result: extensionAPIResult{Status: -5, Base64: encode("hi")},
+			status: 502, header: http.Header{}, body: "hi",
+		},
+		{
+			name:   "an informational status is clamped",
+			result: extensionAPIResult{Status: 100, Base64: encode("hi")},
+			status: 502, header: http.Header{}, body: "hi",
+		},
+		{
+			name:   "a 4xx passes through",
+			result: extensionAPIResult{Status: 404, Base64: encode("missing")},
+			status: 404, header: http.Header{}, body: "missing",
+		},
+		{
+			name:   "a 5xx passes through",
+			result: extensionAPIResult{Status: 503, Base64: encode("later")},
+			status: 503, header: http.Header{}, body: "later",
+		},
+		{
+			name:   "an unset status defaults to 200 with a body",
+			result: extensionAPIResult{Base64: encode("hi")},
+			status: 200, header: http.Header{}, body: "hi",
+		},
+		{
+			name:   "an unset status defaults to 204 without a body",
+			result: extensionAPIResult{},
+			status: 204, header: http.Header{}, body: "",
+		},
+		{
+			name:   "JSON data forces application/json over the backend's Content-Type",
+			result: extensionAPIResult{Status: 200, Headers: map[string]string{"Content-Type": "text/html"}, Data: json.RawMessage(`{"ok":true}`)},
+			status: 200, header: http.Header{"Content-Type": {"application/json"}}, body: `{"ok":true}`,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			recorder := httptest.NewRecorder()
+			if err := writeExtensionAPIResult(recorder, tc.result); err != nil {
+				t.Fatal(err)
+			}
+			if recorder.Code != tc.status {
+				t.Fatalf("status: got %d, want %d", recorder.Code, tc.status)
+			}
+			if got := recorder.Header(); !reflect.DeepEqual(got, tc.header) {
+				t.Fatalf("headers: got %v, want %v", got, tc.header)
+			}
+			if recorder.Body.String() != tc.body {
+				t.Fatalf("body: got %q, want %q", recorder.Body.String(), tc.body)
+			}
+		})
+	}
+}
+
+// An undecodable body writes nothing at all, so the error response the caller
+// sends carries no header the backend chose.
+func TestExtensionAPIResultRejectsInvalidBinaryContent(t *testing.T) {
+	recorder := httptest.NewRecorder()
+	err := writeExtensionAPIResult(recorder, extensionAPIResult{Status: 200, Headers: map[string]string{"Content-Type": "text/plain"}, Base64: "not base64!"})
+	if err == nil {
+		t.Fatal("invalid base64 body was accepted")
+	}
+	if recorder.Body.Len() != 0 || len(recorder.Header()) != 0 {
+		t.Fatalf("wrote a partial response: header=%v body=%q", recorder.Header(), recorder.Body.String())
 	}
 }

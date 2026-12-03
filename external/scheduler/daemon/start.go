@@ -53,7 +53,7 @@ func Start(ctx context.Context, cfg func() *config.Config, log *slog.Logger, pro
 	schedservice.SetRuntime(rt)
 	warnTimeoutCap(c, log)
 	log.Info("scheduler daemon enabled", "dir", c.SchedulerUserDir(), "project_dir", storage.ProjectDirName, "project_trust", c.Scheduler.ResolvedProjectTrust())
-	go runExtensionSchedules(ctx, cfg, log, pcwd, mgr)
+	go runExtensionSchedules(ctx, cfg, log, pcwd, mgr, invokeExtensionSchedule)
 	go func() {
 		runDaemon(ctx, rt, log)
 		if schedservice.CurrentRuntime() == rt {

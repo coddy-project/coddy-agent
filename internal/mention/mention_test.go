@@ -18,9 +18,11 @@ import (
 // The cases live in testdata/grammar_cases.json, which
 // external/ui/src/ui/skills/draftAt.test.ts reads too: both twins of the
 // grammar are held to the same literals. A token is its span (the text a
-// surface highlights) and its readings, longest first: a path, a path with
-// "#start-end" for a range, "session:<id>" (or rule, agent) for a meta
-// reference, "url:<address>" for a web page.
+// surface highlights) and its readings: "session:<id>" (or rule, agent) for a
+// meta reference, "url:<address>" for a web page, then the path readings,
+// longest first - a path, a path with "#start-end" for a range. An
+// extension-scheme token lists the scheme reading first and the path
+// readings it also stands for after it.
 
 type grammarCase struct {
 	In     string `json:"in"`
@@ -31,13 +33,13 @@ type grammarCase struct {
 }
 
 func readingsOf(tk Token) []string {
+	var rs []string
 	switch {
 	case tk.URL != "":
 		return []string{"url:" + tk.URL}
-	case !tk.IsPath():
-		return []string{string(tk.Scheme) + ":" + tk.Ref}
+	case tk.Scheme != "":
+		rs = append(rs, string(tk.Scheme)+":"+tk.Ref)
 	}
-	var rs []string
 	for _, r := range tk.Readings {
 		s := r.Path
 		if !r.Range.IsZero() {

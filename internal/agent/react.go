@@ -276,7 +276,7 @@ func (a *Agent) Run(ctx context.Context, prompt []acp.ContentBlock) (turnStop st
 	ctx, finishStatistics := a.beginStatistics(ctx)
 	defer finishStatistics()
 	mode := a.state.EffectiveMode()
-	stream, err := newExtensionMessageStream(ctx, a.extensionHome(), a.state.GetID(), a.state.GetCWD(), mode, a.server)
+	stream, err := newExtensionMessageStream(ctx, a.extensionHome(), a.state.GetID(), a.state.GetCWD(), mode, a.server, a.log)
 	if err != nil && a.log != nil {
 		a.log.Warn("extension streaming transformers are unavailable", "error", err)
 	}
@@ -286,6 +286,10 @@ func (a *Agent) Run(ctx context.Context, prompt []acp.ContentBlock) (turnStop st
 			_ = stream.Close(context.Background())
 		}
 		a.messageTransforms = nil
+		// The turn's extension events dispatch on their own goroutines; wait
+		// them out before the turn reports done, so no store access (and no
+		// event.notify call) outlives the work that produced the event.
+		extensions.EventBusForHome(a.extensionHome()).WaitDispatch()
 	}()
 	a.publishExtensionEvent("turn.started", map[string]any{"session_id": a.state.GetID(), "mode": mode})
 	defer func() {
@@ -720,8 +724,9 @@ const maxSettingsRetakes = 3
 // provider failure cut off: the text the user watched stream in and its
 // reasoning, without tool calls, which never finished, under the model that
 // wrote it. It reports whether any answer text was kept, which is what the
-// model is then asked to continue.
-func (a *Agent) keepInterruptedAnswer(model, text, reasoning string, clockStart, clockEnd time.Time) bool {
+// model is then asked to continue. messageID is the id the step streamed the
+// text under (see addAssistantMessage).
+func (a *Agent) keepInterruptedAnswer(model, text, reasoning string, clockStart, clockEnd time.Time, messageID string) bool {
 	reasonTrim := strings.TrimSpace(reasoning)
 	agentTools := a.agentToolsOfStep()
 	if strings.TrimSpace(text) == "" && reasonTrim == "" && len(agentTools) == 0 {
@@ -753,7 +758,7 @@ func (a *Agent) keepInterruptedAnswer(model, text, reasoning string, clockStart,
 		Model:      model,
 		CreatedAt:  time.Now().UTC().Format(time.RFC3339),
 		AgentTools: agentTools,
-	})
+	}, messageID)
 	a.refreshConversationContextUsage(true)
 	return strings.TrimSpace(text) != ""
 }
@@ -1582,7 +1587,7 @@ func (a *Agent) runReActLoop(
 		// user Stop. A real cancellation racing the guard wins: the user asked to stop,
 		// so the turn must not be re-prompted.
 		if loopAbort != loopAbortNone && !imageGeneration && len(generatedParts) == 0 && ctx.Err() == nil && !a.state.IsUserCancelledTurn() {
-			a.persistLoopAbortedMessage(transport.model, response, &reasoningBuf, reasonClockStart, reasonClockEnd, streamRepeatCycles)
+			a.persistLoopAbortedMessage(transport.model, response, &reasoningBuf, reasonClockStart, reasonClockEnd, streamRepeatCycles, callMessageID)
 			if loopNudges >= loopNudgeBudget {
 				return string(acp.StopReasonRefused), loopAbortError(loopAbort)
 			}
@@ -1649,7 +1654,7 @@ func (a *Agent) runReActLoop(
 			if response != nil && (len(generatedParts) > 0 || strings.TrimSpace(response.Content) != "") {
 				a.addAssistantMessage(llm.Message{Role: llm.RoleAssistant, Content: response.Content,
 					ImageParts: generatedParts, Reasoning: response.Reasoning, Model: transport.model,
-					CreatedAt: time.Now().UTC().Format(time.RFC3339)})
+					CreatedAt: time.Now().UTC().Format(time.RFC3339)}, callMessageID)
 			}
 			if errors.Is(streamErr, context.Canceled) {
 				return string(acp.StopReasonCancelled), nil
@@ -1659,7 +1664,7 @@ func (a *Agent) runReActLoop(
 
 		if streamErr != nil {
 			if malformed != nil {
-				if a.keepInterruptedAnswer(transport.model, answerBuf.String(), reasoningBuf.String(), reasonClockStart, reasonClockEnd) {
+				if a.keepInterruptedAnswer(transport.model, answerBuf.String(), reasoningBuf.String(), reasonClockStart, reasonClockEnd, callMessageID) {
 					messages = append(messages, keptAnswerOf(a.state.GetMessages()))
 					standing = nil
 				}
@@ -1713,7 +1718,7 @@ func (a *Agent) runReActLoop(
 				ctx.Err() == nil && !a.state.IsUserCancelledTurn() && turn+1 < maxTurns &&
 				llm.IsTransientProviderError(streamErr) {
 				providerRecoveries++
-				kept := a.keepInterruptedAnswer(transport.model, answerBuf.String(), reasoningBuf.String(), reasonClockStart, reasonClockEnd)
+				kept := a.keepInterruptedAnswer(transport.model, answerBuf.String(), reasoningBuf.String(), reasonClockStart, reasonClockEnd, callMessageID)
 				delay := providerRecoveryDelay(a.cfg.Agent.LLMRetryBaseMS, providerRecoveries, streamErr)
 				a.log.Warn("provider failed mid-turn; running the step again after a pause",
 					"error", streamErr, "delay", delay, "recovery", providerRecoveries, "budget", recoveryBudget, "kept_partial_answer", kept)
@@ -1801,7 +1806,7 @@ func (a *Agent) runReActLoop(
 						CreatedAt:           time.Now().UTC().Format(time.RFC3339),
 						AgentTools:          agentToolsKept,
 					}
-					assistantMsg = a.addAssistantMessage(assistantMsg)
+					assistantMsg = a.addAssistantMessage(assistantMsg, callMessageID)
 					messages = append(messages, assistantMsg)
 					if hasTools {
 						// The response never reached the execution loop, so every
@@ -2015,7 +2020,7 @@ func (a *Agent) runReActLoop(
 			CreatedAt:           time.Now().UTC().Format(time.RFC3339),
 			AgentTools:          agentTools.stored(),
 		}
-		assistantMsg = a.addAssistantMessage(assistantMsg)
+		assistantMsg = a.addAssistantMessage(assistantMsg, callMessageID)
 		messages = append(messages, assistantMsg)
 		a.publishExtensionEvent("step.completed", map[string]any{"session_id": sessionID, "step": turn + 1, "message_id": callMessageID})
 		if stored := a.state.GetMessages(); len(stored) > 0 {
@@ -2364,6 +2369,7 @@ func (a *Agent) persistLoopAbortedMessage(
 	reasoningBuf *strings.Builder,
 	reasonClockStart, reasonClockEnd time.Time,
 	minCycles int,
+	messageID string,
 ) {
 	content := ""
 	var toolCalls []llm.ToolCall
@@ -2415,7 +2421,7 @@ func (a *Agent) persistLoopAbortedMessage(
 		CreatedAt:           time.Now().UTC().Format(time.RFC3339),
 		AgentTools:          agentTools,
 	}
-	a.addAssistantMessage(msg)
+	a.addAssistantMessage(msg, messageID)
 	if len(toolCalls) > 0 {
 		a.recordSkippedToolCalls(nil, toolCalls, toolCallInterruptedResult)
 	}

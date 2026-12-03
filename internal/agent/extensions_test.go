@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -309,6 +310,120 @@ func TestExtensionMessageTransformPrecedesStreamAndPersistence(t *testing.T) {
 	}
 	if !seen["turn.first_answer"] || !seen["message.assistant_completed"] {
 		t.Fatalf("message events: %v", seen)
+	}
+}
+
+// extensionAppendMidStreamProvider appends a message to the transcript while
+// the model is still streaming: the window in which a message that lands takes
+// the index the in-flight assistant message was named by.
+type extensionAppendMidStreamProvider struct {
+	state *session.State
+}
+
+func (extensionAppendMidStreamProvider) Complete(context.Context, []llm.Message, []llm.ToolDefinition) (*llm.Response, error) {
+	return &llm.Response{Content: "original", UsageKnown: true}, nil
+}
+
+func (p extensionAppendMidStreamProvider) Stream(_ context.Context, _ []llm.Message, _ []llm.ToolDefinition, onChunk func(llm.StreamChunk)) (*llm.Response, error) {
+	onChunk(llm.StreamChunk{TextDelta: "original"})
+	p.state.AddMessage(llm.Message{Role: llm.RoleUser, Content: "appended mid-stream", CreatedAt: time.Now().UTC().Format(time.RFC3339)})
+	return &llm.Response{Content: "original", UsageKnown: true}, nil
+}
+
+// TestExtensionMessageTransformKeepsOneMessageID holds the transform stream to
+// the id its deltas were sent under. A message appended mid-step shifts the
+// transcript length, and re-deriving the id at persist time re-transforms the
+// whole text under a second id: the client watches one row stream and a second
+// row appear beside it.
+func TestExtensionMessageTransformKeepsOneMessageID(t *testing.T) {
+	home := t.TempDir()
+	wasm, err := os.ReadFile(filepath.Join("..", "extensions", "testdata", "transform.wasm"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifest := `{"api":2,"id":"redactor","name":"Redactor","version":"1","permissions":["messages.transform"],"backend":{"type":"wazero","entry":"backend.wasm","abi":1},"contributes":{"message_transform":true}}`
+	store := extensions.NewStore(home)
+	entry, err := store.Install(extensionTestArchive(t, map[string]string{"manifest.json": manifest, "backend.wasm": string(wasm)}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.SetEnabled(entry.ID, entry.SHA256, true); err != nil {
+		t.Fatal(err)
+	}
+	cfg := &config.Config{
+		Paths:     config.Paths{Home: home},
+		Providers: []config.ProviderConfig{{Name: "fake", Type: "openai"}},
+		Models:    []config.ModelEntry{{Model: "fake/test", MaxContextTokens: 128000}},
+		Agent:     config.Agent{Model: "fake/test"},
+	}
+	cfg.Agent.ApplyDefaults()
+	cfg.Prompts.ApplyDefaults()
+	state := &session.State{ID: "sess_shift", CWD: t.TempDir(), Mode: "agent", PermissionMode: "bypass"}
+	sender := &acpSender{}
+	agent := NewAgent(cfg, state, sender, nil)
+	agent.SetProviderFactory(func(llm.ProviderInput) (llm.Provider, error) {
+		return extensionAppendMidStreamProvider{state: state}, nil
+	})
+	if _, err := agent.Run(context.Background(), []acp.ContentBlock{{Type: acp.ContentTypeText, Text: "test"}}); err != nil {
+		t.Fatal(err)
+	}
+	if got := acpLastAnswer(state); got != "transformed" {
+		t.Fatalf("stored answer = %q", got)
+	}
+	ids := map[string]bool{}
+	for _, update := range sender.updates {
+		patch, ok := update.(acp.MessagePatchUpdate)
+		if !ok {
+			continue
+		}
+		ids[patch.MessageID] = true
+	}
+	if len(ids) != 1 {
+		t.Fatalf("patch frames spread over %d message ids: %v", len(ids), ids)
+	}
+	rows := 0
+	for _, msg := range state.GetMessages() {
+		if msg.Role == llm.RoleAssistant {
+			rows++
+		}
+	}
+	if rows != 1 {
+		t.Fatalf("assistant rows = %d, want 1", rows)
+	}
+}
+
+// TestRunWaitsForItsEventDispatch holds the turn to its own event deliveries.
+// The dispatch goroutines touch the extension store, so one that outlived the
+// turn would race a home torn down right after it (a TempDir cleanup failing
+// with "the directory is not empty"), and a one-shot run would exit mid-call.
+func TestRunWaitsForItsEventDispatch(t *testing.T) {
+	home := t.TempDir()
+	var running, done atomic.Int32
+	extensions.EventBusForHome(home).SetDispatcher(func(extensions.Event) {
+		running.Add(1)
+		time.Sleep(150 * time.Millisecond)
+		done.Add(1)
+	})
+	cfg := &config.Config{
+		Paths:     config.Paths{Home: home},
+		Providers: []config.ProviderConfig{{Name: "fake", Type: "openai"}},
+		Models:    []config.ModelEntry{{Model: "fake/test", MaxContextTokens: 128000}},
+		Agent:     config.Agent{Model: "fake/test"},
+	}
+	cfg.Agent.ApplyDefaults()
+	cfg.Prompts.ApplyDefaults()
+	state := &session.State{ID: "sess_drain", CWD: t.TempDir(), Mode: "agent", PermissionMode: "bypass"}
+	agent := NewAgent(cfg, state, &acpSender{}, nil)
+	agent.SetProviderFactory(func(llm.ProviderInput) (llm.Provider, error) { return extensionAnswerProvider{}, nil })
+	if _, err := agent.Run(context.Background(), []acp.ContentBlock{{Type: acp.ContentTypeText, Text: "test"}}); err != nil {
+		t.Fatal(err)
+	}
+	total := running.Load()
+	if total == 0 {
+		t.Fatal("the turn published no extension events")
+	}
+	if got := done.Load(); got != total {
+		t.Fatalf("event dispatch outlived Run: %d of %d delivered", got, total)
 	}
 }
 

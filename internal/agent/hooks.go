@@ -484,10 +484,16 @@ func (a *Agent) runNotificationHooks(ctx context.Context, mode, kind string, tc 
 
 // addAssistantMessage remembers the answer produced by this Run before
 // persisting it. TurnEnd uses that value instead of a transcript index, which
-// an in-turn compaction can invalidate.
-func (a *Agent) addAssistantMessage(msg llm.Message) llm.Message {
+// an in-turn compaction can invalidate. messageID is the id the step streamed
+// this message under - the key the transform state of those deltas lives by,
+// so a message appended mid-step that shifted the transcript length cannot
+// re-key the final text onto a second row. Empty falls back to the index.
+func (a *Agent) addAssistantMessage(msg llm.Message, messageID string) llm.Message {
+	if messageID == "" {
+		messageID = acp.MessageID(len(a.state.GetMessages()))
+	}
 	if a.messageTransforms != nil {
-		msg.Content = a.messageTransforms.Finish(context.Background(), acp.MessageID(len(a.state.GetMessages())), msg.Content)
+		msg.Content = a.messageTransforms.Finish(context.Background(), messageID, msg.Content)
 	}
 	if strings.TrimSpace(msg.Content) != "" {
 		a.turnEndAssistantText = msg.Content

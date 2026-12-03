@@ -17,6 +17,10 @@ type EventBus struct {
 	mu          sync.Mutex
 	subscribers map[chan Event]struct{}
 	dispatch    func(Event)
+	// dispatchMu serialises dispatchWG.Add with WaitDispatch, and dispatchWG
+	// counts the dispatch goroutines of published events.
+	dispatchMu sync.Mutex
+	dispatchWG sync.WaitGroup
 }
 
 func NewEventBus() *EventBus {
@@ -58,9 +62,30 @@ func (b *EventBus) PublishEvent(event Event) {
 		}
 	}
 	b.mu.Unlock()
-	if dispatch != nil {
-		go dispatch(event)
+	if dispatch == nil {
+		return
 	}
+	b.dispatchMu.Lock()
+	b.dispatchWG.Add(1)
+	b.dispatchMu.Unlock()
+	go func() {
+		defer b.dispatchWG.Done()
+		dispatch(event)
+	}()
+}
+
+// WaitDispatch blocks until the events published so far have been handed to
+// their dispatcher. A turn waits for its own events before it reports done, so
+// no delivery outlives the work that produced it: a one-shot run would
+// otherwise exit mid-call, and a home torn down right after the turn would
+// race the store the dispatch reads.
+func (b *EventBus) WaitDispatch() {
+	if b == nil {
+		return
+	}
+	b.dispatchMu.Lock()
+	defer b.dispatchMu.Unlock()
+	b.dispatchWG.Wait()
 }
 
 func (b *EventBus) SetDispatcher(dispatch func(Event)) {

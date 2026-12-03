@@ -17,13 +17,18 @@ import (
 )
 
 type extensionScheduleRunner struct {
-	digest string
-	cancel context.CancelFunc
-	done   chan struct{}
+	digest   string
+	cancel   context.CancelFunc
+	done     chan struct{}
+	stopping bool
 }
 
-func runExtensionSchedules(ctx context.Context, cfg func() *config.Config, log *slog.Logger, processCWD string, mgr *session.Manager) {
-	runners := map[string]extensionScheduleRunner{}
+// extensionScheduleInvoke runs one tick of a schedule; the daemon wires it to
+// invokeExtensionSchedule and tests replace it with a double.
+type extensionScheduleInvoke func(ctx context.Context, home, cwd string, entry extensions.Entry, schedule extensions.ScheduleManifest, mgr *session.Manager, cfg *config.Config, log *slog.Logger) error
+
+func runExtensionSchedules(ctx context.Context, cfg func() *config.Config, log *slog.Logger, processCWD string, mgr *session.Manager, invoke extensionScheduleInvoke) {
+	runners := map[string]*extensionScheduleRunner{}
 	ticker := time.NewTicker(500 * time.Millisecond)
 	defer ticker.Stop()
 	for {
@@ -39,21 +44,34 @@ func runExtensionSchedules(ctx context.Context, cfg func() *config.Config, log *
 			}
 		}
 		for key, runner := range runners {
+			if runner.stopping {
+				// The key starts its replacement only after the runner that
+				// was cancelled for it has exited: the old goroutine can be
+				// inside invokeExtensionSchedule as the cancel lands, and a
+				// replacement that fired its first tick here would run the
+				// same schedule twice at once around a package upgrade.
+				select {
+				case <-runner.done:
+					delete(runners, key)
+				default:
+				}
+				continue
+			}
 			binding, keep := desired[key]
 			if keep && binding.Entry.SHA256 == runner.digest {
 				continue
 			}
 			runner.cancel()
-			delete(runners, key)
+			runner.stopping = true
 		}
 		for key, binding := range desired {
 			if _, exists := runners[key]; exists {
 				continue
 			}
 			runCtx, cancel := context.WithCancel(ctx)
-			runner := extensionScheduleRunner{digest: binding.Entry.SHA256, cancel: cancel, done: make(chan struct{})}
+			runner := &extensionScheduleRunner{digest: binding.Entry.SHA256, cancel: cancel, done: make(chan struct{})}
 			runners[key] = runner
-			go runExtensionSchedule(runCtx, home, cwd, binding, runner.done, log, mgr, current)
+			go runExtensionSchedule(runCtx, home, cwd, binding, runner.done, log, mgr, current, invoke)
 		}
 		select {
 		case <-ctx.Done():
@@ -69,14 +87,14 @@ func runExtensionSchedules(ctx context.Context, cfg func() *config.Config, log *
 	}
 }
 
-func runExtensionSchedule(ctx context.Context, home, cwd string, binding extensions.ScheduleBinding, done chan<- struct{}, log *slog.Logger, mgr *session.Manager, cfg *config.Config) {
+func runExtensionSchedule(ctx context.Context, home, cwd string, binding extensions.ScheduleBinding, done chan<- struct{}, log *slog.Logger, mgr *session.Manager, cfg *config.Config, invoke extensionScheduleInvoke) {
 	defer close(done)
 	schedule := binding.Schedule
 	entry := binding.Entry
 	interval := time.Duration(schedule.IntervalSeconds) * time.Second
 	failures := 0
 	for {
-		if err := invokeExtensionSchedule(ctx, home, cwd, entry, schedule, mgr, cfg, log); err != nil {
+		if err := invoke(ctx, home, cwd, entry, schedule, mgr, cfg, log); err != nil {
 			if ctx.Err() == nil {
 				failures++
 				if failures == 1 || failures%60 == 0 {
