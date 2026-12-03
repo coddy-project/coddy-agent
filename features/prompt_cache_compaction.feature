@@ -18,6 +18,15 @@ Feature: A compaction reads the conversation out of the provider's prompt cache
     And the summarization instruction is the last message of the summarization request
     And every other message of the summarization request is one the session had sent
 
+  Scenario: Standing guidance and a one-time note accompany a cached compaction
+    Given an agent session in a workspace
+    And standing compaction guidance is configured
+    When the model works through a few turns
+    And the operator compacts with a one-time note
+    Then the summarization request repeats, message for message, what the turn had already sent
+    And the summarization instruction is the last message of the summarization request
+    And the summarization instruction carries the standing guidance followed by the note once each
+
   Scenario: The summarizer is asked with the tools and the system message of the turn
     Given an agent session in a workspace
     When the model works through a few turns

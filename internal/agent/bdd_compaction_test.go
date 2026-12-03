@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/cucumber/godog"
+	"gopkg.in/yaml.v3"
 
 	"github.com/EvilFreelancer/coddy-agent/internal/acp"
 	"github.com/EvilFreelancer/coddy-agent/internal/config"
@@ -200,6 +201,22 @@ func (s *compactionFeatureState) compactSession() error {
 
 func (s *compactionFeatureState) summarizerWritesSummariesOf(tokens int) error {
 	s.provider.summaryPad = tokens
+	return nil
+}
+
+func (s *compactionFeatureState) configureStandingGuidance() error {
+	return yaml.Unmarshal([]byte("instructions: MERGE-GUIDANCE"), &s.ag.cfg.Compaction)
+}
+
+func (s *compactionFeatureState) allSummarizationsCarryGuidance() error {
+	if len(s.provider.completeSeen) == 0 {
+		return fmt.Errorf("no summarization requests")
+	}
+	for i, req := range s.provider.completeSeen {
+		if n := strings.Count(transcriptText(req), "MERGE-GUIDANCE"); n != 1 {
+			return fmt.Errorf("summarization request %d carries guidance %d times, want once", i+1, n)
+		}
+	}
 	return nil
 }
 
@@ -842,6 +859,8 @@ func initializeCompactionScenario(sc *godog.ScenarioContext) {
 	sc.Step(`^the session is compacted keeping the last 2 user turns$`, s.compactSession)
 	sc.Step(`^(\d+) more exchanges are added to the session$`, s.moreExchangesAdded)
 	sc.Step(`^the summarizer writes summaries of (\d+) tokens$`, s.summarizerWritesSummariesOf)
+	sc.Step(`^standing guidance is configured for compaction$`, s.configureStandingGuidance)
+	sc.Step(`^every fold and merge request carries the standing guidance once$`, s.allSummarizationsCarryGuidance)
 	sc.Step(`^the session is compacted (\d+) times, with (\d+) exchanges added before each compaction after the first$`, s.compactedTimesWithExchangesBetween)
 	sc.Step(`^a compaction merged the earliest summaries into one row that starts the chain$`, s.aCompactionMergedTheEarliestSummaries)
 	sc.Step(`^the transcript still contains every summary row that was written$`, s.transcriptKeepsEverySummaryRow)

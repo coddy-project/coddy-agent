@@ -1213,6 +1213,9 @@ export const messagesEn: Record<string, string> = {
   "settings.schema.compaction.keep_recent_turns.label": "Keep recent turns",
   "settings.schema.compaction.keep_recent_turns.desc":
     "How many most recent user turns stay verbatim after compaction (default 2; 0 summarizes everything). With no more turns than that, automatic compaction still folds the older ones and keeps the prompt being answered.",
+  "settings.schema.compaction.instructions.label": "Summary instructions",
+  "settings.schema.compaction.instructions.desc":
+    "Additional instructions for every compaction summary. Leave empty to use the standard summary instructions.",
   "settings.schema.compaction.model.label": "Summarizer model",
   "settings.schema.compaction.model.desc":
     "Optional models[].model for the summarization call; empty uses the session model.",
