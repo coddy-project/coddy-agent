@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
@@ -285,6 +286,35 @@ func (s *Store) withRoot(fn func(*os.Root) error) error {
 	return fn(root)
 }
 
+// errNoStore answers a read of an extensions store whose folder is gone.
+var errNoStore = errors.New("no extensions store")
+
+// readRoot runs a read against the store folder and never changes it. Unlike
+// withRoot it takes no file lock and creates neither the folder nor its lock:
+// a read of a home with no extensions leaves the home as it is, and a read that
+// arrives while a home is being removed cannot put `extensions/.lock` back
+// into it (which is what made t.TempDir() cleanups fail with "directory not
+// empty"). The in-process mutex still orders the read against this process's
+// mutations, whose writes land by rename, so a read sees a whole file.
+func (s *Store) readRoot(fn func(*os.Root) error) error {
+	if s.dir == "" {
+		return errNoStore
+	}
+	v, _ := locks.LoadOrStore(s.dir, &sync.Mutex{})
+	mu := v.(*sync.Mutex)
+	mu.Lock()
+	defer mu.Unlock()
+	root, err := os.OpenRoot(s.dir)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return errNoStore
+		}
+		return err
+	}
+	defer func() { _ = root.Close() }()
+	return fn(root)
+}
+
 func (s *Store) read(root *os.Root, id string) (*bundle, error) {
 	if !validID(id) {
 		return nil, ErrInvalid
@@ -365,7 +395,7 @@ func write(root *os.Root, id string, r record) error {
 
 func (s *Store) List() ([]Entry, error) {
 	out := []Entry{}
-	err := s.withRoot(func(root *os.Root) error {
+	err := s.readRoot(func(root *os.Root) error {
 		f, err := root.Open(".")
 		if err != nil {
 			return err
@@ -391,6 +421,11 @@ func (s *Store) List() ([]Entry, error) {
 		}
 		return nil
 	})
+	// A home that has no extensions folder holds no extensions; that is the
+	// catalog, not a failure of the read.
+	if errors.Is(err, errNoStore) {
+		return out, nil
+	}
 	return out, err
 }
 
@@ -443,7 +478,7 @@ func (s *Store) Remove(id string) error {
 
 // CheckEnabled authorizes a server-side operation for one approved bundle.
 func (s *Store) CheckEnabled(id, sha string) error {
-	return s.withRoot(func(root *os.Root) error {
+	err := s.readRoot(func(root *os.Root) error {
 		b, err := s.read(root, id)
 		if err != nil {
 			return err
@@ -453,12 +488,16 @@ func (s *Store) CheckEnabled(id, sha string) error {
 		}
 		return nil
 	})
+	if errors.Is(err, errNoStore) {
+		return ErrUnavailable
+	}
+	return err
 }
 
 // Asset returns bytes from the exact approved bundle, without extracting it.
 func (s *Store) Asset(id, sha, name string) ([]byte, error) {
 	var out []byte
-	err := s.withRoot(func(root *os.Root) error {
+	err := s.readRoot(func(root *os.Root) error {
 		b, err := s.read(root, id)
 		if err != nil {
 			return err
@@ -473,5 +512,8 @@ func (s *Store) Asset(id, sha, name string) ([]byte, error) {
 		out = data
 		return nil
 	})
+	if errors.Is(err, errNoStore) {
+		return nil, os.ErrNotExist
+	}
 	return out, err
 }

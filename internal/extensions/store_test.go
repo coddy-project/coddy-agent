@@ -4,7 +4,9 @@ import (
 	"archive/zip"
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -306,6 +308,46 @@ func TestListSkipsUnreadableRecords(t *testing.T) {
 	}
 	if len(rows) != 1 || rows[0].ID != row.ID {
 		t.Fatalf("list: %v", rows)
+	}
+}
+
+// TestReadsDoNotMaterializeAStoreFolder pins the read side of the store: a read
+// of a home whose extensions folder is not there is an empty store, and it
+// never creates the folder or its lock back. A read that arrived while a home
+// was being removed used to put `extensions/.lock` into it again, and the
+// t.TempDir() cleanup of the test that owned the home failed with "directory
+// not empty".
+func TestReadsDoNotMaterializeAStoreFolder(t *testing.T) {
+	home := t.TempDir()
+	s := NewStore(home)
+	rows, err := s.List()
+	if err != nil || len(rows) != 0 {
+		t.Fatalf("List of a home with no extensions folder = %v, %v; want no rows and no error", rows, err)
+	}
+	if err := s.CheckEnabled("demo", "x"); err == nil {
+		t.Fatal("CheckEnabled authorized a store whose folder is not there")
+	}
+	if _, err := s.Asset("demo", "x", "main.js"); err == nil {
+		t.Fatal("Asset served a store whose folder is not there")
+	}
+	if _, err := os.Stat(filepath.Join(home, "extensions")); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("a read created the extensions folder: %v", err)
+	}
+
+	// The same holds once a store has existed and is gone again: the read that
+	// arrives late, while the home is being removed, leaves nothing behind.
+	if _, err := s.Install(fixture(t)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(filepath.Join(home, "extensions")); err != nil {
+		t.Fatal(err)
+	}
+	rows, err = s.List()
+	if err != nil || len(rows) != 0 {
+		t.Fatalf("List after the folder was removed = %v, %v; want no rows and no error", rows, err)
+	}
+	if _, err := os.Stat(filepath.Join(home, "extensions")); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("a read recreated the extensions folder: %v", err)
 	}
 }
 

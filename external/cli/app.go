@@ -699,6 +699,18 @@ func (a *App) Close() {
 	})
 }
 
+// sessionReadyWorker announces a new session to the client in the background.
+// It is one of the workers JoinWorkers waits for: the announcement lists the
+// session's slash commands, and that read reaches the extensions store, so it
+// must finish before the home it reads goes away.
+func (a *App) sessionReadyWorker(sessionID string) {
+	a.workers.Add(1)
+	go func() {
+		defer a.workers.Done()
+		a.mgr.HandleSessionReady(sessionID)
+	}()
+}
+
 // JoinWorkers waits for in-flight turn workers up to the timeout so
 // persistence and lock release finish before the process exits.
 func (a *App) JoinWorkers(timeout time.Duration) {
@@ -1416,7 +1428,7 @@ func (a *App) pickSessionBlocking(ctx context.Context) error {
 		modelErr := a.applyInitialModel(ctx, newRes)
 		a.adoptSession(newRes.SessionID, newRes.Modes, newRes.ConfigOptions)
 		a.reportInitialModelError(newRes.SessionID, modelErr)
-		go a.mgr.HandleSessionReady(newRes.SessionID)
+		a.sessionReadyWorker(newRes.SessionID)
 		return nil
 	}
 	items := make([]tui.SelectItem, 0, len(res.Sessions))
@@ -1455,7 +1467,7 @@ func (a *App) pickSessionBlocking(ctx context.Context) error {
 				modelErr := a.applyInitialModel(ctx, newRes)
 				a.adoptSession(newRes.SessionID, newRes.Modes, newRes.ConfigOptions)
 				a.reportInitialModelError(newRes.SessionID, modelErr)
-				go a.mgr.HandleSessionReady(newRes.SessionID)
+				a.sessionReadyWorker(newRes.SessionID)
 				return nil
 			}
 			return a.loadSession(ctx, item.Value)
