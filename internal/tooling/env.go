@@ -68,6 +68,9 @@ type Env struct {
 	// SessionDir is the persisted session bundle (<sessionsRoot>/<id>/) when disk persistence is on.
 	SessionDir string
 
+	// RenameSchedulerJobSession updates a scheduler session after its job id changes.
+	RenameSchedulerJobSession func(sessionID, jobID string) error
+
 	// Background is the process-wide pool that owns detached commands. Optional;
 	// tools must nil-check before use.
 	Background *bgtask.Pool

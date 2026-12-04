@@ -64,6 +64,29 @@ func (s *sessTagsState) archiveSession(nth int) error {
 	return s.patchSession(nth, map[string]interface{}{"archived": true})
 }
 
+func (s *sessTagsState) transcriptReportsTitle(nth, from int, want string) error {
+	id, err := s.idAt(nth)
+	if err != nil {
+		return err
+	}
+	path := fmt.Sprintf("/coddy/sessions/%s/messages?from=%d", url.PathEscape(id), from)
+	status, body, err := s.request(http.MethodGet, path, nil)
+	if err != nil {
+		return err
+	}
+	if status != http.StatusOK {
+		return fmt.Errorf("transcript returned %d: %v", status, body)
+	}
+	window, _ := body["window"].(map[string]interface{})
+	if offset := window["offset"]; offset != float64(from) {
+		return fmt.Errorf("transcript offset = %v, want %d", offset, from)
+	}
+	if got := body["title"]; got != want {
+		return fmt.Errorf("transcript title = %#v, want %q", got, want)
+	}
+	return nil
+}
+
 // listQuery loads the listing produced by one query string into s.rows.
 func (s *sessTagsState) listQuery(query string) error {
 	path := "/coddy/sessions"
@@ -334,6 +357,8 @@ func initializeSessionTagsScenario(sc *godog.ScenarioContext) {
 	sc.Step(`^I tag session (\d+) with "([^"]*)"$`, s.tagSession)
 	sc.Step(`^session (\d+) is tagged "([^"]*)"$`, s.tagSession)
 	sc.Step(`^session (\d+) is titled "([^"]*)"$`, s.titleSession)
+	sc.Step(`^I title session (\d+) "([^"]*)"$`, s.titleSession)
+	sc.Step(`^the transcript of session (\d+) from message index (\d+) reports title "([^"]*)"$`, s.transcriptReportsTitle)
 	sc.Step(`^I archive session (\d+)$`, s.archiveSession)
 	sc.Step(`^session (\d+) is archived$`, s.archiveSession)
 	sc.Step(`^I list the sessions tagged "([^"]*)"$`, s.listTagged)

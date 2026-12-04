@@ -1138,6 +1138,7 @@ func (m *Manager) loadSessionFromDisk(ctx context.Context, params acp.SessionLoa
 		st.RestorePermissionModeWithoutPersist(mode)
 	}
 	st.SetTitlePinnedWithoutPersist(snap.Meta.TitlePinned)
+	st.setTitlePinnedGeneratedWithoutPersist(snap.Meta.TitlePinnedGenerated)
 	st.SetTagsWithoutPersist(snap.Meta.Tags)
 	st.SetArchivedWithoutPersist(snap.Meta.Archived, snap.Meta.ArchivedAt)
 	st.SetOriginWithoutPersist(snap.Meta.Origin)

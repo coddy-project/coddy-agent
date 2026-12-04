@@ -201,6 +201,7 @@ func restorePersistedNonMessageFields(st *State, snap *LoadedSnapshot) {
 	st.SetAdditionalDirectoriesWithoutPersist(snap.Meta.AdditionalDirectories)
 	st.SetACPSystemPromptWithoutPersist(snap.Meta.ACPSystemPrompt)
 	st.SetTitlePinnedWithoutPersist(snap.Meta.TitlePinned)
+	st.setTitlePinnedGeneratedWithoutPersist(snap.Meta.TitlePinnedGenerated)
 	st.SetTagsWithoutPersist(snap.Meta.Tags)
 	st.SetArchivedWithoutPersist(snap.Meta.Archived, snap.Meta.ArchivedAt)
 	st.SetOriginWithoutPersist(snap.Meta.Origin)

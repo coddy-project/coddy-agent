@@ -32,6 +32,8 @@ vi.mock("./nav/NavRail", () => ({
 vi.mock("./chat/ChatScreen", () => ({
   ChatScreen: (props: {
     sessionId?: string;
+    title?: string;
+    onTitleSave?: (title: string) => void;
     items?: TranscriptItem[];
     draft?: string;
     generating?: boolean;
@@ -41,6 +43,14 @@ vi.mock("./chat/ChatScreen", () => ({
     startNotice?: string;
   }) => (
     <div>
+      <output data-testid="title">{props.title}</output>
+      <button
+        type="button"
+        data-testid="rename"
+        onClick={() => props.onTitleSave?.("Manual title")}
+      >
+        rename
+      </button>
       <output data-testid="session">{props.sessionId || "home"}</output>
       <output data-testid="chat-workspace">{props.chatWorkspacePath}</output>
       <output data-testid="start-notice">{props.startNotice ?? ""}</output>
@@ -117,6 +127,10 @@ let answerWorkspace: (res: Response) => void = () => {};
 let responsesPosted = 0;
 // Held when a test needs describe to answer after the workspace did.
 let holdDescribe = false;
+let answerTitlePatch: ((res: Response) => void) | null;
+const titlePatchAnswers = new Map<string, (res: Response) => void>();
+let responseSessionId = "";
+let holdTitlePatch: boolean;
 let answerDescribe: (body: unknown) => void = () => {};
 const namedSessions: string[] = [];
 
@@ -126,8 +140,18 @@ const fetchMock = vi.fn(
     const url = new URL(raw, "http://coddy.test");
     if (raw === "/coddy/events") return heldStream();
     if (raw === "/v1/models") return json({ data: [] });
-    if (raw.startsWith("/coddy/sessions?")) return json({ sessions: [] });
+    if (raw.startsWith("/coddy/sessions?")) {
+      return json({
+        sessions: [...titlePatchAnswers.keys()].map((id) => ({
+          id,
+          title: "",
+        })),
+      });
+    }
     if (url.pathname === "/coddy/workspace/context") {
+      // The session does not exist until the first workspace write.
+      if (new Headers(init?.headers).has("X-Coddy-Session-ID"))
+        return json({}, 404);
       return ctx(url.searchParams.get("path") || DEFAULT_WORKSPACE);
     }
     if (/^\/coddy\/sessions\/[^/]+\/activity$/.test(url.pathname)) {
@@ -155,13 +179,29 @@ const fetchMock = vi.fn(
     ) {
       // The server never admitted the send: it has no such session. A name
       // sent to it is what the tests look for.
-      const body = JSON.parse(String(init.body ?? "{}")) as { title?: string };
+      const body = JSON.parse(String(init.body ?? "{}")) as {
+        title?: string;
+        titleIfUnpinned?: boolean;
+      };
+      if (holdTitlePatch && body.title) {
+        if (!body.titleIfUnpinned) return json({ title: body.title });
+        return new Promise<Response>((resolve) => {
+          answerTitlePatch = resolve;
+          titlePatchAnswers.set(
+            decodeURIComponent(url.pathname.split("/")[3]!),
+            resolve,
+          );
+        });
+      }
       if (body.title) namedSessions.push(url.pathname);
       return json({ error: { message: "session not found" } }, 404);
     }
     if (raw === "/v1/responses") {
       responsesPosted++;
-      return heldStream();
+      const response = heldStream();
+      if (responseSessionId)
+        response.headers.set("X-Coddy-Session-ID", responseSessionId);
+      return response;
     }
     return json({}, 404);
   },
@@ -174,6 +214,10 @@ beforeEach(() => {
   answerWorkspace = () => {};
   responsesPosted = 0;
   holdDescribe = false;
+  holdTitlePatch = false;
+  answerTitlePatch = null;
+  titlePatchAnswers.clear();
+  responseSessionId = "";
   answerDescribe = () => {};
   namedSessions.length = 0;
   fetchMock.mockClear();
@@ -507,4 +551,84 @@ test("a manual folder picked while desktop resolution is pending wins over the l
 
   answerWorkspace(ctx(DATA_WORKSPACE));
   await waitFor(() => expect(responsesPosted).toBe(1));
+});
+
+test("the home tab uses the localized new-chat label and the picked workspace", async () => {
+  initLocale("ru");
+  await startOnPickedFolder();
+  await waitFor(() => expect(document.title).toBe("Новый чат · data"));
+});
+
+test.each([false, true])(
+  "describe previews instantly but the pinned title wins (manual rename: %s)",
+  async (manualRename) => {
+    holdDescribe = true;
+    holdTitlePatch = true;
+    await startOnPickedFolder();
+    await sendFirstMessage();
+    await act(async () => answerWorkspace(ctx(DATA_WORKSPACE)));
+    await waitFor(() => expect(responsesPosted).toBe(1));
+    await act(async () => answerDescribe({ short: "Suggested title" }));
+    await waitFor(() => expect(answerTitlePatch).not.toBeNull());
+    expect(screen.getByTestId("title").textContent).toBe("Suggested title");
+    expect(document.title).toBe("Suggested title · data");
+    if (manualRename) {
+      fireEvent.click(screen.getByTestId("rename"));
+      await waitFor(() => expect(document.title).toBe("Manual title · data"));
+    }
+    await act(async () =>
+      answerTitlePatch?.(json({ title: "Already pinned" })),
+    );
+    const kept = manualRename ? "Manual title" : "Already pinned";
+    expect(screen.getByTestId("title").textContent).toBe(kept);
+    expect(document.title).toBe(`${kept} · data`);
+  },
+);
+
+test("overlapping suggestions keep separate History previews across navigation and ID remapping", async () => {
+  holdDescribe = true;
+  holdTitlePatch = true;
+  responseSessionId = "sess_admitted_first";
+  await startOnPickedFolder();
+  const provisional = await sendFirstMessage();
+  expect(provisional).not.toBe(responseSessionId);
+  await act(async () => answerDescribe({ short: "First preview" }));
+  expect(screen.getByTestId("title").textContent).toBe("First preview");
+  await act(async () => answerWorkspace(ctx(DATA_WORKSPACE)));
+  const first = responseSessionId;
+  await waitFor(() => expect(titlePatchAnswers.has(first)).toBe(true));
+  expect(screen.getByTestId("title").textContent).toBe("First preview");
+
+  goTo("#/");
+  await waitFor(() =>
+    expect(screen.getByTestId("session").textContent).toBe("home"),
+  );
+  responseSessionId = "sess_admitted_second";
+  await sendFirstMessage();
+  await act(async () => answerWorkspace(ctx(DATA_WORKSPACE)));
+  await waitFor(() =>
+    expect(screen.getByTestId("session").textContent).toBe(responseSessionId),
+  );
+  await act(async () => answerDescribe({ short: "Second preview" }));
+  await waitFor(() =>
+    expect(titlePatchAnswers.has(responseSessionId)).toBe(true),
+  );
+  goTo(`#/s/${responseSessionId}?history=1`);
+  await waitFor(() =>
+    expect(screen.getByTestId(`row-${responseSessionId}`).textContent).toBe(
+      "Second preview",
+    ),
+  );
+  expect(screen.getByTestId(`row-${first}`).textContent).toBe("First preview");
+
+  await act(async () =>
+    titlePatchAnswers.get(first)?.(json({ title: "First kept" })),
+  );
+  expect(screen.getByTestId("title").textContent).toBe("Second preview");
+  expect(screen.getByTestId(`row-${first}`).textContent).toBe("First kept");
+  await act(async () =>
+    titlePatchAnswers.get(responseSessionId)?.(json({ error: "denied" }, 403)),
+  );
+  expect(screen.getByTestId("title").textContent).toBe("New chat");
+  expect(screen.getByTestId(`row-${responseSessionId}`).textContent).toBe("");
 });

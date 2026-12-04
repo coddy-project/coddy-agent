@@ -392,6 +392,11 @@ func (a *Agent) buildToolEnv(mode, sessionDir string) *tools.Env {
 		AttachImage:        a.attachToolImage,
 		ImageRefusal:       a.toolImageRefusal,
 	}
+	if renamer, ok := a.subagentRuntime.(interface {
+		RenameSchedulerJobSession(string, string) error
+	}); ok {
+		env.RenameSchedulerJobSession = renamer.RenameSchedulerJobSession
+	}
 	httpRequestEnv(env, a.cfg)
 	a.wireWorkspaceTool(env)
 	a.applySubagentEnv(env, mode)

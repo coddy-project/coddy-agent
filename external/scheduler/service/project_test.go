@@ -310,6 +310,9 @@ func TestARenameMovesTheJobSessionName(t *testing.T) {
 	if err := storage.WriteJobSessionID(roots.UserRef("old").StatePath, id); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.Remove(roots.UserRef("old").StatePath); err != nil {
+		t.Fatal(err)
+	}
 	newID := "new"
 	if err := f.svc.PatchJob(UserJob("old"), SchedulerJobPatch{JobID: &newID}); err != nil {
 		t.Fatal(err)

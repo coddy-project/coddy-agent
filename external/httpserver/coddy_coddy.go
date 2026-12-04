@@ -1934,6 +1934,7 @@ func (s *Server) coddySessionMessagesGet(w http.ResponseWriter, r *http.Request)
 	out := map[string]interface{}{
 		"object":    "coddy.messages",
 		"sessionId": id,
+		"title":     st.ConversationTitleFromMessages(msgs),
 		"messages":  llmMsgsToCoddyOpenAIForSession(id, assetsDir, st.GetCWD(), msgs[page.Offset:page.End]),
 		// The revision this history was read at: a client attaching to the composer
 		// relay passes it back as since_rev and is replayed only what it lacks.

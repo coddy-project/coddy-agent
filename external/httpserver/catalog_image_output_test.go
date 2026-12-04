@@ -38,7 +38,7 @@ func TestCatalogModalitiesWithDifferentProviderWindow(t *testing.T) {
 }
 
 func TestCatalogImageModelWithoutWindow(t *testing.T) {
-	listed := withCatalogLimits([]llm.ModelEntry{{ID: "gpt-image-1.5", ContextWindow: 12345}})
+	listed := withCatalogLimits([]llm.ModelEntry{{ID: "gpt-image-2", ContextWindow: 12345}})
 	catalog := listed[0].Catalog
 	if catalog == nil || catalog.ImageOutput == nil || !*catalog.ImageOutput || catalog.ContextWindow != 0 || catalog.MaxTokens != 0 {
 		t.Fatalf("catalog = %+v", catalog)
