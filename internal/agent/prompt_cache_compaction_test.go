@@ -389,7 +389,7 @@ func TestPromptCacheInTurnFoldRewritesTheHistoryOnlyAtTheFold(t *testing.T) {
 	// Transcript content of every message by tool call id, for what the kept
 	// steps must still read as.
 	stored := map[string]llm.Message{}
-	for _, m := range w.st.GetMessages() {
+	for _, m := range withToolRules(w.st.GetMessages()) {
 		if m.Role == llm.RoleTool {
 			stored[m.ToolCallID] = m
 		}

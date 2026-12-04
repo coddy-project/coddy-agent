@@ -89,9 +89,10 @@ func (a *Agent) ResumeAfterPermission(ctx context.Context, toolCallID string, pe
 			_ = session.ClearPendingPermission(sd)
 		}
 		toolResultMsg := llm.Message{
-			Role:       llm.RoleTool,
-			Content:    permissionDeniedResult(perm),
-			ToolCallID: tc.ID,
+			Role:              llm.RoleTool,
+			Content:           permissionDeniedResult(perm),
+			FileMutationPaths: emptyFileMutationPaths(tc.Name),
+			ToolCallID:        tc.ID,
 		}
 		a.state.AddMessage(toolResultMsg)
 		if sd != "" {
@@ -460,6 +461,8 @@ func (a *Agent) continueReAct(ctx context.Context, mode string, toolEnv *tools.E
 	}
 	// Offered for the model of the transport built here, like a turn's.
 	a.setOfferModel(transport.model)
+	a.evictionTransport = &transport
+	defer func() { a.evictionTransport = nil }()
 	defer a.setOfferModel("")
 	toolDefs := a.currentToolDefinitions(mode)
 	sys := a.buildSystemPromptParts(mode, activeSkills, toolDefs)

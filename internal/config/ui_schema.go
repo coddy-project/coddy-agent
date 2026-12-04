@@ -962,7 +962,7 @@ func UISchemaMap() map[string]interface{} {
 						"enable":           boolProp("Enabled", "Master switch for tool result eviction. Defaults to true."),
 						"keep_recent":      intProp("Keep recent results", "How many most recent read and grep results stay intact as a working window (default 2 - enough to hold a read and a grep at once; 0 keeps none)."),
 						"min_result_bytes": intProp("Min result bytes", "Results at or below this size are never evicted (default 2000; 0 makes every result a candidate)."),
-						"start_percent":    intProp("Start at (%)", "Evict only once the estimated context reaches this percent of the model's context window (default 50; 0 evicts from the first result). Below it the history is sent untouched so the provider's prompt cache holds. Read and grep results of a model without max_context_tokens are evicted from the first result."),
+						"start_percent":    intProp("Start at (%)", "Start age-based eviction at this percent of the context window (default 50; 0 removes the threshold). Read and grep age eviction does not wait if the working window is unknown. A recorded built-in filesystem mutation immediately invalidates eligible read and grep results."),
 					},
 					[]string{"enable", "keep_recent", "min_result_bytes", "start_percent"},
 					nil),

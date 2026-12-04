@@ -98,8 +98,13 @@ func executeRead(_ context.Context, argsJSON string, env *tooling.Env) (string, 
 		return "", fmt.Errorf("read: %w", err)
 	}
 
+	record := observeFilePath(env, path, st)
 	if st.IsDir() {
-		return listDirContent(path, args.Recursive, args.ShowHidden)
+		content, err := listDirContent(path, args.Recursive, args.ShowHidden)
+		if err == nil {
+			record()
+		}
+		return content, err
 	}
 
 	// A picture over the limit is refused by its size on disk, before the
@@ -114,7 +119,11 @@ func executeRead(_ context.Context, argsJSON string, env *tooling.Env) (string, 
 		return "", fmt.Errorf("read: %w", err)
 	}
 	if kind := sniffKind(data); readImageFormats[kind] != "" {
-		return readImage(args.Path, path, data, kind, env)
+		content, err := readImage(args.Path, path, data, kind, env)
+		if err == nil {
+			record()
+		}
+		return content, err
 	}
 
 	content, err := decodeText(data)
@@ -137,6 +146,7 @@ func executeRead(_ context.Context, argsJSON string, env *tooling.Env) (string, 
 		}
 	}
 
+	record()
 	return content, nil
 }
 

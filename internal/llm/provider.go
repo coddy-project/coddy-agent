@@ -84,6 +84,14 @@ type Message struct {
 	// provider is sent; written once with the result, they replay byte for
 	// byte on every later request.
 	Rules string `json:"rules,omitempty"`
+	// FileMutationPaths is local replay evidence, not provider prompt content.
+	// Nil means no execution evidence (including older transcripts); a non-nil
+	// empty slice records no observed built-in filesystem mutation.
+	FileMutationPaths *[]string `json:"file_mutation_paths,omitempty"`
+	// FileObservationPaths records the lexical and resolved paths a built-in
+	// read or grep saw at execution. An empty slice means nothing was observed;
+	// nil denotes a legacy row. This is local replay evidence, not prompt data.
+	FileObservationPaths *[]string `json:"file_observation_paths,omitempty"`
 	// Model is the YAML models[].model selector used to generate this assistant message (HTTP/Coddy), if set.
 	Model string `json:"model,omitempty"`
 	// CreatedAt is RFC3339 timestamp in UTC when the message was appended to history (UI and Coddy REST).

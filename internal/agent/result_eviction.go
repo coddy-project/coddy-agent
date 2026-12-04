@@ -26,10 +26,12 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 
 	"github.com/EvilFreelancer/coddy-agent/internal/llm"
+	"github.com/EvilFreelancer/coddy-agent/internal/session"
 	"github.com/EvilFreelancer/coddy-agent/internal/tools"
 )
 
@@ -75,6 +77,10 @@ type resultEvictionOptions struct {
 	// candidate leaves on its own, which is the window taken literally and what
 	// a test of the window alone wants.
 	Batch int
+	// StaleReadGrepOnly skips age eviction of reads and greps and requires
+	// recorded paths for both the observation and the write. It does not
+	// change the separate listing policy.
+	StaleReadGrepOnly bool
 }
 
 // evictionOptions reads the effective result-eviction settings for this agent.
@@ -91,35 +97,25 @@ func (a *Agent) evictionOptions() resultEvictionOptions {
 	}
 }
 
-// prunedForLLM applies tool result eviction (read, grep and the listing tools)
-// to an LLM-visible message window, but only once the conversation is big enough
-// to need it.
-//
-// Every placeholder this writes lands in the middle of the replayed history, and
-// a provider caches a request by its prefix: one rewritten result throws away
-// the cached copy of everything after it. With a sliding working window that
-// happens on almost every step, which is a whole transcript reprocessed to save
-// a few thousand tokens nobody was short of yet. So below
-// compaction.result_eviction.start_percent of the model's context window the
-// history is sent exactly as it was last time.
+// prunedForLLM applies eviction only to the provider-visible replay. Stale
+// reads and greps collapse immediately after a write. Age eviction waits when
+// there is room, since rewriting an old result invalidates the cached prefix
+// from that point onward.
 func (a *Agent) prunedForLLM(msgs []llm.Message) []llm.Message {
-	if !a.evictionDue(msgs) {
+	opt := a.evictionOptions()
+	if !opt.Enabled {
 		return msgs
 	}
-	opt := a.evictionOptions()
+	opt.StaleReadGrepOnly = !a.evictionDue(msgs)
 	if !a.listingEvictionDue(msgs) {
 		opt.ListingTools = nil
 	}
 	return pruneToolResults(msgs, opt)
 }
 
-// listingEvictionDue is evictionDue for the listing results, measured against
-// the window the session works with (contextWindow: the model entry's
-// max_context_tokens, else the window its provider reports, else the default)
-// rather than the model entry alone. A model entry without max_context_tokens
-// evicts read and grep from the first result, as it always did; listings
-// collapsing from the first request too would rewrite the middle of the history
-// at nearly every step, which is the churn start_percent exists to prevent.
+// listingEvictionDue retains the listing policy: measure against the ordinary
+// resolved window (including its default), even when that window is not
+// reliable enough to defer age eviction of reads and greps.
 func (a *Agent) listingEvictionDue(msgs []llm.Message) bool {
 	if a.evictionForced {
 		return true
@@ -129,62 +125,68 @@ func (a *Agent) listingEvictionDue(msgs []llm.Message) bool {
 		return true
 	}
 	window, _ := a.contextWindow()
-	if window <= 0 {
-		return true
-	}
-	// The send boundary prunes the request with its system message in front,
-	// and the overhead below already counts the system prompt: measured as it
-	// comes, the gate would open one system prompt early and rewrite requests
-	// that are still below start_percent.
+	return a.evictionThreshold(msgs, start, window)
+}
+
+// evictionEstimate measures the unpruned conversation plus the last known
+// overhead. The send boundary prepends the system prompt, which that overhead
+// already counts; the compaction helper projects history without it.
+func (a *Agent) evictionEstimate(msgs []llm.Message) int {
 	if len(msgs) > 0 && msgs[0].Role == llm.RoleSystem {
 		msgs = msgs[1:]
 	}
-	total := a.requestOverhead() + conversationTokens(msgs, a.modelReadsImages())
-	return total*100 >= start*window
+	readsImages := a.modelReadsImages()
+	if t := a.evictionTransport; t != nil {
+		readsImages = a.acceptedModelReadsImages(t.model)
+	}
+	return a.requestOverhead() + conversationTokens(msgs, readsImages)
 }
 
 // evictionDue reports whether the conversation has grown far enough into the
 // model's context window for eviction to be worth the cache it costs. It is
-// measured on the unpruned messages, so the answer only ever moves one way
-// within a session: pruning cannot push the estimate back under the mark and
-// start the projection flapping between two shapes.
+// measured on the unpruned messages so eviction itself cannot push the estimate
+// back below the threshold and restore an evicted result in the next request.
 func (a *Agent) evictionDue(msgs []llm.Message) bool {
 	re := &a.cfg.Compaction.ResultEviction
 	if !re.IsEnabled() {
 		return false
 	}
 	if a.evictionForced {
-		// The provider refused a request of this turn as too large: the cache the
-		// gate protects is moot, and the projection is part of making the next
-		// request smaller (react.go, recoverFromContextOverflow).
+		// The provider refused this turn's request as too large: the cache the
+		// gate protects is moot (react.go, recoverFromContextOverflow).
 		return true
 	}
 	start := re.EffectiveStartPercent()
 	if start <= 0 {
 		return true
 	}
-	ent := a.cfg.FindModelEntry(a.state.EffectiveModelID(a.cfg))
-	if ent == nil || ent.MaxContextTokens <= 0 {
-		// Nothing to measure against: keep the projection that protects the
-		// window, since overflowing it is the worse failure.
-		return true
+	return a.evictionThreshold(msgs, start, a.resultEvictionWindow())
+}
+
+func (a *Agent) evictionThreshold(msgs []llm.Message, start, window int) bool {
+	return window <= 0 || a.evictionEstimate(msgs)*100 >= start*window
+}
+
+func (a *Agent) resultEvictionWindow() int {
+	if t := a.evictionTransport; t != nil {
+		return t.evictionWindow
 	}
-	// Everything the request carries besides the conversation - the system
-	// message, the tool definitions, the rules - read off the last estimate.
-	// It does not move with eviction, so it cannot make this decision flap.
-	overhead := a.requestOverhead()
-	total := overhead + conversationTokens(msgs, a.modelReadsImages())
-	return total*100 >= start*ent.MaxContextTokens
+	// Projections outside a live turn are estimates, not a send boundary.
+	if ent := a.cfg.FindModelEntry(a.state.EffectiveModelID(a.cfg)); ent != nil {
+		return ent.MaxContextTokens
+	}
+	return 0
 }
 
 // evReadResult is a read tool result eligible for eviction.
 type evReadResult struct {
-	msgIdx int
-	path   string // absolute
-	start  int    // effective 1-based start line
-	end    int    // inclusive end line; 0 means to EOF (no limit)
-	ranged bool   // the call passed offset/limit (a windowed page)
-	keep   bool
+	msgIdx        int
+	path          string // absolute
+	observedPaths *[]string
+	start         int  // effective 1-based start line
+	end           int  // inclusive end line; 0 means to EOF (no limit)
+	ranged        bool // the call passed offset/limit (a windowed page)
+	keep          bool
 }
 
 // evListing is a glob, print_tree, websearch or webfetch result eligible for
@@ -214,11 +216,12 @@ const listingLabelMax = 80
 
 // evGrepResult is a grep tool result eligible for eviction.
 type evGrepResult struct {
-	msgIdx     int
-	pattern    string
-	searchPath string // absolute; the search root
-	keep       bool
-	outPaths   map[string]struct{} // absolute paths appearing in the output
+	msgIdx        int
+	pattern       string
+	searchPath    string // absolute; the search root
+	keep          bool
+	observedPaths *[]string
+	outPaths      map[string]struct{} // absolute paths appearing in the output
 }
 
 type evReadPin struct {
@@ -236,8 +239,9 @@ type evGrepPin struct {
 }
 
 type evWrite struct {
-	msgIdx int
-	path   string // absolute
+	msgIdx   int
+	path     string // absolute
+	observed bool
 }
 
 // grepLineRe captures the leading "path:line:" of a grep record. The non-greedy
@@ -281,11 +285,17 @@ func pruneToolResults(history []llm.Message, opt resultEvictionOptions) []llm.Me
 		}
 		call := pending.call
 		delete(pendingCalls, m.ToolCallID)
-		// Only completed mutations make prior observations stale. Permission
-		// denials, tool errors, and loop-guard placeholders leave files untouched.
-		if filesystemWriteTool(call.Name) && writeResultSucceeded(m.Content) {
-			for _, p := range writeTargets(call.Name, call.InputJSON, opt.CWD) {
-				writes = append(writes, evWrite{msgIdx: i, path: p})
+		if filesystemWriteTool(call.Name) {
+			if m.FileMutationPaths != nil {
+				for _, p := range *m.FileMutationPaths {
+					if filepath.IsAbs(p) {
+						writes = append(writes, evWrite{msgIdx: i, path: p, observed: true})
+					}
+				}
+			} else if (!opt.StaleReadGrepOnly || len(opt.ListingTools) != 0) && writeResultSucceeded(m.Content) {
+				for _, p := range writeTargets(call.Name, call.InputJSON, opt.CWD) {
+					writes = append(writes, evWrite{msgIdx: i, path: p})
+				}
 			}
 		}
 		// Skip tiny results: not worth a placeholder, and they do not consume the
@@ -296,9 +306,12 @@ func pruneToolResults(history []llm.Message, opt resultEvictionOptions) []llm.Me
 		}
 		switch call.Name {
 		case "read":
-			reads = append(reads, parseReadResult(i, call.InputJSON, opt.CWD))
+			r := parseReadResult(i, call.InputJSON, opt.CWD)
+			r.observedPaths = m.FileObservationPaths
+			reads = append(reads, r)
 		case "grep":
-			greps = append(greps, parseGrepResult(i, call.InputJSON, m.Content, opt.CWD))
+			g := parseGrepResult(i, call.InputJSON, m.Content, opt.CWD, m.FileObservationPaths)
+			greps = append(greps, g)
 		default:
 			if opt.ListingTools[call.Name] {
 				listings = append(listings, parseListingResult(i, pending.step, call, m.Content, opt.CWD))
@@ -314,7 +327,10 @@ func pruneToolResults(history []llm.Message, opt resultEvictionOptions) []llm.Me
 	// message position stay intact so the model is never forced to mark a result it
 	// is still reasoning about. Listings are not part of it: they are judged by the
 	// step window below.
-	windowIdx := recentCandidateWindow(reads, greps, opt.KeepRecent, opt.Batch)
+	var windowIdx map[int]struct{}
+	if !opt.StaleReadGrepOnly {
+		windowIdx = recentCandidateWindow(reads, greps, opt.KeepRecent, opt.Batch)
+	}
 	stepWindow := listingStepWindow(listings, max(opt.KeepRecentSteps, 1), opt.Batch)
 
 	out := history
@@ -329,12 +345,19 @@ func pruneToolResults(history []llm.Message, opt resultEvictionOptions) []llm.Me
 		out[msgIdx].ImageParts = nil
 	}
 
+	readGrepWrites := writes
+	if opt.StaleReadGrepOnly {
+		readGrepWrites = slices.DeleteFunc(slices.Clone(writes), func(w evWrite) bool { return !w.observed })
+	}
 	for _, r := range reads {
-		if w, stale := staleReadWrite(r, writes); stale {
+		if opt.StaleReadGrepOnly && r.observedPaths == nil {
+			continue
+		}
+		if w, stale := staleReadWrite(r, readGrepWrites); stale {
 			evict(r.msgIdx, readStalePlaceholder(r, w, opt.CWD))
 			continue
 		}
-		if _, ok := windowIdx[r.msgIdx]; ok {
+		if _, inWindow := windowIdx[r.msgIdx]; opt.StaleReadGrepOnly || inWindow {
 			continue
 		}
 		if r.keep || readPinned(r, readPins) {
@@ -343,11 +366,14 @@ func pruneToolResults(history []llm.Message, opt resultEvictionOptions) []llm.Me
 		evict(r.msgIdx, readEvictedPlaceholder(r, opt.CWD))
 	}
 	for _, g := range greps {
-		if w, stale := staleGrepWrite(g, writes); stale {
+		if opt.StaleReadGrepOnly && g.observedPaths == nil {
+			continue
+		}
+		if w, stale := staleGrepWrite(g, readGrepWrites); stale {
 			evict(g.msgIdx, grepStalePlaceholder(g, w, opt.CWD))
 			continue
 		}
-		if _, ok := windowIdx[g.msgIdx]; ok {
+		if _, inWindow := windowIdx[g.msgIdx]; opt.StaleReadGrepOnly || inWindow {
 			continue
 		}
 		if g.keep || grepPinned(g, grepPins) {
@@ -379,18 +405,32 @@ func resultBytes(m llm.Message) int {
 	return n
 }
 
+func emptyFileMutationPaths(tool string) *[]string {
+	if !filesystemWriteTool(tool) {
+		return nil
+	}
+	paths := []string{}
+	return &paths
+}
+
+// writeResultSucceeded exists only for transcripts without evidence and
+// does not opt reads or greps into the below-threshold invalidation path.
 func writeResultSucceeded(content string) bool {
 	trimmed := strings.TrimSpace(content)
 	switch trimmed {
-	case "", permissionDeniedByUser, toolLoopNudge, toolLoopSkippedResult:
+	case "", permissionDeniedByUser, toolLoopNudge, toolLoopSkippedResult, session.ToolResultCancelledBeforeRun, session.ToolResultHookChangedArguments:
 		return false
 	}
-	// A gate refused for any other reason - a detached subagent's prompt that
-	// reached nobody - is still a write that never happened.
-	if strings.HasPrefix(trimmed, permissionNotGrantedPrefix) {
-		return false
+	for _, prefix := range []string{
+		permissionNotGrantedPrefix, "error:", session.ToolResultHookBlockedPrefix,
+		session.ToolResultNotExecutedPrefix, session.ToolResultArgsNotPersistedPrefix,
+		"no result was recorded:", "the turn was stopped by a hook:", "tool call interrupted",
+	} {
+		if strings.HasPrefix(trimmed, prefix) {
+			return false
+		}
 	}
-	return !strings.HasPrefix(trimmed, "error:")
+	return true
 }
 
 func parseReadResult(msgIdx int, argsJSON, cwd string) evReadResult {
@@ -419,7 +459,7 @@ func parseReadResult(msgIdx int, argsJSON, cwd string) evReadResult {
 	}
 }
 
-func parseGrepResult(msgIdx int, argsJSON, content, cwd string) evGrepResult {
+func parseGrepResult(msgIdx int, argsJSON, content, cwd string, observed *[]string) evGrepResult {
 	var a struct {
 		Pattern string `json:"pattern"`
 		Path    string `json:"path"`
@@ -430,13 +470,13 @@ func parseGrepResult(msgIdx int, argsJSON, content, cwd string) evGrepResult {
 	if strings.TrimSpace(a.Path) != "" {
 		searchPath = absPath(a.Path, cwd)
 	}
-	return evGrepResult{
-		msgIdx:     msgIdx,
-		pattern:    a.Pattern,
-		searchPath: searchPath,
-		keep:       a.Keep,
-		outPaths:   grepOutputPaths(content, searchPath),
+	g := evGrepResult{msgIdx: msgIdx, pattern: a.Pattern, searchPath: searchPath, keep: a.Keep, observedPaths: observed}
+	if observed == nil {
+		// Legacy transcripts have no execution record. New results may carry
+		// arbitrary hook text, which is not evidence of a match.
+		g.outPaths = grepOutputPaths(content, searchPath)
 	}
+	return g
 }
 
 // parseListingResult reads what a placeholder and the staleness check need off a
@@ -695,7 +735,7 @@ func rangesOverlap(aStart, aEnd, bStart, bEnd int) bool {
 
 func staleReadWrite(r evReadResult, writes []evWrite) (evWrite, bool) {
 	for _, w := range writes {
-		if w.msgIdx > r.msgIdx && pathsRelated(w.path, r.path) {
+		if w.msgIdx > r.msgIdx && observationCoversWrite(w.path, r.observedPaths, r.path) {
 			return w, true
 		}
 	}
@@ -707,7 +747,7 @@ func staleGrepWrite(g evGrepResult, writes []evWrite) (evWrite, bool) {
 		if w.msgIdx <= g.msgIdx {
 			continue
 		}
-		if pathsRelated(w.path, g.searchPath) {
+		if observationCoversWrite(w.path, g.observedPaths, g.searchPath) {
 			return w, true
 		}
 		for p := range g.outPaths {
@@ -717,6 +757,21 @@ func staleGrepWrite(g evGrepResult, writes []evWrite) (evWrite, bool) {
 		}
 	}
 	return evWrite{}, false
+}
+
+// observationCoversWrite trusts the stored execution paths rather than
+// re-resolving a link that may now point at another file. Older rows still
+// use their lexical match; they cannot establish a historical alias target.
+func observationCoversWrite(write string, observed *[]string, legacyPath string) bool {
+	if observed == nil {
+		return pathsRelated(write, legacyPath)
+	}
+	for _, path := range *observed {
+		if filepath.IsAbs(path) && pathsRelated(write, path) {
+			return true
+		}
+	}
+	return false
 }
 
 // staleListingWrite reports the first successful write after the listing that
@@ -813,6 +868,11 @@ func grepEvictedPlaceholder(g evGrepResult, cwd string) string {
 }
 
 func grepStalePlaceholder(g evGrepResult, w evWrite, cwd string) string {
+	if w.observed {
+		// An effective target can come from a hook rewrite. Don't disclose a
+		// path that was not in the original call or the search result.
+		return fmt.Sprintf("[evicted: grep %q results are stale after a covered path was modified; re-run the search]", g.pattern)
+	}
 	return fmt.Sprintf("[evicted: grep %q results are stale after %s was modified; re-run the search]",
 		g.pattern, relForDisplay(w.path, cwd))
 }
@@ -856,6 +916,9 @@ func listingEvictedPlaceholder(l evListing, cwd string) string {
 // listingStalePlaceholder is for the two tools that have a root: only a folder
 // listing can go stale.
 func listingStalePlaceholder(l evListing, w evWrite, cwd string) string {
+	if w.observed {
+		w.path = l.root // Do not surface a path supplied only by a hook.
+	}
 	if l.tool == "glob" {
 		return fmt.Sprintf("[evicted: %s in %s is stale after %s was modified; re-run if needed]",
 			listingCall("glob", l.label, "glob", true), relForDisplay(l.root, cwd), relForDisplay(w.path, cwd))

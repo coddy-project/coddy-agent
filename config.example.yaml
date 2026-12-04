@@ -294,9 +294,11 @@ sessions:
 #     enable: true           # master switch
 #     keep_recent: 2         # most recent evictable read/grep results kept as a working window; 0 keeps none
 #     min_result_bytes: 2000 # results this size or smaller are never evicted
-#     start_percent: 50      # wait until the context is this full before evicting; 0 = from the
-#                            # first result. A placeholder written into the middle of the history
-#                            # invalidates every token the provider cached behind it.
+#     start_percent: 50      # age eviction threshold; 0 removes it. For read/grep, this uses
+#                            # max_context_tokens captured on the sending transport; without
+#                            # a configured limit, or if the transport can fall back, age
+#                            # eviction does not wait. Recorded built-in changes can make
+#                            # results stale below the threshold. Listings use the ordinary window.
 
 prompts:
   # Directory containing prompt templates (Go text/template).

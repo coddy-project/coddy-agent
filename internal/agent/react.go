@@ -132,7 +132,11 @@ type Agent struct {
 	currentToolCallID string
 	// callImages are the pictures the running tool call handed the model
 	// (Env.AttachImage, tool_images.go); they ride on that call's result.
-	callImages []llm.ImagePart
+	callImages           []llm.ImagePart
+	callMutationPaths    []string
+	callObservationPaths []string
+	// evictionTransport is the accepted transport of the live turn.
+	evictionTransport *llmTransport
 	// offer is what the tools of the request being worked on were offered
 	// for (toolsets.go): the model of the turn's transport and its row's
 	// lists, made again only when the loop builds a transport for another
@@ -429,6 +433,8 @@ func (a *Agent) Run(ctx context.Context, prompt []acp.ContentBlock) (turnStop st
 	// transport built here, until the loop builds one for another model: a call
 	// is checked against that offer (toolsets.go).
 	a.setOfferModel(transport.model)
+	a.evictionTransport = &transport
+	defer func() { a.evictionTransport = nil }()
 	defer a.setOfferModel("")
 	toolDefs := a.currentToolDefinitions(mode)
 
@@ -885,6 +891,9 @@ func (a *Agent) runReActLoop(
 	maxTurns int,
 	imageGeneration bool,
 ) (string, error) {
+	previousEvictionTransport := a.evictionTransport
+	a.evictionTransport = &transport
+	defer func() { a.evictionTransport = previousEvictionTransport }()
 	// What the last provider answer of this turn reported about its own cost,
 	// which is what says whether a side call over the same context would be
 	// read back from the provider's cache (session.PromptSuggestionUsage).
@@ -909,7 +918,8 @@ func (a *Agent) runReActLoop(
 		// and sits past the cache mark, so it costs its tokens on every
 		// side call and tells a prediction nothing.
 		st.SetPromptSuggestionFork(session.PromptSuggestionFork{
-			Messages: withToolImages(withToolRules(a.prunedForLLM(messages)), a.modelReadsImages(), a.loadToolImage),
+			Model:    transport.model,
+			Messages: withToolImages(withToolRules(a.prunedForLLM(messages)), a.acceptedModelReadsImages(transport.model), a.loadToolImage),
 			Tools:    toolDefs,
 			Input:    transport.in,
 			Usage:    lastUsage,
@@ -1252,14 +1262,14 @@ func (a *Agent) runReActLoop(
 		}
 
 		// Prune superseded read, grep and listing (glob, print_tree, websearch,
-		// webfetch) results from the projection sent to the model, once the
-		// history has grown into the start_percent gate. The working `messages`
+		// webfetch) results from the projection sent to the model. Stale reads
+		// and greps do not wait for the start_percent gate. The working `messages`
 		// slice keeps full content (copy-on-write) so state, the transcript, and
 		// later appends stay intact. The rules a tool call brought in are joined
 		// to its result only here, so an evicted result keeps them and every
 		// request replays them byte for byte.
 		projectionStart := latency.clock()
-		sendMessages := withTurnContext(withToolImages(withToolRules(a.prunedForLLM(messages)), a.modelReadsImages(), a.loadToolImage), turnCtx)
+		sendMessages := withTurnContext(withToolImages(withToolRules(a.prunedForLLM(messages)), a.acceptedModelReadsImages(transport.model), a.loadToolImage), turnCtx)
 		latency.projected(projectionStart)
 		pairingStart := latency.clock()
 		// Repair only the outbound projection. The persisted transcript remains
@@ -1282,11 +1292,6 @@ func (a *Agent) runReActLoop(
 				a.state.GetID(), formatToolPairingIssues(issues))
 		}
 		latency.paired(pairingStart)
-		// What this request puts on the wire, for a later call over the same
-		// conversation to repeat: a compaction asks its summarizer with this
-		// system message, these tools and this provider input, so everything in
-		// front of its instruction is the prefix the provider is about to cache
-		// (compact_cached.go).
 		if imageGeneration {
 			// Check the transport, not a fresh reading of the session: a skill,
 			// operator or tool may have switched models since admission.
@@ -2388,9 +2393,10 @@ func (a *Agent) recordSkippedToolCalls(messages *[]llm.Message, calls []llm.Tool
 			continue
 		}
 		msg := llm.Message{
-			Role:       llm.RoleTool,
-			Content:    reason,
-			ToolCallID: tc.ID,
+			Role:              llm.RoleTool,
+			Content:           reason,
+			ToolCallID:        tc.ID,
+			FileMutationPaths: emptyFileMutationPaths(tc.Name),
 		}
 		if messages != nil {
 			*messages = append(*messages, msg)
@@ -2482,6 +2488,8 @@ func (a *Agent) executeToolCall(ctx context.Context, tc llm.ToolCall, env *tools
 	env.ToolCallID = strings.TrimSpace(tc.ID)
 	a.currentToolCallID = env.ToolCallID
 	a.callImages = nil
+	a.callMutationPaths = nil
+	a.callObservationPaths = nil
 	defer func() {
 		env.ToolCallID = ""
 		a.currentToolCallID = ""
@@ -2837,6 +2845,29 @@ func (a *Agent) executeToolCall(ctx context.Context, tc llm.ToolCall, env *tools
 			a.runQuestionHooks(ctx, mode, tc)
 			answered = waitingFor(&pendingQuestions)
 			defer answered()
+		}
+		if filesystemWriteTool(tc.Name) {
+			if ctx.Err() != nil {
+				result := session.ToolResultCancelledBeforeRun
+				a.finishToolCall(sessionDir, sessionID, tc, result, nil, "cancelled")
+				return result, nil
+			}
+			previous := env.RecordFileMutation
+			env.RecordFileMutation = func(paths ...string) {
+				for _, path := range paths {
+					if abs, err := filepath.Abs(path); err == nil {
+						a.callMutationPaths = append(a.callMutationPaths, abs)
+					}
+				}
+			}
+			defer func() { env.RecordFileMutation = previous }()
+		}
+		if tc.Name == "read" || tc.Name == "grep" {
+			previous := env.RecordFileObservation
+			env.RecordFileObservation = func(paths ...string) {
+				a.callObservationPaths = append(a.callObservationPaths, paths...)
+			}
+			defer func() { env.RecordFileObservation = previous }()
 		}
 		result, execErr = a.registry.Execute(ctx, tc.Name, tc.InputJSON, env)
 		answered()
@@ -3413,6 +3444,8 @@ type llmTransport struct {
 	// suggestion) reuses it, so its request differs from the turn's in
 	// nothing the provider's prompt cache keys on.
 	in llm.ProviderInput
+	// Only the accepted, explicitly configured model can establish a budget.
+	evictionWindow int
 }
 
 // getProvider creates the LLM provider for the given mode.
@@ -3435,23 +3468,31 @@ func (a *Agent) getProvider(mode string) (llmTransport, error) {
 	in := a.childProviderInput(a.turnProviderInput(rm))
 	reasoning := a.state.EffectiveReasoning(a.cfg)
 	in.ReasoningEffort = reasoning
+	var window int
+	if ent := a.cfg.FindModelEntry(modelID); ent != nil {
+		window = ent.MaxContextTokens
+	}
 	provider, err := mk(in)
 	if err != nil {
 		return llmTransport{}, err
 	}
-	provider = a.withChildFallbacks(provider, modelID, mk)
+	provider, mayFallback := a.withChildFallbacks(provider, modelID, mk)
+	if mayFallback {
+		window = 0 // The projection is reused unchanged if the primary fails.
+	}
 	tier := ""
 	if in.ServiceTier != nil {
 		tier = *in.ServiceTier
 	}
 	return llmTransport{
-		provider:  provider,
-		streaming: rm.Stream,
-		model:     modelID,
-		key:       modelID + "|" + reasoning + "|" + tier,
-		rev:       rev,
-		agent:     rm.ProviderType == "acp",
-		in:        in,
+		provider:       provider,
+		streaming:      rm.Stream,
+		model:          modelID,
+		key:            modelID + "|" + reasoning + "|" + tier,
+		rev:            rev,
+		agent:          rm.ProviderType == "acp",
+		in:             in,
+		evictionWindow: window,
 	}, nil
 }
 
@@ -3565,9 +3606,9 @@ func (a *Agent) childProviderInput(in llm.ProviderInput) llm.ProviderInput {
 // broke after output does not. An entry that resolves to nothing is skipped
 // and logged; an ordinary session, or a child without fallbacks, gets its
 // provider back untouched.
-func (a *Agent) withChildFallbacks(primary llm.Provider, modelID string, mk func(llm.ProviderInput) (llm.Provider, error)) llm.Provider {
+func (a *Agent) withChildFallbacks(primary llm.Provider, modelID string, mk func(llm.ProviderInput) (llm.Provider, error)) (llm.Provider, bool) {
 	if a.subagent == nil || len(a.subagent.FallbackModels) == 0 {
-		return primary
+		return primary, false
 	}
 	candidates := []llm.FallbackCandidate{{Provider: primary, Model: modelID}}
 	seen := map[string]bool{modelID: true}
@@ -3589,11 +3630,13 @@ func (a *Agent) withChildFallbacks(primary llm.Provider, modelID string, mk func
 			a.log.Warn("fallback model unavailable; skipped", "model", ref, "error", err)
 			continue
 		}
-		candidates = append(candidates, llm.FallbackCandidate{Provider: provider, Model: ref})
+		if provider != nil {
+			candidates = append(candidates, llm.FallbackCandidate{Provider: provider, Model: ref})
+		}
 	}
 	return llm.NewFallbackChain(candidates, func(from, to string, err error) {
 		a.log.Warn("model failed before answering; falling back to the next one", "model", from, "next", to, "error", err)
-	})
+	}), len(candidates) > 1
 }
 
 // turnProviderInput is llmProviderInput plus the bounds of a user turn: the
