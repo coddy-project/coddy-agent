@@ -429,6 +429,8 @@ type SessionMeta struct {
 	Goal        *GoalState `json:"goal,omitempty"`
 	Title       string     `json:"title,omitempty"`
 	TitlePinned string     `json:"titlePinned,omitempty"`
+	// TitlePinnedGenerated marks a scheduler session title that follows its job ID.
+	TitlePinnedGenerated bool `json:"titlePinnedGenerated,omitempty"`
 	// Tags are the flat labels the listing filters and groups by, normalized
 	// by NormalizeTags before they reach this struct.
 	Tags []string `json:"tags,omitempty"`
@@ -1319,6 +1321,7 @@ func (f *FileStore) Save(state *State) error {
 		AgentMemory:           state.GetAgentMemory(),
 		Title:                 title,
 		TitlePinned:           strings.TrimSpace(state.GetTitlePinned()),
+		TitlePinnedGenerated:  state.titlePinnedGeneratedForPersist(),
 		Tags:                  state.GetTags(),
 		Archived:              archived,
 		ArchivedAt:            strings.TrimSpace(archivedAt),

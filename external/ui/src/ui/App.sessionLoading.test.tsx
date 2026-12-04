@@ -475,6 +475,30 @@ test("a changed History row revalidates the viewed title without adopting the ro
   expect(reads()).toHaveLength(2);
 });
 
+test("a pending History title read cannot overwrite a confirmed local rename", async () => {
+  titles[PARENT] = "Original";
+  historyTitles[PARENT] = "Original";
+  history.replaceState(null, "", `/#/s/${PARENT}`);
+  mount();
+  await waitFor(() => expect(document.title).toBe("Original · project"));
+
+  holdParentMessages = true;
+  historyTitles[PARENT] = "Stale History row";
+  await act(async () => {
+    history.replaceState(null, "", `/#/s/${PARENT}?history=1`);
+    window.dispatchEvent(new HashChangeEvent("hashchange"));
+  });
+  await waitFor(() => expect(parentMessageReads).toHaveLength(1));
+
+  await act(async () => chat.onTitleSave?.("Local rename"));
+  expect(chat.title).toBe("Server-kept name");
+  await act(async () =>
+    parentMessageReads[0]!.resolve(messagesFor(PARENT, "Stale title response")),
+  );
+  expect(chat.title).toBe("Server-kept name");
+  expect(document.title).toBe("Server-kept name · project");
+});
+
 const REMOTE_A = "https://first.example";
 const REMOTE_B = "https://second.example";
 
@@ -552,6 +576,28 @@ test("the next History refresh retries a failed title read", async () => {
     parentMessageReads[1]!.resolve(messagesFor(PARENT, "Renamed elsewhere")),
   );
   expect(document.title).toBe("Renamed elsewhere · project");
+});
+
+test("a History title returning to its previous value revalidates a local rename", async () => {
+  const patches: NonNullable<typeof manualTitlePatches> = [];
+  manualTitlePatches = patches;
+  titles[PARENT] = historyTitles[PARENT] = "Original";
+  history.replaceState(null, "", `/#/s/${PARENT}`);
+  mount();
+  await waitFor(() => expect(document.title).toBe("Original · project"));
+  await toggleHistory(true);
+  await waitFor(() => expect(sidebarSessions[0]?.title).toBe("Original"));
+
+  await act(async () => chat.onTitleSave?.("Local rename"));
+  await act(async () => patches[0]!.resolve(json({ title: "Local rename" })));
+  expect(document.title).toBe("Local rename · project");
+
+  titles[PARENT] = historyTitles[PARENT] = "Original";
+  await toggleHistory(false);
+  await toggleHistory(true);
+  await waitFor(() => expect(sidebarSessions[0]?.title).toBe("Original"));
+
+  await waitFor(() => expect(document.title).toBe("Original · project"));
 });
 
 test.each(["keep viewing", "switch chat", "switch remote"])(

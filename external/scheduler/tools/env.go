@@ -26,7 +26,11 @@ func toolService(cfg *config.Config, env *tooling.Env) *schedservice.Service {
 	if cfg != nil {
 		processCWD = cfg.Paths.CWD
 	}
-	return schedservice.NewService(cfg, nil, processCWD).WithSession(toolEnvCWD(env))
+	op := schedservice.NewService(cfg, nil, processCWD)
+	if env != nil {
+		op = op.WithSessionRenamer(env.RenameSchedulerJobSession)
+	}
+	return op.WithSession(toolEnvCWD(env))
 }
 
 // toolAddr addresses the job a call names: a user job, or with scope project

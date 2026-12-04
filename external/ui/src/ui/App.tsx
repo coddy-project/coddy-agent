@@ -2268,6 +2268,11 @@ export function App() {
   function confirmSessionTitle(sid: string, title: string, order: number) {
     // Confirmation outranks reads already in flight, not later reads.
     applySessionTitle(sid, title, order);
+    const historyHint = historyTitleHintRef.current;
+    if (historyHint?.sid === sid && !historyHint.pending) {
+      // A later listing that returns to the old title must still be detected.
+      historyTitleHintRef.current = { ...historyHint, title: title.trim() };
+    }
     setSessions((prev) =>
       prev.map((row) => (row.id === sid ? { ...row, title } : row)),
     );
