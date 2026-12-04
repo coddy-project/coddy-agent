@@ -309,6 +309,7 @@ beforeEach(() => {
   resetServer();
   initLocale("en");
   localStorage.clear();
+  document.cookie = "coddy_chat_mode=; Path=/; Max-Age=0";
   document.cookie = "coddy_llm_reasoning=; Path=/; Max-Age=0";
   document.cookie = "coddy_llm_model=; Path=/; Max-Age=0";
   history.replaceState(null, "", "/");
@@ -385,18 +386,41 @@ async function send(text: string) {
   return posted[0]!;
 }
 
-test("a new chat starts in Agent mode, not in the mode of the chat just left", async () => {
-  await mountSession(S_PLAN);
+test.each([
+  ["Plan", "plan"],
+  ["Ask", "ask"],
+  ["Agent", "agent"],
+])(
+  "a new chat keeps %s and the reasoning level picked in an existing session",
+  async (label, mode) => {
+    await mountSession(S_PLAN);
+    expect(modePill()).toHaveTextContent("Plan");
+
+    await pickMode("Ask");
+    await pickMode(label);
+    fireEvent.click(reasoningChip());
+    fireEvent.click(await screen.findByRole("menuitemradio", { name: "Low" }));
+
+    fireEvent.click(screen.getByTestId("nav-new-chat"));
+    await waitFor(() => expect(modePill()).toHaveTextContent(label));
+    expect(reasoningChip()).toHaveTextContent("Low");
+
+    const prompt = await send("hello");
+    expect(prompt.model).toBe(mode);
+    expect(prompt.metadata.reasoning).toBe("low");
+    expect(sessions[prompt.sid]?.mode).toBe(mode);
+  },
+);
+
+test("the picked mode survives reopening the app and viewing another session", async () => {
+  await mountSession(S_AGENT);
+  await pickMode("Ask");
+  await navigate(S_PLAN);
   expect(modePill()).toHaveTextContent("Plan");
 
-  fireEvent.click(screen.getByTestId("nav-new-chat"));
-  await settle();
-  expect(modePill()).toHaveTextContent("Agent");
-
-  // The first message creates the session in the mode the start page shows.
-  const prompt = await send("hello");
-  expect(prompt.model).toBe("agent");
-  expect(sessions[prompt.sid]?.mode).toBe("agent");
+  cleanup();
+  await mountHome();
+  expect(modePill()).toHaveTextContent("Ask");
 });
 
 test("the Back button to the start page leaves the chat's settings behind", async () => {
