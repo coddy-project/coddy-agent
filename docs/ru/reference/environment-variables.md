@@ -28,6 +28,7 @@
 | `KIMI_CODE_HOME` | `internal/llm/kimi_cli_auth.go` | Каталог состояния Kimi CLI как резервный источник учётных данных для подходящей строки подписки. По умолчанию `~/.kimi-code`; Coddy читает токен доступа без изменений. | [Kimi](../features/kimi.md#вход-и-резервный-источник-kimi-cli) |
 | `CODEX_HOME` | `internal/llm/codex_auth.go` | Каталог состояния Codex CLI, к `auth.json` которого обращается провайдер `type: codex`, если собственного входа Coddy нет. По умолчанию `~/.codex`. | [Конфигурация](../getting-started/configuration.md#расположение-файла-конфигурации-и-пути) |
 | `CODDY_CODEX_BASE_URL` | `internal/llm/codex_auth.go` | Переопределяет эндпоинт бэкенда Codex для всего процесса; `api_base` для `type: codex` намеренно игнорируется, чтобы файл конфигурации никогда не смог перенаправить OAuth-токен. Чтение расхода лимитов аккаунта берёт хост из этого же эндпоинта. | [Конфигурация](../getting-started/configuration.md#расположение-файла-конфигурации-и-пути) |
+| `CODDY_CODEX_CACHE_DIAGNOSTICS` | `internal/llm/codex_cache_diagnostics.go` | `1` включает диагностику запросов Codex и сворачивания результатов при `agent.codex_cache=debug`. По умолчанию выключена. | [Диагностика кеша Codex](#диагностика-кеша-codex) |
 | `CODDY_NEURALDEEP_HUB_URL` | `internal/llm/neuraldeep_auth.go` | Хаб, который выдаёт ключи при `coddy providers login neuraldeep` и отдаёт данные панели лимитов; перекрывает развёртывание, выбранное по `api_base`. | [Конфигурация](../getting-started/configuration.md) |
 | `CODDY_NEURALDEEP_BASE_URL` | `internal/llm/neuraldeep_auth.go` | Базовый адрес API, куда идут все запросы NeuralDeep; перекрывает `api_base`. Предназначен для стендов и тестов. | [Консоль](../surfaces/console.md#тестирование) |
 | `CODDY_OPENCODE_BASE_URL` | `internal/llm/opencode.go` | Базовый адрес запросов генерации и каталога OpenCode; перекрывает `api_base` (Go или Console). Предназначен для стендов и тестов. | [OpenCode](../features/opencode.md#два-шлюза) |
@@ -39,6 +40,35 @@
 | `SSH_AUTH_SOCK` | `internal/tools/ssh/agent.go` | Сокет SSH-агента, который `ssh_run_command` пробует раньше файлов ключей; если переменная не задана или сокет недоступен, используются только файлы ключей. | [Конфигурация](../getting-started/configuration.md#удалённое-выполнение-по-ssh) |
 | `BROWSER`, `NO_BROWSER` | `internal/platform/browser.go` | Может ли `coddy providers login` открыть браузер и чем. `BROWSER` называет программу, которая откроет страницу (`none` отключает открытие; шаблон с `%` или список через `:` игнорируются, и вместо них перебираются программы из `PATH`); заданная `NO_BROWSER` тоже отключает открытие. В Linux должна быть задана `DISPLAY` или `WAYLAND_DISPLAY`, а SSH-сессия (задана `SSH_CONNECTION`, `SSH_TTY` или `SSH_CLIENT`) на любой платформе считается сессией без браузера. | [Безопасность и доверие](../operate/security.md#секреты) |
 | `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY` | `internal/netx/dial.go` (`http.ProxyFromEnvironment` из Go) | Прокси для HTTP-транспортов, которые строит `internal/netx`, если раздел, который они обслуживают, не задаёт свой `proxy`; явный `proxy` их заменяет. Их учитывают и `http_request` с `webfetch`, если вызов не передаёт свой `proxy` (или `direct`), и все запросы строки LLM-провайдера и Telegram-бота, если `providers[].proxy` или `gateways.telegram.proxy` не равен `none` и не содержит URL прокси. Читаются и написания в нижнем регистре (`http_proxy`, `https_proxy`, `no_proxy`); если заданы оба написания одной переменной, побеждает верхний регистр, причём для туннеля роя, который устанавливает `internal/netx`, так же, как для запросов рядом с ним. `ALL_PROXY` не читается. | [Рой](../operate/swarm.md#шифрование-и-прокси), [Прокси провайдера](../getting-started/configuration.md#прокси-провайдера), [Telegram-шлюз](../surfaces/gateway.md#прокси) |
+
+### Диагностика кеша Codex
+
+Чтобы ненадолго включить запись диагностики, задайте `CODDY_CODEX_CACHE_DIAGNOSTICS=1` в окружении
+процесса Coddy или в `$CODDY_HOME/.env`. Добавьте запись в `logger.levels` в файле `config.yaml`.
+
+```yaml
+logger:
+  levels:
+    - component: agent.codex_cache
+      level: debug
+```
+
+Остальные настройки журнала не меняйте. Если Coddy работает как сервис, [перезапустите его](../operate/serve.md#подхват-изменений-конфигурации),
+чтобы процесс прочитал окружение. Когда закончите сбор записей, уберите переменную из окружения или
+удалите строку из `.env`, затем перезапустите Coddy.
+
+В пределах одного процесса сопоставляйте записи `codex cache projection`, `codex cache wire` и
+`codex cache usage` по `call_id`. Первая показывает число заменённых результатов. Если есть запрос
+для сравнения из того же хода по тому же маршруту, вторая показывает длину общего префикса массивов
+`input` в сериализованном виде и индекс первого отличия. Длину считают в элементах массива.
+Третья показывает число входных, кешированных входных и выходных токенов по данным провайдера.
+Нулевое значение может означать, что провайдер не сообщил число кешированных токенов.
+В этих записях нет текста запросов и ответов,
+учётных данных и идентификаторов провайдера.
+Передавайте только эти диагностические записи. Другие записи журнала могут содержать сообщения
+об ошибках в том виде, в каком их вернул провайдер. При каждой отправке диагностика проверяет
+не более 8 МиБ и 8192 элементов `input`. Диагностика увеличивает нагрузку при обработке больших запросов,
+поэтому при обычной работе оставляйте её выключенной.
 
 ## Удалённый режим, HTTP и рой
 
@@ -132,4 +162,4 @@ MCP-серверы, запущенные через stdio, получают ок
 | `SEC_SCANNERS`, `SEC_FAIL_TRIVY`, `SEC_FAIL_SEMGREP`, `SEC_FAIL_GOVULNCHECK`, `GOVULNCHECK_TAGS`, `SEC_DOCKER`, `SEMGREP_CONFIGS` | `scripts/security-scan.sh` | Какие сканеры AppSec запускает `make security`, где проходит порог (`CRITICAL` для находок trivy об уязвимостях и секретах, выключен для semgrep, вызов уязвимой функции для govulncheck), с какими тегами сборки govulncheck загружает код, разрешён ли закреплённый запасной вариант через docker и какие наборы правил из реестра загружает semgrep. | [Сканирование AppSec](../contributing/security-scanning.md) |
 | `SEMGREP_APP_TOKEN` | `scripts/security-scan.sh`, передаётся semgrep | Необязательный токен реестра Semgrep. Снимает ограничения частоты для анонимных запросов и включает правила Pro. Пул-реквестам из форков он недоступен. | [Сканирование AppSec](../contributing/security-scanning.md) |
 
-<!-- docsgen:source sha256=a19e314ce8ba8e59 -->
+<!-- docsgen:source sha256=094076206e58699d -->

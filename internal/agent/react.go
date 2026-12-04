@@ -99,6 +99,7 @@ type Agent struct {
 	state                SessionState
 	server               acp.UpdateSender
 	log                  *slog.Logger
+	cacheLog             *slog.Logger
 	registry             *tools.Registry
 	environment          platform.Environment
 	providerFactory      func(llm.ProviderInput) (llm.Provider, error)
@@ -198,6 +199,7 @@ func NewAgent(cfg *config.Config, state SessionState, server acp.UpdateSender, l
 		// Tagged here rather than at every call site, so logger.levels can
 		// name "agent" whichever entrypoint built the loop.
 		log:             logger.Component(log, logger.ComponentAgent),
+		cacheLog:        logger.Component(log, logger.ComponentAgentCodexCache),
 		registry:        tools.NewRegistryForEnvironment(cfg, environment),
 		environment:     environment,
 		providerFactory: llm.NewProvider,
@@ -894,6 +896,9 @@ func (a *Agent) runReActLoop(
 	previousEvictionTransport := a.evictionTransport
 	a.evictionTransport = &transport
 	defer func() { a.evictionTransport = previousEvictionTransport }()
+	cacheDiag := llm.NewCodexCacheDiagnostics(ctx, a.cacheLog)
+	defer cacheDiag.Reset()
+	cacheRoute := 0
 	// What the last provider answer of this turn reported about its own cost,
 	// which is what says whether a side call over the same context would be
 	// read back from the provider's cache (session.PromptSuggestionUsage).
@@ -1081,6 +1086,8 @@ func (a *Agent) runReActLoop(
 				} else {
 					a.log.Info("model settings changed mid-turn", "from", transport.key, "to", next.key)
 					transport, switched = next, true
+					cacheDiag.Reset()
+					cacheRoute++
 				}
 			}
 			// The requests from here on are offered their tools by the toolset
@@ -1128,10 +1135,16 @@ func (a *Agent) runReActLoop(
 		// preserve its local-only projection rather than resurrecting the
 		// empty assistant messages kept in the transcript.
 		latency := a.newRequestLatency(ctx)
+		callID := latency.callID()
+		observeCache := cacheDiag != nil && transport.in.Type == "codex" && !transport.mayFallback
+		if observeCache && callID == 0 {
+			callID = requestCallSequence.Add(1)
+		}
 		contextStart := latency.clock()
 		a.refreshContextBreakdown(sys, turnCtx)
 		latency.addContext(contextStart)
-		if (turn > 0 || switched) && a.maybeAutoCompact(ctx) {
+		compacted := (turn > 0 || switched) && a.maybeAutoCompact(ctx)
+		if compacted {
 			sys = a.buildSystemPromptParts(mode, activeSkills, toolDefs)
 			messages = a.buildMessages(sys.Content)
 			messages = restoreRecoveries(messages, standing)
@@ -1269,7 +1282,7 @@ func (a *Agent) runReActLoop(
 		// to its result only here, so an evicted result keeps them and every
 		// request replays them byte for byte.
 		projectionStart := latency.clock()
-		sendMessages := withTurnContext(withToolImages(withToolRules(a.prunedForLLM(messages)), a.acceptedModelReadsImages(transport.model), a.loadToolImage), turnCtx)
+		sendMessages := withTurnContext(withToolImages(withToolRules(a.codexProjection(ctx, cacheDiag, transport, messages, callID)), a.acceptedModelReadsImages(transport.model), a.loadToolImage), turnCtx)
 		latency.projected(projectionStart)
 		pairingStart := latency.clock()
 		// Repair only the outbound projection. The persisted transcript remains
@@ -1359,6 +1372,10 @@ func (a *Agent) runReActLoop(
 		providerCtx := streamCtx
 		if imageGeneration {
 			providerCtx = llm.WithImageGeneration(providerCtx)
+		}
+		var cacheCall *llm.CodexCacheCall
+		if observeCache {
+			providerCtx, cacheCall = cacheDiag.Begin(providerCtx, callID, turn, cacheRoute, callReason == "step" && !compacted)
 		}
 		response, streamErr = transport.provider.Stream(providerCtx, sendMessages, toolDefs, func(chunk llm.StreamChunk) {
 			if streamCtx.Err() != nil {
@@ -1532,6 +1549,7 @@ func (a *Agent) runReActLoop(
 		}
 		a.progress.finishCall(outputTokens)
 		attemptsAfter := retryAllowance.Snapshot()
+		cacheCall.Finish(streamErr == nil && attemptsAfter.Attempts-attemptsBefore.Attempts <= 1)
 		a.logLLMCall(ctx, latency, callStart, firstChunkAt, chunkCount, response, streamErr, callReason, llm.RetrySnapshot{
 			Attempts:         attemptsAfter.Attempts - attemptsBefore.Attempts,
 			TransportRetries: attemptsAfter.TransportRetries - attemptsBefore.TransportRetries,
@@ -1862,6 +1880,12 @@ func (a *Agent) runReActLoop(
 			"input_tokens", response.InputTokens,
 			"cached_input_tokens", response.CachedInputTokens,
 			"output_tokens", response.OutputTokens)
+		if cacheCall != nil {
+			a.cacheLog.DebugContext(ctx, "codex cache usage", "call_id", callID,
+				"input_tokens", response.InputTokens,
+				"cached_input_tokens", response.CachedInputTokens,
+				"output_tokens", response.OutputTokens)
+		}
 		usageKnown := response.UsageKnown || (!response.UsageIncomplete && (response.InputTokens > 0 || response.OutputTokens > 0))
 		lastUsage = session.PromptSuggestionUsage{
 			InputTokens:       response.InputTokens,
@@ -3443,7 +3467,8 @@ type llmTransport struct {
 	// level included. A side call over the same context (the prompt
 	// suggestion) reuses it, so its request differs from the turn's in
 	// nothing the provider's prompt cache keys on.
-	in llm.ProviderInput
+	in          llm.ProviderInput
+	mayFallback bool
 	// Only the accepted, explicitly configured model can establish a budget.
 	evictionWindow int
 }
@@ -3492,6 +3517,7 @@ func (a *Agent) getProvider(mode string) (llmTransport, error) {
 		rev:            rev,
 		agent:          rm.ProviderType == "acp",
 		in:             in,
+		mayFallback:    mayFallback,
 		evictionWindow: window,
 	}, nil
 }

@@ -81,6 +81,7 @@ type resultEvictionOptions struct {
 	// recorded paths for both the observation and the write. It does not
 	// change the separate listing policy.
 	StaleReadGrepOnly bool
+	counts            *evictionCounts
 }
 
 // evictionOptions reads the effective result-eviction settings for this agent.
@@ -102,12 +103,29 @@ func (a *Agent) evictionOptions() resultEvictionOptions {
 // there is room, since rewriting an old result invalidates the cached prefix
 // from that point onward.
 func (a *Agent) prunedForLLM(msgs []llm.Message) []llm.Message {
+	return a.projectToolResults(msgs, nil)
+}
+
+func (a *Agent) projectToolResults(msgs []llm.Message, diag *evictionProjection) []llm.Message {
 	opt := a.evictionOptions()
 	if !opt.Enabled {
+		if diag != nil {
+			diag.readGrep.record(false, "disabled", 0, "")
+			diag.listing.record(false, "disabled", 0, "")
+		}
 		return msgs
 	}
-	opt.StaleReadGrepOnly = !a.evictionDue(msgs)
-	if !a.listingEvictionDue(msgs) {
+	if diag == nil {
+		opt.StaleReadGrepOnly = !a.evictionDue(msgs)
+	} else {
+		opt.StaleReadGrepOnly = !a.readGrepEvictionDue(msgs, &diag.readGrep)
+		opt.counts = &diag.counts
+	}
+	var listing *evictionGate
+	if diag != nil {
+		listing = &diag.listing
+	}
+	if !a.listingEvictionGate(msgs, listing) {
 		opt.ListingTools = nil
 	}
 	return pruneToolResults(msgs, opt)
@@ -117,15 +135,19 @@ func (a *Agent) prunedForLLM(msgs []llm.Message) []llm.Message {
 // resolved window (including its default), even when that window is not
 // reliable enough to defer age eviction of reads and greps.
 func (a *Agent) listingEvictionDue(msgs []llm.Message) bool {
+	return a.listingEvictionGate(msgs, nil)
+}
+
+func (a *Agent) listingEvictionGate(msgs []llm.Message, diag *evictionGate) bool {
 	if a.evictionForced {
-		return true
+		return diag.record(true, "forced", 0, "")
 	}
 	start := a.cfg.Compaction.ResultEviction.EffectiveStartPercent()
 	if start <= 0 {
-		return true
+		return diag.record(true, "eager", 0, "")
 	}
-	window, _ := a.contextWindow()
-	return a.evictionThreshold(msgs, start, window)
+	window, source := a.contextWindow()
+	return a.evictionThreshold(msgs, diag, start, window, source)
 }
 
 // evictionEstimate measures the unpruned conversation plus the last known
@@ -147,24 +169,29 @@ func (a *Agent) evictionEstimate(msgs []llm.Message) int {
 // measured on the unpruned messages so eviction itself cannot push the estimate
 // back below the threshold and restore an evicted result in the next request.
 func (a *Agent) evictionDue(msgs []llm.Message) bool {
+	return a.readGrepEvictionDue(msgs, nil)
+}
+
+func (a *Agent) readGrepEvictionDue(msgs []llm.Message, diag *evictionGate) bool {
 	re := &a.cfg.Compaction.ResultEviction
 	if !re.IsEnabled() {
-		return false
+		return diag.record(false, "disabled", 0, "")
 	}
 	if a.evictionForced {
 		// The provider refused this turn's request as too large: the cache the
 		// gate protects is moot (react.go, recoverFromContextOverflow).
-		return true
+		return diag.record(true, "forced", 0, "")
 	}
 	start := re.EffectiveStartPercent()
 	if start <= 0 {
-		return true
+		return diag.record(true, "eager", 0, "")
 	}
-	return a.evictionThreshold(msgs, start, a.resultEvictionWindow())
-}
-
-func (a *Agent) evictionThreshold(msgs []llm.Message, start, window int) bool {
-	return window <= 0 || a.evictionEstimate(msgs)*100 >= start*window
+	window := a.resultEvictionWindow()
+	source := ""
+	if window > 0 {
+		source = session.ContextWindowFromConfig
+	}
+	return a.evictionThreshold(msgs, diag, start, window, source)
 }
 
 func (a *Agent) resultEvictionWindow() int {
@@ -335,7 +362,10 @@ func pruneToolResults(history []llm.Message, opt resultEvictionOptions) []llm.Me
 
 	out := history
 	cloned := false
-	evict := func(msgIdx int, placeholder string) {
+	evict := func(msgIdx int, placeholder string, kind evictionKind) {
+		if opt.counts != nil && (history[msgIdx].Content != placeholder || len(history[msgIdx].ImageParts) != 0) {
+			opt.counts[kind]++
+		}
 		if !cloned {
 			out = append([]llm.Message(nil), history...)
 			cloned = true
@@ -354,7 +384,7 @@ func pruneToolResults(history []llm.Message, opt resultEvictionOptions) []llm.Me
 			continue
 		}
 		if w, stale := staleReadWrite(r, readGrepWrites); stale {
-			evict(r.msgIdx, readStalePlaceholder(r, w, opt.CWD))
+			evict(r.msgIdx, readStalePlaceholder(r, w, opt.CWD), readStale)
 			continue
 		}
 		if _, inWindow := windowIdx[r.msgIdx]; opt.StaleReadGrepOnly || inWindow {
@@ -363,14 +393,14 @@ func pruneToolResults(history []llm.Message, opt resultEvictionOptions) []llm.Me
 		if r.keep || readPinned(r, readPins) {
 			continue
 		}
-		evict(r.msgIdx, readEvictedPlaceholder(r, opt.CWD))
+		evict(r.msgIdx, readEvictedPlaceholder(r, opt.CWD), readAge)
 	}
 	for _, g := range greps {
 		if opt.StaleReadGrepOnly && g.observedPaths == nil {
 			continue
 		}
 		if w, stale := staleGrepWrite(g, readGrepWrites); stale {
-			evict(g.msgIdx, grepStalePlaceholder(g, w, opt.CWD))
+			evict(g.msgIdx, grepStalePlaceholder(g, w, opt.CWD), grepStale)
 			continue
 		}
 		if _, inWindow := windowIdx[g.msgIdx]; opt.StaleReadGrepOnly || inWindow {
@@ -379,17 +409,17 @@ func pruneToolResults(history []llm.Message, opt resultEvictionOptions) []llm.Me
 		if g.keep || grepPinned(g, grepPins) {
 			continue
 		}
-		evict(g.msgIdx, grepEvictedPlaceholder(g, opt.CWD))
+		evict(g.msgIdx, grepEvictedPlaceholder(g, opt.CWD), grepAge)
 	}
 	for _, l := range listings {
 		if w, stale := staleListingWrite(l, writes); stale {
-			evict(l.msgIdx, listingStalePlaceholder(l, w, opt.CWD))
+			evict(l.msgIdx, listingStalePlaceholder(l, w, opt.CWD), listingStale)
 			continue
 		}
 		if _, ok := stepWindow[l.step]; ok {
 			continue
 		}
-		evict(l.msgIdx, listingEvictedPlaceholder(l, opt.CWD))
+		evict(l.msgIdx, listingEvictedPlaceholder(l, opt.CWD), listingAge)
 	}
 
 	return out

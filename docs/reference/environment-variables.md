@@ -28,6 +28,7 @@ A provider's key is resolved in this order: the literal `api_key`, the stdout of
 | `KIMI_CODE_HOME` | `internal/llm/kimi_cli_auth.go` | Kimi CLI state directory used for the eligible subscription fallback. Default `~/.kimi-code`; Coddy reads the access token without changing it. | [Kimi](../features/kimi.md#sign-in-and-cli-fallback) |
 | `CODEX_HOME` | `internal/llm/codex_auth.go` | The Codex CLI state directory whose `auth.json` a `type: codex` provider falls back to when no Coddy-managed login exists. Default `~/.codex`. | [Configuration](../getting-started/configuration.md#config-file-location-and-paths) |
 | `CODDY_CODEX_BASE_URL` | `internal/llm/codex_auth.go` | Overrides the Codex backend endpoint for the whole process; `api_base` is ignored for `type: codex` on purpose, so a configuration file can never redirect an OAuth token. The account usage read derives its host from the same endpoint. | [Configuration](../getting-started/configuration.md#config-file-location-and-paths) |
+| `CODDY_CODEX_CACHE_DIAGNOSTICS` | `internal/llm/codex_cache_diagnostics.go` | `1` enables Codex request and result-eviction diagnostics at `agent.codex_cache=debug`. Off by default. | [Codex cache diagnostics](#codex-cache-diagnostics) |
 | `CODDY_NEURALDEEP_HUB_URL` | `internal/llm/neuraldeep_auth.go` | The hub that issues keys during `coddy providers login neuraldeep` and answers the usage panel, overriding the deployment derived from `api_base`. | [Configuration](../getting-started/configuration.md) |
 | `CODDY_NEURALDEEP_BASE_URL` | `internal/llm/neuraldeep_auth.go` | The API base every NeuralDeep request goes to, overriding `api_base`. Meant for stands and tests. | [Console](../surfaces/console.md#testing) |
 | `CODDY_OPENCODE_BASE_URL` | `internal/llm/opencode.go` | The OpenCode inference and catalog base, overriding `api_base` (Go or Console). Meant for stands and tests. | [OpenCode](../features/opencode.md#the-two-gateways) |
@@ -39,6 +40,30 @@ A provider's key is resolved in this order: the literal `api_key`, the stdout of
 | `SSH_AUTH_SOCK` | `internal/tools/ssh/agent.go` | The SSH agent socket `ssh_run_command` tries before key files; unset or unreachable means key files only. | [Configuration](../getting-started/configuration.md#ssh-remote-execution) |
 | `BROWSER`, `NO_BROWSER` | `internal/platform/browser.go` | Whether `coddy providers login` may open a browser, and with what. `BROWSER` names the opener (`none` opts out; a `%` template or a `:` list is ignored and the openers on `PATH` are tried instead); a set `NO_BROWSER` opts out. On Linux `DISPLAY` or `WAYLAND_DISPLAY` must be set, and an SSH session (`SSH_CONNECTION`, `SSH_TTY` or `SSH_CLIENT` set) counts as having no browser on every platform. | [Security and trust](../operate/security.md#secrets) |
 | `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY` | `internal/netx/dial.go` (Go's `http.ProxyFromEnvironment`) | The proxy for the HTTP transports `internal/netx` builds when the section they serve sets no `proxy` of its own; an explicit `proxy` replaces them. `http_request` and `webfetch` honour them too, unless a call passes its own `proxy` (or `direct`), and so do every request of an LLM provider row and the Telegram bot, unless `providers[].proxy` or `gateways.telegram.proxy` is `none` or a proxy URL. The lowercase spellings (`http_proxy`, `https_proxy`, `no_proxy`) are read too; when both spellings of one are set, the uppercase one wins, for a swarm tunnel `internal/netx` dials as for the requests beside it. `ALL_PROXY` is not read. | [Swarm](../operate/swarm.md#encryption-and-proxies), [Provider proxy](../getting-started/configuration.md#provider-proxy), [Telegram gateway](../surfaces/gateway.md#proxy) |
+
+### Codex cache diagnostics
+
+For a short capture, set `CODDY_CODEX_CACHE_DIAGNOSTICS=1` in the Coddy process environment
+or `$CODDY_HOME/.env`. Add this entry under `logger.levels` in `config.yaml`:
+
+```yaml
+logger:
+  levels:
+    - component: agent.codex_cache
+      level: debug
+```
+
+Keep the other logger settings. If Coddy runs as a service, [restart it](../operate/serve.md#picking-up-a-configuration-change)
+to pick up the environment. Unset the variable or remove the `.env` entry and restart when you finish.
+
+Join `codex cache projection`, `codex cache wire`, and `codex cache usage` by `call_id` within
+one process. The first counts result substitutions. When there is a baseline from the same turn
+and route, the second reports how many serialized `input` items match from the start and the index
+of the first difference. The third reports the provider's input, cached input, and output token
+counts. A zero cached count can also mean the provider omitted it. These records omit request and response text,
+credentials, and provider identifiers. Share only these diagnostic records: other log messages
+can include raw provider errors. The capture inspects at most 8 MiB and 8,192 input items per
+send and adds work to large requests, so leave it off during normal operation.
 
 ## Remote, HTTP and swarm
 

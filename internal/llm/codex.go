@@ -113,9 +113,11 @@ func codexSessionProxy(baseURL, setting string) (string, bool) {
 	return proxy.String(), true
 }
 
-func (p *codexProvider) wireSessionID(cred codexCredential) string {
+// wireSessionID also reports whether the ID binds the resolved login without
+// depending on the exact bearer. The diagnostic uses the same decision.
+func (p *codexProvider) wireSessionID(cred codexCredential) (string, bool) {
 	if !p.hasSessionScope {
-		return p.sessionID
+		return p.sessionID, false
 	}
 	// Only use claims from the bearer actually sent. A stored ID token may
 	// be stale after refresh; it cannot establish the current bearer's user.
@@ -129,10 +131,10 @@ func (p *codexProvider) wireSessionID(cred codexCredential) string {
 		mac := hmac.New(sha256.New, []byte(p.sessionID))
 		_, _ = mac.Write(binding)
 		_, _ = mac.Write([]byte(cred.AccessToken))
-		return formatCodexUUID([16]byte(mac.Sum(nil)))
+		return formatCodexUUID([16]byte(mac.Sum(nil))), false
 	}
 	digest := sha256.Sum256(binding)
-	return formatCodexUUID([16]byte(digest[:16]))
+	return formatCodexUUID([16]byte(digest[:16])), true
 }
 
 // apiClient builds an OpenAI client authenticated with a fresh Codex
@@ -142,6 +144,7 @@ func (p *codexProvider) apiClient(ctx context.Context) (openai.Client, error) {
 	if err != nil {
 		return openai.Client{}, err
 	}
+	wireID, stableLogin := p.wireSessionID(cred)
 	// The OpenAI SDK defaults to two HTTP retries; Coddy owns retry pacing
 	// through resilientProvider, so disable hidden retries here as well.
 	opts := []option.RequestOption{
@@ -154,13 +157,17 @@ func (p *codexProvider) apiClient(ctx context.Context) (openai.Client, error) {
 		option.WithHeader("Accept", "text/event-stream"),
 		option.WithHeader("OpenAI-Beta", "responses=experimental"),
 		option.WithHeader("originator", "codex_cli_rs"),
-		option.WithHeader("session_id", p.wireSessionID(cred)),
+		option.WithHeader("session_id", wireID),
 	}
 	if strings.TrimSpace(cred.AccountID) != "" {
 		opts = append(opts, option.WithHeader("chatgpt-account-id", cred.AccountID))
 	}
 	if p.httpClient != nil {
 		opts = append(opts, option.WithHTTPClient(p.httpClient))
+	}
+	if call, _ := ctx.Value(codexDiagnosticKey{}).(*CodexCacheCall); call != nil {
+		source := sha256.Sum256([]byte(filepath.Clean(cred.authPath)))
+		opts = append(opts, option.WithMiddleware(call.middleware(source, stableLogin)))
 	}
 	return openai.NewClient(opts...), nil
 }

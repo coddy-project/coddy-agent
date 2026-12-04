@@ -177,9 +177,8 @@ export CODDY_LOG_LEVEL=debug   # or logger.levels: {agent: debug}
 # msg="llm call usage" input_tokens=6044 cached_input_tokens=5120 output_tokens=12
 ```
 
-A long session whose second step shows **`cached_input_tokens`** near zero means something is
-rewriting the prefix. Most OpenAI-compatible servers omit the field entirely, and then it reads
-zero without meaning a miss.
+Low **`cached_input_tokens`** on consecutive steps can point to a changed prefix but does
+not prove it. If a provider omits the field, Coddy reports zero even when the cache was used.
 
 ### Agent identity
 
