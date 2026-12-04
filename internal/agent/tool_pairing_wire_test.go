@@ -624,19 +624,51 @@ func TestPromptCacheObservedMutationWire(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Resolve the workspace, not the files: move has removed move-src.txt.
+	resolvedCWD, err := filepath.EvalSymlinks(s.cwd)
+	if err != nil {
+		t.Fatal(err)
+	}
 	for id, want := range map[string][]string{
-		"redirect": {filepath.Join(s.cwd, "actual.txt")}, "patch": {filepath.Join(s.cwd, "actual.txt")},
-		"move": {filepath.Join(s.cwd, "move-src.txt"), filepath.Join(s.cwd, "move-dst.txt")}, "blocked": {}, "handled": {},
+		"redirect": {"actual.txt"}, "patch": {"actual.txt"},
+		"move": {"move-src.txt", "move-dst.txt"}, "blocked": {}, "handled": {},
 	} {
-		var found bool
+		var paths *[]string
 		for _, msg := range snapshot.Messages {
 			if msg.ToolCallID == id {
-				found = msg.FileMutationPaths != nil && reflect.DeepEqual(*msg.FileMutationPaths, want)
+				paths = msg.FileMutationPaths
 				break
 			}
 		}
-		if !found {
-			t.Errorf("%s: expected mutation evidence after disk reload", id)
+		if paths == nil {
+			t.Errorf("%s: missing mutation evidence after disk reload", id)
+			continue
+		}
+		if len(want) == 0 {
+			if !reflect.DeepEqual(*paths, want) {
+				t.Errorf("%s: mutation evidence = %#v, want explicit empty slice", id, *paths)
+			}
+			continue
+		}
+		allowed := make(map[string]string, 2*len(want))
+		for _, name := range want {
+			allowed[filepath.Join(s.cwd, name)] = name
+			allowed[filepath.Join(resolvedCWD, name)] = name
+		}
+		seen := make(map[string]bool, len(want))
+		for _, path := range *paths {
+			name, ok := allowed[path]
+			if !ok {
+				t.Errorf("%s: unexpected or duplicate mutation path %q", id, path)
+				continue
+			}
+			delete(allowed, path)
+			seen[name] = true
+		}
+		for _, name := range want {
+			if !seen[name] {
+				t.Errorf("%s: no mutation evidence for %q after disk reload: %q", id, name, *paths)
+			}
 		}
 	}
 	read, err := os.ReadFile(filepath.Join(s.cwd, "actual.txt"))
