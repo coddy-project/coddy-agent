@@ -12,9 +12,9 @@ func TestTranscriptHeadingsWebUIFeature(t *testing.T) {
 	suite := godog.TestSuite{
 		Name: "web_ui_transcript_headings",
 		ScenarioInitializer: func(sc *godog.ScenarioContext) {
-			sc.Step(`^prompts and replies have localized article labels and preserve Markdown heading levels$`, func() error {
+			sc.Step(`^prompts and replies start with localized level-six headings, keep their article names and preserve Markdown heading levels$`, func() error {
 				for _, locale := range []string{"en", "ru"} {
-					if err := runVitestScenario("src/ui/messages/TranscriptHeadings.test.tsx", "messages keep named articles and preserve Markdown heading outline in "+locale); err != nil {
+					if err := runVitestScenario("src/ui/messages/TranscriptHeadings.test.tsx", "messages start with localized headings, keep named articles and preserve Markdown levels in "+locale); err != nil {
 						return err
 					}
 				}

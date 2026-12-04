@@ -22,6 +22,8 @@
  * - a selection in the last answer offers Quote inside the band between the
  *   header and the docked block - above the selection with a mouse, below it
  *   with a finger when it fits - and a press appends the quote to the draft;
+ * - in Chromium, selecting across messages leaves their visually hidden
+ *   labels out of the text read by Quote;
  * - another conversation opens on its newest message after the reader scrolled
  *   up in the first;
  * - the page never scrolls sideways.
@@ -120,6 +122,11 @@ async function geometry(page) {
       wand: box('[data-testid="composer-enhance-btn"]'),
       expand: box('[data-testid="composer-expand"]'),
       pill: box(".rail-pill"),
+      phoneChatScroll: document.documentElement.dataset.phoneChatScroll,
+      outerScrollTop: Math.max(
+        Math.abs(window.scrollY),
+        Math.abs(document.body.scrollTop),
+      ),
       // The top of the composer's first block: the wrap's padding is not it.
       blockTop: (() => {
         const w = document.querySelector(".composer-wrap-docked");
@@ -309,6 +316,43 @@ try {
     );
     await page.fill("#composer", "");
 
+    if (!touch && ENGINE === "chromium") {
+      // Quote reads Selection.toString(), not Range.toString().
+      const selection = await page.evaluate(() => {
+        const transcript = document.querySelector(".messages-inner");
+        const start = transcript.querySelector(
+          '[data-testid="user-message-body"]',
+        );
+        const end = [...transcript.querySelectorAll(".msg-assistant p")].at(-1);
+        const range = document.createRange();
+        range.setStart(start, 0);
+        range.setEnd(end, end.childNodes.length);
+        const selectedHeadings = (role) =>
+          [...transcript.querySelectorAll(`.msg-${role}-stack > h6`)].filter(
+            (heading) => range.intersectsNode(heading),
+          );
+        const prompts = selectedHeadings("user");
+        const replies = selectedHeadings("assistant");
+        const sel = getSelection();
+        sel.removeAllRanges();
+        sel.addRange(range);
+        const text = sel.toString();
+        sel.removeAllRanges();
+        return {
+          crossesBothRoles: prompts.length > 0 && replies.length > 0,
+          hasHiddenLabel: [...prompts, ...replies].some((heading) =>
+            text.includes(heading.textContent.trim()),
+          ),
+          text,
+        };
+      });
+      require(selection.crossesBothRoles, `${first} needs at least two prompt/reply pairs with message headings to select across`);
+      check(
+        `${at}: selecting across messages skips their visually hidden headings`,
+        selection.text.trim() !== "" && !selection.hasHiddenLabel,
+      );
+    }
+
     // A selection in the last answer offers Quote inside the band.
     const placed = await page.evaluate(() => {
       const paras = [
@@ -464,6 +508,13 @@ try {
             near(kb.field.height, floor)),
         `card ${kb.card.top.toFixed(0)}-${kb.card.bottom.toFixed(0)} in ${Math.round(height * 0.6)}`,
       );
+      if (kb.phoneChatScroll === "inner") {
+        check(
+          `${at}: resizing with the composer focused leaves the outer page at the top`,
+          kb.outerScrollTop <= 1,
+          `outer scroll ${kb.outerScrollTop}px`,
+        );
+      }
       await page.setViewportSize({ width, height });
       await page.waitForTimeout(300);
     }
