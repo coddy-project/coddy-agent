@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -325,6 +326,8 @@ func (s *promptSuggestionStore) update(fn func(*promptSuggestionState)) promptSu
 // request it sent, the input its provider was built from, and what the
 // provider reported that request cost.
 type PromptSuggestionFork struct {
+	// Model is the accepted config selector; Input.Model is the provider ID.
+	Model    string
 	Messages []llm.Message
 	Tools    []llm.ToolDefinition
 	Input    llm.ProviderInput
@@ -615,6 +618,17 @@ func (m *Manager) runPromptSuggestion(ctx context.Context, cfg *config.Config, s
 	// operator's next turn starts from, instead of writing a prefix ending in
 	// an instruction no later request repeats.
 	out := append(append([]llm.Message(nil), fork.Messages...), llm.Message{Role: llm.RoleUser, Content: promptSuggestionInstruction, Ephemeral: true})
+	// A completed fork may predate a settings save. Drop only pictures
+	// after the accepted model loses image support; other attachments are text.
+	current := m.activeCfg()
+	if current != cfg {
+		return "", errPromptSuggestionSuppressed
+	}
+	if model := current.FindModelEntry(fork.Model); model == nil || !model.Multimodal {
+		for i := range out {
+			out[i].ImageParts = slices.DeleteFunc(slices.Clone(out[i].ImageParts), llm.IsPicture)
+		}
+	}
 	response, err := provider.Complete(ctx, out, fork.Tools)
 	if err != nil {
 		return "", err

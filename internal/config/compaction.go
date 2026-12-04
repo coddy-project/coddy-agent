@@ -27,13 +27,8 @@ const (
 	// ResultEvictionDefaultMinResultBytes is the size at or below which a tool
 	// result is never evicted (too small to be worth a placeholder).
 	ResultEvictionDefaultMinResultBytes = 2000
-	// ResultEvictionDefaultStartPercent is the share of the model's context
-	// window the conversation must reach before eviction starts rewriting it.
-	// Below it the history is sent untouched, because every placeholder that
-	// appears mid-history is a byte the provider's prompt cache keyed the rest
-	// of the conversation on: a sliding window would reprocess the whole
-	// transcript on almost every step to save a few thousand tokens nobody was
-	// short of yet.
+	// ResultEvictionDefaultStartPercent delays age eviction to preserve the
+	// provider's cached prefix while the working window has room.
 	ResultEvictionDefaultStartPercent = 50
 )
 
@@ -90,12 +85,10 @@ type ResultEviction struct {
 	// MinResultBytes is the size at or below which a result is never evicted.
 	// A nil pointer means the default (2000); 0 makes every result a candidate.
 	MinResultBytes *int `yaml:"min_result_bytes"`
-	// StartPercent is the share of the model's context window the estimated
-	// context must reach before eviction starts (default 50, valid 0..100). 0
-	// evicts from the first result, which is what the projection did before
-	// prompt caching was accounted for. Read and grep results of a model without
-	// max_context_tokens are evicted from the start; listing results measure
-	// against the window its provider reports, else the default.
+	// StartPercent gates age eviction (default 50, valid 0..100; 0 disables
+	// the gate). Reads and greps use a known working window or evict eagerly.
+	// Their stale-on-write projection ignores the threshold. Listings use the
+	// ordinary resolved window, including the default.
 	StartPercent *int `yaml:"start_percent"`
 }
 

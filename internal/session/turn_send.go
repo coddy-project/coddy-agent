@@ -25,6 +25,9 @@ type TurnSend struct {
 	// output bound included: a side call built from anything else differs from
 	// the turn in something a provider keys its cache on.
 	Input llm.ProviderInput
+	// EvictionWindow is the accepted transport's age budget (zero for
+	// unconfigured or fallback-capable transports).
+	EvictionWindow int
 }
 
 // SetTurnSend records the request shape of the call about to go out.

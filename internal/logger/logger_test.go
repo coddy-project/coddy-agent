@@ -332,3 +332,17 @@ func TestProviderACPComponentFollowsItsParent(t *testing.T) {
 		t.Fatalf("provider.acp's own level did not win; got: %s", buf.String())
 	}
 }
+
+func TestCodexCacheDebugDoesNotEnableAgentDebug(t *testing.T) {
+	var buf bytes.Buffer
+	base := slog.New(newHandler(&buf, config.Logger{
+		Level:  config.LogLevelInfo,
+		Levels: []config.LoggerComponentLevel{{Component: ComponentAgentCodexCache, Level: config.LogLevelDebug}},
+	}))
+	Component(base, ComponentAgent).Debug("ordinary agent debug")
+	Component(base, ComponentAgentCodexCache).Debug("codex cache wire")
+	got := buf.String()
+	if strings.Contains(got, "ordinary agent debug") || !strings.Contains(got, "codex cache wire") || !strings.Contains(got, ComponentAgentCodexCache) {
+		t.Fatalf("debug should be limited to the cache component; got: %s", got)
+	}
+}

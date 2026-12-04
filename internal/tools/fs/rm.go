@@ -57,15 +57,19 @@ func executeRemove(_ context.Context, argsJSON string, env *tooling.Env) (string
 		return "", fmt.Errorf("rm: %w", statErr)
 	}
 
+	entry := entryMutationPath(path)
+
 	if fi.IsDir() && recursive {
 		if err := os.RemoveAll(path); err != nil {
 			return "", fmt.Errorf("rm: %w", err)
 		}
+		recordFileMutation(env, path, entry)
 		return fmt.Sprintf("removed tree %s", path), nil
 	}
 
 	if err := os.Remove(path); err != nil {
 		return "", fmt.Errorf("rm: %w", err)
 	}
+	recordFileMutation(env, path, entry)
 	return fmt.Sprintf("removed %s", path), nil
 }

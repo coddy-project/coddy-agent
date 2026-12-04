@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/EvilFreelancer/coddy-agent/internal/llm"
+	"github.com/EvilFreelancer/coddy-agent/internal/llm/models"
 )
 
 func TestCatalogImageOutputJSON(t *testing.T) {
@@ -38,7 +39,11 @@ func TestCatalogModalitiesWithDifferentProviderWindow(t *testing.T) {
 }
 
 func TestCatalogImageModelWithoutWindow(t *testing.T) {
-	listed := withCatalogLimits([]llm.ModelEntry{{ID: "gpt-image-1.5", ContextWindow: 12345}})
+	const id = "gpt-image-2"
+	if limits, ok := models.Lookup(id); !ok || limits.ContextWindow != 0 {
+		t.Fatalf("test requires a catalog row without a context window: %q = %+v (found: %t)", id, limits, ok)
+	}
+	listed := withCatalogLimits([]llm.ModelEntry{{ID: id, ContextWindow: 12345}})
 	catalog := listed[0].Catalog
 	if catalog == nil || catalog.ImageOutput == nil || !*catalog.ImageOutput || catalog.ContextWindow != 0 || catalog.MaxTokens != 0 {
 		t.Fatalf("catalog = %+v", catalog)

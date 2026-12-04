@@ -15,6 +15,14 @@ type Env struct {
 	// CWD is the session working directory.
 	CWD string
 
+	// RecordFileMutation observes completed built-in filesystem operations.
+	// The paths come from the tool actually run, not the original call.
+	RecordFileMutation func(paths ...string)
+
+	// RecordFileObservation receives paths covered by a successful built-in
+	// read or grep, including the resolved identity when available.
+	RecordFileObservation func(paths ...string)
+
 	// SwitchWorkspace moves this session to an existing directory and reloads
 	// workspace-scoped state. Nil outside a session-backed agent runtime.
 	SwitchWorkspace  func(context.Context, string) error

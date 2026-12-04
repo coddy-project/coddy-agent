@@ -8,7 +8,10 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -384,5 +387,71 @@ func TestPromptSuggestionRefusesStaleFork(t *testing.T) {
 	}
 	if calls.Load() != 0 {
 		t.Fatalf("stale fork reached the provider %d times", calls.Load())
+	}
+}
+
+func TestPromptCacheSuggestionDispatchHonorsImageOptOut(t *testing.T) {
+	const textMarker = "fixture plain attachment"
+	const svgMarker = "fixture SVG attachment"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Error(err)
+			http.Error(w, "could not read request", http.StatusBadRequest)
+			return
+		}
+		if bytes.Contains(body, []byte(`"input_image"`)) || bytes.Contains(body, []byte("data:image/png")) {
+			t.Error("Codex suggestion dispatched a PNG after opt-out")
+		}
+		text, svg := bytes.Index(body, []byte(textMarker)), bytes.Index(body, []byte(svgMarker))
+		if text < 0 || svg <= text {
+			t.Error("Codex suggestion did not keep both nonpicture attachments in order")
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		if _, err := io.WriteString(w, `data: {"type":"response.output_text.delta","delta":"run the tests"}`+"\n\n"+
+			`data: {"type":"response.completed","response":{"status":"completed"}}`+"\n\n"); err != nil {
+			t.Error(err)
+		}
+	}))
+	t.Cleanup(server.Close)
+	t.Setenv(llm.EnvCodexBaseURL, server.URL)
+
+	home := t.TempDir()
+	auth := filepath.Join(home, "fixture-auth.json")
+	// This synthetic credential is only for the loopback transport. It has no refresh token.
+	if err := os.WriteFile(auth, []byte(`{"auth_mode":"chatgpt","tokens":{"access_token":"local-fixture","account_id":"local-account"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	const model = "fixture/codex"
+	cfg := &config.Config{
+		Paths:  config.Paths{Home: home},
+		Models: []config.ModelEntry{{Model: model, Multimodal: true}},
+	}
+	st := &State{ID: "sess_suggestion"}
+	st.AddMessage(llm.Message{Role: llm.RoleUser, Content: "inspect the attachments"})
+	st.AddMessage(llm.Message{Role: llm.RoleAssistant, Content: "done"})
+	m := &Manager{sessions: map[string]*State{st.ID: st}}
+	m.cfgAt.Store(cfg)
+	parts := []llm.ImagePart{
+		{DataURL: "data:text/plain," + textMarker, Name: "notes.txt"},
+		{DataURL: "data:image/png;base64,AAAA", Name: "prior.png"},
+		{DataURL: "data:image/svg+xml," + svgMarker, Name: "diagram.svg"},
+	}
+	messages := MessagesForLLM(st.GetMessages())
+	messages[0].ImageParts = slices.Clone(parts)
+	st.SetPromptSuggestionFork(PromptSuggestionFork{
+		Model: model, Messages: messages,
+		Input: llm.ProviderInput{Type: "codex", Model: "codex", AuthPath: auth, NoCLILogin: true, ProxyURL: "none", RetryDisabled: true},
+	})
+	next := *cfg
+	next.Models = slices.Clone(cfg.Models)
+	next.Models[0].Multimodal = false
+	m.cfgAt.Store(&next)
+	if text, err := m.GeneratePromptSuggestion(t.Context(), st.ID); err != nil || text != "run the tests" {
+		t.Fatalf("suggestion = %q, %v", text, err)
+	}
+	saved, _, ok := st.PromptSuggestionFork()
+	if !ok || !reflect.DeepEqual(saved.Messages[0].ImageParts, parts) {
+		t.Fatal("dispatch changed the stored suggestion fork")
 	}
 }

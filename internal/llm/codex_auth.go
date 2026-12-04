@@ -57,6 +57,7 @@ type codexAuthFile struct {
 type codexCredential struct {
 	AccessToken string
 	AccountID   string
+	authPath    string // file actually read, including a CLI fallback
 }
 
 // EnvCodexBaseURL overrides the Codex backend endpoint for the whole process.
@@ -192,13 +193,11 @@ func (s *codexAuthSource) Credential(ctx context.Context) (codexCredential, erro
 		if strings.TrimSpace(refreshed.RefreshToken) != "" {
 			auth.Tokens.RefreshToken = refreshed.RefreshToken
 		}
-		if werr := s.save(activePath, auth); werr != nil {
-			// A write failure must not break an otherwise usable token.
-			return codexCredential{AccessToken: auth.Tokens.AccessToken, AccountID: auth.Tokens.AccountID}, nil
-		}
+		// A write failure must not break an otherwise usable token.
+		_ = s.save(activePath, auth)
 	}
 
-	return codexCredential{AccessToken: auth.Tokens.AccessToken, AccountID: auth.Tokens.AccountID}, nil
+	return codexCredential{AccessToken: auth.Tokens.AccessToken, AccountID: auth.Tokens.AccountID, authPath: activePath}, nil
 }
 
 // load reads and parses the auth.json file.

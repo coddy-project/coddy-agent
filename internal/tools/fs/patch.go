@@ -73,6 +73,7 @@ func executeApplyPatch(_ context.Context, argsJSON string, env *tooling.Env) (st
 		return "", fmt.Errorf("apply_patch write: %w", err)
 	}
 
+	recordFileMutation(env, path, report.Target)
 	return withNote(fmt.Sprintf("patch applied successfully to %s", path), report), nil
 }
 

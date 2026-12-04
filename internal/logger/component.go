@@ -27,6 +27,7 @@ const (
 	ComponentGatewayPachca   = "gateway.pachca"
 	ComponentSession         = "session"
 	ComponentAgent           = "agent"
+	ComponentAgentCodexCache = "agent.codex_cache"
 	ComponentScheduler       = "scheduler"
 	// ComponentBrowser is the extension listener of Coddy for Browser: its
 	// connections, its tab lists and the Stop a user presses.

@@ -54,6 +54,9 @@ func executeMkdir(_ context.Context, argsJSON string, env *tooling.Env) (string,
 
 	var mkErr error
 	if parents {
+		if info, err := os.Stat(path); err == nil && info.IsDir() {
+			return fmt.Sprintf("created directory %s", path), nil
+		}
 		mkErr = os.MkdirAll(path, 0o755)
 	} else {
 		mkErr = os.Mkdir(path, 0o755)
@@ -62,5 +65,9 @@ func executeMkdir(_ context.Context, argsJSON string, env *tooling.Env) (string,
 		return "", fmt.Errorf("mkdir: %w", mkErr)
 	}
 
+	if env.RecordFileMutation != nil {
+		// Resolve the parent now: MkdirAll may have just created it.
+		recordFileMutation(env, path, entryMutationPath(path))
+	}
 	return fmt.Sprintf("created directory %s", path), nil
 }

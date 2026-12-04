@@ -1238,7 +1238,7 @@ export const messagesEn: Record<string, string> = {
   "settings.schema.compaction.result_eviction.start_percent.label":
     "Start at (%)",
   "settings.schema.compaction.result_eviction.start_percent.desc":
-    "Evict only once the estimated context reaches this percent of the model's context window (default 50; 0 evicts from the first result). Below it the history is sent untouched so the provider's prompt cache holds. Read and grep results of a model without max_context_tokens are evicted from the first result.",
+    "Start age-based eviction at this percent of the context window (default 50; 0 removes the threshold). Read and grep age eviction does not wait if the working window is unknown. A recorded built-in filesystem mutation immediately invalidates eligible read and grep results.",
 
   "settings.schema.scheduler.label": "Scheduler",
   "settings.schema.scheduler.enable.label": "Enabled",

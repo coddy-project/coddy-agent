@@ -27,7 +27,11 @@ Reference: https://arxiv.org/abs/2210.03629
 Templates are **`internal/prompts/agent.md`**, **`plan.md`**, and **`ask.md`** (embedded by default or overridden via **`prompts.dir`**). They use Go **`text/template`**.
 
 ![The request Coddy sends the model, top to bottom: the tool definitions, the blocks of the system message, the history and the turn context, each marked with what changes it](../assets/diagrams/system-prompt.png)
-*Every block of the request with the events that render it again: when none of them happens, the system message is the same bytes on every request of the session, and only the turn context after the history changes on every step.*
+*The logical request blocks and the events that change them. The system text stays fixed until one of its inputs changes. The turn context is appended after the history.*
+
+For requests to the official Codex backend, Coddy puts the assembled system text in the first
+item of `input`, with the `developer` role, and omits the top-level `instructions` field.
+Custom Codex endpoints and other Responses providers keep their existing request format.
 
 Rendered order matches the markdown files roughly as follows:
 
@@ -111,8 +115,7 @@ Runtime state refreshed by Coddy for this step. It is not a message from the use
 
 The block is never persisted: it is appended at the **`provider.Stream`** send boundary, next to the
 result eviction projection, and the working message slice the loop keeps appending to never sees
-it. Only the last few hundred tokens of a request are therefore uncached; the conversation behind
-them is a cache hit.
+it. Changes in this block leave the preceding prefix available for the provider to reuse.
 
 A **rule a tool call activates** - a glob rule whose pattern matches a file the call reads or writes,
 the nested **`AGENTS.md`** and **`DESIGN.md`** of the folders it enters - is not in the block. It
@@ -138,29 +141,26 @@ when none of those sections applies.
 
 ### The other half: result eviction
 
-Freezing the system message is only half of a stable prefix. Result eviction of reads, greps and
-the listings of `glob`, `print_tree`, `websearch` and `webfetch`
-(**`internal/agent/result_eviction.go`**) writes placeholders **into the middle** of the
-replayed history, which invalidates the cache from that point on just as surely. With the default
-sliding working window that used to happen on nearly every step, so the conversation was reprocessed
-each time even with the prompt frozen. **`compaction.result_eviction.start_percent`** (default 50)
-holds the projection off until the estimated context reaches that share of the model's
-**`max_context_tokens`**; below it the history goes out exactly as the provider already has it. The
-decision is measured on the **unpruned** messages, so pruning cannot push the estimate back under the
-mark and make the projection flap between two shapes. Above the mark, results leave the working
-window **a batch of four at a time** (**`resultEvictionBatch`**), so the set of collapsed results
-moves once every four candidates and three requests out of four still repeat the previous one byte
-for byte. A request the provider
-refused as too large opens the gate for the rest of that turn
-(**`Agent.evictionForced`**): the cache the gate protects is moot once the
-provider has refused to read the prefix. The fold inside a turn
-(**`compact_in_turn.go`**) is the same trade: it rewrites the history only at the
-compaction threshold, and the summary row it writes starts with the prompt, so the
-rewritten prefix still opens with what the model was asked. The fold's own request
-reads the cache rather than spending it: when the summarizer is the session's model,
-**`compact_cached.go`** asks it with the request the turn has just sent, cut at the
-boundary, with the summarization brief appended as a request-only message. See
-[compaction.md](../features/compaction.md).
+A stable system message preserves only the beginning of the prefix. Result eviction
+(**`internal/agent/result_eviction.go`**) replaces results with placeholders in the middle
+of the request history. For `read` and `grep`, **`compaction.result_eviction.start_percent`**
+(default 50) delays age-based eviction only when the sending transport captured an explicitly
+configured `max_context_tokens`. With no configured limit, or if the transport can fall back
+to another model, age-based eviction runs without waiting for the threshold. The usual
+batching rules still apply (**`resultEvictionBatch`**). The estimate uses the unpruned history,
+so eviction cannot push it below the threshold.
+
+A built-in filesystem change can make affected `read` and `grep` results stale even below
+the threshold, provided both the result and the change have recorded paths. Listings still
+use the ordinary resolved context window. If the
+provider refuses a request as too large, Coddy bypasses the threshold for the rest of the
+turn (**`Agent.evictionForced`**). The summary row from a fold inside a turn
+(**`compact_in_turn.go`**) starts with that turn's prompt.
+
+When the summarizer is the session's model, **`compact_cached.go`** builds the request from
+the turn's conversation up to the compaction boundary and appends the summary brief as a
+request-only message. The provider can reuse the matching prefix if it is still cached.
+See [compaction.md](../features/compaction.md).
 
 ### Reading the cache hit
 
@@ -177,9 +177,8 @@ export CODDY_LOG_LEVEL=debug   # or logger.levels: {agent: debug}
 # msg="llm call usage" input_tokens=6044 cached_input_tokens=5120 output_tokens=12
 ```
 
-A long session whose second step shows **`cached_input_tokens`** near zero means something is
-rewriting the prefix. Most OpenAI-compatible servers omit the field entirely, and then it reads
-zero without meaning a miss.
+Low **`cached_input_tokens`** on consecutive steps can point to a changed prefix but does
+not prove it. If a provider omits the field, Coddy reports zero even when the cache was used.
 
 ### Agent identity
 
