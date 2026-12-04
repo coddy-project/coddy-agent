@@ -122,6 +122,11 @@ async function geometry(page) {
       wand: box('[data-testid="composer-enhance-btn"]'),
       expand: box('[data-testid="composer-expand"]'),
       pill: box(".rail-pill"),
+      phoneChatScroll: document.documentElement.dataset.phoneChatScroll,
+      outerScrollTop: Math.max(
+        Math.abs(window.scrollY),
+        Math.abs(document.body.scrollTop),
+      ),
       // The top of the composer's first block: the wrap's padding is not it.
       blockTop: (() => {
         const w = document.querySelector(".composer-wrap-docked");
@@ -503,6 +508,13 @@ try {
             near(kb.field.height, floor)),
         `card ${kb.card.top.toFixed(0)}-${kb.card.bottom.toFixed(0)} in ${Math.round(height * 0.6)}`,
       );
+      if (kb.phoneChatScroll === "inner") {
+        check(
+          `${at}: resizing with the composer focused leaves the outer page at the top`,
+          kb.outerScrollTop <= 1,
+          `outer scroll ${kb.outerScrollTop}px`,
+        );
+      }
       await page.setViewportSize({ width, height });
       await page.waitForTimeout(300);
     }

@@ -15,6 +15,12 @@
   user-select: none;
 }
 
+// Keep absolute sr-only headings inside the transcript's scrollport.
+.msg-user-stack,
+.msg-assistant-stack {
+  position: relative;
+}
+
 .msg-user-stack {
   --user-foot-height: 28px;
   --user-foot-gap: 6px;
