@@ -358,6 +358,18 @@ func (p *codexProvider) buildParams(messages []Message, tools []ToolDefinition) 
 	// high/xhigh, so "minimal" (which coddy offers for every gpt-5 model) and
 	// the "off" pseudo level both become its lowest tier, "none".
 	params := buildResponsesParams(p.model, codexReasoningEffort(p.reasoningEffort), p.decodeReasoningItems, messages, tools)
+	// Keep the established Responses contract on custom Codex gateways. On
+	// the official backend, send the same assembled instructions as the
+	// leading developer message, as the Codex CLI does.
+	if strings.TrimRight(p.baseURL, "/") == codexDefaultBaseURL && params.Instructions.Value != "" {
+		developer := responses.ResponseInputItemParamOfInputMessage(responses.ResponseInputMessageContentListParam{
+			responses.ResponseInputContentParamOfInputText(params.Instructions.Value),
+		}, "developer")
+		developer.OfInputMessage.Type = "message"
+		params.Input.OfInputItemList = append([]responses.ResponseInputItemUnionParam{developer}, params.Input.OfInputItemList...)
+		params.Instructions = param.Opt[string]{}
+	}
+
 	if p.serviceTier != nil {
 		params.SetExtraFields(map[string]any{"service_tier": *p.serviceTier})
 	}

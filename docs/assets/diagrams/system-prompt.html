@@ -96,9 +96,9 @@
   <body style="--width: 1300px">
     <h1>What Coddy sends the model on every request</h1>
     <p class="lead">
-      A provider caches a request by its prefix: the first byte that differs from the previous request throws away
-      the cached rest. So the system prompt is built to stay the same bytes from request to request, and what moves
-      goes to the end.
+      Providers can reuse a matching request prefix. Coddy keeps the system prompt stable where possible and
+      puts per-step context after the history. This diagram shows the logical order; each provider encodes it
+      in its own request format.
     </p>
 
     <div class="cols top">
@@ -182,7 +182,7 @@
             <small>the chain of summaries, oldest first, in place of the turns they cover</small>
           </div>
           <div class="bracket right blue" style="grid-row: 16 / span 2">
-            only grows at its end; a compaction is the one place it is rewritten
+            grows at its end; compaction and result eviction can change the replayed prefix
           </div>
           <div class="box green">
             <span class="why session">appended</span>
@@ -198,7 +198,7 @@
             <small>UTC time (stamped once per turn), Git workspace, todo checklist, background tasks still running</small>
           </div>
           <div class="bracket right red" style="grid-row: 19">
-            the only part out of the cache
+            moves as history grows
           </div>
         </div>
       </div>
@@ -234,7 +234,14 @@
           </ul>
         </div>
 
-        <h2>4. Kept out of it on purpose</h2>
+        <h2>4. Codex request format</h2>
+        <div class="panel">
+          <p>For the official Codex backend, the system text is the first <code>developer</code> item in
+            <code>input</code>. A workspace switch can change that first item; the request still needs the
+            new workspace's instructions.</p>
+        </div>
+
+        <h2>5. Kept out of it on purpose</h2>
         <div class="panel">
           <ul>
             <li>the clock, the todo checklist and running tasks: in <code>&lt;turn_context&gt;</code>;</li>

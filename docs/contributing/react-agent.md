@@ -27,7 +27,11 @@ Reference: https://arxiv.org/abs/2210.03629
 Templates are **`internal/prompts/agent.md`**, **`plan.md`**, and **`ask.md`** (embedded by default or overridden via **`prompts.dir`**). They use Go **`text/template`**.
 
 ![The request Coddy sends the model, top to bottom: the tool definitions, the blocks of the system message, the history and the turn context, each marked with what changes it](../assets/diagrams/system-prompt.png)
-*Every block of the request with the events that render it again: when none of them happens, the system message is the same bytes on every request of the session, and only the turn context after the history changes on every step.*
+*The logical request blocks and the events that change them. The system text stays fixed until one of its inputs changes. The turn context is appended after the history.*
+
+For requests to the official Codex backend, Coddy puts the assembled system text in the first
+item of `input`, with the `developer` role, and omits the top-level `instructions` field.
+Custom Codex endpoints and other Responses providers keep their existing request format.
 
 Rendered order matches the markdown files roughly as follows:
 
