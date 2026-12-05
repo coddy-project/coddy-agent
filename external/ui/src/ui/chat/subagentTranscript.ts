@@ -1,5 +1,5 @@
 /**
- * Subagent transcripts are read-only. `GET /coddy/sessions/{id}/messages`
+ * Subagent transcripts lock the ordinary composer. `GET /coddy/sessions/{id}/messages`
  * marks a child session with `subagent {parentSessionId, name, taskId}` and
  * `readOnly: true`; a run the scheduler started carries a `scheduler {jobId,
  * trigger}` block inside it, and the session of a scheduler job carries
@@ -19,6 +19,13 @@ export type SubagentTranscriptMeta = {
   model?: string;
   /** Effective reasoning level of that model; absent when it has no levels. */
   reasoning?: string;
+  reasoningChoices?: string[];
+  mode?: string;
+  permissionMode?: string;
+  toolset?: string;
+  toolsetChoices?: string[];
+  serviceTier?: string;
+  serviceTierChoices?: string[];
   /**
    * Set when the transcript belongs to the scheduler: the job the run (or the
    * job session itself) belongs to, and how a run was triggered.
@@ -45,10 +52,16 @@ export type SubagentTranscriptPayload = {
   readOnly?: unknown;
   model?: unknown;
   selectedReasoning?: unknown;
+  mode?: unknown;
+  settings?: unknown;
 };
 
 function str(v: unknown): string {
   return typeof v === "string" ? v.trim() : "";
+}
+
+function choices(v: unknown): string[] {
+  return Array.isArray(v) ? v.map(str).filter(Boolean) : [];
 }
 
 /**
@@ -56,7 +69,7 @@ function str(v: unknown): string {
  * follows in parentheses, capitalized as the composer's selector shows it. A
  * model that offers levels and has none chosen leaves the choice to its
  * provider, which the label says rather than naming a level; a model without
- * levels has none. Shared by the read-only notice and the message box.
+ * levels has none. Shown in the read-only notice.
  */
 export function subagentModelLabel(
   meta: SubagentTranscriptMeta,
@@ -90,8 +103,27 @@ export function parseSubagentTranscriptMeta(
   if (!block && !jobBlock && payload?.readOnly !== true) {
     return null;
   }
-  const model = str(payload?.model);
-  const reasoning = str(payload?.selectedReasoning);
+  const rawSettings = payload?.settings;
+  const settings =
+    rawSettings && typeof rawSettings === "object"
+      ? (rawSettings as Record<string, unknown>)
+      : null;
+  const model = str(payload?.model) || str(settings?.model);
+  const reasoning =
+    typeof payload?.selectedReasoning === "string"
+      ? str(payload.selectedReasoning)
+      : str(settings?.reasoning);
+  const mode = str(settings?.mode) || str(payload?.mode);
+  const permissionMode = str(settings?.permissionMode);
+  const toolset = str(settings?.toolset);
+  const toolsetChoices = choices(settings?.toolsetChoices);
+  const serviceTier = str(settings?.serviceTier);
+  const serviceTierChoices = choices(settings?.serviceTierChoices);
+  // The settings snapshot can name the base model while a turn is using an override.
+  const reasoningChoices =
+    !str(settings?.model) || str(settings?.model) === model
+      ? choices(settings?.reasoningChoices)
+      : [];
   const meta: SubagentTranscriptMeta = {
     ...(block?.directMessage === true ? { directMessage: true } : {}),
     parentSessionId: str(block?.parentSessionId),
@@ -99,6 +131,13 @@ export function parseSubagentTranscriptMeta(
     taskId: str(block?.taskId),
     ...(model ? { model } : {}),
     ...(reasoning ? { reasoning } : {}),
+    ...(reasoningChoices.length ? { reasoningChoices } : {}),
+    ...(mode ? { mode } : {}),
+    ...(permissionMode ? { permissionMode } : {}),
+    ...(toolset ? { toolset } : {}),
+    ...(toolsetChoices.length ? { toolsetChoices } : {}),
+    ...(serviceTier ? { serviceTier } : {}),
+    ...(serviceTierChoices.length ? { serviceTierChoices } : {}),
   };
   const sched = block?.scheduler;
   if (sched && typeof sched === "object" && str(sched.jobId)) {

@@ -2194,6 +2194,20 @@ export function App() {
       : t("chat.subagentTitleUnnamed");
   })();
   const currentTitle = namedTitle || t("chat.newChat");
+  const childHeaderTitle = (() => {
+    if (!subagentTranscript || subagentTranscript.scheduler) return undefined;
+    const raw = (
+      describePreviews.get(sessionId)?.title ??
+      sessionTitles.get(sessionId)?.title ??
+      currentSessionRow?.title ??
+      ""
+    ).trim();
+    const name = subagentTranscript.name.trim();
+    const prefix = `agent ${name}:`;
+    return name && raw.startsWith(prefix)
+      ? raw.slice(prefix.length).trim()
+      : raw;
+  })();
   // The chips can hold their previous answer while loading; the tab must not
   // name that workspace for a different session or a different home pick.
   const titleWorkspace =
@@ -7108,6 +7122,9 @@ export function App() {
     return row?.maxContextTokens || 128000;
   }, [modelInfos, llmModel, sessionId, sessionContextWindows, configEpoch]);
 
+  const subagentModelCapabilities = subagentTranscript?.model
+    ? modelInfos.find((row) => row.id === subagentTranscript.model)
+    : undefined;
   const llmModelMultimodal = useMemo(() => {
     const row = modelInfos.find((m) => m.id === llmModel);
     return row?.multimodal ?? false;
@@ -9075,6 +9092,9 @@ export function App() {
         {atSwarmRoot ? null : (
           <ChatScreen
             title={currentTitle}
+            {...(childHeaderTitle !== undefined
+              ? { headerTitle: childHeaderTitle }
+              : {})}
             titlePending={namingSessionIds.has(sessionId.trim())}
             {...(startNotice ? { startNotice } : {})}
             sessionId={sessionId}
@@ -9093,6 +9113,7 @@ export function App() {
             backgroundTasksByToolCallId={backgroundTasksByToolCallId}
             backgroundNowMs={backgroundNowMs}
             subagentTranscript={subagentTranscript}
+            subagentModelCapabilities={subagentModelCapabilities}
             {...(subagentTranscript?.directMessage === true && !viewedArchived
               ? { onSubagentMessage: sendSubagentMessage }
               : {})}

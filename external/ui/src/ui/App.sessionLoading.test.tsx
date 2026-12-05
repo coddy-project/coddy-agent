@@ -25,9 +25,14 @@ type ChatProps = {
   sessionLoading?: boolean;
   items?: TranscriptItem[];
   title?: string;
+  headerTitle?: string;
   onTitleSave?: (title: string) => void;
   onOpenSession?: (sessionId: string) => void;
   onSubagentMessage?: (text: string) => Promise<void>;
+  subagentModelCapabilities?: {
+    multimodal?: boolean;
+    imageGeneration?: boolean;
+  };
 };
 
 let chat: ChatProps = {};
@@ -99,6 +104,7 @@ function messagesFor(sid: string, title = titles[sid]) {
             directMessage: true,
           },
           readOnly: true,
+          model: "local/child-model",
         }
       : {}),
   });
@@ -127,7 +133,13 @@ const fetchMock = vi.fn(
         headers: { "Content-Type": "text/event-stream" },
       });
     }
-    if (path === "/v1/models") return json({ data: [] });
+    if (path === "/v1/models")
+      return json({
+        data: [
+          { id: "local/base" },
+          { id: "local/child-model", multimodal: true, image_generation: true },
+        ],
+      });
     if (String(input).startsWith("/coddy/sessions?")) {
       return json({
         sessions: storedIds.map((id) => ({
@@ -268,6 +280,12 @@ test("a direct child message posts only to the child and refreshes its transcrip
   history.replaceState(null, "", `/#/s/${CHILD}`);
   mount();
   await waitFor(() => expect(chat.onSubagentMessage).toBeTypeOf("function"));
+  await waitFor(() =>
+    expect(chat.subagentModelCapabilities).toMatchObject({
+      multimodal: true,
+      imageGeneration: true,
+    }),
+  );
   fetchMock.mockClear();
   await act(async () => chat.onSubagentMessage!("Check Windows too"));
   const posts = fetchMock.mock.calls.filter(
@@ -395,6 +413,20 @@ test("a switched chat never borrows the previous title or project while its read
   );
   expect(chat.title).toBe("New chat");
   expect(document.title).toBe("New chat · archive");
+});
+
+test("a child task label is header-only and leaves the browser title unchanged", async () => {
+  titles[CHILD] = "agent general: Check Linux builds";
+  holdChildWorkspace = true;
+  history.replaceState(null, "", `/#/s/${CHILD}`);
+  mount();
+  await waitFor(() => expect(chat.headerTitle).toBe("Check Linux builds"));
+  expect(chat.title).toBe("agent general: Check Linux builds");
+  expect(document.title).toBe("agent general: Check Linux builds");
+  await act(async () =>
+    answerChildWorkspace(json({ path: "/workspace/project" })),
+  );
+  expect(document.title).toBe("agent general: Check Linux builds · project");
 });
 
 test.each([undefined, ""])(

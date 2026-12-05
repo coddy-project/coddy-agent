@@ -79,6 +79,7 @@ const READER_RESIZE_WINDOW_MS = 500;
 
 export function ChatScreen(props: {
   title: string;
+  headerTitle?: string;
   /** The chat's name is being worked out: the header shows a placeholder. */
   titlePending?: boolean;
   /**
@@ -253,6 +254,10 @@ export function ChatScreen(props: {
   >;
   /** Set when this session is a subagent's transcript: the composer gives way to a read-only notice or, for a delegated child, to the message box. */
   subagentTranscript?: SubagentTranscriptMeta | null;
+  /** Catalog capabilities of the displayed child's effective model. */
+  subagentModelCapabilities?:
+    | { multimodal?: boolean; imageGeneration?: boolean }
+    | undefined;
   /**
    * Sends operator text to a delegated child through
    * POST /coddy/sessions/{id}/subagent-message: the box holds the composer
@@ -311,7 +316,6 @@ export function ChatScreen(props: {
   // stands under the jump to the newest message, which an expanded composer
   // hides.
   const [composerExpanded, setComposerExpanded] = useState(false);
-  const [childExpandedHeight, setChildExpandedHeight] = useState(0);
   // Shared by hero and docked composers so disabled files survive the first text turn.
   const [localAttachedFiles, setLocalAttachedFiles] = useState<File[]>([]);
   const attachedFiles = props.attachedFiles ?? localAttachedFiles;
@@ -944,6 +948,23 @@ export function ChatScreen(props: {
       <SubagentMessageBox
         key={props.sessionId}
         meta={childChat}
+        sessionId={props.sessionId}
+        sessionLoading={props.sessionLoading}
+        modes={props.modes}
+        {...(props.llmModels ? { llmModels: props.llmModels } : {})}
+        llmModelMultimodal={
+          props.subagentModelCapabilities?.multimodal === true
+        }
+        llmModelImageGen={
+          props.subagentModelCapabilities?.imageGeneration === true
+        }
+        tokenUsage={props.tokenUsage}
+        {...(props.contextPct !== undefined
+          ? { contextPct: props.contextPct }
+          : {})}
+        {...(props.maxContextTokens !== undefined
+          ? { maxContextTokens: props.maxContextTokens }
+          : {})}
         draft={subagentDraft.text}
         onDraftChange={(v) => {
           const sid = props.sessionId;
@@ -965,9 +986,10 @@ export function ChatScreen(props: {
         reasoningLevels={
           props.llmReasoningLevelsByModel?.[childChat.model ?? ""]
         }
-        focusEpoch={quoteEpoch}
+        caretToEndEpoch={quoteEpoch}
         expanded={composerExpanded}
-        expandedHeight={childExpandedHeight}
+        expandRoomPx={expandRoomPx}
+        onExpandedChange={setComposerExpanded}
       />
     ) : null;
 
@@ -1329,6 +1351,9 @@ export function ChatScreen(props: {
                 <ChatHeader
                   {...(childChat ? { subagentName: childChat.name } : {})}
                   title={props.title}
+                  {...(props.headerTitle !== undefined
+                    ? { displayTitle: props.headerTitle }
+                    : {})}
                   titlePending={props.titlePending === true}
                   editable={true}
                   onTitleSave={props.onTitleSave}
@@ -1432,18 +1457,7 @@ export function ChatScreen(props: {
               {readOnlyNotice ? null : (
                 <ComposerExpandButton
                   expanded={composerExpanded}
-                  onToggle={() => {
-                    if (subagentBox && !composerExpanded) {
-                      setChildExpandedHeight(
-                        Math.max(
-                          100,
-                          (composerHostRef.current?.offsetHeight ?? 0) +
-                            expandRoomPx(),
-                        ),
-                      );
-                    }
-                    setComposerExpanded((v) => !v);
-                  }}
+                  onToggle={() => setComposerExpanded((v) => !v)}
                 />
               )}
               {readOnlyNotice || subagentBox ? null : (
