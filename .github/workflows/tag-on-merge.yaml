@@ -1,5 +1,5 @@
-# On merged PR into main: bump patch SemVer tag on merge commit (if untagged), then build Docker image and release binaries.
-# Direct pushes to main (for example GitHub web IDE) do not trigger this workflow.
+# On a PR merge into main: bump the patch SemVer tag, then build Docker and release binaries.
+# Direct pushes to main start the workflow but are ignored unless GitHub associates the commit with a merged PR.
 # Manual SemVer tag pushes still build via docker-build-push.yaml and release-binaries.yaml (push: tags).
 # Child workflows are invoked via workflow_call (GITHUB_TOKEN tag pushes do not fire push: tags workflows).
 #
@@ -9,12 +9,8 @@
 
 name: Tag release on merge
 
-# Uses pull_request_target so the workflow can create a release tag with a write
-# GITHUB_TOKEN. It checks out only trusted main code, then fetches the merged commit
-# directly from origin; it never checks out or executes the PR head.
 on:
-  pull_request_target:
-    types: [closed]
+  push:
     branches:
       - main
   workflow_dispatch:
@@ -35,10 +31,10 @@ defaults:
 jobs:
   release:
     name: Prepare release tag
-    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.merged == true
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      pull-requests: read
     outputs:
       skip: ${{ steps.finish.outputs.skip }}
       tag: ${{ steps.finish.outputs.tag }}
@@ -48,12 +44,28 @@ jobs:
         uses: actions/checkout@v5
         with:
           fetch-depth: 0
-          ref: main
+
+      - name: Check for merged pull request
+        id: source
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PUSH_SHA: ${{ github.sha }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          merged_prs="$(gh api "repos/${REPOSITORY}/commits/${PUSH_SHA}/pulls" --jq '[.[] | select(.merged_at != null and .base.ref == "main")] | length')"
+          if [ "$merged_prs" -eq 0 ]; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "Commit is not associated with a merged pull request into main; skipping release."
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Select merged commit
-        if: github.event_name == 'pull_request_target'
+        if: github.event_name == 'push'
         env:
-          MERGE_COMMIT_SHA: ${{ github.event.pull_request.merge_commit_sha }}
+          MERGE_COMMIT_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
           git checkout --detach "$MERGE_COMMIT_SHA"
@@ -79,7 +91,7 @@ jobs:
 
       - name: Check if commit already has a tag
         id: check
-        if: github.event_name != 'workflow_dispatch' || github.event.inputs.release_tag == ''
+        if: (github.event_name == 'workflow_dispatch' && github.event.inputs.release_tag == '') || (github.event_name == 'push' && steps.source.outputs.skip != 'true')
         run: |
           if [ -n "$(git tag --points-at HEAD)" ]; then
             echo "skip=true" >> "$GITHUB_OUTPUT"
@@ -90,7 +102,7 @@ jobs:
 
       - name: Get latest SemVer tag and bump patch
         id: version
-        if: (github.event_name != 'workflow_dispatch' || github.event.inputs.release_tag == '') && steps.check.outputs.skip != 'true'
+        if: steps.check.outputs.skip != 'true' && github.event.inputs.release_tag == '' && steps.source.outputs.skip != 'true'
         run: |
           set -euo pipefail
           LATEST="$({ git tag -l | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' || true; } | sort -V | tail -1)"
@@ -104,7 +116,7 @@ jobs:
           echo "Bumping ${LATEST} -> ${NEW_VERSION}"
 
       - name: Create and push tag
-        if: (github.event_name != 'workflow_dispatch' || github.event.inputs.release_tag == '') && steps.check.outputs.skip != 'true'
+        if: steps.check.outputs.skip != 'true' && github.event.inputs.release_tag == '' && steps.source.outputs.skip != 'true'
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
@@ -120,6 +132,9 @@ jobs:
           if [ -n "$REBUILD_TAG" ]; then
             echo "skip=false" >> "$GITHUB_OUTPUT"
             echo "tag=${REBUILD_TAG}" >> "$GITHUB_OUTPUT"
+          elif [ "${{ steps.source.outputs.skip }}" = "true" ]; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "tag=" >> "$GITHUB_OUTPUT"
           elif [ "${{ steps.check.outputs.skip }}" = "true" ]; then
             echo "skip=true" >> "$GITHUB_OUTPUT"
             echo "tag=" >> "$GITHUB_OUTPUT"
