@@ -1296,7 +1296,7 @@ func (a *Agent) runReActLoop(
 				return string(acp.StopReasonRefused), err
 			}
 		}
-		a.noteTurnSend(transport, sendMessages, toolDefs)
+		a.noteTurnSend(transport, sendMessages, toolDefs, mode)
 		// The estimate the provider's incoming input_tokens is anchored to is
 		// taken here, while the breakdown still describes the prompt about to
 		// be sent - anything persisted or refreshed during the call must not
@@ -2141,6 +2141,7 @@ func (a *Agent) runReActLoop(
 		// example, parallel subagents with the same prompt).
 		seenInResponse := make(map[string]bool, len(response.ToolCalls))
 		blockedInResponse := make(map[string]bool, len(response.ToolCalls))
+		peerPollSeen := false
 		for i, tc := range response.ToolCalls {
 			if ctx.Err() != nil {
 				a.recordSkippedToolCalls(&messages, response.ToolCalls[i:], toolCallInterruptedResult)
@@ -2155,21 +2156,24 @@ func (a *Agent) runReActLoop(
 				// without an answer. Skip the execution and tell it so; every tool_call_id
 				// still gets a result, because OpenAI-compatible endpoints reject the next
 				// request otherwise.
-				if _, tripped := toolRepeats.Observe(tc.Name, tc.InputJSON); tripped {
-					blockedInResponse[key] = true
-					if loopNudges >= loopNudgeBudget {
-						a.recordSkippedToolCalls(&messages, response.ToolCalls[i:], toolLoopSkippedResult)
-						return string(acp.StopReasonRefused), &session.LoopStopError{Msg: fmt.Sprintf(
-							"stopped: the model kept requesting the same %s call with identical arguments", tc.Name)}
+				if tc.Name != session.SubagentPeersToolName {
+					_, tripped := toolRepeats.Observe(tc.Name, tc.InputJSON)
+					if tripped {
+						blockedInResponse[key] = true
+						if loopNudges >= loopNudgeBudget {
+							a.recordSkippedToolCalls(&messages, response.ToolCalls[i:], toolLoopSkippedResult)
+							return string(acp.StopReasonRefused), &session.LoopStopError{Msg: fmt.Sprintf(
+								"stopped: the model kept requesting the same %s call with identical arguments", tc.Name)}
+						}
+						loopNudges++
+						// The counter deliberately keeps running: clearing it here (as Roo does,
+						// where the trip is a blocking question to the user) would let the model
+						// execute the same call limit-1 more times per nudge. A genuinely
+						// different call resets the counter on its own.
+						a.log.Warn("loop guard blocked a repeated tool call", "tool", tc.Name, "nudge", loopNudges)
+						a.recordSkippedToolCalls(&messages, response.ToolCalls[i:i+1], toolLoopNudge)
+						continue
 					}
-					loopNudges++
-					// The counter deliberately keeps running: clearing it here (as Roo does,
-					// where the trip is a blocking question to the user) would let the model
-					// execute the same call limit-1 more times per nudge. A genuinely
-					// different call resets the counter on its own.
-					a.log.Warn("loop guard blocked a repeated tool call", "tool", tc.Name, "nudge", loopNudges)
-					a.recordSkippedToolCalls(&messages, response.ToolCalls[i:i+1], toolLoopNudge)
-					continue
 				}
 			} else if blockedInResponse[key] {
 				a.recordSkippedToolCalls(&messages, response.ToolCalls[i:i+1], toolLoopNudge)
@@ -2182,10 +2186,29 @@ func (a *Agent) runReActLoop(
 			callRules := a.toolCallRules(mode, tc, toolEnv.CWD)
 			result, execErr := a.executeToolCall(latency.dispatchContext(ctx), tc, toolEnv, mode, a.state.GetID(), false)
 			toolResultMsg := a.callResultMessage(tc, result, execErr, callRules)
+			stopPeerPolling := false
+			if tc.Name == session.SubagentPeersToolName && !peerPollSeen && a.hookStopReason == "" {
+				peerPollSeen = true
+				// The same poll can return new mail or a changed peer roster.
+				// Compare the result before adding a nudge, not the arguments.
+				if _, tripped := toolRepeats.observeKey(tc.Name + "\x00" + toolResultMsg.Content); tripped {
+					if loopNudges >= loopNudgeBudget {
+						stopPeerPolling = true
+					} else {
+						loopNudges++
+						toolResultMsg.Content += "\n\nLoop guard: consecutive subagent_peers polls returned the same result. Stop polling repeatedly; do other work or finish with the information you have."
+						a.log.Warn("loop guard nudged unchanged peer polling", "nudge", loopNudges)
+					}
+				}
+			}
 
 			messages = append(messages, toolResultMsg)
 			a.state.AddMessage(toolResultMsg)
 			a.refreshConversationContextUsage(true)
+			if stopPeerPolling {
+				a.recordSkippedToolCalls(&messages, response.ToolCalls[i+1:], session.ToolResultNotExecutedPrefix+"the loop guard stopped this turn after repeated unchanged peer polls")
+				return string(acp.StopReasonRefused), &session.LoopStopError{Msg: "stopped: the model kept polling subagent_peers with unchanged results"}
+			}
 
 			// A hook answered continue: false. The remaining calls of the batch
 			// still get a result, because OpenAI-compatible endpoints reject the
@@ -2681,6 +2704,10 @@ func (a *Agent) executeToolCall(ctx context.Context, tc llm.ToolCall, env *tools
 	if hookRes.ask {
 		requiresPerm = true
 	}
+	transferFiles := tools.SubagentCallTransfersFiles(tc.Name, tc.InputJSON)
+	if transferFiles {
+		requiresPerm = true
+	}
 
 	// The decisions safety check stands in for the prompt of a shell command
 	// nobody allowed explicitly (decisions.go): safe runs without a prompt,
@@ -2705,10 +2732,13 @@ func (a *Agent) executeToolCall(ctx context.Context, tc llm.ToolCall, env *tools
 	}
 	// A hook's ask and the check's prompt are for a person: no mode and no
 	// surface answers them by itself.
-	forced := hookRes.ask || safetyNote != ""
+	forced := hookRes.ask || safetyNote != "" || transferFiles
 
 	if requiresPerm && !skipPermission {
 		promptBody := permission.PromptBody(tc.Name, tc.InputJSON)
+		if transferFiles {
+			promptBody = fmt.Sprintf("Copy workspace files from %q to a subagent.\nArguments: %s", env.CWD, tc.InputJSON)
+		}
 		if safetyNote != "" {
 			promptBody += "\n\n" + safetyNote
 		}
@@ -2760,7 +2790,7 @@ func (a *Agent) executeToolCall(ctx context.Context, tc llm.ToolCall, env *tools
 			},
 			Options: permission.OptionsFor(tc.Name, tc.InputJSON, permission.OptionContext{
 				Mode:           env.PermissionMode,
-				SessionSwitch:  a.subagent == nil && !hookRes.ask,
+				SessionSwitch:  a.subagent == nil && !hookRes.ask && !transferFiles,
 				ExactGrantOnly: safetyNote != "",
 			}),
 			SessionPermissionMode: askedUnder,
@@ -3095,16 +3125,38 @@ func (a *Agent) callMCPTool(ctx context.Context, serverName, toolName, argsJSON 
 // session runs with (toolsets.go). It is resolved on every call, so a switch of
 // the model or of the toolset changes the set from the next request.
 func (a *Agent) currentToolDefinitions(mode string) []llm.ToolDefinition {
-	return filterToolDefsByToolset(a.sessionToolDefinitions(mode), a.activeToolset())
+	ts := a.activeToolset()
+	defs := filterToolDefsByToolset(a.sessionToolDefinitions(mode), ts)
+	if toolsetAllows(ts, session.SubagentPeersToolName) {
+		return defs
+	}
+	return withoutSiblingTools(defs)
+}
+
+func withoutSiblingTools(defs []llm.ToolDefinition) []llm.ToolDefinition {
+	filtered := defs[:0]
+	for _, d := range defs {
+		if !isSiblingTool(d.Name) {
+			filtered = append(filtered, d)
+		}
+	}
+	return filtered
 }
 
 // sessionToolDefinitions is the tool set of the session in a mode before the
 // model's lists apply: the mode's allowlist, the registry as the
-// configuration leaves it, MCP tools and, in a child, its effective set. It is
-// also what a spawned child is intersected with (parentToolNames): the lists of
-// the parent's model bound what the parent is shown, not what a child on
-// another model is.
+// configuration leaves it, MCP tools and, in a child, its effective set.
 func (a *Agent) sessionToolDefinitions(mode string) []llm.ToolDefinition {
+	defs := a.inheritableToolDefinitions(mode)
+	if !a.canUseSiblingTools() {
+		return withoutSiblingTools(defs)
+	}
+	return defs
+}
+
+// inheritableToolDefinitions includes child-only tools in the spawn candidates;
+// mode, registry and definition restrictions still apply.
+func (a *Agent) inheritableToolDefinitions(mode string) []llm.ToolDefinition {
 	toolSet := ToolSetForMode(mode)
 	available := a.registry.AllToolDefinitions()
 	if a.configReloader == nil {
@@ -3126,6 +3178,15 @@ func (a *Agent) sessionToolDefinitions(mode string) []llm.ToolDefinition {
 		for _, def := range defs {
 			if def.Name != tools.ToolWorktreeOpen && def.Name != tools.ToolWorktreeExit {
 				filtered = append(filtered, def)
+			}
+		}
+		defs = filtered
+	}
+	if !a.canSteerOwnSubagent(mode) {
+		filtered := defs[:0]
+		for _, d := range defs {
+			if d.Name != tools.ToolSubagentSteer {
+				filtered = append(filtered, d)
 			}
 		}
 		defs = filtered

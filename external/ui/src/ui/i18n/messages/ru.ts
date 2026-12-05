@@ -375,6 +375,8 @@ export const messagesRu: Record<string, string> = {
   "notify.question": "Агент задал вам вопрос.",
   "notify.questionWithText": "Агент спрашивает: {question}",
   "notify.subagentPermission": "{agent} просит разрешение: {tool}",
+  "chat.subagentBadge": "Субагент",
+  "chat.subagentBadge.named": "Субагент · {name}",
   "notify.subagentUnnamed": "Субагент",
 
   "auth.signIn.logoAlt": "Coddy агент",
@@ -2120,6 +2122,10 @@ export const messagesRu: Record<string, string> = {
   "chat.subagentReadOnly.model": "Используемая модель: {model}",
   "chat.subagentReadOnly.reasoningDefault": "по умолчанию",
   "chat.subagentReadOnly.openParent": "Открыть родительский чат",
+  "chat.subagentMessage.placeholder": "Сообщение субагенту {name}…",
+  "chat.subagentMessage.placeholderUnnamed": "Сообщение субагенту…",
+  "chat.subagentMessage.send": "Отправить",
+  "chat.subagentMessage.sending": "Отправка…",
   "chat.subagentTitle": "Субагент {name}",
   "chat.subagentTitleUnnamed": "Транскрипт субагента",
   "chat.scheduledRunReadOnly.notice":
@@ -2218,6 +2224,13 @@ export const messagesRu: Record<string, string> = {
   "composer.enhanceNoModel": "Не удалось улучшить промпт: модель не настроена.",
   "composer.enhanceFailed": "Не удалось улучшить промпт. Черновик не изменён.",
   "composer.attachFile": "Прикрепить файл",
+  "composer.childAttachmentName":
+    'Переименуйте файл "{name}". В имени до 128 байт допустимы буквы, цифры, пробелы, точки, подчёркивания, дефисы и скобки.',
+  "composer.childAttachmentEmpty": 'Файл "{name}" пуст.',
+  "composer.childAttachmentVision":
+    'Модель дочернего агента не принимает изображения. Не удалось прикрепить "{name}".',
+  "composer.childAttachmentLimit":
+    "Прикрепите до 4 файлов: не больше 4 МиБ каждый и 8 МиБ суммарно.",
   "composer.attachUnsupportedModel": "Выбранная модель не принимает вложения",
   "composer.attachCopyFailed":
     "Не удалось прочитать {name}, файл не прикреплён.",

@@ -29,6 +29,10 @@ import { useT } from "../i18n/I18nProvider";
 import { ImageLightbox } from "../components/ImageLightbox";
 import { markupSupported } from "../markup/markupSupport";
 import { inMemoryCopy } from "./attachmentCopy";
+import {
+  childAttachmentIsPicture,
+  childAttachmentIssue,
+} from "./childAttachments";
 import { MarkupEditIcon } from "../markup/markupIcons";
 
 /**
@@ -208,6 +212,15 @@ function clipboardImageFiles(data: DataTransfer | null | undefined): File[] {
   return out;
 }
 
+function clipboardFiles(data: DataTransfer | null | undefined): File[] {
+  const files = Array.from(data?.files ?? []);
+  if (files.length) return files;
+  return Array.from(data?.items ?? []).flatMap((item) => {
+    const file = item.kind === "file" ? item.getAsFile() : null;
+    return file ? [file] : [];
+  });
+}
+
 /**
  * Browsers name every clipboard image "image.png"; give pasted files
  * deterministic per-composer names so chips and session history stay unambiguous.
@@ -227,9 +240,9 @@ function renamePastedImages(
 }
 
 /** Local preview URL for an attached image; revoked when the file changes or the chip unmounts. */
-function useImageObjectUrl(file: File): string | null {
+function useImageObjectUrl(file: File, preview: boolean): string | null {
   const url = useMemo(() => {
-    if (!file.type.startsWith("image/")) return null;
+    if (!preview || !file.type.startsWith("image/")) return null;
     if (
       typeof URL === "undefined" ||
       typeof URL.createObjectURL !== "function"
@@ -237,7 +250,7 @@ function useImageObjectUrl(file: File): string | null {
       return null;
     }
     return URL.createObjectURL(file);
-  }, [file]);
+  }, [file, preview]);
   useEffect(() => {
     if (!url) return;
     return () => {
@@ -263,8 +276,10 @@ function AttachedFileChip({
   disabled,
   onRemove,
   onMarkup,
+  preview = true,
 }: {
   file: File;
+  preview?: boolean;
   disabled: boolean;
   onRemove: () => void;
   /** Opens the picture in the markup editor; absent where it cannot draw. */
@@ -272,7 +287,7 @@ function AttachedFileChip({
 }) {
   const { t } = useT();
   const { svg, label } = fileTypeIcon(file.type, file.name);
-  const thumbUrl = useImageObjectUrl(file);
+  const thumbUrl = useImageObjectUrl(file, preview);
   const [zoomed, setZoomed] = useState(false);
   const tip = t("composer.attachmentTooltip", {
     fileName: file.name,
@@ -451,6 +466,10 @@ const noComposerControlVersion = () => 0;
 export function Composer(props: {
   value: string;
   isEmpty: boolean;
+  /** Restrict this composer to literal text messages. */
+  textOnly?: boolean;
+  /** Enable attachments on the literal child-message composer. */
+  childAttachments?: boolean;
   /** Empty-state composer refocuses when this increments (e.g. each New Chat). */
   focusEpoch?: number;
   /**
@@ -608,7 +627,8 @@ export function Composer(props: {
   cardTop?: ReactNode | ((goalMark: ReactNode) => ReactNode);
 }) {
   const { t, tp, locale } = useT();
-  const composerControlHost = useExtensions()?.runtime.composerHost;
+  const extensionHost = useExtensions()?.runtime.composerHost;
+  const composerControlHost = props.textOnly ? undefined : extensionHost;
   const composerControlsOwner = useRef({});
   useSyncExternalStore(
     composerControlHost?.subscribe ?? noComposerControlSubscribe,
@@ -650,7 +670,7 @@ export function Composer(props: {
         service_tier: tierChipRef,
       })[kind].current,
   });
-  const menuOpen = menu.opening?.kind;
+  const menuOpen = props.textOnly ? undefined : menu.opening?.kind;
   const menuAnchorRect = menu.opening?.rect;
   const closeMenu = menu.close;
   const [contextPopoverOpen, setContextPopoverOpen] = useState(false);
@@ -696,6 +716,7 @@ export function Composer(props: {
   // The extension surface of the composer: the draft and the picks, reported
   // fresh every render and withdrawn when the composer goes away.
   useEffect(() => {
+    if (props.textOnly) return;
     composerBridge.report({
       getText: () => props.value,
       setText: (text) => props.onChange(text),
@@ -761,7 +782,15 @@ export function Composer(props: {
    * temporary file its tool is about to delete. A file removed or sent by then
    * is left alone, and one that cannot be read leaves the others where they are.
    */
+  const childFilesAllowed = (files: File[]) => {
+    if (!props.childAttachments) return true;
+    const issue = childAttachmentIssue(files, props.llmModelMultimodal);
+    if (!issue) return true;
+    showAttachHint(t(issue.key, { name: issue.name ?? "" }));
+    return false;
+  };
   const attachFiles = (files: File[]) => {
+    if (!childFilesAllowed([...attachedFiles, ...files])) return;
     setAttachedFiles((prev) => [...prev, ...files]);
     for (const file of files) {
       inMemoryCopy(file).then(
@@ -808,7 +837,9 @@ export function Composer(props: {
       },
     );
   };
-  const attachmentSendingEnabled = props.llmModelMultimodal === true;
+  const attachmentSendingEnabled =
+    (props.childAttachments === true || !props.textOnly) &&
+    (props.childAttachments === true || props.llmModelMultimodal === true);
   const sendableAttachedFiles = attachmentSendingEnabled ? attachedFiles : [];
   const queuedMessages = props.queuedMessages ?? [];
   /**
@@ -831,7 +862,7 @@ export function Composer(props: {
     (props.value.trim().length > 0 || sendableAttachedFiles.length > 0);
   // A typed /goal is held to the server's limit whether or not files go with
   // it: the server sets the goal and the files ride with its first turn.
-  const goalObjective = goalDraftObjective(props.value);
+  const goalObjective = props.textOnly ? null : goalDraftObjective(props.value);
   const goalLength =
     goalObjective === null ? null : objectiveLength(goalObjective);
   const goalTooLong = goalLength !== null && goalLength > GOAL_OBJECTIVE_MAX;
@@ -847,6 +878,7 @@ export function Composer(props: {
    * files and all, for the operator to shorten.
    */
   const runLocalCommandFromDraft = (): boolean => {
+    if (props.textOnly) return false;
     if (goalTooLong) return true;
     if (
       props.goalActions &&
@@ -1147,7 +1179,8 @@ export function Composer(props: {
   const argActiveIdx = argItems.length
     ? Math.min(Math.max(argActive, 0), argItems.length - 1)
     : 0;
-  const pickerOpen = slashOpen || atOpen || atRangeOpen || argOpen;
+  const pickerOpen =
+    !props.textOnly && (slashOpen || atOpen || atRangeOpen || argOpen);
   const sheetOverlayOpen = pickerOpen || contextPopoverOpen;
 
   const measureSheetBottom = useCallback(() => {
@@ -1372,6 +1405,16 @@ export function Composer(props: {
     closeAtRangePicker();
   }
 
+  useEffect(() => {
+    if (!props.textOnly) return;
+    setSlashOpen(false);
+    setAtOpen(false);
+    setArgDraft({ open: false });
+    closeAtRangePicker();
+    setContextPopoverOpen(false);
+    menu.close();
+  }, [props.textOnly]);
+
   const fetchSlashPage = useCallback(
     async (prefix: string, page: number) => {
       const sp = new URLSearchParams({
@@ -1422,8 +1465,8 @@ export function Composer(props: {
   // Load the built-in commands once on mount so they are ready before the user
   // narrows the slash prefix (avoids racing the skills-zero auto-close).
   useEffect(() => {
-    void fetchCommandsOnce();
-  }, [fetchCommandsOnce]);
+    if (!props.textOnly) void fetchCommandsOnce();
+  }, [fetchCommandsOnce, props.textOnly]);
 
   // /toolset is a command only while the configuration has a preset: a
   // reload that brings the first one, or takes the last away, reads the
@@ -1436,8 +1479,8 @@ export function Composer(props: {
     }
     toolsetsSeenRef.current = hasToolsets;
     commandsFetchedRef.current = false;
-    void fetchCommandsOnce();
-  }, [hasToolsets, fetchCommandsOnce]);
+    if (!props.textOnly) void fetchCommandsOnce();
+  }, [hasToolsets, fetchCommandsOnce, props.textOnly]);
 
   const fetchMentions = useCallback(
     async (query: string, refresh: boolean) => {
@@ -1828,6 +1871,7 @@ export function Composer(props: {
 
   const updatePickerMenus = useCallback(
     (value: string, caret: number) => {
+      if (props.textOnly) return;
       let deferAtDraft = false;
       if (deferAtDraftPickerTicksRef.current > 0) {
         deferAtDraftPickerTicksRef.current -= 1;
@@ -1915,6 +1959,7 @@ export function Composer(props: {
       updateSlashMenu(value, caret);
     },
     [
+      props.textOnly,
       updateAtMenu,
       updateSlashMenu,
       loadAtRangeFile,
@@ -1941,7 +1986,7 @@ export function Composer(props: {
   useEffect(() => {
     const text = props.value;
     const gen = ++mentionCheckGenRef.current;
-    if (!text.includes("@")) {
+    if (props.textOnly || !text.includes("@")) {
       return;
     }
     const timer = window.setTimeout(() => {
@@ -1977,9 +2022,9 @@ export function Composer(props: {
         });
     }, MENTION_CHECK_DELAY_MS);
     return () => window.clearTimeout(timer);
-  }, [props.value, props.sessionId, props.workspacePath]);
+  }, [props.value, props.sessionId, props.workspacePath, props.textOnly]);
 
-  const maskComposerText = props.value.length > 0;
+  const maskComposerText = !props.textOnly && props.value.length > 0;
   const codeFenceEditing = inMarkdownFenceBeforeCaret(props.value, caretPos);
   const composerSegments = useMemo(
     () =>
@@ -2373,7 +2418,8 @@ export function Composer(props: {
 
   const reasoningLevels = props.llmReasoningLevels ?? [];
   const showReasoning =
-    reasoningLevels.length > 0 && !!props.onLlmReasoningChange;
+    reasoningLevels.length > 0 &&
+    (!!props.onLlmReasoningChange || !!props.textOnly);
   const reasoningVal = (props.llmReasoning || "").trim();
   const reasoningLabel = reasoningVal
     ? reasoningVal.slice(0, 1).toUpperCase() + reasoningVal.slice(1)
@@ -3077,7 +3123,7 @@ export function Composer(props: {
         ? t("composer.sendEdit")
         : t("composer.send");
   const declaredComposerControls: ComposerHostControlDescriptor[] = [
-    ...(props.llmModelMultimodal
+    ...(props.llmModelMultimodal || props.childAttachments
       ? [
           {
             id: "attach",
@@ -3093,7 +3139,7 @@ export function Composer(props: {
       placement: "tabs",
       title: t("composer.mode"),
     },
-    ...(showLlm && props.onLlmModelChange
+    ...(showLlm && (props.onLlmModelChange || props.textOnly)
       ? [
           {
             id: "model",
@@ -3123,7 +3169,7 @@ export function Composer(props: {
           },
         ]
       : []),
-    ...(props.onPermissionModeChange
+    ...(props.onPermissionModeChange || (props.textOnly && props.permissionMode)
       ? [
           {
             id: "permission",
@@ -3207,7 +3253,9 @@ export function Composer(props: {
               aria-hidden="true"
               tabIndex={-1}
               data-testid="composer-file-input"
+              disabled={props.textOnly && !props.childAttachments}
               onChange={(ev) => {
+                if (props.textOnly && !props.childAttachments) return;
                 // Copied now: the input's FileList is live, and clearing
                 // the input below empties it before React runs the update.
                 const files = Array.from(ev.target.files ?? []);
@@ -3222,6 +3270,7 @@ export function Composer(props: {
               aria-label={descriptor.title}
               title={descriptor.title}
               data-testid="composer-attach-btn"
+              disabled={props.textOnly && !props.childAttachments}
               onClick={() => fileInputRef.current?.click()}
             >
               <PaperclipIcon size={14} />
@@ -3240,6 +3289,7 @@ export function Composer(props: {
                 modeLabel,
               )}
               title={descriptor.title}
+              disabled={props.textOnly}
               {...menu.triggerProps("mode")}
             >
               {modeLabel}
@@ -3258,11 +3308,12 @@ export function Composer(props: {
                 distinctModelName(llmVal),
               )}
               title={descriptor.title}
+              disabled={props.textOnly}
               {...menu.triggerProps("llm", llmShowFilter ? "dialog" : "menu")}
             >
               {llmLabel}
             </button>
-            <ExtensionAnchor name="composer.model" />
+            {!props.textOnly && <ExtensionAnchor name="composer.model" />}
           </div>
         );
       case "host/reasoning":
@@ -3274,6 +3325,7 @@ export function Composer(props: {
               className="composer-tab mode-btn mode-reasoning"
               aria-label={selectorName(menuLabel.reasoning, reasoningLabel)}
               title={descriptor.title}
+              disabled={props.textOnly}
               {...menu.triggerProps("reasoning")}
             >
               {reasoningLabel}
@@ -3292,6 +3344,7 @@ export function Composer(props: {
                 tierLabel,
               )}
               title={descriptor.title}
+              disabled={props.textOnly}
               {...menu.triggerProps("service_tier")}
             >
               {tierLabel}
@@ -3311,6 +3364,7 @@ export function Composer(props: {
               )}
               title={descriptor.title}
               data-testid="composer-permission"
+              disabled={props.textOnly}
               {...menu.triggerProps("permission")}
             >
               {displayPermission(permissionVal)}
@@ -3330,6 +3384,7 @@ export function Composer(props: {
               )}
               title={descriptor.title}
               data-testid="composer-toolset"
+              disabled={props.textOnly}
               {...menu.triggerProps("toolset")}
             >
               {props.toolsetControl
@@ -3348,6 +3403,7 @@ export function Composer(props: {
               title={descriptor.title}
               aria-pressed={props.imageGenOn === true}
               data-testid="composer-imagegen"
+              disabled={props.textOnly}
               onClick={props.onImageGenToggle}
             >
               {t("composer.imageGeneration")}
@@ -3375,12 +3431,14 @@ export function Composer(props: {
               .filter(Boolean)
               .join(" ")}
             ref={contextHostRef}
-            tabIndex={0}
+            tabIndex={props.textOnly ? -1 : 0}
+            aria-disabled={props.textOnly || undefined}
             aria-label={descriptor.title}
             aria-expanded={contextPopoverOpen}
             data-testid="composer-context-ring-host"
             onMouseLeave={() => setContextTipSuppressed(false)}
             onClick={() => {
+              if (props.textOnly) return;
               if (contextPopoverOpen) {
                 closeContextPopover();
               } else {
@@ -3389,6 +3447,7 @@ export function Composer(props: {
               }
             }}
             onKeyDown={(ev) => {
+              if (props.textOnly) return;
               if (ev.key === "Enter" || ev.key === " ") {
                 ev.preventDefault();
                 if (contextPopoverOpen) {
@@ -3447,7 +3506,7 @@ export function Composer(props: {
                 fold();
                 if (sendableAttachedFiles.length > 0) {
                   const files = [...sendableAttachedFiles];
-                  setAttachedFiles([]);
+                  if (!props.childAttachments) setAttachedFiles([]);
                   props.onSend(txt, files);
                 } else {
                   props.onSend(txt);
@@ -3471,7 +3530,7 @@ export function Composer(props: {
                 </span>
               )}
             </button>
-            <ExtensionAnchor name="composer.send" />
+            {!props.textOnly && <ExtensionAnchor name="composer.send" />}
           </>
         );
       default:
@@ -3698,6 +3757,10 @@ export function Composer(props: {
               .join(" ")}
             ref={composerCardRef}
             onDragOver={(ev) => {
+              if (props.textOnly && !props.childAttachments) {
+                ev.preventDefault();
+                return;
+              }
               const dt = ev.dataTransfer;
               if (!dt || !Array.from(dt.types || []).includes("Files")) {
                 return;
@@ -3713,7 +3776,11 @@ export function Composer(props: {
               setDragOverCard(false);
             }}
             onDrop={(ev) => {
-              if (composerBridge.claimDrop(ev)) {
+              if (props.textOnly && !props.childAttachments) {
+                ev.preventDefault();
+                return;
+              }
+              if (!props.textOnly && composerBridge.claimDrop(ev)) {
                 ev.preventDefault();
                 setDragOverCard(false);
                 return;
@@ -3726,7 +3793,7 @@ export function Composer(props: {
               }
               ev.preventDefault();
               setDragOverCard(false);
-              if (!props.llmModelMultimodal) {
+              if (!props.childAttachments && !props.llmModelMultimodal) {
                 showAttachHint();
                 return;
               }
@@ -3763,6 +3830,9 @@ export function Composer(props: {
                   <AttachedFileChip
                     key={idx}
                     file={f}
+                    preview={
+                      !props.childAttachments || childAttachmentIsPicture(f)
+                    }
                     disabled={!attachmentSendingEnabled}
                     onRemove={() =>
                       setAttachedFiles((prev) =>
@@ -3770,7 +3840,10 @@ export function Composer(props: {
                       )
                     }
                     onMarkup={
-                      attachmentSendingEnabled && markupSupported()
+                      attachmentSendingEnabled &&
+                      (!props.childAttachments ||
+                        childAttachmentIsPicture(f)) &&
+                      markupSupported()
                         ? () => openMarkup(f, true)
                         : undefined
                     }
@@ -3786,11 +3859,21 @@ export function Composer(props: {
                   onDone={(edited) => {
                     const { file: source, attached } = markup;
                     setMarkup(null);
-                    setAttachedFiles((prev) =>
-                      attached
-                        ? prev.map((f) => (f === source ? edited : f))
-                        : [...prev, edited],
-                    );
+                    if (
+                      childFilesAllowed(
+                        attached
+                          ? attachedFiles.map((f) =>
+                              f === source ? edited : f,
+                            )
+                          : [...attachedFiles, edited],
+                      )
+                    ) {
+                      setAttachedFiles((prev) =>
+                        attached
+                          ? prev.map((f) => (f === source ? edited : f))
+                          : [...prev, edited],
+                      );
+                    }
                   }}
                 />
               </Suspense>
@@ -3813,7 +3896,12 @@ export function Composer(props: {
                 aria-label={t("composer.enhance")}
                 title={t("composer.enhance")}
                 data-testid="composer-enhance-btn"
-                disabled={enhancing || props.generating || idleSendDisabled}
+                disabled={
+                  props.textOnly ||
+                  enhancing ||
+                  props.generating ||
+                  idleSendDisabled
+                }
                 onClick={() => void enhancePrompt()}
               >
                 <svg
@@ -3894,7 +3982,7 @@ export function Composer(props: {
                     preEnhanceRef.current = null;
                     setEnhanceErr(null);
                     props.onChange(v);
-                    composerBridge.draftChanged();
+                    if (!props.textOnly) composerBridge.draftChanged();
                     preEnhanceRef.current = null;
                     setEnhanceErr(null);
                     props.onChange(v);
@@ -3933,24 +4021,42 @@ export function Composer(props: {
                     }
                   }}
                   onPaste={(ev) => {
-                    if (composerBridge.claimPaste(ev)) {
+                    if (props.textOnly && !props.childAttachments) {
+                      if (clipboardImageFiles(ev.clipboardData).length > 0)
+                        ev.preventDefault();
+                      return;
+                    }
+                    if (!props.textOnly && composerBridge.claimPaste(ev)) {
                       ev.preventDefault();
                       return;
                     }
-                    const images = clipboardImageFiles(ev.clipboardData);
-                    if (images.length === 0) {
-                      return; // plain-text paste: keep the browser default
-                    }
+                    const files = props.childAttachments
+                      ? clipboardFiles(ev.clipboardData)
+                      : clipboardImageFiles(ev.clipboardData);
+                    if (files.length === 0) return; // keep plain-text paste
                     ev.preventDefault();
-                    if (!props.llmModelMultimodal) {
+                    if (!props.childAttachments && !props.llmModelMultimodal) {
                       showAttachHint();
                       return;
                     }
-                    const pasted = renamePastedImages(images, pastedSeqRef);
+                    const pasted = props.childAttachments
+                      ? files.map((file) =>
+                          file.name === "image.png" &&
+                          childAttachmentIsPicture(file)
+                            ? renamePastedImages([file], pastedSeqRef)[0]!
+                            : file,
+                        )
+                      : renamePastedImages(files, pastedSeqRef);
+                    if (!childFilesAllowed([...attachedFiles, ...pasted]))
+                      return;
                     const [only] = pasted;
-                    if (only && pasted.length === 1 && markupSupported()) {
-                      // One pasted picture opens in the markup editor first,
-                      // as ctrl+v does in the console on a desktop.
+                    if (
+                      only &&
+                      pasted.length === 1 &&
+                      (!props.childAttachments ||
+                        childAttachmentIsPicture(only)) &&
+                      markupSupported()
+                    ) {
                       openMarkup(only, false);
                       return;
                     }
@@ -4243,7 +4349,7 @@ export function Composer(props: {
                       fold();
                       if (sendableAttachedFiles.length > 0) {
                         const files = [...sendableAttachedFiles];
-                        setAttachedFiles([]);
+                        if (!props.childAttachments) setAttachedFiles([]);
                         props.onSend(txt, files);
                       } else {
                         props.onSend(txt);
@@ -4284,26 +4390,30 @@ export function Composer(props: {
                 className="composer-tabs"
                 aria-label={t("composer.composerOptions")}
               >
-                <ExtensionAnchor
-                  name="composer.tabs"
-                  mountComposerControls={false}
-                />
+                {!props.textOnly && (
+                  <ExtensionAnchor
+                    name="composer.tabs"
+                    mountComposerControls={false}
+                  />
+                )}
                 {renderComposerControls("tabs")}
               </div>
 
               <div className="composer-bar-actions">
-                <ExtensionAnchor
-                  name="composer.actions"
-                  mountComposerControls={false}
-                />
+                {!props.textOnly && (
+                  <ExtensionAnchor
+                    name="composer.actions"
+                    mountComposerControls={false}
+                  />
+                )}
                 {renderComposerControls("actions")}
               </div>
             </div>
-            <ExtensionAnchor name="composer" />
+            {!props.textOnly && <ExtensionAnchor name="composer" />}
           </div>
         </div>
       </footer>
-      {contextPopoverOpen ? (
+      {!props.textOnly && contextPopoverOpen ? (
         <ContextBreakdownPopover
           open={contextPopoverOpen}
           onClose={closeContextPopover}

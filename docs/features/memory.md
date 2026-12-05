@@ -40,7 +40,7 @@ On the parent's side the report is the result of a `spawn_agent` call, so it is 
 
 ## Watching a run
 
-The spawned child is an ordinary subagent run, so it is watched where any subagent run is watched. The Tasks panel of the web UI lists it as a card tagged `memory` (the tag comes from the agent name, as a `spawn_agent` child carries its agent's name), titled with the prompt the parent passed; **Show transcript** opens the child session read-only, with the composer replaced by a link back to the chat. The open card shows the child's progress log: its tool calls and its text, then the `=== subagent report ===` block. Finished runs stay in the drawer's finished list and are cleared with the session's other tasks; deleting the session removes its memory children with it.
+The spawned child is an ordinary subagent run, so it is watched where any subagent run is watched. The Tasks panel of the web UI lists it as a card tagged `memory` (the tag comes from the agent name, as a `spawn_agent` child carries its agent's name), titled with the prompt the parent passed; **Show transcript** opens the child session, with a link back to the parent chat. The open card shows the child's progress log: its tool calls and its text, then the `=== subagent report ===` block. Finished runs stay in the drawer's finished list and are cleared with the session's other tasks; deleting the session removes its memory children with it.
 
 The model-facing pool tools see the run like any other agent task: `background_list` lists it, and `background_output`, `background_wait` and `background_stop` take its id. There is no separate `memory_run` update on the wire and no per-turn status line: the run is reported through the ordinary `agent`-kind task row and the `spawn_agent` tool result.
 
@@ -52,9 +52,9 @@ The model-facing pool tools see the run like any other agent task: `background_l
 
 *The finished run: the child's log and the report block*
 
-![The memory child's transcript opened read-only from the run](../assets/memory/memory-child-transcript-dark-1280.png)
+![The memory child's transcript opened from the run](../assets/memory/memory-child-transcript-dark-1280.png)
 
-*The memory child's transcript opened read-only from the run: the task, the search and the report*
+*The memory child's transcript opened from the run: the task, the search and the report*
 
 ## Bounds
 
@@ -187,6 +187,6 @@ Memory costs tokens only when the model asks. A turn that never spawns the memor
 
 ## Testing
 
-- `features/memory_subagent.feature` (harness `internal/agent/bdd_memory_test.go`, `-tags memory`): the spawn under the bundled definition and the child bundle, the report as the `spawn_agent` result, the recall-only child of ask mode, a persist, a Cyrillic note kept whole under the character cap, the fallback chain, the pool admission, the ranking of the child's search, the guides at the top of its task. `features/memory_http.feature` (`external/httpserver/bdd_memory_http_test.go`, `-tags http,memory`): the read-only child transcript and the note routes over REST.
+- `features/memory_subagent.feature` (harness `internal/agent/bdd_memory_test.go`, `-tags memory`): the spawn under the bundled definition and the child bundle, the report as the `spawn_agent` result, the recall-only child of ask mode, a persist, a Cyrillic note kept whole under the character cap, the fallback chain, the pool admission, the ranking of the child's search, the guides at the top of its task. `features/memory_http.feature` (`external/httpserver/bdd_memory_http_test.go`, `-tags http,memory`): the child transcript and the note routes over REST.
 - Unit tests: `external/memory/agent_test.go` (the template, the task bound, the guides: both levels, one level, the size cut, braces kept literal, a guide behind a link), `internal/agent/prompt_cache_memory_test.go` (the child's system message and tool definitions identical across runs whose guides differ), `external/memory/storage/storage_test.go` (search ranking: stemming in English and Russian, rare words, path words, prefixes, function words, scopes and limits; snippets cut in characters, nested writes, file names from non-Latin titles, traversal, deletion, link targets), `external/memory/storage/storage_links_test.go` (a note, a guide, a folder and the project root that are links out of it, a link that stays inside, links followed in the global root), `external/memory/tools/register_test.go` (the tool definitions), `external/memory/tools/mem_save_test.go` (the note cap in characters, the truncation warning, `max_note_chars`), `external/httpserver/memory_http_test.go` (traversal over REST).
 - `examples/acp/acp_e2e_memory.py`, `examples/httpserver/http_e2e_memory.py` and `examples/cli/cli_e2e_memory.py` drive a real model: a pre-seeded global note is recalled and shapes the reply, a `remember` turn persists a note, the ACP harness then asks for that fact in a fresh session so the answer can only come from disk, and a step where only a seeded global `AGENTS.md` leads to the note that answers, and the run's record is checked where the surface shows it (the `memory` task row over HTTP, the child bundle under `<session>/subagents/` for ACP and the console).

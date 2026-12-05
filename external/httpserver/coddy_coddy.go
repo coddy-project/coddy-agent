@@ -1950,13 +1950,15 @@ func (s *Server) coddySessionMessagesGet(w http.ResponseWriter, r *http.Request)
 			"userRowsBefore": page.UserRowsBefore,
 		},
 	}
-	// A child session is a read-only transcript: the SPA drops the composer
-	// and links back to the parent chat and to the task in its drawer, or to
-	// the job's runs for a scheduled run. The session of a scheduler job is
-	// read-only too, and names its job.
+	// Generic prompt routes remain locked for all child transcripts. Only
+	// delegated native runs have the separate operator-message route.
 	if meta := st.Subagent(); meta != nil {
 		out["readOnly"] = true
-		out["subagent"] = subagentMetaLink(meta)
+		link := subagentMetaLink(meta)
+		cfg := s.activeCfg()
+		rm, err := cfg.ResolveLLM(st.EffectiveModelID(cfg))
+		link["directMessage"] = meta.Kind == "" && meta.Scheduler == nil && meta.ParentSessionID != "" && err == nil && rm.ProviderType != "acp"
+		out["subagent"] = link
 	} else if st.IsSchedulerJob() {
 		out["readOnly"] = true
 		job := map[string]interface{}{"jobId": st.GetSchedulerJobID()}

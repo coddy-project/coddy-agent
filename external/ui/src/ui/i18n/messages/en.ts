@@ -369,6 +369,8 @@ export const messagesEn: Record<string, string> = {
   "notify.question": "The agent asked you a question.",
   "notify.questionWithText": "The agent asks: {question}",
   "notify.subagentPermission": "{agent} needs permission: {tool}",
+  "chat.subagentBadge": "Subagent",
+  "chat.subagentBadge.named": "Subagent · {name}",
   "notify.subagentUnnamed": "A subagent",
 
   // The wordmark says "Coddy agent" in the image; this is what a screen
@@ -2054,6 +2056,10 @@ export const messagesEn: Record<string, string> = {
   "chat.subagentReadOnly.model": "Effective model: {model}",
   "chat.subagentReadOnly.reasoningDefault": "Default",
   "chat.subagentReadOnly.openParent": "Open parent chat",
+  "chat.subagentMessage.placeholder": "Message {name}…",
+  "chat.subagentMessage.placeholderUnnamed": "Message the subagent…",
+  "chat.subagentMessage.send": "Send",
+  "chat.subagentMessage.sending": "Sending…",
   "chat.subagentTitle": "Subagent {name}",
   "chat.subagentTitleUnnamed": "Subagent transcript",
   "chat.scheduledRunReadOnly.notice":
@@ -2153,6 +2159,14 @@ export const messagesEn: Record<string, string> = {
   "composer.enhanceFailed":
     "Couldn't improve the prompt. Your draft is unchanged.",
   "composer.attachFile": "Attach file",
+  "composer.childAttachmentName":
+    "Rename “{name}” before attaching it. Use a filename of at most 128 bytes with letters, numbers, spaces, dots, underscores, hyphens or parentheses.",
+  "composer.childAttachmentEmpty":
+    "Cannot attach “{name}” because it is empty.",
+  "composer.childAttachmentVision":
+    "Cannot attach “{name}” because the child model does not accept pictures.",
+  "composer.childAttachmentLimit":
+    "Attach up to 4 files, at most 4 MiB each and 8 MiB total.",
   "composer.attachUnsupportedModel": "Selected model cannot accept attachments",
   "composer.attachCopyFailed": "Could not read {name}, it was not attached.",
   "composer.attachmentTooltip": "{fileName}\\n{label} · {size}",

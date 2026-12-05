@@ -221,10 +221,13 @@ func newToolRepeatDetector(limit int) *toolRepeatDetector {
 // A different tool or different arguments resets the count, so only a genuinely
 // stuck model trips.
 func (d *toolRepeatDetector) Observe(name, inputJSON string) (count int, tripped bool) {
+	return d.observeKey(canonicalToolCallKey(name, inputJSON))
+}
+
+func (d *toolRepeatDetector) observeKey(key string) (count int, tripped bool) {
 	if d == nil {
 		return 0, false
 	}
-	key := canonicalToolCallKey(name, inputJSON)
 	if d.key == key && d.count > 0 {
 		d.count++
 	} else {
