@@ -38,6 +38,13 @@ Feature: Interactive console TUI
     And the transcript shows the assistant text "Hi! How can I help?"
     And the footer shows accumulated token usage
 
+  Scenario: A bare URL in an assistant answer is clickable
+    When the console app starts
+    And the terminal supports OSC 8 hyperlinks
+    And the operator submits the prompt "show me a link"
+    And the stub turn streams the text "Open https://example.com/docs."
+    Then the transcript marks "https://example.com/docs" as a clickable link
+
   Scenario: A tool call renders as a pending box that completes
     When the console app starts
     And the operator submits the prompt "read the readme"

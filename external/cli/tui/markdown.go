@@ -502,10 +502,41 @@ func renderInline(text string, th MarkdownTheme, stylePrefix string) string {
 				continue
 			}
 		}
+		if url, length := bareURLAt(text[i:]); length > 0 {
+			styled := th.Link(th.Underline(url))
+			if th.Hyperlink != nil {
+				b.WriteString(th.Hyperlink(styled, url))
+			} else {
+				b.WriteString(styled)
+			}
+			b.WriteString(stylePrefix)
+			i += length
+			continue
+		}
 		b.WriteByte(text[i])
 		i++
 	}
 	return b.String()
+}
+
+func bareURLAt(text string) (string, int) {
+	hasHTTP := len(text) >= len("http://") && strings.EqualFold(text[:len("http://")], "http://")
+	hasHTTPS := len(text) >= len("https://") && strings.EqualFold(text[:len("https://")], "https://")
+	if !hasHTTP && !hasHTTPS {
+		return "", 0
+	}
+	end := len(text)
+	for i, r := range text {
+		if r == '<' || r == '>' || r == '"' || r == '\'' || r == '`' || r == ')' || r == ']' || r == '}' || r == ' ' || r == '\t' || r == '\n' || r == '\r' {
+			end = i
+			break
+		}
+	}
+	url := strings.TrimRight(text[:end], ".,!?;:")
+	if url == "" {
+		return "", 0
+	}
+	return url, len(url)
 }
 
 func prefixLines(prefix string, lines []string) []string {
