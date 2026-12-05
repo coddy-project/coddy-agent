@@ -1,7 +1,7 @@
 Feature: The HTTP surface exposes subagent runs and definitions
   A subagent run is a background task of the parent session, so the tasks drawer already
   polls it. The REST surface tells the drawer that a task is an agent and which child
-  session holds its transcript, keeps child sessions out of the History list unless asked,
+  session holds its transcript, keeps child sessions out of the History list,
   lists the definitions a workspace offers with their trust state, and removes a whole
   session tree when the parent goes.
 
@@ -12,13 +12,11 @@ Feature: The HTTP surface exposes subagent runs and definitions
     Then the response lists a task of kind "agent"
     And that task row names the agent "reviewer" and the child session "sess_bdd_child"
 
-  Scenario: Child sessions stay out of the History list unless asked
+  Scenario: Child sessions stay out of the History list
     Given a running coddy serve server with a session
     And a persisted child session "sess_bdd_hidden" spawned by that session
     When I GET the sessions list
     Then the sessions list does not include "sess_bdd_hidden"
-    When I GET the sessions list with include_subagents
-    Then the sessions list includes "sess_bdd_hidden"
 
   Scenario: A child transcript is readable while the child runs and after it finished
     Given a running coddy serve server with a session
@@ -83,3 +81,26 @@ Feature: The HTTP surface exposes subagent runs and definitions
     When I DELETE the parent session
     Then the subagent task of "sess_bdd_leaf" is no longer running
     And the session bundles "sess_bdd_mid" and "sess_bdd_leaf" are gone
+
+  Scenario: An operator sends text to a running child and resumes it after it finishes
+    Given a running coddy serve server with a messaging subagent
+    When I send "adjust your work" directly to the child
+    Then the child receives "adjust your work" as steering
+    When the messaging subagent finishes
+    And I send "continue your work" directly to the child
+    Then the same child resumes with "continue your work"
+
+  Scenario: Operator attachments reach the model in the same running child and in a new run
+    Given a running coddy serve server with a messaging subagent
+    When I send an image attachment directly to the child
+    Then the child receives the attachment in the steered run
+    When the messaging subagent finishes
+    And I send a file attachment directly to the child
+    Then the child receives the attachment in the resumed run
+    And the messaging subagent finishes
+
+  Scenario: A parent can steer its own active child without resuming it
+    Given a running coddy serve server with a messaging subagent
+    Then only the parent can steer the messaging child in its current run
+    When the messaging subagent finishes
+    Then parent steering cannot resume the finished child

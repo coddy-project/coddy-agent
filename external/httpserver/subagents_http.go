@@ -24,6 +24,7 @@ import (
 // registerSubagentRoutes wires the catalog and the approval routes next to the
 // other coddy routes.
 func (s *Server) registerSubagentRoutes() {
+	s.mux.HandleFunc("POST /coddy/sessions/{id}/subagent-message", s.coddySubagentMessage)
 	s.mux.HandleFunc("GET /coddy/subagents", s.coddySubagentsList)
 	s.mux.HandleFunc("POST /coddy/subagents/{name}/trust", s.coddySubagentTrust)
 	s.mux.HandleFunc("POST /coddy/subagents/{name}/untrust", s.coddySubagentUntrust)
@@ -239,16 +240,6 @@ func subagentMetaLink(meta *session.SubagentMeta) map[string]interface{} {
 	return link
 }
 
-// subagentRowLink is the parent link of a session-list row, or nil when the
-// row is not a spawned run. The listing already parsed the bundle the row came
-// from, so this costs no second read.
-func subagentRowLink(row session.SessionListEntry) map[string]interface{} {
-	if !row.SubagentRun {
-		return nil
-	}
-	return subagentLink(row.ParentSessionID, row.SubagentName, row.SubagentTaskID)
-}
-
 // subagentReadOnlyMessage names what a caller should do instead: prompt the
 // parent of a child session, or open the runs of a scheduler job's session.
 func subagentReadOnlyMessage(st *session.State) string {
@@ -266,8 +257,8 @@ func subagentReadOnlyMessage(st *session.State) string {
 
 // rejectSubagentTurn answers 409 and reports true when st is a read-only
 // transcript: a child session (a spawned subagent or a scheduled run) or the
-// session of a scheduler job. Resuming or messaging one is not supported, so
-// every route that would start a turn on it stops here. It is a no-op for
+// session of a scheduler job. Only the dedicated subagent-message RPC can send text to a child;
+// generic prompt routes stop here. It is a no-op for
 // ordinary sessions.
 func rejectSubagentTurn(w http.ResponseWriter, st *session.State) bool {
 	if st == nil || !st.IsReadOnlyTranscript() {

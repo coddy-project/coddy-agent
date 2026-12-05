@@ -364,7 +364,7 @@ working.
 
 - `session.SessionMeta` gains `subagentRun`, `parentSessionId`,
   `subagentName`, `subagentTaskId`; `ExcludedFromComposerSessionList` hides
-  `sub_*` bundles; `GET /coddy/sessions?include_subagents=true` includes them.
+  `sub_*` bundles from History.
 - `[rev3]` **Child sessions are read-only transcripts.** Resuming or messaging
   a child is out of scope, so `HandleSessionPromptWithSender` rejects a prompt
   for a `SubagentRun` session unless the call carries the runtime's internal
@@ -558,7 +558,7 @@ in layer-sized steps on this branch:
      a prompt sent to a child session from outside is refused as read-only.
    - `features/subagents_http.feature` (`external/httpserver/bdd_subagents_test.go`):
      the task row exposes `kind: agent` and the child session id; the child is
-     hidden from the sessions list and returned with `include_subagents=true`;
+     absent from the sessions list;
      the child transcript is readable while the child runs and after it
      finished, and answers 409 to a composer prompt; the catalog endpoint lists
      built-ins and the project definition with its trust state, and the trust

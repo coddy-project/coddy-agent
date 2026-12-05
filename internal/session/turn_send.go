@@ -1,6 +1,9 @@
 package session
 
-import "github.com/EvilFreelancer/coddy-agent/internal/llm"
+import (
+	"github.com/EvilFreelancer/coddy-agent/internal/config"
+	"github.com/EvilFreelancer/coddy-agent/internal/llm"
+)
 
 // TurnSend is the shape of the last request a session put on the wire: the
 // model it went to, the system message that opened it, the tool definitions
@@ -21,6 +24,10 @@ type TurnSend struct {
 	System llm.Message
 	// Tools are the definitions the request carried.
 	Tools []llm.ToolDefinition
+	// PeerPolicy is the policy snapshot of a native delegated turn.
+	PeerPolicy *config.Config
+	// PeerTools is the execution offer before provider schema caps.
+	PeerTools []string
 	// Input is what the provider was built from, the reasoning level and the
 	// output bound included: a side call built from anything else differs from
 	// the turn in something a provider keys its cache on.
@@ -32,6 +39,7 @@ func (s *State) SetTurnSend(send TurnSend) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	send.Tools = append([]llm.ToolDefinition(nil), send.Tools...)
+	send.PeerTools = append([]string(nil), send.PeerTools...)
 	s.turnSend = &send
 }
 

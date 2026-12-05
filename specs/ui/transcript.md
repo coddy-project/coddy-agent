@@ -14,6 +14,8 @@ Repo links appear as plain text links (**`GitHub | API docs | v1.2.36`**) in a f
 
 ### Tool timeline
 
+A pending call is still being prepared, not executed. The row and live footer say **Preparing a command** for `run_command` and `ssh_run_command`, and **Preparing a tool call** for other built-in calls except questions, which retain their question label. After dispatch, they use the execution wording. A pending row can show the streamed input preview beside its label; the full arguments replace it when available. ACP agent calls keep their own titles.
+
 Captured via SSE (**`tool_call`**, **`tool_call_update`**). Rendered like **thinking** and **memory**: a **`thinking-row`** foldout with **chevron**, **tool name**, and **duration** (**`thinking-dur`** in the summary row alongside the label).
 
 The expanded body uses the same tool-specific visual preview as the permission gate, followed by a separate **Result** panel when the tool returned output. It never repeats the approval actions. Most results stay raw monospace text. Known document and structured-result tools render their content in their own cards: `load_skill`, web search and fetch, the scheduler, and the structured cards below (every other built-in tool that answers in a known shape, and every tool of an MCP server). Terminal structured cards that fully express their result suppress redundant boilerplate: completed todo updates keep their saved plan snapshot, and a completed **`plan_exit`** card presents a theme-aware **Plan mode → Agent mode** transition with a semantic-success checkmark and the localized completion message instead of the raw `switched session to agent mode` string.

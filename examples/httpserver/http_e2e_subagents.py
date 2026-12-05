@@ -8,7 +8,7 @@ Copies ``examples/agents_fixture/.coddy/agents`` (the project-scope
 file to the subagent with ``spawn_agent``. Then it drives the REST surface the
 tasks drawer and the transcript view use: the agent task row and its child
 session id, the read-only child transcript with its parent link, the sessions
-list with and without ``include_subagents``, and the subagent catalog with the
+list (parent conversations only), and the subagent catalog with the
 bounds each definition declares.
 
 A second phase covers a detached child's permission prompt: the fixture
@@ -120,11 +120,11 @@ def catalog_rows(payload: Any) -> list[dict[str, Any]]:
     return []
 
 
-def session_ids(coddy: str, query: str) -> list[str]:
+def session_ids(coddy: str) -> list[str]:
     ids: list[str] = []
     cursor = ""
     while True:
-        url = f"{coddy}/coddy/sessions?limit=100{query}"
+        url = f"{coddy}/coddy/sessions?limit=100"
         if cursor:
             url += f"&cursor={urllib.parse.quote(cursor)}"
         code, page = http_json("GET", url, None, {})
@@ -372,12 +372,9 @@ def main() -> int:
         print("child transcript does not contain the marker", file=sys.stderr)
         return 1
 
-    # History hides child sessions unless asked for them.
-    if child_id in session_ids(coddy, ""):
-        print(f"default sessions list must not include the child {child_id}", file=sys.stderr)
-        return 1
-    if child_id not in session_ids(coddy, "&include_subagents=true"):
-        print(f"sessions list with include_subagents=true must include {child_id}", file=sys.stderr)
+    ids = session_ids(coddy)
+    if SESSION_ID not in ids or child_id in ids:
+        print("History must list the parent and exclude its child", file=sys.stderr)
         return 1
 
     if home and not check_on_disk(home, task_id, child_id):

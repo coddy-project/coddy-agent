@@ -2,7 +2,10 @@ package session_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -115,6 +118,152 @@ func TestSchedulerJobSessionIsAReadOnlyTranscript(t *testing.T) {
 	}
 	if loaded := m.SessionByID(id); loaded == nil || !loaded.IsSchedulerJob() {
 		t.Fatal("HandleSessionLoad must restore the job marker")
+	}
+}
+
+func TestRenameSchedulerJobSessionUpdatesGeneratedTitleOnly(t *testing.T) {
+	m, store, root := newSubagentTestManager(t)
+	ctx := context.Background()
+
+	generatedID := session.NewSessionID()
+	generatedState, err := m.EnsureSchedulerJobSession(ctx, session.SchedulerJobSessionSpec{
+		ID: generatedID, JobID: "old-name", CWD: root,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.RenameSchedulerJobSession(generatedID, "new-name"); err != nil {
+		t.Fatal(err)
+	}
+	if got := generatedState.GetTitlePinned(); got != "new-name" {
+		t.Fatalf("live generated title after rename = %q, want %q", got, "new-name")
+	}
+	if got := generatedState.GetSchedulerJobID(); got != "new-name" {
+		t.Fatalf("live scheduler job ID after rename = %q, want %q", got, "new-name")
+	}
+	if err := store.Save(generatedState); err != nil {
+		t.Fatal(err)
+	}
+	generated, err := store.ReadSnapshot(generatedID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if generated.Meta.TitlePinned != "new-name" {
+		t.Fatalf("generated title after rename = %q, want %q", generated.Meta.TitlePinned, "new-name")
+	}
+	if generated.Meta.SchedulerJobID != "new-name" {
+		t.Fatalf("scheduler job ID after rename = %q, want %q", generated.Meta.SchedulerJobID, "new-name")
+	}
+	m.ForgetLiveSession(generatedID)
+	reloadedState, err := m.EnsureSchedulerJobSession(ctx, session.SchedulerJobSessionSpec{
+		ID: generatedID, JobID: "new-name", CWD: root,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.RenameSchedulerJobSession(generatedID, "renamed-again"); err != nil {
+		t.Fatal(err)
+	}
+	if got := reloadedState.GetTitlePinned(); got != "renamed-again" {
+		t.Fatalf("reloaded generated title after second rename = %q, want %q", got, "renamed-again")
+	}
+	if err := store.Save(reloadedState); err != nil {
+		t.Fatal(err)
+	}
+	reloaded, err := store.ReadSnapshot(generatedID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reloaded.Meta.TitlePinned != "renamed-again" || reloaded.Meta.SchedulerJobID != "renamed-again" {
+		t.Fatalf("second rename metadata = title %q, job %q", reloaded.Meta.TitlePinned, reloaded.Meta.SchedulerJobID)
+	}
+
+	customID := session.NewSessionID()
+	if _, err := m.EnsureSchedulerJobSession(ctx, session.SchedulerJobSessionSpec{
+		ID: customID, JobID: "old-name", Title: "Custom title", CWD: root,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.RenameSchedulerJobSession(customID, "new-name"); err != nil {
+		t.Fatal(err)
+	}
+	custom, err := store.ReadSnapshot(customID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if custom.Meta.TitlePinned != "Custom title" {
+		t.Fatalf("custom title after rename = %q, want %q", custom.Meta.TitlePinned, "Custom title")
+	}
+
+	sameID := session.NewSessionID()
+	sameTitle, err := m.EnsureSchedulerJobSession(ctx, session.SchedulerJobSessionSpec{
+		ID: sameID, JobID: "old-name", CWD: root,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sameTitle.SetTitlePinned("old-name")
+	if err := m.RenameSchedulerJobSession(sameID, "new-name"); err != nil {
+		t.Fatal(err)
+	}
+	explicitIDTitle, err := store.ReadSnapshot(sameID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if explicitIDTitle.Meta.TitlePinned != "old-name" {
+		t.Fatalf("explicit title matching old job ID after rename = %q, want %q", explicitIDTitle.Meta.TitlePinned, "old-name")
+	}
+}
+
+func TestRenameSchedulerJobSessionPreservesLegacyTitleWithoutMarker(t *testing.T) {
+	m, store, root := newSubagentTestManager(t)
+	ctx := context.Background()
+	id := session.NewSessionID()
+	if _, err := m.EnsureSchedulerJobSession(ctx, session.SchedulerJobSessionSpec{
+		ID: id, JobID: "old-name", CWD: root,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	metaPath := filepath.Join(store.SessionPath(id), "session.json")
+	raw, err := os.ReadFile(metaPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var meta map[string]interface{}
+	if err := json.Unmarshal(raw, &meta); err != nil {
+		t.Fatal(err)
+	}
+	delete(meta, "titlePinnedGenerated")
+	meta["titlePinned"] = "old-name"
+	raw, err = json.Marshal(meta)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(metaPath, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	m.ForgetLiveSession(id)
+	state, err := m.EnsureSchedulerJobSession(ctx, session.SchedulerJobSessionSpec{
+		ID: id, JobID: "old-name", CWD: root,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.RenameSchedulerJobSession(id, "new-name"); err != nil {
+		t.Fatal(err)
+	}
+	if got := state.GetTitlePinned(); got != "old-name" {
+		t.Fatalf("legacy live title after rename = %q, want preserved %q", got, "old-name")
+	}
+	if err := store.Save(state); err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := store.ReadSnapshot(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snapshot.Meta.TitlePinned != "old-name" || snapshot.Meta.SchedulerJobID != "new-name" {
+		t.Fatalf("legacy rename metadata = title %q, job %q", snapshot.Meta.TitlePinned, snapshot.Meta.SchedulerJobID)
 	}
 }
 

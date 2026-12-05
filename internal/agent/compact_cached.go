@@ -32,6 +32,7 @@ import (
 	"reflect"
 	"strings"
 
+	"github.com/EvilFreelancer/coddy-agent/internal/config"
 	"github.com/EvilFreelancer/coddy-agent/internal/llm"
 	"github.com/EvilFreelancer/coddy-agent/internal/session"
 )
@@ -50,7 +51,7 @@ const cachedCompactionOutputRoom = 4096
 // compaction of this session can repeat its prefix. An acp model keeps its own
 // context and is never compacted here, and a request that does not open with a
 // system message is not one a summarizer could be asked with.
-func (a *Agent) noteTurnSend(transport llmTransport, sendMessages []llm.Message, toolDefs []llm.ToolDefinition) {
+func (a *Agent) noteTurnSend(transport llmTransport, sendMessages []llm.Message, toolDefs []llm.ToolDefinition, mode string) {
 	if transport.agent || len(sendMessages) == 0 || sendMessages[0].Role != llm.RoleSystem {
 		return
 	}
@@ -58,11 +59,21 @@ func (a *Agent) noteTurnSend(transport llmTransport, sendMessages []llm.Message,
 	if !ok {
 		return
 	}
+	var peerPolicy *config.Config
+	var peerTools []string
+	if a.canUseSiblingTools() {
+		peerPolicy = a.cfg
+		for _, d := range a.currentToolDefinitions(mode) {
+			peerTools = append(peerTools, d.Name)
+		}
+	}
 	st.SetTurnSend(session.TurnSend{
-		Model:  transport.model,
-		System: sendMessages[0],
-		Tools:  toolDefs,
-		Input:  transport.in,
+		PeerPolicy: peerPolicy,
+		PeerTools:  peerTools,
+		Model:      transport.model,
+		System:     sendMessages[0],
+		Tools:      toolDefs,
+		Input:      transport.in,
 	})
 }
 
@@ -291,11 +302,14 @@ func (a *Agent) cachedFoldFits(req []llm.Message) bool {
 	if window <= 0 {
 		return false
 	}
-	room := cachedCompactionOutputRoom
-	if ent := a.cfg.FindModelEntry(a.state.EffectiveModelID(a.cfg)); ent != nil && ent.MaxTokens > 0 {
-		room = ent.MaxTokens
+	return estimateMessagesTokens(req)+a.requestOverhead()+a.compactionOutputRoom(a.state.EffectiveModelID(a.cfg)) <= window
+}
+
+func (a *Agent) compactionOutputRoom(modelID string) int {
+	if ent := a.cfg.FindModelEntry(modelID); ent != nil && ent.MaxTokens > 0 {
+		return ent.MaxTokens
 	}
-	return estimateMessagesTokens(req)+a.requestOverhead()+room <= window
+	return cachedCompactionOutputRoom
 }
 
 // compactionOutcomeLog is the one line a fold writes about how it was made, so

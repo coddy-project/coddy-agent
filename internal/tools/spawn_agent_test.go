@@ -78,3 +78,38 @@ func TestSpawnAgentDescribesTheDefaultWake(t *testing.T) {
 		}
 	}
 }
+
+func TestDelegationFilesAreExplicit(t *testing.T) {
+	var got []string
+	env := &tooling.Env{
+		SpawnAgent: func(_ context.Context, req tooling.SpawnRequest) (string, error) {
+			got = req.Files
+			return "started", nil
+		},
+		SteerSubagent: func(_ context.Context, child, text string, files []string) error {
+			got = files
+			if child != "sess_child" {
+				t.Fatalf("child = %q", child)
+			}
+			return nil
+		},
+	}
+	for _, tc := range []struct {
+		tool *tooling.Tool
+		args string
+	}{
+		{SpawnAgentTool(), `{"agent":"general","files":["note.txt"]}`},
+		{SubagentSteerTool(), `{"session_id":"sess_child","files":["note.txt"]}`},
+	} {
+		got = nil
+		if _, err := tc.tool.Execute(context.Background(), tc.args, env); err != nil || len(got) != 1 || got[0] != "note.txt" {
+			t.Fatalf("%s: files=%v, error=%v", tc.tool.Definition.Name, got, err)
+		}
+		if !SubagentCallTransfersFiles(tc.tool.Definition.Name, tc.args) {
+			t.Fatalf("%s did not require transfer permission", tc.tool.Definition.Name)
+		}
+	}
+	if SubagentCallTransfersFiles(ToolSpawnAgent, `{"agent":"general","prompt":"inspect"}`) {
+		t.Fatal("text-only spawn requires transfer permission")
+	}
+}

@@ -30,7 +30,10 @@ export type TitleSuggestDeps = {
   /** How long the placeholder waits for describe before it gives way. */
   placeholderTimeoutMs?: number;
   fetchImpl?: typeof fetch;
+  /** The title returned by PATCH, which may be a name that was already pinned. */
   onApplied?: (sessionId: string, title: string) => void;
+  /** Clears the preview once when PATCH finishes or can no longer be sent. */
+  onPatchSettled?: () => void;
 };
 
 /**
@@ -123,6 +126,12 @@ export function startSuggestSessionTitle(
     window.clearTimeout(placeholderTimer);
     deps.onDescribeSettled?.();
   };
+  let patchSettled = false;
+  const settlePatch = () => {
+    if (patchSettled) return;
+    patchSettled = true;
+    deps.onPatchSettled?.();
+  };
   const placeholderTimer = window.setTimeout(
     settle,
     deps.placeholderTimeoutMs ?? NAMING_PLACEHOLDER_TIMEOUT_MS,
@@ -183,7 +192,12 @@ export function startSuggestSessionTitle(
       }
       if (cancelled()) return;
       if (patchRes.ok) {
-        deps.onApplied?.(sid, short);
+        const body = (await patchRes.json().catch(() => null)) as {
+          title?: unknown;
+        } | null;
+        if (!cancelled() && typeof body?.title === "string") {
+          deps.onApplied?.(sid, body.title);
+        }
         return;
       }
       if (patchRes.status !== 404) {
@@ -191,13 +205,14 @@ export function startSuggestSessionTitle(
       }
       await delay(100);
     }
-  })();
+  })().finally(settlePatch);
 
   return {
     cancel: () => {
       if (cancelled()) return;
       abort.abort();
       settle();
+      settlePatch();
     },
   };
 }

@@ -183,6 +183,14 @@
           "title": "Fallback summarizer models",
           "type": "array"
         },
+        "instructions": {
+          "default": "",
+          "description": "Optional standing instructions for every compaction summary. Maximum 1024 Unicode codepoints, including whitespace.",
+          "maxLength": 1024,
+          "title": "Summary instructions",
+          "type": "string",
+          "x-coddy-multiline": true
+        },
         "keep_recent_turns": {
           "default": 2,
           "description": "How many most recent user turns stay verbatim after compaction (default 2; 0 summarizes everything). With no more turns than that, automatic compaction still folds the older ones and keeps the prompt being answered.",
@@ -242,6 +250,7 @@
         "auto_enable",
         "threshold_percent",
         "keep_recent_turns",
+        "instructions",
         "model",
         "result_eviction"
       ]

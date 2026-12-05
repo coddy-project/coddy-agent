@@ -429,6 +429,8 @@ type SessionMeta struct {
 	Goal        *GoalState `json:"goal,omitempty"`
 	Title       string     `json:"title,omitempty"`
 	TitlePinned string     `json:"titlePinned,omitempty"`
+	// TitlePinnedGenerated marks a scheduler session title that follows its job ID.
+	TitlePinnedGenerated bool `json:"titlePinnedGenerated,omitempty"`
 	// Tags are the flat labels the listing filters and groups by, normalized
 	// by NormalizeTags before they reach this struct.
 	Tags []string `json:"tags,omitempty"`
@@ -821,9 +823,6 @@ type ListOptions struct {
 	// IncludeSchedulerRuns adds the sessions of scheduler jobs (schedulerRun in
 	// session.json), and the bundles the old scheduler wrote under sched_ ids.
 	IncludeSchedulerRuns bool
-	// IncludeSubagents descends into the sessions spawned by spawn_agent,
-	// which are stored inside the bundle of the session that spawned them.
-	IncludeSubagents bool
 	// Archived selects which side of the archive is listed. The zero value is
 	// ArchiveExclude, so every caller written before the archive existed keeps
 	// getting the working list.
@@ -857,7 +856,7 @@ func (o ListOptions) admitsPrintRuns() bool {
 
 // ListSnapshots scans Root for persisted sessions (requires session.json).
 // When includeSchedulerRuns is false, sessions marked schedulerRun in session.json (or folder id prefix sched_) are omitted (default composer list).
-// Subagent child sessions are always omitted here; use ListSnapshotsWith to include them.
+// Subagent child sessions are always omitted.
 // A non-empty cwdFilter keeps the sessions of that folder, matched with
 // SameWorkspacePath rather than by the stored string.
 func (f *FileStore) ListSnapshots(cwdFilter string, includeSchedulerRuns bool) ([]SessionListEntry, error) {
@@ -886,11 +885,7 @@ func (f *FileStore) ListSnapshotsWith(opts ListOptions) ([]SessionListEntry, err
 			continue
 		}
 		dir := filepath.Join(f.Root, ent.Name())
-		var descend bool
-		out, descend = f.appendBundleRow(out, dir, ent.Name(), cwdFilter, opts, false)
-		if opts.IncludeSubagents && descend {
-			out = f.appendChildRows(out, dir, cwdFilter, opts, 0)
-		}
+		out, _ = f.appendBundleRow(out, dir, ent.Name(), cwdFilter, opts, false)
 	}
 	sort.Slice(out, func(i, j int) bool {
 		ti, ei := time.Parse(time.RFC3339, out[i].UpdatedAt)
@@ -938,7 +933,7 @@ func (f *FileStore) appendBundleRow(out []SessionListEntry, dir, id, cwdFilter s
 	if !opts.IncludeSchedulerRuns && meta.ExcludedFromComposerSessionList(id) {
 		return out, false
 	}
-	if !opts.IncludeSubagents && meta.IsSubagentRun() {
+	if meta.IsSubagentRun() {
 		return out, true
 	}
 	if cwdFilter != "" && !matchesWorkspace(cwdFilter, meta.CWD) {
@@ -1100,19 +1095,6 @@ func (f *FileStore) messageCountAt(dir string) int {
 	return len(wrap.Messages)
 }
 
-// appendChildRows adds the sessions nested inside dir, and their own children,
-// depth first.
-func (f *FileStore) appendChildRows(out []SessionListEntry, dir, cwdFilter string, opts ListOptions, depth int) []SessionListEntry {
-	if depth >= maxChildNesting {
-		return out
-	}
-	for _, child := range f.childBundleDirs(dir) {
-		out, _ = f.appendBundleRow(out, child, filepath.Base(child), cwdFilter, opts, true)
-		out = f.appendChildRows(out, child, cwdFilter, opts, depth+1)
-	}
-	return out
-}
-
 // FirstUserMessageContent returns trimmed content of the first message with role user
 // in messages.json order (skipping system, assistant, tool, etc. before it).
 func (f *FileStore) FirstUserMessageContent(sessionID string) (content string, found bool, err error) {
@@ -1237,7 +1219,7 @@ func (f *FileStore) Save(state *State) error {
 	}
 
 	msgs, msgRev, msgEditRev, stateID, rewriteID := state.MessagesForPersist()
-	title := conversationTitle(state, msgs)
+	title := state.ConversationTitleFromMessages(msgs)
 
 	var prevMeta SessionMeta
 	metaExisted := false
@@ -1339,6 +1321,7 @@ func (f *FileStore) Save(state *State) error {
 		AgentMemory:           state.GetAgentMemory(),
 		Title:                 title,
 		TitlePinned:           strings.TrimSpace(state.GetTitlePinned()),
+		TitlePinnedGenerated:  state.titlePinnedGeneratedForPersist(),
 		Tags:                  state.GetTags(),
 		Archived:              archived,
 		ArchivedAt:            strings.TrimSpace(archivedAt),
@@ -1641,16 +1624,7 @@ func stripCoddyAttachmentXML(s string) string {
 
 // persistedConversationTitle selects the snapshot title saved to session.json.
 func persistedConversationTitle(s *State) string {
-	return conversationTitle(s, s.GetMessages())
-}
-
-// conversationTitle is persistedConversationTitle over a history the caller
-// already has.
-func conversationTitle(s *State, msgs []llm.Message) string {
-	if p := strings.TrimSpace(s.GetTitlePinned()); p != "" {
-		return p
-	}
-	return titleFromMessages(msgs)
+	return s.ConversationTitleFromMessages(s.GetMessages())
 }
 
 func truncateRunes(s string, max int) string {
@@ -1840,20 +1814,4 @@ func ArchiveActiveTodo(sessionDir string) error {
 		return err
 	}
 	return os.Remove(ap)
-}
-
-// WithoutSubagentRuns keeps the rows of a listing made with IncludeSubagents
-// that the same options without it would have listed, in the same order. A
-// child bundle always reads as a subagent run (readListMetaAt marks it), and a
-// top-level bundle marked as one is left out by appendBundleRow, so dropping
-// the subagent rows is that listing exactly. It lets one scan serve both the
-// History page and the badge that counts active child sessions too.
-func WithoutSubagentRuns(rows []SessionListEntry) []SessionListEntry {
-	out := make([]SessionListEntry, 0, len(rows))
-	for _, row := range rows {
-		if !row.SubagentRun {
-			out = append(out, row)
-		}
-	}
-	return out
 }

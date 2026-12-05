@@ -157,11 +157,6 @@ func TestListingLeavesPrintRunsOutUnlessAsked(t *testing.T) {
 		{"origin local", ListOptions{Origin: OriginLocal}, []string{"sess_chat"}},
 		{"origin local with print", ListOptions{Origin: OriginLocal, IncludePrintRuns: true}, []string{"sess_chat"}},
 		{"folder", ListOptions{CWD: cwd}, []string{"sess_chat", "sess_bot"}},
-		// A hidden print run takes its children with it: an active subagent of a
-		// script's run is not a conversation of the person either.
-		{"with children", ListOptions{IncludeSubagents: true}, []string{"sess_chat", "sess_bot", "sess_chatkid"}},
-		{"with children and print", ListOptions{IncludeSubagents: true, IncludePrintRuns: true},
-			[]string{"sess_chat", "sess_script", "sess_bot", "sess_chatkid", "sess_scriptkid"}},
 	} {
 		if got := listedIDs(t, fs, tc.opts); !sameIDs(got, tc.want...) {
 			t.Errorf("%s: listed %v, want %v", tc.name, got, tc.want)

@@ -20,6 +20,8 @@ type Service struct {
 	// ProcessCWD is the cwd of the process: a user job's relative cwd: is
 	// resolved against it, and its workspace is one the daemon scans.
 	ProcessCWD string
+	// renameSession updates an in-process session manager when a job is renamed.
+	renameSession func(sessionID, jobID string) error
 	// SessionWorkspace is the canonical workspace of the session behind the
 	// request (an HTTP X-Coddy-Session-ID, the session of a tool call), empty
 	// when none is. A project job of it may be created and approved, and it
@@ -35,6 +37,13 @@ func NewService(cfg *config.Config, log *slog.Logger, processCWD string) *Servic
 func (o *Service) WithSession(cwd string) *Service {
 	cp := *o
 	cp.SessionWorkspace = CanonicalWorkspace(cwd)
+	return &cp
+}
+
+// WithSessionRenamer wires live session state updates for job renames.
+func (o *Service) WithSessionRenamer(rename func(sessionID, jobID string) error) *Service {
+	cp := *o
+	cp.renameSession = rename
 	return &cp
 }
 

@@ -1,7 +1,10 @@
 package config
 
 import (
+	"bytes"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -226,5 +229,78 @@ func TestAutoEnableDescriptionsNameTheInTurnFoldAndTheRecovery(t *testing.T) {
 				t.Errorf("%s: the description of compaction.auto_enable does not mention %q: %q", name, want, desc)
 			}
 		}
+	}
+}
+
+func TestCompactionInstructions(t *testing.T) {
+	for _, tc := range []struct {
+		text    string
+		invalid bool
+	}{{"", false}, {strings.Repeat("я", 1024), false}, {strings.Repeat("я", 1024) + " ", true}, {strings.Repeat(" ", 1025), true}} {
+		c := Compaction{Instructions: tc.text}
+		c.ApplyDefaults()
+		c.Normalize()
+		if c.Instructions != tc.text {
+			t.Fatal("instructions changed")
+		}
+		err := c.Validate()
+		if (err != nil) != tc.invalid {
+			t.Fatalf("length %d: %v", len([]rune(tc.text)), err)
+		}
+	}
+}
+
+func TestCompactionInstructionsRoundTrip(t *testing.T) {
+	const text = "  Keep $NAME and ${NAME}\n$$ literal  \n"
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.yaml")
+	paths := Paths{Home: dir, CWD: dir, ConfigPath: path}
+	raw, err := json.Marshal(map[string]any{"compaction": map[string]any{"instructions": text}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := ParseAndValidateConfigJSON(raw, paths)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		saved, err := MarshalConfigYAMLForFile(cfg, path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, saved, 0600); err != nil {
+			t.Fatal(err)
+		}
+		cfg, err = LoadWithPaths(paths)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.Compaction.Instructions != text {
+			t.Fatalf("got %q", cfg.Compaction.Instructions)
+		}
+		raw, err = json.Marshal(ConfigToJSONDTO(cfg))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Contains(raw, []byte(`"instructions"`)) {
+			t.Fatal("missing DTO field")
+		}
+		cfg, err = ParseConfigJSONPreservingSecrets(raw, paths, cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestCompactionInstructionsExpandedLength(t *testing.T) {
+	t.Setenv("CODDY_TEST_COMPACTION_TEXT", strings.Repeat("界", 1025))
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.yaml")
+	if err := os.WriteFile(path, []byte("compaction:\n  instructions: ${CODDY_TEST_COMPACTION_TEXT}\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	_, err := LoadWithPaths(Paths{Home: dir, CWD: dir, ConfigPath: path})
+	if err == nil || !strings.Contains(err.Error(), "compaction.instructions") {
+		t.Fatalf("got %v", err)
 	}
 }

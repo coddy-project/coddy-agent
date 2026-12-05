@@ -329,7 +329,7 @@ func TestUISchemaCompactionOffersNoInTurnSection(t *testing.T) {
 	if _, ok := props["in_turn"]; ok {
 		t.Fatalf("compaction.in_turn = %#v, want no such section", props["in_turn"])
 	}
-	if got, want := order(compaction), []string{"enable", "auto_enable", "threshold_percent", "keep_recent_turns", "model", "result_eviction"}; !reflect.DeepEqual(got, want) {
+	if got, want := order(compaction), []string{"enable", "auto_enable", "threshold_percent", "keep_recent_turns", "instructions", "model", "result_eviction"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("compaction field order %v, want %v", got, want)
 	}
 

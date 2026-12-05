@@ -332,20 +332,16 @@ test-opencode-rules:
 # Two speeds. `make test` is the express run: the SPA's vitest suite, then one
 # `go test` over the whole tree with every optional module compiled in
 # (FULL_TAGS, what the shipped binary contains), after the UI assets it embeds
-# are built. Run it locally before a push. `make test-matrix` walks every tag
-# combination in TEST_TAG_SETS - the lean untagged build with its stubs, single
-# tags, pairs, the shipped set - and is what CI runs on every pull request, one
-# job per combination
-# (.github/workflows/tests-on-pr.yaml reads the list through
-# print-test-tag-sets, so this variable is the only place it is written down).
-# Locally, reach for a single combination instead: go test -tags=<set> ./...
+# are built. Run it locally before a push; CI runs this shipped-tag suite once.
+# `make test-matrix` walks every tag combination in TEST_TAG_SETS - the lean
+# untagged build with its stubs, single tags, pairs and the shipped set. CI does
+# not run that optional exhaustive matrix. Locally, reach for a single
+# combination with `go test -tags=<set> ./...`.
 FULL_TAGS_CSV := $(subst $(space),$(comma),$(strip $(FULL_TAGS)))
 
-# Every tagged combination the tree is tested under, comma-joined. The untagged
-# build is implied and always runs first; the last entry must stay FULL_TAGS_CSV
-# so the express run and the matrix agree on what "everything" means. A ui
-# entry needs the embedded assets, so ui-build precedes the matrix and the CI
-# job builds them only for those entries.
+# Every tagged combination available to the optional local test matrix,
+# comma-joined. The untagged build is implied and runs first; the last entry
+# stays FULL_TAGS_CSV so the local matrix includes the shipped configuration.
 TEST_TAG_SETS := \
 	memory \
 	http \
@@ -382,9 +378,8 @@ TEST_TAG_SETS := \
 test: test-agent-rules ui-build ui-test
 	go test -tags=$(FULL_TAGS_CSV) ./...
 
-# Full matrix: every combination in TEST_TAG_SETS, in sequence. CI's job; run
-# it locally only when a build-tag boundary moved and one combination is not
-# enough.
+# Optional exhaustive local run: every combination in TEST_TAG_SETS, in sequence.
+# CI runs the shipped tag set once through `make test` instead.
 test-matrix: test-agent-rules ui-build ui-test
 	go test ./...
 	@set -e; for tags in $(TEST_TAG_SETS); do \
@@ -392,7 +387,7 @@ test-matrix: test-agent-rules ui-build ui-test
 		go test -tags=$$tags ./...; \
 	done
 
-# The matrix as a JSON array for the CI workflow: [""] for the untagged build,
+# The optional local matrix as a JSON array: [""] for the untagged build,
 # then every entry of TEST_TAG_SETS.
 print-test-tag-sets:
 	@printf '[""'; for tags in $(TEST_TAG_SETS); do printf ',"%s"' "$$tags"; done; printf ']\n'

@@ -293,6 +293,7 @@ sessions:
 #                            # request the provider refused as too large; false keeps manual /compact
 #   threshold_percent: 80    # auto-compact at this percent of the model's context window (1..100)
 #   keep_recent_turns: 2     # last N user turns stay verbatim; 0 summarizes everything
+#   instructions: ""         # standing summary instructions, at most 1024 Unicode codepoints including whitespace
 #   model: ""                # optional models[].model for the summarizer; empty = session model
 #   fallback_models: []      # tried in order when the summarizer above them fails; the session
 #                            # model is the last resort whether or not it is listed

@@ -69,7 +69,10 @@ import {
 } from "./env/remoteErrors";
 import { EnvHealthBanner } from "./env/EnvHealthBanner";
 import { isNoLiveTurnRelayError } from "./chat/composerStreamError";
-import { subscribeSharedServerEvents } from "./chat/sharedServerEvents";
+import {
+  serverEventsScope,
+  subscribeSharedServerEvents,
+} from "./chat/sharedServerEvents";
 import {
   useExtensions,
   useExtensionShell,
@@ -155,9 +158,10 @@ import {
 import { transcriptHasFilledAssistant } from "./chat/streamSyncLocalAssistant";
 import type { TokenUsage, TranscriptItem } from "./chat/types";
 import type { ProviderUsage } from "./chat/providerUsage";
-import type {
-  WorkspaceBranchFetch,
-  WorkspaceContext,
+import {
+  pathBasename,
+  type WorkspaceBranchFetch,
+  type WorkspaceContext,
 } from "./chat/workspaceContext";
 import { setHostShell } from "./chat/hostShell";
 import { NavRail } from "./nav/NavRail";
@@ -178,6 +182,7 @@ import {
   subscribeEnv,
   swarmMountPath,
   swarmRootRelay,
+  switchGeneration,
 } from "./env/remoteEnv";
 import {
   configuredRemoteFor,
@@ -201,6 +206,11 @@ import {
 import { readNavRailCookie, writeNavRailCookie } from "./nav/navRailCookie";
 import { railCloseGuard, useRailScreenEscape } from "./nav/railEscape";
 import { readLlmModelCookie, writeLlmModelCookie } from "./chat/llmModelCookie";
+import {
+  PROFILE_MODES,
+  readChatModeCookie,
+  writeChatModeCookie,
+} from "./chat/chatModeCookie";
 import {
   configuredBackendIds,
   isProfileModelRow,
@@ -355,6 +365,7 @@ import {
   parseSubagentTranscriptMeta,
   type SubagentTranscriptMeta,
 } from "./chat/subagentTranscript";
+import { postSubagentMessage } from "./chat/subagentMessage";
 import type { BackgroundTask } from "./tasks/types";
 import type { SchedulerInfo, SchedulerJob } from "./scheduler/types";
 import { parseSchedulerJobRef, schedulerJobRef } from "./scheduler/types";
@@ -387,6 +398,10 @@ const GuidedTour = lazy(() =>
 );
 
 const HDR = "X-Coddy-Session-ID";
+
+function titleEnvironmentScope(): string {
+  return `${serverEventsScope(getEnv())}#${switchGeneration()}`;
+}
 
 async function markCoddySessionActivityRead(id: string): Promise<void> {
   const t = id.trim();
@@ -452,8 +467,6 @@ type ModelInfo = {
   /** The toolsets[] preset the model names (models[].toolset). */
   toolset?: string;
 };
-
-const PROFILE_MODES = ["agent", "plan", "ask"] as const;
 
 // SessionContextWindow is the window GET .../stats reports for a session,
 // named with the model it belongs to.
@@ -550,6 +563,26 @@ export function App() {
     Math.floor(Math.random() * HERO_ACCENT_VERBS.length),
   );
   const [sessions, setSessions] = useState<SessionRow[]>([]);
+  const [describePreviews, setDescribePreviews] = useState<
+    ReadonlyMap<string, { title: string; order: number }>
+  >(() => new Map());
+  // By-ID titles survive History paging/filtering. The order is assigned when
+  // a read starts or a write confirms, so a held read cannot undo a write.
+  const [sessionTitles, setSessionTitles] = useState<
+    ReadonlyMap<string, { title: string; order: number }>
+  >(() => new Map());
+  const sessionTitlesRef = useRef(sessionTitles);
+  const [titleAppScope] = useState(titleEnvironmentScope);
+  const titleOrderRef = useRef(0);
+  const confirmedRenameRef = useRef(new Map<string, number>());
+  const manualTitleWritesRef = useRef(new Map<string, Promise<void>>());
+  const titleReadsInFlightRef = useRef(new Map<string, number>());
+  const openingTitleReadRef = useRef("");
+  const historyTitleHintRef = useRef<{
+    sid: string;
+    title: string;
+    pending: boolean;
+  } | null>(null);
   const [historyActiveCount, setHistoryActiveCount] = useState(0);
   const [sessionsCursor, setSessionsCursor] = useState<string | null>(null);
   const sessionsCursorRef = useRef<string | null>(null);
@@ -633,9 +666,12 @@ export function App() {
   // send the server never took can put them back next to the text.
   const [composerFiles, setComposerFiles] = useState<File[]>([]);
   // Workspace context chips: folder / git branch / worktree state per session.
-  const [workspaceCtx, setWorkspaceCtx] = useState<WorkspaceContext | null>(
-    null,
-  );
+  const [workspaceSnapshot, setWorkspaceSnapshot] = useState<{
+    sid: string;
+    homePath: string;
+    ctx: WorkspaceContext;
+  } | null>(null);
+  const workspaceCtx = workspaceSnapshot?.ctx ?? null;
   // The worktree checkbox is this browser's choice for every folder (cookie).
   const [worktreePref, setWorktreePref] = useState(() => readWorktreePref());
   const [desktopWorkspaceHandoff, setDesktopWorkspaceHandoff] = useState(() =>
@@ -1336,13 +1372,22 @@ export function App() {
     // this tab's to override - the rest of the row, backgroundRunning included,
     // is the server's answer and is carried through untouched.
     const open = sessionId.trim();
-    if (!open) return rows;
-    return rows.map((row) =>
-      row.id === open && !!row.turnActive !== generating
-        ? { ...row, turnActive: generating }
-        : row,
-    );
-  }, [sessions, clientDraftSessions, sessionId, generating, t]);
+    return rows.map((row) => {
+      const next =
+        row.id === open && !!row.turnActive !== generating
+          ? { ...row, turnActive: generating }
+          : row;
+      const preview = describePreviews.get(row.id);
+      return preview ? { ...next, title: preview.title } : next;
+    });
+  }, [
+    sessions,
+    clientDraftSessions,
+    sessionId,
+    generating,
+    describePreviews,
+    t,
+  ]);
 
   const reasoningDurationMsByContentRef = useRef<Map<string, number>>(
     new Map(),
@@ -1578,8 +1623,12 @@ export function App() {
   // take it out of the archive is in flight.
   const [viewedArchived, setViewedArchived] = useState(false);
   const [unarchiving, setUnarchiving] = useState(false);
-  const [subagentTranscript, setSubagentTranscript] =
-    useState<SubagentTranscriptMeta | null>(null);
+  const [subagentSnapshot, setSubagentSnapshot] = useState<{
+    sid: string;
+    meta: SubagentTranscriptMeta | null;
+  } | null>(null);
+  const subagentTranscript =
+    subagentSnapshot?.sid === sessionId ? subagentSnapshot.meta : null;
   // Mirrored for the stable Settings callback, which has to know that the
   // transcript on screen belongs to a parent whose tree may have been removed.
   const subagentParentIdRef = useRef("");
@@ -1644,6 +1693,8 @@ export function App() {
   // listing, which the offset of the next page has to account for.
   const archiveMovesRef = useRef<Map<string, ArchiveMove>>(new Map());
   const sessionsListSeqRef = useRef(0);
+  const sessionsCountSeqRef = useRef(0);
+  const sessionsHasLoadedMoreRef = useRef(false);
   const sessionsListOpenRef = useRef<Set<number>>(new Set());
   // The number of the latest listing read from the first page: a page issued
   // before it belongs to the list that read replaced.
@@ -1671,7 +1722,7 @@ export function App() {
   const sessionsLoadingMoreRef = useRef(false);
   const [viewportXL, setViewportXL] = useState(false);
   const [railLabelsWide, setRailLabelsWide] = useState(false);
-  const [mode, setMode] = useState<string>("agent");
+  const [mode, setMode] = useState<string>(readChatModeCookie);
   /**
    * The viewed session's permission mode and the configuration's one, which
    * it follows until it is switched, the settings changed for the next turns, and the version of the
@@ -1907,10 +1958,6 @@ export function App() {
    * never sent, so the session is not pinned to a level nobody chose.
    */
   const reasoningImpliedRef = useRef(false);
-  const [describePreview, setDescribePreview] = useState<{
-    sessionId: string;
-    title: string;
-  } | null>(null);
   // Sessions whose name a describe call is still working out: their header
   // and their History row show a placeholder instead of the first message
   // (issue #435). Kept per session, so a chat left while it is being named
@@ -2118,37 +2165,72 @@ export function App() {
       ? viewedLiveWindow
       : null;
 
-  const currentTitle = useMemo(() => {
-    if (!sessionId) {
-      return t("chat.newChat");
+  const currentSessionRow = sessions.find((row) => row.id === sessionId);
+  const namedTitle = (() => {
+    if (!sessionId) return "";
+    // Describe previews the name while its conditional PATCH is in flight.
+    // A confirmed rename clears that preview. Otherwise an explicit empty
+    // by-ID title is authoritative too; only an absent field uses History.
+    const preview = describePreviews.get(sessionId);
+    if (preview) return preview.title;
+    const title = (
+      sessionTitles.get(sessionId)?.title ??
+      currentSessionRow?.title ??
+      ""
+    ).trim();
+    if (title) return title;
+    // A child without a conversation title is named by its role; scheduler
+    // runs and job sessions are named by their job.
+    if (!subagentTranscript) return "";
+    const sched = subagentTranscript.scheduler;
+    if (sched) {
+      return subagentTranscript.jobSession
+        ? t("chat.schedulerJobSessionTitle", { jobId: sched.jobId })
+        : t("chat.scheduledRunTitle", { jobId: sched.jobId });
     }
-    if (describePreview?.sessionId === sessionId) {
-      const hint = describePreview.title.trim();
-      if (hint) {
-        return hint;
-      }
-    }
-    const row = sessions.find((s) => s.id === sessionId);
-    const rowTitle = (row?.title || "").trim();
-    if (rowTitle) {
-      return rowTitle;
-    }
-    // A child session has no History row to name it, so name it by its role;
-    // a run the scheduler started, and a job's own session, by their job.
-    if (subagentTranscript) {
-      const sched = subagentTranscript.scheduler;
-      if (sched) {
-        return subagentTranscript.jobSession
-          ? t("chat.schedulerJobSessionTitle", { jobId: sched.jobId })
-          : t("chat.scheduledRunTitle", { jobId: sched.jobId });
-      }
-      const name = subagentTranscript.name.trim();
-      return name
-        ? t("chat.subagentTitle", { name })
-        : t("chat.subagentTitleUnnamed");
-    }
-    return t("chat.newChat");
-  }, [sessionId, sessions, describePreview, t, subagentTranscript]);
+    const name = subagentTranscript.name.trim();
+    return name
+      ? t("chat.subagentTitle", { name })
+      : t("chat.subagentTitleUnnamed");
+  })();
+  const currentTitle = namedTitle || t("chat.newChat");
+  const childHeaderTitle = (() => {
+    if (!subagentTranscript || subagentTranscript.scheduler) return undefined;
+    const raw = (
+      describePreviews.get(sessionId)?.title ??
+      sessionTitles.get(sessionId)?.title ??
+      currentSessionRow?.title ??
+      ""
+    ).trim();
+    const name = subagentTranscript.name.trim();
+    const prefix = `agent ${name}:`;
+    return name && raw.startsWith(prefix)
+      ? raw.slice(prefix.length).trim()
+      : raw;
+  })();
+  // The chips can hold their previous answer while loading; the tab must not
+  // name that workspace for a different session or a different home pick.
+  const titleWorkspace =
+    workspaceSnapshot?.sid === sessionId &&
+    (sessionId || workspaceSnapshot.homePath === pendingWorkspacePath)
+      ? workspaceCtx
+      : null;
+  const projectPath = titleWorkspace?.path || "";
+  const rowMatchesWorkspace =
+    !projectPath || currentSessionRow?.cwd === projectPath;
+  const project =
+    pathBasename(titleWorkspace?.repo_root?.trim() || "") ||
+    (rowMatchesWorkspace
+      ? pathBasename(currentSessionRow?.repoRoot?.trim() || "")
+      : "") ||
+    pathBasename(projectPath) ||
+    (!sessionId ? pathBasename(pendingWorkspacePath) : "") ||
+    pathBasename(currentSessionRow?.cwd || "");
+  useLayoutEffect(() => {
+    document.title = project
+      ? `${currentTitle} · ${project}`
+      : namedTitle || "Coddy Agent";
+  }, [currentTitle, namedTitle, project]);
 
   noticeTitleRef.current = (sid: string) => {
     const key = sid.trim();
@@ -2176,19 +2258,91 @@ export function App() {
     return roots.filter((root) => root !== "");
   }, [currentSessionCwd, workspaceCtx]);
 
-  async function saveSessionTitle(id: string, title: string) {
-    const t = title.trim();
-    if (!t) {
+  function applySessionTitle(sid: string, title: unknown, order: number) {
+    if (typeof title !== "string" || titleEnvironmentScope() !== titleAppScope)
       return;
-    }
-    await fetch(`/coddy/sessions/${encodeURIComponent(id)}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ title: t }),
+    const prev = sessionTitlesRef.current;
+    if ((prev.get(sid)?.order ?? 0) > order) return;
+    const next = new Map(prev).set(sid, { title, order });
+    // The History hint is reconsidered when the read settles, before React
+    // necessarily commits this update.
+    sessionTitlesRef.current = next;
+    setSessionTitles(next);
+  }
+
+  function clearDescribePreview(sid: string, order: number) {
+    setDescribePreviews((prev) => {
+      const preview = prev.get(sid);
+      if (!preview || preview.order > order) return prev;
+      const next = new Map(prev);
+      next.delete(sid);
+      return next;
     });
+  }
+
+  function confirmSessionTitle(sid: string, title: string, order: number) {
+    // Confirmation outranks reads already in flight, not later reads.
+    applySessionTitle(sid, title, order);
+    const historyHint = historyTitleHintRef.current;
+    if (historyHint?.sid === sid && !historyHint.pending) {
+      // A later listing that returns to the old title must still be detected.
+      historyTitleHintRef.current = { ...historyHint, title: title.trim() };
+    }
     setSessions((prev) =>
-      prev.map((s) => (s.id === id ? { ...s, title: t } : s)),
+      prev.map((row) => (row.id === sid ? { ...row, title } : row)),
     );
+    clearDescribePreview(sid, order);
+  }
+
+  async function saveSessionTitle(id: string, title: string) {
+    const proposed = title.trim();
+    if (!proposed || !id || titleEnvironmentScope() !== titleAppScope) return;
+    // This queue belongs to the App keyed by the environment scope; neither
+    // dispatch nor completion may cross the switch before it remounts.
+    const queue = manualTitleWritesRef.current;
+    const write = () => patchSessionTitle(id, proposed);
+    const previous = queue.get(id);
+    // The server must see the intents in order, not just the tab's UI.
+    const pending = previous ? previous.then(write) : write();
+    queue.set(id, pending);
+    try {
+      await pending;
+    } finally {
+      if (queue.get(id) === pending) queue.delete(id);
+    }
+  }
+
+  async function patchSessionTitle(id: string, proposed: string) {
+    // The fetch shim resolves relative paths against the environment *now*.
+    if (titleEnvironmentScope() !== titleAppScope) return;
+    try {
+      const res = await fetchJSON<{ title?: unknown }>(
+        `/coddy/sessions/${encodeURIComponent(id)}`,
+        {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ title: proposed }),
+        },
+      );
+      const stored = res.data?.title;
+      if (
+        titleEnvironmentScope() !== titleAppScope ||
+        !res.ok ||
+        typeof stored !== "string"
+      )
+        return;
+      const order = ++titleOrderRef.current;
+      confirmedRenameRef.current.set(id, order);
+      confirmSessionTitle(id, stored, order);
+      setNamingSessionIds((prev) => {
+        if (!prev.has(id)) return prev;
+        const next = new Set(prev);
+        next.delete(id);
+        return next;
+      });
+    } catch {
+      // A failed rename leaves the last known title in place.
+    }
   }
 
   /**
@@ -2258,7 +2412,7 @@ export function App() {
           if (gen !== workspaceCtxGenRef.current) {
             return;
           }
-          setWorkspaceCtx(ctx);
+          setWorkspaceSnapshot({ sid, homePath: "", ctx });
           // Host fact, not a workspace one: the tool cards name the interpreter.
           // An answer from the environment the app was switched away from is
           // not this host's.
@@ -2324,15 +2478,17 @@ export function App() {
         return;
       }
       const picked = pendingWorkspaceRef.current;
-      setWorkspaceCtx(
-        picked?.branch
+      setWorkspaceSnapshot({
+        sid: "",
+        homePath: path,
+        ctx: picked?.branch
           ? {
               ...ctx,
               branch: picked.branch,
               is_worktree: Boolean(picked.worktree),
             }
           : ctx,
-      );
+      });
     } catch {
       // ignore: the plate keeps the context it has
     }
@@ -2420,15 +2576,17 @@ export function App() {
           workspaceCtxGenRef.current += 1;
         }
         const picked = sid ? null : pendingWorkspaceRef.current;
-        setWorkspaceCtx(
-          picked?.branch
+        setWorkspaceSnapshot({
+          sid,
+          homePath: path,
+          ctx: picked?.branch
             ? {
                 ...ctx,
                 branch: picked.branch,
                 is_worktree: Boolean(picked.worktree),
               }
             : ctx,
-        );
+        });
         return outcome ?? null;
       } catch {
         return { status: "failed" };
@@ -2542,7 +2700,7 @@ export function App() {
       );
       writeLastWorkspaceDir(ctx.path);
     }
-    setWorkspaceCtx(ctx);
+    setWorkspaceSnapshot({ sid, homePath: sid ? "" : ctx.path, ctx });
   }
 
   async function switchWorkspace(payload: {
@@ -2577,7 +2735,7 @@ export function App() {
           if (res.ok) {
             const ctx = (await res.json()) as WorkspaceContext;
             if (gen === workspaceCtxGenRef.current) {
-              setWorkspaceCtx(ctx);
+              setWorkspaceSnapshot({ sid, homePath: payload.path, ctx });
             }
           }
         } catch {
@@ -2585,12 +2743,15 @@ export function App() {
         }
       } else if (payload.branch) {
         const nextBranch = payload.branch;
-        setWorkspaceCtx((prev) =>
+        setWorkspaceSnapshot((prev) =>
           prev
             ? {
                 ...prev,
-                branch: nextBranch,
-                is_worktree: Boolean(payload.worktree),
+                ctx: {
+                  ...prev.ctx,
+                  branch: nextBranch,
+                  is_worktree: Boolean(payload.worktree),
+                },
               }
             : prev,
         );
@@ -2606,11 +2767,12 @@ export function App() {
           body: JSON.stringify(payload),
         },
       );
+      if (viewedSessionIdRef.current.trim() !== sid) return;
       if (res.ok) {
         const gen = ++workspaceCtxGenRef.current;
         const ctx = (await res.json()) as WorkspaceContext;
         if (gen === workspaceCtxGenRef.current) {
-          setWorkspaceCtx(ctx);
+          setWorkspaceSnapshot({ sid, homePath: "", ctx });
         }
       } else {
         await refreshWorkspaceContext(sid);
@@ -2653,10 +2815,10 @@ export function App() {
             ? reason
             : remoteHttpErrorMessage(res.status, getEnv(), reason);
         }
-        const gen = ++workspaceCtxGenRef.current;
         const ctx = (await res.json()) as WorkspaceContext;
-        if (gen === workspaceCtxGenRef.current) {
-          setWorkspaceCtx(ctx);
+        if (viewedSessionIdRef.current.trim() === sid) {
+          workspaceCtxGenRef.current += 1;
+          setWorkspaceSnapshot({ sid, homePath: "", ctx });
         }
         return null;
       };
@@ -3490,10 +3652,6 @@ export function App() {
   }, [openSessionSelection, llmModelIds, modelInfos]);
 
   useEffect(() => {
-    setDescribePreview((p) => (p && p.sessionId !== sessionId ? null : p));
-  }, [sessionId]);
-
-  useEffect(() => {
     const mq = window.matchMedia(wideRailMinWidthMediaQuery);
     const apply = () => setViewportXL(mq.matches);
     apply();
@@ -3568,24 +3726,66 @@ export function App() {
     );
   }, []);
 
+  function drainHistoryTitleHint(sid: string) {
+    const hint = historyTitleHintRef.current;
+    if (
+      !hint?.pending ||
+      hint.sid !== sid ||
+      viewedSessionIdRef.current.trim() !== sid ||
+      titleEnvironmentScope() !== titleAppScope ||
+      openingTitleReadRef.current === sid ||
+      titleReadsInFlightRef.current.has(sid)
+    )
+      return;
+    // Consume this value once. A changed listing while the read is out can
+    // replace it, but a repeated stale row must not start a read loop.
+    hint.pending = false;
+    const current = sessionTitlesRef.current.get(sid);
+    if (current && hint.title !== current.title.trim()) {
+      void readViewedSettings(sid, { titleOnly: true });
+    }
+  }
+
+  const revalidateHistoryTitle = useStableHandler(
+    (sid: string, rows: SessionRow[]) => {
+      if (
+        !sid ||
+        viewedSessionIdRef.current.trim() !== sid ||
+        titleEnvironmentScope() !== titleAppScope
+      )
+        return;
+      const row = rows.find((row) => row.id === sid);
+      if (!row || !sessionTitlesRef.current.has(sid)) return;
+      const title = row.title?.trim() ?? "";
+      const previous = historyTitleHintRef.current;
+      if (previous?.sid === sid && previous.title === title) return;
+      historyTitleHintRef.current = { sid, title, pending: true };
+      drainHistoryTitleHint(sid);
+    },
+  );
+
   const loadSessionsList = useCallback(
-    async (reset: boolean): Promise<SessionRow[] | null> => {
+    async (
+      reset: boolean,
+      activityOnly = false,
+    ): Promise<SessionRow[] | null> => {
       if (reset) {
+        sessionsHasLoadedMoreRef.current = false;
         sessionsCursorRef.current = null;
         setSessionsCursor(null);
       } else if (
-        !sessionsHasMoreRef.current ||
-        sessionsLoadingMoreRef.current
+        !activityOnly &&
+        (!sessionsHasMoreRef.current || sessionsLoadingMoreRef.current)
       ) {
         return null;
       }
-      if (!reset) {
+      if (!reset && !activityOnly) {
         sessionsLoadingMoreRef.current = true;
         setSessionsLoadingMore(true);
       }
       const ps = new URLSearchParams();
       ps.set("limit", "30");
-      if (!reset) {
+      if (!reset && !activityOnly) {
         // An archive still in flight may reach the server before this page
         // does and move every row after it up by one; starting a row earlier
         // per such archive costs at worst a row fetched twice, which the merge
@@ -3627,7 +3827,7 @@ export function App() {
       } finally {
         sessionsListOpenRef.current.delete(seq);
       }
-      if (!reset) {
+      if (!reset && !activityOnly) {
         sessionsLoadingMoreRef.current = false;
         setSessionsLoadingMore(false);
       }
@@ -3638,13 +3838,48 @@ export function App() {
         pruneArchiveLists();
         return null;
       }
+      if (!reset && !activityOnly && seq < sessionsCountSeqRef.current) {
+        pruneArchiveLists();
+        return null;
+      }
       if (!res.ok || !res.data) {
+        if (activityOnly) return null;
         setSessionsError(t("app.backendUnavailable", { status: res.status }));
         return null;
       }
-      setSessionsError(null);
-      if (typeof res.data.active_count === "number") {
+      if (activityOnly && seq < sessionsCountSeqRef.current) return null;
+      if (!activityOnly) setSessionsError(null);
+      if (
+        typeof res.data.active_count === "number" &&
+        seq > sessionsCountSeqRef.current
+      ) {
+        sessionsCountSeqRef.current = seq;
         setHistoryActiveCount(res.data.active_count);
+      }
+      revalidateHistoryTitle(sessionId, res.data.sessions || []);
+      if (activityOnly) {
+        if (!sessionsHasLoadedMoreRef.current) {
+          const rows = new Map(
+            (res.data.sessions || []).map((row) => [row.id, row]),
+          );
+          setSessions((prev) =>
+            prev.map((row) => {
+              const fresh = rows.get(row.id);
+              return fresh
+                ? {
+                    ...row,
+                    ...(fresh.turnActive !== undefined && {
+                      turnActive: fresh.turnActive,
+                    }),
+                    ...(fresh.backgroundRunning !== undefined && {
+                      backgroundRunning: fresh.backgroundRunning,
+                    }),
+                  }
+                : row;
+            }),
+          );
+        }
+        return res.data.sessions || [];
       }
       // A listing issued before an archive this tab made had settled still
       // lists the row as it was, and counts it in the offset it hands back.
@@ -3665,6 +3900,7 @@ export function App() {
         const seen = new Set(prev.map((s) => s.id));
         return [...prev, ...next.filter((s) => !seen.has(s.id))];
       });
+      if (!reset) sessionsHasLoadedMoreRef.current = true;
       const nextCur = cursorAfterRemovals(
         res.data.nextCursor ?? null,
         removedSince,
@@ -3681,9 +3917,11 @@ export function App() {
       sessionsArchiveFilter,
       sessionsOrigin,
       sessionsSortKey,
+      sessionId,
       headers,
       t,
       pruneArchiveLists,
+      revalidateHistoryTitle,
     ],
   );
 
@@ -3748,16 +3986,24 @@ export function App() {
       (s) => !!s.turnActive && s.id !== sessionId,
     );
     const anyLocalComposer = activeComposerSidRef.current.size > 0;
-    // With the events stream up, a background turn announces itself, so the poll only
-    // has to keep a local composer's stats and unread flags fresh. When it is down (an
-    // older server, a proxy that eats SSE) the previous behaviour is restored verbatim
-    // rather than leaving the sidebar frozen.
-    const pollForBackground = hasBackgroundTurn && !serverEventsConnected;
-    if (!anyLocalComposer && !pollForBackground) {
+    const knownTurns = new Set(
+      sessions.filter((s) => s.turnActive).map((s) => s.id),
+    );
+    const detachedWork =
+      historyActiveCount > 0 &&
+      sessions.some((s) => (s.backgroundRunning ?? 0) > 0);
+    const unknownActivity = historyActiveCount > knownTurns.size;
+    const pollForTurns =
+      !serverEventsConnected && (hasBackgroundTurn || anyLocalComposer);
+    if (!pollForTurns && !detachedWork && !unknownActivity) {
       return;
     }
     const timer = window.setInterval(() => {
-      if (document.visibilityState !== "hidden") void loadSessionsList(true);
+      // Turn recovery needs the full reset read: it refreshes every row field
+      // (unread, permissions, stats) and drops rows whose turn ended. Only the
+      // detached-work case uses the pagination-preserving count/activity read.
+      if (document.visibilityState !== "hidden")
+        void loadSessionsList(pollForTurns, !pollForTurns);
     }, 2000);
     return () => window.clearInterval(timer);
   }, [
@@ -3766,6 +4012,7 @@ export function App() {
     sessionId,
     loadSessionsList,
     serverEventsConnected,
+    historyActiveCount,
   ]);
 
   // The Scheduler's rail count is the scheduler's runs_active, read with the
@@ -4066,28 +4313,75 @@ export function App() {
     }
   }
 
+  async function fetchTitleBearingMessages<T>(sid: string, query: string) {
+    const hint = historyTitleHintRef.current;
+    const checksHint =
+      hint?.sid === sid &&
+      viewedSessionIdRef.current.trim() === sid &&
+      titleEnvironmentScope() === titleAppScope;
+    if (checksHint) {
+      // A read issued after the hint already revalidates it. A hint arriving
+      // after this dispatch stays pending until the read settles.
+      hint.pending = false;
+    }
+    const forgetFailedHint = () => {
+      // Retry this value on the next History refresh, not while draining the
+      // current read. Leave any newer hint queued for the normal follow-up.
+      if (checksHint && historyTitleHintRef.current === hint) {
+        historyTitleHintRef.current = null;
+      }
+    };
+    const reads = titleReadsInFlightRef.current;
+    reads.set(sid, (reads.get(sid) ?? 0) + 1);
+    try {
+      const res = await fetchJSON<T>(
+        `/coddy/sessions/${encodeURIComponent(sid)}/messages${query}`,
+        { headers: sid === sessionId ? headers : { [HDR]: sid } },
+      );
+      if (!res.ok || !res.data) forgetFailedHint();
+      return res;
+    } catch (error) {
+      forgetFailedHint();
+      throw error;
+    } finally {
+      const remaining = (reads.get(sid) ?? 1) - 1;
+      if (remaining > 0) reads.set(sid, remaining);
+      else reads.delete(sid);
+    }
+  }
+
   /**
    * Reads the settings of the session on screen alone, for the visit that
    * keeps its rows from the shadow of a turn this tab runs and so reads no
    * transcript.
    */
-  async function readViewedSettings(sid: string): Promise<OpeningRead> {
+  async function readViewedSettings(
+    sid: string,
+    opts?: { titleOnly: boolean },
+  ): Promise<OpeningRead> {
+    const titleOrder = ++titleOrderRef.current;
     try {
-      const res = await fetchJSON<{
+      const res = await fetchTitleBearingMessages<{
+        title?: string;
         settings?: unknown;
         model?: string;
         selectedModelId?: string;
         selectedReasoning?: string;
-      }>(`/coddy/sessions/${encodeURIComponent(sid)}/messages?limit=1`, {
-        headers: sid === sessionId ? headers : { [HDR]: sid },
-      });
-      if (viewedSessionIdRef.current.trim() !== sid) return "superseded";
+      }>(sid, "?limit=1");
+      if (
+        viewedSessionIdRef.current.trim() !== sid ||
+        titleEnvironmentScope() !== titleAppScope
+      )
+        return "superseded";
       if (res.status === 404) return "missing";
       if (!res.ok || !res.data) return "failed";
-      mirrorSettingsRead(sid, res.data);
+      applySessionTitle(sid, res.data.title, titleOrder);
+      if (!opts?.titleOnly) mirrorSettingsRead(sid, res.data);
       return "read";
     } catch {
       return "failed";
+    } finally {
+      drainHistoryTitleHint(sid);
     }
   }
 
@@ -4152,6 +4446,7 @@ export function App() {
       ) {
         windowRebaseInFlightRef.current.delete(sid);
       }
+      drainHistoryTitleHint(sid);
     }
   }
 
@@ -4169,6 +4464,7 @@ export function App() {
     // that lands after this client's archive PATCH may carry the flag from
     // before the write, and the write is what must stay on screen.
     const issuedAt = Date.now();
+    const titleOrder = ++titleOrderRef.current;
     const activateMCP =
       request.kind === "tail" &&
       sid === sessionId &&
@@ -4178,9 +4474,10 @@ export function App() {
     const activationQuery = activateMCP
       ? `${pageQuery}${pageQuery ? "&" : "?"}activate_mcp=1`
       : pageQuery;
-    const res = await fetchJSON<{
+    const res = await fetchTitleBearingMessages<{
       window?: unknown;
       messages: Array<any>;
+      title?: string;
       model?: string;
       selectedModelId?: string;
       selectedReasoning?: string;
@@ -4197,12 +4494,7 @@ export function App() {
       rewindUndo?: { userMessageIndex?: number } | null;
       messagesRev?: number;
       uiLog?: RawUiLogRow[];
-    }>(
-      `/coddy/sessions/${encodeURIComponent(sid)}/messages${activationQuery}`,
-      {
-        headers: sid === sessionId ? headers : { [HDR]: sid },
-      },
-    );
+    }>(sid, activationQuery);
     if (!isCurrentWindowRead()) return null;
     // Re-read the viewed session after the await: the viewer may have moved
     // on while the request was in flight, and a stale response must neither
@@ -4225,6 +4517,7 @@ export function App() {
         : normalizeTodoPlanSnapshot(res.data.todoPlan);
     if (readTodoPlan) applyTodoPlan(sid, readTodoPlan, issuedAt);
     if (viewingNow === sid) {
+      applySessionTitle(sid, res.data.title, titleOrder);
       mirrorSettingsRead(sid, res.data);
       // The session goal, versioned like the settings: the chip and the
       // popover mirror it, and a read older than an event already applied
@@ -4234,7 +4527,7 @@ export function App() {
         applySessionGoal(goalUpdate);
       }
       // A child session locks the composer; an ordinary one carries no marker.
-      setSubagentTranscript(parseSubagentTranscriptMeta(res.data));
+      setSubagentSnapshot({ sid, meta: parseSubagentTranscriptMeta(res.data) });
       // The composer learns from the transcript, not from the session list: the
       // list skips the archive, so the conversation on screen may be in no page
       // the client holds. A transcript read issued before this client's own
@@ -4641,8 +4934,8 @@ export function App() {
   }
 
   /**
-   * Puts the composer's selectors back to a new chat's: Agent mode, the default
-   * model and level, the configured permission mode. goHome does it, and so
+   * Restores the new-chat preferences for mode, model and reasoning, and the
+   * configured permission mode. goHome does it, and so
    * does every other way to the start screen (the Back button to "#/", a draft
    * in History) and a session the server does not have: the first message
    * creates the session with whatever the selectors show.
@@ -4658,9 +4951,7 @@ export function App() {
     reasoningImpliedRef.current = false;
     // A new chat runs under the configured permission mode until it is changed.
     settingsVersionRef.current = { sid: "", version: 0 };
-    // The mode is one more of the session's settings: the chat left may have
-    // been in Plan or Ask, and a new one is created in the mode shown.
-    setMode("agent");
+    setMode(readChatModeCookie());
     // The start screen's chip names the configured mode again (or a mode
     // picked there): it is derived, so nothing of the session left is shown.
     setPendingPermissionMode("");
@@ -4708,7 +4999,6 @@ export function App() {
     setDraft("");
     setTokenUsage(null);
     setContextBreakdown(null);
-    setDescribePreview(null);
     reasoningDurationMsByContentRef.current = new Map();
     evictStaleSessionCaches("");
     resetNewChatSettings();
@@ -5160,7 +5450,7 @@ export function App() {
       const held = sid ? liveWindowBySidRef.current.get(sid) : undefined;
       setViewedLiveWindow(held ? { ...held, sessionId: sid } : null);
     }
-    setSubagentTranscript(null);
+    setSubagentSnapshot(null);
     setViewedArchived(false);
     if (!sessionId) {
       // A first send whose workspace did not take comes back to the start
@@ -5181,6 +5471,8 @@ export function App() {
     setTokenUsage(null);
     setContextBreakdown(null);
     const lifecycle = new AbortController();
+    openingTitleReadRef.current = sessionId;
+    historyTitleHintRef.current = null;
     void (async () => {
       // While History is open its own effect refreshes on this session change.
       if (!sessionsOpen) await loadSessionsList(true);
@@ -5292,9 +5584,15 @@ export function App() {
           }
         }
       }
-    })();
+    })().finally(() => {
+      if (!lifecycle.signal.aborted) {
+        openingTitleReadRef.current = "";
+        drainHistoryTitleHint(sessionId);
+      }
+    });
     return () => {
       lifecycle.abort();
+      openingTitleReadRef.current = "";
       failedReadStatusRef.current.delete(sessionId);
       if (releasedCursorBySidRef.current.delete(sessionId)) {
         relayLastEventIdBySidRef.current.delete(sessionId);
@@ -5749,6 +6047,28 @@ export function App() {
     }
   }
 
+  // A delegated child takes operator text only on its own route: a steer for
+  // the running turn or a resume for a finished one. Once the server accepts
+  // it the transcript is re-read (the queued prompt or the new run's rows are
+  // there), and the reconcile joins the child's live stream when a turn is
+  // running - which a resume just started - so the reader follows it like a
+  // turn they typed into the parent.
+  async function sendSubagentMessage(
+    text: string,
+    files?: File[],
+  ): Promise<void> {
+    const sid = sessionId.trim();
+    const env = environmentKey(getEnv());
+    await postSubagentMessage(sid, text, files);
+    if (
+      environmentKey(getEnv()) !== env ||
+      viewedSessionIdRef.current.trim() !== sid
+    )
+      return;
+    void loadMessages(sid, { freshLoad: true });
+    void turnActivity.refresh(sid);
+  }
+
   async function streamResponses(
     text: string,
     opts?: {
@@ -5923,6 +6243,7 @@ export function App() {
                 ...prev,
               ],
         );
+        const suggestionOrder = ++titleOrderRef.current;
         naming = startSuggestSessionTitle({
           userText: text,
           model: (() => {
@@ -5937,11 +6258,18 @@ export function App() {
           sessionIdPromise: sessionIdWhenKnown,
           getPreviewSessionId: () => latestPreviewSid,
           onShortReady: (cid, ttl, tags) => {
-            setDescribePreview({ sessionId: cid, title: ttl });
+            if ((confirmedRenameRef.current.get(cid) ?? 0) > suggestionOrder)
+              return;
+            setDescribePreviews((prev) =>
+              (prev.get(cid)?.order ?? 0) > suggestionOrder
+                ? prev
+                : new Map(prev).set(cid, {
+                    title: ttl,
+                    order: suggestionOrder,
+                  }),
+            );
             const named = (s: SessionRow): SessionRow =>
-              tags.length > 0
-                ? { ...s, title: ttl, tags }
-                : { ...s, title: ttl };
+              tags.length > 0 ? { ...s, tags } : s;
             setSessions((prev) => {
               const i = prev.findIndex((s) => s.id === cid);
               if (i >= 0) {
@@ -5960,12 +6288,12 @@ export function App() {
             });
           },
           onApplied: (id, appliedTitle) => {
-            setSessions((prev) =>
-              prev.map((s) =>
-                s.id === id ? { ...s, title: appliedTitle } : s,
-              ),
-            );
-            setDescribePreview((p) => (p?.sessionId === id ? null : p));
+            if ((confirmedRenameRef.current.get(id) ?? 0) > suggestionOrder)
+              return;
+            confirmSessionTitle(id, appliedTitle, ++titleOrderRef.current);
+          },
+          onPatchSettled: () => {
+            clearDescribePreview(latestPreviewSid, suggestionOrder);
           },
         });
       }
@@ -6050,7 +6378,6 @@ export function App() {
           giveBack();
           naming?.cancel();
           setSessions((prev) => prev.filter((row) => row.id !== sid));
-          setDescribePreview((p) => (p?.sessionId === sid ? null : p));
           migrateWorkspaceAtRecents(sid, WORKSPACE_AT_RECENTS_NO_SESSION_KEY);
           setStartNotice(
             t("app.workspacePrepareFailed", { reason: workspaceFailed }),
@@ -6291,9 +6618,16 @@ export function App() {
         streamingAssistantBySidRef.current.set(postSessionKey, assistantId);
         if (viewedSessionIdRef.current.trim() === oldKey)
           openSessionFromRoute(sidHdr);
-        setDescribePreview((p) =>
-          p?.sessionId === sid ? { ...p, sessionId: sidHdr } : p,
-        );
+        setDescribePreviews((prev) => {
+          const preview = prev.get(sid);
+          if (!preview) return prev;
+          const next = new Map(prev);
+          next.delete(sid);
+          if ((next.get(sidHdr)?.order ?? 0) < preview.order) {
+            next.set(sidHdr, preview);
+          }
+          return next;
+        });
         setNamingSessionIds((prev) => {
           if (!prev.has(sid)) return prev;
           const next = new Set(prev);
@@ -6791,6 +7125,9 @@ export function App() {
     return row?.maxContextTokens || 128000;
   }, [modelInfos, llmModel, sessionId, sessionContextWindows, configEpoch]);
 
+  const subagentModelCapabilities = subagentTranscript?.model
+    ? modelInfos.find((row) => row.id === subagentTranscript.model)
+    : undefined;
   const llmModelMultimodal = useMemo(() => {
     const row = modelInfos.find((m) => m.id === llmModel);
     return row?.multimodal ?? false;
@@ -8758,6 +9095,9 @@ export function App() {
         {atSwarmRoot ? null : (
           <ChatScreen
             title={currentTitle}
+            {...(childHeaderTitle !== undefined
+              ? { headerTitle: childHeaderTitle }
+              : {})}
             titlePending={namingSessionIds.has(sessionId.trim())}
             {...(startNotice ? { startNotice } : {})}
             sessionId={sessionId}
@@ -8776,6 +9116,10 @@ export function App() {
             backgroundTasksByToolCallId={backgroundTasksByToolCallId}
             backgroundNowMs={backgroundNowMs}
             subagentTranscript={subagentTranscript}
+            subagentModelCapabilities={subagentModelCapabilities}
+            {...(subagentTranscript?.directMessage === true && !viewedArchived
+              ? { onSubagentMessage: sendSubagentMessage }
+              : {})}
             sessionArchived={viewedArchived}
             unarchiving={unarchiving}
             onUnarchiveSession={() => void unarchiveViewedSession()}
@@ -8859,7 +9203,10 @@ export function App() {
                     : {}),
                 }
               : {})}
-            onModeChange={setMode}
+            onModeChange={(value) => {
+              setMode(value);
+              writeChatModeCookie(value);
+            }}
             permissionMode={
               sessionId.trim() ? permissionMode : startPermissionMode
             }

@@ -3884,3 +3884,103 @@ test.each(["Tab", "ArrowRight"])(
     expect(onSend).not.toHaveBeenCalled();
   },
 );
+
+test("text-only composer keeps selectors visible and disables unsupported actions", () => {
+  const onSend = vi.fn();
+  const onModeChange = vi.fn();
+  const onDocsCommand = vi.fn();
+  render(
+    <Composer
+      value="/docs test"
+      isEmpty={false}
+      textOnly
+      mode="plan"
+      modes={["agent", "plan"]}
+      onModeChange={onModeChange}
+      llmModels={["vendor/child"]}
+      llmModel="vendor/child"
+      onLlmModelChange={vi.fn()}
+      llmReasoningLevels={["high"]}
+      llmReasoning="high"
+      onLlmReasoningChange={vi.fn()}
+      permissionMode="bypass"
+      onPermissionModeChange={vi.fn()}
+      toolsetControl={{
+        value: "limited",
+        choices: ["limited"],
+        onChange: vi.fn(),
+      }}
+      llmModelMultimodal
+      onDocsCommand={onDocsCommand}
+      onChange={vi.fn()}
+      onSend={onSend}
+    />,
+  );
+  for (const selector of [
+    ".mode-agent, .mode-plan",
+    ".mode-llm",
+    ".mode-reasoning",
+    ".mode-permission",
+    ".mode-toolset",
+  ]) {
+    expect(document.querySelector(selector)).toBeDisabled();
+  }
+  expect(screen.getByTestId("composer-attach-btn")).toBeDisabled();
+  expect(screen.getByTestId("composer-enhance-btn")).toBeDisabled();
+  expect(screen.getByTestId("composer-context-ring-host")).toHaveAttribute(
+    "aria-disabled",
+    "true",
+  );
+  fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" });
+  expect(onSend).toHaveBeenCalledWith("/docs test");
+  expect(onDocsCommand).not.toHaveBeenCalled();
+  expect(onModeChange).not.toHaveBeenCalled();
+});
+
+test("text-only input does not open pickers or accept dropped and pasted files", () => {
+  const onSend = vi.fn();
+  const onChange = vi.fn();
+  const { container, rerender } = render(
+    <Composer
+      value=""
+      isEmpty={false}
+      textOnly
+      mode="agent"
+      modes={["agent"]}
+      llmModelMultimodal
+      onModeChange={vi.fn()}
+      onChange={onChange}
+      onSend={onSend}
+    />,
+  );
+  const input = screen.getByRole("textbox");
+  fireEvent.change(input, { target: { value: "/" } });
+  rerender(
+    <Composer
+      value="/"
+      isEmpty={false}
+      textOnly
+      mode="agent"
+      modes={["agent"]}
+      llmModelMultimodal
+      onModeChange={vi.fn()}
+      onChange={onChange}
+      onSend={onSend}
+    />,
+  );
+  expect(screen.queryByRole("listbox")).toBeNull();
+  const file = new File(["image"], "image.png", { type: "image/png" });
+  const card = container.querySelector(".composer-card")!;
+  fireEvent.drop(card, { dataTransfer: { files: [file], types: ["Files"] } });
+  fireEvent.paste(input, {
+    clipboardData: {
+      items: [{ kind: "file", type: "image/png", getAsFile: () => file }],
+    },
+  });
+  expect(screen.queryByTestId("composer-attachment-chip")).toBeNull();
+  expect(
+    document.querySelector('[data-extension-anchor="composer"]'),
+  ).toBeNull();
+  fireEvent.click(screen.getByTestId("composer-context-ring-host"));
+  expect(screen.queryByRole("dialog")).toBeNull();
+});

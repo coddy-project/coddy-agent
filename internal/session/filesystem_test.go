@@ -926,44 +926,6 @@ func TestEnrichMessageCountsFallsBackForLegacyOrStaleMetadata(t *testing.T) {
 	}
 }
 
-func TestListSnapshotsMetadataIncludesChildBundles(t *testing.T) {
-	fs := &FileStore{Root: t.TempDir()}
-	parentID, childID := "sess_count_parent", "sess_count_child"
-	parentDir, err := fs.EnsureLayout(parentID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	parent := &State{ID: parentID, CWD: "/tmp", Mode: ModeAgent, SessionDir: parentDir}
-	parent.AddMessage(llm.Message{Role: llm.RoleUser, Content: "parent"})
-	if err := fs.Save(parent); err != nil {
-		t.Fatal(err)
-	}
-	childDir, err := fs.EnsureChildLayout(parentID, childID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	child := &State{ID: childID, CWD: "/tmp", Mode: ModeAgent, SessionDir: childDir}
-	child.AddMessage(llm.Message{Role: llm.RoleUser, Content: "child question"})
-	child.AddMessage(llm.Message{Role: llm.RoleAssistant, Content: "child answer"})
-	if err := fs.Save(child); err != nil {
-		t.Fatal(err)
-	}
-
-	rows, err := fs.ListSnapshotsWith(ListOptions{IncludeSubagents: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, row := range rows {
-		if row.SessionID == childID {
-			if !row.SubagentRun || row.ParentSessionID != parentID || row.MessageCount != 2 {
-				t.Fatalf("child metadata row = %+v", row)
-			}
-			return
-		}
-	}
-	t.Fatalf("child %q missing from %+v", childID, rows)
-}
-
 func TestDefaultListSkipsArchivedCorruptTranscriptBeforeReadingIt(t *testing.T) {
 	fs := &FileStore{Root: t.TempDir()}
 	storeTaggedSession(t, fs, "sess_visible", "Visible", nil, false)
@@ -1795,6 +1757,7 @@ func TestFilingASessionLoadedFromDiskDoesNotMoveIt(t *testing.T) {
 	}
 	loaded := &State{ID: "sess_a", CWD: snap.Meta.CWD, Mode: Mode(snap.Meta.Mode), SessionDir: dir}
 	loaded.SetTitlePinnedWithoutPersist(snap.Meta.TitlePinned)
+	loaded.setTitlePinnedGeneratedWithoutPersist(snap.Meta.TitlePinnedGenerated)
 	loaded.ReplaceMessagesWithoutPersist(snap.Messages)
 
 	loaded.SetArchived(true)
@@ -1871,6 +1834,7 @@ func TestFilingASessionWhoseFileWasWrittenDifferentlyDoesNotMoveIt(t *testing.T)
 	}
 	loaded := &State{ID: "sess_a", CWD: snap.Meta.CWD, Mode: Mode(snap.Meta.Mode), SessionDir: dir}
 	loaded.SetTitlePinnedWithoutPersist(snap.Meta.TitlePinned)
+	loaded.setTitlePinnedGeneratedWithoutPersist(snap.Meta.TitlePinnedGenerated)
 	loaded.ReplaceMessagesWithoutPersist(snap.Messages)
 	loaded.SetArchived(true)
 	if err := cold.Save(loaded); err != nil {

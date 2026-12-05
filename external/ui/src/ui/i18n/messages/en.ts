@@ -369,6 +369,8 @@ export const messagesEn: Record<string, string> = {
   "notify.question": "The agent asked you a question.",
   "notify.questionWithText": "The agent asks: {question}",
   "notify.subagentPermission": "{agent} needs permission: {tool}",
+  "chat.subagentBadge": "Subagent",
+  "chat.subagentBadge.named": "Subagent · {name}",
   "notify.subagentUnnamed": "A subagent",
 
   // The wordmark says "Coddy agent" in the image; this is what a screen
@@ -1214,6 +1216,9 @@ export const messagesEn: Record<string, string> = {
   "settings.schema.compaction.keep_recent_turns.label": "Keep recent turns",
   "settings.schema.compaction.keep_recent_turns.desc":
     "How many most recent user turns stay verbatim after compaction (default 2; 0 summarizes everything). With no more turns than that, automatic compaction still folds the older ones and keeps the prompt being answered.",
+  "settings.schema.compaction.instructions.label": "Summary instructions",
+  "settings.schema.compaction.instructions.desc":
+    "Additional instructions for every compaction summary. Leave empty to use the standard summary instructions.",
   "settings.schema.compaction.model.label": "Summarizer model",
   "settings.schema.compaction.model.desc":
     "Optional models[].model for the summarization call; empty uses the session model.",
@@ -2056,6 +2061,10 @@ export const messagesEn: Record<string, string> = {
   "chat.subagentReadOnly.model": "Effective model: {model}",
   "chat.subagentReadOnly.reasoningDefault": "Default",
   "chat.subagentReadOnly.openParent": "Open parent chat",
+  "chat.subagentMessage.placeholder": "Message {name}…",
+  "chat.subagentMessage.placeholderUnnamed": "Message the subagent…",
+  "chat.subagentMessage.send": "Send",
+  "chat.subagentMessage.sending": "Sending…",
   "chat.subagentTitle": "Subagent {name}",
   "chat.subagentTitleUnnamed": "Subagent transcript",
   "chat.scheduledRunReadOnly.notice":
@@ -2155,6 +2164,14 @@ export const messagesEn: Record<string, string> = {
   "composer.enhanceFailed":
     "Couldn't improve the prompt. Your draft is unchanged.",
   "composer.attachFile": "Attach file",
+  "composer.childAttachmentName":
+    "Rename “{name}” before attaching it. Use a filename of at most 128 bytes with letters, numbers, spaces, dots, underscores, hyphens or parentheses.",
+  "composer.childAttachmentEmpty":
+    "Cannot attach “{name}” because it is empty.",
+  "composer.childAttachmentVision":
+    "Cannot attach “{name}” because the child model does not accept pictures.",
+  "composer.childAttachmentLimit":
+    "Attach up to 4 files, at most 4 MiB each and 8 MiB total.",
   "composer.attachUnsupportedModel": "Selected model cannot accept attachments",
   "composer.attachCopyFailed": "Could not read {name}, it was not attached.",
   "composer.attachmentTooltip": "{fileName}\\n{label} · {size}",
@@ -3158,6 +3175,10 @@ export const messagesEn: Record<string, string> = {
   "status.awaitingPermission": "Waiting for your approval",
   "status.awaitingAnswer": "Waiting for your answer",
   "status.writing": "Writing the answer",
+  "status.preparingCommand": "Preparing a command",
+  "status.preparingMcp":
+    "Preparing a call to {tool} on the MCP server {server}",
+  "status.preparingTool": "Preparing a tool call",
   "status.preparingSession": "Preparing the session…",
   "status.waitingModel": "Waiting for the model",
   "status.waitingSlow": "The model is taking longer than usual",

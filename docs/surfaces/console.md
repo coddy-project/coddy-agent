@@ -220,8 +220,14 @@ the call ends, without counting the complete arguments a second time.
 
 `ctrl+o` shows the latest six lines of the draft, bounded to 1 KiB. For `edit`
 this is `newString`; for `apply_patch` it is the patch text. The preview is not
-an executed result, and other tools do not expose argument previews. Updates
-are limited to five per second per call, with a final flush. The same metadata
+an executed result. Supported tools can also show a bounded preview of their main
+input, such as a command, search query or path, while the model generates it.
+
+![A command being prepared in the console](../assets/console/tool-input-preparing-dark-1280.png)
+
+*The model is still preparing the command; it has not started running.*
+
+Updates are limited to five per second per call, with a final flush. The same metadata
 travels over ACP and HTTP to a remote console. OpenAI-compatible, Anthropic,
 Codex and Devin streams supply argument fragments; a provider without fragments
 still shows the tool name and reports its arguments when complete.
@@ -267,7 +273,9 @@ Top to bottom:
   gate lets run.
 - **Transcript**: user messages in full-width background boxes; assistant
   markdown (headings, bold/italic, inline code, ``` fences with borders,
-  `│ ` quotes, lists, box-drawing tables, OSC 8 links); italic gray thinking
+  `│ ` quotes, lists, box-drawing tables, OSC 8 links); bare `http://` and
+  `https://` URLs in assistant messages are links too. Use Ctrl-click to open
+  links in terminals that support OSC 8; italic gray thinking
   blocks (collapse with `ctrl+t`); tool calls as background-tinted boxes
   (pending → success green tint / error red tint) with a bold title naming
   what the call acts on (`read <path>`, `$ command`, `load_skill <skill>`,
@@ -280,6 +288,11 @@ Top to bottom:
   received, cut at the first of 10 written lines or 600 characters with
   `... (ctrl+o for the whole prompt)`. The child's report lands below it as
   the box body, so the task and the answer read as one block.
+
+![An assistant message with a bare URL rendered as a terminal hyperlink](../assets/console-clickable-link-message-dark-1920.png)
+
+*The plain-text URL is underlined as a clickable terminal link.*
+
 - Generation speed follows the output token count, for example `1.2k tokens · 9.8 tok/s`. Each model call starts a fresh window: 200 tokens with a 50-token step, then 500 tokens with a 100-token step once the call has written 500. While streaming, speed appears at the call's 200th token and stays for the rest of the call, so a call shorter than that shows it only in the finished line. It refreshes every five seconds, including a partial step; a stalled stream keeps the last value. The measurement includes text, reasoning and tool arguments, from the first output delta to the last, and excludes tool execution, permission waits and time to the first token. Live token counts are estimates. When the turn finishes, is cancelled or fails, a caption is saved only if at least one model call has a measurable generation interval. It pairs total output tokens from all calls with the average across measured calls only; reopening the session restores it. Blocking (non-streaming) providers and ACP agent models have no measurable per-model streaming boundaries, so their live output counts have no speed. A streamed call delivered in a single output chunk has no measurable generation interval either: neither its tokens nor its time contribute to the speed average, but its output still counts toward the turn total. With no measurable call interval, live output counters still work, but no speed or persisted generation caption is produced. Speeds below 2 use two decimal places, below 10 one, and 10 or more none.
 - **Status**: braille spinner `⠋⠙⠹...` at 80 ms with a live status line while a
   turn runs. The line leads with the turn's own numbers: how long the turn has
@@ -1013,9 +1026,8 @@ the prompt the child received, and the child's report follows it*
 
 A child's permission request, while its spawning turn is
 still alive, opens the usual modal in the parent chat with the title prefixed
-`[subagent <name>]`. Child sessions are read-only transcripts:
-`-c` never picks one, and a prompt sent to one is refused with a message naming
-the parent session.
+`[subagent <name>]`. `-c` never picks a child session, and a console prompt sent to one is refused with a message naming
+the parent session. The web UI sends text and attachments through a separate route.
 
 ## Hook definition files (`coddy hooks`)
 
@@ -1207,8 +1219,7 @@ which is how the state before a fix is captured beside the state after it.
   `make bench-cli-startup-real` does it on a private copy of the operator's
   `~/.coddy`, MCP servers included, reporting when every server settled and
   which failed (`docs/plans/console-mcp-startup.md` keeps the numbers a
-  change cited). CI runs it in the `cli` job of the Linux test
-  matrix and on `macos-latest` (job `test-macos`, which also runs the platform packages and
+  change cited). CI runs it in the **`Surface end-to-end tests`** job on Linux and on `macos-latest` (job `test-macos`, which also runs the platform packages and
   the console suite on macOS), because the Go suite never opens a pty and the
   console's terminal path is exactly what differs between hosts.
 - MCP servers of every kind on a real pty: `examples/cli/cli_e2e_mcp_servers.py`
@@ -1218,8 +1229,7 @@ which is how the state before a fix is captured beside the state after it.
   over SSE, and serves a scripted model that calls the tool of each in turn.
   It checks the first frame, the four tokens in the answer, what the model
   received from each server, and the four servers listed as connected in
-  `/mcp`. It needs `go` and `npx` on `PATH`; CI runs it in the `cli` job of
-  the Linux test matrix. `features/cli_tui.feature` holds the same story in
+  `/mcp`. It needs `go` and `npx` on `PATH`; CI runs it in the **`Surface end-to-end tests`** job on Linux. `features/cli_tui.feature` holds the same story in
   the Go suite for a program, streamable HTTP and SSE, and
   `features/mcp_tool_calls.feature` runs every kind, `npx` included, through
   a real ReAct turn of the HTTP surface.
@@ -1228,8 +1238,7 @@ which is how the state before a fix is captured beside the state after it.
   the first-use question and the saved `agent.queue_mode`, Tab queueing the
   other mode, `/queue drop` putting a message back into the input, and, once
   the answer is released, the steer message read in the turn and the deferred
-  one answered after it, shown between the two answers. CI runs it in the
-  `cli` job of the Linux test matrix.
+  one answered after it, shown between the two answers. CI runs it in the **`Surface end-to-end tests`** job on Linux.
 - Live e2e: `./examples/test_cli.sh` drives the real binary in a pty
   (pexpect + pyte, Linux-only) against `neuraldeep/qwen3.8-27b` by default —
   see `examples/README.md`.

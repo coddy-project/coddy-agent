@@ -36,7 +36,6 @@ func TestSessionListScanSelection(t *testing.T) {
 		ids    []string
 	}{
 		{"history", func(*session.ListOptions) {}, 1, []string{"sess_example"}},
-		{"subagents", func(o *session.ListOptions) { o.IncludeSubagents = true }, 1, []string{"sess_example"}},
 		{"archived", func(o *session.ListOptions) { o.Archived = session.ArchiveAll }, 2, []string{"sess_example"}},
 		{"cwd", func(o *session.ListOptions) { o.CWD = root }, 2, nil},
 		{"tags", func(o *session.ListOptions) { o.Tags = []string{"work"} }, 2, nil},
@@ -66,7 +65,7 @@ func TestSessionListScanSelection(t *testing.T) {
 			if !reflect.DeepEqual(gotIDs, tt.ids) {
 				t.Fatalf("page IDs = %v, want %v", gotIDs, tt.ids)
 			}
-			global := session.ListOptions{Archived: session.ArchiveExclude, IncludeEmpty: true, IncludeSubagents: true}
+			global := session.ListOptions{Archived: session.ArchiveExclude, IncludeEmpty: true}
 			wantOpts := []session.ListOptions{global}
 			if tt.scans == 2 {
 				wantOpts = append(wantOpts, opts)

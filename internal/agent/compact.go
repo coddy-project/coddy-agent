@@ -263,6 +263,15 @@ func (a *Agent) CompactSession(ctx context.Context, opts CompactOptions) (*Compa
 	if reason, vetoed := a.runPreCompactHooks(ctx, mode, trigger, instructions); vetoed {
 		return nil, fmt.Errorf("%w: %s", ErrCompactionBlocked, reason)
 	}
+	// Keep PreCompact's custom_instructions scoped to this invocation. The
+	// fold and any subsequent merge read the same standing preferences.
+	if standing := strings.TrimSpace(a.cfg.Compaction.Instructions); standing != "" {
+		if once := strings.TrimSpace(instructions); once != "" {
+			instructions = standing + "\n\nFor this compaction specifically:\n" + once
+		} else {
+			instructions = standing
+		}
+	}
 	// An active session goal is what the turns after this one work toward:
 	// the summary keeps the progress on it in the goal's own terms, so the
 	// supervisor's next continuation and the model read the same story. Added

@@ -232,7 +232,7 @@ func openAPISpec() map[string]interface{} {
 					},
 					"responses": map[string]interface{}{
 						"200": map[string]interface{}{
-							"description": "Completed JSON or streamed SSE (when **stream** is true). SSE default lines are OpenAI-style `data: { ... chat.completion.chunk ... }`. Named events: **assistant_images** (`sessionUpdate: assistant_images`, `messageId: msg_<index>`, `images: [{name, mime_type, asset, url, preview_url?}]`; completed native image output belongs to that assistant message and is stored with session assets), **tool_call** (a call the agent behind a model of type acp ran on its own side carries `_meta.coddy.agentTool`: its title names what it works on, and nothing runs it), **tool_call_update** (pending file-writing calls may include `_meta.coddy.toolInputProgress`: `path`, decoded `bytes` and `lines`, raw `argumentBytes`, and a bounded draft `preview`; at most five updates per second per call plus a final flush; this never authorizes execution; a completed call that returned a picture - **read** on an image file, or an MCP tool whose result carried image blocks - carries `_meta.coddy.images` with each picture's `name`, `mime_type`, `asset`, `url` and `preview_url`), **plan**, **token_usage** (completed model-call counters: **`inputTokens`**, **`outputTokens`**, **`totalTokens`**, **`cachedInputTokens`**, and **`reasoningTokens`** - the part of the output the call spent reasoning, when the provider breaks it out), **usage_update** (`used` / `size` for the current context window), **turn_progress** (the running turn's clock and generated tokens: **`startedAt`**, **`elapsedMs`**, **`outputTokens`**, **`estimated`**; the first one, sent as soon as the turn is taken and before it brings in its MCP servers and waits for its model's context window, also carries **`phase: \"preparing\"`**; then sent when the loop starts, at most once a second while a model call streams and after every call, so a client shows the elapsed time alone before the first token and the count after it), **background_wake** (the first frame of a turn nobody typed: background tasks the model started ended with their wake on (**notify_on_finish**, on by default) and the server woke the agent; **`tasks`** lists each with **`id`**, **`kind`**, **`label`**, **`agent`**, **`status`**, **`exitCode`**, **`durationMs`** and **`error`**; the turn's first message is persisted with the same tasks as **`background_wake`**, so no client shows the instruction as a user bubble, live or after a reload - the bundled UI shows nothing in its place, and the task row says **woke_agent**), **session_settings** (the session's whole settings snapshot with its **version** and the **source** of the change, whenever a setting changes during the stream: a leading settings command, the permission dialog's session switch, the model's **switch_model**; a **notice** of what changed only when the agent made the change itself - its **switch_model**, a skill's frontmatter), **session_goal** (the session goal whenever it changes during the stream - set by **/goal**, checked by the supervisor, continued, paused, cleared: **`{goal, version, notice}`** in the shape of **GET /coddy/sessions/{id}/goal**), **goal_turn** (the first frame of a turn the session supervisor started - **`kind`** kickoff, continue, recover, resume or wrapup, **`index`** of **`limit`**, **`objective`**, **`reason`**, **`remaining`**; the turn's first message is persisted with the same marker as **`goal_turn`**, so a client shows a one-line row instead of the instruction text the model reads), **`coddy_meta`** (effective **`metadata`** map last; for agent/plan/ask turns it also carries **`stop_reason`** - `end_turn`, `cancelled`, `max_turns`, ... - so remote clients recover the ACP stop reason, and **`settings_only`** `\"true\"` when the prompt was settings commands only and no turn ran: the notices were the answer, and the transcript keeps nothing of the exchange), then **`[DONE]`**.",
+							"description": "Completed JSON or streamed SSE (when **stream** is true). SSE default lines are OpenAI-style `data: { ... chat.completion.chunk ... }`. Named events: **assistant_images** (`sessionUpdate: assistant_images`, `messageId: msg_<index>`, `images: [{name, mime_type, asset, url, preview_url?}]`; completed native image output belongs to that assistant message and is stored with session assets), **tool_call** (a call the agent behind a model of type acp ran on its own side carries `_meta.coddy.agentTool`: its title names what it works on, and nothing runs it), **tool_call_update** (pending calls may include `_meta.coddy.toolInputProgress.input_preview`, an optional cumulative UTF-8 prefix up to 1 KiB of an allowlisted argument such as a command, query, pattern or path; this display-only text is sent at most five times per second per call plus a final flush. Pending file-writing calls may additionally include `_meta.coddy.toolInputProgress` fields: `path`, decoded `bytes` and `lines`, raw `argumentBytes`, and a bounded draft `preview`; at most five updates per second per call plus a final flush; this never authorizes execution; a completed call that returned a picture - **read** on an image file, or an MCP tool whose result carried image blocks - carries `_meta.coddy.images` with each picture's `name`, `mime_type`, `asset`, `url` and `preview_url`), **plan**, **token_usage** (completed model-call counters: **`inputTokens`**, **`outputTokens`**, **`totalTokens`**, **`cachedInputTokens`**, and **`reasoningTokens`** - the part of the output the call spent reasoning, when the provider breaks it out), **usage_update** (`used` / `size` for the current context window), **turn_progress** (the running turn's clock and generated tokens: **`startedAt`**, **`elapsedMs`**, **`outputTokens`**, **`estimated`**; the first one, sent as soon as the turn is taken and before it brings in its MCP servers and waits for its model's context window, also carries **`phase: \"preparing\"`**; then sent when the loop starts, at most once a second while a model call streams and after every call, so a client shows the elapsed time alone before the first token and the count after it), **background_wake** (the first frame of a turn nobody typed: background tasks the model started ended with their wake on (**notify_on_finish**, on by default) and the server woke the agent; **`tasks`** lists each with **`id`**, **`kind`**, **`label`**, **`agent`**, **`status`**, **`exitCode`**, **`durationMs`** and **`error`**; the turn's first message is persisted with the same tasks as **`background_wake`**, so no client shows the instruction as a user bubble, live or after a reload - the bundled UI shows nothing in its place, and the task row says **woke_agent**), **session_settings** (the session's whole settings snapshot with its **version** and the **source** of the change, whenever a setting changes during the stream: a leading settings command, the permission dialog's session switch, the model's **switch_model**; a **notice** of what changed only when the agent made the change itself - its **switch_model**, a skill's frontmatter), **session_goal** (the session goal whenever it changes during the stream - set by **/goal**, checked by the supervisor, continued, paused, cleared: **`{goal, version, notice}`** in the shape of **GET /coddy/sessions/{id}/goal**), **goal_turn** (the first frame of a turn the session supervisor started - **`kind`** kickoff, continue, recover, resume or wrapup, **`index`** of **`limit`**, **`objective`**, **`reason`**, **`remaining`**; the turn's first message is persisted with the same marker as **`goal_turn`**, so a client shows a one-line row instead of the instruction text the model reads), **`coddy_meta`** (effective **`metadata`** map last; for agent/plan/ask turns it also carries **`stop_reason`** - `end_turn`, `cancelled`, `max_turns`, ... - so remote clients recover the ACP stop reason, and **`settings_only`** `\"true\"` when the prompt was settings commands only and no turn ran: the notices were the answer, and the transcript keeps nothing of the exchange), then **`[DONE]`**.",
 							"content": map[string]interface{}{
 								"application/json": map[string]interface{}{
 									"schema": map[string]interface{}{
@@ -290,13 +290,13 @@ func openAPISpec() map[string]interface{} {
 				"get": map[string]interface{}{
 					"summary": "List persisted chat sessions",
 					"description": "Rows are ordered by **session.json** **updatedAt** (newest first), then **id** when timestamps tie. " +
-						"The envelope's **active_count** is the global number of currently active turns in History's normal eligible scope (not the page or active filters). It counts the turns of chats and of their subagents alike, and excludes archived sessions, scheduler job sessions with their runs and print runs with their children. " +
+						"The envelope's **active_count** is the global number of eligible active parent conversations in History's normal scope (not the page or active filters). Each parent counts once when its own turn is active or it has a running background process or subagent. Archived sessions, scheduler job sessions with their runs and print runs with their children are excluded. " +
 						"**updatedAt** advances when session state is persisted (messages, titles, etc.); loading a snapshot into memory for HTTP does not rewrite it. " +
 						"Bundles created for **scheduler runs** (cron or manual) carry **schedulerRun** metadata and are **hidden** from this list unless **include_scheduler=true**. " +
-						"Child sessions of subagent runs (**subagentRun** metadata, stored inside the parent's bundle) are hidden unless **include_subagents=true**; an included child row carries **subagent** **`{parentSessionId, name, taskId}`** so a client can route back to the parent chat and to the task in its drawer. " +
+						"Only root conversations are listed. Child sessions of subagent runs (**subagentRun** metadata, stored inside the parent's bundle) never become rows; the listing does not enumerate **subagents/** directories. " +
 						"The runs of one-shot print mode (**`coddy -p`**, **origin** **`print`**) are hidden unless **include_print=true** or **origin=print**, and the children they spawned with them. " +
 						"Sessions the operator **archived** are hidden unless **archived** says otherwise, and a row carries **tags**, **archived** / **archivedAt**, **origin** and **pinned** / **pinnedAt** when it has them. " +
-						"A session that holds no message - opened and left without a prompt - is not listed unless it is pinned or its first turn is running; the **all** and **archived** scopes of **POST /coddy/sessions/bulk-delete** still remove it. " +
+						"A session that holds no message - opened and left without a prompt - is not listed unless it is pinned or has an active turn or running background work; the **all** and **archived** scopes of **POST /coddy/sessions/bulk-delete** still remove it. " +
 						"A **pinned** session leads the listing whatever **sort** says - a pin that worked in one order only would not be one - and the pins are ordered among themselves by **pinnedRank**, the order the operator dragged them into, newest pin first until one is dragged. " +
 						"A row inside a git checkout also carries **repoRoot**, the main checkout path shared by its worktrees, so clients can group conversations by project. " +
 						"**sort** and **order** replace the default ordering; they are applied to the whole filtered listing before paging, so page two of a sorted listing continues page one.",
@@ -311,11 +311,6 @@ func openAPISpec() map[string]interface{} {
 						"in":          "query",
 						"schema":      map[string]string{"type": "boolean"},
 						"description": "When true, include scheduler-run session directories in the list.",
-					}, map[string]interface{}{
-						"name":        "include_subagents",
-						"in":          "query",
-						"schema":      map[string]string{"type": "boolean"},
-						"description": "When true, include child sessions spawned by **spawn_agent**; each such row carries **subagent** **`{parentSessionId, name, taskId}`** read from its bundle. The default listing hides them and opens no child bundle.",
 					}, map[string]interface{}{
 						"name":        "include_print",
 						"in":          "query",
@@ -353,8 +348,8 @@ func openAPISpec() map[string]interface{} {
 						"name":   "include_activity",
 						"in":     "query",
 						"schema": map[string]string{"type": "boolean"},
-						"description": "When true, each session row includes **turnActive**, **activitySeq**, **readActivitySeq**, **lastErrorSeq**, **unreadComplete**, **permissionPending**, **questionPending** and **backgroundRunning** for composer UI. **questionPending** is process-local: it is reported only by the Coddy server process that owns the interactive wait. " +
-							"**backgroundRunning** is how many of the session's background tasks are still in flight - detached work outlives the turn that started it, so it can be above zero while **turnActive** is false. " +
+						"description": "When true, each session row includes **turnActive**, **activitySeq**, **readActivitySeq**, **lastErrorSeq**, **unreadComplete**, **permissionPending**, **questionPending** and **backgroundRunning** for composer UI. **turnActive** describes only the session's own turn. **questionPending** is process-local: it is reported only by the Coddy server process that owns the interactive wait. " +
+							"**backgroundRunning** is how many of the session's background processes and delegated subagent runs are still in flight - detached work outlives the turn that started it, so it can be above zero while **turnActive** is false. " +
 							"System tasks (the runtime's own children) and finished tasks are not counted.",
 					}, map[string]interface{}{
 						"name":   "include_stats",
@@ -367,7 +362,7 @@ func openAPISpec() map[string]interface{} {
 					}),
 					"responses": map[string]interface{}{
 						"200": map[string]interface{}{
-							"description": "Paged session identifiers with a global active turn count",
+							"description": "Paged session identifiers with a global count of active parent conversations",
 							"content": map[string]interface{}{
 								"application/json": map[string]interface{}{
 									"schema": map[string]interface{}{
@@ -391,7 +386,7 @@ func openAPISpec() map[string]interface{} {
 											}},
 											"nextCursor":   map[string]interface{}{"type": "string", "nullable": true},
 											"hasMore":      map[string]string{"type": "boolean"},
-											"active_count": map[string]string{"type": "integer", "minimum": "0", "description": "Currently active turns in the normal History scope, independent of pagination and filters."},
+											"active_count": map[string]string{"type": "integer", "minimum": "0", "description": "Eligible active parent conversations in the normal History scope, each counted once for its own active turn or any running background process or subagent, independent of pagination and filters."},
 										},
 									},
 								},
@@ -1458,6 +1453,50 @@ func openAPISpec() map[string]interface{} {
 					"responses": map[string]interface{}{
 						"200": map[string]interface{}{"description": "Outcome recorded"},
 						"400": errorResponseRef(),
+					},
+				},
+			},
+			"/coddy/sessions/{id}/subagent-message": map[string]interface{}{
+				"post": map[string]interface{}{
+					"summary":     "Send operator text or attachments directly to a delegated child",
+					"description": "Queues text and/or attachments as steering for a locally running child, or resumes a finished child in the same transcript through its original parent's restricted runner. Resume startup is limited to 30 seconds; a disconnect or deadline before admission cancels startup. Once admitted, the child runs independently of the request. Generic prompt APIs still reject child sessions. Text is not interpreted as session settings. A stopped turn can discard unread steering. Attachments are copied into child session assets. PNG, JPEG, GIF, and WebP images require a multimodal child model. SVG is handled as text.",
+					"parameters": []interface{}{map[string]interface{}{
+						"name": "id", "in": "path", "required": true, "schema": map[string]string{"type": "string"},
+					}},
+					"requestBody": map[string]interface{}{"required": true, "content": map[string]interface{}{
+						"application/json": map[string]interface{}{"schema": map[string]interface{}{
+							"type": "object", "additionalProperties": false,
+							"anyOf": []interface{}{
+								map[string]interface{}{"required": []string{"text"}, "properties": map[string]interface{}{"text": map[string]interface{}{"pattern": `\S`}}},
+								map[string]interface{}{"required": []string{"attachments"}, "properties": map[string]interface{}{"attachments": map[string]interface{}{"minItems": 1}}},
+							},
+							"properties": map[string]interface{}{
+								"text": map[string]interface{}{"type": "string", "maxLength": 32768, "description": "At most 32768 bytes. Required if no attachments are supplied."},
+								"attachments": map[string]interface{}{
+									"type": "array", "maxItems": maxChildAttachments, "description": "At most 4 MiB decoded per file and 8 MiB decoded in total.",
+									"items": map[string]interface{}{
+										"type": "object", "required": []string{"name", "mimeType", "data"}, "additionalProperties": false,
+										"properties": map[string]interface{}{
+											"name":     map[string]interface{}{"type": "string", "minLength": 1, "maxLength": 128, "description": "Safe basename, at most 128 UTF-8 bytes: Unicode letters, marks and numbers, ASCII spaces, dots, underscores, hyphens and parentheses. No leading or trailing spaces or dots, paths, or Windows device names."},
+											"mimeType": map[string]interface{}{"type": "string", "description": "Media type without parameters."},
+											"data":     map[string]interface{}{"type": "string", "format": "byte", "description": "Nonempty standard base64 bytes. No file paths, URLs, or data URI prefix."},
+										},
+									},
+								},
+							},
+						}},
+					}},
+					"responses": map[string]interface{}{
+						"202": map[string]interface{}{"description": "Steering queued or a detached restricted turn admitted.", "content": map[string]interface{}{
+							"application/json": map[string]interface{}{"schema": map[string]interface{}{
+								"type": "object", "required": []string{"status", "session_id", "task_id"},
+								"properties": map[string]interface{}{
+									"status":     map[string]interface{}{"type": "string", "enum": []string{"steered", "resumed"}},
+									"session_id": map[string]string{"type": "string"}, "task_id": map[string]string{"type": "string"},
+								},
+							}},
+						}},
+						"400": errorResponseRef(), "404": errorResponseRef(), "409": errorResponseRef(),
 					},
 				},
 			},
@@ -2954,7 +2993,8 @@ func openAPISpec() map[string]interface{} {
 			"/coddy/sessions/{id}/messages": map[string]interface{}{
 				"get": map[string]interface{}{
 					"summary": "Read conversation transcript",
-					"description": "Top-level **model** is the effective YAML backend for this session (**`selectedModelId`** when set, else configured **`agent.model`**). **selectedModelId** echoes the stored session override (may be empty). **mode** reports the session profile (`agent`, `plan`, or `ask`) so remote clients restore it on load. **settings** is the whole settings snapshot of the session (**model**, **reasoning**, **reasoningChoices**, **serviceTier**, **serviceTierChoices**, **toolset** and **toolsetChoices** (only while the configuration has **`toolsets`**), **mode**, **permissionMode**, **configuredPermissionMode**, **overrides**, **version**), the same one **event: session_settings** carries: a composer mirrors it and names its **version** as **`metadata.settingsVersion`** when it sends. **uiLog** holds a **notice** row for a settings change the agent made itself (the model's **switch_model**, a skill's frontmatter); a change the user made - a command, **PATCH**, the permission dialog - leaves none, and the rows a session saved by an earlier version holds for such changes are not returned. Assistant rows in **messages** may include **`model`** (YAML selector used for that reply). User rows with uploaded files include **`files`** metadata, and a tool row carries in **`files`** the pictures its call showed the model (**`read`** on an image file); persisted images carry a session-scoped **`preview_url`** (the bounded thumbnail) and, while the asset is still in the bundle, **`url`** for the original bytes a preview card opens enlarged. " +
+					"description": "Every successful response carries a top-level **title** string: the pinned conversation title, or the title derived from the full transcript if none is pinned. It is empty if the conversation has no title. The value is independent of paging and is returned for archived sessions and sessions not in the History list. " +
+						"Top-level **model** is the effective YAML backend for this session (**`selectedModelId`** when set, else configured **`agent.model`**). **selectedModelId** echoes the stored session override (may be empty). **mode** reports the session profile (`agent`, `plan`, or `ask`) so remote clients restore it on load. **settings** is the whole settings snapshot of the session (**model**, **reasoning**, **reasoningChoices**, **serviceTier**, **serviceTierChoices**, **toolset** and **toolsetChoices** (only while the configuration has **`toolsets`**), **mode**, **permissionMode**, **configuredPermissionMode**, **overrides**, **version**), the same one **event: session_settings** carries: a composer mirrors it and names its **version** as **`metadata.settingsVersion`** when it sends. **uiLog** holds a **notice** row for a settings change the agent made itself (the model's **switch_model**, a skill's frontmatter); a change the user made - a command, **PATCH**, the permission dialog - leaves none, and the rows a session saved by an earlier version holds for such changes are not returned. Assistant rows in **messages** may include **`model`** (YAML selector used for that reply). User rows with uploaded files include **`files`** metadata, and a tool row carries in **`files`** the pictures its call showed the model (**`read`** on an image file); persisted images carry a session-scoped **`preview_url`** (the bounded thumbnail) and, while the asset is still in the bundle, **`url`** for the original bytes a preview card opens enlarged. " +
 						"**user** and **assistant** rows may include **created_at** (RFC3339 UTC) when the server appended that message to history. " +
 						"A **user** row that opened a turn nobody typed - finished background tasks the model started woke the agent (**notify_on_finish**, on by default) - carries **`background_wake`** **`{tasks: [{id, kind, label, agent, status, exit_code, duration_ms, error}]}`**; its **content** is the instruction the model read, and a UI does not render the row as a message from the user (the bundled UI shows nothing for it: the turn reads as the agent carrying on). A **user** row the session supervisor opened a goal turn with carries **`goal_turn`** **`{kind, index, limit, objective, reason, remaining}`**; a UI shows it as a one-line goal row, not as a message from the user. The answer also carries **goal**, the session goal in the shape of **GET /coddy/sessions/{id}/goal**, and, while the session keeps a todo checklist, **todoPlan** **`[{content, status, priority}]`**, the list **GET /coddy/sessions/{id}/plan** returns, in its order (the bundled UI shows it under the newest message; a session without a list carries no key). " +
 						"An **assistant** row a model of type acp wrote carries **`agent_tools`** **`[{id, title, kind, status, input, output, output_lines}]`**, the tool calls the agent behind it ran on its own side: a UI draws them as tool rows (the bundled UI puts them before the row's text), and the whole output of each is **GET /coddy/sessions/{id}/tool-calls/{toolCallId}**. " +
@@ -2962,7 +3002,7 @@ func openAPISpec() map[string]interface{} {
 						"**uiLog** (optional) lists UI-only rows such as persisted LLM/request errors and generation summaries (**generation** with **outputTokens**, **tokensPerSecond** and **elapsedMs**, how long the turn ran) keyed by **userTurnIndex**; these are not part of **messages** and are not sent to the model. " +
 						"**messagesRev** is the revision of the history these **messages** were read at; pass it to **GET /coddy/sessions/{id}/composer-stream** as **`?since_rev=`** to be replayed only the frames of a running turn this transcript does not already hold. " +
 						"Immediately after **POST /coddy/sessions/{id}/cancel**, the returned **messages** list can briefly omit or shorten the in-progress **assistant** row compared to what was already streamed; UIs that keep a local shadow should merge when the server snapshot is a strict prefix of on-screen rows. " +
-						"For a child session spawned by **spawn_agent** the payload also carries **readOnly** **true** and **subagent** **`{parentSessionId, name, taskId}`**: the transcript is served from the live child while it runs and from its bundle afterwards, and no route accepts a prompt for it (**409**), so a UI replaces the composer with a notice linking to the parent chat. " +
+						"For a child session spawned by **spawn_agent** the payload also carries **readOnly** **true** and **subagent** **`{parentSessionId, name, taskId}`**: the transcript is served from the live child while it runs and from its bundle afterwards, and generic prompt routes still refuse it (**409**). The subagent block also carries boolean **directMessage**: when true the dedicated **subagent-message** route accepts text and attachments subject to run admission. " +
 						"**Paged reads.** Without **limit**, **before** or **from** the whole history is returned. **`?limit=N`** returns a page of about **N** messages ending at **before** (default: the end of the history); **`?limit=N&before=K`** is the page before a window that starts at message **K**; **`?from=K`** re-reads a window from message **K** to **before** or the end (it cannot be combined with **limit**); **before** alone is refused, since it would read the whole prefix. A page never splits a tool step - a start or an end that falls on a tool result moves back to the assistant message that issued the call - and with **limit** it starts at the prompt of its turn when one lies within half a page, so consecutive pages join without a gap or an overlap. Positions past the history are clamped; a value that is not a non-negative integer, or a **limit** outside 1..1000, is **400**. " +
 						"Every read carries **window** **`{offset, total, turnsBefore, userRowsBefore}`**: **offset** is the index of the first returned message and **total** the length of the history; **turnsBefore** counts the user messages before the page that are not compaction summaries (a prompt's **userMessageIndex** for **POST /coddy/sessions/{id}/rewind** is **turnsBefore** plus its position among the page's prompts) and **userRowsBefore** counts every user-role message before it (the numbering of **uiLog** **userTurnIndex**). **uiLog** holds only the rows of the page: a row stamped with turn **t** sits before the **t**-th user-role message (0-based), or at the end of the history, and a row on the boundary between two pages opens the newer one, so the newest page still shows what ended the turn before it. " +
 						"**rewindUndo** **`{userMessageIndex}`** is present while the last rewind can be taken back with **POST /coddy/sessions/{id}/rewind/undo**; **userMessageIndex** names the prompt that was edited.",
@@ -2974,7 +3014,7 @@ func openAPISpec() map[string]interface{} {
 						map[string]interface{}{"name": "from", "in": "query", "required": false, "description": "Message index a window starts at, read to **before** or the end; not with **limit**.", "schema": map[string]interface{}{"type": "integer", "minimum": 0}},
 					},
 					"responses": map[string]interface{}{
-						"200": map[string]interface{}{"description": "OpenAI-shaped messages payload with its **window**"},
+						"200": map[string]interface{}{"description": "OpenAI-shaped messages payload with its **title** and **window**"},
 						"400": errorResponseRef(),
 						"404": errorResponseRef(),
 						"503": errorResponseRef(),

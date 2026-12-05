@@ -586,6 +586,7 @@ type subagentRun struct {
 	childID string
 	taskID  string
 	prompt  string
+	parts   []acp.ImagePartRef
 	// out is the task's output sink; the parent writes where the memory
 	// report went into it.
 	out io.Writer
@@ -691,6 +692,14 @@ func (a *Agent) canSpawnInMode(mode string) bool {
 func (a *Agent) applySubagentEnv(env *tools.Env, mode string) {
 	env.SubagentDepth = a.subagentDepth()
 	env.WakeableSession = a.subagent == nil
+	a.applySiblingEnv(env)
+	if a.canSteerOwnSubagent(mode) {
+		env.SteerSubagent = func(ctx context.Context, id, text string, files []string) error {
+			return a.steerOwnSubagent(ctx, mode, id, text, files)
+		}
+	} else {
+		env.SteerSubagent = nil
+	}
 	if a.canSpawnInMode(mode) {
 		env.SpawnAgent = func(ctx context.Context, req tooling.SpawnRequest) (string, error) {
 			return a.spawnSubagentInMode(ctx, req, mode)
@@ -790,12 +799,12 @@ func (a *Agent) subagentAllows(name string) bool {
 	return false
 }
 
-// parentToolNames lists every tool name this session could call right now,
-// MCP tools included: the set a child's effective set is intersected with.
+// parentToolNames lists the candidates a child may inherit, including MCP
+// and sibling-only tools. The child's own definition still narrows this set.
 func (a *Agent) parentToolNames(mode string) []string {
 	// Before the parent's model lists: those bound what the parent is shown,
 	// and the child is narrowed by the lists of the model it runs on instead.
-	defs := a.sessionToolDefinitions(mode)
+	defs := a.inheritableToolDefinitions(mode)
 	names := make([]string, 0, len(defs))
 	for _, d := range defs {
 		names = append(names, d.Name)
@@ -840,10 +849,44 @@ func (a *Agent) spawnSubagentInMode(ctx context.Context, req tooling.SpawnReques
 	// session (issue #389); everything below decides it like a new spawn,
 	// against the definition as it is now.
 	var resumed *resumeTarget
+	unlockResume := func() {}
+	resumeLockTransferred := false
+	defer func() {
+		if !resumeLockTransferred {
+			unlockResume()
+		}
+	}()
+	operator, _ := ctx.Value(operatorSubagentResumeKey{}).(*operatorSubagentResume)
+	previousTask := ""
+	if operator != nil {
+		previousTask = operator.previousTask
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
+	}
 	if ref := strings.TrimSpace(req.Resume); ref != "" {
-		target, err := a.findResumeTarget(ref, req.Agent)
+		target, err := a.findResumeTarget(ref, req.Agent, previousTask)
 		if err != nil {
 			return "", err
+		}
+		if locker, ok := rt.(interface {
+			LockSubagentResume(context.Context, string, string, string, string) (context.Context, func(), error)
+		}); ok {
+			lockedCtx, unlock, err := locker.LockSubagentResume(ctx, a.state.GetID(), target.childID, req.Agent, previousTask)
+			if err != nil {
+				return "", err
+			}
+			ctx, unlockResume = lockedCtx, unlock
+			// Another owner could have completed a run before we got the lock.
+			target, err = a.findResumeTarget(ref, req.Agent, previousTask)
+			if err != nil {
+				return "", err
+			}
+		} else if operator != nil {
+			return "", fmt.Errorf("this runtime does not support locked subagent resumes")
+		}
+		if operator != nil && (target.taskID != operator.previousTask || target.status == bgtask.StatusOrphaned) {
+			return "", fmt.Errorf("the subagent run changed or its owner is unavailable")
 		}
 		resumed = target
 	}
@@ -868,6 +911,9 @@ func (a *Agent) spawnSubagentInMode(ctx context.Context, req tooling.SpawnReques
 	// the guides of the memory roots instead of the definition. Only a
 	// build with the memory tag runs one.
 	memChild := def.Builtin && def.Name == session.SubagentKindMemory
+	if operator != nil && memChild {
+		return "", fmt.Errorf("memory subagents do not support direct messages")
+	}
 	if memChild {
 		if err := a.memorySpawnCheck(cfg); err != nil {
 			return "", err
@@ -920,7 +966,7 @@ func (a *Agent) spawnSubagentInMode(ctx context.Context, req tooling.SpawnReques
 
 	exclusions := append([]string(nil), subagentMandatoryExclusions...)
 	if childDepth > maxDepth || (childDepth == maxDepth && len(childSpawns) == 0) {
-		exclusions = append(exclusions, tools.ToolSpawnAgent)
+		exclusions = append(exclusions, tools.ToolSpawnAgent, tools.ToolSubagentSteer)
 	}
 	var effective []string
 	connectMCP := false
@@ -998,6 +1044,34 @@ func (a *Agent) spawnSubagentInMode(ctx context.Context, req tooling.SpawnReques
 		}
 	}
 
+	var parts []acp.ImagePartRef
+	if operator != nil {
+		parts = operator.parts
+	} else if len(req.Files) > 0 {
+		if memChild {
+			return "", fmt.Errorf("memory subagents do not support attachments")
+		}
+		if a.state.GetPersistedSessionDir() == "" {
+			return "", fmt.Errorf("child attachments require session persistence")
+		}
+		var err error
+		parts, err = a.readSubagentTransferFiles(ctx, mode, req.Files)
+		if err != nil {
+			return "", err
+		}
+	}
+	if err := session.CheckSubagentParts(cfg, model, parts); err != nil {
+		return "", err
+	}
+	if operator != nil || len(parts) > 0 {
+		rm, err := cfg.ResolveLLM(model)
+		if err != nil {
+			return "", err
+		}
+		if rm.ProviderType == "acp" {
+			return "", fmt.Errorf("ACP-backed subagents do not support restricted resume")
+		}
+	}
 	parentID := a.state.GetID()
 	childID := session.NewSessionID()
 	if resumed != nil {
@@ -1012,6 +1086,10 @@ func (a *Agent) spawnSubagentInMode(ctx context.Context, req tooling.SpawnReques
 		return "", fmt.Errorf("spawn of subagent %q blocked by hook: %s", def.Name, reason)
 	} else if contextText != "" {
 		prompt = contextText + "\n\n" + req.Prompt
+	}
+
+	if operator != nil && ctx.Err() != nil {
+		return "", ctx.Err()
 	}
 
 	// The cap is process-wide and follows the live configuration, not the
@@ -1059,6 +1137,13 @@ func (a *Agent) spawnSubagentInMode(ctx context.Context, req tooling.SpawnReques
 	timeout := subagents.ResolveTimeoutSeconds(req.TimeoutSeconds, def.TimeoutSeconds, req.ExpectedSeconds, cfg.Subagents.EffectiveDefaultTimeoutSeconds())
 
 	arbiter := acquireArbiter(parentID)
+	turnCtx := ctx
+	if operator != nil {
+		// No parent prompt stream owns permission requests from this run.
+		var end context.CancelFunc
+		turnCtx, end = context.WithCancel(ctx)
+		end()
+	}
 	relay := &permissionRelay{
 		parent:              a.server,
 		parentSessionID:     parentID,
@@ -1066,7 +1151,7 @@ func (a *Agent) spawnSubagentInMode(ctx context.Context, req tooling.SpawnReques
 		agentName:           def.Name,
 		broker:              a.detachedPermissions,
 		childPermissionMode: childPerm,
-		turnCtx:             ctx,
+		turnCtx:             turnCtx,
 		arbiter:             arbiter,
 	}
 	modelNote := ""
@@ -1115,10 +1200,12 @@ func (a *Agent) spawnSubagentInMode(ctx context.Context, req tooling.SpawnReques
 		// guides of the memory roots ahead of the task.
 		a.memorySpawnSpec(cfg, &spec, &prompt, parentMode, a.state.EffectiveModelID(cfg))
 	}
+	resumeLockTransferred = true // launchChildRun also cleans up on pool refusal.
 	snap, run, err := a.launchChildRun(ctx, rt, childLaunch{
 		spec:            spec,
 		def:             def,
 		prompt:          prompt,
+		parts:           parts,
 		parentMode:      mode,
 		label:           label,
 		timeoutSeconds:  timeout,
@@ -1132,6 +1219,7 @@ func (a *Agent) spawnSubagentInMode(ctx context.Context, req tooling.SpawnReques
 		cleanup: func() {
 			releaseArbiter(parentID)
 			release()
+			unlockResume()
 		},
 	})
 	if err != nil {
@@ -1144,6 +1232,10 @@ func (a *Agent) spawnSubagentInMode(ctx context.Context, req tooling.SpawnReques
 		return "", err
 	}
 
+	if operator != nil {
+		operator.started = snap
+		close(operator.ready)
+	}
 	if !background {
 		// Wait for the task, not merely for the run: the handle closes when
 		// the child's goroutine is done, but the pool records the terminal
@@ -1190,6 +1282,7 @@ type childLaunch struct {
 	def *subagents.Definition
 	// prompt is the child's task text.
 	prompt string
+	parts  []acp.ImagePartRef
 	// parentMode is the mode the launching turn was admitted in.
 	parentMode string
 	// label is the task label and the child session title.
@@ -1235,6 +1328,16 @@ func (a *Agent) launchChildRun(ctx context.Context, rt SubagentRuntime, l childL
 		base = context.WithoutCancel(ctx)
 	}
 	runCtx, cancel := context.WithCancel(base)
+	stopStartupCancel := func() bool { return false }
+	if operator, _ := ctx.Value(operatorSubagentResumeKey{}).(*operatorSubagentResume); operator != nil {
+		// A request only owns startup. After the admission gate succeeds,
+		// neither its disconnect nor the startup deadline can stop this run.
+		stopStartupCancel = context.AfterFunc(operator.request, func() {
+			if operator.refuse(operator.request.Err()) {
+				cancel()
+			}
+		})
+	}
 	handle := &subagentHandle{cancel: cancel, done: make(chan struct{})}
 	if l.relay != nil {
 		l.relay.childCtx = runCtx
@@ -1246,6 +1349,7 @@ func (a *Agent) launchChildRun(ctx context.Context, rt SubagentRuntime, l childL
 		resumable:  !l.system,
 		childID:    childID,
 		prompt:     l.prompt,
+		parts:      l.parts,
 		parentMode: l.parentMode,
 		handle:     handle,
 		startedAt:  time.Now(),
@@ -1255,6 +1359,7 @@ func (a *Agent) launchChildRun(ctx context.Context, rt SubagentRuntime, l childL
 	var finishOnce sync.Once
 	finish := func() {
 		finishOnce.Do(func() {
+			stopStartupCancel()
 			// A resumed run that never took the child over - another run of
 			// it still holds the session - owns nothing of it: that run
 			// settles and retires the child itself.
@@ -1307,6 +1412,11 @@ func (a *Agent) launchChildRun(ctx context.Context, rt SubagentRuntime, l childL
 		Agent:           agentInfo,
 	}
 	snap, err := pool.Launch(spec, func(taskID string, out io.Writer) (bgtask.Handle, error) {
+		if operator, _ := ctx.Value(operatorSubagentResumeKey{}).(*operatorSubagentResume); operator != nil {
+			if err := operator.request.Err(); err != nil {
+				return nil, err
+			}
+		}
 		run.taskID = taskID
 		run.out = out
 		if l.relay != nil {
@@ -1345,7 +1455,11 @@ func (a *Agent) launchChildRun(ctx context.Context, rt SubagentRuntime, l childL
 func (a *Agent) executeSubagentRun(ctx context.Context, rt SubagentRuntime, run *subagentRun, spec session.SubagentSpec, out io.Writer, finish func()) {
 	var onStop func(status, report string, turns int)
 	if !run.system {
+		operator, _ := ctx.Value(operatorSubagentResumeKey{}).(*operatorSubagentResume)
 		onStop = func(status, report string, turns int) {
+			if operator != nil && !operator.admitted() {
+				return
+			}
 			a.runSubagentStopHooks(context.WithoutCancel(ctx), run.parentMode, run.displayName(), run.childID, run.taskID, status, report, turns)
 		}
 	}
@@ -1358,6 +1472,20 @@ func (a *Agent) executeSubagentRun(ctx context.Context, rt SubagentRuntime, run 
 // created cancels the creation through the run context. onStop, when set,
 // sees the outcome before the report is written to the sink.
 func executeChildRun(ctx context.Context, rt SubagentRuntime, run *subagentRun, spec session.SubagentSpec, out io.Writer, finish func(), log *slog.Logger, onStop func(status, report string, turns int)) {
+	if operator, _ := ctx.Value(operatorSubagentResumeKey{}).(*operatorSubagentResume); operator != nil {
+		// Never propagate the launch receipt into later delegations by the child.
+		ctx = context.WithValue(ctx, operatorSubagentResumeKey{}, (*operatorSubagentResume)(nil))
+		ctx = session.WithSubagentTurnAdmission(ctx, operator.admit)
+		defer func() {
+			err := run.err
+			if err == nil {
+				err = fmt.Errorf("the restricted child turn was not admitted")
+			}
+			operator.refuse(err)
+		}()
+	} else if run.def != nil && !run.system {
+		ctx = session.WithModelAuthoredSubagentPrompt(ctx)
+	}
 	if log == nil {
 		log = slog.Default()
 	}
@@ -1403,6 +1531,16 @@ func executeChildRun(ctx context.Context, rt SubagentRuntime, run *subagentRun, 
 	run.mu.Unlock()
 
 	prompt := []acp.ContentBlock{{Type: acp.ContentTypeText, Text: run.prompt}}
+	if len(run.parts) > 0 {
+		if st.GetPersistedSessionDir() == "" {
+			run.mu.Lock()
+			run.status = "failed"
+			run.err = fmt.Errorf("child attachments require session persistence")
+			run.mu.Unlock()
+			return
+		}
+		ctx = session.WithSubagentTurnParts(ctx, run.parts)
+	}
 	res, err := rt.RunSubagentTurn(ctx, run.childID, prompt, run.sender)
 
 	run.mu.Lock()
@@ -1460,6 +1598,8 @@ const errCreateChildSession = "create subagent session"
 // continues: the child session that keeps its transcript and what the task
 // rows recorded about it.
 type resumeTarget struct {
+	taskID  string
+	status  bgtask.Status
 	childID string
 	// model is the model the child's latest run worked on.
 	model string
@@ -1474,7 +1614,7 @@ type resumeTarget struct {
 // delegation to the named subagent qualifies. A run of the child still in
 // flight is refused, and so is the runtime's own memory child, whose rows say
 // so; a child of another session is never among these rows at all.
-func (a *Agent) findResumeTarget(ref, agentName string) (*resumeTarget, error) {
+func (a *Agent) findResumeTarget(ref, agentName, previousTask string) (*resumeTarget, error) {
 	parentID := a.state.GetID()
 	sd := strings.TrimSpace(a.state.GetPersistedSessionDir())
 	rows := a.backgroundPool(sd).SessionTasks(parentID, sd)
@@ -1503,9 +1643,17 @@ func (a *Agent) findResumeTarget(ref, agentName string) (*resumeTarget, error) {
 		if !row.Status.Finished() {
 			return nil, fmt.Errorf("spawn_agent: subagent %s is still running as task %s; wait for it with background_wait or stop it with background_stop before you resume it", row.Agent.Name, row.ID)
 		}
+		// For operator resumes, use the task recorded in the transcript. A
+		// refused startup can leave a newer task row without a new prompt.
+		if previousTask != "" && row.ID != previousTask {
+			continue
+		}
 		if latest == nil || row.StartedAt.After(latest.StartedAt) {
 			latest = row
 		}
+	}
+	if latest == nil {
+		return nil, fmt.Errorf("the task recorded in the subagent transcript is unavailable")
 	}
 	if name := latest.Agent.Name; name != agentName {
 		return nil, fmt.Errorf("spawn_agent: %s is a run of subagent %q, not %q; pass agent %q to resume it", ref, name, agentName, name)
@@ -1533,7 +1681,7 @@ func (a *Agent) findResumeTarget(ref, agentName string) (*resumeTarget, error) {
 		return nil, fmt.Errorf("spawn_agent: the transcript of subagent %s (session %s) is not on disk: its run never got its session, or the session was deleted since; start a new subagent for the task", latest.Agent.Name, childID)
 	}
 	return &resumeTarget{
-		childID: childID, model: latest.Agent.Model,
+		childID: childID, model: latest.Agent.Model, taskID: latest.ID, status: latest.Status,
 		cwd: was, worktree: strings.TrimSpace(latest.Agent.Worktree),
 	}, nil
 }
