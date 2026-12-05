@@ -260,13 +260,9 @@ func (a *App) applyLoopMessage(msg updateMsg) {
 		a.curAssistant = nil
 		// Title is the plain tool name (internal/agent/react.go). The status line says the
 		// phase and nothing else, so it is complete here: the arguments that follow on the
-		// in_progress update are the tool box's, not the line's. A file tool announces
-		// itself long before it names a path, so it says so while they stream.
-		verb := statusVerbForTool(u.Title)
-		if isWritingTool(u.Title) {
-			verb = "Generating file arguments"
-		}
-		a.setStatus(newWorkingStatus(verb, u.ToolCallID))
+		// in_progress update are the tool box's, not the line's. Nothing executes while
+		// the arguments stream, so the line prepares rather than runs.
+		a.setStatus(newWorkingStatus(preparingVerbForTool(u.Title, a.lang), u.ToolCallID))
 	case acp.ToolCallStatusUpdate:
 		tb, ok := a.toolBoxes[u.ToolCallID]
 		if !ok {
@@ -409,11 +405,22 @@ func (a *App) applyToolStatus(tb *toolBox, u acp.ToolCallStatusUpdate) {
 	switch u.Status {
 	case "pending":
 		if coddy, ok := u.Meta["coddy"].(map[string]interface{}); ok {
-			if pv, ok := coddy["toolInputProgress"].(map[string]interface{}); ok && isWritingTool(tb.name) && tb.status == "pending" {
-				path, _ := pv["path"].(string)
-				draft, _ := pv["preview"].(string)
-				tb.SetInputProgress(path, draft, intFromAny(pv["bytes"]), intFromAny(pv["lines"]), intFromAny(pv["argumentBytes"]))
-				a.setStatus(newWorkingStatus("Generating file arguments", path))
+			if pv, ok := coddy["toolInputProgress"].(map[string]interface{}); ok && tb.status == "pending" {
+				// input_preview is the human-readable snapshot of the
+				// arguments streamed so far. A writing tool keeps it out:
+				// for those it is the path, which the draft row already
+				// names, and the content draft says more.
+				if !isWritingTool(tb.name) {
+					if inputPreview, _ := pv["input_preview"].(string); inputPreview != "" {
+						tb.SetInputArgsPreview(inputPreview)
+					}
+				}
+				if isWritingTool(tb.name) {
+					path, _ := pv["path"].(string)
+					draft, _ := pv["preview"].(string)
+					tb.SetInputProgress(path, draft, intFromAny(pv["bytes"]), intFromAny(pv["lines"]), intFromAny(pv["argumentBytes"]))
+				}
+				a.setStatus(newWorkingStatus(preparingVerbForTool(tb.name, a.lang), u.ToolCallID))
 			}
 		}
 	case "in_progress":

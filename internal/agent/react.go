@@ -1412,12 +1412,48 @@ func (a *Agent) runReActLoop(
 			// the arguments can take seconds to stream, and without the row the
 			// transcript stands still with nothing but a Stop button. The row is
 			// keyed by the call id, so the complete call updates it in place.
+			announce := chunk.ToolCall
+			if announce == nil {
+				announce = chunk.ToolCallNamed
+			}
+			if announce == nil {
+				announce = chunk.ToolCallDelta
+			}
+			if announce != nil && announce.Name != "" && announced[strings.TrimSpace(announce.ID)] == "" {
+				streamedAny = true
+				maybeMarkReasonEnd(now)
+				stopFirstTokenTimer()
+				id := strings.TrimSpace(announce.ID)
+				announced[id] = announce.Name
+				if st := sessionStatePtr(a.state); st != nil {
+					if sd := strings.TrimSpace(st.GetPersistedSessionDir()); sd != "" && id != "" {
+						_ = session.WriteToolCallMeta(sd, announce.ID, session.ToolCallMeta{
+							ToolCallID: id,
+							Name:       announce.Name,
+							Kind:       session.ToolKind(announce.Name),
+							Status:     "pending",
+						})
+					}
+				}
+				_ = a.server.SendSessionUpdate(sessionID, acp.ToolCallUpdate{
+					SessionUpdate: acp.UpdateTypeToolCall,
+					ToolCallID:    announce.ID,
+					Title:         announce.Name, // plain name, no "Calling: " prefix
+					Name:          announce.Name,
+					Kind:          session.ToolKind(announce.Name),
+					Status:        "pending",
+				})
+			}
 			if tc := chunk.ToolCallDelta; tc != nil {
 				streamedAny = true
 				stopFirstTokenTimer()
 				p := inputProgress[tc.ID]
 				if p == nil {
-					p = newToolInputProgress(tc.Name)
+					name := tc.Name
+					if announcedName := announced[strings.TrimSpace(tc.ID)]; announcedName != "" {
+						name = announcedName
+					}
+					p = newToolInputProgress(name)
 					inputProgress[tc.ID] = p
 				}
 				p.add(tc.InputJSON)
@@ -1438,48 +1474,29 @@ func (a *Agent) runReActLoop(
 						a.progress.streamedRunes(missing, now)
 					}
 					a.progress.streamed(tc.Name, now)
-					if u := p.update(tc.ID, now, true); u != nil {
-						_ = a.server.SendSessionUpdate(sessionID, *u)
-					}
 				}
-			}
-			announce := chunk.ToolCall
-			if announce == nil {
-				announce = chunk.ToolCallNamed
-			}
-			if announce != nil && announce.Name != "" {
-				streamedAny = true
-				maybeMarkReasonEnd(now)
-				stopFirstTokenTimer()
-				id := strings.TrimSpace(announce.ID)
-				if id != "" && announced[id] != "" {
-					return
-				}
-				announced[id] = announce.Name
-				if st := sessionStatePtr(a.state); st != nil {
-					if sd := strings.TrimSpace(st.GetPersistedSessionDir()); sd != "" && strings.TrimSpace(announce.ID) != "" {
-						_ = session.WriteToolCallMeta(sd, announce.ID, session.ToolCallMeta{
-							ToolCallID: strings.TrimSpace(announce.ID),
-							Name:       announce.Name,
-							Kind:       session.ToolKind(announce.Name),
-							Status:     "pending",
-						})
-					}
-				}
-				_ = a.server.SendSessionUpdate(sessionID, acp.ToolCallUpdate{
-					SessionUpdate: acp.UpdateTypeToolCall,
-					ToolCallID:    announce.ID,
-					Title:         announce.Name, // plain name, no "Calling: " prefix
-					Name:          announce.Name,
-					Kind:          session.ToolKind(announce.Name),
-					Status:        "pending",
-				})
 			}
 		})
 		latency.finish(ctx)
 		if response != nil {
 			response.ToolCalls = callIDs.calls(response.ToolCalls)
 			response.CutToolCall = callIDs.retag(response.CutToolCall)
+			// Flush the last draft before permission or execution. Some providers
+			// include a suffix only in the completed arguments, not in deltas.
+			if streamErr == nil {
+				for _, tc := range response.ToolCalls {
+					if p := inputProgress[tc.ID]; p != nil {
+						if p.argumentBytes < len(tc.InputJSON) {
+							// The completed JSON may have been normalized by the provider.
+							p = newToolInputProgress(tc.Name)
+							p.add(tc.InputJSON)
+						}
+						if u := p.update(tc.ID, time.Now(), true); u != nil {
+							_ = a.server.SendSessionUpdate(sessionID, *u)
+						}
+					}
+				}
+			}
 		}
 		// The agent's calls the stream left open end with it.
 		switch {

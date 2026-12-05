@@ -1253,6 +1253,12 @@ The indicator replaces the three bouncing dots with a 14px SVG (`coddy-work-indi
 
 ## Tool call card (bundled SPA, current)
 
+While the model generates arguments for a supported tool, the row can show a bounded preview of its main input, such as a command, search query or path. The preview is a draft, not a tool result. The call still waits for complete arguments and the usual permission check before execution. Providers that do not stream argument fragments cannot show this preview until the arguments are complete.
+
+![The command preview in the tool row and the Preparing a command label in the live footer](../assets/web-ui/live-command-preparing-dark-1280.png)
+
+*While the model streams the arguments, the tool row shows the command so far and the live footer reads Preparing a command.*
+
 ![The permission card of an edit: the diff, then Allow, Allow always, the two session switches and Reject](../assets/screenshot-tool-previews-dark.png)
 
 *The permission card of an edit: the diff it is about to apply, then the answers, the two session switches before Reject*

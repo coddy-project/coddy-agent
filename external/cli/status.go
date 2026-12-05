@@ -11,6 +11,7 @@ import (
 
 	"github.com/EvilFreelancer/coddy-agent/external/cli/tui"
 	"github.com/EvilFreelancer/coddy-agent/internal/acp"
+	"github.com/EvilFreelancer/coddy-agent/internal/docs"
 )
 
 // Live status line shown next to the spinner while a turn runs: what phase the agent is
@@ -101,10 +102,37 @@ func (a *App) unblockStatus() {
 	}
 }
 
+// preparingVerbForTool is the status-line phrase of a call whose arguments are
+// still streaming: nothing executes yet, so the line must not claim it does.
+// A command and a file write read differently because the operator reacts to
+// them differently; everything else is a generic tool call. lang is the
+// terminal's documentation language; a locale without a translation reads
+// English, as the rest of the console does.
+func preparingVerbForTool(toolName, lang string) string {
+	n := strings.ToLower(strings.TrimSpace(toolName))
+	ru := lang == docs.Russian
+	switch {
+	case n == "run_command" || n == "ssh_run_command":
+		if ru {
+			return "Подготавливаю команду"
+		}
+		return "Preparing a command"
+	case isWritingTool(n):
+		if ru {
+			return "Генерирую содержимое файла"
+		}
+		return "Generating file arguments"
+	default:
+		if ru {
+			return "Готовлю вызов инструмента"
+		}
+		return "Preparing a tool call"
+	}
+}
+
 // statusVerbForTool is the present-progressive phrase for a backend tool id. Tool ids are
 // the raw registry names; a tool an MCP server serves is named by its server and its own
 // name, and anything else unknown falls back to a generic phrase.
-//
 // Every phrase returned here stands on its own: the status line renders it and nothing
 // else, so "Running" would read as a sentence cut in half.
 func statusVerbForTool(toolName string) string {
