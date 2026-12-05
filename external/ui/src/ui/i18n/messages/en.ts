@@ -3162,6 +3162,10 @@ export const messagesEn: Record<string, string> = {
   "status.awaitingPermission": "Waiting for your approval",
   "status.awaitingAnswer": "Waiting for your answer",
   "status.writing": "Writing the answer",
+  "status.preparingCommand": "Preparing a command",
+  "status.preparingMcp":
+    "Preparing a call to {tool} on the MCP server {server}",
+  "status.preparingTool": "Preparing a tool call",
   "status.preparingSession": "Preparing the session…",
   "status.waitingModel": "Waiting for the model",
   "status.waitingSlow": "The model is taking longer than usual",

@@ -217,8 +217,14 @@ the call ends, without counting the complete arguments a second time.
 
 `ctrl+o` shows the latest six lines of the draft, bounded to 1 KiB. For `edit`
 this is `newString`; for `apply_patch` it is the patch text. The preview is not
-an executed result, and other tools do not expose argument previews. Updates
-are limited to five per second per call, with a final flush. The same metadata
+an executed result. Supported tools can also show a bounded preview of their main
+input, such as a command, search query or path, while the model generates it.
+
+![A command being prepared in the console](../assets/console/tool-input-preparing-dark-1280.png)
+
+*The model is still preparing the command; it has not started running.*
+
+Updates are limited to five per second per call, with a final flush. The same metadata
 travels over ACP and HTTP to a remote console. OpenAI-compatible, Anthropic,
 Codex and Devin streams supply argument fragments; a provider without fragments
 still shows the tool name and reports its arguments when complete.

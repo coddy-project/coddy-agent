@@ -47,6 +47,18 @@ Feature: Interactive console TUI
     Then the tool box shows the preview "preview line 1"
     And the tool box shows the expand hint
 
+  Scenario: Streaming arguments read in the tool box before the call executes
+    When the console app starts
+    And the operator submits the prompt "build the project"
+    And the stub turn opens a tool call named "run_command"
+    Then the status line shows "Preparing a command"
+    When the stub turn streams input preview "go build ./..." for the open tool call
+    Then the tool box shows "go build ./..."
+    When the stub turn runs the open tool call with argument command "go build ./..."
+    Then the status line shows "Running a command"
+    When the stub tool call completes with a preview of 3 lines
+    Then the tool box shows the preview "preview line 1"
+
   Scenario: A subagent call names the agent and shows what was delegated
     When the console app starts
     And the operator submits the prompt "delegate the review"

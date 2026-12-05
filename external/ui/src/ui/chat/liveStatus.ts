@@ -340,7 +340,19 @@ export function deriveLiveStatus(items: readonly TranscriptItem[]): LiveStatus {
     const mcp = key === "status.tool" ? parseMcpToolName(rawName) : null;
     return {
       kind: "tool",
-      key: mcp ? "status.mcp" : key,
+      key:
+        tool.status === "pending"
+          ? key === "status.awaitingAnswer"
+            ? key
+            : mcp
+              ? "status.preparingMcp"
+              : rawName.toLowerCase() === "run_command" ||
+                  rawName.toLowerCase() === "ssh_run_command"
+                ? "status.preparingCommand"
+                : "status.preparingTool"
+          : mcp
+            ? "status.mcp"
+            : key,
       ...(mcp ? { keyParams: { server: mcp.server, tool: mcp.tool } } : {}),
       step: tool.toolCallId,
       // startedAtMs is rewritten on every in_progress update, i.e. it is the time of the

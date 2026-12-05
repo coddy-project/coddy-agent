@@ -108,6 +108,9 @@ type App struct {
 	stepStatus  liveStatus
 	stepBlocked string
 	turnActive  bool
+	// lang is the terminal's documentation language ("en"/"ru"), resolved once
+	// at start; the few status phrases the console localizes follow it.
+	lang string
 	// mcpConnected of mcpTotal configured MCP servers have answered while
 	// mcpPending (mcp_status.go); mcpReported remembers the servers whose
 	// failure or hold was already said in the visible transcript.
@@ -267,6 +270,7 @@ func newApp(cfg *config.Config, mgr backend, log *slog.Logger, term appTerminal,
 		doneCh:           make(chan struct{}),
 		openURL:          defaultOpenURL,
 		browserAvailable: defaultBrowserAvailable,
+		lang:             docs.LangFromEnv(os.Getenv),
 	}
 	a.cfgAt.Store(cfg)
 	a.workCtx, a.workStop = context.WithCancel(context.Background())
