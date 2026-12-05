@@ -575,10 +575,47 @@ func providerSetupCommands(cfg *config.Config, run *providerSetupRun, ref string
 			rowJSON, _ := json.Marshal(row)
 			cmds = append(cmds, config.UCICommand{Op: config.UCIOpSet, Path: fmt.Sprintf("providers[name=%s]", name), Value: string(rowJSON)})
 			added = append(added, "provider "+name)
-		} else if acp != nil && !sameACPConfig(existing.ACP, acp) {
-			acpJSON, _ := json.Marshal(acp)
-			cmds = append(cmds, config.UCICommand{Op: config.UCIOpSet, Path: fmt.Sprintf("providers[name=%s].acp", name), Value: string(acpJSON)})
-			added = append(added, "provider "+name+" acp.command -> "+acp.Command)
+		} else {
+			before := len(cmds)
+			prefix := fmt.Sprintf("providers[name=%s]", name)
+			if existing.Type != run.preset.ProviderType {
+				cmds = append(cmds, config.UCICommand{Op: config.UCIOpSet, Path: prefix + ".type", Value: run.preset.ProviderType})
+			}
+			if acp != nil {
+				old := existing.ACP
+				if old == nil {
+					old = &config.ACPProviderConfig{}
+				}
+				set := func(path, value string) {
+					cmds = append(cmds, config.UCICommand{Op: config.UCIOpSet, Path: prefix + ".acp." + path, Value: value})
+				}
+				if old.Command != acp.Command {
+					set("command", acp.Command)
+				}
+				if !slices.Equal(old.Args, acp.Args) {
+					args, _ := json.Marshal(acp.Args)
+					if len(acp.Args) == 0 {
+						args = []byte("[]")
+					}
+					set("args", string(args))
+				}
+				if acp.AuthMethod != "" && old.AuthMethod != acp.AuthMethod {
+					set("auth_method", acp.AuthMethod)
+				}
+				if len(acp.Extensions) > 0 && !slices.Equal(old.Extensions, acp.Extensions) {
+					ext, _ := json.Marshal(acp.Extensions)
+					set("extensions", string(ext))
+				}
+				if acp.Modes.Plan != "" && old.Modes.Plan != acp.Modes.Plan {
+					set("modes.plan", acp.Modes.Plan)
+				}
+				if acp.Modes.Ask != "" && old.Modes.Ask != acp.Modes.Ask {
+					set("modes.ask", acp.Modes.Ask)
+				}
+			}
+			if len(cmds) > before {
+				added = append(added, "provider "+name)
+			}
 		}
 	} else if existing := cfg.FindProvider(name); existing == nil {
 		row := map[string]string{"name": name, "type": run.preset.ProviderType}
@@ -717,19 +754,6 @@ func acpConfigFor(command string, preset providerpreset.Preset) *config.ACPProvi
 		acp.Modes.Ask = a
 	}
 	return acp
-}
-
-// sameACPConfig reports a configured agent that already matches what the
-// setup would write, so nothing is staged for it.
-func sameACPConfig(existing, next *config.ACPProviderConfig) bool {
-	if existing == nil || next == nil {
-		return false
-	}
-	return existing.Command == next.Command &&
-		slices.Equal(existing.Args, next.Args) &&
-		existing.AuthMethod == next.AuthMethod &&
-		slices.Equal(existing.Extensions, next.Extensions) &&
-		existing.Modes == next.Modes
 }
 
 // providerRowProxy is the proxy setting of the row the preset writes, so the

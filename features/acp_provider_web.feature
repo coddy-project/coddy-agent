@@ -27,6 +27,7 @@ Feature: An ACP agent as a model behind the web UI's API
     Given a server whose acp row "beta" runs an agent that asks to run "make build"
     When a chat on "beta/default" asks "build it" and the person allows the request always
     Then the stream asked about "Agent: `make build`"
+    And the permission shows its local command scope
     And the chat's answer says the agent heard its always option
     When the same chat asks "build it again"
     Then the stream asked about nothing

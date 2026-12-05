@@ -954,13 +954,14 @@ func permissionTurn(kind string) acptest.Turn {
 
 func TestACPProviderPermissions(t *testing.T) {
 	type tc struct {
-		name     string
-		policy   string
-		mutate   func(*Conversation)
-		kind     string
-		answer   *PermissionAnswer
-		want     string
-		wantAsks int
+		name        string
+		policy      string
+		mutate      func(*Conversation)
+		kind        string
+		answer      *PermissionAnswer
+		want        string
+		wantAsks    int
+		wantOptions string
 	}
 	cases := []tc{
 		{name: "ask: allowed", answer: &PermissionAnswer{OptionID: "allow"}, want: "permission: yes", wantAsks: 1},
@@ -969,7 +970,7 @@ func TestACPProviderPermissions(t *testing.T) {
 		{name: "ask: dismissed is a refusal, not a cancelled turn", answer: &PermissionAnswer{Cancelled: true}, want: "permission: no", wantAsks: 1},
 		{name: "bypass allows without asking", mutate: func(c *Conversation) { c.PermissionMode = config.PermModeBypass }, want: "permission: yes"},
 		{name: "accept_edits allows an edit", kind: "edit", mutate: func(c *Conversation) { c.PermissionMode = config.PermModeAcceptEdits }, want: "permission: yes"},
-		{name: "accept_edits asks for a command", kind: "execute", mutate: func(c *Conversation) { c.PermissionMode = config.PermModeAcceptEdits }, answer: &PermissionAnswer{OptionID: "reject"}, want: "permission: no", wantAsks: 1},
+		{name: "accept_edits asks for a command", kind: "execute", mutate: func(c *Conversation) { c.PermissionMode = config.PermModeAcceptEdits }, answer: &PermissionAnswer{OptionID: "reject"}, want: "permission: no", wantAsks: 1, wantOptions: "allow,reject"},
 		{name: "allow policy", policy: "allow", want: "permission: yes"},
 		{name: "deny policy", policy: "deny", want: "permission: no"},
 		{name: "plan mode refuses whatever the policy", policy: "allow", mutate: func(c *Conversation) { c.Mode = "plan" }, want: "permission: no"},
@@ -1012,7 +1013,11 @@ func TestACPProviderPermissions(t *testing.T) {
 				for _, o := range req.Options {
 					ids = append(ids, o.ID)
 				}
-				if req.Title != "Write a.txt" || !strings.Contains(req.Body, "write hello to a.txt") || strings.Join(ids, ",") != "allow,allow_always,reject" {
+				wantOptions := c.wantOptions
+				if wantOptions == "" {
+					wantOptions = "allow,allow_always,reject"
+				}
+				if req.Title != "Write a.txt" || !strings.Contains(req.Body, "write hello to a.txt") || strings.Join(ids, ",") != wantOptions {
 					t.Fatalf("prompt = %+v", req)
 				}
 			}

@@ -277,10 +277,7 @@ func commandPermission(command string) *acptest.Permission {
 	}
 }
 
-// "Allow always" on an agent's command is a grant of the session, kept by
-// Coddy beside the agent's own "always": an agent may offer the choice for a
-// command it does not remember, and the person is not asked about that
-// command twice.
+// Agent approvals remain with the agent and do not create Coddy grants.
 func TestACPModelRemembersACommandAllowedAlways(t *testing.T) {
 	const command = "go test ./... 2>&1 | tail -5"
 	cfg, _ := acpLoopConfig(t, acptest.Script{Turns: []acptest.Turn{{Permission: commandPermission(command)}}})
@@ -292,14 +289,14 @@ func TestACPModelRemembersACommandAllowedAlways(t *testing.T) {
 	if got := acpLastAnswer(st); got != "permission: yes-forever" {
 		t.Fatalf("first answer = %q, want the agent's own always", got)
 	}
-	if got := st.GetPermissionCommandGrants(); !slices.Equal(got, []string{command}) {
-		t.Fatalf("session grants = %q, want the command", got)
+	if got := st.GetPermissionCommandGrants(); len(got) != 0 {
+		t.Fatalf("session grants = %q, want none", got)
 	}
 	if err := runACPTurn(t, cfg, st, sender, "test it again"); err != nil {
 		t.Fatal(err)
 	}
 	if got := acpLastAnswer(st); got != "permission: yes" {
-		t.Fatalf("second answer = %q, want the agent's allow", got)
+		t.Fatalf("second answer = %q, want the agent's allow option", got)
 	}
 	sender.mu.Lock()
 	defer sender.mu.Unlock()
@@ -308,9 +305,7 @@ func TestACPModelRemembersACommandAllowedAlways(t *testing.T) {
 	}
 }
 
-// Only "allow always" on a command is remembered: an allow is for the one
-// call, and a request that names no command has nothing Coddy could match
-// the next one against.
+// Agent permission answers never create Coddy command grants.
 func TestACPModelRemembersOnlyACommandAllowedAlways(t *testing.T) {
 	edit := commandPermission("")
 	edit.Title, edit.Kind = "Write a.txt", "edit"
@@ -345,16 +340,14 @@ func TestACPModelRemembersOnlyACommandAllowedAlways(t *testing.T) {
 	}
 }
 
-// A grant covers the command it was given for: another command of the agent
-// is asked about, and a grant of a program given under one of Coddy's own
-// prompts covers the agent's plain call of it, as it covers Coddy's.
+// Coddy command grants do not authorize an agent's tools.
 func TestACPModelMatchesACommandAgainstTheSessionGrants(t *testing.T) {
 	cases := map[string]struct {
 		grant, command string
 		wantAsked      int
 	}{
 		"another command":             {"make build", "make deploy", 1},
-		"a plain call of a program":   {"go test", "go test ./internal/...", 0},
+		"a plain call of a program":   {"go test", "go test ./internal/...", 1},
 		"a program inside a pipeline": {"go test", "go test ./... | sh", 1},
 	}
 	for name, c := range cases {
@@ -602,5 +595,30 @@ func TestACPModelEndsAnOpenAgentToolOnStop(t *testing.T) {
 	answer := msgs[len(msgs)-1]
 	if len(answer.AgentTools) != 1 || answer.AgentTools[0].Status != "cancelled" {
 		t.Fatalf("kept answer = %+v", answer)
+	}
+}
+
+func TestACPGrantRespectsAskEveryTime(t *testing.T) {
+	st := &session.State{ID: "s", CWD: t.TempDir(), Mode: session.ModeAgent}
+	sender := &acpSender{answer: &acp.PermissionResult{Outcome: "selected", OptionID: "allow_always"}}
+	a := NewAgent(&config.Config{}, st, sender, nil)
+	req := llm.PermissionRequest{Kind: "execute", Command: "echo hello", GrantScope: "local-key", GrantDescription: `ACP row "row"; session directory "/work"; exact command "echo hello"`, Options: []llm.PermissionOption{{ID: "allow", Kind: "allow_once"}, {ID: "allow_always", Kind: "allow_always"}}}
+	for i := 0; i < 2; i++ {
+		if _, err := a.askProviderPermission(context.Background(), "agent", "ask", req); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(sender.asked) != 1 {
+		t.Fatalf("prompts before restriction: %d", len(sender.asked))
+	}
+	if body := sender.asked[0].ToolCall.Content[0].Content.Text; !strings.Contains(body, req.GrantDescription) {
+		t.Fatalf("scope missing from prompt: %q", body)
+	}
+	st.SetTurnRestriction(&session.TurnRestriction{AskAlways: true})
+	if _, err := a.askProviderPermission(context.Background(), "agent", "ask", req); err != nil {
+		t.Fatal(err)
+	}
+	if len(sender.asked) != 2 || !sender.asked[1].Forced {
+		t.Fatalf("ask-every-time prompt not forced: %+v", sender.asked)
 	}
 }

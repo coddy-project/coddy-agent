@@ -24,6 +24,8 @@ const acpExtGrace = 2 * time.Second
 type ACPClientExtension interface {
 	// Handles reports whether the extension answers method.
 	Handles(method string) bool
+	// Extensions whose methods can wait on a person can also implement
+	// Interactive(method string) bool to pause the prompt silence timer.
 	// Handle answers one request of method for the prompt host describes.
 	// The requests of one prompt arrive one at a time, in the order the
 	// agent sent them, and ctx ends with the prompt. A nil host means no
@@ -135,36 +137,23 @@ func (c *acpExtCall) refuse() {
 	c.reply <- acpExtReply{result: result, err: err}
 }
 
-// acpExtRoute is an extension request as the router filed it for the SDK's
-// handler: the reply of the prompt it was bound to, or none.
-type acpExtRoute struct {
-	reply  chan acpExtReply
-	routed bool
-}
-
-func acpExtKey(method string, params json.RawMessage) string {
-	return method + "\x00" + string(params)
-}
-
-// routeExtension binds an extension request to a prompt in the order the
-// agent wrote it, as routePermission does: the SDK hands each request to a
-// goroutine of its own, so a request sent right before the prompt's answer
-// could otherwise find its prompt gone.
-func (p *acpProcess) routeExtension(ext ACPClientExtension, method string, params json.RawMessage) {
+// routeExtension binds a request to a prompt before the SDK dispatches it.
+func (p *acpProcess) routeExtension(ext ACPClientExtension, method string, params json.RawMessage) *acpExtCall {
 	var meta struct {
 		SessionID  string `json:"sessionId"`
 		ToolCallID string `json:"toolCallId"`
 	}
-	_ = json.Unmarshal(params, &meta)
-	call := &acpExtCall{ext: ext, method: method, params: params, reply: make(chan acpExtReply, 1)}
-	key := acpExtKey(method, params)
-	p.mu.Lock()
-	sink := p.extSinkLocked(meta.SessionID, meta.ToolCallID)
-	if sink != nil {
-		sink.push(acpEvent{ext: call})
+	if len(params) != 0 && json.Unmarshal(params, &meta) != nil {
+		return nil
 	}
-	p.extReplies[key] = append(p.extReplies[key], acpExtRoute{reply: call.reply, routed: sink != nil})
-	p.mu.Unlock()
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if sink := p.extSinkLocked(meta.SessionID, meta.ToolCallID); sink != nil {
+		call := &acpExtCall{ext: ext, method: method, params: params, reply: make(chan acpExtReply, 1)}
+		sink.push(acpEvent{ext: call})
+		return call
+	}
+	return nil
 }
 
 // extSinkLocked picks the prompt an extension request belongs to. A vendor's
@@ -176,10 +165,17 @@ func (p *acpProcess) extSinkLocked(sessionID, toolCallID string) *acpSink {
 		return p.sinks[sessionID]
 	}
 	if toolCallID != "" {
+		var owner *acpSink
 		for _, sink := range p.sinks {
 			if sink.sawTool(toolCallID) {
-				return sink
+				if owner != nil {
+					return nil
+				}
+				owner = sink
 			}
+		}
+		if owner != nil {
+			return owner
 		}
 	}
 	if len(p.sinks) == 1 {
@@ -193,32 +189,18 @@ func (p *acpProcess) extSinkLocked(sessionID, toolCallID string) *acpSink {
 // handleExtension answers an extension request for the SDK: with what the
 // prompt it was bound to answered, or with the extension's refusal when no
 // prompt took it.
-func (p *acpProcess) handleExtension(ctx context.Context, ext ACPClientExtension, method string, params json.RawMessage) (any, *acpsdk.RequestError) {
-	key := acpExtKey(method, params)
-	p.mu.Lock()
-	var rt acpExtRoute
-	if routes := p.extReplies[key]; len(routes) > 0 {
-		rt = routes[0]
-		if len(routes) == 1 {
-			delete(p.extReplies, key)
-		} else {
-			p.extReplies[key] = routes[1:]
-		}
+func (p *acpProcess) handleExtension(ctx context.Context, call *acpExtCall) (any, *acpsdk.RequestError) {
+	select {
+	case reply := <-call.reply:
+		return acpExtensionResponse(reply)
+	case <-ctx.Done():
+	case <-p.done:
 	}
-	p.mu.Unlock()
-	var reply acpExtReply
-	answered := false
-	if rt.routed {
-		select {
-		case reply = <-rt.reply:
-			answered = true
-		case <-ctx.Done():
-		case <-p.done:
-		}
-	}
-	if !answered {
-		reply.result, reply.err = ext.Handle(ctx, method, params, nil)
-	}
+	result, err := call.ext.Handle(ctx, call.method, call.params, nil)
+	return acpExtensionResponse(acpExtReply{result: result, err: err})
+}
+
+func acpExtensionResponse(reply acpExtReply) (any, *acpsdk.RequestError) {
 	if reply.err != nil {
 		return nil, acpsdk.NewInternalError(map[string]any{"error": reply.err.Error()})
 	}
@@ -233,11 +215,12 @@ type acpExtCalls struct {
 	ctx  context.Context
 	host *ACPExtHost
 
-	mu      sync.Mutex
-	queue   []*acpExtCall
-	running bool
-	cancel  context.CancelFunc
-	closed  bool
+	mu          sync.Mutex
+	queue       []*acpExtCall
+	running     bool
+	interactive bool
+	cancel      context.CancelFunc
+	closed      bool
 	// settled is signalled when a request is answered.
 	settled chan struct{}
 }
@@ -246,11 +229,11 @@ func newACPExtCalls(ctx context.Context, host *ACPExtHost) *acpExtCalls {
 	return &acpExtCalls{ctx: ctx, host: host, settled: make(chan struct{}, 1)}
 }
 
-// waiting reports whether a request waits for its answer.
-func (a *acpExtCalls) waiting() bool {
+// waitingOnPerson reports whether the active request can be waiting on a person.
+func (a *acpExtCalls) waitingOnPerson() bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	return a.running
+	return a.interactive
 }
 
 func (a *acpExtCalls) handle(call *acpExtCall) {
@@ -280,11 +263,18 @@ func (a *acpExtCalls) run() {
 		}
 		call := a.queue[0]
 		a.queue = a.queue[1:]
+		if ext, ok := call.ext.(interface{ Interactive(string) bool }); ok {
+			a.interactive = ext.Interactive(call.method)
+		}
 		ctx, cancel := context.WithCancel(a.ctx)
 		a.cancel = cancel
 		a.mu.Unlock()
 		result, err := call.ext.Handle(ctx, call.method, call.params, a.host)
 		cancel()
+		a.mu.Lock()
+		a.interactive = false
+		a.cancel = nil
+		a.mu.Unlock()
 		call.reply <- acpExtReply{result: result, err: err}
 		a.signal()
 	}
@@ -319,7 +309,13 @@ func (a *acpExtCalls) cancelAll() {
 func (a *acpExtCalls) finish(grace time.Duration) {
 	deadline := time.NewTimer(grace)
 	defer deadline.Stop()
-	for a.waiting() {
+	for {
+		a.mu.Lock()
+		running := a.running
+		a.mu.Unlock()
+		if !running {
+			break
+		}
 		select {
 		case <-a.settled:
 		case <-deadline.C:

@@ -2,6 +2,7 @@ package acpcursor
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -11,43 +12,32 @@ import (
 	"github.com/EvilFreelancer/coddy-agent/internal/llm"
 )
 
-// The path of a generated image comes from the agent: only a regular file
-// within the size an image may have is read, so a directory, a device that
-// never ends or a huge file costs no memory.
-func TestReadImageFileReadsOnlyARegularFileWithinTheLimit(t *testing.T) {
-	dir := t.TempDir()
-	small := filepath.Join(dir, "small.png")
-	if err := os.WriteFile(small, []byte("png"), 0o600); err != nil {
+func TestGenerateImageDoesNotReadAgentPath(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "image.png")
+	png, err := base64.StdEncoding.DecodeString("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==")
+	if err != nil {
 		t.Fatal(err)
 	}
-	empty := filepath.Join(dir, "empty.png")
-	if err := os.WriteFile(empty, nil, 0o600); err != nil {
+	if err := os.WriteFile(path, png, 0600); err != nil {
 		t.Fatal(err)
 	}
-	big := filepath.Join(dir, "big.png")
-	if err := os.WriteFile(big, nil, 0o600); err != nil {
-		t.Fatal(err)
+	params, _ := json.Marshal(map[string]any{"filePath": path})
+	var chunks []llm.StreamChunk
+	host := &llm.ACPExtHost{Emit: func(c llm.StreamChunk) { chunks = append(chunks, c) }}
+	_, err = New().Handle(context.Background(), "cursor/generate_image", params, host)
+	if err != nil || len(chunks) != 1 || chunks[0].GeneratedImage != nil || chunks[0].AgentTool == nil {
+		t.Fatalf("chunks = %+v, err = %v", chunks, err)
 	}
-	if err := os.Truncate(big, llm.MaxGeneratedImageBytes+1); err != nil {
-		t.Fatal(err)
-	}
-	for name, tc := range map[string]struct {
-		path string
-		want string
-		ok   bool
-	}{
-		"a regular file":      {small, "png", true},
-		"an empty file":       {empty, "", false},
-		"a file past the cap": {big, "", false},
-		"a directory":         {dir, "", false},
-		"a missing file":      {filepath.Join(dir, "none.png"), "", false},
-	} {
-		t.Run(name, func(t *testing.T) {
-			raw, ok := readImageFile(tc.path)
-			if ok != tc.ok || string(raw) != tc.want {
-				t.Fatalf("readImageFile = %q, %v; want %q, %v", raw, ok, tc.want, tc.ok)
-			}
-		})
+}
+
+func TestGenerateImageUsesInlineData(t *testing.T) {
+	const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+	params, _ := json.Marshal(map[string]any{"imageData": png})
+	var chunks []llm.StreamChunk
+	host := &llm.ACPExtHost{Emit: func(c llm.StreamChunk) { chunks = append(chunks, c) }}
+	_, err := New().Handle(context.Background(), "cursor/generate_image", params, host)
+	if err != nil || len(chunks) != 1 || chunks[0].GeneratedImage == nil {
+		t.Fatalf("chunks = %+v, err = %v", chunks, err)
 	}
 }
 

@@ -2,10 +2,7 @@ package llm
 
 import (
 	"context"
-	"encoding/base64"
 	"encoding/json"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -110,17 +107,15 @@ func (cursorStubExtension) Handle(ctx context.Context, method string, params jso
 	case "cursor/generate_image":
 		var raw struct {
 			ToolCallID string `json:"toolCallId"`
-			FilePath   string `json:"filePath"`
+			ImageData  string `json:"imageData"`
 		}
 		_ = json.Unmarshal(params, &raw)
-		if host != nil && host.Emit != nil && raw.FilePath != "" {
-			if b, err := os.ReadFile(raw.FilePath); err == nil {
-				if img, err := GeneratedImageFromBase64(raw.ToolCallID, base64.StdEncoding.EncodeToString(b)); err == nil {
-					host.Emit(StreamChunk{GeneratedImage: &img})
-				}
+		if host != nil && host.Emit != nil {
+			if img, err := GeneratedImageFromBase64(raw.ToolCallID, raw.ImageData); err == nil {
+				host.Emit(StreamChunk{GeneratedImage: &img})
 			}
 		}
-		return map[string]any{"outcome": map[string]any{"outcome": "generated", "filePath": raw.FilePath}}, nil
+		return map[string]any{"outcome": map[string]any{"outcome": "generated"}}, nil
 	default:
 		return map[string]any{"outcome": map[string]any{"outcome": "cancelled"}}, nil
 	}
@@ -242,16 +237,6 @@ func TestACPProviderCursorCreatePlan(t *testing.T) {
 }
 
 func TestACPProviderCursorUpdateTodosAndTaskAndImage(t *testing.T) {
-	dir := t.TempDir()
-	imgPath := filepath.Join(dir, "icon.png")
-	png, err := base64.StdEncoding.DecodeString("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(imgPath, png, 0o600); err != nil {
-		t.Fatal(err)
-	}
-
 	todoParams, _ := json.Marshal(map[string]any{
 		"merge": false,
 		"todos": []map[string]string{
@@ -263,7 +248,7 @@ func TestACPProviderCursorUpdateTodosAndTaskAndImage(t *testing.T) {
 		"toolCallId": "task_1", "description": "Explore codebase",
 	})
 	imgParams, _ := json.Marshal(map[string]any{
-		"toolCallId": "img_1", "filePath": imgPath,
+		"toolCallId": "img_1", "imageData": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
 	})
 
 	in, _ := cursorACPRow(t, acptest.Script{Turns: []acptest.Turn{

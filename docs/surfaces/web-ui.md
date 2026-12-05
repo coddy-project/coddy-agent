@@ -48,11 +48,11 @@ https://github.com/user-attachments/assets/604d01bb-b730-4ca5-9955-a7a593891054
 
 ## First-run onboarding
 
-![The earlier provider picker, open on NeuralDeep](../assets/web-ui/onboarding-provider-dark-1280.png)
+![The provider picker with Cursor selected](../assets/web-ui/onboarding-provider-dark-1280.png)
 
-*The provider picker on a fresh Coddy home, open on NeuralDeep (Dark, 1280 px).*
+*The provider picker on a fresh Coddy home, with Cursor selected (Dark, 1280 px).*
 
-![The same picker on a phone, one card per row](../assets/web-ui/onboarding-provider-dark-390.png)
+![The earlier picker on a phone, one card per row](../assets/web-ui/onboarding-provider-dark-390.png)
 
 *The earlier picker on the phone tier (Dark, 390 px).*
 

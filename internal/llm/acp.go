@@ -9,11 +9,14 @@ package llm
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -417,7 +420,7 @@ func (p *acpProvider) runPrompt(ctx context.Context, proc *acpProcess, sessionID
 			}
 			return fail(proc.exitError())
 		case <-silence.C:
-			if perms.waiting() || exts.waiting() {
+			if perms.waiting() || exts.waitingOnPerson() {
 				quiet()
 				continue
 			}
@@ -991,6 +994,13 @@ func (p *acpProvider) applySelection(ctx context.Context, proc *acpProcess, sess
 
 // decidePermission answers the agent's request to run one of its tools.
 func (p *acpProvider) decidePermission(ctx context.Context, conv *Conversation, req acpPermissionRequest) acpPermissionOutcome {
+	seen := make(map[string]bool, len(req.Options))
+	for _, option := range req.Options {
+		if option.OptionID == "" || seen[option.OptionID] {
+			return acpPermissionOutcome{Outcome: "cancelled"}
+		}
+		seen[option.OptionID] = true
+	}
 	if conv.Mode == "plan" || conv.Mode == "ask" {
 		// Those modes promise no writes; the agent asking is a write. The
 		// mode mapped in acp.modes is the guarantee, this the second layer.
@@ -998,27 +1008,43 @@ func (p *acpProvider) decidePermission(ctx context.Context, conv *Conversation, 
 	}
 	switch p.in.ACP.EffectivePermissions() {
 	case config.ACPPermissionsAllow:
-		return acpAnswer(req.Options, "allow_once", "allow_always")
+		if !conv.AskEveryTime {
+			return acpAnswer(req.Options, "allow_once")
+		}
 	case config.ACPPermissionsDeny:
 		return acpAnswer(req.Options, "reject_once", "reject_always")
 	}
 	switch {
-	case conv.PermissionMode == config.PermModeBypass:
-		return acpAnswer(req.Options, "allow_once", "allow_always")
-	case conv.PermissionMode == config.PermModeAcceptEdits && req.ToolCall.Kind == "edit":
-		return acpAnswer(req.Options, "allow_once", "allow_always")
+	case !conv.AskEveryTime && conv.PermissionMode == config.PermModeBypass:
+		return acpAnswer(req.Options, "allow_once")
+	case !conv.AskEveryTime && conv.PermissionMode == config.PermModeAcceptEdits && req.ToolCall.Kind == "edit":
+		return acpAnswer(req.Options, "allow_once")
 	}
 	if conv.AskPermission == nil {
 		return acpAnswer(req.Options, "reject_once", "reject_always")
 	}
 	options, back := acpPromptOptions(req.Options)
+	command := acpPermissionCommand(req.ToolCall)
+	scope, description := p.acpGrantScope(conv, command)
+	if req.ToolCall.Kind == "execute" && scope == "" {
+		filtered := options[:0]
+		for _, option := range options {
+			if option.Kind != "allow_always" {
+				filtered = append(filtered, option)
+			}
+		}
+		options = filtered
+		delete(back, coddyOptionAllowAlways)
+	}
 	answer, err := conv.AskPermission(ctx, PermissionRequest{
-		ToolCallID: req.ToolCall.ToolCallID,
-		Title:      req.ToolCall.Title,
-		Kind:       req.ToolCall.Kind,
-		Body:       acpPermissionBody(req.ToolCall),
-		Command:    acpPermissionCommand(req.ToolCall),
-		Options:    options,
+		ToolCallID:       req.ToolCall.ToolCallID,
+		Title:            req.ToolCall.Title,
+		Kind:             req.ToolCall.Kind,
+		Body:             acpPermissionBody(req.ToolCall),
+		Command:          command,
+		GrantScope:       scope,
+		GrantDescription: description,
+		Options:          options,
 	})
 	if ctx.Err() != nil {
 		// The prompt was cancelled while the person decided.
@@ -1080,9 +1106,7 @@ func acpPromptOptions(agent []acpPermissionOption) ([]PermissionOption, map[stri
 		out = append(out, PermissionOption{ID: id, Name: label, Kind: kind})
 		back[id] = o.OptionID
 	}
-	if o, ok := first("allow_once", "allow_always"); ok {
-		// The kind the agent gave it: an agent offering only "always" makes
-		// this allow a permanent one, and a surface drawing by kind says so.
+	if o, ok := first("allow_once"); ok {
 		add(coddyOptionAllow, "Allow", o.Kind, o)
 	}
 	if o, ok := first("allow_always"); ok && back[coddyOptionAllow] != o.OptionID {
@@ -1105,17 +1129,57 @@ func acpPermissionCommand(tc acpPermissionToolCall) string {
 	if tc.Kind != "execute" {
 		return ""
 	}
-	var input map[string]json.RawMessage
-	if json.Unmarshal(tc.RawInput, &input) != nil {
+	dec := json.NewDecoder(bytes.NewReader(tc.RawInput))
+	tok, err := dec.Token()
+	if err != nil || tok != json.Delim('{') || !dec.More() {
 		return ""
 	}
-	for _, key := range []string{"command", "cmd"} {
-		var command string
-		if json.Unmarshal(input[key], &command) == nil && strings.TrimSpace(command) != "" {
-			return strings.TrimSpace(command)
-		}
+	key, err := dec.Token()
+	if err != nil || (key != "command" && key != "cmd") {
+		return ""
 	}
-	return ""
+	var command string
+	if dec.Decode(&command) != nil || strings.TrimSpace(command) == "" || dec.More() {
+		return ""
+	}
+	if _, err = dec.Token(); err != nil {
+		return ""
+	}
+	if _, err = dec.Token(); err != io.EOF {
+		return ""
+	}
+	return command
+}
+
+func (p *acpProvider) acpGrantScope(conv *Conversation, command string) (string, string) {
+	if command == "" || strings.TrimSpace(p.in.Name) == "" || conv.SessionID == "" || !filepath.IsAbs(conv.CWD) {
+		return "", ""
+	}
+	spec, err := resolveACPSpec(p.in, conv.SessionID, conv.CWD)
+	if err != nil {
+		return "", ""
+	}
+	cwd := conv.CWD
+	if spec.dir != "" {
+		cwd = spec.dir
+	}
+	if !filepath.IsAbs(cwd) {
+		return "", ""
+	}
+	cwd = filepath.Clean(cwd)
+	processDir := spec.dir
+	if processDir == "" {
+		processDir = spec.sessionCWD
+	}
+	if !filepath.IsAbs(processDir) {
+		return "", ""
+	}
+	processDir = filepath.Clean(processDir)
+	key, err := json.Marshal(append([]string{spec.key, cwd, processDir, command}, spec.env...))
+	if err != nil {
+		return "", ""
+	}
+	return fmt.Sprintf("%x", sha256.Sum256(key)), "ACP row " + strconv.Quote(p.in.Name) + "; session directory " + strconv.Quote(cwd) + "; process directory " + strconv.Quote(processDir) + "; exact command " + strconv.Quote(command) + ". The ACP agent may separately remember its own always option."
 }
 
 // acpPermissionBody renders a tool call's content for the permission prompt.

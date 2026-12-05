@@ -108,7 +108,7 @@ When the agent asks before it runs one of its tools, `acp.permissions` decides t
 
 *The agent asks to write a file: the prompt stands under the call's row, as it does for Coddy's own tools.*
 
-A request nobody answers is refused, not cancelled, so the agent goes on with its turn. Allow always is the agent's own "always": the agent keeps it on its own side. For a request to run a shell command Coddy keeps the choice with the session as well, among the grants its own `run_command` is checked against: when the agent asks about that command again, Coddy allows it without a prompt.
+A request nobody answers is refused, not cancelled, so the agent goes on with its turn. Allow always is the agent's own "always": the agent keeps it on its own side. Coddy keeps an ACP-only, in-memory session grant when an unambiguous execute request with an exact command is explicitly allowed always. The prompt names the local provider row, session directory, process directory and exact command; only the same row, process configuration, directories and exact command can reuse it. Coddy tool grants are separate, and ask-every-time turns do not use or create these grants. Automatic approval requires an allow-once option; an allow-always option requires an explicit choice.
 
 The Telegram bot approves the tool calls of its chat agent without asking, since the admin who set the bot up decided that. An agent's request is not one of them, so the bot asks in the chat with buttons, as it does for a subagent, and the tap decides.
 
@@ -171,7 +171,7 @@ Coddy ships one extension, `cursor`, for Cursor's `agent acp`.
 | `cursor/create_plan` | saves the plan as a plan file of the session, shows its steps as the session's plan and accepts it without asking |
 | `cursor/update_todos` | replaces the steps of the session's plan, or merges into them when the agent asks for a merge |
 | `cursor/task` | shows the task the agent handed to its subagent as a row of the answer |
-| `cursor/generate_image` | shows the image in the answer, or a row with the file's path when the image cannot be read |
+| `cursor/generate_image` | shows inline image data in the answer, or a row with the file path; Coddy does not read the agent-supplied path |
 
 ```yaml
 providers:

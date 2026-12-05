@@ -22,6 +22,8 @@ type Conversation struct {
 	// agent runs tools of its own refuses it, since the restriction does
 	// not reach those.
 	Restricted bool
+	// AskEveryTime requires permission prompts even under automatic allow policies.
+	AskEveryTime bool
 	// AskPermission asks the person who holds the session, through whatever
 	// surface answers the session's own permission prompts. Nil when nobody
 	// can be asked.
@@ -50,7 +52,10 @@ type PermissionRequest struct {
 	// Command is the shell command the agent asks to run, when the request
 	// is for one and names it; empty for any other request.
 	Command string
-	Options []PermissionOption
+	// GrantScope and GrantDescription are derived locally, never from ACP fields.
+	GrantScope       string
+	GrantDescription string
+	Options          []PermissionOption
 }
 
 // PermissionOption is one answer the prompt offers, as the agent named it.

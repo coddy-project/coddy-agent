@@ -284,11 +284,35 @@ func TestProviderSetupWritesAnACPRowAsItsCommand(t *testing.T) {
 		}
 	}
 
-	// A different command moves only the acp block.
+	// A different command moves only its own fields.
 	run = &providerSetupRun{preset: preset(t, "acp"), command: "gemini --experimental-acp"}
 	cmds, _ = providerSetupCommands(cfg, run, "acp/sonnet", nil)
-	if v, ok := valueAt(cmds, "providers[name=acp].acp"); !ok || !strings.Contains(v, `"command":"gemini"`) {
+	if v, ok := valueAt(cmds, "providers[name=acp].acp.command"); !ok || v != "gemini" {
 		t.Fatalf("the new command is not staged on its own path: %v", paths(cmds))
+	}
+}
+
+func TestProviderSetupPreservesConfiguredACPFields(t *testing.T) {
+	cfg := &config.Config{Providers: []config.ProviderConfig{{Name: "cursor", Type: "acp", ACP: &config.ACPProviderConfig{
+		Command: "old", Env: map[string]string{"TOKEN": "value"}, CWD: "/workspace",
+		Permissions: "deny", Process: "per_session", IdleTimeoutMS: 1234,
+		Modes: config.ACPModes{Agent: "custom", Plan: "old-plan", Ask: "old-ask"},
+	}}}}
+	cmds, _ := providerSetupCommands(cfg, &providerSetupRun{preset: preset(t, "cursor")}, "cursor/default", nil)
+	for _, cmd := range cmds {
+		if cmd.Path == "providers[name=cursor].acp" {
+			t.Fatalf("whole ACP block replaced, losing user fields: %s", cmd.Value)
+		}
+	}
+	for path, want := range map[string]string{
+		"providers[name=cursor].acp.command":     "agent",
+		"providers[name=cursor].acp.auth_method": "cursor_login",
+		"providers[name=cursor].acp.modes.plan":  "plan",
+		"providers[name=cursor].acp.modes.ask":   "ask",
+	} {
+		if got, ok := valueAt(cmds, path); !ok || got != want {
+			t.Errorf("%s = %q, present %v; want %q", path, got, ok, want)
+		}
 	}
 }
 

@@ -7,10 +7,7 @@ package acpcursor
 
 import (
 	"context"
-	"encoding/base64"
 	"encoding/json"
-	"io"
-	"os"
 	"strings"
 
 	"github.com/EvilFreelancer/coddy-agent/internal/llm"
@@ -32,6 +29,9 @@ type extension struct{}
 func (extension) Handles(method string) bool {
 	return strings.HasPrefix(method, "cursor/")
 }
+
+// Interactive reports which methods can wait on a person's answer.
+func (extension) Interactive(method string) bool { return method == "cursor/ask_question" }
 
 func (extension) Handle(ctx context.Context, method string, params json.RawMessage, host *llm.ACPExtHost) (any, error) {
 	switch method {
@@ -281,7 +281,7 @@ func handleGenerateImage(host *llm.ACPExtHost, params json.RawMessage) any {
 	}
 	path := strings.TrimSpace(req.FilePath)
 	if host != nil && host.Emit != nil {
-		if img, ok := loadGeneratedImage(req.ToolCallID, path, req.ImageData); ok {
+		if img, ok := loadGeneratedImage(req.ToolCallID, req.ImageData); ok {
 			host.Emit(llm.StreamChunk{GeneratedImage: &img})
 		} else {
 			title := strings.TrimSpace(req.Description)
@@ -311,52 +311,13 @@ func handleGenerateImage(host *llm.ACPExtHost, params json.RawMessage) any {
 	return map[string]any{"outcome": out}
 }
 
-func loadGeneratedImage(id, path, imageData string) (llm.GeneratedImage, bool) {
+func loadGeneratedImage(id, imageData string) (llm.GeneratedImage, bool) {
 	id = strings.TrimSpace(id)
 	if id == "" {
 		id = "cursor_image"
 	}
-	if data := strings.TrimSpace(imageData); data != "" {
-		img, err := llm.GeneratedImageFromBase64(id, data)
-		if err == nil {
-			return img, true
-		}
-	}
-	path = strings.TrimSpace(path)
-	if path == "" {
-		return llm.GeneratedImage{}, false
-	}
-	raw, ok := readImageFile(path)
-	if !ok {
-		return llm.GeneratedImage{}, false
-	}
-	img, err := llm.GeneratedImageFromBase64(id, base64.StdEncoding.EncodeToString(raw))
-	if err != nil {
-		return llm.GeneratedImage{}, false
-	}
-	return img, true
-}
-
-// readImageFile reads the file the agent names as its generated image: a
-// regular file no larger than an image may be. The path is the agent's word,
-// so a directory, a device or a pipe (a read that never ends) and a file
-// past the limit are not read at all.
-func readImageFile(path string) ([]byte, bool) {
-	info, err := os.Stat(path)
-	if err != nil || !info.Mode().IsRegular() || info.Size() == 0 || info.Size() > llm.MaxGeneratedImageBytes {
-		return nil, false
-	}
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, false
-	}
-	defer func() { _ = f.Close() }()
-	// The file may grow between the stat and the read: the limit holds anyway.
-	raw, err := io.ReadAll(io.LimitReader(f, llm.MaxGeneratedImageBytes+1))
-	if err != nil || len(raw) == 0 || len(raw) > llm.MaxGeneratedImageBytes {
-		return nil, false
-	}
-	return raw, true
+	img, err := llm.GeneratedImageFromBase64(id, strings.TrimSpace(imageData))
+	return img, err == nil
 }
 
 func todosFromWire(in []todoWire) []llm.AgentTodo {

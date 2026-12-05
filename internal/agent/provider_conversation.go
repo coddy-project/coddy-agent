@@ -7,8 +7,12 @@ package agent
 
 import (
 	"context"
+	"crypto/rand"
+	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -41,6 +45,7 @@ func (a *Agent) providerConversation(mode string, env *tools.Env) llm.Conversati
 		Mode:           mode,
 		PermissionMode: permMode,
 		Restricted:     restricted,
+		AskEveryTime:   askAlwaysTurn(a.state),
 		AskPermission: func(ctx context.Context, req llm.PermissionRequest) (llm.PermissionAnswer, error) {
 			return a.askProviderPermission(ctx, mode, permMode, req)
 		},
@@ -88,10 +93,27 @@ func (a *Agent) askProviderPermission(ctx context.Context, mode, permMode string
 		options = append(options, acp.PermissionOption{OptionID: o.ID, Name: o.Name, Kind: o.Kind})
 	}
 	toolCallID := session.AgentToolID(req.ToolCallID)
-	command := strings.TrimSpace(req.Command)
-	if command != "" && a.providerCommandGranted(command) && providerOffers(req.Options, permission.OptionAllow) {
-		return llm.PermissionAnswer{OptionID: permission.OptionAllow}, nil
+	st := sessionStatePtr(a.state)
+	grantable := req.GrantScope != "" && req.GrantDescription != "" && req.Command != "" && req.Kind == "execute"
+	once, always := false, false
+	for _, o := range req.Options {
+		if o.ID == "allow" && o.Kind == "allow_once" {
+			once = true
+		}
+		if o.ID == "allow_always" && o.Kind == "allow_always" {
+			always = true
+		}
 	}
+	grantable = grantable && once && always && st != nil
+	if req.GrantDescription != "" {
+		body = req.GrantDescription + "\n\n" + body
+	}
+	if grantable {
+		if !askAlwaysTurn(a.state) && st.HasACPCommandGrant(req.GrantScope) {
+			return llm.PermissionAnswer{OptionID: "allow"}, nil
+		}
+	}
+
 	// Notification hooks learn that a prompt waits for the person, as they
 	// do for Coddy's own tools.
 	a.runNotificationHooks(ctx, mode, hookNotificationPermissionPrompt, llm.ToolCall{ID: toolCallID, Name: "acp_agent_tool", InputJSON: "{}"}, body)
@@ -108,6 +130,7 @@ func (a *Agent) askProviderPermission(ctx context.Context, mode, permMode string
 			},
 		},
 		Options:                 options,
+		Forced:                  askAlwaysTurn(a.state),
 		EffectivePermissionMode: permMode,
 		SessionPermissionMode:   permMode,
 	})
@@ -123,10 +146,8 @@ func (a *Agent) askProviderPermission(ctx context.Context, mode, permMode string
 			id = "allow"
 		}
 		answer = llm.PermissionAnswer{OptionID: id}
-		if id == permission.OptionAllowAlways && command != "" {
-			if st := sessionStatePtr(a.state); st != nil {
-				st.AddCommandGrantIfNew(command)
-			}
+		if grantable && id == "allow_always" && ctx.Err() == nil && !askAlwaysTurn(a.state) {
+			st.AddACPCommandGrant(req.GrantScope)
 		}
 	} else if err == nil && res != nil && res.OptionID != "" && res.Outcome != "cancelled" {
 		answer = llm.PermissionAnswer{OptionID: res.OptionID}
@@ -134,32 +155,6 @@ func (a *Agent) askProviderPermission(ctx context.Context, mode, permMode string
 	// The row is the agent's call: its status is what the agent reports of
 	// it, not the person's answer.
 	return answer, err
-}
-
-// providerCommandGranted reports whether the person already allowed command
-// always in this session. "Allow always" on an agent's command is kept here
-// as well as answered to the agent: what an agent does with its own "always"
-// is its business (one offers the choice for a command it then asks about
-// again), and the person said it to Coddy's prompt. The grants are the ones
-// Coddy's own run_command is checked against, matched the same way: the exact
-// command, or a plain call of a program granted as a whole. A turn that asks
-// about everything asks here too.
-func (a *Agent) providerCommandGranted(command string) bool {
-	st := sessionStatePtr(a.state)
-	if st == nil || askAlwaysTurn(a.state) {
-		return false
-	}
-	return permission.CommandAllowedWithSession(nil, st.GetPermissionCommandGrants(), command)
-}
-
-// providerOffers reports whether a provider's prompt has the option id.
-func providerOffers(options []llm.PermissionOption, id string) bool {
-	for _, o := range options {
-		if o.ID == id {
-			return true
-		}
-	}
-	return false
 }
 
 // askProviderQuestion puts a provider's multiple-choice prompt through Coddy's
@@ -297,15 +292,9 @@ func (a *Agent) applyProviderPlan(req llm.PlanApplyRequest) (llm.PlanApplyResult
 		}
 	}
 	items := make([]plans.TodoItem, 0, len(todos))
-	for _, t := range todos {
-		content := strings.TrimSpace(t.Content)
-		if content == "" {
-			continue
-		}
-		items = append(items, plans.TodoItem{
-			Content: content,
-			Status:  normalizeTodoStatus(t.Status),
-		})
+	entries := providerTodoEntries(todos)
+	for _, e := range entries {
+		items = append(items, plans.TodoItem{Content: e.Content, Status: e.Status})
 	}
 	slug := plans.SlugFromName(name, "plan")
 	content := plans.FormatMarkdown(name, req.Overview, req.Plan, items)
@@ -315,17 +304,13 @@ func (a *Agent) applyProviderPlan(req llm.PlanApplyRequest) (llm.PlanApplyResult
 	}
 	planURI := ""
 	if sd := strings.TrimSpace(a.state.GetPersistedSessionDir()); sd != "" {
-		written, werr := plans.Write(sd, slug, content)
-		if werr != nil {
-			return llm.PlanApplyResult{Outcome: "rejected", Reason: werr.Error()}, nil
+		path, err := createProviderPlan(sd, doc)
+		if err != nil {
+			return llm.PlanApplyResult{Outcome: "rejected", Reason: err.Error()}, nil
 		}
-		doc = written
-		if path, perr := plans.FilePath(sd, slug); perr == nil {
-			planURI = "file://" + filepath.ToSlash(path)
-		}
+		planURI = "file://" + filepath.ToSlash(path)
 	}
 	a.state.AppendPlanDocument(*doc)
-	entries := plans.EntriesFromTodos(doc.Todos)
 	if len(entries) > 0 {
 		a.state.SetPlan(entries)
 	}
@@ -333,36 +318,82 @@ func (a *Agent) applyProviderPlan(req llm.PlanApplyRequest) (llm.PlanApplyResult
 		_ = a.server.SendSessionUpdate(a.state.GetID(), acp.PlanUpdate{
 			SessionUpdate: acp.UpdateTypePlan,
 			Entries:       entries,
-			Meta:          plans.DesignPlanMeta(slug),
+			Meta:          plans.DesignPlanMeta(doc.Slug),
 		})
 	}
 	return llm.PlanApplyResult{Outcome: "accepted", PlanURI: planURI}, nil
 }
 
-// updateProviderTodos applies a provider todo update to the session plan and
-// publishes PlanUpdate. Unknown statuses become pending; empty rows are
-// skipped; merge matches by content (and keeps prior rows the agent omitted).
-func (a *Agent) updateProviderTodos(req llm.TodoUpdateRequest) (llm.TodoUpdateResult, error) {
-	incoming := make([]acp.PlanEntry, 0, len(req.Todos))
-	outTodos := make([]llm.AgentTodo, 0, len(req.Todos))
-	for i, t := range req.Todos {
-		content := strings.TrimSpace(t.Content)
-		if content == "" {
+// createProviderPlan claims a new filename without truncating an existing plan.
+func createProviderPlan(sessionDir string, doc *plans.Document) (string, error) {
+	if err := plans.EnsureDir(sessionDir); err != nil {
+		return "", err
+	}
+	base, slug := doc.Slug, doc.Slug
+	for n := 2; ; n++ {
+		path, err := plans.FilePath(sessionDir, slug)
+		if err != nil {
+			return "", err
+		}
+		f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+		if os.IsExist(err) {
+			const lastNumericProbe = 8
+			var suffix string
+			if n <= lastNumericProbe {
+				suffix = "-" + strconv.Itoa(n)
+			} else {
+				suffix = "-p" + strings.ToLower(rand.Text())
+			}
+			const maxSlugLen = 64 // plans.ValidateSlug limit
+			slug = strings.TrimRight(base[:min(len(base), maxSlugLen-len(suffix))], "-") + suffix
 			continue
 		}
-		status := normalizeTodoStatus(t.Status)
-		id := strings.TrimSpace(t.ID)
-		if id == "" {
-			id = fmt.Sprintf("%d", i+1)
+		if err != nil {
+			return "", err
 		}
-		incoming = append(incoming, acp.PlanEntry{Content: content, Status: status})
-		outTodos = append(outTodos, llm.AgentTodo{ID: id, Content: content, Status: status})
+		_, writeErr := f.WriteString(doc.Content)
+		closeErr := f.Close()
+		if err := errors.Join(writeErr, closeErr); err != nil {
+			return "", errors.Join(err, os.Remove(path))
+		}
+		doc.Slug = slug
+		if fi, err := os.Stat(path); err == nil {
+			doc.UpdatedAt = fi.ModTime().UTC()
+		}
+		return path, nil
 	}
-	var next []acp.PlanEntry
+}
+
+// updateProviderTodos publishes the same list that it acknowledges to the provider.
+func (a *Agent) updateProviderTodos(req llm.TodoUpdateRequest) (llm.TodoUpdateResult, error) {
+	next := providerTodoEntries(req.Todos)
 	if req.Merge {
-		next = mergeAgentTodos(a.state.GetPlan(), incoming)
-	} else {
-		next = incoming
+		next = mergeAgentTodos(a.state.GetPlan(), next)
+	}
+	out := make([]llm.AgentTodo, 0, len(next))
+	var usedIDs map[string]bool
+	spareID := len(next) + 1
+	for i := range next {
+		e := &next[i]
+		id := e.ProviderID
+		if id == "" {
+			if usedIDs == nil {
+				usedIDs = make(map[string]bool, len(next))
+				for _, entry := range next {
+					if entry.ProviderID != "" {
+						usedIDs[entry.ProviderID] = true
+					}
+				}
+			}
+			id = strconv.Itoa(i + 1)
+			for usedIDs[id] {
+				id = strconv.Itoa(spareID)
+				spareID++
+			}
+			e.ProviderID = id
+			e.ProviderIDGenerated = true
+		}
+		out = append(out, llm.AgentTodo{ID: id, Content: e.Content, Status: normalizeTodoStatus(e.Status)})
 	}
 	a.state.SetPlan(next)
 	if a.server != nil {
@@ -371,16 +402,19 @@ func (a *Agent) updateProviderTodos(req llm.TodoUpdateRequest) (llm.TodoUpdateRe
 			Entries:       next,
 		})
 	}
-	if len(outTodos) == 0 {
-		for i, e := range next {
-			outTodos = append(outTodos, llm.AgentTodo{
-				ID:      fmt.Sprintf("%d", i+1),
-				Content: e.Content,
-				Status:  normalizeTodoStatus(e.Status),
+	return llm.TodoUpdateResult{Outcome: "accepted", Todos: out}, nil
+}
+
+func providerTodoEntries(todos []llm.AgentTodo) []acp.PlanEntry {
+	entries := make([]acp.PlanEntry, 0, len(todos))
+	for _, t := range todos {
+		if content := strings.TrimSpace(t.Content); content != "" {
+			entries = append(entries, acp.PlanEntry{
+				Content: content, Status: normalizeTodoStatus(t.Status), ProviderID: strings.TrimSpace(t.ID),
 			})
 		}
 	}
-	return llm.TodoUpdateResult{Outcome: "accepted", Todos: outTodos}, nil
+	return entries
 }
 
 func normalizeTodoStatus(s string) string {
@@ -401,23 +435,72 @@ func normalizeTodoStatus(s string) string {
 	}
 }
 
+// existing is the caller-owned copy returned by GetPlan. Prefer matching IDs;
+// content is a fallback when either row lacks a provider-supplied ID.
 func mergeAgentTodos(existing, incoming []acp.PlanEntry) []acp.PlanEntry {
 	if len(existing) == 0 {
 		return incoming
 	}
-	out := append([]acp.PlanEntry(nil), existing...)
-	index := make(map[string]int, len(out))
-	for i, e := range out {
-		index[strings.TrimSpace(e.Content)] = i
+	if len(incoming) == 0 {
+		return existing
+	}
+	byID := make(map[string]int, len(existing))
+	byContent := make(map[string][]int, len(existing))
+	anonymous := make(map[string]int)
+	index := func(i int, e acp.PlanEntry) {
+		key := strings.TrimSpace(e.Content)
+		byContent[key] = append(byContent[key], i)
+		if e.ProviderID != "" {
+			byID[e.ProviderID] = i
+		}
+		if e.ProviderID == "" || e.ProviderIDGenerated {
+			anonymous[key] = i
+		}
+	}
+	for i, e := range existing {
+		index(i, e)
 	}
 	for _, e := range incoming {
-		key := strings.TrimSpace(e.Content)
-		if i, ok := index[key]; ok {
-			out[i].Status = e.Status
+		key := e.Content
+		i, found := byID[e.ProviderID]
+		if e.ProviderID == "" {
+			// A rename can leave a stale index under the old content. Drop
+			// it lazily, so repeated updates need not rescan the plan.
+			matches := byContent[key]
+			for len(matches) > 0 {
+				i = matches[len(matches)-1]
+				if strings.TrimSpace(existing[i].Content) == key {
+					found = true
+					break
+				}
+				matches = matches[:len(matches)-1]
+			}
+			byContent[key] = matches
+		} else if !found {
+			i, found = anonymous[key]
+		}
+		if !found {
+			index(len(existing), e)
+			existing = append(existing, e)
 			continue
 		}
-		index[key] = len(out)
-		out = append(out, e)
+		prev := &existing[i]
+		prev.Status = e.Status
+		if e.ProviderID != "" {
+			oldKey := strings.TrimSpace(prev.Content)
+			if j, ok := anonymous[oldKey]; ok && j == i {
+				delete(anonymous, oldKey)
+			}
+			if prev.ProviderID != e.ProviderID {
+				delete(byID, prev.ProviderID)
+				byID[e.ProviderID] = i
+			}
+			if oldKey != key {
+				byContent[key] = append(byContent[key], i)
+			}
+			prev.Content, prev.ProviderID = e.Content, e.ProviderID
+			prev.ProviderIDGenerated = false
+		}
 	}
-	return out
+	return existing
 }

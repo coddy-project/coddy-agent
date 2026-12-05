@@ -55,7 +55,8 @@ type acpChat struct {
 	reasoning string
 	body      string
 	// asked is the toolCall title of every permission event.
-	asked []string
+	asked       []string
+	askedBodies []string
 	// rows are the tool rows the stream drew, by id: title, status, output
 	// and whether the row is marked as the agent's.
 	rows map[string]*webToolRow
@@ -320,6 +321,7 @@ func (s *acpWebState) askIn(sid, model, question string, onPermission func(sid s
 			}
 		case "permission":
 			chat.asked = append(chat.asked, gjson.Get(payload, "toolCall.title").String())
+			chat.askedBodies = append(chat.askedBodies, gjson.Get(payload, "toolCall.content.0.content.text").String())
 			if onPermission != nil {
 				if err := onPermission(chat.sid, payload); err != nil {
 					return nil, err
@@ -556,6 +558,19 @@ func (s *acpWebState) streamAsked(title string) error {
 	return nil
 }
 
+func (s *acpWebState) streamShowsCommandScope() error {
+	if len(s.chat.askedBodies) != 1 {
+		return fmt.Errorf("permission bodies = %q", s.chat.askedBodies)
+	}
+	body := s.chat.askedBodies[0]
+	for _, part := range []string{`ACP row "beta"`, "session directory ", "process directory ", `exact command "make build"`} {
+		if !strings.Contains(body, part) {
+			return fmt.Errorf("permission body %q lacks %q", body, part)
+		}
+	}
+	return nil
+}
+
 func (s *acpWebState) streamAskedNothing() error {
 	if len(s.chat.asked) != 0 {
 		return fmt.Errorf("permission events = %q, want none", s.chat.asked)
@@ -637,6 +652,7 @@ func TestACPProviderWebFeature(t *testing.T) {
 			sc.Step(`^the whole output of the agent's tool "([^"]*)" is served$`, s.wholeOutputServed)
 			sc.Step(`^the stream asked about "([^"]*)"$`, s.streamAsked)
 			sc.Step(`^the stream asked about nothing$`, s.streamAskedNothing)
+			sc.Step(`^the permission shows its local command scope$`, s.streamShowsCommandScope)
 			sc.Step(`^the chat's answer says the agent heard its allow option$`, s.answerHeardAllow)
 			sc.Step(`^the chat's answer says the agent heard its always option$`, s.answerHeardAlways)
 			sc.Step(`^every chat streams the answer to its own question$`, s.everyChatOwnAnswer)
