@@ -738,6 +738,34 @@ func TestOpenAIStreamFilter_RelayBehindTheTeeKeepsTheCoddyStream(t *testing.T) {
 	}
 }
 
+func TestToolInputPreviewSSE(t *testing.T) {
+	client := httptest.NewRecorder()
+	relay := newComposerStreamRelay()
+	tee := &teeSSEWriter{ResponseWriter: newOpenAIStreamFilter(client, "agent", false), relay: relay}
+	sender := NewSender(&config.Config{}, tee, true, "agent")
+	update := acp.ToolCallStatusUpdate{
+		SessionUpdate: acp.UpdateTypeToolCallUpdate, ToolCallID: "cmd", Status: "pending",
+		Meta: map[string]interface{}{"coddy": map[string]interface{}{"toolInputProgress": map[string]interface{}{
+			"input_preview": "printf hello",
+		}}},
+	}
+	if err := sender.SendSessionUpdate("s", update); err != nil {
+		t.Fatal(err)
+	}
+	relay.mu.Lock()
+	var relayed strings.Builder
+	for _, frame := range relay.frames {
+		relayed.Write(frame.data)
+	}
+	relay.mu.Unlock()
+	if got := relayed.String(); !strings.Contains(got, "event: tool_call_update\n") || !strings.Contains(got, `"toolInputProgress":{"input_preview":"printf hello"}`) {
+		t.Fatalf("relay lost pending preview: %s", got)
+	}
+	if got := client.Body.String(); strings.Contains(got, "input_preview") || strings.Contains(got, "printf hello") {
+		t.Fatalf("strict stream exposed preview: %s", got)
+	}
+}
+
 func TestOpenAIStreamFilter_AForwardedFinishIsTheOnlyFinish(t *testing.T) {
 	// The bridge never finishes a choice itself; should a chunk ever arrive
 	// already finished, the completion ends there and [DONE] adds no second finish.

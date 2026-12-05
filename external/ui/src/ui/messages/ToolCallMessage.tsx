@@ -256,6 +256,7 @@ const BuiltinToolCallMessage = memo(function BuiltinToolCallMessage(props: {
   kind?: string | undefined;
   status: string;
   argsText?: string | undefined;
+  inputPreview?: string | undefined;
   resultText?: string | undefined;
   fullResultText?: string | undefined;
   resultWasTruncated?: boolean | undefined;
@@ -351,8 +352,18 @@ const BuiltinToolCallMessage = memo(function BuiltinToolCallMessage(props: {
     () =>
       isQuestionTool || props.agentTool
         ? ""
-        : toolCallTargetText(targetContext).trim(),
-    [isQuestionTool, props.agentTool, targetContext],
+        : (
+            toolCallTargetText(targetContext) ||
+            (status === "pending" ? props.inputPreview : "") ||
+            ""
+          ).trim(),
+    [
+      isQuestionTool,
+      props.agentTool,
+      props.inputPreview,
+      status,
+      targetContext,
+    ],
   );
   // The row is one line and clips its end, which is where a path carries the file
   // name. Against the session's own directory the same file is a few segments, so
@@ -409,9 +420,23 @@ const BuiltinToolCallMessage = memo(function BuiltinToolCallMessage(props: {
     if (isQuestionTool) {
       return t("messages.toolQuestionLabel");
     }
+    if (status === "pending" && !props.agentTool) {
+      const command =
+        rawNameLower === "run_command" || rawNameLower === "ssh_run_command";
+      return `${t(command ? "status.preparingCommand" : "status.preparingTool")}${t("messages.toolPendingSuffix")}`;
+    }
     const label = toolDisplayName(rawName, props.argsText);
     return pendingLike ? `${label}${t("messages.toolPendingSuffix")}` : label;
-  }, [isQuestionTool, pendingLike, props.argsText, rawName, t]);
+  }, [
+    isQuestionTool,
+    pendingLike,
+    props.agentTool,
+    props.argsText,
+    rawName,
+    rawNameLower,
+    status,
+    t,
+  ]);
 
   const permissionWaiting = props.permissionWaiting === true;
 
@@ -681,6 +706,8 @@ const BuiltinToolCallMessage = memo(function BuiltinToolCallMessage(props: {
     () => supportsStructuredToolCard(rawName, props.argsText, status),
     [rawName, props.argsText, status],
   );
+  const showInputDraft =
+    status === "pending" && !!props.inputPreview && !argsTextIsCompleteJSON;
   const searchLoading =
     loadsWholeSearch &&
     !full &&
@@ -715,6 +742,7 @@ const BuiltinToolCallMessage = memo(function BuiltinToolCallMessage(props: {
   const hasConnectedResult =
     (showToolPreview || !!spawnAgent) && (showPatchResult || showResult);
   const hasBody =
+    showInputDraft ||
     !!schedulerCard ||
     structuredCard ||
     !!spawnAgent ||
@@ -840,14 +868,22 @@ const BuiltinToolCallMessage = memo(function BuiltinToolCallMessage(props: {
               .join(" ")}
             aria-label={t("messages.toolDetailsAriaLabel")}
           >
-            {isQuestionTool ? (
+            {showInputDraft ? (
+              <pre
+                className="structured-tool-output"
+                data-testid="tool-input-draft"
+              >
+                {props.inputPreview}
+              </pre>
+            ) : null}
+            {!showInputDraft && isQuestionTool ? (
               <QuestionToolTimelineReadout
                 argsText={props.argsText}
                 resultText={resultBody}
                 status={props.status}
               />
             ) : null}
-            {showToolPreview ? (
+            {!showInputDraft && showToolPreview ? (
               <PermissionToolPreview
                 preview={toolPreview}
                 interactive={false}
@@ -855,11 +891,13 @@ const BuiltinToolCallMessage = memo(function BuiltinToolCallMessage(props: {
                 toolStatus={status}
               />
             ) : null}
-            {spawnAgent ? <SpawnAgentCard details={spawnAgent} /> : null}
-            {schedulerCard ? (
+            {!showInputDraft && spawnAgent ? (
+              <SpawnAgentCard details={spawnAgent} />
+            ) : null}
+            {!showInputDraft && schedulerCard ? (
               <SchedulerToolCard readout={schedulerCard} status={status} />
             ) : null}
-            {structuredCard ? (
+            {!showInputDraft && structuredCard ? (
               <StructuredToolCard
                 name={rawName}
                 argsText={props.argsText}

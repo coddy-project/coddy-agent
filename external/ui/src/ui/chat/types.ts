@@ -156,6 +156,8 @@ export type TranscriptItem =
       kind?: string;
       status: "pending" | "in_progress" | "completed" | "failed" | "cancelled";
       argsText?: string;
+      /** Display-only input while the call is pending. */
+      inputPreview?: string;
       /** Truncated preview from SSE or list endpoint (never replace with full body). */
       resultText?: string;
       /** Full saved tool output after the first More… click (GET …/tool-calls/{id}). */

@@ -453,6 +453,33 @@ func (s *cliTUIState) stubRunner(ctx context.Context, st *session.State, prompt 
 					Status:  "in_progress",
 					Content: []acp.ToolCallResultItem{{Type: "content", Content: acp.ContentBlock{Type: "text", Text: args}}},
 				})
+			case "tool_open":
+				// The announce alone: the arguments stream after it, as the
+				// agent emits them, so the call sits in the preparing phase.
+				s.toolSeq++
+				s.activeToolID = fmt.Sprintf("call_%d", s.toolSeq)
+				_ = snd.SendSessionUpdate(sessionID, acp.ToolCallUpdate{
+					SessionUpdate: "tool_call", ToolCallID: s.activeToolID,
+					Title: d.tool, Kind: "read", Status: "pending",
+				})
+			case "tool_input":
+				// One frame of the streaming arguments: a pending update whose
+				// toolInputProgress meta carries the cumulative human-readable
+				// snapshot, as internal/agent/tool_input_progress.go emits it.
+				_ = snd.SendSessionUpdate(sessionID, acp.ToolCallStatusUpdate{
+					SessionUpdate: "tool_call_update", ToolCallID: s.activeToolID,
+					Status: "pending",
+					Meta: map[string]interface{}{"coddy": map[string]interface{}{
+						"toolInputProgress": map[string]interface{}{"input_preview": d.preview},
+					}},
+				})
+			case "tool_run":
+				// The arguments are complete and execution begins.
+				_ = snd.SendSessionUpdate(sessionID, acp.ToolCallStatusUpdate{
+					SessionUpdate: "tool_call_update", ToolCallID: s.activeToolID,
+					Status:  "in_progress",
+					Content: []acp.ToolCallResultItem{{Type: "content", Content: acp.ContentBlock{Type: "text", Text: d.argsJSON}}},
+				})
 			case "tool_done":
 				lineCount := strings.Count(d.preview, "\n") + 1
 				var meta map[string]interface{}
@@ -1241,6 +1268,31 @@ func (s *cliTUIState) statusLineShowsNoTokenCount() error {
 func (s *cliTUIState) stubStartsToolCall(tool, argKey, argVal string) error {
 	s.directives <- stubDirective{kind: "tool_start", tool: tool, argsKey: argKey, argsVal: argVal}
 	return s.waitScreen(tool, stubTurnReach)
+}
+
+// stubOpensToolCall announces a call and leaves it in the preparing phase:
+// no arguments complete yet, so nothing executes.
+func (s *cliTUIState) stubOpensToolCall(tool string) error {
+	s.directives <- stubDirective{kind: "tool_open", tool: tool}
+	return s.waitScreen(tool, stubTurnReach)
+}
+
+// stubStreamsInputPreview feeds one frame of the human-readable streaming
+// arguments into the open call.
+func (s *cliTUIState) stubStreamsInputPreview(preview string) error {
+	s.directives <- stubDirective{kind: "tool_input", preview: preview}
+	return s.waitScreen(preview, stubTurnReach)
+}
+
+// stubRunsOpenToolCall completes the arguments of the open call, which moves
+// it from preparing to executing.
+func (s *cliTUIState) stubRunsOpenToolCall(command string) error {
+	args, err := json.Marshal(map[string]interface{}{"command": command})
+	if err != nil {
+		return err
+	}
+	s.directives <- stubDirective{kind: "tool_run", argsJSON: string(args)}
+	return s.waitScreen(command, stubTurnReach)
 }
 
 // stubStartsSpawnAgent starts a delegation with the three arguments the box
@@ -2109,6 +2161,9 @@ func initializeCLITUIScenario(sc *godog.ScenarioContext, t testing.TB) {
 		s.directives <- stubDirective{kind: "tool_start", tool: tool, argsKey: "command", argsVal: command}
 		return s.waitScreen(command, stubTurnReach)
 	})
+	sc.Step(`^the stub turn opens a tool call named "([^"]*)"$`, s.stubOpensToolCall)
+	sc.Step(`^the stub turn streams input preview "([^"]*)" for the open tool call$`, s.stubStreamsInputPreview)
+	sc.Step(`^the stub turn runs the open tool call with argument command "([^"]*)"$`, s.stubRunsOpenToolCall)
 	sc.Step(`^the operator allows the pending permission without ending the turn$`, s.operatorAllowsPermissionKeepingTurn)
 	sc.Step(`^the transcript shows a pending tool box titled "([^"]*)"$`, s.transcriptShowsPendingToolBox)
 	sc.Step(`^the stub tool call completes with a preview of (\d+) lines$`, s.stubToolCompletesWithLines)

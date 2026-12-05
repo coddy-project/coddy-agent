@@ -451,6 +451,9 @@ export function MessageList(props: {
             {...(it.title !== undefined ? { title: it.title } : {})}
             {...(it.kind !== undefined ? { kind: it.kind } : {})}
             {...(it.argsText !== undefined ? { argsText: it.argsText } : {})}
+            {...(it.inputPreview !== undefined
+              ? { inputPreview: it.inputPreview }
+              : {})}
             {...(it.resultText !== undefined
               ? { resultText: it.resultText }
               : {})}
