@@ -375,6 +375,8 @@ export const messagesRu: Record<string, string> = {
   "notify.question": "Агент задал вам вопрос.",
   "notify.questionWithText": "Агент спрашивает: {question}",
   "notify.subagentPermission": "{agent} просит разрешение: {tool}",
+  "chat.subagentBadge": "Субагент",
+  "chat.subagentBadge.named": "Субагент · {name}",
   "notify.subagentUnnamed": "Субагент",
 
   "auth.signIn.logoAlt": "Coddy агент",
@@ -2120,6 +2122,10 @@ export const messagesRu: Record<string, string> = {
   "chat.subagentReadOnly.model": "Используемая модель: {model}",
   "chat.subagentReadOnly.reasoningDefault": "по умолчанию",
   "chat.subagentReadOnly.openParent": "Открыть родительский чат",
+  "chat.subagentMessage.placeholder": "Сообщение субагенту {name}…",
+  "chat.subagentMessage.placeholderUnnamed": "Сообщение субагенту…",
+  "chat.subagentMessage.send": "Отправить",
+  "chat.subagentMessage.sending": "Отправка…",
   "chat.subagentTitle": "Субагент {name}",
   "chat.subagentTitleUnnamed": "Транскрипт субагента",
   "chat.scheduledRunReadOnly.notice":

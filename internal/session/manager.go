@@ -66,6 +66,7 @@ type Manager struct {
 
 	sessions map[string]*State
 	mu       sync.RWMutex
+	peerMail map[*State][]queuedPeerMessage
 
 	// backgroundMCP moves the configured MCP dial of the sessions the manager
 	// opens, new or restored, to a worker the state owns
@@ -1442,6 +1443,7 @@ func (m *Manager) ForgetLiveSession(sessionID string) {
 	defer m.mu.Unlock()
 	st := m.sessions[sessionID]
 	m.keepProcessSettings(sessionID, st)
+	delete(m.peerMail, st)
 	if st != nil {
 		st.CloseAll()
 		delete(m.sessions, sessionID)
@@ -1789,7 +1791,7 @@ func (m *Manager) beginTurn(ctx context.Context, sessionID string, state *State,
 		// A follow-up is typed by the operator, like the prompt it follows:
 		// its references resolve with the operator's scope, bound to the turn.
 		state.SetQueuedMentionResolver(func(blocks []acp.ContentBlock) []acp.ContentBlock {
-			return m.ResolvePromptMentions(turnCtx, state, blocks, m.mentionScope(state, false, state.GetMode() == string(ModeAsk)))
+			return m.ResolvePromptMentions(turnCtx, state, blocks, m.mentionScope(state, state.Subagent() != nil, state.GetMode() == string(ModeAsk)))
 		})
 	}
 	var finishOnce sync.Once
@@ -2178,6 +2180,14 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 		}
 	}()
 
+	if subagentTurn {
+		if admit, _ := turnCtx.Value(subagentTurnAdmissionKey{}).(func(context.Context) error); admit != nil {
+			if err := admit(turnCtx); err != nil {
+				return nil, err
+			}
+			turnCtx = WithSubagentTurnAdmission(turnCtx, nil)
+		}
+	}
 	ranRunner = true
 	MarkTurnRan(turnCtx)
 	queueBudget := &queuedRunBudget{}

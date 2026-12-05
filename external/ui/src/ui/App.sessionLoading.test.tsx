@@ -27,6 +27,7 @@ type ChatProps = {
   title?: string;
   onTitleSave?: (title: string) => void;
   onOpenSession?: (sessionId: string) => void;
+  onSubagentMessage?: (text: string) => Promise<void>;
 };
 
 let chat: ChatProps = {};
@@ -92,7 +93,11 @@ function messagesFor(sid: string, title = titles[sid]) {
     messages: [{ role: "user", content: `message in ${sid}` }],
     ...(sid === CHILD
       ? {
-          subagent: { parentSessionId: PARENT, name: "general" },
+          subagent: {
+            parentSessionId: PARENT,
+            name: "general",
+            directMessage: true,
+          },
           readOnly: true,
         }
       : {}),
@@ -257,6 +262,33 @@ test("picking another session refreshes an already open History drawer", async (
     ]),
   );
   expect(historyReadCount()).toBe(2);
+});
+
+test("a direct child message posts only to the child and refreshes its transcript", async () => {
+  history.replaceState(null, "", `/#/s/${CHILD}`);
+  mount();
+  await waitFor(() => expect(chat.onSubagentMessage).toBeTypeOf("function"));
+  fetchMock.mockClear();
+  await act(async () => chat.onSubagentMessage!("Check Windows too"));
+  const posts = fetchMock.mock.calls.filter(
+    ([, init]) => init?.method === "POST",
+  );
+  expect(posts).toHaveLength(1);
+  expect(String(posts[0]![0])).toBe(
+    `/coddy/sessions/${CHILD}/subagent-message`,
+  );
+  expect(JSON.parse(String(posts[0]![1]?.body))).toEqual({
+    text: "Check Windows too",
+  });
+  await waitFor(() =>
+    expect(
+      fetchMock.mock.calls.some(([url]) =>
+        String(url).includes(`/coddy/sessions/${CHILD}/messages`),
+      ),
+    ).toBe(true),
+  );
+  await openSession(PARENT);
+  await waitFor(() => expect(chat.onSubagentMessage).toBeUndefined());
 });
 
 test("a failed stats read cannot strand the parent chat on its loading skeleton", async () => {

@@ -365,6 +365,7 @@ import {
   parseSubagentTranscriptMeta,
   type SubagentTranscriptMeta,
 } from "./chat/subagentTranscript";
+import { postSubagentMessage } from "./chat/subagentMessage";
 import type { BackgroundTask } from "./tasks/types";
 import type { SchedulerInfo, SchedulerJob } from "./scheduler/types";
 import { parseSchedulerJobRef, schedulerJobRef } from "./scheduler/types";
@@ -6032,6 +6033,25 @@ export function App() {
     }
   }
 
+  // A delegated child takes operator text only on its own route: a steer for
+  // the running turn or a resume for a finished one. Once the server accepts
+  // it the transcript is re-read (the queued prompt or the new run's rows are
+  // there), and the reconcile joins the child's live stream when a turn is
+  // running - which a resume just started - so the reader follows it like a
+  // turn they typed into the parent.
+  async function sendSubagentMessage(text: string): Promise<void> {
+    const sid = sessionId.trim();
+    const env = environmentKey(getEnv());
+    await postSubagentMessage(sid, text);
+    if (
+      environmentKey(getEnv()) !== env ||
+      viewedSessionIdRef.current.trim() !== sid
+    )
+      return;
+    void loadMessages(sid, { freshLoad: true });
+    void turnActivity.refresh(sid);
+  }
+
   async function streamResponses(
     text: string,
     opts?: {
@@ -9073,6 +9093,9 @@ export function App() {
             backgroundTasksByToolCallId={backgroundTasksByToolCallId}
             backgroundNowMs={backgroundNowMs}
             subagentTranscript={subagentTranscript}
+            {...(subagentTranscript?.directMessage === true && !viewedArchived
+              ? { onSubagentMessage: sendSubagentMessage }
+              : {})}
             sessionArchived={viewedArchived}
             unarchiving={unarchiving}
             onUnarchiveSession={() => void unarchiveViewedSession()}

@@ -11,6 +11,17 @@ describe("parseSubagentTranscriptMeta", () => {
     ).toBeNull();
   });
 
+  test("direct messaging requires a positive server capability", () => {
+    expect(
+      parseSubagentTranscriptMeta({ subagent: { directMessage: true } })
+        ?.directMessage,
+    ).toBe(true);
+    expect(
+      parseSubagentTranscriptMeta({ subagent: { directMessage: "true" } })
+        ?.directMessage,
+    ).toBeUndefined();
+  });
+
   test("reads and trims the child marker", () => {
     expect(
       parseSubagentTranscriptMeta({

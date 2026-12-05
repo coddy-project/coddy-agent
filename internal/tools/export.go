@@ -101,6 +101,8 @@ func NewRegistryForEnvironment(cfg *config.Config, environment platform.Environm
 	// again for a child that reached subagents.max_depth.
 	if cfg == nil || cfg.Subagents.ResolvedEnabled() {
 		r.Register(SpawnAgentTool())
+		r.Register(SubagentPeersTool())
+		r.Register(SubagentMessageTool())
 	}
 	// Model-driven skill auto-discovery: offered unless explicitly disabled.
 	if cfg == nil || cfg.Skills.AutoDiscoveryEnabled() {

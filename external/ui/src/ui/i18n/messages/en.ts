@@ -369,6 +369,8 @@ export const messagesEn: Record<string, string> = {
   "notify.question": "The agent asked you a question.",
   "notify.questionWithText": "The agent asks: {question}",
   "notify.subagentPermission": "{agent} needs permission: {tool}",
+  "chat.subagentBadge": "Subagent",
+  "chat.subagentBadge.named": "Subagent · {name}",
   "notify.subagentUnnamed": "A subagent",
 
   // The wordmark says "Coddy agent" in the image; this is what a screen
@@ -2054,6 +2056,10 @@ export const messagesEn: Record<string, string> = {
   "chat.subagentReadOnly.model": "Effective model: {model}",
   "chat.subagentReadOnly.reasoningDefault": "Default",
   "chat.subagentReadOnly.openParent": "Open parent chat",
+  "chat.subagentMessage.placeholder": "Message {name}…",
+  "chat.subagentMessage.placeholderUnnamed": "Message the subagent…",
+  "chat.subagentMessage.send": "Send",
+  "chat.subagentMessage.sending": "Sending…",
   "chat.subagentTitle": "Subagent {name}",
   "chat.subagentTitleUnnamed": "Subagent transcript",
   "chat.scheduledRunReadOnly.notice":

@@ -48,8 +48,10 @@ func (h *bddAgentHandle) Wait() (int, error) {
 	return 0, nil
 }
 
+func (h *bddAgentHandle) finish() { h.once.Do(func() { close(h.done) }) }
+
 func (h *bddAgentHandle) Stop(time.Duration) error {
-	h.once.Do(func() { close(h.done) })
+	h.finish()
 	return nil
 }
 
@@ -66,16 +68,18 @@ type subagentTaskRef struct {
 type subagentsHTTPState struct {
 	// userHome restores HOME after a scenario that pointed it at a folder of
 	// its own (nil when it did not); extraDirs are removed with the scenario.
-	userHome    *string
-	userProfile *string
-	extraDirs   []string
-	root        string
-	sessRoot    string
-	home        string
-	ts          *httptest.Server
-	mgr         *session.Manager
-	srv         *Server
-	sessionID   string
+	userHome        *string
+	userProfile     *string
+	extraDirs       []string
+	root            string
+	sessRoot        string
+	home            string
+	ts              *httptest.Server
+	mgr             *session.Manager
+	srv             *Server
+	sessionID       string
+	messageChild    string
+	messageProvider childMessageProvider
 	// tasks maps a child session id to the task representing its run.
 	tasks map[string]subagentTaskRef
 	// children lists every child session the scenario created, for cleanup.
@@ -887,6 +891,11 @@ func initializeSubagentsHTTPScenario(sc *godog.ScenarioContext) {
 		return ctx, nil
 	})
 
+	sc.Step(`^a running coddy serve server with a messaging subagent$`, s.startMessagingSubagent)
+	sc.Step(`^I send "([^"]*)" directly to the child$`, s.sendChildMessage)
+	sc.Step(`^the child receives "([^"]*)" as steering$`, s.childReceivesSteering)
+	sc.Step(`^the messaging subagent finishes$`, s.finishMessagingSubagent)
+	sc.Step(`^the same child resumes with "([^"]*)"$`, s.childResumesWith)
 	sc.Step(`^a running coddy serve server with a session$`, s.startServerWithSession)
 	sc.Step(`^that session started a subagent task for "([^"]*)" backed by child session "([^"]*)"$`, s.startedSubagentTask)
 	sc.Step(`^a persisted child session "([^"]*)" spawned by that session$`, s.persistedChild)

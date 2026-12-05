@@ -1456,6 +1456,33 @@ func openAPISpec() map[string]interface{} {
 					},
 				},
 			},
+			"/coddy/sessions/{id}/subagent-message": map[string]interface{}{
+				"post": map[string]interface{}{
+					"summary":     "Send operator text directly to a delegated child",
+					"description": "Queues text as steering for a locally running child, or resumes a finished child in the same transcript through its original parent's restricted runner. Resume startup is limited to 30 seconds; a disconnect or deadline before admission cancels startup. Once admitted, the child runs independently of the request. Generic prompt APIs still reject child sessions. Text is not interpreted as session settings. A stopped turn can discard unread steering.",
+					"parameters": []interface{}{map[string]interface{}{
+						"name": "id", "in": "path", "required": true, "schema": map[string]string{"type": "string"},
+					}},
+					"requestBody": map[string]interface{}{"required": true, "content": map[string]interface{}{
+						"application/json": map[string]interface{}{"schema": map[string]interface{}{
+							"type": "object", "required": []string{"text"}, "additionalProperties": false,
+							"properties": map[string]interface{}{"text": map[string]interface{}{"type": "string", "minLength": 1, "description": "Nonblank text, at most 32768 bytes."}},
+						}},
+					}},
+					"responses": map[string]interface{}{
+						"202": map[string]interface{}{"description": "Steering queued or a detached restricted turn admitted.", "content": map[string]interface{}{
+							"application/json": map[string]interface{}{"schema": map[string]interface{}{
+								"type": "object", "required": []string{"status", "session_id", "task_id"},
+								"properties": map[string]interface{}{
+									"status":     map[string]interface{}{"type": "string", "enum": []string{"steered", "resumed"}},
+									"session_id": map[string]string{"type": "string"}, "task_id": map[string]string{"type": "string"},
+								},
+							}},
+						}},
+						"400": errorResponseRef(), "404": errorResponseRef(), "409": errorResponseRef(),
+					},
+				},
+			},
 			"/coddy/sessions/{id}/queue": map[string]interface{}{
 				"get": map[string]interface{}{
 					"summary":     "Follow-ups queued for the running turn",
@@ -2958,7 +2985,7 @@ func openAPISpec() map[string]interface{} {
 						"**uiLog** (optional) lists UI-only rows such as persisted LLM/request errors and generation summaries (**generation** with **outputTokens**, **tokensPerSecond** and **elapsedMs**, how long the turn ran) keyed by **userTurnIndex**; these are not part of **messages** and are not sent to the model. " +
 						"**messagesRev** is the revision of the history these **messages** were read at; pass it to **GET /coddy/sessions/{id}/composer-stream** as **`?since_rev=`** to be replayed only the frames of a running turn this transcript does not already hold. " +
 						"Immediately after **POST /coddy/sessions/{id}/cancel**, the returned **messages** list can briefly omit or shorten the in-progress **assistant** row compared to what was already streamed; UIs that keep a local shadow should merge when the server snapshot is a strict prefix of on-screen rows. " +
-						"For a child session spawned by **spawn_agent** the payload also carries **readOnly** **true** and **subagent** **`{parentSessionId, name, taskId}`**: the transcript is served from the live child while it runs and from its bundle afterwards, and no route accepts a prompt for it (**409**), so a UI replaces the composer with a notice linking to the parent chat. " +
+						"For a child session spawned by **spawn_agent** the payload also carries **readOnly** **true** and **subagent** **`{parentSessionId, name, taskId}`**: the transcript is served from the live child while it runs and from its bundle afterwards, and generic prompt routes still refuse it (**409**). The subagent block also carries boolean **directMessage**: when true the dedicated **subagent-message** route accepts text subject to run admission. " +
 						"**Paged reads.** Without **limit**, **before** or **from** the whole history is returned. **`?limit=N`** returns a page of about **N** messages ending at **before** (default: the end of the history); **`?limit=N&before=K`** is the page before a window that starts at message **K**; **`?from=K`** re-reads a window from message **K** to **before** or the end (it cannot be combined with **limit**); **before** alone is refused, since it would read the whole prefix. A page never splits a tool step - a start or an end that falls on a tool result moves back to the assistant message that issued the call - and with **limit** it starts at the prompt of its turn when one lies within half a page, so consecutive pages join without a gap or an overlap. Positions past the history are clamped; a value that is not a non-negative integer, or a **limit** outside 1..1000, is **400**. " +
 						"Every read carries **window** **`{offset, total, turnsBefore, userRowsBefore}`**: **offset** is the index of the first returned message and **total** the length of the history; **turnsBefore** counts the user messages before the page that are not compaction summaries (a prompt's **userMessageIndex** for **POST /coddy/sessions/{id}/rewind** is **turnsBefore** plus its position among the page's prompts) and **userRowsBefore** counts every user-role message before it (the numbering of **uiLog** **userTurnIndex**). **uiLog** holds only the rows of the page: a row stamped with turn **t** sits before the **t**-th user-role message (0-based), or at the end of the history, and a row on the boundary between two pages opens the newer one, so the newest page still shows what ended the turn before it. " +
 						"**rewindUndo** **`{userMessageIndex}`** is present while the last rewind can be taken back with **POST /coddy/sessions/{id}/rewind/undo**; **userMessageIndex** names the prompt that was edited.",

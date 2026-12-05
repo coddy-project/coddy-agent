@@ -695,10 +695,11 @@ func (m *Manager) cancelAndAwaitTurns(nodes []SessionTreeNode) error {
 // prompt path (turn lock, activity edges, cross-process cancel, persistence),
 // carrying the internal option that lets it past the read-only guard.
 func (m *Manager) RunSubagentTurn(ctx context.Context, sessionID string, prompt []acp.ContentBlock, sender acp.UpdateSender) (*acp.SessionPromptResult, error) {
+	lock, _ := ctx.Value(subagentResumeLockKey{}).(subagentResumeLock)
 	return m.HandleSessionPromptWithSender(ctx, acp.SessionPromptParams{
 		SessionID: sessionID,
 		Prompt:    prompt,
-	}, sender, &PromptRunOpts{subagentTurn: true})
+	}, sender, &PromptRunOpts{subagentTurn: true, SkipTurnLock: lock.manager == m && lock.childID == sessionID})
 }
 
 // RetireSubagentSession drops a finished child from the live map, closing its

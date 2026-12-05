@@ -1,0 +1,211 @@
+//go:build http
+
+package httpserver
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"time"
+
+	"github.com/EvilFreelancer/coddy-agent/internal/acp"
+	"github.com/EvilFreelancer/coddy-agent/internal/agent"
+	"github.com/EvilFreelancer/coddy-agent/internal/bgtask"
+	"github.com/EvilFreelancer/coddy-agent/internal/config"
+	"github.com/EvilFreelancer/coddy-agent/internal/llm"
+	"github.com/EvilFreelancer/coddy-agent/internal/session"
+)
+
+type childMessageCall struct {
+	text  string
+	tools []llm.ToolDefinition
+}
+
+type childMessageProvider struct {
+	calls   chan childMessageCall
+	release chan struct{}
+}
+
+func (p childMessageProvider) Complete(ctx context.Context, msgs []llm.Message, tools []llm.ToolDefinition) (*llm.Response, error) {
+	var text string
+	for _, m := range msgs {
+		if m.Role == llm.RoleUser && !strings.HasPrefix(m.Content, "<turn_context>") {
+			text = m.Content
+		}
+	}
+	select {
+	case p.calls <- childMessageCall{text, tools}:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	select {
+	case <-p.release:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	return &llm.Response{Content: "child replied", StopReason: "end_turn"}, nil
+}
+
+func (p childMessageProvider) Stream(ctx context.Context, msgs []llm.Message, tools []llm.ToolDefinition, _ func(llm.StreamChunk)) (*llm.Response, error) {
+	return p.Complete(ctx, msgs, tools)
+}
+
+func (s *subagentsHTTPState) startMessagingSubagent() error {
+	if err := s.reset(); err != nil {
+		return err
+	}
+	stream := false
+	cfg := &config.Config{
+		Paths:     config.Paths{Home: s.home, CWD: s.root},
+		Providers: []config.ProviderConfig{{Name: "openai", Type: "openai", APIKey: "test"}},
+		Models:    []config.ModelEntry{{Model: "openai/gpt-4o", MaxTokens: 100, Stream: &stream}},
+		Agent:     config.Agent{Model: "openai/gpt-4o"},
+	}
+	p := childMessageProvider{make(chan childMessageCall, 1), make(chan struct{}, 1)}
+	s.messageProvider = p
+	runner := func(ctx context.Context, st *session.State, prompt []acp.ContentBlock, sender acp.UpdateSender) (string, error) {
+		if st.GetID() != s.messageChild || st.Subagent() == nil {
+			return "", fmt.Errorf("unexpected general prompt")
+		}
+		loop := agent.NewAgent(cfg, st, sender, slog.Default())
+		loop.SetSubagentRuntime(s.mgr)
+		loop.SetProviderFactory(func(llm.ProviderInput) (llm.Provider, error) { return p, nil })
+		return loop.Run(ctx, prompt)
+	}
+	s.mgr = session.NewManager(cfg, noopSender{}, runner, slog.Default(), s.root, &session.FileStore{Root: s.sessRoot})
+	s.srv = New(cfg, s.mgr, slog.Default(), s.root)
+	s.ts = httptest.NewServer(s.srv.Handler())
+	parent, err := s.mgr.HandleSessionNew(context.Background(), acp.SessionNewParams{CWD: s.root})
+	if err != nil {
+		return err
+	}
+	s.sessionID, s.messageChild = parent.SessionID, session.NewSessionID()
+	if err := s.liveChildWithTaskNamed(s.messageChild); err != nil {
+		return err
+	}
+	if err := s.waitForChildModel("initial task"); err != nil {
+		return err
+	}
+	return s.readDirectMessageTranscript()
+}
+
+func (s *subagentsHTTPState) liveChildWithTaskNamed(id string) error {
+	parentID := s.sessionID
+	pool := bgtask.Default()
+	pool.SetSessionDir(parentID, s.sessionDir(parentID))
+	ctx, cancel := context.WithCancel(context.Background())
+	s.detachedStops = append(s.detachedStops, cancel)
+	task, err := pool.Launch(bgtask.Spec{SessionID: parentID, Kind: bgtask.KindAgent, CWD: s.root, Agent: &bgtask.AgentInfo{Name: "explore", SessionID: id}}, func(taskID string, _ io.Writer) (bgtask.Handle, error) {
+		_, err := s.mgr.CreateSubagentSession(ctx, session.SubagentSpec{ID: id, ParentSessionID: parentID, TaskID: taskID, Name: "explore", CWD: s.root, Mode: "agent", Tools: []string{"read"}, Depth: 1})
+		if err != nil {
+			return nil, err
+		}
+		h := newBDDAgentHandle()
+		go func() {
+			defer h.finish()
+			defer s.mgr.RetireSubagentSession(id)
+			_, _ = s.mgr.RunSubagentTurn(ctx, id, []acp.ContentBlock{{Type: acp.ContentTypeText, Text: "initial task"}}, noopSender{})
+		}()
+		return h, nil
+	})
+	if err != nil {
+		return err
+	}
+	s.children = append(s.children, id)
+	s.tasks[id] = subagentTaskRef{parentID, task.ID}
+	return nil
+}
+
+func (s *subagentsHTTPState) sendChildMessage(text string) error {
+	body, _ := json.Marshal(map[string]string{"text": text})
+	return s.do(http.MethodPost, "/coddy/sessions/"+s.messageChild+"/subagent-message", string(body))
+}
+
+func (s *subagentsHTTPState) waitForChildModel(text string) error {
+	select {
+	case call := <-s.messageProvider.calls:
+		if !strings.Contains(call.text, text) {
+			return fmt.Errorf("child model received %q, want %q", call.text, text)
+		}
+		for _, tool := range call.tools {
+			if tool.Name == "run_command" || tool.Name == "spawn_agent" {
+				return fmt.Errorf("child received unrestricted tool %q", tool.Name)
+			}
+		}
+		return nil
+	case <-time.After(5 * time.Second):
+		return fmt.Errorf("child model did not receive %q", text)
+	}
+}
+
+func (s *subagentsHTTPState) childReceivesSteering(text string) error {
+	if err := s.checkChildMessage("steered"); err != nil {
+		return err
+	}
+	s.messageProvider.release <- struct{}{}
+	return s.waitForChildModel(text)
+}
+
+func (s *subagentsHTTPState) checkChildMessage(status string) error {
+	if s.status != http.StatusAccepted || s.body["status"] != status || s.body["session_id"] != s.messageChild {
+		return fmt.Errorf("child message answered %d: %v", s.status, s.body)
+	}
+	return nil
+}
+
+func (s *subagentsHTTPState) finishMessagingSubagent() error {
+	s.messageProvider.release <- struct{}{}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	ref := s.tasks[s.messageChild]
+	task, err := bgtask.Default().Wait(ctx, ref.parentID, ref.taskID, 0)
+	if err != nil {
+		return err
+	}
+	if task.Status != bgtask.StatusSucceeded {
+		return fmt.Errorf("child task did not succeed: %v", task)
+	}
+	return nil
+}
+
+func (s *subagentsHTTPState) readDirectMessageTranscript() error {
+	if err := s.getMessages(s.messageChild); err != nil {
+		return err
+	}
+	meta, _ := s.body["subagent"].(map[string]any)
+	if s.status != http.StatusOK || s.body["readOnly"] != true || meta["directMessage"] != true {
+		return fmt.Errorf("child transcript: status %d, readOnly %v, directMessage %v", s.status, s.body["readOnly"], meta["directMessage"])
+	}
+	return nil
+}
+
+func (s *subagentsHTTPState) childResumesWith(text string) error {
+	if err := s.checkChildMessage("resumed"); err != nil {
+		return err
+	}
+	id, _ := s.body["task_id"].(string)
+	if id == "" || id == s.tasks[s.messageChild].taskID {
+		return fmt.Errorf("resume did not create a new run: %v", s.body)
+	}
+	s.tasks[s.messageChild] = subagentTaskRef{s.sessionID, id}
+	if err := s.waitForChildModel(text); err != nil {
+		return err
+	}
+	if err := s.finishMessagingSubagent(); err != nil {
+		return err
+	}
+	if err := s.readDirectMessageTranscript(); err != nil {
+		return err
+	}
+	for _, text := range []string{"initial task", "adjust your work", text} {
+		if err := s.messagesContain(text); err != nil {
+			return err
+		}
+	}
+	return nil
+}

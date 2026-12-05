@@ -163,6 +163,29 @@
   box-shadow: var(--coddy-glass-panel-shadow);
 }
 
+.chat-child-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 48%;
+  min-width: 0;
+  margin-right: 8px;
+  padding: 3px 7px;
+  border: 1px solid var(--coddy-glass-panel-border);
+  border-radius: 999px;
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 600;
+  svg {
+    flex: none;
+  }
+  span {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+}
+
 .chat-title {
   flex: 1;
   min-width: 0;
@@ -713,6 +736,7 @@
    read as a pair of different controls (arrows to the corners here, an arrow
    up or down there). Expanded, the jumps are hidden and the control stands
    one step of the top rhythm over the card, the header one step above it. */
+.chat-parent-button,
 .chat-expand-composer {
   position: absolute;
   right: 8px;
@@ -738,21 +762,36 @@
     border-color 0.15s ease;
 }
 
+.chat-parent-button {
+  right: auto;
+  left: 8px;
+  pointer-events: auto;
+}
+
+.chat-bottom-inner:has(> .subagent-message-box)
+  > :is(.chat-parent-button, .chat-expand-composer) {
+  margin-bottom: var(--coddy-top-rhythm);
+}
+
+.chat-parent-button.is-expanded,
 .chat-expand-composer.is-expanded {
   margin-bottom: var(--coddy-top-rhythm);
   color: var(--text);
 }
 
+.chat-parent-button:hover,
 .chat-expand-composer:hover {
   color: var(--text);
   border-color: mix-text(24%);
 }
 
+.chat-parent-button:focus-visible,
 .chat-expand-composer:focus-visible {
   outline: 1.5px solid var(--accent);
   outline-offset: 2px;
 }
 
+[data-theme="light"] .chat-parent-button,
 [data-theme="light"] .chat-expand-composer {
   box-shadow: $float-lift-light;
 }
@@ -960,4 +999,92 @@
 
 .subagent-readonly-link:hover {
   background: color-mix(in srgb, var(--accent) 18%, var(--coddy-blend-base));
+}
+
+/* A delegated child that takes text gets this box in the composer's slot
+   (chat/SubagentMessageBox.tsx): the same glass card, a bare field and the
+   send circle. No mode, model, permission or toolset controls - a child
+   accepts text on /coddy/sessions/{id}/subagent-message only, and offering
+   those would suggest an authority it does not have. */
+.subagent-message-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  box-sizing: border-box;
+  width: 100%;
+  padding: 12px 16px;
+  border-radius: var(--coddy-glass-panel-radius);
+  border: 1px solid var(--coddy-glass-panel-border);
+  background: var(--coddy-glass-panel-bg);
+  backdrop-filter: var(--coddy-glass-panel-backdrop);
+  box-shadow: var(--coddy-glass-panel-shadow);
+}
+
+.subagent-message-box.is-expanded .subagent-message-row {
+  flex: 1 1 auto;
+  min-height: 0;
+  align-items: stretch;
+}
+
+.subagent-message-box.is-expanded .subagent-message-input {
+  height: 100% !important;
+}
+
+.subagent-message-box.is-expanded .subagent-message-send {
+  align-self: flex-end;
+}
+
+.subagent-message-model {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.subagent-message-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+.subagent-message-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  box-sizing: border-box;
+  min-height: 42px;
+  padding: 9px 12px;
+  border-radius: 12px;
+  border: 1px solid mix-text(12%);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 14px;
+  line-height: 1.45;
+  resize: none;
+  overflow-y: auto;
+}
+
+.subagent-message-input::placeholder {
+  color: var(--muted);
+}
+
+.subagent-message-input:focus-visible {
+  outline: 1.5px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.subagent-message-input:disabled {
+  opacity: 0.6;
+}
+
+.subagent-message-status {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.subagent-message-error {
+  color: var(--coddy-danger, #f87171);
+  font-size: 12px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
 }

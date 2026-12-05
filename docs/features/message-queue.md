@@ -77,7 +77,7 @@ The queue lives in the memory of the `coddy serve` process:
 - nothing survives a restart of the process;
 - at most **20** messages wait at once. The queue is a composer affordance, not a batch runner.
 
-A **child (subagent) session** takes nothing. Its only turn is the task its parent wrote, and it is read-only everywhere else for the same reason.
+A **child (subagent) session** does not accept messages through this queue route. The web UI sends text through a separate route ([Subagents](subagents.md#child-sessions)).
 
 ## In the browser
 

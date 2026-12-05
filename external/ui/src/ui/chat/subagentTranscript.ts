@@ -8,6 +8,7 @@
  * stays in place.
  */
 export type SubagentTranscriptMeta = {
+  directMessage?: boolean;
   /** The chat that spawned the run; where prompts go. */
   parentSessionId: string;
   /** Definition name (`explore`, `reviewer`, ...). */
@@ -30,6 +31,7 @@ export type SubagentTranscriptMeta = {
 /** The fields of the messages payload this module reads; the rest is ignored. */
 export type SubagentTranscriptPayload = {
   subagent?: {
+    directMessage?: unknown;
     parentSessionId?: unknown;
     name?: unknown;
     taskId?: unknown;
@@ -47,6 +49,29 @@ export type SubagentTranscriptPayload = {
 
 function str(v: unknown): string {
   return typeof v === "string" ? v.trim() : "";
+}
+
+/**
+ * The model as the child's transcript names it: its effective reasoning level
+ * follows in parentheses, capitalized as the composer's selector shows it. A
+ * model that offers levels and has none chosen leaves the choice to its
+ * provider, which the label says rather than naming a level; a model without
+ * levels has none. Shared by the read-only notice and the message box.
+ */
+export function subagentModelLabel(
+  meta: SubagentTranscriptMeta,
+  offered: readonly string[] | undefined,
+  providerDefault: string,
+): string {
+  const model = meta.model?.trim() ?? "";
+  const level = meta.reasoning?.trim() ?? "";
+  if (!model) return "";
+  if (level) {
+    return `${model} (${level.slice(0, 1).toUpperCase()}${level.slice(1)})`;
+  }
+  return offered && offered.length > 0
+    ? `${model} (${providerDefault})`
+    : model;
 }
 
 /**
@@ -68,6 +93,7 @@ export function parseSubagentTranscriptMeta(
   const model = str(payload?.model);
   const reasoning = str(payload?.selectedReasoning);
   const meta: SubagentTranscriptMeta = {
+    ...(block?.directMessage === true ? { directMessage: true } : {}),
     parentSessionId: str(block?.parentSessionId),
     name: str(block?.name),
     taskId: str(block?.taskId),

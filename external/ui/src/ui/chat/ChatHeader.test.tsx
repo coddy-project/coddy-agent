@@ -237,3 +237,12 @@ test("a title being worked out shows a placeholder", () => {
   expect(btn).toHaveTextContent("Repository onboarding");
   expect(screen.getByRole("button", { name: /chat title/i })).toBe(btn);
 });
+
+test("the header identifies a delegated chat without relying on color", () => {
+  const { rerender } = render(
+    <ChatHeader title="Audit" subagentName="explore" />,
+  );
+  expect(screen.getByText("Subagent · explore")).toBeVisible();
+  rerender(<ChatHeader title="Audit" />);
+  expect(screen.queryByText("Subagent · explore")).toBeNull();
+});

@@ -36,6 +36,8 @@ import type { TodoPlanEntry } from "./todoToolPreview";
 import { blockEdgePaddingTop, composerReserveFor } from "./composerReserve";
 import { SubagentPermissionCards } from "./SubagentPermissionCard";
 import { SubagentReadOnlyNotice } from "./SubagentReadOnlyNotice";
+import { SubagentMessageBox } from "./SubagentMessageBox";
+import { SubagentParentButton } from "./SubagentParentButton";
 import { ArchivedSessionNotice } from "./ArchivedSessionNotice";
 import type { SubagentTranscriptMeta } from "./subagentTranscript";
 import {
@@ -249,8 +251,15 @@ export function ChatScreen(props: {
   onWorkspaceRefreshBranches?: () => Promise<
     import("./workspaceContext").WorkspaceBranchFetch | null
   >;
-  /** Set when this session is a subagent's transcript: the composer gives way to a read-only notice. */
+  /** Set when this session is a subagent's transcript: the composer gives way to a read-only notice or, for a delegated child, to the message box. */
   subagentTranscript?: SubagentTranscriptMeta | null;
+  /**
+   * Sends operator text to a delegated child through
+   * POST /coddy/sessions/{id}/subagent-message: the box holds the composer
+   * slot only while a handler exists, else the read-only notice does.
+   * Resolves once the server accepted the text, rejects with its message.
+   */
+  onSubagentMessage?: (text: string) => Promise<void>;
   /** True when the conversation on screen is archived: the composer gives way to the notice that offers to take it back out. */
   sessionArchived?: boolean;
   onUnarchiveSession?: () => void;
@@ -266,7 +275,22 @@ export function ChatScreen(props: {
   const transcriptRef = useRef<TranscriptListHandle | null>(null);
   const transcriptAttached = () => transcriptRef.current?.attached ?? true;
   const composerHostRef = useRef<HTMLDivElement | null>(null);
-  const isEmpty = props.items.length === 0;
+  const childChat =
+    props.subagentTranscript &&
+    !props.subagentTranscript.scheduler &&
+    !props.subagentTranscript.jobSession
+      ? props.subagentTranscript
+      : null;
+  // A delegated child that takes text gets the message box in the composer
+  // slot; a scheduled run or a job session (and a child without a sender)
+  // keeps the read-only notice. directMessage is the server's own marker for
+  // a child the route accepts text for - it is false on the runtime's own
+  // children (memory, the goal verifier) and on ACP-backed runs.
+  const subagentMessaging =
+    childChat !== null &&
+    childChat.directMessage === true &&
+    props.onSubagentMessage !== undefined;
+  const isEmpty = props.items.length === 0 && !childChat;
   // One count for the live line and the header control.
   const runningTasks = useMemo(
     () => countRunningTasks(props.backgroundTasks ?? []),
@@ -287,6 +311,7 @@ export function ChatScreen(props: {
   // stands under the jump to the newest message, which an expanded composer
   // hides.
   const [composerExpanded, setComposerExpanded] = useState(false);
+  const [childExpandedHeight, setChildExpandedHeight] = useState(0);
   // Shared by hero and docked composers so disabled files survive the first text turn.
   const [localAttachedFiles, setLocalAttachedFiles] = useState<File[]>([]);
   const attachedFiles = props.attachedFiles ?? localAttachedFiles;
@@ -320,10 +345,35 @@ export function ChatScreen(props: {
   const onDraftChangeRef = useRef(props.onDraftChange);
   onDraftChangeRef.current = props.onDraftChange;
   const [quoteEpoch, setQuoteEpoch] = useState(0);
+  // The message box's draft, keyed to the session on screen so opening
+  // another chat never inherits it; a quote from the transcript appends to
+  // it instead of the composer's draft while a delegated child is on screen.
+  const [subagentDrafts, setSubagentDrafts] = useState<
+    Record<string, { text: string; revision: number }>
+  >({});
+  const subagentDraft = subagentDrafts[props.sessionId] ?? {
+    text: "",
+    revision: 0,
+  };
+  const childChatRef = useRef(childChat);
+  childChatRef.current = childChat;
+  const childSessionRef = useRef(props.sessionId);
+  childSessionRef.current = props.sessionId;
   const quoteSelection = useCallback((text: string) => {
     const quote = quoteMarkdown(text);
     if (!quote) return;
-    onDraftChangeRef.current(appendQuoteToDraft(draftRef.current, quote));
+    if (childChatRef.current) {
+      const sid = childSessionRef.current;
+      setSubagentDrafts((prev) => ({
+        ...prev,
+        [sid]: {
+          text: appendQuoteToDraft(prev[sid]?.text ?? "", quote),
+          revision: (prev[sid]?.revision ?? 0) + 1,
+        },
+      }));
+    } else {
+      onDraftChangeRef.current(appendQuoteToDraft(draftRef.current, quote));
+    }
     setQuoteEpoch((n) => n + 1);
   }, []);
   // The band between the chat header and the docked block: the quote button
@@ -864,25 +914,62 @@ export function ChatScreen(props: {
     };
   }, [isEmpty, mobileDocScroll, syncTranscriptPosition]);
 
-  // A child session is read-only on the server (409 on any prompt), so the
-  // notice takes the composer's slot in both the hero and the docked layout.
-  // An archived conversation takes the same slot for a different reason: the
-  // server would accept the prompt, and accepting it would quietly undo the
+  // A child session takes prompts only on the dedicated subagent-message
+  // route: a delegated child gets the message box in the composer's slot,
+  // and a scheduled run or a job session - which accept no text at all - the
+  // read-only notice, in both the hero and the docked layout. An archived
+  // conversation takes the same slot for a different reason: the server
+  // would accept the prompt, and accepting it would quietly undo the
   // operator's own "not now".
-  const readOnlyNotice = props.subagentTranscript ? (
-    <SubagentReadOnlyNotice
-      meta={props.subagentTranscript}
-      reasoningLevels={
-        props.llmReasoningLevelsByModel?.[props.subagentTranscript.model ?? ""]
-      }
-      {...(props.onOpenSession ? { onOpenSession: props.onOpenSession } : {})}
-    />
-  ) : props.sessionArchived ? (
-    <ArchivedSessionNotice
-      onUnarchive={() => props.onUnarchiveSession?.()}
-      {...(props.unarchiving ? { busy: true } : {})}
-    />
-  ) : null;
+  const readOnlyNotice =
+    props.subagentTranscript && !subagentMessaging ? (
+      <SubagentReadOnlyNotice
+        meta={props.subagentTranscript}
+        reasoningLevels={
+          props.llmReasoningLevelsByModel?.[
+            props.subagentTranscript.model ?? ""
+          ]
+        }
+        {...(props.onOpenSession ? { onOpenSession: props.onOpenSession } : {})}
+      />
+    ) : props.sessionArchived ? (
+      <ArchivedSessionNotice
+        onUnarchive={() => props.onUnarchiveSession?.()}
+        {...(props.unarchiving ? { busy: true } : {})}
+      />
+    ) : null;
+
+  const subagentBox =
+    subagentMessaging && childChat ? (
+      <SubagentMessageBox
+        key={props.sessionId}
+        meta={childChat}
+        draft={subagentDraft.text}
+        onDraftChange={(v) => {
+          const sid = props.sessionId;
+          setSubagentDrafts((prev) => ({
+            ...prev,
+            [sid]: { text: v, revision: (prev[sid]?.revision ?? 0) + 1 },
+          }));
+        }}
+        onSend={async (text) => {
+          const sid = props.sessionId;
+          const revision = subagentDraft.revision;
+          await props.onSubagentMessage!(text);
+          setSubagentDrafts((prev) =>
+            prev[sid]?.revision === revision
+              ? { ...prev, [sid]: { text: "", revision: revision + 1 } }
+              : prev,
+          );
+        }}
+        reasoningLevels={
+          props.llmReasoningLevelsByModel?.[childChat.model ?? ""]
+        }
+        focusEpoch={quoteEpoch}
+        expanded={composerExpanded}
+        expandedHeight={childExpandedHeight}
+      />
+    ) : null;
 
   // What git reports for the chat's folder, counted by the bar over the
   // composer, whose count opens the edits window. Every finished tool call may
@@ -1078,7 +1165,7 @@ export function ChatScreen(props: {
             })()}
           </h1>
           <div className="hero-composer">
-            {readOnlyNotice ? null : (
+            {readOnlyNotice || subagentBox ? null : (
               <UsageBanner
                 usage={props.providerUsage}
                 modelId={props.llmModel ?? ""}
@@ -1090,7 +1177,7 @@ export function ChatScreen(props: {
                   : {})}
               />
             )}
-            {readOnlyNotice ?? (
+            {subagentBox ?? readOnlyNotice ?? (
               <Composer
                 value={props.draft}
                 isEmpty={true}
@@ -1240,6 +1327,7 @@ export function ChatScreen(props: {
             <div className="chat-scroll-sticky-head">
               <div className="chat-title-column" ref={titleColumnRef}>
                 <ChatHeader
+                  {...(childChat ? { subagentName: childChat.name } : {})}
                   title={props.title}
                   titlePending={props.titlePending === true}
                   editable={true}
@@ -1332,13 +1420,33 @@ export function ChatScreen(props: {
                 visible={showScrollToBottom && !composerExpanded}
                 onClick={jumpToNewestMessage}
               />
+              {subagentBox && childChat?.parentSessionId ? (
+                <SubagentParentButton
+                  parentId={childChat.parentSessionId}
+                  expanded={composerExpanded}
+                  {...(props.onOpenSession
+                    ? { onOpenSession: props.onOpenSession }
+                    : {})}
+                />
+              ) : null}
               {readOnlyNotice ? null : (
                 <ComposerExpandButton
                   expanded={composerExpanded}
-                  onToggle={() => setComposerExpanded((v) => !v)}
+                  onToggle={() => {
+                    if (subagentBox && !composerExpanded) {
+                      setChildExpandedHeight(
+                        Math.max(
+                          100,
+                          (composerHostRef.current?.offsetHeight ?? 0) +
+                            expandRoomPx(),
+                        ),
+                      );
+                    }
+                    setComposerExpanded((v) => !v);
+                  }}
                 />
               )}
-              {readOnlyNotice ? null : (
+              {readOnlyNotice || subagentBox ? null : (
                 <UsageBanner
                   usage={props.providerUsage}
                   modelId={props.llmModel ?? ""}
@@ -1350,7 +1458,7 @@ export function ChatScreen(props: {
                     : {})}
                 />
               )}
-              {readOnlyNotice ?? (
+              {subagentBox ?? readOnlyNotice ?? (
                 <Composer
                   cardTop={workspaceBar}
                   value={props.draft}

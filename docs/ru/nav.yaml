@@ -228,10 +228,10 @@ pages:
       summary: "SKILL.md packs as slash commands, skills.dirs, the registries and the plugin command."
   features/subagents.md:
     title: "Субагенты"
-    summary: "spawn_agent, файлы определений, встроенные субагенты, расписки о доверии к проекту, сужение возможностей, дочерние сессии."
+    summary: "spawn_agent, диалоги с дочерними агентами, сообщения соседям, определения, доверие и сужение возможностей."
     en:
       title: "Subagents"
-      summary: "spawn_agent, definition files, the built-ins, project trust receipts, capability narrowing, child sessions."
+      summary: "spawn_agent, child conversations, sibling messages, definitions, trust and capability narrowing."
   features/extensions.md:
     title: "Расширения на JavaScript"
     summary: "ZIP-пакеты, страницы и действия меню, включение с подтверждением, хеши пакетов и перезагрузка браузера."

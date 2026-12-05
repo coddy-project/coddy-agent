@@ -38,7 +38,7 @@ A file-tree over combined **global** (**`memory.dir`** / `$CODDY_HOME/memory`) a
 
 ### Memory runs
 
-When **`memory.enable`** is true, the bundled **`memory`** subagent definition is offered to **`spawn_agent`**, and a delegation to it runs as an ordinary **`agent`** task. Its record is the **Tasks panel**: an agent task whose card carries the **`memory`** tag (**`bgtask-tag`**) like every agent run, the first line of the message as its title, **Show transcript** to the read-only child session on the card itself, and the child's log in the open card.
+When **`memory.enable`** is true, the bundled **`memory`** subagent definition is offered to **`spawn_agent`**, and a delegation to it runs as an ordinary **`agent`** task. Its record is the **Tasks panel**: an agent task whose card carries the **`memory`** tag (**`bgtask-tag`**) like every agent run, the first line of the message as its title, **Show transcript** to the child session on the card itself, and the child's log in the open card.
 
 ### Component boundaries
 

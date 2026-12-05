@@ -7,6 +7,7 @@ import { filesShortcutLabel } from "../files/filesHotkey";
 
 export function ChatHeader(props: {
   title: string;
+  subagentName?: string;
   /**
    * The name is still being worked out (the describe call of a new chat): a
    * shimmering bar stands where the title will be.
@@ -50,6 +51,29 @@ export function ChatHeader(props: {
 
   return (
     <header className="chat-header">
+      {props.subagentName !== undefined && (
+        <span className="chat-child-badge" title={props.subagentName}>
+          <svg
+            width="14"
+            height="14"
+            viewBox="0 0 16 16"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.5"
+            aria-hidden
+          >
+            <path d="M4 5v6m0-4c0 3 8 3 8-2" />
+            <circle cx="4" cy="3.5" r="1.5" />
+            <circle cx="4" cy="12.5" r="1.5" />
+            <circle cx="12" cy="3.5" r="1.5" />
+          </svg>
+          <span>
+            {props.subagentName
+              ? t("chat.subagentBadge.named", { name: props.subagentName })
+              : t("chat.subagentBadge")}
+          </span>
+        </span>
+      )}
       <div className="chat-title" id="chat-title">
         {canEdit && editing ? (
           <input

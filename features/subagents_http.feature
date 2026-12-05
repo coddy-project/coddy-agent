@@ -81,3 +81,11 @@ Feature: The HTTP surface exposes subagent runs and definitions
     When I DELETE the parent session
     Then the subagent task of "sess_bdd_leaf" is no longer running
     And the session bundles "sess_bdd_mid" and "sess_bdd_leaf" are gone
+
+  Scenario: An operator sends text to a running child and resumes it after it finishes
+    Given a running coddy serve server with a messaging subagent
+    When I send "adjust your work" directly to the child
+    Then the child receives "adjust your work" as steering
+    When the messaging subagent finishes
+    And I send "continue your work" directly to the child
+    Then the same child resumes with "continue your work"

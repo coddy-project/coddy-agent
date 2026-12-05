@@ -927,6 +927,11 @@
     "output": 0,
     "cached": 0
   },
+  "subq-savant-1.4-free": {
+    "input": 0,
+    "output": 0,
+    "cached": 0
+  },
   "text-embedding-3-large": {
     "input": 0.13,
     "output": 0
@@ -940,6 +945,11 @@
     "output": 0
   },
   "tidepool-alpha-free": {
+    "input": 0,
+    "output": 0,
+    "cached": 0
+  },
+  "tinsel-alpha-free": {
     "input": 0,
     "output": 0,
     "cached": 0

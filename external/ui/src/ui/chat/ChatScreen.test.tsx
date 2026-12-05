@@ -1786,3 +1786,94 @@ test("the expand control stands under the jump to the newest message, which an e
   );
   expect(container.querySelector(".composer-wrap--expanded")).toBeNull();
 });
+
+test("child drafts and quotes stay with their own session", async () => {
+  const restore = stubRangeBox();
+  const props = {
+    ...scrollBase,
+    items: firstTurn,
+    subagentTranscript: { ...childTranscript, directMessage: true },
+    onSubagentMessage: async () => {},
+  };
+  try {
+    const { rerender } = render(<ChatScreen {...props} sessionId="A" />);
+    fireEvent.change(screen.getByTestId("subagent-message-input"), {
+      target: { value: "draft A" },
+    });
+    rerender(<ChatScreen {...props} sessionId="B" />);
+    selectText(screen.getByText("a very long answer"));
+    fireEvent.click(await screen.findByRole("button", { name: "Quote" }));
+    expect(screen.getByTestId("subagent-message-input")).toHaveValue(
+      "> a very long answer\n\n",
+    );
+    rerender(<ChatScreen {...props} sessionId="A" />);
+    expect(screen.getByTestId("subagent-message-input")).toHaveValue("draft A");
+    rerender(<ChatScreen {...props} sessionId="B" />);
+    expect(screen.getByTestId("subagent-message-input")).toHaveValue(
+      "> a very long answer\n\n",
+    );
+  } finally {
+    restore();
+    document.getSelection()?.removeAllRanges();
+  }
+});
+
+test("a delayed child send does not disable or clear another child's draft", async () => {
+  let release!: () => void;
+  const onSubagentMessage = vi.fn(
+    () =>
+      new Promise<void>((resolve) => {
+        release = resolve;
+      }),
+  );
+  const props = {
+    ...scrollBase,
+    items: firstTurn,
+    subagentTranscript: { ...childTranscript, directMessage: true },
+    onSubagentMessage,
+  };
+  const { rerender } = render(<ChatScreen {...props} sessionId="A" />);
+  fireEvent.change(screen.getByTestId("subagent-message-input"), {
+    target: { value: "draft A" },
+  });
+  fireEvent.click(screen.getByTestId("subagent-message-send"));
+  rerender(<ChatScreen {...props} sessionId="B" />);
+  const input = screen.getByTestId("subagent-message-input");
+  expect(input).not.toBeDisabled();
+  fireEvent.change(input, { target: { value: "draft B" } });
+  await act(async () => release());
+  expect(input).toHaveValue("draft B");
+  rerender(<ChatScreen {...props} sessionId="A" />);
+  expect(screen.getByTestId("subagent-message-input")).toHaveValue("");
+});
+
+test("an accepted send preserves a newer quoted revision of the same draft", async () => {
+  const restore = stubRangeBox();
+  let release!: () => void;
+  const onSubagentMessage = () =>
+    new Promise<void>((resolve) => {
+      release = resolve;
+    });
+  const props = {
+    ...scrollBase,
+    items: firstTurn,
+    subagentTranscript: { ...childTranscript, directMessage: true },
+    onSubagentMessage,
+  };
+  try {
+    render(<ChatScreen {...props} sessionId="A" />);
+    fireEvent.change(screen.getByTestId("subagent-message-input"), {
+      target: { value: "draft A" },
+    });
+    fireEvent.click(screen.getByTestId("subagent-message-send"));
+    selectText(screen.getByText("a very long answer"));
+    fireEvent.click(await screen.findByRole("button", { name: "Quote" }));
+    await act(async () => release());
+    expect(screen.getByTestId("subagent-message-input")).toHaveValue(
+      "draft A\n\n> a very long answer\n\n",
+    );
+  } finally {
+    restore();
+    document.getSelection()?.removeAllRanges();
+  }
+});

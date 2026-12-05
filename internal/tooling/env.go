@@ -139,6 +139,10 @@ type Env struct {
 	// runtime; nil when subagents are unavailable (scheduled runs, disabled).
 	SpawnAgent func(ctx context.Context, req SpawnRequest) (string, error)
 
+	// Peer hooks are bound to the calling child by the runtime, not model input.
+	SubagentPeers   func() (string, error)
+	SubagentMessage func(target, text string) error
+
 	// CompactSession folds the older history into a summary for the
 	// compact_context tool, the same work /compact does. Wired by the agent
 	// runtime; nil when compaction is unavailable for this turn.
