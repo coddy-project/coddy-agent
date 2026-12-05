@@ -1021,6 +1021,21 @@ func (s *cliTUIState) waitVisible(needle string, timeout time.Duration) error {
 		s.term.Rows(), needle, s.visibleScreen())
 }
 
+func (s *cliTUIState) transcriptMarksClickableLink(url string) error {
+	needle := "\x1b]8;;" + url + "\x07"
+	for _, line := range s.app.screen.Snapshot() {
+		if strings.Contains(line, needle) {
+			return nil
+		}
+	}
+	return fmt.Errorf("transcript did not render %q as an OSC 8 link; last frame:\n%s", url, s.screenText())
+}
+
+func (s *cliTUIState) terminalSupportsOSC8Hyperlinks() error {
+	s.app.mdTheme = markdownTheme(s.app.theme, true)
+	return nil
+}
+
 // terminalIsRowsTall sets the window height before the app starts.
 func (s *cliTUIState) terminalIsRowsTall(rows int) error {
 	s.term.Resize(s.term.Columns(), rows)
@@ -2108,6 +2123,7 @@ func initializeCLITUIScenario(sc *godog.ScenarioContext, t testing.TB) {
 	sc.Step(`^rules discovery is switched on for that app$`, s.rulesDiscoveryOn)
 	sc.Step(`^the session catalog holds no nested AGENTS\.md$`, s.catalogHoldsNoNestedAgents)
 	sc.Step(`^the console app starts$`, s.theConsoleAppStarts)
+	sc.Step(`^the terminal supports OSC 8 hyperlinks$`, s.terminalSupportsOSC8Hyperlinks)
 	sc.Step(`^a coddy console app over a stub agent runner with (\d+) configured models$`, s.buildAppWithManyModels)
 	sc.Step(`^the terminal is (\d+) rows tall$`, s.terminalIsRowsTall)
 	sc.Step(`^the terminal shrinks to (\d+) rows$`, s.terminalShrinksTo)
@@ -2142,6 +2158,7 @@ func initializeCLITUIScenario(sc *godog.ScenarioContext, t testing.TB) {
 	sc.Step(`^the footer names the configured default model$`, s.footerNamesDefaultModel)
 	sc.Step(`^the operator submits the prompt "([^"]*)"$`, s.operatorSubmitsPrompt)
 	sc.Step(`^the stub turn streams the text "([^"]*)"$`, s.stubStreamsText)
+	sc.Step(`^the transcript marks "([^"]*)" as a clickable link$`, s.transcriptMarksClickableLink)
 	sc.Step(`^the transcript shows a user message block containing "([^"]*)"$`, s.transcriptShowsUserBlock)
 	sc.Step(`^the transcript shows the assistant text "([^"]*)"$`, s.transcriptShowsAssistantText)
 	sc.Step(`^the footer shows accumulated token usage$`, s.footerShowsTokenUsage)
