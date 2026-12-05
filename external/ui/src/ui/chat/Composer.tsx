@@ -29,6 +29,10 @@ import { useT } from "../i18n/I18nProvider";
 import { ImageLightbox } from "../components/ImageLightbox";
 import { markupSupported } from "../markup/markupSupport";
 import { inMemoryCopy } from "./attachmentCopy";
+import {
+  childAttachmentIsPicture,
+  childAttachmentIssue,
+} from "./childAttachments";
 import { MarkupEditIcon } from "../markup/markupIcons";
 
 /**
@@ -208,6 +212,15 @@ function clipboardImageFiles(data: DataTransfer | null | undefined): File[] {
   return out;
 }
 
+function clipboardFiles(data: DataTransfer | null | undefined): File[] {
+  const files = Array.from(data?.files ?? []);
+  if (files.length) return files;
+  return Array.from(data?.items ?? []).flatMap((item) => {
+    const file = item.kind === "file" ? item.getAsFile() : null;
+    return file ? [file] : [];
+  });
+}
+
 /**
  * Browsers name every clipboard image "image.png"; give pasted files
  * deterministic per-composer names so chips and session history stay unambiguous.
@@ -227,9 +240,9 @@ function renamePastedImages(
 }
 
 /** Local preview URL for an attached image; revoked when the file changes or the chip unmounts. */
-function useImageObjectUrl(file: File): string | null {
+function useImageObjectUrl(file: File, preview: boolean): string | null {
   const url = useMemo(() => {
-    if (!file.type.startsWith("image/")) return null;
+    if (!preview || !file.type.startsWith("image/")) return null;
     if (
       typeof URL === "undefined" ||
       typeof URL.createObjectURL !== "function"
@@ -237,7 +250,7 @@ function useImageObjectUrl(file: File): string | null {
       return null;
     }
     return URL.createObjectURL(file);
-  }, [file]);
+  }, [file, preview]);
   useEffect(() => {
     if (!url) return;
     return () => {
@@ -263,8 +276,10 @@ function AttachedFileChip({
   disabled,
   onRemove,
   onMarkup,
+  preview = true,
 }: {
   file: File;
+  preview?: boolean;
   disabled: boolean;
   onRemove: () => void;
   /** Opens the picture in the markup editor; absent where it cannot draw. */
@@ -272,7 +287,7 @@ function AttachedFileChip({
 }) {
   const { t } = useT();
   const { svg, label } = fileTypeIcon(file.type, file.name);
-  const thumbUrl = useImageObjectUrl(file);
+  const thumbUrl = useImageObjectUrl(file, preview);
   const [zoomed, setZoomed] = useState(false);
   const tip = t("composer.attachmentTooltip", {
     fileName: file.name,
@@ -453,6 +468,8 @@ export function Composer(props: {
   isEmpty: boolean;
   /** Restrict this composer to literal text messages. */
   textOnly?: boolean;
+  /** Enable attachments on the literal child-message composer. */
+  childAttachments?: boolean;
   /** Empty-state composer refocuses when this increments (e.g. each New Chat). */
   focusEpoch?: number;
   /**
@@ -765,7 +782,15 @@ export function Composer(props: {
    * temporary file its tool is about to delete. A file removed or sent by then
    * is left alone, and one that cannot be read leaves the others where they are.
    */
+  const childFilesAllowed = (files: File[]) => {
+    if (!props.childAttachments) return true;
+    const issue = childAttachmentIssue(files, props.llmModelMultimodal);
+    if (!issue) return true;
+    showAttachHint(t(issue.key, { name: issue.name ?? "" }));
+    return false;
+  };
   const attachFiles = (files: File[]) => {
+    if (!childFilesAllowed([...attachedFiles, ...files])) return;
     setAttachedFiles((prev) => [...prev, ...files]);
     for (const file of files) {
       inMemoryCopy(file).then(
@@ -813,7 +838,8 @@ export function Composer(props: {
     );
   };
   const attachmentSendingEnabled =
-    !props.textOnly && props.llmModelMultimodal === true;
+    (props.childAttachments === true || !props.textOnly) &&
+    (props.childAttachments === true || props.llmModelMultimodal === true);
   const sendableAttachedFiles = attachmentSendingEnabled ? attachedFiles : [];
   const queuedMessages = props.queuedMessages ?? [];
   /**
@@ -3097,7 +3123,7 @@ export function Composer(props: {
         ? t("composer.sendEdit")
         : t("composer.send");
   const declaredComposerControls: ComposerHostControlDescriptor[] = [
-    ...(props.llmModelMultimodal
+    ...(props.llmModelMultimodal || props.childAttachments
       ? [
           {
             id: "attach",
@@ -3227,9 +3253,9 @@ export function Composer(props: {
               aria-hidden="true"
               tabIndex={-1}
               data-testid="composer-file-input"
-              disabled={props.textOnly}
+              disabled={props.textOnly && !props.childAttachments}
               onChange={(ev) => {
-                if (props.textOnly) return;
+                if (props.textOnly && !props.childAttachments) return;
                 // Copied now: the input's FileList is live, and clearing
                 // the input below empties it before React runs the update.
                 const files = Array.from(ev.target.files ?? []);
@@ -3244,7 +3270,7 @@ export function Composer(props: {
               aria-label={descriptor.title}
               title={descriptor.title}
               data-testid="composer-attach-btn"
-              disabled={props.textOnly}
+              disabled={props.textOnly && !props.childAttachments}
               onClick={() => fileInputRef.current?.click()}
             >
               <PaperclipIcon size={14} />
@@ -3480,7 +3506,7 @@ export function Composer(props: {
                 fold();
                 if (sendableAttachedFiles.length > 0) {
                   const files = [...sendableAttachedFiles];
-                  setAttachedFiles([]);
+                  if (!props.childAttachments) setAttachedFiles([]);
                   props.onSend(txt, files);
                 } else {
                   props.onSend(txt);
@@ -3731,7 +3757,7 @@ export function Composer(props: {
               .join(" ")}
             ref={composerCardRef}
             onDragOver={(ev) => {
-              if (props.textOnly) {
+              if (props.textOnly && !props.childAttachments) {
                 ev.preventDefault();
                 return;
               }
@@ -3750,11 +3776,11 @@ export function Composer(props: {
               setDragOverCard(false);
             }}
             onDrop={(ev) => {
-              if (props.textOnly) {
+              if (props.textOnly && !props.childAttachments) {
                 ev.preventDefault();
                 return;
               }
-              if (composerBridge.claimDrop(ev)) {
+              if (!props.textOnly && composerBridge.claimDrop(ev)) {
                 ev.preventDefault();
                 setDragOverCard(false);
                 return;
@@ -3767,7 +3793,7 @@ export function Composer(props: {
               }
               ev.preventDefault();
               setDragOverCard(false);
-              if (!props.llmModelMultimodal) {
+              if (!props.childAttachments && !props.llmModelMultimodal) {
                 showAttachHint();
                 return;
               }
@@ -3804,6 +3830,9 @@ export function Composer(props: {
                   <AttachedFileChip
                     key={idx}
                     file={f}
+                    preview={
+                      !props.childAttachments || childAttachmentIsPicture(f)
+                    }
                     disabled={!attachmentSendingEnabled}
                     onRemove={() =>
                       setAttachedFiles((prev) =>
@@ -3811,7 +3840,10 @@ export function Composer(props: {
                       )
                     }
                     onMarkup={
-                      attachmentSendingEnabled && markupSupported()
+                      attachmentSendingEnabled &&
+                      (!props.childAttachments ||
+                        childAttachmentIsPicture(f)) &&
+                      markupSupported()
                         ? () => openMarkup(f, true)
                         : undefined
                     }
@@ -3827,11 +3859,21 @@ export function Composer(props: {
                   onDone={(edited) => {
                     const { file: source, attached } = markup;
                     setMarkup(null);
-                    setAttachedFiles((prev) =>
-                      attached
-                        ? prev.map((f) => (f === source ? edited : f))
-                        : [...prev, edited],
-                    );
+                    if (
+                      childFilesAllowed(
+                        attached
+                          ? attachedFiles.map((f) =>
+                              f === source ? edited : f,
+                            )
+                          : [...attachedFiles, edited],
+                      )
+                    ) {
+                      setAttachedFiles((prev) =>
+                        attached
+                          ? prev.map((f) => (f === source ? edited : f))
+                          : [...prev, edited],
+                      );
+                    }
                   }}
                 />
               </Suspense>
@@ -3979,29 +4021,42 @@ export function Composer(props: {
                     }
                   }}
                   onPaste={(ev) => {
-                    if (props.textOnly) {
+                    if (props.textOnly && !props.childAttachments) {
                       if (clipboardImageFiles(ev.clipboardData).length > 0)
                         ev.preventDefault();
                       return;
                     }
-                    if (composerBridge.claimPaste(ev)) {
+                    if (!props.textOnly && composerBridge.claimPaste(ev)) {
                       ev.preventDefault();
                       return;
                     }
-                    const images = clipboardImageFiles(ev.clipboardData);
-                    if (images.length === 0) {
-                      return; // plain-text paste: keep the browser default
-                    }
+                    const files = props.childAttachments
+                      ? clipboardFiles(ev.clipboardData)
+                      : clipboardImageFiles(ev.clipboardData);
+                    if (files.length === 0) return; // keep plain-text paste
                     ev.preventDefault();
-                    if (!props.llmModelMultimodal) {
+                    if (!props.childAttachments && !props.llmModelMultimodal) {
                       showAttachHint();
                       return;
                     }
-                    const pasted = renamePastedImages(images, pastedSeqRef);
+                    const pasted = props.childAttachments
+                      ? files.map((file) =>
+                          file.name === "image.png" &&
+                          childAttachmentIsPicture(file)
+                            ? renamePastedImages([file], pastedSeqRef)[0]!
+                            : file,
+                        )
+                      : renamePastedImages(files, pastedSeqRef);
+                    if (!childFilesAllowed([...attachedFiles, ...pasted]))
+                      return;
                     const [only] = pasted;
-                    if (only && pasted.length === 1 && markupSupported()) {
-                      // One pasted picture opens in the markup editor first,
-                      // as ctrl+v does in the console on a desktop.
+                    if (
+                      only &&
+                      pasted.length === 1 &&
+                      (!props.childAttachments ||
+                        childAttachmentIsPicture(only)) &&
+                      markupSupported()
+                    ) {
                       openMarkup(only, false);
                       return;
                     }
@@ -4294,7 +4349,7 @@ export function Composer(props: {
                       fold();
                       if (sendableAttachedFiles.length > 0) {
                         const files = [...sendableAttachedFiles];
-                        setAttachedFiles([]);
+                        if (!props.childAttachments) setAttachedFiles([]);
                         props.onSend(txt, files);
                       } else {
                         props.onSend(txt);

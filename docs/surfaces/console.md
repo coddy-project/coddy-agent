@@ -1017,7 +1017,7 @@ the prompt the child received, and the child's report follows it*
 A child's permission request, while its spawning turn is
 still alive, opens the usual modal in the parent chat with the title prefixed
 `[subagent <name>]`. `-c` never picks a child session, and a console prompt sent to one is refused with a message naming
-the parent session. The web UI sends text through a separate route.
+the parent session. The web UI sends text and attachments through a separate route.
 
 ## Hook definition files (`coddy hooks`)
 

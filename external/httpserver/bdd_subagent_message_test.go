@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"time"
 
@@ -24,6 +25,7 @@ import (
 type childMessageCall struct {
 	text  string
 	tools []llm.ToolDefinition
+	parts []llm.ImagePart
 }
 
 type childMessageProvider struct {
@@ -33,13 +35,15 @@ type childMessageProvider struct {
 
 func (p childMessageProvider) Complete(ctx context.Context, msgs []llm.Message, tools []llm.ToolDefinition) (*llm.Response, error) {
 	var text string
+	var parts []llm.ImagePart
 	for _, m := range msgs {
 		if m.Role == llm.RoleUser && !strings.HasPrefix(m.Content, "<turn_context>") {
 			text = m.Content
+			parts = m.ImageParts
 		}
 	}
 	select {
-	case p.calls <- childMessageCall{text, tools}:
+	case p.calls <- childMessageCall{text, tools, parts}:
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
@@ -63,7 +67,7 @@ func (s *subagentsHTTPState) startMessagingSubagent() error {
 	cfg := &config.Config{
 		Paths:     config.Paths{Home: s.home, CWD: s.root},
 		Providers: []config.ProviderConfig{{Name: "openai", Type: "openai", APIKey: "test"}},
-		Models:    []config.ModelEntry{{Model: "openai/gpt-4o", MaxTokens: 100, Stream: &stream}},
+		Models:    []config.ModelEntry{{Model: "openai/gpt-4o", MaxTokens: 100, Multimodal: true, Stream: &stream}},
 		Agent:     config.Agent{Model: "openai/gpt-4o"},
 	}
 	p := childMessageProvider{make(chan childMessageCall, 1), make(chan struct{}, 1)}
@@ -206,6 +210,71 @@ func (s *subagentsHTTPState) childResumesWith(text string) error {
 		if err := s.messagesContain(text); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+const childMessagePNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNoYGwAAAIGAQKj8IwnAAAAAElFTkSuQmCC"
+
+func (s *subagentsHTTPState) sendChildAttachment(kind string) error {
+	body := `{"attachments":[{"name":"pixel.png","mimeType":"image/png","data":"` + childMessagePNG + `"}]}`
+	if kind == "file" {
+		body = `{"text":"read the file","attachments":[{"name":"note.txt","mimeType":"text/plain","data":"aGVsbG8="}]}`
+	}
+	return s.do(http.MethodPost, "/coddy/sessions/"+s.messageChild+"/subagent-message", body)
+}
+
+func (s *subagentsHTTPState) childReceivesAttachment(status string) error {
+	if err := s.checkChildMessage(status); err != nil {
+		return err
+	}
+	ref := s.tasks[s.messageChild]
+	id, _ := s.body["task_id"].(string)
+	if id == "" || (id == ref.taskID) != (status == "steered") {
+		return fmt.Errorf("unexpected task id: %v", s.body)
+	}
+	if status == "steered" {
+		s.messageProvider.release <- struct{}{}
+	} else {
+		s.tasks[s.messageChild] = subagentTaskRef{s.sessionID, id}
+	}
+	select {
+	case call := <-s.messageProvider.calls:
+		if len(call.parts) != 1 {
+			return fmt.Errorf("child received %d parts: %q", len(call.parts), call.text)
+		}
+		p := call.parts[0]
+		if status == "steered" && p.DataURL != "data:image/png;base64,"+childMessagePNG {
+			return fmt.Errorf("child did not receive image bytes: %+v", p)
+		}
+		if status == "resumed" && (!strings.Contains(call.text, "read the file") || !strings.Contains(call.text, p.FilePath)) {
+			return fmt.Errorf("file is not usable in the prompt: %q", call.text)
+		}
+		data, err := os.ReadFile(p.FilePath)
+		if err != nil || len(data) == 0 || (status == "resumed" && string(data) != "hello") {
+			return fmt.Errorf("asset not saved: %q, %v", data, err)
+		}
+		return nil
+	case <-time.After(5 * time.Second):
+		return fmt.Errorf("child model did not receive attachment")
+	}
+}
+
+func (s *subagentsHTTPState) parentSteersMessagingChild() error {
+	if _, err := s.mgr.OwnSubagentSteerTask("sess_unrelated", s.messageChild); err == nil {
+		return fmt.Errorf("non-parent steered the child")
+	}
+	row, err := s.mgr.SteerOwnSubagentTurn(s.sessionID, s.messageChild, s.tasks[s.messageChild].taskID, "parent steer", nil)
+	if err != nil || row.ID == "" {
+		return fmt.Errorf("parent steer failed: %v", err)
+	}
+	s.messageProvider.release <- struct{}{}
+	return s.waitForChildModel("parent steer")
+}
+
+func (s *subagentsHTTPState) finishedChildCannotBeSteered() error {
+	if _, err := s.mgr.SteerOwnSubagentTurn(s.sessionID, s.messageChild, s.tasks[s.messageChild].taskID, "must not resume", nil); err == nil {
+		return fmt.Errorf("finished child accepted live steer")
 	}
 	return nil
 }

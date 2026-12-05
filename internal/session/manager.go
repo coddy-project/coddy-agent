@@ -64,9 +64,10 @@ type Manager struct {
 	// bundle spends it without applying it.
 	nextSessionOrigin string
 
-	sessions map[string]*State
-	mu       sync.RWMutex
-	peerMail map[*State][]queuedPeerMessage
+	sessions     map[string]*State
+	mu           sync.RWMutex
+	peerMail     map[*State][]queuedPeerMessage
+	peerDelivery map[string]chan struct{}
 
 	// backgroundMCP moves the configured MCP dial of the sessions the manager
 	// opens, new or restored, to a worker the state owns
@@ -2142,6 +2143,9 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 			parts[i] = llm.ImagePart{DataURL: p.DataURL, Name: p.Name}
 		}
 		if err := SavePartsToAssets(parts, sessionDir); err != nil {
+			if subagentTurn {
+				return nil, err
+			}
 			m.log.Warn("save uploaded files to assets", "error", err)
 		}
 		state.SetPendingImageParts(parts)
@@ -2164,7 +2168,8 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 	// attachments of this message (mentions.go). A woken turn's prompt is
 	// Coddy's own report of finished tasks, and a chain's kickoff the
 	// supervisor's text: neither is text anybody typed.
-	if opts == nil || (opts.BackgroundWake == nil && !chainKickoff) {
+	modelAuthored, _ := turnCtx.Value(modelAuthoredSubagentPromptKey{}).(bool)
+	if (!subagentTurn || !modelAuthored) && (opts == nil || (opts.BackgroundWake == nil && !chainKickoff)) {
 		hydrated = m.ResolvePromptMentions(turnCtx, state, hydrated, m.mentionScope(state, subagentTurn, askMode))
 	}
 
@@ -2255,7 +2260,7 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 		// announces it (PromptEcho) before it answers it.
 		rev := state.MessagesRev()
 		queuedCtx, receipt := withQueuedPromptReceipt(withPromptEcho(turnCtx, params.SessionID), state, queued, false)
-		stopReason, err = m.runInterruptibleTurn(queuedCtx, state, state.ResolveQueuedMentions(QueuedPromptBlocks(queued)), sender, opts)
+		stopReason, err = m.runInterruptibleTurn(queuedCtx, state, state.ResolveQueuedPrompt(queued), sender, opts)
 		if turnCtx.Err() != nil && state.MessagesRev() == rev && !receipt.transferred.Load() {
 			// Stopped before the prompt entered the conversation: nothing read
 			// it. An after_turn message waits again, as Stop promises, and the

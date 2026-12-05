@@ -50,7 +50,9 @@ type QueuedMessage struct {
 	// ID identifies the message for the cancel path; unique within the process.
 	ID string `json:"id"`
 	// Text is what the operator wrote, verbatim.
-	Text       string             `json:"text"`
+	Text string `json:"text"`
+	// Literal prevents a model-authored steer from hydrating file mentions.
+	Literal    bool               `json:"-"`
 	Mode       QueueMode          `json:"mode"`
 	ImageParts []acp.ImagePartRef `json:"imageParts,omitempty"`
 	// CreatedAt is when it was queued (RFC3339 UTC).
@@ -240,6 +242,10 @@ func (s *State) EnqueueMessage(text string) (msg QueuedMessage, err error) {
 }
 
 func (s *State) EnqueueMessageWithMode(text string, mode QueueMode, parts []acp.ImagePartRef) (msg QueuedMessage, err error) {
+	return s.enqueueMessageWithMode(text, mode, parts, false)
+}
+
+func (s *State) enqueueMessageWithMode(text string, mode QueueMode, parts []acp.ImagePartRef, literal bool) (msg QueuedMessage, err error) {
 	body := strings.TrimSpace(text)
 	if !ValidQueueMode(mode) {
 		return QueuedMessage{}, fmt.Errorf("invalid queue mode %q", mode)
@@ -268,6 +274,7 @@ func (s *State) EnqueueMessageWithMode(text string, mode QueueMode, parts []acp.
 	msg = QueuedMessage{
 		ID:         fmt.Sprintf("q_%d", queuedMessageSeq.Add(1)),
 		Text:       body,
+		Literal:    literal,
 		Mode:       mode,
 		ImageParts: append([]acp.ImagePartRef(nil), parts...),
 		CreatedAt:  time.Now().UTC().Format(time.RFC3339),
@@ -506,4 +513,24 @@ func QueuedPromptBlocks(msgs []QueuedMessage) []acp.ContentBlock {
 		b.WriteString(m.Text)
 	}
 	return []acp.ContentBlock{{Type: acp.ContentTypeText, Text: b.String()}}
+}
+
+// ResolveQueuedPrompt preserves the joined operator text in ordinary batches.
+// A batch with model-authored steering resolves only the operator rows.
+func (s *State) ResolveQueuedPrompt(rows []QueuedMessage) []acp.ContentBlock {
+	for _, row := range rows {
+		if !row.Literal {
+			continue
+		}
+		var blocks []acp.ContentBlock
+		for _, q := range rows {
+			one := QueuedPromptBlocks([]QueuedMessage{q})
+			if !q.Literal {
+				one = s.ResolveQueuedMentions(one)
+			}
+			blocks = append(blocks, one...)
+		}
+		return blocks
+	}
+	return s.ResolveQueuedMentions(QueuedPromptBlocks(rows))
 }

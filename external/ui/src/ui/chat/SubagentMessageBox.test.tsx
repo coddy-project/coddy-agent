@@ -18,7 +18,7 @@ afterEach(() => {
 const meta = { parentSessionId: "s_parent", name: "explore", taskId: "bg_3" };
 
 function Box(props: {
-  onSend: (text: string) => Promise<void>;
+  onSend: (text: string, files?: File[]) => Promise<void>;
   initialDraft?: string;
   caretToEndEpoch?: number;
 }) {
@@ -29,8 +29,9 @@ function Box(props: {
       modes={["agent", "plan", "ask"]}
       draft={draft}
       onDraftChange={setDraft}
-      onSend={async (text) => {
-        await props.onSend(text);
+      onSend={async (text, files) => {
+        if (files) await props.onSend(text, files);
+        else await props.onSend(text);
         setDraft("");
       }}
       {...(props.caretToEndEpoch !== undefined
@@ -155,10 +156,182 @@ test("shows the child's settings as disabled composer controls", () => {
   expect(
     screen.getByRole("button", { name: /high, reasoning/i }),
   ).toBeDisabled();
-  expect(screen.getByTestId("composer-attach-btn")).toBeDisabled();
+  expect(screen.getByTestId("composer-attach-btn")).toBeEnabled();
   expect(screen.getByTestId("composer-permission")).toBeDisabled();
   expect(screen.getByTestId("composer-permission")).toHaveTextContent(
     "Accept edits",
   );
   expect(screen.queryByText("parent-model")).not.toBeInTheDocument();
+});
+
+test("a non-vision child can send a text attachment alone", async () => {
+  const send = vi.fn(async () => {});
+  render(
+    <SubagentMessageBox
+      meta={meta}
+      modes={[]}
+      draft=""
+      onDraftChange={() => {}}
+      onSend={send}
+    />,
+  );
+  const file = new File(["hello"], "note.txt", { type: "text/plain" });
+  fireEvent.change(screen.getByTestId("composer-file-input"), {
+    target: { files: [file] },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Send" }));
+  await act(async () => {});
+  expect(send).toHaveBeenCalledWith("", [file]);
+});
+
+test("keeps attachments when the child request fails", async () => {
+  const send = vi.fn(async () => {
+    throw new Error("refused");
+  });
+  render(
+    <SubagentMessageBox
+      meta={meta}
+      modes={[]}
+      draft=""
+      onDraftChange={() => {}}
+      onSend={send}
+    />,
+  );
+  fireEvent.change(screen.getByTestId("composer-file-input"), {
+    target: { files: [new File(["x"], "note.txt", { type: "text/plain" })] },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Send" }));
+  await act(async () => {});
+  expect(screen.getByRole("alert")).toHaveTextContent("refused");
+  expect(screen.getByText("note.txt")).toBeInTheDocument();
+});
+
+test("rejects a batch that exceeds the count limit before attaching any of it", () => {
+  const send = vi.fn(async () => {});
+  render(
+    <SubagentMessageBox
+      meta={meta}
+      modes={[]}
+      draft="hello"
+      onDraftChange={() => {}}
+      onSend={send}
+    />,
+  );
+  const files = Array.from(
+    { length: 5 },
+    (_, i) => new File(["x"], `${i}.txt`, { type: "text/plain" }),
+  );
+  fireEvent.change(screen.getByTestId("composer-file-input"), {
+    target: { files },
+  });
+  expect(send).not.toHaveBeenCalled();
+  expect(screen.getByTestId("composer-attach-hint")).toHaveTextContent(
+    "up to 4 files",
+  );
+  expect(
+    screen.queryByTestId("composer-attachment-chip"),
+  ).not.toBeInTheDocument();
+});
+
+test("rejects a PNG at ingress on a non-vision child", () => {
+  const send = vi.fn(async () => {});
+  render(
+    <SubagentMessageBox
+      meta={meta}
+      modes={[]}
+      draft="hello"
+      onDraftChange={() => {}}
+      onSend={send}
+    />,
+  );
+  fireEvent.change(screen.getByTestId("composer-file-input"), {
+    target: { files: [new File(["x"], "image.png", { type: "image/png" })] },
+  });
+  expect(send).not.toHaveBeenCalled();
+  expect(screen.getByTestId("composer-attach-hint")).toHaveTextContent(
+    "child model does not accept pictures",
+  );
+  expect(
+    screen.queryByTestId("composer-attachment-chip"),
+  ).not.toBeInTheDocument();
+});
+
+test.each(["picker", "paste", "drop"])(
+  "sends SVG as a document from %s without vision",
+  async (ingress) => {
+    const send = vi.fn(async () => {});
+    const { container } = render(<Box onSend={send} />);
+    const svg = new File(["<svg/>"], "схема (версия 2).svg", {
+      type: "image/svg+xml",
+    });
+    if (ingress === "picker")
+      fireEvent.change(screen.getByTestId("composer-file-input"), {
+        target: { files: [svg] },
+      });
+    if (ingress === "paste")
+      fireEvent.paste(screen.getByRole("textbox"), {
+        clipboardData: { files: [svg] },
+      });
+    if (ingress === "drop")
+      fireEvent.drop(container.querySelector(".composer-card")!, {
+        dataTransfer: { files: [svg] },
+      });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await act(async () => {});
+    expect(send).toHaveBeenCalledWith("", [svg]);
+  },
+);
+
+test.each(["CON.txt", "../report.pdf", "dir\\report.pdf", "report\n.pdf"])(
+  "shows a localized filename error before attaching %j",
+  (name) => {
+    initLocale("ru");
+    const send = vi.fn(async () => {});
+    render(<Box onSend={send} />);
+    fireEvent.change(screen.getByTestId("composer-file-input"), {
+      target: { files: [new File(["x"], name)] },
+    });
+    expect(screen.getByTestId("composer-attach-hint")).toHaveTextContent(
+      "Переименуйте файл",
+    );
+    expect(
+      screen.queryByTestId("composer-attachment-chip"),
+    ).not.toBeInTheDocument();
+    expect(send).not.toHaveBeenCalled();
+  },
+);
+
+test("refuses an already attached PNG if vision becomes unavailable", async () => {
+  const send = vi.fn(async () => {});
+  const png = new File(["x"], "pixel.png", { type: "image/png" });
+  render(
+    <SubagentMessageBox
+      meta={meta}
+      modes={[]}
+      draft="hello"
+      attachedFiles={[png]}
+      onDraftChange={() => {}}
+      onSend={send}
+    />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Send" }));
+  await act(async () => {});
+  expect(send).not.toHaveBeenCalled();
+  expect(screen.getByRole("alert")).toHaveTextContent(
+    "child model does not accept pictures",
+  );
+  expect(screen.getByTestId("composer-attachment-chip")).toBeInTheDocument();
+});
+
+test("shows an early error and keeps Send disabled for an empty upload", () => {
+  const send = vi.fn(async () => {});
+  render(<Box onSend={send} />);
+  fireEvent.change(screen.getByTestId("composer-file-input"), {
+    target: { files: [new File([], "empty.txt")] },
+  });
+  expect(screen.getByTestId("composer-attach-hint")).toHaveTextContent(
+    "because it is empty",
+  );
+  expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
+  expect(send).not.toHaveBeenCalled();
 });

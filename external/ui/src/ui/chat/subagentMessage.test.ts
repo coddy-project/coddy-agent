@@ -92,3 +92,23 @@ test("a 2xx with an unreadable body still counts as sent", async () => {
   );
   await expect(postSubagentMessage("sess_child", "hi")).resolves.toBeTruthy();
 });
+
+test("posts attachment bytes as base64 without a data URL", async () => {
+  const fetchMock = vi.fn(async () => ({
+    ok: true,
+    json: async () => ({ status: "steered" }),
+  }));
+  vi.stubGlobal("fetch", fetchMock);
+  await postSubagentMessage("child", "", [
+    new File(["hello"], "отчёт (final).txt", { type: "text/plain" }),
+    new File(["<svg/>"], "diagram.svg"),
+  ]);
+  const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+  expect(JSON.parse(String(init.body))).toEqual({
+    text: "",
+    attachments: [
+      { name: "отчёт (final).txt", mimeType: "text/plain", data: "aGVsbG8=" },
+      { name: "diagram.svg", mimeType: "image/svg+xml", data: "PHN2Zy8+" },
+    ],
+  });
+});

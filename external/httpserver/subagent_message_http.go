@@ -27,12 +27,18 @@ func (s *Server) coddySubagentMessage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		Text string `json:"text"`
+		Text        string            `json:"text"`
+		Attachments []childAttachment `json:"attachments"`
 	}
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8*subagents.MaxPromptBytes))
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxChildMessageBody))
 	dec.DisallowUnknownFields()
-	if err := dec.Decode(&req); err != nil || dec.Decode(new(any)) != io.EOF || strings.TrimSpace(req.Text) == "" || len(req.Text) > subagents.MaxPromptBytes {
-		writeSubagentsError(w, http.StatusBadRequest, "expected a JSON object with nonempty text (at most 32768 bytes)")
+	if err := dec.Decode(&req); err != nil || dec.Decode(new(any)) != io.EOF || (strings.TrimSpace(req.Text) == "" && len(req.Attachments) == 0) || len(req.Text) > subagents.MaxPromptBytes {
+		writeSubagentsError(w, http.StatusBadRequest, "expected text (at most 32768 bytes), attachments, or both")
+		return
+	}
+	parts, err := decodeChildAttachments(req.Attachments)
+	if err != nil {
+		writeSubagentsError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	meta, active, err := s.mgr.SubagentMessageTarget(id)
@@ -45,8 +51,8 @@ func (s *Server) coddySubagentMessage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if active {
-		if _, err := s.mgr.SteerSubagentTurn(id, meta.TaskID, req.Text); err != nil {
-			writeSubagentsError(w, http.StatusConflict, err.Error())
+		if _, err := s.mgr.SteerSubagentTurn(id, meta.TaskID, req.Text, parts...); err != nil {
+			writeSubagentsError(w, childMessageAdmissionStatus(err), err.Error())
 			return
 		}
 		writeJSON(w, http.StatusAccepted, subagentMessageResult{Status: "steered", SessionID: id, TaskID: meta.TaskID})
@@ -75,9 +81,9 @@ func (s *Server) coddySubagentMessage(w http.ResponseWriter, r *http.Request) {
 	a := agent.NewAgent(cfg, parent, NewRelaySender(cfg, io.Discard, ""), s.log)
 	a.SetSubagentRuntime(s.mgr)
 	a.SetDetachedPermissionBroker(s.detachedPromptBroker())
-	task, err := a.ResumeSubagentForOperator(ctx, id, meta.TaskID, meta.Name, req.Text)
+	task, err := a.ResumeSubagentForOperator(ctx, id, meta.TaskID, meta.Name, req.Text, parts...)
 	if err != nil {
-		writeSubagentsError(w, http.StatusConflict, err.Error())
+		writeSubagentsError(w, childMessageAdmissionStatus(err), err.Error())
 		return
 	}
 	writeJSON(w, http.StatusAccepted, subagentMessageResult{Status: "resumed", SessionID: id, TaskID: task.ID})
@@ -87,4 +93,11 @@ type subagentMessageResult struct {
 	Status    string `json:"status"`
 	SessionID string `json:"session_id"`
 	TaskID    string `json:"task_id"`
+}
+
+func childMessageAdmissionStatus(err error) int {
+	if errors.Is(err, session.ErrImagesNotSupported) {
+		return http.StatusBadRequest
+	}
+	return http.StatusConflict
 }

@@ -3,11 +3,16 @@ package agent
 import (
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 
+	"github.com/EvilFreelancer/coddy-agent/internal/acp"
 	"github.com/EvilFreelancer/coddy-agent/internal/bgtask"
+	"github.com/EvilFreelancer/coddy-agent/internal/session"
 	"github.com/EvilFreelancer/coddy-agent/internal/tooling"
+	"github.com/EvilFreelancer/coddy-agent/internal/tools"
 )
 
 type operatorSubagentResumeKey struct{}
@@ -18,6 +23,7 @@ type operatorSubagentResumeKey struct{}
 type operatorSubagentResume struct {
 	previousTask string
 	request      context.Context
+	parts        []acp.ImagePartRef
 	started      bgtask.Snapshot
 	ready        chan struct{}
 	done         chan struct{}
@@ -81,9 +87,9 @@ func (r *operatorSubagentResume) wait() error {
 // ResumeSubagentForOperator launches a detached continuation through the
 // original parent's spawn runner, not through the parent's prompt path.
 // The caller must hold admission on the parent while this method runs.
-func (a *Agent) ResumeSubagentForOperator(ctx context.Context, childID, previousTask, name, text string) (bgtask.Snapshot, error) {
-	if childID == "" || previousTask == "" || name == "" || strings.TrimSpace(text) == "" {
-		return bgtask.Snapshot{}, fmt.Errorf("a child, previous task, definition and nonempty text are required")
+func (a *Agent) ResumeSubagentForOperator(ctx context.Context, childID, previousTask, name, text string, parts ...acp.ImagePartRef) (bgtask.Snapshot, error) {
+	if childID == "" || previousTask == "" || name == "" || (strings.TrimSpace(text) == "" && len(parts) == 0) {
+		return bgtask.Snapshot{}, fmt.Errorf("a child, previous task, definition and text or attachments are required")
 	}
 	if !a.canSpawn() || a.toolsetHidesTool("spawn_agent") {
 		return bgtask.Snapshot{}, fmt.Errorf("the parent cannot delegate to subagents")
@@ -91,6 +97,7 @@ func (a *Agent) ResumeSubagentForOperator(ctx context.Context, childID, previous
 	r := &operatorSubagentResume{
 		previousTask: previousTask,
 		request:      ctx,
+		parts:        parts,
 		ready:        make(chan struct{}),
 		done:         make(chan struct{}),
 	}
@@ -104,4 +111,83 @@ func (a *Agent) ResumeSubagentForOperator(ctx context.Context, childID, previous
 		return bgtask.Snapshot{}, err
 	}
 	return r.started, nil
+}
+
+type subagentSteeringRuntime interface {
+	OwnSubagentSteerTask(parentID, childID string) (string, error)
+	SteerOwnSubagentTurn(parentID, childID, taskID, text string, parts []acp.ImagePartRef) (session.QueuedMessage, error)
+}
+
+func (a *Agent) canSteerOwnSubagent(mode string) bool {
+	_, ok := a.subagentRuntime.(subagentSteeringRuntime)
+	return ok && a.canSpawnInMode(mode) && a.subagentAllows(tools.ToolSpawnAgent) && !a.toolsetHidesTool(tools.ToolSpawnAgent)
+}
+
+func (a *Agent) steerOwnSubagent(ctx context.Context, mode, childID, text string, files []string) error {
+	if !a.canSteerOwnSubagent(mode) {
+		return fmt.Errorf("subagent steering is unavailable")
+	}
+	if err := session.ValidateFolderSessionID(childID); err != nil {
+		return err
+	}
+	rt := a.subagentRuntime.(subagentSteeringRuntime)
+	parentID := a.state.GetID()
+	task, err := rt.OwnSubagentSteerTask(parentID, childID)
+	if err != nil {
+		return err
+	}
+	parts, err := a.readSubagentTransferFiles(ctx, mode, files)
+	if err != nil {
+		return err
+	}
+	_, err = rt.SteerOwnSubagentTurn(parentID, childID, task, text, parts)
+	return err
+}
+
+func (a *Agent) readSubagentTransferFiles(ctx context.Context, mode string, files []string) ([]acp.ImagePartRef, error) {
+	if len(files) == 0 {
+		return nil, nil
+	}
+	if _, refused := a.toolCallRefused(mode, "read"); refused || !a.subagentAllows("read") {
+		return nil, fmt.Errorf("file transfer requires access to the read tool")
+	}
+	st := sessionStatePtr(a.state)
+	if st == nil || st.GetTurnRestriction() != nil {
+		return nil, fmt.Errorf("file transfer is not available in a restricted turn")
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if err := session.ValidateSessionTransferPaths(files); err != nil {
+		return nil, err
+	}
+	storeRoot := a.cfg.ResolvedSessionsRoot()
+	if rt, ok := a.subagentRuntime.(interface{ FileStore() *session.FileStore }); ok && rt.FileStore() != nil {
+		storeRoot = rt.FileStore().Root
+	}
+	for _, file := range files {
+		path := file
+		if name, ok := strings.CutPrefix(file, "asset:"); ok {
+			path = filepath.Join(session.AssetsPath(st.GetPersistedSessionDir()), name)
+		} else if storeRoot != "" {
+			store, e := filepath.EvalSymlinks(storeRoot)
+			if e != nil && !os.IsNotExist(e) {
+				return nil, e
+			}
+			if e == nil {
+				cwd, e := filepath.EvalSymlinks(st.GetCWD())
+				if e != nil {
+					return nil, e
+				}
+				rel, e := filepath.Rel(store, filepath.Join(cwd, filepath.FromSlash(file)))
+				if e == nil && filepath.IsLocal(rel) {
+					return nil, fmt.Errorf("cannot attach files from the session store as workspace paths")
+				}
+			}
+		}
+		if err := a.authorizeTransferRead(ctx, path); err != nil {
+			return nil, err
+		}
+	}
+	return session.ReadSessionTransferFiles(st, files)
 }

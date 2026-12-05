@@ -1,5 +1,6 @@
 import { useRef, useState, type ComponentProps } from "react";
 import { useT } from "../i18n/I18nProvider";
+import { childAttachmentIssue } from "./childAttachments";
 import { Composer } from "./Composer";
 import type { SubagentTranscriptMeta } from "./subagentTranscript";
 
@@ -30,10 +31,12 @@ export function SubagentMessageBox({
   draft: string;
   onDraftChange: (v: string) => void;
   /** Resolves once the server accepted the text; rejects with its message. */
-  onSend: (text: string) => Promise<void>;
+  onSend: (text: string, files?: File[]) => Promise<void>;
   reasoningLevels?: readonly string[] | undefined;
 } & Pick<
     ComponentProps<typeof Composer>,
+    | "attachedFiles"
+    | "onAttachedFilesChange"
     | "sessionId"
     | "caretToEndEpoch"
     | "expanded"
@@ -51,13 +54,24 @@ export function SubagentMessageBox({
       ? composerProps.llmModels
       : [meta.model]
     : [];
-  const send = async (text: string) => {
-    if (!text || pendingRef.current || composerProps.sessionLoading) return;
+  const send = async (text: string, files?: File[]) => {
+    if (
+      (!text && !files?.length) ||
+      pendingRef.current ||
+      composerProps.sessionLoading
+    )
+      return;
     pendingRef.current = true;
     setPending(true);
     setError("");
     try {
-      await onSend(text);
+      const issue = childAttachmentIssue(
+        files ?? [],
+        composerProps.llmModelMultimodal,
+      );
+      if (issue) throw new Error(t(issue.key, { name: issue.name ?? "" }));
+      if (files?.length) await onSend(text, files);
+      else await onSend(text);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -71,10 +85,11 @@ export function SubagentMessageBox({
       <Composer
         {...composerProps}
         textOnly
+        childAttachments
         isEmpty={false}
         value={draft}
         onChange={onDraftChange}
-        onSend={(text) => void send(text)}
+        onSend={(text, files) => void send(text, files)}
         sessionLoading={pending || composerProps.sessionLoading}
         llmModels={models}
         mode={meta.mode ?? ""}

@@ -1825,7 +1825,7 @@ test("conditional composer controls follow the child, not the parent", () => {
     screen.getByRole("button", { name: /fast, service tier/i }),
   ).toBeDisabled();
   expect(screen.getByTestId("composer-imagegen")).toBeDisabled();
-  expect(screen.getByTestId("composer-attach-btn")).toBeDisabled();
+  expect(screen.getByTestId("composer-attach-btn")).toBeEnabled();
 
   rerender(
     <ChatScreen
@@ -1843,7 +1843,7 @@ test("conditional composer controls follow the child, not the parent", () => {
     screen.queryByRole("button", { name: /service tier/i }),
   ).not.toBeInTheDocument();
   expect(screen.queryByTestId("composer-imagegen")).not.toBeInTheDocument();
-  expect(screen.queryByTestId("composer-attach-btn")).not.toBeInTheDocument();
+  expect(screen.getByTestId("composer-attach-btn")).toBeEnabled();
 });
 
 test("child drafts and quotes stay with their own session", async () => {
@@ -1931,4 +1931,22 @@ test("an accepted send preserves a newer quoted revision of the same draft", asy
     restore();
     document.getSelection()?.removeAllRanges();
   }
+});
+
+test("child attachment drafts stay with their session", () => {
+  const props = {
+    ...scrollBase,
+    items: firstTurn,
+    subagentTranscript: { ...childTranscript, directMessage: true },
+    onSubagentMessage: async () => {},
+  };
+  const { rerender } = render(<ChatScreen {...props} sessionId="A" />);
+  fireEvent.change(screen.getByTestId("composer-file-input"), {
+    target: { files: [new File(["x"], "a.txt", { type: "text/plain" })] },
+  });
+  expect(screen.getByText("a.txt")).toBeInTheDocument();
+  rerender(<ChatScreen {...props} sessionId="B" />);
+  expect(screen.queryByText("a.txt")).not.toBeInTheDocument();
+  rerender(<ChatScreen {...props} sessionId="A" />);
+  expect(screen.getByText("a.txt")).toBeInTheDocument();
 });

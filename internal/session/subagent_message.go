@@ -5,38 +5,86 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/EvilFreelancer/coddy-agent/internal/acp"
 	"github.com/EvilFreelancer/coddy-agent/internal/bgtask"
+	"github.com/EvilFreelancer/coddy-agent/internal/config"
+	"github.com/EvilFreelancer/coddy-agent/internal/llm"
 	"github.com/EvilFreelancer/coddy-agent/internal/subagents"
 )
 
-// SteerSubagentTurn queues operator text only on the exact locally owned run.
+// SteerSubagentTurn queues operator content only on the exact locally owned run.
 // A closed queue is a conflict, not permission to start a new turn.
-func (m *Manager) SteerSubagentTurn(childID, taskID, text string) (QueuedMessage, error) {
-	if strings.TrimSpace(text) == "" || len(text) > subagents.MaxPromptBytes {
-		return QueuedMessage{}, fmt.Errorf("text must contain 1 to %d bytes", subagents.MaxPromptBytes)
+func (m *Manager) SteerSubagentTurn(childID, taskID, text string, parts ...acp.ImagePartRef) (QueuedMessage, error) {
+	if taskID == "" {
+		return QueuedMessage{}, ErrNoActiveTurn
 	}
+	return m.steerSubagentTurn("", childID, taskID, text, parts)
+}
+
+func (m *Manager) steerSubagentTurn(parentID, childID, taskID, text string, parts []acp.ImagePartRef) (QueuedMessage, error) {
+	if (strings.TrimSpace(text) == "" && len(parts) == 0) || len(text) > subagents.MaxPromptBytes {
+		return QueuedMessage{}, fmt.Errorf("provide text (up to %d bytes), attachments, or both", subagents.MaxPromptBytes)
+	}
+	st, err := m.liveSubagentSteeringTarget(parentID, childID, taskID)
+	if err != nil {
+		return QueuedMessage{}, err
+	}
+	cfg := m.activeCfg()
+	if err := CheckSubagentParts(cfg, st.EffectiveModelID(cfg), parts); err != nil {
+		return QueuedMessage{}, err
+	}
+	if len(parts) > 0 && st.GetPersistedSessionDir() == "" {
+		return QueuedMessage{}, fmt.Errorf("child attachments require session persistence")
+	}
+	return st.enqueueMessageWithMode(text, QueueModeSteer, parts, parentID != "")
+}
+
+// OwnSubagentSteerTask resolves only a locally running immediate child.
+func (m *Manager) OwnSubagentSteerTask(parentID, childID string) (string, error) {
+	if parentID == "" {
+		return "", fmt.Errorf("parent session is required")
+	}
+	st, err := m.liveSubagentSteeringTarget(parentID, childID, "")
+	if err != nil {
+		return "", err
+	}
+	return st.Subagent().TaskID, nil
+}
+
+// SteerOwnSubagentTurn queues content on the exact owned run. It never resumes.
+func (m *Manager) SteerOwnSubagentTurn(parentID, childID, taskID, text string, parts []acp.ImagePartRef) (QueuedMessage, error) {
+	if parentID == "" || taskID == "" {
+		return QueuedMessage{}, fmt.Errorf("parent and task are required")
+	}
+	return m.steerSubagentTurn(parentID, childID, taskID, text, parts)
+}
+
+func (m *Manager) liveSubagentSteeringTarget(parentID, childID, taskID string) (*State, error) {
 	st := m.getSession(childID)
 	if st == nil || !st.childRun {
-		return QueuedMessage{}, ErrNoActiveTurn
+		return nil, ErrNoActiveTurn
 	}
 	meta := st.Subagent()
-	if meta == nil || meta.TaskID != taskID || meta.Scheduler != nil || meta.Kind != "" {
-		return QueuedMessage{}, fmt.Errorf("not a steerable subagent run")
+	if meta == nil || (taskID != "" && meta.TaskID != taskID) || (parentID != "" && meta.ParentSessionID != parentID) || meta.Scheduler != nil || meta.Kind != "" {
+		return nil, fmt.Errorf("not a steerable subagent run")
 	}
 	if m.isDeleting(childID) || m.isDeleting(meta.ParentSessionID) {
-		return QueuedMessage{}, ErrSessionDeleting
+		return nil, ErrSessionDeleting
 	}
-	task, err := bgtask.Default().Get(meta.ParentSessionID, taskID)
+	task, err := bgtask.Default().Get(meta.ParentSessionID, meta.TaskID)
 	if err != nil || task.Status != bgtask.StatusRunning || task.Agent == nil || task.Agent.System || task.Agent.SessionID != childID || task.Agent.Name != meta.Name {
-		return QueuedMessage{}, ErrNoActiveTurn
+		return nil, ErrNoActiveTurn
 	}
 	if st.IsUserCancelledTurn() {
-		return QueuedMessage{}, ErrNoActiveTurn
+		return nil, ErrNoActiveTurn
 	}
 	if m.turnRunsAnAgent(st) {
-		return QueuedMessage{}, fmt.Errorf("ACP-backed subagents do not support steering")
+		return nil, fmt.Errorf("ACP-backed subagents do not support steering")
 	}
-	return st.EnqueueMessage(text)
+	if !st.MessageQueueOpen() {
+		return nil, ErrNoActiveTurn
+	}
+	return st, nil
 }
 
 // SubagentMessageTarget resolves a child without loading it as a promptable
@@ -122,3 +170,30 @@ func WithSubagentTurnAdmission(ctx context.Context, admit func(context.Context) 
 }
 
 type subagentTurnAdmissionKey struct{}
+
+// CheckSubagentParts checks the child model, not the sender's model.
+func CheckSubagentParts(cfg *config.Config, model string, parts []acp.ImagePartRef) error {
+	for _, p := range parts {
+		if llm.IsPicture(llm.ImagePart{DataURL: p.DataURL}) {
+			if entry := cfg.FindModelEntry(model); entry == nil || !entry.Multimodal {
+				return fmt.Errorf("%w: child model %s does not accept images", ErrImagesNotSupported, model)
+			}
+		}
+	}
+	return nil
+}
+
+type subagentTurnPartsKey struct{}
+
+// WithSubagentTurnParts carries validated bytes into the restricted child prompt.
+func WithSubagentTurnParts(ctx context.Context, parts []acp.ImagePartRef) context.Context {
+	return context.WithValue(ctx, subagentTurnPartsKey{}, parts)
+}
+
+// WithModelAuthoredSubagentPrompt prevents a delegated task from reading
+// arbitrary files through @mentions instead of the permission-checked tools.
+func WithModelAuthoredSubagentPrompt(ctx context.Context) context.Context {
+	return context.WithValue(ctx, modelAuthoredSubagentPromptKey{}, true)
+}
+
+type modelAuthoredSubagentPromptKey struct{}

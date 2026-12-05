@@ -1,3 +1,4 @@
+import { attachmentOrigin } from "./attachmentCopy";
 import { type ServiceTierControl } from "./serviceTier";
 import { motionIsReduced } from "../theme/uiSimple";
 import type { CSSProperties, Dispatch, ReactNode, SetStateAction } from "react";
@@ -264,7 +265,7 @@ export function ChatScreen(props: {
    * slot only while a handler exists, else the read-only notice does.
    * Resolves once the server accepted the text, rejects with its message.
    */
-  onSubagentMessage?: (text: string) => Promise<void>;
+  onSubagentMessage?: (text: string, files?: File[]) => Promise<void>;
   /** True when the conversation on screen is archived: the composer gives way to the notice that offers to take it back out. */
   sessionArchived?: boolean;
   onUnarchiveSession?: () => void;
@@ -355,6 +356,9 @@ export function ChatScreen(props: {
   const [subagentDrafts, setSubagentDrafts] = useState<
     Record<string, { text: string; revision: number }>
   >({});
+  const [subagentFiles, setSubagentFiles] = useState<Record<string, File[]>>(
+    {},
+  );
   const subagentDraft = subagentDrafts[props.sessionId] ?? {
     text: "",
     revision: 0,
@@ -973,10 +977,29 @@ export function ChatScreen(props: {
             [sid]: { text: v, revision: (prev[sid]?.revision ?? 0) + 1 },
           }));
         }}
-        onSend={async (text) => {
+        attachedFiles={subagentFiles[props.sessionId] ?? []}
+        onAttachedFilesChange={(action) => {
+          const sid = props.sessionId;
+          setSubagentFiles((prev) => ({
+            ...prev,
+            [sid]:
+              typeof action === "function" ? action(prev[sid] ?? []) : action,
+          }));
+        }}
+        onSend={async (text, files) => {
           const sid = props.sessionId;
           const revision = subagentDraft.revision;
-          await props.onSubagentMessage!(text);
+          await props.onSubagentMessage!(text, files);
+          if (files?.length)
+            setSubagentFiles((prev) => ({
+              ...prev,
+              [sid]: (prev[sid] ?? []).filter(
+                (file) =>
+                  !files.some(
+                    (sent) => attachmentOrigin(sent) === attachmentOrigin(file),
+                  ),
+              ),
+            }));
           setSubagentDrafts((prev) =>
             prev[sid]?.revision === revision
               ? { ...prev, [sid]: { text: "", revision: revision + 1 } }

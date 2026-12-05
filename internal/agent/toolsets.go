@@ -47,6 +47,7 @@ var planToolNames = []string{
 	// A planner fans out investigation the same way Claude Code's Explore
 	// subagent does; the child of a plan-mode parent is forced into plan mode.
 	"spawn_agent",
+	"subagent_steer",
 	session.SubagentPeersToolName,
 	session.SubagentMessageToolName,
 	// Folding the session's own replay window writes nothing outside it, and a
@@ -63,6 +64,7 @@ var planToolNames = []string{
 	"coddy_docs_read",
 	// The worktrees of the repository and where each stands: a read.
 	"worktree_list",
+	"git_branch_list",
 }
 
 // askToolNames is the fixed allowlist for ask mode: repository reads and web
@@ -88,6 +90,7 @@ var askToolNames = []string{
 	"coddy_docs_read",
 	// The worktrees of the repository and where each stands: a read.
 	"worktree_list",
+	"git_branch_list",
 }
 
 // modePolicy is what a restricted operating mode lets the model use, kept in

@@ -40,6 +40,7 @@ func SpawnAgentTool() *tooling.Tool {
 						"type":        "string",
 						"description": "The task, self-contained: goal, relevant paths, constraints, and what the report must contain",
 					},
+					"files": subagentFilesSchema(),
 					"description": map[string]interface{}{
 						"type":        "string",
 						"description": "Three to five words naming the task; shown in the Tasks panel and as the child session title",
@@ -82,7 +83,7 @@ func SpawnAgentTool() *tooling.Tool {
 							"agent must name the same subagent; a run still in flight cannot be resumed",
 					},
 				},
-				"required": []interface{}{"agent", "prompt"},
+				"required": []interface{}{"agent"},
 			},
 		},
 		Execute: executeSpawnAgent,
@@ -90,17 +91,18 @@ func SpawnAgentTool() *tooling.Tool {
 }
 
 type spawnAgentArgs struct {
-	Agent           string `json:"agent"`
-	Model           string `json:"model"`
-	Reasoning       string `json:"reasoning"`
-	Prompt          string `json:"prompt"`
-	Description     string `json:"description"`
-	Background      bool   `json:"background"`
-	ExpectedSeconds int    `json:"expected_seconds"`
-	TimeoutSeconds  int    `json:"timeout_seconds"`
-	NotifyOnFinish  *bool  `json:"notify_on_finish"`
-	Isolation       string `json:"isolation"`
-	Resume          string `json:"resume"`
+	Agent           string   `json:"agent"`
+	Model           string   `json:"model"`
+	Reasoning       string   `json:"reasoning"`
+	Prompt          string   `json:"prompt"`
+	Files           []string `json:"files"`
+	Description     string   `json:"description"`
+	Background      bool     `json:"background"`
+	ExpectedSeconds int      `json:"expected_seconds"`
+	TimeoutSeconds  int      `json:"timeout_seconds"`
+	NotifyOnFinish  *bool    `json:"notify_on_finish"`
+	Isolation       string   `json:"isolation"`
+	Resume          string   `json:"resume"`
 }
 
 func executeSpawnAgent(ctx context.Context, argsJSON string, env *tooling.Env) (string, error) {
@@ -115,8 +117,8 @@ func executeSpawnAgent(ctx context.Context, argsJSON string, env *tooling.Env) (
 	if name == "" {
 		return "", fmt.Errorf("spawn_agent: agent is required")
 	}
-	if strings.TrimSpace(args.Prompt) == "" {
-		return "", fmt.Errorf("spawn_agent: prompt is required")
+	if strings.TrimSpace(args.Prompt) == "" && len(args.Files) == 0 {
+		return "", fmt.Errorf("spawn_agent: provide a prompt, files, or both")
 	}
 	isolation, err := subagents.ParseIsolation(args.Isolation)
 	if err != nil {
@@ -127,6 +129,7 @@ func executeSpawnAgent(ctx context.Context, argsJSON string, env *tooling.Env) (
 		Model:           strings.TrimSpace(args.Model),
 		Reasoning:       strings.ToLower(strings.TrimSpace(args.Reasoning)),
 		Prompt:          args.Prompt,
+		Files:           args.Files,
 		Description:     strings.TrimSpace(args.Description),
 		Background:      args.Background,
 		ExpectedSeconds: args.ExpectedSeconds,

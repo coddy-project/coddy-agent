@@ -2224,6 +2224,13 @@ export const messagesRu: Record<string, string> = {
   "composer.enhanceNoModel": "Не удалось улучшить промпт: модель не настроена.",
   "composer.enhanceFailed": "Не удалось улучшить промпт. Черновик не изменён.",
   "composer.attachFile": "Прикрепить файл",
+  "composer.childAttachmentName":
+    'Переименуйте файл "{name}". В имени до 128 байт допустимы буквы, цифры, пробелы, точки, подчёркивания, дефисы и скобки.',
+  "composer.childAttachmentEmpty": 'Файл "{name}" пуст.',
+  "composer.childAttachmentVision":
+    'Модель дочернего агента не принимает изображения. Не удалось прикрепить "{name}".',
+  "composer.childAttachmentLimit":
+    "Прикрепите до 4 файлов: не больше 4 МиБ каждый и 8 МиБ суммарно.",
   "composer.attachUnsupportedModel": "Выбранная модель не принимает вложения",
   "composer.attachCopyFailed":
     "Не удалось прочитать {name}, файл не прикреплён.",

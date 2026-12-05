@@ -2704,6 +2704,10 @@ func (a *Agent) executeToolCall(ctx context.Context, tc llm.ToolCall, env *tools
 	if hookRes.ask {
 		requiresPerm = true
 	}
+	transferFiles := tools.SubagentCallTransfersFiles(tc.Name, tc.InputJSON)
+	if transferFiles {
+		requiresPerm = true
+	}
 
 	// The decisions safety check stands in for the prompt of a shell command
 	// nobody allowed explicitly (decisions.go): safe runs without a prompt,
@@ -2728,10 +2732,13 @@ func (a *Agent) executeToolCall(ctx context.Context, tc llm.ToolCall, env *tools
 	}
 	// A hook's ask and the check's prompt are for a person: no mode and no
 	// surface answers them by itself.
-	forced := hookRes.ask || safetyNote != ""
+	forced := hookRes.ask || safetyNote != "" || transferFiles
 
 	if requiresPerm && !skipPermission {
 		promptBody := permission.PromptBody(tc.Name, tc.InputJSON)
+		if transferFiles {
+			promptBody = fmt.Sprintf("Copy workspace files from %q to a subagent.\nArguments: %s", env.CWD, tc.InputJSON)
+		}
 		if safetyNote != "" {
 			promptBody += "\n\n" + safetyNote
 		}
@@ -2783,7 +2790,7 @@ func (a *Agent) executeToolCall(ctx context.Context, tc llm.ToolCall, env *tools
 			},
 			Options: permission.OptionsFor(tc.Name, tc.InputJSON, permission.OptionContext{
 				Mode:           env.PermissionMode,
-				SessionSwitch:  a.subagent == nil && !hookRes.ask,
+				SessionSwitch:  a.subagent == nil && !hookRes.ask && !transferFiles,
 				ExactGrantOnly: safetyNote != "",
 			}),
 			SessionPermissionMode: askedUnder,
@@ -3171,6 +3178,15 @@ func (a *Agent) inheritableToolDefinitions(mode string) []llm.ToolDefinition {
 		for _, def := range defs {
 			if def.Name != tools.ToolWorktreeOpen && def.Name != tools.ToolWorktreeExit {
 				filtered = append(filtered, def)
+			}
+		}
+		defs = filtered
+	}
+	if !a.canSteerOwnSubagent(mode) {
+		filtered := defs[:0]
+		for _, d := range defs {
+			if d.Name != tools.ToolSubagentSteer {
+				filtered = append(filtered, d)
 			}
 		}
 		defs = filtered

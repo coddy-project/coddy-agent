@@ -696,9 +696,12 @@ func (m *Manager) cancelAndAwaitTurns(nodes []SessionTreeNode) error {
 // carrying the internal option that lets it past the read-only guard.
 func (m *Manager) RunSubagentTurn(ctx context.Context, sessionID string, prompt []acp.ContentBlock, sender acp.UpdateSender) (*acp.SessionPromptResult, error) {
 	lock, _ := ctx.Value(subagentResumeLockKey{}).(subagentResumeLock)
+	parts, _ := ctx.Value(subagentTurnPartsKey{}).([]acp.ImagePartRef)
+	ctx = WithSubagentTurnParts(ctx, nil)
 	return m.HandleSessionPromptWithSender(ctx, acp.SessionPromptParams{
-		SessionID: sessionID,
-		Prompt:    prompt,
+		SessionID:  sessionID,
+		Prompt:     prompt,
+		ImageParts: parts,
 	}, sender, &PromptRunOpts{subagentTurn: true, SkipTurnLock: lock.manager == m && lock.childID == sessionID})
 }
 

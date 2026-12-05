@@ -1,3 +1,5 @@
+import { childAttachmentMime } from "./childAttachments";
+
 const HDR = "X-Coddy-Session-ID";
 
 /** What the server did with the text: queued as steering for the running
@@ -18,8 +20,36 @@ export type SubagentMessageResult = {
 export async function postSubagentMessage(
   sessionId: string,
   text: string,
+  files?: File[],
 ): Promise<SubagentMessageResult> {
   const sid = sessionId.trim();
+  const attachments = await Promise.all(
+    (files ?? []).map(
+      (file) =>
+        new Promise<{ name: string; mimeType: string; data: string }>(
+          (resolve, reject) => {
+            const reader = new FileReader();
+            reader.onerror = () =>
+              reject(reader.error ?? new Error(`Cannot read ${file.name}`));
+            reader.onabort = () =>
+              reject(new Error(`Cannot read ${file.name}`));
+            reader.onload = () => {
+              const result = reader.result;
+              if (typeof result !== "string" || !result.includes(",")) {
+                reject(new Error(`Cannot read ${file.name}`));
+                return;
+              }
+              resolve({
+                name: file.name,
+                mimeType: childAttachmentMime(file),
+                data: result.slice(result.indexOf(",") + 1),
+              });
+            };
+            reader.readAsDataURL(file);
+          },
+        ),
+    ),
+  );
   const res = await fetch(
     `/coddy/sessions/${encodeURIComponent(sid)}/subagent-message`,
     {
@@ -28,7 +58,10 @@ export async function postSubagentMessage(
         "Content-Type": "application/json",
         [HDR]: sid,
       },
-      body: JSON.stringify({ text }),
+      body: JSON.stringify({
+        text,
+        ...(attachments.length ? { attachments } : {}),
+      }),
     },
   );
   if (!res.ok) {

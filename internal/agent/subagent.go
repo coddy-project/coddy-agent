@@ -586,6 +586,7 @@ type subagentRun struct {
 	childID string
 	taskID  string
 	prompt  string
+	parts   []acp.ImagePartRef
 	// out is the task's output sink; the parent writes where the memory
 	// report went into it.
 	out io.Writer
@@ -692,6 +693,13 @@ func (a *Agent) applySubagentEnv(env *tools.Env, mode string) {
 	env.SubagentDepth = a.subagentDepth()
 	env.WakeableSession = a.subagent == nil
 	a.applySiblingEnv(env)
+	if a.canSteerOwnSubagent(mode) {
+		env.SteerSubagent = func(ctx context.Context, id, text string, files []string) error {
+			return a.steerOwnSubagent(ctx, mode, id, text, files)
+		}
+	} else {
+		env.SteerSubagent = nil
+	}
 	if a.canSpawnInMode(mode) {
 		env.SpawnAgent = func(ctx context.Context, req tooling.SpawnRequest) (string, error) {
 			return a.spawnSubagentInMode(ctx, req, mode)
@@ -958,7 +966,7 @@ func (a *Agent) spawnSubagentInMode(ctx context.Context, req tooling.SpawnReques
 
 	exclusions := append([]string(nil), subagentMandatoryExclusions...)
 	if childDepth > maxDepth || (childDepth == maxDepth && len(childSpawns) == 0) {
-		exclusions = append(exclusions, tools.ToolSpawnAgent)
+		exclusions = append(exclusions, tools.ToolSpawnAgent, tools.ToolSubagentSteer)
 	}
 	var effective []string
 	connectMCP := false
@@ -1036,7 +1044,26 @@ func (a *Agent) spawnSubagentInMode(ctx context.Context, req tooling.SpawnReques
 		}
 	}
 
+	var parts []acp.ImagePartRef
 	if operator != nil {
+		parts = operator.parts
+	} else if len(req.Files) > 0 {
+		if memChild {
+			return "", fmt.Errorf("memory subagents do not support attachments")
+		}
+		if a.state.GetPersistedSessionDir() == "" {
+			return "", fmt.Errorf("child attachments require session persistence")
+		}
+		var err error
+		parts, err = a.readSubagentTransferFiles(ctx, mode, req.Files)
+		if err != nil {
+			return "", err
+		}
+	}
+	if err := session.CheckSubagentParts(cfg, model, parts); err != nil {
+		return "", err
+	}
+	if operator != nil || len(parts) > 0 {
 		rm, err := cfg.ResolveLLM(model)
 		if err != nil {
 			return "", err
@@ -1178,6 +1205,7 @@ func (a *Agent) spawnSubagentInMode(ctx context.Context, req tooling.SpawnReques
 		spec:            spec,
 		def:             def,
 		prompt:          prompt,
+		parts:           parts,
 		parentMode:      mode,
 		label:           label,
 		timeoutSeconds:  timeout,
@@ -1254,6 +1282,7 @@ type childLaunch struct {
 	def *subagents.Definition
 	// prompt is the child's task text.
 	prompt string
+	parts  []acp.ImagePartRef
 	// parentMode is the mode the launching turn was admitted in.
 	parentMode string
 	// label is the task label and the child session title.
@@ -1320,6 +1349,7 @@ func (a *Agent) launchChildRun(ctx context.Context, rt SubagentRuntime, l childL
 		resumable:  !l.system,
 		childID:    childID,
 		prompt:     l.prompt,
+		parts:      l.parts,
 		parentMode: l.parentMode,
 		handle:     handle,
 		startedAt:  time.Now(),
@@ -1453,6 +1483,8 @@ func executeChildRun(ctx context.Context, rt SubagentRuntime, run *subagentRun, 
 			}
 			operator.refuse(err)
 		}()
+	} else if run.def != nil && !run.system {
+		ctx = session.WithModelAuthoredSubagentPrompt(ctx)
 	}
 	if log == nil {
 		log = slog.Default()
@@ -1499,6 +1531,16 @@ func executeChildRun(ctx context.Context, rt SubagentRuntime, run *subagentRun, 
 	run.mu.Unlock()
 
 	prompt := []acp.ContentBlock{{Type: acp.ContentTypeText, Text: run.prompt}}
+	if len(run.parts) > 0 {
+		if st.GetPersistedSessionDir() == "" {
+			run.mu.Lock()
+			run.status = "failed"
+			run.err = fmt.Errorf("child attachments require session persistence")
+			run.mu.Unlock()
+			return
+		}
+		ctx = session.WithSubagentTurnParts(ctx, run.parts)
+	}
 	res, err := rt.RunSubagentTurn(ctx, run.childID, prompt, run.sender)
 
 	run.mu.Lock()

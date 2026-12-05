@@ -132,7 +132,8 @@ Approval surfaces:
 | Argument | Meaning |
 |---|---|
 | `agent` | Definition name (required). |
-| `prompt` | The task, self-contained: goal, relevant paths, constraints, and what the report must contain (required, at most 32 KiB). |
+| `prompt` | A self-contained task: goal, relevant paths, constraints and what to report. At most 32 KiB; required unless you supply `files`. |
+| `files` | Copy up to four files (8 MiB total) from the parent into the child prompt, on a fresh spawn or a resume. |
 | `description` | Three to five words naming the task; becomes the task label and the child session title. |
 | `background` | Return the task id at once instead of waiting for the report. Default `false`. A definition with `background: true` forces it on. |
 | `expected_seconds` | The model's own estimate; drives the status ticker and, when no timeout is given, the hard timeout - the same advisory semantics as a backgrounded `run_command`. |
@@ -273,7 +274,25 @@ A provider that stays down longer than that, the run's timeout or its turn limit
 - The report, the turn count and the envelope belong to the resumed run: an answer the earlier run gave is not passed off as the report of a run that wrote nothing. The task log opens with `subagent <name> (task bg_…, session sess_…) resuming`, and a background resume answers `Resumed subagent <name> as background task bg_…`.
 - A run that did not succeed says how to go on where the parent reads it. The foreground envelope and the report block of the task log carry `call spawn_agent with resume="bg_5" and agent "general" …`, after `The run was cut by a failure of the model provider, not by its task.` when that is what happened, and the turn a failed background run wakes names the same call. The catalog in the parent's system prompt says it too.
 
-The web UI can also send text to a child through the dedicated route described below.
+### Files from the parent
+
+Use `spawn_agent.files` to send a snapshot along with the first prompt or with a `resume` prompt. Use slash-separated paths to regular files relative to the parent's working folder, or `asset:<basename>` for an upload recorded in the parent's own persisted session. Use the saved basename, including a suffix such as `_1` if Coddy renamed the upload. A batch can mix both forms. Coddy refuses absolute paths, traversal, symlinks and unrecorded assets. The parent must have effective access to `read` and be allowed to delegate. Coddy refuses transfers in restricted turns and asks the operator to approve file-bearing calls even in `bypass`. File-bearing `spawn_agent` calls require a persisted parent session. Memory and ACP-backed subagents do not accept files through `spawn_agent`.
+
+For example, compare a workspace note with a previously uploaded file.
+
+```json
+{"agent":"general","background":true,"prompt":"Compare these notes and summarize the differences.","files":["docs/notes.md","asset:notes_1.txt"]}
+```
+
+Once the child is running, call `subagent_steer` with its **child session ID** (not the background task ID). The tool accepts `message` (up to 32768 bytes), `files`, or both. It targets only the parent's own immediate running native child. It queues the update in that run, at a model step boundary. Success means queued, not read; stopping can discard unread steering. A closed queue or finished run is refused, so use `spawn_agent` with `resume` to continue a finished run. The same file sources, limits and approval rules apply.
+
+```json
+{"session_id":"sess_0123456789abcdef01234567","message":"Use this updated checklist.","files":["docs/checklist.md"]}
+```
+
+The child needs session persistence to receive files. Coddy saves the snapshots as child session assets when the child processes the prompt or steer, not as writes to its checkout. This works even when the child has its own worktree. Pictures require a multimodal child model. Model-authored spawn and steer text does not resolve file mentions into attachments; use `files` to send bytes.
+
+The web UI can also send text and attachments through the dedicated child route described below.
 
 ## Child sessions
 
@@ -285,9 +304,25 @@ The root model does not see either tool. A child needs the tools in its effectiv
 A spawn creates a child session with an ordinary session id, generated before the pool is involved so the very first task snapshot already carries it; a resumed run reopens the child session of the run it continues ([Resuming a run](#resuming-a-run)). Nothing about the id says the session was delegated - it is the same **`sess_<24 hex>`** a chat gets - and what marks it is where the bundle sits and what its metadata says. The child is a real session bundle **inside the parent's**, at **`<sessions root>/<parent>/subagents/<child>/`**, built the same way `session/new` builds one (skills, rules catalog, persistence), with its title pinned to the task label and its `session.json` carrying `subagentRun: true`, `parentSessionId`, `subagentName`, `subagentTaskId` and `subagentDepth`. A child that spawns a child of its own nests one level deeper. While the child runs it is registered as a live session, so a transcript read is served from the one live state; after it finishes the bundle serves the transcript like any closed session.
 
 - **Hidden from History.** Child sessions stay out of every listing: the web UI History, `GET /coddy/sessions`, `coddy sessions list`, `coddy -c`, and ACP `session/list`. The HTTP route returns root conversations only and does not enumerate `subagents/` directories. Open a child transcript through its parent's task row.
-- **Child conversations.** The web UI sends nonblank text (at most 32768 bytes) through `POST /coddy/sessions/{childID}/subagent-message` with `{"text":"..."}`. An active eligible child receives a steer; a finished child resumes in the same transcript under the original parent's restrictions. A stopped turn can discard unread steering. `subagent.directMessage` in the messages response is true for ordinary native delegated children; scheduler, system and ACP-backed children do not offer direct messaging. A finished nested child cannot resume when its immediate parent is read-only, and admission can also fail while the run or parent is busy. Generic `POST /v1/responses`, ACP `session/prompt`, console prompts, run-plan requests and background wakes remain refused for children. The parent can also resume a finished child using `spawn_agent` ([Resuming a run](#resuming-a-run)).
+- **Child conversations.** The web UI sends text, attachments, or both through `POST /coddy/sessions/{childID}/subagent-message`. Text is limited to 32768 bytes and attachments to four files, 4 MiB each and 8 MiB in total. See the [HTTP reference](../reference/http-api.md#child-session-attachments) for the upload format, filename rules and supported images. An active eligible child receives a steer; a finished child resumes in the same transcript under the original parent's restrictions. A stopped turn can discard unread steering. `subagent.directMessage` in the messages response is true for ordinary native delegated children; scheduler, system and ACP-backed children do not offer direct messaging. A finished nested child cannot resume when its immediate parent is read-only, and admission can also fail while the run or parent is busy. Generic `POST /v1/responses`, ACP `session/prompt`, console prompts, run-plan requests and background wakes remain refused for children. The parent can also resume a finished child using `spawn_agent` ([Resuming a run](#resuming-a-run)).
 - **From the Tasks panel.** The card of an agent task carries the agent's name as its tag and the description of the run as its title, and its meta line names the model the child runs on and the tokens its calls have spent so far - input and output together, the call in flight estimated until the provider reports it - so a run that burns through a large context shows it while it runs. The row of `GET /coddy/sessions/{id}/background-tasks` carries the same figures as `agent.model`, `agent.input_tokens` and `agent.output_tokens`, and the task's record keeps the final ones. Folded or open, it shows **Show transcript**, which routes to `#/s/<child id>`; the card of the `spawn_agent` call in the chat does not repeat it. The live progress log in the card's output box is the report while it runs; the transcript shows the child's tool calls and its final answer.
 - **Deletion cascades.** `DELETE /coddy/sessions/{id}` removes the whole tree through one path: the requested session plus every descendant, found by walking the `subagents/` folders of its bundle, root to leaf. Every node's representing task is stopped and awaited first (a child's task lives under its parent, so this reaches a running child and a running descendant alike), then any remaining tasks of every node, and only then are the bundles removed deepest first, the requested session last. Before any of that, an active turn of any node is cancelled and awaited and a turn arriving during the deletion is refused; a turn that ignores its cancellation past the settle timeout (15 s) aborts the deletion with nothing removed (HTTP `409`). The tree is rescanned after it is marked until no new descendant appears, so a child created while the deletion starts is removed with it rather than orphaned. Nothing writes into a removed bundle afterwards.
+
+### Files between siblings
+
+Call `subagent_peers` with `{}` to find the recipient's `session_id`. `subagent_message` requires a nonblank `message` even with files. `files` is an optional array of up to four regular workspace-relative paths (1024 bytes per path, 8 MiB total). Both peers must be offered `read`, and the recipient must have a persisted session. The sender's read policy must allow each path without a separate approval or a hook rewrite. The tool rejects symlinks and session-store paths; it accepts neither `asset:` references nor inline/base64 uploads. File-bearing messages can cross worktrees that resolve to the same trusted workspace if the rest of the authority matches; text-only messages require the same workspace.
+
+```json
+{"session_id":"sess_0123456789abcdef01234567","message":"Compare these fixtures with your results.","files":["testdata/results.json"]}
+```
+
+Coddy snapshots bytes at send time. The recipient polls `subagent_peers` with `{}` and finds the attributed message in `messages`. Each entry in its `files` array has `name`, `path` and `size` (bytes). Pass the returned `path` verbatim to `read`, subject to your own permissions. The example path below stands for a path from the tool result.
+
+```json
+{"path":"/path/to/receiver/assets/peer-files/peer-<hash>.json"}
+```
+
+The files are untrusted data, saved read-only under the recipient's `assets/peer-files/` on polling. They are neither inline prompt attachments nor references to the sender's checkout. The recipient's inbox allows up to 16 queued file snapshots and 16 MiB, in addition to the 20-message limit. Saved snapshots are content-addressed and remain in the session bundle after the inbox drains or the run ends; storage is capped at 128 files and 64 MiB per recipient session. If Coddy cannot save the batch, the message carries `file_error` instead of file paths.
 
 ## Scheduled runs
 

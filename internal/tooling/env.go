@@ -139,9 +139,12 @@ type Env struct {
 	// runtime; nil when subagents are unavailable (scheduled runs, disabled).
 	SpawnAgent func(ctx context.Context, req SpawnRequest) (string, error)
 
+	// SteerSubagent queues content in an active immediate child.
+	SteerSubagent func(ctx context.Context, childID, message string, files []string) error
+
 	// Peer hooks are bound to the calling child by the runtime, not model input.
 	SubagentPeers   func() (string, error)
-	SubagentMessage func(target, text string) error
+	SubagentMessage func(ctx context.Context, target, text string, files []string) error
 
 	// CompactSession folds the older history into a summary for the
 	// compact_context tool, the same work /compact does. Wired by the agent
@@ -315,6 +318,8 @@ type SpawnRequest struct {
 	Reasoning string
 	// Prompt is the child's task, self-contained.
 	Prompt string
+	// Files are workspace-relative paths, read only after authorization.
+	Files []string
 	// Description is a short label (3 to 5 words) for the task row and the
 	// child session title.
 	Description string

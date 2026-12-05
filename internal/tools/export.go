@@ -39,6 +39,8 @@ func NewRegistryForEnvironment(cfg *config.Config, environment platform.Environm
 	r.Register(WorktreeOpenTool())
 	r.Register(WorktreeExitTool())
 	r.Register(WorktreeListTool())
+	r.Register(GitBranchListTool())
+	r.Register(GitBranchCreateTool())
 	if cfg == nil || cfg.Tools.Background.ResolvedEnabled() {
 		r.Register(shell.BackgroundListTool())
 		r.Register(shell.BackgroundOutputTool())
@@ -101,6 +103,7 @@ func NewRegistryForEnvironment(cfg *config.Config, environment platform.Environm
 	// again for a child that reached subagents.max_depth.
 	if cfg == nil || cfg.Subagents.ResolvedEnabled() {
 		r.Register(SpawnAgentTool())
+		r.Register(SubagentSteerTool())
 		r.Register(SubagentPeersTool())
 		r.Register(SubagentMessageTool())
 	}

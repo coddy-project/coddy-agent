@@ -6053,10 +6053,13 @@ export function App() {
   // there), and the reconcile joins the child's live stream when a turn is
   // running - which a resume just started - so the reader follows it like a
   // turn they typed into the parent.
-  async function sendSubagentMessage(text: string): Promise<void> {
+  async function sendSubagentMessage(
+    text: string,
+    files?: File[],
+  ): Promise<void> {
     const sid = sessionId.trim();
     const env = environmentKey(getEnv());
-    await postSubagentMessage(sid, text);
+    await postSubagentMessage(sid, text, files);
     if (
       environmentKey(getEnv()) !== env ||
       viewedSessionIdRef.current.trim() !== sid

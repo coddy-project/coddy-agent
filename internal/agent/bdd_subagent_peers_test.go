@@ -1,9 +1,15 @@
 package agent
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"image"
+	"image/png"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -21,6 +27,14 @@ func TestSubagentPeersFeature(t *testing.T) {
 	suite := godog.TestSuite{Name: "subagent peers", Options: &godog.Options{Format: "pretty", Paths: []string{"../../features/subagents_peers.feature"}, TestingT: t, Strict: true}, ScenarioInitializer: func(sc *godog.ScenarioContext) {
 		s := &subagentsFeatureState{}
 		const nameA, nameB = "Index source files", "Check test coverage"
+		const original = "the original peer report"
+		var encoded bytes.Buffer
+		if err := png.Encode(&encoded, image.NewRGBA(image.Rect(0, 0, 1, 1))); err != nil {
+			t.Fatal(err)
+		}
+		picture := encoded.Bytes()
+		png64 := base64.StdEncoding.EncodeToString(picture)
+		var recipientDir string
 		const request, reply = "/mode bypass\nWhich test covers discovery?", "The model-tool scenario covers discovery."
 		aReady, bReady, requestSent, replySent, replyRead := make(chan struct{}), make(chan struct{}), make(chan struct{}), make(chan struct{}), make(chan struct{})
 		bListed := make(chan struct{})
@@ -69,10 +83,14 @@ func TestSubagentPeersFeature(t *testing.T) {
 			return v, nil
 		}
 		send := func(id, target, text string) scriptStep {
-			arg, _ := json.Marshal(map[string]string{"session_id": target, "message": text})
+			args := map[string]any{"session_id": target, "message": text}
+			if text == request {
+				args["files"] = []string{"report.txt", "pixel.png"}
+			}
+			arg, _ := json.Marshal(args)
 			return toolStep(llm.ToolCall{ID: id, Name: "subagent_message", InputJSON: string(arg)})
 		}
-		var results [2]error
+		failures := make(chan error, 2)
 		var childIDs [2]string
 		finished := [2]chan struct{}{make(chan struct{}), make(chan struct{})}
 		scripts := func(i int) []scriptStep {
@@ -99,7 +117,7 @@ func TestSubagentPeersFeature(t *testing.T) {
 				if err != nil {
 					return err
 				}
-				if len(v.Messages) != 1 || v.Messages[0] != (session.PeerMessage{FromID: peerID, FromName: "general", Text: receiveText}) {
+				if len(v.Messages) != 1 || v.Messages[0].FromID != peerID || v.Messages[0].FromName != "general" || v.Messages[0].Text != receiveText {
 					return fmt.Errorf("unexpected mailbox: %+v", v.Messages)
 				}
 				for _, m := range messages {
@@ -113,7 +131,10 @@ func TestSubagentPeersFeature(t *testing.T) {
 				return func(messages []llm.Message, defs []llm.ToolDefinition, chunk func(llm.StreamChunk)) *llm.Response {
 					next, err := fn(messages, defs)
 					if err != nil || next == nil {
-						results[i] = err
+						if err != nil {
+							failures <- fmt.Errorf("child %s: %w", childIDs[i], err)
+							stop()
+						}
 						close(finished[i])
 						next = answerStep("child finished")
 					}
@@ -139,6 +160,13 @@ func TestSubagentPeersFeature(t *testing.T) {
 			queued := func(messages []llm.Message) error {
 				if r := result(messages, sendID); !strings.Contains(r, "Queued for peer polling") {
 					return fmt.Errorf("send result %q", r)
+				}
+				if i == 0 {
+					for _, f := range []string{"report.txt", "pixel.png"} {
+						if err := os.WriteFile(filepath.Join(s.cwd, f), []byte("changed after send"), 0600); err != nil {
+							return err
+						}
+					}
 				}
 				close(afterSend)
 				return nil
@@ -169,7 +197,33 @@ func TestSubagentPeersFeature(t *testing.T) {
 				if err := checkMessage(m, secondID); err != nil {
 					return nil, err
 				}
-				return send(sendID, peerID, sendText), nil
+				transfer, err := inbox(m, secondID)
+				raw := result(m, secondID)
+				if err != nil || len(transfer.Messages) != 1 || len(transfer.Messages[0].Files) != 2 || strings.Contains(raw, "base64,") {
+					return nil, fmt.Errorf("missing peer asset paths: %s", raw)
+				}
+				var calls []llm.ToolCall
+				for i, f := range transfer.Messages[0].Files {
+					rel, err := filepath.Rel(session.AssetsPath(recipientDir), f.Path)
+					if err != nil || !filepath.IsLocal(rel) {
+						return nil, fmt.Errorf("not a recipient asset: %q", f.Path)
+					}
+					in, _ := json.Marshal(map[string]string{"path": f.Path})
+					calls = append(calls, llm.ToolCall{ID: fmt.Sprintf("peer_read_%d", i), Name: "read", InputJSON: string(in)})
+				}
+				return toolStep(calls...), nil
+			}), step(func(m []llm.Message, _ []llm.ToolDefinition) (scriptStep, error) {
+				if result(m, "peer_read_0") != original {
+					return nil, fmt.Errorf("recipient read did not return original text: %q", result(m, "peer_read_0"))
+				}
+				for _, msg := range m {
+					for _, img := range msg.ImageParts {
+						if strings.HasSuffix(img.DataURL, ","+png64) {
+							return send(sendID, peerID, sendText), nil
+						}
+					}
+				}
+				return nil, fmt.Errorf("recipient read did not return original image: %q", result(m, "peer_read_1"))
 			}), step(func(m []llm.Message, _ []llm.ToolDefinition) (scriptStep, error) {
 				if err := queued(m); err != nil {
 					return nil, err
@@ -185,11 +239,18 @@ func TestSubagentPeersFeature(t *testing.T) {
 			if err := s.parentSession(); err != nil {
 				return err
 			}
-			s.cfg.Models = append(s.cfg.Models, config.ModelEntry{Model: "fake/peer", MaxTokens: 100})
+			if err := os.WriteFile(filepath.Join(s.cwd, "report.txt"), []byte(original), 0600); err != nil {
+				return err
+			}
+			if err := os.WriteFile(filepath.Join(s.cwd, "pixel.png"), picture, 0600); err != nil {
+				return err
+			}
+			s.cfg.Models = append(s.cfg.Models, config.ModelEntry{Model: "fake/peer", MaxTokens: 100, Multimodal: true})
 			s.childStepsForState = func(st *session.State) []scriptStep {
 				i := 0
 				if st.EffectiveModelID(s.cfg) == "fake/peer" {
 					i = 1
+					recipientDir = st.GetPersistedSessionDir()
 				}
 				childIDs[i] = st.ID
 				return scripts(i)
@@ -220,15 +281,27 @@ func TestSubagentPeersFeature(t *testing.T) {
 			}
 			return nil
 		})
-		sc.Step(`^both children discover each other's task and exchange attributed messages through sibling tools$`, func() error {
-			for i, c := range finished {
-				if err := await(c); err != nil {
+		sc.Step(`^both children discover each other's task and exchange attributed messages and read the original attachments through sibling tools$`, func() error {
+			for _, c := range finished {
+				select {
+				case err := <-failures:
 					return err
-				}
-				if results[i] != nil {
-					return fmt.Errorf("child %s: %w", childIDs[i], results[i])
+				case <-c:
+				case <-deadline:
+					select {
+					case err := <-failures:
+						return err
+					default:
+						return fmt.Errorf("sibling coordination timed out")
+					}
 				}
 			}
+			select {
+			case err := <-failures:
+				return err
+			default:
+			}
+
 			return nil
 		})
 	}}

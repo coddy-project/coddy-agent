@@ -89,3 +89,18 @@ Feature: The HTTP surface exposes subagent runs and definitions
     When the messaging subagent finishes
     And I send "continue your work" directly to the child
     Then the same child resumes with "continue your work"
+
+  Scenario: Operator attachments reach the model in the same running child and in a new run
+    Given a running coddy serve server with a messaging subagent
+    When I send an image attachment directly to the child
+    Then the child receives the attachment in the steered run
+    When the messaging subagent finishes
+    And I send a file attachment directly to the child
+    Then the child receives the attachment in the resumed run
+    And the messaging subagent finishes
+
+  Scenario: A parent can steer its own active child without resuming it
+    Given a running coddy serve server with a messaging subagent
+    Then only the parent can steer the messaging child in its current run
+    When the messaging subagent finishes
+    Then parent steering cannot resume the finished child

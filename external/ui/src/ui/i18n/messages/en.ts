@@ -2159,6 +2159,14 @@ export const messagesEn: Record<string, string> = {
   "composer.enhanceFailed":
     "Couldn't improve the prompt. Your draft is unchanged.",
   "composer.attachFile": "Attach file",
+  "composer.childAttachmentName":
+    "Rename “{name}” before attaching it. Use a filename of at most 128 bytes with letters, numbers, spaces, dots, underscores, hyphens or parentheses.",
+  "composer.childAttachmentEmpty":
+    "Cannot attach “{name}” because it is empty.",
+  "composer.childAttachmentVision":
+    "Cannot attach “{name}” because the child model does not accept pictures.",
+  "composer.childAttachmentLimit":
+    "Attach up to 4 files, at most 4 MiB each and 8 MiB total.",
   "composer.attachUnsupportedModel": "Selected model cannot accept attachments",
   "composer.attachCopyFailed": "Could not read {name}, it was not attached.",
   "composer.attachmentTooltip": "{fileName}\\n{label} · {size}",
