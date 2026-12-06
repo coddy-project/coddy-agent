@@ -1,5 +1,16 @@
 /** Russian UI strings for the Coddy SPA. Key set mirrors messages/en.ts. */
 export const messagesRu: Record<string, string> = {
+  "cursorAuth.fieldLabel": "Аккаунт Cursor",
+  "cursorAuth.description":
+    "Cursor CLI использует один аккаунт для всех строк провайдеров. Выход также завершает сессию CLI.",
+  "cursorAuth.signIn": "Войти через Cursor",
+  "cursorAuth.signOut": "Выйти",
+  "cursorAuth.connected": "Подключён Cursor CLI",
+  "cursorAuth.waiting": "Ожидание входа в Cursor…",
+  "cursorAuth.openLink": "Открыть страницу входа",
+  "cursorAuth.cancel": "Отменить вход",
+  "cursorAuth.failed": "Не удалось войти в Cursor.",
+  "cursorAuth.invalidLink": "Cursor вернул недопустимую ссылку для входа.",
   "messages.openGeneratedImage": "Открыть созданное изображение {fileName}",
   "composer.serviceTier": "Режим обслуживания",
   "composer.serviceTier.default": "Стандартный",
@@ -871,9 +882,6 @@ export const messagesRu: Record<string, string> = {
   "settings.schema.providers.acp.auth_method.ph": "api-key",
   "settings.schema.providers.acp.auth_method.desc":
     "Способ аутентификации, который Coddy передаёт в вызов ACP authenticate после запуска. Он нужен агенту, который без этого не открывает сессии (для codex-acp - api-key). Пусто - агент входит сам.",
-  "settings.schema.providers.acp.extensions.label": "Клиентские расширения",
-  "settings.schema.providers.acp.extensions.desc":
-    "Методы сверх основного протокола, на которые Coddy отвечает этому агенту, по имени расширения: cursor для агента Cursor. Оставьте поле пустым, если агенту не нужны расширения.",
   "settings.schema.providers.acp.permissions.label":
     "Запросы разрешений агента",
   "settings.schema.providers.acp.permissions.desc":

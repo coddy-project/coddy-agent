@@ -20,16 +20,19 @@ const apiKeyCommandTimeout = 30 * time.Second
 // starting with a letter (stable mapping to environment variable names).
 var validProviderName = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9_-]*$`)
 
+const CursorProviderType = "cursor"
+
 // AllowedLLMProviderTypes lists provider kinds accepted in YAML (internal/llm.NewProvider).
 var AllowedLLMProviderTypes = map[string]struct{}{
-	"openai":     {},
-	"anthropic":  {},
-	"neuraldeep": {},
-	"opencode":   {},
-	"codex":      {},
-	"devin":      {},
-	"kimi":       {},
-	"acp":        {},
+	"openai":           {},
+	"anthropic":        {},
+	"neuraldeep":       {},
+	"opencode":         {},
+	"codex":            {},
+	"devin":            {},
+	"kimi":             {},
+	"acp":              {},
+	CursorProviderType: {},
 }
 
 // ProviderConfig is one entry under YAML key providers.
@@ -99,10 +102,6 @@ type ACPProviderConfig struct {
 	// AuthMethod is the ACP authenticate methodId called after initialize
 	// (codex-acp: api-key); empty calls none.
 	AuthMethod string `yaml:"auth_method,omitempty" json:"auth_method,omitempty"`
-	// Extensions names optional ACP client extensions to load for this agent
-	// (e.g. "cursor" for cursor/* methods). Empty keeps core ACP only:
-	// extensions are never inferred from auth_method or command.
-	Extensions []string `yaml:"extensions,omitempty" json:"extensions,omitempty"`
 	// Permissions is ask (default), allow or deny.
 	Permissions string `yaml:"permissions,omitempty" json:"permissions,omitempty"`
 	// Modes picks the agent's ACP mode for each Coddy session mode; an empty
@@ -115,6 +114,30 @@ type ACPProviderConfig struct {
 	// the row) or per_session (a process for each Coddy session, for an
 	// agent that runs one prompt at a time, such as zcode-acp-server).
 	Process string `yaml:"process,omitempty" json:"process,omitempty"`
+}
+
+// CursorACPConfig applies Cursor defaults without changing the configured block.
+func CursorACPConfig(in *ACPProviderConfig) *ACPProviderConfig {
+	c := &ACPProviderConfig{}
+	if in != nil {
+		*c = *in
+	}
+	if strings.TrimSpace(c.Command) == "" {
+		c.Command = "agent"
+		if len(c.Args) == 0 {
+			c.Args = []string{"acp"}
+		}
+	}
+	if strings.TrimSpace(c.AuthMethod) == "" {
+		c.AuthMethod = "cursor_login"
+	}
+	if strings.TrimSpace(c.Modes.Plan) == "" {
+		c.Modes.Plan = "plan"
+	}
+	if strings.TrimSpace(c.Modes.Ask) == "" {
+		c.Modes.Ask = "ask"
+	}
+	return c
 }
 
 // ACP process sharing values.
@@ -214,7 +237,7 @@ func (p *ProviderConfig) TakesAPIKey() bool {
 		return false
 	}
 	switch strings.TrimSpace(p.Type) {
-	case "codex", "acp":
+	case "codex", "acp", CursorProviderType:
 		return false
 	}
 	return p.Type != "kimi" || p.Mode == "platform"
@@ -369,7 +392,12 @@ func (p *ProviderConfig) Validate() error {
 	if p.TimeoutMS < 0 {
 		return fmt.Errorf("providers[%s]: timeout_ms must be >= 0", p.Name)
 	}
-	if p.Type == "acp" {
+	if p.Type == "acp" || p.Type == CursorProviderType {
+		if p.Type == CursorProviderType {
+			copy := *p
+			copy.ACP = CursorACPConfig(p.ACP)
+			p = &copy
+		}
 		if p.ACP == nil || p.ACP.Command == "" {
 			return fmt.Errorf("providers[%s].acp.command: an acp provider needs the command of its agent", p.Name)
 		}

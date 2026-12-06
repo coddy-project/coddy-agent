@@ -10,12 +10,9 @@ func BenchmarkACPRouterUpdate(b *testing.B) {
 	const line = routedUpdate + "\n"
 	const batch = 32
 	p, sink := routerProcess()
-	for _, name := range []string{"core", "extension"} {
+	for _, name := range []string{"core", "cursor"} {
 		b.Run(name, func(b *testing.B) {
-			p.extensions = nil
-			if name == "extension" {
-				p.extensions = []ACPClientExtension{routerTestExtension{}}
-			}
+			p.spec.cursor = name == "cursor"
 			input := strings.Repeat(line, batch)
 			var source strings.Reader
 			source.Reset(input)

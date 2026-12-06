@@ -54,13 +54,6 @@ type Preset struct {
 	// CommandDefault prefills the ACP command (and is used when the operator
 	// leaves the field empty on a known agent). Empty leaves the field blank.
 	CommandDefault string
-	// ACPAuthMethod, when set, is written as providers[].acp.auth_method.
-	ACPAuthMethod string
-	// ACPExtensions, when set, are written as providers[].acp.extensions.
-	ACPExtensions []string
-	// ACPPlanMode / ACPAskMode, when set, are written as acp.modes.plan/ask.
-	ACPPlanMode string
-	ACPAskMode  string
 	// Multimodal is what models[].multimodal gets for a model no catalog
 	// describes.
 	Multimodal bool
@@ -186,14 +179,10 @@ var Presets = []Preset{
 		Label:          "Cursor",
 		Description:    "Cursor CLI agent on this machine (agent login first)",
 		ProviderName:   "cursor",
-		ProviderType:   "acp",
+		ProviderType:   "cursor",
 		CommandTyped:   true,
 		CommandExample: "agent acp",
 		CommandDefault: "agent acp",
-		ACPAuthMethod:  "cursor_login",
-		ACPExtensions:  []string{"cursor"},
-		ACPPlanMode:    "plan",
-		ACPAskMode:     "ask",
 		DefaultModel:   "cursor/default",
 	},
 	{

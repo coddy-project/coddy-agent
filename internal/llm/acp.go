@@ -23,6 +23,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/EvilFreelancer/coddy-agent/internal/config"
+	"github.com/EvilFreelancer/coddy-agent/internal/llm/acpcursor"
 
 	acpsdk "github.com/coder/acp-go-sdk"
 )
@@ -275,7 +276,7 @@ func (p *acpProvider) runPrompt(ctx context.Context, proc *acpProcess, sessionID
 	detach := proc.attach(sessionID, sink)
 	defer func() {
 		detach()
-		// A permission or an extension request queued behind the prompt's
+		// A permission or a Cursor request queued behind the prompt's
 		// response is still owed an answer: the protocol wants cancelled.
 		for _, ev := range sink.drain() {
 			ev.refuse()
@@ -299,14 +300,30 @@ func (p *acpProvider) runPrompt(ctx context.Context, proc *acpProcess, sessionID
 	st.cwd = conv.CWD
 	perms := newACPPermissions(proc)
 	defer perms.cancelAll()
-	// What an extension shows goes through the sink like the agent's own
-	// updates: this goroutine alone writes the stream, in the agent's order.
-	exts := newACPExtCalls(ctx, &ACPExtHost{
-		SessionID: sessionID,
-		Conv:      conv,
-		Emit:      func(c StreamChunk) { sink.push(acpEvent{chunk: &c}) },
-	})
-	defer exts.cancelAll()
+	var cursor *cursorRequests
+	var cursorSettled <-chan struct{}
+	if proc.spec.cursor {
+		// Use the sink so the prompt goroutine remains the only stream writer.
+		cursor = newCursorRequests(ctx, &acpcursor.Handler{
+			Session: conv.Cursor,
+			ShowTool: func(row acpcursor.Tool) {
+				sink.push(acpEvent{chunk: &StreamChunk{AgentTool: &AgentToolCall{
+					ID: row.ID, Title: row.Title, ToolName: row.Name, Kind: "other",
+					Status: "completed", Input: row.Input, Output: row.Output,
+				}}})
+			},
+			ShowImage: func(id, data string) bool {
+				img, err := decodeGeneratedImage(id, data)
+				if err != nil {
+					return false
+				}
+				sink.push(acpEvent{chunk: &StreamChunk{GeneratedImage: &img}})
+				return true
+			},
+		})
+		cursorSettled = cursor.settled
+		defer cursor.cancelAll()
+	}
 	handle := func(events []acpEvent) {
 		for _, ev := range events {
 			if ev.actedOn() {
@@ -320,18 +337,20 @@ func (p *acpProvider) runPrompt(ctx context.Context, proc *acpProcess, sessionID
 				perms.handle(ctx, ev.reply, func(pctx context.Context) acpPermissionOutcome {
 					return p.decidePermission(pctx, conv, req)
 				})
-			case ev.ext != nil:
-				exts.handle(ev.ext)
+			case ev.cursor != nil:
+				cursor.handle(ev.cursor)
 			case ev.chunk != nil:
 				st.show(*ev.chunk)
 			}
 		}
 	}
-	// done ends a prompt the agent answered. The extension requests it sent
+	// done ends a prompt the agent answered. The Cursor requests it sent
 	// right before its answer are let run out first, and what they show is
 	// part of the answer; anything else that came after the answer is not.
 	done := func(res acpsdk.PromptResponse) acpPromptOutcome {
-		exts.finish(acpExtGrace)
+		if cursor != nil {
+			cursor.finish(cursorRequestGrace)
+		}
 		for _, ev := range sink.drain() {
 			if ev.chunk != nil {
 				st.show(*ev.chunk)
@@ -383,7 +402,7 @@ func (p *acpProvider) runPrompt(ctx context.Context, proc *acpProcess, sessionID
 		case <-perms.settled:
 			// A person answered: the silence bound starts over.
 			quiet()
-		case <-exts.settled:
+		case <-cursorSettled:
 			quiet()
 		case <-proc.done:
 			handle(sink.drain())
@@ -420,7 +439,7 @@ func (p *acpProvider) runPrompt(ctx context.Context, proc *acpProcess, sessionID
 			}
 			return fail(proc.exitError())
 		case <-silence.C:
-			if perms.waiting() || exts.waitingOnPerson() {
+			if perms.waiting() || (cursor != nil && cursor.waitingOnPerson()) {
 				quiet()
 				continue
 			}
@@ -435,7 +454,9 @@ func (p *acpProvider) runPrompt(ctx context.Context, proc *acpProcess, sessionID
 	// waited for a bounded time.
 	proc.notify("session/cancel", acpsdk.CancelNotification{SessionId: acpsdk.SessionId(sessionID)})
 	perms.cancelAll()
-	exts.cancelAll()
+	if cursor != nil {
+		cursor.cancelAll()
+	}
 	deadline := time.NewTimer(acpCancelWait)
 	defer deadline.Stop()
 	// A write hanging for longer than the grace - the cancellation itself, a
@@ -526,7 +547,7 @@ func (s *acpStreamState) emit(c StreamChunk) {
 	}
 }
 
-// show puts a row or an image of an extension into the stream: like a tool
+// show puts a row or an image from Cursor into the stream: like a tool
 // call of the agent's, it parts the text before it from the text after.
 func (s *acpStreamState) show(c StreamChunk) {
 	s.textBroken = true
@@ -2020,6 +2041,9 @@ func acpModelOffered(st acpSessionState, id string) bool {
 // configuration. A different model yields a nil slice. An agent that is on
 // this model and offers no such option yields an empty slice.
 func ACPThoughtLevels(ctx context.Context, in ProviderInput, modelID string) ([]string, error) {
+	if in.Type == config.CursorProviderType {
+		in.ACP = config.CursorACPConfig(in.ACP)
+	}
 	spec, err := resolveACPSpec(in, "", "")
 	if err != nil {
 		return nil, err

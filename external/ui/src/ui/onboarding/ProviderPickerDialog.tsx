@@ -3,6 +3,7 @@ import { useT } from "../i18n/I18nProvider";
 import { errorMessage } from "../settings/apiError";
 import { CollapsibleFieldset } from "../settings/SchemaForm";
 import { CodexAuthField } from "../settings/CodexAuthField";
+import { CursorAuthField } from "../settings/CursorAuthField";
 import { NeuralDeepRegionField } from "../settings/NeuralDeepRegionField";
 import { NeuralDeepAuthField } from "../settings/NeuralDeepAuthField";
 import {
@@ -155,20 +156,6 @@ function ScopedProviderPickerDialog(props: {
         ? {
             command: words[0],
             ...(words.length > 1 ? { args: words.slice(1) } : {}),
-            ...(preset.acpAuthMethod
-              ? { auth_method: preset.acpAuthMethod }
-              : {}),
-            ...(preset.acpExtensions?.length
-              ? { extensions: [...preset.acpExtensions] }
-              : {}),
-            ...(preset.acpPlanMode || preset.acpAskMode
-              ? {
-                  modes: {
-                    ...(preset.acpPlanMode ? { plan: preset.acpPlanMode } : {}),
-                    ...(preset.acpAskMode ? { ask: preset.acpAskMode } : {}),
-                  },
-                }
-              : {}),
           }
         : undefined;
     return {
@@ -740,6 +727,17 @@ function ScopedProviderPickerDialog(props: {
               hasExplicitKey={apiKey.trim() !== ""}
               proxy={proxy}
               texts={{ primary: "", second: "" }}
+              onConnectedChange={setManagedLogin}
+              action={setSignInAction}
+              hideAction
+              accountOnly
+            />
+          ) : null}
+          {selected === "cursor" ? (
+            <CursorAuthField
+              providerName={preset.providerName}
+              proxy={proxy}
+              texts={{ primary: "" }}
               onConnectedChange={setManagedLogin}
               action={setSignInAction}
               hideAction

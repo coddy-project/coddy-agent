@@ -178,6 +178,10 @@ type Server struct {
 	neuralDeepAuthLogins map[string]*codexAuthLoginAttempt
 	opencodeAuthLogins   map[string]*codexAuthLoginAttempt
 	devinAuthLogins      map[string]*codexAuthLoginAttempt
+	cursorAuthLogins     map[string]*codexAuthLoginAttempt
+	cursorAuthOpMu       sync.Mutex
+	cursorAuthActive     *cursorLoginAttempt
+	cursorAuthClosed     bool
 
 	permissionResumeWG sync.WaitGroup
 	// terminals are the interactive shells opened under chats in the web UI.
@@ -233,6 +237,7 @@ func (s *Server) Drain() {
 	s.cancelNeuralDeepAuthLogins()
 	s.cancelOpenCodeAuthLogins("")
 	s.cancelDevinAuthLogins("")
+	s.drainCursorAuth()
 	// Background tasks are children of this process; leaving them running would
 	// orphan whole shell trees the operator can no longer see or stop. Close the
 	// pool first so a turn that is still winding down cannot start one more.
@@ -266,6 +271,7 @@ func New(cfg *config.Config, mgr *session.Manager, log *slog.Logger, defaultCWD 
 		neuralDeepAuthLogins: make(map[string]*codexAuthLoginAttempt),
 		opencodeAuthLogins:   make(map[string]*codexAuthLoginAttempt),
 		devinAuthLogins:      make(map[string]*codexAuthLoginAttempt),
+		cursorAuthLogins:     make(map[string]*codexAuthLoginAttempt),
 		events:               newServerEventsHub(),
 		served:               configapi.NewRevisions(),
 		sessions:             webauth.NewSessionStore(),

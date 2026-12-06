@@ -20,6 +20,7 @@ import (
 
 	acpsdk "github.com/coder/acp-go-sdk"
 
+	"github.com/EvilFreelancer/coddy-agent/internal/llm/acpcursor"
 	"github.com/EvilFreelancer/coddy-agent/internal/platform"
 	"github.com/EvilFreelancer/coddy-agent/internal/version"
 )
@@ -107,8 +108,6 @@ type acpProcess struct {
 	// inbound holds prompt-bound requests until the SDK handler takes them.
 	inbound    map[uint64]acpInboundRoute
 	inboundSeq uint64
-	// extensions answer the methods beyond the core protocol the row opted into.
-	extensions []ACPClientExtension
 	// sent names the requests Coddy wrote (session/prompt aside, which its
 	// track follows) that the agent has not answered yet, by id; reqSeq
 	// numbers them in the order they went out. lateErrors keeps the error
@@ -172,7 +171,6 @@ func startACPProcess(ctx context.Context, spec acpSpec, log *slog.Logger) (*acpP
 		defaults:     map[string]acpSessionDefaults{},
 		thoughtSet:   map[string]acpThoughtOwnership{},
 		prompts:      map[string]*acpPromptTrack{},
-		extensions:   loadACPExtensions(spec.extensions, log),
 		sent:         map[string]acpSentRequest{},
 		writeTimeout: acpWriteTimeout,
 		done:         make(chan struct{}),
@@ -364,7 +362,7 @@ const acpInboundMethod = "coddy/internal/inbound"
 
 type acpInboundRoute struct {
 	permission <-chan acpPermissionOutcome
-	extension  *acpExtCall
+	cursor     *cursorRequest
 }
 
 // route takes one line before the SDK reads it. For a bound request it gives
@@ -395,14 +393,12 @@ func (p *acpProcess) route(line []byte) []byte {
 		p.routeUpdate(m.Params)
 	case m.Method == "session/request_permission" && hasID:
 		rt.permission = p.routePermission(m.Params)
-	case m.Method != "" && hasID:
-		if ext := p.extensionFor(m.Method); ext != nil {
-			rt.extension = p.routeExtension(ext, m.Method, m.Params)
-		}
+	case hasID && p.spec.cursor && acpcursor.IsMethod(m.Method):
+		rt.cursor = p.routeCursorRequest(m.Method, m.Params)
 	case m.Method == "" && hasID:
 		p.noteAnswer(m.ID, acpMessage{Result: m.Result, Error: m.Error})
 	}
-	if rt.permission == nil && rt.extension == nil {
+	if rt.permission == nil && rt.cursor == nil {
 		return nil
 	}
 	p.mu.Lock()
@@ -435,8 +431,8 @@ func (p *acpProcess) routeUpdate(params json.RawMessage) {
 	p.noteState(n.SessionID, u)
 	p.mu.Lock()
 	if sink := p.sinks[n.SessionID]; sink != nil {
-		if u.ToolCallID != "" && len(p.extensions) > 0 {
-			// An extension request may name the call and not the session.
+		if u.ToolCallID != "" && p.spec.cursor {
+			// A Cursor request may name the call and not the session.
 			sink.noteTool(u.ToolCallID)
 		}
 		sink.push(acpEvent{update: &u})
@@ -595,8 +591,8 @@ func (p *acpProcess) handle(ctx context.Context, method string, params json.RawM
 		rt := p.inbound[seq]
 		delete(p.inbound, seq)
 		p.mu.Unlock()
-		if rt.extension != nil {
-			return p.handleExtension(ctx, rt.extension)
+		if rt.cursor != nil {
+			return p.awaitCursorReply(ctx, rt.cursor), nil
 		}
 		if rt.permission != nil {
 			select {
@@ -616,9 +612,8 @@ func (p *acpProcess) handle(ctx context.Context, method string, params json.RawM
 		}
 		return acpPermissionResponse(acpPermissionOutcome{Outcome: "cancelled"}), nil
 	default:
-		if ext := p.extensionFor(method); ext != nil {
-			result, err := ext.Handle(ctx, method, params, nil)
-			return acpExtensionResponse(acpExtReply{result: result, err: err})
+		if p.spec.cursor && acpcursor.IsMethod(method) {
+			return (*acpcursor.Handler)(nil).Handle(ctx, method, params), nil
 		}
 	}
 	// The client capabilities Coddy advertises are all off: the agent reads,
@@ -1167,20 +1162,20 @@ type acpEvent struct {
 	// reply takes the permission request's outcome (buffered, the first
 	// answer stands).
 	reply chan<- acpPermissionOutcome
-	// ext is a request one of the process's extensions answers.
-	ext *acpExtCall
-	// chunk is what an extension shows in the stream. It is queued with the
+	// cursor is a request from the Cursor agent.
+	cursor *cursorRequest
+	// chunk is what Cursor shows in the stream. It is queued with the
 	// agent's own updates, so the prompt's goroutine alone writes the stream.
 	chunk *StreamChunk
 }
 
 // actedOn reports whether the event says the agent worked on the prompt:
-// text, thought, a tool call, a plan, a permission or an extension request.
+// text, thought, a tool call, a plan, a permission or a Cursor request.
 // A status the agent sends on its own (its commands, its usage, its title,
 // its mode) does not, so a prompt that failed after one alone is still safe
 // to send again.
 func (e acpEvent) actedOn() bool {
-	if e.permission != nil || e.ext != nil {
+	if e.permission != nil || e.cursor != nil {
 		return true
 	}
 	if e.update == nil {
@@ -1194,14 +1189,14 @@ func (e acpEvent) actedOn() bool {
 }
 
 // refuse answers what the event asks of the client when no prompt will: a
-// permission request cancelled, as the protocol asks, an extension request
-// in its extension's words.
+// permission request cancelled, as the protocol asks, a Cursor request
+// without session callbacks.
 func (e acpEvent) refuse() {
 	if e.permission != nil {
 		answer(e.reply, acpPermissionOutcome{Outcome: "cancelled"})
 	}
-	if e.ext != nil {
-		e.ext.refuse()
+	if e.cursor != nil {
+		e.cursor.refuse()
 	}
 }
 
@@ -1211,7 +1206,7 @@ type acpSink struct {
 	mu     sync.Mutex
 	events []acpEvent
 	// tools are the tool calls the agent announced for the prompt, kept only
-	// for a process with extensions.
+	// for a Cursor process.
 	tools  map[string]struct{}
 	signal chan struct{}
 }

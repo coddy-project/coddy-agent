@@ -29,6 +29,7 @@ export type ProviderPreset = {
     | "opencode"
     | "devin"
     | "kimi"
+    | "cursor"
     | "acp";
   apiBase?: string;
   // apiBaseExample is the placeholder of an endpoint the operator types: one
@@ -41,11 +42,6 @@ export type ProviderPreset = {
   commandExample?: string;
   // commandDefault prefills the ACP command for a known agent (Cursor).
   commandDefault?: string;
-  // Fixed ACP row fields written alongside the command for known agents.
-  acpAuthMethod?: string;
-  acpExtensions?: string[];
-  acpPlanMode?: string;
-  acpAskMode?: string;
   multimodal: boolean;
   defaultModel: string;
   maxContextTokens?: number;
@@ -155,14 +151,10 @@ export const PROVIDER_PRESETS: [ProviderPreset, ...ProviderPreset[]] = [
     label: "Cursor",
     descriptionKey: "onboarding.provider.cursor.description",
     providerName: "cursor",
-    providerType: "acp",
+    providerType: "cursor",
     commandTyped: true,
     commandExample: "agent acp",
     commandDefault: "agent acp",
-    acpAuthMethod: "cursor_login",
-    acpExtensions: ["cursor"],
-    acpPlanMode: "plan",
-    acpAskMode: "ask",
     multimodal: false,
     defaultModel: "cursor/default",
   },
@@ -326,15 +318,6 @@ export function buildOnboardingConfig(input: {
       };
       if (words.length > 1) acp.args = words.slice(1);
       else delete acp.args;
-      if (preset.acpAuthMethod) acp.auth_method = preset.acpAuthMethod;
-      if (preset.acpExtensions?.length)
-        acp.extensions = [...preset.acpExtensions];
-      if (preset.acpPlanMode || preset.acpAskMode) {
-        const modes = object(acp.modes);
-        if (preset.acpPlanMode) modes.plan = preset.acpPlanMode;
-        if (preset.acpAskMode) modes.ask = preset.acpAskMode;
-        acp.modes = modes;
-      }
       provider.acp = acp;
     }
     delete provider.api_base;

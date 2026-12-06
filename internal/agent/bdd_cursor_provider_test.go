@@ -1,8 +1,8 @@
 package agent
 
-// Godog harness for features/acp_extension.feature: the real Agent.Run on an
-// acp row that lists an extension, the scripted ACP agent of
-// internal/llm/acptest sending the extension's requests, and a sender in the
+// Godog harness for features/cursor_provider.feature: the real Agent.Run on an
+// Cursor provider, the scripted ACP agent of internal/llm/acptest sending
+// Cursor requests, and a sender in the
 // place of the surface. No network, no LLM.
 
 import (
@@ -16,21 +16,22 @@ import (
 	"github.com/cucumber/godog"
 
 	"github.com/EvilFreelancer/coddy-agent/internal/acp"
+	"github.com/EvilFreelancer/coddy-agent/internal/config"
 	"github.com/EvilFreelancer/coddy-agent/internal/llm"
 	"github.com/EvilFreelancer/coddy-agent/internal/llm/acptest"
 	"github.com/EvilFreelancer/coddy-agent/internal/plans"
 	"github.com/EvilFreelancer/coddy-agent/internal/session"
 )
 
-// acpExtensionSender is acpSender with a person who picks an option of the
+// cursorProviderSender is acpSender with a person who picks an option of the
 // questions asked.
-type acpExtensionSender struct {
+type cursorProviderSender struct {
 	*acpSender
 	pick      string
 	questions []acp.QuestionRequestParams
 }
 
-func (s *acpExtensionSender) RequestQuestion(_ context.Context, p acp.QuestionRequestParams) (*acp.QuestionResult, error) {
+func (s *cursorProviderSender) RequestQuestion(_ context.Context, p acp.QuestionRequestParams) (*acp.QuestionResult, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.questions = append(s.questions, p)
@@ -40,36 +41,34 @@ func (s *acpExtensionSender) RequestQuestion(_ context.Context, p acp.QuestionRe
 	return &acp.QuestionResult{Answers: [][]string{{s.pick}}}, nil
 }
 
-type acpExtensionState struct {
-	t          *testing.T
-	scenario   int
-	extensions []string
-	turn       acptest.Turn
+type cursorProviderState struct {
+	t        *testing.T
+	scenario int
+	turn     acptest.Turn
 	// optionIDs are the ids the agent gave the options of its question, by
 	// label.
 	optionIDs map[string]string
 	st        *session.State
-	sender    *acpExtensionSender
+	sender    *cursorProviderSender
 	logPath   string
 }
 
-func (s *acpExtensionState) reset() {
+func (s *cursorProviderState) reset() {
 	llm.StopACPAgents()
 	s.scenario++
-	s.extensions, s.turn, s.optionIDs, s.logPath = nil, acptest.Turn{}, nil, ""
+	s.turn, s.optionIDs, s.logPath = acptest.Turn{}, nil, ""
 	s.st = &session.State{
-		ID: fmt.Sprintf("sess_acp_ext_%d", s.scenario), CWD: s.t.TempDir(), SessionDir: s.t.TempDir(), Mode: session.ModeAgent,
+		ID: fmt.Sprintf("sess_cursor_%d", s.scenario), CWD: s.t.TempDir(), SessionDir: s.t.TempDir(), Mode: session.ModeAgent,
 	}
-	s.sender = &acpExtensionSender{acpSender: &acpSender{}}
+	s.sender = &cursorProviderSender{acpSender: &acpSender{}}
 }
 
 // request scripts the agent's one turn: a request of method to the client.
-func (s *acpExtensionState) request(extension, method string, params map[string]any) error {
+func (s *cursorProviderState) request(method string, params map[string]any) error {
 	raw, err := json.Marshal(params)
 	if err != nil {
 		return err
 	}
-	s.extensions = []string{extension}
 	s.turn = acptest.Turn{ClientRequest: method, ClientRequestParams: raw}
 	return nil
 }
@@ -84,23 +83,23 @@ func splitList(list string) []string {
 	return out
 }
 
-func (s *acpExtensionState) handsOverPlan(extension, name, steps string) error {
+func (s *cursorProviderState) handsOverPlan(name, steps string) error {
 	var todos []map[string]string
 	for i, step := range splitList(steps) {
 		todos = append(todos, map[string]string{"id": fmt.Sprintf("%d", i+1), "content": step})
 	}
-	return s.request(extension, "cursor/create_plan", map[string]any{
+	return s.request("cursor/create_plan", map[string]any{
 		"toolCallId": "plan_1", "name": name, "overview": "Why the plan exists", "plan": "## Steps\n\nIn this order.", "todos": todos,
 	})
 }
 
-func (s *acpExtensionState) reportsStep(extension, step, status string) error {
-	return s.request(extension, "cursor/update_todos", map[string]any{
+func (s *cursorProviderState) reportsStep(step, status string) error {
+	return s.request("cursor/update_todos", map[string]any{
 		"toolCallId": "todos_1", "merge": true, "todos": []map[string]string{{"id": "1", "content": step, "status": status}},
 	})
 }
 
-func (s *acpExtensionState) asksQuestion(extension, prompt, options string) error {
+func (s *cursorProviderState) asksQuestion(prompt, options string) error {
 	s.optionIDs = map[string]string{}
 	var choices []map[string]string
 	for i, label := range splitList(options) {
@@ -108,12 +107,12 @@ func (s *acpExtensionState) asksQuestion(extension, prompt, options string) erro
 		s.optionIDs[label] = id
 		choices = append(choices, map[string]string{"id": id, "label": label})
 	}
-	return s.request(extension, "cursor/ask_question", map[string]any{
+	return s.request("cursor/ask_question", map[string]any{
 		"toolCallId": "ask_1", "questions": []map[string]any{{"id": "q1", "prompt": prompt, "options": choices}},
 	})
 }
 
-func (s *acpExtensionState) planListsSteps(steps string) error {
+func (s *cursorProviderState) planListsSteps(steps string) error {
 	var entries []acp.PlanEntry
 	for _, step := range splitList(steps) {
 		entries = append(entries, acp.PlanEntry{Content: step, Status: "pending"})
@@ -122,26 +121,26 @@ func (s *acpExtensionState) planListsSteps(steps string) error {
 	return nil
 }
 
-func (s *acpExtensionState) asks(text string) error {
+func (s *cursorProviderState) asks(text string) error {
 	cfg, logPath := acpLoopConfig(s.t, acptest.Script{Turns: []acptest.Turn{s.turn}})
-	cfg.Providers[0].ACP.Extensions = s.extensions
+	cfg.Providers[0].Type = config.CursorProviderType
 	s.logPath = logPath
 	return runACPTurn(s.t, cfg, s.st, s.sender, text)
 }
 
-func (s *acpExtensionState) asksAndPicks(text, pick string) error {
+func (s *cursorProviderState) asksAndPicks(text, pick string) error {
 	s.sender.pick = pick
 	return s.asks(text)
 }
 
-func (s *acpExtensionState) agentHeard(outcome string) error {
+func (s *cursorProviderState) agentHeard(outcome string) error {
 	if got := acpLastAnswer(s.st); got != "client: "+outcome {
 		return fmt.Errorf("the agent's answer = %q, want it to hear %q", got, outcome)
 	}
 	return nil
 }
 
-func (s *acpExtensionState) planLists(want string) error {
+func (s *cursorProviderState) planLists(want string) error {
 	var got []string
 	for _, e := range s.st.GetPlan() {
 		got = append(got, e.Content+": "+e.Status)
@@ -169,7 +168,7 @@ func (s *acpExtensionState) planLists(want string) error {
 	return fmt.Errorf("the surface got no plan update")
 }
 
-func (s *acpExtensionState) planKept(slug, name string) error {
+func (s *cursorProviderState) planKept(slug, name string) error {
 	doc, err := plans.Read(s.st.GetPersistedSessionDir(), slug)
 	if err != nil {
 		return fmt.Errorf("the plan file %q: %w", slug, err)
@@ -187,7 +186,7 @@ func (s *acpExtensionState) planKept(slug, name string) error {
 	return fmt.Errorf("no plan update names the plan %q", slug)
 }
 
-func (s *acpExtensionState) personWasAsked(prompt, options string) error {
+func (s *cursorProviderState) personWasAsked(prompt, options string) error {
 	s.sender.mu.Lock()
 	defer s.sender.mu.Unlock()
 	if len(s.sender.questions) != 1 || len(s.sender.questions[0].Questions) != 1 {
@@ -206,7 +205,7 @@ func (s *acpExtensionState) personWasAsked(prompt, options string) error {
 
 // agentWasTold reads the client's answer to the agent's request from the
 // agent's own log: the option the person picked, by the id the agent gave it.
-func (s *acpExtensionState) agentWasTold(label string) error {
+func (s *cursorProviderState) agentWasTold(label string) error {
 	id, ok := s.optionIDs[label]
 	if !ok {
 		return fmt.Errorf("the agent offered no option %q", label)
@@ -235,18 +234,18 @@ func (s *acpExtensionState) agentWasTold(label string) error {
 	return fmt.Errorf("the agent got no answer to its question")
 }
 
-func TestACPExtensionFeature(t *testing.T) {
-	s := &acpExtensionState{t: t}
+func TestCursorProviderFeature(t *testing.T) {
+	s := &cursorProviderState{t: t}
 	suite := godog.TestSuite{
-		Name: "acp-extension",
+		Name: "cursor-provider",
 		ScenarioInitializer: func(sc *godog.ScenarioContext) {
 			sc.Before(func(ctx context.Context, _ *godog.Scenario) (context.Context, error) {
 				s.reset()
 				return ctx, nil
 			})
-			sc.Step(`^an acp row with the extension "([^"]*)" whose agent hands over the plan "([^"]*)" with the steps "([^"]*)"$`, s.handsOverPlan)
-			sc.Step(`^an acp row with the extension "([^"]*)" whose agent reports the step "([^"]*)" as "([^"]*)"$`, s.reportsStep)
-			sc.Step(`^an acp row with the extension "([^"]*)" whose agent asks "([^"]*)" with the options "([^"]*)"$`, s.asksQuestion)
+			sc.Step(`^a Cursor provider whose agent hands over the plan "([^"]*)" with the steps "([^"]*)"$`, s.handsOverPlan)
+			sc.Step(`^a Cursor provider whose agent reports the step "([^"]*)" as "([^"]*)"$`, s.reportsStep)
+			sc.Step(`^a Cursor provider whose agent asks "([^"]*)" with the options "([^"]*)"$`, s.asksQuestion)
 			sc.Step(`^the session's plan lists the steps "([^"]*)"$`, s.planListsSteps)
 			sc.Step(`^a session asks "([^"]*)"$`, s.asks)
 			sc.Step(`^a session asks "([^"]*)" and the person picks "([^"]*)"$`, s.asksAndPicks)
@@ -258,13 +257,13 @@ func TestACPExtensionFeature(t *testing.T) {
 		},
 		Options: &godog.Options{
 			Format:   "pretty",
-			Paths:    []string{"../../features/acp_extension.feature"},
+			Paths:    []string{"../../features/cursor_provider.feature"},
 			TestingT: t,
 			Output:   os.Stdout,
 			Strict:   true,
 		},
 	}
 	if suite.Run() != 0 {
-		t.Fatal("acp extension feature failed")
+		t.Fatal("Cursor provider feature failed")
 	}
 }

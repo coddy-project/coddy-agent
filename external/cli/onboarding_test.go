@@ -305,10 +305,7 @@ func TestProviderSetupPreservesConfiguredACPFields(t *testing.T) {
 		}
 	}
 	for path, want := range map[string]string{
-		"providers[name=cursor].acp.command":     "agent",
-		"providers[name=cursor].acp.auth_method": "cursor_login",
-		"providers[name=cursor].acp.modes.plan":  "plan",
-		"providers[name=cursor].acp.modes.ask":   "ask",
+		"providers[name=cursor].acp.command": "agent",
 	} {
 		if got, ok := valueAt(cmds, path); !ok || got != want {
 			t.Errorf("%s = %q, present %v; want %q", path, got, ok, want)
@@ -329,8 +326,8 @@ func TestProviderListInputCarriesTheACPCommand(t *testing.T) {
 }
 
 // Cursor is a known ACP agent: empty typed command falls back to the preset
-// default and the row carries auth_method, extensions and modes.
-func TestProviderSetupWritesCursorACPExtras(t *testing.T) {
+// default and the row names the Cursor provider type.
+func TestProviderSetupWritesCursorProvider(t *testing.T) {
 	cfg := &config.Config{}
 	run := &providerSetupRun{preset: preset(t, "cursor")}
 	cmds, added := providerSetupCommands(cfg, run, "cursor/default", nil)
@@ -339,13 +336,9 @@ func TestProviderSetupWritesCursorACPExtras(t *testing.T) {
 		t.Fatalf("no provider row staged: %v", paths(cmds))
 	}
 	for _, want := range []string{
-		`"type":"acp"`,
+		`"type":"cursor"`,
 		`"command":"agent"`,
 		`"args":["acp"]`,
-		`"auth_method":"cursor_login"`,
-		`"extensions":["cursor"]`,
-		`"plan":"plan"`,
-		`"ask":"ask"`,
 	} {
 		if !strings.Contains(row, want) {
 			t.Errorf("the staged row %s lacks %s", row, want)

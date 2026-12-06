@@ -51,13 +51,6 @@ type GeneratedImage struct {
 	Data     []byte
 }
 
-// GeneratedImageFromBase64 validates image bytes encoded as base64. ACP client
-// extensions (and providers) use it when an agent hands over image data or a
-// local file's contents.
-func GeneratedImageFromBase64(id, result string) (GeneratedImage, error) {
-	return decodeGeneratedImage(id, result)
-}
-
 func decodeGeneratedImage(id, result string) (GeneratedImage, error) {
 	if result == "" || len(result) > base64.StdEncoding.EncodedLen(MaxGeneratedImageBytes) {
 		return GeneratedImage{}, fmt.Errorf("generated image is empty or exceeds %d bytes", MaxGeneratedImageBytes)

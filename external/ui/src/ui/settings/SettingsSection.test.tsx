@@ -746,6 +746,38 @@ test("Other provider types do not show the ACP agent block", async () => {
   expect(screen.queryByText("ACP agent")).toBeNull();
 });
 
+test("Cursor account sign-in uses the current unsaved proxy in Settings", async () => {
+  const fetchMock = vi.fn(
+    async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).endsWith("/cursor-auth/device")) {
+        return Response.json({
+          login_id: "attempt",
+          status: "pending",
+          verification_url:
+            "https://cursor.com/loginDeepControl?challenge=test",
+        });
+      }
+      return Response.json({ connected: false, ok: true, models: [] });
+    },
+  );
+  vi.stubGlobal("fetch", fetchMock);
+  render(<Harness provider={{ name: "work", type: "cursor", proxy: "" }} />);
+  fireEvent.click(screen.getByTestId("settings-master-item-0"));
+  openAdvanced();
+  fireEvent.change(screen.getByTestId("proxy-setting-url"), {
+    target: { value: "http://draft.invalid:8080" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Sign in with Cursor" }));
+  await screen.findByRole("link", { name: "Open sign-in page" });
+  const call = fetchMock.mock.calls.find(([url]) =>
+    String(url).endsWith("/cursor-auth/device"),
+  );
+  expect(JSON.parse(String(call?.[1]?.body))).toEqual({
+    proxy: "http://draft.invalid:8080",
+  });
+  expect(screen.queryByLabelText("API key")).toBeNull();
+});
+
 test("Codex provider replaces API credentials with ChatGPT sign in", async () => {
   const fetchMock = vi.fn(async () => ({
     ok: true,

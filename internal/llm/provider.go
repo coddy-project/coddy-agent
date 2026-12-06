@@ -490,6 +490,8 @@ func NewProvider(p ProviderInput) (Provider, error) {
 		// A local agent over stdio: no HTTP client of Coddy's carries its
 		// requests; the row's proxy reaches the agent as its environment.
 		inner = newACPProvider(p)
+	case config.CursorProviderType:
+		inner = newCursorProvider(p)
 	default:
 		return nil, &UnsupportedProviderError{Provider: p.Type}
 	}

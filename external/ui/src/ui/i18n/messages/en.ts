@@ -2,6 +2,17 @@
  *  English values are kept byte-identical to the former hardcoded literals so
  *  existing English-asserting tests keep passing when strings move behind t(). */
 export const messagesEn: Record<string, string> = {
+  "cursorAuth.fieldLabel": "Cursor account",
+  "cursorAuth.description":
+    "Cursor CLI shares this account across provider rows. Signing out also signs out the CLI.",
+  "cursorAuth.signIn": "Sign in with Cursor",
+  "cursorAuth.signOut": "Sign out",
+  "cursorAuth.connected": "Connected to Cursor CLI",
+  "cursorAuth.waiting": "Waiting for Cursor sign-in…",
+  "cursorAuth.openLink": "Open sign-in page",
+  "cursorAuth.cancel": "Cancel sign-in",
+  "cursorAuth.failed": "Cursor sign-in failed.",
+  "cursorAuth.invalidLink": "Cursor returned an invalid sign-in link.",
   "messages.openGeneratedImage": "Open generated image {fileName}",
   "composer.serviceTier": "Service tier",
   "composer.serviceTier.default": "Standard",
@@ -852,9 +863,6 @@ export const messagesEn: Record<string, string> = {
   "settings.schema.providers.acp.auth_method.ph": "api-key",
   "settings.schema.providers.acp.auth_method.desc":
     "The authentication method Coddy passes to the ACP authenticate call after start, for an agent that refuses sessions until a client authenticates it (codex-acp: api-key). Empty: the agent's own sign-in.",
-  "settings.schema.providers.acp.extensions.label": "Client extensions",
-  "settings.schema.providers.acp.extensions.desc":
-    "Methods beyond the core protocol that Coddy answers for this agent, by the name of the extension: cursor for Cursor's agent. Empty for an agent that needs none.",
   "settings.schema.providers.acp.permissions.label":
     "Agent permission requests",
   "settings.schema.providers.acp.permissions.desc":

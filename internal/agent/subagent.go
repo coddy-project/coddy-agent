@@ -1068,7 +1068,7 @@ func (a *Agent) spawnSubagentInMode(ctx context.Context, req tooling.SpawnReques
 		if err != nil {
 			return "", err
 		}
-		if rm.ProviderType == "acp" {
+		if rm.ProviderType == "acp" || rm.ProviderType == config.CursorProviderType {
 			return "", fmt.Errorf("ACP-backed subagents do not support restricted resume")
 		}
 	}

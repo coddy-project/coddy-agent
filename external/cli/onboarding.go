@@ -566,8 +566,7 @@ func providerSetupCommands(cfg *config.Config, run *providerSetupRun, ref string
 	key := strings.TrimSpace(run.apiKey)
 	if run.preset.CommandTyped {
 		// An ACP row is its command: the agent signs itself in, so neither a
-		// key nor an endpoint is written for it. Known agents also carry
-		// auth_method / extensions / modes from the preset.
+		// key nor an endpoint is written for it.
 		acp := acpConfigFor(run.command, run.preset)
 		row := map[string]any{"name": name, "type": run.preset.ProviderType, "acp": acp}
 		existing := cfg.FindProvider(name)
@@ -599,19 +598,7 @@ func providerSetupCommands(cfg *config.Config, run *providerSetupRun, ref string
 					}
 					set("args", string(args))
 				}
-				if acp.AuthMethod != "" && old.AuthMethod != acp.AuthMethod {
-					set("auth_method", acp.AuthMethod)
-				}
-				if len(acp.Extensions) > 0 && !slices.Equal(old.Extensions, acp.Extensions) {
-					ext, _ := json.Marshal(acp.Extensions)
-					set("extensions", string(ext))
-				}
-				if acp.Modes.Plan != "" && old.Modes.Plan != acp.Modes.Plan {
-					set("modes.plan", acp.Modes.Plan)
-				}
-				if acp.Modes.Ask != "" && old.Modes.Ask != acp.Modes.Ask {
-					set("modes.ask", acp.Modes.Ask)
-				}
+
 			}
 			if len(cmds) > before {
 				added = append(added, "provider "+name)
@@ -727,8 +714,7 @@ func presetModelMultimodal(preset providerpreset.Preset, ref string) bool {
 
 // acpConfigFor reads the words of a typed command into the row an ACP
 // provider runs: the first word is the program, the rest its arguments. An
-// empty line falls back to the preset's CommandDefault. Preset auth_method,
-// extensions and modes are applied when set.
+// empty line falls back to the preset's CommandDefault.
 func acpConfigFor(command string, preset providerpreset.Preset) *config.ACPProviderConfig {
 	words := strings.Fields(command)
 	if len(words) == 0 {
@@ -740,18 +726,6 @@ func acpConfigFor(command string, preset providerpreset.Preset) *config.ACPProvi
 	acp := &config.ACPProviderConfig{Command: words[0]}
 	if len(words) > 1 {
 		acp.Args = words[1:]
-	}
-	if m := strings.TrimSpace(preset.ACPAuthMethod); m != "" {
-		acp.AuthMethod = m
-	}
-	if len(preset.ACPExtensions) > 0 {
-		acp.Extensions = append([]string(nil), preset.ACPExtensions...)
-	}
-	if p := strings.TrimSpace(preset.ACPPlanMode); p != "" {
-		acp.Modes.Plan = p
-	}
-	if a := strings.TrimSpace(preset.ACPAskMode); a != "" {
-		acp.Modes.Ask = a
 	}
 	return acp
 }

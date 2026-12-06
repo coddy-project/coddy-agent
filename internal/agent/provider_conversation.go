@@ -18,6 +18,7 @@ import (
 
 	"github.com/EvilFreelancer/coddy-agent/internal/acp"
 	"github.com/EvilFreelancer/coddy-agent/internal/llm"
+	"github.com/EvilFreelancer/coddy-agent/internal/llm/acpcursor"
 	"github.com/EvilFreelancer/coddy-agent/internal/permission"
 	"github.com/EvilFreelancer/coddy-agent/internal/plans"
 	"github.com/EvilFreelancer/coddy-agent/internal/session"
@@ -49,14 +50,16 @@ func (a *Agent) providerConversation(mode string, env *tools.Env) llm.Conversati
 		AskPermission: func(ctx context.Context, req llm.PermissionRequest) (llm.PermissionAnswer, error) {
 			return a.askProviderPermission(ctx, mode, permMode, req)
 		},
-		AskQuestion: func(ctx context.Context, req llm.QuestionRequest) (llm.QuestionAnswer, error) {
-			return a.askProviderQuestion(ctx, req)
-		},
-		ApplyPlan: func(ctx context.Context, req llm.PlanApplyRequest) (llm.PlanApplyResult, error) {
-			return a.applyProviderPlan(req)
-		},
-		UpdateTodos: func(ctx context.Context, req llm.TodoUpdateRequest) (llm.TodoUpdateResult, error) {
-			return a.updateProviderTodos(req)
+		Cursor: acpcursor.Session{
+			AskQuestion: func(ctx context.Context, req acpcursor.QuestionRequest) (acpcursor.QuestionAnswer, error) {
+				return a.askProviderQuestion(ctx, req)
+			},
+			ApplyPlan: func(ctx context.Context, req acpcursor.PlanApplyRequest) (acpcursor.PlanApplyResult, error) {
+				return a.applyProviderPlan(req)
+			},
+			UpdateTodos: func(ctx context.Context, req acpcursor.TodoUpdateRequest) (acpcursor.TodoUpdateResult, error) {
+				return a.updateProviderTodos(req)
+			},
 		},
 	}
 }
@@ -161,12 +164,12 @@ func (a *Agent) askProviderPermission(ctx context.Context, mode, permMode string
 // session/request_question surface. Field names and option shapes vary by
 // agent; missing ids/labels are filled in, unmatched picks pass through as
 // the raw answer so the agent still gets a usable reply instead of a cancel.
-func (a *Agent) askProviderQuestion(ctx context.Context, req llm.QuestionRequest) (llm.QuestionAnswer, error) {
+func (a *Agent) askProviderQuestion(ctx context.Context, req acpcursor.QuestionRequest) (acpcursor.QuestionAnswer, error) {
 	if a.server == nil {
-		return llm.QuestionAnswer{Outcome: "cancelled"}, nil
+		return acpcursor.QuestionAnswer{Outcome: "cancelled"}, nil
 	}
 	questions := make([]acp.QuestionPrompt, 0, len(req.Questions))
-	kept := make([]llm.QuestionItem, 0, len(req.Questions))
+	kept := make([]acpcursor.QuestionItem, 0, len(req.Questions))
 	for i, q := range req.Questions {
 		qp := acp.QuestionPrompt{
 			Header:   strings.TrimSpace(q.ID),
@@ -200,7 +203,7 @@ func (a *Agent) askProviderQuestion(ctx context.Context, req llm.QuestionRequest
 		kept = append(kept, keptQ)
 	}
 	if len(questions) == 0 {
-		return llm.QuestionAnswer{Outcome: "cancelled"}, nil
+		return acpcursor.QuestionAnswer{Outcome: "cancelled"}, nil
 	}
 	toolCallID := strings.TrimSpace(req.ToolCallID)
 	if toolCallID == "" {
@@ -213,12 +216,12 @@ func (a *Agent) askProviderQuestion(ctx context.Context, req llm.QuestionRequest
 		Questions:  questions,
 	})
 	if err != nil {
-		return llm.QuestionAnswer{Outcome: "cancelled"}, err
+		return acpcursor.QuestionAnswer{Outcome: "cancelled"}, err
 	}
 	if res == nil || len(res.Answers) == 0 {
-		return llm.QuestionAnswer{Outcome: "cancelled"}, nil
+		return acpcursor.QuestionAnswer{Outcome: "cancelled"}, nil
 	}
-	out := llm.QuestionAnswer{Outcome: "answered"}
+	out := acpcursor.QuestionAnswer{Outcome: "answered"}
 	for i, q := range kept {
 		if i >= len(res.Answers) {
 			break
@@ -235,13 +238,13 @@ func (a *Agent) askProviderQuestion(ctx context.Context, req llm.QuestionRequest
 		if len(ids) == 0 {
 			continue
 		}
-		out.Answers = append(out.Answers, llm.QuestionAnswerItem{
+		out.Answers = append(out.Answers, acpcursor.QuestionAnswerItem{
 			QuestionID:        firstNonEmpty(q.ID, fmt.Sprintf("q%d", i+1)),
 			SelectedOptionIDs: ids,
 		})
 	}
 	if len(out.Answers) == 0 {
-		return llm.QuestionAnswer{Outcome: "cancelled"}, nil
+		return acpcursor.QuestionAnswer{Outcome: "cancelled"}, nil
 	}
 	return out, nil
 }
@@ -249,7 +252,7 @@ func (a *Agent) askProviderQuestion(ctx context.Context, req llm.QuestionRequest
 // optionIDForAnswer maps a UI answer (label, id, or free text) back to an
 // option id the agent understands. Unknown text is returned as-is so a
 // mismatched vocabulary does not cancel the whole prompt.
-func optionIDForAnswer(options []llm.QuestionChoice, answer string) string {
+func optionIDForAnswer(options []acpcursor.QuestionChoice, answer string) string {
 	answer = strings.TrimSpace(answer)
 	if answer == "" {
 		return ""
@@ -280,7 +283,7 @@ func firstNonEmpty(vals ...string) string {
 // document and publishes a PlanUpdate. Coddy has no separate plan-approval
 // prompt, so a successful write is an acceptance. Empty/odd fields are
 // normalized instead of rejecting the whole request.
-func (a *Agent) applyProviderPlan(req llm.PlanApplyRequest) (llm.PlanApplyResult, error) {
+func (a *Agent) applyProviderPlan(req acpcursor.PlanApplyRequest) (acpcursor.PlanApplyResult, error) {
 	name := strings.TrimSpace(req.Name)
 	if name == "" {
 		name = "Plan"
@@ -300,13 +303,13 @@ func (a *Agent) applyProviderPlan(req llm.PlanApplyRequest) (llm.PlanApplyResult
 	content := plans.FormatMarkdown(name, req.Overview, req.Plan, items)
 	doc, err := plans.Parse(slug, content)
 	if err != nil {
-		return llm.PlanApplyResult{Outcome: "rejected", Reason: err.Error()}, nil
+		return acpcursor.PlanApplyResult{Outcome: "rejected", Reason: err.Error()}, nil
 	}
 	planURI := ""
 	if sd := strings.TrimSpace(a.state.GetPersistedSessionDir()); sd != "" {
 		path, err := createProviderPlan(sd, doc)
 		if err != nil {
-			return llm.PlanApplyResult{Outcome: "rejected", Reason: err.Error()}, nil
+			return acpcursor.PlanApplyResult{Outcome: "rejected", Reason: err.Error()}, nil
 		}
 		planURI = "file://" + filepath.ToSlash(path)
 	}
@@ -321,7 +324,7 @@ func (a *Agent) applyProviderPlan(req llm.PlanApplyRequest) (llm.PlanApplyResult
 			Meta:          plans.DesignPlanMeta(doc.Slug),
 		})
 	}
-	return llm.PlanApplyResult{Outcome: "accepted", PlanURI: planURI}, nil
+	return acpcursor.PlanApplyResult{Outcome: "accepted", PlanURI: planURI}, nil
 }
 
 // createProviderPlan claims a new filename without truncating an existing plan.
@@ -365,12 +368,12 @@ func createProviderPlan(sessionDir string, doc *plans.Document) (string, error) 
 }
 
 // updateProviderTodos publishes the same list that it acknowledges to the provider.
-func (a *Agent) updateProviderTodos(req llm.TodoUpdateRequest) (llm.TodoUpdateResult, error) {
+func (a *Agent) updateProviderTodos(req acpcursor.TodoUpdateRequest) (acpcursor.TodoUpdateResult, error) {
 	next := providerTodoEntries(req.Todos)
 	if req.Merge {
 		next = mergeAgentTodos(a.state.GetPlan(), next)
 	}
-	out := make([]llm.AgentTodo, 0, len(next))
+	out := make([]acpcursor.AgentTodo, 0, len(next))
 	var usedIDs map[string]bool
 	spareID := len(next) + 1
 	for i := range next {
@@ -393,7 +396,7 @@ func (a *Agent) updateProviderTodos(req llm.TodoUpdateRequest) (llm.TodoUpdateRe
 			e.ProviderID = id
 			e.ProviderIDGenerated = true
 		}
-		out = append(out, llm.AgentTodo{ID: id, Content: e.Content, Status: normalizeTodoStatus(e.Status)})
+		out = append(out, acpcursor.AgentTodo{ID: id, Content: e.Content, Status: normalizeTodoStatus(e.Status)})
 	}
 	a.state.SetPlan(next)
 	if a.server != nil {
@@ -402,10 +405,10 @@ func (a *Agent) updateProviderTodos(req llm.TodoUpdateRequest) (llm.TodoUpdateRe
 			Entries:       next,
 		})
 	}
-	return llm.TodoUpdateResult{Outcome: "accepted", Todos: out}, nil
+	return acpcursor.TodoUpdateResult{Outcome: "accepted", Todos: out}, nil
 }
 
-func providerTodoEntries(todos []llm.AgentTodo) []acp.PlanEntry {
+func providerTodoEntries(todos []acpcursor.AgentTodo) []acp.PlanEntry {
 	entries := make([]acp.PlanEntry, 0, len(todos))
 	for _, t := range todos {
 		if content := strings.TrimSpace(t.Content); content != "" {

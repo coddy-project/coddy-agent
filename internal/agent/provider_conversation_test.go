@@ -7,7 +7,7 @@ import (
 	"testing"
 
 	"github.com/EvilFreelancer/coddy-agent/internal/acp"
-	"github.com/EvilFreelancer/coddy-agent/internal/llm"
+	"github.com/EvilFreelancer/coddy-agent/internal/llm/acpcursor"
 	"github.com/EvilFreelancer/coddy-agent/internal/plans"
 	"github.com/EvilFreelancer/coddy-agent/internal/session"
 )
@@ -20,7 +20,7 @@ func TestProviderPlanSlugCollisions(t *testing.T) {
 			for i, name := range names {
 				a := &Agent{state: st}
 				body := []string{"First plan", "Second plan"}[i]
-				res, err := a.applyProviderPlan(llm.PlanApplyRequest{Name: name, Plan: body})
+				res, err := a.applyProviderPlan(acpcursor.PlanApplyRequest{Name: name, Plan: body})
 				if err != nil || res.Outcome != "accepted" || res.PlanURI == "" {
 					t.Fatalf("apply %q = %+v, %v", name, res, err)
 				}
@@ -49,7 +49,7 @@ func TestProviderPlanSlugFallsBackAfterNumericProbes(t *testing.T) {
 	a := &Agent{state: st}
 	base := strings.Repeat("x", 64)
 	for i := 1; i <= 10; i++ {
-		res, err := a.applyProviderPlan(llm.PlanApplyRequest{Name: base})
+		res, err := a.applyProviderPlan(acpcursor.PlanApplyRequest{Name: base})
 		if err != nil || res.Outcome != "accepted" {
 			t.Fatalf("apply %d = %+v, %v", i, res, err)
 		}
@@ -77,10 +77,10 @@ func TestProviderTodoFallbackIDRoundTrip(t *testing.T) {
 		{Content: "Build", Status: "pending", Priority: "high"},
 		{Content: "Tag", Status: "pending"},
 	})
-	apply := func(todos ...llm.AgentTodo) []llm.AgentTodo {
+	apply := func(todos ...acpcursor.AgentTodo) []acpcursor.AgentTodo {
 		t.Helper()
 		a := &Agent{state: st}
-		res, err := a.updateProviderTodos(llm.TodoUpdateRequest{Merge: true, Todos: todos})
+		res, err := a.updateProviderTodos(acpcursor.TodoUpdateRequest{Merge: true, Todos: todos})
 		if err != nil || res.Outcome != "accepted" || len(res.Todos) != 2 {
 			t.Fatalf("update = %+v, %v; want two rows", res, err)
 		}
@@ -90,7 +90,7 @@ func TestProviderTodoFallbackIDRoundTrip(t *testing.T) {
 	if initial[0].ID == "" || initial[1].ID == "" || initial[0].ID == initial[1].ID {
 		t.Fatalf("missing or duplicate fallback IDs: %+v", initial)
 	}
-	want := []llm.AgentTodo{
+	want := []acpcursor.AgentTodo{
 		{ID: initial[0].ID, Content: "Build release", Status: "completed"},
 		{ID: "provider-tag", Content: "Tag", Status: "in_progress"},
 	}
@@ -107,21 +107,21 @@ func TestProviderTodoFallbackIDRoundTrip(t *testing.T) {
 
 func TestProviderTodoMergePreservesIDs(t *testing.T) {
 	st := &session.State{}
-	apply := func(merge bool, todos ...llm.AgentTodo) []llm.AgentTodo {
+	apply := func(merge bool, todos ...acpcursor.AgentTodo) []acpcursor.AgentTodo {
 		t.Helper()
 		// The agent is recreated every turn; the session plan is not.
 		a := &Agent{state: st}
-		res, err := a.updateProviderTodos(llm.TodoUpdateRequest{Merge: merge, Todos: todos})
+		res, err := a.updateProviderTodos(acpcursor.TodoUpdateRequest{Merge: merge, Todos: todos})
 		if err != nil || res.Outcome != "accepted" {
 			t.Fatalf("update = %+v, %v", res, err)
 		}
 		return res.Todos
 	}
 	apply(false,
-		llm.AgentTodo{ID: "provider-a", Content: "Same text"},
-		llm.AgentTodo{ID: "provider-b", Content: "Same text"},
+		acpcursor.AgentTodo{ID: "provider-a", Content: "Same text"},
+		acpcursor.AgentTodo{ID: "provider-b", Content: "Same text"},
 	)
-	want := []llm.AgentTodo{
+	want := []acpcursor.AgentTodo{
 		{ID: "provider-a", Content: "Renamed", Status: "completed"},
 		{ID: "provider-b", Content: "Same text", Status: "pending"},
 		{ID: "provider-c", Content: "Same text", Status: "pending"},
@@ -144,7 +144,7 @@ func TestProviderTodoMergeWithLegacyPlan(t *testing.T) {
 		{Content: "Tag", Status: "pending"},
 	})
 	a := &Agent{state: st}
-	res, err := a.updateProviderTodos(llm.TodoUpdateRequest{Merge: true, Todos: []llm.AgentTodo{
+	res, err := a.updateProviderTodos(acpcursor.TodoUpdateRequest{Merge: true, Todos: []acpcursor.AgentTodo{
 		{ID: "2", Content: "Build", Status: "done"},
 	}})
 	if err != nil || len(res.Todos) != 2 || res.Todos[0].ID != "2" || res.Todos[1].ID == "2" {
@@ -153,16 +153,16 @@ func TestProviderTodoMergeWithLegacyPlan(t *testing.T) {
 	if got := st.GetPlan()[0]; got.Status != "completed" || got.Priority != "high" {
 		t.Errorf("legacy entry = %+v", got)
 	}
-	res, err = a.updateProviderTodos(llm.TodoUpdateRequest{Merge: true, Todos: []llm.AgentTodo{
+	res, err = a.updateProviderTodos(acpcursor.TodoUpdateRequest{Merge: true, Todos: []acpcursor.AgentTodo{
 		{Content: " Build ", Status: "doing"},
 	}})
-	if err != nil || res.Todos[0] != (llm.AgentTodo{ID: "2", Content: "Build", Status: "in_progress"}) {
+	if err != nil || res.Todos[0] != (acpcursor.AgentTodo{ID: "2", Content: "Build", Status: "in_progress"}) {
 		t.Errorf("ID-less merge = %+v, %v", res, err)
 	}
 }
 
 func TestOptionIDForAnswerToleratesMismatchedLabels(t *testing.T) {
-	opts := []llm.QuestionChoice{
+	opts := []acpcursor.QuestionChoice{
 		{ID: "a", Label: "Alpha"},
 		{ID: "b", Label: "Beta"},
 	}

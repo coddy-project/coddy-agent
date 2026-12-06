@@ -28,7 +28,43 @@ describe("PROVIDER_PRESETS", () => {
     ]);
   });
 
-  it("writes Cursor ACP auth_method, extensions and modes", () => {
+  it("preserves custom Cursor ACP execution options", () => {
+    const doc = buildOnboardingConfig({
+      preset: preset("cursor"),
+      apiKey: "",
+      apiBase: "",
+      command: "custom --stdio",
+      proxy: "",
+      modelId: "",
+      catalog: [],
+      managedLogin: false,
+      baseDoc: {
+        providers: [
+          {
+            name: "cursor",
+            type: "cursor",
+            acp: {
+              command: "old",
+              auth_method: "custom",
+              modes: { plan: "readonly" },
+              env: { KEY: "value" },
+              process: "per_session",
+            },
+          },
+        ],
+      },
+    });
+    expect((doc.providers as Record<string, unknown>[])[0]?.acp).toEqual({
+      command: "custom",
+      args: ["--stdio"],
+      auth_method: "custom",
+      modes: { plan: "readonly" },
+      env: { KEY: "value" },
+      process: "per_session",
+    });
+  });
+
+  it("writes a Cursor provider without duplicating defaults", () => {
     const doc = buildOnboardingConfig({
       preset: preset("cursor"),
       apiKey: "",
@@ -44,13 +80,10 @@ describe("PROVIDER_PRESETS", () => {
     expect(provider).toEqual(
       expect.objectContaining({
         name: "cursor",
-        type: "acp",
+        type: "cursor",
         acp: {
           command: "agent",
           args: ["acp"],
-          auth_method: "cursor_login",
-          extensions: ["cursor"],
-          modes: { plan: "plan", ask: "ask" },
         },
       }),
     );

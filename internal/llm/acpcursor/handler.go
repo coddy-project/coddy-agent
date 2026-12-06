@@ -1,52 +1,45 @@
-// Package acpcursor is the ACP client extension for Cursor's agent (`agent acp`).
-//
-// It is loaded only when a provider row opts in with `acp.extensions: [cursor]`;
-// nothing else of the row (its command, its auth_method) loads it. Processes
-// for Claude/Codex/OpenCode carry no Cursor code path.
+// Package acpcursor handles the Cursor agent's client requests over ACP.
 package acpcursor
 
 import (
 	"context"
 	"encoding/json"
 	"strings"
-
-	"github.com/EvilFreelancer/coddy-agent/internal/llm"
 )
 
-// ExtensionName is the providers[].acp.extensions value that loads this package.
-const ExtensionName = "cursor"
-
-// Register installs this extension into the ACP client extension registry.
-func Register() {
-	llm.RegisterACPClientExtension(ExtensionName, New)
+// Handler translates Cursor requests into session actions. Its display callbacks
+// only report work by Cursor: they never run a task or open an agent-provided path.
+type Handler struct {
+	Session
+	ShowTool  func(Tool)
+	ShowImage func(id, base64 string) bool
 }
 
-// New returns a Cursor ACP client extension instance.
-func New() llm.ACPClientExtension { return extension{} }
-
-type extension struct{}
-
-func (extension) Handles(method string) bool {
-	return strings.HasPrefix(method, "cursor/")
+// Tool is a completed Cursor tool row to display in the prompt stream.
+type Tool struct {
+	ID, Title, Name, Input, Output string
 }
 
-// Interactive reports which methods can wait on a person's answer.
-func (extension) Interactive(method string) bool { return method == "cursor/ask_question" }
+func IsMethod(method string) bool { return strings.HasPrefix(method, "cursor/") }
 
-func (extension) Handle(ctx context.Context, method string, params json.RawMessage, host *llm.ACPExtHost) (any, error) {
+// Interactive reports which requests can wait for a person.
+func Interactive(method string) bool { return method == "cursor/ask_question" }
+
+// Handle answers a Cursor request. A nil handler never invokes session callbacks.
+func (h *Handler) Handle(ctx context.Context, method string, params json.RawMessage) any {
 	switch method {
 	case "cursor/ask_question":
-		return handleAskQuestion(ctx, host, params), nil
+		return h.askQuestion(ctx, params)
 	case "cursor/create_plan":
-		return handleCreatePlan(ctx, host, params), nil
+		return h.createPlan(ctx, params)
 	case "cursor/update_todos":
-		return handleUpdateTodos(ctx, host, params), nil
+		return h.updateTodos(ctx, params)
 	case "cursor/task":
-		return handleTask(host, params), nil
+		return h.task(params)
 	case "cursor/generate_image":
-		return handleGenerateImage(host, params), nil
+		return h.generateImage(params)
 	default:
-		return outcome("cancelled"), nil
+		return outcome("cancelled")
 	}
 }
 
@@ -68,23 +61,23 @@ type askQuestionParams struct {
 	} `json:"questions"`
 }
 
-func handleAskQuestion(ctx context.Context, host *llm.ACPExtHost, params json.RawMessage) any {
+func (h *Handler) askQuestion(ctx context.Context, params json.RawMessage) any {
 	var req askQuestionParams
 	if err := json.Unmarshal(params, &req); err != nil {
 		return outcome("cancelled")
 	}
-	if host == nil || host.Conv == nil || host.Conv.AskQuestion == nil {
+	if h == nil || h.AskQuestion == nil {
 		return outcome("cancelled")
 	}
-	qr := llm.QuestionRequest{ToolCallID: req.ToolCallID, Title: req.Title}
+	qr := QuestionRequest{ToolCallID: req.ToolCallID, Title: req.Title}
 	for _, q := range req.Questions {
-		item := llm.QuestionItem{ID: q.ID, Prompt: q.Prompt, AllowMultiple: q.AllowMultiple}
+		item := QuestionItem{ID: q.ID, Prompt: q.Prompt, AllowMultiple: q.AllowMultiple}
 		for _, o := range q.Options {
-			item.Options = append(item.Options, llm.QuestionChoice{ID: o.ID, Label: o.Label})
+			item.Options = append(item.Options, QuestionChoice{ID: o.ID, Label: o.Label})
 		}
 		qr.Questions = append(qr.Questions, item)
 	}
-	ans, err := host.Conv.AskQuestion(ctx, qr)
+	ans, err := h.AskQuestion(ctx, qr)
 	if err != nil || ctx.Err() != nil {
 		return outcome("cancelled")
 	}
@@ -130,15 +123,15 @@ type phaseWire struct {
 	Todos []todoWire `json:"todos"`
 }
 
-func handleCreatePlan(ctx context.Context, host *llm.ACPExtHost, params json.RawMessage) any {
+func (h *Handler) createPlan(ctx context.Context, params json.RawMessage) any {
 	var req createPlanParams
 	if err := json.Unmarshal(params, &req); err != nil {
 		return outcome("cancelled")
 	}
-	if host == nil || host.Conv == nil || host.Conv.ApplyPlan == nil {
+	if h == nil || h.ApplyPlan == nil {
 		return outcome("cancelled")
 	}
-	pr := llm.PlanApplyRequest{
+	pr := PlanApplyRequest{
 		ToolCallID: req.ToolCallID,
 		Name:       req.Name,
 		Overview:   req.Overview,
@@ -147,9 +140,9 @@ func handleCreatePlan(ctx context.Context, host *llm.ACPExtHost, params json.Raw
 		Todos:      todosFromWire(req.Todos),
 	}
 	for _, ph := range req.Phases {
-		pr.Phases = append(pr.Phases, llm.PlanPhase{Name: ph.Name, Todos: todosFromWire(ph.Todos)})
+		pr.Phases = append(pr.Phases, PlanPhase{Name: ph.Name, Todos: todosFromWire(ph.Todos)})
 	}
-	res, err := host.Conv.ApplyPlan(ctx, pr)
+	res, err := h.ApplyPlan(ctx, pr)
 	if err != nil || ctx.Err() != nil {
 		return outcome("cancelled")
 	}
@@ -177,16 +170,16 @@ type updateTodosParams struct {
 	Merge      bool       `json:"merge"`
 }
 
-func handleUpdateTodos(ctx context.Context, host *llm.ACPExtHost, params json.RawMessage) any {
+func (h *Handler) updateTodos(ctx context.Context, params json.RawMessage) any {
 	var req updateTodosParams
 	if err := json.Unmarshal(params, &req); err != nil {
 		return outcome("cancelled")
 	}
 	todos := todosFromWire(req.Todos)
-	if host == nil || host.Conv == nil || host.Conv.UpdateTodos == nil {
+	if h == nil || h.UpdateTodos == nil {
 		return outcome("cancelled")
 	}
-	res, err := host.Conv.UpdateTodos(ctx, llm.TodoUpdateRequest{
+	res, err := h.UpdateTodos(ctx, TodoUpdateRequest{
 		ToolCallID: req.ToolCallID,
 		Todos:      todos,
 		Merge:      req.Merge,
@@ -230,12 +223,12 @@ type taskParams struct {
 	DurationMs   *int64          `json:"durationMs"`
 }
 
-func handleTask(host *llm.ACPExtHost, params json.RawMessage) any {
+func (h *Handler) task(params json.RawMessage) any {
 	var req taskParams
 	if err := json.Unmarshal(params, &req); err != nil {
 		return outcome("cancelled")
 	}
-	if host != nil && host.Emit != nil {
+	if h != nil && h.ShowTool != nil {
 		title := strings.TrimSpace(req.Description)
 		if title == "" {
 			title = "Subagent task"
@@ -250,11 +243,7 @@ func handleTask(host *llm.ACPExtHost, params json.RawMessage) any {
 		if id == "" {
 			id = "cursor_task"
 		}
-		call := llm.AgentToolCall{
-			ID: id, Title: title, ToolName: "cursor_task", Kind: "other",
-			Status: "completed", Input: string(input),
-		}
-		host.Emit(llm.StreamChunk{AgentTool: &call})
+		h.ShowTool(Tool{ID: id, Title: title, Name: "cursor_task", Input: string(input)})
 	}
 	out := map[string]any{"outcome": "completed"}
 	if id := strings.TrimSpace(req.AgentID); id != "" {
@@ -274,35 +263,31 @@ type generateImageParams struct {
 	ImageData           string   `json:"imageData"`
 }
 
-func handleGenerateImage(host *llm.ACPExtHost, params json.RawMessage) any {
+func (h *Handler) generateImage(params json.RawMessage) any {
 	var req generateImageParams
 	if err := json.Unmarshal(params, &req); err != nil {
 		return outcome("cancelled")
 	}
 	path := strings.TrimSpace(req.FilePath)
-	if host != nil && host.Emit != nil {
-		if img, ok := loadGeneratedImage(req.ToolCallID, req.ImageData); ok {
-			host.Emit(llm.StreamChunk{GeneratedImage: &img})
-		} else {
-			title := strings.TrimSpace(req.Description)
-			if title == "" {
-				title = "Generated image"
-			}
-			input, _ := json.Marshal(map[string]any{
-				"description":         req.Description,
-				"filePath":            path,
-				"referenceImagePaths": req.ReferenceImagePaths,
-			})
-			id := strings.TrimSpace(req.ToolCallID)
-			if id == "" {
-				id = "cursor_generate_image"
-			}
-			call := llm.AgentToolCall{
-				ID: id, Title: title, ToolName: "cursor_generate_image", Kind: "other",
-				Status: "completed", Input: string(input), Output: path,
-			}
-			host.Emit(llm.StreamChunk{AgentTool: &call})
+	id := strings.TrimSpace(req.ToolCallID)
+	imageID := id
+	if imageID == "" {
+		imageID = "cursor_image"
+	}
+	if h != nil && (h.ShowImage == nil || !h.ShowImage(imageID, strings.TrimSpace(req.ImageData))) && h.ShowTool != nil {
+		title := strings.TrimSpace(req.Description)
+		if title == "" {
+			title = "Generated image"
 		}
+		input, _ := json.Marshal(map[string]any{
+			"description":         req.Description,
+			"filePath":            path,
+			"referenceImagePaths": req.ReferenceImagePaths,
+		})
+		if id == "" {
+			id = "cursor_generate_image"
+		}
+		h.ShowTool(Tool{ID: id, Title: title, Name: "cursor_generate_image", Input: string(input), Output: path})
 	}
 	out := map[string]any{"outcome": "generated", "filePath": path}
 	if d := strings.TrimSpace(req.ImageData); d != "" {
@@ -311,19 +296,10 @@ func handleGenerateImage(host *llm.ACPExtHost, params json.RawMessage) any {
 	return map[string]any{"outcome": out}
 }
 
-func loadGeneratedImage(id, imageData string) (llm.GeneratedImage, bool) {
-	id = strings.TrimSpace(id)
-	if id == "" {
-		id = "cursor_image"
-	}
-	img, err := llm.GeneratedImageFromBase64(id, strings.TrimSpace(imageData))
-	return img, err == nil
-}
-
-func todosFromWire(in []todoWire) []llm.AgentTodo {
-	out := make([]llm.AgentTodo, 0, len(in))
+func todosFromWire(in []todoWire) []AgentTodo {
+	out := make([]AgentTodo, 0, len(in))
 	for _, t := range in {
-		out = append(out, llm.AgentTodo{ID: t.ID, Content: t.Content, Status: todoStatus(t.Status)})
+		out = append(out, AgentTodo{ID: t.ID, Content: t.Content, Status: todoStatus(t.Status)})
 	}
 	return out
 }
