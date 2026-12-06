@@ -117,6 +117,8 @@ export const messagesRu: Record<string, string> = {
     'С флажком "Не выходить из системы" браузер сохраняет cookie на этот срок. 0 означает cookie до закрытия браузера, а сервер хранит сеанс не дольше 30 дней. Перезапуск Coddy завершает все сеансы входа.',
   "settings.auth.environment":
     "Учётные данные из переменных окружения имеют приоритет над этими настройками.",
+  "settings.provider.showApiKey": "Показать API-ключ",
+  "settings.provider.hideApiKey": "Скрыть API-ключ",
   "settings.auth.showPassword": "Показать пароль",
   "settings.auth.hidePassword": "Скрыть пароль",
   "settings.auth.logoutUrl": "URL выхода",
@@ -406,7 +408,6 @@ export const messagesRu: Record<string, string> = {
   "chat.subagentBadge.named": "Субагент · {name}",
   "notify.subagentUnnamed": "Субагент",
 
-  "auth.signIn.logoAlt": "Coddy агент",
   "auth.signIn.title": "Вход",
   "auth.signIn.user": "Пользователь",
   "auth.signIn.password": "Пароль",
@@ -2955,6 +2956,9 @@ export const messagesRu: Record<string, string> = {
   "structuredTool.noTasks": "Фоновых задач нет",
   "structuredTool.noLeftovers": "Процессов от прошлого запуска не осталось",
   "structuredTool.stillRunning": "Ещё выполняется после ожидания {seconds} с",
+  "structuredTool.atTimeOfResponse": "На момент ответа",
+  "structuredTool.wasStillRunning":
+    "Ещё выполнялась к концу ожидания {seconds} с",
   "structuredTool.earlierDropped":
     "Начало вывода отброшено, полный лог лежит в бандле сессии",
   "structuredTool.noOutput": "Вывода пока нет",
@@ -3321,9 +3325,9 @@ export const messagesRu: Record<string, string> = {
   "status.awaitingPermission": "Жду разрешения",
   "status.awaitingAnswer": "Жду ответа",
   "status.writing": "Пишу ответ",
-  "status.preparingCommand": "Подготавливаю команду",
-  "status.preparingMcp": "Готовлю вызов {tool} на MCP-сервере {server}",
-  "status.preparingTool": "Готовлю вызов инструмента",
+  "status.preparingCommand": "подготавливаю команду",
+  "status.preparingMcp": "готовлю вызов {tool} на MCP-сервере {server}",
+  "status.preparingTool": "готовлю вызов инструмента",
   "status.preparingSession": "Готовлю сессию…",
   "status.waitingModel": "Жду ответ модели",
   "status.waitingSlow": "Модель отвечает дольше обычного",

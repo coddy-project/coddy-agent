@@ -23,6 +23,37 @@ afterEach(() => {
   initLocale("en");
 });
 
+test("the activity chart follows the selected rolling period", async () => {
+  initLocale("en");
+  const data = fixture();
+  data.settings!.import.state = "complete";
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => new Response(JSON.stringify(data))),
+  );
+  render(
+    <StatisticsView
+      onClose={vi.fn()}
+      onSettings={vi.fn()}
+      swarm={false}
+      relayHome={false}
+      cwd="/project"
+    />,
+  );
+  await screen.findByText("Token activity");
+  for (const [period, count] of [
+    ["7", 7],
+    ["30", 30],
+  ] as const) {
+    fireEvent.change(screen.getByRole("combobox", { name: "Period" }), {
+      target: { value: period },
+    });
+    expect(
+      screen.getByTestId("statistics-calendar").querySelectorAll("[title]"),
+    ).toHaveLength(count);
+  }
+});
+
 test("catalog pricing needs no manual form; a custom tariff is saved with the tab", async () => {
   initLocale("en");
   const data = fixture();

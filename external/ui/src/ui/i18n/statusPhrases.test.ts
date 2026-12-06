@@ -34,6 +34,13 @@ function wordCount(phrase: string): number {
 
 describe("live status phrases stand on their own", () => {
   for (const locale of UI_LOCALE_IDS) {
+    test(`${locale} starts tool preparation labels in lowercase`, () => {
+      const dict = Object.fromEntries(statusEntries(locale));
+      for (const key of ["preparingTool", "preparingCommand", "preparingMcp"]) {
+        expect(dict[`status.${key}`]).toMatch(/^\p{Ll}/u);
+      }
+    });
+
     test(`${locale} carries no bare verb fragment`, () => {
       const fragments = statusEntries(locale)
         .filter(([key]) => !SINGLE_WORD_KEYS.has(key))

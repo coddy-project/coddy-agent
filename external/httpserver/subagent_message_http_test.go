@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -17,8 +18,97 @@ import (
 
 	"github.com/EvilFreelancer/coddy-agent/internal/acp"
 	"github.com/EvilFreelancer/coddy-agent/internal/bgtask"
+	"github.com/EvilFreelancer/coddy-agent/internal/config"
+	"github.com/EvilFreelancer/coddy-agent/internal/llm"
+	"github.com/EvilFreelancer/coddy-agent/internal/llm/acptest"
 	"github.com/EvilFreelancer/coddy-agent/internal/session"
 )
+
+func TestSubagentMessageSteersNestedProviderAgent(t *testing.T) {
+	for _, providerType := range []string{config.CursorProviderType, "acp"} {
+		t.Run(providerType, func(t *testing.T) {
+			t.Setenv(llm.ACPDepthEnv, "")
+			t.Cleanup(llm.StopACPAgents)
+			s := &subagentsHTTPState{}
+			t.Cleanup(s.close)
+			log := filepath.Join(t.TempDir(), "acp.log")
+			permission := &acptest.Permission{Title: "Write review file", Kind: "edit", Options: []acptest.Option{
+				{ID: "allow", Name: "Allow", Kind: "allow_once"}, {ID: "reject", Name: "Reject", Kind: "reject_once"},
+			}}
+			cmd, args := acptest.Command(t, acptest.Script{Log: log, Turns: []acptest.Turn{
+				{Text: []string{"first reply"}, DelayMS: 1500, Permission: permission},
+				{Echo: true, Permission: permission},
+			}})
+			if err := s.startMessagingSubagentNamed("crossreview", func(cfg *config.Config) {
+				cfg.Providers = append(cfg.Providers, config.ProviderConfig{Name: "reviewer", Type: providerType,
+					ACP: &config.ACPProviderConfig{Command: cmd, Args: args, Permissions: "deny"}})
+				cfg.Models = append(cfg.Models, config.ModelEntry{Model: "reviewer/default", MaxContextTokens: 32768})
+			}); err != nil {
+				t.Fatal(err)
+			}
+			parentID := s.messageChild
+			s.messageChild = session.NewSessionID()
+			if err := s.liveMessagingChild(parentID, s.messageChild, "explore", "reviewer/default"); err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+			defer cancel()
+			for len(acptest.Methods(acptest.ReadLog(t, log), "session/prompt")) == 0 {
+				select {
+				case <-ctx.Done():
+					t.Fatal("reviewer did not start its ACP prompt")
+				case <-time.After(10 * time.Millisecond):
+				}
+			}
+			if err := s.readDirectMessageTranscript(); err != nil {
+				t.Fatal(err)
+			}
+			next := *s.srv.activeCfg()
+			next.HTTPServer.AuthToken = "operator-test-token"
+			s.srv.ReplaceConfig(&next)
+			endpoint := "/coddy/sessions/" + s.messageChild + "/subagent-message"
+			if code, _ := httpJSON(t, s.ts, http.MethodPost, endpoint, `{"text":"unauthenticated"}`, nil); code != http.StatusUnauthorized {
+				t.Fatalf("unauthenticated child send: %d", code)
+			}
+			auth := map[string]string{"Authorization": "Bearer operator-test-token"}
+			const followUp = `{"text":"review Windows too"}`
+			s.status, s.body = httpJSON(t, s.ts, http.MethodPost, endpoint, followUp, auth)
+			if err := s.checkChildMessage("steered"); err != nil {
+				t.Fatal(err)
+			}
+			ref := s.tasks[s.messageChild]
+			if task, err := bgtask.Default().Wait(ctx, ref.parentID, ref.taskID, 0); err != nil || task.Status != bgtask.StatusSucceeded {
+				t.Fatalf("reviewer task: %v, %v", task, err)
+			}
+			calls := acptest.ReadLog(t, log)
+			prompts := acptest.Methods(calls, "session/prompt")
+			if len(prompts) != 2 || len(acptest.Methods(calls, "session/new")) != 1 || len(acptest.Methods(calls, "session/cancel")) != 0 {
+				t.Fatalf("want two prompts on one uninterrupted provider session: %v", calls)
+			}
+			var ids [2]struct{ SessionID string }
+			for i, prompt := range prompts {
+				if err := json.Unmarshal(prompt.Params, &ids[i]); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if ids[0].SessionID == "" || ids[0] != ids[1] || !strings.Contains(string(prompts[1].Params), "review Windows too") || strings.Contains(string(prompts[1].Params), "initial task") {
+				t.Fatalf("follow-up reached the wrong provider prompt: %s %s", prompts[0].Params, prompts[1].Params)
+			}
+			code, transcript := httpJSON(t, s.ts, http.MethodGet, "/coddy/sessions/"+s.messageChild+"/messages", "", auth)
+			meta, _ := transcript["subagent"].(map[string]any)
+			if code != http.StatusOK || meta["directMessage"] != false {
+				t.Fatalf("finished reviewer transcript: status %d, subagent %v; want directMessage false", code, meta)
+			}
+			if code, body := httpJSON(t, s.ts, http.MethodPost, endpoint, followUp, auth); code != http.StatusConflict {
+				t.Fatalf("repeated send to finished reviewer: status %d, body %v; want 409", code, body)
+			}
+			messages, _ := json.Marshal(transcript["messages"])
+			if strings.Count(string(messages), "permission: reject") != 2 {
+				t.Fatalf("provider permission must be denied on both prompts: %d %s", code, messages)
+			}
+		})
+	}
+}
 
 func TestSubagentMessageRefusesForeignActiveChild(t *testing.T) {
 	s := &subagentsHTTPState{}

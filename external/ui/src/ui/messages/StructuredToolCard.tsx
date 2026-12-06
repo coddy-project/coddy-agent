@@ -30,7 +30,8 @@ import { useT } from "../i18n/I18nProvider";
 import { Markdown } from "../markdown/Markdown";
 import { docsHrefFromCoddyLink } from "../scheduler/hashRoute";
 import { taskStatusLabel } from "../tasks/taskStatus";
-import type { BackgroundTaskStatus } from "../tasks/types";
+import { TaskIdentity } from "../tasks/BackgroundTasksPanel";
+import type { BackgroundTask, BackgroundTaskStatus } from "../tasks/types";
 import { formatUtcForLocalDisplay } from "./formatMessageTime";
 import { parseMcpToolName } from "./toolDisplayName";
 
@@ -366,15 +367,26 @@ function StatusLabel(props: { status: string }) {
   );
 }
 
-function TaskRow(props: { task: TaskLine; showId: boolean }) {
+function TaskRow(props: {
+  task: TaskLine;
+  showId: boolean;
+  showStatus?: boolean;
+  historical?: boolean;
+}) {
   const { task } = props;
+  const { t } = useT();
   const url = task.url && /^https?:\/\//.test(task.url) ? task.url : "";
   return (
     <div className="scheduler-tool-row">
       {props.showId ? (
         <span className="scheduler-tool-row-id">{task.id}</span>
       ) : null}
-      <StatusLabel status={task.status} />
+      {props.historical ? (
+        <span className="scheduler-tool-muted">
+          {t("structuredTool.atTimeOfResponse")}
+        </span>
+      ) : null}
+      {props.showStatus !== false ? <StatusLabel status={task.status} /> : null}
       <span className="scheduler-tool-row-text">{task.label}</span>
       {url ? (
         <a href={url} target="_blank" rel="noopener noreferrer">
@@ -392,11 +404,27 @@ function TaskRow(props: { task: TaskLine; showId: boolean }) {
 }
 
 function BackgroundCard(
-  props: BodyProps & { name: string; args: ToolArgs; result: string },
+  props: BodyProps & {
+    name: string;
+    args: ToolArgs;
+    result: string;
+    task?: BackgroundTask | undefined;
+  },
 ) {
   const { t } = useT();
   const taskId = str(props.args.task_id);
   const view = backgroundView(props.name, props.result);
+  const currentTask = props.task?.id === taskId ? props.task : undefined;
+  const historical =
+    view.kind === "task" &&
+    currentTask &&
+    view.task.id === currentTask.id &&
+    view.task.status !== currentTask.status;
+  const sameStatus =
+    view.kind === "task" &&
+    currentTask &&
+    view.task.id === currentTask.id &&
+    view.task.status === currentTask.status;
   const timeout =
     typeof props.args.timeout_seconds === "number" &&
     props.args.timeout_seconds > 0
@@ -421,12 +449,22 @@ function BackgroundCard(
     case "task":
       body = (
         <>
-          <TaskRow task={view.task} showId={view.task.id !== taskId} />
+          <TaskRow
+            task={view.task}
+            showId={view.task.id !== taskId}
+            showStatus={!sameStatus}
+            historical={!!historical}
+          />
           {view.waitedSeconds !== null ? (
             <Muted>
-              {t("structuredTool.stillRunning", {
-                seconds: view.waitedSeconds,
-              })}
+              {t(
+                historical
+                  ? "structuredTool.wasStillRunning"
+                  : "structuredTool.stillRunning",
+                {
+                  seconds: view.waitedSeconds,
+                },
+              )}
             </Muted>
           ) : null}
           {view.earlierDropped ? (
@@ -468,6 +506,15 @@ function BackgroundCard(
       bodyRef={props.bodyRef}
       bodyClassName={props.bodyClassName}
     >
+      {currentTask ? (
+        <>
+          <div className="scheduler-tool-row">
+            <TaskIdentity task={currentTask} />
+          </div>
+          <StatusLabel status={currentTask.status} />
+          {currentTask.command ? output(currentTask.command) : null}
+        </>
+      ) : null}
       {timeout !== null
         ? fields([[t("structuredTool.timeout"), `${timeout}s`]])
         : null}
@@ -1007,6 +1054,7 @@ export const StructuredToolCard = memo(function StructuredToolCard(
     argsText?: string | undefined;
     resultText: string;
     status: string;
+    task?: BackgroundTask | undefined;
   },
 ) {
   const { t } = useT();
@@ -1028,7 +1076,15 @@ export const StructuredToolCard = memo(function StructuredToolCard(
   if (name === "canvas_show")
     return <CanvasShowCard args={args} result={result} {...body} />;
   if (name.startsWith("background_"))
-    return <BackgroundCard name={name} args={args} result={result} {...body} />;
+    return (
+      <BackgroundCard
+        name={name}
+        args={args}
+        result={result}
+        task={props.task}
+        {...body}
+      />
+    );
   if (name === "coddy_docs_search")
     return <DocsSearchCard args={args} result={result} {...body} />;
   if (name === "coddy_docs_read")

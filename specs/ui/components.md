@@ -232,12 +232,14 @@ token of the environment selector and is never gated here.
   **`.auth-boot`** — a bare **`--bg`** ground, no spinner and no application chrome. Rendering the
   app and then replacing it with a form reads as a glitch; a spinner for 20 ms reads as a slow page.
 - **The column** (**`.auth-shell`**, **`min(380px, 100%)`**) holds two things with a **22px** gap:
-  the wordmark, then the card. The logo stands **above** the card and outside it, because it names
-  the product while the card asks for one thing.
+  the product name, then the card. The name stands **above** the card and outside it, because it
+  names the product while the card asks for one thing.
 - **The card** (**`.auth-card`**, the column's full width) uses the glass panel tokens
   (**`--coddy-glass-panel-bg`** / **`-border`** / **`-backdrop`** / **`-shadow`** / **`-radius`**),
   **28px** padding and a **14px** column gap: **`h1`** title, the fields of the step, the error
-  line, the submit button. The first step asks for the user and the password and nothing else.
+  line, the submit button. The first step asks for the user and password. When persistent sign-in
+  is available, the checkbox row sits below the password field. In the absence of an error, the
+  gap above the row matches the gap below it before the submit button.
   When the account asks for a one-time code, a correct password turns the card into its second
   step instead of signing in (**`.auth-step`** *Step 2 of 2* over a **Two-step verification**
   title): one code field (**`.auth-field`**, **`autocomplete="one-time-code"`**,
@@ -256,24 +258,20 @@ token of the environment selector and is never gated here.
   one-time or backup code field, no Telegram note and no QR stands beside it: the cookie the
   provider's callback sets is the only way in. A trusted desktop is unchanged, because the
   desktop shell's trust lives server-side and never reaches this screen.
-- **The wordmark** (**`.auth-logo`**, **`min(240px, 72%)`** of the column, centred) is the
-  rectangular logo with the product name in it, not a text line:
-  **`src/assets/coddy-logo-wordmark.svg`** on the six dark themes and **`-light.svg`** on
-  **`light`** (**`LIGHT_THEMES`**). **`aspect-ratio: 188 / 56`** holds its height, so nothing below
-  it moves while the image decodes. Both files are under Vite's inline limit, so they travel inside
-  the bundle and the one screen a browser sees before it has any credential paints without a second
-  request. Its **`alt`** is a dictionary key (**`auth.signIn.logoAlt`**), because the name in the
-  image is what a screen reader must hear.
-- **Fields** are ordinary **`label`**-wrapped inputs (**`.auth-field`** / **`.auth-label`** /
+- **The product name** (**`.auth-wordmark`**) is the plain text **`Coddy agent`**, with no image.
+  Its **`color: var(--text)`** follows the active built-in or extension theme, including custom
+  **`ext:`** themes, without theme detection or a separate asset request.
+- **Fields** are labelled inputs (**`.auth-field`** / **`.auth-label`** /
   **`.auth-input`**) with **`autocomplete="username"`** and **`"current-password"`** so a password
-  manager fills them. Focus draws the accent ring (**`--accent`** at 55% border, 25% glow), never a
+  manager fills them. The password starts masked; its inline eye toggles visibility and remembers the choice in page memory until reload. Focus draws the accent ring (**`--accent`** at 55% border, 25% glow), never a
   browser default outline. The user field takes focus on mount.
 - **The error line** (**`.auth-error`**, **`role="alert"`**) replaces nothing else: the card grows by
   one line. A refused sign-in clears the password field and leaves the user name alone.
 - **Submit** (**`.auth-submit`**) is accent-filled, disabled while either field is empty and while a
   request is in flight, and swaps its label for the working one meanwhile.
-- **Colour comes from tokens only**, so all eight themes carry the screen, and every string is a
-  dictionary key (**`auth.signIn.*`**), so both languages do.
+- **Colour comes from tokens only**, so all eight themes carry the screen. Interface strings are
+  dictionary keys (**`auth.signIn.*`**), while the **`Coddy agent`** brand stays literal in both
+  languages.
 - **Signing out** is the last entry of the nav rail (**`data-testid="nav-sign-out"`**), below
   Settings, rendered only while a form is configured and this browser has passed it. Narrow rail:
   icon plus a tooltip naming the account (**`Sign out (pasha)`**); wide rail: icon plus label.
@@ -308,16 +306,11 @@ over one **`<iframe>`** per chat, each frame the web UI of this same server.
   **`GET /desktop/window`** adds **`frame: "system"`** and **`left_inset`** for this optional
   capability; controls without it keep the ordinary **`supported`** answer. A tab is a button carrying the
   state dot of its chat, its label and a **`×`**; the one in front is marked by
-  **`aria-selected`**, a lighter ground and a 2px rule along its bottom edge in
-  **`--tab-active-line`**, and nothing else in the strip takes that colour. Dragging the empty
+  **`aria-selected`**, a lighter ground and a stronger contour. Inactive tabs retain a quiet contour,
+  and an inset accent outline marks keyboard focus without moving a tab. Dragging the empty
   space moves the window (on native macOS its padding does too) and a double click maximises or restores it, which is what a title bar
   does; a new chat is only the **`+`** or the chord.
-- **A tab's name** is the title of the chat behind it, read from **`GET /coddy/sessions`** and
-  written with **`textContent`**, never **`innerHTML`**: it is operator and model text drawn into a
-  credentialed same-origin document. A chat that has not started is **`New chat`**. The list is read
-  again every 10s, and once more 1.5s after a frame first reports a session, because a chat is named
-  after its first message and that message is still being saved as the page learns the session
-  exists.
+- **A tab's name** is the title of the chat behind it, read from the frame's session-tagged chat header title, or from **`GET /coddy/sessions`** until the frame supplies it. The frame publishes title changes as the chat loads or is renamed, and the strip checks them on its route polling beat. A title from a previous session is ignored. The label is written with **`textContent`**, never **`innerHTML`**: it is operator and model text drawn into a credentialed same-origin document. A chat that has not started is **`New chat`**. The list is read every 2s while visible and every 15s while hidden, and once more 1.5s after a frame first reports a session, because a chat is named after its first message and that message is still being saved as the page learns the session exists.
 - **A hidden tab is hidden, not unmounted** (**`visibility: hidden`**, **`z-index: -1`**, the frame
   kept in the DOM): the whole point of a tab is that the chat behind it keeps its transcript, its
   scroll position and its stream. Memory therefore grows with the tabs; the event streams do not,

@@ -2230,7 +2230,23 @@ export function App() {
     document.title = project
       ? `${currentTitle} · ${project}`
       : namedTitle || "Coddy Agent";
-  }, [currentTitle, namedTitle, project]);
+    document.documentElement.dataset.coddyDesktopSession = sessionId;
+    document.documentElement.dataset.coddyDesktopTitle = namedTitle
+      ? childHeaderTitle !== undefined
+        ? childHeaderTitle ||
+          subagentTranscript?.name ||
+          t("chat.subagentBadge")
+        : currentTitle
+      : "";
+  }, [
+    currentTitle,
+    namedTitle,
+    project,
+    sessionId,
+    childHeaderTitle,
+    subagentTranscript?.name,
+    t,
+  ]);
 
   noticeTitleRef.current = (sid: string) => {
     const key = sid.trim();

@@ -1955,9 +1955,7 @@ func (s *Server) coddySessionMessagesGet(w http.ResponseWriter, r *http.Request)
 	if meta := st.Subagent(); meta != nil {
 		out["readOnly"] = true
 		link := subagentMetaLink(meta)
-		cfg := s.activeCfg()
-		rm, err := cfg.ResolveLLM(st.EffectiveModelID(cfg))
-		link["directMessage"] = meta.Kind == "" && meta.Scheduler == nil && meta.ParentSessionID != "" && err == nil && rm.ProviderType != "acp"
+		link["directMessage"] = s.mgr.SubagentDirectMessageAvailable(st)
 		out["subagent"] = link
 	} else if st.IsSchedulerJob() {
 		out["readOnly"] = true

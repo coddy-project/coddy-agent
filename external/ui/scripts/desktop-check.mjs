@@ -531,6 +531,12 @@ async function main() {
   await page.goto(shellURL, { waitUntil: "domcontentloaded" });
   await page.waitForSelector("#strip .tab");
   expect((await page.locator("#strip .tab").count()) === 1, "one tab");
+  const copyBox = await page.locator("#copy-page-link").boundingBox();
+  const tabBox = await page.locator("#strip .tab").first().boundingBox();
+  expect(
+    copyBox && tabBox && tabBox.x - (copyBox.x + copyBox.width) >= 6,
+    "the page actions leave a gap before the first tab",
+  );
   expect(
     (await page.locator(".frames iframe").count()) === 1,
     "one frame, the web UI of this same server",

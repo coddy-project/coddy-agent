@@ -117,6 +117,30 @@
   gap: 3px;
   min-width: 660px;
 }
+.statistics-short-days {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 10px 6px;
+}
+.statistics-short-day {
+  min-width: 0;
+}
+.statistics-short-date {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--muted);
+  font-size: 10px;
+  margin-bottom: 5px;
+}
+.statistics-short-day .statistics-cell {
+  aspect-ratio: auto;
+  height: 24px;
+}
+.statistics-short-days-7 .statistics-cell {
+  height: 76px;
+}
 .statistics-week {
   flex: 1;
   min-width: 8px;

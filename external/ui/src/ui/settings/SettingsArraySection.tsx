@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Chevron } from "../components/Chevron";
+import { resetProviderVisibility } from "./SecretInput";
 import {
   IconTrash,
   SchemaForm,
@@ -95,6 +96,10 @@ export function SettingsArraySection(props: {
     }
     const v = (row as Record<string, unknown>)[labelField];
     return v === undefined || v === null ? "" : String(v).trim();
+  };
+  const providerName = (row: unknown): string => {
+    if (!row || typeof row !== "object" || Array.isArray(row)) return "";
+    return String((row as Record<string, unknown>).name ?? "");
   };
   const findByLabel = (label: string) =>
     label ? arr.findIndex((row) => labelOf(row) === label) : -1;
@@ -263,6 +268,13 @@ export function SettingsArraySection(props: {
           i18nDomain={i18nDomain}
           groups={props.groups}
           onChange={(nv) => {
+            if (
+              i18nDomain === "providers" &&
+              providerName(item) !== providerName(nv)
+            ) {
+              resetProviderVisibility(providerName(item));
+              resetProviderVisibility(providerName(nv));
+            }
             const next = [...arr];
             next[index] = nv;
             onChange(next);
@@ -298,7 +310,11 @@ export function SettingsArraySection(props: {
                   name: rowLabel(row, labelField, i),
                 })}
                 title={t("settings.array.removeTitle")}
-                onClick={() => onChange(arr.filter((_, j) => j !== i))}
+                onClick={() => {
+                  if (i18nDomain === "providers")
+                    resetProviderVisibility(providerName(row));
+                  onChange(arr.filter((_, j) => j !== i));
+                }}
               >
                 <IconTrash />
               </button>
@@ -312,6 +328,8 @@ export function SettingsArraySection(props: {
         data-testid="settings-master-add"
         onClick={() => {
           const seed = props.newItem?.() ?? defaultForSchema(itemSchema);
+          if (i18nDomain === "providers")
+            resetProviderVisibility(providerName(seed));
           const next = [...arr, seed];
           onChange(next);
           setView({ mode: "edit", index: next.length - 1 });

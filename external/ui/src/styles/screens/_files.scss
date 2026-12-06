@@ -377,7 +377,7 @@
   display: flex;
   align-items: center;
   max-width: 240px;
-  border: 1px solid transparent;
+  border: 1px solid mix-text(14%);
   border-bottom: 0;
   border-radius: 9px 9px 0 0;
   color: mix-text(62%);
@@ -389,8 +389,14 @@
 
 .files-tab.is-active {
   background: mix-text(7%);
-  border-color: mix-text(9%);
+  border-color: mix-text(22%);
   color: var(--text);
+}
+
+.files-tab-name:focus-visible,
+.files-tab-close:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
 }
 
 .files-tab-name {

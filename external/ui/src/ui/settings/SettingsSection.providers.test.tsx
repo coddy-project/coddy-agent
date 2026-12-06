@@ -253,3 +253,106 @@ test("provider rename survives a settings tab switch", () => {
     max_turns: 20,
   });
 });
+
+test("provider key visibility survives remount and stays with its provider", () => {
+  const keySchema = {
+    ...schema,
+    properties: {
+      providers: {
+        ...schema.properties!.providers!,
+        items: {
+          ...schema.properties!.providers!.items!,
+          properties: {
+            ...schema.properties!.providers!.items!.properties!,
+            api_key: { type: "string", title: "API key" },
+          },
+        },
+      },
+    },
+  } as JsonSchema;
+  const doc = {
+    providers: [
+      { name: "visibility-first", type: "openai", api_key: "dummy-one" },
+      { name: "visibility-second", type: "openai", api_key: "dummy-two" },
+    ],
+  };
+  const view = () => (
+    <SettingsSection
+      section={providersSection}
+      schema={keySchema}
+      doc={doc}
+      setDoc={vi.fn()}
+    />
+  );
+  stubProviderModels();
+  const first = render(view());
+  fireEvent.click(screen.getByTestId("settings-master-item-0"));
+  expect(screen.getByLabelText("API key")).toHaveAttribute("type", "password");
+  fireEvent.click(screen.getByRole("button", { name: "Show API key" }));
+  expect(screen.getByLabelText("API key")).toHaveAttribute("type", "text");
+  first.unmount();
+  render(view());
+  fireEvent.click(screen.getByTestId("settings-master-item-1"));
+  expect(screen.getByLabelText("API key")).toHaveAttribute("type", "password");
+  fireEvent.click(screen.getByTestId("settings-detail-back"));
+  fireEvent.click(screen.getByTestId("settings-master-item-0"));
+  expect(screen.getByLabelText("API key")).toHaveAttribute("type", "text");
+  fireEvent.click(screen.getByRole("button", { name: "Hide API key" }));
+});
+
+function VisibilityLifecycleHarness({ name }: { name: string }) {
+  const [doc, setDoc] = React.useState<Record<string, unknown>>({
+    providers: [{ name, type: "openai", api_key: "dummy-old" }],
+  });
+  const keySchema = {
+    ...schema,
+    properties: {
+      providers: {
+        ...schema.properties!.providers!,
+        items: {
+          ...schema.properties!.providers!.items!,
+          properties: {
+            ...schema.properties!.providers!.items!.properties!,
+            api_key: { type: "string", title: "API key" },
+          },
+        },
+      },
+    },
+  } as JsonSchema;
+  return (
+    <SettingsSection
+      section={providersSection}
+      schema={keySchema}
+      doc={doc}
+      setDoc={setDoc}
+    />
+  );
+}
+
+test.each(["rename", "delete"])(
+  "reusing a provider name after %s starts masked",
+  (action) => {
+    stubProviderModels();
+    const oldName = `visibility-lifecycle-${action}`;
+    render(<VisibilityLifecycleHarness name={oldName} />);
+    fireEvent.click(screen.getByTestId("settings-master-item-0"));
+    fireEvent.click(screen.getByRole("button", { name: "Show API key" }));
+    expect(screen.getByLabelText("API key")).toHaveAttribute("type", "text");
+    if (action === "rename") {
+      fireEvent.change(screen.getByLabelText("Provider id"), {
+        target: { value: `${oldName}-renamed` },
+      });
+    }
+    fireEvent.click(screen.getByTestId("settings-detail-back"));
+    if (action === "delete")
+      fireEvent.click(screen.getByLabelText(`Remove ${oldName}`));
+    fireEvent.click(screen.getByTestId("settings-master-add"));
+    fireEvent.change(screen.getByLabelText("Provider id"), {
+      target: { value: oldName },
+    });
+    expect(screen.getByLabelText("API key")).toHaveAttribute(
+      "type",
+      "password",
+    );
+  },
+);

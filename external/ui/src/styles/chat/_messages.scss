@@ -65,9 +65,8 @@
   white-space: nowrap;
 }
 
-/* A sent image is a preview card like the composer's: the picture fills it and
-   a click opens the full-size asset (the optimistic blob until the server
-   snapshot brings the durable thumbnail and the original's address). */
+/* Keep the composer's card size, but show the whole sent preview without
+   enlarging small thumbnails. Click opens the full-size asset. */
 .msg-user-file-card {
   display: block;
   position: relative;
@@ -103,7 +102,7 @@
   display: block;
   width: 100%;
   height: 100%;
-  object-fit: cover;
+  object-fit: scale-down;
   border-radius: inherit;
 }
 

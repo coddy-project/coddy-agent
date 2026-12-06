@@ -33,6 +33,16 @@ function padding(block: string): number[] {
   return [top, right, bottom, left];
 }
 
+test("file tabs retain a contour and visible keyboard focus", () => {
+  expect(rule(".files-tab")).toMatch(/border:\s*1px solid mix-text\(14%\)/);
+  expect(rule(".files-tab.is-active")).toMatch(
+    /border-color:\s*mix-text\(22%\)/,
+  );
+  expect(
+    rule(".files-tab-name:focus-visible,\n.files-tab-close:focus-visible"),
+  ).toMatch(/outline:\s*2px solid var\(--accent\)/);
+});
+
 // The tree's rows (and the file on show among them) are as wide as the filter
 // over them, in the Files window and the edits window alike.
 test("the rows of the tree are as wide as the filter", () => {

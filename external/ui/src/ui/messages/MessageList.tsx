@@ -18,6 +18,7 @@ import { opensTurn } from "../chat/backgroundWake";
 import { ToolCallMessage } from "./ToolCallMessage";
 import { ExtensionMessageView } from "../extensions/ExtensionMessageView";
 import type { BackgroundTask } from "../tasks/types";
+import { parseToolArgs } from "../chat/structuredToolDisplay";
 import type { TurnProgress } from "../chat/turnProgress";
 import { TypingDotsMessage } from "./TypingDotsMessage";
 import {
@@ -95,6 +96,7 @@ export function MessageList(props: {
   onRetryLast?: () => void;
   /** Background tasks of this session keyed by the tool call that started them. */
   backgroundTasksByToolCallId?: Map<string, BackgroundTask>;
+  backgroundTasks?: BackgroundTask[];
   backgroundNowMs?: number;
   /** Roots this session works in - its own directory, then its worktrees -
    *  which tool rows spell paths against. */
@@ -432,6 +434,19 @@ export function MessageList(props: {
         const rowBackgroundTask = props.backgroundTasksByToolCallId?.get(
           it.toolCallId,
         );
+        const byId = [
+          "background_wait",
+          "background_output",
+          "background_stop",
+        ].includes((it.title || "").toLowerCase());
+        const taskId = byId ? parseToolArgs(it.argsText)?.task_id : undefined;
+        const referencedTask =
+          typeof taskId === "string" && props.sessionId
+            ? props.backgroundTasks?.find(
+                (task) =>
+                  task.id === taskId && task.session_id === props.sessionId,
+              )
+            : undefined;
         return (
           <ToolCallMessage
             sessionId={props.sessionId}
@@ -439,6 +454,7 @@ export function MessageList(props: {
             rowId={it.id}
             toolCallId={it.toolCallId}
             status={it.status}
+            referencedTask={referencedTask}
             {...(props.pathRoots !== undefined
               ? { pathRoots: props.pathRoots }
               : {})}

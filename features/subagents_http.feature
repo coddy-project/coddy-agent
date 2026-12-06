@@ -90,6 +90,13 @@ Feature: The HTTP surface exposes subagent runs and definitions
     And I send "continue your work" directly to the child
     Then the same child resumes with "continue your work"
 
+  Scenario: An operator steers a grandchild in its own running turn
+    Given a running coddy serve server with a messaging grandchild
+    When I send "adjust your review" directly to the child
+    Then the child receives "adjust your review" as steering
+    When the messaging subagent finishes
+    Then the finished nested child does not offer direct messaging
+
   Scenario: Operator attachments reach the model in the same running child and in a new run
     Given a running coddy serve server with a messaging subagent
     When I send an image attachment directly to the child
