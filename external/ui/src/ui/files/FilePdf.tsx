@@ -1,3 +1,4 @@
+import { FileContentPlaceholder } from "./FileContentPlaceholder";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { useT } from "../i18n/I18nProvider";
 import { snapshotEnv, subscribeEnv } from "../env/remoteEnv";
@@ -69,7 +70,7 @@ export function FilePdf(props: {
         {t("files.pdfDownload")}
       </p>
     );
-  if (!state.url) return <p className="files-note">{t("files.loading")}</p>;
+  if (!state.url) return <FileContentPlaceholder />;
   return (
     <iframe
       className="files-pdf"

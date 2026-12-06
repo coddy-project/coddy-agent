@@ -75,10 +75,19 @@ export function measureAllVisualRows(
   textWidthPx: number,
   lineHeightPx: number,
   probe: HTMLElement,
+  cache?: Map<string, number>,
 ): number[] {
-  return lines.map((line) =>
-    measureLineVisualRows(line, textWidthPx, lineHeightPx, probe),
-  );
+  return lines.map((line) => {
+    const key = `${textWidthPx}:${lineHeightPx}:${line}`;
+    const cached = cache?.get(key);
+    if (cached !== undefined) return cached;
+    const rows = measureLineVisualRows(line, textWidthPx, lineHeightPx, probe);
+    if (cache) {
+      if (cache.size >= 50_000) cache.clear();
+      cache.set(key, rows);
+    }
+    return rows;
+  });
 }
 
 export function cursorLineIndex(text: string, selectionStart: number): number {
