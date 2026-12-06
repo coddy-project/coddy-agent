@@ -55,6 +55,7 @@ type Server struct {
 	// desktop's opener, which outlives the test and its temporary folder.
 	revealFile           func(path string) error
 	providerFactory      func(*config.Config) (llm.Provider, error)
+	cursorUsageClient    func(string) (*http.Client, error)
 	agentProviderFactory func(llm.ProviderInput) (llm.Provider, error)
 	// makeLLMFromYAML builds an LLM backend for a configured models[].model selector (direct completion)
 	// with the generation options of the one request applied on top. Tests override.
@@ -261,6 +262,7 @@ func New(cfg *config.Config, mgr *session.Manager, log *slog.Logger, defaultCWD 
 		mux:                  http.NewServeMux(),
 		revealFile:           platform.RevealFile,
 		providerFactory:      defaultProviderFromAgentModel,
+		cursorUsageClient:    llm.HTTPClientForProviderProxy,
 		agentProviderFactory: llm.NewProvider,
 		makeLLMFromYAML:      defaultMakeLLMFromYAML,
 		drives:               platform.Drives,

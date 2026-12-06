@@ -194,3 +194,28 @@ func TestACPProviderCursorImageDoesNotReadAgentPath(t *testing.T) {
 		t.Fatalf("row = %+v, response = %q", row, resp.Content)
 	}
 }
+
+func TestCursorACPDoesNotInheritAdminKeys(t *testing.T) {
+	t.Setenv("WORK_CURSOR_ADMIN_API_KEY", "secret")
+	t.Setenv("OTHER_CURSOR_ADMIN_API_KEY", "other-secret")
+	t.Setenv("CURSOR_TEST_VISIBLE", "present")
+	in, _ := cursorACPRow(t, acptest.Script{})
+	in.ACP.Env = map[string]string{"THIRD_CURSOR_ADMIN_API_KEY": "override-secret"}
+	spec, err := resolveACPSpec(in, "s1", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	visible := false
+	for _, entry := range spec.env {
+		key, _, _ := strings.Cut(entry, "=")
+		if strings.HasSuffix(strings.ToUpper(key), "_CURSOR_ADMIN_API_KEY") {
+			t.Errorf("admin credential was inherited: %s", key)
+		}
+		if entry == "CURSOR_TEST_VISIBLE=present" {
+			visible = true
+		}
+	}
+	if !visible {
+		t.Fatal("ordinary environment variable was removed")
+	}
+}

@@ -34,7 +34,11 @@ test("Cursor account login, model discovery and logout use the unsaved proxy", a
         };
       } else if (url.endsWith("/device/attempt")) {
         connected = true;
-        body = { status: "completed", connected: true };
+        body = {
+          status: "completed",
+          connected: true,
+          email: "dev@example.test",
+        };
       } else if (url === "/coddy/providers/models") {
         body = { ok: true, models: [{ id: "sonnet", name: "Sonnet" }] };
       } else if (method === "DELETE") {
@@ -68,7 +72,7 @@ test("Cursor account login, model discovery and logout use the unsaved proxy", a
       String(calls.find((c) => c.url.endsWith("/device"))?.init?.body),
     ),
   ).toEqual({ proxy });
-  await screen.findByText("Connected to Cursor CLI");
+  await screen.findByText("Signed in as dev@example.test");
   const { result } = renderHook(() => useProviderModels());
   await act(async () => {
     expect(

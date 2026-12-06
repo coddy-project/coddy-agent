@@ -6,6 +6,7 @@ import {
   useState,
 } from "react";
 import { useT } from "../i18n/I18nProvider";
+import { CursorTeamUsage } from "./CursorTeamUsage";
 import { responseError } from "./apiError";
 import { FieldLabel } from "./FieldHint";
 import type { OverrideTexts } from "./settingsSections";
@@ -15,6 +16,7 @@ type Login = {
   verification_url?: string;
   status?: string;
   connected?: boolean;
+  email?: string;
   error?: string;
 };
 type Action = {
@@ -46,6 +48,7 @@ export function CursorAuthField(props: {
       ? ""
       : `?proxy=${encodeURIComponent(props.proxy)}`;
   const [connected, setConnected] = useState(false);
+  const [email, setEmail] = useState("");
   const [login, setLogin] = useState<Login | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -61,13 +64,17 @@ export function CursorAuthField(props: {
     const mine = ++generation.current;
     const controller = new AbortController();
     setConnected(false);
+    setEmail("");
     setLogin(null);
     setError("");
     if (name)
       void fetch(endpoint + queryRef.current, { signal: controller.signal })
-        .then(read<{ connected: boolean }>)
+        .then(read<{ connected: boolean; email?: string }>)
         .then((status) => {
-          if (mine === generation.current) setConnected(status.connected);
+          if (mine === generation.current) {
+            setConnected(status.connected);
+            setEmail(status.connected ? status.email || "" : "");
+          }
         })
         .catch((err: unknown) => {
           if (!controller.signal.aborted && mine === generation.current)
@@ -93,6 +100,7 @@ export function CursorAuthField(props: {
         if (mine !== generation.current) return;
         if (next.status === "completed") {
           setConnected(true);
+          setEmail(next.email || "");
           setLogin(null);
         } else if (next.status === "failed") {
           setLogin(null);
@@ -147,9 +155,12 @@ export function CursorAuthField(props: {
     setError("");
     try {
       const status = await fetch(endpoint + query, { method: "DELETE" }).then(
-        read<{ connected: boolean }>,
+        read<{ connected: boolean; email?: string }>,
       );
-      if (mine === generation.current) setConnected(status.connected);
+      if (mine === generation.current) {
+        setConnected(status.connected);
+        setEmail(status.connected ? status.email || "" : "");
+      }
     } catch (err) {
       if (mine === generation.current)
         setError(err instanceof Error ? err.message : String(err));
@@ -169,7 +180,10 @@ export function CursorAuthField(props: {
       ).then(read<Login>);
       if (mine === generation.current) {
         setLogin(null);
-        if (next.connected) setConnected(true);
+        if (next.connected) {
+          setConnected(true);
+          setEmail(next.email || "");
+        }
       }
     } catch (err) {
       if (mine === generation.current)
@@ -209,7 +223,9 @@ export function CursorAuthField(props: {
       ) : null}
       {connected ? (
         <p className="settings-muted" role="status">
-          {t("cursorAuth.connected")}
+          {email
+            ? t("cursorAuth.signedInAs", { email })
+            : t("cursorAuth.connected")}
         </p>
       ) : null}
       {login?.verification_url ? (
@@ -231,6 +247,17 @@ export function CursorAuthField(props: {
             {t("cursorAuth.cancel")}
           </button>
         </>
+      ) : null}
+      {!props.accountOnly && connected && !email ? (
+        <p className="settings-muted">{t("cursorUsage.noEmail")}</p>
+      ) : null}
+      {!props.accountOnly && connected && email ? (
+        <CursorTeamUsage
+          key={JSON.stringify([endpoint, email, props.proxy])}
+          endpoint={endpoint}
+          email={email}
+          proxy={props.proxy}
+        />
       ) : null}
       {!props.accountOnly && connected ? (
         <button

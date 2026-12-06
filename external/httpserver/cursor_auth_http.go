@@ -17,6 +17,7 @@ const cursorAuthPath = "/coddy/providers/{name}/cursor-auth"
 
 func (s *Server) registerCursorAuthRoutes() {
 	s.mux.HandleFunc("GET "+cursorAuthPath, s.cursorAuthGet)
+	s.mux.HandleFunc("POST "+cursorAuthPath+"/usage", s.cursorTeamUsagePost)
 	s.mux.HandleFunc("DELETE "+cursorAuthPath, s.cursorAuthDelete)
 	s.mux.HandleFunc("POST "+cursorAuthPath+"/device", s.cursorLoginPost)
 	s.mux.HandleFunc("GET "+cursorAuthPath+"/device/{loginID}", s.cursorLoginPoll)
@@ -43,7 +44,8 @@ func (s *Server) resolveCursorAuth(w http.ResponseWriter, r *http.Request) (stri
 }
 
 func writeCursorAuthStatus(w http.ResponseWriter, ctx context.Context, p config.ProviderConfig) {
-	connected, err := cursorAuthenticated(ctx, p)
+	w.Header().Set("Cache-Control", "no-store")
+	connected, email, err := cursorAccount(ctx, p)
 	if err != nil {
 		writeCoddyConfigErr(w, 502, err.Error())
 		return
@@ -52,7 +54,11 @@ func writeCursorAuthStatus(w http.ResponseWriter, ctx context.Context, p config.
 	if connected {
 		source = "cli"
 	}
-	writeCodexAuthJSON(w, 200, map[string]any{"ok": true, "connected": connected, "authenticated": connected, "source": source})
+	out := map[string]any{"ok": true, "connected": connected, "authenticated": connected, "source": source}
+	if email != "" {
+		out["email"] = email
+	}
+	writeCodexAuthJSON(w, 200, out)
 }
 
 func (s *Server) cursorAuthGet(w http.ResponseWriter, r *http.Request) {
@@ -171,10 +177,11 @@ func (s *Server) cursorLoginPost(w http.ResponseWriter, r *http.Request) {
 			}
 		}}
 		err := runCursorCommand(ctx, p, out, "login")
+		var email string
 		if err == nil {
 			statusCtx, statusCancel := context.WithTimeout(ctx, cursorCommandTimeout)
 			var connected bool
-			connected, err = cursorAuthenticated(statusCtx, p)
+			connected, email, err = cursorAccount(statusCtx, p)
 			statusCancel()
 			if err == nil && !connected {
 				err = errors.New("authentication did not complete in Cursor CLI")
@@ -188,7 +195,7 @@ func (s *Server) cursorLoginPost(w http.ResponseWriter, r *http.Request) {
 		case err != nil:
 			a.Status, a.Error = "failed", err.Error()
 		default:
-			a.Status, a.Connected = "completed", true
+			a.Status, a.Connected, a.CursorEmail = "completed", true, email
 		}
 		s.codexAuthMu.Unlock()
 		if err == nil {
@@ -201,7 +208,7 @@ func (s *Server) cursorLoginPost(w http.ResponseWriter, r *http.Request) {
 	timer := time.NewTimer(15 * time.Second)
 	defer timer.Stop()
 	writeLink := func(u string) {
-		writeCodexAuthJSON(w, 200, cursorLoginResponse{true, codexAuthLoginResponse{LoginID: id, VerificationURL: u, Status: "pending"}})
+		writeCodexAuthJSON(w, 200, cursorLoginResponse{OK: true, codexAuthLoginResponse: codexAuthLoginResponse{LoginID: id, VerificationURL: u, Status: "pending"}})
 	}
 	select {
 	case u := <-link:
@@ -225,7 +232,8 @@ func (s *Server) cursorLoginPost(w http.ResponseWriter, r *http.Request) {
 }
 
 type cursorLoginResponse struct {
-	OK bool `json:"ok"`
+	OK    bool   `json:"ok"`
+	Email string `json:"email,omitempty"`
 	codexAuthLoginResponse
 }
 
@@ -258,7 +266,8 @@ func (s *Server) cursorLoginStatus(w http.ResponseWriter, r *http.Request, cance
 		s.stopCursorLogin()
 	}
 	s.codexAuthMu.Lock()
-	reply := cursorLoginResponse{true, codexAuthLoginResponse{Status: a.Status, Connected: a.Connected, Error: a.Error}}
+	reply := cursorLoginResponse{OK: true, Email: a.CursorEmail, codexAuthLoginResponse: codexAuthLoginResponse{Status: a.Status, Connected: a.Connected, Error: a.Error}}
+	w.Header().Set("Cache-Control", "no-store")
 	s.codexAuthMu.Unlock()
 	writeCodexAuthJSON(w, 200, reply)
 }

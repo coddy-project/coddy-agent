@@ -169,11 +169,23 @@ models:
 
 The Cursor preset in the web UI and console creates a Cursor provider row. Existing `type: acp` rows continue to use standard ACP; a command or authentication method does not turn one into a Cursor provider. Settings shows the CLI connection status and offers sign-out. Sign-out runs `agent logout` and affects every row and terminal using the same native CLI profile. Coddy does not read or copy Cursor credentials.
 
-Settings and onboarding list models through `agent models`, retaining bracketed IDs returned by the CLI. The CLI does not enumerate parameter values; enter supported overrides in the model ID. Cursor account usage is not available. For CLI sign-in, status, sign-out and model discovery, explicit proxy URLs must use HTTP or HTTPS.
+![Cursor provider settings showing a team member's sample spending and limits](../assets/acp-provider/cursor-team-spending-dark-1280.png)
+
+*Cursor team member spending in Settings, shown with sample account data.*
+
+Settings and onboarding list models through `agent models`, retaining bracketed IDs returned by the CLI. The CLI does not enumerate parameter values; enter supported overrides in the model ID. Personal CLI quota is not reported. For a saved Cursor row, **Check team spending** explicitly requests the signed-in member's spending using a separate `NAME_CURSOR_ADMIN_API_KEY` on the server and the saved proxy. For CLI sign-in, status, sign-out and model discovery, explicit proxy URLs must use HTTP or HTTPS.
 
 The Cursor provider handles Cursor's questions, plans and todo updates through the session's question and plan surfaces. It shows reported subagent tasks as tool rows. When Cursor supplies valid inline image data, Coddy displays the image; otherwise it shows a tool row with the reported path without reading it. A plan is saved in the session and accepted without an additional confirmation.
 
 Cursor runs as a local agent with its own tools and inherits the process environment. Coddy handles permission requests the agent sends, but cannot intercept actions the agent performs without asking. Plan and ask modes rely on the agent's read-only modes, as described above. Use this provider only when you trust the agent and the workspace access you give it.
+
+### Use Cursor on a Swarm node
+
+1. On the machine running the Coddy node, install Cursor's `agent` CLI and sign in under the OS account that runs `coddy serve`. Add the Cursor provider and `cursor/default` model shown above to that node's configuration;
+2. [Join the node to your relay](../operate/swarm.md#running-one). In the web UI, connect to the relay and select the node on the **Swarm** map;
+3. Close the map, start a new chat, and choose `cursor/default` from **Model** in the composer.
+
+The relay forwards the chat to the node. The node runs `agent acp` in the session's workspace and uses its own Cursor CLI profile. Configure Cursor on the node, not on the relay or the machine running the browser. The map shows Coddy nodes; it does not list Cursor-managed environments or worker pools.
 
 ## Troubleshooting
 

@@ -136,6 +136,9 @@ func resolveACPSpec(in ProviderInput, sessionID, workspace string) (acpSpec, err
 	}
 	keys := make([]string, 0, len(c.Env))
 	for k := range c.Env {
+		if spec.cursor && isCursorAdminKey(k) {
+			continue
+		}
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)
@@ -143,7 +146,18 @@ func resolveACPSpec(in ProviderInput, sessionID, workspace string) (acpSpec, err
 		overrides[k] = expand(c.Env[k])
 	}
 	overrides[ACPDepthEnv] = strconv.Itoa(acpSelfDepth() + 1)
-	spec.env = mergeEnv(os.Environ(), overrides, removed)
+	baseEnv := os.Environ()
+	if spec.cursor {
+		filtered := make([]string, 0, len(baseEnv))
+		for _, entry := range baseEnv {
+			name, _, _ := strings.Cut(entry, "=")
+			if !isCursorAdminKey(name) {
+				filtered = append(filtered, entry)
+			}
+		}
+		baseEnv = filtered
+	}
+	spec.env = mergeEnv(baseEnv, overrides, removed)
 
 	h := sha256.New()
 	write := func(s string) { _, _ = h.Write([]byte(s)); _, _ = h.Write([]byte{0}) }
@@ -171,6 +185,10 @@ func resolveACPSpec(in ProviderInput, sessionID, workspace string) (acpSpec, err
 		spec.key = "cursor:" + spec.key
 	}
 	return spec, nil
+}
+
+func isCursorAdminKey(name string) bool {
+	return strings.HasSuffix(strings.ToUpper(name), "_CURSOR_ADMIN_API_KEY")
 }
 
 // mergeEnv returns base with every name of removed dropped and overrides set.

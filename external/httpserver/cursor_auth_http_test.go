@@ -35,7 +35,7 @@ case "$1" in
    touch "$FAKE_CURSOR_STATE" ;;
  status) [ "$2 $3" = '--format json' ] || exit 4
    if [ -f "$FAKE_CURSOR_STATE" ]; then result=true; else result=false; fi
-   printf '{"isAuthenticated":%s,"message":"private account data"}\n' "$result" ;;
+   printf '{"isAuthenticated":%s,"message":"private account data","userInfo":{"email":"dev@example.test","userId":"private account data"}}\n' "$result" ;;
  logout) [ -z "$HTTPS_PROXY" ] && [ -z "$https_proxy" ] && [ -z "$GLOBAL_AGENT_HTTPS_PROXY" ] || exit 5
    rm -f "$FAKE_CURSOR_STATE" ;;
  models) [ "$HTTPS_PROXY" = http://draft.invalid:8080 ] && [ -f "$FAKE_CURSOR_STATE" ] || exit 6
@@ -94,7 +94,7 @@ func TestCursorProviderAccountFeature(t *testing.T) {
 			var start map[string]any
 			sc.Step(`^a Coddy server with a fake Cursor CLI$`, func() {
 				_, request = fakeCursorServer(t)
-				if out := request("GET", testCursorAuthBase, "", 200); out["authenticated"] != false {
+				if out := request("GET", testCursorAuthBase, "", 200); out["authenticated"] != false || out["email"] != nil {
 					t.Fatal(out)
 				}
 			})
@@ -107,6 +107,9 @@ func TestCursorProviderAccountFeature(t *testing.T) {
 				for deadline := time.Now().Add(3 * time.Second); ; {
 					out := request("GET", testCursorAuthBase+suffix, "", 200)
 					if out["status"] == "completed" {
+						if out["email"] != "dev@example.test" {
+							t.Fatal(out)
+						}
 						break
 					}
 					if out["status"] != "pending" || time.Now().After(deadline) {
@@ -116,6 +119,9 @@ func TestCursorProviderAccountFeature(t *testing.T) {
 				}
 			})
 			sc.Step(`^Settings can discover models with the draft or saved proxy$`, func() {
+				if out := request("GET", testCursorAuthBase+"?proxy=http%3A%2F%2Fdraft.invalid%3A8080", "", 200); out["email"] != "dev@example.test" {
+					t.Fatal(out)
+				}
 				out := request("POST", "/coddy/providers/models", `{"name":"work","type":"cursor","proxy":"http://draft.invalid:8080"}`, 200)
 				if out["ok"] != true || out["models"].([]any)[0].(map[string]any)["id"] != "opus[context=1m,effort=high]" {
 					t.Fatal(out)
@@ -125,7 +131,7 @@ func TestCursorProviderAccountFeature(t *testing.T) {
 				}
 			})
 			sc.Step(`^signing out through the CLI clears the connection$`, func() {
-				if out := request("DELETE", testCursorAuthBase+"?proxy=none", "", 200); out["authenticated"] != false {
+				if out := request("DELETE", testCursorAuthBase+"?proxy=none", "", 200); out["authenticated"] != false || out["email"] != nil {
 					t.Fatal(out)
 				}
 			})
@@ -148,7 +154,7 @@ func TestCursorCancelLogin(t *testing.T) {
 	if out = request("DELETE", base+"/device/"+out["login_id"].(string), "", 200); out["status"] != "failed" {
 		t.Fatal(out)
 	}
-	if out = request("GET", base, "", 200); out["authenticated"] != false {
+	if out = request("GET", base, "", 200); out["authenticated"] != false || out["email"] != nil {
 		t.Fatal(out)
 	}
 	if out = request("GET", "/coddy/providers/saved/usage", "", 200); out["unsupported"] != true {

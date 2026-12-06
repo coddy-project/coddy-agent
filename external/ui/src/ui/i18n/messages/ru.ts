@@ -5,6 +5,21 @@ export const messagesRu: Record<string, string> = {
     "Cursor CLI использует один аккаунт для всех строк провайдеров. Выход также завершает сессию CLI.",
   "cursorAuth.signIn": "Войти через Cursor",
   "cursorAuth.signOut": "Выйти",
+  "cursorAuth.signedInAs": "Выполнен вход как {email}",
+  "cursorUsage.noEmail":
+    "Расходы команды недоступны, потому что Cursor CLI не сообщил email аккаунта.",
+  "cursorUsage.check": "Проверить расходы команды",
+  "cursorUsage.description":
+    "Нужен отдельный ключ Cursor Team Admin API на сервере. Личные лимиты CLI здесь не отображаются.",
+  "cursorUsage.unsupported":
+    "Расходы команды для этой строки недоступны. Сохраните строку Cursor и задайте ключ администратора.",
+  "cursorUsage.notFound": "Этот аккаунт не найден в отчёте о расходах команды.",
+  "cursorUsage.noLimits": "В отчёте нет данных о лимитах расходов.",
+  "cursorUsage.spend": "Расходы сверх подписки: {value}",
+  "cursorUsage.included": "Расходы в рамках подписки: {value}",
+  "cursorUsage.total": "Общие расходы: {value}",
+  "cursorUsage.monthly": "Месячный лимит расходов: {value}",
+  "cursorUsage.override": "Особый жёсткий лимит: {value}",
   "cursorAuth.connected": "Подключён Cursor CLI",
   "cursorAuth.waiting": "Ожидание входа в Cursor…",
   "cursorAuth.openLink": "Открыть страницу входа",

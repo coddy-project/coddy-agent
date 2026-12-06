@@ -58,6 +58,9 @@ func cursorCommand(ctx context.Context, p config.ProviderConfig, args ...string)
 	add := func(key, value string) { env = append(env, key+"="+value) }
 	keep := func(key string) bool {
 		key = strings.ToUpper(key)
+		if strings.HasSuffix(key, "_CURSOR_ADMIN_API_KEY") {
+			return false
+		}
 		switch key {
 		case "NO_OPEN_BROWSER", "FORCE_COLOR", "NO_COLOR":
 			return false
@@ -150,18 +153,24 @@ func runCursorCommand(ctx context.Context, p config.ProviderConfig, output *curs
 	return nil
 }
 
-func cursorAuthenticated(ctx context.Context, p config.ProviderConfig) (bool, error) {
+func cursorAccount(ctx context.Context, p config.ProviderConfig) (bool, string, error) {
 	out := &cursorOutput{}
 	if err := runCursorCommand(ctx, p, out, "status", "--format", "json"); err != nil {
-		return false, err
+		return false, "", err
 	}
 	var status struct {
 		Authenticated *bool `json:"isAuthenticated"`
+		UserInfo      struct {
+			Email string `json:"email"`
+		} `json:"userInfo"`
 	}
 	if json.Unmarshal(out.buf.Bytes(), &status) != nil || status.Authenticated == nil {
-		return false, errors.New("unrecognized status format from Cursor CLI")
+		return false, "", errors.New("unrecognized status format from Cursor CLI")
 	}
-	return *status.Authenticated, nil
+	if !*status.Authenticated {
+		return false, "", nil
+	}
+	return true, strings.TrimSpace(status.UserInfo.Email), nil
 }
 
 func cursorVerificationURL(line string) string {

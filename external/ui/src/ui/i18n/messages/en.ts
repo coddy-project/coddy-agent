@@ -7,6 +7,22 @@ export const messagesEn: Record<string, string> = {
     "Cursor CLI shares this account across provider rows. Signing out also signs out the CLI.",
   "cursorAuth.signIn": "Sign in with Cursor",
   "cursorAuth.signOut": "Sign out",
+  "cursorAuth.signedInAs": "Signed in as {email}",
+  "cursorUsage.noEmail":
+    "Team spending is unavailable because Cursor CLI did not report an account email.",
+  "cursorUsage.check": "Check team spending",
+  "cursorUsage.description":
+    "Requires a separate Cursor Team Admin API key on the server. This does not show personal CLI quota.",
+  "cursorUsage.unsupported":
+    "Team spending is unavailable for this row. Save a Cursor row with an Admin key to enable it.",
+  "cursorUsage.notFound":
+    "This account was not found in the team spending result.",
+  "cursorUsage.noLimits": "No spending limits were reported.",
+  "cursorUsage.spend": "On-demand spend: {value}",
+  "cursorUsage.included": "Included spend: {value}",
+  "cursorUsage.total": "Total spend: {value}",
+  "cursorUsage.monthly": "Monthly spending limit: {value}",
+  "cursorUsage.override": "Hard limit override: {value}",
   "cursorAuth.connected": "Connected to Cursor CLI",
   "cursorAuth.waiting": "Waiting for Cursor sign-in…",
   "cursorAuth.openLink": "Open sign-in page",
