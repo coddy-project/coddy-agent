@@ -830,6 +830,7 @@ export default function StatisticsView({
                     days={data.report.days ?? []}
                     timezone={data.report.timezone}
                     mode={mode}
+                    period={period}
                     {...(period === "custom" && to ? { end: to } : {})}
                   />
                   <p className="statistics-muted">{data.report.timezone}</p>

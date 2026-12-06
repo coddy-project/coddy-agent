@@ -114,6 +114,8 @@ export const messagesEn: Record<string, string> = {
     "With Keep me signed in selected, the browser keeps the cookie for this many hours. 0 uses a browser-session cookie, with a maximum server session of 30 days. Restarting Coddy ends all sign-in sessions.",
   "settings.auth.environment":
     "Environment credentials take precedence over these account settings.",
+  "settings.provider.showApiKey": "Show API key",
+  "settings.provider.hideApiKey": "Hide API key",
   "settings.auth.showPassword": "Show password",
   "settings.auth.hidePassword": "Hide password",
   "settings.auth.logoutUrl": "Logout URL",
@@ -401,9 +403,6 @@ export const messagesEn: Record<string, string> = {
   "chat.subagentBadge.named": "Subagent · {name}",
   "notify.subagentUnnamed": "A subagent",
 
-  // The wordmark says "Coddy agent" in the image; this is what a screen
-  // reader says in its place.
-  "auth.signIn.logoAlt": "Coddy agent",
   "auth.signIn.title": "Sign in",
   "auth.signIn.user": "User",
   "auth.signIn.password": "Password",
@@ -2907,6 +2906,9 @@ export const messagesEn: Record<string, string> = {
   "structuredTool.noTasks": "No background tasks",
   "structuredTool.noLeftovers": "No processes left over from an earlier run",
   "structuredTool.stillRunning": "Still running after a {seconds}s wait",
+  "structuredTool.atTimeOfResponse": "At time of response",
+  "structuredTool.wasStillRunning":
+    "Still running at the end of the {seconds}s wait",
   "structuredTool.earlierDropped":
     "Earlier output was dropped; the full log is in the session bundle",
   "structuredTool.noOutput": "No output yet",
@@ -3239,10 +3241,10 @@ export const messagesEn: Record<string, string> = {
   "status.awaitingPermission": "Waiting for your approval",
   "status.awaitingAnswer": "Waiting for your answer",
   "status.writing": "Writing the answer",
-  "status.preparingCommand": "Preparing a command",
+  "status.preparingCommand": "preparing a command",
   "status.preparingMcp":
-    "Preparing a call to {tool} on the MCP server {server}",
-  "status.preparingTool": "Preparing a tool call",
+    "preparing a call to {tool} on the MCP server {server}",
+  "status.preparingTool": "preparing a tool call",
   "status.preparingSession": "Preparing the session…",
   "status.waitingModel": "Waiting for the model",
   "status.waitingSlow": "The model is taking longer than usual",

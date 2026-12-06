@@ -279,6 +279,7 @@ const BuiltinToolCallMessage = memo(function BuiltinToolCallMessage(props: {
   /** Set when this call started a background task, so the row can keep ticking
    *  after the tool itself returned. */
   backgroundTask?: BackgroundTask | undefined;
+  referencedTask?: BackgroundTask | undefined;
   /** Shared clock from the shell so every ticker advances together. */
   backgroundNowMs?: number | undefined;
   /** Roots this session works in - its own directory, then its worktrees -
@@ -900,6 +901,7 @@ const BuiltinToolCallMessage = memo(function BuiltinToolCallMessage(props: {
             {!showInputDraft && structuredCard ? (
               <StructuredToolCard
                 name={rawName}
+                task={props.referencedTask}
                 argsText={props.argsText}
                 resultText={resultBody}
                 status={status}

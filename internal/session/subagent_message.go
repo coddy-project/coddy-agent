@@ -78,13 +78,22 @@ func (m *Manager) liveSubagentSteeringTarget(parentID, childID, taskID string) (
 	if st.IsUserCancelledTurn() {
 		return nil, ErrNoActiveTurn
 	}
-	if m.turnRunsAnAgent(st) {
+	// Model-authored steering keeps its existing policy. Operator messages
+	// can also wait for an ACP provider's next prompt in this same run.
+	if parentID != "" && m.turnRunsAnAgent(st) {
 		return nil, fmt.Errorf("ACP-backed subagents do not support steering")
 	}
 	if !st.MessageQueueOpen() {
 		return nil, ErrNoActiveTurn
 	}
 	return st, nil
+}
+
+// SubagentDirectMessageAvailable is the transcript's composer hint, not an
+// admission token. It reads state without opening a parent or starting a run.
+func (m *Manager) SubagentDirectMessageAvailable(st *State) bool {
+	_, _, err := m.subagentMessageTarget(st)
+	return err == nil
 }
 
 // SubagentMessageTarget resolves a child without loading it as a promptable
@@ -98,6 +107,11 @@ func (m *Manager) SubagentMessageTarget(childID string) (meta *SubagentMeta, act
 	if st == nil {
 		return nil, false, fmt.Errorf("%w: %s", ErrSessionGone, childID)
 	}
+	return m.subagentMessageTarget(st)
+}
+
+func (m *Manager) subagentMessageTarget(st *State) (meta *SubagentMeta, active bool, err error) {
+	childID := st.GetID()
 	meta = st.Subagent()
 	if meta == nil || meta.ParentSessionID == "" || meta.Scheduler != nil || meta.Kind != "" {
 		return nil, false, fmt.Errorf("session %s is not a delegated subagent", childID)
@@ -105,7 +119,13 @@ func (m *Manager) SubagentMessageTarget(childID string) (meta *SubagentMeta, act
 	if m.isDeleting(childID) || m.isDeleting(meta.ParentSessionID) {
 		return nil, false, ErrSessionDeleting
 	}
+	if st.GetArchived() {
+		return nil, false, fmt.Errorf("the child transcript is archived")
+	}
 	if st.childRun {
+		if _, err := m.liveSubagentSteeringTarget("", childID, meta.TaskID); err != nil {
+			return nil, false, err
+		}
 		return meta, true, nil
 	}
 	if m.store == nil {
@@ -117,7 +137,26 @@ func (m *Manager) SubagentMessageTarget(childID string) (meta *SubagentMeta, act
 	if TurnLockHeld(st.GetPersistedSessionDir()) {
 		return nil, false, ErrSessionTurnBusy
 	}
-	return meta, false, nil
+	// A nested child's immediate parent is itself a transcript. Do not
+	// walk up to the root or load the parent into memory to decide this.
+	if parent := m.getSession(meta.ParentSessionID); parent != nil && parent.IsReadOnlyTranscript() {
+		return nil, false, fmt.Errorf("the original parent cannot currently resume this child")
+	}
+	parentMeta, err := m.store.ReadMeta(meta.ParentSessionID)
+	if err != nil || parentMeta.IsSubagentRun() || parentMeta.SchedulerRun {
+		return nil, false, fmt.Errorf("the original parent cannot currently resume this child")
+	}
+	cfg := m.activeCfg()
+	rm, err := cfg.ResolveLLM(st.EffectiveModelID(cfg))
+	if err != nil || rm.ProviderType == "acp" || rm.ProviderType == config.CursorProviderType {
+		return nil, false, fmt.Errorf("the child model does not support operator messaging")
+	}
+	for _, row := range bgtask.Default().SessionTasks(meta.ParentSessionID, m.store.SessionPath(meta.ParentSessionID)) {
+		if row.ID == meta.TaskID && row.Status.Finished() && row.Kind == bgtask.KindAgent && row.Agent != nil && !row.Agent.System && row.Agent.SessionID == childID && row.Agent.Name == meta.Name {
+			return meta, false, nil
+		}
+	}
+	return nil, false, fmt.Errorf("the task recorded in the subagent transcript is unavailable")
 }
 
 type subagentResumeLockKey struct{}

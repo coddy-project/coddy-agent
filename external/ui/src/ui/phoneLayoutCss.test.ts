@@ -299,6 +299,20 @@ describe("phone inner chat scroll", () => {
     );
     expect(bottom).not.toMatch(/overflow\s*:\s*hidden/);
   });
+
+  // In flow the dock leans on the card wrapper's top room for its gap to the
+  // transcript's last row. A usage banner zeroes that room, so without a rule
+  // of its own the row - the task plan card in the report - sat flush on the
+  // notice while the notice kept the stack's one gap to the composer under it.
+  // The notice gets the same one gap over itself, so the row stands off it
+  // exactly as far as the composer does.
+  test("keeps the stack's one gap over a usage banner", () => {
+    const bottom = declarations(
+      phone,
+      `${scope} .chat-bottom:has(> .chat-bottom-inner > .usage-banner)`,
+    );
+    expectDecl(bottom, "padding-top", /^var\(--coddy-composer-stack-gap\)$/);
+  });
 });
 
 describe("phone settings", () => {

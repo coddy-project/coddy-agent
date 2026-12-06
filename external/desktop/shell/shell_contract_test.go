@@ -25,6 +25,14 @@ func requireShellSource(t *testing.T, source string, fragments ...string) {
 	}
 }
 
+func TestTabsKeepTheirContourAndKeyboardFocus(t *testing.T) {
+	requireShellSource(t, shellSource(t, "shell.css"),
+		"border: 1px solid color-mix(in srgb, var(--text) 14%, transparent);",
+		"border-color: color-mix(in srgb, var(--text) 22%, transparent);",
+		".tab:focus-visible {\n  outline: 2px solid var(--accent);",
+	)
+}
+
 func TestOnlyCtrlTabWalksTheTabs(t *testing.T) {
 	source := shellSource(t, "shell.js")
 	requireShellSource(t, source,

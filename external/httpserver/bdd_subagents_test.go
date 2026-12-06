@@ -893,6 +893,8 @@ func initializeSubagentsHTTPScenario(sc *godog.ScenarioContext) {
 
 	sc.Step(`^a running coddy serve server with a messaging subagent$`, s.startMessagingSubagent)
 	sc.Step(`^I send "([^"]*)" directly to the child$`, s.sendChildMessage)
+	sc.Step(`^a running coddy serve server with a messaging grandchild$`, s.startNestedMessagingSubagent)
+	sc.Step(`^the finished nested child does not offer direct messaging$`, s.nestedChildCannotBeResumed)
 	sc.Step(`^the child receives "([^"]*)" as steering$`, s.childReceivesSteering)
 	sc.Step(`^I send an? (image|file) attachment directly to the child$`, s.sendChildAttachment)
 	sc.Step(`^the child receives the attachment in the (steered|resumed) run$`, s.childReceivesAttachment)

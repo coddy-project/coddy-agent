@@ -67,6 +67,15 @@
     padding-bottom: max(12px, env(safe-area-inset-bottom, 0px));
   }
 
+  /* In flow the dock leans on the card wrapper's top room for its gap to
+     the transcript's last row. A usage banner zeroes that room, so the
+     stack's one gap moves over the notice instead: the last row stands
+     off it exactly as far as the composer card does under it. */
+  html[data-phone-chat-scroll="inner"]
+    .chat-bottom:has(> .chat-bottom-inner > .usage-banner) {
+    padding-top: var(--coddy-composer-stack-gap);
+  }
+
   /* Top bar: icons never slide over the brand; the brand shrinks and clips. */
   .rail-column {
     padding-inline: 8px;

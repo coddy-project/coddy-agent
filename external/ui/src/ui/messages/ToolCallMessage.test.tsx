@@ -2432,7 +2432,7 @@ test.each(["run_command", "ssh_run_command"])(
       />,
     );
     expect(screen.getByLabelText("Tool summary")).toHaveTextContent(
-      "Preparing a command",
+      "preparing a command",
     );
     expect(screen.getByLabelText("Tool summary")).not.toHaveTextContent(
       "running a command",
@@ -2454,7 +2454,7 @@ test.each(["run_command", "ssh_run_command"])(
 test("a pending generic tool does not claim execution", () => {
   render(<ToolCallMessage toolCallId="c" title="grep" status="pending" />);
   expect(screen.getByLabelText("Tool summary")).toHaveTextContent(
-    "Preparing a tool call",
+    "preparing a tool call",
   );
 });
 

@@ -11,6 +11,7 @@ import type { SessionRow } from "./sessions/types";
 
 const PARENT = "sess_parent";
 const CHILD = "sess_child";
+const GRANDCHILD = "sess_grandchild";
 const NEW_SESSION = "sess_new";
 const JOB = "sess_job";
 
@@ -96,11 +97,11 @@ function messagesFor(sid: string, title = titles[sid]) {
       ? { schedulerJob: { jobId: "backup" }, readOnly: true }
       : {}),
     messages: [{ role: "user", content: `message in ${sid}` }],
-    ...(sid === CHILD
+    ...(sid === CHILD || sid === GRANDCHILD
       ? {
           subagent: {
-            parentSessionId: PARENT,
-            name: "general",
+            parentSessionId: sid === GRANDCHILD ? CHILD : PARENT,
+            name: sid === GRANDCHILD ? "explore" : "general",
             directMessage: true,
           },
           readOnly: true,
@@ -276,38 +277,41 @@ test("picking another session refreshes an already open History drawer", async (
   expect(historyReadCount()).toBe(2);
 });
 
-test("a direct child message posts only to the child and refreshes its transcript", async () => {
-  history.replaceState(null, "", `/#/s/${CHILD}`);
-  mount();
-  await waitFor(() => expect(chat.onSubagentMessage).toBeTypeOf("function"));
-  await waitFor(() =>
-    expect(chat.subagentModelCapabilities).toMatchObject({
-      multimodal: true,
-      imageGeneration: true,
-    }),
-  );
-  fetchMock.mockClear();
-  await act(async () => chat.onSubagentMessage!("Check Windows too"));
-  const posts = fetchMock.mock.calls.filter(
-    ([, init]) => init?.method === "POST",
-  );
-  expect(posts).toHaveLength(1);
-  expect(String(posts[0]![0])).toBe(
-    `/coddy/sessions/${CHILD}/subagent-message`,
-  );
-  expect(JSON.parse(String(posts[0]![1]?.body))).toEqual({
-    text: "Check Windows too",
-  });
-  await waitFor(() =>
-    expect(
-      fetchMock.mock.calls.some(([url]) =>
-        String(url).includes(`/coddy/sessions/${CHILD}/messages`),
-      ),
-    ).toBe(true),
-  );
-  await openSession(PARENT);
-  await waitFor(() => expect(chat.onSubagentMessage).toBeUndefined());
-});
+test.each([CHILD, GRANDCHILD])(
+  "a message to %s posts only to that child and refreshes its transcript",
+  async (target) => {
+    history.replaceState(null, "", `/#/s/${target}`);
+    mount();
+    await waitFor(() => expect(chat.onSubagentMessage).toBeTypeOf("function"));
+    await waitFor(() =>
+      expect(chat.subagentModelCapabilities).toMatchObject({
+        multimodal: true,
+        imageGeneration: true,
+      }),
+    );
+    fetchMock.mockClear();
+    await act(async () => chat.onSubagentMessage!("Check Windows too"));
+    const posts = fetchMock.mock.calls.filter(
+      ([, init]) => init?.method === "POST",
+    );
+    expect(posts).toHaveLength(1);
+    expect(String(posts[0]![0])).toBe(
+      `/coddy/sessions/${target}/subagent-message`,
+    );
+    expect(JSON.parse(String(posts[0]![1]?.body))).toEqual({
+      text: "Check Windows too",
+    });
+    await waitFor(() =>
+      expect(
+        fetchMock.mock.calls.some(([url]) =>
+          String(url).includes(`/coddy/sessions/${target}/messages`),
+        ),
+      ).toBe(true),
+    );
+    await openSession(PARENT);
+    await waitFor(() => expect(chat.onSubagentMessage).toBeUndefined());
+  },
+);
 
 test("a failed stats read cannot strand the parent chat on its loading skeleton", async () => {
   history.replaceState(null, "", `/#/s/${PARENT}`);
@@ -415,6 +419,19 @@ test("a switched chat never borrows the previous title or project while its read
   expect(document.title).toBe("New chat · archive");
 });
 
+test.each(["", "agent general:"])(
+  "a child with no task label uses its visible role as the desktop title (%s)",
+  async (title) => {
+    titles[CHILD] = title;
+    history.replaceState(null, "", `/#/s/${CHILD}`);
+    mount();
+    await waitFor(() => expect(chat.headerTitle).toBe(""));
+    expect(document.documentElement.dataset.coddyDesktopSession).toBe(CHILD);
+    expect(document.documentElement.dataset.coddyDesktopTitle).toBe("general");
+    expect(chat.title).toBe(title || "Subagent general");
+  },
+);
+
 test("a child task label is header-only and leaves the browser title unchanged", async () => {
   titles[CHILD] = "agent general: Check Linux builds";
   holdChildWorkspace = true;
@@ -422,6 +439,10 @@ test("a child task label is header-only and leaves the browser title unchanged",
   mount();
   await waitFor(() => expect(chat.headerTitle).toBe("Check Linux builds"));
   expect(chat.title).toBe("agent general: Check Linux builds");
+  expect(document.documentElement.dataset.coddyDesktopSession).toBe(CHILD);
+  expect(document.documentElement.dataset.coddyDesktopTitle).toBe(
+    "Check Linux builds",
+  );
   expect(document.title).toBe("agent general: Check Linux builds");
   await act(async () =>
     answerChildWorkspace(json({ path: "/workspace/project" })),

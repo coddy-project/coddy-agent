@@ -22,6 +22,8 @@ import (
 	"github.com/EvilFreelancer/coddy-agent/internal/session"
 )
 
+type childMessageProviderKey struct{}
+
 type childMessageCall struct {
 	text  string
 	tools []llm.ToolDefinition
@@ -60,6 +62,10 @@ func (p childMessageProvider) Stream(ctx context.Context, msgs []llm.Message, to
 }
 
 func (s *subagentsHTTPState) startMessagingSubagent() error {
+	return s.startMessagingSubagentNamed("explore", nil)
+}
+
+func (s *subagentsHTTPState) startMessagingSubagentNamed(name string, configure func(*config.Config)) error {
 	if err := s.reset(); err != nil {
 		return err
 	}
@@ -70,15 +76,27 @@ func (s *subagentsHTTPState) startMessagingSubagent() error {
 		Models:    []config.ModelEntry{{Model: "openai/gpt-4o", MaxTokens: 100, Multimodal: true, Stream: &stream}},
 		Agent:     config.Agent{Model: "openai/gpt-4o"},
 	}
+	if configure != nil {
+		configure(cfg)
+	}
 	p := childMessageProvider{make(chan childMessageCall, 1), make(chan struct{}, 1)}
 	s.messageProvider = p
 	runner := func(ctx context.Context, st *session.State, prompt []acp.ContentBlock, sender acp.UpdateSender) (string, error) {
-		if st.GetID() != s.messageChild || st.Subagent() == nil {
+		if st.Subagent() == nil {
 			return "", fmt.Errorf("unexpected general prompt")
 		}
 		loop := agent.NewAgent(cfg, st, sender, slog.Default())
 		loop.SetSubagentRuntime(s.mgr)
-		loop.SetProviderFactory(func(llm.ProviderInput) (llm.Provider, error) { return p, nil })
+		provider := p
+		if v, ok := ctx.Value(childMessageProviderKey{}).(childMessageProvider); ok {
+			provider = v
+		}
+		loop.SetProviderFactory(func(in llm.ProviderInput) (llm.Provider, error) {
+			if in.Type == "acp" || in.Type == config.CursorProviderType {
+				return llm.NewProvider(in)
+			}
+			return provider, nil
+		})
 		return loop.Run(ctx, prompt)
 	}
 	s.mgr = session.NewManager(cfg, noopSender{}, runner, slog.Default(), s.root, &session.FileStore{Root: s.sessRoot})
@@ -89,7 +107,7 @@ func (s *subagentsHTTPState) startMessagingSubagent() error {
 		return err
 	}
 	s.sessionID, s.messageChild = parent.SessionID, session.NewSessionID()
-	if err := s.liveChildWithTaskNamed(s.messageChild); err != nil {
+	if err := s.liveMessagingChild(s.sessionID, s.messageChild, name, ""); err != nil {
 		return err
 	}
 	if err := s.waitForChildModel("initial task"); err != nil {
@@ -98,18 +116,58 @@ func (s *subagentsHTTPState) startMessagingSubagent() error {
 	return s.readDirectMessageTranscript()
 }
 
-func (s *subagentsHTTPState) liveChildWithTaskNamed(id string) error {
-	parentID := s.sessionID
+func (s *subagentsHTTPState) startNestedMessagingSubagent() error {
+	if err := s.startMessagingSubagentNamed("crossreview", nil); err != nil {
+		return err
+	}
+	// Keep the direct child and its task live as the grandchild's owner.
+	parentID := s.messageChild
+	s.messageChild = session.NewSessionID()
+	s.messageProvider = childMessageProvider{make(chan childMessageCall, 1), make(chan struct{}, 1)}
+	if err := s.liveMessagingChild(parentID, s.messageChild, "explore", ""); err != nil {
+		return err
+	}
+	if err := s.waitForChildModel("initial task"); err != nil {
+		return err
+	}
+	if task, err := s.mgr.OwnSubagentSteerTask(parentID, s.messageChild); err != nil || task != s.tasks[s.messageChild].taskID {
+		return fmt.Errorf("immediate parent cannot find the live reviewer: %q, %v", task, err)
+	}
+	if _, err := s.mgr.OwnSubagentSteerTask(s.sessionID, s.messageChild); err == nil {
+		return fmt.Errorf("root gained agent-tool steering of its grandchild")
+	}
+	return s.readDirectMessageTranscript()
+}
+
+func (s *subagentsHTTPState) nestedChildCannotBeResumed() error {
+	if err := s.getMessages(s.messageChild); err != nil {
+		return err
+	}
+	meta, _ := s.body["subagent"].(map[string]any)
+	if s.status != http.StatusOK || s.body["readOnly"] != true || meta["directMessage"] != false {
+		return fmt.Errorf("finished nested child must not offer a composer: %d %v", s.status, meta)
+	}
+	if err := s.sendChildMessage("do not resume"); err != nil {
+		return err
+	}
+	if s.status != http.StatusConflict || !strings.Contains(fmt.Sprint(s.body), "original parent") {
+		return fmt.Errorf("finished nested child unexpectedly accepted a message: %d %v", s.status, s.body)
+	}
+	return nil
+}
+
+func (s *subagentsHTTPState) liveMessagingChild(parentID, id, name, model string) error {
 	pool := bgtask.Default()
 	pool.SetSessionDir(parentID, s.sessionDir(parentID))
 	ctx, cancel := context.WithCancel(context.Background())
 	s.detachedStops = append(s.detachedStops, cancel)
-	task, err := pool.Launch(bgtask.Spec{SessionID: parentID, Kind: bgtask.KindAgent, CWD: s.root, Agent: &bgtask.AgentInfo{Name: "explore", SessionID: id}}, func(taskID string, _ io.Writer) (bgtask.Handle, error) {
-		_, err := s.mgr.CreateSubagentSession(ctx, session.SubagentSpec{ID: id, ParentSessionID: parentID, TaskID: taskID, Name: "explore", CWD: s.root, Mode: "agent", Tools: []string{"read"}, Depth: 1})
+	task, err := pool.Launch(bgtask.Spec{SessionID: parentID, Kind: bgtask.KindAgent, CWD: s.root, Agent: &bgtask.AgentInfo{Name: name, SessionID: id}}, func(taskID string, _ io.Writer) (bgtask.Handle, error) {
+		_, err := s.mgr.CreateSubagentSession(ctx, session.SubagentSpec{ID: id, ParentSessionID: parentID, TaskID: taskID, Name: name, CWD: s.root, Mode: "agent", Tools: []string{"read"}, Depth: s.depthFor(parentID), SelectedModelID: model, PermissionMode: "ask"})
 		if err != nil {
 			return nil, err
 		}
 		h := newBDDAgentHandle()
+		ctx := context.WithValue(ctx, childMessageProviderKey{}, s.messageProvider)
 		go func() {
 			defer h.finish()
 			defer s.mgr.RetireSubagentSession(id)
@@ -156,7 +214,8 @@ func (s *subagentsHTTPState) childReceivesSteering(text string) error {
 }
 
 func (s *subagentsHTTPState) checkChildMessage(status string) error {
-	if s.status != http.StatusAccepted || s.body["status"] != status || s.body["session_id"] != s.messageChild {
+	if s.status != http.StatusAccepted || s.body["status"] != status || s.body["session_id"] != s.messageChild ||
+		(status == "steered" && s.body["task_id"] != s.tasks[s.messageChild].taskID) {
 		return fmt.Errorf("child message answered %d: %v", s.status, s.body)
 	}
 	return nil
@@ -182,7 +241,7 @@ func (s *subagentsHTTPState) readDirectMessageTranscript() error {
 		return err
 	}
 	meta, _ := s.body["subagent"].(map[string]any)
-	if s.status != http.StatusOK || s.body["readOnly"] != true || meta["directMessage"] != true {
+	if s.status != http.StatusOK || s.body["readOnly"] != true || meta["directMessage"] != true || meta["parentSessionId"] != s.tasks[s.messageChild].parentID || meta["taskId"] != s.tasks[s.messageChild].taskID {
 		return fmt.Errorf("child transcript: status %d, readOnly %v, directMessage %v", s.status, s.body["readOnly"], meta["directMessage"])
 	}
 	return nil

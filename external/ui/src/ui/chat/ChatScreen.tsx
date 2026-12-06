@@ -291,7 +291,7 @@ export function ChatScreen(props: {
   // slot; a scheduled run or a job session (and a child without a sender)
   // keeps the read-only notice. directMessage is the server's own marker for
   // a child the route accepts text for - it is false on the runtime's own
-  // children (memory, the goal verifier) and on ACP-backed runs.
+  // children (memory, the goal verifier) and on unavailable runs.
   const subagentMessaging =
     childChat !== null &&
     childChat.directMessage === true &&
@@ -1117,6 +1117,9 @@ export function ChatScreen(props: {
       ? {
           backgroundTasksByToolCallId: props.backgroundTasksByToolCallId,
         }
+      : {}),
+    ...(props.backgroundTasks
+      ? { backgroundTasks: props.backgroundTasks }
       : {}),
     ...(props.backgroundNowMs !== undefined
       ? { backgroundNowMs: props.backgroundNowMs }

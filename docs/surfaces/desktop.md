@@ -157,8 +157,8 @@ key, so a Russian or any other layout answers the same keys as a US one.
 A row longer than the bar scrolls, and the tab you switch to is always brought into sight, so the
 chords stay usable however many chats are open.
 
-A tab is named after the conversation behind it, which the window reads from the session list. A
-chat that has not started yet is `New chat`.
+A tab follows the conversation header's title, including later changes. While the title loads, the
+session list supplies it when available. A chat that has not started yet is `New chat`.
 
 Ahead of the name each tab carries the state of its chat, the same mark the History list uses:
 
