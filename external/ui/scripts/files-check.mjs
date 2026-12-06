@@ -716,6 +716,23 @@ async function until(what, fn, timeout = 15000) {
   throw new Error(`timed out: ${what}`);
 }
 
+async function setReadOnly(win, enabled) {
+  await win.getByTestId("files-more").click();
+  const item = win.getByRole("menuitemcheckbox", {
+    name: /^(Read only|Только чтение)$/,
+  });
+  await item.waitFor();
+  if ((await item.getAttribute("aria-checked")) !== String(enabled)) {
+    await item.click();
+  } else {
+    await win.page().keyboard.press("Escape");
+  }
+}
+
+async function readPreview(win) {
+  await setReadOnly(win, true);
+}
+
 const composer = (page) => page.getByRole("textbox", { name: "Message" });
 
 async function sessionIdOf(page) {
@@ -1520,6 +1537,7 @@ async function scenarioViews() {
   await hit.waitFor({ timeout: 10000 });
   check("the filter finds a file in a folder nobody opened", true);
   await hit.click();
+  await readPreview(win);
   await win.locator('[data-file-line="2"] code').waitFor();
   check(
     "the file opens in a tab with its lines",
@@ -1574,7 +1592,7 @@ async function scenarioViews() {
     time: el.querySelectorAll("[data-testid=files-file] time").length,
   }));
   check(
-    "the file is its lines alone: no second name, no size or time, no buttons over it",
+    "the read-only file has no empty header, buttons, size or time",
     fileView.head === 0 &&
       fileView.buttons === 0 &&
       !fileView.size &&
@@ -1589,6 +1607,7 @@ async function scenarioViews() {
 
   // README: Markdown is its source, line by line, nothing rendered or loaded.
   await tree.getByText("README.md", { exact: true }).click();
+  await readPreview(win);
   await win
     .locator('[data-file-line="1"] code', { hasText: "# Demo workspace" })
     .waitFor();
@@ -1756,6 +1775,7 @@ async function scenarioViews() {
     .first()
     .click();
   await win.waitFor();
+  await readPreview(win);
   await until("the mentioned file at its line", () =>
     win.evaluate((el) => el.querySelector('[data-file-line="3"]') !== null),
   );
@@ -1965,6 +1985,7 @@ async function scenarioPhone(sid) {
   await p.page.goto(`${RELAY}/#/s/${sid}/files?path=src%2Fmain.go&line=7`);
   const win = p.page.getByTestId("files-view");
   await win.waitFor();
+  await readPreview(win);
   await win.locator('[data-file-line="7"]').waitFor({ timeout: 15000 });
   const geo = await sideways(p.page);
   check(
@@ -1993,6 +2014,7 @@ async function scenarioPhone(sid) {
     .getByTestId("files-tree")
     .getByText("README.md", { exact: true })
     .click();
+  await readPreview(win);
   await win
     .locator('[data-file-line="1"] code', { hasText: "# Demo workspace" })
     .waitFor();
@@ -2186,6 +2208,7 @@ async function scenarioCrossOrigin(sid) {
   });
   await x.page.goto(`${NODE}/#/s/${sid}/files?path=notes%2Fplan.md&line=2`);
   const win = x.page.getByTestId("files-view");
+  await readPreview(win);
   await win
     .locator('[data-file-line="1"] code', { hasText: "# Plan" })
     .waitFor({ timeout: 20000 });
@@ -2261,6 +2284,7 @@ async function scenarioWidths(sid) {
       ]);
       await w.page.goto(`${RELAY}/#/s/${sid}/files?path=src%2Fmain.go&line=7`);
       const win = w.page.getByTestId("files-view");
+      await readPreview(win);
       await win.locator('[data-file-line="7"]').waitFor({ timeout: 15000 });
       const geo = await w.page.evaluate(() => {
         const box = (sel) => {
@@ -2372,6 +2396,57 @@ async function scenarioWidths(sid) {
   }
 }
 
+/** Russian menu copy must fit with room on both sides at desktop and phone widths. */
+async function scenarioRussianMenu(sid) {
+  for (const width of [1280, 390]) {
+    const r = await openPage({ width, height: 844 });
+    await r.context.addCookies([
+      { name: "coddy_ui_lang", value: "ru", url: RELAY },
+    ]);
+    await r.page.goto(`${RELAY}/#/s/${sid}/files?path=src%2Fmain.go`);
+    const win = r.page.getByTestId("files-view");
+    await win.getByTestId("files-more").click();
+    const hidden = win.getByRole("menuitemcheckbox", { name: /скрыт/i });
+    await hidden.waitFor();
+    const geometry = await hidden.evaluate((item) => {
+      const menu = item.closest('[role="menu"]');
+      const text = [...item.childNodes].find(
+        (node) => node.nodeType === Node.TEXT_NODE && node.textContent.trim(),
+      );
+      if (!menu || !text) return null;
+      const range = document.createRange();
+      range.selectNodeContents(text);
+      const t = range.getBoundingClientRect(),
+        i = item.getBoundingClientRect(),
+        m = menu.getBoundingClientRect();
+      return {
+        label: text.textContent.trim(),
+        left: t.left - i.left,
+        right: i.right - t.right,
+        menuLeft: m.left,
+        menuRight: m.right,
+        viewport: innerWidth,
+        height: t.height,
+        itemHeight: i.height,
+      };
+    });
+    check(
+      `Russian hidden-files label and padding at ${width}px`,
+      !!geometry &&
+        geometry.label === "Показывать скрытые" &&
+        geometry.left >= 8 &&
+        geometry.right >= 8 &&
+        geometry.menuLeft >= 0 &&
+        geometry.menuRight <= geometry.viewport &&
+        geometry.height <= geometry.itemHeight,
+      JSON.stringify(geometry),
+    );
+    await win.getByTestId("files-more").click();
+    await win.getByRole("menu").waitFor({ state: "hidden" });
+    await r.context.close();
+  }
+}
+
 /**
  * The screenshots of the documentation and the pull request: the plain local
  * setup, no relay, at 1280 and 390 px.
@@ -2388,7 +2463,7 @@ async function scenarioShots() {
     ]) {
       await d.page.setViewportSize({ width, height });
       // A hash alone does not reload: the page starts over with nothing open.
-      await d.page.goto(`${SHOTS_NODE}/#/s/${sid}`);
+      await d.page.goto(`${SHOTS_NODE}/?lang=en#/s/${sid}`);
       await d.page.reload();
       await composer(d.page).waitFor();
       await show();
@@ -2418,9 +2493,39 @@ async function scenarioShots() {
       .getByText("README.md", { exact: true })
       .waitFor();
   });
+  await both("workspace-files-more", async () => {
+    await d.page.goto(
+      `${SHOTS_NODE}/?lang=en#/s/${sid}/files?path=src%2Fmain.go`,
+    );
+    const files = d.page.getByTestId("files-view");
+    await files.locator('[data-testid="files-line-editor"] textarea').waitFor();
+    await files.getByTestId("files-more").click();
+    await files.getByRole("menu").waitFor();
+  });
+  for (const [action, ready] of [
+    ["new-file", "files-entry-name"],
+    ["new-folder", "files-entry-name"],
+    ["rename", "files-entry-name"],
+    ["delete", "files-delete-confirm"],
+  ]) {
+    await both(`workspace-files-${action}`, async () => {
+      await d.page.goto(
+        `${SHOTS_NODE}/?lang=en#/s/${sid}/files?path=src%2Fmain.go`,
+      );
+      const files = d.page.getByTestId("files-view");
+      await files
+        .locator('[data-testid="files-line-editor"] textarea')
+        .waitFor();
+      await files.getByTestId("files-more").click();
+      await files.getByTestId(`files-${action}`).click();
+      await d.page.getByTestId(ready).waitFor();
+    });
+  }
   await d.page.setViewportSize({ width: 1280, height: 820 });
   await d.page.goto(`${SHOTS_NODE}/#/s/${sid}/files?path=README.md`);
+  await d.page.reload();
   const win = d.page.getByTestId("files-view");
+  await readPreview(win);
   await win
     .locator('[data-file-line="1"] code', { hasText: "# Demo workspace" })
     .waitFor();
@@ -2432,6 +2537,51 @@ async function scenarioShots() {
   await win.getByRole("tab", { name: "README.md" }).click();
   await d.page.waitForTimeout(800);
   await shoot(d.page, "workspace-files-window-dark-1280");
+  const editable = path.join(shotsWorkspace, "notes", "editable.txt");
+  fs.writeFileSync(editable, "alpha\nbeta\ngamma\n");
+  const loadingText = (url) =>
+    url.pathname.endsWith("/workspace/text") &&
+    url.searchParams.get("path_rel") === "notes/editable.txt" &&
+    url.searchParams.get("whole") === "1";
+  await d.page.route(loadingText, async () => {
+    // Keep the content pending while the static loading state is captured.
+  });
+  try {
+    await both("files-text-loading", async () => {
+      await d.page.goto(
+        `${SHOTS_NODE}/?lang=en#/s/${sid}/files?path=notes%2Feditable.txt`,
+      );
+      await d.page.getByTestId("files-content-placeholder").waitFor();
+    });
+  } finally {
+    await d.page.unroute(loadingText);
+  }
+  await both("files-text-editing", async () => {
+    fs.writeFileSync(editable, "alpha\nbeta\ngamma\n");
+    await d.page.goto(
+      `${SHOTS_NODE}/#/s/${sid}/files?path=notes%2Feditable.txt`,
+    );
+    const editorWindow = d.page.getByTestId("files-view");
+    const textarea = editorWindow.locator(
+      '[data-testid="files-line-editor"] textarea',
+    );
+    await textarea.waitFor();
+    await textarea.fill("alpha\nBETA\ngamma\n");
+    await until(
+      "the changed line is marked in the editor",
+      async () =>
+        (await editorWindow
+          .locator(".md-line-editor-hl-band.is-changed")
+          .count()) > 0,
+    );
+    await textarea.evaluate((element) => element.blur());
+    await until(
+      "the edit is saved for the screenshot",
+      () => fs.readFileSync(editable, "utf8") === "alpha\nBETA\ngamma\n",
+    );
+    await d.page.mouse.move(5, 5);
+  });
+  fs.rmSync(editable, { force: true });
   // One capture per renderer of the window: a picture, a sound. The PDF, the
   // SVG and the HTML page are captured by the formats scenario.
   for (const [file, name, ready] of [
@@ -2457,6 +2607,7 @@ async function scenarioShots() {
   await scenarioFormats(sid, { relay: false });
   await d.page.setViewportSize({ width: 390, height: 844 });
   await d.page.goto(`${SHOTS_NODE}/#/s/${sid}/files?path=src%2Fmain.go&line=7`);
+  await readPreview(win);
   await win.locator('[data-file-line="7"]').waitFor();
   await shoot(d.page, "workspace-files-window-dark-390");
   // A chat that runs in a linked worktree: the plate names it in the branch's tooltip.
@@ -2526,6 +2677,7 @@ async function scenarioShots() {
   await d.context.close();
   const l = await openPage({ throughRelay: false, theme: "light" });
   await l.page.goto(`${SHOTS_NODE}/#/s/${sid}/files?path=README.md`);
+  await readPreview(l.page.getByTestId("files-view"));
   await l.page
     .getByTestId("files-view")
     .locator('[data-file-line="1"] code', { hasText: "# Demo workspace" })
@@ -2581,6 +2733,38 @@ async function scenarioFormats(sid, { relay = true } = {}) {
 
   // Source: a comment over three lines is a comment on each.
   await open("src/doc.go");
+  const syntaxEditor = win.locator(
+    '[data-testid="files-line-editor"] textarea',
+  );
+  await syntaxEditor.waitFor({ timeout: 15000 });
+  const originalSource = await syntaxEditor.inputValue();
+  await syntaxEditor.fill(
+    originalSource.replace("this comment", "this changed comment"),
+  );
+  await until("the editor highlights the changed multiline comment", async () =>
+    win
+      .locator(".files-editor-syntax .hljs-comment", {
+        hasText: "this changed comment",
+      })
+      .count(),
+  );
+  const editorSyntax = await win.evaluate((el) => {
+    const syntax = el.querySelector(".files-editor-syntax");
+    const comment = [...syntax.querySelectorAll(".hljs-comment")].find((node) =>
+      node.textContent.includes("this changed comment"),
+    );
+    return {
+      color: getComputedStyle(comment).color,
+      text: getComputedStyle(syntax).color,
+    };
+  });
+  check(
+    label("typing updates the syntax-coloured multiline comment in the editor"),
+    editorSyntax.color !== editorSyntax.text,
+    JSON.stringify(editorSyntax),
+  );
+  await syntaxEditor.fill(originalSource);
+  await readPreview(win);
   await win.locator('[data-file-line="3"] code').waitFor();
   const comment = await win.evaluate((el) =>
     [2, 3].map(
@@ -2746,6 +2930,7 @@ async function scenarioFormats(sid, { relay = true } = {}) {
     (await item.getAttribute("aria-checked")) === "true",
   );
   await item.click();
+  await readPreview(win);
   await win
     .locator('[data-file-line="1"] code', { hasText: "<svg" })
     .waitFor({ timeout: 15000 });
@@ -2759,6 +2944,7 @@ async function scenarioFormats(sid, { relay = true } = {}) {
 
   // HTML: source first, the page from the menu, in a sandbox.
   await open("site/report.html");
+  await readPreview(win);
   await win
     .locator('[data-file-line="1"] code', { hasText: "<!DOCTYPE html>" })
     .waitFor({ timeout: 15000 });
@@ -2813,7 +2999,7 @@ async function scenarioFormats(sid, { relay = true } = {}) {
     JSON.stringify({ h1Color, ran, beacons }),
   );
   await capture("workspace-files-window-html-preview-dark-1280");
-  // Back to source, so the next run starts from the default.
+  // Read only selected the source reader above; changing renderers keeps that choice.
   await (await previewItem()).click();
   await win.locator('[data-file-line="1"]').waitFor();
 
@@ -2940,6 +3126,7 @@ async function scenarioLongFile(sid) {
   const l = await openPage();
   await l.page.goto(`${RELAY}/#/s/${sid}/files?path=docs%2Fchangelog.txt`);
   const win = l.page.getByTestId("files-view");
+  await readPreview(win);
   await win.locator('[data-file-line="1"]').waitFor({ timeout: 15000 });
   check(
     "a long file shows its first lines and no page buttons",
@@ -2974,6 +3161,368 @@ async function scenarioLongFile(sid) {
 }
 
 /**
+ * Editing a text file of the workspace: the seeded file opens in the Files
+ * window through the relay and opens whole in the line editor, a typed
+ * change saves itself after the pause, the bytes on disk carry it, and the
+ * line it changed is marked against the baseline.
+ */
+async function scenarioFileEditing(sid) {
+  const file = path.join(workspace, "notes", "editable.go");
+  fs.writeFileSync(file, "alpha\nbeta\ngamma\n");
+  const e = await openPage();
+  const win = e.page.getByTestId("files-view");
+  const editor = win.locator('[data-testid="files-line-editor"] textarea');
+  for (const width of [390, 1280]) {
+    let release;
+    const pending = new Promise((resolve) => (release = resolve));
+    const match = (url) =>
+      url.pathname.endsWith("/workspace/text") &&
+      url.searchParams.get("whole") === "1" &&
+      url.searchParams.get("path_rel") === "notes/editable.go";
+    await e.page.route(match, async (route) => {
+      await pending;
+      await route.continue();
+    });
+    await e.page.setViewportSize({ width, height: 844 });
+    await e.page.goto(
+      `${RELAY}/?lang=en#/s/${sid}/files?path=notes%2Feditable.go`,
+    );
+    if (width === 1280) await e.page.reload();
+    const placeholder = win.getByTestId("files-content-placeholder");
+    const geometry = () => win.locator(".files-file").boundingBox();
+    let before;
+    try {
+      await placeholder.waitFor({ timeout: 15000 });
+      before = await geometry();
+      check(
+        `file loading is static at ${width}px`,
+        (await placeholder.evaluate(
+          (el) => el.getAnimations({ subtree: true }).length,
+        )) === 0 && (await win.getByText(/^Loading…$/).count()) === 0,
+      );
+    } finally {
+      release();
+    }
+    await editor.waitFor({ timeout: 15000 });
+    await placeholder.waitFor({ state: "hidden" });
+    const after = await geometry();
+    check(
+      `file area stays put when loading finishes at ${width}px`,
+      before &&
+        after &&
+        ["x", "y", "width", "height"].every(
+          (key) => Math.abs(before[key] - after[key]) <= 1,
+        ),
+    );
+    await e.page.unroute(match);
+  }
+  check(
+    "the editor holds the file whole",
+    (await editor.inputValue()) === "alpha\nbeta\ngamma\n",
+  );
+  check(
+    "the read-only preview is out of the way",
+    (await win.locator(".files-file-body").evaluate((el) => el.hidden)) ===
+      true,
+  );
+  check(
+    "no editor header buttons or empty header bar",
+    (await win.locator(".files-file-head").count()) === 0 &&
+      (await win
+        .getByRole("button", { name: /^(Save|Done|Edit)$/ })
+        .count()) === 0,
+  );
+  await editor.focus();
+  await editor.evaluate((el) => el.setSelectionRange(6, 10));
+  await e.page.keyboard.insertText("BETA");
+  // The line the edit touched is marked against the baseline, in the gutter
+  // and in the band: a shape, not only a color.
+  await until("the changed line is marked", async () => {
+    const marks = await win.evaluate((el) => ({
+      gutter: el.querySelectorAll(".md-line-editor-gutter-line.is-changed")
+        .length,
+      bands: el.querySelectorAll(".md-line-editor-hl-band.is-changed").length,
+    }));
+    return marks.gutter >= 1 && marks.bands >= 1;
+  });
+  check("a changed line is marked in the gutter and the band", true);
+  // The autosave needs no key: the bytes on disk carry the edit.
+  let disk = "";
+  try {
+    await until(
+      "the autosave writes the file",
+      () => fs.readFileSync(file, "utf8") === "alpha\nBETA\ngamma\n",
+      8000,
+    );
+    disk = fs.readFileSync(file, "utf8");
+  } catch {
+    disk = fs.readFileSync(file, "utf8");
+  }
+  check(
+    "after the pause the file on disk carries the edit",
+    disk === "alpha\nBETA\ngamma\n",
+    JSON.stringify(disk),
+  );
+  check(
+    "the head says the draft was saved",
+    (await win.locator(".files-edit-state").innerText()).length > 0,
+  );
+  // Native undo must survive the completed autosave and write the original bytes.
+  await editor.press("Control+z");
+  await until(
+    "native undo restores the editor",
+    async () => (await editor.inputValue()) === "alpha\nbeta\ngamma\n",
+  );
+  await until(
+    "native undo restores the file bytes",
+    () => fs.readFileSync(file, "utf8") === "alpha\nbeta\ngamma\n",
+  );
+  await until(
+    "native undo clears both kinds of marks",
+    async () =>
+      (await win
+        .locator(
+          ".md-line-editor-hl-band.is-changed, .md-line-editor-gutter-line.is-changed",
+        )
+        .count()) === 0,
+  );
+  check("native undo after autosave restores bytes and marks", true);
+
+  // Include a wrapped line so continuation rows are measured too.
+  await editor.fill(`alpha\nbeta\ngamma\n${"wrapped words ".repeat(35)}\n`);
+  // Compare the editable field with its syntax mirror and gutter at page zoom.
+  for (const width of [1280, 390]) {
+    await e.page.setViewportSize({ width, height: 844 });
+    if (!(await editor.isVisible()))
+      await win.getByTestId("files-toggle-tree").click();
+    await editor.waitFor({ state: "visible" });
+    for (const zoom of [1, 1.25, 1.5, 2]) {
+      await e.page.evaluate((z) => {
+        document.documentElement.style.zoom = String(z);
+      }, zoom);
+      await e.page.waitForTimeout(300);
+      const layout = await win
+        .locator('[data-testid="files-line-editor"]')
+        .evaluate((root) => {
+          const ta = root.querySelector("textarea");
+          const mirror = root.querySelector(".files-editor-syntax");
+          const gutters = [
+            ...root.querySelectorAll(".md-line-editor-gutter-line"),
+          ];
+          const bands = [...root.querySelectorAll(".md-line-editor-hl-band")];
+          if (
+            !ta ||
+            !mirror ||
+            !gutters.length ||
+            gutters.length !== bands.length
+          )
+            return null;
+          const t = ta.getBoundingClientRect(),
+            m = mirror.getBoundingClientRect();
+          const rows = gutters.map((gutter, i) => {
+            const g = gutter.getBoundingClientRect(),
+              b = bands[i].getBoundingClientRect();
+            return Math.max(
+              Math.abs(g.top - b.top),
+              Math.abs(g.height - b.height),
+            );
+          });
+          const ts = getComputedStyle(ta),
+            ms = getComputedStyle(mirror);
+          return {
+            left: Math.abs(t.left - m.left),
+            top: Math.abs(t.top - m.top),
+            width: Math.abs(t.width - m.width),
+            row: Math.max(...rows),
+            continuation: root.querySelectorAll(".is-continuation").length,
+            typography: [
+              "fontFamily",
+              "fontSize",
+              "lineHeight",
+              "letterSpacing",
+              "paddingTop",
+              "paddingLeft",
+            ].every((key) => ts[key] === ms[key]),
+          };
+        });
+      check(
+        `editor layers align at ${width}px zoom ${zoom * 100}%`,
+        !!layout &&
+          layout.left <= 1 &&
+          layout.top <= 1 &&
+          layout.width <= 1 &&
+          layout.row <= 1 &&
+          layout.continuation > 0 &&
+          layout.typography,
+        JSON.stringify(layout),
+      );
+    }
+  }
+  await e.page.evaluate(() => {
+    document.documentElement.style.zoom = "";
+  });
+  await e.page.setViewportSize({ width: 1280, height: 820 });
+  await setReadOnly(win, true);
+  await win.locator('[data-file-line="1"]').waitFor({ timeout: 15000 });
+  check("Read only closes the editor", (await editor.count()) === 0);
+  await win.getByTestId("files-more").click();
+  check(
+    "Read only is checked for the active file",
+    (await win
+      .getByRole("menuitemcheckbox", { name: "Read only" })
+      .getAttribute("aria-checked")) === "true",
+  );
+  await e.page.keyboard.press("Escape");
+  await e.page.goto(`${RELAY}/#/s/${sid}/files?path=notes%2Fplan.md`);
+  await win.locator('[data-testid="files-line-editor"] textarea').waitFor();
+  await win.getByTestId("files-more").click();
+  check(
+    "a fresh file defaults to editable",
+    (await win
+      .getByRole("menuitemcheckbox", { name: "Read only" })
+      .getAttribute("aria-checked")) === "false",
+  );
+  await e.page.keyboard.press("Escape");
+  // A binary file never offers the action.
+  await e.page.goto(`${RELAY}/#/s/${sid}/files?path=assets%2Flogo.png`);
+  await win.locator(".files-image img").waitFor({ timeout: 15000 });
+  check(
+    "an image has no Edit action",
+    (await win.getByTestId("files-edit-start").count()) === 0,
+  );
+  check(
+    "no page errors while editing",
+    e.errors.length === 0,
+    e.errors.join(" | "),
+  );
+  fs.rmSync(file, { force: true });
+  // The deletion is an edit of the workspace; bring the git tree back.
+  spawnSync("git", ["checkout", "--", "notes/editable.go"], {
+    cwd: workspace,
+  });
+  await e.context.close();
+}
+
+/** Create, edit, rename and remove workspace entries through the Files menu. */
+async function scenarioFileCrud(sid) {
+  const c = await openPage();
+  const win = c.page.getByTestId("files-view");
+  const tree = win.getByTestId("files-tree");
+  const folder = path.join(workspace, "crud-browser");
+  const renamedFolder = path.join(workspace, "crud-browser-renamed");
+  const file = path.join(folder, "draft.txt");
+  const renamedFile = path.join(folder, "finished.txt");
+  const movedFile = path.join(renamedFolder, "finished.txt");
+  const content = "Created in Files\nSaved through the relay\n";
+  const menuAction = async (id) => {
+    await win.getByTestId("files-more").click();
+    await win.getByTestId(id).click();
+  };
+  const namedAction = async (id, name) => {
+    await menuAction(id);
+    await c.page.getByTestId("files-entry-name").fill(name);
+    await c.page.getByTestId("files-entry-submit").click();
+  };
+  const treeItem = (name) => tree.getByRole("treeitem", { name, exact: true });
+  const confirmDelete = async (accept) => {
+    await menuAction("files-delete");
+    const dialog = c.page.getByTestId("files-delete-confirm");
+    await dialog.waitFor();
+    await dialog
+      .getByRole("button", { name: accept ? /^Delete$/ : /^Cancel$/ })
+      .click();
+    await dialog.waitFor({ state: "hidden" });
+  };
+  try {
+    await c.page.goto(`${RELAY}/#/s/${sid}/files`);
+    await tree.waitFor();
+    await namedAction("files-new-folder", "crud-browser");
+    await until(
+      "the new folder is on disk",
+      () => fs.existsSync(folder) && fs.statSync(folder).isDirectory(),
+    );
+    await treeItem("crud-browser").waitFor();
+    check("a new folder appears in the tree and on disk", true);
+
+    await treeItem("crud-browser").click();
+    await namedAction("files-new-file", "draft.txt");
+    await until("the new file is on disk", () => fs.existsSync(file));
+    await treeItem("draft.txt").waitFor();
+    check(
+      "a new file appears in its folder and starts empty",
+      fs.readFileSync(file).length === 0,
+    );
+    await treeItem("draft.txt").click();
+    const editor = win.locator('[data-testid="files-line-editor"] textarea');
+    await editor.waitFor();
+    await editor.fill(content);
+    await until(
+      "the new file autosaves",
+      () => fs.readFileSync(file, "utf8") === content,
+    );
+    check("editing the new file autosaves its bytes", true);
+
+    await namedAction("files-rename", "finished.txt");
+    await until(
+      "the renamed file is on disk",
+      () => !fs.existsSync(file) && fs.existsSync(renamedFile),
+    );
+    await treeItem("finished.txt").waitFor();
+    check(
+      "renaming the file updates the tree and keeps its bytes",
+      (await treeItem("draft.txt").count()) === 0 &&
+        fs.readFileSync(renamedFile, "utf8") === content,
+    );
+
+    await treeItem("crud-browser").click();
+    await namedAction("files-rename", "crud-browser-renamed");
+    await until(
+      "the renamed folder is on disk",
+      () => !fs.existsSync(folder) && fs.existsSync(movedFile),
+    );
+    await treeItem("crud-browser-renamed").waitFor();
+    check(
+      "renaming the folder updates the tree and preserves its file",
+      (await treeItem("crud-browser").count()) === 0 &&
+        fs.readFileSync(movedFile, "utf8") === content,
+    );
+    await treeItem("crud-browser-renamed").click();
+    await treeItem("finished.txt").waitFor();
+    await treeItem("finished.txt").click();
+    await confirmDelete(false);
+    check(
+      "cancelling delete keeps the file on disk and in the tree",
+      fs.existsSync(movedFile) &&
+        (await treeItem("finished.txt").count()) === 1,
+    );
+    await confirmDelete(true);
+    await until(
+      "the confirmed file deletion reaches disk and tree",
+      async () =>
+        !fs.existsSync(movedFile) &&
+        (await treeItem("finished.txt").count()) === 0,
+    );
+    check("confirming delete removes the file from disk and tree", true);
+    await treeItem("crud-browser-renamed").click();
+    await confirmDelete(true);
+    await until(
+      "the empty folder is deleted from disk and tree",
+      async () =>
+        !fs.existsSync(renamedFolder) &&
+        (await treeItem("crud-browser-renamed").count()) === 0,
+    );
+    check("the empty folder is removed through the UI", true);
+    check(
+      "no page errors during Files CRUD",
+      c.errors.length === 0,
+      c.errors.join(" | "),
+    );
+  } finally {
+    await c.context.close();
+  }
+}
+
+/**
  * Tabs that do not fit a phone's strip scroll sideways with no arrows, an end
  * with more fades out, and the tab on show is in view.
  */
@@ -2991,6 +3540,7 @@ async function scenarioTabStrip(sid) {
     `${RELAY}/#/s/${sid}/files?path=${encodeURIComponent(files[0])}`,
   );
   const win = t.page.getByTestId("files-view");
+  await readPreview(win);
   await win.locator('[data-file-line="1"]').waitFor({ timeout: 15000 });
   for (const file of files.slice(1)) {
     await t.page.evaluate(
@@ -3592,10 +4142,13 @@ try {
   await scenarioPhone(sid);
   await scenarioTouch(sid);
   await scenarioLongFile(sid);
+  await scenarioFileEditing(sid);
+  await scenarioFileCrud(sid);
   await scenarioTabStrip(sid);
   await scenarioManyEdits(sid);
   await scenarioCrossOrigin(sid);
   await scenarioWidths(sid);
+  await scenarioRussianMenu(sid);
   await scenarioFormats(sid);
   // The edits are the folder's, not the chat's: once they are discarded, a
   // chat that writes nothing has none to show.

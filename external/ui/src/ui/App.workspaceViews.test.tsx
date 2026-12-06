@@ -15,6 +15,7 @@ import { initLocale } from "./i18n/i18n";
 import { t } from "./i18n/i18n";
 import { resetSettingsConfigForTests } from "./settings/settingsConfigStore";
 import { shellStackMaxWidthMediaQuery } from "./shellBreakpoint";
+import { clearFileEditingSessions } from "./files/fileEditing";
 import { forgetOpenFiles } from "./files/FilesView";
 
 /**
@@ -140,6 +141,20 @@ async function baseFetch(input: RequestInfo | URL, init?: RequestInit) {
       },
     });
   }
+  if (path.includes("/workspace/text") && path.includes("whole=1")) {
+    return json({
+      content: "first note\nsecond note",
+      charset: "utf-8",
+      newline: "lf",
+      bom: false,
+      final_newline: false,
+      edit_etag: '"v1"',
+      etag: '"v1"',
+      line_count: 2,
+      size_bytes: 22,
+      mod_time: "2026-10-05T12:00:00Z",
+    });
+  }
   if (path.includes("/workspace/text")) {
     return json({
       path_rel: "notes.txt",
@@ -158,6 +173,7 @@ const fetchMock = vi.fn(baseFetch);
 beforeEach(() => {
   resetSettingsConfigForTests();
   forgetOpenFiles();
+  clearFileEditingSessions();
   initLocale("en");
   localStorage.clear();
   Element.prototype.scrollIntoView = vi.fn();
@@ -272,7 +288,9 @@ test("the files open in a window over the chat, not in the dock, and Escape clos
 test("a files address opens the window on its file", async () => {
   mountAt(`#/s/${SID}/files?path=notes.txt&line=2`);
   const win = await screen.findByTestId("files-view");
-  await within(win).findByText("second note");
+  expect(
+    await within(win).findByRole("textbox", { name: t("files.edit.editor") }),
+  ).toHaveValue("first note\nsecond note");
   expect(within(win).getByRole("tab", { selected: true }).textContent).toBe(
     "notes.txt",
   );
@@ -394,17 +412,19 @@ test("the chat's folder arriving after a files address does not open the window 
   });
   mountAt(`#/s/${SID}/files?path=notes.txt&line=2`);
   const win = await screen.findByTestId("files-view");
-  await within(win).findByText("second note");
+  expect(
+    await within(win).findByRole("textbox", { name: t("files.edit.editor") }),
+  ).toHaveValue("first note\nsecond note");
   const textReads = () =>
     fetchMock.mock.calls.filter(([input]) =>
       String(input).includes("/workspace/text"),
     ).length;
-  expect(textReads()).toBe(1);
+  expect(textReads()).toBe(2);
   await act(async () => {
     answerContext!();
     await contextAnswered;
     await new Promise((r) => setTimeout(r, 30));
   });
   expect(screen.getByTestId("files-view")).toBe(win);
-  expect(textReads()).toBe(1);
+  expect(textReads()).toBe(2);
 });

@@ -2704,7 +2704,7 @@ export const messagesRu: Record<string, string> = {
   "files.link": "Ссылка: её содержимое не показывается",
   "files.close": "Закрыть файлы",
   "files.search": "Фильтр файлов",
-  "files.hidden": "Показывать скрытые файлы",
+  "files.hidden": "Показывать скрытые",
   "files.moreEntries": "Загрузить ещё файлы",
   "files.reload": "Перечитать",
   "files.download": "Скачать",
@@ -2713,6 +2713,29 @@ export const messagesRu: Record<string, string> = {
   "files.binary": "Превью недоступно. Файл можно скачать.",
   "files.pdfDownload":
     "Скачайте PDF, чтобы открыть его в программе для просмотра.",
+  "files.menu.readOnly": "Только чтение",
+  "files.menu.newFile": "Новый файл",
+  "files.menu.newFolder": "Новая папка",
+  "files.menu.rename": "Переименовать",
+  "files.menu.delete": "Удалить",
+  "files.entry.name": "Имя",
+  "files.entry.invalidName": "Введите простое имя без косых черт.",
+  "files.entry.newFile": "Новый файл",
+  "files.entry.newFolder": "Новая папка",
+  "files.entry.createInRoot": "Он будет создан в корне рабочей папки.",
+  "files.entry.createInFolder": "Он будет создан в папке {folder}.",
+  "files.entry.create": "Создать",
+  "files.entry.renameTitle": "Переименовать {name}",
+  "files.entry.renameDescription":
+    "Расположение не изменится, поменяется только имя.",
+  "files.entry.rename": "Переименовать",
+  "files.entry.deleteTitle": "Удалить {name}?",
+  "files.entry.deleteFile":
+    "Файл будет удалён из рабочей папки. Это действие нельзя отменить.",
+  "files.entry.deleteDirectory":
+    "Пустая папка будет удалена из рабочей папки. Это действие нельзя отменить.",
+  "files.entry.draftConflict":
+    "Не удалось сохранить черновик в открытом редакторе. Разрешите конфликт перед изменением файлов.",
   "files.wrap": "Перенос строк",
   "files.preview": "Просмотр",
   "files.htmlTooLarge":
@@ -2721,6 +2744,22 @@ export const messagesRu: Record<string, string> = {
     "Превью изображения недоступно или превышает 20 МБ. Скачайте оригинал.",
   "files.actualSize": "Исходный размер",
   "files.fit": "Вписать изображение",
+  "files.edit.start": "Редактировать",
+  "files.edit.done": "Готово",
+  "files.edit.save": "Сохранить",
+  "files.edit.reloadLatest": "Загрузить новейшую версию",
+  "files.edit.editor": "Редактор файла",
+  "files.edit.dirty": "Несохранённые изменения",
+  "files.edit.saving": "Сохранение…",
+  "files.edit.savedAt": "Сохранено в {time}",
+  "files.edit.conflict":
+    "Файл изменился на диске. Черновик хранится в памяти; загрузка новейшей версии его удалит.",
+  "files.edit.encodeError":
+    "Этот текст нельзя записать в кодировке файла ({charset}). Измените текст, чтобы продолжить.",
+  "files.edit.saveError": "Не удалось сохранить: {error}",
+  "files.edit.tooLarge": "Файл слишком большой для редактирования.",
+  "files.edit.notUniform":
+    "В файле смешаны концы строк или он не декодируется, поэтому он доступен только для чтения.",
   "image.menu": "Изображение",
   "image.copy": "Копировать изображение",
   "image.save": "Сохранить изображение",

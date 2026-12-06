@@ -206,6 +206,169 @@ export async function readWholeText(
   return lines.join("\n");
 }
 
+/** One pinned whole read of a text file, canonical LF content. */
+export interface WholeTextExact {
+  content: string;
+  charset: string;
+  newline: "lf" | "crlf" | "cr";
+  bom: boolean;
+  final_newline: boolean;
+  line_count: number;
+  size_bytes: number;
+  mod_time: string;
+  etag: string;
+  edit_etag: string;
+}
+
+/** What a write answers: object `coddy.workspace_text`. */
+export interface WorkspaceTextWritten {
+  object?: string;
+  path_rel: string;
+  edit_etag: string;
+  etag: string;
+  mod_time: string;
+  size_bytes: number;
+  charset: string;
+  newline: "lf" | "crlf" | "cr";
+  bom: boolean;
+  final_newline: boolean;
+  unchanged?: boolean;
+  content?: string;
+}
+
+/**
+ * Reads a text file whole as one pinned snapshot (`whole=1`), decoded to
+ * UTF-8 with its content canonicalized to LF. The strong `edit_etag` is the
+ * precondition of every write of this snapshot. 413 answers a file over the
+ * editing budget, 422 undecodable text or mixed newline conventions, 409 a
+ * file replaced while it was read.
+ */
+export function readWholeTextExact(
+  id: string,
+  path: string,
+  signal?: AbortSignal,
+): Promise<WholeTextExact> {
+  return readJson(workspaceUrl(id, "text", path) + "&whole=1", {
+    signal: signal ?? null,
+  });
+}
+
+/** The JSON body of a write, also what a keepalive save sends verbatim. */
+export interface WorkspaceTextWriteBody {
+  path_rel: string;
+  content: string;
+  edit_etag: string;
+  newline: "lf" | "crlf" | "cr";
+  bom: boolean;
+  final_newline: boolean;
+}
+
+export const WORKSPACE_TEXT_KEEPALIVE_BODY_BUDGET_BYTES = 60 * 1024;
+
+export function workspaceTextWriteBodyBytes(
+  body: WorkspaceTextWriteBody,
+): number {
+  return new TextEncoder().encode(JSON.stringify(body)).byteLength;
+}
+
+export function writeTextFileBody(
+  path: string,
+  content: string,
+  snap: Pick<WholeTextExact, "edit_etag" | "newline" | "bom" | "final_newline">,
+): WorkspaceTextWriteBody {
+  return {
+    path_rel: path,
+    content,
+    edit_etag: snap.edit_etag,
+    newline: snap.newline,
+    bom: snap.bom,
+    final_newline: snap.final_newline,
+  };
+}
+
+/**
+ * Writes an edited text file back, optimistic-concurrency checked on the
+ * strong edit ETag of the snapshot the content was edited from. 409 is a
+ * version or format conflict, 422 an unrepresentable character, 413 an
+ * over-limit body. `unchanged` in the answer marks the idempotent retry the
+ * server answered without rewriting.
+ */
+export function writeTextFile(
+  id: string,
+  body: WorkspaceTextWriteBody,
+  signal?: AbortSignal,
+): Promise<WorkspaceTextWritten> {
+  return readJson(workspaceUrl(id, "text", ""), {
+    method: "PUT",
+    signal: signal ?? null,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+}
+
+/** One workspace entry mutation: create, rename within its folder, or delete. */
+export interface WorkspaceEntryMutation {
+  action: "create" | "rename" | "delete";
+  kind: "file" | "directory";
+  path_rel: string;
+  new_name?: string;
+}
+
+/**
+ * Mutates one workspace entry. Any 2xx answer is success. `path_rel` is the
+ * full target for create and delete, and the existing entry for rename;
+ * `new_name` is a sibling name, never a path.
+ */
+export async function mutateWorkspaceEntry(
+  id: string,
+  mutation: WorkspaceEntryMutation,
+  signal?: AbortSignal,
+): Promise<void> {
+  const res = await resourceRequest(workspaceUrl(id, "entry", ""), {
+    method: "POST",
+    signal: signal ?? null,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(mutation),
+  });
+  if (res.ok) return;
+  const body = (await res.json().catch(() => null)) as {
+    error?: { message?: string };
+  } | null;
+  throw new HttpError(body?.error?.message || `HTTP ${res.status}`, res.status);
+}
+
+/**
+ * Best-effort save on page unload: the same PUT with `keepalive`, whose body
+ * must fit the browser budget (64 KiB shared). Returns false when it does
+ * not fit; nothing is sent then.
+ */
+export function writeTextFileKeepalive(
+  id: string,
+  body: WorkspaceTextWriteBody,
+): boolean {
+  const payload = JSON.stringify(body);
+  if (
+    new TextEncoder().encode(payload).byteLength >
+    WORKSPACE_TEXT_KEEPALIVE_BODY_BUDGET_BYTES
+  )
+    return false;
+  const path = workspaceUrl(id, "text", "");
+  const init: RequestInit = {
+    method: "PUT",
+    keepalive: true,
+    credentials: "same-origin",
+    headers: { "Content-Type": "application/json" },
+    body: payload,
+  };
+  const remote = remoteApiRequest(path, init);
+  try {
+    void fetch(remote?.url ?? path, remote?.init ?? init).catch(() => {});
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export async function mediaUrl(
   id: string,
   path: string,

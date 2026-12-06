@@ -1617,13 +1617,27 @@ do not fit scroll sideways with the wheel or a swipe, and the tab on show is bro
 into view.
 
 An open file is its content and nothing over it: the tab names it, so the window shows
-no second name, no size or time and no switch of views over the file. Text files show
+no second name, no size or time and no switch of views over the file. The read preview shows
 numbered line windows, a line's number level with its text; a line an address or a
-link names is scrolled to, not marked, since for now a file is only read. A long file
+link names is scrolled to, not marked. A long file
 scrolls through without the old 512 KiB file limit: the next lines are read as you near
 the end of those on screen, so there are no pages to click. Markdown is text like any other: its source, line by line, so a
 picture or HTML in it is a line to read and nothing is loaded or run. Raster images
 have fit and actual size controls; images above 20 MiB remain downloadable.
+
+While a file loads, static placeholder rows fill its content area without moving the tabs or tree. Editable source text opens directly in the editor. Syntax highlighting updates as you type. Large files use an unwrapped editor that draws gutter marks only for visible lines. The gutter and line band mark differences from the text loaded when you opened the editor. Reverting a line removes its mark. Autosave waits about 800 ms after you stop typing and saves one revision at a time. Use `Ctrl+Z` or `Cmd+Z` to undo, or **Read only** in the `⋯` menu to return to the preview. Drafts survive switching files within the page but are not stored across page reloads.
+
+If the file changes elsewhere, the editor keeps your draft and offers to reload the latest version. Reloading replaces the draft. The editor preserves the charset, BOM and uniform LF, CRLF or CR line endings. Mixed line endings, unsupported encodings and binary content are not editable. The limit is 4 MiB both on disk and in decoded UTF-8, and 50,000 logical lines. Switch from an HTML or SVG rendering to source to edit it. Canvas and board views are not text editors.
+
+Use **New file** or **New folder** in the `⋯` menu to create an entry in the selected folder, or at the workspace root if no folder is selected. Select an entry in the tree before using **Rename** or **Delete** in the `⋯` menu. Rename keeps the entry in the same folder and never replaces an existing entry. Delete requires confirmation. You can rename or delete editable text files and can delete folders only when they are empty.
+
+![A text file being edited in the Files window, with changed lines marked in the gutter and line band](../assets/web-ui/files-text-editing-dark-1280.png)
+
+*Editing source text in the Files window, with changed-line marks*
+
+![The Files window on a phone while editing text, with changed lines marked in the gutter and line band](../assets/web-ui/files-text-editing-dark-390.png)
+
+*Editing source text on a phone with changed-line marks*
 
 A right click on a picture (a long press on a touch screen) opens a menu with **Copy
 image** and **Save image**, here and everywhere else the web UI shows a picture: an

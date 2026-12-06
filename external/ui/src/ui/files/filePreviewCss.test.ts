@@ -10,6 +10,11 @@ function rule(selector: string): string {
   return m![1]!;
 }
 
+test("the hidden file body stays hidden even when the frame uses flex", () => {
+  expect(rule(".files-file-body--frame")).toMatch(/display:\s*flex\s*;/);
+  expect(rule(".files-file-body[hidden]")).toMatch(/display:\s*none\s*;/);
+});
+
 // A line's number and its text are one line box: one monospaced font, one
 // size, one line height, set on the block and taken by both. The code element
 // inherits it rather than the browser's own monospace, whose size and line
