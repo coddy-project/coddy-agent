@@ -7,6 +7,7 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
+import { stylesPartial } from "../../stylesSource";
 import { I18nProvider } from "../i18n/I18nProvider";
 import { initLocale } from "../i18n/i18n";
 
@@ -122,6 +123,28 @@ describe("AuthGate", () => {
     },
   );
 
+  it("leaves just the form gap on either side of the remember row", async () => {
+    respond = () => jsonResponse(200, { login_required: true });
+    const style = document.createElement("style");
+    style.textContent = stylesPartial("screens/auth");
+    document.head.append(style);
+    try {
+      renderGate();
+      const checkbox = await screen.findByRole("checkbox");
+      const row = checkbox.closest("label")!;
+      const submit = screen.getByRole("button", { name: "Sign in" });
+      expect(row.previousElementSibling).toContainElement(
+        screen.getByLabelText("Password"),
+      );
+      expect(row.nextElementSibling).toBe(submit);
+      expect(getComputedStyle(row).marginTop).toBe("0px");
+      expect(getComputedStyle(row).marginBottom).toBe("0px");
+      expect(getComputedStyle(submit).marginTop).toBe("0px");
+    } finally {
+      style.remove();
+    }
+  });
+
   it("renders the app once the browser is signed in", async () => {
     respond = () =>
       jsonResponse(200, {
@@ -210,6 +233,10 @@ describe("SignInScreen under external sign-in", () => {
     expect(screen.queryByLabelText("Backup code")).not.toBeInTheDocument();
     expect(screen.queryByTestId("telegram-note")).not.toBeInTheDocument();
     expect(document.querySelector(".auth-enrollment-qr")).toBeNull();
+    expect(screen.getByTestId("auth-wordmark")).toHaveTextContent(
+      "Coddy agent",
+    );
+    expect(screen.queryByRole("img")).not.toBeInTheDocument();
     // The only call a screen like this may make is the state read itself.
     expect(seen).toEqual([{ url: "/coddy/auth/me", body: undefined }]);
   });
@@ -694,35 +721,15 @@ describe("SignInScreen", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("set-password");
   });
 
-  it("shows the wordmark, which is where the product name now lives", async () => {
+  it("shows the product name as plain text instead of an image", async () => {
     respond = () =>
       jsonResponse(200, { login_required: true, authenticated: false });
     renderGate();
     await screen.findByTestId("sign-in-screen");
-    const logo = screen.getByRole("img", { name: "Coddy agent" });
-    // Vite inlines both wordmarks, so the one screen a browser sees before it
-    // has any credential paints without a second request.
-    expect(logo.getAttribute("src") ?? "").toMatch(/^data:image\/svg\+xml/);
-  });
-
-  it("takes the light wordmark on the light theme", async () => {
-    document.documentElement.dataset.theme = "light";
-    respond = () =>
-      jsonResponse(200, { login_required: true, authenticated: false });
-    renderGate();
-    await screen.findByTestId("sign-in-screen");
-    const light = screen.getByRole("img", { name: "Coddy agent" });
-    const lightSrc = light.getAttribute("src") ?? "";
-    cleanup();
-
-    document.documentElement.dataset.theme = "dark";
-    resetAuthStateForTests();
-    renderGate();
-    await screen.findByTestId("sign-in-screen");
-    const darkSrc =
-      screen.getByRole("img", { name: "Coddy agent" }).getAttribute("src") ??
-      "";
-    expect(lightSrc).not.toBe(darkSrc);
+    const wordmark = screen.getByTestId("auth-wordmark");
+    expect(wordmark.tagName).toBe("DIV");
+    expect(wordmark).toHaveTextContent("Coddy agent");
+    expect(screen.queryByRole("img")).not.toBeInTheDocument();
   });
 
   it("will not submit an empty form", async () => {
@@ -765,4 +772,26 @@ describe("SignInScreen after a Telegram Mini App sign-in", () => {
     expect(document.querySelector("form")).toBeNull();
     expect(screen.getByRole("link").getAttribute("target")).toBe("_blank");
   });
+});
+
+it("keeps login password visibility across remounts", async () => {
+  respond = () =>
+    jsonResponse(200, { login_required: true, authenticated: false });
+  const first = renderGate();
+  await screen.findByTestId("sign-in-screen");
+  expect(screen.getByLabelText("Password")).toHaveAttribute("type", "password");
+  fireEvent.click(screen.getByRole("button", { name: "Show password" }));
+  expect(screen.getByLabelText("Password")).toHaveAttribute("type", "text");
+  first.unmount();
+  renderGate();
+  await screen.findByTestId("sign-in-screen");
+  expect(screen.getByLabelText("Password")).toHaveAttribute("type", "text");
+  fireEvent.click(screen.getByRole("button", { name: "Hide password" }));
+});
+
+it("binds the sign-in wordmark color to the theme text token", () => {
+  const css = stylesPartial("screens/auth");
+  expect(css.match(/\.auth-wordmark\s*\{[^}]*\}/)?.[0]).toMatch(
+    /color:\s*var\(--text\)/,
+  );
 });

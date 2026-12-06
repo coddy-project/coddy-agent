@@ -676,6 +676,7 @@
 }
 
 .md-line-editor-gutter-line {
+  position: relative;
   height: var(
     --md-editor-line-px,
     calc(var(--md-editor-fs) * var(--md-editor-lh))
@@ -747,6 +748,28 @@
 
 .md-line-editor-hl-line.is-current {
   background: mix-text(7%);
+}
+
+/* A line edited against the file on disk: the band is tinted through the
+   theme's accent, and the gutter carries a narrow bar before the number, so
+   the mark is a shape and never the color alone. */
+.md-line-editor-hl-band.is-changed {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+}
+
+.md-line-editor-hl-band.is-changed.is-current {
+  background: color-mix(in srgb, var(--accent) 24%, transparent);
+}
+
+.md-line-editor-gutter-line.is-changed::before {
+  content: "";
+  position: absolute;
+  inset-inline-start: 0;
+  top: 2px;
+  bottom: 2px;
+  width: 3px;
+  border-radius: 1px;
+  background: var(--accent);
 }
 
 .md-line-editor-measure {

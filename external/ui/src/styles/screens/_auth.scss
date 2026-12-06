@@ -21,8 +21,8 @@
   background: var(--bg);
 }
 
-/* The logo stands above the card, not inside it: it belongs to the product, and
-   the card belongs to the one thing being asked. */
+/* The product name stands above the card, not inside it: it belongs to the
+   product, and the card belongs to the one thing being asked. */
 .auth-shell {
   width: min(380px, 100%);
   display: flex;
@@ -44,13 +44,15 @@
   box-shadow: var(--coddy-glass-panel-shadow);
 }
 
-/* The wordmark is the heading of the page, above the card. The aspect ratio of
-   the 188x56 artwork fixes its height, so nothing below it moves while the
-   image decodes. */
-.auth-logo {
-  width: min(240px, 72%);
-  height: auto;
-  aspect-ratio: 188 / 56;
+/* The product name stands above the card and follows the active theme. */
+.auth-wordmark {
+  margin: 0;
+  color: var(--text);
+  font-size: 1.75rem;
+  font-weight: 650;
+  letter-spacing: -0.035em;
+  line-height: 1.2;
+  text-align: center;
 }
 
 .auth-title {
@@ -99,6 +101,10 @@
     box-shadow 120ms ease;
 }
 
+.auth-field .settings-secret-input > .auth-input {
+  padding-right: 44px;
+}
+
 .auth-input:focus {
   outline: none;
   border-color: color-mix(in srgb, var(--accent) 55%, transparent);
@@ -124,7 +130,7 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  margin: -4px 0 4px;
+  margin: 0;
   color: var(--muted);
   font-size: 13px;
   line-height: 1.4;
@@ -152,6 +158,10 @@
     background 120ms ease,
     border-color 120ms ease,
     transform 80ms ease;
+}
+
+.auth-remember + .auth-submit {
+  margin-top: 0;
 }
 
 .auth-submit:hover:not(:disabled) {

@@ -122,8 +122,11 @@ type Turn struct {
 	Permission *Permission `json:"permission,omitempty"`
 	// ClientRequest sends a request of this method to the client before the
 	// text and adds "client: <error message or ok>" to the text.
-	ClientRequest string   `json:"client_request,omitempty"`
-	Text          []string `json:"text,omitempty"`
+	ClientRequest string `json:"client_request,omitempty"`
+	// ClientRequestParams are the JSON-RPC params for ClientRequest. When
+	// empty, the request carries {"sessionId": <id>} as before.
+	ClientRequestParams json.RawMessage `json:"client_request_params,omitempty"`
+	Text                []string        `json:"text,omitempty"`
 	// Echo answers with "echo: " and the prompt's text blocks joined.
 	Echo bool `json:"echo,omitempty"`
 	// Env adds "<NAME>=<value>" lines for these variables of the agent's
@@ -199,9 +202,12 @@ type Tool struct {
 
 // Permission is the request a turn sends the client.
 type Permission struct {
-	Title   string   `json:"title"`
-	Kind    string   `json:"kind,omitempty"`
-	Content string   `json:"content,omitempty"`
+	Title   string `json:"title"`
+	Kind    string `json:"kind,omitempty"`
+	Content string `json:"content,omitempty"`
+	// Command is the shell command the request is about, carried as the
+	// call's rawInput.command the way agents name it.
+	Command string   `json:"command,omitempty"`
 	Options []Option `json:"options"`
 }
 
@@ -883,13 +889,17 @@ func (a *agent) prompt(m message, t Turn, cancelled <-chan struct{}) {
 	}
 	var lines []string
 	if t.Permission != nil {
+		call := map[string]interface{}{
+			"toolCallId": "perm-1", "title": t.Permission.Title, "kind": t.Permission.Kind, "status": "pending",
+			"content": []map[string]interface{}{{"type": "content", "content": map[string]string{"type": "text", "text": t.Permission.Content}}},
+		}
+		if t.Permission.Command != "" {
+			call["rawInput"] = map[string]string{"command": t.Permission.Command}
+		}
 		answer := a.request("session/request_permission", map[string]interface{}{
 			"sessionId": s.id,
-			"toolCall": map[string]interface{}{
-				"toolCallId": "perm-1", "title": t.Permission.Title, "kind": t.Permission.Kind, "status": "pending",
-				"content": []map[string]interface{}{{"type": "content", "content": map[string]string{"type": "text", "text": t.Permission.Content}}},
-			},
-			"options": t.Permission.Options,
+			"toolCall":  call,
+			"options":   t.Permission.Options,
 		})
 		var res struct {
 			Outcome struct {
@@ -905,15 +915,32 @@ func (a *agent) prompt(m message, t Turn, cancelled <-chan struct{}) {
 		}
 	}
 	if t.ClientRequest != "" {
-		answer := a.request(t.ClientRequest, map[string]interface{}{"sessionId": s.id})
+		var params interface{} = map[string]interface{}{"sessionId": s.id}
+		if len(t.ClientRequestParams) > 0 && string(t.ClientRequestParams) != "null" {
+			var obj map[string]interface{}
+			if err := json.Unmarshal(t.ClientRequestParams, &obj); err == nil {
+				params = obj
+			}
+		}
+		answer := a.request(t.ClientRequest, params)
 		var res struct {
 			Error *struct {
 				Message string `json:"message"`
 			} `json:"error"`
+			Outcome json.RawMessage `json:"outcome"`
 		}
 		_ = json.Unmarshal(answer, &res)
 		if res.Error != nil {
 			lines = append(lines, "client: "+res.Error.Message)
+		} else if len(res.Outcome) > 0 {
+			var nested struct {
+				Outcome string `json:"outcome"`
+			}
+			if json.Unmarshal(res.Outcome, &nested) == nil && nested.Outcome != "" {
+				lines = append(lines, "client: "+nested.Outcome)
+			} else {
+				lines = append(lines, "client: ok")
+			}
 		} else {
 			lines = append(lines, "client: ok")
 		}

@@ -726,6 +726,12 @@ async function searchOnSystem(browser, c, where) {
   const at = (hash) => `${BASE}/?lang=${c.lang}#${hash}`;
   await inContext(browser, c, headers, async (ctx) => {
     const asked = [];
+    // The drawer can appear before its search field is enabled. Exercise the
+    // fresh-page shortcut while configuration is still loading.
+    await ctx.route("**/coddy/config/schema", async (route) => {
+      await sleep(1000);
+      await route.continue();
+    });
     await ctx.route(SYSTEM_CHUNK, async (route) => {
       asked.push(route.request().url());
       await sleep(CHUNK_HELD_MS);

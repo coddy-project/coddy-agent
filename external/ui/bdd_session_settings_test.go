@@ -9,14 +9,16 @@ import (
 	"github.com/cucumber/godog"
 )
 
-// The composer's mode, model and level follow the session on screen: that is
-// App behaviour, asserted in Vitest against a stubbed server that applies a
-// prompt's mode, model and level the way the real one does; each step names
-// the test.
+// Vitest checks the composer's new-chat preferences and stored session
+// settings against a stub that applies the prompt settings. Each step names
+// its test.
 func TestWebUISessionSettingsFeature(t *testing.T) {
 	const file = "src/ui/App.settingsPerSession.test.tsx"
 	steps := []string{
-		"a new chat starts in Agent mode, not in the mode of the chat just left",
+		"a new chat keeps Plan and the reasoning level picked in an existing session",
+		"a new chat keeps Ask and the reasoning level picked in an existing session",
+		"a new chat keeps Agent and the reasoning level picked in an existing session",
+		"the picked mode survives reopening the app and viewing another session",
 		"a mode picked on the start page creates the chat in that mode",
 		"a prompt sent while the opened session's settings are read carries nothing of the previous session",
 		"a mode picked in a session is sent with its next prompt, and stays in that session",

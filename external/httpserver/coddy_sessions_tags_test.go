@@ -572,6 +572,24 @@ func TestReorderPinsRefusesWhatIsNotAPin(t *testing.T) {
 	}
 }
 
+func TestSessionMessagesIncludesEmptyTitleForUntitledSession(t *testing.T) {
+	srv, mgr, store := bulkDeleteServer(t)
+	id := storeSession(t, mgr, store, "")
+	req := httptest.NewRequest(http.MethodGet, "/coddy/sessions/"+id+"/messages", nil)
+	rec := httptest.NewRecorder()
+	srv.mux.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status %d body %s", rec.Code, rec.Body.String())
+	}
+	var body map[string]interface{}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if got := body["title"]; got != "" {
+		t.Fatalf("transcript title = %#v, want an empty string", got)
+	}
+}
+
 func TestSessionMessagesSayWhenTheSessionIsArchived(t *testing.T) {
 	srv, mgr, store := bulkDeleteServer(t)
 	id := storeSession(t, mgr, store, "question")

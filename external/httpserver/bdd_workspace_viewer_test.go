@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -26,6 +27,7 @@ func TestWorkspaceViewerFeature(t *testing.T) {
 			var data []byte
 			var status int
 			var media string
+			var editingSnapshot map[string]any
 			sc.Before(func(ctx context.Context, _ *godog.Scenario) (context.Context, error) { return ctx, s.reset() })
 			sc.After(func(ctx context.Context, _ *godog.Scenario, _ error) (context.Context, error) {
 				s.close()
@@ -49,6 +51,34 @@ func TestWorkspaceViewerFeature(t *testing.T) {
 				return err
 			}
 			sc.Step(`^a file viewer server with a workspace$`, s.startServer)
+			entryRequest := func(action, kind, path, newName string) error {
+				body, err := json.Marshal(map[string]string{"action": action, "kind": kind, "path_rel": path, "new_name": newName})
+				if err != nil {
+					return err
+				}
+				if err = request("POST", "entry", string(body), nil); err != nil {
+					return err
+				}
+				if status != 200 {
+					return fmt.Errorf("entry status %d: %s", status, data)
+				}
+				return nil
+			}
+			sc.Step(`^I create a workspace (directory|file) "([^"]+)"$`, func(kind, path string) error { return entryRequest("create", kind, path, "") })
+			sc.Step(`^I rename workspace file "([^"]+)" to "([^"]+)"$`, func(path, name string) error {
+				if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+					return godog.ErrSkip
+				}
+				return entryRequest("rename", "file", path, name)
+			})
+			sc.Step(`^I delete workspace (directory|file) "([^"]+)"$`, func(kind, path string) error { return entryRequest("delete", kind, path, "") })
+			sc.Step(`^the workspace entry "([^"]+)" is absent$`, func(path string) error {
+				_, err := os.Lstat(filepath.Join(s.workspace, filepath.FromSlash(path)))
+				if os.IsNotExist(err) {
+					return nil
+				}
+				return fmt.Errorf("entry exists or cannot be checked: %v", err)
+			})
 			sc.Step(`^a workspace file "([^"]+)" containing "([^"]*)"$`, func(path, content string) error {
 				if err := os.MkdirAll(filepath.Dir(filepath.Join(s.workspace, path)), 0o755); err != nil {
 					return err
@@ -140,6 +170,48 @@ func TestWorkspaceViewerFeature(t *testing.T) {
 				}
 				if page.Next != offset || !page.More {
 					return fmt.Errorf("unexpected page: %s", data)
+				}
+				return nil
+			})
+			sc.Step(`^I read the file "([^"]+)" whole for editing$`, func(path string) error {
+				if err := request("GET", "text?path_rel="+url.QueryEscape(path)+"&whole=1", "", nil); err != nil {
+					return err
+				}
+				if status != 200 {
+					return fmt.Errorf("whole read status %d: %s", status, data)
+				}
+				return json.Unmarshal(data, &editingSnapshot)
+			})
+			sc.Step(`^I save the file "([^"]+)" as "([^"]*)" using that snapshot$`, func(path, content string) error {
+				if editingSnapshot == nil {
+					return fmt.Errorf("no editing snapshot")
+				}
+				body, err := json.Marshal(map[string]any{
+					"path_rel":      path,
+					"content":       gherkinText(content),
+					"edit_etag":     editingSnapshot["edit_etag"],
+					"newline":       editingSnapshot["newline"],
+					"bom":           editingSnapshot["bom"],
+					"final_newline": editingSnapshot["final_newline"],
+				})
+				if err != nil {
+					return err
+				}
+				if err := request("PUT", "text", string(body), map[string]string{"Content-Type": "application/json"}); err != nil {
+					return err
+				}
+				if status != 200 {
+					return fmt.Errorf("save status %d: %s", status, data)
+				}
+				return nil
+			})
+			sc.Step(`^the workspace file "([^"]+)" contains "([^"]*)"$`, func(path, want string) error {
+				data, err := os.ReadFile(filepath.Join(s.workspace, filepath.FromSlash(path)))
+				if err != nil {
+					return err
+				}
+				if string(data) != gherkinText(want) {
+					return fmt.Errorf("workspace file contains %q, want %q", data, gherkinText(want))
 				}
 				return nil
 			})

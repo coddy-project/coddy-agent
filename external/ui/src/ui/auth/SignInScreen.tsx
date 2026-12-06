@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { SecretInput } from "../settings/SecretInput";
 import { useT } from "../i18n/I18nProvider";
-import { LIGHT_THEMES } from "../theme/themeCookie";
-import { readAppliedUiTheme } from "../theme/uiTheme";
 import { motionIsReduced, subscribeUiSimple } from "../theme/uiSimple";
 import { totpPeriodLeft } from "../settings/totpPeriod";
 import {
@@ -10,12 +9,6 @@ import {
   verifySignIn,
   OIDC_START_HREF,
 } from "./authState";
-// Both wordmarks are small enough that Vite inlines them into the bundle, so
-// the screen paints with no second request - which matters on the one page a
-// browser sees before it has any credential at all.
-import wordmarkDark from "../../assets/coddy-logo-wordmark.svg";
-import wordmarkLight from "../../assets/coddy-logo-wordmark-light.svg";
-
 /**
  * SignInScreen is what an anonymous browser sees instead of the app when
  * `httpserver.login` is configured.
@@ -26,12 +19,6 @@ import wordmarkLight from "../../assets/coddy-logo-wordmark-light.svg";
  */
 export function SignInScreen(props: { onSignedIn?: () => void }) {
   const { t, tp } = useT();
-  // The theme is stamped on the root element before React renders, and the
-  // picker that could change it is behind this screen, so reading it once is
-  // enough here.
-  const wordmark = LIGHT_THEMES.has(readAppliedUiTheme())
-    ? wordmarkLight
-    : wordmarkDark;
   const [user, setUser] = useState("");
   const [password, setPassword] = useState("");
   const [remember, setRemember] = useState(false);
@@ -150,13 +137,9 @@ export function SignInScreen(props: { onSignedIn?: () => void }) {
     return (
       <div className="auth-screen" data-testid="sign-in-screen">
         <div className="auth-shell">
-          <img
-            className="auth-logo"
-            src={wordmark}
-            alt={t("auth.signIn.logoAlt")}
-            width={188}
-            height={56}
-          />
+          <div className="auth-wordmark" data-testid="auth-wordmark">
+            Coddy agent
+          </div>
           <div className="auth-card">
             <h1 className="auth-title">{t("auth.signIn.title")}</h1>
             <p className="auth-copy">{t("auth.signIn.oidcHint")}</p>
@@ -176,13 +159,9 @@ export function SignInScreen(props: { onSignedIn?: () => void }) {
   return (
     <div className="auth-screen" data-testid="sign-in-screen">
       <div className="auth-shell">
-        <img
-          className="auth-logo"
-          src={wordmark}
-          alt={t("auth.signIn.logoAlt")}
-          width={188}
-          height={56}
-        />
+        <div className="auth-wordmark" data-testid="auth-wordmark">
+          Coddy agent
+        </div>
         {(telegramNote || telegramNotKept) && !auth.loginRequired ? (
           <div className="auth-card">
             <p className="auth-error" role="alert" data-testid="telegram-note">
@@ -283,20 +262,21 @@ export function SignInScreen(props: { onSignedIn?: () => void }) {
                   />
                 </label>
 
-                <label className="auth-field">
-                  <span className="auth-label">
+                <div className="auth-field">
+                  <label className="auth-label" htmlFor="sign-in-password">
                     {t("auth.signIn.password")}
-                  </span>
-                  <input
+                  </label>
+                  <SecretInput
+                    id="sign-in-password"
+                    visibilityKey="login-password"
                     className="auth-input"
-                    type="password"
                     name="password"
                     autoComplete="current-password"
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     disabled={busy}
                   />
-                </label>
+                </div>
 
                 {auth.rememberAvailable !== false && (
                   <label className="auth-remember">

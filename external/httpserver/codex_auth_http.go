@@ -33,6 +33,7 @@ type codexAuthLoginAttempt struct {
 	Error        string
 	CreatedAt    time.Time
 	KimiIdentity string
+	CursorEmail  string
 	// cancel stops the waiting goroutine when the server drains.
 	cancel context.CancelFunc
 	// cancelDurable invalidates a Kimi attempt in the credential store.

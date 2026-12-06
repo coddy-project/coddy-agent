@@ -785,8 +785,10 @@
   // in it had a name. The frames are same-origin, so their addresses are read
   // on a beat as well - one property read per tab, and it catches every way of
   // navigating, event or no event.
+  const frameLabels = new WeakMap();
   function syncFrameSessions() {
     let moved = false;
+    let titleChanged = false;
     for (const tab of tabs) {
       const frame = frameOf.get(tab.uid);
       if (!frame) continue;
@@ -796,12 +798,21 @@
         moved = true;
       }
       const session = sessionOfFrame(frame);
-      if (session === null || session === (tab.session || "")) continue;
-      tab.session = session;
-      rows.delete(tab.uid);
-      moved = true;
+      if (session !== null && session !== (tab.session || "")) {
+        tab.session = session;
+        rows.delete(tab.uid);
+        moved = true;
+      }
+      const label = labelOf(tab);
+      if (frameLabels.get(tab) !== label) {
+        frameLabels.set(tab, label);
+        titleChanged = true;
+      }
     }
-    if (!moved) return false;
+    if (!moved) {
+      if (titleChanged) renderStrip();
+      return titleChanged;
+    }
     save();
     renderStrip();
     // A chat is named after its first message, and that message is being saved
@@ -883,6 +894,14 @@
 
   function labelOf(tab) {
     if (!tab.session) return "New chat";
+    try {
+      const data = frameOf.get(tab.uid)?.contentDocument?.documentElement?.dataset;
+      if (data?.coddyDesktopSession === tab.session && data.coddyDesktopTitle) {
+        return data.coddyDesktopTitle;
+      }
+    } catch {
+      // A frame that cannot be read falls back to the session list.
+    }
     const row = rows.get(tab.uid);
     return (row && row.title) || "Chat";
   }

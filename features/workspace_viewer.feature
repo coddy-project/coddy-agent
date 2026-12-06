@@ -29,8 +29,25 @@ Feature: Preview a session workspace through the HTTP surface
     And I read the first five bytes using only that URL
     Then the response is a partial range containing "hello"
 
+  Scenario: Edit a text file through a pinned snapshot
+    Given a file viewer server with a workspace
+    And a workspace file "notes/readme.md" containing "# Notes\n"
+    When I read the file "notes/readme.md" whole for editing
+    And I save the file "notes/readme.md" as "# Notes\n\nChanged\n" using that snapshot
+    Then the workspace file "notes/readme.md" contains "# Notes\n\nChanged\n"
+
   Scenario: Ask which paths an answer names are files of the workspace
     Given a file viewer server with a workspace
     And a workspace file "notes/readme.md" containing "# Notes\n"
     When I ask which of "notes/readme.md, notes, missing.go" are in the workspace
     Then "notes/readme.md" is a file, "notes" is a directory and "missing.go" is not there
+
+  Scenario: Create, rename and delete workspace entries
+    Given a file viewer server with a workspace
+    When I create a workspace directory "drafts"
+    And I create a workspace file "drafts/note.txt"
+    And I rename workspace file "drafts/note.txt" to "final.txt"
+    Then the workspace file "drafts/final.txt" contains ""
+    When I delete workspace file "drafts/final.txt"
+    And I delete workspace directory "drafts"
+    Then the workspace entry "drafts" is absent

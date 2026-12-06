@@ -20,6 +20,7 @@ func (s *Server) registerProvidersRoutes() {
 	s.registerNeuralDeepAuthRoutes()
 	s.registerOpenCodeAuthRoutes()
 	s.registerDevinAuthRoutes()
+	s.registerCursorAuthRoutes()
 	s.registerKimiAuthRoutes()
 	s.registerProviderUsageRoutes()
 }
@@ -182,6 +183,11 @@ func (s *Server) coddyProviderModelsPost(w http.ResponseWriter, r *http.Request)
 		acpCopy := *saved.ACP
 		prov.ACP = &acpCopy
 	}
+	if strings.TrimSpace(prov.Type) == config.CursorProviderType {
+		if saved := c.FindProvider(prov.Name); saved != nil && saved.Type == config.CursorProviderType {
+			prov.ACP = saved.ACP
+		}
+	}
 	prov.Normalize()
 	if err := prov.Validate(); err != nil {
 		writeCoddyConfigErr(w, http.StatusBadRequest, err.Error())
@@ -193,22 +199,28 @@ func (s *Server) coddyProviderModelsPost(w http.ResponseWriter, r *http.Request)
 // writeProviderModels lists the models a provider advertises and writes the
 // {"ok","models"} answer shared by the GET and POST routes.
 func (s *Server) writeProviderModels(w http.ResponseWriter, ctx context.Context, c *config.Config, prov *config.ProviderConfig) {
-	models, err := llm.ListModels(ctx, llm.ProviderInput{
-		Name:         prov.Name,
-		Type:         prov.Type,
-		Mode:         prov.Mode,
-		Region:       prov.Region,
-		APIKey:       prov.EffectiveAPIKeyContext(ctx),
-		BaseURL:      prov.APIBase,
-		UserAgent:    prov.UserAgent,
-		ProxyURL:     prov.Proxy,
-		AuthPath:     config.ProviderConfigAuthPath(c.Paths.Home, *prov),
-		KimiIdentity: prov.KimiIdentity,
-		// An unsaved row counts toward the rows of its type too, so the
-		// preview uses the account a saved row would.
-		NoCLILogin: !c.ProviderMayUseCLILogin(prov.Name, prov.Type),
-		ACP:        prov.ACP,
-	})
+	var models []llm.ModelEntry
+	var err error
+	if prov.Type == config.CursorProviderType {
+		models, err = listCursorModels(ctx, *prov)
+	} else {
+		models, err = llm.ListModels(ctx, llm.ProviderInput{
+			Name:         prov.Name,
+			Type:         prov.Type,
+			Mode:         prov.Mode,
+			Region:       prov.Region,
+			APIKey:       prov.EffectiveAPIKeyContext(ctx),
+			BaseURL:      prov.APIBase,
+			UserAgent:    prov.UserAgent,
+			ProxyURL:     prov.Proxy,
+			AuthPath:     config.ProviderConfigAuthPath(c.Paths.Home, *prov),
+			KimiIdentity: prov.KimiIdentity,
+			// An unsaved row counts toward the rows of its type too, so the
+			// preview uses the account a saved row would.
+			NoCLILogin: !c.ProviderMayUseCLILogin(prov.Name, prov.Type),
+			ACP:        prov.ACP,
+		})
+	}
 	w.Header().Set("Content-Type", "application/json")
 	if err != nil {
 		_ = json.NewEncoder(w).Encode(map[string]interface{}{

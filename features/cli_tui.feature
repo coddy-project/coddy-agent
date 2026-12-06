@@ -38,6 +38,13 @@ Feature: Interactive console TUI
     And the transcript shows the assistant text "Hi! How can I help?"
     And the footer shows accumulated token usage
 
+  Scenario: A bare URL in an assistant answer is clickable
+    When the console app starts
+    And the terminal supports OSC 8 hyperlinks
+    And the operator submits the prompt "show me a link"
+    And the stub turn streams the text "Open https://example.com/docs."
+    Then the transcript marks "https://example.com/docs" as a clickable link
+
   Scenario: A tool call renders as a pending box that completes
     When the console app starts
     And the operator submits the prompt "read the readme"
@@ -46,6 +53,18 @@ Feature: Interactive console TUI
     When the stub tool call completes with a preview of 14 lines
     Then the tool box shows the preview "preview line 1"
     And the tool box shows the expand hint
+
+  Scenario: Streaming arguments read in the tool box before the call executes
+    When the console app starts
+    And the operator submits the prompt "build the project"
+    And the stub turn opens a tool call named "run_command"
+    Then the status line shows "Preparing a command"
+    When the stub turn streams input preview "go build ./..." for the open tool call
+    Then the tool box shows "go build ./..."
+    When the stub turn runs the open tool call with argument command "go build ./..."
+    Then the status line shows "Running a command"
+    When the stub tool call completes with a preview of 3 lines
+    Then the tool box shows the preview "preview line 1"
 
   Scenario: A subagent call names the agent and shows what was delegated
     When the console app starts

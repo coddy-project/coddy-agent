@@ -49,12 +49,14 @@ func TestHelperACPAgent(t *testing.T) {
 // acpChat is one streamed chat turn as the web UI reads it.
 type acpChat struct {
 	sid       string
+	model     string
 	question  string
 	text      string
 	reasoning string
 	body      string
 	// asked is the toolCall title of every permission event.
-	asked []string
+	asked       []string
+	askedBodies []string
 	// rows are the tool rows the stream drew, by id: title, status, output
 	// and whether the row is marked as the agent's.
 	rows map[string]*webToolRow
@@ -169,6 +171,18 @@ func (s *acpWebState) rowThatAsks(name, title string) error {
 	return nil
 }
 
+// rowThatRuns is a row whose agent asks to run command on every prompt,
+// offering its own "always" beside the allow.
+func (s *acpWebState) rowThatRuns(name, command string) error {
+	s.row(name, acptest.Script{Modes: []string{"default", "read"}, Close: true, Turns: []acptest.Turn{{
+		Permission: &acptest.Permission{Title: "`" + command + "`", Kind: "execute", Command: command, Options: []acptest.Option{
+			{ID: "ok", Name: "Allow", Kind: "allow_once"}, {ID: "always", Name: "Allow always", Kind: "allow_always"}, {ID: "no", Name: "Reject", Kind: "reject_once"},
+		}},
+		Echo: true,
+	}}}, name+"/default")
+	return nil
+}
+
 func (s *acpWebState) handsToSubagent(question, model string) error {
 	args, _ := json.Marshal(map[string]string{"agent": "general", "prompt": "child task", "description": "child on the agent", "model": model})
 	s.rules = append(s.rules, llmstub.Rule{Match: question, Tool: &llmstub.ToolCall{Name: "spawn_agent", Arguments: args}, Answer: "The subagent reported back."})
@@ -206,30 +220,71 @@ func (s *acpWebState) server() error {
 	return nil
 }
 
-// ask streams one chat turn on model, calling onPermission with each
-// permission event's payload while the stream is open.
+// ask streams one chat turn on model in a session of its own, calling
+// onPermission with each permission event's payload while the stream is open.
 func (s *acpWebState) ask(model, question string, onPermission func(sid string, payload string) error) (*acpChat, error) {
+	return s.askIn("", model, question, onPermission)
+}
+
+// postTurn sends a turn's POST /v1/responses and returns the open response
+// with the cancel of its request context, which the caller ends once the
+// stream is read.
+//
+// [DONE] is what the previous turn's stream says, not what the server has
+// finished with: the handler gives up the session's turn lock as the last of
+// its defers, after [DONE] is on the wire. A second turn of the same session
+// posted straight from the first stream's [DONE] can therefore reach a lock
+// still held and be refused 409 - the server's correct answer and the
+// harness's own race - so the post waits out a held lock and posts again
+// while its deadline holds.
+func (s *acpWebState) postTurn(sid, model, question string) (*http.Response, context.CancelFunc, error) {
+	body, _ := json.Marshal(map[string]any{"model": "agent", "stream": true, "input": question, "metadata": map[string]any{"model": model}})
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+		// One request and one reader per attempt: a request built once would
+		// post an empty body from the second attempt on, its reader already
+		// drained by the first.
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.ts.URL+"/v1/responses", bytes.NewReader(body))
+		if err != nil {
+			cancel()
+			return nil, nil, err
+		}
+		req.Header.Set("Content-Type", "application/json")
+		if sid != "" {
+			req.Header.Set("X-Coddy-Session-ID", sid)
+		}
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			cancel()
+			return nil, nil, err
+		}
+		if res.StatusCode == http.StatusOK {
+			return res, cancel, nil
+		}
+		raw, _ := io.ReadAll(res.Body)
+		_ = res.Body.Close()
+		if res.StatusCode != http.StatusConflict || !strings.Contains(string(raw), "session busy") || time.Now().After(deadline) {
+			cancel()
+			return nil, nil, fmt.Errorf("POST /v1/responses: %d %s", res.StatusCode, raw)
+		}
+		cancel()
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// askIn is ask in the session sid, a new one when sid is empty.
+func (s *acpWebState) askIn(sid, model, question string, onPermission func(sid string, payload string) error) (*acpChat, error) {
 	if err := s.server(); err != nil {
 		return nil, err
 	}
-	body, _ := json.Marshal(map[string]any{"model": "agent", "stream": true, "input": question, "metadata": map[string]any{"model": model}})
-	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	res, cancel, err := s.postTurn(sid, model, question)
+	if err != nil {
+		return nil, err
+	}
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.ts.URL+"/v1/responses", bytes.NewReader(body))
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	res, err := http.DefaultClient.Do(req)
-	if err != nil {
-		return nil, err
-	}
 	defer func() { _ = res.Body.Close() }()
-	if res.StatusCode != http.StatusOK {
-		raw, _ := io.ReadAll(res.Body)
-		return nil, fmt.Errorf("POST /v1/responses: %d %s", res.StatusCode, raw)
-	}
-	chat := &acpChat{sid: res.Header.Get("X-Coddy-Session-ID"), question: question, rows: map[string]*webToolRow{}}
+	chat := &acpChat{sid: res.Header.Get("X-Coddy-Session-ID"), question: question, model: model, rows: map[string]*webToolRow{}}
 	var all strings.Builder
 	sc := bufio.NewScanner(res.Body)
 	sc.Buffer(make([]byte, 1<<20), 16<<20)
@@ -266,6 +321,7 @@ func (s *acpWebState) ask(model, question string, onPermission func(sid string, 
 			}
 		case "permission":
 			chat.asked = append(chat.asked, gjson.Get(payload, "toolCall.title").String())
+			chat.askedBodies = append(chat.askedBodies, gjson.Get(payload, "toolCall.content.0.content.text").String())
 			if onPermission != nil {
 				if err := onPermission(chat.sid, payload); err != nil {
 					return nil, err
@@ -285,13 +341,41 @@ func (s *acpWebState) ask(model, question string, onPermission func(sid string, 
 
 func (s *acpWebState) chatAsks(model, question string) error {
 	chat, err := s.ask(model, question, nil)
+	if err != nil {
+		return err
+	}
 	s.chat = chat
-	return err
+	return nil
 }
 
 func (s *acpWebState) chatAsksAndAllows(model, question string) error {
+	return s.chatAsksAndAnswers(model, question, "allow")
+}
+
+func (s *acpWebState) chatAsksAndAllowsAlways(model, question string) error {
+	return s.chatAsksAndAnswers(model, question, "allow_always")
+}
+
+// sameChatAsks sends the next message of the chat the scenario holds.
+func (s *acpWebState) sameChatAsks(question string) error {
+	if s.chat == nil {
+		return fmt.Errorf("no chat to continue")
+	}
+	chat, err := s.askIn(s.chat.sid, s.chat.model, question, nil)
+	if err != nil {
+		// A failed turn keeps the chat the scenario holds: the sid it
+		// continues is still the session's, and a step after this one reads it.
+		return err
+	}
+	s.chat = chat
+	return nil
+}
+
+// chatAsksAndAnswers answers every permission prompt of the chat with option
+// through the permission route.
+func (s *acpWebState) chatAsksAndAnswers(model, question, option string) error {
 	chat, err := s.ask(model, question, func(sid, payload string) error {
-		body, _ := json.Marshal(map[string]string{"toolCallId": gjson.Get(payload, "toolCall.toolCallId").String(), "optionId": "allow"})
+		body, _ := json.Marshal(map[string]string{"toolCallId": gjson.Get(payload, "toolCall.toolCallId").String(), "optionId": option})
 		req, err := http.NewRequest(http.MethodPost, s.ts.URL+"/coddy/sessions/"+sid+"/permission", bytes.NewReader(body))
 		if err != nil {
 			return err
@@ -308,8 +392,11 @@ func (s *acpWebState) chatAsksAndAllows(model, question string) error {
 		}
 		return nil
 	})
+	if err != nil {
+		return err
+	}
 	s.chat = chat
-	return err
+	return nil
 }
 
 func (s *acpWebState) chatsAtOnce(n int, modelA string, m int, modelB string) error {
@@ -471,11 +558,43 @@ func (s *acpWebState) streamAsked(title string) error {
 	return nil
 }
 
-func (s *acpWebState) answerHeardAllow() error {
-	if !strings.Contains(s.chat.text, "permission: ok") {
-		return fmt.Errorf("answer = %q", s.chat.text)
+func (s *acpWebState) streamShowsCommandScope() error {
+	if len(s.chat.askedBodies) != 1 {
+		return fmt.Errorf("permission bodies = %q", s.chat.askedBodies)
+	}
+	body := s.chat.askedBodies[0]
+	for _, part := range []string{`ACP row "beta"`, "session directory ", "process directory ", `exact command "make build"`} {
+		if !strings.Contains(body, part) {
+			return fmt.Errorf("permission body %q lacks %q", body, part)
+		}
 	}
 	return nil
+}
+
+func (s *acpWebState) streamAskedNothing() error {
+	if len(s.chat.asked) != 0 {
+		return fmt.Errorf("permission events = %q, want none", s.chat.asked)
+	}
+	return nil
+}
+
+func (s *acpWebState) answerHeardAllow() error {
+	return s.answerHeard("ok")
+}
+
+func (s *acpWebState) answerHeardAlways() error {
+	return s.answerHeard("always")
+}
+
+// answerHeard checks the option id the scripted agent says it was answered
+// with: the line ends there, so "ok" is not found in another id.
+func (s *acpWebState) answerHeard(option string) error {
+	for _, line := range strings.Split(s.chat.text, "\n") {
+		if strings.TrimSpace(line) == "permission: "+option {
+			return nil
+		}
+	}
+	return fmt.Errorf("answer = %q, want the agent to hear %q", s.chat.text, option)
 }
 
 func (s *acpWebState) everyChatOwnAnswer() error {
@@ -518,9 +637,12 @@ func TestACPProviderWebFeature(t *testing.T) {
 			sc.Step(`^a server whose acp rows "alpha" and "beta" run scripted agents$`, s.twoRows)
 			sc.Step(`^a server whose acp rows "alpha" and "beta" run agents that answer only (\d+) prompts at once$`, s.twoRowsWithBarrier)
 			sc.Step(`^a server whose acp row "([^"]*)" runs an agent that asks to "([^"]*)"$`, s.rowThatAsks)
+			sc.Step(`^a server whose acp row "([^"]*)" runs an agent that asks to run "([^"]*)"$`, s.rowThatRuns)
 			sc.Step(`^the chat's own model hands "([^"]*)" to a subagent on "([^"]*)"$`, s.handsToSubagent)
 			sc.Step(`^a chat on "([^"]*)" asks "([^"]*)"$`, s.chatAsks)
 			sc.Step(`^a chat on "([^"]*)" asks "([^"]*)" and the person allows the request$`, s.chatAsksAndAllows)
+			sc.Step(`^a chat on "([^"]*)" asks "([^"]*)" and the person allows the request always$`, s.chatAsksAndAllowsAlways)
+			sc.Step(`^the same chat asks "([^"]*)"$`, s.sameChatAsks)
 			sc.Step(`^(\d+) chats on "([^"]*)" and (\d+) on "([^"]*)" ask at once$`, s.chatsAtOnce)
 			sc.Step(`^the model list offers "([^"]*)"$`, s.modelListOffers)
 			sc.Step(`^the models route lists "([^"]*)" for the row "([^"]*)"$`, s.modelsRouteLists)
@@ -529,7 +651,10 @@ func TestACPProviderWebFeature(t *testing.T) {
 			sc.Step(`^the reloaded chat draws the agent's tool "([^"]*)" with the output "([^"]*)" cut short$`, s.reloadedDrawsTool)
 			sc.Step(`^the whole output of the agent's tool "([^"]*)" is served$`, s.wholeOutputServed)
 			sc.Step(`^the stream asked about "([^"]*)"$`, s.streamAsked)
+			sc.Step(`^the stream asked about nothing$`, s.streamAskedNothing)
+			sc.Step(`^the permission shows its local command scope$`, s.streamShowsCommandScope)
 			sc.Step(`^the chat's answer says the agent heard its allow option$`, s.answerHeardAllow)
+			sc.Step(`^the chat's answer says the agent heard its always option$`, s.answerHeardAlways)
 			sc.Step(`^every chat streams the answer to its own question$`, s.everyChatOwnAnswer)
 			sc.Step(`^the subagent's report holds "([^"]*)"$`, s.subagentReportHolds)
 		},

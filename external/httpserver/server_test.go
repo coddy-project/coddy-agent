@@ -3279,9 +3279,9 @@ func TestResponsesInlineFilesPersistThumbnailInSessionHistory(t *testing.T) {
 	ts := httptest.NewServer(srv.Handler())
 	defer ts.Close()
 
-	src := image.NewRGBA(image.Rect(0, 0, 320, 80))
-	for y := 0; y < 80; y++ {
-		for x := 0; x < 320; x++ {
+	src := image.NewRGBA(image.Rect(0, 0, 1024, 256))
+	for y := 0; y < 256; y++ {
+		for x := 0; x < 1024; x++ {
 			src.Set(x, y, color.RGBA{R: 40, G: uint8(y), B: uint8(x % 255), A: 255})
 		}
 	}
@@ -3337,6 +3337,7 @@ func TestResponsesInlineFilesPersistThumbnailInSessionHistory(t *testing.T) {
 				Name       string `json:"name"`
 				MimeType   string `json:"mime_type"`
 				PreviewURL string `json:"preview_url"`
+				URL        string `json:"url"`
 			} `json:"files"`
 		} `json:"messages"`
 	}
@@ -3352,7 +3353,7 @@ func TestResponsesInlineFilesPersistThumbnailInSessionHistory(t *testing.T) {
 		t.Fatalf("history missing file metadata: %+v", history.Messages)
 	}
 	file := history.Messages[0].Files[0]
-	if file.Name != "wide.png" || file.MimeType != "image/png" || file.PreviewURL == "" {
+	if file.Name != "wide.png" || file.MimeType != "image/png" || file.PreviewURL == "" || file.URL == "" {
 		t.Fatalf("unexpected file metadata: %+v", file)
 	}
 
@@ -3371,8 +3372,19 @@ func TestResponsesInlineFilesPersistThumbnailInSessionHistory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Width != 160 || cfg.Height != 40 {
-		t.Fatalf("thumbnail size = %dx%d, want 160x40", cfg.Width, cfg.Height)
+	if cfg.Width != 512 || cfg.Height != 128 {
+		t.Fatalf("thumbnail size = %dx%d, want 512x128", cfg.Width, cfg.Height)
+	}
+	originalRes, err := http.Get(ts.URL + file.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	original, err := ioReadAllClose(originalRes.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if originalRes.StatusCode != http.StatusOK || !bytes.Equal(original, encoded.Bytes()) {
+		t.Fatalf("original asset differs from upload (status %d)", originalRes.StatusCode)
 	}
 }
 

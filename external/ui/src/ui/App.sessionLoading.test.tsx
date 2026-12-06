@@ -3,13 +3,17 @@ import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { App } from "./App";
 import { ConfirmProvider } from "./components/useConfirm";
+import { EnvScope } from "./env/EnvScope";
+import { connectRemote, environmentKey, getEnv, setEnv } from "./env/remoteEnv";
 import { initLocale } from "./i18n/i18n";
 import type { TranscriptItem } from "./chat/types";
 import type { SessionRow } from "./sessions/types";
 
 const PARENT = "sess_parent";
 const CHILD = "sess_child";
+const GRANDCHILD = "sess_grandchild";
 const NEW_SESSION = "sess_new";
+const JOB = "sess_job";
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), {
@@ -21,7 +25,15 @@ type ChatProps = {
   sessionId?: string;
   sessionLoading?: boolean;
   items?: TranscriptItem[];
+  title?: string;
+  headerTitle?: string;
+  onTitleSave?: (title: string) => void;
   onOpenSession?: (sessionId: string) => void;
+  onSubagentMessage?: (text: string) => Promise<void>;
+  subagentModelCapabilities?: {
+    multimodal?: boolean;
+    imageGeneration?: boolean;
+  };
 };
 
 let chat: ChatProps = {};
@@ -77,68 +89,124 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
-function messagesFor(sid: string) {
+function messagesFor(sid: string, title = titles[sid]) {
   return json({
+    title,
+    archived: sid === NEW_SESSION,
+    ...(sid === JOB
+      ? { schedulerJob: { jobId: "backup" }, readOnly: true }
+      : {}),
     messages: [{ role: "user", content: `message in ${sid}` }],
-    ...(sid === CHILD
+    ...(sid === CHILD || sid === GRANDCHILD
       ? {
-          subagent: { parentSessionId: PARENT, name: "general" },
+          subagent: {
+            parentSessionId: sid === GRANDCHILD ? CHILD : PARENT,
+            name: sid === GRANDCHILD ? "explore" : "general",
+            directMessage: true,
+          },
           readOnly: true,
+          model: "local/child-model",
         }
       : {}),
   });
 }
 
 let storedIds: string[];
+let titles: Record<string, string>;
+let historyTitles: Record<string, string>;
+let manualTitlePatches: Array<{
+  title: string;
+  env: string;
+  resolve: (response: Response) => void;
+}> | null;
+let holdChildWorkspace: boolean;
+let answerChildWorkspace: (response: Response) => void;
 let parentMessageReads: Array<ReturnType<typeof deferred<Response>>>;
 let holdParentMessages: boolean;
 let failParentStats: boolean;
 
-const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
-  const url = new URL(String(input), "http://coddy.test");
-  const path = url.pathname;
-  if (path === "/coddy/events") {
-    return new Response(new ReadableStream<Uint8Array>({ start: () => {} }), {
-      headers: { "Content-Type": "text/event-stream" },
-    });
-  }
-  if (path === "/v1/models") return json({ data: [] });
-  if (String(input).startsWith("/coddy/sessions?")) {
-    return json({
-      sessions: storedIds.map((id) => ({ id, title: id })),
-      hasMore: false,
-    });
-  }
-  const match = path.match(/^\/coddy\/sessions\/([^/]+)(.*)$/);
-  if (match) {
-    const sid = decodeURIComponent(match[1]!);
-    const suffix = match[2]!;
-    if (suffix === "/messages") {
-      if (sid === PARENT && holdParentMessages) {
-        const gate = deferred<Response>();
-        parentMessageReads.push(gate);
-        return gate.promise;
+const fetchMock = vi.fn(
+  async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(String(input), "http://coddy.test");
+    const path = url.pathname;
+    if (path === "/coddy/events") {
+      return new Response(new ReadableStream<Uint8Array>({ start: () => {} }), {
+        headers: { "Content-Type": "text/event-stream" },
+      });
+    }
+    if (path === "/v1/models")
+      return json({
+        data: [
+          { id: "local/base" },
+          { id: "local/child-model", multimodal: true, image_generation: true },
+        ],
+      });
+    if (String(input).startsWith("/coddy/sessions?")) {
+      return json({
+        sessions: storedIds.map((id) => ({
+          id,
+          title: historyTitles[id] ?? id,
+        })),
+        hasMore: false,
+      });
+    }
+    const match = path.match(/^\/coddy\/sessions\/([^/]+)(.*)$/);
+    if (match) {
+      const sid = decodeURIComponent(match[1]!);
+      const suffix = match[2]!;
+      if (!suffix && init?.method === "PATCH") {
+        const body = JSON.parse(String(init.body)) as { title?: string };
+        if (body.title && manualTitlePatches) {
+          const gate = deferred<Response>();
+          manualTitlePatches.push({
+            title: body.title,
+            env: environmentKey(getEnv()),
+            resolve: gate.resolve,
+          });
+          return gate.promise;
+        }
+        return json({ title: "Server-kept name" });
       }
-      return messagesFor(sid);
-    }
-    if (suffix === "/tool-calls") return json({ toolCalls: [] });
-    if (suffix === "/stats") {
-      if (sid === PARENT && failParentStats) {
-        throw new TypeError("stats connection lost");
+      if (suffix === "/messages") {
+        if (sid === PARENT && holdParentMessages) {
+          const gate = deferred<Response>();
+          parentMessageReads.push(gate);
+          return gate.promise;
+        }
+        return messagesFor(sid);
       }
-      return json({ stats: {} });
+      if (suffix === "/tool-calls") return json({ toolCalls: [] });
+      if (suffix === "/stats") {
+        if (sid === PARENT && failParentStats) {
+          throw new TypeError("stats connection lost");
+        }
+        return json({ stats: {} });
+      }
+      if (suffix === "/activity") {
+        return json({ sessionId: sid, turnActive: false });
+      }
+      if (suffix === "/background-tasks") return json({ data: [], running: 0 });
+      if (suffix === "/queue") return json({ messages: [] });
     }
-    if (suffix === "/activity") {
-      return json({ sessionId: sid, turnActive: false });
+    if (path === "/coddy/workspace/context") {
+      const sid = new Headers(init?.headers).get("X-Coddy-Session-ID");
+      if (sid === CHILD && holdChildWorkspace) {
+        return new Promise<Response>((resolve) => {
+          answerChildWorkspace = resolve;
+        });
+      }
+      if (sid === PARENT) {
+        return json({
+          path: "/code/project/.coddy/worktrees/linked",
+          repo_root: "/code/project",
+        });
+      }
+      if (sid === NEW_SESSION) return json({ path: "/workspace/archive" });
+      return json({});
     }
-    if (suffix === "/background-tasks") return json({ data: [], running: 0 });
-    if (suffix === "/queue") return json({ messages: [] });
-  }
-  if (path === "/coddy/workspace/context") {
-    return json({ cwd: "/workspace", is_git_repo: false });
-  }
-  return json({});
-});
+    return json({});
+  },
+);
 
 function historyReadCount() {
   return fetchMock.mock.calls.filter(([input]) =>
@@ -162,6 +230,12 @@ beforeEach(() => {
   initLocale("en");
   localStorage.clear();
   storedIds = [PARENT];
+  titles = {};
+  historyTitles = {};
+  manualTitlePatches = null;
+  holdChildWorkspace = false;
+  answerChildWorkspace = () => {};
+  document.title = "Initial title";
   parentMessageReads = [];
   holdParentMessages = false;
   failParentStats = false;
@@ -174,6 +248,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  setEnv({ mode: "local" });
   vi.unstubAllGlobals();
   history.replaceState(null, "", "/");
 });
@@ -201,6 +276,42 @@ test("picking another session refreshes an already open History drawer", async (
   );
   expect(historyReadCount()).toBe(2);
 });
+
+test.each([CHILD, GRANDCHILD])(
+  "a message to %s posts only to that child and refreshes its transcript",
+  async (target) => {
+    history.replaceState(null, "", `/#/s/${target}`);
+    mount();
+    await waitFor(() => expect(chat.onSubagentMessage).toBeTypeOf("function"));
+    await waitFor(() =>
+      expect(chat.subagentModelCapabilities).toMatchObject({
+        multimodal: true,
+        imageGeneration: true,
+      }),
+    );
+    fetchMock.mockClear();
+    await act(async () => chat.onSubagentMessage!("Check Windows too"));
+    const posts = fetchMock.mock.calls.filter(
+      ([, init]) => init?.method === "POST",
+    );
+    expect(posts).toHaveLength(1);
+    expect(String(posts[0]![0])).toBe(
+      `/coddy/sessions/${target}/subagent-message`,
+    );
+    expect(JSON.parse(String(posts[0]![1]?.body))).toEqual({
+      text: "Check Windows too",
+    });
+    await waitFor(() =>
+      expect(
+        fetchMock.mock.calls.some(([url]) =>
+          String(url).includes(`/coddy/sessions/${target}/messages`),
+        ),
+      ).toBe(true),
+    );
+    await openSession(PARENT);
+    await waitFor(() => expect(chat.onSubagentMessage).toBeUndefined());
+  },
+);
 
 test("a failed stats read cannot strand the parent chat on its loading skeleton", async () => {
   history.replaceState(null, "", `/#/s/${PARENT}`);
@@ -251,3 +362,376 @@ test("returning from a subagent transcript clears the parent's loading state acr
     `message in ${PARENT}`,
   );
 });
+
+test("an archived deep link uses the by-ID title even when History changes", async () => {
+  titles[NEW_SESSION] = "Archived conversation";
+  history.replaceState(null, "", `/#/s/${NEW_SESSION}?history=1`);
+  mount();
+  await waitFor(() =>
+    expect(document.title).toBe("Archived conversation · archive"),
+  );
+  expect(chat.title).toBe("Archived conversation");
+  expect(sidebarSessions.map((row) => row.id)).toEqual([PARENT]);
+
+  storedIds = [NEW_SESSION]; // A later History read supplies a stale row.
+  await act(async () => {
+    history.replaceState(null, "", `/#/s/${NEW_SESSION}`);
+    window.dispatchEvent(new HashChangeEvent("hashchange"));
+  });
+  await act(async () => {
+    history.replaceState(null, "", `/#/s/${NEW_SESSION}?history=1`);
+    window.dispatchEvent(new HashChangeEvent("hashchange"));
+  });
+  await waitFor(() =>
+    expect(sidebarSessions.map((row) => row.title)).toEqual([NEW_SESSION]),
+  );
+  expect(chat.title).toBe("Archived conversation");
+  expect(document.title).toBe("Archived conversation · archive");
+});
+
+test("a switched chat never borrows the previous title or project while its reads settle", async () => {
+  titles[PARENT] = "Parent conversation";
+  holdChildWorkspace = true;
+  history.replaceState(null, "", `/#/s/${PARENT}`);
+  mount();
+  await waitFor(() =>
+    expect(document.title).toBe("Parent conversation · project"),
+  );
+  await openSession(CHILD);
+  await waitFor(() => expect(document.title).toBe("Subagent general"));
+  expect(chat.title).toBe("Subagent general");
+  await act(async () =>
+    answerChildWorkspace(json({ path: "/workspace/child" })),
+  );
+  expect(document.title).toBe("Subagent general · child");
+
+  holdParentMessages = true;
+  await openSession(PARENT);
+  await waitFor(() => expect(parentMessageReads).toHaveLength(1));
+  expect(chat.title).not.toContain("Subagent");
+  expect(document.title).not.toContain("child");
+  await openSession(NEW_SESSION);
+  await waitFor(() => expect(chat.sessionId).toBe(NEW_SESSION));
+  await act(async () =>
+    parentMessageReads[0]!.resolve(messagesFor(PARENT, "Late title")),
+  );
+  expect(chat.title).toBe("New chat");
+  expect(document.title).toBe("New chat · archive");
+});
+
+test.each(["", "agent general:"])(
+  "a child with no task label uses its visible role as the desktop title (%s)",
+  async (title) => {
+    titles[CHILD] = title;
+    history.replaceState(null, "", `/#/s/${CHILD}`);
+    mount();
+    await waitFor(() => expect(chat.headerTitle).toBe(""));
+    expect(document.documentElement.dataset.coddyDesktopSession).toBe(CHILD);
+    expect(document.documentElement.dataset.coddyDesktopTitle).toBe("general");
+    expect(chat.title).toBe(title || "Subagent general");
+  },
+);
+
+test("a child task label is header-only and leaves the browser title unchanged", async () => {
+  titles[CHILD] = "agent general: Check Linux builds";
+  holdChildWorkspace = true;
+  history.replaceState(null, "", `/#/s/${CHILD}`);
+  mount();
+  await waitFor(() => expect(chat.headerTitle).toBe("Check Linux builds"));
+  expect(chat.title).toBe("agent general: Check Linux builds");
+  expect(document.documentElement.dataset.coddyDesktopSession).toBe(CHILD);
+  expect(document.documentElement.dataset.coddyDesktopTitle).toBe(
+    "Check Linux builds",
+  );
+  expect(document.title).toBe("agent general: Check Linux builds");
+  await act(async () =>
+    answerChildWorkspace(json({ path: "/workspace/project" })),
+  );
+  expect(document.title).toBe("agent general: Check Linux builds · project");
+});
+
+test.each([undefined, ""])(
+  "History bootstraps the title but an explicit empty by-ID title clears it (%s)",
+  async (title) => {
+    holdParentMessages = true;
+    history.replaceState(null, "", `/#/s/${PARENT}`);
+    mount();
+    await waitFor(() => expect(parentMessageReads).toHaveLength(1));
+    expect(chat.title).toBe(PARENT);
+    await act(async () =>
+      parentMessageReads[0]!.resolve(messagesFor(PARENT, title)),
+    );
+    expect(chat.title).toBe(title === undefined ? PARENT : "New chat");
+    expect(document.title).toBe(`${chat.title} · project`);
+  },
+);
+
+test("a late messages response cannot overwrite the title from a successful rename", async () => {
+  holdParentMessages = true;
+  history.replaceState(null, "", `/#/s/${PARENT}`);
+  mount();
+  await waitFor(() => expect(parentMessageReads).toHaveLength(1));
+  await act(async () => chat.onTitleSave?.("Proposed name"));
+  expect(chat.title).toBe("Server-kept name");
+  await act(async () =>
+    parentMessageReads[0]!.resolve(messagesFor(PARENT, "Stale title")),
+  );
+  expect(chat.title).toBe("Server-kept name");
+  expect(document.title).toBe("Server-kept name · project");
+
+  await openSession(CHILD);
+  await openSession(PARENT);
+  await waitFor(() => expect(parentMessageReads).toHaveLength(2));
+  await act(async () =>
+    parentMessageReads[1]!.resolve(messagesFor(PARENT, "Newer server title")),
+  );
+  expect(chat.title).toBe("Newer server title");
+  expect(document.title).toBe("Newer server title · project");
+});
+
+test("an explicitly unnamed scheduler session keeps its job label", async () => {
+  titles[JOB] = "";
+  history.replaceState(null, "", `/#/s/${JOB}`);
+  mount();
+  await waitFor(() => expect(document.title).toBe("Job backup"));
+  expect(chat.title).toBe("Job backup");
+});
+
+test("the tab uses the app name if both session title and workspace are unknown", async () => {
+  history.replaceState(null, "", "/#/s/sess_unknown");
+  mount();
+  await waitFor(() =>
+    expect(screen.getByTestId("transcript").textContent).toBe(
+      "message in sess_unknown",
+    ),
+  );
+  expect(chat.title).toBe("New chat");
+  expect(document.title).toBe("Coddy Agent");
+});
+
+test("manual renames for the same chat reach the server in intent order", async () => {
+  const patches: NonNullable<typeof manualTitlePatches> = [];
+  manualTitlePatches = patches;
+  history.replaceState(null, "", `/#/s/${PARENT}`);
+  mount();
+  await waitFor(() => expect(chat.title).toBe(PARENT));
+  await act(async () => {
+    chat.onTitleSave?.("First rename");
+    chat.onTitleSave?.("Second rename");
+  });
+  expect(patches.map(({ title }) => title)).toEqual(["First rename"]);
+  await act(async () => patches[0]!.resolve(json({ title: "First kept" })));
+  expect(chat.title).toBe("First kept");
+  expect(patches.map(({ title }) => title)).toEqual([
+    "First rename",
+    "Second rename",
+  ]);
+  await act(async () => patches[1]!.resolve(json({ title: "Second kept" })));
+  expect(chat.title).toBe("Second kept");
+  expect(document.title).toBe("Second kept · project");
+});
+
+test("a changed History row revalidates the viewed title without adopting the row's title", async () => {
+  titles[PARENT] = "Original";
+  historyTitles[PARENT] = "Original";
+  history.replaceState(null, "", `/#/s/${PARENT}`);
+  mount();
+  await waitFor(() => expect(document.title).toBe("Original · project"));
+  const reads = () =>
+    fetchMock.mock.calls.filter(([input]) =>
+      String(input).startsWith(`/coddy/sessions/${PARENT}/messages`),
+    );
+  expect(reads()).toHaveLength(1);
+
+  holdParentMessages = true;
+  historyTitles[PARENT] = "Listed change";
+  await act(async () => {
+    history.replaceState(null, "", `/#/s/${PARENT}?history=1`);
+    window.dispatchEvent(new HashChangeEvent("hashchange"));
+  });
+  await waitFor(() => expect(sidebarSessions[0]?.title).toBe("Listed change"));
+  expect(chat.title).toBe("Original");
+  await waitFor(() => expect(parentMessageReads).toHaveLength(1));
+  await act(async () =>
+    parentMessageReads[0]!.resolve(messagesFor(PARENT, "Externally renamed")),
+  );
+  expect(chat.title).toBe("Externally renamed");
+  expect(document.title).toBe("Externally renamed · project");
+  expect(reads()).toHaveLength(2);
+});
+
+test("a pending History title read cannot overwrite a confirmed local rename", async () => {
+  titles[PARENT] = "Original";
+  historyTitles[PARENT] = "Original";
+  history.replaceState(null, "", `/#/s/${PARENT}`);
+  mount();
+  await waitFor(() => expect(document.title).toBe("Original · project"));
+
+  holdParentMessages = true;
+  historyTitles[PARENT] = "Stale History row";
+  await act(async () => {
+    history.replaceState(null, "", `/#/s/${PARENT}?history=1`);
+    window.dispatchEvent(new HashChangeEvent("hashchange"));
+  });
+  await waitFor(() => expect(parentMessageReads).toHaveLength(1));
+
+  await act(async () => chat.onTitleSave?.("Local rename"));
+  expect(chat.title).toBe("Server-kept name");
+  await act(async () =>
+    parentMessageReads[0]!.resolve(messagesFor(PARENT, "Stale title response")),
+  );
+  expect(chat.title).toBe("Server-kept name");
+  expect(document.title).toBe("Server-kept name · project");
+});
+
+const REMOTE_A = "https://first.example";
+const REMOTE_B = "https://second.example";
+
+test("queued manual renames cannot follow an in-place remote switch", async () => {
+  const patches: NonNullable<typeof manualTitlePatches> = [];
+  manualTitlePatches = patches;
+  setEnv({ mode: "remote", baseUrl: REMOTE_A, token: "first-token" });
+  history.replaceState(null, "", `/#/s/${PARENT}`);
+  render(
+    <EnvScope>
+      <ConfirmProvider>
+        <App />
+      </ConfirmProvider>
+    </EnvScope>,
+  );
+  await waitFor(() => expect(chat.title).toBe(PARENT));
+  await act(async () => {
+    chat.onTitleSave?.("First server in flight");
+    chat.onTitleSave?.("First server queued");
+  });
+  expect(patches.map(({ title }) => title)).toEqual(["First server in flight"]);
+
+  await act(async () =>
+    connectRemote(REMOTE_B, "second-token", undefined, {
+      rememberToken: false,
+    }),
+  );
+  await openSession(PARENT);
+  await waitFor(() => expect(chat.title).toBe(PARENT));
+  await act(async () => chat.onTitleSave?.("Second server rename"));
+  expect(patches.map(({ env }) => env)).toEqual([
+    `remote:${REMOTE_A}`,
+    `remote:${REMOTE_B}`,
+  ]);
+  await act(async () =>
+    patches[1]!.resolve(json({ title: "Second server kept" })),
+  );
+  await act(async () =>
+    patches[0]!.resolve(json({ title: "First server kept" })),
+  );
+  expect(patches.map(({ title }) => title)).toEqual([
+    "First server in flight",
+    "Second server rename",
+  ]);
+  expect(chat.title).toBe("Second server kept");
+});
+
+async function toggleHistory(open: boolean) {
+  await act(async () => {
+    history.replaceState(null, "", `/#/s/${PARENT}${open ? "?history=1" : ""}`);
+    window.dispatchEvent(new HashChangeEvent("hashchange"));
+  });
+}
+
+test("the next History refresh retries a failed title read", async () => {
+  titles[PARENT] = historyTitles[PARENT] = "Original";
+  history.replaceState(null, "", `/#/s/${PARENT}`);
+  mount();
+  await waitFor(() => expect(document.title).toBe("Original · project"));
+
+  holdParentMessages = true;
+  historyTitles[PARENT] = "Renamed elsewhere";
+  await toggleHistory(true);
+  await waitFor(() => expect(parentMessageReads).toHaveLength(1));
+  await act(async () =>
+    parentMessageReads[0]!.resolve(new Response(null, { status: 503 })),
+  );
+  expect(parentMessageReads).toHaveLength(1);
+  expect(document.title).toBe("Original · project");
+
+  await toggleHistory(false);
+  await toggleHistory(true);
+  await waitFor(() => expect(parentMessageReads).toHaveLength(2));
+  await act(async () =>
+    parentMessageReads[1]!.resolve(messagesFor(PARENT, "Renamed elsewhere")),
+  );
+  expect(document.title).toBe("Renamed elsewhere · project");
+});
+
+test("a History title returning to its previous value revalidates a local rename", async () => {
+  const patches: NonNullable<typeof manualTitlePatches> = [];
+  manualTitlePatches = patches;
+  titles[PARENT] = historyTitles[PARENT] = "Original";
+  history.replaceState(null, "", `/#/s/${PARENT}`);
+  mount();
+  await waitFor(() => expect(document.title).toBe("Original · project"));
+  await toggleHistory(true);
+  await waitFor(() => expect(sidebarSessions[0]?.title).toBe("Original"));
+
+  await act(async () => chat.onTitleSave?.("Local rename"));
+  await act(async () => patches[0]!.resolve(json({ title: "Local rename" })));
+  expect(document.title).toBe("Local rename · project");
+
+  titles[PARENT] = historyTitles[PARENT] = "Original";
+  await toggleHistory(false);
+  await toggleHistory(true);
+  await waitFor(() => expect(sidebarSessions[0]?.title).toBe("Original"));
+
+  await waitFor(() => expect(document.title).toBe("Original · project"));
+});
+
+test.each(["keep viewing", "switch chat", "switch remote"])(
+  "History coalesces changes while a title read is held: %s",
+  async (action) => {
+    if (action === "switch remote")
+      setEnv({ mode: "remote", baseUrl: REMOTE_A, token: "first-token" });
+    titles[PARENT] = historyTitles[PARENT] = "Original";
+    history.replaceState(null, "", `/#/s/${PARENT}`);
+    mount();
+    await waitFor(() => expect(chat.title).toBe("Original"));
+    holdParentMessages = true;
+    for (const title of ["First hint", "Intermediate hint", "Latest hint"]) {
+      await toggleHistory(false);
+      historyTitles[PARENT] = title;
+      await toggleHistory(true);
+      await waitFor(() => expect(sidebarSessions[0]?.title).toBe(title));
+      expect(parentMessageReads).toHaveLength(1);
+    }
+    if (action === "switch chat") await openSession(CHILD);
+    if (action === "switch remote") {
+      // Leave this App mounted to expose the interval before EnvScope remounts.
+      await act(async () =>
+        setEnv({ mode: "remote", baseUrl: REMOTE_B, token: "second-token" }),
+      );
+    }
+    await act(async () =>
+      parentMessageReads[0]!.resolve(
+        messagesFor(PARENT, "First canonical title"),
+      ),
+    );
+    if (action !== "keep viewing") {
+      expect(parentMessageReads).toHaveLength(1);
+      expect(chat.title).toBe(
+        action === "switch chat" ? "Subagent general" : "Original",
+      );
+      return;
+    }
+    await waitFor(() => expect(parentMessageReads).toHaveLength(2));
+    expect(chat.title).toBe("First canonical title");
+    await act(async () =>
+      parentMessageReads[1]!.resolve(
+        messagesFor(PARENT, "Latest canonical title"),
+      ),
+    );
+    expect(chat.title).toBe("Latest canonical title");
+    // The listed title still differs. Seeing the same hint again must not loop.
+    await toggleHistory(false);
+    await toggleHistory(true);
+    expect(parentMessageReads).toHaveLength(2);
+  },
+);

@@ -1,4 +1,4 @@
-import { memo, useState } from "react";
+import { memo, useId, useState } from "react";
 
 import { copyText } from "../clipboard";
 import { useT } from "../i18n/I18nProvider";
@@ -127,6 +127,7 @@ export const UserMessage = memo(function UserMessage(props: {
   }[];
 }) {
   const { t } = useT();
+  const headingId = useId();
   // The attachment opened over the page, if any: one viewer per message.
   const [lightbox, setLightbox] = useState<{ src: string; alt: string } | null>(
     null,
@@ -179,8 +180,11 @@ export const UserMessage = memo(function UserMessage(props: {
     <article
       className={`msg-user-stack${(props.userMsgIndex ?? 0) > 0 ? " msg-user-stack--followup" : ""}${props.editing ? " msg-user-stack--editing" : ""}`}
       data-row-id={props.rowId}
-      aria-label={t("messages.userHeading")}
+      aria-labelledby={headingId}
     >
+      <h6 id={headingId} className="sr-only msg-heading">
+        {t("messages.userHeading")}
+      </h6>
       {props.files && props.files.length > 0 ? (
         <div
           className="msg-user-files"

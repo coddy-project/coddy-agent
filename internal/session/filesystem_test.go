@@ -1757,6 +1757,7 @@ func TestFilingASessionLoadedFromDiskDoesNotMoveIt(t *testing.T) {
 	}
 	loaded := &State{ID: "sess_a", CWD: snap.Meta.CWD, Mode: Mode(snap.Meta.Mode), SessionDir: dir}
 	loaded.SetTitlePinnedWithoutPersist(snap.Meta.TitlePinned)
+	loaded.setTitlePinnedGeneratedWithoutPersist(snap.Meta.TitlePinnedGenerated)
 	loaded.ReplaceMessagesWithoutPersist(snap.Messages)
 
 	loaded.SetArchived(true)
@@ -1833,6 +1834,7 @@ func TestFilingASessionWhoseFileWasWrittenDifferentlyDoesNotMoveIt(t *testing.T)
 	}
 	loaded := &State{ID: "sess_a", CWD: snap.Meta.CWD, Mode: Mode(snap.Meta.Mode), SessionDir: dir}
 	loaded.SetTitlePinnedWithoutPersist(snap.Meta.TitlePinned)
+	loaded.setTitlePinnedGeneratedWithoutPersist(snap.Meta.TitlePinnedGenerated)
 	loaded.ReplaceMessagesWithoutPersist(snap.Messages)
 	loaded.SetArchived(true)
 	if err := cold.Save(loaded); err != nil {

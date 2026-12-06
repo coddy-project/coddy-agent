@@ -77,6 +77,7 @@ type ToolCallStatusUpdate = {
   content?: Array<{ type: string; content: { type: string; text?: string } }>;
   _meta?: {
     coddy?: {
+      toolInputProgress?: { input_preview?: unknown };
       toolResultPreview?: { truncated?: boolean; totalLines?: number };
       todoPlan?: unknown;
       /** Pictures the call returned, in the files shape of a message. */
@@ -372,6 +373,8 @@ export async function consumeComposerSseReader(
           if (upd.title !== undefined) it.title = upd.title;
           if (upd.kind !== undefined) it.kind = upd.kind;
           if (upd.argsText !== undefined) it.argsText = upd.argsText;
+          if (upd.inputPreview !== undefined)
+            it.inputPreview = upd.inputPreview;
           if (upd.resultText !== undefined) it.resultText = upd.resultText;
           if (upd.resultWasTruncated !== undefined)
             it.resultWasTruncated = upd.resultWasTruncated;
@@ -415,6 +418,8 @@ export async function consumeComposerSseReader(
         if (upd.title !== undefined) merged.title = upd.title;
         if (upd.kind !== undefined) merged.kind = upd.kind;
         if (upd.argsText !== undefined) merged.argsText = upd.argsText;
+        if (upd.inputPreview !== undefined)
+          merged.inputPreview = upd.inputPreview;
         if (upd.resultText !== undefined) merged.resultText = upd.resultText;
         if (upd.resultWasTruncated !== undefined)
           merged.resultWasTruncated = upd.resultWasTruncated;
@@ -1213,6 +1218,13 @@ export async function consumeComposerSseReader(
               toolQueue.push({
                 toolCallId: u.toolCallId,
                 status,
+                ...(typeof u._meta?.coddy?.toolInputProgress?.input_preview ===
+                "string"
+                  ? {
+                      inputPreview:
+                        u._meta.coddy.toolInputProgress.input_preview,
+                    }
+                  : {}),
               });
             } else {
               toolQueue.push({
@@ -1491,6 +1503,13 @@ export async function consumeComposerSseReader(
               toolQueue.push({
                 toolCallId: u.toolCallId,
                 status,
+                ...(typeof u._meta?.coddy?.toolInputProgress?.input_preview ===
+                "string"
+                  ? {
+                      inputPreview:
+                        u._meta.coddy.toolInputProgress.input_preview,
+                    }
+                  : {}),
               });
             } else {
               toolQueue.push({

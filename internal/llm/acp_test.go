@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"log/slog"
+	"os/exec"
 	"strings"
 	"sync"
 	"testing"
@@ -23,6 +24,83 @@ import (
 func TestHelperACPAgent(t *testing.T) {
 	if !acptest.Main(flag.Args()) {
 		t.Skip("helper process")
+	}
+}
+
+func TestCursorACPExecutableFallsBackToCursorAgent(t *testing.T) {
+	in := normalizeCursorACPInput(ProviderInput{Name: "cursor", Type: config.CursorProviderType})
+	spec, err := resolveACPSpec(in, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := acpExecutableName(spec.command, spec.cursorDefaultCommand, func(name string) (string, error) {
+		if name == "agent" {
+			return "", exec.ErrNotFound
+		}
+		return "/opt/cursor/cursor-agent", nil
+	})
+	if got != "/opt/cursor/cursor-agent" {
+		t.Fatalf("executable = %q", got)
+	}
+}
+
+func TestACPExecutableFallbackIsCursorDefaultOnly(t *testing.T) {
+	lookPath := func(string) (string, error) {
+		t.Fatal("explicit or non-Cursor commands must not be looked up")
+		return "", nil
+	}
+	for _, tc := range []struct {
+		name string
+		in   ProviderInput
+	}{
+		{name: "regular ACP", in: ProviderInput{Name: "acp", Type: "acp", ACP: &config.ACPProviderConfig{Command: "agent"}}},
+		{name: "explicit Cursor agent command", in: normalizeCursorACPInput(ProviderInput{Name: "cursor", Type: config.CursorProviderType, ACP: &config.ACPProviderConfig{Command: "agent"}})},
+		{name: "custom Cursor command", in: normalizeCursorACPInput(ProviderInput{Name: "cursor", Type: config.CursorProviderType, ACP: &config.ACPProviderConfig{Command: "custom-agent"}})},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			spec, err := resolveACPSpec(tc.in, "", "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := acpExecutableName(spec.command, spec.cursorDefaultCommand, lookPath); got != spec.command {
+				t.Fatalf("executable = %q, want %q", got, spec.command)
+			}
+		})
+	}
+}
+
+func TestCursorACPProcessKeyIncludesDefaultCommandProvenance(t *testing.T) {
+	defaults := normalizeCursorACPInput(ProviderInput{Name: "cursor", Type: config.CursorProviderType})
+	explicit := normalizeCursorACPInput(ProviderInput{Name: "cursor", Type: config.CursorProviderType, ACP: &config.ACPProviderConfig{
+		Command:    "agent",
+		Args:       []string{"acp"},
+		AuthMethod: "cursor_login",
+		Modes:      config.ACPModes{Plan: "plan", Ask: "ask"},
+	}})
+	defaultSpec, err := resolveACPSpec(defaults, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	explicitSpec, err := resolveACPSpec(explicit, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if defaultSpec.key == explicitSpec.key {
+		t.Fatalf("default and explicit command share process key %q", defaultSpec.key)
+	}
+}
+
+func TestCursorACPExplicitCommandAfterDefaultsIsNotDefaulted(t *testing.T) {
+	configWithCommand := config.CursorACPConfig(nil)
+	configWithCommand.Command = "agent"
+	configWithCommand = config.CursorACPConfig(configWithCommand)
+	in := normalizeCursorACPInput(ProviderInput{Name: "cursor", Type: config.CursorProviderType, ACP: configWithCommand})
+	spec, err := resolveACPSpec(in, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if spec.cursorDefaultCommand {
+		t.Fatal("explicit command inherited Cursor's default-command provenance")
 	}
 }
 
@@ -954,13 +1032,14 @@ func permissionTurn(kind string) acptest.Turn {
 
 func TestACPProviderPermissions(t *testing.T) {
 	type tc struct {
-		name     string
-		policy   string
-		mutate   func(*Conversation)
-		kind     string
-		answer   *PermissionAnswer
-		want     string
-		wantAsks int
+		name        string
+		policy      string
+		mutate      func(*Conversation)
+		kind        string
+		answer      *PermissionAnswer
+		want        string
+		wantAsks    int
+		wantOptions string
 	}
 	cases := []tc{
 		{name: "ask: allowed", answer: &PermissionAnswer{OptionID: "allow"}, want: "permission: yes", wantAsks: 1},
@@ -969,7 +1048,7 @@ func TestACPProviderPermissions(t *testing.T) {
 		{name: "ask: dismissed is a refusal, not a cancelled turn", answer: &PermissionAnswer{Cancelled: true}, want: "permission: no", wantAsks: 1},
 		{name: "bypass allows without asking", mutate: func(c *Conversation) { c.PermissionMode = config.PermModeBypass }, want: "permission: yes"},
 		{name: "accept_edits allows an edit", kind: "edit", mutate: func(c *Conversation) { c.PermissionMode = config.PermModeAcceptEdits }, want: "permission: yes"},
-		{name: "accept_edits asks for a command", kind: "execute", mutate: func(c *Conversation) { c.PermissionMode = config.PermModeAcceptEdits }, answer: &PermissionAnswer{OptionID: "reject"}, want: "permission: no", wantAsks: 1},
+		{name: "accept_edits asks for a command", kind: "execute", mutate: func(c *Conversation) { c.PermissionMode = config.PermModeAcceptEdits }, answer: &PermissionAnswer{OptionID: "reject"}, want: "permission: no", wantAsks: 1, wantOptions: "allow,reject"},
 		{name: "allow policy", policy: "allow", want: "permission: yes"},
 		{name: "deny policy", policy: "deny", want: "permission: no"},
 		{name: "plan mode refuses whatever the policy", policy: "allow", mutate: func(c *Conversation) { c.Mode = "plan" }, want: "permission: no"},
@@ -1012,7 +1091,11 @@ func TestACPProviderPermissions(t *testing.T) {
 				for _, o := range req.Options {
 					ids = append(ids, o.ID)
 				}
-				if req.Title != "Write a.txt" || !strings.Contains(req.Body, "write hello to a.txt") || strings.Join(ids, ",") != "allow,allow_always,reject" {
+				wantOptions := c.wantOptions
+				if wantOptions == "" {
+					wantOptions = "allow,allow_always,reject"
+				}
+				if req.Title != "Write a.txt" || !strings.Contains(req.Body, "write hello to a.txt") || strings.Join(ids, ",") != wantOptions {
 					t.Fatalf("prompt = %+v", req)
 				}
 			}

@@ -11,6 +11,17 @@ describe("parseSubagentTranscriptMeta", () => {
     ).toBeNull();
   });
 
+  test("direct messaging requires a positive server capability", () => {
+    expect(
+      parseSubagentTranscriptMeta({ subagent: { directMessage: true } })
+        ?.directMessage,
+    ).toBe(true);
+    expect(
+      parseSubagentTranscriptMeta({ subagent: { directMessage: "true" } })
+        ?.directMessage,
+    ).toBeUndefined();
+  });
+
   test("reads and trims the child marker", () => {
     expect(
       parseSubagentTranscriptMeta({
@@ -34,7 +45,7 @@ describe("parseSubagentTranscriptMeta", () => {
         },
         readOnly: true,
         model: " neuraldeep/qwen3.8-27b ",
-      } as never),
+      }),
     ).toEqual({
       parentSessionId: "s_parent",
       name: "explore",
@@ -109,4 +120,44 @@ test("reads the child's effective reasoning level next to its model", () => {
       selectedReasoning: "",
     }),
   ).not.toHaveProperty("reasoning");
+});
+
+test("reads the child's scoped settings rather than configured permission", () => {
+  expect(
+    parseSubagentTranscriptMeta({
+      subagent: { directMessage: true },
+      mode: "agent",
+      settings: {
+        mode: " plan ",
+        permissionMode: " ask ",
+        reasoningChoices: [" low ", null, "high", ""],
+      },
+    }),
+  ).toMatchObject({
+    mode: "plan",
+    permissionMode: "ask",
+    reasoningChoices: ["low", "high"],
+  });
+  const older = parseSubagentTranscriptMeta({ readOnly: true, mode: "ask" });
+  expect(older?.mode).toBe("ask");
+  expect(older).not.toHaveProperty("permissionMode");
+});
+
+test("retains conditional settings from the child's snapshot", () => {
+  expect(
+    parseSubagentTranscriptMeta({
+      subagent: { directMessage: true },
+      settings: {
+        toolset: " child-tools ",
+        toolsetChoices: ["child-tools", "default", null],
+        serviceTier: " fast ",
+        serviceTierChoices: ["default", "fast", ""],
+      },
+    }),
+  ).toMatchObject({
+    toolset: "child-tools",
+    toolsetChoices: ["child-tools", "default"],
+    serviceTier: "fast",
+    serviceTierChoices: ["default", "fast"],
+  });
 });

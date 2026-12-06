@@ -127,10 +127,12 @@ func (m *Manager) EnsureSchedulerJobSession(ctx context.Context, spec SchedulerJ
 	state.SetSchedulerJobWithoutPersist(jobID)
 	state.SetSchedulerJobWorkspaceWithoutPersist(spec.Workspace)
 	title := strings.TrimSpace(spec.Title)
-	if title == "" {
+	titleGenerated := title == ""
+	if titleGenerated {
 		title = jobID
 	}
 	state.SetTitlePinnedWithoutPersist(title)
+	state.setTitlePinnedGeneratedWithoutPersist(titleGenerated)
 	state.SetPersistHook(m.makePersist(state))
 
 	m.mu.Lock()
@@ -161,27 +163,110 @@ func (m *Manager) EnsureSchedulerJobSession(ctx context.Context, spec SchedulerJ
 // record is kept as it is on disk. A session that has no bundle is not an
 // error: a job that never ran has nothing to rename.
 func (f *FileStore) RenameSchedulerJobSession(sessionID, jobID string) error {
-	if f == nil || strings.TrimSpace(sessionID) == "" {
-		return nil
+	_, err := f.renameSchedulerJobSession(sessionID, jobID, nil)
+	return err
+}
+
+func (f *FileStore) renameSchedulerJobSession(sessionID, jobID string, state *State) (bool, error) {
+	if strings.TrimSpace(sessionID) == "" {
+		return false, nil
 	}
 	if err := ValidateFolderSessionID(sessionID); err != nil {
-		return err
+		return false, err
 	}
-	path := filepath.Join(f.SessionPath(sessionID), sessionMetaFile)
+	if f == nil || f.Root == "" {
+		if state != nil {
+			return state.renameSchedulerJobWithoutPersist(jobID), nil
+		}
+		return false, nil
+	}
+	dir := f.SessionPath(sessionID)
+	path := filepath.Join(dir, sessionMetaFile)
+	msgMu := f.pathMutex(filepath.Join(dir, messagesFile))
+	msgMu.Lock()
+	defer msgMu.Unlock()
+	if _, err := os.Stat(path); os.IsNotExist(err) {
+		if state != nil {
+			return state.renameSchedulerJobWithoutPersist(jobID), nil
+		}
+		return false, nil
+	} else if err != nil {
+		return false, err
+	}
+	unlock, err := f.lockSessionBundle(dir)
+	if err != nil {
+		return false, err
+	}
+	defer unlock()
 	raw, err := readFileWithRetry(path)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return nil
+			if state != nil {
+				return state.renameSchedulerJobWithoutPersist(jobID), nil
+			}
+			return false, nil
 		}
-		return err
+		return false, err
 	}
 	var doc map[string]interface{}
 	if err := json.Unmarshal(raw, &doc); err != nil {
-		return fmt.Errorf("session.json: %w", err)
+		return false, fmt.Errorf("session.json: %w", err)
 	}
 	if run, _ := doc["schedulerRun"].(bool); !run {
+		return false, fmt.Errorf("session %s is not the session of a scheduler job", sessionID)
+	}
+	newJobID := strings.TrimSpace(jobID)
+	if state != nil {
+		state.mu.Lock()
+		defer state.mu.Unlock()
+		if !state.SchedulerRun {
+			return false, fmt.Errorf("session %s is not the session of a scheduler job", sessionID)
+		}
+		generated := state.titlePinnedGenerated
+		doc["titlePinnedGenerated"] = generated
+		if generated {
+			doc["titlePinned"] = newJobID
+		} else {
+			doc["titlePinned"] = strings.TrimSpace(state.TitlePinned)
+		}
+	} else if generated, _ := doc["titlePinnedGenerated"].(bool); generated {
+		doc["titlePinned"] = newJobID
+	}
+	doc["schedulerJobId"] = newJobID
+	if err := writeJSONAtomic(path, doc); err != nil {
+		return false, err
+	}
+	if state != nil {
+		return state.renameSchedulerJobLocked(newJobID), nil
+	}
+	return false, nil
+}
+
+// RenameSchedulerJobSession updates the persisted and resident job session
+// after its scheduler job was renamed.
+func (m *Manager) RenameSchedulerJobSession(sessionID, jobID string) error {
+	if m == nil {
+		return nil
+	}
+	sessionID = strings.TrimSpace(sessionID)
+	state := m.getSession(sessionID)
+	if state != nil && !state.IsSchedulerJob() {
 		return fmt.Errorf("session %s is not the session of a scheduler job", sessionID)
 	}
-	doc["schedulerJobId"] = strings.TrimSpace(jobID)
-	return writeJSONAtomic(path, doc)
+	var titleChanged bool
+	if m.store != nil {
+		var err error
+		titleChanged, err = m.store.renameSchedulerJobSession(sessionID, jobID, state)
+		if err != nil {
+			return err
+		}
+	} else if state != nil {
+		titleChanged = state.renameSchedulerJobWithoutPersist(jobID)
+	}
+	if state != nil {
+		if titleChanged {
+			state.notifyTitleIfChanged()
+		}
+	}
+	return nil
 }

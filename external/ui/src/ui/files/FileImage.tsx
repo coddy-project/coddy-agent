@@ -1,3 +1,4 @@
+import { FileContentPlaceholder } from "./FileContentPlaceholder";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { useT } from "../i18n/I18nProvider";
 import {
@@ -62,24 +63,21 @@ export function FileImage(props: {
   }, [props.sessionId, props.path, props.version, props.svg, props.epoch, env]);
   if (state.error)
     return <span role="alert">{t("files.imageUnavailable")}</span>;
+  if (!state.url) return <FileContentPlaceholder />;
   return (
     <span className={"files-image" + (full ? " files-image--full" : "")}>
       <button type="button" onClick={() => setFull((v) => !v)}>
         {t(full ? "files.fit" : "files.actualSize")}
       </button>
-      {state.url ? (
-        <img
-          src={state.url}
-          alt={props.path}
-          draggable={false}
-          // Saved from the picture's menu under its file's name.
-          data-image-name={props.path.slice(props.path.lastIndexOf("/") + 1)}
-          // Bytes the browser cannot draw (an .svg that is no picture) say so.
-          onError={() => setState({ url: "", error: true })}
-        />
-      ) : (
-        <span>{t("files.loading")}</span>
-      )}
+      <img
+        src={state.url}
+        alt={props.path}
+        draggable={false}
+        // Saved from the picture's menu under its file's name.
+        data-image-name={props.path.slice(props.path.lastIndexOf("/") + 1)}
+        // Bytes the browser cannot draw (an .svg that is no picture) say so.
+        onError={() => setState({ url: "", error: true })}
+      />
     </span>
   );
 }

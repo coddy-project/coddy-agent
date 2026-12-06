@@ -175,6 +175,13 @@ func (a *App) continueProviderSetup(run *providerSetupRun) {
 		return
 	}
 	if run.preset.CommandTyped {
+		if def := strings.TrimSpace(run.preset.CommandDefault); def != "" {
+			// A preset of a known agent already names its command; skip
+			// the free-form prompt and go straight to listing models.
+			run.command = def
+			a.fetchProviderModels(run)
+			return
+		}
 		a.askProviderCommand(run)
 		return
 	}
@@ -383,7 +390,7 @@ func providerListInput(ctx context.Context, cfg *config.Config, run *providerSet
 	if run.preset.CommandTyped {
 		// An ACP agent is listed by starting it, so the probe needs the
 		// command before the row is written.
-		in.ACP = acpConfigFor(run.command)
+		in.ACP = acpConfigFor(run.command, run.preset)
 		return in
 	}
 	if run.preset.ProviderType == "kimi" {
@@ -560,17 +567,42 @@ func providerSetupCommands(cfg *config.Config, run *providerSetupRun, ref string
 	if run.preset.CommandTyped {
 		// An ACP row is its command: the agent signs itself in, so neither a
 		// key nor an endpoint is written for it.
-		acp := acpConfigFor(run.command)
+		acp := acpConfigFor(run.command, run.preset)
 		row := map[string]any{"name": name, "type": run.preset.ProviderType, "acp": acp}
 		existing := cfg.FindProvider(name)
 		if existing == nil {
 			rowJSON, _ := json.Marshal(row)
 			cmds = append(cmds, config.UCICommand{Op: config.UCIOpSet, Path: fmt.Sprintf("providers[name=%s]", name), Value: string(rowJSON)})
 			added = append(added, "provider "+name)
-		} else if acp != nil && !sameACPCommand(existing.ACP, acp) {
-			acpJSON, _ := json.Marshal(acp)
-			cmds = append(cmds, config.UCICommand{Op: config.UCIOpSet, Path: fmt.Sprintf("providers[name=%s].acp", name), Value: string(acpJSON)})
-			added = append(added, "provider "+name+" acp.command -> "+acp.Command)
+		} else {
+			before := len(cmds)
+			prefix := fmt.Sprintf("providers[name=%s]", name)
+			if existing.Type != run.preset.ProviderType {
+				cmds = append(cmds, config.UCICommand{Op: config.UCIOpSet, Path: prefix + ".type", Value: run.preset.ProviderType})
+			}
+			if acp != nil {
+				old := existing.ACP
+				if old == nil {
+					old = &config.ACPProviderConfig{}
+				}
+				set := func(path, value string) {
+					cmds = append(cmds, config.UCICommand{Op: config.UCIOpSet, Path: prefix + ".acp." + path, Value: value})
+				}
+				if old.Command != acp.Command {
+					set("command", acp.Command)
+				}
+				if !slices.Equal(old.Args, acp.Args) {
+					args, _ := json.Marshal(acp.Args)
+					if len(acp.Args) == 0 {
+						args = []byte("[]")
+					}
+					set("args", string(args))
+				}
+
+			}
+			if len(cmds) > before {
+				added = append(added, "provider "+name)
+			}
 		}
 	} else if existing := cfg.FindProvider(name); existing == nil {
 		row := map[string]string{"name": name, "type": run.preset.ProviderType}
@@ -682,9 +714,12 @@ func presetModelMultimodal(preset providerpreset.Preset, ref string) bool {
 
 // acpConfigFor reads the words of a typed command into the row an ACP
 // provider runs: the first word is the program, the rest its arguments. An
-// empty line yields nil, which leaves a configured row as it is.
-func acpConfigFor(command string) *config.ACPProviderConfig {
+// empty line falls back to the preset's CommandDefault.
+func acpConfigFor(command string, preset providerpreset.Preset) *config.ACPProviderConfig {
 	words := strings.Fields(command)
+	if len(words) == 0 {
+		words = strings.Fields(preset.CommandDefault)
+	}
 	if len(words) == 0 {
 		return nil
 	}
@@ -693,15 +728,6 @@ func acpConfigFor(command string) *config.ACPProviderConfig {
 		acp.Args = words[1:]
 	}
 	return acp
-}
-
-// sameACPCommand reports a configured agent that already runs what the setup
-// would write, so nothing is staged for it.
-func sameACPCommand(existing, next *config.ACPProviderConfig) bool {
-	if existing == nil || next == nil {
-		return false
-	}
-	return existing.Command == next.Command && slices.Equal(existing.Args, next.Args)
 }
 
 // providerRowProxy is the proxy setting of the row the preset writes, so the

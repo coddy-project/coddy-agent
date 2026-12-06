@@ -877,7 +877,7 @@ func JSONDTOToConfig(j *ConfigJSON, paths Paths) *Config {
 		pc.UsageLimitsPanel = cloneBoolPtr(p.UsageLimitsPanel)
 		// The settings form seeds every new row from the schema defaults, the
 		// acp block included: only an acp row keeps it.
-		if strings.TrimSpace(pc.Type) != "acp" {
+		if strings.TrimSpace(pc.Type) != "acp" && strings.TrimSpace(pc.Type) != CursorProviderType {
 			pc.ACP = nil
 		}
 		cfg.Providers = append(cfg.Providers, pc)

@@ -215,6 +215,7 @@ func (o *Service) renameJob(from storage.JobRef, newID string) (storage.JobRef, 
 	if jobRunning(from) {
 		return storage.JobRef{}, ErrJobBusy
 	}
+	jobSessionID := o.jobSessionIDOf(from)
 	if err := o.roots().RenameJobFile(from, to); err != nil {
 		if errors.Is(err, os.ErrExist) {
 			return storage.JobRef{}, ErrJobExists
@@ -234,8 +235,12 @@ func (o *Service) renameJob(from storage.JobRef, newID string) (storage.JobRef, 
 	// The job session keeps the run history; it names the job by id, and the
 	// bundle walk that finds a job session without a sidecar pointer matches
 	// that id, so it has to follow the rename.
-	if sid := o.jobSessionIDOf(to); sid != "" {
-		if err := o.sessionStore().RenameSchedulerJobSession(sid, newID); err != nil {
+	if jobSessionID != "" {
+		rename := o.sessionStore().RenameSchedulerJobSession
+		if o.renameSession != nil {
+			rename = o.renameSession
+		}
+		if err := rename(jobSessionID, newID); err != nil {
 			return to, err
 		}
 	}

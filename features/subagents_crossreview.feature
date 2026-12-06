@@ -21,3 +21,10 @@ Feature: A coordinator subagent delegates a bounded fan-out
     And a parent agent session in that workspace
     When the parent model spawns "coordinator" in the foreground and it delegates to "other" before answering "REPORT: refused"
     Then the delegation to "other" inside "coordinator" was refused naming the spawns allowlist
+
+  Scenario: Bundled crossreview runs blind reviewers
+    Given a parent agent session in that workspace
+    When the parent model spawns "crossreview" in the foreground and it delegates to "explore" before answering "REPORT: review complete"
+    Then a child session ran as subagent "explore"
+    And the "explore" child was not offered sibling tools
+    And the "crossreview" child was not offered sibling tools

@@ -13,6 +13,7 @@ export type ProviderPresetId =
   | "opencode"
   | "devin"
   | "kimi"
+  | "cursor"
   | "acp";
 
 export type ProviderPreset = {
@@ -28,6 +29,7 @@ export type ProviderPreset = {
     | "opencode"
     | "devin"
     | "kimi"
+    | "cursor"
     | "acp";
   apiBase?: string;
   // apiBaseExample is the placeholder of an endpoint the operator types: one
@@ -38,6 +40,8 @@ export type ProviderPreset = {
   // agent behind it signs itself in.
   commandTyped?: boolean;
   commandExample?: string;
+  // commandDefault prefills the ACP command for a known agent (Cursor).
+  commandDefault?: string;
   multimodal: boolean;
   defaultModel: string;
   maxContextTokens?: number;
@@ -141,6 +145,18 @@ export const PROVIDER_PRESETS: [ProviderPreset, ...ProviderPreset[]] = [
     apiBaseExample: "http://127.0.0.1:11434/v1",
     multimodal: true,
     defaultModel: "custom/gpt-4o",
+  },
+  {
+    id: "cursor",
+    label: "Cursor",
+    descriptionKey: "onboarding.provider.cursor.description",
+    providerName: "cursor",
+    providerType: "cursor",
+    commandTyped: true,
+    commandExample: "agent acp",
+    commandDefault: "agent acp",
+    multimodal: false,
+    defaultModel: "cursor/default",
   },
   {
     id: "acp",
@@ -289,8 +305,9 @@ export function buildOnboardingConfig(input: {
   }
   if (preset.commandTyped) {
     // The command is what the row is: without it the agent cannot be
-    // started, so an empty answer keeps whatever the row already names.
-    const words = String(input.command || "")
+    // started, so an empty answer falls back to the preset default (Cursor)
+    // or keeps whatever the row already names.
+    const words = String(input.command || preset.commandDefault || "")
       .trim()
       .split(/\s+/)
       .filter(Boolean);

@@ -1,4 +1,11 @@
 import {
+  discardFileEditingIn,
+  endFileEditing,
+  mutateWithFileEditing,
+  moveFileEditingIn,
+  useFileEditing,
+} from "./fileEditing";
+import {
   Suspense,
   lazy,
   useCallback,
@@ -13,13 +20,21 @@ import type { CanvasChatProps } from "../canvas/CanvasBoard";
 import { copyText } from "../clipboard";
 import { useT } from "../i18n/I18nProvider";
 import { Chevron } from "../components/Chevron";
+import { ConfirmDialog } from "../components/ConfirmDialog";
 import { useEscapeCloses } from "../components/useEscapeCloses";
 import { useRightDockEscape } from "../components/useRightDock";
 import { composerAutoFocusAllowed } from "../chat/composerFocus";
 import { onEnvironmentSwitch } from "../env/remoteEnv";
 import { phoneMaxWidthMediaQuery } from "../shellBreakpoint";
+import { FileEntryDialog } from "./FileEntryDialog";
 import { FilePreview, folderOf, nameOf } from "./FilePreview";
-import { mediaUrl, readTree, rereadTree, searchFiles } from "./api";
+import {
+  mediaUrl,
+  mutateWorkspaceEntry,
+  readTree,
+  rereadTree,
+  searchFiles,
+} from "./api";
 import { nameInset, rowInset } from "./treeGeometry";
 import {
   previewKindOf,
@@ -152,6 +167,29 @@ export function FilesView(props: {
   );
   const [expandedWindow, setExpandedWindow] = useState(false);
   const [hidden, setHidden] = useState(false);
+  const [readOnly, setReadOnly] = useState<Set<string>>(new Set());
+  const [selectedEntry, setSelectedEntry] = useState<{
+    path: string;
+    kind: "file" | "directory";
+  } | null>(() =>
+    props.initialPath ? { path: props.initialPath, kind: "file" } : null,
+  );
+  const [entryDialog, setEntryDialog] = useState<{
+    action: "create" | "rename";
+    kind: "file" | "directory";
+    path: string;
+  } | null>(null);
+  const [entryBusy, setEntryBusy] = useState(false);
+  const [entryError, setEntryError] = useState("");
+  const [deleteTarget, setDeleteTarget] = useState<{
+    path: string;
+    kind: "file" | "directory";
+  } | null>(null);
+  const [deleteBusy, setDeleteBusy] = useState(false);
+  const [deleteError, setDeleteError] = useState("");
+  const currentFiles = useRef({ tabs, active, lines });
+  currentFiles.current = { tabs, active, lines };
+  const activeEditor = useFileEditing(sessionId, active);
   const [wrap, setWrap] = useState(true);
   // Whether an SVG and an HTML file show what they draw or their source,
   // remembered in this browser for every file of the kind.
@@ -226,6 +264,7 @@ export function FilesView(props: {
   const open = (path: string, line = 1) => {
     setTabs((prev) => (prev.includes(path) ? prev : [...prev, path]));
     setActive(path);
+    setSelectedEntry({ path, kind: "file" });
     if (onPhone()) setTreeOpen(false);
     setLines((prev) => ({ ...prev, [path]: line }));
     props.onNavigate?.(path, line);
@@ -233,6 +272,7 @@ export function FilesView(props: {
 
   const show = (path: string) => {
     setActive(path);
+    setSelectedEntry({ path, kind: "file" });
     props.onNavigate?.(path, lineOf(path));
   };
 
@@ -244,6 +284,135 @@ export function FilesView(props: {
       const next = rest[Math.min(at, rest.length - 1)] || "";
       setActive(next);
       props.onNavigate?.(next, next ? lineOf(next) : 1);
+    }
+  };
+
+  const entryTarget =
+    selectedEntry ?? (active ? { path: active, kind: "file" as const } : null);
+  const createFolder =
+    selectedEntry?.kind === "directory" ? selectedEntry.path : "";
+
+  const remapEntryPath = (path: string, from: string, to: string) => {
+    if (path === from) return to;
+    return path.startsWith(`${from}/`)
+      ? `${to}${path.slice(from.length)}`
+      : path;
+  };
+
+  const submitEntryDialog = async (name: string) => {
+    const dialog = entryDialog;
+    if (!dialog || entryBusy) return;
+    setEntryBusy(true);
+    setEntryError("");
+    try {
+      const ok = await mutateWithFileEditing(sessionId, "", async () => {
+        if (dialog.action === "create") {
+          const target = dialog.path ? `${dialog.path}/${name}` : name;
+          await mutateWorkspaceEntry(sessionId, {
+            action: "create",
+            kind: dialog.kind,
+            path_rel: target,
+          });
+          setEntryDialog(null);
+          setSelectedEntry({ path: target, kind: dialog.kind });
+          setEpoch((n) => n + 1);
+          if (dialog.kind === "file") open(target);
+          return true;
+        }
+        const to = `${folderOf(dialog.path)}${name}`;
+        await mutateWorkspaceEntry(sessionId, {
+          action: "rename",
+          kind: dialog.kind,
+          path_rel: dialog.path,
+          new_name: name,
+        });
+        moveFileEditingIn(sessionId, dialog.path, to);
+        const remap = (path: string) => remapEntryPath(path, dialog.path, to);
+        setTabs((prev) => prev.map(remap));
+        setLines((prev) => {
+          const next: Record<string, number> = {};
+          for (const [path, line] of Object.entries(prev))
+            next[remap(path)] = line;
+          return next;
+        });
+        setReadOnly((prev) => new Set([...prev].map(remap)));
+        const { active, lines } = currentFiles.current;
+        if (active) {
+          const nextActive = remap(active);
+          if (nextActive !== active) {
+            setActive(nextActive);
+            props.onNavigate?.(
+              nextActive,
+              lines[nextActive] || lines[active] || 1,
+            );
+          }
+        }
+        setSelectedEntry((prev) =>
+          prev
+            ? { ...prev, path: remap(prev.path) }
+            : { path: to, kind: dialog.kind },
+        );
+        setEntryDialog(null);
+        setEpoch((n) => n + 1);
+        return true;
+      });
+      if (!ok) setEntryError(t("files.entry.draftConflict"));
+    } catch (err) {
+      setEntryError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setEntryBusy(false);
+    }
+  };
+
+  const deleteSelectedEntry = async () => {
+    const target = deleteTarget;
+    if (!target || deleteBusy) return;
+    setDeleteBusy(true);
+    setDeleteError("");
+    try {
+      const ok = await mutateWithFileEditing(sessionId, "", async () => {
+        await mutateWorkspaceEntry(sessionId, {
+          action: "delete",
+          kind: target.kind,
+          path_rel: target.path,
+        });
+        discardFileEditingIn(sessionId, target.path);
+        const affected = (path: string) =>
+          path === target.path || path.startsWith(`${target.path}/`);
+        const { tabs, active, lines } = currentFiles.current;
+        const rest = tabs.filter((path) => !affected(path));
+        const activeAt = tabs.findIndex((path) => path === active);
+        setTabs(rest);
+        setLines((prev) => {
+          const next = { ...prev };
+          for (const path of Object.keys(next))
+            if (affected(path)) delete next[path];
+          return next;
+        });
+        setReadOnly((prev) => {
+          const next = new Set<string>();
+          for (const path of prev) if (!affected(path)) next.add(path);
+          return next;
+        });
+        if (active && affected(active)) {
+          const nextActive =
+            rest[Math.min(Math.max(activeAt, 0), rest.length - 1)] || "";
+          setActive(nextActive);
+          props.onNavigate?.(
+            nextActive,
+            nextActive ? lines[nextActive] || 1 : 1,
+          );
+        }
+        setSelectedEntry((prev) => (prev && affected(prev.path) ? null : prev));
+        setDeleteTarget(null);
+        setEpoch((n) => n + 1);
+        return true;
+      });
+      if (!ok) setDeleteError(t("files.entry.draftConflict"));
+    } catch (err) {
+      setDeleteError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setDeleteBusy(false);
     }
   };
 
@@ -350,6 +519,79 @@ export function FilesView(props: {
                 >
                   <button
                     type="button"
+                    role="menuitem"
+                    className="mode-item files-menu-item"
+                    data-testid="files-new-file"
+                    onClick={() => {
+                      setEntryError("");
+                      setEntryDialog({
+                        action: "create",
+                        kind: "file",
+                        path: createFolder,
+                      });
+                      setMenuOpen(false);
+                    }}
+                  >
+                    <span className="files-menu-check" aria-hidden />
+                    {t("files.menu.newFile")}
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="mode-item files-menu-item"
+                    data-testid="files-new-folder"
+                    onClick={() => {
+                      setEntryError("");
+                      setEntryDialog({
+                        action: "create",
+                        kind: "directory",
+                        path: createFolder,
+                      });
+                      setMenuOpen(false);
+                    }}
+                  >
+                    <span className="files-menu-check" aria-hidden />
+                    {t("files.menu.newFolder")}
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="mode-item files-menu-item"
+                    data-testid="files-rename"
+                    disabled={!entryTarget}
+                    onClick={() => {
+                      if (!entryTarget) return;
+                      setEntryError("");
+                      setEntryDialog({
+                        action: "rename",
+                        kind: entryTarget.kind,
+                        path: entryTarget.path,
+                      });
+                      setMenuOpen(false);
+                    }}
+                  >
+                    <span className="files-menu-check" aria-hidden />
+                    {t("files.menu.rename")}
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="mode-item files-menu-item"
+                    data-testid="files-delete"
+                    disabled={!entryTarget}
+                    onClick={() => {
+                      if (!entryTarget) return;
+                      setDeleteError("");
+                      setDeleteTarget(entryTarget);
+                      setMenuOpen(false);
+                    }}
+                  >
+                    <span className="files-menu-check" aria-hidden />
+                    {t("files.menu.delete")}
+                  </button>
+                  <div className="files-menu-sep" role="separator" />
+                  <button
+                    type="button"
                     role="menuitemcheckbox"
                     aria-checked={hidden}
                     className="mode-item files-menu-item"
@@ -378,6 +620,37 @@ export function FilesView(props: {
                     </span>
                     {t("files.wrap")}
                   </button>
+                  {active && (readOnly.has(active) || activeEditor) ? (
+                    <button
+                      type="button"
+                      role="menuitemcheckbox"
+                      aria-checked={readOnly.has(active)}
+                      className="mode-item files-menu-item"
+                      onClick={() => {
+                        const path = active;
+                        if (readOnly.has(path)) {
+                          setReadOnly((previous) => {
+                            const next = new Set(previous);
+                            next.delete(path);
+                            return next;
+                          });
+                        } else {
+                          void endFileEditing(sessionId, path, () => {
+                            setReadOnly((previous) =>
+                              new Set(previous).add(path),
+                            );
+                            setEpoch((n) => n + 1);
+                          });
+                        }
+                        setMenuOpen(false);
+                      }}
+                    >
+                      <span className="files-menu-check" aria-hidden>
+                        {readOnly.has(active) ? "✓" : ""}
+                      </span>
+                      {t("files.menu.readOnly")}
+                    </button>
+                  ) : null}
                   {activeKind ? (
                     <button
                       type="button"
@@ -511,10 +784,12 @@ export function FilesView(props: {
             workspacePath={workspacePath}
             hidden={hidden}
             active={active}
+            selected={selectedEntry?.path || ""}
             epoch={epoch}
             activity={props.toolActivity || 0}
             filterRef={filterRef}
             onOpen={(path) => open(path)}
+            onSelect={(path, kind) => setSelectedEntry({ path, kind })}
           />
         ) : null}
         <section className="files-main" aria-label={t("files.openFiles")}>
@@ -586,6 +861,7 @@ export function FilesView(props: {
               path={active}
               line={lineOf(active)}
               wrap={wrap}
+              previewOnly={readOnly.has(active)}
               preview={activeKind ? previewPrefs[activeKind] : false}
               epoch={epoch}
               activity={props.toolActivity || 0}
@@ -599,6 +875,79 @@ export function FilesView(props: {
           )}
         </section>
       </div>
+      {entryDialog ? (
+        <FileEntryDialog
+          title={
+            entryDialog.action === "create"
+              ? t(
+                  entryDialog.kind === "file"
+                    ? "files.entry.newFile"
+                    : "files.entry.newFolder",
+                )
+              : t("files.entry.renameTitle", {
+                  name: nameOf(entryDialog.path),
+                })
+          }
+          description={
+            entryDialog.action === "create"
+              ? entryDialog.path
+                ? t("files.entry.createInFolder", { folder: entryDialog.path })
+                : t("files.entry.createInRoot")
+              : t("files.entry.renameDescription")
+          }
+          initialName={
+            entryDialog.action === "rename" ? nameOf(entryDialog.path) : ""
+          }
+          submitLabel={
+            entryDialog.action === "create"
+              ? t("files.entry.create")
+              : t("files.entry.rename")
+          }
+          busy={entryBusy}
+          error={entryError}
+          onSubmit={submitEntryDialog}
+          onClose={() => {
+            if (!entryBusy) {
+              setEntryDialog(null);
+              setEntryError("");
+            }
+          }}
+        />
+      ) : null}
+      {deleteTarget ? (
+        <ConfirmDialog
+          open
+          title={t("files.entry.deleteTitle", {
+            name: nameOf(deleteTarget.path),
+          })}
+          message={t(
+            deleteTarget.kind === "directory"
+              ? "files.entry.deleteDirectory"
+              : "files.entry.deleteFile",
+          )}
+          confirmLabel={t("common.delete")}
+          cancelLabel={t("common.cancel")}
+          variant="danger"
+          ariaLabel={t("files.entry.deleteTitle", {
+            name: nameOf(deleteTarget.path),
+          })}
+          confirming={deleteBusy}
+          onConfirm={() => void deleteSelectedEntry()}
+          onCancel={() => {
+            if (!deleteBusy) {
+              setDeleteTarget(null);
+              setDeleteError("");
+            }
+          }}
+          dataTestId="files-delete-confirm"
+        >
+          {deleteError ? (
+            <p className="git-dialog-error" role="alert">
+              {deleteError}
+            </p>
+          ) : null}
+        </ConfirmDialog>
+      ) : null}
     </div>
   );
 }
@@ -701,10 +1050,12 @@ function FilesSidebar(props: {
   workspacePath: string;
   hidden: boolean;
   active: string;
+  selected: string;
   epoch: number;
   activity: number;
   filterRef: React.RefObject<HTMLInputElement | null>;
   onOpen: (path: string) => void;
+  onSelect: (path: string, kind: "file" | "directory") => void;
 }) {
   const { t } = useT();
   const { sessionId, hidden } = props;
@@ -873,17 +1224,20 @@ function FilesSidebar(props: {
           type="button"
           role="treeitem"
           aria-expanded={isDir ? expanded.has(entry.path_rel) : undefined}
-          aria-selected={entry.path_rel === props.active}
+          aria-selected={entry.path_rel === props.selected}
           className={
             "files-tree-row" +
-            (entry.path_rel === props.active ? " is-active" : "")
+            (entry.path_rel === props.active ? " is-active" : "") +
+            (entry.path_rel === props.selected ? " is-selected" : "")
           }
           style={{ paddingLeft: rowInset(depth) }}
           title={isLink ? t("files.link") : entry.path_rel}
           disabled={unopenable}
-          onClick={() =>
-            isDir ? toggle(entry.path_rel) : props.onOpen(entry.path_rel)
-          }
+          onClick={() => {
+            props.onSelect(entry.path_rel, isDir ? "directory" : "file");
+            if (isDir) toggle(entry.path_rel);
+            else props.onOpen(entry.path_rel);
+          }}
         >
           <span className="files-tree-glyph" aria-hidden>
             {isDir ? (

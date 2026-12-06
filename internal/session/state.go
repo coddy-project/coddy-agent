@@ -58,7 +58,8 @@ func validExtensionModeSegment(value string) bool {
 
 // State holds the complete state of a session.
 type State struct {
-	mu sync.RWMutex
+	mu               sync.RWMutex
+	acpCommandGrants map[string]struct{}
 
 	// ID is the unique session identifier.
 	ID string
@@ -235,7 +236,8 @@ type State struct {
 	AgentMemory string
 
 	// TitlePinned, when set, is written to session.json and overrides derived titles from the first user message.
-	TitlePinned string
+	TitlePinned          string
+	titlePinnedGenerated bool
 
 	// titleNotify publishes a change of the title the session is listed under,
 	// whoever moved it: the model naming the conversation, an operator
@@ -572,6 +574,27 @@ func (s *State) SetSchedulerJobWithoutPersist(jobID string) {
 	s.SchedulerRun = true
 	s.SchedulerJobID = strings.TrimSpace(jobID)
 	s.mu.Unlock()
+}
+
+func (s *State) renameSchedulerJobWithoutPersist(jobID string) bool {
+	jobID = strings.TrimSpace(jobID)
+	s.mu.Lock()
+	changed := s.renameSchedulerJobLocked(jobID)
+	s.mu.Unlock()
+	return changed
+}
+
+func (s *State) renameSchedulerJobLocked(jobID string) bool {
+	if !s.SchedulerRun {
+		return false
+	}
+	s.SchedulerJobID = jobID
+	if !s.titlePinnedGenerated {
+		return false
+	}
+	changed := s.TitlePinned != jobID
+	s.TitlePinned = jobID
+	return changed
 }
 
 // SetSchedulerJobWorkspaceWithoutPersist records the workspace of a project
@@ -1448,6 +1471,15 @@ func (s *State) ConversationTitle() string {
 	return persistedConversationTitle(s)
 }
 
+// ConversationTitleFromMessages is ConversationTitle for a full history snapshot
+// the caller already holds, avoiding a second copy of the messages.
+func (s *State) ConversationTitleFromMessages(msgs []llm.Message) string {
+	if p := strings.TrimSpace(s.GetTitlePinned()); p != "" {
+		return p
+	}
+	return titleFromMessages(msgs)
+}
+
 // GetTitlePinned returns the user-pinned session title shown in snapshots, if any.
 func (s *State) GetTitlePinned() string {
 	s.mu.RLock()
@@ -1467,8 +1499,14 @@ func (s *State) SetTitlePinned(text string) {
 func (s *State) ReplaceTitlePinned(text string) bool {
 	next := strings.TrimSpace(text)
 	s.mu.Lock()
-	if s.TitlePinned == next {
+	changed := s.TitlePinned != next
+	generated := s.titlePinnedGenerated
+	s.titlePinnedGenerated = false
+	if !changed {
 		s.mu.Unlock()
+		if generated {
+			s.touchPersist()
+		}
 		return false
 	}
 	s.TitlePinned = next
@@ -1496,6 +1534,7 @@ func (s *State) SetTitlePinnedIfUnset(text string) (title string, written bool) 
 		return next, false
 	}
 	s.TitlePinned = next
+	s.titlePinnedGenerated = false
 	s.mu.Unlock()
 	s.touchPersist()
 	s.notifyTitleIfChanged()
@@ -1506,7 +1545,20 @@ func (s *State) SetTitlePinnedIfUnset(text string) (title string, written bool) 
 func (s *State) SetTitlePinnedWithoutPersist(text string) {
 	s.mu.Lock()
 	s.TitlePinned = strings.TrimSpace(text)
+	s.titlePinnedGenerated = false
 	s.mu.Unlock()
+}
+
+func (s *State) setTitlePinnedGeneratedWithoutPersist(generated bool) {
+	s.mu.Lock()
+	s.titlePinnedGenerated = generated
+	s.mu.Unlock()
+}
+
+func (s *State) titlePinnedGeneratedForPersist() bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.titlePinnedGenerated
 }
 
 // SetTitleNotifier installs what a change of the listed title calls once the
@@ -2778,4 +2830,25 @@ func (s *State) WaitMCPConnect(ctx context.Context) error {
 	case <-ctx.Done():
 		return ctx.Err()
 	}
+}
+
+// HasACPCommandGrant checks an ACP-only, process-local session grant.
+func (s *State) HasACPCommandGrant(key string) bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	_, ok := s.acpCommandGrants[key]
+	return key != "" && ok
+}
+
+// AddACPCommandGrant records an ACP-only, process-local session grant.
+func (s *State) AddACPCommandGrant(key string) {
+	if key == "" {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.acpCommandGrants == nil {
+		s.acpCommandGrants = make(map[string]struct{})
+	}
+	s.acpCommandGrants[key] = struct{}{}
 }
