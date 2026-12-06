@@ -4,12 +4,15 @@ package httpserver
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/hmac"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -20,6 +23,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -34,6 +38,8 @@ func (s *Server) registerWorkspaceViewerRoutes() {
 	s.mux.HandleFunc("GET /coddy/sessions/{id}/workspace/tree", s.workspaceTree)
 	s.mux.HandleFunc(workspaceRawPattern, s.workspaceRaw)
 	s.mux.HandleFunc("GET /coddy/sessions/{id}/workspace/text", s.workspaceText)
+	s.mux.HandleFunc("PUT /coddy/sessions/{id}/workspace/text", s.workspaceTextPut)
+	s.mux.HandleFunc("POST /coddy/sessions/{id}/workspace/entry", s.workspaceEntryPost)
 	s.mux.HandleFunc("POST /coddy/sessions/{id}/workspace/media-token", s.workspaceMediaToken)
 	s.mux.HandleFunc("POST /coddy/sessions/{id}/workspace/stat", s.workspaceStat)
 }
@@ -343,6 +349,10 @@ func (s *Server) workspaceRaw(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) workspaceText(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Query().Get("whole") == "1" {
+		s.workspaceTextWhole(w, r)
+		return
+	}
 	root, rel := s.workspaceRoot(w, r)
 	if root == nil {
 		return
@@ -532,4 +542,387 @@ func (s *Server) acceptWorkspaceCapability(r *http.Request) bool {
 		*r = *r.WithContext(context.WithValue(r.Context(), workspaceCapabilityContextKey{}, claim.Workspace))
 	}
 	return valid
+}
+
+const (
+	workspaceEditRawLimit  = 4 << 20
+	workspaceEditTextLimit = 4 << 20
+	workspaceEditLineLimit = 50000
+	workspaceEditBodyLimit = 6*workspaceEditTextLimit + (64 << 10)
+)
+
+type workspaceSnapshot struct {
+	raw                                 []byte
+	info                                fs.FileInfo
+	content, charset, newline, editETag string
+	bom, final                          bool
+	lines                               int
+}
+
+func workspaceStrongETag(data []byte) string {
+	sum := sha256.Sum256(data)
+	return `"` + hex.EncodeToString(sum[:]) + `"`
+}
+
+func workspaceSnapshotRead(root *os.Root, rel string) (*workspaceSnapshot, int) {
+	f, info, err := openWorkspaceFile(root, rel)
+	if err != nil {
+		if os.IsNotExist(err) || errors.Is(err, fs.ErrPermission) {
+			return nil, 404
+		}
+		return nil, 500
+	}
+	defer func() { _ = f.Close() }()
+	if info.Size() > workspaceEditRawLimit {
+		return nil, 413
+	}
+	raw, err := io.ReadAll(io.LimitReader(f, workspaceEditRawLimit+1))
+	if err != nil {
+		return nil, 500
+	}
+	if len(raw) > workspaceEditRawLimit {
+		return nil, 413
+	}
+	after, err := f.Stat()
+	if err != nil {
+		return nil, 500
+	}
+	current, err := root.Lstat(rel)
+	if err != nil || !os.SameFile(info, current) || !os.SameFile(info, after) || info.Size() != after.Size() || !info.ModTime().Equal(after.ModTime()) || info.Size() != current.Size() || !info.ModTime().Equal(current.ModTime()) {
+		return nil, 409
+	}
+	return workspaceSnapshotValidate(raw, info)
+}
+
+func workspaceSnapshotValidate(raw []byte, info fs.FileInfo) (*workspaceSnapshot, int) {
+	if len(raw) > workspaceEditRawLimit {
+		return nil, 413
+	}
+	text, charset, err := textenc.DecodeToUTF8(raw)
+	if err != nil {
+		return nil, 422
+	}
+	decodedRoundTrip, err := textenc.EncodeUTF8(text, charset, textenc.HasBOM(raw))
+	if err != nil || !bytes.Equal(decodedRoundTrip, raw) {
+		return nil, 422
+	}
+	if len(text) > workspaceEditTextLimit {
+		return nil, 413
+	}
+	newline := ""
+	for i := 0; i < len(text); i++ {
+		kind := ""
+		switch text[i] {
+		case '\r':
+			kind = "cr"
+			if i+1 < len(text) && text[i+1] == '\n' {
+				kind = "crlf"
+				i++
+			}
+		case '\n':
+			kind = "lf"
+		}
+		if kind != "" {
+			if newline != "" && newline != kind {
+				return nil, 422
+			}
+			newline = kind
+		}
+	}
+	if newline == "" {
+		newline = "lf"
+	}
+	text = strings.ReplaceAll(strings.ReplaceAll(text, "\r\n", "\n"), "\r", "\n")
+	lines := strings.Count(text, "\n") + 1
+	if lines > workspaceEditLineLimit {
+		return nil, 413
+	}
+	return &workspaceSnapshot{raw: raw, info: info, content: text, charset: charset, newline: newline, editETag: workspaceStrongETag(raw), bom: textenc.HasBOM(raw), final: strings.HasSuffix(text, "\n"), lines: lines}, 0
+}
+
+func workspaceSnapshotJSON(root *os.Root, rel string, snap *workspaceSnapshot) map[string]any {
+	return map[string]any{"object": "coddy.workspace_text", "path_rel": filepath.ToSlash(rel), "content": snap.content, "charset": snap.charset, "newline": snap.newline, "bom": snap.bom, "final_newline": snap.final, "line_count": snap.lines, "size_bytes": snap.info.Size(), "mod_time": snap.info.ModTime().UTC(), "etag": workspaceETag(filepath.Join(root.Name(), rel), snap.info), "edit_etag": snap.editETag}
+}
+
+func (s *Server) workspaceTextWhole(w http.ResponseWriter, r *http.Request) {
+	root, rel := s.workspaceRoot(w, r)
+	if root == nil {
+		return
+	}
+	defer func() { _ = root.Close() }()
+	if rel == "" {
+		writeSubagentsError(w, 400, "invalid workspace path")
+		return
+	}
+	parent, err := workspaceEntryParent(root, rel)
+	if err != nil {
+		writeSubagentsError(w, 404, "parent directory unavailable")
+		return
+	}
+	defer func() { _ = parent.Close() }()
+	snap, status := workspaceSnapshotRead(parent, filepath.Base(rel))
+	if status != 0 {
+		writeSubagentsError(w, status, "file cannot be read for editing")
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("ETag", workspaceETag(filepath.Join(root.Name(), rel), snap.info))
+	writeJSON(w, 200, workspaceSnapshotJSON(root, rel, snap))
+}
+
+type workspaceEditRequest struct {
+	Path     string          `json:"path_rel"`
+	Content  json.RawMessage `json:"content"`
+	EditETag string          `json:"edit_etag"`
+	Newline  string          `json:"newline"`
+	BOM      *bool           `json:"bom"`
+	Final    *bool           `json:"final_newline"`
+}
+
+func workspaceEditContent(raw json.RawMessage) (string, bool) {
+	if len(raw) < 2 || raw[0] != '"' || raw[len(raw)-1] != '"' {
+		return "", false
+	}
+	for i := 1; i < len(raw)-1; i++ {
+		if raw[i] != '\\' {
+			continue
+		}
+		i++
+		if i >= len(raw)-1 {
+			return "", false
+		}
+		if raw[i] != 'u' {
+			continue
+		}
+		if i+4 >= len(raw)-1 {
+			return "", false
+		}
+		code, err := strconv.ParseUint(string(raw[i+1:i+5]), 16, 16)
+		if err != nil {
+			return "", false
+		}
+		i += 4
+		switch {
+		case code >= 0xD800 && code <= 0xDBFF:
+			if i+6 >= len(raw)-1 || raw[i+1] != '\\' || raw[i+2] != 'u' {
+				return "", false
+			}
+			low, err := strconv.ParseUint(string(raw[i+3:i+7]), 16, 16)
+			if err != nil || low < 0xDC00 || low > 0xDFFF {
+				return "", false
+			}
+			i += 6
+		case code >= 0xDC00 && code <= 0xDFFF:
+			return "", false
+		}
+	}
+	var content string
+	if err := json.Unmarshal(raw, &content); err != nil {
+		return "", false
+	}
+	return content, true
+}
+
+// Serialize the read-check-rename transaction across server instances in this process.
+var workspaceEditMu sync.Mutex
+
+func workspaceEditParentMatches(root, parent *os.Root, rel string) bool {
+	check, err := workspaceEntryParent(root, rel)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = check.Close() }()
+	original, e1 := parent.Stat(".")
+	current, e2 := check.Stat(".")
+	return e1 == nil && e2 == nil && os.SameFile(original, current)
+}
+
+func (s *Server) workspaceTextPut(w http.ResponseWriter, r *http.Request) {
+	if _, ok := r.Context().Value(workspaceCapabilityContextKey{}).(string); ok {
+		writeSubagentsError(w, 401, "operator authentication required")
+		return
+	}
+	body, err := io.ReadAll(io.LimitReader(r.Body, workspaceEditBodyLimit+1))
+	if err != nil {
+		writeSubagentsError(w, 400, "invalid request")
+		return
+	}
+	if len(body) > workspaceEditBodyLimit {
+		writeSubagentsError(w, 413, "request too large")
+		return
+	}
+	var req workspaceEditRequest
+	if !utf8.Valid(body) || json.Unmarshal(body, &req) != nil || req.Content == nil || req.EditETag == "" || req.BOM == nil || req.Final == nil || (req.Newline != "lf" && req.Newline != "crlf" && req.Newline != "cr") {
+		writeSubagentsError(w, 400, "invalid edit request")
+		return
+	}
+	content, ok := workspaceEditContent(req.Content)
+	if !ok {
+		writeSubagentsError(w, 400, "invalid edit request")
+		return
+	}
+	rel, err := session.NormalizeWorkspaceRelativePath(req.Path)
+	if err != nil || rel == "" || !filepath.IsLocal(rel) {
+		writeSubagentsError(w, 400, "invalid workspace path")
+		return
+	}
+	if len(content) > workspaceEditTextLimit || strings.Count(content, "\n")+1 > workspaceEditLineLimit {
+		writeSubagentsError(w, 413, "text exceeds editing limit")
+		return
+	}
+	if strings.Contains(content, "\r") {
+		writeSubagentsError(w, 400, "content must use LF newlines")
+		return
+	}
+	st := s.coddyEnsureLoaded(w, r, r.PathValue("id"))
+	if st == nil {
+		return
+	}
+	root, err := os.OpenRoot(st.GetCWD())
+	if err != nil {
+		writeSubagentsError(w, 404, "workspace unavailable")
+		return
+	}
+	defer func() { _ = root.Close() }()
+	workspaceEditMu.Lock()
+	defer workspaceEditMu.Unlock()
+	parent, err := workspaceEntryParent(root, rel)
+	if err != nil {
+		writeSubagentsError(w, 404, "parent directory unavailable")
+		return
+	}
+	defer func() { _ = parent.Close() }()
+	name := filepath.Base(rel)
+	snap, status := workspaceSnapshotRead(parent, name)
+	if status != 0 {
+		writeSubagentsError(w, status, "file cannot be edited")
+		return
+	}
+	formatMatches := req.Newline == snap.newline && *req.BOM == snap.bom && *req.Final == snap.final
+	if req.EditETag == snap.editETag && !formatMatches {
+		writeSubagentsError(w, 409, "file format changed; reload before saving")
+		return
+	}
+	text := content
+	switch snap.newline {
+	case "crlf":
+		text = strings.ReplaceAll(text, "\n", "\r\n")
+	case "cr":
+		text = strings.ReplaceAll(text, "\n", "\r")
+	}
+	if !snap.bom && strings.HasPrefix(text, "\uFEFF") {
+		if req.EditETag != snap.editETag {
+			writeSubagentsError(w, 409, "file changed; reload before saving")
+		} else {
+			writeSubagentsError(w, 422, "leading U+FEFF cannot be represented without a BOM")
+		}
+		return
+	}
+	encoded, err := textenc.EncodeUTF8(text, snap.charset, snap.bom)
+	if err != nil {
+		if req.EditETag != snap.editETag {
+			writeSubagentsError(w, 409, "file changed; reload before saving")
+		} else {
+			writeSubagentsError(w, 422, "text cannot be encoded in the original charset")
+		}
+		return
+	}
+	if len(encoded) > workspaceEditRawLimit {
+		writeSubagentsError(w, 413, "encoded file too large")
+		return
+	}
+	if bytes.Equal(encoded, snap.raw) {
+		result := workspaceSnapshotJSON(root, rel, snap)
+		result["unchanged"] = true
+		w.Header().Set("Cache-Control", "no-store")
+		writeJSON(w, 200, result)
+		return
+	}
+	if req.EditETag != snap.editETag || !formatMatches {
+		writeSubagentsError(w, 409, "file changed; reload before saving")
+		return
+	}
+	candidate, status := workspaceSnapshotValidate(encoded, nil)
+	if status != 0 || candidate.content != content || candidate.charset != snap.charset || candidate.bom != snap.bom {
+		if status == 413 {
+			writeSubagentsError(w, 413, "text exceeds editing limit")
+		} else {
+			writeSubagentsError(w, 422, "encoded text cannot be read in the original charset")
+		}
+		return
+	}
+	if snap.info.Mode().Perm()&0o222 == 0 {
+		writeSubagentsError(w, 403, "workspace file is read-only")
+		return
+	}
+	probe, err := parent.OpenFile(name, os.O_WRONLY, 0)
+	if err != nil {
+		if errors.Is(err, fs.ErrPermission) {
+			writeSubagentsError(w, 403, "workspace file is not writable")
+		} else {
+			writeSubagentsError(w, 409, "file changed while saving")
+		}
+		return
+	}
+	if err := probe.Close(); err != nil {
+		writeSubagentsError(w, 500, "workspace file could not be checked for writing")
+		return
+	}
+	var random [16]byte
+	if _, err = rand.Read(random[:]); err != nil {
+		writeSubagentsError(w, 500, "temporary file unavailable")
+		return
+	}
+	tmp := ".coddy-edit-" + hex.EncodeToString(random[:])
+	f, err := parent.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		if errors.Is(err, fs.ErrPermission) {
+			writeSubagentsError(w, 403, "workspace directory is not writable")
+		} else {
+			writeSubagentsError(w, 500, "temporary file unavailable")
+		}
+		return
+	}
+	defer func() { _ = parent.Remove(tmp) }()
+	_, err = f.Write(encoded)
+	if err == nil {
+		err = f.Chmod(snap.info.Mode().Perm())
+	}
+	if err == nil {
+		err = f.Sync()
+	}
+	if err == nil {
+		candidate.info, err = f.Stat()
+	}
+	closeErr := f.Close()
+	if err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		if errors.Is(err, fs.ErrPermission) {
+			writeSubagentsError(w, 403, "workspace directory is not writable")
+		} else {
+			writeSubagentsError(w, 500, "temporary file could not be written")
+		}
+		return
+	}
+	latest, status := workspaceSnapshotRead(parent, name)
+	if status != 0 || !os.SameFile(snap.info, latest.info) || !snap.info.ModTime().Equal(latest.info.ModTime()) || snap.info.Mode().Perm() != latest.info.Mode().Perm() || snap.editETag != latest.editETag {
+		writeSubagentsError(w, 409, "file changed while saving")
+		return
+	}
+	if !workspaceEditParentMatches(root, parent, rel) {
+		writeSubagentsError(w, 409, "parent directory changed while saving")
+		return
+	}
+	if err = parent.Rename(tmp, name); err != nil {
+		if errors.Is(err, fs.ErrPermission) {
+			writeSubagentsError(w, 403, "workspace directory is not writable")
+		} else {
+			writeSubagentsError(w, 500, "file could not be replaced")
+		}
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, 200, workspaceSnapshotJSON(root, rel, candidate))
 }

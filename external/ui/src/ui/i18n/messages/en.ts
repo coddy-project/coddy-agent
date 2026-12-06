@@ -2627,6 +2627,29 @@ export const messagesEn: Record<string, string> = {
   "files.changed": "This file changed. The preview has been refreshed.",
   "files.binary": "Preview is unavailable. You can download this file.",
   "files.pdfDownload": "Download this PDF to open it in your PDF viewer.",
+  "files.menu.readOnly": "Read only",
+  "files.menu.newFile": "New file",
+  "files.menu.newFolder": "New folder",
+  "files.menu.rename": "Rename",
+  "files.menu.delete": "Delete",
+  "files.entry.name": "Name",
+  "files.entry.invalidName": "Use a simple name without slashes.",
+  "files.entry.newFile": "New file",
+  "files.entry.newFolder": "New folder",
+  "files.entry.createInRoot": "Create it in the workspace root.",
+  "files.entry.createInFolder": "Create it in {folder}.",
+  "files.entry.create": "Create",
+  "files.entry.renameTitle": "Rename {name}",
+  "files.entry.renameDescription":
+    "The entry keeps its place; only its name changes.",
+  "files.entry.rename": "Rename",
+  "files.entry.deleteTitle": "Delete {name}?",
+  "files.entry.deleteFile":
+    "The file is deleted from the workspace. This cannot be undone.",
+  "files.entry.deleteDirectory":
+    "The empty folder is deleted from the workspace. This cannot be undone.",
+  "files.entry.draftConflict":
+    "An open editor draft could not be saved. Resolve it before changing entries.",
   "files.wrap": "Wrap lines",
   "files.preview": "Preview",
   "files.htmlTooLarge":
@@ -2635,6 +2658,22 @@ export const messagesEn: Record<string, string> = {
     "Image preview is unavailable or exceeds 20 MB. Download it to view the original.",
   "files.actualSize": "Actual size",
   "files.fit": "Fit image",
+  "files.edit.start": "Edit",
+  "files.edit.done": "Done",
+  "files.edit.save": "Save",
+  "files.edit.reloadLatest": "Reload latest",
+  "files.edit.editor": "File editor",
+  "files.edit.dirty": "Unsaved changes",
+  "files.edit.saving": "Saving…",
+  "files.edit.savedAt": "Saved at {time}",
+  "files.edit.conflict":
+    "The file changed on disk. Your draft is kept in memory; reloading discards it.",
+  "files.edit.encodeError":
+    "This text cannot be written in the file's charset ({charset}). Change the text to continue.",
+  "files.edit.saveError": "Save failed: {error}",
+  "files.edit.tooLarge": "This file is too large to edit.",
+  "files.edit.notUniform":
+    "This file mixes newline conventions or cannot be decoded cleanly, so it is read-only.",
   "image.menu": "Picture",
   "image.copy": "Copy image",
   "image.save": "Save image",

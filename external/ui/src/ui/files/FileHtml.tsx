@@ -1,3 +1,4 @@
+import { FileContentPlaceholder } from "./FileContentPlaceholder";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { useT } from "../i18n/I18nProvider";
 import { snapshotEnv, subscribeEnv } from "../env/remoteEnv";
@@ -59,7 +60,7 @@ export function FileHtml(props: {
         {state.tooLarge ? t("files.htmlTooLarge") : state.error}
       </p>
     );
-  if (!state.doc) return <p className="files-note">{t("files.loading")}</p>;
+  if (!state.doc) return <FileContentPlaceholder />;
   return (
     <iframe
       className="files-html"
