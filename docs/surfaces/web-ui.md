@@ -1164,7 +1164,18 @@ After **`--reasoning `** (or **`-r`**) the list holds **`default`** and the leve
 
 ## Transcript message types
 
-Each message is an article named "Your message" or "Agent reply". A screen reader uses its name to distinguish prompts and replies in the transcript. The message names do not appear in the heading list. Markdown headings inside replies remain there at their original levels.
+Each user message or agent reply is an article with a localized accessible name, "Your message" or "Agent reply" in English.
+The same name appears at the start of the message as a native level 6 heading (`<h6>`).
+The heading is visually hidden and does not change the layout or the Tab order.
+
+Use your screen reader's heading navigation to find the start of a message.
+In NVDA browse mode, press `6` for the next level 6 heading or `Shift+6` for the previous one.
+`H` and `Shift+H` move through headings of all levels.
+Markdown headings in replies keep their original levels, so `6` and `Shift+6` also stop at level 6 headings in replies.
+These are screen-reader commands, not Coddy shortcuts.
+
+Heading navigation reaches only messages currently rendered in the transcript.
+In a long chat, use **Show earlier messages** at the top of the transcript to load more history.
 
 ![A thinking block expanded above the answer](../assets/thinking-block-open-dark-1280.png)
 

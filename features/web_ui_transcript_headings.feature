@@ -1,7 +1,7 @@
-Feature: Identify chat messages with a screen reader
-  Screen reader users can identify prompts and replies without synthetic
-  headings disrupting the outline of Markdown content.
+Feature: Navigate chat messages by heading
+  Screen reader users can find prompts and replies by heading.
+  Markdown headings keep their original levels.
 
   @ui
-  Scenario: Messages have accessible identities and preserve Markdown headings
-    Then prompts and replies have localized article labels and preserve Markdown heading levels
+  Scenario: Prompts and replies start with localized message headings
+    Then prompts and replies start with localized level-six headings, keep their article names and preserve Markdown heading levels

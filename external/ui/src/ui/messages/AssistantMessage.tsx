@@ -1,4 +1,4 @@
-import { memo, useState } from "react";
+import { memo, useId, useState } from "react";
 import { ApiImage, ApiImageLightbox } from "../components/ApiImage";
 import { useT } from "../i18n/I18nProvider";
 import type { TranscriptFile } from "../chat/types";
@@ -27,6 +27,7 @@ export const AssistantMessage = memo(function AssistantMessage(props: {
   onMentionArtifact?: (path: string) => void;
 }) {
   const { t } = useT();
+  const headingId = useId();
   const [open, setOpen] = useState<TranscriptFile | null>(null);
   const images = (props.files || []).filter(
     (f) =>
@@ -44,8 +45,11 @@ export const AssistantMessage = memo(function AssistantMessage(props: {
     <article
       className="msg-assistant-stack"
       data-row-id={props.rowId}
-      aria-label={t("messages.assistantHeading")}
+      aria-labelledby={headingId}
     >
+      <h6 id={headingId} className="sr-only msg-heading">
+        {t("messages.assistantHeading")}
+      </h6>
       <div
         className="msg msg-assistant"
         {...(timeFull ? { title: timeFull } : {})}
