@@ -144,11 +144,11 @@ func TestSavePartsToAssets_CreatesPersistedImageThumbnail(t *testing.T) {
 	if err != nil {
 		t.Fatalf("decode thumbnail: %v", err)
 	}
-	if got := thumb.Bounds().Dx(); got != 160 {
-		t.Fatalf("thumbnail width = %d, want 160", got)
+	if got := thumb.Bounds().Dx(); got != 320 {
+		t.Fatalf("thumbnail width = %d, want 320", got)
 	}
-	if got := thumb.Bounds().Dy(); got != 40 {
-		t.Fatalf("thumbnail height = %d, want 40", got)
+	if got := thumb.Bounds().Dy(); got != 80 {
+		t.Fatalf("thumbnail height = %d, want 80", got)
 	}
 }
 
@@ -172,5 +172,141 @@ func TestSavePartsToAssets_NamesStayInsideTheFolder(t *testing.T) {
 	}
 	if filepath.Base(parts[2].FilePath) != "escape.txt" {
 		t.Fatalf("a path kept more than its last element: %q", parts[2].FilePath)
+	}
+}
+
+func TestImageThumbnailBoundsAndFiltering(t *testing.T) {
+	for _, tc := range []struct {
+		name               string
+		w, h, wantW, wantH int
+	}{
+		{"wide", 2048, 512, 512, 128}, {"portrait", 300, 1200, 128, 512},
+		{"small", 320, 80, 320, 80}, {"thin", 2048, 1, 512, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src := image.NewNRGBA(image.Rect(0, 0, tc.w, tc.h))
+			for y := 0; y < tc.h; y++ {
+				for x := 0; x < tc.w; x++ {
+					v := uint8(0)
+					if x%2 == 0 {
+						v = 255
+					}
+					src.SetNRGBA(x, y, color.NRGBA{R: v, G: v, B: v, A: 255})
+				}
+			}
+			var buf bytes.Buffer
+			if err := png.Encode(&buf, src); err != nil {
+				t.Fatal(err)
+			}
+			data, ok := makeImageThumbnail(buf.Bytes())
+			if !ok {
+				t.Fatal("thumbnail rejected")
+			}
+			thumb, err := png.Decode(bytes.NewReader(data))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := thumb.Bounds().Size(); got.X != tc.wantW || got.Y != tc.wantH {
+				t.Fatalf("size = %v, want %dx%d", got, tc.wantW, tc.wantH)
+			}
+			if tc.name == "wide" {
+				r, _, _, _ := thumb.At(100, 50).RGBA()
+				if r < 100*257 || r > 155*257 {
+					t.Fatalf("striped image was not filtered: red=%d", r/257)
+				}
+			}
+		})
+	}
+}
+
+func TestImageThumbnailTransparencyAndNarrowImages(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		w, h int
+	}{
+		{"horizontal", 1024, 1},
+		{"vertical", 1, 1024},
+		{"unchanged", 1, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src := image.NewNRGBA(image.Rect(0, 0, tc.w, tc.h))
+			for y := 0; y < tc.h; y++ {
+				for x := 0; x < tc.w; x++ {
+					c := color.NRGBA{R: 255, A: 255}
+					if (x+y)%2 != 0 {
+						c = color.NRGBA{B: 255, A: 0}
+					}
+					src.SetNRGBA(x, y, c)
+				}
+			}
+			var input bytes.Buffer
+			if err := png.Encode(&input, src); err != nil {
+				t.Fatal(err)
+			}
+			data, ok := makeImageThumbnail(input.Bytes())
+			if !ok {
+				t.Fatal("thumbnail rejected")
+			}
+			thumb, err := png.Decode(bytes.NewReader(data))
+			if err != nil {
+				t.Fatal(err)
+			}
+			wantW, wantH, wantAlpha := min(tc.w, 512), min(tc.h, 512), uint8(127)
+			if tc.name == "unchanged" {
+				wantAlpha = 255
+			}
+			if got := thumb.Bounds().Size(); got.X != wantW || got.Y != wantH {
+				t.Fatalf("size = %v, want %dx%d", got, wantW, wantH)
+			}
+			got := color.NRGBAModel.Convert(thumb.At(0, 0)).(color.NRGBA)
+			if got.R < 254 || got.G != 0 || got.B != 0 || got.A != wantAlpha {
+				t.Fatalf("pixel = %#v, want red with alpha %d", got, wantAlpha)
+			}
+		})
+	}
+}
+
+func TestImageThumbnailFractionalBoxWeights(t *testing.T) {
+	src := image.NewNRGBA(image.Rect(0, 0, 768, 1))
+	for x := 0; x < 768; x++ {
+		v := uint8(0)
+		if x%2 == 0 {
+			v = 255
+		}
+		src.SetNRGBA(x, 0, color.NRGBA{R: v, G: v, B: v, A: 255})
+	}
+	var input bytes.Buffer
+	if err := png.Encode(&input, src); err != nil {
+		t.Fatal(err)
+	}
+	data, ok := makeImageThumbnail(input.Bytes())
+	if !ok {
+		t.Fatal("thumbnail rejected")
+	}
+	thumb, err := png.Decode(bytes.NewReader(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := thumb.Bounds().Size(); got != image.Pt(512, 1) {
+		t.Fatalf("size = %v, want 512x1", got)
+	}
+	for x := 0; x < 512; x++ {
+		want := uint8(170)
+		if x%4 >= 2 {
+			want = 85
+		}
+		got := color.NRGBAModel.Convert(thumb.At(x, 0)).(color.NRGBA)
+		if got != (color.NRGBA{R: want, G: want, B: want, A: 255}) {
+			t.Fatalf("pixel %d = %#v, want gray %d", x, got, want)
+		}
+	}
+}
+
+func BenchmarkDownsampleThumbnail4K(b *testing.B) {
+	src := image.NewNRGBA(image.Rect(0, 0, 3840, 2160))
+	dst := image.NewNRGBA(image.Rect(0, 0, 512, 288))
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		downsampleThumbnail(dst, src)
 	}
 }

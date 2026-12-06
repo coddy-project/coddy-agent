@@ -131,6 +131,11 @@ type toolBox struct {
 	totalOut                              int
 	hasResult                             bool
 	inputSummary, inputPath, inputPreview string
+	// inputArgs is the human-readable snapshot of the arguments of a
+	// non-writing tool while they still stream (input_preview of the
+	// toolInputProgress meta): the partial command, query or path, for the
+	// operator to read before the call executes.
+	inputArgs string
 }
 
 func newToolBox(theme *tui.Theme, id, name, kind string, loadFull func(id string) (string, bool)) *toolBox {
@@ -154,6 +159,7 @@ func (t *toolBox) SetStatus(status, preview string, omitted, total int) {
 	t.status = status
 	if status != "pending" {
 		t.inputSummary, t.inputPath, t.inputPreview = "", "", ""
+		t.inputArgs = ""
 	}
 	if preview != "" {
 		t.preview = tui.SanitizeText(preview)
@@ -496,6 +502,9 @@ func (t *toolBox) rebuild() {
 	if t.inputSummary != "" {
 		box.AddChild(tui.NewText(t.theme.Fg(roleDim, t.inputSummary), 0, 0, nil))
 	}
+	if t.inputArgs != "" {
+		box.AddChild(tui.NewText(t.theme.Fg(roleDim, t.inputArgs), 0, 0, nil))
+	}
 	body := t.preview
 	if t.expanded && t.inputSummary != "" {
 		body = t.inputPreview
@@ -788,6 +797,15 @@ func (t *toolBox) SetInputProgress(path, preview string, bytes, lines, arguments
 	t.inputPath = tui.SanitizeText(path)
 	t.inputPreview = tui.SanitizeText(preview)
 	t.inputSummary = fmt.Sprintf("Generating · %d bytes · %d lines · %d argument bytes · ctrl+o draft", bytes, lines, arguments)
+	t.rebuild()
+}
+
+// SetInputArgsPreview shows the human-readable snapshot of a non-writing
+// tool's arguments as they stream - the partial command, query or path -
+// replacing whatever frame of it the box already shows. Display-only: the
+// completed argument JSON still arrives with the in_progress update.
+func (t *toolBox) SetInputArgsPreview(preview string) {
+	t.inputArgs = tui.SanitizeText(preview)
 	t.rebuild()
 }
 

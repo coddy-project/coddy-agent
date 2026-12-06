@@ -1,6 +1,7 @@
 package llm
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -19,6 +20,7 @@ import (
 
 	acpsdk "github.com/coder/acp-go-sdk"
 
+	"github.com/EvilFreelancer/coddy-agent/internal/llm/acpcursor"
 	"github.com/EvilFreelancer/coddy-agent/internal/platform"
 	"github.com/EvilFreelancer/coddy-agent/internal/version"
 )
@@ -103,9 +105,9 @@ type acpProcess struct {
 	opened atomic.Int64
 	// prompts tracks the session/prompt in flight on each ACP session.
 	prompts map[string]*acpPromptTrack
-	// permReplies holds the permission requests the router bound to a
-	// prompt, by their params, until the SDK's handler takes them.
-	permReplies map[string][]acpPermissionRoute
+	// inbound holds prompt-bound requests until the SDK handler takes them.
+	inbound    map[uint64]acpInboundRoute
+	inboundSeq uint64
 	// sent names the requests Coddy wrote (session/prompt aside, which its
 	// track follows) that the agent has not answered yet, by id; reqSeq
 	// numbers them in the order they went out. lateErrors keeps the error
@@ -128,11 +130,24 @@ type acpProcess struct {
 
 // startACPProcess spawns the agent of spec and runs the handshake under ctx:
 // initialize, then authenticate when the spec names a method.
+func acpExecutableName(command string, cursorDefaultCommand bool, lookPath func(string) (string, error)) string {
+	if !cursorDefaultCommand || command != "agent" {
+		return command
+	}
+	if _, err := lookPath(command); !errors.Is(err, exec.ErrNotFound) {
+		return command
+	}
+	if path, err := lookPath("cursor-agent"); err == nil {
+		return path
+	}
+	return command
+}
+
 func startACPProcess(ctx context.Context, spec acpSpec, log *slog.Logger) (*acpProcess, error) {
 	if log == nil {
 		log = slog.Default()
 	}
-	cmd := exec.Command(spec.command, spec.args...)
+	cmd := exec.Command(acpExecutableName(spec.command, spec.cursorDefaultCommand, exec.LookPath), spec.args...)
 	cmd.Env = spec.env
 	cmd.Dir = spec.dir
 	platform.DetachProcessGroup(cmd)
@@ -169,7 +184,6 @@ func startACPProcess(ctx context.Context, spec acpSpec, log *slog.Logger) (*acpP
 		defaults:     map[string]acpSessionDefaults{},
 		thoughtSet:   map[string]acpThoughtOwnership{},
 		prompts:      map[string]*acpPromptTrack{},
-		permReplies:  map[string][]acpPermissionRoute{},
 		sent:         map[string]acpSentRequest{},
 		writeTimeout: acpWriteTimeout,
 		done:         make(chan struct{}),
@@ -294,51 +308,56 @@ func (p *acpProcess) watch() {
 // goroutine of its own, so a permission request could otherwise reach its
 // prompt ahead of the tool call it asks about, or after the prompt ended.
 type acpRouter struct {
-	r       io.Reader
-	p       *acpProcess
-	partial []byte
+	r io.Reader
+	p *acpProcess
+
+	reader  *bufio.Reader
+	pending []byte
+	readErr error
 	skip    bool
 }
 
 func (a *acpRouter) Read(b []byte) (int, error) {
-	n, err := a.r.Read(b)
-	a.scan(b[:n])
-	if err == io.EOF && len(a.partial) > 0 && !a.skip {
-		// A last line with no newline: the SDK's reader takes it too.
-		a.p.route(a.partial)
-		a.partial = nil
+	if len(b) == 0 {
+		return 0, nil
 	}
-	return n, err
-}
-
-func (a *acpRouter) scan(chunk []byte) {
-	for len(chunk) > 0 {
-		i := bytes.IndexByte(chunk, '\n')
-		if i < 0 {
-			if !a.skip {
-				a.partial = append(a.partial, chunk...)
-				if len(a.partial) > acpMaxLine {
-					a.partial, a.skip = nil, true
-					a.p.lineTooLong()
+	if a.reader == nil {
+		a.reader = bufio.NewReaderSize(a.r, 32<<10)
+	}
+	if len(a.pending) == 0 {
+		if a.readErr != nil {
+			return 0, a.readErr
+		}
+		line, err := a.reader.ReadSlice('\n')
+		if !a.skip {
+			// Most messages fit in the reader's buffer. Only longer lines
+			// need assembly before routing.
+			if err == bufio.ErrBufferFull {
+				line = append([]byte(nil), line...)
+				for err == bufio.ErrBufferFull && len(line) <= acpMaxLine {
+					var tail []byte
+					tail, err = a.reader.ReadSlice('\n')
+					line = append(line, tail...)
 				}
 			}
-			return
-		}
-		line := chunk[:i]
-		if len(a.partial) > 0 {
-			line = append(a.partial, line...)
-			a.partial = nil
-		}
-		if !a.skip {
-			if len(line) > acpMaxLine {
+			if len(bytes.TrimSuffix(line, []byte{'\n'})) > acpMaxLine {
 				a.p.lineTooLong()
-			} else {
-				a.p.route(line)
+			} else if routed := a.p.route(line); routed != nil {
+				line = routed
 			}
 		}
-		a.skip = false
-		chunk = chunk[i+1:]
+		a.skip = err == bufio.ErrBufferFull
+		if !a.skip {
+			a.readErr = err
+		}
+		a.pending = line
 	}
+	n := copy(b, a.pending)
+	a.pending = a.pending[n:]
+	if len(a.pending) == 0 {
+		return n, a.readErr
+	}
+	return n, nil
 }
 
 // lineTooLong ends an agent whose line the SDK refuses: it would block on
@@ -350,8 +369,20 @@ func (p *acpProcess) lineTooLong() {
 	}
 }
 
-// route takes one line of the agent's, read before the SDK reads it.
-func (p *acpProcess) route(line []byte) {
+// acpInboundMethod is private to the router/SDK boundary. The reader never
+// forwards this method name from the wire.
+const acpInboundMethod = "coddy/internal/inbound"
+
+type acpInboundRoute struct {
+	permission <-chan acpPermissionOutcome
+	cursor     *cursorRequest
+}
+
+// route takes one line before the SDK reads it. For a bound request it gives
+// the SDK a route number instead of the original method and params: the SDK
+// dispatches on separate goroutines and does not pass the wire ID to handlers.
+// The SDK still sees the original ID, so replies and cancellation match it.
+func (p *acpProcess) route(line []byte) []byte {
 	var m struct {
 		ID     json.RawMessage `json:"id"`
 		Method string          `json:"method"`
@@ -360,17 +391,45 @@ func (p *acpProcess) route(line []byte) {
 		Error  *acpRPCError    `json:"error"`
 	}
 	if err := json.Unmarshal(line, &m); err != nil {
-		return
+		return nil
 	}
 	hasID := len(m.ID) > 0 && string(m.ID) != "null"
+	var rt acpInboundRoute
 	switch {
+	case m.Method == acpInboundMethod:
+		// A wire message must not be able to claim a private route.
+		if hasID {
+			return acpInboundLine(m.ID, 0)
+		}
+		return []byte{'\n'}
 	case m.Method == "session/update" && !hasID:
 		p.routeUpdate(m.Params)
 	case m.Method == "session/request_permission" && hasID:
-		p.routePermission(m.Params)
+		rt.permission = p.routePermission(m.Params)
+	case hasID && p.spec.cursor && acpcursor.IsMethod(m.Method):
+		rt.cursor = p.routeCursorRequest(m.Method, m.Params)
 	case m.Method == "" && hasID:
 		p.noteAnswer(m.ID, acpMessage{Result: m.Result, Error: m.Error})
 	}
+	if rt.permission == nil && rt.cursor == nil {
+		return nil
+	}
+	p.mu.Lock()
+	if p.inbound == nil {
+		p.inbound = make(map[uint64]acpInboundRoute)
+	}
+	p.inboundSeq++
+	seq := p.inboundSeq
+	p.inbound[seq] = rt
+	p.mu.Unlock()
+	return acpInboundLine(m.ID, seq)
+}
+
+func acpInboundLine(id json.RawMessage, seq uint64) []byte {
+	line := append([]byte(`{"jsonrpc":"2.0","id":`), id...)
+	line = append(line, `,"method":"`+acpInboundMethod+`","params":`...)
+	line = strconv.AppendUint(line, seq, 10)
+	return append(line, '}', '\n')
 }
 
 func (p *acpProcess) routeUpdate(params json.RawMessage) {
@@ -385,34 +444,30 @@ func (p *acpProcess) routeUpdate(params json.RawMessage) {
 	p.noteState(n.SessionID, u)
 	p.mu.Lock()
 	if sink := p.sinks[n.SessionID]; sink != nil {
+		if u.ToolCallID != "" && p.spec.cursor {
+			// A Cursor request may name the call and not the session.
+			sink.noteTool(u.ToolCallID)
+		}
 		sink.push(acpEvent{update: &u})
 	}
 	p.mu.Unlock()
 }
 
-// acpPermissionRoute is a permission request as the router bound it: the
-// prompt's reply channel, or none when no prompt ran on its session.
-type acpPermissionRoute struct {
-	reply  chan acpPermissionOutcome
-	routed bool
-}
-
 // routePermission binds a permission request to the prompt running on its
-// session now, and files the binding for the SDK's handler, which answers it.
-func (p *acpProcess) routePermission(params json.RawMessage) {
+// session now. Unbound requests are validated and refused by the handler.
+func (p *acpProcess) routePermission(params json.RawMessage) <-chan acpPermissionOutcome {
 	var req acpPermissionRequest
 	if err := json.Unmarshal(params, &req); err != nil {
-		return // the handler answers invalid params
+		return nil
 	}
-	reply := make(chan acpPermissionOutcome, 1)
-	key := string(params)
 	p.mu.Lock()
-	sink := p.sinks[req.SessionID]
-	if sink != nil {
+	defer p.mu.Unlock()
+	if sink := p.sinks[req.SessionID]; sink != nil {
+		reply := make(chan acpPermissionOutcome, 1)
 		sink.push(acpEvent{permission: &req, reply: reply})
+		return reply
 	}
-	p.permReplies[key] = append(p.permReplies[key], acpPermissionRoute{reply: reply, routed: sink != nil})
-	p.mu.Unlock()
+	return nil
 }
 
 // noteAnswer keeps the answer of a prompt in flight: the SDK gives up an
@@ -543,40 +598,36 @@ func (p *acpProcess) lateError(method string, after uint64) *acpRPCError {
 // permission requests bound to their prompt there.
 func (p *acpProcess) handle(ctx context.Context, method string, params json.RawMessage) (any, *acpsdk.RequestError) {
 	switch method {
+	case acpInboundMethod:
+		seq, _ := strconv.ParseUint(string(params), 10, 64)
+		p.mu.Lock()
+		rt := p.inbound[seq]
+		delete(p.inbound, seq)
+		p.mu.Unlock()
+		if rt.cursor != nil {
+			return p.awaitCursorReply(ctx, rt.cursor), nil
+		}
+		if rt.permission != nil {
+			select {
+			case o := <-rt.permission:
+				return acpPermissionResponse(o), nil
+			case <-ctx.Done():
+			case <-p.done:
+			}
+			return acpPermissionResponse(acpPermissionOutcome{Outcome: "cancelled"}), nil
+		}
 	case "session/update":
 		return nil, nil
 	case "session/request_permission":
-		key := string(params)
-		p.mu.Lock()
-		routes := p.permReplies[key]
-		var rt acpPermissionRoute
-		found := len(routes) > 0
-		if found {
-			rt = routes[0]
-			if len(routes) == 1 {
-				delete(p.permReplies, key)
-			} else {
-				p.permReplies[key] = routes[1:]
-			}
-		}
-		p.mu.Unlock()
-		if !found {
-			var req acpPermissionRequest
-			if err := json.Unmarshal(params, &req); err != nil {
-				return nil, acpsdk.NewInvalidParams(map[string]any{"error": err.Error()})
-			}
-		}
-		if !rt.routed {
-			// No prompt ran on that session: nobody can answer.
-			return acpPermissionResponse(acpPermissionOutcome{Outcome: "cancelled"}), nil
-		}
-		select {
-		case o := <-rt.reply:
-			return acpPermissionResponse(o), nil
-		case <-ctx.Done():
-		case <-p.done:
+		var req acpPermissionRequest
+		if err := json.Unmarshal(params, &req); err != nil {
+			return nil, acpsdk.NewInvalidParams(map[string]any{"error": err.Error()})
 		}
 		return acpPermissionResponse(acpPermissionOutcome{Outcome: "cancelled"}), nil
+	default:
+		if p.spec.cursor && acpcursor.IsMethod(method) {
+			return (*acpcursor.Handler)(nil).Handle(ctx, method, params), nil
+		}
 	}
 	// The client capabilities Coddy advertises are all off: the agent reads,
 	// writes and runs with its own tools. Anything it asks of the client is
@@ -1124,14 +1175,20 @@ type acpEvent struct {
 	// reply takes the permission request's outcome (buffered, the first
 	// answer stands).
 	reply chan<- acpPermissionOutcome
+	// cursor is a request from the Cursor agent.
+	cursor *cursorRequest
+	// chunk is what Cursor shows in the stream. It is queued with the
+	// agent's own updates, so the prompt's goroutine alone writes the stream.
+	chunk *StreamChunk
 }
 
 // actedOn reports whether the event says the agent worked on the prompt:
-// text, thought, a tool call, a plan, a permission request. A status the
-// agent sends on its own (its commands, its usage, its title, its mode) does
-// not, so a prompt that failed after one alone is still safe to send again.
+// text, thought, a tool call, a plan, a permission or a Cursor request.
+// A status the agent sends on its own (its commands, its usage, its title,
+// its mode) does not, so a prompt that failed after one alone is still safe
+// to send again.
 func (e acpEvent) actedOn() bool {
-	if e.permission != nil {
+	if e.permission != nil || e.cursor != nil {
 		return true
 	}
 	if e.update == nil {
@@ -1144,11 +1201,26 @@ func (e acpEvent) actedOn() bool {
 	return false
 }
 
+// refuse answers what the event asks of the client when no prompt will: a
+// permission request cancelled, as the protocol asks, a Cursor request
+// without session callbacks.
+func (e acpEvent) refuse() {
+	if e.permission != nil {
+		answer(e.reply, acpPermissionOutcome{Outcome: "cancelled"})
+	}
+	if e.cursor != nil {
+		e.cursor.refuse()
+	}
+}
+
 // acpSink queues the events of one ACP session for the prompt reading them,
 // so the router never waits on a slow consumer or on a person.
 type acpSink struct {
 	mu     sync.Mutex
 	events []acpEvent
+	// tools are the tool calls the agent announced for the prompt, kept only
+	// for a Cursor process.
+	tools  map[string]struct{}
 	signal chan struct{}
 }
 
@@ -1166,6 +1238,24 @@ func (s *acpSink) wake() {
 	case s.signal <- struct{}{}:
 	default:
 	}
+}
+
+// noteTool keeps the id of a tool call the agent announced.
+func (s *acpSink) noteTool(id string) {
+	s.mu.Lock()
+	if s.tools == nil {
+		s.tools = map[string]struct{}{}
+	}
+	s.tools[id] = struct{}{}
+	s.mu.Unlock()
+}
+
+// sawTool reports whether the agent announced the tool call id.
+func (s *acpSink) sawTool(id string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, ok := s.tools[id]
+	return ok
 }
 
 // drain returns the queued events.

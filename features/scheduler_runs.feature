@@ -17,6 +17,12 @@ Feature: Scheduled jobs run as background subagent tasks
     And the run's output log carries the report "REPORT: marker seen"
     And the job "nightly" is no longer running
 
+  Scenario: Renaming a job updates its generated session title
+    Given a scheduler with a job "old-name" whose instruction says "Report the marker"
+    When the job "old-name" is run by hand and the model answers "done"
+    And the job "old-name" is renamed to "new-name"
+    Then the job session of "new-name" has title "new-name"
+
   Scenario: A cron tick starts a due job and commits its checkpoint before the run
     Given a scheduler with a job "minute" scheduled "* * * * *"
     When the daemon ticks at "2026-09-18T10:00:00Z" and the model answers "tick done"

@@ -429,6 +429,8 @@ type SessionMeta struct {
 	Goal        *GoalState `json:"goal,omitempty"`
 	Title       string     `json:"title,omitempty"`
 	TitlePinned string     `json:"titlePinned,omitempty"`
+	// TitlePinnedGenerated marks a scheduler session title that follows its job ID.
+	TitlePinnedGenerated bool `json:"titlePinnedGenerated,omitempty"`
 	// Tags are the flat labels the listing filters and groups by, normalized
 	// by NormalizeTags before they reach this struct.
 	Tags []string `json:"tags,omitempty"`
@@ -1217,7 +1219,7 @@ func (f *FileStore) Save(state *State) error {
 	}
 
 	msgs, msgRev, msgEditRev, stateID, rewriteID := state.MessagesForPersist()
-	title := conversationTitle(state, msgs)
+	title := state.ConversationTitleFromMessages(msgs)
 
 	var prevMeta SessionMeta
 	metaExisted := false
@@ -1319,6 +1321,7 @@ func (f *FileStore) Save(state *State) error {
 		AgentMemory:           state.GetAgentMemory(),
 		Title:                 title,
 		TitlePinned:           strings.TrimSpace(state.GetTitlePinned()),
+		TitlePinnedGenerated:  state.titlePinnedGeneratedForPersist(),
 		Tags:                  state.GetTags(),
 		Archived:              archived,
 		ArchivedAt:            strings.TrimSpace(archivedAt),
@@ -1621,16 +1624,7 @@ func stripCoddyAttachmentXML(s string) string {
 
 // persistedConversationTitle selects the snapshot title saved to session.json.
 func persistedConversationTitle(s *State) string {
-	return conversationTitle(s, s.GetMessages())
-}
-
-// conversationTitle is persistedConversationTitle over a history the caller
-// already has.
-func conversationTitle(s *State, msgs []llm.Message) string {
-	if p := strings.TrimSpace(s.GetTitlePinned()); p != "" {
-		return p
-	}
-	return titleFromMessages(msgs)
+	return s.ConversationTitleFromMessages(s.GetMessages())
 }
 
 func truncateRunes(s string, max int) string {

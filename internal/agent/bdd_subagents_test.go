@@ -391,6 +391,7 @@ type subagentsFeatureState struct {
 	childProvidersByName map[string]*scriptedProvider
 	childStepsByName     map[string]func() []scriptStep
 	childSteps           func() []scriptStep
+	childStepsForState   func(*session.State) []scriptStep
 	release              chan struct{}
 	// parentCalls numbers the calls the parent model makes, so every call of
 	// the session has an id of its own, as a provider gives it: an id an
@@ -436,6 +437,7 @@ func (s *subagentsFeatureState) reset() error {
 	s.childProvidersByName = map[string]*scriptedProvider{}
 	s.childStepsByName = nil
 	s.childSteps = nil
+	s.childStepsForState = nil
 	s.childFail = nil
 	s.childOutage.Store(false)
 	s.release = make(chan struct{})
@@ -551,7 +553,9 @@ func (s *subagentsFeatureState) providerFor(st *session.State) llm.Provider {
 		if name != "" {
 			s.childProvidersByName[name] = p
 		}
-		if fn := s.childStepsByName[name]; fn != nil {
+		if s.childStepsForState != nil {
+			p.steps = s.childStepsForState(st)
+		} else if fn := s.childStepsByName[name]; fn != nil {
 			p.steps = fn()
 		} else if s.childSteps != nil {
 			p.steps = s.childSteps()
@@ -1784,6 +1788,16 @@ func initializeSubagentsScenario(sc *godog.ScenarioContext) {
 	sc.Step(`^the parent model spawns "([^"]*)" in the foreground and it delegates to "([^"]*)" before answering "([^"]*)"$`, s.spawnDelegating)
 	sc.Step(`^a child session ran as subagent "([^"]*)"$`, s.childRanAs)
 	sc.Step(`^the "([^"]*)" child was not offered the spawn_agent tool$`, s.childNotOfferedSpawnByName)
+	sc.Step(`^the "([^"]*)" child was not offered sibling tools$`, func(name string) error {
+		p := s.childProviderByName(name)
+		if p == nil || !p.wasCalled() {
+			return fmt.Errorf("no child ran as subagent %q", name)
+		}
+		if p.everOffered(session.SubagentPeersToolName) || p.everOffered(session.SubagentMessageToolName) {
+			return fmt.Errorf("subagent %q was offered sibling tools", name)
+		}
+		return nil
+	})
 	sc.Step(`^the delegation to "([^"]*)" inside "([^"]*)" was refused naming the spawns allowlist$`, s.delegationRefusedByAllowlist)
 
 	// features/subagents_worktree.feature

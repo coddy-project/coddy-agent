@@ -13,7 +13,7 @@
  *   visible viewport, never under its floor;
  * - the expand control stands right over the composer's right edge and the
  *   jump to the newest message, when it shows, one slot above it; on phones
- *   and tablets the top bar and the title keep one step of the top rhythm;
+ *   and tablets the top bar and title keep the resting or pinned spacing;
  * - expanded, title, control and card stand one step apart, the field keeps
  *   the focus through the press, and the skills picker opens at the field's
  *   foot and dims nothing; folded, the field is back to the height of its
@@ -127,6 +127,19 @@ async function geometry(page) {
         Math.abs(window.scrollY),
         Math.abs(document.body.scrollTop),
       ),
+      stickyHead: box(".chat-scroll-sticky-head"),
+      stickyTop: parseFloat(
+        getComputedStyle(document.querySelector(".chat-scroll-sticky-head"))
+          .top,
+      ),
+      stackGap: parseFloat(
+        getComputedStyle(document.querySelector(".shell")).getPropertyValue(
+          "--coddy-mobile-chat-stack-gap",
+        ),
+      ),
+      mobileInset: parseFloat(
+        getComputedStyle(document.querySelector(".shell-main")).paddingTop,
+      ),
       // The top of the composer's first block: the wrap's padding is not it.
       blockTop: (() => {
         const w = document.querySelector(".composer-wrap-docked");
@@ -210,14 +223,18 @@ try {
     await page.fill("#composer", "");
     const empty = await geometry(page);
     const floor = empty.field.height;
-    // One step from the window's edge to the top bar and from the bar to the
-    // header (the stacked shell; a desktop has its rail at the side).
+    // The title rests one stack gap below the inset, but once pinned it is
+    // one top-rhythm step below the bar (specs/ui/layout.md, Top rhythm).
     if (empty.stacked) {
+      const pinned = near(empty.stickyHead.top, empty.stickyTop);
+      const expectedGap = pinned
+        ? empty.rhythm
+        : empty.mobileInset + empty.stackGap - empty.pill.bottom;
       check(
-        `${at}: the top bar and the header keep one step of the top rhythm`,
+        `${at}: the top bar and the ${pinned ? "pinned" : "resting"} header keep their spacing`,
         near(empty.pill.top, empty.rhythm) &&
-          near(empty.head.top - empty.pill.bottom, empty.rhythm),
-        `edge->bar ${empty.pill.top.toFixed(1)}, bar->header ${(empty.head.top - empty.pill.bottom).toFixed(1)}, step ${empty.rhythm}`,
+          near(empty.head.top - empty.pill.bottom, expectedGap),
+        `edge->bar ${empty.pill.top.toFixed(1)}, bar->header ${(empty.head.top - empty.pill.bottom).toFixed(1)}, expected ${expectedGap.toFixed(1)}`,
       );
     }
     // The expand control stands 10px over the composer, apart from the

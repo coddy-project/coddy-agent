@@ -1027,3 +1027,31 @@ test("a pending tool update from the tail buffer keeps the row's start time", as
   expect(call?.type === "tool_call" && call.startedAtMs).toBe(now - 12000);
   expect(call?.type === "tool_call" && call.status).toBe("pending");
 });
+
+test("pending input snapshots update the preview without replacing full arguments", async () => {
+  const frame = (event: string, value: unknown) =>
+    `event: ${event}\ndata: ${JSON.stringify(value)}\n\n`;
+  const items = await drive(
+    frame("tool_call", {
+      toolCallId: "c",
+      title: "run_command",
+      status: "pending",
+    }) +
+      frame("tool_call_update", {
+        toolCallId: "c",
+        status: "pending",
+        _meta: { coddy: { toolInputProgress: { input_preview: "git" } } },
+      }) +
+      frame("tool_call_update", {
+        toolCallId: "c",
+        status: "pending",
+        _meta: {
+          coddy: { toolInputProgress: { input_preview: "git status" } },
+        },
+      }) +
+      `data: [DONE]\n\n`,
+  );
+  const call = items.find((it) => it.type === "tool_call");
+  expect(call?.type === "tool_call" && call.inputPreview).toBe("git status");
+  expect(call?.type === "tool_call" && call.argsText).toBeUndefined();
+});

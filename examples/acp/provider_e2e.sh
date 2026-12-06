@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Live check of the acp provider (docs/features/acp-provider.md): Coddy serves a
 # local ACP agent as a model. For every agent named in ACP_E2E_AGENTS that is
-# installed, the script writes an acp row into a throwaway CODDY_HOME and runs
+# installed, the script writes a provider row into a throwaway CODDY_HOME and runs
 #
 #   1. coddy -p in agent mode: the agent must answer "pong";
 #   2. coddy -c -p, the next turn of the same conversation: the agent must
@@ -18,9 +18,9 @@
 #
 # Variables:
 #   CODDY_BIN          the coddy binary with the console (tags cli); default: build it
-#   ACP_E2E_AGENTS     agents to try, from: claude codex opencode zcode coddy
-#                      (default: all five)
-#   ACP_E2E_<AGENT>_ENV  space-separated NAME=value pairs for that agent's acp.env,
+#   ACP_E2E_AGENTS     agents to try, from: claude codex opencode zcode coddy cursor
+#                      (default: all five except cursor)
+#   ACP_E2E_<AGENT>_ENV  space-separated NAME=value pairs for a generic ACP row,
 #                      e.g. ACP_E2E_OPENCODE_ENV="HOME=/tmp/oc XDG_CONFIG_HOME=/tmp/oc/.config"
 #   ACP_E2E_CODEX_AUTH the codex-acp authenticate method (default: api-key)
 #   ACP_E2E_CHILD_CODDY_HOME  CODDY_HOME of the coddy acp child, with a model of its own;
@@ -84,6 +84,10 @@ for agent in $AGENTS; do
     coddy)
       [[ -n "${ACP_E2E_CHILD_CODDY_HOME:-}" ]] || { echo "skip coddy: set ACP_E2E_CHILD_CODDY_HOME to a home with a model of its own"; continue; }
       row coddy "$CODDY_BIN" "[acp]" plan ask "" "CODDY_HOME=$ACP_E2E_CHILD_CODDY_HOME ${ACP_E2E_CODDY_ENV:-}" ;;
+    cursor)
+      command -v agent >/dev/null || { echo "skip cursor: agent not on PATH"; continue; }
+      printf '  - name: cursor\n    type: cursor\n' >>"$WORK/providers.yaml"
+      echo "  - model: cursor/default" >>"$WORK/models.yaml" ;;
     *) echo "unknown agent $agent" >&2; exit 2 ;;
   esac
   tried+=("$agent")

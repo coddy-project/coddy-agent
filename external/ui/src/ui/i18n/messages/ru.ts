@@ -1,5 +1,32 @@
 /** Russian UI strings for the Coddy SPA. Key set mirrors messages/en.ts. */
 export const messagesRu: Record<string, string> = {
+  "cursorAuth.fieldLabel": "Аккаунт Cursor",
+  "cursorAuth.description":
+    "Cursor CLI использует один аккаунт для всех строк провайдеров. Выход также завершает сессию CLI.",
+  "cursorAuth.signIn": "Войти через Cursor",
+  "cursorAuth.signOut": "Выйти",
+  "cursorAuth.signedInAs": "Выполнен вход как {email}",
+  "cursorUsage.noEmail":
+    "Расходы команды недоступны, потому что Cursor CLI не сообщил email аккаунта.",
+  "cursorUsage.check": "Проверить расходы команды",
+  "cursorUsage.description":
+    "Нужен отдельный ключ Cursor Team Admin API на сервере. Личные лимиты CLI здесь не отображаются.",
+  "cursorUsage.unsupported":
+    "Расходы команды для этой строки недоступны. Сохраните строку Cursor и задайте ключ администратора.",
+  "cursorUsage.notFound": "Этот аккаунт не найден в отчёте о расходах команды.",
+  "cursorUsage.noLimits":
+    "Cursor не сообщил все поля лимитов расходов. Это не подтверждает, что лимиты отсутствуют.",
+  "cursorUsage.spend": "Расходы сверх подписки: {value}",
+  "cursorUsage.included": "Расходы в рамках подписки: {value}",
+  "cursorUsage.total": "Общие расходы: {value}",
+  "cursorUsage.monthly": "Месячный лимит расходов: {value}",
+  "cursorUsage.override": "Особый жёсткий лимит: {value}",
+  "cursorAuth.connected": "Подключён Cursor CLI",
+  "cursorAuth.waiting": "Ожидание входа в Cursor…",
+  "cursorAuth.openLink": "Открыть страницу входа",
+  "cursorAuth.cancel": "Отменить вход",
+  "cursorAuth.failed": "Не удалось войти в Cursor.",
+  "cursorAuth.invalidLink": "Cursor вернул недопустимую ссылку для входа.",
   "messages.openGeneratedImage": "Открыть созданное изображение {fileName}",
   "composer.serviceTier": "Режим обслуживания",
   "composer.serviceTier.default": "Стандартный",
@@ -90,6 +117,8 @@ export const messagesRu: Record<string, string> = {
     'С флажком "Не выходить из системы" браузер сохраняет cookie на этот срок. 0 означает cookie до закрытия браузера, а сервер хранит сеанс не дольше 30 дней. Перезапуск Coddy завершает все сеансы входа.',
   "settings.auth.environment":
     "Учётные данные из переменных окружения имеют приоритет над этими настройками.",
+  "settings.provider.showApiKey": "Показать API-ключ",
+  "settings.provider.hideApiKey": "Скрыть API-ключ",
   "settings.auth.showPassword": "Показать пароль",
   "settings.auth.hidePassword": "Скрыть пароль",
   "settings.auth.logoutUrl": "URL выхода",
@@ -375,9 +404,10 @@ export const messagesRu: Record<string, string> = {
   "notify.question": "Агент задал вам вопрос.",
   "notify.questionWithText": "Агент спрашивает: {question}",
   "notify.subagentPermission": "{agent} просит разрешение: {tool}",
+  "chat.subagentBadge": "Субагент",
+  "chat.subagentBadge.named": "Субагент · {name}",
   "notify.subagentUnnamed": "Субагент",
 
-  "auth.signIn.logoAlt": "Coddy агент",
   "auth.signIn.title": "Вход",
   "auth.signIn.user": "Пользователь",
   "auth.signIn.password": "Пароль",
@@ -1460,7 +1490,9 @@ export const messagesRu: Record<string, string> = {
   "onboarding.provider.compatible.description":
     "Llama.cpp, Ollama, LM Studio, DeepSeek, Groq или другой совместимый API-провайдер",
   "onboarding.provider.acp.description":
-    "Свой агент на этой машине: ClaudeCode, Codex, Gemini, Cursor, Qwen...",
+    "Свой агент на этой машине: Claude Code, Codex, Gemini",
+  "onboarding.provider.cursor.description":
+    "Агент Cursor CLI на этой машине (сначала agent login)",
   "onboarding.provider.kimi.description":
     "Подписка Kimi Code или ключ API платформы",
   "onboarding.kimi.existingKey":
@@ -2120,6 +2152,10 @@ export const messagesRu: Record<string, string> = {
   "chat.subagentReadOnly.model": "Используемая модель: {model}",
   "chat.subagentReadOnly.reasoningDefault": "по умолчанию",
   "chat.subagentReadOnly.openParent": "Открыть родительский чат",
+  "chat.subagentMessage.placeholder": "Сообщение субагенту {name}…",
+  "chat.subagentMessage.placeholderUnnamed": "Сообщение субагенту…",
+  "chat.subagentMessage.send": "Отправить",
+  "chat.subagentMessage.sending": "Отправка…",
   "chat.subagentTitle": "Субагент {name}",
   "chat.subagentTitleUnnamed": "Транскрипт субагента",
   "chat.scheduledRunReadOnly.notice":
@@ -2218,6 +2254,13 @@ export const messagesRu: Record<string, string> = {
   "composer.enhanceNoModel": "Не удалось улучшить промпт: модель не настроена.",
   "composer.enhanceFailed": "Не удалось улучшить промпт. Черновик не изменён.",
   "composer.attachFile": "Прикрепить файл",
+  "composer.childAttachmentName":
+    'Переименуйте файл "{name}". В имени до 128 байт допустимы буквы, цифры, пробелы, точки, подчёркивания, дефисы и скобки.',
+  "composer.childAttachmentEmpty": 'Файл "{name}" пуст.',
+  "composer.childAttachmentVision":
+    'Модель дочернего агента не принимает изображения. Не удалось прикрепить "{name}".',
+  "composer.childAttachmentLimit":
+    "Прикрепите до 4 файлов: не больше 4 МиБ каждый и 8 МиБ суммарно.",
   "composer.attachUnsupportedModel": "Выбранная модель не принимает вложения",
   "composer.attachCopyFailed":
     "Не удалось прочитать {name}, файл не прикреплён.",
@@ -2661,7 +2704,7 @@ export const messagesRu: Record<string, string> = {
   "files.link": "Ссылка: её содержимое не показывается",
   "files.close": "Закрыть файлы",
   "files.search": "Фильтр файлов",
-  "files.hidden": "Показывать скрытые файлы",
+  "files.hidden": "Показывать скрытые",
   "files.moreEntries": "Загрузить ещё файлы",
   "files.reload": "Перечитать",
   "files.download": "Скачать",
@@ -2670,6 +2713,29 @@ export const messagesRu: Record<string, string> = {
   "files.binary": "Превью недоступно. Файл можно скачать.",
   "files.pdfDownload":
     "Скачайте PDF, чтобы открыть его в программе для просмотра.",
+  "files.menu.readOnly": "Только чтение",
+  "files.menu.newFile": "Новый файл",
+  "files.menu.newFolder": "Новая папка",
+  "files.menu.rename": "Переименовать",
+  "files.menu.delete": "Удалить",
+  "files.entry.name": "Имя",
+  "files.entry.invalidName": "Введите простое имя без косых черт.",
+  "files.entry.newFile": "Новый файл",
+  "files.entry.newFolder": "Новая папка",
+  "files.entry.createInRoot": "Он будет создан в корне рабочей папки.",
+  "files.entry.createInFolder": "Он будет создан в папке {folder}.",
+  "files.entry.create": "Создать",
+  "files.entry.renameTitle": "Переименовать {name}",
+  "files.entry.renameDescription":
+    "Расположение не изменится, поменяется только имя.",
+  "files.entry.rename": "Переименовать",
+  "files.entry.deleteTitle": "Удалить {name}?",
+  "files.entry.deleteFile":
+    "Файл будет удалён из рабочей папки. Это действие нельзя отменить.",
+  "files.entry.deleteDirectory":
+    "Пустая папка будет удалена из рабочей папки. Это действие нельзя отменить.",
+  "files.entry.draftConflict":
+    "Не удалось сохранить черновик в открытом редакторе. Разрешите конфликт перед изменением файлов.",
   "files.wrap": "Перенос строк",
   "files.preview": "Просмотр",
   "files.htmlTooLarge":
@@ -2678,6 +2744,22 @@ export const messagesRu: Record<string, string> = {
     "Превью изображения недоступно или превышает 20 МБ. Скачайте оригинал.",
   "files.actualSize": "Исходный размер",
   "files.fit": "Вписать изображение",
+  "files.edit.start": "Редактировать",
+  "files.edit.done": "Готово",
+  "files.edit.save": "Сохранить",
+  "files.edit.reloadLatest": "Загрузить новейшую версию",
+  "files.edit.editor": "Редактор файла",
+  "files.edit.dirty": "Несохранённые изменения",
+  "files.edit.saving": "Сохранение…",
+  "files.edit.savedAt": "Сохранено в {time}",
+  "files.edit.conflict":
+    "Файл изменился на диске. Черновик хранится в памяти; загрузка новейшей версии его удалит.",
+  "files.edit.encodeError":
+    "Этот текст нельзя записать в кодировке файла ({charset}). Измените текст, чтобы продолжить.",
+  "files.edit.saveError": "Не удалось сохранить: {error}",
+  "files.edit.tooLarge": "Файл слишком большой для редактирования.",
+  "files.edit.notUniform":
+    "В файле смешаны концы строк или он не декодируется, поэтому он доступен только для чтения.",
   "image.menu": "Изображение",
   "image.copy": "Копировать изображение",
   "image.save": "Сохранить изображение",
@@ -2913,6 +2995,9 @@ export const messagesRu: Record<string, string> = {
   "structuredTool.noTasks": "Фоновых задач нет",
   "structuredTool.noLeftovers": "Процессов от прошлого запуска не осталось",
   "structuredTool.stillRunning": "Ещё выполняется после ожидания {seconds} с",
+  "structuredTool.atTimeOfResponse": "На момент ответа",
+  "structuredTool.wasStillRunning":
+    "Ещё выполнялась к концу ожидания {seconds} с",
   "structuredTool.earlierDropped":
     "Начало вывода отброшено, полный лог лежит в бандле сессии",
   "structuredTool.noOutput": "Вывода пока нет",
@@ -3279,6 +3364,9 @@ export const messagesRu: Record<string, string> = {
   "status.awaitingPermission": "Жду разрешения",
   "status.awaitingAnswer": "Жду ответа",
   "status.writing": "Пишу ответ",
+  "status.preparingCommand": "подготавливаю команду",
+  "status.preparingMcp": "готовлю вызов {tool} на MCP-сервере {server}",
+  "status.preparingTool": "готовлю вызов инструмента",
   "status.preparingSession": "Готовлю сессию…",
   "status.waitingModel": "Жду ответ модели",
   "status.waitingSlow": "Модель отвечает дольше обычного",

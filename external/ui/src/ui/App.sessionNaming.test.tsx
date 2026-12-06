@@ -133,7 +133,7 @@ const fetchMock = vi.fn(
       const row = serverSessions.find((r) => r.id === id);
       if (row && patch.title) row.title = patch.title;
       if (row && patch.tags) row.tags = patch.tags;
-      return json({ object: "coddy.session_patched" });
+      return json({ object: "coddy.session_patched", title: row?.title });
     }
     return json({}, 404);
   },

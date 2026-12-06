@@ -10,6 +10,7 @@ import {
 } from "@testing-library/react";
 import { pageWithoutClipboardApi, selectedOnce } from "../clipboardTestKit";
 import { FilesView, forgetOpenFiles } from "./FilesView";
+import { clearFileEditingSessions } from "./fileEditing";
 import { t } from "../i18n/i18n";
 import type { FileEntry } from "./api";
 
@@ -48,6 +49,14 @@ let types: Record<string, string> = {};
 let textStatus: Record<string, number> = {};
 /** Status the node answers a read of a path's bytes with, instead of them. */
 let rawStatus: Record<string, number> = {};
+/** Status the node answers a whole read of a path with. */
+let wholeStatus: Record<string, number> = {};
+/** Paths whose whole read the edit mode asked for. */
+let wholeReads: string[] = [];
+/** Writes the edit mode sent, in order. */
+let writes: { path_rel: string; content: string; edit_etag: string }[] = [];
+/** When true, a write carrying ⟂ answers 422, the terminal encode error. */
+let encode422 = false;
 /** Holds the tree reads of these folders until released. */
 let holdTree: {
   dirs: Set<string>;
@@ -74,6 +83,10 @@ beforeEach(() => {
   types = {};
   textStatus = {};
   rawStatus = {};
+  wholeStatus = {};
+  wholeReads = [];
+  writes = [];
+  encode422 = false;
   holdTree.dirs = new Set();
   holdTree.waiting = [];
   tree[""] = tree[""]!.filter((e) => e.path_rel !== "new.txt");
@@ -150,8 +163,82 @@ beforeEach(() => {
         },
       });
     }
+    if (url.includes("/workspace/text") && init?.method === "PUT") {
+      const body = JSON.parse(String(init.body)) as {
+        path_rel: string;
+        content: string;
+        edit_etag: string;
+        newline: string;
+        bom: boolean;
+        final_newline: boolean;
+      };
+      const current = contents[body.path_rel];
+      if (current === undefined) return new Response("{}", { status: 404 });
+      writes.push({ ...body });
+      const etag = `"${body.path_rel}:${current.length}"`;
+      const same = current === body.content;
+      if (!same && body.edit_etag !== etag) {
+        return new Response(
+          JSON.stringify({
+            error: { message: "edit etag does not match the file on disk" },
+          }),
+          { status: 409 },
+        );
+      }
+      if (encode422 && /⟂/.test(body.content)) {
+        return new Response(
+          JSON.stringify({
+            error: {
+              message: "character is not representable in windows-1251",
+            },
+          }),
+          { status: 422 },
+        );
+      }
+      if (!same) contents[body.path_rel] = body.content;
+      return new Response(
+        JSON.stringify({
+          object: "coddy.workspace_text",
+          path_rel: body.path_rel,
+          edit_etag: `"${body.path_rel}:${body.content.length}"`,
+          etag: `"${body.path_rel}:${body.content.length}"`,
+          mod_time: "2026-10-05T12:00:00Z",
+          size_bytes: body.content.length,
+          charset: "utf-8",
+          newline: body.newline,
+          bom: body.bom,
+          final_newline: body.final_newline,
+          unchanged: same,
+        }),
+      );
+    }
     if (url.includes("/workspace/text")) {
       const path = query(url, "path_rel");
+      if (query(url, "whole")) {
+        const text = contents[path];
+        if (text === undefined) return new Response("{}", { status: 404 });
+        if (wholeStatus[path]) {
+          return new Response(
+            JSON.stringify({ error: { message: "over the editing budget" } }),
+            { status: wholeStatus[path] },
+          );
+        }
+        wholeReads.push(path);
+        return new Response(
+          JSON.stringify({
+            content: text,
+            charset: "utf-8",
+            newline: "lf",
+            bom: false,
+            final_newline: text.endsWith("\n"),
+            line_count: text.split("\n").length,
+            size_bytes: text.length,
+            mod_time: "2026-10-05T12:00:00Z",
+            etag: `"${path}:${text.length}"`,
+            edit_etag: `"${path}:${text.length}"`,
+          }),
+        );
+      }
       if (textStatus[path])
         return new Response(
           JSON.stringify({ error: { message: "file is not decodable text" } }),
@@ -281,6 +368,8 @@ afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
   pdfViewer(false);
+  clearFileEditingSessions();
+  vi.useRealTimers();
   document.cookie = "coddy_files_preview=; Path=/; Max-Age=0";
 });
 
@@ -414,21 +503,60 @@ test("closing the tab on show shows the one beside it, and the last one the empt
   expect(screen.queryByRole("tablist")).toBeNull();
 });
 
-test("the window opens on the file and the line the address names", async () => {
-  render(view({ initialPath: "notes.txt", initialLine: 3 }));
-  await screen.findByText("third note");
-  // The window goes to the line the address names, without painting it.
-  const row = document.querySelector('[data-file-line="3"]');
-  expect(row).toBeTruthy();
-  expect(row?.className || "").toBe("");
-  // The scroll is a passive effect of the render that put the line in, which
-  // a loaded runner can run after findByText has already returned.
-  await waitFor(() =>
-    expect(Element.prototype.scrollIntoView).toHaveBeenCalled(),
+test("an address scrolls the wrapped editor, without taking focus or moving the caret", async () => {
+  contents["notes.txt"] = "first note that wraps\nsecond note\nthird note";
+  const width = vi
+    .spyOn(HTMLTextAreaElement.prototype, "clientWidth", "get")
+    .mockReturnValue(200);
+  const rowHeight = vi
+    .spyOn(HTMLElement.prototype, "offsetHeight", "get")
+    .mockImplementation(function (this: HTMLElement) {
+      return this.textContent === "first note that wraps" ? 39 : 19;
+    });
+  try {
+    const { rerender } = render(
+      view({ initialPath: "notes.txt", initialLine: 3 }),
+    );
+    const ta = (await screen.findByRole("textbox", {
+      name: t("files.edit.editor"),
+    })) as HTMLTextAreaElement;
+    const scroller = screen.getByTestId("files-editor");
+    expect(scroller.scrollTop).toBeCloseTo(3 * 19.5);
+    expect(ta).not.toHaveFocus();
+    const focused = document.activeElement;
+    ta.setSelectionRange(2, 4);
+    rerender(view({ initialPath: "notes.txt", initialLine: 2 }));
+    await waitFor(() => expect(scroller.scrollTop).toBeCloseTo(2 * 19.5));
+    expect(document.activeElement).toBe(focused);
+    expect(ta.selectionStart).toBe(2);
+    expect(ta.selectionEnd).toBe(4);
+    expect(screen.getByRole("textbox", { name: t("files.edit.editor") })).toBe(
+      ta,
+    );
+  } finally {
+    width.mockRestore();
+    rowHeight.mockRestore();
+  }
+});
+
+test("an address scrolls the large editor and its visible gutter together", async () => {
+  contents["notes.txt"] = "line\n".repeat(3100);
+  const { rerender } = render(
+    view({ initialPath: "notes.txt", initialLine: 3050 }),
   );
-  expect(screen.getByRole("tab", { selected: true }).textContent).toBe(
-    "notes.txt",
-  );
+  const ta = (await screen.findByRole("textbox", {
+    name: t("files.edit.editor"),
+  })) as HTMLTextAreaElement;
+  expect(ta.scrollTop).toBe(3049 * 20);
+  expect(
+    within(screen.getByTestId("files-line-editor")).getByText("3050"),
+  ).toBeTruthy();
+  rerender(view({ initialPath: "notes.txt", initialLine: 3020 }));
+  await waitFor(() => expect(ta.scrollTop).toBe(3019 * 20));
+  expect(
+    within(screen.getByTestId("files-line-editor")).getByText("3020"),
+  ).toBeTruthy();
+  expect(ta).not.toHaveFocus();
 });
 
 test("the filter searches the whole workspace, not only the folders opened", async () => {
@@ -557,23 +685,73 @@ test("an open file revalidates on focus and reports a concurrent rewrite", async
     fireEvent.focus(window);
   });
   await screen.findByText("rewritten note");
-  expect(screen.getByRole("status")).toHaveTextContent(t("files.changed"));
+  // The changed notice, not the editing head's save state, which is a
+  // status of its own now that the file opened in edit mode.
+  expect(document.querySelector(".files-changed")).toHaveTextContent(
+    t("files.changed"),
+  );
 });
 
-// The tab names the file; the preview is its text and nothing over it: no
-// second name, no size or time, no switch between a rendering and the source.
-test("a file opens straight on its source, with no head over it", async () => {
+// The tab names the file; the file is its text. A text file opens straight
+// in the editor, with no second name, no size or time, and no switch between
+// a rendering and the source. The checkable Read only row of the More menu is
+// the explicit opt-out: it shows the paged source, and clearing it returns to
+// the editor. A binary file has no editing affordance at all.
+test("a text file opens in edit mode, and Read only shows its source until cleared", async () => {
   contents["README.md"] = "# Demo\n\nSome *text* here.";
   render(view({ initialPath: "README.md" }));
-  await line(1, "# Demo");
-  await line(3, "Some *text* here.");
+  // No Edit click: the whole file is in the line editor at once.
+  const ta = await waitFor(() => {
+    const el = document.querySelector<HTMLTextAreaElement>(
+      '[data-testid="files-line-editor"] textarea',
+    );
+    expect(el).not.toBeNull();
+    return el!;
+  });
+  expect(ta.value).toBe("# Demo\n\nSome *text* here.");
+  expect(wholeReads).toContain("README.md");
+  expect(screen.queryByTestId("files-edit-start")).toBeNull();
   const preview = screen.getByTestId("files-file");
-  expect(preview.querySelector(".files-file-head")).toBeNull();
-  expect(within(preview).queryByRole("heading")).toBeNull();
   expect(within(preview).queryByRole("spinbutton")).toBeNull();
-  expect(within(preview).queryAllByRole("button")).toEqual([]);
   expect(preview.textContent).not.toMatch(/bytes|байт/);
   expect(preview.querySelector("time")).toBeNull();
+  // Read only is the explicit opt-out: the paged source on show, and clearing
+  // the check returns to the editor.
+  fireEvent.click(screen.getByTestId("files-more"));
+  const readOnly = screen.getByRole("menuitemcheckbox", {
+    name: t("files.menu.readOnly"),
+  });
+  expect(readOnly.getAttribute("aria-checked")).toBe("false");
+  fireEvent.click(readOnly);
+  await line(1, "# Demo");
+  await line(3, "Some *text* here.");
+  expect(
+    document.querySelector('[data-testid="files-line-editor"]'),
+  ).toBeNull();
+  const body = document.querySelector(".files-file-body") as HTMLElement;
+  expect(body.hidden).toBe(false);
+  fireEvent.click(screen.getByTestId("files-more"));
+  const editingAgain = screen.getByRole("menuitemcheckbox", {
+    name: t("files.menu.readOnly"),
+  });
+  expect(editingAgain.getAttribute("aria-checked")).toBe("true");
+  fireEvent.click(editingAgain);
+  await waitFor(() => {
+    const el = document.querySelector<HTMLTextAreaElement>(
+      '[data-testid="files-line-editor"] textarea',
+    );
+    expect(el?.value).toBe("# Demo\n\nSome *text* here.");
+  });
+});
+
+test("a binary file has no file head and no Edit action", async () => {
+  contents["data.bin"] = "\x00\x01\x02binary";
+  textStatus["data.bin"] = 415;
+  render(view({ initialPath: "data.bin" }));
+  await screen.findByRole("alert");
+  const preview = screen.getByTestId("files-file");
+  expect(preview.querySelector(".files-file-head")).toBeNull();
+  expect(within(preview).queryAllByRole("button")).toEqual([]);
 });
 
 // Markdown is text like any other: a picture or a script in it is a line to
@@ -612,9 +790,13 @@ test("a file that did not change is not read again when the page comes back, and
 
   fireEvent.click(await screen.findByText("notes.txt"));
   await screen.findByText("second note");
+  // Only the paged reads count: opening a text file also reads it whole for
+  // editing, and that read is the editor's, not the preview's revalidation.
   const textReads = () =>
-    fetcher.mock.calls.filter(([u]) => String(u).includes("/workspace/text"))
-      .length;
+    fetcher.mock.calls.filter(
+      ([u]) =>
+        String(u).includes("/workspace/text") && !query(String(u), "whole"),
+    ).length;
   const before = textReads();
   await act(async () => {
     fireEvent.focus(window);
@@ -677,17 +859,12 @@ test("the window opened again shows its file at the line it was on, and says so 
   const { unmount } = render(
     view({ initialPath: "notes.txt", initialLine: 3 }),
   );
-  await screen.findByText("third note");
+  await screen.findByRole("textbox", { name: t("files.edit.editor") });
   unmount();
   const onNavigate = vi.fn();
   render(view({ onNavigate }));
-  await screen.findByText("third note");
-  // The window goes to the line; for now a file is only read, so nothing marks it.
-  const line = document.querySelector('[data-file-line="3"]');
-  await waitFor(() =>
-    expect(Element.prototype.scrollIntoView).toHaveBeenCalled(),
-  );
-  expect(line?.className || "").toBe("");
+  await screen.findByRole("textbox", { name: t("files.edit.editor") });
+  expect(screen.getByTestId("files-editor").scrollTop).toBeCloseTo(2 * 19.5);
   expect(onNavigate).toHaveBeenCalledWith("notes.txt", 3);
 });
 
@@ -812,7 +989,11 @@ test("a file rewritten while it is read on starts over and says so", async () =>
     (_, i) => `new ${i + 1}`,
   ).join("\n");
   scrollBody(5300);
-  await screen.findByRole("status");
+  await waitFor(() =>
+    expect(document.querySelector(".files-changed")).toHaveTextContent(
+      t("files.changed"),
+    ),
+  );
   await screen.findByText("new 1");
   expect(screen.queryByText("line 1")).toBeNull();
 });
@@ -884,10 +1065,16 @@ test("Reload puts away the notice that the file changed", async () => {
   await act(async () => {
     fireEvent.focus(window);
   });
-  await screen.findByRole("status");
+  await waitFor(() =>
+    expect(document.querySelector(".files-changed")).not.toBeNull(),
+  );
   fireEvent.click(screen.getByTestId("files-more"));
   fireEvent.click(screen.getByRole("menuitem", { name: t("files.reload") }));
-  await waitFor(() => expect(screen.queryByRole("status")).toBeNull());
+  // The editing head's save state is a status of its own; what Reload puts
+  // away is the changed notice.
+  await waitFor(() =>
+    expect(document.querySelector(".files-changed")).toBeNull(),
+  );
 });
 
 test("the binary notice is for a file that is not text, not for any failed read", async () => {
@@ -1129,4 +1316,289 @@ test("Open on canvas puts an HTML page on the chat's canvas and opens that file 
   expect(JSON.parse(String((add![1] as RequestInit).body))).toEqual({
     path: "site/index.html",
   });
+});
+
+/** Types text into the open file editor, once it is on screen. */
+async function typeInEditor(text: string) {
+  const ta = await waitFor(() => {
+    const el = document.querySelector<HTMLTextAreaElement>(
+      '[data-testid="files-line-editor"] textarea',
+    );
+    expect(el).not.toBeNull();
+    return el!;
+  });
+  fireEvent.change(ta, { target: { value: text } });
+  return ta;
+}
+
+test("the same file placeholder stays visible until editable text is ready", async () => {
+  const respond = fetcher.getMockImplementation()!;
+  let releasePage!: () => void;
+  let releaseWhole!: () => void;
+  const page = new Promise<void>((resolve) => (releasePage = resolve));
+  const whole = new Promise<void>((resolve) => (releaseWhole = resolve));
+  fetcher.mockImplementation(async (input, init) => {
+    const url = String(input);
+    if (url.includes("/workspace/text"))
+      await (query(url, "whole") ? whole : page);
+    return respond(input, init);
+  });
+  render(<FilesView sessionId="s" workspacePath="/work" onClose={() => {}} />);
+  fireEvent.click(await screen.findByText("README.md"));
+  const placeholder = screen.getByTestId("files-content-placeholder");
+  expect(placeholder).toBeVisible();
+  expect(screen.queryByText(t("files.loading"))).not.toBeInTheDocument();
+
+  await act(async () => releasePage());
+  await waitFor(() =>
+    expect(
+      fetcher.mock.calls.some(([url]) => query(String(url), "whole") === "1"),
+    ).toBe(true),
+  );
+  expect(screen.getByTestId("files-content-placeholder")).toBe(placeholder);
+  expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+
+  await act(async () => releaseWhole());
+  expect(await screen.findByRole("textbox")).toHaveValue(contents["README.md"]);
+  expect(placeholder).not.toBeInTheDocument();
+});
+
+test("the whole file opens in the line editor, and Read only closes it", async () => {
+  contents["notes.txt"] = "first\nsecond\nthird";
+  render(view({ initialPath: "notes.txt" }));
+  const ta = await waitFor(() => {
+    const el = document.querySelector<HTMLTextAreaElement>(
+      '[data-testid="files-line-editor"] textarea',
+    );
+    expect(el).not.toBeNull();
+    return el!;
+  });
+  expect(ta.value).toBe("first\nsecond\nthird");
+  expect(wholeReads).toContain("notes.txt");
+  // The paged preview is out of the way while editing.
+  const body = document.querySelector(".files-file-body") as HTMLElement;
+  expect(body.hidden).toBe(true);
+  fireEvent.click(screen.getByTestId("files-more"));
+  fireEvent.click(
+    screen.getByRole("menuitemcheckbox", { name: t("files.menu.readOnly") }),
+  );
+  await line(1, "first");
+  expect(
+    document.querySelector('[data-testid="files-line-editor"]'),
+  ).toBeNull();
+});
+
+test("typing autosaves after the pause and the head shows the save state", async () => {
+  contents["notes.txt"] = "first\nsecond";
+  render(view({ initialPath: "notes.txt" }));
+  const ta = await waitFor(() => {
+    const el = document.querySelector<HTMLTextAreaElement>(
+      '[data-testid="files-line-editor"] textarea',
+    );
+    expect(el).not.toBeNull();
+    return el!;
+  });
+  fireEvent.change(ta, { target: { value: "first\nsecond\nthird" } });
+  expect(screen.getByRole("status").textContent).toContain(
+    t("files.edit.dirty"),
+  );
+  // No write before the debounce fires.
+  expect(writes).toEqual([]);
+  await waitFor(() => expect(writes).toHaveLength(1), { timeout: 3000 });
+  expect(writes[0]).toMatchObject({
+    path_rel: "notes.txt",
+    content: "first\nsecond\nthird",
+    edit_etag: '"notes.txt:12"',
+  });
+  expect(contents["notes.txt"]).toBe("first\nsecond\nthird");
+  await waitFor(() =>
+    expect(screen.getByRole("status").textContent).toContain("Saved"),
+  );
+});
+
+test("a line edited against the baseline carries the changed decoration and loses it when reverted", async () => {
+  contents["notes.txt"] = "first\nsecond\nthird";
+  render(view({ initialPath: "notes.txt" }));
+  const ta = await waitFor(() => {
+    const el = document.querySelector<HTMLTextAreaElement>(
+      '[data-testid="files-line-editor"] textarea',
+    );
+    expect(el).not.toBeNull();
+    return el!;
+  });
+  fireEvent.change(ta, { target: { value: "first\nSECOND\nthird" } });
+  await waitFor(() => {
+    const bands = document.querySelectorAll(
+      ".md-line-editor-hl-band.is-changed",
+    );
+    expect(bands.length).toBe(1);
+  });
+  expect(
+    document.querySelectorAll(".md-line-editor-gutter-line.is-changed").length,
+  ).toBe(1);
+  fireEvent.change(ta, { target: { value: "first\nsecond\nthird" } });
+  await waitFor(() => {
+    expect(
+      document.querySelectorAll(".md-line-editor-hl-band.is-changed").length,
+    ).toBe(0);
+  });
+});
+
+test("a 409 conflict keeps the draft and Reload latest discards it explicitly", async () => {
+  contents["notes.txt"] = "first\nsecond";
+  render(view({ initialPath: "notes.txt" }));
+  const ta = await typeInEditor("first\nEDITED");
+  // The file moves on disk before the autosave: the write conflicts.
+  contents["notes.txt"] = "first\nsecond\nthird on disk";
+  await waitFor(() => expect(writes).toHaveLength(1), { timeout: 3000 });
+  await waitFor(() =>
+    expect(screen.getByRole("status").textContent).toContain(
+      t("files.edit.conflict").split(".")[0]!,
+    ),
+  );
+  // The draft is still in the editor.
+  expect(ta.value).toBe("first\nEDITED");
+  // A failed reload leaves both the conflict and the retry available.
+  wholeStatus["notes.txt"] = 503;
+  fireEvent.click(
+    screen.getByRole("button", { name: t("files.edit.reloadLatest") }),
+  );
+  expect(await screen.findByText("over the editing budget")).toBeVisible();
+  expect(screen.getByRole("status").textContent).toContain(
+    t("files.edit.conflict"),
+  );
+  expect(
+    screen.getByRole("textbox", { name: t("files.edit.editor") }),
+  ).toHaveValue("first\nEDITED");
+  delete wholeStatus["notes.txt"];
+  // Reload latest is explicit, and a successful reload discards the draft.
+  fireEvent.click(
+    screen.getByRole("button", { name: t("files.edit.reloadLatest") }),
+  );
+  await waitFor(() => {
+    const fresh = document.querySelector<HTMLTextAreaElement>(
+      '[data-testid="files-line-editor"] textarea',
+    );
+    expect(fresh?.value).toBe("first\nsecond\nthird on disk");
+  });
+  await waitFor(() =>
+    expect(
+      screen.queryByRole("button", { name: t("files.edit.reloadLatest") }),
+    ).not.toBeInTheDocument(),
+  );
+});
+
+test("a terminal encode error stops the autosave until the text changes", async () => {
+  encode422 = true;
+  contents["notes.txt"] = "first\nsecond";
+  render(view({ initialPath: "notes.txt" }));
+  const ta = await waitFor(() => {
+    const el = document.querySelector<HTMLTextAreaElement>(
+      '[data-testid="files-line-editor"] textarea',
+    );
+    expect(el).not.toBeNull();
+    return el!;
+  });
+  fireEvent.change(ta, { target: { value: "first\n⟂\nsecond" } });
+  await waitFor(() => expect(writes).toHaveLength(1), { timeout: 3000 });
+  await waitFor(() =>
+    expect(screen.getByRole("status").textContent).toContain("charset"),
+  );
+  // The error is terminal for the exact text it answered: the same text
+  // never goes out again. New text does, and the terminal error answers
+  // once more.
+  fireEvent.change(ta, { target: { value: "first\n⟂\nsecond!" } });
+  await waitFor(() => expect(writes).toHaveLength(2), { timeout: 3000 });
+});
+
+test("an oversized file explains why it is read-only and falls back to its preview", async () => {
+  wholeStatus["notes.txt"] = 413;
+  render(view({ initialPath: "notes.txt" }));
+  await screen.findByText(t("files.edit.tooLarge"));
+  expect(
+    document.querySelector('[data-testid="files-line-editor"] textarea'),
+  ).toBeNull();
+  // What the file cannot be as an editor it still is as a read: the paged
+  // preview stays on show.
+  await line(1, "first note");
+  const body = document.querySelector(".files-file-body") as HTMLElement;
+  expect(body.hidden).toBe(false);
+});
+
+test("mixed newlines explain why the file is read-only and fall back to the preview", async () => {
+  wholeStatus["notes.txt"] = 422;
+  render(view({ initialPath: "notes.txt" }));
+  await screen.findByText(t("files.edit.notUniform"));
+  await line(1, "first note");
+  const body = document.querySelector(".files-file-body") as HTMLElement;
+  expect(body.hidden).toBe(false);
+});
+
+test("switching tabs keeps the draft and the editing session in memory", async () => {
+  contents["notes.txt"] = "first\nsecond";
+  contents["src/main.go"] = "package main";
+  render(view({ initialPath: "notes.txt" }));
+  await typeInEditor("first\nsecond\nTYPED");
+  // Open another file, then come back: the draft is still there.
+  fireEvent.click(await screen.findByText("src"));
+  fireEvent.click(await screen.findByText("main.go"));
+  await line(1, "package main");
+  fireEvent.click(screen.getByRole("tab", { name: "notes.txt" }));
+  await waitFor(() => {
+    const el = document.querySelector<HTMLTextAreaElement>(
+      '[data-testid="files-line-editor"] textarea',
+    );
+    expect(el?.value).toBe("first\nsecond\nTYPED");
+  });
+});
+
+test("Ctrl+S inside the editor saves at once, without waiting for the debounce", async () => {
+  contents["notes.txt"] = "first\nsecond";
+  render(view({ initialPath: "notes.txt" }));
+  const ta = await waitFor(() => {
+    const el = document.querySelector<HTMLTextAreaElement>(
+      '[data-testid="files-line-editor"] textarea',
+    );
+    expect(el).not.toBeNull();
+    return el!;
+  });
+  fireEvent.change(ta, { target: { value: "first\nsecond\nthird" } });
+  expect(fireEvent.keyDown(ta, { key: "s", ctrlKey: true })).toBe(false);
+  await waitFor(() => expect(writes).toHaveLength(1), { timeout: 3000 });
+  expect(writes[0]!.content).toBe("first\nsecond\nthird");
+});
+
+test("save follows the physical key when the layout reports another character", async () => {
+  render(view({ initialPath: "notes.txt" }));
+  const ta = await typeInEditor("draft");
+  expect(fireEvent.keyDown(ta, { code: "KeyL", key: "s", metaKey: true })).toBe(
+    true,
+  );
+  expect(fireEvent.keyDown(ta, { code: "KeyS", key: "ы", metaKey: true })).toBe(
+    false,
+  );
+  await waitFor(() => expect(writes).toHaveLength(1));
+});
+
+test("a growing draft drops decorations without replacing the native textarea", async () => {
+  render(view({ initialPath: "notes.txt" }));
+  const ta = await typeInEditor("small\nchange");
+  expect(
+    screen
+      .getByTestId("files-line-editor")
+      .querySelectorAll(".md-line-editor-gutter-line").length,
+  ).toBeGreaterThan(0);
+  ta.focus();
+  const grown = "line\n".repeat(3100);
+  fireEvent.change(ta, { target: { value: grown } });
+  expect(screen.getByRole("textbox", { name: t("files.edit.editor") })).toBe(
+    ta,
+  );
+  expect(ta).toHaveFocus();
+  expect(ta.value).toBe(grown);
+  expect(
+    screen
+      .getByTestId("files-line-editor")
+      .querySelectorAll(".md-line-editor-gutter-line"),
+  ).toHaveLength(0);
 });

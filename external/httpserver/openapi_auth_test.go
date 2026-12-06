@@ -2,7 +2,12 @@
 
 package httpserver
 
-import "testing"
+import (
+	"encoding/json"
+	"testing"
+
+	"github.com/tidwall/gjson"
+)
 
 // openAPIAuthOperation digs out one operation of the served spec, or fails.
 func openAPIAuthOperation(t *testing.T, route, method string) map[string]interface{} {
@@ -153,5 +158,24 @@ func TestOpenAPIAuthShape(t *testing.T) {
 		if !openAPIHasProp(enableReq, name) {
 			t.Errorf("totp/enable request schema misses %q", name)
 		}
+	}
+}
+
+func TestOpenAPICursorLoginAllowsCompletionWithoutLink(t *testing.T) {
+	raw, err := json.Marshal(openAPISpec())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gjson.GetBytes(raw, `components.schemas.CursorLoginStart.required.#(=="verification_url")`).Exists() {
+		t.Fatal("Cursor login start still requires a verification URL")
+	}
+	if !gjson.GetBytes(raw, `components.schemas.CursorLoginStart.properties.status.enum.#(=="completed")`).Exists() {
+		t.Fatal("Cursor login start schema does not allow completed status")
+	}
+	if !gjson.GetBytes(raw, `components.schemas.CursorLoginStart.properties.email`).Exists() {
+		t.Fatal("Cursor login start schema omits the optional account email")
+	}
+	if !gjson.GetBytes(raw, `components.schemas.CursorLoginStart.properties.error`).Exists() {
+		t.Fatal("Cursor login start schema omits the account-status verification error")
 	}
 }

@@ -64,8 +64,10 @@ type Manager struct {
 	// bundle spends it without applying it.
 	nextSessionOrigin string
 
-	sessions map[string]*State
-	mu       sync.RWMutex
+	sessions     map[string]*State
+	mu           sync.RWMutex
+	peerMail     map[*State][]queuedPeerMessage
+	peerDelivery map[string]chan struct{}
 
 	// backgroundMCP moves the configured MCP dial of the sessions the manager
 	// opens, new or restored, to a worker the state owns
@@ -1138,6 +1140,7 @@ func (m *Manager) loadSessionFromDisk(ctx context.Context, params acp.SessionLoa
 		st.RestorePermissionModeWithoutPersist(mode)
 	}
 	st.SetTitlePinnedWithoutPersist(snap.Meta.TitlePinned)
+	st.setTitlePinnedGeneratedWithoutPersist(snap.Meta.TitlePinnedGenerated)
 	st.SetTagsWithoutPersist(snap.Meta.Tags)
 	st.SetArchivedWithoutPersist(snap.Meta.Archived, snap.Meta.ArchivedAt)
 	st.SetOriginWithoutPersist(snap.Meta.Origin)
@@ -1441,6 +1444,7 @@ func (m *Manager) ForgetLiveSession(sessionID string) {
 	defer m.mu.Unlock()
 	st := m.sessions[sessionID]
 	m.keepProcessSettings(sessionID, st)
+	delete(m.peerMail, st)
 	if st != nil {
 		st.CloseAll()
 		delete(m.sessions, sessionID)
@@ -1788,7 +1792,7 @@ func (m *Manager) beginTurn(ctx context.Context, sessionID string, state *State,
 		// A follow-up is typed by the operator, like the prompt it follows:
 		// its references resolve with the operator's scope, bound to the turn.
 		state.SetQueuedMentionResolver(func(blocks []acp.ContentBlock) []acp.ContentBlock {
-			return m.ResolvePromptMentions(turnCtx, state, blocks, m.mentionScope(state, false, state.GetMode() == string(ModeAsk)))
+			return m.ResolvePromptMentions(turnCtx, state, blocks, m.mentionScope(state, state.Subagent() != nil, state.GetMode() == string(ModeAsk)))
 		})
 	}
 	var finishOnce sync.Once
@@ -2139,6 +2143,9 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 			parts[i] = llm.ImagePart{DataURL: p.DataURL, Name: p.Name}
 		}
 		if err := SavePartsToAssets(parts, sessionDir); err != nil {
+			if subagentTurn {
+				return nil, err
+			}
 			m.log.Warn("save uploaded files to assets", "error", err)
 		}
 		state.SetPendingImageParts(parts)
@@ -2161,7 +2168,8 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 	// attachments of this message (mentions.go). A woken turn's prompt is
 	// Coddy's own report of finished tasks, and a chain's kickoff the
 	// supervisor's text: neither is text anybody typed.
-	if opts == nil || (opts.BackgroundWake == nil && !chainKickoff) {
+	modelAuthored, _ := turnCtx.Value(modelAuthoredSubagentPromptKey{}).(bool)
+	if (!subagentTurn || !modelAuthored) && (opts == nil || (opts.BackgroundWake == nil && !chainKickoff)) {
 		hydrated = m.ResolvePromptMentions(turnCtx, state, hydrated, m.mentionScope(state, subagentTurn, askMode))
 	}
 
@@ -2177,6 +2185,14 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 		}
 	}()
 
+	if subagentTurn {
+		if admit, _ := turnCtx.Value(subagentTurnAdmissionKey{}).(func(context.Context) error); admit != nil {
+			if err := admit(turnCtx); err != nil {
+				return nil, err
+			}
+			turnCtx = WithSubagentTurnAdmission(turnCtx, nil)
+		}
+	}
 	ranRunner = true
 	MarkTurnRan(turnCtx)
 	queueBudget := &queuedRunBudget{}
@@ -2244,7 +2260,7 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 		// announces it (PromptEcho) before it answers it.
 		rev := state.MessagesRev()
 		queuedCtx, receipt := withQueuedPromptReceipt(withPromptEcho(turnCtx, params.SessionID), state, queued, false)
-		stopReason, err = m.runInterruptibleTurn(queuedCtx, state, state.ResolveQueuedMentions(QueuedPromptBlocks(queued)), sender, opts)
+		stopReason, err = m.runInterruptibleTurn(queuedCtx, state, state.ResolveQueuedPrompt(queued), sender, opts)
 		if turnCtx.Err() != nil && state.MessagesRev() == rev && !receipt.transferred.Load() {
 			// Stopped before the prompt entered the conversation: nothing read
 			// it. An after_turn message waits again, as Stop promises, and the

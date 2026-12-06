@@ -111,7 +111,7 @@ groups:
         summary: SKILL.md packs as slash commands, skills.dirs, the registries and the plugin command.
       - path: features/subagents.md
         title: Subagents
-        summary: spawn_agent, definition files, the built-ins, project trust receipts, capability narrowing, child sessions.
+        summary: Child conversations and attachments, parent file transfers, sibling exchange, definitions, trust and capability narrowing.
       - path: features/hooks.md
         title: Hooks
         summary: Lifecycle hooks in Claude Code's hooks.json shape, events, matchers, the stdin payload, exit codes and JSON answers, project trust.

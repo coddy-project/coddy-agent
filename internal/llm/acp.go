@@ -9,17 +9,21 @@ package llm
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 	"unicode/utf8"
 
 	"github.com/EvilFreelancer/coddy-agent/internal/config"
+	"github.com/EvilFreelancer/coddy-agent/internal/llm/acpcursor"
 
 	acpsdk "github.com/coder/acp-go-sdk"
 )
@@ -272,12 +276,10 @@ func (p *acpProvider) runPrompt(ctx context.Context, proc *acpProcess, sessionID
 	detach := proc.attach(sessionID, sink)
 	defer func() {
 		detach()
-		// A permission request queued behind the prompt's response is still
-		// owed an answer: the protocol wants cancelled.
+		// A permission or a Cursor request queued behind the prompt's
+		// response is still owed an answer: the protocol wants cancelled.
 		for _, ev := range sink.drain() {
-			if ev.permission != nil {
-				answer(ev.reply, acpPermissionOutcome{Outcome: "cancelled"})
-			}
+			ev.refuse()
 		}
 	}()
 	respCh, err := proc.startPrompt(ctx, acpsdk.PromptRequest{SessionId: acpsdk.SessionId(sessionID), Prompt: acpSDKBlocks(blocks)})
@@ -289,9 +291,7 @@ func (p *acpProvider) runPrompt(ctx context.Context, proc *acpProcess, sessionID
 			if ev.actedOn() {
 				updated = true
 			}
-			if ev.permission != nil {
-				answer(ev.reply, acpPermissionOutcome{Outcome: "cancelled"})
-			}
+			ev.refuse()
 		}
 		return acpPromptOutcome{err: withUpdated(err, updated), updated: updated}
 	}
@@ -300,6 +300,30 @@ func (p *acpProvider) runPrompt(ctx context.Context, proc *acpProcess, sessionID
 	st.cwd = conv.CWD
 	perms := newACPPermissions(proc)
 	defer perms.cancelAll()
+	var cursor *cursorRequests
+	var cursorSettled <-chan struct{}
+	if proc.spec.cursor {
+		// Use the sink so the prompt goroutine remains the only stream writer.
+		cursor = newCursorRequests(ctx, &acpcursor.Handler{
+			Session: conv.Cursor,
+			ShowTool: func(row acpcursor.Tool) {
+				sink.push(acpEvent{chunk: &StreamChunk{AgentTool: &AgentToolCall{
+					ID: row.ID, Title: row.Title, ToolName: row.Name, Kind: "other",
+					Status: "completed", Input: row.Input, Output: row.Output,
+				}}})
+			},
+			ShowImage: func(id, data string) bool {
+				img, err := decodeGeneratedImage(id, data)
+				if err != nil {
+					return false
+				}
+				sink.push(acpEvent{chunk: &StreamChunk{GeneratedImage: &img}})
+				return true
+			},
+		})
+		cursorSettled = cursor.settled
+		defer cursor.cancelAll()
+	}
 	handle := func(events []acpEvent) {
 		for _, ev := range events {
 			if ev.actedOn() {
@@ -313,8 +337,27 @@ func (p *acpProvider) runPrompt(ctx context.Context, proc *acpProcess, sessionID
 				perms.handle(ctx, ev.reply, func(pctx context.Context) acpPermissionOutcome {
 					return p.decidePermission(pctx, conv, req)
 				})
+			case ev.cursor != nil:
+				cursor.handle(ev.cursor)
+			case ev.chunk != nil:
+				st.show(*ev.chunk)
 			}
 		}
+	}
+	// done ends a prompt the agent answered. The Cursor requests it sent
+	// right before its answer are let run out first, and what they show is
+	// part of the answer; anything else that came after the answer is not.
+	done := func(res acpsdk.PromptResponse) acpPromptOutcome {
+		if cursor != nil {
+			cursor.finish(cursorRequestGrace)
+		}
+		for _, ev := range sink.drain() {
+			if ev.chunk != nil {
+				st.show(*ev.chunk)
+			}
+			ev.refuse()
+		}
+		return acpPromptOutcome{resp: st.finish(res), updated: st.updated}
 	}
 	fail := func(err error) acpPromptOutcome {
 		return acpPromptOutcome{resp: st.partial(), err: withUpdated(err, st.updated), updated: st.updated}
@@ -352,12 +395,14 @@ func (p *acpProvider) runPrompt(ctx context.Context, proc *acpProcess, sessionID
 				}
 				return fail(&ACPError{Kind: ACPErrorCancelled, Agent: proc.spec.label()})
 			}
-			return acpPromptOutcome{resp: st.finish(res), updated: st.updated}
+			return done(res)
 		case <-sink.signal:
 			handle(sink.drain())
 			quiet()
 		case <-perms.settled:
 			// A person answered: the silence bound starts over.
+			quiet()
+		case <-cursorSettled:
 			quiet()
 		case <-proc.done:
 			handle(sink.drain())
@@ -371,7 +416,7 @@ func (p *acpProvider) runPrompt(ctx context.Context, proc *acpProcess, sessionID
 				if res.StopReason == acpsdk.StopReasonCancelled {
 					return fail(&ACPError{Kind: ACPErrorCancelled, Agent: proc.spec.label()})
 				}
-				return acpPromptOutcome{resp: st.finish(res), updated: st.updated}
+				return done(res)
 			}
 			// The router read every line of the agent's before the
 			// connection ended: an answer it kept stands at once, whether
@@ -394,7 +439,7 @@ func (p *acpProvider) runPrompt(ctx context.Context, proc *acpProcess, sessionID
 			}
 			return fail(proc.exitError())
 		case <-silence.C:
-			if perms.waiting() {
+			if perms.waiting() || (cursor != nil && cursor.waitingOnPerson()) {
 				quiet()
 				continue
 			}
@@ -409,6 +454,9 @@ func (p *acpProvider) runPrompt(ctx context.Context, proc *acpProcess, sessionID
 	// waited for a bounded time.
 	proc.notify("session/cancel", acpsdk.CancelNotification{SessionId: acpsdk.SessionId(sessionID)})
 	perms.cancelAll()
+	if cursor != nil {
+		cursor.cancelAll()
+	}
 	deadline := time.NewTimer(acpCancelWait)
 	defer deadline.Stop()
 	// A write hanging for longer than the grace - the cancellation itself, a
@@ -424,9 +472,7 @@ func (p *acpProvider) runPrompt(ctx context.Context, proc *acpProcess, sessionID
 			if ev.actedOn() {
 				st.updated = true
 			}
-			if ev.permission != nil {
-				answer(ev.reply, acpPermissionOutcome{Outcome: "cancelled"})
-			}
+			ev.refuse()
 		}
 	}
 	for {
@@ -499,6 +545,13 @@ func (s *acpStreamState) emit(c StreamChunk) {
 	if s.onChunk != nil {
 		s.onChunk(c)
 	}
+}
+
+// show puts a row or an image from Cursor into the stream: like a tool
+// call of the agent's, it parts the text before it from the text after.
+func (s *acpStreamState) show(c StreamChunk) {
+	s.textBroken = true
+	s.emit(c)
 }
 
 func (s *acpStreamState) addText(t string) {
@@ -962,6 +1015,13 @@ func (p *acpProvider) applySelection(ctx context.Context, proc *acpProcess, sess
 
 // decidePermission answers the agent's request to run one of its tools.
 func (p *acpProvider) decidePermission(ctx context.Context, conv *Conversation, req acpPermissionRequest) acpPermissionOutcome {
+	seen := make(map[string]bool, len(req.Options))
+	for _, option := range req.Options {
+		if option.OptionID == "" || seen[option.OptionID] {
+			return acpPermissionOutcome{Outcome: "cancelled"}
+		}
+		seen[option.OptionID] = true
+	}
 	if conv.Mode == "plan" || conv.Mode == "ask" {
 		// Those modes promise no writes; the agent asking is a write. The
 		// mode mapped in acp.modes is the guarantee, this the second layer.
@@ -969,26 +1029,43 @@ func (p *acpProvider) decidePermission(ctx context.Context, conv *Conversation, 
 	}
 	switch p.in.ACP.EffectivePermissions() {
 	case config.ACPPermissionsAllow:
-		return acpAnswer(req.Options, "allow_once", "allow_always")
+		if !conv.AskEveryTime {
+			return acpAnswer(req.Options, "allow_once")
+		}
 	case config.ACPPermissionsDeny:
 		return acpAnswer(req.Options, "reject_once", "reject_always")
 	}
 	switch {
-	case conv.PermissionMode == config.PermModeBypass:
-		return acpAnswer(req.Options, "allow_once", "allow_always")
-	case conv.PermissionMode == config.PermModeAcceptEdits && req.ToolCall.Kind == "edit":
-		return acpAnswer(req.Options, "allow_once", "allow_always")
+	case !conv.AskEveryTime && conv.PermissionMode == config.PermModeBypass:
+		return acpAnswer(req.Options, "allow_once")
+	case !conv.AskEveryTime && conv.PermissionMode == config.PermModeAcceptEdits && req.ToolCall.Kind == "edit":
+		return acpAnswer(req.Options, "allow_once")
 	}
 	if conv.AskPermission == nil {
 		return acpAnswer(req.Options, "reject_once", "reject_always")
 	}
 	options, back := acpPromptOptions(req.Options)
+	command := acpPermissionCommand(req.ToolCall)
+	scope, description := p.acpGrantScope(conv, command)
+	if req.ToolCall.Kind == "execute" && scope == "" {
+		filtered := options[:0]
+		for _, option := range options {
+			if option.Kind != "allow_always" {
+				filtered = append(filtered, option)
+			}
+		}
+		options = filtered
+		delete(back, coddyOptionAllowAlways)
+	}
 	answer, err := conv.AskPermission(ctx, PermissionRequest{
-		ToolCallID: req.ToolCall.ToolCallID,
-		Title:      req.ToolCall.Title,
-		Kind:       req.ToolCall.Kind,
-		Body:       acpPermissionBody(req.ToolCall),
-		Options:    options,
+		ToolCallID:       req.ToolCall.ToolCallID,
+		Title:            req.ToolCall.Title,
+		Kind:             req.ToolCall.Kind,
+		Body:             acpPermissionBody(req.ToolCall),
+		Command:          command,
+		GrantScope:       scope,
+		GrantDescription: description,
+		Options:          options,
 	})
 	if ctx.Err() != nil {
 		// The prompt was cancelled while the person decided.
@@ -1050,9 +1127,7 @@ func acpPromptOptions(agent []acpPermissionOption) ([]PermissionOption, map[stri
 		out = append(out, PermissionOption{ID: id, Name: label, Kind: kind})
 		back[id] = o.OptionID
 	}
-	if o, ok := first("allow_once", "allow_always"); ok {
-		// The kind the agent gave it: an agent offering only "always" makes
-		// this allow a permanent one, and a surface drawing by kind says so.
+	if o, ok := first("allow_once"); ok {
 		add(coddyOptionAllow, "Allow", o.Kind, o)
 	}
 	if o, ok := first("allow_always"); ok && back[coddyOptionAllow] != o.OptionID {
@@ -1065,6 +1140,67 @@ func acpPromptOptions(agent []acpPermissionOption) ([]PermissionOption, map[stri
 		out = append(out, PermissionOption{ID: coddyOptionReject, Name: "Reject", Kind: "reject_once"})
 	}
 	return out, back
+}
+
+// acpPermissionCommand is the shell command a permission request asks to
+// run: the command (or cmd) an execute call carries in its input, the field
+// agents name it by. A request of another kind, or one whose input names no
+// command as a string, is about no command Coddy could tell from another.
+func acpPermissionCommand(tc acpPermissionToolCall) string {
+	if tc.Kind != "execute" {
+		return ""
+	}
+	dec := json.NewDecoder(bytes.NewReader(tc.RawInput))
+	tok, err := dec.Token()
+	if err != nil || tok != json.Delim('{') || !dec.More() {
+		return ""
+	}
+	key, err := dec.Token()
+	if err != nil || (key != "command" && key != "cmd") {
+		return ""
+	}
+	var command string
+	if dec.Decode(&command) != nil || strings.TrimSpace(command) == "" || dec.More() {
+		return ""
+	}
+	if _, err = dec.Token(); err != nil {
+		return ""
+	}
+	if _, err = dec.Token(); err != io.EOF {
+		return ""
+	}
+	return command
+}
+
+func (p *acpProvider) acpGrantScope(conv *Conversation, command string) (string, string) {
+	if command == "" || strings.TrimSpace(p.in.Name) == "" || conv.SessionID == "" || !filepath.IsAbs(conv.CWD) {
+		return "", ""
+	}
+	spec, err := resolveACPSpec(p.in, conv.SessionID, conv.CWD)
+	if err != nil {
+		return "", ""
+	}
+	cwd := conv.CWD
+	if spec.dir != "" {
+		cwd = spec.dir
+	}
+	if !filepath.IsAbs(cwd) {
+		return "", ""
+	}
+	cwd = filepath.Clean(cwd)
+	processDir := spec.dir
+	if processDir == "" {
+		processDir = spec.sessionCWD
+	}
+	if !filepath.IsAbs(processDir) {
+		return "", ""
+	}
+	processDir = filepath.Clean(processDir)
+	key, err := json.Marshal(append([]string{spec.key, cwd, processDir, command}, spec.env...))
+	if err != nil {
+		return "", ""
+	}
+	return fmt.Sprintf("%x", sha256.Sum256(key)), "ACP row " + strconv.Quote(p.in.Name) + "; session directory " + strconv.Quote(cwd) + "; process directory " + strconv.Quote(processDir) + "; exact command " + strconv.Quote(command) + ". The ACP agent may separately remember its own always option."
 }
 
 // acpPermissionBody renders a tool call's content for the permission prompt.
@@ -1905,6 +2041,9 @@ func acpModelOffered(st acpSessionState, id string) bool {
 // configuration. A different model yields a nil slice. An agent that is on
 // this model and offers no such option yields an empty slice.
 func ACPThoughtLevels(ctx context.Context, in ProviderInput, modelID string) ([]string, error) {
+	if in.Type == config.CursorProviderType {
+		in = normalizeCursorACPInput(in)
+	}
 	spec, err := resolveACPSpec(in, "", "")
 	if err != nil {
 		return nil, err

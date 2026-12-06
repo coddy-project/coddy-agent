@@ -7,13 +7,16 @@ export function ActivityCalendar({
   timezone,
   mode,
   end,
+  period,
 }: {
   days: StatisticsDay[];
   timezone: string;
   mode: "days" | "weeks" | "cumulative";
   end?: string;
+  period: string;
 }) {
   const { t, locale } = useT();
+  const shortPeriod = period === "7" || period === "30";
   const cells = useMemo(() => {
     const date =
       end ||
@@ -25,8 +28,11 @@ export function ActivityCalendar({
       }).format(new Date());
     const last = new Date(date + "T12:00:00Z");
     const first = new Date(last);
-    first.setUTCDate(first.getUTCDate() - 364);
-    first.setUTCDate(first.getUTCDate() - ((first.getUTCDay() + 6) % 7));
+    first.setUTCDate(
+      first.getUTCDate() - (shortPeriod ? Number(period) - 1 : 364),
+    );
+    if (!shortPeriod)
+      first.setUTCDate(first.getUTCDate() - ((first.getUTCDay() + 6) % 7));
     const lookup = new Map(days.map((d) => [d.date, d]));
     const result: {
       date: string;
@@ -52,15 +58,19 @@ export function ActivityCalendar({
       });
     }
     return result;
-  }, [days, timezone, end, locale]);
+  }, [days, timezone, end, locale, shortPeriod, period]);
   const max = Math.max(1, ...cells.map((c) => c.tokens ?? 0));
   const weeks = Array.from({ length: Math.ceil(cells.length / 7) }, (_, i) =>
     cells.slice(i * 7, i * 7 + 7),
   );
-  let cumulative = days
-    .filter((d) => d.date < (cells[0]?.date ?? ""))
-    .reduce((n, d) => n + (d.totalTokens ?? 0), 0);
-  const bars = weeks.map((week) => {
+  let cumulative = shortPeriod
+    ? 0
+    : days
+        .filter((d) => d.date < (cells[0]?.date ?? ""))
+        .reduce((n, d) => n + (d.totalTokens ?? 0), 0);
+  const barGroups =
+    shortPeriod && mode === "cumulative" ? cells.map((cell) => [cell]) : weeks;
+  const bars = barGroups.map((week) => {
     const known = week.filter((c) => c.tokens !== null);
     const sum = known.length
       ? known.reduce((n, c) => n + (c.tokens ?? 0), 0)
@@ -73,9 +83,39 @@ export function ActivityCalendar({
   });
   const barMax = Math.max(1, ...bars.map((b) => b.value ?? 0));
   const nf = new Intl.NumberFormat(locale);
+  const dayDescription = (c: (typeof cells)[number]) =>
+    `${c.date} · ${c.tokens === null ? t("stats.unknown") : nf.format(c.tokens) + " " + t("stats.tokens")} · ${t("stats.requests")}: ${nf.format(c.requests)}`;
   return (
     <div className="statistics-calendar" data-testid="statistics-calendar">
-      {mode === "days" ? (
+      {mode === "days" && shortPeriod ? (
+        <div
+          className={`statistics-short-days statistics-short-days-${period}`}
+          role="list"
+          aria-label={t("stats.activity")}
+        >
+          {cells.map((c) => (
+            <div
+              className="statistics-short-day"
+              key={c.date}
+              role="listitem"
+              aria-label={dayDescription(c)}
+              title={dayDescription(c)}
+            >
+              <span className="statistics-short-date" aria-hidden="true">
+                {new Intl.DateTimeFormat(locale, {
+                  month: "short",
+                  day: "numeric",
+                  timeZone: "UTC",
+                }).format(new Date(c.date + "T12:00:00Z"))}
+              </span>
+              <span
+                aria-hidden="true"
+                className={`statistics-cell level-${c.tokens ? Math.min(4, Math.ceil((c.tokens / max) * 4)) : c.requests ? "unknown" : 0}`}
+              />
+            </div>
+          ))}
+        </div>
+      ) : mode === "days" ? (
         <div
           className="statistics-calendar-grid"
           role="img"
@@ -94,7 +134,7 @@ export function ActivityCalendar({
                   tabIndex={0}
                   key={c.date}
                   className={`statistics-cell level-${c.tokens ? Math.min(4, Math.ceil((c.tokens / max) * 4)) : c.requests ? "unknown" : 0}`}
-                  title={`${c.date} · ${c.tokens === null ? t("stats.unknown") : nf.format(c.tokens) + " " + t("stats.tokens")} · ${t("stats.requests")}: ${nf.format(c.requests)}`}
+                  title={dayDescription(c)}
                 />
               ))}
             </div>
@@ -122,14 +162,18 @@ export function ActivityCalendar({
         </div>
       )}
       <div className="statistics-calendar-caption">
-        <span>{t("stats.calendarYear")}</span>
         <span>
-          {t("stats.less")} <i className="statistics-cell level-0" />
-          <i className="statistics-cell level-1" />
-          <i className="statistics-cell level-2" />
-          <i className="statistics-cell level-3" />
-          <i className="statistics-cell level-4" /> {t("stats.more")}
+          {t(shortPeriod ? `stats.period.${period}` : "stats.calendarYear")}
         </span>
+        {(mode === "days" || !shortPeriod) && (
+          <span>
+            {t("stats.less")} <i className="statistics-cell level-0" />
+            <i className="statistics-cell level-1" />
+            <i className="statistics-cell level-2" />
+            <i className="statistics-cell level-3" />
+            <i className="statistics-cell level-4" /> {t("stats.more")}
+          </span>
+        )}
       </div>
     </div>
   );

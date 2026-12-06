@@ -20,16 +20,19 @@ const apiKeyCommandTimeout = 30 * time.Second
 // starting with a letter (stable mapping to environment variable names).
 var validProviderName = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9_-]*$`)
 
+const CursorProviderType = "cursor"
+
 // AllowedLLMProviderTypes lists provider kinds accepted in YAML (internal/llm.NewProvider).
 var AllowedLLMProviderTypes = map[string]struct{}{
-	"openai":     {},
-	"anthropic":  {},
-	"neuraldeep": {},
-	"opencode":   {},
-	"codex":      {},
-	"devin":      {},
-	"kimi":       {},
-	"acp":        {},
+	"openai":           {},
+	"anthropic":        {},
+	"neuraldeep":       {},
+	"opencode":         {},
+	"codex":            {},
+	"devin":            {},
+	"kimi":             {},
+	"acp":              {},
+	CursorProviderType: {},
 }
 
 // ProviderConfig is one entry under YAML key providers.
@@ -87,7 +90,7 @@ const (
 
 // ACPProviderConfig is the acp block of a provider row of type acp.
 type ACPProviderConfig struct {
-	// Command is the program that speaks ACP on stdio (PATH lookup); Args
+	// Command is the program that speaks ACP on stdio (looked up on Coddy's PATH); Args
 	// follow it.
 	Command string   `yaml:"command" json:"command"`
 	Args    []string `yaml:"args,omitempty" json:"args,omitempty"`
@@ -111,6 +114,36 @@ type ACPProviderConfig struct {
 	// the row) or per_session (a process for each Coddy session, for an
 	// agent that runs one prompt at a time, such as zcode-acp-server).
 	Process string `yaml:"process,omitempty" json:"process,omitempty"`
+}
+
+// CursorACPConfig applies Cursor defaults without changing the configured block.
+func CursorACPConfig(in *ACPProviderConfig) *ACPProviderConfig {
+	c := &ACPProviderConfig{}
+	if in != nil {
+		*c = *in
+	}
+	if strings.TrimSpace(c.Command) == "" {
+		c.Command = "agent"
+		if len(c.Args) == 0 {
+			c.Args = []string{"acp"}
+		}
+	}
+	if strings.TrimSpace(c.AuthMethod) == "" {
+		c.AuthMethod = "cursor_login"
+	}
+	if strings.TrimSpace(c.Modes.Plan) == "" {
+		c.Modes.Plan = "plan"
+	}
+	if strings.TrimSpace(c.Modes.Ask) == "" {
+		c.Modes.Ask = "ask"
+	}
+	return c
+}
+
+// CursorACPCommandDefaulted reports whether the configured block omitted its
+// command. Call it before CursorACPConfig applies the default.
+func CursorACPCommandDefaulted(c *ACPProviderConfig) bool {
+	return c == nil || strings.TrimSpace(c.Command) == ""
 }
 
 // ACP process sharing values.
@@ -210,7 +243,7 @@ func (p *ProviderConfig) TakesAPIKey() bool {
 		return false
 	}
 	switch strings.TrimSpace(p.Type) {
-	case "codex", "acp":
+	case "codex", "acp", CursorProviderType:
 		return false
 	}
 	return p.Type != "kimi" || p.Mode == "platform"
@@ -365,7 +398,12 @@ func (p *ProviderConfig) Validate() error {
 	if p.TimeoutMS < 0 {
 		return fmt.Errorf("providers[%s]: timeout_ms must be >= 0", p.Name)
 	}
-	if p.Type == "acp" {
+	if p.Type == "acp" || p.Type == CursorProviderType {
+		if p.Type == CursorProviderType {
+			copy := *p
+			copy.ACP = CursorACPConfig(p.ACP)
+			p = &copy
+		}
 		if p.ACP == nil || p.ACP.Command == "" {
 			return fmt.Errorf("providers[%s].acp.command: an acp provider needs the command of its agent", p.Name)
 		}

@@ -14,6 +14,7 @@ import {
 import { BrowserSetupField } from "./BrowserSetupField";
 import { Combobox } from "./Combobox";
 import { CodexAuthField } from "./CodexAuthField";
+import { CursorAuthField } from "./CursorAuthField";
 import { DevinAuthField } from "./DevinAuthField";
 import { FieldLabel } from "./FieldHint";
 import { ContextWindowField } from "./ContextWindowField";
@@ -368,10 +369,9 @@ export function overrideTexts(
     ) {
       return false;
     }
-    // The acp block is the agent an acp row runs: no other type reads it,
-    // and an acp row reads no endpoint or key of its own. The fields inside
-    // the block see the block as their parent, not the row, so only the
-    // block itself is decided by the row's type.
+    // Cursor runs ACP internally but exposes its dedicated account settings,
+    // not the generic ACP agent controls. Fields inside the block see the
+    // block as their parent, so only the block itself is decided by row type.
     if (path.startsWith("acp.")) {
       return null;
     }
@@ -380,8 +380,9 @@ export function overrideTexts(
         return false;
       }
     } else if (
-      providerType === "acp" &&
-      (path === "api_base" || path === "api_key" || path === "api_key_command")
+      (providerType === "acp" && path === "api_base") ||
+      ((providerType === "acp" || providerType === "cursor") &&
+        (path === "api_key" || path === "api_key_command"))
     ) {
       return false;
     }
@@ -395,6 +396,12 @@ export function overrideTexts(
           primaryDesc: translate(SETTINGS_TEXTS.codexAccount.desc),
         };
       }
+    }
+    if (providerType === "cursor" && path === "api_base") {
+      return {
+        primary: translate("cursorAuth.fieldLabel"),
+        primaryDesc: translate("cursorAuth.description"),
+      };
     }
     if (providerType === "devin" && path === "api_base") {
       return {
@@ -591,6 +598,15 @@ function providerFieldOverride(ctx: FieldOverrideContext) {
   if (rowText(ctx.parentObj, "type") === "codex") {
     return (
       <CodexAuthField
+        providerName={rowText(ctx.parentObj, "name")}
+        texts={box}
+        {...rowProxy(ctx.parentObj)}
+      />
+    );
+  }
+  if (rowText(ctx.parentObj, "type") === "cursor") {
+    return (
+      <CursorAuthField
         providerName={rowText(ctx.parentObj, "name")}
         texts={box}
         {...rowProxy(ctx.parentObj)}

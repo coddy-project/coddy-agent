@@ -21,6 +21,7 @@ import {
   type SettingsRowTextResolver,
 } from "../extensions/settingsRowAlter";
 
+import { SecretInput, providerVisibilityKey } from "./SecretInput";
 import { Combobox } from "./Combobox";
 import { FieldHint, FieldLabel, LegendWithHint } from "./FieldHint";
 import { providerApiKeyFieldPlaceholder } from "./providerApiKeyPlaceholder";
@@ -573,6 +574,23 @@ function SchemaField(props: {
           onChange={(e: ChangeEvent<HTMLInputElement>) =>
             onChange(e.target.value)
           }
+        />
+      </div>,
+    );
+  }
+  if (i18nDomain === "providers" && path === "api_key") {
+    return box(
+      <div className="settings-row">
+        <FieldLabel label={label} description={desc} />
+        <SecretInput
+          visibilityKey={providerVisibilityKey(String(parentObj?.name ?? ""))}
+          showLabel={tr("settings.provider.showApiKey")}
+          hideLabel={tr("settings.provider.hideApiKey")}
+          value={s}
+          placeholder={ph}
+          pattern={schema.pattern}
+          aria-label={label}
+          onChange={(e) => onChange(e.target.value)}
         />
       </div>,
     );

@@ -1,8 +1,11 @@
 package remote
 
 import (
-	"github.com/EvilFreelancer/coddy-agent/internal/acp"
+	"encoding/json"
+	"strings"
 	"testing"
+
+	"github.com/EvilFreelancer/coddy-agent/internal/acp"
 )
 
 func TestRemoteForwardsPendingToolInputProgress(t *testing.T) {
@@ -22,5 +25,18 @@ func TestRemoteForwardsPendingToolInputProgress(t *testing.T) {
 	progress := u.Meta["coddy"].(map[string]interface{})["toolInputProgress"].(map[string]interface{})
 	if progress["bytes"] != float64(12) || progress["preview"] != "<html>" {
 		t.Fatalf("lost progress: %v", progress)
+	}
+}
+
+func TestRemoteForwardsPendingToolInputPreview(t *testing.T) {
+	sender := &collectSender{}
+	stream := &turnStream{sender: sender, sessionID: "s"}
+	err := stream.onFrame(sseFrame{event: "tool_call_update", data: `{"sessionUpdate":"tool_call_update","toolCallId":"cmd","status":"pending","_meta":{"coddy":{"toolInputProgress":{"input_preview":"echo hi"}}}}`})
+	if err != nil || len(sender.updates) != 1 {
+		t.Fatalf("updates: %v, error: %v", sender.updates, err)
+	}
+	data, err := json.Marshal(sender.updates[0])
+	if err != nil || !strings.Contains(string(data), `"input_preview":"echo hi"`) {
+		t.Fatalf("lost preview: %s (%v)", data, err)
 	}
 }

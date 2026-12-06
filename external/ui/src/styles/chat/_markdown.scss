@@ -213,74 +213,76 @@
 /* Token colors inherit the active appearance without re-highlighting code.
    Every view that colours code takes them: the chat's code blocks, an open
    file of the Files window and a diff of the edits window. */
-:is(.md-code, .files-code, .dv-code) .hljs,
-:is(.md-code, .files-code, .dv-code) .hljs-subst {
+:is(.md-code, .files-code, .dv-code, .files-editor-syntax) .hljs,
+:is(.md-code, .files-code, .dv-code, .files-editor-syntax) .hljs-subst {
   color: var(--text);
 }
 
-:is(.md-code, .files-code, .dv-code) .hljs-comment,
-:is(.md-code, .files-code, .dv-code) .hljs-quote {
+:is(.md-code, .files-code, .dv-code, .files-editor-syntax) .hljs-comment,
+:is(.md-code, .files-code, .dv-code, .files-editor-syntax) .hljs-quote {
   color: var(--syntax-comment);
 }
 
-:is(.md-code, .files-code, .dv-code) .hljs-keyword,
-:is(.md-code, .files-code, .dv-code) .hljs-name,
-:is(.md-code, .files-code, .dv-code) .hljs-selector-tag,
-:is(.md-code, .files-code, .dv-code) .hljs-doctag {
+:is(.md-code, .files-code, .dv-code, .files-editor-syntax) .hljs-keyword,
+:is(.md-code, .files-code, .dv-code, .files-editor-syntax) .hljs-name,
+:is(.md-code, .files-code, .dv-code, .files-editor-syntax) .hljs-selector-tag,
+:is(.md-code, .files-code, .dv-code, .files-editor-syntax) .hljs-doctag {
   color: var(--syntax-keyword);
 }
 
-:is(.md-code, .files-code, .dv-code) .hljs-string,
-:is(.md-code, .files-code, .dv-code) .hljs-regexp,
-:is(.md-code, .files-code, .dv-code) .hljs-addition {
+:is(.md-code, .files-code, .dv-code, .files-editor-syntax) .hljs-string,
+:is(.md-code, .files-code, .dv-code, .files-editor-syntax) .hljs-regexp,
+:is(.md-code, .files-code, .dv-code, .files-editor-syntax) .hljs-addition {
   color: var(--syntax-string);
 }
 
-:is(.md-code, .files-code, .dv-code) .hljs-number,
-:is(.md-code, .files-code, .dv-code) .hljs-literal,
-:is(.md-code, .files-code, .dv-code) .hljs-symbol,
-:is(.md-code, .files-code, .dv-code) .hljs-bullet {
+:is(.md-code, .files-code, .dv-code, .files-editor-syntax) .hljs-number,
+:is(.md-code, .files-code, .dv-code, .files-editor-syntax) .hljs-literal,
+:is(.md-code, .files-code, .dv-code, .files-editor-syntax) .hljs-symbol,
+:is(.md-code, .files-code, .dv-code, .files-editor-syntax) .hljs-bullet {
   color: var(--syntax-number);
 }
 
-:is(.md-code, .files-code, .dv-code) .hljs-title,
-:is(.md-code, .files-code, .dv-code) .hljs-section {
+:is(.md-code, .files-code, .dv-code, .files-editor-syntax) .hljs-title,
+:is(.md-code, .files-code, .dv-code, .files-editor-syntax) .hljs-section {
   color: var(--syntax-title);
 }
 
-:is(.md-code, .files-code, .dv-code) .hljs-attr,
-:is(.md-code, .files-code, .dv-code) .hljs-property,
-:is(.md-code, .files-code, .dv-code) .hljs-attribute,
-:is(.md-code, .files-code, .dv-code) .hljs-selector-id,
-:is(.md-code, .files-code, .dv-code) .hljs-selector-class,
-:is(.md-code, .files-code, .dv-code) .hljs-selector-attr,
-:is(.md-code, .files-code, .dv-code) .hljs-selector-pseudo {
+:is(.md-code, .files-code, .dv-code, .files-editor-syntax) .hljs-attr,
+:is(.md-code, .files-code, .dv-code, .files-editor-syntax) .hljs-property,
+:is(.md-code, .files-code, .dv-code, .files-editor-syntax) .hljs-attribute,
+:is(.md-code, .files-code, .dv-code, .files-editor-syntax) .hljs-selector-id,
+:is(.md-code, .files-code, .dv-code, .files-editor-syntax) .hljs-selector-class,
+:is(.md-code, .files-code, .dv-code, .files-editor-syntax) .hljs-selector-attr,
+:is(.md-code, .files-code, .dv-code, .files-editor-syntax)
+  .hljs-selector-pseudo {
   color: var(--syntax-attribute);
 }
 
-:is(.md-code, .files-code, .dv-code) .hljs-type,
-:is(.md-code, .files-code, .dv-code) .hljs-built_in,
-:is(.md-code, .files-code, .dv-code) .hljs-builtin-name {
+:is(.md-code, .files-code, .dv-code, .files-editor-syntax) .hljs-type,
+:is(.md-code, .files-code, .dv-code, .files-editor-syntax) .hljs-built_in,
+:is(.md-code, .files-code, .dv-code, .files-editor-syntax) .hljs-builtin-name {
   color: var(--syntax-type);
 }
 
-:is(.md-code, .files-code, .dv-code) .hljs-meta,
-:is(.md-code, .files-code, .dv-code) .hljs-operator,
-:is(.md-code, .files-code, .dv-code) .hljs-variable,
-:is(.md-code, .files-code, .dv-code) .hljs-template-tag,
-:is(.md-code, .files-code, .dv-code) .hljs-template-variable {
+:is(.md-code, .files-code, .dv-code, .files-editor-syntax) .hljs-meta,
+:is(.md-code, .files-code, .dv-code, .files-editor-syntax) .hljs-operator,
+:is(.md-code, .files-code, .dv-code, .files-editor-syntax) .hljs-variable,
+:is(.md-code, .files-code, .dv-code, .files-editor-syntax) .hljs-template-tag,
+:is(.md-code, .files-code, .dv-code, .files-editor-syntax)
+  .hljs-template-variable {
   color: var(--syntax-meta);
 }
 
-:is(.md-code, .files-code, .dv-code) .hljs-deletion {
+:is(.md-code, .files-code, .dv-code, .files-editor-syntax) .hljs-deletion {
   color: var(--syntax-deletion);
 }
 
-:is(.md-code, .files-code, .dv-code) .hljs-emphasis {
+:is(.md-code, .files-code, .dv-code, .files-editor-syntax) .hljs-emphasis {
   font-style: italic;
 }
 
-:is(.md-code, .files-code, .dv-code) .hljs-strong {
+:is(.md-code, .files-code, .dv-code, .files-editor-syntax) .hljs-strong {
   font-weight: 700;
 }
 

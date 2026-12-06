@@ -2397,3 +2397,100 @@ test("a row of an acp agent's call is named by its title alone", () => {
   expect(screen.getByText("read notes.txt")).toHaveClass("thinking-label");
   expect(screen.queryByTestId("tool-summary-target")).toBeNull();
 });
+
+test("pending input is visible in the summary until full arguments arrive", () => {
+  const { rerender } = render(
+    <ToolCallMessage
+      toolCallId="c"
+      title="run_command"
+      status="pending"
+      inputPreview="git sta"
+    />,
+  );
+  expect(screen.getByLabelText("Tool summary")).toHaveTextContent("git sta");
+  rerender(
+    <ToolCallMessage
+      toolCallId="c"
+      title="run_command"
+      status="in_progress"
+      inputPreview="git sta"
+      argsText={'{"command":"git status"}'}
+    />,
+  );
+  expect(screen.getByLabelText("Tool summary")).toHaveTextContent("git status");
+});
+
+test.each(["run_command", "ssh_run_command"])(
+  "%s summary says preparing until dispatch",
+  (title) => {
+    const { rerender } = render(
+      <ToolCallMessage
+        toolCallId="c"
+        title={title}
+        status="pending"
+        inputPreview="git status"
+      />,
+    );
+    expect(screen.getByLabelText("Tool summary")).toHaveTextContent(
+      "preparing a command",
+    );
+    expect(screen.getByLabelText("Tool summary")).not.toHaveTextContent(
+      "running a command",
+    );
+    rerender(
+      <ToolCallMessage
+        toolCallId="c"
+        title={title}
+        status="in_progress"
+        argsText={'{"command":"git status"}'}
+      />,
+    );
+    expect(screen.getByLabelText("Tool summary")).toHaveTextContent(
+      "running a command",
+    );
+  },
+);
+
+test("a pending generic tool does not claim execution", () => {
+  render(<ToolCallMessage toolCallId="c" title="grep" status="pending" />);
+  expect(screen.getByLabelText("Tool summary")).toHaveTextContent(
+    "preparing a tool call",
+  );
+});
+
+test.each(["run_command", "ssh_run_command", "websearch"])(
+  "%s opened pending call shows its draft as plain text until arguments arrive",
+  (title) => {
+    const draft = "first line\n<draft & more>";
+    const { rerender } = render(
+      <ToolCallMessage
+        toolCallId="draft"
+        title={title}
+        status="pending"
+        inputPreview={draft}
+      />,
+    );
+    openToolDetails();
+    expect(screen.getByTestId("tool-input-draft")).toHaveTextContent(
+      "first line <draft & more>",
+    );
+    expect(screen.getByTestId("tool-input-draft").textContent).toBe(draft);
+    rerender(
+      <ToolCallMessage
+        toolCallId="draft"
+        title={title}
+        status="in_progress"
+        inputPreview={draft}
+        argsText={JSON.stringify(
+          title === "websearch"
+            ? { query: "final query" }
+            : { command: "final command" },
+        )}
+      />,
+    );
+    expect(screen.queryByTestId("tool-input-draft")).toBeNull();
+    expect(screen.getByLabelText("Tool call details")).toHaveTextContent(
+      title === "websearch" ? "final query" : "final command",
+    );
+  },
+);

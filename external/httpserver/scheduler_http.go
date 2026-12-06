@@ -47,7 +47,11 @@ func (s *Server) coddySchedulerWriteErr(w http.ResponseWriter, err error) {
 }
 
 func (s *Server) schedulerService() *schedservice.Service {
-	return schedservice.NewService(s.activeCfg(), s.log, s.defaultCWD)
+	op := schedservice.NewService(s.activeCfg(), s.log, s.defaultCWD)
+	if s.mgr != nil {
+		op = op.WithSessionRenamer(s.mgr.RenameSchedulerJobSession)
+	}
+	return op
 }
 
 // schedulerJobAddr resolves the job a per-job route names. Without scope it is

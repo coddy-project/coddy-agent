@@ -241,7 +241,7 @@ func (s *schedulerRunsState) start() error {
 	s.ctx, s.cancel = context.WithCancel(context.Background())
 	s.rt = NewRuntime(s.ctx, func() *config.Config { return s.cfg }, s.mgr, s.pool, slog.New(slog.NewTextHandler(io.Discard, nil)), s.cwd)
 	schedservice.SetRuntime(s.rt)
-	s.svc = schedservice.NewService(s.cfg, nil, s.cwd)
+	s.svc = schedservice.NewService(s.cfg, nil, s.cwd).WithSessionRenamer(s.mgr.RenameSchedulerJobSession)
 	return nil
 }
 
@@ -453,6 +453,40 @@ func (s *schedulerRunsState) runByHand(jobID, answer string) error {
 	}
 	s.refs = append(s.refs, ref)
 	return s.waitRunSettled(ref)
+}
+
+func (s *schedulerRunsState) renameJob(oldID, newID string) error {
+	jobSID := s.rt.jobSessionID(s.jobRef(oldID))
+	if jobSID != "" {
+		if _, err := s.mgr.EnsureSchedulerJobSession(context.Background(), session.SchedulerJobSessionSpec{
+			ID: jobSID, JobID: oldID, CWD: s.cwd,
+		}); err != nil {
+			return err
+		}
+	}
+	return s.svc.PatchJob(s.jobAddr(oldID), schedservice.SchedulerJobPatch{JobID: &newID})
+}
+
+func (s *schedulerRunsState) jobSessionTitleIs(jobID, want string) error {
+	jobSID := s.rt.jobSessionID(s.jobRef(jobID))
+	meta, err := s.store.ReadMeta(jobSID)
+	if err != nil {
+		return err
+	}
+	if meta.TitlePinned != want {
+		return fmt.Errorf("job session title = %q, want %q", meta.TitlePinned, want)
+	}
+	state := s.mgr.SessionByID(jobSID)
+	if state == nil {
+		return fmt.Errorf("job session %s is not live after rename", jobSID)
+	}
+	if got := state.GetTitlePinned(); got != want {
+		return fmt.Errorf("live job session title = %q, want %q", got, want)
+	}
+	if got := state.GetSchedulerJobID(); got != jobID {
+		return fmt.Errorf("live scheduler job ID = %q, want %q", got, jobID)
+	}
+	return nil
 }
 
 func (s *schedulerRunsState) runByHandTimes(jobID string, times int, answer string) error {
@@ -886,6 +920,8 @@ func initializeSchedulerRunsSteps(sc *godog.ScenarioContext) *schedulerRunsState
 	sc.Step(`^the run's task of "([^"]*)" names the model and the reasoning "([^"]*)"$`, s.runTaskNamesReasoning)
 	sc.Step(`^the job "([^"]*)" is run by hand and the model answers "([^"]*)"$`, s.runByHand)
 	sc.Step(`^the job "([^"]*)" was run by hand and the model answered "([^"]*)"$`, s.runByHand)
+	sc.Step(`^the job "([^"]*)" is renamed to "([^"]*)"$`, s.renameJob)
+	sc.Step(`^the job session of "([^"]*)" has title "([^"]*)"$`, s.jobSessionTitleIs)
 	sc.Step(`^the job "([^"]*)" is run by hand (\d+) times and the model answers "([^"]*)"$`, s.runByHandTimes)
 	sc.Step(`^a run of "([^"]*)" is in flight$`, s.runInFlight)
 	sc.Step(`^the job "([^"]*)" is run by hand$`, func(jobID string) error {

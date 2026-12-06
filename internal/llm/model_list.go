@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/EvilFreelancer/coddy-agent/internal/config"
 	"github.com/EvilFreelancer/coddy-agent/internal/version"
 )
 
@@ -92,7 +93,10 @@ func ListModels(ctx context.Context, in ProviderInput) ([]ModelEntry, error) {
 		defer cancel()
 		return listDevinModels(ctx, in)
 	}
-	if in.Type == "acp" {
+	if in.Type == "acp" || in.Type == config.CursorProviderType {
+		if in.Type == config.CursorProviderType {
+			in = normalizeCursorACPInput(in)
+		}
 		ctx, cancel := context.WithTimeout(ctx, acpStartTimeout)
 		defer cancel()
 		return listACPModels(ctx, in)

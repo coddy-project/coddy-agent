@@ -5,6 +5,8 @@ import (
 	"encoding/base64"
 	"fmt"
 	"image"
+	"image/color"
+	"image/draw"
 	_ "image/gif"
 	_ "image/jpeg"
 	"image/png"
@@ -17,7 +19,7 @@ import (
 )
 
 const (
-	assetThumbnailMaxEdge   = 160
+	assetThumbnailMaxEdge   = 512
 	assetThumbnailMaxPixels = 40_000_000
 )
 
@@ -94,25 +96,66 @@ func makeImageThumbnailWithin(data []byte, maxPixels int64) ([]byte, bool) {
 	if srcW > assetThumbnailMaxEdge || srcH > assetThumbnailMaxEdge {
 		if srcW >= srcH {
 			dstW = assetThumbnailMaxEdge
-			dstH = max(1, srcH*assetThumbnailMaxEdge/srcW)
+			dstH = max(1, int(int64(srcH)*assetThumbnailMaxEdge/int64(srcW)))
 		} else {
 			dstH = assetThumbnailMaxEdge
-			dstW = max(1, srcW*assetThumbnailMaxEdge/srcH)
+			dstW = max(1, int(int64(srcW)*assetThumbnailMaxEdge/int64(srcH)))
 		}
 	}
 	dst := image.NewNRGBA(image.Rect(0, 0, dstW, dstH))
-	for y := 0; y < dstH; y++ {
-		sy := srcBounds.Min.Y + y*srcH/dstH
-		for x := 0; x < dstW; x++ {
-			sx := srcBounds.Min.X + x*srcW/dstW
-			dst.Set(x, y, src.At(sx, sy))
-		}
+	if dstW == srcW && dstH == srcH {
+		draw.Draw(dst, dst.Bounds(), src, srcBounds.Min, draw.Src)
+	} else {
+		downsampleThumbnail(dst, src)
 	}
 	var encoded bytes.Buffer
 	if err := png.Encode(&encoded, dst); err != nil {
 		return nil, false
 	}
 	return encoded.Bytes(), true
+}
+
+// downsampleThumbnail averages source-pixel overlap without a source-sized
+// intermediate buffer. RGBA returns premultiplied components.
+func downsampleThumbnail(dst *image.NRGBA, src image.Image) {
+	bounds := src.Bounds()
+	sw, sh := int64(bounds.Dx()), int64(bounds.Dy())
+	dw, dh := int64(dst.Bounds().Dx()), int64(dst.Bounds().Dy())
+	if sw <= 0 || sh <= 0 || dw <= 0 || dh <= 0 {
+		return
+	}
+	for y := int64(0); y < dh; y++ {
+		y0, y1 := y*sh, (y+1)*sh
+		for x := int64(0); x < dw; x++ {
+			x0, x1 := x*sw, (x+1)*sw
+			var r, g, b, a uint64
+			for sy := y0 / dh; sy < (y1+dh-1)/dh; sy++ {
+				wy := min(y1, (sy+1)*dh) - max(y0, sy*dh)
+				for sx := x0 / dw; sx < (x1+dw-1)/dw; sx++ {
+					wx := min(x1, (sx+1)*dw) - max(x0, sx*dw)
+					if wx <= 0 || wy <= 0 {
+						continue
+					}
+					weight := uint64(wx) * uint64(wy)
+					pr, pg, pb, pa := src.At(bounds.Min.X+int(sx), bounds.Min.Y+int(sy)).RGBA()
+					r += uint64(pr) * weight
+					g += uint64(pg) * weight
+					b += uint64(pb) * weight
+					a += uint64(pa) * weight
+				}
+			}
+			// Each cell has weight sw*sh, at most 40 million under the decode cap.
+			n := uint64(sw) * uint64(sh)
+			dst.Set(int(x), int(y), color.RGBA64{R: thumbnailChannel(r / n), G: thumbnailChannel(g / n), B: thumbnailChannel(b / n), A: thumbnailChannel(a / n)})
+		}
+	}
+}
+
+func thumbnailChannel(value uint64) uint16 {
+	if value > 65535 {
+		return 65535
+	}
+	return uint16(value)
 }
 
 // decodeDataURLBytes decodes the payload of a data URI.

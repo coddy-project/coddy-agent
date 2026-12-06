@@ -1,3 +1,9 @@
+const originals = new WeakMap<File, File>();
+
+export function attachmentOrigin(file: File): File {
+  return originals.get(file) ?? file;
+}
+
 /**
  * A copy of an attachment that lives in memory. The File a drop, a paste or a
  * file picker hands over can be no more than a path on disk, and a screenshot
@@ -9,8 +15,10 @@
 export async function inMemoryCopy(file: File): Promise<File> {
   if (typeof file.arrayBuffer !== "function") return file;
   const bytes = await file.arrayBuffer();
-  return new File([bytes], file.name, {
+  const copy = new File([bytes], file.name, {
     type: file.type,
     lastModified: file.lastModified,
   });
+  originals.set(copy, attachmentOrigin(file));
+  return copy;
 }

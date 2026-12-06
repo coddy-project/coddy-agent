@@ -816,6 +816,9 @@ type PlanEntry struct {
 	Content  string `json:"content"`
 	Priority string `json:"priority,omitempty"` // "high", "medium", "low"
 	Status   string `json:"status"`             // "pending", "in_progress", "completed", "failed"
+	// ProviderID and ProviderIDGenerated are live todo metadata, not ACP fields.
+	ProviderID          string `json:"-"`
+	ProviderIDGenerated bool   `json:"-"`
 }
 
 // MessageChunkUpdate sends a text chunk from agent or user.
@@ -871,10 +874,11 @@ type ToolCallUpdate struct {
 }
 
 // ToolCallStatusUpdate reports progress on an existing tool call.
+// Pending updates may carry a display-only input_preview in _meta.coddy.toolInputProgress.
 type ToolCallStatusUpdate struct {
 	SessionUpdate string                 `json:"sessionUpdate"` // "tool_call_update"
 	ToolCallID    string                 `json:"toolCallId"`
-	Status        string                 `json:"status"` // "in_progress", "completed", "failed", "cancelled"
+	Status        string                 `json:"status"` // "pending", "in_progress", "completed", "failed", "cancelled"
 	Content       []ToolCallResultItem   `json:"content,omitempty"`
 	Meta          map[string]interface{} `json:"_meta,omitempty"` // ACP extensibility; Coddy uses coddy.toolResultPreview for truncated previews
 }

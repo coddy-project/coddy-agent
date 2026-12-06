@@ -1,13 +1,31 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from "react";
 import { useT } from "../i18n/I18nProvider";
 import { languageForPath } from "../changes/diffLanguage";
 import { highlightLines } from "../changes/highlightLine";
+import { LargeFileEditor } from "./LargeFileEditor";
+import { MarkdownLineEditor } from "../markdown/MarkdownLineEditor";
+import { FileContentPlaceholder } from "./FileContentPlaceholder";
 import { FileHtml } from "./FileHtml";
 import { FileImage } from "./FileImage";
 import { FilePdf, pdfViewerAvailable } from "./FilePdf";
 import { previewKindOf } from "./previewPrefs";
 import { HttpError, mediaUrl, readMeta, readText } from "./api";
 import type { FileMeta, TextPage } from "./api";
+import {
+  beginFileEditing,
+  reloadFileEditing,
+  saveFileNow,
+  updateFileDraft,
+  useFileEditing,
+} from "./fileEditing";
+import { changedLineIndexes } from "./lineDiff";
 
 /** How many lines one read brings. */
 const PAGE_LINES = 300;
@@ -20,6 +38,18 @@ const MEDIA_RENEW_MS = 50 * 60 * 1000;
 
 /** Past this many characters on screen, text is shown without colour. */
 const HIGHLIGHT_CHARS = 200000;
+
+const EDITOR_LINE_LIMIT = 3000;
+
+function exceedsWrappedEditorBudget(text: string): boolean {
+  if (text.length > HIGHLIGHT_CHARS) return true;
+  let newlines = 0;
+  for (let i = 0; i < text.length; i++) {
+    if (text.charCodeAt(i) === 10 && ++newlines >= EDITOR_LINE_LIMIT)
+      return true;
+  }
+  return false;
+}
 
 type Kind = "image" | "audio" | "video" | "pdf" | "svg" | "html" | "text";
 
@@ -82,6 +112,7 @@ export function FilePreview(props: {
   path: string;
   line: number;
   wrap: boolean;
+  previewOnly?: boolean;
   /** Show an SVG or an HTML file as what it draws rather than its source. */
   preview: boolean;
   epoch: number;
@@ -101,7 +132,7 @@ export function FilePreview(props: {
   // permission failure: only then does the notice offer the download.
   const [binary, setBinary] = useState(false);
   const [changed, setChanged] = useState(false);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [media, setMedia] = useState("");
   const [focusEpoch, setFocusEpoch] = useState(0);
   // Bumps when a media element failed: its signed address may have expired.
@@ -169,10 +200,11 @@ export function FilePreview(props: {
     const samePath = shown?.path === path;
     // Reload, another page of lines, a failed media element: read the content
     // again even when the file is the same. A plain check keeps what is shown.
+    const previewEpoch = props.epoch;
     const reread =
       !samePath ||
       shown.offset !== offset ||
-      shown.epoch !== props.epoch ||
+      shown.epoch !== previewEpoch ||
       shown.retry !== mediaRetry ||
       shown.preview !== props.preview ||
       !shown.content ||
@@ -239,7 +271,7 @@ export function FilePreview(props: {
         shownRef.current = {
           path,
           offset,
-          epoch: props.epoch,
+          epoch: previewEpoch,
           retry: mediaRetry,
           preview: props.preview,
           content,
@@ -269,15 +301,6 @@ export function FilePreview(props: {
     focusEpoch,
     mediaRetry,
   ]);
-
-  useEffect(() => {
-    const line = lineToShowRef.current;
-    if (!text || line === null) return;
-    const row = bodyRef.current?.querySelector(`[data-file-line="${line}"]`);
-    if (!row) return;
-    row.scrollIntoView({ block: line === 1 ? "start" : "center" });
-    lineToShowRef.current = null;
-  }, [text, path, props.line]);
 
   // Lines read in above the view push it down by their height: it is put
   // back where the reader was.
@@ -367,14 +390,55 @@ export function FilePreview(props: {
   const nearEndsRef = useRef(nearEnds);
   nearEndsRef.current = nearEnds;
 
-  // Every change of the lines on screen looks again, after the line asked for
-  // was brought into view (the effect above).
-  useEffect(() => {
-    nearEndsRef.current();
-  }, [text]);
-
   const kind = meta ? renderer(meta.type, path, props.preview) : null;
   kindOnShowRef.current = kind;
+
+  // Edit mode, textual renderers only. The session lives in the module
+  // store, so switching tabs or closing the window loses neither the draft
+  // nor a save in flight; Done ends it and the next Edit starts a new
+  // baseline.
+  const editing = useFileEditing(sessionId, path);
+  const previewOnly = props.previewOnly;
+  const editingActive = kind === "text" && editing != null;
+  // Edit is a textual renderer's action, offered once the text itself read
+  // cleanly: a file the node cannot decode as text is binary, whatever its
+  // extension says.
+  const canEdit = kind === "text" && text != null;
+  useEffect(() => {
+    if (canEdit && !previewOnly && !editing) beginFileEditing(sessionId, path);
+  }, [canEdit, previewOnly, editing, sessionId, path]);
+  // The baseline (unlike the draft) only changes on an explicit reload.
+  // Never switch textarea implementations in the middle of native editing.
+  const original = editing?.original ?? "";
+  const draft = editing?.draft ?? "";
+  const large = useMemo(() => exceedsWrappedEditorBudget(original), [original]);
+  const plain = useMemo(() => exceedsWrappedEditorBudget(draft), [draft]);
+  const changedLines = useMemo(() => {
+    if (!editing?.ready || (!large && plain)) return null;
+    return changedLineIndexes(original, draft);
+  }, [editing?.ready, original, draft, large, plain]);
+
+  const lineDecoration = useMemo(() => {
+    if (!changedLines) return undefined;
+    return (line: number) =>
+      changedLines.has(line) ? "is-changed" : undefined;
+  }, [changedLines]);
+
+  const onKeyDownCapture = (event: ReactKeyboardEvent) => {
+    if (
+      editingActive &&
+      (event.ctrlKey || event.metaKey) &&
+      !event.altKey &&
+      !event.shiftKey &&
+      (event.code && event.code !== "Unidentified"
+        ? event.code === "KeyS"
+        : event.key.toLowerCase() === "s")
+    ) {
+      event.preventDefault();
+      saveFileNow(sessionId, path);
+    }
+  };
+
   const language = languageForPath(path);
   const highlighted = useMemo(() => {
     if (!text || kind !== "text") return null;
@@ -386,24 +450,139 @@ export function FilePreview(props: {
   // These show their own progress and their own failure.
   const drawsItself =
     kind === "image" || kind === "svg" || kind === "html" || kind === "pdf";
+  const waitingForEditor =
+    kind === "text" &&
+    (canEdit || editing != null) &&
+    !previewOnly &&
+    !editing?.ready &&
+    !editing?.loadError;
+  const showPlaceholder =
+    !error &&
+    (waitingForEditor || (loading && !text && !media && !drawsItself));
+  const hidePreview = showPlaceholder || (editingActive && !editing.loadError);
+
+  useEffect(() => {
+    const line = lineToShowRef.current;
+    if (hidePreview || !text || line === null) return;
+    const row = bodyRef.current?.querySelector(`[data-file-line="${line}"]`);
+    if (!row) return;
+    row.scrollIntoView({ block: line === 1 ? "start" : "center" });
+    lineToShowRef.current = null;
+  }, [text, path, props.line, hidePreview]);
+
+  // Read ahead after the requested preview row has been brought into view.
+  useEffect(() => {
+    if (!hidePreview) nearEndsRef.current();
+  }, [text, hidePreview]);
+
   const framed = kind === "html" || (kind === "pdf" && pdfViewerAvailable());
 
+  // Save state of the head, as text first: never color alone. The encode
+  // error is terminal for the exact text it answered; the conflict holds
+  // until the explicit reload, and neither drops the draft.
+  let saveState = "";
+  if (editing?.conflict) saveState = t("files.edit.conflict");
+  else if (editing?.encodeError) {
+    saveState = t("files.edit.encodeError", { charset: editing.charset });
+  } else if (editing?.saveError) {
+    saveState = t("files.edit.saveError", { error: editing.saveError });
+  } else if (editing?.saving) saveState = t("files.edit.saving");
+  else if (editing?.dirty) saveState = t("files.edit.dirty");
+  else if (editing && editing.savedAt > 0) {
+    saveState = t("files.edit.savedAt", {
+      time: new Date(editing.savedAt).toLocaleTimeString(),
+    });
+  }
+
   return (
-    <div className="files-file" data-testid="files-file">
+    <div
+      className="files-file"
+      data-testid="files-file"
+      onKeyDownCapture={onKeyDownCapture}
+    >
+      {editingActive && saveState ? (
+        <div className="files-save-notice">
+          <span
+            className={
+              "files-edit-state" +
+              (editing.dirty ? " is-dirty" : "") +
+              (editing.conflict || editing.encodeError ? " is-blocked" : "")
+            }
+            role="status"
+          >
+            {saveState}
+            {editing.conflict && editing.saveError && (
+              <>
+                <br />
+                <span>{editing.saveError}</span>
+              </>
+            )}
+          </span>
+          {editing.conflict && (
+            <button
+              type="button"
+              className="files-edit-btn files-edit-reload"
+              onClick={() => reloadFileEditing(sessionId, path)}
+            >
+              {t("files.edit.reloadLatest")}
+            </button>
+          )}
+        </div>
+      ) : null}
+      {showPlaceholder ? <FileContentPlaceholder /> : null}
+      {editingActive && !showPlaceholder ? (
+        <div
+          className={
+            editing?.loadError ? "files-editor-notice" : "files-editor-wrap"
+          }
+          data-testid="files-editor"
+        >
+          {editing?.ready && large ? (
+            <LargeFileEditor
+              value={editing.draft}
+              language={language}
+              label={t("files.edit.editor")}
+              changed={changedLines}
+              scrollToLine={props.line}
+              onChange={(v) => updateFileDraft(sessionId, path, v)}
+            />
+          ) : editing?.ready ? (
+            <MarkdownLineEditor
+              language={language}
+              value={editing.draft}
+              onChange={(text) => updateFileDraft(sessionId, path, text)}
+              lineDecoration={lineDecoration}
+              aria-label={t("files.edit.editor")}
+              minRows={8}
+              rootTestId="files-line-editor"
+              plain={plain}
+              scrollToLine={props.line}
+            />
+          ) : editing?.loadError ? (
+            <p role="alert" className="files-note">
+              {editing.loadErrorStatus === 413
+                ? t("files.edit.tooLarge")
+                : editing.loadErrorStatus === 422
+                  ? t("files.edit.notUniform")
+                  : editing.loadError}
+            </p>
+          ) : null}
+        </div>
+      ) : null}
       <div
         className={
-          "files-file-body" + (framed ? " files-file-body--frame" : "")
+          "files-file-body" +
+          (framed ? " files-file-body--frame" : "") +
+          (editingActive ? " files-file-body--editing" : "")
         }
         ref={bodyRef}
         onScroll={nearEnds}
+        hidden={hidePreview}
       >
         {changed ? (
           <p role="status" className="files-changed">
             {t("files.changed")}
           </p>
-        ) : null}
-        {loading && !text && !media && !drawsItself ? (
-          <p className="files-note">{t("files.loading")}</p>
         ) : null}
         {error ? (
           <p role="alert" className="files-note">

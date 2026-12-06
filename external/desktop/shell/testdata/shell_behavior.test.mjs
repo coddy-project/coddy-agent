@@ -550,6 +550,34 @@ function mountSessionFetch(frame, fetch, scope) {
   frame.contentWindow.__coddySessionScope = typeof initial === "function" ? initial : () => initial;
 }
 
+test("an unlisted subagent tab follows its frame's conversation title", async () => {
+  const shell = makeShell({
+    storedTabs: [{ uid: "child", session: "sess_child", route: "#/s/sess_child", workspace: "" }],
+    windowFetch: desktopFetchWithSessions([]),
+  });
+  await shell.settle();
+  const tab = shell.api.tabs()[0];
+  const frame = shell.api.frameOf.get(tab.uid);
+  mountSessionFetch(frame, async () => response({ sessions: [] }));
+  frame.contentDocument.documentElement.dataset.coddyDesktopSession = "sess_child";
+  frame.contentDocument.documentElement.dataset.coddyDesktopTitle = "Final cross-review feature diff";
+  shell.api.syncFrameSessions();
+  assert.equal(shell.api.labelOf(tab), "Final cross-review feature diff");
+  frame.contentDocument.documentElement.dataset.coddyDesktopTitle = "Updated review";
+  shell.api.syncFrameSessions();
+  assert.equal(shell.api.labelOf(tab), "Updated review");
+  assert.equal(shell.document.ids.get("strip").children[0].title, "Updated review (Ctrl+1)");
+  mountSessionFetch(frame, async () => response({ sessions: [{ id: "sess_child", title: "Stale history title" }] }));
+  await shell.api.refreshSessions();
+  assert.equal(shell.api.labelOf(tab), "Updated review", "the loaded header must win over History");
+  frame.contentDocument.documentElement.dataset.coddyDesktopTitle = "";
+  assert.equal(shell.api.labelOf(tab), "Stale history title", "an unnamed loading frame must use History");
+  frame.contentDocument.documentElement.dataset.coddyDesktopTitle = "Updated review";
+  frame.contentWindow.location.hash = "#/s/sess_other";
+  shell.api.syncFrameSessions();
+  assert.equal(shell.api.labelOf(tab), "Chat", "the previous session title leaked");
+});
+
 test("leaving a chat for a route without a hash clears its old title", async () => {
   const shell = makeShell({
     storedTabs: [{ uid: "tab", session: "sess_old", route: "#/s/sess_old", workspace: "" }],

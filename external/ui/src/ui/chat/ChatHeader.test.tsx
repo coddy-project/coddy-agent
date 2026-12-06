@@ -237,3 +237,30 @@ test("a title being worked out shows a placeholder", () => {
   expect(btn).toHaveTextContent("Repository onboarding");
   expect(screen.getByRole("button", { name: /chat title/i })).toBe(btn);
 });
+
+test("the delegated badge shows only the role and the task stays editable", () => {
+  const onTitleSave = vi.fn();
+  const { rerender } = render(
+    <ChatHeader
+      title="agent reviewer: Audit"
+      displayTitle="Audit"
+      subagentName="reviewer"
+      editable
+      onTitleSave={onTitleSave}
+    />,
+  );
+  const badge = screen.getByText("reviewer").closest(".chat-child-badge");
+  expect(badge).toBeVisible();
+  expect(badge).toHaveAttribute("title", "reviewer");
+  expect(badge?.querySelector("svg")).toBeNull();
+  expect(screen.queryByText("Subagent · reviewer")).toBeNull();
+  const title = screen.getByRole("button", { name: /chat title/i });
+  expect(title).toHaveTextContent(/^Audit$/);
+  fireEvent.click(title);
+  const input = screen.getByRole("textbox");
+  expect(input).toHaveValue("agent reviewer: Audit");
+  fireEvent.blur(input);
+  expect(onTitleSave).not.toHaveBeenCalled();
+  rerender(<ChatHeader title="Audit" />);
+  expect(document.querySelector(".chat-child-badge")).toBeNull();
+});

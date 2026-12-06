@@ -761,7 +761,7 @@ func (a *Agent) compactionChain(override, reasoning string) ([]compactionCandida
 		}
 		seen[modelID] = true
 		rm, err := a.cfg.ResolveLLM(modelID)
-		if err == nil && rm.ProviderType == "acp" {
+		if err == nil && (rm.ProviderType == "acp" || rm.ProviderType == config.CursorProviderType) {
 			// A local ACP agent answers inside a session only and would run
 			// the summary request as a task with its own tools.
 			err = fmt.Errorf("model %q runs an acp agent, which cannot summarize; set compaction.model to a model of another type", modelID)

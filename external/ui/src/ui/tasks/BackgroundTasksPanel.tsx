@@ -36,6 +36,35 @@ function IconStop() {
   );
 }
 
+export function TaskIdentity({ task }: { task: BackgroundTask }) {
+  const { tag, title } = taskCardHeading(task);
+  return (
+    <>
+      <span
+        className={`bgtask-dot bgtask-dot--${taskTone(task.status)}`}
+        data-part="dot"
+        aria-hidden="true"
+      />
+      {tag ? (
+        <span
+          className="bgtask-tag"
+          data-part="tag"
+          data-testid={`bgtask-tag-${task.id}`}
+        >
+          {tag}
+        </span>
+      ) : null}
+      <span
+        className="bgtask-card-label"
+        data-part="title"
+        data-testid={`bgtask-title-${task.id}`}
+      >
+        {title}
+      </span>
+    </>
+  );
+}
+
 /**
  * One task of the panel, whatever it is - a shell command, a subagent run, the memory
  * run of a turn - and whether it runs or has finished. Every card has the same parts in
@@ -71,7 +100,6 @@ function TaskCard(props: {
   const overdue = isOverdue(task, props.nowMs);
   const heading = taskCardHeading(task);
   const title = heading.title;
-  const tag = heading.tag;
   const usage = agentUsage(task);
   // The level the way the composer's chip writes it.
   const reasoning = usage?.reasoning
@@ -134,27 +162,7 @@ function TaskCard(props: {
             title={hover}
             onClick={() => props.onToggle(task.id)}
           >
-            <span
-              className={`bgtask-dot bgtask-dot--${taskTone(task.status)}`}
-              data-part="dot"
-              aria-hidden="true"
-            />
-            {tag ? (
-              <span
-                className="bgtask-tag"
-                data-part="tag"
-                data-testid={`bgtask-tag-${task.id}`}
-              >
-                {tag}
-              </span>
-            ) : null}
-            <span
-              className="bgtask-card-label"
-              data-part="title"
-              data-testid={`bgtask-title-${task.id}`}
-            >
-              {title}
-            </span>
+            <TaskIdentity task={task} />
             {wakeTitle ? (
               <span
                 className="bgtask-notify"

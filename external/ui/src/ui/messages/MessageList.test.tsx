@@ -16,6 +16,62 @@ vi.mock("../skills/stripCoddyAttachments", { spy: true });
 
 afterEach(() => cleanup());
 
+test.each(["background_wait", "background_output", "background_stop"])(
+  "%s resolves a task only in the displayed session",
+  (title) => {
+    const items: TranscriptItem[] = [
+      {
+        id: "t",
+        type: "tool_call",
+        toolCallId: "call",
+        title,
+        status: "in_progress",
+        argsText: '{"task_id":"bg_1","timeout_seconds":10}',
+      },
+    ];
+    const task = {
+      id: "bg_1",
+      session_id: "other",
+      kind: "agent",
+      label: "agent general: Review the patch",
+      agent: { name: "general" },
+      status: "running" as const,
+      started_at: "2026-01-01T00:00:00Z",
+      timeout_seconds: 300,
+      output_bytes: 0,
+      output_truncated: false,
+      elapsed_seconds: 1,
+      overdue: false,
+      running: true,
+    };
+    const { rerender } = render(
+      <MessageList
+        items={items}
+        sessionId="current"
+        backgroundTasks={[task]}
+      />,
+    );
+    fireEvent.click(screen.getByLabelText("Tool summary"));
+    expect(screen.queryByText("Review the patch")).toBeNull();
+    rerender(
+      <MessageList
+        items={items}
+        sessionId="current"
+        backgroundTasks={[{ ...task, session_id: "current" }]}
+      />,
+    );
+    expect(screen.getByText("Review the patch")).toBeInTheDocument();
+    expect(screen.getByText("general")).toBeInTheDocument();
+    rerender(
+      <MessageList items={items} sessionId="current" backgroundTasks={[]} />,
+    );
+    expect(screen.queryByText("Review the patch")).toBeNull();
+    expect(screen.getByTestId("structured-tool-card")).toHaveTextContent(
+      "bg_1",
+    );
+  },
+);
+
 test("renders system error notice", () => {
   const items: TranscriptItem[] = [
     { id: "u1", type: "user_message", content: "Hello" },
