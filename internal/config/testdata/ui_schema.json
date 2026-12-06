@@ -1399,7 +1399,8 @@
               "codex",
               "devin",
               "kimi",
-              "acp"
+              "acp",
+              "cursor"
             ],
             "title": "Provider type",
             "type": "string"

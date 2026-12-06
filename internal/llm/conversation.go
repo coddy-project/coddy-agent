@@ -1,6 +1,10 @@
 package llm
 
-import "context"
+import (
+	"context"
+
+	"github.com/EvilFreelancer/coddy-agent/internal/llm/acpcursor"
+)
 
 // Conversation describes the session a provider call belongs to. The agent
 // loop puts it on the context of its own Stream call only (WithConversation);
@@ -22,10 +26,14 @@ type Conversation struct {
 	// agent runs tools of its own refuses it, since the restriction does
 	// not reach those.
 	Restricted bool
+	// AskEveryTime requires permission prompts even under automatic allow policies.
+	AskEveryTime bool
 	// AskPermission asks the person who holds the session, through whatever
 	// surface answers the session's own permission prompts. Nil when nobody
 	// can be asked.
 	AskPermission func(ctx context.Context, req PermissionRequest) (PermissionAnswer, error)
+	// Cursor handles the requests specific to a Cursor session.
+	Cursor acpcursor.Session
 }
 
 // PermissionRequest is a permission prompt a provider forwards to the person:
@@ -37,8 +45,14 @@ type PermissionRequest struct {
 	// Kind is the ACP tool kind (read, edit, execute, ...).
 	Kind string
 	// Body is what the prompt shows: the tool call's content as text.
-	Body    string
-	Options []PermissionOption
+	Body string
+	// Command is the shell command the agent asks to run, when the request
+	// is for one and names it; empty for any other request.
+	Command string
+	// GrantScope and GrantDescription are derived locally, never from ACP fields.
+	GrantScope       string
+	GrantDescription string
+	Options          []PermissionOption
 }
 
 // PermissionOption is one answer the prompt offers, as the agent named it.

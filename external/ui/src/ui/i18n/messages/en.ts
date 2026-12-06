@@ -2,6 +2,34 @@
  *  English values are kept byte-identical to the former hardcoded literals so
  *  existing English-asserting tests keep passing when strings move behind t(). */
 export const messagesEn: Record<string, string> = {
+  "cursorAuth.fieldLabel": "Cursor account",
+  "cursorAuth.description":
+    "Cursor CLI shares this account across provider rows. Signing out also signs out the CLI.",
+  "cursorAuth.signIn": "Sign in with Cursor",
+  "cursorAuth.signOut": "Sign out",
+  "cursorAuth.signedInAs": "Signed in as {email}",
+  "cursorUsage.noEmail":
+    "Team spending is unavailable because Cursor CLI did not report an account email.",
+  "cursorUsage.check": "Check team spending",
+  "cursorUsage.description":
+    "Requires a separate Cursor Team Admin API key on the server. This does not show personal CLI quota.",
+  "cursorUsage.unsupported":
+    "Team spending is unavailable for this row. Save a Cursor row with an Admin key to enable it.",
+  "cursorUsage.notFound":
+    "This account was not found in the team spending result.",
+  "cursorUsage.noLimits":
+    "Cursor did not report complete spending-limit information. Missing fields are not evidence of unlimited spending.",
+  "cursorUsage.spend": "On-demand spend: {value}",
+  "cursorUsage.included": "Included spend: {value}",
+  "cursorUsage.total": "Total spend: {value}",
+  "cursorUsage.monthly": "Monthly spending limit: {value}",
+  "cursorUsage.override": "Hard limit override: {value}",
+  "cursorAuth.connected": "Connected to Cursor CLI",
+  "cursorAuth.waiting": "Waiting for Cursor sign-in…",
+  "cursorAuth.openLink": "Open sign-in page",
+  "cursorAuth.cancel": "Cancel sign-in",
+  "cursorAuth.failed": "Cursor sign-in failed.",
+  "cursorAuth.invalidLink": "Cursor returned an invalid sign-in link.",
   "messages.openGeneratedImage": "Open generated image {fileName}",
   "composer.serviceTier": "Service tier",
   "composer.serviceTier.default": "Standard",
@@ -1426,6 +1454,8 @@ export const messagesEn: Record<string, string> = {
     "Ollama, LM Studio, DeepSeek, Groq or any endpoint of your own",
   "onboarding.provider.acp.description":
     "An agent of your own on this machine: Claude Code, Codex, Gemini",
+  "onboarding.provider.cursor.description":
+    "Cursor CLI agent on this machine (agent login first)",
   "onboarding.provider.kimi.description":
     "Kimi Code subscription or Platform API key",
   "onboarding.kimi.existingKey":

@@ -816,6 +816,9 @@ type PlanEntry struct {
 	Content  string `json:"content"`
 	Priority string `json:"priority,omitempty"` // "high", "medium", "low"
 	Status   string `json:"status"`             // "pending", "in_progress", "completed", "failed"
+	// ProviderID and ProviderIDGenerated are live todo metadata, not ACP fields.
+	ProviderID          string `json:"-"`
+	ProviderIDGenerated bool   `json:"-"`
 }
 
 // MessageChunkUpdate sends a text chunk from agent or user.

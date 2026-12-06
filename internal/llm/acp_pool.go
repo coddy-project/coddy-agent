@@ -46,13 +46,15 @@ var proxyEnvNames = []string{"HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_p
 
 // acpSpec is everything that decides which agent process serves a call.
 type acpSpec struct {
-	name       string
-	command    string
-	args       []string
-	env        []string
-	dir        string
-	authMethod string
-	idle       time.Duration
+	name                 string
+	command              string
+	args                 []string
+	env                  []string
+	dir                  string
+	authMethod           string
+	cursor               bool
+	cursorDefaultCommand bool
+	idle                 time.Duration
 	// sessionCWD is the folder ACP sessions are opened in when the call names
 	// none: acp.cwd, else the process's own working directory.
 	sessionCWD string
@@ -90,10 +92,12 @@ func resolveACPSpec(in ProviderInput, sessionID, workspace string) (acpSpec, err
 		return expandLeadingHome(s)
 	}
 	spec := acpSpec{
-		name:       in.Name,
-		command:    expand(strings.TrimSpace(c.Command)),
-		authMethod: strings.TrimSpace(c.AuthMethod),
-		idle:       time.Duration(c.IdleTimeoutMS) * time.Millisecond,
+		name:                 in.Name,
+		command:              expand(strings.TrimSpace(c.Command)),
+		authMethod:           strings.TrimSpace(c.AuthMethod),
+		cursor:               in.Type == config.CursorProviderType,
+		cursorDefaultCommand: in.Type == config.CursorProviderType && in.cursorDefaultCommand,
+		idle:                 time.Duration(c.IdleTimeoutMS) * time.Millisecond,
 	}
 	if spec.idle <= 0 {
 		spec.idle = acpDefaultIdle
@@ -134,6 +138,9 @@ func resolveACPSpec(in ProviderInput, sessionID, workspace string) (acpSpec, err
 	}
 	keys := make([]string, 0, len(c.Env))
 	for k := range c.Env {
+		if spec.cursor && isCursorAdminKey(k) {
+			continue
+		}
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)
@@ -141,7 +148,18 @@ func resolveACPSpec(in ProviderInput, sessionID, workspace string) (acpSpec, err
 		overrides[k] = expand(c.Env[k])
 	}
 	overrides[ACPDepthEnv] = strconv.Itoa(acpSelfDepth() + 1)
-	spec.env = mergeEnv(os.Environ(), overrides, removed)
+	baseEnv := os.Environ()
+	if spec.cursor {
+		filtered := make([]string, 0, len(baseEnv))
+		for _, entry := range baseEnv {
+			name, _, _ := strings.Cut(entry, "=")
+			if !isCursorAdminKey(name) {
+				filtered = append(filtered, entry)
+			}
+		}
+		baseEnv = filtered
+	}
+	spec.env = mergeEnv(baseEnv, overrides, removed)
 
 	h := sha256.New()
 	write := func(s string) { _, _ = h.Write([]byte(s)); _, _ = h.Write([]byte{0}) }
@@ -153,6 +171,9 @@ func resolveACPSpec(in ProviderInput, sessionID, workspace string) (acpSpec, err
 	write(spec.dir)
 	write(spec.authMethod)
 	write(in.ProxyURL)
+	if spec.cursor {
+		write("cursor-default-command=" + strconv.FormatBool(spec.cursorDefaultCommand))
+	}
 	for _, k := range keys {
 		write(k + "=" + overrides[k])
 	}
@@ -163,7 +184,16 @@ func resolveACPSpec(in ProviderInput, sessionID, workspace string) (acpSpec, err
 		write("session:" + sessionID)
 	}
 	spec.key = hex.EncodeToString(h.Sum(nil))[:24]
+	if spec.cursor {
+		// A plain ACP row must never borrow a Cursor-capable process,
+		// even when all launch parameters match.
+		spec.key = "cursor:" + spec.key
+	}
 	return spec, nil
+}
+
+func isCursorAdminKey(name string) bool {
+	return strings.HasSuffix(strings.ToUpper(name), "_CURSOR_ADMIN_API_KEY")
 }
 
 // mergeEnv returns base with every name of removed dropped and overrides set.

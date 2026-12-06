@@ -3528,7 +3528,7 @@ func (a *Agent) getProvider(mode string) (llmTransport, error) {
 		model:     modelID,
 		key:       modelID + "|" + reasoning + "|" + tier,
 		rev:       rev,
-		agent:     rm.ProviderType == "acp",
+		agent:     rm.ProviderType == "acp" || rm.ProviderType == config.CursorProviderType,
 		in:        in,
 	}, nil
 }
@@ -3684,7 +3684,7 @@ func (a *Agent) turnProviderInput(rm *config.ResolvedLLM) llm.ProviderInput {
 	// The first-token timer cuts a streamed call that stays silent, retry
 	// waits included: a server-requested pause the timer would cut anyway
 	// is reported as a quota reset instead of being slept through in vain.
-	if rm.Stream && rm.ProviderType != "acp" {
+	if rm.Stream && rm.ProviderType != "acp" && rm.ProviderType != config.CursorProviderType {
 		if timeout := a.cfg.Agent.EffectiveLLMFirstTokenTimeout(); timeout > 0 {
 			in.CallBudget = timeout
 		}

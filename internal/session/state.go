@@ -40,7 +40,8 @@ func IsValidMode(mode string) bool {
 
 // State holds the complete state of a session.
 type State struct {
-	mu sync.RWMutex
+	mu               sync.RWMutex
+	acpCommandGrants map[string]struct{}
 
 	// ID is the unique session identifier.
 	ID string
@@ -2811,4 +2812,25 @@ func (s *State) WaitMCPConnect(ctx context.Context) error {
 	case <-ctx.Done():
 		return ctx.Err()
 	}
+}
+
+// HasACPCommandGrant checks an ACP-only, process-local session grant.
+func (s *State) HasACPCommandGrant(key string) bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	_, ok := s.acpCommandGrants[key]
+	return key != "" && ok
+}
+
+// AddACPCommandGrant records an ACP-only, process-local session grant.
+func (s *State) AddACPCommandGrant(key string) {
+	if key == "" {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.acpCommandGrants == nil {
+		s.acpCommandGrants = make(map[string]struct{})
+	}
+	s.acpCommandGrants[key] = struct{}{}
 }

@@ -23,8 +23,73 @@ describe("PROVIDER_PRESETS", () => {
       "devin",
       "kimi",
       "compatible",
+      "cursor",
       "acp",
     ]);
+  });
+
+  it("preserves custom Cursor ACP execution options", () => {
+    const doc = buildOnboardingConfig({
+      preset: preset("cursor"),
+      apiKey: "",
+      apiBase: "",
+      command: "custom --stdio",
+      proxy: "",
+      modelId: "",
+      catalog: [],
+      managedLogin: false,
+      baseDoc: {
+        providers: [
+          {
+            name: "cursor",
+            type: "cursor",
+            acp: {
+              command: "old",
+              auth_method: "custom",
+              modes: { plan: "readonly" },
+              env: { KEY: "value" },
+              process: "per_session",
+            },
+          },
+        ],
+      },
+    });
+    expect((doc.providers as Record<string, unknown>[])[0]?.acp).toEqual({
+      command: "custom",
+      args: ["--stdio"],
+      auth_method: "custom",
+      modes: { plan: "readonly" },
+      env: { KEY: "value" },
+      process: "per_session",
+    });
+  });
+
+  it("writes a Cursor provider without duplicating defaults", () => {
+    const doc = buildOnboardingConfig({
+      preset: preset("cursor"),
+      apiKey: "",
+      apiBase: "",
+      command: "",
+      proxy: "",
+      modelId: "",
+      baseDoc: {},
+      catalog: [],
+      managedLogin: false,
+    });
+    const provider = (doc.providers as Record<string, unknown>[])[0]!;
+    expect(provider).toEqual(
+      expect.objectContaining({
+        name: "cursor",
+        type: "cursor",
+        acp: {
+          command: "agent",
+          args: ["acp"],
+        },
+      }),
+    );
+    expect(doc.agent).toEqual(
+      expect.objectContaining({ model: "cursor/default" }),
+    );
   });
 });
 

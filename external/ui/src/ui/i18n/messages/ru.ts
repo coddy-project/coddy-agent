@@ -1,5 +1,32 @@
 /** Russian UI strings for the Coddy SPA. Key set mirrors messages/en.ts. */
 export const messagesRu: Record<string, string> = {
+  "cursorAuth.fieldLabel": "Аккаунт Cursor",
+  "cursorAuth.description":
+    "Cursor CLI использует один аккаунт для всех строк провайдеров. Выход также завершает сессию CLI.",
+  "cursorAuth.signIn": "Войти через Cursor",
+  "cursorAuth.signOut": "Выйти",
+  "cursorAuth.signedInAs": "Выполнен вход как {email}",
+  "cursorUsage.noEmail":
+    "Расходы команды недоступны, потому что Cursor CLI не сообщил email аккаунта.",
+  "cursorUsage.check": "Проверить расходы команды",
+  "cursorUsage.description":
+    "Нужен отдельный ключ Cursor Team Admin API на сервере. Личные лимиты CLI здесь не отображаются.",
+  "cursorUsage.unsupported":
+    "Расходы команды для этой строки недоступны. Сохраните строку Cursor и задайте ключ администратора.",
+  "cursorUsage.notFound": "Этот аккаунт не найден в отчёте о расходах команды.",
+  "cursorUsage.noLimits":
+    "Cursor не сообщил все поля лимитов расходов. Это не подтверждает, что лимиты отсутствуют.",
+  "cursorUsage.spend": "Расходы сверх подписки: {value}",
+  "cursorUsage.included": "Расходы в рамках подписки: {value}",
+  "cursorUsage.total": "Общие расходы: {value}",
+  "cursorUsage.monthly": "Месячный лимит расходов: {value}",
+  "cursorUsage.override": "Особый жёсткий лимит: {value}",
+  "cursorAuth.connected": "Подключён Cursor CLI",
+  "cursorAuth.waiting": "Ожидание входа в Cursor…",
+  "cursorAuth.openLink": "Открыть страницу входа",
+  "cursorAuth.cancel": "Отменить вход",
+  "cursorAuth.failed": "Не удалось войти в Cursor.",
+  "cursorAuth.invalidLink": "Cursor вернул недопустимую ссылку для входа.",
   "messages.openGeneratedImage": "Открыть созданное изображение {fileName}",
   "composer.serviceTier": "Режим обслуживания",
   "composer.serviceTier.default": "Стандартный",
@@ -1462,7 +1489,9 @@ export const messagesRu: Record<string, string> = {
   "onboarding.provider.compatible.description":
     "Llama.cpp, Ollama, LM Studio, DeepSeek, Groq или другой совместимый API-провайдер",
   "onboarding.provider.acp.description":
-    "Свой агент на этой машине: ClaudeCode, Codex, Gemini, Cursor, Qwen...",
+    "Свой агент на этой машине: Claude Code, Codex, Gemini",
+  "onboarding.provider.cursor.description":
+    "Агент Cursor CLI на этой машине (сначала agent login)",
   "onboarding.provider.kimi.description":
     "Подписка Kimi Code или ключ API платформы",
   "onboarding.kimi.existingKey":
