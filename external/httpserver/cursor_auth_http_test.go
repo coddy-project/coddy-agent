@@ -28,12 +28,14 @@ func fakeCursorServer(t *testing.T) (string, func(method, path, body string, wan
 	t.Setenv("HTTPS_PROXY", "http://inherited.invalid:8080")
 	t.Setenv("GLOBAL_AGENT_HTTPS_PROXY", "http://inherited.invalid:8080")
 	script := `#!/bin/sh
-case "$1" in
- login) [ "$NO_OPEN_BROWSER" = 1 ] && [ "$HTTPS_PROXY" = http://draft.invalid:8080 ] || exit 3
-   printf 'Waiting for browser authentication...\nOpen a browser and navigate to this link: https://cursor.com/loginDeepControl?challenge=fake&uuid=fake\n'
+	case "$1" in
+	 login) [ "$NO_OPEN_BROWSER" = 1 ] && [ "$HTTPS_PROXY" = http://draft.invalid:8080 ] || exit 3
+	   if [ -f "$FAKE_CURSOR_STATE.no-link" ]; then touch "$FAKE_CURSOR_STATE"; exit 0; fi
+	   printf 'Waiting for browser authentication...\nOpen a browser and navigate to this link: https://cursor.com/loginDeepControl?challenge=fake&uuid=fake\n'
    if [ -f "$FAKE_CURSOR_STATE.delay" ]; then sleep 5; fi
    touch "$FAKE_CURSOR_STATE" ;;
- status) [ "$2 $3" = '--format json' ] || exit 4
+	status) [ "$2 $3" = '--format json' ] || exit 4
+	   [ ! -f "$FAKE_CURSOR_STATE.status-fail" ] || exit 7
    if [ -f "$FAKE_CURSOR_STATE" ]; then result=true; else result=false; fi
    printf '{"isAuthenticated":%s,"message":"private account data","userInfo":{"email":"dev@example.test","userId":"private account data"}}\n' "$result" ;;
  logout) [ -z "$HTTPS_PROXY" ] && [ -z "$https_proxy" ] && [ -z "$GLOBAL_AGENT_HTTPS_PROXY" ] || exit 5
@@ -159,6 +161,58 @@ func TestCursorCancelLogin(t *testing.T) {
 	}
 	if out = request("GET", "/coddy/providers/saved/usage", "", 200); out["unsupported"] != true {
 		t.Fatal(out)
+	}
+}
+
+func TestCursorLoginOutcomeReadyPrefersBufferedResult(t *testing.T) {
+	result := make(chan cursorLoginOutcome, 1)
+	want := cursorLoginOutcome{status: "failed", errorMessage: "login failed", responseErr: os.ErrPermission}
+	result <- want
+
+	got, ready := cursorLoginOutcomeReady(result)
+	if !ready || got.status != want.status || got.errorMessage != want.errorMessage || got.responseErr != want.responseErr {
+		t.Fatalf("ready login outcome = (%+v, %t), want (%+v, true)", got, ready, want)
+	}
+
+	if _, ready := cursorLoginOutcomeReady(result); ready {
+		t.Fatal("consumed login outcome was reported ready twice")
+	}
+}
+
+func TestCursorLoginCompletesWithoutVerificationLink(t *testing.T) {
+	dir, request := fakeCursorServer(t)
+	if err := os.WriteFile(filepath.Join(dir, "signed-in.no-link"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	out := request("POST", testCursorAuthBase+"/device", testCursorAuthBody, 200)
+	if out["status"] != "completed" || out["connected"] != true || out["email"] != "dev@example.test" {
+		t.Fatalf("login result = %v", out)
+	}
+	if out["verification_url"] != nil {
+		t.Fatalf("unexpected verification URL in completed login: %v", out)
+	}
+}
+
+func TestCursorLoginStatusFailureCanFollowSuccessfulCLIAuthentication(t *testing.T) {
+	dir, request := fakeCursorServer(t)
+	if err := os.WriteFile(filepath.Join(dir, "signed-in.no-link"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "signed-in.status-fail"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	out := request("POST", testCursorAuthBase+"/device", testCursorAuthBody, http.StatusOK)
+	if out["status"] != "completed" || out["connected"] != false || !strings.Contains(out["error"].(string), "login succeeded") {
+		t.Fatalf("login and status outcome = %v", out)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "signed-in")); err != nil {
+		t.Fatalf("fake CLI did not retain the successful login: %v", err)
+	}
+	if err := os.Remove(filepath.Join(dir, "signed-in.status-fail")); err != nil {
+		t.Fatal(err)
+	}
+	if out := request("GET", testCursorAuthBase, "", http.StatusOK); out["connected"] != true {
+		t.Fatalf("account status after successful CLI login = %v", out)
 	}
 }
 

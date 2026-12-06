@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"time"
@@ -27,6 +28,23 @@ func (s *Server) registerCursorAuthRoutes() {
 type cursorLoginAttempt struct {
 	*codexAuthLoginAttempt
 	done chan struct{}
+}
+
+type cursorLoginOutcome struct {
+	status       string
+	connected    bool
+	email        string
+	errorMessage string
+	responseErr  error
+}
+
+func cursorLoginOutcomeReady(result <-chan cursorLoginOutcome) (cursorLoginOutcome, bool) {
+	select {
+	case outcome := <-result:
+		return outcome, true
+	default:
+		return cursorLoginOutcome{}, false
+	}
 }
 
 func (s *Server) resolveCursorAuth(w http.ResponseWriter, r *http.Request) (string, config.ProviderConfig, bool) {
@@ -163,7 +181,7 @@ func (s *Server) cursorLoginPost(w http.ResponseWriter, r *http.Request) {
 	}
 	s.cursorAuthActive = a
 	link := make(chan string, 1)
-	result := make(chan error, 1)
+	result := make(chan cursorLoginOutcome, 1)
 	go func() {
 		defer close(a.done)
 		defer cancel()
@@ -176,32 +194,35 @@ func (s *Server) cursorLoginPost(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		}}
-		err := runCursorCommand(ctx, p, out, "login")
-		var email string
-		if err == nil {
+		loginErr := runCursorCommand(ctx, p, out, "login")
+		outcome := cursorLoginOutcome{}
+		if ctx.Err() != nil {
+			outcome = cursorLoginOutcome{status: "failed", errorMessage: "sign-in with Cursor was canceled or expired", responseErr: errors.New("sign-in with Cursor was canceled or expired")}
+		} else if loginErr != nil {
+			outcome = cursorLoginOutcome{status: "failed", errorMessage: loginErr.Error(), responseErr: loginErr}
+		} else {
+			s.cursorCredentialChanged(name)
 			statusCtx, statusCancel := context.WithTimeout(ctx, cursorCommandTimeout)
 			var connected bool
-			connected, email, err = cursorAccount(statusCtx, p)
+			var email string
+			connected, email, loginErr = cursorAccount(statusCtx, p)
 			statusCancel()
-			if err == nil && !connected {
-				err = errors.New("authentication did not complete in Cursor CLI")
+			switch {
+			case ctx.Err() != nil:
+				outcome = cursorLoginOutcome{status: "failed", errorMessage: "sign-in with Cursor was canceled or expired", responseErr: errors.New("sign-in with Cursor was canceled or expired")}
+			case loginErr != nil:
+				outcome = cursorLoginOutcome{status: "completed", errorMessage: fmt.Sprintf("Cursor CLI login succeeded, but account status could not be verified: %v", loginErr)}
+			case !connected:
+				err := errors.New("authentication did not complete in Cursor CLI")
+				outcome = cursorLoginOutcome{status: "failed", errorMessage: err.Error(), responseErr: err}
+			default:
+				outcome = cursorLoginOutcome{status: "completed", connected: true, email: email}
 			}
 		}
 		s.codexAuthMu.Lock()
-		switch {
-		case ctx.Err() != nil:
-			err = errors.New("sign-in with Cursor was canceled or expired")
-			a.Status, a.Error = "failed", err.Error()
-		case err != nil:
-			a.Status, a.Error = "failed", err.Error()
-		default:
-			a.Status, a.Connected, a.CursorEmail = "completed", true, email
-		}
+		a.Status, a.Connected, a.CursorEmail, a.Error = outcome.status, outcome.connected, outcome.email, outcome.errorMessage
 		s.codexAuthMu.Unlock()
-		if err == nil {
-			s.cursorCredentialChanged(name)
-		}
-		result <- err
+		result <- outcome
 	}()
 	s.cursorAuthOpMu.Unlock()
 	w.Header().Set("Cache-Control", "no-store")
@@ -210,19 +231,29 @@ func (s *Server) cursorLoginPost(w http.ResponseWriter, r *http.Request) {
 	writeLink := func(u string) {
 		writeCodexAuthJSON(w, 200, cursorLoginResponse{OK: true, codexAuthLoginResponse: codexAuthLoginResponse{LoginID: id, VerificationURL: u, Status: "pending"}})
 	}
+	writeOutcome := func(outcome cursorLoginOutcome) {
+		if outcome.responseErr != nil {
+			writeCoddyConfigErr(w, 502, outcome.responseErr.Error())
+			return
+		}
+		reply := cursorLoginResponse{
+			OK:    true,
+			Email: outcome.email,
+			codexAuthLoginResponse: codexAuthLoginResponse{
+				LoginID: id, Status: outcome.status, Connected: outcome.connected, Error: outcome.errorMessage,
+			},
+		}
+		writeCodexAuthJSON(w, http.StatusOK, reply)
+	}
 	select {
 	case u := <-link:
-		writeLink(u)
-	case err := <-result:
-		select {
-		case u := <-link:
+		if outcome, ready := cursorLoginOutcomeReady(result); ready {
+			writeOutcome(outcome)
+		} else {
 			writeLink(u)
-		default:
-			if err == nil {
-				err = errors.New("no sign-in link returned by Cursor CLI; check status")
-			}
-			writeCoddyConfigErr(w, 502, err.Error())
 		}
+	case outcome := <-result:
+		writeOutcome(outcome)
 	case <-r.Context().Done():
 		cancel()
 	case <-timer.C:

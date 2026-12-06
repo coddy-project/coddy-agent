@@ -52,64 +52,120 @@ export function CursorAuthField(props: {
   const [login, setLogin] = useState<Login | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const [statusRefresh, setStatusRefresh] = useState(0);
   const generation = useRef(0);
-  const queryRef = useRef(query);
-  queryRef.current = query;
+  const statusRequest = useRef(0);
+  const statusIdentity = useRef({ name, endpoint });
   const onConnectedChange = props.onConnectedChange;
   useLayoutEffect(
     () => onConnectedChange?.(connected),
     [connected, onConnectedChange],
   );
   useEffect(() => {
-    const mine = ++generation.current;
+    const identityChanged =
+      statusIdentity.current.name !== name ||
+      statusIdentity.current.endpoint !== endpoint;
+    if (identityChanged) {
+      statusIdentity.current = { name, endpoint };
+      generation.current++;
+      setConnected(false);
+      setEmail("");
+      setLogin(null);
+      setError("");
+    }
+    const mine = ++statusRequest.current;
+    const authGeneration = generation.current;
+    const loginID = login?.login_id;
     const controller = new AbortController();
-    setConnected(false);
-    setEmail("");
-    setLogin(null);
-    setError("");
-    if (name)
-      void fetch(endpoint + queryRef.current, { signal: controller.signal })
+    const timer = setTimeout(() => {
+      if (!name) return;
+      void fetch(endpoint + query, { signal: controller.signal })
         .then(read<{ connected: boolean; email?: string }>)
         .then((status) => {
-          if (mine === generation.current) {
+          if (
+            mine === statusRequest.current &&
+            authGeneration === generation.current &&
+            !loginID
+          ) {
             setConnected(status.connected);
             setEmail(status.connected ? status.email || "" : "");
+            if (status.connected) setError("");
           }
         })
         .catch((err: unknown) => {
-          if (!controller.signal.aborted && mine === generation.current)
+          if (
+            !controller.signal.aborted &&
+            mine === statusRequest.current &&
+            authGeneration === generation.current &&
+            !loginID
+          )
             setError(err instanceof Error ? err.message : String(err));
         });
+    }, 180);
     return () => {
       controller.abort();
-      generation.current++;
+      clearTimeout(timer);
+      if (mine === statusRequest.current) statusRequest.current++;
     };
-  }, [name, endpoint]);
+  }, [name, endpoint, query, login?.login_id, statusRefresh]);
 
   useEffect(() => {
     if (!login?.login_id || login.status !== "pending") return;
     const controller = new AbortController();
     const mine = generation.current;
     let timer: ReturnType<typeof setTimeout>;
+    let failures = 0;
     const poll = async () => {
       try {
-        const next = await fetch(
+        const response = await fetch(
           `${endpoint}/device/${encodeURIComponent(login.login_id!)}`,
           { signal: controller.signal },
-        ).then(read<Login>);
+        );
+        if (!response.ok) {
+          const message = await responseError(response);
+          if (response.status < 500) {
+            if (mine === generation.current) {
+              setLogin(null);
+              setError(message);
+              setStatusRefresh((refresh) => refresh + 1);
+            }
+            return;
+          }
+          throw new Error(message);
+        }
+        const next = (await response.json()) as Login;
         if (mine !== generation.current) return;
+        failures = 0;
+        setError("");
         if (next.status === "completed") {
-          setConnected(true);
-          setEmail(next.email || "");
+          setConnected(next.connected === true);
+          setEmail(next.connected ? next.email || "" : "");
           setLogin(null);
+          if (next.connected) setError("");
+          else {
+            setError(next.error || t("cursorAuth.failed"));
+            setStatusRefresh((refresh) => refresh + 1);
+          }
         } else if (next.status === "failed") {
           setLogin(null);
           setError(next.error || t("cursorAuth.failed"));
+          setStatusRefresh((refresh) => refresh + 1);
         } else timer = setTimeout(() => void poll(), 1000);
       } catch (err) {
         if (!controller.signal.aborted && mine === generation.current) {
-          setError(err instanceof Error ? err.message : String(err));
-          timer = setTimeout(() => void poll(), 2000);
+          const message = err instanceof Error ? err.message : String(err);
+          if (failures >= 4) {
+            setLogin(null);
+            setError(message);
+            setStatusRefresh((refresh) => refresh + 1);
+          } else {
+            failures++;
+            setError(message);
+            timer = setTimeout(
+              () => void poll(),
+              Math.min(1000 * 2 ** failures, 8000),
+            );
+          }
         }
       }
     };
@@ -134,17 +190,33 @@ export function CursorAuthField(props: {
         ),
       }).then(read<Login>);
       if (mine !== generation.current) return;
+      if (!next.login_id) throw new Error(t("cursorAuth.invalidLink"));
+      if (next.status === "completed") {
+        setConnected(next.connected === true);
+        setEmail(next.connected ? next.email || "" : "");
+        setLogin(null);
+        if (next.connected) setError("");
+        else {
+          setError(next.error || t("cursorAuth.failed"));
+          setStatusRefresh((refresh) => refresh + 1);
+        }
+        return;
+      }
+      if (next.status === "failed") {
+        setError(next.error || t("cursorAuth.failed"));
+        setStatusRefresh((refresh) => refresh + 1);
+        return;
+      }
       const url = new URL(next.verification_url || "");
-      if (
-        !next.login_id ||
-        url.protocol !== "https:" ||
-        url.hostname !== "cursor.com"
-      )
+      if (url.protocol !== "https:" || url.hostname !== "cursor.com")
         throw new Error(t("cursorAuth.invalidLink"));
       setLogin(next);
     } catch (err) {
-      if (mine === generation.current)
-        setError(err instanceof Error ? err.message : String(err));
+      if (mine === generation.current) {
+        const message = err instanceof Error ? err.message : String(err);
+        setError(message);
+        setStatusRefresh((refresh) => refresh + 1);
+      }
     } finally {
       if (mine === generation.current) setLoading(false);
     }
@@ -183,6 +255,7 @@ export function CursorAuthField(props: {
         if (next.connected) {
           setConnected(true);
           setEmail(next.email || "");
+          setError("");
         }
       }
     } catch (err) {
@@ -222,7 +295,7 @@ export function CursorAuthField(props: {
         />
       ) : null}
       {connected ? (
-        <p className="settings-muted" role="status">
+        <p className="provider-auth__caption" role="status">
           {email
             ? t("cursorAuth.signedInAs", { email })
             : t("cursorAuth.connected")}
@@ -231,7 +304,7 @@ export function CursorAuthField(props: {
       {login?.verification_url ? (
         <>
           <a
-            className="settings-btn"
+            className="settings-btn provider-auth__action"
             href={login.verification_url}
             target="_blank"
             rel="noopener noreferrer"
@@ -240,7 +313,7 @@ export function CursorAuthField(props: {
           </a>
           <button
             type="button"
-            className="settings-btn"
+            className="settings-btn provider-auth__action"
             disabled={loading}
             onClick={() => void cancel()}
           >
@@ -249,7 +322,7 @@ export function CursorAuthField(props: {
         </>
       ) : null}
       {!props.accountOnly && connected && !email ? (
-        <p className="settings-muted">{t("cursorUsage.noEmail")}</p>
+        <p className="provider-auth__caption">{t("cursorUsage.noEmail")}</p>
       ) : null}
       {!props.accountOnly && connected && email ? (
         <CursorTeamUsage
@@ -262,7 +335,7 @@ export function CursorAuthField(props: {
       {!props.accountOnly && connected ? (
         <button
           type="button"
-          className="settings-btn"
+          className="settings-btn provider-auth__action"
           disabled={loading}
           onClick={() => void signOut()}
         >
@@ -272,7 +345,7 @@ export function CursorAuthField(props: {
       {!props.hideAction && !connected && !pending ? (
         <button
           type="button"
-          className="settings-btn settings-btn-primary"
+          className="settings-btn settings-btn-primary provider-auth__action"
           disabled={!name}
           onClick={run}
         >

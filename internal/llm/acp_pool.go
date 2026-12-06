@@ -46,14 +46,15 @@ var proxyEnvNames = []string{"HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_p
 
 // acpSpec is everything that decides which agent process serves a call.
 type acpSpec struct {
-	name       string
-	command    string
-	args       []string
-	env        []string
-	dir        string
-	authMethod string
-	cursor     bool
-	idle       time.Duration
+	name                 string
+	command              string
+	args                 []string
+	env                  []string
+	dir                  string
+	authMethod           string
+	cursor               bool
+	cursorDefaultCommand bool
+	idle                 time.Duration
 	// sessionCWD is the folder ACP sessions are opened in when the call names
 	// none: acp.cwd, else the process's own working directory.
 	sessionCWD string
@@ -91,11 +92,12 @@ func resolveACPSpec(in ProviderInput, sessionID, workspace string) (acpSpec, err
 		return expandLeadingHome(s)
 	}
 	spec := acpSpec{
-		name:       in.Name,
-		command:    expand(strings.TrimSpace(c.Command)),
-		authMethod: strings.TrimSpace(c.AuthMethod),
-		cursor:     in.Type == config.CursorProviderType,
-		idle:       time.Duration(c.IdleTimeoutMS) * time.Millisecond,
+		name:                 in.Name,
+		command:              expand(strings.TrimSpace(c.Command)),
+		authMethod:           strings.TrimSpace(c.AuthMethod),
+		cursor:               in.Type == config.CursorProviderType,
+		cursorDefaultCommand: in.Type == config.CursorProviderType && in.cursorDefaultCommand,
+		idle:                 time.Duration(c.IdleTimeoutMS) * time.Millisecond,
 	}
 	if spec.idle <= 0 {
 		spec.idle = acpDefaultIdle
@@ -169,6 +171,9 @@ func resolveACPSpec(in ProviderInput, sessionID, workspace string) (acpSpec, err
 	write(spec.dir)
 	write(spec.authMethod)
 	write(in.ProxyURL)
+	if spec.cursor {
+		write("cursor-default-command=" + strconv.FormatBool(spec.cursorDefaultCommand))
+	}
 	for _, k := range keys {
 		write(k + "=" + overrides[k])
 	}

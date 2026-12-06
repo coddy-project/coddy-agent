@@ -16,10 +16,12 @@ func mergeCursorAuthOpenAPI(doc map[string]interface{}) {
 		"email":         map[string]string{"type": "string", "description": "Account email when the CLI reports it."},
 		"source":        map[string]interface{}{"type": "string", "enum": []string{"cli", "none"}},
 	})
-	schemas["CursorLoginStart"] = status([]string{"login_id", "verification_url", "status"}, map[string]interface{}{
+	schemas["CursorLoginStart"] = status([]string{"login_id", "status"}, map[string]interface{}{
 		"login_id":         text,
 		"verification_url": map[string]string{"type": "string", "format": "uri"},
-		"status":           map[string]interface{}{"type": "string", "enum": []string{"pending"}},
+		"status":           map[string]interface{}{"type": "string", "enum": []string{"pending", "completed"}},
+		"email":            text,
+		"error":            text,
 	})
 	schemas["CursorLoginStatus"] = status([]string{"status"}, map[string]interface{}{
 		"status": map[string]interface{}{"type": "string", "enum": []string{"pending", "completed", "failed"}},
@@ -41,7 +43,7 @@ func mergeCursorAuthOpenAPI(doc map[string]interface{}) {
 		"get":    op("getProviderCursorAuth", "Get Cursor CLI sign-in status", "Accepts a valid unsaved row name. Runs agent status --format json and returns the authentication boolean, its source, and the optional account email reported by the CLI. Never returns credentials.", "CursorAuthStatus", route, "502"),
 		"delete": op("deleteProviderCursorAuth", "Sign out of Cursor CLI", "Cancels a pending login, waits for the process to exit and runs agent logout. Other rows and terminal sessions using the same native CLI profile are also signed out. Environment-based keys are not removed.", "CursorAuthStatus", route, "502", "503"),
 	}
-	start := op("startProviderCursorLogin", "Start a Cursor CLI link sign-in", "Starts agent login without opening the server's browser. Open verification_url to authorize; there is no user code or callback to paste. The CLI owns credential storage. A new start cancels the previous Cursor attempt. Valid unsaved row names are accepted.", "CursorLoginStart", name, "415", "502", "503", "504")
+	start := op("startProviderCursorLogin", "Start a Cursor CLI link sign-in", "Starts agent login without opening the server's browser. When the CLI returns a verification_url, open it and poll with login_id; a CLI that completes without a link returns a completed status. If the CLI login succeeds but account status cannot be verified, the response is completed with connected false and an error. There is no user code or callback to paste. The CLI owns credential storage. A new start cancels the previous Cursor attempt. Valid unsaved row names are accepted.", "CursorLoginStart", name, "415", "502", "503", "504")
 	start["requestBody"] = map[string]interface{}{"required": false, "content": map[string]interface{}{"application/json": map[string]interface{}{"schema": map[string]interface{}{"type": "object", "properties": map[string]interface{}{"proxy": proxy}}}}}
 	paths[cursorAuthPath+"/device"] = map[string]interface{}{"post": start}
 	schemas["CursorTeamSpend"] = map[string]interface{}{"type": "object", "properties": map[string]interface{}{
@@ -55,7 +57,7 @@ func mergeCursorAuthOpenAPI(doc map[string]interface{}) {
 		"responses":   map[string]interface{}{"200": map[string]interface{}{"description": "Unsupported or the matching member's spending and reported limits.", "content": map[string]interface{}{"application/json": map[string]interface{}{"schema": map[string]interface{}{"type": "object", "properties": map[string]interface{}{"ok": map[string]string{"type": "boolean"}, "unsupported": map[string]string{"type": "boolean"}, "spending": map[string]interface{}{"allOf": []interface{}{map[string]string{"$ref": "#/components/schemas/CursorTeamSpend"}}, "nullable": true}}}}}}, "400": errorResponseRef(), "409": errorResponseRef(), "415": errorResponseRef(), "502": errorResponseRef()},
 	}}
 	paths[cursorAuthPath+"/device/{loginID}"] = map[string]interface{}{
-		"get":    op("getProviderCursorLogin", "Poll Cursor CLI sign-in", "Returns pending, completed or failed. The attempt must belong to this provider name.", "CursorLoginStatus", login, "404"),
+		"get":    op("getProviderCursorLogin", "Poll Cursor CLI sign-in", "Returns pending, completed or failed. A completed response can have connected false and an error when the CLI login succeeded but account status could not be verified. The attempt must belong to this provider name.", "CursorLoginStatus", login, "404"),
 		"delete": op("cancelProviderCursorLogin", "Cancel a pending Cursor CLI sign-in", "Stops the pending CLI process and returns failed with a cancellation message. A completed attempt is not signed out by this route.", "CursorLoginStatus", login, "404"),
 	}
 }

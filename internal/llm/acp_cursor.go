@@ -13,8 +13,16 @@ import (
 // cursorProvider uses the ACP provider's session and transport implementation.
 type cursorProvider struct{ *acpProvider }
 
+func normalizeCursorACPInput(in ProviderInput) ProviderInput {
+	if in.Type == config.CursorProviderType {
+		in.cursorDefaultCommand = config.CursorACPCommandDefaulted(in.ACP)
+		in.ACP = config.CursorACPConfig(in.ACP)
+	}
+	return in
+}
+
 func newCursorProvider(in ProviderInput) *cursorProvider {
-	in.ACP = config.CursorACPConfig(in.ACP)
+	in = normalizeCursorACPInput(in)
 	return &cursorProvider{newACPProvider(in)}
 }
 

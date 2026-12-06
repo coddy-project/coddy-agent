@@ -90,7 +90,7 @@ const (
 
 // ACPProviderConfig is the acp block of a provider row of type acp.
 type ACPProviderConfig struct {
-	// Command is the program that speaks ACP on stdio (PATH lookup); Args
+	// Command is the program that speaks ACP on stdio (looked up on Coddy's PATH); Args
 	// follow it.
 	Command string   `yaml:"command" json:"command"`
 	Args    []string `yaml:"args,omitempty" json:"args,omitempty"`
@@ -138,6 +138,12 @@ func CursorACPConfig(in *ACPProviderConfig) *ACPProviderConfig {
 		c.Modes.Ask = "ask"
 	}
 	return c
+}
+
+// CursorACPCommandDefaulted reports whether the configured block omitted its
+// command. Call it before CursorACPConfig applies the default.
+func CursorACPCommandDefaulted(c *ACPProviderConfig) bool {
+	return c == nil || strings.TrimSpace(c.Command) == ""
 }
 
 // ACP process sharing values.

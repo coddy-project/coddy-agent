@@ -369,15 +369,14 @@ export function overrideTexts(
     ) {
       return false;
     }
-    // The acp block is the agent an acp row runs: no other type reads it,
-    // and an acp row reads no endpoint or key of its own. The fields inside
-    // the block see the block as their parent, not the row, so only the
-    // block itself is decided by the row's type.
+    // Cursor runs ACP internally but exposes its dedicated account settings,
+    // not the generic ACP agent controls. Fields inside the block see the
+    // block as their parent, so only the block itself is decided by row type.
     if (path.startsWith("acp.")) {
       return null;
     }
     if (path === "acp") {
-      if (providerType !== "acp" && providerType !== "cursor") {
+      if (providerType !== "acp") {
         return false;
       }
     } else if (

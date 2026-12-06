@@ -17,7 +17,8 @@ export const messagesEn: Record<string, string> = {
     "Team spending is unavailable for this row. Save a Cursor row with an Admin key to enable it.",
   "cursorUsage.notFound":
     "This account was not found in the team spending result.",
-  "cursorUsage.noLimits": "No spending limits were reported.",
+  "cursorUsage.noLimits":
+    "Cursor did not report complete spending-limit information. Missing fields are not evidence of unlimited spending.",
   "cursorUsage.spend": "On-demand spend: {value}",
   "cursorUsage.included": "Included spend: {value}",
   "cursorUsage.total": "Total spend: {value}",

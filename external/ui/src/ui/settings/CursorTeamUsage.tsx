@@ -98,7 +98,7 @@ export function CursorTeamUsage({
                   <p key={key}>{t(key, { value: currency.format(value) })}</p>
                 ) : null,
               )}
-              {spend.monthlyLimitDollars == null &&
+              {spend.monthlyLimitDollars == null ||
               spend.hardLimitOverrideDollars == null ? (
                 <p>{t("cursorUsage.noLimits")}</p>
               ) : null}

@@ -95,7 +95,7 @@ func ListModels(ctx context.Context, in ProviderInput) ([]ModelEntry, error) {
 	}
 	if in.Type == "acp" || in.Type == config.CursorProviderType {
 		if in.Type == config.CursorProviderType {
-			in.ACP = config.CursorACPConfig(in.ACP)
+			in = normalizeCursorACPInput(in)
 		}
 		ctx, cancel := context.WithTimeout(ctx, acpStartTimeout)
 		defer cancel()

@@ -44,7 +44,7 @@ func cursorACPRow(t *testing.T, script acptest.Script) (ProviderInput, string) {
 
 func TestACPCursorProcessKeyIsSeparateFromPlainACP(t *testing.T) {
 	in, _ := cursorACPRow(t, acptest.Script{})
-	in.ACP = config.CursorACPConfig(in.ACP)
+	in = normalizeCursorACPInput(in)
 	cursor, err := resolveACPSpec(in, "s1", "")
 	if err != nil {
 		t.Fatal(err)

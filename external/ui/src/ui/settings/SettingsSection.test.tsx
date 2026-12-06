@@ -746,6 +746,23 @@ test("Other provider types do not show the ACP agent block", async () => {
   expect(screen.queryByText("ACP agent")).toBeNull();
 });
 
+test("Cursor provider does not show the generic ACP agent block", async () => {
+  render(
+    <Harness
+      provider={{
+        name: "cursor",
+        type: "cursor",
+        acp: { command: "agent", args: ["acp"] },
+      }}
+    />,
+  );
+  fireEvent.click(screen.getByTestId("settings-master-item-0"));
+
+  expect(await screen.findByText("Cursor account")).toBeInTheDocument();
+  expect(screen.queryByLabelText("Command")).toBeNull();
+  expect(screen.queryByText("ACP agent")).toBeNull();
+});
+
 test("Cursor account sign-in uses the current unsaved proxy in Settings", async () => {
   const fetchMock = vi.fn(
     async (input: RequestInfo | URL, init?: RequestInit) => {

@@ -2042,7 +2042,7 @@ func acpModelOffered(st acpSessionState, id string) bool {
 // this model and offers no such option yields an empty slice.
 func ACPThoughtLevels(ctx context.Context, in ProviderInput, modelID string) ([]string, error) {
 	if in.Type == config.CursorProviderType {
-		in.ACP = config.CursorACPConfig(in.ACP)
+		in = normalizeCursorACPInput(in)
 	}
 	spec, err := resolveACPSpec(in, "", "")
 	if err != nil {

@@ -167,11 +167,15 @@ models:
   - model: cursor/default
 ```
 
-The Cursor preset in the web UI and console creates a Cursor provider row. Existing `type: acp` rows continue to use standard ACP; a command or authentication method does not turn one into a Cursor provider. Settings shows the CLI connection status and offers sign-out. Sign-out runs `agent logout` and affects every row and terminal using the same native CLI profile. Coddy does not read or copy Cursor credentials.
+The Cursor preset in the web UI and console creates a Cursor provider row. Existing `type: acp` rows continue to use standard ACP; a command or authentication method does not turn one into a Cursor provider. Settings shows a compact Cursor account control, not the generic ACP agent block. It shows the CLI connection status and offers sign-in and sign-out. Sign-out runs `agent logout` and affects every row and terminal using the same native CLI profile. Coddy does not read or copy Cursor credentials. If `agent login` succeeds but `agent status` cannot confirm the account, the sign-in result is completed with `connected:false` and an error; Coddy does not assume the account is connected.
 
-![Cursor provider settings showing a team member's sample spending and limits](../assets/acp-provider/cursor-team-spending-dark-1280.png)
+![Cursor provider settings](../assets/acp-provider/cursor-provider-settings-dark-1280.png)
 
-*Cursor team member spending in Settings, shown with sample account data.*
+*The Cursor account field uses the shared compact provider-auth controls.*
+
+![Cursor provider settings showing sample team spending without all limit fields](../assets/acp-provider/cursor-team-spending-partial-dark-1280.png)
+
+*When Cursor omits limit fields, Coddy marks the data as incomplete rather than implying unlimited spending.*
 
 Settings and onboarding list models through `agent models`, retaining bracketed IDs returned by the CLI. The CLI does not enumerate parameter values; enter supported overrides in the model ID. Personal CLI quota is not reported. For a saved Cursor row, **Check team spending** explicitly requests the signed-in member's spending using a separate `NAME_CURSOR_ADMIN_API_KEY` on the server and the saved proxy. For CLI sign-in, status, sign-out and model discovery, explicit proxy URLs must use HTTP or HTTPS.
 

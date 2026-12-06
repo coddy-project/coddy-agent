@@ -14,7 +14,8 @@ export const messagesRu: Record<string, string> = {
   "cursorUsage.unsupported":
     "Расходы команды для этой строки недоступны. Сохраните строку Cursor и задайте ключ администратора.",
   "cursorUsage.notFound": "Этот аккаунт не найден в отчёте о расходах команды.",
-  "cursorUsage.noLimits": "В отчёте нет данных о лимитах расходов.",
+  "cursorUsage.noLimits":
+    "Cursor не сообщил все поля лимитов расходов. Это не подтверждает, что лимиты отсутствуют.",
   "cursorUsage.spend": "Расходы сверх подписки: {value}",
   "cursorUsage.included": "Расходы в рамках подписки: {value}",
   "cursorUsage.total": "Общие расходы: {value}",

@@ -130,11 +130,24 @@ type acpProcess struct {
 
 // startACPProcess spawns the agent of spec and runs the handshake under ctx:
 // initialize, then authenticate when the spec names a method.
+func acpExecutableName(command string, cursorDefaultCommand bool, lookPath func(string) (string, error)) string {
+	if !cursorDefaultCommand || command != "agent" {
+		return command
+	}
+	if _, err := lookPath(command); !errors.Is(err, exec.ErrNotFound) {
+		return command
+	}
+	if path, err := lookPath("cursor-agent"); err == nil {
+		return path
+	}
+	return command
+}
+
 func startACPProcess(ctx context.Context, spec acpSpec, log *slog.Logger) (*acpProcess, error) {
 	if log == nil {
 		log = slog.Default()
 	}
-	cmd := exec.Command(spec.command, spec.args...)
+	cmd := exec.Command(acpExecutableName(spec.command, spec.cursorDefaultCommand, exec.LookPath), spec.args...)
 	cmd.Env = spec.env
 	cmd.Dir = spec.dir
 	platform.DetachProcessGroup(cmd)

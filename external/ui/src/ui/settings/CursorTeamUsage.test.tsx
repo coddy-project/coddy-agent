@@ -14,7 +14,7 @@ test.each([
   ],
   [
     { ok: true, spending: { spendCents: 0 } },
-    "No spending limits were reported.",
+    "Cursor did not report complete spending-limit information. Missing fields are not evidence of unlimited spending.",
   ],
 ])(
   "explicit spending check distinguishes unsupported and no reported limit",
@@ -44,3 +44,31 @@ test.each([
     );
   },
 );
+
+test("a missing limit field is called out when another limit is present", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify({
+            ok: true,
+            spending: { monthlyLimitDollars: 100 },
+          }),
+          { status: 200 },
+        ),
+    ),
+  );
+  render(
+    <CursorTeamUsage
+      endpoint="/coddy/providers/work/cursor-auth"
+      email="dev@example.test"
+    />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Check team spending" }));
+  expect(
+    await screen.findByText(
+      "Cursor did not report complete spending-limit information. Missing fields are not evidence of unlimited spending.",
+    ),
+  ).toBeInTheDocument();
+});
