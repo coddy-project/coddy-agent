@@ -205,6 +205,7 @@ func restorePersistedNonMessageFields(st *State, snap *LoadedSnapshot) {
 	st.SetTagsWithoutPersist(snap.Meta.Tags)
 	st.SetArchivedWithoutPersist(snap.Meta.Archived, snap.Meta.ArchivedAt)
 	st.SetOriginWithoutPersist(snap.Meta.Origin)
+	st.setHTTPWakeProfile(snap.Meta.HTTPWakeProfile)
 	st.SetPinnedWithoutPersist(snap.Meta.Pinned, snap.Meta.PinnedAt, snap.Meta.PinnedRank)
 	st.RestoreHookContextWithoutPersist(snap.Meta.HookContext)
 	st.SetPlanWithoutPersist(snap.Plan)

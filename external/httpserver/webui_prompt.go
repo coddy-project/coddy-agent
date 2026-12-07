@@ -5,6 +5,9 @@ package httpserver
 import (
 	"encoding/json"
 	"strings"
+
+	"github.com/EvilFreelancer/coddy-agent/internal/gitws"
+	"github.com/EvilFreelancer/coddy-agent/internal/session"
 )
 
 // What the bundled web UI tells the model about answering into it. The SPA
@@ -19,6 +22,7 @@ import (
 // (docs/surfaces/web-ui.md, "Diagrams and formulas"). Without being told, a
 // model reaches for an ASCII drawing or a table where a diagram would do.
 //
+// An HTTP wake rebuilds this block from the last HTTP agent turn's profile.
 // A turn from another surface on the same session carries a different prompt
 // prefix and cannot reuse this one's cached prefix: the deliberate cost of
 // letting each surface speak for itself.
@@ -38,26 +42,50 @@ const webUISurfacePrompt = "## Answering in the Coddy web UI\n\n" +
 const webUIWorktreePrompt = "## Working in a git worktree\n\n" +
 	"The web UI's Worktree option is active. Do all implementation work in a dedicated git worktree on a separate feature branch. If the session is not already in that worktree, call `worktree_open` with the feature branch before editing. Do not create or switch branches in the main checkout. Creating and switching branches there is allowed only when the checkbox is off."
 
-// surfacePromptFromHTTP returns the surface system prompt a request's metadata
-// asks for, or "" when it names no surface this server knows.
-func surfacePromptFromHTTP(raw json.RawMessage) string {
-	if len(raw) == 0 {
-		return ""
-	}
+// httpWakeProfileFromMetadata accepts only the bundled UI's rendering profile.
+// An absent, unknown or malformed surface selects the neutral API profile.
+func httpWakeProfileFromMetadata(raw json.RawMessage) session.HTTPWakeProfile {
 	var m struct {
 		Surface  string `json:"surface"`
 		Worktree bool   `json:"worktree"`
 	}
-	if err := json.Unmarshal(raw, &m); err != nil {
+	if json.Unmarshal(raw, &m) == nil && strings.EqualFold(strings.TrimSpace(m.Surface), webUISurface) {
+		return session.HTTPWakeProfile{WebUI: true, Worktree: m.Worktree}
+	}
+	return session.HTTPWakeProfile{}
+}
+
+func httpSurfacePrompt(profile session.HTTPWakeProfile, cwd string) string {
+	if !profile.WebUI {
 		return ""
 	}
-	if strings.EqualFold(strings.TrimSpace(m.Surface), webUISurface) {
-		if m.Worktree {
+	// The workspace can move after the user turn, and the built-in Git
+	// backend cannot open a worktree. The preference grants no capability.
+	if profile.Worktree && cwd != "" {
+		canUseWorktree := false
+		if gitws.GitAvailable() {
+			canUseWorktree = gitws.IsRepo(cwd)
+		} else {
+			info := gitws.Describe(cwd)
+			canUseWorktree = info.IsGitRepo && info.IsWorktree
+		}
+		if canUseWorktree {
 			return webUISurfacePrompt + "\n\n" + webUIWorktreePrompt
 		}
-		return webUISurfacePrompt
 	}
-	return ""
+	return webUISurfacePrompt
+}
+
+func httpPromptRunOpts(raw json.RawMessage, cwd string) *session.PromptRunOpts {
+	profile := httpWakeProfileFromMetadata(raw)
+	return &session.PromptRunOpts{
+		SkipTurnLock:        true,
+		StatisticsSource:    statisticsSourceFromHTTP(raw),
+		SurfaceSystemPrompt: httpSurfacePrompt(profile, cwd),
+		HTTPWakeProfile:     &profile,
+		Lang:                langFromHTTP(raw),
+		ImageGeneration:     imageGenerationFromHTTP(raw),
+	}
 }
 
 // langFromHTTP is the language a request's metadata names for the turn

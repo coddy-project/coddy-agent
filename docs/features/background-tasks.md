@@ -47,6 +47,10 @@ Every process that runs turns attaches one waker to its task pool, under one **k
 
 ### What the woken turn looks like
 
+When the HTTP server runs a woken turn, it uses the formatting instructions of the most recent user turn that ran the agent over HTTP. If that turn came from the web UI, the wake keeps the instructions for diagrams and formulas. If the last turn requested worktree mode, the server also includes the worktree instruction when the agent's folder is already in a linked worktree or Git can open one there. After a neutral API turn, a remote console turn or a direct HTTP plan run, the server no longer adds these instructions on wake. Settings and goal commands that only return a notice leave the choice alone. Sessions saved before Coddy recorded this preference use the plain prompt. A wake does not reuse the tab the user wrote from in Coddy for Browser.
+
+The wake checks the same workspace the agent uses. A workspace change made by another process does not move a session the HTTP server already holds in memory; when the server reloads the session from disk, it uses the saved workspace if that folder still exists.
+
 The woken turn starts from a plain statement of the outcome, which is what the model reads: every task with its id, status, label, exit code, runtime and any error, the tool that has the detail (`background_output`), and the reminder that a task which failed, timed out or was stopped did not succeed. For a subagent run that did not finish it also names the `spawn_agent` call with `resume` that continues the same child ([Resuming a run](subagents.md#resuming-a-run)).
 
 Nobody typed that message, and no surface shows it as if somebody had. The first message of a woken turn is persisted with a marker - `background_wake` in `messages.json` and in `GET /coddy/sessions/{id}/messages`, the tasks with their outcome - and the turn opens with a `background_wake` session update before the message is written, so a client that reloads between the two sees the wake once. As the turn begins, the pool marks its tasks as having woken the agent (`woke_agent` on the task row, kept in the task's record).

@@ -267,6 +267,8 @@ type State struct {
 	// Origin names the surface that started the session; see SessionMeta.Origin.
 	Origin string
 
+	httpWakeProfile HTTPWakeProfile
+
 	// Pinned keeps the session at the top of every listing; PinnedAt records
 	// the moment it was pinned, and PinnedRank the place the operator dragged
 	// it to among the other pins (lower is higher up; 0 means never placed).
@@ -1885,6 +1887,35 @@ func (s *State) ClearPendingPlanContext() {
 	s.mu.Unlock()
 	if dir != "" {
 		_ = ClearPendingPlanContext(dir)
+	}
+}
+
+// HTTPWakeProfile is the server-owned rendering profile of the last admitted
+// HTTP agent turn. It records no request text, browser context or permissions.
+// A zero value also represents a bundle written before profiles were saved.
+type HTTPWakeProfile struct {
+	WebUI    bool `json:"webUI,omitempty"`
+	Worktree bool `json:"worktree,omitempty"`
+}
+
+// HTTPWakeProfile returns the saved profile for a wake hosted by HTTP.
+func (s *State) HTTPWakeProfile() HTTPWakeProfile {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.httpWakeProfile
+}
+
+func (s *State) setHTTPWakeProfile(profile HTTPWakeProfile) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.httpWakeProfile = profile
+}
+
+// rememberHTTPWakeProfile runs under the prompt turn lock. The regular turn
+// writes the profile with its messages and activity.
+func (s *State) rememberHTTPWakeProfile(profile *HTTPWakeProfile) {
+	if profile != nil {
+		s.setHTTPWakeProfile(*profile)
 	}
 }
 

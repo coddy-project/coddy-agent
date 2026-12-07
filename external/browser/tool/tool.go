@@ -96,13 +96,6 @@ func selectionPath(env *tooling.Env) string {
 	return filepath.Join(env.SessionDir, browser.SelectionFile)
 }
 
-// panelTab is the tab the person wrote from in the side panel, for a call of
-// that turn that names none and resolves to the browser the tab is in; 0
-// otherwise.
-func panelTab(env *tooling.Env, browserName string) int {
-	return browser.PanelTabOf(env.SessionDir, browserName)
-}
-
 func execute(ctx context.Context, cfg *config.Config, input string, env *tooling.Env) (string, error) {
 	if env == nil || env.SessionID == "" {
 		return "", errors.New("the browser tool needs a session")
@@ -134,7 +127,7 @@ func execute(ctx context.Context, cfg *config.Config, input string, env *tooling
 		a.Params = make(map[string]any)
 	}
 	if a.TabID == 0 {
-		a.TabID = panelTab(env, a.BrowserID)
+		a.TabID = browser.PanelTabForTurn(ctx, env.SessionDir, a.BrowserID)
 	}
 	params, err := json.Marshal(a.Params)
 	if err != nil {

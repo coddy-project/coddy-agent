@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/EvilFreelancer/coddy-agent/internal/acp"
+	"github.com/EvilFreelancer/coddy-agent/external/browser"
 	"github.com/EvilFreelancer/coddy-agent/internal/agent"
 	"github.com/EvilFreelancer/coddy-agent/internal/bgtask"
 )
@@ -59,14 +59,10 @@ func (s *Server) RunBackgroundWake(ctx context.Context, wake agent.Wake) (bool, 
 		return true, nil
 	}
 	sessionID := strings.TrimSpace(wake.SessionID)
-	if s.mgr.SessionByID(sessionID) == nil {
-		if _, err := s.mgr.HandleSessionLoad(ctx, acp.SessionLoadParams{
-			SessionID: sessionID,
-		}); err != nil {
-			return true, err
-		}
+	st, err := s.mgr.LoadHTTPSession(ctx, sessionID)
+	if err != nil {
+		return true, err
 	}
-	st := s.mgr.SessionByID(sessionID)
 	if st == nil {
 		return true, fmt.Errorf("background wake: session %s is not live", sessionID)
 	}
@@ -77,14 +73,18 @@ func (s *Server) RunBackgroundWake(ctx context.Context, wake agent.Wake) (bool, 
 	defer unlock()
 	s.bgWG.Add(1)
 	defer s.bgWG.Done()
+	cfg := s.activeCfg()
+	sessionDir := strings.TrimSpace(st.GetPersistedSessionDir())
 	rel := s.beginComposerRelay(sessionID)
 	defer s.endComposerRelay(sessionID, rel)
-	bridge := NewWakeRelaySender(s.activeCfg(), rel, st.GetMode())
-	bridge.SetSessionDir(strings.TrimSpace(st.GetPersistedSessionDir()))
+	bridge := NewWakeRelaySender(cfg, rel, st.GetMode())
+	bridge.SetSessionDir(sessionDir)
 	defer func() { _ = bridge.FinishStream() }()
 	opts := wake.RunOpts()
 	opts.SkipTurnLock = true
-	_, err = s.mgr.HandleSessionPromptWithSender(ctx, wake.PromptParams(), bridge, opts)
+	opts.SurfaceSystemPrompt = httpSurfacePrompt(st.HTTPWakeProfile(), st.GetCWD())
+	// Queued follow-ups share this admission and have no panel metadata either.
+	_, err = s.mgr.HandleSessionPromptWithSender(browser.WithoutPanelTab(ctx), wake.PromptParams(), bridge, opts)
 	return true, err
 }
 
