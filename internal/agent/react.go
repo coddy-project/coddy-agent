@@ -328,7 +328,10 @@ func (a *Agent) Run(ctx context.Context, prompt []acp.ContentBlock) (turnStop st
 	userText := contentBlocksToText(prompt)
 	a.publishExtensionEvent("message.user_received", map[string]any{"session_id": a.state.GetID(), "bytes": len(userText)})
 
-	userTurn := a.subagent == nil
+	cacheTurnKind := llm.RequestTurnAuxiliary
+	if a.subagent == nil {
+		cacheTurnKind = llm.RequestTurnUser
+	}
 	if queued, batch := session.TakeQueuedPromptBatch(ctx, a.state.GetID()); batch {
 		if !session.BeginQueuedPromptRead(ctx, a.state.GetID()) {
 			return string(acp.StopReasonCancelled), nil
@@ -413,8 +416,11 @@ func (a *Agent) Run(ctx context.Context, prompt []acp.ContentBlock) (turnStop st
 		// A goal turn the supervisor started opens with its marker the same way:
 		// the clients show a one-line row, never the instruction text.
 		goalTurn := a.takeTurnGoal()
-		userTurn = userTurn && wake == nil &&
-			(goalTurn == nil || goalTurn.Kind == acp.GoalTurnKickoff || goalTurn.Kind == acp.GoalTurnResume)
+		if goalTurn != nil && goalTurn.Kind != acp.GoalTurnKickoff && goalTurn.Kind != acp.GoalTurnResume {
+			cacheTurnKind = llm.RequestTurnAuxiliary
+		} else if wake != nil && cacheTurnKind == llm.RequestTurnUser {
+			cacheTurnKind = llm.RequestTurnBackgroundWake
+		}
 		if goalTurn != nil && goalTurn.Kind != acp.GoalTurnKickoff {
 			statistics.Background(ctx)
 		}
@@ -449,12 +455,12 @@ func (a *Agent) Run(ctx context.Context, prompt []acp.ContentBlock) (turnStop st
 		})
 	}
 	var cacheDiag *llm.CodexCacheDiagnostics
-	if st := sessionStatePtr(a.state); st != nil && userTurn {
-		cacheDiag = llm.BeginCodexCacheUserTurn(ctx, a.cacheLog, st.RuntimeID())
+	if st := sessionStatePtr(a.state); st != nil && cacheTurnKind != llm.RequestTurnAuxiliary {
+		cacheDiag = llm.BeginCodexCacheTurn(ctx, a.cacheLog, st.RuntimeID(), cacheTurnKind)
 		defer func() {
 			cancelled := ctx.Err() != nil || turnStop == string(acp.StopReasonCancelled)
 			if !llm.NoteRequestRunResult(ctx, cancelled, turnErr != nil) {
-				cacheDiag.EndUserTurn(cancelled, turnErr != nil)
+				cacheDiag.EndTurn(cancelled, turnErr != nil)
 			}
 		}()
 	} else {

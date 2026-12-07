@@ -146,11 +146,15 @@ func TestPromptCacheCodexDiagnosticWireIdentity(t *testing.T) {
 			writeCodexAuth(t, dir, auth)
 		}
 		logs.Reset()
-		d := BeginCodexCacheUserTurn(t.Context(), log, sessionID)
+		kind := RequestTurnUser
+		if i%2 != 0 {
+			kind = RequestTurnBackgroundWake
+		}
+		d := BeginCodexCacheTurn(t.Context(), log, sessionID, kind)
 		ctx, call := d.Begin(t.Context(), uint64(i+1), 0, 0, true)
 		_, err := provider.Complete(ctx, []Message{{Role: RoleUser, Content: "private-content"}}, nil)
 		call.Finish(err == nil)
-		d.EndUserTurn(false, err != nil)
+		d.EndTurn(false, err != nil)
 		if err != nil {
 			t.Fatalf("%s: %v", tc.name, err)
 		}
@@ -207,7 +211,7 @@ func TestPromptCacheCodexDiagnosticTurnFailures(t *testing.T) {
 			t.Cleanup(func() { codexBaselines.discard(sid) })
 			var logs bytes.Buffer
 			log := slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
-			begin := func() *CodexCacheDiagnostics { return BeginCodexCacheUserTurn(t.Context(), log, sid) }
+			begin := func() *CodexCacheDiagnostics { return BeginCodexCacheTurn(t.Context(), log, sid, RequestTurnUser) }
 			send := func(d *CodexCacheDiagnostics, id uint64, step, count int, normal, success, unreadable bool) gjson.Result {
 				t.Helper()
 				logs.Reset()
@@ -233,11 +237,11 @@ func TestPromptCacheCodexDiagnosticTurnFailures(t *testing.T) {
 			}
 			d := begin()
 			send(d, 1, 0, 1, true, true, false)
-			d.EndUserTurn(false, false)
+			d.EndTurn(false, false)
 
 			d = begin()
 			send(d, 2, 0, tc.sends, !tc.recovery, tc.success, tc.unreadable)
-			d.EndUserTurn(tc.cancelled, !tc.success)
+			d.EndTurn(tc.cancelled, !tc.success)
 			d = begin()
 			got := send(d, 3, 0, 1, true, true, false)
 			// No baseline from two user turns ago should leak across the failure.
@@ -245,11 +249,11 @@ func TestPromptCacheCodexDiagnosticTurnFailures(t *testing.T) {
 				t.Errorf("unexpected missing-baseline record: %s", got.Raw)
 			}
 			send(d, 4, 1, tc.sends, !tc.recovery, tc.success, tc.unreadable)
-			d.EndUserTurn(tc.cancelled, !tc.success)
+			d.EndTurn(tc.cancelled, !tc.success)
 
 			d = begin()
 			got = send(d, 5, 0, 1, true, true, false)
-			d.EndUserTurn(false, false)
+			d.EndTurn(false, false)
 			if got.Get("previous_call_id").Uint() != 3 || got.Get("first_diff").Int() != -1 {
 				t.Errorf("did not retain the last eligible request of the preceding turn: %s", got.Raw)
 			}

@@ -23,9 +23,9 @@ func TestPromptCacheCodexDiagnosticTurnsFeature(t *testing.T) {
 			msgs := []Message{{Role: RoleSystem, Content: "fixture instructions"}, {Role: RoleUser, Content: "first prompt"}}
 			tools := []ToolDefinition{{Name: "fixture_tool", InputSchema: map[string]any{"type": "object"}}}
 			var sends uint64
-			turn := func(steps int) error {
-				d := BeginCodexCacheUserTurn(t.Context(), slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})), sessionID)
-				defer d.EndUserTurn(false, false)
+			turn := func(steps int, kind RequestTurnKind) error {
+				d := BeginCodexCacheTurn(t.Context(), slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})), sessionID, kind)
+				defer d.EndTurn(false, false)
 				for step := range steps {
 					sends++
 					logs.Reset()
@@ -53,14 +53,15 @@ func TestPromptCacheCodexDiagnosticTurnsFeature(t *testing.T) {
 					return &http.Response{StatusCode: 200, Request: r, Body: io.NopCloser(&body)}, nil
 				})}
 			})
-			sc.When(`^the first user turn sends two requests$`, func() error { return turn(2) })
-			sc.When(`^a second user turn extends the conversation with the same instructions and tools$`, func() error {
-				msgs = append(msgs, Message{Role: RoleUser, Content: "second prompt"})
-				return turn(1)
+			sc.When(`^the first user turn sends two requests$`, func() error { return turn(2, RequestTurnUser) })
+			sc.When(`^a background wake extends the conversation with the same instructions and tools$`, func() error {
+				msgs = append(msgs, Message{Role: RoleUser, Content: "background task finished"})
+				return turn(1, RequestTurnBackgroundWake)
 			})
-			sc.Then(`^its first request reports the matching prefix against the last request of the first turn$`, func() error {
+			sc.Then(`^its first request reports a user-to-wake comparison against the last request of the first turn$`, func() error {
 				if current.Get("comparison_scope").Str != "turn" || current.Get("previous_call_id").Uint() != 2 ||
 					current.Get("comparison_scope").Str == prior.Get("comparison_scope").Str ||
+					current.Get("turn_kind").Str != "background_wake" || current.Get("previous_turn_kind").Str != "user" ||
 					current.Get("common_items").Int() != 3 || current.Get("first_diff").Int() != 3 ||
 					!current.Get("elapsed_ms").Exists() || current.Get("elapsed_ms").Int() < 0 ||
 					current.Get("leading_instructions_changed").Type != gjson.False || current.Get("tools_changed").Type != gjson.False {
@@ -68,23 +69,24 @@ func TestPromptCacheCodexDiagnosticTurnsFeature(t *testing.T) {
 				}
 				return nil
 			})
-			sc.When(`^the third user turn changes the leading developer message$`, func() error {
+			sc.When(`^the next user turn changes the leading developer message$`, func() error {
 				msgs[0].Content = "different instructions"
 				msgs = append(msgs, Message{Role: RoleUser, Content: "third prompt"})
-				return turn(1)
+				return turn(1, RequestTurnUser)
 			})
-			sc.Then(`^the diagnostic reports a change at the first input item, not in top-level instructions$`, func() error {
-				if current.Get("first_diff").Raw != "0" || current.Get("common_items").Raw != "0" ||
+			sc.Then(`^the wake-to-user comparison reports a change at the first input item, not in top-level instructions$`, func() error {
+				if current.Get("turn_kind").Str != "user" || current.Get("previous_turn_kind").Str != "background_wake" ||
+					current.Get("first_diff").Raw != "0" || current.Get("common_items").Raw != "0" ||
 					current.Get("leading_instructions_changed").Type != gjson.True || current.Get("instructions_changed").Type != gjson.False {
 					return fmt.Errorf("unexpected instruction change record: %s", current.Raw)
 				}
 				return nil
 			})
-			sc.When(`^the fourth user turn changes the tools and request options$`, func() error {
+			sc.When(`^another user turn changes the tools and request options$`, func() error {
 				tools[0].Description = "updated definition"
 				p.reasoningEffort = "high"
 				msgs = append(msgs, Message{Role: RoleUser, Content: "fourth prompt"})
-				return turn(1)
+				return turn(1, RequestTurnUser)
 			})
 			sc.Then(`^the diagnostic reports both changes separately from the input prefix$`, func() error {
 				if current.Get("tools_changed").Type != gjson.True || current.Get("options_changed").Type != gjson.True ||

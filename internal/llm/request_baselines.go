@@ -8,24 +8,33 @@ import (
 
 type requestTurnKey struct{}
 
+// RequestTurnKind identifies a main-session prompt eligible for cross-turn diagnostics.
+type RequestTurnKind string
+
+const (
+	RequestTurnAuxiliary      RequestTurnKind = ""
+	RequestTurnUser           RequestTurnKind = "user"
+	RequestTurnBackgroundWake RequestTurnKind = "background_wake"
+)
+
 type requestTurn struct {
-	user              bool
+	kind              RequestTurnKind
 	observer          requestTurnObserver
 	cancelled, failed bool
 }
 
 type requestTurnObserver interface {
-	EndUserTurn(cancelled, failed bool)
+	EndTurn(cancelled, failed bool)
 }
 
 // WithRequestTurn brackets a logical prompt. Sequential runs answering steer
 // messages share it; an after-turn prompt starts a new bracket. The manager
-// calls finish before releasing admission. Auxiliary prompts use user=false.
-func WithRequestTurn(ctx context.Context, user bool) (context.Context, func()) {
-	turn := &requestTurn{user: user}
+// calls finish before releasing admission.
+func WithRequestTurn(ctx context.Context, kind RequestTurnKind) (context.Context, func()) {
+	turn := &requestTurn{kind: kind}
 	return context.WithValue(ctx, requestTurnKey{}, turn), func() {
 		if turn.observer != nil {
-			turn.observer.EndUserTurn(turn.cancelled, turn.failed)
+			turn.observer.EndTurn(turn.cancelled, turn.failed)
 			turn.observer = nil
 		}
 	}

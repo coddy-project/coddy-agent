@@ -44,6 +44,7 @@ type codexWireBaseline struct {
 	scope  codexDigest
 	callID uint64
 	sentAt time.Time
+	kind   RequestTurnKind
 }
 
 var codexBaselines = requestBaselines[codexWireBaseline]{limit: codexDiagnosticMaxSessions}
@@ -55,9 +56,10 @@ var codexDiagnosticScopeKey = sync.OnceValue(func() codexDigest {
 })
 
 // CodexCacheDiagnostics observes one sequential main loop. Only the leased
-// user turn can compare to its predecessor and publish a snapshot for the next.
+// main turn can compare to its predecessor and publish a snapshot for the next.
 type CodexCacheDiagnostics struct {
 	log       *slog.Logger
+	kind      RequestTurnKind
 	previous  baselineResult[codexWireBaseline]
 	preceding baselineResult[codexWireBaseline]
 	latest    baselineResult[codexWireBaseline]
@@ -72,22 +74,24 @@ func NewCodexCacheDiagnostics(ctx context.Context, log *slog.Logger) *CodexCache
 	return &CodexCacheDiagnostics{log: log}
 }
 
-// BeginCodexCacheUserTurn is called only for a user prompt, not for auxiliary
-// calls or loops that resume work on an already admitted prompt.
-func BeginCodexCacheUserTurn(ctx context.Context, log *slog.Logger, sessionInstance uint64) *CodexCacheDiagnostics {
+// BeginCodexCacheTurn is called for an eligible main loop. A managed prompt
+// retains its kind and observer across runs that answer queued steer messages.
+func BeginCodexCacheTurn(ctx context.Context, log *slog.Logger, sessionInstance uint64, kind RequestTurnKind) *CodexCacheDiagnostics {
 	if turn := requestTurnFrom(ctx); turn != nil {
-		if !turn.user {
-			return NewCodexCacheDiagnostics(ctx, log)
-		}
+		kind = turn.kind
 		if d, ok := turn.observer.(*CodexCacheDiagnostics); ok {
 			return d
 		}
 	}
 	d := NewCodexCacheDiagnostics(ctx, log)
+	if kind == RequestTurnAuxiliary {
+		return d
+	}
 	if d == nil {
 		codexBaselines.discard(sessionInstance)
 		return nil
 	}
+	d.kind = kind
 	d.lease, d.preceding = codexBaselines.begin(sessionInstance)
 	if turn := requestTurnFrom(ctx); turn != nil {
 		turn.observer = d
@@ -101,7 +105,7 @@ func InvalidateCodexCacheBaseline(sessionInstance uint64) {
 	codexBaselines.invalidate(sessionInstance, "external_history_change")
 }
 
-func (d *CodexCacheDiagnostics) EndUserTurn(cancelled, failed bool) {
+func (d *CodexCacheDiagnostics) EndTurn(cancelled, failed bool) {
 	if d == nil || d.lease == nil {
 		return
 	}
@@ -228,7 +232,7 @@ func (c *CodexCacheCall) middleware(source codexDigest, stableLogin bool) option
 				c.turn.latest = baselineResult[codexWireBaseline]{reason: "scope_changed"}
 			}
 		}
-		c.observe(ctx, attempt, codexWireBaseline{shape: shape, scope: scope, callID: c.callID, sentAt: sentAt}, status)
+		c.observe(ctx, attempt, codexWireBaseline{shape: shape, scope: scope, callID: c.callID, sentAt: sentAt, kind: c.turn.kind}, status)
 		return res, err
 	}
 }
@@ -266,7 +270,11 @@ func (c *CodexCacheCall) observe(ctx context.Context, attempt int, current codex
 	if attempt == 0 {
 		c.firstStatus = status
 	}
-	attrs = c.compareBaseline(append(attrs, "comparison_scope", c.comparison), attempt, current, status)
+	attrs = append(attrs, "comparison_scope", c.comparison)
+	if c.comparison == "turn" {
+		attrs = append(attrs, "turn_kind", current.kind)
+	}
+	attrs = c.compareBaseline(attrs, attempt, current, status)
 	c.turn.log.DebugContext(ctx, "codex cache wire", attrs...)
 }
 
@@ -292,6 +300,9 @@ func (c *CodexCacheCall) compareBaseline(attrs []any, attempt int, current codex
 		return append(attrs, "baseline_reason", "scope_changed")
 	}
 	attrs = append(attrs, "previous_call_id", prev.callID, "elapsed_ms", current.sentAt.Sub(prev.sentAt).Milliseconds())
+	if c.comparison == "turn" {
+		attrs = append(attrs, "previous_turn_kind", prev.kind)
+	}
 	return append(attrs, current.shape.diff(prev.shape)...)
 }
 

@@ -62,16 +62,21 @@ one process. The first counts result substitutions. The second compares the seri
 with an earlier send. The third reports the provider's input, cached input, and output token counts.
 A zero cached count can also mean the provider omitted it.
 
-In `codex cache wire`, `comparison_scope` is `turn` for the first observed main request of
-a normal user turn. It compares with the last eligible step of the preceding user turn in the
-same session: a successful call for which Coddy saw one send and confirmed the same route.
-A later ineligible step on that route can leave this baseline intact. Coddy never falls back to
-an older user turn. For later requests in the same turn, `comparison_scope` is `step` and refers
-to the previous step, including runs that answer queued `steer` messages. A queued
-`after_turn` prompt starts a new turn for comparison. Auxiliary requests, background turns, extension
-prompts, and loops resumed after a permission decision neither read nor write cross-turn baselines.
+For a user prompt or an automatic continuation after a background task finishes, Coddy reserves
+`comparison_scope: turn` for the first main call it monitors. On those `codex cache wire` records,
+`turn_kind` is `user` or `background_wake`. If a cross-turn comparison is available,
+`previous_turn_kind` identifies the kind of turn that supplied the baseline.
 
-![How Codex wire diagnostics choose a baseline across user turns](../assets/diagrams/codex-cache-baseline.png)
+Coddy retains a hash snapshot from the last eligible step of the preceding eligible turn in the
+same session. The step must be a successful non-recovery call with one inspectable send on a
+confirmed route. A later ineligible step on that route can leave this baseline intact. Coddy compares only on a matching route and
+never falls back to an older turn.
+For later requests in the same turn, `comparison_scope` is `step` and refers to the previous step,
+including runs that answer queued `steer` messages. An `after_turn` prompt taken from the queue at the turn boundary starts
+a new turn for comparison. Auxiliary requests, extension prompts, subagent turns, and loops resumed after
+a permission decision neither read nor write cross-turn baselines.
+
+![How Codex wire diagnostics choose a baseline across turns](../assets/diagrams/codex-cache-baseline.png)
 
 When a comparison is available, `previous_call_id` identifies the baseline call and `elapsed_ms`
 measures the time between sends. `common_items` counts matching whole serialized `input` items

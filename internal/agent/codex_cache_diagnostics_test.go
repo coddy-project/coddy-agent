@@ -198,6 +198,11 @@ func TestPromptCacheCodexDiagnosticManagedTurns(t *testing.T) {
 			}
 		}
 		stop, err := ag.Run(ctx, prompt)
+		if prompt[0].Text == "wake prompt" {
+			if _, queueErr := st.EnqueueMessage("late wake steer"); queueErr != nil {
+				return stop, queueErr
+			}
+		}
 		if prompt[0].Text == "queue follow-ups" {
 			// Enqueue after the last LLM step so the manager runs both branches
 			// of its boundary drain: a late steer, then a distinct after_turn.
@@ -217,27 +222,32 @@ func TestPromptCacheCodexDiagnosticManagedTurns(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	prompt := func(m *session.Manager, text string) {
+	prompt := func(m *session.Manager, text string, opts *session.PromptRunOpts) {
 		t.Helper()
 		if _, err := m.HandleSessionPromptWithSender(t.Context(), acp.SessionPromptParams{
 			SessionID: res.SessionID, Prompt: []acp.ContentBlock{{Type: acp.ContentTypeText, Text: text}},
-		}, sender, &session.PromptRunOpts{SkipUsagePublish: true}); err != nil {
+		}, sender, opts); err != nil {
 			t.Fatal(err)
 		}
 	}
-	prompt(first, "queue follow-ups") // call IDs A, B (steer), C (after_turn)
+	ordinary := &session.PromptRunOpts{SkipUsagePublish: true}
+	prompt(first, "queue follow-ups", ordinary) // call IDs A, B (steer), C (after_turn)
 	st := first.SessionByID(res.SessionID)
 	ext := NewAgent(cfg, st, sender, log)
 	ext.SetSubagentRuntime(first)
 	if _, err := ext.promptExtensionSession(t.Context(), res.SessionID, "extension prompt"); err != nil {
 		t.Fatal(err)
 	}
-	prompt(first, "another human prompt") // Must compare with C, not with the extension.
+	prompt(first, "wake prompt", &session.PromptRunOpts{
+		SkipUsagePublish: true,
+		BackgroundWake:   &llm.BackgroundWake{Tasks: []llm.BackgroundWakeTask{{ID: "bg_fixture", Kind: "command"}}},
+	}) // Must compare with C, not with the extension.
+	prompt(first, "another human prompt", ordinary) // Must compare with the wake's final step.
 	if _, err := other.EnsureHTTPSession(t.Context(), res.SessionID, cwd); err != nil {
 		t.Fatal(err)
 	}
-	prompt(other, "external human prompt")
-	prompt(first, "after disk refresh")
+	prompt(other, "external human prompt", ordinary)
+	prompt(first, "after disk refresh", ordinary)
 	if first.SessionByID(res.SessionID) != st {
 		t.Fatal("test must exercise a disk refresh in the same live state")
 	}
@@ -248,28 +258,31 @@ func TestPromptCacheCodexDiagnosticManagedTurns(t *testing.T) {
 			wire = append(wire, r)
 		}
 	}
-	if len(wire) != 7 {
-		t.Fatalf("got %d diagnostic records, want 7", len(wire))
+	if len(wire) != 9 {
+		t.Fatalf("got %d diagnostic records, want 9", len(wire))
 	}
 	for i, want := range []struct {
-		scope, reason string
-		prev          int
+		scope, reason, kind, prevKind string
+		prev                          int
 	}{
-		{"turn", "no_retained_baseline", -1},
-		{"step", "", 0},
-		{"turn", "", 1},
-		{"step", "no_retained_baseline", -1},
-		{"turn", "", 2},
-		{"turn", "no_retained_baseline", -1},
-		{"turn", "external_history_change", -1},
+		{"turn", "no_retained_baseline", "user", "", -1},
+		{"step", "", "", "", 0},
+		{"turn", "", "user", "user", 1},
+		{"step", "no_retained_baseline", "", "", -1},
+		{"turn", "", "background_wake", "user", 2},
+		{"step", "", "", "", 4},
+		{"turn", "", "user", "background_wake", 5},
+		{"turn", "no_retained_baseline", "user", "", -1},
+		{"turn", "external_history_change", "user", "", -1},
 	} {
 		got := wire[i]
 		var prev uint64
 		if want.prev >= 0 {
 			prev = wire[want.prev].Get("call_id").Uint()
 		}
-		if got.Get("comparison_scope").Str != want.scope || got.Get("baseline_reason").Str != want.reason || got.Get("previous_call_id").Uint() != prev {
-			t.Errorf("record %d: want %s, %q, previous %d; got %s", i, want.scope, want.reason, prev, got.Raw)
+		if got.Get("comparison_scope").Str != want.scope || got.Get("baseline_reason").Str != want.reason || got.Get("previous_call_id").Uint() != prev ||
+			got.Get("turn_kind").Str != want.kind || got.Get("previous_turn_kind").Str != want.prevKind {
+			t.Errorf("record %d: want %s, %q, kind %q, previous %d (%q); got %s", i, want.scope, want.reason, want.kind, prev, want.prevKind, got.Raw)
 		}
 	}
 }

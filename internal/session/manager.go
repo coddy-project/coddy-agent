@@ -2061,8 +2061,13 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 			}
 		}
 	}
-	userPrompt := operatorTurn && (opts == nil || !opts.NonUserPrompt)
-	turnCtx, finishRequestTurn := llm.WithRequestTurn(turnCtx, userPrompt)
+	requestKind := llm.RequestTurnAuxiliary
+	if operatorTurn && (opts == nil || !opts.NonUserPrompt) {
+		requestKind = llm.RequestTurnUser
+	} else if opts != nil && opts.BackgroundWake != nil && !opts.NonUserPrompt && !opts.subagentTurn && !chainKickoff {
+		requestKind = llm.RequestTurnBackgroundWake
+	}
+	turnCtx, finishRequestTurn := llm.WithRequestTurn(turnCtx, requestKind)
 	defer func() { finishRequestTurn() }()
 
 	// What the surface wants the model to know lasts exactly this turn: set
@@ -2257,7 +2262,7 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 		queueBudget.runs++
 		if queued[0].Mode == QueueModeAfterTurn {
 			finishRequestTurn()
-			turnCtx, finishRequestTurn = llm.WithRequestTurn(turnCtx, true)
+			turnCtx, finishRequestTurn = llm.WithRequestTurn(turnCtx, llm.RequestTurnUser)
 		}
 		var images []llm.ImagePart
 		for _, q := range queued {
