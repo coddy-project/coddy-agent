@@ -8,8 +8,19 @@ import (
 	"github.com/EvilFreelancer/coddy-agent/internal/tooling"
 )
 
-// ResolvePath returns an absolute path, resolving relative to cwd.
+// ResolvePath returns an absolute path. A leading "~" names the current
+// user's home as it does in an @ mention, and any other relative path resolves
+// against cwd. The shell form "~user" is not expanded: user database lookup is
+// not portable across the supported operating systems, and mentions treat it
+// as an ordinary relative path too. When the process has no home directory the
+// path keeps its literal leading tilde rather than failing every filesystem
+// tool in that environment.
 func ResolvePath(path, cwd string) string {
+	if path == "~" || strings.HasPrefix(path, "~/") || strings.HasPrefix(path, `~\`) {
+		if home, err := os.UserHomeDir(); err == nil && strings.TrimSpace(home) != "" {
+			return filepath.Join(home, filepath.FromSlash(path[1:]))
+		}
+	}
 	if filepath.IsAbs(path) {
 		return path
 	}
