@@ -27,6 +27,7 @@ import (
 	"github.com/EvilFreelancer/coddy-agent/internal/canvas"
 	"github.com/EvilFreelancer/coddy-agent/internal/config"
 	"github.com/EvilFreelancer/coddy-agent/internal/configapi"
+	"github.com/EvilFreelancer/coddy-agent/internal/extensions"
 	"github.com/EvilFreelancer/coddy-agent/internal/llm"
 	"github.com/EvilFreelancer/coddy-agent/internal/platform"
 	"github.com/EvilFreelancer/coddy-agent/internal/serve"
@@ -55,6 +56,7 @@ type Server struct {
 	// desktop's opener, which outlives the test and its temporary folder.
 	revealFile           func(path string) error
 	providerFactory      func(*config.Config) (llm.Provider, error)
+	cursorUsageClient    func(string) (*http.Client, error)
 	agentProviderFactory func(llm.ProviderInput) (llm.Provider, error)
 	// makeLLMFromYAML builds an LLM backend for a configured models[].model selector (direct completion)
 	// with the generation options of the one request applied on top. Tests override.
@@ -178,6 +180,10 @@ type Server struct {
 	neuralDeepAuthLogins map[string]*codexAuthLoginAttempt
 	opencodeAuthLogins   map[string]*codexAuthLoginAttempt
 	devinAuthLogins      map[string]*codexAuthLoginAttempt
+	cursorAuthLogins     map[string]*codexAuthLoginAttempt
+	cursorAuthOpMu       sync.Mutex
+	cursorAuthActive     *cursorLoginAttempt
+	cursorAuthClosed     bool
 
 	permissionResumeWG sync.WaitGroup
 	// terminals are the interactive shells opened under chats in the web UI.
@@ -233,6 +239,7 @@ func (s *Server) Drain() {
 	s.cancelNeuralDeepAuthLogins()
 	s.cancelOpenCodeAuthLogins("")
 	s.cancelDevinAuthLogins("")
+	s.drainCursorAuth()
 	// Background tasks are children of this process; leaving them running would
 	// orphan whole shell trees the operator can no longer see or stop. Close the
 	// pool first so a turn that is still winding down cannot start one more.
@@ -256,6 +263,7 @@ func New(cfg *config.Config, mgr *session.Manager, log *slog.Logger, defaultCWD 
 		mux:                  http.NewServeMux(),
 		revealFile:           platform.RevealFile,
 		providerFactory:      defaultProviderFromAgentModel,
+		cursorUsageClient:    llm.HTTPClientForProviderProxy,
 		agentProviderFactory: llm.NewProvider,
 		makeLLMFromYAML:      defaultMakeLLMFromYAML,
 		drives:               platform.Drives,
@@ -266,6 +274,7 @@ func New(cfg *config.Config, mgr *session.Manager, log *slog.Logger, defaultCWD 
 		neuralDeepAuthLogins: make(map[string]*codexAuthLoginAttempt),
 		opencodeAuthLogins:   make(map[string]*codexAuthLoginAttempt),
 		devinAuthLogins:      make(map[string]*codexAuthLoginAttempt),
+		cursorAuthLogins:     make(map[string]*codexAuthLoginAttempt),
 		events:               newServerEventsHub(),
 		served:               configapi.NewRevisions(),
 		sessions:             webauth.NewSessionStore(),
@@ -523,6 +532,7 @@ type modelObj struct {
 	Object           string `json:"object"`
 	Created          int64  `json:"created"`
 	OwnedBy          string `json:"owned_by"`
+	Profile          bool   `json:"profile,omitempty"`
 	MaxContextTokens int    `json:"max_context_tokens,omitempty"`
 	ContextLength    int    `json:"context_length,omitempty"`
 	// MaxOutputTokens is the bound on completion tokens a request on this
@@ -629,6 +639,19 @@ func providerTypeOf(cfg *config.Config, ent *config.ModelEntry) string {
 	return ""
 }
 
+func sessionProfileModes(cfg *config.Config) []session.Mode {
+	home := ""
+	if cfg != nil {
+		home = cfg.Paths.Home
+	}
+	modes := extensions.ListModes(home)
+	out := make([]session.Mode, 0, len(modes))
+	for _, mode := range modes {
+		out = append(out, session.Mode(mode.ID))
+	}
+	return out
+}
+
 // profileRow builds the GET /v1/models row of a session profile (agent, plan,
 // ask): the window and the output bound of the model an unconfigured session
 // resolves to, no generation parameters, no client tools.
@@ -657,6 +680,7 @@ func (s *Server) profileRow(cfg *config.Config, mode session.Mode, limits modelL
 		Object:           "model",
 		Created:          0,
 		OwnedBy:          ownedByCoddySession,
+		Profile:          true,
 		MaxContextTokens: window,
 		ContextLength:    window,
 		MaxOutputTokens:  maxOutput,
@@ -710,7 +734,7 @@ func (s *Server) directRow(cfg *config.Config, ent *config.ModelEntry, mid strin
 // a configured model entry.
 func (s *Server) findModelRow(cfg *config.Config, id string) (modelObj, bool) {
 	limits := modelLimitsOf(clientToolLimitsOf(cfg))
-	for _, mode := range []session.Mode{session.ModeAgent, session.ModePlan, session.ModeAsk} {
+	for _, mode := range sessionProfileModes(cfg) {
 		if string(mode) == id {
 			return s.profileRow(cfg, mode, limits), true
 		}
@@ -732,7 +756,7 @@ func (s *Server) handleModelGet(w http.ResponseWriter, r *http.Request) {
 		// profile's window belongs to the model an unconfigured session
 		// resolves to, not to an entry named after the profile.
 		ref := id
-		if httpModelIsCoddyProfile(id) {
+		if s.httpModelIsCoddyProfile(id) {
 			ref = session.ResolveModelID(cfg, "")
 		}
 		s.mgr.AwaitContextWindows(r.Context(), cfg, []string{ref}, session.ContextWindowWait)
@@ -773,7 +797,7 @@ func (s *Server) handleModels(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	limits := modelLimitsOf(clientToolLimitsOf(cfg))
-	for _, mode := range []session.Mode{session.ModeAgent, session.ModePlan, session.ModeAsk} {
+	for _, mode := range sessionProfileModes(cfg) {
 		out.Data = append(out.Data, s.profileRow(cfg, mode, limits))
 	}
 	if cfg != nil {
@@ -921,7 +945,7 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 		writeUnknownModelError(w)
 		return
 	}
-	parsedOpts, paramErr := validateChatParameters(raw, httpModelIsCoddyProfile(model))
+	parsedOpts, paramErr := validateChatParameters(raw, s.httpModelIsCoddyProfile(model))
 	if paramErr != nil {
 		writeOpenAIValidationError(w, paramErr.Message, paramErr.Param)
 		return
@@ -930,7 +954,7 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 		writeOpenAIValidationError(w, "invalid metadata", "metadata")
 		return
 	}
-	if imageGenerationFromHTTP(req.Metadata) && !httpModelIsCoddyProfile(model) {
+	if imageGenerationFromHTTP(req.Metadata) && !s.httpModelIsCoddyProfile(model) {
 		writeOpenAIValidationError(w, "native image generation requires a chat profile", "metadata.image_generation")
 		return
 	}
@@ -944,8 +968,8 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	last := msgs[len(msgs)-1]
-	if last.Role != llm.RoleUser && (last.Role != llm.RoleTool || httpModelIsCoddyProfile(model)) {
-		if httpModelIsCoddyProfile(model) {
+	if last.Role != llm.RoleUser && (last.Role != llm.RoleTool || s.httpModelIsCoddyProfile(model)) {
+		if s.httpModelIsCoddyProfile(model) {
 			http.Error(w, `{"error":{"message":"last message must be user"}}`, http.StatusBadRequest)
 		} else {
 			http.Error(w, `{"error":{"message":"last message must be user or tool"}}`, http.StatusBadRequest)
@@ -961,7 +985,7 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 	// Read once: the refusal below and the history drop further down decide
 	// on the same answer, whatever a config reload does in between.
 	directMultimodal := configuredModelMultimodal(s.activeCfg(), model)
-	if !httpModelIsCoddyProfile(model) {
+	if !s.httpModelIsCoddyProfile(model) {
 		// A picture in the message the client asks about needs a model that
 		// reads pictures. Refused like OpenAI refuses it, before a session is
 		// touched, instead of a 200 whose answer is about a picture the model
@@ -1011,7 +1035,7 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 
 	ctx := r.Context()
 	resolve := s.resolveDirectSession
-	if httpModelIsCoddyProfile(model) {
+	if s.httpModelIsCoddyProfile(model) {
 		resolve = s.resolveSession
 	}
 	st, sessionID, createdNew, err := resolve(ctx, r)
@@ -1050,7 +1074,7 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 	}
 	defer unlock()
 
-	if httpModelIsCoddyProfile(model) {
+	if s.httpModelIsCoddyProfile(model) {
 		if err := applyProfileSettings(ctx, s.mgr, st, sessionID, model, req.Metadata); err != nil {
 			if errors.Is(err, ErrInvalidMetadataModel) || errors.Is(err, ErrUnknownMetadataModel) {
 				http.Error(w, errorJSON(err.Error()), http.StatusBadRequest)
@@ -1069,7 +1093,7 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var bridge *Sender
-	if httpModelIsCoddyProfile(model) {
+	if s.httpModelIsCoddyProfile(model) {
 		// The client's tools are never read here: a profile turn runs coddy's
 		// own. Its pictures, history included, reach the model only when the
 		// profile's model takes them, so none turns into a base64 blob the model
@@ -1645,7 +1669,7 @@ func (s *Server) handleResponsesCreate(w http.ResponseWriter, r *http.Request) {
 		writeOpenAIValidationError(w, "invalid JSON", "")
 		return
 	}
-	if !httpModelIsCoddyProfile(strings.TrimSpace(selector.Model)) {
+	if !s.httpModelIsCoddyProfile(strings.TrimSpace(selector.Model)) {
 		s.handleDirectResponses(w, r, raw)
 		return
 	}
@@ -1688,7 +1712,7 @@ func (s *Server) handleResponsesCreate(w http.ResponseWriter, r *http.Request) {
 		writeOpenAIValidationError(w, "invalid metadata", "metadata")
 		return
 	}
-	if !httpModelIsCoddyProfile(model) {
+	if !s.httpModelIsCoddyProfile(model) {
 		if err := directACPRefusal(s.activeCfg(), model); err != nil {
 			writeErrorReply(w, err)
 			return
@@ -1754,7 +1778,7 @@ func (s *Server) handleResponsesCreate(w http.ResponseWriter, r *http.Request) {
 	}
 	defer unlock()
 
-	if httpModelIsCoddyProfile(model) {
+	if s.httpModelIsCoddyProfile(model) {
 		if err := applyProfileSettings(ctx, s.mgr, st, sid, model, body.Metadata); err != nil {
 			if errors.Is(err, ErrInvalidMetadataModel) || errors.Is(err, ErrUnknownMetadataModel) {
 				http.Error(w, errorJSON(err.Error()), http.StatusBadRequest)
@@ -1771,13 +1795,13 @@ func (s *Server) handleResponsesCreate(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, `{"error":{"message":"metadata.model is not allowed for direct completion"}}`, http.StatusBadRequest)
 		return
 	}
-	if len(body.Attachments) > 0 && !httpModelIsCoddyProfile(model) {
+	if len(body.Attachments) > 0 && !s.httpModelIsCoddyProfile(model) {
 		http.Error(w, `{"error":{"message":"attachments are only supported for agent, plan, or ask model"}}`, http.StatusBadRequest)
 		return
 	}
 	inlineFiles := body.InlineFiles
 	effectiveModel := model
-	if httpModelIsCoddyProfile(model) {
+	if s.httpModelIsCoddyProfile(model) {
 		effectiveModel = effectiveYAMLModel(s.activeCfg(), st)
 	}
 	if !configuredModelMultimodal(s.activeCfg(), effectiveModel) {
@@ -1787,7 +1811,7 @@ func (s *Server) handleResponsesCreate(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	if httpModelIsCoddyProfile(model) {
+	if s.httpModelIsCoddyProfile(model) {
 		cwdAbs, err := filepath.Abs(st.GetCWD())
 		if err != nil {
 			s.log.Error("responses prompt cwd", "error", err)

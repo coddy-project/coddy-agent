@@ -103,12 +103,12 @@ describe("deriveLiveStatus", () => {
     expect(bare.keyParams).toEqual({ server: "github", tool: "create_issue" });
   });
 
-  it("names a pending tool from its id alone", () => {
+  it("reports preparation for a pending tool", () => {
     const s = deriveLiveStatus([
       user(),
       tool({ title: "read", status: "pending" }),
     ]);
-    expect(s.key).toBe("status.read");
+    expect(s.key).toBe("status.preparingTool");
   });
 
   it("picks the in-progress tool over a completed one", () => {
@@ -434,4 +434,47 @@ test("names the step so two calls of one phrase are two steps", () => {
   expect(first.key).toBe(second.key);
   expect(first.step).toBe("call_1");
   expect(second.step).toBe("call_2");
+});
+
+test("pending commands prepare until dispatch, while other tools stay generic", () => {
+  for (const title of ["run_command", "ssh_run_command"]) {
+    expect(
+      deriveLiveStatus([user(), tool({ title, status: "pending" })]).key,
+    ).toBe("status.preparingCommand");
+  }
+  expect(
+    deriveLiveStatus([user(), tool({ title: "grep", status: "pending" })]).key,
+  ).toBe("status.preparingTool");
+  expect(
+    deriveLiveStatus([
+      user(),
+      tool({ title: "run_command", status: "in_progress" }),
+    ]).key,
+  ).toBe("status.run");
+  expect(
+    deriveLiveStatus([
+      user(),
+      tool({ title: "ssh_run_command", status: "in_progress" }),
+    ]).key,
+  ).toBe("status.runRemote");
+});
+
+test("pending question retains its question-specific status", () => {
+  expect(
+    deriveLiveStatus([user(), tool({ title: "question", status: "pending" })])
+      .key,
+  ).toBe("status.awaitingAnswer");
+});
+
+test.each([
+  "playwright__browser_navigate",
+  "mcp__playwright__browser_navigate",
+])("pending MCP call %s names its server and tool while preparing", (title) => {
+  const status = deriveLiveStatus([user(), tool({ title, status: "pending" })]);
+  expect(status.key).toBe("status.preparingMcp");
+  expect(status.keyParams).toEqual({
+    server: "playwright",
+    tool: "browser_navigate",
+  });
+  expect(status).not.toHaveProperty("target");
 });

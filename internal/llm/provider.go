@@ -382,7 +382,8 @@ type ProviderInput struct {
 	// ACP is the agent of an acp row (providers[].acp): the program the
 	// provider runs and talks to over the Agent Client Protocol. Nil on
 	// every other type.
-	ACP *config.ACPProviderConfig
+	ACP                  *config.ACPProviderConfig
+	cursorDefaultCommand bool
 	// StreamIdleTimeout, when positive, is how long a streamed response may
 	// send nothing after its first bytes before the stream is cut as stalled
 	// (agent.llm_stream_idle_timeout_ms): the call then fails with an error
@@ -496,6 +497,8 @@ func NewProvider(p ProviderInput) (Provider, error) {
 		// A local agent over stdio: no HTTP client of Coddy's carries its
 		// requests; the row's proxy reaches the agent as its environment.
 		inner = newACPProvider(p)
+	case config.CursorProviderType:
+		inner = newCursorProvider(p)
 	default:
 		return nil, &UnsupportedProviderError{Provider: p.Type}
 	}

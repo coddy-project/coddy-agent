@@ -194,6 +194,8 @@ or a file the include file names that only the worktree has, counts as work of
 its own: leaving with `auto` keeps the worktree, while other ignored files, such
 as build output, go with it.
 
+`git_branch_list` lists local branches in the session repository. `git_branch_create` creates a new local branch at the session checkout HEAD, with permission, without switching the checkout, fetching or pushing. Existing branches are not overwritten. These tools are available to a general subagent only when its parent permits them; ask and plan modes offer only the list.
+
 ## A subagent in a worktree of its own
 
 A subagent that edits files in the parent's folder mixes its changes with the
@@ -220,6 +222,8 @@ run's end removed the worktree. A run that worked in the
 parent's folder is not moved into a worktree by a resume. Isolation needs a git
 repository with a commit: anywhere else the spawn is refused before anything
 starts. See [Subagents](subagents.md#a-worktree-of-its-own).
+
+Workspace paths in `spawn_agent.files` and `subagent_steer` are relative to the parent. Copies go into the child session assets, outside its worktree. See [Subagents](subagents.md#child-sessions) for transfer rules and sibling exchange.
 
 ## What a worktree shares with its main checkout
 

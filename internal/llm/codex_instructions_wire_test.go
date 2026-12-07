@@ -134,6 +134,24 @@ func TestPromptCacheCodexOfficialInstructionsStreamWire(t *testing.T) {
 	}
 }
 
+func TestPromptCacheCodexCustomGatewayInstructionsStayTopLevel(t *testing.T) {
+	p := &codexProvider{model: "gpt-fixture", baseURL: "https://codex.example.test/backend-api/codex"}
+	messages := []Message{{Role: RoleSystem, Content: "system"}, {Role: RoleUser, Content: "user"}}
+	params := p.buildParams(messages, nil)
+	if params.Instructions.Value != "system" {
+		t.Fatalf("instructions = %#v, want the system prompt to stay top level", params.Instructions)
+	}
+	for _, item := range params.Input.OfInputItemList {
+		if item.OfInputMessage != nil && item.OfInputMessage.Role == "developer" {
+			t.Fatal("custom gateway received a developer instruction item")
+		}
+	}
+	want := buildResponsesParams(p.model, p.reasoningEffort, p.decodeReasoningItems, messages, nil).Input.OfInputItemList
+	if !reflect.DeepEqual(params.Input.OfInputItemList, want) {
+		t.Fatalf("custom gateway input changed:\n got: %#v\nwant: %#v", params.Input.OfInputItemList, want)
+	}
+}
+
 type codexTestRoundTripper func(*http.Request) (*http.Response, error)
 
 func (f codexTestRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }

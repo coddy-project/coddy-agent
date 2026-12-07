@@ -284,11 +284,32 @@ func TestProviderSetupWritesAnACPRowAsItsCommand(t *testing.T) {
 		}
 	}
 
-	// A different command moves only the acp block.
+	// A different command moves only its own fields.
 	run = &providerSetupRun{preset: preset(t, "acp"), command: "gemini --experimental-acp"}
 	cmds, _ = providerSetupCommands(cfg, run, "acp/sonnet", nil)
-	if v, ok := valueAt(cmds, "providers[name=acp].acp"); !ok || !strings.Contains(v, `"command":"gemini"`) {
+	if v, ok := valueAt(cmds, "providers[name=acp].acp.command"); !ok || v != "gemini" {
 		t.Fatalf("the new command is not staged on its own path: %v", paths(cmds))
+	}
+}
+
+func TestProviderSetupPreservesConfiguredACPFields(t *testing.T) {
+	cfg := &config.Config{Providers: []config.ProviderConfig{{Name: "cursor", Type: "acp", ACP: &config.ACPProviderConfig{
+		Command: "old", Env: map[string]string{"TOKEN": "value"}, CWD: "/workspace",
+		Permissions: "deny", Process: "per_session", IdleTimeoutMS: 1234,
+		Modes: config.ACPModes{Agent: "custom", Plan: "old-plan", Ask: "old-ask"},
+	}}}}
+	cmds, _ := providerSetupCommands(cfg, &providerSetupRun{preset: preset(t, "cursor")}, "cursor/default", nil)
+	for _, cmd := range cmds {
+		if cmd.Path == "providers[name=cursor].acp" {
+			t.Fatalf("whole ACP block replaced, losing user fields: %s", cmd.Value)
+		}
+	}
+	for path, want := range map[string]string{
+		"providers[name=cursor].acp.command": "agent",
+	} {
+		if got, ok := valueAt(cmds, path); !ok || got != want {
+			t.Errorf("%s = %q, present %v; want %q", path, got, ok, want)
+		}
 	}
 }
 
@@ -301,6 +322,30 @@ func TestProviderListInputCarriesTheACPCommand(t *testing.T) {
 	}
 	if len(in.ACP.Args) != 1 || in.ACP.Args[0] != "--stdio" {
 		t.Fatalf("the arguments were lost: %+v", in.ACP)
+	}
+}
+
+// Cursor is a known ACP agent: empty typed command falls back to the preset
+// default and the row names the Cursor provider type.
+func TestProviderSetupWritesCursorProvider(t *testing.T) {
+	cfg := &config.Config{}
+	run := &providerSetupRun{preset: preset(t, "cursor")}
+	cmds, added := providerSetupCommands(cfg, run, "cursor/default", nil)
+	row, ok := valueAt(cmds, "providers[name=cursor]")
+	if !ok {
+		t.Fatalf("no provider row staged: %v", paths(cmds))
+	}
+	for _, want := range []string{
+		`"type":"cursor"`,
+		`"command":"agent"`,
+		`"args":["acp"]`,
+	} {
+		if !strings.Contains(row, want) {
+			t.Errorf("the staged row %s lacks %s", row, want)
+		}
+	}
+	if !slices.Contains(added, "provider cursor") {
+		t.Fatalf("what was added is not reported: %v", added)
 	}
 }
 

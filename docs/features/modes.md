@@ -31,6 +31,12 @@ Made for questions about the codebase, review, diagnosis and web research. The m
 
 The allowlists are fixed in `internal/agent.ToolSetForMode`; agent mode is unrestricted. `load_skill` exists only while `skills.auto_discovery` is on, and `spawn_agent` only while `subagents.enable` is; a subagent definition's own `mode` applies only under an agent-mode parent. Each mode renders its own system prompt from the embedded `agent.md`, `plan.md` or `ask.md`, replaceable through `prompts.dir` with `prompts.agent_prompt`, `plan_prompt` and `ask_prompt` ([config reference](../reference/config.md#prompts)). A toolset - the one the session picked with `/toolset` or the one its model names - can narrow the offer further ([Toolsets](../getting-started/configuration.md#toolsets)); the mode's list always applies first and a toolset never adds a tool to it. The choice is stored with the session in `session.json`.
 
+Enabled API v2 extensions can add modes through `contributes.modes[]`. A custom mode uses `agent`, `plan`, `ask` or `empty` as its base and may add its own tools and prompt. Extension tools can also join a built-in mode through their `modes` list. The same resolved policy controls the model's tool definitions and execution-time checks on every surface. `GET /coddy/modes` lists the modes; `/v1/models` marks their rows with `profile: true`. If a custom mode's extension is disabled or removed, the session falls back to read-only `ask`. See [Extensions](extensions.md#extensions-api-v2).
+
+![Custom Debug and Review modes in the composer](../assets/extensions/extensions-custom-mode-dark-1280.png)
+
+*Modes contributed by enabled extensions appear in the same menu as the built-in modes.*
+
 ![The mode menu in the web UI composer](../assets/modes-menu-dark-1280.png)
 
 *The Mode menu of the web UI composer lists Agent, Plan and Ask; the model, the reasoning level and the permission mode follow it on the row.*
@@ -45,7 +51,7 @@ The web UI renders that row as the plan document card in the chat column:
 - **Expanded**: the rendered markdown by default; the eye toggle switches to the markdown line editor, which holds the body without the frontmatter and autosaves through `PUT /coddy/sessions/{id}/plans/{slug}` about 600 ms after the last keystroke. The pane grows with the document instead of scrolling inside itself.
 - **Discard** (`DELETE` on the same route) marks the plan discarded: the card stays in the transcript, muted, with its controls disabled, and the plan leaves the plan-mode system prompt.
 - **Run plan** sends the next prompt with `metadata.runPlanSlug` (`_meta` `coddy.dev/runPlanSlug` over ACP): Coddy switches the session to agent mode, injects the plan body into the system prompt and runs the turn. The switch is the session's like `/agent`: a mode override armed with `--once` or `--count=N`, `/plan` or `/ask`, ends with it, so the plan is carried out in agent mode and never under the plan or ask tool set ([Session settings](session-settings.md)). A session in ask mode refuses to run a plan (below). The session todo list is not filled from the plan. The plan body stays with that turn for as long as it can still be continued - a turn stopped on a permission prompt renders its system prompt again when the answer arrives, so the text is held in the bundle (`pending_plan_context.json`) and released once the turn is over.
-- In the read-only transcript of a subagent child the card has no footer and its editor is read-only.
+- In a subagent child transcript the card has no footer and its editor is read-only.
 
 The portable route, for a client without that hook, is to switch to agent mode and mention `@plans/<slug>.plan.md` in the prompt. Details: [Web UI](../surfaces/web-ui.md#plan-document-card-plan-mode-transcript), [ACP protocol](../reference/acp-protocol.md#design-plans-plan-mode).
 

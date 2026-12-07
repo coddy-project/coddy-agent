@@ -13,6 +13,17 @@ Feature: Console connected to a remote coddy server
     Then the transcript shows the assistant text "remote hello from nas"
     And the fake server received a turn for the console session
 
+  Scenario: Streaming tool arguments of a remote turn read in the console
+    Given a fake remote coddy server that streams the arguments of a command before answering "ran the tests"
+    And a console app connected to that remote server
+    When the console app starts
+    And the operator submits "run the tests"
+    Then the console status line shows "Preparing a command"
+    And the screen shows the streaming command "make test"
+    When the fake server lets the turn end
+    Then the screen shows the tool output "ok  pkg"
+    And the transcript shows the assistant text "ran the tests"
+
   Scenario: A background subagent on the server asks in the console attached to it
     Given a fake remote coddy server that answers "the writer keeps working in the background"
     And a console app connected to that remote server

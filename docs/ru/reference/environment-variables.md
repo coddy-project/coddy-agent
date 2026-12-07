@@ -18,6 +18,7 @@
 
 | Переменная | Кто читает | Значение | Где описано |
 |---|---|---|---|
+| `NAME_CURSOR_ADMIN_API_KEY` | `external/httpserver/cursor_usage_http.go` | Необязательный ключ Cursor Team Admin API для сохранённой строки провайдера `NAME`. По запросу из настроек сервер получает расходы участника, вошедшего через CLI, с сохранёнными настройками прокси. Ключ не связан со входом CLI или личными лимитами. Имя `NAME` преобразуется как для `NAME_API_KEY`; если имена двух строк дают одно имя переменной, сервер отклоняет запрос. | [HTTP API](http-api.md) |
 | `NAME_API_KEY` | `internal/config/providers.go` (`EffectiveAPIKey`) | Запасной ключ провайдера `name`, если `api_key` и `api_key_command` ничего не дали. Читается при сборке запроса, а не при загрузке файла. Проверка безопасности команд читает переменную своей строки neuraldeep, а без такой строки `NEURALDEEP_API_KEY`. | [Конфигурация](../getting-started/configuration.md#полная-схема-конфигурации), [Безопасность команд](../features/decisions.md#учётные-данные) |
 | `OPENAI_API_KEY` | `internal/config/config.go` | Кроме правила `NAME_API_KEY` для провайдера с именем `openai`, работает и так - если в файле совсем нет ни `providers`, ни `models`, загрузчик сам создаёт из этого ключа провайдер `openai` с моделью `openai/gpt-5.4`. | [Конфигурация](../getting-started/configuration.md#полная-схема-конфигурации), [Docker](../getting-started/docker.md#docker-compose) |
 | `ANTHROPIC_API_KEY` | `internal/config/config.go` | Такая же начальная настройка для провайдера `anthropic` с моделью `anthropic/claude-sonnet-4-6`; применяется, когда `OPENAI_API_KEY` пуст. | [Конфигурация](../getting-started/configuration.md#полная-схема-конфигурации) |
@@ -162,4 +163,4 @@ MCP-серверы, запущенные через stdio, получают ок
 | `SEC_SCANNERS`, `SEC_FAIL_TRIVY`, `SEC_FAIL_SEMGREP`, `SEC_FAIL_GOVULNCHECK`, `GOVULNCHECK_TAGS`, `SEC_DOCKER`, `SEMGREP_CONFIGS` | `scripts/security-scan.sh` | Какие сканеры AppSec запускает `make security`, где проходит порог (`CRITICAL` для находок trivy об уязвимостях и секретах, выключен для semgrep, вызов уязвимой функции для govulncheck), с какими тегами сборки govulncheck загружает код, разрешён ли закреплённый запасной вариант через docker и какие наборы правил из реестра загружает semgrep. | [Сканирование AppSec](../contributing/security-scanning.md) |
 | `SEMGREP_APP_TOKEN` | `scripts/security-scan.sh`, передаётся semgrep | Необязательный токен реестра Semgrep. Снимает ограничения частоты для анонимных запросов и включает правила Pro. Пул-реквестам из форков он недоступен. | [Сканирование AppSec](../contributing/security-scanning.md) |
 
-<!-- docsgen:source sha256=094076206e58699d -->
+<!-- docsgen:source sha256=91c5986db328af3b -->

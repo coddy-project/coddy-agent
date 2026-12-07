@@ -22,6 +22,7 @@
  *   CODDY_BROWSER_PATH  an installed Chromium instead of Playwright's download
  *   CODDY_PORT_BASE     first of two loopback ports (default 19900)
  *   CODDY_E2E_KEEP=1    leave the stand's files behind, for a look
+ *   CODDY_ATTACHMENT_CAPTURE  optional PNG path prefix for the sent cards
  */
 
 import { spawn } from "node:child_process";
@@ -311,12 +312,16 @@ const browser = await playwright.chromium.launch(
   BROWSER_PATH ? { executablePath: BROWSER_PATH } : {},
 );
 
-async function openChat() {
+async function openChat(deviceScaleFactor = 1, colorScheme = "dark") {
   const context = await browser.newContext({
     viewport: { width: 1280, height: 820 },
-    colorScheme: "dark",
+    deviceScaleFactor,
+    colorScheme,
     locale: "en-US",
   });
+  await context.addCookies([
+    { name: "coddy_ui_theme", value: colorScheme, url: NODE },
+  ]);
   const page = await context.newPage();
   page.on("pageerror", (err) => console.log(`     page error: ${err.message}`));
   await page.goto(`${NODE}/?lang=en`);
@@ -614,6 +619,113 @@ async function pictureRowsShowAtOnce() {
   await context.close();
 }
 
+/** Use the same screenshot with both thumbnail sizes, regardless of the server cap. */
+async function sentPicturesKeepTheirComposition(dpr, theme) {
+  const { page, context } = await openChat(dpr, theme);
+  const pictures = await page.evaluate(() => {
+    const original = document.createElement("canvas");
+    original.width = 1220;
+    original.height = 160;
+    const ctx = original.getContext("2d");
+    ctx.fillStyle = "#172332";
+    ctx.fillRect(0, 0, 1220, 160);
+    for (const [i, color] of ["#1b967e", "#405db3", "#bb6234"].entries()) {
+      ctx.fillStyle = color;
+      ctx.fillRect(i * 410, 0, 400, 160);
+      ctx.fillStyle = "#fff";
+      ctx.font = "bold 48px sans-serif";
+      ctx.fillText(["LEFT", "CENTER", "RIGHT"][i], i * 410 + 25, 68);
+      ctx.fillRect(i * 410 + 25, 96, 330, 9);
+      ctx.fillRect(i * 410 + 25, 123, 240, 9);
+    }
+    return [
+      [1220, 160],
+      [160, 21],
+      [512, 67],
+    ].map(([width, height]) => {
+      const image = document.createElement("canvas");
+      image.width = width;
+      image.height = height;
+      image.getContext("2d").drawImage(original, 0, 0, width, height);
+      return image.toDataURL("image/png").split(",")[1];
+    });
+  });
+  const [original, legacy, bounded] = pictures.map((p) =>
+    Buffer.from(p, "base64"),
+  );
+  const names = ["wide-legacy.png", "wide-bounded.png"];
+  let originalRequests = 0;
+  for (const [i, name] of names.entries()) {
+    await page.route(`**/assets/${name}/thumbnail`, (route) =>
+      route.fulfill({ contentType: "image/png", body: [legacy, bounded][i] }),
+    );
+    await page.route(`**/assets/${name}`, (route) => {
+      originalRequests++;
+      return route.continue();
+    });
+    const file = path.join(shots, name);
+    fs.writeFileSync(file, original);
+    await fireWithDiskFile(page, file, "drop");
+  }
+  const small = capture("small.png", [40, 155, 210]);
+  await fireWithDiskFile(page, small.file, "drop");
+  await until(
+    "the three fixture cards",
+    async () => (await cardCount(page)) === 3,
+  );
+  await composerOf(page).fill(
+    "Wide screenshot previews (legacy, bounded, and small)",
+  );
+  await composerOf(page).press("Enter");
+  await page.getByText(/^Answer to: Wide screenshot previews/).waitFor();
+  await page.reload();
+  await until(
+    "three persisted previews",
+    async () => (await loadedImages(page, THUMB)) === 3,
+  );
+
+  const thumbs = await page.$$eval(THUMB, (imgs) =>
+    imgs.map((img) => {
+      const style = getComputedStyle(img);
+      const card = img.closest(".msg-user-file-card").getBoundingClientRect();
+      return [
+        img.naturalWidth,
+        img.naturalHeight,
+        card.width,
+        card.height,
+        style.objectFit,
+      ];
+    }),
+  );
+  const expected = [
+    [160, 21],
+    [512, 67],
+    [48, 32],
+  ].map(([w, h]) => [w, h, 128, 96, "scale-down"]);
+  check(
+    `sent previews keep their full composition without upscaling (${theme}, ${dpr}x)`,
+    JSON.stringify(thumbs) === JSON.stringify(expected),
+    JSON.stringify(thumbs),
+  );
+  check("the cards do not request the originals", originalRequests === 0);
+  const prefix = process.env.CODDY_ATTACHMENT_CAPTURE;
+  if (prefix) {
+    await page
+      .locator(".msg-user-stack")
+      .screenshot({ path: `${prefix}-${theme}-${dpr}x.png` });
+  }
+
+  await page.getByRole("button", { name: `Open ${names[0]} enlarged` }).click();
+  const full = page.locator(".docs-lightbox-stage img");
+  await until(
+    "the original in the lightbox",
+    async () =>
+      await full.evaluate((img) => img.complete && img.naturalWidth === 1220),
+  );
+  check("click requests the original", originalRequests === 1);
+  await context.close();
+}
+
 /** A read that still fails at send is said on the start screen and loses nothing. */
 async function aReadFailureIsSeenOnANewChat() {
   const { page, context } = await openChat();
@@ -661,6 +773,8 @@ async function dumpPages() {
 }
 
 try {
+  await sentPicturesKeepTheirComposition(1, "dark");
+  await sentPicturesKeepTheirComposition(2, "light");
   await dropsOutliveTheirFiles();
   await pastesOneAfterAnother();
   await pictureRowsShowAtOnce();

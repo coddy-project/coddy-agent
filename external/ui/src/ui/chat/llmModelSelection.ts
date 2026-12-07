@@ -14,13 +14,17 @@ const PROFILE_MODEL_IDS: ReadonlySet<string> = new Set([
 export function isProfileModelRow(row: {
   id: string;
   ownedBy?: string;
+  profile?: boolean;
 }): boolean {
-  return row.ownedBy === "coddy" && PROFILE_MODEL_IDS.has(row.id.trim());
+  return (
+    row.profile === true ||
+    (row.ownedBy === "coddy" && PROFILE_MODEL_IDS.has(row.id.trim()))
+  );
 }
 
 /** The ids of the configured backends among GET /v1/models rows, in order. */
 export function configuredBackendIds(
-  rows: readonly { id: string; ownedBy?: string }[],
+  rows: readonly { id: string; ownedBy?: string; profile?: boolean }[],
 ): string[] {
   return rows.filter((r) => !isProfileModelRow(r)).map((r) => r.id);
 }

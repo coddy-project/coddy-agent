@@ -163,6 +163,25 @@
   box-shadow: var(--coddy-glass-panel-shadow);
 }
 
+.chat-child-badge {
+  display: inline-flex;
+  align-items: center;
+  max-width: 48%;
+  min-width: 0;
+  margin-right: 8px;
+  padding: 3px 7px;
+  border: 1px solid var(--coddy-glass-panel-border);
+  border-radius: 999px;
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 600;
+  span {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+}
+
 .chat-title {
   flex: 1;
   min-width: 0;
@@ -713,6 +732,7 @@
    read as a pair of different controls (arrows to the corners here, an arrow
    up or down there). Expanded, the jumps are hidden and the control stands
    one step of the top rhythm over the card, the header one step above it. */
+.chat-parent-button,
 .chat-expand-composer {
   position: absolute;
   right: 8px;
@@ -738,21 +758,31 @@
     border-color 0.15s ease;
 }
 
+.chat-parent-button {
+  right: auto;
+  left: 8px;
+  pointer-events: auto;
+}
+
+.chat-parent-button.is-expanded,
 .chat-expand-composer.is-expanded {
   margin-bottom: var(--coddy-top-rhythm);
   color: var(--text);
 }
 
+.chat-parent-button:hover,
 .chat-expand-composer:hover {
   color: var(--text);
   border-color: mix-text(24%);
 }
 
+.chat-parent-button:focus-visible,
 .chat-expand-composer:focus-visible {
   outline: 1.5px solid var(--accent);
   outline-offset: 2px;
 }
 
+[data-theme="light"] .chat-parent-button,
 [data-theme="light"] .chat-expand-composer {
   box-shadow: $float-lift-light;
 }
@@ -960,4 +990,17 @@
 
 .subagent-readonly-link:hover {
   background: color-mix(in srgb, var(--accent) 18%, var(--coddy-blend-base));
+}
+
+.subagent-message-status {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.subagent-message-error {
+  color: var(--coddy-danger, #f87171);
+  font-size: 12px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
 }

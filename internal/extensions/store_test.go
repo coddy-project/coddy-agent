@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -31,6 +32,32 @@ func archive(t *testing.T, files map[string]string) []byte {
 
 func fixture(t *testing.T) []byte {
 	return archive(t, map[string]string{"manifest.json": `{"api":1,"id":"demo","name":"Demo","version":"1.0","ui":{"entry":"main.js","styles":["style.css"]}}`, "main.js": "export function activate(coddy) {}", "style.css": ".demo {}"})
+}
+
+func TestManifestAPICompatibility(t *testing.T) {
+	for _, tc := range []struct {
+		api  int
+		ok   bool
+		want string
+	}{
+		{api: 1, ok: true},
+		{api: 2, ok: true},
+		{api: 3, want: "extension api 3 is not supported"},
+		{api: 40, want: "extension api 40 is not supported"},
+		{api: 0, want: "expected api 1 or 2"},
+		{api: -1, want: "expected api 1 or 2"},
+	} {
+		t.Run(fmt.Sprintf("api_%d", tc.api), func(t *testing.T) {
+			manifest := fmt.Sprintf(`{"api":%d,"id":"demo","name":"Demo","version":"1","ui":{"entry":"main.js"}}`, tc.api)
+			_, err := NewStore(t.TempDir()).Install(archive(t, map[string]string{"manifest.json": manifest, "main.js": "export {}"}))
+			if tc.ok && err != nil {
+				t.Fatal(err)
+			}
+			if !tc.ok && (err == nil || !strings.Contains(err.Error(), tc.want)) {
+				t.Fatalf("error = %v, want substring %q", err, tc.want)
+			}
+		})
+	}
 }
 
 func TestLifecycle(t *testing.T) {
@@ -70,6 +97,17 @@ func TestLifecycle(t *testing.T) {
 	rows, err := s.List()
 	if err != nil || len(rows) != 0 {
 		t.Fatalf("list: %v %v", rows, err)
+	}
+}
+
+func TestStoreListDoesNotCreateMissingDirectory(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "missing", "extensions")
+	rows, err := NewStore(dir).List()
+	if err != nil || len(rows) != 0 {
+		t.Fatalf("list missing store: rows=%v err=%v", rows, err)
+	}
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Fatalf("read-only List created the extension directory: %v", err)
 	}
 }
 
@@ -330,5 +368,65 @@ func TestReadIsNotServedFromAStaleCache(t *testing.T) {
 	}
 	if _, err := s.Asset("demo", digest(next), "main.js"); err == nil {
 		t.Fatal("a cached bundle kept serving after the record disabled it")
+	}
+}
+
+func TestManifestV2DefaultsSurviveInstall(t *testing.T) {
+	manifest := `{"api":2,"id":"demo","name":"Demo","version":"1","backend":{"type":"wazero","entry":"backend.wasm","abi":1},"permissions":["schedules.run"],"contributes":{"tools":[{"name":"demo_echo","description":"Echo","input_schema":{"type":"object"}}],"modes":[{"id":"demo/review","base":"ask","prompt":{"file":"prompt.md"}}],"schedules":[{"id":"tick","interval_seconds":60}]}}`
+	entry, err := NewStore(t.TempDir()).Install(archive(t, map[string]string{
+		"manifest.json": manifest,
+		"backend.wasm":  "wasm",
+		"prompt.md":     "Review carefully.",
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := entry.Contributes.Tools[0].Effect; got != "read" {
+		t.Fatalf("tool effect default = %q", got)
+	}
+	if got := entry.Contributes.Tools[0].TimeoutSeconds; got != 120 {
+		t.Fatalf("tool timeout default = %d", got)
+	}
+	if got := entry.Contributes.Modes[0].Prompt.Text; got != "Review carefully." {
+		t.Fatalf("mode prompt file text = %q", got)
+	}
+	if got := entry.Contributes.Schedules[0].TimeoutSeconds; got != 30 {
+		t.Fatalf("schedule timeout default = %d", got)
+	}
+}
+
+func TestManifestV2ModeBaseMustBeBuiltin(t *testing.T) {
+	manifest := `{"api":2,"id":"demo","name":"Demo","version":"1","contributes":{"modes":[{"id":"demo/inner","base":"ask"},{"id":"demo/outer","base":"demo/inner"}]}}`
+	if _, err := NewStore(t.TempDir()).Install(archive(t, map[string]string{"manifest.json": manifest})); err == nil {
+		t.Fatal("a mode based on another extension mode was accepted")
+	}
+}
+
+func TestManifestV2RestrictedModeToolCannotBypassPermission(t *testing.T) {
+	manifest := `{"api":2,"id":"demo","name":"Demo","version":"1","backend":{"type":"wazero","entry":"backend.wasm","abi":1},"contributes":{"tools":[{"name":"demo_write","description":"Write","input_schema":{"type":"object"},"modes":["ask"],"effect":"write","requires_permission":false}]}}`
+	if _, err := NewStore(t.TempDir()).Install(archive(t, map[string]string{"manifest.json": manifest, "backend.wasm": "wasm"})); err == nil {
+		t.Fatal("a write tool bypassing permission in ask mode was accepted")
+	}
+	manifest = `{"api":2,"id":"demo","name":"Demo","version":"1","backend":{"type":"wazero","entry":"backend.wasm","abi":1},"contributes":{"tools":[{"name":"demo_write","description":"Write","input_schema":{"type":"object"},"modes":["ask"],"effect":"write"}]}}`
+	if _, err := NewStore(t.TempDir()).Install(archive(t, map[string]string{"manifest.json": manifest, "backend.wasm": "wasm"})); err != nil {
+		t.Fatalf("a write tool keeping the permission prompt was rejected: %v", err)
+	}
+}
+
+func TestManifestV2RestrictedCustomModeToolCannotBypassPermission(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		toolMode string
+		modeTool string
+	}{
+		{name: "tool names custom mode", toolMode: `,"modes":["demo/review"]`},
+		{name: "mode names tool", modeTool: `,"tools":["demo_write"]`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			manifest := `{"api":2,"id":"demo","name":"Demo","version":"1","backend":{"type":"wazero","entry":"backend.wasm","abi":1},"contributes":{"tools":[{"name":"demo_write","description":"Write","input_schema":{"type":"object"}` + tc.toolMode + `,"effect":"write","requires_permission":false}],"modes":[{"id":"demo/review","base":"ask"` + tc.modeTool + `}]}}`
+			if _, err := NewStore(t.TempDir()).Install(archive(t, map[string]string{"manifest.json": manifest, "backend.wasm": "wasm"})); err == nil {
+				t.Fatal("a write tool bypassing permission in an ask-based custom mode was accepted")
+			}
+		})
 	}
 }

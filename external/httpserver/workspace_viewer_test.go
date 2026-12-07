@@ -43,7 +43,7 @@ func TestWorkspaceViewerCORSAndOpenAPI(t *testing.T) {
 		}
 	}
 	paths := openAPISpec()["paths"].(map[string]interface{})
-	for _, route := range []string{"tree", "raw", "text", "media-token", "stat"} {
+	for _, route := range []string{"tree", "raw", "text", "entry", "media-token", "stat"} {
 		if _, ok := paths["/coddy/sessions/{id}/workspace/"+route]; !ok {
 			t.Fatalf("missing OpenAPI route %s", route)
 		}

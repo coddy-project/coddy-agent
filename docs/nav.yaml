@@ -111,13 +111,13 @@ groups:
         summary: SKILL.md packs as slash commands, skills.dirs, the registries and the plugin command.
       - path: features/subagents.md
         title: Subagents
-        summary: spawn_agent, definition files, the built-ins, project trust receipts, capability narrowing, child sessions.
+        summary: Child conversations and attachments, parent file transfers, sibling exchange, definitions, trust and capability narrowing.
       - path: features/hooks.md
         title: Hooks
         summary: Lifecycle hooks in Claude Code's hooks.json shape, events, matchers, the stdin payload, exit codes and JSON answers, project trust.
       - path: features/extensions.md
-        title: JavaScript extensions
-        summary: Operator-installed ZIP bundles, pages and menu actions, explicit enabling, package digests and browser reloads.
+        title: Extensions
+        summary: JavaScript UI and wazero backends, agent tools, custom modes, commands, mentions, host capabilities and binary assets.
       - path: features/mcp.md
         title: MCP servers
         summary: Connecting MCP servers over stdio, streamable HTTP and SSE, mcp.json files, workspace trust, enable switches, the management API.

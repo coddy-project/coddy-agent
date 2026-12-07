@@ -5,37 +5,15 @@ import {
   appNavHrefSession,
 } from "../scheduler/hashRoute";
 import type { SubagentTranscriptMeta } from "./subagentTranscript";
+import { subagentModelLabel } from "./subagentTranscript";
 import { schedulerJobRef } from "../scheduler/types";
 
 /**
- * The model as the notice names it: its effective reasoning level follows in
- * parentheses, capitalized as the composer's selector shows it. A model that
- * offers levels and has none chosen leaves the choice to its provider, which the
- * notice says rather than naming a level; a model without levels has none.
- */
-function modelWithReasoning(
-  meta: SubagentTranscriptMeta,
-  offered: readonly string[] | undefined,
-  providerDefault: string,
-): string {
-  const model = meta.model?.trim() ?? "";
-  const level = meta.reasoning?.trim() ?? "";
-  if (!model) return "";
-  if (level) {
-    return `${model} (${level.slice(0, 1).toUpperCase()}${level.slice(1)})`;
-  }
-  return offered && offered.length > 0
-    ? `${model} (${providerDefault})`
-    : model;
-}
-
-/**
- * Stands in for the composer on a read-only transcript. A child session is
- * the record of one delegated run and the server refuses prompts against it
- * (409), so the SPA offers nothing to type into and points back at the parent
- * chat, which is where the operator steers the work. A run the scheduler
- * started points at the job's runs instead, and the session of a scheduler
- * job - which only holds those runs - points there too.
+ * Stands in for the composer on a read-only transcript the server takes no
+ * text for: a scheduled run or the session of a scheduler job (the delegated
+ * child a message can reach gets SubagentMessageBox instead). A run the
+ * scheduler started points at the job's runs, the session of a scheduler job
+ * points there too, and any other read-only child points at its parent chat.
  */
 export function SubagentReadOnlyNotice(props: {
   meta: SubagentTranscriptMeta;
@@ -47,7 +25,7 @@ export function SubagentReadOnlyNotice(props: {
   const { t } = useT();
   const name = props.meta.name.trim();
   const parent = props.meta.parentSessionId.trim();
-  const model = modelWithReasoning(
+  const model = subagentModelLabel(
     props.meta,
     props.reasoningLevels,
     t("chat.subagentReadOnly.reasoningDefault"),

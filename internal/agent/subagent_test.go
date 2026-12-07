@@ -3455,3 +3455,87 @@ func TestSpawnSubagentTaskNamesItsReasoningLevel(t *testing.T) {
 		t.Fatalf("reasoning of a run that asks for high = %q", got)
 	}
 }
+
+func TestChildWithReadDeniedCannotTransferWorkspaceFiles(t *testing.T) {
+	ag, _, _ := newChildAgentForTest(t, t.TempDir(), []string{"spawn_agent", "subagent_steer"})
+	if _, err := ag.readSubagentTransferFiles(context.Background(), "agent", []string{"secret.txt"}); err == nil || !strings.Contains(err.Error(), "read tool") {
+		t.Fatalf("expected a read authorization refusal, got %v", err)
+	}
+}
+
+func TestSpawnAgentTransfersFilesOnlyAfterApproval(t *testing.T) {
+	rig := newSubagentRig(t, func(cfg *config.Config) { cfg.Tools.PermissionMode = config.PermModeBypass })
+	rig.approvedDefinition("worker", "")
+	rig.setChildProvider(func(*session.State) llm.Provider { return scripted(answerStep("done"), answerStep("done again")) })
+	for name, data := range map[string]string{"first.txt": "first bytes", "next.txt": "next bytes", "secret.txt": "must not be hydrated"} {
+		if err := os.WriteFile(filepath.Join(rig.cwd, name), []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ag := rig.parentAgent()
+	ctx := context.Background()
+	env := ag.buildToolEnv("agent", rig.parent.GetPersistedSessionDir())
+	call := func(id, args string) string {
+		t.Helper()
+		out, err := ag.executeToolCall(ctx, llm.ToolCall{ID: id, Name: "spawn_agent", InputJSON: args}, env, "agent", rig.parent.ID, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	rig.client.answer = "reject"
+	args := `{"agent":"worker","prompt":"inspect @secret.txt","files":["first.txt"]}`
+	call("reject", args)
+	if len(rig.childStates()) != 0 {
+		t.Fatal("an unapproved transfer created a child")
+	}
+	rig.client.answer = "allow"
+	first := parseSubagentEnvelope(t, call("first", args))
+	if first.Status != "succeeded" {
+		t.Fatalf("spawn failed: %+v", first)
+	}
+	second := parseSubagentEnvelope(t, call("next", fmt.Sprintf(`{"agent":"worker","resume":%q,"files":["next.txt"]}`, first.Task)))
+	if second.Status != "succeeded" || second.Session != first.Session || second.Task == first.Task {
+		t.Fatalf("resume = %+v after %+v", second, first)
+	}
+	snap, err := rig.store.ReadSnapshot(first.Session)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var attachments []llm.ImagePart
+	for _, m := range snap.Messages {
+		if m.Role != llm.RoleUser {
+			continue
+		}
+		if strings.Contains(m.Content, "must not be hydrated") {
+			t.Fatal("model-authored mention read a workspace file")
+		}
+		attachments = append(attachments, m.ImageParts...)
+	}
+	if len(attachments) != 2 {
+		t.Fatalf("attachment count = %d", len(attachments))
+	}
+	for i, want := range []string{"first bytes", "next bytes"} {
+		got, err := os.ReadFile(attachments[i].FilePath)
+		if string(got) != want || err != nil {
+			t.Fatalf("attachment %d = %q, %v", i, got, err)
+		}
+	}
+	if len(rig.client.perms) != 3 || !rig.client.perms[0].Forced {
+		t.Fatalf("transfer approvals = %+v", rig.client.perms)
+	}
+}
+
+func TestSubagentAttachmentsRequireVisionOnTheRecipient(t *testing.T) {
+	cfg := &config.Config{Models: []config.ModelEntry{{Model: "fake/text"}, {Model: "fake/vision", Multimodal: true}}}
+	img := []acp.ImagePartRef{{Name: "image.png", DataURL: "data:image/png;base64,AAAA"}}
+	if err := session.CheckSubagentParts(cfg, "fake/text", img); !errors.Is(err, session.ErrImagesNotSupported) {
+		t.Fatalf("text-only child image error: %v", err)
+	}
+	if err := session.CheckSubagentParts(cfg, "fake/vision", img); err != nil {
+		t.Fatal(err)
+	}
+	if err := session.CheckSubagentParts(cfg, "fake/text", []acp.ImagePartRef{{Name: "file.txt", DataURL: "data:text/plain;base64,YQ=="}}); err != nil {
+		t.Fatal(err)
+	}
+}

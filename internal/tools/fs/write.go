@@ -49,6 +49,8 @@ func executeWrite(_ context.Context, argsJSON string, env *tooling.Env) (string,
 	}
 
 	path := ResolvePath(args.Path, env.CWD)
+	before, _ := os.ReadFile(path)
+	publishFileEdit(env, "file.edit_proposed", path, string(before), args.Content)
 
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return "", fmt.Errorf("write mkdir: %w", err)
@@ -60,5 +62,6 @@ func executeWrite(_ context.Context, argsJSON string, env *tooling.Env) (string,
 	}
 
 	recordFileMutation(env, path, report.Target)
+	publishFileEdit(env, "file.edit_applied", path, string(before), args.Content)
 	return withNote(fmt.Sprintf("wrote %d bytes to %s", len(args.Content), path), report), nil
 }

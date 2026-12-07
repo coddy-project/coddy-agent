@@ -9,12 +9,97 @@ import {
   within,
 } from "@testing-library/react";
 import { ToolCallMessage } from "./ToolCallMessage";
+import { StructuredToolCard } from "./StructuredToolCard";
+import type { BackgroundTask } from "../tasks/types";
 import { setLocale } from "../i18n/i18n";
 import { stylesSource } from "../../stylesSource";
 
 afterEach(() => {
   cleanup();
   setLocale("en");
+});
+
+test("a pending background wait identifies the task without task actions", () => {
+  render(
+    <StructuredToolCard
+      name="background_wait"
+      status="in_progress"
+      argsText={'{"task_id":"bg_42","timeout_seconds":10}'}
+      resultText=""
+      task={{
+        id: "bg_42",
+        session_id: "session",
+        kind: "command",
+        label: "Build the project",
+        command: "npm run build",
+        status: "running",
+        started_at: "2026-01-01T00:00:00Z",
+        timeout_seconds: 300,
+        output_bytes: 0,
+        output_truncated: false,
+        elapsed_seconds: 2,
+        overdue: false,
+        running: true,
+      }}
+    />,
+  );
+  const card = screen.getByTestId("structured-tool-card");
+  expect(card).toHaveTextContent("Build the project");
+  expect(card).toHaveTextContent("shell");
+  expect(card).toHaveTextContent("npm run build");
+  expect(card).toHaveTextContent("10s");
+  expect(within(card).queryByRole("button")).toBeNull();
+});
+
+test("background wait distinguishes the current state from its stored response", () => {
+  const task: BackgroundTask = {
+    id: "bg_42",
+    session_id: "session",
+    kind: "command",
+    label: "Build",
+    command: "npm run build",
+    status: "running" as const,
+    started_at: "2026-01-01T00:00:00Z",
+    timeout_seconds: 300,
+    output_bytes: 0,
+    output_truncated: false,
+    elapsed_seconds: 10,
+    overdue: false,
+    running: true,
+  };
+  const response =
+    "bg_42 [running] build (elapsed 10s)\nStill running after 10s. Wait again or check background_output later.\n\npartial output";
+  const card = (currentTask: BackgroundTask | undefined) => (
+    <StructuredToolCard
+      name="background_wait"
+      status="completed"
+      argsText={'{"task_id":"bg_42","timeout_seconds":10}'}
+      resultText={response}
+      task={currentTask}
+    />
+  );
+  const { rerender } = render(card(task));
+  expect(screen.getAllByText("Running")).toHaveLength(1);
+  expect(screen.queryByText("At time of response")).toBeNull();
+  expect(screen.getByText("partial output")).toBeInTheDocument();
+  rerender(card({ ...task, status: "succeeded", running: false }));
+  expect(screen.getByText("Succeeded")).toBeInTheDocument();
+  expect(screen.getByText("Running")).toBeInTheDocument();
+  expect(screen.getByText("At time of response")).toBeInTheDocument();
+  expect(
+    screen.getByText("Still running at the end of the 10s wait"),
+  ).toBeInTheDocument();
+  expect(screen.getByText("partial output")).toBeInTheDocument();
+  setLocale("ru");
+  rerender(card({ ...task, status: "succeeded", running: false }));
+  expect(screen.getByText("На момент ответа")).toBeInTheDocument();
+  expect(
+    screen.getByText("Ещё выполнялась к концу ожидания 10 с"),
+  ).toBeInTheDocument();
+  setLocale("en");
+  rerender(card(undefined));
+  expect(screen.getAllByText("Running")).toHaveLength(1);
+  expect(screen.queryByText("At time of response")).toBeNull();
 });
 
 // Results below are what the Go tools write, copied from their formatters; see

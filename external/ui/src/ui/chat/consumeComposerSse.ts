@@ -22,6 +22,7 @@ import { parseToolArtifacts } from "./toolArtifacts";
 import type { TokenUsage, TranscriptItem } from "./types";
 import { turnProgressFromFrame, type TurnProgress } from "./turnProgress";
 import { generationSummaryFromFrame } from "./generationSpeed";
+import { applyMessagePatches, type MessagePatch } from "./messagePatches";
 import type { ProviderUsage } from "./providerUsage";
 import {
   sessionSettingsEventOf,
@@ -51,6 +52,7 @@ export const KNOWN_STREAM_EVENTS: ReadonlySet<string> = new Set([
   "memory_run",
   "permission",
   "question",
+  "message_patch",
   "tool_call",
   "tool_call_update",
 ]);
@@ -75,18 +77,23 @@ type ToolCallStatusUpdate = {
   content?: Array<{ type: string; content: { type: string; text?: string } }>;
   _meta?: {
     coddy?: {
+      toolInputProgress?: { input_preview?: unknown };
       toolResultPreview?: { truncated?: boolean; totalLines?: number };
       todoPlan?: unknown;
       /** Pictures the call returned, in the files shape of a message. */
       images?: unknown;
       /** Downloadable files a share_file tool call deliberately shared. */
       artifacts?: unknown;
+      display?: unknown;
+      data?: unknown;
     };
   };
   /** ACP uses `meta`, while Responses streams use `_meta`. */
   meta?: {
     coddy?: {
       artifacts?: unknown;
+      display?: unknown;
+      data?: unknown;
     };
   };
 };
@@ -106,6 +113,15 @@ function imagesFromToolStatus(u: ToolCallStatusUpdate) {
   if (raw === undefined) return undefined;
   const images = sessionMessageFiles(raw, "");
   return images.length > 0 ? images : undefined;
+}
+
+function structuredResultFromToolStatus(u: ToolCallStatusUpdate) {
+  const display = u._meta?.coddy?.display ?? u.meta?.coddy?.display;
+  const data = u._meta?.coddy?.data ?? u.meta?.coddy?.data;
+  return {
+    ...(display !== undefined ? { display } : {}),
+    ...(data !== undefined ? { data } : {}),
+  };
 }
 
 function artifactsFromToolStatus(u: ToolCallStatusUpdate) {
@@ -359,6 +375,8 @@ export async function consumeComposerSseReader(
           if (upd.title !== undefined) it.title = upd.title;
           if (upd.kind !== undefined) it.kind = upd.kind;
           if (upd.argsText !== undefined) it.argsText = upd.argsText;
+          if (upd.inputPreview !== undefined)
+            it.inputPreview = upd.inputPreview;
           if (upd.resultText !== undefined) it.resultText = upd.resultText;
           if (upd.resultWasTruncated !== undefined)
             it.resultWasTruncated = upd.resultWasTruncated;
@@ -402,6 +420,8 @@ export async function consumeComposerSseReader(
         if (upd.title !== undefined) merged.title = upd.title;
         if (upd.kind !== undefined) merged.kind = upd.kind;
         if (upd.argsText !== undefined) merged.argsText = upd.argsText;
+        if (upd.inputPreview !== undefined)
+          merged.inputPreview = upd.inputPreview;
         if (upd.resultText !== undefined) merged.resultText = upd.resultText;
         if (upd.resultWasTruncated !== undefined)
           merged.resultWasTruncated = upd.resultWasTruncated;
@@ -609,6 +629,96 @@ export async function consumeComposerSseReader(
           : it,
       ),
     );
+  };
+  const patchRevisions = new Map<string, number>();
+  const applyMessagePatchFrame = (data: string) => {
+    let raw: {
+      messageId?: unknown;
+      revision?: unknown;
+      patches?: MessagePatch[];
+    };
+    try {
+      raw = JSON.parse(data);
+    } catch {
+      return;
+    }
+    if (!raw || typeof raw !== "object") return;
+    const messageId = String(raw.messageId ?? "");
+    const revision = Number(raw.revision);
+    if (
+      !messageId ||
+      !Number.isInteger(revision) ||
+      revision <= 0 ||
+      revision <= (patchRevisions.get(messageId) ?? 0) ||
+      !Array.isArray(raw.patches)
+    )
+      return;
+    flushToolQueue();
+    if (assistantSegmentDirty) {
+      currentAssistantId = newId("a");
+      assistantSegmentDirty = false;
+      currentSegmentHasText = false;
+    }
+    applyStreamItems((prev) => {
+      try {
+        let id = currentAssistantId;
+        const existing = prev.findIndex(
+          (item) =>
+            item.type === "assistant_message" && item.messageId === messageId,
+        );
+        if (existing >= 0) {
+          id = prev[existing]!.id;
+        }
+        let current = prev.findIndex(
+          (item) => item.type === "assistant_message" && item.id === id,
+        );
+        if (
+          existing < 0 &&
+          current >= 0 &&
+          (
+            prev[current] as Extract<
+              TranscriptItem,
+              { type: "assistant_message" }
+            >
+          ).messageId
+        ) {
+          id = newId("a");
+          current = -1;
+        }
+        assistantIds.add(id);
+        if (current < 0) {
+          const content = applyMessagePatches("", raw.patches!);
+          patchRevisions.set(messageId, revision);
+          if (id === currentAssistantId) {
+            currentSegmentHasText = /\S/.test(content);
+          }
+          return [
+            ...prev,
+            {
+              id,
+              type: "assistant_message",
+              content,
+              streaming: true,
+              messageId,
+            },
+          ];
+        }
+        const row = prev[current] as Extract<
+          TranscriptItem,
+          { type: "assistant_message" }
+        >;
+        const content = applyMessagePatches(row.content, raw.patches!);
+        const next = [...prev];
+        next[current] = { ...row, content, messageId };
+        patchRevisions.set(messageId, revision);
+        if (id === currentAssistantId) {
+          currentSegmentHasText = /\S/.test(content);
+        }
+        return next;
+      } catch {
+        return prev;
+      }
+    });
   };
   const applyAssistantImages = (data: string) => {
     let raw: { messageId?: unknown; images?: unknown };
@@ -890,6 +1000,11 @@ export async function consumeComposerSseReader(
         continue;
       }
 
+      if (ev.event === "message_patch") {
+        applyMessagePatchFrame(ev.data);
+        continue;
+      }
+
       if (ev.event === "assistant_images") {
         applyAssistantImages(ev.data);
         continue;
@@ -1096,6 +1211,7 @@ export async function consumeComposerSseReader(
               ...(todoPlan !== undefined ? { todoPlan } : {}),
               ...(images !== undefined ? { images } : {}),
               ...(artifacts !== undefined ? { artifacts } : {}),
+              ...structuredResultFromToolStatus(u),
             });
             scheduleToolFlush();
           } else {
@@ -1112,6 +1228,7 @@ export async function consumeComposerSseReader(
                 finishedAtMs: now,
                 ...(images !== undefined ? { images } : {}),
                 ...(artifacts !== undefined ? { artifacts } : {}),
+                ...structuredResultFromToolStatus(u),
               });
             } else if (status === "pending") {
               // A pending update is a progress ping (streamed file
@@ -1121,6 +1238,13 @@ export async function consumeComposerSseReader(
               toolQueue.push({
                 toolCallId: u.toolCallId,
                 status,
+                ...(typeof u._meta?.coddy?.toolInputProgress?.input_preview ===
+                "string"
+                  ? {
+                      inputPreview:
+                        u._meta.coddy.toolInputProgress.input_preview,
+                    }
+                  : {}),
               });
             } else {
               toolQueue.push({
@@ -1200,6 +1324,11 @@ export async function consumeComposerSseReader(
         }
         continue;
       }
+      if (ev.event === "message_patch") {
+        applyMessagePatchFrame(ev.data);
+        continue;
+      }
+
       if (ev.event === "assistant_images") {
         applyAssistantImages(ev.data);
         continue;
@@ -1369,6 +1498,7 @@ export async function consumeComposerSseReader(
               ...(todoPlan !== undefined ? { todoPlan } : {}),
               ...(images !== undefined ? { images } : {}),
               ...(artifacts !== undefined ? { artifacts } : {}),
+              ...structuredResultFromToolStatus(u),
             });
             scheduleToolFlush();
           } else {
@@ -1385,6 +1515,7 @@ export async function consumeComposerSseReader(
                 finishedAtMs: now,
                 ...(images !== undefined ? { images } : {}),
                 ...(artifacts !== undefined ? { artifacts } : {}),
+                ...structuredResultFromToolStatus(u),
               });
             } else if (status === "pending") {
               // A pending update replayed from the tail is a progress ping,
@@ -1392,6 +1523,13 @@ export async function consumeComposerSseReader(
               toolQueue.push({
                 toolCallId: u.toolCallId,
                 status,
+                ...(typeof u._meta?.coddy?.toolInputProgress?.input_preview ===
+                "string"
+                  ? {
+                      inputPreview:
+                        u._meta.coddy.toolInputProgress.input_preview,
+                    }
+                  : {}),
               });
             } else {
               toolQueue.push({

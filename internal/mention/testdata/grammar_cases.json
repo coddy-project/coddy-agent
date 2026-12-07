@@ -415,6 +415,72 @@
     ]
   },
   {
+    "in": "an extension scheme is also a path: @myext:foo names myext:foo or myext",
+    "tokens": [
+      {
+        "span": "@myext:foo",
+        "readings": [
+          "myext:foo",
+          "myext"
+        ]
+      }
+    ]
+  },
+  {
+    "in": "a lowercase path keeps its range, @src:10-20 and @build:1-25",
+    "tokens": [
+      {
+        "span": "@src:10-20",
+        "readings": [
+          "src:10-20",
+          "src#10-20"
+        ]
+      },
+      {
+        "span": "@build:1-25",
+        "readings": [
+          "build:1-25",
+          "build#1-25"
+        ]
+      }
+    ]
+  },
+  {
+    "in": "@dockerfile:1-30 ok",
+    "tokens": [
+      {
+        "span": "@dockerfile:1-30",
+        "readings": [
+          "dockerfile:1-30",
+          "dockerfile#1-30"
+        ]
+      }
+    ]
+  },
+  {
+    "in": "an extension scheme takes no slash, @myext:a/b stops at it",
+    "tokens": [
+      {
+        "span": "@myext:a",
+        "readings": [
+          "myext:a",
+          "myext"
+        ]
+      }
+    ]
+  },
+  {
+    "in": "a dot makes it a path again, @my.ext:foo is my.ext",
+    "tokens": [
+      {
+        "span": "@my.ext",
+        "readings": [
+          "my.ext"
+        ]
+      }
+    ]
+  },
+  {
     "in": "@. and @.. and @/ and @~ are prose",
     "tokens": []
   },

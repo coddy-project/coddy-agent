@@ -14,7 +14,8 @@ import { blockquoteLine, inMarkdownFenceBeforeCaret } from "./draftSlash";
  * A meta reference: **`@session:<id>`**, **`@rule:<name>`** (or
  * **`@rule:<folder>/<name>`** for a rule of a subfolder's rule folder),
  * **`@agent:<name>`**, **`@coddy:<page>#<section>`** (a page of the built-in
- * documentation).
+ * documentation). An extension declares its own scheme names; a token may
+ * carry one of those alongside its path readings.
  */
 export type MentionScheme = "session" | "rule" | "agent" | "coddy";
 
@@ -40,14 +41,21 @@ export type MentionToken = {
   /** Just past the longest reading (or the reference): the span a surface highlights. */
   end: number;
   kind: "path" | "scheme" | "url";
-  /** Set for a meta reference (**`@session:sess_1`**). */
-  scheme?: MentionScheme;
+  /**
+   * Set for a meta reference (**`@session:sess_1`**): a built-in scheme, or
+   * the shape of one an extension may declare (**`@myext:foo`**).
+   */
+  scheme?: string;
   ref?: string;
   /** Set for a web page (**`@https://example.com/page`**). */
   url?: string;
   /** A path written as **`@"a path with spaces"`**. */
   quoted?: boolean;
-  /** The readings of a path token, longest first; empty for a scheme or a URL. */
+  /**
+   * The readings of a path token, longest first; empty for a built-in scheme
+   * or a URL. An extension-scheme token carries them too, as what the token
+   * means until an extension claims the scheme.
+   */
   readings: MentionReading[];
 };
 
@@ -319,22 +327,45 @@ function isRefChar(c: number): boolean {
 }
 
 /**
- * Reads **`@session:<ref>`**, **`@rule:<ref>`**, **`@agent:<ref>`** and
- * **`@coddy:<ref>`**. A rule also takes **`/`**, for a rule of a subfolder's
+ * The scheme name **`s`** stands for (**`mention.ParseScheme`**): a built-in,
+ * or the shape of one an extension may declare - a lowercase letter, then
+ * lowercase letters, digits and **`-`**. Anything else is a path.
+ */
+function parseSchemeName(s: string): string | null {
+  if (isMentionScheme(s)) {
+    return s;
+  }
+  return /^[a-z][a-z0-9-]*$/.test(s) ? s : null;
+}
+
+/**
+ * Reads **`@session:<ref>`**, **`@rule:<ref>`**, **`@agent:<ref>`**,
+ * **`@coddy:<ref>`** and the shape an extension scheme takes
+ * (**`@myext:<ref>`**). A rule also takes **`/`**, for a rule of a subfolder's
  * rule folder named with its folder (**`rule:db/deploy`**), and a documentation
  * page **`/`** and **`#`** (**`features/mentions#completion`**). A trailing
  * **`.`**, and for a rule or a page a trailing **`/`** (and **`#`** for a page),
  * is the end of a sentence or of an unfinished reference, not part of the name.
+ *
+ * An extension scheme is only a shape until an extension declares it, so the
+ * token also carries the path readings the same text may stand for
+ * (**`@src:10-20`** is a range of a file named **`src`**) and the resolver
+ * takes the scheme only when a provider claims it. Built-in schemes are
+ * reserved: their tokens carry no path readings.
  */
 function parseScheme(text: string, at: number): MentionToken | null {
   const rest = at + 1;
-  const scheme = MENTION_SCHEMES.find((sc) => text.startsWith(`${sc}:`, rest));
-  if (scheme === undefined) {
+  const colon = text.indexOf(":", rest);
+  if (colon < rest) {
+    return null;
+  }
+  const scheme = parseSchemeName(text.slice(rest, colon));
+  if (scheme === null) {
     return null;
   }
   const page = scheme === "coddy";
   const slash = page || scheme === "rule";
-  const refStart = rest + scheme.length + 1;
+  const refStart = colon + 1;
   let k = refStart;
   while (k < text.length) {
     const c = text.charCodeAt(k);
@@ -351,7 +382,7 @@ function parseScheme(text: string, at: number): MentionToken | null {
   if (ref === "") {
     return null;
   }
-  return {
+  const tok: MentionToken = {
     start: at,
     end: refStart + ref.length,
     kind: "scheme",
@@ -359,6 +390,17 @@ function parseScheme(text: string, at: number): MentionToken | null {
     ref,
     readings: [],
   };
+  if (isMentionScheme(scheme)) {
+    return tok;
+  }
+  const pathTok = parsePathRun(text, at);
+  if (pathTok) {
+    tok.readings = pathTok.readings;
+    if (pathTok.end > tok.end) {
+      tok.end = pathTok.end;
+    }
+  }
+  return tok;
 }
 
 /**
@@ -665,8 +707,9 @@ export type AtFileAttachment = {
 };
 
 /**
- * The files the **`@`** mentions of **`text`** name (the first reading of each
- * path token), for the recent-mentions list. A folder (**`@src/`**) is not a
+ * The files the **`@`** mentions of **`text`** name (the first path reading of
+ * each token that has one - an extension-scheme token too, before an extension
+ * claims it), for the recent-mentions list. A folder (**`@src/`**) is not a
  * file and is skipped, and so are meta references and web pages. Deduped by
  * path plus line range, so **`@f.go`** and **`@f.go:2-4`** are two entries.
  */
@@ -674,7 +717,7 @@ export function extractAtFileAttachments(text: string): AtFileAttachment[] {
   const out: AtFileAttachment[] = [];
   const seen = new Set<string>();
   for (const tok of parseMentions(text)) {
-    const first = tok.kind === "path" ? tok.readings[0] : undefined;
+    const first = tok.readings[0];
     if (!first || first.path.endsWith("/") || first.path.endsWith("\\")) {
       continue;
     }

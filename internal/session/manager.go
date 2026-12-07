@@ -19,6 +19,7 @@ import (
 	"github.com/EvilFreelancer/coddy-agent/internal/bgtask"
 	"github.com/EvilFreelancer/coddy-agent/internal/config"
 	"github.com/EvilFreelancer/coddy-agent/internal/docs"
+	"github.com/EvilFreelancer/coddy-agent/internal/extensions"
 	"github.com/EvilFreelancer/coddy-agent/internal/llm"
 	"github.com/EvilFreelancer/coddy-agent/internal/logger"
 	"github.com/EvilFreelancer/coddy-agent/internal/mcp"
@@ -64,8 +65,10 @@ type Manager struct {
 	// bundle spends it without applying it.
 	nextSessionOrigin string
 
-	sessions map[string]*State
-	mu       sync.RWMutex
+	sessions     map[string]*State
+	mu           sync.RWMutex
+	peerMail     map[*State][]queuedPeerMessage
+	peerDelivery map[string]chan struct{}
 
 	// backgroundMCP moves the configured MCP dial of the sessions the manager
 	// opens, new or restored, to a worker the state owns
@@ -718,14 +721,15 @@ func (m *Manager) makePersist(st *State) func() {
 }
 
 func (m *Manager) sessionResultModes(st *State) *acp.ModeState {
-	return &acp.ModeState{
-		CurrentModeID: string(st.Mode),
-		AvailableModes: []acp.SessionMode{
-			{ID: "agent", Name: "Agent", Description: "Execute tasks with full tool access"},
-			{ID: "plan", Name: "Plan", Description: "Plan and design without code execution"},
-			{ID: "ask", Name: "Ask", Description: "Answer questions with read-only research tools"},
-		},
+	modes := &acp.ModeState{CurrentModeID: string(st.Mode)}
+	for _, offered := range extensions.ListModes(m.activeCfg().Paths.Home) {
+		name := offered.Label["en"]
+		if name == "" {
+			name = offered.ID
+		}
+		modes.AvailableModes = append(modes.AvailableModes, acp.SessionMode{ID: offered.ID, Name: name, Description: offered.Description})
 	}
+	return modes
 }
 
 // ---- acp.Handler implementation ----
@@ -922,6 +926,7 @@ func (m *Manager) newSession(ctx context.Context, params acp.SessionNewParams, p
 	}
 
 	m.log.Info("session created", "id", id, "cwd", cwd, "mode", state.Mode)
+	m.publishExtensionSessionEvent("session.created", id)
 
 	return &acp.SessionNewResult{
 		SessionID:     id,
@@ -1095,7 +1100,7 @@ func (m *Manager) loadSessionFromDisk(ctx context.Context, params acp.SessionLoa
 	}
 
 	mode := Mode(snap.Meta.Mode)
-	if !IsValidMode(string(mode)) {
+	if !IsValidMode(string(mode)) && !IsExtensionMode(string(mode)) {
 		mode = ModeAgent
 	}
 	st.RestoreMetaWithoutPersist(mode, snap.Meta.SelectedModelID, snap.Meta.SelectedReasoning, snap.Meta.SelectedServiceTier, snap.Meta.AgentMemory)
@@ -1138,6 +1143,7 @@ func (m *Manager) loadSessionFromDisk(ctx context.Context, params acp.SessionLoa
 		st.RestorePermissionModeWithoutPersist(mode)
 	}
 	st.SetTitlePinnedWithoutPersist(snap.Meta.TitlePinned)
+	st.setTitlePinnedGeneratedWithoutPersist(snap.Meta.TitlePinnedGenerated)
 	st.SetTagsWithoutPersist(snap.Meta.Tags)
 	st.SetArchivedWithoutPersist(snap.Meta.Archived, snap.Meta.ArchivedAt)
 	st.SetOriginWithoutPersist(snap.Meta.Origin)
@@ -1240,6 +1246,7 @@ func (m *Manager) loadSessionFromDisk(ctx context.Context, params acp.SessionLoa
 	}
 
 	m.log.Info("session loaded", "id", params.SessionID, "cwd", cwd)
+	m.publishExtensionSessionEvent("session.loaded", params.SessionID)
 
 	return &acp.SessionLoadResult{
 		Modes:         m.sessionResultModes(st),
@@ -1317,6 +1324,7 @@ func (m *Manager) HandleSessionClose(_ context.Context, params acp.SessionCloseP
 	}
 	m.ForgetLiveSession(sessionID)
 	m.log.Info("session closed", "id", sessionID)
+	m.publishExtensionSessionEvent("session.closed", sessionID)
 	return &acp.SessionCloseResult{}, nil
 }
 
@@ -1406,7 +1414,7 @@ func (m *Manager) PreviewHTTPSession(sessionID string) (*State, error) {
 	}
 	st := &State{ID: sessionID, CWD: snap.Meta.CWD, SessionDir: snap.Dir, contextWindows: m}
 	mode := Mode(snap.Meta.Mode)
-	if !IsValidMode(string(mode)) {
+	if !IsValidMode(string(mode)) && !IsExtensionMode(string(mode)) {
 		mode = ModeAgent
 	}
 	st.RestoreMetaWithoutPersist(mode, snap.Meta.SelectedModelID, snap.Meta.SelectedReasoning, snap.Meta.SelectedServiceTier, snap.Meta.AgentMemory)
@@ -1441,6 +1449,7 @@ func (m *Manager) ForgetLiveSession(sessionID string) {
 	defer m.mu.Unlock()
 	st := m.sessions[sessionID]
 	m.keepProcessSettings(sessionID, st)
+	delete(m.peerMail, st)
 	if st != nil {
 		st.CloseAll()
 		delete(m.sessions, sessionID)
@@ -1788,7 +1797,7 @@ func (m *Manager) beginTurn(ctx context.Context, sessionID string, state *State,
 		// A follow-up is typed by the operator, like the prompt it follows:
 		// its references resolve with the operator's scope, bound to the turn.
 		state.SetQueuedMentionResolver(func(blocks []acp.ContentBlock) []acp.ContentBlock {
-			return m.ResolvePromptMentions(turnCtx, state, blocks, m.mentionScope(state, false, state.GetMode() == string(ModeAsk)))
+			return m.ResolvePromptMentions(turnCtx, state, blocks, m.mentionScope(state, state.Subagent() != nil, state.GetMode() == string(ModeAsk)))
 		})
 	}
 	var finishOnce sync.Once
@@ -2139,6 +2148,9 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 			parts[i] = llm.ImagePart{DataURL: p.DataURL, Name: p.Name}
 		}
 		if err := SavePartsToAssets(parts, sessionDir); err != nil {
+			if subagentTurn {
+				return nil, err
+			}
 			m.log.Warn("save uploaded files to assets", "error", err)
 		}
 		state.SetPendingImageParts(parts)
@@ -2161,7 +2173,8 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 	// attachments of this message (mentions.go). A woken turn's prompt is
 	// Coddy's own report of finished tasks, and a chain's kickoff the
 	// supervisor's text: neither is text anybody typed.
-	if opts == nil || (opts.BackgroundWake == nil && !chainKickoff) {
+	modelAuthored, _ := turnCtx.Value(modelAuthoredSubagentPromptKey{}).(bool)
+	if (!subagentTurn || !modelAuthored) && (opts == nil || (opts.BackgroundWake == nil && !chainKickoff)) {
 		hydrated = m.ResolvePromptMentions(turnCtx, state, hydrated, m.mentionScope(state, subagentTurn, askMode))
 	}
 
@@ -2177,6 +2190,14 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 		}
 	}()
 
+	if subagentTurn {
+		if admit, _ := turnCtx.Value(subagentTurnAdmissionKey{}).(func(context.Context) error); admit != nil {
+			if err := admit(turnCtx); err != nil {
+				return nil, err
+			}
+			turnCtx = WithSubagentTurnAdmission(turnCtx, nil)
+		}
+	}
 	ranRunner = true
 	MarkTurnRan(turnCtx)
 	queueBudget := &queuedRunBudget{}
@@ -2244,7 +2265,7 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 		// announces it (PromptEcho) before it answers it.
 		rev := state.MessagesRev()
 		queuedCtx, receipt := withQueuedPromptReceipt(withPromptEcho(turnCtx, params.SessionID), state, queued, false)
-		stopReason, err = m.runInterruptibleTurn(queuedCtx, state, state.ResolveQueuedMentions(QueuedPromptBlocks(queued)), sender, opts)
+		stopReason, err = m.runInterruptibleTurn(queuedCtx, state, state.ResolveQueuedPrompt(queued), sender, opts)
 		if turnCtx.Err() != nil && state.MessagesRev() == rev && !receipt.transferred.Load() {
 			// Stopped before the prompt entered the conversation: nothing read
 			// it. An after_turn message waits again, as Stop promises, and the
@@ -2415,6 +2436,7 @@ func (m *Manager) ToolCallResult(sessionID, toolCallID string) (string, bool) {
 // HandleSessionReady publishes notifications that require the ACP client to
 // have registered the session after receiving session/new or session/load.
 func (m *Manager) HandleSessionReady(sessionID string) {
+	m.publishExtensionSessionEvent("session.viewed", sessionID)
 	st := m.getSession(sessionID)
 	if st != nil {
 		if publish := st.takePendingReadyNotify(); publish != nil {
@@ -2472,6 +2494,9 @@ func (m *Manager) sendAvailableSlashCommands(sessionID string, st *State) {
 	}
 	sums := skills.ListSkills(st.GetSkills())
 	builtins := BuiltinCommandRows(m.activeCfg(), st, ActionCommandRows(m.activeCfg()))
+	for _, command := range extensions.ListCommands(m.activeCfg().Paths.Home) {
+		builtins = append(builtins, CommandRow{Name: command.Name, Description: command.Description, Kind: CommandKindAction, Hint: command.Hint})
+	}
 	cmds := make([]acp.AvailableCommand, 0, len(sums)+len(builtins))
 	for _, b := range builtins {
 		cmd := acp.AvailableCommand{Name: b.Name, Description: b.Description}

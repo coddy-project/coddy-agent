@@ -631,6 +631,8 @@
 .provider-auth__action {
   display: inline-flex;
   align-self: flex-start;
+  width: fit-content;
+  max-width: 100%;
   align-items: center;
   justify-content: center;
   gap: 7px;

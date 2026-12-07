@@ -30,6 +30,7 @@
 "deepseek-v4-pro":[1000000,200000,0,1],
 "deepseek-v4.1-flash":[1000000,200000,1,1],
 "deepseek-v4.1-flash-free":[200000,32000,1,1],
+"deepseek-v4.1-flash-ultra-fast":[1000000,200000,1,1],
 "exo-free":[1048576,131072,1,1],
 "fledge-alpha-free":[1048576,131072,1,1],
 "flint-40b-free":[262144,52428,0,1],
@@ -188,10 +189,12 @@
 "step-5":[1000000,65536,1,1],
 "step-5-preview":[1000000,65536,1,1],
 "step-5-preview-free":[1000000,65536,1,1],
+"subq-savant-1.4-free":[4194304,838860,1,1],
 "text-embedding-3-large":[8191,1638,0,1],
 "text-embedding-3-small":[8191,1536,0,1],
 "text-embedding-ada-002":[8192,1536,0,1],
 "tidepool-alpha-free":[1048576,131072,0,1],
+"tinsel-alpha-free":[1048576,209715,1,1],
 "trinity-large-preview-free":[131072,26214,0,1],
 "x-preview-f-free":[1000000,131072,1,1]
 }

@@ -50,7 +50,7 @@ func (c *Config) ModelRunsACPAgent(modelRef string) bool {
 		return false
 	}
 	prov := c.FindProvider(entry.ProviderName())
-	return prov != nil && prov.Type == "acp"
+	return prov != nil && (prov.Type == "acp" || prov.Type == CursorProviderType)
 }
 
 // FindProvider returns the provider with the given name, or nil.

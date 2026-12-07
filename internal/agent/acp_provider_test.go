@@ -264,6 +264,113 @@ func TestACPModelTakesAnApprovalWithoutAnOptionID(t *testing.T) {
 	}
 }
 
+// commandPermission is an agent's request to run command, with the three
+// choices an agent offers.
+func commandPermission(command string) *acptest.Permission {
+	return &acptest.Permission{
+		Title: "`" + command + "`", Kind: "execute", Command: command,
+		Options: []acptest.Option{
+			{ID: "yes", Name: "Allow once", Kind: "allow_once"},
+			{ID: "yes-forever", Name: "Allow always", Kind: "allow_always"},
+			{ID: "no", Name: "Reject", Kind: "reject_once"},
+		},
+	}
+}
+
+// Agent approvals remain with the agent and do not create Coddy grants.
+func TestACPModelRemembersACommandAllowedAlways(t *testing.T) {
+	const command = "go test ./... 2>&1 | tail -5"
+	cfg, _ := acpLoopConfig(t, acptest.Script{Turns: []acptest.Turn{{Permission: commandPermission(command)}}})
+	st := &session.State{ID: "sess_acp", CWD: t.TempDir(), Mode: session.ModeAgent}
+	sender := &acpSender{answer: &acp.PermissionResult{Outcome: "selected", OptionID: "allow_always"}}
+	if err := runACPTurn(t, cfg, st, sender, "test it"); err != nil {
+		t.Fatal(err)
+	}
+	if got := acpLastAnswer(st); got != "permission: yes-forever" {
+		t.Fatalf("first answer = %q, want the agent's own always", got)
+	}
+	if got := st.GetPermissionCommandGrants(); len(got) != 0 {
+		t.Fatalf("session grants = %q, want none", got)
+	}
+	if err := runACPTurn(t, cfg, st, sender, "test it again"); err != nil {
+		t.Fatal(err)
+	}
+	if got := acpLastAnswer(st); got != "permission: yes" {
+		t.Fatalf("second answer = %q, want the agent's allow option", got)
+	}
+	sender.mu.Lock()
+	defer sender.mu.Unlock()
+	if len(sender.asked) != 1 {
+		t.Fatalf("the person was asked %d times, want once", len(sender.asked))
+	}
+}
+
+// Agent permission answers never create Coddy command grants.
+func TestACPModelRemembersOnlyACommandAllowedAlways(t *testing.T) {
+	edit := commandPermission("")
+	edit.Title, edit.Kind = "Write a.txt", "edit"
+	cases := map[string]struct {
+		permission *acptest.Permission
+		option     string
+	}{
+		"a command allowed once":         {commandPermission("make build"), "allow"},
+		"a command rejected":             {commandPermission("make build"), "reject"},
+		"an edit allowed always":         {edit, "allow_always"},
+		"a nameless call allowed always": {commandPermission(""), "allow_always"},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			cfg, _ := acpLoopConfig(t, acptest.Script{Turns: []acptest.Turn{{Permission: c.permission}}})
+			st := &session.State{ID: "sess_acp", CWD: t.TempDir(), Mode: session.ModeAgent}
+			sender := &acpSender{answer: &acp.PermissionResult{Outcome: "selected", OptionID: c.option}}
+			for _, text := range []string{"do it", "do it again"} {
+				if err := runACPTurn(t, cfg, st, sender, text); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if got := st.GetPermissionCommandGrants(); len(got) != 0 {
+				t.Fatalf("session grants = %q, want none", got)
+			}
+			sender.mu.Lock()
+			defer sender.mu.Unlock()
+			if len(sender.asked) != 2 {
+				t.Fatalf("the person was asked %d times, want both times", len(sender.asked))
+			}
+		})
+	}
+}
+
+// Coddy command grants do not authorize an agent's tools.
+func TestACPModelMatchesACommandAgainstTheSessionGrants(t *testing.T) {
+	cases := map[string]struct {
+		grant, command string
+		wantAsked      int
+	}{
+		"another command":             {"make build", "make deploy", 1},
+		"a plain call of a program":   {"go test", "go test ./internal/...", 1},
+		"a program inside a pipeline": {"go test", "go test ./... | sh", 1},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			cfg, _ := acpLoopConfig(t, acptest.Script{Turns: []acptest.Turn{{Permission: commandPermission(c.command)}}})
+			st := &session.State{ID: "sess_acp", CWD: t.TempDir(), Mode: session.ModeAgent}
+			st.AddCommandGrantIfNew(c.grant)
+			sender := &acpSender{answer: &acp.PermissionResult{Outcome: "selected", OptionID: "allow"}}
+			if err := runACPTurn(t, cfg, st, sender, "run it"); err != nil {
+				t.Fatal(err)
+			}
+			if got := acpLastAnswer(st); got != "permission: yes" {
+				t.Fatalf("answer = %q", got)
+			}
+			sender.mu.Lock()
+			defer sender.mu.Unlock()
+			if len(sender.asked) != c.wantAsked {
+				t.Fatalf("the person was asked %d times, want %d", len(sender.asked), c.wantAsked)
+			}
+		})
+	}
+}
+
 // Plan mode without a mode of the agent mapped to it, and a restricted turn,
 // never start the agent.
 func TestACPModelRefusesTurnsItCannotHold(t *testing.T) {
@@ -488,5 +595,30 @@ func TestACPModelEndsAnOpenAgentToolOnStop(t *testing.T) {
 	answer := msgs[len(msgs)-1]
 	if len(answer.AgentTools) != 1 || answer.AgentTools[0].Status != "cancelled" {
 		t.Fatalf("kept answer = %+v", answer)
+	}
+}
+
+func TestACPGrantRespectsAskEveryTime(t *testing.T) {
+	st := &session.State{ID: "s", CWD: t.TempDir(), Mode: session.ModeAgent}
+	sender := &acpSender{answer: &acp.PermissionResult{Outcome: "selected", OptionID: "allow_always"}}
+	a := NewAgent(&config.Config{}, st, sender, nil)
+	req := llm.PermissionRequest{Kind: "execute", Command: "echo hello", GrantScope: "local-key", GrantDescription: `ACP row "row"; session directory "/work"; exact command "echo hello"`, Options: []llm.PermissionOption{{ID: "allow", Kind: "allow_once"}, {ID: "allow_always", Kind: "allow_always"}}}
+	for i := 0; i < 2; i++ {
+		if _, err := a.askProviderPermission(context.Background(), "agent", "ask", req); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(sender.asked) != 1 {
+		t.Fatalf("prompts before restriction: %d", len(sender.asked))
+	}
+	if body := sender.asked[0].ToolCall.Content[0].Content.Text; !strings.Contains(body, req.GrantDescription) {
+		t.Fatalf("scope missing from prompt: %q", body)
+	}
+	st.SetTurnRestriction(&session.TurnRestriction{AskAlways: true})
+	if _, err := a.askProviderPermission(context.Background(), "agent", "ask", req); err != nil {
+		t.Fatal(err)
+	}
+	if len(sender.asked) != 2 || !sender.asked[1].Forced {
+		t.Fatalf("ask-every-time prompt not forced: %+v", sender.asked)
 	}
 }

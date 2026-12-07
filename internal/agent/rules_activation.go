@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/EvilFreelancer/coddy-agent/internal/acp"
+	"github.com/EvilFreelancer/coddy-agent/internal/extensions"
 	"github.com/EvilFreelancer/coddy-agent/internal/llm"
 	"github.com/EvilFreelancer/coddy-agent/internal/mention"
 	"github.com/EvilFreelancer/coddy-agent/internal/prompts"
@@ -286,6 +287,12 @@ func joinToolRules(content, rulesText string) string {
 func (a *Agent) rulesRendered(mode string) bool {
 	if a.subagent != nil && strings.TrimSpace(a.subagent.PromptTemplate) != "" {
 		return false
+	}
+	if source, inherit, custom := extensions.ModePrompt(a.extensionHome(), mode); custom {
+		if !inherit {
+			return strings.Contains(source, ".Rules")
+		}
+		mode = extensions.BaseMode(a.extensionHome(), mode)
 	}
 	return prompts.RendersRules(mode, a.promptTemplates())
 }

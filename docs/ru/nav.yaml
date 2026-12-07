@@ -228,16 +228,16 @@ pages:
       summary: "SKILL.md packs as slash commands, skills.dirs, the registries and the plugin command."
   features/subagents.md:
     title: "Субагенты"
-    summary: "spawn_agent, файлы определений, встроенные субагенты, расписки о доверии к проекту, сужение возможностей, дочерние сессии."
+    summary: "Диалоги с дочерними агентами и вложения, передача файлов от родителя, обмен между соседями, определения, доверие и сужение возможностей."
     en:
       title: "Subagents"
-      summary: "spawn_agent, definition files, the built-ins, project trust receipts, capability narrowing, child sessions."
+      summary: "Child conversations and attachments, parent file transfers, sibling exchange, definitions, trust and capability narrowing."
   features/extensions.md:
-    title: "Расширения на JavaScript"
-    summary: "ZIP-пакеты, страницы и действия меню, включение с подтверждением, хеши пакетов и перезагрузка браузера."
+    title: "Расширения"
+    summary: "Интерфейс на JavaScript и backend wazero, инструменты агента, пользовательские режимы, команды, mentions, возможности хоста и бинарные ресурсы."
     en:
-      title: "JavaScript extensions"
-      summary: "Operator-installed ZIP bundles, pages and menu actions, explicit enabling, package digests and browser reloads."
+      title: "Extensions"
+      summary: "JavaScript UI and wazero backends, agent tools, custom modes, commands, mentions, host capabilities and binary assets."
   features/hooks.md:
     title: "Хуки"
     summary: "Хуки жизненного цикла в формате hooks.json из Claude Code, события, матчеры, данные на stdin, коды выхода и JSON-ответы, доверие к проекту."

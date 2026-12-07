@@ -86,9 +86,11 @@ type ResultEviction struct {
 	// A nil pointer means the default (2000); 0 makes every result a candidate.
 	MinResultBytes *int `yaml:"min_result_bytes"`
 	// StartPercent gates age eviction (default 50, valid 0..100; 0 disables
-	// the gate). Reads and greps use a known working window or evict eagerly.
-	// Their stale-on-write projection ignores the threshold. Listings use the
-	// ordinary resolved window, including the default.
+	// the gate). Reads and greps use the sending transport's configured window,
+	// or evict eagerly when it is unknown or the transport can fall back.
+	// Below the threshold, a matching recorded mutation collapses an eligible
+	// result only when both sides have recorded paths. Listings use the ordinary
+	// resolved window, including the default.
 	StartPercent *int `yaml:"start_percent"`
 }
 

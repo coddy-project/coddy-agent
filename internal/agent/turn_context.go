@@ -10,6 +10,7 @@ package agent
 // moved turns the cache miss into the last few hundred tokens of the request.
 
 import (
+	"context"
 	"strings"
 	"time"
 
@@ -37,7 +38,11 @@ const (
 // and the checklist into the system message itself and is re-rendered per
 // step, so its block carries what is left, and nothing at all when
 // there is none; the caller then sends the history alone.
-func (a *Agent) buildTurnContext(frozen *systemPromptBuild) string {
+func (a *Agent) buildTurnContext(frozen *systemPromptBuild, contexts ...context.Context) string {
+	ctx := context.Background()
+	if len(contexts) > 0 && contexts[0] != nil {
+		ctx = contexts[0]
+	}
 	if frozen != nil && frozen.Volatile {
 		// No template prints these two, so a volatile one gets them here too.
 		var sections []string
@@ -51,6 +56,7 @@ func (a *Agent) buildTurnContext(frozen *systemPromptBuild) string {
 				sections = append(sections, section)
 			}
 		}
+		sections = append(sections, a.extensionPromptContext(ctx, frozen.Mode)...)
 		if len(sections) == 0 {
 			return ""
 		}
@@ -84,6 +90,11 @@ func (a *Agent) buildTurnContext(frozen *systemPromptBuild) string {
 			parts = append(parts, section)
 		}
 	}
+	mode := ""
+	if frozen != nil {
+		mode = frozen.Mode
+	}
+	parts = append(parts, a.extensionPromptContext(ctx, mode)...)
 
 	return turnContextOpenTag + "\n" + turnContextPreamble + "\n\n" +
 		strings.Join(parts, "\n\n") + "\n" + turnContextCloseTag

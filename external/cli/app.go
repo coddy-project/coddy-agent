@@ -108,6 +108,9 @@ type App struct {
 	stepStatus  liveStatus
 	stepBlocked string
 	turnActive  bool
+	// lang is the terminal's documentation language ("en"/"ru"), resolved once
+	// at start; the few status phrases the console localizes follow it.
+	lang string
 	// mcpConnected of mcpTotal configured MCP servers have answered while
 	// mcpPending (mcp_status.go); mcpReported remembers the servers whose
 	// failure or hold was already said in the visible transcript.
@@ -151,9 +154,11 @@ type App struct {
 	plain                  bool
 
 	// Streaming state.
-	curAssistant *assistantMessage
-	toolBoxes    map[string]*toolBox
-	lastToolID   string
+	curAssistant           *assistantMessage
+	messagePatchAssistants map[string]*assistantMessage
+	messagePatchRevisions  map[string]uint64
+	toolBoxes              map[string]*toolBox
+	lastToolID             string
 
 	// Local shell state (the `!!` prefix): the running command, its block, and
 	// the most recent block, which ctrl+o expands.
@@ -249,24 +254,27 @@ type App struct {
 // newApp assembles the application over an existing manager and terminal.
 func newApp(cfg *config.Config, mgr backend, log *slog.Logger, term appTerminal, themeName string, plain bool) *App {
 	a := &App{
-		mgr:              mgr,
-		log:              log,
-		term:             term,
-		themeName:        themeName,
-		plain:            plain,
-		toolBoxes:        map[string]*toolBox{},
-		toolFullCache:    map[string]string{},
-		toolFullPending:  map[string]bool{},
-		updatesCh:        make(chan updateMsg, 1024),
-		permCh:           make(chan permRequest),
-		questCh:          make(chan questRequest),
-		inputCh:          make(chan []byte, 64),
-		pasteCh:          make(chan []byte, 8),
-		resizeCh:         make(chan struct{}, 1),
-		closed:           make(chan struct{}),
-		doneCh:           make(chan struct{}),
-		openURL:          defaultOpenURL,
-		browserAvailable: defaultBrowserAvailable,
+		mgr:                    mgr,
+		log:                    log,
+		term:                   term,
+		themeName:              themeName,
+		plain:                  plain,
+		toolBoxes:              map[string]*toolBox{},
+		messagePatchAssistants: map[string]*assistantMessage{},
+		messagePatchRevisions:  map[string]uint64{},
+		toolFullCache:          map[string]string{},
+		toolFullPending:        map[string]bool{},
+		updatesCh:              make(chan updateMsg, 1024),
+		permCh:                 make(chan permRequest),
+		questCh:                make(chan questRequest),
+		inputCh:                make(chan []byte, 64),
+		pasteCh:                make(chan []byte, 8),
+		resizeCh:               make(chan struct{}, 1),
+		closed:                 make(chan struct{}),
+		doneCh:                 make(chan struct{}),
+		openURL:                defaultOpenURL,
+		browserAvailable:       defaultBrowserAvailable,
+		lang:                   docs.LangFromEnv(os.Getenv),
 	}
 	a.cfgAt.Store(cfg)
 	a.workCtx, a.workStop = context.WithCancel(context.Background())

@@ -2,6 +2,34 @@
  *  English values are kept byte-identical to the former hardcoded literals so
  *  existing English-asserting tests keep passing when strings move behind t(). */
 export const messagesEn: Record<string, string> = {
+  "cursorAuth.fieldLabel": "Cursor account",
+  "cursorAuth.description":
+    "Cursor CLI shares this account across provider rows. Signing out also signs out the CLI.",
+  "cursorAuth.signIn": "Sign in with Cursor",
+  "cursorAuth.signOut": "Sign out",
+  "cursorAuth.signedInAs": "Signed in as {email}",
+  "cursorUsage.noEmail":
+    "Team spending is unavailable because Cursor CLI did not report an account email.",
+  "cursorUsage.check": "Check team spending",
+  "cursorUsage.description":
+    "Requires a separate Cursor Team Admin API key on the server. This does not show personal CLI quota.",
+  "cursorUsage.unsupported":
+    "Team spending is unavailable for this row. Save a Cursor row with an Admin key to enable it.",
+  "cursorUsage.notFound":
+    "This account was not found in the team spending result.",
+  "cursorUsage.noLimits":
+    "Cursor did not report complete spending-limit information. Missing fields are not evidence of unlimited spending.",
+  "cursorUsage.spend": "On-demand spend: {value}",
+  "cursorUsage.included": "Included spend: {value}",
+  "cursorUsage.total": "Total spend: {value}",
+  "cursorUsage.monthly": "Monthly spending limit: {value}",
+  "cursorUsage.override": "Hard limit override: {value}",
+  "cursorAuth.connected": "Connected to Cursor CLI",
+  "cursorAuth.waiting": "Waiting for Cursor sign-in…",
+  "cursorAuth.openLink": "Open sign-in page",
+  "cursorAuth.cancel": "Cancel sign-in",
+  "cursorAuth.failed": "Cursor sign-in failed.",
+  "cursorAuth.invalidLink": "Cursor returned an invalid sign-in link.",
   "messages.openGeneratedImage": "Open generated image {fileName}",
   "composer.serviceTier": "Service tier",
   "composer.serviceTier.default": "Standard",
@@ -86,6 +114,8 @@ export const messagesEn: Record<string, string> = {
     "With Keep me signed in selected, the browser keeps the cookie for this many hours. 0 uses a browser-session cookie, with a maximum server session of 30 days. Restarting Coddy ends all sign-in sessions.",
   "settings.auth.environment":
     "Environment credentials take precedence over these account settings.",
+  "settings.provider.showApiKey": "Show API key",
+  "settings.provider.hideApiKey": "Hide API key",
   "settings.auth.showPassword": "Show password",
   "settings.auth.hidePassword": "Hide password",
   "settings.auth.logoutUrl": "Logout URL",
@@ -114,11 +144,11 @@ export const messagesEn: Record<string, string> = {
   "extensions.title": "Extensions",
   "extensions.originalToolDetails": "Original tool details",
   "extensions.close": "Close",
-  "extensions.description": "JavaScript pages and actions",
+  "extensions.description": "JavaScript UI and server backends",
   "extensions.lead":
-    "Install a ZIP containing a single JavaScript bundle and optional CSS and HTML. Packages are stored on this server. Installation leaves them disabled.",
+    "Install a ZIP containing JavaScript UI, a WASM backend, or both. Packages are stored on this server. Installation leaves them disabled.",
   "extensions.risk":
-    "Enable extensions at your own risk. Their JavaScript can access chats, credentials and server APIs, and send HTTP requests from the Coddy server to local and external services. Only enable code you trust. Extensions are not sandboxed.",
+    "Enable extensions only when you trust them. JavaScript UI runs without sandboxing and can access chats, credentials and server APIs. A WASM backend runs on the Coddy server with the capabilities declared by the package.",
   "extensions.install": "Install ZIP",
   "extensions.refresh": "Refresh",
   "extensions.tooLarge": "The ZIP must be no larger than 8 MiB.",
@@ -141,7 +171,9 @@ export const messagesEn: Record<string, string> = {
   "extensions.removeTitle": "Remove {name}?",
   "extensions.manage": "Manage extensions…",
   "extensions.format":
-    "ZIP format: manifest.json at the root; api: 1, id, name, version and ui.entry. The entry is one ES module exporting activate(coddy), with no relative imports. Optional ui.styles lists CSS files. JavaScript loading requires HTTPS or localhost.",
+    "ZIP format: manifest.json at the root with api 1 or 2. API 1 uses a JavaScript ui.entry. API 2 may add backend.type wazero, a .wasm entry and static tools, modes, commands or mention providers. JavaScript loading requires HTTPS or localhost.",
+  "extensions.backend": "Backend: {type}",
+  "extensions.permissions": "Server capabilities: {list}",
   "stats.durationSeconds": "{seconds}s",
   "stats.durationMinutes": "{minutes}m",
   "stats.source.console": "Console",
@@ -369,11 +401,10 @@ export const messagesEn: Record<string, string> = {
   "notify.question": "The agent asked you a question.",
   "notify.questionWithText": "The agent asks: {question}",
   "notify.subagentPermission": "{agent} needs permission: {tool}",
+  "chat.subagentBadge": "Subagent",
+  "chat.subagentBadge.named": "Subagent · {name}",
   "notify.subagentUnnamed": "A subagent",
 
-  // The wordmark says "Coddy agent" in the image; this is what a screen
-  // reader says in its place.
-  "auth.signIn.logoAlt": "Coddy agent",
   "auth.signIn.title": "Sign in",
   "auth.signIn.user": "User",
   "auth.signIn.password": "Password",
@@ -1219,7 +1250,7 @@ export const messagesEn: Record<string, string> = {
     "Optional models[].model for the summarization call; empty uses the session model.",
   "settings.schema.compaction.result_eviction.label": "Tool result eviction",
   "settings.schema.compaction.result_eviction.desc":
-    "Collapse superseded tool results (read pages, grep dumps, and the listings of glob, print_tree, websearch and webfetch) to placeholders when building the LLM request; the persisted transcript is untouched. Read and grep results survive when marked (keep_result / keep:true) or among the most recent; listings survive within the latest three steps.",
+    "Collapse superseded tool results (read pages, grep dumps, and the listings of glob, print_tree, websearch and webfetch) to placeholders when building the LLM request; the persisted transcript is untouched. Read and grep results survive when marked (keep_result / keep:true) or among the most recent, unless a recorded filesystem mutation makes them stale; listings survive within the latest three steps.",
   "settings.schema.compaction.result_eviction.enable.label": "Enabled",
   "settings.schema.compaction.result_eviction.enable.desc":
     "Master switch for tool result eviction. Defaults to true.",
@@ -1238,7 +1269,7 @@ export const messagesEn: Record<string, string> = {
   "settings.schema.compaction.result_eviction.start_percent.label":
     "Start at (%)",
   "settings.schema.compaction.result_eviction.start_percent.desc":
-    "Start age-based eviction at this percent of the context window (default 50; 0 removes the threshold). Read and grep age eviction does not wait if the working window is unknown. A recorded built-in filesystem mutation immediately invalidates eligible read and grep results.",
+    "Start age-based read and grep eviction at this percent of the sending transport's configured max_context_tokens (default 50; 0 removes the threshold). Age eviction does not wait when that transport has no configured limit or can fall back to another model. Below the threshold, an eligible result collapses after a matching recorded built-in filesystem mutation only when both the observation and the mutation have recorded paths.",
 
   "settings.schema.scheduler.label": "Scheduler",
   "settings.schema.scheduler.enable.label": "Enabled",
@@ -1424,6 +1455,8 @@ export const messagesEn: Record<string, string> = {
     "Ollama, LM Studio, DeepSeek, Groq or any endpoint of your own",
   "onboarding.provider.acp.description":
     "An agent of your own on this machine: Claude Code, Codex, Gemini",
+  "onboarding.provider.cursor.description":
+    "Cursor CLI agent on this machine (agent login first)",
   "onboarding.provider.kimi.description":
     "Kimi Code subscription or Platform API key",
   "onboarding.kimi.existingKey":
@@ -2054,6 +2087,10 @@ export const messagesEn: Record<string, string> = {
   "chat.subagentReadOnly.model": "Effective model: {model}",
   "chat.subagentReadOnly.reasoningDefault": "Default",
   "chat.subagentReadOnly.openParent": "Open parent chat",
+  "chat.subagentMessage.placeholder": "Message {name}…",
+  "chat.subagentMessage.placeholderUnnamed": "Message the subagent…",
+  "chat.subagentMessage.send": "Send",
+  "chat.subagentMessage.sending": "Sending…",
   "chat.subagentTitle": "Subagent {name}",
   "chat.subagentTitleUnnamed": "Subagent transcript",
   "chat.scheduledRunReadOnly.notice":
@@ -2153,6 +2190,14 @@ export const messagesEn: Record<string, string> = {
   "composer.enhanceFailed":
     "Couldn't improve the prompt. Your draft is unchanged.",
   "composer.attachFile": "Attach file",
+  "composer.childAttachmentName":
+    "Rename “{name}” before attaching it. Use a filename of at most 128 bytes with letters, numbers, spaces, dots, underscores, hyphens or parentheses.",
+  "composer.childAttachmentEmpty":
+    "Cannot attach “{name}” because it is empty.",
+  "composer.childAttachmentVision":
+    "Cannot attach “{name}” because the child model does not accept pictures.",
+  "composer.childAttachmentLimit":
+    "Attach up to 4 files, at most 4 MiB each and 8 MiB total.",
   "composer.attachUnsupportedModel": "Selected model cannot accept attachments",
   "composer.attachCopyFailed": "Could not read {name}, it was not attached.",
   "composer.attachmentTooltip": "{fileName}\\n{label} · {size}",
@@ -2583,6 +2628,29 @@ export const messagesEn: Record<string, string> = {
   "files.changed": "This file changed. The preview has been refreshed.",
   "files.binary": "Preview is unavailable. You can download this file.",
   "files.pdfDownload": "Download this PDF to open it in your PDF viewer.",
+  "files.menu.readOnly": "Read only",
+  "files.menu.newFile": "New file",
+  "files.menu.newFolder": "New folder",
+  "files.menu.rename": "Rename",
+  "files.menu.delete": "Delete",
+  "files.entry.name": "Name",
+  "files.entry.invalidName": "Use a simple name without slashes.",
+  "files.entry.newFile": "New file",
+  "files.entry.newFolder": "New folder",
+  "files.entry.createInRoot": "Create it in the workspace root.",
+  "files.entry.createInFolder": "Create it in {folder}.",
+  "files.entry.create": "Create",
+  "files.entry.renameTitle": "Rename {name}",
+  "files.entry.renameDescription":
+    "The entry keeps its place; only its name changes.",
+  "files.entry.rename": "Rename",
+  "files.entry.deleteTitle": "Delete {name}?",
+  "files.entry.deleteFile":
+    "The file is deleted from the workspace. This cannot be undone.",
+  "files.entry.deleteDirectory":
+    "The empty folder is deleted from the workspace. This cannot be undone.",
+  "files.entry.draftConflict":
+    "An open editor draft could not be saved. Resolve it before changing entries.",
   "files.wrap": "Wrap lines",
   "files.preview": "Preview",
   "files.htmlTooLarge":
@@ -2591,6 +2659,22 @@ export const messagesEn: Record<string, string> = {
     "Image preview is unavailable or exceeds 20 MB. Download it to view the original.",
   "files.actualSize": "Actual size",
   "files.fit": "Fit image",
+  "files.edit.start": "Edit",
+  "files.edit.done": "Done",
+  "files.edit.save": "Save",
+  "files.edit.reloadLatest": "Reload latest",
+  "files.edit.editor": "File editor",
+  "files.edit.dirty": "Unsaved changes",
+  "files.edit.saving": "Saving…",
+  "files.edit.savedAt": "Saved at {time}",
+  "files.edit.conflict":
+    "The file changed on disk. Your draft is kept in memory; reloading discards it.",
+  "files.edit.encodeError":
+    "This text cannot be written in the file's charset ({charset}). Change the text to continue.",
+  "files.edit.saveError": "Save failed: {error}",
+  "files.edit.tooLarge": "This file is too large to edit.",
+  "files.edit.notUniform":
+    "This file mixes newline conventions or cannot be decoded cleanly, so it is read-only.",
   "image.menu": "Picture",
   "image.copy": "Copy image",
   "image.save": "Save image",
@@ -2824,6 +2908,9 @@ export const messagesEn: Record<string, string> = {
   "structuredTool.noTasks": "No background tasks",
   "structuredTool.noLeftovers": "No processes left over from an earlier run",
   "structuredTool.stillRunning": "Still running after a {seconds}s wait",
+  "structuredTool.atTimeOfResponse": "At time of response",
+  "structuredTool.wasStillRunning":
+    "Still running at the end of the {seconds}s wait",
   "structuredTool.earlierDropped":
     "Earlier output was dropped; the full log is in the session bundle",
   "structuredTool.noOutput": "No output yet",
@@ -3156,6 +3243,10 @@ export const messagesEn: Record<string, string> = {
   "status.awaitingPermission": "Waiting for your approval",
   "status.awaitingAnswer": "Waiting for your answer",
   "status.writing": "Writing the answer",
+  "status.preparingCommand": "preparing a command",
+  "status.preparingMcp":
+    "preparing a call to {tool} on the MCP server {server}",
+  "status.preparingTool": "preparing a tool call",
   "status.preparingSession": "Preparing the session…",
   "status.waitingModel": "Waiting for the model",
   "status.waitingSlow": "The model is taking longer than usual",

@@ -67,3 +67,28 @@ func stringIndexFold(s, sub string) int {
 	}
 	return -1
 }
+
+func TestCursorACPDefaultsAndOverrides(t *testing.T) {
+	d := CursorACPConfig(nil)
+	if d.Command != "agent" || len(d.Args) != 1 || d.Args[0] != "acp" || d.AuthMethod != "cursor_login" || d.Modes.Plan != "plan" || d.Modes.Ask != "ask" {
+		t.Fatalf("defaults: %+v", d)
+	}
+	custom := &ACPProviderConfig{Command: "custom", Args: []string{"--stdio"}, AuthMethod: "custom-auth", Modes: ACPModes{Agent: "agent-custom", Plan: "p", Ask: "a"}, Permissions: "deny", Process: "per_session"}
+	got := CursorACPConfig(custom)
+	if got.Command != "custom" || got.Args[0] != "--stdio" || got.AuthMethod != "custom-auth" || got.Modes != custom.Modes || got.Permissions != "deny" || got.Process != "per_session" {
+		t.Fatalf("overrides: %+v", got)
+	}
+	if err := (&ProviderConfig{Name: "cursor", Type: CursorProviderType}).Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if err := (&ProviderConfig{Name: "cursor", Type: CursorProviderType, ACP: &ACPProviderConfig{Permissions: "bad"}}).Validate(); err == nil {
+		t.Fatal("invalid permissions accepted")
+	}
+	cfg := JSONDTOToConfig(&ConfigJSON{Providers: []ProviderJSON{{Name: "cursor", Type: CursorProviderType, ACP: custom}}}, Paths{})
+	if cfg.Providers[0].ACP == nil || cfg.Providers[0].ACP.Command != "custom" {
+		t.Fatal("cursor ACP block lost")
+	}
+	if (&ProviderConfig{Type: CursorProviderType}).TakesAPIKey() {
+		t.Fatal("cursor reads API key")
+	}
+}

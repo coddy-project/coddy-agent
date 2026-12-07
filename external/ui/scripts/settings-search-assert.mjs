@@ -178,6 +178,14 @@ export async function openSearch(target, { narrow }) {
       });
     await pressField(target);
   } else {
+    await target.waitForFunction(
+      (sel) => {
+        const input = document.querySelector(sel);
+        return input instanceof HTMLInputElement && !input.disabled;
+      },
+      SEARCH_INPUT,
+      { timeout: 5000 },
+    );
     await blurActive(target);
     const held = await target.evaluate(cursorHolder);
     if (held.text) {

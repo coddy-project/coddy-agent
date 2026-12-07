@@ -56,6 +56,10 @@ type fakeRemoteServer struct {
 	// tokens and then wait for holdTurn before it answers.
 	progressTokens int
 	holdTurn       chan struct{}
+	// streamsToolInput makes a turn open a run_command call and stream its
+	// arguments as a human-readable input preview before the answer, the way
+	// the agent emits them while the model is still writing.
+	streamsToolInput bool
 
 	// woken holds the frames of the turn the server woke on its own, served
 	// on the composer relay of the session it woke.
@@ -164,6 +168,25 @@ func newFakeRemoteServer(answer string) *fakeRemoteServer {
 			"object":  "chat.completion.chunk",
 			"choices": []map[string]interface{}{{"delta": map[string]string{"content": f.answer}}},
 		})
+		if f.streamsToolInput {
+			// The wire shape of internal/agent/tool_input_progress.go: the
+			// announce, then one pending frame whose toolInputProgress meta
+			// carries the cumulative human-readable snapshot. The turn holds
+			// there, the way a model still writing its arguments does, until
+			// the scenario lets it end.
+			_, _ = fmt.Fprint(w, "event: tool_call\ndata: {\"sessionUpdate\":\"tool_call\",\"toolCallId\":\"call_remote_cmd\",\"title\":\"run_command\",\"kind\":\"execute\",\"status\":\"pending\"}\n\n")
+			_, _ = fmt.Fprint(w, "event: tool_call_update\ndata: {\"sessionUpdate\":\"tool_call_update\",\"toolCallId\":\"call_remote_cmd\",\"status\":\"pending\",\"_meta\":{\"coddy\":{\"toolInputProgress\":{\"input_preview\":\"make test\"}}}}\n\n")
+			if fl, ok := w.(http.Flusher); ok {
+				fl.Flush()
+			}
+			select {
+			case <-f.holdTurn:
+			case <-r.Context().Done():
+				return
+			}
+			_, _ = fmt.Fprint(w, "event: tool_call_update\ndata: {\"sessionUpdate\":\"tool_call_update\",\"toolCallId\":\"call_remote_cmd\",\"status\":\"in_progress\",\"content\":[{\"type\":\"content\",\"content\":{\"type\":\"text\",\"text\":\"{\\\"command\\\":\\\"make test\\\"}\"}}]}\n\n")
+			_, _ = fmt.Fprint(w, "event: tool_call_update\ndata: {\"sessionUpdate\":\"tool_call_update\",\"toolCallId\":\"call_remote_cmd\",\"status\":\"completed\",\"content\":[{\"type\":\"content\",\"content\":{\"type\":\"text\",\"text\":\"ok  pkg\"}}]}\n\n")
+		}
 		_, _ = fmt.Fprintf(w, "event: token_usage\ndata: {\"sessionUpdate\":\"token_usage\",\"inputTokens\":7,\"outputTokens\":3,\"totalTokens\":10}\n\n")
 		_, _ = fmt.Fprintf(w, "data: %s\n\n", chunk)
 		_, _ = fmt.Fprintf(w, "event: coddy_meta\ndata: {\"metadata\":{\"model\":\"remote/deep-1\",\"api_model\":\"deep-1\"}}\n\n")
@@ -279,6 +302,13 @@ func (s *cliRemoteState) shutdown() {
 
 func (s *cliRemoteState) fakeServerAnswers(text string) error {
 	s.server = newFakeRemoteServer(text)
+	return nil
+}
+
+func (s *cliRemoteState) fakeServerStreamsToolInput(text string) error {
+	s.server = newFakeRemoteServer(text)
+	s.server.streamsToolInput = true
+	s.server.holdTurn = make(chan struct{})
 	return nil
 }
 
@@ -406,6 +436,17 @@ func (s *cliRemoteState) fakeServerHoldsTurnAfterProgress(tokens int) error {
 }
 
 func (s *cliRemoteState) consoleStatusLineShows(text string) error {
+	return s.waitScreen(text, 3*time.Second)
+}
+
+// screenShowsStreamingCommand waits for the human-readable snapshot of the
+// arguments of the remote call, which the console shows while they stream.
+func (s *cliRemoteState) screenShowsStreamingCommand(text string) error {
+	return s.waitScreen(text, 3*time.Second)
+}
+
+// screenShowsToolOutput waits for the result preview of the remote call.
+func (s *cliRemoteState) screenShowsToolOutput(text string) error {
 	return s.waitScreen(text, 3*time.Second)
 }
 
@@ -652,6 +693,7 @@ func initializeCLIRemoteScenario(sc *godog.ScenarioContext) {
 		return ctx, nil
 	})
 	sc.Step(`^a fake remote coddy server that answers "([^"]*)"$`, s.fakeServerAnswers)
+	sc.Step(`^a fake remote coddy server that streams the arguments of a command before answering "([^"]*)"$`, s.fakeServerStreamsToolInput)
 	sc.Step(`^a console app connected to that remote server$`, s.consoleConnectedToRemote)
 	sc.Step(`^the console app starts$`, s.consoleStarts)
 	sc.Step(`^the screen shows the remote server banner$`, s.screenShowsRemoteBanner)
@@ -666,6 +708,8 @@ func initializeCLIRemoteScenario(sc *godog.ScenarioContext) {
 	sc.Step(`^the tasks overlay lists the remote task as stopped$`, s.overlayListsRemoteTaskStopped)
 	sc.Step(`^a fake remote coddy server that holds its turn after reporting (\d+) generated tokens$`, s.fakeServerHoldsTurnAfterProgress)
 	sc.Step(`^the console status line shows "([^"]*)"$`, s.consoleStatusLineShows)
+	sc.Step(`^the screen shows the streaming command "([^"]*)"$`, s.screenShowsStreamingCommand)
+	sc.Step(`^the screen shows the tool output "([^"]*)"$`, s.screenShowsToolOutput)
 	sc.Step(`^the fake server lets the turn end$`, s.fakeServerLetsTurnEnd)
 	sc.Step(`^the transcript shows the assistant text "([^"]*)"$`, s.transcriptShowsAssistant)
 	sc.Step(`^the fake server received a turn for the console session$`, s.fakeServerReceivedTurn)
@@ -687,6 +731,10 @@ func initializeCLIRemoteScenario(sc *godog.ScenarioContext) {
 }
 
 func TestCLIRemoteFeature(t *testing.T) {
+	t.Setenv("CODDY_LANG", "")
+	t.Setenv("LC_ALL", "")
+	t.Setenv("LC_MESSAGES", "")
+	t.Setenv("LANG", "en_US.UTF-8")
 	suite := godog.TestSuite{
 		Name:                "cli-remote",
 		ScenarioInitializer: initializeCLIRemoteScenario,

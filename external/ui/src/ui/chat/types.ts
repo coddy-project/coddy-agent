@@ -156,6 +156,8 @@ export type TranscriptItem =
       kind?: string;
       status: "pending" | "in_progress" | "completed" | "failed" | "cancelled";
       argsText?: string;
+      /** Display-only input while the call is pending. */
+      inputPreview?: string;
       /** Truncated preview from SSE or list endpoint (never replace with full body). */
       resultText?: string;
       /** Full saved tool output after the first More… click (GET …/tool-calls/{id}). */
@@ -164,6 +166,9 @@ export type TranscriptItem =
       resultWasTruncated?: boolean;
       /** Final todo state saved with this call, so historical cards stay stable. */
       todoPlan?: TodoPlanEntry[];
+      /** Structured UI-only result contributed by an extension backend. */
+      display?: unknown;
+      data?: unknown;
       /** Pictures the call returned (`read` on an image file, an MCP tool), from
        *  `_meta.coddy.images` live and the tool row's `files` after a reload. */
       images?: TranscriptFile[];

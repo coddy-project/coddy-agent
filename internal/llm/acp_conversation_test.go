@@ -1,12 +1,15 @@
 package llm
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/EvilFreelancer/coddy-agent/internal/config"
 
 	acpsdk "github.com/coder/acp-go-sdk"
 )
@@ -243,7 +246,7 @@ func TestACPMessageDigestSurvivesTheLoopsRewrites(t *testing.T) {
 
 func TestACPPromptOptionsKeepTheAgentsKind(t *testing.T) {
 	opts, back := acpPromptOptions([]acpPermissionOption{{OptionID: "always", Name: "Always", Kind: "allow_always"}})
-	if len(opts) != 2 || opts[0].ID != "allow" || opts[0].Kind != "allow_always" || back["allow"] != "always" {
+	if len(opts) != 2 || opts[0].ID != "allow_always" || opts[0].Kind != "allow_always" || back["allow_always"] != "always" {
 		t.Fatalf("options = %+v", opts)
 	}
 	if opts[1].ID != "reject" {
@@ -463,5 +466,100 @@ func TestACPToolRowOfAPermissionRequest(t *testing.T) {
 	req := st.mergedPermission(acpPermissionRequest{SessionID: "s", ToolCall: acpPermissionToolCall{ToolCallID: "w"}})
 	if req.ToolCall.Title != "write" || rows.last["w"].Status != "pending" || rows.last["w"].Title != "write" {
 		t.Fatalf("request = %+v, rows = %+v", req, rows.last)
+	}
+}
+
+func TestACPPermanentPermissionRequiresExplicitChoice(t *testing.T) {
+	options := []acpPermissionOption{{OptionID: "forever", Kind: "allow_always"}}
+	for _, policy := range []string{config.ACPPermissionsAllow, config.ACPPermissionsAsk} {
+		p := &acpProvider{in: ProviderInput{ACP: &config.ACPProviderConfig{Permissions: policy}}}
+		for _, mode := range []string{"", config.PermModeBypass, config.PermModeAcceptEdits} {
+			got := p.decidePermission(context.Background(), &Conversation{PermissionMode: mode}, acpPermissionRequest{Options: options, ToolCall: acpPermissionToolCall{Kind: "edit"}})
+			if got.Outcome != "cancelled" {
+				t.Fatalf("policy %s mode %s: %+v", policy, mode, got)
+			}
+		}
+	}
+}
+
+func TestACPCommandGrantScopeAndAmbiguousInput(t *testing.T) {
+	for _, tc := range []struct{ input, want string }{
+		{`{"command":"echo hello"}`, "echo hello"},
+		{`{"command":" echo hello "}`, " echo hello "},
+		{`{"command":"echo hello","cwd":"other"}`, ""},
+		{`{"command":"echo hello","command":"echo hello"}`, ""},
+		{`{"command":"echo hello","cmd":"echo hello"}`, ""},
+	} {
+		got := acpPermissionCommand(acpPermissionToolCall{Kind: "execute", RawInput: json.RawMessage(tc.input)})
+		if got != tc.want {
+			t.Errorf("input %s: %q, want %q", tc.input, got, tc.want)
+		}
+	}
+	p := &acpProvider{in: ProviderInput{Name: "first", ACP: &config.ACPProviderConfig{Command: "agent"}}}
+	conv := &Conversation{SessionID: "session", CWD: t.TempDir()}
+	base, text := p.acpGrantScope(conv, "echo hello")
+	if base == "" || !strings.Contains(text, `exact command "echo hello"`) || !strings.Contains(text, `ACP row "first"`) {
+		t.Fatalf("scope %q text %q", base, text)
+	}
+	if changed, _ := p.acpGrantScope(conv, "echo hello "); changed == base {
+		t.Fatal("different command bytes reused grant")
+	}
+	for _, change := range []func(){
+		func() { p.in.ACP.Command = "other-agent" },
+		func() { p.in.ACP.Command = "agent"; p.in.Name = "second" },
+		func() { p.in.Name = "first"; conv.CWD = t.TempDir() },
+		func() { conv.CWD = "relative" },
+	} {
+		change()
+		scope, _ := p.acpGrantScope(conv, "echo hello")
+		if scope == base {
+			t.Fatal("scope unexpectedly reused")
+		}
+	}
+}
+
+func TestACPAskEveryTimeOverridesAutomaticAllow(t *testing.T) {
+	for _, policy := range []string{config.ACPPermissionsAsk, config.ACPPermissionsAllow} {
+		for _, mode := range []string{config.PermModeBypass, config.PermModeAcceptEdits} {
+			p := &acpProvider{in: ProviderInput{ACP: &config.ACPProviderConfig{Permissions: policy}}}
+			asked := false
+			conv := &Conversation{PermissionMode: mode, AskEveryTime: true, AskPermission: func(context.Context, PermissionRequest) (PermissionAnswer, error) {
+				asked = true
+				return PermissionAnswer{OptionID: "reject"}, nil
+			}}
+			got := p.decidePermission(context.Background(), conv, acpPermissionRequest{ToolCall: acpPermissionToolCall{Kind: "edit"}, Options: []acpPermissionOption{{OptionID: "yes", Kind: "allow_once"}, {OptionID: "no", Kind: "reject_once"}}})
+			if !asked || got.OptionID != "no" {
+				t.Fatalf("policy %s mode %s: asked %v, outcome %+v", policy, mode, asked, got)
+			}
+		}
+	}
+}
+
+func TestACPPermissionRejectsAmbiguousOptions(t *testing.T) {
+	p := &acpProvider{in: ProviderInput{ACP: &config.ACPProviderConfig{Permissions: config.ACPPermissionsAllow}}}
+	for _, options := range [][]acpPermissionOption{
+		{{OptionID: "same", Kind: "allow_once"}, {OptionID: "same", Kind: "allow_always"}},
+		{{OptionID: "", Kind: "allow_once"}},
+	} {
+		got := p.decidePermission(context.Background(), &Conversation{}, acpPermissionRequest{Options: options})
+		if got.Outcome != "cancelled" {
+			t.Fatalf("ambiguous options: %+v", got)
+		}
+	}
+}
+
+func TestACPAmbiguousExecuteCannotGrantAlways(t *testing.T) {
+	p := &acpProvider{in: ProviderInput{Name: "row", ACP: &config.ACPProviderConfig{Command: "agent"}}}
+	conv := &Conversation{SessionID: "session", CWD: t.TempDir(), AskPermission: func(_ context.Context, req PermissionRequest) (PermissionAnswer, error) {
+		for _, opt := range req.Options {
+			if opt.Kind == "allow_always" {
+				t.Error("ambiguous execute offered permanent approval")
+			}
+		}
+		return PermissionAnswer{OptionID: "allow_always"}, nil
+	}}
+	req := acpPermissionRequest{ToolCall: acpPermissionToolCall{Kind: "execute", RawInput: json.RawMessage(`{"command":"echo hello","cwd":"other"}`)}, Options: []acpPermissionOption{{OptionID: "once", Kind: "allow_once"}, {OptionID: "always", Kind: "allow_always"}}}
+	if got := p.decidePermission(context.Background(), conv, req); got.Outcome != "cancelled" {
+		t.Fatalf("outcome %+v", got)
 	}
 }

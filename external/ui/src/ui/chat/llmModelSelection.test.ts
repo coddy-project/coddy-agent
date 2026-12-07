@@ -87,6 +87,16 @@ test("sessionScopedModelCommand skips non-picks and turn-scoped forms", () => {
   expect(sessionScopedModelCommand("say /model openai/gpt-4o")).toBeNull();
 });
 
+test("an extension mode is a profile while a model ref stays a backend", () => {
+  expect(
+    configuredBackendIds([
+      { id: "agent", ownedBy: "coddy", profile: true },
+      { id: "svn/review", ownedBy: "coddy", profile: true },
+      { id: "openai/gpt-4o", ownedBy: "openai" },
+    ]),
+  ).toEqual(["openai/gpt-4o"]);
+});
+
 test("the models of a provider named coddy are backends and the profiles are not", () => {
   // GET /v1/models marks the session profiles owned_by coddy, and a model row
   // owned_by its provider: a provider row may itself be named coddy (a coddy

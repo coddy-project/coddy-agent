@@ -102,11 +102,13 @@ func executeEdit(_ context.Context, argsJSON string, env *tooling.Env) (string, 
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return "", fmt.Errorf("edit mkdir: %w", err)
 	}
+	publishFileEdit(env, "file.edit_proposed", path, content, out)
 	report, err := platform.WriteFileReplacing(path, []byte(out), 0o644)
 	if err != nil {
 		return "", fmt.Errorf("edit: write: %w", err)
 	}
 
 	recordFileMutation(env, path, report.Target)
+	publishFileEdit(env, "file.edit_applied", path, content, out)
 	return withNote(fmt.Sprintf("edited %s (%d bytes written)", path, len(out)), report), nil
 }

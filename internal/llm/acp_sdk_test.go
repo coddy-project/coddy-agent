@@ -250,11 +250,10 @@ func TestACPPermissionsCancelAllWinsOverALateAnswer(t *testing.T) {
 
 func routerProcess() (*acpProcess, *acpSink) {
 	p := &acpProcess{
-		sinks:       map[string]*acpSink{},
-		states:      map[string]*acpSessionState{},
-		permReplies: map[string][]acpPermissionRoute{},
-		prompts:     map[string]*acpPromptTrack{},
-		done:        make(chan struct{}),
+		sinks:   map[string]*acpSink{},
+		states:  map[string]*acpSessionState{},
+		prompts: map[string]*acpPromptTrack{},
+		done:    make(chan struct{}),
 	}
 	sink := newACPSink()
 	p.sinks["s"] = sink
@@ -319,17 +318,23 @@ func TestACPRouterSkipsALineOverTheBound(t *testing.T) {
 func TestACPRouterRoutesAPermissionRequestInOrder(t *testing.T) {
 	p, sink := routerProcess()
 	request := `{"jsonrpc":"2.0","id":7,"method":"session/request_permission","params":{"sessionId":"s","toolCall":{"toolCallId":"t1"},"options":[{"optionId":"yes","name":"Allow","kind":"allow_once"}]}}`
-	readAll(t, &acpRouter{r: strings.NewReader(routedUpdate + "\n" + request + "\n" + routedUpdate + "\n"), p: p})
+	forwarded, err := io.ReadAll(&acpRouter{r: strings.NewReader(routedUpdate + "\n" + request + "\n" + routedUpdate + "\n"), p: p})
+	if err != nil {
+		t.Fatal(err)
+	}
 	events := sink.drain()
 	if len(events) != 3 || events[0].update == nil || events[1].permission == nil || events[2].update == nil {
 		t.Fatalf("events = %+v", events)
 	}
 	var m struct {
+		Method string          `json:"method"`
 		Params json.RawMessage `json:"params"`
 	}
-	_ = json.Unmarshal([]byte(request), &m)
+	if err := json.Unmarshal([]byte(strings.Split(string(forwarded), "\n")[1]), &m); err != nil {
+		t.Fatal(err)
+	}
 	go answer(events[1].reply, acpPermissionOutcome{Outcome: "selected", OptionID: "yes"})
-	res, rerr := p.handle(context.Background(), "session/request_permission", m.Params)
+	res, rerr := p.handle(context.Background(), m.Method, m.Params)
 	if rerr != nil {
 		t.Fatal(rerr)
 	}

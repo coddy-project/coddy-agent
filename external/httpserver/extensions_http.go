@@ -254,6 +254,15 @@ func (s *Server) registerExtensionRoutes() {
 			http.Error(w, errorJSON("data must be one JSON value"), http.StatusBadRequest)
 			return
 		}
+		backendData, handled, backendErr := s.tryExtensionHostRequest(r.Context(), id, body.SHA256, map[string]any{"type": body.Type, "data": probe})
+		if handled {
+			if backendErr != nil {
+				http.Error(w, errorJSON(backendErr.Error()), http.StatusBadGateway)
+				return
+			}
+			reply(w, 200, map[string]any{"answered": true, "data": backendData})
+			return
+		}
 		timeout := 30 * time.Second
 		if body.TimeoutMS != 0 {
 			if body.TimeoutMS < 1 || body.TimeoutMS > 60000 {
@@ -441,4 +450,5 @@ func (s *Server) registerExtensionRoutes() {
 		w.Header().Set("Cache-Control", "no-store")
 		_, _ = w.Write(data) //nolint:gosec // G705: enabled bundle bytes are attachments with sandbox CSP and nosniff; only the approved UI loader executes them.
 	})
+	s.registerExtensionBackendRoutes()
 }

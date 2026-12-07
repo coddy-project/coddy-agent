@@ -58,6 +58,7 @@ type Handler struct {
 	// record on a session it creates (SetNextSessionOrigin).
 	nextOrigin  string
 	models      []remoteModel
+	profiles    []acp.SessionMode
 	defModel    string
 	controlCtx  context.Context
 	controlStop context.CancelFunc
@@ -569,7 +570,7 @@ func (h *Handler) HandleSessionPrompt(ctx context.Context, params acp.SessionPro
 // HandleSessionSetMode switches the agent/plan profile used for the next
 // prompt. The mode lives client-side: the HTTP surface selects it per turn.
 func (h *Handler) HandleSessionSetMode(_ context.Context, params acp.SessionSetModeParams) error {
-	if !session.IsValidMode(params.ModeID) {
+	if !session.IsValidMode(params.ModeID) && !session.IsExtensionMode(params.ModeID) {
 		return fmt.Errorf("unknown mode: %s", params.ModeID)
 	}
 	st := h.session(params.SessionID)
@@ -849,18 +850,19 @@ func (h *Handler) FileStore() *session.FileStore { return nil }
 func (h *Handler) modeState(st *sessionState) *acp.ModeState {
 	h.mu.Lock()
 	mode := st.mode
+	profiles := append([]acp.SessionMode(nil), h.profiles...)
 	h.mu.Unlock()
 	if mode == "" {
 		mode = "agent"
 	}
-	return &acp.ModeState{
-		CurrentModeID: mode,
-		AvailableModes: []acp.SessionMode{
+	if len(profiles) == 0 {
+		profiles = []acp.SessionMode{
 			{ID: "agent", Name: "Agent", Description: "Execute tasks with full tool access"},
 			{ID: "plan", Name: "Plan", Description: "Plan and design without code execution"},
 			{ID: "ask", Name: "Ask", Description: "Answer questions with read-only research tools"},
-		},
+		}
 	}
+	return &acp.ModeState{CurrentModeID: mode, AvailableModes: profiles}
 }
 
 // configOptions mirrors session.BuildACPConfigOptions with the remote model
@@ -939,6 +941,10 @@ func (h *Handler) modelConfigOptions(st *sessionState) []acp.ConfigOption {
 	if mode == "" {
 		mode = "agent"
 	}
+	var modeValues []acp.ConfigOptionValue
+	for _, profile := range h.modeState(st).AvailableModes {
+		modeValues = append(modeValues, acp.ConfigOptionValue{Value: profile.ID, Name: profile.Name, Description: profile.Description})
+	}
 	out := []acp.ConfigOption{{
 		ID:           "mode",
 		Name:         "Session mode",
@@ -946,11 +952,7 @@ func (h *Handler) modelConfigOptions(st *sessionState) []acp.ConfigOption {
 		Category:     "mode",
 		Type:         "select",
 		CurrentValue: mode,
-		Options: []acp.ConfigOptionValue{
-			{Value: "agent", Name: "Agent", Description: "Execute tasks with full tool access"},
-			{Value: "plan", Name: "Plan", Description: "Plan and design without code execution"},
-			{Value: "ask", Name: "Ask", Description: "Answer questions with read-only research tools"},
-		},
+		Options:      modeValues,
 	}}
 	if len(models) == 0 {
 		return out

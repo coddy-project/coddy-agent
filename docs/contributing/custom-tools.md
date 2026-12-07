@@ -6,8 +6,7 @@ The agent uses a **tool registry** (`internal/tools`) to expose capabilities to 
 action the agent can take — reading files, running commands, searching code — is implemented as
 a tool. This guide explains how to add new built-in tools directly to the agent binary.
 
-If you want to add tools without modifying the agent source, use
-[MCP servers](../features/mcp.md) instead.
+If you want to add tools without modifying the agent source, use an API v2 WASM extension or an [MCP server](../features/mcp.md). The [extension guide](../features/extensions.md#extensions-api-v2) describes static tool declarations, mode exposure, permissions and the backend ABI.
 
 ---
 

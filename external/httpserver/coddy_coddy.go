@@ -710,6 +710,8 @@ type coddyToolCallRow struct {
 	ResultTotalLines       int                      `json:"resultTotalLines,omitempty"`
 	PlanSnapshot           []acp.PlanEntry          `json:"planSnapshot,omitempty"`
 	Artifacts              []map[string]interface{} `json:"artifacts,omitempty"`
+	Display                json.RawMessage          `json:"display,omitempty"`
+	Data                   json.RawMessage          `json:"data,omitempty"`
 }
 
 // artifactDTOs describes the shared files of a message for its cards. cwd is
@@ -942,6 +944,8 @@ func (s *Server) coddyToolCallsList(w http.ResponseWriter, r *http.Request) {
 				ordered[i].row.StartedAt = meta.StartedAt
 				ordered[i].row.FinishedAt = meta.FinishedAt
 				ordered[i].row.PlanSnapshot = append([]acp.PlanEntry(nil), meta.PlanSnapshot...)
+				ordered[i].row.Display = meta.Display
+				ordered[i].row.Data = meta.Data
 			}
 			if args, err := session.ReadToolCallArgs(sd, id); err == nil {
 				ordered[i].row.ArgsPreview = previewText(args, 200)
@@ -1934,6 +1938,7 @@ func (s *Server) coddySessionMessagesGet(w http.ResponseWriter, r *http.Request)
 	out := map[string]interface{}{
 		"object":    "coddy.messages",
 		"sessionId": id,
+		"title":     st.ConversationTitleFromMessages(msgs),
 		"messages":  llmMsgsToCoddyOpenAIForSession(id, assetsDir, st.GetCWD(), msgs[page.Offset:page.End]),
 		// The revision this history was read at: a client attaching to the composer
 		// relay passes it back as since_rev and is replayed only what it lacks.
@@ -1949,13 +1954,13 @@ func (s *Server) coddySessionMessagesGet(w http.ResponseWriter, r *http.Request)
 			"userRowsBefore": page.UserRowsBefore,
 		},
 	}
-	// A child session is a read-only transcript: the SPA drops the composer
-	// and links back to the parent chat and to the task in its drawer, or to
-	// the job's runs for a scheduled run. The session of a scheduler job is
-	// read-only too, and names its job.
+	// Generic prompt routes remain locked for all child transcripts. Only
+	// delegated native runs have the separate operator-message route.
 	if meta := st.Subagent(); meta != nil {
 		out["readOnly"] = true
-		out["subagent"] = subagentMetaLink(meta)
+		link := subagentMetaLink(meta)
+		link["directMessage"] = s.mgr.SubagentDirectMessageAvailable(st)
+		out["subagent"] = link
 	} else if st.IsSchedulerJob() {
 		out["readOnly"] = true
 		job := map[string]interface{}{"jobId": st.GetSchedulerJobID()}

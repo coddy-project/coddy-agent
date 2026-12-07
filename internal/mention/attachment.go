@@ -276,25 +276,24 @@ func ForDisplay(s string) string {
 }
 
 // mentionedBefore reports whether text already holds a mention of label with
-// the same range, in any of the spellings Parse reads.
+// the same range, in any of the spellings Parse reads. An extension-scheme
+// token matches its scheme reference and its path readings alike.
 func mentionedBefore(text, label string, lines Range) bool {
 	want := strings.TrimSuffix(strings.ReplaceAll(label, `\`, "/"), "/")
 	for _, tok := range Parse(text) {
-		switch {
-		case tok.URL != "":
+		if tok.URL != "" {
 			if tok.URL == label {
 				return true
 			}
-		case !tok.IsPath():
-			if string(tok.Scheme)+":"+tok.Ref == label {
+			continue
+		}
+		if tok.Scheme != "" && string(tok.Scheme)+":"+tok.Ref == label {
+			return true
+		}
+		for _, r := range tok.Readings {
+			got := strings.TrimSuffix(strings.ReplaceAll(r.Path, `\`, "/"), "/")
+			if got == want && r.Range == lines {
 				return true
-			}
-		default:
-			for _, r := range tok.Readings {
-				got := strings.TrimSuffix(strings.ReplaceAll(r.Path, `\`, "/"), "/")
-				if got == want && r.Range == lines {
-					return true
-				}
 			}
 		}
 	}

@@ -17,6 +17,37 @@
 
 Изменения поля **`schedule`** в файле задания читаются при следующем сканировании (без перезапуска).
 
+## Расписания расширений
+
+Включённый пакет Extensions API v2 может объявлять прямые вызовы WASM рядом с cron-заданиями в Markdown. Такие расписания задаются в секундах и не создают запрос к LLM, ход агента, сессию задания или транскрипт запуска.
+
+```json
+{
+  "api": 2,
+  "id": "scheduled-task",
+  "name": "Scheduled WASM task",
+  "version": "1.0.0",
+  "backend": { "type": "wazero", "entry": "backend.wasm", "abi": 1 },
+  "permissions": ["schedules.run"],
+  "contributes": {
+    "schedules": [
+      {
+        "id": "heartbeat",
+        "interval_seconds": 10,
+        "timeout_seconds": 5,
+        "payload": { "source": "scheduled-task" }
+      }
+    ]
+  }
+}
+```
+
+Поле `interval_seconds` обязательно и принимает значения 1-86400. `timeout_seconds` по умолчанию равно 30 и принимает значения 1-3600. Необязательный `payload` содержит JSON размером до 64 КиБ. Планировщик вызывает `schedule.run` сразу после появления включённого пакета, а затем после каждого интервала. Медленный вызов отодвигает следующий запуск того же расписания, а не пересекается с ним. Включение, выключение и замена пакета меняют расписания без перезапуска процесса.
+
+Вызов получает полный id расписания, фактическое UTC-время `fired_at` и объявленный payload. Ответ является обычным JSON и не создаёт транскрипт. Состояние хранится в KV расширения или другой выданной возможности хоста. Ошибки пишутся в журнал компонента scheduler. В прямом runtime нет возможности отправлять session prompts.
+
+Для расписаний расширений нужны тег сборки `scheduler` и `scheduler.enable: true`, как для самого daemon. Референсный пакет находится в [`scheduled-task`](https://github.com/coddy-project/coddy-extentions/tree/main/scheduled-task); упакуйте его `manifest.json` и `backend.wasm`, включите пакет и запустите планировщик. Механизм подходит и для REST polling с коротким периодом, но не предоставляет входящие сокеты и остальные возможности мессенджеров, описанные в [Extensions](../features/extensions.md#каналы-расширений).
+
 ## Сборка
 
 - Только планировщик - `go build -tags=scheduler ./cmd/coddy`;
@@ -198,4 +229,4 @@ Review yesterday's commits and write the findings to docs/audit/<date>.md.
 
 См. также **`docs/reference/http-api.md`** (таблица планировщика), **`docs/getting-started/configuration.md`** (ключ **`scheduler`**), **`docs/plans/scheduler-runs.md`** (запись о проектном решении) и **`examples/README.md`** (Python-харнесы **`http_e2e_scheduler_api`**, **`http_e2e_scheduler_agent`**, **`acp_e2e_scheduler_agent`**).
 
-<!-- docsgen:source sha256=b76999f77e29d026 -->
+<!-- docsgen:source sha256=bc1f1844d54bd44d -->

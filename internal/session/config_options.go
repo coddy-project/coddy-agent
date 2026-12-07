@@ -3,6 +3,7 @@ package session
 import (
 	"github.com/EvilFreelancer/coddy-agent/internal/acp"
 	"github.com/EvilFreelancer/coddy-agent/internal/config"
+	"github.com/EvilFreelancer/coddy-agent/internal/extensions"
 	"github.com/EvilFreelancer/coddy-agent/internal/llm"
 )
 
@@ -20,11 +21,14 @@ func BuildACPConfigOptions(cfg *config.Config, state *State) []acp.ConfigOption 
 		Category:     "mode",
 		Type:         "select",
 		CurrentValue: mode,
-		Options: []acp.ConfigOptionValue{
-			{Value: string(ModeAgent), Name: "Agent", Description: "Execute tasks with full tool access"},
-			{Value: string(ModePlan), Name: "Plan", Description: "Plan and design without code execution"},
-			{Value: string(ModeAsk), Name: "Ask", Description: "Answer questions with read-only research tools"},
-		},
+		Options:      []acp.ConfigOptionValue{},
+	}
+	for _, offered := range extensions.ListModes(cfg.Paths.Home) {
+		name := offered.Label["en"]
+		if name == "" {
+			name = offered.ID
+		}
+		modeOpt.Options = append(modeOpt.Options, acp.ConfigOptionValue{Value: offered.ID, Name: name, Description: offered.Description})
 	}
 
 	out := []acp.ConfigOption{modeOpt}

@@ -162,6 +162,18 @@ function ExtensionList({
             {entry.description ? (
               <div className="extension-card-desc">{entry.description}</div>
             ) : null}
+            {entry.backend?.type ? (
+              <div className="extension-card-desc">
+                {t("extensions.backend", { type: entry.backend.type })}
+              </div>
+            ) : null}
+            {entry.permissions?.length ? (
+              <div className="extension-card-desc">
+                {t("extensions.permissions", {
+                  list: entry.permissions.join(", "),
+                })}
+              </div>
+            ) : null}
             {snapshot.errors[entry.id] ? (
               <p role="alert" className="extension-card-error">
                 {snapshot.errors[entry.id]}

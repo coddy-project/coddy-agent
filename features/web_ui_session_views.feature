@@ -67,7 +67,8 @@ Feature: The views of a chat
     And the window shows the workspace tree beside an empty preview
     And the names in the tree start where the filter's text does
     And a file picked in the tree opens in a tab, and a second one beside it
-    And a file opens straight on its source, with no head over it
+    And the same file placeholder stays visible until editable text is ready
+    And a text file opens in edit mode, and Read only shows its source until cleared
     And the filter searches the whole workspace
     And a files address opens the window on its file
     And Ctrl+Shift+F opens the files window and closes it
