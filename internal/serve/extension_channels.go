@@ -81,11 +81,52 @@ func extensionChannelSessionID(extensionID, channelID string) string {
 	return "sess_ext_" + hex.EncodeToString(sum[:12])
 }
 
-type extensionChannelSender struct{ strings.Builder }
+type extensionChannelSender struct {
+	order     []string
+	messages  map[string]string
+	revisions map[string]uint64
+}
+
+func (s *extensionChannelSender) message(id string) string {
+	if s.messages == nil {
+		s.messages = map[string]string{}
+		s.revisions = map[string]uint64{}
+	}
+	if _, ok := s.messages[id]; !ok {
+		s.order = append(s.order, id)
+	}
+	return s.messages[id]
+}
+
+func (s *extensionChannelSender) String() string {
+	var answer strings.Builder
+	for _, id := range s.order {
+		answer.WriteString(s.messages[id])
+	}
+	return answer.String()
+}
 
 func (s *extensionChannelSender) SendSessionUpdate(_ string, update interface{}) error {
-	if chunk, ok := update.(acp.MessageChunkUpdate); ok && chunk.SessionUpdate == acp.UpdateTypeAgentMessageChunk {
-		_, _ = s.WriteString(chunk.Content.Text)
+	switch update := update.(type) {
+	case acp.MessageChunkUpdate:
+		if update.SessionUpdate == acp.UpdateTypeAgentMessageChunk {
+			id := update.MessageID
+			s.messages[id] = s.message(id) + update.Content.Text
+		}
+	case acp.MessagePatchUpdate:
+		if update.SessionUpdate != acp.UpdateTypeMessagePatch || update.Revision == 0 {
+			return nil
+		}
+		current := s.message(update.MessageID)
+		if update.Revision <= s.revisions[update.MessageID] {
+			return nil
+		}
+		patched, err := extensions.ApplyMessagePatches(current, update.Patches)
+		if err != nil {
+			return nil
+		}
+		s.messages[update.MessageID] = patched
+		s.revisions[update.MessageID] = update.Revision
 	}
 	return nil
 }

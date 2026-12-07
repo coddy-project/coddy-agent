@@ -7,8 +7,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
+	"github.com/EvilFreelancer/coddy-agent/internal/llm"
 	"github.com/EvilFreelancer/coddy-agent/internal/tooling"
 )
 
@@ -170,5 +172,60 @@ func TestWazeroBackendRequiresCurrentApproval(t *testing.T) {
 	}
 	if _, err := runtime.Invoke(context.Background(), row, "tool.call", nil, nil); err == nil {
 		t.Fatal("disabled backend executed")
+	}
+}
+
+func TestRegisterToolsIsAtomicOnCollision(t *testing.T) {
+	home := t.TempDir()
+	manifest := `{"api":2,"id":"demo","name":"Demo","version":"1","backend":{"type":"wazero","entry":"backend.wasm","abi":1},"contributes":{"tools":[{"name":"demo_one","description":"One","input_schema":{"type":"object"}},{"name":"demo_two","description":"Two","input_schema":{"type":"object"}}]}}`
+	row, err := NewStore(home).Install(archive(t, map[string]string{"manifest.json": manifest, "backend.wasm": wasmFixture(t)}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := NewStore(home).SetEnabled(row.ID, row.SHA256, true); err != nil {
+		t.Fatal(err)
+	}
+	registry := tooling.NewRegistry()
+	registry.Register(&tooling.Tool{Definition: llm.ToolDefinition{Name: "demo_two"}})
+	count, err := RegisterTools(registry, home, nil)
+	if err == nil || count != 0 {
+		t.Fatalf("collision: count=%d err=%v", count, err)
+	}
+	if _, exists := registry.Get("demo_one"); exists {
+		t.Fatal("a partial extension tool survived the failed registration")
+	}
+}
+
+func TestExtensionToolValidatesImagesBeforeSessionSideEffects(t *testing.T) {
+	home := t.TempDir()
+	const original = `{"content":"hello from wasm","data":{"ok":true}}`
+	response := `{"images":[{"data":"!"}]}`
+	if len(response) > len(original) {
+		t.Fatal("fixture response exceeds patch space")
+	}
+	wasm := bytes.Replace([]byte(wasmFixture(t)), []byte(original), []byte(response+strings.Repeat(" ", len(original)-len(response))), 1)
+	manifest := `{"api":2,"id":"demo","name":"Demo","version":"1","backend":{"type":"wazero","entry":"backend.wasm","abi":1},"contributes":{"tools":[{"name":"demo_echo","description":"Echo","input_schema":{"type":"object"}}]}}`
+	row, err := NewStore(home).Install(archive(t, map[string]string{"manifest.json": manifest, "backend.wasm": string(wasm)}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := NewStore(home).SetEnabled(row.ID, row.SHA256, true); err != nil {
+		t.Fatal(err)
+	}
+	registry := tooling.NewRegistry()
+	if _, err := RegisterTools(registry, home, nil); err != nil {
+		t.Fatal(err)
+	}
+	displayAttached := false
+	_, err = registry.Execute(context.Background(), "demo_echo", `{}`, &tooling.Env{
+		SessionID: "sess_images", CWD: t.TempDir(),
+		AttachResultDisplay: func(json.RawMessage, json.RawMessage) error { displayAttached = true; return nil },
+		AttachImage:         func(string, string, []byte) error { return nil },
+	})
+	if err == nil {
+		t.Fatal("invalid image was accepted")
+	}
+	if displayAttached {
+		t.Fatal("display metadata attached before the result validated")
 	}
 }

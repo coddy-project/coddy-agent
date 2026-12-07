@@ -45,3 +45,11 @@ func compileGrepMatcherForTest(t *testing.T, pattern string) *regexp.Regexp {
 	}
 	return matcher
 }
+
+func TestRGIgnoreDirGlobEscapesLiteralNames(t *testing.T) {
+	got := rgIgnoreDirGlob(`weird[x]bang!`)
+	want := `!**/weird\[x\]bang\!/`
+	if got != want {
+		t.Fatalf("rgIgnoreDirGlob = %q, want %q", got, want)
+	}
+}

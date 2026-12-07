@@ -3,6 +3,7 @@ package extensions
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -218,11 +219,22 @@ func (h *LocalHost) Call(ctx context.Context, request HostRequest) (json.RawMess
 	}
 }
 
+func (h *LocalHost) workspaceCWD() (string, error) {
+	cwd := strings.TrimSpace(h.CWD)
+	if cwd == "" || cwd == "." || !filepath.IsAbs(cwd) {
+		return "", errors.New("a workspace is unavailable in this extension context")
+	}
+	return cwd, nil
+}
+
 func (h *LocalHost) workspaceRoot(raw string) (*os.Root, string, error) {
 	if strings.TrimSpace(raw) == "" {
 		return nil, "", errors.New("path is required")
 	}
-	cwd := h.CWD
+	cwd, err := h.workspaceCWD()
+	if err != nil {
+		return nil, "", err
+	}
 	relative := raw
 	if filepath.IsAbs(raw) {
 		var err error
@@ -310,13 +322,12 @@ func (h *LocalHost) workspaceWrite(request HostRequest) (json.RawMessage, error)
 	if !allowed {
 		return nil, errors.New("workspace write is outside the extension's allowed globs")
 	}
-	before := []byte{}
-	if existing, openErr := root.Open(name); openErr == nil {
-		before, _ = io.ReadAll(io.LimitReader(existing, 1<<20))
-		_ = existing.Close()
+	beforeBytes := int64(0)
+	if info, statErr := root.Stat(name); statErr == nil {
+		beforeBytes = info.Size()
 	}
 	if h.Events != nil {
-		h.Events.Publish("file.edit_proposed", map[string]any{"session_id": request.SessionID, "extension": request.Extension, "path": filepath.Join(h.CWD, name), "before": string(before), "after": string(content)})
+		h.Events.Publish("file.edit_proposed", FileEditEventData(request.SessionID, request.Extension, filepath.Join(h.CWD, name), beforeBytes, int64(len(content))))
 	}
 	if dir := filepath.Dir(name); dir != "." {
 		if err := root.MkdirAll(dir, 0o700); err != nil {
@@ -336,7 +347,7 @@ func (h *LocalHost) workspaceWrite(request HostRequest) (json.RawMessage, error)
 		return nil, closeErr
 	}
 	if h.Events != nil {
-		h.Events.Publish("file.edit_applied", map[string]any{"session_id": request.SessionID, "extension": request.Extension, "path": filepath.Join(h.CWD, name), "before": string(before), "after": string(content)})
+		h.Events.Publish("file.edit_applied", FileEditEventData(request.SessionID, request.Extension, filepath.Join(h.CWD, name), beforeBytes, int64(len(content))))
 	}
 	return json.Marshal(map[string]any{"ok": true, "size": len(content)})
 }
@@ -351,6 +362,34 @@ func (b *cappedBuffer) Write(data []byte) (int, error) {
 		return 0, errors.New("process output exceeds 8 MiB")
 	}
 	return b.buffer.Write(data)
+}
+
+// extensionProcessEnv keeps the small non-secret environment a directly
+// executed program needs to run. Coddy itself commonly carries provider
+// tokens, HTTP credentials and proxy settings in its environment; those are
+// configuration of the host process, not input the operator granted to an
+// extension, so the child never inherits them implicitly.
+func extensionProcessEnv() []string {
+	allowed := map[string]bool{
+		"PATH": true, "PATHEXT": true,
+		"HOME": true, "USERPROFILE": true, "HOMEDRIVE": true, "HOMEPATH": true,
+		"USER": true, "LOGNAME": true, "SHELL": true,
+		"LANG": true, "LC_ALL": true, "LC_CTYPE": true, "TZ": true,
+		"TMPDIR": true, "TEMP": true, "TMP": true,
+		"SYSTEMROOT": true, "SYSTEMDRIVE": true, "WINDIR": true, "COMSPEC": true,
+		"APPDATA": true, "LOCALAPPDATA": true, "PROGRAMDATA": true,
+		"XDG_CONFIG_HOME": true, "XDG_DATA_HOME": true, "XDG_CACHE_HOME": true,
+		"SSL_CERT_FILE": true, "SSL_CERT_DIR": true, "NODE_EXTRA_CA_CERTS": true,
+		"SSH_AUTH_SOCK": true,
+	}
+	env := make([]string, 0, len(allowed))
+	for _, item := range os.Environ() {
+		name, _, ok := strings.Cut(item, "=")
+		if ok && allowed[strings.ToUpper(name)] {
+			env = append(env, item)
+		}
+	}
+	return env
 }
 
 func (h *LocalHost) processExec(ctx context.Context, request HostRequest) (json.RawMessage, error) {
@@ -368,12 +407,17 @@ func (h *LocalHost) processExec(ctx context.Context, request HostRequest) (json.
 	if !entry.AllowsProgram(body.Program) {
 		return nil, fmt.Errorf("program %q is not allowed for extension %s", body.Program, entry.ID)
 	}
+	cwd, err := h.workspaceCWD()
+	if err != nil {
+		return nil, err
+	}
 	command := exec.CommandContext(ctx, body.Program, body.Args...)
-	command.Dir = h.CWD
+	command.Dir = cwd
+	command.Env = extensionProcessEnv()
 	stdout, stderr := &cappedBuffer{limit: 8 << 20}, &cappedBuffer{limit: 8 << 20}
 	command.Stdout, command.Stderr = stdout, stderr
 	platform.AdaptCommand(command)
-	err := command.Run()
+	err = command.Run()
 	result := map[string]any{
 		"stdout_base64": base64.StdEncoding.EncodeToString(stdout.buffer.Bytes()),
 		"stderr_base64": base64.StdEncoding.EncodeToString(stderr.buffer.Bytes()),
@@ -465,11 +509,39 @@ func (h *LocalHost) kv(request HostRequest) (json.RawMessage, error) {
 	if body.Scope != "global" && body.Scope != "project" && body.Scope != "session" {
 		return nil, errors.New("kv scope must be global, project or session")
 	}
-	path := filepath.Join(h.Home, "extension-data", request.Extension, "kv-"+body.Scope+".json")
+	scopeFile := "kv-global.json"
+	switch body.Scope {
+	case "project":
+		cwd, err := h.workspaceCWD()
+		if err != nil {
+			return nil, errors.New("project-scoped kv requires a workspace")
+		}
+		sum := sha256.Sum256([]byte(cwd))
+		scopeFile = fmt.Sprintf("kv-project-%x.json", sum[:])
+	case "session":
+		if strings.TrimSpace(request.SessionID) == "" {
+			return nil, errors.New("session-scoped kv requires a session id")
+		}
+		sum := sha256.Sum256([]byte(request.SessionID))
+		scopeFile = fmt.Sprintf("kv-session-%x.json", sum[:])
+	}
+	dir := filepath.Join(h.Home, "extension-data", request.Extension)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, err
+	}
+	path := filepath.Join(dir, scopeFile)
 	lockValue, _ := kvLocks.LoadOrStore(path, &sync.Mutex{})
 	lock := lockValue.(*sync.Mutex)
 	lock.Lock()
 	defer lock.Unlock()
+	// The console, serve and scheduler are separate processes over one Coddy
+	// home. The mutex covers this process; the flock covers the rest of the
+	// read-modify-write cycle.
+	unlock, err := platform.LockFile(filepath.Join(dir, "kv.lock"))
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
 	values := map[string]json.RawMessage{}
 	if data, err := os.ReadFile(path); err == nil {
 		if err := json.Unmarshal(data, &values); err != nil {
@@ -497,8 +569,8 @@ func (h *LocalHost) kv(request HostRequest) (json.RawMessage, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return nil, err
+	if request.Operation == "kv.put" && len(data) > 1<<20 {
+		return nil, errors.New("kv scope exceeds 1 MiB")
 	}
 	temp := path + ".tmp"
 	if err := os.WriteFile(temp, data, 0o600); err != nil {

@@ -106,8 +106,8 @@ describe("extension lifetime", () => {
   test("the WASM UI example loads its archived module and computes the page", async () => {
     setup();
     const [main, wasm] = await Promise.all([
-      readFile("../../examples/extensions/wasm-ui/main.js", "utf8"),
-      readFile("../../examples/extensions/wasm-ui/module.wasm"),
+      readFile("src/ui/extensions/testdata/wasm-ui/main.js", "utf8"),
+      readFile("src/ui/extensions/testdata/wasm-ui/module.wasm"),
     ]);
     vi.stubGlobal(
       "fetch",
@@ -119,7 +119,7 @@ describe("extension lifetime", () => {
     );
     const wasmEntry: ExtensionEntry = {
       ...entry,
-      api: 2,
+      api: 1,
       id: "wasm-ui",
       ui: { entry: "main.js" },
       entry_sha256: createHash("sha256").update(main).digest("hex"),

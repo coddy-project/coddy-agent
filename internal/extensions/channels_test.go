@@ -20,7 +20,7 @@ func (f channelDelegateFunc) HandleChannel(ctx context.Context, entry Entry, cha
 }
 
 func TestChannelManifestValidation(t *testing.T) {
-	wasm, err := os.ReadFile(filepath.Join("..", "..", "examples", "extensions", "telnet", "backend.wasm"))
+	wasm, err := os.ReadFile(filepath.Join("testdata", "channel_prompt.wasm"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -48,7 +48,7 @@ func TestChannelManifestValidation(t *testing.T) {
 }
 
 func TestChannelCatalogFollowsEnablement(t *testing.T) {
-	wasm, err := os.ReadFile(filepath.Join("..", "..", "examples", "extensions", "telnet", "backend.wasm"))
+	wasm, err := os.ReadFile(filepath.Join("testdata", "channel_prompt.wasm"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -80,7 +80,7 @@ func TestTelnetExtensionChannelInvokesBackendAndSession(t *testing.T) {
 	if err := probe.Close(); err != nil {
 		t.Fatal(err)
 	}
-	wasm, err := os.ReadFile(filepath.Join("..", "..", "examples", "extensions", "telnet", "backend.wasm"))
+	wasm, err := os.ReadFile(filepath.Join("testdata", "channel_prompt.wasm"))
 	if err != nil {
 		t.Fatal(err)
 	}

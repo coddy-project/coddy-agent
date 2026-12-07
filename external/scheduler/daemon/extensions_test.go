@@ -60,7 +60,7 @@ func TestExtensionSchedulesFeature(t *testing.T) {
 			return ctx, nil
 		})
 		sc.Step(`^an enabled extension with a one-second schedule$`, func() error {
-			wasm, err := os.ReadFile(filepath.Join("..", "..", "..", "examples", "extensions", "wasm-backend", "backend.wasm"))
+			wasm, err := os.ReadFile(filepath.Join("..", "..", "..", "internal", "extensions", "testdata", "echo.wasm"))
 			if err != nil {
 				return err
 			}

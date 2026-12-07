@@ -124,6 +124,9 @@ func invokeExtensionSchedule(ctx context.Context, home, cwd string, entry extens
 	defer cancel()
 	host := &extensions.LocalHost{Home: home, CWD: cwd, Events: extensions.EventBusForHome(home)}
 	host.CallTool = func(callCtx context.Context, extensionID, name string, arguments json.RawMessage) (json.RawMessage, error) {
+		if extensionID != entry.ID {
+			return nil, errors.New("cannot call tools as another extension")
+		}
 		state := &session.State{ID: "schedule:" + entry.ID + "/" + schedule.ID, CWD: cwd, Mode: "agent"}
 		return agent.NewAgent(cfg, state, nil, log).CallExtensionTool(callCtx, extensionID, name, arguments)
 	}

@@ -40,24 +40,38 @@ func RegisterTools(registry *tooling.Registry, home string, host Host) (int, err
 	if err != nil {
 		return 0, err
 	}
-	count := 0
+	// Registration is all-or-nothing: a collision halfway through the enabled
+	// set must not leave a partial collection of extension tools in the shared
+	// registry. Validate and build everything before mutating it.
+	type builtExtensionTool struct {
+		name string
+		tool *tooling.Tool
+	}
+	built := make([]builtExtensionTool, 0)
+	seen := make(map[string]bool)
 	for _, entry := range entries {
 		if !entry.Enabled || entry.API != 2 {
 			continue
 		}
 		for _, declaration := range entry.Contributes.Tools {
+			if seen[declaration.Name] {
+				return 0, fmt.Errorf("extension tool %s collides with another tool", declaration.Name)
+			}
+			seen[declaration.Name] = true
 			if _, exists := registry.Get(declaration.Name); exists {
-				return count, fmt.Errorf("extension tool %s collides with another tool", declaration.Name)
+				return 0, fmt.Errorf("extension tool %s collides with another tool", declaration.Name)
 			}
 			tool, err := extensionTool(entry, declaration, home, host)
 			if err != nil {
-				return count, err
+				return 0, err
 			}
-			registry.Register(tool)
-			count++
+			built = append(built, builtExtensionTool{name: declaration.Name, tool: tool})
 		}
 	}
-	return count, nil
+	for _, item := range built {
+		registry.Register(item.tool)
+	}
+	return len(built), nil
 }
 
 func extensionTool(entry Entry, declaration ToolManifest, home string, host Host) (*tooling.Tool, error) {
@@ -103,11 +117,10 @@ func extensionTool(entry Entry, declaration ToolManifest, home string, host Host
 			if result.Error != nil {
 				return "", errors.New(result.Error.Message)
 			}
-			if env != nil && env.AttachResultDisplay != nil && (len(result.Display) > 0 || len(result.Data) > 0) {
-				if err := env.AttachResultDisplay(result.Display, result.Data); err != nil {
-					return "", err
-				}
-			}
+			// Validate the whole result before any session-visible side effect.
+			// Otherwise an invalid fourth image leaves the first three attached, or
+			// an over-large result still leaves its display payload in the turn.
+			decodedImages := make([][]byte, 0, len(result.Images))
 			if len(result.Images) > 4 {
 				return "", fmt.Errorf("extension returned more than four images")
 			}
@@ -116,10 +129,18 @@ func extensionTool(entry Entry, declaration ToolManifest, home string, host Host
 				if err != nil || len(data) > 2<<20 {
 					return "", fmt.Errorf("extension returned an invalid or oversized image")
 				}
-				if env == nil || env.AttachImage == nil {
-					return "", fmt.Errorf("the session cannot accept tool images")
+				decodedImages = append(decodedImages, data)
+			}
+			if len(result.Images) > 0 && (env == nil || env.AttachImage == nil) {
+				return "", fmt.Errorf("the session cannot accept tool images")
+			}
+			if env != nil && env.AttachResultDisplay != nil && (len(result.Display) > 0 || len(result.Data) > 0) {
+				if err := env.AttachResultDisplay(result.Display, result.Data); err != nil {
+					return "", err
 				}
-				if err := env.AttachImage(image.Name, image.MIME, data); err != nil {
+			}
+			for index, image := range result.Images {
+				if err := env.AttachImage(image.Name, image.MIME, decodedImages[index]); err != nil {
 					return "", err
 				}
 			}

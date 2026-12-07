@@ -168,13 +168,52 @@ func TestExtensionAPIResultSanitizesHeadersAndStatus(t *testing.T) {
 			if recorder.Code != tc.status {
 				t.Fatalf("status: got %d, want %d", recorder.Code, tc.status)
 			}
-			if got := recorder.Header(); !reflect.DeepEqual(got, tc.header) {
-				t.Fatalf("headers: got %v, want %v", got, tc.header)
+			want := http.Header{
+				"Content-Disposition":     {"attachment"},
+				"X-Content-Type-Options":  {"nosniff"},
+				"Content-Security-Policy": {"sandbox; default-src 'none'"},
+			}
+			for name, values := range tc.header {
+				want[name] = values
+			}
+			if got := recorder.Header(); !reflect.DeepEqual(got, want) {
+				t.Fatalf("headers: got %v, want %v", got, want)
 			}
 			if recorder.Body.String() != tc.body {
 				t.Fatalf("body: got %q, want %q", recorder.Body.String(), tc.body)
 			}
 		})
+	}
+}
+
+// Active response types must never become same-origin documents, even when the
+// backend labels them as HTML or SVG. The route is a machine API: fetch and
+// other programmatic clients still receive the bytes, while browser navigation
+// gets a download instead of executable Coddy-origin content.
+func TestExtensionAPIResultForcesInactiveDownload(t *testing.T) {
+	recorder := httptest.NewRecorder()
+	err := writeExtensionAPIResult(recorder, extensionAPIResult{
+		Status: 200,
+		Headers: map[string]string{
+			"Content-Type":        "text/html; charset=utf-8",
+			"Content-Disposition": `inline; filename="xss.html"`,
+		},
+		Base64: base64.StdEncoding.EncodeToString([]byte("<script>alert(1)</script>")),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := recorder.Header().Get("Content-Type"); got != "text/html; charset=utf-8" {
+		t.Fatalf("content type was not preserved for machine clients: %q", got)
+	}
+	if got := recorder.Header().Get("Content-Disposition"); got != "attachment" {
+		t.Fatalf("active content was not forced to a download: %q", got)
+	}
+	if got := recorder.Header().Get("X-Content-Type-Options"); got != "nosniff" {
+		t.Fatalf("nosniff missing: %q", got)
+	}
+	if got := recorder.Header().Get("Content-Security-Policy"); got != "sandbox; default-src 'none'" {
+		t.Fatalf("sandbox CSP missing: %q", got)
 	}
 }
 

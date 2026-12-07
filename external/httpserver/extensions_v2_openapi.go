@@ -21,7 +21,8 @@ func mergeExtensionV2OpenAPI(paths map[string]interface{}, str map[string]any, r
 	for _, method := range []string{"get", "post", "put", "patch", "delete"} {
 		operations[method] = map[string]any{
 			"operationId": "callExtensionBackend" + strings.ToUpper(method), "summary": "Call the extension WASM backend HTTP adapter", "parameters": append(append([]any{}, params...), map[string]any{"name": "path", "in": "path", "required": true, "schema": str}, map[string]any{"name": "sha256", "in": "query", "required": true, "schema": str}),
-			"responses": map[string]any{"200": map[string]any{"description": "Backend-defined bytes or JSON"}, "204": map[string]any{"description": "No content"}, "409": errResponse, "502": errResponse},
+			"description": "Machine API of the exact enabled backend digest. Request bodies are at most 2 MiB. Responses are forced to attachment disposition with nosniff and a sandboxing CSP, so backend HTML or SVG cannot become active Coddy-origin content; programmatic clients can still read the body.",
+			"responses":   map[string]any{"200": map[string]any{"description": "Backend-defined bytes or JSON"}, "204": map[string]any{"description": "No content"}, "409": errResponse, "413": errResponse, "502": errResponse},
 		}
 	}
 	paths["/coddy/extensions/{id}/api/{path}"] = operations

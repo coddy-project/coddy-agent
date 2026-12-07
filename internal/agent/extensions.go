@@ -33,9 +33,7 @@ func (a *Agent) publishExtensionEvent(eventType string, data any) {
 }
 
 func (a *Agent) publishFileEdit(event, path, before, after string) {
-	a.publishExtensionEvent(event, map[string]any{
-		"session_id": a.state.GetID(), "path": path, "before": before, "after": after,
-	})
+	a.publishExtensionEvent(event, extensions.FileEditEventData(a.state.GetID(), "", path, int64(len([]byte(before))), int64(len([]byte(after)))))
 }
 
 func (a *Agent) callExtensionHost(ctx context.Context, request extensions.HostRequest) (json.RawMessage, error) {

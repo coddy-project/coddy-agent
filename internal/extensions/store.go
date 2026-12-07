@@ -258,7 +258,7 @@ func parse(data []byte) (*bundle, error) {
 	if len(entryBody) == 0 && m.Backend.Entry != "" {
 		entryBody = b.files[m.Backend.Entry]
 	}
-	b.entry = Entry{Manifest: m, SHA256: b.SHA256, EntrySHA256: digest(entryBody)}
+	b.entry = Entry{Manifest: b.entry.Manifest, SHA256: b.SHA256, EntrySHA256: digest(entryBody)}
 	return b, nil
 }
 
@@ -457,6 +457,17 @@ func (s *Store) CheckEnabled(id, sha string) error {
 
 // Asset returns bytes from the exact approved bundle, without extracting it.
 func (s *Store) Asset(id, sha, name string) ([]byte, error) {
+	data, err := s.EnabledAsset(id, sha, name)
+	return data, err
+}
+
+// EnabledAsset authorizes and reads one asset in a single store pass. Backend
+// invocations sit on a hot path; reading the record separately for the enabled
+// check and again for the asset base64-decodes the same archived ZIP several
+// times per call. The authorization itself stays exactly the same: the record
+// is re-read, its enabled flag and approved digest are checked, and the bundle
+// digest is verified before bytes are returned.
+func (s *Store) EnabledAsset(id, sha, name string) ([]byte, error) {
 	var out []byte
 	err := s.withRoot(func(root *os.Root) error {
 		b, err := s.read(root, id)

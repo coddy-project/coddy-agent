@@ -17,14 +17,18 @@ type EventBus struct {
 	mu          sync.Mutex
 	subscribers map[chan Event]struct{}
 	dispatch    func(Event)
-	// dispatchMu serialises dispatchWG.Add with WaitDispatch, and dispatchWG
-	// counts the dispatch goroutines of published events.
-	dispatchMu sync.Mutex
-	dispatchWG sync.WaitGroup
+	// dispatchMu counts active dispatch goroutines. A nested publication is
+	// part of the work that produced it: because the parent is still active,
+	// the counter cannot reach zero before the child increments it.
+	dispatchMu   sync.Mutex
+	dispatchCond *sync.Cond
+	dispatches   int
 }
 
 func NewEventBus() *EventBus {
-	return &EventBus{subscribers: map[chan Event]struct{}{}}
+	bus := &EventBus{subscribers: map[chan Event]struct{}{}}
+	bus.dispatchCond = sync.NewCond(&bus.dispatchMu)
+	return bus
 }
 
 var eventBuses sync.Map
@@ -46,7 +50,14 @@ func (b *EventBus) Publish(eventType string, data any) {
 	if err != nil {
 		return
 	}
-	b.PublishEvent(Event{Type: eventType, Data: encoded})
+	event := Event{Type: eventType, Data: encoded}
+	var metadata struct {
+		SessionID string `json:"session_id"`
+	}
+	if json.Unmarshal(encoded, &metadata) == nil {
+		event.SessionID = metadata.SessionID
+	}
+	b.PublishEvent(event)
 }
 
 func (b *EventBus) PublishEvent(event Event) {
@@ -66,26 +77,37 @@ func (b *EventBus) PublishEvent(event Event) {
 		return
 	}
 	b.dispatchMu.Lock()
-	b.dispatchWG.Add(1)
+	b.dispatches++
 	b.dispatchMu.Unlock()
 	go func() {
-		defer b.dispatchWG.Done()
+		defer func() {
+			b.dispatchMu.Lock()
+			b.dispatches--
+			if b.dispatches == 0 {
+				b.dispatchCond.Broadcast()
+			}
+			b.dispatchMu.Unlock()
+		}()
 		dispatch(event)
 	}()
 }
 
-// WaitDispatch blocks until the events published so far have been handed to
-// their dispatcher. A turn waits for its own events before it reports done, so
-// no delivery outlives the work that produced it: a one-shot run would
-// otherwise exit mid-call, and a home torn down right after the turn would
-// race the store the dispatch reads.
+// WaitDispatch blocks until the events already published when it starts have
+// been handed to their dispatcher. A turn waits for its own events before it
+// reports done, so no delivery outlives the work that produced it: a one-shot
+// run would otherwise exit mid-call, and a home torn down right after the turn
+// would race the store the dispatch reads. The counter is not held while the
+// dispatcher runs, so an event handler may publish a nested event; that child
+// increments the count before its parent can finish and is waited for too.
 func (b *EventBus) WaitDispatch() {
 	if b == nil {
 		return
 	}
 	b.dispatchMu.Lock()
-	defer b.dispatchMu.Unlock()
-	b.dispatchWG.Wait()
+	for b.dispatches > 0 {
+		b.dispatchCond.Wait()
+	}
+	b.dispatchMu.Unlock()
 }
 
 func (b *EventBus) SetDispatcher(dispatch func(Event)) {
@@ -132,4 +154,18 @@ func (r *Runtime) DispatchEvent(ctx context.Context, home string, event Event) {
 		_, _ = r.InvokeSession(callCtx, entry, "event.notify", SessionContext{ID: event.SessionID}, event, &LocalHost{Home: home, CWD: ".", Events: nil})
 		cancel()
 	}
+}
+
+// FileEditEventData keeps file-edit events inside the documented metadata
+// contract. Before/after content can hold secrets and large files, and the
+// event bus is broadcast to subscribers rather than filtered per recipient.
+func FileEditEventData(sessionID, extension, path string, beforeBytes, afterBytes int64) map[string]any {
+	data := map[string]any{
+		"session_id": sessionID, "path": path,
+		"before_bytes": beforeBytes, "after_bytes": afterBytes,
+	}
+	if extension != "" {
+		data["extension"] = extension
+	}
+	return data
 }

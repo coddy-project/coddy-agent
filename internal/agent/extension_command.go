@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/EvilFreelancer/coddy-agent/internal/acp"
 	"github.com/EvilFreelancer/coddy-agent/internal/extensions"
@@ -15,6 +17,10 @@ import (
 type extensionCommandStackKey struct{}
 
 const maxExtensionCommandDepth = 8
+
+// extensionCommandTimeout is a variable so tests can exercise the timeout
+// without waiting for the production budget.
+var extensionCommandTimeout = 2 * time.Minute
 
 func extensionCommandStack(ctx context.Context, name string) (context.Context, error) {
 	stack, _ := ctx.Value(extensionCommandStackKey{}).([]string)
@@ -31,19 +37,19 @@ func extensionCommandStack(ctx context.Context, name string) (context.Context, e
 }
 
 func (a *Agent) runExtensionCommand(ctx context.Context, typed, rawCommand string) (bool, string, error) {
-	name, args, _ := strings.Cut(strings.TrimSpace(typed), " ")
-	name = strings.TrimPrefix(name, "/")
-	if name == typed || name == "" {
-		if rest, found := strings.CutPrefix(strings.TrimSpace(typed), "/"); found {
-			fields := strings.Fields(rest)
-			if len(fields) == 0 {
-				return false, "", nil
-			}
-			name = fields[0]
-			args = strings.TrimSpace(strings.TrimPrefix(rest, name))
-		} else {
-			return false, "", nil
-		}
+	rest, ok := strings.CutPrefix(strings.TrimSpace(typed), "/")
+	if !ok {
+		return false, "", nil
+	}
+	first, _ := utf8.DecodeRuneInString(rest)
+	if rest == "" || unicode.IsSpace(first) {
+		return false, "", nil
+	}
+	name := rest
+	args := ""
+	if cut := strings.IndexFunc(rest, unicode.IsSpace); cut >= 0 {
+		name = rest[:cut]
+		args = strings.TrimSpace(rest[cut:])
 	}
 	entry, ok := extensions.FindCommand(a.extensionHome(), name)
 	if !ok {
@@ -58,9 +64,11 @@ func (a *Agent) runExtensionCommand(ctx context.Context, typed, rawCommand strin
 	if err != nil {
 		return true, string(acp.StopReasonEndTurn), err
 	}
-	response, err := runtime.InvokeSession(ctx, entry, "command.run", extensions.SessionContext{
+	callCtx, cancel := context.WithTimeout(ctx, extensionCommandTimeout)
+	response, err := runtime.InvokeSession(callCtx, entry, "command.run", extensions.SessionContext{
 		ID: a.state.GetID(), CWD: a.state.GetCWD(), Mode: a.state.GetMode(), Model: a.state.EffectiveModelID(a.cfg),
 	}, map[string]any{"command": name, "args": args}, extensions.HostFunc(a.callExtensionHost))
+	cancel()
 	text := ""
 	if err != nil {
 		text = err.Error()

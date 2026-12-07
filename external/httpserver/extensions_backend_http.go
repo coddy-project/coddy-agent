@@ -99,9 +99,9 @@ func (s *Server) extensionBackendAPI(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, errorJSON("extension backend is unavailable or its digest changed"), http.StatusConflict)
 		return
 	}
-	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 4<<20))
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 2<<20))
 	if err != nil {
-		http.Error(w, errorJSON("request body exceeds 4 MiB"), http.StatusRequestEntityTooLarge)
+		http.Error(w, errorJSON("request body exceeds 2 MiB"), http.StatusRequestEntityTooLarge)
 		return
 	}
 	response, err := s.invokeExtensionBackend(r.Context(), entry, "http.request", map[string]any{
@@ -176,9 +176,17 @@ func writeExtensionAPIResult(w http.ResponseWriter, result extensionAPIResult) e
 		}
 		w.Header().Set(canonical, value)
 	}
-	if len(result.Data) > 0 {
+	if len(result.Data) > 0 && result.Base64 == "" {
 		w.Header().Set("Content-Type", "application/json")
 	}
+	// The route is a machine API, not an extension-hosted document surface.
+	// Attachment plus nosniff keeps HTML, SVG and type confusion from becoming
+	// active Coddy-origin content, while fetch() and other machine clients can
+	// still read the body normally. CSP is defense in depth for a client that
+	// renders the response despite the download instruction.
+	w.Header().Set("Content-Disposition", "attachment")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Content-Security-Policy", "sandbox; default-src 'none'")
 	status := result.Status
 	if status == 0 {
 		status = http.StatusOK
@@ -315,6 +323,16 @@ func (s *Server) extensionQuestionAnswer(w http.ResponseWriter, r *http.Request)
 	_, _ = io.WriteString(w, `{"ok":true}`)
 }
 
+// extensionActionText reads a free-form text field without trimming it:
+// whitespace at the edges is content in a chat message, unlike in identifiers.
+func extensionActionText(body map[string]json.RawMessage, name string) string {
+	var value string
+	if raw, ok := body[name]; ok {
+		_ = json.Unmarshal(raw, &value)
+	}
+	return value
+}
+
 func (s *Server) extensionMessageAppend(w http.ResponseWriter, r *http.Request) {
 	body, ok := extensionActionBody(w, r)
 	if !ok {
@@ -325,7 +343,7 @@ func (s *Server) extensionMessageAppend(w http.ResponseWriter, r *http.Request) 
 		http.Error(w, errorJSON("message appending is not granted to this extension digest"), http.StatusForbidden)
 		return
 	}
-	if err := s.mgr.AppendSessionMessage(r.Context(), r.PathValue("id"), extensionActionString(body, "role"), extensionActionString(body, "content")); err != nil {
+	if err := s.mgr.AppendSessionMessage(r.Context(), r.PathValue("id"), extensionActionString(body, "role"), extensionActionText(body, "content")); err != nil {
 		http.Error(w, errorJSON(err.Error()), http.StatusBadRequest)
 		return
 	}

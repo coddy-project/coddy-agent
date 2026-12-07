@@ -79,6 +79,14 @@ func executeGlob(ctx context.Context, argsJSON string, env *tooling.Env) (string
 	}
 
 	rgArgs := []string{"--files", "--glob", pattern}
+	ignoreNames := make([]string, 0, len(env.WorkspaceIgnoreDirs))
+	for name := range env.WorkspaceIgnoreDirs {
+		ignoreNames = append(ignoreNames, name)
+	}
+	sort.Strings(ignoreNames)
+	for _, name := range ignoreNames {
+		rgArgs = append(rgArgs, "--glob", rgIgnoreDirGlob(name))
+	}
 	// A confined turn does not follow a link out of its working directory.
 	if !env.Confined {
 		rgArgs = append(rgArgs, "--follow")
@@ -87,7 +95,7 @@ func executeGlob(ctx context.Context, argsJSON string, env *tooling.Env) (string
 
 	storeRoot := sessionStoreRoot(env.SessionDir)
 	var paths []string
-	if rgPath, lookupErr := exec.LookPath("rg"); env.ReadPathAllowed == nil && len(env.WorkspaceIgnoreDirs) == 0 && lookupErr == nil {
+	if rgPath, lookupErr := exec.LookPath("rg"); env.ReadPathAllowed == nil && lookupErr == nil {
 		cmd := exec.CommandContext(ctx, rgPath, rgArgs...)
 		var stdout, stderr bytes.Buffer
 		cmd.Stdout = &stdout

@@ -124,12 +124,17 @@ func (s *extensionMessageStream) call(ctx context.Context, messageID string, sta
 		state.started = true
 		return true
 	}
+	// A transformer chain is transactional for the client: patches are sent
+	// only after every transformer has succeeded. Keeping the chain result in a
+	// local value prevents a failure in a later transformer from diffing the
+	// rollback against an intermediate state the client never saw.
+	updated := state.current
 	for _, transformer := range s.transformers {
 		response, err := transformer.stream.Call(ctx, operation, extensions.SessionContext{ID: s.sessionID, CWD: s.cwd, Mode: s.mode}, map[string]any{
 			"message_id": messageID,
 			"sequence":   state.sequence,
 			"delta":      delta,
-			"text":       state.current,
+			"text":       updated,
 			"final":      operation == "message.transform_end",
 		})
 		if err != nil {
@@ -143,13 +148,14 @@ func (s *extensionMessageStream) call(ctx context.Context, messageID string, sta
 			s.fail(messageID, state, err)
 			return false
 		}
-		updated, err := extensions.ApplyMessagePatches(state.current, result.Patches)
+		next, err := extensions.ApplyMessagePatches(updated, result.Patches)
 		if err != nil {
 			s.fail(messageID, state, err)
 			return false
 		}
-		state.current = updated
+		updated = next
 	}
+	state.current = updated
 	return true
 }
 

@@ -46,7 +46,7 @@
 
 Вызов получает полный id расписания, фактическое UTC-время `fired_at` и объявленный payload. Ответ является обычным JSON и не создаёт транскрипт. Состояние хранится в KV расширения или другой выданной возможности хоста. Ошибки пишутся в журнал компонента scheduler. В прямом runtime нет возможности отправлять session prompts.
 
-Для расписаний расширений нужны тег сборки `scheduler` и `scheduler.enable: true`, как для самого daemon. Референсный пакет находится в `examples/extensions/scheduled-task`; упакуйте его `manifest.json` и `backend.wasm`, включите пакет и запустите планировщик. Механизм подходит и для REST polling с коротким периодом, но не предоставляет входящие сокеты и остальные возможности мессенджеров, описанные в [Extensions](../features/extensions.md#каналы-расширений).
+Для расписаний расширений нужны тег сборки `scheduler` и `scheduler.enable: true`, как для самого daemon. Референсный пакет находится в [`scheduled-task`](https://github.com/coddy-project/coddy-extentions/tree/main/scheduled-task); упакуйте его `manifest.json` и `backend.wasm`, включите пакет и запустите планировщик. Механизм подходит и для REST polling с коротким периодом, но не предоставляет входящие сокеты и остальные возможности мессенджеров, описанные в [Extensions](../features/extensions.md#каналы-расширений).
 
 ## Сборка
 
@@ -229,4 +229,4 @@ Review yesterday's commits and write the findings to docs/audit/<date>.md.
 
 См. также **`docs/reference/http-api.md`** (таблица планировщика), **`docs/getting-started/configuration.md`** (ключ **`scheduler`**), **`docs/plans/scheduler-runs.md`** (запись о проектном решении) и **`examples/README.md`** (Python-харнесы **`http_e2e_scheduler_api`**, **`http_e2e_scheduler_agent`**, **`acp_e2e_scheduler_agent`**).
 
-<!-- docsgen:source sha256=1d3bc16fb794b4c8 -->
+<!-- docsgen:source sha256=bc1f1844d54bd44d -->

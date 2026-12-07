@@ -20,3 +20,18 @@ test("message patches append, replace Unicode and clear", () => {
     ]),
   ).toThrow(/outside/);
 });
+
+test("message patches accept payloads too large for function argument spreads", () => {
+  const text = "x".repeat(512 * 1024);
+  expect(applyMessagePatches("", [{ op: "append", text }])).toBe(text);
+  expect(
+    applyMessagePatches("a" + text + "z", [
+      {
+        op: "replace",
+        start: 1,
+        end: 1 + text.length,
+        text: "b".repeat(text.length),
+      },
+    ]),
+  ).toBe("a" + "b".repeat(text.length) + "z");
+});

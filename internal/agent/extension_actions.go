@@ -31,19 +31,38 @@ func (a *Agent) CallExtensionTool(ctx context.Context, extensionID, name string,
 		return nil, errors.New("extension tool call depth exceeds four")
 	}
 	ctx = context.WithValue(ctx, extensionToolCallStackKey{}, append(append([]string(nil), stack...), name))
-	if a.server == nil {
-		a.server = extensionUnavailableSender{}
+	sender := a.server
+	if sender == nil {
+		sender = extensionUnavailableSender{}
 	}
 	state := a.state
+	sessionDir := state.GetPersistedSessionDir()
 	env := &tooling.Env{
 		CWD:                 state.GetCWD(),
 		SessionID:           state.GetID(),
-		SessionDir:          state.GetPersistedSessionDir(),
+		SessionDir:          sessionDir,
 		PermissionMode:      effectivePermMode(state, a.cfg),
-		Sender:              a.server,
+		Sender:              sender,
+		WorkspaceIgnoreDirs: extensions.WorkspaceIgnoreDirs(a.extensionHome()),
 		AttachResultDisplay: a.attachToolDisplay,
+		PublishFileEdit:     a.publishFileEdit,
 		AttachImage:         a.attachToolImage,
 		ImageRefusal:        a.toolImageRefusal,
+	}
+	if a.cfg != nil {
+		env.CommandAllowlist = append([]string(nil), a.cfg.Tools.CommandAllowlist...)
+		env.SSHConnectTimeout = a.cfg.Tools.SSHConnectTimeout
+		env.ConfigPath = a.cfg.Paths.ConfigPath
+		env.ConfigHome = a.cfg.Paths.Home
+		env.ConfigCWD = a.cfg.Paths.CWD
+		env.OutputLineLimits = a.cfg.Tools.OutputLimits.AsMap()
+		env.Background = a.backgroundPool(sessionDir)
+		env.BackgroundEnabled = a.cfg.Tools.Background.ResolvedEnabled()
+		env.WebSearch = webSearchSettings(a.cfg)
+		env.PreviewServer = previewServerSettings(a.cfg)
+		env.PreviewPublish = previewPublishSettings(a.cfg)
+		env.CanvasProjectTrust = a.cfg.Tools.Canvas.ResolvedProjectTrust()
+		httpRequestEnv(env, a.cfg)
 	}
 	result, err := a.executeToolCall(ctx, llm.ToolCall{ID: "call_ext_" + session.NewSessionID(), Name: name, InputJSON: string(arguments)}, env, state.EffectiveMode(), state.GetID(), false)
 	if err != nil {

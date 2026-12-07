@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -44,8 +45,18 @@ func TestLocalHostWorkspaceAndKV(t *testing.T) {
 	if err != nil || !json.Valid(response) {
 		t.Fatalf("kv.get: %s, %v", response, err)
 	}
-	if _, err := os.Stat(filepath.Join(home, "extension-data", "demo", "kv-project.json")); err != nil {
-		t.Fatal(err)
+	entries, err := os.ReadDir(filepath.Join(home, "extension-data", "demo"))
+	if err != nil {
+		t.Fatalf("project kv files: %v, %v", entries, err)
+	}
+	scopes := []string{}
+	for _, entry := range entries {
+		if entry.Name() != "kv.lock" {
+			scopes = append(scopes, entry.Name())
+		}
+	}
+	if len(scopes) != 1 || !strings.HasPrefix(scopes[0], "kv-project-") || scopes[0] == "kv-project.json" {
+		t.Fatalf("project kv files: %v", entries)
 	}
 }
 
@@ -152,5 +163,104 @@ func TestLocalHostWorkspaceWriteGrants(t *testing.T) {
 	}
 	if _, err := NewStore(t.TempDir()).Install(archive(t, map[string]string{"manifest.json": `{"api":2,"id":"demo","name":"Demo","version":"1","permissions":["workspace.write"]}`})); err == nil {
 		t.Fatal("workspace.write without any glob was accepted")
+	}
+}
+
+func TestLocalHostKVScopesAreIsolated(t *testing.T) {
+	home := t.TempDir()
+	first := &LocalHost{Home: home, CWD: t.TempDir()}
+	second := &LocalHost{Home: home, CWD: t.TempDir()}
+	put := func(host *LocalHost, scope, session, value string) {
+		t.Helper()
+		body := `{"scope":"` + scope + `","key":"shared","value":` + value + `}`
+		if _, err := host.Call(context.Background(), HostRequest{Extension: "demo", Operation: "kv.put", SessionID: session, Data: json.RawMessage(body)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	get := func(host *LocalHost, scope, session string) string {
+		t.Helper()
+		body := `{"scope":"` + scope + `","key":"shared"}`
+		response, err := host.Call(context.Background(), HostRequest{Extension: "demo", Operation: "kv.get", SessionID: session, Data: json.RawMessage(body)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(response)
+	}
+	put(first, "project", "", `1`)
+	put(second, "project", "", `2`)
+	if got := get(first, "project", ""); !strings.Contains(got, `{"value":1}`) {
+		t.Fatalf("first project kv: %s", got)
+	}
+	if got := get(second, "project", ""); !strings.Contains(got, `{"value":2}`) {
+		t.Fatalf("second project kv: %s", got)
+	}
+	put(first, "session", "sess_one", `1`)
+	put(first, "session", "sess_two", `2`)
+	if got := get(first, "session", "sess_one"); !strings.Contains(got, `{"value":1}`) {
+		t.Fatalf("first session kv: %s", got)
+	}
+	if got := get(first, "session", "sess_two"); !strings.Contains(got, `{"value":2}`) {
+		t.Fatalf("second session kv: %s", got)
+	}
+	if _, err := first.Call(context.Background(), HostRequest{Extension: "demo", Operation: "kv.get", Data: json.RawMessage(`{"scope":"session","key":"shared"}`)}); err == nil {
+		t.Fatal("session-scoped kv without a session id was accepted")
+	}
+}
+
+func TestExtensionProcessEnvDropsHostSecrets(t *testing.T) {
+	t.Setenv("CODDY_HTTP_TOKEN", "secret")
+	t.Setenv("NEURALDEEP_TEST_SECRET", "secret")
+	t.Setenv("XDG_CONFIG_HOME", "/tmp/xdg")
+	t.Setenv("SSL_CERT_FILE", "/tmp/ca.pem")
+	env := extensionProcessEnv()
+	joined := strings.Join(env, "\n")
+	if strings.Contains(joined, "CODDY_HTTP_TOKEN") || strings.Contains(joined, "NEURALDEEP_TEST_SECRET") || strings.Contains(joined, "secret") {
+		t.Fatalf("secret environment leaked: %v", env)
+	}
+	for _, want := range []string{"PATH=", "XDG_CONFIG_HOME=", "SSL_CERT_FILE="} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("operational environment missing %s: %v", want, env)
+		}
+	}
+}
+
+func TestLocalHostWorkspaceOperationsRequireWorkspaceContext(t *testing.T) {
+	home := t.TempDir()
+	installWorkspaceGrant(t, home, `["docs/**"]`)
+	for _, cwd := range []string{"", "."} {
+		host := &LocalHost{Home: home, CWD: cwd}
+		body := `{"path":"docs/readme.md","base64":"` + base64.StdEncoding.EncodeToString([]byte("data")) + `"}`
+		if _, err := host.Call(context.Background(), HostRequest{Extension: "demo", Operation: "workspace.write", Data: json.RawMessage(body)}); err == nil {
+			t.Fatalf("workspace write ran with cwd %q", cwd)
+		}
+		if _, err := host.Call(context.Background(), HostRequest{Extension: "demo", Operation: "workspace.read", Data: json.RawMessage(`{"path":"docs/readme.md"}`)}); err == nil {
+			t.Fatalf("workspace read ran with cwd %q", cwd)
+		}
+	}
+}
+
+func TestWorkspaceWriteEventsCarryMetadataOnly(t *testing.T) {
+	home := t.TempDir()
+	installWorkspaceGrant(t, home, `["docs/**"]`)
+	bus := NewEventBus()
+	events, unsubscribe := bus.Subscribe()
+	defer unsubscribe()
+	host := &LocalHost{Home: home, CWD: t.TempDir(), Events: bus}
+	body := `{"path":"docs/readme.md","base64":"` + base64.StdEncoding.EncodeToString([]byte("secret-after")) + `"}`
+	if _, err := host.Call(context.Background(), HostRequest{Extension: "demo", Operation: "workspace.write", SessionID: "sess_meta", Data: json.RawMessage(body)}); err != nil {
+		t.Fatal(err)
+	}
+	for _, wantType := range []string{"file.edit_proposed", "file.edit_applied"} {
+		event := <-events
+		if event.Type != wantType {
+			t.Fatalf("event type %q, want %q", event.Type, wantType)
+		}
+		text := string(event.Data)
+		if strings.Contains(text, "secret-after") || strings.Contains(text, `"before"`) || strings.Contains(text, `"after"`) {
+			t.Fatalf("event carries file content: %s", text)
+		}
+		if !strings.Contains(text, `"before_bytes":0`) || !strings.Contains(text, `"after_bytes":12`) {
+			t.Fatalf("event lacks byte metadata: %s", text)
+		}
 	}
 }

@@ -128,7 +128,7 @@ func TestWASMExtensionsV2Feature(t *testing.T) {
 			if err := probe.Close(); err != nil {
 				return err
 			}
-			wasm, err := os.ReadFile(filepath.Join("..", "..", "examples", "extensions", "telnet", "backend.wasm"))
+			wasm, err := os.ReadFile(filepath.Join("testdata", "channel_prompt.wasm"))
 			if err != nil {
 				return err
 			}

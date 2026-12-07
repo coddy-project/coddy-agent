@@ -108,9 +108,6 @@ func (r *Runtime) Invoke(ctx context.Context, entry Entry, operation string, pay
 	if entry.API != 2 || entry.Backend.Type != "wazero" || entry.Backend.ABI != 1 {
 		return nil, fmt.Errorf("extension %s has no supported WASM backend", entry.ID)
 	}
-	if err := r.store.CheckEnabled(entry.ID, entry.SHA256); err != nil {
-		return nil, err
-	}
 	input, err := json.Marshal(payload)
 	if err != nil {
 		return nil, err
@@ -125,9 +122,6 @@ func (r *Runtime) Invoke(ctx context.Context, entry Entry, operation string, pay
 func (r *Runtime) InvokeSession(ctx context.Context, entry Entry, operation string, session SessionContext, payload any, host Host) (json.RawMessage, error) {
 	if entry.API != 2 || entry.Backend.Type != "wazero" || entry.Backend.ABI != 1 {
 		return nil, fmt.Errorf("extension %s has no supported WASM backend", entry.ID)
-	}
-	if err := r.store.CheckEnabled(entry.ID, entry.SHA256); err != nil {
-		return nil, err
 	}
 	input, err := json.Marshal(payload)
 	if err != nil {
@@ -144,10 +138,7 @@ func (r *Runtime) invokeBytes(ctx context.Context, entry Entry, operation string
 	if len(request) > maxWASMRequest {
 		return nil, fmt.Errorf("WASM request exceeds 4 MiB")
 	}
-	if err := r.store.CheckEnabled(entry.ID, entry.SHA256); err != nil {
-		return nil, err
-	}
-	wasm, err := r.store.Asset(entry.ID, entry.SHA256, entry.Backend.Entry)
+	wasm, err := r.store.EnabledAsset(entry.ID, entry.SHA256, entry.Backend.Entry)
 	if err != nil {
 		return nil, err
 	}

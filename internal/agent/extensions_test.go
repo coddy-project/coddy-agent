@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -486,5 +487,105 @@ func TestExtensionStreamingTransformerRollsBackAfterInvalidPatch(t *testing.T) {
 	}
 	if got := acpLastAnswer(state); got != "firstsecond" {
 		t.Fatalf("stored answer = %q", got)
+	}
+}
+
+func TestExtensionStreamingTransformerChainRollsBackFromVisibleState(t *testing.T) {
+	home := t.TempDir()
+	store := extensions.NewStore(home)
+	for _, fixture := range []struct {
+		id   string
+		file string
+	}{
+		{id: "aaa", file: "transform.wasm"},
+		{id: "zzz", file: "transform_fail.wasm"},
+	} {
+		wasm, err := os.ReadFile(filepath.Join("..", "extensions", "testdata", fixture.file))
+		if err != nil {
+			t.Fatal(err)
+		}
+		manifest := `{"api":2,"id":"` + fixture.id + `","name":"` + fixture.id + `","version":"1","permissions":["messages.transform"],"backend":{"type":"wazero","entry":"backend.wasm","abi":1},"contributes":{"message_transform":true}}`
+		entry, err := store.Install(extensionTestArchive(t, map[string]string{"manifest.json": manifest, "backend.wasm": string(wasm)}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := store.SetEnabled(entry.ID, entry.SHA256, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cfg := &config.Config{
+		Paths:     config.Paths{Home: home},
+		Providers: []config.ProviderConfig{{Name: "fake", Type: "openai"}},
+		Models:    []config.ModelEntry{{Model: "fake/test", MaxContextTokens: 128000}},
+		Agent:     config.Agent{Model: "fake/test"},
+	}
+	cfg.Agent.ApplyDefaults()
+	cfg.Prompts.ApplyDefaults()
+	state := &session.State{ID: "sess_transform_chain", CWD: t.TempDir(), Mode: "agent", PermissionMode: "bypass"}
+	sender := &acpSender{}
+	agent := NewAgent(cfg, state, sender, nil)
+	agent.SetProviderFactory(func(llm.ProviderInput) (llm.Provider, error) { return extensionTwoDeltaProvider{}, nil })
+	if _, err := agent.Run(context.Background(), []acp.ContentBlock{{Type: acp.ContentTypeText, Text: "test"}}); err != nil {
+		t.Fatal(err)
+	}
+	streamed := ""
+	for _, update := range sender.updates {
+		patch, ok := update.(acp.MessagePatchUpdate)
+		if !ok {
+			continue
+		}
+		var err error
+		streamed, err = extensions.ApplyMessagePatches(streamed, patch.Patches)
+		if err != nil {
+			t.Fatalf("client patch stream diverged at revision %d: %v", patch.Revision, err)
+		}
+	}
+	if streamed != "firstsecond" {
+		t.Fatalf("client-visible rollback = %q, want the original text", streamed)
+	}
+	if got := acpLastAnswer(state); got != "firstsecond" {
+		t.Fatalf("stored answer = %q", got)
+	}
+}
+
+func TestExtensionCommandRequiresSlash(t *testing.T) {
+	agent := extensionCommandAgent(t, `{"message":"done"}`)
+	handled, _, err := agent.runExtensionCommand(context.Background(), "demo-run world", "demo-run world")
+	if err != nil || handled {
+		t.Fatalf("plain text invoked an extension command: handled=%t err=%v", handled, err)
+	}
+}
+
+func TestExtensionCommandHasTimeout(t *testing.T) {
+	wasm, err := os.ReadFile(filepath.Join("..", "extensions", "testdata", "transform_slow.wasm"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	home := t.TempDir()
+	manifest := `{"api":2,"id":"demo","name":"Demo","version":"1","backend":{"type":"wazero","entry":"backend.wasm","abi":1},"contributes":{"commands":[{"name":"demo-run"}]}}`
+	store := extensions.NewStore(home)
+	row, err := store.Install(extensionTestArchive(t, map[string]string{"manifest.json": manifest, "backend.wasm": string(wasm)}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.SetEnabled(row.ID, row.SHA256, true); err != nil {
+		t.Fatal(err)
+	}
+	agent := NewAgent(&config.Config{Paths: config.Paths{Home: home}}, &session.State{ID: "sess_slow_command", CWD: t.TempDir(), Mode: "agent"}, nil, nil)
+	old := extensionCommandTimeout
+	extensionCommandTimeout = 30 * time.Millisecond
+	defer func() { extensionCommandTimeout = old }()
+	started := time.Now()
+	handled, _, err := agent.runExtensionCommand(context.Background(), "/demo-run "+strings.Repeat("x", 8<<10), "/demo-run")
+	elapsed := time.Since(started)
+	if err != nil || !handled {
+		t.Fatalf("handled=%t err=%v", handled, err)
+	}
+	if elapsed > 2*time.Second {
+		t.Fatalf("slow command was not bounded: %v", elapsed)
+	}
+	messages := agent.state.GetMessages()
+	if len(messages) == 0 || !strings.Contains(messages[len(messages)-1].Content, "context deadline exceeded") && !strings.Contains(messages[len(messages)-1].Content, "deadline") {
+		t.Fatalf("timeout was not reported: %+v", messages)
 	}
 }

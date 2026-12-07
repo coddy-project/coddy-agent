@@ -160,6 +160,7 @@ func validateV2(b *bundle) error {
 		}
 	}
 	tools := map[string]bool{}
+	toolDeclarations := map[string]*ToolManifest{}
 	for i := range m.Contributes.Tools {
 		t := &m.Contributes.Tools[i]
 		if !contributionNamePattern.MatchString(t.Name) || strings.Contains(t.Name, "__") || !strings.HasPrefix(t.Name, strings.ReplaceAll(m.ID, "-", "_")+"_") {
@@ -169,6 +170,7 @@ func validateV2(b *bundle) error {
 			return fmt.Errorf("%w: duplicate tool or empty description: %s", ErrInvalid, t.Name)
 		}
 		tools[t.Name] = true
+		toolDeclarations[t.Name] = t
 		var schema any
 		if err := json.Unmarshal(t.InputSchema, &schema); err != nil {
 			return fmt.Errorf("%w: tool %s input_schema must be JSON", ErrInvalid, t.Name)
@@ -200,15 +202,24 @@ func validateV2(b *bundle) error {
 		}
 	}
 	modes := map[string]bool{"agent": true, "plan": true, "ask": true, "empty": true}
+	restrictedModes := map[string]bool{"ask": true, "plan": true}
 	for i := range m.Contributes.Modes {
 		mode := &m.Contributes.Modes[i]
 		if !modeIDPattern.MatchString(mode.ID) || !strings.HasPrefix(mode.ID, m.ID+"/") || modes[mode.ID] {
 			return fmt.Errorf("%w: mode %q must be a unique <extension-id>/<name>", ErrInvalid, mode.ID)
 		}
-		if _, ok := modes[mode.Base]; !ok || mode.Base == "empty" && mode.ID == "" {
+		if mode.Base != "agent" && mode.Base != "plan" && mode.Base != "ask" && mode.Base != "empty" {
 			return fmt.Errorf("%w: mode %s has invalid base %q", ErrInvalid, mode.ID, mode.Base)
 		}
 		modes[mode.ID] = true
+		if mode.Base == "ask" || mode.Base == "plan" {
+			restrictedModes[mode.ID] = true
+			for _, name := range mode.Tools {
+				if t := toolDeclarations[name]; t != nil && t.Effect != "read" && !t.PermissionRequired() {
+					return fmt.Errorf("%w: tool %s cannot bypass permission in restricted mode %s", ErrInvalid, t.Name, mode.ID)
+				}
+			}
+		}
 		for _, name := range mode.Tools {
 			if !tools[name] && !contributionNamePattern.MatchString(name) {
 				return fmt.Errorf("%w: mode %s names invalid tool %s", ErrInvalid, mode.ID, name)
@@ -222,6 +233,17 @@ func validateV2(b *bundle) error {
 		}
 		if len(mode.Prompt.Text) > 256<<10 {
 			return fmt.Errorf("%w: mode %s prompt exceeds 256 KiB", ErrInvalid, mode.ID)
+		}
+	}
+	for i := range m.Contributes.Tools {
+		t := &m.Contributes.Tools[i]
+		if t.Effect == "read" || t.PermissionRequired() {
+			continue
+		}
+		for _, modeID := range t.Modes {
+			if restrictedModes[modeID] {
+				return fmt.Errorf("%w: tool %s cannot bypass permission in restricted mode %s", ErrInvalid, t.Name, modeID)
+			}
 		}
 	}
 	commands := map[string]bool{}

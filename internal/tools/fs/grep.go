@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -120,9 +121,9 @@ func executeGrepWithRunner(ctx context.Context, argsJSON string, env *tooling.En
 	// built-in walker, which checks each path before opening it. Filtering
 	// ripgrep's output would read private files first and could let their
 	// matches consume the result limit.
-	if env.ReadPathAllowed == nil && len(env.WorkspaceIgnoreDirs) == 0 && runner.lookPath != nil && runner.run != nil {
+	if env.ReadPathAllowed == nil && runner.lookPath != nil && runner.run != nil {
 		if rgPath, lookupErr := runner.lookPath("rg"); lookupErr == nil {
-			output, exitCode, runErr := runner.run(ctx, rgPath, systemRGArgs(args, searchPath, maxResults))
+			output, exitCode, runErr := runner.run(ctx, rgPath, systemRGArgs(args, searchPath, maxResults, env.WorkspaceIgnoreDirs))
 			switch {
 			case runErr != nil:
 				// A binary can disappear between LookPath and execution. Use the
@@ -161,7 +162,21 @@ func compileGrepMatcher(pattern string, caseSensitive bool) (*regexp.Regexp, err
 	return regexp.Compile("(?i:" + pattern + ")")
 }
 
-func systemRGArgs(args grepArgs, searchPath string, maxResults int) []string {
+// rgIgnoreDirGlob embeds a literal directory name in a globset pattern. The
+// manifest accepts names, not patterns, so glob metacharacters in a real
+// directory name must not become matching syntax.
+func rgIgnoreDirGlob(name string) string {
+	var escaped strings.Builder
+	for _, r := range name {
+		if strings.ContainsRune(`\*?[]{}!`, r) {
+			escaped.WriteByte('\\')
+		}
+		escaped.WriteRune(r)
+	}
+	return "!**/" + escaped.String() + "/"
+}
+
+func systemRGArgs(args grepArgs, searchPath string, maxResults int, ignoreDirs map[string]bool) []string {
 	rgArgs := []string{
 		"--line-number",
 		"--no-heading",
@@ -173,6 +188,14 @@ func systemRGArgs(args grepArgs, searchPath string, maxResults int) []string {
 	}
 	if strings.TrimSpace(args.Glob) != "" {
 		rgArgs = append(rgArgs, "--glob", args.Glob)
+	}
+	names := make([]string, 0, len(ignoreDirs))
+	for name := range ignoreDirs {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		rgArgs = append(rgArgs, "--glob", rgIgnoreDirGlob(name))
 	}
 	return append(rgArgs, "--", args.Pattern, searchPath)
 }

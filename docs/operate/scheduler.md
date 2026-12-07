@@ -46,7 +46,7 @@ An enabled Extensions API v2 package can declare direct WASM schedules beside th
 
 The invocation carries the full schedule id, the actual UTC `fired_at` and the declared payload. Its response is ordinary JSON and produces no transcript. State belongs in the extension's KV or another granted host capability. Failures are logged under the scheduler component. There is no session prompt capability in this direct runtime.
 
-Extension schedules require the `scheduler` build tag and `scheduler.enable: true`, like the daemon itself. The reference package is under `examples/extensions/scheduled-task`; package its `manifest.json` and `backend.wasm`, enable it and start the scheduler. This mechanism also supports short-period REST polling, but it does not provide inbound sockets or the other messenger capabilities described in [Extensions](../features/extensions.md#extension-channels).
+Extension schedules require the `scheduler` build tag and `scheduler.enable: true`, like the daemon itself. The reference package is under [`scheduled-task`](https://github.com/coddy-project/coddy-extentions/tree/main/scheduled-task); package its `manifest.json` and `backend.wasm`, enable it and start the scheduler. This mechanism also supports short-period REST polling, but it does not provide inbound sockets or the other messenger capabilities described in [Extensions](../features/extensions.md#extension-channels).
 
 ## Build
 

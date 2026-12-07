@@ -2539,6 +2539,17 @@ func loopAbortError(c loopAbortChannel) error {
 	return &session.LoopStopError{Msg: "stopped: the model kept repeating the same output instead of finishing the task"}
 }
 
+// updateSender is the nil-safe view of the session update surface. Tests and
+// server-side extension invocations may run without an interactive client;
+// that absence must refuse permission prompts, not panic or be patched into
+// the agent permanently.
+func (a *Agent) updateSender() acp.UpdateSender {
+	if a.server != nil {
+		return a.server
+	}
+	return extensionUnavailableSender{}
+}
+
 // executeToolCall runs a single tool call and reports updates to the client.
 func (a *Agent) executeToolCall(ctx context.Context, tc llm.ToolCall, env *tools.Env, mode, sessionID string, skipPermission bool) (string, error) {
 	a.publishExtensionEvent("tool.started", map[string]any{"session_id": sessionID, "name": tc.Name, "call_id": tc.ID})
@@ -2598,7 +2609,7 @@ func (a *Agent) executeToolCall(ctx context.Context, tc llm.ToolCall, env *tools
 	}
 
 	// Mark as in_progress, include raw InputJSON so connected clients can show args.
-	_ = a.server.SendSessionUpdate(sessionID, acp.ToolCallStatusUpdate{
+	_ = a.updateSender().SendSessionUpdate(sessionID, acp.ToolCallStatusUpdate{
 		SessionUpdate: acp.UpdateTypeToolCallUpdate,
 		ToolCallID:    tc.ID,
 		Status:        "in_progress",
@@ -2667,7 +2678,7 @@ func (a *Agent) executeToolCall(ctx context.Context, tc llm.ToolCall, env *tools
 			if sessionDir != "" && strings.TrimSpace(tc.ID) != "" {
 				argsPersistErr = session.WriteToolCallArgs(sessionDir, tc.ID, tc.InputJSON)
 			}
-			_ = a.server.SendSessionUpdate(sessionID, acp.ToolCallStatusUpdate{
+			_ = a.updateSender().SendSessionUpdate(sessionID, acp.ToolCallStatusUpdate{
 				SessionUpdate: acp.UpdateTypeToolCallUpdate,
 				ToolCallID:    tc.ID,
 				Status:        "in_progress",
@@ -2829,7 +2840,7 @@ func (a *Agent) executeToolCall(ctx context.Context, tc llm.ToolCall, env *tools
 		answered := waitingFor(&pendingPermissions)
 		defer answered()
 		resumeStatistics := statistics.Pause(ctx)
-		permResult, err := a.server.RequestPermission(ctx, acp.PermissionRequestParams{
+		permResult, err := a.updateSender().RequestPermission(ctx, acp.PermissionRequestParams{
 			SessionID: sessionID,
 			ToolCall: acp.PermissionToolCall{
 				ToolCallID: tc.ID,
@@ -2871,7 +2882,7 @@ func (a *Agent) executeToolCall(ctx context.Context, tc llm.ToolCall, env *tools
 			if err != nil {
 				outcome = ""
 			}
-			_ = a.server.SendSessionUpdate(sessionID, acp.ToolCallStatusUpdate{
+			_ = a.updateSender().SendSessionUpdate(sessionID, acp.ToolCallStatusUpdate{
 				SessionUpdate: acp.UpdateTypeToolCallUpdate,
 				ToolCallID:    tc.ID,
 				Status:        "cancelled",
@@ -3083,7 +3094,7 @@ func (a *Agent) finishToolCall(sessionDir, sessionID string, tc llm.ToolCall, re
 	}
 
 	a.publishExtensionEvent("tool.finished", map[string]any{"session_id": sessionID, "name": tc.Name, "call_id": tc.ID, "status": status})
-	_ = a.server.SendSessionUpdate(sessionID, acp.ToolCallStatusUpdate{
+	_ = a.updateSender().SendSessionUpdate(sessionID, acp.ToolCallStatusUpdate{
 		SessionUpdate: acp.UpdateTypeToolCallUpdate,
 		ToolCallID:    tc.ID,
 		Status:        status,

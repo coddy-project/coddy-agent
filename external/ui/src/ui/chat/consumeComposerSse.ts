@@ -92,6 +92,8 @@ type ToolCallStatusUpdate = {
   meta?: {
     coddy?: {
       artifacts?: unknown;
+      display?: unknown;
+      data?: unknown;
     };
   };
 };
@@ -114,8 +116,8 @@ function imagesFromToolStatus(u: ToolCallStatusUpdate) {
 }
 
 function structuredResultFromToolStatus(u: ToolCallStatusUpdate) {
-  const display = u._meta?.coddy?.display;
-  const data = u._meta?.coddy?.data;
+  const display = u._meta?.coddy?.display ?? u.meta?.coddy?.display;
+  const data = u._meta?.coddy?.data ?? u.meta?.coddy?.data;
   return {
     ...(display !== undefined ? { display } : {}),
     ...(data !== undefined ? { data } : {}),
@@ -660,7 +662,6 @@ export async function consumeComposerSseReader(
     applyStreamItems((prev) => {
       try {
         let id = currentAssistantId;
-        assistantIds.add(id);
         const existing = prev.findIndex(
           (item) =>
             item.type === "assistant_message" && item.messageId === messageId,
@@ -668,16 +669,35 @@ export async function consumeComposerSseReader(
         if (existing >= 0) {
           id = prev[existing]!.id;
         }
-        const current = prev.findIndex(
+        let current = prev.findIndex(
           (item) => item.type === "assistant_message" && item.id === id,
         );
+        if (
+          existing < 0 &&
+          current >= 0 &&
+          (
+            prev[current] as Extract<
+              TranscriptItem,
+              { type: "assistant_message" }
+            >
+          ).messageId
+        ) {
+          id = newId("a");
+          current = -1;
+        }
+        assistantIds.add(id);
         if (current < 0) {
+          const content = applyMessagePatches("", raw.patches!);
+          patchRevisions.set(messageId, revision);
+          if (id === currentAssistantId) {
+            currentSegmentHasText = /\S/.test(content);
+          }
           return [
             ...prev,
             {
               id,
               type: "assistant_message",
-              content: applyMessagePatches("", raw.patches!),
+              content,
               streaming: true,
               messageId,
             },
@@ -690,6 +710,7 @@ export async function consumeComposerSseReader(
         const content = applyMessagePatches(row.content, raw.patches!);
         const next = [...prev];
         next[current] = { ...row, content, messageId };
+        patchRevisions.set(messageId, revision);
         if (id === currentAssistantId) {
           currentSegmentHasText = /\S/.test(content);
         }
@@ -698,7 +719,6 @@ export async function consumeComposerSseReader(
         return prev;
       }
     });
-    patchRevisions.set(messageId, revision);
   };
   const applyAssistantImages = (data: string) => {
     let raw: { messageId?: unknown; images?: unknown };
