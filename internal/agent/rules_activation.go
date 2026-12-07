@@ -244,19 +244,24 @@ func freshRules(delivered map[string]string, cwd, home string, candidates []*rul
 }
 
 // withToolRules returns msgs as the provider is sent them: the rules a tool
-// call brought in joined to the end of its result. The input is never written,
+// call brought in joined to the end of its result and local filesystem evidence
+// stripped. The input is never written,
 // so the working slice and the transcript keep the output and the rules apart.
 func withToolRules(msgs []llm.Message) []llm.Message {
 	var out []llm.Message
 	for i, m := range msgs {
-		if m.Rules == "" {
+		if m.Rules == "" && m.FileMutationPaths == nil && m.FileObservationPaths == nil {
 			continue
 		}
 		if out == nil {
 			out = append([]llm.Message(nil), msgs...)
 		}
-		out[i].Content = joinToolRules(m.Content, m.Rules)
-		out[i].Rules = ""
+		if m.Rules != "" {
+			out[i].Content = joinToolRules(m.Content, m.Rules)
+			out[i].Rules = ""
+		}
+		out[i].FileMutationPaths = nil
+		out[i].FileObservationPaths = nil
 	}
 	if out == nil {
 		return msgs

@@ -108,6 +108,7 @@ func executeEdit(_ context.Context, argsJSON string, env *tooling.Env) (string, 
 		return "", fmt.Errorf("edit: write: %w", err)
 	}
 
+	recordFileMutation(env, path, report.Target)
 	publishFileEdit(env, "file.edit_applied", path, content, out)
 	return withNote(fmt.Sprintf("edited %s (%d bytes written)", path, len(out)), report), nil
 }

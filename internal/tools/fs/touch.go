@@ -61,17 +61,36 @@ func executeTouch(_ context.Context, argsJSON string, env *tooling.Env) (string,
 	}
 
 	now := time.Now()
-	if _, statErr := os.Stat(path); os.IsNotExist(statErr) {
+	info, statErr := os.Stat(path)
+	if os.IsNotExist(statErr) {
 		if err := os.WriteFile(path, nil, 0o644); err != nil {
 			return "", fmt.Errorf("touch: %w", err)
+		}
+		if env.RecordFileMutation != nil {
+			// A dangling terminal symlink can only resolve after its target
+			// has been created. Keep the lexical path if resolution fails.
+			target, _ := filepath.EvalSymlinks(path)
+			recordFileMutation(env, path, target)
 		}
 		return fmt.Sprintf("created file %s", path), nil
 	} else if statErr != nil {
 		return "", fmt.Errorf("touch: %w", statErr)
 	}
 
+	// Chtimes follows the terminal link, unlike rename or unlink.
+	var target string
+	if env.RecordFileMutation != nil {
+		target, _ = filepath.EvalSymlinks(path)
+	}
 	if err := os.Chtimes(path, now, now); err != nil {
 		return "", fmt.Errorf("touch: %w", err)
 	}
+	if target != "" {
+		resolved, _ := filepath.EvalSymlinks(path)
+		if current, err := os.Stat(path); resolved != target || err != nil || !os.SameFile(info, current) {
+			target = ""
+		}
+	}
+	recordFileMutation(env, path, target)
 	return fmt.Sprintf("updated timestamps for %s", path), nil
 }

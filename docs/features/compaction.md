@@ -32,7 +32,7 @@ The agent compares context usage with the session model's window. After a model 
 
 ### The context window
 
-Every reader resolves the window the same way - the trigger, the `usage_update` behind the console's context percentage, and the `max_context_tokens` of `GET /v1/models` that the web UI draws its context ring against - so what the ring shows is what the trigger measures:
+The compaction trigger, `usage_update` in the console, and `GET /v1/models` for the web context ring use the same order to choose a context window:
 
 1. the model entry's `max_context_tokens`;
 2. the window the provider's model listing reports for the model: `limit.context` (the NeuralDeep hub), `context_length` (OpenRouter), `max_model_len` (vLLM), `max_context_length` (LM Studio), `max_input_tokens` (Anthropic), `max_context_tokens` (another Coddy's `GET /v1/models`) or `context_window` (the Codex catalog, where it is the window Codex itself works with, 272000 for every model it serves today; the larger `max_context_window` next to it is only the ceiling Codex lets its own `model_context_window` setting raise that to, and Coddy does not read it). The listing is read for `neuraldeep`, `devin`, `codex` and `anthropic` providers and for `openai` providers with an explicit `api_base`, never for api.openai.com, whose listing carries no window. It is read when a turn starts, when the model list is served and when a session switches to the model, with a turn waiting at most three seconds for a listing that has never answered - the step after a switch in the middle of a turn waits the same way before it measures - and it is trusted for an hour; a failed read is retried after five minutes, or at the next read once the row signs in or out from Settings;
@@ -130,22 +130,24 @@ The project rules a tool result or a message carried are not summarised: a rule 
 
 ### The summariser reads the conversation, not a copy of it
 
-When the summariser is the session's own model, which is the default, it is asked with the request the turn has just sent, cut at the compaction boundary: the same system message, the same tool definitions, the same provider input, the same messages. The summarization brief travels as the last message of that request and is marked request-only, so it never reaches the transcript. Everything in front of it is the prefix the provider has cached, which it reads back at about a tenth of the input price instead of processing the head again.
+When the summariser is the session's own model, which is the default, Coddy builds the request from the turn's conversation up to the compaction boundary, with the turn's system message, tool definitions and provider parameters. It appends the summary brief as a request-only message, so the brief never reaches the transcript. The provider can reuse the matching prefix if it is still cached.
 
-What that is worth, measured by `BenchmarkCompactionCacheSplit` over a session of thirty turns against the same session before this change, with the fold rebuilding the head and results collapsing one at a time: the tokens the provider has to read fresh fall from 841k to 425k, and the whole session's bill, counting a cache read as a tenth of a token, from 962k to 596k. Before this, a fold shared no byte with the session - its own summariser system prompt, then the head flattened into one user message - so a provider that had the whole conversation cached still read it again at full price, and on a long session the folds cost about as much as everything else the session paid for.
+For Codex, the cached-prefix request keeps the turn's `session_id` when the route, credential file, ChatGPT workspace and identified user stay the same, even if the provider is rebuilt. If the token does not identify a user or the ChatGPT workspace in the token does not match the workspace recorded for the account, the ID is not shared across provider instances. The derived ID has the shape of a UUIDv4. A flattened-transcript request uses a separate ID.
+
+In a thirty-turn `BenchmarkCompactionCacheSplit` run, reusing the prefix for summaries and batching eviction cut fresh input from 841k to 425k tokens compared with flattening every summary request and evicting results one at a time. With cached input priced at one tenth of fresh input, the benchmark estimated a drop from 962k to 596k fresh-token equivalents. This is a modeled cost, not a provider price or a live cache measurement.
 
 The flattened request is still what a fold sends in every other case, with the passes, the retries and the chain of fallback models that [A history larger than one summarization request](#a-history-larger-than-one-summarization-request) describes:
 
-- `compaction.model`, or `/compact --model`, names another model: it holds none of this session's prefix;
+- `compaction.model`, or `/compact --model`, names another model;
 - `/compact --reasoning` asks for a level the turn did not run at: the level is written by the chain's own provider, and it is also something a provider keys its cache on;
-- the session has sent nothing in this process yet, so there is no request to repeat: a `/compact` as the first thing after a restart;
-- the head of the window is not the head of what the turn sends, which a picture budget or a repair of the tool-call pairing can cause;
+- the session has not sent a request in this process, for example when `/compact` runs immediately after a restart;
+- the head of the compaction window does not match the head of the turn's request, for example when the picture budget or tool-call pairing changes which messages can be sent together;
 - the request no longer fits the window, which a model switched mid-session can cause;
 - the model answers with a tool call instead of a summary, or with nothing.
 
 Each of them chooses the fallback request rather than failing the compaction, as does a cached request the provider refuses; when a summariser answers, the summary row goes in at the same boundary. The agent log says which request a fold made, `compaction summarized the conversation the turn had sent` or `compaction summarized a flattened transcript`. The merge of the chain is asked for the same way, unless it has to take a turn's prompt off the row it absorbs, and it matters most there: the rows a merge retells are the longest ones in the window.
 
-Nothing is deduplicated on the cached path. Dropping repeated lines exists to fit a flattened head into the summariser's window, and rewriting the head is exactly what would cost the cached prefix this path exists to reuse; a head that is the beginning of a request the provider has just accepted fits one request without it.
+Nothing is deduplicated on the cached path. The flattened path can drop repeated lines to fit the summariser's window.
 
 ### Summaries form a chain
 
@@ -198,13 +200,13 @@ Paging a large file, running a wide search or listing a dozen folders would othe
 [evicted: glob "**/*.go" in internal/agent is stale after internal/agent/new.go was modified; re-run if needed]
 ```
 
-Results leave the working window a batch of four at a time rather than one per step. A collapsed result is a rewritten message in the middle of the replayed history, and the provider throws away its cached copy of everything behind it, which is the working window the model is reasoning in: measured on a session of long file reads, one collapse cost about 32000 tokens re-read against the 90 tokens the step itself added. Between two batch boundaries the projection is the same bytes, so three steps out of four send the history exactly as the provider already has it. The window therefore holds at least `keep_recent` results and at most three more, and the batch costs those three being carried a little longer than the window asks for. Listing steps leave in batches the same way. `keep_recent: 0` keeps none, as it says: with no working window there is nothing for a batch to leave from, and every candidate collapses as soon as it is one.
+Results leave the working window a batch of four at a time rather than one per step. Replacing a result in the middle of the history breaks prefix reuse from the changed message onward. In one session with long file reads, a single replacement required reprocessing about 32000 tokens, while the step itself added 90. Between batch boundaries, age eviction alone does not rewrite the replayed prefix. Once age-based eviction starts, batching can keep up to three extra results beyond `keep_recent`. Listing steps also leave in batches. With `keep_recent: 0`, eligible unpinned reads and searches collapse without waiting for a batch.
 
-A `read` or `grep` result survives when it is inside the working window - the `keep_recent` most recent candidates (2 by default, so a read and a grep can be compared, and up to three more while the next batch fills) - or when the model marked it useful: `keep: true` on the `read` or `grep` call itself, or a later `keep_result` call naming the page (`path`, optionally `offset` and `limit`) or the search (`pattern`, optionally `path`). `keep_result` reads nothing; the call recorded in the history is the pin. A successful write to a file (`write`, `edit`, `apply_patch`, `mv`, `rm`, `touch`, `mkdir`, `rmdir`; not a denied or failed call) makes every earlier read of that file and every grep whose search root or hits touched it stale, pinned or not: they collapse with the "was modified" placeholder so the model re-reads current contents. Results at or below `min_result_bytes` (2000) are never candidates. The descriptions of `read`, `grep` and `keep_result` tell the model that an unmarked result collapses to a placeholder and goes stale after a write, and how to pin one; the prompt of each mode says the same and adds that a collapsed result comes back by repeating the call. `keep_result` is offered in every mode, ask mode included. The descriptions of the listing tools say nothing about eviction: the model meets a listing placeholder only as the placeholder, which names the call to repeat.
+A `read` or `grep` result survives when it is inside the working window - the `keep_recent` most recent candidates (2 by default, so a read and a grep can be compared, and up to three more while the next batch fills) - or when the model marked it useful: `keep: true` on the `read` or `grep` call itself, or a later `keep_result` call naming the page (`path`, optionally `offset` and `limit`) or the search (`pattern`, optionally `path`). `keep_result` reads nothing; the call recorded in the history is the pin. When a built-in filesystem tool records a completed mutation, eligible earlier reads and searches covering the actual targets become stale, even if pinned. Coddy records resolved read paths and grep roots when the tools run, so a later write through a different path can still invalidate a result. Writes through a symlink can also invalidate observations of its resolved target. Moving or removing a symlink affects the link, not its target. If a cross-device move copies the source to the destination but cannot remove the source, only the destination is recorded as changed. Denied calls, hook-supplied results and synthetic replies are not proof of a mutation. Detection is best effort: external writes, partial failures and alias targets outside the recorded grep roots may go unnoticed. Results at or below `min_result_bytes` (2000) are never candidates. The descriptions of `read`, `grep` and `keep_result` tell the model that an unmarked result collapses to a placeholder and goes stale after a write, and how to pin one; the prompt of each mode says the same and adds that a collapsed result comes back by repeating the call. `keep_result` is offered in every mode, ask mode included. The listing tool descriptions do not mention eviction. The placeholder itself names the call to repeat.
 
 A listing is cheap to ask for again, so it has no marks, and its window counts steps. A step is one assistant message with the results of every call it made: ten parallel `glob` and `print_tree` calls are one step. The results of the three most recent steps that hold a listing stay whole, and up to three more while the next batch fills; those of older steps collapse to a placeholder that repeats the pattern, query or URL and says how many lines the result had. The latest step that holds a listing always keeps its results, so a listing the model has just asked for reaches it instead of being collapsed in the next request and asked for again. The two windows are independent: a listing takes no place in the `keep_recent` window of reads and greps, and a read does not push a listing out of the step window. A `glob` or `print_tree` result also goes stale, and then collapses with a "stale after" placeholder even inside the window, because the list may no longer match the disk. Any successful write below the folder a `glob` or `print_tree` listed, to the folder itself or to a folder around it (a file written, edited, created or removed below it, the folder moved or removed) makes the listing stale. A search or a page describes the web, not the workspace, and no write makes it stale. Results at or below `min_result_bytes` are not candidates here either. Staleness compares paths case-sensitively except on Windows, so on a case-insensitive macOS volume a write spelled with different case does not make an earlier read, grep or listing stale.
 
-`run_command` and MCP results are never evicted: a command or a remote server may answer differently the second time, or may have changed something by running, so a placeholder could hide what a repeated call cannot bring back. The listing tools and their floor of three steps are fixed: the switch is `result_eviction.enable`, and `start_percent` decides when they start, as it does for reads and greps.
+`run_command` and MCP results are never evicted: a command or a remote server may answer differently the second time, or may have changed something by running, so a placeholder could hide what a repeated call cannot bring back. The set of listing tools and the floor of three steps are fixed. `result_eviction.enable` enables eviction of their results. For listings, `start_percent` gates eviction by age and staleness.
 
 Eviction is the second projection over the same history: the persisted transcript keeps every result in full, and `GET /coddy/sessions/{id}/tool-calls/{toolCallId}` serves it. It complements `tools.output_limits`, the per-tool line caps that bound a result when it is produced ([config.yaml reference](../reference/config.md#toolsoutput_limits)).
 
@@ -223,7 +225,7 @@ compaction:
     enable: true           # read, grep and the listings of glob, print_tree, websearch and webfetch
     keep_recent: 2         # fewest recent read/grep results kept intact; they leave the window four at a time
     min_result_bytes: 2000 # results at or below this size are never evicted
-    start_percent: 50      # evict only once the context reaches this percent of the window
+    start_percent: 50      # wait for this share of the window before age-based eviction
 ```
 
 | Key | Default | Meaning |
@@ -238,7 +240,7 @@ compaction:
 | `result_eviction.enable` | `true` | collapse superseded `read`, `grep` and listing results |
 | `result_eviction.keep_recent` | `2` | the fewest most recent `read` and `grep` results kept as the working window; above zero they leave it four at a time, so up to three more stay |
 | `result_eviction.min_result_bytes` | `2000` | results at or below this size are left alone |
-| `result_eviction.start_percent` | `50` | how full the context must be before eviction starts; `0` evicts from the first result |
+| `result_eviction.start_percent` | `50` | for `read` and `grep`, delays age eviction only if the sending transport has an explicitly configured `max_context_tokens` and cannot fall back to another model; for listings, gates both age and staleness using the ordinary window; `0` removes the threshold |
 
 To ask the summarizer to keep the source of each quote, add a standing instruction to `config.yaml`:
 
@@ -254,24 +256,23 @@ Each model that writes a summary receives the text, including fallback models. K
 
 ![Standing instructions in the Context compaction settings](../assets/compaction/summary-instructions-dark-1280.png)
 
-`start_percent` exists because eviction and the provider's prompt cache pull in
-opposite directions. A placeholder is written **into the middle of the replayed
-history**, and a provider caches a request by its prefix, so one collapsed result
-throws away the cached copy of every message behind it. With a sliding working
-window that happens on nearly every step, and a long conversation is then
-reprocessed at full price to save a few thousand tokens the window was not short
-of yet. Below the mark the history therefore goes out exactly as the provider
-already has it; above it, the room matters more than the cache, and results
-leave the window a batch at a time so that three requests out of four still
-repeat the previous one byte for byte. A model entry
-without `max_context_tokens` cannot be measured and evicts reads and greps from
-the first result, as it always did; the listings of such an entry wait for
-`start_percent` of the window the session works with, the one [The context
-window](#the-context-window) resolves. See *The turn context block* in
-[react-agent.md](../contributing/react-agent.md) for the other half of the same
-story - what Coddy stopped putting in the system prompt for the same reason.
+Replacing a result in the middle of the replayed history breaks prefix reuse
+from that point on. The `start_percent` threshold delays age-based eviction of
+`read` and `grep` when the transport sending the request has an explicitly
+configured `max_context_tokens`. Coddy captures that value when it builds the
+transport. With no configured limit, or if the transport can fall back to
+another model, age-based eviction runs without waiting for the threshold. The usual
+batching rules still apply. Catalog metadata and the default window do not set this threshold.
 
-The field table with types and validation is in the [config.yaml reference](../reference/config.md#compaction); the keys are ordinary settings, editable in the web UI's Settings on the **Context compaction** tab, which follows **ReAct loop** because it is the same loop deciding what to send the model (`#/settings/compaction`). The window the threshold is a percent of belongs to the model entry: its `max_context_tokens`, else what its provider reports, else 128000 ([The context window](#the-context-window)).
+Below the threshold, Coddy replaces an eligible read or search with a stale-result
+placeholder only when both the observation and a matching built-in filesystem
+change have recorded paths. Older results without recorded paths still use the
+legacy checks once the age gate opens. For listing tools, the threshold still
+uses the ordinary [context window](#the-context-window), including its fallback. See
+[The turn context block](../contributing/react-agent.md#the-turn-context-block)
+for how Coddy keeps changes to turn context out of the system prompt.
+
+The field table with types and validation is in the [config.yaml reference](../reference/config.md#compaction); the keys are ordinary settings, editable in the web UI's Settings on the **Context compaction** tab, which follows **ReAct loop** because it is the same loop deciding what to send the model (`#/settings/compaction`).
 
 ## Testing
 

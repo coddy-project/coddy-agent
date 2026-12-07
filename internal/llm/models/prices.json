@@ -154,6 +154,11 @@
     "output": 0,
     "cached": 0
   },
+  "deepseek-v4.1-flash-ultra-fast": {
+    "input": 1.2,
+    "output": 4.8,
+    "cached": 0.024
+  },
   "exo-free": {
     "input": 0,
     "output": 0

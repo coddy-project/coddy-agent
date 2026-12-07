@@ -61,6 +61,7 @@ func executeWrite(_ context.Context, argsJSON string, env *tooling.Env) (string,
 		return "", fmt.Errorf("write: %w", err)
 	}
 
+	recordFileMutation(env, path, report.Target)
 	publishFileEdit(env, "file.edit_applied", path, string(before), args.Content)
 	return withNote(fmt.Sprintf("wrote %d bytes to %s", len(args.Content), path), report), nil
 }

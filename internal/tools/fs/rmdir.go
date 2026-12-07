@@ -50,8 +50,11 @@ func executeRmdir(_ context.Context, argsJSON string, env *tooling.Env) (string,
 		return "", fmt.Errorf("rmdir: not a directory: %s", path)
 	}
 
+	entry := entryMutationPath(path)
+
 	if err := os.Remove(path); err != nil {
 		return "", fmt.Errorf("rmdir: %w", err)
 	}
+	recordFileMutation(env, path, entry)
 	return fmt.Sprintf("removed directory %s", path), nil
 }

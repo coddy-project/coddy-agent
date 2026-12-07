@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"strconv"
@@ -103,7 +104,8 @@ func executeGrepWithRunner(ctx context.Context, argsJSON string, env *tooling.En
 	if env.ReadPathAllowed != nil && !env.ReadPathAllowed(searchPath) {
 		return "", fmt.Errorf("grep: path is outside the permitted workspace")
 	}
-	if _, err := os.Stat(searchPath); err != nil {
+	info, err := os.Stat(searchPath)
+	if err != nil {
 		return "", fmt.Errorf("grep: %w", err)
 	}
 	if err := validateSearchGlob(args.Glob); err != nil {
@@ -123,6 +125,7 @@ func executeGrepWithRunner(ctx context.Context, argsJSON string, env *tooling.En
 	// matches consume the result limit.
 	if env.ReadPathAllowed == nil && runner.lookPath != nil && runner.run != nil {
 		if rgPath, lookupErr := runner.lookPath("rg"); lookupErr == nil {
+			record := observeFilePath(env, searchPath, info)
 			output, exitCode, runErr := runner.run(ctx, rgPath, systemRGArgs(args, searchPath, maxResults, env.WorkspaceIgnoreDirs))
 			switch {
 			case runErr != nil:
@@ -131,8 +134,10 @@ func executeGrepWithRunner(ctx context.Context, argsJSON string, env *tooling.En
 			case exitCode == 0:
 				// --max-count caps per file; enforce the documented total here.
 				output = dropStoreLines(output, storeRoot)
+				record()
 				return grepResultOrEmpty(limitSearchLines(output, maxResults)), nil
 			case exitCode == 1:
+				record()
 				return "no matches found", nil
 			default:
 				return "", fmt.Errorf("grep: system ripgrep exited with code %d: %s", exitCode, strings.TrimSpace(output))
@@ -144,10 +149,12 @@ func executeGrepWithRunner(ctx context.Context, argsJSON string, env *tooling.En
 	if err != nil {
 		return "", fmt.Errorf("grep: invalid regular expression: %w", err)
 	}
+	record := observeFilePath(env, filepath.Clean(searchPath), info)
 	output, err := nativeGrepSearch(ctx, searchPath, args.Glob, storeRoot, matcher, maxResults, env.ReadPathAllowed, env.WorkspaceIgnoreDirs)
 	if err != nil {
 		return "", fmt.Errorf("grep: %w", err)
 	}
+	record()
 	return grepResultOrEmpty(output), nil
 }
 

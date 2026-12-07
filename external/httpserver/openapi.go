@@ -4993,6 +4993,18 @@ func openAPISpec() map[string]interface{} {
 						},
 						"tool_call_id": map[string]string{"type": "string"},
 						"name":         map[string]string{"type": "string"},
+						"file_observation_paths": map[string]interface{}{
+							"type":        "array",
+							"readOnly":    true,
+							"description": "Coddy transcript extension on a read or grep tool row: lexical and resolved paths observed at execution, used to decide whether a later filesystem mutation makes the result stale. Empty means no path was observed; omitted means a legacy row without execution evidence. These paths are not sent as prompt content.",
+							"items":       map[string]string{"type": "string"},
+						},
+						"file_mutation_paths": map[string]interface{}{
+							"type":        "array",
+							"readOnly":    true,
+							"description": "Coddy transcript extension on a built-in filesystem tool row: lexical and resolved paths changed by the call, used to invalidate matching earlier observations. Empty records execution evidence with no observed mutation; omitted means no evidence, including on legacy rows. These paths are not sent as prompt content.",
+							"items":       map[string]string{"type": "string"},
+						},
 						"compaction_summary": map[string]interface{}{
 							"type":        "boolean",
 							"description": "Coddy transcript extension: this row is a generated summary of earlier history (context compaction). The LLM reads the chain of summary rows (every summary row back to the last one without compaction_block, or back to the first one when they all carry it) and the messages after the last of them; the messages the rows cover stay in the transcript.",

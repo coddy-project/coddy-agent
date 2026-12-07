@@ -663,3 +663,38 @@ func TestPromptCacheCompactionFeature(t *testing.T) {
 		t.Fatal("prompt-cache-compaction feature failed")
 	}
 }
+
+func TestPromptCacheCodexCompactionSessionID(t *testing.T) {
+	s := &pccState{}
+	t.Cleanup(s.close)
+	if err := s.build("", func(cfg *config.Config) { cfg.Providers[0].Type = "codex" }); err != nil {
+		t.Fatal(err)
+	}
+	var builds []llm.ProviderInput
+	s.ag.providerFactory = func(in llm.ProviderInput) (llm.Provider, error) {
+		builds = append(builds, in)
+		return s.provider, nil
+	}
+	if err := s.worksThroughAFewTurns(); err != nil {
+		t.Fatal(err)
+	}
+	turn := builds[len(builds)-1]
+	if turn.Type != "codex" || turn.SessionID != s.st.GetID() || turn.SessionID == "" {
+		t.Fatalf("unexpected turn identity: type=%q id=%q", turn.Type, turn.SessionID)
+	}
+	builds = nil
+	if err := s.operatorCompacts(); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.foldRepeatsTheTurn(1); err != nil {
+		t.Fatal(err)
+	}
+	// The flattened candidate is built first, but the fold actually uses
+	// the provider re-created from the saved turn input.
+	if len(builds) != 2 || builds[0].SessionID != "" || builds[1].SessionID != turn.SessionID {
+		t.Errorf("want a standalone candidate then a cached fold using %q; got %d builds", turn.SessionID, len(builds))
+		for i, in := range builds {
+			t.Logf("build %d: type=%q id=%q", i, in.Type, in.SessionID)
+		}
+	}
+}

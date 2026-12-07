@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/EvilFreelancer/coddy-agent/internal/config"
 	"github.com/EvilFreelancer/coddy-agent/internal/llm"
 	"github.com/EvilFreelancer/coddy-agent/internal/mcp"
 	"github.com/EvilFreelancer/coddy-agent/internal/session"
@@ -27,6 +28,22 @@ import (
 func (a *Agent) modelReadsImages() bool {
 	entry := a.cfg.FindModelEntry(a.state.EffectiveModelID(a.cfg))
 	return entry != nil && entry.Multimodal
+}
+
+// acceptedModelReadsImages checks the actual transport's model against the
+// current policy, including an opt-out installed while the turn was running.
+func (a *Agent) acceptedModelReadsImages(model string) bool {
+	entry := a.cfg.FindModelEntry(model)
+	if entry == nil || !entry.Multimodal {
+		return false
+	}
+	if live, ok := a.subagentRuntime.(interface{ Cfg() *config.Config }); ok {
+		if cfg := live.Cfg(); cfg != nil {
+			entry = cfg.FindModelEntry(model)
+			return entry != nil && entry.Multimodal
+		}
+	}
+	return true
 }
 
 // toolImageRefusal is Env.ImageRefusal: why the session's model cannot be
@@ -142,6 +159,21 @@ func partBytes(p llm.ImagePart) int {
 // the pictures are taken, so they never reach the next call's result.
 func (a *Agent) callResultMessage(tc llm.ToolCall, result string, execErr error, callRules string) llm.Message {
 	msg := toolResultMessage(tc, result, execErr, callRules)
+	// A cross-device move can commit its destination and then fail to
+	// unlink the source. Keep observed mutations even on that error.
+	if paths := emptyFileMutationPaths(tc.Name); paths != nil {
+		*paths = append(*paths, a.callMutationPaths...)
+		msg.FileMutationPaths = paths
+	}
+	a.callMutationPaths = nil
+	if tc.Name == "read" || tc.Name == "grep" {
+		paths := a.callObservationPaths
+		if len(paths) == 0 || execErr != nil {
+			paths = []string{}
+		}
+		msg.FileObservationPaths = &paths
+	}
+	a.callObservationPaths = nil
 	if execErr == nil && tc.Name == "share_file" {
 		if artifact, ok := sharedArtifact(a.state.GetPersistedSessionDir(), result); ok {
 			msg.Artifacts = []llm.Artifact{artifact}

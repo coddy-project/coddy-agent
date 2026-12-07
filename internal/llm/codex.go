@@ -3,14 +3,19 @@ package llm
 import (
 	"bytes"
 	"context"
+	"crypto/hmac"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
+	"path/filepath"
 	"strings"
 
+	"github.com/EvilFreelancer/coddy-agent/internal/config"
 	"github.com/openai/openai-go"
 	"github.com/openai/openai-go/option"
 	"github.com/openai/openai-go/packages/param"
@@ -43,6 +48,8 @@ type codexProvider struct {
 	reasoningEffort string
 	serviceTier     *string
 	sessionID       string
+	sessionScope    [32]byte
+	hasSessionScope bool
 }
 
 func newCodexProvider(model, authPath string, cliLogin bool, baseURL string, httpClient *http.Client, _ int, reasoningEffort string) *codexProvider {
@@ -60,6 +67,76 @@ func newCodexProvider(model, authPath string, cliLogin bool, baseURL string, htt
 	}
 }
 
+// scopeSession is set at construction for requests that continue a conversation.
+func (p *codexProvider) scopeSession(conversationID, profile, proxy string) {
+	if conversationID == "" {
+		return
+	}
+	p.hasSessionScope = true
+	route, ok := codexSessionProxy(p.baseURL, proxy)
+	// If the route cannot be resolved, keep identities local to this instance.
+	instance := ""
+	if !ok {
+		instance = p.sessionID
+	}
+	p.sessionScope = sha256.Sum256(fmt.Appendf(nil, "coddy/codex/session-id/v1 %q %q %q %q %q",
+		conversationID, profile, strings.TrimSuffix(p.baseURL, "/"), route, instance))
+}
+
+// Snapshot the effective proxy using the same lookup as the transport. This
+// only resolves routing; it does not change where requests are sent.
+func codexSessionProxy(baseURL, setting string) (string, bool) {
+	mode, proxy, err := config.ParseProxySetting(setting)
+	if err != nil {
+		return "", false
+	}
+	if mode == config.ProxyModeInherit {
+		base, err := url.Parse(baseURL)
+		if err != nil {
+			return "", false
+		}
+		if base.Path != "" && !strings.HasSuffix(base.Path, "/") {
+			base.Path += "/" // Match the SDK's WithBaseURL before resolving the request path.
+		}
+		target, err := base.Parse("responses")
+		if err != nil {
+			return "", false
+		}
+		proxy, err = EnvironmentProxyFor(target)
+		if err != nil {
+			return "", false
+		}
+	}
+	if proxy == nil {
+		return "", true
+	}
+	return proxy.String(), true
+}
+
+// wireSessionID also reports whether the ID binds the resolved login without
+// depending on the exact bearer. The diagnostic uses the same decision.
+func (p *codexProvider) wireSessionID(cred codexCredential) (string, bool) {
+	if !p.hasSessionScope {
+		return p.sessionID, false
+	}
+	// Only use claims from the bearer actually sent. A stored ID token may
+	// be stale after refresh; it cannot establish the current bearer's user.
+	sub, user := codexUsageJWTIdentity(cred.AccessToken)
+	account := strings.TrimSpace(cred.AccountID)
+	bearerAccount := codexAccountIDFromJWT(cred.AccessToken)
+	binding := fmt.Appendf(nil, "%x %q %q %q %q", p.sessionScope, filepath.Clean(cred.authPath), account, sub, user)
+	if account == "" || bearerAccount != account || (strings.TrimSpace(sub) == "" && strings.TrimSpace(user) == "") {
+		// The stored workspace can lag behind a refreshed bearer. Without a
+		// matching workspace and a known user, bind only to this instance and bearer.
+		mac := hmac.New(sha256.New, []byte(p.sessionID))
+		_, _ = mac.Write(binding)
+		_, _ = mac.Write([]byte(cred.AccessToken))
+		return formatCodexUUID([16]byte(mac.Sum(nil))), false
+	}
+	digest := sha256.Sum256(binding)
+	return formatCodexUUID([16]byte(digest[:16])), true
+}
+
 // apiClient builds an OpenAI client authenticated with a fresh Codex
 // credential and the headers the Codex backend expects.
 func (p *codexProvider) apiClient(ctx context.Context) (openai.Client, error) {
@@ -67,6 +144,7 @@ func (p *codexProvider) apiClient(ctx context.Context) (openai.Client, error) {
 	if err != nil {
 		return openai.Client{}, err
 	}
+	wireID, stableLogin := p.wireSessionID(cred)
 	// The OpenAI SDK defaults to two HTTP retries; Coddy owns retry pacing
 	// through resilientProvider, so disable hidden retries here as well.
 	opts := []option.RequestOption{
@@ -79,13 +157,17 @@ func (p *codexProvider) apiClient(ctx context.Context) (openai.Client, error) {
 		option.WithHeader("Accept", "text/event-stream"),
 		option.WithHeader("OpenAI-Beta", "responses=experimental"),
 		option.WithHeader("originator", "codex_cli_rs"),
-		option.WithHeader("session_id", p.sessionID),
+		option.WithHeader("session_id", wireID),
 	}
 	if strings.TrimSpace(cred.AccountID) != "" {
 		opts = append(opts, option.WithHeader("chatgpt-account-id", cred.AccountID))
 	}
 	if p.httpClient != nil {
 		opts = append(opts, option.WithHTTPClient(p.httpClient))
+	}
+	if call, _ := ctx.Value(codexDiagnosticKey{}).(*CodexCacheCall); call != nil {
+		source := sha256.Sum256([]byte(filepath.Clean(cred.authPath)))
+		opts = append(opts, option.WithMiddleware(call.middleware(source, stableLogin)))
 	}
 	return openai.NewClient(opts...), nil
 }
@@ -283,6 +365,18 @@ func (p *codexProvider) buildParams(messages []Message, tools []ToolDefinition) 
 	// high/xhigh, so "minimal" (which coddy offers for every gpt-5 model) and
 	// the "off" pseudo level both become its lowest tier, "none".
 	params := buildResponsesParams(p.model, codexReasoningEffort(p.reasoningEffort), p.decodeReasoningItems, messages, tools)
+	// Keep the established Responses contract on custom Codex gateways. On
+	// the official backend, send the same assembled instructions as the
+	// leading developer message, as the Codex CLI does.
+	if strings.TrimRight(p.baseURL, "/") == codexDefaultBaseURL && params.Instructions.Value != "" {
+		developer := responses.ResponseInputItemParamOfInputMessage(responses.ResponseInputMessageContentListParam{
+			responses.ResponseInputContentParamOfInputText(params.Instructions.Value),
+		}, "developer")
+		developer.OfInputMessage.Type = "message"
+		params.Input.OfInputItemList = append([]responses.ResponseInputItemUnionParam{developer}, params.Input.OfInputItemList...)
+		params.Instructions = param.Opt[string]{}
+	}
+
 	if p.serviceTier != nil {
 		params.SetExtraFields(map[string]any{"service_tier": *p.serviceTier})
 	}
@@ -295,6 +389,11 @@ func newCodexSessionID() string {
 	if _, err := rand.Read(b[:]); err != nil {
 		return "00000000-0000-4000-8000-000000000000"
 	}
+	return formatCodexUUID(b)
+}
+
+// Keep the UUIDv4 wire shape for both random and derived IDs.
+func formatCodexUUID(b [16]byte) string {
 	b[6] = (b[6] & 0x0f) | 0x40
 	b[8] = (b[8] & 0x3f) | 0x80
 	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])

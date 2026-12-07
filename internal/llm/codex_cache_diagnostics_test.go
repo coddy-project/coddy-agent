@@ -1,0 +1,342 @@
+package llm
+
+import (
+	"bytes"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestPromptCacheCodexDiagnosticAllowlistAndScope(t *testing.T) {
+	t.Setenv("CODDY_CODEX_CACHE_DIAGNOSTICS", "1")
+	var logs bytes.Buffer
+	if NewCodexCacheDiagnostics(t.Context(), slog.New(slog.NewJSONHandler(&logs, nil))) != nil {
+		t.Fatal("instrumentation enabled without debug logger")
+	}
+	log := slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	d := NewCodexCacheDiagnostics(t.Context(), log)
+	other := NewCodexCacheDiagnostics(t.Context(), log)
+	const body = `{"input":[{"type":"private-type","call_id":"private-call"}],"instructions":"private-instructions","tools":["private-tool"],"private-option":"private-value"}`
+	sends := 0
+	send := func(c *CodexCacheDiagnostics, id uint64, payload string, normal bool, count int) {
+		t.Helper()
+		ctx, call := c.Begin(t.Context(), id, 0, 0, normal)
+		for range count {
+			req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/private-path", strings.NewReader(payload))
+			req.Header.Set("Authorization", "private-auth")
+			req.GetBody = func() (io.ReadCloser, error) { return io.NopCloser(strings.NewReader(payload)), nil }
+			if payload == "unreadable" {
+				req.GetBody = func() (io.ReadCloser, error) { return nil, errors.New("private-error") }
+			}
+			_, err := call.middleware(codexDigest{}, false)(req, func(next *http.Request) (*http.Response, error) {
+				sends++
+				got, err := io.ReadAll(next.Body)
+				if err != nil || string(got) != payload || next != req || req.Header.Get("Authorization") != "private-auth" {
+					t.Fatal("middleware changed the request")
+				}
+				return &http.Response{StatusCode: 200, Request: next}, nil
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		call.Finish(true)
+	}
+	send(d, 1, body, true, 1)
+	send(other, 2, body, true, 1) // other turn, same fixture
+	changed := strings.ReplaceAll(body, "private-", "private-next-")
+	send(d, 3, changed, true, 2) // only the first outbound send compares
+	send(d, 4, body, true, 1)    // multi-send step did not seed a baseline
+	send(d, 5, body, false, 1)   // recovery never compares or seeds
+	send(d, 6, "unreadable", true, 1)
+	if sends != 7 {
+		t.Fatal("extra sends")
+	}
+	text := logs.String()
+	if strings.Contains(text, "private-") || strings.Count(text, `"previous_call_id":`) != 1 {
+		t.Fatal("private data or unexpected comparison in records")
+	}
+	for _, want := range []string{`"previous_call_id":1`, `"current_type":"other"`, `"instructions_changed":true`, `"tools_changed":true`, `"options_changed":true`, `"field_layout_changed":true`, `"send":1`, `"phase":"recovery"`, `"status":"unreadable"`} {
+		if !strings.Contains(text, want) {
+			t.Errorf("missing %s", want)
+		}
+	}
+}
+
+func TestPromptCacheCodexDiagnosticWireIdentity(t *testing.T) {
+	t.Setenv("CODDY_CODEX_CACHE_DIAGNOSTICS", "1")
+	var logs bytes.Buffer
+	d := NewCodexCacheDiagnostics(t.Context(), slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	dir := t.TempDir()
+	expBase := time.Now()
+	credential := func(subject, claim, account string, hours time.Duration) codexAuthFile {
+		payload := fmt.Sprintf(`{"exp":%d,"sub":%q,"https://api.openai.com/auth":{"chatgpt_account_id":%q}}`, expBase.Add(hours*time.Hour).Unix(), subject, claim)
+		return codexAuthFile{AuthMode: codexAuthModeChatGPT, Tokens: codexTokens{
+			AccessToken: "eyJhbGciOiJub25lIn0." + base64.RawURLEncoding.EncodeToString([]byte(payload)) + ".sig",
+			AccountID:   account,
+		}}
+	}
+	const account = "private-account"
+	sends := 0
+	var sentSession string
+	client := &http.Client{Transport: diagnosticRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+		sends++
+		sentSession = r.Header.Get("session_id")
+		if err := r.Body.Close(); err != nil {
+			return nil, err
+		}
+		var stream bytes.Buffer
+		sseCompleted(&stream)
+		return &http.Response{StatusCode: 200, Request: r, Body: io.NopCloser(&stream)}, nil
+	})}
+	provider := newCodexProvider("test-model", writeCodexAuth(t, dir, credential("private-user", account, account, 1)), false, "https://private-first.invalid", client, 0, "")
+	provider.scopeSession("private-conversation", "private-profile", "none")
+	var previousSession string
+	otherDir := t.TempDir()
+	for i, tc := range []struct {
+		name, user, claim, stored string
+		hours                     time.Duration
+		compare, wireSame         bool
+	}{
+		{"first", "private-user", account, account, 1, false, false},
+		{"refresh", "private-user", account, account, 2, true, true},
+		{"user changes", "private-other-user", account, account, 2, false, false},
+		{"new user steady", "private-other-user", account, account, 2, true, true},
+		{"account changes", "private-other-user", "private-new-account", "private-new-account", 2, false, false},
+		{"unconfirmed workspace", "private-other-user", "", "private-new-account", 2, false, false},
+		{"unconfirmed bearer changes", "private-other-user", "", "private-new-account", 3, false, false},
+		{"endpoint changes", "private-other-user", "", "private-new-account", 3, false, true},
+		{"unscoped instance", "private-user", account, account, 2, false, false},
+		{"unscoped exact bearer", "private-user", account, account, 2, true, true},
+		{"unscoped bearer changes", "private-other-user", account, account, 2, false, true},
+		{"unscoped login source changes", "private-other-user", account, account, 2, false, true},
+	} {
+		// Mutate only this synthetic provider, retaining the diagnostic turn.
+		if tc.name == "endpoint changes" {
+			provider.baseURL = "https://private-second.invalid"
+		}
+		if tc.name == "unscoped instance" {
+			provider.hasSessionScope = false
+		}
+		auth := credential(tc.user, tc.claim, tc.stored, tc.hours)
+		if tc.name == "unscoped login source changes" {
+			provider.auth = newManagedCodexAuthSource(writeCodexAuth(t, otherDir, auth), false, client)
+		} else {
+			writeCodexAuth(t, dir, auth)
+		}
+		logs.Reset()
+		ctx, call := d.Begin(t.Context(), uint64(i+1), i, 0, true)
+		if _, err := provider.Complete(ctx, []Message{{Role: RoleUser, Content: "private-content"}}, nil); err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		call.Finish(true)
+		if sentSession == "" || (sentSession == previousSession) != tc.wireSame {
+			t.Errorf("%s: unexpected wire session continuity", tc.name)
+		}
+		previousSession = sentSession
+		if strings.Contains(logs.String(), "private-") || strings.Contains(logs.String(), sentSession) || strings.Contains(logs.String(), auth.Tokens.AccessToken) {
+			t.Fatalf("%s: private wire data escaped", tc.name)
+		}
+		var record struct {
+			Previous uint64 `json:"previous_call_id"`
+		}
+		if err := json.Unmarshal(logs.Bytes(), &record); err != nil {
+			t.Fatal(err)
+		}
+		wantPrevious := uint64(0)
+		if tc.compare {
+			wantPrevious = uint64(i)
+		}
+		if record.Previous != wantPrevious {
+			t.Errorf("%s: comparison targets %d; want %d", tc.name, record.Previous, wantPrevious)
+		}
+	}
+	logs.Reset()
+	if _, err := provider.Complete(t.Context(), []Message{{Role: RoleUser, Content: "side call"}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if sends != 13 || logs.Len() != 0 {
+		t.Fatal("extra sends or side call was observed")
+	}
+}
+
+func TestPromptCacheCodexDiagnosticLimits(t *testing.T) {
+	req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader("x"))
+	req.ContentLength = codexDiagnosticMaxBytes + 1
+	req.GetBody = func() (io.ReadCloser, error) {
+		t.Fatal("oversized body should be skipped without reading")
+		return nil, nil
+	}
+	if shape, status := codexShape(req); shape != nil || status != "body_limit" {
+		t.Fatalf("oversized body: status = %s", status)
+	}
+	for _, n := range []int{codexDiagnosticMaxItems, codexDiagnosticMaxItems + 1} {
+		body := `{"input":[` + strings.Repeat(`{},`, n-1) + `{}]}`
+		req.ContentLength = int64(len(body))
+		req.GetBody = func() (io.ReadCloser, error) { return io.NopCloser(strings.NewReader(body)), nil }
+		shape, status := codexShape(req)
+		if n == codexDiagnosticMaxItems && (status != "ok" || shape == nil || len(shape.items) != n) ||
+			n > codexDiagnosticMaxItems && (status != "item_limit" || shape != nil) {
+			t.Errorf("%d items: status = %s", n, status)
+		}
+	}
+}
+
+func TestPromptCacheCodexDiagnosticBodyLength(t *testing.T) {
+	const body = `{"input":[]}`
+	for _, tc := range []struct {
+		name   string
+		length int
+		copy   string
+		status string
+	}{
+		{"exact", len(body), body, "ok"},
+		{"short copy", len(body) + 1, body, "body_length_mismatch"},
+		{"long copy", len(body) - 1, body, "body_length_mismatch"},
+		{"empty copy", len(body), "", "body_length_mismatch"},
+		{"over byte limit", codexDiagnosticMaxBytes, body + strings.Repeat(" ", codexDiagnosticMaxBytes+1-len(body)), "body_limit"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(body))
+			req.ContentLength = int64(tc.length)
+			req.GetBody = func() (io.ReadCloser, error) { return io.NopCloser(strings.NewReader(tc.copy)), nil }
+			shape, status := codexShape(req)
+			if status != tc.status || (shape != nil) != (tc.status == "ok") {
+				t.Errorf("shape present = %t, status = %q; want %q", shape != nil, status, tc.status)
+			}
+			got, err := io.ReadAll(req.Body)
+			if err != nil || string(got) != body {
+				t.Fatalf("observer modified the original body: %v", err)
+			}
+		})
+	}
+}
+
+func TestPromptCacheCodexDiagnosticRedirects(t *testing.T) {
+	t.Setenv("CODDY_CODEX_CACHE_DIAGNOSTICS", "1")
+	const payload = `{"input":[{"type":"message"}]}`
+	const target = "https://private-host.invalid/private-route"
+	type hop struct {
+		status   int
+		location string
+	}
+	const failure = "private-dial-error"
+	cases := []struct {
+		name   string
+		hops   []hop
+		policy error
+		status string
+	}{
+		{"307 self", []hop{{307, target}, {200, ""}}, nil, "redirected"},
+		{"308 away and back", []hop{{308, "/private-other"}, {307, target}, {200, ""}}, nil, "redirected"},
+		{"308 transport failure", []hop{{308, "/private-other"}, {0, ""}}, nil, "route_unconfirmed"},
+		{"308 refused by policy", []hop{{308, "/private-other"}}, http.ErrUseLastResponse, "route_unconfirmed"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var logs bytes.Buffer
+			d := NewCodexCacheDiagnostics(t.Context(), slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
+			type result struct {
+				requests []string
+				policies int
+				status   int
+				err      string
+			}
+			send := func(hops []hop, policy error, callID uint64, diagnostics bool) result {
+				t.Helper()
+				var got result
+				client := &http.Client{Transport: diagnosticRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+					idx := len(got.requests)
+					body, err := io.ReadAll(r.Body)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if err := r.Body.Close(); err != nil {
+						t.Fatal(err)
+					}
+					if idx >= len(hops) || string(body) != payload {
+						t.Fatal("unexpected send or changed body during replay")
+					}
+					got.requests = append(got.requests, r.Method+" "+r.URL.String()+" "+string(body))
+					if hops[idx].status == 0 {
+						return nil, errors.New(failure)
+					}
+					h := make(http.Header)
+					h.Set("Location", hops[idx].location)
+					return &http.Response{StatusCode: hops[idx].status, Header: h, Request: r, Body: http.NoBody}, nil
+				}), CheckRedirect: func(_ *http.Request, via []*http.Request) error {
+					got.policies++
+					if len(via) != got.policies {
+						t.Fatal("unexpected redirect history")
+					}
+					return policy
+				}}
+				ctx := t.Context()
+				var call *CodexCacheCall
+				if diagnostics {
+					ctx, call = d.Begin(ctx, callID, 0, 0, true)
+				}
+				req, err := http.NewRequestWithContext(ctx, http.MethodPost, target, strings.NewReader(payload))
+				if err != nil {
+					t.Fatal(err)
+				}
+				do := client.Do
+				if call != nil {
+					do = func(req *http.Request) (*http.Response, error) {
+						return call.middleware(codexDigest{}, false)(req, client.Do)
+					}
+				}
+				res, err := do(req)
+				if err != nil {
+					got.err = err.Error()
+				}
+				if res != nil {
+					got.status = res.StatusCode
+					if err := res.Body.Close(); err != nil {
+						t.Fatal(err)
+					}
+				}
+				call.Finish(err == nil)
+				return got
+			}
+			direct := []hop{{200, ""}}
+			check := func(hops []hop, policy error, id, wantPrevious uint64, wantStatus string) {
+				t.Helper()
+				logs.Reset()
+				want, got := send(hops, policy, id, false), send(hops, policy, id, true)
+				if !slices.Equal(got.requests, want.requests) || len(got.requests) != len(hops) || got.policies != want.policies || got.status != want.status || got.err != want.err {
+					t.Fatal("diagnostics changed requests, redirect policy or result")
+				}
+				if strings.Contains(logs.String(), "private-") {
+					t.Fatal("private route or error escaped")
+				}
+				var rec struct {
+					Previous uint64 `json:"previous_call_id"`
+					Status   string `json:"status"`
+					Send     int    `json:"send"`
+				}
+				if err := json.Unmarshal(logs.Bytes(), &rec); err != nil {
+					t.Fatal(err)
+				}
+				if rec.Previous != wantPrevious || rec.Status != wantStatus || rec.Send != 0 {
+					t.Errorf("call %d: %+v; want previous=%d status=%s send=0", id, rec, wantPrevious, wantStatus)
+				}
+			}
+			check(tc.hops, tc.policy, 1, 0, tc.status)
+			check(direct, nil, 2, 0, "ok")
+			check(direct, nil, 3, 2, "ok")
+			check(tc.hops, tc.policy, 4, 0, tc.status)
+			check(direct, nil, 5, 0, "ok")
+			check(direct, nil, 6, 5, "ok")
+		})
+	}
+}

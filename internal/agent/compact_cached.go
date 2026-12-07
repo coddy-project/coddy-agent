@@ -68,12 +68,13 @@ func (a *Agent) noteTurnSend(transport llmTransport, sendMessages []llm.Message,
 		}
 	}
 	st.SetTurnSend(session.TurnSend{
-		PeerPolicy: peerPolicy,
-		PeerTools:  peerTools,
-		Model:      transport.model,
-		System:     sendMessages[0],
-		Tools:      toolDefs,
-		Input:      transport.in,
+		PeerPolicy:     peerPolicy,
+		PeerTools:      peerTools,
+		Model:          transport.model,
+		System:         sendMessages[0],
+		Tools:          toolDefs,
+		Input:          transport.in,
+		EvictionWindow: transport.evictionWindow,
 	})
 }
 
@@ -158,6 +159,9 @@ func (a *Agent) cachedCompactionRequest(send session.TurnSend, spec cachedFoldSp
 	if spec.Cut <= 0 || spec.Cut > len(spec.Window) {
 		return nil
 	}
+	previousEvictionTransport := a.evictionTransport
+	a.evictionTransport = &llmTransport{model: send.Model, evictionWindow: send.EvictionWindow}
+	defer func() { a.evictionTransport = previousEvictionTransport }()
 	head, ok := a.sentHead(spec.Window, spec.Cut)
 	if !ok || len(head) == 0 {
 		return nil
@@ -204,7 +208,11 @@ func (a *Agent) sentHead(visible []llm.Message, cut int) ([]llm.Message, bool) {
 	}
 	// Pictures can take a message of their own, so the cut moves again.
 	whole, cut, ok = headThrough(whole, cut, func(msgs []llm.Message) []llm.Message {
-		return withToolImages(msgs, a.modelReadsImages(), a.loadToolImage)
+		readsImages := a.modelReadsImages()
+		if t := a.evictionTransport; t != nil {
+			readsImages = a.acceptedModelReadsImages(t.model)
+		}
+		return withToolImages(msgs, readsImages, a.loadToolImage)
 	})
 	if !ok {
 		return nil, false

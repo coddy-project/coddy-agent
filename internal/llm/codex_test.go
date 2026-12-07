@@ -2,14 +2,17 @@ package llm
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -48,6 +51,195 @@ func newCodexTestProvider(t *testing.T, baseURL string) *codexProvider {
 	// request because its Responses endpoint rejects max_output_tokens.
 	p := newCodexProvider("gpt-5.6", path, true, baseURL, http.DefaultClient, 4096, "")
 	return p
+}
+
+func TestPromptCacheCodexSessionIDWire(t *testing.T) {
+	jwt := func(user, account string, lifetime time.Duration) string {
+		claims := fmt.Sprintf(`"exp":%d,"sub":%q`, time.Now().Add(lifetime).Unix(), user)
+		if account != "" {
+			claims += fmt.Sprintf(`,"https://api.openai.com/auth":{"chatgpt_account_id":%q}`, account)
+		}
+		claims = "{" + claims + "}"
+		return "eyJhbGciOiJub25lIn0." + base64.RawURLEncoding.EncodeToString([]byte(claims)) + ".sig"
+	}
+	ids := make(chan string, 1)
+	uuid := regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		id := r.Header.Get("session_id")
+		if !uuid.MatchString(id) || r.Header.Get("session-id") != "" {
+			t.Errorf("unexpected session header: session_id=%q, session-id=%q", id, r.Header.Get("session-id"))
+		}
+		ids <- id
+		w.Header().Set("Content-Type", "text/event-stream")
+		sseCompleted(w)
+	})
+	backend := httptest.NewServer(handler)
+	t.Cleanup(backend.Close)
+	t.Setenv(EnvCodexBaseURL, backend.URL)
+
+	dir := t.TempDir()
+	auth := codexAuthFile{AuthMode: codexAuthModeChatGPT, Tokens: codexTokens{
+		AccessToken: jwt("user-1", "acct-1", time.Hour), RefreshToken: "old-refresh", AccountID: "acct-1",
+	}}
+	in := ProviderInput{
+		Type: "codex", Name: "work", Model: "gpt-5.6", SessionID: "sess_test",
+		AuthPath: writeCodexAuth(t, dir, auth), ProxyURL: "none", NoCLILogin: true, RetryDisabled: true,
+	}
+	build := func(in ProviderInput) Provider {
+		t.Helper()
+		p, err := NewProvider(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	send := func(p Provider) string {
+		t.Helper()
+		if _, err := p.Complete(t.Context(), []Message{{Role: RoleUser, Content: "hello"}}, nil); err != nil {
+			t.Fatal(err)
+		}
+		return <-ids
+	}
+	first := build(in)
+	want := send(first)
+	if got := send(build(in)); got != want {
+		t.Errorf("reconstructed provider sent %q, want %q", got, want)
+	}
+	// Simulate token rotation without a refresh call.
+	auth.Tokens.AccessToken = jwt("user-1", " acct-1 ", 2*time.Hour)
+	writeCodexAuth(t, dir, auth)
+	if got := send(build(in)); got != want {
+		t.Errorf("after token rotation got %q, want %q", got, want)
+	}
+	for _, tc := range []struct {
+		name   string
+		change func(*testing.T, *ProviderInput)
+	}{
+		{"conversation", func(t *testing.T, p *ProviderInput) { p.SessionID = "sess_other" }},
+		{"profile", func(t *testing.T, p *ProviderInput) { p.Name = "other" }},
+		{"credential file", func(t *testing.T, p *ProviderInput) { p.AuthPath = writeCodexAuth(t, t.TempDir(), auth) }},
+		{"endpoint", func(t *testing.T, _ *ProviderInput) { t.Setenv(EnvCodexBaseURL, backend.URL+"/other") }},
+		{"proxy", func(t *testing.T, p *ProviderInput) { p.ProxyURL = backend.URL }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			other := in
+			tc.change(t, &other)
+			if got := send(build(other)); got == want {
+				t.Errorf("distinct %s reused %q", tc.name, got)
+			}
+		})
+	}
+	t.Run("user in same workspace", func(t *testing.T) {
+		other := auth
+		other.Tokens.AccessToken = jwt("user-2", "acct-1", time.Hour)
+		writeCodexAuth(t, dir, other)
+		defer writeCodexAuth(t, dir, auth)
+		if got := send(first); got == want || got != send(build(in)) {
+			t.Error("switching users within one workspace must change the stable ID")
+		}
+	})
+	t.Run("CLI fallback", func(t *testing.T) {
+		cliDir := t.TempDir()
+		t.Setenv("CODEX_HOME", cliDir)
+		cliPath := writeCodexAuth(t, cliDir, auth)
+		other := in
+		other.AuthPath = filepath.Join(t.TempDir(), "auth.json")
+		other.NoCLILogin = false
+		viaCLI := build(other)
+		direct := other
+		direct.AuthPath = cliPath
+		id := send(viaCLI)
+		if id != send(build(direct)) {
+			t.Error("fallback must bind to the actual CLI credential file")
+		}
+		writeCodexAuth(t, filepath.Dir(other.AuthPath), auth)
+		if got := send(viaCLI); got == id || got != send(build(other)) {
+			t.Error("switch to the managed file must yield its own stable ID")
+		}
+	})
+	t.Run("inherited proxy", func(t *testing.T) {
+		other := in
+		other.ProxyURL = "inherit"
+		proxy := httptest.NewServer(handler)
+		defer proxy.Close()
+		a, err := url.Parse(backend.URL)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, err := url.Parse(proxy.URL)
+		if err != nil {
+			t.Fatal(err)
+		}
+		standInEnvironmentProxy(t, func(*http.Request) (*url.URL, error) { return a, nil })
+		id := send(build(other))
+		if send(build(other)) != id {
+			t.Error("same inherited route must keep its ID")
+		}
+		explicit := other
+		explicit.ProxyURL = backend.URL
+		if send(build(explicit)) != id {
+			t.Error("the same proxy route should match an explicitly configured proxy")
+		}
+		standInEnvironmentProxy(t, func(*http.Request) (*url.URL, error) { return b, nil })
+		if send(build(other)) == id {
+			t.Error("distinct effective inherited proxies reused an ID")
+		}
+	})
+	for _, tc := range []struct{ name, claim string }{
+		{"bearer workspace changed", "acct-2"},
+		{"bearer workspace missing", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			other := auth
+			// The credential file still has acct-1; only its bearer changed.
+			other.Tokens.AccessToken = jwt("user-1", tc.claim, time.Hour)
+			writeCodexAuth(t, dir, other)
+			defer writeCodexAuth(t, dir, auth)
+			id := send(first)
+			if id == want || id == send(build(in)) || id != send(first) {
+				t.Error("unconfirmed workspace must use an instance-local ID")
+			}
+			other.Tokens.AccessToken = jwt("user-1", tc.claim, 3*time.Hour)
+			writeCodexAuth(t, dir, other)
+			if send(first) == id {
+				t.Error("instance-local ID was reused after the bearer changed")
+			}
+		})
+	}
+	auth.Tokens.AccountID = "acct-2"
+	auth.Tokens.AccessToken = jwt("user-1", "acct-2", time.Hour)
+	writeCodexAuth(t, dir, auth)
+	if got := send(first); got == want || got != send(build(in)) {
+		t.Errorf("account change did not yield its own stable ID: %q, previous %q", got, want)
+	}
+
+	assertRandomFallback := func(in ProviderInput) {
+		t.Helper()
+		p := build(in)
+		id := send(p)
+		if id == want || send(p) != id || send(build(in)) == id {
+			t.Error("expected a random ID stable only on the same instance")
+		}
+	}
+	withoutID := in
+	withoutID.SessionID = ""
+	assertRandomFallback(withoutID)
+	auth.Tokens.AccountID = ""
+	writeCodexAuth(t, dir, auth)
+	assertRandomFallback(in)
+	auth.Tokens.AccountID = "acct-2"
+	auth.Tokens.AccessToken = makeJWT(time.Now().Add(time.Hour))
+	// A leftover ID token must not lend its subject to an unidentified bearer.
+	auth.Tokens.IDToken = jwt("user-1", "acct-1", time.Hour)
+	writeCodexAuth(t, dir, auth)
+	assertRandomFallback(in)
+	unknown := build(in)
+	id := send(unknown)
+	auth.Tokens.AccessToken = makeJWT(time.Now().Add(2 * time.Hour))
+	writeCodexAuth(t, dir, auth)
+	if send(unknown) == id {
+		t.Error("unidentified credential switched without changing its ID")
+	}
 }
 
 func TestCodexProviderStreamsTextAndToolCalls(t *testing.T) {

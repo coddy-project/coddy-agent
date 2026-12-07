@@ -3,6 +3,7 @@ package fs
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -74,5 +75,25 @@ func TestGlobAndPrintTreeRefuseDeniedRoots(t *testing.T) {
 	}
 	if out, err := executePrintTree(context.Background(), `{}`, env); err == nil || out != "" {
 		t.Fatalf("denied tree root returned output=%q err=%v", out, err)
+	}
+}
+
+func TestGrepConfinedDoesNotRecordDeniedAlias(t *testing.T) {
+	root, outside := t.TempDir(), t.TempDir()
+	target := filepath.Join(outside, "fixture.txt")
+	writeSearchFixture(t, target, "needle outside\n")
+	alias := filepath.Join(root, "alias.txt")
+	if err := os.Symlink(target, alias); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+	env := &tooling.Env{
+		CWD: root, Confined: true,
+		ReadPathAllowed: func(p string) bool { return p == root },
+		RecordFileObservation: func(paths ...string) {
+			t.Errorf("denied search recorded observation paths: %v", paths)
+		},
+	}
+	if out, err := executeGrepWithRunner(t.Context(), `{"pattern":"needle","path":"alias.txt"}`, env, nativeOnlyGrepRunner()); err == nil || out != "" {
+		t.Fatalf("denied alias returned output=%q err=%v", out, err)
 	}
 }

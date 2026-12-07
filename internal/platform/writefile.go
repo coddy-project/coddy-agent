@@ -18,6 +18,9 @@ import (
 // WriteReport tells a caller of WriteFileReplacing what happened beyond the
 // bytes written.
 type WriteReport struct {
+	// Target is the resolved path written, when it can be established.
+	// It is observational only; it does not participate in the write.
+	Target string
 	// Links is the number of names the replaced file had, 0 when unknown or
 	// when the file was new. A value above 1 means the other names keep the old
 	// content: the replacement is a new file with a new identity.
@@ -188,7 +191,11 @@ func replaceFileFrom(path string, src io.Reader, perm fs.FileMode, preserveAcces
 	}
 	if dangling {
 		// The kernel follows the link and creates its target, ".." and all.
-		return report, writeInPlace(path, src, perm)
+		err := writeInPlace(path, src, perm)
+		if err == nil {
+			report.Target, _ = filepath.EvalSymlinks(path)
+		}
+		return report, err
 	}
 
 	createMode := perm
@@ -201,7 +208,11 @@ func replaceFileFrom(path string, src io.Reader, perm fs.FileMode, preserveAcces
 		// A pipe or a device is written as it is: opening it just to probe would
 		// hand a reader an end of file, and replacing it would destroy it.
 		if preserveAccess && !info.Mode().IsRegular() && !info.IsDir() {
-			return report, writeInPlace(target, src, perm)
+			err := writeInPlace(target, src, perm)
+			if err == nil {
+				report.Target, _ = filepath.EvalSymlinks(target)
+			}
+			return report, err
 		}
 		if !preserveAccess {
 			break
@@ -257,10 +268,16 @@ func replaceFileFrom(path string, src io.Reader, perm fs.FileMode, preserveAcces
 	if err := tmp.Close(); err != nil {
 		return leftAsItWas(err)
 	}
+	// Resolve the actual parent of the sibling we created. The leaf need
+	// not exist yet, and a last-component link was handled above.
+	canonical, resolveErr := filepath.EvalSymlinks(tmpPath)
 	if err := commitReplace(tmpPath, target); err != nil {
 		return leftAsItWas(err)
 	}
 	committed = true
+	if resolveErr == nil {
+		report.Target = filepath.Join(filepath.Dir(canonical), filepath.Base(target))
+	}
 	if dir == "" {
 		dir = "."
 	}
