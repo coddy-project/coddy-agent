@@ -60,6 +60,21 @@ func TestToolCallPaths(t *testing.T) {
 	}
 }
 
+func TestToolCallPathsExpandsHome(t *testing.T) {
+	home := t.TempDir()
+	cwd := t.TempDir()
+	setTestHome(t, home)
+
+	want, err := filepath.Abs(filepath.Join(home, "notes.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := ToolCallPaths("read", `{"path":"~/notes.md"}`, cwd)
+	if !reflect.DeepEqual(got, []string{want}) {
+		t.Fatalf("ToolCallPaths with a home path = %v, want [%s]", got, want)
+	}
+}
+
 func TestToolCallPathsKeepsAbsoluteAndNeedsCWD(t *testing.T) {
 	absPath, err := filepath.Abs(filepath.Join(string(filepath.Separator)+"elsewhere", "x.go"))
 	if err != nil {

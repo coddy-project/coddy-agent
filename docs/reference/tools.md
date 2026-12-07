@@ -17,6 +17,8 @@ The Permission column uses the classes the gate in `internal/agent/react.go` app
 
 ## Files
 
+A path handed to a filesystem tool is absolute, relative to the session working directory, or rooted at the current user's home when it starts with `~` (`~/notes.md`), the same expansion an `@` mention uses. The shell form `~user` is not expanded; write that user's absolute path instead.
+
 The browser tool is offered in Agent mode when `browser.enable` is true, in a binary built with the `browser` tag. It reaches the browsers connected to this server, to the server of this machine (under its `browser.serve_remote`) and to the servers of `browser.remotes`.
 
 | Tool | Purpose | Arguments (short) | Permission | Modes |
