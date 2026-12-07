@@ -100,6 +100,17 @@ func TestLifecycle(t *testing.T) {
 	}
 }
 
+func TestStoreListDoesNotCreateMissingDirectory(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "missing", "extensions")
+	rows, err := NewStore(dir).List()
+	if err != nil || len(rows) != 0 {
+		t.Fatalf("list missing store: rows=%v err=%v", rows, err)
+	}
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Fatalf("read-only List created the extension directory: %v", err)
+	}
+}
+
 func TestArchiveValidation(t *testing.T) {
 	for _, name := range []string{"..", "../escape.js", "/absolute.js", `a\b.js`, "A.js", "a.js"} {
 		t.Run(name, func(t *testing.T) {

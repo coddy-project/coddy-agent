@@ -365,33 +365,41 @@ func write(root *os.Root, id string, r record) error {
 
 func (s *Store) List() ([]Entry, error) {
 	out := []Entry{}
-	err := s.withRoot(func(root *os.Root) error {
-		f, err := root.Open(".")
+	// Listing is a read-only operation. Record writes replace complete JSON
+	// files atomically, so a reader needs neither a lock file nor a newly
+	// created extension directory when no packages are installed.
+	root, err := os.OpenRoot(s.dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return out, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = root.Close() }()
+	f, err := root.Open(".")
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }()
+	names, err := f.Readdirnames(-1)
+	if err != nil {
+		return nil, err
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		if !strings.HasSuffix(name, ".json") {
+			continue
+		}
+		// One unreadable record - a stray or hand-edited file in the operator's
+		// extension folder - must not take the whole catalog down: the bundles
+		// that still read stay listed, and Remove still reaches the bad file by id.
+		b, err := s.read(root, strings.TrimSuffix(name, ".json"))
 		if err != nil {
-			return err
+			continue
 		}
-		defer func() { _ = f.Close() }()
-		names, err := f.Readdirnames(-1)
-		if err != nil {
-			return err
-		}
-		sort.Strings(names)
-		for _, name := range names {
-			if !strings.HasSuffix(name, ".json") {
-				continue
-			}
-			// One unreadable record - a stray or hand-edited file in the operator's
-			// extension folder - must not take the whole catalog down: the bundles
-			// that still read stay listed, and Remove still reaches the bad file by id.
-			b, err := s.read(root, strings.TrimSuffix(name, ".json"))
-			if err != nil {
-				continue
-			}
-			out = append(out, b.entry)
-		}
-		return nil
-	})
-	return out, err
+		out = append(out, b.entry)
+	}
+	return out, nil
 }
 
 func (s *Store) Install(data []byte) (Entry, error) {
