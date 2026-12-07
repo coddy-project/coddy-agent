@@ -15,6 +15,7 @@ import (
 	"github.com/EvilFreelancer/coddy-agent/internal/acp"
 	"github.com/EvilFreelancer/coddy-agent/internal/bgtask"
 	"github.com/EvilFreelancer/coddy-agent/internal/config"
+	"github.com/EvilFreelancer/coddy-agent/internal/extensions"
 	"github.com/EvilFreelancer/coddy-agent/internal/llm"
 	"github.com/EvilFreelancer/coddy-agent/internal/session"
 	"github.com/EvilFreelancer/coddy-agent/internal/subagents"
@@ -682,7 +683,8 @@ func (a *Agent) spawnAllowlist() []string {
 // canSpawnInMode adds the mode rule to canSpawn: ask mode is read-only and
 // delegates nothing, so spawn_agent is neither offered nor honoured there.
 func (a *Agent) canSpawnInMode(mode string) bool {
-	return mode != "ask" && a.canSpawn()
+	base := extensions.BaseMode(a.extensionHome(), mode)
+	return base != "ask" && base != "empty" && a.canSpawn()
 }
 
 // applySubagentEnv wires the spawn hook and the depth into a tool env. mode
@@ -972,7 +974,7 @@ func (a *Agent) spawnSubagentInMode(ctx context.Context, req tooling.SpawnReques
 	connectMCP := false
 	if !memChild {
 		parentNames := a.parentToolNames(parentMode)
-		effective = subagents.EffectiveTools(parentNames, modeToolNames(childMode, parentNames), def, exclusions)
+		effective = subagents.EffectiveTools(parentNames, a.narrowNamesToMode(childMode, parentNames), def, exclusions)
 		if len(effective) == 0 {
 			return "", fmt.Errorf("subagent %q would have no tools at all: its allowlist %v leaves nothing of this session's tool set (after the denylist and the mandatory exclusions); fix the definition or pick another subagent",
 				def.Name, def.Tools)

@@ -233,11 +233,11 @@ pages:
       title: "Subagents"
       summary: "Child conversations and attachments, parent file transfers, sibling exchange, definitions, trust and capability narrowing."
   features/extensions.md:
-    title: "Расширения на JavaScript"
-    summary: "ZIP-пакеты, страницы и действия меню, включение с подтверждением, хеши пакетов и перезагрузка браузера."
+    title: "Расширения"
+    summary: "Интерфейс на JavaScript и backend wazero, инструменты агента, пользовательские режимы, команды, mentions, возможности хоста и бинарные ресурсы."
     en:
-      title: "JavaScript extensions"
-      summary: "Operator-installed ZIP bundles, pages and menu actions, explicit enabling, package digests and browser reloads."
+      title: "Extensions"
+      summary: "JavaScript UI and wazero backends, agent tools, custom modes, commands, mentions, host capabilities and binary assets."
   features/hooks.md:
     title: "Хуки"
     summary: "Хуки жизненного цикла в формате hooks.json из Claude Code, события, матчеры, данные на stdin, коды выхода и JSON-ответы, доверие к проекту."

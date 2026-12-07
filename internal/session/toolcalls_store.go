@@ -34,6 +34,8 @@ type ToolCallMeta struct {
 	StartedAt    string          `json:"startedAt,omitempty"`
 	FinishedAt   string          `json:"finishedAt,omitempty"`
 	PlanSnapshot []acp.PlanEntry `json:"planSnapshot,omitempty"`
+	Display      json.RawMessage `json:"display,omitempty"`
+	Data         json.RawMessage `json:"data,omitempty"`
 }
 
 // ToolCallDirName maps a tool call id to the name of its folder under
@@ -121,6 +123,16 @@ func WriteToolCallPlanSnapshot(sessionDir, toolCallID string, entries []acp.Plan
 		return err
 	}
 	meta.PlanSnapshot = append([]acp.PlanEntry(nil), entries...)
+	return WriteToolCallMeta(sessionDir, toolCallID, *meta)
+}
+
+func WriteToolCallDisplay(sessionDir, toolCallID string, display, data json.RawMessage) error {
+	meta, err := ReadToolCallMeta(sessionDir, toolCallID)
+	if err != nil {
+		return err
+	}
+	meta.Display = append(json.RawMessage(nil), display...)
+	meta.Data = append(json.RawMessage(nil), data...)
 	return WriteToolCallMeta(sessionDir, toolCallID, *meta)
 }
 
@@ -236,6 +248,8 @@ func MarkToolCallFinished(sessionDir, toolCallID, name, kind, status string) err
 		if strings.TrimSpace(prev.StartedAt) != "" {
 			meta.StartedAt = prev.StartedAt
 		}
+		meta.Display = prev.Display
+		meta.Data = prev.Data
 	}
 	return WriteToolCallMeta(sessionDir, toolCallID, meta)
 }

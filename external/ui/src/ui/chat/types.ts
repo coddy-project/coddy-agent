@@ -166,6 +166,9 @@ export type TranscriptItem =
       resultWasTruncated?: boolean;
       /** Final todo state saved with this call, so historical cards stay stable. */
       todoPlan?: TodoPlanEntry[];
+      /** Structured UI-only result contributed by an extension backend. */
+      display?: unknown;
+      data?: unknown;
       /** Pictures the call returned (`read` on an image file, an MCP tool), from
        *  `_meta.coddy.images` live and the tool row's `files` after a reload. */
       images?: TranscriptFile[];

@@ -17,6 +17,37 @@ The cron parser uses **five fields** (**minute hour day month weekday**) in **UT
 
 Changes to the **`schedule`** field in a job file are read on the next scan (no restart).
 
+## Extension schedules
+
+An enabled Extensions API v2 package can declare direct WASM schedules beside the Markdown cron jobs. These schedules use seconds rather than the cron minute grid and never create an LLM request, agent turn, job session or run transcript.
+
+```json
+{
+  "api": 2,
+  "id": "scheduled-task",
+  "name": "Scheduled WASM task",
+  "version": "1.0.0",
+  "backend": { "type": "wazero", "entry": "backend.wasm", "abi": 1 },
+  "permissions": ["schedules.run"],
+  "contributes": {
+    "schedules": [
+      {
+        "id": "heartbeat",
+        "interval_seconds": 10,
+        "timeout_seconds": 5,
+        "payload": { "source": "scheduled-task" }
+      }
+    ]
+  }
+}
+```
+
+`interval_seconds` is required and accepts 1-86400. `timeout_seconds` defaults to 30 and accepts 1-3600. `payload` is optional JSON of at most 64 KiB. The scheduler invokes `schedule.run` immediately after the enabled package appears and then after each interval. A slow invocation delays its own next run instead of overlapping itself. Enabling, disabling or replacing a package reconciles its schedules without a process restart.
+
+The invocation carries the full schedule id, the actual UTC `fired_at` and the declared payload. Its response is ordinary JSON and produces no transcript. State belongs in the extension's KV or another granted host capability. Failures are logged under the scheduler component. There is no session prompt capability in this direct runtime.
+
+Extension schedules require the `scheduler` build tag and `scheduler.enable: true`, like the daemon itself. The reference package is under [`scheduled-task`](https://github.com/coddy-project/coddy-extentions/tree/main/scheduled-task); package its `manifest.json` and `backend.wasm`, enable it and start the scheduler. This mechanism also supports short-period REST polling, but it does not provide inbound sockets or the other messenger capabilities described in [Extensions](../features/extensions.md#extension-channels).
+
 ## Build
 
 - Scheduler only - `go build -tags=scheduler ./cmd/coddy`

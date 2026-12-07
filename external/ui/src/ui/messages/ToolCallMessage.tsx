@@ -260,6 +260,8 @@ const BuiltinToolCallMessage = memo(function BuiltinToolCallMessage(props: {
   resultText?: string | undefined;
   fullResultText?: string | undefined;
   resultWasTruncated?: boolean | undefined;
+  display?: unknown;
+  data?: unknown;
   /** Final todo state saved with this call, used by structured todo previews. */
   todoPlan?: TodoPlanEntry[] | undefined;
   /** Pictures the call returned (`read` on an image file, an MCP tool), previewed

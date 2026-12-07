@@ -9,6 +9,7 @@ import (
 
 	"github.com/EvilFreelancer/coddy-agent/internal/acp"
 	"github.com/EvilFreelancer/coddy-agent/internal/config"
+	"github.com/EvilFreelancer/coddy-agent/internal/extensions"
 	"github.com/EvilFreelancer/coddy-agent/internal/llm"
 )
 
@@ -358,8 +359,13 @@ func (m *Manager) validateSettingsChange(st *State, ch SettingsChange) (map[stri
 	}
 	if ch.Mode != nil {
 		v := strings.ToLower(strings.TrimSpace(*ch.Mode))
-		if !IsValidMode(v) {
-			return nil, fmt.Errorf("unknown mode %q (agent, plan, ask)", v)
+		if !IsValidMode(v) && !IsExtensionMode(v) {
+			return nil, fmt.Errorf("unknown mode %q (agent, plan, ask, or an enabled extension mode)", v)
+		}
+		if strings.Contains(v, "/") {
+			if _, ok := extensions.FindMode(m.activeCfg().Paths.Home, v); !ok {
+				return nil, fmt.Errorf("extension mode %q is not enabled", v)
+			}
 		}
 		out[SettingMode] = v
 	}

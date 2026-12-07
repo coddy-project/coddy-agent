@@ -2,6 +2,8 @@
 
 The built-in tools the model can call, their arguments, permissions and the modes that expose them. Names, argument names and permission flags are taken from the constructors under `internal/tools` and the optional packages; `internal/tools.NewRegistryFor` builds the registry from them, and `internal/agent.ToolSetForMode` in `internal/agent/toolsets.go` decides which definitions each mode sends to the model. Agent mode is unrestricted; plan and ask carry fixed allowlists, and both re-check their list at execution time so a call replayed from history cannot cross it. The reasoning behind the modes is in [Operating modes](../features/modes.md#the-three-modes); how to add a tool is in [Custom tools](../contributing/custom-tools.md).
 
+Enabled API v2 extensions add their `contributes.tools[]` to the same registry and permission gate. Their `modes` list controls access to built-in and custom modes; the mode is checked again at execution time. Structured `display`, `data` and images travel beside the model-readable `content`. See [Extensions API v2](../features/extensions.md#extensions-api-v2).
+
 ## Permissions
 
 The Permission column uses the classes the gate in `internal/agent/react.go` applies under the session's permission mode (`ask` until another is chosen, `accept_edits`, `bypass`; see [Security and trust](../operate/security.md#permission-modes-and-prompts)):

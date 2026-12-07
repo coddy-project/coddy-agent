@@ -1,4 +1,5 @@
 import type { IncomingFrame } from "./incomingStream";
+import type { ExtensionBackendEvent } from "./backendEvents";
 
 export type ExtensionEventMap = {
   tabChanged: { from: string; to: string; sessionId: string | null };
@@ -34,6 +35,11 @@ export type ExtensionCustomEvent = Readonly<{
 export type ExtensionEventType = keyof ExtensionEventMap | `ext.${string}`;
 export type EventHandle = { remove: () => void };
 export type ExtensionEventAPI = {
+  /** Server-side extension events from the shared event stream. */
+  onBackend: (
+    type: string,
+    listener: (event: ExtensionBackendEvent) => unknown,
+  ) => EventHandle;
   on: <K extends ExtensionEventType>(
     type: K,
     listener: (

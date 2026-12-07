@@ -379,18 +379,20 @@ func (a *Agent) buildToolEnv(mode, sessionDir string) *tools.Env {
 		PersistPlanDocument: func(doc plans.Document) {
 			a.state.AppendPlanDocument(doc)
 		},
-		LoadSkillBody:      a.loadSkillBody,
-		SSHConnectTimeout:  a.cfg.Tools.SSHConnectTimeout,
-		ConfigPath:         a.cfg.Paths.ConfigPath,
-		ConfigHome:         a.cfg.Paths.Home,
-		ConfigCWD:          a.cfg.Paths.CWD,
-		OutputLineLimits:   a.cfg.Tools.OutputLimits.AsMap(),
-		Background:         a.backgroundPool(sessionDir),
-		BackgroundEnabled:  a.cfg.Tools.Background.ResolvedEnabled(),
-		WebSearch:          webSearchSettings(a.cfg),
-		CanvasProjectTrust: a.cfg.Tools.Canvas.ResolvedProjectTrust(),
-		AttachImage:        a.attachToolImage,
-		ImageRefusal:       a.toolImageRefusal,
+		LoadSkillBody:       a.loadSkillBody,
+		SSHConnectTimeout:   a.cfg.Tools.SSHConnectTimeout,
+		ConfigPath:          a.cfg.Paths.ConfigPath,
+		ConfigHome:          a.cfg.Paths.Home,
+		ConfigCWD:           a.cfg.Paths.CWD,
+		OutputLineLimits:    a.cfg.Tools.OutputLimits.AsMap(),
+		Background:          a.backgroundPool(sessionDir),
+		BackgroundEnabled:   a.cfg.Tools.Background.ResolvedEnabled(),
+		WebSearch:           webSearchSettings(a.cfg),
+		CanvasProjectTrust:  a.cfg.Tools.Canvas.ResolvedProjectTrust(),
+		AttachImage:         a.attachToolImage,
+		AttachResultDisplay: a.attachToolDisplay,
+		PublishFileEdit:     a.publishFileEdit,
+		ImageRefusal:        a.toolImageRefusal,
 	}
 	if renamer, ok := a.subagentRuntime.(interface {
 		RenameSchedulerJobSession(string, string) error
@@ -411,6 +413,7 @@ func (a *Agent) buildToolEnv(mode, sessionDir string) *tools.Env {
 			}
 			a.cfg = next
 			a.registry = tools.NewRegistryForEnvironment(next, a.environment)
+			a.registerExtensionTools()
 			env.PermissionMode = effectivePermMode(a.state, next)
 			env.CommandAllowlist = append([]string(nil), next.Tools.CommandAllowlist...)
 			httpRequestEnv(env, next)

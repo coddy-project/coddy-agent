@@ -1059,6 +1059,7 @@ func (m *Manager) DeleteSessionTree(rootID string, pool *bgtask.Pool) error {
 		// id minted later could be resolved to the path this one had.
 		m.store.ForgetChildDir(n.ID)
 	}
+	m.publishExtensionSessionEvent("session.deleted", rootID)
 	return nil
 }
 

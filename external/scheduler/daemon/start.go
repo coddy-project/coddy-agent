@@ -18,7 +18,7 @@ import (
 
 // Start launches the scheduler daemon when the configuration enables it: the
 // runtime is registered with the service (so the HTTP handlers and the tools
-// reach it), the cron loop starts, and both are withdrawn when ctx ends. cfg
+// reach it), the cron and extension schedule loops start, and they are withdrawn when ctx ends. cfg
 // is read live, so a reload the manager applied is what the next tick reads;
 // what a reload cannot change in place (the limits) is the
 // supervisor's reason to start a fresh daemon.
@@ -53,6 +53,7 @@ func Start(ctx context.Context, cfg func() *config.Config, log *slog.Logger, pro
 	schedservice.SetRuntime(rt)
 	warnTimeoutCap(c, log)
 	log.Info("scheduler daemon enabled", "dir", c.SchedulerUserDir(), "project_dir", storage.ProjectDirName, "project_trust", c.Scheduler.ResolvedProjectTrust())
+	go runExtensionSchedules(ctx, cfg, log, pcwd, mgr, invokeExtensionSchedule)
 	go func() {
 		runDaemon(ctx, rt, log)
 		if schedservice.CurrentRuntime() == rt {

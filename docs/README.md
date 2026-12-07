@@ -54,7 +54,7 @@ What the agent can do and how each capability is configured.
 - [Skills](features/skills.md) - SKILL.md packs as slash commands, skills.dirs, the registries and the plugin command.
 - [Subagents](features/subagents.md) - Child conversations and attachments, parent file transfers, sibling exchange, definitions, trust and capability narrowing.
 - [Hooks](features/hooks.md) - Lifecycle hooks in Claude Code's hooks.json shape, events, matchers, the stdin payload, exit codes and JSON answers, project trust.
-- [JavaScript extensions](features/extensions.md) - Operator-installed ZIP bundles, pages and menu actions, explicit enabling, package digests and browser reloads.
+- [Extensions](features/extensions.md) - JavaScript UI and wazero backends, agent tools, custom modes, commands, mentions, host capabilities and binary assets.
 - [MCP servers](features/mcp.md) - Connecting MCP servers over stdio, streamable HTTP and SSE, mcp.json files, workspace trust, enable switches, the management API.
 - [Kimi](features/kimi.md) - Kimi Code subscription and Platform configuration, regional endpoints, CLI credentials, usage and security.
 - [Devin](features/devin.md) - Using the models of a Devin (Cognition) account - browser sign-in or the Devin CLI login, one model per family with reasoning levels mapped to its variants, where the session token comes from.

@@ -8,6 +8,8 @@ import (
 	"strings"
 
 	"github.com/EvilFreelancer/coddy-agent/external/cli/tui"
+	"github.com/EvilFreelancer/coddy-agent/internal/acp"
+	"github.com/EvilFreelancer/coddy-agent/internal/extensions"
 )
 
 // userMessage renders one submitted prompt inside a full-width background box
@@ -41,6 +43,10 @@ type assistantMessage struct {
 	answerText    string
 	hideThinking  bool
 	thinkingLabel *tui.Text
+	// messageID is the message a patch stream claimed this block for, empty
+	// while only chunks reached it. Patch streams of two message ids never
+	// share a block: their patches are computed against different bases.
+	messageID string
 }
 
 func newAssistantMessage(theme *tui.Theme, mdTheme tui.MarkdownTheme, hideThinking bool) *assistantMessage {
@@ -57,6 +63,16 @@ func (a *assistantMessage) AppendThinking(delta string) {
 func (a *assistantMessage) AppendText(delta string) {
 	a.answerText += tui.SanitizeText(delta)
 	a.rebuild()
+}
+
+func (a *assistantMessage) ApplyPatches(patches []acp.MessagePatch) error {
+	text, err := extensions.ApplyMessagePatches(a.answerText, patches)
+	if err != nil {
+		return err
+	}
+	a.answerText = tui.SanitizeText(text)
+	a.rebuild()
+	return nil
 }
 
 // SetHideThinking collapses or expands the thinking block.

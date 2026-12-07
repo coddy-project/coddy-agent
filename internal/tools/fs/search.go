@@ -20,7 +20,7 @@ const maxSearchLineBytes = 10 * 1024 * 1024
 // nativeGrepSearch is the built-in content-search engine used when no system
 // ripgrep is available. It walks regular files under root, skips binaries, and
 // emits path:line:content records up to maxResults.
-func nativeGrepSearch(ctx context.Context, root, glob, storeRoot string, matcher *regexp.Regexp, maxResults int, allowPath func(string) bool) (string, error) {
+func nativeGrepSearch(ctx context.Context, root, glob, storeRoot string, matcher *regexp.Regexp, maxResults int, allowPath func(string) bool, ignored ...map[string]bool) (string, error) {
 	var output strings.Builder
 	matchCount := 0
 	errStopSearch := errors.New("search result limit reached")
@@ -62,7 +62,7 @@ func nativeGrepSearch(ctx context.Context, root, glob, storeRoot string, matcher
 			}
 			return scanner.Err()
 		}()
-	})
+	}, ignored...)
 	if errors.Is(err, errStopSearch) {
 		err = nil
 	}
@@ -71,7 +71,7 @@ func nativeGrepSearch(ctx context.Context, root, glob, storeRoot string, matcher
 
 // nativeGlob is the built-in file-listing engine used when no system ripgrep
 // is available.
-func nativeGlob(ctx context.Context, root, pattern, storeRoot string, allowPath func(string) bool) ([]string, error) {
+func nativeGlob(ctx context.Context, root, pattern, storeRoot string, allowPath func(string) bool, ignored ...map[string]bool) ([]string, error) {
 	if err := validateSearchGlob(pattern); err != nil {
 		return nil, err
 	}
@@ -79,14 +79,18 @@ func nativeGlob(ctx context.Context, root, pattern, storeRoot string, allowPath 
 	err := walkSearchFiles(ctx, root, pattern, storeRoot, allowPath, func(filePath string) error {
 		paths = append(paths, filePath)
 		return nil
-	})
+	}, ignored...)
 	return paths, err
 }
 
 // walkSearchFiles visits regular files under root that match pattern, skipping
 // dotfiles, symlinks, and the Coddy session store. Unlike ripgrep it does not
 // honor .gitignore, so fallback results may include vendored trees.
-func walkSearchFiles(ctx context.Context, root, pattern, storeRoot string, allowPath func(string) bool, visit func(string) error) error {
+func walkSearchFiles(ctx context.Context, root, pattern, storeRoot string, allowPath func(string) bool, visit func(string) error, ignored ...map[string]bool) error {
+	ignoredDirs := map[string]bool{}
+	if len(ignored) > 0 {
+		ignoredDirs = ignored[0]
+	}
 	root = filepath.Clean(root)
 	if allowPath != nil && !allowPath(root) {
 		return nil
@@ -130,7 +134,7 @@ func walkSearchFiles(ctx context.Context, root, pattern, storeRoot string, allow
 			}
 			return nil
 		}
-		if strings.HasPrefix(entry.Name(), ".") {
+		if strings.HasPrefix(entry.Name(), ".") || entry.IsDir() && ignoredDirs[entry.Name()] {
 			if entry.IsDir() {
 				return filepath.SkipDir
 			}

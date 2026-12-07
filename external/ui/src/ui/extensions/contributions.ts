@@ -68,6 +68,8 @@ export type ExtensionToolCall = Readonly<{
   argsText: string;
   resultText: string;
   resultWasTruncated: boolean;
+  display?: unknown;
+  data?: unknown;
   permissionWaiting: boolean;
   durationMs: number | null;
   startedAtMs: number | null;

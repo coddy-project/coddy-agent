@@ -2,6 +2,7 @@ package tooling
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 
 	"github.com/EvilFreelancer/coddy-agent/internal/acp"
@@ -126,6 +127,9 @@ type Env struct {
 	ConfigHome string
 	ConfigCWD  string
 
+	// WorkspaceIgnoreDirs contains directory names contributed by enabled extensions.
+	WorkspaceIgnoreDirs map[string]bool
+
 	// ReloadConfig applies ConfigPath to the live process and current session.
 	// config_commit and config_rollback refuse to write when this hook is unavailable.
 	ReloadConfig func(ctx context.Context) (warnings []string, err error)
@@ -189,6 +193,12 @@ type Env struct {
 	// reload reaches the next search without rebuilding the tool set. Nil
 	// means the built-in defaults.
 	WebSearch *WebSearchSettings
+
+	// AttachResultDisplay stores the optional structured, UI-only part of a tool result.
+	AttachResultDisplay func(display, data json.RawMessage) error
+
+	// PublishFileEdit reports a proposed or applied edit to extension subscribers.
+	PublishFileEdit func(event, path, before, after string)
 
 	// AttachImage hands the model a picture together with the result of the
 	// running tool call: read calls it for a PNG, JPEG, GIF or WebP file. The

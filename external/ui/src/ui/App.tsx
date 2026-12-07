@@ -458,6 +458,7 @@ function toolSseShowsTruncatedPreview(u: ToolCallStatusUpdate): boolean {
 type ModelInfo = {
   id: string;
   ownedBy?: string;
+  profile?: boolean;
   maxContextTokens?: number | undefined;
   multimodal?: boolean;
   imageGeneration?: boolean;
@@ -467,6 +468,8 @@ type ModelInfo = {
   /** The toolsets[] preset the model names (models[].toolset). */
   toolset?: string;
 };
+
+const DEFAULT_PROFILE_MODES = ["agent", "plan", "ask"] as const;
 
 // SessionContextWindow is the window GET .../stats reports for a session,
 // named with the model it belongs to.
@@ -1393,6 +1396,10 @@ export function App() {
     new Map(),
   );
   const [modelInfos, setModelInfos] = useState<ModelInfo[]>([]);
+  const profileModes = useMemo(() => {
+    const modes = modelInfos.filter((row) => row.profile).map((row) => row.id);
+    return modes.length > 0 ? modes : [...DEFAULT_PROFILE_MODES];
+  }, [modelInfos]);
   /**
    * Bumped whenever the server's configuration moved: a settings save here, or a
    * `config_reloaded` event from a swap made elsewhere (the agent's `config_commit`,
@@ -3536,6 +3543,7 @@ export function App() {
         data?: Array<{
           id?: string;
           owned_by?: string;
+          profile?: boolean;
           max_context_tokens?: number;
           multimodal?: boolean;
           image_generation?: boolean;
@@ -3552,6 +3560,7 @@ export function App() {
         .map((d) => ({
           id: (d.id || "").trim(),
           ownedBy: (d.owned_by || "").trim(),
+          profile: d.profile === true,
           ...(d.max_context_tokens !== undefined
             ? { maxContextTokens: d.max_context_tokens }
             : {}),
@@ -3569,6 +3578,7 @@ export function App() {
         const m: ModelInfo = {
           id: d.id,
           ownedBy: d.ownedBy,
+          profile: d.profile,
           multimodal: d.multimodal,
           imageGeneration: d.imageGeneration,
           reasoningLevels: d.reasoningLevels,
@@ -6426,7 +6436,7 @@ export function App() {
       // The "@" mentions of the text are resolved by the server, when the
       // message is sent (internal/session/mentions.go): one grammar for
       // every surface, so nothing is derived here but the recent picks.
-      const profileModel = (PROFILE_MODES as readonly string[]).includes(mode);
+      const profileModel = profileModes.includes(mode);
       if (profileModel) {
         const wk = sid.trim() || WORKSPACE_AT_RECENTS_NO_SESSION_KEY;
         for (const a of extractAtFileAttachments(text)) {
@@ -9202,7 +9212,7 @@ export function App() {
               }
             }}
             mode={mode}
-            modes={[...PROFILE_MODES]}
+            modes={profileModes}
             {...(llmModelIds.length > 0
               ? {
                   llmModels: llmModelIds,

@@ -38,6 +38,24 @@ func IsValidMode(mode string) bool {
 	return false
 }
 
+func IsExtensionMode(mode string) bool {
+	parts := strings.Split(mode, "/")
+	return len(parts) == 2 && validExtensionModeSegment(parts[0]) && validExtensionModeSegment(parts[1])
+}
+
+func validExtensionModeSegment(value string) bool {
+	if value == "" {
+		return false
+	}
+	for i, r := range value {
+		if r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '-' && i > 0 {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
 // State holds the complete state of a session.
 type State struct {
 	mu               sync.RWMutex

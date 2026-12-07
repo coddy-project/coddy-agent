@@ -19,6 +19,7 @@ import (
 
 	"github.com/EvilFreelancer/coddy-agent/internal/acp"
 	"github.com/EvilFreelancer/coddy-agent/internal/config"
+	"github.com/EvilFreelancer/coddy-agent/internal/extensions"
 	"github.com/EvilFreelancer/coddy-agent/internal/hooks"
 	"github.com/EvilFreelancer/coddy-agent/internal/llm"
 	"github.com/EvilFreelancer/coddy-agent/internal/logger"
@@ -106,6 +107,7 @@ type Agent struct {
 	workspaceSwitcher    func(context.Context, string) error
 	workspaceContextCWD  string
 	workspaceContextText string
+	messageTransforms    *extensionMessageStream
 	// stepAgentTools are the tool calls the agent behind an acp model ran
 	// during the provider call under way (agent_tools.go); what persists that
 	// call's answer keeps them.
@@ -132,7 +134,9 @@ type Agent struct {
 	currentToolCallID string
 	// callImages are the pictures the running tool call handed the model
 	// (Env.AttachImage, tool_images.go); they ride on that call's result.
-	callImages []llm.ImagePart
+	callImages  []llm.ImagePart
+	callDisplay json.RawMessage
+	callData    json.RawMessage
 	// offer is what the tools of the request being worked on were offered
 	// for (toolsets.go): the model of the turn's transport and its row's
 	// lists, made again only when the loop builds a transport for another
@@ -198,6 +202,7 @@ func NewAgent(cfg *config.Config, state SessionState, server acp.UpdateSender, l
 		environment:     environment,
 		providerFactory: llm.NewProvider,
 	}
+	a.registerExtensionTools()
 	if st := sessionStatePtr(state); st != nil {
 		a.subagent = st.Subagent()
 	}
@@ -271,6 +276,28 @@ func (a *Agent) Run(ctx context.Context, prompt []acp.ContentBlock) (turnStop st
 	ctx, finishStatistics := a.beginStatistics(ctx)
 	defer finishStatistics()
 	mode := a.state.EffectiveMode()
+	stream, err := newExtensionMessageStream(ctx, a.extensionHome(), a.state.GetID(), a.state.GetCWD(), mode, a.server, a.log)
+	if err != nil && a.log != nil {
+		a.log.Warn("extension streaming transformers are unavailable", "error", err)
+	}
+	a.messageTransforms = stream
+	defer func() {
+		if stream != nil {
+			_ = stream.Close(context.Background())
+		}
+		a.messageTransforms = nil
+		// The turn's extension events dispatch on their own goroutines; wait
+		// them out before the turn reports done, so no store access (and no
+		// event.notify call) outlives the work that produced the event.
+		extensions.EventBusForHome(a.extensionHome()).WaitDispatch()
+	}()
+	a.publishExtensionEvent("turn.started", map[string]any{"session_id": a.state.GetID(), "mode": mode})
+	defer func() {
+		a.publishExtensionEvent("turn.ended", map[string]any{"session_id": a.state.GetID(), "stop_reason": turnStop, "error": turnErr != nil})
+		if turnStop == string(acp.StopReasonCancelled) {
+			a.publishExtensionEvent("turn.cancelled", map[string]any{"session_id": a.state.GetID()})
+		}
+	}()
 	// Hook definitions are re-read for every turn.
 	a.resetHooks()
 	hasTurnEnd := a.hooksFor(mode) != nil && a.hooksFor(mode).HasHandlers(hooks.EventTurnEnd)
@@ -293,6 +320,7 @@ func (a *Agent) Run(ctx context.Context, prompt []acp.ContentBlock) (turnStop st
 
 	// Build the user message from prompt content blocks.
 	userText := contentBlocksToText(prompt)
+	a.publishExtensionEvent("message.user_received", map[string]any{"session_id": a.state.GetID(), "bytes": len(userText)})
 
 	if queued, batch := session.TakeQueuedPromptBatch(ctx, a.state.GetID()); batch {
 		if !session.BeginQueuedPromptRead(ctx, a.state.GetID()) {
@@ -330,6 +358,9 @@ func (a *Agent) Run(ctx context.Context, prompt []acp.ContentBlock) (turnStop st
 			// checkout and a worktree, as worktree_open and worktree_exit do.
 			if c, ok := parseWorktreeCommand(typed); ok {
 				return a.runWorktreeCommand(ctx, c, userText)
+			}
+			if handled, stop, err := a.runExtensionCommand(ctx, typed, userText); handled {
+				return stop, err
 			}
 		}
 		// The bodies of the skills the prompt invokes as /name, and the rules its
@@ -491,20 +522,23 @@ func (a *Agent) Run(ctx context.Context, prompt []acp.ContentBlock) (turnStop st
 		PersistPlanDocument: func(doc plans.Document) {
 			a.state.AppendPlanDocument(doc)
 		},
-		SSHConnectTimeout:  a.cfg.Tools.SSHConnectTimeout,
-		LoadSkillBody:      a.loadSkillBody,
-		ConfigPath:         a.cfg.Paths.ConfigPath,
-		ConfigHome:         a.cfg.Paths.Home,
-		ConfigCWD:          a.cfg.Paths.CWD,
-		OutputLineLimits:   a.cfg.Tools.OutputLimits.AsMap(),
-		Background:         a.backgroundPool(sd),
-		BackgroundEnabled:  a.cfg.Tools.Background.ResolvedEnabled(),
-		WebSearch:          webSearchSettings(a.cfg),
-		PreviewServer:      previewServerSettings(a.cfg),
-		PreviewPublish:     previewPublishSettings(a.cfg),
-		CanvasProjectTrust: a.cfg.Tools.Canvas.ResolvedProjectTrust(),
-		AttachImage:        a.attachToolImage,
-		ImageRefusal:       a.toolImageRefusal,
+		SSHConnectTimeout:   a.cfg.Tools.SSHConnectTimeout,
+		LoadSkillBody:       a.loadSkillBody,
+		ConfigPath:          a.cfg.Paths.ConfigPath,
+		ConfigHome:          a.cfg.Paths.Home,
+		ConfigCWD:           a.cfg.Paths.CWD,
+		WorkspaceIgnoreDirs: extensions.WorkspaceIgnoreDirs(a.extensionHome()),
+		OutputLineLimits:    a.cfg.Tools.OutputLimits.AsMap(),
+		Background:          a.backgroundPool(sd),
+		BackgroundEnabled:   a.cfg.Tools.Background.ResolvedEnabled(),
+		WebSearch:           webSearchSettings(a.cfg),
+		PreviewServer:       previewServerSettings(a.cfg),
+		PreviewPublish:      previewPublishSettings(a.cfg),
+		CanvasProjectTrust:  a.cfg.Tools.Canvas.ResolvedProjectTrust(),
+		AttachImage:         a.attachToolImage,
+		AttachResultDisplay: a.attachToolDisplay,
+		PublishFileEdit:     a.publishFileEdit,
+		ImageRefusal:        a.toolImageRefusal,
 	}
 	httpRequestEnv(toolEnv, a.cfg)
 	a.wireWorkspaceTool(toolEnv)
@@ -520,6 +554,7 @@ func (a *Agent) Run(ctx context.Context, prompt []acp.ContentBlock) (turnStop st
 			}
 			a.cfg = next
 			a.registry = tools.NewRegistryForEnvironment(next, a.environment)
+			a.registerExtensionTools()
 			return warnings, nil
 		}
 	}
@@ -689,8 +724,9 @@ const maxSettingsRetakes = 3
 // provider failure cut off: the text the user watched stream in and its
 // reasoning, without tool calls, which never finished, under the model that
 // wrote it. It reports whether any answer text was kept, which is what the
-// model is then asked to continue.
-func (a *Agent) keepInterruptedAnswer(model, text, reasoning string, clockStart, clockEnd time.Time) bool {
+// model is then asked to continue. messageID is the id the step streamed the
+// text under (see addAssistantMessage).
+func (a *Agent) keepInterruptedAnswer(model, text, reasoning string, clockStart, clockEnd time.Time, messageID string) bool {
 	reasonTrim := strings.TrimSpace(reasoning)
 	agentTools := a.agentToolsOfStep()
 	if strings.TrimSpace(text) == "" && reasonTrim == "" && len(agentTools) == 0 {
@@ -722,7 +758,7 @@ func (a *Agent) keepInterruptedAnswer(model, text, reasoning string, clockStart,
 		Model:      model,
 		CreatedAt:  time.Now().UTC().Format(time.RFC3339),
 		AgentTools: agentTools,
-	})
+	}, messageID)
 	a.refreshConversationContextUsage(true)
 	return strings.TrimSpace(text) != ""
 }
@@ -1108,7 +1144,7 @@ func (a *Agent) runReActLoop(
 			sys = a.buildSystemPromptParts(mode, activeSkills, toolDefs)
 			messages[0].Content = sys.Content
 		}
-		turnCtx := a.buildTurnContext(sys)
+		turnCtx := a.buildTurnContext(sys, ctx)
 
 		// Tool results can grow the context mid-turn; compact between LLM calls
 		// when the refreshed estimate crossed the threshold. Run already checked
@@ -1125,7 +1161,7 @@ func (a *Agent) runReActLoop(
 			sys = a.buildSystemPromptParts(mode, activeSkills, toolDefs)
 			messages = a.buildMessages(sys.Content)
 			messages = restoreRecoveries(messages, standing)
-			turnCtx = a.buildTurnContext(sys)
+			turnCtx = a.buildTurnContext(sys, ctx)
 			// The rebuilt estimate above was taken without the block; the call
 			// below sends it, so the accounting has to see it too.
 			contextStart = latency.clock()
@@ -1153,6 +1189,7 @@ func (a *Agent) runReActLoop(
 		// call. A provider that fails mid-stream returns no response, so this
 		// is what the transcript keeps of what the user already watched.
 		var answerBuf strings.Builder
+		firstTextAnnounced := false
 
 		reasonClockStart := time.Time{}
 		reasonClockEnd := time.Time{}
@@ -1177,6 +1214,7 @@ func (a *Agent) runReActLoop(
 		// start of the next message, which is exactly the boundary between two
 		// model calls divided by their tool calls.
 		callMessageID := acp.MessageID(len(a.state.GetMessages()))
+		a.publishExtensionEvent("step.started", map[string]any{"session_id": sessionID, "step": turn + 1, "message_id": callMessageID})
 
 		// Cancel the stream if no tokens arrive within the configured window
 		// (agent.llm_first_token_timeout_ms, default 90 s; the API hang guard). A model
@@ -1244,11 +1282,20 @@ func (a *Agent) runReActLoop(
 				maybeMarkReasonEnd(now)
 			}
 			a.progress.streamed(delta, now)
-			_ = a.server.SendSessionUpdate(sessionID, acp.MessageChunkUpdate{
-				SessionUpdate: acp.UpdateTypeAgentMessageChunk,
-				Content:       acp.ContentBlock{Type: acp.ContentTypeText, Text: delta},
-				MessageID:     callMessageID,
-			})
+			if delta != "" && !firstTextAnnounced {
+				firstTextAnnounced = true
+				a.publishExtensionEvent("turn.first_answer", map[string]any{"session_id": sessionID, "mode": mode})
+				a.publishExtensionEvent("message.assistant_started", map[string]any{"session_id": sessionID, "message_id": callMessageID})
+			}
+			if a.messageTransforms != nil {
+				a.messageTransforms.Delta(ctx, callMessageID, delta)
+			} else {
+				_ = a.server.SendSessionUpdate(sessionID, acp.MessageChunkUpdate{
+					SessionUpdate: acp.UpdateTypeAgentMessageChunk,
+					Content:       acp.ContentBlock{Type: acp.ContentTypeText, Text: delta},
+					MessageID:     callMessageID,
+				})
+			}
 		}
 
 		// Prune superseded read, grep and listing (glob, print_tree, websearch,
@@ -1557,7 +1604,7 @@ func (a *Agent) runReActLoop(
 		// user Stop. A real cancellation racing the guard wins: the user asked to stop,
 		// so the turn must not be re-prompted.
 		if loopAbort != loopAbortNone && !imageGeneration && len(generatedParts) == 0 && ctx.Err() == nil && !a.state.IsUserCancelledTurn() {
-			a.persistLoopAbortedMessage(transport.model, response, &reasoningBuf, reasonClockStart, reasonClockEnd, streamRepeatCycles)
+			a.persistLoopAbortedMessage(transport.model, response, &reasoningBuf, reasonClockStart, reasonClockEnd, streamRepeatCycles, callMessageID)
 			if loopNudges >= loopNudgeBudget {
 				return string(acp.StopReasonRefused), loopAbortError(loopAbort)
 			}
@@ -1624,7 +1671,7 @@ func (a *Agent) runReActLoop(
 			if response != nil && (len(generatedParts) > 0 || strings.TrimSpace(response.Content) != "") {
 				a.addAssistantMessage(llm.Message{Role: llm.RoleAssistant, Content: response.Content,
 					ImageParts: generatedParts, Reasoning: response.Reasoning, Model: transport.model,
-					CreatedAt: time.Now().UTC().Format(time.RFC3339)})
+					CreatedAt: time.Now().UTC().Format(time.RFC3339)}, callMessageID)
 			}
 			if errors.Is(streamErr, context.Canceled) {
 				return string(acp.StopReasonCancelled), nil
@@ -1634,7 +1681,7 @@ func (a *Agent) runReActLoop(
 
 		if streamErr != nil {
 			if malformed != nil {
-				if a.keepInterruptedAnswer(transport.model, answerBuf.String(), reasoningBuf.String(), reasonClockStart, reasonClockEnd) {
+				if a.keepInterruptedAnswer(transport.model, answerBuf.String(), reasoningBuf.String(), reasonClockStart, reasonClockEnd, callMessageID) {
 					messages = append(messages, keptAnswerOf(a.state.GetMessages()))
 					standing = nil
 				}
@@ -1688,7 +1735,7 @@ func (a *Agent) runReActLoop(
 				ctx.Err() == nil && !a.state.IsUserCancelledTurn() && turn+1 < maxTurns &&
 				llm.IsTransientProviderError(streamErr) {
 				providerRecoveries++
-				kept := a.keepInterruptedAnswer(transport.model, answerBuf.String(), reasoningBuf.String(), reasonClockStart, reasonClockEnd)
+				kept := a.keepInterruptedAnswer(transport.model, answerBuf.String(), reasoningBuf.String(), reasonClockStart, reasonClockEnd, callMessageID)
 				delay := providerRecoveryDelay(a.cfg.Agent.LLMRetryBaseMS, providerRecoveries, streamErr)
 				a.log.Warn("provider failed mid-turn; running the step again after a pause",
 					"error", streamErr, "delay", delay, "recovery", providerRecoveries, "budget", recoveryBudget, "kept_partial_answer", kept)
@@ -1776,8 +1823,8 @@ func (a *Agent) runReActLoop(
 						CreatedAt:           time.Now().UTC().Format(time.RFC3339),
 						AgentTools:          agentToolsKept,
 					}
+					assistantMsg = a.addAssistantMessage(assistantMsg, callMessageID)
 					messages = append(messages, assistantMsg)
-					a.addAssistantMessage(assistantMsg)
 					if hasTools {
 						// The response never reached the execution loop, so every
 						// announced call is still unstarted. Keep the assistant
@@ -1990,8 +2037,9 @@ func (a *Agent) runReActLoop(
 			CreatedAt:           time.Now().UTC().Format(time.RFC3339),
 			AgentTools:          agentTools.stored(),
 		}
+		assistantMsg = a.addAssistantMessage(assistantMsg, callMessageID)
 		messages = append(messages, assistantMsg)
-		a.addAssistantMessage(assistantMsg)
+		a.publishExtensionEvent("step.completed", map[string]any{"session_id": sessionID, "step": turn + 1, "message_id": callMessageID})
 		if stored := a.state.GetMessages(); len(stored) > 0 {
 			if markers := session.ArtifactMarkers(stored[len(stored)-1].Artifacts); markers != "" {
 				_ = a.server.SendSessionUpdate(sessionID, acp.MessageChunkUpdate{
@@ -2227,7 +2275,7 @@ func (a *Agent) runReActLoop(
 		if toolEnv.ContextCompacted {
 			toolEnv.ContextCompacted = false
 			messages = a.buildMessages(sys.Content)
-			turnCtx = a.buildTurnContext(sys)
+			turnCtx = a.buildTurnContext(sys, ctx)
 			a.refreshContextBreakdown(sys, turnCtx)
 		}
 		if toolEnv.WorkspaceChanged {
@@ -2235,7 +2283,7 @@ func (a *Agent) runReActLoop(
 			toolDefs = a.currentToolDefinitions(mode)
 			sys = a.buildSystemPromptParts(mode, activeSkills, toolDefs)
 			messages = a.buildMessages(sys.Content)
-			turnCtx = a.buildTurnContext(sys)
+			turnCtx = a.buildTurnContext(sys, ctx)
 			a.refreshContextBreakdown(sys, turnCtx)
 			toolEnv.WorkspaceChanged = false
 		}
@@ -2361,6 +2409,7 @@ func (a *Agent) persistLoopAbortedMessage(
 	reasoningBuf *strings.Builder,
 	reasonClockStart, reasonClockEnd time.Time,
 	minCycles int,
+	messageID string,
 ) {
 	content := ""
 	var toolCalls []llm.ToolCall
@@ -2412,7 +2461,7 @@ func (a *Agent) persistLoopAbortedMessage(
 		CreatedAt:           time.Now().UTC().Format(time.RFC3339),
 		AgentTools:          agentTools,
 	}
-	a.addAssistantMessage(msg)
+	a.addAssistantMessage(msg, messageID)
 	if len(toolCalls) > 0 {
 		a.recordSkippedToolCalls(nil, toolCalls, toolCallInterruptedResult)
 	}
@@ -2467,7 +2516,7 @@ func (a *Agent) persistSkippedToolCallResults(calls []llm.ToolCall, reason strin
 		if err := session.WriteToolCallResult(sessionDir, tc.ID, reason); err != nil && a.log != nil {
 			a.log.Error("failed to persist skipped tool result", "tool_call_id", tc.ID, "error", err)
 		}
-		if err := session.MarkToolCallFinished(sessionDir, tc.ID, tc.Name, session.ToolKind(tc.Name), "cancelled"); err != nil && a.log != nil {
+		if err := session.MarkToolCallFinished(sessionDir, tc.ID, tc.Name, a.toolKind(tc.Name), "cancelled"); err != nil && a.log != nil {
 			a.log.Error("failed to persist skipped tool metadata", "tool_call_id", tc.ID, "error", err)
 		}
 	}
@@ -2490,8 +2539,20 @@ func loopAbortError(c loopAbortChannel) error {
 	return &session.LoopStopError{Msg: "stopped: the model kept repeating the same output instead of finishing the task"}
 }
 
+// updateSender is the nil-safe view of the session update surface. Tests and
+// server-side extension invocations may run without an interactive client;
+// that absence must refuse permission prompts, not panic or be patched into
+// the agent permanently.
+func (a *Agent) updateSender() acp.UpdateSender {
+	if a.server != nil {
+		return a.server
+	}
+	return extensionUnavailableSender{}
+}
+
 // executeToolCall runs a single tool call and reports updates to the client.
 func (a *Agent) executeToolCall(ctx context.Context, tc llm.ToolCall, env *tools.Env, mode, sessionID string, skipPermission bool) (string, error) {
+	a.publishExtensionEvent("tool.started", map[string]any{"session_id": sessionID, "name": tc.Name, "call_id": tc.ID})
 	noteRequestToolDispatch(ctx)
 	// The permission mode is read on every call, not once per turn: the
 	// operator may have switched the session to bypass from the previous
@@ -2522,6 +2583,8 @@ func (a *Agent) executeToolCall(ctx context.Context, tc llm.ToolCall, env *tools
 	env.ToolCallID = strings.TrimSpace(tc.ID)
 	a.currentToolCallID = env.ToolCallID
 	a.callImages = nil
+	a.callDisplay = nil
+	a.callData = nil
 	defer func() {
 		env.ToolCallID = ""
 		a.currentToolCallID = ""
@@ -2541,12 +2604,12 @@ func (a *Agent) executeToolCall(ctx context.Context, tc llm.ToolCall, env *tools
 	// any prompt instead of leaving a resume nothing trustworthy to run.
 	var argsPersistErr error
 	if sessionDir != "" && strings.TrimSpace(tc.ID) != "" {
-		_ = session.MarkToolCallStarted(sessionDir, tc.ID, tc.Name, session.ToolKind(tc.Name), "in_progress")
+		_ = session.MarkToolCallStarted(sessionDir, tc.ID, tc.Name, a.toolKind(tc.Name), "in_progress")
 		argsPersistErr = session.WriteToolCallArgs(sessionDir, tc.ID, tc.InputJSON)
 	}
 
 	// Mark as in_progress, include raw InputJSON so connected clients can show args.
-	_ = a.server.SendSessionUpdate(sessionID, acp.ToolCallStatusUpdate{
+	_ = a.updateSender().SendSessionUpdate(sessionID, acp.ToolCallStatusUpdate{
 		SessionUpdate: acp.UpdateTypeToolCallUpdate,
 		ToolCallID:    tc.ID,
 		Status:        "in_progress",
@@ -2615,7 +2678,7 @@ func (a *Agent) executeToolCall(ctx context.Context, tc llm.ToolCall, env *tools
 			if sessionDir != "" && strings.TrimSpace(tc.ID) != "" {
 				argsPersistErr = session.WriteToolCallArgs(sessionDir, tc.ID, tc.InputJSON)
 			}
-			_ = a.server.SendSessionUpdate(sessionID, acp.ToolCallStatusUpdate{
+			_ = a.updateSender().SendSessionUpdate(sessionID, acp.ToolCallStatusUpdate{
 				SessionUpdate: acp.UpdateTypeToolCallUpdate,
 				ToolCallID:    tc.ID,
 				Status:        "in_progress",
@@ -2767,6 +2830,7 @@ func (a *Agent) executeToolCall(ctx context.Context, tc llm.ToolCall, env *tools
 		// Notification hooks learn that a prompt is about to wait for the
 		// operator (a chat ping, a desktop notification); they cannot answer it.
 		a.runNotificationHooks(ctx, mode, hookNotificationPermissionPrompt, tc, promptBody)
+		a.publishExtensionEvent("permission.requested", map[string]any{"session_id": sessionID, "name": tc.Name, "call_id": tc.ID, "forced": forced})
 		// The mode this prompt is asked under: the session's, or ask when the
 		// prompt is forced - a sender must not wave that one through.
 		askedUnder := env.PermissionMode
@@ -2776,13 +2840,13 @@ func (a *Agent) executeToolCall(ctx context.Context, tc llm.ToolCall, env *tools
 		answered := waitingFor(&pendingPermissions)
 		defer answered()
 		resumeStatistics := statistics.Pause(ctx)
-		permResult, err := a.server.RequestPermission(ctx, acp.PermissionRequestParams{
+		permResult, err := a.updateSender().RequestPermission(ctx, acp.PermissionRequestParams{
 			SessionID: sessionID,
 			ToolCall: acp.PermissionToolCall{
 				ToolCallID: tc.ID,
 				Title:      fmt.Sprintf("Run: %s", tc.Name),
 				Name:       tc.Name,
-				Kind:       session.ToolKind(tc.Name),
+				Kind:       a.toolKind(tc.Name),
 				Status:     "pending",
 				Content: []acp.ToolCallResultItem{
 					{Type: "content", Content: acp.ContentBlock{Type: "text", Text: promptBody}},
@@ -2798,6 +2862,8 @@ func (a *Agent) executeToolCall(ctx context.Context, tc llm.ToolCall, env *tools
 		})
 		answered()
 		resumeStatistics()
+		a.publishExtensionEvent("permission.answered", map[string]any{"session_id": sessionID, "name": tc.Name, "call_id": tc.ID, "answered": err == nil && permResult != nil})
+		a.publishExtensionEvent("tool.updated", map[string]any{"session_id": sessionID, "name": tc.Name, "call_id": tc.ID, "status": "permission_answered"})
 
 		if err == nil && safetyRefusal != "" && (permResult == nil || permResult.Outcome == permission.OutcomeCancelled) {
 			// Nobody answered the check's prompt: its verdict is the call's
@@ -2816,7 +2882,7 @@ func (a *Agent) executeToolCall(ctx context.Context, tc llm.ToolCall, env *tools
 			if err != nil {
 				outcome = ""
 			}
-			_ = a.server.SendSessionUpdate(sessionID, acp.ToolCallStatusUpdate{
+			_ = a.updateSender().SendSessionUpdate(sessionID, acp.ToolCallStatusUpdate{
 				SessionUpdate: acp.UpdateTypeToolCallUpdate,
 				ToolCallID:    tc.ID,
 				Status:        "cancelled",
@@ -2882,11 +2948,15 @@ func (a *Agent) executeToolCall(ctx context.Context, tc llm.ToolCall, env *tools
 		answered := func() {}
 		if tc.Name == "question" {
 			a.runQuestionHooks(ctx, mode, tc)
+			a.publishExtensionEvent("question.asked", map[string]any{"session_id": sessionID, "call_id": tc.ID})
 			answered = waitingFor(&pendingQuestions)
 			defer answered()
 		}
 		result, execErr = a.registry.Execute(ctx, tc.Name, tc.InputJSON, env)
 		answered()
+		if tc.Name == "question" {
+			a.publishExtensionEvent("question.answered", map[string]any{"session_id": sessionID, "call_id": tc.ID, "answered": execErr == nil})
+		}
 	}
 	ranFor = time.Since(started)
 	outcome = ToolOutcomeOK
@@ -2960,7 +3030,10 @@ func (a *Agent) finishToolCall(sessionDir, sessionID string, tc llm.ToolCall, re
 			finalText = fmt.Sprintf("error: %v", execErr)
 		}
 		_ = session.WriteToolCallResult(sessionDir, tc.ID, finalText)
-		_ = session.MarkToolCallFinished(sessionDir, tc.ID, tc.Name, session.ToolKind(tc.Name), status)
+		_ = session.MarkToolCallFinished(sessionDir, tc.ID, tc.Name, a.toolKind(tc.Name), status)
+		if len(a.callDisplay)+len(a.callData) > 0 {
+			_ = session.WriteToolCallDisplay(sessionDir, tc.ID, a.callDisplay, a.callData)
+		}
 		if len(todoPlanSnapshot) > 0 {
 			_ = session.WriteToolCallPlanSnapshot(sessionDir, tc.ID, todoPlanSnapshot)
 		}
@@ -3003,6 +3076,8 @@ func (a *Agent) finishToolCall(sessionDir, sessionID string, tc llm.ToolCall, re
 		previewMeta = session.ToolImagesMeta(previewMeta, toolImagesForSurfaces(sessionID, a.callImages))
 	}
 
+	previewMeta = toolDisplayMeta(previewMeta, a.callDisplay, a.callData)
+
 	// The digest of the whole result, not of the preview the update carries:
 	// the session supervisor tells a repeated call that returned the same
 	// thing from one whose output changed past the preview's lines.
@@ -3018,7 +3093,8 @@ func (a *Agent) finishToolCall(sessionDir, sessionID string, tc llm.ToolCall, re
 		coddyMeta[session.ToolResultDigestMetaKey] = session.ToolResultDigest(payload)
 	}
 
-	_ = a.server.SendSessionUpdate(sessionID, acp.ToolCallStatusUpdate{
+	a.publishExtensionEvent("tool.finished", map[string]any{"session_id": sessionID, "name": tc.Name, "call_id": tc.ID, "status": status})
+	_ = a.updateSender().SendSessionUpdate(sessionID, acp.ToolCallStatusUpdate{
 		SessionUpdate: acp.UpdateTypeToolCallUpdate,
 		ToolCallID:    tc.ID,
 		Status:        status,
@@ -3157,7 +3233,6 @@ func (a *Agent) sessionToolDefinitions(mode string) []llm.ToolDefinition {
 // inheritableToolDefinitions includes child-only tools in the spawn candidates;
 // mode, registry and definition restrictions still apply.
 func (a *Agent) inheritableToolDefinitions(mode string) []llm.ToolDefinition {
-	toolSet := ToolSetForMode(mode)
 	available := a.registry.AllToolDefinitions()
 	if a.configReloader == nil {
 		// Without a runtime reloader the staged config flow cannot commit, so
@@ -3172,7 +3247,7 @@ func (a *Agent) inheritableToolDefinitions(mode string) []llm.ToolDefinition {
 		}
 		available = filtered
 	}
-	defs := FilterToolDefinitions(available, toolSet)
+	defs := a.modeToolDefinitions(mode, available)
 	if a.workspaceSwitcher == nil || a.subagent != nil {
 		filtered := defs[:0]
 		for _, def := range defs {
@@ -3191,7 +3266,7 @@ func (a *Agent) inheritableToolDefinitions(mode string) []llm.ToolDefinition {
 		}
 		defs = filtered
 	}
-	if modeOffersMCP(mode) {
+	if a.modeAllowsMCP(mode) {
 		defs = append(defs, mcpToolDefinitions(a.state.GetMCPClients(), a.state.GetMCPToolFilter())...)
 	}
 	if a.subagent != nil {

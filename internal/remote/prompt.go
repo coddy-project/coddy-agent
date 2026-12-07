@@ -335,6 +335,12 @@ func (t *turnStream) onFrame(f sseFrame) error {
 			u.SessionUpdate = acp.UpdateTypeGoalTurn
 			_ = t.sender.SendSessionUpdate(t.sessionID, u)
 		}
+	case "message_patch":
+		var u acp.MessagePatchUpdate
+		if json.Unmarshal([]byte(f.data), &u) == nil {
+			u.SessionUpdate = acp.UpdateTypeMessagePatch
+			_ = t.sender.SendSessionUpdate(t.sessionID, u)
+		}
 	case "available_commands":
 		var u acp.AvailableCommandsUpdate
 		if json.Unmarshal([]byte(f.data), &u) == nil {

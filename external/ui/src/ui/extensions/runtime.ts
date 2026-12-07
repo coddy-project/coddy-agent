@@ -48,6 +48,9 @@ import { ExtensionI18n, type ExtensionI18nAPI } from "./extensionI18n";
 import { extensionHost, type ExtensionHostAPI } from "./hostChannel";
 import { extensionConfig, type ExtensionConfigAPI } from "./configApi";
 import { extensionSessions, type ExtensionSessionsAPI } from "./sessions";
+import { extensionActions } from "./actions";
+import type { ExtensionToolsAPI, ExtensionQuestionsAPI } from "./actions";
+import { onBackendEvent } from "./backendEvents";
 import { composerBridge } from "./composerBridge";
 import { extensionTasks, type ExtensionTasksAPI } from "./tasks";
 import { extensionModels, type ExtensionModelsAPI } from "./models";
@@ -108,6 +111,7 @@ export type ExtensionEntry = {
    * the declaration is the vocabulary a later phase enforces. */
   permissions?: readonly string[];
   required_features?: readonly string[];
+  backend?: { type: string; entry: string; abi: number };
   engines?: { coddy?: string };
   ui: { entry: string; styles?: string[]; compat_styles?: string[] };
 };
@@ -130,7 +134,10 @@ export type ExtensionAPI = {
   id: string;
   signal: AbortSignal;
   React: typeof React;
-  assets: { text: (path: string) => Promise<string> };
+  assets: {
+    text: (path: string) => Promise<string>;
+    bytes: (path: string) => Promise<ArrayBuffer>;
+  };
   net: ExtensionNetwork;
   events: ExtensionEventAPI;
   theme: ExtensionThemeAPI;
@@ -139,6 +146,8 @@ export type ExtensionAPI = {
   host: ExtensionHostAPI;
   config: ExtensionConfigAPI;
   sessions: ExtensionSessionsAPI;
+  tools: ExtensionToolsAPI;
+  questions: ExtensionQuestionsAPI;
   /** Where the app is and where an extension may take it. */
   nav: ExtensionNavAPI;
   /** What the chat is doing now: the data a status line draws from. */
@@ -549,6 +558,7 @@ export class ExtensionRuntime {
     );
   }
   private async activate(entry: ExtensionEntry) {
+    if (!entry.ui.entry) return;
     // A new attempt replaces the report of the previous one as it starts, so
     // one that succeeds leaves no stale failure on the card. Nothing else has
     // reported for this owner yet: the extension has no registration alive.
@@ -650,6 +660,7 @@ export class ExtensionRuntime {
     };
     // An open surface leaves the snapshot with its handle, its lifetime or
     // the extension's; the host runs the mount cleanup as it unmounts.
+    const actions = extensionActions(entry.id, entry.sha256, controller.signal);
     const dropSurface = (list: "modals" | "overlays", key: string) => {
       this.publish({
         [list]: this.state[list].filter((r) => r.key !== key),
@@ -660,11 +671,23 @@ export class ExtensionRuntime {
       id: entry.id,
       signal: controller.signal,
       React,
-      assets: { text: assetText },
+      assets: { text: assetText, bytes: assetBytes },
       net: extensionNetwork(entry.id, entry.sha256, controller.signal),
       events: {
         on: (type, listener) =>
           this.events.on(entry.id, controller.signal, type, listener),
+        onBackend: (type, listener) => {
+          if (!entry.permissions?.includes("events.read"))
+            throw new Error("Backend events need the events.read scope");
+          return onBackendEvent(
+            entry.id,
+            controller.signal,
+            type,
+            listener,
+            undefined,
+            (owner, message) => this.reportError(owner, message),
+          );
+        },
       },
       theme: this.themes.api(entry.id, controller.signal),
       settings: extensionSettings(
@@ -747,7 +770,12 @@ export class ExtensionRuntime {
       ),
       i18n: this.i18n.api(entry.id, controller.signal),
       config: extensionConfig(entry.id, entry.sha256, controller.signal),
-      sessions: extensionSessions(controller.signal),
+      sessions: extensionSessions(controller.signal, {
+        owner: entry.id,
+        sha256: entry.sha256,
+      }),
+      tools: actions.tools,
+      questions: actions.questions,
       nav: extensionNav(),
       chat: {
         status: () => chatBridge.current(),

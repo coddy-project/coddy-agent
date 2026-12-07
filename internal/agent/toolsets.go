@@ -390,7 +390,7 @@ func (a *Agent) toolCallRefused(mode, name string) (string, bool) {
 	if isSiblingTool(name) && (!a.canUseSiblingTools() || !toolsetAllows(a.activeToolset(), session.SubagentPeersToolName)) {
 		return fmt.Sprintf(session.ToolResultSubagentToolFormat, name), true
 	}
-	if refusal, refused := toolCallRefusedByMode(mode, name); refused {
+	if refusal, refused := a.refuseByMode(mode, name); refused {
 		return refusal, true
 	}
 	return a.toolCallRefusedByToolset(name)

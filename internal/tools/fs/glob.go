@@ -79,6 +79,14 @@ func executeGlob(ctx context.Context, argsJSON string, env *tooling.Env) (string
 	}
 
 	rgArgs := []string{"--files", "--glob", pattern}
+	ignoreNames := make([]string, 0, len(env.WorkspaceIgnoreDirs))
+	for name := range env.WorkspaceIgnoreDirs {
+		ignoreNames = append(ignoreNames, name)
+	}
+	sort.Strings(ignoreNames)
+	for _, name := range ignoreNames {
+		rgArgs = append(rgArgs, "--glob", rgIgnoreDirGlob(name))
+	}
 	// A confined turn does not follow a link out of its working directory.
 	if !env.Confined {
 		rgArgs = append(rgArgs, "--follow")
@@ -101,7 +109,7 @@ func executeGlob(ctx context.Context, argsJSON string, env *tooling.Env) (string
 				return "", fmt.Errorf("glob: %s", stderr.String())
 			}
 			// Fall through to the built-in walker if rg disappeared after lookup.
-			paths, err = nativeGlob(ctx, searchPath, pattern, storeRoot, env.ReadPathAllowed)
+			paths, err = nativeGlob(ctx, searchPath, pattern, storeRoot, env.ReadPathAllowed, env.WorkspaceIgnoreDirs)
 			if err != nil {
 				return "", fmt.Errorf("glob: %w", err)
 			}
@@ -114,7 +122,7 @@ func executeGlob(ctx context.Context, argsJSON string, env *tooling.Env) (string
 			}
 		}
 	} else {
-		paths, err = nativeGlob(ctx, searchPath, pattern, storeRoot, env.ReadPathAllowed)
+		paths, err = nativeGlob(ctx, searchPath, pattern, storeRoot, env.ReadPathAllowed, env.WorkspaceIgnoreDirs)
 		if err != nil {
 			return "", fmt.Errorf("glob: %w", err)
 		}

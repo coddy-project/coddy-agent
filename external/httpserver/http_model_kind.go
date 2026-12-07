@@ -3,7 +3,10 @@
 package httpserver
 
 import (
+	"strings"
+
 	"github.com/EvilFreelancer/coddy-agent/internal/config"
+	"github.com/EvilFreelancer/coddy-agent/internal/extensions"
 	"github.com/EvilFreelancer/coddy-agent/internal/session"
 )
 
@@ -14,20 +17,33 @@ func httpModelListed(cfg *config.Config, sel string) bool {
 	if cfg == nil {
 		return false
 	}
-	switch {
-	case session.IsValidMode(sel):
+	if session.IsValidMode(sel) {
 		return true
-	default:
-		_, _, err := config.SplitModelRef(sel)
-		if err != nil {
-			return false
-		}
-		return cfg.FindModelEntry(sel) != nil
 	}
+	if cfg.FindModelEntry(sel) != nil {
+		return true
+	}
+	if strings.Contains(sel, "/") {
+		_, ok := extensions.FindMode(cfg.Paths.Home, sel)
+		return ok
+	}
+	return false
 }
 
-// httpModelIsCoddyProfile reports whether sel names a session mode (agent, plan,
-// ask) rather than a provider/model backend selector.
-func httpModelIsCoddyProfile(sel string) bool {
-	return session.IsValidMode(sel)
+// httpModelIsCoddyProfile reports whether sel names a session mode rather than
+// a provider/model backend selector. A caller handling a live config passes it:
+// custom mode ids and model refs both may contain a slash.
+func httpModelIsCoddyProfile(sel string, configs ...*config.Config) bool {
+	if session.IsValidMode(sel) {
+		return true
+	}
+	if len(configs) == 0 || configs[0] == nil || configs[0].FindModelEntry(sel) != nil {
+		return false
+	}
+	_, ok := extensions.FindMode(configs[0].Paths.Home, sel)
+	return ok
+}
+
+func (s *Server) httpModelIsCoddyProfile(sel string) bool {
+	return httpModelIsCoddyProfile(sel, s.activeCfg())
 }
