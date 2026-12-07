@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Codex cache diagnostics across user turns</title>
+    <link rel="stylesheet" href="diagram.css" />
+    <style>
+      .cols {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+      }
+    </style>
+  </head>
+  <body style="--width: 1200px">
+    <h1>Codex cache diagnostics across user turns</h1>
+    <p class="lead">Only the first observed main request of a normal user turn uses the preceding turn as its baseline.</p>
+
+    <div class="cols">
+      <section class="panel stack">
+        <h2>1. Preceding user turn</h2>
+        <div class="box green" id="eligible">
+          Last eligible step
+          <small>Successful call, one unambiguous send</small>
+        </div>
+        <p class="note">A later ineligible step can leave the baseline intact if the confirmed route stays the same.</p>
+      </section>
+      <section class="panel stack">
+        <h2>2. Process memory</h2>
+        <div class="box blue" id="retained">
+          Retained baseline
+          <small>One per session, up to 32 sessions</small>
+        </div>
+        <p class="note">Idle entries can be evicted. Coddy never looks back past the preceding user turn.</p>
+      </section>
+      <section class="panel stack">
+        <h2>3. Next user turn</h2>
+        <div class="box amber" id="first">
+          First observed main request
+          <small><code>comparison_scope: turn</code></small>
+        </div>
+        <p class="note">Compare on the same confirmed route or report <code>baseline_reason</code>. Later requests use <code>comparison_scope: step</code>.</p>
+      </section>
+    </div>
+
+    <div class="footer">
+      <p>Auxiliary requests, background turns and permission resumes do not read or write cross-turn baselines.</p>
+    </div>
+
+    <script src="diagram.js"></script>
+    <script>
+      wires([
+        { from: "#eligible", to: "#retained" },
+        { from: "#retained", to: "#first" },
+      ]);
+    </script>
+  </body>
+</html>

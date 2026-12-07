@@ -1392,8 +1392,14 @@ func (s *State) markMessagesAppended() { s.msgRev++ }
 // s.mu.
 func (s *State) markMessagesEdited() { s.msgRev++; s.msgEditRev++ }
 
-// statePersistIDs hands out the identity of each State that gets persisted.
+// statePersistIDs hands out process-local identities for live State instances.
 var statePersistIDs atomic.Uint64
+
+// RuntimeID distinguishes live instances without using or retaining the session ID.
+func (s *State) RuntimeID() uint64 {
+	s.persistOnce.Do(func() { s.persistID = statePersistIDs.Add(1) })
+	return s.persistID
+}
 
 // MessagesForPersist returns the history together with the two revisions and
 // this State's identity, read under one lock so a store cannot pair a history
@@ -1404,7 +1410,7 @@ var statePersistIDs atomic.Uint64
 // content this snapshot is already encoding, pairing it with the revision from
 // before the edit.
 func (s *State) MessagesForPersist() (msgs []llm.Message, rev, editRev, id uint64, rewriteID string) {
-	s.persistOnce.Do(func() { s.persistID = statePersistIDs.Add(1) })
+	id = s.RuntimeID()
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	msgs = make([]llm.Message, len(s.Messages))
@@ -1415,7 +1421,7 @@ func (s *State) MessagesForPersist() (msgs []llm.Message, rev, editRev, id uint6
 			msgs[i].PlanDocument = &snapshot
 		}
 	}
-	return msgs, s.msgRev, s.msgEditRev, s.persistID, s.historyRewriteID
+	return msgs, s.msgRev, s.msgEditRev, id, s.historyRewriteID
 }
 
 // GetMessages returns a copy of the message history. The copy is shallow: a

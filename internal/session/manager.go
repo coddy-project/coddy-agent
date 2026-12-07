@@ -1591,6 +1591,9 @@ func (r *TurnRestriction) Allows(name string) bool {
 // turn lock themselves - streaming ones before committing SSE headers, non-streaming ones
 // before opening a relay for watchers.
 type PromptRunOpts struct {
+	// NonUserPrompt marks an autonomous prompt for request diagnostics. It
+	// does not change settings handling or admission.
+	NonUserPrompt bool
 	// StatisticsSource identifies the surface running this turn, never its content.
 	StatisticsSource string
 	// SkipTurnLock when true means the caller already holds the composer turn lock (e.g. coddy serve SSE).
@@ -2058,6 +2061,9 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 			}
 		}
 	}
+	userPrompt := operatorTurn && (opts == nil || !opts.NonUserPrompt)
+	turnCtx, finishRequestTurn := llm.WithRequestTurn(turnCtx, userPrompt)
+	defer func() { finishRequestTurn() }()
 
 	// What the surface wants the model to know lasts exactly this turn: set
 	// under the turn lock, cleared before it is released, never persisted.
@@ -2249,6 +2255,10 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 			break
 		}
 		queueBudget.runs++
+		if queued[0].Mode == QueueModeAfterTurn {
+			finishRequestTurn()
+			turnCtx, finishRequestTurn = llm.WithRequestTurn(turnCtx, true)
+		}
 		var images []llm.ImagePart
 		for _, q := range queued {
 			for _, p := range q.ImageParts {

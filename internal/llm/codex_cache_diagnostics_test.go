@@ -14,6 +14,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/tidwall/gjson"
 )
 
 func TestPromptCacheCodexDiagnosticAllowlistAndScope(t *testing.T) {
@@ -75,7 +77,9 @@ func TestPromptCacheCodexDiagnosticAllowlistAndScope(t *testing.T) {
 func TestPromptCacheCodexDiagnosticWireIdentity(t *testing.T) {
 	t.Setenv("CODDY_CODEX_CACHE_DIAGNOSTICS", "1")
 	var logs bytes.Buffer
-	d := NewCodexCacheDiagnostics(t.Context(), slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	log := slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	const sessionID = 2
+	t.Cleanup(func() { codexBaselines.discard(sessionID) })
 	dir := t.TempDir()
 	expBase := time.Now()
 	credential := func(subject, claim, account string, hours time.Duration) codexAuthFile {
@@ -115,16 +119,24 @@ func TestPromptCacheCodexDiagnosticWireIdentity(t *testing.T) {
 		{"unconfirmed workspace", "private-other-user", "", "private-new-account", 2, false, false},
 		{"unconfirmed bearer changes", "private-other-user", "", "private-new-account", 3, false, false},
 		{"endpoint changes", "private-other-user", "", "private-new-account", 3, false, true},
+		{"scoped login steady", "private-user", account, account, 2, false, false},
+		{"provider row changes", "private-user", account, account, 2, false, false},
+		{"proxy changes", "private-user", account, account, 2, false, false},
 		{"unscoped instance", "private-user", account, account, 2, false, false},
 		{"unscoped exact bearer", "private-user", account, account, 2, true, true},
 		{"unscoped bearer changes", "private-other-user", account, account, 2, false, true},
 		{"unscoped login source changes", "private-other-user", account, account, 2, false, true},
 	} {
-		// Mutate only this synthetic provider, retaining the diagnostic turn.
-		if tc.name == "endpoint changes" {
+		switch tc.name {
+		case "endpoint changes":
 			provider.baseURL = "https://private-second.invalid"
-		}
-		if tc.name == "unscoped instance" {
+		case "scoped login steady":
+			provider.scopeSession("private-conversation", "private-profile", "none")
+		case "provider row changes":
+			provider.scopeSession("private-conversation", "private-other-profile", "none")
+		case "proxy changes":
+			provider.scopeSession("private-conversation", "private-other-profile", "http://private-proxy.invalid")
+		case "unscoped instance":
 			provider.hasSessionScope = false
 		}
 		auth := credential(tc.user, tc.claim, tc.stored, tc.hours)
@@ -134,11 +146,14 @@ func TestPromptCacheCodexDiagnosticWireIdentity(t *testing.T) {
 			writeCodexAuth(t, dir, auth)
 		}
 		logs.Reset()
-		ctx, call := d.Begin(t.Context(), uint64(i+1), i, 0, true)
-		if _, err := provider.Complete(ctx, []Message{{Role: RoleUser, Content: "private-content"}}, nil); err != nil {
+		d := BeginCodexCacheUserTurn(t.Context(), log, sessionID)
+		ctx, call := d.Begin(t.Context(), uint64(i+1), 0, 0, true)
+		_, err := provider.Complete(ctx, []Message{{Role: RoleUser, Content: "private-content"}}, nil)
+		call.Finish(err == nil)
+		d.EndUserTurn(false, err != nil)
+		if err != nil {
 			t.Fatalf("%s: %v", tc.name, err)
 		}
-		call.Finish(true)
 		if sentSession == "" || (sentSession == previousSession) != tc.wireSame {
 			t.Errorf("%s: unexpected wire session continuity", tc.name)
 		}
@@ -148,6 +163,7 @@ func TestPromptCacheCodexDiagnosticWireIdentity(t *testing.T) {
 		}
 		var record struct {
 			Previous uint64 `json:"previous_call_id"`
+			Reason   string `json:"baseline_reason"`
 		}
 		if err := json.Unmarshal(logs.Bytes(), &record); err != nil {
 			t.Fatal(err)
@@ -159,13 +175,85 @@ func TestPromptCacheCodexDiagnosticWireIdentity(t *testing.T) {
 		if record.Previous != wantPrevious {
 			t.Errorf("%s: comparison targets %d; want %d", tc.name, record.Previous, wantPrevious)
 		}
+		if i > 0 && !tc.compare && record.Reason != "scope_changed" {
+			t.Errorf("%s: missing scope reset reason: %q", tc.name, record.Reason)
+		}
 	}
 	logs.Reset()
 	if _, err := provider.Complete(t.Context(), []Message{{Role: RoleUser, Content: "side call"}}, nil); err != nil {
 		t.Fatal(err)
 	}
-	if sends != 13 || logs.Len() != 0 {
+	if sends != 16 || logs.Len() != 0 {
 		t.Fatal("extra sends or side call was observed")
+	}
+}
+
+func TestPromptCacheCodexDiagnosticTurnFailures(t *testing.T) {
+	t.Setenv("CODDY_CODEX_CACHE_DIAGNOSTICS", "1")
+	for _, tc := range []struct {
+		name, reason                             string
+		success, recovery, cancelled, unreadable bool
+		sends                                    int
+	}{
+		{name: "failed response", sends: 1, reason: "call_failed"},
+		{name: "cancelled", sends: 1, cancelled: true, reason: "turn_cancelled"},
+		{name: "retry", sends: 2, success: true, reason: "retried_send"},
+		{name: "unreadable", sends: 1, success: true, unreadable: true, reason: "unreadable"},
+		{name: "no send", reason: "no_observed_send"},
+		{name: "recovery", sends: 1, success: true, recovery: true, reason: "recovery"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			const sid = 3
+			t.Cleanup(func() { codexBaselines.discard(sid) })
+			var logs bytes.Buffer
+			log := slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+			begin := func() *CodexCacheDiagnostics { return BeginCodexCacheUserTurn(t.Context(), log, sid) }
+			send := func(d *CodexCacheDiagnostics, id uint64, step, count int, normal, success, unreadable bool) gjson.Result {
+				t.Helper()
+				logs.Reset()
+				ctx, call := d.Begin(t.Context(), id, step, 0, normal)
+				const payload = `{"input":[{"role":"system","content":[]}]}`
+				for range count {
+					req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/responses", strings.NewReader(payload))
+					req.GetBody = func() (io.ReadCloser, error) {
+						if unreadable {
+							return nil, errors.New("private-body-error")
+						}
+						return io.NopCloser(strings.NewReader(payload)), nil
+					}
+					_, err := call.middleware(codexDigest{}, false)(req, func(r *http.Request) (*http.Response, error) {
+						return &http.Response{StatusCode: 200, Request: r}, nil
+					})
+					if err != nil {
+						t.Fatal(err)
+					}
+				}
+				call.Finish(success)
+				return gjson.Parse(logs.String())
+			}
+			d := begin()
+			send(d, 1, 0, 1, true, true, false)
+			d.EndUserTurn(false, false)
+
+			d = begin()
+			send(d, 2, 0, tc.sends, !tc.recovery, tc.success, tc.unreadable)
+			d.EndUserTurn(tc.cancelled, !tc.success)
+			d = begin()
+			got := send(d, 3, 0, 1, true, true, false)
+			// No baseline from two user turns ago should leak across the failure.
+			if got.Get("baseline_reason").Str != tc.reason || got.Get("previous_call_id").Exists() {
+				t.Errorf("unexpected missing-baseline record: %s", got.Raw)
+			}
+			send(d, 4, 1, tc.sends, !tc.recovery, tc.success, tc.unreadable)
+			d.EndUserTurn(tc.cancelled, !tc.success)
+
+			d = begin()
+			got = send(d, 5, 0, 1, true, true, false)
+			d.EndUserTurn(false, false)
+			if got.Get("previous_call_id").Uint() != 3 || got.Get("first_diff").Int() != -1 {
+				t.Errorf("did not retain the last eligible request of the preceding turn: %s", got.Raw)
+			}
+		})
 	}
 }
 

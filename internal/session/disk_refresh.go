@@ -256,6 +256,7 @@ func (m *Manager) refreshFromDiskIfChanged(st *State) {
 	}
 	before := len(ours)
 	if msgsChanged {
+		llm.InvalidateCodexCacheBaseline(st.RuntimeID())
 		restorePersistedFields(st, snap)
 	} else {
 		restorePersistedNonMessageFields(st, snap)

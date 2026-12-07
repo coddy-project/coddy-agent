@@ -93,7 +93,7 @@ func (a *Agent) promptExtensionSession(ctx context.Context, sessionID, text stri
 	}
 	return runner.HandleSessionPromptWithSender(ctx, acp.SessionPromptParams{
 		SessionID: sessionID, Prompt: []acp.ContentBlock{{Type: acp.ContentTypeText, Text: text}},
-	}, a.server, &session.PromptRunOpts{})
+	}, a.server, &session.PromptRunOpts{NonUserPrompt: true})
 }
 
 func (a *Agent) writeExtensionAsset(name, mimeType string, data []byte) (string, error) {

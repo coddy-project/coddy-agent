@@ -328,6 +328,7 @@ func (a *Agent) Run(ctx context.Context, prompt []acp.ContentBlock) (turnStop st
 	userText := contentBlocksToText(prompt)
 	a.publishExtensionEvent("message.user_received", map[string]any{"session_id": a.state.GetID(), "bytes": len(userText)})
 
+	userTurn := a.subagent == nil
 	if queued, batch := session.TakeQueuedPromptBatch(ctx, a.state.GetID()); batch {
 		if !session.BeginQueuedPromptRead(ctx, a.state.GetID()) {
 			return string(acp.StopReasonCancelled), nil
@@ -412,6 +413,8 @@ func (a *Agent) Run(ctx context.Context, prompt []acp.ContentBlock) (turnStop st
 		// A goal turn the supervisor started opens with its marker the same way:
 		// the clients show a one-line row, never the instruction text.
 		goalTurn := a.takeTurnGoal()
+		userTurn = userTurn && wake == nil &&
+			(goalTurn == nil || goalTurn.Kind == acp.GoalTurnKickoff || goalTurn.Kind == acp.GoalTurnResume)
 		if goalTurn != nil && goalTurn.Kind != acp.GoalTurnKickoff {
 			statistics.Background(ctx)
 		}
@@ -444,6 +447,18 @@ func (a *Agent) Run(ctx context.Context, prompt []acp.ContentBlock) (turnStop st
 			BackgroundWake: wake,
 			GoalTurn:       goalTurn,
 		})
+	}
+	var cacheDiag *llm.CodexCacheDiagnostics
+	if st := sessionStatePtr(a.state); st != nil && userTurn {
+		cacheDiag = llm.BeginCodexCacheUserTurn(ctx, a.cacheLog, st.RuntimeID())
+		defer func() {
+			cancelled := ctx.Err() != nil || turnStop == string(acp.StopReasonCancelled)
+			if !llm.NoteRequestRunResult(ctx, cancelled, turnErr != nil) {
+				cacheDiag.EndUserTurn(cancelled, turnErr != nil)
+			}
+		}()
+	} else {
+		cacheDiag = llm.NewCodexCacheDiagnostics(ctx, a.cacheLog)
 	}
 	a.setHookTurn(session.CountUserTurns(a.state.GetMessages()))
 	// The turn's clock is announced before anything slow happens - the memory
@@ -571,7 +586,7 @@ func (a *Agent) Run(ctx context.Context, prompt []acp.ContentBlock) (turnStop st
 	}
 	a.applySubagentEnv(toolEnv, mode)
 
-	stop, err := a.runReActLoop(ctx, mode, sys, messages, toolDefs, transport, toolEnv, sd, userText, contextFiles, activeSkills, maxTurns, imageGeneration)
+	stop, err := a.runReActLoop(ctx, mode, sys, messages, toolDefs, transport, toolEnv, sd, userText, contextFiles, activeSkills, maxTurns, imageGeneration, cacheDiag)
 	a.noteStopReason(stop, err, maxTurns)
 	return stop, err
 }
@@ -928,12 +943,11 @@ func (a *Agent) runReActLoop(
 	activeSkills []*skills.Skill,
 	maxTurns int,
 	imageGeneration bool,
+	cacheDiag *llm.CodexCacheDiagnostics,
 ) (string, error) {
 	previousEvictionTransport := a.evictionTransport
 	a.evictionTransport = &transport
 	defer func() { a.evictionTransport = previousEvictionTransport }()
-	cacheDiag := llm.NewCodexCacheDiagnostics(ctx, a.cacheLog)
-	defer cacheDiag.Reset()
 	cacheRoute := 0
 	// What the last provider answer of this turn reported about its own cost,
 	// which is what says whether a side call over the same context would be
@@ -1122,7 +1136,7 @@ func (a *Agent) runReActLoop(
 				} else {
 					a.log.Info("model settings changed mid-turn", "from", transport.key, "to", next.key)
 					transport, switched = next, true
-					cacheDiag.Reset()
+					cacheDiag.BreakSequence("route_switched")
 					cacheRoute++
 				}
 			}
@@ -1422,7 +1436,10 @@ func (a *Agent) runReActLoop(
 		}
 		var cacheCall *llm.CodexCacheCall
 		if observeCache {
-			providerCtx, cacheCall = cacheDiag.Begin(providerCtx, callID, turn, cacheRoute, callReason == "step" && !compacted)
+			normalStep := callReason == "step" || callReason == "queued_followup"
+			providerCtx, cacheCall = cacheDiag.Begin(providerCtx, callID, turn, cacheRoute, normalStep && !compacted)
+		} else {
+			cacheDiag.BreakSequence("route_not_observed")
 		}
 		response, streamErr = transport.provider.Stream(providerCtx, sendMessages, toolDefs, func(chunk llm.StreamChunk) {
 			if streamCtx.Err() != nil {
@@ -1603,6 +1620,7 @@ func (a *Agent) runReActLoop(
 				})
 			}
 		}
+		streamSucceeded := streamErr == nil && streamCtx.Err() == nil
 		stopFirstTokenTimer()
 		streamCancel()
 		// Settle even an interrupted call before retries, tools or permission
@@ -1613,7 +1631,7 @@ func (a *Agent) runReActLoop(
 		}
 		a.progress.finishCall(outputTokens)
 		attemptsAfter := retryAllowance.Snapshot()
-		cacheCall.Finish(streamErr == nil && attemptsAfter.Attempts-attemptsBefore.Attempts <= 1)
+		cacheCall.Finish(streamSucceeded && attemptsAfter.Attempts-attemptsBefore.Attempts <= 1)
 		a.logLLMCall(ctx, latency, callStart, firstChunkAt, chunkCount, response, streamErr, callReason, llm.RetrySnapshot{
 			Attempts:         attemptsAfter.Attempts - attemptsBefore.Attempts,
 			TransportRetries: attemptsAfter.TransportRetries - attemptsBefore.TransportRetries,

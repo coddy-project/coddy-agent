@@ -58,13 +58,50 @@ Keep the other logger settings. If Coddy runs as a service, [restart it](../oper
 to pick up the environment. Unset the variable or remove the `.env` entry and restart when you finish.
 
 Join `codex cache projection`, `codex cache wire`, and `codex cache usage` by `call_id` within
-one process. The first counts result substitutions. When there is a baseline from the same turn
-and route, the second reports how many serialized `input` items match from the start and the index
-of the first difference. The third reports the provider's input, cached input, and output token
-counts. A zero cached count can also mean the provider omitted it. These records omit request and response text,
-credentials, and provider identifiers. Share only these diagnostic records: other log messages
-can include raw provider errors. The capture inspects at most 8 MiB and 8,192 input items per
-send and adds work to large requests, so leave it off during normal operation.
+one process. The first counts result substitutions. The second compares the serialized request
+with an earlier send. The third reports the provider's input, cached input, and output token counts.
+A zero cached count can also mean the provider omitted it.
+
+In `codex cache wire`, `comparison_scope` is `turn` for the first observed main request of
+a normal user turn. It compares with the last eligible step of the preceding user turn in the
+same session: a successful call for which Coddy saw one send and confirmed the same route.
+A later ineligible step on that route can leave this baseline intact. Coddy never falls back to
+an older user turn. For later requests in the same turn, `comparison_scope` is `step` and refers
+to the previous step, including runs that answer queued `steer` messages. A queued
+`after_turn` prompt starts a new turn for comparison. Auxiliary requests, background turns, extension
+prompts, and loops resumed after a permission decision neither read nor write cross-turn baselines.
+
+![How Codex wire diagnostics choose a baseline across user turns](../assets/diagrams/codex-cache-baseline.png)
+
+When a comparison is available, `previous_call_id` identifies the baseline call and `elapsed_ms`
+measures the time between sends. `common_items` counts matching whole serialized `input` items
+from the start. `first_diff` is the zero-based index of the first difference, or `-1` if the arrays
+match. These fields describe the request sent; only the usage record reports cached tokens.
+
+- `instructions_changed` covers only the top-level `instructions` field;
+- `leading_instructions_changed` reports whether a `developer` or `system` message at `input[0]`
+  was added, removed, or changed;
+- `tools_changed` covers the top-level `tools` field, `options_changed` covers all top-level
+  fields except `input`, `instructions`, and `tools`, and `field_layout_changed` covers the
+  names and order of top-level fields.
+
+If Coddy cannot compare, the record includes `baseline_reason`. Examples include:
+
+- `no_retained_baseline` for a new or reopened session, or when diagnostics were disabled or the
+  baseline was evicted;
+- `external_history_change` when another Coddy process changed the session history;
+- `scope_changed`, `route_switched`, or `route_not_observed` when the request scope or route no
+  longer matches or that route is outside the diagnostics;
+- `recovery`, `call_failed`, `retry_send`, `retried_send`, or `turn_cancelled` when no eligible
+  send is available for the comparison;
+- `body_limit`, `item_limit`, `redirected`, or `route_unconfirmed` when Coddy cannot inspect the
+  body within the limits or confirm direct delivery.
+
+Baselines live only in process memory. The store holds at most 32 sessions and evicts idle
+entries to make room. These records omit raw request and response content, digests, credentials,
+and session and provider identifiers. Share only these diagnostic records: other log messages
+can include raw provider errors. The capture adds work to large requests and inspects at most
+8 MiB and 8,192 `input` items per send. Leave it off during normal operation.
 
 ## Remote, HTTP and swarm
 
