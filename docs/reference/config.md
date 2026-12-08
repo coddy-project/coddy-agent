@@ -614,7 +614,17 @@ The switch is rejected for `type: codex` providers. The Codex Responses backend 
 
 #### Responses instructions and reasoning replay
 
-Coddy enables two Responses capabilities for `gpt-6.2-sol` on the official Codex backend. Other deployments retain their existing defaults. Set either capability on a `models[]` entry after verifying it with that endpoint and model:
+On the official Codex backend, Coddy enables `dynamic_instructions` and `lossless_replay` by default for these exact model IDs:
+
+- `gpt-6.2-sol`
+- `gpt-6.2-astra`
+- `gpt-6.2-sol-healthcare`
+- `gpt-6.2-astra-healthcare`
+- `gpt-6.2-astra-law`
+
+Sol and Astra were tested live. The defaults for the healthcare and law variants follow OpenAI's [documented GPT-6.2 behavior](https://developers.openai.com/api/docs/guides/latest-model); these variants were not tested live. The list does not change model availability or add entries to your configuration. Other deployments and models, including `gpt-6.1-terra`, keep their existing defaults.
+
+To enable either capability for another deployment, verify it with the endpoint and model first, then set the corresponding key on the `models[]` entry:
 
 ```yaml
 models:

@@ -1,7 +1,7 @@
 ---
 name: configure-coddy
 metadata:
-  version: 1.2.8
+  version: 1.2.9
 description: "Change Coddy's own configuration when the user asks for it: edit settings, providers, models, logging, permissions, or find, install, update, and remove MCP servers and skills. Stages UCI-style commands for config.yaml and commits only after the user confirms saving; MCP servers are entries of the mcp.json files. Load when the user explicitly asks to change a Coddy setting, or when the request implies it (install an MCP server, add a skill, switch a model, roll back the config). Do not load for ordinary coding or unrelated tasks."
 ---
 
@@ -50,7 +50,7 @@ Every `config_commit` snapshots the previous file to `config.yaml.prev` next to 
 
 ## Configuration areas
 
-For `models[].responses`, set `use_api: true` only on a `type: openai` provider whose endpoint serves the Responses API. Other model rows keep their existing API. `dynamic_instructions` and `lossless_replay` apply only to Responses requests and never switch the API. Set each independently: `true` asserts support, `false` disables the capability, and deleting the key restores the verified deployment default. Both default to on only for `gpt-6.2-sol` on the official Codex backend. Do not enable either override on an unverified endpoint or model without the operator's confirmation.
+For `models[].responses`, set `use_api: true` only on a `type: openai` provider whose endpoint serves the Responses API. Other model rows keep their existing API. `dynamic_instructions` and `lossless_replay` apply only to Responses requests and never switch the API. Set each independently: `true` asserts support, `false` disables the capability, and deleting the key restores the deployment default. Both default to on only on the official Codex backend for these exact IDs: `gpt-6.2-sol`, `gpt-6.2-astra`, `gpt-6.2-sol-healthcare`, `gpt-6.2-astra-healthcare`, and `gpt-6.2-astra-law`. These defaults do not make a model available; configure only models the provider offers. Do not enable either override on an unverified endpoint or model without the operator's confirmation.
 
 `agent.prompt_suggestions` controls next-prompt suggestions in the console and web UI.
 It defaults to true and uses an extra model call that forks the completed turn's

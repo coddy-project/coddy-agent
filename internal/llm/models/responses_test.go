@@ -9,13 +9,19 @@ func TestVerifiedResponsesCapabilities(t *testing.T) {
 		name, provider, url, model string
 		want                       bool
 	}{
-		{"verified", "codex", official, verifiedModel, true},
+		{"Sol", "codex", official, verifiedModel, true},
+		{"Astra", "codex", official, "gpt-6.2-astra", true},
+		{"Sol Healthcare", "codex", official, "gpt-6.2-sol-healthcare", true},
+		{"Astra Healthcare", "codex", official, "gpt-6.2-astra-healthcare", true},
+		{"Astra Law", "codex", official, "gpt-6.2-astra-law", true},
 		{"base with trailing slash", "codex", official + "/", verifiedModel, true},
 		{"other provider type", "openai", official, verifiedModel, false},
 		{"no effective endpoint", "codex", "", verifiedModel, false},
 		{"custom server", "codex", "https://proxy.example/backend-api/codex", verifiedModel, false},
 		{"other path", "codex", official + "/other", verifiedModel, false},
-		{"other model", "codex", official, "gpt-6.2-terra", false},
+		{"Terra", "codex", official, "gpt-6.1-terra", false},
+		{"unknown family member", "codex", official, "gpt-6.2-terra", false},
+		{"unknown Astra variant", "codex", official, "gpt-6.2-astra-preview", false},
 		{"model alias", "codex", official, "gpt-6.2-sol-latest", false},
 		{"unsecured server", "codex", "http://chatgpt.com/backend-api/codex", verifiedModel, false},
 		{"query", "codex", official + "?proxy=true", verifiedModel, false},
