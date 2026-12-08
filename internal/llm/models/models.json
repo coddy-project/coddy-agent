@@ -159,6 +159,7 @@
 "minimax-m4":[1000000,200000,1,1],
 "mistral-large-4":[524288,104857,1,1],
 "muse-ember-1.0":[1048576,209715,1,1],
+"muse-ember-1.1-free":[1048576,209715,1,1],
 "muse-spark-1.2":[1048576,131072,1,1],
 "muse-spark-1.2-contributor":[1048576,131072,1,1],
 "muse-spark-1.2-contributor-free":[1048576,131072,1,1],
