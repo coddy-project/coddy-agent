@@ -62,6 +62,17 @@ func hasQueuedPromptBatch(ctx context.Context, sessionID string) bool {
 	return r != nil && r.batch && !r.claimed.Load() && !r.read.Load()
 }
 
+// queuedGoalCommandOf returns a structured session_goal command at an ordinary
+// after-turn boundary. A mixed batch keeps the existing joined-text behavior.
+func queuedGoalCommandOf(ctx context.Context, sessionID string) *GoalCommand {
+	r := queuedPromptOf(ctx, sessionID)
+	if r == nil || r.batch || len(r.rows) != 1 || r.rows[0].Goal == nil {
+		return nil
+	}
+	cmd := *r.rows[0].Goal
+	return &cmd
+}
+
 // TakeQueuedPromptBatch claims a run's queued input once, only for its session.
 // The runner must call BeginQueuedPromptRead immediately before appending all
 // rows, without cancellation checks between those appends. A claim alone does
@@ -106,9 +117,11 @@ func IsQueuedTurnInterrupt(ctx context.Context, sessionID string) bool {
 	return c != nil && c.state.GetID() == sessionID && errors.Is(context.Cause(ctx), errQueuedTurnInterrupt)
 }
 
-// TryInterruptQueuedTurn reserves every waiting message in FIFO order and
-// interrupts only the current supervised run. False requires the caller to
-// use ordinary full cancellation; in particular, a second Stop cannot queue
+// TryInterruptQueuedTurn reserves waiting input through the first structured
+// goal command and interrupts only the current supervised run. A goal command
+// is never joined into a text batch: it and all later rows keep their FIFO
+// order for the following turn boundaries. False requires the caller to use
+// ordinary full cancellation; in particular, a second Stop cannot queue
 // another restart while the first batch is still unread. No disk cancel marker
 // is written on this path.
 func (m *Manager) TryInterruptQueuedTurn(sessionID string) bool {
@@ -124,7 +137,12 @@ func (m *Manager) TryInterruptQueuedTurn(sessionID string) bool {
 	}
 	var rows []QueuedMessage
 	if r := c.input; r != nil && !r.read.Load() && !r.transferred.Load() {
-		rows = append(rows, r.rows...)
+		// A structured input has already been applied by the supervisor before
+		// its kickoff runner started. Transfer ownership without applying that
+		// command again when its runner had not claimed the prompt yet.
+		if r.batch || len(r.rows) != 1 || r.rows[0].Goal == nil {
+			rows = append(rows, r.rows...)
+		}
 	}
 	rows = append(rows, st.queue...)
 	if len(rows) == 0 {
@@ -134,8 +152,25 @@ func (m *Manager) TryInterruptQueuedTurn(sessionID string) bool {
 	if r := c.input; r != nil && !r.read.Load() {
 		r.transferred.Store(true)
 	}
-	c.pending = &queuedPromptReceipt{state: st, rows: rows, batch: true}
-	st.queue = nil
+	pendingRows := rows
+	pendingBatch := true
+	var deferred []QueuedMessage
+	for i := range rows {
+		if rows[i].Goal == nil {
+			continue
+		}
+		if i == 0 {
+			pendingRows = rows[:1]
+			pendingBatch = false
+			deferred = rows[1:]
+		} else {
+			pendingRows = rows[:i]
+			deferred = rows[i:]
+		}
+		break
+	}
+	c.pending = &queuedPromptReceipt{state: st, rows: pendingRows, batch: pendingBatch}
+	st.queue = append([]QueuedMessage(nil), deferred...)
 	st.bumpQueueLocked()
 	c.cancel(errQueuedTurnInterrupt)
 	st.queueMu.Unlock()
@@ -185,6 +220,12 @@ func (m *Manager) runInterruptibleTurn(ctx context.Context, st *State, prompt []
 		interrupted := IsQueuedTurnInterrupt(runCtx, st.GetID())
 		cancel(nil)
 		pending := c.pending
+		if pending != nil && len(pending.rows) == 0 {
+			// An immediate pause or clear consumed the reserved goal command.
+			// There is no follow-up prompt to dispatch in this child run.
+			st.queueMu.Unlock()
+			return string(acp.StopReasonCancelled), nil
+		}
 		if pending == nil {
 			unread := c.input != nil && c.input.batch && !c.input.read.Load()
 			st.queueMu.Unlock()

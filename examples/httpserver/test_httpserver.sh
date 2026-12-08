@@ -96,6 +96,7 @@ python3 "$HTTP_DIR/http_e2e_preview_server.py"
 python3 "$HTTP_DIR/http_e2e_preview_publish.py"
 # Self-boots the scripted model of tgfake and its own coddy serve: no key.
 python3 "$HTTP_DIR/http_e2e_background_wake.py"
+python3 "$HTTP_DIR/http_e2e_session_goal.py"
 python3 "$HTTP_DIR/http_e2e_subagents.py"
 python3 "$HTTP_DIR/http_e2e_hooks.py"
 python3 "$HTTP_DIR/http_e2e_toolcalls_persist.py"

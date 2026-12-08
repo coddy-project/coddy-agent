@@ -696,14 +696,14 @@ func TestOverflowRecoveryThatFailsEndsTheTurnWithTheExplanation(t *testing.T) {
 // the recovery folds the earlier turns the way a regular compaction does: the
 // prompt stays a message of its own and the row has nothing in front of it.
 func TestOverflowRecoveryPrefersFoldingEarlierTurns(t *testing.T) {
-	// The backend serves 38000 tokens; the earlier turns are what made the
+	// The backend serves 41000 tokens; the earlier turns are what made the
 	// request too large, and the turn in progress is small enough to stay. The
 	// threshold is the whole window so the aim leaves room for it next to the
 	// request's fixed overhead (the system prompt and the tool definitions).
 	hundred := 100
 	p := &recoveryProvider{steps: readSteps(2), refuse: func(n int) error {
 		if n == 2 {
-			return recoveryRefusalOf(38000, 40500)
+			return recoveryRefusalOf(41000, 40500)
 		}
 		return nil
 	}}

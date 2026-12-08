@@ -182,6 +182,11 @@ type Env struct {
 	// runtime; nil for a subagent, whose model its parent chose.
 	SwitchModel func(ctx context.Context, req ModelSwitch) (string, error)
 
+	// ControlGoal reads or changes the session goal for the session_goal tool.
+	// Wired by the agent runtime; nil for a subagent, whose one turn is the
+	// task its parent gave it.
+	ControlGoal func(ctx context.Context, req GoalControl) (string, error)
+
 	// SubagentDepth is how deep this session sits in a spawn tree: 0 for an
 	// ordinary session, 1 for its children. The runtime uses it to refuse
 	// spawns past subagents.max_depth.
@@ -376,6 +381,16 @@ type ModelSwitch struct {
 	// Session keeps the change for the conversation, as the operator's /model
 	// would; false lasts until the current turn ends.
 	Session bool
+}
+
+// GoalControl is one session_goal call. Set and resume start their goal turn
+// after the current one; the other actions answer immediately.
+type GoalControl struct {
+	Action    string
+	Objective string
+	Model     string
+	Reasoning string
+	ThenFile  string
 }
 
 // SessionFiling is how one conversation is filed: the title it is listed under
