@@ -132,9 +132,13 @@ func configDocumentRoot(doc *yaml.Node) *yaml.Node {
 }
 
 func marshalConfigDocument(doc *yaml.Node) ([]byte, error) {
+	return marshalConfigDocumentWithIndent(doc, 2)
+}
+
+func marshalConfigDocumentWithIndent(doc *yaml.Node, indent int) ([]byte, error) {
 	var out bytes.Buffer
 	enc := yaml.NewEncoder(&out)
-	enc.SetIndent(2)
+	enc.SetIndent(indent)
 	if err := enc.Encode(doc); err != nil {
 		return nil, err
 	}
