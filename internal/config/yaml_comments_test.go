@@ -326,6 +326,320 @@ func TestSettingsSaveWithoutEditsLeavesTheFileAsItWas(t *testing.T) {
 	}
 }
 
+func TestSettingsSavePreservesIndentAndBlankLines(t *testing.T) {
+	const source = `# yaml-language-server: $schema=https://coddy.dev/config.schema.json
+agent:
+    model: local/qwen
+    max_turns: 40
+
+# Logging section
+
+logger:
+    level: info
+`
+	live, raw := settingsSaveFixture(t, source)
+	want := strings.Replace(raw, "max_turns: 40", "max_turns: 42", 1)
+	got := saveFromSettings(t, live, func(doc map[string]any) {
+		object(t, doc, "agent")["max_turns"] = 42
+	})
+	if got != want {
+		t.Errorf("saving a setting changed the YAML layout:\ngot:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+func TestSettingsSaveKeepsTrailingBlockScalarValue(t *testing.T) {
+	const source = `# yaml-language-server: $schema=https://coddy.dev/config.schema.json
+agent:
+    model: local/qwen
+    max_turns: 40
+compaction:
+    instructions: |+
+        Keep this instruction.
+
+logger:
+    level: info
+`
+	live, _ := settingsSaveFixture(t, source)
+	want := live.Compaction.Instructions
+	rendered := saveFromSettings(t, live, func(doc map[string]any) {
+		object(t, doc, "agent")["max_turns"] = 42
+	})
+	if err := os.WriteFile(live.Paths.ConfigPath, []byte(rendered), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	reloaded, err := LoadWithPaths(live.Paths)
+	if err != nil {
+		t.Fatalf("reload saved config: %v", err)
+	}
+	if reloaded.Compaction.Instructions != want {
+		t.Errorf("saving another field changed compaction.instructions: got %q, want %q", reloaded.Compaction.Instructions, want)
+	}
+}
+
+func TestSettingsSavePreservesSeparatorAfterClippedBlockScalar(t *testing.T) {
+	const source = `# yaml-language-server: $schema=https://coddy.dev/config.schema.json
+agent:
+    model: local/qwen
+    max_turns: 40
+compaction:
+    instructions: |
+        Keep this instruction.
+
+logger:
+    level: info
+`
+	live, _ := settingsSaveFixture(t, source)
+	want := live.Compaction.Instructions
+	rendered := saveFromSettings(t, live, func(doc map[string]any) {
+		object(t, doc, "agent")["max_turns"] = 42
+	})
+	if !strings.Contains(rendered, "Keep this instruction.\n\nlogger:") {
+		t.Errorf("saving a setting removed the separator after a clipped block scalar:\n%s", rendered)
+	}
+	if err := os.WriteFile(live.Paths.ConfigPath, []byte(rendered), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	reloaded, err := LoadWithPaths(live.Paths)
+	if err != nil {
+		t.Fatalf("reload saved config: %v", err)
+	}
+	if reloaded.Compaction.Instructions != want {
+		t.Errorf("saving another field changed compaction.instructions: got %q, want %q", reloaded.Compaction.Instructions, want)
+	}
+}
+
+func TestSettingsSaveKeepsBlockScalarBeforeComment(t *testing.T) {
+	const source = `# yaml-language-server: $schema=https://coddy.dev/config.schema.json
+agent:
+    model: local/qwen
+    max_turns: 40
+compaction:
+    instructions: |+
+        Keep this instruction.
+
+# Logging section
+logger:
+    level: info
+`
+	live, _ := settingsSaveFixture(t, source)
+	want := live.Compaction.Instructions
+	rendered := saveFromSettings(t, live, func(doc map[string]any) {
+		object(t, doc, "agent")["max_turns"] = 42
+	})
+	if err := os.WriteFile(live.Paths.ConfigPath, []byte(rendered), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	reloaded, err := LoadWithPaths(live.Paths)
+	if err != nil {
+		t.Fatalf("reload saved config: %v", err)
+	}
+	if reloaded.Compaction.Instructions != want {
+		t.Errorf("saving another field changed compaction.instructions: got %q, want %q", reloaded.Compaction.Instructions, want)
+	}
+}
+
+func TestSettingsSaveKeepsTopLevelCommentAfterScalarCommentContent(t *testing.T) {
+	const source = `# yaml-language-server: $schema=https://coddy.dev/config.schema.json
+agent:
+    model: local/qwen
+    max_turns: 40
+compaction:
+    instructions: |+
+        Keep this instruction.
+        # This is scalar content.
+# Logging section
+
+logger:
+    level: info
+`
+	live, _ := settingsSaveFixture(t, source)
+	want := live.Compaction.Instructions
+	rendered := saveFromSettings(t, live, func(doc map[string]any) {
+		object(t, doc, "agent")["max_turns"] = 42
+	})
+	if !strings.Contains(rendered, "# Logging section\n\nlogger:") {
+		t.Errorf("saving a setting moved the separator after the top-level comment:\n%s", rendered)
+	}
+	if err := os.WriteFile(live.Paths.ConfigPath, []byte(rendered), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	reloaded, err := LoadWithPaths(live.Paths)
+	if err != nil {
+		t.Fatalf("reload saved config: %v", err)
+	}
+	if reloaded.Compaction.Instructions != want {
+		t.Errorf("saving another field changed compaction.instructions: got %q, want %q", reloaded.Compaction.Instructions, want)
+	}
+}
+
+func TestSettingsSaveDoesNotAddSeparatorBlanksToNewBlockScalar(t *testing.T) {
+	const source = `# yaml-language-server: $schema=https://coddy.dev/config.schema.json
+agent:
+    model: local/qwen
+    max_turns: 40
+compaction:
+    instructions: Keep this instruction.
+
+# Logging section
+
+logger:
+    level: info
+`
+	live, _ := settingsSaveFixture(t, source)
+	const want = "New instruction.\n"
+	rendered := saveFromSettings(t, live, func(doc map[string]any) {
+		object(t, doc, "compaction")["instructions"] = want
+	})
+	if err := os.WriteFile(live.Paths.ConfigPath, []byte(rendered), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	reloaded, err := LoadWithPaths(live.Paths)
+	if err != nil {
+		t.Fatalf("reload saved config: %v", err)
+	}
+	if reloaded.Compaction.Instructions != want {
+		t.Errorf("saving a multiline instruction changed its value: got %q, want %q", reloaded.Compaction.Instructions, want)
+	}
+}
+
+func TestSettingsSaveDoesNotAddSeparatorBlankToNewKeepScalar(t *testing.T) {
+	const source = `# yaml-language-server: $schema=https://coddy.dev/config.schema.json
+agent:
+    model: local/qwen
+    max_turns: 40
+compaction:
+    instructions: Keep this instruction.
+
+logger:
+    level: info
+`
+	live, _ := settingsSaveFixture(t, source)
+	const want = "New instruction.\n\n"
+	rendered := saveFromSettings(t, live, func(doc map[string]any) {
+		object(t, doc, "compaction")["instructions"] = want
+	})
+	if !strings.Contains(rendered, "instructions: |+") {
+		t.Fatalf("expected the new value to use keep-chomping style:\n%s", rendered)
+	}
+	if err := os.WriteFile(live.Paths.ConfigPath, []byte(rendered), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	reloaded, err := LoadWithPaths(live.Paths)
+	if err != nil {
+		t.Fatalf("reload saved config: %v", err)
+	}
+	if reloaded.Compaction.Instructions != want {
+		t.Errorf("saving a multiline instruction changed its value: got %q, want %q", reloaded.Compaction.Instructions, want)
+	}
+}
+
+func TestConfigYAMLIndentUsesSequenceIndicatorAndNestedWidths(t *testing.T) {
+	for _, source := range []string{
+		"providers:\n  - name: local\nmodels:\n  - model: local/qwen\n",
+		"agent:\n    compaction:\n      instructions: Keep this instruction.\n",
+		"inline: {x: y}\n",
+	} {
+		var doc yaml.Node
+		if err := yaml.Unmarshal([]byte(source), &doc); err != nil {
+			t.Fatalf("parse config fixture: %v", err)
+		}
+		if got := configYAMLIndent(doc.Content[0]); got != 2 {
+			t.Errorf("configYAMLIndent() = %d, want the smallest structural width of 2 for %q", got, source)
+		}
+	}
+}
+
+func TestEndsWithYAMLKeepBlockScalarUsesIndicatorColumn(t *testing.T) {
+	for _, source := range []string{
+		`"a|b": |+
+  text
+`,
+		`'a>b': >+
+  text
+`,
+	} {
+		var doc yaml.Node
+		if err := yaml.Unmarshal([]byte(source), &doc); err != nil {
+			t.Fatalf("parse config fixture: %v", err)
+		}
+		if !endsWithYAMLKeepBlockScalar(doc.Content[0], strings.Split(source, "\n")) {
+			t.Errorf("endsWithYAMLKeepBlockScalar() did not recognize the keep marker in %q", source)
+		}
+	}
+}
+
+func TestRestoreTopLevelSpacingAfterRemovedSection(t *testing.T) {
+	const source = "agent:\n  model: local/qwen\n\ncompaction:\n  instructions: Keep this instruction.\n\nlogger:\n  level: info\n"
+	var oldDoc yaml.Node
+	if err := yaml.Unmarshal([]byte(source), &oldDoc); err != nil {
+		t.Fatalf("parse original config: %v", err)
+	}
+	spacing := configTopLevelSpacing([]byte(source), oldDoc.Content[0])
+	const rendered = "agent:\n  model: local/qwen\nlogger:\n  level: info\n"
+	got := string(restoreConfigTopLevelSpacing([]byte(rendered), spacing))
+	want := "agent:\n  model: local/qwen\n\nlogger:\n  level: info\n"
+	if got != want {
+		t.Errorf("separator before the next surviving section was lost:\n got:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+func TestRestoreTopLevelSpacingBeforeAddedSection(t *testing.T) {
+	const source = "agent:\n  model: local/qwen\n\nlogger:\n  level: info\n"
+	var oldDoc yaml.Node
+	if err := yaml.Unmarshal([]byte(source), &oldDoc); err != nil {
+		t.Fatalf("parse original config: %v", err)
+	}
+	spacing := configTopLevelSpacing([]byte(source), oldDoc.Content[0])
+	const rendered = "agent:\n  model: local/qwen\nadded:\n  enabled: true\nlogger:\n  level: info\n"
+	got := string(restoreConfigTopLevelSpacing([]byte(rendered), spacing))
+	want := "agent:\n  model: local/qwen\nadded:\n  enabled: true\n\nlogger:\n  level: info\n"
+	if got != want {
+		t.Errorf("separator was not retained before the next existing section:\n got:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+func TestRestoreTopLevelSpacingWithQuotedKeys(t *testing.T) {
+	const source = `"agent":
+  model: local/qwen
+
+'logger':
+  level: info
+`
+	var doc yaml.Node
+	if err := yaml.Unmarshal([]byte(source), &doc); err != nil {
+		t.Fatalf("parse config: %v", err)
+	}
+	spacing := configTopLevelSpacing([]byte(source), doc.Content[0])
+	got := string(restoreConfigTopLevelSpacing([]byte(source), spacing))
+	if got != source {
+		t.Errorf("quoted top-level keys lost their separator spacing:\n got:\n%s\nwant:\n%s", got, source)
+	}
+}
+
+func TestRestoreTopLevelSpacingKeepsSeparatedCommentGroups(t *testing.T) {
+	const source = "agent:\n  model: local/qwen\n\n# first group\n\n# second group\nlogger:\n  level: info\n"
+	var doc yaml.Node
+	if err := yaml.Unmarshal([]byte(source), &doc); err != nil {
+		t.Fatalf("parse config: %v", err)
+	}
+	got := string(restoreConfigTopLevelSpacing([]byte(source), configTopLevelSpacing([]byte(source), doc.Content[0])))
+	if got != source {
+		t.Errorf("restoring spacing moved comment groups:\n got:\n%s\nwant:\n%s", got, source)
+	}
+}
+
+func TestConfigTopLevelSpacingTracksIndentedCommentGaps(t *testing.T) {
+	const source = "agent:\n  model: local/qwen\n  max_turns: 40\n  # keep this comment with the section\n\nlogger:\n  level: info\n"
+	var doc yaml.Node
+	if err := yaml.Unmarshal([]byte(source), &doc); err != nil {
+		t.Fatalf("parse config: %v", err)
+	}
+	spacing := configTopLevelSpacing([]byte(source), doc.Content[0])
+	if spacing["logger"].commentCount != 1 || len(spacing["logger"].blankRuns) != 2 || spacing["logger"].blankRuns[1] != 1 {
+		t.Fatalf("indented comment gap was not captured: %#v", spacing["logger"])
+	}
+}
+
 // A remote's token written as an environment reference stays one: the page reads the
 // expanded token to talk to the remote and sends it back with the next save, and that
 // save must not write the secret into the file in its place (issue #401).

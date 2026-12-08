@@ -650,8 +650,11 @@ after reading the file: a command-line flag, the relay listen address `coddy ser
 pairing token from the environment is not written into `config.yaml` unless you change that value on
 the screen, and a value another save changed after you opened the form is not put back by yours.
 When the file on disk does not load at the moment of the save (a broken hand edit, a deleted file),
-the save writes the configuration the server runs, as it always did. Indentation and blank lines are
-not kept: a save writes the file indented by two spaces, without blank lines between sections.
+the save writes the configuration the server runs, as it always did. A save keeps the file's indentation when all indentation steps use one width from two to nine spaces. It
+keeps blank lines between top-level sections. Blank lines directly after a keep-chomping block scalar
+(`|+` or `>+`) are not restored because YAML treats them as part of the scalar value. If indentation
+widths are mixed, the save uses the smallest detected width when it is between two and nine spaces;
+otherwise it uses two spaces. A single consistent width outside that range also falls back to two spaces.
 
 Two placeholders are not environment variables:
 

@@ -25,6 +25,7 @@ import (
 	"github.com/EvilFreelancer/coddy-agent/internal/acp"
 	"github.com/EvilFreelancer/coddy-agent/internal/config"
 	"github.com/EvilFreelancer/coddy-agent/internal/session"
+	"gopkg.in/yaml.v3"
 )
 
 // spelledConfigYAML is a config kept by hand: paths under ${CODDY_HOME}, ~ and ${CWD},
@@ -227,6 +228,53 @@ func (w *configRoundTripWorld) saveWithField(field string, value int) error {
 	})
 }
 
+func (w *configRoundTripWorld) useFourSpaceLayout() error {
+	var doc yaml.Node
+	if err := yaml.Unmarshal([]byte(w.initial), &doc); err != nil {
+		return err
+	}
+	var encoded bytes.Buffer
+	encoder := yaml.NewEncoder(&encoded)
+	encoder.SetIndent(4)
+	if err := encoder.Encode(&doc); err != nil {
+		return err
+	}
+	if err := encoder.Close(); err != nil {
+		return err
+	}
+	if doc.Kind != yaml.DocumentNode || len(doc.Content) == 0 {
+		return fmt.Errorf("config document has no root mapping")
+	}
+	root := doc.Content[0]
+	lines := strings.Split(strings.TrimSuffix(encoded.String(), "\n"), "\n")
+	formatted := make([]string, 0, len(lines)+len(root.Content)/2)
+	haveSection := false
+	for _, line := range lines {
+		if isConfigSectionLine(line, root) {
+			if haveSection && formatted[len(formatted)-1] != "" {
+				formatted = append(formatted, "")
+			}
+			haveSection = true
+		}
+		formatted = append(formatted, line)
+	}
+	w.initial = strings.Join(formatted, "\n") + "\n"
+	return os.WriteFile(w.cfgPath, []byte(w.initial), 0o644)
+}
+
+func isConfigSectionLine(line string, root *yaml.Node) bool {
+	if strings.HasPrefix(line, " ") || strings.HasPrefix(line, "\t") {
+		return false
+	}
+	for i := 0; i+1 < len(root.Content); i += 2 {
+		key := root.Content[i].Value
+		if line == key+":" || strings.HasPrefix(line, key+": ") {
+			return true
+		}
+	}
+	return false
+}
+
 func (w *configRoundTripWorld) secondReads() error {
 	doc, err := w.read()
 	w.second = doc
@@ -337,6 +385,7 @@ func TestConfigSaveRoundTripFeature(t *testing.T) {
 			sc.Step(`^the binary behind the server has no metrics support$`, w.withoutMetrics)
 			sc.Step(`^the settings screen saves the config without changing anything$`, w.saveUnchanged)
 			sc.Step(`^the settings screen saves the config with "([^"]*)" set to (\d+)$`, w.saveWithField)
+			sc.Step(`^the config file uses four-space indentation and blank lines between sections$`, w.useFourSpaceLayout)
 			sc.Step(`^a second browser has read the config$`, w.secondReads)
 			sc.Step(`^the second browser saves what it read with "([^"]*)" set to "([^"]*)"$`, w.secondSaves)
 			sc.Step(`^the settings form offers no "([^"]*)" section$`, w.wantNoSection)
