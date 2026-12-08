@@ -154,11 +154,268 @@ func marshalOverDocument(cfg *Config, existing []byte, edit *editBase) ([]byte, 
 	// nil on error, which only widens what is kept.
 	pruneUndocumentedDefaults(&next, prevRoot, defaultsBaseline(cfg), loaded, cfg.Paths)
 	keepUnmovedLegacyKeys(prevRoot, &next)
-	out, err := marshalConfigDocument(doc)
+	indent := 2
+	var sectionSpacing map[string]configSectionSpacing
+	if havePrev {
+		indent = configYAMLIndent(prevRoot)
+		sectionSpacing = configTopLevelSpacing(existing, prevRoot)
+	}
+	out, err := marshalConfigDocumentWithIndent(doc, indent)
 	if err != nil {
 		return nil, fmt.Errorf("serialize config: %w", err)
 	}
+	if havePrev {
+		out = restoreConfigTopLevelSpacing(out, sectionSpacing)
+	}
 	return applyLineEnding(ensureSchemaModeline(out), configLineEnding(original)), nil
+}
+
+func configYAMLIndent(root *yaml.Node) int {
+	indent := 0
+	if root == nil || root.Kind != yaml.MappingNode {
+		return 2
+	}
+	collectConfigYAMLIndent(root, &indent)
+	if indent == 0 {
+		return 2
+	}
+	if indent < 2 || indent > 9 {
+		return 2
+	}
+	return indent
+}
+
+func collectConfigYAMLIndent(node *yaml.Node, indent *int) {
+	if node.Style&yaml.FlowStyle != 0 {
+		return
+	}
+	switch node.Kind {
+	case yaml.MappingNode:
+		for i := 0; i+1 < len(node.Content); i += 2 {
+			key, value := node.Content[i], node.Content[i+1]
+			if value.Style&yaml.FlowStyle == 0 {
+				switch value.Kind {
+				case yaml.MappingNode:
+					if len(value.Content) > 0 {
+						considerConfigYAMLIndent(value.Content[0].Column-key.Column, indent)
+					}
+				case yaml.SequenceNode:
+					considerConfigYAMLIndent(value.Column-key.Column, indent)
+				}
+			}
+			collectConfigYAMLIndent(value, indent)
+		}
+	case yaml.SequenceNode:
+		for _, item := range node.Content {
+			collectConfigYAMLIndent(item, indent)
+		}
+	}
+}
+
+func considerConfigYAMLIndent(width int, indent *int) {
+	if width > 0 && (*indent == 0 || width < *indent) {
+		*indent = width
+	}
+}
+
+type configSectionSpacing struct {
+	blankRuns    []int
+	commentCount int
+}
+
+func configTopLevelSpacing(source []byte, root *yaml.Node) map[string]configSectionSpacing {
+	if root == nil || root.Kind != yaml.MappingNode {
+		return nil
+	}
+	lines := strings.Split(string(source), "\n")
+	spacing := make(map[string]configSectionSpacing, len(root.Content)/2)
+	previousLine := 0
+	for i := 0; i+1 < len(root.Content); i += 2 {
+		key := root.Content[i]
+		line := key.Line
+		if line <= 0 || line > len(lines) {
+			continue
+		}
+		current := configSectionSpacing{}
+		if previousLine > 0 {
+			previousValue := root.Content[i-1]
+			previousBlockScalar := trailingYAMLBlockScalar(previousValue) != nil
+			j := line - 2
+			var reversedGap []string
+			for j >= previousLine && (strings.TrimSpace(lines[j]) == "" || isTopLevelYAMLComment(lines[j]) || (!previousBlockScalar && isYAMLCommentLine(lines[j]))) {
+				reversedGap = append(reversedGap, lines[j])
+				j--
+			}
+			current.blankRuns = []int{0}
+			for j := len(reversedGap) - 1; j >= 0; j-- {
+				if strings.TrimSpace(reversedGap[j]) == "" {
+					current.blankRuns[len(current.blankRuns)-1]++
+					continue
+				}
+				current.commentCount++
+				current.blankRuns = append(current.blankRuns, 0)
+			}
+			spacing[key.Value] = current
+		}
+		previousLine = line
+	}
+	return spacing
+}
+
+func isTopLevelYAMLComment(line string) bool {
+	return !strings.HasPrefix(line, " ") && !strings.HasPrefix(line, "\t") && strings.HasPrefix(strings.TrimSpace(line), "#")
+}
+
+func isYAMLCommentLine(line string) bool {
+	return strings.HasPrefix(strings.TrimSpace(line), "#")
+}
+
+func trailingYAMLBlockScalar(node *yaml.Node) *yaml.Node {
+	if node == nil {
+		return nil
+	}
+	switch node.Kind {
+	case yaml.ScalarNode:
+		if node.Style&(yaml.LiteralStyle|yaml.FoldedStyle) != 0 {
+			return node
+		}
+	case yaml.MappingNode:
+		if len(node.Content) < 2 {
+			return nil
+		}
+		return trailingYAMLBlockScalar(node.Content[len(node.Content)-1])
+	case yaml.SequenceNode:
+		if len(node.Content) == 0 {
+			return nil
+		}
+		return trailingYAMLBlockScalar(node.Content[len(node.Content)-1])
+	}
+	return nil
+}
+
+func endsWithYAMLKeepBlockScalar(node *yaml.Node, lines []string) bool {
+	scalar := trailingYAMLBlockScalar(node)
+	if scalar == nil || scalar.Line < 1 || scalar.Line > len(lines) {
+		return false
+	}
+	header := []rune(lines[scalar.Line-1])
+	indicator := scalar.Column - 1
+	if indicator < 0 || indicator+1 >= len(header) || (header[indicator] != '|' && header[indicator] != '>') {
+		return false
+	}
+	chomping := strings.TrimSpace(strings.SplitN(string(header[indicator+1:]), "#", 2)[0])
+	for _, r := range chomping {
+		if r == '+' {
+			return true
+		}
+		if r == '-' || r < '0' || r > '9' {
+			return false
+		}
+	}
+	return false
+}
+
+func restoreConfigTopLevelSpacing(rendered []byte, spacing map[string]configSectionSpacing) []byte {
+	if len(spacing) == 0 {
+		return rendered
+	}
+	var doc yaml.Node
+	if err := yaml.Unmarshal(rendered, &doc); err != nil {
+		return rendered
+	}
+	root := configDocumentRoot(&doc)
+	if root == nil || root.Kind != yaml.MappingNode || root.Style&yaml.FlowStyle != 0 {
+		return rendered
+	}
+	sectionKeys := make(map[int]string, len(root.Content)/2)
+	values := make(map[string]*yaml.Node, len(root.Content)/2)
+	for i := 0; i+1 < len(root.Content); i += 2 {
+		key, value := root.Content[i], root.Content[i+1]
+		if key.Line > 0 {
+			sectionKeys[key.Line] = key.Value
+		}
+		values[key.Value] = value
+	}
+	lines := strings.Split(strings.TrimSuffix(string(rendered), "\n"), "\n")
+	out := make([]string, 0, len(lines)+len(spacing))
+	havePreviousSection := false
+	var previousValue *yaml.Node
+	for i, line := range lines {
+		key, isSection := sectionKeys[i+1]
+		if isSection {
+			current, hasSpacing := spacing[key]
+			if hasSpacing && havePreviousSection {
+				previousBlockScalar := trailingYAMLBlockScalar(previousValue) != nil
+				keepBlockScalar := endsWithYAMLKeepBlockScalar(previousValue, lines)
+				if current.commentCount > 0 {
+					out = restoreConfigCommentSpacing(out, current, keepBlockScalar, !previousBlockScalar)
+				} else if !keepBlockScalar && len(current.blankRuns) > 0 {
+					out = setTrailingConfigBlankLines(out, current.blankRuns[0])
+				}
+			}
+			delete(sectionKeys, i+1)
+			havePreviousSection = true
+			previousValue = values[key]
+		}
+		out = append(out, line)
+	}
+	return []byte(strings.Join(out, "\n") + "\n")
+}
+
+func restoreConfigCommentSpacing(lines []string, spacing configSectionSpacing, keepBlockScalar, includeIndentedComments bool) []string {
+	isGapComment := isTopLevelYAMLComment
+	if includeIndentedComments {
+		isGapComment = isYAMLCommentLine
+	}
+	gapStart := len(lines)
+	for gapStart > 0 && (strings.TrimSpace(lines[gapStart-1]) == "" || isGapComment(lines[gapStart-1])) {
+		gapStart--
+	}
+	comments := make([]string, 0, spacing.commentCount)
+	blankRuns := []int{0}
+	for _, line := range lines[gapStart:] {
+		if strings.TrimSpace(line) == "" {
+			blankRuns[len(blankRuns)-1]++
+			continue
+		}
+		comments = append(comments, line)
+		blankRuns = append(blankRuns, 0)
+	}
+	if len(comments) != spacing.commentCount || len(spacing.blankRuns) != spacing.commentCount+1 {
+		return lines
+	}
+	out := append([]string(nil), lines[:gapStart]...)
+	for i, comment := range comments {
+		count := spacing.blankRuns[i]
+		if keepBlockScalar && i == 0 {
+			count = blankRuns[0]
+		}
+		for j := 0; j < count; j++ {
+			out = append(out, "")
+		}
+		out = append(out, comment)
+	}
+	for j := 0; j < spacing.blankRuns[len(spacing.blankRuns)-1]; j++ {
+		out = append(out, "")
+	}
+	return out
+}
+
+func setTrailingConfigBlankLines(lines []string, count int) []string {
+	start := len(lines)
+	for start > 0 && strings.TrimSpace(lines[start-1]) == "" {
+		start--
+	}
+	return replaceConfigBlankLines(lines, start, len(lines), count)
+}
+
+func replaceConfigBlankLines(lines []string, start, end, count int) []string {
+	out := make([]string, 0, len(lines)-(end-start)+count)
+	out = append(out, lines[:start]...)
+	for i := 0; i < count; i++ {
+		out = append(out, "")
+	}
+	return append(out, lines[end:]...)
 }
 
 // keepUnmovedLegacyKeys carries a key that left config.yaml but is still in

@@ -71,6 +71,10 @@ func (s *corsLoopbackState) serverListingOnly(token, origin string) error {
 	return s.start(token, config.HTTPCORSConfig{Enabled: true, AllowedOrigins: []string{origin}})
 }
 
+func (s *corsLoopbackState) serverAllowingOriginCIDR(token, cidr string) error {
+	return s.start(token, config.HTTPCORSConfig{Enabled: true, AllowedOrigins: []string{cidr}})
+}
+
 func (s *corsLoopbackState) do(req *http.Request) error {
 	res, err := http.DefaultClient.Do(req)
 	if err != nil {
@@ -159,6 +163,7 @@ func TestCORSLoopbackFeature(t *testing.T) {
 		ScenarioInitializer: func(sc *godog.ScenarioContext) {
 			sc.Step(`^a coddy HTTP server with token "([^"]*)" whose CORS allows loopback origins$`, st.serverAllowingLoopback)
 			sc.Step(`^a coddy HTTP server with token "([^"]*)" whose CORS lists only "([^"]*)"$`, st.serverListingOnly)
+			sc.Step(`^a coddy HTTP server with token "([^"]*)" whose CORS allowlist includes CIDR "([^"]*)"$`, st.serverAllowingOriginCIDR)
 			sc.Step(`^a page at "([^"]*)" sends a preflight for GET "([^"]*)"$`, st.preflight)
 			sc.Step(`^a page at "([^"]*)" requests "([^"]*)" with the token$`, st.requestWithToken)
 			sc.Step(`^the preflight is answered with (\d+)$`, st.preflightAnswered)
@@ -173,8 +178,11 @@ func TestCORSLoopbackFeature(t *testing.T) {
 			})
 		},
 		Options: &godog.Options{
-			Format:   "pretty",
-			Paths:    []string{"../../features/cors_loopback_origins.feature"},
+			Format: "pretty",
+			Paths: []string{
+				"../../features/cors_loopback_origins.feature",
+				"../../features/cors_origin_cidrs.feature",
+			},
 			TestingT: t,
 			Output:   os.Stdout,
 			Strict:   true,

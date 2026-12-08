@@ -232,7 +232,7 @@ httpserver:
   cors:
     enable: true
     allow_loopback: true          # the laptop's own coddy serve, on any loopback address and port
-    allowed_origins: ["https://my-ui.example"]   # exact origins elsewhere; or ["*"]
+    allowed_origins: ["https://my-ui.example", "192.168.1.0/24"] # exact origin or IP CIDR
   remotes:                       # optional: offered in the UI environment selector
     - name: "prod box"
       url: "https://box.example:12345"
@@ -244,13 +244,14 @@ When `cors.enable` is true, preflight `OPTIONS` requests for an allowed origin r
 `Access-Control-Allow-Headers: Authorization, Content-Type, X-Coddy-Session-ID`; disallowed origins
 receive no CORS headers. Actual responses also expose `X-Coddy-Ignored-Params` through `Access-Control-Expose-Headers`. A request whose `Origin` is `null` (a sandboxed page, a `file://`
 page) is refused with `403` on every route but a canvas frame's address
-([Canvas](#canvas)). An origin is allowed when `allowed_origins` names it exactly, when
-`allowed_origins` holds `"*"`, or when `allow_loopback` is on and the origin is `http` or `https`
-with a loopback host - `localhost`, a `*.localhost` name, `127.0.0.0/8` or `[::1]` - on any port.
-The list is read first and in order, so a `"*"` in it answers `*` to every origin no entry names
-before it, loopback ones included; an origin admitted by `allow_loopback` alone is echoed, never
-widened to `*`. Bearer auth still applies to the actual request whichever of the three admits
-the page, and `allow_loopback` and `"*"` are only as safe as that credential. A remote's token
+([Canvas](#canvas)). An origin is allowed when `allowed_origins` names it exactly, when an IP CIDR
+entry in that list contains its address, when the list holds `"*"`, or when `allow_loopback` is on
+and the origin is `http` or `https` with a loopback host - `localhost`, a `*.localhost` name,
+`127.0.0.0/8` or `[::1]` - on any port. CIDR entries match IP literals only; host names are never
+resolved. An origin admitted by a CIDR or `allow_loopback` is echoed, never widened to `*`. Entries
+are checked in order: a matching exact origin or CIDR is echoed, while an earlier `"*"` answers `*`.
+Bearer auth still applies to the actual request whichever setting admits the page. CIDR entries,
+`allow_loopback` and `"*"` are only as safe as that credential. A remote's token
 is either the `token` of its `httpserver.remotes` entry, which **`GET /coddy/config`** hands to
 every page that reads it, or one typed into the UI's **Connect to…** form, which the UI keeps client-side per remote. A swarm relay
 answers a cross-origin page through `swarm.cors` instead (same shape), and the UI recognises it by

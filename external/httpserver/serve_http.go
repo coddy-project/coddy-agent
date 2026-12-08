@@ -54,15 +54,16 @@ func Serve(ctx context.Context, opts Options) error {
 	if !authOn && !cfg.HTTPServer.AllowInsecure && !isLoopbackHost(effHost) {
 		logWarnOpenListener(s.log, opts.ListenAddr)
 	}
-	// CORS that admits pages nobody listed - allow_loopback or "*" - lets a
-	// page in a browser read this API, and without a credential that is every
-	// page served from the browser's own machine (a dev server, a desktop app)
-	// or, with "*", every page anywhere. The bind address does not matter: a
-	// loopback bind is exactly where such pages reach.
+	// CORS that admits pages nobody listed - a CIDR in allowed_origins,
+	// allow_loopback or "*" - lets a page in a browser read this API, and without a credential
+	// that is every page served from an IP in that network, every page served
+	// from the browser's own machine, or, with "*", every page anywhere. The
+	// bind address does not matter: a loopback bind is exactly where such pages
+	// reach.
 	if !authOn && !cfg.HTTPServer.AllowInsecure && cfg.HTTPServer.CORS.OpenToUnlistedOrigins() {
 		s.log.Warn("CORS admits pages nobody listed and the API asks for no credential",
 			"addr", opts.ListenAddr,
-			"hint", "httpserver.cors.allow_loopback or allowed_origins: [\"*\"] is only as safe as the credential behind the API: "+
+			"hint", "httpserver.cors.allowed_origins CIDR entries, allow_loopback, or allowed_origins: [\"*\"] is only as safe as the credential behind the API: "+
 				"set a token (httpserver.auth_token / --auth-token / "+TokenEnvVar+") or run `coddy serve set-password`; "+
 				"httpserver.allow_insecure: true silences this")
 	}

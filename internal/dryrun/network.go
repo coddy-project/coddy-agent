@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"slices"
@@ -235,30 +236,49 @@ func (r *runner) gatewayAdmins() {
 	}
 }
 
-// corsOpen says when the CORS policy admits pages nobody listed - allow_loopback
-// or "*" - on a server that asks for no credential: every page served from the
-// browser's own machine (a dev server, a desktop app), or with "*" every page
-// anywhere, can then read this API, /coddy/config and the provider keys in it
-// included. The bind address does not matter; a loopback bind is exactly where
-// such pages reach. httpserver.allow_insecure silences it like the startup
-// warning it mirrors.
+// corsOpen says when the CORS policy admits pages nobody listed - a CIDR in
+// allowed_origins, allow_loopback or "*" - on a server that asks for no
+// credential. Such pages can read this API, /coddy/config and the provider
+// keys in it included. The bind address does not matter; a loopback bind is
+// exactly where such pages reach. httpserver.allow_insecure silences it like
+// the startup warning it mirrors.
 func (r *runner) corsOpen() {
 	c := r.req.Cfg.HTTPServer.CORS
 	if !r.req.WebUIOpen || !c.OpenToUnlistedOrigins() {
 		return
 	}
 	const path = "httpserver.cors"
-	loc, what := path+".allow_loopback", "every page served from the browser's own machine (allow_loopback: a dev server, a desktop app's page)"
-	// The list is read before allow_loopback, so a "*" in it opens the API to
-	// every page anywhere whether or not the toggle is on as well.
-	for _, o := range c.AllowedOrigins {
-		if strings.TrimSpace(o) == "*" {
-			loc, what = path+".allowed_origins", "any page anywhere (allowed_origins: \"*\")"
+	loc := path
+	var what []string
+	var cidrs []string
+	wildcard := false
+	for _, raw := range c.AllowedOrigins {
+		o := strings.TrimSpace(raw)
+		if o == "*" {
+			wildcard = true
 			break
+		}
+		if _, err := netip.ParsePrefix(o); err == nil {
+			cidrs = append(cidrs, o)
+		}
+	}
+	if wildcard {
+		loc = path + ".allowed_origins"
+		what = append(what, `any page anywhere (allowed_origins: "*")`)
+	} else {
+		if len(cidrs) > 0 {
+			loc = path + ".allowed_origins"
+			what = append(what, "pages served from IP addresses in "+strings.Join(cidrs, ", ")+" (allowed_origins CIDR entries)")
+		}
+		if c.AllowLoopback {
+			if len(what) == 0 {
+				loc = path + ".allow_loopback"
+			}
+			what = append(what, "every page served from the browser's own machine (allow_loopback: a dev server, a desktop app's page)")
 		}
 	}
 	r.rep.add(r.check(StatusWarning, path, loc,
-		"CORS admits "+what+" and the API asks for no credential: such a page can read /coddy/config, provider keys included, and run the agent",
+		"CORS admits "+strings.Join(what, " and ")+" and the API asks for no credential: such a page can read /coddy/config, provider keys included, and run the agent",
 		"set a token (httpserver.auth_token / --auth-token / "+httpserver.TokenEnvVar+") or run `coddy serve set-password`; httpserver.allow_insecure: true silences this"))
 }
 

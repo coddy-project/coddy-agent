@@ -406,6 +406,9 @@ func (a *Agent) buildToolEnv(mode, sessionDir string) *tools.Env {
 	if a.subagent == nil && a.settings() != nil {
 		env.SwitchModel = a.switchModel
 	}
+	if a.subagent == nil {
+		env.ControlGoal = a.controlGoal
+	}
 	if a.configReloader != nil {
 		env.ReloadConfig = func(ctx context.Context) ([]string, error) {
 			next, warnings, err := a.configReloader(ctx)

@@ -643,17 +643,18 @@ tools:
 #     session_ttl_hours: 720   # 0 = the browser drops the cookie on close; the server still expires its record after 30 days
 #   public_docs: false      # when auth is on, keep /docs and /openapi.* reachable without a token
 #   allow_insecure: false   # a server without a credential is open on purpose: silences the warnings about
-#                           # one (a non-loopback bind, cors.allow_loopback or "*", their --dry-run findings)
+#                           # one (a non-loopback bind, CORS that admits unlisted origins, their --dry-run findings)
 #                           # and turns off the refusal of a foreign Host on loopback and of a cross-origin write
 #   # CORS lets a browser UI on another origin call this API (needed when the UI points here as a
-#   # remote). Bearer auth still applies. allowed_origins accepts exact origins or a single "*";
+#   # remote). Bearer auth still applies. allowed_origins accepts exact origins, IP CIDR ranges,
+#   # or a single "*". CIDRs match IP-literal hosts on any port; host names are not resolved.
 #   # allow_loopback admits every page served from the browser's own machine (localhost,
 #   # *.localhost, 127.0.0.0/8, [::1]) on any port - a laptop's own coddy serve, whatever its
-#   # port. Neither "*" nor allow_loopback is safe without a token or the sign-in form.
+#   # port. CIDRs, "*" and allow_loopback are only as safe as the token or sign-in form.
 #   cors:
 #     enable: false
 #     allow_loopback: false
-#     allowed_origins: ["http://localhost:12345"]
+#     allowed_origins: ["http://localhost:12345", "192.168.1.0/24"]
 #   # Remote coddy serve servers and swarm relays offered in the UI environment selector and
 #   # resolved by `coddy --remote <name>`. An entry may carry the token to present (usually a
 #   # ${ENV} reference): every browser that reads this config receives it, which is the choice
@@ -823,7 +824,7 @@ logger:
 #   cors:
 #     enable: true
 #     allow_loopback: true    # a laptop's web UI on any loopback port
-#     allowed_origins: ["https://ui.example"]
+#     allowed_origins: ["https://ui.example", "192.168.1.0/24"]
 #   tls:
 #     cert_file: "/etc/coddy/relay.crt"
 #     key_file: "/etc/coddy/relay.key"

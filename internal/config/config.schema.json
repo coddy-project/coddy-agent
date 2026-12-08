@@ -1459,13 +1459,13 @@
         },
         "allow_insecure": {
           "type": "boolean",
-          "description": "Say that a server without authentication is open on purpose: silences the two startup warnings about it - a non-loopback bind, and CORS that admits pages nobody listed (allow_loopback or \"*\") - and the --dry-run findings that mirror them, and turns off the refusal of a foreign Host on loopback and of a cross-origin write.",
+          "description": "Say that a server without authentication is open on purpose: silences the two startup warnings about it - a non-loopback bind, and CORS that admits pages nobody listed (a CIDR entry in allowed_origins, allow_loopback or \"*\") - and the --dry-run findings that mirror them, and turns off the refusal of a foreign Host on loopback and of a cross-origin write.",
           "default": false
         },
         "cors": {
           "type": "object",
           "title": "CORS",
-          "description": "Cross-origin access so a browser UI on another origin can call this API (e.g. the bundled UI pointed at a remote server). Bearer auth still applies: CORS decides whether a browser shows a page the answer, never whether the server gives one.",
+          "description": "Cross-origin access so a browser UI on another origin can call this API (e.g. the bundled UI pointed at a remote server). Bearer auth still applies: CORS decides whether a browser exposes the response to a page; it does not replace server-side authentication.",
           "additionalProperties": false,
           "properties": {
             "enable": {
@@ -1480,7 +1480,7 @@
             },
             "allowed_origins": {
               "type": "array",
-              "description": "Exact origins permitted to call the API, e.g. \"http://localhost:5173\". A single \"*\" allows any origin.",
+              "description": "Exact origins or IP CIDR ranges permitted to call the API, e.g. \"http://localhost:5173\" or \"192.168.1.0/24\". CIDR entries match HTTP(S) origins whose host is an IP literal, on any port; host names are never resolved. A single \"*\" allows any origin.",
               "items": {
                 "type": "string"
               },
@@ -1590,7 +1590,7 @@
             },
             "allowed_origins": {
               "type": "array",
-              "description": "Exact origins permitted to call the API, e.g. \"http://localhost:5173\". A single \"*\" allows any origin.",
+              "description": "Exact origins or IP CIDR ranges permitted to call the API, e.g. \"http://localhost:5173\" or \"192.168.1.0/24\". CIDR entries match HTTP(S) origins whose host is an IP literal, on any port; host names are never resolved. A single \"*\" allows any origin.",
               "items": {
                 "type": "string"
               },

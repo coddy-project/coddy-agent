@@ -575,6 +575,9 @@ func (a *Agent) Run(ctx context.Context, prompt []acp.ContentBlock) (turnStop st
 	if a.subagent == nil && a.settings() != nil {
 		toolEnv.SwitchModel = a.switchModel
 	}
+	if a.subagent == nil {
+		toolEnv.ControlGoal = a.controlGoal
+	}
 	if a.configReloader != nil {
 		toolEnv.ReloadConfig = func(ctx context.Context) ([]string, error) {
 			next, warnings, err := a.configReloader(ctx)
@@ -3749,6 +3752,44 @@ func (a *Agent) switchModel(ctx context.Context, req tooling.ModelSwitch) (strin
 		reasoning = "none offered"
 	}
 	return fmt.Sprintf("Switched %s: model %s, reasoning %s. It applies from your next request.", scope, model, reasoning), nil
+}
+
+// controlGoal adapts the tool's string actions to the manager's typed /goal
+// command. A main session owns its goal; a child has no goal of its own.
+func (a *Agent) controlGoal(ctx context.Context, req tooling.GoalControl) (string, error) {
+	runtime, ok := a.subagentRuntime.(interface {
+		ControlGoal(context.Context, string, session.GoalCommand) (string, error)
+	})
+	if !ok {
+		return "", fmt.Errorf("session_goal is not available in this runtime")
+	}
+	cmd := session.GoalCommand{
+		Objective: req.Objective,
+		Model:     req.Model,
+		Reasoning: req.Reasoning,
+		ThenFile:  req.ThenFile,
+	}
+	switch req.Action {
+	case "show":
+		cmd.Kind = session.GoalCommandShow
+	case "set":
+		cmd.Kind = session.GoalCommandSet
+	case "pause":
+		cmd.Kind = session.GoalCommandPause
+	case "resume":
+		cmd.Kind = session.GoalCommandResume
+	case "clear":
+		cmd.Kind = session.GoalCommandClear
+	default:
+		return "", fmt.Errorf("unknown goal action %q", req.Action)
+	}
+	if req.Action != "set" && (req.Objective != "" || req.ThenFile != "") {
+		return "", fmt.Errorf("objective and then_file go with set")
+	}
+	if (req.Action == "show" || req.Action == "pause" || req.Action == "clear") && (req.Model != "" || req.Reasoning != "") {
+		return "", fmt.Errorf("model and reasoning go with set or resume")
+	}
+	return runtime.ControlGoal(ctx, a.state.GetID(), cmd)
 }
 
 // switchPermissionModeFromDialog applies a permission answer that also
