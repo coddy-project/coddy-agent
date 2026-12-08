@@ -519,28 +519,32 @@ func TestOpenCodeReasoningEffort(t *testing.T) {
 }
 
 func TestOpenCodeReasoningCarrierIsolation(t *testing.T) {
+	const scope = "scope-a"
 	p := newOpenCodeResponsesProvider("gpt-6-luna", "k", "https://opencode.ai/inference/go/v1", nil, 0, "")
 	items := []json.RawMessage{json.RawMessage(`{"type":"reasoning","id":"r1"}`)}
-	sig := p.encodeReasoningItems(items)
+	sig := p.encodeReasoningItems(items, scope)
 	if sig == "" {
 		t.Fatal("encode produced nothing")
 	}
 	// The same model replays its own items.
-	if got := p.decodeReasoningItems(sig); len(got) != 1 {
+	if got := p.decodeReasoningItems(sig, scope); len(got) != 1 {
 		t.Errorf("decode = %v, want the one item", got)
 	}
 	// Another model does not receive them.
 	other := newOpenCodeResponsesProvider("gpt-5.6-luna", "k", "https://opencode.ai/inference/go/v1", nil, 0, "")
-	if got := other.decodeReasoningItems(sig); got != nil {
+	if got := other.decodeReasoningItems(sig, scope); got != nil {
 		t.Errorf("another model decoded %v, want nil", got)
 	}
 	// A codex signature is not an opencode one.
-	codexSig := (&codexProvider{model: "gpt-6-luna"}).encodeReasoningItems(items)
-	if got := p.decodeReasoningItems(codexSig); got != nil {
+	codexSig := (&codexProvider{model: "gpt-6-luna"}).encodeReasoningItems(items, scope)
+	if got := p.decodeReasoningItems(codexSig, scope); got != nil {
 		t.Errorf("opencode decoded a codex signature %v, want nil", got)
 	}
-	if got := p.encodeReasoningItems(nil); got != "" {
+	if got := p.encodeReasoningItems(nil, scope); got != "" {
 		t.Errorf("encode(nil) = %q, want empty", got)
+	}
+	if p.decodeReasoningItems(sig, "scope-b") != nil || p.decodeReasoningItems(`{"opencode":true,"model":"gpt-6-luna","items":[{"type":"reasoning","id":"unscoped"}]}`, scope) != nil {
+		t.Fatal("decoded reasoning from a different or unknown deployment")
 	}
 }
 

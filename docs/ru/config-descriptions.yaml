@@ -143,6 +143,18 @@ models[].stream:
 models[].toolset:
   en: "Name of the toolsets[] preset a session on this model is offered its tools by, unless the session picks another with /toolset <name>. Absent or empty offers every tool the mode would. Use it to spare a small-context local model the schemas of tools it never calls."
   ru: "Имя пресета из toolsets[], по которому сессия на этой модели получает инструменты, если сама не выбрала другой командой /toolset <name>. Если ключа нет или он пуст, предлагаются все инструменты, которые предложил бы режим. Нужен, чтобы не отправлять локальной модели с небольшим окном схемы инструментов, которые она не вызывает."
+models[].responses:
+  en: "Model-specific protocol selection for OpenAI-compatible endpoints and capability overrides for Responses requests. Capability overrides never select a protocol."
+  ru: "Выбор протокола для этой модели на OpenAI-совместимом эндпоинте и переопределение возможностей для запросов Responses. Переопределение возможностей не меняет протокол."
+models[].responses.use_api:
+  en: "For a provider of type openai, use the Responses API for this model instead of Chat Completions. Set to true only if the endpoint serves Responses. It has no effect when omitted or false."
+  ru: "При значении true Coddy использует Responses API вместо Chat Completions для этой модели провайдера типа openai. Задайте true, только если эндпоинт поддерживает Responses. Если ключа нет или задано false, протокол не меняется."
+models[].responses.dynamic_instructions:
+  en: "Override support for request-specific instructions independently of lossless_replay. Omit to use the verified deployment default. Explicit false disables the capability. Applies only to Responses requests."
+  ru: "Включает или отключает инструкции для конкретного запроса независимо от lossless_replay. Если ключ не задан, Coddy использует проверенное значение по умолчанию для этого сочетания модели и эндпоинта. Значение false отключает возможность. Настройка действует только для запросов Responses."
+models[].responses.lossless_replay:
+  en: "Override support for replaying ordered Responses items independently of dynamic_instructions. Omit to use the verified deployment default. Explicit false disables the capability. Applies only to Responses requests."
+  ru: "Включает или отключает повторную передачу элементов ответа Responses в исходном порядке независимо от dynamic_instructions. Если ключ не задан, Coddy использует проверенное значение по умолчанию для этого сочетания модели и эндпоинта. Значение false отключает возможность. Настройка действует только для запросов Responses."
 toolsets:
   en: "Named presets of tool lists. A models[] row names one with toolset, and a session can pick one with /toolset <name>, on its own or after /model on the same line. A preset only narrows: a tool the mode, a subagent definition or a switch already hides stays hidden, and a call to a tool outside the set is refused without a permission prompt. It is a context optimization, not a security boundary."
   ru: "Именованные пресеты списков инструментов. Строка models[] называет свой пресет ключом toolset, а сессия может выбрать пресет командой /toolset <name>, отдельно или в одной строке после /model. Пресет только сужает набор: инструмент, скрытый режимом, определением субагента или переключателем, остаётся скрытым, а вызов инструмента вне набора отклоняется без запроса разрешения. Это экономия контекста, а не граница безопасности."

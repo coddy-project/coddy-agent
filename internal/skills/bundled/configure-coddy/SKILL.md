@@ -1,7 +1,7 @@
 ---
 name: configure-coddy
 metadata:
-  version: 1.2.7
+  version: 1.2.8
 description: "Change Coddy's own configuration when the user asks for it: edit settings, providers, models, logging, permissions, or find, install, update, and remove MCP servers and skills. Stages UCI-style commands for config.yaml and commits only after the user confirms saving; MCP servers are entries of the mcp.json files. Load when the user explicitly asks to change a Coddy setting, or when the request implies it (install an MCP server, add a skill, switch a model, roll back the config). Do not load for ordinary coding or unrelated tasks."
 ---
 
@@ -37,6 +37,7 @@ Configuration edits never apply immediately. The flow is always:
 | `del_list skills.dirs=/home/dev/.agents/skills` | Remove a matching list entry |
 | `delete providers[name=openrouter]` | Delete a field or entry |
 | `delete models[model=valera/qwen3.8-27b].reasoning_levels` | Drop an optional key so its default applies again (here: reasoning levels go back to auto-detection) |
+| `set models[model=gateway/model].responses.use_api=true` | Select the Responses API for a model on a `type: openai` provider whose endpoint supports it |
 | `set models[model=valera/qwen3.8-27b].allow_reasoning_off=true` | Expose Off only after verifying this provider/model deployment honours Coddy's disable-reasoning request |
 
 Paths are dotted: `agent.max_turns` walks mappings, `skills.dirs.0` indexes a list, `providers[name=openrouter].api_base` selects a named list entry. Unknown schema paths and values that make the config invalid are rejected at staging time, before anything is written.
@@ -48,6 +49,8 @@ Paths are dotted: `agent.max_turns` walks mappings, `skills.dirs.0` indexes a li
 Every `config_commit` snapshots the previous file to `config.yaml.prev` next to the active config. When the user asks to return to the previous configuration, use `config_rollback` - but first **warn** them: the rollback replaces the current file with the snapshot, so anything committed after that snapshot disappears from the active config (the replaced file swaps into the snapshot slot, so one more rollback undoes it). Get explicit confirmation, then call the tool; it hot-reloads the runtime like a commit does. Do not confuse this with `config.yaml.bak`, which the loader refreshes to the current content on every successful start.
 
 ## Configuration areas
+
+For `models[].responses`, set `use_api: true` only on a `type: openai` provider whose endpoint serves the Responses API. Other model rows keep their existing API. `dynamic_instructions` and `lossless_replay` apply only to Responses requests and never switch the API. Set each independently: `true` asserts support, `false` disables the capability, and deleting the key restores the verified deployment default. Both default to on only for `gpt-6.2-sol` on the official Codex backend. Do not enable either override on an unverified endpoint or model without the operator's confirmation.
 
 `agent.prompt_suggestions` controls next-prompt suggestions in the console and web UI.
 It defaults to true and uses an extra model call that forks the completed turn's

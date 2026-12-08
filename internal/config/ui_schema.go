@@ -82,6 +82,18 @@ func boolPropDefault(title, description string, def bool) map[string]interface{}
 	return out
 }
 
+func responsesModelSchema() map[string]interface{} {
+	out := objectSchema("Responses API", "Optional settings for this model on the Responses API.", map[string]interface{}{
+		"use_api":              boolProp("Use Responses API", "For a provider of type openai, send this model's requests to Responses instead of Chat Completions."),
+		"dynamic_instructions": boolProp("Dynamic instructions", "Override support for request-specific instructions. Leave unset in YAML to use the verified deployment default."),
+		"lossless_replay":      boolProp("Lossless replay", "Override support for replaying ordered Responses items. Leave unset in YAML to use the verified deployment default."),
+	}, []string{"use_api", "dynamic_instructions", "lossless_replay"}, nil)
+	// Do not seed an unset capability with false when adding a model or editing
+	// another key in this block; that would override the verified default.
+	out["default"] = map[string]interface{}{}
+	return out
+}
+
 func objectSchema(title, description string, props map[string]interface{}, order []string, required []string) map[string]interface{} {
 	out := map[string]interface{}{
 		"type":                 "object",
@@ -347,6 +359,7 @@ func UISchemaMap() map[string]interface{} {
 			true),
 		"toolset": strProp("Toolset",
 			"The toolset a session on this model is offered its tools by, unless the session picks another. Empty offers every tool the mode would. Spares a small-context local model the schemas of tools it never calls."),
+		"responses": responsesModelSchema(),
 	}
 	toolsetProps := map[string]interface{}{
 		"name": strProp("Name", "What models and the /toolset command call it: letters, digits, '.', '_' and '-'. default is reserved: it means every tool the mode offers."),
@@ -498,7 +511,7 @@ func UISchemaMap() map[string]interface{} {
 			"title":       "Logical models",
 			"description": "Named model entries the agent and UI can select; ids reference provider prefixes.",
 			"items": objectSchema("", "", modelProps,
-				[]string{"model", "kimi_metadata", "max_tokens", "temperature", "max_context_tokens", "multimodal", "image_generation", "stream", "reasoning_levels", "reasoning_default", "allow_reasoning_off", "toolset"},
+				[]string{"model", "kimi_metadata", "max_tokens", "temperature", "max_context_tokens", "multimodal", "image_generation", "stream", "reasoning_levels", "reasoning_default", "allow_reasoning_off", "toolset", "responses"},
 				[]string{"model"}),
 		},
 		"toolsets": map[string]interface{}{

@@ -74,6 +74,54 @@ func TestPromptCacheCodexDiagnosticAllowlistAndScope(t *testing.T) {
 	}
 }
 
+func TestPromptCacheCodexDiagnosticDynamicInstructions(t *testing.T) {
+	t.Setenv("CODDY_CODEX_CACHE_DIAGNOSTICS", "1")
+	var logs bytes.Buffer
+	log := slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	d := NewCodexCacheDiagnostics(t.Context(), log)
+	send := func(id uint64, instructions string, dynamic bool) {
+		t.Helper()
+		ctx, call := d.Begin(t.Context(), id, int(id), 0, true)
+		payload := fmt.Sprintf(`{"input":[{"role":"developer","content":"private-stable"}],"instructions":%q}`, instructions)
+		req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/responses", strings.NewReader(payload))
+		req.GetBody = func() (io.ReadCloser, error) { return io.NopCloser(strings.NewReader(payload)), nil }
+		if _, err := call.middleware(codexDigest{}, true, dynamic)(req, func(req *http.Request) (*http.Response, error) {
+			return &http.Response{StatusCode: 200, Request: req}, nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if id == 2 {
+			logCodexInputTransformations(ctx, `{"input_transformations":[{"type":"reasoning","action":"removed","reason":"prefix_mismatch","id":"private-opaque"},{"type":"reasoning","action":"removed","reason":"private-other"},{"type":"message","action":"removed","reason":"prefix_mismatch"}]}`)
+		}
+		call.Finish(true)
+	}
+	send(1, "private-old", true)
+	send(2, "private-new", true)
+	send(3, "private-new", false)
+	send(4, "private-legacy", false)
+	seen := make(map[int64]bool)
+	for _, line := range strings.Split(strings.TrimSpace(logs.String()), "\n") {
+		entry := gjson.Parse(line)
+		id := entry.Get("call_id").Int()
+		if entry.Get("msg").Str == "codex cache input transformations" {
+			if id != 2 || entry.Get("transformations").Int() != 3 || entry.Get("reasoning_prefix_mismatch_removed").Int() != 1 {
+				t.Fatal("wrong transformation counts or call association")
+			}
+			seen[-1] = true
+		} else if entry.Get("stable_prefix_changed").Exists() {
+			if entry.Get("stable_prefix_changed").Bool() != (id != 2) ||
+				entry.Get("dynamic_instructions_changed").Bool() != (id == 2) ||
+				entry.Get("instruction_routing_changed").Bool() != (id == 3) {
+				t.Fatalf("wrong instruction or prefix classification for call %d", id)
+			}
+			seen[id] = true
+		}
+	}
+	if len(seen) != 4 || strings.Contains(logs.String(), "private-") {
+		t.Fatal("missing diagnostic records or private data escaped")
+	}
+}
+
 func TestPromptCacheCodexDiagnosticWireIdentity(t *testing.T) {
 	t.Setenv("CODDY_CODEX_CACHE_DIAGNOSTICS", "1")
 	var logs bytes.Buffer

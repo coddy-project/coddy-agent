@@ -493,7 +493,14 @@ func (a *Agent) addAssistantMessage(msg llm.Message, messageID string) llm.Messa
 		messageID = acp.MessageID(len(a.state.GetMessages()))
 	}
 	if a.messageTransforms != nil {
-		msg.Content = a.messageTransforms.Finish(context.Background(), messageID, msg.Content)
+		content := a.messageTransforms.Finish(context.Background(), messageID, msg.Content)
+		if content != msg.Content {
+			msg.ResponsesReplay = nil
+		}
+		msg.Content = content
+	}
+	if msg.ResponsesReplay != nil && !msg.ResponsesReplay.MatchesMessage(msg) {
+		msg.ResponsesReplay = nil
 	}
 	if strings.TrimSpace(msg.Content) != "" {
 		a.turnEndAssistantText = msg.Content

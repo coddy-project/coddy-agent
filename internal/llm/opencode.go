@@ -177,6 +177,18 @@ type opencodeHeaderTransport struct {
 	accountClient *http.Client
 }
 
+type opencodeCredentialKey struct{}
+
+type opencodeWireCredential struct{ key, org string }
+
+func (t *opencodeHeaderTransport) credential(ctx context.Context) (opencodeWireCredential, error) {
+	if t.authPath == "" {
+		return opencodeWireCredential{key: t.apiKey}, nil
+	}
+	key, org, err := openCodeCredential(ctx, t.apiKey, t.authPath, t.accountClient)
+	return opencodeWireCredential{key, org}, err
+}
+
 func (t *opencodeHeaderTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	r := req.Clone(req.Context())
 	// SDKs can pick up OPENAI_API_KEY or ANTHROPIC_API_KEY from the process,
@@ -187,17 +199,16 @@ func (t *opencodeHeaderTransport) RoundTrip(req *http.Request) (*http.Response, 
 	r.Header.Del("x-org-id")
 	r.Header.Del("OpenAI-Organization")
 	r.Header.Del("OpenAI-Project")
-	key := t.apiKey
-	if t.authPath != "" {
-		var org string
+	credential, frozen := req.Context().Value(opencodeCredentialKey{}).(opencodeWireCredential)
+	if !frozen {
 		var err error
-		key, org, err = openCodeCredential(req.Context(), key, t.authPath, t.accountClient)
+		credential, err = t.credential(req.Context())
 		if err != nil {
 			return nil, err
 		}
-		if org != "" {
-			r.Header.Set("x-org-id", org)
-		}
+	}
+	if credential.org != "" {
+		r.Header.Set("x-org-id", credential.org)
 	}
 	if t.userAgent != "" {
 		r.Header.Set("User-Agent", t.userAgent)
@@ -205,8 +216,8 @@ func (t *opencodeHeaderTransport) RoundTrip(req *http.Request) (*http.Response, 
 	if t.sessionID != "" {
 		r.Header.Set("x-opencode-session", t.sessionID)
 	}
-	if key != "" {
-		r.Header.Set("Authorization", "Bearer "+key)
+	if credential.key != "" {
+		r.Header.Set("Authorization", "Bearer "+credential.key)
 	}
 	return t.inner.RoundTrip(r)
 }
@@ -258,7 +269,20 @@ func newOpenCodeProvider(p ProviderInput, hc *http.Client) (Provider, error) {
 
 	switch opencodeProtocolForGateway(p.Model, p.BaseURL) {
 	case opencodeResponses:
-		return newOpenCodeResponsesProvider(p.Model, key, opencodeOpenAIBase(base), client, p.MaxTokens, p.ReasoningEffort), nil
+		endpoint := opencodeOpenAIBase(base)
+		caps := effectiveResponsesCapabilities(p, endpoint)
+		credentials := client.Transport.(*opencodeHeaderTransport)
+		client = responsesGuardRedirect(client, caps.losslessReplay || caps.dynamicInstructions)
+		provider := newOpenCodeResponsesProvider(p.Model, key, endpoint, client, p.MaxTokens, p.ReasoningEffort)
+		provider.capabilities = caps
+		if route, ok := codexSessionProxy(endpoint, p.ProxyURL); ok {
+			// Use the very credential used on the wire (not a snapshot of
+			// the account file at construction).
+			provider.scopeBase = responsesScope("opencode", endpoint, route, p.Name, p.Model, p.SessionID, p.AuthPath)
+			provider.credentials = credentials
+			provider.sessionScoped = p.SessionID != ""
+		}
+		return provider, nil
 	case opencodeGoogle:
 		return &opencodeGoogleProvider{input: p, client: client, base: strings.TrimSuffix(base, "/v1") + "/google/v1beta"}, nil
 	case opencodeMessages:
@@ -294,6 +318,10 @@ type opencodeResponsesProvider struct {
 	model           string
 	maxTokens       int
 	reasoningEffort string
+	capabilities    responsesCapabilities
+	scopeBase       string
+	credentials     *opencodeHeaderTransport
+	sessionScoped   bool
 }
 
 func newOpenCodeResponsesProvider(model, apiKey, baseURL string, httpClient *http.Client, maxTokens int, reasoningEffort string) *opencodeResponsesProvider {
@@ -325,16 +353,41 @@ func (p *opencodeResponsesProvider) Complete(ctx context.Context, messages []Mes
 }
 
 func (p *opencodeResponsesProvider) Stream(ctx context.Context, messages []Message, tools []ToolDefinition, onChunk func(StreamChunk)) (*Response, error) {
-	params := buildResponsesParams(p.model, opencodeResponsesEffort(p.reasoningEffort), p.decodeReasoningItems, messages, tools)
-	if p.maxTokens > 0 {
-		params.MaxOutputTokens = openai.Int(int64(p.maxTokens))
+	scope := ""
+	if p.credentials != nil {
+		credential, err := p.credentials.credential(ctx)
+		if err != nil {
+			return nil, err
+		}
+		scope = responsesScope(p.scopeBase, credential.key, credential.org)
+		ctx = context.WithValue(ctx, opencodeCredentialKey{}, credential)
+	}
+	opts := p.capabilities.options("")
+	if p.sessionScoped {
+		opts.scope = scope
+	}
+	opts.configure = func(params *responses.ResponseNewParams) {
+		if p.maxTokens > 0 {
+			params.MaxOutputTokens = openai.Int(int64(p.maxTokens))
+		}
+	}
+	params, replay := buildResponsesRequest(p.model, opencodeResponsesEffort(p.reasoningEffort), func(signature string) []json.RawMessage {
+		return p.decodeReasoningItems(signature, scope)
+	}, messages, tools, opts)
+	if replay.opaqueInput {
+		ctx = context.WithValue(ctx, responsesOpaqueRequest{}, true)
 	}
 	var raw *http.Response
 	reqErr := p.client.Post(ctx, "responses", params, &raw, option.WithJSONSet("stream", true))
 	stream := ssestream.NewStream[responses.ResponseStreamEventUnion](newCodexEventDecoder(raw), reqErr)
 	defer func() { _ = stream.Close() }()
 
-	response, streamErr := consumeResponsesStream(stream, onChunk, "opencode", p.encodeReasoningItems)
+	response, streamErr := consumeResponsesStream(stream, onChunk, "opencode", func(items []json.RawMessage) string {
+		return p.encodeReasoningItems(items, scope)
+	}, replay)
+	if replay.opaqueInput || p.capabilities.losslessReplay || p.capabilities.dynamicInstructions {
+		streamErr = redactResponsesError(streamErr)
+	}
 	return response, withToolSchemaRequest(streamErr, params, false)
 }
 
@@ -367,21 +420,22 @@ func opencodeResponsesEffort(level string) string {
 type opencodeReasoningCarrier struct {
 	OpenCode bool              `json:"opencode"`
 	Model    string            `json:"model"`
+	Scope    string            `json:"scope,omitempty"`
 	Items    []json.RawMessage `json:"items"`
 }
 
-func (p *opencodeResponsesProvider) encodeReasoningItems(items []json.RawMessage) string {
-	if len(items) == 0 {
+func (p *opencodeResponsesProvider) encodeReasoningItems(items []json.RawMessage, scope string) string {
+	if len(items) == 0 || scope == "" {
 		return ""
 	}
-	raw, err := json.Marshal(opencodeReasoningCarrier{OpenCode: true, Model: p.model, Items: items})
+	raw, err := json.Marshal(opencodeReasoningCarrier{OpenCode: true, Model: p.model, Scope: scope, Items: items})
 	if err != nil {
 		return ""
 	}
 	return string(raw)
 }
 
-func (p *opencodeResponsesProvider) decodeReasoningItems(signature string) []json.RawMessage {
+func (p *opencodeResponsesProvider) decodeReasoningItems(signature, scope string) []json.RawMessage {
 	if strings.TrimSpace(signature) == "" {
 		return nil
 	}
@@ -389,7 +443,7 @@ func (p *opencodeResponsesProvider) decodeReasoningItems(signature string) []jso
 	if err := json.Unmarshal([]byte(signature), &carrier); err != nil || !carrier.OpenCode {
 		return nil
 	}
-	if carrier.Model != p.model {
+	if carrier.Model != p.model || scope == "" || carrier.Scope != scope {
 		return nil
 	}
 	return carrier.Items

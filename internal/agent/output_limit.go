@@ -163,6 +163,7 @@ func foldsInto(prev, next llm.Message) bool {
 
 func joinAnswers(prev, next llm.Message) llm.Message {
 	joined := next
+	joined.ResponsesReplay = nil
 	switch {
 	case prev.Truncated:
 		joined.Content = prev.Content + next.Content

@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Responses instructions and replay</title>
+    <link rel="stylesheet" href="diagram.css" />
+    <style>
+      .cols { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    </style>
+  </head>
+  <body style="--width: 1200px">
+    <h1>Responses instructions and replay</h1>
+    <p class="lead">The session history controls what Coddy sends. Original response items can replace one unchanged assistant row.</p>
+    <div class="cols">
+      <section class="panel stack">
+        <h2>1. Build the request</h2>
+        <div class="box green" id="prefix">Stable input<small>Developer prompt, projected history and tools</small></div>
+        <div class="box blue">Dynamic instructions<small>Current Coddy state, outside the cacheable prefix</small></div>
+        <p class="note">Free-form extension, hook and browser text keeps user authority.</p>
+      </section>
+      <section class="panel stack">
+        <h2>2. Store the completed answer</h2>
+        <div class="box green" id="row">Assistant row<small>Text and calls for the transcript and tool loop</small></div>
+        <div class="box blue">Private replay metadata<small>Commentary → reasoning → reasoning → call</small></div>
+        <p class="note">Original items stay with the row, in provider order.</p>
+      </section>
+      <section class="panel stack">
+        <h2>3. Check before replay</h2>
+        <div class="box green" id="match">Scope, prefix and row match<small>Send the original items once as input</small></div>
+        <div class="box amber">No match<small>Send the current projected history instead</small></div>
+        <p class="note">Only newly returned calls can execute.</p>
+      </section>
+    </div>
+    <script src="diagram.js"></script>
+    <script>
+      wires([
+        { from: "#prefix", to: "#row" },
+        { from: "#row", to: "#match" },
+      ]);
+    </script>
+  </body>
+</html>

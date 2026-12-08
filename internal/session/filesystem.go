@@ -163,7 +163,7 @@ func spliceMessages(prev []byte, added []llm.Message) ([]byte, bool) {
 	out := make([]byte, 0, len(prev)+len(added)*1024)
 	out = append(out, prev[:len(prev)-len(messagesFileTail)]...)
 	for i := range added {
-		frag, err := json.MarshalIndent(added[i], "    ", "  ")
+		frag, err := json.MarshalIndent(bundleMessage{Message: added[i], Replay: added[i].ResponsesReplay}, "    ", "  ")
 		if err != nil {
 			return nil, false
 		}
@@ -523,6 +523,46 @@ type messagesFileData struct {
 	Version   int           `json:"version"`
 	RewriteID string        `json:"rewriteId,omitempty"`
 	Messages  []llm.Message `json:"messages"`
+}
+
+// Replay metadata belongs to the local session bundle, not to the transcript
+// JSON shared by extensions, exports, or other consumers of llm.Message.
+type bundleMessage struct {
+	llm.Message
+	Replay *llm.ResponsesReplay `json:"responses_replay,omitempty"`
+}
+
+type bundleMessages struct {
+	Version   int             `json:"version"`
+	RewriteID string          `json:"rewriteId,omitempty"`
+	Messages  []bundleMessage `json:"messages"`
+}
+
+func (m messagesFileData) MarshalJSON() ([]byte, error) {
+	var rows []bundleMessage
+	if m.Messages != nil {
+		rows = make([]bundleMessage, len(m.Messages))
+		for i, row := range m.Messages {
+			rows[i] = bundleMessage{Message: row, Replay: row.ResponsesReplay}
+		}
+	}
+	return json.Marshal(bundleMessages{Version: m.Version, RewriteID: m.RewriteID, Messages: rows})
+}
+
+func (m *messagesFileData) UnmarshalJSON(data []byte) error {
+	var wire bundleMessages
+	if err := json.Unmarshal(data, &wire); err != nil {
+		return err
+	}
+	m.Version, m.RewriteID, m.Messages = wire.Version, wire.RewriteID, nil
+	if wire.Messages != nil {
+		m.Messages = make([]llm.Message, len(wire.Messages))
+		for i, row := range wire.Messages {
+			m.Messages[i] = row.Message
+			m.Messages[i].ResponsesReplay = row.Replay
+		}
+	}
+	return nil
 }
 
 type uiLogFileData struct {

@@ -37,6 +37,7 @@ type codexWireShape struct {
 	items                              []codexWireItem
 	instructions, tools, options, keys codexDigest
 	leadingInstructions                codexDigest
+	dynamicInstructions                bool
 }
 
 type codexWireBaseline struct {
@@ -197,7 +198,7 @@ func (c *CodexCacheCall) Finish(success bool) {
 	c.baseline = baselineResult[codexWireBaseline]{}
 }
 
-func (c *CodexCacheCall) middleware(source codexDigest, stableLogin bool) option.Middleware {
+func (c *CodexCacheCall) middleware(source codexDigest, stableLogin bool, dynamic ...bool) option.Middleware {
 	return func(req *http.Request, next option.MiddlewareNext) (*http.Response, error) {
 		attempt := c.sends
 		c.sends++
@@ -209,6 +210,9 @@ func (c *CodexCacheCall) middleware(source codexDigest, stableLogin bool) option
 			return next(req)
 		}
 		shape, status := codexShape(req)
+		if shape != nil && len(dynamic) != 0 {
+			shape.dynamicInstructions = dynamic[0]
+		}
 		var scope codexDigest
 		if c.compare || c.turn.latest.snapshot.shape != nil {
 			scope = codexWireScope(req, source, stableLogin)
@@ -235,6 +239,27 @@ func (c *CodexCacheCall) middleware(source codexDigest, stableLogin bool) option
 		c.observe(ctx, attempt, codexWireBaseline{shape: shape, scope: scope, callID: c.callID, sentAt: sentAt, kind: c.turn.kind}, status)
 		return res, err
 	}
+}
+
+func logCodexInputTransformations(ctx context.Context, raw string) {
+	call, _ := ctx.Value(codexDiagnosticKey{}).(*CodexCacheCall)
+	if call == nil || !call.turn.log.Enabled(ctx, slog.LevelDebug) || len(raw) > codexDiagnosticMaxBytes {
+		return
+	}
+	items := gjson.Get(raw, "input_transformations")
+	if !items.IsArray() {
+		return
+	}
+	var total, reasoningMismatch int
+	items.ForEach(func(_, item gjson.Result) bool {
+		total++
+		if item.Get("type").Str == "reasoning" && item.Get("action").Str == "removed" && item.Get("reason").Str == "prefix_mismatch" {
+			reasoningMismatch++
+		}
+		return true
+	})
+	call.turn.log.DebugContext(ctx, "codex cache input transformations", "call_id", call.callID,
+		"transformations", total, "reasoning_prefix_mismatch_removed", reasoningMismatch)
 }
 
 // Inspect only the scope fields on the finalized SDK request. For a stable
@@ -452,10 +477,15 @@ func (s *codexWireShape) diff(prev *codexWireShape) []any {
 			change = "rewritten"
 		}
 	}
+	instructionsChanged := prev.instructions != s.instructions
+	dynamic := s.dynamicInstructions && prev.dynamicInstructions
 	return []any{
 		"previous_items", len(prev.items), "common_items", common, "first_diff", first,
 		"previous_type", before, "current_type", after, "input_change", change,
-		"instructions_changed", prev.instructions != s.instructions, "tools_changed", prev.tools != s.tools,
+		"instructions_changed", instructionsChanged, "dynamic_instructions_changed", dynamic && instructionsChanged,
+		"instruction_routing_changed", s.dynamicInstructions != prev.dynamicInstructions,
+		"stable_prefix_changed", common < len(prev.items) || prev.options != s.options || prev.tools != s.tools || (!dynamic && instructionsChanged) || s.dynamicInstructions != prev.dynamicInstructions,
+		"tools_changed", prev.tools != s.tools,
 		"leading_instructions_changed", prev.leadingInstructions != s.leadingInstructions,
 		"options_changed", prev.options != s.options, "field_layout_changed", prev.keys != s.keys,
 	}
