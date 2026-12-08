@@ -44,7 +44,11 @@ func UserEnvironment(parent context.Context, dir string) []string {
 	cmd.Dir = dir
 	cmd.Stderr = nil
 	cmd.WaitDelay = userEnvironmentWaitDelay
-	DetachProcessGroup(cmd)
+	// Interactive Bash can reopen /dev/tty and stop itself with SIGTTIN
+	// before reading .bashrc if it is in a background process group.
+	// A new session removes the controlling terminal and still gives the
+	// probe a process group that cancellation can terminate.
+	DetachFromTerminal(cmd)
 	cmd.Cancel = func() error {
 		return TerminateProcessGroup(cmd, 0)
 	}
