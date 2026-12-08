@@ -970,6 +970,73 @@ func TestHTTPServerCORSAndRemotesRoundTrip(t *testing.T) {
 	}
 }
 
+func TestHTTPCORSCIDRInAllowedOrigins(t *testing.T) {
+	dir := t.TempDir()
+	f := filepath.Join(dir, "config.yaml")
+	yaml := httpAuthBaseYAML +
+		"httpserver:\n" +
+		"  cors:\n" +
+		"    enable: true\n" +
+		"    allowed_origins: [\"https://ui.example\", \"192.168.1.0/24\"]\n"
+	if err := os.WriteFile(f, []byte(yaml), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct {
+		origin string
+		allow  bool
+	}{
+		{origin: "https://ui.example", allow: true},
+		{origin: "http://192.168.1.21:12345", allow: true},
+		{origin: "https://192.168.1.145:8443", allow: true},
+		{origin: "http://192.168.2.21:12345"},
+		{origin: "http://pasha-lt:12345"},
+		{origin: "http://192.168.1.21:12345/"},
+	} {
+		got, ok := cfg.HTTPServer.CORSAllowOrigin(tc.origin)
+		if ok != tc.allow || (ok && got != tc.origin) {
+			t.Errorf("CORSAllowOrigin(%q) = %q,%v, want allowed=%v", tc.origin, got, ok, tc.allow)
+		}
+	}
+	if !cfg.HTTPServer.CORS.OpenToUnlistedOrigins() {
+		t.Fatal("a CIDR in allowed_origins must count as admitting origins not named exactly")
+	}
+
+	raw, err := json.Marshal(config.ConfigToJSONDTO(cfg))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), `"allowed_origins":["https://ui.example","192.168.1.0/24"]`) {
+		t.Fatalf("the config document does not carry the origins: %s", raw)
+	}
+	back, err := config.ParseConfigJSONPreservingSecrets(raw, cfg.Paths, cfg)
+	if err != nil {
+		t.Fatalf("round-trip parse: %v", err)
+	}
+	if got, ok := back.HTTPServer.CORSAllowOrigin("http://192.168.1.21:54321"); !ok || got != "http://192.168.1.21:54321" {
+		t.Fatalf("CIDR lost in round-trip: CORSAllowOrigin = %q,%v", got, ok)
+	}
+}
+
+func TestHTTPCORSAllowedOriginsRejectInvalidCIDR(t *testing.T) {
+	dir := t.TempDir()
+	f := filepath.Join(dir, "config.yaml")
+	yaml := httpAuthBaseYAML +
+		"httpserver:\n" +
+		"  cors:\n" +
+		"    allowed_origins: [\"192.168.1.0/33\"]\n"
+	if err := os.WriteFile(f, []byte(yaml), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := config.Load(f); err == nil || !strings.Contains(err.Error(), "invalid CIDR") {
+		t.Fatalf("Load with an invalid CIDR = %v, want invalid CIDR error", err)
+	}
+}
+
 // allow_loopback admits a page served from the browser's own machine on any
 // port and in each spelling of loopback the setting names, without naming each
 // origin. The echo is the origin itself, never "*", so a browser keeps treating
@@ -1028,9 +1095,10 @@ func TestHTTPCORSAllowLoopbackOrigins(t *testing.T) {
 	}
 }
 
-// OpenToUnlistedOrigins names the two settings that admit pages nobody listed
-// - "*" and allow_loopback - which is what the startup warning and the dry run
-// ask before saying that a server without a credential is open to them.
+// OpenToUnlistedOrigins names the settings that admit pages nobody listed - a
+// CIDR or "*" in allowed_origins, and allow_loopback - which is what the
+// startup warning and the dry run ask before saying that a server without a
+// credential is open to them.
 func TestHTTPCORSOpenToUnlistedOrigins(t *testing.T) {
 	for name, tc := range map[string]struct {
 		c    config.HTTPCORSConfig
@@ -1038,6 +1106,7 @@ func TestHTTPCORSOpenToUnlistedOrigins(t *testing.T) {
 	}{
 		"off":            {config.HTTPCORSConfig{AllowLoopback: true, AllowedOrigins: []string{"*"}}, false},
 		"exact only":     {config.HTTPCORSConfig{Enabled: true, AllowedOrigins: []string{"http://localhost:12345"}}, false},
+		"cidr":           {config.HTTPCORSConfig{Enabled: true, AllowedOrigins: []string{"192.168.1.0/24"}}, true},
 		"loopback":       {config.HTTPCORSConfig{Enabled: true, AllowLoopback: true}, true},
 		"star":           {config.HTTPCORSConfig{Enabled: true, AllowedOrigins: []string{"https://ui.example", " * "}}, true},
 		"enabled, empty": {config.HTTPCORSConfig{Enabled: true}, false},

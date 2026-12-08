@@ -995,15 +995,22 @@ func TestMiniAppChecks(t *testing.T) {
 	}
 }
 
-// A CORS setting that admits pages nobody listed - allow_loopback or "*" - is
-// only as safe as the credential behind it. With the web UI open (no token, no
-// sign-in, no allow_insecure) the dry run says so once, under httpserver.cors;
-// a credential, or exact origins alone, keeps it silent.
+// A CORS setting that admits pages nobody listed - allow_loopback, a CIDR or
+// "*" - is only as safe as the credential behind it. With the web UI open (no
+// token, no sign-in, no allow_insecure) the dry run says so once, under
+// httpserver.cors; a credential, or exact origins alone, keeps it silent.
 func TestCORSOpenToUnlistedOriginsWithoutCredentialIsWarned(t *testing.T) {
 	loopback := "httpserver:\n  cors:\n    enable: true\n    allow_loopback: true\n"
 	c := find(t, run(t, loopback, func(r *Request) { r.WebUIOpen = true }), "httpserver.cors")
 	if c.Status != StatusWarning || !strings.Contains(c.Message, "loopback") || c.Line == 0 {
 		t.Errorf("loopback CORS on an open server: %+v", c)
+	}
+
+	cidr := "httpserver:\n  cors:\n    enable: true\n    allowed_origins: [\"192.168.1.0/24\"]\n"
+	cidrLine := strings.Count(modeline+cidr[:strings.Index(cidr, "allowed_origins")], "\n") + 1
+	c = find(t, run(t, cidr, func(r *Request) { r.WebUIOpen = true }), "httpserver.cors")
+	if c.Status != StatusWarning || !strings.Contains(c.Message, "192.168.1.0/24") || c.Line != cidrLine {
+		t.Errorf("CIDR CORS on an open server: %+v", c)
 	}
 	for _, c := range run(t, loopback, nil).Checks {
 		if c.Path == "httpserver.cors" {

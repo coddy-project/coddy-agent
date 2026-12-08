@@ -1,14 +1,30 @@
 import { afterEach, expect, test, vi } from "vitest";
-import { act, cleanup, render, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { ExtensionsProvider, useExtensions } from "./ExtensionsProvider";
 import { ExtensionRuntime } from "./runtime";
 import { extensionThemeRegistry } from "./themeRegistry";
+import { I18nProvider } from "../i18n/I18nProvider";
+import { initLocale } from "../i18n/i18n";
+import { EnvHealthBanner } from "../env/EnvHealthBanner";
+import { setEnv } from "../env/remoteEnv";
+import { EnvironmentSwitcher } from "../nav/EnvironmentSwitcher";
+
+vi.mock("../env/activeHealth", () => ({
+  useActiveEnvHealth: () => "down",
+  useActiveEnvProbe: () => ({
+    health: "down",
+    probe: { reach: "down", relay: false },
+  }),
+}));
 
 afterEach(() => {
   cleanup();
+  setEnv({ mode: "local" });
   extensionThemeRegistry.clear();
   document.cookie = "coddy_ui_theme=dark";
   document.documentElement.dataset.theme = "dark";
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 
@@ -295,6 +311,53 @@ test("the first App commit waits for extension CSS, not module activation", asyn
   await waitFor(() => expect(document.querySelector("span")).not.toBeNull());
   expect(document.querySelector("style[data-ext='demo']")).not.toBeNull();
   expect(reconcile).toHaveBeenCalled();
+});
+
+test("mounts the remote shell and Local recovery action when extension discovery hangs", async () => {
+  initLocale("en");
+  setEnv({
+    mode: "remote",
+    baseUrl: "http://pasha-mb:12345",
+    token: "token",
+    name: "pasha-mb",
+  });
+  vi.stubGlobal(
+    "matchMedia",
+    vi.fn((query: string) => ({
+      matches: query === "(max-width: 1199px)",
+      media: query,
+      onchange: null,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    })),
+  );
+  vi.useFakeTimers();
+  vi.spyOn(globalThis, "fetch").mockImplementation(
+    () => new Promise<Response>(() => {}),
+  );
+  render(
+    <I18nProvider>
+      <ExtensionsProvider>
+        <main data-testid="application-shell">
+          <EnvHealthBanner />
+          <EnvironmentSwitcher className="rail-hit" wide={false} />
+        </main>
+      </ExtensionsProvider>
+    </I18nProvider>,
+  );
+
+  expect(screen.queryByTestId("application-shell")).toBeNull();
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(2_000);
+  });
+
+  expect(screen.getByTestId("nav-environment")).toBeInTheDocument();
+  expect(
+    screen.getByRole("button", { name: "Switch to Local" }),
+  ).toBeInTheDocument();
 });
 
 test("a selected manifest theme paints before the first App commit", async () => {

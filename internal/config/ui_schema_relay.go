@@ -107,7 +107,7 @@ func swarmUISchema() map[string]interface{} {
 				map[string]interface{}{
 					"enable":          boolProp("Enable CORS", "Answer cross-origin requests from the origins below."),
 					"allow_loopback":  boolProp("Allow loopback origins", "Also admit any page from the browser's own machine - localhost, *.localhost, 127.0.0.0/8 or [::1] on any port - such as a laptop's coddy serve, whatever port it took. The client token still applies."),
-					"allowed_origins": stringListProp("Allowed origins", "Exact origins, for example http://localhost:12345, or * for any."),
+					"allowed_origins": stringListProp("Allowed origins", "Exact origins, IP CIDR ranges such as 192.168.1.0/24, or * for any. CIDRs match IP-literal hosts on any port; host names are never resolved."),
 				},
 				[]string{"enable", "allow_loopback", "allowed_origins"},
 				nil),

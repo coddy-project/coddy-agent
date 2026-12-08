@@ -241,8 +241,8 @@ Connecting is the ordinary environment flow: the environment menu at the foot of
 relay's address and its client token - or an entry of `httpserver.remotes` that names the relay,
 with its `token` when you keep it there ([Remote mode](remote.md#the-token)). A page served from
 another machine, a laptop's `coddy serve` for one, also needs the relay's `swarm.cors` to admit its
-origin: exactly, in `allowed_origins`, or - for a page on a loopback address, whatever port the
-laptop's `coddy serve` took - through `allow_loopback: true`; the environment menu says so on the
+origin: exactly or by an IP subnet in `allowed_origins`, or - for a page on a loopback address,
+whatever port the laptop's `coddy serve` took - through `allow_loopback: true`; the environment menu says so on the
 relay's line when that is what stands in the way, and lists the relay's agents once it accepts the
 token, so a node is one click
 away from the menu too. Because the environment answers as a relay, a **Swarm** entry appears in

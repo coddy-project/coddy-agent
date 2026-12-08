@@ -157,7 +157,7 @@
               "type": "boolean"
             },
             "allowed_origins": {
-              "description": "Exact origins, for example http://localhost:12345, or * for any.",
+              "description": "Exact origins, IP CIDR ranges such as 192.168.1.0/24, or * for any. CIDRs match IP-literal hosts on any port; host names are never resolved.",
               "items": {
                 "type": "string"
               },
