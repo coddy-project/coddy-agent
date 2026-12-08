@@ -56,6 +56,9 @@ type Message struct {
 	// thinking). It is replayed unmodified with the exact Reasoning text on later requests when
 	// thinking is enabled and the turn has tool calls; otherwise the Anthropic API rejects it.
 	ReasoningSignature string `json:"reasoning_signature,omitempty"`
+	// ResponsesReplay is private persistence for the original Responses output
+	// of this assistant row. It is not a second transcript or an execution queue.
+	ResponsesReplay *ResponsesReplay `json:"-"`
 	// ReasoningDurationMs wall clock between first streamed reasoning delta and UI-equivalent finish
 	// (first non-whitespace text delta or first tool-call chunk); omitted when unset or zero.
 	ReasoningDurationMs int64 `json:"reasoning_duration_ms,omitempty"`
@@ -143,6 +146,9 @@ type Message struct {
 	// provider folds into its neighbour, would move the tail mark onto a turn
 	// no later request repeats.
 	Ephemeral bool `json:"-"`
+	// Runtime classifies an agent-generated ephemeral user tail. Content keeps
+	// the legacy rendition for adapters that do not support dynamic instructions.
+	Runtime *RuntimeContext `json:"-"`
 	// AgentTools, on an assistant message, are the tool calls the agent
 	// behind an acp model ran on its own side while it wrote this answer,
 	// in the order it announced them: shown as tool rows on every surface,
@@ -150,6 +156,13 @@ type Message struct {
 	// first lines of each call's output; the session's tool_calls folder
 	// keeps the whole of it.
 	AgentTools []AgentToolCall `json:"agent_tools,omitempty"`
+}
+
+// RuntimeContext separates host instructions from runtime data that must keep
+// user authority. Only the Responses adapter may move Instructions out of input.
+type RuntimeContext struct {
+	Instructions string
+	UserData     string
 }
 
 // AgentToolCall is a tool call an agent ran on its own side: the agent
@@ -241,6 +254,7 @@ type Response struct {
 	Reasoning string
 	// ReasoningSignature pairs with Reasoning for providers that sign reasoning blocks (Anthropic).
 	ReasoningSignature string
+	ResponsesReplay    *ResponsesReplay `json:"-"`
 	// StopReason explains why generation stopped.
 	// "end_turn" | "tool_use" | "max_tokens"
 	StopReason string
@@ -309,6 +323,7 @@ type ProviderInput struct {
 	KimiIdentity string
 	Model        string
 	KimiMetadata *config.KimiModelMetadata
+	Responses    config.ResponsesModelOptions
 	APIKey       string
 	BaseURL      string
 	UserAgent    string
@@ -446,6 +461,13 @@ func NewProvider(p ProviderInput) (Provider, error) {
 	var inner Provider
 	switch p.Type {
 	case "openai":
+		if p.Responses.UseAPI {
+			inner, err = newAPIResponsesProvider(p, hc)
+			if err != nil {
+				return nil, err
+			}
+			break
+		}
 		op := newOpenAIProvider(p.Model, p.APIKey, providerBaseURL(p.Type, p.BaseURL), hc, p.MaxTokens, p.Temperature, p.ReasoningEffort, p.UserAgent)
 		op.tempSet = p.TemperatureSet
 		op.topP = p.TopP
@@ -479,6 +501,7 @@ func NewProvider(p ProviderInput) (Provider, error) {
 		// intentionally ignored: OAuth tokens go to the official Codex backend unless
 		// the process itself opts out through CODDY_CODEX_BASE_URL.
 		cp := newCodexProvider(p.Model, p.AuthPath, !p.NoCLILogin, codexBaseURL(), hc, p.MaxTokens, p.ReasoningEffort)
+		cp.capabilities = effectiveResponsesCapabilities(p, cp.baseURL)
 		cp.scopeSession(p.SessionID, p.Name, p.ProxyURL)
 		if ServiceTierSupported(p.Type, p.BaseURL) {
 			cp.serviceTier = p.ServiceTier

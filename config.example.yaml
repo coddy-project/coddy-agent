@@ -173,6 +173,16 @@ models:
   #   max_tokens: 8192                 # retained in config; Codex does not accept max_output_tokens
   #   reasoning_default: medium
 
+  # For a type: openai endpoint that serves the Responses API, opt in per model.
+  # - model: "openai/gpt-5.6-terra"
+  #   responses:
+  #     use_api: true
+  #     # These overrides are independent and never switch the API. Omit either
+  #     # for the verified default (off for unlisted deployments). Set true only
+  #     # if the endpoint and model support that capability; false disables it.
+  #     # dynamic_instructions: true
+  #     # lossless_replay: true
+
   # NeuralDeep examples (reasoning levels auto-detect to low, medium, high).
   # - model: "neuraldeep/qwen3.8-27b"
   #   max_tokens: 8192

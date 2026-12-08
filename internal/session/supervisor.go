@@ -178,7 +178,13 @@ func (m *Manager) runSupervisedTurn(ctx context.Context, st *State, prompt []acp
 			}
 		}
 	}
-	if !topLevel || st.GetMode() != string(ModeAgent) || isAgentCommandPrompt(prompt) {
+	agentCommand := isAgentCommandPrompt(prompt)
+	// Use the last HTTP turn that reached the agent, not a command that only
+	// returned a notice. Autonomous turns never replace the operator's profile.
+	if topLevel && !agentCommand {
+		st.rememberHTTPWakeProfile(opts.httpProfile())
+	}
+	if !topLevel || st.GetMode() != string(ModeAgent) || agentCommand {
 		return m.runner(ctx, st, prompt, sender)
 	}
 	cfg := m.activeCfg()

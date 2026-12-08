@@ -6,6 +6,7 @@ package browser
 // this module's (browser tag), and both run in one process.
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
@@ -172,6 +173,22 @@ func ClearPanelTurn(sessionDir string) error {
 		return err
 	}
 	return nil
+}
+
+type withoutPanelTabKey struct{}
+
+// WithoutPanelTab prevents a turn from inheriting a panel tab from disk.
+// A tab explicitly named by a tool call is unaffected.
+func WithoutPanelTab(ctx context.Context) context.Context {
+	return context.WithValue(ctx, withoutPanelTabKey{}, true)
+}
+
+// PanelTabForTurn resolves the panel default unless the turn has no panel tab.
+func PanelTabForTurn(ctx context.Context, sessionDir, browserID string) int {
+	if ctx.Value(withoutPanelTabKey{}) != nil {
+		return 0
+	}
+	return PanelTabOf(sessionDir, browserID)
 }
 
 // PanelTabOf is the default tab of the current turn of a session, when the

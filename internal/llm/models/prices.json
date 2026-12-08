@@ -786,6 +786,11 @@
     "output": 0.5,
     "cached": 0.004
   },
+  "muse-ember-1.1-free": {
+    "input": 0,
+    "output": 0,
+    "cached": 0
+  },
   "muse-spark-1.2": {
     "input": 1.25,
     "output": 4.25,

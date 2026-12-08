@@ -49,7 +49,11 @@ func newCodexTestProvider(t *testing.T, baseURL string) *codexProvider {
 	})
 	// A non-zero generic max token limit must still be omitted from the Codex
 	// request because its Responses endpoint rejects max_output_tokens.
-	p := newCodexProvider("gpt-5.6", path, true, baseURL, http.DefaultClient, 4096, "")
+	hc, err := HTTPClientForProviderProxy("none")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := newCodexProvider("gpt-5.6", path, true, baseURL, hc, 4096, "")
 	return p
 }
 
@@ -530,6 +534,64 @@ func TestCodexProviderReplaysEncryptedReasoning(t *testing.T) {
 	for _, raw := range reqBody["input"].([]any) {
 		if item, _ := raw.(map[string]any); item["type"] == "reasoning" {
 			t.Fatalf("reasoning from another model was replayed: %#v", item)
+		}
+	}
+	other.model = p.model
+	for _, signature := range []string{resp.ReasoningSignature, `{"codex":true,"model":"` + p.model + `","items":[{"type":"reasoning","id":"unscoped"}]}`} {
+		if _, err := other.Stream(t.Context(), []Message{{Role: RoleUser, Content: "weather?"},
+			{Role: RoleAssistant, ReasoningSignature: signature, ToolCalls: resp.ToolCalls},
+			{Role: RoleTool, ToolCallID: "call_1", Content: "sunny"}}, tools, nil); err != nil {
+			t.Fatal(err)
+		}
+		for _, raw := range reqBody["input"].([]any) {
+			if item, _ := raw.(map[string]any); item["type"] == "reasoning" {
+				t.Fatal("replayed reasoning from another or unknown deployment")
+			}
+		}
+	}
+}
+
+func TestPromptCacheCodexLegacyReplayRefusesRedirect(t *testing.T) {
+	arrived := make(chan string, 2)
+	locations := make(chan string, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		arrived <- r.URL.Path
+		if r.URL.Path == "/different-route" {
+			sseCompleted(w)
+			return
+		}
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		if strings.Contains(string(body), "opaque-fixture") {
+			w.Header().Set("Location", <-locations)
+			w.WriteHeader(http.StatusTemporaryRedirect)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		sse(w, "response.output_item.done", map[string]any{"item": map[string]any{"type": "reasoning", "id": "rs_original", "encrypted_content": "opaque-fixture"}})
+		sseCompleted(w)
+	}))
+	defer srv.Close()
+	p := newCodexTestProvider(t, srv.URL)
+	p.reasoningEffort = "medium"
+	msgs := []Message{{Role: RoleUser, Content: "question"}}
+	first, err := p.Complete(t.Context(), msgs, nil)
+	if err != nil || first.ReasoningSignature == "" {
+		t.Fatalf("no legacy reasoning: %v", err)
+	}
+	<-arrived
+	msgs = append(msgs, Message{Role: RoleAssistant, ReasoningSignature: first.ReasoningSignature})
+	for _, location := range []string{"/different-route?value=private-location", "/%zz?value=private-location"} {
+		locations <- location
+		_, err = p.Complete(t.Context(), msgs, nil)
+		if !errors.Is(err, errResponsesRedirect) || strings.Contains(err.Error(), "private-location") {
+			t.Fatalf("expected refused redirect, got %v", err)
+		}
+		if got := <-arrived; got != "/responses" || len(arrived) != 0 {
+			t.Fatalf("opaque request left its route: first=%q, other=%d", got, len(arrived))
 		}
 	}
 }

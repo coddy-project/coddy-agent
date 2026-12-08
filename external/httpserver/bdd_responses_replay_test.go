@@ -1,0 +1,301 @@
+//go:build http
+
+package httpserver
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/cucumber/godog"
+
+	"github.com/EvilFreelancer/coddy-agent/internal/acp"
+	"github.com/EvilFreelancer/coddy-agent/internal/agent"
+	"github.com/EvilFreelancer/coddy-agent/internal/bgtask"
+	"github.com/EvilFreelancer/coddy-agent/internal/config"
+	"github.com/EvilFreelancer/coddy-agent/internal/session"
+)
+
+const (
+	replayWritePrompt = "Write the marker."
+	replayNextPrompt  = "What did you write?"
+	replayMarker      = "original marker"
+	replayReplacement = "user changed the marker"
+	replayCommentary  = `{"type":"message","id":"msg_commentary","role":"assistant","status":"completed","phase":"commentary","content":[{"type":"output_text","text":"I will write a marker.","annotations":[]}]}`
+	replayReasoning1  = `{"type":"reasoning","id":"rs_marker_1","status":"completed","summary":[{"type":"summary_text","text":"Plan the write."}],"encrypted_content":"fixture-opaque-1"}`
+	replayReasoning2  = `{"type":"reasoning","id":"rs_marker_2","status":"completed","summary":[],"encrypted_content":"fixture-opaque-2"}`
+	replayWriteCall   = `{"type":"function_call","id":"fc_marker","call_id":"call_marker","name":"write","arguments":"{\"path\":\"marker.txt\",\"content\":\"original marker\"}","status":"completed"}`
+)
+
+type replayWireRequest struct {
+	Instructions string            `json:"instructions"`
+	Input        []json.RawMessage `json:"input"`
+}
+
+type responsesReplayStand struct {
+	cfg       *config.Config
+	mgr       *session.Manager
+	srv       *Server
+	storeRoot string
+	sid       string
+
+	mu       sync.Mutex
+	requests []replayWireRequest
+}
+
+func newResponsesReplayStand(t *testing.T) *responsesReplayStand {
+	t.Helper()
+	s := &responsesReplayStand{storeRoot: t.TempDir()}
+	backend := httptest.NewServer(http.HandlerFunc(s.serveBackend))
+	t.Cleanup(backend.Close)
+	on, off, zero := true, false, 0
+	const model = "fixture/gpt-5.6"
+	s.cfg = &config.Config{
+		Paths: config.Paths{Home: t.TempDir(), CWD: t.TempDir()},
+		Providers: []config.ProviderConfig{{
+			Name: "fixture", Type: "openai", APIBase: backend.URL + "/v1", APIKey: "fixture-key", Proxy: "none",
+			UsageLimitsPanel: &off,
+		}},
+		Models: []config.ModelEntry{{
+			Model: model, MaxTokens: 4096, MaxContextTokens: 128000, ReasoningDefault: "high",
+			Responses: &config.ResponsesModelOptions{UseAPI: true, DynamicInstructions: &on, LosslessReplay: &on},
+		}},
+		Agent:      config.Agent{Model: model, MaxTurns: 4, LLMRetryMax: &zero, PromptSuggestions: &off},
+		Tools:      config.Tools{PermissionMode: config.PermModeBypass},
+		Compaction: config.Compaction{AutoEnabled: &off},
+	}
+	s.open(t)
+	return s
+}
+
+func (s *responsesReplayStand) open(t *testing.T) {
+	t.Helper()
+	log := slog.Default()
+	runner := func(ctx context.Context, st *session.State, prompt []acp.ContentBlock, sender acp.UpdateSender) (string, error) {
+		return agent.NewAgent(s.cfg, st, sender, log).Run(ctx, prompt)
+	}
+	s.mgr = session.NewManager(s.cfg, noopSender{}, runner, log, s.cfg.Paths.CWD, &session.FileStore{Root: s.storeRoot})
+	t.Cleanup(s.mgr.CloseMCP)
+	s.srv = New(s.cfg, s.mgr, log, s.cfg.Paths.CWD)
+	srv := s.srv
+	t.Cleanup(func() {
+		srv.Drain()
+		bgtask.Default().SetDraining(false)
+	})
+}
+
+func (s *responsesReplayStand) serveBackend(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost || r.URL.Path != "/v1/responses" {
+		http.Error(w, "unexpected provider request: "+r.Method+" "+r.URL.Path, http.StatusBadRequest)
+		return
+	}
+	var req replayWireRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	s.mu.Lock()
+	s.requests = append(s.requests, req)
+	step := len(s.requests)
+	s.mu.Unlock()
+
+	var output []string
+	var text string
+	switch step {
+	case 1:
+		text = "I will write a marker."
+		output = []string{replayCommentary, replayReasoning1, replayReasoning2, replayWriteCall}
+	case 2, 3, 4:
+		text = []string{"The marker is ready.", "The background task finished.", "I wrote the original marker."}[step-2]
+		output = []string{fmt.Sprintf(`{"type":"message","id":"msg_step_%d","role":"assistant","status":"completed","phase":"final_answer","content":[{"type":"output_text","text":%q,"annotations":[]}]}`, step, text)}
+	default:
+		http.Error(w, "unexpected extra model request", http.StatusBadRequest)
+		return
+	}
+
+	var events strings.Builder
+	fmt.Fprintf(&events, "data: {\"type\":\"response.output_text.delta\",\"output_index\":0,\"delta\":%q}\n\n", text)
+	for i, item := range output {
+		if step == 1 && i == 1 {
+			events.WriteString("data: {\"type\":\"response.reasoning_summary_text.delta\",\"output_index\":1,\"item_id\":\"rs_marker_1\",\"summary_index\":0,\"delta\":\"Plan the write.\"}\n\n")
+		}
+		fmt.Fprintf(&events, "data: {\"type\":\"response.output_item.done\",\"output_index\":%d,\"item\":%s}\n\n", i, item)
+	}
+	fmt.Fprintf(&events, "data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"output\":[%s]}}\n\n", strings.Join(output, ","))
+	w.Header().Set("Content-Type", "text/event-stream")
+	// The client handles an interrupted write as a stream failure.
+	_, _ = io.WriteString(w, events.String())
+}
+
+func (s *responsesReplayStand) prompt(ctx context.Context, text, answer string) error {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/responses", strings.NewReader(fmt.Sprintf(`{"model":"agent","input":%q}`, text)))
+	req.Header.Set("Content-Type", "application/json")
+	if s.sid != "" {
+		req.Header.Set("X-Coddy-Session-ID", s.sid)
+	}
+	// Synchronous dispatch waits for the handler to release the turn lock.
+	res := httptest.NewRecorder()
+	s.srv.Handler().ServeHTTP(res, req)
+	if res.Code != http.StatusOK || !strings.Contains(res.Body.String(), answer) {
+		return fmt.Errorf("prompt %q: HTTP %d: %s", text, res.Code, res.Body)
+	}
+	if s.sid == "" {
+		s.sid = res.Header().Get("X-Coddy-Session-ID")
+		if s.sid == "" {
+			return fmt.Errorf("HTTP response did not identify a session")
+		}
+	}
+	return nil
+}
+
+func (s *responsesReplayStand) captured(want int) ([]replayWireRequest, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.requests) != want {
+		return nil, fmt.Errorf("got %d provider requests, want %d", len(s.requests), want)
+	}
+	return append([]replayWireRequest(nil), s.requests...), nil
+}
+
+func (s *responsesReplayStand) markerPath() string {
+	return filepath.Join(s.cfg.Paths.CWD, "marker.txt")
+}
+
+func (s *responsesReplayStand) checkMarker(want string) error {
+	got, err := os.ReadFile(s.markerPath())
+	if err != nil {
+		return err
+	}
+	if string(got) != want {
+		return fmt.Errorf("marker = %q, want %q", got, want)
+	}
+	return nil
+}
+
+func checkReplayInputPrefix(want, got []json.RawMessage) error {
+	if len(got) < len(want) {
+		return fmt.Errorf("input length = %d, shorter than prefix of %d", len(got), len(want))
+	}
+	for i := range want {
+		if !bytes.Equal(want[i], got[i]) {
+			return fmt.Errorf("input[%d] changed:\nwant %s\n got %s", i, want[i], got[i])
+		}
+	}
+	return nil
+}
+
+func (s *responsesReplayStand) checkContinuation() error {
+	if err := s.checkMarker(replayMarker); err != nil {
+		return fmt.Errorf("tool did not write the marker: %w", err)
+	}
+	requests, err := s.captured(2)
+	if err != nil {
+		return err
+	}
+	first, next := requests[0], requests[1]
+	if len(first.Input) != 2 || !bytes.Contains(first.Input[0], []byte(`"role":"developer"`)) || !bytes.Contains(first.Input[1], []byte(replayWritePrompt)) {
+		return fmt.Errorf("first request did not put standing guidance and user text in input (%d items)", len(first.Input))
+	}
+	for i, req := range requests {
+		if !strings.Contains(req.Instructions, "Current UTC time") {
+			return fmt.Errorf("request %d did not put runtime guidance in instructions", i+1)
+		}
+	}
+	if err := checkReplayInputPrefix(first.Input, next.Input); err != nil {
+		return err
+	}
+	tail := next.Input[len(first.Input):]
+	if len(tail) != 5 {
+		return fmt.Errorf("continuation needs four provider output items and one tool result, got %d: %s", len(tail), tail)
+	}
+	original := []json.RawMessage{json.RawMessage(replayCommentary), json.RawMessage(replayReasoning1), json.RawMessage(replayReasoning2), json.RawMessage(replayWriteCall)}
+	if err := checkReplayInputPrefix(original, tail); err != nil {
+		return fmt.Errorf("provider output items were not replayed verbatim: %w", err)
+	}
+	var result struct {
+		Type   string `json:"type"`
+		CallID string `json:"call_id"`
+		Output string `json:"output"`
+	}
+	if err := json.Unmarshal(tail[4], &result); err != nil {
+		return err
+	}
+	if result.Type != "function_call_output" || result.CallID != "call_marker" || !strings.Contains(result.Output, "wrote 15 bytes to ") || !strings.Contains(result.Output, "marker.txt") {
+		return fmt.Errorf("provider did not receive the real write result: %s", tail[4])
+	}
+	// A second execution would overwrite this edit with the old marker.
+	return os.WriteFile(s.markerPath(), []byte(replayReplacement), 0o600)
+}
+
+func (s *responsesReplayStand) wakeAfterReload(t *testing.T) error {
+	old := s.mgr.SessionByID(s.sid)
+	if old == nil || old.GetPersistedSessionDir() == "" {
+		return fmt.Errorf("original session was not persisted")
+	}
+	s.mgr.ForgetLiveSession(s.sid)
+	// A new manager and store avoid reusing live session state or store caches.
+	s.open(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	handled, err := s.srv.RunBackgroundWake(ctx, agent.Wake{SessionID: s.sid, Tasks: []bgtask.Snapshot{{
+		ID: "fixture-task", SessionID: s.sid, Kind: bgtask.KindCommand, Status: bgtask.StatusSucceeded, Label: "fixture task",
+	}}})
+	if err != nil || !handled {
+		return fmt.Errorf("wake after reload: handled=%t, error=%v", handled, err)
+	}
+	if st := s.mgr.SessionByID(s.sid); st == nil || st == old {
+		return fmt.Errorf("wake did not restore the session from disk")
+	}
+	return s.checkMarker(replayReplacement)
+}
+
+func (s *responsesReplayStand) checkLaterTurns() error {
+	requests, err := s.captured(4)
+	if err != nil {
+		return err
+	}
+	for i, want := range []string{"A background task you started has finished.", replayNextPrompt} {
+		before, after := requests[i+1].Input, requests[i+2].Input
+		if err := checkReplayInputPrefix(before, after); err != nil {
+			return fmt.Errorf("request %d: %w", i+3, err)
+		}
+		added := after[len(before):]
+		if len(added) != 2 || !bytes.Contains(added[0], []byte(`"phase":"final_answer"`)) ||
+			!bytes.Contains(added[1], []byte(`"role":"user"`)) || !bytes.Contains(added[1], []byte(want)) {
+			return fmt.Errorf("request %d did not extend the prefix with the preceding answer and new prompt: %s", i+3, added)
+		}
+	}
+	return s.checkMarker(replayReplacement)
+}
+
+func TestPromptCacheResponsesReplayFeature(t *testing.T) {
+	var s *responsesReplayStand
+	suite := godog.TestSuite{
+		Name: "prompt-cache-responses-replay",
+		ScenarioInitializer: func(ctx *godog.ScenarioContext) {
+			ctx.Step(`^a Coddy HTTP session backed by a scripted OpenAI Responses model$`, func() { s = newResponsesReplayStand(t) })
+			ctx.Step(`^the user asks the agent to write a marker$`, func() error { return s.prompt(t.Context(), replayWritePrompt, "The marker is ready.") })
+			ctx.Step(`^the tool runs and its continuation replays the original commentary, reasoning and call$`, func() error { return s.checkContinuation() })
+			ctx.Step(`^the session is unloaded and a completed background task wakes it$`, func() error { return s.wakeAfterReload(t) })
+			ctx.Step(`^the user sends a follow-up$`, func() error { return s.prompt(t.Context(), replayNextPrompt, "I wrote the original marker.") })
+			ctx.Step(`^both turns preserve the same provider input prefix without running the tool again$`, func() error { return s.checkLaterTurns() })
+		},
+		Options: &godog.Options{Format: "pretty", Paths: []string{"../../features/prompt_cache_responses_replay.feature"}, TestingT: t},
+	}
+	if suite.Run() != 0 {
+		t.Fatal("Responses replay scenario failed")
+	}
+}

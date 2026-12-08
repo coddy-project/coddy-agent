@@ -161,9 +161,24 @@ func answerProviderRequest(t *testing.T, w http.ResponseWriter, r *http.Request)
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = io.WriteString(w, `{"plan_type":"pro"}`)
 	case r.Method == http.MethodPost && strings.HasSuffix(path, "/responses"):
-		// The Codex Responses stream.
+		var body struct {
+			Stream bool `json:"stream"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			http.Error(w, "invalid inference request", http.StatusBadRequest)
+			return true
+		}
+		if !body.Stream {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"status":"completed","output":[{"type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":"pong"}]}]}`)
+			return true
+		}
 		w.Header().Set("Content-Type", "text/event-stream")
-		sse(w, "response.output_text.delta", map[string]any{"delta": "pong"})
+		sse(w, "response.output_text.delta", map[string]any{"output_index": 0, "delta": "pong"})
+		sse(w, "response.output_item.done", map[string]any{"output_index": 0, "item": map[string]any{
+			"type": "message", "role": "assistant", "status": "completed",
+			"content": []map[string]string{{"type": "output_text", "text": "pong"}},
+		}})
 		sseCompleted(w)
 		if f, ok := w.(http.Flusher); ok {
 			f.Flush()
@@ -611,6 +626,39 @@ func (s *providerProxyState) askOpenAIEverything(name string) error {
 	return nil
 }
 
+func (s *providerProxyState) askOpenAIResponses(name string) error {
+	row, err := s.row(name)
+	if err != nil {
+		return err
+	}
+	p, err := NewProvider(ProviderInput{
+		Name: name, Type: row.typ, Model: "m", APIKey: "fixture", BaseURL: s.model.srv.URL + "/v1",
+		ProxyURL: row.setting, RetryDisabled: true, Responses: config.ResponsesModelOptions{UseAPI: true},
+	})
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	messages := []Message{{Role: RoleUser, Content: "ping"}}
+	resp, err := p.Complete(ctx, messages, nil)
+	if err != nil {
+		return err
+	}
+	if resp.Content != "pong" {
+		return fmt.Errorf("Responses completion did not return pong")
+	}
+	var text strings.Builder
+	resp, err = p.Stream(ctx, messages, nil, func(chunk StreamChunk) { text.WriteString(chunk.TextDelta) })
+	if err != nil {
+		return err
+	}
+	if resp.Content != "pong" || text.String() != "pong" {
+		return fmt.Errorf("Responses stream did not return pong")
+	}
+	return nil
+}
+
 // Kimi's fixed production endpoints are replaced only on these test objects.
 // The HTTP client still uses the real provider proxy selection logic.
 func (s *providerProxyState) kimiRequests(name, mode string) error {
@@ -1046,6 +1094,7 @@ func initializeProviderProxyScenario(t *testing.T) func(*godog.ScenarioContext) 
 		sc.Step(`^"([^"]*)" is explicitly asked for native image generation$`, s.askNativeImageGeneration)
 		sc.Step(`^"([^"]*)" is asked for a completion and its model list$`, s.askCompletionAndModels)
 		sc.Step(`^"([^"]*)" is asked for a completion, its model list and its account usage$`, s.askOpenAIEverything)
+		sc.Step(`^"([^"]*)" is asked for a Responses completion and stream$`, s.askOpenAIResponses)
 		sc.Step(`^"([^"]*)" is asked for all OpenCode protocols and streams, its model list and a login config apply on "([^"]*)"$`, s.askOpenCodeEverything)
 		sc.Step(`^"([^"]*)" signs in an OpenCode account, refreshes it, lists models and chats$`, s.askOpenCodeAccount)
 		sc.Step(`^"([^"]*)" signs in, refreshes, lists subscription models, reads usage and chats with all three streams$`, s.askKimiSubscription)

@@ -1147,6 +1147,7 @@ func (m *Manager) loadSessionFromDisk(ctx context.Context, params acp.SessionLoa
 	st.SetTagsWithoutPersist(snap.Meta.Tags)
 	st.SetArchivedWithoutPersist(snap.Meta.Archived, snap.Meta.ArchivedAt)
 	st.SetOriginWithoutPersist(snap.Meta.Origin)
+	st.setHTTPWakeProfile(snap.Meta.HTTPWakeProfile)
 	st.SetPinnedWithoutPersist(snap.Meta.Pinned, snap.Meta.PinnedAt, snap.Meta.PinnedRank)
 	rootsMoved := false
 	if opts.setExtraRoots {
@@ -1591,6 +1592,9 @@ func (r *TurnRestriction) Allows(name string) bool {
 // turn lock themselves - streaming ones before committing SSE headers, non-streaming ones
 // before opening a relay for watchers.
 type PromptRunOpts struct {
+	// NonUserPrompt marks an autonomous prompt for request diagnostics. It
+	// does not change settings handling or admission.
+	NonUserPrompt bool
 	// StatisticsSource identifies the surface running this turn, never its content.
 	StatisticsSource string
 	// SkipTurnLock when true means the caller already holds the composer turn lock (e.g. coddy serve SSE).
@@ -1617,6 +1621,9 @@ type PromptRunOpts struct {
 	// another surface on the same session carries a different prefix - which
 	// costs that turn its cached prefix, deliberately.
 	SurfaceSystemPrompt string
+	// HTTPWakeProfile, when non-nil, records an HTTP operator turn's stable
+	// profile for later wakes. A non-nil zero value clears an old profile.
+	HTTPWakeProfile *HTTPWakeProfile
 	// SurfaceTurnContext is what the surface running this turn wants the
 	// model to know that moves from turn to turn: a section of the turn
 	// context block, heading included, which rides after the history on every
@@ -1715,6 +1722,13 @@ func admissionFor(opts *PromptRunOpts) turnAdmission {
 		adm.publishUsage = !opts.SkipUsagePublish && !opts.subagentTurn
 	}
 	return adm
+}
+
+func (opts *PromptRunOpts) httpProfile() *HTTPWakeProfile {
+	if opts == nil || opts.subagentTurn || opts.BackgroundWake != nil || opts.goalKickoff != nil {
+		return nil
+	}
+	return opts.HTTPWakeProfile
 }
 
 // AcquireComposerTurnLock acquires the exclusive per-session turn lock used by agent turns.
@@ -2058,6 +2072,14 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 			}
 		}
 	}
+	requestKind := llm.RequestTurnAuxiliary
+	if operatorTurn && (opts == nil || !opts.NonUserPrompt) {
+		requestKind = llm.RequestTurnUser
+	} else if opts != nil && opts.BackgroundWake != nil && !opts.NonUserPrompt && !opts.subagentTurn && !chainKickoff {
+		requestKind = llm.RequestTurnBackgroundWake
+	}
+	turnCtx, finishRequestTurn := llm.WithRequestTurn(turnCtx, requestKind)
+	defer func() { finishRequestTurn() }()
 
 	// What the surface wants the model to know lasts exactly this turn: set
 	// under the turn lock, cleared before it is released, never persisted.
@@ -2139,7 +2161,7 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 		if err := refuseAskModePlanRun(state, slug); err != nil {
 			return nil, err
 		}
-		return m.runPlanAdmitted(turnCtx, params.SessionID, slug, state, sender)
+		return m.runPlanAdmitted(turnCtx, params.SessionID, slug, state, sender, opts.httpProfile())
 	}
 
 	if len(params.ImageParts) > 0 {
@@ -2166,7 +2188,7 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 	}
 	if sd := strings.TrimSpace(state.GetPersistedSessionDir()); sd != "" && !subagentTurn && !chainKickoff && planMentionRuns && !restricted {
 		if mentionSlug := ExtractRunPlanSlugFromPromptText(contentBlocksToPlainText(hydrated)); mentionSlug != "" {
-			return m.runPlanAdmitted(turnCtx, params.SessionID, mentionSlug, state, sender)
+			return m.runPlanAdmitted(turnCtx, params.SessionID, mentionSlug, state, sender, opts.httpProfile())
 		}
 	}
 	// The "@" references of the prompt are resolved once, here, into
@@ -2249,6 +2271,10 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 			break
 		}
 		queueBudget.runs++
+		if queued[0].Mode == QueueModeAfterTurn {
+			finishRequestTurn()
+			turnCtx, finishRequestTurn = llm.WithRequestTurn(turnCtx, llm.RequestTurnUser)
+		}
 		var images []llm.ImagePart
 		for _, q := range queued {
 			for _, p := range q.ImageParts {

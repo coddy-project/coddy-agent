@@ -25,93 +25,140 @@ import (
 // the carrier it stores encrypted reasoning items in.
 
 // buildResponsesParams assembles one Responses API request body. effort is the
-// already-mapped reasoning level ("" disables reasoning and omits the block);
+// already-mapped reasoning level ("" leaves the provider default in effect);
 // decodeReasoning replays the encrypted reasoning items stored on an assistant
 // message so the model resumes its own chain of thought across tool calls.
 func buildResponsesParams(model, effort string, decodeReasoning func(string) []json.RawMessage, messages []Message, tools []ToolDefinition) responses.ResponseNewParams {
-	var instructions []string
-	items := make([]responses.ResponseInputItemUnionParam, 0, len(messages))
+	params, _ := buildResponsesRequest(model, effort, decodeReasoning, messages, tools, responsesWireOptions{})
+	return params
+}
 
+func buildResponsesRequest(model, effort string, decodeReasoning func(string) []json.RawMessage, messages []Message, tools []ToolDefinition, opts responsesWireOptions) (responses.ResponseNewParams, responsesReplayRequest) {
+	var instructions []string
 	for _, m := range messages {
+		if m.Role == RoleSystem && strings.TrimSpace(m.Content) != "" {
+			instructions = append(instructions, m.Content)
+		}
+	}
+	params := responses.ResponseNewParams{Model: shared.ResponsesModel(model), Store: openai.Bool(false)}
+	if effort != "" {
+		// Summary auto enables reasoning summary deltas.
+		params.Reasoning = shared.ReasoningParam{Effort: shared.ReasoningEffort(effort), Summary: shared.ReasoningSummaryAuto}
+	}
+	if effort != "" || opts.losslessReplay {
+		params.Include = []responses.ResponseIncludable{responses.ResponseIncludableReasoningEncryptedContent}
+	}
+	for _, t := range tools {
+		schemaBytes, _ := json.Marshal(t.InputSchema)
+		var schemaMap map[string]any
+		_ = json.Unmarshal(schemaBytes, &schemaMap)
+		tool := responses.ToolParamOfFunction(t.Name, schemaMap, false)
+		if tool.OfFunction != nil {
+			tool.OfFunction.Description = openai.String(t.Description)
+		}
+		params.Tools = append(params.Tools, tool)
+	}
+
+	items := make([]responses.ResponseInputItemUnionParam, 0, len(messages))
+	if len(instructions) > 0 {
+		standing := strings.Join(instructions, "\n\n")
+		if opts.leadingDeveloper || opts.dynamicInstructions {
+			developer := responses.ResponseInputItemParamOfInputMessage(responses.ResponseInputMessageContentListParam{
+				responses.ResponseInputContentParamOfInputText(standing),
+			}, "developer")
+			developer.OfInputMessage.Type = "message"
+			items = append(items, developer)
+		} else {
+			params.Instructions = openai.String(standing)
+		}
+	}
+	if opts.configure != nil {
+		opts.configure(&params)
+	}
+	request := responsesReplayRequest{enabled: opts.losslessReplay, validateTerminal: opts.validateTerminal || opts.losslessReplay, scope: opts.scope}
+	var prefix projectedResponsesPrefix
+	_, overridden := params.Overrides()
+	_, extraInput := params.ExtraFields()["input"]
+	if opts.losslessReplay && opts.scope != "" && !overridden && !extraInput && param.IsOmitted(params.Input) {
+		// Adapters choose SSE or blocking HTTP after projection. The stream
+		// flag selects delivery framing, not model input or completion options.
+		prefix = newProjectedResponsesPrefix(params)
+		for _, item := range items {
+			prefix.add(item)
+		}
+	}
+	appendItem := func(item responses.ResponseInputItemUnionParam) {
+		items = append(items, item)
+		prefix.add(item)
+	}
+
+	var dynamic string
+	for i, m := range messages {
 		switch m.Role {
-		case RoleSystem:
-			if strings.TrimSpace(m.Content) != "" {
-				instructions = append(instructions, m.Content)
-			}
 		case RoleUser:
-			// A picture goes as an input_image part; any other file is decoded
-			// into the text as a labelled block.
 			text := m.Content
-			var images responses.ResponseInputMessageContentListParam
-			for _, ip := range m.ImageParts {
-				kind, mime, _ := sortAttachment(ip)
-				if kind != attachedPicture {
-					text += attachmentText(ip, kind, mime)
+			if opts.dynamicInstructions && i == len(messages)-1 && m.Ephemeral && m.Runtime != nil {
+				dynamic, text = m.Runtime.Instructions, m.Runtime.UserData
+				if text == "" && len(m.ImageParts) == 0 {
 					continue
 				}
-				image := responses.ResponseInputContentParamOfInputImage(responses.ResponseInputImageDetailAuto)
-				image.OfInputImage.ImageURL = openai.String(ip.DataURL)
-				images = append(images, image)
 			}
-			content := responses.ResponseInputMessageContentListParam{
-				responses.ResponseInputContentParamOfInputText(text),
-			}
-			items = append(items, responses.ResponseInputItemParamOfInputMessage(append(content, images...), "user"))
+			appendItem(responsesUserInputMessage(text, m.ImageParts))
 		case RoleAssistant:
-			// Reasoning items come first: they precede the output they produced,
-			// which is the order the Responses API expects them replayed in.
-			for _, item := range decodeReasoning(m.ReasoningSignature) {
-				items = append(items, param.Override[responses.ResponseInputItemUnionParam](item))
+			if prefix.h != nil && m.ResponsesReplay != nil {
+				if replayed := m.ResponsesReplay.project(m, opts.scope, prefix.sum()); len(replayed) != 0 {
+					request.opaqueInput = true
+					for _, item := range replayed {
+						appendItem(item)
+					}
+					continue
+				}
+			}
+			if !opts.losslessReplay && m.ResponsesReplay == nil && decodeReasoning != nil {
+				for _, item := range decodeReasoning(m.ReasoningSignature) {
+					request.opaqueInput = true
+					appendItem(param.Override[responses.ResponseInputItemUnionParam](item))
+				}
 			}
 			if strings.TrimSpace(m.Content) != "" {
-				items = append(items, responsesAssistantOutputMessage(m.Content))
+				appendItem(responsesAssistantOutputMessage(m.Content))
 			}
 			for _, tc := range m.ToolCalls {
 				args := tc.InputJSON
 				if strings.TrimSpace(args) == "" {
 					args = "{}"
 				}
-				items = append(items, responses.ResponseInputItemParamOfFunctionCall(args, tc.ID, tc.Name))
+				appendItem(responses.ResponseInputItemParamOfFunctionCall(args, tc.ID, tc.Name))
 			}
 		case RoleTool:
-			items = append(items, responses.ResponseInputItemParamOfFunctionCallOutput(m.ToolCallID, m.Content))
+			appendItem(responses.ResponseInputItemParamOfFunctionCallOutput(m.ToolCallID, m.Content))
 		}
 	}
 
-	params := responses.ResponseNewParams{
-		Model: shared.ResponsesModel(model),
-		Input: responses.ResponseNewParamsInputUnion{OfInputItemList: items},
-		Store: openai.Bool(false),
+	params.Input = responses.ResponseNewParamsInputUnion{OfInputItemList: items}
+	if dynamic != "" {
+		params.Instructions = openai.String(dynamic)
 	}
-	if len(instructions) > 0 {
-		params.Instructions = openai.String(strings.Join(instructions, "\n\n"))
-	}
-	if effort != "" {
-		// Summary "auto" is what makes the backend emit
-		// response.reasoning_summary_text.delta; without it a reasoning turn
-		// streams no thinking at all. The encrypted content is what makes the
-		// replay in the RoleAssistant branch above possible with store=false.
-		params.Reasoning = shared.ReasoningParam{
-			Effort:  shared.ReasoningEffort(effort),
-			Summary: shared.ReasoningSummaryAuto,
+	request.prefix = prefix.sum()
+	return params, request
+}
+
+// A picture goes as an input_image part; any other file is decoded into the
+// text as a labelled block.
+func responsesUserInputMessage(text string, attachments []ImagePart) responses.ResponseInputItemUnionParam {
+	var images responses.ResponseInputMessageContentListParam
+	for _, ip := range attachments {
+		kind, mime, _ := sortAttachment(ip)
+		if kind != attachedPicture {
+			text += attachmentText(ip, kind, mime)
+			continue
 		}
-		params.Include = []responses.ResponseIncludable{responses.ResponseIncludableReasoningEncryptedContent}
+		image := responses.ResponseInputContentParamOfInputImage(responses.ResponseInputImageDetailAuto)
+		image.OfInputImage.ImageURL = openai.String(ip.DataURL)
+		images = append(images, image)
 	}
-	if len(tools) > 0 {
-		oaiTools := make([]responses.ToolUnionParam, 0, len(tools))
-		for _, t := range tools {
-			schemaBytes, _ := json.Marshal(t.InputSchema)
-			var schemaMap map[string]any
-			_ = json.Unmarshal(schemaBytes, &schemaMap)
-			tool := responses.ToolParamOfFunction(t.Name, schemaMap, false)
-			if tool.OfFunction != nil {
-				tool.OfFunction.Description = openai.String(t.Description)
-			}
-			oaiTools = append(oaiTools, tool)
-		}
-		params.Tools = oaiTools
-	}
-	return params
+	content := responses.ResponseInputMessageContentListParam{responses.ResponseInputContentParamOfInputText(text)}
+	return responses.ResponseInputItemParamOfInputMessage(append(content, images...), "user")
 }
 
 // responsesAssistantOutputMessage preserves prior assistant turns using the wire
@@ -136,7 +183,12 @@ func responsesAssistantOutputMessage(text string) responses.ResponseInputItemUni
 // packs the turn's encrypted reasoning items for storage on the assistant
 // message. The stream is the one ssestream.NewStream built over the provider's
 // own event decoder; the caller closes it.
-func consumeResponsesStream(stream *ssestream.Stream[responses.ResponseStreamEventUnion], onChunk func(StreamChunk), label string, encodeReasoning func([]json.RawMessage) string) (*Response, error) {
+func consumeResponsesStream(stream *ssestream.Stream[responses.ResponseStreamEventUnion], onChunk func(StreamChunk), label string, encodeReasoning func([]json.RawMessage) string, replay ...responsesReplayRequest) (*Response, error) {
+	var request responsesReplayRequest
+	if len(replay) > 0 {
+		request = replay[0]
+	}
+	var captured responsesReplayStream
 	var fullContent, reasoning string
 	var serviceTier string
 	var toolCalls []ToolCall
@@ -144,6 +196,12 @@ func consumeResponsesStream(stream *ssestream.Stream[responses.ResponseStreamEve
 	seenImages := make(map[string]bool)
 	streamingCalls := make(map[string]ToolCall)
 	var reasoningItems []json.RawMessage
+	reasoningSignature := func() string {
+		if request.enabled || encodeReasoning == nil {
+			return ""
+		}
+		return encodeReasoning(reasoningItems)
+	}
 	var inputTokens, outputTokens, cachedInputTokens, reasoningTokens int
 	stopReason := ""
 	// terminal is the event that ended the response: response.completed or
@@ -180,7 +238,7 @@ func consumeResponsesStream(stream *ssestream.Stream[responses.ResponseStreamEve
 			Content:            fullContent,
 			GeneratedImages:    generatedImages,
 			Reasoning:          reasoning,
-			ReasoningSignature: encodeReasoning(reasoningItems),
+			ReasoningSignature: reasoningSignature(),
 			InputTokens:        inputTokens,
 			OutputTokens:       outputTokens,
 			CachedInputTokens:  cachedInputTokens,
@@ -189,7 +247,7 @@ func consumeResponsesStream(stream *ssestream.Stream[responses.ResponseStreamEve
 	}
 
 	partialWithImages := func() *Response {
-		if len(generatedImages) == 0 {
+		if !request.validateTerminal && len(generatedImages) == 0 {
 			return nil
 		}
 		return partialWithoutTools()
@@ -197,9 +255,17 @@ func consumeResponsesStream(stream *ssestream.Stream[responses.ResponseStreamEve
 
 	for stream.Next() {
 		ev := stream.Current()
+		if request.validateTerminal {
+			captured.observe(ev)
+		}
 		switch ev.Type {
 		case "response.output_text.delta":
 			if d := ev.Delta.OfString; d != "" {
+				fullContent += d
+				emit(StreamChunk{TextDelta: d})
+			}
+		case "response.refusal.delta":
+			if d := ev.Delta.OfString; request.validateTerminal && d != "" {
 				fullContent += d
 				emit(StreamChunk{TextDelta: d})
 			}
@@ -228,8 +294,14 @@ func consumeResponsesStream(stream *ssestream.Stream[responses.ResponseStreamEve
 			// writing it, while its arguments are still streaming - which can
 			// take seconds. Announcing it here is what keeps the transcript from
 			// standing still with nothing but a Stop button on screen. The call
-			// is collected on .done, so this only names it.
+			// is collected on .done in legacy mode or reconciled at the terminal
+			// event in lossless mode; this only names it.
 			if ev.Item.Type == "function_call" && strings.TrimSpace(ev.Item.Name) != "" {
+				if request.validateTerminal && (len(streamingCalls) >= maxResponsesObservedItems || len(ev.Item.ID)+len(ev.Item.CallID)+len(ev.Item.Name) > 1024) {
+					// These strings are only for progress. Terminal validation
+					// independently tracks fixed-size fingerprints.
+					continue
+				}
 				streamingCalls[ev.Item.ID] = ToolCall{ID: ev.Item.CallID, Name: ev.Item.Name}
 				emit(StreamChunk{ToolCallNamed: &ToolCall{
 					ID:   ev.Item.CallID,
@@ -242,6 +314,9 @@ func consumeResponsesStream(stream *ssestream.Stream[responses.ResponseStreamEve
 				emit(StreamChunk{ToolCallDelta: &tc})
 			}
 		case "response.output_item.done":
+			if request.validateTerminal {
+				delete(streamingCalls, ev.Item.ID)
+			}
 			switch ev.Item.Type {
 			case "image_generation_call":
 				emitted = true
@@ -267,6 +342,9 @@ func consumeResponsesStream(stream *ssestream.Stream[responses.ResponseStreamEve
 				generatedImages = append(generatedImages, img)
 				emit(StreamChunk{GeneratedImage: &img})
 			case "function_call":
+				if request.validateTerminal {
+					continue
+				}
 				tc := ToolCall{
 					ID:        ev.Item.CallID,
 					Name:      ev.Item.Name,
@@ -277,12 +355,15 @@ func consumeResponsesStream(stream *ssestream.Stream[responses.ResponseStreamEve
 			case "reasoning":
 				// Keep the item verbatim: it is replayed on the next request so the
 				// model resumes its own chain of thought across tool calls.
-				if raw := strings.TrimSpace(ev.Item.RawJSON()); raw != "" {
+				if raw := strings.TrimSpace(ev.Item.RawJSON()); !request.enabled && raw != "" {
 					reasoningItems = append(reasoningItems, json.RawMessage(raw))
 				}
 			}
 		case "response.completed":
 			terminal = ev.Type
+			if request.terminal != nil {
+				request.terminal(ev.Response.RawJSON())
+			}
 			usage(ev.Response.Usage)
 			serviceTier = string(ev.Response.ServiceTier)
 		case "response.incomplete":
@@ -290,6 +371,9 @@ func consumeResponsesStream(stream *ssestream.Stream[responses.ResponseStreamEve
 			// answer. What it wrote is real and stays; the reason is reported
 			// instead of passing the answer off as an end_turn.
 			terminal = ev.Type
+			if request.terminal != nil {
+				request.terminal(ev.Response.RawJSON())
+			}
 			usage(ev.Response.Usage)
 			serviceTier = string(ev.Response.ServiceTier)
 			switch reason := ev.Response.IncompleteDetails.Reason; reason {
@@ -305,12 +389,12 @@ func consumeResponsesStream(stream *ssestream.Stream[responses.ResponseStreamEve
 		case "error":
 			// The flat error event carries its code as a field of the event
 			// itself, so the event is the error object.
-			return partialWithImages(), responsesStreamEventError(label, responsesFailureMessage(ev.Code, ev.Message),
+			return partialWithImages(), responsesStreamFailure(label, responsesFailureMessage(ev.Code, ev.Message),
 				ev.RawJSON(), label+" stream error", emitted)
 		case "response.failed":
 			// A failed response carries its explanation on the response
 			// object, not on the event.
-			return partialWithImages(), responsesStreamEventError(label,
+			return partialWithImages(), responsesStreamFailure(label,
 				responsesFailureMessage(string(ev.Response.Error.Code), ev.Response.Error.Message),
 				ev.Response.Error.RawJSON(), label+" response failed", emitted)
 		}
@@ -318,13 +402,16 @@ func consumeResponsesStream(stream *ssestream.Stream[responses.ResponseStreamEve
 
 	if err := stream.Err(); err != nil {
 		err = codexRequestError(err)
+		if request.validateTerminal && errors.Is(err, context.Canceled) {
+			return partialWithoutTools(), fmt.Errorf("%s stream: %w", label, err)
+		}
 		if errors.Is(err, context.Canceled) && (strings.TrimSpace(fullContent) != "" || len(toolCalls) > 0) {
 			return &Response{
 				ServiceTier:        serviceTier,
 				Content:            fullContent,
 				GeneratedImages:    generatedImages,
 				Reasoning:          reasoning,
-				ReasoningSignature: encodeReasoning(reasoningItems),
+				ReasoningSignature: reasoningSignature(),
 				ToolCalls:          toolCalls,
 				StopReason:         codexStopReason(toolCalls),
 				InputTokens:        inputTokens,
@@ -370,22 +457,51 @@ func consumeResponsesStream(stream *ssestream.Stream[responses.ResponseStreamEve
 		return partialWithoutTools(), streamErr
 	}
 
+	var replayItems []json.RawMessage
+	var cutCall *ToolCall
+	if request.validateTerminal {
+		output, items, ok := captured.reconcile(fullContent, reasoning, stopReason)
+		if !ok {
+			return partialWithoutTools(), &responsesProtocolError{label: label}
+		}
+		if suffix := output.text[len(fullContent):]; suffix != "" {
+			emit(StreamChunk{TextDelta: suffix})
+		}
+		if suffix := output.reasoning[len(reasoning):]; suffix != "" {
+			emit(StreamChunk{ReasoningDelta: suffix})
+		}
+		fullContent, reasoning, toolCalls = output.text, output.reasoning, output.calls
+		cutCall = output.cut
+		for i := range toolCalls {
+			call := toolCalls[i]
+			emit(StreamChunk{ToolCall: &call})
+		}
+		if output.replayable {
+			replayItems = items
+		}
+	}
+
 	if stopReason == "" {
 		stopReason = codexStopReason(toolCalls)
 	}
-	return &Response{
+	response := &Response{
 		ServiceTier:        serviceTier,
 		Content:            fullContent,
 		GeneratedImages:    generatedImages,
 		Reasoning:          reasoning,
-		ReasoningSignature: encodeReasoning(reasoningItems),
+		ReasoningSignature: reasoningSignature(),
 		ToolCalls:          toolCalls,
+		CutToolCall:        cutCall,
 		StopReason:         stopReason,
 		InputTokens:        inputTokens,
 		OutputTokens:       outputTokens,
 		CachedInputTokens:  cachedInputTokens,
 		ReasoningTokens:    reasoningTokens,
-	}, nil
+	}
+	if terminal == "response.completed" {
+		response.ResponsesReplay = request.seal(replayItems, response)
+	}
+	return response, nil
 }
 
 // responsesFailureMessage is how a failure of the Responses API reads: the
@@ -425,4 +541,12 @@ func responsesStreamEventError(label, msg, errObj, fallback string, emitted bool
 		return fmt.Errorf("%s stream: %w", label, &streamServerError{msg: msg, emitted: true})
 	}
 	return fmt.Errorf("%s stream: %s", label, msg)
+}
+
+type responsesFailure struct{ error }
+
+func (e *responsesFailure) Unwrap() error { return e.error }
+
+func responsesStreamFailure(label, msg, errObj, fallback string, emitted bool) error {
+	return &responsesFailure{error: responsesStreamEventError(label, msg, errObj, fallback, emitted)}
 }

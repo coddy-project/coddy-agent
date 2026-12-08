@@ -7,6 +7,7 @@ import (
 	"errors"
 	"strings"
 
+	"github.com/EvilFreelancer/coddy-agent/external/browser"
 	"github.com/EvilFreelancer/coddy-agent/internal/acp"
 	"github.com/EvilFreelancer/coddy-agent/internal/agent"
 	"github.com/EvilFreelancer/coddy-agent/internal/config"
@@ -102,7 +103,9 @@ func (s *Server) runPermissionResume(ctx context.Context, sessionID, toolCallID 
 		return
 	}
 	defer finish()
-	ctx = turnCtx
+	// A persisted approval is not a live panel turn. A tab record on disk
+	// might be left over from a different turn, and is not part of the approval.
+	ctx = browser.WithoutPanelTab(turnCtx)
 
 	// A resumed turn is one somebody is watching by definition - they just answered its
 	// permission prompt - so it publishes like any other composer turn. It has no HTTP

@@ -33,7 +33,8 @@ type ResolvedLLM struct {
 	TimeoutMS int
 	// Stream is the transport chosen for this model (models[].stream); false means
 	// one blocking request instead of an SSE stream.
-	Stream bool
+	Stream    bool
+	Responses ResponsesModelOptions
 	// ACP is the agent of an acp row (providers[].acp); nil on other types.
 	ACP *ACPProviderConfig
 }
@@ -231,6 +232,9 @@ func (c *Config) ResolveLLM(modelRef string) (*ResolvedLLM, error) {
 	if prov == nil {
 		return nil, fmt.Errorf("model %q: provider %q not found", ref, provName)
 	}
+	if err := entry.validateResponsesProvider(prov.Type); err != nil {
+		return nil, err
+	}
 	if prov.Type == "kimi" {
 		meta := entry.KimiMetadata
 		mode, region := prov.Mode, prov.Region
@@ -251,6 +255,10 @@ func (c *Config) ResolveLLM(modelRef string) (*ResolvedLLM, error) {
 			}
 		}
 	}
+	var responses ResponsesModelOptions
+	if opts := entry.Responses.clone(); opts != nil {
+		responses = *opts
+	}
 	return &ResolvedLLM{
 		ProviderName: prov.Name,
 		ProviderType: prov.Type,
@@ -269,6 +277,7 @@ func (c *Config) ResolveLLM(modelRef string) (*ResolvedLLM, error) {
 		Temperature:  entry.Temperature,
 		TimeoutMS:    prov.TimeoutMS,
 		Stream:       entry.EffectiveStream(),
+		Responses:    responses,
 		ACP:          prov.ACP,
 	}, nil
 }
@@ -361,6 +370,9 @@ func (c *Config) ValidateModelsProvidersAndAgent() error {
 		prov := c.FindProvider(pn)
 		if prov == nil {
 			return fmt.Errorf("models[%s]: unknown provider %q", c.Models[i].Model, pn)
+		}
+		if err := c.Models[i].validateResponsesProvider(prov.Type); err != nil {
+			return err
 		}
 		// The Codex backend serves the Responses API over SSE only, so it cannot honor
 		// the documented meaning of stream: false (one blocking request). Refuse the

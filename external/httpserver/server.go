@@ -454,6 +454,7 @@ func defaultProviderFromAgentModel(cfg *config.Config) (llm.Provider, error) {
 		Region:            rm.Region,
 		Model:             rm.Model,
 		KimiMetadata:      rm.KimiMetadata,
+		Responses:         rm.Responses,
 		KimiIdentity:      rm.KimiIdentity,
 		APIKey:            rm.APIKey,
 		BaseURL:           rm.BaseURL,
@@ -489,6 +490,7 @@ func defaultMakeLLMFromYAML(cfg *config.Config, yamlSel string, opts llm.Request
 		Region:            rm.Region,
 		Model:             rm.Model,
 		KimiMetadata:      rm.KimiMetadata,
+		Responses:         rm.Responses,
 		KimiIdentity:      rm.KimiIdentity,
 		APIKey:            rm.APIKey,
 		BaseURL:           rm.BaseURL,
@@ -1107,7 +1109,7 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 			dropImageParts(prefix)
 		}
 		prompt := []acp.ContentBlock{{Type: "text", Text: last.Content}}
-		promptOpts := &session.PromptRunOpts{SkipTurnLock: true, StatisticsSource: statisticsSourceFromHTTP(req.Metadata), SurfaceSystemPrompt: surfacePromptFromHTTP(req.Metadata), Lang: langFromHTTP(req.Metadata), ImageGeneration: imageGenerationFromHTTP(req.Metadata)}
+		promptOpts := httpPromptRunOpts(req.Metadata, st.GetCWD())
 		if promptOpts.ImageGeneration {
 			taken, err := s.mgr.PrepareImageGenerationPrompt(ctx, sessionID, prompt, promptOpts)
 			if err != nil {
@@ -1841,7 +1843,7 @@ func (s *Server) handleResponsesCreate(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		promptOpts := &session.PromptRunOpts{SkipTurnLock: true, StatisticsSource: statisticsSourceFromHTTP(body.Metadata), SurfaceSystemPrompt: surfacePromptFromHTTP(body.Metadata), Lang: langFromHTTP(body.Metadata), ImageGeneration: imageGenerationFromHTTP(body.Metadata)}
+		promptOpts := httpPromptRunOpts(body.Metadata, st.GetCWD())
 		if promptOpts.ImageGeneration {
 			taken, err := s.mgr.PrepareImageGenerationPrompt(ctx, sid, promptBlocks, promptOpts)
 			if err != nil {
