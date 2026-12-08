@@ -55,6 +55,7 @@ const Context = createContext<ExtensionsContext | null>(null);
 export const useExtensions = () => useContext(Context);
 
 const noShellSubscribe = () => () => {};
+const EXTENSION_STYLE_GATE_TIMEOUT_MS = 2_000;
 
 /** The shell takeover row while an extension holds the window. */
 export function useExtensionShell() {
@@ -155,6 +156,13 @@ export function ExtensionsProvider({ children }: { children: ReactNode }) {
   );
   useEffect(() => {
     void refresh();
+    // An unreachable remote can leave fetch pending for a long time. Do not
+    // keep the entire app shell, including its Local recovery control, hidden
+    // while waiting for extension styles that may never arrive.
+    const bootTimeout = window.setTimeout(
+      () => setStylesReady(true),
+      EXTENSION_STYLE_GATE_TIMEOUT_MS,
+    );
     const focus = () => {
       runtime.events.emit("focusChanged", { focused: true });
       void refresh();
@@ -167,6 +175,7 @@ export function ExtensionsProvider({ children }: { children: ReactNode }) {
     window.addEventListener("beforeunload", beforeUnload);
     return () => {
       generation.current++;
+      window.clearTimeout(bootTimeout);
       window.clearInterval(timer);
       window.removeEventListener("focus", focus);
       window.removeEventListener("blur", blur);

@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"net"
+	"net/netip"
 	"net/url"
 	"strconv"
 	"strings"
@@ -45,7 +46,7 @@ type HTTPServerConfig struct {
 	PublicDocs bool `yaml:"public_docs"`
 	// AllowInsecure says a server without authentication is open on purpose. It
 	// silences the two startup warnings about one - a non-loopback bind, and CORS
-	// that admits pages nobody listed (allow_loopback or "*") - and the --dry-run
+	// that admits pages nobody listed (a CIDR in allowed_origins, allow_loopback or "*") - and the --dry-run
 	// findings that mirror them, and turns off the open-server guard of
 	// external/httpserver.
 	AllowInsecure bool `yaml:"allow_insecure"`
@@ -290,7 +291,8 @@ type HTTPCORSConfig struct {
 	// Narrower than "*", and like "*" only as safe as the credential behind the
 	// API.
 	AllowLoopback bool `yaml:"allow_loopback"`
-	// AllowedOrigins are exact origins permitted to call the API (e.g. "http://localhost:5173").
+	// AllowedOrigins are exact origins or IP CIDR ranges permitted to call the API.
+	// CIDR entries match HTTP(S) origins whose host is an IP literal, on any port.
 	// A single "*" allows any origin (bearer auth still applies).
 	AllowedOrigins []string `yaml:"allowed_origins"`
 }
@@ -322,12 +324,19 @@ func (c HTTPCORSConfig) AllowOrigin(origin string) (string, bool) {
 	if !c.Enabled || strings.TrimSpace(origin) == "" {
 		return "", false
 	}
-	for _, o := range c.AllowedOrigins {
-		o = strings.TrimSpace(o)
+	for _, raw := range c.AllowedOrigins {
+		o := strings.TrimSpace(raw)
 		if o == "*" {
 			return "*", true
 		}
 		if strings.EqualFold(o, origin) {
+			return origin, true
+		}
+		prefix, err := netip.ParsePrefix(o)
+		if err != nil {
+			continue
+		}
+		if addr, ok := originIPAddr(origin); ok && prefix.Masked().Contains(addr) {
 			return origin, true
 		}
 	}
@@ -337,10 +346,43 @@ func (c HTTPCORSConfig) AllowOrigin(origin string) (string, bool) {
 	return "", false
 }
 
+func originIPAddr(origin string) (netip.Addr, bool) {
+	u, err := url.Parse(origin)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil || u.Opaque != "" || u.Path != "" || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.Host == "" {
+		return netip.Addr{}, false
+	}
+	if !strings.EqualFold(u.Scheme+"://"+u.Host, origin) {
+		return netip.Addr{}, false
+	}
+	if port := u.Port(); port != "" {
+		if n, err := strconv.ParseUint(port, 10, 16); err != nil || n == 0 {
+			return netip.Addr{}, false
+		}
+	}
+	addr, err := netip.ParseAddr(u.Hostname())
+	if err != nil || addr.Zone() != "" {
+		return netip.Addr{}, false
+	}
+	return addr, true
+}
+
+func validateAllowedOrigins(path string, origins []string) error {
+	for i, raw := range origins {
+		value := strings.TrimSpace(raw)
+		if strings.Contains(value, "://") || !strings.Contains(value, "/") {
+			continue
+		}
+		if _, err := netip.ParsePrefix(value); err != nil {
+			return fmt.Errorf("%s[%d]: invalid CIDR %q: %w", path, i, raw, err)
+		}
+	}
+	return nil
+}
+
 // OpenToUnlistedOrigins reports whether the policy admits pages nobody named:
-// "*" in the list, or AllowLoopback. Either is only as safe as the credential
-// behind the API, which is what the startup warning and the dry run say when
-// there is none.
+// a CIDR or "*" in the list, or AllowLoopback. Each is only as safe as the
+// credential behind the API, which is what the startup warning and the dry run
+// say when there is none.
 func (c HTTPCORSConfig) OpenToUnlistedOrigins() bool {
 	if !c.Enabled {
 		return false
@@ -349,7 +391,11 @@ func (c HTTPCORSConfig) OpenToUnlistedOrigins() bool {
 		return true
 	}
 	for _, o := range c.AllowedOrigins {
-		if strings.TrimSpace(o) == "*" {
+		o = strings.TrimSpace(o)
+		if o == "*" {
+			return true
+		}
+		if _, err := netip.ParsePrefix(o); err == nil {
 			return true
 		}
 	}
@@ -453,9 +499,12 @@ func (h *HTTPServerConfig) Normalize() {
 	h.Host = strings.TrimSpace(h.Host)
 	h.AuthToken = strings.TrimSpace(h.AuthToken)
 	h.Login.Normalize()
-	for i := range h.CORS.AllowedOrigins {
-		h.CORS.AllowedOrigins[i] = strings.TrimSpace(h.CORS.AllowedOrigins[i])
+	trimCORSList := func(values []string) {
+		for i := range values {
+			values[i] = strings.TrimSpace(values[i])
+		}
 	}
+	trimCORSList(h.CORS.AllowedOrigins)
 	for i := range h.Remotes {
 		h.Remotes[i].Name = strings.TrimSpace(h.Remotes[i].Name)
 		h.Remotes[i].URL = strings.TrimSpace(h.Remotes[i].URL)
@@ -476,6 +525,9 @@ func (h *HTTPServerConfig) Validate() error {
 	}
 	if h.Port < 0 || h.Port > 65535 {
 		return fmt.Errorf("httpserver.port out of range")
+	}
+	if err := validateAllowedOrigins("httpserver.cors.allowed_origins", h.CORS.AllowedOrigins); err != nil {
+		return err
 	}
 	return h.Login.Validate()
 }

@@ -1,4 +1,9 @@
 {
+  "amazon-ergo-1.0": {
+    "input": 1.1,
+    "output": 3.3,
+    "cached": 0.033
+  },
   "beam-contributor": {
     "input": 0,
     "output": 0,
