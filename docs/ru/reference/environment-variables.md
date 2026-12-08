@@ -89,11 +89,22 @@ Coddy не использует и не обновляет базу сравне
 Число кешированных токенов показывает только запись `codex cache usage`.
 
 - `instructions_changed` относится только к полю верхнего уровня `instructions`;
+- `dynamic_instructions_changed` показывает изменение этого поля, если оба вызова используют
+  [динамические инструкции Responses](config.md#инструкции-responses-и-повторная-передача-рассуждения);
+- `stable_prefix_changed` отмечает правку или сокращение прежнего `input`, а также изменение
+  параметров запроса, инструментов или способа передачи инструкций. Если динамические инструкции
+  отключены, флаг также отмечает изменение поля верхнего уровня `instructions`. Добавление элементов в конец `input` или правка только
+  динамических инструкций сами по себе не приводят к `stable_prefix_changed: true`;
+- `instruction_routing_changed` показывает переход на динамические инструкции или обратно;
 - `leading_instructions_changed` показывает, появилось ли, исчезло или изменилось сообщение с ролью
   `developer` или `system` в `input[0]`;
 - `tools_changed` относится к полю верхнего уровня `tools`, `options_changed` - ко всем полям
   верхнего уровня, кроме `input`, `instructions` и `tools`, а `field_layout_changed` - к именам
   и порядку полей верхнего уровня.
+
+Если бэкенд сообщает `input_transformations`, запись `codex cache input transformations` показывает их число.
+`reasoning_prefix_mismatch_removed` показывает, сколько элементов рассуждения бэкенд удалил из-за несовпадения префикса.
+В журнал не попадают идентификаторы элементов, текст промпта и зашифрованное рассуждение.
 
 Если сравнение невозможно, запись содержит `baseline_reason`. Примеры значений:
 
@@ -207,4 +218,4 @@ MCP-серверы, запущенные через stdio, получают ок
 | `SEC_SCANNERS`, `SEC_FAIL_TRIVY`, `SEC_FAIL_SEMGREP`, `SEC_FAIL_GOVULNCHECK`, `GOVULNCHECK_TAGS`, `SEC_DOCKER`, `SEMGREP_CONFIGS` | `scripts/security-scan.sh` | Какие сканеры AppSec запускает `make security`, где проходит порог (`CRITICAL` для находок trivy об уязвимостях и секретах, выключен для semgrep, вызов уязвимой функции для govulncheck), с какими тегами сборки govulncheck загружает код, разрешён ли закреплённый запасной вариант через docker и какие наборы правил из реестра загружает semgrep. | [Сканирование AppSec](../contributing/security-scanning.md) |
 | `SEMGREP_APP_TOKEN` | `scripts/security-scan.sh`, передаётся semgrep | Необязательный токен реестра Semgrep. Снимает ограничения частоты для анонимных запросов и включает правила Pro. Пул-реквестам из форков он недоступен. | [Сканирование AppSec](../contributing/security-scanning.md) |
 
-<!-- docsgen:source sha256=66e6eb2d7220f85b -->
+<!-- docsgen:source sha256=0d2701f99948de86 -->

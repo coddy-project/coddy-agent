@@ -84,11 +84,21 @@ from the start. `first_diff` is the zero-based index of the first difference, or
 match. These fields describe the request sent; only the usage record reports cached tokens.
 
 - `instructions_changed` covers only the top-level `instructions` field;
+- `dynamic_instructions_changed` identifies changes to that field when both calls use
+  [dynamic Responses instructions](config.md#responses-instructions-and-reasoning-replay);
+- `stable_prefix_changed` flags a rewrite or truncation of the earlier `input` or a change to
+  request options, tools, instruction routing or legacy top-level instructions. Appending input
+  or changing only dynamic instructions does not set it;
+- `instruction_routing_changed` flags a switch to or from dynamic instructions;
 - `leading_instructions_changed` reports whether a `developer` or `system` message at `input[0]`
   was added, removed, or changed;
 - `tools_changed` covers the top-level `tools` field, `options_changed` covers all top-level
   fields except `input`, `instructions`, and `tools`, and `field_layout_changed` covers the
   names and order of top-level fields.
+
+If the backend reports `input_transformations`, `codex cache input transformations` counts them.
+`reasoning_prefix_mismatch_removed` counts reasoning items the backend removed for a prefix mismatch.
+The log contains no item identifiers, prompt text or encrypted reasoning.
 
 If Coddy cannot compare, the record includes `baseline_reason`. Examples include:
 
