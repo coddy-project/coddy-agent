@@ -162,7 +162,7 @@ func (m *Manager) runSupervisedTurn(ctx context.Context, st *State, prompt []acp
 				return string(acp.StopReasonEndTurn), nil
 			}
 			first = kickoff.marker
-		} else if cmd, attachments := goalCommandOf(prompt); cmd.Kind != GoalCommandNone && !hasQueuedPromptBatch(ctx, st.GetID()) {
+		} else if cmd, attachments := goalCommandForTurn(ctx, st, prompt); cmd.Kind != GoalCommandNone && !hasQueuedPromptBatch(ctx, st.GetID()) {
 			var notice string
 			var err error
 			prompt, first, notice, err = m.applyGoalCommand(st, cmd, attachments, opts)
@@ -203,6 +203,13 @@ func (m *Manager) runSupervisedTurn(ctx context.Context, st *State, prompt []acp
 	return run.loop(ctx, prompt, first)
 }
 
+func goalCommandForTurn(ctx context.Context, st *State, prompt []acp.ContentBlock) (GoalCommand, []acp.ContentBlock) {
+	if cmd := queuedGoalCommandOf(ctx, st.GetID()); cmd != nil {
+		return *cmd, nil
+	}
+	return goalCommandOf(prompt)
+}
+
 // answerGoalCommand tells the operator what a /goal command did, on the
 // surface that sent it and in the transcript's notices.
 func (m *Manager) answerGoalCommand(st *State, sender acp.UpdateSender, notice string) {
@@ -220,18 +227,11 @@ func (m *Manager) answerGoalCommand(st *State, sender acp.UpdateSender, notice s
 // attachments the command came with after its text; the others return only
 // the notice.
 func (m *Manager) applyGoalCommand(st *State, cmd GoalCommand, attachments []acp.ContentBlock, opts *PromptRunOpts) ([]acp.ContentBlock, *llm.GoalTurn, string, error) {
+	prepared, err := m.prepareGoalCommand(st, cmd, opts)
+	if err != nil {
+		return nil, nil, "", err
+	}
 	cfg := m.activeCfg()
-	if cmd.Kind != GoalCommandShow && opts != nil && opts.Restriction != nil {
-		return nil, nil, "", fmt.Errorf("only the bot's admins can change the session goal")
-	}
-	if cmd.Err != "" {
-		return nil, nil, "", fmt.Errorf("%s. %s", cmd.Err, GoalUsage)
-	}
-	// A goal is worked on in agent mode: setting or resuming one elsewhere
-	// would start its turn unsupervised, in a mode that cannot edit.
-	if (cmd.Kind == GoalCommandSet || cmd.Kind == GoalCommandResume) && st.GetMode() != string(ModeAgent) {
-		return nil, nil, "", fmt.Errorf("a goal is worked on in agent mode; switch to agent mode first (/agent)")
-	}
 	switch cmd.Kind {
 	case GoalCommandShow:
 		g := st.GetGoal()
@@ -242,39 +242,84 @@ func (m *Manager) applyGoalCommand(st *State, cmd GoalCommand, attachments []acp
 		notice, err := m.pauseGoal(st, "paused by the operator")
 		return nil, nil, notice, err
 	case GoalCommandResume:
-		model, reasoning, err := resolveGoalChecker(cfg, st, cmd, st.GetGoal())
-		if err != nil {
-			return nil, nil, "", fmt.Errorf("%v. %s", err, GoalUsage)
-		}
-		if err := m.resumeGoal(st, model, reasoning); err != nil {
+		if err := m.resumeGoal(st, prepared.model, prepared.reasoning); err != nil {
 			return nil, nil, "", err
 		}
 		g := st.GetGoal()
 		marker := &llm.GoalTurn{Kind: acp.GoalTurnResume, Objective: g.Objective, Limit: cfg.Supervisor.ContinuationLimit()}
 		return goalPromptWithAttachments(goalResumeText(g, cfg), attachments), marker, "", nil
 	case GoalCommandSet:
-		goal, err := NewGoal(cmd.Objective)
-		if err != nil {
-			return nil, nil, "", err
-		}
-		if goal.ThenFile = strings.TrimSpace(cmd.ThenFile); goal.ThenFile != "" {
-			switch {
-			case cfg.Supervisor.ChainSessionLimit() == 0:
-				return nil, nil, "", fmt.Errorf("--then-file is refused: goal chains are off (supervisor.max_chain_sessions: 0)")
-			case m.goalChainStart == nil:
-				return nil, nil, "", fmt.Errorf("--then-file needs coddy serve: the next session of the chain starts on the server " +
-					"(the web UI, a messenger bot, or a console or an editor attached with --remote)")
-			}
-		}
-		if goal.Model, goal.Reasoning, err = resolveGoalChecker(cfg, st, cmd, GoalState{}); err != nil {
-			return nil, nil, "", fmt.Errorf("%v. %s", err, GoalUsage)
-		}
+		goal := prepared.goal
 		goal.Start = goalStartFor(st.GetCWD())
 		st.SetGoalWithNotice(goal, "Goal set: "+goal.Objective)
 		marker := &llm.GoalTurn{Kind: acp.GoalTurnKickoff, Objective: goal.Objective, Limit: cfg.Supervisor.ContinuationLimit()}
 		return goalPromptWithAttachments(goalKickoffText(goal, cfg), attachments), marker, "", nil
 	}
 	return nil, nil, "", nil
+}
+
+type preparedGoalCommand struct {
+	goal             GoalState
+	model, reasoning string
+}
+
+// prepareGoalCommand is the shared validation of a typed /goal or a queued
+// session_goal call. It never changes the goal; applyGoalCommand does that
+// later, at the turn boundary.
+func (m *Manager) prepareGoalCommand(st *State, cmd GoalCommand, opts *PromptRunOpts) (preparedGoalCommand, error) {
+	if err := validateGoalCommandAccess(cmd, opts); err != nil {
+		return preparedGoalCommand{}, err
+	}
+	if cmd.Err != "" {
+		return preparedGoalCommand{}, fmt.Errorf("%s. %s", cmd.Err, GoalUsage)
+	}
+	// A goal is worked on in agent mode: setting or resuming one elsewhere
+	// would start its turn unsupervised, in a mode that cannot edit.
+	if (cmd.Kind == GoalCommandSet || cmd.Kind == GoalCommandResume) && st.GetMode() != string(ModeAgent) {
+		return preparedGoalCommand{}, fmt.Errorf("a goal is worked on in agent mode; switch to agent mode first (/agent)")
+	}
+	cfg := m.activeCfg()
+	switch cmd.Kind {
+	case GoalCommandResume:
+		g := st.GetGoal()
+		if !g.Set() {
+			return preparedGoalCommand{}, fmt.Errorf("no goal is set; /goal <objective> sets one")
+		}
+		if g.Status == GoalComplete {
+			return preparedGoalCommand{}, fmt.Errorf("the goal is complete; /goal <objective> sets a new one")
+		}
+		model, reasoning, err := resolveGoalChecker(cfg, st, cmd, st.GetGoal())
+		if err != nil {
+			return preparedGoalCommand{}, fmt.Errorf("%v. %s", err, GoalUsage)
+		}
+		return preparedGoalCommand{model: model, reasoning: reasoning}, nil
+	case GoalCommandSet:
+		goal, err := NewGoal(cmd.Objective)
+		if err != nil {
+			return preparedGoalCommand{}, err
+		}
+		if goal.ThenFile = strings.TrimSpace(cmd.ThenFile); goal.ThenFile != "" {
+			switch {
+			case cfg.Supervisor.ChainSessionLimit() == 0:
+				return preparedGoalCommand{}, fmt.Errorf("--then-file is refused: goal chains are off (supervisor.max_chain_sessions: 0)")
+			case m.goalChainStart == nil:
+				return preparedGoalCommand{}, fmt.Errorf("--then-file needs coddy serve: the next session of the chain starts on the server " +
+					"(the web UI, a messenger bot, or a console or an editor attached with --remote)")
+			}
+		}
+		if goal.Model, goal.Reasoning, err = resolveGoalChecker(cfg, st, cmd, GoalState{}); err != nil {
+			return preparedGoalCommand{}, fmt.Errorf("%v. %s", err, GoalUsage)
+		}
+		return preparedGoalCommand{goal: goal}, nil
+	}
+	return preparedGoalCommand{}, nil
+}
+
+func validateGoalCommandAccess(cmd GoalCommand, opts *PromptRunOpts) error {
+	if cmd.Kind != GoalCommandShow && opts != nil && opts.Restriction != nil {
+		return fmt.Errorf("only the bot's admins can change the session goal")
+	}
+	return nil
 }
 
 func goalPrompt(text string) []acp.ContentBlock {

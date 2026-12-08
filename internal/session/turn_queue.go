@@ -55,6 +55,9 @@ type QueuedMessage struct {
 	Literal    bool               `json:"-"`
 	Mode       QueueMode          `json:"mode"`
 	ImageParts []acp.ImagePartRef `json:"imageParts,omitempty"`
+	// Goal carries a structured command queued by session_goal. It stays in
+	// process memory: Text is only its display and mention-resolution form.
+	Goal *GoalCommand `json:"-"`
 	// CreatedAt is when it was queued (RFC3339 UTC).
 	CreatedAt string `json:"createdAt"`
 }
@@ -246,6 +249,17 @@ func (s *State) EnqueueMessageWithMode(text string, mode QueueMode, parts []acp.
 }
 
 func (s *State) enqueueMessageWithMode(text string, mode QueueMode, parts []acp.ImagePartRef, literal bool) (msg QueuedMessage, err error) {
+	return s.enqueueMessage(text, mode, parts, literal, nil)
+}
+
+// enqueueGoalCommand queues a structured command for the turn boundary. The
+// supervisor reads Goal rather than parsing Text again, so an objective that
+// ends in option-like words keeps its literal meaning.
+func (s *State) enqueueGoalCommand(cmd GoalCommand, text string) (QueuedMessage, error) {
+	return s.enqueueMessage(text, QueueModeAfterTurn, nil, true, &cmd)
+}
+
+func (s *State) enqueueMessage(text string, mode QueueMode, parts []acp.ImagePartRef, literal bool, goal *GoalCommand) (msg QueuedMessage, err error) {
 	body := strings.TrimSpace(text)
 	if !ValidQueueMode(mode) {
 		return QueuedMessage{}, fmt.Errorf("invalid queue mode %q", mode)
@@ -271,12 +285,17 @@ func (s *State) enqueueMessageWithMode(text string, mode QueueMode, parts []acp.
 	if waiting >= MaxQueuedMessages {
 		return QueuedMessage{}, ErrQueueFull
 	}
+	if goal != nil {
+		copy := *goal
+		goal = &copy
+	}
 	msg = QueuedMessage{
 		ID:         fmt.Sprintf("q_%d", queuedMessageSeq.Add(1)),
 		Text:       body,
 		Literal:    literal,
 		Mode:       mode,
 		ImageParts: append([]acp.ImagePartRef(nil), parts...),
+		Goal:       goal,
 		CreatedAt:  time.Now().UTC().Format(time.RFC3339),
 	}
 	s.queue = append(s.queue, msg)
@@ -304,6 +323,10 @@ func (s *State) QueueSnapshot() ([]QueuedMessage, uint64) {
 	out := append([]QueuedMessage(nil), s.queue...)
 	for i := range out {
 		out[i].ImageParts = append([]acp.ImagePartRef(nil), out[i].ImageParts...)
+		if out[i].Goal != nil {
+			cmd := *out[i].Goal
+			out[i].Goal = &cmd
+		}
 	}
 	return out, s.queueVersion
 }
@@ -341,6 +364,79 @@ func (s *State) TakeBackQueuedMessage(id string) (QueuedMessage, bool) {
 		s.notifyQueue()
 	}
 	return taken, found
+}
+
+// takeQueuedGoalCommands removes structured goal mutations from both the
+// ordinary queue and an unread interrupt receipt while preserving every
+// ordinary message in FIFO order. prepareLatestSet runs under the same lock
+// before anything is removed, so validation cannot drop or resurrect a row.
+func (s *State) takeQueuedGoalCommands(prepareLatestSet func(GoalCommand) error) ([]GoalCommand, error) {
+	s.queueMu.Lock()
+	var pending *queuedPromptReceipt
+	if c := s.queueInterrupt; c != nil && c.pending != nil && !c.pending.read.Load() {
+		pending = c.pending
+	}
+	var latestSet *GoalCommand
+	for _, rows := range [][]QueuedMessage{receiptRows(pending), s.queue} {
+		for i := range rows {
+			if rows[i].Goal != nil && rows[i].Goal.Kind == GoalCommandSet {
+				cmd := *rows[i].Goal
+				latestSet = &cmd
+			}
+		}
+	}
+	if latestSet != nil && prepareLatestSet != nil {
+		if err := prepareLatestSet(*latestSet); err != nil {
+			s.queueMu.Unlock()
+			return nil, err
+		}
+	}
+	var commands []GoalCommand
+	changed := false
+	if pending != nil {
+		kept := make([]QueuedMessage, 0, len(pending.rows))
+		for _, q := range pending.rows {
+			if q.Goal != nil {
+				commands = append(commands, *q.Goal)
+				changed = true
+				continue
+			}
+			kept = append(kept, q)
+		}
+		pending.rows = kept
+	}
+	kept := make([]QueuedMessage, 0, len(s.queue))
+	for _, q := range s.queue {
+		if q.Goal != nil {
+			commands = append(commands, *q.Goal)
+			changed = true
+			continue
+		}
+		kept = append(kept, q)
+	}
+	if changed {
+		s.queue = kept
+		if pending != nil && len(pending.rows) == 0 && len(s.queue) > 0 && s.queue[0].Mode == QueueModeAfterTurn {
+			// Keep the interrupted admission moving when reconciliation consumed
+			// its only command: the next ordinary row takes the vacant receipt.
+			pending.rows = append([]QueuedMessage(nil), s.queue[0])
+			pending.batch = false
+			s.queue = append([]QueuedMessage(nil), s.queue[1:]...)
+		}
+		s.bumpQueueLocked()
+	}
+	s.queueMu.Unlock()
+	if changed {
+		s.notifyQueue()
+	}
+	return commands, nil
+}
+
+func receiptRows(r *queuedPromptReceipt) []QueuedMessage {
+	if r == nil {
+		return nil
+	}
+	return r.rows
 }
 
 // SetQueuedMessageMode changes the destination of a message still waiting.

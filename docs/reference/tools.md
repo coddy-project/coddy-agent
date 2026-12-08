@@ -95,6 +95,7 @@ On Bash hosts, `run_command` reads the exported environment from a fresh interac
 | `subagent_peers` | List live direct siblings and retrieve pending peer messages. | none | none | live native child, subject to its effective tool set |
 | `subagent_message` | Queue text and optional file snapshots for a direct sibling with matching authority; delivery depends on the recipient polling `subagent_peers` ([Subagents](../features/subagents.md#child-sessions)). | `session_id`, `message`, `files` | none | live native child, subject to its effective tool set |
 | `switch_model` | Change the model or reasoning level only when the user asks; applies from the next request for the session by default, or only this turn with `scope: turn` ([Session settings](../features/session-settings.md#changing-the-model-on-request)) | `model`, `reasoning`, `scope` (`session` or `turn`) | none | agent, plan, ask; never offered to a subagent |
+| `session_goal` | Read, set, pause, resume or clear the session goal only when the user asks. `set` and `resume` start work at the current turn's boundary; `model` and `reasoning` choose the supervisor, not the worker ([Session goal and supervisor](../features/session-supervisor.md#commands)) | `action` (`show` by default, `set`, `pause`, `resume`, `clear`), `objective`, `model`, `reasoning`, `then_file` | none | agent; never offered to a subagent |
 
 ## Todo checklist
 
