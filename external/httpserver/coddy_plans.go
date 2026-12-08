@@ -213,7 +213,7 @@ func (s *Server) coddyDesignPlanPatch(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, `{"error":{"message":"plan cannot be run in ask mode: switch to agent mode first"}}`, http.StatusConflict)
 		return
 	}
-	result, err := s.mgr.RunPlan(r.Context(), id, slug, planRunNoopSender{})
+	result, err := s.mgr.RunHTTPPlan(r.Context(), id, slug, planRunNoopSender{})
 	if err != nil {
 		s.coddyPlanHTTPError(w, err)
 		return
