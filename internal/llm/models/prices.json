@@ -898,6 +898,11 @@
     "output": 6,
     "cached": 0.25
   },
+  "qwen3.8-omni-flash": {
+    "input": 0.113,
+    "output": 0.382,
+    "cached": 0.014
+  },
   "qwen4-max": {
     "input": 1.5,
     "output": 4.5,

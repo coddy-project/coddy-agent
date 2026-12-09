@@ -79,8 +79,9 @@ ui-build: ui-deps
 	cd external/ui && npm run build:go
 
 # The SPA's own vitest suite, part of `make test`.
+# Clear CODDY_CONFIG at the test commands, not at shared build prerequisites.
 ui-test: ui-deps
-	cd external/ui && npm test
+	cd external/ui && CODDY_CONFIG= npm test
 
 # The TypeScript compiler over the SPA sources, no emit: the type gate of
 # `make lint`. vite only transpiles, so a type error ships unless this runs.
@@ -265,10 +266,6 @@ models-catalog-check:
 # docs/nav.yaml, the embedded config schema and the --help output of a full-tag
 # binary. docs-check regenerates into memory and fails on drift, on a page missing
 # from nav.yaml, on a broken relative link or anchor, and on an asset nothing uses.
-# The generator runs CLI help against a temporary home. Do not let an
-# inherited override redirect those commands to the operator's YAML.
-docs docs-check: override export CODDY_CONFIG :=
-
 docs:
 	$(MAKE) build TAGS="$(FULL_TAGS)"
 	go run ./cmd/docsgen -write -coddy $(BINARY) -tags "$(FULL_TAGS_CSV)"
@@ -324,12 +321,12 @@ skills-vendor-check:
 
 # Test every repository adapter that attaches Cursor rules to another host.
 test-agent-rules:
-	python3 -m unittest -v scripts/test_agent_rule_adapters.py
+	CODDY_CONFIG= python3 -m unittest -v scripts/test_agent_rule_adapters.py
 	$(MAKE) test-opencode-rules
 
 # Test the project plugin that attaches Cursor rules to OpenCode sessions.
 test-opencode-rules:
-	node --test .opencode/tests/project-rules.test.js
+	CODDY_CONFIG= node --test .opencode/tests/project-rules.test.js
 
 # ---- Tests ----
 #
@@ -342,9 +339,6 @@ test-opencode-rules:
 # not run that optional exhaustive matrix. Locally, reach for a single
 # combination with `go test -tags=<set> ./...`.
 FULL_TAGS_CSV := $(subst $(space),$(comma),$(strip $(FULL_TAGS)))
-
-# Do not let test recipes (including prerequisites) select the operator's YAML.
-test test-matrix test-race test-cache test-perf ui-test test-agent-rules test-opencode-rules: override export CODDY_CONFIG :=
 
 # Every tagged combination available to the optional local test matrix,
 # comma-joined. The untagged build is implied and runs first; the last entry
@@ -383,15 +377,15 @@ TEST_TAG_SETS := \
 # Express run: the SPA suite, then the whole Go tree once with every optional
 # module compiled in.
 test: test-agent-rules ui-build ui-test
-	go test -tags=$(FULL_TAGS_CSV) ./...
+	CODDY_CONFIG= go test -tags=$(FULL_TAGS_CSV) ./...
 
 # Optional exhaustive local run: every combination in TEST_TAG_SETS, in sequence.
 # CI runs the shipped tag set once through `make test` instead.
 test-matrix: test-agent-rules ui-build ui-test
-	go test ./...
+	CODDY_CONFIG= go test ./...
 	@set -e; for tags in $(TEST_TAG_SETS); do \
 		echo "go test -tags=$$tags ./..."; \
-		go test -tags=$$tags ./...; \
+		CODDY_CONFIG= go test -tags=$$tags ./...; \
 	done
 
 # The optional local matrix as a JSON array: [""] for the untagged build,
@@ -405,7 +399,7 @@ print-test-tag-sets:
 # GOFLAGS=-count=3 repeats each test to shake out a race that shows up rarely.
 # Every package is clean under it; a race it reports is fixed, not skipped.
 test-race:
-	go test -race -tags=$(LINT_TAGS_NO_UI_CSV) ./...
+	CODDY_CONFIG= go test -race -tags=$(LINT_TAGS_NO_UI_CSV) ./...
 
 # The prompt-cache group: what every request sends the provider, held byte for
 # byte between the steps and the turns of a session - the system message, the
@@ -415,7 +409,7 @@ test-race:
 # its own when a change touches the system prompt, the rules, the history or the
 # send boundary.
 test-cache:
-	go test -count=1 -run '^TestPromptCache' ./...
+	CODDY_CONFIG= go test -count=1 -run '^TestPromptCache' ./...
 
 # The performance group: the benchmarks (Benchmark*, in the perf_test.go files),
 # which `make test` never runs. They time the work a turn repeats - rules
@@ -426,7 +420,7 @@ test-cache:
 BENCH ?= .
 BENCHTIME ?= 1s
 test-perf:
-	go test -run '^$$' -bench '$(BENCH)' -benchtime $(BENCHTIME) -benchmem ./...
+	CODDY_CONFIG= go test -run '^$$' -bench '$(BENCH)' -benchtime $(BENCHTIME) -benchmem ./...
 
 # AppSec gate (issue #374): trivy (dependency vulnerabilities, secrets;
 # misconfig report-only), semgrep (SAST) and govulncheck (Go vulnerabilities
