@@ -149,6 +149,125 @@ test("a scheduled run names its job and links to the job's runs", () => {
   );
 });
 
+const breakdown = {
+  systemPrompt: 1000,
+  toolDefinitions: 0,
+  rules: 0,
+  skills: 0,
+  mcp: 0,
+  subagents: 0,
+  conversation: 19000,
+  estimatedTotal: 20000,
+};
+
+const childModel = {
+  id: "zeta/child",
+  ownedBy: "zeta",
+  maxContextTokens: 128000,
+};
+
+test("a listed model with a breakdown shows the ring, its window, and the popover", () => {
+  render(
+    <SubagentReadOnlyNotice
+      meta={{ ...meta, model: "zeta/child" }}
+      contextModels={[
+        { id: "alpha/first", maxContextTokens: 111000 },
+        childModel,
+      ]}
+      sessionContextWindow={{ model: "zeta/child", tokens: 200000 }}
+      contextBreakdown={breakdown}
+      onOpenSession={() => {}}
+    />,
+  );
+
+  expect(screen.getByRole("tooltip").textContent ?? "").toBe(
+    "10.0% \u00b7 20.0k / 200k",
+  );
+  expect(screen.getByTestId("subagent-readonly-notice")).toHaveTextContent(
+    "Effective model: zeta/child",
+  );
+  expect(screen.getByTestId("subagent-readonly-parent-link")).toHaveAttribute(
+    "href",
+    "#/s/s_parent",
+  );
+
+  const host = screen.getByTestId("composer-context-ring-host");
+  fireEvent.click(host);
+  expect(screen.getByTestId("context-breakdown-popover")).toBeTruthy();
+  expect(screen.getByTestId("context-breakdown-compact")).toBeDisabled();
+
+  fireEvent.keyDown(document, { key: "Escape" });
+  expect(screen.queryByTestId("context-breakdown-popover")).toBeNull();
+  fireEvent.keyDown(host, { key: "Enter" });
+  expect(screen.getByTestId("context-breakdown-popover")).toBeTruthy();
+  fireEvent.keyDown(document, { key: "Escape" });
+  fireEvent.keyDown(host, { key: " " });
+  expect(screen.getByTestId("context-breakdown-popover")).toBeTruthy();
+});
+
+test("a model missing from the list draws no ring and keeps the model line and the link", () => {
+  render(
+    <SubagentReadOnlyNotice
+      meta={{ ...meta, model: "missing/model" }}
+      contextModels={[
+        { id: "agent", ownedBy: "coddy", maxContextTokens: 128000 },
+        { id: "alpha/first", maxContextTokens: 111000 },
+      ]}
+      sessionContextWindow={{ model: "missing/model", tokens: 200000 }}
+      contextBreakdown={breakdown}
+    />,
+  );
+
+  expect(screen.queryByTestId("composer-context-ring-host")).toBeNull();
+  expect(screen.queryByTestId("context-breakdown-popover")).toBeNull();
+  expect(screen.getByTestId("subagent-readonly-notice")).toHaveTextContent(
+    "Effective model: missing/model",
+  );
+  expect(screen.getByTestId("subagent-readonly-parent-link")).toHaveAttribute(
+    "href",
+    "#/s/s_parent",
+  );
+});
+
+test("a listed model without a breakdown uses the composer's unknown tip and that model's window", () => {
+  render(
+    <SubagentReadOnlyNotice
+      meta={{ ...meta, model: "zeta/child" }}
+      contextModels={[{ id: "zeta/child", maxContextTokens: 1_000_000 }]}
+      sessionContextWindow={{ model: "alpha/first", tokens: 50000 }}
+    />,
+  );
+
+  expect(screen.getByTestId("composer-context-ring-host")).toBeTruthy();
+  expect(screen.getByRole("tooltip").textContent ?? "").toBe(
+    "Context usage unavailable · max 1.0M",
+  );
+});
+
+test("a scheduler job session shows the ring beside the runs link", () => {
+  render(
+    <SubagentReadOnlyNotice
+      meta={{
+        parentSessionId: "",
+        name: "",
+        taskId: "",
+        model: "zeta/child",
+        scheduler: { jobId: "nightly", trigger: "" },
+        jobSession: true,
+      }}
+      contextModels={[childModel]}
+      sessionContextWindow={{ model: "zeta/child", tokens: 200000 }}
+      contextBreakdown={breakdown}
+    />,
+  );
+
+  expect(screen.getByRole("tooltip").textContent ?? "").toContain("200k");
+  expect(screen.getByTestId("subagent-readonly-runs-link")).toHaveAttribute(
+    "href",
+    "#/scheduler/jobs/nightly/runs",
+  );
+});
+
 test("the session of a scheduler job says so and links to the runs list", () => {
   render(
     <SubagentReadOnlyNotice

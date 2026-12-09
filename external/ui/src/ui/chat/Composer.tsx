@@ -4425,6 +4425,7 @@ export function Composer(props: {
           contextPct={pct}
           maxContextTokens={maxCtx}
           breakdown={props.contextBreakdown}
+          tokenUsage={props.tokenUsage}
           sessionId={props.sessionId}
           compactAvailable={props.compactionSettings?.enabled}
           compactAutoEnabled={props.compactionSettings?.autoEnabled}

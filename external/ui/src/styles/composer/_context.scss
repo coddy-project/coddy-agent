@@ -252,6 +252,34 @@
   white-space: nowrap;
 }
 
+/* Under the legend: the totals of this session's model calls - input, output
+   and the cached share of the input. */
+.context-breakdown-token-totals {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin: 10px 0 0;
+  padding-top: 8px;
+  border-top: 1px solid mix-text(6%);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.context-breakdown-token-totals > div {
+  display: flex;
+  gap: 6px;
+  align-items: baseline;
+}
+
+.context-breakdown-token-totals dt {
+  color: mix-text(60%);
+}
+
+.context-breakdown-token-totals dd {
+  margin: 0;
+  color: var(--text);
+}
+
 /* Under the legend: when compaction starts by itself, and the way to start it
    now. Its divider reaches over the scroller's padding, as the head's does. */
 .context-breakdown-compaction {

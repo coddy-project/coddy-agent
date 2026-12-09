@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  contextLimitForSessionModel,
   contextUsagePercent,
   contextUsedTokens,
   withContextUsedTokens,
@@ -50,5 +51,59 @@ describe("contextUsagePercent", () => {
       conversation: 39000,
       estimatedTotal: 42000,
     });
+  });
+});
+
+describe("contextLimitForSessionModel", () => {
+  const models = [
+    { id: "agent", ownedBy: "coddy", maxContextTokens: 128000 },
+    { id: "alpha/first", maxContextTokens: 111000 },
+    { id: "zeta/child", maxContextTokens: 128000 },
+  ];
+
+  it("uses the stats window when it names this model", () => {
+    expect(
+      contextLimitForSessionModel({
+        model: "zeta/child",
+        models,
+        sessionWindow: { model: "zeta/child", tokens: 200000 },
+      }),
+    ).toBe(200000);
+  });
+
+  it("uses the model's own row when the stats window names another model", () => {
+    expect(
+      contextLimitForSessionModel({
+        model: "zeta/child",
+        models,
+        sessionWindow: { model: "alpha/first", tokens: 111000 },
+      }),
+    ).toBe(128000);
+  });
+
+  it("returns null when the model is not a configured backend", () => {
+    expect(
+      contextLimitForSessionModel({
+        model: "missing/model",
+        models,
+        sessionWindow: { model: "missing/model", tokens: 200000 },
+      }),
+    ).toBeNull();
+    expect(
+      contextLimitForSessionModel({
+        model: "agent",
+        models,
+        sessionWindow: { model: "agent", tokens: 128000 },
+      }),
+    ).toBeNull();
+  });
+
+  it("falls back to 128000 only for a listed model with no window of its own", () => {
+    expect(
+      contextLimitForSessionModel({
+        model: "zeta/child",
+        models: [{ id: "zeta/child" }],
+      }),
+    ).toBe(128000);
   });
 });

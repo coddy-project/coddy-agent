@@ -12,19 +12,21 @@ import (
 const statsFileVersion = 1
 
 type TokenUsageTotals struct {
-	UsageKnown   *bool `json:"usageKnown,omitempty"`
-	InputTokens  int   `json:"inputTokens"`
-	OutputTokens int   `json:"outputTokens"`
-	TotalTokens  int   `json:"totalTokens"`
+	UsageKnown        *bool `json:"usageKnown,omitempty"`
+	InputTokens       int   `json:"inputTokens"`
+	OutputTokens      int   `json:"outputTokens"`
+	TotalTokens       int   `json:"totalTokens"`
+	CachedInputTokens int   `json:"cachedInputTokens,omitempty"`
 }
 
 type TokenUsageTurn struct {
-	UsageKnown   *bool  `json:"usageKnown,omitempty"`
-	TurnIndex    int    `json:"turnIndex"`
-	InputTokens  int    `json:"inputTokens"`
-	OutputTokens int    `json:"outputTokens"`
-	TotalTokens  int    `json:"totalTokens"`
-	Timestamp    string `json:"timestamp"`
+	UsageKnown        *bool  `json:"usageKnown,omitempty"`
+	TurnIndex         int    `json:"turnIndex"`
+	InputTokens       int    `json:"inputTokens"`
+	OutputTokens      int    `json:"outputTokens"`
+	TotalTokens       int    `json:"totalTokens"`
+	CachedInputTokens int    `json:"cachedInputTokens,omitempty"`
+	Timestamp         string `json:"timestamp"`
 }
 
 type SessionStats struct {

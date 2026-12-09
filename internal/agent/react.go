@@ -969,15 +969,16 @@ func (a *Agent) runReActLoop(
 			Usage:    lastUsage,
 		})
 	}()
-	var totalInputTokens, totalOutputTokens int
+	var totalInputTokens, totalOutputTokens, totalCachedInputTokens int
 	allUsageKnown := true
 	statsWritable := true
-	var previousInputTokens, previousOutputTokens int
+	var previousInputTokens, previousOutputTokens, previousCachedInputTokens int
 	if sd != "" {
 		stats, err := session.ReadSessionStats(sd)
 		if err == nil {
 			previousInputTokens = stats.TokenUsageTotal.InputTokens
 			previousOutputTokens = stats.TokenUsageTotal.OutputTokens
+			previousCachedInputTokens = stats.TokenUsageTotal.CachedInputTokens
 			if stats.TokenUsageTotal.UsageKnown != nil {
 				allUsageKnown = *stats.TokenUsageTotal.UsageKnown
 			}
@@ -1969,6 +1970,7 @@ func (a *Agent) runReActLoop(
 		// Accumulate and broadcast token usage after each LLM call.
 		totalInputTokens += response.InputTokens
 		totalOutputTokens += response.OutputTokens
+		totalCachedInputTokens += response.CachedInputTokens
 		allUsageKnown = allUsageKnown && usageKnown
 		sessionUsageKnown := allUsageKnown
 		_ = a.server.SendSessionUpdate(sessionID, acp.TokenUsageUpdate{
@@ -1990,18 +1992,20 @@ func (a *Agent) runReActLoop(
 					Version:   1,
 					UpdatedAt: now.Format(time.RFC3339),
 					TokenUsageTotal: session.TokenUsageTotals{
-						UsageKnown:   &allUsageKnown,
-						InputTokens:  previousInputTokens + totalInputTokens,
-						OutputTokens: previousOutputTokens + totalOutputTokens,
-						TotalTokens:  previousInputTokens + previousOutputTokens + totalInputTokens + totalOutputTokens,
+						UsageKnown:        &allUsageKnown,
+						InputTokens:       previousInputTokens + totalInputTokens,
+						OutputTokens:      previousOutputTokens + totalOutputTokens,
+						TotalTokens:       previousInputTokens + previousOutputTokens + totalInputTokens + totalOutputTokens,
+						CachedInputTokens: previousCachedInputTokens + totalCachedInputTokens,
 					},
 					TokenUsageByTurn: []session.TokenUsageTurn{{
-						UsageKnown:   &usageKnown,
-						TurnIndex:    turnIndex,
-						InputTokens:  response.InputTokens,
-						OutputTokens: response.OutputTokens,
-						TotalTokens:  totalInputTokens + totalOutputTokens,
-						Timestamp:    now.Format(time.RFC3339),
+						UsageKnown:        &usageKnown,
+						TurnIndex:         turnIndex,
+						InputTokens:       response.InputTokens,
+						OutputTokens:      response.OutputTokens,
+						TotalTokens:       totalInputTokens + totalOutputTokens,
+						CachedInputTokens: response.CachedInputTokens,
+						Timestamp:         now.Format(time.RFC3339),
 					}},
 				}
 				if rs, ok := a.state.(rulesState); ok {

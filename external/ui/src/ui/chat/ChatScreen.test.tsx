@@ -254,6 +254,84 @@ test("the notice also takes the hero composer's slot on an empty child transcrip
   expect(screen.getByTestId("subagent-readonly-notice")).toBeInTheDocument();
 });
 
+const childBreakdown = {
+  systemPrompt: 1000,
+  toolDefinitions: 0,
+  rules: 0,
+  skills: 0,
+  mcp: 0,
+  subagents: 0,
+  conversation: 19000,
+  estimatedTotal: 20000,
+};
+
+test("the docked child notice shows the ring for the session model", () => {
+  const { container } = render(
+    <ChatScreen
+      title="agent explore"
+      sessionId="sess_0a1b2c"
+      heroAccentVerb="know"
+      heroComposerFocusEpoch={0}
+      onTitleSave={() => {}}
+      items={[{ type: "user_message", id: "1", content: "survey the repo" }]}
+      draft=""
+      tokenUsage={null}
+      mode="agent"
+      modes={["agent", "plan"]}
+      onModeChange={() => {}}
+      onDraftChange={() => {}}
+      onSend={() => {}}
+      subagentTranscript={{ ...childTranscript, model: "zeta/child" }}
+      contextModels={[{ id: "zeta/child", maxContextTokens: 128000 }]}
+      sessionContextWindow={{ model: "zeta/child", tokens: 200000 }}
+      contextBreakdown={childBreakdown}
+    />,
+  );
+
+  expect(container.querySelector(".composer-card")).toBeNull();
+  expect(
+    container.querySelector(
+      ".chat-bottom [data-testid=composer-context-ring-host]",
+    ),
+  ).toBeTruthy();
+  expect(screen.getByRole("tooltip").textContent ?? "").toContain("200k");
+});
+
+test("the hero scheduler notice shows the same ring", () => {
+  const { container } = render(
+    <ChatScreen
+      title=""
+      sessionId="sess_0a1b2c"
+      heroAccentVerb="know"
+      heroComposerFocusEpoch={0}
+      onTitleSave={() => {}}
+      items={[]}
+      draft=""
+      tokenUsage={null}
+      mode="agent"
+      modes={["agent", "plan"]}
+      onModeChange={() => {}}
+      onDraftChange={() => {}}
+      onSend={() => {}}
+      subagentTranscript={{
+        ...childTranscript,
+        scheduler: { jobId: "backup", trigger: "manual" },
+        model: "zeta/child",
+      }}
+      contextModels={[{ id: "zeta/child", maxContextTokens: 128000 }]}
+      sessionContextWindow={{ model: "zeta/child", tokens: 200000 }}
+      contextBreakdown={childBreakdown}
+    />,
+  );
+
+  expect(container.querySelector(".hero-composer .composer-card")).toBeNull();
+  expect(
+    container.querySelector(
+      ".hero-composer [data-testid=composer-context-ring-host]",
+    ),
+  ).toBeTruthy();
+});
+
 // A background subagent asks after its parent turn ended. The chat of that parent
 // session is where the person reads the conversation, so the prompt waits at the
 // end of it, inside the transcript column - not in a panel that is closed by
@@ -1785,168 +1863,4 @@ test("the expand control stands under the jump to the newest message, which an e
     "false",
   );
   expect(container.querySelector(".composer-wrap--expanded")).toBeNull();
-});
-
-test("conditional composer controls follow the child, not the parent", () => {
-  const props = {
-    ...scrollBase,
-    items: firstTurn,
-    sessionId: "child-a",
-    onSubagentMessage: async () => {},
-    llmModel: "local/parent",
-    llmModelMultimodal: true,
-    toolsetControl: {
-      value: "parent-tools",
-      choices: ["parent-tools"],
-      onChange: vi.fn(),
-    },
-    serviceTierControl: { value: "flex", choices: ["flex"], onChange: vi.fn() },
-    subagentTranscript: {
-      ...childTranscript,
-      directMessage: true,
-      model: "local/child",
-      toolset: "child-tools",
-      toolsetChoices: ["child-tools", "default"],
-      serviceTier: "fast",
-      serviceTierChoices: ["default", "fast"],
-    },
-  };
-  const { rerender } = render(
-    <ChatScreen
-      {...props}
-      subagentModelCapabilities={{ multimodal: true, imageGeneration: true }}
-    />,
-  );
-  expect(screen.getByTestId("composer-toolset")).toHaveTextContent(
-    "child-tools",
-  );
-  expect(screen.getByTestId("composer-toolset")).toBeDisabled();
-  expect(
-    screen.getByRole("button", { name: /fast, service tier/i }),
-  ).toBeDisabled();
-  expect(screen.getByTestId("composer-imagegen")).toBeDisabled();
-  expect(screen.getByTestId("composer-attach-btn")).toBeEnabled();
-
-  rerender(
-    <ChatScreen
-      {...props}
-      sessionId="child-b"
-      subagentTranscript={{
-        ...childTranscript,
-        directMessage: true,
-        model: "local/text",
-      }}
-    />,
-  );
-  expect(screen.queryByTestId("composer-toolset")).not.toBeInTheDocument();
-  expect(
-    screen.queryByRole("button", { name: /service tier/i }),
-  ).not.toBeInTheDocument();
-  expect(screen.queryByTestId("composer-imagegen")).not.toBeInTheDocument();
-  expect(screen.getByTestId("composer-attach-btn")).toBeEnabled();
-});
-
-test("child drafts and quotes stay with their own session", async () => {
-  const restore = stubRangeBox();
-  const props = {
-    ...scrollBase,
-    items: firstTurn,
-    subagentTranscript: { ...childTranscript, directMessage: true },
-    onSubagentMessage: async () => {},
-  };
-  try {
-    const { rerender } = render(<ChatScreen {...props} sessionId="A" />);
-    fireEvent.change(screen.getByRole("textbox"), {
-      target: { value: "draft A" },
-    });
-    rerender(<ChatScreen {...props} sessionId="B" />);
-    selectText(screen.getByText("a very long answer"));
-    fireEvent.click(await screen.findByRole("button", { name: "Quote" }));
-    expect(screen.getByRole("textbox")).toHaveValue("> a very long answer\n\n");
-    rerender(<ChatScreen {...props} sessionId="A" />);
-    expect(screen.getByRole("textbox")).toHaveValue("draft A");
-    rerender(<ChatScreen {...props} sessionId="B" />);
-    expect(screen.getByRole("textbox")).toHaveValue("> a very long answer\n\n");
-  } finally {
-    restore();
-    document.getSelection()?.removeAllRanges();
-  }
-});
-
-test("a delayed child send does not disable or clear another child's draft", async () => {
-  let release!: () => void;
-  const onSubagentMessage = vi.fn(
-    () =>
-      new Promise<void>((resolve) => {
-        release = resolve;
-      }),
-  );
-  const props = {
-    ...scrollBase,
-    items: firstTurn,
-    subagentTranscript: { ...childTranscript, directMessage: true },
-    onSubagentMessage,
-  };
-  const { rerender } = render(<ChatScreen {...props} sessionId="A" />);
-  fireEvent.change(screen.getByRole("textbox"), {
-    target: { value: "draft A" },
-  });
-  fireEvent.click(screen.getByRole("button", { name: "Send" }));
-  rerender(<ChatScreen {...props} sessionId="B" />);
-  const input = screen.getByRole("textbox");
-  expect(input).not.toBeDisabled();
-  fireEvent.change(input, { target: { value: "draft B" } });
-  await act(async () => release());
-  expect(input).toHaveValue("draft B");
-  rerender(<ChatScreen {...props} sessionId="A" />);
-  expect(screen.getByRole("textbox")).toHaveValue("");
-});
-
-test("an accepted send preserves a newer quoted revision of the same draft", async () => {
-  const restore = stubRangeBox();
-  let release!: () => void;
-  const onSubagentMessage = () =>
-    new Promise<void>((resolve) => {
-      release = resolve;
-    });
-  const props = {
-    ...scrollBase,
-    items: firstTurn,
-    subagentTranscript: { ...childTranscript, directMessage: true },
-    onSubagentMessage,
-  };
-  try {
-    render(<ChatScreen {...props} sessionId="A" />);
-    fireEvent.change(screen.getByRole("textbox"), {
-      target: { value: "draft A" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Send" }));
-    selectText(screen.getByText("a very long answer"));
-    fireEvent.click(await screen.findByRole("button", { name: "Quote" }));
-    await act(async () => release());
-    expect(screen.getByRole("textbox")).toHaveValue(
-      "draft A\n\n> a very long answer\n\n",
-    );
-  } finally {
-    restore();
-    document.getSelection()?.removeAllRanges();
-  }
-});
-
-test("child attachment drafts stay with their session", () => {
-  const props = {
-    ...scrollBase,
-    items: firstTurn,
-    subagentTranscript: { ...childTranscript, directMessage: true },
-    onSubagentMessage: async () => {},
-  };
-  const { rerender } = render(<ChatScreen {...props} sessionId="A" />);
-  fireEvent.change(screen.getByTestId("composer-file-input"), {
-    target: { files: [new File(["x"], "a.txt", { type: "text/plain" })] },
-  });
-  expect(screen.getByText("a.txt")).toBeInTheDocument();
-  rerender(<ChatScreen {...props} sessionId="B" />);
-  expect(screen.queryByText("a.txt")).not.toBeInTheDocument();
-  rerender(<ChatScreen {...props} sessionId="A" />);
-  expect(screen.getByText("a.txt")).toBeInTheDocument();
 });

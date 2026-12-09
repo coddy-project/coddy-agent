@@ -485,6 +485,7 @@ type SessionStats = {
     inputTokens: number;
     outputTokens: number;
     totalTokens: number;
+    cachedInputTokens?: number;
   };
   contextBreakdown?: {
     systemPrompt: number;
@@ -780,6 +781,9 @@ export function App() {
           input: t.inputTokens || 0,
           output: t.outputTokens || 0,
           total: t.totalTokens || 0,
+          // An older stats record carries no cache count: keep what the live
+          // token_usage events already accumulated for this session.
+          cached: t.cachedInputTokens ?? baseline.current.cached ?? 0,
           known: t.usageKnown !== false,
         };
         setTokenUsage(
@@ -789,6 +793,9 @@ export function App() {
                 inputTokens: baseline.current.input,
                 outputTokens: baseline.current.output,
                 totalTokens: baseline.current.total,
+                ...((baseline.current.cached ?? 0) > 0
+                  ? { cachedInputTokens: baseline.current.cached }
+                  : {}),
               },
         );
       }
@@ -850,6 +857,7 @@ export function App() {
           input: number;
           output: number;
           total: number;
+          cached?: number;
           known?: boolean;
         };
       }
@@ -858,7 +866,7 @@ export function App() {
   function tokenBaselineForSession(sid: string) {
     let baseline = tokenBaselinesRef.current.get(sid);
     if (!baseline) {
-      baseline = { current: { input: 0, output: 0, total: 0 } };
+      baseline = { current: { input: 0, output: 0, total: 0, cached: 0 } };
       tokenBaselinesRef.current.set(sid, baseline);
     }
     return baseline;
@@ -5514,13 +5522,18 @@ export function App() {
         let statsRes: {
           ok: boolean;
           status: number;
-          data?: { stats?: SessionStats | null };
+          data?: {
+            stats?: SessionStats | null;
+            contextWindow?: SessionContextWindow | null;
+          };
         } | null = null;
         try {
-          statsRes = await fetchJSON<{ stats?: SessionStats | null }>(
-            `/coddy/sessions/${encodeURIComponent(sessionId)}/stats`,
-            { headers },
-          );
+          statsRes = await fetchJSON<{
+            stats?: SessionStats | null;
+            contextWindow?: SessionContextWindow | null;
+          }>(`/coddy/sessions/${encodeURIComponent(sessionId)}/stats`, {
+            headers,
+          });
         } catch {
           // Usage is auxiliary: a lost stats read must not prevent the
           // transcript's opening read from settling the loading state.
@@ -5528,12 +5541,18 @@ export function App() {
         if (lifecycle.signal.aborted) {
           return;
         }
-        if (statsRes?.ok && statsRes.data?.stats) {
-          applySessionStatsPayload(
-            statsRes.data.stats,
-            sessionId,
-            viewedSessionIdRef.current.trim() === sessionId,
-          );
+        if (statsRes?.ok) {
+          // The first stats read is what a session opens on. Keep its
+          // context window the way refreshSessionStats does; dropping the
+          // field left the ring on the model-list fallback until the next turn.
+          recordSessionContextWindow(sessionId, statsRes.data?.contextWindow);
+          if (statsRes.data?.stats) {
+            applySessionStatsPayload(
+              statsRes.data.stats,
+              sessionId,
+              viewedSessionIdRef.current.trim() === sessionId,
+            );
+          }
         }
         const shadowSnap = streamShadowBySidRef.current.get(sessionId);
         if (
@@ -7154,6 +7173,35 @@ export function App() {
   const subagentModelCapabilities = subagentTranscript?.model
     ? modelInfos.find((row) => row.id === subagentTranscript.model)
     : undefined;
+  // The child-session ring measures its own model, not the selector's
+  // fallback. Profiles stay out: they are not backends the selector accepts.
+  const contextModels = useMemo(
+    () =>
+      modelInfos
+        .filter((row) => !isProfileModelRow(row))
+        .map((row) => ({
+          id: row.id,
+          ...(row.ownedBy ? { ownedBy: row.ownedBy } : {}),
+          ...(typeof row.maxContextTokens === "number" &&
+          row.maxContextTokens > 0
+            ? { maxContextTokens: row.maxContextTokens }
+            : {}),
+        })),
+    [modelInfos],
+  );
+  const sessionContextWindow = useMemo(() => {
+    const live = sessionContextWindows[sessionId.trim()];
+    if (
+      !live ||
+      live.epoch !== configEpoch ||
+      !(live.size > 0) ||
+      !live.model
+    ) {
+      return null;
+    }
+    return { model: live.model, tokens: live.size };
+  }, [sessionContextWindows, sessionId, configEpoch]);
+
   const llmModelMultimodal = useMemo(() => {
     const row = modelInfos.find((m) => m.id === llmModel);
     return row?.multimodal ?? false;
@@ -9197,6 +9245,8 @@ export function App() {
             {...(contextPct !== undefined ? { contextPct } : {})}
             maxContextTokens={maxContextTokens}
             contextBreakdown={contextBreakdown}
+            contextModels={contextModels}
+            sessionContextWindow={sessionContextWindow}
             compactionSettings={{
               ...compactionSettings,
               enabled:

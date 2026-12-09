@@ -39,6 +39,7 @@ import { SubagentPermissionCards } from "./SubagentPermissionCard";
 import { SubagentReadOnlyNotice } from "./SubagentReadOnlyNotice";
 import { SubagentMessageBox } from "./SubagentMessageBox";
 import { SubagentParentButton } from "./SubagentParentButton";
+import type { ContextModelRow } from "./contextUsage";
 import { ArchivedSessionNotice } from "./ArchivedSessionNotice";
 import type { SubagentTranscriptMeta } from "./subagentTranscript";
 import {
@@ -117,6 +118,10 @@ export function ChatScreen(props: {
   contextBreakdown?:
     | import("./ContextBreakdownPopover").ContextBreakdown
     | null;
+  /** Backends from GET /v1/models, for the child-session ring. */
+  contextModels?: readonly ContextModelRow[];
+  /** This session's stats contextWindow, already scoped to the live config. */
+  sessionContextWindow?: { model: string; tokens: number } | null;
   compactionSettings?:
     | { enabled: boolean; autoEnabled: boolean; threshold: number }
     | undefined;
@@ -922,30 +927,45 @@ export function ChatScreen(props: {
     };
   }, [isEmpty, mobileDocScroll, syncTranscriptPosition]);
 
-  // A child session takes prompts only on the dedicated subagent-message
-  // route: a delegated child gets the message box in the composer's slot,
-  // and a scheduled run or a job session - which accept no text at all - the
-  // read-only notice, in both the hero and the docked layout. An archived
-  // conversation takes the same slot for a different reason: the server
-  // would accept the prompt, and accepting it would quietly undo the
+  // Every child transcript keeps the read-only notice in the composer's slot,
+  // in both the hero and the docked layout: the operator reads the child and
+  // steers the work from the parent chat. The notice carries the context ring.
+  // An archived conversation takes the same slot for a different reason: the
+  // server would accept the prompt, and accepting it would quietly undo the
   // operator's own "not now".
-  const readOnlyNotice =
-    props.subagentTranscript && !subagentMessaging ? (
-      <SubagentReadOnlyNotice
-        meta={props.subagentTranscript}
-        reasoningLevels={
-          props.llmReasoningLevelsByModel?.[
-            props.subagentTranscript.model ?? ""
-          ]
-        }
-        {...(props.onOpenSession ? { onOpenSession: props.onOpenSession } : {})}
-      />
-    ) : props.sessionArchived ? (
-      <ArchivedSessionNotice
-        onUnarchive={() => props.onUnarchiveSession?.()}
-        {...(props.unarchiving ? { busy: true } : {})}
-      />
-    ) : null;
+  const readOnlyNotice = props.subagentTranscript ? (
+    <SubagentReadOnlyNotice
+      meta={props.subagentTranscript}
+      reasoningLevels={
+        props.llmReasoningLevelsByModel?.[props.subagentTranscript.model ?? ""]
+      }
+      {...(props.contextModels !== undefined
+        ? { contextModels: props.contextModels }
+        : {})}
+      {...(props.sessionContextWindow != null
+        ? { sessionContextWindow: props.sessionContextWindow }
+        : {})}
+      {...(props.contextBreakdown !== undefined
+        ? { contextBreakdown: props.contextBreakdown }
+        : {})}
+      {...(props.tokenUsage !== undefined
+        ? { tokenUsage: props.tokenUsage }
+        : {})}
+      {...(props.compactionSettings !== undefined
+        ? { compactionSettings: props.compactionSettings }
+        : {})}
+      docked={!isEmpty}
+      {...(props.onContextRingOpen
+        ? { onContextRingOpen: props.onContextRingOpen }
+        : {})}
+      {...(props.onOpenSession ? { onOpenSession: props.onOpenSession } : {})}
+    />
+  ) : props.sessionArchived ? (
+    <ArchivedSessionNotice
+      onUnarchive={() => props.onUnarchiveSession?.()}
+      {...(props.unarchiving ? { busy: true } : {})}
+    />
+  ) : null;
 
   const subagentBox =
     subagentMessaging && childChat ? (
@@ -1225,7 +1245,7 @@ export function ChatScreen(props: {
                   : {})}
               />
             )}
-            {subagentBox ?? readOnlyNotice ?? (
+            {readOnlyNotice ?? subagentBox ?? (
               <Composer
                 value={props.draft}
                 isEmpty={true}
@@ -1498,7 +1518,7 @@ export function ChatScreen(props: {
                     : {})}
                 />
               )}
-              {subagentBox ?? readOnlyNotice ?? (
+              {readOnlyNotice ?? subagentBox ?? (
                 <Composer
                   cardTop={workspaceBar}
                   value={props.draft}

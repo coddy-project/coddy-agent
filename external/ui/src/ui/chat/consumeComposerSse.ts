@@ -204,6 +204,7 @@ export type ConsumeComposerSseParams = {
     input: number;
     output: number;
     total: number;
+    cached?: number;
     known?: boolean;
   }>;
   reasoningDurationMsByContentRef: MutableRefObject<Map<string, number>>;
@@ -926,6 +927,9 @@ export async function consumeComposerSseReader(
           if (tokenBaselineRef.current.known === false) {
             setTokenUsage(null);
           } else {
+            const cachedInputTokens =
+              (tokenBaselineRef.current.cached || 0) +
+              (u.cachedInputTokens || 0);
             const merged: TokenUsage = {
               inputTokens:
                 tokenBaselineRef.current.input + (u.inputTokens || 0),
@@ -933,6 +937,7 @@ export async function consumeComposerSseReader(
                 tokenBaselineRef.current.output + (u.outputTokens || 0),
               totalTokens:
                 tokenBaselineRef.current.total + (u.totalTokens || 0),
+              ...(cachedInputTokens > 0 ? { cachedInputTokens } : {}),
             };
             setTokenUsage(merged);
           }
