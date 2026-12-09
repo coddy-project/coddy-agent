@@ -287,6 +287,154 @@ func TestPromptCacheCodexDiagnosticManagedTurns(t *testing.T) {
 	}
 }
 
+func TestPromptCacheCodexDiagnosticModelGoalKeepsOperatorBaseline(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		command   session.GoalCommandKind
+		interrupt bool
+		steer     bool
+	}{
+		{name: "after-turn set", command: session.GoalCommandSet},
+		{name: "interrupt resume", command: session.GoalCommandResume, interrupt: true},
+		{name: "interrupt with a user steer before the goal", command: session.GoalCommandSet, interrupt: true, steer: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("CODDY_CODEX_CACHE_DIAGNOSTICS", "1")
+			srv, bodies := newWireCapture(t, "codex")
+			provider := newPairingWireProvider(t, "codex", srv.URL)
+			off := false
+			cwd := t.TempDir()
+			cfg := &config.Config{
+				Paths:      config.Paths{Home: t.TempDir(), CWD: cwd},
+				Providers:  []config.ProviderConfig{{Name: "codex", Type: "codex", Proxy: "none", UsageLimitsPanel: &off}},
+				Models:     []config.ModelEntry{{Model: "codex/test-model", MaxContextTokens: 128000}},
+				Agent:      config.Agent{Model: "codex/test-model", MaxTurns: 2, PromptSuggestions: &off},
+				Compaction: config.Compaction{AutoEnabled: &off},
+			}
+			var logs bytes.Buffer
+			log := slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+			sender := resumePermissionSender{}
+			var mgr *session.Manager
+			runner := func(ctx context.Context, st *session.State, prompt []acp.ContentBlock, sender acp.UpdateSender) (string, error) {
+				ag := NewAgent(cfg, st, sender, log)
+				ag.SetProviderFactory(func(llm.ProviderInput) (llm.Provider, error) { return provider, nil })
+				stop, err := ag.Run(ctx, prompt)
+				if err != nil || prompt[0].Text != "initial operator request" {
+					return stop, err
+				}
+				if tc.steer {
+					if _, err := st.EnqueueMessage("ordinary interrupted steer"); err != nil {
+						return stop, err
+					}
+				}
+				if _, err := mgr.ControlGoal(ctx, st.ID, session.GoalCommand{Kind: tc.command, Objective: "model objective"}); err != nil {
+					return stop, err
+				}
+				for _, text := range []string{"ordinary queued message", "/goal queued operator objective"} {
+					if _, err := st.EnqueueMessageWithMode(text, session.QueueModeAfterTurn, nil); err != nil {
+						return stop, err
+					}
+				}
+				if tc.interrupt {
+					if !mgr.TryInterruptQueuedTurn(st.ID) {
+						return stop, fmt.Errorf("could not reserve a queued goal interrupt")
+					}
+					return string(acp.StopReasonCancelled), ctx.Err()
+				}
+				return stop, nil
+			}
+			mgr = session.NewManager(cfg, sender, runner, log, cwd, &session.FileStore{Root: t.TempDir()})
+			t.Cleanup(mgr.CloseMCP)
+			mgr.SetGoalJudge(func(context.Context, *config.Config, *session.State, session.GoalCheckRequest) (session.GoalCheckResult, error) {
+				return session.GoalCheckResult{Verdict: session.GoalVerdictNeedsUser, Reason: "fixture requires no further calls"}, nil
+			})
+			created, err := mgr.HandleSessionNew(t.Context(), acp.SessionNewParams{CWD: cwd})
+			if err != nil {
+				t.Fatal(err)
+			}
+			st := mgr.SessionByID(created.SessionID)
+			wantModelMarker := acp.GoalTurnKickoff
+			if tc.command == session.GoalCommandResume {
+				goal, err := session.NewGoal("model objective")
+				if err != nil {
+					t.Fatal(err)
+				}
+				goal.Status = session.GoalPaused
+				st.SetGoal(goal)
+				wantModelMarker = acp.GoalTurnResume
+			}
+			prompt := func(text string, opts *session.PromptRunOpts) {
+				t.Helper()
+				opts.SkipUsagePublish = true
+				if _, err := mgr.HandleSessionPromptWithSender(t.Context(), acp.SessionPromptParams{
+					SessionID: st.ID, Prompt: []acp.ContentBlock{{Type: acp.ContentTypeText, Text: text}},
+				}, sender, opts); err != nil {
+					t.Fatal(err)
+				}
+			}
+			prompt("initial operator request", &session.PromptRunOpts{})
+			prompt("automatic wake", &session.PromptRunOpts{
+				BackgroundWake: &llm.BackgroundWake{Tasks: []llm.BackgroundWakeTask{{ID: "bg_fixture", Kind: "command"}}},
+			})
+			prompt("/goal", &session.PromptRunOpts{}) // A notice without a model call must not change the baseline.
+			prompt("/goal direct operator objective", &session.PromptRunOpts{SurfaceSystemPrompt: "Changed standing fixture guidance."})
+
+			var goalKinds []string
+			for _, row := range st.GetMessages() {
+				if row.GoalTurn != nil {
+					goalKinds = append(goalKinds, row.GoalTurn.Kind)
+				}
+			}
+			if want := []string{wantModelMarker, acp.GoalTurnKickoff, acp.GoalTurnKickoff}; !reflect.DeepEqual(goalKinds, want) {
+				t.Fatalf("goal runners = %v, want %v", goalKinds, want)
+			}
+			var wire []gjson.Result
+			for _, line := range strings.Split(logs.String(), "\n") {
+				if row := gjson.Parse(line); row.Get("msg").Str == "codex cache wire" {
+					wire = append(wire, row)
+				}
+			}
+			type expectation struct {
+				scope, kind, previousKind string
+				previous                  int
+			}
+			want := []expectation{{"turn", "user", "", -1}}
+			if tc.steer {
+				want = append(want, expectation{"step", "", "", 0})
+			}
+			lastOperator := len(want) - 1
+			ordinaryQueued := len(want) + 1
+			want = append(want,
+				expectation{"step", "", "", -1}, // Model goal kickoff or resume.
+				expectation{"turn", "user", "user", lastOperator},
+				expectation{"turn", "user", "user", ordinaryQueued}, // Queued operator /goal.
+				expectation{"turn", "background_wake", "user", ordinaryQueued + 1},
+				expectation{"turn", "user", "background_wake", ordinaryQueued + 2}, // Direct operator /goal.
+			)
+			if len(wire) != len(want) {
+				t.Fatalf("got %d wire records, want %d: %v", len(wire), len(want), wire)
+			}
+			for i, w := range want {
+				var prev uint64
+				if w.previous >= 0 {
+					prev = wire[w.previous].Get("call_id").Uint()
+				}
+				row := wire[i]
+				if row.Get("comparison_scope").Str != w.scope || row.Get("turn_kind").Str != w.kind || row.Get("previous_call_id").Uint() != prev ||
+					row.Get("previous_turn_kind").Str != w.previousKind {
+					t.Errorf("record %d: want %s %q after call %d (%q), got %s", i, w.scope, w.kind, prev, w.previousKind, row.Raw)
+				}
+			}
+			if sent := bodies(); len(sent) != len(want) || !bytes.Contains(sent[ordinaryQueued], []byte("model objective")) {
+				t.Fatal("the queued operator request must still include the goal's conversation history")
+			}
+			if last := wire[len(wire)-1]; !last.Get("instructions_changed").Bool() || !last.Get("stable_prefix_changed").Bool() {
+				t.Errorf("real standing prompt changes must be reported: %s", last.Raw)
+			}
+		})
+	}
+}
+
 func TestPromptCacheCodexDiagnosticFiveToSix(t *testing.T) {
 	for _, tc := range []struct {
 		name, gate, change, before, after string

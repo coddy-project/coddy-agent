@@ -72,9 +72,12 @@ same session. The step must be a successful non-recovery call with one inspectab
 confirmed route. A later ineligible step on that route can leave this baseline intact. Coddy compares only on a matching route and
 never falls back to an older turn.
 For later requests in the same turn, `comparison_scope` is `step` and refers to the previous step,
-including runs that answer queued `steer` messages. An `after_turn` prompt taken from the queue at the turn boundary starts
-a new turn for comparison. Auxiliary requests, extension prompts, subagent turns, and loops resumed after
-a permission decision neither read nor write cross-turn baselines.
+including runs that answer queued `steer` messages. Operator `after_turn` prompts taken from the queue
+at the turn boundary start a new comparison, including an operator's `/goal` that runs the model.
+A kickoff or resume queued by the model's `session_goal` tool is auxiliary even when dispatched
+after an interrupt. It can log its own steps, but does not read or replace the cross-turn baseline.
+Other auxiliary requests, extension prompts, subagent turns, and loops resumed after a permission
+decision also leave this baseline alone.
 
 ![How Codex wire diagnostics choose a baseline across turns](../assets/diagrams/codex-cache-baseline.png)
 

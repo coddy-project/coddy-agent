@@ -162,7 +162,7 @@ func (m *Manager) runSupervisedTurn(ctx context.Context, st *State, prompt []acp
 				return string(acp.StopReasonEndTurn), nil
 			}
 			first = kickoff.marker
-		} else if cmd, attachments := goalCommandForTurn(ctx, st, prompt); cmd.Kind != GoalCommandNone && !hasQueuedPromptBatch(ctx, st.GetID()) {
+		} else if cmd, attachments, modelAuthored := goalCommandForTurn(ctx, st, prompt); cmd.Kind != GoalCommandNone && !hasQueuedPromptBatch(ctx, st.GetID()) {
 			var notice string
 			var err error
 			prompt, first, notice, err = m.applyGoalCommand(st, cmd, attachments, opts)
@@ -175,6 +175,13 @@ func (m *Manager) runSupervisedTurn(ctx context.Context, st *State, prompt []acp
 				st.TakePendingImageParts()
 				m.answerGoalCommand(st, sender, notice)
 				return string(acp.StopReasonEndTurn), nil
+			}
+			if modelAuthored {
+				// A queued session_goal kickoff or resume is auxiliary, even
+				// when its drain or interrupt inherited a user turn observer.
+				var finish func()
+				ctx, finish = llm.WithRequestTurn(ctx, llm.RequestTurnAuxiliary)
+				defer finish()
 			}
 		}
 	}
@@ -209,11 +216,12 @@ func (m *Manager) runSupervisedTurn(ctx context.Context, st *State, prompt []acp
 	return run.loop(ctx, prompt, first)
 }
 
-func goalCommandForTurn(ctx context.Context, st *State, prompt []acp.ContentBlock) (GoalCommand, []acp.ContentBlock) {
-	if cmd := queuedGoalCommandOf(ctx, st.GetID()); cmd != nil {
-		return *cmd, nil
+func goalCommandForTurn(ctx context.Context, st *State, prompt []acp.ContentBlock) (cmd GoalCommand, attachments []acp.ContentBlock, modelAuthored bool) {
+	if queued := queuedGoalCommandOf(ctx, st.GetID()); queued != nil {
+		return *queued, nil, true
 	}
-	return goalCommandOf(prompt)
+	cmd, attachments = goalCommandOf(prompt)
+	return cmd, attachments, false
 }
 
 // answerGoalCommand tells the operator what a /goal command did, on the
