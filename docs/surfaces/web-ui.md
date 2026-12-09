@@ -1802,6 +1802,16 @@ or in both directions; **Expand all lines** reveals the whole file with its diff
 truncated offers no context controls. When expansion makes two hunks contiguous, their separator disappears. In a folder with nothing to show it says
 so: clean, or not in a git repository.
 
+A large diff is not rendered automatically. A diff is large when its patch has more than 1000 lines, the file has more than 1000 additions and deletions combined, or the patch exceeds 128 * 1024 characters. The note offers **Show diff**. This protection also applies to the Markdown rich diff; switching between rich and source cannot bypass it. A different version that is also large stays hidden until you ask for it too, while a small revision renders on its own again. Individual lines that are too long are not syntax-highlighted even when you show the diff, and neither is a fenced code block holding one in the rich diff, because minified lines can stall the grammar.
+
+![A large diff hidden behind an explicit Show diff button](../assets/session-changes-large-diff-hidden-dark-1280.png)
+
+*A large diff stays out of the DOM until the reader asks for it*
+
+![The large diff note on a phone](../assets/session-changes-large-diff-hidden-dark-390.png)
+
+*The large diff note wraps on a phone*
+
 For any binary file, compact byte sizes with the exact count in the tooltip replace the line counts:
 green for an addition, red for a deletion, and old red beside new green for a modification.
 Each side renders by its own type, so an image replaced by text shows the old image beside the new
@@ -1861,12 +1871,13 @@ Automated checks:
 - **external/ui/src/ui/changes/workingCopy.test.tsx** (one read for every view of a chat, the reads on the server's word, a tool call and the page's focus, a failed read, a folder in no repository, another environment)
 - **external/ui/src/ui/chat/WorkspaceBar.test.tsx** (the repository, the branch and the worktree in its tooltip, the count and its language)
 - **external/ui/src/ui/changes/sessionChangesText.test.ts** (path splitting) and **plurals.test.ts** (file counts by locale)
+- **external/ui/src/ui/changes/largeDiff.test.ts** and **DiffFileSection.test.tsx** (size thresholds, explicit rendering, changed patches and the Markdown rich-mode guard)
 - **external/ui/src/ui/changes/diffRows.test.ts** (unified and split row building, uneven runs, hunk gaps)
 - **external/ui/src/ui/changes/contextExpansion.test.ts** (10-line expansion in every direction, overlap, file ends and expand all) and **viewedFiles.test.ts** (Viewed keyed by content digest)
 - **external/ui/src/ui/changes/richDiff.test.ts** (rich formats, authenticated image addresses and byte sizes)
 - **external/ui/src/ui/changes/fileTree.test.ts** (directory grouping and single-child chain collapsing)
 - **external/ui/src/ui/changes/EditsView.test.tsx** (the frame and head of the Files window, the menu: side by side, collapse all, discard all; the tree of the changed files only, its filter, a pick scrolled to and marked; copy path, the skipped banner, the no-git notice, colouring on and off, a re-read only of the files that moved, discarding a file and everything after a question)
-- **external/ui/src/ui/changes/diffLanguage.test.ts** + **highlightLine.test.ts** (grammar choice, and that colouring reproduces the line exactly)
+- **external/ui/src/ui/changes/diffLanguage.test.ts** + **highlightLine.test.ts** (grammar choice, that colouring reproduces the line exactly, and long lines remain plain)
 - **internal/linediff** (unified diff and line stats; Myers' O(ND) algorithm in linear space, so a scattered edit in a large file stays a scattered edit - the old LCS table had to be abandoned above a size cap and reported such a file as a whole rewrite. The search is bounded by `snakeBudget`, which only a pair that is both enormous and almost entirely different can exhaust; that pair falls back to a wholesale replacement)
 - **internal/gitws** (`changes_test.go`, `backend_test.go`: every scenario with the git binary and again with it hidden from PATH - working-copy statuses, untracked files and the read caps, .gitignore, whitespace-preserving blob reads, a nested repository, discarding a file, a subfolder or everything, and paths outside the change set refused before anything is touched; renames with the binary only)
 - **features/session_changes.feature** (end to end over a repository: a turn edits a file and git reports it, an edit made outside the agent too, the viewer reads the diff, one file and then everything is discarded)
