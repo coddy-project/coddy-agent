@@ -47,6 +47,10 @@ describe("highlightLine", () => {
     expect(highlightLine("", "typescript")).toBeNull();
   });
 
+  test("leaves a line too long to colour plain", () => {
+    expect(highlightLine(`const ${"x".repeat(5000)}`, "typescript")).toBeNull();
+  });
+
   // highlight.js gives a sub-scoped token two classes ("hljs-title class_");
   // the stylesheet colours the first, so that is the one a span keeps.
   test("a sub-scoped token keeps its highlight.js class", () => {

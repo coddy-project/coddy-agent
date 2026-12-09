@@ -188,6 +188,7 @@ jobs:
       # not CODDY_BIN, and takes the one built for it above, so the lean binary
       # the checks before it drive is left alone.
       - name: Drive the desktop tab shell in a browser
+        timeout-minutes: 5
         run: CODDY_DESKTOP_BIN="$PWD/build/desktop/coddy" npm --prefix external/ui run check:desktop
 
   # The integration layer against tgfake (github.com/EvilFreelancer/tgfake),

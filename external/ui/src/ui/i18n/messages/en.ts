@@ -2700,6 +2700,9 @@ export const messagesEn: Record<string, string> = {
   "changes.viewer.copyPath": "Copy path",
   "changes.viewer.copied": "Path copied",
   "changes.viewer.loadingFile": "Loading the diff...",
+  "changes.viewer.largeDiffHidden":
+    "This diff is large, so it is not rendered automatically.",
+  "changes.viewer.showLargeDiff": "Show diff",
   "changes.viewer.viewed": "Viewed",
   "changes.viewer.viewedSummary": "{viewed} / {total} viewed",
   "changes.viewer.viewedSummaryTitle":
