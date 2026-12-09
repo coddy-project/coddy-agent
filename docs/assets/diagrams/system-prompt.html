@@ -117,7 +117,7 @@
           <div class="box core" id="sp-first">
             <span class="why session">fixed</span>
             <span class="k">Identity and working directory</span>
-            <small>"You are Coddy, an AI coding agent...", <code>Working directory: {{.CWD}}</code>, a subagent's role in a child session</small>
+            <small>"You are Coddy, an AI coding agent...", a child session's role, and <code>{{.CWD}}</code> in legacy or custom templates</small>
           </div>
           <div class="bracket right green" id="sys-bracket" style="grid-row: 3 / span 11">
             rendered once per turn and sent byte for byte by every step of it; with nothing on the right happening,
@@ -208,7 +208,7 @@
         <div class="panel">
           <div class="keys">
             <span class="why session" style="color: var(--green-line)">fixed</span>
-            <span>the same for the whole session (the working directory moves only with a workspace switch)</span>
+            <span>the same for the whole session (except the legacy or custom working-directory line)</span>
             <span class="why gen" style="color: var(--purple-line)">rules generation</span>
             <span>
               read once per generation: a compaction, a config reload or a workspace switch starts the next one, so an
@@ -236,9 +236,9 @@
 
         <h2>4. Codex request format</h2>
         <div class="panel">
-          <p>For the official Codex backend, the system text is the first <code>developer</code> item in
-            <code>input</code>. A workspace switch can change that first item; the request still needs the
-            new workspace's instructions.</p>
+          <p>For the official Codex backend, standing text is the first <code>developer</code> item in
+            <code>input</code>. With dynamic instructions, the bundled working directory and Web UI Worktree
+            rules go in <code>instructions</code> instead. A workspace switch still loads the new project rules.</p>
         </div>
 
         <h2>5. Kept out of it on purpose</h2>

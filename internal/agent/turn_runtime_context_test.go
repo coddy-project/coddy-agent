@@ -15,6 +15,7 @@ import (
 	"github.com/EvilFreelancer/coddy-agent/internal/bgtask"
 	"github.com/EvilFreelancer/coddy-agent/internal/extensions"
 	"github.com/EvilFreelancer/coddy-agent/internal/gitws/gitwstest"
+	"github.com/EvilFreelancer/coddy-agent/internal/llm"
 )
 
 func TestPromptCacheTurnRuntimeContextKeepsExternalTextInUserData(t *testing.T) {
@@ -165,5 +166,33 @@ func TestPromptCacheTurnRuntimeContextOddWorkspaceStaysInUserData(t *testing.T) 
 	result := a.buildTurnRuntimeContext(nil)
 	if !strings.Contains(result.legacy, cwd) || !strings.Contains(result.userData, cwd) || strings.Contains(result.instructions, cwd) {
 		t.Fatalf("odd workspace path was not confined to user authority: %+v", result)
+	}
+}
+
+func TestPromptCacheDynamicSystemReportsNonGitWorkingDirectory(t *testing.T) {
+	a := identityAgent(t, t.TempDir())
+	st := sessionStatePtr(a.state)
+	defs := []llm.ToolDefinition{{Name: "print_tree"}}
+	first := a.buildSystemPromptParts("agent", nil, defs)
+	for _, component := range []string{"plain-directory", "ODD PATH"} {
+		cwd := filepath.Join(t.TempDir(), component)
+		if err := os.Mkdir(cwd, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		st.SetCWD(cwd)
+		sys := a.buildSystemPromptParts("agent", nil, defs)
+		if first.DynamicSystem != sys.DynamicSystem {
+			t.Fatal("non-Git directory change rewrote the dynamic system prompt")
+		}
+		runtime := a.buildTurnRuntimeContext(sys)
+		if strings.Contains(runtime.instructions, component) != safeWorkspacePath(cwd) ||
+			strings.Contains(runtime.instructions, "Use `print_tree` with no path") == safeWorkspacePath(cwd) ||
+			runtime.userData != "" || strings.Contains(runtime.legacy, component) {
+			t.Errorf("directory %q sent at the wrong authority: %+v", cwd, runtime)
+		}
+	}
+	withoutTree := a.buildSystemPromptParts("agent", nil, nil)
+	if got := a.buildTurnRuntimeContext(withoutTree); strings.Contains(got.instructions, "print_tree") || got.userData != "" {
+		t.Errorf("unavailable lookup tool or unvalidated path was sent: %+v", got)
 	}
 }

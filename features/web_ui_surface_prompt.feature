@@ -17,7 +17,5 @@ Feature: The web UI tells the model what it draws
     Given a Coddy HTTP server with a recording agent
     And the session runs in a Git repository
     When the web UI sends "implement the request" with worktree enabled to /v1/responses
-    Then the turn's system prompt includes "## Working in a git worktree"
-    And the turn's system prompt includes "a dedicated git worktree on a separate feature branch"
-    And the turn's system prompt includes "Do not create or switch branches in the main checkout"
+    Then the admitted turn requests worktree guidance
     And the rendered block is cleared after the turn

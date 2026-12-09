@@ -1621,6 +1621,8 @@ type PromptRunOpts struct {
 	// another surface on the same session carries a different prefix - which
 	// costs that turn its cached prefix, deliberately.
 	SurfaceSystemPrompt string
+	// SurfaceWorktree requests host-authored worktree guidance for this turn.
+	SurfaceWorktree bool
 	// HTTPWakeProfile, when non-nil, records an HTTP operator turn's stable
 	// profile for later wakes. A non-nil zero value clears an old profile.
 	HTTPWakeProfile *HTTPWakeProfile
@@ -2094,6 +2096,10 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 	if opts != nil && strings.TrimSpace(opts.SurfaceSystemPrompt) != "" {
 		state.SetSurfaceSystemPrompt(opts.SurfaceSystemPrompt)
 		defer state.SetSurfaceSystemPrompt("")
+	}
+	if opts != nil && opts.SurfaceWorktree {
+		state.SetSurfaceWorktree(true)
+		defer state.SetSurfaceWorktree(false)
 	}
 	if opts != nil && strings.TrimSpace(opts.SurfaceTurnContext) != "" {
 		state.SetSurfaceTurnContext(opts.SurfaceTurnContext)

@@ -44,6 +44,8 @@ const (
 
 // TemplateData holds values injected into prompt templates.
 type TemplateData struct {
+	// RuntimeCWD omits the working-directory line in a bundled template.
+	RuntimeCWD bool
 	// CWD is the session working directory.
 	CWD string
 

@@ -146,6 +146,9 @@ type Message struct {
 	// provider folds into its neighbour, would move the tail mark onto a turn
 	// no later request repeats.
 	Ephemeral bool `json:"-"`
+	// DynamicSystem is the alternate content of a system message for adapters
+	// that send volatile host instructions separately from the input prefix.
+	DynamicSystem string `json:"-"`
 	// Runtime classifies an agent-generated ephemeral user tail. Content keeps
 	// the legacy rendition for adapters that do not support dynamic instructions.
 	Runtime *RuntimeContext `json:"-"`

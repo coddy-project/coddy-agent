@@ -286,6 +286,7 @@ type State struct {
 	// surfaceSystemPrompt is the block the surface running the current turn
 	// contributed to the system prompt; turn-scoped and never persisted.
 	surfaceSystemPrompt string
+	surfaceWorktree     bool
 	// surfaceTurnContext is the section the surface running the current turn
 	// contributed to the turn context block; turn-scoped and never persisted.
 	surfaceTurnContext string
@@ -1933,6 +1934,20 @@ func (s *State) SetSurfaceSystemPrompt(block string) {
 	s.mu.Lock()
 	s.surfaceSystemPrompt = strings.TrimSpace(block)
 	s.mu.Unlock()
+}
+
+// SetSurfaceWorktree records the Web UI's worktree preference for this turn.
+// This affects prompt guidance only; it does not grant tool permissions.
+func (s *State) SetSurfaceWorktree(on bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.surfaceWorktree = on
+}
+
+func (s *State) GetSurfaceWorktree() bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.surfaceWorktree
 }
 
 // SetTurnLang records the language of the surface running the current turn:

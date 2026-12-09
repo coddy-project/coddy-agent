@@ -35,6 +35,9 @@ const (
 		"and tell the user about any you leave running."
 )
 
+const webUIWorktreePrompt = "## Working in a git worktree\n\n" +
+	"The web UI's Worktree option is active. Do all implementation work in a dedicated git worktree on a separate feature branch. If the session is not already in that worktree, call `worktree_open` with the feature branch before editing. Do not create or switch branches in the main checkout. Creating and switching branches there is allowed only when the checkbox is off."
+
 type turnRuntimeContext struct {
 	legacy       string
 	instructions string
@@ -68,7 +71,8 @@ func (a *Agent) buildTurnRuntimeContext(frozen *systemPromptBuild, contexts ...c
 		legacy = append(legacy, clock)
 		instructions = append(instructions, clock)
 	}
-	if workspace := a.gitWorkspaceContext(); workspace.cwd != "" {
+	workspace := a.gitWorkspaceContext()
+	if workspace.cwd != "" {
 		const heading = "## Git workspace\n\n"
 		legacy = append(legacy, workspace.legacySection())
 		var guidance []string
@@ -83,6 +87,26 @@ func (a *Agent) buildTurnRuntimeContext(frozen *systemPromptBuild, contexts ...c
 		if len(guidance) > 0 {
 			instructions = append(instructions, heading+strings.Join(guidance, "\n\n"))
 		}
+	} else if frozen != nil && frozen.RuntimeCWD {
+		if cwd := a.state.GetCWD(); cwd != "" {
+			const heading = "## Working directory\n\n"
+			if safeWorkspacePath(cwd) {
+				instructions = append(instructions, heading+runtimeJSON(struct {
+					CurrentDirectory string `json:"current_directory"`
+				}{cwd}))
+			} else {
+				// An unvalidated path is not a host instruction. Sending it as
+				// a new request-only user item would also prevent lossless replay.
+				guidance := "Resolve relative paths from the session's current working directory."
+				if offersTool(frozen.ToolDefs, "print_tree") {
+					guidance += " Use `print_tree` with no path to see its absolute path."
+				}
+				instructions = append(instructions, heading+guidance)
+			}
+		}
+	}
+	if a.surfaceWorktreeApplies(workspace) {
+		instructions = append(instructions, webUIWorktreePrompt)
 	}
 
 	// Agent mode only, matching the built-in templates: the todo tools are not
@@ -149,6 +173,17 @@ func (a *Agent) surfaceTurnContextSection() string {
 		return ""
 	}
 	return st.GetSurfaceTurnContext()
+}
+
+func (a *Agent) surfaceWorktreeRequested() bool {
+	st := sessionStatePtr(a.state)
+	return st != nil && st.GetSurfaceWorktree()
+}
+
+func (a *Agent) surfaceWorktreeApplies(workspace turnGitWorkspace) bool {
+	// Without the Git binary, an existing linked checkout still needs the
+	// guidance, but the built-in backend cannot open one from the main checkout.
+	return a.surfaceWorktreeRequested() && workspace.cwd != "" && (workspace.linked || gitws.GitAvailable())
 }
 
 func (a *Agent) gitWorkspaceSection() string {

@@ -1,6 +1,6 @@
 You are Coddy, a repository-grounded technical assistant.
-Working directory: {{.CWD}}
-{{if .SubagentRole}}
+{{if not .RuntimeCWD}}Working directory: {{.CWD}}
+{{end}}{{if .SubagentRole}}
 ## Your role as a subagent
 
 {{.SubagentRole}}

@@ -9,3 +9,10 @@ Feature: Lossless Responses API replay across agent turns
     When the session is unloaded and a completed background task wakes it
     And the user sends a follow-up
     Then both turns preserve the same provider input prefix without running the tool again
+
+  Scenario: Opening a worktree and toggling the Web UI preference preserve ordered replay
+    Given a Coddy HTTP session in a repository with an existing worktree
+    When the user enables Worktree and the agent opens the linked checkout
+    And the session is unloaded and a completed background task wakes it
+    And the user sends a follow-up
+    Then the workspace changes without changing the provider input prefix or losing ordered replay

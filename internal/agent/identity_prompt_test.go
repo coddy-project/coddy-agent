@@ -98,3 +98,37 @@ func TestIdentityLineAppearsOnce(t *testing.T) {
 		}
 	}
 }
+
+func TestPromptCacheDynamicSystemKeepsProjectAndCustomInstructions(t *testing.T) {
+	main, other := t.TempDir(), t.TempDir()
+	for cwd, body := range map[string]string{main: "First project rule", other: "Different project rule"} {
+		if err := os.WriteFile(filepath.Join(cwd, "AGENTS.md"), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a := identityAgent(t, main)
+	st := sessionStatePtr(a.state)
+	for _, mode := range []string{"agent", "plan", "ask"} {
+		st.SetCWD(main)
+		first := a.buildSystemPromptParts(mode, nil, nil)
+		st.SetCWD(other)
+		next := a.buildSystemPromptParts(mode, nil, nil)
+		if !strings.Contains(first.Content, "Working directory: "+main) || !strings.Contains(next.Content, "Working directory: "+other) {
+			t.Fatalf("%s: legacy system lost its working directory", mode)
+		}
+		if strings.Contains(first.DynamicSystem, main) || strings.Contains(next.DynamicSystem, other) ||
+			!strings.Contains(first.DynamicSystem, "First project rule") || !strings.Contains(next.DynamicSystem, "Different project rule") {
+			t.Fatalf("%s: dynamic system did not separate the directory from actual project changes", mode)
+		}
+	}
+
+	a.cfg.Prompts.Dir = t.TempDir()
+	body := "Working directory: {{.CWD}}\n"
+	if err := os.WriteFile(filepath.Join(a.cfg.Prompts.Dir, "agent.md"), []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	sys := a.buildSystemPromptParts("agent", nil, nil)
+	if sys.DynamicSystem != "" || sys.RuntimeCWD || !strings.Contains(sys.Content, "Working directory: "+other) {
+		t.Fatal("dynamic routing rewrote a custom template's CWD")
+	}
+}

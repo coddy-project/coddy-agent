@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -24,6 +25,8 @@ import (
 	"github.com/EvilFreelancer/coddy-agent/internal/agent"
 	"github.com/EvilFreelancer/coddy-agent/internal/bgtask"
 	"github.com/EvilFreelancer/coddy-agent/internal/config"
+	"github.com/EvilFreelancer/coddy-agent/internal/gitws"
+	"github.com/EvilFreelancer/coddy-agent/internal/gitws/gitwstest"
 	"github.com/EvilFreelancer/coddy-agent/internal/session"
 )
 
@@ -49,12 +52,13 @@ type responsesReplayStand struct {
 	srv       *Server
 	storeRoot string
 	sid       string
+	worktree  string
 
 	mu       sync.Mutex
 	requests []replayWireRequest
 }
 
-func newResponsesReplayStand(t *testing.T) *responsesReplayStand {
+func newResponsesReplayStand(t *testing.T, worktree bool) *responsesReplayStand {
 	t.Helper()
 	s := &responsesReplayStand{storeRoot: t.TempDir()}
 	backend := httptest.NewServer(http.HandlerFunc(s.serveBackend))
@@ -75,6 +79,16 @@ func newResponsesReplayStand(t *testing.T) *responsesReplayStand {
 		Tools:      config.Tools{PermissionMode: config.PermModeBypass},
 		Compaction: config.Compaction{AutoEnabled: &off},
 	}
+	if worktree {
+		s.cfg.Paths.CWD, s.worktree = gitwstest.ProjectWithWorktree(t)
+	} else {
+		// An unvalidated path outside Git must not add transient user input
+		// between the prompt and the replayed provider response.
+		s.cfg.Paths.CWD = filepath.Join(s.cfg.Paths.CWD, "local notes")
+		if err := os.Mkdir(s.cfg.Paths.CWD, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
 	s.open(t)
 	return s
 }
@@ -83,7 +97,12 @@ func (s *responsesReplayStand) open(t *testing.T) {
 	t.Helper()
 	log := slog.Default()
 	runner := func(ctx context.Context, st *session.State, prompt []acp.ContentBlock, sender acp.UpdateSender) (string, error) {
-		return agent.NewAgent(s.cfg, st, sender, log).Run(ctx, prompt)
+		loop := agent.NewAgent(s.cfg, st, sender, log)
+		loop.SetSubagentRuntime(s.mgr)
+		loop.SetWorkspaceSwitcher(func(ctx context.Context, dir string) error {
+			return s.mgr.SetSessionWorkspaceDuringTurn(ctx, st, dir)
+		})
+		return loop.Run(ctx, prompt)
 	}
 	s.mgr = session.NewManager(s.cfg, noopSender{}, runner, log, s.cfg.Paths.CWD, &session.FileStore{Root: s.storeRoot})
 	t.Cleanup(s.mgr.CloseMCP)
@@ -116,6 +135,10 @@ func (s *responsesReplayStand) serveBackend(w http.ResponseWriter, r *http.Reque
 	case 1:
 		text = "I will write a marker."
 		output = []string{replayCommentary, replayReasoning1, replayReasoning2, replayWriteCall}
+		if s.worktree != "" {
+			args := fmt.Sprintf(`{"path":%q}`, s.worktree)
+			output[3] = fmt.Sprintf(`{"type":"function_call","id":"fc_open","call_id":"call_open","name":"worktree_open","arguments":%q,"status":"completed"}`, args)
+		}
 	case 2, 3, 4:
 		text = []string{"The marker is ready.", "The background task finished.", "I wrote the original marker."}[step-2]
 		output = []string{fmt.Sprintf(`{"type":"message","id":"msg_step_%d","role":"assistant","status":"completed","phase":"final_answer","content":[{"type":"output_text","text":%q,"annotations":[]}]}`, step, text)}
@@ -141,7 +164,11 @@ func (s *responsesReplayStand) serveBackend(w http.ResponseWriter, r *http.Reque
 func (s *responsesReplayStand) prompt(ctx context.Context, text, answer string) error {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/responses", strings.NewReader(fmt.Sprintf(`{"model":"agent","input":%q}`, text)))
+	body := fmt.Sprintf(`{"model":"agent","input":%q}`, text)
+	if s.worktree != "" {
+		body = fmt.Sprintf(`{"model":"agent","input":%q,"metadata":{"surface":"webui","worktree":%t}}`, text, s.sid == "")
+	}
+	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/responses", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	if s.sid != "" {
 		req.Header.Set("X-Coddy-Session-ID", s.sid)
@@ -210,7 +237,9 @@ func (s *responsesReplayStand) checkContinuation() error {
 		return fmt.Errorf("first request did not put standing guidance and user text in input (%d items)", len(first.Input))
 	}
 	for i, req := range requests {
-		if !strings.Contains(req.Instructions, "Current UTC time") {
+		if !strings.Contains(req.Instructions, "Current UTC time") ||
+			!strings.Contains(req.Instructions, "Use `print_tree` with no path") ||
+			strings.Contains(req.Instructions, "local notes") {
 			return fmt.Errorf("request %d did not put runtime guidance in instructions", i+1)
 		}
 	}
@@ -259,6 +288,12 @@ func (s *responsesReplayStand) wakeAfterReload(t *testing.T) error {
 	if st := s.mgr.SessionByID(s.sid); st == nil || st == old {
 		return fmt.Errorf("wake did not restore the session from disk")
 	}
+	if s.worktree != "" {
+		if got := s.mgr.SessionByID(s.sid).GetCWD(); !session.SameWorkspacePath(got, s.worktree) {
+			return fmt.Errorf("restored workspace = %q, want %q", got, s.worktree)
+		}
+		return nil
+	}
 	return s.checkMarker(replayReplacement)
 }
 
@@ -278,15 +313,75 @@ func (s *responsesReplayStand) checkLaterTurns() error {
 			return fmt.Errorf("request %d did not extend the prefix with the preceding answer and new prompt: %s", i+3, added)
 		}
 	}
+	if s.worktree != "" {
+		return nil
+	}
 	return s.checkMarker(replayReplacement)
 }
+
+func (s *responsesReplayStand) checkWorktreeReplay() error {
+	requests, err := s.captured(4)
+	if err != nil {
+		return err
+	}
+	first, next := requests[0], requests[1]
+	if err := checkReplayInputPrefix(first.Input, next.Input); err != nil {
+		return err
+	}
+	if len(first.Input) != 2 || len(next.Input) != 7 {
+		return fmt.Errorf("unexpected input lengths before and after worktree_open: %d, %d", len(first.Input), len(next.Input))
+	}
+	if err := checkReplayInputPrefix([]json.RawMessage{json.RawMessage(replayCommentary), json.RawMessage(replayReasoning1), json.RawMessage(replayReasoning2)}, next.Input[2:]); err != nil {
+		return err
+	}
+	if !bytes.Contains(next.Input[5], []byte(`"name":"worktree_open"`)) || !bytes.Contains(next.Input[6], []byte(`"type":"function_call_output"`)) {
+		return fmt.Errorf("missing ordered worktree call and result: %s", next.Input[5:])
+	}
+	for i, req := range requests {
+		cwd := s.worktree
+		if i == 0 {
+			cwd = s.cfg.Paths.CWD
+		}
+		cwdJSON, err := json.Marshal(cwd)
+		if err != nil {
+			return err
+		}
+		if !strings.Contains(req.Instructions, `"current_directory":`+string(cwdJSON)) ||
+			strings.Contains(req.Instructions, "## Working in a git worktree") != (i < 3) ||
+			strings.Contains(req.Instructions, "This session is in a linked git worktree") != (i > 0) {
+			return fmt.Errorf("request %d lost live worktree context: %q", i+1, req.Instructions)
+		}
+		if bytes.Contains(req.Input[0], []byte("Working directory:")) || bytes.Contains(req.Input[0], []byte("## Working in a git worktree")) {
+			return fmt.Errorf("request %d put mutable workspace guidance in the leading developer message", i+1)
+		}
+	}
+	return s.checkLaterTurns()
+}
+
+// Exact replay in this scenario needs a plain fixture path so the existing
+// Git metadata routing does not append an untrusted, request-only input item.
+var plainReplayFixturePath = regexp.MustCompile(`^(?:[A-Za-z]:)?[A-Za-z0-9._/-]+$`)
 
 func TestPromptCacheResponsesReplayFeature(t *testing.T) {
 	var s *responsesReplayStand
 	suite := godog.TestSuite{
 		Name: "prompt-cache-responses-replay",
 		ScenarioInitializer: func(ctx *godog.ScenarioContext) {
-			ctx.Step(`^a Coddy HTTP session backed by a scripted OpenAI Responses model$`, func() { s = newResponsesReplayStand(t) })
+			ctx.Step(`^a Coddy HTTP session backed by a scripted OpenAI Responses model$`, func() { s = newResponsesReplayStand(t, false) })
+			ctx.Step(`^a Coddy HTTP session in a repository with an existing worktree$`, func() error {
+				if !gitws.GitAvailable() {
+					t.Log("worktree replay scenario needs Git")
+					return godog.ErrSkip
+				}
+				s = newResponsesReplayStand(t, true)
+				if !plainReplayFixturePath.MatchString(filepath.ToSlash(s.worktree)) || len(s.worktree) > 4096 {
+					t.Log("worktree replay scenario needs a plain fixture path; use an alphanumeric TMPDIR")
+					return godog.ErrSkip
+				}
+				return nil
+			})
+			ctx.Step(`^the user enables Worktree and the agent opens the linked checkout$`, func() error { return s.prompt(t.Context(), "Open the worktree.", "The marker is ready.") })
+			ctx.Step(`^the workspace changes without changing the provider input prefix or losing ordered replay$`, func() error { return s.checkWorktreeReplay() })
 			ctx.Step(`^the user asks the agent to write a marker$`, func() error { return s.prompt(t.Context(), replayWritePrompt, "The marker is ready.") })
 			ctx.Step(`^the tool runs and its continuation replays the original commentary, reasoning and call$`, func() error { return s.checkContinuation() })
 			ctx.Step(`^the session is unloaded and a completed background task wakes it$`, func() error { return s.wakeAfterReload(t) })

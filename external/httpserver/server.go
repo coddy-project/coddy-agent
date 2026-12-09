@@ -1109,7 +1109,7 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 			dropImageParts(prefix)
 		}
 		prompt := []acp.ContentBlock{{Type: "text", Text: last.Content}}
-		promptOpts := httpPromptRunOpts(req.Metadata, st.GetCWD())
+		promptOpts := httpPromptRunOpts(req.Metadata)
 		if promptOpts.ImageGeneration {
 			taken, err := s.mgr.PrepareImageGenerationPrompt(ctx, sessionID, prompt, promptOpts)
 			if err != nil {
@@ -1843,7 +1843,7 @@ func (s *Server) handleResponsesCreate(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		promptOpts := httpPromptRunOpts(body.Metadata, st.GetCWD())
+		promptOpts := httpPromptRunOpts(body.Metadata)
 		if promptOpts.ImageGeneration {
 			taken, err := s.mgr.PrepareImageGenerationPrompt(ctx, sid, promptBlocks, promptOpts)
 			if err != nil {

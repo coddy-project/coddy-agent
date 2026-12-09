@@ -44,7 +44,7 @@ type surfacePromptStand struct {
 type surfacePromptObservation struct {
 	block, context, lang, permission string
 	tab                              int
-	imageGeneration                  bool
+	imageGeneration, worktree        bool
 }
 
 func newSurfacePromptStand(t *testing.T) *surfacePromptStand {
@@ -57,6 +57,7 @@ func newSurfacePromptStand(t *testing.T) *surfacePromptStand {
 			lang: st.GetTurnLang(), permission: st.EffectivePermissionMode(),
 			tab:             browser.PanelTabForTurn(ctx, st.GetPersistedSessionDir(), "browser-wake-test"),
 			imageGeneration: st.GetTurnImageGeneration(),
+			worktree:        st.GetSurfaceWorktree(),
 		})
 		stand.lastSid = st.ID
 		stand.mu.Unlock()
@@ -155,12 +156,18 @@ func TestWebUISurfacePromptFeature(t *testing.T) {
 				}
 				return nil
 			})
+			ctx.Step(`^the admitted turn requests worktree guidance$`, func() error {
+				if !stand.lastTurn().worktree {
+					return fmt.Errorf("turn did not request worktree guidance")
+				}
+				return nil
+			})
 			ctx.Step(`^the rendered block is cleared after the turn$`, func() error {
 				st := stand.mgr.SessionByID(stand.lastSid)
 				if st == nil {
 					return fmt.Errorf("session %s not found", stand.lastSid)
 				}
-				if got := st.GetSurfaceSystemPrompt(); got != "" {
+				if got := st.GetSurfaceSystemPrompt(); got != "" || st.GetSurfaceWorktree() {
 					return fmt.Errorf("the block outlived the turn: %q", got)
 				}
 				return nil
@@ -324,26 +331,6 @@ func TestHTTPWakeProfileAfterDirectRunPlan(t *testing.T) {
 	s.checkWake(t, sid, "")
 }
 
-func TestHTTPWorktreeProfileRecognizesLinkedCheckoutWithoutGitBinary(t *testing.T) {
-	if !gitws.GitAvailable() {
-		t.Skip("git binary is required to build the fixture")
-	}
-	main, linked := t.TempDir(), filepath.Join(t.TempDir(), "linked")
-	for _, args := range [][]string{{"init", "-b", "main"}, {"-c", "user.name=Coddy", "-c", "user.email=coddy@test", "commit", "--allow-empty", "-m", "initial"}, {"worktree", "add", "-b", "feature", linked}} {
-		if err := bddGit(main, args...); err != nil {
-			t.Fatal(err)
-		}
-	}
-	t.Setenv("PATH", t.TempDir())
-	profile := session.HTTPWakeProfile{WebUI: true, Worktree: true}
-	if got := httpSurfacePrompt(profile, linked); !strings.Contains(got, webUIWorktreePrompt) {
-		t.Fatal("existing linked checkout lost Worktree instructions without the Git binary")
-	}
-	if got := httpSurfacePrompt(profile, main); got != webUISurfacePrompt {
-		t.Fatal("main checkout got Worktree instructions without a way to open one")
-	}
-}
-
 func TestHTTPWakeProfileRestoredWithoutTurnOptions(t *testing.T) {
 	s := newSurfacePromptStand(t)
 	sid := session.NewSessionID()
@@ -398,35 +385,23 @@ func TestHTTPWakeProfileRestoredWithoutTurnOptions(t *testing.T) {
 	s.checkWake(t, legacy.SessionID, "")
 }
 
-func TestHTTPWakeWorktreeProfileUsesCurrentWorkspace(t *testing.T) {
-	if !gitws.GitAvailable() {
-		t.Skip("git binary is required for the worktree test")
-	}
+func TestHTTPWakeRetainsOnlyTheAdmittedWorktreePreference(t *testing.T) {
 	s := newSurfacePromptStand(t)
-	cwd := s.srv.defaultCWD
-	if err := bddGit(cwd, "init", "-b", "main"); err != nil {
-		t.Fatal(err)
-	}
 	sid := session.NewSessionID()
-	webTurn := func(worktree bool) {
-		t.Helper()
-		body := fmt.Sprintf(`{"model":"agent","input":"web turn","metadata":{"surface":"webui","worktree":%t}}`, worktree)
+	for _, enabled := range []bool{true, false} {
+		body := fmt.Sprintf(`{"model":"agent","input":"web turn","metadata":{"surface":"webui","worktree":%t}}`, enabled)
 		if err := s.postForSession(sid, "/v1/responses", body); err != nil {
 			t.Fatal(err)
 		}
+		s.mgr.ForgetLiveSession(sid)
+		if got := s.checkWake(t, sid, webUISurfacePrompt); got.worktree != enabled {
+			t.Fatalf("wake worktree preference = %t, want %t", got.worktree, enabled)
+		}
 	}
-	const withWorktree = webUISurfacePrompt + "\n\n" + webUIWorktreePrompt
-	webTurn(true)
-	s.mgr.ForgetLiveSession(sid)
-	s.checkWake(t, sid, withWorktree)
-	if err := s.mgr.SetSessionWorkspace(context.Background(), s.mgr.SessionByID(sid), t.TempDir()); err != nil {
+	if err := s.postForSession(sid, "/v1/responses", `{"model":"agent","input":"API turn","metadata":{"worktree":true}}`); err != nil {
 		t.Fatal(err)
 	}
-	s.checkWake(t, sid, webUISurfacePrompt)
-	if err := s.mgr.SetSessionWorkspace(context.Background(), s.mgr.SessionByID(sid), cwd); err != nil {
-		t.Fatal(err)
+	if got := s.checkWake(t, sid, ""); got.worktree {
+		t.Fatal("neutral API turn enabled Web UI worktree guidance")
 	}
-	s.checkWake(t, sid, withWorktree)
-	webTurn(false)
-	s.checkWake(t, sid, webUISurfacePrompt)
 }

@@ -82,7 +82,7 @@ func (s *Server) RunBackgroundWake(ctx context.Context, wake agent.Wake) (bool, 
 	defer func() { _ = bridge.FinishStream() }()
 	opts := wake.RunOpts()
 	opts.SkipTurnLock = true
-	opts.SurfaceSystemPrompt = httpSurfacePrompt(st.HTTPWakeProfile(), st.GetCWD())
+	applyHTTPSurface(opts, st.HTTPWakeProfile())
 	// Queued follow-ups share this admission and have no panel metadata either.
 	_, err = s.mgr.HandleSessionPromptWithSender(browser.WithoutPanelTab(ctx), wake.PromptParams(), bridge, opts)
 	return true, err

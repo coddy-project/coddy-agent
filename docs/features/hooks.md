@@ -190,7 +190,12 @@ JSON fields:
 - `SubagentStart`: `decision: "block"` with `reason` (or exit 2) refuses the spawn; the `spawn_agent` tool result reads `spawn of subagent "<name>" blocked by hook: <reason>` and no child session is created. `additionalContext` is prepended to the child's task prompt as `Hook context: ...`.
 - `SubagentStop`, `Notification`, `Question` and `TurnEnd` are observational: `systemMessage` and errors are reported, decisions are ignored. `Question` and `TurnEnd` are the notification sources - a hook that raises a desktop notification when the agent asks something or finishes its work should subscribe to those two and carry `"async": true` so it never delays the question or the turn.
 
-The **hook context block** is a `## Hook context` section. Session-level text from `SessionStart` and turn-level text from `UserPromptSubmit` are appended to the system prompt after the environment block (so a custom `prompts.dir` template carries them too). `FirstPrompt` text instead rides in the ephemeral `turn_context` block of every request in the first turn, after the stable history prefix. It enriches the first turn without changing the system prompt between turns, so it does not invalidate the provider's prompt cache. Turn-level text is not persisted; session-level text is.
+The **hook context block** is a `## Hook context` section. `SessionStart` text belongs to the
+session and is persisted. `UserPromptSubmit` text belongs to one turn. Coddy appends both to the
+system prompt after the environment block, including with a custom `prompts.dir` template. `FirstPrompt`
+text instead goes in ephemeral `turn_context` as user data during the first turn. It is not
+persisted or restored when HTTP resumes a saved permission prompt. It leaves the leading system
+prompt unchanged, but is part of the ordered Responses input and can prevent lossless replay. See [the turn context block](../contributing/react-agent.md#the-turn-context-block).
 
 Several matching hooks run one after another, in catalog order; each sees the input as rewritten by the previous one. Policy and audit hooks all run even after a deny, so an audit hook sees every call. `ToolExecute` is the exception: dispatch stops after the first `handled`, deny, block, stop or cancellation. Decisions merge with the most restrictive winning (`deny` > `ask` > `allow`); every `additionalContext` is kept in order. Texts a hook hands over are capped at `hooks.max_output_chars` characters (10,000) and truncated with a marker past it. Stdout and stderr are captured up to 256 KiB each; a JSON answer that runs past that limit is reported as cut, not as invalid.
 

@@ -503,7 +503,7 @@ func (a *Agent) Run(ctx context.Context, prompt []acp.ContentBlock) (turnStop st
 	// rendered once here and then frozen for the whole turn so the provider's
 	// prefix cache keeps the conversation behind it (buildSystemPromptParts).
 	sys := a.buildSystemPromptParts(mode, activeSkills, toolDefs)
-	messages := a.buildMessages(sys.Content)
+	messages := a.buildTurnMessages(sys)
 	// The hand-off belongs to this turn and to its continuation after a
 	// permission prompt, and to nothing after that.
 	defer a.releasePlanContext()
@@ -512,7 +512,7 @@ func (a *Agent) Run(ctx context.Context, prompt []acp.ContentBlock) (turnStop st
 	// first LLM call when the estimate crossed the auto-compaction threshold.
 	if a.maybeAutoCompact(ctx) {
 		sys = a.buildSystemPromptParts(mode, activeSkills, toolDefs)
-		messages = a.buildMessages(sys.Content)
+		messages = a.buildTurnMessages(sys)
 	}
 
 	maxTurns := a.turnCap()
@@ -1164,7 +1164,7 @@ func (a *Agent) runReActLoop(
 					toolDefs = defs
 					sys = a.buildSystemPromptParts(mode, activeSkills, toolDefs)
 					if len(messages) > 0 && messages[0].Role == llm.RoleSystem {
-						messages[0].Content = sys.Content
+						messages[0] = sys.message()
 					}
 				}
 			}
@@ -1182,7 +1182,7 @@ func (a *Agent) runReActLoop(
 		// re-rendered here as every template was before, and carries no block.
 		if sys.Volatile && len(messages) > 0 && messages[0].Role == llm.RoleSystem {
 			sys = a.buildSystemPromptParts(mode, activeSkills, toolDefs)
-			messages[0].Content = sys.Content
+			messages[0] = sys.message()
 		}
 		runtimeContext := a.buildTurnRuntimeContext(sys, ctx)
 		turnCtx := runtimeContext.legacy
@@ -1206,7 +1206,7 @@ func (a *Agent) runReActLoop(
 		compacted := (turn > 0 || switched) && a.maybeAutoCompact(ctx)
 		if compacted {
 			sys = a.buildSystemPromptParts(mode, activeSkills, toolDefs)
-			messages = a.buildMessages(sys.Content)
+			messages = a.buildTurnMessages(sys)
 			messages = restoreRecoveries(messages, standing)
 			runtimeContext = a.buildTurnRuntimeContext(sys, ctx)
 			turnCtx = runtimeContext.legacy
@@ -1669,7 +1669,7 @@ func (a *Agent) runReActLoop(
 				return string(acp.StopReasonRefused), loopAbortError(loopAbort)
 			}
 			loopNudges++
-			messages = a.buildMessages(sys.Content)
+			messages = a.buildTurnMessages(sys)
 			nudge := streamLoopNudge
 			if loopAbort == loopAbortReasoning {
 				nudge = reasoningLoopNudge
@@ -1935,7 +1935,7 @@ func (a *Agent) runReActLoop(
 					if a.recoverFromContextOverflow(ctx, streamErr, estimateAtSend) {
 						overflowCompacted = true
 						sys = a.buildSystemPromptParts(mode, activeSkills, toolDefs)
-						messages = restoreRecoveries(a.buildMessages(sys.Content), standing)
+						messages = restoreRecoveries(a.buildTurnMessages(sys), standing)
 						nextCallReason = "context_overflow_recovery"
 						retryAllowance = nil
 						continue
@@ -2345,7 +2345,7 @@ func (a *Agent) runReActLoop(
 		// from the transcript rather than dropped.
 		if toolEnv.ContextCompacted {
 			toolEnv.ContextCompacted = false
-			messages = a.buildMessages(sys.Content)
+			messages = a.buildTurnMessages(sys)
 			turnCtx = a.buildTurnContext(sys, ctx)
 			a.refreshContextBreakdown(sys, turnCtx)
 		}
@@ -2353,7 +2353,7 @@ func (a *Agent) runReActLoop(
 			activeSkills = FilterSkillsForContext(a.state.GetSkills(), contextFiles)
 			toolDefs = a.currentToolDefinitions(mode)
 			sys = a.buildSystemPromptParts(mode, activeSkills, toolDefs)
-			messages = a.buildMessages(sys.Content)
+			messages = a.buildTurnMessages(sys)
 			turnCtx = a.buildTurnContext(sys, ctx)
 			a.refreshContextBreakdown(sys, turnCtx)
 			toolEnv.WorkspaceChanged = false
@@ -2369,7 +2369,7 @@ func (a *Agent) runReActLoop(
 			if !sameToolNames(defs, toolDefs) {
 				sys = a.buildSystemPromptParts(mode, activeSkills, defs)
 				if len(messages) > 0 && messages[0].Role == llm.RoleSystem {
-					messages[0].Content = sys.Content
+					messages[0] = sys.message()
 				}
 			}
 			toolDefs = defs
@@ -3394,6 +3394,12 @@ func (a *Agent) inheritableToolDefinitions(mode string) []llm.ToolDefinition {
 		defs = filtered
 	}
 	return defs
+}
+
+func (a *Agent) buildTurnMessages(sys *systemPromptBuild) []llm.Message {
+	msgs := a.buildMessages(sys.Content)
+	msgs[0].DynamicSystem = sys.DynamicSystem
+	return msgs
 }
 
 // buildMessages constructs the message slice to send to the LLM.

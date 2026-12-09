@@ -36,8 +36,15 @@ func buildResponsesParams(model, effort string, decodeReasoning func(string) []j
 func buildResponsesRequest(model, effort string, decodeReasoning func(string) []json.RawMessage, messages []Message, tools []ToolDefinition, opts responsesWireOptions) (responses.ResponseNewParams, responsesReplayRequest) {
 	var instructions []string
 	for _, m := range messages {
-		if m.Role == RoleSystem && strings.TrimSpace(m.Content) != "" {
-			instructions = append(instructions, m.Content)
+		if m.Role != RoleSystem {
+			continue
+		}
+		text := m.Content
+		if opts.dynamicInstructions && m.DynamicSystem != "" {
+			text = m.DynamicSystem
+		}
+		if strings.TrimSpace(text) != "" {
+			instructions = append(instructions, text)
 		}
 	}
 	params := responses.ResponseNewParams{Model: shared.ResponsesModel(model), Store: openai.Bool(false)}

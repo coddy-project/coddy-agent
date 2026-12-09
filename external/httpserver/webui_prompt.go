@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"strings"
 
-	"github.com/EvilFreelancer/coddy-agent/internal/gitws"
 	"github.com/EvilFreelancer/coddy-agent/internal/session"
 )
 
@@ -39,9 +38,6 @@ const webUISurfacePrompt = "## Answering in the Coddy web UI\n\n" +
 	"- The reader can switch every picture back to its source, copy it and download it, so the source does not need repeating in prose.\n\n" +
 	"None of this is visible to the person, and nothing about it belongs in the answer itself."
 
-const webUIWorktreePrompt = "## Working in a git worktree\n\n" +
-	"The web UI's Worktree option is active. Do all implementation work in a dedicated git worktree on a separate feature branch. If the session is not already in that worktree, call `worktree_open` with the feature branch before editing. Do not create or switch branches in the main checkout. Creating and switching branches there is allowed only when the checkbox is off."
-
 // httpWakeProfileFromMetadata accepts only the bundled UI's rendering profile.
 // An absent, unknown or malformed surface selects the neutral API profile.
 func httpWakeProfileFromMetadata(raw json.RawMessage) session.HTTPWakeProfile {
@@ -55,37 +51,24 @@ func httpWakeProfileFromMetadata(raw json.RawMessage) session.HTTPWakeProfile {
 	return session.HTTPWakeProfile{}
 }
 
-func httpSurfacePrompt(profile session.HTTPWakeProfile, cwd string) string {
-	if !profile.WebUI {
-		return ""
+func applyHTTPSurface(opts *session.PromptRunOpts, profile session.HTTPWakeProfile) {
+	if profile.WebUI {
+		opts.SurfaceSystemPrompt = webUISurfacePrompt
+		opts.SurfaceWorktree = profile.Worktree
 	}
-	// The workspace can move after the user turn, and the built-in Git
-	// backend cannot open a worktree. The preference grants no capability.
-	if profile.Worktree && cwd != "" {
-		canUseWorktree := false
-		if gitws.GitAvailable() {
-			canUseWorktree = gitws.IsRepo(cwd)
-		} else {
-			info := gitws.Describe(cwd)
-			canUseWorktree = info.IsGitRepo && info.IsWorktree
-		}
-		if canUseWorktree {
-			return webUISurfacePrompt + "\n\n" + webUIWorktreePrompt
-		}
-	}
-	return webUISurfacePrompt
 }
 
-func httpPromptRunOpts(raw json.RawMessage, cwd string) *session.PromptRunOpts {
+func httpPromptRunOpts(raw json.RawMessage) *session.PromptRunOpts {
 	profile := httpWakeProfileFromMetadata(raw)
-	return &session.PromptRunOpts{
-		SkipTurnLock:        true,
-		StatisticsSource:    statisticsSourceFromHTTP(raw),
-		SurfaceSystemPrompt: httpSurfacePrompt(profile, cwd),
-		HTTPWakeProfile:     &profile,
-		Lang:                langFromHTTP(raw),
-		ImageGeneration:     imageGenerationFromHTTP(raw),
+	opts := &session.PromptRunOpts{
+		SkipTurnLock:     true,
+		StatisticsSource: statisticsSourceFromHTTP(raw),
+		HTTPWakeProfile:  &profile,
+		Lang:             langFromHTTP(raw),
+		ImageGeneration:  imageGenerationFromHTTP(raw),
 	}
+	applyHTTPSurface(opts, profile)
+	return opts
 }
 
 // langFromHTTP is the language a request's metadata names for the turn
