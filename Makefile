@@ -265,6 +265,10 @@ models-catalog-check:
 # docs/nav.yaml, the embedded config schema and the --help output of a full-tag
 # binary. docs-check regenerates into memory and fails on drift, on a page missing
 # from nav.yaml, on a broken relative link or anchor, and on an asset nothing uses.
+# The generator runs CLI help against a temporary home. Do not let an
+# inherited override redirect those commands to the operator's YAML.
+docs docs-check: override export CODDY_CONFIG :=
+
 docs:
 	$(MAKE) build TAGS="$(FULL_TAGS)"
 	go run ./cmd/docsgen -write -coddy $(BINARY) -tags "$(FULL_TAGS_CSV)"
@@ -338,6 +342,9 @@ test-opencode-rules:
 # not run that optional exhaustive matrix. Locally, reach for a single
 # combination with `go test -tags=<set> ./...`.
 FULL_TAGS_CSV := $(subst $(space),$(comma),$(strip $(FULL_TAGS)))
+
+# Do not let test recipes (including prerequisites) select the operator's YAML.
+test test-matrix test-race test-cache test-perf ui-test test-agent-rules test-opencode-rules: override export CODDY_CONFIG :=
 
 # Every tagged combination available to the optional local test matrix,
 # comma-joined. The untagged build is implied and runs first; the last entry
