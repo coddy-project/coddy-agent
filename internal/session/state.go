@@ -1897,8 +1897,8 @@ func (s *State) ClearPendingPlanContext() {
 	}
 }
 
-// HTTPWakeProfile is the server-owned rendering profile of the last admitted
-// HTTP agent turn. It records no request text, browser context or permissions.
+// HTTPWakeProfile is the server-owned rendering profile of the last HTTP operator
+// turn that reached the model. It records no request text, browser context or permissions.
 // A zero value also represents a bundle written before profiles were saved.
 type HTTPWakeProfile struct {
 	WebUI    bool `json:"webUI,omitempty"`
@@ -1918,12 +1918,32 @@ func (s *State) setHTTPWakeProfile(profile HTTPWakeProfile) {
 	s.httpWakeProfile = profile
 }
 
-// rememberHTTPWakeProfile runs under the prompt turn lock. The regular turn
-// writes the profile with its messages and activity.
-func (s *State) rememberHTTPWakeProfile(profile *HTTPWakeProfile) {
-	if profile != nil {
-		s.setHTTPWakeProfile(*profile)
+type httpWakeProfileKey struct{}
+
+type pendingHTTPWakeProfile struct {
+	state  *State
+	commit func()
+}
+
+func withHTTPWakeProfile(ctx context.Context, st *State, profile *HTTPWakeProfile) context.Context {
+	if profile == nil {
+		return ctx
 	}
+	value := *profile
+	return context.WithValue(ctx, httpWakeProfileKey{}, pendingHTTPWakeProfile{
+		state:  st,
+		commit: sync.OnceFunc(func() { st.setHTTPWakeProfile(value) }),
+	})
+}
+
+// HTTPModelTurnRecorder returns the turn-scoped callback to run when the
+// main model request is dispatched. The turn saves the profile with its
+// messages and activity before releasing the lock.
+func (s *State) HTTPModelTurnRecorder(ctx context.Context) func() {
+	if pending, ok := ctx.Value(httpWakeProfileKey{}).(pendingHTTPWakeProfile); ok && pending.state == s {
+		return pending.commit
+	}
+	return nil
 }
 
 // SetSurfaceSystemPrompt records the system prompt block the surface running

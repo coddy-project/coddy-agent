@@ -185,7 +185,7 @@ func (t *opencodeHeaderTransport) credential(ctx context.Context) (opencodeWireC
 	if t.authPath == "" {
 		return opencodeWireCredential{key: t.apiKey}, nil
 	}
-	key, org, err := openCodeCredential(ctx, t.apiKey, t.authPath, t.accountClient)
+	key, org, err := openCodeCredential(withoutModelRequestDispatch(ctx), t.apiKey, t.authPath, t.accountClient)
 	return opencodeWireCredential{key, org}, err
 }
 

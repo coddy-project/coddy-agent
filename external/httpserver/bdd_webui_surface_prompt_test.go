@@ -61,6 +61,9 @@ func newSurfacePromptStand(t *testing.T) *surfacePromptStand {
 		})
 		stand.lastSid = st.ID
 		stand.mu.Unlock()
+		if record := st.HTTPModelTurnRecorder(ctx); record != nil {
+			record()
+		}
 		st.AddMessage(llm.Message{Role: llm.RoleAssistant, Content: "stub"})
 		return string(acp.StopReasonEndTurn), nil
 	}

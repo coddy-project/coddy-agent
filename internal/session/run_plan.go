@@ -20,7 +20,7 @@ func (m *Manager) RunPlan(ctx context.Context, sessionID, slug string, sender ac
 }
 
 // RunHTTPPlan runs a plan from the HTTP plan route, which has no surface
-// metadata. A plan that reaches the agent establishes the neutral profile.
+// metadata. A plan that reaches the model establishes the neutral profile.
 func (m *Manager) RunHTTPPlan(ctx context.Context, sessionID, slug string, sender acp.UpdateSender) (*acp.SessionPromptResult, error) {
 	return m.runPlan(ctx, sessionID, slug, sender, &HTTPWakeProfile{})
 }
@@ -123,9 +123,8 @@ func (m *Manager) runPlanAdmitted(ctx context.Context, sessionID, slug string, s
 	if err != nil {
 		return nil, err
 	}
-	state.rememberHTTPWakeProfile(profile)
 	MarkTurnRan(ctx)
-	stopReason, err := m.runSupervisedTurn(ctx, state, hydrated, sender, nil)
+	stopReason, err := m.runSupervisedTurn(ctx, state, hydrated, sender, &PromptRunOpts{HTTPWakeProfile: profile})
 	if err != nil {
 		if errors.Is(err, context.Canceled) {
 			outcome = ActivityOutcomeCanceled

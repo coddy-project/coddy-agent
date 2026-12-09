@@ -194,7 +194,9 @@ func TestACPProviderStreamsTheAgentsAnswer(t *testing.T) {
 	}}})
 	var text, reasoning strings.Builder
 	tools := map[string]AgentToolCall{}
-	resp, err := newACPTestProvider(t, in).Stream(conversation(t, "s1"), sys(u("hi")), nil, func(c StreamChunk) {
+	dispatched := false
+	ctx := WithModelRequestDispatch(conversation(t, "s1"), func() { dispatched = true })
+	resp, err := newACPTestProvider(t, in).Stream(ctx, sys(u("hi")), nil, func(c StreamChunk) {
 		text.WriteString(c.TextDelta)
 		reasoning.WriteString(c.ReasoningDelta)
 		if c.AgentTool != nil {
@@ -203,6 +205,9 @@ func TestACPProviderStreamsTheAgentsAnswer(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if !dispatched {
+		t.Fatal("ACP prompt write was not recorded")
 	}
 	if resp.Content != "Hello world" || text.String() != "Hello world" || resp.StopReason != "end_turn" {
 		t.Fatalf("content = %q, streamed %q, stop %q", resp.Content, text.String(), resp.StopReason)
@@ -1817,10 +1822,15 @@ func TestACPProviderBoundsAWriteTheAgentNeverReads(t *testing.T) {
 	t.Cleanup(func() { acpWriteTimeout = old })
 	in, _ := acpRow(t, acptest.Script{DeafAfterNew: true})
 	start := time.Now()
-	_, err := newACPTestProvider(t, in).Stream(conversation(t, "s1"), sys(u(strings.Repeat("x", 1<<20))), nil, nil)
+	dispatched := false
+	ctx := WithModelRequestDispatch(conversation(t, "s1"), func() { dispatched = true })
+	_, err := newACPTestProvider(t, in).Stream(ctx, sys(u(strings.Repeat("x", 1<<20))), nil, nil)
 	var acpErr *ACPError
 	if !errors.As(err, &acpErr) || acpErr.Kind != ACPErrorExited {
 		t.Fatalf("err = %v, want the agent retired", err)
+	}
+	if dispatched {
+		t.Fatal("failed ACP prompt write was recorded as dispatched")
 	}
 	if d := time.Since(start); d > 10*time.Second {
 		t.Fatalf("the write took %v past its bound", d)

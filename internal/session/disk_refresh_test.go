@@ -29,11 +29,14 @@ func newTwoProcesses(t *testing.T) *twoProcesses {
 	t.Helper()
 	p := &twoProcesses{root: t.TempDir(), cwd: t.TempDir(), seen: map[string]int{}}
 	runner := func(name string) session.AgentRunner {
-		return func(_ context.Context, st *session.State, prompt []acp.ContentBlock, _ acp.UpdateSender) (string, error) {
+		return func(ctx context.Context, st *session.State, prompt []acp.ContentBlock, _ acp.UpdateSender) (string, error) {
 			text := prompt[0].Text
 			p.mu.Lock()
 			p.seen[text] = len(st.GetMessages())
 			p.mu.Unlock()
+			if record := st.HTTPModelTurnRecorder(ctx); record != nil {
+				record()
+			}
 			st.AddMessage(llm.Message{Role: llm.RoleUser, Content: text})
 			st.AddMessage(llm.Message{Role: llm.RoleAssistant, Content: name + ": " + text})
 			return string(acp.StopReasonEndTurn), nil

@@ -140,6 +140,45 @@ func TestTurnBoundaryAnswersAFollowUpTheLoopNeverSaw(t *testing.T) {
 	}
 }
 
+func TestHTTPWakeProfileDoesNotFollowAQueuedPrompt(t *testing.T) {
+	var mgr *session.Manager
+	var sid string
+	var ranQueued bool
+	mgr, sid = newQueueManagerWith(t, func(ctx context.Context, st *session.State, prompt []acp.ContentBlock, _ acp.UpdateSender) (string, error) {
+		switch prompt[0].Text {
+		case "/extension-notice":
+			if _, _, err := mgr.EnqueueTurnMessageWithMode(sid, "queued prompt", session.QueueModeAfterTurn, nil); err != nil {
+				return "", err
+			}
+		case "queued prompt":
+			ranQueued = true
+			fallthrough
+		default:
+			if record := st.HTTPModelTurnRecorder(ctx); record != nil {
+				record()
+			}
+		}
+		return string(acp.StopReasonEndTurn), nil
+	})
+	post := func(text string, profile session.HTTPWakeProfile) {
+		t.Helper()
+		if _, err := mgr.HandleSessionPromptWithSender(t.Context(), acp.SessionPromptParams{
+			SessionID: sid, Prompt: []acp.ContentBlock{{Type: acp.ContentTypeText, Text: text}},
+		}, noopSender{}, &session.PromptRunOpts{HTTPWakeProfile: &profile}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	web := session.HTTPWakeProfile{WebUI: true, Worktree: true}
+	post("web prompt", web)
+	post("/extension-notice", session.HTTPWakeProfile{})
+	if !ranQueued {
+		t.Fatal("queued prompt did not run")
+	}
+	if got := mgr.SessionByID(sid).HTTPWakeProfile(); got != web {
+		t.Fatalf("HTTP wake profile after queued prompt = %+v, want %+v", got, web)
+	}
+}
+
 func TestAfterTurnMessagesRunOneAtATime(t *testing.T) {
 	r := &queueRunner{}
 	var mgr *session.Manager

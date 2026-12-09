@@ -3,6 +3,7 @@
 package httpserver
 
 import (
+	"archive/zip"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -25,6 +26,7 @@ import (
 	"github.com/EvilFreelancer/coddy-agent/internal/agent"
 	"github.com/EvilFreelancer/coddy-agent/internal/bgtask"
 	"github.com/EvilFreelancer/coddy-agent/internal/config"
+	"github.com/EvilFreelancer/coddy-agent/internal/extensions"
 	"github.com/EvilFreelancer/coddy-agent/internal/gitws"
 	"github.com/EvilFreelancer/coddy-agent/internal/gitws/gitwstest"
 	"github.com/EvilFreelancer/coddy-agent/internal/session"
@@ -139,8 +141,8 @@ func (s *responsesReplayStand) serveBackend(w http.ResponseWriter, r *http.Reque
 			args := fmt.Sprintf(`{"path":%q}`, s.worktree)
 			output[3] = fmt.Sprintf(`{"type":"function_call","id":"fc_open","call_id":"call_open","name":"worktree_open","arguments":%q,"status":"completed"}`, args)
 		}
-	case 2, 3, 4:
-		text = []string{"The marker is ready.", "The background task finished.", "I wrote the original marker."}[step-2]
+	case 2, 3, 4, 5:
+		text = []string{"The marker is ready.", "The background task finished.", "I wrote the original marker.", "The next task finished."}[step-2]
 		output = []string{fmt.Sprintf(`{"type":"message","id":"msg_step_%d","role":"assistant","status":"completed","phase":"final_answer","content":[{"type":"output_text","text":%q,"annotations":[]}]}`, step, text)}
 	default:
 		http.Error(w, "unexpected extra model request", http.StatusBadRequest)
@@ -162,12 +164,17 @@ func (s *responsesReplayStand) serveBackend(w http.ResponseWriter, r *http.Reque
 }
 
 func (s *responsesReplayStand) prompt(ctx context.Context, text, answer string) error {
+	metadata := ""
+	if s.worktree != "" {
+		metadata = fmt.Sprintf(`,"metadata":{"surface":"webui","worktree":%t}`, s.sid == "")
+	}
+	return s.promptWithMetadata(ctx, text, answer, metadata)
+}
+
+func (s *responsesReplayStand) promptWithMetadata(ctx context.Context, text, answer, metadata string) error {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	body := fmt.Sprintf(`{"model":"agent","input":%q}`, text)
-	if s.worktree != "" {
-		body = fmt.Sprintf(`{"model":"agent","input":%q,"metadata":{"surface":"webui","worktree":%t}}`, text, s.sid == "")
-	}
+	body := fmt.Sprintf(`{"model":"agent","input":%q%s}`, text, metadata)
 	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/responses", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	if s.sid != "" {
@@ -358,6 +365,126 @@ func (s *responsesReplayStand) checkWorktreeReplay() error {
 	return s.checkLaterTurns()
 }
 
+func (s *responsesReplayStand) installWakeCommands() error {
+	wasm, err := os.ReadFile(filepath.Join("..", "..", "internal", "extensions", "testdata", "echo.wasm"))
+	if err != nil {
+		return err
+	}
+	const original = `{"content":"hello from wasm","data":{"ok":true}}`
+	if !bytes.Contains(wasm, []byte(original)) {
+		return fmt.Errorf("command fixture response not found")
+	}
+	store := extensions.NewStore(s.cfg.Paths.Home)
+	for _, cmd := range []struct{ name, response string }{
+		{"wake-notice", `{"message":"Extension notice"}`},
+		{"wake-prompt", `{"prompt":"Prompt from extension"}`},
+	} {
+		var archive bytes.Buffer
+		writer := zip.NewWriter(&archive)
+		manifest := fmt.Sprintf(`{"api":2,"id":%q,"name":%q,"version":"1","backend":{"type":"wazero","entry":"backend.wasm","abi":1},"contributes":{"commands":[{"name":%q}]}}`, cmd.name, cmd.name, cmd.name+"-run")
+		for name, data := range map[string][]byte{
+			"manifest.json": []byte(manifest),
+			"backend.wasm":  bytes.Replace(wasm, []byte(original), []byte(cmd.response+strings.Repeat(" ", len(original)-len(cmd.response))), 1),
+		} {
+			file, err := writer.Create(name)
+			if err != nil {
+				return err
+			}
+			if _, err := file.Write(data); err != nil {
+				return err
+			}
+		}
+		if err := writer.Close(); err != nil {
+			return err
+		}
+		entry, err := store.Install(archive.Bytes())
+		if err != nil {
+			return err
+		}
+		if _, err := store.SetEnabled(entry.ID, entry.SHA256, true); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *responsesReplayStand) checkWakeCommandProfile(req replayWireRequest, webUI bool) error {
+	cwdJSON, err := json.Marshal(s.worktree)
+	if err != nil {
+		return err
+	}
+	if len(req.Input) == 0 || bytes.Contains(req.Input[0], []byte("## Answering in the Coddy web UI")) != webUI {
+		return fmt.Errorf("leading provider input did not use the expected Web UI profile (%t)", webUI)
+	}
+	if !strings.Contains(req.Instructions, `"current_directory":`+string(cwdJSON)) ||
+		!strings.Contains(req.Instructions, "This session is in a linked git worktree") ||
+		strings.Contains(req.Instructions, "## Working in a git worktree") != webUI ||
+		bytes.Contains(req.Input[0], []byte("## Working in a git worktree")) {
+		return fmt.Errorf("unexpected provider instructions for Web UI profile %t: %q", webUI, req.Instructions)
+	}
+	return nil
+}
+
+func TestHTTPWakeProfileSurvivesExtensionPromptBeforeDispatch(t *testing.T) {
+	for _, failure := range []string{"missing credentials", "TLS handshake"} {
+		t.Run(failure, func(t *testing.T) {
+			s := newResponsesReplayStand(t, false)
+			provider := config.ProviderConfig{Name: "before-dispatch", Proxy: "none", UsageLimitsPanel: new(bool)}
+			switch failure {
+			case "missing credentials":
+				t.Setenv("CODEX_HOME", t.TempDir())
+				t.Setenv("CODDY_CODEX_BASE_URL", s.cfg.Providers[0].APIBase)
+				provider.Type = "codex"
+			case "TLS handshake":
+				backend := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+					t.Error("an HTTP request passed verification for the untrusted test certificate")
+					http.Error(w, "unexpected model request", http.StatusBadRequest)
+				}))
+				t.Cleanup(backend.Close)
+				provider.Type = "openai"
+				provider.APIBase = backend.URL + "/v1"
+				provider.APIKey = "fixture-key"
+			}
+			s.cfg.Providers = append(s.cfg.Providers, provider)
+			s.cfg.Models = append(s.cfg.Models, config.ModelEntry{Model: "before-dispatch/gpt-5.6", MaxTokens: 4096, MaxContextTokens: 128000})
+			if err := s.installWakeCommands(); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.promptWithMetadata(t.Context(), replayWritePrompt, "The marker is ready.", `,"metadata":{"surface":"webui","worktree":true}`); err != nil {
+				t.Fatal(err)
+			}
+			err := s.promptWithMetadata(t.Context(), "/wake-prompt-run", "unused", `,"metadata":{"model":"before-dispatch/gpt-5.6"}`)
+			if err == nil || !strings.Contains(err.Error(), "HTTP 500") {
+				t.Fatalf("extension should fail before dispatch, got %v", err)
+			}
+			if _, err := s.captured(2); err != nil {
+				t.Fatal(err)
+			}
+			model := s.cfg.Agent.Model
+			if _, err := s.mgr.ApplySessionSettings(t.Context(), s.sid, session.SettingsChange{Model: &model}); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(s.markerPath(), []byte(replayReplacement), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.wakeAfterReload(t); err != nil {
+				t.Fatal(err)
+			}
+			want := session.HTTPWakeProfile{WebUI: true, Worktree: true}
+			if got := s.mgr.SessionByID(s.sid).HTTPWakeProfile(); got != want {
+				t.Fatalf("HTTP wake profile after pre-dispatch failure = %+v, want %+v", got, want)
+			}
+			requests, err := s.captured(3)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(requests[2].Input) == 0 || !bytes.Contains(requests[2].Input[0], []byte("## Answering in the Coddy web UI")) {
+				t.Fatal("background wake lost the Web UI rendering guidance")
+			}
+		})
+	}
+}
+
 // Exact replay in this scenario needs a plain fixture path so the existing
 // Git metadata routing does not append an untrusted, request-only input item.
 var plainReplayFixturePath = regexp.MustCompile(`^(?:[A-Za-z]:)?[A-Za-z0-9._/-]+$`)
@@ -387,6 +514,40 @@ func TestPromptCacheResponsesReplayFeature(t *testing.T) {
 			ctx.Step(`^the session is unloaded and a completed background task wakes it$`, func() error { return s.wakeAfterReload(t) })
 			ctx.Step(`^the user sends a follow-up$`, func() error { return s.prompt(t.Context(), replayNextPrompt, "I wrote the original marker.") })
 			ctx.Step(`^both turns preserve the same provider input prefix without running the tool again$`, func() error { return s.checkLaterTurns() })
+			ctx.Step(`^installed extension commands that return a notice and a prompt$`, func() error { return s.installWakeCommands() })
+			ctx.Step(`^the neutral HTTP client runs the notice command$`, func() error {
+				if err := s.promptWithMetadata(t.Context(), "/wake-notice-run", "Extension notice", ""); err != nil {
+					return err
+				}
+				_, err := s.captured(2)
+				return err
+			})
+			ctx.Step(`^the wake keeps the Web UI profile and Worktree preference$`, func() error {
+				requests, err := s.captured(3)
+				if err != nil {
+					return err
+				}
+				return s.checkWakeCommandProfile(requests[2], true)
+			})
+			ctx.Step(`^the neutral HTTP client runs the prompt command$`, func() error {
+				return s.promptWithMetadata(t.Context(), "/wake-prompt-run", "I wrote the original marker.", "")
+			})
+			ctx.Step(`^the prompt command and wake use the neutral profile while staying in the linked checkout$`, func() error {
+				requests, err := s.captured(5)
+				if err != nil {
+					return err
+				}
+				input := requests[3].Input
+				if len(input) == 0 || !bytes.Contains(input[len(input)-1], []byte("Prompt from extension")) {
+					return fmt.Errorf("the extension prompt did not reach the provider")
+				}
+				for _, req := range requests[3:] {
+					if err := s.checkWakeCommandProfile(req, false); err != nil {
+						return err
+					}
+				}
+				return nil
+			})
 		},
 		Options: &godog.Options{Format: "pretty", Paths: []string{"../../features/prompt_cache_responses_replay.feature"}, TestingT: t},
 	}

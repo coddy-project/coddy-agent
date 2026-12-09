@@ -1455,6 +1455,9 @@ func (a *Agent) runReActLoop(
 		} else {
 			cacheDiag.BreakSequence("route_not_observed")
 		}
+		if st := sessionStatePtr(a.state); st != nil {
+			providerCtx = llm.WithModelRequestDispatch(providerCtx, st.HTTPModelTurnRecorder(ctx))
+		}
 		response, streamErr = transport.provider.Stream(providerCtx, sendMessages, toolDefs, func(chunk llm.StreamChunk) {
 			if streamCtx.Err() != nil {
 				return

@@ -140,7 +140,7 @@ func (p *codexProvider) wireSessionID(cred codexCredential) (string, bool) {
 // apiClient builds an OpenAI client authenticated with a fresh Codex
 // credential and the headers the Codex backend expects.
 func (p *codexProvider) apiClient(ctx context.Context) (openai.Client, string, error) {
-	cred, err := p.auth.Credential(ctx)
+	cred, err := p.auth.Credential(withoutModelRequestDispatch(ctx))
 	if err != nil {
 		return openai.Client{}, "", err
 	}

@@ -81,14 +81,15 @@ func (p *devinProvider) Stream(ctx context.Context, messages []Message, tools []
 	if err != nil {
 		return nil, err
 	}
-	jwt, err := devinJWTFor(ctx, p.hc, cred)
+	preflight := withoutModelRequestDispatch(ctx)
+	jwt, err := devinJWTFor(preflight, p.hc, cred)
 	if err != nil {
 		return nil, err
 	}
 	// The catalog turns a family and a level into the uid to send. Without
 	// it a family id would go out as written and come back as the server's
 	// opaque refusal, so its own error (retried when transient) is clearer.
-	cat, err := devinCatalogFor(ctx, p.hc, cred)
+	cat, err := devinCatalogFor(preflight, p.hc, cred)
 	if err != nil {
 		return nil, err
 	}

@@ -451,6 +451,30 @@ func neuralDeepEffectiveKey(explicit, authPath string) string {
 	return key
 }
 
+type modelRequestDispatchKey struct{}
+
+// WithModelRequestDispatch observes dispatch of the main conversation request,
+// not provider preparation such as credential refresh or model discovery.
+// A provider may dispatch more than once when it retries the request.
+func WithModelRequestDispatch(ctx context.Context, dispatch func()) context.Context {
+	if dispatch == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, modelRequestDispatchKey{}, dispatch)
+}
+
+func withoutModelRequestDispatch(ctx context.Context) context.Context {
+	if modelRequestDispatch(ctx) != nil {
+		return context.WithValue(ctx, modelRequestDispatchKey{}, (func())(nil))
+	}
+	return ctx
+}
+
+func modelRequestDispatch(ctx context.Context) func() {
+	dispatch, _ := ctx.Value(modelRequestDispatchKey{}).(func())
+	return dispatch
+}
+
 // NewProvider creates the appropriate Provider from a model definition.
 func NewProvider(p ProviderInput) (Provider, error) {
 	// Never the SDK default client: the shared transport carries the HTTP/2

@@ -21,7 +21,8 @@ import (
 // (docs/surfaces/web-ui.md, "Diagrams and formulas"). Without being told, a
 // model reaches for an ASCII drawing or a table where a diagram would do.
 //
-// An HTTP wake rebuilds this block from the last HTTP agent turn's profile.
+// An HTTP wake rebuilds this block from the last HTTP operator turn that
+// sent a main model request.
 // A turn from another surface on the same session carries a different prompt
 // prefix and cannot reuse this one's cached prefix: the deliberate cost of
 // letting each surface speak for itself.

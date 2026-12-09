@@ -16,3 +16,14 @@ Feature: Lossless Responses API replay across agent turns
     And the session is unloaded and a completed background task wakes it
     And the user sends a follow-up
     Then the workspace changes without changing the provider input prefix or losing ordered replay
+
+  Scenario: Only an extension command that runs the model changes the HTTP wake profile
+    Given a Coddy HTTP session in a repository with an existing worktree
+    And installed extension commands that return a notice and a prompt
+    When the user enables Worktree and the agent opens the linked checkout
+    And the neutral HTTP client runs the notice command
+    And the session is unloaded and a completed background task wakes it
+    Then the wake keeps the Web UI profile and Worktree preference
+    When the neutral HTTP client runs the prompt command
+    And the session is unloaded and a completed background task wakes it
+    Then the prompt command and wake use the neutral profile while staying in the linked checkout

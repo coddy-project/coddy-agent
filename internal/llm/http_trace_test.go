@@ -339,20 +339,24 @@ func TestHTTPTraceWriteOutcomes(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		writes []error
+		sent   bool
 	}{
+		{name: "no connection"},
 		{name: "failed write", writes: []error{writeErr}},
-		{name: "retry succeeds", writes: []error{writeErr, nil}},
-		{name: "later failure preserves successful write", writes: []error{nil, writeErr}},
-		{name: "multiple successful writes", writes: []error{nil, nil}},
+		{name: "retry succeeds", writes: []error{writeErr, nil}, sent: true},
+		{name: "later failure preserves successful write", writes: []error{nil, writeErr}, sent: true},
+		{name: "multiple successful writes", writes: []error{nil, nil}, sent: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx, trace := WithHTTPTrace(context.Background())
 			ctx = withSDKPreparation(ctx)
 			var observed []error
+			dispatched := false
+			ctx = WithModelRequestDispatch(ctx, func() { dispatched = true })
 			ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
 				WroteRequest: func(info httptrace.WroteRequestInfo) { observed = append(observed, info.Err) },
 			})
-			rt := &httpTraceTransport{inner: diagnosticRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+			rt := &httpTraceTransport{modelRequests: true, inner: diagnosticRoundTripFunc(func(r *http.Request) (*http.Response, error) {
 				callbacks := httptrace.ContextClientTrace(r.Context())
 				initial := trace.Snapshot()
 				if initial.TotalRequests != 1 || initial.Requests[0].SDKPrepareMS == nil {
@@ -388,6 +392,9 @@ func TestHTTPTraceWriteOutcomes(t *testing.T) {
 			}
 			if _, err := rt.RoundTrip(req); err != writeErr {
 				t.Fatal(err)
+			}
+			if dispatched != tc.sent {
+				t.Fatalf("recorded dispatch = %t, want %t", dispatched, tc.sent)
 			}
 			if !reflect.DeepEqual(observed, tc.writes) {
 				t.Fatalf("original callbacks = %v, want %v", observed, tc.writes)

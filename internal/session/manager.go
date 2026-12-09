@@ -31,6 +31,7 @@ import (
 // AgentRunner is a function that runs the ReAct loop for a prompt turn.
 // It is provided at Manager construction time to avoid circular imports.
 // sender is used for session updates and permission prompts (ACP server or HTTP bridge).
+// The runner uses State.HTTPModelTurnRecorder to record dispatch of a main model request.
 type AgentRunner func(ctx context.Context, state *State, prompt []acp.ContentBlock, sender acp.UpdateSender) (string, error)
 
 // Manager handles all active sessions and implements acp.Handler.
@@ -1623,8 +1624,8 @@ type PromptRunOpts struct {
 	SurfaceSystemPrompt string
 	// SurfaceWorktree requests host-authored worktree guidance for this turn.
 	SurfaceWorktree bool
-	// HTTPWakeProfile, when non-nil, records an HTTP operator turn's stable
-	// profile for later wakes. A non-nil zero value clears an old profile.
+	// HTTPWakeProfile, when non-nil, is the profile for later wakes if
+	// the HTTP operator turn reaches the model. A non-nil zero value clears an old profile.
 	HTTPWakeProfile *HTTPWakeProfile
 	// SurfaceTurnContext is what the surface running this turn wants the
 	// model to know that moves from turn to turn: a section of the turn
@@ -1727,7 +1728,7 @@ func admissionFor(opts *PromptRunOpts) turnAdmission {
 }
 
 func (opts *PromptRunOpts) httpProfile() *HTTPWakeProfile {
-	if opts == nil || opts.subagentTurn || opts.BackgroundWake != nil || opts.goalKickoff != nil {
+	if opts == nil || opts.NonUserPrompt || opts.subagentTurn || opts.BackgroundWake != nil || opts.goalKickoff != nil {
 		return nil
 	}
 	return opts.HTTPWakeProfile
