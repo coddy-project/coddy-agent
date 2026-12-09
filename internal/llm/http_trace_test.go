@@ -337,15 +337,17 @@ func TestHTTPTraceJSON(t *testing.T) {
 func TestHTTPTraceWriteOutcomes(t *testing.T) {
 	writeErr := errors.New("write failed")
 	for _, tc := range []struct {
-		name   string
-		writes []error
-		sent   bool
+		name      string
+		writes    []error
+		responded bool
 	}{
 		{name: "no connection"},
 		{name: "failed write", writes: []error{writeErr}},
-		{name: "retry succeeds", writes: []error{writeErr, nil}, sent: true},
-		{name: "later failure preserves successful write", writes: []error{nil, writeErr}, sent: true},
-		{name: "multiple successful writes", writes: []error{nil, nil}, sent: true},
+		{name: "retry succeeds", writes: []error{writeErr, nil}},
+		{name: "later failure preserves successful write", writes: []error{nil, writeErr}},
+		{name: "buffered write followed by failed flush", writes: []error{nil}},
+		{name: "multiple successful writes", writes: []error{nil, nil}},
+		{name: "provider rejects sent request", writes: []error{nil}, responded: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx, trace := WithHTTPTrace(context.Background())
@@ -384,17 +386,20 @@ func TestHTTPTraceWriteOutcomes(t *testing.T) {
 						t.Fatalf("failed write recorded completion: got %v, want %v", timing.WroteRequestMS, successfulWrite)
 					}
 				}
+				if tc.responded {
+					return &http.Response{StatusCode: http.StatusTooManyRequests}, nil
+				}
 				return nil, writeErr
 			})}
 			req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://unused.invalid", nil)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := rt.RoundTrip(req); err != writeErr {
-				t.Fatal(err)
+			if resp, err := rt.RoundTrip(req); (resp != nil) != tc.responded || (err == nil) != tc.responded {
+				t.Fatalf("unexpected result: response %v, error %v", resp, err)
 			}
-			if dispatched != tc.sent {
-				t.Fatalf("recorded dispatch = %t, want %t", dispatched, tc.sent)
+			if dispatched != tc.responded {
+				t.Fatalf("recorded dispatch = %t, want %t", dispatched, tc.responded)
 			}
 			if !reflect.DeepEqual(observed, tc.writes) {
 				t.Fatalf("original callbacks = %v, want %v", observed, tc.writes)

@@ -106,27 +106,19 @@ func (t *httpTraceTransport) CloseIdleConnections() {
 	}
 }
 
-func (t *httpTraceTransport) RoundTrip(req *http.Request) (resp *http.Response, err error) {
-	if t.modelRequests {
+func (t *httpTraceTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	resp, err := t.roundTrip(req)
+	// WroteRequest can run before HTTP/1.1 flushes its buffered writer.
+	// Require a response, even an error status, as evidence of delivery.
+	if resp != nil && t.modelRequests {
 		if dispatch := modelRequestDispatch(req.Context()); dispatch != nil {
-			var written atomic.Bool
-			ctx := httptrace.WithClientTrace(req.Context(), &httptrace.ClientTrace{
-				WroteRequest: func(info httptrace.WroteRequestInfo) {
-					if info.Err == nil {
-						written.Store(true)
-					}
-				},
-			})
-			req = req.WithContext(ctx)
-			// Write hooks can run on a transport goroutine. Commit on the
-			// caller's return path, while the turn still holds its lock.
-			defer func() {
-				if written.Load() || resp != nil {
-					dispatch()
-				}
-			}()
+			dispatch()
 		}
 	}
+	return resp, err
+}
+
+func (t *httpTraceTransport) roundTrip(req *http.Request) (*http.Response, error) {
 	collector, ok := req.Context().Value(httpTraceKey{}).(*HTTPTrace)
 	if !ok {
 		return t.inner.RoundTrip(req)
@@ -184,7 +176,7 @@ func (t *httpTraceTransport) RoundTrip(req *http.Request) (resp *http.Response, 
 		},
 	}
 	ctx := httptrace.WithClientTrace(req.Context(), callbacks)
-	resp, err = t.inner.RoundTrip(req.WithContext(ctx))
+	resp, err := t.inner.RoundTrip(req.WithContext(ctx))
 	elapsed := timingMS(time.Since(start))
 	collector.mu.Lock()
 	r := &collector.requests[index]

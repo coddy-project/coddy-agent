@@ -455,7 +455,8 @@ type modelRequestDispatchKey struct{}
 
 // WithModelRequestDispatch observes dispatch of the main conversation request,
 // not provider preparation such as credential refresh or model discovery.
-// A provider may dispatch more than once when it retries the request.
+// HTTP uses the response headers as proof of delivery; ACP uses a successful
+// prompt write or a matching reply. A retry may call dispatch again.
 func WithModelRequestDispatch(ctx context.Context, dispatch func()) context.Context {
 	if dispatch == nil {
 		return ctx
