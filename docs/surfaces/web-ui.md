@@ -264,7 +264,8 @@ are never executed and nothing enters the transcript. Two turns get no suggestio
 at all: one that ended while this tab was hidden, since its composer shows the
 hint to nobody, and one the provider did not serve from its cache, since the side
 call would then read the whole history at the input price. **Tab** or **Right** copies
-the suggestion into the draft. The suggestion stays as the placeholder while
+the suggestion into the draft. You can also double-click or double-tap the suggestion.
+The suggestion stays as the placeholder while
 you edit. Clearing the draft shows the same suggestion again, including after accepting
 and editing it. Sending a message, starting another turn or switching context retires it.
 Set `agent.prompt_suggestions: false`

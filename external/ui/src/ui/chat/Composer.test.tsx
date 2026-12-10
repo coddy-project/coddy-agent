@@ -3824,6 +3824,162 @@ test("the prompt suggestion shows dim and Tab takes it into the draft", () => {
   expect(onAccepted).toHaveBeenCalledTimes(1);
 });
 
+function suggestionGestureComposer(
+  options: {
+    value?: string;
+    generating?: boolean;
+    suggestion?: string | null;
+  } = {},
+) {
+  const onChange = vi.fn();
+  const onAccepted = vi.fn();
+  const onSend = vi.fn();
+  const view = render(
+    <Composer
+      value={options.value ?? ""}
+      isEmpty={false}
+      mode="agent"
+      modes={["agent"]}
+      onModeChange={() => {}}
+      onChange={onChange}
+      onSend={onSend}
+      generating={options.generating ?? false}
+      promptSuggestion={
+        options.suggestion === undefined ? "run the tests" : options.suggestion
+      }
+      onPromptSuggestionAccepted={onAccepted}
+    />,
+  );
+  return {
+    ...view,
+    ta: document.getElementById("composer") as HTMLTextAreaElement,
+    onChange,
+    onAccepted,
+    onSend,
+  };
+}
+
+function tapSuggestion(ta: HTMLTextAreaElement, x = 10, y = 10) {
+  const touch = { identifier: 1, clientX: x, clientY: y };
+  fireEvent.touchStart(ta, { touches: [touch], changedTouches: [touch] });
+  fireEvent.touchEnd(ta, { touches: [], changedTouches: [touch] });
+}
+
+test("a double click accepts the prompt suggestion", () => {
+  const { ta, onChange, onAccepted, onSend } = suggestionGestureComposer();
+  fireEvent.doubleClick(ta, { button: 0 });
+  expect(onChange).toHaveBeenCalledWith("run the tests");
+  expect(onAccepted).toHaveBeenCalledTimes(1);
+  expect(onSend).not.toHaveBeenCalled();
+});
+
+test("a double tap accepts the prompt suggestion", () => {
+  const { ta, onChange, onAccepted, onSend } = suggestionGestureComposer();
+  tapSuggestion(ta);
+  tapSuggestion(ta);
+  expect(onChange).toHaveBeenCalledTimes(1);
+  expect(onChange).toHaveBeenCalledWith("run the tests");
+  expect(onAccepted).toHaveBeenCalledTimes(1);
+  fireEvent.doubleClick(ta, { button: 0 });
+  expect(onChange).toHaveBeenCalledTimes(1);
+  expect(onAccepted).toHaveBeenCalledTimes(1);
+  expect(onSend).not.toHaveBeenCalled();
+});
+
+test("a double click after a single touch accepts the prompt suggestion", () => {
+  const { ta, onChange, onAccepted } = suggestionGestureComposer();
+  tapSuggestion(ta);
+  expect(onChange).not.toHaveBeenCalled();
+  expect(onAccepted).not.toHaveBeenCalled();
+  fireEvent.doubleClick(ta, { button: 0 });
+  expect(onChange).toHaveBeenCalledWith("run the tests");
+  expect(onAccepted).toHaveBeenCalledTimes(1);
+});
+
+test.each([{ value: "draft" }, { generating: true }, { suggestion: null }])(
+  "suggestion gestures do nothing when unavailable: %o",
+  (options) => {
+    const { ta, onChange, onAccepted } = suggestionGestureComposer(options);
+    fireEvent.doubleClick(ta, { button: 0 });
+    tapSuggestion(ta);
+    tapSuggestion(ta);
+    expect(onChange).not.toHaveBeenCalled();
+    expect(onAccepted).not.toHaveBeenCalled();
+  },
+);
+
+test("unrelated and focus-induced scrolls do not reset taps", () => {
+  const { ta, onChange } = suggestionGestureComposer();
+  const unrelated = document.createElement("div");
+  document.body.appendChild(unrelated);
+  try {
+    tapSuggestion(ta);
+    fireEvent.scroll(unrelated);
+    const touch = { identifier: 1, clientX: 10, clientY: 10 };
+    fireEvent.touchStart(ta, { touches: [touch], changedTouches: [touch] });
+    fireEvent.scroll(ta);
+    fireEvent.touchEnd(ta, { touches: [], changedTouches: [touch] });
+    expect(onChange).toHaveBeenCalledWith("run the tests");
+  } finally {
+    unrelated.remove();
+  }
+});
+
+test("scroll during a moving touch resets the suggestion gesture", () => {
+  const { ta, onChange } = suggestionGestureComposer();
+  tapSuggestion(ta);
+  const start = { identifier: 1, clientX: 10, clientY: 10 };
+  const moved = { identifier: 1, clientX: 10, clientY: 15 };
+  fireEvent.touchStart(ta, { touches: [start] });
+  fireEvent.touchMove(ta, { touches: [moved] });
+  fireEvent.scroll(ta);
+  fireEvent.touchEnd(ta, { touches: [], changedTouches: [moved] });
+  tapSuggestion(ta);
+  expect(onChange).not.toHaveBeenCalled();
+});
+
+test("a cancelled touch resets the suggestion gesture", () => {
+  const { ta, onChange } = suggestionGestureComposer();
+  tapSuggestion(ta);
+  fireEvent.touchCancel(ta);
+  tapSuggestion(ta);
+  expect(onChange).not.toHaveBeenCalled();
+});
+
+test("a long press followed by a tap is not a double tap", () => {
+  const { ta, onChange } = suggestionGestureComposer();
+  const now = vi.spyOn(Date, "now");
+  try {
+    now.mockReturnValue(1000);
+    const touch = { identifier: 1, clientX: 10, clientY: 10 };
+    fireEvent.touchStart(ta, { touches: [touch] });
+    now.mockReturnValue(1600);
+    fireEvent.touchEnd(ta, { touches: [], changedTouches: [touch] });
+    now.mockReturnValue(1650);
+    tapSuggestion(ta);
+    expect(onChange).not.toHaveBeenCalled();
+  } finally {
+    now.mockRestore();
+  }
+});
+
+test("a moved touch cannot complete a double tap", () => {
+  const { ta, onChange } = suggestionGestureComposer();
+  tapSuggestion(ta);
+  fireEvent.touchStart(ta, {
+    touches: [{ identifier: 1, clientX: 10, clientY: 10 }],
+  });
+  fireEvent.touchMove(ta, {
+    touches: [{ identifier: 1, clientX: 10, clientY: 50 }],
+  });
+  fireEvent.touchEnd(ta, {
+    touches: [],
+    changedTouches: [{ identifier: 1, clientX: 10, clientY: 50 }],
+  });
+  tapSuggestion(ta);
+  expect(onChange).not.toHaveBeenCalled();
+});
+
 test("a draft hides the prompt suggestion from Tab", () => {
   const onChange = vi.fn();
   render(
