@@ -4063,8 +4063,10 @@ export function Composer(props: {
                     if (
                       gesture.start &&
                       touch &&
-                      (touch.clientX !== gesture.start.x ||
-                        touch.clientY !== gesture.start.y)
+                      Math.hypot(
+                        touch.clientX - gesture.start.x,
+                        touch.clientY - gesture.start.y,
+                      ) > 3
                     ) {
                       gesture.start.moved = true;
                     }

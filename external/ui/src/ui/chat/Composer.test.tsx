@@ -3925,6 +3925,19 @@ test("unrelated and focus-induced scrolls do not reset taps", () => {
   }
 });
 
+test("one pixel of touch drift before focus scroll keeps the double tap", () => {
+  const { ta, onChange, onAccepted } = suggestionGestureComposer();
+  tapSuggestion(ta);
+  const start = { identifier: 1, clientX: 10, clientY: 10 };
+  const drift = { identifier: 1, clientX: 10, clientY: 11 };
+  fireEvent.touchStart(ta, { touches: [start] });
+  fireEvent.touchMove(ta, { touches: [drift] });
+  fireEvent.scroll(ta);
+  fireEvent.touchEnd(ta, { touches: [], changedTouches: [drift] });
+  expect(onChange).toHaveBeenCalledWith("run the tests");
+  expect(onAccepted).toHaveBeenCalledTimes(1);
+});
+
 test("scroll during a moving touch resets the suggestion gesture", () => {
   const { ta, onChange } = suggestionGestureComposer();
   tapSuggestion(ta);
@@ -3934,6 +3947,7 @@ test("scroll during a moving touch resets the suggestion gesture", () => {
   fireEvent.touchMove(ta, { touches: [moved] });
   fireEvent.scroll(ta);
   fireEvent.touchEnd(ta, { touches: [], changedTouches: [moved] });
+  expect(onChange).not.toHaveBeenCalled();
   tapSuggestion(ta);
   expect(onChange).not.toHaveBeenCalled();
 });
