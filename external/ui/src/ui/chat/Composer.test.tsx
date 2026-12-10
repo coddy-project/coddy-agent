@@ -240,6 +240,26 @@ test("yaml model menu opens up in active chat composer", () => {
   expect(menu).toHaveClass("opens-up");
 });
 
+test("one input event calls onChange once with the draft", () => {
+  const onChange = vi.fn();
+  render(
+    <Composer
+      value=""
+      isEmpty
+      mode="agent"
+      modes={["agent"]}
+      onModeChange={() => {}}
+      onChange={onChange}
+      onSend={() => {}}
+    />,
+  );
+  fireEvent.change(screen.getByRole("textbox", { name: "Message" }), {
+    target: { value: "hello" },
+  });
+  expect(onChange).toHaveBeenCalledOnce();
+  expect(onChange).toHaveBeenCalledWith("hello");
+});
+
 test("send play disabled when input empty", () => {
   renderComposer({ isEmpty: true });
   expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();

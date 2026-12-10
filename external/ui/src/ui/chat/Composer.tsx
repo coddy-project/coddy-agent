@@ -4030,9 +4030,6 @@ export function Composer(props: {
                     setEnhanceErr(null);
                     props.onChange(v);
                     if (!props.textOnly) composerBridge.draftChanged();
-                    preEnhanceRef.current = null;
-                    setEnhanceErr(null);
-                    props.onChange(v);
                     updatePickerMenus(v, caret);
                   }}
                   onScroll={() => syncComposerScroll()}
