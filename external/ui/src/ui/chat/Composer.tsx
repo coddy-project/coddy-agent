@@ -654,6 +654,53 @@ export function Composer(props: {
   const toolsetChipRef = useRef<HTMLButtonElement | null>(null);
   const tierChipRef = useRef<HTMLButtonElement | null>(null);
   const taRef = useRef<HTMLTextAreaElement | null>(null);
+  const suggestionTouch = useRef<{
+    start: {
+      x: number;
+      y: number;
+      id: number;
+      time: number;
+      moved: boolean;
+    } | null;
+    last: { x: number; y: number; time: number } | null;
+    suppressMouseUntil: number;
+  }>({ start: null, last: null, suppressMouseUntil: 0 });
+  useEffect(() => {
+    suggestionTouch.current.start = null;
+    suggestionTouch.current.last = null;
+  }, [props.value, props.generating, props.promptSuggestion]);
+  useEffect(() => {
+    const resetOutsideTouch = (event: TouchEvent) => {
+      if (event.target !== taRef.current) {
+        suggestionTouch.current.start = null;
+        suggestionTouch.current.last = null;
+      }
+    };
+    const reset = (event: Event) => {
+      const gesture = suggestionTouch.current;
+      const target = event.target;
+      if (
+        gesture.start?.moved &&
+        (target === document ||
+          target === window ||
+          (target instanceof Node && target.contains(taRef.current)))
+      ) {
+        gesture.start = null;
+        gesture.last = null;
+      }
+    };
+    window.addEventListener("touchstart", resetOutsideTouch, true);
+    window.addEventListener("scroll", reset, true);
+    return () => {
+      window.removeEventListener("touchstart", resetOutsideTouch, true);
+      window.removeEventListener("scroll", reset, true);
+    };
+  }, []);
+  const acceptSuggestion = () => {
+    if (props.generating || props.value || !props.promptSuggestion) return;
+    props.onChange(props.promptSuggestion);
+    props.onPromptSuggestionAccepted?.();
+  };
   const [llmQuery, setLlmQuery] = useState("");
   const menu = useChoicePopup<
     "mode" | "llm" | "reasoning" | "permission" | "toolset" | "service_tier"
@@ -3983,12 +4030,110 @@ export function Composer(props: {
                     setEnhanceErr(null);
                     props.onChange(v);
                     if (!props.textOnly) composerBridge.draftChanged();
-                    preEnhanceRef.current = null;
-                    setEnhanceErr(null);
-                    props.onChange(v);
                     updatePickerMenus(v, caret);
                   }}
                   onScroll={() => syncComposerScroll()}
+                  onDoubleClick={(e) => {
+                    if (
+                      e.button === 0 &&
+                      Date.now() >= suggestionTouch.current.suppressMouseUntil
+                    ) {
+                      suggestionTouch.current.last = null;
+                      acceptSuggestion();
+                    }
+                  }}
+                  onTouchStart={(e) => {
+                    const gesture = suggestionTouch.current;
+                    if (
+                      e.touches.length !== 1 ||
+                      props.value ||
+                      props.generating ||
+                      !props.promptSuggestion
+                    ) {
+                      gesture.start = null;
+                      gesture.last = null;
+                      return;
+                    }
+                    const touch = e.touches[0];
+                    if (!touch) return;
+                    gesture.start = {
+                      x: touch.clientX,
+                      y: touch.clientY,
+                      id: touch.identifier,
+                      time: Date.now(),
+                      moved: false,
+                    };
+                  }}
+                  onTouchMove={(e) => {
+                    const gesture = suggestionTouch.current;
+                    const touch = e.touches[0];
+                    if (
+                      gesture.start &&
+                      touch &&
+                      Math.hypot(
+                        touch.clientX - gesture.start.x,
+                        touch.clientY - gesture.start.y,
+                      ) > 3
+                    ) {
+                      gesture.start.moved = true;
+                    }
+                    if (
+                      !gesture.start ||
+                      e.touches.length !== 1 ||
+                      !touch ||
+                      Math.hypot(
+                        touch.clientX - gesture.start.x,
+                        touch.clientY - gesture.start.y,
+                      ) > 10
+                    ) {
+                      gesture.start = null;
+                      gesture.last = null;
+                    }
+                  }}
+                  onTouchCancel={() => {
+                    suggestionTouch.current.start = null;
+                    suggestionTouch.current.last = null;
+                  }}
+                  onTouchEnd={(e) => {
+                    const gesture = suggestionTouch.current;
+                    const start = gesture.start;
+                    gesture.start = null;
+                    const touch = Array.from(e.changedTouches).find(
+                      (item) => item.identifier === start?.id,
+                    );
+                    if (
+                      !start ||
+                      !touch ||
+                      Date.now() - start.time > 350 ||
+                      e.touches.length !== 0 ||
+                      Math.hypot(
+                        touch.clientX - start.x,
+                        touch.clientY - start.y,
+                      ) > 10
+                    ) {
+                      gesture.last = null;
+                      return;
+                    }
+                    const now = Date.now();
+                    const rect = e.currentTarget.getBoundingClientRect();
+                    const x = touch.clientX - rect.left;
+                    const y = touch.clientY - rect.top;
+                    if (
+                      gesture.last &&
+                      now - gesture.last.time <= 350 &&
+                      Math.hypot(x - gesture.last.x, y - gesture.last.y) <= 25
+                    ) {
+                      gesture.last = null;
+                      gesture.suppressMouseUntil = now + 800;
+                      acceptSuggestion();
+                    } else {
+                      gesture.last = {
+                        x,
+                        y,
+                        time: now,
+                      };
+                    }
+                  }}
                   onKeyUp={(ev) => {
                     const el = taRef.current;
                     if (!el) {

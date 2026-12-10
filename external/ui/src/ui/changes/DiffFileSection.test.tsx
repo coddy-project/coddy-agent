@@ -320,6 +320,246 @@ test("context arrows add ten lines and the file control reveals every line", () 
   expect(screen.getByText("line 30")).toBeTruthy();
 });
 
+test("a large diff stays hidden until the reader explicitly shows it", () => {
+  const lines = Array.from(
+    { length: 1500 },
+    (_, i) => `+  "field_${i}": ${i},`,
+  );
+  const patch = [
+    "--- a/smartax-openapi.json",
+    "+++ b/smartax-openapi.json",
+    "@@ -0,0 +1,1500 @@",
+    ...lines,
+  ].join("\n");
+  const { container } = render(
+    <DiffFileSection
+      file={{
+        path: "smartax-openapi.json",
+        status: "added",
+        additions: 1500,
+        deletions: 0,
+        binary: false,
+        truncated: false,
+      }}
+      patch={patch}
+      loading={false}
+      error=""
+      collapsed={false}
+      view="unified"
+      onToggle={() => {}}
+      registerRef={() => {}}
+    />,
+  );
+
+  expect(
+    screen.getByText(
+      "This diff is large, so it is not rendered automatically.",
+    ),
+  ).toBeTruthy();
+  expect(container.querySelectorAll(".dv-line")).toHaveLength(0);
+
+  fireEvent.click(screen.getByRole("button", { name: "Show diff" }));
+  expect(container.querySelectorAll(".dv-line").length).toBeGreaterThan(1000);
+});
+
+test("a changed large patch is hidden again after it was shown", () => {
+  const makePatch = (marker: string) =>
+    [
+      "--- a/smartax-openapi.json",
+      "+++ b/smartax-openapi.json",
+      "@@ -0,0 +1,1001 @@",
+      `+  "${marker}": 0,`,
+      ...Array.from({ length: 1000 }, (_, i) => `+  "field_${i}": ${i},`),
+    ].join("\n");
+  const file = {
+    path: "smartax-openapi.json",
+    status: "added" as const,
+    additions: 1001,
+    deletions: 0,
+    binary: false,
+    truncated: false,
+  };
+  const { container, rerender } = render(
+    <DiffFileSection
+      file={file}
+      patch={makePatch("first")}
+      loading={false}
+      error=""
+      collapsed={false}
+      view="unified"
+      onToggle={() => {}}
+      registerRef={() => {}}
+    />,
+  );
+
+  fireEvent.click(screen.getByRole("button", { name: "Show diff" }));
+  expect(container.querySelectorAll(".dv-line").length).toBeGreaterThan(1000);
+
+  rerender(
+    <DiffFileSection
+      file={file}
+      patch={makePatch("second")}
+      loading={false}
+      error=""
+      collapsed={false}
+      view="unified"
+      onToggle={() => {}}
+      registerRef={() => {}}
+    />,
+  );
+  expect(container.querySelectorAll(".dv-line")).toHaveLength(0);
+  expect(
+    screen.getByText(
+      "This diff is large, so it is not rendered automatically.",
+    ),
+  ).toBeTruthy();
+
+  rerender(
+    <DiffFileSection
+      file={file}
+      patch={makePatch("first")}
+      loading={false}
+      error=""
+      collapsed={false}
+      view="unified"
+      onToggle={() => {}}
+      registerRef={() => {}}
+    />,
+  );
+  expect(container.querySelectorAll(".dv-line").length).toBeGreaterThan(1000);
+});
+
+test("a minified one-line diff waits for the reader and then stays unhighlighted", () => {
+  const minified = `{"openapi":"3.1.0","paths":{"/x":{"get":{"description":"${"x".repeat(140000)}"}}}}`;
+  const patch = [
+    "--- a/smartax-openapi.json",
+    "+++ b/smartax-openapi.json",
+    "@@ -1,1 +1,1 @@",
+    "-" + minified,
+    "\\ No newline at end of file",
+  ].join("\n");
+  const { container } = render(
+    <DiffFileSection
+      file={{
+        path: "smartax-openapi.json",
+        status: "modified",
+        additions: 1,
+        deletions: 1,
+        binary: false,
+        truncated: true,
+      }}
+      patch={patch}
+      loading={false}
+      error=""
+      collapsed={false}
+      view="unified"
+      onToggle={() => {}}
+      registerRef={() => {}}
+    />,
+  );
+
+  expect(container.querySelectorAll(".dv-line")).toHaveLength(0);
+  fireEvent.click(screen.getByRole("button", { name: "Show diff" }));
+  expect(container.querySelectorAll(".dv-line").length).toBeGreaterThan(0);
+  expect(container.querySelector(".dv-code [class*='hljs-']")).toBeNull();
+});
+
+test("a rich markdown preview leaves a minified fence unhighlighted", () => {
+  const minifiedJson = `{"key":"${"x".repeat(5000)}"}`;
+  const after = [
+    "# Notes",
+    "",
+    "```json",
+    minifiedJson,
+    "```",
+    "",
+    "```json",
+    '{ "short": true }',
+    "```",
+  ].join("\n");
+  const { container } = render(
+    <DiffFileSection
+      file={{
+        path: "README.md",
+        status: "modified",
+        additions: 8,
+        deletions: 1,
+        binary: false,
+        truncated: false,
+        before: "# Notes",
+        after,
+      }}
+      patch={[
+        "--- a/README.md",
+        "+++ b/README.md",
+        "@@ -1 +1,8 @@",
+        "-# Notes",
+        "+# Notes",
+        "+",
+      ].join("\n")}
+      loading={false}
+      error=""
+      collapsed={false}
+      view="unified"
+      onToggle={() => {}}
+      registerRef={() => {}}
+    />,
+  );
+
+  fireEvent.click(
+    screen.getByRole("button", { name: "Display the rich diff" }),
+  );
+  const rich = container.querySelector(".dv-rich");
+  expect(rich).toBeTruthy();
+  const blocks = Array.from(rich!.querySelectorAll("pre code"));
+  expect(blocks.length).toBe(2);
+  // The minified block stays plain; the short one keeps its colouring.
+  expect(blocks[0]!.querySelector("[class*='hljs-']")).toBeNull();
+  expect(blocks[0]!.textContent).toContain('{"key":"');
+  expect(blocks[1]!.querySelector("[class*='hljs-']")).toBeTruthy();
+});
+
+test("rich preview does not bypass the large diff guard", () => {
+  const patch = [
+    "--- a/README.md",
+    "+++ b/README.md",
+    "@@ -0,0 +1,1001 @@",
+    ...Array.from({ length: 1001 }, (_, i) => `+line ${i}`),
+  ].join("\n");
+  render(
+    <DiffFileSection
+      file={{
+        path: "README.md",
+        status: "added",
+        additions: 1001,
+        deletions: 0,
+        binary: false,
+        truncated: false,
+        before: "",
+        after: Array.from({ length: 1001 }, (_, i) => `line ${i}`).join("\n"),
+      }}
+      patch={patch}
+      loading={false}
+      error=""
+      collapsed={false}
+      view="unified"
+      onToggle={() => {}}
+      registerRef={() => {}}
+    />,
+  );
+
+  fireEvent.click(
+    screen.getByRole("button", { name: "Display the rich diff" }),
+  );
+  expect(
+    screen.getByText(
+      "This diff is large, so it is not rendered automatically.",
+    ),
+  ).toBeTruthy();
+  expect(document.querySelector(".dv-rich")).toBeNull();
+  expect(document.querySelectorAll(".dv-line")).toHaveLength(0);
+});
+
 test("a binary file shows the old and new byte sizes", () => {
   render(
     <DiffFileSection

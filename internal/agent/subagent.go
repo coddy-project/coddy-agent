@@ -97,6 +97,9 @@ var subagentMandatoryExclusions = []string{
 	"plan_exit",
 	// A child runs on the model its parent (or its definition) chose.
 	"switch_model",
+	// A child's one turn is the task its parent gave it; it cannot replace,
+	// pause or resume the parent's session goal.
+	"session_goal",
 	// A child stays in the folder it started in - the parent's, or a worktree
 	// of its own under isolation; moving it mid-run would strand every tool of
 	// both, and the child has no switcher wired anyway.

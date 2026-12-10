@@ -208,6 +208,9 @@ func (s *SwarmConfig) Normalize() {
 	s.Host = strings.TrimSpace(s.Host)
 	s.Name = strings.TrimSpace(s.Name)
 	s.AuthToken = strings.TrimSpace(s.AuthToken)
+	for i := range s.CORS.AllowedOrigins {
+		s.CORS.AllowedOrigins[i] = strings.TrimSpace(s.CORS.AllowedOrigins[i])
+	}
 	for i := range s.PairingTokens {
 		s.PairingTokens[i] = strings.TrimSpace(s.PairingTokens[i])
 	}
@@ -239,6 +242,9 @@ func (s *SwarmConfig) Validate() error {
 	}
 	if s.FanoutTimeoutSeconds < 0 {
 		return fmt.Errorf("swarm.fanout_timeout_seconds must not be negative")
+	}
+	if err := validateAllowedOrigins("swarm.cors.allowed_origins", s.CORS.AllowedOrigins); err != nil {
+		return err
 	}
 	certSet := strings.TrimSpace(s.TLS.CertFile) != ""
 	keySet := strings.TrimSpace(s.TLS.KeyFile) != ""

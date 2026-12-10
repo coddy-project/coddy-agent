@@ -1,4 +1,9 @@
 {
+  "amazon-ergo-1.0": {
+    "input": 1.1,
+    "output": 3.3,
+    "cached": 0.033
+  },
   "beam-contributor": {
     "input": 0,
     "output": 0,
@@ -168,6 +173,11 @@
     "output": 0
   },
   "flint-40b-free": {
+    "input": 0,
+    "output": 0,
+    "cached": 0
+  },
+  "flint-v1.1-free": {
     "input": 0,
     "output": 0,
     "cached": 0
@@ -781,6 +791,11 @@
     "output": 0.5,
     "cached": 0.004
   },
+  "muse-ember-1.1-free": {
+    "input": 0,
+    "output": 0,
+    "cached": 0
+  },
   "muse-spark-1.2": {
     "input": 1.25,
     "output": 4.25,
@@ -887,6 +902,11 @@
     "input": 2,
     "output": 6,
     "cached": 0.25
+  },
+  "qwen3.8-omni-flash": {
+    "input": 0.113,
+    "output": 0.382,
+    "cached": 0.014
   },
   "qwen4-max": {
     "input": 1.5,
