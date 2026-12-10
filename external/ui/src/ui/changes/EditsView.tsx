@@ -50,6 +50,13 @@ interface PatchState {
   after?: string | undefined;
   error?: string;
   truncated?: boolean;
+  /** The revision the detail route actually read. The list answer is older or
+   *  newer than this body whenever the file moves between the two reads, so the
+   *  large-diff consent and the counts shown beside it key off these, never off
+   *  the list row. */
+  digest?: string | undefined;
+  additions?: number;
+  deletions?: number;
 }
 
 /**
@@ -108,6 +115,9 @@ function usePatches(
                   before: res.data.before,
                   after: res.data.after,
                   truncated: res.data.truncated,
+                  digest: res.data.digest,
+                  additions: res.data.additions,
+                  deletions: res.data.deletions,
                 }
               : { error: res.message },
           );
@@ -598,6 +608,12 @@ export function EditsView(props: {
                     sessionId={props.sessionId}
                     file={{
                       ...file,
+                      // The detail answer is the snapshot the body renders:
+                      // its digest and counts belong to the patch on screen,
+                      // the list row may name an older or a newer revision.
+                      ...(state?.digest ? { digest: state.digest } : {}),
+                      additions: state?.additions ?? file.additions,
+                      deletions: state?.deletions ?? file.deletions,
                       before: state?.before,
                       after: state?.after,
                       truncated: state?.truncated ?? file.truncated,

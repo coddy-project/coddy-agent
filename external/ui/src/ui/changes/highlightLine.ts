@@ -24,7 +24,7 @@ const lowlight = createLowlight(syntaxHighlightOptions.languages);
 lowlight.registerAlias(syntaxHighlightOptions.aliases);
 
 /** A line longer than this is left plain: minified input can stall a grammar. */
-const MAX_LINE_LENGTH = 4096;
+export const MAX_LINE_LENGTH = 4096;
 
 /** One run of characters sharing a token class ("" when the token has none). */
 export interface HighlightSpan {
@@ -100,7 +100,11 @@ export function highlightLine(
   content: string,
   language: string,
 ): HighlightSpan[] | null {
-  if (content === "" || !isHighlightable(language)) {
+  if (
+    content === "" ||
+    content.length > MAX_LINE_LENGTH ||
+    !isHighlightable(language)
+  ) {
     return null;
   }
   const spans = spansOf(language, content);

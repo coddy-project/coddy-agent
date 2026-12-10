@@ -177,6 +177,11 @@
     "output": 0,
     "cached": 0
   },
+  "flint-v1.1-free": {
+    "input": 0,
+    "output": 0,
+    "cached": 0
+  },
   "gemini-3-flash": {
     "input": 0.5,
     "output": 3,

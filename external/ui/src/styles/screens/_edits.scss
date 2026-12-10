@@ -156,6 +156,32 @@
   color: var(--coddy-danger, #e5534b);
 }
 
+.dv-large-diff {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.dv-large-diff-button {
+  padding: 4px 10px;
+  font: inherit;
+  color: var(--text);
+  background: mix-text(6%);
+  border: 1px solid mix-text(18%);
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.dv-large-diff-button:hover {
+  background: mix-text(10%);
+}
+
+.dv-large-diff-button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
 .dv-banner {
   display: flex;
   flex-direction: column;
