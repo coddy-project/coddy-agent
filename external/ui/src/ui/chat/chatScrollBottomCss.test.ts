@@ -80,3 +80,27 @@ test("the stacked shell's composer block sits on the keyboard inset", () => {
   expect(body).toMatch(/position:\s*fixed/);
   expect(body).toMatch(/bottom:\s*var\(--coddy-keyboard-inset,\s*0px\)/);
 });
+
+// On a short landscape screen a grown composer reaches into the pinned
+// title's band, and the controls standing over the card (the expand circle
+// among them) must still take the tap: the block stacks above the sticky
+// head, under the portalled sheets that open out of it.
+test("the stacked docked composer stacks over the pinned title, under the sheets", () => {
+  const zOf = (selector: string, from: number): number => {
+    const at = css.indexOf(selector, from);
+    expect(at, `${selector} is missing`).toBeGreaterThan(-1);
+    const body = css.slice(css.indexOf("{", at) + 1, css.indexOf("}", at));
+    const z = /z-index:\s*(\d+)/.exec(body);
+    expect(z, `${selector} has no z-index`).not.toBeNull();
+    return Number(z![1]);
+  };
+  const stacked = css.indexOf("/* Sticks below the fixed top rail");
+  expect(stacked).toBeGreaterThan(-1);
+  const head = zOf(".chat-scroll-sticky-head {", stacked);
+  const block = zOf(".chat-bottom:has(.composer-wrap-docked) {", stacked);
+  const sheet = zOf(".context-breakdown-menu--sheet {", 0);
+  const portal = zOf(".slash-menu--portal {", stacked);
+  expect(block).toBeGreaterThan(head);
+  expect(block).toBeLessThan(sheet);
+  expect(block).toBeLessThan(portal);
+});
