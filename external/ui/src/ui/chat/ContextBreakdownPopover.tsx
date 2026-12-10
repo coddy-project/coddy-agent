@@ -116,6 +116,7 @@ export function ContextBreakdownPopover(props: {
     null,
   );
   const useSheet = props.useSheet === true;
+  const [barBottom, setBarBottom] = useState<number | null>(null);
   const [compacting, setCompacting] = useState(false);
   const [compactState, setCompactState] = useState<
     "idle" | "error" | "nothing"
@@ -204,6 +205,39 @@ export function ContextBreakdownPopover(props: {
     };
   }, [props.open, useSheet, props.anchorRef]);
 
+  useLayoutEffect(() => {
+    if (!props.open || !useSheet) {
+      setBarBottom(null);
+      return;
+    }
+    const bar = props.anchorRef?.current?.closest<HTMLElement>(".composer-bar");
+    if (!bar) return;
+    const measure = () => {
+      setBarBottom(
+        Math.max(0, window.innerHeight - bar.getBoundingClientRect().top),
+      );
+    };
+    measure();
+    window.addEventListener("resize", measure);
+    window.addEventListener("scroll", measure, { passive: true });
+    window.visualViewport?.addEventListener("resize", measure);
+    window.visualViewport?.addEventListener("scroll", measure);
+    const observer =
+      typeof ResizeObserver === "undefined"
+        ? null
+        : new ResizeObserver(measure);
+    const card = bar.closest<HTMLElement>(".composer-card");
+    if (card) observer?.observe(card);
+    observer?.observe(bar);
+    return () => {
+      window.removeEventListener("resize", measure);
+      window.removeEventListener("scroll", measure);
+      window.visualViewport?.removeEventListener("resize", measure);
+      window.visualViewport?.removeEventListener("scroll", measure);
+      observer?.disconnect();
+    };
+  }, [props.open, useSheet, props.anchorRef]);
+
   // The popover is on top of whatever else is open: its Escape comes first.
   useEscapeCloses(props.open, props.onClose);
 
@@ -264,10 +298,7 @@ export function ContextBreakdownPopover(props: {
         ? "<1"
         : String(Math.round(fillPct));
   const threshold = props.compactThreshold || 80;
-  const sheetBottom =
-    useSheet && typeof props.sheetBottomPx === "number"
-      ? props.sheetBottomPx
-      : 0;
+  const sheetBottom = barBottom ?? (useSheet ? (props.sheetBottomPx ?? 0) : 0);
 
   const body = (
     <>
@@ -408,11 +439,10 @@ export function ContextBreakdownPopover(props: {
     </>
   );
 
-  // Over the docked composer the sheet is placed from the composer's card; on
-  // the start screen its class puts it at the bottom, which is what a Mini App
-  // lifts (ui/telegram/telegram.css), the way the slash and @ picker does.
+  // Follow the controls on both the start screen and a docked composer. If
+  // the anchor is unavailable, retain the caller's sheet position.
   const menuStyle: CSSProperties | undefined = useSheet
-    ? props.composerDocked
+    ? props.composerDocked || barBottom !== null
       ? {
           bottom: sheetBottom,
           ...(sheetBottom > 0
