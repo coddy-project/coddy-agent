@@ -670,6 +670,12 @@ export function Composer(props: {
     suggestionTouch.current.last = null;
   }, [props.value, props.generating, props.promptSuggestion]);
   useEffect(() => {
+    const resetOutsideTouch = (event: TouchEvent) => {
+      if (event.target !== taRef.current) {
+        suggestionTouch.current.start = null;
+        suggestionTouch.current.last = null;
+      }
+    };
     const reset = (event: Event) => {
       const gesture = suggestionTouch.current;
       const target = event.target;
@@ -683,8 +689,12 @@ export function Composer(props: {
         gesture.last = null;
       }
     };
+    window.addEventListener("touchstart", resetOutsideTouch, true);
     window.addEventListener("scroll", reset, true);
-    return () => window.removeEventListener("scroll", reset, true);
+    return () => {
+      window.removeEventListener("touchstart", resetOutsideTouch, true);
+      window.removeEventListener("scroll", reset, true);
+    };
   }, []);
   const acceptSuggestion = () => {
     if (props.generating || props.value || !props.promptSuggestion) return;
@@ -4108,21 +4118,21 @@ export function Composer(props: {
                       return;
                     }
                     const now = Date.now();
+                    const rect = e.currentTarget.getBoundingClientRect();
+                    const x = touch.clientX - rect.left;
+                    const y = touch.clientY - rect.top;
                     if (
                       gesture.last &&
                       now - gesture.last.time <= 350 &&
-                      Math.hypot(
-                        touch.clientX - gesture.last.x,
-                        touch.clientY - gesture.last.y,
-                      ) <= 25
+                      Math.hypot(x - gesture.last.x, y - gesture.last.y) <= 25
                     ) {
                       gesture.last = null;
                       gesture.suppressMouseUntil = now + 800;
                       acceptSuggestion();
                     } else {
                       gesture.last = {
-                        x: touch.clientX,
-                        y: touch.clientY,
+                        x,
+                        y,
                         time: now,
                       };
                     }

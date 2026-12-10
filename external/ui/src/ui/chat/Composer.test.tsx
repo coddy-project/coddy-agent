@@ -3886,6 +3886,41 @@ test("a double tap accepts the prompt suggestion", () => {
   expect(onSend).not.toHaveBeenCalled();
 });
 
+test("double tap follows the textarea when the keyboard moves it", () => {
+  const { ta, onChange } = suggestionGestureComposer();
+  const rect = vi.spyOn(ta, "getBoundingClientRect");
+  rect.mockReturnValue({ left: 0, top: 100 } as DOMRect);
+  tapSuggestion(ta, 10, 110);
+  rect.mockReturnValue({ left: 0, top: 20 } as DOMRect);
+  tapSuggestion(ta, 10, 30);
+  expect(onChange).toHaveBeenCalledWith("run the tests");
+});
+
+test("taps at different positions in a moved textarea do not combine", () => {
+  const { ta, onChange } = suggestionGestureComposer();
+  const rect = vi.spyOn(ta, "getBoundingClientRect");
+  rect.mockReturnValue({ left: 0, top: 100 } as DOMRect);
+  tapSuggestion(ta, 10, 110);
+  rect.mockReturnValue({ left: 0, top: 20 } as DOMRect);
+  tapSuggestion(ta, 10, 110);
+  expect(onChange).not.toHaveBeenCalled();
+});
+
+test("a touch outside the textarea breaks the tap sequence", () => {
+  const { ta, onChange } = suggestionGestureComposer();
+  tapSuggestion(ta);
+  const touch = { identifier: 2, clientX: 10, clientY: 10 };
+  fireEvent.touchStart(document.body, {
+    touches: [touch],
+    changedTouches: [touch],
+  });
+  fireEvent.touchEnd(document.body, { touches: [], changedTouches: [touch] });
+  tapSuggestion(ta);
+  expect(onChange).not.toHaveBeenCalled();
+  tapSuggestion(ta);
+  expect(onChange).toHaveBeenCalledWith("run the tests");
+});
+
 test("a double click after a single touch accepts the prompt suggestion", () => {
   const { ta, onChange, onAccepted } = suggestionGestureComposer();
   tapSuggestion(ta);
