@@ -17,6 +17,9 @@ Feature: Subagents in the web UI
     Then the notice of a child's transcript shows the reasoning level in parentheses after the model
     And a model with levels and none chosen says the provider's default applies
 
+  Scenario: A child session's ring measures its own model window
+    Then a child transcript whose model is listed shows its context ring against that model's window and opens its breakdown
+
   Scenario: A background subagent's prompt is answered in its parent chat
     Then a background subagent's prompt waits at the end of its parent chat
     And the parent chat answers that prompt against the child session

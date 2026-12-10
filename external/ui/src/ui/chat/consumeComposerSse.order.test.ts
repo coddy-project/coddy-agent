@@ -96,6 +96,42 @@ test("unknown usage remains unknown after a later known call", async () => {
   expect(updates).toEqual([null, null]);
 });
 
+test("cached input accumulates across call frames in the session baseline", async () => {
+  const updates: unknown[] = [];
+  const baseline = {
+    current: { input: 100, output: 20, total: 120, cached: 30 },
+  };
+  const event = (cachedInputTokens: number, totalTokens: number) =>
+    `event: token_usage\ndata: ${JSON.stringify({ inputTokens: 10, outputTokens: 2, totalTokens, cachedInputTokens })}\n\n`;
+  await consumeComposerSseReader({
+    reader: mockReader(event(5, 12) + event(7, 24) + "data: [DONE]\n\n"),
+    dec: new TextDecoder(),
+    carry: { buf: "" },
+    assistantId: "a",
+    applyStreamItems: () => {},
+    setTokenUsage: (u) => updates.push(u),
+    setContextUsage: () => {},
+    tokenBaselineRef: baseline,
+    reasoningDurationMsByContentRef: { current: new Map() },
+    newId: (p) => p,
+  });
+  expect(updates).toMatchObject([
+    {
+      inputTokens: 110,
+      outputTokens: 22,
+      totalTokens: 132,
+      cachedInputTokens: 35,
+    },
+    {
+      inputTokens: 120,
+      outputTokens: 24,
+      totalTokens: 144,
+      cachedInputTokens: 42,
+    },
+  ]);
+  expect(baseline.current.cached).toBe(42);
+});
+
 test("usage_update replaces the displayed current context after compaction", async () => {
   vi.stubGlobal("requestAnimationFrame", () => 0);
   const updates: Array<{ used: number; size: number }> = [];

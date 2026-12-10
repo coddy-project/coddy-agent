@@ -206,6 +206,10 @@ func TestSubagentsWebUIFeature(t *testing.T) {
 				return runVitestScenario("src/ui/chat/SubagentReadOnlyNotice.test.tsx",
 					"a model with levels and none chosen says the provider's default applies")
 			})
+			sc.Step(`^a child transcript whose model is listed shows its context ring against that model's window and opens its breakdown$`, func() error {
+				return runVitestScenario("src/ui/chat/SubagentReadOnlyNotice.test.tsx",
+					"a listed model with a breakdown shows the ring, its window, and the popover")
+			})
 			sc.Step(`^a background subagent's prompt waits at the end of its parent chat$`, func() error {
 				return runVitestScenario("src/ui/chat/ChatScreen.test.tsx",
 					"a background subagent's prompt waits at the end of its parent chat")

@@ -409,6 +409,236 @@ async function navigate(sid: string) {
 }
 
 test.each(["post", "relay"])(
+  "a stats refresh without cached tokens preserves live cache usage on %s",
+  async (transport) => {
+    backend.override = (r) =>
+      r.path.endsWith(`/${A}/stats`)
+        ? json({
+            stats: {
+              tokenUsageTotal: {
+                inputTokens: 100,
+                outputTokens: 20,
+                totalTokens: 120,
+              },
+            },
+          })
+        : undefined;
+    if (transport === "relay") backend.activity.set(A, true);
+    await mount();
+    if (transport === "post") await send("Continue");
+    else await waitFor(() => expect(backend.relays).toHaveLength(1));
+    const stream = (transport === "post" ? backend.posts : backend.relays)[0]!
+      .stream;
+    await act(async () => {
+      stream.frame("token_usage", {
+        inputTokens: 50,
+        outputTokens: 10,
+        totalTokens: 60,
+        cachedInputTokens: 40,
+      });
+    });
+    const reads = backend.count(`/coddy/sessions/${A}/stats`);
+    fireEvent.click(screen.getByTestId("composer-context-ring-host"));
+    await waitFor(() =>
+      expect(backend.count(`/coddy/sessions/${A}/stats`)).toBeGreaterThan(
+        reads,
+      ),
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId("context-breakdown-popover")).toHaveTextContent(
+        /Cache\s*40/,
+      ),
+    );
+  },
+);
+
+test("delayed stale stats and caught-up stats do not lose or double count live cache", async () => {
+  let cached = 20;
+  let input = 100;
+  let output = 20;
+  let held: ReturnType<typeof deferred<void>> | undefined;
+  backend.override = (r) => {
+    if (!r.path.endsWith(`/${A}/stats`)) return undefined;
+    if (held)
+      return held.promise.then(() =>
+        json({
+          stats: {
+            tokenUsageTotal: {
+              inputTokens: 100,
+              outputTokens: 20,
+              totalTokens: 120,
+              cachedInputTokens: 20,
+            },
+          },
+        }),
+      );
+    return json({
+      stats: {
+        tokenUsageTotal: {
+          inputTokens: input,
+          outputTokens: output,
+          totalTokens: input + output,
+          cachedInputTokens: cached,
+        },
+      },
+    });
+  };
+  await mount();
+  await send("Continue");
+  const stream = backend.posts[0]!.stream;
+  const stale = deferred<void>();
+  held = stale;
+  const readsBeforeStale = backend.count(`/coddy/sessions/${A}/stats`);
+  fireEvent.click(screen.getByTestId("composer-context-ring-host"));
+  await waitFor(() =>
+    expect(backend.count(`/coddy/sessions/${A}/stats`)).toBeGreaterThan(
+      readsBeforeStale,
+    ),
+  );
+  await act(async () =>
+    stream.frame("token_usage", {
+      inputTokens: 50,
+      outputTokens: 10,
+      totalTokens: 60,
+      cachedInputTokens: 40,
+    }),
+  );
+  held = undefined;
+  await act(async () => stale.resolve());
+  await waitFor(() =>
+    expect(screen.getByTestId("context-breakdown-popover")).toHaveTextContent(
+      /Cache\s*60/,
+    ),
+  );
+  expect(screen.getByTestId("context-breakdown-token-input")).toHaveTextContent(
+    "150",
+  );
+  expect(
+    screen.getByTestId("context-breakdown-token-output"),
+  ).toHaveTextContent("30");
+  cached = 60;
+  input = 150;
+  output = 30;
+  const readsBeforeCatchup = backend.count(`/coddy/sessions/${A}/stats`);
+  fireEvent.click(screen.getByTestId("composer-context-ring-host"));
+  fireEvent.click(screen.getByTestId("composer-context-ring-host"));
+  await waitFor(() =>
+    expect(backend.count(`/coddy/sessions/${A}/stats`)).toBeGreaterThan(
+      readsBeforeCatchup,
+    ),
+  );
+  await waitFor(() =>
+    expect(screen.getByTestId("context-breakdown-popover")).toHaveTextContent(
+      /Cache\s*60/,
+    ),
+  );
+  await act(async () =>
+    stream.frame("token_usage", {
+      inputTokens: 30,
+      outputTokens: 5,
+      totalTokens: 95,
+      cachedInputTokens: 10,
+    }),
+  );
+  await waitFor(() =>
+    expect(screen.getByTestId("context-breakdown-popover")).toHaveTextContent(
+      /Cache\s*70/,
+    ),
+  );
+  expect(screen.getByTestId("context-breakdown-token-input")).toHaveTextContent(
+    "180",
+  );
+  expect(
+    screen.getByTestId("context-breakdown-token-output"),
+  ).toHaveTextContent("35");
+  cached = 90;
+  input = 205;
+  output = 40;
+  const readsBeforeAhead = backend.count(`/coddy/sessions/${A}/stats`);
+  fireEvent.click(screen.getByTestId("composer-context-ring-host"));
+  fireEvent.click(screen.getByTestId("composer-context-ring-host"));
+  await waitFor(() =>
+    expect(backend.count(`/coddy/sessions/${A}/stats`)).toBeGreaterThan(
+      readsBeforeAhead,
+    ),
+  );
+  await waitFor(() =>
+    expect(screen.getByTestId("context-breakdown-popover")).toHaveTextContent(
+      /Cache\s*90/,
+    ),
+  );
+  await act(async () =>
+    stream.frame("token_usage", {
+      inputTokens: 25,
+      outputTokens: 5,
+      totalTokens: 125,
+      cachedInputTokens: 20,
+    }),
+  );
+  await waitFor(() =>
+    expect(screen.getByTestId("context-breakdown-popover")).toHaveTextContent(
+      /Cache\s*90/,
+    ),
+  );
+  expect(screen.getByTestId("context-breakdown-token-input")).toHaveTextContent(
+    "205",
+  );
+  expect(
+    screen.getByTestId("context-breakdown-token-output"),
+  ).toHaveTextContent("40");
+});
+
+test("stale known stats cannot restore cumulative usage after an unknown live frame", async () => {
+  let held: ReturnType<typeof deferred<Response>> | undefined;
+  const knownStats = () =>
+    json({
+      stats: {
+        tokenUsageTotal: {
+          inputTokens: 100,
+          outputTokens: 20,
+          totalTokens: 120,
+          usageKnown: true,
+        },
+      },
+    });
+  backend.override = (r) =>
+    r.path.endsWith(`/${A}/stats`)
+      ? (held?.promise ?? knownStats())
+      : undefined;
+  await mount();
+  await send("Continue");
+  const stale = deferred<Response>();
+  held = stale;
+  const reads = backend.count(`/coddy/sessions/${A}/stats`);
+  fireEvent.click(screen.getByTestId("composer-context-ring-host"));
+  await waitFor(() =>
+    expect(backend.count(`/coddy/sessions/${A}/stats`)).toBeGreaterThan(reads),
+  );
+  const stream = backend.posts[0]!.stream;
+  await act(async () => stream.frame("token_usage", { usageKnown: false }));
+  await waitFor(() =>
+    expect(
+      screen.queryByTestId("context-breakdown-token-input"),
+    ).not.toBeInTheDocument(),
+  );
+  held = undefined;
+  await act(async () => stale.resolve(knownStats()));
+  expect(
+    screen.queryByTestId("context-breakdown-token-input"),
+  ).not.toBeInTheDocument();
+  await act(async () =>
+    stream.frame("token_usage", {
+      inputTokens: 10,
+      outputTokens: 2,
+      totalTokens: 12,
+    }),
+  );
+  expect(
+    screen.queryByTestId("context-breakdown-token-input"),
+  ).not.toBeInTheDocument();
+});
+
+test.each(["post", "relay"])(
   "unknown session usage leaves known context intact on %s",
   async (transport) => {
     backend.override = (r) =>

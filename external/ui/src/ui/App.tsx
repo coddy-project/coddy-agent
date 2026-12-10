@@ -778,16 +778,19 @@ export function App() {
         const t = stats.tokenUsageTotal;
         const baseline = tokenBaselineForSession(sid);
         baseline.current = {
-          input: t.inputTokens || 0,
-          output: t.outputTokens || 0,
-          total: t.totalTokens || 0,
-          // An older stats record carries no cache count: keep what the live
-          // token_usage events already accumulated for this session.
-          cached: t.cachedInputTokens ?? baseline.current.cached ?? 0,
-          known: t.usageKnown !== false,
+          input: Math.max(t.inputTokens || 0, baseline.current.input),
+          output: Math.max(t.outputTokens || 0, baseline.current.output),
+          total: Math.max(t.totalTokens || 0, baseline.current.total),
+          // A stats read can predate a live frame, including when its cache
+          // count is nonzero. Keep the stream's cumulative lower bound.
+          cached: Math.max(
+            t.cachedInputTokens ?? 0,
+            baseline.current.cached ?? 0,
+          ),
+          known: baseline.current.known !== false && t.usageKnown !== false,
         };
         setTokenUsage(
-          t.usageKnown === false
+          baseline.current.known === false
             ? null
             : {
                 inputTokens: baseline.current.input,

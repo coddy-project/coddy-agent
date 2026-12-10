@@ -468,6 +468,8 @@ export function Composer(props: {
   isEmpty: boolean;
   /** Restrict this composer to literal text messages. */
   textOnly?: boolean;
+  /** Allow the child message composer to inspect its context. */
+  childContextRing?: boolean;
   /** Enable attachments on the literal child-message composer. */
   childAttachments?: boolean;
   /** Empty-state composer refocuses when this increments (e.g. each New Chat). */
@@ -3478,14 +3480,23 @@ export function Composer(props: {
               .filter(Boolean)
               .join(" ")}
             ref={contextHostRef}
-            tabIndex={props.textOnly ? -1 : 0}
-            aria-disabled={props.textOnly || undefined}
-            aria-label={descriptor.title}
+            role={
+              props.textOnly && !props.childContextRing ? undefined : "button"
+            }
+            tabIndex={props.textOnly && !props.childContextRing ? -1 : 0}
+            aria-disabled={
+              (props.textOnly && !props.childContextRing) || undefined
+            }
+            aria-label={
+              props.childContextRing
+                ? `${t("composer.contextUsage")}: ${descriptor.title}`
+                : descriptor.title
+            }
             aria-expanded={contextPopoverOpen}
             data-testid="composer-context-ring-host"
             onMouseLeave={() => setContextTipSuppressed(false)}
             onClick={() => {
-              if (props.textOnly) return;
+              if (props.textOnly && !props.childContextRing) return;
               if (contextPopoverOpen) {
                 closeContextPopover();
               } else {
@@ -3494,7 +3505,7 @@ export function Composer(props: {
               }
             }}
             onKeyDown={(ev) => {
-              if (props.textOnly) return;
+              if (props.textOnly && !props.childContextRing) return;
               if (ev.key === "Enter" || ev.key === " ") {
                 ev.preventDefault();
                 if (contextPopoverOpen) {
@@ -4558,7 +4569,7 @@ export function Composer(props: {
           </div>
         </div>
       </footer>
-      {!props.textOnly && contextPopoverOpen ? (
+      {(!props.textOnly || props.childContextRing) && contextPopoverOpen ? (
         <ContextBreakdownPopover
           open={contextPopoverOpen}
           onClose={closeContextPopover}
@@ -4571,7 +4582,7 @@ export function Composer(props: {
           maxContextTokens={maxCtx}
           breakdown={props.contextBreakdown}
           tokenUsage={props.tokenUsage}
-          sessionId={props.sessionId}
+          sessionId={props.childContextRing ? undefined : props.sessionId}
           compactAvailable={props.compactionSettings?.enabled}
           compactAutoEnabled={props.compactionSettings?.autoEnabled}
           compactThreshold={props.compactionSettings?.threshold}

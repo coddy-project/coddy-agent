@@ -192,6 +192,8 @@ test("a listed model with a breakdown shows the ring, its window, and the popove
   );
 
   const host = screen.getByTestId("composer-context-ring-host");
+  expect(host).toHaveAttribute("role", "button");
+  expect(host).toHaveAccessibleName(/context usage/i);
   fireEvent.click(host);
   expect(screen.getByTestId("context-breakdown-popover")).toBeTruthy();
   expect(screen.getByTestId("context-breakdown-compact")).toBeDisabled();

@@ -28,28 +28,6 @@ import {
 import type { TokenUsage } from "./types";
 
 /**
- * The model as the notice names it: its effective reasoning level follows in
- * parentheses, capitalized as the composer's selector shows it. A model that
- * offers levels and has none chosen leaves the choice to its provider, which the
- * notice says rather than naming a level; a model without levels has none.
- */
-function modelWithReasoning(
-  meta: SubagentTranscriptMeta,
-  offered: readonly string[] | undefined,
-  providerDefault: string,
-): string {
-  const model = meta.model?.trim() ?? "";
-  const level = meta.reasoning?.trim() ?? "";
-  if (!model) return "";
-  if (level) {
-    return `${model} (${level.slice(0, 1).toUpperCase()}${level.slice(1)})`;
-  }
-  return offered && offered.length > 0
-    ? `${model} (${providerDefault})`
-    : model;
-}
-
-/**
  * Stands in for the composer on a read-only transcript the server takes no
  * text for: a scheduled run or the session of a scheduler job (the delegated
  * child a message can reach gets SubagentMessageBox instead). A run the
@@ -177,8 +155,9 @@ export function SubagentReadOnlyNotice(props: {
             .filter(Boolean)
             .join(" ")}
           ref={contextHostRef}
+          role="button"
           tabIndex={0}
-          aria-label={tip}
+          aria-label={`${t("composer.contextUsage")}: ${tip}`}
           aria-expanded={contextPopoverOpen}
           data-testid="composer-context-ring-host"
           onMouseLeave={() => setContextTipSuppressed(false)}
