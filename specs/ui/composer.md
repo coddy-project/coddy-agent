@@ -2,6 +2,10 @@
 
 [Design index](../../DESIGN.md)
 
+### Follow-up suggestion
+
+The finished turn's suggestion appears as the empty composer's placeholder. Tab, Right, a double-click or a double-tap copies it into the draft without sending it. A gesture never replaces a draft or accepts a suggestion while a turn is generating.
+
 ### Extension modes
 
 The mode menu lists every `/v1/models` row marked `profile: true`, including enabled v2 extension modes. The built-in `agent`, `plan` and `ask` rows remain the fallback before the catalog loads and on an older server. A custom mode shows the segment after its final slash and uses the default chip styling. Selecting one uses the ordinary session-settings path on every surface. No provider row is classified as a profile merely because its id contains a slash or its provider is named `coddy`.
@@ -143,6 +147,8 @@ Ring to the **left** of **Send** in **`Composer.tsx`**. Implemented by **`Contex
 - Idle home (**`contextIdle`**): inner ring only (no outer arc); tooltip **`Context is empty`** / **`Контекст пуст`** alone (no **`Model …`** line and no window: there is nothing to measure yet).
 - Active session: arc fills from stats; live **`usage_update`** SSE replaces both the current total (`used`) and the session's context window (`size`) immediately and refreshes detailed stats, so manual and automatic compaction reduce the displayed window without a reload. The live size overrides the initial model listing, including when a provider listing arrives late, survives stats refreshes, and is scoped to the session, selected model and configuration version. The tooltip takes its used count from the context breakdown, or estimates it from an explicitly supplied percentage; without either it says **Context usage unavailable · max 128k** rather than substituting the session's cumulative usage. It **never** has a **`Model …`** line that duplicates **Mode** (the mode dropdown).
 - **Click** (or **Enter** / **Space** when focused) on **`.composer-context-tip-host`** opens **`ContextBreakdownPopover`** (**`data-testid="context-breakdown-popover"`**). Its head is the drawers' head (**`.sessions-head`**: 12px bold capitals, like **Settings** and **History**). Right over the stacked bar stands one row: the percent used at the left and the tokens at the right (**`540.6k / 1M`**, shortened and never rounded up, the exact numbers in its tooltip). Under the bar the legend (**System prompt**, **Tool definitions**, **Rules**, **Skills**, **MCP**, **Conversation**), and at the foot, over a divider, when compaction starts by itself and how to start it now: **`Auto-compact at 80% · 104.8k`** (the percent of the model's window and what it comes to) or **`Auto-compact is off`**, and the **Compact now** button. Everything keeps one left and one right edge, **12px** in from the panel's, and the two dividers span the panel (**`contextBreakdownPopoverCss.test.ts`**). **Escape** or **Close** dismisses; hover tooltip returns when closed. Data from **`GET /coddy/sessions/{id}/stats`** field **`contextBreakdown`** (estimated tokens per category).
+
+On the stacked shell the context sheet ends at the top edge of the composer controls and grows upward as far as the top navigation and environment banner. Its contents scroll when they exceed that space, including on short screens and when the composer expands. The sheet follows the controls when the viewport or composer changes size.
 
 See the paired UI rule ([Cursor](../../.cursor/rules/ui-spa.mdc), [Claude Code](../../.claude/rules/ui-spa.md)) for the full wording.
 

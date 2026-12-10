@@ -179,20 +179,30 @@
 }
 
 .context-breakdown-menu--sheet .context-breakdown-menu-scroll {
-  min-height: min(38vh, 360px);
-  max-height: 46vh;
+  box-sizing: border-box;
+  max-height: max(
+    0px,
+    calc(
+      100vh - var(--context-sheet-bottom, 0px) - var(
+          --coddy-mobile-top-inset,
+          78px
+        ) -
+        6px
+    )
+  );
+  max-height: max(
+    0px,
+    calc(
+      100dvh - var(--context-sheet-bottom, 0px) - var(
+          --coddy-mobile-top-inset,
+          78px
+        ) -
+        6px
+    )
+  );
   overflow-y: auto;
   -webkit-overflow-scrolling: touch;
   padding-bottom: max(16px, env(safe-area-inset-bottom, 0px));
-}
-
-.context-breakdown-menu--sheet.context-breakdown-menu--above-composer
-  .context-breakdown-menu-scroll {
-  min-height: 0;
-  max-height: min(
-    36vh,
-    calc(100dvh - var(--context-sheet-bottom, 120px) - 16px)
-  );
 }
 
 .slash-menu--sheet.slash-menu--above-composer {

@@ -3,6 +3,16 @@ import { stylesSource } from "../../stylesSource";
 
 const css = stylesSource();
 
+test("the mobile context sheet uses the space below the top bar", () => {
+  expect(css).toMatch(
+    /\.context-breakdown-menu--sheet\s+\.context-breakdown-menu-scroll\s*\{[^}]*--coddy-mobile-top-inset/s,
+  );
+  const sheet = css.match(
+    /\.context-breakdown-menu--sheet\s+\.context-breakdown-menu-scroll\s*\{[^}]*\}/s,
+  )?.[0];
+  expect(sheet).not.toMatch(/36vh/);
+});
+
 test("context breakdown uses the shared drawer head divider and a two-sided row over the bar", () => {
   expect(css).toMatch(/\.context-breakdown-head\s*\{[^}]*padding:/s);
   expect(css).toMatch(/\.sessions-head\s*\{[^}]*border-bottom:/s);

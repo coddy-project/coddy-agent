@@ -196,6 +196,37 @@ test("warns when the per-file response truncates a patch", async () => {
   await screen.findAllByText(t("changes.truncated"));
 });
 
+test("a large diff stays hidden until the reader asks for it", async () => {
+  const lines = Array.from(
+    { length: 1001 },
+    (_, i) => `+  "field_${i}": ${i},`,
+  );
+  const largePatch = [
+    "--- a/src/a.ts",
+    "+++ b/src/a.ts",
+    "@@ -0,0 +1,1001 @@",
+    ...lines,
+  ].join("\n");
+  fetchMock.mockImplementation(async (input: unknown) =>
+    jsonResponse(
+      String(input).includes("/changes/file") ? { patch: largePatch } : SESSION,
+    ),
+  );
+  open();
+
+  await screen.findAllByText(t("changes.viewer.largeDiffHidden"));
+  expect(document.body.querySelector(".dv-line")).toBeNull();
+
+  fireEvent.click(
+    screen.getAllByRole("button", {
+      name: t("changes.viewer.showLargeDiff"),
+    })[0]!,
+  );
+  await waitFor(() =>
+    expect(document.body.querySelector(".dv-line")).toBeTruthy(),
+  );
+});
+
 test("draws the unified view by default and never writes filler line counts", async () => {
   open();
   await waitFor(() =>
@@ -934,4 +965,116 @@ test("new files git could not list can still be discarded", async () => {
   open();
   await screen.findByTestId("dv-skipped");
   expect(within(openMenu()).getByTestId("edits-discard-all")).toBeTruthy();
+});
+
+test("the large diff consent keys off the detail revision, not the list row", async () => {
+  const lines = Array.from(
+    { length: 1001 },
+    (_, i) => `+  "field_${i}": ${i},`,
+  );
+  const largePatch = [
+    "--- a/src/a.ts",
+    "+++ b/src/a.ts",
+    "@@ -0,0 +1,1001 @@",
+    ...lines,
+  ].join("\n");
+  // The list read revision A while the detail route already reads revision B:
+  // the patch on screen belongs to detail-b, so approving it must approve
+  // detail-b even after the list catches up and reports the same digest.
+  let listDigest = "digest-list-a";
+  fetchMock.mockImplementation(async (input: unknown) => {
+    const url = String(input);
+    if (url.includes("/changes/file")) {
+      return jsonResponse({
+        patch: largePatch,
+        digest: "digest-detail-b",
+        additions: 1001,
+        deletions: 0,
+      });
+    }
+    return jsonResponse({
+      ...SESSION,
+      files: [{ ...SESSION.files[0]!, digest: listDigest }],
+      totals: { files: 1, additions: 1001, deletions: 0 },
+    });
+  });
+  open();
+  await screen.findAllByText(t("changes.viewer.largeDiffHidden"));
+  fireEvent.click(
+    screen.getAllByRole("button", {
+      name: t("changes.viewer.showLargeDiff"),
+    })[0]!,
+  );
+  await waitFor(() =>
+    expect(document.body.querySelector(".dv-line")).toBeTruthy(),
+  );
+
+  // The list catches up to the revision the detail route read all along. The
+  // shown patch is unchanged, so it must stay open: re-asking for consent
+  // here would mean the approval had been keyed on the stale list row.
+  listDigest = "digest-detail-b";
+  emitChangesSettled("s1");
+  await waitFor(() =>
+    expect(
+      fetchMock.mock.calls.filter((c) => String(c[0]).includes("/changes/file"))
+        .length,
+    ).toBeGreaterThan(1),
+  );
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(document.body.querySelector(".dv-line")).toBeTruthy();
+  expect(screen.queryByText(t("changes.viewer.largeDiffHidden"))).toBeNull();
+});
+
+test("a large diff asks again when the detail revision really changes", async () => {
+  const largePatch = (marker: string) =>
+    [
+      "--- a/src/a.ts",
+      "+++ b/src/a.ts",
+      "@@ -0,0 +1,1001 @@",
+      `+  "${marker}": 0,`,
+      ...Array.from({ length: 1000 }, (_, i) => `+  "field_${i}": ${i},`),
+    ].join("\n");
+  let detailDigest = "digest-detail-b";
+  let detailPatch = largePatch("first");
+  fetchMock.mockImplementation(async (input: unknown) => {
+    const url = String(input);
+    if (url.includes("/changes/file")) {
+      return jsonResponse({
+        patch: detailPatch,
+        digest: detailDigest,
+        additions: 1001,
+        deletions: 0,
+      });
+    }
+    return jsonResponse({
+      ...SESSION,
+      files: [{ ...SESSION.files[0]!, digest: detailDigest }],
+      totals: { files: 1, additions: 1001, deletions: 0 },
+    });
+  });
+  open();
+  await screen.findAllByText(t("changes.viewer.largeDiffHidden"));
+  fireEvent.click(
+    screen.getAllByRole("button", {
+      name: t("changes.viewer.showLargeDiff"),
+    })[0]!,
+  );
+  await waitFor(() =>
+    expect(document.body.querySelector(".dv-line")).toBeTruthy(),
+  );
+
+  detailDigest = "digest-detail-c";
+  detailPatch = largePatch("second");
+  emitChangesSettled("s1");
+  await screen.findAllByText(t("changes.viewer.largeDiffHidden"));
+  expect(document.body.querySelector(".dv-line")).toBeNull();
+
+  // Returning to the already approved revision shows it without asking again.
+  detailDigest = "digest-detail-b";
+  detailPatch = largePatch("first");
+  emitChangesSettled("s1");
+  await waitFor(() =>
+    expect(document.body.querySelector(".dv-line")).toBeTruthy(),
+  );
+  expect(screen.queryByText(t("changes.viewer.largeDiffHidden"))).toBeNull();
 });

@@ -1,5 +1,6 @@
 import ReactMarkdown, { defaultUrlTransform } from "react-markdown";
 import rehypeHighlight from "rehype-highlight";
+import { rehypePlainLongLines } from "./rehypePlainLongLines";
 import { syntaxHighlightOptions } from "./syntaxLanguages";
 import {
   Children,
@@ -50,6 +51,10 @@ function rehypeHighlightShared() {
   return highlightTransformer;
 }
 const REHYPE_PLUGINS = [rehypeHighlightShared];
+const REHYPE_PLUGINS_PLAIN_LONG_LINES = [
+  rehypePlainLongLines,
+  rehypeHighlightShared,
+];
 
 /** A video file where Markdown has an image: the documentation embeds its
  *  recordings this way, fetched from GitHub when they play. */
@@ -333,6 +338,11 @@ export const Markdown = memo(function Markdown(props: {
   /** Pictures and videos from other sites: held behind a click by default;
    *  the documentation shipped with Coddy loads its own at once. */
   remoteMedia?: RemoteMedia;
+  /** Leave a fenced code block plain when one of its lines is too long for a
+   *  grammar to colour safely. The chat colours whatever the model sends; the
+   *  edits window's rich preview sets this, because a minified one-line file
+   *  inside a fence would otherwise stall the view the reader just opened. */
+  plainLongCodeLines?: boolean;
 }) {
   const remoteMedia = props.remoteMedia ?? "click";
   const components = useMemo(
@@ -408,7 +418,11 @@ export const Markdown = memo(function Markdown(props: {
             remarkPlugins={
               props.breaks ? REMARK_PLUGINS_WITH_BREAKS : REMARK_PLUGINS
             }
-            rehypePlugins={REHYPE_PLUGINS}
+            rehypePlugins={
+              props.plainLongCodeLines
+                ? REHYPE_PLUGINS_PLAIN_LONG_LINES
+                : REHYPE_PLUGINS
+            }
             components={components}
             urlTransform={urlTransform}
           >

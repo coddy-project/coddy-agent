@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/EvilFreelancer/coddy-agent/internal/config"
+	"github.com/EvilFreelancer/coddy-agent/internal/testenv"
 )
 
 // runHomeEnv hands the home TestMain made to the processes that re-execute
@@ -23,8 +24,7 @@ const runHomeEnv = "CODDY_TEST_SESSION_RUN_HOME"
 func TestMain(m *testing.M) {
 	if home := os.Getenv(runHomeEnv); home != "" {
 		// A helper process, or a run nested in one: the home is the parent's.
-		_ = os.Setenv("CODDY_HOME", home)
-		os.Exit(m.Run())
+		os.Exit(testenv.RunWithConfigEnv(home, m.Run))
 	}
 	home, err := os.MkdirTemp("", "coddy-session-home-")
 	if err != nil {
@@ -32,8 +32,7 @@ func TestMain(m *testing.M) {
 		os.Exit(1)
 	}
 	_ = os.Setenv(runHomeEnv, home)
-	_ = os.Setenv("CODDY_HOME", home)
-	code := m.Run()
+	code := testenv.RunWithConfigEnv(home, m.Run)
 	if err := os.RemoveAll(home); err != nil {
 		fmt.Fprintln(os.Stderr, "test home:", err)
 	}

@@ -2791,6 +2791,9 @@ export const messagesRu: Record<string, string> = {
   "changes.viewer.copyPath": "Скопировать путь",
   "changes.viewer.copied": "Путь скопирован",
   "changes.viewer.loadingFile": "Загрузка различий...",
+  "changes.viewer.largeDiffHidden":
+    "Этот diff большой, поэтому он не показывается автоматически.",
+  "changes.viewer.showLargeDiff": "Показать diff",
   "changes.viewer.viewed": "Просмотрено",
   "changes.viewer.viewedSummary": "{viewed} / {total} просмотрено",
   "changes.viewer.viewedSummaryTitle":

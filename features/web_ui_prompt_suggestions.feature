@@ -9,3 +9,11 @@ Feature: Preserve a follow-up suggestion while editing
       | key        |
       | Tab        |
       | ArrowRight |
+
+  Scenario Outline: Accept a suggestion with a pointer
+    Then a double <gesture> accepts the prompt suggestion
+
+    Examples:
+      | gesture |
+      | click   |
+      | tap     |
