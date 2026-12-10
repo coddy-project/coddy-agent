@@ -4,6 +4,7 @@ package platform
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -14,6 +15,14 @@ import (
 
 	"golang.org/x/sys/unix"
 )
+
+func skipUnavailablePTY(t *testing.T, err error) {
+	t.Helper()
+	if errors.Is(err, os.ErrNotExist) || errors.Is(err, os.ErrPermission) || errors.Is(err, syscall.ENODEV) || errors.Is(err, syscall.ENXIO) {
+		t.Skipf("PTY unavailable: %v", err)
+	}
+	t.Fatal(err)
+}
 
 func TestUserEnvironmentWithControllingTTY(t *testing.T) {
 	requireBash(t)
@@ -44,7 +53,7 @@ func TestUserEnvironmentWithControllingTTY(t *testing.T) {
 
 	master, err := os.OpenFile("/dev/ptmx", os.O_RDWR|unix.O_NOCTTY, 0)
 	if err != nil {
-		t.Fatal(err)
+		skipUnavailablePTY(t, err)
 	}
 	defer func() {
 		if err := master.Close(); err != nil {
@@ -60,7 +69,7 @@ func TestUserEnvironmentWithControllingTTY(t *testing.T) {
 	}
 	slave, err := os.OpenFile(filepath.Join("/dev/pts", strconv.Itoa(number)), os.O_RDWR|unix.O_NOCTTY, 0)
 	if err != nil {
-		t.Fatal(err)
+		skipUnavailablePTY(t, err)
 	}
 	defer func() {
 		if err := slave.Close(); err != nil {
