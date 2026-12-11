@@ -2454,6 +2454,8 @@ export const messagesRu: Record<string, string> = {
   "composer.folderModal.pathPlaceholder": "Путь",
   "composer.folderModal.drivesPlaceholder": "Этот компьютер",
   "composer.folderModal.showHidden": "Скрытые",
+  "composer.folderModal.filterFolders": "Фильтровать папки",
+  "composer.folderModal.noMatch": "Нет подходящих папок",
   "composer.folderModal.noSubfolders": "Вложенных папок нет",
   "composer.folderModal.noDrives": "Диски не найдены",
   "composer.folderModal.cannotList": "Не удалось прочитать {path}",

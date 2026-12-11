@@ -46,6 +46,7 @@ test("dialog chrome rows are flex: none so only the list yields", () => {
   for (const selector of [
     ".workspace-modal-head",
     ".workspace-modal-path",
+    ".workspace-modal-filter-box",
     ".workspace-modal-actions",
   ]) {
     expect(block(selector), selector).toMatch(/flex:\s*none/);
@@ -139,6 +140,7 @@ test("the folder modal head keeps the drawers' head font", () => {
 test("the folder modal's controls use the app font", () => {
   for (const selector of [
     ".workspace-modal-path",
+    ".workspace-modal-filter.mode-menu-filter",
     ".workspace-modal-row",
     ".workspace-modal-new-name",
     ".workspace-modal-btn",
@@ -161,6 +163,19 @@ test("new folder shares the scheduler add button colours and is square", () => {
   const width = /(?:^|\n)\s*width:\s*(\d+)px/.exec(add);
   const height = /(?:^|\n)\s*height:\s*(\d+)px/.exec(add);
   expect(width && height && width[1] === height[1], add).toBe(true);
+});
+
+// The field is a .mode-menu-filter (the recent-filters' recipe); the
+// compound selector is where the dialog narrows it to its own rows. The "/"
+// badge sits over the field's trailing edge: positioned over the input and
+// click-transparent, so it never steals a click meant for the field.
+test("the filter fits the shared recipe and the slash badge never intercepts clicks", () => {
+  expect(block(".workspace-modal-filter.mode-menu-filter")).toMatch(
+    /font-size:\s*12px/,
+  );
+  const kbd = block(".workspace-modal-filter-kbd");
+  expect(kbd).toMatch(/position:\s*absolute/);
+  expect(kbd).toMatch(/pointer-events:\s*none/);
 });
 
 // The footer reads New folder, Show hidden, then Cancel / Open on the right:
