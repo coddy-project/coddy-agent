@@ -46,6 +46,7 @@ test("dialog chrome rows are flex: none so only the list yields", () => {
   for (const selector of [
     ".workspace-modal-head",
     ".workspace-modal-path",
+    ".workspace-modal-filter-row",
     ".workspace-modal-actions",
   ]) {
     expect(block(selector), selector).toMatch(/flex:\s*none/);
@@ -139,6 +140,8 @@ test("the folder modal head keeps the drawers' head font", () => {
 test("the folder modal's controls use the app font", () => {
   for (const selector of [
     ".workspace-modal-path",
+    ".workspace-modal-filter",
+    ".workspace-modal-filter-clear",
     ".workspace-modal-row",
     ".workspace-modal-new-name",
     ".workspace-modal-btn",
@@ -161,6 +164,15 @@ test("new folder shares the scheduler add button colours and is square", () => {
   const width = /(?:^|\n)\s*width:\s*(\d+)px/.exec(add);
   const height = /(?:^|\n)\s*height:\s*(\d+)px/.exec(add);
   expect(width && height && width[1] === height[1], add).toBe(true);
+});
+
+// The clear button always occupies its place in the filter row; while the
+// query is empty it is only invisible (and inert/disabled in the DOM), so the
+// field does not jump by the button on the first keystroke.
+test("the empty filter's clear button is hidden but keeps its place", () => {
+  expect(block(".workspace-modal-filter-clear--hidden")).toMatch(
+    /visibility:\s*hidden/,
+  );
 });
 
 // The footer reads New folder, Show hidden, then Cancel / Open on the right:

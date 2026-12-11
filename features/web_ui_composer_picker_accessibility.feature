@@ -22,3 +22,7 @@ Feature: Accessible settings pickers in the web composer
   Scenario: Navigating the folder browser with the keyboard
     Then opening the folder browser exposes a named dialog and traps keyboard focus within it
     And pressing Escape closes the folder browser and returns focus to the workspace chip
+
+  Scenario: Filtering folders in the folder browser
+    Then typing in the folder filter narrows the listed folders by name and clearing it restores them
+    And pressing Escape folds the new folder row, then clears the filter, then closes the folder browser

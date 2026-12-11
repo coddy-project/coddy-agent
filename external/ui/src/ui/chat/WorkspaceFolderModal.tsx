@@ -34,19 +34,33 @@ export function WorkspaceFolderModal(props: Props) {
   const [creating, setCreating] = useState(false);
   const [newName, setNewName] = useState("");
   const [showHidden, setShowHidden] = useState(false);
+  // The folder-name filter over the listing on screen. Every navigation
+  // (adopt) and every open of the dialog starts it empty again.
+  const [filter, setFilter] = useState("");
+  const filterInputRef = useRef<HTMLInputElement>(null);
   const browseRequest = useRef(0);
 
   // adopt shows a listing the server just answered with, closing the new-folder
-  // row: both browsing and creating land on a folder the dialog now displays.
-  const adopt = (next: WorkspaceFolderListing) => {
+  // row and the filter: both browsing and creating land on a folder the
+  // dialog now displays whole. Re-listing the same directory for the
+  // Show hidden toggle passes keepFilter instead: the directory did not
+  // change, only which rows the server includes, so the query stays.
+  const adopt = (next: WorkspaceFolderListing, keepFilter = false) => {
     setListing(next);
     setDraft(next.drives ? "" : next.path);
     setError("");
     setCreating(false);
     setNewName("");
+    if (!keepFilter) {
+      setFilter("");
+    }
   };
 
-  const browse = async (path: string, includeHidden = showHidden) => {
+  const browse = async (
+    path: string,
+    includeHidden = showHidden,
+    keepFilter = false,
+  ) => {
     const request = ++browseRequest.current;
     try {
       const res = await fetch(
@@ -64,7 +78,7 @@ export function WorkspaceFolderModal(props: Props) {
       if (request !== browseRequest.current) {
         return;
       }
-      adopt(next);
+      adopt(next, keepFilter);
     } catch {
       if (request === browseRequest.current) {
         setError(t("composer.folderModal.cannotList", { path }));
@@ -116,18 +130,28 @@ export function WorkspaceFolderModal(props: Props) {
       setDraft(props.startPath);
       setCreating(false);
       setNewName("");
+      setFilter("");
       setShowHidden(false);
       void browse(props.startPath, false);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [props.open, props.startPath]);
 
-  // Escape undoes one step: the name row of a new folder, then the dialog,
-  // which it cancels as the close control does.
+  // The trimmed, lower-cased query the listing filter below reads. Escape
+  // and the clear button gate on the same value, so a whitespace-only
+  // field is empty everywhere and consumes no Escape step.
+  const query = filter.trim().toLocaleLowerCase();
+
+  // Escape undoes one step: the name row of a new folder, then the folder
+  // filter, then the dialog, which it cancels as the close control does.
   useEscapeCloses(props.open, () => {
     if (creating) {
       setCreating(false);
       setNewName("");
+      return;
+    }
+    if (query) {
+      setFilter("");
       return;
     }
     props.onClose();
@@ -150,6 +174,28 @@ export function WorkspaceFolderModal(props: Props) {
   // "Go", so a pasted path is never mistaken for the folder being opened.
   const typed = cleanPathInput(draft);
   const pendingPath = typed && typed !== listing?.path ? typed : "";
+
+  // The filter narrows the listing already on screen by folder name
+  // (case-insensitive substring, the recent-folders semantics); it reads
+  // nothing from disk, so nothing is fetched per keystroke.
+  const visibleFolders = query
+    ? (listing?.folders || []).filter((f) =>
+        f.name.toLocaleLowerCase().includes(query),
+      )
+    : listing?.folders || [];
+
+  // The one empty-state line under the rows, or "" while rows (or an error)
+  // stand there. It is rendered into a status region mounted for the whole
+  // dialog (below), so reaching it is announced instead of appearing muted
+  // with its own mount.
+  const emptyMessage =
+    !listing || error || visibleFolders.length > 0
+      ? ""
+      : listing.drives
+        ? t("composer.folderModal.noDrives")
+        : query
+          ? t("composer.folderModal.noMatch")
+          : t("composer.folderModal.noSubfolders");
 
   return createPortal(
     <div
@@ -220,6 +266,40 @@ export function WorkspaceFolderModal(props: Props) {
             }
           }}
         />
+        {!listing?.drives ? (
+          <div className="workspace-modal-filter-row">
+            <input
+              ref={filterInputRef}
+              className="workspace-modal-filter"
+              data-testid="workspace-modal-filter"
+              aria-label={t("composer.folderModal.filterFolders")}
+              placeholder={t("composer.folderModal.filterFolders")}
+              spellCheck={false}
+              autoComplete="off"
+              value={filter}
+              onChange={(e) => setFilter(e.target.value)}
+            />
+            <button
+              type="button"
+              className={
+                "workspace-modal-filter-clear" +
+                (query ? "" : " workspace-modal-filter-clear--hidden")
+              }
+              data-testid="workspace-modal-filter-clear"
+              aria-label={t("composer.folderModal.clearFilter")}
+              disabled={!query}
+              inert={!query}
+              onClick={() => {
+                setFilter("");
+                // Clearing removes the button's reason to exist, so the
+                // focus it held goes back to the field that stays on screen.
+                filterInputRef.current?.focus({ preventScroll: true });
+              }}
+            >
+              ×
+            </button>
+          </div>
+        ) : null}
         {creating ? (
           <div className="workspace-modal-row workspace-modal-row--new">
             <span className="workspace-chip-icon" aria-hidden="true">
@@ -284,7 +364,7 @@ export function WorkspaceFolderModal(props: Props) {
               ..
             </button>
           ) : null}
-          {(listing?.folders || []).map((f) => (
+          {visibleFolders.map((f) => (
             <button
               key={f.path}
               type="button"
@@ -344,13 +424,13 @@ export function WorkspaceFolderModal(props: Props) {
               ) : null}
             </button>
           ))}
-          {listing && listing.folders.length === 0 && !error ? (
-            <div className="mode-menu-empty">
-              {listing.drives
-                ? t("composer.folderModal.noDrives")
-                : t("composer.folderModal.noSubfolders")}
-            </div>
-          ) : null}
+          <div
+            className={emptyMessage ? "mode-menu-empty" : "sr-only"}
+            data-testid="workspace-modal-no-match"
+            role="status"
+          >
+            {emptyMessage}
+          </div>
         </div>
         <div
           className="workspace-modal-actions"
@@ -379,7 +459,9 @@ export function WorkspaceFolderModal(props: Props) {
               onChange={(next) => {
                 setShowHidden(next);
                 if (listing) {
-                  void browse(listing.path, next);
+                  // Same directory, only its hidden rows change: the typed
+                  // filter stays over the re-listed folders.
+                  void browse(listing.path, next, true);
                 }
               }}
             />
