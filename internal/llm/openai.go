@@ -439,7 +439,7 @@ func (p *openAIProvider) parseCompletion(resp *openai.ChatCompletion) (*Response
 		StopReason:        mapOpenAIStopReason(string(choice.FinishReason)),
 		InputTokens:       int(resp.Usage.PromptTokens),
 		OutputTokens:      int(resp.Usage.CompletionTokens),
-		CachedInputTokens: int(resp.Usage.PromptTokensDetails.CachedTokens),
+		CachedInputTokens: openAICachedInputTokens(resp.RawJSON()),
 		ReasoningTokens:   int(resp.Usage.CompletionTokensDetails.ReasoningTokens),
 	}
 
@@ -457,6 +457,18 @@ func (p *openAIProvider) parseCompletion(resp *openai.ChatCompletion) (*Response
 func openAIUsageKnown(raw string) bool {
 	u := gjson.Get(raw, "usage")
 	return u.IsObject() && u.Get("prompt_tokens").Type == gjson.Number && u.Get("completion_tokens").Type == gjson.Number
+}
+
+// openAICachedInputTokens reads the cached share of the prompt from the raw
+// usage object. OpenAI-compatible servers put it under
+// prompt_tokens_details.cached_tokens; DeepSeek reports the same number as
+// prompt_cache_hit_tokens, which the OpenAI schema does not carry.
+func openAICachedInputTokens(raw string) int {
+	u := gjson.Get(raw, "usage")
+	if n := u.Get("prompt_tokens_details.cached_tokens"); n.Type == gjson.Number {
+		return int(n.Int())
+	}
+	return int(u.Get("prompt_cache_hit_tokens").Int())
 }
 
 // openAIReasoningText pulls the thinking text out of a non-streamed assistant

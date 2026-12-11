@@ -34,6 +34,10 @@ type ChatProps = {
     multimodal?: boolean;
     imageGeneration?: boolean;
   };
+  maxContextTokens?: number;
+  contextModels?: { id: string }[];
+  sessionContextWindow?: { model: string; tokens: number } | null;
+  subagentTranscript?: { model?: string } | null;
 };
 
 let chat: ChatProps = {};
@@ -124,6 +128,13 @@ let answerChildWorkspace: (response: Response) => void;
 let parentMessageReads: Array<ReturnType<typeof deferred<Response>>>;
 let holdParentMessages: boolean;
 let failParentStats: boolean;
+let modelsBody: unknown = {
+  data: [
+    { id: "local/base" },
+    { id: "local/child-model", multimodal: true, image_generation: true },
+  ],
+};
+let statsBody: unknown = { stats: {} };
 
 const fetchMock = vi.fn(
   async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -134,13 +145,7 @@ const fetchMock = vi.fn(
         headers: { "Content-Type": "text/event-stream" },
       });
     }
-    if (path === "/v1/models")
-      return json({
-        data: [
-          { id: "local/base" },
-          { id: "local/child-model", multimodal: true, image_generation: true },
-        ],
-      });
+    if (path === "/v1/models") return json(modelsBody);
     if (String(input).startsWith("/coddy/sessions?")) {
       return json({
         sessions: storedIds.map((id) => ({
@@ -180,7 +185,7 @@ const fetchMock = vi.fn(
         if (sid === PARENT && failParentStats) {
           throw new TypeError("stats connection lost");
         }
-        return json({ stats: {} });
+        return json(statsBody);
       }
       if (suffix === "/activity") {
         return json({ sessionId: sid, turnActive: false });
@@ -239,6 +244,13 @@ beforeEach(() => {
   parentMessageReads = [];
   holdParentMessages = false;
   failParentStats = false;
+  modelsBody = {
+    data: [
+      { id: "local/base" },
+      { id: "local/child-model", multimodal: true, image_generation: true },
+    ],
+  };
+  statsBody = { stats: {} };
   chat = {};
   sidebarOnPick = undefined;
   sidebarSessions = [];
@@ -735,3 +747,33 @@ test.each(["keep viewing", "switch chat", "switch remote"])(
     expect(parentMessageReads).toHaveLength(2);
   },
 );
+
+test("the first stats read keeps the session context window", async () => {
+  modelsBody = {
+    data: [
+      { id: "agent", owned_by: "coddy", max_context_tokens: 128000 },
+      { id: "alpha/first", owned_by: "alpha", max_context_tokens: 111000 },
+      {
+        id: "local/child-model",
+        owned_by: "local",
+        max_context_tokens: 128000,
+      },
+    ],
+  };
+  statsBody = {
+    stats: {},
+    contextWindow: { model: "local/child-model", tokens: 200000 },
+  };
+  history.replaceState(null, "", `/#/s/${CHILD}`);
+  mount();
+
+  await waitFor(() => expect(chat.maxContextTokens).toBe(200000));
+  expect(chat.sessionContextWindow).toEqual({
+    model: "local/child-model",
+    tokens: 200000,
+  });
+  expect(chat.subagentTranscript?.model).toBe("local/child-model");
+  const ids = (chat.contextModels ?? []).map((row) => row.id);
+  expect(ids).toContain("local/child-model");
+  expect(ids).not.toContain("agent");
+});

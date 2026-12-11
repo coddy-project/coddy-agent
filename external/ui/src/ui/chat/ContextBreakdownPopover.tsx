@@ -11,6 +11,7 @@ import { useT } from "../i18n/I18nProvider";
 import { UsageSection } from "./UsageSection";
 import { useEscapeCloses } from "../components/useEscapeCloses";
 import type { ProviderUsage } from "./providerUsage";
+import type { TokenUsage } from "./types";
 
 export type ContextBreakdown = {
   systemPrompt: number;
@@ -101,6 +102,8 @@ export function ContextBreakdownPopover(props: {
   contextPct?: number | null;
   maxContextTokens: number;
   breakdown?: ContextBreakdown | null | undefined;
+  /** Totals of this session's model calls: input, output, cached input. */
+  tokenUsage?: TokenUsage | null | undefined;
   /** Account usage of the selected model's provider, listed under the context window. */
   usage?: ProviderUsage | null;
   modelId?: string;
@@ -298,6 +301,30 @@ export function ContextBreakdownPopover(props: {
         ? "<1"
         : String(Math.round(fillPct));
   const threshold = props.compactThreshold || 80;
+  const tokenUsage = props.tokenUsage;
+  const tokenRows = tokenUsage
+    ? [
+        {
+          key: "input",
+          label: t("chat.contextTokensInput"),
+          value: tokenUsage.inputTokens,
+        },
+        {
+          key: "output",
+          label: t("chat.contextTokensOutput"),
+          value: tokenUsage.outputTokens,
+        },
+        ...(tokenUsage.cachedInputTokens !== undefined
+          ? [
+              {
+                key: "cached",
+                label: t("chat.contextTokensCache"),
+                value: tokenUsage.cachedInputTokens,
+              },
+            ]
+          : []),
+      ]
+    : [];
   const sheetBottom = barBottom ?? (useSheet ? (props.sheetBottomPx ?? 0) : 0);
 
   const body = (
@@ -399,6 +426,22 @@ export function ContextBreakdownPopover(props: {
           </ul>
         </>
       )}
+      {tokenRows.length > 0 ? (
+        <dl
+          className="context-breakdown-token-totals"
+          data-testid="context-breakdown-token-totals"
+        >
+          {tokenRows.map((row) => (
+            <div
+              key={row.key}
+              data-testid={`context-breakdown-token-${row.key}`}
+            >
+              <dt>{row.label}</dt>
+              <dd>{fmtInt(row.value)}</dd>
+            </div>
+          ))}
+        </dl>
+      ) : null}
       <div
         className="context-breakdown-compaction"
         data-testid="context-breakdown-compaction"

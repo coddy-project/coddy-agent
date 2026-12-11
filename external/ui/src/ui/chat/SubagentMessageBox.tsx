@@ -13,6 +13,8 @@ type ToolbarProps = Pick<
   | "tokenUsage"
   | "contextPct"
   | "maxContextTokens"
+  | "contextBreakdown"
+  | "onContextRingOpen"
 >;
 
 const noSettingChange = () => {};
@@ -85,6 +87,7 @@ export function SubagentMessageBox({
       <Composer
         {...composerProps}
         textOnly
+        childContextRing={composerProps.maxContextTokens !== undefined}
         childAttachments
         isEmpty={false}
         value={draft}

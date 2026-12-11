@@ -41,10 +41,15 @@ jobs:
       - name: Install ripgrep
         run: |
           mkdir -p "$RUNNER_TEMP/ripgrep"
-          curl --fail --location --retry 3 --retry-all-errors \
+          if curl --fail --location --retry 3 --retry-all-errors \
             https://github.com/BurntSushi/ripgrep/releases/download/15.1.0/ripgrep-15.1.0-x86_64-unknown-linux-musl.tar.gz \
-            | tar -xz -C "$RUNNER_TEMP/ripgrep"
-          sudo install "$RUNNER_TEMP/ripgrep/ripgrep-15.1.0-x86_64-unknown-linux-musl/rg" /usr/local/bin/rg
+            | tar -xz -C "$RUNNER_TEMP/ripgrep"; then
+            sudo install "$RUNNER_TEMP/ripgrep/ripgrep-15.1.0-x86_64-unknown-linux-musl/rg" /usr/local/bin/rg
+          elif ! command -v rg >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y ripgrep
+          fi
+          rg --version
 
       - name: Run tests
         run: make test
@@ -277,10 +282,15 @@ jobs:
       - name: Install ripgrep
         run: |
           mkdir -p "$RUNNER_TEMP/ripgrep"
-          curl --fail --location --retry 3 --retry-all-errors \
+          if curl --fail --location --retry 3 --retry-all-errors \
             https://github.com/BurntSushi/ripgrep/releases/download/15.1.0/ripgrep-15.1.0-x86_64-unknown-linux-musl.tar.gz \
-            | tar -xz -C "$RUNNER_TEMP/ripgrep"
-          sudo install "$RUNNER_TEMP/ripgrep/ripgrep-15.1.0-x86_64-unknown-linux-musl/rg" /usr/local/bin/rg
+            | tar -xz -C "$RUNNER_TEMP/ripgrep"; then
+            sudo install "$RUNNER_TEMP/ripgrep/ripgrep-15.1.0-x86_64-unknown-linux-musl/rg" /usr/local/bin/rg
+          elif ! command -v rg >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y ripgrep
+          fi
+          rg --version
 
       - name: Run tests under the race detector
         run: make test-race

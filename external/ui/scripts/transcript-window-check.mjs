@@ -964,7 +964,7 @@ async function scenarioEditIndex() {
   await box.click();
   await box.press("End");
   await box.type(" edited");
-  await page.locator("#btn-send").click();
+  await page.getByRole("button", { name: "Send edit", exact: true }).click();
   await page.waitForTimeout(800);
   check(
     "edit on an older page: the rewind names the prompt as the server numbers it",
@@ -1037,7 +1037,7 @@ async function scenarioPrompt() {
   const box = page.locator("textarea").first();
   await box.click();
   await box.type("ask me which one");
-  await page.locator("#btn-send").click();
+  await page.getByRole("button", { name: "Send", exact: true }).click();
   const frame = page.locator(".question-prompt-frame").last();
   await frame.waitFor({ timeout: 60000 });
   await frame.getByText("Beta", { exact: true }).click();
@@ -1126,7 +1126,7 @@ async function scenarioTwoBrowsers() {
   const box = a.page.locator("textarea").first();
   await box.click();
   await box.type(prompt);
-  await a.page.locator("#btn-send").click();
+  await a.page.getByRole("button", { name: "Send", exact: true }).click();
   await a.page.waitForFunction(
     (t) => document.body.innerText.includes(`Answer to: ${t}`),
     prompt,
@@ -1165,7 +1165,7 @@ async function scenarioTwoBrowsers() {
   await box.click();
   await box.press("End");
   await box.type(" (edited)");
-  await a.page.locator("#btn-send").click();
+  await a.page.getByRole("button", { name: "Send edit", exact: true }).click();
   await b.page.waitForFunction(
     (t) => document.body.innerText.includes(`Answer to: ${t} (edited)`),
     prompt,

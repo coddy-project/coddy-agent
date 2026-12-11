@@ -969,15 +969,16 @@ func (a *Agent) runReActLoop(
 			Usage:    lastUsage,
 		})
 	}()
-	var totalInputTokens, totalOutputTokens int
+	var totalInputTokens, totalOutputTokens, totalCachedInputTokens int
 	allUsageKnown := true
 	statsWritable := true
-	var previousInputTokens, previousOutputTokens int
+	var previousInputTokens, previousOutputTokens, previousCachedInputTokens int
 	if sd != "" {
 		stats, err := session.ReadSessionStats(sd)
 		if err == nil {
 			previousInputTokens = stats.TokenUsageTotal.InputTokens
 			previousOutputTokens = stats.TokenUsageTotal.OutputTokens
+			previousCachedInputTokens = stats.TokenUsageTotal.CachedInputTokens
 			if stats.TokenUsageTotal.UsageKnown != nil {
 				allUsageKnown = *stats.TokenUsageTotal.UsageKnown
 			}
@@ -988,7 +989,6 @@ func (a *Agent) runReActLoop(
 		}
 	}
 	var turnIndex int
-	var lastStatsWrite time.Time
 	var emptyContinuations int
 	// Replays of a request the lane, not the model, failed to answer. Both are
 	// reset alongside emptyContinuations once the model makes progress.
@@ -1969,8 +1969,53 @@ func (a *Agent) runReActLoop(
 		// Accumulate and broadcast token usage after each LLM call.
 		totalInputTokens += response.InputTokens
 		totalOutputTokens += response.OutputTokens
+		totalCachedInputTokens += response.CachedInputTokens
 		allUsageKnown = allUsageKnown && usageKnown
-		sessionUsageKnown := allUsageKnown
+		persisted := false
+		if sd != "" && statsWritable {
+			now := time.Now().UTC()
+			stats := session.SessionStats{
+				Version:   1,
+				UpdatedAt: now.Format(time.RFC3339),
+				TokenUsageTotal: session.TokenUsageTotals{
+					UsageKnown:        &allUsageKnown,
+					InputTokens:       previousInputTokens + totalInputTokens,
+					OutputTokens:      previousOutputTokens + totalOutputTokens,
+					TotalTokens:       previousInputTokens + previousOutputTokens + totalInputTokens + totalOutputTokens,
+					CachedInputTokens: previousCachedInputTokens + totalCachedInputTokens,
+				},
+				TokenUsageByTurn: []session.TokenUsageTurn{{
+					UsageKnown:        &usageKnown,
+					TurnIndex:         turnIndex,
+					InputTokens:       response.InputTokens,
+					OutputTokens:      response.OutputTokens,
+					TotalTokens:       totalInputTokens + totalOutputTokens,
+					CachedInputTokens: response.CachedInputTokens,
+					Timestamp:         now.Format(time.RFC3339),
+				}},
+			}
+			if rs, ok := a.state.(rulesState); ok {
+				if b := rs.GetLastContextBreakdown(); b != nil {
+					cp := *b
+					stats.ContextBreakdown = &cp
+				}
+			}
+			if err := session.WriteSessionStats(sd, stats); err != nil {
+				a.log.WarnContext(ctx, "write session token usage", "error", err)
+			} else {
+				persisted = true
+			}
+		}
+		sessionUsageKnown := allUsageKnown && persisted
+		var sessionTotals *acp.SessionTokenUsage
+		if sessionUsageKnown {
+			sessionTotals = &acp.SessionTokenUsage{
+				InputTokens:       previousInputTokens + totalInputTokens,
+				OutputTokens:      previousOutputTokens + totalOutputTokens,
+				TotalTokens:       previousInputTokens + previousOutputTokens + totalInputTokens + totalOutputTokens,
+				CachedInputTokens: previousCachedInputTokens + totalCachedInputTokens,
+			}
+		}
 		_ = a.server.SendSessionUpdate(sessionID, acp.TokenUsageUpdate{
 			SessionUpdate:     acp.UpdateTypeTokenUsage,
 			UsageKnown:        &usageKnown,
@@ -1980,39 +2025,8 @@ func (a *Agent) runReActLoop(
 			TotalTokens:       totalInputTokens + totalOutputTokens,
 			CachedInputTokens: response.CachedInputTokens,
 			ReasoningTokens:   response.ReasoningTokens,
+			SessionTotals:     sessionTotals,
 		})
-
-		if sd != "" && statsWritable {
-			now := time.Now().UTC()
-			if lastStatsWrite.IsZero() || !allUsageKnown || now.Sub(lastStatsWrite) > 750*time.Millisecond {
-				lastStatsWrite = now
-				stats := session.SessionStats{
-					Version:   1,
-					UpdatedAt: now.Format(time.RFC3339),
-					TokenUsageTotal: session.TokenUsageTotals{
-						UsageKnown:   &allUsageKnown,
-						InputTokens:  previousInputTokens + totalInputTokens,
-						OutputTokens: previousOutputTokens + totalOutputTokens,
-						TotalTokens:  previousInputTokens + previousOutputTokens + totalInputTokens + totalOutputTokens,
-					},
-					TokenUsageByTurn: []session.TokenUsageTurn{{
-						UsageKnown:   &usageKnown,
-						TurnIndex:    turnIndex,
-						InputTokens:  response.InputTokens,
-						OutputTokens: response.OutputTokens,
-						TotalTokens:  totalInputTokens + totalOutputTokens,
-						Timestamp:    now.Format(time.RFC3339),
-					}},
-				}
-				if rs, ok := a.state.(rulesState); ok {
-					if b := rs.GetLastContextBreakdown(); b != nil {
-						cp := *b
-						stats.ContextBreakdown = &cp
-					}
-				}
-				_ = session.WriteSessionStats(sd, stats)
-			}
-		}
 		turnIndex++
 
 		reasonTrim := strings.TrimSpace(reasoningBuf.String())

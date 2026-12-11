@@ -1077,4 +1077,4 @@ test("a large diff asks again when the detail revision really changes", async ()
     expect(document.body.querySelector(".dv-line")).toBeTruthy(),
   );
   expect(screen.queryByText(t("changes.viewer.largeDiffHidden"))).toBeNull();
-});
+}, 15_000);

@@ -1,3 +1,4 @@
+import { contextLimitForSessionModel } from "./contextUsage";
 import { attachmentOrigin } from "./attachmentCopy";
 import { type ServiceTierControl } from "./serviceTier";
 import { motionIsReduced } from "../theme/uiSimple";
@@ -39,6 +40,7 @@ import { SubagentPermissionCards } from "./SubagentPermissionCard";
 import { SubagentReadOnlyNotice } from "./SubagentReadOnlyNotice";
 import { SubagentMessageBox } from "./SubagentMessageBox";
 import { SubagentParentButton } from "./SubagentParentButton";
+import type { ContextModelRow } from "./contextUsage";
 import { ArchivedSessionNotice } from "./ArchivedSessionNotice";
 import type { SubagentTranscriptMeta } from "./subagentTranscript";
 import {
@@ -117,6 +119,10 @@ export function ChatScreen(props: {
   contextBreakdown?:
     | import("./ContextBreakdownPopover").ContextBreakdown
     | null;
+  /** Backends from GET /v1/models, for the child-session ring. */
+  contextModels?: readonly ContextModelRow[];
+  /** This session's stats contextWindow, already scoped to the live config. */
+  sessionContextWindow?: { model: string; tokens: number } | null;
   compactionSettings?:
     | { enabled: boolean; autoEnabled: boolean; threshold: number }
     | undefined;
@@ -923,12 +929,12 @@ export function ChatScreen(props: {
   }, [isEmpty, mobileDocScroll, syncTranscriptPosition]);
 
   // A child session takes prompts only on the dedicated subagent-message
-  // route: a delegated child gets the message box in the composer's slot,
-  // and a scheduled run or a job session - which accept no text at all - the
-  // read-only notice, in both the hero and the docked layout. An archived
-  // conversation takes the same slot for a different reason: the server
-  // would accept the prompt, and accepting it would quietly undo the
-  // operator's own "not now".
+  // route: a delegated child gets the message box in the composer's slot, and
+  // a scheduled run, a job session or a child without a sender gets the
+  // read-only notice, in both the hero and the docked layout. The notice
+  // carries the context ring. An archived conversation takes the same slot
+  // for a different reason: the server would accept the prompt, and accepting
+  // it would quietly undo the operator's own "not now".
   const readOnlyNotice =
     props.subagentTranscript && !subagentMessaging ? (
       <SubagentReadOnlyNotice
@@ -938,6 +944,25 @@ export function ChatScreen(props: {
             props.subagentTranscript.model ?? ""
           ]
         }
+        {...(props.contextModels !== undefined
+          ? { contextModels: props.contextModels }
+          : {})}
+        {...(props.sessionContextWindow != null
+          ? { sessionContextWindow: props.sessionContextWindow }
+          : {})}
+        {...(props.contextBreakdown !== undefined
+          ? { contextBreakdown: props.contextBreakdown }
+          : {})}
+        {...(props.tokenUsage !== undefined
+          ? { tokenUsage: props.tokenUsage }
+          : {})}
+        {...(props.compactionSettings !== undefined
+          ? { compactionSettings: props.compactionSettings }
+          : {})}
+        docked={!isEmpty}
+        {...(props.onContextRingOpen
+          ? { onContextRingOpen: props.onContextRingOpen }
+          : {})}
         {...(props.onOpenSession ? { onOpenSession: props.onOpenSession } : {})}
       />
     ) : props.sessionArchived ? (
@@ -946,6 +971,12 @@ export function ChatScreen(props: {
         {...(props.unarchiving ? { busy: true } : {})}
       />
     ) : null;
+
+  const childContextLimit = contextLimitForSessionModel({
+    model: childChat?.model,
+    models: props.contextModels ?? [],
+    sessionWindow: props.sessionContextWindow ?? null,
+  });
 
   const subagentBox =
     subagentMessaging && childChat ? (
@@ -963,11 +994,14 @@ export function ChatScreen(props: {
           props.subagentModelCapabilities?.imageGeneration === true
         }
         tokenUsage={props.tokenUsage}
-        {...(props.contextPct !== undefined
-          ? { contextPct: props.contextPct }
+        {...(childContextLimit !== null
+          ? { maxContextTokens: childContextLimit }
           : {})}
-        {...(props.maxContextTokens !== undefined
-          ? { maxContextTokens: props.maxContextTokens }
+        {...(props.contextBreakdown !== undefined
+          ? { contextBreakdown: props.contextBreakdown }
+          : {})}
+        {...(props.onContextRingOpen
+          ? { onContextRingOpen: props.onContextRingOpen }
           : {})}
         draft={subagentDraft.text}
         onDraftChange={(v) => {

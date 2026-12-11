@@ -204,6 +204,7 @@ export type ConsumeComposerSseParams = {
     input: number;
     output: number;
     total: number;
+    cached?: number;
     known?: boolean;
   }>;
   reasoningDurationMsByContentRef: MutableRefObject<Map<string, number>>;
@@ -301,6 +302,13 @@ export async function consumeComposerSseReader(
     onSettingsOnly,
     cursor,
   } = p;
+  // A stats snapshot may already include a frame that has not arrived here.
+  // Sum frames independently, then merge with the snapshot instead of adding
+  // each frame to whichever snapshot happened to arrive last.
+  const start = { ...tokenBaselineRef.current };
+  let liveInput = start.input;
+  let liveOutput = start.output;
+  let liveCached = start.cached ?? 0;
   const transformIncoming = (raw: ReturnType<typeof parseSSEBlocks>[number]) =>
     p.incoming
       ? {
@@ -923,16 +931,44 @@ export async function consumeComposerSseReader(
           const u = JSON.parse(ev.data) as TokenUsage;
           if (u.usageKnown === false || u.sessionUsageKnown === false)
             tokenBaselineRef.current.known = false;
-          if (tokenBaselineRef.current.known === false) {
+          if (
+            tokenBaselineRef.current.known === false ||
+            (u.sessionUsageKnown === true && !u.sessionTotals)
+          ) {
             setTokenUsage(null);
           } else {
+            if (u.sessionTotals) {
+              liveCached = u.sessionTotals.cachedInputTokens || 0;
+              liveInput = u.sessionTotals.inputTokens;
+              liveOutput = u.sessionTotals.outputTokens;
+            } else {
+              liveCached += u.cachedInputTokens || 0;
+              liveInput += u.inputTokens || 0;
+              liveOutput += u.outputTokens || 0;
+            }
+            const cachedInputTokens = Math.max(
+              tokenBaselineRef.current.cached || 0,
+              liveCached,
+            );
             const merged: TokenUsage = {
-              inputTokens:
-                tokenBaselineRef.current.input + (u.inputTokens || 0),
-              outputTokens:
-                tokenBaselineRef.current.output + (u.outputTokens || 0),
-              totalTokens:
-                tokenBaselineRef.current.total + (u.totalTokens || 0),
+              inputTokens: Math.max(tokenBaselineRef.current.input, liveInput),
+              outputTokens: Math.max(
+                tokenBaselineRef.current.output,
+                liveOutput,
+              ),
+              totalTokens: Math.max(
+                tokenBaselineRef.current.total,
+                u.sessionTotals?.totalTokens ??
+                  start.total + (u.totalTokens || 0),
+              ),
+              ...(cachedInputTokens > 0 ? { cachedInputTokens } : {}),
+            };
+            tokenBaselineRef.current = {
+              ...tokenBaselineRef.current,
+              input: merged.inputTokens,
+              output: merged.outputTokens,
+              total: merged.totalTokens,
+              cached: cachedInputTokens,
             };
             setTokenUsage(merged);
           }
