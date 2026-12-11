@@ -2388,6 +2388,7 @@ export const messagesEn: Record<string, string> = {
   "composer.folderModal.noDrives": "No drives",
   "composer.folderModal.cannotList": "Cannot list {path}",
   "composer.folderModal.newFolder": "New folder",
+  "composer.folderModal.newFolderIn": "A new folder in {path}",
   "composer.folderModal.newFolderPlaceholder": "Folder name",
   "composer.folderModal.newFolderCreate": "Create folder",
   "composer.folderModal.newFolderCancel": "Cancel new folder",

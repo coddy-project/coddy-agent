@@ -41,7 +41,7 @@ func TestComposerPickerAccessibilityFeature(t *testing.T) {
 				return runVitestScenario("src/ui/chat/WorkspaceChips.test.tsx", "WorkspaceChips cancels the folder browser modal without picking")
 			})
 			sc.Step(`^pressing Escape closes the folder browser and returns focus to the workspace chip$`, func() error {
-				return runVitestScenario("src/ui/chat/WorkspaceChips.test.tsx", "WorkspaceChips folds the new folder row on Escape first, then closes the browser")
+				return runVitestScenario("src/ui/chat/WorkspaceChips.test.tsx", "WorkspaceChips closes the new folder modal on Escape first, then closes the browser")
 			})
 			sc.Step(`^pressing slash focuses the folder filter$`, func() error {
 				return runVitestScenario("src/ui/chat/WorkspaceFolderModal.test.tsx", "WorkspaceFolderModal focuses the folder filter on slash")
@@ -49,8 +49,8 @@ func TestComposerPickerAccessibilityFeature(t *testing.T) {
 			sc.Step(`^typing in the folder filter narrows the listed folders by name and clearing it restores them$`, func() error {
 				return runVitestScenario("src/ui/chat/WorkspaceFolderModal.test.tsx", "WorkspaceFolderModal filters the listed folders by name as the operator types")
 			})
-			sc.Step(`^pressing Escape folds the new folder row, then clears the filter, then closes the folder browser$`, func() error {
-				return runVitestScenario("src/ui/chat/WorkspaceFolderModal.test.tsx", "WorkspaceFolderModal folds the new folder row on Escape, then clears the filter, then closes the browser")
+			sc.Step(`^pressing Escape closes the new folder modal, then clears the filter, then closes the folder browser$`, func() error {
+				return runVitestScenario("src/ui/chat/WorkspaceFolderModal.test.tsx", "WorkspaceFolderModal closes the new folder modal on Escape, then clears the filter, then closes the browser")
 			})
 		},
 		Options: &godog.Options{

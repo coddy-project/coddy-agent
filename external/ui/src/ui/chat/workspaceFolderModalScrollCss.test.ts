@@ -142,7 +142,7 @@ test("the folder modal's controls use the app font", () => {
     ".workspace-modal-path",
     ".workspace-modal-filter.mode-menu-filter",
     ".workspace-modal-row",
-    ".workspace-modal-new-name",
+    ".workspace-modal-create-form .workspace-modal-new-name",
     ".workspace-modal-btn",
   ]) {
     expect(block(selector), selector).toMatch(/font:\s*inherit/);
@@ -176,6 +176,20 @@ test("the filter fits the shared recipe and the slash badge never intercepts cli
   const kbd = block(".workspace-modal-filter-kbd");
   expect(kbd).toMatch(/position:\s*absolute/);
   expect(kbd).toMatch(/pointer-events:\s*none/);
+});
+
+// New folder opens a nested GitDialog over the browser; its backdrop shares
+// the browser's z-index, so the one holding the create form lifts above it.
+// The name field is styled only under that form (no plain selector).
+test("new folder modal lifts above the browser and its name field inherits the app font", () => {
+  expect(cssText()).toMatch(
+    /\.git-dialog-backdrop:has\(\.workspace-modal-create-form\)\s*\{[^}]*z-index:\s*121/,
+  );
+  expect(
+    block(".workspace-modal-create-form .workspace-modal-new-name"),
+  ).toMatch(/font:\s*inherit/);
+  expect(cssText()).not.toMatch(/\.workspace-modal-row--new\s*\{/);
+  expect(cssText()).not.toMatch(/\.workspace-modal-btn--inline\s*\{/);
 });
 
 // The footer reads New folder, Show hidden, then Cancel / Open on the right:

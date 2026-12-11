@@ -2460,6 +2460,7 @@ export const messagesRu: Record<string, string> = {
   "composer.folderModal.noDrives": "Диски не найдены",
   "composer.folderModal.cannotList": "Не удалось прочитать {path}",
   "composer.folderModal.newFolder": "Новая папка",
+  "composer.folderModal.newFolderIn": "Новая папка в {path}",
   "composer.folderModal.newFolderPlaceholder": "Имя папки",
   "composer.folderModal.newFolderCreate": "Создать папку",
   "composer.folderModal.newFolderCancel": "Отменить создание папки",

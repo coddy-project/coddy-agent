@@ -853,7 +853,8 @@ describe("WorkspaceChips", () => {
     fireEvent.click(screen.getByTestId("workspace-open-folder"));
     await waitFor(() => screen.getByTestId("workspace-modal-row-other"));
 
-    // The name row only appears on demand, and an empty name cannot be sent.
+    // The new folder modal only appears on demand, and an empty name
+    // cannot be sent.
     expect(screen.queryByTestId("workspace-modal-new-folder-name")).toBeNull();
     fireEvent.click(screen.getByTestId("workspace-modal-new-folder"));
     const field = screen.getByTestId("workspace-modal-new-folder-name");
@@ -866,7 +867,10 @@ describe("WorkspaceChips", () => {
     ).toBe(true);
 
     fireEvent.change(field, { target: { value: "fresh" } });
-    fireEvent.keyDown(field, { key: "Enter" });
+    // Enter in the field submits through the form; jsdom does not turn a
+    // keyDown Enter into a submit, so submit the form the way the
+    // create-branch flow does (and the button is the same submit).
+    fireEvent.submit(screen.getByTestId("workspace-modal-create-form"));
 
     await waitFor(() =>
       expect(screen.getByTestId("workspace-modal-path")).toHaveProperty(
@@ -883,13 +887,14 @@ describe("WorkspaceChips", () => {
       name: "fresh",
     });
 
-    // The row closes and the new folder is what Open picks.
+    // The modal closes and the new folder is what Open picks.
+    expect(screen.queryByTestId("workspace-modal-create-form")).toBeNull();
     expect(screen.queryByTestId("workspace-modal-new-folder-name")).toBeNull();
     fireEvent.click(screen.getByTestId("workspace-modal-open"));
     expect(props.onPickFolder).toHaveBeenCalledWith("/repos/fresh");
   });
 
-  it("keeps the name row out of the scrolling list", async () => {
+  it("opens new folder creation in a modal over the browser", async () => {
     const fetchMock = vi.fn().mockResolvedValue({
       ok: true,
       json: async () => ({
@@ -909,18 +914,22 @@ describe("WorkspaceChips", () => {
     await waitFor(() => screen.getByTestId("workspace-modal-row-project-0"));
     fireEvent.click(screen.getByTestId("workspace-modal-new-folder"));
 
-    // The row is a sibling of the list, not a child of it: inside the
-    // scrollport it would scroll away under the operator, and on a short
-    // window it is taller than the port itself.
+    // Creation is a nested GitDialog modal in a portal over the browser,
+    // not a row in (or above) the scrolling list: the card is not inside
+    // the scrollport, the browser listing stays behind it, and there is
+    // no inline name row in the DOM at all.
+    const form = screen.getByTestId("workspace-modal-create-form");
+    expect(screen.getByTestId("workspace-modal-new-folder-name")).toBeTruthy();
+    const card = form.closest(".git-dialog");
+    expect(card).toBeTruthy();
     const list = document.querySelector(".workspace-modal-list");
-    const row = document.querySelector(".workspace-modal-row--new");
-    expect(row).toBeTruthy();
-    expect(list?.contains(row as Node)).toBe(false);
-    // It sits directly above the listing it will appear in.
-    expect(row?.nextElementSibling).toBe(list);
+    expect(list?.contains(card as Node)).toBe(false);
+    expect(screen.getByTestId("workspace-folder-modal")).toBeTruthy();
+    expect(screen.getByTestId("workspace-modal-row-project-0")).toBeTruthy();
+    expect(document.querySelector(".workspace-modal-row--new")).toBeNull();
   });
 
-  it("keeps the name row open and explains a folder that already exists", async () => {
+  it("keeps the creation modal open and explains a folder that already exists", async () => {
     const fetchMock = vi
       .fn()
       .mockImplementation((url: string, init?: RequestInit) => {
@@ -953,11 +962,14 @@ describe("WorkspaceChips", () => {
     });
     fireEvent.click(screen.getByTestId("workspace-modal-new-folder-create"));
 
+    // The error lives in the creation modal's portal, outside the
+    // browser dialog's DOM, so it is read by its own testid.
     await waitFor(() =>
       expect(
-        screen.getByTestId("workspace-folder-modal").textContent,
+        screen.getByTestId("workspace-modal-create-error").textContent,
       ).toContain("already exists"),
     );
+    expect(screen.getByTestId("workspace-modal-create-form")).toBeTruthy();
     // The typed name survives so it can be corrected rather than retyped.
     expect(
       screen.getByTestId("workspace-modal-new-folder-name"),
@@ -976,8 +988,8 @@ describe("WorkspaceChips", () => {
     expect(screen.queryByTestId("workspace-open-folder")).toBeNull();
   });
 
-  // Escape undoes one step: the name row of a new folder first, the browser next.
-  it("folds the new folder row on Escape first, then closes the browser", async () => {
+  // Escape undoes one step: the new folder modal first, the browser next.
+  it("closes the new folder modal on Escape first, then closes the browser", async () => {
     const fetchMock = vi.fn().mockResolvedValue({
       ok: true,
       json: async () => ({ path: "/repos", parent: "/", folders: [] }),
@@ -989,12 +1001,22 @@ describe("WorkspaceChips", () => {
     fireEvent.click(chip);
     fireEvent.click(screen.getByTestId("workspace-open-folder"));
     await waitFor(() => screen.getByTestId("workspace-folder-modal"));
-    fireEvent.click(screen.getByTestId("workspace-modal-new-folder"));
+    const plus = screen.getByTestId("workspace-modal-new-folder");
+    // fireEvent.click does not focus in jsdom, so focus "+" first: GitDialog
+    // is meant to hand focus back to its opener on close.
+    plus.focus();
+    fireEvent.click(plus);
     expect(screen.getByTestId("workspace-modal-new-folder-name")).toHaveFocus();
 
+    // GitDialog owns this Escape and closes the creation modal; the
+    // browser's own Escape listener stood down while it was open.
     fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(screen.queryByTestId("workspace-modal-create-form")).toBeNull();
     expect(screen.queryByTestId("workspace-modal-new-folder-name")).toBeNull();
-    expect(screen.getByTestId("workspace-folder-modal")).toHaveFocus();
+    expect(screen.getByTestId("workspace-folder-modal")).toBeTruthy();
+    expect(props.onPickFolder).not.toHaveBeenCalled();
+    // GitDialog hands focus back to its opener: the "+" button.
+    expect(plus).toHaveFocus();
 
     expect(fireEvent.keyDown(document.body, { key: "Escape" })).toBe(false);
     expect(screen.queryByTestId("workspace-folder-modal")).toBeNull();

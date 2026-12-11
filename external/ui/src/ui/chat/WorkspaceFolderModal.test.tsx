@@ -380,7 +380,7 @@ describe("WorkspaceFolderModal", () => {
     expect(screen.queryByTestId("workspace-modal-filter")).toBeNull();
   });
 
-  it("folds the new folder row on Escape, then clears the filter, then closes the browser", async () => {
+  it("closes the new folder modal on Escape, then clears the filter, then closes the browser", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(() => jsonResponse(filterListing)),
@@ -391,15 +391,16 @@ describe("WorkspaceFolderModal", () => {
     fireEvent.change(filter, { target: { value: "comfy" } });
     expect(screen.queryByTestId("workspace-modal-row-other")).toBeNull();
 
-    // Open the new-folder row over the active filter.
+    // Open the new-folder modal over the active filter.
     fireEvent.click(screen.getByTestId("workspace-modal-new-folder"));
     expect(
       screen.getByTestId("workspace-modal-new-folder-name"),
     ).not.toBeNull();
 
-    // First Escape (the global capture listener): only the row folds; the
-    // filter and the dialog stay.
+    // First Escape: GitDialog owns it and closes only the modal; the
+    // filter and the browser stay.
     fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(screen.queryByTestId("workspace-modal-create-form")).toBeNull();
     expect(screen.queryByTestId("workspace-modal-new-folder-name")).toBeNull();
     expect(filter).toHaveValue("comfy");
     expect(screen.getByTestId("workspace-folder-modal")).not.toBeNull();
