@@ -132,6 +132,81 @@ test("cached input accumulates across call frames in the session baseline", asyn
   expect(baseline.current.cached).toBe(42);
 });
 
+test("session totals do not double count a replay already included in the snapshot", async () => {
+  const updates: unknown[] = [];
+  const baseline = {
+    current: { input: 110, output: 22, total: 132, cached: 35 },
+  };
+  const event = (
+    inputTokens: number,
+    outputTokens: number,
+    cachedInputTokens: number,
+    sessionTotals: Record<string, number>,
+  ) =>
+    `event: token_usage\ndata: ${JSON.stringify({ inputTokens, outputTokens, cachedInputTokens, totalTokens: inputTokens + outputTokens, sessionTotals })}\n\n`;
+  await consumeComposerSseReader({
+    reader: mockReader(
+      event(10, 2, 5, {
+        inputTokens: 110,
+        outputTokens: 22,
+        totalTokens: 132,
+        cachedInputTokens: 35,
+      }) +
+        event(20, 3, 7, {
+          inputTokens: 130,
+          outputTokens: 25,
+          totalTokens: 155,
+          cachedInputTokens: 42,
+        }) +
+        "data: [DONE]\n\n",
+    ),
+    dec: new TextDecoder(),
+    carry: { buf: "" },
+    assistantId: "a",
+    applyStreamItems: () => {},
+    setTokenUsage: (u) => updates.push(u),
+    setContextUsage: () => {},
+    tokenBaselineRef: baseline,
+    reasoningDurationMsByContentRef: { current: new Map() },
+    newId: (p) => p,
+  });
+  expect(updates).toEqual([
+    {
+      inputTokens: 110,
+      outputTokens: 22,
+      totalTokens: 132,
+      cachedInputTokens: 35,
+    },
+    {
+      inputTokens: 130,
+      outputTokens: 25,
+      totalTokens: 155,
+      cachedInputTokens: 42,
+    },
+  ]);
+});
+
+test("a legacy session usage frame without cumulative totals is not added to a snapshot", async () => {
+  const updates: unknown[] = [];
+  await consumeComposerSseReader({
+    reader: mockReader(
+      `event: token_usage\ndata: ${JSON.stringify({ inputTokens: 10, outputTokens: 2, totalTokens: 12, cachedInputTokens: 5, sessionUsageKnown: true })}\n\ndata: [DONE]\n\n`,
+    ),
+    dec: new TextDecoder(),
+    carry: { buf: "" },
+    assistantId: "a",
+    applyStreamItems: () => {},
+    setTokenUsage: (u) => updates.push(u),
+    setContextUsage: () => {},
+    tokenBaselineRef: {
+      current: { input: 110, output: 22, total: 132, cached: 35 },
+    },
+    reasoningDurationMsByContentRef: { current: new Map() },
+    newId: (p) => p,
+  });
+  expect(updates).toEqual([null]);
+});
+
 test("usage_update replaces the displayed current context after compaction", async () => {
   vi.stubGlobal("requestAnimationFrame", () => 0);
   const updates: Array<{ used: number; size: number }> = [];

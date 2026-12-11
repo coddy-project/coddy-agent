@@ -281,6 +281,8 @@ header where the client can set one, since a query token reaches proxy access lo
 
 In `stats.json`, `tokenUsageTotal.usageKnown` is false when any call represented by that total has unknown usage; `tokenUsageByTurn[].usageKnown` describes its call. A true flag permits an explicitly reported zero. Older stats omit the flag: the session listing returns their stored numbers, including zeroes. Transcript export instead includes a flagged-known total, including zero, or an unflagged total with a positive counter; it omits an unknown total and an unflagged all-zero total.
 
+After a successful stats write for a session with known usage, `token_usage` also carries `sessionTotals` with cumulative input, output, total and cached input counters. The totals build on the previously saved statistics; missing historical data cannot be recovered. `sessionUsageKnown: false` means a complete session total is unavailable. The existing call counters keep their meaning.
+
 - **Current context usage** is a separate named SSE event, **`usage_update`**, with **`used`** and **`size`**. It is re-emitted after manual or automatic compaction. **`token_usage`** remains the completed model-call counter and is not used as the context-window numerator.
 
 ## Endpoint summary

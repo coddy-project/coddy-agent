@@ -712,7 +712,7 @@ func TestOpenAIStreamFilter_RelayBehindTheTeeKeepsTheCoddyStream(t *testing.T) {
 	relay := newComposerStreamRelay()
 	tee := &teeSSEWriter{ResponseWriter: newOpenAIStreamFilter(client, "agent", false), relay: relay}
 	sender := NewSender(&config.Config{}, tee, true, "agent")
-	if err := sender.SendSessionUpdate("s", acp.TokenUsageUpdate{SessionUpdate: acp.UpdateTypeTokenUsage, InputTokens: 1, OutputTokens: 1, TotalTokens: 2}); err != nil {
+	if err := sender.SendSessionUpdate("s", acp.TokenUsageUpdate{SessionUpdate: acp.UpdateTypeTokenUsage, InputTokens: 1, OutputTokens: 1, TotalTokens: 2, SessionTotals: &acp.SessionTokenUsage{InputTokens: 10, OutputTokens: 5, TotalTokens: 15, CachedInputTokens: 3}}); err != nil {
 		t.Fatal(err)
 	}
 	if err := sender.SendSessionUpdate("s", acp.MessageChunkUpdate{
@@ -730,7 +730,7 @@ func TestOpenAIStreamFilter_RelayBehindTheTeeKeepsTheCoddyStream(t *testing.T) {
 		relayed.Write(fr.data)
 	}
 	relay.mu.Unlock()
-	if got := relayed.String(); !strings.Contains(got, "event: token_usage") || !strings.Contains(got, "event: coddy_meta") {
+	if got := relayed.String(); !strings.Contains(got, "event: token_usage") || !strings.Contains(got, `"sessionTotals":{"inputTokens":10,"outputTokens":5,"totalTokens":15,"cachedInputTokens":3}`) || !strings.Contains(got, "event: coddy_meta") {
 		t.Fatalf("relay lost coddy's named events:\n%s", got)
 	}
 	if got := client.Body.String(); strings.Contains(got, "event:") || !strings.Contains(got, `"finish_reason":"stop"`) {

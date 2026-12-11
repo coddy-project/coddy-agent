@@ -103,9 +103,7 @@ test("a file removed before its copy arrives does not come back", async () => {
   let current: File[] = [];
   render(<Harness onFiles={(f) => (current = f)} />);
   dropOn([slow]);
-  fireEvent.click(
-    screen.getByRole("button", { name: /Remove attachment|removed\.png/i }),
-  );
+  fireEvent.click(screen.getByRole("button", { name: "Remove removed.png" }));
   await waitFor(() => expect(current).toHaveLength(0));
   release(new TextEncoder().encode("img").buffer);
   await vi.waitFor(() => expect(current).toHaveLength(0));

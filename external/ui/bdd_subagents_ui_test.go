@@ -230,3 +230,25 @@ func TestSubagentsWebUIFeature(t *testing.T) {
 		t.Fatal("subagents web UI feature failed")
 	}
 }
+
+func TestSessionUsageWebUIFeature(t *testing.T) {
+	suite := godog.TestSuite{
+		Name: "session_usage_web_ui",
+		ScenarioInitializer: func(sc *godog.ScenarioContext) {
+			sc.Step(`^the displayed session totals count each model call once on the (post|relay) stream$`, func(transport string) error {
+				return runVitestScenario("src/ui/App.stopQueue.test.tsx",
+					"session totals do not double count a replay after a snapshot on "+transport)
+			})
+			sc.Step(`^the running relay refreshes the saved session totals$`, func() error {
+				return runVitestScenario("src/ui/App.stopQueue.test.tsx",
+					"a running relay refreshes saved totals when an old event is unavailable")
+			})
+		},
+		Options: &godog.Options{
+			Format: "pretty", Paths: []string{"../../features/session_usage_web_ui.feature"}, TestingT: t, Strict: true,
+		},
+	}
+	if suite.Run() != 0 {
+		t.Fatal("session usage web UI feature failed")
+	}
+}

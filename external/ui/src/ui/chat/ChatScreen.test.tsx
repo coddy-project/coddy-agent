@@ -177,7 +177,7 @@ test("disabled attachments survive the empty-to-active composer transition", asy
       files: [new File(["img"], "photo.png", { type: "image/png" })],
     },
   });
-  await waitFor(() => screen.getByText("photo.png"));
+  await waitFor(() => screen.getByRole("button", { name: "Remove photo.png" }));
 
   rerender(
     <ChatScreen
@@ -190,7 +190,9 @@ test("disabled attachments survive the empty-to-active composer transition", asy
   );
 
   expect(
-    screen.getByText("photo.png").closest(".composer-attachment-chip"),
+    screen
+      .getByRole("button", { name: "Remove photo.png" })
+      .closest(".composer-attachment-chip"),
   ).toHaveClass("composer-attachment-chip--disabled");
 });
 

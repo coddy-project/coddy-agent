@@ -452,6 +452,134 @@ test.each(["post", "relay"])(
   },
 );
 
+test.each(["post", "relay"])(
+  "session totals do not double count a replay after a snapshot on %s",
+  async (transport) => {
+    backend.override = (r) =>
+      r.path.endsWith(`/${A}/stats`)
+        ? json({
+            stats: {
+              tokenUsageTotal: {
+                inputTokens: 110,
+                outputTokens: 22,
+                totalTokens: 132,
+                cachedInputTokens: 35,
+              },
+            },
+          })
+        : undefined;
+    if (transport === "relay") backend.activity.set(A, true);
+    await mount();
+    if (transport === "post") await send("Continue");
+    else await waitFor(() => expect(backend.relays).toHaveLength(1));
+    const stream = (transport === "post" ? backend.posts : backend.relays)[0]!
+      .stream;
+    fireEvent.click(screen.getByTestId("composer-context-ring-host"));
+    await act(async () =>
+      stream.frame("token_usage", {
+        inputTokens: 10,
+        outputTokens: 2,
+        totalTokens: 12,
+        cachedInputTokens: 5,
+        sessionTotals: {
+          inputTokens: 110,
+          outputTokens: 22,
+          totalTokens: 132,
+          cachedInputTokens: 35,
+        },
+      }),
+    );
+    await waitFor(() =>
+      expect(
+        screen.getByTestId("context-breakdown-token-input"),
+      ).toHaveTextContent("110"),
+    );
+    expect(
+      screen.getByTestId("context-breakdown-token-output"),
+    ).toHaveTextContent("22");
+    expect(
+      screen.getByTestId("context-breakdown-token-cached"),
+    ).toHaveTextContent("35");
+    await act(async () =>
+      stream.frame("token_usage", {
+        inputTokens: 20,
+        outputTokens: 3,
+        totalTokens: 35,
+        cachedInputTokens: 7,
+        sessionTotals: {
+          inputTokens: 130,
+          outputTokens: 25,
+          totalTokens: 155,
+          cachedInputTokens: 42,
+        },
+      }),
+    );
+    await waitFor(() =>
+      expect(
+        screen.getByTestId("context-breakdown-token-input"),
+      ).toHaveTextContent("130"),
+    );
+    expect(
+      screen.getByTestId("context-breakdown-token-output"),
+    ).toHaveTextContent("25");
+    expect(
+      screen.getByTestId("context-breakdown-token-cached"),
+    ).toHaveTextContent("42");
+  },
+);
+
+test("a running relay refreshes saved totals when an old event is unavailable", async () => {
+  let latest = false;
+  backend.override = (r) => {
+    if (!r.path.endsWith(`/${A}/stats`)) return undefined;
+    return json({
+      stats: {
+        tokenUsageTotal: latest
+          ? {
+              inputTokens: 130,
+              outputTokens: 25,
+              totalTokens: 155,
+              cachedInputTokens: 42,
+            }
+          : {
+              inputTokens: 110,
+              outputTokens: 22,
+              totalTokens: 132,
+              cachedInputTokens: 35,
+            },
+      },
+    });
+  };
+  await mount();
+  fireEvent.click(screen.getByTestId("composer-context-ring-host"));
+  await waitFor(() =>
+    expect(
+      screen.getByTestId("context-breakdown-token-input"),
+    ).toHaveTextContent("110"),
+  );
+  latest = true;
+  await act(async () => backend.turn(A, true));
+  await waitFor(() => expect(backend.relays).toHaveLength(1));
+  const relayIndex = backend.requests.findIndex((r) =>
+    r.path.includes(`/${A}/composer-stream`),
+  );
+  await waitFor(() =>
+    expect(
+      backend.requests
+        .slice(relayIndex + 1)
+        .some((r) => r.path.endsWith(`/${A}/stats`)),
+    ).toBe(true),
+  );
+  await waitFor(() =>
+    expect(
+      screen.getByTestId("context-breakdown-token-input"),
+    ).toHaveTextContent("130"),
+  );
+  expect(
+    screen.getByTestId("context-breakdown-token-cached"),
+  ).toHaveTextContent("42");
+});
+
 test("delayed stale stats and caught-up stats do not lose or double count live cache", async () => {
   let cached = 20;
   let input = 100;
@@ -589,7 +717,7 @@ test("delayed stale stats and caught-up stats do not lose or double count live c
 });
 
 test("stale known stats cannot restore cumulative usage after an unknown live frame", async () => {
-  let held: ReturnType<typeof deferred<Response>> | undefined;
+  let held: ReturnType<typeof deferred<void>> | undefined;
   const knownStats = () =>
     json({
       stats: {
@@ -603,11 +731,13 @@ test("stale known stats cannot restore cumulative usage after an unknown live fr
     });
   backend.override = (r) =>
     r.path.endsWith(`/${A}/stats`)
-      ? (held?.promise ?? knownStats())
+      ? held
+        ? held.promise.then(knownStats)
+        : knownStats()
       : undefined;
   await mount();
   await send("Continue");
-  const stale = deferred<Response>();
+  const stale = deferred<void>();
   held = stale;
   const reads = backend.count(`/coddy/sessions/${A}/stats`);
   fireEvent.click(screen.getByTestId("composer-context-ring-host"));
@@ -622,7 +752,7 @@ test("stale known stats cannot restore cumulative usage after an unknown live fr
     ).not.toBeInTheDocument(),
   );
   held = undefined;
-  await act(async () => stale.resolve(knownStats()));
+  await act(async () => stale.resolve());
   expect(
     screen.queryByTestId("context-breakdown-token-input"),
   ).not.toBeInTheDocument();
@@ -1542,10 +1672,8 @@ test("taking a queued message back puts its image back in the composer", async (
   );
   await waitFor(() =>
     expect(
-      screen
-        .getAllByTestId("composer-attachment-chip")
-        .map((c) => c.textContent),
-    ).toEqual(expect.arrayContaining([expect.stringContaining("shot.png")])),
+      screen.getByRole("button", { name: "Remove shot.png" }),
+    ).toBeInTheDocument(),
   );
 });
 
@@ -2167,7 +2295,9 @@ describe("a send the server never took keeps the prompt and its images", () => {
     fireEvent.change(composer(), { target: { value: text } });
     await waitFor(() =>
       expect(
-        within(screen.getByLabelText("Attached files")).getByText("three.png"),
+        within(screen.getByLabelText("Attached files")).getByRole("button", {
+          name: "Remove three.png",
+        }),
       ).toBeInTheDocument(),
     );
   }
@@ -2175,7 +2305,9 @@ describe("a send the server never took keeps the prompt and its images", () => {
     await waitFor(() => expect(composer()).toHaveValue(text));
     const chips = within(screen.getByLabelText("Attached files"));
     for (const name of ["one.png", "two.png", "three.png"])
-      expect(chips.getByText(name)).toBeInTheDocument();
+      expect(
+        chips.getByRole("button", { name: `Remove ${name}` }),
+      ).toBeInTheDocument();
   }
   afterEach(() => {
     document.cookie = "coddy_llm_model=; Path=/; Max-Age=0";

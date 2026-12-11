@@ -931,12 +931,21 @@ export async function consumeComposerSseReader(
           const u = JSON.parse(ev.data) as TokenUsage;
           if (u.usageKnown === false || u.sessionUsageKnown === false)
             tokenBaselineRef.current.known = false;
-          if (tokenBaselineRef.current.known === false) {
+          if (
+            tokenBaselineRef.current.known === false ||
+            (u.sessionUsageKnown === true && !u.sessionTotals)
+          ) {
             setTokenUsage(null);
           } else {
-            liveCached += u.cachedInputTokens || 0;
-            liveInput += u.inputTokens || 0;
-            liveOutput += u.outputTokens || 0;
+            if (u.sessionTotals) {
+              liveCached = u.sessionTotals.cachedInputTokens || 0;
+              liveInput = u.sessionTotals.inputTokens;
+              liveOutput = u.sessionTotals.outputTokens;
+            } else {
+              liveCached += u.cachedInputTokens || 0;
+              liveInput += u.inputTokens || 0;
+              liveOutput += u.outputTokens || 0;
+            }
             const cachedInputTokens = Math.max(
               tokenBaselineRef.current.cached || 0,
               liveCached,
@@ -949,7 +958,8 @@ export async function consumeComposerSseReader(
               ),
               totalTokens: Math.max(
                 tokenBaselineRef.current.total,
-                start.total + (u.totalTokens || 0),
+                u.sessionTotals?.totalTokens ??
+                  start.total + (u.totalTokens || 0),
               ),
               ...(cachedInputTokens > 0 ? { cachedInputTokens } : {}),
             };

@@ -904,17 +904,26 @@ type ConfigOptionUpdate struct {
 
 // TokenUsageUpdate reports token consumption for the current turn.
 type TokenUsageUpdate struct {
-	SessionUpdate     string `json:"sessionUpdate"` // "token_usage"
-	UsageKnown        *bool  `json:"usageKnown,omitempty"`
-	SessionUsageKnown *bool  `json:"sessionUsageKnown,omitempty"`
-	InputTokens       int    `json:"inputTokens"`
-	OutputTokens      int    `json:"outputTokens"`
-	TotalTokens       int    `json:"totalTokens"`
-	CachedInputTokens int    `json:"cachedInputTokens,omitempty"`
+	SessionUpdate     string             `json:"sessionUpdate"` // "token_usage"
+	UsageKnown        *bool              `json:"usageKnown,omitempty"`
+	SessionUsageKnown *bool              `json:"sessionUsageKnown,omitempty"`
+	InputTokens       int                `json:"inputTokens"`
+	OutputTokens      int                `json:"outputTokens"`
+	TotalTokens       int                `json:"totalTokens"`
+	CachedInputTokens int                `json:"cachedInputTokens,omitempty"`
+	SessionTotals     *SessionTokenUsage `json:"sessionTotals,omitempty"`
 	// ReasoningTokens is the part of OutputTokens the call spent reasoning, when
 	// the provider breaks it out; a client shows it on the reasoning row of the
 	// call that just finished.
 	ReasoningTokens int `json:"reasoningTokens,omitempty"`
+}
+
+// SessionTokenUsage is the cumulative usage known at a completed model call.
+type SessionTokenUsage struct {
+	InputTokens       int `json:"inputTokens"`
+	OutputTokens      int `json:"outputTokens"`
+	TotalTokens       int `json:"totalTokens"`
+	CachedInputTokens int `json:"cachedInputTokens,omitempty"`
 }
 
 // TurnProgressUpdate reports how far the running turn has come: when it was

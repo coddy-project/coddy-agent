@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, expect, test, vi, type Mock } from "vitest";
 import {
   act,
   cleanup,
@@ -71,7 +71,7 @@ let holdTree: {
 };
 
 let contents: Record<string, string>;
-let fetcher: ReturnType<typeof vi.fn>;
+let fetcher: Mock<(input: unknown, init?: RequestInit) => Promise<Response>>;
 
 function query(url: string, name: string): string {
   return new URL(url, "http://x").searchParams.get(name) || "";
