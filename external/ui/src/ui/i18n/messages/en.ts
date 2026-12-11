@@ -2383,7 +2383,6 @@ export const messagesEn: Record<string, string> = {
   "composer.folderModal.drivesPlaceholder": "This PC",
   "composer.folderModal.showHidden": "Show hidden",
   "composer.folderModal.filterFolders": "Filter folders",
-  "composer.folderModal.clearFilter": "Clear filter",
   "composer.folderModal.noMatch": "No folders match",
   "composer.folderModal.noSubfolders": "No subfolders",
   "composer.folderModal.noDrives": "No drives",

@@ -208,9 +208,14 @@ describe("WorkspaceFolderModal", () => {
     );
     expect(screen.queryByText("No subfolders")).toBeNull();
 
-    // Clearing restores the full listing.
-    fireEvent.click(screen.getByTestId("workspace-modal-filter-clear"));
+    // Clearing by deleting the text restores the full listing; there is no
+    // clear button any more.
+    expect(screen.queryByTestId("workspace-modal-filter-clear")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Clear filter" })).toBeNull();
+    fireEvent.change(filter, { target: { value: "" } });
     expect(screen.getByTestId("workspace-modal-row-other")).not.toBeNull();
+    expect(screen.getByTestId("workspace-modal-row-comfy_api")).not.toBeNull();
+    expect(screen.getByTestId("workspace-modal-row-ComfyUI")).not.toBeNull();
     expect(filter).toHaveValue("");
   });
 
@@ -318,15 +323,14 @@ describe("WorkspaceFolderModal", () => {
     expect(screen.getByTestId("workspace-modal-row-ComfyUI")).not.toBeNull();
     expect(screen.queryByTestId("workspace-modal-row-other")).toBeNull();
 
-    // Whitespace only: the full list stays, the clear button stays
-    // hidden/disabled, and Escape closes the dialog instead of being
-    // consumed by a step.
+    // Whitespace only: the full list stays, there is no clear button, and
+    // Escape closes the dialog instead of being consumed by a step.
     fireEvent.change(filter, { target: { value: "   " } });
     expect(screen.getByTestId("workspace-modal-row-other")).not.toBeNull();
     expect(screen.getByTestId("workspace-modal-row-comfy_api")).not.toBeNull();
-    const clear = screen.getByTestId("workspace-modal-filter-clear");
-    expect(clear).toBeDisabled();
-    expect(clear).toHaveClass("workspace-modal-filter-clear--hidden");
+    expect(screen.getByTestId("workspace-modal-row-ComfyUI")).not.toBeNull();
+    expect(screen.queryByTestId("workspace-modal-filter-clear")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Clear filter" })).toBeNull();
 
     fireEvent.keyDown(document.body, { key: "Escape" });
     expect(props.onClose).toHaveBeenCalledTimes(1);
@@ -352,7 +356,6 @@ describe("WorkspaceFolderModal", () => {
     expect(await screen.findByTestId("workspace-modal-row-C:")).not.toBeNull();
     expect(screen.getByTestId("workspace-modal-row-H:")).not.toBeNull();
     expect(screen.queryByTestId("workspace-modal-filter")).toBeNull();
-    expect(screen.queryByTestId("workspace-modal-filter-clear")).toBeNull();
   });
 
   it("says No drives rather than No folders match on an empty drives level", async () => {
@@ -428,35 +431,41 @@ describe("WorkspaceFolderModal", () => {
     expect(fetch.mock.calls.length).toBe(callsAfterLoad);
   });
 
-  it("clears the filter by its accessible button and returns focus to the filter input", async () => {
+  // "/" puts the cursor in the filter from anywhere outside a text field,
+  // and the "/" badge advertising it shows only while the field is empty
+  // and unfocused. The keypress itself never lands in the filter value.
+  it("focuses the folder filter on slash", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(() => jsonResponse(filterListing)),
     );
     renderModal();
-
-    await screen.findByTestId("workspace-modal-row-comfy_api_nodes");
+    await screen.findByTestId("workspace-modal-row-other");
     const filter = screen.getByTestId("workspace-modal-filter");
-
-    // While the query is empty the clear button is disabled and hidden.
-    const clearInitially = screen.getByTestId("workspace-modal-filter-clear");
-    expect(clearInitially).toBeDisabled();
-    expect(clearInitially).toHaveClass("workspace-modal-filter-clear--hidden");
-
-    fireEvent.change(filter, { target: { value: "comfy" } });
-    const clear = screen.getByRole("button", { name: "Clear filter" });
-    expect(clear).not.toBeDisabled();
-    expect(clear).not.toHaveClass("workspace-modal-filter-clear--hidden");
-
-    clear.focus();
-    expect(clear).toHaveFocus();
-    fireEvent.click(clear);
-
-    expect(filter).toHaveValue("");
+    const badge = document.querySelector(".workspace-modal-filter-kbd");
+    expect(badge).not.toBeNull();
+    expect(badge?.textContent).toBe("/");
+    expect(screen.queryByTestId("workspace-modal-filter-clear")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Clear filter" })).toBeNull();
+    fireEvent.keyDown(document.body, { key: "/" });
     expect(filter).toHaveFocus();
-    expect(screen.getByTestId("workspace-modal-row-other")).not.toBeNull();
-    // And it is hidden/disabled again now that the query is empty.
-    expect(clear).toBeDisabled();
-    expect(clear).toHaveClass("workspace-modal-filter-clear--hidden");
+    expect(filter).toHaveValue("");
+    expect(document.querySelector(".workspace-modal-filter-kbd")).toBeNull();
+  });
+
+  it("does not steal slash from the path field", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => jsonResponse(filterListing)),
+    );
+    renderModal();
+    await screen.findByTestId("workspace-modal-row-other");
+    const path = screen.getByTestId("workspace-modal-path");
+    const filter = screen.getByTestId("workspace-modal-filter");
+    path.focus();
+    expect(path).toHaveFocus();
+    fireEvent.keyDown(document.body, { key: "/" });
+    expect(filter).not.toHaveFocus();
+    expect(path).toHaveFocus();
   });
 });

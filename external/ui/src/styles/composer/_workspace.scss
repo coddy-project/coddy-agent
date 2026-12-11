@@ -477,66 +477,42 @@ html:not([data-theme="light"]) .workspace-branch-warning {
 
 /* Folder-name filter between the path row and the listing. It narrows the
    rows already on screen, so it is dialog chrome (flex: none) like the path
-   row: it never scrolls away and the list keeps its whole shrinkable room. */
-.workspace-modal-filter-row {
+   row: it never scrolls away and the list keeps its whole shrinkable room.
+   The field itself is a .mode-menu-filter (the recent-filters' recipe); the
+   overrides below only fit it to the dialog's narrower rows, and the box
+   holds the "/" badge the Settings search shows. */
+.workspace-modal-filter-box {
+  position: relative;
   flex: none;
-  display: flex;
-  align-items: center;
-  gap: 6px;
   width: calc(100% - 28px);
   box-sizing: border-box;
   margin: 0 14px 6px;
 }
 
-.workspace-modal-filter {
-  flex: 1 1 auto;
-  min-width: 0;
-  padding: 6px 9px;
+.workspace-modal-filter.mode-menu-filter {
+  margin: 0;
+  padding: 6px 32px 6px 9px;
   border-radius: 9px;
-  border: 1px solid var(--coddy-glass-panel-border);
-  background: mix-text(4%);
-  color: var(--text);
   font: inherit;
   font-size: 12px;
-  outline: none;
 }
 
-.workspace-modal-filter::placeholder {
-  color: mix-text(45%);
-}
-
-.workspace-modal-filter:focus {
-  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
-}
-
-.workspace-modal-filter-clear {
-  flex: none;
-  width: 32px;
-  height: 32px;
-  padding: 0;
-  border: 1px solid transparent;
-  border-radius: 8px;
-  background: transparent;
-  color: var(--muted);
-  font: inherit;
-  font-size: 16px;
-  line-height: 1;
-  cursor: pointer;
-}
-
-.workspace-modal-filter-clear:hover {
-  background: color-mix(in srgb, var(--muted) 14%, transparent);
-}
-
-.workspace-modal-filter-clear:focus-visible {
-  outline: 2px solid color-mix(in srgb, var(--accent) 60%, transparent);
-  outline-offset: 1px;
-}
-
-/* Always rendered, invisible and inert while the query is empty: the field
-   keeps its width instead of jumping by the button on the first keystroke. */
-.workspace-modal-filter-clear--hidden {
-  visibility: hidden;
+/* The "/" that focuses the field, as in the Settings and docs searches: shown
+   while the cursor is elsewhere and the field is empty, never on touch. */
+.workspace-modal-filter-kbd {
+  position: absolute;
+  top: 50%;
+  right: 9px;
+  transform: translateY(-50%);
+  min-width: 18px;
+  padding: 1px 5px;
+  box-sizing: border-box;
+  border-radius: 5px;
+  border: 1px solid mix-text(16%);
+  color: mix-text(52%);
+  font: 11px/1.4 $coddy-mono-ui;
+  text-align: center;
+  pointer-events: none;
 }
 
 /* The dialog's only scrollport. `min-height: 0` is what turns a column flex

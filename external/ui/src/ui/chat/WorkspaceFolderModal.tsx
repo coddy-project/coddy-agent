@@ -1,13 +1,40 @@
-import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
+import React, {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { useT } from "../i18n/I18nProvider";
 import { useEscapeCloses } from "../components/useEscapeCloses";
 import { Switch } from "../settings/Switch";
+import {
+  serverSnapshotTouchOnly,
+  snapshotTouchOnly,
+  subscribeTouchOnly,
+} from "../shellBreakpoint";
 import { createPortal } from "react-dom";
 import { SchedulerIconPlus } from "../scheduler/schedulerToolbarIcons";
 import {
   cleanPathInput,
   type WorkspaceFolderListing,
 } from "./workspaceContext";
+
+/** Whether a node takes typed text, so a "/" typed there is a character. */
+function takesTypedText(node: Element | null): boolean {
+  if (
+    node instanceof HTMLTextAreaElement ||
+    node instanceof HTMLSelectElement
+  ) {
+    return true;
+  }
+  if (node instanceof HTMLInputElement) {
+    return !/^(checkbox|radio|button|submit|reset|range|color|file|image)$/.test(
+      node.type,
+    );
+  }
+  return node instanceof HTMLElement && node.isContentEditable;
+}
 
 type Props = {
   open: boolean;
@@ -38,6 +65,14 @@ export function WorkspaceFolderModal(props: Props) {
   // (adopt) and every open of the dialog starts it empty again.
   const [filter, setFilter] = useState("");
   const filterInputRef = useRef<HTMLInputElement>(null);
+  // Whether the filter field holds the cursor: its "/" badge shows only
+  // while it does not (and the field is empty), as the Settings search does.
+  const [filterFocused, setFilterFocused] = useState(false);
+  const touchOnly = useSyncExternalStore(
+    subscribeTouchOnly,
+    snapshotTouchOnly,
+    serverSnapshotTouchOnly,
+  );
   const browseRequest = useRef(0);
 
   // adopt shows a listing the server just answered with, closing the new-folder
@@ -157,6 +192,37 @@ export function WorkspaceFolderModal(props: Props) {
     props.onClose();
   });
 
+  // "/" puts the cursor in the filter, as it does in the Settings search:
+  // unless a field already takes typed text (the path field, the new-folder
+  // name), a modifier is held, or an IME composition is running. The drive
+  // level has no filter field to focus.
+  useEffect(() => {
+    if (!props.open || listing?.drives) {
+      return undefined;
+    }
+    const onKey = (event: KeyboardEvent) => {
+      if (
+        event.key !== "/" ||
+        event.ctrlKey ||
+        event.metaKey ||
+        event.altKey ||
+        event.defaultPrevented ||
+        event.isComposing ||
+        event.keyCode === 229 ||
+        takesTypedText(document.activeElement)
+      ) {
+        return;
+      }
+      const input = filterInputRef.current;
+      if (input !== null && !input.disabled) {
+        event.preventDefault();
+        input.focus();
+      }
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [props.open, listing?.drives]);
+
   const dialogRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     // Browsing or folding the new-folder row can remove the focused control.
@@ -267,10 +333,10 @@ export function WorkspaceFolderModal(props: Props) {
           }}
         />
         {!listing?.drives ? (
-          <div className="workspace-modal-filter-row">
+          <div className="workspace-modal-filter-box">
             <input
               ref={filterInputRef}
-              className="workspace-modal-filter"
+              className="mode-menu-filter workspace-modal-filter"
               data-testid="workspace-modal-filter"
               aria-label={t("composer.folderModal.filterFolders")}
               placeholder={t("composer.folderModal.filterFolders")}
@@ -278,26 +344,14 @@ export function WorkspaceFolderModal(props: Props) {
               autoComplete="off"
               value={filter}
               onChange={(e) => setFilter(e.target.value)}
+              onFocus={() => setFilterFocused(true)}
+              onBlur={() => setFilterFocused(false)}
             />
-            <button
-              type="button"
-              className={
-                "workspace-modal-filter-clear" +
-                (query ? "" : " workspace-modal-filter-clear--hidden")
-              }
-              data-testid="workspace-modal-filter-clear"
-              aria-label={t("composer.folderModal.clearFilter")}
-              disabled={!query}
-              inert={!query}
-              onClick={() => {
-                setFilter("");
-                // Clearing removes the button's reason to exist, so the
-                // focus it held goes back to the field that stays on screen.
-                filterInputRef.current?.focus({ preventScroll: true });
-              }}
-            >
-              ×
-            </button>
+            {!touchOnly && !filterFocused && filter === "" ? (
+              <kbd className="workspace-modal-filter-kbd" aria-hidden="true">
+                /
+              </kbd>
+            ) : null}
           </div>
         ) : null}
         {creating ? (
