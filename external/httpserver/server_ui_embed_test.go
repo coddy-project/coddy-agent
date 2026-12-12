@@ -64,6 +64,7 @@ func TestEmbeddedUIFaviconAssets(t *testing.T) {
 		contains string
 	}{
 		{"/coddy-favicon.svg", "<svg"},
+		{"/coddy-favicon-alert.svg", "#e0342b"},
 		{"/favicon-32.png", "\x89PNG"},
 		{"/favicon.ico", "\x00\x00\x01\x00"},
 		{"/apple-touch-icon.png", "\x89PNG"},

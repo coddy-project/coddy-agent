@@ -28,7 +28,11 @@ import {
   turnEndedNotice,
 } from "./attention";
 import { notifyAttention, type AttentionNotice } from "./notifications";
-import { setTabBlinkViewedSession, startTabBlink } from "./tabBlink";
+import {
+  setTabBlinkViewedSession,
+  startTabBlink,
+  stopTabBlinkFor,
+} from "./tabBlink";
 import type { CoddyPermissionPayload } from "../chat/permissionTypes";
 import type { CoddyQuestionPayload } from "../chat/questionTypes";
 import type { SubagentPermissionEvent } from "../chat/serverEvents";
@@ -47,6 +51,8 @@ export type AttentionTrackerOptions = {
   notify?: (notice: AttentionNotice) => boolean;
   /** Blinks the tab icon for the same notice (tabBlink.ts); injectable for tests. */
   blink?: (notice: AttentionNotice) => void;
+  /** Stops the tab icon blink for one chat (tabBlink.ts); injectable for tests. */
+  unblink?: (sessionId: string) => void;
   setTimer?: (fn: () => void, ms: number) => unknown;
 };
 
@@ -57,6 +63,7 @@ export class AttentionTracker {
   private live = false;
   private readonly notify: (notice: AttentionNotice) => boolean;
   private readonly blink: (notice: AttentionNotice) => void;
+  private readonly unblink: (sessionId: string) => void;
   private readonly setTimer: (fn: () => void, ms: number) => unknown;
 
   constructor(private readonly opts: AttentionTrackerOptions) {
@@ -67,6 +74,7 @@ export class AttentionTracker {
         setTabBlinkViewedSession(opts.viewedSessionId());
         startTabBlink(notice.sessionId);
       });
+    this.unblink = opts.unblink ?? stopTabBlinkFor;
     this.setTimer =
       opts.setTimer ?? ((fn, ms) => globalThis.setTimeout(fn, ms));
   }
@@ -154,6 +162,7 @@ export class AttentionTracker {
     const key = `${prompt.childSessionId}:${prompt.toolCallId}`;
     if (prompt.phase !== "asked") {
       this.announcedPrompts.delete(key);
+      this.unblink(parent);
       return;
     }
     if (!this.live || !this.follows(parent) || this.announcedPrompts.has(key)) {

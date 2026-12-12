@@ -9,8 +9,9 @@
  * notifications switch. Unlike that switch it asks the browser for nothing: no
  * permission, no secure page. The choice is the cookie `coddy_ui_tab_blink`,
  * client-side like the theme. Blinking stops when the chat is opened in this
- * tab or the switch goes off; under reduced motion the alert icon stands
- * instead of blinking.
+ * tab or the switch goes off (checked on every tick, so turning it off in
+ * another tab stops this one too); under reduced motion the alert icon stands
+ * instead of blinking, and a later OS change re-evaluates a pending chat.
  *
  * The tracker (attentionTracker.ts) decides which events deserve it,
  * notifications.ts shows system notices for the same events independently.
@@ -103,10 +104,11 @@ export function disableTabBlink(): void {
 }
 
 let timer: ReturnType<typeof setInterval> | null = null;
-let pendingSessionId = "";
+const pendingSessionIds = new Set<string>();
 let viewedSessionId = "";
 let alertShown = false;
 let listening = false;
+let motionQuery: MediaQueryList | null = null;
 
 function faviconLink(): HTMLLinkElement | null {
   if (typeof document === "undefined") {
@@ -115,6 +117,19 @@ function faviconLink(): HTMLLinkElement | null {
   return document.querySelector<HTMLLinkElement>(
     'link[rel="icon"][type="image/svg+xml"]',
   );
+}
+
+function ensureFaviconLink(): HTMLLinkElement | null {
+  const existing = faviconLink();
+  if (existing || typeof document === "undefined" || !document.head) {
+    return existing;
+  }
+  const link = document.createElement("link");
+  link.rel = "icon";
+  link.type = "image/svg+xml";
+  link.href = NORMAL_FAVICON_HREF;
+  document.head.appendChild(link);
+  return link;
 }
 
 function prefersReducedMotion(): boolean {
@@ -126,7 +141,14 @@ function prefersReducedMotion(): boolean {
 }
 
 function paint(): void {
-  const link = faviconLink();
+  if (pendingSessionIds.size === 0) {
+    return;
+  }
+  if (!tabBlinkActive()) {
+    stopTabBlink();
+    return;
+  }
+  const link = ensureFaviconLink();
   if (!link) {
     return;
   }
@@ -141,26 +163,47 @@ function stopTimer(): void {
   }
 }
 
+function startTimer(): void {
+  if (timer === null && pendingSessionIds.size > 0) {
+    timer = setInterval(paint, TAB_BLINK_MS);
+  }
+}
+
 /** stopTabBlink ends any blinking and puts the normal icon back on the tab. */
 export function stopTabBlink(): void {
   stopTimer();
-  pendingSessionId = "";
+  pendingSessionIds.clear();
   alertShown = false;
   const link = faviconLink();
-  if (link && link.getAttribute("href") !== NORMAL_FAVICON_HREF) {
+  if (link) {
     link.href = NORMAL_FAVICON_HREF;
+  }
+}
+
+/** stopTabBlinkFor ends the blink for one chat; other waiting chats keep blinking. */
+export function stopTabBlinkFor(sessionId: string): void {
+  const sid = sessionId.trim();
+  if (!sid || !pendingSessionIds.delete(sid)) {
+    return;
+  }
+  if (pendingSessionIds.size === 0) {
+    stopTabBlink();
   }
 }
 
 /** tabBlinkActiveFor: the tab icon is blinking (or standing alert) for this chat. */
 export function tabBlinkActiveFor(sessionId: string): boolean {
   const sid = sessionId.trim();
-  return sid !== "" && pendingSessionId === sid;
+  return sid !== "" && pendingSessionIds.has(sid);
 }
 
 function onAttentionBack(): void {
-  if (tabBlinkActiveFor(viewedSessionId) && pageHasAttention()) {
+  if (!tabBlinkActive()) {
     stopTabBlink();
+    return;
+  }
+  if (tabBlinkActiveFor(viewedSessionId) && pageHasAttention()) {
+    stopTabBlinkFor(viewedSessionId);
   }
 }
 
@@ -182,7 +225,32 @@ function viewedSessionIdFromHash(): string {
 function onHashChange(): void {
   viewedSessionId = viewedSessionIdFromHash();
   if (tabBlinkActiveFor(viewedSessionId)) {
+    stopTabBlinkFor(viewedSessionId);
+  }
+}
+
+function onMotionChange(): void {
+  if (pendingSessionIds.size === 0) {
+    return;
+  }
+  if (!tabBlinkActive()) {
     stopTabBlink();
+    return;
+  }
+  const link = ensureFaviconLink();
+  if (!link) {
+    return;
+  }
+  if (prefersReducedMotion()) {
+    stopTimer();
+    alertShown = true;
+    link.href = ALERT_FAVICON_HREF;
+    return;
+  }
+  if (timer === null) {
+    alertShown = false;
+    paint();
+    startTimer();
   }
 }
 
@@ -191,20 +259,64 @@ function ensureListeners(): void {
     return;
   }
   listening = true;
-  viewedSessionId = viewedSessionIdFromHash() || viewedSessionId;
+  const fromHash = viewedSessionIdFromHash();
+  if (fromHash) {
+    viewedSessionId = fromHash;
+  }
   document.addEventListener("visibilitychange", onAttentionBack);
   window.addEventListener("focus", onAttentionBack);
   window.addEventListener("hashchange", onHashChange);
+  if (
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function"
+  ) {
+    motionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
+    if (typeof motionQuery.addEventListener === "function") {
+      motionQuery.addEventListener("change", onMotionChange);
+    } else if (typeof motionQuery.addListener === "function") {
+      motionQuery.addListener(onMotionChange);
+    }
+  }
+}
+
+/** disposeTabBlinkListeners removes the page listeners ensureListeners added. */
+export function disposeTabBlinkListeners(): void {
+  if (!listening) {
+    return;
+  }
+  listening = false;
+  document.removeEventListener("visibilitychange", onAttentionBack);
+  window.removeEventListener("focus", onAttentionBack);
+  window.removeEventListener("hashchange", onHashChange);
+  if (motionQuery) {
+    if (typeof motionQuery.removeEventListener === "function") {
+      motionQuery.removeEventListener("change", onMotionChange);
+    } else if (typeof motionQuery.removeListener === "function") {
+      motionQuery.removeListener(onMotionChange);
+    }
+    motionQuery = null;
+  }
+}
+
+/**
+ * resetTabBlinkForTests puts the module state back to a fresh page's: no blink
+ * pending, no viewed chat remembered, no listeners attached.
+ */
+export function resetTabBlinkForTests(): void {
+  stopTabBlink();
+  viewedSessionId = "";
+  disposeTabBlinkListeners();
 }
 
 /**
  * setTabBlinkViewedSession remembers the chat on screen: opening it stops its
- * blinking at once, and coming back to the tab stops it too.
+ * blinking at once (other waiting chats keep blinking), and coming back to the
+ * tab stops it too.
  */
 export function setTabBlinkViewedSession(sessionId: string): void {
   viewedSessionId = sessionId.trim();
   if (tabBlinkActiveFor(viewedSessionId)) {
-    stopTabBlink();
+    stopTabBlinkFor(viewedSessionId);
   }
 }
 
@@ -218,15 +330,17 @@ export function startTabBlink(sessionId: string): boolean {
   if (!sid || !tabBlinkActive()) {
     return false;
   }
+  ensureListeners();
   if (sid === viewedSessionId && pageHasAttention()) {
-    return false;
+    stopTabBlinkFor(sid);
+    return tabBlinkActiveFor(sid);
   }
-  const link = faviconLink();
+  const link = ensureFaviconLink();
   if (!link) {
     return false;
   }
-  ensureListeners();
-  pendingSessionId = sid;
+  const isNew = !pendingSessionIds.has(sid);
+  pendingSessionIds.add(sid);
   if (prefersReducedMotion()) {
     stopTimer();
     alertShown = true;
@@ -236,7 +350,10 @@ export function startTabBlink(sessionId: string): boolean {
   if (timer === null) {
     alertShown = false;
     paint();
-    timer = setInterval(paint, TAB_BLINK_MS);
+    startTimer();
+  } else if (isNew) {
+    alertShown = false;
+    paint();
   }
-  return true;
+  return tabBlinkActiveFor(sid);
 }

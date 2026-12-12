@@ -119,13 +119,23 @@ describe("Settings → Appearance → Notifications", () => {
     expect(theSwitch()).toBeDisabled();
   });
 
-  test("a page without notifications says why the switch is off", () => {
+  test("a page without notifications says why the switch is off", async () => {
     vi.stubGlobal("Notification", undefined);
     render(<NotificationsSetting />);
     expect(theSwitch()).toBeDisabled();
     expect(
       screen.getByTestId("appearance-notifications-status"),
     ).toHaveTextContent("This browser shows no notifications from web pages.");
+    // The blink switch needs no notification support and still works here.
+    const blink = screen.getByTestId(
+      "appearance-tab-blink-switch",
+    ) as HTMLInputElement;
+    expect(blink).toBeEnabled();
+    await act(async () => {
+      fireEvent.click(blink);
+    });
+    expect(blink).toBeChecked();
+    expect(readTabBlinkCookie()).toBe(true);
   });
 
   test("reads in Russian", () => {

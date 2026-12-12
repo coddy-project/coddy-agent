@@ -103,13 +103,6 @@ export function NotificationsSetting() {
         disabled={busy || blocked}
         dataTestId="appearance-notifications-switch"
       />
-      <SwitchField
-        checked={blinkOn}
-        onChange={(next) => toggleBlink(next)}
-        label={t("appearance.notifications.blinkToggle")}
-        description={t("appearance.notifications.blinkHint")}
-        dataTestId="appearance-tab-blink-switch"
-      />
       {statusKey ? (
         <p
           className="settings-field-desc appearance-notify-status"
@@ -119,6 +112,13 @@ export function NotificationsSetting() {
           {t(statusKey)}
         </p>
       ) : null}
+      <SwitchField
+        checked={blinkOn}
+        onChange={(next) => toggleBlink(next)}
+        label={t("appearance.notifications.blinkToggle")}
+        description={t("appearance.notifications.blinkHint")}
+        dataTestId="appearance-tab-blink-switch"
+      />
     </div>
   );
 }
