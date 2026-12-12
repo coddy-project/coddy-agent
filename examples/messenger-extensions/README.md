@@ -96,3 +96,18 @@ interfaces add `SendFile`, `Webhook`, `Health`, `Edit`, `Typing`, `Ask` and
 outgoing keys, retries, permission/question cards and session mirroring. A new
 platform needs no Coddy core change: put its adapter beside a v3 manifest and
 build it with the same command as these examples.
+
+### Cards and files checklist
+
+**Implementing `SendFile` or `Ask` does not enable the capability by itself.**
+Set `features.files` for files, and set both `features.cards` and the relevant
+`permissions_surface` or `questions_surface` for cards. Permission requests are
+otherwise cancelled immediately, structured questions are unavailable, and an
+outgoing file ends in a visible delivery warning.
+
+**`Ask` only posts the card.** Its return value is an acknowledgement, not the
+person's answer. Deliver the later button callback or custom text through
+`Client.Answer`, which calls `channel.answer` with the same `ask_id` and `peer`.
+The host waits for that separate operation until the answer or timeout. See
+[`sdk/messenger/README.md`](../../sdk/messenger/README.md) for the complete
+manifest and callback example.

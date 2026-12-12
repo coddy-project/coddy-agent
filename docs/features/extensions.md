@@ -852,6 +852,48 @@ The host runs the turn without the Telnet path's 30-second limit and sends the r
 | `channel.measure` | With `features.measure`, receives `text` and `format` and answers with `units`, the UTF-16 length after the backend rendered the text. Without it the host measures the source text itself. |
 | `channel.health` | Before a service start, answers `{"ok":true}`. As a host call during `channel.serve`, reports the host's `queue`, `inbox`, `last_delivery_at` and `errors`. |
 
+### Cards and files require manifest opt-in
+
+**Cards and files are disabled unless the channel manifest explicitly enables them.** The adapter's Go code cannot switch these capabilities on by itself:
+
+| Manifest field | What it enables |
+| --- | --- |
+| `features.files` | Outgoing files through `channel.file`. Without it, an agent file is refused and the person receives a delivery warning. |
+| `features.cards` | Interactive cards through `channel.ask`. Both this feature and the corresponding surface are required. |
+| `permissions_surface` | Permission requests, together with `features.cards`. Without either switch, `RequestPermission` immediately returns `cancelled` with the reject option, so the agent reports that the action was refused. |
+| `questions_surface` | Structured questions, together with `features.cards`. Without either switch, `RequestQuestion` reports that the channel does not support them. |
+| `features.edit` | `channel.edit`; a channel without it cannot edit accepted messages. |
+| `features.typing` | `channel.typing`; no typing indicator is requested without it. |
+| `features.measure` | `channel.measure`; without it the host counts UTF-16 units of the source text instead of the backend-rendered form. |
+
+The adapter must also implement the matching SDK interface. In particular, a card-capable adapter implements `Ask` to render the card and handles the later callback or polling event that carries the person's answer:
+
+```json
+{
+  "driver": "messenger",
+  "features": {"files": true, "cards": true, "edit": true, "typing": true, "measure": true},
+  "permissions_surface": true,
+  "questions_surface": true,
+  "ask_timeout_ms": 300000
+}
+```
+
+### A card answer is a separate channel.answer call
+
+**The backend's return value from `channel.ask` is only an acknowledgement that the card was posted. It is not the person's answer and the host does not read a choice from it.** The host waits for the pending `ask_id` until a separate `channel.answer` arrives or the timeout expires. The adapter keeps polling or receiving callbacks after posting the card; when the person acts, it calls `channel.answer` with the same `ask_id` and the answering `peer`:
+
+```json
+{
+  "call": "channel.answer",
+  "channel": "example/main",
+  "ask_id": "ask_9f3c",
+  "choice": "allow",
+  "peer": {"chat_id": "chat-7", "user_id": "42", "is_group": true}
+}
+```
+
+Use `choices` for a multiple-choice answer or `text` for a custom written answer. The peer must belong to the card's conversation and, when the request names `user_id`, to that user. An unknown choice, the wrong person or a custom answer that was not offered is rejected without deleting the pending card. `channel.ask_cancel` settles a timed-out or cancelled card; an SDK adapter can implement `AskCancelAdapter` to remove its keyboard. The complete request/response example is in [`sdk/messenger/README.md`](../../sdk/messenger/README.md).
+
 `channel.deliver` may set `"async":true`, which returns `accepted` and `turn_id` before the turn runs. A bounded inbox executes it in the background and deduplicates retries of the callback. `channel.stop` cancels the active turn for `/stop` handling in an adapter. `channel.answer` applies only the answer from the same conversation and, when named, the same user; late or invalid answers do not erase the pending card. `permissions_surface` and `questions_surface` opt in to permission and question cards, `ask_timeout_ms` bounds the wait. Incoming `message.attachments` and `reply_to.attachments` are read as blobs, checked against the manifest limits before reading, saved with unique names, and images reach the model as `ImageParts`. Agent files are collected from tool-image assets, generated images and `share_file` artifacts, sent through `channel.file`, and a failed file produces a visible warning instead of silence.
 
 `workspace` and `workspaces` are optional workspace promises for the whole channel or a specific group chat. When set, the directory must exist, and an existing session in a different directory is refused with both paths named. `webhook` declares generic `hmac-sha256` or `jwt-hs256` verification. The public endpoint is `POST /coddy/channels/<extension>/<channel>/webhook`; the host verifies the signature or JWT using the declared environment secret before invoking the backend. A bounded HTTP API of 128 MiB covers these callbacks, and `blob.publish` gives URL-based messengers a short-lived public read capability.
