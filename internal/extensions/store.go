@@ -1,4 +1,7 @@
-// Package extensions stores operator-uploaded UI bundles. It never executes code.
+// Package extensions stores the packages an operator uploaded and runs the
+// backends of them. A UI bundle is served to the web console and is never run
+// by Coddy; a WASM backend runs on wazero and reaches the host only through
+// the calls its manifest was granted.
 package extensions
 
 import (
@@ -21,8 +24,8 @@ import (
 	"github.com/EvilFreelancer/coddy-agent/internal/platform"
 )
 
-const MaxArchive = 8 << 20
-const maxExpanded = 16 << 20
+const MaxArchive = 32 << 20
+const maxExpanded = 64 << 20
 
 var ErrConflict = errors.New("extension already installed; remove it before installing another version")
 var ErrInvalid = errors.New("invalid extension")
@@ -65,6 +68,10 @@ var knownScopes = map[string]bool{
 	"questions.answer":      true,
 	"permissions.answer":    true,
 	"messages.transform":    true,
+	"channels.serve":        true,
+	"channels.deliver":      true,
+	"blobs":                 true,
+	"crypto.hmac":           true,
 }
 
 var locks sync.Map
@@ -136,7 +143,7 @@ func validPath(name string) bool {
 func parse(data []byte) (*bundle, error) {
 	bad := func(msg string) (*bundle, error) { return nil, fmt.Errorf("%w: %s", ErrInvalid, msg) }
 	if len(data) > MaxArchive {
-		return bad("ZIP exceeds 8 MiB")
+		return bad("ZIP exceeds 32 MiB")
 	}
 	z, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
 	if err != nil {
@@ -174,7 +181,7 @@ func parse(data []byte) (*bundle, error) {
 		}
 		total += len(body)
 		if total > maxExpanded {
-			return bad("expanded ZIP exceeds 16 MiB")
+			return bad("expanded ZIP exceeds 64 MiB")
 		}
 		b.files[name] = body
 	}
@@ -182,11 +189,11 @@ func parse(data []byte) (*bundle, error) {
 	if err := json.Unmarshal(b.files["manifest.json"], &m); err != nil {
 		return bad("manifest.json is missing or invalid")
 	}
-	if m.API > 2 {
-		return bad(fmt.Sprintf("extension api %d is not supported; this Coddy supports api 1 and 2", m.API))
+	if m.API > LatestAPI {
+		return bad(fmt.Sprintf("extension api %d is not supported; this Coddy supports api 1 to %d", m.API, LatestAPI))
 	}
-	if (m.API != 1 && m.API != 2) || !validID(m.ID) || strings.TrimSpace(m.Name) == "" || len(m.Name) > 120 || strings.TrimSpace(m.Version) == "" || len(m.Version) > 64 || len(m.Description) > 2000 {
-		return bad("expected api 1 or 2, an id (up to 32 lowercase letters, digits and hyphens), name and version")
+	if !supportedAPI(m.API) || !validID(m.ID) || strings.TrimSpace(m.Name) == "" || len(m.Name) > 120 || strings.TrimSpace(m.Version) == "" || len(m.Version) > 64 || len(m.Description) > 2000 {
+		return bad(fmt.Sprintf("expected api 1 to %d, an id (up to 32 lowercase letters, digits and hyphens), name and version", LatestAPI))
 	}
 	if len(m.Permissions) > 32 {
 		return bad("too many permissions")
@@ -198,6 +205,14 @@ func parse(data []byte) (*bundle, error) {
 		if !knownScopes[scope] {
 			return bad("permissions must name known scopes")
 		}
+		if m.API < 3 && v3Scopes[scope] {
+			return bad(fmt.Sprintf("permission %s requires api 3", scope))
+		}
+	}
+	// backend.net and backend.secret_env are what API 3 added, and a package
+	// that carries them was written for it.
+	if m.API < 3 && (m.Backend.Net != nil || len(m.Backend.SecretEnv) > 0) {
+		return bad("backend.net and backend.secret_env require api 3")
 	}
 	if len(m.RequiredFeatures) > 32 {
 		return bad("too many required features")
@@ -249,8 +264,13 @@ func parse(data []byte) (*bundle, error) {
 		}
 	}
 	b.entry.Manifest = m
-	if m.API == 2 {
+	if m.API >= 2 {
 		if err := validateV2(b); err != nil {
+			return nil, err
+		}
+	}
+	if m.API >= 3 {
+		if err := validateV3(b); err != nil {
 			return nil, err
 		}
 	}

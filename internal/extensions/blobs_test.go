@@ -1,0 +1,209 @@
+package extensions
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestBlobStoreKeepsHandlesToTheirExtension(t *testing.T) {
+	store := BlobStoreForHome(t.TempDir())
+	first, err := store.Create("first", "notes.txt", "text/plain")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Lookup("second", first.Handle); refusal(err) != "not_found" {
+		t.Fatalf("another extension found the handle: %v", err)
+	}
+	if _, err := store.Lookup("first", "blob_nope"); refusal(err) != "not_found" {
+		t.Fatalf("an unknown handle: %v", err)
+	}
+	again, err := store.Lookup("first", first.Handle)
+	if err != nil || again != first {
+		t.Fatalf("the owner lost its handle: %v", err)
+	}
+	if _, err := first.WriteAt([]byte("hello"), 0); err != nil {
+		t.Fatal(err)
+	}
+	// A blob ends with its handle: nothing can be written through it, and
+	// its file is gone.
+	if err := first.Release(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := first.WriteAt([]byte("late"), 0); refusal(err) != "invalid_request" {
+		t.Fatalf("a write to a released blob: %v", err)
+	}
+	if err := first.Release(); err != nil {
+		t.Fatalf("a second release: %v", err)
+	}
+}
+
+func TestBlobStoreRefusesWhatIsTooLargeBeforeWritingIt(t *testing.T) {
+	home := t.TempDir()
+	store := BlobStoreForHome(home)
+	blob, err := store.Create("owner", "video.mp4", "video/mp4")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// One byte at the far end of the cap would make the blob 512 MiB and one
+	// byte: refused without a file growing to it.
+	if _, err := blob.WriteAt([]byte("x"), maxBlobBytes); refusal(err) != "too_large" {
+		t.Fatalf("a write past the cap: %v", err)
+	}
+	if _, err := blob.WriteAt([]byte("x"), -1); refusal(err) != "invalid_request" {
+		t.Fatalf("a write at a negative offset: %v", err)
+	}
+	// A copy over its limit stops before writing what does not fit.
+	if _, err := blob.CopyFrom(strings.NewReader("abcdef"), 4); refusal(err) != "too_large" || blob.Size() != 0 {
+		t.Fatalf("a copy over its limit: %v, size %d", err, blob.Size())
+	}
+	info, err := os.Stat(filepath.Join(home, "extension-data", "owner", "blobs", blob.Handle))
+	if err != nil || info.Size() != 0 {
+		t.Fatalf("a refused write left %v bytes: %v", info, err)
+	}
+
+	// The count: the sixty-fifth blob of one extension is one too many.
+	for count := 1; count < maxBlobCount; count++ {
+		if _, err := store.Create("owner", "more.bin", ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := store.Create("owner", "one-too-many.bin", ""); refusal(err) != "too_large" {
+		t.Fatalf("the sixty-fifth blob: %v", err)
+	}
+	if _, err := store.Create("another-owner", "fine.bin", ""); err != nil {
+		t.Fatalf("the count of one extension bound another: %v", err)
+	}
+
+	// The total: one extension's blobs may hold 2 GiB between them. Sized
+	// by hand, since making them is not what this is about.
+	crowded := &BlobStore{home: t.TempDir(), blobs: map[string]*Blob{
+		"blob_a": {Owner: "owner", size: maxBlobTotal - 10},
+		"blob_b": {Owner: "owner", size: 0},
+	}}
+	if err := crowded.roomLocked("owner", 10); err != nil {
+		t.Fatalf("up to the total: %v", err)
+	}
+	if refusal(crowded.roomLocked("owner", 11)) != "too_large" {
+		t.Fatal("a write past the total was granted")
+	}
+}
+
+func TestBlobStoreAttachesAHostFileWithoutMovingIt(t *testing.T) {
+	home := t.TempDir()
+	path := filepath.Join(t.TempDir(), "report.pdf")
+	if err := os.WriteFile(path, []byte("a report"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	store := BlobStoreForHome(home)
+	blob, err := store.Attach("owner", path, "report.pdf", "application/pdf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !blob.Attached || blob.Size() != int64(len("a report")) {
+		t.Fatalf("attached: %+v", blob)
+	}
+	reader, err := blob.Reader()
+	if err != nil {
+		t.Fatal(err)
+	}
+	content := make([]byte, blob.Size())
+	if _, err := reader.ReadAt(content, 0); err != nil {
+		t.Fatal(err)
+	}
+	_ = reader.Close()
+	if string(content) != "a report" {
+		t.Fatalf("the attached blob reads %q", content)
+	}
+	// The file is the host's: the handle is read-only and ends without it.
+	if _, err := blob.WriteAt([]byte("x"), 0); refusal(err) != "invalid_request" {
+		t.Fatalf("a write to an attached blob: %v", err)
+	}
+	if _, err := blob.CopyFrom(strings.NewReader("x"), 10); refusal(err) != "invalid_request" {
+		t.Fatalf("a copy into an attached blob: %v", err)
+	}
+	if err := blob.Release(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("releasing the handle took the host's file: %v", err)
+	}
+}
+
+func TestBlobStoreSweepsWhatNothingTouchedForADay(t *testing.T) {
+	home := t.TempDir()
+	store := BlobStoreForHome(home)
+	forgotten, err := store.Create("owner", "old.bin", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A file another process left when it died: nothing in this process
+	// holds it, and it is a day old.
+	stale := filepath.Join(home, "extension-data", "owner", "blobs", "blob_stale")
+	if err := os.WriteFile(stale, []byte("leftover"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-blobTTL - time.Hour)
+	if err := os.Chtimes(stale, old, old); err != nil {
+		t.Fatal(err)
+	}
+	// The sweep runs at most once a minute: the next one is made due.
+	store.mu.Lock()
+	store.swept = time.Time{}
+	store.mu.Unlock()
+	fresh, err := store.Create("owner", "new.bin", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(stale); !os.IsNotExist(err) {
+		t.Fatalf("the day-old file is still there: %v", err)
+	}
+	store.mu.Lock()
+	forgotten.touched = old
+	store.swept = time.Time{}
+	store.mu.Unlock()
+	if _, err := store.Create("owner", "another.bin", ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Lookup("owner", forgotten.Handle); refusal(err) != "not_found" {
+		t.Fatalf("a blob untouched for a day is still held: %v", err)
+	}
+	if _, err := os.Stat(forgotten.path); !os.IsNotExist(err) {
+		t.Fatalf("the file of a swept blob is still there: %v", err)
+	}
+	if _, err := store.Lookup("owner", fresh.Handle); err != nil {
+		t.Fatalf("a blob in use was swept: %v", err)
+	}
+}
+
+func TestBlobNameAndMIME(t *testing.T) {
+	for _, tc := range []struct{ given, name, mime string }{
+		{given: "photo.webp", name: "photo.webp", mime: "image/webp"},
+		{given: "../../etc/passwd", name: "passwd", mime: "application/octet-stream"},
+		{given: `C:\Users\someone\report.pdf`, name: "report.pdf", mime: "application/octet-stream"},
+		{given: "..", name: "file", mime: "application/octet-stream"},
+		{given: "  ", name: "file", mime: "application/octet-stream"},
+		{given: "a\x00b\u007f.txt", name: "ab.txt", mime: "application/octet-stream"},
+	} {
+		blob := &Blob{Name: blobName(tc.given), MIME: blobMIME(tc.mime)}
+		if blob.Name != tc.name || blob.MIME != tc.mime {
+			t.Fatalf("%q: name %q mime %q, want %q and %q", tc.given, blob.Name, blob.MIME, tc.name, tc.mime)
+		}
+	}
+	for mime, want := range map[string]string{
+		"TEXT/PLAIN; charset=utf-8":     "text/plain",
+		"application/pdf":               "application/pdf",
+		"application/vnd.api+json":      "application/vnd.api+json",
+		"":                              "application/octet-stream",
+		"text":                          "application/octet-stream",
+		"text/plain/plain":              "application/octet-stream",
+		"a/b\r\nX-Injected: 1":          "application/octet-stream",
+		strings.Repeat("a", 129) + "/b": "application/octet-stream",
+	} {
+		if got := blobMIME(mime); got != want {
+			t.Fatalf("blobMIME(%q) = %q, want %q", mime, got, want)
+		}
+	}
+}

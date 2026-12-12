@@ -1,0 +1,92 @@
+# Messenger extension SDK
+
+`messenger` is the platform-neutral Go SDK for API 3 channel extensions. It contains no messenger-specific endpoints or credentials. A package supplies its own `manifest.json` and `backend.wasm`; Coddy supplies sessions, turns, retries, blobs and delivery limits.
+
+## Manifest capabilities are explicit
+
+**Cards and files do not work until the channel manifest enables them. Implementing an SDK method alone is not enough.**
+
+| Manifest field | Required for |
+| --- | --- |
+| `features.files` | `channel.file` and outgoing agent files. |
+| `features.cards` | Any interactive card through `channel.ask`. |
+| `permissions_surface` | Permission cards. Requires `features.cards` too. |
+| `questions_surface` | Structured question cards. Requires `features.cards` too. |
+| `features.edit` | `channel.edit`. |
+| `features.typing` | `channel.typing`. |
+| `features.measure` | `channel.measure` on the backend-rendered text. Without it, the host measures the source text. |
+
+Without `permissions_surface` or `features.cards`, `RequestPermission` immediately returns `cancelled` with the reject option, and the agent reports that the action was refused. Without `questions_surface` or `features.cards`, `RequestQuestion` reports that structured questions are unavailable. Without `features.files`, an outgoing file is refused and the person receives a delivery warning.
+
+Declare every capability the adapter implements:
+
+```json
+{
+  "driver": "messenger",
+  "features": {"files": true, "cards": true, "edit": true, "typing": true, "measure": true},
+  "permissions_surface": true,
+  "questions_surface": true,
+  "ask_timeout_ms": 300000
+}
+```
+
+The adapter must also implement the matching Go interface: `FileAdapter`, `AskAdapter`, `EditAdapter`, `TypingAdapter` or `MeasureAdapter`.
+
+## Cards use two operations
+
+**`Ask` posts a card. `Client.Answer` answers it. Returning from `Ask` does not supply the person's choice.**
+
+The flow is:
+
+1. Coddy calls the adapter's `Ask` with an `ask_id`, text, options and timeout. The adapter posts the platform card and returns `nil`; the resulting `{"ok":true}` only acknowledges the post.
+2. The host keeps the permission or question pending. The adapter continues its polling loop or webhook processing.
+3. A button callback or a later text message arrives. The adapter calls `Client.Answer` with the same `ask_id` and the answering `peer`.
+4. A timeout or cancellation calls `AskCancel` when the adapter implements `AskCancelAdapter`, allowing it to remove the keyboard.
+
+```go
+func (a *adapter) Ask(ctx context.Context, client *messenger.Client, request messenger.AskRequest) error {
+    buttons := make([]Button, 0, len(request.Options))
+    for _, option := range request.Options {
+        buttons = append(buttons, Button{
+            Text:    option.Label,
+            Payload: "ask:" + request.AskID + ":" + option.ID,
+        })
+    }
+    // postInlineKeyboard is the adapter's platform-specific send operation.
+    return a.postInlineKeyboard(ctx, request.Conversation, request.Text, buttons)
+}
+
+func (a *adapter) onButton(ctx context.Context, client *messenger.Client, askID, choice string, peer messenger.Peer) error {
+    return client.Answer(ctx, messenger.AskAnswer{
+        AskID:  askID,
+        Choice: choice,
+        Peer:   peer,
+    })
+}
+
+func (a *adapter) onCustomAnswer(ctx context.Context, client *messenger.Client, askID, text string, peer messenger.Peer) error {
+    return client.Answer(ctx, messenger.AskAnswer{
+        AskID: askID,
+        Text:  text,
+        Peer:  peer,
+    })
+}
+
+func (a *adapter) AskCancel(ctx context.Context, client *messenger.Client, channel, askID string) error {
+    return a.removeKeyboard(ctx, channel, askID)
+}
+```
+
+`Client.Answer` fills in the channel id from the client. For multiple choices, set `Choices` instead of `Choice`. The `peer` must identify the card's conversation and, when the original request has `user_id`, that exact user. Invalid or late answers do not close a valid pending card.
+
+A synchronous result returned by a custom `channel.ask` ABI implementation is also only an acknowledgement. The host obtains the answer exclusively from `channel.answer`; an adapter that returns `{"choice":"allow"}` from `channel.ask` without calling `channel.answer` leaves the card waiting until it expires.
+
+See the complete MAX implementation in [`messenger-extensions/max/adapter.go`](https://github.com/coddy-project/coddy-extentions/blob/main/messenger-extensions/max/adapter.go), including button callbacks, custom answers and keyboard cancellation.
+
+## Related contracts
+
+- [`docs/features/extensions.md`](../../docs/features/extensions.md) - the complete channel and manifest contract.
+- [`messenger-extensions/README.md`](https://github.com/coddy-project/coddy-extentions/blob/main/messenger-extensions/README.md) - building and installing independent packages.
+- `Client.Deliver` - incoming messages; `Async: true` acknowledges a webhook before the turn runs.
+- `Client.Stop` - immediate `/stop` handling for the active turn.
+- `Client.CreateBlob`, `Client.ReadBlob`, `Client.PublishBlob` - file bodies without large base64 payloads in guest memory.

@@ -263,7 +263,7 @@ func isProtectedPattern(pattern string, publicDocs bool) bool {
 	}
 	// Coddy for Browser's endpoint checks the extension key itself; the
 	// HTTP API's credentials are not what an extension holds.
-	if pattern == browser.ConnectPattern || pattern == browser.FilesPattern {
+	if pattern == browser.ConnectPattern || pattern == browser.FilesPattern || pattern == channelWebhookPattern || pattern == extensionBlobPublicationPattern {
 		return false
 	}
 	if publicDocs && isDocsPattern(pattern) {

@@ -1,0 +1,299 @@
+package serve
+
+import (
+	"context"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/EvilFreelancer/coddy-agent/internal/acp"
+	channel "github.com/EvilFreelancer/coddy-agent/internal/channel"
+	"github.com/EvilFreelancer/coddy-agent/internal/extensions"
+	"github.com/EvilFreelancer/coddy-agent/internal/llm"
+	"github.com/EvilFreelancer/coddy-agent/internal/session"
+)
+
+const maxMessengerInlineImage = 20 << 20
+
+func (c *extensionMessengerConversation) workspaceFor(peer channel.Peer) (string, bool, error) {
+	workspace := c.channel.Workspace
+	if peer.IsGroup && c.channel.Workspaces[peer.ChatID] != "" {
+		workspace = c.channel.Workspaces[peer.ChatID]
+	}
+	if workspace == "" {
+		return c.runtime.Paths.CWD, false, nil
+	}
+	absolute, err := filepath.Abs(workspace)
+	if err != nil {
+		return "", true, err
+	}
+	info, err := os.Stat(absolute)
+	if err != nil || !info.IsDir() {
+		return absolute, true, fmt.Errorf("the channel workspace %s is missing or is not a directory", absolute)
+	}
+	return absolute, true, nil
+}
+
+func (c *extensionMessengerConversation) prepareAttachments(state *session.State, delivery channel.Delivery) ([]acp.ContentBlock, []acp.ImagePartRef, error) {
+	var blocks []acp.ContentBlock
+	var images []acp.ImagePartRef
+	limits := c.channel.Limits.Resolved()
+	all := make([]struct {
+		attachment channel.Attachment
+		quoted     bool
+		index      int
+	}, 0, len(delivery.Message.Attachments)+4)
+	for index, attachment := range delivery.Message.Attachments {
+		all = append(all, struct {
+			attachment channel.Attachment
+			quoted     bool
+			index      int
+		}{attachment: attachment, index: index})
+	}
+	if delivery.Message.ReplyTo != nil {
+		for index, attachment := range delivery.Message.ReplyTo.Attachments {
+			all = append(all, struct {
+				attachment channel.Attachment
+				quoted     bool
+				index      int
+			}{attachment: attachment, quoted: true, index: len(delivery.Message.Attachments) + index})
+		}
+	}
+	for _, item := range all {
+		attachment := item.attachment
+		blob, err := extensions.BlobStoreForHome(c.runtime.Paths.Home).Lookup(c.entry.ID, attachment.Handle)
+		if err != nil {
+			return nil, nil, err
+		}
+		limit := messengerAttachmentLimit(limits, attachment.Kind)
+		if blob.Size() > limit {
+			_ = blob.Release()
+			return nil, nil, &extensions.HostCallError{Code: "too_large", Message: fmt.Sprintf("attachment %s is %d bytes, over the %d-byte channel limit; no bytes were read", blob.Name, blob.Size(), limit)}
+		}
+		path, err := saveMessengerBlob(state.CWD, channel.SessionID(c.entry.ID, c.channel.ID, delivery.Peer), delivery.TurnID, item.index, blob)
+		_ = blob.Release()
+		if err != nil {
+			return nil, nil, err
+		}
+		mime := blob.MIME
+		if mime == "" {
+			mime = attachment.MIME
+		}
+		isImage := attachment.Kind == "image" || strings.HasPrefix(mime, "image/")
+		if isImage {
+			if blob.Size() > maxMessengerInlineImage {
+				return nil, nil, &extensions.HostCallError{Code: "too_large", Message: "an inline image may be at most 20 MiB"}
+			}
+			data, err := os.ReadFile(path)
+			if err != nil {
+				return nil, nil, err
+			}
+			if mime == "application/octet-stream" {
+				mime = http.DetectContentType(data)
+			}
+			images = append(images, acp.ImagePartRef{DataURL: "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(data), Name: blob.Name})
+			if item.quoted {
+				blocks = append(blocks, acp.ContentBlock{Type: acp.ContentTypeText, Text: "The attached image " + blob.Name + " belongs to the replied-to message; it is quoted context, not a new upload."})
+			}
+			continue
+		}
+		relative, relErr := filepath.Rel(state.CWD, path)
+		if relErr != nil {
+			relative = path
+		}
+		label := "The user attached"
+		if item.quoted {
+			label = "The replied-to message contains"
+		}
+		blocks = append(blocks, acp.ContentBlock{Type: acp.ContentTypeText, Text: fmt.Sprintf("%s %s (%s, %d bytes), saved at %s. Read this file with the available tools when its contents are relevant.", label, blob.Name, mime, blob.Size(), filepath.ToSlash(relative))})
+	}
+	return blocks, images, nil
+}
+
+func saveMessengerBlob(cwd, sessionID, turnID string, index int, blob *extensions.Blob) (string, error) {
+	dir := filepath.Join(cwd, ".coddy", "messenger", sessionID)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", err
+	}
+	name := fmt.Sprintf("%s-%02d-%s", turnID, index+1, blob.Name)
+	path := filepath.Join(dir, name)
+	if info, err := os.Lstat(path); err == nil {
+		if info.Mode().IsRegular() && info.Size() == blob.Size() {
+			return path, nil
+		}
+		return "", errors.New("an incoming attachment path already exists with different content")
+	}
+	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return "", err
+	}
+	reader, err := blob.Reader()
+	if err != nil {
+		_ = file.Close()
+		return "", err
+	}
+	written, copyErr := io.Copy(file, reader)
+	closeErr := errors.Join(file.Close(), reader.Close())
+	if copyErr != nil || closeErr != nil || written != blob.Size() {
+		_ = os.Remove(path)
+		return "", errors.Join(copyErr, closeErr, fmt.Errorf("saved %d of %d attachment bytes", written, blob.Size()))
+	}
+	return path, nil
+}
+
+func messengerAttachmentLimit(limits extensions.ChannelLimits, kind string) int64 {
+	switch kind {
+	case "video":
+		return limits.VideoBytes
+	case "audio", "voice":
+		return limits.AudioBytes
+	default:
+		return limits.DocumentBytes
+	}
+}
+
+type extensionMessengerSender struct {
+	extensionChannelSender
+	sessionDir   string
+	conversation *extensionMessengerConversation
+	delivery     channel.Delivery
+	files        []channel.Attachment
+}
+
+func (s *extensionMessengerSender) RequestPermission(ctx context.Context, params acp.PermissionRequestParams) (*acp.PermissionResult, error) {
+	manifest := s.conversation.channel
+	if !manifest.PermissionsSurface || !manifest.Features.Cards || s.conversation.runner == nil {
+		return &acp.PermissionResult{Outcome: "cancelled", OptionID: "reject"}, nil
+	}
+	options := make([]channel.AskOption, 0, len(params.Options))
+	for _, option := range params.Options {
+		options = append(options, channel.AskOption{ID: option.OptionID, Label: option.Name, Hint: option.Kind})
+	}
+	if len(options) == 0 {
+		return &acp.PermissionResult{Outcome: "cancelled", OptionID: "reject"}, nil
+	}
+	text := params.ToolCall.Title
+	if text == "" {
+		text = params.ToolCall.Name
+	}
+	answer, err := s.conversation.runner.Ask(ctx, channel.AskRequest{
+		Channel: s.delivery.Channel, Conversation: s.delivery.Peer.Conversation(), UserID: s.delivery.Peer.UserID,
+		Kind: "permission", Text: text, Options: options,
+	})
+	if err != nil || answer.Cancelled {
+		return &acp.PermissionResult{Outcome: "cancelled", OptionID: "reject", Reason: "the messenger permission card was not answered"}, nil
+	}
+	return &acp.PermissionResult{Outcome: "selected", OptionID: answer.Choice}, nil
+}
+
+func (s *extensionMessengerSender) RequestQuestion(ctx context.Context, params acp.QuestionRequestParams) (*acp.QuestionResult, error) {
+	manifest := s.conversation.channel
+	if !manifest.QuestionsSurface || !manifest.Features.Cards || s.conversation.runner == nil {
+		return nil, errors.New("this messenger channel does not support structured questions")
+	}
+	result := &acp.QuestionResult{Answers: make([][]string, len(params.Questions))}
+	for index, question := range params.Questions {
+		options := make([]channel.AskOption, 0, len(question.Options))
+		var text strings.Builder
+		if question.Header != "" {
+			text.WriteString(question.Header + "\n")
+		}
+		text.WriteString(question.Question)
+		for optionIndex, option := range question.Options {
+			id := fmt.Sprintf("%c", 'a'+optionIndex)
+			options = append(options, channel.AskOption{ID: id, Label: option.Label, Hint: option.Description})
+			_, _ = fmt.Fprintf(&text, "\n%s) %s", strings.ToUpper(id), option.Label)
+			if option.Description != "" {
+				text.WriteString(" - " + option.Description)
+			}
+		}
+		answer, err := s.conversation.runner.Ask(ctx, channel.AskRequest{
+			Channel: s.delivery.Channel, Conversation: s.delivery.Peer.Conversation(), UserID: s.delivery.Peer.UserID,
+			Kind: "question", Text: text.String(), Options: options, Custom: question.Custom, Multiple: question.Multiple,
+		})
+		if err != nil || answer.Cancelled {
+			return result, nil
+		}
+		if answer.Text != "" {
+			result.Answers[index] = []string{answer.Text}
+			continue
+		}
+		choices := answer.Choices
+		if answer.Choice != "" {
+			choices = []string{answer.Choice}
+		}
+		for _, choice := range choices {
+			for _, option := range options {
+				if option.ID == choice {
+					result.Answers[index] = append(result.Answers[index], option.Label)
+				}
+			}
+		}
+	}
+	return result, nil
+}
+
+func (s *extensionMessengerSender) SendSessionUpdate(sessionID string, update interface{}) error {
+	if err := s.extensionChannelSender.SendSessionUpdate(sessionID, update); err != nil {
+		return err
+	}
+	var images []session.ToolImage
+	switch update := update.(type) {
+	case acp.ToolCallStatusUpdate:
+		if update.Status == "completed" {
+			images = session.ToolImagesFromMeta(update.Meta)
+		}
+	case acp.AssistantImagesUpdate:
+		for _, image := range update.Images {
+			images = append(images, session.ToolImage{Name: image.Name, MIMEType: image.MIMEType, Asset: image.Asset})
+		}
+	}
+	for _, image := range images {
+		if image.Asset == "" || filepath.Base(image.Asset) != image.Asset {
+			continue
+		}
+		path := filepath.Join(session.AssetsPath(s.sessionDir), image.Asset)
+		if info, err := os.Lstat(path); err != nil || !info.Mode().IsRegular() {
+			continue
+		}
+		s.files = appendMessengerFile(s.files, channel.Attachment{Kind: "image", Name: image.Name, MIME: image.MIMEType, Path: path})
+	}
+	return nil
+}
+
+func (s *extensionMessengerSender) artifacts(messages []llm.Message, start int) []channel.Attachment {
+	files := append([]channel.Attachment(nil), s.files...)
+	for index := max(start, 0); index < len(messages); index++ {
+		for _, artifact := range messages[index].Artifacts {
+			path := session.ArtifactPath(s.sessionDir, artifact.SHA256)
+			kind := "document"
+			mime := ""
+			if file, err := os.Open(path); err == nil {
+				var sample [512]byte
+				if n, _ := file.Read(sample[:]); n > 0 {
+					mime = http.DetectContentType(sample[:n])
+					if strings.HasPrefix(mime, "image/") {
+						kind = "image"
+					}
+				}
+				_ = file.Close()
+			}
+			files = appendMessengerFile(files, channel.Attachment{Kind: kind, Name: artifact.Name, MIME: mime, Path: path})
+		}
+	}
+	return files
+}
+
+func appendMessengerFile(files []channel.Attachment, file channel.Attachment) []channel.Attachment {
+	for _, existing := range files {
+		if existing.Path == file.Path {
+			return files
+		}
+	}
+	return append(files, file)
+}

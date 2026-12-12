@@ -64,7 +64,18 @@ func (h *LocalHost) Call(ctx context.Context, request HostRequest) (json.RawMess
 	case "process.exec":
 		return h.processExec(ctx, request)
 	case "net.fetch":
-		return h.netFetch(ctx, request.Data)
+		return h.netFetch(ctx, request)
+	case "time.now":
+		now := time.Now()
+		return json.Marshal(map[string]any{"unix_ms": now.UnixMilli(), "iso": now.UTC().Format(time.RFC3339Nano)})
+	case "time.sleep":
+		return h.timeSleep(ctx, request.Data)
+	case "blob.create", "blob.write", "blob.read", "blob.stat", "blob.release", "blob.publish":
+		return h.blobCall(request)
+	case "channel.deliver", "channel.answer", "channel.health", "channel.stop":
+		return ChannelHostBrokerForHome(h.Home).Call(ctx, request)
+	case "crypto.hmac":
+		return h.cryptoHMAC(ctx, request)
 	case "kv.get", "kv.put", "kv.delete":
 		return h.kv(request)
 	case "sessions.read":
@@ -442,54 +453,250 @@ func (h *LocalHost) entry(id string) (Entry, bool) {
 	return Entry{}, false
 }
 
-func (h *LocalHost) netFetch(ctx context.Context, data json.RawMessage) (json.RawMessage, error) {
-	var body struct {
-		URL     string            `json:"url"`
-		Method  string            `json:"method,omitempty"`
-		Headers map[string]string `json:"headers,omitempty"`
-		Base64  string            `json:"base64,omitempty"`
+func (h *LocalHost) netFetch(ctx context.Context, request HostRequest) (json.RawMessage, error) {
+	var body fetchRequest
+	if err := json.Unmarshal(request.Data, &body); err != nil {
+		return nil, err
 	}
-	if err := json.Unmarshal(data, &body); err != nil {
+	caller, _ := callingEntry(ctx)
+	policy, err := h.fetchPolicyFor(caller)
+	if err != nil {
+		return nil, err
+	}
+	if err := policy.setTimeout(body.TimeoutMS); err != nil {
+		return nil, err
+	}
+	if body.URL, err = policy.substitute(body.URL); err != nil {
 		return nil, err
 	}
 	target, err := url.Parse(body.URL)
 	if err != nil || target.Hostname() == "" || target.Scheme != "http" && target.Scheme != "https" || target.User != nil || target.Fragment != "" {
 		return nil, errors.New("net.fetch requires an absolute HTTP(S) URL without credentials or a fragment")
 	}
+	if !policy.net.AllowsHost(target.Host) {
+		return nil, &HostCallError{Code: "forbidden", Message: "backend.net.hosts does not name " + target.Host}
+	}
 	method := body.Method
 	if method == "" {
 		method = http.MethodGet
 	}
 	payload, err := base64.StdEncoding.DecodeString(body.Base64)
-	if err != nil || len(payload) > 4<<20 {
+	if err != nil || len(payload) > maxFetchBody {
 		return nil, errors.New("request body must be valid base64 of at most 4 MiB")
 	}
-	request, err := http.NewRequestWithContext(ctx, method, target.String(), bytes.NewReader(payload))
+	var reader io.Reader = bytes.NewReader(payload)
+	length := int64(len(payload))
+	var closer io.Closer
+	contentType := ""
+	if policy.v3 {
+		reader, length, closer, contentType, err = policy.requestBody(&body, payload)
+		if err != nil {
+			return nil, err
+		}
+	}
+	httpRequest, err := http.NewRequestWithContext(ctx, method, target.String(), reader)
 	if err != nil {
 		return nil, err
 	}
+	httpRequest.ContentLength = length
 	for name, value := range body.Headers {
 		if strings.EqualFold(name, "Host") || strings.EqualFold(name, "Cookie") || strings.HasPrefix(strings.ToLower(name), "sec-") {
 			return nil, fmt.Errorf("header %s is forbidden", name)
 		}
-		request.Header.Set(name, value)
+		if value, err = policy.substitute(value); err != nil {
+			return nil, err
+		}
+		httpRequest.Header.Set(name, value)
+	}
+	if contentType != "" {
+		// The host assembles a multipart body, so it owns its boundary.
+		httpRequest.Header.Set("Content-Type", contentType)
 	}
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.Proxy = nil
-	client := &http.Client{Transport: transport, Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	response, err := client.Do(request)
+	if err := policy.configure(transport); err != nil {
+		return nil, err
+	}
+	client := &http.Client{Transport: transport, Timeout: policy.timeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	response, err := client.Do(httpRequest)
+	if closer != nil {
+		_ = closer.Close()
+	}
 	if err != nil {
+		if policy.v3 {
+			return nil, errors.New(policy.scrub(err.Error()))
+		}
 		return nil, err
 	}
 	defer func() { _ = response.Body.Close() }()
+	if policy.v3 {
+		for name, values := range response.Header {
+			for index, value := range values {
+				values[index] = policy.scrub(value)
+			}
+			response.Header[name] = values
+		}
+		if body.ResponseBody == "handle" && response.StatusCode >= 200 && response.StatusCode < 300 {
+			return policy.responseBlob(response)
+		}
+	}
 	content, err := io.ReadAll(io.LimitReader(response.Body, 8<<20+1))
 	if err != nil {
+		if policy.v3 {
+			return nil, errors.New(policy.scrub(err.Error()))
+		}
 		return nil, err
 	}
 	if len(content) > 8<<20 {
 		return nil, errors.New("response exceeds 8 MiB")
 	}
 	return json.Marshal(map[string]any{"status": response.StatusCode, "headers": response.Header, "base64": base64.StdEncoding.EncodeToString(content)})
+}
+
+// maxSleep is the longest one time.sleep holds a guest: long enough to wait
+// out a rate limit the platform named, short enough that a stop is prompt.
+const maxSleep = 10 * time.Minute
+
+// timeSleep holds the guest for the asked milliseconds. A guest that sleeps
+// by itself burns its instance's CPU on the clock, since wazero runs it on
+// one thread; here the thread waits on a timer instead. When the host stops
+// the guest the call says so rather than failing: the guest ends its work
+// and returns.
+func (h *LocalHost) timeSleep(ctx context.Context, data json.RawMessage) (json.RawMessage, error) {
+	var body struct {
+		MS int64 `json:"ms"`
+	}
+	if err := json.Unmarshal(data, &body); err != nil || body.MS < 0 || body.MS > int64(maxSleep/time.Millisecond) {
+		return nil, &HostCallError{Code: "invalid_request", Message: "ms must be between 0 and 600000"}
+	}
+	timer := time.NewTimer(time.Duration(body.MS) * time.Millisecond)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return json.RawMessage(`{"cancelled":true}`), nil
+	case <-timer.C:
+		return json.RawMessage(`{"cancelled":false}`), nil
+	}
+}
+
+// blobCall is the blob side of the ABI: bodies stay on the host's disk and
+// the guest works with a handle.
+func (h *LocalHost) blobCall(request HostRequest) (json.RawMessage, error) {
+	store := BlobStoreForHome(h.Home)
+	switch request.Operation {
+	case "blob.create":
+		var body struct {
+			Name string `json:"name"`
+			MIME string `json:"mime,omitempty"`
+		}
+		if err := json.Unmarshal(request.Data, &body); err != nil {
+			return nil, invalidFetch("blob.create needs a name")
+		}
+		blob, err := store.Create(request.Extension, body.Name, body.MIME)
+		if err != nil {
+			return nil, err
+		}
+		return json.Marshal(map[string]any{"handle": blob.Handle, "max_bytes": maxBlobBytes})
+	case "blob.write":
+		var body struct {
+			Handle string `json:"handle"`
+			Offset int64  `json:"offset"`
+			Base64 string `json:"base64"`
+		}
+		if err := json.Unmarshal(request.Data, &body); err != nil {
+			return nil, invalidFetch("blob.write needs a handle, an offset and base64")
+		}
+		data, err := base64.StdEncoding.DecodeString(body.Base64)
+		if err != nil || len(data) > maxBlobChunk {
+			return nil, &HostCallError{Code: "too_large", Message: "one blob.write takes at most 2 MiB"}
+		}
+		blob, err := store.Lookup(request.Extension, body.Handle)
+		if err != nil {
+			return nil, err
+		}
+		if _, err := blob.WriteAt(data, body.Offset); err != nil {
+			return nil, err
+		}
+		return json.Marshal(map[string]any{"size": blob.Size()})
+	case "blob.read":
+		var body struct {
+			Handle string `json:"handle"`
+			Offset int64  `json:"offset"`
+			Limit  int    `json:"limit,omitempty"`
+		}
+		if err := json.Unmarshal(request.Data, &body); err != nil {
+			return nil, invalidFetch("blob.read needs a handle")
+		}
+		limit := body.Limit
+		if limit == 0 {
+			limit = maxBlobChunk
+		}
+		if body.Offset < 0 || limit < 1 || limit > maxBlobChunk {
+			return nil, invalidFetch("blob.read offset must not be negative and limit must be between 1 byte and 2 MiB")
+		}
+		blob, err := store.Lookup(request.Extension, body.Handle)
+		if err != nil {
+			return nil, err
+		}
+		reader, err := blob.Reader()
+		if err != nil {
+			return nil, err
+		}
+		defer func() { _ = reader.Close() }()
+		if _, err := reader.Seek(body.Offset, io.SeekStart); err != nil {
+			return nil, err
+		}
+		data, err := io.ReadAll(io.LimitReader(reader, int64(limit)))
+		if err != nil {
+			return nil, err
+		}
+		return json.Marshal(map[string]any{"base64": base64.StdEncoding.EncodeToString(data), "size": blob.Size()})
+	case "blob.stat":
+		var body struct {
+			Handle string `json:"handle"`
+		}
+		if err := json.Unmarshal(request.Data, &body); err != nil {
+			return nil, invalidFetch("blob.stat needs a handle")
+		}
+		blob, err := store.Lookup(request.Extension, body.Handle)
+		if err != nil {
+			return nil, err
+		}
+		return json.Marshal(map[string]any{
+			"handle": blob.Handle, "name": blob.Name, "mime": blob.MIME, "size": blob.Size(), "attached": blob.Attached,
+		})
+	case "blob.publish":
+		var body struct {
+			Handle string `json:"handle"`
+			TTLMS  int    `json:"ttl_ms,omitempty"`
+		}
+		if err := json.Unmarshal(request.Data, &body); err != nil {
+			return nil, invalidFetch("blob.publish needs a handle")
+		}
+		if body.TTLMS == 0 {
+			body.TTLMS = 600000
+		}
+		published, err := store.Publish(request.Extension, body.Handle, time.Duration(body.TTLMS)*time.Millisecond)
+		if err != nil {
+			return nil, err
+		}
+		return json.Marshal(published)
+	default: // blob.release
+		var body struct {
+			Handle string `json:"handle"`
+		}
+		if err := json.Unmarshal(request.Data, &body); err != nil {
+			return nil, invalidFetch("blob.release needs a handle")
+		}
+		blob, err := store.Lookup(request.Extension, body.Handle)
+		if err != nil {
+			return nil, err
+		}
+		if err := blob.Release(); err != nil {
+			return nil, err
+		}
+		return json.RawMessage(`{"ok":true}`), nil
+	}
 }
 
 var kvLocks sync.Map

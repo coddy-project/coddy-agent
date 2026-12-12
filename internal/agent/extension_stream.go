@@ -44,7 +44,7 @@ func newExtensionMessageStream(ctx context.Context, home, sessionID, cwd, mode s
 	sort.SliceStable(entries, func(i, j int) bool { return entries[i].ID < entries[j].ID })
 	stream := &extensionMessageStream{home: home, sessionID: sessionID, cwd: cwd, mode: mode, sender: sender, log: log, messages: map[string]*extensionMessageState{}}
 	for _, entry := range entries {
-		if !entry.Enabled || entry.API != 2 || !entry.Contributes.MessageTransform {
+		if !entry.Enabled || entry.API < 2 || !entry.Contributes.MessageTransform {
 			continue
 		}
 		runtime, err := extensions.RuntimeForHome(home)

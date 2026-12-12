@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Extensions API v3 messenger channel</title>
+    <link rel="stylesheet" href="diagram.css" />
+    <style>
+      .pipeline { grid-template-columns: repeat(4, 1fr); gap: 42px; }
+      .runtime { grid-template-columns: 1fr 1fr; gap: 48px; margin-top: 28px; }
+      .box { min-height: 104px; }
+    </style>
+  </head>
+  <body style="--width: 1280px">
+    <h1>Extensions API v3 messenger channel</h1>
+    <p class="lead">The backend owns the platform connection. Coddy owns sessions, turns, delivery limits and the persistent outbox.</p>
+    <div class="cols pipeline">
+      <div class="box amber" id="manifest">Manifest v3<br /><code>driver: messenger</code><br />Scopes, limits and retry policy</div>
+      <div class="box blue" id="health">Health gate<br /><code>channel.health</code><br />No service starts before OK</div>
+      <div class="box core" id="supervisor">One live service<br /><code>channel.serve</code><br />Restart after 5 seconds, no overlap</div>
+      <div class="box green" id="outbox">Persistent outbox<br />50 answers, 24 hours<br />Exact key for every unsent piece</div>
+    </div>
+    <div class="cols runtime">
+      <section>
+        <h2>Incoming message</h2>
+        <div class="box blue" id="deliver"><code>channel.deliver</code><br />Message key + platform peer identity</div>
+        <div class="box core" id="session">Stable conversation session<br />One user or one group chat</div>
+        <div class="box green" id="turn">Shared session manager<br />Long agent turn + sender identity context</div>
+      </section>
+      <section>
+        <h2>Outgoing answer</h2>
+        <div class="box blue" id="measure"><code>channel.measure</code><br />UTF-16 units of the rendered form</div>
+        <div class="box core" id="send"><code>channel.send</code><br />Idempotent keys, splitting, rates and retries</div>
+        <div class="box green" id="platform">Messenger platform<br />Text delivered or transient failure parked</div>
+      </section>
+    </div>
+    <p class="note">Blob handles and multipart net.fetch carry large bodies outside guest memory. Channel adapters supply their own transports; workspace promises, cards, typed answers and file snapshots belong to the shared host contract.</p>
+    <script src="diagram.js"></script>
+    <script>
+      wires([
+        { from: "#manifest", to: "#health", color: "blue" },
+        { from: "#health", to: "#supervisor", color: "blue" },
+        { from: "#supervisor", to: "#outbox", color: "green" },
+        { from: "#deliver", to: "#session", fromSide: "bottom", toSide: "top", color: "blue" },
+        { from: "#session", to: "#turn", fromSide: "bottom", toSide: "top", color: "green" },
+        { from: "#turn", to: "#measure", fromSide: "right", toSide: "left", color: "green" },
+        { from: "#measure", to: "#send", fromSide: "bottom", toSide: "top", color: "blue" },
+        { from: "#send", to: "#platform", fromSide: "bottom", toSide: "top", color: "green" },
+      ]);
+    </script>
+  </body>
+</html>

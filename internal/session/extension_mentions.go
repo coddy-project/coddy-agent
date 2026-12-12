@@ -22,7 +22,7 @@ func extensionMentionProviders(home, scheme string) []EntryProvider {
 		return providers
 	}
 	for _, entry := range entries {
-		if !entry.Enabled || entry.API != 2 || entry.Backend.Type == "" {
+		if !entry.Enabled || !entry.HasBackend() {
 			continue
 		}
 		for _, declaration := range entry.Contributes.Mentions {

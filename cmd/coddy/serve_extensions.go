@@ -18,6 +18,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/EvilFreelancer/coddy-agent/internal/config"
 	"github.com/EvilFreelancer/coddy-agent/internal/extensions"
 )
 
@@ -116,6 +117,55 @@ func addExtension(store *extensions.Store, path string, w io.Writer) error {
 	}
 	_, _ = fmt.Fprintf(w, "--add-extension %s: installed and enabled extension %q\n", path, entry.ID)
 	return nil
+}
+
+func installConfiguredExtensions(store *extensions.Store, cfg *config.Config, w io.Writer) {
+	if cfg == nil {
+		return
+	}
+	base := filepath.Dir(cfg.Paths.ConfigPath)
+	for _, pkg := range cfg.Extensions.Packages {
+		path := pkg.Path
+		if !filepath.IsAbs(path) {
+			path = filepath.Join(base, path)
+		}
+		if pkg.IsEnabled() {
+			if err := addExtension(store, path, w); err != nil {
+				_, _ = fmt.Fprintf(w, "warning: extensions.packages %s: %v\n", path, err)
+			}
+			continue
+		}
+		if err := installDisabledExtension(store, path); err != nil {
+			_, _ = fmt.Fprintf(w, "warning: extensions.packages %s: %v\n", path, err)
+		}
+	}
+}
+
+func installDisabledExtension(store *extensions.Store, path string) error {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return fmt.Errorf("cannot read the package: %w", err)
+	}
+	digest := sha256.Sum256(data)
+	id := extensionZIPID(data)
+	if id != "" {
+		existing, err := findInstalled(store, id)
+		if err != nil {
+			return err
+		}
+		if existing != nil {
+			if existing.SHA256 != hex.EncodeToString(digest[:]) {
+				return fmt.Errorf("extension %q is already installed with a different digest; an approved package is never replaced", id)
+			}
+			if existing.Enabled {
+				_, err := store.SetEnabled(id, existing.SHA256, false)
+				return err
+			}
+			return nil
+		}
+	}
+	_, err = store.Install(data)
+	return err
 }
 
 // findInstalled is the store's catalog as a lookup by id - a start with

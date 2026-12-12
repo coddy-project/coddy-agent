@@ -14,6 +14,16 @@
 #
 # Supported syntax: KEY=value, export KEY=value, "quoted values", # comments.
 
+# Optional operator-approved extension packages, installed on startup.
+# Paths are resolved relative to this config file. Existing different digests
+# are never replaced automatically.
+# extensions:
+#   packages:
+#     - path: ./extensions/max.zip
+#     - path: ./extensions/yandex-messenger.zip
+#     - path: ./extensions/viber.zip
+#       enabled: false
+
 # api_key must be the provider secret string (often starts with sk-...), a "${ENV}" reference, or empty to use NAME_API_KEY at runtime; never a web page URL.
 providers:
   # OpenAI/Anthropic-compatible rows: user_agent: coddy identifies this app.

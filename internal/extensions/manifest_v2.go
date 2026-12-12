@@ -18,6 +18,12 @@ type BackendManifest struct {
 	Type  string `json:"type"`
 	Entry string `json:"entry"`
 	ABI   int    `json:"abi"`
+	// Net is the network policy of an API 3 backend. API 2 leaves it out.
+	Net *NetManifest `json:"net,omitempty"`
+	// SecretEnv names the environment variables whose values the host
+	// substitutes into the backend's requests. The values never enter the
+	// guest's memory.
+	SecretEnv []string `json:"secret_env,omitempty"`
 }
 
 type ToolManifest struct {
@@ -79,6 +85,75 @@ type ChannelManifest struct {
 	ID     string `json:"id"`
 	Driver string `json:"driver"`
 	Listen string `json:"listen"`
+	// Limits, Features and Retry describe a messenger channel, which API 3
+	// added. A telnet channel has none of them.
+	Limits   *ChannelLimits  `json:"limits,omitempty"`
+	Features ChannelFeatures `json:"features,omitempty"`
+	Retry    *ChannelRetry   `json:"retry,omitempty"`
+	// Settings is opaque configuration for the extension's backend. Coddy
+	// passes it through without interpreting platform names or credentials.
+	Settings map[string]string `json:"settings,omitempty"`
+	// Workspace is the promised workspace of every conversation on the channel.
+	// Workspaces overrides it for a specific group chat id.
+	Workspace  string            `json:"workspace,omitempty"`
+	Workspaces map[string]string `json:"workspaces,omitempty"`
+	// PermissionsSurface and QuestionsSurface opt in to interactive cards.
+	// Without them the safe cancelled/refused behavior remains.
+	PermissionsSurface bool `json:"permissions_surface,omitempty"`
+	QuestionsSurface   bool `json:"questions_surface,omitempty"`
+	AskTimeoutMS       int  `json:"ask_timeout_ms,omitempty"`
+	// Webhook exposes an authenticated host-managed callback for platforms that
+	// push messages instead of supporting polling. Verification stays generic.
+	Webhook *ChannelWebhookManifest `json:"webhook,omitempty"`
+}
+
+type ChannelWebhookManifest struct {
+	// Algorithm is hmac-sha256 for a hex digest of the raw body, or jwt-hs256
+	// for a bearer JWT in SignatureHeader.
+	Algorithm       string `json:"algorithm"`
+	SecretEnv       string `json:"secret_env"`
+	SignatureHeader string `json:"signature_header"`
+	Audience        string `json:"audience,omitempty"`
+	Issuer          string `json:"issuer,omitempty"`
+}
+
+// ChannelLimits is what the platform behind a messenger channel takes: how
+// long a message may be, how often it may be written to, and how large a
+// file of each kind may be. What the manifest leaves out takes the value of
+// MAX, the first driver: 4000 units, 2 writes a second, 30 requests a
+// second, and 50 MiB, 250 MiB and 256 MiB.
+type ChannelLimits struct {
+	TextUnits         float64 `json:"text_units,omitempty"`
+	WritesPerSecond   float64 `json:"writes_per_second,omitempty"`
+	RequestsPerSecond float64 `json:"requests_per_second,omitempty"`
+	DocumentBytes     int64   `json:"document_bytes,omitempty"`
+	VideoBytes        int64   `json:"video_bytes,omitempty"`
+	AudioBytes        int64   `json:"audio_bytes,omitempty"`
+}
+
+// ChannelFeatures is what the backend of a messenger channel can do beyond
+// sending text. What it leaves out it cannot do.
+type ChannelFeatures struct {
+	// Edit is a message already sent being changed in place.
+	Edit bool `json:"edit,omitempty"`
+	// Typing is telling the chat that the agent is writing.
+	Typing bool `json:"typing,omitempty"`
+	// Files is sending a host blob as a platform attachment.
+	Files bool `json:"files,omitempty"`
+	// Cards is a message with buttons that answers a permission or a question.
+	Cards bool `json:"cards,omitempty"`
+	// Measure is counting the units a text takes on the platform once
+	// rendered, which is what its limit applies to.
+	Measure bool `json:"measure,omitempty"`
+}
+
+// ChannelRetry is how long the host waits before a failed send is tried
+// again, and which errors of the platform are a medium that is not ready
+// yet.
+type ChannelRetry struct {
+	TextMS      []int    `json:"text_ms,omitempty"`
+	MediaMS     []int    `json:"media_ms,omitempty"`
+	MediaErrors []string `json:"media_errors,omitempty"`
 }
 
 type WorkspaceManifest struct {
@@ -297,14 +372,20 @@ func validateV2(b *bundle) error {
 			return fmt.Errorf("%w: channel %q is invalid or duplicated", ErrInvalid, channel.ID)
 		}
 		channels[channel.ID] = true
-		if channel.Driver != "telnet" {
+		switch channel.Driver {
+		case "telnet":
+			if err := validateChannelListen(channel.Listen); err != nil {
+				return fmt.Errorf("%w: channel %s: %v", ErrInvalid, channel.ID, err)
+			}
+			if !permissions["channels.listen"] {
+				return fmt.Errorf("%w: channel %s requires the channels.listen permission", ErrInvalid, channel.ID)
+			}
+		case "messenger":
+			if err := validateMessengerChannel(b, channel); err != nil {
+				return err
+			}
+		default:
 			return fmt.Errorf("%w: channel %s has unsupported driver %q", ErrInvalid, channel.ID, channel.Driver)
-		}
-		if err := validateChannelListen(channel.Listen); err != nil {
-			return fmt.Errorf("%w: channel %s: %v", ErrInvalid, channel.ID, err)
-		}
-		if !permissions["channels.listen"] {
-			return fmt.Errorf("%w: channel %s requires the channels.listen permission", ErrInvalid, channel.ID)
 		}
 	}
 	schedules := map[string]bool{}

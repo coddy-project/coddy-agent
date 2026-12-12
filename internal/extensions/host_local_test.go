@@ -98,6 +98,42 @@ func TestHostOperationPermissions(t *testing.T) {
 	}
 }
 
+func TestHostOperationsOfAPI3NeedAnAPI3Package(t *testing.T) {
+	// What API 3 added to the host: time and delivery for a long-lived channel,
+	// and bodies kept outside the guest's memory.
+	timeCalls := []string{"time.now", "time.sleep"}
+	channelCalls := []string{"channel.health", "channel.deliver"}
+	blobCalls := []string{"blob.create", "blob.write", "blob.read", "blob.stat", "blob.release"}
+	// An API 2 package granted every scope there is still gets none of it: an
+	// operator approved it under the rules of its version.
+	var every []string
+	for scope := range knownScopes {
+		every = append(every, scope)
+	}
+	old := Entry{Manifest: Manifest{API: 2, Permissions: every}}
+	for _, operation := range append(append(append([]string{}, timeCalls...), channelCalls...), blobCalls...) {
+		if old.AllowsHostOperation(operation) {
+			t.Fatalf("an API 2 package was granted %s", operation)
+		}
+	}
+	serving := Entry{Manifest: Manifest{API: 3, Permissions: []string{"channels.serve"}}}
+	delivering := Entry{Manifest: Manifest{API: 3, Permissions: []string{"channels.deliver"}}}
+	holding := Entry{Manifest: Manifest{API: 3, Permissions: []string{"blobs"}}}
+	if !serving.AllowsHostOperation("channel.health") || serving.AllowsHostOperation("channel.deliver") || !delivering.AllowsHostOperation("channel.deliver") || delivering.AllowsHostOperation("channel.health") {
+		t.Fatal("channel health and delivery do not keep to their separate scopes")
+	}
+	for _, operation := range timeCalls {
+		if !serving.AllowsHostOperation(operation) || holding.AllowsHostOperation(operation) {
+			t.Fatalf("%s: granted to channels.serve %v and to blobs %v", operation, serving.AllowsHostOperation(operation), holding.AllowsHostOperation(operation))
+		}
+	}
+	for _, operation := range blobCalls {
+		if !holding.AllowsHostOperation(operation) || serving.AllowsHostOperation(operation) {
+			t.Fatalf("%s: granted to blobs %v and to channels.serve %v", operation, holding.AllowsHostOperation(operation), serving.AllowsHostOperation(operation))
+		}
+	}
+}
+
 // installWorkspaceGrant installs and enables a demo extension that declares the
 // workspace.write scope with the given raw JSON glob array.
 func installWorkspaceGrant(t *testing.T, home, globs string) {

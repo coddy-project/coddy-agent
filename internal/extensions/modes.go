@@ -28,7 +28,7 @@ func ListModes(home string) []ModeInfo {
 		return out
 	}
 	for _, entry := range entries {
-		if !entry.Enabled || entry.API != 2 {
+		if !entry.Enabled || entry.API < 2 {
 			continue
 		}
 		for _, mode := range entry.Contributes.Modes {
@@ -52,7 +52,7 @@ func FindMode(home, id string) (ModeManifest, bool) {
 			return ModeManifest{}, false
 		}
 		for _, entry := range entries {
-			if !entry.Enabled || entry.API != 2 {
+			if !entry.Enabled || entry.API < 2 {
 				continue
 			}
 			for _, candidate := range entry.Contributes.Modes {
@@ -89,7 +89,7 @@ func WorkspaceIgnoreDirs(home string) map[string]bool {
 		return ignored
 	}
 	for _, entry := range entries {
-		if !entry.Enabled || entry.API != 2 {
+		if !entry.Enabled || entry.API < 2 {
 			continue
 		}
 		for _, name := range entry.Contributes.Workspace.IgnoreDirs {

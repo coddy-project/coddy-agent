@@ -489,6 +489,16 @@ Persistent scalar values for UI extensions, keyed by extension id and field id. 
 |-----|------|---------|-------------|
 | `extension_values` | map of objects |  | Persistent scalar values for UI extensions, keyed by extension id and field id. Registered fields appear in existing Settings sections. Values are ordinary configuration, not write-only secrets; at most 128 fields per extension and 256 KiB in total. |
 
+### `extensions`
+
+Operator-approved extension ZIP packages installed on startup. A package is installed or enabled only for the exact digest named by this configuration; an existing different digest is never replaced automatically.
+
+| Key | Type | Default | Description |
+|-----|------|---------|-------------|
+| `extensions.packages` | list of objects |  | Extension ZIP paths, relative to the configuration file or absolute. Each package is enabled by default; set enabled to false to install without enabling. |
+| `extensions.packages[].path` | string |  | Extension ZIP path. |
+| `extensions.packages[].enabled` | boolean or null |  | Whether the package is enabled after installation; omitted means true. |
+
 ### `metrics`
 
 Prometheus exporter: GET /metrics on a port of its own, run by coddy serve. It takes effect only in a binary built with -tags metrics; other binaries refuse metrics.enable. Off by default.
