@@ -475,6 +475,46 @@ html:not([data-theme="light"]) .workspace-branch-warning {
   border-color: color-mix(in srgb, var(--accent) 45%, transparent);
 }
 
+/* Folder-name filter between the path row and the listing. It narrows the
+   rows already on screen, so it is dialog chrome (flex: none) like the path
+   row: it never scrolls away and the list keeps its whole shrinkable room.
+   The field itself is a .mode-menu-filter (the recent-filters' recipe); the
+   overrides below only fit it to the dialog's narrower rows, and the box
+   holds the "/" badge the Settings search shows. */
+.workspace-modal-filter-box {
+  position: relative;
+  flex: none;
+  width: calc(100% - 28px);
+  box-sizing: border-box;
+  margin: 0 14px 6px;
+}
+
+.workspace-modal-filter.mode-menu-filter {
+  margin: 0;
+  padding: 6px 32px 6px 9px;
+  border-radius: 9px;
+  font: inherit;
+  font-size: 12px;
+}
+
+/* The "/" that focuses the field, as in the Settings and docs searches: shown
+   while the cursor is elsewhere and the field is empty, never on touch. */
+.workspace-modal-filter-kbd {
+  position: absolute;
+  top: 50%;
+  right: 9px;
+  transform: translateY(-50%);
+  min-width: 18px;
+  padding: 1px 5px;
+  box-sizing: border-box;
+  border-radius: 5px;
+  border: 1px solid mix-text(16%);
+  color: mix-text(52%);
+  font: 11px/1.4 $coddy-mono-ui;
+  text-align: center;
+  pointer-events: none;
+}
+
 /* The dialog's only scrollport. `min-height: 0` is what turns a column flex
    child into one: with a positive floor here the head, the path row and the
    action buttons are laid out past the dialog's max-height and clipped away by
@@ -567,49 +607,33 @@ html:not([data-theme="light"]) .workspace-branch-warning {
   text-overflow: ellipsis;
 }
 
-/* Inline "new folder" row: a name field on the folder-row metrics, directly
-   above the listing it will appear in. It is a form, not a destination, so it
-   takes no row hover - and it sits *outside* the scrollport below on purpose:
-   as a flex: none sibling it is always fully visible, where a child of the list
-   would scroll away under the operator, and on a short window (issue #159's
-   1024x300: a 38px scrollport) it would be taller than the port it lives in. */
-.workspace-modal-row--new {
-  flex: none;
-  gap: 6px;
-  /* Tighter than a folder row on purpose: the row is chrome, and chrome is
-     what a short dialog runs out of room for. At 1024x300 - the shortest
-     viewport webkit-scroll-check.mjs drives - the list has already shrunk to
-     zero, so every pixel here comes straight off the dialog's own height. */
-  padding: 2px 8px;
-  margin: 0 6px 2px;
-  width: auto;
-  cursor: default;
-  overflow: visible;
+/* The nested new-folder modal: a GitDialog form (the create-branch shape)
+   over the browser. Its backdrop shares the browser's z-index, so the one
+   holding this form lifts above it; the card and its tokens are the form's
+   (.git-dialog), shared so the two cannot drift. */
+.git-dialog-backdrop:has(.workspace-modal-create-form) {
+  z-index: 121;
 }
 
-.workspace-modal-row--new:hover {
-  background: transparent;
-}
-
-.workspace-modal-new-name {
-  flex: 1 1 auto;
+.workspace-modal-create-form .workspace-modal-new-name {
+  box-sizing: border-box;
+  width: 100%;
   min-width: 0;
-  padding: 4px 8px;
-  border-radius: 7px;
-  border: 1px solid var(--coddy-glass-panel-border);
-  background: mix-text(4%);
+  padding: 10px 12px;
+  border-radius: 9px;
+  border: 1px solid color-mix(in srgb, var(--text) 20%, transparent);
+  background: transparent;
   color: var(--text);
   font: inherit;
-  font-size: 13px;
-  outline: none;
 }
 
-.workspace-modal-new-name::placeholder {
+.workspace-modal-create-form .workspace-modal-new-name:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.workspace-modal-create-form .workspace-modal-new-name::placeholder {
   color: mix-text(45%);
-}
-
-.workspace-modal-new-name:focus {
-  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
 }
 
 .workspace-modal-actions {
@@ -683,15 +707,6 @@ html:not([data-theme="light"]) .workspace-branch-warning {
     -webkit-backdrop-filter: var(--coddy-glass-panel-backdrop);
     box-shadow: var(--coddy-glass-panel-shadow);
   }
-}
-
-/* The two buttons inside the inline name row sit on a list row, not in the
-   footer, so they are tighter than the footer pair. Same specificity as the
-   base rule above, which is why they have to come after it. */
-.workspace-modal-btn--inline {
-  flex: 0 0 auto;
-  padding: 4px 10px;
-  font-size: 12px;
 }
 
 .workspace-modal-btn:disabled {

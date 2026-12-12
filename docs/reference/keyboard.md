@@ -115,7 +115,8 @@ The composer is a plain `textarea`; keys not listed here keep their browser mean
 | Ctrl+Z / Cmd+Z | composer, right after Improve prompt | restore the draft from before the improvement, once |
 | Enter / Space | context ring button focused | open or close the breakdown |
 | Escape | environment menu | close it, wherever the focus is |
-| Escape | folder browser (Open folder…) | fold the new folder row when it is open, else close the browser as Cancel does |
+| Escape | folder browser (Open folder…) | close the new-folder modal when it is open, else clear the folder filter when one is typed, else close the browser as Cancel does |
+| / | folder browser (Open folder…) open, cursor not in a text field | put the cursor in the folder filter; the field shows a `/` badge while it is empty and unfocused (none on touch-only devices) ([Filtering folders](../surfaces/web-ui.md#per-session-workspace-folder--branch--worktree)) |
 | Escape | Skills install search in Settings, with a query typed | clear it and take the marketplace results away; the next Escape is the drawer's |
 | / | Settings, outside a text field or a select | put the cursor in the settings search and show its results; on a narrow screen with a section open, go back to the tiles first; a `/` badge in the empty field shows the key while the field is not focused, on every width, and a touch-only device has none ([Web UI](../surfaces/web-ui.md#settings-search)) |
 | ArrowUp / ArrowDown, Enter | settings search with results | move the highlighted result, open it |
