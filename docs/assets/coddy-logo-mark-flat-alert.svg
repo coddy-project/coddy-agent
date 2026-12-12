@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Coddy">
+  <defs>
+    <linearGradient id="cmf-plate" x1="10" y1="8" x2="54" y2="54" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#1c1c22"/>
+      <stop offset="1" stop-color="#101014"/>
+    </linearGradient>
+    <linearGradient id="cmf-stroke" x1="10" y1="10" x2="46" y2="46" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#f5f3ff"/>
+      <stop offset="0.5" stop-color="#ddd6fe"/>
+      <stop offset="1" stop-color="#a78bfa"/>
+    </linearGradient>
+    <linearGradient id="cmf-stroke-inner" x1="14" y1="14" x2="42" y2="42" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#c4b5fd" stop-opacity="0.55"/>
+      <stop offset="1" stop-color="#9333ea" stop-opacity="0.35"/>
+    </linearGradient>
+    <radialGradient id="cmf-plate-glow" cx="50%" cy="40%" r="58%">
+      <stop offset="0" stop-color="#9333ea" stop-opacity="0.2"/>
+      <stop offset="1" stop-color="#9333ea" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <g transform="translate(32 32)">
+    <rect x="-26" y="-26" width="52" height="52" rx="13" fill="url(#cmf-plate)"/>
+    <rect x="-26" y="-26" width="52" height="52" rx="13" fill="url(#cmf-plate-glow)"/>
+    <rect x="-25.5" y="-25.5" width="51" height="51" rx="12.5" fill="none" stroke="rgba(255,255,255,0.09)" stroke-width="1"/>
+    <g transform="rotate(90)">
+      <circle
+        r="10.25"
+        fill="none"
+        stroke="url(#cmf-stroke)"
+        stroke-width="2.85"
+        stroke-linecap="round"
+        stroke-dasharray="48.6 15.8"
+        stroke-dashoffset="7.9"
+      />
+      <circle
+        r="6"
+        fill="none"
+        stroke="url(#cmf-stroke-inner)"
+        stroke-width="2"
+      />
+    </g>
+  </g>
+  <g>
+    <circle cx="47" cy="47" r="13" fill="#e0342b" stroke="#ffffff" stroke-width="3"/>
+    <rect x="45.4" y="39.5" width="3.2" height="10" rx="1.6" fill="#ffffff"/>
+    <circle cx="47" cy="54" r="2.1" fill="#ffffff"/>
+  </g>
+</svg>

@@ -19,7 +19,7 @@ import (
 	"time"
 )
 
-//go:embed index.html styles.css app.js events-worker.js coddy-favicon.svg favicon-32.png favicon.ico apple-touch-icon.png manifest.webmanifest sw.js icon-192.png icon-512.png icon-maskable-512.png all:chunks
+//go:embed index.html styles.css app.js events-worker.js coddy-favicon.svg coddy-favicon-alert.svg favicon-32.png favicon.ico apple-touch-icon.png manifest.webmanifest sw.js icon-192.png icon-512.png icon-maskable-512.png all:chunks
 var Assets embed.FS
 
 // asset is what the handler keeps per embedded file: a strong validator of
@@ -134,7 +134,7 @@ func Handler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/", "/index.html", "/app.js", "/events-worker.js", "/styles.css",
-			"/coddy-favicon.svg", "/favicon-32.png", "/favicon.ico", "/apple-touch-icon.png",
+			"/coddy-favicon.svg", "/coddy-favicon-alert.svg", "/favicon-32.png", "/favicon.ico", "/apple-touch-icon.png",
 			"/sw.js", "/icon-192.png", "/icon-512.png", "/icon-maskable-512.png":
 			w.Header().Set("Cache-Control", "no-cache")
 		case "/manifest.webmanifest":

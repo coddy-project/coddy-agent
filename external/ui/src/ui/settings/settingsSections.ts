@@ -378,7 +378,10 @@ export const SETTINGS_TEXTS = {
     desc: "appearance.simple.hint",
   },
   appearanceLanguage: { label: "appearance.languageLabel" },
-  appearanceNotifications: { label: "appearance.notificationsLabel" },
+  appearanceNotifications: {
+    label: "appearance.notificationsLabel",
+    desc: "appearance.notifications.blinkHint",
+  },
   appearanceWallpaper: {
     label: "appearance.wallpaperLabel",
     desc: "appearance.wallpaper.hint",

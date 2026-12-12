@@ -363,6 +363,9 @@ export const messagesEn: Record<string, string> = {
   "appearance.notifications.toggle": "System notifications",
   "appearance.notifications.hint":
     "While Coddy is in the background, the browser tells you when the agent finishes a turn, asks for permission or asks you a question in a chat you opened or wrote to in this tab. A click on the notification opens the chat. The choice is kept in this browser.",
+  "appearance.notifications.blinkToggle": "Blink the tab icon",
+  "appearance.notifications.blinkHint":
+    "While Coddy is in the background or another chat is open, the tab icon blinks with a red alert badge when a chat you opened or wrote to in this tab finishes a turn or waits for your answer. No browser permission is needed, and under reduced motion the alert icon stands still instead of blinking. The choice is kept in this browser.",
   "appearance.notifications.denied":
     "The browser blocks notifications for this site. Allow them in the browser's site settings, then turn the switch on.",
   "appearance.notifications.insecure":

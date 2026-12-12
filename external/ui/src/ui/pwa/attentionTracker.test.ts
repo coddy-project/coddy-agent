@@ -1,6 +1,12 @@
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { AttentionTracker, TURN_END_SETTLE_MS } from "./attentionTracker";
 import type { AttentionNotice } from "./notifications";
+import {
+  ALERT_FAVICON_HREF,
+  CODDY_UI_TAB_BLINK_COOKIE,
+  NORMAL_FAVICON_HREF,
+  stopTabBlink,
+} from "./tabBlink";
 import { initLocale } from "../i18n/i18n";
 
 let viewed = "";
@@ -62,6 +68,154 @@ describe("the end of a turn", () => {
     t.turnEnded("sess_a", "t1");
     settle();
     expect(shown.map((n) => n.sessionId)).toEqual(["sess_a"]);
+  });
+
+  test("the tab icon blink hears the same settled notice", () => {
+    const blinked: AttentionNotice[] = [];
+    viewed = "sess_a";
+    const t = new AttentionTracker({
+      viewedSessionId: () => viewed,
+      sessionTitle: () => "Fix the build",
+      notify: (notice) => {
+        shown.push(notice);
+        return true;
+      },
+      blink: (notice) => {
+        blinked.push(notice);
+      },
+      setTimer: (fn, ms) => timers.push({ fn, ms }),
+    });
+    t.turnEnded("sess_a", "t1");
+    expect(blinked).toHaveLength(0);
+    settle();
+    expect(blinked).toEqual(shown);
+    expect(blinked).toHaveLength(1);
+  });
+
+  test("the tab icon blink hears a permission notice", () => {
+    const blinked: AttentionNotice[] = [];
+    const t = new AttentionTracker({
+      viewedSessionId: () => viewed,
+      sessionTitle: () => "Fix the build",
+      notify: (notice) => {
+        shown.push(notice);
+        return true;
+      },
+      blink: (notice) => {
+        blinked.push(notice);
+      },
+      setTimer: (fn, ms) => timers.push({ fn, ms }),
+    });
+    t.permission({
+      sessionId: "sess_a",
+      toolCall: { toolCallId: "call_1", title: "run_command: make test" },
+      options: [],
+    });
+    expect(blinked).toEqual(shown);
+    expect(blinked).toHaveLength(1);
+  });
+
+  test("the tab icon blink hears a question notice", () => {
+    const blinked: AttentionNotice[] = [];
+    const t = new AttentionTracker({
+      viewedSessionId: () => viewed,
+      sessionTitle: () => "Fix the build",
+      notify: (notice) => {
+        shown.push(notice);
+        return true;
+      },
+      blink: (notice) => {
+        blinked.push(notice);
+      },
+      setTimer: (fn, ms) => timers.push({ fn, ms }),
+    });
+    t.question({
+      sessionId: "sess_a",
+      requestId: "q_1",
+      questions: [{ question: "Which branch?", options: [] }],
+    });
+    expect(blinked).toEqual(shown);
+    expect(blinked).toHaveLength(1);
+  });
+
+  test("an unfollowed chat does not blink either", () => {
+    const blinked: AttentionNotice[] = [];
+    viewed = "sess_a";
+    const t = new AttentionTracker({
+      viewedSessionId: () => viewed,
+      sessionTitle: () => "Fix the build",
+      notify: (notice) => {
+        shown.push(notice);
+        return true;
+      },
+      blink: (notice) => {
+        blinked.push(notice);
+      },
+      setTimer: (fn, ms) => timers.push({ fn, ms }),
+    });
+    t.turnEnded("sess_telegram", "t1");
+    settle();
+    expect(blinked).toHaveLength(0);
+    expect(shown).toHaveLength(0);
+  });
+
+  test("a subagent prompt that is answered stops the blink for its chat", () => {
+    const unblinked: string[] = [];
+    const blinked: AttentionNotice[] = [];
+    viewed = "sess_a";
+    const t = new AttentionTracker({
+      viewedSessionId: () => viewed,
+      sessionTitle: () => "Fix the build",
+      notify: (notice) => {
+        shown.push(notice);
+        return true;
+      },
+      blink: (notice) => {
+        blinked.push(notice);
+      },
+      unblink: (sid) => {
+        unblinked.push(sid);
+      },
+      setTimer: (fn, ms) => timers.push({ fn, ms }),
+    });
+    const prompt = {
+      phase: "asked" as const,
+      childSessionId: "sess_child",
+      toolCallId: "call_10",
+      agentName: "explore",
+      toolTitle: "write README.md",
+    };
+    t.setLive(true);
+    t.subagentPermission("sess_a", prompt);
+    expect(blinked).toHaveLength(1);
+    expect(unblinked).toHaveLength(0);
+    t.subagentPermission("sess_a", { ...prompt, phase: "answered" as never });
+    expect(unblinked).toEqual(["sess_a"]);
+  });
+
+  test("the default blink alternates the real favicon", () => {
+    const link = document.createElement("link");
+    link.rel = "icon";
+    link.type = "image/svg+xml";
+    link.href = NORMAL_FAVICON_HREF;
+    document.head.appendChild(link);
+    document.cookie = `${CODDY_UI_TAB_BLINK_COOKIE}=on; Path=/`;
+    try {
+      viewed = "sess_b";
+      const t = new AttentionTracker({
+        viewedSessionId: () => viewed,
+        sessionTitle: () => "Fix the build",
+        setTimer: (fn, ms) => timers.push({ fn, ms }),
+      });
+      t.noteSent("sess_a");
+      t.turnEnded("sess_a", "t1");
+      settle();
+      expect(link.getAttribute("href")).toBe(ALERT_FAVICON_HREF);
+    } finally {
+      stopTabBlink();
+      document.cookie = `${CODDY_UI_TAB_BLINK_COOKIE}=; Path=/; Max-Age=0`;
+      link.remove();
+    }
   });
 
   test("of a chat this tab has nothing to do with is not announced", () => {
