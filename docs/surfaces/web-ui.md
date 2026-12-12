@@ -374,6 +374,8 @@ The installed app is the same page. It talks to the server that served it, keeps
 
 While Coddy is in the background - another tab, another window, the app minimized - the browser can tell you that the agent needs you. Turn it on in **Settings → Appearance → Notifications**. The switch asks the browser for the permission, and the choice is kept in this browser only (cookie `coddy_ui_notify`), like the theme.
 
+A tab can also blink its icon instead: turn on **Blink the tab icon** under the system-notifications switch and, while a chat the tab follows waits for you in a background tab, the tab's favicon alternates every second between the Coddy mark and the same mark with a red alert badge. Blinking stops when you open that chat or turn the switch off, and under reduced motion the alert icon stands still. The blink asks the browser for no permission and works on any page; its choice is kept in this browser only (cookie `coddy_ui_tab_blink`).
+
 A tab notifies about the chats it follows, the chat on screen and every chat you sent a prompt to from that tab, when:
 
 - a turn ends: **The agent finished its turn.**, or the error a failed turn ended with;
@@ -391,7 +393,7 @@ Limits:
 - Safari on iPhone and iPad shows notifications only to Coddy added to the home screen and opened from it.
 - Inside the [Telegram Mini App](gateway.md#mini-app) there is no switch: Telegram shows a Mini App's page no notifications.
 
-The code is `external/ui/src/ui/pwa/` (`notifications.ts` shows a notice, `attentionTracker.ts` decides which events are worth one, `serviceWorker.ts` registers the worker) and `external/ui/public/sw.js`; the scenarios are `features/web_ui_installable_app.feature`.
+The code is `external/ui/src/ui/pwa/` (`notifications.ts` shows a notice, `attentionTracker.ts` decides which events are worth one, `tabBlink.ts` blinks the tab icon for the same events, `serviceWorker.ts` registers the worker) and `external/ui/public/sw.js`; the scenarios are `features/web_ui_installable_app.feature`.
 
 ## Wallpaper
 

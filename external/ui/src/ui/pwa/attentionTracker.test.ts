@@ -64,6 +64,27 @@ describe("the end of a turn", () => {
     expect(shown.map((n) => n.sessionId)).toEqual(["sess_a"]);
   });
 
+  test("the tab icon blink hears the same settled notice", () => {
+    const blinked: AttentionNotice[] = [];
+    viewed = "sess_a";
+    const t = new AttentionTracker({
+      viewedSessionId: () => viewed,
+      sessionTitle: () => "Fix the build",
+      notify: (notice) => {
+        shown.push(notice);
+        return true;
+      },
+      blink: (notice) => {
+        blinked.push(notice);
+      },
+      setTimer: (fn, ms) => timers.push({ fn, ms }),
+    });
+    t.turnEnded("sess_a", "t1");
+    settle();
+    expect(blinked).toEqual(shown);
+    expect(blinked).toHaveLength(1);
+  });
+
   test("of a chat this tab has nothing to do with is not announced", () => {
     // A Telegram conversation, a scheduler run, a subagent's own session.
     viewed = "sess_a";

@@ -146,7 +146,7 @@ func TestEmbeddedUIPublicAssetsCacheControl(t *testing.T) {
 
 	for _, path := range []string{
 		"/", "/index.html", "/app.js", "/events-worker.js", "/styles.css",
-		"/coddy-favicon.svg", "/favicon-32.png", "/favicon.ico", "/apple-touch-icon.png",
+		"/coddy-favicon.svg", "/coddy-favicon-alert.svg", "/favicon-32.png", "/favicon.ico", "/apple-touch-icon.png",
 		"/manifest.webmanifest", "/sw.js", "/icon-192.png", "/icon-512.png", "/icon-maskable-512.png",
 	} {
 		t.Run(path, func(t *testing.T) {

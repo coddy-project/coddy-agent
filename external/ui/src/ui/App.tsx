@@ -381,6 +381,7 @@ import { isTourSeen, markTourSeen, resetTour } from "./onboarding/tourState";
 import { wideRailMinWidthMediaQuery } from "./shellBreakpoint";
 import { AttentionTracker } from "./pwa/attentionTracker";
 import { onNotificationOpen } from "./pwa/notifications";
+import { setTabBlinkViewedSession } from "./pwa/tabBlink";
 import type {
   CanvasChangedEvent,
   SubagentPermissionEvent,
@@ -7821,7 +7822,11 @@ export function App() {
   const openSessionInPlaceRef = useRef(openSessionInPlace);
   openSessionInPlaceRef.current = openSessionInPlace;
   useEffect(
-    () => onNotificationOpen((sid) => openSessionInPlaceRef.current(sid)),
+    () =>
+      onNotificationOpen((sid) => {
+        setTabBlinkViewedSession(sid);
+        openSessionInPlaceRef.current(sid);
+      }),
     [],
   );
 

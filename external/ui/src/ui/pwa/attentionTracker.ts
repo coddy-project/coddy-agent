@@ -28,6 +28,7 @@ import {
   turnEndedNotice,
 } from "./attention";
 import { notifyAttention, type AttentionNotice } from "./notifications";
+import { setTabBlinkViewedSession, startTabBlink } from "./tabBlink";
 import type { CoddyPermissionPayload } from "../chat/permissionTypes";
 import type { CoddyQuestionPayload } from "../chat/questionTypes";
 import type { SubagentPermissionEvent } from "../chat/serverEvents";
@@ -44,6 +45,8 @@ export type AttentionTrackerOptions = {
   sessionTitle: (sessionId: string) => string;
   /** Injectable for tests. */
   notify?: (notice: AttentionNotice) => boolean;
+  /** Blinks the tab icon for the same notice (tabBlink.ts); injectable for tests. */
+  blink?: (notice: AttentionNotice) => void;
   setTimer?: (fn: () => void, ms: number) => unknown;
 };
 
@@ -53,12 +56,25 @@ export class AttentionTracker {
   private readonly announcedPrompts = new Set<string>();
   private live = false;
   private readonly notify: (notice: AttentionNotice) => boolean;
+  private readonly blink: (notice: AttentionNotice) => void;
   private readonly setTimer: (fn: () => void, ms: number) => unknown;
 
   constructor(private readonly opts: AttentionTrackerOptions) {
     this.notify = opts.notify ?? notifyAttention;
+    this.blink =
+      opts.blink ??
+      ((notice) => {
+        setTabBlinkViewedSession(opts.viewedSessionId());
+        startTabBlink(notice.sessionId);
+      });
     this.setTimer =
       opts.setTimer ?? ((fn, ms) => globalThis.setTimeout(fn, ms));
+  }
+
+  /** announce hands one notice to the tab icon blink and to the system. */
+  private announce(notice: AttentionNotice): void {
+    this.blink(notice);
+    this.notify(notice);
   }
 
   /** follows: the chat is on screen, or this tab sent it a prompt. */
@@ -98,7 +114,9 @@ export class AttentionTracker {
     this.setTimer(() => {
       const error = this.streamErrors.get(sid) ?? "";
       this.streamErrors.delete(sid);
-      this.notify(turnEndedNotice(sid, at, this.opts.sessionTitle(sid), error));
+      this.announce(
+        turnEndedNotice(sid, at, this.opts.sessionTitle(sid), error),
+      );
     }, TURN_END_SETTLE_MS);
   }
 
@@ -106,14 +124,14 @@ export class AttentionTracker {
     const sid = payload.sessionId.trim();
     if (!sid) return;
     const notice = permissionNotice(payload, this.opts.sessionTitle(sid));
-    if (this.firstTime(notice)) this.notify(notice);
+    if (this.firstTime(notice)) this.announce(notice);
   }
 
   question(payload: CoddyQuestionPayload): void {
     const sid = payload.sessionId.trim();
     if (!sid) return;
     const notice = questionNotice(payload, this.opts.sessionTitle(sid));
-    if (this.firstTime(notice)) this.notify(notice);
+    if (this.firstTime(notice)) this.announce(notice);
   }
 
   /** firstTime remembers a prompt's notice and says whether it is new. */
@@ -142,7 +160,7 @@ export class AttentionTracker {
       return;
     }
     this.announcedPrompts.add(key);
-    this.notify(
+    this.announce(
       subagentPermissionNotice(parent, prompt, this.opts.sessionTitle(parent)),
     );
   }
