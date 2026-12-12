@@ -155,7 +155,7 @@ export const messagesRu: Record<string, string> = {
     "Включайте только расширения, которым доверяете. JavaScript-интерфейс работает без изоляции и получает доступ к чатам, учётным данным и API сервера. WASM-модуль работает на сервере Coddy и использует только возможности, объявленные в пакете.",
   "extensions.install": "Установить ZIP",
   "extensions.refresh": "Обновить список",
-  "extensions.tooLarge": "Размер ZIP не должен превышать 8 МиБ.",
+  "extensions.tooLarge": "Размер ZIP не должен превышать 32 МиБ.",
   "extensions.empty": "Расширения пока не установлены.",
   "extensions.enable": "Включить",
   "extensions.disable": "Выключить и перезагрузить",
@@ -175,7 +175,16 @@ export const messagesRu: Record<string, string> = {
   "extensions.removeTitle": "Удалить {name}?",
   "extensions.manage": "Управление расширениями…",
   "extensions.format":
-    "Формат ZIP: manifest.json в корне, api 1 или 2. Для api 1 задаётся JavaScript ui.entry. Для api 2 можно добавить backend.type wazero, WASM-файл и статические инструменты, режимы, команды или mention-провайдеры. Для загрузки JavaScript нужен HTTPS или localhost.",
+    "Формат ZIP: manifest.json в корне, api 1, 2 или 3. Для api 1 задаётся JavaScript ui.entry. Для api 2 можно добавить backend.type wazero, WASM-файл и статические инструменты, режимы, команды или mention-провайдеры. В api 3 доступны каналы мессенджеров. Для загрузки JavaScript нужен HTTPS или localhost.",
+  "settings.schema.extensions.packages.label": "Пакеты",
+  "settings.schema.extensions.packages.desc":
+    "Пути к ZIP-архивам расширений относительно файла конфигурации или абсолютные. Каждый пакет включён по умолчанию; выключите его, чтобы установить без включения.",
+  "settings.schema.extensions.packages.path.label": "Путь",
+  "settings.schema.extensions.packages.path.desc":
+    "Путь к ZIP-архиву расширения относительно файла конфигурации или абсолютный.",
+  "settings.schema.extensions.packages.enabled.label": "Включено",
+  "settings.schema.extensions.packages.enabled.desc":
+    "Включить пакет после установки; если поле не задано, пакет включён.",
   "extensions.backend": "Backend: {type}",
   "extensions.permissions": "Возможности на сервере: {list}",
   "stats.durationSeconds": "{seconds} с",

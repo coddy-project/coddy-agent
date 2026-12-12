@@ -233,6 +233,7 @@ func runServeContext(ctx context.Context, args []string, ready func()) error {
 	// Package installation and approval precede Resolve, so an extension channel
 	// named by --add-extension is part of the very first supervisor set.
 	installStartupExtensions(extensions.NewStore(cfg.Paths.Home), *addExt, os.Stderr)
+	installConfiguredExtensions(extensions.NewStore(cfg.Paths.Home), cfg, os.Stderr)
 	all := subsystems(rt, subsystemDeps{
 		httpListenAddr:  httpListenAddr,
 		swarmListenAddr: swarmListenAddr,

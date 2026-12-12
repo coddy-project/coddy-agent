@@ -1,0 +1,129 @@
+# Messenger extensions
+
+API 3 messenger channels are independent WASM packages. Coddy supplies session
+management, a long-lived service supervisor, file and retry handling, verified
+webhooks and daemon operation. Platform adapters live in
+[`examples/messenger-extensions`](https://github.com/coddy-project/coddy-agent/tree/main/examples/messenger-extensions),
+not in Coddy's core.
+
+![Messenger extension lifecycle and delivery through the shared session manager](../assets/diagrams/extensions-v3-messenger.png)
+*The extension owns its platform connection; the host owns sessions, turns, delivery limits and the persistent outbox.*
+
+## Independent packages
+
+| Package | Incoming transport | Outgoing transport |
+| --- | --- | --- |
+| `max` | `GET /updates` long polling with a persistent marker | Text, quoted files, uploads with message-only retries, edit, typing and inline cards |
+| `yandex` | `messages/getUpdates` long polling with a persistent offset | `sendText` with `payload_id`, multipart `sendFile`, `getFile`, typing |
+| `vkteams` | `events/get` long polling with a persistent event id | `sendText` with `request-id`, multipart `sendFile`, file download and chat actions |
+| `viber` | Signed callback at `POST /coddy/channels/viber/main/webhook` | `send_message` text/picture/file, media download and `blob.publish` media URLs |
+| `express` | Signed Bot API callback at `POST /coddy/channels/express/main/webhook` | Direct BotX token request and `notifications/direct` |
+| `express-botx` | No polling; use `express` for a direct Bot API callback | `lavr/express-botx` `/healthz` and `/api/v1/send` |
+| `bitrix24` | `imbot.v2.Event.get` in `fetch` mode with a persistent offset | `Chat.Message.send` and `File.upload` |
+
+The two eXpress variants are separate packages: `express` implements the signed
+Bot API callback and direct BotX calls, and `express-botx` delegates outgoing
+delivery to the separate `lavr/express-botx` HTTP service.
+
+## Build and connect
+
+```bash
+PYTHON=python examples/messenger-extensions/build.sh
+```
+
+The script creates seven ZIPs under `build/messenger-extensions/`. Every ZIP
+contains its own `manifest.json` and `backend.wasm`, so a platform can be
+installed, enabled, upgraded or removed independently. Packages are up to 32
+MiB compressed and 64 MiB expanded.
+
+Declare packages in `config.yaml`:
+
+```yaml
+extensions:
+  packages:
+    - path: ../build/messenger-extensions/max.zip
+    - path: ../build/messenger-extensions/yandex.zip
+    - path: ../build/messenger-extensions/viber.zip
+    - path: ../build/messenger-extensions/bitrix24.zip
+```
+
+Paths are relative to the configuration file. Packages are enabled by default;
+set `enabled: false` to install disabled. An existing different digest is never
+replaced automatically. Restart `coddy serve` after changing this list. The
+agent can create a package and register it through the ordinary configuration
+transaction, which approves only the exact installed digest. The same package
+list is editable in **Settings → Extensions**, beside the installed catalog:
+
+![Extension package paths and the installed catalog in Settings](../assets/messenger-extensions/extension-packages-dark-1280.png)
+*Two configured packages: Yandex enabled and Viber installed disabled.*
+
+Secrets belong in `<home>/.env`: `MAX_BOT_TOKEN`, `YANDEX_OAUTH_TOKEN`, `VK_TEAMS_TOKEN`,
+`VIBER_AUTH_TOKEN`, `EXPRESS_SECRET_KEY`, `EXPRESS_BOTX_API_KEY`,
+`BITRIX_BOT_TOKEN` and `BITRIX_WEBHOOK_TOKEN`. The extension manifest names only
+the environment variable; the host substitutes the value and never exposes it
+to the guest.
+
+## Files and conversations
+
+Incoming and quoted attachments are checked against channel limits before
+reading. They are saved with unique names under `.coddy/messenger/<session-id>/`
+in the session workspace. Images reach the model as image inputs, including
+images from a replied-to message. Other documents receive a safe path in the
+prompt. Agent files are collected from tool images, generated images and
+`share_file` artifacts, and are delivered by the backend. A failed upload has a
+visible warning instead of silence.
+
+`workspace` and `workspaces` are optional workspace promises for the whole
+channel or a particular group. A promised directory must exist, and a resumed
+session in another directory is refused with both paths named. Sender identity
+is passed as untrusted turn context. A permission or structured question can be
+sent with `channel.ask` when `permissions_surface` or `questions_surface` is
+enabled; `channel.answer` binds the answer to the right conversation and user
+and enforces its timeout.
+
+The host splits rendered UTF-16 text, applies per-channel and per-conversation
+rates, retries transient failures with the same idempotency key and persists
+unsent text and immutable file snapshots in the outbox. `async:true` lets a
+webhook return `accepted` before the turn runs. `channel.stop` cancels the
+active turn, and the mirror sends a final answer started in another surface
+once, after a settling window.
+
+## Public webhooks and file APIs
+
+`webhook` declares generic `hmac-sha256` or `jwt-hs256` verification, the header
+and the environment secret. The host verifies the request before calling the
+guest. `GET /coddy/extensions/<id>/blobs/<token>` serves a short-lived public
+blob capability from `blob.publish`; the token expires, and the file remains
+available to the platform until then. Viber uses this for URL attachments.
+
+The extension HTTP API accepts bodies up to 128 MiB, with large bodies passed
+as blob handles. `json_body` substitutes declared secrets in a JSON template.
+`json_blob` streams a blob into one quoted `${BLOB_BASE64}` marker without
+holding the file in guest memory. `crypto.hmac` signs with a declared
+environment secret without exposing it.
+
+## Run as a daemon
+
+All channels run in the existing supervisor:
+
+```bash
+coddy serve --daemon
+coddy serve status
+coddy serve restart
+coddy serve stop
+```
+
+On Linux, `coddy serve install` installs and starts the systemd user service.
+On Windows it registers the native Windows Service. A failed backend restarts
+inside the worker after five seconds; a failed worker is replaced by the
+dispatcher. See [Running Coddy as a daemon](../operate/serve.md).
+
+## Implement another messenger
+
+Use `sdk/messenger`. Implement `Serve` and `Send`; add `SendFile`, `Webhook`,
+`Health`, `Edit`, `Typing`, `Ask` or `Measure` only when the platform supports
+them. The SDK has no platform endpoints. A new adapter needs no Coddy core
+change: put it beside a v3 manifest and build it with the same command as the
+examples. The package contracts and tests in `examples/messenger-extensions`
+show polling, signed callbacks, token refresh, multipart uploads, JSON blobs,
+idempotency and file downloads.

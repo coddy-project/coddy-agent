@@ -24,8 +24,10 @@ import (
 const (
 	OpMeasure = "channel.measure"
 	OpSend    = "channel.send"
+	OpFile    = "channel.file"
 	OpEdit    = "channel.edit"
 	OpTyping  = "channel.typing"
+	OpAsk     = "channel.ask"
 )
 
 // maxFailureWait is the longest a platform's retry_after_ms holds a send.
@@ -43,6 +45,9 @@ type Failure struct {
 	Code         string `json:"code"`
 	Message      string `json:"message,omitempty"`
 	RetryAfterMS int    `json:"retry_after_ms,omitempty"`
+	// Replayable marks a file operation that failed before an upload could
+	// create a platform object, so repeating it cannot duplicate that upload.
+	Replayable bool `json:"replayable,omitempty"`
 	// Transient says the platform could not take it now and may take it
 	// later: it is down, it is busy, or an upload of it is not ready yet.
 	Transient bool `json:"transient,omitempty"`
@@ -115,6 +120,7 @@ func realClock() clock {
 // channel.edit.
 type SendRequest struct {
 	Conversation string `json:"conversation"`
+	Peer         Peer   `json:"peer,omitempty"`
 	Key          string `json:"key"`
 	Text         string `json:"text"`
 	// Format is what the text is written in. markdown is the model's own.
@@ -299,11 +305,15 @@ func breakBefore(text []rune) int {
 // not. Each entry keeps the key and the text of its own piece, so retrying a
 // send that failed partway neither sends an earlier piece twice nor moves the
 // later pieces to different keys.
-func (s *Sender) Send(ctx context.Context, conversation, key, text, format, replyTo string) (int, []OutboxEntry, error) {
+func (s *Sender) Send(ctx context.Context, conversation, key, text, format, replyTo string, peers ...Peer) (int, []OutboxEntry, error) {
+	var peer *Peer
+	if len(peers) > 0 {
+		peer = &peers[0]
+	}
 	pieces, err := s.Split(ctx, text, format)
 	if err != nil {
 		return 0, []OutboxEntry{{
-			Conversation: conversation, Key: key, Text: text, Format: format, ReplyTo: replyTo, First: true, Last: true,
+			Conversation: conversation, Peer: peer, Key: key, Text: text, Format: format, ReplyTo: replyTo, First: true, Last: true,
 		}}, err
 	}
 	for index, piece := range pieces {
@@ -311,7 +321,7 @@ func (s *Sender) Send(ctx context.Context, conversation, key, text, format, repl
 		if index > 0 {
 			messageKey = fmt.Sprintf("%s:%d", key, index+1)
 		}
-		err := s.SendPiece(ctx, conversation, messageKey, piece, format, replyTo, index == 0, index == len(pieces)-1)
+		err := s.SendPiece(ctx, conversation, messageKey, piece, format, replyTo, index == 0, index == len(pieces)-1, peers...)
 		if err != nil {
 			pending := make([]OutboxEntry, 0, len(pieces)-index)
 			for rest, pendingText := range pieces[index:] {
@@ -320,7 +330,7 @@ func (s *Sender) Send(ctx context.Context, conversation, key, text, format, repl
 					pendingKey = fmt.Sprintf("%s:%d", key, index+rest+1)
 				}
 				pending = append(pending, OutboxEntry{
-					Conversation: conversation, Key: pendingKey, Text: pendingText, Format: format, ReplyTo: replyTo,
+					Conversation: conversation, Peer: peer, Key: pendingKey, Text: pendingText, Format: format, ReplyTo: replyTo,
 					First: index+rest == 0, Last: index+rest == len(pieces)-1,
 				})
 			}
@@ -330,14 +340,67 @@ func (s *Sender) Send(ctx context.Context, conversation, key, text, format, repl
 	return len(pieces), nil, nil
 }
 
+// FileRequest is a host blob sent as a platform attachment.
+type FileRequest struct {
+	Conversation string `json:"conversation"`
+	Peer         Peer   `json:"peer,omitempty"`
+	Key          string `json:"key"`
+	Handle       string `json:"handle"`
+	Name         string `json:"name"`
+	MIME         string `json:"mime,omitempty"`
+	Kind         string `json:"kind,omitempty"`
+	Size         int64  `json:"size"`
+	Caption      string `json:"caption,omitempty"`
+	ReplyTo      string `json:"reply_to,omitempty"`
+}
+
+// SendFile sends one attachment. Unlike text, an ambiguous transient failure
+// is not repeated unless the backend explicitly says the operation is
+// replayable; repeating an upload can create a second platform file.
+func (s *Sender) SendFile(ctx context.Context, request FileRequest) error {
+	pauses := s.retry.MediaMS
+	for attempt := 0; ; attempt++ {
+		err := s.call(ctx, request.Conversation, true, OpFile, request, nil)
+		if err == nil {
+			return nil
+		}
+		var failure *Failure
+		replayable := errors.As(err, &failure) && failure.Replayable
+		if !TransientFailure(err) || !replayable || attempt >= len(pauses) {
+			return err
+		}
+		wait := time.Duration(pauses[attempt]) * time.Millisecond
+		if failure.RetryAfterMS > 0 {
+			wait = min(time.Duration(failure.RetryAfterMS)*time.Millisecond, maxFailureWait)
+		}
+		if err := s.clock.wait(ctx, wait); err != nil {
+			return err
+		}
+	}
+}
+
+// Edit changes a message the platform already accepted.
+func (s *Sender) Edit(ctx context.Context, conversation, key, text, format string) error {
+	return s.call(ctx, conversation, true, OpEdit, SendRequest{Conversation: conversation, Key: key, Text: text, Format: format}, nil)
+}
+
+// Typing changes the platform's composing indicator without sending a message.
+func (s *Sender) Typing(ctx context.Context, conversation string, active bool) error {
+	return s.call(ctx, conversation, false, OpTyping, map[string]any{"conversation": conversation, "active": active}, nil)
+}
+
 // SendPiece sends one message and, while the platform cannot take it now,
 // tries again: after the pause the platform names, or else after the ones the
 // channel declares.
-func (s *Sender) SendPiece(ctx context.Context, conversation, key, text, format, replyTo string, first, last bool) error {
+func (s *Sender) SendPiece(ctx context.Context, conversation, key, text, format, replyTo string, first, last bool, peers ...Peer) error {
+	var peer Peer
+	if len(peers) > 0 {
+		peer = peers[0]
+	}
 	pauses := s.retry.TextMS
 	for attempt := 0; ; attempt++ {
 		err := s.call(ctx, conversation, true, OpSend, SendRequest{
-			Conversation: conversation, Key: key, Text: text, Format: format, ReplyTo: replyTo, First: first, Last: last,
+			Conversation: conversation, Peer: peer, Key: key, Text: text, Format: format, ReplyTo: replyTo, First: first, Last: last,
 		}, nil)
 		if err == nil {
 			return nil

@@ -17,6 +17,18 @@ browser.serve_remote:
 browser.remotes:
   en: "Coddy servers whose browsers the chats of this process may use, besides its own: a name of httpserver.remotes, or a server address such as a node mount of a swarm relay (https://relay:8443/swarm/nodes/home), whose token is found like --remote's. That server needs browser.serve_remote."
   ru: "Серверы Coddy, браузерами которых могут пользоваться чаты этого процесса, кроме своих: имя из httpserver.remotes или адрес сервера, например точка монтирования узла в релее роя (https://relay:8443/swarm/nodes/home). Токен для адреса ищется так же, как для --remote. На том сервере нужен browser.serve_remote."
+extensions:
+  en: "Operator-approved extension ZIP packages installed on startup. A package is installed or enabled only for the exact digest named by this configuration; an existing different digest is never replaced automatically."
+  ru: "Одобренные оператором ZIP-пакеты расширений, устанавливаемые при запуске. Пакет устанавливается или включается только для точного digest, указанного в конфигурации; существующий другой digest никогда не заменяется автоматически."
+extensions.packages:
+  en: "Extension ZIP paths, relative to the configuration file or absolute. Each package is enabled by default; set enabled to false to install without enabling."
+  ru: "Пути к ZIP-файлам расширений, относительные к config.yaml или абсолютные. Каждый пакет включён по умолчанию; enabled: false устанавливает пакет без включения."
+extensions.packages[].path:
+  en: "Extension ZIP path."
+  ru: "Путь к ZIP-файлу расширения."
+extensions.packages[].enabled:
+  en: "Whether the package is enabled after installation; omitted means true."
+  ru: "Включать ли пакет после установки; если не указано, считается включённым."
 providers:
   en: "API credentials and transport selection for upstream LLM vendors. When api_key is empty, the runtime reads the NAME_API_KEY environment variable (NAME is the provider name in uppercase with hyphens mapped to underscores); a row of type \"codex\" signs in with ChatGPT and reads no key, and a Kimi subscription reads no API key."
   ru: "Учётные данные API и выбор транспорта для внешних LLM-провайдеров. Если api_key пуст, Coddy читает переменную окружения NAME_API_KEY (NAME - имя провайдера в верхнем регистре, дефисы заменены подчёркиваниями); строка типа \"codex\" входит через ChatGPT и ключ не читает, а подписка Kimi не читает API-ключ."

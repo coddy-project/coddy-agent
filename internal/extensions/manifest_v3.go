@@ -3,6 +3,7 @@ package extensions
 import (
 	"crypto/x509"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"net"
 	"regexp"
@@ -23,9 +24,12 @@ var v3Scopes = map[string]bool{
 	"channels.serve":   true,
 	"channels.deliver": true,
 	"blobs":            true,
+	"crypto.hmac":      true,
 }
 
 var secretEnvPattern = regexp.MustCompile(`^[A-Z][A-Z0-9_]{0,63}$`)
+var channelSettingPattern = regexp.MustCompile(`^[a-z][a-z0-9_.-]{0,63}$`)
+var httpHeaderPattern = regexp.MustCompile(`^[A-Za-z0-9-]{1,64}$`)
 
 // NetManifest is the network policy of an API 3 backend: which hosts its
 // net.fetch may reach, through which proxy, and which extra root certificates
@@ -211,6 +215,46 @@ func validateMessengerChannel(b *bundle, channel ChannelManifest) error {
 			return fmt.Errorf("%w: channel %s requires the %s permission", ErrInvalid, channel.ID, scope)
 		}
 	}
+	if len(channel.Settings) > 64 {
+		return fmt.Errorf("%w: channel %s accepts at most 64 settings", ErrInvalid, channel.ID)
+	}
+	settingsBytes := 0
+	for key, value := range channel.Settings {
+		if !channelSettingPattern.MatchString(key) || len(value) > 4096 {
+			return fmt.Errorf("%w: channel %s has an invalid setting name or value", ErrInvalid, channel.ID)
+		}
+		settingsBytes += len(key) + len(value)
+	}
+	if settingsBytes > 64<<10 {
+		return fmt.Errorf("%w: channel %s settings exceed 64 KiB", ErrInvalid, channel.ID)
+	}
+	if err := validateWorkspace(channel.Workspace); err != nil || len(channel.Workspaces) > 64 {
+		return fmt.Errorf("%w: channel %s has an invalid workspace", ErrInvalid, channel.ID)
+	}
+	for chatID, workspace := range channel.Workspaces {
+		if len(chatID) == 0 || len(chatID) > 256 || strings.ContainsAny(chatID, "\x00\r\n") || validateWorkspace(workspace) != nil {
+			return fmt.Errorf("%w: channel %s has an invalid group workspace", ErrInvalid, channel.ID)
+		}
+	}
+	if channel.AskTimeoutMS != 0 && (channel.AskTimeoutMS < 1000 || channel.AskTimeoutMS > 3600000) {
+		return fmt.Errorf("%w: channel %s ask_timeout_ms must be between 1000 and 3600000", ErrInvalid, channel.ID)
+	}
+	if channel.Webhook != nil {
+		hook := channel.Webhook
+		if hook.Algorithm != "hmac-sha256" && hook.Algorithm != "jwt-hs256" || !secretEnvPattern.MatchString(hook.SecretEnv) || !httpHeaderPattern.MatchString(hook.SignatureHeader) {
+			return fmt.Errorf("%w: channel %s has an invalid webhook verification policy", ErrInvalid, channel.ID)
+		}
+		declared := false
+		for _, name := range b.entry.Backend.SecretEnv {
+			declared = declared || name == hook.SecretEnv
+		}
+		if !declared {
+			return fmt.Errorf("%w: channel %s webhook secret must be declared in backend.secret_env", ErrInvalid, channel.ID)
+		}
+		if len(hook.Audience) > 512 || len(hook.Issuer) > 512 {
+			return fmt.Errorf("%w: channel %s webhook audience or issuer is too long", ErrInvalid, channel.ID)
+		}
+	}
 	limits := channel.Limits
 	if limits == nil {
 		limits = &ChannelLimits{}
@@ -260,6 +304,13 @@ func validateMessengerChannel(b *bundle, channel ChannelManifest) error {
 		if len(code) == 0 || len(code) > 64 || strings.ContainsAny(code, " \t\r\n") {
 			return fmt.Errorf("%w: channel %s: retry.media_errors holds codes of at most 64 characters without spaces", ErrInvalid, channel.ID)
 		}
+	}
+	return nil
+}
+
+func validateWorkspace(workspace string) error {
+	if len(workspace) > 4096 || strings.ContainsRune(workspace, '\x00') {
+		return errors.New("invalid workspace")
 	}
 	return nil
 }

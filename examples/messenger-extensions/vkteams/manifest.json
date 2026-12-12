@@ -1,0 +1,18 @@
+{
+  "api": 3,
+  "id": "vk-teams",
+  "name": "VK Teams",
+  "version": "0.1.0",
+  "description": "VK Teams Bot API channel for Coddy",
+  "backend": {"type": "wazero", "entry": "backend.wasm", "abi": 1, "secret_env": ["VK_TEAMS_TOKEN"]},
+  "permissions": ["channels.serve", "channels.deliver", "net.fetch", "blobs", "kv"],
+  "contributes": {
+    "channels": [{
+      "id": "main",
+      "driver": "messenger",
+      "settings": {"base_url": "https://api.myteam.mail.ru"},
+      "features": {"files": true, "typing": true, "measure": true},
+      "limits": {"text_units": 4096, "document_bytes": 134217728, "video_bytes": 134217728, "audio_bytes": 134217728}
+    }]
+  }
+}

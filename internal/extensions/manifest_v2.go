@@ -90,6 +90,31 @@ type ChannelManifest struct {
 	Limits   *ChannelLimits  `json:"limits,omitempty"`
 	Features ChannelFeatures `json:"features,omitempty"`
 	Retry    *ChannelRetry   `json:"retry,omitempty"`
+	// Settings is opaque configuration for the extension's backend. Coddy
+	// passes it through without interpreting platform names or credentials.
+	Settings map[string]string `json:"settings,omitempty"`
+	// Workspace is the promised workspace of every conversation on the channel.
+	// Workspaces overrides it for a specific group chat id.
+	Workspace  string            `json:"workspace,omitempty"`
+	Workspaces map[string]string `json:"workspaces,omitempty"`
+	// PermissionsSurface and QuestionsSurface opt in to interactive cards.
+	// Without them the safe cancelled/refused behavior remains.
+	PermissionsSurface bool `json:"permissions_surface,omitempty"`
+	QuestionsSurface   bool `json:"questions_surface,omitempty"`
+	AskTimeoutMS       int  `json:"ask_timeout_ms,omitempty"`
+	// Webhook exposes an authenticated host-managed callback for platforms that
+	// push messages instead of supporting polling. Verification stays generic.
+	Webhook *ChannelWebhookManifest `json:"webhook,omitempty"`
+}
+
+type ChannelWebhookManifest struct {
+	// Algorithm is hmac-sha256 for a hex digest of the raw body, or jwt-hs256
+	// for a bearer JWT in SignatureHeader.
+	Algorithm       string `json:"algorithm"`
+	SecretEnv       string `json:"secret_env"`
+	SignatureHeader string `json:"signature_header"`
+	Audience        string `json:"audience,omitempty"`
+	Issuer          string `json:"issuer,omitempty"`
 }
 
 // ChannelLimits is what the platform behind a messenger channel takes: how
@@ -113,6 +138,8 @@ type ChannelFeatures struct {
 	Edit bool `json:"edit,omitempty"`
 	// Typing is telling the chat that the agent is writing.
 	Typing bool `json:"typing,omitempty"`
+	// Files is sending a host blob as a platform attachment.
+	Files bool `json:"files,omitempty"`
 	// Cards is a message with buttons that answers a permission or a question.
 	Cards bool `json:"cards,omitempty"`
 	// Measure is counting the units a text takes on the platform once

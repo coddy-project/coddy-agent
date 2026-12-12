@@ -35,6 +35,7 @@ const rootSchema: JsonSchema = {
     "skills",
     "subagents",
     "hooks",
+    "extensions",
     "scheduler",
     "gateways",
     "logger",
@@ -74,6 +75,11 @@ const rootSchema: JsonSchema = {
     },
     subagents: { type: "object", title: "Subagents", properties: {} },
     hooks: { type: "object", title: "Hooks", properties: {} },
+    extensions: {
+      type: "object",
+      title: "Extension packages",
+      properties: {},
+    },
     gateways: { type: "object", title: "Messenger gateways", properties: {} },
   },
 } as unknown as JsonSchema;
@@ -215,6 +221,14 @@ test("subagents is a hybrid tab that keeps its schema key, label and blurb", () 
   expect(byId.subagents?.schemaKey).toBe("subagents");
   expect(byId.subagents?.label).toBe("Subagents");
   expect(byId.subagents?.description).toBe("Delegation pool & trust");
+});
+
+test("extensions is one hybrid tab with package paths and the installed catalog", () => {
+  const sections = deriveSettingsSections(rootSchema);
+  const extensions = sections.filter((s) => s.id === "extensions");
+  expect(extensions).toHaveLength(1);
+  expect(extensions[0]?.kind).toBe("extensions");
+  expect(extensions[0]?.schemaKey).toBe("extensions");
 });
 
 test("the schema-driven hooks tab gets its own label and blurb", () => {

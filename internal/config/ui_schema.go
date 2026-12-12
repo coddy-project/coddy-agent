@@ -969,6 +969,17 @@ func UISchemaMap() map[string]interface{} {
 			},
 			[]string{"enable", "auto_enable", "threshold_percent", "keep_recent_turns", "instructions", "model", "result_eviction"},
 			nil),
+		"extensions": objectSchema("Extension packages", "Operator-approved extension ZIP packages installed on startup.",
+			map[string]interface{}{
+				"packages": map[string]interface{}{
+					"type": "array", "title": "Packages", "description": "Extension ZIP paths, relative to the configuration file or absolute. Each is enabled by default; set enabled to false to install without enabling.",
+					"items": objectSchema("Package", "An approved extension ZIP.", map[string]interface{}{
+						"path":    strProp("Path", "Extension ZIP path, relative to the configuration file or absolute."),
+						"enabled": boolPropDefault("Enabled", "Enable the package after installation; omitted means true.", true),
+					}, []string{"path"}, nil),
+				},
+			},
+			[]string{"packages"}, nil),
 		"gateways": objectSchema("Messenger gateways", "Telegram and Pachca bots (require the gateway build tag, or gateway.telegram / gateway.pachca for one of them).",
 			map[string]interface{}{
 				"telegram": objectSchema("Telegram", "Telegram bot adapter settings.", telegramProps,
@@ -1020,7 +1031,7 @@ func UISchemaMap() map[string]interface{} {
 		"providers", "models", "toolsets",
 		"agent", "supervisor", "compaction", "memory", "decisions",
 		"tools", "skills", "subagents", "hooks",
-		"scheduler", "gateways",
+		"extensions", "scheduler", "gateways",
 		"logger", "metrics", "browser", "httpserver", "sessions", "prompts", "instructions",
 	}
 

@@ -1,10 +1,14 @@
 package channel
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 )
@@ -34,14 +38,16 @@ type Outbox struct {
 
 // OutboxEntry is one answer the platform has not taken yet.
 type OutboxEntry struct {
-	Conversation string    `json:"conversation"`
-	Key          string    `json:"key"`
-	Text         string    `json:"text"`
-	Format       string    `json:"format,omitempty"`
-	ReplyTo      string    `json:"reply_to,omitempty"`
-	First        bool      `json:"first,omitempty"`
-	Last         bool      `json:"last,omitempty"`
-	CreatedAt    time.Time `json:"created_at"`
+	Conversation string            `json:"conversation"`
+	Peer         *Peer             `json:"peer,omitempty"`
+	Key          string            `json:"key"`
+	Text         string            `json:"text"`
+	Format       string            `json:"format,omitempty"`
+	ReplyTo      string            `json:"reply_to,omitempty"`
+	First        bool              `json:"first,omitempty"`
+	Last         bool              `json:"last,omitempty"`
+	Attachment   *OutboxAttachment `json:"attachment,omitempty"`
+	CreatedAt    time.Time         `json:"created_at"`
 	// Attempts is how many times the host tried to send it since it was
 	// parked.
 	Attempts int `json:"attempts"`
@@ -78,6 +84,76 @@ func OpenOutbox(path string) (*Outbox, error) {
 	return box, nil
 }
 
+type OutboxAttachment struct {
+	Name string `json:"name"`
+	MIME string `json:"mime,omitempty"`
+	Kind string `json:"kind,omitempty"`
+	Size int64  `json:"size"`
+	Path string `json:"path"`
+}
+
+// ParkAttachment snapshots a host file beside the outbox before parking its
+// entry. The snapshot, rather than a process-local blob handle, survives a
+// restart and cannot follow later changes to the agent's workspace file.
+func (o *Outbox) ParkAttachment(entry OutboxEntry, sourcePath string) error {
+	if entry.Attachment == nil {
+		return errors.New("outbox attachment metadata is required")
+	}
+	info, err := os.Lstat(sourcePath)
+	if err != nil || !info.Mode().IsRegular() || info.Size() != entry.Attachment.Size {
+		return errors.New("outbox attachment source is missing, not regular, or changed size")
+	}
+	dir := o.path + ".media"
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	name := fmt.Sprintf("%x", sha256Sum(entry.Conversation+"\x00"+entry.Key))
+	path := filepath.Join(dir, name)
+	source, err := os.Open(sourcePath)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = source.Close() }()
+	temp, err := os.CreateTemp(dir, ".upload-")
+	if err != nil {
+		return err
+	}
+	written, copyErr := io.Copy(temp, io.LimitReader(source, entry.Attachment.Size+1))
+	closeErr := temp.Close()
+	if copyErr != nil || closeErr != nil || written != entry.Attachment.Size {
+		_ = os.Remove(temp.Name())
+		return errors.Join(copyErr, closeErr, errors.New("outbox attachment changed while copying"))
+	}
+	if err := os.Rename(temp.Name(), path); err != nil {
+		_ = os.Remove(temp.Name())
+		return err
+	}
+	entry.Attachment.Path = path
+	if err := o.Park(entry); err != nil {
+		return err
+	}
+	return nil
+}
+
+// AttachmentPath returns the snapshot path only when it is inside this
+// outbox's media directory.
+func (o *Outbox) AttachmentPath(entry OutboxEntry) (string, bool) {
+	if entry.Attachment == nil {
+		return "", false
+	}
+	root := filepath.Clean(o.path + ".media")
+	path := filepath.Clean(entry.Attachment.Path)
+	rel, err := filepath.Rel(root, path)
+	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.Base(path) != rel {
+		return "", false
+	}
+	return path, true
+}
+
+func sha256Sum(text string) [32]byte {
+	return sha256.Sum256([]byte(text))
+}
+
 // Park puts an answer in the outbox. Past max entries the oldest goes: the
 // newest answer is the one a person is waiting for.
 func (o *Outbox) Park(entry OutboxEntry) error {
@@ -95,6 +171,7 @@ func (o *Outbox) Park(entry OutboxEntry) error {
 		}
 	}
 	for len(o.entries) >= o.max {
+		o.removeMediaLocked(o.entries[0])
 		o.entries = o.entries[1:]
 	}
 	o.entries = append(o.entries, entry)
@@ -162,10 +239,17 @@ func (o *Outbox) dropLocked(entry OutboxEntry) error {
 	for index, held := range o.entries {
 		if held.Conversation == entry.Conversation && held.Key == entry.Key {
 			o.entries = append(o.entries[:index], o.entries[index+1:]...)
+			o.removeMediaLocked(held)
 			return o.saveLocked()
 		}
 	}
 	return nil
+}
+
+func (o *Outbox) removeMediaLocked(entry OutboxEntry) {
+	if path, ok := o.AttachmentPath(entry); ok {
+		_ = os.Remove(path)
+	}
 }
 
 // expireLocked drops what outlived its time.
@@ -175,6 +259,8 @@ func (o *Outbox) expireLocked() {
 	for _, entry := range o.entries {
 		if now.Sub(entry.CreatedAt) <= o.ttl {
 			kept = append(kept, entry)
+		} else {
+			o.removeMediaLocked(entry)
 		}
 	}
 	o.entries = kept

@@ -33,7 +33,7 @@ The packages and switches belong to the server, including when accessed through 
 
 ## Package format
 
-A package is one ZIP, up to 8 MiB compressed, 16 MiB expanded and 128 entries. Put `manifest.json` at the root:
+A package is one ZIP, up to 32 MiB compressed, 64 MiB expanded and 128 entries. Put `manifest.json` at the root:
 
 ```json
 {
@@ -618,7 +618,7 @@ A tool listed in a built-in `modes` array adds only itself. In read-only `ask` a
 
 The backend answers `tool.call` with JSON containing `content`, optional `is_error`, `display`, `data` and `images`. `content` is the standalone text the model and every surface read. `display` supports UI-specific data, while `data` is opaque JSON for the extension's registered tool renderer. Both survive a reload through the tool-call store. Images use base64 and the ordinary session-asset and multimodal checks. The host applies the usual output limits.
 
-Other backend operations are `command.run`, `prompt.context`, `mention.search`, `mention.resolve`, `event.notify`, `extension.request` and `http.request`. Prompt context travels in the trailing ephemeral turn-context message, never in the cached system prompt or the stored user message. A resolved mention is persisted with the message like any other mention. Commands run only for input that starts with `/`, can return `message`, `prompt` or `mode`, and have a two-minute backend budget. Custom HTTP APIs live at `/coddy/extensions/{id}/api/{path}` and require the enabled package digest. They accept request bodies up to 2 MiB and are machine APIs, not extension-hosted document surfaces: responses are forced to attachment disposition with `nosniff` and a sandboxing CSP so HTML or SVG cannot execute as Coddy-origin content, while fetch and other programmatic clients still read the bytes. `/coddy/modes` lists every mode, and `/coddy/extensions-events` provides backend and file-edit events over SSE.
+Other backend operations are `command.run`, `prompt.context`, `mention.search`, `mention.resolve`, `event.notify`, `extension.request` and `http.request`. Prompt context travels in the trailing ephemeral turn-context message, never in the cached system prompt or the stored user message. A resolved mention is persisted with the message like any other mention. Commands run only for input that starts with `/`, can return `message`, `prompt` or `mode`, and have a two-minute backend budget. Custom HTTP APIs live at `/coddy/extensions/{id}/api/{path}` and require the enabled package digest. They accept request bodies up to 128 MiB, with large bodies passed as blob handles, and can return bodies by handle as well. They remain machine APIs, not extension-hosted document surfaces: responses are forced to attachment disposition with `nosniff` and a sandboxing CSP so HTML or SVG cannot execute as Coddy-origin content, while fetch and other programmatic clients still read the bytes. `/coddy/modes` lists every mode, and `/coddy/extensions-events` provides backend and file-edit events over SSE.
 
 ### Backend host capabilities
 
@@ -723,7 +723,7 @@ The two backends of API v2 are written by hand in WAT. A backend on API 3 can co
 GOOS=wasip1 GOARCH=wasm CGO_ENABLED=0 go build -buildmode=c-shared -ldflags="-s -w" -o backend.wasm .
 ```
 
-Coddy gives such a module WASI preview 1 when it imports it, calls `_initialize` when it exports it, and, on API 3, sets its clock by the system clock. (The clock wazero provides by itself advances by one millisecond per reading, which suits a module that never looks at it.) The Go heap is the linear memory, so a buffer whose address goes to the host is an ordinary slice kept alive until the host is done with it; an arena carved out of low addresses overwrites the program's own data. A module with `encoding/json` is about 4.4 MB, which fits the 8 MiB archive once zipped and the 16 MiB expanded limit as it is.
+Coddy gives such a module WASI preview 1 when it imports it, calls `_initialize` when it exports it, and, on API 3, sets its clock by the system clock. (The clock wazero provides by itself advances by one millisecond per reading, which suits a module that never looks at it.) The Go heap is the linear memory, so a buffer whose address goes to the host is an ordinary slice kept alive until the host is done with it; an arena carved out of low addresses overwrites the program's own data. A module with `encoding/json` is about 4.4 MB, which fits the 32 MiB archive once zipped and the 64 MiB expanded limit as it is.
 
 What the module writes to its standard streams is kept, the last 4 KiB of it, and goes into the error when the module dies. A Go module prints a panic and its stack trace there, which is the only account of why it stopped.
 
@@ -764,6 +764,8 @@ A package that asks for API 2 may carry neither key: the store refuses it.
 | `body_handle` | Sends the content of a blob as the body instead of `base64`. |
 | `multipart` | Assembles a `multipart/form-data` body out of parts, each a blob (`handle`, with `filename` and `mime`) or a text `value` of at most 64 KiB. At most 16 parts. The host sets `Content-Type` with its own boundary and sends a `Content-Length`. |
 | `response_body` | `handle` writes the body of a successful answer into a new blob and answers with `handle` and `size` instead of `base64`. A failed answer stays inline, up to the 8 MiB of API 2. |
+| `json_body` | A JSON template. The host replaces declared `${NAME}` secrets and validates the result before sending. |
+| `json_blob` | `template` with one quoted `${BLOB_BASE64}` and `handle`. The host streams JSON around the blob's base64, up to 128 MiB, without buffering the file in guest memory. |
 
 An API 2 backend is read as before: none of these fields means anything to it.
 
@@ -778,6 +780,7 @@ A backend has 64 MiB of memory, and a messenger takes files of 250 MiB. A blob i
 | `blob.read` | `handle`, `offset`, `limit` of at most 2 MiB | `base64`, `size` |
 | `blob.stat` | `handle` | `handle`, `name`, `mime`, `size`, `attached` |
 | `blob.release` | `handle` | `ok` |
+| `blob.publish` | `handle`, optional `ttl_ms` up to one hour | `path`, `expires_at`: a short-lived public read capability under `/coddy/extensions/<id>/blobs/<token>` |
 
 A blob belongs to one package, and every instance of that package may use it: the one that downloaded an attachment and the one that later answers in the same conversation are two instances of one backend. One blob holds at most 512 MiB, one package 2 GiB in at most 64 blobs at a time, and a blob that no call touched for 24 hours is released with its file. The host refuses a write that would cross a cap before writing anything.
 
@@ -841,13 +844,23 @@ The host runs the turn without the Telnet path's 30-second limit and sends the r
 
 | Backend operation | Request and answer |
 | --- | --- |
-| `channel.send` | `conversation`, `key`, `text`, `format`, optional `reply_to`, and `first` / `last` for the pieces of one answer. Answer `{"ok":true,"message_key":"…"}`, or `{"ok":false,"error":{"code":"…","transient":true,"retry_after_ms":3000}}`. |
+| `channel.send` | `conversation`, `peer`, `key`, `text`, `format`, optional `reply_to`, and `first` / `last` for the pieces of one answer. Answer `{"ok":true,"message_key":"…"}`, or `{"ok":false,"error":{"code":"…","transient":true,"retry_after_ms":3000}}`. |
+| `channel.file` | `conversation`, `peer`, `key`, `handle`, `name`, `mime`, `kind`, `size`, optional `caption` and `reply_to`. The backend streams the blob to the platform. A transient file error is retried only with `"replayable":true`, which says repeating cannot duplicate the upload. |
+| `channel.edit` | `conversation`, `key`, `text` and `format`, idempotently changing an accepted message. |
+| `channel.typing` | `conversation` and `active`, without creating a message. |
+| `channel.ask` | An interactive permission or question with `kind`, `ask_id`, `text`, `options`, optional `custom`, `multiple` and `timeout_ms`. The host answers `channel.answer` when the user chooses or writes an answer. |
 | `channel.measure` | With `features.measure`, receives `text` and `format` and answers with `units`, the UTF-16 length after the backend rendered the text. Without it the host measures the source text itself. |
-| `channel.health` | Before a service start, answers `{"ok":true}`. As a host call during `channel.serve`, reports the host's `queue`, `last_delivery_at` and `errors`. |
+| `channel.health` | Before a service start, answers `{"ok":true}`. As a host call during `channel.serve`, reports the host's `queue`, `inbox`, `last_delivery_at` and `errors`. |
 
-The host cuts an answer to the measured limit, writes no faster than the declared rates, retries transient failures and uses the same `key` on every attempt. A transient failure after the retry budget parks each unsent piece under its own key in `<home>/extension-data/<extension>/channel-<channel>-outbox.json`. The outbox holds at most 50 answers for 24 hours and tries a parked answer at most five times. The acknowledgement of the incoming message has `"queued":true` when its answer is parked.
+`channel.deliver` may set `"async":true`, which returns `accepted` and `turn_id` before the turn runs. A bounded inbox executes it in the background and deduplicates retries of the callback. `channel.stop` cancels the active turn for `/stop` handling in an adapter. `channel.answer` applies only the answer from the same conversation and, when named, the same user; late or invalid answers do not erase the pending card. `permissions_surface` and `questions_surface` opt in to permission and question cards, `ask_timeout_ms` bounds the wait. Incoming `message.attachments` and `reply_to.attachments` are read as blobs, checked against the manifest limits before reading, saved with unique names, and images reach the model as `ImageParts`. Agent files are collected from tool-image assets, generated images and `share_file` artifacts, sent through `channel.file`, and a failed file produces a visible warning instead of silence.
 
-This increment carries text turns. A `channel.deliver` containing `message.attachments` receives the structured `attachments_unavailable` error; the blob and `net.fetch` transport above is available, but saving those handles as session prompt content is not yet wired. Permission prompts are still answered as cancelled and structured questions are still refused; `features.cards`, `features.edit` and `features.typing` reserve those later surfaces.
+`workspace` and `workspaces` are optional workspace promises for the whole channel or a specific group chat. When set, the directory must exist, and an existing session in a different directory is refused with both paths named. `webhook` declares generic `hmac-sha256` or `jwt-hs256` verification. The public endpoint is `POST /coddy/channels/<extension>/<channel>/webhook`; the host verifies the signature or JWT using the declared environment secret before invoking the backend. A bounded HTTP API of 128 MiB covers these callbacks, and `blob.publish` gives URL-based messengers a short-lived public read capability.
+
+The host cuts an answer to the measured limit, writes no faster than the declared rates, retries transient failures and uses the same `key` on every attempt. A transient failure after the retry budget parks each unsent piece under its own key in `<home>/extension-data/<extension>/channel-<channel>-outbox.json`; attachments have immutable snapshots beside it. The outbox holds at most 50 answers for 24 hours and tries a parked answer at most five times. The acknowledgement of the incoming message has `"queued":true` when its answer is parked.
+
+For mirroring, the channel remembers its session-to-chat binding and sends final answers started in the web UI or another surface once, after a short settling window, with its own idempotent key. `coddy serve --daemon` runs every channel under the existing dispatcher; `status`, `stop` and `restart` manage it, and the Linux systemd and Windows Service integrations use the same subsystem.
+
+The reusable Go SDK lives in `sdk/messenger`; independent example packages for MAX, Yandex Messenger, VK Teams, Viber, eXpress (Bot API and BotX), `express-botx` and Bitrix24 live in `examples/messenger-extensions`. Their adapters are separate WASM packages: adding or updating a messenger does not require a Coddy core change.
 
 ### Scopes of API 3
 
@@ -856,6 +869,7 @@ This increment carries text turns. A `channel.deliver` containing `message.attac
 | `channels.serve` | `time.now`, `time.sleep` and the `channel.health` host call; required by a messenger channel service. |
 | `channels.deliver` | `channel.deliver`: an incoming messenger message entering its Coddy session. Required by a messenger channel. |
 | `blobs` | The `blob.*` calls. |
+| `crypto.hmac` | HMAC-SHA256 with a declared environment secret and hex/base64 encodings. The key never enters the guest. |
 
 A package on API 1 or 2 that declares one of them is refused at installation, and a host call of API 3 is refused to a package on API 2 whatever scopes it holds. Every capability of API v2 - tools, modes, commands, mentions, events, schedules, prompt context and message transformation - works for a package on API 3 unchanged.
 

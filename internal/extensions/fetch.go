@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -26,9 +27,11 @@ const (
 	maxFetchBody = 4 << 20
 	// maxFetchParts and maxFetchMultipart cap a multipart body, and
 	// maxFetchField one text field of it.
-	maxFetchParts     = 16
-	maxFetchMultipart = maxBlobBytes * 2
-	maxFetchField     = 64 << 10
+	// maxFetchMultipart = maxBlobBytes * 2
+	maxExtensionJSONBlobBytes = int64(128 << 20)
+	maxFetchParts             = 16
+	maxFetchMultipart         = maxBlobBytes * 2
+	maxFetchField             = 64 << 10
 )
 
 // fetchRequest is the body of net.fetch. API 2 uses the first four fields.
@@ -39,6 +42,11 @@ type fetchRequest struct {
 	Method  string            `json:"method,omitempty"`
 	Headers map[string]string `json:"headers,omitempty"`
 	Base64  string            `json:"base64,omitempty"`
+	// JSONBody is a JSON template whose ${SECRET} references the host fills.
+	JSONBody string `json:"json_body,omitempty"`
+	// JSONBlob assembles a JSON template containing one quoted ${BLOB_BASE64}
+	// marker, streaming the blob's base64 without guest-memory buffering.
+	JSONBlob *fetchJSONBlob `json:"json_blob,omitempty"`
 	// BodyHandle is a blob whose content goes as the body.
 	BodyHandle string `json:"body_handle,omitempty"`
 	// Multipart assembles a multipart/form-data body out of blobs and short
@@ -49,6 +57,11 @@ type fetchRequest struct {
 	// ResponseBody is "handle" to have the body of a successful answer
 	// written into a new blob instead of base64 in the result.
 	ResponseBody string `json:"response_body,omitempty"`
+}
+
+type fetchJSONBlob struct {
+	Template string `json:"template"`
+	Handle   string `json:"handle"`
 }
 
 type fetchPart struct {
@@ -206,9 +219,28 @@ func (h *LocalHost) fetchRootPool(entry Entry) (*x509.CertPool, error) {
 // from both. The closer is nil unless the body reads files, and the content
 // type is set only when the host assembles the body and owns its boundary.
 func (p *fetchPolicy) requestBody(body *fetchRequest, payload []byte) (io.Reader, int64, io.Closer, string, error) {
+	alternatives := 0
+	for _, present := range []bool{len(body.Multipart) > 0, body.BodyHandle != "", body.Base64 != "", body.JSONBody != "", body.JSONBlob != nil} {
+		if present {
+			alternatives++
+		}
+	}
+	if alternatives > 1 {
+		return nil, 0, nil, "", invalidFetch("base64, body_handle, multipart, json_body and json_blob are alternatives")
+	}
 	switch {
-	case len(body.Multipart) > 0 && (body.BodyHandle != "" || body.Base64 != ""):
-		return nil, 0, nil, "", invalidFetch("multipart goes alone: neither base64 nor body_handle beside it")
+	case body.JSONBody != "":
+		template, err := p.substitute(body.JSONBody)
+		if err != nil || len(template) > maxFetchBody || !json.Valid([]byte(template)) {
+			return nil, 0, nil, "", invalidFetch("json_body must be valid JSON of at most 4 MiB")
+		}
+		return strings.NewReader(template), int64(len(template)), nil, "application/json", nil
+	case body.JSONBlob != nil:
+		stream, contentType, err := p.jsonBlobBody(body.JSONBlob)
+		if err != nil {
+			return nil, 0, nil, "", err
+		}
+		return stream, stream.size, stream, contentType, nil
 	case len(body.Multipart) > 0:
 		multipart, contentType, err := p.multipartBody(body.Multipart)
 		if err != nil {
@@ -229,6 +261,34 @@ func (p *fetchPolicy) requestBody(body *fetchRequest, payload []byte) (io.Reader
 		return reader, blob.Size(), reader, "", nil
 	}
 	return bytes.NewReader(payload), int64(len(payload)), nil, "", nil
+}
+
+const fetchBlobMarker = `"${BLOB_BASE64}"`
+
+func (p *fetchPolicy) jsonBlobBody(request *fetchJSONBlob) (*multipartBody, string, error) {
+	template, err := p.substitute(request.Template)
+	if err != nil || len(template) > maxFetchBody || !json.Valid([]byte(template)) || strings.Count(template, fetchBlobMarker) != 1 {
+		return nil, "", invalidFetch("json_blob.template must be valid JSON with one quoted ${BLOB_BASE64} marker")
+	}
+	blob, err := p.store.Lookup(p.owner, request.Handle)
+	if err != nil {
+		return nil, "", err
+	}
+	if blob.Size() > maxExtensionJSONBlobBytes {
+		return nil, "", errBlobTooLarge
+	}
+	prefix, suffix, _ := strings.Cut(template, fetchBlobMarker)
+	pipeReader, pipeWriter := io.Pipe()
+	reader := &blobReader{blob: blob, remaining: blob.Size()}
+	body := &multipartBody{Reader: io.MultiReader(strings.NewReader(prefix), strings.NewReader(`"`), pipeReader, strings.NewReader(`"`), strings.NewReader(suffix)), closers: []io.Closer{reader, pipeReader}}
+	body.size = int64(len(prefix)+len(suffix)) + 2 + (blob.Size()+2)/3*4
+	go func() {
+		encoder := base64.NewEncoder(base64.StdEncoding, pipeWriter)
+		_, copyErr := io.Copy(encoder, reader)
+		closeErr := encoder.Close()
+		_ = pipeWriter.CloseWithError(errors.Join(copyErr, closeErr))
+	}()
+	return body, "application/json", nil
 }
 
 // multipartBody is an assembled multipart/form-data body. Its size is known

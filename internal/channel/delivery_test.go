@@ -25,6 +25,7 @@ type fakePlatform struct {
 type fakeCall struct {
 	Operation string
 	Request   SendRequest
+	File      FileRequest
 }
 
 func (p *fakePlatform) Call(_ context.Context, operation string, payload any) (json.RawMessage, error) {
@@ -33,7 +34,9 @@ func (p *fakePlatform) Call(_ context.Context, operation string, payload any) (j
 	raw, _ := json.Marshal(payload)
 	var request SendRequest
 	_ = json.Unmarshal(raw, &request)
-	call := fakeCall{Operation: operation, Request: request}
+	var file FileRequest
+	_ = json.Unmarshal(raw, &file)
+	call := fakeCall{Operation: operation, Request: request, File: file}
 	p.mu.Lock()
 	p.calls = append(p.calls, call)
 	units, answer := p.units, p.answer

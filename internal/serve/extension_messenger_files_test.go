@@ -1,0 +1,77 @@
+package serve
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	channel "github.com/EvilFreelancer/coddy-agent/internal/channel"
+	"github.com/EvilFreelancer/coddy-agent/internal/config"
+	"github.com/EvilFreelancer/coddy-agent/internal/extensions"
+	"github.com/EvilFreelancer/coddy-agent/internal/session"
+)
+
+func TestPrepareAttachmentsReadsIncomingAndQuotedFiles(t *testing.T) {
+	root := t.TempDir()
+	store := extensions.BlobStoreForHome(root)
+	image, err := store.Create("max", "shot.png", "image/png")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := image.WriteAt([]byte("\x89PNG\r\n\x1a\n"), 0); err != nil {
+		t.Fatal(err)
+	}
+	document, err := store.Create("max", "report.pdf", "application/pdf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := document.WriteAt([]byte("%PDF-1.4"), 0); err != nil {
+		t.Fatal(err)
+	}
+	conversation := &extensionMessengerConversation{
+		runtime: &Runtime{Paths: config.Paths{Home: root, CWD: root}},
+		entry:   extensions.Entry{Manifest: extensions.Manifest{ID: "max"}},
+		channel: extensions.ChannelManifest{ID: "prod"},
+	}
+	state := &session.State{ID: "sess_ext_test", CWD: root, SessionDir: filepath.Join(root, "bundle")}
+	delivery := channel.Delivery{
+		Channel: "max/prod", TurnID: "turn_test",
+		Peer: channel.Peer{UserID: "u1"},
+		Message: channel.IncomingMessage{
+			Attachments: []channel.Attachment{{Kind: "image", Handle: image.Handle}},
+			ReplyTo:     &channel.MessageRef{Attachments: []channel.Attachment{{Kind: "document", Handle: document.Handle}}},
+		},
+	}
+	blocks, images, err := conversation.prepareAttachments(state, delivery)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(images) != 1 || images[0].Name != "shot.png" || len(blocks) != 1 || !strings.Contains(blocks[0].Text, "replied-to message") {
+		t.Fatalf("images %+v, blocks %+v", images, blocks)
+	}
+	files, err := filepath.Glob(filepath.Join(root, ".coddy", "messenger", channel.SessionID("max", "prod", delivery.Peer), "*"))
+	if err != nil || len(files) != 2 {
+		t.Fatalf("saved files %v, %v", files, err)
+	}
+}
+
+func TestWorkspacePromiseChecksExistingDirectory(t *testing.T) {
+	root := t.TempDir()
+	group := filepath.Join(root, "group")
+	if err := os.Mkdir(group, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	conversation := &extensionMessengerConversation{
+		runtime: &Runtime{Paths: config.Paths{CWD: root}},
+		channel: extensions.ChannelManifest{Workspaces: map[string]string{"g1": group}},
+	}
+	workspace, promised, err := conversation.workspaceFor(channel.Peer{ChatID: "g1", IsGroup: true})
+	if err != nil || !promised || workspace != group {
+		t.Fatalf("workspace %q, promised %v, err %v", workspace, promised, err)
+	}
+	conversation.channel.Workspaces["g1"] = filepath.Join(root, "missing")
+	if _, _, err := conversation.workspaceFor(channel.Peer{ChatID: "g1", IsGroup: true}); err == nil {
+		t.Fatal("a missing promised workspace was accepted")
+	}
+}

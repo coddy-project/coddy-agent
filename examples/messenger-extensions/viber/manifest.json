@@ -1,0 +1,19 @@
+{
+  "api": 3,
+  "id": "viber",
+  "name": "Viber",
+  "version": "0.1.0",
+  "description": "Rakuten Viber REST Bot API channel for Coddy",
+  "backend": {"type": "wazero", "entry": "backend.wasm", "abi": 1, "secret_env": ["VIBER_AUTH_TOKEN"]},
+  "permissions": ["channels.serve", "channels.deliver", "net.fetch", "blobs", "kv"],
+  "contributes": {
+    "channels": [{
+      "id": "main",
+      "driver": "messenger",
+      "settings": {"public_base_url": "https://bot.example.org"},
+      "features": {"files": true, "measure": true},
+      "webhook": {"algorithm": "hmac-sha256", "secret_env": "VIBER_AUTH_TOKEN", "signature_header": "X-Viber-Content-Signature"},
+      "limits": {"text_units": 6000, "document_bytes": 52428800, "video_bytes": 27262976, "audio_bytes": 52428800}
+    }]
+  }
+}

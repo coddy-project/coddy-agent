@@ -291,6 +291,45 @@
         "threshold"
       ]
     },
+    "extensions": {
+      "additionalProperties": false,
+      "description": "Operator-approved extension ZIP packages installed on startup.",
+      "properties": {
+        "packages": {
+          "default": [],
+          "description": "Extension ZIP paths, relative to the configuration file or absolute. Each is enabled by default; set enabled to false to install without enabling.",
+          "items": {
+            "additionalProperties": false,
+            "description": "An approved extension ZIP.",
+            "properties": {
+              "enabled": {
+                "default": true,
+                "description": "Enable the package after installation; omitted means true.",
+                "title": "Enabled",
+                "type": "boolean"
+              },
+              "path": {
+                "description": "Extension ZIP path, relative to the configuration file or absolute.",
+                "title": "Path",
+                "type": "string"
+              }
+            },
+            "title": "Package",
+            "type": "object",
+            "x-coddy-property-order": [
+              "path"
+            ]
+          },
+          "title": "Packages",
+          "type": "array"
+        }
+      },
+      "title": "Extension packages",
+      "type": "object",
+      "x-coddy-property-order": [
+        "packages"
+      ]
+    },
     "gateways": {
       "additionalProperties": false,
       "description": "Telegram and Pachca bots (require the gateway build tag, or gateway.telegram / gateway.pachca for one of them).",
@@ -2103,6 +2142,7 @@
     "skills",
     "subagents",
     "hooks",
+    "extensions",
     "scheduler",
     "gateways",
     "logger",

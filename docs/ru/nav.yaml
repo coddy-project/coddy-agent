@@ -238,6 +238,12 @@ pages:
     en:
       title: "Extensions"
       summary: "JavaScript UI and wazero backends, agent tools, custom modes, commands, mentions, host capabilities and binary assets."
+  features/messenger-extensions.md:
+    title: "Расширения мессенджеров"
+    summary: "Платформенно-независимый SDK, независимые WASM-каналы для Yandex, VK Teams, Viber, eXpress и Bitrix24, доставка файлов, webhooks и работа в фоне."
+    en:
+      title: "Messenger extensions"
+      summary: "Platform-neutral messenger SDK, independent WASM channels for Yandex, VK Teams, Viber, eXpress and Bitrix24, file delivery, webhooks and daemon operation."
   features/hooks.md:
     title: "Хуки"
     summary: "Хуки жизненного цикла в формате hooks.json из Claude Code, события, матчеры, данные на stdin, коды выхода и JSON-ответы, доверие к проекту."

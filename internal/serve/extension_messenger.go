@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"sync"
 	"sync/atomic"
 
 	"github.com/EvilFreelancer/coddy-agent/internal/acp"
@@ -48,7 +49,7 @@ func ServeExtensionMessengerChannels(ctx context.Context, runtime *Runtime, home
 		var runner *channel.Runner
 		runner, err = channel.NewRunner(channel.RunnerOptions{
 			Entry: entry, Channel: manifest, Platform: platform, BaseHost: baseHost,
-			Conversation: conversation, Outbox: outbox, Log: log,
+			Conversation: conversation, Outbox: outbox, Blobs: extensions.BlobStoreForHome(home), Log: log,
 			Ready: func() {
 				if ready.Add(1) == int64(len(bindings)) {
 					ReportReady(ctx)
@@ -60,6 +61,7 @@ func ServeExtensionMessengerChannels(ctx context.Context, runtime *Runtime, home
 					Payload: map[string]any{
 						"channel": entry.ID + "/" + manifest.ID, "driver": manifest.Driver,
 						"limits": manifest.Limits.Resolved(), "features": manifest.Features, "retry": manifest.Retry.Resolved(),
+						"settings": manifest.Settings,
 					},
 					Host: host, Output: extensionServiceOutput{log: log},
 				})
@@ -68,6 +70,11 @@ func ServeExtensionMessengerChannels(ctx context.Context, runtime *Runtime, home
 		if err != nil {
 			return err
 		}
+		conversation.runner = runner
+		withdrawMirror := runtime.AddTurnMirror(&extensionMessengerMirror{ctx: ctx, conversation: conversation, runner: runner})
+		defer withdrawMirror()
+		unregister := extensions.RegisterChannelHost(home, runner.Name(), runner.ChannelHost())
+		defer unregister()
 		runners = append(runners, runner)
 	}
 	return channel.Serve(ctx, runners, processLog)
@@ -94,23 +101,44 @@ type extensionMessengerConversation struct {
 	runtime *Runtime
 	entry   extensions.Entry
 	channel extensions.ChannelManifest
+	runner  *channel.Runner
+
+	bindingMu sync.RWMutex
+	bindings  map[string]messengerBinding
+	active    map[string]int
 }
 
 func (c *extensionMessengerConversation) Deliver(ctx context.Context, delivery channel.Delivery) (channel.Answer, error) {
-	if len(delivery.Message.Attachments) > 0 {
-		return channel.Answer{}, &extensions.HostCallError{Code: "attachments_unavailable", Message: "the messenger session adapter does not accept attachments yet"}
-	}
 	sessionID := channel.SessionID(c.entry.ID, c.channel.ID, delivery.Peer)
-	state, err := c.runtime.Mgr.EnsureHTTPSessionAs(ctx, sessionID, c.runtime.Paths.CWD, session.GatewayOrigin("extension-"+c.entry.ID))
+	cwd, promised, err := c.workspaceFor(delivery.Peer)
 	if err != nil {
 		return channel.Answer{}, err
 	}
-	sender := &extensionChannelSender{}
+	state, err := c.runtime.Mgr.EnsureHTTPSessionAs(ctx, sessionID, cwd, session.GatewayOrigin("extension-"+c.entry.ID))
+	if err != nil {
+		return channel.Answer{}, err
+	}
+	if promised && !session.SameWorkspacePath(state.CWD, cwd) {
+		return channel.Answer{}, fmt.Errorf("this conversation lives in %s, but the channel promises %s", state.CWD, cwd)
+	}
+	beforeMessages := len(state.GetMessages())
+	attachmentBlocks, imageParts, err := c.prepareAttachments(state, delivery)
+	if err != nil {
+		return channel.Answer{}, err
+	}
+	prompt := []acp.ContentBlock{{Type: acp.ContentTypeText, Text: delivery.Message.Text}}
+	prompt = append(prompt, attachmentBlocks...)
+	sender := &extensionMessengerSender{
+		extensionChannelSender: extensionChannelSender{}, sessionDir: state.GetPersistedSessionDir(),
+		conversation: c, delivery: delivery,
+	}
+	c.bind(sessionID, delivery.Peer, state)
+	c.enter(sessionID)
+	defer c.leave(sessionID)
 	mirrored, releaseMirror := c.runtime.MirrorTurn(sessionID, sender)
 	defer releaseMirror()
 	result, err := c.runtime.Mgr.HandleSessionPromptWithSender(ctx, acp.SessionPromptParams{
-		SessionID: sessionID,
-		Prompt:    []acp.ContentBlock{{Type: acp.ContentTypeText, Text: delivery.Message.Text}},
+		SessionID: sessionID, Prompt: prompt, ImageParts: imageParts,
 	}, mirrored, &session.PromptRunOpts{
 		SkipUsagePublish:    true,
 		StatisticsSource:    "extension-channel:" + c.entry.ID + "/" + c.channel.ID,
@@ -124,7 +152,16 @@ func (c *extensionMessengerConversation) Deliver(ctx context.Context, delivery c
 		}
 		answer += result.StopNotice
 	}
-	return channel.Answer{SessionID: state.GetID(), Text: answer, Format: "markdown"}, err
+	return channel.Answer{SessionID: state.GetID(), Text: answer, Format: "markdown", Attachments: sender.artifacts(state.GetMessages(), beforeMessages)}, err
+}
+
+func (c *extensionMessengerConversation) Stop(_ context.Context, delivery channel.Delivery) error {
+	if delivery.Channel != c.entry.ID+"/"+c.channel.ID {
+		return errors.New("channel.stop names another channel")
+	}
+	sessionID := channel.SessionID(c.entry.ID, c.channel.ID, delivery.Peer)
+	c.runtime.Mgr.HandleSessionCancel(acp.SessionCancelParams{SessionID: sessionID})
+	return nil
 }
 
 func extensionMessengerTurnContext(delivery channel.Delivery) string {

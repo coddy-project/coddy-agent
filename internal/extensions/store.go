@@ -24,8 +24,8 @@ import (
 	"github.com/EvilFreelancer/coddy-agent/internal/platform"
 )
 
-const MaxArchive = 8 << 20
-const maxExpanded = 16 << 20
+const MaxArchive = 32 << 20
+const maxExpanded = 64 << 20
 
 var ErrConflict = errors.New("extension already installed; remove it before installing another version")
 var ErrInvalid = errors.New("invalid extension")
@@ -71,6 +71,7 @@ var knownScopes = map[string]bool{
 	"channels.serve":        true,
 	"channels.deliver":      true,
 	"blobs":                 true,
+	"crypto.hmac":           true,
 }
 
 var locks sync.Map
@@ -142,7 +143,7 @@ func validPath(name string) bool {
 func parse(data []byte) (*bundle, error) {
 	bad := func(msg string) (*bundle, error) { return nil, fmt.Errorf("%w: %s", ErrInvalid, msg) }
 	if len(data) > MaxArchive {
-		return bad("ZIP exceeds 8 MiB")
+		return bad("ZIP exceeds 32 MiB")
 	}
 	z, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
 	if err != nil {
@@ -180,7 +181,7 @@ func parse(data []byte) (*bundle, error) {
 		}
 		total += len(body)
 		if total > maxExpanded {
-			return bad("expanded ZIP exceeds 16 MiB")
+			return bad("expanded ZIP exceeds 64 MiB")
 		}
 		b.files[name] = body
 	}

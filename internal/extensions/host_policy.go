@@ -36,8 +36,12 @@ var v3HostOperations = map[string]bool{
 	"blob.read":       true,
 	"blob.stat":       true,
 	"blob.release":    true,
+	"blob.publish":    true,
 	"channel.deliver": true,
+	"channel.answer":  true,
+	"channel.stop":    true,
 	"channel.health":  true,
+	"crypto.hmac":     true,
 }
 
 var hostOperationScopes = map[string]string{
@@ -72,8 +76,12 @@ var hostOperationScopes = map[string]string{
 	"blob.read":             "blobs",
 	"blob.stat":             "blobs",
 	"blob.release":          "blobs",
+	"blob.publish":          "blobs",
 	"channel.deliver":       "channels.deliver",
+	"channel.answer":        "channels.deliver",
+	"channel.stop":          "channels.deliver",
 	"channel.health":        "channels.serve",
+	"crypto.hmac":           "crypto.hmac",
 }
 
 func (e Entry) AllowsHostOperation(operation string) bool {

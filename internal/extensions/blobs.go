@@ -53,19 +53,21 @@ type Blob struct {
 	// agent made: releasing the handle leaves the file where it is.
 	Attached bool
 
-	store   *BlobStore
-	path    string
-	size    int64
-	touched time.Time
+	store    *BlobStore
+	path     string
+	size     int64
+	touched  time.Time
+	released bool
 }
 
 // BlobStore holds the live blobs of one Coddy home in this process.
 type BlobStore struct {
 	home string
 
-	mu    sync.Mutex
-	blobs map[string]*Blob
-	swept time.Time
+	mu      sync.Mutex
+	blobs   map[string]*Blob
+	tickets map[string]blobTicket
+	swept   time.Time
 }
 
 var blobStores sync.Map
@@ -77,7 +79,7 @@ func BlobStoreForHome(home string) *BlobStore {
 	if stored, ok := blobStores.Load(home); ok {
 		return stored.(*BlobStore)
 	}
-	store := &BlobStore{home: home, blobs: map[string]*Blob{}}
+	store := &BlobStore{home: home, blobs: map[string]*Blob{}, tickets: map[string]blobTicket{}}
 	actual, _ := blobStores.LoadOrStore(home, store)
 	return actual.(*BlobStore)
 }
@@ -166,6 +168,59 @@ func (s *BlobStore) Lookup(owner, handle string) (*Blob, error) {
 		_ = os.Chtimes(blob.path, now, now)
 	}
 	return blob, nil
+}
+
+type blobTicket struct {
+	owner     string
+	handle    string
+	path      string
+	expiresAt time.Time
+}
+
+// PublishedBlob is a short-lived public read capability. Path is relative to
+// the Coddy HTTP origin; the extension supplies the public origin itself.
+type PublishedBlob struct {
+	Path      string    `json:"path"`
+	ExpiresAt time.Time `json:"expires_at"`
+}
+
+// Publish creates a short-lived public read capability for a blob.
+func (s *BlobStore) Publish(owner, handle string, ttl time.Duration) (PublishedBlob, error) {
+	blob, err := s.Lookup(owner, handle)
+	if err != nil {
+		return PublishedBlob{}, err
+	}
+	if ttl <= 0 || ttl > time.Hour {
+		return PublishedBlob{}, errors.New("publication must last between 0 and 60 minutes")
+	}
+	token, err := randomHex(32)
+	if err != nil {
+		return PublishedBlob{}, err
+	}
+	expires := time.Now().Add(ttl)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.tickets[token] = blobTicket{owner: owner, handle: handle, path: blob.path, expiresAt: expires}
+	return PublishedBlob{Path: "/coddy/extensions/" + owner + "/blobs/" + token, ExpiresAt: expires}, nil
+}
+
+// Ticket resolves a publication token and expires it when its time is over.
+func (s *BlobStore) Ticket(token string) (owner, path string, expiresAt time.Time, err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	ticket, ok := s.tickets[token]
+	if !ok {
+		return "", "", time.Time{}, &HostCallError{Code: "not_found", Message: "unknown or expired blob publication"}
+	}
+	if time.Now().After(ticket.expiresAt) {
+		delete(s.tickets, token)
+		if blob := s.blobs[ticket.handle]; blob != nil && blob.released && !blob.Attached {
+			_ = os.Remove(ticket.path)
+			delete(s.blobs, ticket.handle)
+		}
+		return "", "", time.Time{}, &HostCallError{Code: "not_found", Message: "unknown or expired blob publication"}
+	}
+	return ticket.owner, ticket.path, ticket.expiresAt, nil
 }
 
 // Size is how many bytes the blob holds.
@@ -263,6 +318,16 @@ func (b *Blob) releaseLocked() error {
 	if b.Attached {
 		return nil
 	}
+	now := time.Now()
+	for token, ticket := range s.tickets {
+		if ticket.handle == b.Handle && now.Before(ticket.expiresAt) {
+			b.released = true
+			s.blobs[b.Handle] = b
+			return nil
+		}
+		delete(s.tickets, token)
+	}
+	b.released = true
 	err := os.Remove(b.path)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil

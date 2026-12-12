@@ -1,0 +1,18 @@
+{
+  "api": 3,
+  "id": "yandex-messenger",
+  "name": "Yandex Messenger",
+  "version": "0.1.0",
+  "description": "Yandex Messenger Bot API channel for Coddy",
+  "backend": {"type": "wazero", "entry": "backend.wasm", "abi": 1, "secret_env": ["YANDEX_OAUTH_TOKEN"]},
+  "permissions": ["channels.serve", "channels.deliver", "net.fetch", "blobs", "kv"],
+  "contributes": {
+    "channels": [{
+      "id": "main",
+      "driver": "messenger",
+      "settings": {"base_url": "https://botapi.messenger.yandex.net"},
+      "features": {"files": true, "typing": true, "measure": true},
+      "limits": {"text_units": 6000, "document_bytes": 134217728, "video_bytes": 134217728, "audio_bytes": 134217728}
+    }]
+  }
+}

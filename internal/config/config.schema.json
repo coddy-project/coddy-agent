@@ -6,6 +6,27 @@
   "type": "object",
   "additionalProperties": false,
   "properties": {
+    "extensions": {
+      "type": "object",
+      "title": "Extension packages",
+      "description": "Operator-approved extension ZIP packages installed on startup. A package is installed or enabled only for the exact digest named by this configuration; an existing different digest is never replaced automatically.",
+      "additionalProperties": false,
+      "properties": {
+        "packages": {
+          "type": "array",
+          "description": "Extension ZIP paths, relative to the configuration file or absolute. Each package is enabled by default; set enabled to false to install without enabling.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["path"],
+            "properties": {
+              "path": { "type": "string", "description": "Extension ZIP path." },
+              "enabled": { "type": ["boolean", "null"], "description": "Whether the package is enabled after installation; omitted means true." }
+            }
+          }
+        }
+      }
+    },
     "extension_values": {
       "type": "object",
       "title": "UI extension values",

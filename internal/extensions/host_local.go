@@ -70,8 +70,12 @@ func (h *LocalHost) Call(ctx context.Context, request HostRequest) (json.RawMess
 		return json.Marshal(map[string]any{"unix_ms": now.UnixMilli(), "iso": now.UTC().Format(time.RFC3339Nano)})
 	case "time.sleep":
 		return h.timeSleep(ctx, request.Data)
-	case "blob.create", "blob.write", "blob.read", "blob.stat", "blob.release":
+	case "blob.create", "blob.write", "blob.read", "blob.stat", "blob.release", "blob.publish":
 		return h.blobCall(request)
+	case "channel.deliver", "channel.answer", "channel.health", "channel.stop":
+		return ChannelHostBrokerForHome(h.Home).Call(ctx, request)
+	case "crypto.hmac":
+		return h.cryptoHMAC(ctx, request)
 	case "kv.get", "kv.put", "kv.delete":
 		return h.kv(request)
 	case "sessions.read":
@@ -661,6 +665,22 @@ func (h *LocalHost) blobCall(request HostRequest) (json.RawMessage, error) {
 		return json.Marshal(map[string]any{
 			"handle": blob.Handle, "name": blob.Name, "mime": blob.MIME, "size": blob.Size(), "attached": blob.Attached,
 		})
+	case "blob.publish":
+		var body struct {
+			Handle string `json:"handle"`
+			TTLMS  int    `json:"ttl_ms,omitempty"`
+		}
+		if err := json.Unmarshal(request.Data, &body); err != nil {
+			return nil, invalidFetch("blob.publish needs a handle")
+		}
+		if body.TTLMS == 0 {
+			body.TTLMS = 600000
+		}
+		published, err := store.Publish(request.Extension, body.Handle, time.Duration(body.TTLMS)*time.Millisecond)
+		if err != nil {
+			return nil, err
+		}
+		return json.Marshal(published)
 	default: // blob.release
 		var body struct {
 			Handle string `json:"handle"`
