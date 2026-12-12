@@ -56,11 +56,17 @@ fi
 for name in "${names[@]}"; do
   src="$dir/$name.html"
   out="$dir/$name.png"
+  chrome_src="file://$src"
+  chrome_out="$out"
+  if [[ -n "${MSYSTEM:-}" ]]; then
+    chrome_src="file://$(cygpath -m "$src")"
+    chrome_out="$(cygpath -w "$out")"
+  fi
   if [ ! -f "$src" ]; then
     echo "render-diagrams: no $src" >&2
     exit 1
   fi
-  dom="$(run_chrome --window-size=1600,1200 --dump-dom "file://$src")"
+  dom="$(run_chrome --window-size=1600,1200 --dump-dom "$chrome_src")"
   height="$(printf '%s' "$dom" | grep -o 'data-height="[0-9]*"' | head -n1 | grep -o '[0-9]*' || true)"
   width="$(printf '%s' "$dom" | grep -o -- '--width: *[0-9]*px' | head -n1 | grep -o '[0-9]*' || true)"
   width="${width:-1200}"
@@ -69,7 +75,7 @@ for name in "${names[@]}"; do
     exit 1
   fi
   run_chrome --window-size="$width,$height" --force-device-scale-factor="$scale" \
-    --default-background-color=ffffffff --screenshot="$out" "file://$src" >/dev/null
+    --default-background-color=ffffffff --screenshot="$chrome_out" "$chrome_src" >/dev/null
   if command -v optipng >/dev/null 2>&1; then
     optipng -quiet -o2 "$out"
   fi

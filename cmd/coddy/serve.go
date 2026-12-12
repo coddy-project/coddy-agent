@@ -684,6 +684,19 @@ func subsystems(rt *serve.Runtime, deps subsystemDeps) []serve.Subsystem {
 			},
 		},
 		{
+			Kind:          serve.KindChannelMessenger,
+			ConfigKey:     "extensions.contributes.channels",
+			Available:     true,
+			NeedsSessions: true,
+			Enabled:       func(c *config.Config) bool { return extensions.MessengerChannelsEnabled(c.Paths.Home) },
+			Fingerprint:   func(c *config.Config) string { return extensions.MessengerChannelsFingerprint(c.Paths.Home) },
+			Address:       func(c *config.Config) string { return extensions.MessengerChannelsAddress(c.Paths.Home) },
+			ManualReady:   true,
+			Run: func(ctx context.Context, cfg *config.Config) error {
+				return serve.ServeExtensionMessengerChannels(ctx, rt, cfg.Paths.Home)
+			},
+		},
+		{
 			Kind:        serve.KindSwarm,
 			ConfigKey:   "swarm.enable",
 			BuildTag:    "swarm",
@@ -909,6 +922,8 @@ func printServeBanner(w io.Writer, cfg *config.Config, enabled []serve.Subsystem
 			_, _ = fmt.Fprintf(w, "  gateway     pachca\n")
 		case serve.KindGatewayExtensions:
 			_, _ = fmt.Fprintf(w, "  gateway     extensions (%s)\n", extensions.ChannelsAddress(cfg.Paths.Home))
+		case serve.KindChannelMessenger:
+			_, _ = fmt.Fprintf(w, "  channel     messengers (%s)\n", extensions.MessengerChannelsAddress(cfg.Paths.Home))
 		case serve.KindScheduler:
 			_, _ = fmt.Fprintf(w, "  scheduler   %s\n", cfg.SchedulerUserDir())
 		case serve.KindBrowser:

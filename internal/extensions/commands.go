@@ -12,7 +12,7 @@ func ListCommands(home string) []CommandManifest {
 		return out
 	}
 	for _, entry := range entries {
-		if entry.Enabled && entry.API == 2 {
+		if entry.Enabled && entry.API >= 2 {
 			out = append(out, entry.Contributes.Commands...)
 		}
 	}
@@ -26,7 +26,7 @@ func FindCommand(home, name string) (Entry, bool) {
 		return Entry{}, false
 	}
 	for _, entry := range entries {
-		if !entry.Enabled || entry.API != 2 {
+		if !entry.Enabled || entry.API < 2 {
 			continue
 		}
 		for _, command := range entry.Contributes.Commands {

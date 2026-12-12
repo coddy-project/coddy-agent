@@ -5,11 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"path/filepath"
 	"sync"
 
 	"github.com/tetratelabs/wazero"
 	"github.com/tetratelabs/wazero/api"
+	"github.com/tetratelabs/wazero/imports/wasi_snapshot_preview1"
 )
 
 const (
@@ -17,6 +19,19 @@ const (
 	maxWASMResponse = 8 << 20
 	wasmMemoryPages = 1024
 )
+
+// wasiModule is the name WASI preview 1 is imported under.
+const wasiModule = "wasi_snapshot_preview1"
+
+// maxGuestLog is how much of what a guest wrote to its standard streams the
+// host keeps to say why a module died.
+const maxGuestLog = 4 << 10
+
+// runnableBackend reports whether the runtime may call entry's backend: a
+// wazero module on ABI 1, on an API this Coddy speaks.
+func runnableBackend(entry Entry) bool {
+	return supportedAPI(entry.API) && entry.API >= 2 && entry.Backend.Type == "wazero" && entry.Backend.ABI == 1
+}
 
 type HostRequest struct {
 	Extension string          `json:"extension"`
@@ -65,7 +80,14 @@ type Runtime struct {
 	store *Store
 	cache wazero.CompilationCache
 
+	// compileMu serializes compilation over the shared cache directory.
 	compileMu sync.Mutex
+
+	// loadMu serializes loading a backend; mu guards guests and closed.
+	loadMu sync.Mutex
+	mu     sync.Mutex
+	guests map[string]*guest
+	closed bool
 }
 
 var runtimes sync.Map
@@ -101,11 +123,22 @@ func (r *Runtime) Close(ctx context.Context) error {
 	if r == nil || r.cache == nil {
 		return nil
 	}
+	r.mu.Lock()
+	r.closed = true
+	guests := r.guests
+	r.guests = nil
+	r.mu.Unlock()
+	// A guest closes by itself once its calls in flight return, which a
+	// running service may hold up to its restart: closing a runtime under a
+	// live call would end that call with an error.
+	for _, g := range guests {
+		go g.closeWhenIdle()
+	}
 	return r.cache.Close(ctx)
 }
 
 func (r *Runtime) Invoke(ctx context.Context, entry Entry, operation string, payload any, host Host) (json.RawMessage, error) {
-	if entry.API != 2 || entry.Backend.Type != "wazero" || entry.Backend.ABI != 1 {
+	if !runnableBackend(entry) {
 		return nil, fmt.Errorf("extension %s has no supported WASM backend", entry.ID)
 	}
 	input, err := json.Marshal(payload)
@@ -120,7 +153,7 @@ func (r *Runtime) Invoke(ctx context.Context, entry Entry, operation string, pay
 }
 
 func (r *Runtime) InvokeSession(ctx context.Context, entry Entry, operation string, session SessionContext, payload any, host Host) (json.RawMessage, error) {
-	if entry.API != 2 || entry.Backend.Type != "wazero" || entry.Backend.ABI != 1 {
+	if !runnableBackend(entry) {
 		return nil, fmt.Errorf("extension %s has no supported WASM backend", entry.ID)
 	}
 	input, err := json.Marshal(payload)
@@ -138,6 +171,9 @@ func (r *Runtime) invokeBytes(ctx context.Context, entry Entry, operation string
 	if len(request) > maxWASMRequest {
 		return nil, fmt.Errorf("WASM request exceeds 4 MiB")
 	}
+	if entry.API >= 3 {
+		return r.invokeGuest(ctx, entry, operation, request, host)
+	}
 	wasm, err := r.store.EnabledAsset(entry.ID, entry.SHA256, entry.Backend.Entry)
 	if err != nil {
 		return nil, err
@@ -154,24 +190,124 @@ func (r *Runtime) invokeBytes(ctx context.Context, entry Entry, operation string
 		WithFunc(call.hostCall).Export("host_call").Instantiate(ctx); err != nil {
 		return nil, fmt.Errorf("instantiate WASM host: %w", err)
 	}
+	compiled, err := r.compileGuest(ctx, runtime, entry, wasm)
+	if err != nil {
+		return nil, err
+	}
+	log := &guestLog{}
+	module, err := instantiateGuest(ctx, runtime, entry, compiled, "", log)
+	if err != nil {
+		return nil, fmt.Errorf("instantiate extension %s: %w", entry.ID, err)
+	}
+	response, err := call.invokeGuest(ctx, module, request)
+	return guestResponse(entry, response, err, log)
+}
+
+// compileGuest compiles the backend of entry in runtime and gives the runtime
+// WASI preview 1 when the module imports it.
+func (r *Runtime) compileGuest(ctx context.Context, runtime wazero.Runtime, entry Entry, wasm []byte) (wazero.CompiledModule, error) {
 	r.compileMu.Lock()
 	compiled, err := runtime.CompileModule(ctx, wasm)
 	r.compileMu.Unlock()
 	if err != nil {
 		return nil, fmt.Errorf("compile extension %s: %w", entry.ID, err)
 	}
-	module, err := runtime.InstantiateModule(ctx, compiled, wazero.NewModuleConfig().WithName(""))
-	if err != nil {
+	if err := provideWASI(ctx, runtime, compiled); err != nil {
 		return nil, fmt.Errorf("instantiate extension %s: %w", entry.ID, err)
 	}
-	response, err := call.invokeGuest(ctx, module, request)
+	return compiled, nil
+}
+
+// provideWASI gives a runtime WASI preview 1 when the compiled module imports
+// it. A module built from a real toolchain does; the hand-written fixtures
+// import nothing but the host call. Once per runtime: wazero refuses a second
+// host module of that name.
+func provideWASI(ctx context.Context, runtime wazero.Runtime, compiled wazero.CompiledModule) error {
+	if !importsModule(compiled, wasiModule) {
+		return nil
+	}
+	if _, err := wasi_snapshot_preview1.Instantiate(ctx, runtime); err != nil {
+		return fmt.Errorf("instantiate WASI: %w", err)
+	}
+	return nil
+}
+
+// instantiateGuest instantiates a compiled backend with what its API needs. A
+// backend on API 3 gets the system clocks: wazero's are fake by default and
+// advance by a millisecond on every reading, so time would barely pass for the
+// guest. What the guest writes to its standard streams through WASI goes to
+// log, which may be nil.
+func instantiateGuest(ctx context.Context, runtime wazero.Runtime, entry Entry, compiled wazero.CompiledModule, name string, log io.Writer) (api.Module, error) {
+	config := wazero.NewModuleConfig().WithName(name).WithStdout(log).WithStderr(log)
+	if entry.API >= 3 {
+		config = config.WithSysWalltime().WithSysNanotime()
+	}
+	return runtime.InstantiateModule(ctx, compiled, config)
+}
+
+// initializeGuest runs _initialize when the module exports it. A reactor,
+// such as a Go program built for wasip1, starts its runtime there and refuses
+// to work without it.
+func initializeGuest(ctx context.Context, module api.Module) error {
+	initialize := module.ExportedFunction("_initialize")
+	if initialize == nil {
+		return nil
+	}
+	if _, err := initialize.Call(ctx); err != nil {
+		_ = module.Close(context.Background())
+		return fmt.Errorf("initialize: %w", err)
+	}
+	return nil
+}
+
+// guestResponse is the one way a guest's answer leaves the runtime: a JSON
+// document, or an error that carries what the guest printed before it died.
+func guestResponse(entry Entry, response []byte, err error, log *guestLog) (json.RawMessage, error) {
 	if err != nil {
+		if output := log.tail(); output != "" {
+			return nil, fmt.Errorf("call extension %s: %w; guest output: %s", entry.ID, err, output)
+		}
 		return nil, fmt.Errorf("call extension %s: %w", entry.ID, err)
 	}
 	if !json.Valid(response) {
 		return nil, fmt.Errorf("extension %s returned invalid JSON", entry.ID)
 	}
 	return json.RawMessage(response), nil
+}
+
+// guestLog keeps the last of what a guest wrote to its standard streams. A Go
+// guest prints a panic and its stack trace there before it exits, and without
+// this tail the host could say only that the module died with an exit code.
+type guestLog struct {
+	mu   sync.Mutex
+	data []byte
+}
+
+func (l *guestLog) Write(data []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.data = append(l.data, data...)
+	if len(l.data) > maxGuestLog {
+		l.data = append(l.data[:0], l.data[len(l.data)-maxGuestLog:]...)
+	}
+	return len(data), nil
+}
+
+func (l *guestLog) tail() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return string(l.data)
+}
+
+// importsModule reports whether the compiled module imports a function from
+// the named module.
+func importsModule(compiled wazero.CompiledModule, name string) bool {
+	for _, imported := range compiled.ImportedFunctions() {
+		if module, _, isImport := imported.Import(); isImport && module == name {
+			return true
+		}
+	}
+	return false
 }
 
 type wasmCall struct {
@@ -235,9 +371,15 @@ func (c *wasmCall) invokeGuest(ctx context.Context, module api.Module, request [
 }
 
 func (c *wasmCall) hostCall(ctx context.Context, module api.Module, ptr, size uint32) uint64 {
+	return writeHostResponse(ctx, module, c.answer(ctx, module, ptr, size))
+}
+
+// answer is the host call without its delivery into the guest.
+func (c *wasmCall) answer(ctx context.Context, module api.Module, ptr, size uint32) HostResponse {
 	response := HostResponse{}
 	if module == nil || module.Memory() == nil {
-		return 0
+		response.Error = &HostError{Code: "unavailable", Message: "guest memory is unavailable"}
+		return response
 	}
 	if size > maxWASMRequest {
 		response.Error = &HostError{Code: "request_too_large", Message: "host request exceeds 4 MiB"}
@@ -260,19 +402,59 @@ func (c *wasmCall) hostCall(ctx context.Context, module api.Module, ptr, size ui
 			if request.SessionID == "" {
 				request.SessionID = c.session.ID
 			}
-			result, err := c.host.Call(ctx, request)
+			result, err := c.host.Call(withCallingEntry(ctx, c.entry), request)
 			if err != nil {
-				response.Error = &HostError{Code: "host_error", Message: err.Error()}
+				response.Error = hostCallError(err)
 			} else {
 				response.Data = result
 			}
 		}
 	}
+	return response
+}
+
+// HostCallError is why the host refused or failed a call, with a code a guest
+// can branch on. The message is for a person. Any other error reaches the
+// guest as host_error.
+type HostCallError struct {
+	Code    string
+	Message string
+}
+
+func (e *HostCallError) Error() string { return e.Code + ": " + e.Message }
+
+func hostCallError(err error) *HostError {
+	var refused *HostCallError
+	if errors.As(err, &refused) {
+		return &HostError{Code: refused.Code, Message: refused.Message}
+	}
+	return &HostError{Code: "host_error", Message: err.Error()}
+}
+
+// callingEntryKey carries the package a host call was made from to the host.
+// The request names only the extension id, and what a call may do depends on
+// the API of the package it was made from.
+type callingEntryKey struct{}
+
+func withCallingEntry(ctx context.Context, entry Entry) context.Context {
+	return context.WithValue(ctx, callingEntryKey{}, entry)
+}
+
+// callingEntry is the package the host call being served was made from.
+func callingEntry(ctx context.Context) (Entry, bool) {
+	entry, ok := ctx.Value(callingEntryKey{}).(Entry)
+	return entry, ok
+}
+
+// writeHostResponse hands a host response to the guest through its allocator,
+// as a pointer and a size packed into one value. Zero is a host that has
+// nothing to hand over.
+func writeHostResponse(ctx context.Context, module api.Module, response HostResponse) uint64 {
 	encoded, err := json.Marshal(response)
 	if err != nil {
 		encoded = []byte(`{"error":{"code":"internal","message":"cannot encode host response"}}`)
 	}
-	ptr, err = writeWASM(ctx, module, encoded)
+	ptr, err := writeWASM(ctx, module, encoded)
 	if err != nil {
 		return 0
 	}

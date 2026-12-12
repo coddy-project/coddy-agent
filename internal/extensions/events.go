@@ -137,7 +137,7 @@ func (r *Runtime) DispatchEvent(ctx context.Context, home string, event Event) {
 		return
 	}
 	for _, entry := range entries {
-		if !entry.Enabled || entry.API != 2 || entry.Backend.Type == "" {
+		if !entry.Enabled || !entry.HasBackend() {
 			continue
 		}
 		subscribed := false

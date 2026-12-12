@@ -154,6 +154,11 @@
     "output": 0.48,
     "cached": 0.0024
   },
+  "deepseek-v4.1-flash-fast": {
+    "input": 0.3,
+    "output": 1.2,
+    "cached": 0.006
+  },
   "deepseek-v4.1-flash-free": {
     "input": 0,
     "output": 0,
@@ -502,6 +507,11 @@
     "input": 2,
     "output": 10,
     "cached": 0.1
+  },
+  "gpt-6.3-astra": {
+    "input": 8,
+    "output": 40,
+    "cached": 0.4
   },
   "gpt-daybreak-blue-latest": {
     "input": 5,

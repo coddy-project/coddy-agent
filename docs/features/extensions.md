@@ -566,7 +566,7 @@ python -m zipfile -c stream-tools.zip manifest.json main.js
 
 ## Extensions API v2
 
-API v2 adds server-side WASM backends, agent tools, custom modes, commands, mention providers and turn context. A package may be manifest-only, UI-only, backend-only or combine both sides. API 1 packages keep the existing browser behavior. A package with `api` 3 or higher is refused at installation with an unsupported-version error.
+API v2 adds server-side WASM backends, agent tools, custom modes, commands, mention providers and turn context. A package may be manifest-only, UI-only, backend-only or combine both sides. API 1 packages keep the existing browser behavior. A package on API 3 has all of this as well, plus what the next section adds; a package with `api` 4 or higher is refused at installation with an unsupported-version error.
 
 ![Extensions v2 package, backend runtime and browser WebAssembly paths](../assets/diagrams/extensions-v2.png)
 
@@ -710,6 +710,154 @@ export async function activate(coddy) {
 
 No manifest key is needed for a frontend `.wasm` file. The complete `wasm-ui` example is under [`wasm-ui`](https://github.com/coddy-project/coddy-extentions/tree/main/wasm-ui); `wasm-backend` and the manifest-only `debug-mode` show the other package forms.
 
+
+## Extensions API v3
+
+API v3 is API v2 plus what a backend needs to carry a conversation between Coddy and a messenger: a backend that stays loaded while it is called many times a second, a network policy whose secrets never enter the module, file bodies that stay outside the module's memory, and a clock. It is opt-in. A package asks for it with `"api": 3`, a package with `api` 4 or higher is refused at installation, and packages on API 1 and 2 run as before.
+
+### A module built by a toolchain
+
+The two backends of API v2 are written by hand in WAT. A backend on API 3 can come out of a real toolchain, and Go needs nothing beyond its standard library: a reactor built for `wasip1` exports `coddy_alloc` and `coddy_invoke` with `//go:wasmexport` and imports `coddy.host_call` with `//go:wasmimport`.
+
+```bash
+GOOS=wasip1 GOARCH=wasm CGO_ENABLED=0 go build -buildmode=c-shared -ldflags="-s -w" -o backend.wasm .
+```
+
+Coddy gives such a module WASI preview 1 when it imports it, calls `_initialize` when it exports it, and, on API 3, sets its clock by the system clock. (The clock wazero provides by itself advances by one millisecond per reading, which suits a module that never looks at it.) The Go heap is the linear memory, so a buffer whose address goes to the host is an ordinary slice kept alive until the host is done with it; an arena carved out of low addresses overwrites the program's own data. A module with `encoding/json` is about 4.4 MB, which fits the 8 MiB archive once zipped and the 16 MiB expanded limit as it is.
+
+What the module writes to its standard streams is kept, the last 4 KiB of it, and goes into the error when the module dies. A Go module prints a panic and its stack trace there, which is the only account of why it stopped.
+
+### One loaded backend, an instance per call
+
+API 2 compiles the module and builds a wazero runtime for every call. For the small modules API v2 was written for that costs a few hundred microseconds; for a module of a real toolchain it is tens of milliseconds, and a backend that streams a turn into a messenger is called many times a second. On API 3 Coddy loads a backend once: one runtime, one compiled module, and an instance for every call. Measured on the Go module above, a call that builds its own runtime took about 68 ms and an instance of a loaded backend under 4 ms.
+
+Nothing a call leaves in its instance is there for the next call: state that must outlive a call goes through `kv`. A call that dies, by a panic or a timeout, closes its instance alone and the backend keeps serving. When the package is replaced, the first call that comes with the new digest loads the new backend, and the old one closes once the calls in flight return. Every instance has the 64 MiB memory limit of API 2.
+
+### Network policy and secrets
+
+`backend.net` and `backend.secret_env` are what API 3 adds to the backend block:
+
+```json
+"backend": {
+  "type": "wazero", "entry": "backend.wasm", "abi": 1,
+  "net": { "hosts": ["platform-api2.max.ru"], "proxy": "inherit", "ca_file": "ca.pem" },
+  "secret_env": ["MAX_BOT_TOKEN"]
+}
+```
+
+| Key | What it does |
+| --- | --- |
+| `net.hosts` | When it names any host, `net.fetch` reaches only those: exact names, `*.example.org` for a domain with its subdomains, each with an optional port. At most 32. Without it every host is allowed, as on API 2. |
+| `net.proxy` | `inherit` sends the requests of the backend through the proxy the Coddy process reads from `HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY`. Empty and `none` connect directly, as on API 2. |
+| `net.ca_file` | A PEM bundle inside the package. Its certificates join the system roots for the requests of this backend only. |
+| `secret_env` | Up to 16 names of environment variables. Where a request names one as `${NAME}`, in a header value or in the URL, the host puts the value in. |
+
+The value of a secret never enters the module. The host puts it in when the request is made and removes it from error messages and response headers before they reach the backend; a body is the platform's answer and goes to the backend as it came. A name in `secret_env` that is not set fails the request with `secret_unset` before anything is sent, and a `${NAME}` the package does not declare stays as written. Coddy reads `<home>/.env` when it starts and sets the variables that are not set yet, so a token can live there.
+
+A package that asks for API 2 may carry neither key: the store refuses it.
+
+### Requests of `net.fetch` on API 3
+
+| Field | What it does |
+| --- | --- |
+| `timeout_ms` | Bounds the whole request, from 1000 to 120000. Zero and an absent field are the 30 seconds of API 2; a long poll holds a connection for about half a minute. |
+| `body_handle` | Sends the content of a blob as the body instead of `base64`. |
+| `multipart` | Assembles a `multipart/form-data` body out of parts, each a blob (`handle`, with `filename` and `mime`) or a text `value` of at most 64 KiB. At most 16 parts. The host sets `Content-Type` with its own boundary and sends a `Content-Length`. |
+| `response_body` | `handle` writes the body of a successful answer into a new blob and answers with `handle` and `size` instead of `base64`. A failed answer stays inline, up to the 8 MiB of API 2. |
+
+An API 2 backend is read as before: none of these fields means anything to it.
+
+### Bodies by handle
+
+A backend has 64 MiB of memory, and a messenger takes files of 250 MiB. A blob is a file the host keeps for the backend under `<home>/extension-data/<id>/blobs/`; the backend knows it by a handle, `blob_` followed by 32 hex digits, and never by a path.
+
+| Host call | Request | Answer |
+| --- | --- | --- |
+| `blob.create` | `name`, `mime` | `handle`, `max_bytes` |
+| `blob.write` | `handle`, `offset`, `base64` of at most 2 MiB | `size` |
+| `blob.read` | `handle`, `offset`, `limit` of at most 2 MiB | `base64`, `size` |
+| `blob.stat` | `handle` | `handle`, `name`, `mime`, `size`, `attached` |
+| `blob.release` | `handle` | `ok` |
+
+A blob belongs to one package, and every instance of that package may use it: the one that downloaded an attachment and the one that later answers in the same conversation are two instances of one backend. One blob holds at most 512 MiB, one package 2 GiB in at most 64 blobs at a time, and a blob that no call touched for 24 hours is released with its file. The host refuses a write that would cross a cap before writing anything.
+
+The scope is `blobs`.
+
+### Time
+
+| Host call | Request | Answer |
+| --- | --- | --- |
+| `time.now` | none | `unix_ms`, `iso` |
+| `time.sleep` | `ms`, at most 600000 | `cancelled` |
+
+A module on API 3 has the system clock and can sleep by itself, but wazero runs an instance on one thread, so a module that sleeps on its own clock spends that time on the processor. `time.sleep` waits on a timer of the host instead.
+
+### Messenger channels
+
+API 3 adds the `messenger` channel driver for a backend that connects out to a chat platform and stays in a long `channel.serve` call. The loopback Telnet driver is unchanged. A minimal manifest is:
+
+![Messenger extension lifecycle and delivery through the shared session manager](../assets/diagrams/extensions-v3-messenger.png)
+
+```json
+{
+  "api": 3,
+  "id": "max",
+  "name": "MAX",
+  "version": "1",
+  "backend": {"type": "wazero", "entry": "backend.wasm", "abi": 1},
+  "permissions": ["channels.serve", "channels.deliver", "net.fetch", "blobs"],
+  "contributes": {
+    "channels": [{
+      "id": "prod",
+      "driver": "messenger",
+      "features": {"measure": true},
+      "limits": {"text_units": 4000, "writes_per_second": 2, "requests_per_second": 30},
+      "retry": {"text_ms": [2000, 4000, 8000]}
+    }]
+  }
+}
+```
+
+Both channel scopes are required. A messenger has no `listen` address: it makes outbound requests through `net.fetch`, subject to `backend.net`. `coddy serve` runs each enabled contribution as a separate `channel.messenger` subsystem. Before every start it invokes `channel.health` on the backend and requires `{"ok":true}`. It then drains the persistent outbox and starts `channel.serve`. If that call fails or returns while its context is live, the host waits five seconds and starts it again; a new call never overlaps the previous one. Cancelling the subsystem stops the call.
+
+The payload of `channel.serve` contains `channel` (`max/prod` in the example), `driver`, and the resolved `limits`, `features` and `retry`. Defaults for limits are 4000 UTF-16 units, two writes per second per conversation and 30 backend calls per second. Default attachment limits are 50 MiB for a document, 250 MiB for video and 256 MiB for audio. Default text retries wait 2, 4 and 8 seconds.
+
+The backend delivers an incoming message with a host call:
+
+```json
+{
+  "operation": "channel.deliver",
+  "data": {
+    "channel": "max/prod",
+    "peer": {"user_id": "19527334", "display": "Vladimir", "is_admin": true},
+    "message": {"key": "mid.1", "text": "hello", "reply_to": {"key": "mid.0", "text": "earlier text"}}
+  }
+}
+```
+
+A group also carries `peer.chat_id` and `"is_group":true`. The host answers with `turn_id`, `session_id` and `queued`. `turn_id` is stable for the channel, conversation and message key. Among the 256 most recent deliveries of a live runner, a repeated or concurrent delivery of the same key shares the first turn and does not send its answer twice. A direct chat maps to one stable Coddy session per user; a group maps to one per `chat_id`. Sender display name, IDs, group status and admin status are passed to the model as untrusted turn context. In particular, `is_admin` does not grant host permissions.
+
+The host runs the turn without the Telnet path's 30-second limit and sends the resulting answer back through backend operations:
+
+| Backend operation | Request and answer |
+| --- | --- |
+| `channel.send` | `conversation`, `key`, `text`, `format`, optional `reply_to`, and `first` / `last` for the pieces of one answer. Answer `{"ok":true,"message_key":"…"}`, or `{"ok":false,"error":{"code":"…","transient":true,"retry_after_ms":3000}}`. |
+| `channel.measure` | With `features.measure`, receives `text` and `format` and answers with `units`, the UTF-16 length after the backend rendered the text. Without it the host measures the source text itself. |
+| `channel.health` | Before a service start, answers `{"ok":true}`. As a host call during `channel.serve`, reports the host's `queue`, `last_delivery_at` and `errors`. |
+
+The host cuts an answer to the measured limit, writes no faster than the declared rates, retries transient failures and uses the same `key` on every attempt. A transient failure after the retry budget parks each unsent piece under its own key in `<home>/extension-data/<extension>/channel-<channel>-outbox.json`. The outbox holds at most 50 answers for 24 hours and tries a parked answer at most five times. The acknowledgement of the incoming message has `"queued":true` when its answer is parked.
+
+This increment carries text turns. A `channel.deliver` containing `message.attachments` receives the structured `attachments_unavailable` error; the blob and `net.fetch` transport above is available, but saving those handles as session prompt content is not yet wired. Permission prompts are still answered as cancelled and structured questions are still refused; `features.cards`, `features.edit` and `features.typing` reserve those later surfaces.
+
+### Scopes of API 3
+
+| Scope | Grants |
+| --- | --- |
+| `channels.serve` | `time.now`, `time.sleep` and the `channel.health` host call; required by a messenger channel service. |
+| `channels.deliver` | `channel.deliver`: an incoming messenger message entering its Coddy session. Required by a messenger channel. |
+| `blobs` | The `blob.*` calls. |
+
+A package on API 1 or 2 that declares one of them is refused at installation, and a host call of API 3 is refused to a package on API 2 whatever scopes it holds. Every capability of API v2 - tools, modes, commands, mentions, events, schedules, prompt context and message transformation - works for a package on API 3 unchanged.
 
 ## Gaps for alternative interfaces
 

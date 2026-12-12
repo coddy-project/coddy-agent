@@ -26,6 +26,20 @@ func operationInUses(operation string, uses []string) bool {
 	return false
 }
 
+// v3HostOperations need an API 3 package: they are the capabilities that
+// version added, whatever scope they map to.
+var v3HostOperations = map[string]bool{
+	"time.now":        true,
+	"time.sleep":      true,
+	"blob.create":     true,
+	"blob.write":      true,
+	"blob.read":       true,
+	"blob.stat":       true,
+	"blob.release":    true,
+	"channel.deliver": true,
+	"channel.health":  true,
+}
+
 var hostOperationScopes = map[string]string{
 	"kv.get":                "kv",
 	"kv.put":                "kv",
@@ -51,11 +65,20 @@ var hostOperationScopes = map[string]string{
 	"llm.models":            "llm.complete",
 	"ide.action":            "ide.actions",
 	"config.read":           "config.read",
+	"time.now":              "channels.serve",
+	"time.sleep":            "channels.serve",
+	"blob.create":           "blobs",
+	"blob.write":            "blobs",
+	"blob.read":             "blobs",
+	"blob.stat":             "blobs",
+	"blob.release":          "blobs",
+	"channel.deliver":       "channels.deliver",
+	"channel.health":        "channels.serve",
 }
 
 func (e Entry) AllowsHostOperation(operation string) bool {
 	scope, ok := hostOperationScopes[operation]
-	if !ok {
+	if !ok || v3HostOperations[operation] && e.API < 3 {
 		return false
 	}
 	for _, granted := range e.Permissions {

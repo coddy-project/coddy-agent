@@ -22,7 +22,7 @@ func (a *Agent) extensionPromptContext(ctx context.Context, mode string) []strin
 	var sections []string
 	for _, entry := range entries {
 		declaration := entry.Contributes.PromptContext
-		if !entry.Enabled || entry.API != 2 || declaration == nil || entry.Backend.Type == "" {
+		if !entry.Enabled || !entry.HasBackend() || declaration == nil {
 			continue
 		}
 		matches := len(declaration.Modes) == 0

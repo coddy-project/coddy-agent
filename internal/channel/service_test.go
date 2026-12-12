@@ -1,0 +1,241 @@
+package channel
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"path/filepath"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/EvilFreelancer/coddy-agent/internal/extensions"
+)
+
+type longServiceFunc func(context.Context) (json.RawMessage, error)
+
+func (f longServiceFunc) Run(ctx context.Context) (json.RawMessage, error) { return f(ctx) }
+
+func runnerForTest(t *testing.T, platform Platform, conversation Conversation, service func(extensions.Host) LongService) *Runner {
+	t.Helper()
+	box, err := OpenOutbox(filepath.Join(t.TempDir(), "outbox.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	runner, err := NewRunner(RunnerOptions{
+		Entry: extensions.Entry{Manifest: extensions.Manifest{API: 3, ID: "max"}},
+		Channel: extensions.ChannelManifest{
+			ID: "prod", Driver: "messenger", Limits: &channelLimitsForTest,
+		},
+		Platform: platform, Conversation: conversation, Outbox: box,
+		NewService: func(host extensions.Host) (LongService, error) { return service(host), nil },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Delivery tests exercise retries and rate limits without real sleeps.
+	runner.sender.clock = (&fakeClock{at: time.Unix(1_700_000_000, 0)}).clock()
+	return runner
+}
+
+var channelLimitsForTest = extensions.ChannelLimits{TextUnits: 4000, WritesPerSecond: 2, RequestsPerSecond: 30}
+
+func testDelivery(key string) Delivery {
+	return Delivery{
+		Channel: "max/prod", Peer: Peer{UserID: "19527334", Display: "Vladimir", IsAdmin: true},
+		Message: IncomingMessage{Key: key, Text: "hello"},
+	}
+}
+
+func TestMessengerServiceDeliversAturnAndAnswersItsHealth(t *testing.T) {
+	platform := &fakePlatform{}
+	var delivered Delivery
+	runner := runnerForTest(t, platform, ConversationFunc(func(_ context.Context, delivery Delivery) (Answer, error) {
+		delivered = delivery
+		return Answer{SessionID: "sess_ext_test", Text: "answer"}, nil
+	}), func(host extensions.Host) LongService {
+		return longServiceFunc(func(ctx context.Context) (json.RawMessage, error) {
+			body, _ := json.Marshal(testDelivery("mid.1"))
+			response, err := host.Call(ctx, extensions.HostRequest{Operation: "channel.deliver", Data: body})
+			if err != nil {
+				return nil, err
+			}
+			var result DeliveryResult
+			if err := json.Unmarshal(response, &result); err != nil || !result.OK || result.Queued || result.TurnID != delivered.TurnID {
+				t.Fatalf("delivery response %s, %v; delivery %+v", response, err, delivered)
+			}
+			response, err = host.Call(ctx, extensions.HostRequest{Operation: "channel.health"})
+			if err != nil {
+				return nil, err
+			}
+			var health Health
+			if err := json.Unmarshal(response, &health); err != nil || !health.OK || health.Queue != 0 || health.LastDeliveryAt == nil {
+				t.Fatalf("health response %s, %v", response, err)
+			}
+			return nil, errors.New("service stopped")
+		})
+	})
+	if err := runner.Run(context.Background()); err == nil || err.Error() != "service stopped" {
+		t.Fatalf("Run returned %v", err)
+	}
+	if delivered.Message.Text != "hello" || delivered.TurnID == "" || len(platform.sent()) != 1 {
+		t.Fatalf("delivery %+v, sent %v", delivered, platform.sent())
+	}
+}
+
+func TestMessengerDeliveryDeduplicatesTheTurnAndTheAnswer(t *testing.T) {
+	platform := &fakePlatform{}
+	turns := 0
+	runner := runnerForTest(t, platform, ConversationFunc(func(_ context.Context, delivery Delivery) (Answer, error) {
+		turns++
+		return Answer{SessionID: SessionID("max", "prod", delivery.Peer), Text: "answer"}, nil
+	}), func(extensions.Host) LongService { return nil })
+	delivery := testDelivery("mid.1")
+	first, err := runner.Deliver(context.Background(), delivery)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := runner.Deliver(context.Background(), delivery)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first != second || turns != 1 || platform.count(OpSend) != 1 {
+		t.Fatalf("first %+v, second %+v, %d turns, %d sends", first, second, turns, platform.count(OpSend))
+	}
+	// A group and a direct chat have different stable sessions; two people in
+	// one group share the group's conversation.
+	group := Peer{ChatID: "chat-1", UserID: "user-1", IsGroup: true}
+	otherGroupUser := Peer{ChatID: "chat-1", UserID: "user-2", IsGroup: true}
+	if SessionID("max", "prod", group) != SessionID("max", "prod", otherGroupUser) || SessionID("max", "prod", group) == SessionID("max", "prod", delivery.Peer) {
+		t.Fatal("stable session identities do not match the conversation boundaries")
+	}
+}
+
+func TestMessengerDeliveryParksATransientFailureAndDrainsItOnRestart(t *testing.T) {
+	platform := &fakePlatform{answer: refuse(true, 0)}
+	turns := 0
+	runner := runnerForTest(t, platform, ConversationFunc(func(context.Context, Delivery) (Answer, error) {
+		turns++
+		return Answer{Text: "answer"}, nil
+	}), func(extensions.Host) LongService {
+		return longServiceFunc(func(context.Context) (json.RawMessage, error) { return nil, errors.New("restart") })
+	})
+	result, err := runner.Deliver(context.Background(), testDelivery("mid.1"))
+	if err != nil || !result.Queued || runner.outbox.Len() != 1 {
+		t.Fatalf("result %+v, err %v, queue %d", result, err, runner.outbox.Len())
+	}
+	before := platform.count(OpSend)
+	repeated, err := runner.Deliver(context.Background(), testDelivery("mid.1"))
+	if err != nil || repeated != result || turns != 1 || platform.count(OpSend) != before {
+		t.Fatalf("a queued delivery was run again: %+v, %v, %d turns", repeated, err, turns)
+	}
+	platform.answer = nil
+	if err := runner.Run(context.Background()); err == nil || err.Error() != "restart" {
+		t.Fatalf("Run returned %v", err)
+	}
+	if runner.outbox.Len() != 0 || turns != 1 {
+		t.Fatalf("queue %d, turns %d", runner.outbox.Len(), turns)
+	}
+}
+
+func TestMessengerSupervisorRestartsWithoutOverlap(t *testing.T) {
+	oldBackoff := serviceRestartBackoff
+	serviceRestartBackoff = 10 * time.Millisecond
+	t.Cleanup(func() { serviceRestartBackoff = oldBackoff })
+	platform := &fakePlatform{}
+	var runs, active, overlapped atomic.Int32
+	runner := runnerForTest(t, platform, ConversationFunc(func(context.Context, Delivery) (Answer, error) {
+		return Answer{}, nil
+	}), func(extensions.Host) LongService {
+		return longServiceFunc(func(ctx context.Context) (json.RawMessage, error) {
+			run := runs.Add(1)
+			if active.Add(1) != 1 {
+				overlapped.Add(1)
+			}
+			defer active.Add(-1)
+			if run == 1 {
+				return nil, errors.New("crashed")
+			}
+			<-ctx.Done()
+			return nil, ctx.Err()
+		})
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- Serve(ctx, []*Runner{runner}, nil) }()
+	deadline := time.Now().Add(2 * time.Second)
+	for runs.Load() < 2 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("supervisor did not stop")
+	}
+	if runs.Load() < 2 || overlapped.Load() != 0 {
+		t.Fatalf("%d runs, %d overlaps", runs.Load(), overlapped.Load())
+	}
+}
+
+func TestMessengerDeliveryRefusesAnotherChannelAndAnInvalidPeer(t *testing.T) {
+	runner := runnerForTest(t, &fakePlatform{}, ConversationFunc(func(context.Context, Delivery) (Answer, error) {
+		return Answer{}, nil
+	}), func(extensions.Host) LongService { return nil })
+	for _, delivery := range []Delivery{
+		{Channel: "other/prod", Peer: Peer{UserID: "1"}, Message: IncomingMessage{Key: "1", Text: "hi"}},
+		{Channel: "max/prod", Message: IncomingMessage{Key: "1", Text: "hi"}},
+		{Channel: "max/prod", Peer: Peer{UserID: "1", IsGroup: true}, Message: IncomingMessage{Key: "1", Text: "hi"}},
+	} {
+		if _, err := runner.Deliver(context.Background(), delivery); err == nil {
+			t.Fatalf("accepted invalid delivery %+v", delivery)
+		}
+	}
+}
+
+func TestMessengerConcurrentRepeatsShareOneTurn(t *testing.T) {
+	platform := &fakePlatform{}
+	var turns atomic.Int32
+	started := make(chan struct{})
+	release := make(chan struct{})
+	runner := runnerForTest(t, platform, ConversationFunc(func(context.Context, Delivery) (Answer, error) {
+		turns.Add(1)
+		close(started)
+		<-release
+		return Answer{Text: "answer"}, nil
+	}), func(extensions.Host) LongService { return nil })
+	var group sync.WaitGroup
+	results := make(chan DeliveryResult, 2)
+	errorsSeen := make(chan error, 2)
+	for range 2 {
+		group.Add(1)
+		go func() {
+			defer group.Done()
+			result, err := runner.Deliver(context.Background(), testDelivery("mid.1"))
+			results <- result
+			errorsSeen <- err
+		}()
+	}
+	<-started
+	close(release)
+	group.Wait()
+	close(results)
+	close(errorsSeen)
+	for err := range errorsSeen {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	for result := range results {
+		if !result.OK || result.TurnID == "" {
+			t.Fatalf("result %+v", result)
+		}
+	}
+	if turns.Load() != 1 || platform.count(OpSend) != 1 {
+		t.Fatalf("%d turns, %d sends", turns.Load(), platform.count(OpSend))
+	}
+}

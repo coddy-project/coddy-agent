@@ -71,7 +71,7 @@ func extensionBackendEntry(home, id, digest string) (extensions.Entry, bool) {
 		return extensions.Entry{}, false
 	}
 	for _, entry := range entries {
-		if entry.ID == id && entry.Enabled && entry.API == 2 && entry.Backend.Type != "" && entry.SHA256 == digest {
+		if entry.ID == id && entry.Enabled && entry.HasBackend() && entry.SHA256 == digest {
 			return entry, true
 		}
 	}
@@ -226,7 +226,9 @@ func (s *Server) tryExtensionHostRequest(ctx context.Context, id, digest string,
 
 func extensionActionEntry(home, id, digest, operation string) (extensions.Entry, bool) {
 	entry, ok := extensions.FindEnabledEntry(home, id)
-	return entry, ok && entry.API == 2 && entry.SHA256 == digest && entry.AllowsHostOperation(operation)
+	// A package needs no backend to act for its own page: the permissions
+	// alone grant it, as they do a manifest-only package on API 2.
+	return entry, ok && entry.API >= 2 && entry.SHA256 == digest && entry.AllowsHostOperation(operation)
 }
 
 func extensionActionBody(w http.ResponseWriter, r *http.Request) (map[string]json.RawMessage, bool) {

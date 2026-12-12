@@ -1,0 +1,403 @@
+package extensions
+
+import (
+	"bytes"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"mime"
+	"net/http"
+	"os"
+	"regexp"
+	"strings"
+	"sync"
+	"time"
+)
+
+const (
+	// maxFetchTimeout is the longest one API 3 request may take. A messenger's
+	// long poll holds a connection for about half a minute at a time.
+	maxFetchTimeout = 120 * time.Second
+	// maxFetchBody is the most a request carries that does not come from a
+	// blob handle.
+	maxFetchBody = 4 << 20
+	// maxFetchParts and maxFetchMultipart cap a multipart body, and
+	// maxFetchField one text field of it.
+	maxFetchParts     = 16
+	maxFetchMultipart = maxBlobBytes * 2
+	maxFetchField     = 64 << 10
+)
+
+// fetchRequest is the body of net.fetch. API 2 uses the first four fields.
+// The rest is what API 3 added, and a request from an API 2 backend is read
+// as it always was, with the new fields ignored.
+type fetchRequest struct {
+	URL     string            `json:"url"`
+	Method  string            `json:"method,omitempty"`
+	Headers map[string]string `json:"headers,omitempty"`
+	Base64  string            `json:"base64,omitempty"`
+	// BodyHandle is a blob whose content goes as the body.
+	BodyHandle string `json:"body_handle,omitempty"`
+	// Multipart assembles a multipart/form-data body out of blobs and short
+	// text fields, which is how a platform takes an upload.
+	Multipart []fetchPart `json:"multipart,omitempty"`
+	// TimeoutMS bounds the whole request. Zero is the API 2 timeout.
+	TimeoutMS int `json:"timeout_ms,omitempty"`
+	// ResponseBody is "handle" to have the body of a successful answer
+	// written into a new blob instead of base64 in the result.
+	ResponseBody string `json:"response_body,omitempty"`
+}
+
+type fetchPart struct {
+	Name     string `json:"name"`
+	Handle   string `json:"handle,omitempty"`
+	Filename string `json:"filename,omitempty"`
+	MIME     string `json:"mime,omitempty"`
+	Value    string `json:"value,omitempty"`
+}
+
+// fetchPolicy is what one request may do. An API 2 backend gets the zero
+// policy, which is the behaviour API 2 has always had: any host, no proxy,
+// the system roots, 30 seconds.
+type fetchPolicy struct {
+	v3       bool
+	store    *BlobStore
+	owner    string
+	net      *NetManifest
+	declared []string
+	secrets  map[string]string // the declared names that are set, with their values
+	roots    *x509.CertPool
+	timeout  time.Duration
+}
+
+var secretReference = regexp.MustCompile(`\$\{([A-Z][A-Z0-9_]*)\}`)
+
+// fetchPolicyFor is the policy of a request from entry. API 3 reads it off
+// the package as installed at the moment of the call, so that disabling the
+// extension ends the next request.
+func (h *LocalHost) fetchPolicyFor(entry Entry) (*fetchPolicy, error) {
+	if entry.API < 3 {
+		return &fetchPolicy{timeout: 30 * time.Second}, nil
+	}
+	current, ok := h.entry(entry.ID)
+	if !ok {
+		return nil, ErrUnavailable
+	}
+	policy := &fetchPolicy{
+		v3: true, store: BlobStoreForHome(h.Home), owner: current.ID,
+		net: current.Backend.Net, declared: current.Backend.SecretEnv, timeout: 30 * time.Second,
+	}
+	policy.secrets = map[string]string{}
+	for _, name := range current.Backend.SecretEnv {
+		if value, ok := os.LookupEnv(name); ok && value != "" {
+			policy.secrets[name] = value
+		}
+	}
+	if policy.net != nil && policy.net.CAFile != "" {
+		roots, err := h.fetchRootPool(current)
+		if err != nil {
+			return nil, err
+		}
+		policy.roots = roots
+	}
+	return policy, nil
+}
+
+// setTimeout applies the timeout_ms of an API 3 request. API 2 has none to
+// set, and zero keeps the default.
+func (p *fetchPolicy) setTimeout(ms int) error {
+	if !p.v3 || ms == 0 {
+		return nil
+	}
+	if ms < 1000 || ms > int(maxFetchTimeout/time.Millisecond) {
+		return &HostCallError{Code: "invalid_request", Message: "timeout_ms must be between 1000 and 120000"}
+	}
+	p.timeout = time.Duration(ms) * time.Millisecond
+	return nil
+}
+
+// substitute puts the values of the backend's secrets where the request names
+// them as ${NAME}. A name the package does not declare stays as written.
+func (p *fetchPolicy) substitute(text string) (string, error) {
+	if !p.v3 || len(p.declared) == 0 {
+		return text, nil
+	}
+	unset := ""
+	replaced := secretReference.ReplaceAllStringFunc(text, func(reference string) string {
+		name := reference[2 : len(reference)-1]
+		if value, ok := p.secrets[name]; ok {
+			return value
+		}
+		for _, declared := range p.declared {
+			if declared == name {
+				unset = name
+			}
+		}
+		return reference
+	})
+	if unset != "" {
+		return "", &HostCallError{Code: "secret_unset", Message: "backend.secret_env names " + unset + ", and the variable is not set"}
+	}
+	return replaced, nil
+}
+
+// scrub removes every secret value from text, so that an error or a header
+// repeating the request does not carry one into the guest. A body is the
+// platform's answer and goes to the guest as it came.
+func (p *fetchPolicy) scrub(text string) string {
+	if !p.v3 {
+		return text
+	}
+	for _, value := range p.secrets {
+		text = strings.ReplaceAll(text, value, "[redacted]")
+	}
+	return text
+}
+
+// configure gives the transport what backend.net declares: the proxy and the
+// extra roots. What it leaves alone stays as API 2 has it.
+func (p *fetchPolicy) configure(transport *http.Transport) error {
+	if !p.v3 {
+		return nil
+	}
+	if p.net != nil && p.net.Proxy == "inherit" {
+		transport.Proxy = http.ProxyFromEnvironment
+	}
+	if p.roots != nil {
+		transport.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: p.roots}
+	}
+	return nil
+}
+
+var fetchRootPools sync.Map
+
+// fetchRootPool is the system roots with the certificates of the package's
+// ca_file added. Built once per installed package: reading the system roots
+// is not free, and a channel polls its platform many times a minute.
+func (h *LocalHost) fetchRootPool(entry Entry) (*x509.CertPool, error) {
+	name := entry.Backend.Net.CAFile
+	key := entry.ID + "@" + entry.SHA256 + "@" + name
+	if pool, ok := fetchRootPools.Load(key); ok {
+		return pool.(*x509.CertPool), nil
+	}
+	bundle, err := NewStore(h.Home).Asset(entry.ID, entry.SHA256, name)
+	if err != nil {
+		return nil, fmt.Errorf("backend.net.ca_file: %w", err)
+	}
+	roots, err := x509.SystemCertPool()
+	if err != nil {
+		return nil, fmt.Errorf("backend.net.ca_file: the system roots are unavailable: %w", err)
+	}
+	if roots == nil {
+		roots = x509.NewCertPool()
+	}
+	if !roots.AppendCertsFromPEM(bundle) {
+		return nil, errors.New("backend.net.ca_file holds no certificate this host can parse")
+	}
+	fetchRootPools.Store(key, roots)
+	return roots, nil
+}
+
+// requestBody is the body of an API 3 request and how many bytes it is: the
+// base64 as in API 2, the content of a blob, or a multipart body assembled
+// from both. The closer is nil unless the body reads files, and the content
+// type is set only when the host assembles the body and owns its boundary.
+func (p *fetchPolicy) requestBody(body *fetchRequest, payload []byte) (io.Reader, int64, io.Closer, string, error) {
+	switch {
+	case len(body.Multipart) > 0 && (body.BodyHandle != "" || body.Base64 != ""):
+		return nil, 0, nil, "", invalidFetch("multipart goes alone: neither base64 nor body_handle beside it")
+	case len(body.Multipart) > 0:
+		multipart, contentType, err := p.multipartBody(body.Multipart)
+		if err != nil {
+			return nil, 0, nil, "", err
+		}
+		return multipart, multipart.size, multipart, contentType, nil
+	case body.BodyHandle != "" && body.Base64 != "":
+		return nil, 0, nil, "", invalidFetch("base64 and body_handle are alternatives")
+	case body.BodyHandle != "":
+		blob, err := p.store.Lookup(p.owner, body.BodyHandle)
+		if err != nil {
+			return nil, 0, nil, "", err
+		}
+		if blob.Size() > maxFetchMultipart {
+			return nil, 0, nil, "", errBlobTooLarge
+		}
+		reader := &blobReader{blob: blob, remaining: blob.Size()}
+		return reader, blob.Size(), reader, "", nil
+	}
+	return bytes.NewReader(payload), int64(len(payload)), nil, "", nil
+}
+
+// multipartBody is an assembled multipart/form-data body. Its size is known
+// before the first byte is read, so the request carries a Content-Length and
+// no file is read twice.
+type multipartBody struct {
+	io.Reader
+	closers []io.Closer
+	size    int64
+}
+
+func (b *multipartBody) Close() error {
+	var first error
+	for _, closer := range b.closers {
+		if err := closer.Close(); err != nil && first == nil {
+			first = err
+		}
+	}
+	return first
+}
+
+func (p *fetchPolicy) multipartBody(parts []fetchPart) (*multipartBody, string, error) {
+	if len(parts) > maxFetchParts {
+		return nil, "", &HostCallError{Code: "too_large", Message: "a multipart body takes at most 16 parts"}
+	}
+	random, err := randomHex(30)
+	if err != nil {
+		return nil, "", err
+	}
+	boundary := "coddy" + random
+	body := &multipartBody{}
+	var readers []io.Reader
+	for _, part := range parts {
+		if err := validFetchPart(part); err != nil {
+			_ = body.Close()
+			return nil, "", err
+		}
+		header := multipartHeader(boundary, part)
+		readers = append(readers, bytes.NewReader(header))
+		body.size += int64(len(header))
+		switch {
+		case part.Handle != "":
+			blob, err := p.store.Lookup(p.owner, part.Handle)
+			if err != nil {
+				_ = body.Close()
+				return nil, "", err
+			}
+			reader := &blobReader{blob: blob, remaining: blob.Size()}
+			body.closers = append(body.closers, reader)
+			readers = append(readers, reader, strings.NewReader("\r\n"))
+			body.size += blob.Size() + 2
+		case part.Value != "":
+			readers = append(readers, strings.NewReader(part.Value), strings.NewReader("\r\n"))
+			body.size += int64(len(part.Value)) + 2
+		default:
+			_ = body.Close()
+			return nil, "", invalidFetch("a multipart part needs a handle or a value")
+		}
+		if body.size > maxFetchMultipart {
+			_ = body.Close()
+			return nil, "", errBlobTooLarge
+		}
+	}
+	end := "--" + boundary + "--\r\n"
+	readers = append(readers, strings.NewReader(end))
+	body.size += int64(len(end))
+	body.Reader = io.MultiReader(readers...)
+	return body, "multipart/form-data; boundary=" + boundary, nil
+}
+
+// multipartHeader is the head of one part, the way a form upload carries it.
+func multipartHeader(boundary string, part fetchPart) []byte {
+	disposition := "form-data; name=" + quoteMIME(part.Name)
+	if part.Handle != "" {
+		filename := part.Filename
+		if filename == "" {
+			filename = "file"
+		}
+		disposition += "; filename=" + quoteMIME(filename)
+	}
+	var builder strings.Builder
+	builder.WriteString("--" + boundary + "\r\nContent-Disposition: " + disposition + "\r\n")
+	if part.Handle != "" {
+		builder.WriteString("Content-Type: " + blobMIME(part.MIME) + "\r\n")
+	}
+	builder.WriteString("\r\n")
+	return []byte(builder.String())
+}
+
+// quoteMIME is a quoted-string of MIME, in which a backslash and the quote
+// are escaped.
+func quoteMIME(text string) string {
+	text = strings.ReplaceAll(text, `\`, `\\`)
+	return `"` + strings.ReplaceAll(text, `"`, `\"`) + `"`
+}
+
+func validFetchPart(part fetchPart) error {
+	if part.Handle != "" && part.Value != "" {
+		return invalidFetch("a multipart part takes a handle or a value, not both")
+	}
+	if part.Handle == "" && len(part.Value) > maxFetchField {
+		return &HostCallError{Code: "too_large", Message: "a multipart text field takes at most 64 KiB"}
+	}
+	for _, field := range []string{part.Name, part.Filename} {
+		if strings.ContainsAny(field, "\r\n\x00") || len(field) > 255 {
+			return invalidFetch("a multipart part name or filename is too long or holds a control character")
+		}
+	}
+	if strings.TrimSpace(part.Name) == "" {
+		return invalidFetch("a multipart part needs a name")
+	}
+	return nil
+}
+
+func invalidFetch(message string) error {
+	return &HostCallError{Code: "invalid_request", Message: message}
+}
+
+// blobReader reads a blob from its start and opens it on the first read.
+type blobReader struct {
+	blob      *Blob
+	file      *os.File
+	remaining int64
+}
+
+func (r *blobReader) Read(data []byte) (int, error) {
+	if r.remaining <= 0 {
+		return 0, io.EOF
+	}
+	if r.file == nil {
+		file, err := r.blob.Reader()
+		if err != nil {
+			return 0, err
+		}
+		r.file = file
+	}
+	if int64(len(data)) > r.remaining {
+		data = data[:r.remaining]
+	}
+	read, err := r.file.Read(data)
+	r.remaining -= int64(read)
+	return read, err
+}
+
+func (r *blobReader) Close() error {
+	if r.file == nil {
+		return nil
+	}
+	return r.file.Close()
+}
+
+// responseBlob writes the body of a successful answer into a blob the guest
+// reads by handle.
+func (p *fetchPolicy) responseBlob(response *http.Response) (json.RawMessage, error) {
+	blob, err := p.store.Create(p.owner, fetchResponseName(response), response.Header.Get("Content-Type"))
+	if err != nil {
+		return nil, err
+	}
+	size, err := blob.CopyFrom(response.Body, maxBlobBytes)
+	if err != nil {
+		_ = blob.Release()
+		return nil, errors.New(p.scrub(err.Error()))
+	}
+	return json.Marshal(map[string]any{"status": response.StatusCode, "headers": response.Header, "handle": blob.Handle, "size": size})
+}
+
+func fetchResponseName(response *http.Response) string {
+	if _, params, err := mime.ParseMediaType(response.Header.Get("Content-Disposition")); err == nil && params["filename"] != "" {
+		return params["filename"]
+	}
+	return "response.bin"
+}
