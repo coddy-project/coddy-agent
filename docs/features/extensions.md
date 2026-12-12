@@ -902,7 +902,7 @@ The host cuts an answer to the measured limit, writes no faster than the declare
 
 For mirroring, the channel remembers its session-to-chat binding and sends final answers started in the web UI or another surface once, after a short settling window, with its own idempotent key. `coddy serve --daemon` runs every channel under the existing dispatcher; `status`, `stop` and `restart` manage it, and the Linux systemd and Windows Service integrations use the same subsystem.
 
-The reusable Go SDK lives in `sdk/messenger`; independent example packages for MAX, Yandex Messenger, VK Teams, Viber, eXpress (Bot API and BotX), `express-botx` and Bitrix24 live in `examples/messenger-extensions`. Their adapters are separate WASM packages: adding or updating a messenger does not require a Coddy core change.
+The reusable Go SDK lives in `sdk/messenger`; independent example packages for MAX, Yandex Messenger, VK Teams, Viber, eXpress (Bot API and BotX), `express-botx` and Bitrix24 live in the companion [`coddy-extentions`](https://github.com/coddy-project/coddy-extentions/tree/main/messenger-extensions) repository. Their adapters are separate WASM packages: adding or updating a messenger does not require a Coddy core change.
 
 ### Scopes of API 3
 

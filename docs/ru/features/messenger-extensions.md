@@ -1,6 +1,6 @@
 # Расширения мессенджеров
 
-Каналы мессенджеров в API 3 - это независимые WASM-пакеты. Coddy управляет сессиями, долгоживущими сервисами, файлами, повторами доставки, подписанными webhooks и фоновой работой. Адаптеры платформ находятся в [`examples/messenger-extensions`](https://github.com/coddy-project/coddy-agent/tree/main/examples/messenger-extensions), а не в ядре Coddy.
+Каналы мессенджеров в API 3 - это независимые WASM-пакеты. Coddy управляет сессиями, долгоживущими сервисами, файлами, повторами доставки, подписанными webhooks и фоновой работой. Адаптеры платформ находятся в [`messenger-extensions`](https://github.com/coddy-project/coddy-extentions/tree/main/messenger-extensions), а не в ядре Coddy.
 
 ![Жизненный цикл расширения мессенджера и доставка через общий менеджер сессий](../../assets/diagrams/extensions-v3-messenger.png)
 *Расширение владеет подключением к платформе; хост владеет сессиями, ходами, лимитами доставки и постоянной очередью.*
@@ -21,8 +21,10 @@
 
 ## Сборка и подключение
 
+Склонируйте [`coddy-extentions`](https://github.com/coddy-project/coddy-extentions) рядом с `coddy-agent`, затем выполните из этого checkout:
+
 ```bash
-PYTHON=python examples/messenger-extensions/build.sh
+PYTHON=python messenger-extensions/build.sh
 ```
 
 Скрипт создаёт семь ZIP-файлов в `build/messenger-extensions/`. В каждом лежат собственные `manifest.json` и `backend.wasm`, поэтому платформу можно устанавливать, включать, обновлять и удалять независимо. Пакет занимает до 32 МиБ в архиве и до 64 МиБ в развёрнутом виде.
@@ -74,6 +76,6 @@ coddy serve stop
 
 ## Как реализовать другой мессенджер
 
-Используйте `sdk/messenger`. Реализуйте `Serve` и `Send`; добавьте `SendFile`, `Webhook`, `Health`, `Edit`, `Typing`, `Ask` или `Measure` только если платформа их поддерживает. В SDK нет эндпоинтов платформ. Новый адаптер не требует изменений ядра: поместите его рядом с манифестом v3 и соберите той же командой, что и примеры. Контракты и тесты в `examples/messenger-extensions` показывают polling, подписанные callbacks, обновление токена, multipart-загрузку, JSON-бlobs, идемпотентность и скачивание файлов.
+Используйте `sdk/messenger`. Реализуйте `Serve` и `Send`; добавьте `SendFile`, `Webhook`, `Health`, `Edit`, `Typing`, `Ask` или `Measure` только если платформа их поддерживает. В SDK нет эндпоинтов платформ. Новый адаптер не требует изменений ядра: поместите его рядом с манифестом v3 и соберите той же командой, что и примеры. Контракты и тесты в сопутствующем репозитории [`messenger-extensions`](https://github.com/coddy-project/coddy-extentions/tree/main/messenger-extensions) показывают polling, подписанные callbacks, обновление токена, multipart-загрузку, JSON-бlobs, идемпотентность и скачивание файлов.
 
-<!-- docsgen:source sha256=88449797bcab4973 -->
+<!-- docsgen:source sha256=a5d8c84150708827 -->

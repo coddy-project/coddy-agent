@@ -3,7 +3,7 @@
 API 3 messenger channels are independent WASM packages. Coddy supplies session
 management, a long-lived service supervisor, file and retry handling, verified
 webhooks and daemon operation. Platform adapters live in
-[`examples/messenger-extensions`](https://github.com/coddy-project/coddy-agent/tree/main/examples/messenger-extensions),
+[`messenger-extensions`](https://github.com/coddy-project/coddy-extentions/tree/main/messenger-extensions),
 not in Coddy's core.
 
 ![Messenger extension lifecycle and delivery through the shared session manager](../assets/diagrams/extensions-v3-messenger.png)
@@ -27,8 +27,11 @@ delivery to the separate `lavr/express-botx` HTTP service.
 
 ## Build and connect
 
+Clone [`coddy-extentions`](https://github.com/coddy-project/coddy-extentions)
+next to `coddy-agent`, then run from that checkout:
+
 ```bash
-PYTHON=python examples/messenger-extensions/build.sh
+PYTHON=python messenger-extensions/build.sh
 ```
 
 The script creates seven ZIPs under `build/messenger-extensions/`. Every ZIP
@@ -124,6 +127,7 @@ Use `sdk/messenger`. Implement `Serve` and `Send`; add `SendFile`, `Webhook`,
 `Health`, `Edit`, `Typing`, `Ask` or `Measure` only when the platform supports
 them. The SDK has no platform endpoints. A new adapter needs no Coddy core
 change: put it beside a v3 manifest and build it with the same command as the
-examples. The package contracts and tests in `examples/messenger-extensions`
-show polling, signed callbacks, token refresh, multipart uploads, JSON blobs,
+examples. The package contracts and tests in the companion
+[`messenger-extensions`](https://github.com/coddy-project/coddy-extentions/tree/main/messenger-extensions)
+repository show polling, signed callbacks, token refresh, multipart uploads, JSON blobs,
 idempotency and file downloads.

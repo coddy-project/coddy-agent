@@ -81,12 +81,12 @@ func (a *adapter) AskCancel(ctx context.Context, client *messenger.Client, chann
 
 A synchronous result returned by a custom `channel.ask` ABI implementation is also only an acknowledgement. The host obtains the answer exclusively from `channel.answer`; an adapter that returns `{"choice":"allow"}` from `channel.ask` without calling `channel.answer` leaves the card waiting until it expires.
 
-See the complete MAX implementation in [`examples/messenger-extensions/max/adapter.go`](../../examples/messenger-extensions/max/adapter.go), including button callbacks, custom answers and keyboard cancellation.
+See the complete MAX implementation in [`messenger-extensions/max/adapter.go`](https://github.com/coddy-project/coddy-extentions/blob/main/messenger-extensions/max/adapter.go), including button callbacks, custom answers and keyboard cancellation.
 
 ## Related contracts
 
 - [`docs/features/extensions.md`](../../docs/features/extensions.md) - the complete channel and manifest contract.
-- [`examples/messenger-extensions/README.md`](../../examples/messenger-extensions/README.md) - building and installing independent packages.
+- [`messenger-extensions/README.md`](https://github.com/coddy-project/coddy-extentions/blob/main/messenger-extensions/README.md) - building and installing independent packages.
 - `Client.Deliver` - incoming messages; `Async: true` acknowledges a webhook before the turn runs.
 - `Client.Stop` - immediate `/stop` handling for the active turn.
 - `Client.CreateBlob`, `Client.ReadBlob`, `Client.PublishBlob` - file bodies without large base64 payloads in guest memory.
