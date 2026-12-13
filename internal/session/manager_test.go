@@ -813,7 +813,7 @@ func TestHandleSessionCancelEndsBlockedPrompt(t *testing.T) {
 	if !last.InterruptedTurn || last.Role != llm.RoleUser || !strings.Contains(last.Content, "does not want it continued") {
 		t.Fatalf("last message after cancellation = %+v", last)
 	}
-	if got := session.CountUserTurns(messages); got != 0 {
+	if got := session.CountUserTurns(messages); got != 1 {
 		t.Fatalf("interruption counted as a prompt: %d", got)
 	}
 	if index, ok := session.OpeningPromptIndex(messages); ok {

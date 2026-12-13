@@ -142,6 +142,8 @@ export function transcriptItemsFromMessages(p: {
       role === "user" &&
       (m as Record<string, unknown>).interrupted_turn === true
     ) {
+      next.push(...notices.beforeUserRow());
+      userTurnIdx++;
       const cat = readMessageCreatedAtUTC(m as Record<string, unknown>);
       next.push({
         id: stableInterruptedTurnItemId(abs),

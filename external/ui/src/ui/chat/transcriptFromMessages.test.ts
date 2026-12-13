@@ -111,7 +111,7 @@ function windowAt(msgs: RawSessionMessage[], offset: number): TranscriptWindow {
   let turnsBefore = 0;
   let userRowsBefore = 0;
   for (const m of msgs.slice(0, offset)) {
-    if (m.role !== "user" || m.interrupted_turn === true) continue;
+    if (m.role !== "user") continue;
     userRowsBefore++;
     if (m.compaction_summary !== true) turnsBefore++;
   }
@@ -127,7 +127,7 @@ function uiLogFor(
 ): RawUiLogRow[] {
   const userRows: number[] = [];
   msgs.forEach((m, i) => {
-    if (m.role === "user" && m.interrupted_turn !== true) userRows.push(i);
+    if (m.role === "user") userRows.push(i);
   });
   return rows.filter((r) => {
     const t = Math.max(r.userTurnIndex ?? 1, 1);
@@ -1051,7 +1051,6 @@ test("restores assistant images using the backend images contract", () => {
   ]);
 });
 
-
 test("an interrupted turn is a system notice and does not open a user turn", () => {
   const messages: RawSessionMessage[] = [
     { role: "user", content: "long task" },
@@ -1078,5 +1077,5 @@ test("an interrupted turn is a system notice and does not open a user turn", () 
     level: "notice",
     message: "The person interrupted the preceding request.",
   });
-  expect(items[3]).toMatchObject({ id: "u_2", content: "two plus two" });
+  expect(items[3]).toMatchObject({ id: "u_3", content: "two plus two" });
 });

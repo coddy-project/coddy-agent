@@ -90,12 +90,13 @@ func (s *State) AppendGenerationSummary(startedAt time.Time, turn, tokens int, s
 	s.touchPersist()
 }
 
-// CountUserTurns counts user-role prompts in order (matches memory subagent turn index).
-// Host-authored interruption records are excluded.
+// CountUserTurns counts llm.RoleUser messages in order (matches memory subagent turn index).
+// Host-authored interruption records count for UI-log and pagination alignment,
+// but isRealUser still excludes them from prompt handling.
 func CountUserTurns(msgs []llm.Message) int {
 	n := 0
 	for _, m := range msgs {
-		if m.Role == llm.RoleUser && !m.InterruptedTurn {
+		if m.Role == llm.RoleUser {
 			n++
 		}
 	}
