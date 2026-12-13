@@ -270,42 +270,6 @@ func TestBulkDeleteRefusesArchivedScopeWithIDs(t *testing.T) {
 	}
 }
 
-func TestDescribeSplitTagsLine(t *testing.T) {
-	cases := []struct {
-		name     string
-		raw      string
-		wantRest string
-		wantTags []string
-	}{
-		{"no tag line at all", "Refactor memory API", "Refactor memory API", nil},
-		{"tags after the phrase", "Refactor memory API\ntags: backend, memory", "Refactor memory API", []string{"backend", "memory"}},
-		{"decorated tag line", "Refactor memory API\n**Tags:** Backend, Memory, backend", "Refactor memory API", []string{"backend", "memory"}},
-		{"tags before the phrase", "tags: ui\nRefactor memory API", "Refactor memory API", []string{"ui"}},
-		{"an empty tag line proposes nothing", "Refactor memory API\ntags:", "Refactor memory API", nil},
-		// Lower casing can change how many bytes a rune takes (Ⱥ is two, ⱥ is
-		// three), so an offset measured on the lowered copy can run off the
-		// front of the original string.
-		{"a tag line whose lower case is longer", "Refactor memory API\ntags: ȺȺȺȺȺȺ", "Refactor memory API", []string{"ⱥⱥⱥⱥⱥⱥ"}},
-		{"a tag line in another script", "Refactor memory API\nTAGS: Память, Бэкенд", "Refactor memory API", []string{"память", "бэкенд"}},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			rest, tags := describeSplitTagsLine(tc.raw)
-			if rest != tc.wantRest {
-				t.Fatalf("rest = %q, want %q", rest, tc.wantRest)
-			}
-			if len(tags) != len(tc.wantTags) {
-				t.Fatalf("tags = %v, want %v", tags, tc.wantTags)
-			}
-			for i := range tags {
-				if tags[i] != tc.wantTags[i] {
-					t.Fatalf("tags = %v, want %v", tags, tc.wantTags)
-				}
-			}
-		})
-	}
-}
-
 func TestDescribeStillNamesAChatWhenTheModelIgnoresTags(t *testing.T) {
 	_, srv, _ := testHTTPServerPersist(t)
 	srv.providerFactory = func(*config.Config) (llm.Provider, error) {

@@ -61,9 +61,11 @@ func applyHTTPSurface(opts *session.PromptRunOpts, profile session.HTTPWakeProfi
 
 func httpPromptRunOpts(raw json.RawMessage) *session.PromptRunOpts {
 	profile := httpWakeProfileFromMetadata(raw)
+	source := statisticsSourceFromHTTP(raw)
 	opts := &session.PromptRunOpts{
 		SkipTurnLock:     true,
-		StatisticsSource: statisticsSourceFromHTTP(raw),
+		StatisticsSource: source,
+		AutoDescribe:     source == "console",
 		HTTPWakeProfile:  &profile,
 		Lang:             langFromHTTP(raw),
 		ImageGeneration:  imageGenerationFromHTTP(raw),
@@ -93,8 +95,11 @@ func statisticsSourceFromHTTP(raw json.RawMessage) string {
 	var m struct {
 		Surface string `json:"surface"`
 	}
-	if json.Unmarshal(raw, &m) == nil && strings.EqualFold(strings.TrimSpace(m.Surface), webUISurface) {
-		return "webui"
+	if json.Unmarshal(raw, &m) == nil {
+		switch surface := strings.ToLower(strings.TrimSpace(m.Surface)); surface {
+		case webUISurface, "console":
+			return surface
+		}
 	}
 	return "api"
 }

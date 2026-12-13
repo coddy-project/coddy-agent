@@ -1,6 +1,6 @@
 # Extensions
 
-The web UI can load operator-installed JavaScript extensions. Open **Extensions** in the navigation menu, or **Settings → Extensions**, to install a ZIP and switch extensions on or off.
+The web UI can load operator-installed JavaScript extensions. Open **Settings → Extensions** at any time to install a ZIP and switch extensions on or off; the **Extensions** entry appears in the navigation menu (under **More** on a narrow screen) only once at least one extension is enabled.
 
 An extension can add pages, panels and menu actions, process incoming turn data, observe lifecycle events and every stream frame, render tool calls and transcript rows, decorate permission prompts, paint with and override the app's theme colours, translate its own strings, add fields and sections to Settings and narrow the session list. The browser UI is available in both API versions. API v2 also runs WASM backends with agent tools, modes, commands, mentions and host capabilities. Native executables and marketplaces from the [extension issue](https://github.com/coddy-project/coddy-agent/issues/347) and [expanded specification](https://gist.github.com/hijera/95b016e1721608e8c3974fe3b80e29dc) are not implemented.
 

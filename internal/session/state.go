@@ -236,8 +236,16 @@ type State struct {
 	AgentMemory string
 
 	// TitlePinned, when set, is written to session.json and overrides derived titles from the first user message.
-	TitlePinned          string
-	titlePinnedGenerated bool
+	TitlePinned           string
+	titlePinnedGenerated  bool
+	filingFresh           bool
+	filingTitleRev        uint64
+	filingTagsRev         uint64
+	filingCancel          context.CancelFunc
+	filingPendingTitle    bool
+	filingPendingTags     bool
+	filingPendingTitleRev uint64
+	filingPendingTagsRev  uint64
 
 	// titleNotify publishes a change of the title the session is listed under,
 	// whoever moved it: the model naming the conversation, an operator
@@ -1508,6 +1516,7 @@ func (s *State) SetTitlePinned(text string) {
 func (s *State) ReplaceTitlePinned(text string) bool {
 	next := strings.TrimSpace(text)
 	s.mu.Lock()
+	s.filingTitleRev++
 	changed := s.TitlePinned != next
 	generated := s.titlePinnedGenerated
 	s.titlePinnedGenerated = false
@@ -1534,6 +1543,7 @@ func (s *State) ReplaceTitlePinned(text string) bool {
 func (s *State) SetTitlePinnedIfUnset(text string) (title string, written bool) {
 	next := strings.TrimSpace(text)
 	s.mu.Lock()
+	s.filingTitleRev++
 	if existing := strings.TrimSpace(s.TitlePinned); existing != "" {
 		s.mu.Unlock()
 		return existing, false
@@ -1553,6 +1563,9 @@ func (s *State) SetTitlePinnedIfUnset(text string) (title string, written bool) 
 // SetTitlePinnedWithoutPersist restores pinned title from disk without writing.
 func (s *State) SetTitlePinnedWithoutPersist(text string) {
 	s.mu.Lock()
+	if s.TitlePinned != strings.TrimSpace(text) {
+		s.filingTitleRev++
+	}
 	s.TitlePinned = strings.TrimSpace(text)
 	s.titlePinnedGenerated = false
 	s.mu.Unlock()
@@ -1656,6 +1669,7 @@ func (s *State) SetTags(tags []string) {
 func (s *State) ReplaceTags(tags []string) (stored []string, changed bool) {
 	next := NormalizeTags(tags)
 	s.mu.Lock()
+	s.filingTagsRev++
 	if slices.Equal(s.Tags, next) {
 		s.mu.Unlock()
 		return append([]string(nil), next...), false
@@ -1673,6 +1687,7 @@ func (s *State) ReplaceTags(tags []string) (stored []string, changed bool) {
 // between - which is the one thing this shape of call is for.
 func (s *State) UpdateTags(add, remove []string) (stored []string, changed bool) {
 	s.mu.Lock()
+	s.filingTagsRev++
 	next := MergeTags(s.Tags, add, remove)
 	if slices.Equal(s.Tags, next) {
 		s.mu.Unlock()
@@ -1686,8 +1701,12 @@ func (s *State) UpdateTags(add, remove []string) (stored []string, changed bool)
 
 // SetTagsWithoutPersist restores tags from disk without writing.
 func (s *State) SetTagsWithoutPersist(tags []string) {
+	next := NormalizeTags(tags)
 	s.mu.Lock()
-	s.Tags = NormalizeTags(tags)
+	if !slices.Equal(s.Tags, next) {
+		s.filingTagsRev++
+	}
+	s.Tags = next
 	s.mu.Unlock()
 }
 
@@ -2521,6 +2540,10 @@ func (s *State) CloseAll() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.mcpClosed = true
+	if s.filingCancel != nil {
+		s.filingCancel()
+		s.filingCancel = nil
+	}
 	s.cancelBackgroundMCPLocked()
 	for _, c := range s.configuredMCPClients {
 		_ = c.Close()

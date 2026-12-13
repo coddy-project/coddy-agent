@@ -1017,6 +1017,7 @@ export function Composer(props: {
   const [slashItems, setSlashItems] = useState<SlashRow[]>([]);
   /** Index of the keyboard-highlighted row across the flat skills+commands list. */
   const [slashActive, setSlashActive] = useState(0);
+  const slashScrollRef = useRef<HTMLDivElement>(null);
   /** Built-in deterministic commands (/compact, /plugin) shown as a separate group. */
   const [commandItems, setCommandItems] = useState<SlashRow[]>([]);
   const commandsFetchedRef = useRef(false);
@@ -1231,6 +1232,16 @@ export function Composer(props: {
   const pickerOpen =
     !props.textOnly && (slashOpen || atOpen || atRangeOpen || argOpen);
   const sheetOverlayOpen = pickerOpen || contextPopoverOpen;
+
+  // WebKit can fire mousemove as keyboard scrolling moves a row under a
+  // stationary pointer. Only a change of position should take selection back.
+  const pickerPointer = useRef<{ x: number; y: number } | null>(null);
+  function pickerPointerMoved({ clientX: x, clientY: y }: React.MouseEvent) {
+    const last = pickerPointer.current;
+    if (last && last.x === x && last.y === y) return false;
+    pickerPointer.current = { x, y };
+    return true;
+  }
 
   const measureSheetBottom = useCallback(() => {
     if (typeof window === "undefined") {
@@ -2651,6 +2662,21 @@ export function Composer(props: {
   useEffect(() => {
     setSlashActive(0);
   }, [slashPrefix, slashOpen]);
+  useEffect(() => {
+    if (!slashOpen) return;
+    const scroll = slashScrollRef.current;
+    const row = scroll?.querySelector<HTMLElement>(
+      '[role="option"][aria-selected="true"]',
+    );
+    if (!scroll || !row) return;
+    const bounds = scroll.getBoundingClientRect();
+    const rowBounds = row.getBoundingClientRect();
+    if (rowBounds.top < bounds.top) {
+      scroll.scrollTop += rowBounds.top - bounds.top;
+    } else if (rowBounds.bottom > bounds.bottom) {
+      scroll.scrollTop += rowBounds.bottom - bounds.bottom;
+    }
+  }, [slashActiveIdx, slashOpen, slashRows.length]);
   // A draft emptied from outside - sent, queued, or run as a browser command -
   // fires no change event on the textarea, so the pickers would keep the menu
   // opened on the old draft over the empty composer. Nothing is left to
@@ -2676,6 +2702,7 @@ export function Composer(props: {
       <div className="slash-menu-surface" aria-hidden />
       <div
         className="slash-menu-scroll"
+        ref={slashScrollRef}
         style={{ maxHeight: pickerFloatRect?.maxH }}
       >
         {showSkillsSection ? (
@@ -2699,7 +2726,9 @@ export function Composer(props: {
                     aria-selected={idx === slashActiveIdx}
                     className={`slash-row-btn${idx === slashActiveIdx ? " is-active" : ""}`}
                     data-testid={`slash-command-row-${row.name}`}
-                    onMouseEnter={() => setSlashActive(idx)}
+                    onMouseMove={(e) => {
+                      if (pickerPointerMoved(e)) setSlashActive(idx);
+                    }}
                     onMouseDown={(e) => {
                       e.preventDefault();
                       applySlashChoice(row.name);
@@ -2750,7 +2779,9 @@ export function Composer(props: {
                       aria-selected={gidx === slashActiveIdx}
                       className={`slash-row-btn${gidx === slashActiveIdx ? " is-active" : ""}`}
                       data-testid={`command-row-${row.name}`}
-                      onMouseEnter={() => setSlashActive(gidx)}
+                      onMouseMove={(e) => {
+                        if (pickerPointerMoved(e)) setSlashActive(gidx);
+                      }}
                       onMouseDown={(e) => {
                         e.preventDefault();
                         applySlashChoice(row.name);
@@ -2924,7 +2955,9 @@ export function Composer(props: {
                   className={`slash-row-btn mention-row${idx === atActiveIdx ? " is-active" : ""}`}
                   data-at-idx={idx}
                   data-testid={`mention-row-${row.kind}-${row.label.replace(/[^a-zA-Z0-9_-]+/g, "_")}`}
-                  onMouseEnter={() => setAtActive(idx)}
+                  onMouseMove={(e) => {
+                    if (pickerPointerMoved(e)) setAtActive(idx);
+                  }}
                   onMouseDown={(e) => {
                     e.preventDefault();
                     applyAtChoice(row);
@@ -3005,7 +3038,9 @@ export function Composer(props: {
                   className={`slash-row-btn${idx === argActiveIdx ? " is-active" : ""}`}
                   data-arg-idx={idx}
                   data-testid={`command-arg-row-${value.replace(/[^a-zA-Z0-9_-]+/g, "_")}`}
-                  onMouseEnter={() => setArgActive(idx)}
+                  onMouseMove={(e) => {
+                    if (pickerPointerMoved(e)) setArgActive(idx);
+                  }}
                   onMouseDown={(e) => {
                     e.preventDefault();
                     applyArgChoice(value);

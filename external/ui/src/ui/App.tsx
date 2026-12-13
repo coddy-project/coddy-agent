@@ -339,6 +339,8 @@ import {
   writeLastWorkspaceDir,
   writeWorktreePref,
 } from "./chat/workspaceCookies";
+import { resolveHomeWorkspace } from "./chat/homeWorkspace";
+import { reconcileWorkspaceRecents } from "./chat/workspaceRecents";
 import { onOpenWorkspaceFile } from "./files/fileBus";
 import { relativeFilePath } from "./files/api";
 import { useRightDock, useRightDockEscape } from "./components/useRightDock";
@@ -679,7 +681,11 @@ export function App() {
     homePath: string;
     ctx: WorkspaceContext;
   } | null>(null);
-  const workspaceCtx = workspaceSnapshot?.ctx ?? null;
+  // Never offer a previous chat's worktree while home is loading.
+  const workspaceCtx =
+    !sessionId && workspaceSnapshot?.sid
+      ? null
+      : (workspaceSnapshot?.ctx ?? null);
   // The worktree checkbox is this browser's choice for every folder (cookie).
   const [worktreePref, setWorktreePref] = useState(() => readWorktreePref());
   const [desktopWorkspaceHandoff, setDesktopWorkspaceHandoff] = useState(() =>
@@ -698,11 +704,13 @@ export function App() {
   // what a new chat lists and highlights (skills, mentions, subagents) follows
   // the pick at once, never a preview answer that may still be in flight.
   const [pendingWorkspacePath, setPendingWorkspacePath] = useState("");
+  const explicitWorkspaceRef = useRef(false);
   const setPendingWorkspace = useCallback(
     (
       next: { path?: string; branch?: string; worktree?: boolean } | null,
       manual = false,
     ) => {
+      explicitWorkspaceRef.current = manual;
       publishWorkspaceToDesktop(next?.path ?? "", manual);
       pendingWorkspaceRef.current = next;
       setPendingWorkspacePath(next?.path ?? "");
@@ -713,6 +721,12 @@ export function App() {
   // applies, so a slow preview of a folder picked earlier never paints over
   // the folder picked after it.
   const workspaceCtxGenRef = useRef(0);
+  // The first send can open its session before the home preview answers.
+  // Keep the lookup independent of the ticket that guards painting the plate.
+  const homeLookupRef = useRef<{
+    path: string;
+    result: ReturnType<typeof resolveHomeWorkspace>;
+  } | null>(null);
   // Counts the folder and branch picks. The branch list stays pickable while
   // its fetch runs, and a pick made meanwhile is newer than the context the
   // fetch read (refreshWorkspaceBranches).
@@ -2486,34 +2500,23 @@ export function App() {
    * the start screen stays the choice over the folder's own.
    */
   const refreshHomeWorkspace = useCallback(async () => {
-    const path = pendingWorkspaceRef.current?.path;
-    if (!path) {
-      await refreshWorkspaceContext("");
-      return;
-    }
+    const requested = pendingWorkspaceRef.current?.path ?? "";
     const gen = ++workspaceCtxGenRef.current;
+    const result = resolveHomeWorkspace(
+      requested,
+      explicitWorkspaceRef.current,
+    );
+    homeLookupRef.current = { path: requested, result };
     try {
-      const res = await fetch(
-        "/coddy/workspace/context?path=" + encodeURIComponent(path),
-      );
-      if (gen !== workspaceCtxGenRef.current) {
-        return;
-      }
-      if (res.status === 400) {
-        // The folder is gone: forget it and fall back to the server's default.
-        if (readLastWorkspaceDir() === path) {
-          writeLastWorkspaceDir("");
+      const { path, ctx, source, missing } = await result;
+      if (gen !== workspaceCtxGenRef.current || !isAppEnvironment()) return;
+      if (!requested || missing) setHostShell(source.shell);
+      reconcileWorkspaceRecents(source);
+      if (path !== requested) {
+        if (requested && readLastWorkspaceDir() === requested) {
+          writeLastWorkspaceDir(missing ? "" : path);
         }
-        setPendingWorkspace(null);
-        await refreshWorkspaceContext("");
-        return;
-      }
-      if (!res.ok) {
-        return;
-      }
-      const ctx = (await res.json()) as WorkspaceContext;
-      if (gen !== workspaceCtxGenRef.current) {
-        return;
+        setPendingWorkspace(path ? { path } : null);
       }
       const picked = pendingWorkspaceRef.current;
       setWorkspaceSnapshot({
@@ -2530,7 +2533,7 @@ export function App() {
     } catch {
       // ignore: the plate keeps the context it has
     }
-  }, [refreshWorkspaceContext]);
+  }, [isAppEnvironment, setPendingWorkspace]);
 
   // A desktop tab opens on its fallback at once. The shell's authoritative
   // answer arrives in place, without reloading the composer or losing its
@@ -2668,7 +2671,8 @@ export function App() {
       return;
     }
     setPendingWorkspace(null);
-    void refreshWorkspaceContext(sessionId);
+    if (sessionId) void refreshWorkspaceContext(sessionId);
+    else void refreshHomeWorkspace();
   }, [
     sessionId,
     refreshWorkspaceContext,
@@ -2758,10 +2762,13 @@ export function App() {
         desktopWorkspaceWaitRef.current?.finish();
       }
       if (payload.path) {
+        homeLookupRef.current = null;
         writeLastWorkspaceDir(payload.path);
       }
       setPendingWorkspace(
-        { ...(pendingWorkspaceRef.current || {}), ...payload },
+        payload.path
+          ? payload
+          : { ...(pendingWorkspaceRef.current || {}), ...payload },
         manualWorkspace,
       );
       if (payload.path) {
@@ -2773,6 +2780,7 @@ export function App() {
           if (res.ok) {
             const ctx = (await res.json()) as WorkspaceContext;
             if (gen === workspaceCtxGenRef.current) {
+              if (isAppEnvironment()) reconcileWorkspaceRecents(ctx);
               setWorkspaceSnapshot({ sid, homePath: payload.path, ctx });
             }
           }
@@ -2780,6 +2788,7 @@ export function App() {
           // ignore
         }
       } else if (payload.branch) {
+        workspaceCtxGenRef.current += 1;
         const nextBranch = payload.branch;
         setWorkspaceSnapshot((prev) =>
           prev
@@ -2826,10 +2835,25 @@ export function App() {
   // (issue #357). The pick is cleared once the session holds it, so the folder
   // the chat is scoped to never falls back to a stale preview in between, and
   // kept when it did not take, for the start screen the send returns to.
-  async function applyPendingWorkspace(sid: string): Promise<string | null> {
-    const pending = pendingWorkspaceRef.current;
+  async function applyPendingWorkspace(
+    sid: string,
+    pick: typeof pendingWorkspaceRef.current,
+    lookup: typeof homeLookupRef.current,
+  ): Promise<string | null> {
+    let pending = pick;
+    if (lookup && !pick?.branch && lookup.path === (pick?.path ?? "")) {
+      try {
+        // Retry a failed preview once, without falling through to an unknown folder.
+        const { path } = await lookup.result.catch(() =>
+          resolveHomeWorkspace(lookup.path, false),
+        );
+        pending = path ? { path } : null;
+      } catch (err) {
+        return errorDetail(err) || t("app.workspacePrepareFailedUnknown");
+      }
+    }
     if (!pending || (!pending.path && !pending.branch)) {
-      setPendingWorkspace(null);
+      if (pendingWorkspaceRef.current === pick) setPendingWorkspace(null);
       return null;
     }
     const base = { "Content-Type": "application/json", [HDR]: sid };
@@ -2883,7 +2907,7 @@ export function App() {
         );
         if (failed) return failed;
       }
-      setPendingWorkspace(null);
+      if (pendingWorkspaceRef.current === pick) setPendingWorkspace(null);
       return null;
     } catch (err) {
       return errorDetail(err) || t("app.workspacePrepareFailedUnknown");
@@ -6271,6 +6295,11 @@ export function App() {
         await desktopWorkspaceWait.done;
       }
 
+      const firstPick = pendingWorkspaceRef.current;
+      const firstLookup = explicitWorkspaceRef.current
+        ? null
+        : homeLookupRef.current;
+
       // A first send of attachments alone has no text to name the chat by.
       let naming: TitleSuggestHandle | null = null;
       if (isNewChatFirstSend && sessionIdWhenKnown && text.trim()) {
@@ -6414,7 +6443,11 @@ export function App() {
         setPermissionMode(startPermissionMode);
         // The folder and the branch picked on the start screen: a send whose
         // workspace did not take is not sent into another one (below).
-        const workspaceFailed = await applyPendingWorkspace(sid);
+        const workspaceFailed = await applyPendingWorkspace(
+          sid,
+          firstPick,
+          firstLookup,
+        );
         if (workspaceFailed) {
           // A retry from a chat created without its workspace would go into
           // another one: the start screen comes back with the picks still

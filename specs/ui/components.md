@@ -298,8 +298,8 @@ over one **`<iframe>`** per chat, each frame the web UI of this same server.
   appears below the buttons for two seconds. After the tabs come **`#new-tab`**, the drag area
   (**`#drag`**), scroll arrows (**`#scroll-btns`**, visible on overflow) and **`#window-btns`**
   (only for a driven window without system chrome). Native macOS moves the three standard buttons
-  slightly inward in the unified strip without changing the menu anchor. Its popup aligns with
-  the button. AppKit
+  4pt inward plus up to 2pt of alignment correction in the unified strip and centres them
+  on the 33px tab row. The menu icon starts 12pt beyond the original system inset. Its popup aligns with the button. AppKit
   owns the window buttons, resize edges and corner radius. In the unified strip, green zooms
   without entering full screen; a separate system frame restores the window's original collection
   behavior. The empty bar and its padding drag the window.

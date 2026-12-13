@@ -466,11 +466,11 @@ func driveNativeWindow(ctx context.Context, handle *WindowHandle, ask func() int
 		}
 		menu := report.BarItems[0]
 		gap := menu.X - chrome.ZoomRight
-		originalInset := int(chrome.ZoomRight + chrome.LeftMargin - 2*shift)
-		if shift < 0 || shift > 2 || report.Frame.LeftInset != originalInset {
-			return fmt.Errorf("%s: shift=%.1f inset=%d original inset=%d", label, shift, report.Frame.LeftInset, originalInset)
+		wantInset := int(chrome.ZoomRight+chrome.LeftMargin-2*shift) + 12
+		if shift < 4 || shift > 6 || report.Frame.LeftInset != wantInset {
+			return fmt.Errorf("%s: shift=%.1f inset=%d want inset=%d", label, shift, report.Frame.LeftInset, wantInset)
 		}
-		if high-low > 1 || math.Abs(gap-(chrome.LeftMargin-2*shift)) > 2 || math.Abs(float64(report.Frame.LeftInset)-menu.X) > 1 {
+		if high-low > 1 || math.Abs(gap-(chrome.LeftMargin-2*shift+12)) > 2 || math.Abs(float64(report.Frame.LeftInset)-menu.X) > 1 {
 			return fmt.Errorf("%s: centres=%v menu icon gap=%.1f red margin=%.1f inset=%d icon left=%.1f", label, centres, gap, chrome.LeftMargin, report.Frame.LeftInset, menu.X)
 		}
 		for _, button := range report.Buttons {
@@ -1236,8 +1236,8 @@ func nativeWindowDiagnostics(ctx context.Context) string {
 
 func TestNativeButtonShift(t *testing.T) {
 	for _, tc := range []struct{ left, right, want float64 }{
-		{14, 70, 2}, {9, 70, 1}, {8, 70, 0}, {7, 70, 0}, {3, 70, 0},
-		{9.5, 70.75, 1.25},
+		{14, 70, 6}, {9, 70, 5}, {8, 70, 4}, {7, 70, 4}, {3, 70, 4},
+		{9.5, 70.75, 5.25},
 	} {
 		if got := nativeButtonShift(tc.left, tc.right); got != tc.want {
 			t.Errorf("shift(%g, %g) = %g, want %g", tc.left, tc.right, got, tc.want)

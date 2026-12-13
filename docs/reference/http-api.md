@@ -672,6 +672,8 @@ Chat Completions and profile Responses non-stream replies include **`metadata`**
 
 ## Sessions and headers
 
+For `agent`, `plan` and `ask` turns, the remote interactive console sends `metadata.surface: "console"`. This asks the server to suggest a title and tags for a new session from its first prompt. The web UI uses `/coddy/describe` separately. Omitting `surface` starts no automatic naming request.
+
 ### Without **`X-Coddy-Session-ID`**
 
 `POST /v1/chat/completions` / **`POST /v1/responses`** allocate a random session bundle for that flow (ACP **`session/new`**).

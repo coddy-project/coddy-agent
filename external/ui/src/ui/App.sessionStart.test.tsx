@@ -417,6 +417,97 @@ test("the text comes back when the operator left the chat before the folder fail
   expect(responsesPosted).toBe(0);
 });
 
+test.each([200, 400, 503])(
+  "a fast first send resolves the inherited folder (initial status %s)",
+  async (status) => {
+    let attempts = 0;
+    const linked = "/projects/linked";
+    const passthrough = fetchMock.getMockImplementation()!;
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    fetchMock.mockImplementation(async (input, init) => {
+      if (
+        String(input) ===
+        "/coddy/workspace/context?path=" + encodeURIComponent(linked)
+      ) {
+        await held;
+        if (++attempts === 1 && status !== 200) return json({}, status);
+        return json({
+          path: linked,
+          is_worktree: true,
+          is_git_repo: true,
+          repo_root: DATA_WORKSPACE,
+        });
+      }
+      return passthrough(input, init);
+    });
+    try {
+      history.replaceState(
+        null,
+        "",
+        `/?desktop_workspace=${encodeURIComponent(linked)}#/`,
+      );
+      render(
+        <ConfirmProvider>
+          <App />
+        </ConfirmProvider>,
+      );
+      await waitFor(() =>
+        expect(screen.getByTestId("chat-workspace").textContent).toBe(linked),
+      );
+      await sendFirstMessage();
+      await act(async () => release());
+      if (status === 400) {
+        await waitFor(() => expect(responsesPosted).toBe(1));
+        expect(workspacePosts()).toHaveLength(0);
+        return;
+      }
+      await waitFor(() => expect(workspacePosts()).toHaveLength(1));
+      expect(JSON.parse(String(workspacePosts()[0]?.[1]?.body))).toEqual({
+        path: DATA_WORKSPACE,
+      });
+      answerWorkspace(ctx(DATA_WORKSPACE));
+      await waitFor(() => expect(responsesPosted).toBe(1));
+    } finally {
+      fetchMock.mockImplementation(passthrough);
+    }
+  },
+);
+
+test("an explicit worktree survives focus and the first send", async () => {
+  const passthrough = fetchMock.getMockImplementation()!;
+  fetchMock.mockImplementation(async (input, init) => {
+    if (
+      String(input) ===
+      "/coddy/workspace/context?path=" + encodeURIComponent(DATA_WORKSPACE)
+    ) {
+      return json({
+        path: DATA_WORKSPACE,
+        is_git_repo: true,
+        is_worktree: true,
+        repo_root: "/projects/main",
+      });
+    }
+    return passthrough(input, init);
+  });
+  try {
+    await startOnPickedFolder();
+    await act(async () => {
+      window.dispatchEvent(new Event("focus"));
+    });
+    await sendFirstMessage();
+    expect(JSON.parse(String(workspacePosts()[0]?.[1]?.body))).toEqual({
+      path: DATA_WORKSPACE,
+    });
+    answerWorkspace(ctx(DATA_WORKSPACE));
+    await waitFor(() => expect(responsesPosted).toBe(1));
+  } finally {
+    fetchMock.mockImplementation(passthrough);
+  }
+});
+
 test("a fast first send waits for the desktop workspace instead of using its fallback", async () => {
   history.replaceState(
     null,
