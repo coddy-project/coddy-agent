@@ -23,6 +23,12 @@
     padding: 24px 0 14px;
   }
 
+  /* With classic scrollbars, WebKit subtracts both gutters from a flex
+     column but places both on the right. Block layout centres the rows. */
+  .chat-scroll {
+    display: block;
+  }
+
   .chat-scroll-sticky-head {
     padding-top: 14px;
   }

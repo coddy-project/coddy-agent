@@ -316,7 +316,7 @@ func (w *nativeWindow) Frame() shell.WindowFrame {
 }
 
 // refreshFrame measures the real standard buttons in the page's coordinate space.
-// The leading gap is also left after the group, rather than hard-coding a version's spacing.
+// Keep AppKit's original leading gap after the group, plus room for the menu hitbox.
 func (w *nativeWindow) refreshFrame() {
 	w.alignStandardButtons()
 	chrome := shell.WindowFrame{Kind: shell.FrameSystem}
@@ -333,16 +333,17 @@ func (w *nativeWindow) refreshFrame() {
 	}
 	if right > 0 {
 		chrome.LeftInset = int(right + left - 2*w.buttonShift)
+		if objc.Send[uint64](w.window, sel("styleMask"))&nsWindowStyleMaskFullSizeContentView != 0 {
+			chrome.LeftInset += 8
+		}
 	}
 	w.mu.Lock()
 	w.chrome = chrome
 	w.mu.Unlock()
 }
 
-// stripCentreY is how far below the window's top edge the shell's strip has
-// its centre line: the 38px border box of .tabs with 5px padding above and a
-// 1px border below. The native test holds it to the page's real boxes.
-const stripCentreY = 21
+// The visible row starts below the 5px padding and ends at the 38px strip's edge.
+const stripCentreY = (5 + 38) / 2.0
 
 type nativeButtonOffset struct {
 	button, parent    objc.ID
@@ -371,8 +372,6 @@ func nativeButtonShift(left, right float64) float64 {
 }
 
 // alignStandardButtons centres the native buttons on the shell's visible row.
-// The 38px border-box strip has 5px top padding and a 1px bottom border, so
-// its menu and + centres are 21px from the top, aligned with the tab labels.
 // An empty UnifiedCompact toolbar reserves 40px on macOS 26; keep the page's
 // 38px strip and adjust only the real buttons, after AppKit lays them out.
 func (w *nativeWindow) alignStandardButtons() {

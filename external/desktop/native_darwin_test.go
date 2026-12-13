@@ -466,11 +466,11 @@ func driveNativeWindow(ctx context.Context, handle *WindowHandle, ask func() int
 		}
 		menu := report.BarItems[0]
 		gap := menu.X - chrome.ZoomRight
-		originalInset := int(chrome.ZoomRight + chrome.LeftMargin - 2*shift)
-		if shift < 0 || shift > 2 || report.Frame.LeftInset != originalInset {
-			return fmt.Errorf("%s: shift=%.1f inset=%d original inset=%d", label, shift, report.Frame.LeftInset, originalInset)
+		wantInset := int(chrome.ZoomRight+chrome.LeftMargin-2*shift) + 8
+		if shift < 0 || shift > 2 || report.Frame.LeftInset != wantInset {
+			return fmt.Errorf("%s: shift=%.1f inset=%d want inset=%d", label, shift, report.Frame.LeftInset, wantInset)
 		}
-		if high-low > 1 || math.Abs(gap-(chrome.LeftMargin-2*shift)) > 2 || math.Abs(float64(report.Frame.LeftInset)-menu.X) > 1 {
+		if high-low > 1 || math.Abs(gap-(chrome.LeftMargin-2*shift+8)) > 2 || math.Abs(float64(report.Frame.LeftInset)-menu.X) > 1 {
 			return fmt.Errorf("%s: centres=%v menu icon gap=%.1f red margin=%.1f inset=%d icon left=%.1f", label, centres, gap, chrome.LeftMargin, report.Frame.LeftInset, menu.X)
 		}
 		for _, button := range report.Buttons {
