@@ -15,6 +15,9 @@ Feature: The menus of the web UI stay with what they serve
   opens with the branches it already knows, a spinner in its filter field while
   the remotes are fetched, and every row can be picked meanwhile.
 
+  Scenario: Arrow keys keep the highlighted slash row visible
+    Then slash arrows reveal skills and commands inside the menu without moving focus
+
   Scenario: Sending or queueing a command closes its menu
     Then Send clicked while the slash menu is open closes the menu
     And a draft queued while the slash menu is open closes the menu
