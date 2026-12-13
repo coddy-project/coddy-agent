@@ -76,9 +76,8 @@ function check(label, ok, detail) {
 }
 
 // The same geometry read is taken twice per viewport: once on the dialog as it
-// opens, once with the New folder name row expanded, since that row lands
-// inside the scrollport and is the state a short window is most likely to
-// break.
+// opens, once with the New folder name row expanded, when there is least
+// room left for the list.
 async function probe(page) {
   return page.evaluate(() => {
     const modal = document.querySelector(".workspace-modal");
@@ -748,16 +747,18 @@ try {
       await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
       const pageBefore = await page.evaluate(() => window.scrollY);
       await page.mouse.wheel(0, 300);
-      await page.waitForTimeout(300);
-      const mid = await page.evaluate(() => ({
-        list: document.querySelector(".workspace-modal-list").scrollTop,
-        page: window.scrollY,
-      }));
-      check(
-        `${at} folder list scrolls on wheel`,
-        mid.list > 0,
-        `scrollTop=${mid.list}`,
-      );
+      // Playwright returns from wheel before the browser applies the scroll.
+      const scrolled = await page
+        .waitForFunction(
+          () => document.querySelector(".workspace-modal-list").scrollTop > 0,
+          null,
+          { timeout: 5000 },
+        )
+        .catch((error) => {
+          if (error instanceof playwright.errors.TimeoutError) return null;
+          throw error;
+        });
+      check(`${at} folder list scrolls on wheel`, Boolean(scrolled));
 
       for (let i = 0; i < 24; i++) {
         await page.mouse.wheel(0, 400);
@@ -776,10 +777,33 @@ try {
       );
     }
 
-    // New folder expands a name row at the top of the list. It is a child of
-    // the scrollport, so the dialog must absorb it the same way it absorbs a
-    // long listing: nothing laid out past the height cap, buttons still
-    // reachable.
+    // A slash cannot occur in a folder name. Both the parent row and the
+    // status must fit even when the new-folder row takes up more space.
+    const toggle = page.getByTestId("workspace-modal-filter-toggle");
+    const pathBox = await page
+      .getByTestId("workspace-modal-path")
+      .boundingBox();
+    const toggleBox = await toggle.boundingBox();
+    check(
+      `${at} filter button lines up with the path`,
+      pathBox &&
+        toggleBox &&
+        pathBox.y === toggleBox.y &&
+        pathBox.height === toggleBox.height,
+    );
+    await toggle.click();
+    await page.getByTestId("workspace-modal-filter").fill("/");
+    const status = page.getByTestId("workspace-modal-no-match");
+    await status.filter({ hasText: "No folders match" }).waitFor();
+    const checkStatus = async (label) => {
+      const fits = await status.evaluate((el) => {
+        const list = el.parentElement;
+        return list.scrollHeight <= list.clientHeight;
+      });
+      check(`${at} ${label}: no-match status fits without scrolling`, fits);
+    };
+    await checkStatus("filter");
+    await page.getByTestId("workspace-modal-filter").fill("");
     await page.click('[data-testid="workspace-modal-new-folder"]');
     await page.waitForSelector(
       '[data-testid="workspace-modal-new-folder-name"]',
@@ -830,6 +854,8 @@ try {
       rowInside.createInside,
     );
 
+    await page.getByTestId("workspace-modal-filter").fill("/");
+    await checkStatus("name row open");
     await page.close();
   }
   await systemScenario(browser);
