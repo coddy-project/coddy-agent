@@ -35,7 +35,7 @@ https://github.com/user-attachments/assets/604d01bb-b730-4ca5-9955-a7a593891054
 - **Simplified mode:** a switch under the theme grid (**`data-testid="appearance-simple-switch"`**) for a slow machine: solid-colour panels in every theme, with no shadows, blur, decorative gradients or animation. A selected wallpaper stays visible with its dimming. The (i) beside it says what it turns off. The choice is the cookie **`coddy_ui_simple`**, client-side only like the theme, and it applies before the first paint. The changing word on the start screen follows the theme accent in normal and simplified mode.
 - **Wallpaper:** below the simplified-mode switch and above the language picker (**`data-testid="appearance-wallpaper"`**): a compact server gallery with upload and delete controls; this browser remembers its selected background and dimming ([Wallpaper](#wallpaper)).
 - **Language picker:** one native select **under the wallpaper block** (**`data-testid="appearance-language-select"`**) with **Auto** (resolves from **`navigator.language`**, stores no cookie) followed by every locale registered in **`locales.ts`**. The current registry renders **English** and **Русский**; changing the select applies the locale immediately.
-- **Notifications switch:** under the language picker (**`data-testid="appearance-notifications-switch"`**): system notifications while Coddy is in the background, kept in the cookie **`coddy_ui_notify`** ([Notifications](#notifications)).
+- **Notifications:** below the language picker, turn on system notifications and [chat status on the tab icon](#notifications) independently.
 - **Language cookie:** **`coddy_ui_lang`** stores a registered locale id (currently **`en`** or **`ru`**), with the same flags as the theme cookie. Choosing **Auto** clears it. Resolution order on load: **`?lang=<registered-id>`** in the URL (also persisted to the cookie) > cookie > **`navigator.language`**. Switching sets **`document.documentElement.lang`** and re-renders without a reload. The documentation follows it: the reader asks for its pages in that language (**`lang=`** on **`/coddy/docs*`**) and every turn names it (**`metadata.lang`**), so the agent reads and attaches Coddy's documentation in it too ([Built-in documentation](../features/built-in-docs.md#languages)). Nothing is written to the config.
 - **i18n engine:** **`external/ui/src/ui/i18n/`** (**`translate`/`t`**, locale store, **`I18nProvider`** + **`useT()`**). **`locales.ts`** is the single registry for supported ids, picker labels, and dictionaries; picker generation, locale validation, bootstrap, and parity tests derive from it. **`main.tsx`** wraps the app plus shared confirmation provider in **`I18nProvider`**. **`useT()` falls back to `translate` outside a provider**, so components render in tests without wrapping; default-English values match the former hardcoded literals exactly.
 - **Locale maintenance:** adding a locale requires its dictionary plus one **`locales.ts`** entry. Every registered dictionary must add or change the same key and interpolation tokens in one patch; **`messagesParity.test.ts`** enforces both.
@@ -368,11 +368,19 @@ The installed app is the same page. It talks to the server that served it, keeps
 
 ## Notifications
 
-![Settings, Appearance tab: the switch of system notifications under the language picker](../assets/web-ui/notifications-setting-dark-1280.png)
+![The two notification switches below the language picker](../assets/web-ui/notifications-setting-dark-1280.png)
 
-*The switch of system notifications in Settings → Appearance, under the language picker.*
+*Turn on either or both switches in Settings → Appearance → Notifications.*
 
-While Coddy is in the background - another tab, another window, the app minimized - the browser can tell you that the agent needs you. Turn it on in **Settings → Appearance → Notifications**. The switch asks the browser for the permission, and the choice is kept in this browser only (cookie `coddy_ui_notify`), like the theme.
+**Chat status on the tab icon** needs no browser permission and works over plain HTTP. When the tab is in the background or you have another chat open, a lilac dot marks a finished turn and a red exclamation mark signals an error. A question mark pulses between light and dark when the agent needs an answer or permission. It stays still with reduced motion. The browser may slow the pulse in a background tab.
+
+![The Coddy tab in Chromium after a turn, during a permission request and after an error](../assets/web-ui/tab-status-dark-1280.png)
+
+*Left to right: turn finished, answer or permission needed, turn failed.*
+
+Open the chat in the focused tab to clear its status. If other chats still have updates, a question mark takes priority over an exclamation mark, and an exclamation mark over a dot. Turn off the switch to clear all markers. The browser remembers the switch in the `coddy_ui_tab_blink` cookie.
+
+**System notifications** tell you about events while Coddy is in the background. Turning them on asks the browser for permission. The browser remembers the switch in the `coddy_ui_notify` cookie.
 
 A tab notifies about the chats it follows, the chat on screen and every chat you sent a prompt to from that tab, when:
 
@@ -383,15 +391,15 @@ A tab notifies about the chats it follows, the chat on screen and every chat you
 
 The notification carries the chat's title, and a click on it brings the tab forward and opens the chat. Nothing is shown while you look at Coddy: not while its tab is visible in a focused window, and not while another window of the app has the focus. Several tabs of one browser that follow the same chat show one notification. The turns of a Telegram conversation, a scheduler run or a subagent's own session are not announced unless the tab shows their chat.
 
-Limits:
+Limits of system notifications:
 
 - Notifications need a secure page, like the install; on plain http the switch is off and says why.
 - The browser's permission decides. While the browser blocks notifications for the site the switch stays off and says where to allow them (the site settings of the browser). Turning the switch off stops the notifications and leaves the permission as it is.
 - A tab of Coddy has to be open, in the background or minimized. With every tab closed nothing is announced: notifications that reach a closed browser (Web Push) are not planned for now, and the design a contribution can follow is [docs/plans/pwa-push-notifications.md](../plans/pwa-push-notifications.md).
 - Safari on iPhone and iPad shows notifications only to Coddy added to the home screen and opened from it.
-- Inside the [Telegram Mini App](gateway.md#mini-app) there is no switch: Telegram shows a Mini App's page no notifications.
+- Inside the [Telegram Mini App](gateway.md#mini-app) neither switch is drawn: Telegram shows a Mini App's page no notifications, and it has no tab strip for the icon.
 
-The code is `external/ui/src/ui/pwa/` (`notifications.ts` shows a notice, `attentionTracker.ts` decides which events are worth one, `serviceWorker.ts` registers the worker) and `external/ui/public/sw.js`; the scenarios are `features/web_ui_installable_app.feature`.
+The code is `external/ui/src/ui/pwa/` (`notifications.ts` shows a notice, `attentionTracker.ts` decides which events are worth one, `tabBlink.ts` shows chat status on the tab icon, `serviceWorker.ts` registers the worker) and `external/ui/public/sw.js`; the scenarios are `features/web_ui_installable_app.feature`.
 
 ## Wallpaper
 

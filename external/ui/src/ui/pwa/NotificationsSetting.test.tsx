@@ -10,6 +10,7 @@ import {
 import { NotificationsSetting } from "./NotificationsSetting";
 import { AppearanceThemePicker } from "../theme/AppearanceModal";
 import { CODDY_UI_NOTIFY_COOKIE, readNotifyCookie } from "./notifications";
+import { CODDY_UI_TAB_BLINK_COOKIE, readTabBlinkCookie } from "./tabBlink";
 import {
   installFakeNotification,
   type FakeNotificationClass,
@@ -24,6 +25,7 @@ let Fake: FakeNotificationClass;
 beforeEach(() => {
   initLocale("en");
   document.cookie = `${CODDY_UI_NOTIFY_COOKIE}=; Path=/; Max-Age=0`;
+  document.cookie = `${CODDY_UI_TAB_BLINK_COOKIE}=; Path=/; Max-Age=0`;
   Fake = installFakeNotification("default");
 });
 
@@ -32,6 +34,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.mocked(telegramLaunch).mockReturnValue(null);
   document.cookie = `${CODDY_UI_NOTIFY_COOKIE}=; Path=/; Max-Age=0`;
+  document.cookie = `${CODDY_UI_TAB_BLINK_COOKIE}=; Path=/; Max-Age=0`;
   initLocale("en");
 });
 
@@ -76,6 +79,28 @@ describe("Settings → Appearance → Notifications", () => {
     expect(readNotifyCookie()).toBe(false);
   });
 
+  test("the tab blink switch asks for nothing and is remembered here", async () => {
+    render(<NotificationsSetting />);
+    const blink = screen.getByTestId(
+      "appearance-tab-blink-switch",
+    ) as HTMLInputElement;
+    expect(blink).not.toBeChecked();
+    expect(blink).toBeEnabled();
+
+    await act(async () => {
+      fireEvent.click(blink);
+    });
+    expect(blink).toBeChecked();
+    expect(readTabBlinkCookie()).toBe(true);
+    expect(Fake.requestPermission).not.toHaveBeenCalled();
+
+    await act(async () => {
+      fireEvent.click(blink);
+    });
+    expect(blink).not.toBeChecked();
+    expect(readTabBlinkCookie()).toBe(false);
+  });
+
   test("a refusal leaves it off and says where to allow them", async () => {
     Fake.requestPermission.mockImplementation(async () => {
       Fake.permission = "denied";
@@ -94,13 +119,23 @@ describe("Settings → Appearance → Notifications", () => {
     expect(theSwitch()).toBeDisabled();
   });
 
-  test("a page without notifications says why the switch is off", () => {
+  test("a page without notifications says why the switch is off", async () => {
     vi.stubGlobal("Notification", undefined);
     render(<NotificationsSetting />);
     expect(theSwitch()).toBeDisabled();
     expect(
       screen.getByTestId("appearance-notifications-status"),
     ).toHaveTextContent("This browser shows no notifications from web pages.");
+    // The blink switch needs no notification support and still works here.
+    const blink = screen.getByTestId(
+      "appearance-tab-blink-switch",
+    ) as HTMLInputElement;
+    expect(blink).toBeEnabled();
+    await act(async () => {
+      fireEvent.click(blink);
+    });
+    expect(blink).toBeChecked();
+    expect(readTabBlinkCookie()).toBe(true);
   });
 
   test("reads in Russian", () => {

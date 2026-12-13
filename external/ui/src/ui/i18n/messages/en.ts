@@ -363,6 +363,9 @@ export const messagesEn: Record<string, string> = {
   "appearance.notifications.toggle": "System notifications",
   "appearance.notifications.hint":
     "While Coddy is in the background, the browser tells you when the agent finishes a turn, asks for permission or asks you a question in a chat you opened or wrote to in this tab. A click on the notification opens the chat. The choice is kept in this browser.",
+  "appearance.notifications.blinkToggle": "Chat status on the tab icon",
+  "appearance.notifications.blinkHint":
+    "A lilac dot means the turn finished. A red exclamation mark means it failed. A question mark pulses when the agent needs an answer or permission. With reduced motion it stays still. No browser permission needed.",
   "appearance.notifications.denied":
     "The browser blocks notifications for this site. Allow them in the browser's site settings, then turn the switch on.",
   "appearance.notifications.insecure":

@@ -11,6 +11,11 @@ import {
   subscribeNotificationState,
   type NotificationSupport,
 } from "./notifications";
+import {
+  setTabBlink,
+  subscribeTabBlinkState,
+  readTabBlinkCookie,
+} from "./tabBlink";
 
 /** Whether the block is drawn (not in the Telegram Mini App); search reads it too. */
 export function notificationsShown(): boolean {
@@ -30,7 +35,9 @@ const STATUS_KEY: Partial<Record<NotificationSupport, string>> = {
  * the browser for the permission, which needs this click; the choice is
  * remembered in this browser only (cookie `coddy_ui_notify`). Inside the
  * Telegram Mini App there is no such switch: Telegram shows a Mini App no
- * notifications. Contract: DESIGN.md, "Installable app and notifications".
+ * notifications. Under it, the tab status switch (issue #834) asks the
+ * browser for nothing; its choice is the cookie `coddy_ui_tab_blink`.
+ * Contract: DESIGN.md, "Installable app and notifications".
  */
 export function NotificationsSetting() {
   const { t } = useT();
@@ -38,6 +45,11 @@ export function NotificationsSetting() {
     subscribeNotificationState,
     notificationStateSnapshot,
     () => "off:unsupported",
+  );
+  const blinkOn = useSyncExternalStore(
+    subscribeTabBlinkState,
+    readTabBlinkCookie,
+    () => false,
   );
   const [busy, setBusy] = useState(false);
   const [pref, support] = snapshot.split(":") as [string, NotificationSupport];
@@ -90,6 +102,13 @@ export function NotificationsSetting() {
           {t(statusKey)}
         </p>
       ) : null}
+      <SwitchField
+        checked={blinkOn}
+        onChange={setTabBlink}
+        label={t("appearance.notifications.blinkToggle")}
+        description={t("appearance.notifications.blinkHint")}
+        dataTestId="appearance-tab-blink-switch"
+      />
     </div>
   );
 }
