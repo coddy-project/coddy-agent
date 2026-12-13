@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"time"
 	"unicode/utf16"
 	"unsafe"
 )
@@ -44,11 +45,14 @@ type Channel struct {
 }
 
 type Features struct {
-	Files   bool `json:"files,omitempty"`
-	Edit    bool `json:"edit,omitempty"`
-	Typing  bool `json:"typing,omitempty"`
-	Cards   bool `json:"cards,omitempty"`
-	Measure bool `json:"measure,omitempty"`
+	Files     bool `json:"files,omitempty"`
+	Edit      bool `json:"edit,omitempty"`
+	Typing    bool `json:"typing,omitempty"`
+	Cards     bool `json:"cards,omitempty"`
+	Steps     bool `json:"steps,omitempty"`
+	Stream    bool `json:"stream,omitempty"`
+	Reasoning bool `json:"reasoning,omitempty"`
+	Measure   bool `json:"measure,omitempty"`
 }
 
 type Limits struct {
@@ -169,6 +173,33 @@ type SendResponse struct {
 	MessageKey string `json:"message_key,omitempty"`
 }
 
+type Step struct {
+	ToolCallID string    `json:"tool_call_id"`
+	Name       string    `json:"name,omitempty"`
+	Kind       string    `json:"kind,omitempty"`
+	Title      string    `json:"title"`
+	Status     string    `json:"status"`
+	Text       string    `json:"text,omitempty"`
+	Seq        uint64    `json:"seq"`
+	StartedAt  time.Time `json:"started_at,omitempty"`
+	FinishedAt time.Time `json:"finished_at,omitempty"`
+}
+
+type StepRequest struct {
+	Channel      string `json:"channel"`
+	Conversation string `json:"conversation"`
+	Peer         Peer   `json:"peer"`
+	TurnID       string `json:"turn_id"`
+	Key          string `json:"key"`
+	MessageKey   string `json:"message_key,omitempty"`
+	Step         Step   `json:"step"`
+}
+
+type StepResponse struct {
+	MessageKey string `json:"message_key,omitempty"`
+	Queued     bool   `json:"queued,omitempty"`
+}
+
 type Adapter interface {
 	Serve(context.Context, *Client) error
 	Send(context.Context, *Client, SendRequest) (SendResponse, error)
@@ -200,6 +231,10 @@ type AskAdapter interface {
 
 type AskCancelAdapter interface {
 	AskCancel(context.Context, *Client, string, string) error
+}
+
+type StepAdapter interface {
+	Step(context.Context, *Client, StepRequest) (StepResponse, error)
 }
 
 type MeasureAdapter interface {
@@ -598,6 +633,14 @@ func dispatch(factory func() Adapter, raw []byte) []byte {
 			err = ask.Ask(ctx, client, request)
 		} else if err == nil {
 			err = errors.New("channel.ask is not implemented")
+		}
+	case "channel.step":
+		var request StepRequest
+		err = json.Unmarshal(invocation.Payload, &request)
+		if step, ok := adapter.(StepAdapter); ok && err == nil {
+			answer, err = step.Step(ctx, client, request)
+		} else if err == nil {
+			err = errors.New("channel.step is not implemented")
 		}
 	case "channel.ask_cancel":
 		var request struct {

@@ -142,6 +142,12 @@ type ChannelFeatures struct {
 	Files bool `json:"files,omitempty"`
 	// Cards is a message with buttons that answers a permission or a question.
 	Cards bool `json:"cards,omitempty"`
+	// Steps is structured tool-call progress through channel.step.
+	Steps bool `json:"steps,omitempty"`
+	// Stream is intermediate assistant text before the final answer.
+	Stream bool `json:"stream,omitempty"`
+	// Reasoning allows reasoning chunks through the assistant stream.
+	Reasoning bool `json:"reasoning,omitempty"`
 	// Measure is counting the units a text takes on the platform once
 	// rendered, which is what its limit applies to.
 	Measure bool `json:"measure,omitempty"`

@@ -1,0 +1,139 @@
+package serve
+
+import (
+	"context"
+	"encoding/json"
+	"log/slog"
+	"path/filepath"
+	"sync"
+	"testing"
+
+	"github.com/EvilFreelancer/coddy-agent/internal/acp"
+	channel "github.com/EvilFreelancer/coddy-agent/internal/channel"
+	"github.com/EvilFreelancer/coddy-agent/internal/extensions"
+)
+
+type messengerTestCall struct {
+	operation string
+	payload   any
+}
+
+type messengerTestPlatform struct {
+	mu    sync.Mutex
+	calls []messengerTestCall
+}
+
+func (p *messengerTestPlatform) Call(_ context.Context, operation string, payload any) (json.RawMessage, error) {
+	p.mu.Lock()
+	p.calls = append(p.calls, messengerTestCall{operation: operation, payload: payload})
+	p.mu.Unlock()
+	return json.Marshal(map[string]any{"ok": true, "message_key": "mid-1"})
+}
+
+func (p *messengerTestPlatform) count(operation string) int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	count := 0
+	for _, call := range p.calls {
+		if call.operation == operation {
+			count++
+		}
+	}
+	return count
+}
+
+func messengerSenderForTest(t *testing.T, features extensions.ChannelFeatures) (*extensionMessengerSender, *messengerTestPlatform, *channel.Runner, *channel.StepStore) {
+	t.Helper()
+	platform := &messengerTestPlatform{}
+	outbox, err := channel.OpenOutbox(filepath.Join(t.TempDir(), "outbox.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	steps, err := channel.OpenStepStore("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	conversation := &extensionMessengerConversation{
+		runtime: &Runtime{Log: slog.Default()},
+		channel: extensions.ChannelManifest{ID: "prod", Driver: "messenger", Features: features},
+	}
+	runner, err := channel.NewRunner(channel.RunnerOptions{
+		Entry:   extensions.Entry{Manifest: extensions.Manifest{API: 3, ID: "max"}},
+		Channel: conversation.channel, Platform: platform, Outbox: outbox, StepStore: steps,
+		Conversation: channel.ConversationFunc(func(context.Context, channel.Delivery) (channel.Answer, error) {
+			return channel.Answer{}, nil
+		}),
+		NewService: func(extensions.Host) (channel.LongService, error) { return nil, nil },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	conversation.runner = runner
+	sender := &extensionMessengerSender{
+		conversation: conversation,
+		delivery:     channel.Delivery{Channel: "max/prod", Peer: channel.Peer{UserID: "u1"}, TurnID: "turn-1"},
+	}
+	return sender, platform, runner, steps
+}
+
+func TestMessengerToolCallUpdatesBecomeOneStepLifecycle(t *testing.T) {
+	sender, platform, _, steps := messengerSenderForTest(t, extensions.ChannelFeatures{Steps: true})
+	sender.recordSessionUpdate(acp.ToolCallUpdate{ToolCallID: "call-1", Name: "run_command", Kind: "execute", Title: "run_command", Status: "pending"})
+	sender.recordSessionUpdate(acp.ToolCallStatusUpdate{ToolCallID: "call-1", Status: "in_progress", Content: []acp.ToolCallResultItem{{Content: acp.ContentBlock{Type: acp.ContentTypeText, Text: "df -h"}}}})
+	sender.recordSessionUpdate(acp.ToolCallStatusUpdate{ToolCallID: "call-1", Status: "completed", Content: []acp.ToolCallResultItem{{Content: acp.ContentBlock{Type: acp.ContentTypeText, Text: "ok"}}}})
+	sender.recordSessionUpdate(acp.ToolCallStatusUpdate{ToolCallID: "call-1", Status: "completed", Content: []acp.ToolCallResultItem{{Content: acp.ContentBlock{Type: acp.ContentTypeText, Text: "ok"}}}})
+	if got := platform.count(channel.OpStep); got != 3 {
+		t.Fatalf("%d step calls, want 3", got)
+	}
+	state, ok := steps.Get("turn-1:call-1")
+	if !ok || state.Status != "completed" || state.Seq != 3 || state.MessageKey != "mid-1" {
+		t.Fatalf("state %+v, found %v", state, ok)
+	}
+}
+
+func TestMessengerStreamDeliversTextOnceAndReasoningExplicitly(t *testing.T) {
+	sender, platform, _, _ := messengerSenderForTest(t, extensions.ChannelFeatures{Stream: true, Reasoning: true})
+	for _, update := range []acp.MessageChunkUpdate{
+		{SessionUpdate: acp.UpdateTypeAgentMessageChunk, MessageID: "msg-1", Content: acp.ContentBlock{Type: acp.ContentTypeText, Text: "hel"}},
+		{SessionUpdate: acp.UpdateTypeAgentMessageChunk, MessageID: "msg-1", Content: acp.ContentBlock{Type: acp.ContentTypeText, Text: "lo"}},
+		{SessionUpdate: acp.UpdateTypeAgentMessageChunk, MessageID: "msg-2", Content: acp.ContentBlock{Type: acp.ContentTypeReasoning, Text: "think"}},
+	} {
+		if err := sender.SendSessionUpdate("sess", update); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sender.finish(context.Background(), false)
+	if got := platform.count(channel.OpSend); got != 2 {
+		t.Fatalf("%d sends, want text and reasoning", got)
+	}
+	if got := sender.remaining(); got != "" {
+		t.Fatalf("remaining text %q duplicates the stream", got)
+	}
+	if got := sender.streams["msg-2"].sent.String(); got != "think" {
+		t.Fatalf("reasoning stream %q", got)
+	}
+}
+
+func TestMessengerStreamRequiresReasoningOptIn(t *testing.T) {
+	sender, platform, _, _ := messengerSenderForTest(t, extensions.ChannelFeatures{Stream: true})
+	sender.recordMessageChunk(acp.MessageChunkUpdate{SessionUpdate: acp.UpdateTypeAgentMessageChunk, MessageID: "msg-1", Content: acp.ContentBlock{Type: acp.ContentTypeReasoning, Text: "think"}})
+	sender.finish(context.Background(), false)
+	if got := platform.count(channel.OpSend); got != 0 {
+		t.Fatalf("%d sends without reasoning opt-in", got)
+	}
+}
+
+func TestMessengerCancellationSuppressesPendingTextAndClosesSteps(t *testing.T) {
+	sender, platform, _, steps := messengerSenderForTest(t, extensions.ChannelFeatures{Steps: true, Stream: true})
+	sender.recordSessionUpdate(acp.ToolCallUpdate{ToolCallID: "call-1", Title: "run_command", Status: "pending"})
+	sender.recordMessageChunk(acp.MessageChunkUpdate{SessionUpdate: acp.UpdateTypeAgentMessageChunk, MessageID: "msg-1", Content: acp.ContentBlock{Type: acp.ContentTypeText, Text: "draft"}})
+	before := platform.count(channel.OpSend)
+	sender.finish(context.Background(), true)
+	if got := platform.count(channel.OpSend); got != before {
+		t.Fatal("pending text was sent after cancellation")
+	}
+	state, ok := steps.Get("turn-1:call-1")
+	if !ok || state.Status != "cancelled" {
+		t.Fatalf("state %+v, found %v", state, ok)
+	}
+}

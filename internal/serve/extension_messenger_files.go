@@ -11,6 +11,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 
 	"github.com/EvilFreelancer/coddy-agent/internal/acp"
 	channel "github.com/EvilFreelancer/coddy-agent/internal/channel"
@@ -167,6 +169,11 @@ type extensionMessengerSender struct {
 	conversation *extensionMessengerConversation
 	delivery     channel.Delivery
 	files        []channel.Attachment
+	stepMu       sync.Mutex
+	steps        map[string]*messengerStepState
+	streams      map[string]*messengerStreamState
+	turnCtx      context.Context
+	cancelled    atomic.Bool
 }
 
 func (s *extensionMessengerSender) warnCapability(capability, requirement string) {
@@ -256,6 +263,7 @@ func (s *extensionMessengerSender) SendSessionUpdate(sessionID string, update in
 	if err := s.extensionChannelSender.SendSessionUpdate(sessionID, update); err != nil {
 		return err
 	}
+	s.recordSessionUpdate(update)
 	var images []session.ToolImage
 	switch update := update.(type) {
 	case acp.ToolCallStatusUpdate:

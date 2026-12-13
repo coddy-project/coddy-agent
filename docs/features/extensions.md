@@ -848,7 +848,8 @@ The host runs the turn without the Telnet path's 30-second limit and sends the r
 | --- | --- |
 | `channel.send` | `conversation`, `peer`, `key`, `text`, `format`, optional `reply_to`, and `first` / `last` for the pieces of one answer. Answer `{"ok":true,"message_key":"…"}`, or `{"ok":false,"error":{"code":"…","transient":true,"retry_after_ms":3000}}`. |
 | `channel.file` | `conversation`, `peer`, `key`, `handle`, `name`, `mime`, `kind`, `size`, optional `caption` and `reply_to`. The backend streams the blob to the platform. A transient file error is retried only with `"replayable":true`, which says repeating cannot duplicate the upload. |
-| `channel.edit` | `conversation`, `key`, `text` and `format`, idempotently changing an accepted message. |
+| `channel.edit` | `conversation`, `key`, `text` and `format`, idempotently changing an accepted message. Used for step updates and other in-place cards. |
+| `channel.step` | With `features.steps`, a normalized tool call: `turn_id`, `key`, optional `message_key`, and `step{tool_call_id,name,kind,title,status,text,seq,started_at,finished_at}`. Answers with `message_key`. |
 | `channel.typing` | `conversation` and `active`, without creating a message. |
 | `channel.ask` | An interactive permission or question with `kind`, `ask_id`, `text`, `options`, optional `custom`, `multiple` and `timeout_ms`. The host answers `channel.answer` when the user chooses or writes an answer. |
 | `channel.measure` | With `features.measure`, receives `text` and `format` and answers with `units`, the UTF-16 length after the backend rendered the text. Without it the host measures the source text itself. |
@@ -865,6 +866,9 @@ The host runs the turn without the Telnet path's 30-second limit and sends the r
 | `permissions_surface` | Permission requests, together with `features.cards`. Without either switch, `RequestPermission` immediately returns `cancelled` with the reject option, so the agent reports that the action was refused. |
 | `questions_surface` | Structured questions, together with `features.cards`. Without either switch, `RequestQuestion` reports that the channel does not support them. |
 | `features.edit` | `channel.edit`; a channel without it cannot edit accepted messages. |
+| `features.steps` | Structured tool-call progress through `channel.step`. |
+| `features.stream` | Intermediate assistant text before the final answer. |
+| `features.reasoning` | Reasoning chunks through the assistant stream. Requires `features.stream` too. |
 | `features.typing` | `channel.typing`; no typing indicator is requested without it. |
 | `features.measure` | `channel.measure`; without it the host counts UTF-16 units of the source text instead of the backend-rendered form. |
 
@@ -873,7 +877,7 @@ A missing capability combination leaves a warning in the Coddy log with the chan
 ```json
 {
   "driver": "messenger",
-  "features": {"files": true, "cards": true, "edit": true, "typing": true, "measure": true},
+  "features": {"files": true, "cards": true, "steps": true, "stream": true, "reasoning": true, "edit": true, "typing": true, "measure": true},
   "permissions_surface": true,
   "questions_surface": true,
   "ask_timeout_ms": 300000
@@ -901,6 +905,12 @@ Use `choices` for a multiple-choice answer or `text` for a custom written answer
 `workspace` and `workspaces` are optional workspace promises for the whole channel or a specific group chat. The path must be absolute: a relative path is refused before session creation. The directory must exist, and an existing session in a different directory is refused with both paths named. `webhook` declares generic `hmac-sha256` or `jwt-hs256` verification. The public endpoint is `POST /coddy/channels/<extension>/<channel>/webhook`; the host verifies the signature or JWT using the declared environment secret before invoking the backend. A bounded HTTP API of 128 MiB covers these callbacks, and `blob.publish` gives URL-based messengers a short-lived public read capability.
 
 The host cuts an answer to the measured limit, writes no faster than the declared rates, retries transient failures and uses the same `key` on every attempt. A transient failure after the retry budget parks each unsent piece under its own key in `<home>/extension-data/<extension>/channel-<channel>-outbox.json`; attachments have immutable snapshots beside it. The outbox holds at most 50 answers for 24 hours and tries a parked answer at most five times. The acknowledgement of the incoming message has `"queued":true` when its answer is parked.
+
+### Tool steps and intermediate assistant messages
+
+`channel.step` gives the adapter a state, not an instruction to post another message. A `tool_call_id` identifies the card, `seq` orders its states, and `message_key` links the next update to the accepted platform message. Duplicate or older states are acknowledged without another send, and a terminal `completed`, `failed` or `cancelled` state cannot regress. The host stores this relation in `<home>/extension-data/<extension>/channel-<channel>-steps.json`. A pending outbox keeps only the newest state of each call, so an undelivered `in_progress` can be replaced by `completed`. `/stop` settles unfinished calls as `cancelled` and suppresses late drafts.
+
+With `features.stream`, ordinary assistant text is buffered by `MessageID` and delivered through `channel.send` after a tool boundary, a 700 ms quiet interval or the end of the turn. The final answer contains only text not already delivered. `features.reasoning` additionally allows `ContentTypeReasoning`; it is sent with the `reasoning` format so the adapter can mark it, and it never silently appears in the final answer. A channel without `edit` can use append-only steps and stream messages.
 
 For mirroring, the channel remembers its session-to-chat binding and sends final answers started in the web UI or another surface once, after a short settling window, with its own idempotent key. `coddy serve --daemon` runs every channel under the existing dispatcher; `status`, `stop` and `restart` manage it, and the Linux systemd and Windows Service integrations use the same subsystem.
 

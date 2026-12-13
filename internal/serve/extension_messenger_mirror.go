@@ -64,11 +64,12 @@ func (m *extensionMessengerMirror) MirrorTurn(sessionID string, primary acp.Upda
 		primary: primary,
 		extensionMessengerSender: extensionMessengerSender{
 			extensionChannelSender: extensionChannelSender{}, sessionDir: binding.state.GetPersistedSessionDir(),
-			conversation: m.conversation, delivery: channel.Delivery{Channel: m.runner.Name(), Peer: binding.peer},
+			conversation: m.conversation, delivery: channel.Delivery{Channel: m.runner.Name(), Peer: binding.peer}, turnCtx: m.ctx,
 		},
 	}
 	before := len(binding.state.GetMessages())
 	return sender, func() {
+		sender.finish(m.ctx, binding.state.IsUserCancelledTurn())
 		timer := time.NewTimer(3 * time.Second)
 		go func() {
 			defer timer.Stop()
@@ -80,7 +81,7 @@ func (m *extensionMessengerMirror) MirrorTurn(sessionID string, primary acp.Upda
 			if binding.state.IsUserCancelledTurn() {
 				return
 			}
-			text := sender.String()
+			text := sender.remaining()
 			if text == "" && len(sender.files) == 0 {
 				return
 			}

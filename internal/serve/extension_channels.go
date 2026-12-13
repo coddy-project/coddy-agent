@@ -109,7 +109,7 @@ func (s *extensionChannelSender) String() string {
 func (s *extensionChannelSender) SendSessionUpdate(_ string, update interface{}) error {
 	switch update := update.(type) {
 	case acp.MessageChunkUpdate:
-		if update.SessionUpdate == acp.UpdateTypeAgentMessageChunk {
+		if update.SessionUpdate == acp.UpdateTypeAgentMessageChunk && update.Content.Type == acp.ContentTypeText {
 			id := update.MessageID
 			s.messages[id] = s.message(id) + update.Content.Text
 		}

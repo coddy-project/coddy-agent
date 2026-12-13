@@ -47,6 +47,7 @@ type OutboxEntry struct {
 	First        bool              `json:"first,omitempty"`
 	Last         bool              `json:"last,omitempty"`
 	Attachment   *OutboxAttachment `json:"attachment,omitempty"`
+	StepRequest  *StepRequest      `json:"step_request,omitempty"`
 	CreatedAt    time.Time         `json:"created_at"`
 	// Attempts is how many times the host tried to send it since it was
 	// parked.
@@ -166,6 +167,9 @@ func (o *Outbox) Park(entry OutboxEntry) error {
 	o.expireLocked()
 	for index, held := range o.entries {
 		if held.Conversation == entry.Conversation && held.Key == entry.Key {
+			if held.StepRequest != nil && entry.StepRequest != nil && held.StepRequest.Step.Seq >= entry.StepRequest.Step.Seq {
+				return nil
+			}
 			o.entries[index] = entry
 			return o.saveLocked()
 		}

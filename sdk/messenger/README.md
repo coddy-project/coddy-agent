@@ -13,6 +13,9 @@
 | `permissions_surface` | Permission cards. Requires `features.cards` too. |
 | `questions_surface` | Structured question cards. Requires `features.cards` too. |
 | `features.edit` | `channel.edit`. |
+| `features.steps` | Structured tool-call states through `channel.step`. |
+| `features.stream` | Intermediate assistant messages through `channel.send`. |
+| `features.reasoning` | Reasoning chunks through the assistant stream. Requires `features.stream` too. |
 | `features.typing` | `channel.typing`. |
 | `features.measure` | `channel.measure` on the backend-rendered text. Without it, the host measures the source text. |
 
@@ -23,14 +26,14 @@ Declare every capability the adapter implements:
 ```json
 {
   "driver": "messenger",
-  "features": {"files": true, "cards": true, "edit": true, "typing": true, "measure": true},
+  "features": {"files": true, "cards": true, "steps": true, "stream": true, "reasoning": true, "edit": true, "typing": true, "measure": true},
   "permissions_surface": true,
   "questions_surface": true,
   "ask_timeout_ms": 300000
 }
 ```
 
-The adapter must also implement the matching Go interface: `FileAdapter`, `AskAdapter`, `EditAdapter`, `TypingAdapter` or `MeasureAdapter`.
+The adapter must also implement the matching Go interface: `FileAdapter`, `AskAdapter`, `EditAdapter`, `TypingAdapter`, `StepAdapter` or `MeasureAdapter`.
 
 `channel.ask` and `channel.file` are operation names, not permission scopes. A messenger declares only the scopes it uses, typically `channels.serve`, `channels.deliver`, `blobs`, `kv` and `net.fetch`. An unknown scope is rejected at installation with the complete allowed list in the error.
 
@@ -84,6 +87,28 @@ func (a *adapter) AskCancel(ctx context.Context, client *messenger.Client, chann
 A synchronous result returned by a custom `channel.ask` ABI implementation is also only an acknowledgement. The host obtains the answer exclusively from `channel.answer`; an adapter that returns `{"choice":"allow"}` from `channel.ask` without calling `channel.answer` leaves the card waiting until it expires.
 
 See the complete MAX implementation in [`messenger-extensions/max/adapter.go`](https://github.com/coddy-project/coddy-extentions/blob/main/messenger-extensions/max/adapter.go), including button callbacks, custom answers and keyboard cancellation.
+
+## Steps and intermediate messages
+
+Implement `StepAdapter` to receive normalized tool-call states through `channel.step`:
+
+```go
+func (a *adapter) Step(ctx context.Context, client *messenger.Client, request messenger.StepRequest) (messenger.StepResponse, error) {
+    if request.MessageKey == "" {
+        return a.postStepCard(ctx, request)
+    }
+    if err := a.editStepCard(ctx, request.MessageKey, request.Step); err != nil {
+        return messenger.StepResponse{}, err
+    }
+    return messenger.StepResponse{MessageKey: request.MessageKey}, nil
+}
+```
+
+`tool_call_id` identifies the card, `seq` orders its states and `message_key` links updates to the accepted platform message. Duplicate and older states are acknowledged without another send; a terminal state cannot regress. The host persists this relation in `channel-<channel>-steps.json`. The outbox keeps only the newest state of a call, and `/stop` settles unfinished calls as `cancelled`.
+
+With `features.stream`, assistant text is buffered by `MessageID` and delivered after a tool boundary, a quiet interval or the end of the turn. The final answer contains only text not already delivered. With `features.reasoning`, reasoning chunks additionally arrive with `format: "reasoning"`; mark them explicitly on the platform. Both capabilities are opt-in.
+
+The MAX example implements step cards, in-place updates, paged details, a per-turn card budget and reasoning markers in [`messenger-extensions/max/steps.go`](https://github.com/coddy-project/coddy-extentions/blob/main/messenger-extensions/max/steps.go).
 
 ## Blob responses use a data envelope
 

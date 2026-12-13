@@ -44,12 +44,16 @@ func ServeExtensionMessengerChannels(ctx context.Context, runtime *Runtime, home
 		if err != nil {
 			return fmt.Errorf("open extension channel %s/%s outbox: %w", entry.ID, manifest.ID, err)
 		}
+		stepStore, err := channel.OpenStepStore(channel.StepStorePath(home, entry.ID, manifest.ID))
+		if err != nil {
+			return fmt.Errorf("open extension channel %s/%s step state: %w", entry.ID, manifest.ID, err)
+		}
 		conversation := &extensionMessengerConversation{runtime: runtime, entry: entry, channel: manifest}
 		log := processLog.With("channel", entry.ID+"/"+manifest.ID)
 		var runner *channel.Runner
 		runner, err = channel.NewRunner(channel.RunnerOptions{
 			Entry: entry, Channel: manifest, Platform: platform, BaseHost: baseHost,
-			Conversation: conversation, Outbox: outbox, Blobs: extensions.BlobStoreForHome(home), Log: log,
+			Conversation: conversation, Outbox: outbox, StepStore: stepStore, Blobs: extensions.BlobStoreForHome(home), Log: log,
 			Ready: func() {
 				if ready.Add(1) == int64(len(bindings)) {
 					ReportReady(ctx)
@@ -130,7 +134,7 @@ func (c *extensionMessengerConversation) Deliver(ctx context.Context, delivery c
 	prompt = append(prompt, attachmentBlocks...)
 	sender := &extensionMessengerSender{
 		extensionChannelSender: extensionChannelSender{}, sessionDir: state.GetPersistedSessionDir(),
-		conversation: c, delivery: delivery,
+		conversation: c, delivery: delivery, turnCtx: ctx,
 	}
 	c.bind(sessionID, delivery.Peer, state)
 	c.enter(sessionID)
@@ -145,7 +149,8 @@ func (c *extensionMessengerConversation) Deliver(ctx context.Context, delivery c
 		SurfaceSystemPrompt: "## Answering through an extension messenger channel\n\nWrite for a messenger chat. Put the answer first and keep formatting simple.",
 		SurfaceTurnContext:  extensionMessengerTurnContext(delivery),
 	})
-	answer := sender.String()
+	sender.finish(ctx, state.IsUserCancelledTurn())
+	answer := sender.remaining()
 	if result != nil && result.StopNotice != "" {
 		if answer != "" {
 			answer += "\n"

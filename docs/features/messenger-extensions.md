@@ -92,6 +92,14 @@ webhook return `accepted` before the turn runs. `channel.stop` cancels the
 active turn, and the mirror sends a final answer started in another surface
 once, after a settling window.
 
+## Tool steps and intermediate messages
+
+With `features.steps`, `channel.step` carries normalized tool-call states. `tool_call_id` identifies the card, `seq` orders updates and `message_key` links them to the accepted platform message. The host persists the relation in `channel-<channel>-steps.json`, acknowledges duplicates without another send and keeps only the newest state in the outbox. Terminal states cannot regress, and `/stop` settles unfinished calls.
+
+With `features.stream`, intermediate assistant text is buffered by `MessageID` and sent after a tool boundary, 700 ms of quiet or the end of the turn. `features.reasoning` additionally allows reasoning chunks with the `reasoning` format. The final answer contains only text not already delivered. The MAX package implements in-place step cards, paged details, a 12-card turn budget and explicit reasoning markers.
+
+Follow-up work is tracked in [#840](https://github.com/coddy-project/coddy-agent/issues/840) (access policies), [#843](https://github.com/coddy-project/coddy-agent/issues/843) (per-chat presentation controls), [#841](https://github.com/coddy-project/coddy-agent/issues/841) (session rebinding) and [#842](https://github.com/coddy-project/coddy-agent/issues/842) (scheduler and background notices).
+
 ## Public webhooks and file APIs
 
 `webhook` declares generic `hmac-sha256` or `jwt-hs256` verification, the header

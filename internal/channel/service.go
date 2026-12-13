@@ -146,6 +146,7 @@ type RunnerOptions struct {
 	BaseHost     extensions.Host
 	Conversation Conversation
 	Outbox       *Outbox
+	StepStore    *StepStore
 	Blobs        *extensions.BlobStore
 	NewService   func(extensions.Host) (LongService, error)
 	Ready        func()
@@ -159,6 +160,7 @@ type Runner struct {
 	baseHost       extensions.Host
 	conversation   Conversation
 	outbox         *Outbox
+	steps          *StepStore
 	blobs          *extensions.BlobStore
 	fileErrorText  string
 	newService     func(extensions.Host) (LongService, error)
@@ -213,6 +215,9 @@ func NewRunner(options RunnerOptions) (*Runner, error) {
 	if options.Outbox == nil {
 		return nil, errors.New("a messenger runner needs an outbox")
 	}
+	if options.StepStore == nil {
+		options.StepStore, _ = OpenStepStore("")
+	}
 	if options.Log == nil {
 		options.Log = slog.Default()
 	}
@@ -222,7 +227,7 @@ func NewRunner(options RunnerOptions) (*Runner, error) {
 	return &Runner{
 		name:     options.Entry.ID + "/" + options.Channel.ID,
 		platform: options.Platform, baseHost: options.BaseHost, conversation: options.Conversation,
-		outbox: options.Outbox, blobs: options.Blobs, fileErrorText: options.Channel.Settings["file_error_template"], newService: options.NewService, ready: options.Ready, log: options.Log,
+		outbox: options.Outbox, steps: options.StepStore, blobs: options.Blobs, fileErrorText: options.Channel.Settings["file_error_template"], newService: options.NewService, ready: options.Ready, log: options.Log,
 		sender: NewSender(options.Platform, options.Channel), channelTimeout: options.Channel.AskTimeoutMS,
 		inflight: map[string]*deliveryCall{}, recent: map[string]completedDelivery{},
 		queued: map[string]DeliveryResult{}, inbox: make(chan queuedDelivery, 64),
@@ -513,6 +518,9 @@ func (r *Runner) sendAnswer(ctx context.Context, delivery Delivery, answer Answe
 		case err == nil:
 			r.recordDelivery()
 		case TransientFailure(err):
+			if ctx.Err() != nil {
+				return result, ctx.Err()
+			}
 			r.recordError()
 			for _, entry := range pending {
 				if parkErr := r.outbox.Park(entry); parkErr != nil {
@@ -542,7 +550,9 @@ func (r *Runner) flush(ctx context.Context) {
 			return
 		}
 		var err error
-		if entry.Attachment != nil {
+		if entry.StepRequest != nil {
+			_, err = r.step(ctx, Delivery{Channel: r.name, Peer: *entry.Peer, TurnID: entry.StepRequest.TurnID}, entry.StepRequest.Step)
+		} else if entry.Attachment != nil {
 			err = r.sendOutboxAttachment(ctx, entry)
 		} else if entry.Peer != nil {
 			err = r.sender.SendPiece(ctx, entry.Conversation, entry.Key, entry.Text, entry.Format, entry.ReplyTo, entry.First, entry.Last, *entry.Peer)
