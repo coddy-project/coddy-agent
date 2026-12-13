@@ -801,6 +801,7 @@ type acpPromptTrack struct {
 	// sent closes once the prompt's line is out, or will never be.
 	sent     chan struct{}
 	sentOnce sync.Once
+	written  atomic.Bool
 	// handed: the writer has the line. given: the caller gave up first,
 	// and the line is never written.
 	handed, given bool
@@ -811,6 +812,11 @@ type acpPromptTrack struct {
 }
 
 func (t *acpPromptTrack) markSent() { t.sentOnce.Do(func() { close(t.sent) }) }
+
+func (t *acpPromptTrack) markWritten() {
+	t.written.Store(true)
+	t.markSent()
+}
 
 // startPrompt sends a session/prompt and returns once its line is out: the
 // returned channel yields its response, or closes when the agent is gone. A
@@ -828,6 +834,18 @@ func (p *acpProcess) startPrompt(ctx context.Context, req acpsdk.PromptRequest) 
 	}
 	sid := string(req.SessionId)
 	tr := &acpPromptTrack{sent: make(chan struct{})}
+	if dispatch := modelRequestDispatch(ctx); dispatch != nil {
+		defer func() {
+			// The SDK closes sent on a failed write too. A matching reply
+			// can prove delivery before the writer reports success.
+			p.mu.Lock()
+			answered := tr.answer != nil
+			p.mu.Unlock()
+			if answered || tr.written.Load() {
+				dispatch()
+			}
+		}()
+	}
 	p.mu.Lock()
 	p.prompts[sid] = tr
 	p.mu.Unlock()
@@ -982,7 +1000,7 @@ func (p *acpProcess) write(b []byte) (int, error) {
 			return fail(err)
 		}
 		if tr != nil {
-			tr.markSent()
+			tr.markWritten()
 		}
 		return len(b), nil
 	case <-p.done:
@@ -990,7 +1008,7 @@ func (p *acpProcess) write(b []byte) (int, error) {
 		case err := <-w.done:
 			if err == nil {
 				if tr != nil {
-					tr.markSent()
+					tr.markWritten()
 				}
 				return len(b), nil
 			}

@@ -86,3 +86,9 @@ Feature: Remote client for the coddy HTTP API
     When the client sends the prompt "ask the client"
     Then the client receives the streamed text "refusal handled"
     And the turn ends with stop reason "end_turn"
+
+  Scenario: Desktop history shows the title and tags of a remote console chat
+    Given the remote agent replies with "done"
+    And the client starts a session
+    When the interactive console sends two prompts to the remote server
+    Then the session list shows the title and tags suggested for the first prompt

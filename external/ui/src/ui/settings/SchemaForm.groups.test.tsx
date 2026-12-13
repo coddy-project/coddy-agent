@@ -17,6 +17,8 @@ import {
   type SchemaFormGroup,
 } from "./SchemaForm";
 import { SETTINGS_REVEAL_EVENT } from "./settingsReveal";
+import { modelFormGroups } from "./SettingsSection";
+import { AGENT_SCHEMA } from "./settingsServer.fakes";
 
 afterEach(cleanup);
 
@@ -337,6 +339,20 @@ test("every drawn field is a box of its own that carries its anchor, an override
   expect(group.tagName).toBe("FIELDSET");
   expect(group).not.toHaveClass("settings-field");
   expect(group).toContainElement(timeout);
+});
+
+test("image generation follows multimodal inside the Model fieldset", () => {
+  const { container } = render(
+    <Harness
+      domain="models"
+      schema={AGENT_SCHEMA.properties!.models!.items!}
+      groups={modelFormGroups()}
+    />,
+  );
+  const model = boxOf(container, "group:models:model");
+  expect(boxOf(model, "models:multimodal").nextElementSibling).toBe(
+    boxOf(model, "models:image_generation"),
+  );
 });
 
 test("a field an override hides draws no box", () => {

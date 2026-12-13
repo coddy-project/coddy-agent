@@ -99,6 +99,10 @@ Named model entries the agent and UI can select.
 | `models[].allow_reasoning_off` | boolean | false | Expose Off in the reasoning selector for this model. Enable it only when this provider/model deployment honours Coddy's provider-specific request that disables reasoning; Coddy cannot verify that capability automatically. |
 | `models[].stream` | boolean or null | true | Transport used to talk to this model. Omit (or true) to stream over SSE. false issues one blocking completion request and delivers the whole answer at once, for servers or proxies that handle event streams badly. Rejected for providers of type codex, whose backend is streaming-only. |
 | `models[].toolset` | string |  | Name of the toolsets[] preset a session on this model is offered its tools by, unless the session picks another with /toolset <name>. Absent or empty offers every tool the mode would. Use it to spare a small-context local model the schemas of tools it never calls. |
+| `models[].responses` | object or null |  | Model-specific protocol selection for OpenAI-compatible endpoints and capability overrides for Responses requests. Capability overrides never select a protocol. |
+| `models[].responses.use_api` | boolean | false | For a provider of type openai, use the Responses API for this model instead of Chat Completions. Set to true only if the endpoint serves Responses. It has no effect when omitted or false. |
+| `models[].responses.dynamic_instructions` | boolean or null |  | Override support for request-specific instructions independently of lossless_replay. Omit to use the verified deployment default. Explicit false disables the capability. Applies only to Responses requests. |
+| `models[].responses.lossless_replay` | boolean or null |  | Override support for replaying ordered Responses items independently of dynamic_instructions. Omit to use the verified deployment default. Explicit false disables the capability. Applies only to Responses requests. |
 
 ### `agent`
 
@@ -284,7 +288,7 @@ Summarizes older conversation history so long sessions keep fitting the model co
 |-----|------|---------|-------------|
 | `compaction.enable` | boolean or null | true | Master switch for compaction (manual command and automatic trigger). Defaults to true. |
 | `compaction.auto_enable` | boolean or null | true | Compact automatically: at threshold_percent, older turns are folded into a summary, or, when the window holds no earlier turn, the earlier steps of the turn being answered (the summary row then starts with the prompt itself, verbatim, and at most the four latest steps stay); and a request the provider refuses as larger than its context window is compacted once and asked again. Set false to keep manual /compact and the Context popover action available without any of this. Defaults to true. |
-| `compaction.threshold_percent` | integer | 80 | Auto-compaction fires when the estimated context usage reaches this percent of the effective model's context window (1..100): its max_context_tokens, else the window its provider's model listing reports, else 128000 - the window the web UI context ring shows. |
+| `compaction.threshold_percent` | integer | 95 | Auto-compaction fires when the estimated context usage reaches this percent of the effective model's context window (1..100): its max_context_tokens, else the window its provider's model listing reports, else 128000 - the window the web UI context ring shows. |
 | `compaction.keep_recent_turns` | integer or null | 2 | How many most recent user turns (each with the agent replies and tool activity after it) stay verbatim; only history before that boundary is summarized. 0 summarizes the whole window. When the window holds no more user turns than this, a compaction keeps fewer: the automatic trigger down to the prompt being answered, the manual command down to none. |
 | `compaction.model` | string | "" | Optional models[].model used for the summarization call. Empty uses the session's effective model. |
 | `compaction.instructions` | string | "" | Optional standing instructions for every compaction summary. Maximum 1024 Unicode codepoints, including whitespace. |
@@ -594,7 +598,7 @@ Codex is only a model backend: the agent keeps Coddy's own system prompt, tool c
 
 **Startup report.** When at least one `type: codex` provider is configured, `coddy acp` and `coddy serve` log one `codex credential` line per provider at startup: where the credential came from and how long the access token is still valid. A missing credential, an unusable `auth_mode`, or an expired token with no refresh token left is logged as a **warning** naming `coddy providers login <name>`; an expired but refreshable token is only an informational line, since the next request renews it. Setups without a codex provider log nothing.
 
-**Reasoning.** The Codex backend serves `gpt-5*` and `gpt-6*` model ids but accepts only `none`, `low`, `medium`, `high`, and `xhigh`, so codex-backed models offer **`none`** where other providers offer `minimal` (an explicit `reasoning_levels: [minimal]` is remapped as well). Reasoning turns request summaries (`summary: auto`) so thinking streams into the UI, and encrypted reasoning (`include: reasoning.encrypted_content`) so the model's own chain of thought is replayed verbatim on the next request of the same turn - the same flow the Codex CLI uses. Replayed reasoning is tagged with the model that produced it and is skipped when the session switches models. The items are stored opaquely in `messages.json` (`reasoning_signature`, ~1 KB per assistant turn) and are not exposed by `GET /coddy/sessions/{id}/messages`.
+**Reasoning.** The Codex backend serves `gpt-5*` and `gpt-6*` model ids but accepts only `none`, `low`, `medium`, `high`, and `xhigh`, so codex-backed models offer **`none`** where other providers offer `minimal` (an explicit `reasoning_levels: [minimal]` is remapped as well). Reasoning turns request summaries (`summary: auto`) for display and encrypted reasoning (`include: reasoning.encrypted_content`) for replay. For older models, Coddy uses the existing `reasoning_signature` in `messages.json`. See [Responses instructions and reasoning replay](#responses-instructions-and-reasoning-replay) for compatible models. The session messages endpoint does not expose either replay format.
 
 ### `models`
 
@@ -617,6 +621,39 @@ models:
 **Non-streaming models.** `stream: false` changes one thing: coddy sends a single blocking `POST /chat/completions` instead of asking for SSE, and hands the finished answer to the rest of the runtime in one piece. For an Anthropic model the request is `POST /v1/messages` without `stream`. Its deadline grows with `max_tokens` (an hour per 128000 tokens, from ten minutes to an hour), so the client sends it whatever `max_tokens` is. Everything downstream is unchanged, so the transcript, tool calls, and session bundle look the same; what differs is that nothing appears until the model is done, and the thinking row shows no live duration. Two consequences are worth knowing before turning it on. Pressing **Stop** during a blocking call loses the whole answer, because the server has sent nothing yet, whereas a streamed turn keeps the tokens that already arrived. And a client asking for an SSE stream still gets one - the switch governs the connection to the LLM, not the connection to the client - which is why a streaming HTTP response now carries a keepalive comment every 15 s so proxies do not drop a turn that stays silent for minutes.
 
 The switch is rejected for `type: codex` providers. The Codex Responses backend has no blocking mode, so honoring the key there would mean streaming anyway and only pretending not to.
+
+#### Responses instructions and reasoning replay
+
+On the official Codex backend, Coddy enables `dynamic_instructions` and `lossless_replay` by default for these exact model IDs:
+
+- `gpt-6.2-sol`
+- `gpt-6.2-astra`
+- `gpt-6.2-sol-healthcare`
+- `gpt-6.2-astra-healthcare`
+- `gpt-6.2-astra-law`
+
+Sol and Astra were tested live. The defaults for the healthcare and law variants follow OpenAI's [documented GPT-6.2 behavior](https://developers.openai.com/api/docs/guides/latest-model); these variants were not tested live. The list does not change model availability or add entries to your configuration. Other deployments and models, including `gpt-6.1-terra`, keep their existing defaults.
+
+To enable either capability for another deployment, verify it with the endpoint and model first, then set the corresponding key on the `models[]` entry:
+
+```yaml
+models:
+  - model: "gateway/gpt-6.2-sol"
+    responses:
+      use_api: true
+      dynamic_instructions: true
+      lossless_replay: true
+```
+
+- `use_api` selects `/responses` for an `openai` provider row. Leave it out to keep Chat Completions. This switch is not needed for Codex or a model OpenCode already serves through Responses. For this OpenAI transport, `stream: false` uses a blocking Responses request unless the turn requests native image generation.
+- `dynamic_instructions` puts the standing prompt in the first `developer` item and sends current Coddy state in top-level `instructions`. On compatible models, that field sits outside the cacheable prefix. Coddy refreshes the clock, validated Git metadata, checklist count and active task IDs without keeping old snapshots. The model can ask `coddy_todo_plan_read` or `background_list` for details. Coddy sends free-form extension, hook and browser text in the `user` role. Moving such text in `input` can still break replay.
+- `lossless_replay` retains the completed response's original assistant text, reasoning and function calls in their original order, with their original fields. Coddy replays those items only when the projected prefix before the assistant row, that row and provider scope match. Historical calls are sent as input, never executed again.
+
+Set either capability to `false` to override a default. Remove the key to use the default again. Coddy makes no model calls to detect support. Don't enable `dynamic_instructions` on older models that put `instructions` before `input`.
+
+![How Coddy separates runtime instructions and replays completed Responses items](../assets/diagrams/responses-replay.png)
+
+The original items stay in the local session bundle; they are not included in the transcript returned to clients or extensions. Edits, compaction, eviction, account or model changes, and requests with temporary user input can invalidate replay. Coddy falls back to the projected conversation when it cannot replay the originals. Old sessions still open, but Coddy cannot reconstruct missing fields or safely resend old encrypted reasoning with no provider scope. Output that Coddy cannot map back to the transcript and incomplete attempts are not retained for replay. Direct completions with client-supplied histories do not restore private items from the session bundle.
 
 ### `agent`
 

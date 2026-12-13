@@ -143,8 +143,9 @@ type ModelJSON struct {
 	AllowReasoningOff bool      `json:"allow_reasoning_off,omitempty"`
 	// Stream keeps the unset/explicit distinction of ModelEntry.Stream: a settings
 	// round trip must not turn an omitted key into an explicit false.
-	Stream  *bool  `json:"stream,omitempty"`
-	Toolset string `json:"toolset,omitempty"`
+	Stream    *bool                  `json:"stream,omitempty"`
+	Toolset   string                 `json:"toolset,omitempty"`
+	Responses *ResponsesModelOptions `json:"responses,omitempty"`
 }
 
 // ToolsetJSON mirrors Toolset. Empty and absent lists mean the same (no
@@ -610,6 +611,7 @@ func ConfigToJSONDTO(c *Config) *ConfigJSON {
 		// the other, as the other pointer-typed sections already do.
 		mj.ReasoningLevels = cloneStringsPtr(m.ReasoningLevels)
 		mj.Stream = cloneBoolPtr(m.Stream)
+		mj.Responses = m.Responses.clone()
 		out.Models = append(out.Models, mj)
 	}
 	for _, ts := range c.Toolsets {
@@ -889,6 +891,7 @@ func JSONDTOToConfig(j *ConfigJSON, paths Paths) *Config {
 		me := ModelEntry(m)
 		me.ReasoningLevels = cloneStringsPtr(m.ReasoningLevels)
 		me.Stream = cloneBoolPtr(m.Stream)
+		me.Responses = m.Responses.clone()
 		cfg.Models = append(cfg.Models, me)
 	}
 	for _, ts := range j.Toolsets {

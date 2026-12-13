@@ -1,6 +1,6 @@
 # Extensions
 
-The web UI can load operator-installed JavaScript extensions. Open **Extensions** in the navigation menu, or **Settings → Extensions**, to install a ZIP and switch extensions on or off.
+The web UI can load operator-installed JavaScript extensions. Open **Settings → Extensions** at any time to install a ZIP and switch extensions on or off; the **Extensions** entry appears in the navigation menu (under **More** on a narrow screen) only once at least one extension is enabled.
 
 An extension can add pages, panels and menu actions, process incoming turn data, observe lifecycle events and every stream frame, render tool calls and transcript rows, decorate permission prompts, paint with and override the app's theme colours, translate its own strings, add fields and sections to Settings and narrow the session list. The browser UI is available in both API versions. API v2 also runs WASM backends with agent tools, modes, commands, mentions and host capabilities. Native executables and marketplaces from the [extension issue](https://github.com/coddy-project/coddy-agent/issues/347) and [expanded specification](https://gist.github.com/hijera/95b016e1721608e8c3974fe3b80e29dc) are not implemented.
 
@@ -76,7 +76,7 @@ The optional top-level `themes` array adds appearance themes without JavaScript 
 }
 ```
 
-A theme id is lowercase and becomes `ext:<extension id>/<theme id>` in the theme cookie and `data-theme`. `name` or `title` labels the swatch (the id is the fallback), `mode` is `dark` (the default) or `light`, and `styles` lists package CSS files to apply while the theme is selected. `swatch` is optional; the registry derives one from the mode. The selected theme's CSS loads before the first app render; other themes load when picked. A removed package, a duplicate or malformed theme, or a failed selected asset returns the app to the built-in dark theme and rewrites the cookie. The browser parses and validates this field from the package's `manifest.json`; install-time Go validation is not part of this phase.
+A theme id is lowercase and becomes `ext:<extension id>/<theme id>` in the theme cookie and `data-theme`. `name` or `title` labels the swatch (the id is the fallback), `mode` is `dark` (the default) or `light`, and `styles` lists package CSS files to apply while the theme is selected. `swatch` is optional; the registry derives one from the mode. The selected theme's CSS loads before the first app render; other themes load when picked. A removed package, a duplicate or malformed theme, or a failed selected asset returns the app to the built-in Coddy System theme (`coddy-system`) and rewrites the cookie. The browser parses and validates this field from the package's `manifest.json`; install-time Go validation is not part of this phase.
 
 An existing id cannot be overwritten. Remove the old package, install the new ZIP and approve its new digest. There is no automatic update or rollback in this version.
 
@@ -319,7 +319,7 @@ paint(coddy.theme.get());
 const watched = coddy.theme.onChange(paint);
 ```
 
-`coddy.theme.get()` returns a frozen snapshot. `id` names the theme (`dark`, `light`, `midnight`, `solarized-dark`, `monokai`, `nord` or `rose-pine`), `mode` is `light` or `dark`, and `colors` maps `bg`, `text`, `muted`, `accent`, `danger`, `link`, `border` and `surface` to computed colours (`rgb()` or `rgba()`, and `color(srgb ...)` for a token written with `color-mix()`) that a canvas and an element style can both use. `surface` is the frosted ground of `--coddy-glass-panel-bg`, `border` its border.
+`coddy.theme.get()` returns a frozen snapshot. `id` names the theme (for example, `coddy-system`, `dark` or `ext:demo/ocean`), `mode` is `light` or `dark`, and `colors` maps `bg`, `text`, `muted`, `accent`, `danger`, `link`, `border` and `surface` to computed colours (`rgb()` or `rgba()`, and `color(srgb ...)` for a token written with `color-mix()`) that a canvas and an element style can both use. `surface` is the frosted ground of `--coddy-glass-panel-bg`, `border` its border.
 
 `coddy.theme.onChange(listener)` hands the new frozen snapshot on every theme switch and returns a `remove()` handle. Delivery runs by extension id in ascending ASCII order, then registration order. The host consumes rejected promises, removes a failing listener and reports its error in Settings, as it does for the lifecycle events. The lifetime signal removes listeners, and `get` and `onChange` stop with the lifetime the way registrations do. The [Hello example](https://github.com/coddy-project/coddy-extentions/blob/main/hello/main.js) paints its swatches this way.
 
@@ -1003,7 +1003,7 @@ Direct browser streaming and WebSocket ship as `coddy.net.browserFetch` and `cod
 
 ### Theme and drawing
 
-Token contract version `1` pins both the keys `theme.tokens()` returns and the names `theme.override()` accepts. Manifest styles preload before the first app render without waiting for activation, and manifest themes join the Appearance swatches with a dark fallback on revocation.
+Token contract version `1` pins both the keys `theme.tokens()` returns and the names `theme.override()` accepts. Manifest styles preload before the first app render without waiting for activation, and manifest themes join the Appearance swatches with Coddy System (`coddy-system`) as the fallback on revocation.
 
 - **Pre-paint** - the CSS-only preloader installs `ui.styles` and legacy `ui.compat_styles` before the first commit - frontend;
 - **Manifest themes** (`themes[]` of the specification) - parsed in the SPA, added to the switcher and loaded on selection; install-time Go validation remains - frontend;

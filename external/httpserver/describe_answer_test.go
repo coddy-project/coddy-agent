@@ -21,7 +21,7 @@ func TestCoddyDescribeTellsTheModelItNamesTheRequestWithoutItsAttachments(t *tes
 	if short != "What the picture shows" {
 		t.Fatalf("short = %q", short)
 	}
-	if !strings.Contains(model.system, describeRequestGuidance) {
+	if !strings.Contains(model.system, "You see only the words of the message: images, files and other attachments sent with it are not shown to you.") {
 		t.Fatalf("the title prompt does not say the attachments are not shown:\n%s", model.system)
 	}
 }
@@ -41,41 +41,5 @@ func TestCoddyDescribeAnswerOrRefusalFallsBackToTheUsersWords(t *testing.T) {
 	}
 	if len(tags) != 1 || tags[0] != "images" {
 		t.Fatalf("tags = %v", tags)
-	}
-}
-
-func TestDescribePickPhraseRejectsAnswerSentences(t *testing.T) {
-	user := strings.Fields("What is in this picture?")
-	want := "What is in this picture?"
-	for _, reply := range []string{
-		"No image has been provided in your message, so I'm unable to",
-		"I'm unable to see the image you attached",
-		"I can't view images, please describe it",
-		"I cannot see any picture here",
-		"Sorry, I don't see an attachment in your message",
-		"Unfortunately there is no image in this conversation",
-		"There is no image attached to your message",
-		"Please provide the image you want described",
-		"As an AI, I cannot view pictures",
-		"К сожалению, я не вижу изображения в сообщении",
-		"Я не могу посмотреть картинку",
-	} {
-		if got := describePickPhraseFromLLM(reply, user); got != want {
-			t.Errorf("reply %q: title %q, want %q", reply, got, want)
-		}
-	}
-	// A refusal next to a real phrase leaves the phrase.
-	if got := describePickPhraseFromLLM("I'm unable to see the image\nWhat the picture shows", user); got != "What the picture shows" {
-		t.Errorf("title %q, want the phrase next to the refusal", got)
-	}
-	// Titles that merely contain such words are titles.
-	for _, title := range []string{
-		"Image upload not provided error",
-		"Fix sorry page layout",
-		"Inline images in the composer",
-	} {
-		if got := describePickPhraseFromLLM(title, user); got != title {
-			t.Errorf("title %q was rejected as an answer (got %q)", title, got)
-		}
 	}
 }

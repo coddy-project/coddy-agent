@@ -26,7 +26,7 @@ const sampleCatalog = `{
     "kimi-k2": {"limit": {"context": 128000, "output": 16384}, "modalities": {"input": ["text", "image"]}},
     "no-output": {"limit": {"context": 32000}},
     "split": {"limit": {"context": 8192}},
-    "tie": {"limit": {"context": 64000, "output": 4000}}
+    "tie": {"limit": {"context": 64000, "output": 3000}}
   }},
   "google": {"models": {
     "gemini-2.5-pro": {"limit": {"context": 1048576, "output": 65536}}
@@ -41,24 +41,24 @@ func TestCompact(t *testing.T) {
 	want := strings.Join([]string{
 		"{",
 		// The vendor's numbers win over a gateway's; the answer keeps to the
-		// fifth of a shared window above the compaction threshold.
-		`"claude-sonnet-4-5":[200000,40000,1],`,
+		// 5% of a shared window above the compaction threshold.
+		`"claude-sonnet-4-5":[200000,10000,1],`,
 		// A model with an input budget: the window is that budget and the
 		// answer has its whole output limit.
 		`"gpt-5":[272000,128000,0],`,
 		// An input limit as large as the window is no budget of its own: the
-		// answer shares the window and keeps to its fifth.
-		`"input-is-window":[8192,1638,0],`,
+		// answer shares the window and keeps to the remaining 5%.
+		`"input-is-window":[8192,409,0],`,
 		// Only gateways: the pair with the smallest window, and whether it
 		// reads images from that same entry.
-		`"kimi-k2":[128000,16384,1],`,
+		`"kimi-k2":[128000,6400,1],`,
 		// No output limit: no max_tokens to offer.
 		`"no-output":[32000,0,0],`,
 		// The smaller window wins with its own max_tokens: never the window
 		// of one provider and the max_tokens of another.
 		`"split":[8192,0,0],`,
 		// One window: the smaller max_tokens.
-		`"tie":[64000,4000,0]`,
+		`"tie":[64000,3000,0]`,
 		// gemini-2.5-pro is left out: Coddy has no Google provider.
 		"}",
 		"",

@@ -13,7 +13,7 @@ Phase 1 (manual): seeds three short real-LLM exchanges, sends the built-in
 - a follow-up prompt still works (the session continues from the summary).
 
 Phase 2 (auto): restarts coddy with a derived config whose first model has a
-tiny ``max_context_tokens``, so a regular prompt crosses the default 80%%
+tiny ``max_context_tokens``, so a regular prompt crosses the default 95%%
 threshold and compacts automatically (summary row appears without any
 ``/compact``). The phase is skipped when the config file has no
 ``max_context_tokens`` line to shrink.

@@ -35,6 +35,9 @@ Feature: The views of a chat
     And the start screen opens on the folder and the worktree choice remembered in this browser
     And the start screen shows the branch the folder is on now
 
+  Scenario: Starting another chat after working in a linked worktree
+    Then a new chat restores the main checkout instead of a remembered worktree
+
   Scenario: The edits window is framed and headed like the Files window
     Then the edits window is headed like the Files window
     And the menu of the edits holds side by side, collapse all and discard all

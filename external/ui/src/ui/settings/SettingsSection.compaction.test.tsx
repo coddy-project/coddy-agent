@@ -1,9 +1,73 @@
 import React from "react";
 import { afterEach, expect, test } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from "@testing-library/react";
 import { SettingsSection } from "./SettingsSection";
+import { AGENT_SCHEMA } from "./settingsServer.fakes";
 
 afterEach(cleanup);
+
+function renderCompaction(compaction: Record<string, unknown>) {
+  render(
+    <SettingsSection
+      section={{
+        id: "compaction",
+        label: "Context compaction",
+        kind: "object",
+        schemaKey: "compaction",
+      }}
+      schema={AGENT_SCHEMA}
+      doc={{ compaction }}
+      setDoc={() => {}}
+    />,
+  );
+  return {
+    auto: within(screen.getByRole("group", { name: "Automatic compaction" })),
+    eviction: within(
+      screen.getByRole("group", { name: "Tool result eviction" }),
+    ),
+  };
+}
+
+test("compaction shows the runtime defaults for omitted settings", () => {
+  const { auto, eviction } = renderCompaction({ result_eviction: {} });
+  expect(auto.getByRole("switch").getAttribute("aria-checked")).toBe("true");
+  expect(auto.getByRole<HTMLInputElement>("spinbutton").value).toBe("95");
+  expect(eviction.getByRole("switch").getAttribute("aria-checked")).toBe(
+    "true",
+  );
+  for (const [name, value] of Object.entries({
+    "Keep recent results": "2",
+    "Min result bytes": "2000",
+    "Start at (%)": "50",
+  })) {
+    expect(
+      eviction.getByRole<HTMLInputElement>("spinbutton", { name }).value,
+    ).toBe(value);
+  }
+});
+
+test("compaction respects explicit false and zero settings", () => {
+  const { auto, eviction } = renderCompaction({
+    auto_enable: false,
+    threshold_percent: 80,
+    result_eviction: { enable: false, start_percent: 0 },
+  });
+  expect(auto.getByRole("switch").getAttribute("aria-checked")).toBe("false");
+  expect(auto.getByRole<HTMLInputElement>("spinbutton").value).toBe("80");
+  expect(eviction.getByRole("switch").getAttribute("aria-checked")).toBe(
+    "false",
+  );
+  expect(
+    eviction.getByRole<HTMLInputElement>("spinbutton", { name: "Start at (%)" })
+      .value,
+  ).toBe("0");
+});
 
 function Harness() {
   const [doc, setDoc] = React.useState<Record<string, unknown>>({

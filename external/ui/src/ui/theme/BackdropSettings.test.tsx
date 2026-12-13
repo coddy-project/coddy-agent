@@ -9,6 +9,7 @@ import {
   within,
 } from "@testing-library/react";
 import { AppearanceThemePicker } from "./AppearanceModal";
+import { bootstrapUiThemeFromCookie } from "./uiTheme";
 import * as prefs from "./backdropPrefs";
 import {
   backdropSnapshot,
@@ -146,6 +147,50 @@ function denyStorage() {
 }
 
 describe("Settings → Appearance → Wallpaper", () => {
+  test("Coddy System opens without a picture and Orbit works across themes", async () => {
+    const api = server(["orbit.webp"]);
+    document.cookie = "coddy_ui_theme=; Max-Age=0; Path=/";
+    bootstrapUiThemeFromCookie();
+    const stop = prefs.followBackdrop();
+    try {
+      mount();
+      await tile("orbit.webp");
+      expect(
+        screen.getByRole("button", { name: "Coddy System", pressed: true }),
+      ).toBeVisible();
+      expect(backdropSnapshot().wallpaper).toBeNull();
+      const orbit = screen.getByRole("button", { name: "Orbit" });
+      fireEvent.click(orbit);
+      await waitFor(() =>
+        expect(orbit).toHaveAttribute("aria-pressed", "true"),
+      );
+      const root = document.documentElement;
+      expect(root.dataset.scene).toBe("orbit");
+      const picture = backdropSnapshot().wallpaper;
+      expect(picture).toContain("orbit");
+      expect(orbit.querySelector("img")).not.toHaveAttribute("src", picture);
+      fireEvent.click(screen.getByRole("button", { name: "Coddy" }));
+      await waitFor(() => expect(root.dataset.theme).toBe("dark"));
+      expect(backdropSnapshot().wallpaper).toBe(picture);
+      const spaceport = screen.getByRole("button", { name: "Spaceport" });
+      fireEvent.click(spaceport);
+      await waitFor(() => expect(root.dataset.scene).toBe("spaceport"));
+      expect(spaceport.querySelector("img")).not.toHaveAttribute(
+        "src",
+        backdropSnapshot().wallpaper,
+      );
+      expect(orbit).toHaveAttribute("aria-pressed", "false");
+      await select("orbit.webp");
+      expect(root.dataset.scene).toBeUndefined();
+      expect(orbit).toHaveAttribute("aria-pressed", "false");
+      expect(api.calls("POST")).toHaveLength(0);
+      expect(api.calls("DELETE")).toHaveLength(0);
+    } finally {
+      stop();
+      document.cookie = "coddy_ui_theme=; Max-Age=0; Path=/";
+      delete document.documentElement.dataset.theme;
+    }
+  });
   test.each(["en", "ru"] as const)(
     "Appearance offers a compact always-visible gallery in %s",
     async (locale) => {
@@ -158,6 +203,12 @@ describe("Settings → Appearance → Wallpaper", () => {
       expect(screen.queryByTestId("appearance-wallpaper-gallery")).toBeNull();
       expect(screen.queryByTestId("appearance-wallpaper-preview")).toBeNull();
       expect(screen.queryByTestId("appearance-smooth-backdrop")).toBeNull();
+      const labels =
+        locale === "en" ? ["Orbit", "Spaceport"] : ["Орбита", "Космодром"];
+      for (const name of labels)
+        expect(
+          screen.getByRole("button", { name, pressed: false }),
+        ).toBeVisible();
       const upload = screen.getByTestId("appearance-wallpaper-upload");
       expect(upload.querySelector("svg")).not.toBeNull();
       expect(upload.textContent).toBe("");
@@ -227,7 +278,7 @@ describe("Settings → Appearance → Wallpaper", () => {
     const names = [
       ...document.querySelectorAll(".appearance-wallpaper-thumb"),
     ].map((node) => node.getAttribute("title"));
-    expect(names).toEqual(["a.png", "z.png"]);
+    expect(names).toEqual(["Orbit", "Spaceport", "a.png", "z.png"]);
     expect(api.calls("POST")).toHaveLength(1);
   });
   test("clear background keeps the server file and clears only the browser selection", async () => {

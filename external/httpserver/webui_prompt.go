@@ -5,6 +5,8 @@ package httpserver
 import (
 	"encoding/json"
 	"strings"
+
+	"github.com/EvilFreelancer/coddy-agent/internal/session"
 )
 
 // What the bundled web UI tells the model about answering into it. The SPA
@@ -19,6 +21,8 @@ import (
 // (docs/surfaces/web-ui.md, "Diagrams and formulas"). Without being told, a
 // model reaches for an ASCII drawing or a table where a diagram would do.
 //
+// An HTTP wake rebuilds this block from the last HTTP operator turn that
+// sent a main model request.
 // A turn from another surface on the same session carries a different prompt
 // prefix and cannot reuse this one's cached prefix: the deliberate cost of
 // letting each surface speak for itself.
@@ -35,29 +39,39 @@ const webUISurfacePrompt = "## Answering in the Coddy web UI\n\n" +
 	"- The reader can switch every picture back to its source, copy it and download it, so the source does not need repeating in prose.\n\n" +
 	"None of this is visible to the person, and nothing about it belongs in the answer itself."
 
-const webUIWorktreePrompt = "## Working in a git worktree\n\n" +
-	"The web UI's Worktree option is active. Do all implementation work in a dedicated git worktree on a separate feature branch. If the session is not already in that worktree, call `worktree_open` with the feature branch before editing. Do not create or switch branches in the main checkout. Creating and switching branches there is allowed only when the checkbox is off."
-
-// surfacePromptFromHTTP returns the surface system prompt a request's metadata
-// asks for, or "" when it names no surface this server knows.
-func surfacePromptFromHTTP(raw json.RawMessage) string {
-	if len(raw) == 0 {
-		return ""
-	}
+// httpWakeProfileFromMetadata accepts only the bundled UI's rendering profile.
+// An absent, unknown or malformed surface selects the neutral API profile.
+func httpWakeProfileFromMetadata(raw json.RawMessage) session.HTTPWakeProfile {
 	var m struct {
 		Surface  string `json:"surface"`
 		Worktree bool   `json:"worktree"`
 	}
-	if err := json.Unmarshal(raw, &m); err != nil {
-		return ""
+	if json.Unmarshal(raw, &m) == nil && strings.EqualFold(strings.TrimSpace(m.Surface), webUISurface) {
+		return session.HTTPWakeProfile{WebUI: true, Worktree: m.Worktree}
 	}
-	if strings.EqualFold(strings.TrimSpace(m.Surface), webUISurface) {
-		if m.Worktree {
-			return webUISurfacePrompt + "\n\n" + webUIWorktreePrompt
-		}
-		return webUISurfacePrompt
+	return session.HTTPWakeProfile{}
+}
+
+func applyHTTPSurface(opts *session.PromptRunOpts, profile session.HTTPWakeProfile) {
+	if profile.WebUI {
+		opts.SurfaceSystemPrompt = webUISurfacePrompt
+		opts.SurfaceWorktree = profile.Worktree
 	}
-	return ""
+}
+
+func httpPromptRunOpts(raw json.RawMessage) *session.PromptRunOpts {
+	profile := httpWakeProfileFromMetadata(raw)
+	source := statisticsSourceFromHTTP(raw)
+	opts := &session.PromptRunOpts{
+		SkipTurnLock:     true,
+		StatisticsSource: source,
+		AutoDescribe:     source == "console",
+		HTTPWakeProfile:  &profile,
+		Lang:             langFromHTTP(raw),
+		ImageGeneration:  imageGenerationFromHTTP(raw),
+	}
+	applyHTTPSurface(opts, profile)
+	return opts
 }
 
 // langFromHTTP is the language a request's metadata names for the turn
@@ -81,8 +95,11 @@ func statisticsSourceFromHTTP(raw json.RawMessage) string {
 	var m struct {
 		Surface string `json:"surface"`
 	}
-	if json.Unmarshal(raw, &m) == nil && strings.EqualFold(strings.TrimSpace(m.Surface), webUISurface) {
-		return "webui"
+	if json.Unmarshal(raw, &m) == nil {
+		switch surface := strings.ToLower(strings.TrimSpace(m.Surface)); surface {
+		case webUISurface, "console":
+			return surface
+		}
 	}
 	return "api"
 }

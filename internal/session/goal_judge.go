@@ -291,7 +291,8 @@ func goalJudgeProviderInput(cfg *config.Config, st *State, rm *config.ResolvedLL
 	base := llm.ProviderInput{
 		Name: rm.ProviderName, Type: rm.ProviderType, Model: rm.Model,
 		Mode: rm.Mode, Region: rm.Region, KimiIdentity: rm.KimiIdentity, KimiMetadata: rm.KimiMetadata,
-		APIKey: rm.APIKey, BaseURL: rm.BaseURL, ProxyURL: rm.ProxyURL,
+		Responses: rm.Responses,
+		APIKey:    rm.APIKey, BaseURL: rm.BaseURL, ProxyURL: rm.ProxyURL,
 		UserAgent: rm.UserAgent,
 		AuthPath:  rm.AuthPath, NoCLILogin: rm.NoCLILogin,
 		MaxTokens: goalJudgeMaxTokens(rm.MaxTokens), Temperature: rm.Temperature,

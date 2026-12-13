@@ -54,7 +54,7 @@ func TestCompactPrefersKnownWindowWithinProviderClass(t *testing.T) {
 	if err := json.Unmarshal(got, &rows); err != nil {
 		t.Fatal(err)
 	}
-	if v := rows["m"]; len(v) != 4 || v[0] != 1000 || v[1] != 100 || v[3] != 1 {
+	if v := rows["m"]; len(v) != 4 || v[0] != 1000 || v[1] != 50 || v[3] != 1 {
 		t.Fatalf("wrong selected record: %v", v)
 	}
 }

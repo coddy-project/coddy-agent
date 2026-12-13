@@ -1328,7 +1328,7 @@ export function modelFormGroups(): SchemaFormGroup[] {
     {
       id: "model",
       legend: translate("settings.models.group.model"),
-      paths: ["model", "max_context_tokens", "multimodal"],
+      paths: ["model", "max_context_tokens", "multimodal", "image_generation"],
     },
     {
       id: "generation",

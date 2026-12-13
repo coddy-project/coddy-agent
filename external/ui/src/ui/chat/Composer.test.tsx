@@ -2099,6 +2099,72 @@ test("Enter sends an image-only message", async () => {
   vi.unstubAllGlobals();
 });
 
+test("slash arrows reveal skills and commands inside the menu without moving focus", async () => {
+  stubShell(true);
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((url: string) =>
+      Promise.resolve({
+        ok: true,
+        json: async () => ({
+          items: String(url).includes("/coddy/commands")
+            ? [{ name: "compact" }, { name: "plugin" }]
+            : [{ name: "first" }, { name: "second" }],
+          has_more: false,
+          page: 1,
+        }),
+      }),
+    ),
+  );
+  try {
+    render(<RangeHarness initial="" onChange={() => {}} />);
+    const ta = screen.getByRole("textbox", { name: "Message" });
+    ta.focus();
+    typeDraft(ta, "/");
+    const first = await screen.findByTestId("slash-command-row-first");
+    const second = await screen.findByTestId("slash-command-row-second");
+    const compact = await screen.findByTestId("command-row-compact");
+    const plugin = await screen.findByTestId("command-row-plugin");
+    const scroll = first.closest(".slash-menu-scroll") as HTMLElement;
+    vi.spyOn(scroll, "getBoundingClientRect").mockReturnValue({
+      top: 0,
+      bottom: 40,
+    } as DOMRect);
+    [first, second, compact, plugin].forEach((row, idx) => {
+      vi.spyOn(row, "getBoundingClientRect").mockImplementation(
+        () =>
+          ({
+            top: idx * 20 - scroll.scrollTop,
+            bottom: (idx + 1) * 20 - scroll.scrollTop,
+          }) as DOMRect,
+      );
+    });
+    const pointer = { clientX: 35, clientY: 10 };
+    fireEvent.mouseMove(first, pointer);
+    document.documentElement.scrollTop = 90;
+    expect(fireEvent.keyDown(ta, { key: "ArrowUp" })).toBe(false);
+    expect(plugin).toHaveAttribute("aria-selected", "true");
+    expect(scroll.scrollTop).toBe(40);
+    fireEvent.mouseEnter(first);
+    fireEvent.mouseMove(compact, pointer);
+    expect(plugin).toHaveAttribute("aria-selected", "true");
+    fireEvent.keyDown(ta, { key: "ArrowDown" });
+    expect(first).toHaveAttribute("aria-selected", "true");
+    expect(scroll.scrollTop).toBe(0);
+    fireEvent.keyDown(ta, { key: "ArrowDown" });
+    fireEvent.keyDown(ta, { key: "ArrowDown" });
+    expect(compact).toHaveAttribute("aria-selected", "true");
+    expect(scroll.scrollTop).toBe(20);
+    fireEvent.mouseMove(second, { ...pointer, clientY: 15 });
+    expect(second).toHaveAttribute("aria-selected", "true");
+    expect(ta).toHaveFocus();
+    expect(document.documentElement.scrollTop).toBe(90);
+  } finally {
+    document.documentElement.scrollTop = 0;
+    vi.unstubAllGlobals();
+  }
+});
+
 test("arrow keys move the slash highlight and Enter picks the highlighted row", async () => {
   vi.stubGlobal("matchMedia", (query: string) => ({
     matches: true,

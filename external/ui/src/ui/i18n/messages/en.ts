@@ -360,6 +360,7 @@ export const messagesEn: Record<string, string> = {
   "appearance.locale.en": "English",
   "appearance.locale.ru": "Русский",
   "appearance.toggleLabel": "Appearance",
+  "appearance.theme.coddySystem": "Coddy System",
   "appearance.theme.dark": "Coddy",
   "appearance.theme.light": "Light",
   "appearance.theme.midnight": "Midnight",
@@ -372,12 +373,17 @@ export const messagesEn: Record<string, string> = {
   "appearance.notifications.toggle": "System notifications",
   "appearance.notifications.hint":
     "While Coddy is in the background, the browser tells you when the agent finishes a turn, asks for permission or asks you a question in a chat you opened or wrote to in this tab. A click on the notification opens the chat. The choice is kept in this browser.",
+  "appearance.notifications.blinkToggle": "Chat status on the tab icon",
+  "appearance.notifications.blinkHint":
+    "A lilac dot means the turn finished. A red exclamation mark means it failed. A question mark pulses when the agent needs an answer or permission. With reduced motion it stays still. No browser permission needed.",
   "appearance.notifications.denied":
     "The browser blocks notifications for this site. Allow them in the browser's site settings, then turn the switch on.",
   "appearance.notifications.insecure":
     "Notifications need a secure connection. Open Coddy over https or on localhost.",
   "appearance.notifications.unsupported":
     "This browser shows no notifications from web pages.",
+  "appearance.wallpaper.orbit": "Orbit",
+  "appearance.wallpaper.spaceport": "Spaceport",
   "appearance.wallpaper.upload": "Upload picture",
   "appearance.wallpaper.clear": "Clear background",
   "appearance.wallpaper.delete": "Delete {name}",
@@ -1247,7 +1253,7 @@ export const messagesEn: Record<string, string> = {
     "Compact on its own: fold older turns at the threshold, or the earlier steps of a long turn when there is no earlier turn, and compact and ask again once when the provider refuses a request as larger than its context window. Off keeps manual compaction available. Defaults to true.",
   "settings.schema.compaction.threshold_percent.label": "Threshold (%)",
   "settings.schema.compaction.threshold_percent.desc":
-    "Auto-compact when the estimated context reaches this percent of the model's context window (1..100, default 80): its max_context_tokens, else the window its provider reports, else 128000.",
+    "Auto-compact when the estimated context reaches this percent of the model's context window (1..100, default 95): its max_context_tokens, else the window its provider reports, else 128000.",
   "settings.schema.compaction.keep_recent_turns.label": "Keep recent turns",
   "settings.schema.compaction.keep_recent_turns.desc":
     "How many most recent user turns stay verbatim after compaction (default 2; 0 summarizes everything). With no more turns than that, automatic compaction still folds the older ones and keeps the prompt being answered.",
@@ -2391,6 +2397,8 @@ export const messagesEn: Record<string, string> = {
   "composer.folderModal.pathPlaceholder": "Path",
   "composer.folderModal.drivesPlaceholder": "This PC",
   "composer.folderModal.showHidden": "Show hidden",
+  "composer.folderModal.filterFolders": "Filter folders",
+  "composer.folderModal.noMatch": "No folders match",
   "composer.folderModal.noSubfolders": "No subfolders",
   "composer.folderModal.noDrives": "No drives",
   "composer.folderModal.cannotList": "Cannot list {path}",

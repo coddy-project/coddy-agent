@@ -183,6 +183,16 @@ models:
   #   max_tokens: 8192                 # retained in config; Codex does not accept max_output_tokens
   #   reasoning_default: medium
 
+  # For a type: openai endpoint that serves the Responses API, opt in per model.
+  # - model: "openai/gpt-5.6-terra"
+  #   responses:
+  #     use_api: true
+  #     # These overrides are independent and never switch the API. Omit either
+  #     # for the verified default (off for unlisted deployments). Set true only
+  #     # if the endpoint and model support that capability; false disables it.
+  #     # dynamic_instructions: true
+  #     # lossless_replay: true
+
   # NeuralDeep examples (reasoning levels auto-detect to low, medium, high).
   # - model: "neuraldeep/qwen3.8-27b"
   #   max_tokens: 8192
@@ -294,7 +304,7 @@ sessions:
 #   auto_enable: true        # automatic compaction: the threshold trigger, the fold of a long turn's
 #                            # earlier steps behind its prompt, and one compaction and retry after a
 #                            # request the provider refused as too large; false keeps manual /compact
-#   threshold_percent: 80    # auto-compact at this percent of the model's context window (1..100)
+#   threshold_percent: 95    # auto-compact at this percent of the model's context window (1..100)
 #   keep_recent_turns: 2     # last N user turns stay verbatim; 0 summarizes everything
 #   instructions: ""         # standing summary instructions, at most 1024 Unicode codepoints including whitespace
 #   model: ""                # optional models[].model for the summarizer; empty = session model

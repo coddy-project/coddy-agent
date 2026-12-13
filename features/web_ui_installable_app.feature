@@ -26,6 +26,9 @@ Feature: The web UI installs as an app and notifies from the background
   Scenario: What waits for an answer is announced
     Then a permission request on the turn the tab shows is announced
 
+  Scenario: The tab icon distinguishes a request from a result
+    Then the tab icon pulses for input, holds a dot for a finished turn and clears on return
+
   Scenario: The tabs of one browser show one notification
     Then the service worker shows the same tag once when several tabs heard the event
     And it shows nothing while another window of the app has the focus

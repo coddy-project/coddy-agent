@@ -67,6 +67,7 @@ func TestPromptCacheToolPairingProviders(t *testing.T) {
 
 			projection := append([]llm.Message(nil), repaired...)
 			if tc.kind == "codex" {
+				// This persisted fixture predates route/account binding.
 				projection[2].ReasoningSignature = `{"codex":true,"model":"test-model","items":[{"type":"reasoning","id":"rs_1","summary":[{"type":"summary_text","text":"checking"}],"encrypted_content":"opaque"}]}`
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -432,7 +433,10 @@ func assertWirePairing(t *testing.T, kind string, body []byte) {
 	if outputs["call-1"] != "one" || !strings.Contains(outputs["call-2"], "may or may not have run") {
 		t.Errorf("%s result contents changed: %v", kind, outputs)
 	}
-	if !strings.Contains(wire, "checking") {
+	if kind == "codex" && (strings.Contains(wire, `"type":"reasoning"`) || strings.Contains(wire, "opaque")) {
+		t.Error("Codex forwarded an unbound legacy reasoning item")
+	}
+	if kind != "codex" && !strings.Contains(wire, "checking") {
 		t.Errorf("%s wire lost assistant reasoning: %s", kind, wire)
 	}
 	if !strings.Contains(wire, "no result was recorded") {

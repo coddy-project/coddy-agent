@@ -1,6 +1,6 @@
 Feature: Automatic context compaction
   When the estimated context usage reaches the configured percent of the
-  model's context window (compaction.threshold_percent, default 80), the agent
+  model's context window (compaction.threshold_percent, default 95), the agent
   compacts older history automatically before calling the model, so long
   sessions keep fitting the window without manual /compact commands. Recent
   turns (compaction.keep_recent_turns) stay verbatim.

@@ -264,6 +264,22 @@ func TestACallWithoutATabInAPanelChatActsOnThePanelsTab(t *testing.T) {
 	if _, err := run(t, env, map[string]any{"action": "snapshot", "browser_id": "browser-other-0002"}); err == nil {
 		t.Fatal("a call to another browser took the panel's tab")
 	}
+	// A wake has no default, even with a panel record still on disk.
+	ctx, cancel := context.WithTimeout(browser.WithoutPanelTab(context.Background()), 5*time.Second)
+	defer cancel()
+	if _, err := execute(ctx, nil, `{"action":"snapshot"}`, env); err == nil || !strings.Contains(err.Error(), "not shared") {
+		t.Fatalf("a wake without a tab inherited the panel default: %v", err)
+	}
+	if _, err := execute(ctx, nil, `{"action":"snapshot","tab_id":1}`, env); err != nil {
+		t.Fatalf("a wake could not name a tab explicitly: %v", err)
+	}
+	cmd, err = ext.Next(time.Second)
+	if err != nil || cmd.TabID != 1 {
+		t.Fatalf("the explicit call went to tab %d: %v", cmd.TabID, err)
+	}
+	if tab := browser.PanelTabOf(env.SessionDir, "browser-panel-0001"); tab != 1 {
+		t.Fatalf("wake removed the panel record: tab = %d", tab)
+	}
 	// The default lasts the panel's turn.
 	if err := browser.ClearPanelTurn(env.SessionDir); err != nil {
 		t.Fatal(err)

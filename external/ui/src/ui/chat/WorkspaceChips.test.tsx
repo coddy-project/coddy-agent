@@ -13,7 +13,7 @@ import type {
   WorkspaceBranchFetch,
   WorkspaceContext,
 } from "./workspaceContext";
-import { WORKSPACE_RECENTS_KEY, pushWorkspaceRecent } from "./workspaceRecents";
+import { pushWorkspaceRecent } from "./workspaceRecents";
 import { setLocale } from "../i18n/i18n";
 
 const plainCtx: WorkspaceContext = {
@@ -51,7 +51,7 @@ function renderChips(
 
 beforeEach(() => {
   setLocale("en");
-  localStorage.removeItem(WORKSPACE_RECENTS_KEY);
+  localStorage.clear();
 });
 
 afterEach(() => {
@@ -526,6 +526,26 @@ describe("WorkspaceChips", () => {
       target: { value: "missing" },
     });
     expect(screen.getByTestId("workspace-branch-empty")).toBeTruthy();
+  });
+
+  it("shows one checked project for a linked subfolder and its main checkout", () => {
+    pushWorkspaceRecent({ path: gitCtx.path, name: gitCtx.name });
+    pushWorkspaceRecent({ path: "/linked/src", name: "src" });
+    pushWorkspaceRecent({ path: "/linked-other", name: "other" });
+    renderChips({
+      context: {
+        ...gitCtx,
+        path: "/linked/src",
+        is_worktree: true,
+        worktrees: [{ path: "/linked", branch: "feature", main: false }],
+      },
+    });
+    fireEvent.click(screen.getByTestId("composer-workspace-chip"));
+    expect(
+      screen.getByTestId("workspace-recent-row-coddy-agent").className,
+    ).toContain("is-selected");
+    expect(screen.queryByTestId("workspace-recent-row-src")).toBeNull();
+    expect(screen.getByTestId("workspace-recent-row-other")).toBeTruthy();
   });
 
   it("lists recent folders with the current workspace checked", () => {

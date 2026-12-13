@@ -58,7 +58,27 @@ type ModelEntry struct {
 	// small-window local model that uses a dozen tools is not sent the
 	// schemas of the other forty. Empty offers every tool the mode
 	// would. See toolsets.go and internal/agent/toolsets.go.
-	Toolset string `yaml:"toolset,omitempty"`
+	Toolset   string                 `yaml:"toolset,omitempty"`
+	Responses *ResponsesModelOptions `yaml:"responses,omitempty"`
+}
+
+// ResponsesModelOptions selects the Responses wire for an OpenAI row and
+// optionally overrides each capability of the actual Responses backend.
+type ResponsesModelOptions struct {
+	UseAPI              bool  `yaml:"use_api,omitempty" json:"use_api,omitempty"`
+	DynamicInstructions *bool `yaml:"dynamic_instructions,omitempty" json:"dynamic_instructions,omitempty"`
+	LosslessReplay      *bool `yaml:"lossless_replay,omitempty" json:"lossless_replay,omitempty"`
+}
+
+func (r *ResponsesModelOptions) clone() *ResponsesModelOptions {
+	if r == nil {
+		return nil
+	}
+	return &ResponsesModelOptions{
+		UseAPI:              r.UseAPI,
+		DynamicInstructions: cloneBoolPtr(r.DynamicInstructions),
+		LosslessReplay:      cloneBoolPtr(r.LosslessReplay),
+	}
 }
 
 // KimiModelMetadata binds the catalog protocol to the selected model and provider settings.
@@ -92,6 +112,13 @@ func (m *ModelEntry) Normalize() {
 func (m *ModelEntry) Validate() error {
 	_, _, err := SplitModelRef(m.Model)
 	return err
+}
+
+func (m *ModelEntry) validateResponsesProvider(providerType string) error {
+	if m.Responses != nil && m.Responses.UseAPI && providerType != "openai" {
+		return fmt.Errorf("models[%s]: responses.use_api is only supported by providers of type openai", m.Model)
+	}
+	return nil
 }
 
 // ProviderName returns the providers[].name segment from Model.

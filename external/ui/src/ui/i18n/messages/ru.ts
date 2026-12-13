@@ -365,6 +365,7 @@ export const messagesRu: Record<string, string> = {
   "appearance.locale.en": "English",
   "appearance.locale.ru": "Русский",
   "appearance.toggleLabel": "Оформление",
+  "appearance.theme.coddySystem": "Coddy System",
   "appearance.theme.dark": "Coddy",
   "appearance.theme.light": "Light",
   "appearance.theme.midnight": "Midnight",
@@ -377,12 +378,17 @@ export const messagesRu: Record<string, string> = {
   "appearance.notifications.toggle": "Системные уведомления",
   "appearance.notifications.hint":
     "Пока Coddy в фоне, браузер сообщает, что агент закончил ход, просит разрешение или задал вопрос в чате, который вы открыли или куда писали в этой вкладке. Нажатие на уведомление открывает чат. Настройка хранится в этом браузере.",
+  "appearance.notifications.blinkToggle": "Статус чата на значке вкладки",
+  "appearance.notifications.blinkHint":
+    "Сиреневая точка означает, что ход завершён. Красный восклицательный знак указывает на ошибку. Когда агент ждёт ответа или разрешения, мигает вопросительный знак. Если в системе ограничена анимация, он не мигает. Разрешение браузера не нужно.",
   "appearance.notifications.denied":
     "Браузер запретил уведомления для этого сайта. Разрешите их в настройках сайта в браузере и включите переключатель.",
   "appearance.notifications.insecure":
     "Уведомлениям нужно защищённое соединение. Откройте Coddy по https или на localhost.",
   "appearance.notifications.unsupported":
     "Этот браузер не показывает уведомления веб-страниц.",
+  "appearance.wallpaper.orbit": "Орбита",
+  "appearance.wallpaper.spaceport": "Космодром",
   "appearance.wallpaper.upload": "Загрузить картинку",
   "appearance.wallpaper.clear": "Убрать фон",
   "appearance.wallpaper.delete": "Удалить {name}",
@@ -1279,7 +1285,7 @@ export const messagesRu: Record<string, string> = {
     "Сжимать самостоятельно: сворачивать старые ходы на пороге, а если их нет, более ранние шаги длинного хода, и один раз сжать и повторить запрос, который провайдер отклонил как слишком большой для окна контекста. При выключении ручное сжатие остаётся доступным. По умолчанию включено.",
   "settings.schema.compaction.threshold_percent.label": "Порог (%)",
   "settings.schema.compaction.threshold_percent.desc":
-    "Авто-сжатие, когда оценка контекста достигает этой доли от окна контекста модели (1..100, по умолчанию 80): её max_context_tokens, иначе окно, которое сообщает провайдер, иначе 128000.",
+    "Авто-сжатие, когда оценка контекста достигает этой доли от окна контекста модели (1..100, по умолчанию 95): её max_context_tokens, иначе окно, которое сообщает провайдер, иначе 128000.",
   "settings.schema.compaction.keep_recent_turns.label":
     "Сохранять последние ходы",
   "settings.schema.compaction.keep_recent_turns.desc":
@@ -2463,6 +2469,8 @@ export const messagesRu: Record<string, string> = {
   "composer.folderModal.pathPlaceholder": "Путь",
   "composer.folderModal.drivesPlaceholder": "Этот компьютер",
   "composer.folderModal.showHidden": "Скрытые",
+  "composer.folderModal.filterFolders": "Фильтровать папки",
+  "composer.folderModal.noMatch": "Нет подходящих папок",
   "composer.folderModal.noSubfolders": "Вложенных папок нет",
   "composer.folderModal.noDrives": "Диски не найдены",
   "composer.folderModal.cannotList": "Не удалось прочитать {path}",

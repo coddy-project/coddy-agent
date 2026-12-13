@@ -477,7 +477,7 @@ func (a *Agent) continueReAct(ctx context.Context, mode string, toolEnv *tools.E
 	defer a.setOfferModel("")
 	toolDefs := a.currentToolDefinitions(mode)
 	sys := a.buildSystemPromptParts(mode, activeSkills, toolDefs)
-	messages := a.buildMessages(sys.Content)
+	messages := a.buildTurnMessages(sys)
 	// The continuation is the last part of the turn that ran the plan, unless
 	// it stops on another gate of its own (react.go).
 	defer a.releasePlanContext()
@@ -486,14 +486,15 @@ func (a *Agent) continueReAct(ctx context.Context, mode string, toolEnv *tools.E
 	// threshold.
 	if a.maybeAutoCompact(ctx) {
 		sys = a.buildSystemPromptParts(mode, activeSkills, toolDefs)
-		messages = a.buildMessages(sys.Content)
+		messages = a.buildTurnMessages(sys)
 	}
 	maxTurns := a.turnCap()
 	sd := strings.TrimSpace(a.state.GetPersistedSessionDir())
 	toolEnv.SendDesignPlanUpdate = func(doc plans.Document) {
 		tools.SendDesignPlanUpdate(toolEnv, doc)
 	}
-	stop, err := a.runReActLoop(ctx, mode, sys, messages, toolDefs, transport, toolEnv, sd, userText, contextFiles, activeSkills, maxTurns, false)
+	cacheDiag := llm.NewCodexCacheDiagnostics(ctx, a.cacheLog)
+	stop, err := a.runReActLoop(ctx, mode, sys, messages, toolDefs, transport, toolEnv, sd, userText, contextFiles, activeSkills, maxTurns, false, cacheDiag)
 	a.noteStopReason(stop, err, maxTurns)
 	return stop, err
 }

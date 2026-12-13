@@ -90,12 +90,14 @@ func (a *Agent) loadSkillBody(name string) (string, []string, bool) {
 // from it once it is frozen: the component blocks the context estimate
 // subtracts and the tool definitions it described.
 type systemPromptBuild struct {
-	Mode     string
-	Content  string
-	SkillsMD string
-	ToolsMD  string
-	RulesMD  string
-	ToolDefs []llm.ToolDefinition
+	Mode          string
+	Content       string
+	DynamicSystem string
+	RuntimeCWD    bool
+	SkillsMD      string
+	ToolsMD       string
+	RulesMD       string
+	ToolDefs      []llm.ToolDefinition
 	// Clock is the wall clock this build was stamped with: the {{.UTCNow}} a
 	// template may render and the reading the turn context block carries. It is
 	// taken once per turn and reused by every step, so a step the lane re-issues
@@ -108,6 +110,10 @@ type systemPromptBuild struct {
 	// before every call, as it did for every template before, and sends no turn
 	// context block: the template is already carrying what the block would say.
 	Volatile bool
+}
+
+func (b *systemPromptBuild) message() llm.Message {
+	return llm.Message{Role: llm.RoleSystem, Content: b.Content, DynamicSystem: b.DynamicSystem}
 }
 
 // buildSystemPrompt constructs the system prompt for the current mode and skills.
@@ -156,7 +162,7 @@ func (a *Agent) buildSystemPromptParts(mode string, activeSkills []*skills.Skill
 	toolsMD := tools.FormatDefinitionsForPrompt(toolDefs)
 	standing := a.standingParts()
 	rulesMD := joinNonEmptyPromptBlocks(standing.Docs, standing.Rules)
-	full := a.renderWithDocuments(mode, tpl, standing, prompts.TemplateData{
+	data := prompts.TemplateData{
 		CWD:            a.state.GetCWD(),
 		Skills:         skillsMD,
 		Rules:          rulesMD,
@@ -179,37 +185,42 @@ func (a *Agent) buildSystemPromptParts(mode string, activeSkills []*skills.Skill
 		// and the turn context block carries the clock instead. It stays
 		// available to an operator's own prompts.dir template, at that cost.
 		UTCNow: clock.Format(time.RFC3339),
-	})
-	customPrompt, customInherit, customMode := extensions.ModePrompt(a.extensionHome(), mode)
-	if customMode && customInherit {
-		full = joinNonEmptyPromptBlocks(full, customPrompt)
 	}
-	full = joinNonEmptyPromptBlocks(full, a.environment.PromptContext())
-	// Context handed over by SessionStart and UserPromptSubmit hooks; appended
-	// like the environment block so a custom template carries it too.
-	full = joinNonEmptyPromptBlocks(full, a.hookContextBlock())
-	// What the surface running this turn asked the model to know about
-	// answering through it. Last of the appended blocks, so a messenger's
-	// answer format is the nearest instruction to the conversation itself.
-	full = joinNonEmptyPromptBlocks(full, a.surfaceBlock())
-	// The system-level instructions the client that opened the session asked
-	// for (ACP systemPrompt, append mode). They follow the surface's block and
-	// the template's own text: append never replaces the agent's instructions.
-	full = joinNonEmptyPromptBlocks(full, a.clientSystemBlock())
-	// Applied last so it also covers a user's own prompts.dir template and the
-	// render fallback, and before the context breakdown so the estimate counts
-	// what is actually sent. See internal/prompts/identity.go.
-	full = prompts.WithIdentity(full)
+	customPrompt, customInherit, customMode := extensions.ModePrompt(a.extensionHome(), mode)
+	runtimeCWD := tpl.Dir == "" && (!customMode || customInherit)
+	legacyWorktree := a.surfaceWorktreeRequested() && a.surfaceWorktreeApplies(a.gitWorkspaceContext())
+	environment, hooks, surface, client := a.environment.PromptContext(), a.hookContextBlock(), a.surfaceBlock(), a.clientSystemBlock()
+	render := func(runtime bool) string {
+		data.RuntimeCWD = runtime && runtimeCWD
+		full := a.renderWithDocuments(mode, tpl, standing, data)
+		if customMode && customInherit {
+			full = joinNonEmptyPromptBlocks(full, customPrompt)
+		}
+		worktree := ""
+		if !runtime && legacyWorktree {
+			worktree = webUIWorktreePrompt
+		}
+		// Environment and hooks also apply to custom templates. The surface
+		// and the client's append-mode system instructions follow the template.
+		return prompts.WithIdentity(joinNonEmptyPromptBlocks(full, environment, hooks, surface, worktree, client))
+	}
+	full := render(false)
+	var dynamicSystem string
+	if runtimeCWD || legacyWorktree {
+		dynamicSystem = render(true)
+	}
 	// Custom templates may still opt into the Markdown catalog. Categorize it
 	// only when it was rendered; native definitions are counted separately.
 	if !strings.Contains(full, toolsMD) {
 		toolsMD = ""
 	}
 	build := &systemPromptBuild{
-		Mode:     mode,
-		Content:  full,
-		SkillsMD: skillsMD,
-		ToolsMD:  toolsMD,
+		Mode:          mode,
+		Content:       full,
+		DynamicSystem: dynamicSystem,
+		RuntimeCWD:    runtimeCWD,
+		SkillsMD:      skillsMD,
+		ToolsMD:       toolsMD,
 		// The context estimate counts the files of instructions.files with
 		// the rules: they are instructions the operator wrote, and a rules
 		// share that leaves them out reads as rules that were not loaded.
