@@ -269,7 +269,7 @@ token of the environment selector and is never gated here.
   one line. A refused sign-in clears the password field and leaves the user name alone.
 - **Submit** (**`.auth-submit`**) is accent-filled, disabled while either field is empty and while a
   request is in flight, and swaps its label for the working one meanwhile.
-- **Colour comes from tokens only**, so all eight themes carry the screen. Interface strings are
+- **Colour comes from tokens only**, so all nine themes carry the screen. Interface strings are
   dictionary keys (**`auth.signIn.*`**), while the **`Coddy agent`** brand stays literal in both
   languages.
 - **Signing out** is the last entry of the nav rail (**`data-testid="nav-sign-out"`**), below
@@ -377,8 +377,8 @@ The web UI installs as an app and shows system notifications while it is in the 
 **`features/web_ui_installable_app.feature`**.
 
 - **What the server serves.** **`public/manifest.webmanifest`** (id, start URL and scope **`/`**,
-  **`display: standalone`**, the dark canvas **`#0f0f10`** as theme and background colour), the
-  icons **`icon-192.png`** and **`icon-512.png`** (the flat mark on its rounded plate, transparent
+  **`display: standalone`**, the Coddy System canvas **`#09091c`** as theme and background colour), the
+  icons **`icon-192.png`** and **`icon-512.png`** (the circular mark from coddy.dev, transparent
   corners, purpose **`any`**) and **`icon-maskable-512.png`** (the full-bleed plate of
   **`coddy-logo-mark-icon.svg`**, the mark inside the safe zone, purpose **`maskable`**), and
   **`public/sw.js`**. Vite copies them into **`dist`**, **`scripts-sync-to-go.mjs`** next to

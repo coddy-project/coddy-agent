@@ -6,6 +6,8 @@ import { useConfirm, type ConfirmFn } from "../components/useConfirm";
 import { FieldHint } from "../settings/FieldHint";
 import { SETTINGS_TEXTS, landmarkAnchor } from "../settings/settingsSections";
 import {
+  WALLPAPER_SCENES,
+  type SceneId,
   backdropSnapshot,
   beginWallpaperChoice,
   clearWallpaper,
@@ -222,11 +224,18 @@ export function BackdropSettings() {
     if (operation.current === action.abort) setLoadingId(null);
   };
 
-  const pickPhoto = async (photo: GalleryPhoto) => {
-    const action = begin(photo.name);
+  const pickPhoto = async (photo: GalleryPhoto | SceneId) => {
+    const action = begin(
+      typeof photo === "string" ? `builtin/${photo}` : photo.name,
+    );
     beginWallpaperChoice();
-    const gallery = { scope: galleryEnvironmentScope(), name: photo.name };
     try {
+      if (typeof photo === "string") {
+        const next = await setWallpaper(photo, action.abort.signal);
+        if (action.current()) setResult(next);
+        return;
+      }
+      const gallery = { scope: galleryEnvironmentScope(), name: photo.name };
       const blob = await readGalleryPhoto(photo, action.abort.signal);
       if (!action.current()) return;
       const next = await setWallpaper(blob, action.abort.signal, gallery);
@@ -403,6 +412,27 @@ export function BackdropSettings() {
         className="appearance-wallpaper-gallery"
         data-testid="appearance-wallpaper-grid"
       >
+        {WALLPAPER_SCENES.map(({ id, thumbnail }) => {
+          const label = t(`appearance.wallpaper.${id}`);
+          const selected = state.scene === id;
+          return (
+            <div className="appearance-wallpaper-tile" key={id}>
+              <button
+                type="button"
+                className={`appearance-wallpaper-thumb${selected ? " is-selected" : ""}`}
+                title={label}
+                aria-label={label}
+                aria-pressed={selected}
+                aria-busy={loadingId === `builtin/${id}`}
+                data-testid={`appearance-wallpaper-${id}`}
+                onClick={() => void pickPhoto(id)}
+              >
+                <img src={thumbnail} loading="lazy" alt="" />
+              </button>
+              <span className="appearance-wallpaper-caption">{label}</span>
+            </div>
+          );
+        })}
         {photos.map((photo) => {
           const selected =
             state.gallery?.scope === scope && state.gallery.name === photo.name;

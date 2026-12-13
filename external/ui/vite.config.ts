@@ -91,8 +91,8 @@ export default defineConfig({
           if (assetInfo.name === "style.css") {
             return "styles.css";
           }
-          // KaTeX's fonts: fetched from the chunk folder on first use.
-          if (/\.(woff2?|ttf)$/.test(assetInfo.name || "")) {
+          // Fonts and built-in pictures load on demand from the chunk folder.
+          if (/\.(woff2?|ttf|webp)$/.test(assetInfo.name || "")) {
             return "chunks/[name]-[hash][extname]";
           }
           return "[name][extname]";
