@@ -76,8 +76,10 @@ function check(label, ok, detail) {
 }
 
 // The same geometry read is taken twice per viewport: once on the dialog as it
-// opens, once with the New folder name row expanded, when there is least
-// room left for the list.
+// opens, once with the New folder modal open over it. The modal is a fixed
+// overlay, so the browser's geometry should be unchanged behind it; what a
+// short window can break is the modal card itself, which must stay whole
+// inside the viewport at every height.
 async function probe(page) {
   return page.evaluate(() => {
     const modal = document.querySelector(".workspace-modal");
@@ -777,8 +779,8 @@ try {
       );
     }
 
-    // A slash cannot occur in a folder name. Both the parent row and the
-    // status must fit even when the new-folder row takes up more space.
+    // A slash cannot occur in a folder name. The parent row and the status
+    // must fit both before and with the new-folder modal open.
     const toggle = page.getByTestId("workspace-modal-filter-toggle");
     const pathBox = await page
       .getByTestId("workspace-modal-path")
@@ -803,59 +805,84 @@ try {
       check(`${at} ${label}: no-match status fits without scrolling`, fits);
     };
     await checkStatus("filter");
-    await page.getByTestId("workspace-modal-filter").fill("");
     await page.click('[data-testid="workspace-modal-new-folder"]');
     await page.waitForSelector(
       '[data-testid="workspace-modal-new-folder-name"]',
     );
     await page.waitForTimeout(200);
-    const withRow = await probe(page);
+    const withModal = await probe(page);
     check(
-      `${at} name row open: dialog does not clip its own chrome`,
-      withRow.clipped <= 0,
-      `clipped=${withRow.clipped}px`,
+      `${at} new folder modal open: dialog does not clip its own chrome`,
+      withModal.clipped <= 0,
+      `clipped=${withModal.clipped}px`,
     );
     check(
-      `${at} name row open: Open button stays inside the dialog`,
-      withRow.openInside,
+      `${at} new folder modal open: Open button stays inside the dialog`,
+      withModal.openInside,
     );
     check(
-      `${at} name row open: dialog stays inside the visible viewport`,
-      withRow.modalInViewport,
+      `${at} new folder modal open: dialog stays inside the visible viewport`,
+      withModal.modalInViewport,
     );
-    const rowInside = await page.evaluate(() => {
-      const modal = document.querySelector(".workspace-modal");
-      const list = document.querySelector(".workspace-modal-list");
-      const row = document.querySelector(".workspace-modal-row--new");
+    const cardInside = await page.evaluate(() => {
+      const form = document.querySelector(
+        '[data-testid="workspace-modal-create-form"]',
+      );
+      const card = form?.closest(".git-dialog");
+      const name = document.querySelector(
+        '[data-testid="workspace-modal-new-folder-name"]',
+      );
       const create = document.querySelector(
         '[data-testid="workspace-modal-new-folder-create"]',
       );
-      const modalRect = modal.getBoundingClientRect();
-      const rowRect = row.getBoundingClientRect();
+      if (!card || !name || !create) {
+        return {
+          found: false,
+          inViewport: false,
+          createInside: false,
+          nameVisible: false,
+        };
+      }
+      const cardRect = card.getBoundingClientRect();
+      const nameRect = name.getBoundingClientRect();
+      const createRect = create.getBoundingClientRect();
       return {
-        // The row is a flex: none sibling of the list, so it is whole and
-        // visible at every height - inside the scrollport it would be taller
-        // than the port itself on the shortest window here.
-        outsideScrollport: !list.contains(row),
-        visible:
-          rowRect.top >= modalRect.top - 0.5 &&
-          rowRect.bottom <= modalRect.bottom + 0.5,
+        found: true,
+        // The card is a fixed overlay, so it must be whole inside the
+        // visible viewport at every height, shortest included.
+        inViewport:
+          cardRect.top >= -0.5 &&
+          cardRect.bottom <= innerHeight + 0.5 &&
+          cardRect.left >= -0.5 &&
+          cardRect.right <= innerWidth + 0.5,
         createInside:
-          create.getBoundingClientRect().right <= modalRect.right + 0.5,
+          createRect.right <= cardRect.right + 0.5 &&
+          createRect.bottom <= cardRect.bottom + 0.5,
+        nameVisible:
+          nameRect.width > 0 &&
+          nameRect.height > 0 &&
+          nameRect.top >= cardRect.top - 0.5 &&
+          nameRect.bottom <= cardRect.bottom + 0.5,
       };
     });
     check(
-      `${at} name row open: row sits outside the scrollport`,
-      rowInside.outsideScrollport,
+      `${at} new folder modal open: create form card is found`,
+      cardInside.found,
     );
-    check(`${at} name row open: row is whole and visible`, rowInside.visible);
     check(
-      `${at} name row open: Create folder stays inside the dialog`,
-      rowInside.createInside,
+      `${at} new folder modal open: card stays inside the visible viewport`,
+      cardInside.inViewport,
+    );
+    check(
+      `${at} new folder modal open: name field is visible inside the card`,
+      cardInside.nameVisible,
+    );
+    check(
+      `${at} new folder modal open: Create folder stays inside the card`,
+      cardInside.createInside,
     );
 
-    await page.getByTestId("workspace-modal-filter").fill("/");
-    await checkStatus("name row open");
+    await checkStatus("new folder modal open");
     await page.close();
   }
   await systemScenario(browser);
