@@ -1,195 +1,184 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import {
-  ALERT_FAVICON_HREF,
-  CODDY_UI_TAB_BLINK_COOKIE,
-  NORMAL_FAVICON_HREF,
-  TAB_BLINK_MS,
-  disableTabBlink,
-  enableTabBlink,
-  readTabBlinkCookie,
-  resetTabBlinkForTests,
-  setTabBlinkViewedSession,
-  startTabBlink,
-  stopTabBlinkFor,
-  tabBlinkActiveFor,
-} from "./tabBlink";
+import html from "../../index.html?raw";
+import { AttentionTracker, TURN_END_SETTLE_MS } from "./attentionTracker";
 import { restorePageAttention, setPageAttention } from "./notifications.fakes";
+import { CODDY_UI_TAB_BLINK_COOKIE, setTabBlink } from "./tabBlink";
 
-function installFavicon(): HTMLLinkElement {
-  document.head
-    .querySelectorAll('link[rel="icon"]')
-    .forEach((link) => link.remove());
-  const link = document.createElement("link");
-  link.rel = "icon";
-  link.type = "image/svg+xml";
-  link.href = NORMAL_FAVICON_HREF;
-  document.head.appendChild(link);
-  return link;
+const A = "sess_a",
+  B = "sess_b";
+const child = {
+  phase: "asked" as const,
+  childSessionId: "sess_child",
+  toolCallId: "call_1",
+  agentName: "explore",
+  toolTitle: "write",
+};
+let tracker: AttentionTracker;
+let viewed: string;
+let motion: MediaQueryList;
+const icons = () =>
+  Array.from(
+    document.head.querySelectorAll<HTMLLinkElement>('link[rel="icon"]'),
+  );
+const icon = () => icons().at(-1)!.getAttribute("href");
+const normal = "/favicon.ico";
+const error = "/coddy-favicon-alert.svg";
+
+function open(sid: string) {
+  viewed = sid;
+  history.replaceState(null, "", `/#/s/${sid}`);
+  window.dispatchEvent(new HashChangeEvent("hashchange"));
 }
-
-let link: HTMLLinkElement;
+function finish(sid: string, failed = false) {
+  tracker.turnEnded(sid, "t1");
+  if (failed) tracker.noteStreamError(sid, "provider error");
+  vi.advanceTimersByTime(TURN_END_SETTLE_MS);
+}
+function ask(sid = A) {
+  tracker.question({
+    sessionId: sid,
+    requestId: "q1",
+    questions: [{ question: "Which branch?", options: [] }],
+  });
+}
 
 beforeEach(() => {
   vi.useFakeTimers();
-  resetTabBlinkForTests();
-  document.cookie = `${CODDY_UI_TAB_BLINK_COOKIE}=; Path=/; Max-Age=0`;
-  link = installFavicon();
+  const page = new DOMParser().parseFromString(html, "text/html");
+  document.head.append(...page.querySelectorAll('link[rel="icon"]'));
+  motion = Object.assign(new EventTarget(), {
+    matches: false,
+  }) as MediaQueryList;
+  vi.stubGlobal("matchMedia", () => motion);
   setPageAttention(false);
-  history.replaceState(null, "", "/");
+  open(A);
+  tracker = new AttentionTracker({
+    viewedSessionId: () => viewed,
+    sessionTitle: () => "Build",
+  });
+  tracker.setLive(true);
+  tracker.noteSent(A);
+  setTabBlink(true);
 });
 
 afterEach(() => {
-  disableTabBlink();
+  setTabBlink(false);
+  icons().forEach((link) => link.remove());
   vi.useRealTimers();
   vi.unstubAllGlobals();
   restorePageAttention();
-  document.cookie = `${CODDY_UI_TAB_BLINK_COOKIE}=; Path=/; Max-Age=0`;
+  history.replaceState(null, "", "/");
 });
 
-describe("the tab icon blink", () => {
-  test("names the exact icons and period the tab strip shows", () => {
-    expect(NORMAL_FAVICON_HREF).toBe("/coddy-favicon.svg");
-    expect(ALERT_FAVICON_HREF).toBe("/coddy-favicon-alert.svg");
-    expect(TAB_BLINK_MS).toBe(1000);
-  });
-
-  test("blinks for a finished turn and stops on the chat", () => {
-    enableTabBlink();
-    expect(readTabBlinkCookie()).toBe(true);
-    expect(startTabBlink("sess_a")).toBe(true);
-    expect(link.getAttribute("href")).toBe(ALERT_FAVICON_HREF);
-
-    vi.advanceTimersByTime(TAB_BLINK_MS);
-    expect(link.getAttribute("href")).toBe(NORMAL_FAVICON_HREF);
-    vi.advanceTimersByTime(TAB_BLINK_MS);
-    expect(link.getAttribute("href")).toBe(ALERT_FAVICON_HREF);
-
-    setTabBlinkViewedSession("sess_a");
-    expect(link.getAttribute("href")).toBe(NORMAL_FAVICON_HREF);
-    vi.advanceTimersByTime(2 * TAB_BLINK_MS);
-    expect(link.getAttribute("href")).toBe(NORMAL_FAVICON_HREF);
-  });
-
-  test("stays quiet while its switch is off", () => {
-    expect(readTabBlinkCookie()).toBe(false);
-    expect(startTabBlink("sess_a")).toBe(false);
-    expect(link.getAttribute("href")).toBe(NORMAL_FAVICON_HREF);
-    vi.advanceTimersByTime(2 * TAB_BLINK_MS);
-    expect(link.getAttribute("href")).toBe(NORMAL_FAVICON_HREF);
-  });
-
-  test("stops when the chat opens in this tab", () => {
-    enableTabBlink();
-    expect(startTabBlink("sess_a")).toBe(true);
-    expect(link.getAttribute("href")).toBe(ALERT_FAVICON_HREF);
-
-    history.replaceState(null, "", "/#/s/sess_a");
-    window.dispatchEvent(new HashChangeEvent("hashchange"));
-    expect(link.getAttribute("href")).toBe(NORMAL_FAVICON_HREF);
-    vi.advanceTimersByTime(2 * TAB_BLINK_MS);
-    expect(link.getAttribute("href")).toBe(NORMAL_FAVICON_HREF);
-  });
-
-  test("stays quiet for the chat being looked at", () => {
-    enableTabBlink();
-    setTabBlinkViewedSession("sess_a");
+describe("the tab icon", () => {
+  test("pulses for input, holds a dot for a finished turn and clears on return", () => {
+    const originals = icons();
+    ask();
+    expect(icon()).toMatch(/^data:image\/svg\+xml/);
+    expect(icons()).toHaveLength(1);
+    expect(icons().at(-1)?.getAttribute("sizes")).toBe("any");
+    const bright = icon();
+    vi.advanceTimersByTime(1000);
+    expect(icon()).not.toBe(bright);
+    expect(icon()).not.toBe(normal);
+    vi.advanceTimersByTime(1000);
+    expect(icon()).toBe(bright);
+    finish(A);
+    expect(decodeURIComponent(icon()!)).toContain('r="12" fill="#c4b5fd"');
+    expect(icon()).not.toBe(bright);
+    expect(vi.getTimerCount()).toBe(0);
     setPageAttention(true);
-    expect(startTabBlink("sess_a")).toBe(false);
-    expect(link.getAttribute("href")).toBe(NORMAL_FAVICON_HREF);
-    vi.advanceTimersByTime(2 * TAB_BLINK_MS);
-    expect(link.getAttribute("href")).toBe(NORMAL_FAVICON_HREF);
+    window.dispatchEvent(new Event("focus"));
+    expect(icons()).toEqual(originals);
+    expect(icon()).toBe(normal);
   });
-
-  test("stops when the person comes back to the tab", () => {
-    enableTabBlink();
-    setTabBlinkViewedSession("sess_a");
-    expect(startTabBlink("sess_a")).toBe(true);
-    expect(link.getAttribute("href")).toBe(ALERT_FAVICON_HREF);
-
+  test("a failure stays still and survives another hidden chat finishing", () => {
+    tracker.noteSent(B);
+    finish(A, true);
+    expect(icon()).toBe(error);
+    finish(B);
+    expect(icon()).toBe(error);
+    expect(vi.getTimerCount()).toBe(0);
+    open(B);
     setPageAttention(true);
     document.dispatchEvent(new Event("visibilitychange"));
-    expect(link.getAttribute("href")).toBe(NORMAL_FAVICON_HREF);
-    vi.advanceTimersByTime(2 * TAB_BLINK_MS);
-    expect(link.getAttribute("href")).toBe(NORMAL_FAVICON_HREF);
+    expect(icon()).toBe(error);
+    open(A);
+    expect(icon()).toBe(normal);
   });
-
-  test("disabling mid-blink restores the normal icon", () => {
-    enableTabBlink();
-    expect(startTabBlink("sess_a")).toBe(true);
-    expect(link.getAttribute("href")).toBe(ALERT_FAVICON_HREF);
-
-    disableTabBlink();
-    expect(link.getAttribute("href")).toBe(NORMAL_FAVICON_HREF);
-    vi.advanceTimersByTime(2 * TAB_BLINK_MS);
-    expect(link.getAttribute("href")).toBe(NORMAL_FAVICON_HREF);
+  test("settling a child removes only that request", () => {
+    finish(A);
+    const done = icon();
+    tracker.subagentPermission(A, child);
+    tracker.subagentPermission(A, { ...child, toolCallId: "call_2" });
+    tracker.subagentPermission(A, { ...child, phase: "settled" });
+    expect(vi.getTimerCount()).toBe(1);
+    tracker.subagentPermission(A, {
+      ...child,
+      toolCallId: "call_2",
+      phase: "settled",
+    });
+    expect(icon()).toBe(done);
+    expect(vi.getTimerCount()).toBe(0);
   });
-
-  test("stops when the switch goes off in another tab", () => {
-    enableTabBlink();
-    expect(startTabBlink("sess_a")).toBe(true);
-    expect(link.getAttribute("href")).toBe(ALERT_FAVICON_HREF);
-
-    // Another tab of this browser turned the switch off (same cookie).
-    document.cookie = `${CODDY_UI_TAB_BLINK_COOKIE}=; Path=/; Max-Age=0`;
-    vi.advanceTimersByTime(TAB_BLINK_MS);
-    expect(link.getAttribute("href")).toBe(NORMAL_FAVICON_HREF);
-    vi.advanceTimersByTime(2 * TAB_BLINK_MS);
-    expect(link.getAttribute("href")).toBe(NORMAL_FAVICON_HREF);
+  test("a hidden route change does not acknowledge a chat", () => {
+    finish(A);
+    open(B);
+    open(A);
+    expect(icon()).not.toBe(normal);
+    setPageAttention(true);
+    window.dispatchEvent(new Event("focus"));
+    expect(icon()).toBe(normal);
   });
-
-  test("a second chat takes over and each stops on its own", () => {
-    enableTabBlink();
-    expect(startTabBlink("sess_a")).toBe(true);
-    expect(startTabBlink("sess_b")).toBe(true);
-    expect(tabBlinkActiveFor("sess_a")).toBe(true);
-    expect(tabBlinkActiveFor("sess_b")).toBe(true);
-    // The newest notice paints the alert icon at once.
-    expect(link.getAttribute("href")).toBe(ALERT_FAVICON_HREF);
-
-    // Opening the first chat stops only its own blink; the second keeps going.
-    setTabBlinkViewedSession("sess_a");
-    expect(tabBlinkActiveFor("sess_a")).toBe(false);
-    expect(tabBlinkActiveFor("sess_b")).toBe(true);
-    vi.advanceTimersByTime(TAB_BLINK_MS);
-    expect(link.getAttribute("href")).toBe(NORMAL_FAVICON_HREF);
-    vi.advanceTimersByTime(TAB_BLINK_MS);
-    expect(link.getAttribute("href")).toBe(ALERT_FAVICON_HREF);
-
-    stopTabBlinkFor("sess_b");
-    expect(link.getAttribute("href")).toBe(NORMAL_FAVICON_HREF);
-    vi.advanceTimersByTime(2 * TAB_BLINK_MS);
-    expect(link.getAttribute("href")).toBe(NORMAL_FAVICON_HREF);
+  test("stays quiet for watched or unrelated chats and while disabled", () => {
+    setPageAttention(true);
+    finish(A);
+    finish(B);
+    ask(B);
+    expect(icon()).toBe(normal);
+    setPageAttention(false);
+    setTabBlink(false);
+    finish(A);
+    expect(icon()).toBe(normal);
+    expect(vi.getTimerCount()).toBe(0);
   });
-
-  test("creates the svg favicon link when the page has none", () => {
-    link.remove();
-    enableTabBlink();
-    expect(startTabBlink("sess_a")).toBe(true);
-    const created = document.querySelector<HTMLLinkElement>(
-      'link[rel="icon"][type="image/svg+xml"]',
-    );
-    expect(created).not.toBeNull();
-    expect(created!.getAttribute("href")).toBe(ALERT_FAVICON_HREF);
+  test("permission takes priority over an error until its chat is opened", () => {
+    tracker.noteSent(B);
+    finish(B, true);
+    tracker.permission({
+      sessionId: A,
+      toolCall: { toolCallId: "c" },
+      options: [],
+    });
+    expect(vi.getTimerCount()).toBe(1);
+    setPageAttention(true);
+    open(A);
+    expect(icon()).toBe(error);
+    setTabBlink(false);
+    expect(icon()).toBe(normal);
+    expect(vi.getTimerCount()).toBe(0);
   });
-
-  test("stands still under reduced motion", () => {
+  test("reduced motion follows live changes and disabling from another tab", () => {
+    const channels: EventTarget[] = [];
     vi.stubGlobal(
-      "matchMedia",
-      vi.fn((query: string) => ({
-        matches: query.includes("reduce"),
-        media: query,
-        onchange: null,
-        addListener: vi.fn(),
-        removeListener: vi.fn(),
-        addEventListener: vi.fn(),
-        removeEventListener: vi.fn(),
-        dispatchEvent: vi.fn(),
-      })),
+      "BroadcastChannel",
+      class extends EventTarget {
+        constructor() {
+          super();
+          channels.push(this);
+        }
+        close() {}
+        postMessage() {}
+      },
     );
-    enableTabBlink();
-    expect(startTabBlink("sess_a")).toBe(true);
-    expect(link.getAttribute("href")).toBe(ALERT_FAVICON_HREF);
-    vi.advanceTimersByTime(3 * TAB_BLINK_MS);
-    expect(link.getAttribute("href")).toBe(ALERT_FAVICON_HREF);
+    ask();
+    Object.assign(motion, { matches: true });
+    motion.dispatchEvent(new Event("change"));
+    expect(icon()).not.toBe(normal);
+    expect(vi.getTimerCount()).toBe(0);
+    document.cookie = `${CODDY_UI_TAB_BLINK_COOKIE}=; Path=/; Max-Age=0`;
+    for (const channel of channels)
+      channel.dispatchEvent(new MessageEvent("message"));
+    expect(icon()).toBe(normal);
   });
 });

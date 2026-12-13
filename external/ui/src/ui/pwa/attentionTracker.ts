@@ -28,11 +28,7 @@ import {
   turnEndedNotice,
 } from "./attention";
 import { notifyAttention, type AttentionNotice } from "./notifications";
-import {
-  setTabBlinkViewedSession,
-  startTabBlink,
-  stopTabBlinkFor,
-} from "./tabBlink";
+import { showTabNotice, settleTabPrompt } from "./tabBlink";
 import type { CoddyPermissionPayload } from "../chat/permissionTypes";
 import type { CoddyQuestionPayload } from "../chat/questionTypes";
 import type { SubagentPermissionEvent } from "../chat/serverEvents";
@@ -49,10 +45,6 @@ export type AttentionTrackerOptions = {
   sessionTitle: (sessionId: string) => string;
   /** Injectable for tests. */
   notify?: (notice: AttentionNotice) => boolean;
-  /** Blinks the tab icon for the same notice (tabBlink.ts); injectable for tests. */
-  blink?: (notice: AttentionNotice) => void;
-  /** Stops the tab icon blink for one chat (tabBlink.ts); injectable for tests. */
-  unblink?: (sessionId: string) => void;
   setTimer?: (fn: () => void, ms: number) => unknown;
 };
 
@@ -62,27 +54,19 @@ export class AttentionTracker {
   private readonly announcedPrompts = new Set<string>();
   private live = false;
   private readonly notify: (notice: AttentionNotice) => boolean;
-  private readonly blink: (notice: AttentionNotice) => void;
-  private readonly unblink: (sessionId: string) => void;
   private readonly setTimer: (fn: () => void, ms: number) => unknown;
 
   constructor(private readonly opts: AttentionTrackerOptions) {
     this.notify = opts.notify ?? notifyAttention;
-    this.blink =
-      opts.blink ??
-      ((notice) => {
-        setTabBlinkViewedSession(opts.viewedSessionId());
-        startTabBlink(notice.sessionId);
-      });
-    this.unblink = opts.unblink ?? stopTabBlinkFor;
     this.setTimer =
       opts.setTimer ?? ((fn, ms) => globalThis.setTimeout(fn, ms));
   }
 
-  /** announce hands one notice to the tab icon blink and to the system. */
   private announce(notice: AttentionNotice): void {
-    this.blink(notice);
     this.notify(notice);
+    if (this.follows(notice.sessionId)) {
+      showTabNotice(notice, this.opts.viewedSessionId().trim());
+    }
   }
 
   /** follows: the chat is on screen, or this tab sent it a prompt. */
@@ -119,6 +103,7 @@ export class AttentionTracker {
   turnEnded(sessionId: string, at: string): void {
     const sid = sessionId.trim();
     if (!this.follows(sid)) return;
+    settleTabPrompt(sid);
     this.setTimer(() => {
       const error = this.streamErrors.get(sid) ?? "";
       this.streamErrors.delete(sid);
@@ -162,7 +147,7 @@ export class AttentionTracker {
     const key = `${prompt.childSessionId}:${prompt.toolCallId}`;
     if (prompt.phase !== "asked") {
       this.announcedPrompts.delete(key);
-      this.unblink(parent);
+      settleTabPrompt(parent, key);
       return;
     }
     if (!this.live || !this.follows(parent) || this.announcedPrompts.has(key)) {

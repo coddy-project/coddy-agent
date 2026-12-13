@@ -41,8 +41,8 @@
     </g>
   </g>
   <g>
-    <circle cx="47" cy="47" r="13" fill="#e0342b" stroke="#ffffff" stroke-width="3"/>
-    <rect x="45.4" y="39.5" width="3.2" height="10" rx="1.6" fill="#ffffff"/>
-    <circle cx="47" cy="54" r="2.1" fill="#ffffff"/>
+    <circle cx="44" cy="44" r="18" fill="#e0342b" stroke="#211932" stroke-width="3"/>
+    <rect x="41" y="32" width="6" height="16" rx="3" fill="#ffffff"/>
+    <circle cx="44" cy="54" r="3" fill="#ffffff"/>
   </g>
 </svg>

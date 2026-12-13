@@ -12,10 +12,9 @@ import {
   type NotificationSupport,
 } from "./notifications";
 import {
-  disableTabBlink,
-  enableTabBlink,
+  setTabBlink,
   subscribeTabBlinkState,
-  tabBlinkStateSnapshot,
+  readTabBlinkCookie,
 } from "./tabBlink";
 
 /** Whether the block is drawn (not in the Telegram Mini App); search reads it too. */
@@ -36,7 +35,7 @@ const STATUS_KEY: Partial<Record<NotificationSupport, string>> = {
  * the browser for the permission, which needs this click; the choice is
  * remembered in this browser only (cookie `coddy_ui_notify`). Inside the
  * Telegram Mini App there is no such switch: Telegram shows a Mini App no
- * notifications. Under it, the tab icon blink switch (issue #834) asks the
+ * notifications. Under it, the tab status switch (issue #834) asks the
  * browser for nothing; its choice is the cookie `coddy_ui_tab_blink`.
  * Contract: DESIGN.md, "Installable app and notifications".
  */
@@ -47,15 +46,14 @@ export function NotificationsSetting() {
     notificationStateSnapshot,
     () => "off:unsupported",
   );
-  const blinkSnapshot = useSyncExternalStore(
+  const blinkOn = useSyncExternalStore(
     subscribeTabBlinkState,
-    tabBlinkStateSnapshot,
-    () => "off",
+    readTabBlinkCookie,
+    () => false,
   );
   const [busy, setBusy] = useState(false);
   const [pref, support] = snapshot.split(":") as [string, NotificationSupport];
   const on = pref === "on" && support === "granted";
-  const blinkOn = blinkSnapshot === "on";
   const blocked =
     support === "denied" || support === "insecure" || support === "unsupported";
 
@@ -69,14 +67,6 @@ export function NotificationsSetting() {
       await enableNotifications();
     } finally {
       setBusy(false);
-    }
-  }, []);
-
-  const toggleBlink = useCallback((next: boolean) => {
-    if (next) {
-      enableTabBlink();
-    } else {
-      disableTabBlink();
     }
   }, []);
 
@@ -114,7 +104,7 @@ export function NotificationsSetting() {
       ) : null}
       <SwitchField
         checked={blinkOn}
-        onChange={(next) => toggleBlink(next)}
+        onChange={setTabBlink}
         label={t("appearance.notifications.blinkToggle")}
         description={t("appearance.notifications.blinkHint")}
         dataTestId="appearance-tab-blink-switch"
