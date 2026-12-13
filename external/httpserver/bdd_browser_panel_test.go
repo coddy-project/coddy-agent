@@ -25,6 +25,8 @@ import (
 	"github.com/EvilFreelancer/coddy-agent/internal/acp"
 	"github.com/EvilFreelancer/coddy-agent/internal/agent"
 	"github.com/EvilFreelancer/coddy-agent/internal/config"
+	"github.com/EvilFreelancer/coddy-agent/internal/llm"
+	"github.com/EvilFreelancer/coddy-agent/internal/permission"
 	"github.com/EvilFreelancer/coddy-agent/internal/session"
 )
 
@@ -46,6 +48,7 @@ type panelStand struct {
 	tabID   int
 	// sessions is the root of the session bundles.
 	sessions string
+	srv      *Server
 }
 
 func (p *panelStand) start() error {
@@ -81,6 +84,7 @@ func (p *panelStand) start() error {
 	p.sessions = filepath.Join(root, "sessions")
 	mgr := session.NewManager(cfg, noopSender{}, runner, log, cwd, &session.FileStore{Root: p.sessions})
 	srv := New(cfg, mgr, log, cwd)
+	p.srv = srv
 	p.t.Cleanup(srv.Drain)
 	p.web = httptest.NewServer(srv.Handler())
 	jar, _ := cookiejar.New(nil)
@@ -233,6 +237,91 @@ func (p *panelStand) close() {
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) && browser.Default().Connected("browser-panel-bdd-01") {
 		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+func TestPermissionResumeDoesNotInheritAPersistedPanelTab(t *testing.T) {
+	p := &panelStand{t: t}
+	t.Cleanup(p.close)
+	for _, setup := range []func() error{p.start, p.connected, p.signsIn} {
+		if err := setup(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p.srv.agentProviderFactory = func(llm.ProviderInput) (llm.Provider, error) {
+		return &capturingHTTPProvider{reply: "continued"}, nil
+	}
+	for _, tc := range []struct{ name, args, result string }{
+		{"no tab specified", `{"action":"snapshot"}`, "not shared"},
+		{"explicit tab", `{"action":"snapshot","tab_id":41}`, "Example Domain"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p.session = session.NewSessionID()
+			p.tabID = 41
+			const browserID = "browser-panel-bdd-01"
+			if err := p.ext.Publish(browsertest.Tab{ID: p.tabID, URL: "https://example.test/", SessionID: p.session}); err != nil {
+				t.Fatal(err)
+			}
+			deadline := time.Now().Add(3 * time.Second)
+			for !p.tabKnown() {
+				if time.Now().After(deadline) {
+					t.Fatal("the tab never reached the hub")
+				}
+				time.Sleep(5 * time.Millisecond)
+			}
+			store := p.srv.mgr.FileStore()
+			dir, err := store.EnsureLayout(p.session)
+			if err != nil {
+				t.Fatal(err)
+			}
+			const callID = "call_browser_resume"
+			st := &session.State{ID: p.session, CWD: p.srv.defaultCWD, Mode: session.ModeAgent, SessionDir: dir,
+				Messages: []llm.Message{
+					{Role: llm.RoleUser, Content: "A background task you started has finished.", BackgroundWake: &llm.BackgroundWake{}},
+					{Role: llm.RoleAssistant, ToolCalls: []llm.ToolCall{{ID: callID, Name: "browser", InputJSON: tc.args}}},
+				},
+			}
+			if err := store.Save(st); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := browser.PreparePanelTurn(dir, browser.PanelTab{BrowserID: browserID, TabID: p.tabID}); err != nil {
+				t.Fatal(err)
+			}
+			if err := session.WriteToolCallArgs(dir, callID, tc.args); err != nil {
+				t.Fatal(err)
+			}
+			if err := session.WritePendingPermission(dir, acp.PermissionRequestParams{
+				SessionID: p.session,
+				ToolCall:  acp.PermissionToolCall{ToolCallID: callID, Title: "Run: browser", Kind: "tool", Status: "pending"},
+				Options:   permission.Options("browser", tc.args),
+			}, "browser", tc.args); err != nil {
+				t.Fatal(err)
+			}
+			code, body, err := p.do(http.MethodPost, "/coddy/sessions/"+p.session+"/permission", `{"toolCallId":"`+callID+`","optionId":"allow"}`, nil)
+			if err != nil || code != http.StatusNoContent {
+				t.Fatalf("permission answer: %d %s %v", code, body, err)
+			}
+			p.srv.waitPermissionResumeDrained()
+			resumed := p.srv.mgr.SessionByID(p.session)
+			if resumed == nil {
+				t.Fatal("the persisted session was not loaded")
+			}
+			var result, answer string
+			for _, msg := range resumed.GetMessages() {
+				if msg.Role == llm.RoleTool && msg.ToolCallID == callID {
+					result = msg.Content
+				}
+				if msg.Role == llm.RoleAssistant {
+					answer = msg.Content
+				}
+			}
+			if !strings.Contains(result, tc.result) || answer != "continued" {
+				t.Fatalf("resumed tool result = %q, want %q; answer = %q", result, tc.result, answer)
+			}
+			if tab := browser.PanelTabOf(dir, browserID); tab != p.tabID {
+				t.Fatalf("resume changed the sidecar: tab = %d, want %d", tab, p.tabID)
+			}
+		})
 	}
 }
 

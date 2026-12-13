@@ -267,6 +267,8 @@ type State struct {
 	// Origin names the surface that started the session; see SessionMeta.Origin.
 	Origin string
 
+	httpWakeProfile HTTPWakeProfile
+
 	// Pinned keeps the session at the top of every listing; PinnedAt records
 	// the moment it was pinned, and PinnedRank the place the operator dragged
 	// it to among the other pins (lower is higher up; 0 means never placed).
@@ -284,6 +286,7 @@ type State struct {
 	// surfaceSystemPrompt is the block the surface running the current turn
 	// contributed to the system prompt; turn-scoped and never persisted.
 	surfaceSystemPrompt string
+	surfaceWorktree     bool
 	// surfaceTurnContext is the section the surface running the current turn
 	// contributed to the turn context block; turn-scoped and never persisted.
 	surfaceTurnContext string
@@ -1392,8 +1395,14 @@ func (s *State) markMessagesAppended() { s.msgRev++ }
 // s.mu.
 func (s *State) markMessagesEdited() { s.msgRev++; s.msgEditRev++ }
 
-// statePersistIDs hands out the identity of each State that gets persisted.
+// statePersistIDs hands out process-local identities for live State instances.
 var statePersistIDs atomic.Uint64
+
+// RuntimeID distinguishes live instances without using or retaining the session ID.
+func (s *State) RuntimeID() uint64 {
+	s.persistOnce.Do(func() { s.persistID = statePersistIDs.Add(1) })
+	return s.persistID
+}
 
 // MessagesForPersist returns the history together with the two revisions and
 // this State's identity, read under one lock so a store cannot pair a history
@@ -1404,7 +1413,7 @@ var statePersistIDs atomic.Uint64
 // content this snapshot is already encoding, pairing it with the revision from
 // before the edit.
 func (s *State) MessagesForPersist() (msgs []llm.Message, rev, editRev, id uint64, rewriteID string) {
-	s.persistOnce.Do(func() { s.persistID = statePersistIDs.Add(1) })
+	id = s.RuntimeID()
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	msgs = make([]llm.Message, len(s.Messages))
@@ -1415,7 +1424,7 @@ func (s *State) MessagesForPersist() (msgs []llm.Message, rev, editRev, id uint6
 			msgs[i].PlanDocument = &snapshot
 		}
 	}
-	return msgs, s.msgRev, s.msgEditRev, s.persistID, s.historyRewriteID
+	return msgs, s.msgRev, s.msgEditRev, id, s.historyRewriteID
 }
 
 // GetMessages returns a copy of the message history. The copy is shallow: a
@@ -1888,6 +1897,55 @@ func (s *State) ClearPendingPlanContext() {
 	}
 }
 
+// HTTPWakeProfile is the server-owned rendering profile of the last HTTP operator
+// turn that reached the model. It records no request text, browser context or permissions.
+// A zero value also represents a bundle written before profiles were saved.
+type HTTPWakeProfile struct {
+	WebUI    bool `json:"webUI,omitempty"`
+	Worktree bool `json:"worktree,omitempty"`
+}
+
+// HTTPWakeProfile returns the saved profile for a wake hosted by HTTP.
+func (s *State) HTTPWakeProfile() HTTPWakeProfile {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.httpWakeProfile
+}
+
+func (s *State) setHTTPWakeProfile(profile HTTPWakeProfile) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.httpWakeProfile = profile
+}
+
+type httpWakeProfileKey struct{}
+
+type pendingHTTPWakeProfile struct {
+	state  *State
+	commit func()
+}
+
+func withHTTPWakeProfile(ctx context.Context, st *State, profile *HTTPWakeProfile) context.Context {
+	if profile == nil {
+		return ctx
+	}
+	value := *profile
+	return context.WithValue(ctx, httpWakeProfileKey{}, pendingHTTPWakeProfile{
+		state:  st,
+		commit: sync.OnceFunc(func() { st.setHTTPWakeProfile(value) }),
+	})
+}
+
+// HTTPModelTurnRecorder returns the turn-scoped callback to run when the
+// main model request is dispatched. The turn saves the profile with its
+// messages and activity before releasing the lock.
+func (s *State) HTTPModelTurnRecorder(ctx context.Context) func() {
+	if pending, ok := ctx.Value(httpWakeProfileKey{}).(pendingHTTPWakeProfile); ok && pending.state == s {
+		return pending.commit
+	}
+	return nil
+}
+
 // SetSurfaceSystemPrompt records the system prompt block the surface running
 // the current turn contributed. It is turn-scoped state, held only while the
 // turn lock is: nothing writes it to the bundle, so what a session keeps does
@@ -1896,6 +1954,20 @@ func (s *State) SetSurfaceSystemPrompt(block string) {
 	s.mu.Lock()
 	s.surfaceSystemPrompt = strings.TrimSpace(block)
 	s.mu.Unlock()
+}
+
+// SetSurfaceWorktree records the Web UI's worktree preference for this turn.
+// This affects prompt guidance only; it does not grant tool permissions.
+func (s *State) SetSurfaceWorktree(on bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.surfaceWorktree = on
+}
+
+func (s *State) GetSurfaceWorktree() bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.surfaceWorktree
 }
 
 // SetTurnLang records the language of the surface running the current turn:

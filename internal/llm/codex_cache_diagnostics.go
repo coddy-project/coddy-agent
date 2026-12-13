@@ -12,14 +12,17 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/openai/openai-go/option"
 	"github.com/tidwall/gjson"
 )
 
 const (
-	codexDiagnosticMaxBytes = 8 << 20
-	codexDiagnosticMaxItems = 8192
+	codexDiagnosticMaxBytes    = 8 << 20
+	codexDiagnosticMaxItems    = 8192
+	codexDiagnosticMaxSessions = 32
 )
 
 type codexDiagnosticKey struct{}
@@ -33,34 +36,105 @@ type codexWireItem struct {
 type codexWireShape struct {
 	items                              []codexWireItem
 	instructions, tools, options, keys codexDigest
+	leadingInstructions                codexDigest
+	dynamicInstructions                bool
 }
 
 type codexWireBaseline struct {
 	shape  *codexWireShape
 	scope  codexDigest
 	callID uint64
+	sentAt time.Time
+	kind   RequestTurnKind
 }
 
-// CodexCacheDiagnostics holds a single baseline for the sequential sends of
-// one main turn loop. Do not share it between turns, routes or goroutines.
+var codexBaselines = requestBaselines[codexWireBaseline]{limit: codexDiagnosticMaxSessions}
+
+var codexDiagnosticScopeKey = sync.OnceValue(func() codexDigest {
+	var key codexDigest
+	rand.Read(key[:])
+	return key
+})
+
+// CodexCacheDiagnostics observes one sequential main loop. Only the leased
+// main turn can compare to its predecessor and publish a snapshot for the next.
 type CodexCacheDiagnostics struct {
-	log      *slog.Logger
-	scopeKey codexDigest
-	previous codexWireBaseline
+	log       *slog.Logger
+	kind      RequestTurnKind
+	previous  baselineResult[codexWireBaseline]
+	preceding baselineResult[codexWireBaseline]
+	latest    baselineResult[codexWireBaseline]
+	lease     *baselineSlot[codexWireBaseline]
+	started   bool
 }
 
 func NewCodexCacheDiagnostics(ctx context.Context, log *slog.Logger) *CodexCacheDiagnostics {
 	if os.Getenv("CODDY_CODEX_CACHE_DIAGNOSTICS") != "1" || log == nil || !log.Enabled(ctx, slog.LevelDebug) {
 		return nil
 	}
-	d := &CodexCacheDiagnostics{log: log}
-	rand.Read(d.scopeKey[:])
+	return &CodexCacheDiagnostics{log: log}
+}
+
+// BeginCodexCacheTurn is called for an eligible main loop. A managed prompt
+// retains its kind and observer across runs that answer queued steer messages.
+func BeginCodexCacheTurn(ctx context.Context, log *slog.Logger, sessionInstance uint64, kind RequestTurnKind) *CodexCacheDiagnostics {
+	if turn := requestTurnFrom(ctx); turn != nil {
+		kind = turn.kind
+		if d, ok := turn.observer.(*CodexCacheDiagnostics); ok {
+			return d
+		}
+	}
+	d := NewCodexCacheDiagnostics(ctx, log)
+	if kind == RequestTurnAuxiliary {
+		return d
+	}
+	if d == nil {
+		codexBaselines.discard(sessionInstance)
+		return nil
+	}
+	d.kind = kind
+	d.lease, d.preceding = codexBaselines.begin(sessionInstance)
+	if turn := requestTurnFrom(ctx); turn != nil {
+		turn.observer = d
+	}
 	return d
 }
 
-func (d *CodexCacheDiagnostics) Reset() {
-	if d != nil {
-		d.previous = codexWireBaseline{}
+// InvalidateCodexCacheBaseline is used when another process rewrites or
+// extends the live session's history. Its previous send is not known here.
+func InvalidateCodexCacheBaseline(sessionInstance uint64) {
+	codexBaselines.invalidate(sessionInstance, "external_history_change")
+}
+
+func (d *CodexCacheDiagnostics) EndTurn(cancelled, failed bool) {
+	if d == nil || d.lease == nil {
+		return
+	}
+	if d.latest.snapshot.shape == nil && cancelled {
+		d.latest.reason = "turn_cancelled"
+	} else if d.latest.snapshot.shape == nil && d.latest.reason == "" {
+		d.latest.reason = "no_observed_call"
+		if failed {
+			d.latest.reason = "turn_failed"
+		}
+	}
+	codexBaselines.finish(d.lease, d.latest)
+	d.lease = nil
+	d.latest = baselineResult[codexWireBaseline]{}
+	d.preceding = baselineResult[codexWireBaseline]{}
+	d.previous = baselineResult[codexWireBaseline]{}
+}
+
+// BreakSequence drops snapshots when the main loop leaves a route or sends a
+// request that cannot be observed. It does not admit a second cross-turn edge.
+func (d *CodexCacheDiagnostics) BreakSequence(reason string) {
+	if d == nil {
+		return
+	}
+	result := baselineResult[codexWireBaseline]{reason: reason}
+	d.previous, d.latest = result, result
+	if !d.started && d.lease != nil {
+		d.preceding = result
 	}
 }
 
@@ -71,6 +145,9 @@ type CodexCacheCall struct {
 	compare     bool
 	sends       int
 	first       codexWireBaseline
+	firstStatus string
+	baseline    baselineResult[codexWireBaseline]
+	comparison  string
 }
 
 // Begin associates the SDK send with the main-loop call, not the turn context
@@ -78,13 +155,17 @@ type CodexCacheCall struct {
 // compare or seed a baseline. step and route are local zero-based counters.
 func (d *CodexCacheDiagnostics) Begin(ctx context.Context, callID uint64, step, route int, normalStep bool) (context.Context, *CodexCacheCall) {
 	if d == nil || !d.log.Enabled(ctx, slog.LevelDebug) {
-		d.Reset()
+		d.BreakSequence("diagnostics_disabled")
 		return ctx, nil
 	}
-	if !normalStep {
-		d.Reset()
+	c := &CodexCacheCall{turn: d, callID: callID, step: step, route: route, compare: normalStep, baseline: d.previous, comparison: "step"}
+	if !d.started {
+		d.started = true
+		if d.lease != nil || d.preceding.reason != "" {
+			c.baseline, c.comparison = d.preceding, "turn"
+			d.preceding = baselineResult[codexWireBaseline]{}
+		}
 	}
-	c := &CodexCacheCall{turn: d, callID: callID, step: step, route: route, compare: normalStep}
 	return context.WithValue(ctx, codexDiagnosticKey{}, c), c
 }
 
@@ -94,26 +175,49 @@ func (c *CodexCacheCall) Finish(success bool) {
 	if c == nil {
 		return
 	}
-	c.turn.Reset()
-	if success && c.compare && c.sends == 1 && c.first.shape != nil {
-		c.turn.previous = c.first
+	var result baselineResult[codexWireBaseline]
+	switch {
+	case !c.compare:
+		result.reason = "recovery"
+	case c.sends == 0:
+		result.reason = "no_observed_send"
+	case c.sends > 1:
+		result.reason = "retried_send"
+	case c.firstStatus != "ok":
+		result.reason = c.firstStatus
+	case !success:
+		result.reason = "call_failed"
+	default:
+		result.snapshot = c.first
+	}
+	c.turn.previous = result
+	if c.turn.lease != nil && (result.snapshot.shape != nil || c.turn.latest.snapshot.shape == nil) {
+		c.turn.latest = result
 	}
 	c.first = codexWireBaseline{}
+	c.baseline = baselineResult[codexWireBaseline]{}
 }
 
-func (c *CodexCacheCall) middleware(source codexDigest, stableLogin bool) option.Middleware {
+func (c *CodexCacheCall) middleware(source codexDigest, stableLogin bool, dynamic ...bool) option.Middleware {
 	return func(req *http.Request, next option.MiddlewareNext) (*http.Response, error) {
 		attempt := c.sends
 		c.sends++
 		ctx := req.Context()
 		if !c.turn.log.Enabled(ctx, slog.LevelDebug) {
+			if attempt == 0 {
+				c.firstStatus = "diagnostics_disabled"
+			}
 			return next(req)
 		}
 		shape, status := codexShape(req)
-		var scope codexDigest
-		if shape != nil && attempt == 0 && c.compare {
-			scope = c.turn.wireScope(req, source, stableLogin)
+		if shape != nil && len(dynamic) != 0 {
+			shape.dynamicInstructions = dynamic[0]
 		}
+		var scope codexDigest
+		if c.compare || c.turn.latest.snapshot.shape != nil {
+			scope = codexWireScope(req, source, stableLogin)
+		}
+		sentAt := time.Now()
 		res, err := next(req)
 		// net/http sets Request.Response on every followed hop, even if the
 		// chain returned to the original URL. On failure it may return no
@@ -124,20 +228,47 @@ func (c *CodexCacheCall) middleware(source codexDigest, stableLogin bool) option
 		case err != nil || res == nil || res.Request == nil || res.StatusCode >= 300 && res.StatusCode < 400:
 			shape, status = nil, "route_unconfirmed"
 		}
-		if shape == nil {
-			c.turn.Reset()
+		if prev := c.turn.latest.snapshot; prev.shape != nil {
+			switch {
+			case status == "redirected" || status == "route_unconfirmed":
+				c.turn.latest = baselineResult[codexWireBaseline]{reason: status}
+			case prev.scope != scope:
+				c.turn.latest = baselineResult[codexWireBaseline]{reason: "scope_changed"}
+			}
 		}
-		c.observe(ctx, attempt, shape, status, scope)
+		c.observe(ctx, attempt, codexWireBaseline{shape: shape, scope: scope, callID: c.callID, sentAt: sentAt, kind: c.turn.kind}, status)
 		return res, err
 	}
+}
+
+func logCodexInputTransformations(ctx context.Context, raw string) {
+	call, _ := ctx.Value(codexDiagnosticKey{}).(*CodexCacheCall)
+	if call == nil || !call.turn.log.Enabled(ctx, slog.LevelDebug) || len(raw) > codexDiagnosticMaxBytes {
+		return
+	}
+	items := gjson.Get(raw, "input_transformations")
+	if !items.IsArray() {
+		return
+	}
+	var total, reasoningMismatch int
+	items.ForEach(func(_, item gjson.Result) bool {
+		total++
+		if item.Get("type").Str == "reasoning" && item.Get("action").Str == "removed" && item.Get("reason").Str == "prefix_mismatch" {
+			reasoningMismatch++
+		}
+		return true
+	})
+	call.turn.log.DebugContext(ctx, "codex cache input transformations", "call_id", call.callID,
+		"transformations", total, "reasoning_prefix_mismatch_removed", reasoningMismatch)
 }
 
 // Inspect only the scope fields on the finalized SDK request. For a stable
 // binding, wireSessionID already covers the bearer subject, workspace and
 // login source, and rotating the bearer alone is harmless. Otherwise compare
 // only with the exact bearer (the unscoped wire ID alone is instance-stable).
-func (d *CodexCacheDiagnostics) wireScope(req *http.Request, source codexDigest, stableLogin bool) codexDigest {
-	h := hmac.New(sha256.New, d.scopeKey[:])
+func codexWireScope(req *http.Request, source codexDigest, stableLogin bool) codexDigest {
+	key := codexDiagnosticScopeKey()
+	h := hmac.New(sha256.New, key[:])
 	_, _ = h.Write(source[:])
 	hashCodexField(h, req.URL.String())
 	hashCodexField(h, req.Host)
@@ -151,26 +282,53 @@ func (d *CodexCacheDiagnostics) wireScope(req *http.Request, source codexDigest,
 	return digest
 }
 
-func (c *CodexCacheCall) observe(ctx context.Context, attempt int, shape *codexWireShape, status string, scope codexDigest) {
+func (c *CodexCacheCall) observe(ctx context.Context, attempt int, current codexWireBaseline, status string) {
 	phase := "step"
 	if !c.compare {
 		phase = "recovery"
 	}
 	attrs := []any{"call_id", c.callID, "step", c.step, "route", c.route, "phase", phase, "send", attempt, "status", status}
+	shape := current.shape
 	if shape != nil {
 		attrs = append(attrs, "input_items", len(shape.items))
-		if attempt == 0 && c.compare {
-			if scope != c.turn.previous.scope {
-				c.turn.Reset()
-			}
-			c.first = codexWireBaseline{shape: shape, scope: scope, callID: c.callID}
-			if prev := c.turn.previous; prev.shape != nil {
-				attrs = append(attrs, "previous_call_id", prev.callID)
-				attrs = append(attrs, shape.diff(prev.shape)...)
-			}
-		}
 	}
+	if attempt == 0 {
+		c.firstStatus = status
+	}
+	attrs = append(attrs, "comparison_scope", c.comparison)
+	if c.comparison == "turn" {
+		attrs = append(attrs, "turn_kind", current.kind)
+	}
+	attrs = c.compareBaseline(attrs, attempt, current, status)
 	c.turn.log.DebugContext(ctx, "codex cache wire", attrs...)
+}
+
+func (c *CodexCacheCall) compareBaseline(attrs []any, attempt int, current codexWireBaseline, status string) []any {
+	switch {
+	case attempt != 0:
+		return append(attrs, "baseline_reason", "retry_send")
+	case !c.compare:
+		return append(attrs, "baseline_reason", "recovery")
+	case current.shape == nil:
+		return append(attrs, "baseline_reason", status)
+	}
+	c.first = current
+	prev := c.baseline.snapshot
+	if prev.shape == nil {
+		reason := c.baseline.reason
+		if reason == "" {
+			reason = "no_retained_baseline"
+		}
+		return append(attrs, "baseline_reason", reason)
+	}
+	if prev.scope != current.scope {
+		return append(attrs, "baseline_reason", "scope_changed")
+	}
+	attrs = append(attrs, "previous_call_id", prev.callID, "elapsed_ms", current.sentAt.Sub(prev.sentAt).Milliseconds())
+	if c.comparison == "turn" {
+		attrs = append(attrs, "previous_turn_kind", prev.kind)
+	}
+	return append(attrs, current.shape.diff(prev.shape)...)
 }
 
 // The pinned SDK uses a bytes.Buffer after WithJSONSet and exposes an
@@ -234,7 +392,14 @@ func codexShape(req *http.Request) (*codexWireShape, string) {
 					status = "item_limit"
 					return false
 				}
-				shape.items = append(shape.items, codexWireItem{sha256.Sum256([]byte(item.Raw)), codexItemKind(item)})
+				wire := codexWireItem{sha256.Sum256([]byte(item.Raw)), codexItemKind(item)}
+				if len(shape.items) == 0 && wire.kind == "message" {
+					switch item.Get("role").Str {
+					case "developer", "system":
+						shape.leadingInstructions = wire.hash
+					}
+				}
+				shape.items = append(shape.items, wire)
 				return true
 			})
 		case "instructions":
@@ -312,10 +477,16 @@ func (s *codexWireShape) diff(prev *codexWireShape) []any {
 			change = "rewritten"
 		}
 	}
+	instructionsChanged := prev.instructions != s.instructions
+	dynamic := s.dynamicInstructions && prev.dynamicInstructions
 	return []any{
 		"previous_items", len(prev.items), "common_items", common, "first_diff", first,
 		"previous_type", before, "current_type", after, "input_change", change,
-		"instructions_changed", prev.instructions != s.instructions, "tools_changed", prev.tools != s.tools,
+		"instructions_changed", instructionsChanged, "dynamic_instructions_changed", dynamic && instructionsChanged,
+		"instruction_routing_changed", s.dynamicInstructions != prev.dynamicInstructions,
+		"stable_prefix_changed", common < len(prev.items) || prev.options != s.options || prev.tools != s.tools || (!dynamic && instructionsChanged) || s.dynamicInstructions != prev.dynamicInstructions,
+		"tools_changed", prev.tools != s.tools,
+		"leading_instructions_changed", prev.leadingInstructions != s.leadingInstructions,
 		"options_changed", prev.options != s.options, "field_layout_changed", prev.keys != s.keys,
 	}
 }

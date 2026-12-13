@@ -95,7 +95,10 @@ func withSDKPreparation(ctx context.Context) context.Context {
 	return context.WithValue(ctx, sdkPreparationKey{}, &sdkPreparation{begin: time.Now()})
 }
 
-type httpTraceTransport struct{ inner http.RoundTripper }
+type httpTraceTransport struct {
+	inner         http.RoundTripper
+	modelRequests bool
+}
 
 func (t *httpTraceTransport) CloseIdleConnections() {
 	if inner, ok := t.inner.(interface{ CloseIdleConnections() }); ok {
@@ -104,6 +107,18 @@ func (t *httpTraceTransport) CloseIdleConnections() {
 }
 
 func (t *httpTraceTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	resp, err := t.roundTrip(req)
+	// WroteRequest can run before HTTP/1.1 flushes its buffered writer.
+	// Require a response, even an error status, as evidence of delivery.
+	if resp != nil && t.modelRequests {
+		if dispatch := modelRequestDispatch(req.Context()); dispatch != nil {
+			dispatch()
+		}
+	}
+	return resp, err
+}
+
+func (t *httpTraceTransport) roundTrip(req *http.Request) (*http.Response, error) {
 	collector, ok := req.Context().Value(httpTraceKey{}).(*HTTPTrace)
 	if !ok {
 		return t.inner.RoundTrip(req)

@@ -74,6 +74,22 @@ Feature: Each provider reaches its server the way its own proxy setting says
       | with proxy "none"       | 0                       | 0                     | 3        |
       | with a proxy of its own | 0                       | 3                     | 0        |
 
+  Scenario Outline: The opt-in OpenAI Responses transport follows the provider's setting
+    Given the environment names a proxy for every request
+    And an "openai" provider "oai" <setting>
+    When "oai" is asked for a Responses completion and stream
+    Then every answer comes back
+    And the environment's proxy carried <through the environment> requests
+    And the own proxy of "oai" carried <through its own proxy> requests
+    And the provider's servers were reached directly <directly> times
+
+    Examples:
+      | setting                 | through the environment | through its own proxy | directly |
+      | without a proxy setting | 2                       | 0                     | 0        |
+      | with proxy "inherit"    | 2                       | 0                     | 0        |
+      | with proxy "none"       | 0                       | 0                     | 2        |
+      | with a proxy of its own | 0                       | 2                     | 0        |
+
   Scenario Outline: Every request of an anthropic provider follows the provider's setting
     Given the environment names a proxy for every request
     And a "anthropic" provider "ant" <setting>

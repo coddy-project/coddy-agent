@@ -269,6 +269,26 @@
           "toolset": {
             "type": "string",
             "description": "Name of the toolsets[] preset a session on this model is offered its tools by, unless the session picks another with /toolset <name>. Absent or empty offers every tool the mode would. Use it to spare a small-context local model the schemas of tools it never calls."
+          },
+          "responses": {
+            "type": ["object", "null"],
+            "description": "Model-specific protocol selection for OpenAI-compatible endpoints and capability overrides for Responses requests. Capability overrides never select a protocol.",
+            "additionalProperties": false,
+            "properties": {
+              "use_api": {
+                "type": "boolean",
+                "description": "For a provider of type openai, use the Responses API for this model instead of Chat Completions. Set to true only if the endpoint serves Responses. It has no effect when omitted or false.",
+                "default": false
+              },
+              "dynamic_instructions": {
+                "type": ["boolean", "null"],
+                "description": "Override support for request-specific instructions independently of lossless_replay. Omit to use the verified deployment default. Explicit false disables the capability. Applies only to Responses requests."
+              },
+              "lossless_replay": {
+                "type": ["boolean", "null"],
+                "description": "Override support for replaying ordered Responses items independently of dynamic_instructions. Omit to use the verified deployment default. Explicit false disables the capability. Applies only to Responses requests."
+              }
+            }
           }
         }
       }

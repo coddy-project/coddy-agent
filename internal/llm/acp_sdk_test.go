@@ -114,9 +114,14 @@ func TestACPProviderKeepsAnAnswerItsExitRacedThePrompt(t *testing.T) {
 	t.Cleanup(func() { acpBeforePromptWait.Store(nil) })
 	for i := 0; i < 3; i++ {
 		in, _ := acpRow(t, acptest.Script{Turns: []acptest.Turn{{Text: []string{"done"}, ExitAfterReply: true}}})
-		resp, err := newACPTestProvider(t, in).Stream(conversation(t, "s1"), sys(u("one")), nil, nil)
+		dispatched := false
+		ctx := WithModelRequestDispatch(conversation(t, "s1"), func() { dispatched = true })
+		resp, err := newACPTestProvider(t, in).Stream(ctx, sys(u("one")), nil, nil)
 		if err != nil || !strings.HasPrefix(resp.Content, "done") {
 			t.Fatalf("run %d: err = %v, resp = %+v", i, err, resp)
+		}
+		if !dispatched {
+			t.Fatalf("run %d: ACP prompt was answered but not recorded as dispatched", i)
 		}
 		StopACPAgents()
 		in, _ = acpRow(t, acptest.Script{Turns: []acptest.Turn{{Error: "upstream failed", ExitAfterReply: true}}})

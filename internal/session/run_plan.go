@@ -16,6 +16,16 @@ const runPlanUserText = "Implement the plan."
 // RunPlan switches to agent mode, injects design plan context, and starts an agent turn.
 // It does not modify the session todo checklist (SetPlan).
 func (m *Manager) RunPlan(ctx context.Context, sessionID, slug string, sender acp.UpdateSender) (*acp.SessionPromptResult, error) {
+	return m.runPlan(ctx, sessionID, slug, sender, nil)
+}
+
+// RunHTTPPlan runs a plan from the HTTP plan route, which has no surface
+// metadata. A plan that reaches the model establishes the neutral profile.
+func (m *Manager) RunHTTPPlan(ctx context.Context, sessionID, slug string, sender acp.UpdateSender) (*acp.SessionPromptResult, error) {
+	return m.runPlan(ctx, sessionID, slug, sender, &HTTPWakeProfile{})
+}
+
+func (m *Manager) runPlan(ctx context.Context, sessionID, slug string, sender acp.UpdateSender, profile *HTTPWakeProfile) (*acp.SessionPromptResult, error) {
 	if sender == nil {
 		sender = m.server
 	}
@@ -37,7 +47,7 @@ func (m *Manager) RunPlan(ctx context.Context, sessionID, slug string, sender ac
 		return nil, err
 	}
 	defer finish()
-	return m.runPlanAdmitted(turnCtx, sessionID, slug, state, sender)
+	return m.runPlanAdmitted(turnCtx, sessionID, slug, state, sender, profile)
 }
 
 // refuseAskModePlanRun fails closed for a read-only ask session: a plan run
@@ -55,7 +65,7 @@ func refuseAskModePlanRun(state *State, slug string) error {
 
 // runPlanAdmitted is the body of RunPlan for a turn that beginTurn already
 // admitted; ctx is that turn's context.
-func (m *Manager) runPlanAdmitted(ctx context.Context, sessionID, slug string, state *State, sender acp.UpdateSender) (result *acp.SessionPromptResult, err error) {
+func (m *Manager) runPlanAdmitted(ctx context.Context, sessionID, slug string, state *State, sender acp.UpdateSender, profile *HTTPWakeProfile) (result *acp.SessionPromptResult, err error) {
 	if sender == nil {
 		sender = m.server
 	}
@@ -114,7 +124,7 @@ func (m *Manager) runPlanAdmitted(ctx context.Context, sessionID, slug string, s
 		return nil, err
 	}
 	MarkTurnRan(ctx)
-	stopReason, err := m.runSupervisedTurn(ctx, state, hydrated, sender, nil)
+	stopReason, err := m.runSupervisedTurn(ctx, state, hydrated, sender, &PromptRunOpts{HTTPWakeProfile: profile})
 	if err != nil {
 		if errors.Is(err, context.Canceled) {
 			outcome = ActivityOutcomeCanceled

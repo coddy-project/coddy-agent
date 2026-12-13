@@ -233,7 +233,6 @@ func TestCodexStreamCutInsideJSONEvent(t *testing.T) {
 		wantContent   string
 		wantReasoning string
 		wantNamed     bool   // the callback saw the call announced before the cut
-		wantToolChunk bool   // the callback saw a finished call (announce-only: never in the response)
 		wantMsg       string // a fragment of the error text
 	}{
 		// The SDK decoder appends a newline to the data line, so the cut
@@ -263,7 +262,7 @@ func TestCodexStreamCutInsideJSONEvent(t *testing.T) {
 			named(w)
 			finished(w)
 			sseRaw(w, "response.completed", `{"type":"response.completed","response":{"status":"compl`)
-		}}, wantErr: true, wantTruncated: true, wantRequests: 1, wantResp: true, wantContent: "Let me look", wantNamed: true, wantToolChunk: true},
+		}}, wantErr: true, wantTruncated: true, wantRequests: 1, wantResp: true, wantContent: "Let me look", wantNamed: true},
 		{name: "terminal event cut inside a number", scripts: []script{func(w io.Writer) {
 			text(w, "Let me look")
 			sseRaw(w, "response.completed", `{"type":"response.completed","response":{"status":"completed","usage":{"input_tokens":1e`)
@@ -325,8 +324,8 @@ func TestCodexStreamCutInsideJSONEvent(t *testing.T) {
 			if got := calls.Load(); got != tc.wantRequests {
 				t.Errorf("requests = %d, want %d", got, tc.wantRequests)
 			}
-			if (named > 0) != tc.wantNamed || (toolChunks > 0) != tc.wantToolChunk {
-				t.Errorf("chunks: %d named, %d finished calls; want named=%v finished=%v", named, toolChunks, tc.wantNamed, tc.wantToolChunk)
+			if (named > 0) != tc.wantNamed || toolChunks != 0 {
+				t.Errorf("chunks: %d named, %d finished calls; want named=%v and no call before terminal validation", named, toolChunks, tc.wantNamed)
 			}
 			if !tc.wantErr {
 				if err != nil {

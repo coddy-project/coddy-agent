@@ -923,6 +923,44 @@ func TestSupervisorEnableChecksTheLatestRequestWithoutAGoal(t *testing.T) {
 	}
 }
 
+func TestHTTPWakeProfileDoesNotFollowASupervisorContinuation(t *testing.T) {
+	h := newGoalHarness(t)
+	web := session.HTTPWakeProfile{WebUI: true, Worktree: true}
+	post := func(text string, profile session.HTTPWakeProfile) {
+		t.Helper()
+		if _, err := h.mgr.HandleSessionPromptWithSender(t.Context(), acp.SessionPromptParams{
+			SessionID: h.sid, Prompt: []acp.ContentBlock{{Type: acp.ContentTypeText, Text: text}},
+		}, noopSender{}, &session.PromptRunOpts{HTTPWakeProfile: &profile}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	modelStep := func(ctx context.Context, st *session.State, snd acp.UpdateSender, _ int) (string, error) {
+		if record := st.HTTPModelTurnRecorder(ctx); record != nil {
+			record()
+		}
+		return toolTurn(st, snd, `{"path":"file.txt"}`, "ok"), nil
+	}
+	h.steps[0] = modelStep
+	post("web prompt", web)
+	if got := h.st().HTTPWakeProfile(); got != web {
+		t.Fatalf("initial HTTP wake profile = %+v, want %+v", got, web)
+	}
+	h.mgr.Cfg().Supervisor.Enable = true
+	h.verdict(notMet("work remains", "finish"), met())
+	h.steps[1] = func(_ context.Context, st *session.State, _ acp.UpdateSender, _ int) (string, error) {
+		st.AddMessage(llm.Message{Role: llm.RoleAssistant, Content: "local notice"})
+		return string(acp.StopReasonEndTurn), nil
+	}
+	h.steps[2] = modelStep
+	post("/extension-notice", session.HTTPWakeProfile{})
+	if got := strings.Join(h.kinds(), ","); got != "user,user,continue" {
+		t.Fatalf("turns = %s, want a supervisor continuation", got)
+	}
+	if got := h.st().HTTPWakeProfile(); got != web {
+		t.Fatalf("HTTP wake profile after continuation = %+v, want %+v", got, web)
+	}
+}
+
 func TestSupervisorIgnoresAFinishedGoalForANewRequest(t *testing.T) {
 	h := newGoalHarness(t)
 	h.mgr.Cfg().Supervisor.Enable = true

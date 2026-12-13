@@ -163,7 +163,7 @@ func clientText(err error) string {
 	if errors.As(err, &ant) {
 		return firstNonEmpty(ant.RawJSON(), keptBody(ant.Response), errorText(err))
 	}
-	return errorText(err)
+	return errorText(responsesErrorCause(err))
 }
 
 func firstNonEmpty(texts ...string) string {

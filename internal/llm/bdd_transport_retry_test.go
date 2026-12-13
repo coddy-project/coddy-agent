@@ -240,7 +240,11 @@ func (s *transportRetryState) aCodexProviderWhoseFirstAnswerIs(first func(io.Wri
 	if err := os.WriteFile(authPath, []byte(auth), 0o600); err != nil {
 		return err
 	}
-	s.provider = WrapResilient(newCodexProvider("gpt-5.5", authPath, true, s.server.URL, http.DefaultClient, 0, ""), ResilientOptions{
+	hc, err := HTTPClientForProviderProxy("none")
+	if err != nil {
+		return err
+	}
+	s.provider = WrapResilient(newCodexProvider("gpt-5.5", authPath, true, s.server.URL, hc, 0, ""), ResilientOptions{
 		RetryMax:      1,
 		RetryBase:     time.Millisecond,
 		RetryMaxDelay: time.Millisecond,

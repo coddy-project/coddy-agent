@@ -1,0 +1,176 @@
+package llm
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"os"
+	"strings"
+
+	"github.com/EvilFreelancer/coddy-agent/internal/version"
+	"github.com/openai/openai-go"
+	"github.com/openai/openai-go/option"
+	"github.com/openai/openai-go/packages/param"
+	"github.com/openai/openai-go/packages/ssestream"
+	"github.com/openai/openai-go/responses"
+	"github.com/tidwall/gjson"
+)
+
+// apiResponsesProvider is an explicit alternative to Chat Completions for an
+// openai model row, including third-party endpoints that require /responses.
+type apiResponsesProvider struct {
+	client       openai.Client
+	input        ProviderInput
+	capabilities responsesCapabilities
+	scope        string
+}
+
+func newAPIResponsesProvider(in ProviderInput, hc *http.Client) (*apiResponsesProvider, error) {
+	if hc == nil {
+		return nil, errors.New("openai responses: missing provider HTTP client")
+	}
+	base := strings.TrimSpace(in.BaseURL)
+	if base == "" {
+		base = openAIDefaultAPIBase
+		if fromEnv, ok := os.LookupEnv("OPENAI_BASE_URL"); ok {
+			base = fromEnv
+		}
+	}
+	key := in.APIKey
+	if key == "" {
+		key = os.Getenv("OPENAI_API_KEY")
+	}
+	org, project := os.Getenv("OPENAI_ORG_ID"), os.Getenv("OPENAI_PROJECT_ID")
+	caps := effectiveResponsesCapabilities(in, base)
+	if caps.losslessReplay || caps.dynamicInstructions {
+		hc = responsesGuardRedirect(hc, true)
+	}
+	opts := []option.RequestOption{
+		option.WithBaseURL(base), option.WithHTTPClient(hc), option.WithMaxRetries(0),
+		option.WithAPIKey(key), option.WithOrganization(org), option.WithProject(project),
+	}
+	if in.UserAgent == "coddy" {
+		opts = append(opts, option.WithHeader("User-Agent", "Coddy/"+version.Get()))
+	}
+	var scope string
+	if caps.losslessReplay && in.SessionID != "" {
+		if route, ok := codexSessionProxy(base, in.ProxyURL); ok {
+			scope = responsesScope("openai", base, route, in.Name, in.Model, in.SessionID, key, org, project)
+		}
+	}
+	return &apiResponsesProvider{client: openai.NewClient(opts...), input: in, capabilities: caps, scope: scope}, nil
+}
+
+func (p *apiResponsesProvider) request(ctx context.Context, messages []Message, tools []ToolDefinition) (responses.ResponseNewParams, responsesReplayRequest) {
+	opts := p.capabilities.options(p.scope)
+	opts.validateTerminal = true
+	opts.configure = func(params *responses.ResponseNewParams) {
+		if p.input.MaxTokens > 0 {
+			params.MaxOutputTokens = openai.Int(int64(p.input.MaxTokens))
+		}
+		if p.input.TemperatureSet || p.input.Temperature > 0 && p.input.ReasoningEffort == "" {
+			params.Temperature = openai.Float(p.input.Temperature)
+		}
+		if p.input.TopP != nil {
+			params.TopP = openai.Float(*p.input.TopP)
+		}
+		if p.input.ServiceTier != nil && ServiceTierSupported(p.input.Type, p.input.BaseURL) {
+			params.SetExtraFields(map[string]any{"service_tier": *p.input.ServiceTier})
+		}
+		if ImageGenerationEnabled(ctx) {
+			addResponsesImageTool(params)
+		}
+	}
+	return buildResponsesRequest(p.input.Model, opencodeResponsesEffort(p.input.ReasoningEffort), nil, messages, tools, opts)
+}
+
+func addResponsesImageTool(params *responses.ResponseNewParams) {
+	params.Tools = append(params.Tools, param.Override[responses.ToolUnionParam](json.RawMessage(`{"type":"image_generation"}`)))
+}
+
+func (p *apiResponsesProvider) Stream(ctx context.Context, messages []Message, tools []ToolDefinition, onChunk func(StreamChunk)) (*Response, error) {
+	params, replay := p.request(ctx, messages, tools)
+	var raw *http.Response
+	reqErr := p.client.Post(ctx, "responses", params, &raw, option.WithJSONSet("stream", true), option.WithHeader("Accept", "text/event-stream"))
+	stream := ssestream.NewStream[responses.ResponseStreamEventUnion](newCodexEventDecoder(raw), reqErr)
+	defer func() { _ = stream.Close() }()
+	resp, err := consumeResponsesStream(stream, onChunk, "openai responses", nil, replay)
+	return resp, withToolSchemaRequest(redactResponsesError(err), params, false)
+}
+
+func (p *apiResponsesProvider) Complete(ctx context.Context, messages []Message, tools []ToolDefinition) (*Response, error) {
+	if ImageGenerationEnabled(ctx) {
+		return p.Stream(ctx, messages, tools, nil)
+	}
+	params, replay := p.request(ctx, messages, tools)
+	wire, err := p.client.Responses.New(ctx, params, option.WithMiddleware(limitResponsesBody))
+	if err != nil {
+		return nil, withToolSchemaRequest(fmt.Errorf("openai responses: %w", redactResponsesError(err)), params, false)
+	}
+	resp, err := parseAPIResponsesCompletion(wire, replay)
+	return resp, withToolSchemaRequest(err, params, false)
+}
+
+const maxBlockingResponsesBytes = 32 << 20
+
+func limitResponsesBody(req *http.Request, next option.MiddlewareNext) (*http.Response, error) {
+	res, err := next(req)
+	if err != nil || res == nil || res.Body == nil {
+		return res, err
+	}
+	res.Body = http.MaxBytesReader(nil, res.Body, maxBlockingResponsesBytes)
+	return res, nil
+}
+
+func parseAPIResponsesCompletion(wire *responses.Response, replay responsesReplayRequest) (*Response, error) {
+	if wire == nil {
+		return nil, errors.New("openai responses: missing terminal answer")
+	}
+	var stop string
+	switch wire.Status {
+	case responses.ResponseStatusCompleted:
+	case responses.ResponseStatusIncomplete:
+		switch wire.IncompleteDetails.Reason {
+		case "max_output_tokens":
+			stop = "max_tokens"
+		case "content_filter":
+			stop = "content_filter"
+		default:
+			return nil, fmt.Errorf("openai responses: incomplete answer")
+		}
+	case responses.ResponseStatusFailed:
+		return nil, redactResponsesError(responsesStreamFailure("openai responses", responsesFailureMessage(string(wire.Error.Code), wire.Error.Message), wire.Error.RawJSON(), "response failed", false))
+	default:
+		return nil, fmt.Errorf("openai responses: missing terminal answer")
+	}
+	rawItems := make([]json.RawMessage, 0, len(wire.Output))
+	for _, item := range wire.Output {
+		rawItems = append(rawItems, json.RawMessage(item.RawJSON()))
+	}
+	output, ok := parseResponsesOutput(rawItems, stop)
+	if !ok || !wire.JSON.Output.Valid() {
+		return nil, errors.New("openai responses: invalid terminal output")
+	}
+	if stop == "" {
+		stop = codexStopReason(output.calls)
+	}
+	resp := apiResponsesResult(wire, output.text, output.reasoning, stop, output.calls, output.cut)
+	if output.replayable {
+		resp.ResponsesReplay = replay.seal(rawItems, resp)
+	}
+	return resp, nil
+}
+
+func apiResponsesResult(wire *responses.Response, text, reasoning, stop string, calls []ToolCall, cut *ToolCall) *Response {
+	u := wire.Usage
+	reported := gjson.Get(wire.RawJSON(), "usage")
+	known := reported.Get("input_tokens").Type == gjson.Number && reported.Get("output_tokens").Type == gjson.Number
+	return &Response{
+		ServiceTier: string(wire.ServiceTier), Content: text, Reasoning: reasoning,
+		ToolCalls: calls, CutToolCall: cut, StopReason: stop,
+		InputTokens: int(u.InputTokens), OutputTokens: int(u.OutputTokens), UsageKnown: known, UsageIncomplete: !known,
+		CachedInputTokens: int(u.InputTokensDetails.CachedTokens), ReasoningTokens: int(u.OutputTokensDetails.ReasoningTokens),
+	}
+}

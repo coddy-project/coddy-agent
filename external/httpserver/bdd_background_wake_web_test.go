@@ -46,13 +46,15 @@ type wakeWebState struct {
 	ts    *httptest.Server
 	sid   string
 
-	eventsCancel context.CancelFunc
-	mu           sync.Mutex
-	events       []sseFrame
+	eventsCancel  context.CancelFunc
+	mu            sync.Mutex
+	events        []sseFrame
+	systemPrompts []string
 	// relay holds the frames of the woken turn, read from the composer relay
 	// as soon as the events stream announces the turn.
 	relay     []sseFrame
 	relayDone chan struct{}
+	wakeDone  chan struct{}
 }
 
 func (s *wakeWebState) reset() error {
@@ -64,6 +66,7 @@ func (s *wakeWebState) reset() error {
 	s.root = root
 	s.sid = ""
 	s.events, s.relay = nil, nil
+	s.systemPrompts = nil
 	s.relayDone = nil
 	return nil
 }
@@ -120,8 +123,21 @@ func (s *wakeWebState) startServer(fixes bool) error {
 	stub := &llmstub.Server{Model: "coddy-demo", StripTags: []string{"turn_context"}, Delay: 150 * time.Millisecond, Rules: []llmstub.Rule{
 		{Match: "start the tests", Tool: &llmstub.ToolCall{Name: "run_command", Arguments: start}, Answer: "Started the tests in the background."},
 		woken,
+		{Match: "continue the conversation", Answer: "Continued."},
 	}}
-	s.model = httptest.NewServer(stub.Handler())
+	handler := stub.Handler()
+	s.model = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && r.URL.Path == "/v1/chat/completions" {
+			body, err := io.ReadAll(r.Body)
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			s.recordSystemPrompt(body)
+			r.Body = io.NopCloser(bytes.NewReader(body))
+		}
+		handler.ServeHTTP(w, r)
+	}))
 
 	home := filepath.Join(s.root, "home")
 	s.cwd = filepath.Join(s.root, "work")
@@ -146,8 +162,20 @@ func (s *wakeWebState) startServer(fixes bool) error {
 	}
 	store := &session.FileStore{Root: filepath.Join(s.root, "sessions")}
 	mgr := session.NewManager(cfg, noopSender{}, runner, log, s.cwd, store)
-	s.srv = New(cfg, mgr, log, s.cwd)
-	s.srv.AttachBackgroundWaker()
+	srv := New(cfg, mgr, log, s.cwd)
+	s.srv = srv
+	wakeDone := make(chan struct{}, 1)
+	s.wakeDone = wakeDone
+	agent.NewBackgroundWaker(log, func(ctx context.Context, wake agent.Wake) error {
+		_, err := srv.RunBackgroundWake(ctx, wake)
+		if err == nil {
+			select {
+			case wakeDone <- struct{}{}:
+			default:
+			}
+		}
+		return err
+	}).Attach(bgtask.Default())
 	s.ts = httptest.NewServer(s.srv.Handler())
 
 	res, err := mgr.HandleSessionNew(context.Background(), acp.SessionNewParams{CWD: s.cwd})
@@ -250,9 +278,13 @@ func readSSEStream(r io.Reader, fn func(sseFrame)) {
 }
 
 func (s *wakeWebState) userAsks(text string) error {
+	return s.webUITurn(text, "Started the tests in the background.")
+}
+
+func (s *wakeWebState) webUITurn(text, want string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	body, _ := json.Marshal(map[string]any{"model": "agent", "input": text, "stream": true})
+	body, _ := json.Marshal(map[string]any{"model": "agent", "input": text, "stream": true, "metadata": map[string]string{"surface": "webui"}})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.ts.URL+"/v1/responses", bytes.NewReader(body))
 	if err != nil {
 		return err
@@ -268,8 +300,60 @@ func (s *wakeWebState) userAsks(text string) error {
 	if readErr != nil {
 		return fmt.Errorf("the first turn's stream did not finish: %w\n%s", readErr, raw)
 	}
-	if answer := streamedText(parseSSEFrames(string(raw))); res.StatusCode != http.StatusOK || !strings.Contains(answer, "Started the tests in the background.") {
+	if answer := streamedText(parseSSEFrames(string(raw))); res.StatusCode != http.StatusOK || !strings.Contains(answer, want) {
 		return fmt.Errorf("the first turn answered %s %q:\n%s", res.Status, answer, raw)
+	}
+	return nil
+}
+
+func (s *wakeWebState) recordSystemPrompt(body []byte) {
+	var req struct {
+		Messages []struct {
+			Role    string `json:"role"`
+			Content string `json:"content"`
+		} `json:"messages"`
+	}
+	if json.Unmarshal(body, &req) != nil || len(req.Messages) < 2 || req.Messages[0].Role != "system" {
+		return
+	}
+	// Ignore calls following the tool result and the changing user-role context.
+	for i := len(req.Messages) - 1; i > 0; i-- {
+		m := req.Messages[i]
+		if m.Role == "user" && strings.HasPrefix(m.Content, "<turn_context>") {
+			continue
+		}
+		if m.Role == "user" {
+			s.mu.Lock()
+			s.systemPrompts = append(s.systemPrompts, req.Messages[0].Content)
+			s.mu.Unlock()
+		}
+		break
+	}
+}
+
+func (s *wakeWebState) continueInWebUI() error {
+	// The relay's final frame is sent before the wake releases its lock.
+	select {
+	case <-s.wakeDone:
+	case <-time.After(20 * time.Second):
+		return fmt.Errorf("the asynchronous turn did not finish")
+	}
+	return s.webUITurn("continue the conversation", "Continued.")
+}
+
+func (s *wakeWebState) sameLeadingInstructions() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.systemPrompts) != 3 {
+		return fmt.Errorf("captured %d leading system messages, want 3", len(s.systemPrompts))
+	}
+	for i, system := range s.systemPrompts {
+		if !strings.Contains(system, webUISurfacePrompt) {
+			return fmt.Errorf("provider request %d is missing the web UI system instructions", i+1)
+		}
+		if system != s.systemPrompts[0] {
+			return fmt.Errorf("provider request %d changed the leading system message", i+1)
+		}
 	}
 	return nil
 }
@@ -530,12 +614,14 @@ func initializeWakeWebScenario(sc *godog.ScenarioContext) {
 	sc.Step(`^the woken turn's stream carries the answer "([^"]*)"$`, s.relayCarriesAnswer)
 	sc.Step(`^the session messages keep the woken turn's first message as a background wake naming the task$`, s.messagesKeepWake)
 	sc.Step(`^the session's background tasks say the task woke the agent$`, s.taskSaysItWokeTheAgent)
+	sc.Step(`^the user continues in the web UI$`, s.continueInWebUI)
+	sc.Step(`^the model received identical leading web UI instructions for all three turns$`, s.sameLeadingInstructions)
 	sc.Step(`^the woken turn's stream asks permission to run "([^"]*)"$`, s.relayAsksPermission)
 	sc.Step(`^the web UI allows it$`, s.webUIAllows)
 	sc.Step(`^the workspace holds "([^"]*)"$`, s.workspaceHolds)
 }
 
-func TestBackgroundWakeWebFeature(t *testing.T) {
+func TestPromptCacheBackgroundWakeWebFeature(t *testing.T) {
 	suite := godog.TestSuite{
 		Name:                "background-wake-web",
 		ScenarioInitializer: initializeWakeWebScenario,
