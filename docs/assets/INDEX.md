@@ -13,7 +13,7 @@ Screenshots taken as evidence for a pull request do not belong here. Attach them
 
 ## Capture recipes
 
-**Web UI, Full HD tour.** `make build TAGS="http ui scheduler memory cli gateway swarm metrics browser desktop"`, then `coddy serve` on a disposable `CODDY_HOME` at a presentable path (the Skills tab prints the resolved `skills.dirs`) with a small project as the workspace, and Playwright at **1920x1080**, mobile at **390x844**, the default Dark theme, browser locale `en-US`. The conversations are real turns of a model, not files laid out by hand. The start screen picks its verb at random, so an init script that pins `Math.random` keeps the frame stable. Never capture the provider detail pane of a row that holds a key: it renders `api_key` values in full; the provider list (names only) is safe, and a signed-in row is captured on a made-up credential file, since the masked key is still a piece of a real one. The account usage comes from the provider, so for a frame that shows it `CODDY_NEURALDEEP_BASE_URL` points at a local proxy that answers `GET /v1/limits` with made-up numbers and passes everything else through. The current set was captured on 2026-10-11 (1.3.0): `screenshot-fullhd-*.png` and `screenshot-mobile-*.png`.
+**Web UI, Full HD tour.** `make build TAGS="http ui scheduler memory cli gateway swarm metrics browser desktop"`, then `coddy serve` on a disposable `CODDY_HOME` at a presentable path (the Skills tab prints the resolved `skills.dirs`) with a small project as the workspace, and Playwright at **1920x1080**, mobile at **390x844**, the original Coddy theme, browser locale `en-US`. The conversations are real turns of a model, not files laid out by hand. The start screen picks its verb at random, so an init script that pins `Math.random` keeps the frame stable. Never capture the provider detail pane of a row that holds a key: it renders `api_key` values in full; the provider list (names only) is safe, and a signed-in row is captured on a made-up credential file, since the masked key is still a piece of a real one. The account usage comes from the provider, so for a frame that shows it `CODDY_NEURALDEEP_BASE_URL` points at a local proxy that answers `GET /v1/limits` with made-up numbers and passes everything else through. The README start screens use Coddy System with Orbit on desktop and Spaceport on mobile.
 
 **Feature captures.** Playwright against `coddy serve` with the SPA embedded, one image per view and state, Dark 1280 wide as the default, Light and 390 wide when the page discusses them. Issue and pull request numbers do not belong in file names; name the surface and the state.
 
@@ -23,7 +23,7 @@ Screenshots taken as evidence for a pull request do not belong here. Attach them
 
 ## Brand
 
-`coddy-logo-wordmark.svg` (README header), `coddy-logo-wordmark-light.svg`, `coddy-logo-mark.svg` (with halo filters), `coddy-logo-mark-flat.svg` (aliased by `coddy-favicon.svg`, the same file coddy.dev serves), `coddy-logo-mark-flat-alert.svg` (the same mark with a red alert badge, aliased by `coddy-favicon-alert.svg`), `coddy-logo-mark-icon.svg` (square, full-bleed plate, no rim), `coddy-logo-mark-light.svg`, `coddy-logo-social.svg` with its PNG exports `coddy-logo-social-1280x640.png` and `coddy-logo-social-640x320.png` (the GitHub social preview, uploaded in the repository settings). The `Dockerfile` copies `coddy-logo-mark-flat.svg`, `favicon-32.png`, `favicon.ico` and `apple-touch-icon.png` into the image for the embedded SPA. The embedded SPA writes **Coddy agent** as text in the nav rail and on the sign-in screen; the rest of the logos are for the README, the site and the favicons. Both wordmarks carry the same rounded plate behind the mark, so the light one has a light plate rather than a ring floating in the empty half of its box.
+`coddy-logo-wordmark.svg` (README header), `coddy-logo-wordmark-light.svg`, `coddy-logo-mark.svg` (with halo filters), `coddy-logo-mark-flat.svg` (aliased by `coddy-favicon.svg`, the same file coddy.dev serves), `coddy-logo-mark-flat-alert.svg` (the same mark with a red alert badge, aliased by `coddy-favicon-alert.svg`), `coddy-logo-mark-icon.svg` (square, full-bleed plate, no rim), `coddy-logo-mark-light.svg`, `coddy-logo-social.svg` with its PNG exports `coddy-logo-social-1280x640.png` and `coddy-logo-social-640x320.png` (the GitHub social preview, uploaded in the repository settings). The `Dockerfile` copies `coddy-logo-mark-flat.svg`, `favicon-32.png`, `favicon.ico` and `apple-touch-icon.png` into the image for the embedded SPA. The embedded SPA writes **Coddy agent** as text in the nav rail and on the sign-in screen; the rest of the logos are for the README, the site and the favicons. The README selects the wordmark for the reader's colour scheme. The circular favicon also supplies the desktop and PWA icons. The maskable PWA icon uses the square background of `coddy-logo-mark-icon.svg` so the operating system can crop it.
 
 ## Inventory
 
@@ -36,18 +36,18 @@ Generated by `make docs`. "Used by" lists the files that reference the asset.
 
 | File | Size | Used by |
 |------|------|---------|
-| `apple-touch-icon.png` | 14 KB | Dockerfile, docs/assets/INDEX.md |
+| `apple-touch-icon.png` | 23 KB | Dockerfile, docs/assets/INDEX.md |
 | `coddy-favicon.svg` | 24 B | docs/assets/INDEX.md |
 | `coddy-logo-mark-flat-alert.svg` | 1 KB | docs/assets/INDEX.md |
-| `coddy-logo-mark-flat.svg` | 1 KB | docs/ru/surfaces/web-ui.md, docs/surfaces/web-ui.md, external/ui/src/logo-preview.html, docs/assets/INDEX.md |
-| `coddy-logo-mark-icon.svg` | 1 KB | external/ui/src/logo-preview.html, docs/assets/INDEX.md |
+| `coddy-logo-mark-flat.svg` | 809 B | docs/ru/surfaces/web-ui.md, docs/surfaces/web-ui.md, external/ui/src/logo-preview.html, docs/assets/INDEX.md |
+| `coddy-logo-mark-icon.svg` | 839 B | external/ui/src/logo-preview.html, docs/assets/INDEX.md |
 | `coddy-logo-mark-light.svg` | 992 B | external/ui/src/logo-preview.html, docs/assets/INDEX.md |
 | `coddy-logo-mark.svg` | 2 KB | external/ui/src/logo-preview.html, docs/assets/INDEX.md |
 | `coddy-logo-social-1280x640.png` | 109 KB | docs/assets/INDEX.md |
 | `coddy-logo-social-640x320.png` | 48 KB | docs/assets/INDEX.md |
 | `coddy-logo-social.svg` | 3 KB | docs/assets/INDEX.md |
-| `coddy-logo-wordmark-light.svg` | 1 KB | external/ui/src/logo-preview.html, docs/assets/INDEX.md |
-| `coddy-logo-wordmark.svg` | 2 KB | README.md, external/ui/src/logo-preview.html, docs/assets/INDEX.md |
+| `coddy-logo-wordmark-light.svg` | 6 KB | README.md, external/ui/src/logo-preview.html, docs/assets/INDEX.md |
+| `coddy-logo-wordmark.svg` | 6 KB | README.md, external/ui/src/logo-preview.html, docs/assets/INDEX.md |
 | `compact-model-picker-open-dark-1280.png` | 201 KB | docs/ru/surfaces/web-ui.md, docs/surfaces/web-ui.md |
 | `compact-reasoning-picker-open-dark-1280.png` | 257 KB | docs/ru/surfaces/web-ui.md, docs/surfaces/web-ui.md |
 | `compaction-model-open-dark-1280.png` | 139 KB | docs/ru/surfaces/web-ui.md, docs/surfaces/web-ui.md |
@@ -57,8 +57,8 @@ Generated by `make docs`. "Used by" lists the files that reference the asset.
 | `confirm-delete-chat-dark-1280.png` | 95 KB | docs/ru/surfaces/web-ui.md, docs/surfaces/web-ui.md |
 | `console-clickable-link-message-dark-1920.png` | 9 KB | docs/ru/surfaces/console.md, docs/surfaces/console.md |
 | `env-menu-states-dark-1280.png` | 282 KB | docs/operate/remote.md, docs/ru/operate/remote.md |
-| `favicon-32.png` | 1 KB | Dockerfile, docs/assets/INDEX.md |
-| `favicon.ico` | 5 KB | Dockerfile, docs/assets/INDEX.md |
+| `favicon-32.png` | 2 KB | Dockerfile, docs/assets/INDEX.md |
+| `favicon.ico` | 3 KB | Dockerfile, docs/assets/INDEX.md |
 | `localization-ru-wide.png` | 224 KB | docs/ru/surfaces/web-ui.md, docs/surfaces/web-ui.md |
 | `mcp-image-preview-dark-1280.png` | 280 KB | docs/features/images.md, docs/ru/features/images.md |
 | `modes-menu-dark-1280.png` | 180 KB | docs/features/modes.md, docs/ru/features/modes.md |
@@ -86,12 +86,12 @@ Generated by `make docs`. "Used by" lists the files that reference the asset.
 | `screenshot-fullhd-settings-mcp.png` | 196 KB | docs/operate/security.md, docs/ru/operate/security.md, docs/ru/surfaces/web-ui.md, docs/surfaces/web-ui.md |
 | `screenshot-fullhd-settings-skills.png` | 685 KB | docs/features/skills.md, docs/ru/features/skills.md |
 | `screenshot-fullhd-settings.png` | 186 KB | docs/ru/surfaces/web-ui.md, docs/surfaces/web-ui.md |
-| `screenshot-fullhd-start.png` | 828 KB | README.md |
+| `screenshot-fullhd-start.png` | 754 KB | README.md |
 | `screenshot-fullhd-tasks.png` | 312 KB | docs/ru/surfaces/web-ui.md, docs/surfaces/web-ui.md |
 | `screenshot-hooks-notice-dark.png` | 199 KB | docs/features/hooks.md, docs/operate/security.md, docs/ru/features/hooks.md, docs/ru/operate/security.md, docs/ru/surfaces/web-ui.md, docs/surfaces/web-ui.md |
 | `screenshot-hooks-notice-light.png` | 162 KB | docs/features/hooks.md, docs/ru/features/hooks.md |
 | `screenshot-mobile-chat.png` | 101 KB | docs/ru/surfaces/web-ui.md, docs/surfaces/web-ui.md |
-| `screenshot-mobile-start.png` | 220 KB | README.md |
+| `screenshot-mobile-start.png` | 257 KB | README.md |
 | `screenshot-tool-previews-dark.png` | 195 KB | docs/ru/surfaces/web-ui.md, docs/surfaces/web-ui.md |
 | `screenshot-tool-previews-overflow-dark.png` | 107 KB | docs/ru/surfaces/web-ui.md, docs/surfaces/web-ui.md |
 | `scroll-to-bottom-visible-dark-1280.png` | 203 KB | docs/ru/surfaces/web-ui.md, docs/surfaces/web-ui.md |
