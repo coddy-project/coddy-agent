@@ -28,6 +28,7 @@ import {
   turnEndedNotice,
 } from "./attention";
 import { notifyAttention, type AttentionNotice } from "./notifications";
+import { showTabNotice, settleTabPrompt } from "./tabBlink";
 import type { CoddyPermissionPayload } from "../chat/permissionTypes";
 import type { CoddyQuestionPayload } from "../chat/questionTypes";
 import type { SubagentPermissionEvent } from "../chat/serverEvents";
@@ -59,6 +60,13 @@ export class AttentionTracker {
     this.notify = opts.notify ?? notifyAttention;
     this.setTimer =
       opts.setTimer ?? ((fn, ms) => globalThis.setTimeout(fn, ms));
+  }
+
+  private announce(notice: AttentionNotice): void {
+    this.notify(notice);
+    if (this.follows(notice.sessionId)) {
+      showTabNotice(notice, this.opts.viewedSessionId().trim());
+    }
   }
 
   /** follows: the chat is on screen, or this tab sent it a prompt. */
@@ -95,10 +103,13 @@ export class AttentionTracker {
   turnEnded(sessionId: string, at: string): void {
     const sid = sessionId.trim();
     if (!this.follows(sid)) return;
+    settleTabPrompt(sid);
     this.setTimer(() => {
       const error = this.streamErrors.get(sid) ?? "";
       this.streamErrors.delete(sid);
-      this.notify(turnEndedNotice(sid, at, this.opts.sessionTitle(sid), error));
+      this.announce(
+        turnEndedNotice(sid, at, this.opts.sessionTitle(sid), error),
+      );
     }, TURN_END_SETTLE_MS);
   }
 
@@ -106,14 +117,14 @@ export class AttentionTracker {
     const sid = payload.sessionId.trim();
     if (!sid) return;
     const notice = permissionNotice(payload, this.opts.sessionTitle(sid));
-    if (this.firstTime(notice)) this.notify(notice);
+    if (this.firstTime(notice)) this.announce(notice);
   }
 
   question(payload: CoddyQuestionPayload): void {
     const sid = payload.sessionId.trim();
     if (!sid) return;
     const notice = questionNotice(payload, this.opts.sessionTitle(sid));
-    if (this.firstTime(notice)) this.notify(notice);
+    if (this.firstTime(notice)) this.announce(notice);
   }
 
   /** firstTime remembers a prompt's notice and says whether it is new. */
@@ -136,13 +147,14 @@ export class AttentionTracker {
     const key = `${prompt.childSessionId}:${prompt.toolCallId}`;
     if (prompt.phase !== "asked") {
       this.announcedPrompts.delete(key);
+      settleTabPrompt(parent, key);
       return;
     }
     if (!this.live || !this.follows(parent) || this.announcedPrompts.has(key)) {
       return;
     }
     this.announcedPrompts.add(key);
-    this.notify(
+    this.announce(
       subagentPermissionNotice(parent, prompt, this.opts.sessionTitle(parent)),
     );
   }
