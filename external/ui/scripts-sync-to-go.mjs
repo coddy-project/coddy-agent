@@ -50,6 +50,7 @@ await cp(path.join(dist, "chunks"), chunksDest, {
 const docsAssets = path.join(uiRoot, "..", "..", "docs", "assets");
 const faviconFiles = [
   ["coddy-logo-mark-flat.svg", "coddy-favicon.svg"],
+  ["coddy-logo-mark-flat-alert.svg", "coddy-favicon-alert.svg"],
   ["favicon-32.png", "favicon-32.png"],
   ["favicon.ico", "favicon.ico"],
   ["apple-touch-icon.png", "apple-touch-icon.png"],

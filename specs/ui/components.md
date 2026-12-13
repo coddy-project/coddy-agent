@@ -401,6 +401,15 @@ The web UI installs as an app and shows system notifications while it is in the 
   without notifications - in which case the switch is disabled. Turning it on asks the browser for
   the permission inside that click; the choice is the cookie **`coddy_ui_notify`**, client-side like
   the theme. Not rendered inside the Telegram Mini App.
+- **Chat status on the tab icon** (issue #834). The second **`SwitchField`**
+  (**`appearance-tab-blink-switch`**) is off by default. It uses **`coddy_ui_tab_blink`**
+  independently of system notifications, requires no browser permission and works over HTTP.
+  **`tabBlink.ts`** temporarily replaces the browser's icon choices with one SVG. A question or
+  permission request takes priority: a question mark alternates between two local frames about
+  once a second (one static frame with reduced motion). Next comes a failed turn, a static red
+  exclamation mark (**`/coddy-favicon-alert.svg`**), then a finished turn, a static lilac dot.
+  Settling a child request clears only that request. Viewing a chat in the focused tab clears
+  that chat. With no pending chats or the switch off, restore all original icons and stop watching.
 - **When a notice is shown.** Only while the page does not have the person's attention (hidden, or
   its window not focused) and, through the service worker, only while no window of the app has the
   focus. A tab announces only the chats it follows - the one on screen and the ones it sent a prompt
