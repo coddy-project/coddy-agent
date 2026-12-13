@@ -21,7 +21,7 @@
     "providers": {
       "type": "array",
       "title": "LLM providers",
-      "description": "API credentials and transport selection for upstream LLM vendors. When api_key is empty, the runtime reads the NAME_API_KEY environment variable (NAME is the provider name in uppercase with hyphens mapped to underscores); a row of type \"codex\" signs in with ChatGPT and reads no key, and a Kimi subscription reads no API key.",
+      "description": "API credentials and transport selection for upstream LLM vendors. When api_key is empty, the runtime reads the NAME_API_KEY environment variable (NAME is the provider name in uppercase with hyphens mapped to underscores); a row of type \"codex\" signs in with ChatGPT and reads no key, a Kimi subscription reads no API key, and a row of type \"grok\" uses an explicit key or the Grok CLI login.",
       "items": {
         "type": "object",
         "additionalProperties": false,
@@ -37,7 +37,7 @@
           },
           "type": {
             "type": "string",
-            "description": "Wire protocol for this provider. Use \"openai\" for configurable OpenAI-compatible endpoints (OpenAI, DeepSeek, Groq, Ollama, llama.cpp, LM Studio), \"anthropic\" for Anthropic, \"neuraldeep\" for NeuralDeep's OpenAI-compatible API at one of its two official deployments (selected with api_base), \"opencode\" for the OpenCode Go/Console gateway (account device login or a service account key, its models served over the Responses, Anthropic, Google or OpenAI-compatible protocol per model id and gateway; api_base picks Go or Console), \"codex\" for ChatGPT OAuth against the official Codex backend (Responses API), \"devin\" for a Devin (Cognition) account signed in through the browser or the Devin CLI, served by the Devin API server (see https://coddy.dev/docs/features/devin), \"kimi\" for Kimi Code subscription or Kimi Platform keys (see https://coddy.dev/docs/features/kimi), \"acp\" for a local agent that speaks the Agent Client Protocol on stdio (claude-agent-acp, codex-acp, opencode acp, coddy acp), named in the acp block, or \"cursor\" for the Cursor CLI agent over ACP; see https://coddy.dev/docs/features/acp-provider.",
+            "description": "Wire protocol for this provider. Use \"openai\" for configurable OpenAI-compatible endpoints (OpenAI, DeepSeek, Groq, Ollama, llama.cpp, LM Studio), \"anthropic\" for Anthropic, \"neuraldeep\" for NeuralDeep's OpenAI-compatible API at one of its two official deployments (selected with api_base), \"opencode\" for the OpenCode Go/Console gateway (account device login or a service account key, its models served over the Responses, Anthropic, Google or OpenAI-compatible protocol per model id and gateway; api_base picks Go or Console), \"codex\" for ChatGPT OAuth against the official Codex backend (Responses API), \"devin\" for a Devin (Cognition) account signed in through the browser or the Devin CLI, served by the Devin API server (see https://coddy.dev/docs/features/devin), \"kimi\" for Kimi Code subscription or Kimi Platform keys (see https://coddy.dev/docs/features/kimi), \"grok\" for an xAI Grok subscription through the Grok CLI login (see https://coddy.dev/docs/features/grok), \"acp\" for a local agent that speaks the Agent Client Protocol on stdio (claude-agent-acp, codex-acp, opencode acp, coddy acp), named in the acp block, or \"cursor\" for the Cursor CLI agent over ACP; see https://coddy.dev/docs/features/acp-provider.",
             "enum": [
               "openai",
               "anthropic",
@@ -46,6 +46,7 @@
               "codex",
               "devin",
               "kimi",
+              "grok",
               "acp",
               "cursor"
             ]
@@ -67,7 +68,7 @@
           },
           "api_base": {
             "type": "string",
-            "description": "Optional base URL override. For type \"openai\" include /v1 (e.g. http://localhost:11434/v1); for type \"anthropic\" an Anthropic-compatible gateway (default https://api.anthropic.com). For type \"neuraldeep\" it selects the deployment: https://api.neuraldeep.ru/v1 (Russia, the default) or https://api.neuraldeep.tech/v1 (the international mirror); any other value falls back to the default. For type \"opencode\" it selects the gateway: https://opencode.ai/inference/go/v1 (the Go subscription, the default) or https://opencode.ai/inference/v1 (pay-as-you-go Console); any other value falls back to the default. For type \"kimi\", subscription rejects api_base; Platform requests use the endpoint selected by region rather than api_base. Ignored for types \"codex\" and \"devin\", which always use their official endpoints, and for types \"acp\" and \"cursor\", whose agent runs on this machine."
+            "description": "Optional base URL override. For type \"openai\" include /v1 (e.g. http://localhost:11434/v1); for type \"anthropic\" an Anthropic-compatible gateway (default https://api.anthropic.com). For type \"neuraldeep\" it selects the deployment: https://api.neuraldeep.ru/v1 (Russia, the default) or https://api.neuraldeep.tech/v1 (the international mirror); any other value falls back to the default. For type \"opencode\" it selects the gateway: https://opencode.ai/inference/go/v1 (the Go subscription, the default) or https://opencode.ai/inference/v1 (pay-as-you-go Console); any other value falls back to the default. For type \"kimi\", subscription rejects api_base; Platform requests use the endpoint selected by region rather than api_base. For type \"grok\" the default is https://cli-chat-proxy.grok.com/v1; the Grok CLI login token is sent only to that host, and another api_base needs an explicit api_key. Ignored for types \"codex\" and \"devin\", which always use their official endpoints, and for types \"acp\" and \"cursor\", whose agent runs on this machine."
           },
           "user_agent": {
             "type": "string",
@@ -77,7 +78,7 @@
           },
           "api_key": {
             "type": "string",
-            "description": "Provider secret. A literal key, a \"${ENV}\" reference expanded at load time, or empty to read NAME_API_KEY at LLM call time. Resolution order: api_key -> api_key_command stdout -> NAME_API_KEY. For type \"devin\" it is a Devin session token and, when set, wins over the browser login and the Devin CLI login. For type \"opencode\" an explicit key wins over the login `coddy providers login opencode` stored. For type \"kimi\", Platform uses a Platform API key; subscription rejects api_key and does not use NAME_API_KEY. Ignored for type \"codex\", which signs in with ChatGPT, and for types \"acp\" and \"cursor\", whose agent signs in on its own."
+            "description": "Provider secret. A literal key, a \"${ENV}\" reference expanded at load time, or empty to read NAME_API_KEY at LLM call time. Resolution order: api_key -> api_key_command stdout -> NAME_API_KEY. For type \"devin\" it is a Devin session token and, when set, wins over the browser login and the Devin CLI login. For type \"opencode\" an explicit key wins over the login `coddy providers login opencode` stored. For type \"kimi\", Platform uses a Platform API key; subscription rejects api_key and does not use NAME_API_KEY. For type \"grok\" a resolved key is sent as-is and the Grok CLI auth file is not read; with no key, Coddy uses the Grok CLI login and sends that token only to cli-chat-proxy.grok.com. Ignored for type \"codex\", which signs in with ChatGPT, and for types \"acp\" and \"cursor\", whose agent signs in on its own."
           },
           "api_key_command": {
             "type": "string",
@@ -112,7 +113,7 @@
             "properties": {
               "command": {
                 "type": "string",
-                "description": "The agent program (looked up on PATH), for example claude-agent-acp, codex-acp, opencode or coddy. Required for type acp; type cursor defaults to agent."
+                "description": "The agent program (looked up on PATH), for example claude-agent-acp, codex-acp, opencode, pi-acp or coddy. Required for type acp; type cursor defaults to agent."
               },
               "args": {
                 "type": "array",

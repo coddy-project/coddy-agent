@@ -434,6 +434,9 @@ func providerBaseURL(providerType, configured string) string {
 		// process as a whole for tests and stands.
 		return opencodeAPIBase(configured)
 	}
+	if providerType == "grok" {
+		return grokBaseURL(configured)
+	}
 	return strings.TrimSpace(configured)
 }
 
@@ -544,6 +547,20 @@ func NewProvider(p ProviderInput) (Provider, error) {
 		if err != nil {
 			return nil, err
 		}
+	case "grok":
+		// Empty SDK key: the tripper sets Authorization per request, after a
+		// refresh when the CLI login is the credential. An explicit api_key
+		// still wins and never opens the auth file.
+		base := providerBaseURL(p.Type, p.BaseURL)
+		hc, err = withGrokClient(hc, p, base)
+		if err != nil {
+			return nil, err
+		}
+		op := newOpenAIProvider(p.Model, "", base, hc, p.MaxTokens, p.Temperature, p.ReasoningEffort, "")
+		op.tempSet = p.TemperatureSet
+		op.topP = p.TopP
+		op.modelParams = p.SupportedParameters
+		inner = op
 	case "acp":
 		// A local agent over stdio: no HTTP client of Coddy's carries its
 		// requests; the row's proxy reaches the agent as its environment.
