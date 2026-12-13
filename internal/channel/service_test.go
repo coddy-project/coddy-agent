@@ -6,6 +6,7 @@ import (
 	"errors"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -332,6 +333,55 @@ func TestMessengerDeliveryFailureGetsAVisibleAnswer(t *testing.T) {
 	}
 	sent := sentRequests(platform)
 	if len(sent) != 1 || sent[0].Text != "this chat is not allowed" {
+		t.Fatalf("sent %+v", sent)
+	}
+}
+
+func TestPlainTextHasNoPlatformFormat(t *testing.T) {
+	platform := &fakePlatform{}
+	runner := runnerForTest(t, platform, ConversationFunc(func(context.Context, Delivery) (Answer, error) {
+		return Answer{}, nil
+	}), func(extensions.Host) LongService { return nil })
+	if _, err := runner.sendAnswer(context.Background(), testDelivery("plain"), Answer{Text: "stopped", Format: "plain"}); err != nil {
+		t.Fatal(err)
+	}
+	sent := sentRequests(platform)
+	if len(sent) != 1 || sent[0].Format != "" {
+		t.Fatalf("format = %q, want no platform format", sent[0].Format)
+	}
+}
+
+func TestRunnerReturnsTheGuestFailureEnvelope(t *testing.T) {
+	if got := guestFailure(json.RawMessage(`{"ok":false,"error":{"code":"proto.payload","message":"Can't deserialize body"}}`)); got != "proto.payload: Can't deserialize body" {
+		t.Fatalf("direct guest failure = %q", got)
+	}
+	runner := runnerForTest(t, &fakePlatform{}, ConversationFunc(func(context.Context, Delivery) (Answer, error) {
+		return Answer{}, nil
+	}), func(extensions.Host) LongService {
+		return longServiceFunc(func(context.Context) (json.RawMessage, error) {
+			return json.RawMessage(`{"ok":false,"error":{"code":"proto.payload","message":"Can't deserialize body"}}`), nil
+		})
+	})
+	err := runner.Run(context.Background())
+	if err == nil || err.Error() != "proto.payload: Can't deserialize body" {
+		t.Fatalf("run error = %v", err)
+	}
+}
+
+func TestPermanentDeliveryFailureWarnsWithoutRestartingTheChannel(t *testing.T) {
+	platform := &fakePlatform{answer: refuse(false, 0)}
+	runner := runnerForTest(t, platform, ConversationFunc(func(context.Context, Delivery) (Answer, error) {
+		return Answer{Text: "answer"}, nil
+	}), func(extensions.Host) LongService { return nil })
+	result, err := runner.Deliver(context.Background(), testDelivery("mid-permanent"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !result.OK || !result.Failed || result.Queued {
+		t.Fatalf("result %+v", result)
+	}
+	sent := sentRequests(platform)
+	if len(sent) != 2 || sent[1].Format != "" || !strings.Contains(sent[1].Text, "was not delivered") {
 		t.Fatalf("sent %+v", sent)
 	}
 }

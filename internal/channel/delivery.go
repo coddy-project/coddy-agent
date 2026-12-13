@@ -299,6 +299,13 @@ func breakBefore(text []rune) int {
 	return len(text)
 }
 
+func normalizeFormat(format string) string {
+	if strings.TrimSpace(format) == "plain" {
+		return ""
+	}
+	return strings.TrimSpace(format)
+}
+
 // Send sends text as the messages it takes. key names the answer; the
 // messages of the answer go out under key, key:2, key:3 and so on. It returns
 // how many messages went out and an outbox entry for every message that did
@@ -306,6 +313,7 @@ func breakBefore(text []rune) int {
 // send that failed partway neither sends an earlier piece twice nor moves the
 // later pieces to different keys.
 func (s *Sender) Send(ctx context.Context, conversation, key, text, format, replyTo string, peers ...Peer) (int, []OutboxEntry, error) {
+	format = normalizeFormat(format)
 	var peer *Peer
 	if len(peers) > 0 {
 		peer = &peers[0]
@@ -393,6 +401,7 @@ func (s *Sender) Typing(ctx context.Context, conversation string, active bool) e
 // tries again: after the pause the platform names, or else after the ones the
 // channel declares.
 func (s *Sender) SendPiece(ctx context.Context, conversation, key, text, format, replyTo string, first, last bool, peers ...Peer) error {
+	format = normalizeFormat(format)
 	var peer Peer
 	if len(peers) > 0 {
 		peer = peers[0]

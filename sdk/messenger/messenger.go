@@ -594,6 +594,19 @@ func (abiHost) Call(_ context.Context, request HostRequest) (json.RawMessage, er
 
 var pins = map[uint32][]byte{}
 var invokeMu sync.Mutex
+var dispatchCancelMu sync.Mutex
+var dispatchCancel context.CancelFunc
+
+// Cancel interrupts the dispatch running on this module. It is optional for a
+// host to call it from a different goroutine while coddy_invoke is active.
+func Cancel() {
+	dispatchCancelMu.Lock()
+	cancel := dispatchCancel
+	dispatchCancelMu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+}
 
 func Alloc(size uint32) uint32 {
 	buffer := make([]byte, max(int(size), 1))
@@ -611,7 +624,17 @@ func Invoke(factory func() Adapter, ptr, size uint32) uint64 {
 	}
 	request := append([]byte(nil), buffer[:size]...)
 	delete(pins, ptr)
-	return pack(dispatch(factory, request))
+	ctx, cancel := context.WithCancel(context.Background())
+	dispatchCancelMu.Lock()
+	dispatchCancel = cancel
+	dispatchCancelMu.Unlock()
+	defer func() {
+		cancel()
+		dispatchCancelMu.Lock()
+		dispatchCancel = nil
+		dispatchCancelMu.Unlock()
+	}()
+	return pack(dispatch(factory, request, ctx))
 }
 
 func pack(answer []byte) uint64 {
@@ -623,7 +646,7 @@ func pack(answer []byte) uint64 {
 	return uint64(pointer) | uint64(len(answer))<<32
 }
 
-func dispatch(factory func() Adapter, raw []byte) []byte {
+func dispatch(factory func() Adapter, raw []byte, ctx context.Context) []byte {
 	var invocation struct {
 		Operation string          `json:"operation"`
 		Payload   json.RawMessage `json:"payload"`
@@ -647,7 +670,6 @@ func dispatch(factory func() Adapter, raw []byte) []byte {
 			client.channel.Name = "extension/default"
 		}
 	}
-	ctx := context.Background()
 	var answer any
 	var err error
 	switch invocation.Operation {

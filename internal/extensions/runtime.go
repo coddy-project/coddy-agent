@@ -359,6 +359,17 @@ func (c *wasmCall) invokeGuest(ctx context.Context, module api.Module, request [
 	if module == nil || module.ExportedFunction("coddy_invoke") == nil {
 		return nil, errors.New("WASM module must export coddy_invoke")
 	}
+	cancelWatch := make(chan struct{})
+	go func() {
+		select {
+		case <-ctx.Done():
+			if cancel := module.ExportedFunction("coddy_cancel"); cancel != nil {
+				_, _ = cancel.Call(context.WithoutCancel(ctx))
+			}
+		case <-cancelWatch:
+		}
+	}()
+	defer close(cancelWatch)
 	ptr, err := writeWASM(ctx, module, request)
 	if err != nil {
 		return nil, err

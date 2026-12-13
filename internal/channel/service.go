@@ -135,6 +135,7 @@ type DeliveryResult struct {
 	SessionID string `json:"session_id,omitempty"`
 	Queued    bool   `json:"queued,omitempty"`
 	Accepted  bool   `json:"accepted,omitempty"`
+	Failed    bool   `json:"failed,omitempty"`
 }
 
 // Health is both the answer of the channel.health host call and the health the
@@ -308,13 +309,16 @@ func (r *Runner) Run(ctx context.Context) error {
 		r.recordError()
 		return err
 	}
-	_, err = service.Run(serviceCtx)
+	response, err := service.Run(serviceCtx)
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
 	r.recordError()
 	if err != nil {
 		return err
+	}
+	if failure := guestFailure(response); failure != "" {
+		return errors.New(failure)
 	}
 	return errors.New("channel.serve returned while its context was still live")
 }
@@ -573,6 +577,8 @@ func (r *Runner) sendAnswer(ctx context.Context, delivery Delivery, answer Answe
 	format := answer.Format
 	if format == "" {
 		format = "markdown"
+	} else {
+		format = normalizeFormat(format)
 	}
 	replyTo := ""
 	if delivery.Message.ReplyTo != nil {
@@ -606,7 +612,13 @@ func (r *Runner) sendAnswer(ctx context.Context, delivery Delivery, answer Answe
 		result.Queued = true
 	}
 	if textErr != nil {
-		return result, &extensions.HostCallError{Code: "delivery_failed", Message: textErr.Error()}
+		result.Failed = true
+		key := delivery.TurnID + ":delivery-error"
+		warning := "⚠️ The answer was not delivered: " + textErr.Error()
+		if _, _, warningErr := r.sender.Send(ctx, delivery.Peer.Conversation(), key, warning, "plain", "", delivery.Peer); warningErr != nil {
+			r.log.Warn("extension channel delivery warning failed", "channel", r.name, "err", warningErr)
+		}
+		r.log.Warn("extension channel answer not delivered", "channel", r.name, "peer", delivery.Peer.Conversation(), "err", textErr)
 	}
 	return result, nil
 }
@@ -700,6 +712,28 @@ func turnID(channel, conversation, key string) string {
 func SessionID(extensionID, channelID string, peer Peer) string {
 	sum := sha256.Sum256([]byte(extensionID + "\x00" + channelID + "\x00" + peer.Conversation()))
 	return "sess_ext_" + hex.EncodeToString(sum[:12])
+}
+
+// guestFailure reads the failure a guest returns inside its answer. The ABI
+// carries errors as data, so a discarded payload hides the real reason.
+func guestFailure(response json.RawMessage) string {
+	var envelope struct {
+		OK    bool `json:"ok"`
+		Error *struct {
+			Code    string `json:"code"`
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	if len(response) == 0 || json.Unmarshal(response, &envelope) != nil {
+		return ""
+	}
+	if envelope.OK {
+		return ""
+	}
+	if envelope.Error != nil && envelope.Error.Message != "" {
+		return envelope.Error.Code + ": " + envelope.Error.Message
+	}
+	return "the guest reported a failure without a message"
 }
 
 // Serve runs every runner without overlap and restarts a failed service after
