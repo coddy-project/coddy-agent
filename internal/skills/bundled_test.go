@@ -13,7 +13,7 @@ import (
 )
 
 // The standard delivery: what the binary carries and hands to a home. The
-// system skill configure-coddy is written here; the rpa-* workflow skills are
+// system skills configure-coddy and run-evals live here; the rpa-* workflow skills are
 // vendored from their own repositories by scripts/vendor-bundled-skills.sh.
 var deliveredSkills = []string{
 	"configure-coddy",
@@ -22,6 +22,7 @@ var deliveredSkills = []string{
 	"rpa-feat",
 	"rpa-gen-rules",
 	"rpa-init",
+	"run-evals",
 }
 
 func TestBundledCarriesTheDelivery(t *testing.T) {

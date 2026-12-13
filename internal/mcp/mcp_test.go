@@ -89,6 +89,35 @@ func runFakeMCPServer() {
 			if fakePictures(req.ID, params.Name, respond) {
 				continue
 			}
+			if params.Name == "structured" {
+				respond(req.ID, map[string]interface{}{
+					"content":           []map[string]interface{}{{"type": "text", "text": "lookup done"}},
+					"structuredContent": map[string]interface{}{"answer": 42, "unit": "ms"},
+				})
+				continue
+			}
+			if params.Name == "structured_error" {
+				respond(req.ID, map[string]interface{}{
+					"content":           []map[string]interface{}{{"type": "text", "text": "the lookup failed"}},
+					"structuredContent": map[string]interface{}{"code": "E_LOOKUP"},
+					"isError":           true,
+				})
+				continue
+			}
+			// big stays under the transport limit and over the eval one;
+			// huge is longer than one JSON-RPC message may be on the wire.
+			if params.Name == "big" {
+				respond(req.ID, map[string]interface{}{
+					"content": []map[string]interface{}{{"type": "text", "text": strings.Repeat("x", 5<<20)}},
+				})
+				continue
+			}
+			if params.Name == "huge" {
+				respond(req.ID, map[string]interface{}{
+					"content": []map[string]interface{}{{"type": "text", "text": strings.Repeat("x", transportMaxMessage+1)}},
+				})
+				continue
+			}
 			if params.Name == "reverse" {
 				r := []rune(text)
 				for i, j := 0, len(r)-1; i < j; i, j = i+1, j-1 {
@@ -262,6 +291,279 @@ func TestCallToolResultOfAnErrorKeepsTextResources(t *testing.T) {
 	_, err = client.CallToolResult(testCtx(t), "blocks_error", `{}`)
 	if err == nil || err.Error() != "mcp tool error: the recording failed\n[MCP resource 1: file:///srv/log.txt (text/plain)]\ndisk full" {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+// A result that carries structuredContent keeps it verbatim beside the
+// content blocks: a nested eval hands it to the script as the call's value,
+// and a result without it leaves the field empty.
+func TestCallToolResultKeepsStructuredContent(t *testing.T) {
+	got := callFakePictures(t, "structured")
+	if got.Text != "lookup done" {
+		t.Fatalf("text = %q, want %q", got.Text, "lookup done")
+	}
+	if want := `{"answer":42,"unit":"ms"}`; string(got.StructuredContent) != want {
+		t.Fatalf("StructuredContent = %s, want %s", got.StructuredContent, want)
+	}
+	if plain := callFakePictures(t, "picture"); len(plain.StructuredContent) != 0 {
+		t.Fatalf("a result without structuredContent kept %s", plain.StructuredContent)
+	}
+}
+
+// isError is the call's error, for a nested eval as for the agent's tool
+// loop: the result's text is the message, and nothing else the result
+// carried - a structuredContent included - reaches the caller.
+func TestCallToolResultOfAnErrorStaysAnError(t *testing.T) {
+	srv := fakeServerConfig("image-test")
+	client, err := NewStdioClient(testCtx(t), srv.Name, srv.Command, srv.Args, []string{"GO_WANT_MCP_HELPER=1"}, slog.Default())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = client.Close() }()
+	got, err := client.CallToolResult(testCtx(t), "structured_error", `{}`)
+	if err == nil || err.Error() != "mcp tool error: the lookup failed" {
+		t.Fatalf("err = %v, want the result's text as an mcp tool error", err)
+	}
+	if got.Text != "" || len(got.StructuredContent) != 0 {
+		t.Fatalf("an error kept a result: %+v", got)
+	}
+}
+
+// Calls in flight together keep their own answers: conn.pending routes each
+// response by its request id, whatever order the server answers in.
+func TestCallsInFlightTogetherKeepTheirAnswers(t *testing.T) {
+	srv := fakeServerConfig("fake")
+	client, err := NewStdioClient(testCtx(t), srv.Name, srv.Command, srv.Args, []string{"GO_WANT_MCP_HELPER=1"}, slog.Default())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = client.Close() }()
+
+	ctx := testCtx(t)
+	const calls = 16
+	var wg sync.WaitGroup
+	errs := make(chan error, calls)
+	for i := 0; i < calls; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			text := fmt.Sprintf("call-%d", i)
+			got, err := client.CallTool(ctx, "echo", fmt.Sprintf(`{"text":%q}`, text))
+			if err != nil {
+				errs <- err
+				return
+			}
+			if got != text {
+				errs <- fmt.Errorf("call %d answered %q, want %q", i, got, text)
+			}
+		}(i)
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Error(err)
+	}
+}
+
+// A Send whose Write blocks on a pipe the server stopped reading returns
+// when its ctx ends: the Write itself, which a ctx cannot interrupt,
+// finishes in the background and frees the writer slot when it goes. A
+// caller still waiting for the slot leaves on its own ctx, and the
+// transport is not closed for any of it.
+func TestStdioSendCancelsOnABlockedWrite(t *testing.T) {
+	pr, pw := io.Pipe()
+	defer func() { _ = pr.Close() }()
+	tr := &stdioTransport{stdin: pw, writeSlot: make(chan struct{}, 1)}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	sent := make(chan error, 1)
+	go func() { sent <- tr.Send(ctx, []byte(`{"jsonrpc":"2.0","id":1}`)) }()
+
+	// Reading a single byte puts the Write in flight for sure: io.Pipe
+	// keeps it blocked until every byte is taken, so the writer slot is
+	// held from here on.
+	one := make(chan struct{})
+	go func() {
+		_, _ = pr.Read(make([]byte, 1))
+		close(one)
+	}()
+	<-one
+	cancel()
+	select {
+	case err := <-sent:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("cancelled send returned %v, want context.Canceled", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("a cancelled send never returned; its write still holds the slot")
+	}
+
+	// The unfinished Write still holds the slot, so the next send leaves on
+	// its own ctx rather than queueing forever behind it.
+	ctx2, cancel2 := context.WithCancel(context.Background())
+	sent2 := make(chan error, 1)
+	go func() { sent2 <- tr.Send(ctx2, []byte(`{"jsonrpc":"2.0","id":2}`)) }()
+	cancel2()
+	select {
+	case err := <-sent2:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("send behind a blocked write returned %v, want context.Canceled", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("a send waiting for the writer slot never returned")
+	}
+
+	// Drain the pipe: the cancelled Write completes, frees the slot and a
+	// fresh send goes through - the transport was never closed.
+	go func() { _, _ = io.Copy(io.Discard, pr) }()
+	if err := tr.Send(context.Background(), []byte(`{"jsonrpc":"2.0","id":3}`)); err != nil {
+		t.Fatalf("send after the blocked write drained: %v", err)
+	}
+}
+
+// A send on an already-cancelled ctx answers ctx.Err() and writes nothing,
+// even with the writer slot free (select would take a ready arm at random,
+// so the check runs again after the slot is won).
+func TestStdioSendOnACancelledCtxWritesNothing(t *testing.T) {
+	pr, pw := io.Pipe()
+	defer func() { _ = pr.Close() }()
+	tr := &stdioTransport{stdin: pw, writeSlot: make(chan struct{}, 1)}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	for i := 0; i < 16; i++ {
+		err := tr.Send(ctx, []byte(`{"jsonrpc":"2.0","id":1}`))
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("send %d on a cancelled ctx returned %v, want context.Canceled", i, err)
+		}
+	}
+	// No write was ever dispatched, so a reader finds nothing on the pipe.
+	read := make(chan []byte, 1)
+	go func() {
+		buf := make([]byte, 1)
+		_, _ = pr.Read(buf)
+		read <- buf
+	}()
+	select {
+	case got := <-read:
+		t.Fatalf("a cancelled send wrote %q to the pipe", got)
+	case <-time.After(time.Second):
+	}
+}
+
+// A nested eval calls CallEvalToolResult, which refuses a tools/call
+// result whose wire payload is over evalMaxToolResultBytes before decoding
+// it; CallToolResult keeps taking the same result, and the smaller path
+// (text, structuredContent, isError) works the eval way as it does there.
+func TestCallEvalToolResultRejectsOversizeResults(t *testing.T) {
+	srv := fakeServerConfig("fake")
+	client, err := NewStdioClient(testCtx(t), srv.Name, srv.Command, srv.Args, []string{"GO_WANT_MCP_HELPER=1"}, slog.Default())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = client.Close() }()
+
+	_, err = client.CallEvalToolResult(testCtx(t), "big", `{}`)
+	if err == nil || !strings.Contains(err.Error(), "eval limit") {
+		t.Fatalf("CallEvalToolResult err = %v, want an eval-limit refusal", err)
+	}
+	got, err := client.CallToolResult(testCtx(t), "big", `{}`)
+	if err != nil {
+		t.Fatalf("CallToolResult on the same call: %v", err)
+	}
+	if len(got.Text) != 5<<20 {
+		t.Fatalf("CallToolResult text = %d bytes, want %d", len(got.Text), 5<<20)
+	}
+}
+
+func TestCallEvalToolResultKeepsSmallResultsWhole(t *testing.T) {
+	got, err := callEvalTool(t, "structured")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Text != "lookup done" {
+		t.Fatalf("text = %q, want %q", got.Text, "lookup done")
+	}
+	if want := `{"answer":42,"unit":"ms"}`; string(got.StructuredContent) != want {
+		t.Fatalf("StructuredContent = %s, want %s", got.StructuredContent, want)
+	}
+	if _, err := callEvalTool(t, "structured_error"); err == nil || err.Error() != "mcp tool error: the lookup failed" {
+		t.Fatalf("err = %v, want the result's text as an mcp tool error", err)
+	}
+}
+
+func callEvalTool(t *testing.T, tool string) (ToolResult, error) {
+	t.Helper()
+	srv := fakeServerConfig("image-test")
+	client, err := NewStdioClient(testCtx(t), srv.Name, srv.Command, srv.Args, []string{"GO_WANT_MCP_HELPER=1"}, slog.Default())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = client.Close() }()
+	return client.CallEvalToolResult(testCtx(t), tool, `{}`)
+}
+
+// One JSON-RPC message is bounded on the wire: a stdio line over
+// transportMaxMessage ends the connection and every call in flight answers
+// the cause at once instead of waiting out its ctx.
+func TestCallToolFailsOnALineOverTheLimit(t *testing.T) {
+	srv := fakeServerConfig("fake")
+	client, err := NewStdioClient(testCtx(t), srv.Name, srv.Command, srv.Args, []string{"GO_WANT_MCP_HELPER=1"}, slog.Default())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = client.Close() }()
+
+	_, err = client.CallTool(testCtx(t), "huge", `{}`)
+	if want := fmt.Sprintf("longer than %d MiB", transportMaxMessage>>20); err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("err = %v, want a message over the transport limit", err)
+	}
+}
+
+// An event assembled from several data lines is bounded as a whole, not
+// only line by line; a multi-line event inside the bound still joins.
+func TestReadSSEBoundsAnAccumulatedEvent(t *testing.T) {
+	half := strings.Repeat("x", transportMaxMessage/2+1)
+	emitted := 0
+	err := readSSE(strings.NewReader("data: "+half+"\ndata: "+half+"\n\n"), func(_, _ string) { emitted++ })
+	if err == nil || !strings.Contains(err.Error(), "longer than") {
+		t.Fatalf("err = %v, want an event over the transport limit", err)
+	}
+	if emitted != 0 {
+		t.Fatalf("an over-limit event was emitted")
+	}
+	var got string
+	if err := readSSE(strings.NewReader("data: one\ndata: two\n\n"), func(_, d string) { got = d }); err != nil {
+		t.Fatal(err)
+	}
+	if got != "one\ntwo" {
+		t.Fatalf("joined data = %q, want %q", got, "one\ntwo")
+	}
+}
+
+// A streamable HTTP response body is bounded the same way: over
+// transportMaxMessage the Send fails with the cause instead of reading
+// without limit.
+func TestStreamableHTTPSendRejectsAnOversizeBody(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write(bytes.Repeat([]byte("x"), transportMaxMessage+1))
+	}))
+	defer srv.Close()
+	tr := &streamableHTTPTransport{
+		url:     srv.URL,
+		hc:      srv.Client(),
+		msgs:    make(chan []byte, 16),
+		closed:  make(chan struct{}),
+		stopped: make(chan struct{}),
+		lost:    make(chan struct{}),
+	}
+	tr.life, tr.endLife = context.WithCancel(context.Background())
+	defer tr.endLife()
+
+	err := tr.Send(context.Background(), []byte(`{"jsonrpc":"2.0","id":1,"method":"tools/call"}`))
+	if want := fmt.Sprintf("longer than %d MiB", transportMaxMessage>>20); err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("err = %v, want a body over the transport limit", err)
 	}
 }
 

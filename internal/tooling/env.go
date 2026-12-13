@@ -158,6 +158,12 @@ type Env struct {
 	SubagentPeers   func() (string, error)
 	SubagentMessage func(ctx context.Context, target, text string, files []string) error
 
+	// RunEvals runs a program against the tools allowed on this turn.
+	RunEvals func(context.Context, string, int) (string, error)
+
+	// EvalScript restricts file operations inside a bounded tool script.
+	EvalScript bool
+
 	// CompactSession folds the older history into a summary for the
 	// compact_context tool, the same work /compact does. Wired by the agent
 	// runtime; nil when compaction is unavailable for this turn.

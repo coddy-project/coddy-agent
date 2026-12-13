@@ -1,0 +1,205 @@
+package agent
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"reflect"
+	"slices"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/cucumber/godog"
+
+	"github.com/EvilFreelancer/coddy-agent/internal/acp"
+	"github.com/EvilFreelancer/coddy-agent/internal/config"
+	"github.com/EvilFreelancer/coddy-agent/internal/llm"
+	"github.com/EvilFreelancer/coddy-agent/internal/mcp"
+	"github.com/EvilFreelancer/coddy-agent/internal/session"
+)
+
+const evalWorkflow = `
+const profile = await tools.call('alpha__profile', {});
+const plan = await tools.call('beta__plan', {user:profile.id});
+const score = await tools.call(plan.active ? 'beta__score' : 'beta__fallback', {plan:plan.id});
+const labels = await parallelMap(profile.labels, 2, label => tools.call('alpha__echo', {label}));
+return {score:score.value, labels};`
+
+type evalScenario struct {
+	mu           sync.Mutex
+	calls        map[string][]map[string]string
+	active, peak int
+	pair         chan struct{}
+	provider     scriptedProvider
+}
+
+func (s *evalScenario) server(name string, names ...string) *httptest.Server {
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			ID     json.RawMessage
+			Method string
+			Params struct {
+				Name      string
+				Arguments map[string]string
+			}
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || len(req.ID) == 0 {
+			w.WriteHeader(http.StatusAccepted)
+			return
+		}
+		result := map[string]any{}
+		switch req.Method {
+		case "initialize":
+			result["protocolVersion"] = "2024-11-05"
+		case "tools/list":
+			var defs []map[string]any
+			for _, tool := range names {
+				defs = append(defs, map[string]any{"name": tool, "inputSchema": map[string]any{"type": "object"}})
+			}
+			result["tools"] = defs
+		case "tools/call":
+			tool := name + "__" + req.Params.Name
+			s.mu.Lock()
+			s.calls[tool] = append(s.calls[tool], req.Params.Arguments)
+			s.mu.Unlock()
+			var text string
+			switch tool {
+			case "alpha__profile":
+				text = `{"id":"u-12","labels":["east","west","south"]}`
+			case "beta__plan":
+				text = "display only"
+				result["structuredContent"] = map[string]any{"active": true, "id": "gold"}
+			case "beta__score":
+				text = `{"value":91}`
+			case "alpha__echo":
+				s.mu.Lock()
+				s.active++
+				if s.active > s.peak {
+					s.peak = s.active
+					if s.peak == 2 {
+						close(s.pair)
+					}
+				}
+				s.mu.Unlock()
+				select {
+				case <-s.pair:
+				case <-r.Context().Done():
+					return
+				}
+				s.mu.Lock()
+				s.active--
+				s.mu.Unlock()
+				text = "echo:" + req.Params.Arguments["label"]
+			}
+			result["content"] = []map[string]string{{"type": "text", "text": text}}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		if err := json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": result}); err != nil {
+			return
+		}
+	}))
+}
+
+func TestRunEvalsToolFeature(t *testing.T) {
+	suite := godog.TestSuite{Name: "run_evals_tool", Options: &godog.Options{Format: "pretty", Paths: []string{"../../features/run_evals_tool.feature"}, TestingT: t}, ScenarioInitializer: func(sc *godog.ScenarioContext) {
+		s := &evalScenario{calls: make(map[string][]map[string]string), pair: make(chan struct{})}
+		var a *Agent
+		sc.Step(`^an agent session with eval MCP servers "alpha" and "beta"$`, func() error {
+			cwd := t.TempDir()
+			st := &session.State{ID: "sess_eval", CWD: cwd, Mode: session.ModeAgent}
+			for name, names := range map[string][]string{"alpha": {"profile", "echo"}, "beta": {"plan", "score", "fallback"}} {
+				srv := s.server(name, names...)
+				t.Cleanup(srv.Close)
+				ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+				client, err := mcp.NewHTTPClient(ctx, name, srv.URL, nil, slog.Default())
+				cancel()
+				if err != nil {
+					return err
+				}
+				t.Cleanup(func() {
+					if err := client.Close(); err != nil {
+						t.Error(err)
+					}
+				})
+				st.AddSessionMCPClient(client)
+			}
+			cfg := &config.Config{Paths: config.Paths{Home: t.TempDir(), CWD: cwd}, Providers: []config.ProviderConfig{{Name: "fake", Type: "openai", APIKey: "test"}}, Models: []config.ModelEntry{{Model: "fake/model", MaxTokens: 200}}, Agent: config.Agent{Model: "fake/model"}}
+			a = NewAgent(cfg, st, resumePermissionSender{}, nil)
+			a.SetProviderFactory(func(llm.ProviderInput) (llm.Provider, error) { return &s.provider, nil })
+			return nil
+		})
+		sc.Step(`^a scripted model that runs the two-server eval workflow and then answers$`, func() error {
+			b, err := json.Marshal(map[string]string{"code": evalWorkflow})
+			if err != nil {
+				return err
+			}
+			s.provider.steps = []scriptStep{toolStep(llm.ToolCall{ID: "eval", Name: "run_evals_tool", InputJSON: string(b)}), answerStep("done")}
+			return nil
+		})
+		sc.Step(`^I run the agent prompt$`, func() error {
+			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+			defer cancel()
+			_, err := a.Run(ctx, []acp.ContentBlock{{Type: "text", Text: "summarize the scores"}})
+			return err
+		})
+		sc.Step(`^the model was offered the tool "run_evals_tool"$`, func() error {
+			if !s.provider.everOffered("run_evals_tool") {
+				return fmt.Errorf("missing eval definition")
+			}
+			return nil
+		})
+		sc.Step(`^the eval called the alpha and beta MCP tools with dependent arguments$`, func() error {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			plan, score := s.calls["beta__plan"], s.calls["beta__score"]
+			if len(s.calls["alpha__profile"]) != 1 || len(plan) != 1 || plan[0]["user"] != "u-12" || len(score) != 1 || score[0]["plan"] != "gold" {
+				return fmt.Errorf("unexpected calls: %v", s.calls)
+			}
+			return nil
+		})
+		sc.Step(`^the eval took the active branch and skipped the fallback tool$`, func() error {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			if len(s.calls["beta__fallback"]) != 0 {
+				return fmt.Errorf("unexpected fallback")
+			}
+			return nil
+		})
+		sc.Step(`^parallelMap reached concurrency 2 and never exceeded it$`, func() error {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			if s.peak != 2 || len(s.calls["alpha__echo"]) != 3 {
+				return fmt.Errorf("peak %d, calls %v", s.peak, s.calls)
+			}
+			return nil
+		})
+		sc.Step(`^the second model request carries only the final aggregate JSON for the eval call$`, func() error {
+			if len(s.provider.requests) < 2 {
+				return fmt.Errorf("no second request")
+			}
+			var results []string
+			for _, m := range s.provider.requests[1] {
+				if m.Role == llm.RoleTool {
+					results = append(results, m.ToolCallID+":"+m.Content)
+				}
+			}
+			if !slices.Equal(results, []string{`eval:{"score":91,"labels":["echo:east","echo:west","echo:south"]}`}) {
+				return fmt.Errorf("tool results: %v", results)
+			}
+			return nil
+		})
+		sc.Step(`^the model was asked exactly twice$`, func() error {
+			if s.provider.calls != 2 || !reflect.DeepEqual(s.provider.definitions[0], s.provider.definitions[1]) {
+				return fmt.Errorf("expected two requests with identical tool definitions, got %d calls", s.provider.calls)
+			}
+			return nil
+		})
+	}}
+	if suite.Run() != 0 {
+		t.Fatal("run_evals_tool feature failed")
+	}
+}

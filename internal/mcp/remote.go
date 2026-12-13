@@ -183,10 +183,13 @@ func (t *streamableHTTPTransport) Send(ctx context.Context, data []byte) error {
 		}()
 		return nil
 	default:
-		body, err := io.ReadAll(resp.Body)
+		body, err := io.ReadAll(io.LimitReader(resp.Body, transportMaxMessage+1))
 		_ = resp.Body.Close()
 		if err != nil {
 			return err
+		}
+		if len(body) > transportMaxMessage {
+			return fmt.Errorf("mcp: the response is longer than %d MiB", transportMaxMessage>>20)
 		}
 		if len(bytes.TrimSpace(body)) > 0 {
 			t.deliver(body)
@@ -308,6 +311,11 @@ type sseTransport struct {
 	cancel    context.CancelFunc
 	closed    chan struct{}
 	closeOnce sync.Once
+	// readErr is the error the event stream ended on - an event or a line
+	// over transportMaxMessage, a dead connection - recorded before msgs
+	// closes so pending calls report the cause; a deliberate Close leaves
+	// it nil.
+	readErr error
 }
 
 func newSSETransport(ctx context.Context, name, rawURL string, headers map[string]string) (*sseTransport, error) {
@@ -358,7 +366,7 @@ func newSSETransport(ctx context.Context, name, rawURL string, headers map[strin
 		// the stream dies fails pending calls fast instead of letting them
 		// hang until their ctx expires.
 		defer close(t.msgs)
-		_ = readSSE(resp.Body, func(event, data string) {
+		if err := readSSE(resp.Body, func(event, data string) {
 			if event == "endpoint" {
 				select {
 				case endpointCh <- data:
@@ -371,7 +379,15 @@ func newSSETransport(ctx context.Context, name, rawURL string, headers map[strin
 			case t.msgs <- []byte(data):
 			case <-t.closed:
 			}
-		})
+		}); err != nil {
+			// A stream that broke on its own is why pending calls are
+			// failing; a deliberate Close is not a failure.
+			select {
+			case <-t.closed:
+			default:
+				t.readErr = err
+			}
+		}
 	}()
 
 	select {
@@ -430,6 +446,10 @@ func (t *sseTransport) Send(ctx context.Context, data []byte) error {
 
 func (t *sseTransport) Messages() <-chan []byte { return t.msgs }
 
+// Err reports the error the event stream ended on, or nil when it ended
+// with the server or with Close.
+func (t *sseTransport) Err() error { return t.readErr }
+
 // Close ends the event stream. Closing twice is a no-op.
 func (t *sseTransport) Close() error {
 	t.closeOnce.Do(func() {
@@ -441,25 +461,21 @@ func (t *sseTransport) Close() error {
 
 // ---- SSE parsing ----
 
-// sseMaxLine bounds one line of an event stream. A server sends a JSON-RPC
-// message as one data line, and a tool result may carry 20 MiB of pictures
-// (maxToolImagesBytes), about 27 MiB once base64 encoded, with its text
-// beside them.
-const sseMaxLine = 32 << 20
-
 // readSSE parses a text/event-stream, invoking emit once per event with the
-// event name ("" for unnamed = "message" events) and the joined data payload.
+// event name ("" for unnamed = "message" events) and the joined data
+// payload. One line is bounded by the scanner, and the event it
+// accumulates into, by transportMaxMessage.
 func readSSE(r io.Reader, emit func(event, data string)) error {
 	scanner := bufio.NewScanner(r)
-	scanner.Buffer(make([]byte, 0, 64*1024), sseMaxLine)
+	scanner.Buffer(make([]byte, 0, 64*1024), transportMaxMessage)
 	event := ""
-	var dataLines []string
+	var payload strings.Builder
 	flush := func() {
-		if len(dataLines) > 0 {
-			emit(event, strings.Join(dataLines, "\n"))
+		if payload.Len() > 0 {
+			emit(event, strings.TrimSuffix(payload.String(), "\n"))
 		}
 		event = ""
-		dataLines = nil
+		payload.Reset()
 	}
 	for scanner.Scan() {
 		line := scanner.Text()
@@ -471,12 +487,19 @@ func readSSE(r io.Reader, emit func(event, data string)) error {
 		case strings.HasPrefix(line, "event:"):
 			event = strings.TrimSpace(strings.TrimPrefix(line, "event:"))
 		case strings.HasPrefix(line, "data:"):
-			dataLines = append(dataLines, strings.TrimPrefix(strings.TrimPrefix(line, "data:"), " "))
+			data := strings.TrimPrefix(strings.TrimPrefix(line, "data:"), " ")
+			if payload.Len()+len(data)+1 > transportMaxMessage {
+				return fmt.Errorf("an event of the stream is longer than %d MiB", transportMaxMessage>>20)
+			}
+			payload.WriteString(data)
+			payload.WriteByte('\n')
 		}
 	}
-	flush()
+	if scanner.Err() == nil {
+		flush()
+	}
 	if errors.Is(scanner.Err(), bufio.ErrTooLong) {
-		return fmt.Errorf("a line of the event stream is longer than %d MiB", sseMaxLine>>20)
+		return fmt.Errorf("a line of the event stream is longer than %d MiB", transportMaxMessage>>20)
 	}
 	return scanner.Err()
 }

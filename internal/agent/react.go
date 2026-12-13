@@ -3066,6 +3066,13 @@ func (a *Agent) executeToolCall(ctx context.Context, tc llm.ToolCall, env *tools
 			}
 			defer func() { env.RecordFileObservation = previous }()
 		}
+		if tc.Name == tools.ToolRunEvals {
+			// Extension grants do not delegate the session's tool set.
+			if stack, _ := ctx.Value(extensionToolCallStackKey{}).([]string); len(stack) == 0 {
+				env.RunEvals = a.evalRunner(mode, env)
+				defer func() { env.RunEvals = nil }()
+			}
+		}
 		result, execErr = a.registry.Execute(ctx, tc.Name, tc.InputJSON, env)
 		answered()
 		if tc.Name == "question" {
