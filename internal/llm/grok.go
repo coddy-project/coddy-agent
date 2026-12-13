@@ -115,6 +115,12 @@ func (t *grokRT) version() (string, error) {
 }
 
 func (t *grokRT) RoundTrip(req *http.Request) (*http.Response, error) {
+	// A redirect re-enters RoundTrip on the next hop. Go strips Authorization
+	// on a cross-host hop, then this tripper would put it back. Attach it only
+	// when this request's host is the configured base.
+	if !grokHopAllowed(req, t.baseURL) {
+		return nil, errors.New("grok: refused to send credentials to another host")
+	}
 	ver, err := t.version()
 	if err != nil {
 		return nil, err
@@ -142,6 +148,17 @@ func (t *grokRT) RoundTrip(req *http.Request) (*http.Response, error) {
 	return base.RoundTrip(cloned)
 }
 
+func grokHopAllowed(req *http.Request, base string) bool {
+	if req == nil || req.URL == nil {
+		return false
+	}
+	u, err := url.Parse(strings.TrimSpace(base))
+	if err != nil || u.Hostname() == "" {
+		return false
+	}
+	return strings.EqualFold(req.URL.Hostname(), u.Hostname())
+}
+
 func withGrokClient(hc *http.Client, explicitKey, base string) *http.Client {
 	if hc == nil {
 		hc = &http.Client{}
@@ -150,18 +167,30 @@ func withGrokClient(hc *http.Client, explicitKey, base string) *http.Client {
 	if rt == nil {
 		rt = http.DefaultTransport
 	}
+	prev := hc.CheckRedirect
 	clone := *hc
+	clone.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if len(via) == 0 || req == nil || req.URL == nil || via[0] == nil || via[0].URL == nil ||
+			!strings.EqualFold(req.URL.Hostname(), via[0].URL.Hostname()) {
+			return http.ErrUseLastResponse
+		}
+		if len(via) >= 10 {
+			return errors.New("grok: stopped after 10 redirects")
+		}
+		if prev != nil {
+			return prev(req, via)
+		}
+		return nil
+	}
 	clone.Transport = &grokRT{
 		base:     rt,
 		key:      strings.TrimSpace(explicitKey),
 		baseURL:  base,
 		authPath: grokAuthPath(),
 		refresh: &http.Client{
-			Transport: rt,
-			Timeout:   30 * time.Second,
-			CheckRedirect: func(*http.Request, []*http.Request) error {
-				return http.ErrUseLastResponse
-			},
+			Transport:     rt,
+			Timeout:       30 * time.Second,
+			CheckRedirect: refuseRedirect,
 		},
 	}
 	return &clone

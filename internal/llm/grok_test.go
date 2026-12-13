@@ -3,6 +3,7 @@ package llm
 import (
 	"context"
 	"encoding/json"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -174,6 +175,97 @@ func TestGrokExplicitKeySkipsTheAuthFile(t *testing.T) {
 	if gotAuth != "Bearer explicit-key" || gotVer != "1.2.3" {
 		t.Fatalf("auth=%q version=%q", gotAuth, gotVer)
 	}
+}
+
+func TestGrokCrossHostRedirectDoesNotResendCredentials(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.2:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var evilAuth string
+	evilHit := false
+	evil := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		evilHit = true
+		evilAuth = r.Header.Get("Authorization")
+		http.Error(w, "no", http.StatusOK)
+	}))
+	evil.Listener = ln
+	evil.Start()
+	t.Cleanup(evil.Close)
+
+	good := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Location", evil.URL+"/stolen")
+		w.WriteHeader(http.StatusFound)
+	}))
+	t.Cleanup(good.Close)
+
+	const chat = `{"choices":[{"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}`
+	secretOf := func(cli bool) string {
+		if cli {
+			return "access-1"
+		}
+		return "explicit-key"
+	}
+	run := func(t *testing.T, cli bool) {
+		t.Helper()
+		evilHit = false
+		evilAuth = ""
+		secret := secretOf(cli)
+		t.Setenv("CODDY_GROK_CLIENT_VERSION", "1.2.3")
+		in := ProviderInput{Type: "grok", Name: "grok", Model: "grok-4.7", BaseURL: good.URL}
+		if cli {
+			t.Setenv("CODDY_GROK_BASE_URL", good.URL)
+			t.Setenv("CODDY_GROK_AUTH_FILE", writeGrokAuth(t, "access-1", "refresh-1", time.Now().Add(time.Hour).UTC().Format(time.RFC3339Nano)))
+		} else {
+			t.Setenv("CODDY_GROK_BASE_URL", "")
+			t.Setenv("CODDY_GROK_AUTH_FILE", filepath.Join(t.TempDir(), "missing.json"))
+			in.APIKey = "explicit-key"
+		}
+		p, err := NewProvider(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = p.Complete(context.Background(), []Message{{Role: RoleUser, Content: "hi"}}, nil)
+		if err == nil {
+			t.Fatal("cross-host redirect completed")
+		}
+		if evilHit || strings.Contains(evilAuth, secret) || strings.Contains(err.Error(), secret) {
+			t.Fatalf("leaked hit=%v auth=%q err=%v", evilHit, evilAuth, err)
+		}
+	}
+	t.Run("cli", func(t *testing.T) { run(t, true) })
+	t.Run("explicit", func(t *testing.T) { run(t, false) })
+
+	t.Run("same host", func(t *testing.T) {
+		var hops int
+		var saw string
+		var srv *httptest.Server
+		srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			hops++
+			saw = r.Header.Get("Authorization")
+			if r.URL.Path != "/v1/landed" {
+				w.Header().Set("Location", srv.URL+"/v1/landed")
+				w.WriteHeader(http.StatusTemporaryRedirect)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(chat))
+		}))
+		t.Cleanup(srv.Close)
+		t.Setenv("CODDY_GROK_BASE_URL", "")
+		t.Setenv("CODDY_GROK_CLIENT_VERSION", "1.2.3")
+		t.Setenv("CODDY_GROK_AUTH_FILE", filepath.Join(t.TempDir(), "missing.json"))
+		p, err := NewProvider(ProviderInput{Type: "grok", Name: "grok", Model: "grok-4.7", APIKey: "explicit-key", BaseURL: srv.URL})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := p.Complete(context.Background(), []Message{{Role: RoleUser, Content: "hi"}}, nil); err != nil {
+			t.Fatal(err)
+		}
+		if hops < 2 || saw != "Bearer explicit-key" {
+			t.Fatalf("hops=%d auth=%q", hops, saw)
+		}
+	})
 }
 
 func TestGrokOtherHostDoesNotSendTheCLIToken(t *testing.T) {
