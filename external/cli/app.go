@@ -1031,6 +1031,7 @@ func (a *App) submitPrompt(text string) {
 		Prompt:     []acp.ContentBlock{{Type: "text", Text: text}},
 		ImageParts: a.imagePartsFor(text),
 	}, &session.PromptRunOpts{
+		AutoDescribe:     true,
 		StatisticsSource: "console",
 		Lang:             docs.TurnLangFromEnv(os.Getenv),
 	}, nil)

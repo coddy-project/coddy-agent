@@ -51,8 +51,9 @@ type Manager struct {
 	goalChainRetry goalChainRetry
 	log            *slog.Logger
 	// defaultCWD is used when session/new passes an empty cwd (from CLI default or os.Getwd).
-	defaultCWD string
-	store      *FileStore
+	defaultCWD    string
+	store         *FileStore
+	consoleFiling consoleFilingWorkers
 
 	// mentionSessions keeps the session listing "@session:" completion reads
 	// (mention_search.go).
@@ -890,6 +891,7 @@ func (m *Manager) newSession(ctx context.Context, params acp.SessionNewParams, p
 	if err != nil {
 		return nil, err
 	}
+	state.filingFresh = true
 	// The extra workspace roots a client names on session/new are the
 	// session's from the start; a request that names none has none.
 	state.SetAdditionalDirectoriesWithoutPersist(params.AdditionalDirectories)
@@ -1593,6 +1595,8 @@ func (r *TurnRestriction) Allows(name string) bool {
 // turn lock themselves - streaming ones before committing SSE headers, non-streaming ones
 // before opening a relay for watchers.
 type PromptRunOpts struct {
+	// AutoDescribe opts an interactive console prompt into first-prompt naming.
+	AutoDescribe bool
 	// NonUserPrompt marks an autonomous prompt for request diagnostics. It
 	// does not change settings handling or admission.
 	NonUserPrompt bool
@@ -2073,6 +2077,12 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 			} else {
 				defer state.EndTurnSettings()
 			}
+		}
+	}
+	if operatorTurn && (opts == nil || !opts.NonUserPrompt) {
+		text := strings.TrimSpace(contentBlocksToPlainText(params.Prompt))
+		if text != "" || len(params.ImageParts) != 0 || filingHasNonTextContent(params.Prompt) {
+			m.startConsoleFiling(state, text, opts != nil && opts.AutoDescribe)
 		}
 	}
 	requestKind := llm.RequestTurnAuxiliary

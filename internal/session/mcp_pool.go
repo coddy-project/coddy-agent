@@ -82,6 +82,7 @@ func (m *Manager) syncGlobalMCPServers() {
 // process on its way out: the sessions keep their leases, and the calls they
 // make through them fail from then on.
 func (m *Manager) CloseMCP() {
+	m.consoleFiling.close()
 	m.mcpWatchMu.Lock()
 	if m.mcpWatchStop != nil {
 		m.mcpWatchStop()

@@ -1261,7 +1261,6 @@ func (f *FileStore) Save(state *State) error {
 	}
 
 	msgs, msgRev, msgEditRev, stateID, rewriteID := state.MessagesForPersist()
-	title := state.ConversationTitleFromMessages(msgs)
 
 	var prevMeta SessionMeta
 	metaExisted := false
@@ -1269,6 +1268,8 @@ func (f *FileStore) Save(state *State) error {
 		metaExisted = true
 		_ = json.Unmarshal(prevMetaBytes, &prevMeta)
 	}
+	state.reconcileConsoleFiling(prevMeta, metaExisted, statMeta(dir))
+	title := state.ConversationTitleFromMessages(msgs)
 
 	newActivitySeq := state.GetActivitySeq()
 	newReadSeq := state.GetReadActivitySeq()
