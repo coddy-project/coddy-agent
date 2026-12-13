@@ -852,6 +852,7 @@ The host runs the turn without the Telnet path's 30-second limit and sends the r
 | `channel.step` | With `features.steps`, a normalized tool call: `turn_id`, `key`, optional `message_key`, and `step{tool_call_id,name,kind,title,status,text,seq,started_at,finished_at}`. Answers with `message_key`. |
 | `channel.typing` | `conversation` and `active`, without creating a message. |
 | `channel.ask` | An interactive permission or question with `kind`, `ask_id`, `text`, `options`, optional `custom`, `multiple` and `timeout_ms`. The host answers `channel.answer` when the user chooses or writes an answer. |
+| `channel.command` | With `features.commands` and the `channels.commands` scope, runs a built-in or contributed command with `peer` and `message{key,name,arguments}`. Answers with `kind`, `text`, optional `session_id`, and `options` for a menu. |
 | `channel.measure` | With `features.measure`, receives `text` and `format` and answers with `units`, the UTF-16 length after the backend rendered the text. Without it the host measures the source text itself. |
 | `channel.health` | Before a service start, answers `{"ok":true}`. As a host call during `channel.serve`, reports the host's `queue`, `inbox`, `last_delivery_at` and `errors`. |
 
@@ -867,6 +868,7 @@ The host runs the turn without the Telnet path's 30-second limit and sends the r
 | `questions_surface` | Structured questions, together with `features.cards`. Without either switch, `RequestQuestion` reports that the channel does not support them. |
 | `features.edit` | `channel.edit`; a channel without it cannot edit accepted messages. |
 | `features.steps` | Structured tool-call progress through `channel.step`. |
+| `features.commands` | Built-in and contributed commands through `channel.command`. |
 | `features.stream` | Intermediate assistant text before the final answer. |
 | `features.reasoning` | Reasoning chunks through the assistant stream. Requires `features.stream` too. |
 | `features.typing` | `channel.typing`; no typing indicator is requested without it. |
@@ -877,7 +879,7 @@ A missing capability combination leaves a warning in the Coddy log with the chan
 ```json
 {
   "driver": "messenger",
-  "features": {"files": true, "cards": true, "steps": true, "stream": true, "reasoning": true, "edit": true, "typing": true, "measure": true},
+  "features": {"files": true, "cards": true, "steps": true, "commands": true, "stream": true, "reasoning": true, "edit": true, "typing": true, "measure": true},
   "permissions_surface": true,
   "questions_surface": true,
   "ask_timeout_ms": 300000
@@ -912,9 +914,33 @@ The host cuts an answer to the measured limit, writes no faster than the declare
 
 With `features.stream`, ordinary assistant text is buffered by `MessageID` and delivered through `channel.send` after a tool boundary, a 700 ms quiet interval or the end of the turn. The final answer contains only text not already delivered. `features.reasoning` additionally allows `ContentTypeReasoning`; it is sent with the `reasoning` format so the adapter can mark it, and it never silently appears in the final answer. A channel without `edit` can use append-only steps and stream messages.
 
+### Commands and session rebinding
+
+`channel.command` is the host-call counterpart of backend `command.run`. Built-in `/clear`, `/resume`, `/context`, `/model`, `/mcp` and `/goal` use the session manager directly, while settings commands continue through the existing parser and turn pipeline. `/stop` stays on the adapter's immediate path. A result with `kind:"options"` and `name:"model"` or `name:"resume"` describes a menu: the adapter renders the options, returns the selection through another `channel.command`, and applies no command twice for the same callback.
+
+`/clear` binds a new session without deleting the old one. `/resume [id/title]` lists or searches sessions and rebinds the conversation to an existing one; history is not moved. The mapping `conversation → session_id` persists in `<home>/extension-data/<extension>/channel-<channel>-sessions.json`. Switching is refused while the channel has an active turn.
+
+Access is decided by the host in `extensions.channels`, not by `Peer.is_admin`:
+
+```yaml
+extensions:
+  channels:
+    max-messenger/main:
+      admins: ["19527334"]
+      default_access: allow
+      chats:
+        "-82335173335206":
+          access: allow
+          workspace: /srv/coddy/group
+```
+
+`default_access: deny` requires an explicit allowed chat (or an administrator in a direct conversation). `/model`, `/mcp`, `/resume` and `/clear` additionally require an administrator id. `workspace` must be absolute and overrides the channel's workspace promise for that group.
+
+`contributes.commands` supplies custom commands through the same dispatcher. `message` becomes a local answer, `prompt` runs a normal session turn through the existing send boundary, and `mode` changes the session mode. Contributed commands cannot replace built-ins and remain subject to their manifest scopes.
+
 For mirroring, the channel remembers its session-to-chat binding and sends final answers started in the web UI or another surface once, after a short settling window, with its own idempotent key. `coddy serve --daemon` runs every channel under the existing dispatcher; `status`, `stop` and `restart` manage it, and the Linux systemd and Windows Service integrations use the same subsystem.
 
-The reusable Go SDK lives in `sdk/messenger`; independent example packages for MAX, Yandex Messenger, VK Teams, Viber, eXpress (Bot API and BotX), `express-botx` and Bitrix24 live in the companion [`coddy-extentions`](https://github.com/coddy-project/coddy-extentions/tree/main/messenger-extensions) repository. Their adapters are separate WASM packages: adding or updating a messenger does not require a Coddy core change.
+The reusable Go SDK lives in `sdk/messenger`; independent example packages for MAX, Yandex Messenger, VK Teams, Viber, eXpress (Bot API and BotX), `express-botx`, Bitrix24 and the custom `command-example` live in the companion [`coddy-extentions`](https://github.com/coddy-project/coddy-extentions/tree/main/messenger-extensions) repository. Their adapters are separate WASM packages: adding or updating a messenger does not require a Coddy core change.
 
 ### Scopes of API 3
 

@@ -21,10 +21,11 @@ const LatestAPI = 3
 // version, and the capabilities of API 3 - a long-lived channel service, bodies
 // kept outside the guest's memory - were not among them.
 var v3Scopes = map[string]bool{
-	"channels.serve":   true,
-	"channels.deliver": true,
-	"blobs":            true,
-	"crypto.hmac":      true,
+	"channels.serve":    true,
+	"channels.deliver":  true,
+	"channels.commands": true,
+	"blobs":             true,
+	"crypto.hmac":       true,
 }
 
 var secretEnvPattern = regexp.MustCompile(`^[A-Z][A-Z0-9_]{0,63}$`)

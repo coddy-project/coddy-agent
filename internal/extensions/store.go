@@ -70,6 +70,7 @@ var knownScopes = map[string]bool{
 	"messages.transform":    true,
 	"channels.serve":        true,
 	"channels.deliver":      true,
+	"channels.commands":     true,
 	"blobs":                 true,
 	"crypto.hmac":           true,
 }

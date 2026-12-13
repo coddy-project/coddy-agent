@@ -72,7 +72,7 @@ func (h *LocalHost) Call(ctx context.Context, request HostRequest) (json.RawMess
 		return h.timeSleep(ctx, request.Data)
 	case "blob.create", "blob.write", "blob.read", "blob.stat", "blob.release", "blob.publish":
 		return h.blobCall(request)
-	case "channel.deliver", "channel.answer", "channel.health", "channel.stop":
+	case "channel.deliver", "channel.answer", "channel.health", "channel.stop", "channel.command":
 		return ChannelHostBrokerForHome(h.Home).Call(ctx, request)
 	case "crypto.hmac":
 		return h.cryptoHMAC(ctx, request)

@@ -502,6 +502,7 @@ Operator-approved extension ZIP packages installed on startup. A package is inst
 | `extensions.packages` | list of objects |  | Extension ZIP paths, relative to the configuration file or absolute. Each package is enabled by default; set enabled to false to install without enabling. |
 | `extensions.packages[].path` | string |  | Extension ZIP path. |
 | `extensions.packages[].enabled` | boolean or null |  | Whether the package is enabled after installation; omitted means true. |
+| `extensions.channels` | map of objects |  | Host-side access policies for extension messenger channels, keyed by extension/channel id. |
 
 ### `metrics`
 

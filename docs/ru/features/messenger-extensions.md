@@ -16,6 +16,7 @@
 | `express` | Подписанный callback Bot API на `POST /coddy/channels/express/main/webhook` | Прямой запрос токена BotX и `notifications/direct` |
 | `express-botx` | Без polling; для прямого callback Bot API используется `express` | `/healthz` и `/api/v1/send` сервиса `lavr/express-botx` |
 | `bitrix24` | `imbot.v2.Event.get` в режиме `fetch` с сохранённым offset | `Chat.Message.send` и `File.upload` |
+| `command-example` | Нет обмена с платформой | Пользовательские `command-example-echo` (локальный ответ) и `command-example-prompt` (обычный ход) |
 
 Варианты eXpress оформлены отдельными пакетами: `express` реализует подписанный callback Bot API и прямые вызовы BotX, а `express-botx` делегирует исходящую доставку отдельному HTTP-сервису `lavr/express-botx`.
 
@@ -27,7 +28,7 @@
 PYTHON=python messenger-extensions/build.sh
 ```
 
-Скрипт создаёт семь ZIP-файлов в `build/messenger-extensions/`. В каждом лежат собственные `manifest.json` и `backend.wasm`, поэтому платформу можно устанавливать, включать, обновлять и удалять независимо. Пакет занимает до 32 МиБ в архиве и до 64 МиБ в развёрнутом виде.
+Скрипт создаёт восемь ZIP-файлов в `build/messenger-extensions/`. В каждом лежат собственные `manifest.json` и `backend.wasm`, поэтому платформу можно устанавливать, включать, обновлять и удалять независимо. Пакет занимает до 32 МиБ в архиве и до 64 МиБ в развёрнутом виде.
 
 Объявите пакеты в `config.yaml`:
 
@@ -38,6 +39,7 @@ extensions:
     - path: ../build/messenger-extensions/yandex.zip
     - path: ../build/messenger-extensions/viber.zip
     - path: ../build/messenger-extensions/bitrix24.zip
+    - path: ../build/messenger-extensions/command-example.zip
 ```
 
 Пути относительные к файлу конфигурации. Пакеты включены по умолчанию; `enabled: false` устанавливает выключенный пакет. Существующий другой digest никогда не заменяется автоматически. После изменения списка перезапустите `coddy serve`. Агент может создать пакет и зарегистрировать его обычной транзакцией конфигурации, которая одобряет только точный установленный digest. Тот же список редактируется в **"Настройки → Расширения"**, рядом с каталогом установленных пакетов:
@@ -63,6 +65,14 @@ extensions:
 
 Дальнейшая работа отслеживается в [#840](https://github.com/coddy-project/coddy-agent/issues/840) (политики доступа), [#843](https://github.com/coddy-project/coddy-agent/issues/843) (настройки показа по чатам), [#841](https://github.com/coddy-project/coddy-agent/issues/841) (перепривязка беседы) и [#842](https://github.com/coddy-project/coddy-agent/issues/842) (уведомления планировщика и фоновых задач).
 
+## Команды и перепривязка беседы
+
+При `features.commands` и области `channels.commands` операция `channel.command` запускает `/clear`, `/resume`, `/context`, `/model`, `/mcp`, `/goal`, settings-команды и `contributes.commands` через общий менеджер сессий. `kind:"options"` описывает меню с именем команды `name` и идентификаторами вариантов; адаптер возвращает выбор через следующий `channel.command`. Обычные ответы используют общую очередь outbox.
+
+`/clear` создаёт новую сессию, не удаляя старую. `/resume` привязывает разговор к существующей сессии, не перенося историю. Отображение сохраняется в `channel-<channel>-sessions.json`, а переключение запрещено во время активного хода. `/model`, `/mcp`, `/resume` и `/clear` требуют администратора из политики `extensions.channels` на стороне хоста; там же настраиваются доступ к чатам и абсолютные рабочие папки групп.
+
+Пользовательские команды задаются через `contributes.commands`: `message` отвечает локально, `prompt` запускает обычный ход, а `mode` меняет режим сессии. MAX рисует выбор модели и беседы inline-кнопками.
+
 ## Публичные webhooks и файловые API
 
 `webhook` объявляет общий алгоритм `hmac-sha256` или `jwt-hs256`, заголовок и секретную переменную. Хост проверяет запрос до вызова гостя. `GET /coddy/extensions/<id>/blobs/<token>` отдаёт кратковременную публичную ссылку на blob из `blob.publish`; срок действия токена ограничен, а файл остаётся доступным платформе в это время. Viber использует такие ссылки для вложений.
@@ -86,4 +96,4 @@ coddy serve stop
 
 Используйте `sdk/messenger`. Реализуйте `Serve` и `Send`; добавьте `SendFile`, `Webhook`, `Health`, `Edit`, `Typing`, `Ask` или `Measure` только если платформа их поддерживает. В SDK нет эндпоинтов платформ. Новый адаптер не требует изменений ядра: поместите его рядом с манифестом v3 и соберите той же командой, что и примеры. Контракты и тесты в сопутствующем репозитории [`messenger-extensions`](https://github.com/coddy-project/coddy-extentions/tree/main/messenger-extensions) показывают polling, подписанные callbacks, обновление токена, multipart-загрузку, JSON-бlobs, идемпотентность и скачивание файлов.
 
-<!-- docsgen:source sha256=ec6134217d9eb80e -->
+<!-- docsgen:source sha256=0eceb02d50171d11 -->

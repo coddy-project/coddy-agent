@@ -24,6 +24,30 @@
               "enabled": { "type": ["boolean", "null"], "description": "Whether the package is enabled after installation; omitted means true." }
             }
           }
+        },
+        "channels": {
+          "type": "object",
+          "description": "Host-side access policies for extension messenger channels, keyed by extension/channel id.",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "admins": { "type": "array", "items": { "type": "string" }, "description": "Platform user ids allowed to change models, sessions and MCP settings." },
+              "default_access": { "type": "string", "enum": ["allow", "deny"], "description": "allow lets everyone chat, deny requires an explicit chat entry. Empty keeps allow for compatibility." },
+              "chats": {
+                "type": "object",
+                "description": "Access and workspace overrides for a specific group chat id.",
+                "additionalProperties": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "access": { "type": "string", "enum": ["allow", "deny"], "description": "allow or deny; empty inherits the channel default." },
+                    "workspace": { "type": "string", "description": "Absolute workspace path for this group." }
+                  }
+                }
+              }
+            }
+          }
         }
       }
     },

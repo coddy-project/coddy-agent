@@ -853,6 +853,7 @@ Backend передаёт входящее сообщение вызовом хо
 | `channel.step` | При `features.steps` нормализованный вызов инструмента: `turn_id`, `key`, необязательный `message_key` и `step{tool_call_id,name,kind,title,status,text,seq,started_at,finished_at}`. Ответ содержит `message_key`. |
 | `channel.typing` | `conversation` и `active`, без создания сообщения. |
 | `channel.ask` | Интерактивное разрешение или вопрос с `kind`, `ask_id`, `text`, `options`, необязательными `custom`, `multiple` и `timeout_ms`. Хост отвечает вызовом `channel.answer`, когда пользователь выбирает вариант или пишет свой ответ. |
+| `channel.command` | При `features.commands` и области `channels.commands` запускает встроенную или пользовательскую команду с `peer` и `message{key,name,arguments}`. Ответ содержит `kind`, `text`, необязательный `session_id` и `options` для меню. |
 | `channel.measure` | При `features.measure` получает `text` и `format`, отвечает полем `units` - длиной в единицах UTF-16 после рендеринга текста backend. Без этого признака хост измеряет исходный текст сам. |
 | `channel.health` | Перед запуском службы отвечает `{"ok":true}`. Во время `channel.serve` как вызов хоста сообщает `queue`, `inbox`, `last_delivery_at` и `errors` на стороне хоста. |
 
@@ -868,6 +869,7 @@ Backend передаёт входящее сообщение вызовом хо
 | `questions_surface` | Структурные вопросы вместе с `features.cards`. Без любого из этих включений `RequestQuestion` сообщает, что канал их не поддерживает. |
 | `features.edit` | `channel.edit`; без этого признака канал не может изменять принятые сообщения. |
 | `features.steps` | Структурированный прогресс вызовов через `channel.step`. |
+| `features.commands` | Встроенные и пользовательские команды через `channel.command`. |
 | `features.stream` | Промежуточный текст ассистента до финального ответа. |
 | `features.reasoning` | Блоки reasoning в потоке ассистента. Требует также `features.stream`. |
 | `features.typing` | `channel.typing`; без этого признака индикатор набора текста не вызывается. |
@@ -878,7 +880,7 @@ Backend передаёт входящее сообщение вызовом хо
 ```json
 {
   "driver": "messenger",
-  "features": {"files": true, "cards": true, "steps": true, "stream": true, "reasoning": true, "edit": true, "typing": true, "measure": true},
+  "features": {"files": true, "cards": true, "steps": true, "commands": true, "stream": true, "reasoning": true, "edit": true, "typing": true, "measure": true},
   "permissions_surface": true,
   "questions_surface": true,
   "ask_timeout_ms": 300000
@@ -913,9 +915,33 @@ Backend передаёт входящее сообщение вызовом хо
 
 При `features.stream` обычный текст ассистента накапливается по `MessageID` и отправляется через `channel.send` после границы вызова, 700 мс тишины или конца хода. Финальный ответ содержит только текст, который ещё не был доставлен. `features.reasoning` дополнительно пропускает `ContentTypeReasoning` с форматом `reasoning`, чтобы адаптер мог его обозначить; в финальный ответ такие блоки сами по себе не попадают. Канал без `edit` может использовать шаги и поток только добавлением сообщений.
 
+### Команды и перепривязка беседы
+
+`channel.command` является вызовом хоста, дополняющим backend-операцию `command.run`. Встроенные `/clear`, `/resume`, `/context`, `/model`, `/mcp` и `/goal` используют менеджер сессий напрямую, а settings-команды продолжают работать через существующий parser и turn pipeline. `/stop` остаётся на непосредственном пути адаптера. Результат с `kind:"options"` и `name:"model"` или `name:"resume"` описывает меню: адаптер рисует варианты, возвращает выбор через следующий `channel.command`, и один callback не применяет команду дважды.
+
+`/clear` привязывает новую сессию, не удаляя старую. `/resume [id/title]` перечисляет или ищет беседы и привязывает разговор к существующей, не перенося историю. Отображение `conversation → session_id` сохраняется в `<home>/extension-data/<extension>/channel-<channel>-sessions.json`. Переключение запрещено во время активного хода.
+
+Доступ определяется хостом в `extensions.channels`, а не полем `Peer.is_admin`:
+
+```yaml
+extensions:
+  channels:
+    max-messenger/main:
+      admins: ["19527334"]
+      default_access: allow
+      chats:
+        "-82335173335206":
+          access: allow
+          workspace: /srv/coddy/group
+```
+
+`default_access: deny` требует явно разрешённый чат (или администратора в личном диалоге). `/model`, `/mcp`, `/resume` и `/clear` дополнительно требуют идентификатор администратора. `workspace` должен быть абсолютным и переопределяет обещание рабочей папки канала для этой группы.
+
+`contributes.commands` предоставляет пользовательские команды через тот же dispatcher. `message` становится локальным ответом, `prompt` запускает обычный ход через существующий send boundary, а `mode` меняет режим сессии. Пользовательские команды не заменяют встроенные и подчиняются областям манифеста.
+
 Зеркало запоминает связь сессии с чатом и отправляет финальные ответы, начатые в веб-интерфейсе или другой поверхности, один раз после короткой паузы с отдельным идемпотентным ключом. `coddy serve --daemon` запускает все каналы под существующим диспетчером; `status`, `stop` и `restart` управляют им, а интеграции systemd в Linux и Windows Service используют ту же подсистему.
 
-Переиспользуемый Go SDK находится в `sdk/messenger`; независимые примеры пакетов для MAX, Yandex Messenger, VK Teams, Viber, eXpress (Bot API и BotX), `express-botx` и Bitrix24 находятся в сопутствующем репозитории [`coddy-extentions`](https://github.com/coddy-project/coddy-extentions/tree/main/messenger-extensions). Их адаптеры - отдельные WASM-пакеты: добавление или обновление мессенджера не требует изменения ядра Coddy.
+Переиспользуемый Go SDK находится в `sdk/messenger`; независимые примеры пакетов для MAX, Yandex Messenger, VK Teams, Viber, eXpress (Bot API и BotX), `express-botx`, Bitrix24 и пример `command-example` находятся в сопутствующем репозитории [`coddy-extentions`](https://github.com/coddy-project/coddy-extentions/tree/main/messenger-extensions). Их адаптеры - отдельные WASM-пакеты: добавление или обновление мессенджера не требует изменения ядра Coddy.
 
 ### Разрешения API 3
 
@@ -1032,4 +1058,4 @@ Backend передаёт входящее сообщение вызовом хо
 - одновременно открыта одна панель, какому бы расширению она ни принадлежала;
 - якорный блок - пустой `div`, который приложение держит в именованном месте и монтирует, только пока открыт его интерфейс; в остальное время `ui.anchor(name)` возвращает `null`, а `ui.onAnchor` - способ дождаться блока.
 
-<!-- docsgen:source sha256=e7d430ea24a626cc -->
+<!-- docsgen:source sha256=f1b663c26fcaac1a -->

@@ -597,6 +597,7 @@ func ConfigToJSONDTO(c *Config) *ConfigJSON {
 	}
 	out := &ConfigJSON{}
 	out.Extensions.Packages = cloneExtensionPackages(c.Extensions.Packages)
+	out.Extensions.Channels = cloneExtensionChannels(c.Extensions.Channels)
 	out.ExtensionValues = cloneExtensionValues(c.ExtensionValues)
 	for _, p := range c.Providers {
 		pj := ProviderJSON(p)
@@ -873,6 +874,7 @@ func ConfigToJSONDTO(c *Config) *ConfigJSON {
 func JSONDTOToConfig(j *ConfigJSON, paths Paths) *Config {
 	cfg := &Config{Paths: paths}
 	cfg.Extensions.Packages = cloneExtensionPackages(j.Extensions.Packages)
+	cfg.Extensions.Channels = cloneExtensionChannels(j.Extensions.Channels)
 	if j == nil {
 		return cfg
 	}
@@ -1333,6 +1335,7 @@ func preserveSwarmSecrets(next, current *SwarmConfig) {
 func escapeYAMLSecrets(cfg *Config) *Config {
 	out := *cfg
 	out.Extensions.Packages = cloneExtensionPackages(cfg.Extensions.Packages)
+	out.Extensions.Channels = cloneExtensionChannels(cfg.Extensions.Channels)
 	out.Compaction.Instructions = escapeYAMLDollar(cfg.Compaction.Instructions)
 	// Extension variables are literal values written by the SDK. Copy the maps
 	// before escaping dollars so a save cannot mutate the live configuration.

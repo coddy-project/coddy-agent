@@ -156,6 +156,7 @@ type RunnerOptions struct {
 // Runner owns the live service and the host calls of one messenger channel.
 type Runner struct {
 	name           string
+	entry          extensions.Entry
 	platform       Platform
 	baseHost       extensions.Host
 	conversation   Conversation
@@ -226,6 +227,7 @@ func NewRunner(options RunnerOptions) (*Runner, error) {
 	}
 	return &Runner{
 		name:     options.Entry.ID + "/" + options.Channel.ID,
+		entry:    options.Entry,
 		platform: options.Platform, baseHost: options.BaseHost, conversation: options.Conversation,
 		outbox: options.Outbox, steps: options.StepStore, blobs: options.Blobs, fileErrorText: options.Channel.Settings["file_error_template"], newService: options.NewService, ready: options.Ready, log: options.Log,
 		sender: NewSender(options.Platform, options.Channel), channelTimeout: options.Channel.AskTimeoutMS,
@@ -323,6 +325,16 @@ func (r *Runner) host() extensions.Host {
 				return nil, err
 			}
 			return json.Marshal(map[string]any{"ok": true, "applied": applied})
+		case "channel.command":
+			var command CommandRequest
+			if err := json.Unmarshal(request.Data, &command); err != nil {
+				return nil, &extensions.HostCallError{Code: "invalid_request", Message: "channel.command needs a JSON command"}
+			}
+			result, err := r.Command(ctx, command)
+			if err != nil {
+				return nil, err
+			}
+			return json.Marshal(result)
 		case "channel.stop":
 			var delivery Delivery
 			if err := json.Unmarshal(request.Data, &delivery); err != nil || delivery.Channel != r.name {

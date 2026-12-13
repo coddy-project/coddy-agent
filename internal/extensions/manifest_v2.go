@@ -144,6 +144,8 @@ type ChannelFeatures struct {
 	Cards bool `json:"cards,omitempty"`
 	// Steps is structured tool-call progress through channel.step.
 	Steps bool `json:"steps,omitempty"`
+	// Commands is dispatching built-in and contributed channel commands.
+	Commands bool `json:"commands,omitempty"`
 	// Stream is intermediate assistant text before the final answer.
 	Stream bool `json:"stream,omitempty"`
 	// Reasoning allows reasoning chunks through the assistant stream.

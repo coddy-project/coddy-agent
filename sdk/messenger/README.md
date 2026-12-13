@@ -14,6 +14,7 @@
 | `questions_surface` | Structured question cards. Requires `features.cards` too. |
 | `features.edit` | `channel.edit`. |
 | `features.steps` | Structured tool-call states through `channel.step`. |
+| `features.commands` | Built-in and contributed commands through `channel.command`. |
 | `features.stream` | Intermediate assistant messages through `channel.send`. |
 | `features.reasoning` | Reasoning chunks through the assistant stream. Requires `features.stream` too. |
 | `features.typing` | `channel.typing`. |
@@ -26,7 +27,7 @@ Declare every capability the adapter implements:
 ```json
 {
   "driver": "messenger",
-  "features": {"files": true, "cards": true, "steps": true, "stream": true, "reasoning": true, "edit": true, "typing": true, "measure": true},
+  "features": {"files": true, "cards": true, "steps": true, "commands": true, "stream": true, "reasoning": true, "edit": true, "typing": true, "measure": true},
   "permissions_surface": true,
   "questions_surface": true,
   "ask_timeout_ms": 300000
@@ -109,6 +110,26 @@ func (a *adapter) Step(ctx context.Context, client *messenger.Client, request me
 With `features.stream`, assistant text is buffered by `MessageID` and delivered after a tool boundary, a quiet interval or the end of the turn. The final answer contains only text not already delivered. With `features.reasoning`, reasoning chunks additionally arrive with `format: "reasoning"`; mark them explicitly on the platform. Both capabilities are opt-in.
 
 The MAX example implements step cards, in-place updates, paged details, a per-turn card budget and reasoning markers in [`messenger-extensions/max/steps.go`](https://github.com/coddy-project/coddy-extentions/blob/main/messenger-extensions/max/steps.go).
+
+## Commands and session rebinding
+
+Call `Client.Command` for a platform command instead of implementing built-ins in every adapter:
+
+```go
+result, err := client.Command(ctx, messenger.CommandRequest{
+    Peer: peer,
+    Message: messenger.CommandMessage{Key: incomingKey, Name: "resume", Arguments: query},
+})
+if err != nil {
+    return err
+}
+```
+
+`kind:"answer"` returns text for `channel.send`. `kind:"options"` includes `name` and `options`: render those buttons and call `Client.Command` again with the selected option id as `arguments`. `kind:"prompt"` is already executed by the host through the ordinary session turn.
+
+Built-ins are `/clear`, `/resume`, `/context`, `/model`, `/mcp` and `/goal`; existing settings commands use the ordinary parser. `/stop` remains on the immediate adapter path. `contributes.commands` uses `message`, `prompt` and `mode` through the same dispatcher.
+
+`/clear` creates a new session without deleting the old one. `/resume` rebinds the conversation without moving history. Bindings persist in `channel-<channel>-sessions.json` and cannot change during an active turn. `/model`, `/mcp`, `/resume` and `/clear` require an administrator from the host-side `extensions.channels` policy; `Peer.is_admin` is not an authorization decision.
 
 ## Blob responses use a data envelope
 

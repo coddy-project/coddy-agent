@@ -991,8 +991,22 @@ func UISchemaMap() map[string]interface{} {
 						"enabled": boolPropDefault("Enabled", "Enable the package after installation; omitted means true.", true),
 					}, []string{"path"}, nil),
 				},
+				"channels": map[string]interface{}{
+					"type": "object", "title": "Channel policies", "description": "Host-side access and presentation policies, keyed by extension/channel id.",
+					"additionalProperties": objectSchema("Channel policy", "Administrators and per-chat access.", map[string]interface{}{
+						"admins":         map[string]interface{}{"type": "array", "title": "Administrators", "description": "Platform user ids allowed to change models, sessions and MCP settings.", "items": map[string]interface{}{"type": "string"}},
+						"default_access": map[string]interface{}{"type": "string", "title": "Default access", "description": "allow lets everyone chat, deny requires an explicit chat entry. Empty keeps allow for compatibility.", "enum": []string{"allow", "deny"}},
+						"chats": map[string]interface{}{
+							"type": "object", "title": "Chat overrides", "description": "Access and workspace for a specific group chat id.",
+							"additionalProperties": objectSchema("Chat policy", "Per-chat access and workspace.", map[string]interface{}{
+								"access":    map[string]interface{}{"type": "string", "title": "Access", "description": "allow or deny; empty inherits the channel default.", "enum": []string{"allow", "deny"}},
+								"workspace": strProp("Workspace", "Absolute workspace path for this group."),
+							}, []string{"access", "workspace"}, nil),
+						},
+					}, []string{"admins", "default_access", "chats"}, nil),
+				},
 			},
-			[]string{"packages"}, nil),
+			[]string{"packages", "channels"}, nil),
 		"gateways": objectSchema("Messenger gateways", "Telegram and Pachca bots (require the gateway build tag, or gateway.telegram / gateway.pachca for one of them).",
 			map[string]interface{}{
 				"telegram": objectSchema("Telegram", "Telegram bot adapter settings.", telegramProps,

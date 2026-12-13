@@ -1,10 +1,86 @@
 package config
 
+import (
+	"fmt"
+	"path/filepath"
+	"strings"
+)
+
 // ExtensionsConfig declares operator-approved extension packages. A path is
 // approved as bytes at load time; an existing different digest is never
 // replaced automatically.
 type ExtensionsConfig struct {
-	Packages []ExtensionPackageConfig `yaml:"packages,omitempty" json:"packages,omitempty"`
+	Packages []ExtensionPackageConfig          `yaml:"packages,omitempty" json:"packages,omitempty"`
+	Channels map[string]ExtensionChannelPolicy `yaml:"channels,omitempty" json:"channels,omitempty"`
+}
+
+type ExtensionChannelPolicy struct {
+	Admins        []string                              `yaml:"admins,omitempty" json:"admins,omitempty"`
+	DefaultAccess string                                `yaml:"default_access,omitempty" json:"default_access,omitempty"`
+	Chats         map[string]ExtensionChannelChatPolicy `yaml:"chats,omitempty" json:"chats,omitempty"`
+}
+
+type ExtensionChannelChatPolicy struct {
+	Access    string `yaml:"access,omitempty" json:"access,omitempty"`
+	Workspace string `yaml:"workspace,omitempty" json:"workspace,omitempty"`
+}
+
+func (e ExtensionsConfig) Validate() error {
+	for id, policy := range e.Channels {
+		if strings.TrimSpace(id) == "" {
+			return fmt.Errorf("extensions.channels: channel id must not be empty")
+		}
+		if err := validateExtensionAccess(policy.DefaultAccess); err != nil {
+			return fmt.Errorf("extensions.channels.%s.default_access: %w", id, err)
+		}
+		seen := map[string]bool{}
+		for _, admin := range policy.Admins {
+			if strings.TrimSpace(admin) == "" || seen[admin] {
+				return fmt.Errorf("extensions.channels.%s.admins: empty or duplicate administrator", id)
+			}
+			seen[admin] = true
+		}
+		for chatID, chat := range policy.Chats {
+			if strings.TrimSpace(chatID) == "" {
+				return fmt.Errorf("extensions.channels.%s.chats: chat id must not be empty", id)
+			}
+			if err := validateExtensionAccess(chat.Access); err != nil {
+				return fmt.Errorf("extensions.channels.%s.chats.%s.access: %w", id, chatID, err)
+			}
+			if chat.Workspace != "" && !filepath.IsAbs(chat.Workspace) {
+				return fmt.Errorf("extensions.channels.%s.chats.%s.workspace: must be an absolute path", id, chatID)
+			}
+		}
+	}
+	return nil
+}
+
+func validateExtensionAccess(access string) error {
+	switch access {
+	case "", "allow", "deny":
+		return nil
+	default:
+		return fmt.Errorf("must be allow or deny")
+	}
+}
+
+func cloneExtensionChannels(channels map[string]ExtensionChannelPolicy) map[string]ExtensionChannelPolicy {
+	if channels == nil {
+		return nil
+	}
+	out := make(map[string]ExtensionChannelPolicy, len(channels))
+	for id, policy := range channels {
+		policy.Admins = append([]string(nil), policy.Admins...)
+		if policy.Chats != nil {
+			chats := make(map[string]ExtensionChannelChatPolicy, len(policy.Chats))
+			for chatID, chat := range policy.Chats {
+				chats[chatID] = chat
+			}
+			policy.Chats = chats
+		}
+		out[id] = policy
+	}
+	return out
 }
 
 type ExtensionPackageConfig struct {

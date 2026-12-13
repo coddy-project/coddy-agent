@@ -48,7 +48,11 @@ func ServeExtensionMessengerChannels(ctx context.Context, runtime *Runtime, home
 		if err != nil {
 			return fmt.Errorf("open extension channel %s/%s step state: %w", entry.ID, manifest.ID, err)
 		}
-		conversation := &extensionMessengerConversation{runtime: runtime, entry: entry, channel: manifest}
+		bindingStore, err := channel.OpenBindingStore(channel.BindingStorePath(home, entry.ID, manifest.ID))
+		if err != nil {
+			return fmt.Errorf("open extension channel %s/%s session bindings: %w", entry.ID, manifest.ID, err)
+		}
+		conversation := &extensionMessengerConversation{runtime: runtime, entry: entry, channel: manifest, sessions: bindingStore, host: baseHost}
 		log := processLog.With("channel", entry.ID+"/"+manifest.ID)
 		var runner *channel.Runner
 		runner, err = channel.NewRunner(channel.RunnerOptions{
@@ -102,10 +106,12 @@ func (w extensionServiceOutput) Write(data []byte) (int, error) {
 }
 
 type extensionMessengerConversation struct {
-	runtime *Runtime
-	entry   extensions.Entry
-	channel extensions.ChannelManifest
-	runner  *channel.Runner
+	runtime  *Runtime
+	entry    extensions.Entry
+	channel  extensions.ChannelManifest
+	host     extensions.Host
+	runner   *channel.Runner
+	sessions *channel.BindingStore
 
 	bindingMu sync.RWMutex
 	bindings  map[string]messengerBinding
@@ -113,7 +119,10 @@ type extensionMessengerConversation struct {
 }
 
 func (c *extensionMessengerConversation) Deliver(ctx context.Context, delivery channel.Delivery) (channel.Answer, error) {
-	sessionID := channel.SessionID(c.entry.ID, c.channel.ID, delivery.Peer)
+	sessionID, err := c.sessionFor(delivery.Peer)
+	if err != nil {
+		return channel.Answer{}, err
+	}
 	cwd, promised, err := c.workspaceFor(delivery.Peer)
 	if err != nil {
 		return channel.Answer{}, err
@@ -164,7 +173,10 @@ func (c *extensionMessengerConversation) Stop(_ context.Context, delivery channe
 	if delivery.Channel != c.entry.ID+"/"+c.channel.ID {
 		return errors.New("channel.stop names another channel")
 	}
-	sessionID := channel.SessionID(c.entry.ID, c.channel.ID, delivery.Peer)
+	sessionID, err := c.sessionFor(delivery.Peer)
+	if err != nil {
+		return err
+	}
 	c.runtime.Mgr.HandleSessionCancel(acp.SessionCancelParams{SessionID: sessionID})
 	return nil
 }

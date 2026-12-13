@@ -20,6 +20,7 @@ not in Coddy's core.
 | `express` | Signed Bot API callback at `POST /coddy/channels/express/main/webhook` | Direct BotX token request and `notifications/direct` |
 | `express-botx` | No polling; use `express` for a direct Bot API callback | `lavr/express-botx` `/healthz` and `/api/v1/send` |
 | `bitrix24` | `imbot.v2.Event.get` in `fetch` mode with a persistent offset | `Chat.Message.send` and `File.upload` |
+| `command-example` | No platform traffic | Custom `command-example-echo` (local answer) and `command-example-prompt` (normal session turn) |
 
 The two eXpress variants are separate packages: `express` implements the signed
 Bot API callback and direct BotX calls, and `express-botx` delegates outgoing
@@ -34,7 +35,7 @@ next to `coddy-agent`, then run from that checkout:
 PYTHON=python messenger-extensions/build.sh
 ```
 
-The script creates seven ZIPs under `build/messenger-extensions/`. Every ZIP
+The script creates eight ZIPs under `build/messenger-extensions/`. Every ZIP
 contains its own `manifest.json` and `backend.wasm`, so a platform can be
 installed, enabled, upgraded or removed independently. Packages are up to 32
 MiB compressed and 64 MiB expanded.
@@ -48,6 +49,7 @@ extensions:
     - path: ../build/messenger-extensions/yandex.zip
     - path: ../build/messenger-extensions/viber.zip
     - path: ../build/messenger-extensions/bitrix24.zip
+    - path: ../build/messenger-extensions/command-example.zip
 ```
 
 Paths are relative to the configuration file. Packages are enabled by default;
@@ -99,6 +101,14 @@ With `features.steps`, `channel.step` carries normalized tool-call states. `tool
 With `features.stream`, intermediate assistant text is buffered by `MessageID` and sent after a tool boundary, 700 ms of quiet or the end of the turn. `features.reasoning` additionally allows reasoning chunks with the `reasoning` format. The final answer contains only text not already delivered. The MAX package implements in-place step cards, paged details, a 12-card turn budget and explicit reasoning markers.
 
 Follow-up work is tracked in [#840](https://github.com/coddy-project/coddy-agent/issues/840) (access policies), [#843](https://github.com/coddy-project/coddy-agent/issues/843) (per-chat presentation controls), [#841](https://github.com/coddy-project/coddy-agent/issues/841) (session rebinding) and [#842](https://github.com/coddy-project/coddy-agent/issues/842) (scheduler and background notices).
+
+## Commands and session rebinding
+
+With `features.commands` and the `channels.commands` scope, `channel.command` runs `/clear`, `/resume`, `/context`, `/model`, `/mcp`, `/goal`, settings commands and `contributes.commands` through the shared session manager. `kind:"options"` describes a menu with the command `name` and option ids; the adapter returns the selection through another `channel.command`. Ordinary answers use the shared outbox.
+
+`/clear` creates a new session without deleting the old one. `/resume` binds the conversation to an existing session without moving history. The mapping persists in `channel-<channel>-sessions.json`, and switching is refused during an active turn. `/model`, `/mcp`, `/resume` and `/clear` require an administrator from the host-side `extensions.channels` policy; chat access and per-group absolute workspaces are configured there as well.
+
+Custom commands use `contributes.commands`: `message` answers locally, `prompt` uses the normal session turn and `mode` changes the session mode. MAX renders model and resume choices as inline buttons.
 
 ## Public webhooks and file APIs
 

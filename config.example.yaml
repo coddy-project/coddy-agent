@@ -23,6 +23,17 @@
 #     - path: ./extensions/yandex-messenger.zip
 #     - path: ./extensions/viber.zip
 #       enabled: false
+#
+# Host-side messenger access policies. Ordinary chats keep allow by default.
+# Configuration-changing commands (model, MCP, resume, clear) need an admin id.
+#   channels:
+#     max-messenger/main:
+#       admins: ["19527334"]
+#       default_access: allow
+#       chats:
+#         "-82335173335206":
+#           access: allow
+#           workspace: /srv/coddy/group
 
 # api_key must be the provider secret string (often starts with sk-...), a "${ENV}" reference, or empty to use NAME_API_KEY at runtime; never a web page URL.
 providers:

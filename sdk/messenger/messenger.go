@@ -50,6 +50,7 @@ type Features struct {
 	Typing    bool `json:"typing,omitempty"`
 	Cards     bool `json:"cards,omitempty"`
 	Steps     bool `json:"steps,omitempty"`
+	Commands  bool `json:"commands,omitempty"`
 	Stream    bool `json:"stream,omitempty"`
 	Reasoning bool `json:"reasoning,omitempty"`
 	Measure   bool `json:"measure,omitempty"`
@@ -173,6 +174,36 @@ type SendResponse struct {
 	MessageKey string `json:"message_key,omitempty"`
 }
 
+type CommandMessage struct {
+	Key       string `json:"key"`
+	Name      string `json:"name"`
+	Arguments string `json:"arguments,omitempty"`
+}
+
+type CommandRequest struct {
+	Channel string         `json:"channel"`
+	Peer    Peer           `json:"peer"`
+	Message CommandMessage `json:"message"`
+}
+
+type CommandOption struct {
+	ID    string `json:"id"`
+	Label string `json:"label"`
+}
+
+type CommandResult struct {
+	OK        bool            `json:"ok"`
+	Kind      string          `json:"kind,omitempty"`
+	Name      string          `json:"name,omitempty"`
+	Text      string          `json:"text,omitempty"`
+	Format    string          `json:"format,omitempty"`
+	SessionID string          `json:"session_id,omitempty"`
+	Options   []CommandOption `json:"options,omitempty"`
+	Message   string          `json:"message,omitempty"`
+	Prompt    string          `json:"prompt,omitempty"`
+	Mode      string          `json:"mode,omitempty"`
+}
+
 type Step struct {
 	ToolCallID string    `json:"tool_call_id"`
 	Name       string    `json:"name,omitempty"`
@@ -237,6 +268,10 @@ type StepAdapter interface {
 	Step(context.Context, *Client, StepRequest) (StepResponse, error)
 }
 
+type CommandAdapter interface {
+	Command(context.Context, *Client, CommandRequest) (CommandResult, error)
+}
+
 type MeasureAdapter interface {
 	Measure(context.Context, *Client, SendRequest) (int, error)
 }
@@ -290,6 +325,21 @@ func (c *Client) Answer(ctx context.Context, answer AskAnswer) error {
 func (c *Client) Stop(ctx context.Context, peer Peer) error {
 	_, err := c.host.Call(ctx, HostRequest{Operation: "channel.stop", Data: mustJSON(Delivery{Channel: c.channel.Name, Peer: peer})})
 	return err
+}
+
+func (c *Client) Command(ctx context.Context, request CommandRequest) (CommandResult, error) {
+	if request.Channel == "" {
+		request.Channel = c.channel.Name
+	}
+	raw, err := c.host.Call(ctx, HostRequest{Operation: "channel.command", Data: mustJSON(request)})
+	if err != nil {
+		return CommandResult{}, err
+	}
+	var result CommandResult
+	if err := json.Unmarshal(raw, &result); err != nil {
+		return CommandResult{}, err
+	}
+	return result, nil
 }
 
 type FetchPart struct {
@@ -633,6 +683,17 @@ func dispatch(factory func() Adapter, raw []byte) []byte {
 			err = ask.Ask(ctx, client, request)
 		} else if err == nil {
 			err = errors.New("channel.ask is not implemented")
+		}
+	case "command.run":
+		var request struct {
+			Command string `json:"command"`
+			Args    string `json:"args"`
+		}
+		err = json.Unmarshal(invocation.Payload, &request)
+		if command, ok := adapter.(CommandAdapter); ok && err == nil {
+			answer, err = command.Command(ctx, client, CommandRequest{Channel: client.channel.Name, Message: CommandMessage{Name: request.Command, Arguments: request.Args}})
+		} else if err == nil {
+			err = errors.New("command.run is not implemented")
 		}
 	case "channel.step":
 		var request StepRequest
