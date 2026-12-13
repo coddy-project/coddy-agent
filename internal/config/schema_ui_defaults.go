@@ -78,9 +78,16 @@ func SchemaExampleConfigJSON() *ConfigJSON {
 		Sessions: SessionsJSON{Dir: ""},
 		Compaction: CompactionJSON{
 			Enabled:          boolPtr(true),
+			AutoEnabled:      boolPtr(true),
 			ThresholdPercent: CompactionDefaultThresholdPercent,
 			KeepRecentTurns:  intPtr(CompactionDefaultKeepRecentTurns),
 			Model:            "",
+			ResultEviction: ResultEvictionJSON{
+				Enabled:        boolPtr(true),
+				KeepRecent:     intPtr(ResultEvictionDefaultKeepRecent),
+				MinResultBytes: intPtr(ResultEvictionDefaultMinResultBytes),
+				StartPercent:   intPtr(ResultEvictionDefaultStartPercent),
+			},
 		},
 		Memory: MemoryJSON{
 			Enabled:          false,

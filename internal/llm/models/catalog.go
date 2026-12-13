@@ -90,7 +90,7 @@ var providers = map[string]bool{
 // limit.context. max_tokens is the whole limit.output for such a model with an
 // input budget of its own; a model whose prompt and answer share the window
 // (limit.input absent, or as large as the window) gets at most the part above the
-// default compaction threshold, a fifth of it at 80%, since a prompt grows to
+// default compaction threshold (5% at 95%), since a prompt grows to
 // the threshold before a compaction and a provider refuses a request whose
 // prompt and max_tokens do not fit the window together. An id listed by
 // several providers takes the vendor's numbers when a vendor lists it, else

@@ -8,7 +8,7 @@ import (
 	"github.com/cucumber/godog"
 )
 
-// The summarizer pickers are React behaviour, so each step runs the Vitest
+// The compaction controls are React behaviour, so each step runs the Vitest
 // test that renders the component and drives it.
 func TestCompactionWebUIFeature(t *testing.T) {
 	const settings = "src/ui/settings/SettingsSection.compaction.test.tsx"
@@ -16,6 +16,9 @@ func TestCompactionWebUIFeature(t *testing.T) {
 	suite := godog.TestSuite{
 		Name: "compaction_web_ui",
 		ScenarioInitializer: func(sc *godog.ScenarioContext) {
+			sc.Step(`^Settings shows automatic compaction enabled at 95 percent by default$`, func() error {
+				return runVitestScenario(settings, "compaction shows the runtime defaults for omitted settings")
+			})
 			sc.Step(`^picking a configured model as the summarizer in Settings sets compaction\.model and keeps the other compaction settings$`, func() error {
 				return runVitestScenario(settings, "compaction offers configured models and preserves other settings when selecting")
 			})
