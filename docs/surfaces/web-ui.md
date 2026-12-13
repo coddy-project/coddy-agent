@@ -1016,11 +1016,15 @@ Functional regression checklist:
 
 ![Native image generation from opt-in to chat](../assets/diagrams/chat-image-generation.png)
 
+![The Image generation switch under Multimodal in the Model group](../assets/web-ui/model-image-generation-dark-1280.png)
+
+*The Image generation switch under Multimodal in the Model group*
+
 ![A generated image in a chat with the Images toggle enabled](../assets/web-ui/chat-image-generation-dark-1280.png)
 
 *An image in a chat with the Images toggle enabled*
 
-Enable **Image generation** in **Settings → Logical models** to make the native image tool available when sending a message with that model. Leave it off to omit the tool. The separate `multimodal` setting controls image input.
+In **Settings → Logical models**, select a model. In the **Model** group, **Image generation** sits directly below **Multimodal**. The switches work independently. **Multimodal** lets you attach images, and **Image generation** lets the model use the provider's image tool in chat.
 
 The chat path supports `openai` API-key and `codex` providers when the model is explicitly enabled and the provider supports the Responses image generation tool. Codex has been tested against a fake backend; live account entitlement has not been verified. Coddy refuses image generation on direct model requests. Coddy sends the native tool with the conversation and saves returned images as session assets on the assistant message. Images appear in the answer and remain available after reloading the chat. Provider support and account access are required; enabling the setting alone does not guarantee an image. A generated assistant image is not automatically included as visual context in later prompts. To ask for an edit, download the image and reattach it as input with a multimodal model.
 
