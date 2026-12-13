@@ -12,6 +12,11 @@ type ContextBreakdown struct {
 	Subagents       int `json:"subagents"`
 	Conversation    int `json:"conversation"`
 	EstimatedTotal  int `json:"estimatedTotal"`
+	// ResponsesEstimate marks an in-process estimate from the provider's wire
+	// projector, rather than from canonical conversation rows.
+	ResponsesEstimate                 bool `json:"-"`
+	ResponsesConversation             int  `json:"-"`
+	CanonicalConversationAtProjection int  `json:"-"`
 	// ProviderInputTokens anchors the last provider-reported prompt size to the
 	// estimate taken immediately before that request. Later additions are
 	// estimated relative to that point, including across session reloads.

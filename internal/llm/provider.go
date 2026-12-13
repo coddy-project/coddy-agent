@@ -166,7 +166,22 @@ type Message struct {
 type RuntimeContext struct {
 	Instructions string
 	UserData     string
+	// FallbackReason is a local diagnostic code, never part of model input.
+	FallbackReason string
+	// AppendOnly is an agent-owned snapshot, not parsed from message content.
+	AppendOnly *ResponsesRuntimeState
+	// AppendOnlyInstructions is trusted standing guidance kept out of the
+	// state item. A change to it changes the guarded prefix.
+	AppendOnlyInstructions string
+	// AppendOnlyAuthority binds local policy that is not expressed in the wire
+	// request. It is an opaque digest and is never added to model input.
+	AppendOnlyAuthority string
+	// AppendOnlyUserData omits facts carried in the typed workspace item.
+	// Nil keeps the ordinary request-only UserData.
+	AppendOnlyUserData *string
 }
+
+const RuntimeFallbackUnsupportedCapability = "unsupported_capability"
 
 // AgentToolCall is a tool call an agent ran on its own side: the agent
 // behind an acp provider reads, edits and runs commands with tools of its
@@ -258,6 +273,9 @@ type Response struct {
 	// ReasoningSignature pairs with Reasoning for providers that sign reasoning blocks (Anthropic).
 	ReasoningSignature string
 	ResponsesReplay    *ResponsesReplay `json:"-"`
+	// ResponsesProjection proves the input of this accepted main request, not
+	// a failed attempt that might have preceded it on another route.
+	ResponsesProjection ResponsesProjection `json:"-"`
 	// StopReason explains why generation stopped.
 	// "end_turn" | "tool_use" | "max_tokens"
 	StopReason string

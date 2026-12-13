@@ -766,6 +766,9 @@ export const messagesRu: Record<string, string> = {
   "settings.search.more.other": "Ещё {count} совпадения, уточните запрос",
 
   "settings.array.add": "Добавить",
+  "settings.inheritableBoolean.inherit": "Наследовать",
+  "settings.inheritableBoolean.on": "Вкл.",
+  "settings.inheritableBoolean.off": "Выкл.",
   "settings.array.removeTitle": "Удалить",
   "settings.array.removeAria": "Удалить",
   "settings.array.removeRowAria": "Удалить {name}",
@@ -934,6 +937,21 @@ export const messagesRu: Record<string, string> = {
 
   "settings.schema.models.desc":
     "Именованные записи моделей, которые агент и UI могут выбирать; id ссылаются на префиксы провайдеров.",
+  "settings.schema.models.responses.label": "Responses API",
+  "settings.schema.models.responses.desc":
+    "Дополнительные настройки модели для Responses API.",
+  "settings.schema.models.responses.use_api.label":
+    "Использовать Responses API",
+  "settings.schema.models.responses.use_api.desc":
+    "Для провайдера типа openai отправляет запросы этой модели в Responses вместо Chat Completions.",
+  "settings.schema.models.responses.dynamic_instructions.label":
+    "Динамические инструкции",
+  "settings.schema.models.responses.dynamic_instructions.desc":
+    "Управляет поддержкой инструкций для отдельных запросов. «Наследовать» оставляет значение по умолчанию для модели и эндпоинта.",
+  "settings.schema.models.responses.lossless_replay.label":
+    "Воспроизведение без потерь",
+  "settings.schema.models.responses.lossless_replay.desc":
+    "Управляет поддержкой воспроизведения элементов Responses в исходном порядке. «Наследовать» оставляет значение по умолчанию для модели и эндпоинта.",
   "settings.schema.models.model.label": "Идентификатор модели",
   "settings.schema.models.model.desc":
     "Логический идентификатор вида provider/api-model-id; префикс должен совпадать с именем провайдера.",

@@ -508,13 +508,6 @@ func (a *Agent) Run(ctx context.Context, prompt []acp.ContentBlock) (turnStop st
 	// permission prompt, and to nothing after that.
 	defer a.releasePlanContext()
 
-	// buildSystemPromptParts refreshed the context breakdown; compact before the
-	// first LLM call when the estimate crossed the auto-compaction threshold.
-	if a.maybeAutoCompact(ctx) {
-		sys = a.buildSystemPromptParts(mode, activeSkills, toolDefs)
-		messages = a.buildTurnMessages(sys)
-	}
-
 	maxTurns := a.turnCap()
 
 	sd := strings.TrimSpace(a.state.GetPersistedSessionDir())
@@ -963,6 +956,23 @@ func (a *Agent) runReActLoop(
 	// read back from the provider's cache (session.PromptSuggestionUsage).
 	var lastUsage session.PromptSuggestionUsage
 	nativeImagesTurn := imageGeneration
+	var appendOnlyRuntimeTurn bool
+	var lastProjection llm.ResponsesProjection
+	var lastAuxiliary session.AuxiliaryProvenance
+	lastTransport := transport
+	appendOnlyClock := a.turnClock(sys).Format(time.RFC3339)
+	thresholdRetriedTurn := -1
+	var thresholdExternal [][]string
+	var thresholdResume int
+	var thresholdRoute string
+	var thresholdFirstTokenRemaining time.Duration
+	// An automatic fold (including a vetoed/failed one) spends this step's
+	// budget across routes and unanswered retries, not just loop iterations.
+	var compactChecked, compacted bool
+	canonicalUsage := make(map[string]routeInputMeasurement)
+	if b := a.lastContextBreakdown(); b != nil && !b.ResponsesEstimate && b.ProviderInputTokens > 0 {
+		canonicalUsage[b.ProviderModel] = routeInputMeasurement{b.ProviderInputTokens, b.ProviderEstimateTokens}
+	}
 	defer func() {
 		st, ok := a.state.(interface {
 			SetPromptSuggestionFork(session.PromptSuggestionFork)
@@ -970,8 +980,8 @@ func (a *Agent) runReActLoop(
 		if !ok || !a.cfg.Agent.EffectivePromptSuggestions() {
 			return
 		}
-		if nativeImagesTurn {
-			// Auxiliary calls cannot reproduce this turn's native tool prefix.
+		if nativeImagesTurn || appendOnlyRuntimeTurn && !lastProjection.CanReuse() {
+			// The suggestion cannot reproduce native tools or private runtime input.
 			st.SetPromptSuggestionFork(session.PromptSuggestionFork{})
 			return
 		}
@@ -982,11 +992,13 @@ func (a *Agent) runReActLoop(
 		// and sits past the cache mark, so it costs its tokens on every
 		// side call and tells a prediction nothing.
 		st.SetPromptSuggestionFork(session.PromptSuggestionFork{
-			Model:    transport.model,
-			Messages: withToolImages(withToolRules(a.prunedForLLM(messages)), a.acceptedModelReadsImages(transport.model), a.loadToolImage),
-			Tools:    toolDefs,
-			Input:    transport.in,
-			Usage:    lastUsage,
+			Model:               lastTransport.model,
+			Messages:            withToolImages(withToolRules(a.prunedForLLM(messages)), a.acceptedModelReadsImages(transport.model), a.loadToolImage),
+			Tools:               toolDefs,
+			Input:               lastTransport.in,
+			Auxiliary:           lastAuxiliary,
+			Usage:               lastUsage,
+			ResponsesProjection: lastProjection,
 		})
 	}()
 	var totalInputTokens, totalOutputTokens, totalCachedInputTokens int
@@ -1048,6 +1060,9 @@ func (a *Agent) runReActLoop(
 		emptyContinuations, emptyReissues, firstTokenRetries, outputLimitRecoveries = 0, 0, 0, 0
 		standing = nil
 		nextCallReason = reason
+		if reason != "quota_reset_wait" {
+			compactChecked, compacted = false, false
+		}
 	}
 	// mayAskAfterOutputLimit says whether a step the output limit cut off, at
 	// iteration turn, may be answered in words rather than end the turn, and
@@ -1117,7 +1132,8 @@ func (a *Agent) runReActLoop(
 		// built: that is what puts the correction inside the work instead of
 		// after it. It is appended before the rebuild below, so a compaction
 		// that replays the transcript carries it too.
-		if a.readQueuedMessages(&messages) {
+		queuedFollowup := a.readQueuedMessages(&messages)
+		if queuedFollowup {
 			resetRetries("queued_followup")
 		}
 
@@ -1125,8 +1141,11 @@ func (a *Agent) runReActLoop(
 		// by the operator, a --once override, the model's own switch_model -
 		// takes effect from this request, never inside a stream. The first
 		// step compares too: a change can land between the build and it.
-		switched := false
-		if rev := a.state.SettingsRevision(); rev != transport.rev {
+		rev := a.state.SettingsRevision()
+		// Sample before preparing the request. A policy change during window
+		// estimation or a fold must not bless a prefix prepared under old policy.
+		auxiliary := a.captureAuxiliary(transport, llm.SupportsAppendOnlyResponses(transport.provider) || rev != transport.rev)
+		if rev != transport.rev {
 			hadToolset := a.activeToolset() != nil
 			if key := a.transportKey(); key == transport.key {
 				transport.rev = rev
@@ -1144,7 +1163,7 @@ func (a *Agent) runReActLoop(
 					a.log.Warn("settings changed mid-turn but the new model is unavailable; keeping the current one", "error", err)
 				} else {
 					a.log.Info("model settings changed mid-turn", "from", transport.key, "to", next.key)
-					transport, switched = next, true
+					transport = next
 					cacheDiag.BreakSequence("route_switched")
 					cacheRoute++
 				}
@@ -1184,37 +1203,65 @@ func (a *Agent) runReActLoop(
 			sys = a.buildSystemPromptParts(mode, activeSkills, toolDefs)
 			messages[0] = sys.message()
 		}
-		runtimeContext := a.buildTurnRuntimeContext(sys, ctx)
+		staticResponses := llm.SupportsAppendOnlyResponses(transport.provider)
+		replayingThreshold := thresholdRetriedTurn == turn && thresholdRoute == transport.key
+		var external [][]string
+		if replayingThreshold && !queuedFollowup {
+			external = thresholdExternal
+		} else {
+			external = [][]string{a.turnExternalContext(ctx, mode)}
+		}
+		thresholdRetriedTurn = -1 // A threshold pause only reuses its snapshot on the immediate restart.
+		runtimeContext := a.buildRequestRuntimeContext(ctx, sys, toolDefs, staticResponses, external...)
 		turnCtx := runtimeContext.legacy
 
-		// Tool results can grow the context mid-turn; compact between LLM calls
-		// when the refreshed estimate crossed the threshold. Run already checked
-		// before the first call, against the model it built the transport for;
-		// a switch since then is checked again, since the new model's window
-		// may be smaller. A recovery may still be pending: the rebuild must
-		// preserve its local-only projection rather than resurrecting the
-		// empty assistant messages kept in the transcript.
+		// The append-only lane checks compaction here, including its first call,
+		// using the same projected messages it will send. Other lanes also
+		// check here after a tool step or a model switch. Reuse prepared
+		// external context if folding changes the history.
 		latency := a.newRequestLatency(ctx)
 		callID := latency.callID()
 		observeCache := cacheDiag != nil && transport.in.Type == "codex" && !transport.mayFallback
 		if observeCache && callID == 0 {
 			callID = requestCallSequence.Add(1)
 		}
-		contextStart := latency.clock()
-		a.refreshContextBreakdown(sys, turnCtx)
-		latency.addContext(contextStart)
-		compacted := (turn > 0 || switched) && a.maybeAutoCompact(ctx)
-		if compacted {
+		var prepared []llm.Message
+		var estimate llm.ResponsesProjection
+		prepareEstimate := func() int {
+			contextStart := latency.clock()
+			defer func() { latency.addContext(contextStart) }()
+			if runtimeContext.appendOnly != nil {
+				runtimeContext.appendOnly.Workspace.UTC = appendOnlyClock
+			}
+			if !staticResponses || transport.mayFallback {
+				a.refreshContextBreakdown(sys, turnCtx)
+				return 0
+			}
+			prepared, estimate = a.prepareResponsesContext(ctx, transport, messages, toolDefs, runtimeContext, imageGeneration, cacheDiag, callID)
+			if estimate.Valid() {
+				a.useRouteResponsesEstimate(transport.model, estimate)
+			} else {
+				a.refreshContextBreakdown(sys, turnCtx)
+			}
+			return estimate.EstimatedTokens()
+		}
+		prepareEstimate()
+		rebuildAfterFold := func() int {
+			clear(canonicalUsage)
 			sys = a.buildSystemPromptParts(mode, activeSkills, toolDefs)
-			messages = a.buildTurnMessages(sys)
-			messages = restoreRecoveries(messages, standing)
-			runtimeContext = a.buildTurnRuntimeContext(sys, ctx)
+			messages = restoreRecoveries(a.buildTurnMessages(sys), standing)
+			runtimeContext = a.buildRequestRuntimeContext(ctx, sys, toolDefs, staticResponses, external...)
 			turnCtx = runtimeContext.legacy
-			// The rebuilt estimate above was taken without the block; the call
-			// below sends it, so the accounting has to see it too.
-			contextStart = latency.clock()
-			a.refreshContextBreakdown(sys, turnCtx)
-			latency.addContext(contextStart)
+			return prepareEstimate()
+		}
+		if !transport.mayFallback && !compactChecked && (!staticResponses || estimate.StableEstimate()) {
+			if b := a.lastContextBreakdown(); b != nil {
+				used := routeContextTokens(b, transport.model)
+				if _, _, limit := a.autoCompactLimit(transport.model); limit > 0 && used >= limit {
+					compactChecked = true
+					compacted = a.maybeAutoCompactRoute(ctx, transport.model, used, rebuildAfterFold)
+				}
+			}
 		}
 
 		// A switch that landed while this step waited for a window or
@@ -1283,11 +1330,36 @@ func (a *Agent) runReActLoop(
 		streamCtx, streamCancel := context.WithCancel(llm.WithConversation(llm.WithRetryAllowance(ctx, retryAllowance), a.providerConversation(mode, toolEnv)))
 		var firstTokenTimedOut atomic.Bool
 		var firstTokenTimer *time.Timer
-		if transport.streaming && firstTokenTimeout > 0 && !transport.agent {
-			firstTokenTimer = time.AfterFunc(firstTokenTimeout, func() {
-				firstTokenTimedOut.Store(true)
-				streamCancel()
-			})
+		firstTokenRemaining := firstTokenTimeout
+		if replayingThreshold && !queuedFollowup {
+			firstTokenRemaining = thresholdFirstTokenRemaining
+		}
+		var firstTokenStarted time.Time
+		expireFirstTokenTimer := func() {
+			firstTokenTimedOut.Store(true)
+			streamCancel()
+		}
+		armFirstTokenTimer := func(attempt llmTransport) {
+			if !attempt.streaming || attempt.agent || firstTokenTimeout <= 0 || firstTokenTimer != nil || streamCtx.Err() != nil {
+				return
+			}
+			if firstTokenRemaining <= 0 {
+				expireFirstTokenTimer()
+				return
+			}
+			firstTokenStarted = time.Now()
+			firstTokenTimer = time.AfterFunc(firstTokenRemaining, expireFirstTokenTimer)
+		}
+		pauseFirstTokenTimer := func() {
+			if firstTokenTimer == nil {
+				return
+			}
+			if firstTokenTimer.Stop() {
+				firstTokenRemaining = max(0, firstTokenRemaining-time.Since(firstTokenStarted))
+				firstTokenTimer = nil
+			} else {
+				firstTokenRemaining = 0
+			}
 		}
 		stopFirstTokenTimer := func() {
 			if firstTokenTimer != nil {
@@ -1354,10 +1426,11 @@ func (a *Agent) runReActLoop(
 		// to its result only here, so an evicted result keeps them and every
 		// request replays them byte for byte.
 		projectionStart := latency.clock()
-		sendMessages := withTurnContext(withToolImages(withToolRules(a.codexProjection(ctx, cacheDiag, transport, messages, callID)), a.acceptedModelReadsImages(transport.model), a.loadToolImage), turnCtx)
-		if strings.TrimSpace(turnCtx) != "" {
-			sendMessages[len(sendMessages)-1].Runtime = &llm.RuntimeContext{Instructions: runtimeContext.instructions, UserData: runtimeContext.userData}
+		sendMessages := prepared
+		if sendMessages == nil {
+			sendMessages = withRuntimeContext(withToolImages(withToolRules(a.codexProjection(ctx, cacheDiag, transport, messages, callID)), a.acceptedModelReadsImages(transport.model), a.loadToolImage), runtimeContext)
 		}
+
 		latency.projected(projectionStart)
 		pairingStart := latency.clock()
 		// Repair only the outbound projection. The persisted transcript remains
@@ -1389,7 +1462,20 @@ func (a *Agent) runReActLoop(
 				return string(acp.StopReasonRefused), err
 			}
 		}
-		a.noteTurnSend(transport, sendMessages, toolDefs, mode)
+		previousSend, hadPreviousSend := a.turnSend()
+		restorePreviousSend := func() {
+			if st := sessionStatePtr(a.state); st != nil {
+				if hadPreviousSend {
+					st.SetTurnSend(previousSend)
+				} else {
+					st.ClearTurnSend()
+				}
+			}
+		}
+		attemptTransport := transport
+		if !transport.mayFallback {
+			a.noteTurnSend(transport, sendMessages, toolDefs, mode, auxiliary)
+		}
 		// The estimate the provider's incoming input_tokens is anchored to is
 		// taken here, while the breakdown still describes the prompt about to
 		// be sent - anything persisted or refreshed during the call must not
@@ -1424,7 +1510,7 @@ func (a *Agent) runReActLoop(
 		}
 		callIDs := newToolCallIDs(messages, callSessionDir)
 		for id := range discardedIDs {
-			callIDs.history[id] = true
+			callIDs.reserve(id)
 		}
 		streamCtx = latency.begin(streamCtx, transport.agent)
 		streamCtx = statistics.WithReasoning(streamCtx, a.state.EffectiveReasoning(a.cfg))
@@ -1457,6 +1543,46 @@ func (a *Agent) runReActLoop(
 		}
 		if st := sessionStatePtr(a.state); st != nil {
 			providerCtx = llm.WithModelRequestDispatch(providerCtx, st.HTTPModelTurnRecorder(ctx))
+		}
+		var attemptedProjection llm.ResponsesProjection
+		observeProjection := func(projection llm.ResponsesProjection) { attemptedProjection = projection }
+		attemptIndex, thresholdUsed := 0, 0
+		if transport.mayFallback {
+			start := 0
+			if replayingThreshold {
+				start = thresholdResume
+			}
+			thresholdResume = 0
+			providerCtx = llm.WithFallbackStreamAttempt(providerCtx, start, func(attemptCtx context.Context, index int, cand llm.FallbackCandidate) (context.Context, error) {
+				// Count time waiting on streaming providers, not the bounded
+				// local discovery between attempts. Keep the remaining budget.
+				pauseFirstTokenTimer()
+				attemptIndex = index
+				attemptTransport = transport.forCandidate(cand)
+				attemptedProjection = llm.ResponsesProjection{}
+				if !compactChecked && a.cfg.Compaction.IsAutoEnabled() {
+					a.awaitContextWindow(attemptCtx, attemptTransport.model)
+					_, _, limit := a.autoCompactLimit(attemptTransport.model)
+					if llm.SupportsAppendOnlyResponses(cand.Provider) {
+						attemptCtx = llm.WithResponsesInputThreshold(attemptCtx, limit)
+					} else if used := canonicalUsage[attemptTransport.model].contextTokens(estimateAtSend); limit > 0 && used >= limit {
+						thresholdUsed = used
+						return attemptCtx, errCanonicalInputThreshold
+					}
+				}
+				a.noteTurnSend(attemptTransport, sendMessages, toolDefs, mode, auxiliary)
+				armFirstTokenTimer(attemptTransport)
+				return llm.WithResponsesProjection(attemptCtx, observeProjection), nil
+			})
+		} else if staticResponses {
+			providerCtx = llm.WithResponsesProjection(providerCtx, observeProjection)
+			if !compactChecked && !estimate.StableEstimate() {
+				_, _, limit := a.autoCompactLimit(transport.model)
+				providerCtx = llm.WithResponsesInputThreshold(providerCtx, limit)
+			}
+		}
+		if !transport.mayFallback {
+			armFirstTokenTimer(transport)
 		}
 		response, streamErr = transport.provider.Stream(providerCtx, sendMessages, toolDefs, func(chunk llm.StreamChunk) {
 			if streamCtx.Err() != nil {
@@ -1522,15 +1648,15 @@ func (a *Agent) runReActLoop(
 			if announce == nil {
 				announce = chunk.ToolCallDelta
 			}
-			if announce != nil && announce.Name != "" && announced[strings.TrimSpace(announce.ID)] == "" {
+			if announce != nil && announce.Name != "" && announced[announce.ID] == "" {
 				streamedAny = true
 				maybeMarkReasonEnd(now)
 				stopFirstTokenTimer()
-				id := strings.TrimSpace(announce.ID)
+				id := announce.ID
 				announced[id] = announce.Name
 				if st := sessionStatePtr(a.state); st != nil {
-					if sd := strings.TrimSpace(st.GetPersistedSessionDir()); sd != "" && id != "" {
-						_ = session.WriteToolCallMeta(sd, announce.ID, session.ToolCallMeta{
+					if sd := strings.TrimSpace(st.GetPersistedSessionDir()); sd != "" && strings.TrimSpace(id) != "" {
+						_ = session.WriteToolCallMeta(sd, id, session.ToolCallMeta{
 							ToolCallID: id,
 							Name:       announce.Name,
 							Kind:       session.ToolKind(announce.Name),
@@ -1540,7 +1666,7 @@ func (a *Agent) runReActLoop(
 				}
 				_ = a.server.SendSessionUpdate(sessionID, acp.ToolCallUpdate{
 					SessionUpdate: acp.UpdateTypeToolCall,
-					ToolCallID:    announce.ID,
+					ToolCallID:    id,
 					Title:         announce.Name, // plain name, no "Calling: " prefix
 					Name:          announce.Name,
 					Kind:          session.ToolKind(announce.Name),
@@ -1553,7 +1679,7 @@ func (a *Agent) runReActLoop(
 				p := inputProgress[tc.ID]
 				if p == nil {
 					name := tc.Name
-					if announcedName := announced[strings.TrimSpace(tc.ID)]; announcedName != "" {
+					if announcedName := announced[tc.ID]; announcedName != "" {
 						name = announcedName
 					}
 					p = newToolInputProgress(name)
@@ -1580,6 +1706,13 @@ func (a *Agent) runReActLoop(
 				}
 			}
 		})
+		responsesThreshold := errors.Is(streamErr, llm.ErrResponsesInputThreshold) && attemptedProjection.Valid()
+		thresholdPaused := responsesThreshold || errors.Is(streamErr, errCanonicalInputThreshold)
+		if thresholdPaused {
+			// An authenticated Responses preflight may have had a timer armed.
+			// Freeze the budget before folding, even if the fold cannot run.
+			pauseFirstTokenTimer()
+		}
 		latency.finish(ctx)
 		if response != nil {
 			response.ToolCalls = callIDs.calls(response.ToolCalls)
@@ -1620,12 +1753,22 @@ func (a *Agent) runReActLoop(
 			}
 			for id, name := range announced {
 				discardedIDs[id] = true // also reserve ids in sessions without a bundle
-				a.finishToolCall(callSessionDir, sessionID, llm.ToolCall{ID: id, Name: name}, "not run: invalid streamed tool call in this batch", nil, "failed")
+				a.finishDiscardedToolCall(callSessionDir, sessionID, llm.ToolCall{ID: id, Name: name}, "not run: invalid streamed tool call in this batch")
 			}
 		} else if llm.IsResponsesProtocolError(streamErr) {
 			for id, name := range announced {
 				discardedIDs[id] = true
-				a.finishToolCall(callSessionDir, sessionID, llm.ToolCall{ID: id, Name: name}, "not run: provider returned inconsistent terminal output", nil, "failed")
+				a.finishDiscardedToolCall(callSessionDir, sessionID, llm.ToolCall{ID: id, Name: name}, "not run: provider returned inconsistent terminal output")
+			}
+		} else if streamErr == nil && response != nil && response.StopReason == "content_filter" {
+			// The provider can return visible text without endorsing the calls
+			// it announced. Close those rows without adding them to history.
+			for _, tc := range response.ToolCalls {
+				delete(announced, tc.ID)
+			}
+			for id, name := range announced {
+				discardedIDs[id] = true
+				a.finishDiscardedToolCall(callSessionDir, sessionID, llm.ToolCall{ID: id, Name: name}, "not run: provider filtered the response")
 			}
 		} else if streamErr != nil {
 			status := "failed"
@@ -1641,6 +1784,17 @@ func (a *Agent) runReActLoop(
 					SessionUpdate: acp.UpdateTypeToolCallUpdate, ToolCallID: id, Status: status,
 				})
 			}
+		}
+		if attemptedProjection.Valid() {
+			estimateAtSend = attemptedProjection.EstimatedTokens()
+			if !transport.mayFallback {
+				a.useRouteResponsesEstimate(attemptTransport.model, attemptedProjection)
+			}
+		}
+		if streamErr != nil && !streamedAny {
+			// A failed attempt that left no output must not replace the
+			// previous request available to a retry's cache-aware fold.
+			restorePreviousSend()
 		}
 		streamSucceeded := streamErr == nil && streamCtx.Err() == nil
 		stopFirstTokenTimer()
@@ -1659,6 +1813,42 @@ func (a *Agent) runReActLoop(
 			TransportRetries: attemptsAfter.TransportRetries - attemptsBefore.TransportRetries,
 			Remaining:        attemptsAfter.Remaining,
 		})
+		if thresholdPaused && ctx.Err() == nil && !a.state.IsUserCancelledTurn() {
+			// This candidate did not dispatch. Fold against its own size,
+			// keeping the last completed request available to the summarizer.
+			compactChecked = true
+			if responsesThreshold {
+				a.useRouteResponsesEstimate(attemptTransport.model, attemptedProjection)
+				thresholdUsed = attemptedProjection.EstimatedTokens()
+			} else if usage := canonicalUsage[attemptTransport.model]; usage.tokens > 0 {
+				a.recordRouteInputTokens(attemptTransport.model, usage.tokens, usage.estimate)
+			}
+			afterFold := rebuildAfterFold
+			if responsesThreshold && transport.mayFallback {
+				afterFold = func() int {
+					rebuildAfterFold()
+					projectionTransport := transport
+					projectionTransport.provider = attemptTransport.provider
+					_, folded := a.prepareResponsesContext(ctx, projectionTransport, messages, toolDefs, runtimeContext, imageGeneration, nil, 0)
+					return folded.EstimatedTokens()
+				}
+			}
+			compacted = a.maybeAutoCompactRoute(ctx, attemptTransport.model, thresholdUsed, afterFold)
+			if compacted {
+				nextCallReason = "context_compaction"
+				if responsesThreshold {
+					nextCallReason = "responses_context_compaction"
+				}
+			}
+			// Like ordinary automatic compaction, proceed once even if the
+			// fold was vetoed or could not make space. Reuse prepared external
+			// context; neither the model nor any tool has seen this step yet.
+			thresholdRetriedTurn, thresholdExternal = turn, external
+			thresholdRoute, thresholdResume = transport.key, attemptIndex
+			thresholdFirstTokenRemaining = firstTokenRemaining
+			turn--
+			continue
+		}
 
 		// The loop guard cancelled this stream: keep the useful part of the answer,
 		// drop the repeated run so it is never replayed to the model, and either nudge
@@ -1935,7 +2125,13 @@ func (a *Agent) runReActLoop(
 					a.cfg.Compaction.IsAutoEnabled() {
 					overflowRecoveries++
 					a.evictionForced = true
-					if a.recoverFromContextOverflow(ctx, streamErr, estimateAtSend) {
+					if attemptedProjection.Valid() && transport.mayFallback {
+						a.useRouteResponsesEstimate(attemptTransport.model, attemptedProjection)
+					}
+					compactChecked = true
+					if a.recoverFromContextOverflow(ctx, attemptTransport.model, streamErr, estimateAtSend) {
+						clear(canonicalUsage)
+						compacted = true
 						overflowCompacted = true
 						sys = a.buildSystemPromptParts(mode, activeSkills, toolDefs)
 						messages = restoreRecoveries(a.buildTurnMessages(sys), standing)
@@ -1953,10 +2149,10 @@ func (a *Agent) runReActLoop(
 							return string(acp.StopReasonCancelled), nil
 						}
 						return string(acp.StopReasonRefused), fmt.Errorf("%w (the compaction after the refusal was interrupted: %v)",
-							a.contextOverflowError(streamErr, estimateAtSend, false), ctx.Err())
+							a.contextOverflowError(attemptTransport.model, streamErr, estimateAtSend, false), ctx.Err())
 					}
 				}
-				return string(acp.StopReasonRefused), a.contextOverflowError(streamErr, estimateAtSend, overflowCompacted)
+				return string(acp.StopReasonRefused), a.contextOverflowError(attemptTransport.model, streamErr, estimateAtSend, overflowCompacted)
 			}
 			// The provider refused the tools the request offered. Nothing is
 			// sent again: which tools a model is offered is the operator's to
@@ -1970,6 +2166,20 @@ func (a *Agent) runReActLoop(
 				return string(acp.StopReasonRefused), fmt.Errorf("LLM error: %w", streamErr)
 			}
 			return string(acp.StopReasonRefused), fmt.Errorf("LLM error: %w", streamErr)
+		}
+
+		lastTransport, lastAuxiliary = attemptTransport, auxiliary
+		appendOnlyRuntimeTurn = llm.SupportsAppendOnlyResponses(attemptTransport.provider)
+		lastProjection = llm.ResponsesProjection{}
+		if response != nil && response.ResponsesProjection.Valid() {
+			lastProjection = response.ResponsesProjection
+			estimateAtSend = lastProjection.EstimatedTokens()
+			if transport.mayFallback || !attemptedProjection.Valid() {
+				a.useRouteResponsesEstimate(attemptTransport.model, lastProjection)
+			}
+			if lastProjection.CanReuse() {
+				a.noteAcceptedResponsesProjection(lastProjection)
+			}
 		}
 
 		providerRecoveries = 0
@@ -1997,10 +2207,13 @@ func (a *Agent) runReActLoop(
 			OutputTokens:      response.OutputTokens,
 			Known:             usageKnown,
 		}
-		if !transport.agent && usageKnown {
+		if !attemptTransport.agent && usageKnown {
 			// An agent's input count measures its own context (its system
 			// prompt, its tools, their results), not this transcript.
-			a.recordProviderInputTokens(response.InputTokens, estimateAtSend)
+			a.recordRouteInputTokens(attemptTransport.model, response.InputTokens, estimateAtSend)
+			if !lastProjection.Valid() && !appendOnlyRuntimeTurn && response.InputTokens > 0 {
+				canonicalUsage[attemptTransport.model] = routeInputMeasurement{response.InputTokens, estimateAtSend}
+			}
 		}
 
 		// Accumulate and broadcast token usage after each LLM call.
@@ -2032,10 +2245,7 @@ func (a *Agent) runReActLoop(
 				}},
 			}
 			if rs, ok := a.state.(rulesState); ok {
-				if b := rs.GetLastContextBreakdown(); b != nil {
-					cp := *b
-					stats.ContextBreakdown = &cp
-				}
+				stats.ContextBreakdown = contextBreakdownForStats(rs.GetLastContextBreakdown())
 			}
 			if err := session.WriteSessionStats(sd, stats); err != nil {
 				a.log.WarnContext(ctx, "write session token usage", "error", err)
@@ -2126,6 +2336,17 @@ func (a *Agent) runReActLoop(
 			AgentTools:          agentTools.stored(),
 		}
 		assistantMsg = a.addAssistantMessage(assistantMsg, callMessageID)
+		if cacheCall != nil && response.ResponsesReplay != nil {
+			st := sessionStatePtr(a.state)
+			status := "not_retained"
+			if assistantMsg.ResponsesReplay != nil {
+				status = "persistence_unconfirmed"
+				if st != nil && st.LatestReplayPersisted(assistantMsg.ResponsesReplay) {
+					status = "persisted"
+				}
+			}
+			a.cacheLog.DebugContext(ctx, "codex cache replay storage", "call_id", callID, "replay_storage", status)
+		}
 		messages = append(messages, assistantMsg)
 		a.publishExtensionEvent("step.completed", map[string]any{"session_id": sessionID, "step": turn + 1, "message_id": callMessageID})
 		if stored := a.state.GetMessages(); len(stored) > 0 {
@@ -2361,21 +2582,24 @@ func (a *Agent) runReActLoop(
 		// after the whole batch, so a tool result already appended is picked up
 		// from the transcript rather than dropped.
 		if toolEnv.ContextCompacted {
+			clear(canonicalUsage)
 			toolEnv.ContextCompacted = false
 			messages = a.buildTurnMessages(sys)
-			turnCtx = a.buildTurnContext(sys, ctx)
+			turnCtx = a.buildRequestRuntimeContext(ctx, sys, toolDefs, false, external...).legacy
 			a.refreshContextBreakdown(sys, turnCtx)
 		}
 		if toolEnv.WorkspaceChanged {
+			clear(canonicalUsage)
 			activeSkills = FilterSkillsForContext(a.state.GetSkills(), contextFiles)
 			toolDefs = a.currentToolDefinitions(mode)
 			sys = a.buildSystemPromptParts(mode, activeSkills, toolDefs)
 			messages = a.buildTurnMessages(sys)
-			turnCtx = a.buildTurnContext(sys, ctx)
+			turnCtx = a.buildRequestRuntimeContext(ctx, sys, toolDefs, false, nil).legacy
 			a.refreshContextBreakdown(sys, turnCtx)
 			toolEnv.WorkspaceChanged = false
 		}
 		if toolEnv.ConfigReloaded {
+			clear(canonicalUsage)
 			activeSkills = FilterSkillsForContext(a.state.GetSkills(), contextFiles)
 			// The batch that committed was judged by the lists it was offered;
 			// the next request is offered, and judged, by the lists the model
@@ -3140,6 +3364,15 @@ func toolResultMessage(tc llm.ToolCall, result string, execErr error, callRules 
 // (status cancelled, result carrying the refusal text) share it so the
 // transcript, the tool_calls store, and the preview stay consistent.
 func (a *Agent) finishToolCall(sessionDir, sessionID string, tc llm.ToolCall, result string, execErr error, status string) {
+	a.finishToolCallWithDisplay(sessionDir, sessionID, tc, result, execErr, status, a.callDisplay, a.callData)
+}
+
+func (a *Agent) finishDiscardedToolCall(sessionDir, sessionID string, tc llm.ToolCall, result string) {
+	// This call never ran. The agent's display and data may still belong to the previous call.
+	a.finishToolCallWithDisplay(sessionDir, sessionID, tc, result, nil, "failed", nil, nil)
+}
+
+func (a *Agent) finishToolCallWithDisplay(sessionDir, sessionID string, tc llm.ToolCall, result string, execErr error, status string, display, data json.RawMessage) {
 	var todoPlanSnapshot []acp.PlanEntry
 	if status == "completed" {
 		todoPlanSnapshot = todoPlanSnapshotAfterToolCall(tc.Name, a.state, execErr)
@@ -3152,8 +3385,8 @@ func (a *Agent) finishToolCall(sessionDir, sessionID string, tc llm.ToolCall, re
 		}
 		_ = session.WriteToolCallResult(sessionDir, tc.ID, finalText)
 		_ = session.MarkToolCallFinished(sessionDir, tc.ID, tc.Name, a.toolKind(tc.Name), status)
-		if len(a.callDisplay)+len(a.callData) > 0 {
-			_ = session.WriteToolCallDisplay(sessionDir, tc.ID, a.callDisplay, a.callData)
+		if len(display)+len(data) > 0 {
+			_ = session.WriteToolCallDisplay(sessionDir, tc.ID, display, data)
 		}
 		if len(todoPlanSnapshot) > 0 {
 			_ = session.WriteToolCallPlanSnapshot(sessionDir, tc.ID, todoPlanSnapshot)
@@ -3197,7 +3430,7 @@ func (a *Agent) finishToolCall(sessionDir, sessionID string, tc llm.ToolCall, re
 		previewMeta = session.ToolImagesMeta(previewMeta, toolImagesForSurfaces(sessionID, a.callImages))
 	}
 
-	previewMeta = toolDisplayMeta(previewMeta, a.callDisplay, a.callData)
+	previewMeta = toolDisplayMeta(previewMeta, display, data)
 
 	// The digest of the whole result, not of the preview the update carries:
 	// the session supervisor tells a repeated call that returned the same
@@ -3695,10 +3928,22 @@ type llmTransport struct {
 	// level included. A side call over the same context (the prompt
 	// suggestion) reuses it, so its request differs from the turn's in
 	// nothing the provider's prompt cache keys on.
-	in          llm.ProviderInput
-	mayFallback bool
+	in             llm.ProviderInput
+	config         *config.Config // snapshot used to build in, even if the agent later reloads config
+	mayFallback    bool
+	fallbackInputs map[string]llm.ProviderInput
 	// Only the accepted, explicitly configured model can establish a budget.
 	evictionWindow int
+}
+
+func (t llmTransport) forCandidate(cand llm.FallbackCandidate) llmTransport {
+	t.provider = cand.Provider
+	if in, ok := t.fallbackInputs[cand.Model]; ok {
+		t.model, t.in = cand.Model, in
+		t.streaming = !in.DisableStream
+		t.agent = in.Type == "acp" || in.Type == config.CursorProviderType
+	}
+	return t
 }
 
 // getProvider creates the LLM provider for the given mode.
@@ -3729,7 +3974,8 @@ func (a *Agent) getProvider(mode string) (llmTransport, error) {
 	if err != nil {
 		return llmTransport{}, err
 	}
-	provider, mayFallback := a.withChildFallbacks(provider, modelID, mk)
+	provider, fallbackInputs := a.withChildFallbacks(provider, modelID, mk)
+	mayFallback := llm.HasFallbackCandidates(provider)
 	if mayFallback {
 		window = 0 // The projection is reused unchanged if the primary fails.
 	}
@@ -3745,7 +3991,9 @@ func (a *Agent) getProvider(mode string) (llmTransport, error) {
 		rev:            rev,
 		agent:          rm.ProviderType == "acp" || rm.ProviderType == config.CursorProviderType,
 		in:             in,
+		config:         a.cfg,
 		mayFallback:    mayFallback,
+		fallbackInputs: fallbackInputs,
 		evictionWindow: window,
 	}, nil
 }
@@ -3898,11 +4146,12 @@ func (a *Agent) childProviderInput(in llm.ProviderInput) llm.ProviderInput {
 // broke after output does not. An entry that resolves to nothing is skipped
 // and logged; an ordinary session, or a child without fallbacks, gets its
 // provider back untouched.
-func (a *Agent) withChildFallbacks(primary llm.Provider, modelID string, mk func(llm.ProviderInput) (llm.Provider, error)) (llm.Provider, bool) {
+func (a *Agent) withChildFallbacks(primary llm.Provider, modelID string, mk func(llm.ProviderInput) (llm.Provider, error)) (llm.Provider, map[string]llm.ProviderInput) {
 	if a.subagent == nil || len(a.subagent.FallbackModels) == 0 {
-		return primary, false
+		return primary, nil
 	}
 	candidates := []llm.FallbackCandidate{{Provider: primary, Model: modelID}}
+	inputs := make(map[string]llm.ProviderInput)
 	seen := map[string]bool{modelID: true}
 	for _, ref := range a.subagent.FallbackModels {
 		ref = strings.TrimSpace(ref)
@@ -3924,11 +4173,12 @@ func (a *Agent) withChildFallbacks(primary llm.Provider, modelID string, mk func
 		}
 		if provider != nil {
 			candidates = append(candidates, llm.FallbackCandidate{Provider: provider, Model: ref})
+			inputs[ref] = in
 		}
 	}
 	return llm.NewFallbackChain(candidates, func(from, to string, err error) {
 		a.log.Warn("model failed before answering; falling back to the next one", "model", from, "next", to, "error", err)
-	}), len(candidates) > 1
+	}), inputs
 }
 
 // turnProviderInput is llmProviderInput plus the bounds of a user turn: the

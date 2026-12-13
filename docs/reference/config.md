@@ -101,8 +101,8 @@ Named model entries the agent and UI can select.
 | `models[].toolset` | string |  | Name of the toolsets[] preset a session on this model is offered its tools by, unless the session picks another with /toolset <name>. Absent or empty offers every tool the mode would. Use it to spare a small-context local model the schemas of tools it never calls. |
 | `models[].responses` | object or null |  | Model-specific protocol selection for OpenAI-compatible endpoints and capability overrides for Responses requests. Capability overrides never select a protocol. |
 | `models[].responses.use_api` | boolean | false | For a provider of type openai, use the Responses API for this model instead of Chat Completions. Set to true only if the endpoint serves Responses. It has no effect when omitted or false. |
-| `models[].responses.dynamic_instructions` | boolean or null |  | Override support for request-specific instructions independently of lossless_replay. Omit to use the verified deployment default. Explicit false disables the capability. Applies only to Responses requests. |
-| `models[].responses.lossless_replay` | boolean or null |  | Override support for replaying ordered Responses items independently of dynamic_instructions. Omit to use the verified deployment default. Explicit false disables the capability. Applies only to Responses requests. |
+| `models[].responses.dynamic_instructions` | boolean or null |  | Override support for request-specific instructions independently of lossless_replay. Omit to use the default for the model and endpoint. Explicit false disables the capability. Applies only to Responses requests. |
+| `models[].responses.lossless_replay` | boolean or null |  | Override support for replaying ordered Responses items independently of dynamic_instructions. Omit to use the default for the model and endpoint. Explicit false disables the capability. Applies only to Responses requests. |
 
 ### `agent`
 
@@ -614,15 +614,19 @@ The switch is rejected for `type: codex` providers. The Codex Responses backend 
 
 #### Responses instructions and reasoning replay
 
-On the official Codex backend, Coddy enables `dynamic_instructions` and `lossless_replay` by default for these exact model IDs:
+Coddy selects these defaults by GPT generation, only for `type: codex` on the official Codex backend (`https://chatgpt.com/backend-api/codex`).
 
-- `gpt-6.2-sol`
-- `gpt-6.2-astra`
-- `gpt-6.2-sol-healthcare`
-- `gpt-6.2-astra-healthcare`
-- `gpt-6.2-astra-law`
+| GPT generation | Enabled by default |
+| --- | --- |
+| GPT models with a major version below 6, including GPT-5.6 | Neither capability; legacy request layout |
+| GPT-6 and GPT-6.1 | `lossless_replay` only |
+| GPT-6.2 and newer | `dynamic_instructions` and `lossless_replay` |
 
-Sol and Astra were tested live. The defaults for the healthcare and law variants follow OpenAI's [documented GPT-6.2 behavior](https://developers.openai.com/api/docs/guides/latest-model); these variants were not tested live. The list does not change model availability or add entries to your configuration. Other deployments and models, including `gpt-6.1-terra`, keep their existing defaults.
+Coddy reads the major and optional minor version as integers (`gpt-6.10` is newer than `gpt-6.2`). Hyphen-separated suffixes, including `healthcare` and `law`, inherit the generation's defaults. Unrecognized IDs and other providers or endpoints get neither capability by default. The rule does not check model availability or add entries to your configuration.
+
+OpenAI's [prefix guide](https://developers.openai.com/api/docs/guides/keep-prefix-unchanged) says that starting with GPT-6.2, the API appends developer messages supplied in top-level `instructions` after `input`. On earlier models, changing `instructions` can change the prefix. The API can drop reasoning items that follow a prefix change. The [reasoning guide](https://developers.openai.com/api/docs/guides/reasoning?api-mode=responses#preserve-reasoning-across-calls) describes replaying response history and documents persisted reasoning for GPT-5.6. Coddy still uses the legacy layout by default for GPT-5.6.
+
+[Prior live checks](https://github.com/coddy-project/coddy-agent/pull/816#issuecomment-7535258089) on the official Codex backend exercised both capabilities with GPT-6.2 Sol and GPT-6.2 Astra. A later check exercised both with GPT-6.3 Astra using explicit overrides. A separate GPT-6.1 Terra check with user hooks and fixed instructions confirmed a stable prefix and that Coddy sent the original reasoning items across user turns. Those checks do not establish compatibility for every variant. Applying the same defaults to specialized variants and extending them to future generations are Coddy policy; future compatibility is an assumption, not a live result or a provider guarantee.
 
 To enable either capability for another deployment, verify it with the endpoint and model first, then set the corresponding key on the `models[]` entry:
 
@@ -641,9 +645,13 @@ models:
 
 Set either capability to `false` to override a default. Remove the key to use the default again. Coddy makes no model calls to detect support. Don't enable `dynamic_instructions` on older models that put `instructions` before `input`.
 
+With `lossless_replay: true` and `dynamic_instructions: false`, compatible agent requests keep standing instructions fixed. Coddy adds a compact user-role item for the clock, workspace, checklist and active tasks, then appends only the groups that change. The model can use the existing read tools for details. Coddy keeps these items with their completed responses in the private session bundle so they can be sent in the same order after reload. Free-form temporary input is not kept in those items and can still break replay. Custom prompts and turns that cannot offer the needed read tools can still use the legacy context.
+
 ![How Coddy separates runtime instructions and replays completed Responses items](../assets/diagrams/responses-replay.png)
 
 The original items stay in the local session bundle; they are not included in the transcript returned to clients or extensions. Edits, compaction, eviction, account or model changes, and requests with temporary user input can invalidate replay. Coddy falls back to the projected conversation when it cannot replay the originals. Old sessions still open, but Coddy cannot reconstruct missing fields or safely resend old encrypted reasoning with no provider scope. Output that Coddy cannot map back to the transcript and incomplete attempts are not retained for replay. Direct completions with client-supplied histories do not restore private items from the session bundle.
+
+If the provider reports that it changed the input (a nonempty `input_transformations` list), Coddy keeps the valid reply but does not save it for replay, with or without dynamic instructions. The replay size limit also applies only to what Coddy retains: valid completed calls can still run when the reply is too large to replay. Before running tool calls, Coddy checks that `status` and `output` are unambiguous in the terminal JSON. The output index, item ID and call ID must agree wherever the provider supplies them. Coddy groups streamed argument fragments that belong to the same call and checks them against the final arguments. These tool-call checks also apply when replay is disabled or the output exceeds the storage limit. For OpenAI Responses and replay-enabled streams, Coddy also checks that the terminal data agrees with streamed text and reasoning.
 
 ### `agent`
 

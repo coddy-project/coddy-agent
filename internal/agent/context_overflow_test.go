@@ -211,6 +211,28 @@ func TestRunKeepsTheBareLLMErrorForOtherRefusals(t *testing.T) {
 	}
 }
 
+func TestOverflowNamesTheFailingFallbackWindow(t *testing.T) {
+	primary := &failingStreamProvider{err: errors.New("401 Unauthorized: Incorrect API key provided")}
+	refused := errors.New("400 Bad Request: context_length_exceeded")
+	fallback := &failingStreamProvider{err: refused}
+	a := overflowRunAgent(t, primary, 128000)
+	a.cfg.Models = append(a.cfg.Models, config.ModelEntry{Model: "fake/fallback", MaxContextTokens: 10000})
+	a.subagent = &session.SubagentMeta{PromptTemplate: "Fixture instructions.", FallbackModels: []string{"fake/fallback"}}
+	off := false
+	a.cfg.Compaction.AutoEnabled = &off
+	a.providerFactory = func(input llm.ProviderInput) (llm.Provider, error) {
+		if input.Model == "fallback" {
+			return fallback, nil
+		}
+		return primary, nil
+	}
+	_, err := a.Run(t.Context(), []acp.ContentBlock{{Type: "text", Text: "resume"}})
+	if !errors.Is(err, refused) || !strings.Contains(err.Error(), "the window is 10000 tokens") ||
+		strings.Contains(err.Error(), "128000") || primary.calls != 1 || fallback.calls != 1 {
+		t.Fatalf("primary calls=%d, fallback calls=%d, error=%v", primary.calls, fallback.calls, err)
+	}
+}
+
 // A client of the HTTP API reads the provider's status off the error the turn
 // ended with (external/httpserver/upstream_error.go), so the explanation keeps
 // the typed error in its chain.

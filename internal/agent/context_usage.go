@@ -2,12 +2,34 @@ package agent
 
 import (
 	"context"
+	"errors"
+	"slices"
 	"strings"
 
 	"github.com/EvilFreelancer/coddy-agent/internal/acp"
 	"github.com/EvilFreelancer/coddy-agent/internal/config"
 	"github.com/EvilFreelancer/coddy-agent/internal/session"
 )
+
+var errCanonicalInputThreshold = errors.New("canonical input reached the automatic compaction threshold")
+
+type routeInputMeasurement struct {
+	tokens, estimate int
+}
+
+func (m routeInputMeasurement) contextTokens(estimate int) int {
+	if m.tokens > 0 {
+		return max(estimate, m.tokens+max(0, estimate-m.estimate))
+	}
+	return estimate
+}
+
+func (a *Agent) lastContextBreakdown() *session.ContextBreakdown {
+	if rs, ok := a.state.(rulesState); ok {
+		return rs.GetLastContextBreakdown()
+	}
+	return nil
+}
 
 // setContextBreakdown stores and publishes the current model-window estimate.
 // Provider token usage is intentionally separate: ACP usage_update is current
@@ -22,8 +44,10 @@ func (a *Agent) setContextBreakdown(b *session.ContextBreakdown, persist bool) {
 	}
 	cp := *b
 	cp.Sum()
-	if previous := rs.GetLastContextBreakdown(); previous != nil && cp.ProviderInputTokens == 0 &&
-		previous.ProviderModel == a.state.EffectiveModelID(a.cfg) {
+	if previous := rs.GetLastContextBreakdown(); previous != nil && cp.ProviderInputTokens == 0 && cp.ResponsesEstimate == previous.ResponsesEstimate &&
+		(cp.ProviderModel == "" || cp.ProviderModel == previous.ProviderModel) &&
+		(previous.ProviderModel == a.state.EffectiveModelID(a.cfg) ||
+			a.subagent != nil && slices.Contains(a.subagent.FallbackModels, previous.ProviderModel)) {
 		cp.ProviderInputTokens = previous.ProviderInputTokens
 		cp.ProviderEstimateTokens = previous.ProviderEstimateTokens
 		cp.ProviderModel = previous.ProviderModel
@@ -32,7 +56,7 @@ func (a *Agent) setContextBreakdown(b *session.ContextBreakdown, persist bool) {
 
 	if persist {
 		if sd := strings.TrimSpace(a.state.GetPersistedSessionDir()); sd != "" {
-			if err := session.WriteSessionContextBreakdown(sd, &cp); err != nil {
+			if err := session.WriteSessionContextBreakdown(sd, contextBreakdownForStats(&cp)); err != nil {
 				a.log.Warn("persist context usage", "error", err)
 			}
 		}
@@ -50,6 +74,21 @@ func (a *Agent) setContextBreakdown(b *session.ContextBreakdown, persist bool) {
 		Used:          cp.EstimatedTotal,
 		Size:          size,
 	})
+}
+
+// The on-disk breakdown loses projection provenance. Keep the display estimate,
+// but do not let restored state apply the wire measurement to canonical input.
+func contextBreakdownForStats(b *session.ContextBreakdown) *session.ContextBreakdown {
+	if b == nil {
+		return nil
+	}
+	cp := *b
+	if cp.ResponsesEstimate {
+		cp.ProviderInputTokens = 0
+		cp.ProviderEstimateTokens = 0
+		cp.ProviderModel = ""
+	}
+	return &cp
 }
 
 // contextWindowState is implemented by session.State: the window of the
@@ -139,7 +178,14 @@ func (a *Agent) refreshConversationContextUsage(persist bool) {
 	if b == nil {
 		b = &session.ContextBreakdown{}
 	}
-	b.Conversation = conversationTokens(a.prunedForLLM(session.MessagesForLLM(a.state.GetMessages())), a.modelReadsImages())
+	canonical := a.canonicalConversationEstimate()
+	if b.ResponsesEstimate {
+		// Between sends the current estimate changes with newly persisted rows.
+		// The next preflight replaces this delta estimate with a fresh projection.
+		b.Conversation = max(0, b.ResponsesConversation+canonical-b.CanonicalConversationAtProjection)
+	} else {
+		b.Conversation = canonical
+	}
 	a.setContextBreakdown(b, persist)
 }
 
@@ -150,6 +196,10 @@ func (a *Agent) refreshConversationContextUsage(persist bool) {
 // anchor is kept, because a missing reading says nothing about the context
 // size - the anchor only moves on a compaction or a model change.
 func (a *Agent) recordProviderInputTokens(tokens, estimateAtSend int) {
+	a.recordRouteInputTokens(a.state.EffectiveModelID(a.cfg), tokens, estimateAtSend)
+}
+
+func (a *Agent) recordRouteInputTokens(model string, tokens, estimateAtSend int) {
 	if tokens <= 0 {
 		return
 	}
@@ -163,13 +213,14 @@ func (a *Agent) recordProviderInputTokens(tokens, estimateAtSend int) {
 	}
 	b.ProviderInputTokens = tokens
 	b.ProviderEstimateTokens = estimateAtSend
-	b.ProviderModel = a.state.EffectiveModelID(a.cfg)
+	b.ProviderModel = model
 	rs.SetLastContextBreakdown(b)
 }
 
 func (a *Agent) clearProviderInputTokens() {
 	if rs, ok := a.state.(rulesState); ok {
 		if b := rs.GetLastContextBreakdown(); b != nil {
+			b.ResponsesEstimate = false
 			b.ProviderInputTokens = 0
 			b.ProviderEstimateTokens = 0
 			b.ProviderModel = ""

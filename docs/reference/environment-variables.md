@@ -99,8 +99,21 @@ match. These fields describe the request sent; only the usage record reports cac
   fields except `input`, `instructions`, and `tools`, and `field_layout_changed` covers the
   names and order of top-level fields.
 
+In `codex cache wire`, `runtime_mode` names the request's runtime path and
+`runtime_fallback_reason` explains a fallback. `replay_envelopes_sent`, `replay_items_sent` and
+`replay_reasoning_items_sent` count verified envelopes, original output items and original
+reasoning items in the outgoing request, respectively.
+`reasoning_items_sent` includes reasoning sent without an envelope. `local_rejections` counts
+envelopes or legacy reasoning records that Coddy did not use, by reason.
+`codex cache replay capture` explains why a completed response did not come with an envelope.
+The separate
+`codex cache replay storage` record distinguishes confirmed persistence from an envelope in live
+history with no confirmed write, or a discarded envelope. Persistence does not imply that Coddy
+sent the envelope in a later request.
+
 If the backend reports `input_transformations`, `codex cache input transformations` counts them.
 `reasoning_prefix_mismatch_removed` counts reasoning items the backend removed for a prefix mismatch.
+If the list of transformations is nonempty, Coddy does not create a replay envelope, even when dynamic instructions are enabled.
 The log contains no item identifiers, prompt text or encrypted reasoning.
 
 If Coddy cannot compare, the record includes `baseline_reason`. Examples include:
