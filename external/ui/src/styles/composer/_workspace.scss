@@ -623,45 +623,13 @@ html:not([data-theme="light"]) .workspace-branch-warning {
   text-overflow: ellipsis;
 }
 
-/* Inline "new folder" row: a name field on the folder-row metrics, directly
-   above the listing it will appear in. It is a form, not a destination, so it
-   takes no row hover - and it sits *outside* the scrollport below on purpose:
-   as a flex: none sibling it is always fully visible, where a child of the list
-   would scroll away under the operator, and on a short window (issue #159's
-   1024x300: a 38px scrollport) it would be taller than the port it lives in. */
-.workspace-modal-row--new {
-  flex: none;
-  gap: 6px;
-  padding: 2px 8px;
-  margin: 0 6px 2px;
-  width: auto;
-  cursor: default;
-  overflow: visible;
+/* Keep the folder list from showing through a second layer of glass. */
+.git-dialog:has(> .workspace-modal-create-form) {
+  background-color: var(--bg);
 }
 
-.workspace-modal-row--new:hover {
-  background: transparent;
-}
-
-.workspace-modal-new-name {
-  flex: 1 1 auto;
-  min-width: 0;
-  padding: 4px 8px;
-  border-radius: 7px;
-  border: 1px solid var(--coddy-glass-panel-border);
-  background: mix-text(4%);
-  color: var(--text);
-  font: inherit;
-  font-size: 13px;
-  outline: none;
-}
-
-.workspace-modal-new-name::placeholder {
-  color: mix-text(45%);
-}
-
-.workspace-modal-new-name:focus {
-  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+.workspace-modal-create-form .git-dialog-description {
+  overflow-wrap: anywhere;
 }
 
 .workspace-modal-actions {
@@ -713,8 +681,16 @@ html:not([data-theme="light"]) .workspace-branch-warning {
   height: 16px;
 }
 
-/* Leave room for both ".." and the status even with New folder expanded. */
+/* Leave room for both ".." and the status even with the filter expanded. */
 @media (max-height: 400px) {
+  .workspace-modal-create-form .git-dialog-actions {
+    margin-top: 16px;
+  }
+
+  .workspace-modal-create-form .git-dialog-description {
+    margin-block: 8px 12px;
+  }
+
   .workspace-modal {
     max-height: calc(100vh - 16px);
     max-height: calc(100dvh - 16px);
@@ -756,15 +732,6 @@ html:not([data-theme="light"]) .workspace-branch-warning {
   .workspace-modal-path-row .sessions-filter-trigger {
     width: 36px;
   }
-}
-
-/* The two buttons inside the inline name row sit on a list row, not in the
-   footer, so they are tighter than the footer pair. Same specificity as the
-   base rule above, which is why they have to come after it. */
-.workspace-modal-btn--inline {
-  flex: 0 0 auto;
-  padding: 4px 10px;
-  font-size: 12px;
 }
 
 .workspace-modal-btn:disabled {
