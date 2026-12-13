@@ -56,7 +56,10 @@ type printTreeArgs struct {
 	Depth int    `json:"depth"`
 }
 
-func executePrintTree(_ context.Context, argsJSON string, env *tooling.Env) (string, error) {
+func executePrintTree(ctx context.Context, argsJSON string, env *tooling.Env) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
 	args, err := tooling.ParseArgs[printTreeArgs](argsJSON)
 	if err != nil {
 		return "", err
@@ -89,7 +92,10 @@ func executePrintTree(_ context.Context, argsJSON string, env *tooling.Env) (str
 	b.WriteString(root)
 	b.WriteByte('\n')
 	count := 0
-	truncated := walkTree(&b, root, "", depth, store, env.ReadPathAllowed, &count, env.WorkspaceIgnoreDirs)
+	truncated := walkTree(ctx, &b, root, "", depth, store, env.ReadPathAllowed, &count, env.WorkspaceIgnoreDirs)
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
 	out := strings.TrimRight(b.String(), "\n")
 	if truncated {
 		out += fmt.Sprintf("\n\n(truncated at %d entries)", printTreeMaxEntries)
@@ -99,8 +105,8 @@ func executePrintTree(_ context.Context, argsJSON string, env *tooling.Env) (str
 
 // walkTree renders the children of dir with the given line prefix, descending up
 // to depthLeft more levels. It returns true when the entry cap was reached.
-func walkTree(b *strings.Builder, dir, prefix string, depthLeft int, store string, allowPath func(string) bool, count *int, ignored map[string]bool) bool {
-	if depthLeft <= 0 {
+func walkTree(ctx context.Context, b *strings.Builder, dir, prefix string, depthLeft int, store string, allowPath func(string) bool, count *int, ignored map[string]bool) bool {
+	if depthLeft <= 0 || ctx.Err() != nil {
 		return false
 	}
 	entries, err := os.ReadDir(dir)
@@ -111,6 +117,9 @@ func walkTree(b *strings.Builder, dir, prefix string, depthLeft int, store strin
 	// Hide the Coddy session store and skip noise directories.
 	var kept []os.DirEntry
 	for _, e := range entries {
+		if ctx.Err() != nil {
+			return false
+		}
 		full := filepath.Join(dir, e.Name())
 		if store != "" && isWithinDir(full, store) {
 			continue
@@ -135,6 +144,9 @@ func walkTree(b *strings.Builder, dir, prefix string, depthLeft int, store strin
 	})
 
 	for i, e := range kept {
+		if ctx.Err() != nil {
+			return false
+		}
 		if *count >= printTreeMaxEntries {
 			return true
 		}
@@ -153,7 +165,7 @@ func walkTree(b *strings.Builder, dir, prefix string, depthLeft int, store strin
 		b.WriteString(name)
 		b.WriteByte('\n')
 		if e.IsDir() {
-			if walkTree(b, filepath.Join(dir, e.Name()), childPrefix, depthLeft-1, store, allowPath, count, ignored) {
+			if walkTree(ctx, b, filepath.Join(dir, e.Name()), childPrefix, depthLeft-1, store, allowPath, count, ignored) {
 				return true
 			}
 		}

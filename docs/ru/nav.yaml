@@ -250,6 +250,12 @@ pages:
     en:
       title: "MCP servers"
       summary: "Connecting MCP servers over stdio, streamable HTTP and SSE, mcp.json files, workspace trust, enable switches, the management API."
+  features/tool-scripts.md:
+    title: "Скрипты вызова инструментов"
+    summary: "Вызовы MCP и встроенных инструментов чтения из песочницы JavaScript с одним результатом JSON для модели."
+    en:
+      title: "Tool scripts"
+      summary: "Call MCP and read-only built-in tools from sandboxed JavaScript and return one JSON result to the model."
   features/devin.md:
     title: "Devin"
     summary: "Модели аккаунта Devin (Cognition) - вход через браузер или вход из Devin CLI, одна модель на семейство с уровнями рассуждения, сопоставленными её вариантам, и откуда берётся токен сессии."

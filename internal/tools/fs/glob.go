@@ -95,7 +95,12 @@ func executeGlob(ctx context.Context, argsJSON string, env *tooling.Env) (string
 
 	storeRoot := sessionStoreRoot(env.SessionDir)
 	var paths []string
-	if rgPath, lookupErr := exec.LookPath("rg"); env.ReadPathAllowed == nil && lookupErr == nil {
+	if env.EvalScript {
+		paths, err = nativeGlobLimited(ctx, searchPath, pattern, storeRoot, env.ReadPathAllowed, globMaxFiles+1, env.WorkspaceIgnoreDirs)
+		if err != nil {
+			return "", fmt.Errorf("glob: %w", err)
+		}
+	} else if rgPath, lookupErr := exec.LookPath("rg"); env.ReadPathAllowed == nil && lookupErr == nil {
 		cmd := exec.CommandContext(ctx, rgPath, rgArgs...)
 		var stdout, stderr bytes.Buffer
 		cmd.Stdout = &stdout

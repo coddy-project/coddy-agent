@@ -121,6 +121,9 @@ groups:
       - path: features/mcp.md
         title: MCP servers
         summary: Connecting MCP servers over stdio, streamable HTTP and SSE, mcp.json files, workspace trust, enable switches, the management API.
+      - path: features/tool-scripts.md
+        title: Tool scripts
+        summary: Call MCP and read-only built-in tools from sandboxed JavaScript and return one JSON result to the model.
       - path: features/kimi.md
         title: Kimi
         summary: Kimi Code subscription and Platform configuration, regional endpoints, CLI credentials, usage and security.

@@ -21,11 +21,15 @@ const maxSearchLineBytes = 10 * 1024 * 1024
 // ripgrep is available. It walks regular files under root, skips binaries, and
 // emits path:line:content records up to maxResults.
 func nativeGrepSearch(ctx context.Context, root, glob, storeRoot string, matcher *regexp.Regexp, maxResults int, allowPath func(string) bool, ignored ...map[string]bool) (string, error) {
+	return nativeGrepSearchBounded(ctx, root, glob, storeRoot, matcher, maxResults, allowPath, 0, ignored...)
+}
+
+func nativeGrepSearchBounded(ctx context.Context, root, glob, storeRoot string, matcher *regexp.Regexp, maxResults int, allowPath func(string) bool, maxBytes int, ignored ...map[string]bool) (string, error) {
 	var output strings.Builder
 	matchCount := 0
 	errStopSearch := errors.New("search result limit reached")
 	err := walkSearchFiles(ctx, root, glob, storeRoot, allowPath, func(filePath string) error {
-		file, err := os.Open(filePath)
+		file, err := openNonblock(filePath)
 		if err != nil {
 			return err
 		}
@@ -33,6 +37,13 @@ func nativeGrepSearch(ctx context.Context, root, glob, storeRoot string, matcher
 			defer func() {
 				returnErr = errors.Join(returnErr, file.Close())
 			}()
+			info, err := file.Stat()
+			if err != nil {
+				return err
+			}
+			if !info.Mode().IsRegular() {
+				return nil
+			}
 
 			reader := bufio.NewReaderSize(file, 8192)
 			probe, _ := reader.Peek(8192)
@@ -40,7 +51,11 @@ func nativeGrepSearch(ctx context.Context, root, glob, storeRoot string, matcher
 				return nil
 			}
 			scanner := bufio.NewScanner(reader)
-			scanner.Buffer(make([]byte, 64*1024), maxSearchLineBytes)
+			lineLimit := maxSearchLineBytes
+			if maxBytes > 0 && maxBytes < lineLimit {
+				lineLimit = maxBytes
+			}
+			scanner.Buffer(make([]byte, 64*1024), lineLimit)
 			lineNumber := 0
 			for scanner.Scan() {
 				if err := ctx.Err(); err != nil {
@@ -50,6 +65,9 @@ func nativeGrepSearch(ctx context.Context, root, glob, storeRoot string, matcher
 				line := scanner.Text()
 				if !matcher.MatchString(line) {
 					continue
+				}
+				if maxBytes > 0 && output.Len()+len(filePath)+len(line)+32 > maxBytes {
+					return errors.New("result exceeds 2 MiB; narrow the search")
 				}
 				if output.Len() > 0 {
 					output.WriteByte('\n')
@@ -72,14 +90,27 @@ func nativeGrepSearch(ctx context.Context, root, glob, storeRoot string, matcher
 // nativeGlob is the built-in file-listing engine used when no system ripgrep
 // is available.
 func nativeGlob(ctx context.Context, root, pattern, storeRoot string, allowPath func(string) bool, ignored ...map[string]bool) ([]string, error) {
+	return nativeGlobLimited(ctx, root, pattern, storeRoot, allowPath, 0, ignored...)
+}
+
+func nativeGlobLimited(ctx context.Context, root, pattern, storeRoot string, allowPath func(string) bool, maxPaths int, ignored ...map[string]bool) ([]string, error) {
 	if err := validateSearchGlob(pattern); err != nil {
 		return nil, err
 	}
 	var paths []string
+	bytesUsed := 0
+	stop := errors.New("glob result limit reached")
 	err := walkSearchFiles(ctx, root, pattern, storeRoot, allowPath, func(filePath string) error {
+		if maxPaths > 0 && (len(paths) >= maxPaths || bytesUsed+len(filePath)+1 > 2*1024*1024-1024) {
+			return stop
+		}
 		paths = append(paths, filePath)
+		bytesUsed += len(filePath) + 1
 		return nil
 	}, ignored...)
+	if errors.Is(err, stop) {
+		err = nil
+	}
 	return paths, err
 }
 
@@ -100,6 +131,9 @@ func walkSearchFiles(ctx context.Context, root, pattern, storeRoot string, allow
 		return err
 	}
 	if !info.IsDir() {
+		if !info.Mode().IsRegular() {
+			return nil
+		}
 		if isWithinDir(root, storeRoot) || !searchGlobMatches(pattern, filepath.Base(root)) {
 			return nil
 		}
@@ -140,7 +174,7 @@ func walkSearchFiles(ctx context.Context, root, pattern, storeRoot string, allow
 			}
 			return nil
 		}
-		if entry.IsDir() || entry.Type()&os.ModeSymlink != 0 {
+		if entry.IsDir() || !entry.Type().IsRegular() {
 			return nil
 		}
 		rel, err := filepath.Rel(root, filePath)
