@@ -1,5 +1,7 @@
 # Редакторы (ACP)
 
+Чтобы включить сохранённую [группу рабочих папок](../features/workspace-groups.md) для новых локальных сессий ACP, запустите Coddy с флагом `--workspace-group`. Список `additionalDirectories`, переданный редактором, остаётся отдельным.
+
 Две записи показывают, как редактор управляет Coddy через ACP.
 
 https://github.com/user-attachments/assets/4fb167a1-ddd8-4a82-8f63-4ea0d156998f
@@ -130,4 +132,4 @@ coddy acp --remote nas02 --remote-token "$CODDY_REMOTE_TOKEN"
 
 Более общие сбои - бинарника нет в `PATH`, провайдер отвергает ключ, порт занят - описаны в разделе [Решение проблем](../getting-started/troubleshooting.md).
 
-<!-- docsgen:source sha256=c3c8cb937ebd482e -->
+<!-- docsgen:source sha256=d44497b163c18e6c -->

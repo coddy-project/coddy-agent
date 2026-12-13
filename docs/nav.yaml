@@ -100,6 +100,9 @@ groups:
       - path: features/sessions.md
         title: Sessions
         summary: Session bundles on disk, resuming, history rewind on message edit, todo lists, the sessions CLI.
+      - path: features/workspace-groups.md
+        title: Multi-folder projects
+        summary: Additional project folders, instruction policies, session snapshots and delegated project trust.
       - path: features/worktrees.md
         title: Git worktrees
         summary: Fresh feature branches from origin, session moves, the web composer and project grouping.

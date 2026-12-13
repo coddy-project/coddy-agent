@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/EvilFreelancer/coddy-agent/internal/workspace"
 )
 
 const projectDocMaxBytes = 256 * 1024
@@ -66,6 +68,13 @@ type Standing struct {
 // "" is skipped. A file that is absent or holds nothing enters nothing and
 // takes no key, so it is still read when it appears later in the session.
 func LoadStanding(home, cwd string, userPaths []string) Standing {
+	return LoadWorkspaceStanding(home, cwd, userPaths, workspace.Group{})
+}
+
+// LoadWorkspaceStanding adds the root pair of each startup project, after
+// the primary project's documents and before the operator's named files.
+func LoadWorkspaceStanding(home, cwd string, userPaths []string, group workspace.Group) Standing {
+	primaryName, displayGroup := WorkspaceDisplayGroup(cwd, group)
 	st := Standing{Keys: map[string]bool{}}
 	take := func(path string) (ProjectDoc, bool) {
 		key := DocKey(path)
@@ -92,6 +101,20 @@ func LoadStanding(home, cwd string, userPaths []string) Standing {
 		for _, file := range preambleFiles {
 			if doc, ok := take(filepath.Join(cwd, file)); ok {
 				doc.Label = file
+				if HasWorkspaceGroup(group) {
+					doc.Label = primaryName + "/" + file
+				}
+				st.Docs = append(st.Docs, doc)
+			}
+		}
+	}
+	for _, folder := range displayGroup.Folders {
+		if folder.Instructions != "startup" {
+			continue
+		}
+		for _, doc := range workspaceRootDocs(folder) {
+			if key := DocKey(doc.Path); key != "" && !st.Keys[key] {
+				st.Keys[key] = true
 				st.Docs = append(st.Docs, doc)
 			}
 		}

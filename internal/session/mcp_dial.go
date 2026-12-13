@@ -255,6 +255,10 @@ func (m *Manager) logDial(r mcpDialResult) {
 // it is about to install, which the manager does not hold yet.
 func (m *Manager) dialConfigured(ctx context.Context, cfg *config.Config, cwd string) ([]mcpDialResult, []mcpHeldServer) {
 	targets, held := m.configuredTargets(cfg, cwd)
+	return m.dialTargets(ctx, cwd, targets, held)
+}
+
+func (m *Manager) dialTargets(ctx context.Context, cwd string, targets []mcpDialTarget, held []mcpHeldServer) ([]mcpDialResult, []mcpHeldServer) {
 	for _, h := range held {
 		m.logHeld(cwd, h)
 	}

@@ -208,6 +208,12 @@ pages:
     en:
       title: "Sessions"
       summary: "Session bundles on disk, resuming, history rewind on message edit, todo lists, the sessions CLI."
+  features/workspace-groups.md:
+    title: "Проекты с несколькими папками"
+    summary: "Дополнительные папки проектов, режимы загрузки инструкций, снимки сессий и проверка доверия при делегировании задач в другой проект."
+    en:
+      title: "Multi-folder projects"
+      summary: "Additional project folders, instruction policies, session snapshots and delegated project trust."
   features/worktrees.md:
     title: "Git worktree"
     summary: "Новые ветки для задач от origin, перенос сессий, поле ввода веб-интерфейса и группировка по проектам."

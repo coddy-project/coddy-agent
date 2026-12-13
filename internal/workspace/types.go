@@ -1,0 +1,22 @@
+package workspace
+
+// Group describes a primary project and its additional folders.
+type Group struct {
+	ID          string   `json:"id,omitempty" yaml:"-"`
+	Name        string   `json:"name" yaml:"name"`
+	Description string   `json:"description,omitempty" yaml:"description,omitempty"`
+	DependsOn   []string `json:"dependsOn,omitempty" yaml:"dependsOn,omitempty"`
+	Folders     []Folder `json:"folders,omitempty" yaml:"folders,omitempty"`
+}
+
+// Folder describes an additional project folder.
+type Folder struct {
+	Name         string   `json:"name" yaml:"name"`
+	Description  string   `json:"description,omitempty" yaml:"description,omitempty"`
+	Path         string   `json:"path" yaml:"path"`
+	MCPTools     []string `json:"mcpTools,omitempty" yaml:"mcpTools,omitempty"`
+	Branch       string   `json:"branch,omitempty" yaml:"branch,omitempty"`
+	Access       string   `json:"access,omitempty" yaml:"access,omitempty"`
+	Instructions string   `json:"instructions,omitempty" yaml:"instructions,omitempty"`
+	DependsOn    []string `json:"dependsOn,omitempty" yaml:"dependsOn,omitempty"`
+}

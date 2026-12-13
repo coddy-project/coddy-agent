@@ -603,6 +603,7 @@ export function Composer(props: {
   onCancelQueued?: (id: string) => void;
   /** Workspace context chips (folder / branch / worktree) above the field. */
   workspaceCtx?: WorkspaceContext | null;
+  workspaceGroupControl?: ReactNode;
   /**
    * The folder the chat runs in: the session's workspace, or before the first
    * message the folder picked on the start screen. Sent as cwd with every
@@ -3187,6 +3188,7 @@ export function Composer(props: {
         !props.workspaceLocked ? (
           <WorkspaceBar
             context={props.workspaceCtx}
+            groupControl={props.workspaceGroupControl}
             pick={{
               worktreePref: props.worktreePref ?? false,
               onPickFolder: props.onWorkspacePickFolder,

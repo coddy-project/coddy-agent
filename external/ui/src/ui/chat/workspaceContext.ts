@@ -1,3 +1,5 @@
+import type { WorkspaceGroup } from "./workspaceGroup";
+
 // Workspace context helpers for the composer chips (folder / branch / worktree).
 // Shapes mirror GET /coddy/workspace/context and /coddy/workspace/folders.
 
@@ -26,6 +28,7 @@ export type WorkspaceContext = {
    */
   remote_branches?: string[];
   worktrees?: WorkspaceWorktree[];
+  group?: WorkspaceGroup;
 };
 
 /**

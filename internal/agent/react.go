@@ -251,6 +251,7 @@ type workspaceSessions interface {
 }
 
 func (a *Agent) wireWorkspaceTool(env *tools.Env) {
+	env.LoadProjectSkill = a.loadProjectSkill
 	if a.workspaceSwitcher == nil || a.subagent != nil {
 		return
 	}
@@ -3317,6 +3318,16 @@ func (a *Agent) callMCPTool(ctx context.Context, serverName, toolName, argsJSON 
 func (a *Agent) currentToolDefinitions(mode string) []llm.ToolDefinition {
 	ts := a.activeToolset()
 	defs := filterToolDefsByToolset(a.sessionToolDefinitions(mode), ts)
+	if st := sessionStatePtr(a.state); st != nil && st.ReadOnlyWorkspaceGroup() {
+		restriction := st.GetTurnRestriction()
+		filtered := defs[:0]
+		for _, def := range defs {
+			if restriction.Allows(def.Name) {
+				filtered = append(filtered, def)
+			}
+		}
+		return filtered
+	}
 	if toolsetAllows(ts, session.SubagentPeersToolName) {
 		return defs
 	}

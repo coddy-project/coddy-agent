@@ -20,7 +20,7 @@ import (
 // text, the man page and the completions carry it too.
 var topLevelCommands = []string{
 	"acp", "cli", "serve", "desktop", "sessions", "skills", "plugin",
-	"mcp", "providers", "rules", "agents", "hooks", "docs", "update", "help",
+	"mcp", "providers", "rules", "agents", "hooks", "docs", "update", "help", "workspace",
 }
 
 // serveVerbs control a daemon that is already running. They are subcommands of

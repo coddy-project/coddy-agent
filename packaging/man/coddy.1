@@ -51,6 +51,15 @@ on a terminal does the same.
 .B acp
 Agent Client Protocol server on stdio, for editors and ACP clients.
 .TP
+.B "workspace set | show | forget"
+Manage the saved workspace group bound to a project. All verbs accept
+.BI \-\-cwd " DIR"
+and
+.BI \-\-home " DIR" .
+Set requires
+.BI \-\-file " FILE"
+containing a JSON group; show prints JSON and forget removes the saved group.
+.TP
 .B serve
 Run every subsystem enabled in
 .IR config.yaml ,
@@ -521,6 +530,11 @@ it behind. Not accepted with
 .TP
 .B \-\-resume
 Console: pick a session to resume.
+.TP
+.B \-\-workspace\-group
+Use the project's saved group for new local console or ACP sessions. This
+option is not accepted with remote or attached service sessions. Reopened
+sessions keep their own saved group snapshot.
 .TP
 .BR \-t ", " \-\-test\-config
 Check the configuration file against the published JSON Schema and the
