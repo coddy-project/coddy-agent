@@ -93,6 +93,14 @@ func (s *remoteClientState) sendConsolePrompts() error {
 		if err != nil {
 			return err
 		}
+		// The client sees [DONE] before the HTTP handler's deferred unlock.
+		deadline := time.Now().Add(5 * time.Second)
+		for s.srv.sessionTurnActive(s.sessionID) {
+			if time.Now().After(deadline) {
+				return fmt.Errorf("console session %s still busy after %q", s.sessionID, text)
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
 	}
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
