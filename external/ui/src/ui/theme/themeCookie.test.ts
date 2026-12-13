@@ -68,9 +68,10 @@ test("an invalid id cannot be written through a cast", () => {
   expect(readUiThemeCookie()).toBeNull();
 });
 
-test("UI_THEME_IDS contains exactly 8 entries", () => {
-  expect(UI_THEME_IDS).toHaveLength(8);
+test("UI_THEME_IDS contains exactly 9 entries", () => {
+  expect(UI_THEME_IDS).toHaveLength(9);
   const expected: UiThemeMode[] = [
+    "coddy-system",
     "dark",
     "neuraldeep",
     "light",

@@ -38,6 +38,8 @@ test("first paint accepts a strict extension id", () => {
 
 test.each([
   "sepia",
+  "constructor",
+  "__proto__",
   "ext:demo",
   "ext:demo/Ocean",
   "ext:Demo/ocean",
@@ -47,7 +49,22 @@ test.each([
   `ext:demo/${"a".repeat(65)}`,
 ])("first paint rejects invalid id %s", (id) => {
   paint(id);
+  expect(document.documentElement.dataset.theme).toBe("coddy-system");
+});
+
+test("first paint uses Coddy System unless the browser explicitly picked Coddy", () => {
+  paint("");
+  expect(document.documentElement.dataset.theme).toBe("coddy-system");
+  paint("dark");
   expect(document.documentElement.dataset.theme).toBe("dark");
+  paint("coddy-system");
+  expect(document.documentElement.dataset.theme).toBe("coddy-system");
+});
+
+test("a malformed cookie cannot interrupt first paint", () => {
+  document.cookie = `${CODDY_UI_THEME_COOKIE}=%ZZ; Path=/`;
+  new Function(bootstrap)();
+  expect(document.documentElement.dataset.theme).toBe("coddy-system");
 });
 
 test("first paint keeps built-in light behavior", () => {

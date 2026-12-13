@@ -21,9 +21,9 @@ afterEach(() => {
   }
 });
 
-test("resolveUiThemeMode defaults to dark for null/unknown", () => {
-  expect(resolveUiThemeMode(null)).toBe("dark");
-  expect(resolveUiThemeMode("unknown" as never)).toBe("dark");
+test("resolveUiThemeMode defaults to Coddy System for null/unknown", () => {
+  expect(resolveUiThemeMode(null)).toBe("coddy-system");
+  expect(resolveUiThemeMode("unknown" as never)).toBe("coddy-system");
 });
 
 test("resolveUiThemeMode returns any valid theme unchanged", () => {
@@ -63,9 +63,9 @@ test("readAppliedUiTheme returns current data-theme", () => {
   }
 });
 
-test("readAppliedUiTheme defaults to dark when attribute absent", () => {
+test("readAppliedUiTheme defaults to Coddy System when attribute absent", () => {
   document.documentElement.removeAttribute("data-theme");
-  expect(readAppliedUiTheme()).toBe("dark");
+  expect(readAppliedUiTheme()).toBe("coddy-system");
 });
 
 test("setUiTheme persists cookie and applies theme", () => {
@@ -92,11 +92,11 @@ test("setUiTheme light sets color-scheme=light", () => {
 
 test("extension ids are accepted without accepting arbitrary strings", () => {
   expect(resolveUiThemeMode("ext:demo/ocean")).toBe("ext:demo/ocean");
-  expect(resolveUiThemeMode("ext:demo/Ocean" as never)).toBe("dark");
+  expect(resolveUiThemeMode("ext:demo/Ocean" as never)).toBe("coddy-system");
   applyUiTheme("ext:demo/ocean");
   expect(readAppliedUiTheme()).toBe("ext:demo/ocean");
   document.documentElement.dataset.theme = "ext:any arbitrary text";
-  expect(readAppliedUiTheme()).toBe("dark");
+  expect(readAppliedUiTheme()).toBe("coddy-system");
 });
 
 test("a manifest light theme drives color-scheme and built-ins stay unchanged", () => {

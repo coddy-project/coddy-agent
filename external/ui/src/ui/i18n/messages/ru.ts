@@ -356,6 +356,7 @@ export const messagesRu: Record<string, string> = {
   "appearance.locale.en": "English",
   "appearance.locale.ru": "Русский",
   "appearance.toggleLabel": "Оформление",
+  "appearance.theme.coddySystem": "Coddy System",
   "appearance.theme.dark": "Coddy",
   "appearance.theme.light": "Light",
   "appearance.theme.midnight": "Midnight",
@@ -377,6 +378,8 @@ export const messagesRu: Record<string, string> = {
     "Уведомлениям нужно защищённое соединение. Откройте Coddy по https или на localhost.",
   "appearance.notifications.unsupported":
     "Этот браузер не показывает уведомления веб-страниц.",
+  "appearance.wallpaper.orbit": "Орбита",
+  "appearance.wallpaper.spaceport": "Космодром",
   "appearance.wallpaper.upload": "Загрузить картинку",
   "appearance.wallpaper.clear": "Убрать фон",
   "appearance.wallpaper.delete": "Удалить {name}",
