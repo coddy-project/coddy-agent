@@ -2203,6 +2203,9 @@ export const messagesRu: Record<string, string> = {
   "chat.contextEmpty": "Контекст пока не используется",
   "chat.contextPercentUsed": "Использовано {percent}%",
   "chat.contextTokensSummary": "~{used} / {max} токенов",
+  "chat.contextTokensInput": "Вход",
+  "chat.contextTokensOutput": "Выход",
+  "chat.contextTokensCache": "Кеш",
   "chat.contextMeterAriaLabel": "Использовано {percent}% контекста",
   "chat.contextSegmentTooltip": "{label}: {count}",
   "chat.contextSegment.systemPrompt": "Системный промпт",
@@ -2788,6 +2791,9 @@ export const messagesRu: Record<string, string> = {
   "changes.viewer.copyPath": "Скопировать путь",
   "changes.viewer.copied": "Путь скопирован",
   "changes.viewer.loadingFile": "Загрузка различий...",
+  "changes.viewer.largeDiffHidden":
+    "Этот diff большой, поэтому он не показывается автоматически.",
+  "changes.viewer.showLargeDiff": "Показать diff",
   "changes.viewer.viewed": "Просмотрено",
   "changes.viewer.viewedSummary": "{viewed} / {total} просмотрено",
   "changes.viewer.viewedSummaryTitle":

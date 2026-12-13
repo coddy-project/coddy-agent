@@ -6,6 +6,7 @@ import {
   onTestFinished,
   test,
   vi,
+  type Mock,
 } from "vitest";
 import { useEffect, useLayoutEffect, useState, type ReactNode } from "react";
 import {
@@ -1054,7 +1055,7 @@ const tick = (ms: number) =>
   });
 
 describe("settings search", () => {
-  let scrolled: ReturnType<typeof vi.fn>;
+  let scrolled: Mock<typeof Element.prototype.scrollIntoView>;
   let frames: ReturnType<typeof frameClock>;
   /** The page at each scroll to the middle: the box or a fold above it hidden, and the fold's own body. */
   let atScroll: { hidden: boolean; foldBodyHidden: boolean }[];
@@ -1067,8 +1068,11 @@ describe("settings search", () => {
 
   beforeEach(() => {
     atScroll = [];
-    scrolled = vi.fn(function (this: Element, arg?: { block?: string }) {
-      if (arg?.block === "center") {
+    scrolled = vi.fn(function (
+      this: Element,
+      arg?: boolean | ScrollIntoViewOptions,
+    ) {
+      if (arg && typeof arg === "object" && arg.block === "center") {
         atScroll.push({
           hidden: this.closest("[hidden]") !== null,
           foldBodyHidden:

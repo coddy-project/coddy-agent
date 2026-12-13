@@ -179,20 +179,30 @@
 }
 
 .context-breakdown-menu--sheet .context-breakdown-menu-scroll {
-  min-height: min(38vh, 360px);
-  max-height: 46vh;
+  box-sizing: border-box;
+  max-height: max(
+    0px,
+    calc(
+      100vh - var(--context-sheet-bottom, 0px) - var(
+          --coddy-mobile-top-inset,
+          78px
+        ) -
+        6px
+    )
+  );
+  max-height: max(
+    0px,
+    calc(
+      100dvh - var(--context-sheet-bottom, 0px) - var(
+          --coddy-mobile-top-inset,
+          78px
+        ) -
+        6px
+    )
+  );
   overflow-y: auto;
   -webkit-overflow-scrolling: touch;
   padding-bottom: max(16px, env(safe-area-inset-bottom, 0px));
-}
-
-.context-breakdown-menu--sheet.context-breakdown-menu--above-composer
-  .context-breakdown-menu-scroll {
-  min-height: 0;
-  max-height: min(
-    36vh,
-    calc(100dvh - var(--context-sheet-bottom, 120px) - 16px)
-  );
 }
 
 .slash-menu--sheet.slash-menu--above-composer {
@@ -250,6 +260,34 @@
   color: mix-text(55%);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+}
+
+/* Under the legend: the totals of this session's model calls - input, output
+   and the cached share of the input. */
+.context-breakdown-token-totals {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin: 10px 0 0;
+  padding-top: 8px;
+  border-top: 1px solid mix-text(6%);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.context-breakdown-token-totals > div {
+  display: flex;
+  gap: 6px;
+  align-items: baseline;
+}
+
+.context-breakdown-token-totals dt {
+  color: mix-text(60%);
+}
+
+.context-breakdown-token-totals dd {
+  margin: 0;
+  color: var(--text);
 }
 
 /* Under the legend: when compaction starts by itself, and the way to start it

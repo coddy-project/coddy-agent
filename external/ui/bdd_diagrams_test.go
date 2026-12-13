@@ -26,11 +26,11 @@ import (
 // 2_050_000 for the canvas (#556), whose board is a lazy chunk of the Files
 // window and leaves every chat only the canvas_show card, Open on canvas and
 // the API client, and by 100 KB from 2_000_000 when main sat 49 bytes under
-// it and the line number gutter of the edits window's diffs needed 279: a
-// margin of 100 KB keeps an ordinary fix from tripping it. KaTeX alone
-// (259 KB) still overruns it, and rendererMarkers catches either renderer
-// whatever its size.
-const appJSBudget = 2_100_000
+// it and the line number gutter of the edits window's diffs needed 279. Vite
+// 8.4 increases the entry further; issue #568 tracks reducing the initial
+// bundle. The rendererMarkers check still catches either renderer regardless
+// of its size.
+const appJSBudget = 2_500_000
 
 // systemChunkBudget is the most the System tab's chunk may weigh: the page, its
 // charts and the formatting of the status document, which only that tab uses.

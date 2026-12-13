@@ -1,3 +1,42 @@
+import { configuredBackendIds } from "./llmModelSelection";
+
+/** A GET /v1/models row the child-session ring may measure. */
+export type ContextModelRow = {
+  id: string;
+  ownedBy?: string;
+  maxContextTokens?: number;
+};
+
+/**
+ * Window a child session's ring measures against.
+ *
+ * Null when `model` is not a configured backend (agent/plan/ask profiles do
+ * not count): the ring is not drawn, and neither the alphabetically first
+ * backend nor 128000 stands in. Otherwise the session's stats window when it
+ * names this model, else that model's own `maxContextTokens`. A listed model
+ * whose row names no window uses 128000, the same fallback the composer uses
+ * for a model it does list.
+ */
+export function contextLimitForSessionModel(opts: {
+  model: string | undefined;
+  models: readonly ContextModelRow[];
+  sessionWindow?: { model: string; tokens: number } | null;
+}): number | null {
+  const model = opts.model?.trim() ?? "";
+  const backends = configuredBackendIds(opts.models);
+  if (!model || !backends.includes(model)) {
+    return null;
+  }
+  const live = opts.sessionWindow;
+  if (live && live.model.trim() === model && live.tokens > 0) {
+    return live.tokens;
+  }
+  const listed = opts.models.find(
+    (row) => row.id.trim() === model,
+  )?.maxContextTokens;
+  return listed && listed > 0 ? listed : 128000;
+}
+
 /** Matches session stats / Composer contextBreakdown. */
 export type ContextBreakdownLike = {
   systemPrompt?: number;

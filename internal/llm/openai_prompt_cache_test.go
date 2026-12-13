@@ -113,3 +113,19 @@ func TestPromptCacheOpenAIModelsCarryNoMarks(t *testing.T) {
 		}
 	}
 }
+
+// DeepSeek reports the cached share of the prompt as prompt_cache_hit_tokens,
+// a field the OpenAI schema does not carry; the standard field still wins.
+func TestOpenAICachedInputTokensReadsDeepSeekCacheHits(t *testing.T) {
+	openai := `{"usage":{"prompt_tokens":100,"completion_tokens":5,"prompt_tokens_details":{"cached_tokens":40}}}`
+	if got := openAICachedInputTokens(openai); got != 40 {
+		t.Fatalf("openai cached = %d, want 40", got)
+	}
+	deepseek := `{"usage":{"prompt_tokens":100,"completion_tokens":5,"prompt_cache_hit_tokens":70,"prompt_cache_miss_tokens":30}}`
+	if got := openAICachedInputTokens(deepseek); got != 70 {
+		t.Fatalf("deepseek cached = %d, want 70", got)
+	}
+	if got := openAICachedInputTokens(`{"usage":{"prompt_tokens":1,"completion_tokens":1}}`); got != 0 {
+		t.Fatalf("no cache field = %d, want 0", got)
+	}
+}

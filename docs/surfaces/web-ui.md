@@ -264,7 +264,8 @@ are never executed and nothing enters the transcript. Two turns get no suggestio
 at all: one that ended while this tab was hidden, since its composer shows the
 hint to nobody, and one the provider did not serve from its cache, since the side
 call would then read the whole history at the input price. **Tab** or **Right** copies
-the suggestion into the draft. The suggestion stays as the placeholder while
+the suggestion into the draft. You can also double-click or double-tap the suggestion.
+The suggestion stays as the placeholder while
 you edit. Clearing the draft shows the same suggestion again, including after accepting
 and editing it. Sending a message, starting another turn or switching context retires it.
 Set `agent.prompt_suggestions: false`
@@ -958,6 +959,7 @@ Context ring and breakdown popover
 - **Hover** on **`.composer-context-tip-host`** shows the percentage and tokens in the current window, followed by its maximum. When the server reports neither a breakdown nor a percentage, the tooltip says the context usage is unavailable; it never substitutes cumulative session tokens.
 - **Click** opens **`ContextBreakdownPopover`** beside the ring on wide viewports (**`context-breakdown-menu--portal`**); on stacked shell (**`max-width: 1199px`**) it uses the same bottom sheet as the slash / **`@`** pickers, over a dimming scrim of its own (**`context-breakdown-menu--sheet`**, **`slash-sheet-backdrop`**; the pickers' backdrop is transparent). **Escape** or **Close** dismisses; hover tooltip returns when closed.
 - Legend keys map to **`contextBreakdown`** on **`GET /coddy/sessions/{id}/stats`** (`systemPrompt`, `toolDefinitions`, `rules`, `skills`, `mcp`, `conversation`). Live **`usage_update`** SSE replaces the displayed total immediately (including after `/compact` or automatic compaction), then the UI refreshes the detailed stats. Vitest: **`Composer.test.tsx`** (`click context ring opens breakdown popover`) and **`consumeComposerSse.order.test.ts`** (`usage_update replaces the displayed current context after compaction`).
+- Below the window rows, **Input**, **Output** and **Cache** are cumulative counters of the session's completed model calls, not current-window occupancy. **Cache** is the part of **Input** the provider reported as served from its prompt cache; the row appears only after such a share is reported. The counters are restored from the session stats after a reload.
 
 Shape and glyphs
 
@@ -1802,6 +1804,16 @@ or in both directions; **Expand all lines** reveals the whole file with its diff
 truncated offers no context controls. When expansion makes two hunks contiguous, their separator disappears. In a folder with nothing to show it says
 so: clean, or not in a git repository.
 
+A large diff is not rendered automatically. A diff is large when its patch has more than 1000 lines, the file has more than 1000 additions and deletions combined, or the patch exceeds 128 * 1024 characters. The note offers **Show diff**. This protection also applies to the Markdown rich diff; switching between rich and source cannot bypass it. A different version that is also large stays hidden until you ask for it too, while a small revision renders on its own again. Individual lines that are too long are not syntax-highlighted even when you show the diff, and neither is a fenced code block holding one in the rich diff, because minified lines can stall the grammar.
+
+![A large diff hidden behind an explicit Show diff button](../assets/session-changes-large-diff-hidden-dark-1280.png)
+
+*A large diff stays out of the DOM until the reader asks for it*
+
+![The large diff note on a phone](../assets/session-changes-large-diff-hidden-dark-390.png)
+
+*The large diff note wraps on a phone*
+
 For any binary file, compact byte sizes with the exact count in the tooltip replace the line counts:
 green for an addition, red for a deletion, and old red beside new green for a modification.
 Each side renders by its own type, so an image replaced by text shows the old image beside the new
@@ -1861,24 +1873,29 @@ Automated checks:
 - **external/ui/src/ui/changes/workingCopy.test.tsx** (one read for every view of a chat, the reads on the server's word, a tool call and the page's focus, a failed read, a folder in no repository, another environment)
 - **external/ui/src/ui/chat/WorkspaceBar.test.tsx** (the repository, the branch and the worktree in its tooltip, the count and its language)
 - **external/ui/src/ui/changes/sessionChangesText.test.ts** (path splitting) and **plurals.test.ts** (file counts by locale)
+- **external/ui/src/ui/changes/largeDiff.test.ts** and **DiffFileSection.test.tsx** (size thresholds, explicit rendering, changed patches and the Markdown rich-mode guard)
 - **external/ui/src/ui/changes/diffRows.test.ts** (unified and split row building, uneven runs, hunk gaps)
 - **external/ui/src/ui/changes/contextExpansion.test.ts** (10-line expansion in every direction, overlap, file ends and expand all) and **viewedFiles.test.ts** (Viewed keyed by content digest)
 - **external/ui/src/ui/changes/richDiff.test.ts** (rich formats, authenticated image addresses and byte sizes)
 - **external/ui/src/ui/changes/fileTree.test.ts** (directory grouping and single-child chain collapsing)
 - **external/ui/src/ui/changes/EditsView.test.tsx** (the frame and head of the Files window, the menu: side by side, collapse all, discard all; the tree of the changed files only, its filter, a pick scrolled to and marked; copy path, the skipped banner, the no-git notice, colouring on and off, a re-read only of the files that moved, discarding a file and everything after a question)
-- **external/ui/src/ui/changes/diffLanguage.test.ts** + **highlightLine.test.ts** (grammar choice, and that colouring reproduces the line exactly)
+- **external/ui/src/ui/changes/diffLanguage.test.ts** + **highlightLine.test.ts** (grammar choice, that colouring reproduces the line exactly, and long lines remain plain)
 - **internal/linediff** (unified diff and line stats; Myers' O(ND) algorithm in linear space, so a scattered edit in a large file stays a scattered edit - the old LCS table had to be abandoned above a size cap and reported such a file as a whole rewrite. The search is bounded by `snakeBudget`, which only a pair that is both enormous and almost entirely different can exhaust; that pair falls back to a wholesale replacement)
 - **internal/gitws** (`changes_test.go`, `backend_test.go`: every scenario with the git binary and again with it hidden from PATH - working-copy statuses, untracked files and the read caps, .gitignore, whitespace-preserving blob reads, a nested repository, discarding a file, a subfolder or everything, and paths outside the change set refused before anything is touched; renames with the binary only)
 - **features/session_changes.feature** (end to end over a repository: a turn edits a file and git reports it, an edit made outside the agent too, the viewer reads the diff, one file and then everything is discarded)
 
 ### Subagent transcripts
 
-A child transcript opens from the Tasks panel or by URL and stays out of History. Attach files in the child composer and send them with text or on their own. The request uses `POST /coddy/sessions/{childID}/subagent-message`. Attach up to four nonempty files, 4 MiB each and 8 MiB total. Safe names such as `отчёт.pdf` and `report (final).pdf` are kept. Raster images require a multimodal child model. SVG is sent as a document and does not require vision. A live child in this server receives steering in its own run, at any nesting depth. For Cursor CLI and ACP, the message waits for the current provider prompt to finish and goes into the next prompt of the same run, without interrupting the provider. A finished native child can resume in the same transcript only through its original, promptable parent. `subagent.directMessage` in the messages response tells the UI whether to offer a composer. Scheduler and system runs, and live runs owned by another process, stay read-only. Once their runs end, nested children and children using ACP or Cursor CLI have read-only transcripts. A stopped run or one that reaches its step limit can discard unread steering. Generic `POST /v1/responses`, ACP `session/prompt`, console prompts, run-plan requests and background wakes remain refused for children. The header pill shows only the agent name, for example **general**, without an icon or a Subagent prefix. The short task label, such as **Check Linux builds**, appears to its right. An eligible child uses the shared composer layout; unsupported controls remain visible but disabled. Above the message box, the back-to-parent control is on the left and expand on the right. Ineligible children retain a read-only notice. See [Subagents](../features/subagents.md#child-sessions).
+A child transcript opens from the Tasks panel or by URL and stays out of History. Attach files in the child composer and send them with text or on their own. The request uses `POST /coddy/sessions/{childID}/subagent-message`. Attach up to four nonempty files, 4 MiB each and 8 MiB total. Safe names such as `отчёт.pdf` and `report (final).pdf` are kept. Raster images require a multimodal child model. SVG is sent as a document and does not require vision. A live child in this server receives steering in its own run, at any nesting depth. For Cursor CLI and ACP, the message waits for the current provider prompt to finish and goes into the next prompt of the same run, without interrupting the provider. A finished native child can resume in the same transcript only through its original, promptable parent. `subagent.directMessage` in the messages response tells the UI whether to offer a composer. Scheduler and system runs, and live runs owned by another process, stay read-only. Once their runs end, nested children and children using ACP or Cursor CLI have read-only transcripts. A stopped run or one that reaches its step limit can discard unread steering. Generic `POST /v1/responses`, ACP `session/prompt`, console prompts, run-plan requests and background wakes remain refused for children. The header pill shows only the agent name, for example **general**, without an icon or a Subagent prefix. The short task label, such as **Check Linux builds**, appears to its right. An eligible child uses the shared composer layout; unsupported controls remain visible but disabled. Above the message box, the back-to-parent control is on the left and expand on the right. Ineligible children retain a read-only notice. When the child's effective model is a configured backend model, both the child composer and the read-only notice offer the context ring. The ring measures the child session's own breakdown against its own model's window: `contextWindow` from that session's stats when the stats identify this model, otherwise the model's `maxContextTokens`. Click, Enter or Space opens the same breakdown popover with the cumulative token rows; **Compact now** stays unavailable, and opening the ring only refreshes stats. If the model is not a configured backend, the notice keeps the model line and navigation link without a ring. See [Subagents](../features/subagents.md#child-sessions).
+
+![Child session context breakdown](../assets/subagent-context-open-dark-1280.png)
+
+*Context breakdown in a child session.*
 
 Automated checks:
 
 - **external/ui/src/ui/chat/subagentTranscript.test.ts** (marker parsing, bare `readOnly`)
-- **external/ui/src/ui/chat/SubagentReadOnlyNotice.test.tsx** (copy with and without a name, parent link href, same-tab open vs modifier click)
+- **external/ui/src/ui/chat/SubagentReadOnlyNotice.test.tsx** (copy with and without a name, parent link href, same-tab open vs modifier click, child context ring and popover)
 - **external/ui/src/ui/chat/ChatScreen.test.tsx** (eligible children get the message box; other children retain the notice)
 - **external/ui/src/ui/chat/subagentReadOnlyCss.test.ts** (notice and link use theme tokens)
 - **external/ui/src/ui/chat/PlanDocumentSection.test.tsx** (a card without action handlers has no footer, a read-only editor and no autosave)

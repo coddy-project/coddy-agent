@@ -60,8 +60,8 @@ func BuildCoddy(root, dir, tags string) (string, error) {
 // synopsis and the console flags differ between builds.
 func CLIReference(binary, tags string) (string, error) {
 	// Some help commands load the configuration and materialize bundled skills.
-	// Give this invocation its own home so concurrent generators and stale files
-	// in the system temp root cannot add warnings to the generated reference.
+	// Give this invocation its own home and ignore any operator config override
+	// so it cannot affect the generated reference.
 	home, err := os.MkdirTemp("", "coddy-docs-home-*")
 	if err != nil {
 		return "", err
@@ -75,7 +75,7 @@ func CLIReference(binary, tags string) (string, error) {
 	}
 	for i, s := range cliSections {
 		cmd := exec.Command(binary, s.Args...)
-		cmd.Env = append(os.Environ(), "NO_COLOR=1", "TERM=dumb", "CODDY_HOME="+home)
+		cmd.Env = append(os.Environ(), "NO_COLOR=1", "TERM=dumb", "CODDY_HOME="+home, "CODDY_CONFIG=")
 		out, _ := cmd.CombinedOutput()
 		text := strings.TrimRight(string(out), "\n")
 		text = strings.ReplaceAll(text, binary, "coddy")

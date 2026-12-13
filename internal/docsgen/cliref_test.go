@@ -24,6 +24,7 @@ func TestCLIReferenceIsolatesHelpEnvironment(t *testing.T) {
 	}
 	t.Chdir(dir)
 	t.Setenv("CODDY_DOCSGEN_HELPER", "1")
+	t.Setenv("CODDY_CONFIG", filepath.Join(dir, "operator.yaml"))
 	previous := cliSections
 	t.Cleanup(func() { cliSections = previous })
 	cliSections = []cliSection{{Title: "coddy", Args: []string{"-test.run=^TestCLIReferenceHelper$"}}}
@@ -39,6 +40,10 @@ func TestCLIReferenceIsolatesHelpEnvironment(t *testing.T) {
 func TestCLIReferenceHelper(t *testing.T) {
 	if os.Getenv("CODDY_DOCSGEN_HELPER") != "1" {
 		t.Skip("helper process")
+	}
+	if value, ok := os.LookupEnv("CODDY_CONFIG"); !ok || value != "" {
+		fmt.Printf("help needs an explicitly empty CODDY_CONFIG, got %q (present: %t)\n", value, ok)
+		os.Exit(1)
 	}
 	home := os.Getenv("CODDY_HOME")
 	if home == "" || home == os.TempDir() {

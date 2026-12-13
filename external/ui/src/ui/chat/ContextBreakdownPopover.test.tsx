@@ -257,3 +257,53 @@ test("Escape closes the breakdown before the drawer open beside the chat", () =>
   expect(onClose).toHaveBeenCalledTimes(1);
   expect(closeHistory).not.toHaveBeenCalled();
 });
+
+test("the totals of the session's calls list input, output and cache", () => {
+  render(
+    <ContextBreakdownPopover
+      open
+      onClose={() => {}}
+      maxContextTokens={1000}
+      breakdown={breakdown}
+      tokenUsage={{
+        inputTokens: 1200,
+        outputTokens: 345,
+        totalTokens: 1545,
+        cachedInputTokens: 900,
+      }}
+    />,
+  );
+  const totals = screen.getByTestId("context-breakdown-token-totals");
+  expect(totals).toHaveTextContent("Input");
+  expect(totals).toHaveTextContent("1,200");
+  expect(totals).toHaveTextContent("Output");
+  expect(totals).toHaveTextContent("345");
+  expect(totals).toHaveTextContent("Cache");
+  expect(totals).toHaveTextContent("900");
+});
+
+test("no cache row when the provider reported no cached share", () => {
+  render(
+    <ContextBreakdownPopover
+      open
+      onClose={() => {}}
+      maxContextTokens={1000}
+      tokenUsage={{ inputTokens: 10, outputTokens: 2, totalTokens: 12 }}
+    />,
+  );
+  expect(screen.getByTestId("context-breakdown-token-input")).toBeTruthy();
+  expect(screen.getByTestId("context-breakdown-token-output")).toBeTruthy();
+  expect(screen.queryByTestId("context-breakdown-token-cached")).toBeNull();
+});
+
+test("no totals block without token usage", () => {
+  render(
+    <ContextBreakdownPopover
+      open
+      onClose={() => {}}
+      maxContextTokens={1000}
+      breakdown={breakdown}
+    />,
+  );
+  expect(screen.queryByTestId("context-breakdown-token-totals")).toBeNull();
+});

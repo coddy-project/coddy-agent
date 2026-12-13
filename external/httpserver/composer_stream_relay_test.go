@@ -60,20 +60,32 @@ func TestCoddySessionComposerStreamDeliversRelay(t *testing.T) {
 	if _, err := rel.Write([]byte("data: [DONE]\n\n")); err != nil {
 		t.Fatal(err)
 	}
-	go func() {
-		time.Sleep(40 * time.Millisecond)
-		srv.endComposerRelay(sid, rel)
-	}()
 
 	req, err := http.NewRequest(http.MethodGet, ts.URL+"/coddy/sessions/"+url.PathEscape(sid)+"/composer-stream", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	req.Header.Set("X-Coddy-Session-ID", sid)
-	res, err := ts.Client().Do(req)
-	if err != nil {
+	// Do returns once the response headers are in, which the handler sends
+	// only after it subscribed: ending the relay then cannot race the
+	// subscriber, as a fixed sleep did under load.
+	resCh := make(chan *http.Response, 1)
+	errCh := make(chan error, 1)
+	go func() {
+		res, err := ts.Client().Do(req)
+		if err != nil {
+			errCh <- err
+			return
+		}
+		resCh <- res
+	}()
+	var res *http.Response
+	select {
+	case res = <-resCh:
+	case err := <-errCh:
 		t.Fatal(err)
 	}
+	srv.endComposerRelay(sid, rel)
 	defer func() { _ = res.Body.Close() }()
 	b, err := io.ReadAll(res.Body)
 	if err != nil {

@@ -222,6 +222,7 @@ func NPX(name, token, dir string) (config.MCPServerConfig, error) {
 		Env: []config.EnvVarConfig{
 			{Name: TokenEnv, Value: token},
 			{Name: "npm_config_cache", Value: filepath.Join(dir, "npm-cache")},
+			{Name: "npm_config_offline", Value: "true"},
 			{Name: "npm_config_update_notifier", Value: "false"},
 			{Name: "npm_config_fund", Value: "false"},
 			{Name: "npm_config_audit", Value: "false"},

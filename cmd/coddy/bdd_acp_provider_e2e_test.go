@@ -29,6 +29,7 @@ import (
 	"github.com/EvilFreelancer/coddy-agent/internal/config"
 	"github.com/EvilFreelancer/coddy-agent/internal/llm"
 	"github.com/EvilFreelancer/coddy-agent/internal/llm/acptest"
+	"github.com/EvilFreelancer/coddy-agent/internal/platform"
 )
 
 // coddyACPSentinel is the first positional argument that turns the test
@@ -60,7 +61,27 @@ func TestHelperACPAgent(t *testing.T) {
 // coddyACPCommand is the program and arguments that start the test binary as
 // coddy acp on home.
 func coddyACPCommand(home string) (string, []string) {
-	return os.Args[0], []string{"-test.run=^TestHelperCoddyACP$", "--", coddyACPSentinel, "--home", home}
+	return os.Args[0], []string{"-test.run=^TestHelperCoddyACP$", "--", coddyACPSentinel,
+		"--home", home, "--config", filepath.Join(home, "config.yaml")}
+}
+
+func TestACPTestCommandUsesItsHomeConfig(t *testing.T) {
+	home := t.TempDir()
+	path := filepath.Join(home, "config.yaml")
+	if err := os.WriteFile(path, []byte("agent:\n  max_turns: 17\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	parent := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(parent, []byte("[unclosed\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(config.EnvCODDYConfig, parent)
+	_, args := coddyACPCommand(home)
+	// Bypass TestMain's scrub here to verify the flag shared by the direct
+	// and nested ACP launchers. Checking the inherited YAML would fail.
+	if err := runACP(append(args[3:], "--test-config")); err != nil {
+		t.Fatalf("ACP helper did not select its fixture: %v", err)
+	}
 }
 
 // acpWire is one JSON-RPC message on the editor's line.
@@ -97,6 +118,7 @@ func startACPEditor(home, workspace string) (*acpEditor, error) {
 	cmd.Dir = workspace
 	// The person's own home holds skills and rules this suite does not want.
 	cmd.Env = append(os.Environ(), "CODDY_HOME="+home, "HOME="+filepath.Join(home, "user"), "USERPROFILE="+filepath.Join(home, "user"))
+	platform.AdaptCommand(cmd)
 	e := &acpEditor{cmd: cmd, done: make(chan struct{}), pending: map[string]chan acpWire{}, allow: "allow_once"}
 	cmd.Stderr = &syncWriter{w: &e.stderr, mu: &e.mu}
 	stdin, err := cmd.StdinPipe()

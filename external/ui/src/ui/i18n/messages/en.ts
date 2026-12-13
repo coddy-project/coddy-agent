@@ -2136,6 +2136,9 @@ export const messagesEn: Record<string, string> = {
   "chat.contextEmpty": "No context usage yet",
   "chat.contextPercentUsed": "{percent}% used",
   "chat.contextTokensSummary": "~{used} / {max} Tokens",
+  "chat.contextTokensInput": "Input",
+  "chat.contextTokensOutput": "Output",
+  "chat.contextTokensCache": "Cache",
   "chat.contextMeterAriaLabel": "Context {percent} percent used",
   "chat.contextSegmentTooltip": "{label}: {count}",
   "chat.contextSegment.systemPrompt": "System prompt",
@@ -2700,6 +2703,9 @@ export const messagesEn: Record<string, string> = {
   "changes.viewer.copyPath": "Copy path",
   "changes.viewer.copied": "Path copied",
   "changes.viewer.loadingFile": "Loading the diff...",
+  "changes.viewer.largeDiffHidden":
+    "This diff is large, so it is not rendered automatically.",
+  "changes.viewer.showLargeDiff": "Show diff",
   "changes.viewer.viewed": "Viewed",
   "changes.viewer.viewedSummary": "{viewed} / {total} viewed",
   "changes.viewer.viewedSummaryTitle":

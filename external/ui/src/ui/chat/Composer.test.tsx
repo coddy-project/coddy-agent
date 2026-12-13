@@ -240,6 +240,26 @@ test("yaml model menu opens up in active chat composer", () => {
   expect(menu).toHaveClass("opens-up");
 });
 
+test("one input event calls onChange once with the draft", () => {
+  const onChange = vi.fn();
+  render(
+    <Composer
+      value=""
+      isEmpty
+      mode="agent"
+      modes={["agent"]}
+      onModeChange={() => {}}
+      onChange={onChange}
+      onSend={() => {}}
+    />,
+  );
+  fireEvent.change(screen.getByRole("textbox", { name: "Message" }), {
+    target: { value: "hello" },
+  });
+  expect(onChange).toHaveBeenCalledOnce();
+  expect(onChange).toHaveBeenCalledWith("hello");
+});
+
 test("send play disabled when input empty", () => {
   renderComposer({ isEmpty: true });
   expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
@@ -1599,7 +1619,9 @@ test("selecting a file shows attachment chip", async () => {
   const file = new File(["content"], "photo.png", { type: "image/png" });
   fireEvent.change(fileInput, { target: { files: [file] } });
   await waitFor(() => {
-    expect(screen.getByText("photo.png")).toBeTruthy();
+    expect(
+      screen.getByRole("button", { name: "Remove photo.png" }),
+    ).toBeTruthy();
   });
   vi.unstubAllGlobals();
 });
@@ -1624,7 +1646,7 @@ test("send with attached file passes files to onSend", async () => {
   ) as HTMLInputElement;
   const file = new File(["data"], "img.png", { type: "image/png" });
   fireEvent.change(fileInput, { target: { files: [file] } });
-  await waitFor(() => screen.getByText("img.png"));
+  await waitFor(() => screen.getByRole("button", { name: "Remove img.png" }));
   fireEvent.click(screen.getByRole("button", { name: "Send" }));
   expect(onSend).toHaveBeenCalledWith("describe this", [file]);
   vi.unstubAllGlobals();
@@ -1652,12 +1674,12 @@ test("Tab queues the alternate mode and clears attached images", async () => {
   fireEvent.change(screen.getByTestId("composer-file-input"), {
     target: { files: [file] },
   });
-  await waitFor(() => screen.getByText("img.png"));
+  await waitFor(() => screen.getByRole("button", { name: "Remove img.png" }));
   fireEvent.keyDown(screen.getByRole("textbox", { name: "Message" }), {
     key: "Tab",
   });
   expect(onQueue).toHaveBeenCalledWith("inspect this", "after_turn", [file]);
-  expect(screen.queryByText("img.png")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Remove img.png" })).toBeNull();
   vi.unstubAllGlobals();
 });
 
@@ -1705,11 +1727,15 @@ test("pasting an image attaches it under a deterministic pasted-N name", () => {
   );
   const ta = screen.getByRole("textbox", { name: "Message" });
   pasteWithImages(ta, [new File(["img"], "image.png", { type: "image/png" })]);
-  expect(screen.getByText("pasted-1.png")).toBeTruthy();
+  expect(
+    screen.getByRole("button", { name: "Remove pasted-1.png" }),
+  ).toBeTruthy();
   pasteWithImages(ta, [
     new File(["img2"], "image.png", { type: "image/jpeg" }),
   ]);
-  expect(screen.getByText("pasted-2.jpg")).toBeTruthy();
+  expect(
+    screen.getByRole("button", { name: "Remove pasted-2.jpg" }),
+  ).toBeTruthy();
   vi.unstubAllGlobals();
 });
 
@@ -1732,7 +1758,9 @@ test("pasting an image when the model is not multimodal shows a hint and no chip
   expect(screen.getByTestId("composer-attach-hint").textContent).toBe(
     "Selected model cannot accept attachments",
   );
-  expect(screen.queryByText("pasted-1.png")).toBeNull();
+  expect(
+    screen.queryByRole("button", { name: "Remove pasted-1.png" }),
+  ).toBeNull();
   vi.unstubAllGlobals();
 });
 
@@ -1755,7 +1783,9 @@ test("plain-text paste attaches nothing and shows no hint", () => {
   Object.defineProperty(ev, "clipboardData", { value: { items: [] } });
   fireEvent(ta, ev);
   expect(screen.queryByTestId("composer-attach-hint")).toBeNull();
-  expect(screen.queryByText("pasted-1.png")).toBeNull();
+  expect(
+    screen.queryByRole("button", { name: "Remove pasted-1.png" }),
+  ).toBeNull();
   vi.unstubAllGlobals();
 });
 
@@ -1775,7 +1805,7 @@ test("dropping files on the composer card attaches them", () => {
   );
   const card = container.querySelector(".composer-card") as HTMLElement;
   dropFiles(card, [new File(["data"], "img.png", { type: "image/png" })]);
-  expect(screen.getByText("img.png")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Remove img.png" })).toBeTruthy();
   vi.unstubAllGlobals();
 });
 
@@ -1798,7 +1828,7 @@ test("dropping files when the model is not multimodal shows a hint", () => {
   expect(screen.getByTestId("composer-attach-hint").textContent).toBe(
     "Selected model cannot accept attachments",
   );
-  expect(screen.queryByText("img.png")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Remove img.png" })).toBeNull();
   vi.unstubAllGlobals();
 });
 
@@ -1982,7 +2012,9 @@ test("send is enabled by an image alone and sends empty text with the files", as
   expect(sendBtn.disabled).toBe(true);
   const ta = screen.getByRole("textbox", { name: "Message" });
   pasteWithImages(ta, [new File(["img"], "image.png", { type: "image/png" })]);
-  await waitFor(() => screen.getByText("pasted-1.png"));
+  await waitFor(() =>
+    screen.getByRole("button", { name: "Remove pasted-1.png" }),
+  );
   expect(sendBtn.disabled).toBe(false);
   fireEvent.click(sendBtn);
   expect(onSend).toHaveBeenCalledTimes(1);
@@ -2015,11 +2047,11 @@ test("attached images stay visible but are not sent after switching to a non-mul
       files: [new File(["img"], "photo.png", { type: "image/png" })],
     },
   });
-  await waitFor(() => screen.getByText("photo.png"));
+  await waitFor(() => screen.getByRole("button", { name: "Remove photo.png" }));
 
   rerender(<Composer {...common} value="" llmModelMultimodal={false} />);
   const chip = screen
-    .getByText("photo.png")
+    .getByRole("button", { name: "Remove photo.png" })
     .closest(".composer-attachment-chip");
   expect(chip).toHaveClass("composer-attachment-chip--disabled");
   expect(chip).toHaveAttribute("aria-disabled", "true");
@@ -2035,7 +2067,7 @@ test("attached images stay visible but are not sent after switching to a non-mul
   fireEvent.click(screen.getByRole("button", { name: "Send" }));
   expect(onSend).toHaveBeenCalledTimes(1);
   expect(onSend).toHaveBeenCalledWith("send only this text");
-  expect(screen.getByText("photo.png")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Remove photo.png" })).toBeTruthy();
   vi.unstubAllGlobals();
 });
 
@@ -2056,7 +2088,9 @@ test("Enter sends an image-only message", async () => {
   );
   const ta = screen.getByRole("textbox", { name: "Message" });
   pasteWithImages(ta, [new File(["img"], "image.png", { type: "image/png" })]);
-  await waitFor(() => screen.getByText("pasted-1.png"));
+  await waitFor(() =>
+    screen.getByRole("button", { name: "Remove pasted-1.png" }),
+  );
   fireEvent.keyDown(ta, { key: "Enter" });
   expect(onSend).toHaveBeenCalledTimes(1);
   const [sentText, sentFiles] = onSend.mock.calls[0] as [string, File[]];
@@ -3822,6 +3856,211 @@ test("the prompt suggestion shows dim and Tab takes it into the draft", () => {
   fireEvent.keyDown(ta, { key: "Tab" });
   expect(onChange).toHaveBeenCalledWith("run the tests");
   expect(onAccepted).toHaveBeenCalledTimes(1);
+});
+
+function suggestionGestureComposer(
+  options: {
+    value?: string;
+    generating?: boolean;
+    suggestion?: string | null;
+  } = {},
+) {
+  const onChange = vi.fn();
+  const onAccepted = vi.fn();
+  const onSend = vi.fn();
+  const view = render(
+    <Composer
+      value={options.value ?? ""}
+      isEmpty={false}
+      mode="agent"
+      modes={["agent"]}
+      onModeChange={() => {}}
+      onChange={onChange}
+      onSend={onSend}
+      generating={options.generating ?? false}
+      promptSuggestion={
+        options.suggestion === undefined ? "run the tests" : options.suggestion
+      }
+      onPromptSuggestionAccepted={onAccepted}
+    />,
+  );
+  return {
+    ...view,
+    ta: document.getElementById("composer") as HTMLTextAreaElement,
+    onChange,
+    onAccepted,
+    onSend,
+  };
+}
+
+function tapSuggestion(ta: HTMLTextAreaElement, x = 10, y = 10) {
+  const touch = { identifier: 1, clientX: x, clientY: y };
+  fireEvent.touchStart(ta, { touches: [touch], changedTouches: [touch] });
+  fireEvent.touchEnd(ta, { touches: [], changedTouches: [touch] });
+}
+
+test("a double click accepts the prompt suggestion", () => {
+  const { ta, onChange, onAccepted, onSend } = suggestionGestureComposer();
+  fireEvent.doubleClick(ta, { button: 0 });
+  expect(onChange).toHaveBeenCalledWith("run the tests");
+  expect(onAccepted).toHaveBeenCalledTimes(1);
+  expect(onSend).not.toHaveBeenCalled();
+});
+
+test("a double tap accepts the prompt suggestion", () => {
+  const { ta, onChange, onAccepted, onSend } = suggestionGestureComposer();
+  tapSuggestion(ta);
+  tapSuggestion(ta);
+  expect(onChange).toHaveBeenCalledTimes(1);
+  expect(onChange).toHaveBeenCalledWith("run the tests");
+  expect(onAccepted).toHaveBeenCalledTimes(1);
+  fireEvent.doubleClick(ta, { button: 0 });
+  expect(onChange).toHaveBeenCalledTimes(1);
+  expect(onAccepted).toHaveBeenCalledTimes(1);
+  expect(onSend).not.toHaveBeenCalled();
+});
+
+test("double tap follows the textarea when the keyboard moves it", () => {
+  const { ta, onChange } = suggestionGestureComposer();
+  const rect = vi.spyOn(ta, "getBoundingClientRect");
+  rect.mockReturnValue({ left: 0, top: 100 } as DOMRect);
+  tapSuggestion(ta, 10, 110);
+  rect.mockReturnValue({ left: 0, top: 20 } as DOMRect);
+  tapSuggestion(ta, 10, 30);
+  expect(onChange).toHaveBeenCalledWith("run the tests");
+});
+
+test("taps at different positions in a moved textarea do not combine", () => {
+  const { ta, onChange } = suggestionGestureComposer();
+  const rect = vi.spyOn(ta, "getBoundingClientRect");
+  rect.mockReturnValue({ left: 0, top: 100 } as DOMRect);
+  tapSuggestion(ta, 10, 110);
+  rect.mockReturnValue({ left: 0, top: 20 } as DOMRect);
+  tapSuggestion(ta, 10, 110);
+  expect(onChange).not.toHaveBeenCalled();
+});
+
+test("a touch outside the textarea breaks the tap sequence", () => {
+  const { ta, onChange } = suggestionGestureComposer();
+  tapSuggestion(ta);
+  const touch = { identifier: 2, clientX: 10, clientY: 10 };
+  fireEvent.touchStart(document.body, {
+    touches: [touch],
+    changedTouches: [touch],
+  });
+  fireEvent.touchEnd(document.body, { touches: [], changedTouches: [touch] });
+  tapSuggestion(ta);
+  expect(onChange).not.toHaveBeenCalled();
+  tapSuggestion(ta);
+  expect(onChange).toHaveBeenCalledWith("run the tests");
+});
+
+test("a double click after a single touch accepts the prompt suggestion", () => {
+  const { ta, onChange, onAccepted } = suggestionGestureComposer();
+  tapSuggestion(ta);
+  expect(onChange).not.toHaveBeenCalled();
+  expect(onAccepted).not.toHaveBeenCalled();
+  fireEvent.doubleClick(ta, { button: 0 });
+  expect(onChange).toHaveBeenCalledWith("run the tests");
+  expect(onAccepted).toHaveBeenCalledTimes(1);
+});
+
+test.each([{ value: "draft" }, { generating: true }, { suggestion: null }])(
+  "suggestion gestures do nothing when unavailable: %o",
+  (options) => {
+    const { ta, onChange, onAccepted } = suggestionGestureComposer(options);
+    fireEvent.doubleClick(ta, { button: 0 });
+    tapSuggestion(ta);
+    tapSuggestion(ta);
+    expect(onChange).not.toHaveBeenCalled();
+    expect(onAccepted).not.toHaveBeenCalled();
+  },
+);
+
+test("unrelated and focus-induced scrolls do not reset taps", () => {
+  const { ta, onChange } = suggestionGestureComposer();
+  const unrelated = document.createElement("div");
+  document.body.appendChild(unrelated);
+  try {
+    tapSuggestion(ta);
+    fireEvent.scroll(unrelated);
+    const touch = { identifier: 1, clientX: 10, clientY: 10 };
+    fireEvent.touchStart(ta, { touches: [touch], changedTouches: [touch] });
+    fireEvent.scroll(ta);
+    fireEvent.touchEnd(ta, { touches: [], changedTouches: [touch] });
+    expect(onChange).toHaveBeenCalledWith("run the tests");
+  } finally {
+    unrelated.remove();
+  }
+});
+
+test("one pixel of touch drift before focus scroll keeps the double tap", () => {
+  const { ta, onChange, onAccepted } = suggestionGestureComposer();
+  tapSuggestion(ta);
+  const start = { identifier: 1, clientX: 10, clientY: 10 };
+  const drift = { identifier: 1, clientX: 10, clientY: 11 };
+  fireEvent.touchStart(ta, { touches: [start] });
+  fireEvent.touchMove(ta, { touches: [drift] });
+  fireEvent.scroll(ta);
+  fireEvent.touchEnd(ta, { touches: [], changedTouches: [drift] });
+  expect(onChange).toHaveBeenCalledWith("run the tests");
+  expect(onAccepted).toHaveBeenCalledTimes(1);
+});
+
+test("scroll during a moving touch resets the suggestion gesture", () => {
+  const { ta, onChange } = suggestionGestureComposer();
+  tapSuggestion(ta);
+  const start = { identifier: 1, clientX: 10, clientY: 10 };
+  const moved = { identifier: 1, clientX: 10, clientY: 15 };
+  fireEvent.touchStart(ta, { touches: [start] });
+  fireEvent.touchMove(ta, { touches: [moved] });
+  fireEvent.scroll(ta);
+  fireEvent.touchEnd(ta, { touches: [], changedTouches: [moved] });
+  expect(onChange).not.toHaveBeenCalled();
+  tapSuggestion(ta);
+  expect(onChange).not.toHaveBeenCalled();
+});
+
+test("a cancelled touch resets the suggestion gesture", () => {
+  const { ta, onChange } = suggestionGestureComposer();
+  tapSuggestion(ta);
+  fireEvent.touchCancel(ta);
+  tapSuggestion(ta);
+  expect(onChange).not.toHaveBeenCalled();
+});
+
+test("a long press followed by a tap is not a double tap", () => {
+  const { ta, onChange } = suggestionGestureComposer();
+  const now = vi.spyOn(Date, "now");
+  try {
+    now.mockReturnValue(1000);
+    const touch = { identifier: 1, clientX: 10, clientY: 10 };
+    fireEvent.touchStart(ta, { touches: [touch] });
+    now.mockReturnValue(1600);
+    fireEvent.touchEnd(ta, { touches: [], changedTouches: [touch] });
+    now.mockReturnValue(1650);
+    tapSuggestion(ta);
+    expect(onChange).not.toHaveBeenCalled();
+  } finally {
+    now.mockRestore();
+  }
+});
+
+test("a moved touch cannot complete a double tap", () => {
+  const { ta, onChange } = suggestionGestureComposer();
+  tapSuggestion(ta);
+  fireEvent.touchStart(ta, {
+    touches: [{ identifier: 1, clientX: 10, clientY: 10 }],
+  });
+  fireEvent.touchMove(ta, {
+    touches: [{ identifier: 1, clientX: 10, clientY: 50 }],
+  });
+  fireEvent.touchEnd(ta, {
+    touches: [],
+    changedTouches: [{ identifier: 1, clientX: 10, clientY: 50 }],
+  });
+  tapSuggestion(ta);
+  expect(onChange).not.toHaveBeenCalled();
 });
 
 test("a draft hides the prompt suggestion from Tab", () => {

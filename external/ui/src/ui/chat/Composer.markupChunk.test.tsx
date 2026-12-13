@@ -42,7 +42,9 @@ test("a pasted picture is attached as it is when the editor cannot load", async 
     });
     fireEvent(ta, ev);
     await waitFor(() =>
-      expect(screen.getByText("pasted-1.png")).toBeInTheDocument(),
+      expect(
+        screen.getByRole("button", { name: "Remove pasted-1.png" }),
+      ).toBeInTheDocument(),
     );
     expect(screen.queryByTestId("markup-dialog")).toBeNull();
   } finally {

@@ -18,8 +18,17 @@ export type TokenUsage = {
   inputTokens: number;
   outputTokens: number;
   totalTokens: number;
+  /** The part of the input the provider served from its prompt cache. */
+  cachedInputTokens?: number;
   /** The part of the call's output it spent reasoning, when the provider breaks it out. */
   reasoningTokens?: number;
+  /** Cumulative session counters at this call, when supplied by the server. */
+  sessionTotals?: {
+    inputTokens: number;
+    outputTokens: number;
+    totalTokens: number;
+    cachedInputTokens?: number;
+  };
 };
 
 /**

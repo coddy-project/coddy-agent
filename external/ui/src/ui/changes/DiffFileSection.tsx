@@ -25,6 +25,7 @@ import type { DiffView } from "./diffViewPrefs";
 import { languageForPath } from "./diffLanguage";
 import { highlightLine } from "./highlightLine";
 import type { HighlightSpan } from "./highlightLine";
+import { assessLargeDiff } from "./largeDiff";
 import { baseName, dirName, statusKey } from "./sessionChangesText";
 import type { ChangedFile } from "./types";
 import {
@@ -146,7 +147,7 @@ function RichDiff({
           ) : kind === "image" ? (
             <pre className="dv-rich-text">{file.before ?? ""}</pre>
           ) : (
-            <Markdown text={file.before ?? ""} />
+            <Markdown text={file.before ?? ""} plainLongCodeLines />
           )}
         </figure>
       ) : null}
@@ -160,7 +161,7 @@ function RichDiff({
           ) : kind === "image" ? (
             <pre className="dv-rich-text">{file.after ?? ""}</pre>
           ) : (
-            <Markdown text={file.after ?? ""} />
+            <Markdown text={file.after ?? ""} plainLongCodeLines />
           )}
         </figure>
       ) : null}
@@ -415,22 +416,36 @@ export function DiffFileSection(props: {
     file.image ? "rich" : "source",
   );
   const [context, setContext] = useState<DiffContextState>(EMPTY_DIFF_CONTEXT);
+  const [shownLargeDiffKey, setShownLargeDiffKey] = useState<string | null>(
+    null,
+  );
   useEffect(() => {
     setMode(file.image ? "rich" : "source");
   }, [file.path, file.digest]);
   useEffect(() => {
     setContext(EMPTY_DIFF_CONTEXT);
   }, [file.path, file.digest, props.patch]);
-  const expanded = useMemo(
-    () =>
-      expandDiffContext(
-        props.patch,
-        file.before ?? "",
-        file.after ?? "",
-        context,
-      ),
-    [props.patch, file.before, file.after, context],
+  const largeDiff = useMemo(
+    () => assessLargeDiff(props.patch, file.additions + file.deletions),
+    [props.patch, file.additions, file.deletions],
   );
+  // The reader's consent belongs to the content digest rather than the patch
+  // string itself, so consenting does not retain a large superseded patch.
+  // Without a digest (tests and synthetic callers) the exact patch text is the key.
+  const largeDiffKey = file.digest ?? props.patch;
+  const showLargeDiff = shownLargeDiffKey === largeDiffKey;
+  const deferLargeDiff = props.patch !== "" && largeDiff && !showLargeDiff;
+  const expanded = useMemo(() => {
+    if (deferLargeDiff) {
+      return { hunks: [], gaps: [] };
+    }
+    return expandDiffContext(
+      props.patch,
+      file.before ?? "",
+      file.after ?? "",
+      context,
+    );
+  }, [deferLargeDiff, props.patch, file.before, file.after, context]);
 
   // Parsing and colouring depend on the patch, not on how it is drawn, so
   // flipping between unified and split does not re-highlight the file.
@@ -667,6 +682,17 @@ export function DiffFileSection(props: {
             <div className="dv-note">{t("changes.viewer.loadingFile")}</div>
           ) : props.error ? (
             <div className="dv-note dv-note--error">{props.error}</div>
+          ) : deferLargeDiff ? (
+            <div className="dv-note dv-large-diff">
+              <span>{t("changes.viewer.largeDiffHidden")}</span>
+              <button
+                type="button"
+                className="dv-large-diff-button"
+                onClick={() => setShownLargeDiffKey(largeDiffKey)}
+              >
+                {t("changes.viewer.showLargeDiff")}
+              </button>
+            </div>
           ) : mode === "rich" && richKind && richAvailable ? (
             <RichDiff
               file={file}

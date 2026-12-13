@@ -177,7 +177,7 @@ test("disabled attachments survive the empty-to-active composer transition", asy
       files: [new File(["img"], "photo.png", { type: "image/png" })],
     },
   });
-  await waitFor(() => screen.getByText("photo.png"));
+  await waitFor(() => screen.getByRole("button", { name: "Remove photo.png" }));
 
   rerender(
     <ChatScreen
@@ -190,7 +190,9 @@ test("disabled attachments survive the empty-to-active composer transition", asy
   );
 
   expect(
-    screen.getByText("photo.png").closest(".composer-attachment-chip"),
+    screen
+      .getByRole("button", { name: "Remove photo.png" })
+      .closest(".composer-attachment-chip"),
   ).toHaveClass("composer-attachment-chip--disabled");
 });
 
@@ -252,6 +254,119 @@ test("the notice also takes the hero composer's slot on an empty child transcrip
 
   expect(container.querySelector(".composer-card")).toBeNull();
   expect(screen.getByTestId("subagent-readonly-notice")).toBeInTheDocument();
+});
+
+test("a direct-message child keeps the message box instead of the read-only notice", async () => {
+  const onSubagentMessage = vi.fn(async () => {});
+  render(
+    <ChatScreen
+      title="agent explore"
+      sessionId="sess_0a1b2c"
+      heroAccentVerb="know"
+      heroComposerFocusEpoch={0}
+      onTitleSave={() => {}}
+      items={[{ type: "user_message", id: "1", content: "survey the repo" }]}
+      draft=""
+      tokenUsage={null}
+      mode="agent"
+      modes={["agent", "plan"]}
+      onModeChange={() => {}}
+      onDraftChange={() => {}}
+      onSend={() => {}}
+      subagentTranscript={{ ...childTranscript, directMessage: true }}
+      onSubagentMessage={onSubagentMessage}
+    />,
+  );
+
+  expect(screen.queryByTestId("subagent-readonly-notice")).toBeNull();
+  fireEvent.change(screen.getByRole("textbox"), {
+    target: { value: "continue the survey" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Send" }));
+  await waitFor(() =>
+    expect(onSubagentMessage).toHaveBeenCalledWith(
+      "continue the survey",
+      undefined,
+    ),
+  );
+});
+
+const childBreakdown = {
+  systemPrompt: 1000,
+  toolDefinitions: 0,
+  rules: 0,
+  skills: 0,
+  mcp: 0,
+  subagents: 0,
+  conversation: 19000,
+  estimatedTotal: 20000,
+};
+
+test("the docked child notice shows the ring for the session model", () => {
+  const { container } = render(
+    <ChatScreen
+      title="agent explore"
+      sessionId="sess_0a1b2c"
+      heroAccentVerb="know"
+      heroComposerFocusEpoch={0}
+      onTitleSave={() => {}}
+      items={[{ type: "user_message", id: "1", content: "survey the repo" }]}
+      draft=""
+      tokenUsage={null}
+      mode="agent"
+      modes={["agent", "plan"]}
+      onModeChange={() => {}}
+      onDraftChange={() => {}}
+      onSend={() => {}}
+      subagentTranscript={{ ...childTranscript, model: "zeta/child" }}
+      contextModels={[{ id: "zeta/child", maxContextTokens: 128000 }]}
+      sessionContextWindow={{ model: "zeta/child", tokens: 200000 }}
+      contextBreakdown={childBreakdown}
+    />,
+  );
+
+  expect(container.querySelector(".composer-card")).toBeNull();
+  expect(
+    container.querySelector(
+      ".chat-bottom [data-testid=composer-context-ring-host]",
+    ),
+  ).toBeTruthy();
+  expect(screen.getByRole("tooltip").textContent ?? "").toContain("200k");
+});
+
+test("the hero scheduler notice shows the same ring", () => {
+  const { container } = render(
+    <ChatScreen
+      title=""
+      sessionId="sess_0a1b2c"
+      heroAccentVerb="know"
+      heroComposerFocusEpoch={0}
+      onTitleSave={() => {}}
+      items={[]}
+      draft=""
+      tokenUsage={null}
+      mode="agent"
+      modes={["agent", "plan"]}
+      onModeChange={() => {}}
+      onDraftChange={() => {}}
+      onSend={() => {}}
+      subagentTranscript={{
+        ...childTranscript,
+        scheduler: { jobId: "backup", trigger: "manual" },
+        model: "zeta/child",
+      }}
+      contextModels={[{ id: "zeta/child", maxContextTokens: 128000 }]}
+      sessionContextWindow={{ model: "zeta/child", tokens: 200000 }}
+      contextBreakdown={childBreakdown}
+    />,
+  );
+
+  expect(container.querySelector(".hero-composer .composer-card")).toBeNull();
+  expect(
+    container.querySelector(
+      ".hero-composer [data-testid=composer-context-ring-host]",
+    ),
+  ).toBeTruthy();
 });
 
 // A background subagent asks after its parent turn ended. The chat of that parent
@@ -1786,7 +1901,6 @@ test("the expand control stands under the jump to the newest message, which an e
   );
   expect(container.querySelector(".composer-wrap--expanded")).toBeNull();
 });
-
 test("conditional composer controls follow the child, not the parent", () => {
   const props = {
     ...scrollBase,
@@ -1949,4 +2063,41 @@ test("child attachment drafts stay with their session", () => {
   expect(screen.queryByText("a.txt")).not.toBeInTheDocument();
   rerender(<ChatScreen {...props} sessionId="A" />);
   expect(screen.getByText("a.txt")).toBeInTheDocument();
+});
+
+test("direct-message child opens its own context breakdown without compaction", () => {
+  const refresh = vi.fn();
+  render(
+    <ChatScreen
+      {...scrollBase}
+      sessionId="child-context"
+      items={firstTurn}
+      subagentTranscript={{
+        ...childTranscript,
+        directMessage: true,
+        model: "local/child",
+      }}
+      onSubagentMessage={async () => {}}
+      contextModels={[
+        { id: "local/child", maxContextTokens: 200000 },
+        { id: "local/parent", maxContextTokens: 1000000 },
+      ]}
+      sessionContextWindow={{ model: "local/child", tokens: 200000 }}
+      maxContextTokens={1000000}
+      contextBreakdown={childBreakdown}
+      onContextRingOpen={refresh}
+      compactionSettings={{ enabled: true, autoEnabled: true, threshold: 80 }}
+    />,
+  );
+  const ring = screen.getByTestId("composer-context-ring-host");
+  expect(ring).toHaveAttribute("role", "button");
+  expect(ring).toHaveAccessibleName(/context usage/i);
+  expect(ring).not.toHaveAttribute("aria-disabled");
+  expect(screen.getByRole("tooltip")).toHaveTextContent("200k");
+  fireEvent.keyDown(ring, { key: "Enter" });
+  expect(refresh).toHaveBeenCalledOnce();
+  expect(screen.getByTestId("context-breakdown-usage-row")).toHaveTextContent(
+    "200k",
+  );
+  expect(screen.getByTestId("context-breakdown-compact")).toBeDisabled();
 });

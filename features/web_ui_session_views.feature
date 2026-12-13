@@ -53,6 +53,7 @@ Feature: The views of a chat
     And a binary file shows the old and new byte sizes
     And an image reports its width and height after loading
     And expanded contiguous hunks have no blank separator
+    And a large diff waits for the reader to ask for it
     And the Viewed counter shows progress and turns complete when every file is viewed
 
   Scenario: The terminal opens in a window of its own

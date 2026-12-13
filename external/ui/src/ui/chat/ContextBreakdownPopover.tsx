@@ -11,6 +11,7 @@ import { useT } from "../i18n/I18nProvider";
 import { UsageSection } from "./UsageSection";
 import { useEscapeCloses } from "../components/useEscapeCloses";
 import type { ProviderUsage } from "./providerUsage";
+import type { TokenUsage } from "./types";
 
 export type ContextBreakdown = {
   systemPrompt: number;
@@ -101,6 +102,8 @@ export function ContextBreakdownPopover(props: {
   contextPct?: number | null;
   maxContextTokens: number;
   breakdown?: ContextBreakdown | null | undefined;
+  /** Totals of this session's model calls: input, output, cached input. */
+  tokenUsage?: TokenUsage | null | undefined;
   /** Account usage of the selected model's provider, listed under the context window. */
   usage?: ProviderUsage | null;
   modelId?: string;
@@ -116,6 +119,7 @@ export function ContextBreakdownPopover(props: {
     null,
   );
   const useSheet = props.useSheet === true;
+  const [barBottom, setBarBottom] = useState<number | null>(null);
   const [compacting, setCompacting] = useState(false);
   const [compactState, setCompactState] = useState<
     "idle" | "error" | "nothing"
@@ -204,6 +208,39 @@ export function ContextBreakdownPopover(props: {
     };
   }, [props.open, useSheet, props.anchorRef]);
 
+  useLayoutEffect(() => {
+    if (!props.open || !useSheet) {
+      setBarBottom(null);
+      return;
+    }
+    const bar = props.anchorRef?.current?.closest<HTMLElement>(".composer-bar");
+    if (!bar) return;
+    const measure = () => {
+      setBarBottom(
+        Math.max(0, window.innerHeight - bar.getBoundingClientRect().top),
+      );
+    };
+    measure();
+    window.addEventListener("resize", measure);
+    window.addEventListener("scroll", measure, { passive: true });
+    window.visualViewport?.addEventListener("resize", measure);
+    window.visualViewport?.addEventListener("scroll", measure);
+    const observer =
+      typeof ResizeObserver === "undefined"
+        ? null
+        : new ResizeObserver(measure);
+    const card = bar.closest<HTMLElement>(".composer-card");
+    if (card) observer?.observe(card);
+    observer?.observe(bar);
+    return () => {
+      window.removeEventListener("resize", measure);
+      window.removeEventListener("scroll", measure);
+      window.visualViewport?.removeEventListener("resize", measure);
+      window.visualViewport?.removeEventListener("scroll", measure);
+      observer?.disconnect();
+    };
+  }, [props.open, useSheet, props.anchorRef]);
+
   // The popover is on top of whatever else is open: its Escape comes first.
   useEscapeCloses(props.open, props.onClose);
 
@@ -264,10 +301,31 @@ export function ContextBreakdownPopover(props: {
         ? "<1"
         : String(Math.round(fillPct));
   const threshold = props.compactThreshold || 80;
-  const sheetBottom =
-    useSheet && typeof props.sheetBottomPx === "number"
-      ? props.sheetBottomPx
-      : 0;
+  const tokenUsage = props.tokenUsage;
+  const tokenRows = tokenUsage
+    ? [
+        {
+          key: "input",
+          label: t("chat.contextTokensInput"),
+          value: tokenUsage.inputTokens,
+        },
+        {
+          key: "output",
+          label: t("chat.contextTokensOutput"),
+          value: tokenUsage.outputTokens,
+        },
+        ...(tokenUsage.cachedInputTokens !== undefined
+          ? [
+              {
+                key: "cached",
+                label: t("chat.contextTokensCache"),
+                value: tokenUsage.cachedInputTokens,
+              },
+            ]
+          : []),
+      ]
+    : [];
+  const sheetBottom = barBottom ?? (useSheet ? (props.sheetBottomPx ?? 0) : 0);
 
   const body = (
     <>
@@ -368,6 +426,22 @@ export function ContextBreakdownPopover(props: {
           </ul>
         </>
       )}
+      {tokenRows.length > 0 ? (
+        <dl
+          className="context-breakdown-token-totals"
+          data-testid="context-breakdown-token-totals"
+        >
+          {tokenRows.map((row) => (
+            <div
+              key={row.key}
+              data-testid={`context-breakdown-token-${row.key}`}
+            >
+              <dt>{row.label}</dt>
+              <dd>{fmtInt(row.value)}</dd>
+            </div>
+          ))}
+        </dl>
+      ) : null}
       <div
         className="context-breakdown-compaction"
         data-testid="context-breakdown-compaction"
@@ -408,11 +482,10 @@ export function ContextBreakdownPopover(props: {
     </>
   );
 
-  // Over the docked composer the sheet is placed from the composer's card; on
-  // the start screen its class puts it at the bottom, which is what a Mini App
-  // lifts (ui/telegram/telegram.css), the way the slash and @ picker does.
+  // Follow the controls on both the start screen and a docked composer. If
+  // the anchor is unavailable, retain the caller's sheet position.
   const menuStyle: CSSProperties | undefined = useSheet
-    ? props.composerDocked
+    ? props.composerDocked || barBottom !== null
       ? {
           bottom: sheetBottom,
           ...(sheetBottom > 0

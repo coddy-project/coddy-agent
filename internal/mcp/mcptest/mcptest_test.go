@@ -4,8 +4,11 @@ import (
 	"bytes"
 	"context"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"os/exec"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -81,6 +84,16 @@ func TestNPXPackageAnswersItsToken(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	var requests atomic.Int64
+	registry := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests.Add(1)
+		http.Error(w, "unexpected registry access", http.StatusServiceUnavailable)
+	}))
+	defer registry.Close()
+	if !slices.Contains(srv.Env, config.EnvVarConfig{Name: "npm_config_offline", Value: "true"}) {
+		t.Fatal("local npx fixture must run offline")
+	}
+	srv.Env = append(srv.Env, config.EnvVarConfig{Name: "npm_config_registry", Value: registry.URL})
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	client, err := mcp.Connect(ctx, srv, t.TempDir(), slog.Default())
@@ -91,5 +104,8 @@ func TestNPXPackageAnswersItsToken(t *testing.T) {
 	got, err := client.CallTool(ctx, mcptest.Tool, `{}`)
 	if err != nil || got != "NPX-TOKEN" {
 		t.Fatalf("CallTool = %q, %v; want NPX-TOKEN", got, err)
+	}
+	if n := requests.Load(); n != 0 {
+		t.Fatalf("local npx fixture contacted the registry %d times", n)
 	}
 }

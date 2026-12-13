@@ -205,6 +205,7 @@ function startModel(port) {
 let desktop = null;
 let modelServer = null;
 let remoteServer = null;
+let browser = null;
 
 async function freePort() {
   const listener = net.createServer();
@@ -396,7 +397,7 @@ async function main() {
     "the shell marks itself, so a second launch can recognise it",
   );
 
-  const browser = await chromium.launch({
+  browser = await chromium.launch({
     headless: true,
     ...(BROWSER_PATH ? { executablePath: BROWSER_PATH } : {}),
   });
@@ -531,11 +532,35 @@ async function main() {
   await page.goto(shellURL, { waitUntil: "domcontentloaded" });
   await page.waitForSelector("#strip .tab");
   expect((await page.locator("#strip .tab").count()) === 1, "one tab");
-  const copyBox = await page.locator("#copy-page-link").boundingBox();
-  const tabBox = await page.locator("#strip .tab").first().boundingBox();
+  await page
+    .waitForFunction(
+      () => {
+        const copy = document.querySelector("#copy-page-link");
+        const tab = document.querySelector("#strip .tab");
+        return (
+          copy &&
+          tab &&
+          tab.getBoundingClientRect().left -
+            copy.getBoundingClientRect().right >=
+            6
+        );
+      },
+      null,
+      { timeout: 5000 },
+    )
+    .catch((error) => {
+      if (error.name !== "TimeoutError") throw error;
+    });
+  const gap = await page.evaluate(() => {
+    const copy = document.querySelector("#copy-page-link");
+    const tab = document.querySelector("#strip .tab");
+    return copy && tab
+      ? tab.getBoundingClientRect().left - copy.getBoundingClientRect().right
+      : null;
+  });
   expect(
-    copyBox && tabBox && tabBox.x - (copyBox.x + copyBox.width) >= 6,
-    "the page actions leave a gap before the first tab",
+    gap !== null && gap >= 6,
+    `the page actions leave a gap before the first tab (measured ${gap}px)`,
   );
   expect(
     (await page.locator(".frames iframe").count()) === 1,
@@ -1162,10 +1187,6 @@ async function main() {
     "the route of a tab came back after the restart",
   );
 
-  if (!KEEP) {
-    await context.close();
-    await browser.close();
-  }
   console.log(`\n${checks} checks passed`);
 }
 
@@ -1176,6 +1197,7 @@ try {
   process.exitCode = 1;
 } finally {
   if (!KEEP) {
+    if (browser) await browser.close();
     await stopDesktop(desktop);
     await stopDesktop(remoteServer);
     if (modelServer) {

@@ -43,6 +43,7 @@ import (
 	"github.com/EvilFreelancer/coddy-agent/internal/permission"
 	"github.com/EvilFreelancer/coddy-agent/internal/session"
 	"github.com/EvilFreelancer/coddy-agent/internal/skills"
+	"github.com/EvilFreelancer/coddy-agent/internal/testenv"
 	"github.com/EvilFreelancer/coddy-agent/internal/version"
 	"golang.org/x/text/encoding/charmap"
 	"gopkg.in/yaml.v3"
@@ -6272,12 +6273,11 @@ func TestMain(m *testing.M) {
 		// again in any case, and a backend that is not a local one is replaced,
 		// so a marker left in the environment by hand does not open the way to
 		// the operator's Codex login either.
-		_ = os.Setenv("CODDY_HOME", home)
 		_ = os.Setenv("CODEX_HOME", filepath.Join(home, "codex-home"))
 		if base, err := url.Parse(os.Getenv(llm.EnvCodexBaseURL)); err != nil || !isLoopbackIP(base.Hostname()) {
 			_ = os.Setenv(llm.EnvCodexBaseURL, "http://127.0.0.1:1")
 		}
-		os.Exit(m.Run())
+		os.Exit(testenv.RunWithConfigEnv(home, m.Run))
 	}
 	home, err := os.MkdirTemp("", "coddy-httpserver-home-")
 	if err != nil {
@@ -6293,10 +6293,9 @@ func TestMain(m *testing.M) {
 		http.Error(w, "no Codex backend in this test: point "+llm.EnvCodexBaseURL+" at a stand-in", http.StatusServiceUnavailable)
 	}))
 	_ = os.Setenv(testHomeEnv, home)
-	_ = os.Setenv("CODDY_HOME", home)
 	_ = os.Setenv("CODEX_HOME", codexHome)
 	_ = os.Setenv(llm.EnvCodexBaseURL, codexBackend.URL)
-	code := m.Run()
+	code := testenv.RunWithConfigEnv(home, m.Run)
 	codexBackend.Close()
 	for _, dir := range []string{home, codexHome} {
 		if err := os.RemoveAll(dir); err != nil {
