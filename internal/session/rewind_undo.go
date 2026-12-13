@@ -155,7 +155,7 @@ func rewindUndoValid(msgs []llm.Message, snap *rewindUndoSnapshot) bool {
 	}
 	userRows := 0
 	for _, m := range msgs[snap.BaseLen:] {
-		if m.Role == llm.RoleUser {
+		if m.Role == llm.RoleUser && !m.InterruptedTurn {
 			userRows++
 			if userRows > 1 {
 				return false

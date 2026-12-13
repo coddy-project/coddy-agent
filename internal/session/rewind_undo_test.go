@@ -356,3 +356,16 @@ func TestStaleRewindUndoIsRetired(t *testing.T) {
 		t.Fatalf("a snapshot a prompt moved past must leave the bundle: %v", err)
 	}
 }
+
+func TestRewindUndoIgnoresAnInterruptionRecord(t *testing.T) {
+	mgr, fs := newTestManager(t)
+	st := newRewindState(t, mgr, fs, "s1", userMsgs("first", "second"))
+	if _, err := mgr.RewindSession("s1", 1); err != nil {
+		t.Fatal(err)
+	}
+	st.AddMessage(llm.Message{Role: llm.RoleUser, Content: "edited"})
+	st.AddMessage(llm.Message{Role: llm.RoleUser, Content: "The person interrupted the edited request.", InterruptedTurn: true})
+	if _, err := mgr.UndoRewind("s1"); err != nil {
+		t.Fatalf("interruption record invalidated the undo: %v", err)
+	}
+}

@@ -892,13 +892,18 @@ func (s *acpE2EState) editorAsks(text string) error {
 	return nil
 }
 
-func (s *acpE2EState) nextPromptCarriedOnly(text string) error {
+func (s *acpE2EState) nextPromptCarriedInterruption(text string) error {
 	texts, _, sessions := s.promptsOf("slow")
 	if len(texts) != 2 || sessions[0] != sessions[1] {
 		return fmt.Errorf("prompts %d on sessions %v; want two on one", len(texts), sessions)
 	}
-	if len(texts[1]) == 0 || texts[1][0] != text {
-		return fmt.Errorf("the next prompt opened with %q, want %q alone", texts[1], text)
+	interrupted, answered := false, false
+	for _, block := range texts[1] {
+		interrupted = interrupted || strings.Contains(block, "The person interrupted the preceding request")
+		answered = answered || block == text || strings.HasSuffix(block, "\n"+text)
+	}
+	if !interrupted || !answered {
+		return fmt.Errorf("the next prompt lacks the interruption or %q: %q", text, texts[1])
 	}
 	return nil
 }
@@ -968,7 +973,7 @@ func initializeACPProviderE2EScenario(t *testing.T) func(*godog.ScenarioContext)
 		sc.Step(`^every session gets the answer to its own question$`, s.everySessionOwnAnswer)
 		sc.Step(`^each row ran one agent process for its (\d+) sessions$`, s.oneProcessPerRow)
 		sc.Step(`^the agent's new session got the conversation with "([^"]*)" before "([^"]*)"$`, s.newSessionGotConversation)
-		sc.Step(`^the agent's next prompt carried only "([^"]*)"$`, s.nextPromptCarriedOnly)
+		sc.Step(`^the agent's next prompt carried the interruption record and "([^"]*)"$`, s.nextPromptCarriedInterruption)
 		sc.Step(`^the inner agent ran two levels down$`, s.innerTwoLevelsDown)
 		sc.Step(`^the row "([^"]*)" lists the models "([^"]*)"$`, s.rowListsModels)
 	}
