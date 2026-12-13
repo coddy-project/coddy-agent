@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -86,7 +87,8 @@ func TestGrokRefreshKeepsOtherFields(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if st.Mode().Perm() != 0o600 {
+	// Windows reports the writable bit only, so 0600 is not observable there.
+	if runtime.GOOS != "windows" && st.Mode().Perm() != 0o600 {
 		t.Fatalf("mode = %o", st.Mode().Perm())
 	}
 }
@@ -180,7 +182,7 @@ func TestGrokExplicitKeySkipsTheAuthFile(t *testing.T) {
 func TestGrokCrossHostRedirectDoesNotResendCredentials(t *testing.T) {
 	ln, err := net.Listen("tcp", "127.0.0.2:0")
 	if err != nil {
-		t.Fatal(err)
+		t.Skip(err)
 	}
 	var evilAuth string
 	evilHit := false
@@ -292,6 +294,9 @@ func TestGrokOtherHostDoesNotSendTheCLIToken(t *testing.T) {
 }
 
 func TestGrokVersionComesFromTheBinary(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("stand-in grok is a shell script")
+	}
 	bin := filepath.Join(t.TempDir(), "grok")
 	if err := os.WriteFile(bin, []byte("#!/bin/sh\necho grok 9.8.7\n"), 0o755); err != nil {
 		t.Fatal(err)
