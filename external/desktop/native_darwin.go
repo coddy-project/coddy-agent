@@ -334,7 +334,7 @@ func (w *nativeWindow) refreshFrame() {
 	if right > 0 {
 		chrome.LeftInset = int(right + left - 2*w.buttonShift)
 		if objc.Send[uint64](w.window, sel("styleMask"))&nsWindowStyleMaskFullSizeContentView != 0 {
-			chrome.LeftInset += 8
+			chrome.LeftInset += 8 + stripLeftPad
 		}
 	}
 	w.mu.Lock()
@@ -344,6 +344,9 @@ func (w *nativeWindow) refreshFrame() {
 
 // The visible row starts below the 5px padding and ends at the 38px strip's edge.
 const stripCentreY = (5 + 38) / 2.0
+
+// Move the standard buttons and the menu together to preserve the gap.
+const stripLeftPad = 4
 
 type nativeButtonOffset struct {
 	button, parent    objc.ID
@@ -368,7 +371,7 @@ func (w *nativeWindow) restoreStandardButtons() {
 
 // The inset names the menu SVG; its hitbox begins seven points earlier.
 func nativeButtonShift(left, right float64) float64 {
-	return max(0, min(2, float64(int(left+right))-8-right))
+	return stripLeftPad + max(0, min(2, float64(int(left+right))-8-right))
 }
 
 // alignStandardButtons centres the native buttons on the shell's visible row.
