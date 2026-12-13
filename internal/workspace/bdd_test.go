@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/cucumber/godog"
@@ -46,8 +47,12 @@ func TestWorkspaceGroupFeature(t *testing.T) {
 			return err
 		})
 		sc.Step(`^the folder uses its branch worktree and the saved folder keeps its original path$`, func() error {
-			if saved.Folders[0].Path != other || resolved.Folders[0].Path == other {
-				return fmt.Errorf("saved %q resolved %q", saved.Folders[0].Path, resolved.Folders[0].Path)
+			source, err := filepath.EvalSymlinks(other)
+			if err != nil {
+				return err
+			}
+			if saved.Folders[0].Path != source || resolved.Folders[0].Path == source {
+				return fmt.Errorf("source %q saved %q resolved %q", source, saved.Folders[0].Path, resolved.Folders[0].Path)
 			}
 			c := exec.Command("git", "branch", "--show-current")
 			c.Dir = resolved.Folders[0].Path
@@ -55,7 +60,7 @@ func TestWorkspaceGroupFeature(t *testing.T) {
 			if err != nil {
 				return err
 			}
-			if string(out) != "feature\n" {
+			if strings.TrimSpace(string(out)) != "feature" {
 				return fmt.Errorf("branch %q", out)
 			}
 			return nil
