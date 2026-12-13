@@ -42,7 +42,18 @@
                   "additionalProperties": false,
                   "properties": {
                     "access": { "type": "string", "enum": ["allow", "deny"], "description": "allow or deny; empty inherits the channel default." },
-                    "workspace": { "type": "string", "description": "Absolute workspace path for this group." }
+                    "workspace": { "type": "string", "description": "Absolute workspace path for this group." },
+                    "presentation": {
+                      "type": "object",
+                      "description": "Optional per-chat output controls; omitted fields keep the channel behavior.",
+                      "additionalProperties": false,
+                      "properties": {
+                        "steps": { "type": ["boolean", "null"], "description": "Show tool-call cards and command/path details." },
+                        "narrative": { "type": ["boolean", "null"], "description": "Show intermediate assistant text." },
+                        "cards": { "type": ["boolean", "null"], "description": "Allow permission and structured-question cards." },
+                        "reasoning": { "type": ["boolean", "null"], "description": "Show reasoning when the channel supports it." }
+                      }
+                    }
                   }
                 }
               }

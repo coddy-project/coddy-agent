@@ -3,6 +3,7 @@ package channel
 import (
 	"context"
 	"errors"
+	"strings"
 
 	"github.com/EvilFreelancer/coddy-agent/internal/extensions"
 )
@@ -60,7 +61,16 @@ func (r *Runner) Command(ctx context.Context, request CommandRequest) (CommandRe
 	}
 	result, err := commander.Command(ctx, request)
 	if err != nil {
-		return CommandResult{}, err
+		text := "The command could not be completed."
+		var callError *extensions.HostCallError
+		if errors.As(err, &callError) {
+			text = callError.Message
+		} else if strings.HasPrefix(err.Error(), "usage:") || strings.Contains(err.Error(), "needs a value") {
+			text = err.Error()
+		} else {
+			r.log.Warn("extension channel command failed", "channel", r.name, "command", request.Message.Name, "err", err)
+		}
+		result = CommandResult{Text: text}
 	}
 	result.OK = true
 	if result.Kind == "" {

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"path/filepath"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -40,6 +41,18 @@ func runnerForTest(t *testing.T, platform Platform, conversation Conversation, s
 }
 
 var channelLimitsForTest = extensions.ChannelLimits{TextUnits: 4000, WritesPerSecond: 2, RequestsPerSecond: 30}
+
+func sentRequests(platform *fakePlatform) []SendRequest {
+	platform.mu.Lock()
+	defer platform.mu.Unlock()
+	var out []SendRequest
+	for _, call := range platform.calls {
+		if call.Operation == OpSend {
+			out = append(out, call.Request)
+		}
+	}
+	return out
+}
 
 func testDelivery(key string) Delivery {
 	return Delivery{
@@ -237,5 +250,88 @@ func TestMessengerConcurrentRepeatsShareOneTurn(t *testing.T) {
 	}
 	if turns.Load() != 1 || platform.count(OpSend) != 1 {
 		t.Fatalf("%d turns, %d sends", turns.Load(), platform.count(OpSend))
+	}
+}
+
+type stopConversation struct {
+	ConversationFunc
+	active bool
+	calls  int
+}
+
+func (c *stopConversation) Stop(context.Context, Delivery) error {
+	c.calls++
+	return nil
+}
+
+func (c *stopConversation) StopWithStatus(context.Context, Delivery) (bool, error) {
+	c.calls++
+	return c.active, nil
+}
+
+func TestMessengerStopReportsStatusAndSendsAVisibleAcknowledgement(t *testing.T) {
+	for _, active := range []bool{true, false} {
+		t.Run(strconv.FormatBool(active), func(t *testing.T) {
+			platform := &fakePlatform{}
+			conversation := &stopConversation{active: active}
+			runner := runnerForTest(t, platform, conversation, func(extensions.Host) LongService { return nil })
+			raw, err := runner.ChannelHost().Call(context.Background(), extensions.HostRequest{Operation: "channel.stop", Data: json.RawMessage(`{"channel":"max/prod","peer":{"user_id":"19527334"},"message":{"key":"mid-stop"}}`)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var result StopResult
+			if err := json.Unmarshal(raw, &result); err != nil {
+				t.Fatal(err)
+			}
+			if !result.OK || result.Stopped != active || conversation.calls != 1 {
+				t.Fatalf("result %+v, calls %d", result, conversation.calls)
+			}
+			sent := sentRequests(platform)
+			if len(sent) != 1 {
+				t.Fatalf("%d acknowledgements", len(sent))
+			}
+			want := "No active turn to stop."
+			if active {
+				want = "Turn interrupted."
+			}
+			if sent[0].Text != want || sent[0].Key == "" {
+				t.Fatalf("acknowledgement %+v", sent[0])
+			}
+		})
+	}
+}
+
+func TestMessengerDeliveryStripsArtifactMarkersBeforeMeasuringAndSending(t *testing.T) {
+	platform := &fakePlatform{}
+	runner := runnerForTest(t, platform, ConversationFunc(func(context.Context, Delivery) (Answer, error) {
+		return Answer{}, nil
+	}), func(extensions.Host) LongService { return nil })
+	if _, err := runner.sendAnswer(context.Background(), testDelivery("marked"), Answer{Text: "Report ready.\n\n<coddy_file id=\"artifact-1\"/>"}); err != nil {
+		t.Fatal(err)
+	}
+	sent := sentRequests(platform)
+	if len(sent) != 1 || sent[0].Text != "Report ready." {
+		t.Fatalf("sent %+v", sent)
+	}
+	if _, err := runner.sendAnswer(context.Background(), testDelivery("marker-only"), Answer{Text: "<coddy_file id=\"artifact-1\"/>"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := len(platform.sent()); got != 1 {
+		t.Fatalf("a marker-only answer produced %d messages", got-1)
+	}
+}
+
+func TestMessengerDeliveryFailureGetsAVisibleAnswer(t *testing.T) {
+	platform := &fakePlatform{}
+	runner := runnerForTest(t, platform, ConversationFunc(func(context.Context, Delivery) (Answer, error) {
+		return Answer{}, &extensions.HostCallError{Code: "permission_denied", Message: "this chat is not allowed"}
+	}), func(extensions.Host) LongService { return nil })
+	result, err := runner.Deliver(context.Background(), testDelivery("denied"))
+	if err != nil || !result.OK {
+		t.Fatalf("result %+v, err %v", result, err)
+	}
+	sent := sentRequests(platform)
+	if len(sent) != 1 || sent[0].Text != "this chat is not allowed" {
+		t.Fatalf("sent %+v", sent)
 	}
 }

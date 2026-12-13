@@ -111,7 +111,7 @@ function windowAt(msgs: RawSessionMessage[], offset: number): TranscriptWindow {
   let turnsBefore = 0;
   let userRowsBefore = 0;
   for (const m of msgs.slice(0, offset)) {
-    if (m.role !== "user") continue;
+    if (m.role !== "user" || m.interrupted_turn === true) continue;
     userRowsBefore++;
     if (m.compaction_summary !== true) turnsBefore++;
   }
@@ -127,7 +127,7 @@ function uiLogFor(
 ): RawUiLogRow[] {
   const userRows: number[] = [];
   msgs.forEach((m, i) => {
-    if (m.role === "user") userRows.push(i);
+    if (m.role === "user" && m.interrupted_turn !== true) userRows.push(i);
   });
   return rows.filter((r) => {
     const t = Math.max(r.userTurnIndex ?? 1, 1);
@@ -1049,4 +1049,34 @@ test("restores assistant images using the backend images contract", () => {
       files: [expect.objectContaining({ name: "new.png" })],
     }),
   ]);
+});
+
+
+test("an interrupted turn is a system notice and does not open a user turn", () => {
+  const messages: RawSessionMessage[] = [
+    { role: "user", content: "long task" },
+    { role: "assistant", content: "working" },
+    {
+      role: "user",
+      content: "The person interrupted the preceding request.",
+      interrupted_turn: true,
+      created_at: "2026-12-13T12:00:00Z",
+    },
+    { role: "user", content: "two plus two" },
+    { role: "assistant", content: "four" },
+  ];
+  const items = mapPage(messages, 0, messages.length);
+  expect(items.map((it) => it.type)).toEqual([
+    "user_message",
+    "assistant_message",
+    "system_notice",
+    "user_message",
+    "assistant_message",
+  ]);
+  expect(items[2]).toMatchObject({
+    id: "stop_m2",
+    level: "notice",
+    message: "The person interrupted the preceding request.",
+  });
+  expect(items[3]).toMatchObject({ id: "u_2", content: "two plus two" });
 });

@@ -2057,6 +2057,7 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 	if err != nil {
 		return nil, err
 	}
+	defer m.recordInterruptedTurn(state)
 	defer finish()
 
 	if operatorTurn {
@@ -2416,13 +2417,19 @@ func (m *Manager) sendConfigOptionUpdate(sessionID string, state *State) {
 }
 
 func (m *Manager) HandleSessionCancel(params acp.SessionCancelParams) {
-	_ = m.WriteCrossProcessCancelRequest(params.SessionID)
 	state := m.getSession(params.SessionID)
+	localActive := m.SessionTurnActiveInProcess(params.SessionID)
+	active := localActive || state != nil && TurnLockHeld(state.GetPersistedSessionDir())
+	if active {
+		_ = m.WriteCrossProcessCancelRequest(params.SessionID)
+	}
 	if state != nil {
-		state.SetUserCancelledTurn()
+		if localActive {
+			state.SetUserCancelledTurn()
+		}
 		state.Cancel()
 	}
-	m.log.Info("session cancelled", "id", params.SessionID)
+	m.log.Info("session cancelled", "id", params.SessionID, "active", active)
 }
 
 // getSession returns the in-memory state for id, or nil.

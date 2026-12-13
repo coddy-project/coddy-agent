@@ -166,7 +166,7 @@ func (w *BackgroundWaker) Attach(pool *bgtask.Pool) {
 // OnSnapshot is the pool watcher. It must not block: the pool calls it from the
 // goroutine that just finished supervising a task.
 func (w *BackgroundWaker) OnSnapshot(snap bgtask.Snapshot) {
-	if !snap.NotifyOnFinish || !snap.Status.Finished() {
+	if !snap.NotifyOnFinish || !snap.Status.Finished() || snap.Status == bgtask.StatusStopped {
 		return
 	}
 	sessionID := strings.TrimSpace(snap.SessionID)

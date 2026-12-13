@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/EvilFreelancer/coddy-agent/internal/extensions"
+	"github.com/EvilFreelancer/coddy-agent/internal/session"
 )
 
 const (
@@ -112,6 +113,20 @@ type ConversationStopper interface {
 	Stop(context.Context, Delivery) error
 }
 
+// ConversationStopperWithStatus distinguishes a real cancellation from an idle
+// stop request. The original stopper remains valid for third-party drivers.
+type ConversationStopperWithStatus interface {
+	StopWithStatus(context.Context, Delivery) (bool, error)
+}
+
+// StopResult reports whether channel.stop found a turn and whether its visible
+// acknowledgement had to wait in the outbox.
+type StopResult struct {
+	OK      bool `json:"ok"`
+	Stopped bool `json:"stopped"`
+	Queued  bool `json:"queued,omitempty"`
+}
+
 // DeliveryResult is the acknowledgement of channel.deliver. Queued means the
 // turn finished but its answer is in the persistent outbox.
 type DeliveryResult struct {
@@ -164,6 +179,7 @@ type Runner struct {
 	steps          *StepStore
 	blobs          *extensions.BlobStore
 	fileErrorText  string
+	settings       map[string]string
 	newService     func(extensions.Host) (LongService, error)
 	ready          func()
 	readyOnce      sync.Once
@@ -229,7 +245,7 @@ func NewRunner(options RunnerOptions) (*Runner, error) {
 		name:     options.Entry.ID + "/" + options.Channel.ID,
 		entry:    options.Entry,
 		platform: options.Platform, baseHost: options.BaseHost, conversation: options.Conversation,
-		outbox: options.Outbox, steps: options.StepStore, blobs: options.Blobs, fileErrorText: options.Channel.Settings["file_error_template"], newService: options.NewService, ready: options.Ready, log: options.Log,
+		outbox: options.Outbox, steps: options.StepStore, blobs: options.Blobs, fileErrorText: options.Channel.Settings["file_error_template"], settings: options.Channel.Settings, newService: options.NewService, ready: options.Ready, log: options.Log,
 		sender: NewSender(options.Platform, options.Channel), channelTimeout: options.Channel.AskTimeoutMS,
 		inflight: map[string]*deliveryCall{}, recent: map[string]completedDelivery{},
 		queued: map[string]DeliveryResult{}, inbox: make(chan queuedDelivery, 64),
@@ -238,6 +254,13 @@ func NewRunner(options RunnerOptions) (*Runner, error) {
 
 // Name is the extension/channel identity used in logs and contracts.
 func (r *Runner) Name() string { return r.name }
+
+func (r *Runner) setting(key, fallback string) string {
+	if value := strings.TrimSpace(r.settings[key]); value != "" {
+		return value
+	}
+	return fallback
+}
 
 // Run performs health checks and drains the outbox before starting channel.serve.
 // The service's return is an error even when the guest returned no error: a
@@ -340,14 +363,39 @@ func (r *Runner) host() extensions.Host {
 			if err := json.Unmarshal(request.Data, &delivery); err != nil || delivery.Channel != r.name {
 				return nil, &extensions.HostCallError{Code: "invalid_request", Message: "channel.stop needs its channel and peer"}
 			}
+			if err := r.validatePeer(delivery.Peer); err != nil {
+				return nil, err
+			}
 			stopper, ok := r.conversation.(ConversationStopper)
 			if !ok {
 				return nil, &extensions.HostCallError{Code: "unavailable", Message: "session cancellation is unavailable"}
 			}
-			if err := stopper.Stop(ctx, delivery); err != nil {
+			stopped := true
+			var err error
+			if withStatus, ok := r.conversation.(ConversationStopperWithStatus); ok {
+				stopped, err = withStatus.StopWithStatus(ctx, delivery)
+			} else {
+				err = stopper.Stop(ctx, delivery)
+			}
+			if err != nil {
 				return nil, err
 			}
-			return json.RawMessage(`{"ok":true}`), nil
+			result := StopResult{OK: true, Stopped: stopped}
+			key := strings.TrimSpace(delivery.Message.Key)
+			if key == "" {
+				key = fmt.Sprintf("stop-%d", time.Now().UnixNano())
+			}
+			delivery.TurnID = turnID(r.name, delivery.Peer.Conversation(), key+":stop")
+			notice := r.setting("stop_idle_text", "No active turn to stop.")
+			if stopped {
+				notice = r.setting("stop_text", "Turn interrupted.")
+			}
+			delivered, err := r.sendAnswer(ctx, delivery, Answer{Text: notice, Format: "plain"})
+			result.Queued = delivered.Queued
+			if err != nil {
+				return nil, err
+			}
+			return json.Marshal(result)
 		default:
 			if r.baseHost == nil {
 				return nil, errors.New("host API is unavailable")
@@ -409,7 +457,15 @@ func (r *Runner) Deliver(ctx context.Context, delivery Delivery) (DeliveryResult
 	}
 	active.result = DeliveryResult{OK: err == nil, TurnID: delivery.TurnID, SessionID: answer.SessionID}
 	active.err = err
-	if err == nil {
+	if err != nil && ctx.Err() == nil {
+		r.log.Warn("extension channel turn failed", "channel", r.name, "peer", delivery.Peer.Conversation(), "msg", delivery.Message.Key, "err", err)
+		text := "The message could not be processed."
+		var callError *extensions.HostCallError
+		if errors.As(err, &callError) {
+			text = callError.Message
+		}
+		active.result, active.err = r.sendAnswer(ctx, delivery, Answer{SessionID: answer.SessionID, Text: text, Format: "plain"})
+	} else if err == nil {
 		active.result, active.err = r.sendAnswer(ctx, delivery, answer)
 	}
 
@@ -510,6 +566,7 @@ func (r *Runner) Publish(ctx context.Context, peer Peer, answer Answer) (Deliver
 
 func (r *Runner) sendAnswer(ctx context.Context, delivery Delivery, answer Answer) (DeliveryResult, error) {
 	result := DeliveryResult{OK: true, TurnID: delivery.TurnID, SessionID: answer.SessionID}
+	answer.Text = session.StripArtifactMarkers(answer.Text)
 	if answer.Text == "" && len(answer.Attachments) == 0 {
 		return result, nil
 	}

@@ -10,10 +10,11 @@ import (
 func TestExtensionChannelPolicyValidationAndRoundTrip(t *testing.T) {
 	cfg := &config.Config{}
 	workspace := t.TempDir()
+	disabled := false
 	cfg.Extensions.Channels = map[string]config.ExtensionChannelPolicy{
 		"max/prod": {
 			Admins: []string{"u1"}, DefaultAccess: "deny",
-			Chats: map[string]config.ExtensionChannelChatPolicy{"g1": {Access: "allow", Workspace: workspace}},
+			Chats: map[string]config.ExtensionChannelChatPolicy{"g1": {Access: "allow", Workspace: workspace, Presentation: &config.ExtensionChannelPresentation{Steps: &disabled, Reasoning: &disabled}}},
 		},
 	}
 	if err := cfg.Extensions.Validate(); err != nil {
@@ -23,6 +24,10 @@ func TestExtensionChannelPolicyValidationAndRoundTrip(t *testing.T) {
 	policy := back.Extensions.Channels["max/prod"]
 	if len(policy.Admins) != 1 || policy.Admins[0] != "u1" || policy.Chats["g1"].Workspace != workspace {
 		t.Fatalf("policy after round trip %+v", policy)
+	}
+	presentation := policy.Chats["g1"].Presentation
+	if presentation == nil || presentation.Steps == nil || *presentation.Steps || presentation.Reasoning == nil || *presentation.Reasoning {
+		t.Fatalf("presentation after round trip %+v", presentation)
 	}
 }
 

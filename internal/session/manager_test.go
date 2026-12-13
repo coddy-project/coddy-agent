@@ -808,6 +808,17 @@ func TestHandleSessionCancelEndsBlockedPrompt(t *testing.T) {
 	if state.GetActivitySeq() != 2 || state.GetLastErrorSeq() != 1 {
 		t.Fatalf("cancellation counters = activity=%d lastError=%d, want 2 and 1", state.GetActivitySeq(), state.GetLastErrorSeq())
 	}
+	messages := state.GetMessages()
+	last := messages[len(messages)-1]
+	if !last.InterruptedTurn || last.Role != llm.RoleUser || !strings.Contains(last.Content, "does not want it continued") {
+		t.Fatalf("last message after cancellation = %+v", last)
+	}
+	if got := session.CountUserTurns(messages); got != 0 {
+		t.Fatalf("interruption counted as a prompt: %d", got)
+	}
+	if index, ok := session.OpeningPromptIndex(messages); ok {
+		t.Fatalf("interruption became the opening prompt at %d", index)
+	}
 }
 
 func TestHandleSessionPromptWithSenderDetachFromRequestSurvivesParentCancel(t *testing.T) {

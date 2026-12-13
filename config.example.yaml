@@ -34,6 +34,11 @@
 #         "-82335173335206":
 #           access: allow
 #           workspace: /srv/coddy/group
+#           presentation:       # optional per-chat output controls; omitted fields keep current behavior
+#             steps: false       # tool cards and command/path details
+#             narrative: false   # intermediate assistant text
+#             cards: false       # permission and structured-question cards
+#             reasoning: false   # reasoning output
 
 # api_key must be the provider secret string (often starts with sk-...), a "${ENV}" reference, or empty to use NAME_API_KEY at runtime; never a web page URL.
 providers:

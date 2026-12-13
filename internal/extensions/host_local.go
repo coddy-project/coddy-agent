@@ -474,7 +474,7 @@ func (h *LocalHost) netFetch(ctx context.Context, request HostRequest) (json.Raw
 		return nil, errors.New("net.fetch requires an absolute HTTP(S) URL without credentials or a fragment")
 	}
 	if !policy.net.AllowsHost(target.Host) {
-		return nil, &HostCallError{Code: "forbidden", Message: "backend.net.hosts does not name " + target.Host}
+		return nil, &HostCallError{Code: "forbidden", Message: "backend.net.hosts does not name " + target.Host + "; add it to backend.net.hosts in the extension manifest"}
 	}
 	method := body.Method
 	if method == "" {
@@ -524,7 +524,11 @@ func (h *LocalHost) netFetch(ctx context.Context, request HostRequest) (json.Raw
 	}
 	if err != nil {
 		if policy.v3 {
-			return nil, errors.New(policy.scrub(err.Error()))
+			message := policy.scrub(err.Error())
+			if policy.net != nil && policy.net.CAFile == "" && strings.Contains(strings.ToLower(message), "certificate") {
+				message += "; if this platform uses an additional root certificate, add its PEM bundle as backend.net.ca_file"
+			}
+			return nil, errors.New(message)
 		}
 		return nil, err
 	}

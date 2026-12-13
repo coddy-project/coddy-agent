@@ -119,6 +119,9 @@ type extensionMessengerConversation struct {
 }
 
 func (c *extensionMessengerConversation) Deliver(ctx context.Context, delivery channel.Delivery) (channel.Answer, error) {
+	if err := c.checkPeerAccess(delivery.Peer); err != nil {
+		return channel.Answer{}, err
+	}
 	sessionID, err := c.sessionFor(delivery.Peer)
 	if err != nil {
 		return channel.Answer{}, err
@@ -141,9 +144,10 @@ func (c *extensionMessengerConversation) Deliver(ctx context.Context, delivery c
 	}
 	prompt := []acp.ContentBlock{{Type: acp.ContentTypeText, Text: delivery.Message.Text}}
 	prompt = append(prompt, attachmentBlocks...)
+	features := c.presentationFor(delivery.Peer)
 	sender := &extensionMessengerSender{
 		extensionChannelSender: extensionChannelSender{}, sessionDir: state.GetPersistedSessionDir(),
-		conversation: c, delivery: delivery, turnCtx: ctx,
+		conversation: c, delivery: delivery, turnCtx: ctx, features: &features,
 	}
 	c.bind(sessionID, delivery.Peer, state)
 	c.enter(sessionID)
@@ -169,16 +173,29 @@ func (c *extensionMessengerConversation) Deliver(ctx context.Context, delivery c
 	return channel.Answer{SessionID: state.GetID(), Text: answer, Format: "markdown", Attachments: sender.artifacts(state.GetMessages(), beforeMessages)}, err
 }
 
-func (c *extensionMessengerConversation) Stop(_ context.Context, delivery channel.Delivery) error {
+func (c *extensionMessengerConversation) Stop(ctx context.Context, delivery channel.Delivery) error {
+	_, err := c.StopWithStatus(ctx, delivery)
+	return err
+}
+
+func (c *extensionMessengerConversation) StopWithStatus(_ context.Context, delivery channel.Delivery) (bool, error) {
 	if delivery.Channel != c.entry.ID+"/"+c.channel.ID {
-		return errors.New("channel.stop names another channel")
+		return false, errors.New("channel.stop names another channel")
+	}
+	if err := c.checkPeerAccess(delivery.Peer); err != nil {
+		return false, err
 	}
 	sessionID, err := c.sessionFor(delivery.Peer)
 	if err != nil {
-		return err
+		return false, err
+	}
+	state := c.runtime.Mgr.SessionByID(sessionID)
+	active := c.runtime.Mgr.SessionTurnActiveInProcess(sessionID) || state != nil && session.TurnLockHeld(state.GetPersistedSessionDir())
+	if !active {
+		return false, nil
 	}
 	c.runtime.Mgr.HandleSessionCancel(acp.SessionCancelParams{SessionID: sessionID})
-	return nil
+	return true, nil
 }
 
 func extensionMessengerTurnContext(delivery channel.Delivery) string {

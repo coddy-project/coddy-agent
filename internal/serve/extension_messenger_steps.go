@@ -53,7 +53,7 @@ func (s *extensionMessengerSender) recordSessionUpdate(update interface{}) {
 }
 
 func (s *extensionMessengerSender) recordToolCall(id, name, kind, title, status string, content []acp.ToolCallResultItem) {
-	if id == "" || !s.conversation.channel.Features.Steps || s.cancelled.Load() {
+	if id == "" || !s.featureSet().Steps || s.cancelled.Load() {
 		return
 	}
 	now := time.Now()
@@ -135,14 +135,14 @@ func (s *extensionMessengerSender) recordMessageChunk(update acp.MessageChunkUpd
 	}
 	format := "markdown"
 	if update.Content.Type == acp.ContentTypeReasoning {
-		if !s.conversation.channel.Features.Reasoning {
+		if !s.featureSet().Reasoning {
 			return
 		}
 		format = "reasoning"
 	} else if update.Content.Type != acp.ContentTypeText {
 		return
 	}
-	if !s.conversation.channel.Features.Stream || update.Content.Text == "" || s.cancelled.Load() {
+	if !s.featureSet().Stream || update.Content.Text == "" || s.cancelled.Load() {
 		return
 	}
 	s.stepMu.Lock()

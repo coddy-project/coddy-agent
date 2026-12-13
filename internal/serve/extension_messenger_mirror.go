@@ -60,11 +60,12 @@ func (m *extensionMessengerMirror) MirrorTurn(sessionID string, primary acp.Upda
 	if !ok {
 		return primary, func() {}
 	}
+	features := m.conversation.presentationFor(binding.peer)
 	sender := &extensionMessengerMirrorSender{
 		primary: primary,
 		extensionMessengerSender: extensionMessengerSender{
 			extensionChannelSender: extensionChannelSender{}, sessionDir: binding.state.GetPersistedSessionDir(),
-			conversation: m.conversation, delivery: channel.Delivery{Channel: m.runner.Name(), Peer: binding.peer}, turnCtx: m.ctx,
+			conversation: m.conversation, delivery: channel.Delivery{Channel: m.runner.Name(), Peer: binding.peer}, turnCtx: m.ctx, features: &features,
 		},
 	}
 	before := len(binding.state.GetMessages())

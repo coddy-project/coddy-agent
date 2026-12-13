@@ -121,6 +121,10 @@ type Message struct {
 	// or failed turn. Surfaces show a one-line row instead of the text, which
 	// the model reads like any other user message.
 	GoalTurn *GoalTurn `json:"goal_turn,omitempty"`
+	// InterruptedTurn marks the host's record that the person cancelled the
+	// preceding request. It is an instruction not to resume that request, shown
+	// as a system notice rather than as something the person typed.
+	InterruptedTurn bool `json:"interrupted_turn,omitempty"`
 	// FollowUp marks a user-role message the user queued while a turn ran: it
 	// belongs to that turn and does not open one of its own, so a compaction
 	// never takes it for the prompt being answered (session.OpeningPromptIndex).

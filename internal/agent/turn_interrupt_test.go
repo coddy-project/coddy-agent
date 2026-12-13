@@ -383,13 +383,21 @@ func TestStopDuringPreparationKeepsThePrompt(t *testing.T) {
 		t.Fatal(err)
 	}
 	var users []string
+	interruptions := 0
 	for _, msg := range m.SessionByID(res.SessionID).GetMessages() {
+		if msg.InterruptedTurn {
+			interruptions++
+			continue
+		}
 		if msg.Role == llm.RoleUser {
 			users = append(users, msg.Content)
 		}
 	}
 	if len(users) != 1 || users[0] != "typed before Stop" {
 		t.Fatalf("the prompt did not reach the transcript: %q", users)
+	}
+	if interruptions != 1 {
+		t.Fatalf("interruption records = %d, want 1", interruptions)
 	}
 }
 

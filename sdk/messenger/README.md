@@ -107,7 +107,7 @@ func (a *adapter) Step(ctx context.Context, client *messenger.Client, request me
 
 `tool_call_id` identifies the card, `seq` orders its states and `message_key` links updates to the accepted platform message. Duplicate and older states are acknowledged without another send; a terminal state cannot regress. The host persists this relation in `channel-<channel>-steps.json`. The outbox keeps only the newest state of a call, and `/stop` settles unfinished calls as `cancelled`.
 
-With `features.stream`, assistant text is buffered by `MessageID` and delivered after a tool boundary, a quiet interval or the end of the turn. The final answer contains only text not already delivered. With `features.reasoning`, reasoning chunks additionally arrive with `format: "reasoning"`; mark them explicitly on the platform. Both capabilities are opt-in.
+With `features.stream`, assistant text is buffered by `MessageID` and delivered after a tool boundary, a quiet interval or the end of the turn. The final answer contains only text not already delivered. With `features.reasoning`, reasoning chunks additionally arrive with `format: "reasoning"`; mark them explicitly on the platform and keep the feature disabled by default for user-facing messengers. Both capabilities are opt-in. UI-only `<coddy_file .../>` markers are stripped by the host before text measurement and delivery, so adapters do not need their own filter.
 
 The MAX example implements step cards, in-place updates, paged details, a per-turn card budget and reasoning markers in [`messenger-extensions/max/steps.go`](https://github.com/coddy-project/coddy-extentions/blob/main/messenger-extensions/max/steps.go).
 
@@ -146,6 +146,6 @@ Read `handle` from `data`, not from the top level. The Go SDK unwraps this envel
 - [`docs/features/extensions.md`](../../docs/features/extensions.md) - the complete channel and manifest contract.
 - [`messenger-extensions/README.md`](https://github.com/coddy-project/coddy-extentions/blob/main/messenger-extensions/README.md) - building and installing independent packages.
 - `Client.Deliver` - incoming messages; `Async: true` acknowledges a webhook before the turn runs.
-- `Client.Stop` - immediate `/stop` handling for the active turn.
+- `Client.Stop` - cancels the active turn. The host sends the visible acknowledgement itself and returns whether a turn was found. `Client.StopMessage` additionally supplies the incoming platform key for idempotent acknowledgements; `Client.StopWithResult` returns `stopped` and `queued` to the adapter.
 - `workspace` and `workspaces` - absolute paths only; a relative path is refused before session creation, and the directory must already exist.
 - `Client.CreateBlob`, `Client.ReadBlob`, `Client.PublishBlob` - file bodies without large base64 payloads in guest memory.

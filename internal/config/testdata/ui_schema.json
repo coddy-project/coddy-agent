@@ -316,7 +316,7 @@
               "chats": {
                 "additionalProperties": {
                   "additionalProperties": false,
-                  "description": "Per-chat access and workspace.",
+                  "description": "Per-chat access, workspace and presentation.",
                   "properties": {
                     "access": {
                       "description": "allow or deny; empty inherits the channel default.",
@@ -326,6 +326,40 @@
                       ],
                       "title": "Access",
                       "type": "string"
+                    },
+                    "presentation": {
+                      "additionalProperties": false,
+                      "description": "Optional output controls; omitted fields keep the channel behavior.",
+                      "properties": {
+                        "cards": {
+                          "description": "Allow permission and structured-question cards.",
+                          "title": "Interactive cards",
+                          "type": "boolean"
+                        },
+                        "narrative": {
+                          "description": "Show intermediate assistant text.",
+                          "title": "Intermediate text",
+                          "type": "boolean"
+                        },
+                        "reasoning": {
+                          "description": "Show reasoning when the channel supports it.",
+                          "title": "Reasoning",
+                          "type": "boolean"
+                        },
+                        "steps": {
+                          "description": "Show tool-call cards and command/path details.",
+                          "title": "Tool steps",
+                          "type": "boolean"
+                        }
+                      },
+                      "title": "Presentation",
+                      "type": "object",
+                      "x-coddy-property-order": [
+                        "steps",
+                        "narrative",
+                        "cards",
+                        "reasoning"
+                      ]
                     },
                     "workspace": {
                       "description": "Absolute workspace path for this group.",
@@ -337,7 +371,8 @@
                   "type": "object",
                   "x-coddy-property-order": [
                     "access",
-                    "workspace"
+                    "workspace",
+                    "presentation"
                   ]
                 },
                 "description": "Access and workspace for a specific group chat id.",

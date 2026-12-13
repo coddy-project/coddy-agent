@@ -21,8 +21,18 @@ type ExtensionChannelPolicy struct {
 }
 
 type ExtensionChannelChatPolicy struct {
-	Access    string `yaml:"access,omitempty" json:"access,omitempty"`
-	Workspace string `yaml:"workspace,omitempty" json:"workspace,omitempty"`
+	Access       string                        `yaml:"access,omitempty" json:"access,omitempty"`
+	Workspace    string                        `yaml:"workspace,omitempty" json:"workspace,omitempty"`
+	Presentation *ExtensionChannelPresentation `yaml:"presentation,omitempty" json:"presentation,omitempty"`
+}
+
+// ExtensionChannelPresentation narrows what a chat receives without changing
+// the technical capabilities declared by the extension. Nil keeps current behavior.
+type ExtensionChannelPresentation struct {
+	Steps     *bool `yaml:"steps,omitempty" json:"steps,omitempty"`
+	Narrative *bool `yaml:"narrative,omitempty" json:"narrative,omitempty"`
+	Cards     *bool `yaml:"cards,omitempty" json:"cards,omitempty"`
+	Reasoning *bool `yaml:"reasoning,omitempty" json:"reasoning,omitempty"`
 }
 
 func (e ExtensionsConfig) Validate() error {
@@ -74,6 +84,14 @@ func cloneExtensionChannels(channels map[string]ExtensionChannelPolicy) map[stri
 		if policy.Chats != nil {
 			chats := make(map[string]ExtensionChannelChatPolicy, len(policy.Chats))
 			for chatID, chat := range policy.Chats {
+				if chat.Presentation != nil {
+					presentation := *chat.Presentation
+					presentation.Steps = cloneBoolPtr(presentation.Steps)
+					presentation.Narrative = cloneBoolPtr(presentation.Narrative)
+					presentation.Cards = cloneBoolPtr(presentation.Cards)
+					presentation.Reasoning = cloneBoolPtr(presentation.Reasoning)
+					chat.Presentation = &presentation
+				}
 				chats[chatID] = chat
 			}
 			policy.Chats = chats

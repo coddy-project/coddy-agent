@@ -173,7 +173,15 @@ type extensionMessengerSender struct {
 	steps        map[string]*messengerStepState
 	streams      map[string]*messengerStreamState
 	turnCtx      context.Context
+	features     *extensions.ChannelFeatures
 	cancelled    atomic.Bool
+}
+
+func (s *extensionMessengerSender) featureSet() extensions.ChannelFeatures {
+	if s.features != nil {
+		return *s.features
+	}
+	return s.conversation.channel.Features
 }
 
 func (s *extensionMessengerSender) warnCapability(capability, requirement string) {
@@ -188,6 +196,9 @@ func (s *extensionMessengerSender) RequestPermission(ctx context.Context, params
 	manifest := s.conversation.channel
 	if !manifest.PermissionsSurface || !manifest.Features.Cards || s.conversation.runner == nil {
 		s.warnCapability("permissions", "features.cards and permissions_surface")
+		return &acp.PermissionResult{Outcome: "cancelled", OptionID: "reject"}, nil
+	}
+	if !s.featureSet().Cards {
 		return &acp.PermissionResult{Outcome: "cancelled", OptionID: "reject"}, nil
 	}
 	options := make([]channel.AskOption, 0, len(params.Options))
@@ -216,6 +227,9 @@ func (s *extensionMessengerSender) RequestQuestion(ctx context.Context, params a
 	if !manifest.QuestionsSurface || !manifest.Features.Cards || s.conversation.runner == nil {
 		s.warnCapability("structured questions", "features.cards and questions_surface")
 		return nil, errors.New("this messenger channel does not support structured questions")
+	}
+	if !s.featureSet().Cards {
+		return nil, errors.New("structured questions are disabled for this chat")
 	}
 	result := &acp.QuestionResult{Answers: make([][]string, len(params.Questions))}
 	for index, question := range params.Questions {

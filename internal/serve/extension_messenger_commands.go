@@ -51,7 +51,7 @@ func (c *extensionMessengerConversation) commandDispatch(ctx context.Context, re
 	}
 }
 
-func (c *extensionMessengerConversation) checkCommandAccess(name string, peer channel.Peer) error {
+func (c *extensionMessengerConversation) checkPeerAccess(peer channel.Peer) error {
 	cfg := c.runtime.Mgr.Cfg()
 	if cfg == nil {
 		return nil
@@ -71,6 +71,24 @@ func (c *extensionMessengerConversation) checkCommandAccess(name string, peer ch
 		}
 	} else if policy.DefaultAccess == "deny" && !admin {
 		return &extensions.HostCallError{Code: "permission_denied", Message: "this user is not allowed by the channel policy"}
+	}
+	return nil
+}
+
+func (c *extensionMessengerConversation) checkCommandAccess(name string, peer channel.Peer) error {
+	if err := c.checkPeerAccess(peer); err != nil {
+		return err
+	}
+	cfg := c.runtime.Mgr.Cfg()
+	if cfg == nil {
+		return nil
+	}
+	admin := false
+	for _, id := range cfg.Extensions.Channels[c.entry.ID+"/"+c.channel.ID].Admins {
+		if id == peer.UserID {
+			admin = true
+			break
+		}
 	}
 	if commandNeedsAdmin(name) && !admin {
 		return &extensions.HostCallError{Code: "permission_denied", Message: "this command requires an administrator named by extensions.channels"}

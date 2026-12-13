@@ -998,10 +998,16 @@ func UISchemaMap() map[string]interface{} {
 						"default_access": map[string]interface{}{"type": "string", "title": "Default access", "description": "allow lets everyone chat, deny requires an explicit chat entry. Empty keeps allow for compatibility.", "enum": []string{"allow", "deny"}},
 						"chats": map[string]interface{}{
 							"type": "object", "title": "Chat overrides", "description": "Access and workspace for a specific group chat id.",
-							"additionalProperties": objectSchema("Chat policy", "Per-chat access and workspace.", map[string]interface{}{
+							"additionalProperties": objectSchema("Chat policy", "Per-chat access, workspace and presentation.", map[string]interface{}{
 								"access":    map[string]interface{}{"type": "string", "title": "Access", "description": "allow or deny; empty inherits the channel default.", "enum": []string{"allow", "deny"}},
 								"workspace": strProp("Workspace", "Absolute workspace path for this group."),
-							}, []string{"access", "workspace"}, nil),
+								"presentation": objectSchema("Presentation", "Optional output controls; omitted fields keep the channel behavior.", map[string]interface{}{
+									"steps":     map[string]interface{}{"type": "boolean", "title": "Tool steps", "description": "Show tool-call cards and command/path details."},
+									"narrative": map[string]interface{}{"type": "boolean", "title": "Intermediate text", "description": "Show intermediate assistant text."},
+									"cards":     map[string]interface{}{"type": "boolean", "title": "Interactive cards", "description": "Allow permission and structured-question cards."},
+									"reasoning": map[string]interface{}{"type": "boolean", "title": "Reasoning", "description": "Show reasoning when the channel supports it."},
+								}, []string{"steps", "narrative", "cards", "reasoning"}, nil),
+							}, []string{"access", "workspace", "presentation"}, nil),
 						},
 					}, []string{"admins", "default_access", "chats"}, nil),
 				},

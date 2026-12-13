@@ -231,6 +231,12 @@ type StepResponse struct {
 	Queued     bool   `json:"queued,omitempty"`
 }
 
+type StopResult struct {
+	OK      bool `json:"ok"`
+	Stopped bool `json:"stopped"`
+	Queued  bool `json:"queued,omitempty"`
+}
+
 type Adapter interface {
 	Serve(context.Context, *Client) error
 	Send(context.Context, *Client, SendRequest) (SendResponse, error)
@@ -323,8 +329,29 @@ func (c *Client) Answer(ctx context.Context, answer AskAnswer) error {
 }
 
 func (c *Client) Stop(ctx context.Context, peer Peer) error {
-	_, err := c.host.Call(ctx, HostRequest{Operation: "channel.stop", Data: mustJSON(Delivery{Channel: c.channel.Name, Peer: peer})})
+	_, err := c.StopWithResult(ctx, peer, "")
 	return err
+}
+
+// StopMessage is Stop with the incoming platform message key, making both the
+// cancellation acknowledgement and its retries idempotent.
+func (c *Client) StopMessage(ctx context.Context, peer Peer, messageKey string) error {
+	_, err := c.StopWithResult(ctx, peer, messageKey)
+	return err
+}
+
+func (c *Client) StopWithResult(ctx context.Context, peer Peer, messageKey string) (StopResult, error) {
+	raw, err := c.host.Call(ctx, HostRequest{Operation: "channel.stop", Data: mustJSON(Delivery{
+		Channel: c.channel.Name, Peer: peer, Message: IncomingMessage{Key: messageKey},
+	})})
+	if err != nil {
+		return StopResult{}, err
+	}
+	var result StopResult
+	if err := json.Unmarshal(raw, &result); err != nil {
+		return StopResult{}, err
+	}
+	return result, nil
 }
 
 func (c *Client) Command(ctx context.Context, request CommandRequest) (CommandResult, error) {
