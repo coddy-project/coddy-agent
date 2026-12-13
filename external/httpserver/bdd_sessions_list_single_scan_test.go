@@ -27,7 +27,7 @@ func TestSessionsListSingleScanFeature(t *testing.T) {
 				_, server, root := testHTTPServerPersist(t)
 				srv = server
 				for _, f := range []struct{ dir, meta string }{
-					{"sess_example", `{"version":1,"id":"sess_example","pinned":true,"updatedAt":"2026-10-20T10:00:00Z"}`},
+					{"sess_example", `{"version":1,"id":"sess_example","cwd":"/primary","pinned":true,"updatedAt":"2026-10-20T10:00:00Z","workspaceGroup":{"name":"Project suite","folders":[{"name":"extra","path":"/extra"}]}}`},
 					{filepath.Join("sess_example", "subagents", "sess_child"), `{"version":1,"id":"sess_child","subagentRun":true,"updatedAt":"2026-10-19T10:00:00Z"}`},
 				} {
 					dir := filepath.Join(root, f.dir)
@@ -77,6 +77,18 @@ func TestSessionsListSingleScanFeature(t *testing.T) {
 			sc.Step(`^the listing selection uses one filesystem scan$`, func() error {
 				if scans != 1 {
 					return fmt.Errorf("scans = %d", scans)
+				}
+				return nil
+			})
+			sc.Step(`^the history row identifies workspace group "([^"]*)"$`, func(expected string) error {
+				var body struct {
+					Sessions []map[string]interface{} `json:"sessions"`
+				}
+				if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
+					return err
+				}
+				if len(body.Sessions) != 1 || body.Sessions[0]["workspaceGroupName"] != expected || body.Sessions[0]["workspaceGroupId"] == nil || body.Sessions[0]["workspaceGroup"] != nil {
+					return fmt.Errorf("workspace group fields: %s", response.Body.String())
 				}
 				return nil
 			})

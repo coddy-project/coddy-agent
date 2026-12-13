@@ -82,6 +82,7 @@ type Manager struct {
 	// deferNewBundle leaves a new session's bundle off the disk until its
 	// first prompt (SetDeferNewSessionBundle); the console sets it.
 	deferNewBundle atomic.Bool
+	useSavedGroup  atomic.Bool
 	// mcpConnectTimeout overrides defaultMCPConnectTimeout; tests shorten it.
 	mcpConnectTimeout time.Duration
 	// mcpPool shares the configured MCP servers between the sessions of the
@@ -649,7 +650,7 @@ func (m *Manager) ReloadConfigForSession(ctx context.Context, st *State) (*confi
 		m.supersedeBackgroundMCP(st)
 		st.takeDeferredConfiguredMCP()
 		st.resetMCPNoAnswer()
-		results, held := m.dialConfigured(ctx, next, st.GetCWD())
+		results, held := m.dialSessionConfigured(ctx, next, st)
 		nextGlobal = connectedClients(results)
 		warnings = append(warnings, dialWarnings(results, held)...)
 		if ctx.Err() == nil {
@@ -875,6 +876,10 @@ func (m *Manager) newSession(ctx context.Context, params acp.SessionNewParams, p
 		return nil, fmt.Errorf("session/new: %w", err)
 	}
 
+	group, err := m.newWorkspaceGroup(cwd)
+	if err != nil {
+		return nil, fmt.Errorf("session/new: %w", err)
+	}
 	// A console's session is written with its first prompt (issue #357): one
 	// started and closed without a prompt leaves nothing on disk. Until then
 	// it runs as a session without a store, which every path already knows.
@@ -895,6 +900,7 @@ func (m *Manager) newSession(ctx context.Context, params acp.SessionNewParams, p
 	// The extra workspace roots a client names on session/new are the
 	// session's from the start; a request that names none has none.
 	state.SetAdditionalDirectoriesWithoutPersist(params.AdditionalDirectories)
+	state.setGroupSnapshot(group)
 	// The client's system-level instructions, kept with the session so a
 	// client that reopens it without resending them keeps them.
 	state.SetACPSystemPromptWithoutPersist(systemPrompt)
@@ -1049,7 +1055,7 @@ func (m *Manager) loadSessionFromDisk(ctx context.Context, params acp.SessionLoa
 	// the running turn's messages landed, so its saves overwrite the history
 	// the live state is still producing.
 	if live := m.getSession(params.SessionID); live != nil {
-		if opts.setExtraRoots && !sameAdditionalDirectories(live.GetAdditionalDirectories(), params.AdditionalDirectories) {
+		if opts.setExtraRoots && !sameAdditionalDirectories(live.AdditionalDirectoriesForPersist(), params.AdditionalDirectories) {
 			live.SetAdditionalDirectories(params.AdditionalDirectories)
 		}
 		applyACPSystemPrompt(live, systemPrompt)
@@ -1152,6 +1158,10 @@ func (m *Manager) loadSessionFromDisk(ctx context.Context, params acp.SessionLoa
 	st.SetOriginWithoutPersist(snap.Meta.Origin)
 	st.setHTTPWakeProfile(snap.Meta.HTTPWakeProfile)
 	st.SetPinnedWithoutPersist(snap.Meta.Pinned, snap.Meta.PinnedAt, snap.Meta.PinnedRank)
+	if snap.Meta.WorkspaceGroup != nil && !SameWorkspacePath(cwd, fallback) && persistedCWD == "" && mcp.TrustWorkspace(cwd) != mcp.TrustWorkspace(fallback) {
+		return nil, fmt.Errorf("session/load: workspace group belongs to another project")
+	}
+	st.setGroupSnapshot(snap.Meta.WorkspaceGroup)
 	rootsMoved := false
 	if opts.setExtraRoots {
 		// The request is the complete list, and an omitted one means no extra
@@ -1417,6 +1427,7 @@ func (m *Manager) PreviewHTTPSession(sessionID string) (*State, error) {
 		return nil, err
 	}
 	st := &State{ID: sessionID, CWD: snap.Meta.CWD, SessionDir: snap.Dir, contextWindows: m}
+	st.setGroupSnapshot(snap.Meta.WorkspaceGroup)
 	mode := Mode(snap.Meta.Mode)
 	if !IsValidMode(string(mode)) && !IsExtensionMode(string(mode)) {
 		mode = ModeAgent
@@ -2626,7 +2637,7 @@ var mcpStartTimeout = mcpReloadTimeout
 func (m *Manager) startConfiguredMCPServers(ctx context.Context, state *State) {
 	dialCtx, cancel := context.WithTimeout(ctx, mcpStartTimeout)
 	defer cancel()
-	results, _ := m.dialConfigured(dialCtx, m.activeCfg(), state.GetCWD())
+	results, _ := m.dialSessionConfigured(dialCtx, m.activeCfg(), state)
 	for _, r := range results {
 		name := r.Target.Server.Config.Name
 		if r.CutShort {
@@ -2826,7 +2837,7 @@ func (m *Manager) applyConfiguredMCPReload(ctx context.Context, st *State) bool 
 	// what it would install belongs to the configuration being replaced.
 	m.supersedeBackgroundMCP(st)
 	st.resetMCPNoAnswer()
-	results, _ := m.dialConfigured(ctx, m.activeCfg(), st.GetCWD())
+	results, _ := m.dialSessionConfigured(ctx, m.activeCfg(), st)
 	clients := connectedClients(results)
 	if err := ctx.Err(); err != nil {
 		for _, client := range clients {
@@ -2922,7 +2933,7 @@ func (m *Manager) reconcileConfiguredMCPServer(ctx context.Context, st *State, g
 			break
 		}
 	}
-	enabled := want != nil && !want.Config.Disabled
+	enabled := want != nil && !want.Config.Disabled && allowsProjectServer(st.projectMCPSelection(), *want)
 	wanted := enabled && gate.Evaluate(cwd, *want) == mcp.TrustStateAllowed
 	declared, running := st.configuredMCPClientDeclared(name)
 	stale := running && wanted && declared != "" && declared != mcp.Fingerprint(want.Config)

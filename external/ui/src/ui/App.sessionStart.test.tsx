@@ -39,8 +39,10 @@ vi.mock("./chat/ChatScreen", () => ({
     generating?: boolean;
     onSend?: (text: string) => void;
     onWorkspacePickFolder?: (path: string) => void;
+    onWorkspacePickBranch?: (branch: string, worktree: boolean) => void;
     chatWorkspacePath?: string;
     startNotice?: string;
+    workspaceGroupControl?: React.ReactNode;
   }) => (
     <div>
       <output data-testid="title">{props.title}</output>
@@ -76,6 +78,14 @@ vi.mock("./chat/ChatScreen", () => ({
       >
         data
       </button>
+      <button
+        type="button"
+        data-testid="pick-branch"
+        onClick={() => props.onWorkspacePickBranch?.("release", true)}
+      >
+        release
+      </button>
+      {props.workspaceGroupControl}
       <button
         type="button"
         data-testid="send"
@@ -148,6 +158,7 @@ const fetchMock = vi.fn(
         })),
       });
     }
+    if (url.pathname === "/coddy/workspace/group") return json(savedGroup);
     if (url.pathname === "/coddy/workspace/context") {
       // The session does not exist until the first workspace write.
       if (new Headers(init?.headers).has("X-Coddy-Session-ID"))
@@ -722,4 +733,72 @@ test("overlapping suggestions keep separate History previews across navigation a
   );
   expect(screen.getByTestId("title").textContent).toBe("New chat");
   expect(screen.getByTestId(`row-${responseSessionId}`).textContent).toBe("");
+});
+
+const savedGroup = {
+  name: "Product",
+  folders: [
+    {
+      name: "docs",
+      path: "/projects/docs",
+      access: "instructions",
+      instructions: "on_demand",
+    },
+  ],
+};
+
+async function loadProjectGroup() {
+  fireEvent.click(await screen.findByTestId("workspace-group-control"));
+  expect(
+    fetchMock.mock.calls.some(([input]) =>
+      String(input).includes("/workspace/group"),
+    ),
+  ).toBe(false);
+  fireEvent.click(screen.getByRole("button", { name: "Load saved project" }));
+  await screen.findByDisplayValue("Product");
+  fireEvent.click(screen.getByRole("button", { name: "Use project" }));
+}
+
+test("an explicitly loaded group is applied after the folder and branch and before the first prompt", async () => {
+  await startOnPickedFolder();
+  fireEvent.click(screen.getByTestId("pick-branch"));
+  await loadProjectGroup();
+  fireEvent.click(screen.getByTestId("send"));
+  await waitFor(() => expect(workspacePosts()).toHaveLength(1));
+  expect(JSON.parse(String(workspacePosts()[0]?.[1]?.body))).toEqual({
+    path: DATA_WORKSPACE,
+  });
+  answerWorkspace(ctx(DATA_WORKSPACE));
+  await waitFor(() => expect(workspacePosts()).toHaveLength(2));
+  expect(JSON.parse(String(workspacePosts()[1]?.[1]?.body))).toEqual({
+    branch: "release",
+    worktree: true,
+  });
+  answerWorkspace(ctx(DATA_WORKSPACE));
+  await waitFor(() => expect(workspacePosts()).toHaveLength(3));
+  expect(JSON.parse(String(workspacePosts()[2]?.[1]?.body))).toEqual({
+    group: savedGroup,
+  });
+  expect(responsesPosted).toBe(0);
+  answerWorkspace(json({ path: DATA_WORKSPACE, group: savedGroup }));
+  await waitFor(() => expect(responsesPosted).toBe(1));
+});
+
+test("a group apply error leaves the prompt unsent", async () => {
+  await startOnPickedFolder();
+  await loadProjectGroup();
+  fireEvent.click(screen.getByTestId("send"));
+  await waitFor(() => expect(workspacePosts()).toHaveLength(1));
+  answerWorkspace(ctx(DATA_WORKSPACE));
+  await waitFor(() => expect(workspacePosts()).toHaveLength(2));
+  answerWorkspace(json({ error: { message: "invalid dependency" } }, 400));
+  await waitFor(() =>
+    expect(screen.getByTestId("start-notice").textContent).toContain(
+      "invalid dependency",
+    ),
+  );
+  expect(responsesPosted).toBe(0);
+  expect(
+    fetchMock.mock.calls.some(([input]) => input === "/coddy/describe"),
+  ).toBe(false);
 });

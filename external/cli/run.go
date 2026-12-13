@@ -90,6 +90,7 @@ func Run(args []string, deps CommandDeps) error {
 	permMode := fs.String("permission-mode", "", "permission mode: ask|accept_edits|bypass")
 	remoteFlag := fs.String("remote", "", "connect to a remote coddy serve server (configured remote name, host:port, or http(s) URL)")
 	remoteToken := fs.String("remote-token", "", "bearer token for --remote (default from CODDY_REMOTE_TOKEN)")
+	workspaceGroup := fs.Bool("workspace-group", false, "use the saved workspace group for new local sessions")
 	themeFlag := fs.String("theme", "auto", "color theme: dark|light|auto")
 	plainFlag := fs.Bool("plain", false, "deterministic rendering for tests: no terminal queries or protocol negotiation")
 	logLevel := fs.String("log-level", "", "log level: a bare level (debug|info|warn|error), or a comma-separated spec with per-component overrides such as info,gateway.telegram=debug (default from config)")
@@ -208,6 +209,9 @@ func Run(args []string, deps CommandDeps) error {
 	if err != nil {
 		return err
 	}
+	if *workspaceGroup && ropts != nil {
+		return errors.New("--workspace-group requires a local console, not --remote")
+	}
 
 	log, logCloser, err := isolatedLogger(cfg, paths.Home, *logLevel, *logFile)
 	if err != nil {
@@ -289,6 +293,7 @@ func Run(args []string, deps CommandDeps) error {
 			return newTurnAgent(mgr, nil, st, snd, log).Run(rctx, prompt)
 		}
 		mgr = session.NewManager(cfg, lateSender, runner, log, cfg.Paths.CWD, store)
+		mgr.UseSavedWorkspaceGroup(*workspaceGroup)
 		mgr.SetConfigAdjuster(applyProcessOverrides)
 		mgr.SetGoalVerifier(agent.NewGoalVerifier(mgr, log))
 		lateSender.inner = &printSender{mgr: mgr, cfg: cfg, out: stdout, errOut: stderr}
@@ -316,6 +321,7 @@ func Run(args []string, deps CommandDeps) error {
 		}
 	} else {
 		app = buildApp(cfg, store, log, term, resolveThemeName(*themeFlag, *plainFlag), *plainFlag, applyProcessOverrides)
+		app.mgr.(*session.Manager).UseSavedWorkspaceGroup(*workspaceGroup)
 	}
 	// StartEvents runs before session startup, which may fail before raw mode.
 	var closeBackend func()

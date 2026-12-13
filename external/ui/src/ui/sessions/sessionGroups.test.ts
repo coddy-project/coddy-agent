@@ -147,16 +147,17 @@ describe("sessionTagVocabulary", () => {
 });
 
 describe("isSessionGroupMode", () => {
-  it("accepts the four modes and nothing else", () => {
+  it("accepts the five modes and nothing else", () => {
     for (const mode of [
       "none",
       "time",
       "workspace",
+      "project",
       "tag",
     ] as SessionGroupMode[]) {
       expect(isSessionGroupMode(mode)).toBe(true);
     }
-    expect(isSessionGroupMode("project")).toBe(false);
+    expect(isSessionGroupMode("other")).toBe(false);
     expect(isSessionGroupMode("")).toBe(false);
   });
 });
@@ -225,6 +226,7 @@ describe("the pinned group", () => {
     for (const mode of [
       "time",
       "workspace",
+      "project",
       "tag",
       "none",
     ] as SessionGroupMode[]) {

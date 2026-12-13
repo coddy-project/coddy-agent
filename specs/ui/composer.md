@@ -82,6 +82,29 @@ The composer card has no chip row: before the chat starts, the folder, the branc
 - **What a new chat lists follows its folder** — the picked folder is the scope of everything the composer lists while you type: the **`/`** menu, **`@`** (files, rules, **`@agent:`** subagents), the mention highlight and the file a line range previews all carry **`cwd=<folder>`** next to the session header (**`chat/workspaceScope.ts`**). The known skill names that chip a **`/name`** in the composer and the transcript belong to the chat's folder and session: another pick or another session drops them at once and asks again, a late answer is discarded, and the first send of a new chat keeps them because its folder does not change.
 - Menus follow the **`Mode`**/**`Model`** conventions: anchored to the pick, **`mode-menu--portal`** (**`opens-down`** on the start screen, **`opens-up`** when docked) on desktop, full-width bottom sheet (**`mode-menu--sheet`**) on narrow shells.
 
+**Project** - the Project pick opens an editor for a new chat. The primary
+folder comes first. Dependency picks show actual folder names, or paths
+for duplicate names. Every folder has a collapsed Advanced settings section for dependencies.
+Extra folders also offer access, instruction loading, branch and MCP tools. The read-only
+session warning stays visible. The three storage icons sit at the start
+of the footer and have accessible names
+and tooltips on hover and keyboard focus. New folders default to Instructions only and On demand.
+Workspace access can allow edits without approval in Accept edits mode and
+can open a Git branch in a worktree. It can also list fully qualified MCP
+tool names (`server__tool`, separated by commas) for delegates in that
+project after trust approval. Changing to another access clears the list.
+Read-only session access limits the
+whole chat to read-only tools, without shell commands or delegation.
+
+Load saved project reads the preset for the primary folder into the editor.
+Save project and Forget saved project update that preset, not the current
+chat. Use project selects the draft for the first send; no preset loads by
+itself. The first send applies it after the pending path and branch, before
+the prompt. An error leaves the prompt unsent. Once the chat starts, the
+plate shows the project's name and additional folder count in place of its
+editor. The editor uses the workspace dialog layout and stacks its fields
+in one scrollable column on a phone.
+
 ### Branch creation and commit history
 
 The branch menu ends with **Create branch…** and **Commit history**, below a separator. Both action rows keep a **14px** icon slot (**`.workspace-git-action-icon`**, the muted colour, a `PlusIcon` or `BranchIcon` svg) in the column the branch rows keep for the remote mark, and the label in **`.workspace-git-action-label`** with an ellipsis, so every row of the menu shares two columns. Creation is a centred form, at most 512px wide, with a description, labelled branch-name field, inline error, Cancel and Create and switch. It creates a local branch from the current checkout's HEAD immediately, independently of the worktree preference. The conversation lock still applies.

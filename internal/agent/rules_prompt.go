@@ -24,7 +24,7 @@ type rulesState interface {
 
 // standingParts returns the part of the system prompt that does not move
 // while a rules generation lasts (issue #425): the AGENTS.md and DESIGN.md of
-// the agent home and of the session folder, always and in that order (Docs),
+// the agent home, session folder and startup projects, in that order (Docs),
 // the rules that always apply (Rules), the files of instructions.files after
 // all of them (User), and the key of every file Docs and User carry (Keys),
 // each file once. It is rendered once per generation and reused by every
@@ -37,8 +37,11 @@ type rulesState interface {
 // (rules_activation.go, mentions.go), unless Keys already holds their file.
 func (a *Agent) standingParts() *session.RulesPrompt {
 	cwd, home := a.state.GetCWD(), a.cfg.Paths.Home
+	group := a.workspaceGroup()
+	grouped := rules.HasWorkspaceGroup(group)
+	primaryName, displayGroup := rules.WorkspaceDisplayGroup(cwd, group)
 	render := func() *session.RulesPrompt {
-		st := rules.LoadStanding(home, cwd, session.ResolveInstructionFiles(a.cfg.Instructions.Files, cwd, home))
+		st := rules.LoadWorkspaceStanding(home, cwd, session.ResolveInstructionFiles(a.cfg.Instructions.Files, cwd, home), group)
 		// LoadStanding skips a file it cannot read without a word, which is
 		// right for a workspace file this workspace does not carry and wrong
 		// for one the operator named for every session: say so once per
@@ -49,8 +52,12 @@ func (a *Agent) standingParts() *session.RulesPrompt {
 				"path", u.Path,
 				"reason", u.Reason())
 		}
+		docs := rules.RenderDocs(st.Docs)
+		if grouped {
+			docs = joinNonEmptyPromptBlocks(a.renderWorkspaceGroup(cwd, group), docs)
+		}
 		return &session.RulesPrompt{
-			Docs: rules.RenderDocs(st.Docs),
+			Docs: docs,
 			User: rules.RenderUserDocs(st.User),
 			Keys: st.Keys,
 		}
@@ -63,13 +70,33 @@ func (a *Agent) standingParts() *session.RulesPrompt {
 	// another instructions.files list - renders afresh; the files behind an
 	// unchanged configuration are read once per generation.
 	inputs := strings.Join(append([]string{home, cwd}, a.cfg.Instructions.Files...), "\x00")
+	if grouped {
+		groupJSON, _ := json.Marshal(group) // Group contains only strings and slices.
+		inputs += fmt.Sprintf("\x00%s\x00%t\x00%s", groupJSON, a.cfg.Rules.AutoDiscoverEnabled(), strings.Join(a.cfg.Rules.Systems, "\x00"))
+	}
 	cached, generation := rs.CachedRulesPrompt(inputs)
 	if cached != nil {
 		return cached
 	}
 	p := render()
 	p.Generation, p.Inputs = generation, inputs
-	p.Rules = rules.RenderSection("## Active project rules", rules.AlwaysOnRules(rs.GetRulesCatalog()))
+	always := rules.AlwaysOnRules(rs.GetRulesCatalog())
+	if grouped {
+		always = rules.QualifyProjectRules(primaryName, cwd, always)
+		if a.cfg.Rules.AutoDiscoverEnabled() {
+			systems := rules.ParseSystems(a.cfg.Rules.Systems)
+			for _, folder := range displayGroup.Folders {
+				for _, r := range rules.WorkspaceStartupRules(folder, systems) {
+					key := rules.DocKey(r.FilePath)
+					if !p.Keys[key] {
+						p.Keys[key] = true
+						always = append(always, r)
+					}
+				}
+			}
+		}
+	}
+	p.Rules = rules.RenderSection("## Active project rules", always)
 	rs.StoreRulesPrompt(p)
 	return p
 }

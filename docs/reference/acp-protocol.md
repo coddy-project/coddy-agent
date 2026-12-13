@@ -1,5 +1,7 @@
 # ACP Protocol Reference
 
+For a new local ACP session, `--workspace-group` explicitly opts into the saved [workspace group](../features/workspace-groups.md). ACP `additionalDirectories` remains a separate client-supplied list.
+
 ## Overview
 
 Coddy implements ACP as the **wire contract for the harness**. ACP standardizes how clients (for example editors, scripts, or orchestrators) talk to an agent process. The stock configuration presents a **coding agent**, but transports and RPC methods are generic harness surface area - initialize, session lifecycle, `session/prompt`, permission flows, and MCP-related options.

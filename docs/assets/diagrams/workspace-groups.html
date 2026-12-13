@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Workspace group lifecycle</title>
+  <link rel="stylesheet" href="diagram.css" />
+  <style>.flow { grid-template-columns: 1fr 1fr 1fr; gap: 48px; } .stack { gap: 10px; }</style>
+</head>
+<body style="--width: 1280px">
+  <h1>Workspace group lifecycle</h1>
+  <p class="lead">An operator selects extra folders; each session keeps its resolved snapshot.</p>
+  <div class="cols flow">
+    <div><h2>1. Saved definition</h2><div class="stack">
+      <div class="box core" id="saved">storefront <small>primary project and named folders</small></div>
+      <div class="box">catalog-api <small>workspace access, startup instructions, branch</small></div>
+      <div class="box">handbook <small>instructions on demand</small></div>
+    </div></div>
+    <div><h2>2. Session snapshot</h2><div class="stack">
+      <div class="box blue" id="snapshot">Validate and resolve <small>paths and optional branch worktrees</small></div>
+      <div class="box amber">Parent instructions <small>project-scoped startup or on-demand rules</small></div>
+      <div class="box red">read_only folder <small>whole parent session restricted to file reads</small></div>
+    </div></div>
+    <div><h2>3. Delegated project</h2><div class="stack">
+      <div class="box green" id="child">spawn_agent project <small>target catalog, skills and rules</small></div>
+      <div class="box amber">Target trust <small>definition digest and MCP server trust</small></div>
+      <div class="box">Effective tools <small>explicit MCP names and parent limits</small></div>
+    </div></div>
+  </div>
+  <script src="diagram.js"></script>
+  <script>wires([{from:'#saved',to:'#snapshot'}, {from:'#snapshot',to:'#child'}]);</script>
+</body>
+</html>

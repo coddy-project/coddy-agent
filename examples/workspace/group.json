@@ -1,0 +1,23 @@
+{
+  "name": "storefront",
+  "description": "Storefront and its supporting projects",
+  "dependsOn": ["catalog-api", "handbook"],
+  "folders": [
+    {
+      "name": "catalog-api",
+      "description": "Product catalog and pricing API",
+      "path": "../catalog-api",
+      "branch": "release/catalog-v2",
+      "access": "workspace",
+      "instructions": "startup",
+      "mcpTools": ["catalog__lookup", "catalog__describe"]
+    },
+    {
+      "name": "handbook",
+      "description": "Rollout notes and support instructions",
+      "path": "../handbook",
+      "access": "instructions",
+      "instructions": "on_demand"
+    }
+  ]
+}
