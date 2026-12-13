@@ -38,7 +38,9 @@ function FolderBrowser(props: Props) {
   const [creating, setCreating] = useState(false);
   const [newName, setNewName] = useState("");
   const [showHidden, setShowHidden] = useState(false);
-  const [filter, setFilter] = useState("");
+  // null means collapsed; an empty string is an open, unfiltered list.
+  const [filter, setFilter] = useState<string | null>(null);
+  const filterToggleRef = useRef<HTMLButtonElement>(null);
   const filterInputRef = useRef<HTMLInputElement>(null);
   const browseRequest = useRef(0);
 
@@ -48,7 +50,7 @@ function FolderBrowser(props: Props) {
       ? listing.path !== next.path
       : requestedPath !== props.startPath;
     if (next.drives || changed) {
-      setFilter("");
+      setFilter(null);
     }
     setListing(next);
     setDraft(next.drives ? "" : next.path);
@@ -127,7 +129,7 @@ function FolderBrowser(props: Props) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const query = filter.trim().toLocaleLowerCase();
+  const query = filter?.trim().toLocaleLowerCase();
 
   // Escape undoes one step: the name row of a new folder, then the folder
   // filter, then the dialog, which it cancels as the close control does.
@@ -137,8 +139,9 @@ function FolderBrowser(props: Props) {
       setNewName("");
       return;
     }
-    if (query) {
-      setFilter("");
+    if (filter !== null) {
+      setFilter(null);
+      filterToggleRef.current?.focus();
       return;
     }
     props.onClose();
@@ -199,10 +202,11 @@ function FolderBrowser(props: Props) {
             !event.nativeEvent.isComposing &&
             event.nativeEvent.keyCode !== 229 &&
             !(event.target instanceof HTMLInputElement) &&
-            filterInputRef.current
+            !listing?.drives
           ) {
             event.preventDefault();
-            filterInputRef.current.focus();
+            if (filter === null) setFilter("");
+            else filterInputRef.current?.focus();
           }
           if (event.key !== "Tab") return;
           const dialog = event.currentTarget;
@@ -234,31 +238,62 @@ function FolderBrowser(props: Props) {
             ×
           </button>
         </div>
-        <input
-          className="workspace-modal-path"
-          data-testid="workspace-modal-path"
-          aria-label={t("composer.folderModal.pathLabel")}
-          spellCheck={false}
-          autoComplete="off"
-          placeholder={
-            listing?.drives
-              ? t("composer.folderModal.drivesPlaceholder")
-              : t("composer.folderModal.pathPlaceholder")
-          }
-          title={listing?.path || props.startPath}
-          value={draft}
-          onChange={(e) => setDraft(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && pendingPath) {
-              e.preventDefault();
-              void browse(pendingPath);
+        <div className="workspace-modal-path-row">
+          <input
+            className="workspace-modal-path"
+            data-testid="workspace-modal-path"
+            aria-label={t("composer.folderModal.pathLabel")}
+            spellCheck={false}
+            autoComplete="off"
+            placeholder={
+              listing?.drives
+                ? t("composer.folderModal.drivesPlaceholder")
+                : t("composer.folderModal.pathPlaceholder")
             }
-          }}
-        />
-        {!listing?.drives ? (
+            title={listing?.path || props.startPath}
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && pendingPath) {
+                e.preventDefault();
+                void browse(pendingPath);
+              }
+            }}
+          />
+          {!listing?.drives && (
+            <button
+              type="button"
+              ref={filterToggleRef}
+              className={`sessions-filter-trigger${filter !== null ? " is-open" : ""}`}
+              data-testid="workspace-modal-filter-toggle"
+              aria-label={t("composer.folderModal.filterFolders")}
+              title={`${t("composer.folderModal.filterFolders")} (/)`}
+              aria-expanded={filter !== null}
+              aria-keyshortcuts="/"
+              onClick={() => setFilter(filter === null ? "" : null)}
+            >
+              <svg
+                width="16"
+                height="16"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.9"
+                strokeLinecap="round"
+                aria-hidden="true"
+              >
+                <path d="M4 7h10m4 0h2M4 17h4m4 0h8" />
+                <circle cx="16" cy="7" r="2" />
+                <circle cx="10" cy="17" r="2" />
+              </svg>
+            </button>
+          )}
+        </div>
+        {filter !== null ? (
           <div className="workspace-modal-filter-box">
             <input
               ref={filterInputRef}
+              autoFocus
               className="mode-menu-filter workspace-modal-filter"
               data-testid="workspace-modal-filter"
               aria-label={t("composer.folderModal.filterFolders")}

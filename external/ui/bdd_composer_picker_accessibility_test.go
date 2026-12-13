@@ -43,6 +43,9 @@ func TestComposerPickerAccessibilityFeature(t *testing.T) {
 			sc.Step(`^pressing Escape closes the folder browser and returns focus to the workspace chip$`, func() error {
 				return runVitestScenario("src/ui/chat/WorkspaceChips.test.tsx", "WorkspaceChips folds the new folder row on Escape first, then closes the browser")
 			})
+			sc.Step(`^the filter button opens the folder filter and collapses it without hiding folders$`, func() error {
+				return runVitestScenario("src/ui/chat/WorkspaceFolderModal.test.tsx", "WorkspaceFolderModal toggles the folder filter next to the path")
+			})
 			sc.Step(`^pressing slash focuses the folder filter$`, func() error {
 				return runVitestScenario("src/ui/chat/WorkspaceFolderModal.test.tsx", "WorkspaceFolderModal focuses the folder filter on slash")
 			})

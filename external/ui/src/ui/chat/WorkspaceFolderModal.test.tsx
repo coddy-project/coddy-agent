@@ -58,6 +58,11 @@ function renderFilterModal() {
   return renderModal();
 }
 
+function openFilter() {
+  fireEvent.click(screen.getByTestId("workspace-modal-filter-toggle"));
+  return screen.getByTestId("workspace-modal-filter");
+}
+
 beforeEach(() => {
   setLocale("en");
 });
@@ -159,11 +164,33 @@ describe("WorkspaceFolderModal", () => {
     );
   });
 
+  it("toggles the folder filter next to the path", async () => {
+    renderFilterModal();
+    await screen.findByTestId("workspace-modal-row-other");
+    const toggle = screen.getByRole("button", { name: "Filter folders" });
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getByRole("textbox")).toHaveValue("/workspace");
+    const filter = openFilter();
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    expect(filter).toHaveFocus();
+    fireEvent.change(filter, { target: { value: "comfy" } });
+    expect(screen.queryByTestId("workspace-modal-row-other")).toBeNull();
+    toggle.focus();
+    fireEvent.keyDown(toggle, { key: "/" });
+    expect(filter).toHaveFocus();
+    expect(filter).toHaveValue("comfy");
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(filter).not.toBeInTheDocument();
+    expect(screen.getByTestId("workspace-modal-row-other")).toBeInTheDocument();
+    expect(openFilter()).toHaveValue("");
+  });
+
   it("filters the listed folders by name as the operator types", async () => {
     renderFilterModal();
 
     await screen.findByTestId("workspace-modal-row-comfy_api_nodes");
-    const filter = screen.getByTestId("workspace-modal-filter");
+    const filter = openFilter();
     expect(filter).toHaveAttribute("placeholder", "Filter folders");
     expect(filter).toHaveAttribute("aria-label", "Filter folders");
 
@@ -209,13 +236,13 @@ describe("WorkspaceFolderModal", () => {
     renderModal();
 
     await screen.findByTestId("workspace-modal-row-comfy_api_nodes");
-    fireEvent.change(screen.getByTestId("workspace-modal-filter"), {
+    fireEvent.change(openFilter(), {
       target: { value: "comfy" },
     });
     fireEvent.click(screen.getByTestId("workspace-modal-row-comfy_api_nodes"));
 
     await screen.findByTestId("workspace-modal-row-inside");
-    expect(screen.getByTestId("workspace-modal-filter")).toHaveValue("");
+    expect(screen.queryByTestId("workspace-modal-filter")).toBeNull();
     expect(screen.getByTestId("workspace-modal-path")).toHaveValue(
       "/workspace/comfy_api_nodes",
     );
@@ -242,7 +269,7 @@ describe("WorkspaceFolderModal", () => {
     renderModal();
 
     await screen.findByTestId("workspace-modal-row-comfy_api_nodes");
-    const filter = screen.getByTestId("workspace-modal-filter");
+    const filter = openFilter();
     fireEvent.change(filter, { target: { value: "comfy" } });
     expect(screen.queryByTestId("workspace-modal-row-other")).toBeNull();
 
@@ -254,16 +281,17 @@ describe("WorkspaceFolderModal", () => {
     expect(screen.queryByTestId("workspace-modal-row-other")).toBeNull();
   });
 
-  it("treats a whitespace-only query as empty even for Escape", async () => {
+  it("shows all folders for whitespace and folds the empty field on Escape", async () => {
     const props = renderFilterModal();
     await screen.findByTestId("workspace-modal-row-other");
-    const filter = screen.getByTestId("workspace-modal-filter");
+    const filter = openFilter();
     fireEvent.change(filter, { target: { value: "   " } });
     expect(screen.getAllByTestId(/^workspace-modal-row-/)).toHaveLength(
       filterListing.folders.length,
     );
     fireEvent.keyDown(filter, { key: "Escape" });
-    expect(props.onClose).toHaveBeenCalledTimes(1);
+    expect(props.onClose).not.toHaveBeenCalled();
+    expect(filter).not.toBeInTheDocument();
   });
 
   it("shows drive rows without a filter on the drives level", async () => {
@@ -285,6 +313,10 @@ describe("WorkspaceFolderModal", () => {
 
     expect(await screen.findByTestId("workspace-modal-row-C:")).not.toBeNull();
     expect(screen.getByTestId("workspace-modal-row-H:")).not.toBeNull();
+    expect(screen.queryByTestId("workspace-modal-filter-toggle")).toBeNull();
+    expect(fireEvent.keyDown(screen.getByRole("dialog"), { key: "/" })).toBe(
+      true,
+    );
     expect(screen.queryByTestId("workspace-modal-filter")).toBeNull();
   });
 
@@ -313,7 +345,7 @@ describe("WorkspaceFolderModal", () => {
   it("folds the new folder row on Escape, then clears the filter, then closes the browser", async () => {
     const props = renderFilterModal();
     await screen.findByTestId("workspace-modal-row-comfy_api_nodes");
-    const filter = screen.getByTestId("workspace-modal-filter");
+    const filter = openFilter();
     fireEvent.change(filter, { target: { value: "comfy" } });
     expect(screen.queryByTestId("workspace-modal-row-other")).toBeNull();
 
@@ -334,7 +366,8 @@ describe("WorkspaceFolderModal", () => {
     // Second Escape clears the filter; the dialog still stays open.
     filter.focus();
     fireEvent.keyDown(filter, { key: "Escape" });
-    expect(filter).toHaveValue("");
+    expect(filter).not.toBeInTheDocument();
+    expect(screen.getByTestId("workspace-modal-filter-toggle")).toHaveFocus();
     expect(screen.getByTestId("workspace-modal-row-other")).not.toBeNull();
     expect(screen.getByTestId("workspace-folder-modal")).not.toBeNull();
     expect(props.onClose).not.toHaveBeenCalled();
@@ -351,7 +384,7 @@ describe("WorkspaceFolderModal", () => {
 
     await screen.findByTestId("workspace-modal-row-comfy_api_nodes");
     const callsAfterLoad = fetch.mock.calls.length;
-    const filter = screen.getByTestId("workspace-modal-filter");
+    const filter = openFilter();
     for (const value of ["c", "co", "com", "comfy", "comfy_", "zzz", ""]) {
       fireEvent.change(filter, { target: { value } });
     }
@@ -360,7 +393,7 @@ describe("WorkspaceFolderModal", () => {
 
   it("keeps text typed before the first listing arrives", async () => {
     renderFilterModal();
-    const filter = screen.getByTestId("workspace-modal-filter");
+    const filter = openFilter();
     fireEvent.change(filter, { target: { value: "comfy" } });
     await screen.findByTestId("workspace-modal-row-ComfyUI");
     expect(filter).toHaveValue("comfy");
@@ -379,13 +412,13 @@ describe("WorkspaceFolderModal", () => {
       ),
     );
     renderModal();
-    const filter = screen.getByTestId("workspace-modal-filter");
+    const filter = openFilter();
     fireEvent.change(filter, { target: { value: "comfy" } });
     const path = screen.getByTestId("workspace-modal-path");
     fireEvent.change(path, { target: { value: "/empty" } });
     fireEvent.keyDown(path, { key: "Enter" });
     await screen.findByText("No subfolders");
-    expect(filter).toHaveValue("");
+    expect(filter).not.toBeInTheDocument();
     expect(path).toHaveValue("/empty");
   });
 
@@ -403,7 +436,6 @@ describe("WorkspaceFolderModal", () => {
   it("focuses the folder filter on slash", async () => {
     renderFilterModal();
     await screen.findByTestId("workspace-modal-row-other");
-    const filter = screen.getByTestId("workspace-modal-filter");
     expect(fireEvent.keyDown(document.body, { key: "/" })).toBe(true);
     const dialog = screen.getByRole("dialog");
     for (const modifier of [
@@ -415,7 +447,9 @@ describe("WorkspaceFolderModal", () => {
     ]) {
       expect(fireEvent.keyDown(dialog, { key: "/", ...modifier })).toBe(true);
     }
+    expect(screen.queryByTestId("workspace-modal-filter")).toBeNull();
     expect(fireEvent.keyDown(dialog, { key: "/" })).toBe(false);
+    const filter = screen.getByTestId("workspace-modal-filter");
     expect(filter).toHaveFocus();
     expect(filter).toHaveValue("");
   });
@@ -424,6 +458,7 @@ describe("WorkspaceFolderModal", () => {
     renderFilterModal();
     await screen.findByTestId("workspace-modal-row-other");
     fireEvent.click(screen.getByTestId("workspace-modal-new-folder"));
+    openFilter();
     const fields = screen.getAllByRole("textbox");
     expect(fields).toHaveLength(3);
     for (const field of fields) {
@@ -433,7 +468,7 @@ describe("WorkspaceFolderModal", () => {
     }
   });
 
-  it("reopens with an empty filter and its slash hint after closing with focus in the filter", async () => {
+  it("reopens with the filter collapsed after closing with focus in the filter", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(() => jsonResponse(filterListing)),
@@ -448,13 +483,14 @@ describe("WorkspaceFolderModal", () => {
     );
     const view = render(modal(true));
     await screen.findByTestId("workspace-modal-row-other");
-    const filter = screen.getByTestId("workspace-modal-filter");
+    const filter = openFilter();
     filter.focus();
     fireEvent.change(filter, { target: { value: "zzz" } });
     view.rerender(modal(false));
     view.rerender(modal(true));
     await screen.findByTestId("workspace-modal-row-other");
-    expect(screen.getByTestId("workspace-modal-filter")).toHaveValue("");
+    expect(screen.queryByTestId("workspace-modal-filter")).toBeNull();
+    expect(openFilter()).toHaveValue("");
     expect(screen.getByText("/")).toBeInTheDocument();
   });
 });

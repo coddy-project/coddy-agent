@@ -24,6 +24,7 @@ Feature: Accessible settings pickers in the web composer
     And pressing Escape closes the folder browser and returns focus to the workspace chip
 
   Scenario: Filtering folders in the folder browser
-    Then pressing slash focuses the folder filter
+    Then the filter button opens the folder filter and collapses it without hiding folders
+    And pressing slash focuses the folder filter
     And typing in the folder filter narrows the listed folders by name and clearing it restores them
     And pressing Escape folds the new folder row, then clears the filter, then closes the folder browser

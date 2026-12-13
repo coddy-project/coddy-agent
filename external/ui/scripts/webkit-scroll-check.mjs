@@ -779,6 +779,19 @@ try {
 
     // A slash cannot occur in a folder name. Both the parent row and the
     // status must fit even when the new-folder row takes up more space.
+    const toggle = page.getByTestId("workspace-modal-filter-toggle");
+    const pathBox = await page
+      .getByTestId("workspace-modal-path")
+      .boundingBox();
+    const toggleBox = await toggle.boundingBox();
+    check(
+      `${at} filter button lines up with the path`,
+      pathBox &&
+        toggleBox &&
+        pathBox.y === toggleBox.y &&
+        pathBox.height === toggleBox.height,
+    );
+    await toggle.click();
     await page.getByTestId("workspace-modal-filter").fill("/");
     const status = page.getByTestId("workspace-modal-no-match");
     await status.filter({ hasText: "No folders match" }).waitFor();

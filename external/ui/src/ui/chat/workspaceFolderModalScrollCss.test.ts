@@ -45,7 +45,7 @@ test("dialog carries the roomy-body floor, clamped by the same viewport unit", (
 test("dialog chrome rows are flex: none so only the list yields", () => {
   for (const selector of [
     ".workspace-modal-head",
-    ".workspace-modal-path",
+    ".workspace-modal-path-row",
     ".workspace-modal-filter-box",
     ".workspace-modal-actions",
   ]) {

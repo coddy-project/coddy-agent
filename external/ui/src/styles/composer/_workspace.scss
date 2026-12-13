@@ -436,11 +436,24 @@ html:not([data-theme="light"]) .workspace-branch-warning {
 /* Editable path row: type or paste a path (a Windows user needs it to jump to
    another drive). Shares the .mode-menu-filter token recipe so every theme is
    covered; no direction: rtl here - it breaks the caret for LTR text. */
-.workspace-modal-path {
+.workspace-modal-path-row {
+  display: flex;
   flex: none;
-  width: calc(100% - 28px);
-  box-sizing: border-box;
+  gap: 6px;
   margin: 10px 14px 6px;
+}
+
+.workspace-modal-path-row .sessions-filter-trigger {
+  width: 32px;
+  min-height: 32px;
+  height: auto;
+  border-radius: 9px;
+}
+
+.workspace-modal-path {
+  flex: 1;
+  min-width: 0;
+  box-sizing: border-box;
   padding: 6px 9px;
   border-radius: 9px;
   border: 1px solid var(--coddy-glass-panel-border);
@@ -738,6 +751,10 @@ html:not([data-theme="light"]) .workspace-branch-warning {
     backdrop-filter: var(--coddy-glass-panel-backdrop);
     -webkit-backdrop-filter: var(--coddy-glass-panel-backdrop);
     box-shadow: var(--coddy-glass-panel-shadow);
+  }
+
+  .workspace-modal-path-row .sessions-filter-trigger {
+    width: 36px;
   }
 }
 
