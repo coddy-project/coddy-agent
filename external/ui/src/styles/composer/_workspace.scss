@@ -475,12 +475,6 @@ html:not([data-theme="light"]) .workspace-branch-warning {
   border-color: color-mix(in srgb, var(--accent) 45%, transparent);
 }
 
-/* Folder-name filter between the path row and the listing. It narrows the
-   rows already on screen, so it is dialog chrome (flex: none) like the path
-   row: it never scrolls away and the list keeps its whole shrinkable room.
-   The field itself is a .mode-menu-filter (the recent-filters' recipe); the
-   overrides below only fit it to the dialog's narrower rows, and the box
-   holds the "/" badge the Settings search shows. */
 .workspace-modal-filter-box {
   position: relative;
   flex: none;
@@ -497,8 +491,6 @@ html:not([data-theme="light"]) .workspace-branch-warning {
   font-size: 12px;
 }
 
-/* The "/" that focuses the field, as in the Settings and docs searches: shown
-   while the cursor is elsewhere and the field is empty, never on touch. */
 .workspace-modal-filter-kbd {
   position: absolute;
   top: 50%;
@@ -513,6 +505,17 @@ html:not([data-theme="light"]) .workspace-branch-warning {
   font: 11px/1.4 $coddy-mono-ui;
   text-align: center;
   pointer-events: none;
+}
+
+.workspace-modal-filter:focus + .workspace-modal-filter-kbd,
+.workspace-modal-filter:not(:placeholder-shown) + .workspace-modal-filter-kbd {
+  display: none;
+}
+
+@media (any-hover: none) and (any-pointer: coarse) {
+  .workspace-modal-filter-kbd {
+    display: none;
+  }
 }
 
 /* The dialog's only scrollport. `min-height: 0` is what turns a column flex
@@ -616,10 +619,6 @@ html:not([data-theme="light"]) .workspace-branch-warning {
 .workspace-modal-row--new {
   flex: none;
   gap: 6px;
-  /* Tighter than a folder row on purpose: the row is chrome, and chrome is
-     what a short dialog runs out of room for. At 1024x300 - the shortest
-     viewport webkit-scroll-check.mjs drives - the list has already shrunk to
-     zero, so every pixel here comes straight off the dialog's own height. */
   padding: 2px 8px;
   margin: 0 6px 2px;
   width: auto;
@@ -699,6 +698,23 @@ html:not([data-theme="light"]) .workspace-branch-warning {
 .workspace-modal-btn--add svg {
   width: 16px;
   height: 16px;
+}
+
+/* Leave room for both ".." and the status even with New folder expanded. */
+@media (max-height: 400px) {
+  .workspace-modal {
+    max-height: calc(100vh - 16px);
+    max-height: calc(100dvh - 16px);
+  }
+
+  .workspace-modal .workspace-modal-head,
+  .workspace-modal-actions {
+    padding-block: 4px;
+  }
+
+  .workspace-modal-list .mode-menu-empty {
+    padding-block: 3px;
+  }
 }
 
 /* A phone opens the dialog where History opens: a glass panel under the top
