@@ -1,6 +1,6 @@
 # ACP-агент как модель
 
-Провайдер `type: acp` запускает локальную программу, которая говорит по [Agent Client Protocol](https://agentclientprotocol.com) через stdio, - `claude-agent-acp`, `codex-acp`, `opencode acp`, `zcode-acp-server`, другой `coddy acp` - и подключает её как модель. Её выбирают в селекторе моделей, как любую другую, и каждый интерфейс показывает её ответ по мере поступления: консоль, веб-интерфейс, редакторы с ACP, Telegram-шлюз.
+Провайдер `type: acp` запускает локальную программу, которая говорит по [Agent Client Protocol](https://agentclientprotocol.com) через stdio, - `claude-agent-acp`, `codex-acp`, `opencode acp`, `zcode-acp-server`, `pi-acp`, другой `coddy acp` - и подключает её как модель. Её выбирают в селекторе моделей, как любую другую, и каждый интерфейс показывает её ответ по мере поступления: консоль, веб-интерфейс, редакторы с ACP, Telegram-шлюз.
 
 За такой моделью стоит целый агент. У него свой системный промпт, свои инструменты и своя песочница, если она у него есть, и запускает он их в рабочей папке сессии. Coddy передаёт ему диалог, показывает то, что агент сообщает, и спрашивает вас, когда агент просит разрешения. Инструменты, правила и скилы Coddy к нему не относятся. Агент никогда не вызывает инструмент Coddy, поэтому ход на такой модели - один запрос и один ответ.
 
@@ -28,6 +28,31 @@ Coddy сообщает каждому агенту о поддержке пар�
 | OpenCode | `opencode`, `[acp]` | собственные провайдеры OpenCode | `plan` |
 | ZCode | `zcode-acp-server` (с `process: per_session`) | собственный файл провайдеров ZCode | `plan` |
 | Coddy | `coddy`, `[acp]` | собственный `config.yaml` (задайте ему отдельный `CODDY_HOME` в `env`) | `plan` / `ask` |
+| Pi | `pi-acp` | собственный вход Google AI Ultra в Pi (`/login google-ai-ultra`) | нет; `modes` не задавайте |
+
+## Pi
+
+Вход Google AI Ultra хранит Pi. Coddy нет в списке приложений, которым Google разрешает этот тариф, поэтому Coddy не входит в Google и не читает токен Pi. Coddy только говорит по ACP с неизменённым `pi-acp`.
+
+Войдите в Pi командой `/login google-ai-ultra`. `pi-acp` ищется в `PATH`. Если `pi` нет в `PATH`, задайте `PI_ACP_PI_COMMAND` - путь к программе `pi`.
+
+```yaml
+providers:
+  - name: pi
+    type: acp
+    acp:
+      command: pi-acp
+      # env: {PI_ACP_PI_COMMAND: pi}
+      permissions: ask
+models:
+  - model: pi/google-ai-ultra/gemini-4-hydrogen
+```
+
+Id модели после `pi/` - это id, который объявляет Pi: `google-ai-ultra/gemini-4-hydrogen`, `google-ai-ultra/gemini-4-neon`, `google-ai-ultra/gemini-4-carbon` или `google-ai-ultra/gemini-3.5-flash-lite`.
+
+Инструменты запускает сам Pi. `permissions: ask` может их не оборачивать, потому что выполняет их Pi. Опции сессии Pi - это уровни мышления, а не режимы "План" и "Чат", поэтому `modes` не задавайте. Ход в режиме "План" или "Чат" отклоняется, пока `modes.plan` или `modes.ask` пуст.
+
+Входите снова примерно раз в 7 дней. Пилот Google для этого тарифа в других приложениях идёт до 2027-01-09 и называет семь приложений: Amp, fx (Vercel), Hermes Agent, omp, OpenClaw, OpenCode и Pi. Приложение вне списка, прокси или скопированный вход могут лишить этой возможности. Эта квота отдельна от Antigravity, приложения Gemini и AI Studio.
 
 Другой Coddy в роли агента читает собственный `config.yaml` и предлагает модели, которые в нём перечислены. Скриншоты на этой странице сняты с такой строкой.
 
@@ -199,4 +224,4 @@ Cursor работает как локальный агент со своими �
 - `exited` со stderr агента - агент остановился. Следующий вызов запустит его снова; запустите команду вручную, чтобы увидеть причину;
 - `Session is not active` от ZCode - две сессии одновременно обратились к одному процессу ZCode; задайте `process: per_session`.
 
-<!-- docsgen:source sha256=e4d8b3c78891e893 -->
+<!-- docsgen:source sha256=bdd5834ae598bb09 -->

@@ -110,7 +110,7 @@ func ListModels(ctx context.Context, in ProviderInput) ([]ModelEntry, error) {
 	}
 	var url string
 	switch in.Type {
-	case "openai", "anthropic", "neuraldeep", "opencode":
+	case "openai", "anthropic", "neuraldeep", "opencode", "grok":
 		if in.Type == "neuraldeep" {
 			// Same credential order as completions: explicit key wins, the
 			// stored hub login fills in when the key is absent.
@@ -150,6 +150,10 @@ func ListModels(ctx context.Context, in ProviderInput) ([]ModelEntry, error) {
 		if in.UserAgent == "coddy" {
 			req.Header.Set("User-Agent", "Coddy/"+version.Get())
 		}
+	}
+	if in.Type == "grok" {
+		hc = withGrokClient(hc, in.APIKey, providerBaseURL(in.Type, in.BaseURL))
+		in.APIKey = ""
 	}
 	if in.Type == "anthropic" {
 		if in.APIKey != "" {

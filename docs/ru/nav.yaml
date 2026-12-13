@@ -52,6 +52,12 @@ pages:
     en:
       title: "Kimi"
       summary: "Kimi Code subscription and Platform configuration, regional endpoints, CLI credentials, usage and security."
+  features/grok.md:
+    title: "Grok"
+    summary: "Подписка xAI Grok через вход Grok CLI, заголовок версии клиента и куда уходит токен этого входа."
+    en:
+      title: "Grok"
+      summary: "xAI Grok subscription through the Grok CLI login, the client version header, and where that login token is sent."
   features/browser.md:
     title: "Coddy for Browser"
     summary: "Ваш собственный браузер - Chrome, Яндекс Браузер или Firefox - как руки агента через расширение Coddy for Browser - инструмент browser, группы вкладок, одобрение сайтов, файлы, веб-интерфейс в боковой панели, чаты других процессов и роя."
@@ -264,10 +270,10 @@ pages:
       summary: "Using the OpenCode Go and Console gateways with account login or a service account key - model protocols, client headers and gateway selection."
   features/acp-provider.md:
     title: "ACP-агент как модель"
-    summary: "Локальный ACP-агент (Claude Code, Codex, OpenCode, ZCode, другой Coddy) в роли модели - блок acp, одна сессия агента на сессию Coddy, запросы разрешений агента, режимы \"План\" и \"Чат\", процесс агента."
+    summary: "Локальный ACP-агент (Claude Code, Codex, OpenCode, ZCode, Pi, другой Coddy) в роли модели - блок acp, одна сессия агента на сессию Coddy, запросы разрешений агента, режимы \"План\" и \"Чат\", процесс агента."
     en:
       title: "ACP agent as a model"
-      summary: "Serving a local ACP agent (Claude Code, Codex, OpenCode, ZCode, another Coddy) as a model - the acp block, one agent session per Coddy session, its permission requests, plan and ask modes, the agent process."
+      summary: "Serving a local ACP agent (Claude Code, Codex, OpenCode, ZCode, Pi, another Coddy) as a model - the acp block, one agent session per Coddy session, its permission requests, plan and ask modes, the agent process."
   features/web-search.md:
     title: "Веб-поиск"
     summary: "Какие поисковые системы опрашивает websearch, как заблокированный бэкенд попадает в отчёт, а не считается пустой выдачей, порог релевантности и подключение собственного SearXNG."
