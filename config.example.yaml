@@ -186,6 +186,13 @@ models:
   # - model: grok/grok-4.7
   #   max_context_tokens: 256000
 
+  # Pi model ids are the ones pi-acp advertises after /login google-ai-ultra.
+  # Leave the provider's modes unset. See the Pi section of the ACP page.
+  # - model: pi/google-ai-ultra/gemini-4-hydrogen
+  # - model: pi/google-ai-ultra/gemini-4-neon
+  # - model: pi/google-ai-ultra/gemini-4-carbon
+  # - model: pi/google-ai-ultra/gemini-3.5-flash-lite
+
   # - model: "devin/claude-sonnet-5"  # one entry per Devin family; each level is a variant
   #   reasoning_levels: [low, medium, high, xhigh, max]
   #   reasoning_default: medium
