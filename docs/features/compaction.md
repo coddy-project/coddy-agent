@@ -28,7 +28,9 @@ Over HTTP the same action is `POST /coddy/sessions/{id}/compact` with an optiona
 
 ## Automatic compaction
 
-The agent compares context usage with the session model's window. After a model call reports `input_tokens`, the next check uses that count plus an estimate of content added since the call. When the provider reports no count, the estimate includes the system prompt, tool definitions and schemas, rules, skills, MCP, message text, tool arguments, reasoning and images. The estimate budgets more room for code and non-ASCII text than the old runes/4 rule. At `compaction.threshold_percent` (80 by default), older history is compacted before the next model call: before the first call of a turn, after a permission answer, between rounds as tool results grow the context, and before the first call to a newly selected model whose window may be smaller ([Session settings](session-settings.md#what-happens-when-you-send-one)). Set `compaction.auto_enable: false` to keep manual compaction while disabling this trigger. Any failure - a summariser error, a hook veto - is logged and the turn continues uncompacted.
+The agent compares context usage with the session model's window. After a model call reports `input_tokens`, the next check uses that count plus an estimate of content added since the call. When the provider reports no count, the estimate includes the system prompt, tool definitions and schemas, rules, skills, MCP, message text, tool arguments, reasoning and images. The estimate budgets more room for code and non-ASCII text than the old runes/4 rule. At `compaction.threshold_percent` (95 by default), older history is compacted before the next model call: before the first call of a turn, after a permission answer, between rounds as tool results grow the context, and before the first call to a newly selected model whose window may be smaller ([Session settings](session-settings.md#what-happens-when-you-send-one)). Automatic compaction is enabled by default. Set `compaction.auto_enable: false` to disable it while keeping manual compaction. With automatic compaction off, the model can still request compaction through `compact_context` if the tool is available. Any failure - a summariser error, a hook veto - is logged and the turn continues uncompacted.
+
+Changing the default threshold does not change `max_tokens` for existing models. If the provider counts the prompt and the requested answer against one window, leave room for both. For example, with a 200,000-token window and `max_tokens: 40000`, set `compaction.threshold_percent: 80` to keep the previous margin. At 95%, only 10,000 tokens remain for the answer.
 
 ### The context window
 
@@ -168,7 +170,7 @@ The summary row is a user-role message flagged `compaction_summary` that starts 
 
 After a compaction the context estimate is recomputed and published as a `usage_update` with `used` and `size`, which is what the composer's context ring and the console footer's context percentage show; `GET /coddy/sessions/{id}/stats` returns the same breakdown by category. Every client of a shared session reads the smaller number: the tab that sent the turn from its own stream, another tab watching the turn from `GET /coddy/sessions/{id}/composer-stream` (the same frames), and a tab that only views the session from the stats it reloads when `turn_ended` arrives. A compaction folds the turns before the kept tail, so the numbers fall when the bulk of the context sits in older turns; a large last message stays verbatim until newer turns push it past `keep_recent_turns`.
 
-The foot of the Context popover, under its list, says when compaction starts by itself: the configured threshold and what it comes to in tokens, such as **Auto-compact at 80% · 104.8k** (the default `threshold_percent`), or **Auto-compact is off** with `auto_enable: false`. **Compact now** beside it starts the same `POST /coddy/sessions/{id}/compact` action as `/compact`, shows progress and refreshes the transcript and context indicator when it finishes.
+The foot of the Context popover, under its list, says when compaction starts by itself: the configured threshold and what it comes to in tokens, such as **Auto-compact at 80% · 104.8k** (an explicitly configured `threshold_percent`), or **Auto-compact is off** with `auto_enable: false`. **Compact now** beside it starts the same `POST /coddy/sessions/{id}/compact` action as `/compact`, shows progress and refreshes the transcript and context indicator when it finishes.
 
 ![Context popover with the manual compaction action and configured threshold](../assets/compaction/context-popover-threshold-dark-1280.png)
 *Context popover rendered from the running web UI at 1280px.*
@@ -216,7 +218,7 @@ Eviction is the second projection over the same history: the persisted transcrip
 compaction:
   enable: true             # master switch: the command and the automatic trigger
   auto_enable: true        # false keeps manual compaction; no threshold trigger, no fold inside a turn, no retry after a refusal
-  threshold_percent: 80    # auto-compact at this percent of the model's context window (1..100)
+  threshold_percent: 95    # auto-compact at this percent of the model's context window (1..100)
   keep_recent_turns: 2     # user turns kept verbatim; 0 summarises everything
   model: ""                # models[].model for the summariser; empty = the session's model
   instructions: ""         # standing guidance for every summary request
@@ -232,7 +234,7 @@ compaction:
 |---|---|---|
 | `enable` | `true` | compaction at all: the command, the REST route and the automatic trigger |
 | `auto_enable` | `true` | automatic compaction: the threshold trigger, the fold of a long turn's earlier steps and the compaction and retry after a request the provider refused as too large; manual actions remain available when false |
-| `threshold_percent` | `80` | the automatic trigger, as a percent of the model's [context window](#the-context-window) |
+| `threshold_percent` | `95` | the automatic trigger, as a percent of the model's [context window](#the-context-window) |
 | `keep_recent_turns` | `2` | user turns (with the activity after each) that stay verbatim |
 | `model` | `""` | a `models[].model` for the summariser when the session's model should not summarise its own history |
 | `instructions` | `""` | what to preserve on every compaction; up to 1024 Unicode code points |
@@ -272,7 +274,10 @@ uses the ordinary [context window](#the-context-window), including its fallback.
 [The turn context block](../contributing/react-agent.md#the-turn-context-block)
 for how Coddy keeps changes to turn context out of the system prompt.
 
-The field table with types and validation is in the [config.yaml reference](../reference/config.md#compaction); the keys are ordinary settings, editable in the web UI's Settings on the **Context compaction** tab, which follows **ReAct loop** because it is the same loop deciding what to send the model (`#/settings/compaction`).
+The field table with types and validation is in the [config.yaml reference](../reference/config.md#compaction). The web UI exposes these keys under Settings on the **Context compaction** tab (`#/settings/compaction`). It shows the defaults when the keys are absent from YAML and preserves explicit values.
+
+![Context compaction defaults in Settings](../assets/compaction/compaction-defaults-dark-1280.png)
+*Settings with automatic compaction enabled and the default 95% threshold, without explicit YAML keys.*
 
 ## Testing
 

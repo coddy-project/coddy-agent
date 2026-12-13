@@ -8,6 +8,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { useT } from "../i18n/I18nProvider";
+import { DEFAULT_COMPACT_THRESHOLD_PERCENT } from "./compactionSettings";
 import { UsageSection } from "./UsageSection";
 import { useEscapeCloses } from "../components/useEscapeCloses";
 import type { ProviderUsage } from "./providerUsage";
@@ -300,7 +301,7 @@ export function ContextBreakdownPopover(props: {
       : fillPct < 1
         ? "<1"
         : String(Math.round(fillPct));
-  const threshold = props.compactThreshold || 80;
+  const threshold = props.compactThreshold || DEFAULT_COMPACT_THRESHOLD_PERCENT;
   const tokenUsage = props.tokenUsage;
   const tokenRows = tokenUsage
     ? [

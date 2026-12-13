@@ -306,7 +306,7 @@ sessions:
 compaction:
   enable: true             # master switch (manual command and automation)
   auto_enable: true        # false disables only automatic compaction
-  threshold_percent: 80    # auto-compact trigger, 1..100, a percent of the context window
+  threshold_percent: 95    # auto-compact trigger, 1..100, a percent of the context window
   keep_recent_turns: 2     # last N user turns stay verbatim; 0 summarizes everything
   model: ""                # models[].model for the summarizer; empty = session model
   fallback_models: []      # tried in order when the summarizer above them fails; the session
@@ -846,4 +846,4 @@ Coddy предлагает его для следующих точных иде�
 Применение режимов **Быстрый** и **Сверхбыстрый** в реальных запросах пока не подтверждено.
 На фактический режим могут влиять доступ аккаунта, наличие модели и правила провайдера.
 
-<!-- docsgen:source sha256=f8e95fc978aa2532 -->
+<!-- docsgen:source sha256=b42a96563753508d -->
