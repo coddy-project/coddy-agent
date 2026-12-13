@@ -20,6 +20,8 @@ Feature: The standard skill delivery
     And the skill "rpa-gen-rules" carries its references on disk
     And the skill "crossreview" carries its runnable scripts on disk
     And the skill catalogue offers "rpa-feat"
+    And the home skills directory carries "run-evals"
+    And the skill catalogue offers "run-evals"
     And the built-in marketplace "rpa-skills" reads from "EvilFreelancer/rpa-skills"
 
   Scenario: A newer skill in the release replaces the copy on disk

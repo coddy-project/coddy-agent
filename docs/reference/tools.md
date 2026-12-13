@@ -181,6 +181,12 @@ With the `memory` tag and `memory.enable` on, the model delegates to the memory 
 | `coddy_memory_save` | Write or overwrite a note | `title`, `body`, `scope`, `relative_path` | none | memory child |
 | `coddy_memory_delete` | Delete a note or a folder with everything under it, never a root | `path` | none | memory child |
 
+## Tool scripts
+
+| Tool | Purpose | Arguments (short) | Permission | Modes |
+|---|---|---|---|---|
+| `run_evals_tool` | Run an async JavaScript function body that calls MCP and selected read-only built-ins and returns one JSON result ([Tool scripts](../features/tool-scripts.md)) | `code`, `timeout_seconds` | none; nested calls still honor hooks and refuse prompts | agent |
+
 ## MCP tools
 
 Every enabled tool of every connected MCP server joins the same function-calling list under the name `server__tool`, with the server's own input schema and a description prefixed with `[server]` (`internal/mcp/client.go`; [MCP servers](../features/mcp.md#tool-namespacing)). Because `__` is the separator, a server name may not contain it. The definitions are appended in agent and plan mode and never in ask mode, where a call to such a name is refused at execution time; in plan mode the name passes that check and the MCP layer decides about the call as in agent mode. A call whose name contains `__` bypasses the registry: the agent routes it to the owning server and applies the `default` output limit to the result. There is no built-in permission prompt for MCP calls; whether a server may start is the workspace trust decision, and the per-server and per-tool disable switches bound what a running server may do ([MCP servers](../features/mcp.md#permission-model)).
