@@ -4,8 +4,25 @@
  * in IndexedDB, dimmed by `coddy_ui_wallpaper_dim`. Legacy private blobs stay local.
  * followBackdrop applies the picture and dimming to <html> through CSS.
  */
+import orbit from "../../assets/orbit.webp";
+import orbitThumb from "../../assets/orbit-thumb.webp";
+import spaceportThumb from "../../assets/spaceport-thumb.webp";
+import spaceport from "../../assets/spaceport.webp";
 import { loadUiDefaults } from "./uiDefaults";
 import { galleryEnvironmentScope, readGalleryPhoto } from "./wallpaperGallery";
+
+const scenes = {
+  orbit: { wallpaper: orbit, thumbnail: orbitThumb },
+  spaceport: { wallpaper: spaceport, thumbnail: spaceportThumb },
+};
+export type SceneId = keyof typeof scenes;
+export const WALLPAPER_SCENES = (Object.keys(scenes) as SceneId[]).map(
+  (id) => ({ id, thumbnail: scenes[id].thumbnail }),
+);
+
+function isScene(value: unknown): value is SceneId {
+  return typeof value === "string" && Object.hasOwn(scenes, value);
+}
 
 export const WALLPAPER_DIM_COOKIE = "coddy_ui_wallpaper_dim";
 export const WALLPAPER_DIM_DEFAULT = 40;
@@ -76,13 +93,14 @@ function galleryIdentity(value: unknown): GalleryIdentity | undefined {
 }
 
 export interface BackdropState {
-  /** Object URL of the wallpaper, or null when there is none. */
+  /** Built-in or object URL of the wallpaper, or null when there is none. */
   wallpaper: string | null;
   /** 0..90, percent of the theme's canvas colour laid over the wallpaper. */
   dim: number;
   /** Last storage failure, including a failed startup read. */
   storageError?: Error;
-  /** Absent for private wallpaper selections made before the server gallery. */
+  scene?: SceneId;
+  /** Only server gallery images have a source identity. */
   gallery?: GalleryIdentity;
 }
 
@@ -197,9 +215,24 @@ async function dbRequest<T>(
   }
 }
 
-function showWallpaper(blob: Blob | null, gallery?: GalleryIdentity): void {
-  const wallpaper = blob ? URL.createObjectURL(blob) : null;
-  if (state.wallpaper) URL.revokeObjectURL(state.wallpaper);
+// Store the built-in id, not a build-specific URL or another copy of the image.
+type Wallpaper = Blob | SceneId;
+
+function showWallpaper(
+  picture: Wallpaper | null,
+  gallery?: GalleryIdentity,
+): void {
+  if (state.wallpaper?.startsWith("blob:"))
+    URL.revokeObjectURL(state.wallpaper);
+  if (isScene(picture)) {
+    publish({
+      wallpaper: scenes[picture].wallpaper,
+      dim: state.dim,
+      scene: picture,
+    });
+    return;
+  }
+  const wallpaper = picture ? URL.createObjectURL(picture) : null;
   publish({ wallpaper, dim: state.dim, ...(gallery ? { gallery } : {}) });
 }
 
@@ -277,17 +310,18 @@ function storageFailure(error: unknown): WallpaperResult {
 }
 
 function persistWallpaper(
-  blob: Blob | null,
+  picture: Wallpaper | null,
   mutation: ReturnType<typeof beginMutation>,
   gallery?: GalleryIdentity,
 ) {
   writes = writes.then(async () => {
     if (!mutation.current()) return { refusal: null };
     try {
-      if (blob) {
+      if (picture) {
         await dbRequest(
           "readwrite",
-          (store) => store.put(gallery ? { blob, gallery } : blob, DB_KEY),
+          (store) =>
+            store.put(gallery ? { blob: picture, gallery } : picture, DB_KEY),
           mutation.signal,
         );
       } else {
@@ -299,7 +333,7 @@ function persistWallpaper(
       }
       if (mutation.current()) {
         committedRevision++;
-        showWallpaper(blob, gallery);
+        showWallpaper(picture, gallery);
       }
       return { refusal: null };
     } catch (error) {
@@ -400,7 +434,7 @@ async function validatePicture(
 
 /** Validate before persisting; absent IndexedDB keeps a page-lifetime picture only. */
 export async function setWallpaper(
-  file: Blob,
+  file: Wallpaper,
   signal?: AbortSignal,
   source?: GalleryIdentity,
 ): Promise<WallpaperResult> {
@@ -409,6 +443,7 @@ export async function setWallpaper(
   appliedServerDefault = null;
   try {
     if (!mutation.current()) return { refusal: null };
+    if (isScene(file)) return await persistWallpaper(file, mutation);
     const validated = await validatePicture(file, mutation.signal);
     if (!mutation.current()) return { refusal: null };
     if (validated.refusal) return validated;
@@ -456,6 +491,10 @@ async function restoreWallpaper(): Promise<void> {
       store.get(DB_KEY),
     );
     if (committedRevision !== ownRevision) return;
+    if (isScene(stored)) {
+      showWallpaper(stored);
+      return;
+    }
     if (stored == null || isStoredClear(stored)) {
       // No pick of the person's own (or a tombstone of a cleared default):
       // the deployment's default gallery file (CODDY_UI_WALLPAPER, off
@@ -499,7 +538,7 @@ async function restoreServerDefaultWallpaper(
   blocked: string | null,
 ): Promise<void> {
   const { wallpaper } = await loadUiDefaults();
-  if (!wallpaper) return;
+  if (committedRevision !== ownRevision || !wallpaper) return;
   try {
     const name = wallpaper.trim();
     if (!name || name === "." || name === ".." || /[\\/\x00]/.test(name)) {
@@ -528,6 +567,8 @@ export function followBackdrop(doc: Document = document): () => void {
   const root = doc.documentElement;
   const apply = () => {
     const { wallpaper, dim } = state;
+    if (state.scene) root.dataset.scene = state.scene;
+    else delete root.dataset.scene;
     if (wallpaper) {
       root.dataset.wallpaper = "true";
       root.style.setProperty("--coddy-wallpaper", `url("${wallpaper}")`);
@@ -544,6 +585,7 @@ export function followBackdrop(doc: Document = document): () => void {
   void loadWallpaper();
   return () => {
     unsubscribe();
+    delete root.dataset.scene;
     delete root.dataset.wallpaper;
     root.style.removeProperty("--coddy-wallpaper");
     root.style.removeProperty("--coddy-wallpaper-dim");

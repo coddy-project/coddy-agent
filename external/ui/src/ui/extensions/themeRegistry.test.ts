@@ -200,8 +200,8 @@ describe("ExtensionThemeRegistry", () => {
 
     expect(registry.list()).toEqual([]);
     expect(listener).toHaveBeenCalledTimes(2);
-    expect(readUiThemeCookie()).toBe("dark");
-    expect(document.documentElement.dataset.theme).toBe("dark");
+    expect(readUiThemeCookie()).toBe("coddy-system");
+    expect(document.documentElement.dataset.theme).toBe("coddy-system");
     expect(document.documentElement.style.colorScheme).toBe("dark");
     expect(document.querySelectorAll("style[data-ext-theme]")).toHaveLength(0);
     registry.clear();
@@ -217,8 +217,8 @@ describe("ExtensionThemeRegistry", () => {
 
     await expect(registry.prepare([entry], fetchText)).resolves.toBeUndefined();
 
-    expect(readUiThemeCookie()).toBe("dark");
-    expect(document.documentElement.dataset.theme).toBe("dark");
+    expect(readUiThemeCookie()).toBe("coddy-system");
+    expect(document.documentElement.dataset.theme).toBe("coddy-system");
     expect(document.querySelectorAll("style[data-ext-theme]")).toHaveLength(0);
     expect(registry.list()).toHaveLength(2);
     registry.clear();

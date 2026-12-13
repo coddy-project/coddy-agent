@@ -1,7 +1,10 @@
 Feature: Manage the selected server's wallpaper gallery
   Appearance shows compact thumbnails from CODDY_HOME/wallpapers on the selected server.
   Upload stores the file there and reuses an existing name for duplicate bytes.
-  Each thumbnail has a separate trash control. Deletion asks for confirmation.
+  Only server thumbnails have a trash control. Deletion asks for confirmation.
+
+  Scenario: Choose a built-in wallpaper independently of the theme
+    Then Coddy System opens without a picture and Orbit works across themes
 
   Scenario: Browse and choose a background
     Then Appearance offers a compact always-visible gallery

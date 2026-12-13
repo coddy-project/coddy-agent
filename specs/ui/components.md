@@ -269,7 +269,7 @@ token of the environment selector and is never gated here.
   one line. A refused sign-in clears the password field and leaves the user name alone.
 - **Submit** (**`.auth-submit`**) is accent-filled, disabled while either field is empty and while a
   request is in flight, and swaps its label for the working one meanwhile.
-- **Colour comes from tokens only**, so all eight themes carry the screen. Interface strings are
+- **Colour comes from tokens only**, so all nine themes carry the screen. Interface strings are
   dictionary keys (**`auth.signIn.*`**), while the **`Coddy agent`** brand stays literal in both
   languages.
 - **Signing out** is the last entry of the nav rail (**`data-testid="nav-sign-out"`**), below

@@ -6,7 +6,7 @@ import {
   writeUiThemeCookie,
 } from "./themeCookie";
 
-export const UI_THEME_DEFAULT: UiThemeMode = "dark";
+export const UI_THEME_DEFAULT: UiThemeMode = "coddy-system";
 
 export function resolveUiThemeMode(stored: UiThemeMode | null): UiThemeMode {
   return stored !== null && isUiThemeId(stored) ? stored : UI_THEME_DEFAULT;

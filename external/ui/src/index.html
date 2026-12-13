@@ -7,7 +7,7 @@
       content="width=device-width, initial-scale=1, interactive-widget=resizes-content"
     />
     <meta name="color-scheme" content="dark light" />
-    <meta name="theme-color" content="#0f0f10" />
+    <meta name="theme-color" content="#09091c" />
     <title>Coddy Agent</title>
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="icon" href="/coddy-favicon.svg" type="image/svg+xml" />
@@ -18,6 +18,7 @@
       (function () {
         var LIGHT = { light: 1 };
         var VALID = {
+          "coddy-system": 1,
           dark: 1,
           light: 1,
           midnight: 1,
@@ -28,14 +29,20 @@
           neuraldeep: 1,
         };
         var m = document.cookie.match(/(?:^|;\s*)coddy_ui_theme=([^;]+)/);
-        var t = m && decodeURIComponent(m[1].replace(/\+/g, " "));
+        var t;
+        try {
+          t = m && decodeURIComponent(m[1].trim());
+        } catch {
+          t = null;
+        }
         var ext =
           t &&
           /^ext:([a-z][a-z0-9]*(?:-[a-z0-9]+)*)\/([a-z][a-z0-9]*(?:-[a-z0-9]+)*)$/.exec(
             t,
           );
         var validExtension = ext && ext[1].length <= 32 && ext[2].length <= 64;
-        var theme = t && (VALID[t] || validExtension) ? t : "dark";
+        var theme =
+          t && (VALID[t] === 1 || validExtension) ? t : "coddy-system";
         document.documentElement.dataset.theme = theme;
         document.documentElement.style.colorScheme = LIGHT[theme]
           ? "light"

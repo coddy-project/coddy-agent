@@ -3,6 +3,7 @@ export const CODDY_UI_THEME_COOKIE = "coddy_ui_theme";
 const MAX_AGE_SECONDS = 365 * 24 * 60 * 60;
 
 export type BuiltInUiThemeMode =
+  | "coddy-system"
   | "dark"
   | "light"
   | "midnight"
@@ -17,6 +18,7 @@ export type UiThemeMode = BuiltInUiThemeMode | ExtensionUiThemeId;
 
 /** All valid built-in theme identifiers, in display order. */
 export const UI_THEME_IDS: BuiltInUiThemeMode[] = [
+  "coddy-system",
   "dark",
   "neuraldeep",
   "light",

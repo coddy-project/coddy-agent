@@ -142,6 +142,7 @@ export const tp = translatePlural;
 /** Theme label helper keyed by theme id. */
 export function themeLabel(themeId: string): string {
   const map: Record<string, string> = {
+    "coddy-system": translate("appearance.theme.coddySystem"),
     dark: translate("appearance.theme.dark"),
     light: translate("appearance.theme.light"),
     midnight: translate("appearance.theme.midnight"),

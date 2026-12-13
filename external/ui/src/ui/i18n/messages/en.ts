@@ -351,6 +351,7 @@ export const messagesEn: Record<string, string> = {
   "appearance.locale.en": "English",
   "appearance.locale.ru": "Русский",
   "appearance.toggleLabel": "Appearance",
+  "appearance.theme.coddySystem": "Coddy System",
   "appearance.theme.dark": "Coddy",
   "appearance.theme.light": "Light",
   "appearance.theme.midnight": "Midnight",
@@ -372,6 +373,8 @@ export const messagesEn: Record<string, string> = {
     "Notifications need a secure connection. Open Coddy over https or on localhost.",
   "appearance.notifications.unsupported":
     "This browser shows no notifications from web pages.",
+  "appearance.wallpaper.orbit": "Orbit",
+  "appearance.wallpaper.spaceport": "Spaceport",
   "appearance.wallpaper.upload": "Upload picture",
   "appearance.wallpaper.clear": "Clear background",
   "appearance.wallpaper.delete": "Delete {name}",

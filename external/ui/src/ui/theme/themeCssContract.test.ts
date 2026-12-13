@@ -2,6 +2,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test } from "vitest";
+import { UI_THEME_IDS } from "./themeCookie";
 import { stylesSource } from "../../stylesSource";
 
 function cssText(): string {
@@ -81,36 +82,9 @@ test("index.html bootstraps theme before paint", () => {
   expect(html).toContain("dataset.theme");
 });
 
-test("styles.scss defines variable blocks for all 8 themes", () => {
-  const css = cssText();
-  const themeSelectors = [
-    '[data-theme="dark"]',
-    '[data-theme="light"]',
-    '[data-theme="midnight"]',
-    '[data-theme="solarized-dark"]',
-    '[data-theme="monokai"]',
-    '[data-theme="nord"]',
-    '[data-theme="rose-pine"]',
-    '[data-theme="neuraldeep"]',
-  ];
-  for (const sel of themeSelectors) {
-    expect(css).toContain(sel);
-  }
-});
-
 test("each theme block defines --accent", () => {
   const css = cssText();
-  const themes = [
-    "dark",
-    "light",
-    "midnight",
-    "solarized-dark",
-    "monokai",
-    "nord",
-    "rose-pine",
-    "neuraldeep",
-  ];
-  for (const t of themes) {
+  for (const t of UI_THEME_IDS) {
     const block = new RegExp(
       `\\[data-theme="${t}"\\][^{]*\\{[^}]*--accent:[^}]*\\}`,
       "s",

@@ -11,6 +11,9 @@ import (
 // The server gallery is read by the browser tests, with authenticated API bytes stubbed.
 func TestWebUIWallpaperGalleryFeature(t *testing.T) {
 	steps := []struct{ step, file, name string }{
+		{`^Coddy System opens without a picture and Orbit works across themes$`,
+			"src/ui/theme/BackdropSettings.test.tsx",
+			"Settings → Appearance → Wallpaper Coddy System opens without a picture and Orbit works across themes"},
 		{`^Appearance offers a compact always-visible gallery$`,
 			"src/ui/theme/BackdropSettings.test.tsx",
 			"Settings → Appearance → Wallpaper Appearance offers a compact always-visible gallery in en"},
