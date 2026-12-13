@@ -96,19 +96,19 @@ type SessionState interface {
 
 // Agent runs the ReAct loop for a single session turn.
 type Agent struct {
-	cfg                  *config.Config
-	state                SessionState
-	server               acp.UpdateSender
-	log                  *slog.Logger
-	cacheLog             *slog.Logger
-	registry             *tools.Registry
-	environment          platform.Environment
-	providerFactory      func(llm.ProviderInput) (llm.Provider, error)
-	configReloader       func(context.Context) (*config.Config, []string, error)
-	workspaceSwitcher    func(context.Context, string) error
-	workspaceContextCWD  string
-	workspaceContextText string
-	messageTransforms    *extensionMessageStream
+	cfg                 *config.Config
+	state               SessionState
+	server              acp.UpdateSender
+	log                 *slog.Logger
+	cacheLog            *slog.Logger
+	registry            *tools.Registry
+	environment         platform.Environment
+	providerFactory     func(llm.ProviderInput) (llm.Provider, error)
+	configReloader      func(context.Context) (*config.Config, []string, error)
+	workspaceSwitcher   func(context.Context, string) error
+	workspaceContextCWD string
+	workspaceContext    turnGitWorkspace
+	messageTransforms   *extensionMessageStream
 	// stepAgentTools are the tool calls the agent behind an acp model ran
 	// during the provider call under way (agent_tools.go); what persists that
 	// call's answer keeps them.
@@ -251,6 +251,7 @@ type workspaceSessions interface {
 }
 
 func (a *Agent) wireWorkspaceTool(env *tools.Env) {
+	env.LoadProjectSkill = a.loadProjectSkill
 	if a.workspaceSwitcher == nil || a.subagent != nil {
 		return
 	}
@@ -328,6 +329,10 @@ func (a *Agent) Run(ctx context.Context, prompt []acp.ContentBlock) (turnStop st
 	userText := contentBlocksToText(prompt)
 	a.publishExtensionEvent("message.user_received", map[string]any{"session_id": a.state.GetID(), "bytes": len(userText)})
 
+	cacheTurnKind := llm.RequestTurnAuxiliary
+	if a.subagent == nil {
+		cacheTurnKind = llm.RequestTurnUser
+	}
 	if queued, batch := session.TakeQueuedPromptBatch(ctx, a.state.GetID()); batch {
 		if !session.BeginQueuedPromptRead(ctx, a.state.GetID()) {
 			return string(acp.StopReasonCancelled), nil
@@ -412,6 +417,11 @@ func (a *Agent) Run(ctx context.Context, prompt []acp.ContentBlock) (turnStop st
 		// A goal turn the supervisor started opens with its marker the same way:
 		// the clients show a one-line row, never the instruction text.
 		goalTurn := a.takeTurnGoal()
+		if goalTurn != nil && goalTurn.Kind != acp.GoalTurnKickoff && goalTurn.Kind != acp.GoalTurnResume {
+			cacheTurnKind = llm.RequestTurnAuxiliary
+		} else if wake != nil && cacheTurnKind == llm.RequestTurnUser {
+			cacheTurnKind = llm.RequestTurnBackgroundWake
+		}
 		if goalTurn != nil && goalTurn.Kind != acp.GoalTurnKickoff {
 			statistics.Background(ctx)
 		}
@@ -444,6 +454,18 @@ func (a *Agent) Run(ctx context.Context, prompt []acp.ContentBlock) (turnStop st
 			BackgroundWake: wake,
 			GoalTurn:       goalTurn,
 		})
+	}
+	var cacheDiag *llm.CodexCacheDiagnostics
+	if st := sessionStatePtr(a.state); st != nil && cacheTurnKind != llm.RequestTurnAuxiliary {
+		cacheDiag = llm.BeginCodexCacheTurn(ctx, a.cacheLog, st.RuntimeID(), cacheTurnKind)
+		defer func() {
+			cancelled := ctx.Err() != nil || turnStop == string(acp.StopReasonCancelled)
+			if !llm.NoteRequestRunResult(ctx, cancelled, turnErr != nil) {
+				cacheDiag.EndTurn(cancelled, turnErr != nil)
+			}
+		}()
+	} else {
+		cacheDiag = llm.NewCodexCacheDiagnostics(ctx, a.cacheLog)
 	}
 	a.setHookTurn(session.CountUserTurns(a.state.GetMessages()))
 	// The turn's clock is announced before anything slow happens - the memory
@@ -482,7 +504,7 @@ func (a *Agent) Run(ctx context.Context, prompt []acp.ContentBlock) (turnStop st
 	// rendered once here and then frozen for the whole turn so the provider's
 	// prefix cache keeps the conversation behind it (buildSystemPromptParts).
 	sys := a.buildSystemPromptParts(mode, activeSkills, toolDefs)
-	messages := a.buildMessages(sys.Content)
+	messages := a.buildTurnMessages(sys)
 	// The hand-off belongs to this turn and to its continuation after a
 	// permission prompt, and to nothing after that.
 	defer a.releasePlanContext()
@@ -491,7 +513,7 @@ func (a *Agent) Run(ctx context.Context, prompt []acp.ContentBlock) (turnStop st
 	// first LLM call when the estimate crossed the auto-compaction threshold.
 	if a.maybeAutoCompact(ctx) {
 		sys = a.buildSystemPromptParts(mode, activeSkills, toolDefs)
-		messages = a.buildMessages(sys.Content)
+		messages = a.buildTurnMessages(sys)
 	}
 
 	maxTurns := a.turnCap()
@@ -574,7 +596,7 @@ func (a *Agent) Run(ctx context.Context, prompt []acp.ContentBlock) (turnStop st
 	}
 	a.applySubagentEnv(toolEnv, mode)
 
-	stop, err := a.runReActLoop(ctx, mode, sys, messages, toolDefs, transport, toolEnv, sd, userText, contextFiles, activeSkills, maxTurns, imageGeneration)
+	stop, err := a.runReActLoop(ctx, mode, sys, messages, toolDefs, transport, toolEnv, sd, userText, contextFiles, activeSkills, maxTurns, imageGeneration, cacheDiag)
 	a.noteStopReason(stop, err, maxTurns)
 	return stop, err
 }
@@ -931,12 +953,11 @@ func (a *Agent) runReActLoop(
 	activeSkills []*skills.Skill,
 	maxTurns int,
 	imageGeneration bool,
+	cacheDiag *llm.CodexCacheDiagnostics,
 ) (string, error) {
 	previousEvictionTransport := a.evictionTransport
 	a.evictionTransport = &transport
 	defer func() { a.evictionTransport = previousEvictionTransport }()
-	cacheDiag := llm.NewCodexCacheDiagnostics(ctx, a.cacheLog)
-	defer cacheDiag.Reset()
 	cacheRoute := 0
 	// What the last provider answer of this turn reported about its own cost,
 	// which is what says whether a side call over the same context would be
@@ -1125,7 +1146,7 @@ func (a *Agent) runReActLoop(
 				} else {
 					a.log.Info("model settings changed mid-turn", "from", transport.key, "to", next.key)
 					transport, switched = next, true
-					cacheDiag.Reset()
+					cacheDiag.BreakSequence("route_switched")
 					cacheRoute++
 				}
 			}
@@ -1144,7 +1165,7 @@ func (a *Agent) runReActLoop(
 					toolDefs = defs
 					sys = a.buildSystemPromptParts(mode, activeSkills, toolDefs)
 					if len(messages) > 0 && messages[0].Role == llm.RoleSystem {
-						messages[0].Content = sys.Content
+						messages[0] = sys.message()
 					}
 				}
 			}
@@ -1162,9 +1183,10 @@ func (a *Agent) runReActLoop(
 		// re-rendered here as every template was before, and carries no block.
 		if sys.Volatile && len(messages) > 0 && messages[0].Role == llm.RoleSystem {
 			sys = a.buildSystemPromptParts(mode, activeSkills, toolDefs)
-			messages[0].Content = sys.Content
+			messages[0] = sys.message()
 		}
-		turnCtx := a.buildTurnContext(sys, ctx)
+		runtimeContext := a.buildTurnRuntimeContext(sys, ctx)
+		turnCtx := runtimeContext.legacy
 
 		// Tool results can grow the context mid-turn; compact between LLM calls
 		// when the refreshed estimate crossed the threshold. Run already checked
@@ -1185,9 +1207,10 @@ func (a *Agent) runReActLoop(
 		compacted := (turn > 0 || switched) && a.maybeAutoCompact(ctx)
 		if compacted {
 			sys = a.buildSystemPromptParts(mode, activeSkills, toolDefs)
-			messages = a.buildMessages(sys.Content)
+			messages = a.buildTurnMessages(sys)
 			messages = restoreRecoveries(messages, standing)
-			turnCtx = a.buildTurnContext(sys, ctx)
+			runtimeContext = a.buildTurnRuntimeContext(sys, ctx)
+			turnCtx = runtimeContext.legacy
 			// The rebuilt estimate above was taken without the block; the call
 			// below sends it, so the accounting has to see it too.
 			contextStart = latency.clock()
@@ -1333,6 +1356,9 @@ func (a *Agent) runReActLoop(
 		// request replays them byte for byte.
 		projectionStart := latency.clock()
 		sendMessages := withTurnContext(withToolImages(withToolRules(a.codexProjection(ctx, cacheDiag, transport, messages, callID)), a.acceptedModelReadsImages(transport.model), a.loadToolImage), turnCtx)
+		if strings.TrimSpace(turnCtx) != "" {
+			sendMessages[len(sendMessages)-1].Runtime = &llm.RuntimeContext{Instructions: runtimeContext.instructions, UserData: runtimeContext.userData}
+		}
 		latency.projected(projectionStart)
 		pairingStart := latency.clock()
 		// Repair only the outbound projection. The persisted transcript remains
@@ -1425,7 +1451,13 @@ func (a *Agent) runReActLoop(
 		}
 		var cacheCall *llm.CodexCacheCall
 		if observeCache {
-			providerCtx, cacheCall = cacheDiag.Begin(providerCtx, callID, turn, cacheRoute, callReason == "step" && !compacted)
+			normalStep := callReason == "step" || callReason == "queued_followup"
+			providerCtx, cacheCall = cacheDiag.Begin(providerCtx, callID, turn, cacheRoute, normalStep && !compacted)
+		} else {
+			cacheDiag.BreakSequence("route_not_observed")
+		}
+		if st := sessionStatePtr(a.state); st != nil {
+			providerCtx = llm.WithModelRequestDispatch(providerCtx, st.HTTPModelTurnRecorder(ctx))
 		}
 		response, streamErr = transport.provider.Stream(providerCtx, sendMessages, toolDefs, func(chunk llm.StreamChunk) {
 			if streamCtx.Err() != nil {
@@ -1591,6 +1623,11 @@ func (a *Agent) runReActLoop(
 				discardedIDs[id] = true // also reserve ids in sessions without a bundle
 				a.finishToolCall(callSessionDir, sessionID, llm.ToolCall{ID: id, Name: name}, "not run: invalid streamed tool call in this batch", nil, "failed")
 			}
+		} else if llm.IsResponsesProtocolError(streamErr) {
+			for id, name := range announced {
+				discardedIDs[id] = true
+				a.finishToolCall(callSessionDir, sessionID, llm.ToolCall{ID: id, Name: name}, "not run: provider returned inconsistent terminal output", nil, "failed")
+			}
 		} else if streamErr != nil {
 			status := "failed"
 			if streamCtx.Err() != nil {
@@ -1606,6 +1643,7 @@ func (a *Agent) runReActLoop(
 				})
 			}
 		}
+		streamSucceeded := streamErr == nil && streamCtx.Err() == nil
 		stopFirstTokenTimer()
 		streamCancel()
 		// Settle even an interrupted call before retries, tools or permission
@@ -1616,7 +1654,7 @@ func (a *Agent) runReActLoop(
 		}
 		a.progress.finishCall(outputTokens)
 		attemptsAfter := retryAllowance.Snapshot()
-		cacheCall.Finish(streamErr == nil && attemptsAfter.Attempts-attemptsBefore.Attempts <= 1)
+		cacheCall.Finish(streamSucceeded && attemptsAfter.Attempts-attemptsBefore.Attempts <= 1)
 		a.logLLMCall(ctx, latency, callStart, firstChunkAt, chunkCount, response, streamErr, callReason, llm.RetrySnapshot{
 			Attempts:         attemptsAfter.Attempts - attemptsBefore.Attempts,
 			TransportRetries: attemptsAfter.TransportRetries - attemptsBefore.TransportRetries,
@@ -1635,7 +1673,7 @@ func (a *Agent) runReActLoop(
 				return string(acp.StopReasonRefused), loopAbortError(loopAbort)
 			}
 			loopNudges++
-			messages = a.buildMessages(sys.Content)
+			messages = a.buildTurnMessages(sys)
 			nudge := streamLoopNudge
 			if loopAbort == loopAbortReasoning {
 				nudge = reasoningLoopNudge
@@ -1808,8 +1846,8 @@ func (a *Agent) runReActLoop(
 				retryAllowance = nil
 				continue
 			}
-			// A mid-generation truncation, or a stall the idle guard cut,
-			// keeps its partial answer like a user stop: the user already
+			// A cut, stall or invalid terminal response keeps its partial
+			// answer like a user stop: the user already
 			// watched the text stream in, so it must survive in the
 			// transcript next to the honest error below.
 			if llm.IsToolSchemaLimit(streamErr) && response == nil {
@@ -1818,7 +1856,7 @@ func (a *Agent) runReActLoop(
 				// caller already saw, so preserve them independently of the SDK.
 				response = &llm.Response{Content: answerBuf.String(), Reasoning: reasoningBuf.String()}
 			}
-			if (errors.Is(streamErr, context.Canceled) || llm.IsStreamTruncated(streamErr) || llm.IsStreamStalled(streamErr) || llm.IsToolSchemaLimit(streamErr)) && response != nil {
+			if (errors.Is(streamErr, context.Canceled) || llm.IsStreamTruncated(streamErr) || llm.IsStreamStalled(streamErr) || llm.IsResponsesProtocolError(streamErr) || llm.IsToolSchemaLimit(streamErr)) && response != nil {
 				reasonTrim := strings.TrimSpace(reasoningBuf.String())
 				hasText := strings.TrimSpace(response.Content) != ""
 				hasTools := len(response.ToolCalls) > 0
@@ -1901,7 +1939,7 @@ func (a *Agent) runReActLoop(
 					if a.recoverFromContextOverflow(ctx, streamErr, estimateAtSend) {
 						overflowCompacted = true
 						sys = a.buildSystemPromptParts(mode, activeSkills, toolDefs)
-						messages = restoreRecoveries(a.buildMessages(sys.Content), standing)
+						messages = restoreRecoveries(a.buildTurnMessages(sys), standing)
 						nextCallReason = "context_overflow_recovery"
 						retryAllowance = nil
 						continue
@@ -2069,12 +2107,17 @@ func (a *Agent) runReActLoop(
 
 		// Append assistant message to history.
 		reasonStore, reasonSig := reasoningForStorage(reasonTrim, reasoningBuf.String(), response)
+		replay := response.ResponsesReplay
+		if ctx.Err() != nil || a.state.IsUserCancelledTurn() {
+			replay = nil
+		}
 		assistantMsg := llm.Message{
 			Role:                llm.RoleAssistant,
 			Content:             response.Content,
 			ImageParts:          generatedParts,
 			Reasoning:           reasonStore,
 			ReasoningSignature:  reasonSig,
+			ResponsesReplay:     replay,
 			ToolCalls:           response.ToolCalls,
 			ReasoningDurationMs: reasoningMs,
 			ReasoningTokens:     response.ReasoningTokens,
@@ -2320,7 +2363,7 @@ func (a *Agent) runReActLoop(
 		// from the transcript rather than dropped.
 		if toolEnv.ContextCompacted {
 			toolEnv.ContextCompacted = false
-			messages = a.buildMessages(sys.Content)
+			messages = a.buildTurnMessages(sys)
 			turnCtx = a.buildTurnContext(sys, ctx)
 			a.refreshContextBreakdown(sys, turnCtx)
 		}
@@ -2328,7 +2371,7 @@ func (a *Agent) runReActLoop(
 			activeSkills = FilterSkillsForContext(a.state.GetSkills(), contextFiles)
 			toolDefs = a.currentToolDefinitions(mode)
 			sys = a.buildSystemPromptParts(mode, activeSkills, toolDefs)
-			messages = a.buildMessages(sys.Content)
+			messages = a.buildTurnMessages(sys)
 			turnCtx = a.buildTurnContext(sys, ctx)
 			a.refreshContextBreakdown(sys, turnCtx)
 			toolEnv.WorkspaceChanged = false
@@ -2344,7 +2387,7 @@ func (a *Agent) runReActLoop(
 			if !sameToolNames(defs, toolDefs) {
 				sys = a.buildSystemPromptParts(mode, activeSkills, defs)
 				if len(messages) > 0 && messages[0].Role == llm.RoleSystem {
-					messages[0].Content = sys.Content
+					messages[0] = sys.message()
 				}
 			}
 			toolDefs = defs
@@ -3024,6 +3067,13 @@ func (a *Agent) executeToolCall(ctx context.Context, tc llm.ToolCall, env *tools
 			}
 			defer func() { env.RecordFileObservation = previous }()
 		}
+		if tc.Name == tools.ToolRunEvals {
+			// Extension grants do not delegate the session's tool set.
+			if stack, _ := ctx.Value(extensionToolCallStackKey{}).([]string); len(stack) == 0 {
+				env.RunEvals = a.evalRunner(mode, env)
+				defer func() { env.RunEvals = nil }()
+			}
+		}
 		result, execErr = a.registry.Execute(ctx, tc.Name, tc.InputJSON, env)
 		answered()
 		if tc.Name == "question" {
@@ -3275,6 +3325,16 @@ func (a *Agent) callMCPTool(ctx context.Context, serverName, toolName, argsJSON 
 func (a *Agent) currentToolDefinitions(mode string) []llm.ToolDefinition {
 	ts := a.activeToolset()
 	defs := filterToolDefsByToolset(a.sessionToolDefinitions(mode), ts)
+	if st := sessionStatePtr(a.state); st != nil && st.ReadOnlyWorkspaceGroup() {
+		restriction := st.GetTurnRestriction()
+		filtered := defs[:0]
+		for _, def := range defs {
+			if restriction.Allows(def.Name) {
+				filtered = append(filtered, def)
+			}
+		}
+		return filtered
+	}
 	if toolsetAllows(ts, session.SubagentPeersToolName) {
 		return defs
 	}
@@ -3369,6 +3429,12 @@ func (a *Agent) inheritableToolDefinitions(mode string) []llm.ToolDefinition {
 		defs = filtered
 	}
 	return defs
+}
+
+func (a *Agent) buildTurnMessages(sys *systemPromptBuild) []llm.Message {
+	msgs := a.buildMessages(sys.Content)
+	msgs[0].DynamicSystem = sys.DynamicSystem
+	return msgs
 }
 
 // buildMessages constructs the message slice to send to the LLM.
@@ -3583,7 +3649,7 @@ func typedText(blocks []acp.ContentBlock) string {
 // stays in the history.
 func repliesNothing(m llm.Message) bool {
 	return m.Role == llm.RoleAssistant && strings.TrimSpace(m.Content) == "" &&
-		len(m.ToolCalls) == 0 && m.ReasoningSignature == ""
+		len(m.ToolCalls) == 0 && m.ReasoningSignature == "" && m.ResponsesReplay == nil
 }
 
 func isLLMHistoryMessage(m llm.Message) bool {
@@ -3605,6 +3671,9 @@ func (a *Agent) sendPlan(sessionID string, entries []acp.PlanEntry) error {
 // When the provider signs the reasoning (Anthropic extended thinking), the exact unmodified text
 // must be stored so the signature validates on replay; otherwise the trimmed text is used for display.
 func reasoningForStorage(trimmed, exact string, response *llm.Response) (text, signature string) {
+	if response != nil && response.ResponsesReplay != nil {
+		return response.Reasoning, ""
+	}
 	if response != nil && response.ReasoningSignature != "" {
 		return exact, response.ReasoningSignature
 	}
@@ -3910,6 +3979,7 @@ func (a *Agent) llmProviderInput(rm *config.ResolvedLLM) llm.ProviderInput {
 		KimiIdentity:  rm.KimiIdentity,
 		Model:         rm.Model,
 		KimiMetadata:  rm.KimiMetadata,
+		Responses:     rm.Responses,
 		APIKey:        rm.APIKey,
 		BaseURL:       rm.BaseURL,
 		UserAgent:     rm.UserAgent,

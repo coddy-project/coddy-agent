@@ -8,6 +8,7 @@ Feature: Code highlighting follows the UI theme
 
     Examples:
       | theme          |
+      | coddy-system   |
       | dark           |
       | light          |
       | midnight       |

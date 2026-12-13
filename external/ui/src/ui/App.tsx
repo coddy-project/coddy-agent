@@ -34,6 +34,10 @@ import type { QueuedMessage, QueueMode } from "./chat/Composer";
 import { normalizeClipboardImageFile } from "./chat/clipboardImageFile";
 import { fileFromDataUrl } from "./chat/dataUrlFile";
 import {
+  compactionSettingsFromConfig,
+  DEFAULT_COMPACT_THRESHOLD_PERCENT,
+} from "./chat/compactionSettings";
+import {
   contextUsagePercent,
   withContextUsedTokens,
 } from "./chat/contextUsage";
@@ -163,6 +167,8 @@ import {
   type WorkspaceBranchFetch,
   type WorkspaceContext,
 } from "./chat/workspaceContext";
+import { WorkspaceGroupControl } from "./chat/WorkspaceGroupControl";
+import type { WorkspaceGroup } from "./chat/workspaceGroup";
 import { setHostShell } from "./chat/hostShell";
 import { NavRail } from "./nav/NavRail";
 const StatisticsView = lazy(() => import("./statistics/StatisticsView"));
@@ -335,6 +341,8 @@ import {
   writeLastWorkspaceDir,
   writeWorktreePref,
 } from "./chat/workspaceCookies";
+import { resolveHomeWorkspace } from "./chat/homeWorkspace";
+import { reconcileWorkspaceRecents } from "./chat/workspaceRecents";
 import { onOpenWorkspaceFile } from "./files/fileBus";
 import { relativeFilePath } from "./files/api";
 import { useRightDock, useRightDockEscape } from "./components/useRightDock";
@@ -675,7 +683,11 @@ export function App() {
     homePath: string;
     ctx: WorkspaceContext;
   } | null>(null);
-  const workspaceCtx = workspaceSnapshot?.ctx ?? null;
+  // Never offer a previous chat's worktree while home is loading.
+  const workspaceCtx =
+    !sessionId && workspaceSnapshot?.sid
+      ? null
+      : (workspaceSnapshot?.ctx ?? null);
   // The worktree checkbox is this browser's choice for every folder (cookie).
   const [worktreePref, setWorktreePref] = useState(() => readWorktreePref());
   const [desktopWorkspaceHandoff, setDesktopWorkspaceHandoff] = useState(() =>
@@ -694,11 +706,17 @@ export function App() {
   // what a new chat lists and highlights (skills, mentions, subagents) follows
   // the pick at once, never a preview answer that may still be in flight.
   const [pendingWorkspacePath, setPendingWorkspacePath] = useState("");
+  const [pendingGroup, setPendingGroup] = useState<{
+    path: string;
+    group: WorkspaceGroup;
+  } | null>(null);
+  const explicitWorkspaceRef = useRef(false);
   const setPendingWorkspace = useCallback(
     (
       next: { path?: string; branch?: string; worktree?: boolean } | null,
       manual = false,
     ) => {
+      explicitWorkspaceRef.current = manual;
       publishWorkspaceToDesktop(next?.path ?? "", manual);
       pendingWorkspaceRef.current = next;
       setPendingWorkspacePath(next?.path ?? "");
@@ -709,6 +727,12 @@ export function App() {
   // applies, so a slow preview of a folder picked earlier never paints over
   // the folder picked after it.
   const workspaceCtxGenRef = useRef(0);
+  // The first send can open its session before the home preview answers.
+  // Keep the lookup independent of the ticket that guards painting the plate.
+  const homeLookupRef = useRef<{
+    path: string;
+    result: ReturnType<typeof resolveHomeWorkspace>;
+  } | null>(null);
   // Counts the folder and branch picks. The branch list stays pickable while
   // its fetch runs, and a pick made meanwhile is newer than the context the
   // fetch read (refreshWorkspaceBranches).
@@ -738,7 +762,7 @@ export function App() {
   const [compactionSettings, setCompactionSettings] = useState({
     enabled: true,
     autoEnabled: true,
-    threshold: 80,
+    threshold: DEFAULT_COMPACT_THRESHOLD_PERCENT,
   });
   // A provider listing can arrive after /v1/models returned its fallback.
   // Keep the live window per session, scoped to its model and config version;
@@ -1668,8 +1692,7 @@ export function App() {
         readSessionPref(SESSION_PREF_COOKIES.status, isSessionArchiveFilter) ??
         DEFAULT_ARCHIVE_FILTER,
     );
-  // The listing opens on the project the operator is working in; the filter
-  // menu takes it back to every project, and that answer survives a reload.
+  // A History filter never selects a group for the next conversation.
   const [sessionsProjectFilter, setSessionsProjectFilter] =
     useState<SessionProjectFilter>(
       () =>
@@ -2482,34 +2505,23 @@ export function App() {
    * the start screen stays the choice over the folder's own.
    */
   const refreshHomeWorkspace = useCallback(async () => {
-    const path = pendingWorkspaceRef.current?.path;
-    if (!path) {
-      await refreshWorkspaceContext("");
-      return;
-    }
+    const requested = pendingWorkspaceRef.current?.path ?? "";
     const gen = ++workspaceCtxGenRef.current;
+    const result = resolveHomeWorkspace(
+      requested,
+      explicitWorkspaceRef.current,
+    );
+    homeLookupRef.current = { path: requested, result };
     try {
-      const res = await fetch(
-        "/coddy/workspace/context?path=" + encodeURIComponent(path),
-      );
-      if (gen !== workspaceCtxGenRef.current) {
-        return;
-      }
-      if (res.status === 400) {
-        // The folder is gone: forget it and fall back to the server's default.
-        if (readLastWorkspaceDir() === path) {
-          writeLastWorkspaceDir("");
+      const { path, ctx, source, missing } = await result;
+      if (gen !== workspaceCtxGenRef.current || !isAppEnvironment()) return;
+      if (!requested || missing) setHostShell(source.shell);
+      reconcileWorkspaceRecents(source);
+      if (path !== requested) {
+        if (requested && readLastWorkspaceDir() === requested) {
+          writeLastWorkspaceDir(missing ? "" : path);
         }
-        setPendingWorkspace(null);
-        await refreshWorkspaceContext("");
-        return;
-      }
-      if (!res.ok) {
-        return;
-      }
-      const ctx = (await res.json()) as WorkspaceContext;
-      if (gen !== workspaceCtxGenRef.current) {
-        return;
+        setPendingWorkspace(path ? { path } : null);
       }
       const picked = pendingWorkspaceRef.current;
       setWorkspaceSnapshot({
@@ -2526,7 +2538,7 @@ export function App() {
     } catch {
       // ignore: the plate keeps the context it has
     }
-  }, [refreshWorkspaceContext]);
+  }, [isAppEnvironment, setPendingWorkspace]);
 
   // A desktop tab opens on its fallback at once. The shell's authoritative
   // answer arrives in place, without reloading the composer or losing its
@@ -2664,7 +2676,8 @@ export function App() {
       return;
     }
     setPendingWorkspace(null);
-    void refreshWorkspaceContext(sessionId);
+    if (sessionId) void refreshWorkspaceContext(sessionId);
+    else void refreshHomeWorkspace();
   }, [
     sessionId,
     refreshWorkspaceContext,
@@ -2754,10 +2767,17 @@ export function App() {
         desktopWorkspaceWaitRef.current?.finish();
       }
       if (payload.path) {
+        const path = payload.path;
+        setPendingGroup((previous) =>
+          previous?.path === path ? previous : null,
+        );
+        homeLookupRef.current = null;
         writeLastWorkspaceDir(payload.path);
       }
       setPendingWorkspace(
-        { ...(pendingWorkspaceRef.current || {}), ...payload },
+        payload.path
+          ? payload
+          : { ...(pendingWorkspaceRef.current || {}), ...payload },
         manualWorkspace,
       );
       if (payload.path) {
@@ -2769,6 +2789,7 @@ export function App() {
           if (res.ok) {
             const ctx = (await res.json()) as WorkspaceContext;
             if (gen === workspaceCtxGenRef.current) {
+              if (isAppEnvironment()) reconcileWorkspaceRecents(ctx);
               setWorkspaceSnapshot({ sid, homePath: payload.path, ctx });
             }
           }
@@ -2776,6 +2797,7 @@ export function App() {
           // ignore
         }
       } else if (payload.branch) {
+        workspaceCtxGenRef.current += 1;
         const nextBranch = payload.branch;
         setWorkspaceSnapshot((prev) =>
           prev
@@ -2822,10 +2844,26 @@ export function App() {
   // (issue #357). The pick is cleared once the session holds it, so the folder
   // the chat is scoped to never falls back to a stale preview in between, and
   // kept when it did not take, for the start screen the send returns to.
-  async function applyPendingWorkspace(sid: string): Promise<string | null> {
-    const pending = pendingWorkspaceRef.current;
-    if (!pending || (!pending.path && !pending.branch)) {
-      setPendingWorkspace(null);
+  async function applyPendingWorkspace(
+    sid: string,
+    pick: typeof pendingWorkspaceRef.current,
+    lookup: typeof homeLookupRef.current,
+    group: WorkspaceGroup | undefined,
+  ): Promise<string | null> {
+    let pending = pick;
+    if (lookup && !pick?.branch && lookup.path === (pick?.path ?? "")) {
+      try {
+        // Retry a failed preview once, without falling through to an unknown folder.
+        const { path } = await lookup.result.catch(() =>
+          resolveHomeWorkspace(lookup.path, false),
+        );
+        pending = path ? { path } : null;
+      } catch (err) {
+        return errorDetail(err) || t("app.workspacePrepareFailedUnknown");
+      }
+    }
+    if (!group && !pending?.path && !pending?.branch) {
+      if (pendingWorkspaceRef.current === pick) setPendingWorkspace(null);
       return null;
     }
     const base = { "Content-Type": "application/json", [HDR]: sid };
@@ -2856,7 +2894,7 @@ export function App() {
         }
         return null;
       };
-      if (pending.path) {
+      if (pending?.path) {
         const failed = await applied(
           await fetch(`/coddy/sessions/${encodeURIComponent(sid)}/workspace`, {
             method: "POST",
@@ -2866,7 +2904,7 @@ export function App() {
         );
         if (failed) return failed;
       }
-      if (pending.branch) {
+      if (pending?.branch) {
         const failed = await applied(
           await fetch(`/coddy/sessions/${encodeURIComponent(sid)}/workspace`, {
             method: "POST",
@@ -2879,7 +2917,17 @@ export function App() {
         );
         if (failed) return failed;
       }
-      setPendingWorkspace(null);
+      if (group) {
+        const failed = await applied(
+          await fetch(`/coddy/sessions/${encodeURIComponent(sid)}/workspace`, {
+            method: "POST",
+            headers: base,
+            body: JSON.stringify({ group }),
+          }),
+        );
+        if (failed) return failed;
+      }
+      if (pendingWorkspaceRef.current === pick) setPendingWorkspace(null);
       return null;
     } catch (err) {
       return errorDetail(err) || t("app.workspacePrepareFailedUnknown");
@@ -3978,12 +4026,7 @@ export function App() {
         const compaction = res.data.compaction as
           | Record<string, unknown>
           | undefined;
-        const threshold = Number(compaction?.threshold_percent);
-        setCompactionSettings({
-          enabled: compaction?.enable !== false,
-          autoEnabled: compaction?.auto_enable !== false,
-          threshold: threshold >= 1 && threshold <= 100 ? threshold : 80,
-        });
+        setCompactionSettings(compactionSettingsFromConfig(compaction));
       }
     })();
   }, [headers, configEpoch]);
@@ -4978,6 +5021,7 @@ export function App() {
    * creates the session with whatever the selectors show.
    */
   function resetNewChatSettings() {
+    setPendingGroup(null);
     // Drop any stashed session selection so its restore effect cannot reapply
     // the old session's model over the new chat default.
     setOpenSessionSelection(null);
@@ -6272,9 +6316,17 @@ export function App() {
         await desktopWorkspaceWait.done;
       }
 
-      // A first send of attachments alone has no text to name the chat by.
-      let naming: TitleSuggestHandle | null = null;
-      if (isNewChatFirstSend && sessionIdWhenKnown && text.trim()) {
+      const firstPick = pendingWorkspaceRef.current;
+      const firstLookup = explicitWorkspaceRef.current
+        ? null
+        : homeLookupRef.current;
+
+      const firstGroup =
+        pendingGroup?.path === chatWorkspace ? pendingGroup.group : undefined;
+      const beginNaming = (): TitleSuggestHandle | null => {
+        // A first send of attachments alone has no text to name the chat by.
+        if (!isNewChatFirstSend || !sessionIdWhenKnown || !text.trim())
+          return null;
         const namingFolder = chatWorkspace;
         setNamingSessionIds((prev) => new Set(prev).add(sid));
         // The chat is in History from its first send, under a placeholder
@@ -6292,7 +6344,7 @@ export function App() {
               ],
         );
         const suggestionOrder = ++titleOrderRef.current;
-        naming = startSuggestSessionTitle({
+        return startSuggestSessionTitle({
           userText: text,
           model: (() => {
             const typed = sessionScopedModelCommand(text);
@@ -6344,7 +6396,9 @@ export function App() {
             clearDescribePreview(latestPreviewSid, suggestionOrder);
           },
         });
-      }
+      };
+      // Describe also receives the prompt text. A rejected group must not send it.
+      const naming = firstGroup ? null : beginNaming();
 
       const hdrs = sid ? { [HDR]: sid } : {};
       const userItem: TranscriptItem = {
@@ -6415,7 +6469,12 @@ export function App() {
         setPermissionMode(startPermissionMode);
         // The folder and the branch picked on the start screen: a send whose
         // workspace did not take is not sent into another one (below).
-        const workspaceFailed = await applyPendingWorkspace(sid);
+        const workspaceFailed = await applyPendingWorkspace(
+          sid,
+          firstPick,
+          firstLookup,
+          firstGroup,
+        );
         if (workspaceFailed) {
           // A retry from a chat created without its workspace would go into
           // another one: the start screen comes back with the picks still
@@ -6448,6 +6507,10 @@ export function App() {
           completedNormally = true;
           return;
         }
+        if (firstGroup) beginNaming();
+        setPendingGroup((current) =>
+          current === pendingGroup ? null : current,
+        );
       }
 
       const reqBody: Record<string, unknown> = {
@@ -8372,7 +8435,6 @@ export function App() {
       setSessionsArchiveFilter(value);
       writeSessionPref(SESSION_PREF_COOKIES.status, value);
     },
-    projectPath: chatWorkspace,
     projectFilter: sessionsProjectFilter,
     onProjectFilterChange: (value: SessionProjectFilter) => {
       setSessionsProjectFilter(value);
@@ -9209,6 +9271,24 @@ export function App() {
             backgroundTasksOpen={tasksPanelOpen}
             onCloseBackgroundTasks={closeTasksDrawer}
             workspaceCtx={workspaceCtx}
+            workspaceGroupControl={
+              !sessionId && chatWorkspace && workspaceCtx ? (
+                <WorkspaceGroupControl
+                  key={chatWorkspace}
+                  path={chatWorkspace}
+                  group={
+                    pendingGroup?.path === chatWorkspace
+                      ? pendingGroup.group
+                      : null
+                  }
+                  onChange={(group) =>
+                    setPendingGroup(
+                      group ? { path: chatWorkspace, group } : null,
+                    )
+                  }
+                />
+              ) : null
+            }
             chatWorkspacePath={chatWorkspace}
             worktreePref={worktreePref}
             workspaceLocked={items.length > 0}

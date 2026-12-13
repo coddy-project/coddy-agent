@@ -323,7 +323,7 @@ func parseLimitResetDelay(err error) (time.Duration, bool) {
 	if err == nil {
 		return 0, false
 	}
-	m := limitResetRE.FindStringSubmatch(err.Error())
+	m := limitResetRE.FindStringSubmatch(responsesErrorDiagnostic(err))
 	if len(m) != 2 {
 		return 0, false
 	}
@@ -347,7 +347,7 @@ func parseRetryInDelay(err error) (time.Duration, bool) {
 	if err == nil {
 		return 0, false
 	}
-	m := retryInRE.FindStringSubmatch(err.Error())
+	m := retryInRE.FindStringSubmatch(responsesErrorDiagnostic(err))
 	if len(m) != 2 {
 		return 0, false
 	}
@@ -380,7 +380,7 @@ func parseResetInDelay(err error) (time.Duration, bool) {
 	if err == nil {
 		return 0, false
 	}
-	m := resetInRE.FindStringSubmatch(err.Error())
+	m := resetInRE.FindStringSubmatch(responsesErrorDiagnostic(err))
 	if len(m) != 2 {
 		return 0, false
 	}

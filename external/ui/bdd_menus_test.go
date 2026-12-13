@@ -12,6 +12,9 @@ import (
 // the Vitest test that opens one and checks where it went.
 func TestWebUIMenusFeature(t *testing.T) {
 	steps := []struct{ step, file, name string }{
+		{`^slash arrows reveal skills and commands inside the menu without moving focus$`,
+			"src/ui/chat/Composer.test.tsx",
+			"slash arrows reveal skills and commands inside the menu without moving focus"},
 		{`^Send clicked while the slash menu is open closes the menu$`,
 			"src/ui/chat/Composer.test.tsx",
 			"Send clicked while the slash menu is open closes the menu"},

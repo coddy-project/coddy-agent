@@ -31,6 +31,7 @@ import (
 // AgentRunner is a function that runs the ReAct loop for a prompt turn.
 // It is provided at Manager construction time to avoid circular imports.
 // sender is used for session updates and permission prompts (ACP server or HTTP bridge).
+// The runner uses State.HTTPModelTurnRecorder to record dispatch of a main model request.
 type AgentRunner func(ctx context.Context, state *State, prompt []acp.ContentBlock, sender acp.UpdateSender) (string, error)
 
 // Manager handles all active sessions and implements acp.Handler.
@@ -50,8 +51,9 @@ type Manager struct {
 	goalChainRetry goalChainRetry
 	log            *slog.Logger
 	// defaultCWD is used when session/new passes an empty cwd (from CLI default or os.Getwd).
-	defaultCWD string
-	store      *FileStore
+	defaultCWD    string
+	store         *FileStore
+	consoleFiling consoleFilingWorkers
 
 	// mentionSessions keeps the session listing "@session:" completion reads
 	// (mention_search.go).
@@ -80,6 +82,7 @@ type Manager struct {
 	// deferNewBundle leaves a new session's bundle off the disk until its
 	// first prompt (SetDeferNewSessionBundle); the console sets it.
 	deferNewBundle atomic.Bool
+	useSavedGroup  atomic.Bool
 	// mcpConnectTimeout overrides defaultMCPConnectTimeout; tests shorten it.
 	mcpConnectTimeout time.Duration
 	// mcpPool shares the configured MCP servers between the sessions of the
@@ -647,7 +650,7 @@ func (m *Manager) ReloadConfigForSession(ctx context.Context, st *State) (*confi
 		m.supersedeBackgroundMCP(st)
 		st.takeDeferredConfiguredMCP()
 		st.resetMCPNoAnswer()
-		results, held := m.dialConfigured(ctx, next, st.GetCWD())
+		results, held := m.dialSessionConfigured(ctx, next, st)
 		nextGlobal = connectedClients(results)
 		warnings = append(warnings, dialWarnings(results, held)...)
 		if ctx.Err() == nil {
@@ -873,6 +876,10 @@ func (m *Manager) newSession(ctx context.Context, params acp.SessionNewParams, p
 		return nil, fmt.Errorf("session/new: %w", err)
 	}
 
+	group, err := m.newWorkspaceGroup(cwd)
+	if err != nil {
+		return nil, fmt.Errorf("session/new: %w", err)
+	}
 	// A console's session is written with its first prompt (issue #357): one
 	// started and closed without a prompt leaves nothing on disk. Until then
 	// it runs as a session without a store, which every path already knows.
@@ -889,9 +896,11 @@ func (m *Manager) newSession(ctx context.Context, params acp.SessionNewParams, p
 	if err != nil {
 		return nil, err
 	}
+	state.filingFresh = true
 	// The extra workspace roots a client names on session/new are the
 	// session's from the start; a request that names none has none.
 	state.SetAdditionalDirectoriesWithoutPersist(params.AdditionalDirectories)
+	state.setGroupSnapshot(group)
 	// The client's system-level instructions, kept with the session so a
 	// client that reopens it without resending them keeps them.
 	state.SetACPSystemPromptWithoutPersist(systemPrompt)
@@ -1046,7 +1055,7 @@ func (m *Manager) loadSessionFromDisk(ctx context.Context, params acp.SessionLoa
 	// the running turn's messages landed, so its saves overwrite the history
 	// the live state is still producing.
 	if live := m.getSession(params.SessionID); live != nil {
-		if opts.setExtraRoots && !sameAdditionalDirectories(live.GetAdditionalDirectories(), params.AdditionalDirectories) {
+		if opts.setExtraRoots && !sameAdditionalDirectories(live.AdditionalDirectoriesForPersist(), params.AdditionalDirectories) {
 			live.SetAdditionalDirectories(params.AdditionalDirectories)
 		}
 		applyACPSystemPrompt(live, systemPrompt)
@@ -1147,7 +1156,12 @@ func (m *Manager) loadSessionFromDisk(ctx context.Context, params acp.SessionLoa
 	st.SetTagsWithoutPersist(snap.Meta.Tags)
 	st.SetArchivedWithoutPersist(snap.Meta.Archived, snap.Meta.ArchivedAt)
 	st.SetOriginWithoutPersist(snap.Meta.Origin)
+	st.setHTTPWakeProfile(snap.Meta.HTTPWakeProfile)
 	st.SetPinnedWithoutPersist(snap.Meta.Pinned, snap.Meta.PinnedAt, snap.Meta.PinnedRank)
+	if snap.Meta.WorkspaceGroup != nil && !SameWorkspacePath(cwd, fallback) && persistedCWD == "" && mcp.TrustWorkspace(cwd) != mcp.TrustWorkspace(fallback) {
+		return nil, fmt.Errorf("session/load: workspace group belongs to another project")
+	}
+	st.setGroupSnapshot(snap.Meta.WorkspaceGroup)
 	rootsMoved := false
 	if opts.setExtraRoots {
 		// The request is the complete list, and an omitted one means no extra
@@ -1413,6 +1427,7 @@ func (m *Manager) PreviewHTTPSession(sessionID string) (*State, error) {
 		return nil, err
 	}
 	st := &State{ID: sessionID, CWD: snap.Meta.CWD, SessionDir: snap.Dir, contextWindows: m}
+	st.setGroupSnapshot(snap.Meta.WorkspaceGroup)
 	mode := Mode(snap.Meta.Mode)
 	if !IsValidMode(string(mode)) && !IsExtensionMode(string(mode)) {
 		mode = ModeAgent
@@ -1591,6 +1606,11 @@ func (r *TurnRestriction) Allows(name string) bool {
 // turn lock themselves - streaming ones before committing SSE headers, non-streaming ones
 // before opening a relay for watchers.
 type PromptRunOpts struct {
+	// AutoDescribe opts an interactive console prompt into first-prompt naming.
+	AutoDescribe bool
+	// NonUserPrompt marks an autonomous prompt for request diagnostics. It
+	// does not change settings handling or admission.
+	NonUserPrompt bool
 	// StatisticsSource identifies the surface running this turn, never its content.
 	StatisticsSource string
 	// SkipTurnLock when true means the caller already holds the composer turn lock (e.g. coddy serve SSE).
@@ -1617,6 +1637,11 @@ type PromptRunOpts struct {
 	// another surface on the same session carries a different prefix - which
 	// costs that turn its cached prefix, deliberately.
 	SurfaceSystemPrompt string
+	// SurfaceWorktree requests host-authored worktree guidance for this turn.
+	SurfaceWorktree bool
+	// HTTPWakeProfile, when non-nil, is the profile for later wakes if
+	// the HTTP operator turn reaches the model. A non-nil zero value clears an old profile.
+	HTTPWakeProfile *HTTPWakeProfile
 	// SurfaceTurnContext is what the surface running this turn wants the
 	// model to know that moves from turn to turn: a section of the turn
 	// context block, heading included, which rides after the history on every
@@ -1715,6 +1740,13 @@ func admissionFor(opts *PromptRunOpts) turnAdmission {
 		adm.publishUsage = !opts.SkipUsagePublish && !opts.subagentTurn
 	}
 	return adm
+}
+
+func (opts *PromptRunOpts) httpProfile() *HTTPWakeProfile {
+	if opts == nil || opts.NonUserPrompt || opts.subagentTurn || opts.BackgroundWake != nil || opts.goalKickoff != nil {
+		return nil
+	}
+	return opts.HTTPWakeProfile
 }
 
 // AcquireComposerTurnLock acquires the exclusive per-session turn lock used by agent turns.
@@ -2058,6 +2090,20 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 			}
 		}
 	}
+	if operatorTurn && (opts == nil || !opts.NonUserPrompt) {
+		text := strings.TrimSpace(contentBlocksToPlainText(params.Prompt))
+		if text != "" || len(params.ImageParts) != 0 || filingHasNonTextContent(params.Prompt) {
+			m.startConsoleFiling(state, text, opts != nil && opts.AutoDescribe)
+		}
+	}
+	requestKind := llm.RequestTurnAuxiliary
+	if operatorTurn && (opts == nil || !opts.NonUserPrompt) {
+		requestKind = llm.RequestTurnUser
+	} else if opts != nil && opts.BackgroundWake != nil && !opts.NonUserPrompt && !opts.subagentTurn && !chainKickoff {
+		requestKind = llm.RequestTurnBackgroundWake
+	}
+	turnCtx, finishRequestTurn := llm.WithRequestTurn(turnCtx, requestKind)
+	defer func() { finishRequestTurn() }()
 
 	// What the surface wants the model to know lasts exactly this turn: set
 	// under the turn lock, cleared before it is released, never persisted.
@@ -2072,6 +2118,10 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 	if opts != nil && strings.TrimSpace(opts.SurfaceSystemPrompt) != "" {
 		state.SetSurfaceSystemPrompt(opts.SurfaceSystemPrompt)
 		defer state.SetSurfaceSystemPrompt("")
+	}
+	if opts != nil && opts.SurfaceWorktree {
+		state.SetSurfaceWorktree(true)
+		defer state.SetSurfaceWorktree(false)
 	}
 	if opts != nil && strings.TrimSpace(opts.SurfaceTurnContext) != "" {
 		state.SetSurfaceTurnContext(opts.SurfaceTurnContext)
@@ -2139,7 +2189,7 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 		if err := refuseAskModePlanRun(state, slug); err != nil {
 			return nil, err
 		}
-		return m.runPlanAdmitted(turnCtx, params.SessionID, slug, state, sender)
+		return m.runPlanAdmitted(turnCtx, params.SessionID, slug, state, sender, opts.httpProfile())
 	}
 
 	if len(params.ImageParts) > 0 {
@@ -2166,7 +2216,7 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 	}
 	if sd := strings.TrimSpace(state.GetPersistedSessionDir()); sd != "" && !subagentTurn && !chainKickoff && planMentionRuns && !restricted {
 		if mentionSlug := ExtractRunPlanSlugFromPromptText(contentBlocksToPlainText(hydrated)); mentionSlug != "" {
-			return m.runPlanAdmitted(turnCtx, params.SessionID, mentionSlug, state, sender)
+			return m.runPlanAdmitted(turnCtx, params.SessionID, mentionSlug, state, sender, opts.httpProfile())
 		}
 	}
 	// The "@" references of the prompt are resolved once, here, into
@@ -2249,6 +2299,10 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 			break
 		}
 		queueBudget.runs++
+		if queued[0].Mode == QueueModeAfterTurn {
+			finishRequestTurn()
+			turnCtx, finishRequestTurn = llm.WithRequestTurn(turnCtx, llm.RequestTurnUser)
+		}
 		var images []llm.ImagePart
 		for _, q := range queued {
 			for _, p := range q.ImageParts {
@@ -2583,7 +2637,7 @@ var mcpStartTimeout = mcpReloadTimeout
 func (m *Manager) startConfiguredMCPServers(ctx context.Context, state *State) {
 	dialCtx, cancel := context.WithTimeout(ctx, mcpStartTimeout)
 	defer cancel()
-	results, _ := m.dialConfigured(dialCtx, m.activeCfg(), state.GetCWD())
+	results, _ := m.dialSessionConfigured(dialCtx, m.activeCfg(), state)
 	for _, r := range results {
 		name := r.Target.Server.Config.Name
 		if r.CutShort {
@@ -2783,7 +2837,7 @@ func (m *Manager) applyConfiguredMCPReload(ctx context.Context, st *State) bool 
 	// what it would install belongs to the configuration being replaced.
 	m.supersedeBackgroundMCP(st)
 	st.resetMCPNoAnswer()
-	results, _ := m.dialConfigured(ctx, m.activeCfg(), st.GetCWD())
+	results, _ := m.dialSessionConfigured(ctx, m.activeCfg(), st)
 	clients := connectedClients(results)
 	if err := ctx.Err(); err != nil {
 		for _, client := range clients {
@@ -2879,7 +2933,7 @@ func (m *Manager) reconcileConfiguredMCPServer(ctx context.Context, st *State, g
 			break
 		}
 	}
-	enabled := want != nil && !want.Config.Disabled
+	enabled := want != nil && !want.Config.Disabled && allowsProjectServer(st.projectMCPSelection(), *want)
 	wanted := enabled && gate.Evaluate(cwd, *want) == mcp.TrustStateAllowed
 	declared, running := st.configuredMCPClientDeclared(name)
 	stale := running && wanted && declared != "" && declared != mcp.Fingerprint(want.Config)

@@ -16,6 +16,8 @@ Feature: A turn a finished background task started is marked as a wake for the w
     And the woken turn's stream carries the answer "The tests failed with exit 2."
     And the session messages keep the woken turn's first message as a background wake naming the task
     And the session's background tasks say the task woke the agent
+    When the user continues in the web UI
+    Then the model received identical leading web UI instructions for all three turns
 
   Scenario: A permission prompt raised in a woken turn waits for the web UI
     Given a coddy serve HTTP API whose agent is a scripted model that fixes what woke it

@@ -142,7 +142,7 @@ func invokeExtensionSchedule(ctx context.Context, home, cwd string, entry extens
 			if id == "" {
 				return nil, errors.New("sessions.prompt requires a session id outside an active session")
 			}
-			return mgr.HandleSessionPromptWithSender(promptCtx, acp.SessionPromptParams{SessionID: id, Prompt: []acp.ContentBlock{{Type: acp.ContentTypeText, Text: text}}}, extensionSchedulePromptSender{}, &session.PromptRunOpts{})
+			return mgr.HandleSessionPromptWithSender(promptCtx, acp.SessionPromptParams{SessionID: id, Prompt: []acp.ContentBlock{{Type: acp.ContentTypeText, Text: text}}}, extensionSchedulePromptSender{}, &session.PromptRunOpts{NonUserPrompt: true})
 		}
 		host.AnswerPermission = func(id, callID string, data json.RawMessage) error {
 			var result acp.PermissionResult

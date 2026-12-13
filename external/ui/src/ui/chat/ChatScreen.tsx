@@ -251,6 +251,7 @@ export function ChatScreen(props: {
   worktreePref?: boolean;
   /** The workspace is chosen once: locked as soon as the conversation starts. */
   workspaceLocked?: boolean;
+  workspaceGroupControl?: ReactNode;
   onWorkspacePickFolder?: (path: string) => void;
   onWorkspacePickBranch?: (branch: string, worktree: boolean) => void;
   onWorkspaceCreateBranch?: ((name: string) => Promise<void>) | undefined;
@@ -1071,7 +1072,9 @@ export function ChatScreen(props: {
     props.sessionId &&
     props.workspaceLocked &&
     workspaceCtx &&
-    (workspaceCtx.is_git_repo || hasGoal)
+    (workspaceCtx.is_git_repo ||
+      hasGoal ||
+      !!workspaceCtx.group?.folders?.length)
       ? (goalMark: ReactNode) => (
           <WorkspaceBar
             context={workspaceCtx}
@@ -1369,6 +1372,7 @@ export function ChatScreen(props: {
                       workspaceCtx: props.workspaceCtx ?? null,
                       worktreePref: props.worktreePref ?? false,
                       workspaceLocked: props.workspaceLocked ?? false,
+                      workspaceGroupControl: props.workspaceGroupControl,
                       onWorkspacePickFolder: props.onWorkspacePickFolder,
                       onWorkspacePickBranch: props.onWorkspacePickBranch,
                       onWorkspaceCreateBranch: props.onWorkspaceCreateBranch,
@@ -1682,6 +1686,7 @@ export function ChatScreen(props: {
                         workspaceCtx: props.workspaceCtx ?? null,
                         worktreePref: props.worktreePref ?? false,
                         workspaceLocked: props.workspaceLocked ?? false,
+                        workspaceGroupControl: props.workspaceGroupControl,
                         onWorkspacePickFolder: props.onWorkspacePickFolder,
                         onWorkspacePickBranch: props.onWorkspacePickBranch,
                         onWorkspaceCreateBranch: props.onWorkspaceCreateBranch,

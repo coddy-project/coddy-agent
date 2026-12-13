@@ -344,6 +344,57 @@ test("a new chat starts in the folder last picked in this browser, not the chat'
   ).toBe(false);
 });
 
+test("a new chat restores the main checkout instead of a remembered worktree", async () => {
+  history.replaceState(null, "", "/#/s/sess_wt");
+  writeLastWorkspaceDir(LINKED_WORKTREE);
+  headBranch = "master";
+  mountApp();
+  await waitFor(() =>
+    expect(state().textContent).toBe(`sess_wt:${LINKED_WORKTREE}`),
+  );
+  fireEvent.click(screen.getByTestId("new-chat"));
+  await waitFor(() =>
+    expect(state().textContent).toBe(`home:${MAIN_CHECKOUT}`),
+  );
+  expect(state().getAttribute("data-branch")).toBe("master");
+  expect(readLastWorkspaceDir()).toBe(MAIN_CHECKOUT);
+  fireEvent.click(screen.getByTestId("refresh-branches"));
+  await waitFor(() => expect(fetchCalls()).toHaveLength(1));
+  expect(String(fetchCalls()[0]![0])).toContain(
+    encodeURIComponent(MAIN_CHECKOUT),
+  );
+  delete document.body.dataset.refresh;
+});
+
+test("a desktop worktree handoff opens its project without replacing another pick", async () => {
+  writeLastWorkspaceDir(PICKED);
+  history.replaceState(
+    null,
+    "",
+    `/?desktop_workspace=${encodeURIComponent(LINKED_WORKTREE)}#/`,
+  );
+  mountApp();
+  await waitFor(() =>
+    expect(state().textContent).toBe(`home:${MAIN_CHECKOUT}`),
+  );
+  expect(state().getAttribute("data-branch")).toBe("main");
+  expect(readLastWorkspaceDir()).toBe(PICKED);
+});
+
+test("the previous worktree is not shown while the home folder loads", async () => {
+  history.replaceState(null, "", "/#/s/sess_wt");
+  writeLastWorkspaceDir(MAIN_CHECKOUT);
+  mountApp();
+  await waitFor(() =>
+    expect(state().textContent).toBe(`sess_wt:${LINKED_WORKTREE}`),
+  );
+  fireEvent.click(screen.getByTestId("new-chat"));
+  expect(state().textContent).not.toContain(LINKED_WORKTREE);
+  await waitFor(() =>
+    expect(state().textContent).toBe(`home:${MAIN_CHECKOUT}`),
+  );
+});
+
 test("with no folder picked in this browser a new chat starts in the server's default", async () => {
   history.replaceState(null, "", "/#/s/sess_wt");
   mountApp();

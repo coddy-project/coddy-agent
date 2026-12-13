@@ -1,0 +1,281 @@
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
+import { afterEach, expect, test, vi } from "vitest";
+import { WorkspaceGroupControl } from "./WorkspaceGroupControl";
+import { WorkspaceBar } from "./WorkspaceBar";
+
+const path = "/projects/Store.Front";
+const extra = "/projects/api";
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+test("folder browsing starts with safe defaults and storage does not select a group", async () => {
+  const fetchGroup = vi.fn(async (url: string, init?: RequestInit) => {
+    if (url.startsWith("/coddy/workspace/folders?")) {
+      return Response.json({ path: extra, parent: "/projects", folders: [] });
+    }
+    if (init?.method === "PUT")
+      return Response.json(JSON.parse(String(init.body)));
+    return Response.json({ folders: [] });
+  });
+  vi.stubGlobal("fetch", fetchGroup);
+  const onChange = vi.fn();
+  render(
+    <WorkspaceGroupControl path={path} group={null} onChange={onChange} />,
+  );
+  expect(screen.getByTestId("workspace-group-control")).toHaveTextContent(
+    "Project",
+  );
+  fireEvent.click(screen.getByTestId("workspace-group-control"));
+  expect(screen.getByRole("dialog", { name: "Project" })).toBeVisible();
+  for (const name of [
+    "Load saved project",
+    "Save project",
+    "Forget saved project",
+  ]) {
+    const button = screen.getByRole("button", { name });
+    expect(button.querySelector("svg")).not.toBeNull();
+    expect(button.closest("footer")).not.toBeNull();
+    expect(button.textContent).toBe("");
+    expect(
+      button.parentElement?.querySelector('[role="tooltip"]'),
+    ).toHaveTextContent(name);
+  }
+  fireEvent.click(screen.getByRole("button", { name: "Add folder" }));
+  const open = await screen.findByTestId("workspace-modal-open");
+  await waitFor(() => expect(open).not.toBeDisabled());
+  fireEvent.click(open);
+  expect(screen.queryByText(/Primary folder/)).toBeNull();
+  expect(screen.queryByLabelText("Folder name")).toBeNull();
+  expect(screen.getAllByLabelText("Description (optional)")).toHaveLength(1);
+  expect(screen.queryByText("Depends on")).toBeNull();
+  const sections = screen.getAllByRole("button", { name: "Advanced settings" });
+  expect(sections).toHaveLength(2);
+  fireEvent.click(sections[0]!);
+  expect(screen.getByRole("checkbox", { name: "api" })).toBeVisible();
+  expect(screen.queryByLabelText("Folder access")).toBeNull();
+  fireEvent.click(screen.getByRole("checkbox", { name: "api" }));
+  fireEvent.click(sections[0]!);
+  expect(screen.queryByRole("checkbox")).toBeNull();
+  fireEvent.click(sections[1]!);
+  expect(screen.getByRole("checkbox", { name: "Store.Front" })).toBeVisible();
+  expect(screen.queryByText("main")).toBeNull();
+  const access = screen.getByLabelText("Folder access");
+  expect(access).toHaveValue("instructions");
+  expect(screen.getByLabelText("Load instructions")).toHaveValue("on_demand");
+  fireEvent.change(access, { target: { value: "read_only" } });
+  expect(
+    screen.getByText(/whole session uses read-only tools/),
+  ).toBeInTheDocument();
+  expect(
+    screen.queryByLabelText(/Git worktree branch/),
+  ).not.toBeInTheDocument();
+  fireEvent.change(access, { target: { value: "workspace" } });
+  expect(screen.queryByText(/In Accept edits mode/)).toBeNull();
+  fireEvent.change(screen.getByLabelText(/Git worktree branch/), {
+    target: { value: "release" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Save project" }));
+  await screen.findByText("Project saved for this folder.");
+  expect(fetchGroup).toHaveBeenLastCalledWith(
+    `/coddy/workspace/group?path=${encodeURIComponent(path)}`,
+    expect.objectContaining({ method: "PUT" }),
+  );
+  const group = {
+    name: "Store.Front",
+    dependsOn: ["api"],
+    folders: [
+      {
+        name: "api",
+        path: extra,
+        access: "workspace",
+        instructions: "on_demand",
+        branch: "release",
+      },
+    ],
+  };
+  expect(JSON.parse(String(fetchGroup.mock.lastCall?.[1]?.body))).toEqual(
+    group,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Forget saved project" }));
+  await screen.findByText("Saved project removed.");
+  expect(fetchGroup).toHaveBeenLastCalledWith(
+    `/coddy/workspace/group?path=${encodeURIComponent(path)}`,
+    { method: "DELETE" },
+  );
+  expect(onChange).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Use project" }));
+  expect(onChange).toHaveBeenCalledWith(group);
+});
+
+test("the locked workspace plate summarizes the group without an edit button", () => {
+  render(
+    <WorkspaceBar
+      context={{
+        path,
+        name: "Store.Front",
+        is_git_repo: false,
+        is_worktree: false,
+        group: {
+          name: "Product",
+          folders: [
+            {
+              name: "legacy-key",
+              path: extra,
+              access: "read_only",
+              instructions: "off",
+            },
+          ],
+        },
+      }}
+    />,
+  );
+  const summary = screen.getByTestId("workspace-group-summary");
+  expect(summary).toHaveTextContent("Product+1");
+  expect(summary).toHaveAttribute("title", "api (Read-only session)");
+  expect(screen.queryByRole("button")).toBeNull();
+});
+
+const groupWithMcpTools = {
+  name: "Product",
+  folders: [
+    {
+      name: "api",
+      path: extra,
+      access: "workspace",
+      instructions: "on_demand",
+      mcpTools: ["catalog__lookup", "tickets__read"],
+    },
+  ],
+};
+
+async function loadGroupWithMcpTools() {
+  const fetchGroup = vi.fn(async (_url: string, init?: RequestInit) =>
+    Response.json(
+      init?.method === "PUT"
+        ? JSON.parse(String(init.body))
+        : groupWithMcpTools,
+    ),
+  );
+  vi.stubGlobal("fetch", fetchGroup);
+  const onChange = vi.fn();
+  render(
+    <WorkspaceGroupControl path={path} group={null} onChange={onChange} />,
+  );
+  fireEvent.click(screen.getByTestId("workspace-group-control"));
+  fireEvent.click(screen.getByRole("button", { name: "Load saved project" }));
+  await screen.findByDisplayValue("Product");
+  expect(screen.queryByRole("status")).toBeNull();
+  fireEvent.click(
+    screen.getAllByRole("button", { name: "Advanced settings" })[1]!,
+  );
+  return { fetchGroup, onChange };
+}
+
+test("workspace MCP tools survive other edits and save as a list of qualified names", async () => {
+  const { fetchGroup, onChange } = await loadGroupWithMcpTools();
+  const tools = screen.getByLabelText("Delegated MCP tools (optional)");
+  expect(tools).toHaveValue("catalog__lookup, tickets__read");
+  fireEvent.change(screen.getByLabelText("Project name"), {
+    target: { value: "Catalog release" },
+  });
+  expect(tools).toHaveValue("catalog__lookup, tickets__read");
+  fireEvent.change(tools, { target: { value: "catalog__lookup, " } });
+  expect(tools).toHaveValue("catalog__lookup, ");
+  fireEvent.change(tools, {
+    target: { value: "catalog__lookup, unqualified" },
+  });
+  expect(screen.getByRole("button", { name: "Use project" })).toBeDisabled();
+  fireEvent.change(tools, {
+    target: { value: "catalog__lookup,  catalog__describe,  " },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Save project" }));
+  await screen.findByText("Project saved for this folder.");
+  const expected = {
+    ...groupWithMcpTools,
+    name: "Catalog release",
+    folders: [
+      {
+        ...groupWithMcpTools.folders[0],
+        mcpTools: ["catalog__lookup", "catalog__describe"],
+      },
+    ],
+  };
+  expect(JSON.parse(String(fetchGroup.mock.lastCall?.[1]?.body))).toEqual(
+    expected,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Use project" }));
+  expect(onChange).toHaveBeenCalledWith(expected);
+});
+
+test.each(["instructions", "read_only"])(
+  "MCP tools are removed for %s access",
+  async (access) => {
+    const { onChange } = await loadGroupWithMcpTools();
+    fireEvent.change(screen.getByLabelText("Folder access"), {
+      target: { value: access },
+    });
+    expect(
+      screen.queryByLabelText("Delegated MCP tools (optional)"),
+    ).toBeNull();
+    fireEvent.change(screen.getByLabelText("Folder access"), {
+      target: { value: "workspace" },
+    });
+    expect(screen.getByLabelText("Delegated MCP tools (optional)")).toHaveValue(
+      "",
+    );
+    fireEvent.change(screen.getByLabelText("Folder access"), {
+      target: { value: access },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Use project" }));
+    const folder = onChange.mock.lastCall?.[0]?.folders[0];
+    expect(folder).toMatchObject({ access });
+    expect(folder).not.toHaveProperty("mcpTools");
+  },
+);
+
+test("loaded dependencies match folder names regardless of case", () => {
+  const onChange = vi.fn();
+  render(
+    <WorkspaceGroupControl
+      path={path}
+      group={{
+        name: "Product",
+        dependsOn: ["API"],
+        folders: [
+          {
+            path: extra,
+            name: "api",
+            access: "instructions",
+            instructions: "off",
+          },
+        ],
+      }}
+      onChange={onChange}
+    />,
+  );
+  fireEvent.click(screen.getByTestId("workspace-group-control"));
+  fireEvent.click(
+    screen.getAllByRole("button", { name: "Advanced settings" })[0]!,
+  );
+  expect(screen.getByRole("checkbox", { name: "api" })).toBeChecked();
+  fireEvent.click(screen.getByRole("button", { name: "Use project" }));
+  expect(onChange.mock.lastCall?.[0].dependsOn).toEqual(["api"]);
+});
+
+test("a saved draft without folders keeps its name and cannot be applied yet", async () => {
+  vi.stubGlobal("fetch", async () => Response.json({ name: "Next release" }));
+  render(<WorkspaceGroupControl path={path} group={null} onChange={vi.fn()} />);
+  fireEvent.click(screen.getByTestId("workspace-group-control"));
+  fireEvent.click(screen.getByRole("button", { name: "Load saved project" }));
+  await screen.findByDisplayValue("Next release");
+  expect(screen.getByRole("button", { name: "Use project" })).toBeDisabled();
+});

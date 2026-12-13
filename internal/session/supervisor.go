@@ -152,6 +152,7 @@ func (r *goalRun) update(notice string, fn func(*GoalState) bool) bool {
 func (m *Manager) runSupervisedTurn(ctx context.Context, st *State, prompt []acp.ContentBlock, sender acp.UpdateSender, opts *PromptRunOpts) (string, error) {
 	topLevel := st.Subagent() == nil && (opts == nil || !opts.subagentTurn)
 	var first *llm.GoalTurn
+	var autonomousGoal bool
 	if topLevel {
 		if kickoff := opts.takeGoalKickoff(); kickoff != nil {
 			// The first turn of a session a goal chain opened, decided again
@@ -162,7 +163,8 @@ func (m *Manager) runSupervisedTurn(ctx context.Context, st *State, prompt []acp
 				return string(acp.StopReasonEndTurn), nil
 			}
 			first = kickoff.marker
-		} else if cmd, attachments := goalCommandForTurn(ctx, st, prompt); cmd.Kind != GoalCommandNone && !hasQueuedPromptBatch(ctx, st.GetID()) {
+			autonomousGoal = true
+		} else if cmd, attachments, modelAuthored := goalCommandForTurn(ctx, st, prompt); cmd.Kind != GoalCommandNone && !hasQueuedPromptBatch(ctx, st.GetID()) {
 			var notice string
 			var err error
 			prompt, first, notice, err = m.applyGoalCommand(st, cmd, attachments, opts)
@@ -176,10 +178,25 @@ func (m *Manager) runSupervisedTurn(ctx context.Context, st *State, prompt []acp
 				m.answerGoalCommand(st, sender, notice)
 				return string(acp.StopReasonEndTurn), nil
 			}
+			if modelAuthored {
+				autonomousGoal = true
+				// A queued session_goal kickoff or resume is auxiliary, even
+				// when its drain or interrupt inherited a user turn observer.
+				var finish func()
+				ctx, finish = llm.WithRequestTurn(ctx, llm.RequestTurnAuxiliary)
+				defer finish()
+			}
 		}
 	}
-	if !topLevel || st.GetMode() != string(ModeAgent) || isAgentCommandPrompt(prompt) {
-		return m.runner(ctx, st, prompt, sender)
+	agentCommand := isAgentCommandPrompt(prompt)
+	var profile *HTTPWakeProfile
+	// Queued input inherits the running surface, not its authority to replace
+	// the wake profile: it has no HTTP profile of its own.
+	if topLevel && !agentCommand && !autonomousGoal && queuedPromptOf(ctx, st.ID) == nil {
+		profile = opts.httpProfile()
+	}
+	if !topLevel || st.GetMode() != string(ModeAgent) || agentCommand {
+		return m.runner(withHTTPWakeProfile(ctx, st, profile), st, prompt, sender)
 	}
 	cfg := m.activeCfg()
 	run := &goalRun{m: m, st: st, sender: sender, cfg: cfg, persist: true}
@@ -187,7 +204,7 @@ func (m *Manager) runSupervisedTurn(ctx context.Context, st *State, prompt []acp
 		woken := opts != nil && opts.BackgroundWake != nil
 		objective := strings.TrimSpace(contentBlocksToPlainText(prompt))
 		if !cfg.Supervisor.Enable || woken || objective == "" {
-			return m.runner(ctx, st, prompt, sender)
+			return m.runner(withHTTPWakeProfile(ctx, st, profile), st, prompt, sender)
 		}
 		run.persist = false
 		run.implicit = GoalState{Objective: objective, Status: GoalActive}
@@ -200,14 +217,15 @@ func (m *Manager) runSupervisedTurn(ctx context.Context, st *State, prompt []acp
 			c.supervisor = run
 		}
 	}
-	return run.loop(ctx, prompt, first)
+	return run.loop(ctx, prompt, first, profile)
 }
 
-func goalCommandForTurn(ctx context.Context, st *State, prompt []acp.ContentBlock) (GoalCommand, []acp.ContentBlock) {
-	if cmd := queuedGoalCommandOf(ctx, st.GetID()); cmd != nil {
-		return *cmd, nil
+func goalCommandForTurn(ctx context.Context, st *State, prompt []acp.ContentBlock) (cmd GoalCommand, attachments []acp.ContentBlock, modelAuthored bool) {
+	if queued := queuedGoalCommandOf(ctx, st.GetID()); queued != nil {
+		return *queued, nil, true
 	}
-	return goalCommandOf(prompt)
+	cmd, attachments = goalCommandOf(prompt)
+	return cmd, attachments, false
 }
 
 // answerGoalCommand tells the operator what a /goal command did, on the
@@ -340,12 +358,15 @@ func goalPromptWithAttachments(text string, attachments []acp.ContentBlock) []ac
 
 // loop runs prompt, checks the result and continues until the check is met,
 // the goal leaves active, a person takes over or a budget runs out.
-func (r *goalRun) loop(ctx context.Context, prompt []acp.ContentBlock, marker *llm.GoalTurn) (string, error) {
+func (r *goalRun) loop(ctx context.Context, prompt []acp.ContentBlock, marker *llm.GoalTurn, profile *HTTPWakeProfile) (string, error) {
 	st, cfg := r.st, r.cfg
 	sup := cfg.Supervisor
 	r.goalID = r.goal().ID
 	for {
-		stop, watch, err := r.runStep(ctx, prompt, marker)
+		// Only the first step represents the HTTP operator's prompt. A
+		// continuation must not adopt its profile if that prompt was local-only.
+		stop, watch, err := r.runStep(withHTTPWakeProfile(ctx, st, profile), prompt, marker)
+		profile = nil
 		if ctx.Err() != nil || st.IsUserCancelledTurn() || errors.Is(err, context.Canceled) && watch.cause() == "" {
 			return stop, err
 		}

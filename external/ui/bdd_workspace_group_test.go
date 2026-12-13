@@ -1,0 +1,39 @@
+//go:build http && ui
+
+package ui
+
+import (
+	"regexp"
+	"testing"
+
+	"github.com/cucumber/godog"
+)
+
+func TestWorkspaceGroupFeature(t *testing.T) {
+	const file = "src/ui/App.sessionStart.test.tsx"
+	steps := []string{
+		"an explicitly loaded group is applied after the folder and branch and before the first prompt",
+	}
+	suite := godog.TestSuite{
+		Name: "web_ui_workspace_group",
+		ScenarioInitializer: func(sc *godog.ScenarioContext) {
+			sc.Step(`^History filters and groups chats by the project selected at creation$`, func() error {
+				return runVitestScenario("src/ui/sessions/projectHistory.test.tsx", "History filters and groups chats by the project selected at creation")
+			})
+			for _, name := range steps {
+				sc.Step("^"+regexp.QuoteMeta(name)+"$", func() error {
+					return runVitestScenario(file, name)
+				})
+			}
+		},
+		Options: &godog.Options{
+			Format:   "pretty",
+			Paths:    []string{"../../features/web_ui_workspace_group.feature"},
+			TestingT: t,
+			Strict:   true,
+		},
+	}
+	if suite.Run() != 0 {
+		t.Fatal("project group feature failed")
+	}
+}

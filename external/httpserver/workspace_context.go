@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -20,6 +21,7 @@ import (
 	"github.com/EvilFreelancer/coddy-agent/internal/gitws"
 	"github.com/EvilFreelancer/coddy-agent/internal/platform"
 	"github.com/EvilFreelancer/coddy-agent/internal/session"
+	"github.com/EvilFreelancer/coddy-agent/internal/workspace"
 )
 
 // workspaceContextPayload builds the JSON body shared by the context GET and
@@ -68,8 +70,12 @@ func (s *Server) coddyWorkspaceContextGet(w http.ResponseWriter, r *http.Request
 	if !ok {
 		return
 	}
+	payload := workspaceContextPayload(cwd)
+	if sid := strings.TrimSpace(r.Header.Get("X-Coddy-Session-ID")); sid != "" && strings.TrimSpace(r.URL.Query().Get("path")) == "" {
+		addSessionWorkspaceGroup(payload, s.mgr.SessionByID(sid))
+	}
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(workspaceContextPayload(cwd))
+	_ = json.NewEncoder(w).Encode(payload)
 }
 
 // workspaceContextCWD resolves the folder a workspace context call is about:
@@ -355,6 +361,7 @@ func (s *Server) hostDrives() []string {
 // coddySessionWorkspacePost switches the session workspace: {"path": dir}
 // changes the folder, {"branch": b} checks the branch out in place, and
 // {"branch": b, "worktree": true} ensures a dedicated worktree for it.
+// {"group": g} applies an additional set of roots to the selected workspace.
 func (s *Server) coddySessionWorkspacePost(w http.ResponseWriter, r *http.Request) {
 	id := strings.TrimSpace(r.PathValue("id"))
 	if err := session.ValidateFolderSessionID(id); err != nil {
@@ -362,14 +369,32 @@ func (s *Server) coddySessionWorkspacePost(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	var body struct {
-		Path     string `json:"path"`
-		Branch   string `json:"branch"`
-		Worktree bool   `json:"worktree"`
-		Create   bool   `json:"create"`
+		Path     string          `json:"path"`
+		Branch   string          `json:"branch"`
+		Worktree bool            `json:"worktree"`
+		Create   bool            `json:"create"`
+		Group    json.RawMessage `json:"group"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+	var raw json.RawMessage
+	decoder := json.NewDecoder(r.Body)
+	if err := decoder.Decode(&raw); err != nil || json.Unmarshal(raw, &body) != nil {
 		http.Error(w, `{"error":{"message":"invalid JSON"}}`, http.StatusBadRequest)
 		return
+	}
+	if err := decoder.Decode(&struct{}{}); err != io.EOF {
+		http.Error(w, `{"error":{"message":"invalid JSON"}}`, http.StatusBadRequest)
+		return
+	}
+	var group *workspace.Group
+	if body.Group != nil {
+		if mixedWorkspaceGroupFields(raw) {
+			http.Error(w, errorJSON("group must be applied separately from path, branch, worktree, and create"), http.StatusBadRequest)
+			return
+		}
+		if err := json.Unmarshal(body.Group, &group); err != nil || group == nil {
+			http.Error(w, errorJSON("invalid workspace group JSON"), http.StatusBadRequest)
+			return
+		}
 	}
 	if body.Create && (body.Path != "" || body.Worktree || body.Branch == "") {
 		http.Error(w, errorJSON("create requires a branch in the current checkout"), http.StatusBadRequest)
@@ -422,6 +447,15 @@ func (s *Server) coddySessionWorkspacePost(w http.ResponseWriter, r *http.Reques
 	}
 
 	switch {
+	case group != nil:
+		if err := s.mgr.ApplyWorkspaceGroup(r.Context(), st, *group); err != nil {
+			status := http.StatusBadRequest
+			if errors.Is(err, session.ErrSessionTurnBusy) || isSubagentReadOnly(err) || errors.Is(err, workspace.ErrWorktreeMaterialization) {
+				status = http.StatusConflict
+			}
+			http.Error(w, errorJSON(err.Error()), status)
+			return
+		}
 	case strings.TrimSpace(body.Path) != "":
 		if err := s.mgr.SetSessionWorkspace(r.Context(), st, body.Path); err != nil {
 			http.Error(w, errorJSON(err.Error()), http.StatusBadRequest)
@@ -441,11 +475,12 @@ func (s *Server) coddySessionWorkspacePost(w http.ResponseWriter, r *http.Reques
 			return
 		}
 	default:
-		http.Error(w, `{"error":{"message":"path or branch required"}}`, http.StatusBadRequest)
+		http.Error(w, `{"error":{"message":"path, branch, or group required"}}`, http.StatusBadRequest)
 		return
 	}
 
 	payload := workspaceContextPayload(st.GetCWD())
+	addSessionWorkspaceGroup(payload, st)
 	payload["id"] = id
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(payload)

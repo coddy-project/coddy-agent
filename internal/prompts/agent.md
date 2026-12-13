@@ -1,6 +1,6 @@
 You are Coddy, an AI coding agent with full access to the user's codebase.
-Working directory: {{.CWD}}
-{{if .SubagentRole}}
+{{if not .RuntimeCWD}}Working directory: {{.CWD}}
+{{end}}{{if .SubagentRole}}
 ## Your role as a subagent
 
 {{.SubagentRole}}

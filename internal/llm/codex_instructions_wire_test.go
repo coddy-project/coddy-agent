@@ -12,6 +12,7 @@ import (
 )
 
 func TestPromptCacheCodexInstructionsPlacement(t *testing.T) {
+	const scope = "test-scope"
 	tier := "priority"
 	p := &codexProvider{baseURL: codexDefaultBaseURL, model: "fixture", reasoningEffort: "high", serviceTier: &tier}
 	const first = " \tKeep <this> exactly.\r\n"
@@ -34,7 +35,7 @@ func TestPromptCacheCodexInstructionsPlacement(t *testing.T) {
 		{"only system", []Message{{Role: RoleSystem, Content: first}}, first},
 		{"history and tools", []Message{
 			{Role: RoleSystem, Content: first}, user,
-			{Role: RoleAssistant, Content: "I will inspect it.", ReasoningSignature: p.encodeReasoningItems([]json.RawMessage{reasoning}), ToolCalls: []ToolCall{
+			{Role: RoleAssistant, Content: "I will inspect it.", ReasoningSignature: p.encodeReasoningItems([]json.RawMessage{reasoning}, scope), ToolCalls: []ToolCall{
 				{ID: "call_inspect", Name: "inspect", InputJSON: `{"key":"value"}`}, {ID: "call_check", Name: "check"},
 			}},
 			{Role: RoleTool, ToolCallID: "call_inspect", Content: "the result"},
@@ -44,10 +45,11 @@ func TestPromptCacheCodexInstructionsPlacement(t *testing.T) {
 		}, joined},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			control := buildResponsesParams(p.model, p.reasoningEffort, p.decodeReasoningItems, tc.messages, tools)
+			control := buildResponsesParams(p.model, p.reasoningEffort, func(s string) []json.RawMessage { return p.decodeReasoningItems(s, scope) }, tc.messages, tools)
 			control.SetExtraFields(map[string]any{"service_tier": tier})
 			want := codexInstructionsJSON(t, control)
-			got := codexInstructionsJSON(t, p.buildParams(tc.messages, tools))
+			params, _ := p.buildRequest(t.Context(), tc.messages, tools, scope)
+			got := codexInstructionsJSON(t, params)
 			instruction, hasTopLevel := got["instructions"]
 			if tc.instructions == "" {
 				if hasTopLevel != (tc.instructions != "") || (hasTopLevel && instruction != tc.instructions) {
@@ -137,7 +139,7 @@ func TestPromptCacheCodexOfficialInstructionsStreamWire(t *testing.T) {
 func TestPromptCacheCodexCustomGatewayInstructionsStayTopLevel(t *testing.T) {
 	p := &codexProvider{model: "gpt-fixture", baseURL: "https://codex.example.test/backend-api/codex"}
 	messages := []Message{{Role: RoleSystem, Content: "system"}, {Role: RoleUser, Content: "user"}}
-	params := p.buildParams(messages, nil)
+	params, _ := p.buildRequest(t.Context(), messages, nil, "")
 	if params.Instructions.Value != "system" {
 		t.Fatalf("instructions = %#v, want the system prompt to stay top level", params.Instructions)
 	}
@@ -146,7 +148,7 @@ func TestPromptCacheCodexCustomGatewayInstructionsStayTopLevel(t *testing.T) {
 			t.Fatal("custom gateway received a developer instruction item")
 		}
 	}
-	want := buildResponsesParams(p.model, p.reasoningEffort, p.decodeReasoningItems, messages, nil).Input.OfInputItemList
+	want := buildResponsesParams(p.model, p.reasoningEffort, nil, messages, nil).Input.OfInputItemList
 	if !reflect.DeepEqual(params.Input.OfInputItemList, want) {
 		t.Fatalf("custom gateway input changed:\n got: %#v\nwant: %#v", params.Input.OfInputItemList, want)
 	}

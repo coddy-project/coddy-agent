@@ -63,7 +63,7 @@ func TestAnthropicKeepsATextOnlyUserMessageAsItWas(t *testing.T) {
 
 func TestCodexSendsThePicturesOfAUserMessage(t *testing.T) {
 	p := newCodexProvider("gpt-5.6", filepath.Join(t.TempDir(), "auth.json"), true, "", nil, 0, "")
-	params := p.buildParams([]Message{userMessageWithAttachments()}, nil)
+	params, _ := p.buildRequest(t.Context(), []Message{userMessageWithAttachments()}, nil, "")
 	raw, err := json.Marshal(params.Input)
 	if err != nil {
 		t.Fatal(err)
@@ -98,7 +98,7 @@ func TestPicturesAProviderCannotTakeGoAsText(t *testing.T) {
 		t.Fatal(err)
 	}
 	codex := newCodexProvider("gpt-5.6", filepath.Join(t.TempDir(), "auth.json"), true, "", nil, 0, "")
-	params := codex.buildParams([]Message{msg}, nil)
+	params, _ := codex.buildRequest(t.Context(), []Message{msg}, nil, "")
 	for name, v := range map[string]any{"anthropic": conv, "codex": params.Input} {
 		raw, _ := json.Marshal(v)
 		s := string(raw)
@@ -182,11 +182,12 @@ func TestABinaryFileIsNamedNotWrittenOut(t *testing.T) {
 		t.Fatal(err)
 	}
 	codex := newCodexProvider("gpt-5.6", filepath.Join(t.TempDir(), "auth.json"), true, "", nil, 0, "")
+	codexParams, _ := codex.buildRequest(t.Context(), []Message{msg}, nil, "")
 	openai := newOpenAIProvider("gpt-4o", "key", "", nil, 0, 0, "", "")
 	_, prompts := devinPrompts([]Message{msg}, "m")
 	for name, v := range map[string]any{
 		"anthropic": conv,
-		"codex":     codex.buildParams([]Message{msg}, nil).Input,
+		"codex":     codexParams.Input,
 		"openai":    openai.buildParams([]Message{msg}, nil, false).Messages,
 		"devin":     prompts[0].text,
 	} {

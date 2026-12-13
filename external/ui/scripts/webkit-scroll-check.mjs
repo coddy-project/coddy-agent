@@ -749,16 +749,18 @@ try {
       await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
       const pageBefore = await page.evaluate(() => window.scrollY);
       await page.mouse.wheel(0, 300);
-      await page.waitForTimeout(300);
-      const mid = await page.evaluate(() => ({
-        list: document.querySelector(".workspace-modal-list").scrollTop,
-        page: window.scrollY,
-      }));
-      check(
-        `${at} folder list scrolls on wheel`,
-        mid.list > 0,
-        `scrollTop=${mid.list}`,
-      );
+      // Playwright returns from wheel before the browser applies the scroll.
+      const scrolled = await page
+        .waitForFunction(
+          () => document.querySelector(".workspace-modal-list").scrollTop > 0,
+          null,
+          { timeout: 5000 },
+        )
+        .catch((error) => {
+          if (error instanceof playwright.errors.TimeoutError) return null;
+          throw error;
+        });
+      check(`${at} folder list scrolls on wheel`, Boolean(scrolled));
 
       for (let i = 0; i < 24; i++) {
         await page.mouse.wheel(0, 400);
@@ -777,10 +779,32 @@ try {
       );
     }
 
-    // New folder opens a nested modal over the browser. It is a fixed
-    // overlay in a portal, so the browser behind it keeps its geometry;
-    // what a short window can break is the modal card itself, which must
-    // stay whole inside the viewport at every height.
+    // A slash cannot occur in a folder name. The parent row and the status
+    // must fit both before and with the new-folder modal open.
+    const toggle = page.getByTestId("workspace-modal-filter-toggle");
+    const pathBox = await page
+      .getByTestId("workspace-modal-path")
+      .boundingBox();
+    const toggleBox = await toggle.boundingBox();
+    check(
+      `${at} filter button lines up with the path`,
+      pathBox &&
+        toggleBox &&
+        pathBox.y === toggleBox.y &&
+        pathBox.height === toggleBox.height,
+    );
+    await toggle.click();
+    await page.getByTestId("workspace-modal-filter").fill("/");
+    const status = page.getByTestId("workspace-modal-no-match");
+    await status.filter({ hasText: "No folders match" }).waitFor();
+    const checkStatus = async (label) => {
+      const fits = await status.evaluate((el) => {
+        const list = el.parentElement;
+        return list.scrollHeight <= list.clientHeight;
+      });
+      check(`${at} ${label}: no-match status fits without scrolling`, fits);
+    };
+    await checkStatus("filter");
     await page.click('[data-testid="workspace-modal-new-folder"]');
     await page.waitForSelector(
       '[data-testid="workspace-modal-new-folder-name"]',
@@ -858,6 +882,7 @@ try {
       cardInside.createInside,
     );
 
+    await checkStatus("new folder modal open");
     await page.close();
   }
   await systemScenario(browser);

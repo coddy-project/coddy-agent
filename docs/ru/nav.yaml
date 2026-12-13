@@ -208,6 +208,12 @@ pages:
     en:
       title: "Sessions"
       summary: "Session bundles on disk, resuming, history rewind on message edit, todo lists, the sessions CLI."
+  features/workspace-groups.md:
+    title: "Проекты с несколькими папками"
+    summary: "Дополнительные папки проектов, режимы загрузки инструкций, снимки сессий и проверка доверия при делегировании задач в другой проект."
+    en:
+      title: "Multi-folder projects"
+      summary: "Additional project folders, instruction policies, session snapshots and delegated project trust."
   features/worktrees.md:
     title: "Git worktree"
     summary: "Новые ветки для задач от origin, перенос сессий, поле ввода веб-интерфейса и группировка по проектам."
@@ -250,6 +256,12 @@ pages:
     en:
       title: "MCP servers"
       summary: "Connecting MCP servers over stdio, streamable HTTP and SSE, mcp.json files, workspace trust, enable switches, the management API."
+  features/tool-scripts.md:
+    title: "Скрипты вызова инструментов"
+    summary: "Вызовы MCP и встроенных инструментов чтения из песочницы JavaScript с одним результатом JSON для модели."
+    en:
+      title: "Tool scripts"
+      summary: "Call MCP and read-only built-in tools from sandboxed JavaScript and return one JSON result to the model."
   features/devin.md:
     title: "Devin"
     summary: "Модели аккаунта Devin (Cognition) - вход через браузер или вход из Devin CLI, одна модель на семейство с уровнями рассуждения, сопоставленными её вариантам, и откуда берётся токен сессии."

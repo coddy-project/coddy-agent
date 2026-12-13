@@ -123,7 +123,7 @@ func executeGrepWithRunner(ctx context.Context, argsJSON string, env *tooling.En
 	// built-in walker, which checks each path before opening it. Filtering
 	// ripgrep's output would read private files first and could let their
 	// matches consume the result limit.
-	if env.ReadPathAllowed == nil && runner.lookPath != nil && runner.run != nil {
+	if !env.EvalScript && env.ReadPathAllowed == nil && runner.lookPath != nil && runner.run != nil {
 		if rgPath, lookupErr := runner.lookPath("rg"); lookupErr == nil {
 			record := observeFilePath(env, searchPath, info)
 			output, exitCode, runErr := runner.run(ctx, rgPath, systemRGArgs(args, searchPath, maxResults, env.WorkspaceIgnoreDirs))
@@ -150,7 +150,11 @@ func executeGrepWithRunner(ctx context.Context, argsJSON string, env *tooling.En
 		return "", fmt.Errorf("grep: invalid regular expression: %w", err)
 	}
 	record := observeFilePath(env, filepath.Clean(searchPath), info)
-	output, err := nativeGrepSearch(ctx, searchPath, args.Glob, storeRoot, matcher, maxResults, env.ReadPathAllowed, env.WorkspaceIgnoreDirs)
+	maxBytes := 0
+	if env.EvalScript {
+		maxBytes = 2 * 1024 * 1024
+	}
+	output, err := nativeGrepSearchBounded(ctx, searchPath, args.Glob, storeRoot, matcher, maxResults, env.ReadPathAllowed, maxBytes, env.WorkspaceIgnoreDirs)
 	if err != nil {
 		return "", fmt.Errorf("grep: %w", err)
 	}

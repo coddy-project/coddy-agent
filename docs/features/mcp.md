@@ -410,9 +410,8 @@ endpoint and answered as `application/json` bodies or `text/event-stream` chunks
 with every request (e.g. `Authorization`). URL-only entries (no `command`, no `type`)
 default to `http`. When the endpoint rejects the handshake (legacy servers answer POST
 with 4xx), the client automatically falls back to the legacy SSE transport at the same
-URL, mirroring Cursor and Claude Code behavior. A message on an event stream - this
-transport's or the legacy one's - may take up to 32 MB on one line, room for a result
-that carries 20 MB of pictures as base64. Coddy does not resume a stream, so a call
+URL, mirroring Cursor and Claude Code behavior. Coddy limits incoming messages to 64 MiB per stdio line, HTTP JSON response body or
+SSE event, including events split across multiple data lines. Coddy does not resume a stream, so a call
 whose event stream closes or breaks before its answer fails at once instead of waiting
 for the turn to be cancelled. The agent advertises
 `mcpCapabilities.http: true` and `mcpCapabilities.sse: true`. The `type` value is `stdio`,
@@ -474,6 +473,8 @@ happy path (two servers over stdio and streamable HTTP, the model picking one by
 namespaced tool, the result landing in the final answer) is specified in
 `features/mcp_tool_calls.feature` for both the OpenAI-compatible HTTP surface and the
 ACP session flow.
+
+In Agent mode, [`run_evals_tool`](tool-scripts.md) can call the same offered MCP tools from JavaScript and return a filtered result to the model.
 
 ## Permission Model
 

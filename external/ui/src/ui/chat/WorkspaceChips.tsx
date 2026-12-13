@@ -23,6 +23,7 @@ import {
   RemoteBranchIcon,
 } from "./workspaceIcons";
 import {
+  projectRecents,
   pushWorkspaceRecent,
   readWorkspaceRecents,
   type WorkspaceRecent,
@@ -157,9 +158,15 @@ export function WorkspaceChips(props: Props) {
   }
 
   // The current workspace always appears in the Recent list (checked).
-  const recentRows: WorkspaceRecent[] = recents.some((r) => r.path === ctx.path)
-    ? recents
-    : [{ path: ctx.path, name: folderChipLabel(ctx) }, ...recents];
+  const currentPath =
+    ctx.is_worktree && ctx.repo_root ? ctx.repo_root : ctx.path;
+  const projects = projectRecents(ctx, recents);
+  const recentRows = projects.some((r) => r.path === currentPath)
+    ? projects
+    : projectRecents(ctx, [
+        { path: currentPath, name: folderChipLabel(ctx) },
+        ...projects,
+      ]);
   const filter = menuFilter.trim().toLocaleLowerCase();
   const filteredRecents = filter
     ? recentRows.filter((row) => row.name.toLocaleLowerCase().includes(filter))
@@ -302,14 +309,14 @@ export function WorkspaceChips(props: Props) {
                           key={r.path}
                           type="button"
                           {...choiceProps(
-                            r.path === ctx.path,
+                            r.path === currentPath,
                             true,
                             "mode-item workspace-recent-item",
                           )}
                           data-testid={`workspace-recent-row-${r.name}`}
                           title={r.path}
                           onClick={() => {
-                            if (r.path !== ctx.path) {
+                            if (r.path !== currentPath) {
                               pickFolder(r.path);
                             } else {
                               closeMenu();
@@ -319,7 +326,7 @@ export function WorkspaceChips(props: Props) {
                           <span className="workspace-recent-name">
                             {r.name}
                           </span>
-                          {r.path === ctx.path ? (
+                          {r.path === currentPath ? (
                             <span
                               className="workspace-recent-check"
                               aria-hidden="true"

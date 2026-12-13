@@ -921,6 +921,35 @@ test("a pinned row has no grip and is dragged by the row itself", () => {
   expect(onPick).not.toHaveBeenCalled();
 });
 
+test.each([
+  { ids: ["hidden", "a", "b"], expected: ["hidden", "b", "a"] },
+  { ids: ["a", "hidden", "b"], expected: ["b", "hidden", "a"] },
+])(
+  "dragging filtered pins preserves hidden slots in $ids",
+  ({ ids, expected }) => {
+    const projectId = "a".repeat(64);
+    const onReorderPins = vi.fn();
+    renderPins({
+      sessions: ids.map((id) => ({
+        id,
+        title: id,
+        pinned: true,
+        ...(id !== "hidden" ? { workspaceGroupId: projectId } : {}),
+      })),
+      projectFilter: `project:${projectId}`,
+      onReorderPins,
+    });
+    expect(screen.queryByTestId("session-row-hidden")).toBeNull();
+
+    pointer(screen.getByTestId("session-row-a"), "pointerdown", { y: 20 });
+    pointer(window, "pointermove", { y: 75 });
+    expect(screen.getByTestId("session-row-b")).toHaveClass("is-drop-target");
+    pointer(window, "pointerup", { y: 75 });
+
+    expect(onReorderPins).toHaveBeenCalledExactlyOnceWith(expected);
+  },
+);
+
 test("a mouse press that stays within the slop is a click, not a drag", () => {
   const onReorderPins = vi.fn();
   const onPick = vi.fn();

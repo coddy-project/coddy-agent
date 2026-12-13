@@ -199,12 +199,14 @@ func restorePersistedNonMessageFields(st *State, snap *LoadedSnapshot) {
 		st.RestoreGoalWithoutPersist(*snap.Meta.Goal)
 	}
 	st.SetAdditionalDirectoriesWithoutPersist(snap.Meta.AdditionalDirectories)
+	st.setGroupSnapshot(snap.Meta.WorkspaceGroup)
 	st.SetACPSystemPromptWithoutPersist(snap.Meta.ACPSystemPrompt)
 	st.SetTitlePinnedWithoutPersist(snap.Meta.TitlePinned)
 	st.setTitlePinnedGeneratedWithoutPersist(snap.Meta.TitlePinnedGenerated)
 	st.SetTagsWithoutPersist(snap.Meta.Tags)
 	st.SetArchivedWithoutPersist(snap.Meta.Archived, snap.Meta.ArchivedAt)
 	st.SetOriginWithoutPersist(snap.Meta.Origin)
+	st.setHTTPWakeProfile(snap.Meta.HTTPWakeProfile)
 	st.SetPinnedWithoutPersist(snap.Meta.Pinned, snap.Meta.PinnedAt, snap.Meta.PinnedRank)
 	st.RestoreHookContextWithoutPersist(snap.Meta.HookContext)
 	st.SetPlanWithoutPersist(snap.Plan)
@@ -256,6 +258,7 @@ func (m *Manager) refreshFromDiskIfChanged(st *State) {
 	}
 	before := len(ours)
 	if msgsChanged {
+		llm.InvalidateCodexCacheBaseline(st.RuntimeID())
 		restorePersistedFields(st, snap)
 	} else {
 		restorePersistedNonMessageFields(st, snap)

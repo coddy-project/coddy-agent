@@ -22,8 +22,8 @@ export function ExtensionIcon({ className }: { className?: string }) {
   );
 }
 
-/** The rail entry remains useful before an extension is installed: it opens
- * the dedicated settings tab. Installed pages and dynamic commands join it.
+/** When enabled extensions contribute no pages or commands, the rail entry
+ * opens the dedicated settings tab.
  * onUse runs after a pick, so a host menu (the rail's More list) can close. */
 export function ExtensionMenu({
   className,

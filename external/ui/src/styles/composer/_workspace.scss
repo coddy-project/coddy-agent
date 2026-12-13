@@ -436,11 +436,24 @@ html:not([data-theme="light"]) .workspace-branch-warning {
 /* Editable path row: type or paste a path (a Windows user needs it to jump to
    another drive). Shares the .mode-menu-filter token recipe so every theme is
    covered; no direction: rtl here - it breaks the caret for LTR text. */
-.workspace-modal-path {
+.workspace-modal-path-row {
+  display: flex;
   flex: none;
-  width: calc(100% - 28px);
-  box-sizing: border-box;
+  gap: 6px;
   margin: 10px 14px 6px;
+}
+
+.workspace-modal-path-row .sessions-filter-trigger {
+  width: 32px;
+  min-height: 32px;
+  height: auto;
+  border-radius: 9px;
+}
+
+.workspace-modal-path {
+  flex: 1;
+  min-width: 0;
+  box-sizing: border-box;
   padding: 6px 9px;
   border-radius: 9px;
   border: 1px solid var(--coddy-glass-panel-border);
@@ -475,12 +488,6 @@ html:not([data-theme="light"]) .workspace-branch-warning {
   border-color: color-mix(in srgb, var(--accent) 45%, transparent);
 }
 
-/* Folder-name filter between the path row and the listing. It narrows the
-   rows already on screen, so it is dialog chrome (flex: none) like the path
-   row: it never scrolls away and the list keeps its whole shrinkable room.
-   The field itself is a .mode-menu-filter (the recent-filters' recipe); the
-   overrides below only fit it to the dialog's narrower rows, and the box
-   holds the "/" badge the Settings search shows. */
 .workspace-modal-filter-box {
   position: relative;
   flex: none;
@@ -497,8 +504,6 @@ html:not([data-theme="light"]) .workspace-branch-warning {
   font-size: 12px;
 }
 
-/* The "/" that focuses the field, as in the Settings and docs searches: shown
-   while the cursor is elsewhere and the field is empty, never on touch. */
 .workspace-modal-filter-kbd {
   position: absolute;
   top: 50%;
@@ -513,6 +518,17 @@ html:not([data-theme="light"]) .workspace-branch-warning {
   font: 11px/1.4 $coddy-mono-ui;
   text-align: center;
   pointer-events: none;
+}
+
+.workspace-modal-filter:focus + .workspace-modal-filter-kbd,
+.workspace-modal-filter:not(:placeholder-shown) + .workspace-modal-filter-kbd {
+  display: none;
+}
+
+@media (any-hover: none) and (any-pointer: coarse) {
+  .workspace-modal-filter-kbd {
+    display: none;
+  }
 }
 
 /* The dialog's only scrollport. `min-height: 0` is what turns a column flex
@@ -607,33 +623,13 @@ html:not([data-theme="light"]) .workspace-branch-warning {
   text-overflow: ellipsis;
 }
 
-/* The nested new-folder modal: a GitDialog form (the create-branch shape)
-   over the browser. Its backdrop shares the browser's z-index, so the one
-   holding this form lifts above it; the card and its tokens are the form's
-   (.git-dialog), shared so the two cannot drift. */
-.git-dialog-backdrop:has(.workspace-modal-create-form) {
-  z-index: 121;
+/* Keep the folder list from showing through a second layer of glass. */
+.git-dialog:has(> .workspace-modal-create-form) {
+  background-color: var(--bg);
 }
 
-.workspace-modal-create-form .workspace-modal-new-name {
-  box-sizing: border-box;
-  width: 100%;
-  min-width: 0;
-  padding: 10px 12px;
-  border-radius: 9px;
-  border: 1px solid color-mix(in srgb, var(--text) 20%, transparent);
-  background: transparent;
-  color: var(--text);
-  font: inherit;
-}
-
-.workspace-modal-create-form .workspace-modal-new-name:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
-
-.workspace-modal-create-form .workspace-modal-new-name::placeholder {
-  color: mix-text(45%);
+.workspace-modal-create-form .git-dialog-description {
+  overflow-wrap: anywhere;
 }
 
 .workspace-modal-actions {
@@ -685,6 +681,31 @@ html:not([data-theme="light"]) .workspace-branch-warning {
   height: 16px;
 }
 
+/* Leave room for both ".." and the status even with the filter expanded. */
+@media (max-height: 400px) {
+  .workspace-modal-create-form .git-dialog-actions {
+    margin-top: 16px;
+  }
+
+  .workspace-modal-create-form .git-dialog-description {
+    margin-block: 8px 12px;
+  }
+
+  .workspace-modal {
+    max-height: calc(100vh - 16px);
+    max-height: calc(100dvh - 16px);
+  }
+
+  .workspace-modal .workspace-modal-head,
+  .workspace-modal-actions {
+    padding-block: 4px;
+  }
+
+  .workspace-modal-list .mode-menu-empty {
+    padding-block: 3px;
+  }
+}
+
 /* A phone opens the dialog where History opens: a glass panel under the top
    bar, 10px from the sides and 14px from the bottom, the full height between
    (the box and the tokens of .sessions.drawer on the stacked shell). Wider
@@ -707,9 +728,225 @@ html:not([data-theme="light"]) .workspace-branch-warning {
     -webkit-backdrop-filter: var(--coddy-glass-panel-backdrop);
     box-shadow: var(--coddy-glass-panel-shadow);
   }
+
+  .workspace-modal-path-row .sessions-filter-trigger {
+    width: 36px;
+  }
 }
 
 .workspace-modal-btn:disabled {
   opacity: 0.55;
   cursor: default;
+}
+
+.workspace-group-pick {
+  flex: 0 0 auto;
+  max-width: 33%;
+  margin-inline-start: auto;
+}
+
+.workspace-group-summary {
+  flex: 0 1 auto;
+  color: mix-text(80%);
+}
+
+.workspace-group-count {
+  margin-inline-start: 5px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.workspace-group-modal {
+  width: min(660px, calc(100vw - 48px));
+  min-height: 0;
+}
+
+.workspace-group-body {
+  overflow: auto;
+  padding: 14px;
+}
+
+.workspace-group-content,
+.workspace-group-dependencies {
+  min-width: 0;
+  padding: 0;
+  margin: 0;
+  border: 0;
+}
+
+.workspace-group-content,
+.workspace-group-folder,
+.workspace-group-content label {
+  display: grid;
+  min-width: 0;
+  gap: 6px;
+}
+
+.workspace-group-content {
+  gap: 12px;
+  font-size: 13px;
+}
+
+.workspace-group-storage,
+.workspace-group-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.workspace-group-storage {
+  margin-inline-end: auto;
+}
+
+.workspace-group-storage button {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+}
+
+.workspace-group-storage .chat-view-tip {
+  top: auto;
+  bottom: calc(100% + 8px);
+  left: 0;
+  right: auto;
+  width: max-content;
+  max-width: calc(100vw - 160px);
+  white-space: normal;
+}
+
+.workspace-group-storage button:focus-visible + .chat-view-tip {
+  opacity: 1;
+}
+
+.workspace-group-advanced {
+  display: inline-flex;
+  justify-self: start;
+  align-items: center;
+  gap: 5px;
+  background: none;
+  padding: 5px 0;
+  border: none;
+  color: var(--muted);
+  font: inherit;
+  cursor: pointer;
+}
+
+.workspace-group-advanced:hover,
+.workspace-group-advanced[aria-expanded="true"] {
+  color: var(--text);
+}
+
+.workspace-group-advanced[aria-expanded="true"] svg {
+  transform: rotate(90deg);
+}
+
+.workspace-group-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 12px;
+}
+
+.workspace-group-folder {
+  padding: 10px 12px;
+  border: 1px solid var(--coddy-glass-panel-border);
+  border-radius: 9px;
+}
+
+.workspace-group-folder code {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--muted);
+}
+
+.workspace-group-folder-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.workspace-group-folder-head button {
+  flex: none;
+}
+
+.workspace-group-content input:not([type="checkbox"]),
+.workspace-group-content select {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  padding: 6px 9px;
+  border: 1px solid var(--coddy-glass-panel-border);
+  border-radius: 7px;
+  background: var(--coddy-surface-raised);
+  color: var(--text);
+  font: inherit;
+}
+
+.workspace-group-dependencies legend {
+  margin-block-end: 4px;
+  color: var(--muted);
+}
+
+.workspace-group-dependencies label {
+  display: inline-flex;
+  align-items: center;
+  overflow-wrap: anywhere;
+  margin-inline-end: 10px;
+}
+
+.workspace-group-dependencies input {
+  accent-color: var(--accent);
+}
+
+.workspace-group-add {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  justify-self: start;
+}
+
+.workspace-group-warning,
+.workspace-group-hint {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.workspace-group-warning {
+  padding: 8px 10px;
+  border-inline-start: 2px solid var(--accent);
+  background: mix-text(5%);
+}
+
+.workspace-group-feedback {
+  flex: none;
+  margin: 0 14px 8px;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+}
+
+@media (max-width: 599px) {
+  .workspace-group-modal {
+    width: auto;
+  }
+
+  .workspace-group-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .workspace-group-storage {
+    flex-basis: 100%;
+  }
+
+  .workspace-group-actions button {
+    min-height: 36px;
+  }
+}
+
+@media (max-width: 599px), (any-hover: none) and (any-pointer: coarse) {
+  .workspace-group-content input:not([type="checkbox"]),
+  .workspace-group-content select {
+    font-size: 16px;
+  }
 }

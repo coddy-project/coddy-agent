@@ -4,39 +4,17 @@ import React, {
   useLayoutEffect,
   useRef,
   useState,
-  useSyncExternalStore,
 } from "react";
 import { useT } from "../i18n/I18nProvider";
 import { useEscapeCloses } from "../components/useEscapeCloses";
+import { GitDialog } from "./GitDialog";
 import { Switch } from "../settings/Switch";
-import {
-  serverSnapshotTouchOnly,
-  snapshotTouchOnly,
-  subscribeTouchOnly,
-} from "../shellBreakpoint";
 import { createPortal } from "react-dom";
 import { SchedulerIconPlus } from "../scheduler/schedulerToolbarIcons";
 import {
   cleanPathInput,
   type WorkspaceFolderListing,
 } from "./workspaceContext";
-import { GitDialog } from "./GitDialog";
-
-/** Whether a node takes typed text, so a "/" typed there is a character. */
-function takesTypedText(node: Element | null): boolean {
-  if (
-    node instanceof HTMLTextAreaElement ||
-    node instanceof HTMLSelectElement
-  ) {
-    return true;
-  }
-  if (node instanceof HTMLInputElement) {
-    return !/^(checkbox|radio|button|submit|reset|range|color|file|image)$/.test(
-      node.type,
-    );
-  }
-  return node instanceof HTMLElement && node.isContentEditable;
-}
 
 type Props = {
   open: boolean;
@@ -50,61 +28,46 @@ type Props = {
 // the server-side filesystem via GET /coddy/workspace/folders and picks the
 // currently browsed folder with the Open button. The path row is editable, and
 // on Windows ".." out of a drive root reaches the drive list served as the
-// ":drives:" pseudo-folder. New folder opens a small modal over the browser
-// that creates a subfolder of the browsed directory (POST
-// /coddy/workspace/folders) and steps into it, so a workspace can be started
-// without leaving the SPA for a terminal.
+// ":drives:" pseudo-folder. New folder creates a subfolder of the browsed
+// directory (POST /coddy/workspace/folders) and steps into it, so a workspace
+// can be started without leaving the SPA for a terminal.
 export function WorkspaceFolderModal(props: Props) {
+  return props.open ? <FolderBrowser key={props.startPath} {...props} /> : null;
+}
+
+function FolderBrowser(props: Props) {
   const { t } = useT();
   const [listing, setListing] = useState<WorkspaceFolderListing | null>(null);
   const [error, setError] = useState("");
   // What the path field shows; empty on the drive level, which has no path.
-  const [draft, setDraft] = useState("");
-  // The nested "new folder" modal over the browser: shown on demand, holding
-  // the typed name and its own failure note. The browser's listing error
-  // stays behind it, so a creation failure does not read as a listing error.
+  const [draft, setDraft] = useState(props.startPath);
+  const [browsing, setBrowsing] = useState(false);
   const [creating, setCreating] = useState(false);
-  const [newName, setNewName] = useState("");
-  const [createError, setCreateError] = useState("");
-  const [creatingBusy, setCreatingBusy] = useState(false);
   const [showHidden, setShowHidden] = useState(false);
-  // The folder-name filter over the listing on screen. Every navigation
-  // (adopt) and every open of the dialog starts it empty again.
-  const [filter, setFilter] = useState("");
+  // null means collapsed; an empty string is an open, unfiltered list.
+  const [filter, setFilter] = useState<string | null>(null);
+  const filterToggleRef = useRef<HTMLButtonElement>(null);
   const filterInputRef = useRef<HTMLInputElement>(null);
-  // Whether the filter field holds the cursor: its "/" badge shows only
-  // while it does not (and the field is empty), as the Settings search does.
-  const [filterFocused, setFilterFocused] = useState(false);
-  const touchOnly = useSyncExternalStore(
-    subscribeTouchOnly,
-    snapshotTouchOnly,
-    serverSnapshotTouchOnly,
-  );
   const browseRequest = useRef(0);
 
-  // adopt shows a listing the server just answered with, closing the new-folder
-  // modal and the filter: both browsing and creating land on a folder the
-  // dialog now displays whole. Re-listing the same directory for the
-  // Show hidden toggle passes keepFilter instead: the directory did not
-  // change, only which rows the server includes, so the query stays.
-  const adopt = (next: WorkspaceFolderListing, keepFilter = false) => {
+  // Keep input typed during the initial load or a Show hidden refresh.
+  const adopt = (next: WorkspaceFolderListing, requestedPath = next.path) => {
+    const changed = listing
+      ? listing.path !== next.path
+      : requestedPath !== props.startPath;
+    if (next.drives || changed) {
+      setFilter(null);
+    }
     setListing(next);
     setDraft(next.drives ? "" : next.path);
     setError("");
     setCreating(false);
-    setNewName("");
-    setCreateError("");
-    if (!keepFilter) {
-      setFilter("");
-    }
   };
 
-  const browse = async (
-    path: string,
-    includeHidden = showHidden,
-    keepFilter = false,
-  ) => {
+  const browse = async (path: string, includeHidden = showHidden) => {
+    // A pending listing could otherwise replace the parent mid-creation.
     const request = ++browseRequest.current;
+    setBrowsing(true);
     try {
       const res = await fetch(
         "/coddy/workspace/folders?path=" +
@@ -121,166 +84,52 @@ export function WorkspaceFolderModal(props: Props) {
       if (request !== browseRequest.current) {
         return;
       }
-      adopt(next, keepFilter);
+      adopt(next, path);
     } catch {
       if (request === browseRequest.current) {
         setError(t("composer.folderModal.cannotList", { path }));
       }
-    }
-  };
-
-  // createFolder makes one subfolder of the browsed directory and steps into
-  // the listing the server answers with. It shares the browse ticket, so an
-  // answer that arrives after the user navigated elsewhere is dropped rather
-  // than pulling the dialog back. A name that is already taken keeps the modal
-  // open with the typed text, which is what the operator has to correct.
-  const createFolder = async () => {
-    const name = newName.trim();
-    if (!listing || listing.drives || !name || creatingBusy) {
-      return;
-    }
-    const parent = listing.path;
-    const request = ++browseRequest.current;
-    setCreatingBusy(true);
-    setCreateError("");
-    try {
-      const res = await fetch("/coddy/workspace/folders", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ path: parent, name }),
-      });
-      if (request !== browseRequest.current) {
-        return;
-      }
-      if (!res.ok) {
-        setCreateError(
-          res.status === 409
-            ? t("composer.folderModal.folderExists", { name })
-            : t("composer.folderModal.cannotCreate", { name }),
-        );
-        return;
-      }
-      adopt((await res.json()) as WorkspaceFolderListing);
-    } catch {
-      if (request === browseRequest.current) {
-        setCreateError(t("composer.folderModal.cannotCreate", { name }));
-      }
     } finally {
-      setCreatingBusy(false);
+      if (request === browseRequest.current) setBrowsing(false);
     }
-  };
-
-  // Closing the modal drops the typed name and its failure note; while a
-  // creation is in flight it stays (GitDialog guards Escape/backdrop too).
-  const closeCreating = () => {
-    if (creatingBusy) {
-      return;
-    }
-    setCreating(false);
-    setNewName("");
-    setCreateError("");
   };
 
   useEffect(() => {
-    if (props.open) {
-      setListing(null);
-      setError("");
-      setDraft(props.startPath);
-      setCreating(false);
-      setNewName("");
-      setCreateError("");
-      setCreatingBusy(false);
-      setFilter("");
-      setShowHidden(false);
-      void browse(props.startPath, false);
-    }
+    void browse(props.startPath);
+    // The browser remounts on each opening and start path change.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [props.open, props.startPath]);
+  }, []);
 
-  // The trimmed, lower-cased query the listing filter below reads. Escape
-  // and the clear button gate on the same value, so a whitespace-only
-  // field is empty everywhere and consumes no Escape step.
-  const query = filter.trim().toLocaleLowerCase();
+  const query = filter?.trim().toLocaleLowerCase();
 
-  // Escape undoes one step: the folder filter, then the dialog, which it
-  // cancels as the close control does. While the new-folder modal is open it
-  // owns Escape itself (GitDialog), so this listener stands down.
-  useEscapeCloses(props.open && !creating, () => {
-    if (query) {
-      setFilter("");
+  useEscapeCloses(!creating, () => {
+    if (filter !== null) {
+      setFilter(null);
+      filterToggleRef.current?.focus();
       return;
     }
     props.onClose();
   });
 
-  // "/" puts the cursor in the filter, as it does in the Settings search:
-  // unless a field already takes typed text (the path field, the new-folder
-  // name), a modifier is held, or an IME composition is running. The drive
-  // level has no filter field to focus.
-  useEffect(() => {
-    if (!props.open || creating || listing?.drives) {
-      return undefined;
-    }
-    const onKey = (event: KeyboardEvent) => {
-      if (
-        event.key !== "/" ||
-        event.ctrlKey ||
-        event.metaKey ||
-        event.altKey ||
-        event.defaultPrevented ||
-        event.isComposing ||
-        event.keyCode === 229 ||
-        takesTypedText(document.activeElement)
-      ) {
-        return;
-      }
-      const input = filterInputRef.current;
-      if (input !== null && !input.disabled) {
-        event.preventDefault();
-        input.focus();
-      }
-    };
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, [props.open, creating, listing?.drives]);
-
   const dialogRef = useRef<HTMLDivElement>(null);
-  const newFolderNameId = useId();
   useLayoutEffect(() => {
-    // While the new-folder modal is open it owns the focus (GitDialog
-    // focuses its field and hands focus back to the + button on close);
-    // the browser only reclaims a lost focus when no modal stands over it.
-    if (creating) {
-      return;
-    }
+    if (creating) return;
     const dialog = dialogRef.current;
     if (dialog && !dialog.contains(document.activeElement)) {
       dialog.focus({ preventScroll: true });
     }
   });
 
-  if (!props.open) {
-    return null;
-  }
-
   // A typed path that has not been visited yet turns the primary button into
   // "Go", so a pasted path is never mistaken for the folder being opened.
   const typed = cleanPathInput(draft);
   const pendingPath = typed && typed !== listing?.path ? typed : "";
 
-  // The filter narrows the listing already on screen by folder name
-  // (case-insensitive substring, the recent-folders semantics); it reads
-  // nothing from disk, so nothing is fetched per keystroke.
+  const folders = listing?.folders ?? [];
   const visibleFolders = query
-    ? (listing?.folders || []).filter((f) =>
-        f.name.toLocaleLowerCase().includes(query),
-      )
-    : listing?.folders || [];
+    ? folders.filter((f) => f.name.toLocaleLowerCase().includes(query))
+    : folders;
 
-  // The one empty-state line under the rows, or "" while rows (or an error)
-  // stand there. It is rendered into a status region mounted for the whole
-  // dialog (below), so reaching it is announced instead of appearing muted
-  // with its own mount.
   const emptyMessage =
     !listing || error || visibleFolders.length > 0
       ? ""
@@ -302,13 +151,29 @@ export function WorkspaceFolderModal(props: Props) {
       <div
         className="workspace-modal"
         ref={dialogRef}
+        inert={creating}
         tabIndex={-1}
         role="dialog"
         aria-modal="true"
         aria-label={t("composer.folderModal.title")}
         data-testid="workspace-folder-modal"
         onKeyDown={(event) => {
-          if (event.key !== "Tab" || event.defaultPrevented) return;
+          if (event.defaultPrevented) return;
+          if (
+            event.key === "/" &&
+            !event.ctrlKey &&
+            !event.altKey &&
+            !event.metaKey &&
+            !event.nativeEvent.isComposing &&
+            event.nativeEvent.keyCode !== 229 &&
+            !(event.target instanceof HTMLInputElement) &&
+            !listing?.drives
+          ) {
+            event.preventDefault();
+            if (filter === null) setFilter("");
+            else filterInputRef.current?.focus();
+          }
+          if (event.key !== "Tab") return;
           const dialog = event.currentTarget;
           const stops = dialog.querySelectorAll<HTMLElement>(
             'button:not(:disabled), input:not(:disabled):not([tabindex="-1"])',
@@ -338,31 +203,60 @@ export function WorkspaceFolderModal(props: Props) {
             ×
           </button>
         </div>
-        <input
-          className="workspace-modal-path"
-          data-testid="workspace-modal-path"
-          aria-label={t("composer.folderModal.pathLabel")}
-          spellCheck={false}
-          autoComplete="off"
-          placeholder={
-            listing?.drives
-              ? t("composer.folderModal.drivesPlaceholder")
-              : t("composer.folderModal.pathPlaceholder")
-          }
-          title={listing?.path || props.startPath}
-          value={draft}
-          onChange={(e) => setDraft(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && pendingPath) {
-              e.preventDefault();
-              void browse(pendingPath);
+        <div className="workspace-modal-path-row">
+          <input
+            className="workspace-modal-path"
+            data-testid="workspace-modal-path"
+            aria-label={t("composer.folderModal.pathLabel")}
+            spellCheck={false}
+            autoComplete="off"
+            placeholder={
+              listing?.drives
+                ? t("composer.folderModal.drivesPlaceholder")
+                : t("composer.folderModal.pathPlaceholder")
             }
-          }}
-        />
-        {!listing?.drives ? (
+            title={listing?.path || props.startPath}
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && pendingPath) {
+                e.preventDefault();
+                void browse(pendingPath);
+              }
+            }}
+          />
+          {!listing?.drives && (
+            <button
+              type="button"
+              ref={filterToggleRef}
+              className={`sessions-filter-trigger${filter !== null ? " is-open" : ""}`}
+              data-testid="workspace-modal-filter-toggle"
+              aria-label={t("composer.folderModal.filterFolders")}
+              title={`${t("composer.folderModal.filterFolders")} (/)`}
+              aria-expanded={filter !== null}
+              aria-keyshortcuts="/"
+              onClick={() => setFilter(filter === null ? "" : null)}
+            >
+              <svg
+                width="16"
+                height="16"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.9"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M3 4h18l-7 9v6l-4 2v-8Z" />
+              </svg>
+            </button>
+          )}
+        </div>
+        {filter !== null ? (
           <div className="workspace-modal-filter-box">
             <input
               ref={filterInputRef}
+              autoFocus
               className="mode-menu-filter workspace-modal-filter"
               data-testid="workspace-modal-filter"
               aria-label={t("composer.folderModal.filterFolders")}
@@ -371,88 +265,11 @@ export function WorkspaceFolderModal(props: Props) {
               autoComplete="off"
               value={filter}
               onChange={(e) => setFilter(e.target.value)}
-              onFocus={() => setFilterFocused(true)}
-              onBlur={() => setFilterFocused(false)}
             />
-            {!touchOnly && !filterFocused && filter === "" ? (
-              <kbd className="workspace-modal-filter-kbd" aria-hidden="true">
-                /
-              </kbd>
-            ) : null}
+            <kbd className="workspace-modal-filter-kbd" aria-hidden="true">
+              /
+            </kbd>
           </div>
-        ) : null}
-        {creating && listing ? (
-          <GitDialog
-            title={t("composer.folderModal.newFolder")}
-            busy={creatingBusy}
-            onClose={closeCreating}
-          >
-            <form
-              className="git-create-form workspace-modal-create-form"
-              data-testid="workspace-modal-create-form"
-              onSubmit={(event) => {
-                event.preventDefault();
-                if (!creatingBusy) {
-                  void createFolder();
-                }
-              }}
-            >
-              <p className="git-dialog-description">
-                {t("composer.folderModal.newFolderIn", {
-                  path: listing.path,
-                })}
-              </p>
-              <label htmlFor={newFolderNameId}>
-                {t("composer.folderModal.newFolderPlaceholder")}
-              </label>
-              <input
-                id={newFolderNameId}
-                className="workspace-modal-new-name"
-                data-testid="workspace-modal-new-folder-name"
-                placeholder={t("composer.folderModal.newFolderPlaceholder")}
-                spellCheck={false}
-                autoComplete="off"
-                disabled={creatingBusy}
-                aria-invalid={!!createError}
-                value={newName}
-                onChange={(e) => {
-                  setNewName(e.target.value);
-                  setCreateError("");
-                }}
-              />
-              {createError ? (
-                <p
-                  className="git-dialog-error"
-                  role="alert"
-                  data-testid="workspace-modal-create-error"
-                >
-                  {createError}
-                </p>
-              ) : null}
-              <footer className="git-dialog-actions">
-                <button
-                  type="button"
-                  className="workspace-modal-btn"
-                  disabled={creatingBusy}
-                  onClick={closeCreating}
-                >
-                  {t("composer.folderModal.cancel")}
-                </button>
-                <button
-                  type="submit"
-                  className="workspace-modal-btn workspace-modal-btn--primary"
-                  data-testid="workspace-modal-new-folder-create"
-                  disabled={creatingBusy || !newName.trim()}
-                >
-                  {t(
-                    creatingBusy
-                      ? "git.creating"
-                      : "composer.folderModal.newFolderCreate",
-                  )}
-                </button>
-              </footer>
-            </form>
-          </GitDialog>
         ) : null}
         <div className="workspace-modal-list">
           {error ? <div className="mode-menu-empty">{error}</div> : null}
@@ -527,7 +344,7 @@ export function WorkspaceFolderModal(props: Props) {
             </button>
           ))}
           <div
-            className={emptyMessage ? "mode-menu-empty" : "sr-only"}
+            className={emptyMessage ? "mode-menu-empty" : undefined}
             data-testid="workspace-modal-no-match"
             role="status"
           >
@@ -542,13 +359,13 @@ export function WorkspaceFolderModal(props: Props) {
             type="button"
             className="workspace-modal-btn workspace-modal-btn--add"
             data-testid="workspace-modal-new-folder"
-            disabled={!listing || Boolean(listing.drives) || creating}
+            disabled={!listing || listing.drives || browsing || creating}
             title={t("composer.folderModal.newFolder")}
             aria-label={t("composer.folderModal.newFolder")}
-            onClick={() => {
+            onClick={(event) => {
+              // Safari does not focus a clicked button. GitDialog restores its opener.
+              event.currentTarget.focus();
               setCreating(true);
-              setNewName("");
-              setCreateError("");
             }}
           >
             <SchedulerIconPlus />
@@ -560,11 +377,7 @@ export function WorkspaceFolderModal(props: Props) {
               ariaLabel={t("composer.folderModal.showHidden")}
               onChange={(next) => {
                 setShowHidden(next);
-                if (listing) {
-                  // Same directory, only its hidden rows change: the typed
-                  // filter stays over the re-listed folders.
-                  void browse(listing.path, next, true);
-                }
+                void browse(listing?.path ?? props.startPath, next);
               }}
             />
             <span>{t("composer.folderModal.showHidden")}</span>
@@ -598,7 +411,122 @@ export function WorkspaceFolderModal(props: Props) {
           </button>
         </div>
       </div>
+      {creating && listing && (
+        <NewFolderDialog
+          parent={listing.path}
+          onCreated={adopt}
+          onClose={() => setCreating(false)}
+        />
+      )}
     </div>,
     document.body,
+  );
+}
+
+// Keep typing local to the form: the folder list can have thousands of rows.
+function NewFolderDialog(props: {
+  parent: string;
+  onCreated: (listing: WorkspaceFolderListing) => void;
+  onClose: () => void;
+}) {
+  const { t } = useT();
+  const id = useId();
+  const input = useRef<HTMLInputElement>(null);
+  const [name, setName] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  useLayoutEffect(() => {
+    if (error && !busy) input.current?.focus();
+  }, [error, busy]);
+
+  async function submit(event: React.FormEvent) {
+    event.preventDefault();
+    const folder = name.trim();
+    if (!folder || busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      const res = await fetch("/coddy/workspace/folders", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ path: props.parent, name: folder }),
+      });
+      if (res.status === 409) {
+        setError(t("composer.folderModal.folderExists", { name: folder }));
+      } else if (res.ok) {
+        props.onCreated(await res.json());
+      } else {
+        setError(t("composer.folderModal.cannotCreate", { name: folder }));
+      }
+    } catch {
+      setError(t("composer.folderModal.cannotCreate", { name: folder }));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <GitDialog
+      title={t("composer.folderModal.newFolder")}
+      busy={busy}
+      onClose={props.onClose}
+    >
+      <form
+        className="git-create-form workspace-modal-create-form"
+        data-testid="workspace-modal-create-form"
+        onSubmit={submit}
+      >
+        <p className="git-dialog-description">
+          {t("composer.folderModal.newFolderIn", { path: props.parent })}
+        </p>
+        <label htmlFor={id}>
+          {t("composer.folderModal.newFolderPlaceholder")}
+        </label>
+        <input
+          id={id}
+          ref={input}
+          data-testid="workspace-modal-new-folder-name"
+          spellCheck={false}
+          autoComplete="off"
+          disabled={busy}
+          aria-invalid={!!error}
+          aria-describedby={error ? `${id}-error` : undefined}
+          value={name}
+          onChange={(event) => {
+            setName(event.target.value);
+            setError("");
+          }}
+        />
+        {error && (
+          <p
+            id={`${id}-error`}
+            className="git-dialog-error"
+            role="alert"
+            data-testid="workspace-modal-create-error"
+          >
+            {error}
+          </p>
+        )}
+        <footer className="git-dialog-actions">
+          <button
+            type="button"
+            className="workspace-modal-btn"
+            disabled={busy}
+            onClick={props.onClose}
+          >
+            {t("composer.folderModal.cancel")}
+          </button>
+          <button
+            type="submit"
+            className="workspace-modal-btn workspace-modal-btn--primary"
+            data-testid="workspace-modal-new-folder-create"
+            disabled={busy || !name.trim()}
+          >
+            {t(busy ? "git.creating" : "composer.folderModal.newFolderCreate")}
+          </button>
+        </footer>
+      </form>
+    </GitDialog>
   );
 }

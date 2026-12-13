@@ -1,5 +1,7 @@
 # Rules and instructions
 
+Additional folders in a [workspace group](workspace-groups.md) have their own instruction-loading policy. The group guide describes startup and on-demand loading.
+
 Coddy reads standing instructions from two places and injects them into the system prompt, separate from skills (**`{{.Skills}}`**).
 
 - The **workspace**: the rule folders of the session working directory and its `AGENTS.md`, and those of its subfolders once the agent reaches them, which travel with the checkout and apply to whoever opens it;

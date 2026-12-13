@@ -309,6 +309,30 @@ test("a saved high-resolution picture is restored without a pixel limit", async 
   expect(URL.createObjectURL).toHaveBeenCalledOnce();
 });
 
+test.each(["orbit", "spaceport"] as const)(
+  "%s persists by id and restores without fetching a gallery file",
+  async (id) => {
+    const db = controlledDb();
+    const fetch = vi.fn();
+    vi.stubGlobal("fetch", fetch);
+    let prefs = await import("./backdropPrefs");
+    const selection = prefs.setWallpaper(id);
+    await waitFor(() => expect(db.operations).toHaveLength(1));
+    db.commit(db.operations[0]!);
+    await selection;
+    expect(db.stored()).toBe(id);
+    vi.resetModules();
+    prefs = await import("./backdropPrefs");
+    const startup = prefs.loadWallpaper();
+    await waitFor(() => expect(db.operations).toHaveLength(2));
+    db.commit(db.operations[1]!, db.stored());
+    await startup;
+    expect(prefs.backdropSnapshot().wallpaper).toContain(id);
+    expect(prefs.backdropSnapshot().gallery).toBeUndefined();
+    expect(fetch).not.toHaveBeenCalled();
+  },
+);
+
 test("gallery identity commits with the blob and survives reload", async () => {
   const db = controlledDb();
   let prefs = await import("./backdropPrefs");
