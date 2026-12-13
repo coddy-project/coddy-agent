@@ -8,8 +8,9 @@
 // than one of them. The source-reading tests see the whole stylesheet as one
 // text, the partials inlined in this order (stylesSource.ts).
 
-// Theme palettes; the dark one is the default (:root).
+// Theme palettes; the original dark palette supplies fallback tokens (:root).
 @use "styles/themes/dark";
+@use "styles/themes/coddy-system";
 @use "styles/themes/light";
 @use "styles/themes/midnight";
 @use "styles/themes/solarized-dark";

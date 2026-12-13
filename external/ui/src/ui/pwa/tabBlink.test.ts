@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import html from "../../index.html?raw";
 import { AttentionTracker, TURN_END_SETTLE_MS } from "./attentionTracker";
@@ -21,8 +23,12 @@ const icons = () =>
     document.head.querySelectorAll<HTMLLinkElement>('link[rel="icon"]'),
   );
 const icon = () => icons().at(-1)!.getAttribute("href");
-const normal = "/favicon.ico";
-const error = "/coddy-favicon-alert.svg";
+const uiRoot = join(import.meta.dirname, "../../..");
+const mark = readFileSync(join(uiRoot, "coddy-favicon.svg"), "utf8").split(
+  "</svg>",
+)[0];
+const normal = "/favicon.ico?v=2";
+const error = "/coddy-favicon-alert.svg?v=2";
 
 function open(sid: string) {
   viewed = sid;
@@ -71,6 +77,27 @@ afterEach(() => {
 });
 
 describe("the tab icon", () => {
+  test("Vite and the embedded app serve the same mark and fallbacks", () => {
+    for (const [source, target] of [
+      ["coddy-logo-mark-flat.svg", "coddy-favicon.svg"],
+      ["coddy-logo-mark-flat-alert.svg", "coddy-favicon-alert.svg"],
+      ["favicon-32.png", "favicon-32.png"],
+      ["favicon.ico", "favicon.ico"],
+      ["apple-touch-icon.png", "apple-touch-icon.png"],
+    ] as const) {
+      const original = readFileSync(join(uiRoot, "../../docs/assets", source));
+      for (const dir of ["public", "."]) {
+        expect(
+          readFileSync(join(uiRoot, dir, target)).equals(original),
+          target,
+        ).toBe(true);
+      }
+    }
+    expect(
+      readFileSync(join(uiRoot, "coddy-favicon-alert.svg"), "utf8"),
+    ).toContain(mark);
+  });
+
   test("pulses for input, holds a dot for a finished turn and clears on return", () => {
     const originals = icons();
     ask();
@@ -78,6 +105,7 @@ describe("the tab icon", () => {
     expect(icons()).toHaveLength(1);
     expect(icons().at(-1)?.getAttribute("sizes")).toBe("any");
     const bright = icon();
+    expect(decodeURIComponent(bright!)).toContain(mark);
     vi.advanceTimersByTime(1000);
     expect(icon()).not.toBe(bright);
     expect(icon()).not.toBe(normal);

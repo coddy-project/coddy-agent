@@ -112,6 +112,33 @@ html[data-wallpaper="true"][data-simple="on"]::before {
     var(--coddy-wallpaper) center / cover no-repeat;
 }
 
+/* Keep each illustration’s focal point in frame when a phone crops the sides. */
+html[data-wallpaper="true"][data-scene="orbit"]::before {
+  background-position:
+    center,
+    62% 65%;
+}
+
+html[data-wallpaper="true"][data-scene="spaceport"]::before {
+  background-position:
+    center,
+    87% 75%;
+}
+
+/* Let the scene settle once, independently of the foreground. Never move a
+   personal picture, or keep a compositor layer alive while the chat is idle. */
+@media (prefers-reduced-motion: no-preference) {
+  html[data-scene]:not([data-simple="on"])::before {
+    animation: scene-arrival 4.5s ease-out;
+  }
+}
+
+@keyframes scene-arrival {
+  from {
+    transform: scale(1.035) translateY(0.65%);
+  }
+}
+
 body {
   margin: 0;
   min-height: 100vh;
