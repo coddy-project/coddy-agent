@@ -33,6 +33,7 @@ Usage:
         exits without starting anything; cli, acp and serve take the same flag)
   coddy cli [flags] (interactive console TUI)
   coddy acp [flags] (Agent Client Protocol)
+  coddy --workspace-group (use the saved group for new local console sessions; also cli and acp)
   coddy serve [flags] (run every subsystem enabled in config.yaml:
         the OpenAI-compatible HTTP API and web UI, the messenger gateway,
         the swarm relay, the cron scheduler)
@@ -62,6 +63,7 @@ Usage:
   coddy sessions update <id> [--title TEXT] [--tags TAGS] [--archived=true|false] [--sessions-dir DIR] [--format text|json]
   coddy sessions delete <id> [--yes] [--sessions-dir DIR] [--format text|json]
   coddy sessions export <id> [--format md|html|json|jsonl] [--out PATH] [--no-tools] [--no-thinking]
+  coddy workspace set --file FILE [--cwd DIR] [--home DIR] | show | forget
   coddy skills list
   coddy skills enable <name>
   coddy skills disable <name>
@@ -153,6 +155,8 @@ Usage of cli (interactive console, also the default for bare coddy on a terminal
     	check config.yaml against the schema and the loader's rules, print every problem with its line and how to fix it, then exit without starting anything
   -theme string
     	color theme: dark|light|auto (default "auto")
+  -workspace-group
+    	use the saved workspace group for new local sessions
 ```
 
 ### coddy acp
@@ -192,6 +196,8 @@ Usage of acp:
   -t	alias of --test-config
   -test-config
     	check config.yaml against the schema and the loader's rules, print every problem with its line and how to fix it, then exit without starting anything
+  -workspace-group
+    	use the saved workspace group for new local sessions
 ```
 
 ### coddy serve

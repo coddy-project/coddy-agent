@@ -61,21 +61,24 @@ A phone gives the shell 360 to 430 CSS px. Everything below lives in one **`@med
 
 - **One control, not a row of them.** A sliders button (**`.sessions-filter-trigger`**) sits at the right
   end of the **search row**, and everything that decides what the list shows lives in the menu it opens
-  (**`.sessions-filter-menu`**): Status, Environment, Group by, Sort by - status first, because "am I
-  looking at the archive" is the question asked most often. It belongs with the search because both
+  (**`.sessions-filter-menu`**): Projects, Status, Environment, Group by and Sort by.
+  **Projects** starts with **All projects** and lists saved groups and groups of loaded chats.
+  Both the filter and **Group by → Projects** use the ID captured at chat creation, never a path.
+  Standalone chats stay under **No project**, even if their folder joins a project later.
+  It belongs with the search because both
   narrow the list below, and not in the head, where its neighbour would be a close button that does
   something else entirely. It takes the **height and corner radius of the search field** beside it
   (36px, 12px) so the row reads as one strip of controls. The menu hangs 6px under the trigger, its
   right edge on the trigger's (see **Portaled, not nested**).
-- **Four rows deep, not four lists long.** Each row (**`.sessions-filter-row`**) carries its question on
+- **One row per question.** Each row (**`.sessions-filter-row`**) carries its question on
   the left, the **answer in force** in the accent colour (**`.sessions-filter-value`**) and a chevron;
   the choices open beside it as **`.sessions-filter-submenu`**, on a mouse hover or on a click or tap,
   one at a time. Only a mouse opens a row by hovering it: a touch opens it by its tap, because iOS
   drops the click of a tap whose emulated hover shows new content. The click that follows the mouse
   onto a row it has just opened keeps the row open rather than folding it straight back; a later
   click, or Enter or Space on the focused row, folds it.
-  A hairline above **`.starts-group`** separates the two rows that decide *what is listed* from the two
-  that decide *how it is arranged* - a rule rather than headings, because all four are questions of the
+  A hairline above **`.starts-group`** separates the rows that decide *what is listed* from the two
+  that decide *how it is arranged* - a rule rather than headings, because all are questions of the
   same kind. A section with only one row to choose from is not rendered at all.
 - **Portaled, not nested.** The drawer is **`overflow: hidden`**, so a submenu inside it would be cut at
   its edge: the menu is rendered into the document (**`createPortal`**) and placed **`position: fixed`**
@@ -94,9 +97,9 @@ A phone gives the shell 360 to 430 CSS px. Everything below lives in one **`@med
   check marks on the screen (issue #460). Pinned by **`SessionsFilterMenu.test.tsx`** and
   **`features/web_ui_menus.feature`**.
 - **Only a value moved off its default is coloured.** The answer on a row is the accent colour when it
-  differs from the default (**Active**, the first environment, **Folder**, **Last activity**) and a
+  differs from the default (**All projects**, **Active**, the first environment, **Folder**, **Last activity**) and a
   muted 42% text otherwise (**`.sessions-filter-value.is-default`**): a menu where every row is accented
-  says nothing about what has been narrowed. Each of the four is remembered in its own cookie
+  says nothing about what has been narrowed. Each choice is remembered in its own cookie
   (**`sessionPrefs.ts`**), and every read validates what it finds, so a cookie from an older build
   cannot put the drawer into a state the code no longer has.
 - **The menu is opaque.** It uses the **tooltip** surface (**`--coddy-tip-bg`** / **`--coddy-tip-shadow`**),

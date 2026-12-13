@@ -11,6 +11,7 @@ import {
 import { FitMiddleText } from "./FitMiddleText";
 import { BranchIcon, FolderIcon } from "./workspaceIcons";
 import { WorkspaceChips } from "./WorkspaceChips";
+import { WorkspaceGroupSummary } from "./WorkspaceGroupControl";
 
 export { middleTruncate } from "./workspaceContext";
 
@@ -44,6 +45,7 @@ export function WorkspaceBar(props: {
   onOpenEdits?: (() => void) | undefined;
   pick?: WorkspacePick | undefined;
   goal?: ReactNode;
+  groupControl?: ReactNode;
 }) {
   const { t, tp } = useT();
   const [graphOpen, setGraphOpen] = useState(false);
@@ -105,6 +107,11 @@ export function WorkspaceBar(props: {
           ) : null}
         </>
       )}
+      {props.pick ? (
+        props.groupControl
+      ) : ctx.group?.folders?.length ? (
+        <WorkspaceGroupSummary path={ctx.path} group={ctx.group} />
+      ) : null}
       {props.goal}
       {graphOpen ? (
         <GitGraphDialog path={ctx.path} onClose={() => setGraphOpen(false)} />

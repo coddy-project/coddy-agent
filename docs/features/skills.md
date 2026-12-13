@@ -1,5 +1,7 @@
 # Skills
 
+In a [workspace group](workspace-groups.md), `load_skill` with `project` selects a project-local skill from a folder with `workspace` access; that call does not apply its model or reasoning overrides.
+
 Skills are reusable instruction packs that extend the agent with slash commands, domain knowledge, and specialized workflows. They power the **`{{.Skills}}`** block in the system prompt and the slash-command catalog surfaced to ACP clients and the HTTP UI.
 
 > **Project rules** (`.coddy/rules`, `.cursor/rules`, etc.) are a separate mechanism injected as **`{{.Rules}}`**. Do not place rules in `skills.dirs`. See [rules.md](rules.md).

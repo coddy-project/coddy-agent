@@ -373,6 +373,8 @@ func openAPISpec() map[string]interface{} {
 											"sessions": map[string]interface{}{"type": "array", "items": map[string]interface{}{
 												"type": "object",
 												"properties": map[string]interface{}{
+													"workspaceGroupName": map[string]interface{}{"type": "string", "description": "Name of the session's workspace group snapshot, present only for a group with extra folders."},
+													"workspaceGroupId":   map[string]interface{}{"type": "string", "description": "Stable identity of the session's workspace group snapshot."},
 													"tokenUsage": map[string]interface{}{
 														"type": "object", "nullable": true,
 														"description": "Present with include_stats=true; null when usage is explicitly unknown. Known zero and missing stats are represented by zero counters.",
@@ -995,7 +997,7 @@ func openAPISpec() map[string]interface{} {
 				"get": map[string]interface{}{
 					"summary": "Workspace context for the composer chips (folder, git branch, worktree)",
 					"description": "Describes the workspace of the session in **`X-Coddy-Session-ID`** (or the server default cwd without the header). " +
-						"With **`path`** the given folder is described instead (pre-session preview); a missing folder yields **400**. " +
+						"With **`path`** the given folder is described instead (pre-session preview); a missing folder yields **400**. A session context can include its applied **`group`**; previews never do. " +
 						"Inside a git repository the payload adds **`repo_root`** (the main checkout path), **`base_branch`** (the branch named by origin/HEAD, when available), **`branch`**, **`branches`** (local), **`remote_branches`** (branches that exist on a configured remote and not locally, named as a local branch would be, each once, as the last fetch left them; **POST /coddy/workspace/fetch** refreshes them), and **`worktrees`** (from `git worktree list`); **`is_worktree`** is true when the workspace is a linked (non-main) worktree. **`shell`** is the interpreter `run_command` executes through on the server host.",
 					"operationId": "coddyWorkspaceContextGet",
 					"parameters": []interface{}{
@@ -1027,6 +1029,20 @@ func openAPISpec() map[string]interface{} {
 					},
 				},
 			},
+			"/coddy/workspace/group": workspaceGroupPathSpec(),
+			"/coddy/workspace/groups": map[string]interface{}{"get": map[string]interface{}{
+				"summary": "List saved workspace groups",
+				"responses": map[string]interface{}{"200": map[string]interface{}{
+					"description": "Saved named groups, including groups without sessions",
+					"content": map[string]interface{}{"application/json": map[string]interface{}{"schema": map[string]interface{}{
+						"type": "object", "required": []string{"groups"}, "properties": map[string]interface{}{"groups": map[string]interface{}{
+							"type": "array", "items": map[string]interface{}{"type": "object", "required": []string{"id", "name"}, "properties": map[string]interface{}{
+								"id": map[string]string{"type": "string"}, "name": map[string]string{"type": "string"},
+							}},
+						}},
+					}}},
+				}, "500": errorResponseRef()},
+			}},
 			"/coddy/workspace/fetch": map[string]interface{}{
 				"post": map[string]interface{}{
 					"summary": "Refresh the remote branches when the branch list opens",
@@ -2936,11 +2952,12 @@ func openAPISpec() map[string]interface{} {
 			},
 			"/coddy/sessions/{id}/workspace": map[string]interface{}{
 				"post": map[string]interface{}{
-					"summary": "Switch the session workspace folder, git branch, or worktree",
+					"summary": "Switch the session workspace folder, git branch, or worktree, or apply a workspace group",
 					"description": "Body **`{\"path\": dir}`** switches the session cwd to an existing folder — validated before the session exists, so a fresh session is created straight in the target workspace — and re-derives workspace-scoped state: skills, project rules, slash commands, the SessionStart hook context (re-fired with source `workspace`), and the configured MCP servers, which are re-dialed for the new cwd through the trust gate (the new workspace's `.coddy/mcp.json` is merged and freshly gated) while the previous workspace's configured clients are closed and ACP client-supplied servers are preserved. " +
 						"Body **`{\"branch\": b}`** checks the branch out in place and runs the same workspace-scoped reload; when the branch is already checked out in another worktree (including the main one) the session cwd jumps there instead. " +
 						"Body **`{\"branch\": b, \"worktree\": true}`** ensures a dedicated worktree for the branch (created on demand under **`<repo>/.coddy/worktrees/<branch>/`**, below a self-ignoring folder) and moves the session cwd into it. " +
 						"A **`b`** that exists only on a remote (an entry of **`remote_branches`**) creates the local branch tracking the remote one, **origin**'s when origin has it, else that of the first remote by name. A **`b`** written as a remote-tracking branch (`<remote>/<branch>`) with no local branch of that name means the local **`<branch>`** tracking that remote: created when it does not exist, the existing one when it already tracks that remote branch, and **409** when an unrelated local **`<branch>`** is in the way. Either way the same in-place or worktree rules apply to that local branch. " +
+						"Body **`{\"group\": Group}`** applies a workspace group to a standalone session before its first prompt. Send it separately, after any folder or branch change, without `path`, `branch`, `worktree`, or `create`. A group with no folders clears the session group. This operation does not edit the saved definition. " +
 						"The workspace is chosen **once per session**: as soon as the conversation has messages, or a turn is in flight, switching yields **409** (`workspace is locked once the conversation starts` / `while a turn is running`). " +
 						"A missing folder or a branch switch outside a git repository yields **400**; git checkout/worktree failures yield **409**. The session is created on demand (draft flow). Responds with the fresh workspace context.",
 					"operationId": "coddySessionWorkspacePost",
@@ -2961,6 +2978,7 @@ func openAPISpec() map[string]interface{} {
 										"path":     map[string]string{"type": "string"},
 										"branch":   map[string]string{"type": "string"},
 										"worktree": map[string]string{"type": "boolean"},
+										"group":    map[string]string{"$ref": "#/components/schemas/CoddyWorkspaceGroup"},
 										"create":   map[string]interface{}{"type": "boolean", "description": "Create a new local branch at the current HEAD and switch immediately. Requires branch; cannot be combined with path or worktree:true. Existing branches are refused with 409. The conversation lock applies."},
 									},
 								},
@@ -2981,7 +2999,7 @@ func openAPISpec() map[string]interface{} {
 						"400": errorResponseRef(),
 						"404": errorResponseRef(),
 						"409": map[string]interface{}{
-							"description": "The workspace is locked (the conversation already has messages), or the session is a subagent child whose transcript is read-only.",
+							"description": "The workspace is locked (the conversation already has messages or a turn is in flight), the git checkout or worktree switch failed, or the session is a subagent child whose transcript is read-only.",
 							"content": map[string]interface{}{
 								"application/json": map[string]interface{}{
 									"schema": map[string]interface{}{"$ref": "#/components/schemas/ErrorEnvelope"},
@@ -5531,10 +5549,12 @@ func openAPISpec() map[string]interface{} {
 					},
 					"required": []string{"object", "path_rel", "lines", "total_lines", "truncated"},
 				},
+				"CoddyWorkspaceGroup": workspaceGroupSchema(),
 				"CoddyWorkspaceContext": map[string]interface{}{
 					"type": "object",
 					"properties": map[string]interface{}{
 						"object":      map[string]string{"type": "string", "example": "coddy.workspace_context"},
+						"group":       map[string]string{"$ref": "#/components/schemas/CoddyWorkspaceGroup"},
 						"path":        map[string]string{"type": "string"},
 						"name":        map[string]string{"type": "string"},
 						"is_git_repo": map[string]string{"type": "boolean"},
@@ -6047,4 +6067,77 @@ func authRedirectOperation(id, summary, description string, errors ...string) ma
 		responses[status] = errorResponseRef()
 	}
 	return map[string]any{"get": map[string]any{"operationId": id, "summary": summary, "security": []any{map[string]any{}}, "responses": responses}}
+}
+
+func workspaceGroupPathSpec() map[string]interface{} {
+	groupContent := map[string]interface{}{
+		"application/json": map[string]interface{}{
+			"schema": map[string]string{"$ref": "#/components/schemas/CoddyWorkspaceGroup"},
+		},
+	}
+	operation := func(id, summary, outcome string) map[string]interface{} {
+		return map[string]interface{}{
+			"operationId": id,
+			"summary":     summary,
+			"parameters": []interface{}{
+				map[string]interface{}{
+					"name": "path", "in": "query", "required": false,
+					"schema":      map[string]string{"type": "string"},
+					"description": "Project folder. Defaults to the session cwd, or the server default cwd without a session header.",
+				},
+				map[string]interface{}{
+					"name": "X-Coddy-Session-ID", "in": "header", "required": false,
+					"schema":      map[string]string{"type": "string"},
+					"description": "Session whose cwd identifies the project (ignored when `path` is set).",
+				},
+			},
+			"responses": map[string]interface{}{
+				"200": map[string]interface{}{"description": outcome, "content": groupContent},
+				"400": errorResponseRef(),
+				"404": errorResponseRef(),
+				"500": errorResponseRef(),
+			},
+		}
+	}
+	put := operation("coddyWorkspaceGroupPut", "Save the workspace group for a folder", "Saved group with normalized folder paths and defaults")
+	put["requestBody"] = map[string]interface{}{"required": true, "content": groupContent}
+	return map[string]interface{}{
+		"get":    operation("coddyWorkspaceGroupGet", "Read the saved workspace group for a folder", "Saved group or `{\"folders\":[]}` when none is saved"),
+		"put":    put,
+		"delete": operation("coddyWorkspaceGroupDelete", "Forget the saved workspace group for a folder", "Empty group (`{\"folders\":[]}`); existing sessions are unchanged"),
+	}
+}
+
+func workspaceGroupSchema() map[string]interface{} {
+	stringsSchema := map[string]interface{}{"type": "array", "items": map[string]string{"type": "string"}}
+	return map[string]interface{}{
+		"type": "object",
+		"properties": map[string]interface{}{
+			"id":          map[string]interface{}{"type": "string", "readOnly": true, "description": "Stable identity frozen in a session snapshot."},
+			"name":        map[string]string{"type": "string"},
+			"description": map[string]string{"type": "string"},
+			"dependsOn":   stringsSchema,
+			"folders": map[string]interface{}{
+				"type":     "array",
+				"maxItems": 64,
+				"items": map[string]interface{}{
+					"type":     "object",
+					"required": []string{"name", "path"},
+					"properties": map[string]interface{}{
+						"name":         map[string]string{"type": "string"},
+						"path":         map[string]string{"type": "string"},
+						"description":  map[string]string{"type": "string"},
+						"branch":       map[string]string{"type": "string", "description": "Branch to materialize when the group is applied. Requires workspace access."},
+						"access":       map[string]interface{}{"type": "string", "enum": []string{"instructions", "read_only", "workspace"}, "default": "instructions"},
+						"instructions": map[string]interface{}{"type": "string", "enum": []string{"off", "startup", "on_demand"}, "default": "on_demand"},
+						"dependsOn":    stringsSchema,
+						"mcpTools": map[string]interface{}{
+							"type": "array", "items": map[string]string{"type": "string"},
+							"description": "Fully qualified server__tool names allowed only in delegated project sessions. Requires workspace access and the normal MCP TrustGate.",
+						},
+					},
+				},
+			},
+		},
+	}
 }

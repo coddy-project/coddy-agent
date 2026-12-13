@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/EvilFreelancer/coddy-agent/internal/config"
+	"github.com/EvilFreelancer/coddy-agent/internal/workspace"
 )
 
 // The [Context] section lists what the session's prompt carries, and an
@@ -26,7 +27,7 @@ func TestHeaderContextNamesUnreadInstructionFiles(t *testing.T) {
 	cfg := &config.Config{Paths: config.Paths{Home: t.TempDir(), CWD: cwd}}
 	cfg.Instructions.Files = []string{readable, missing, "docs/STYLE.md"}
 
-	read, unread := standingContextFiles(cfg, cwd)
+	read, unread := standingContextFiles(cfg, cwd, workspace.Group{})
 	if len(read) != 1 || !strings.HasSuffix(read[0], "house-style.md") {
 		t.Fatalf("read = %q, want the shared file", read)
 	}
@@ -45,5 +46,20 @@ func TestHeaderContextNamesUnreadInstructionFiles(t *testing.T) {
 	h.SetSections(nil, unread, nil, 0, nil)
 	if rows := renderedRows(h, 200); !rows["[Context]"] || !rows[unread[0]] {
 		t.Fatalf("an unread file alone is not shown:\n%v", rows)
+	}
+}
+
+func TestHeaderWorkspaceGroupShowsOnlyStartupFiles(t *testing.T) {
+	cfg := &config.Config{Paths: config.Paths{Home: t.TempDir(), CWD: t.TempDir()}}
+	g := workspace.Group{Folders: []workspace.Folder{{Name: "api", Path: t.TempDir(), Instructions: "startup"}, {Name: "db", Path: t.TempDir(), Instructions: "on_demand"}}}
+	for _, dir := range []string{cfg.Paths.CWD, g.Folders[0].Path, g.Folders[1].Path} {
+		if err := os.WriteFile(filepath.Join(dir, "AGENTS.md"), []byte("instructions"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	read, _ := standingContextFiles(cfg, cfg.Paths.CWD, g)
+	want := filepath.Base(cfg.Paths.CWD) + "/AGENTS.md," + filepath.Base(g.Folders[0].Path) + "/AGENTS.md"
+	if got := strings.Join(read, ","); got != want {
+		t.Fatalf("startup labels: %s", got)
 	}
 }

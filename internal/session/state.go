@@ -19,6 +19,7 @@ import (
 	"github.com/EvilFreelancer/coddy-agent/internal/plans"
 	"github.com/EvilFreelancer/coddy-agent/internal/rules"
 	"github.com/EvilFreelancer/coddy-agent/internal/skills"
+	"github.com/EvilFreelancer/coddy-agent/internal/workspace"
 )
 
 // Mode is the current operating mode of a session.
@@ -77,6 +78,7 @@ type State struct {
 	// order the client sent them, and they are what a confined turn and a
 	// mention treat as inside the workspace beside CWD.
 	additionalDirectories []string
+	workspaceGroup        *workspace.Group
 
 	// acpSystemPrompt is the system-level block a client asked for when it
 	// opened this session (ACP systemPrompt, append mode): the editor's own
@@ -492,11 +494,17 @@ func (s *State) SetCWD(dir string) {
 // into the state through the slice it was handed.
 func (s *State) GetAdditionalDirectories() []string {
 	s.mu.RLock()
-	defer s.mu.RUnlock()
-	if len(s.additionalDirectories) == 0 {
-		return nil
+	roots := slices.Clone(s.additionalDirectories)
+	g := s.workspaceGroup
+	s.mu.RUnlock()
+	if g != nil {
+		for _, f := range g.Folders {
+			if (f.Access == "workspace" || f.Access == "read_only") && groupPathAvailable(f.Path) {
+				roots = append(roots, f.Path)
+			}
+		}
 	}
-	return append([]string(nil), s.additionalDirectories...)
+	return roots
 }
 
 // SetAdditionalDirectories replaces the extra workspace roots and persists
@@ -721,6 +729,8 @@ type SubagentMeta struct {
 	Role string
 	// Tools is the effective tool set the child may call. Not persisted.
 	Tools []string
+	// ProjectMCPTools is non-nil on delegated projects, even if no server is allowed.
+	ProjectMCPTools []string
 	// Spawns is the spawn allowlist the child's definition declared: the
 	// names this session itself may delegate to, including at
 	// subagents.max_depth. Not persisted.
@@ -784,6 +794,7 @@ const SubagentKindGoalVerifier = "goal-verifier"
 // itself: the manager saves the state right after building it.
 func (s *State) SetSubagentMeta(meta SubagentMeta) {
 	meta.Tools = append([]string(nil), meta.Tools...)
+	meta.ProjectMCPTools = slices.Clone(meta.ProjectMCPTools)
 	meta.Spawns = append([]string(nil), meta.Spawns...)
 	meta.FallbackModels = append([]string(nil), meta.FallbackModels...)
 	meta.Scheduler = meta.Scheduler.clone()
@@ -814,6 +825,7 @@ func (s *State) Subagent() *SubagentMeta {
 	}
 	out := *s.subagent
 	out.Tools = append([]string(nil), s.subagent.Tools...)
+	out.ProjectMCPTools = slices.Clone(s.subagent.ProjectMCPTools)
 	out.Spawns = append([]string(nil), s.subagent.Spawns...)
 	out.FallbackModels = append([]string(nil), s.subagent.FallbackModels...)
 	out.Scheduler = s.subagent.Scheduler.clone()
@@ -2022,7 +2034,7 @@ func (s *State) SetTurnRestriction(r *TurnRestriction) {
 func (s *State) GetTurnRestriction() *TurnRestriction {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	return s.turnRestriction
+	return groupRestriction(s.workspaceGroup, s.turnRestriction)
 }
 
 // SetTurnImageGeneration records the per-turn opt-in for native image

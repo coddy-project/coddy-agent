@@ -719,9 +719,13 @@ func (a *Agent) applySubagentEnv(env *tools.Env, mode string) {
 // tag is not compiled in), so the parent never sees a spawn the gate would
 // refuse.
 func (a *Agent) subagentDefinitions() []*subagents.Definition {
+	return a.subagentDefinitionsAt(a.state.GetCWD())
+}
+
+func (a *Agent) subagentDefinitionsAt(cwd string) []*subagents.Definition {
 	loader := subagents.NewLoader(a.cfg.Subagents.SearchDirs(), a.cfg.Subagents.ResolvedProjectTrust())
 	loader.Log = a.log
-	defs := loader.Load(a.state.GetCWD(), a.cfg.Paths.Home)
+	defs := loader.Load(cwd, a.cfg.Paths.Home)
 	if a.memorySpawnVisible(a.cfg) {
 		return defs
 	}
@@ -850,6 +854,34 @@ func (a *Agent) spawnSubagentInMode(ctx context.Context, req tooling.SpawnReques
 	if len(req.Prompt) > subagents.MaxPromptBytes {
 		return "", fmt.Errorf("spawn_agent: prompt is %d bytes, the limit is %d", len(req.Prompt), subagents.MaxPromptBytes)
 	}
+	parentCWD := a.state.GetCWD()
+	project := strings.TrimSpace(req.Project)
+	selectedCWD := parentCWD
+	var projectMCPTools []string
+	if project != "" {
+		if a.subagent != nil && a.subagent.Kind != "" {
+			return "", fmt.Errorf("spawn_agent: system subagents cannot select a project")
+		}
+		state := sessionStatePtr(a.state)
+		if state == nil {
+			return "", fmt.Errorf("spawn_agent: project delegation is not available in this session")
+		}
+		var err error
+		group := state.WorkspaceGroup()
+		selectedCWD, err = subagentProjectCWD(parentCWD, group, project)
+		if err != nil {
+			return "", err
+		}
+		if !session.SameWorkspacePath(parentCWD, selectedCWD) {
+			projectMCPTools = []string{}
+			for _, folder := range group.Folders {
+				if session.SameWorkspacePath(folder.Path, selectedCWD) {
+					projectMCPTools = a.projectMCPNames(folder.MCPTools, mode)
+					break
+				}
+			}
+		}
+	}
 	// A resumed run continues a finished child of this session in its own
 	// session (issue #389); everything below decides it like a new spawn,
 	// against the definition as it is now.
@@ -870,7 +902,7 @@ func (a *Agent) spawnSubagentInMode(ctx context.Context, req tooling.SpawnReques
 		}
 	}
 	if ref := strings.TrimSpace(req.Resume); ref != "" {
-		target, err := a.findResumeTarget(ref, req.Agent, previousTask)
+		target, err := a.findResumeTarget(ref, req.Agent, previousTask, selectedCWD)
 		if err != nil {
 			return "", err
 		}
@@ -883,7 +915,7 @@ func (a *Agent) spawnSubagentInMode(ctx context.Context, req tooling.SpawnReques
 			}
 			ctx, unlockResume = lockedCtx, unlock
 			// Another owner could have completed a run before we got the lock.
-			target, err = a.findResumeTarget(ref, req.Agent, previousTask)
+			target, err = a.findResumeTarget(ref, req.Agent, previousTask, selectedCWD)
 			if err != nil {
 				return "", err
 			}
@@ -896,7 +928,7 @@ func (a *Agent) spawnSubagentInMode(ctx context.Context, req tooling.SpawnReques
 		resumed = target
 	}
 
-	defs := a.subagentDefinitions()
+	defs := a.subagentDefinitionsAt(selectedCWD)
 	spawnable := defs
 	if len(spawnAllow) > 0 {
 		spawnable = subagents.DefinitionsMatching(defs, spawnAllow)
@@ -909,13 +941,15 @@ func (a *Agent) spawnSubagentInMode(ctx context.Context, req tooling.SpawnReques
 		}
 		return "", fmt.Errorf("unknown subagent %q; available: %s", req.Agent, strings.Join(subagents.VisibleNames(spawnable), ", "))
 	}
-	cwd := a.state.GetCWD()
 
 	// A spawn under the bundled memory definition is a run of the memory
 	// subagent: the memory package supplies its tools, prompt template and
 	// the guides of the memory roots instead of the definition. Only a
 	// build with the memory tag runs one.
 	memChild := def.Builtin && def.Name == session.SubagentKindMemory
+	if project != "" && memChild {
+		return "", fmt.Errorf("spawn_agent: the memory subagent cannot select a project")
+	}
 	if operator != nil && memChild {
 		return "", fmt.Errorf("memory subagents do not support direct messages")
 	}
@@ -925,7 +959,7 @@ func (a *Agent) spawnSubagentInMode(ctx context.Context, req tooling.SpawnReques
 		}
 	}
 
-	workspace := subagents.CanonicalWorkspace(cwd)
+	workspace := subagents.CanonicalWorkspace(selectedCWD)
 	policy := cfg.Subagents.ResolvedProjectTrust()
 	store := subagents.NewTrustStore(cfg.Paths.Home)
 	if subagents.Decide(def, policy, workspace, store) == subagents.TrustNeedsApproval {
@@ -935,6 +969,7 @@ func (a *Agent) spawnSubagentInMode(ctx context.Context, req tooling.SpawnReques
 			"or to set subagents.project_trust to allow for this checkout, then try again",
 			def.Name, def.Path, workspace, def.Name, workspace, def.Name, workspace)
 	}
+	cwd := selectedCWD
 
 	// A child works in a worktree of its own when its definition or the call
 	// asks for one. A resumed run goes on where its earlier run worked: in its
@@ -977,6 +1012,17 @@ func (a *Agent) spawnSubagentInMode(ctx context.Context, req tooling.SpawnReques
 	connectMCP := false
 	if !memChild {
 		parentNames := a.parentToolNames(parentMode)
+		if project != "" {
+			parentNames = nil
+			for _, tool := range a.currentToolDefinitions(parentMode) {
+				// An MCP name alone does not identify its project server. A
+				// namesake in another project must not inherit its authority.
+				if !strings.Contains(tool.Name, "__") || session.SameWorkspacePath(parentCWD, selectedCWD) {
+					parentNames = append(parentNames, tool.Name)
+				}
+			}
+			parentNames = append(parentNames, projectMCPTools...)
+		}
 		effective = subagents.EffectiveTools(parentNames, a.narrowNamesToMode(childMode, parentNames), def, exclusions)
 		if len(effective) == 0 {
 			return "", fmt.Errorf("subagent %q would have no tools at all: its allowlist %v leaves nothing of this session's tool set (after the denylist and the mandatory exclusions); fix the definition or pick another subagent",
@@ -1047,6 +1093,20 @@ func (a *Agent) spawnSubagentInMode(ctx context.Context, req tooling.SpawnReques
 			return "", fmt.Errorf("subagent %q would have no tools at all on model %s: its toolset %q leaves nothing of its effective set %v; adjust the toolset or choose another model",
 				def.Name, model, ts.Name, effective)
 		}
+	}
+	if projectMCPTools != nil {
+		allowed := make(map[string]bool)
+		for _, name := range narrowToolNamesByToolset(effective, cfg.ResolveToolset(model, "")) {
+			allowed[name] = true
+		}
+		filtered := make([]string, 0, len(projectMCPTools))
+		for _, name := range projectMCPTools {
+			if allowed[name] {
+				filtered = append(filtered, name)
+			}
+		}
+		projectMCPTools = filtered
+		connectMCP = len(filtered) > 0
 	}
 
 	var parts []acp.ImagePartRef
@@ -1196,6 +1256,7 @@ func (a *Agent) spawnSubagentInMode(ctx context.Context, req tooling.SpawnReques
 		Depth:               childDepth,
 		MaxTurns:            def.MaxTurns,
 		ConnectMCP:          connectMCP,
+		ProjectMCPTools:     projectMCPTools,
 		ClientMCPServers:    a.parentSessionMCPDeclarations(),
 		Resume:              resumed != nil,
 	}
@@ -1619,7 +1680,7 @@ type resumeTarget struct {
 // delegation to the named subagent qualifies. A run of the child still in
 // flight is refused, and so is the runtime's own memory child, whose rows say
 // so; a child of another session is never among these rows at all.
-func (a *Agent) findResumeTarget(ref, agentName, previousTask string) (*resumeTarget, error) {
+func (a *Agent) findResumeTarget(ref, agentName, previousTask, selectedCWD string) (*resumeTarget, error) {
 	parentID := a.state.GetID()
 	sd := strings.TrimSpace(a.state.GetPersistedSessionDir())
 	rows := a.backgroundPool(sd).SessionTasks(parentID, sd)
@@ -1668,7 +1729,7 @@ func (a *Agent) findResumeTarget(ref, agentName, previousTask string) (*resumeTa
 	// workspace now: a child of another workspace is not continued here. A
 	// child that had a worktree of its own goes on in it, so it belongs to
 	// the repository this session works in rather than to its folder.
-	was, now := strings.TrimSpace(latest.CWD), strings.TrimSpace(a.state.GetCWD())
+	was, now := strings.TrimSpace(latest.CWD), strings.TrimSpace(selectedCWD)
 	if wt := strings.TrimSpace(latest.Agent.Worktree); wt != "" {
 		if repo, here := repositoryOf(wt), repositoryOf(now); repo == "" || here == "" || !session.SameWorkspacePath(repo, here) {
 			return nil, fmt.Errorf("spawn_agent: subagent %s worked in a worktree of %s and this session works in %s now; its transcript belongs to that repository, so start a new subagent for the task here", latest.Agent.Name, wt, now)
