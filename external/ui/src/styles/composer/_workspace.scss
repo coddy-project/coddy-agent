@@ -436,11 +436,24 @@ html:not([data-theme="light"]) .workspace-branch-warning {
 /* Editable path row: type or paste a path (a Windows user needs it to jump to
    another drive). Shares the .mode-menu-filter token recipe so every theme is
    covered; no direction: rtl here - it breaks the caret for LTR text. */
-.workspace-modal-path {
+.workspace-modal-path-row {
+  display: flex;
   flex: none;
-  width: calc(100% - 28px);
-  box-sizing: border-box;
+  gap: 6px;
   margin: 10px 14px 6px;
+}
+
+.workspace-modal-path-row .sessions-filter-trigger {
+  width: 32px;
+  min-height: 32px;
+  height: auto;
+  border-radius: 9px;
+}
+
+.workspace-modal-path {
+  flex: 1;
+  min-width: 0;
+  box-sizing: border-box;
   padding: 6px 9px;
   border-radius: 9px;
   border: 1px solid var(--coddy-glass-panel-border);
@@ -473,6 +486,49 @@ html:not([data-theme="light"]) .workspace-branch-warning {
 
 .workspace-modal-path:focus {
   border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+}
+
+.workspace-modal-filter-box {
+  position: relative;
+  flex: none;
+  width: calc(100% - 28px);
+  box-sizing: border-box;
+  margin: 0 14px 6px;
+}
+
+.workspace-modal-filter.mode-menu-filter {
+  margin: 0;
+  padding: 6px 32px 6px 9px;
+  border-radius: 9px;
+  font: inherit;
+  font-size: 12px;
+}
+
+.workspace-modal-filter-kbd {
+  position: absolute;
+  top: 50%;
+  right: 9px;
+  transform: translateY(-50%);
+  min-width: 18px;
+  padding: 1px 5px;
+  box-sizing: border-box;
+  border-radius: 5px;
+  border: 1px solid mix-text(16%);
+  color: mix-text(52%);
+  font: 11px/1.4 $coddy-mono-ui;
+  text-align: center;
+  pointer-events: none;
+}
+
+.workspace-modal-filter:focus + .workspace-modal-filter-kbd,
+.workspace-modal-filter:not(:placeholder-shown) + .workspace-modal-filter-kbd {
+  display: none;
+}
+
+@media (any-hover: none) and (any-pointer: coarse) {
+  .workspace-modal-filter-kbd {
+    display: none;
+  }
 }
 
 /* The dialog's only scrollport. `min-height: 0` is what turns a column flex
@@ -576,10 +632,6 @@ html:not([data-theme="light"]) .workspace-branch-warning {
 .workspace-modal-row--new {
   flex: none;
   gap: 6px;
-  /* Tighter than a folder row on purpose: the row is chrome, and chrome is
-     what a short dialog runs out of room for. At 1024x300 - the shortest
-     viewport webkit-scroll-check.mjs drives - the list has already shrunk to
-     zero, so every pixel here comes straight off the dialog's own height. */
   padding: 2px 8px;
   margin: 0 6px 2px;
   width: auto;
@@ -661,6 +713,23 @@ html:not([data-theme="light"]) .workspace-branch-warning {
   height: 16px;
 }
 
+/* Leave room for both ".." and the status even with New folder expanded. */
+@media (max-height: 400px) {
+  .workspace-modal {
+    max-height: calc(100vh - 16px);
+    max-height: calc(100dvh - 16px);
+  }
+
+  .workspace-modal .workspace-modal-head,
+  .workspace-modal-actions {
+    padding-block: 4px;
+  }
+
+  .workspace-modal-list .mode-menu-empty {
+    padding-block: 3px;
+  }
+}
+
 /* A phone opens the dialog where History opens: a glass panel under the top
    bar, 10px from the sides and 14px from the bottom, the full height between
    (the box and the tokens of .sessions.drawer on the stacked shell). Wider
@@ -682,6 +751,10 @@ html:not([data-theme="light"]) .workspace-branch-warning {
     backdrop-filter: var(--coddy-glass-panel-backdrop);
     -webkit-backdrop-filter: var(--coddy-glass-panel-backdrop);
     box-shadow: var(--coddy-glass-panel-shadow);
+  }
+
+  .workspace-modal-path-row .sessions-filter-trigger {
+    width: 36px;
   }
 }
 
