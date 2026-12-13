@@ -112,17 +112,21 @@ func buildResponsesRequest(model, effort string, decodeReasoning func(string) []
 			}
 			appendItem(responsesUserInputMessage(text, m.ImageParts))
 		case RoleAssistant:
-			if prefix.h != nil && m.ResponsesReplay != nil {
-				if replayed := m.ResponsesReplay.project(m, opts.scope, prefix.sum()); len(replayed) != 0 {
-					request.opaqueInput = true
-					for _, item := range replayed {
-						appendItem(item)
-					}
-					continue
+			r := m.ResponsesReplay
+			if prefix.h != nil && r != nil && r.scope == opts.scope && r.prefix == prefix.sum() && r.MatchesMessage(m) {
+				request.opaqueInput = true
+				for _, part := range r.parts {
+					raw := json.RawMessage(part)
+					items = append(items, param.Override[responses.ResponseInputItemUnionParam](raw))
+					prefix.addWire(raw)
 				}
+				continue
 			}
 			if !opts.losslessReplay && m.ResponsesReplay == nil && decodeReasoning != nil {
 				for _, item := range decodeReasoning(m.ReasoningSignature) {
+					if !unambiguousResponsesItem(item, "reasoning") {
+						continue
+					}
 					request.opaqueInput = true
 					appendItem(param.Override[responses.ResponseInputItemUnionParam](item))
 				}
@@ -241,15 +245,14 @@ func consumeResponsesStream(stream *ssestream.Stream[responses.ResponseStreamEve
 			return nil
 		}
 		return &Response{
-			ServiceTier:        serviceTier,
-			Content:            fullContent,
-			GeneratedImages:    generatedImages,
-			Reasoning:          reasoning,
-			ReasoningSignature: reasoningSignature(),
-			InputTokens:        inputTokens,
-			OutputTokens:       outputTokens,
-			CachedInputTokens:  cachedInputTokens,
-			ReasoningTokens:    reasoningTokens,
+			ServiceTier:       serviceTier,
+			Content:           fullContent,
+			GeneratedImages:   generatedImages,
+			Reasoning:         reasoning,
+			InputTokens:       inputTokens,
+			OutputTokens:      outputTokens,
+			CachedInputTokens: cachedInputTokens,
+			ReasoningTokens:   reasoningTokens,
 		}
 	}
 
@@ -262,9 +265,7 @@ func consumeResponsesStream(stream *ssestream.Stream[responses.ResponseStreamEve
 
 	for stream.Next() {
 		ev := stream.Current()
-		if request.validateTerminal {
-			captured.observe(ev)
-		}
+		captured.observe(ev, request.validateTerminal)
 		switch ev.Type {
 		case "response.output_text.delta":
 			if d := ev.Delta.OfString; d != "" {
@@ -300,11 +301,10 @@ func consumeResponsesStream(stream *ssestream.Stream[responses.ResponseStreamEve
 			// The name of a tool call is known as soon as the model starts
 			// writing it, while its arguments are still streaming - which can
 			// take seconds. Announcing it here is what keeps the transcript from
-			// standing still with nothing but a Stop button on screen. The call
-			// is collected on .done in legacy mode or reconciled at the terminal
-			// event in lossless mode; this only names it.
+			// standing still with nothing but a Stop button on screen. Only a
+			// reconciled terminal response can commit the call.
 			if ev.Item.Type == "function_call" && strings.TrimSpace(ev.Item.Name) != "" {
-				if request.validateTerminal && (len(streamingCalls) >= maxResponsesObservedItems || len(ev.Item.ID)+len(ev.Item.CallID)+len(ev.Item.Name) > 1024) {
+				if len(streamingCalls) >= maxResponsesObservedItems || len(ev.Item.ID)+len(ev.Item.CallID)+len(ev.Item.Name) > 1024 {
 					// These strings are only for progress. Terminal validation
 					// independently tracks fixed-size fingerprints.
 					continue
@@ -321,9 +321,12 @@ func consumeResponsesStream(stream *ssestream.Stream[responses.ResponseStreamEve
 				emit(StreamChunk{ToolCallDelta: &tc})
 			}
 		case "response.output_item.done":
-			if request.validateTerminal {
-				delete(streamingCalls, ev.Item.ID)
+			// Some gateways omit added. Report progress but withhold the finished
+			// call until the terminal event agrees, even if the stream ends here.
+			if _, named := streamingCalls[ev.Item.ID]; !named && !request.validateTerminal && ev.Item.Type == "function_call" && ev.Item.Name != "" {
+				emit(StreamChunk{ToolCallNamed: &ToolCall{ID: ev.Item.CallID, Name: ev.Item.Name}})
 			}
+			delete(streamingCalls, ev.Item.ID)
 			switch ev.Item.Type {
 			case "image_generation_call":
 				emitted = true
@@ -348,17 +351,6 @@ func consumeResponsesStream(stream *ssestream.Stream[responses.ResponseStreamEve
 				seenImages[item.ID] = true
 				generatedImages = append(generatedImages, img)
 				emit(StreamChunk{GeneratedImage: &img})
-			case "function_call":
-				if request.validateTerminal {
-					continue
-				}
-				tc := ToolCall{
-					ID:        ev.Item.CallID,
-					Name:      ev.Item.Name,
-					InputJSON: ev.Item.Arguments,
-				}
-				toolCalls = append(toolCalls, tc)
-				emit(StreamChunk{ToolCall: &tc})
 			case "reasoning":
 				// Keep the item verbatim: it is replayed on the next request so the
 				// model resumes its own chain of thought across tool calls.
@@ -409,23 +401,8 @@ func consumeResponsesStream(stream *ssestream.Stream[responses.ResponseStreamEve
 
 	if err := stream.Err(); err != nil {
 		err = codexRequestError(err)
-		if request.validateTerminal && errors.Is(err, context.Canceled) {
+		if errors.Is(err, context.Canceled) {
 			return partialWithoutTools(), fmt.Errorf("%s stream: %w", label, err)
-		}
-		if errors.Is(err, context.Canceled) && (strings.TrimSpace(fullContent) != "" || len(toolCalls) > 0) {
-			return &Response{
-				ServiceTier:        serviceTier,
-				Content:            fullContent,
-				GeneratedImages:    generatedImages,
-				Reasoning:          reasoning,
-				ReasoningSignature: reasoningSignature(),
-				ToolCalls:          toolCalls,
-				StopReason:         codexStopReason(toolCalls),
-				InputTokens:        inputTokens,
-				OutputTokens:       outputTokens,
-				CachedInputTokens:  cachedInputTokens,
-				ReasoningTokens:    reasoningTokens,
-			}, fmt.Errorf("%s stream: %w", label, err)
 		}
 		// The SDK decodes every framed event with json.Unmarshal, so an event
 		// whose JSON stops short surfaces here as a syntax error at the end
@@ -466,8 +443,20 @@ func consumeResponsesStream(stream *ssestream.Stream[responses.ResponseStreamEve
 
 	var replayItems []json.RawMessage
 	var cutCall *ToolCall
-	if request.validateTerminal {
-		output, items, ok := captured.reconcile(fullContent, reasoning, stopReason)
+	// Legacy gateways may stream text without repeating it in output. Validate
+	// their calls too, but never invent a call that had no completed item.
+	if request.validateTerminal || captured.sawCall {
+		text, summary := fullContent, reasoning
+		if !request.validateTerminal {
+			text, summary = "", ""
+		}
+		output, items, ok := captured.reconcile(text, summary, stopReason)
+		if !request.validateTerminal {
+			output.text, output.reasoning = fullContent, reasoning
+			if len(output.calls) > len(captured.legacyCalls) {
+				ok = false
+			}
+		}
 		if !ok {
 			return partialWithoutTools(), &responsesProtocolError{label: label}
 		}

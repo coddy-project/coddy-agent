@@ -60,6 +60,12 @@ type responsesRedirectTransport struct {
 	always bool
 }
 
+func (t responsesRedirectTransport) CloseIdleConnections() {
+	if inner, ok := t.inner.(interface{ CloseIdleConnections() }); ok {
+		inner.CloseIdleConnections()
+	}
+}
+
 func (t responsesRedirectTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	if t.inner == nil {
 		return nil, errors.New("missing HTTP transport for Responses provider")

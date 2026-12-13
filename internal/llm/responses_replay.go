@@ -10,8 +10,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/openai/openai-go/packages/param"
 	"github.com/openai/openai-go/responses"
+	"github.com/tidwall/gjson"
 )
 
 const (
@@ -33,6 +33,7 @@ const (
 type ResponsesReplay struct {
 	scope, prefix, row string
 	items              string
+	parts              []string // immutable slices of the compact array, never a second copy
 }
 
 type responsesReplayRecord struct {
@@ -63,10 +64,30 @@ func (r *ResponsesReplay) UnmarshalJSON(data []byte) error {
 		return nil
 	}
 	loaded := ResponsesReplay{scope: record.Scope, prefix: record.Prefix, row: record.Row, items: record.Items}
-	if loaded.fitsRecord() && loaded.items[0] == '[' && json.Valid([]byte(loaded.items)) {
+	if !loaded.fitsRecord() || loaded.items[0] != '[' || !json.Valid([]byte(loaded.items)) || !loaded.split() {
+		return nil
+	}
+	raw := make([]json.RawMessage, len(loaded.parts))
+	for i, part := range loaded.parts {
+		raw[i] = json.RawMessage(part)
+	}
+	output, ok := parseResponsesOutput(raw, "")
+	if !ok || !output.replayable || loaded.row != responsesReplayRow(output.text, output.reasoning, output.calls) {
+		return nil
+	}
+	// Only seal's compact encoding can be hashed directly as SDK input.
+	if encoded, err := json.Marshal(raw); err == nil && string(encoded) == loaded.items {
 		*r = loaded
 	}
 	return nil
+}
+
+func (r *ResponsesReplay) split() bool {
+	gjson.Parse(r.items).ForEach(func(_, item gjson.Result) bool {
+		r.parts = append(r.parts, item.Raw)
+		return len(r.parts) <= maxResponsesReplayItems
+	})
+	return len(r.parts) > 0 && len(r.parts) <= maxResponsesReplayItems
 }
 
 func (r ResponsesReplay) fitsRecord() bool {
@@ -125,29 +146,18 @@ func (r responsesReplayRequest) active() bool {
 }
 
 func (r responsesReplayRequest) seal(rawItems []json.RawMessage, resp *Response) *ResponsesReplay {
-	if !r.active() || resp == nil || resp.CutToolCall != nil || len(resp.GeneratedImages) != 0 || !replayItemsMatch(rawItems, resp.Content, resp.Reasoning, resp.ToolCalls, false) {
+	if !r.active() || resp == nil || resp.CutToolCall != nil || len(resp.GeneratedImages) != 0 || !replayItemsMatch(rawItems, resp) {
 		return nil
 	}
 	items, err := json.Marshal(rawItems)
 	if err != nil || len(items) > maxResponsesReplayBytes {
 		return nil
 	}
-	return &ResponsesReplay{r.scope, r.prefix, responsesReplayRow(resp.Content, resp.Reasoning, resp.ToolCalls), string(items)}
-}
-
-func (r *ResponsesReplay) project(m Message, scope, prefix string) []responses.ResponseInputItemUnionParam {
-	if r == nil || r.scope != scope || r.prefix != prefix || !r.MatchesMessage(m) || len(r.items) > maxResponsesReplayBytes {
+	replay := &ResponsesReplay{scope: r.scope, prefix: r.prefix, row: responsesReplayRow(resp.Content, resp.Reasoning, resp.ToolCalls), items: string(items)}
+	if !replay.split() {
 		return nil
 	}
-	var raw []json.RawMessage
-	if err := json.Unmarshal([]byte(r.items), &raw); err != nil || !replayItemsMatch(raw, m.Content, m.Reasoning, m.ToolCalls, true) {
-		return nil
-	}
-	items := make([]responses.ResponseInputItemUnionParam, 0, len(raw))
-	for _, item := range raw {
-		items = append(items, param.Override[responses.ResponseInputItemUnionParam](item))
-	}
-	return items
+	return replay
 }
 
 // projectedResponsesPrefix hashes options once and then each input item once.
@@ -182,6 +192,10 @@ func (p *projectedResponsesPrefix) add(value any) {
 		p.h = nil
 		return
 	}
+	p.addWire(wire)
+}
+
+func (p *projectedResponsesPrefix) addWire(wire []byte) {
 	_, _ = p.h.Write(wire)
 	_, _ = io.WriteString(p.h, "\n")
 }
@@ -212,6 +226,29 @@ type replayWireItem struct {
 	} `json:"summary"`
 }
 
+// encoding/json folds field names and accepts repeated keys. The provider
+// receives the original JSON and may interpret those keys differently.
+func unambiguousResponsesItem(data json.RawMessage, kind string) bool {
+	seen := make(map[string]bool)
+	valid := true
+	gjson.ParseBytes(data).ForEach(func(key, value gjson.Result) bool {
+		name := key.String()
+		switch strings.ToUpper(name) {
+		case "TYPE", "ROLE", "ID", "CALL_ID", "NAME", "ARGUMENTS", "STATUS", "CONTENT", "SUMMARY":
+			valid = !seen[name] && name == strings.ToLower(name)
+			seen[name] = true
+			if name == "type" {
+				valid = valid && value.Str == kind
+			}
+			if name == "role" {
+				valid = valid && kind == "message" && value.Str == "assistant"
+			}
+		}
+		return valid
+	})
+	return valid && seen["type"] && (kind != "message" || seen["role"])
+}
+
 func (i replayWireItem) call() ToolCall {
 	return ToolCall{ID: i.CallID, Name: i.Name, InputJSON: i.Arguments}
 }
@@ -225,19 +262,19 @@ type projectedResponsesOutput struct {
 
 // Native actions do not contribute canonical text or calls. Anything we cannot
 // represent must not be replayed as if the row still represented it verbatim.
-func projectResponsesOutput(raw []json.RawMessage) (projectedResponsesOutput, bool) {
-	return parseResponsesOutput(raw, "")
+func parseResponsesOutput(raw []json.RawMessage, stop string) (projectedResponsesOutput, bool) {
+	return parseObservedOutput(raw, stop, nil, nil)
 }
 
-func parseResponsesOutput(raw []json.RawMessage, stop string) (projectedResponsesOutput, bool) {
+func parseObservedOutput(raw []json.RawMessage, stop string, arguments map[argumentKey]*argumentStream, indexes []int64) (projectedResponsesOutput, bool) {
 	var text, summary strings.Builder
 	var output projectedResponsesOutput
 	output.replayable = stop == "" && len(raw) != 0
 	ids := make(map[string]bool)
 	callIDs := make(map[string]bool)
-	for _, data := range raw {
+	for index, data := range raw {
 		var item replayWireItem
-		if json.Unmarshal(data, &item) != nil || item.Type == "" || item.ID != "" && ids[item.ID] {
+		if json.Unmarshal(data, &item) != nil || item.Type == "" || item.ID != "" && ids[item.ID] || !unambiguousResponsesItem(data, item.Type) {
 			return projectedResponsesOutput{}, false
 		}
 		if item.ID != "" {
@@ -279,6 +316,13 @@ func parseResponsesOutput(raw []json.RawMessage, stop string) (projectedResponse
 				return projectedResponsesOutput{}, false
 			}
 			callIDs[id] = true
+			position := int64(index)
+			if indexes != nil {
+				position = indexes[index]
+			}
+			if len(arguments) != 0 && !matchArguments(arguments, position, item) {
+				return projectedResponsesOutput{}, false
+			}
 			call := item.call()
 			switch {
 			case stop == "max_tokens" && item.unfinished():
@@ -291,6 +335,9 @@ func parseResponsesOutput(raw []json.RawMessage, stop string) (projectedResponse
 		default:
 			output.replayable = false
 		}
+	}
+	if len(arguments) != 0 {
+		return projectedResponsesOutput{}, false
 	}
 	output.text, output.reasoning = text.String(), summary.String()
 	if stop == "content_filter" {
@@ -305,7 +352,7 @@ func (i replayWireItem) unfinished() bool {
 	return i.Status == "incomplete" || i.Status == "in_progress"
 }
 
-func replayItemsMatch(raw []json.RawMessage, content, reasoning string, calls []ToolCall, trimmed bool) bool {
+func replayItemsMatch(raw []json.RawMessage, resp *Response) bool {
 	if len(raw) == 0 || len(raw) > maxResponsesReplayItems {
 		return false
 	}
@@ -316,11 +363,8 @@ func replayItemsMatch(raw []json.RawMessage, content, reasoning string, calls []
 			return false
 		}
 	}
-	output, ok := projectResponsesOutput(raw)
-	if trimmed {
-		content, output.text = strings.TrimSpace(content), strings.TrimSpace(output.text)
-	}
-	return ok && output.replayable && content == output.text && reasoning == output.reasoning && slices.Equal(calls, output.calls)
+	output, ok := parseResponsesOutput(raw, "")
+	return ok && output.replayable && resp.Content == output.text && resp.Reasoning == output.reasoning && slices.Equal(resp.ToolCalls, output.calls)
 }
 
 // The completed response's output array is authoritative. Some Responses
@@ -334,6 +378,9 @@ type responsesReplayStream struct {
 	identities                                             map[int64]replayItemIdentity
 	provisionalCalls                                       map[[32]byte]replayObservedCall
 	announcedCalls                                         map[[32]byte]replayObservedCall
+	arguments                                              map[argumentKey]*argumentStream
+	legacyCalls                                            []json.RawMessage
+	legacyIndexes                                          []int64
 	doneBytes                                              int
 	canonicalDoneBytes                                     int
 }
@@ -356,8 +403,75 @@ func replayFieldDigest(field string) [32]byte {
 	return sha256.Sum256([]byte(field))
 }
 
-func (s *responsesReplayStream) observe(ev responses.ResponseStreamEventUnion) {
-	if s.finished {
+// Keep a fixed-size digest per call, even when arguments arrive in many chunks.
+// Some gateways omit output_index or item_id. Match whichever they supplied.
+type argumentKey struct {
+	id    [32]byte
+	index int64
+}
+
+type argumentStream struct {
+	delta hash.Hash
+	done  bool
+}
+
+func (s *responsesReplayStream) observeArguments(ev responses.ResponseStreamEventUnion) {
+	key := argumentKey{id: replayFieldDigest(ev.ItemID), index: -1}
+	if ev.ItemID == "" {
+		if !ev.JSON.OutputIndex.Valid() {
+			s.invalid = true
+			return
+		}
+		key.index = ev.OutputIndex
+	}
+	a := s.arguments[key]
+	if a == nil {
+		if len(s.arguments) >= maxResponsesObservedItems {
+			s.invalid = true
+			return
+		}
+		if s.arguments == nil {
+			s.arguments = make(map[argumentKey]*argumentStream)
+		}
+		a = &argumentStream{}
+		s.arguments[key] = a
+	}
+	if a.done {
+		s.invalid = true
+		return
+	}
+	if ev.Type == "response.function_call_arguments.delta" {
+		if a.delta == nil {
+			a.delta = sha256.New()
+		}
+		_, _ = io.WriteString(a.delta, ev.Delta.OfString)
+		return
+	}
+	a.done = true
+	if !ev.JSON.Arguments.Valid() {
+		s.invalid = true
+	} else if a.delta == nil {
+		a.delta = sha256.New()
+		_, _ = io.WriteString(a.delta, ev.Arguments)
+	} else if [32]byte(a.delta.Sum(nil)) != sha256.Sum256([]byte(ev.Arguments)) {
+		s.invalid = true
+	}
+}
+
+func matchArguments(streams map[argumentKey]*argumentStream, index int64, item replayWireItem) bool {
+	for _, key := range []argumentKey{{index: index}, {id: replayFieldDigest(item.ID), index: -1}} {
+		if a := streams[key]; a != nil {
+			if [32]byte(a.delta.Sum(nil)) != sha256.Sum256([]byte(item.Arguments)) {
+				return false
+			}
+			delete(streams, key)
+		}
+	}
+	return true
+}
+
+func (s *responsesReplayStream) observe(ev responses.ResponseStreamEventUnion, strict bool) {
+	if s.finished || s.invalid {
 		s.invalid = true
 		return
 	}
@@ -369,6 +483,9 @@ func (s *responsesReplayStream) observe(ev responses.ResponseStreamEventUnion) {
 			ev.Response.JSON.Status.Raw() != "" && string(ev.Response.Status) != status
 		s.output = ev.Response.JSON.Output.Raw()
 	case "response.output_item.added", "response.output_item.done":
+		if !strict && ev.Item.Type != "function_call" {
+			return
+		}
 		done := ev.Type == "response.output_item.done"
 		s.sawDone = s.sawDone || done
 		if ev.Item.Type == "function_call" {
@@ -386,6 +503,26 @@ func (s *responsesReplayStream) observe(ev responses.ResponseStreamEventUnion) {
 			} else if call.ID != "" && call.Name != "" {
 				s.recordCall(&s.announcedCalls, call, "")
 			}
+		}
+		if !strict {
+			if ev.JSON.OutputIndex.Valid() {
+				s.track(ev, ev.Item.ID, ev.Item.Type, done)
+			}
+			if done && !s.invalid {
+				raw := ev.Item.RawJSON()
+				if len(raw) > maxResponsesCanonicalBytes-s.doneBytes {
+					s.invalid = true
+					return
+				}
+				s.doneBytes += len(raw)
+				s.legacyCalls = append(s.legacyCalls, json.RawMessage(raw))
+				index := int64(-1)
+				if ev.JSON.OutputIndex.Valid() {
+					index = ev.OutputIndex
+				}
+				s.legacyIndexes = append(s.legacyIndexes, index)
+			}
+			return
 		}
 		if !s.track(ev, ev.Item.ID, ev.Item.Type, done) || !done || s.invalidFallback {
 			return
@@ -421,12 +558,17 @@ func (s *responsesReplayStream) observe(ev responses.ResponseStreamEventUnion) {
 		}
 		s.done[ev.OutputIndex] = item
 	case "response.output_text.delta", "response.output_text.done", "response.output_text.annotation.added", "response.refusal.delta", "response.refusal.done":
-		s.trackDelta(ev, "message")
+		if strict {
+			s.trackDelta(ev, "message")
+		}
 	case "response.function_call_arguments.delta", "response.function_call_arguments.done":
 		s.sawCall = true
 		s.trackDelta(ev, "function_call")
+		s.observeArguments(ev)
 	case "response.reasoning_summary_part.added", "response.reasoning_summary_part.done", "response.reasoning_summary_text.delta", "response.reasoning_summary_text.done", "response.reasoning_summary.delta", "response.reasoning_summary.done":
-		s.trackDelta(ev, "reasoning")
+		if strict {
+			s.trackDelta(ev, "reasoning")
+		}
 	}
 }
 
@@ -506,6 +648,9 @@ func (s *responsesReplayStream) items() ([]json.RawMessage, bool) {
 		}
 		return items, true
 	}
+	if len(s.legacyCalls) > 0 {
+		return s.legacyCalls, true
+	}
 	if s.invalidFallback || len(s.done) != len(s.identities) {
 		return nil, false
 	}
@@ -527,7 +672,11 @@ func (s *responsesReplayStream) reconcile(text, reasoning, stop string) (project
 	if !ok {
 		return projectedResponsesOutput{}, nil, false
 	}
-	output, ok := parseResponsesOutput(items, stop)
+	var indexes []int64
+	if s.output == "" {
+		indexes = s.legacyIndexes
+	}
+	output, ok := parseObservedOutput(items, stop, s.arguments, indexes)
 	if !ok || !strings.HasPrefix(output.text, text) || !strings.HasPrefix(output.reasoning, reasoning) {
 		return projectedResponsesOutput{}, nil, false
 	}

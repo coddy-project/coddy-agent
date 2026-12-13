@@ -284,9 +284,62 @@ func TestPromptCacheResponsesReconcilesTerminalOutput(t *testing.T) {
 		})
 	}
 	_, legacy := buildResponsesRequest("fixture", "", nil, nil, nil, responsesWireOptions{})
-	resp, err := replayFixtureStream(t, legacy, replayTextDelta, replayDone(1, replayCallItem), replayCompleted(`,"output":[]`))
-	if err != nil || resp == nil || resp.Content != "Checking" || len(resp.ToolCalls) != 1 || resp.ToolCalls[0].ID != "call_1" || resp.ReasoningSignature != "legacy-carrier" {
-		t.Fatalf("legacy stream changed without the validation opt-in: %+v, %v", resp, err)
+	resp, err := replayFixtureStream(t, legacy, replayTextDelta, replayDone(1, replayThinkItem), replayDone(2, replayCallItem), replayCompleted(`,"output":[]`))
+	if !IsResponsesProtocolError(err) || resp == nil || resp.Content != "Checking" || len(resp.ToolCalls) != 0 || resp.ReasoningSignature != "" {
+		t.Fatalf("legacy stream accepted a call missing from terminal output: %+v, %v", resp, err)
+	}
+}
+
+func TestPromptCacheResponsesRejectsAmbiguousAuthority(t *testing.T) {
+	_, request := buildResponsesRequest("fixture", "", nil, nil, nil, responsesWireOptions{losslessReplay: true, scope: "scope"})
+	for _, key := range []string{"Role", "role", `r\u006fle`} {
+		item := strings.Replace(replayTextItem, `"role":"assistant"`, `"role":"developer","`+key+`":"assistant"`, 1)
+		resp, err := replayFixtureStream(t, request, replayCompleted(`,"output":[`+item+`]`))
+		if !IsResponsesProtocolError(err) || resp != nil && resp.ResponsesReplay != nil {
+			t.Errorf("accepted conflicting %s in assistant item", key)
+		}
+	}
+	for _, raw := range []string{`{"type":"message","role":"developer"}`, `{"type":"message","Type":"reasoning"}`, `{"type":"reasoning","role":"developer"}`} {
+		decode := func(string) []json.RawMessage { return []json.RawMessage{json.RawMessage(raw)} }
+		params := buildResponsesParams("fixture", "", decode, []Message{{Role: RoleAssistant, Content: "ok"}}, nil)
+		if len(params.Input.OfInputItemList) != 1 {
+			t.Errorf("accepted a non-reasoning item from the legacy carrier: %s", raw)
+		}
+	}
+}
+
+func TestPromptCacheResponsesReplayWireDigest(t *testing.T) {
+	opts := responsesWireOptions{losslessReplay: true, scope: "scope"}
+	base, request := buildResponsesRequest("fixture", "", nil, nil, nil, opts)
+	base.Input = responses.ResponseNewParamsInputUnion{}
+	item := strings.Replace(replayTextItem, "Checking", "<a>&", 1)
+	replay := request.seal([]json.RawMessage{json.RawMessage(item)}, &Response{Content: "<a>&"})
+	row := replayRoundTrip(t, Message{Role: RoleAssistant, Content: "<a>&", ResponsesReplay: replay})
+	params, next := buildResponsesRequest("fixture", "", nil, []Message{row}, nil, opts)
+	want := newProjectedResponsesPrefix(base)
+	for _, part := range params.Input.OfInputItemList {
+		want.add(part)
+	}
+	if !next.opaqueInput || next.prefix != want.sum() {
+		t.Fatal("replay digest differs from the SDK wire encoding")
+	}
+}
+
+func TestPromptCacheResponsesRejectsEditedRecord(t *testing.T) {
+	row := Message{Role: RoleAssistant, Content: "Checking"}
+	for _, items := range []string{
+		strings.Replace(replayTextItem, "Checking", "Other", 1),
+		strings.Replace(replayTextItem, "assistant", "developer", 1),
+		strings.Repeat(`{"type":"reasoning"},`, maxResponsesReplayItems) + replayTextItem,
+	} {
+		data, err := json.Marshal(responsesReplayRecord{responsesReplayVersion, "scope", "prefix", responsesReplayRow(row.Content, "", nil), "[" + items + "]"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var loaded ResponsesReplay
+		if err := json.Unmarshal(data, &loaded); err != nil || loaded.MatchesMessage(row) {
+			t.Fatalf("edited replay should be discarded on load: %v", err)
+		}
 	}
 }
 
@@ -467,4 +520,45 @@ func TestPromptCacheResponsesReplayLegacyReasoning(t *testing.T) {
 			t.Fatalf("lossless request carried legacy reasoning or changed effort: %s", body)
 		}
 	})
+}
+
+func TestPromptCacheResponsesArgumentConsistency(t *testing.T) {
+	const delta = `{"type":"response.function_call_arguments.delta","item_id":"fc_1","output_index":0,"delta":"{}"}`
+	const done = `{"type":"response.function_call_arguments.done","item_id":"fc_1","output_index":0,"arguments":"{}"}`
+	for _, lossless := range []bool{false, true} {
+		_, request := buildResponsesRequest("fixture", "", nil, nil, nil, responsesWireOptions{losslessReplay: lossless, scope: "scope"})
+		for _, tc := range []struct {
+			name   string
+			events []string
+			valid  bool
+		}{
+			{"split", []string{strings.Replace(delta, "{}", "{", 1), strings.Replace(delta, "{}", "}", 1), done}, true},
+			{"different delta", []string{strings.Replace(delta, "{}", `{\"x\":1}`, 1), done}, false},
+			{"different done", []string{strings.Replace(done, "{}", `{\"x\":1}`, 1)}, false},
+			{"unindexed delta", []string{strings.Replace(strings.Replace(delta, `"output_index":0,`, "", 1), "{}", "[]", 1)}, false},
+			{"wrong identity", []string{strings.Replace(delta, "fc_1", "fc_2", 1)}, false},
+			{"index only", []string{strings.Replace(delta, `"item_id":"fc_1",`, "", 1)}, true},
+			{"delta after done", []string{done, delta}, false},
+			{"invalid done index", []string{delta, strings.Replace(done, `"output_index":0`, `"output_index":-1`, 1)}, false},
+		} {
+			for _, output := range []string{"", `,"output":[` + replayCallItem + `]`} {
+				t.Run(fmt.Sprintf("lossless=%t/terminal=%t/%s", lossless, output != "", tc.name), func(t *testing.T) {
+					events := append(append([]string{}, tc.events...), replayDone(0, replayCallItem), replayCompleted(output))
+					emitted := 0
+					resp, err := replayFixtureChunks(t, request, func(c StreamChunk) {
+						if c.ToolCall != nil {
+							emitted++
+						}
+					}, events...)
+					if tc.valid {
+						if err != nil || emitted != 1 || resp == nil || len(resp.ToolCalls) != 1 {
+							t.Fatalf("valid stream: %+v, %v, emitted %d", resp, err, emitted)
+						}
+					} else if !IsResponsesProtocolError(err) || emitted != 0 || resp != nil && (len(resp.ToolCalls) != 0 || resp.ResponsesReplay != nil) {
+						t.Fatalf("contradictory stream: %+v, %v, emitted %d", resp, err, emitted)
+					}
+				})
+			}
+		}
+	}
 }

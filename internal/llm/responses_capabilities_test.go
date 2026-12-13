@@ -1,6 +1,7 @@
 package llm
 
 import (
+	"net/http"
 	"testing"
 
 	"github.com/EvilFreelancer/coddy-agent/internal/config"
@@ -27,5 +28,13 @@ func TestEffectiveResponsesCapabilitiesOverrides(t *testing.T) {
 				t.Errorf("effective capabilities = %+v; want %+v", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestResponsesGuardClosesIdleConnections(t *testing.T) {
+	inner := &diagnosticIdleTransport{}
+	responsesGuardRedirect(&http.Client{Transport: inner}, true).CloseIdleConnections()
+	if !inner.closed {
+		t.Fatal("redirect guard hid idle connection cleanup")
 	}
 }
