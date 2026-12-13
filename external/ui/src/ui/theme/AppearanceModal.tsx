@@ -16,7 +16,11 @@ import {
   type BuiltInUiThemeMode,
   type UiThemeMode,
 } from "./themeCookie";
-import { readAppliedUiTheme, subscribeAppliedUiTheme } from "./uiTheme";
+import {
+  readAppliedUiTheme,
+  subscribeAppliedUiTheme,
+  UI_THEME_DEFAULT,
+} from "./uiTheme";
 import { SimpleModeSetting } from "./SimpleModeSetting";
 import { extensionThemeRegistry } from "../extensions/themeRegistry";
 import { NotificationsSetting } from "../pwa/NotificationsSetting";
@@ -33,6 +37,7 @@ const SWATCH_COLORS: Record<
   BuiltInUiThemeMode,
   { bg: string; accent: string; text: string }
 > = {
+  "coddy-system": { bg: "#09091c", accent: "#ffba83", text: "#faf9ff" },
   dark: { bg: "#121212", accent: "#9333ea", text: "#ffffff" },
   light: { bg: "#f8f8fa", accent: "#7c3aed", text: "#18181b" },
   midnight: { bg: "#0d1117", accent: "#5865f2", text: "#e6edf3" },
@@ -194,7 +199,7 @@ export function AppearanceThemePicker(props: {
   const current = useSyncExternalStore(
     subscribeAppliedUiTheme,
     readAppliedUiTheme,
-    () => "dark" as UiThemeMode,
+    () => UI_THEME_DEFAULT,
   );
   const dynamicThemes = useSyncExternalStore(
     extensionThemeRegistry.subscribe,

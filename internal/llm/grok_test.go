@@ -3,36 +3,42 @@ package llm
 import (
 	"context"
 	"encoding/json"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
 
+func standGrokEndpoints(base string) func() {
+	oldBase, oldToken := grokDefaultBase, grokTokenURL
+	grokDefaultBase, grokTokenURL = base+"/v1", base+"/oauth2/token"
+	return func() { grokDefaultBase, grokTokenURL = oldBase, oldToken }
+}
+
 func TestGrokUsesCLITokenOnlyForTheOfficialHost(t *testing.T) {
-	t.Setenv("CODDY_GROK_BASE_URL", "")
 	if !grokUsesCLIToken("https://cli-chat-proxy.grok.com/v1") {
 		t.Fatal("official host")
 	}
 	if !grokUsesCLIToken("https://CLI-CHAT-PROXY.GROK.COM/v1") {
 		t.Fatal("host case")
 	}
+	for _, base := range []string{"http://cli-chat-proxy.grok.com/v1", "https://cli-chat-proxy.grok.com:8443/v1", "https://user@cli-chat-proxy.grok.com/v1"} {
+		if grokUsesCLIToken(base) {
+			t.Errorf("unsafe CLI endpoint %s", base)
+		}
+	}
 	if grokUsesCLIToken("https://evil.example/v1") {
 		t.Fatal("other host")
 	}
-	t.Setenv("CODDY_GROK_BASE_URL", "http://127.0.0.1:9/v1")
-	if !grokUsesCLIToken("http://127.0.0.1:9/v1") {
-		t.Fatal("process redirect")
-	}
+
 }
 
 func TestGrokEndpointDefaultsToTheOfficialProxy(t *testing.T) {
-	t.Setenv("CODDY_GROK_BASE_URL", "")
 	if got := ProviderEndpoint("grok", ""); got != grokDefaultBase {
 		t.Fatalf("endpoint = %s", got)
 	}
@@ -44,7 +50,7 @@ func TestGrokFreshLoginSkipsRefresh(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := &grokStore{Path: path, Refresh: func(context.Context, string, string, string) (string, string, time.Time, error) {
+	s := &grokStore{Path: path, Refresh: func(context.Context, string, string) (string, string, time.Time, error) {
 		t.Fatal("refreshed a fresh token")
 		return "", "", time.Time{}, nil
 	}}
@@ -59,6 +65,9 @@ func TestGrokFreshLoginSkipsRefresh(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if _, err := os.Stat(path + ".refresh.lock"); !os.IsNotExist(err) {
+		t.Fatal("fresh read took the refresh lock")
+	}
 	if string(after) != string(before) {
 		t.Fatal("auth file changed")
 	}
@@ -66,7 +75,7 @@ func TestGrokFreshLoginSkipsRefresh(t *testing.T) {
 
 func TestGrokRefreshKeepsOtherFields(t *testing.T) {
 	path := writeGrokAuth(t, "access-1", "refresh-1", time.Now().Add(-time.Hour).UTC().Format(time.RFC3339Nano))
-	s := &grokStore{Path: path, Refresh: func(context.Context, string, string, string) (string, string, time.Time, error) {
+	s := &grokStore{Path: path, Refresh: func(context.Context, string, string) (string, string, time.Time, error) {
 		return "access-2", "refresh-2", time.Now().Add(time.Hour), nil
 	}}
 	got, err := s.access(context.Background())
@@ -76,11 +85,11 @@ func TestGrokRefreshKeepsOtherFields(t *testing.T) {
 	if got != "access-2" {
 		t.Fatalf("token = %q", got)
 	}
-	acc, _, _, err := readGrokAccount(path)
+	acc, top, _, err := readGrokAccount(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if acc.Key != "access-2" || acc.RefreshToken != "refresh-2" || acc.fields["note"] != "keep" {
+	if acc.Key != "access-2" || acc.RefreshToken != "refresh-2" || !strings.Contains(string(top["work"]), `"keep"`) {
 		t.Fatalf("account = %+v", acc)
 	}
 	st, err := os.Stat(path)
@@ -95,7 +104,7 @@ func TestGrokRefreshKeepsOtherFields(t *testing.T) {
 
 func TestGrokRefreshRaceDoesNotOverwrite(t *testing.T) {
 	path := writeGrokAuth(t, "access-1", "refresh-1", time.Now().Add(-time.Hour).UTC().Format(time.RFC3339Nano))
-	s := &grokStore{Path: path, Refresh: func(context.Context, string, string, string) (string, string, time.Time, error) {
+	s := &grokStore{Path: path, Refresh: func(context.Context, string, string) (string, string, time.Time, error) {
 		if err := os.WriteFile(path, []byte(grokAuthJSON("access-raced", "refresh-raced", time.Now().Add(time.Hour).UTC().Format(time.RFC3339Nano))), 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -123,7 +132,7 @@ func TestGrokIncompleteRefreshDoesNotWrite(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := &grokStore{Path: path, Refresh: func(context.Context, string, string, string) (string, string, time.Time, error) {
+	s := &grokStore{Path: path, Refresh: func(context.Context, string, string) (string, string, time.Time, error) {
 		return "", "refresh-2", time.Now().Add(time.Hour), nil
 	}}
 	if _, err := s.access(context.Background()); err == nil || !strings.Contains(err.Error(), "incomplete") {
@@ -146,7 +155,8 @@ func TestGrokOAuthRefreshFormHidesTheBodyOnFailure(t *testing.T) {
 		http.Error(w, "secret-leak", http.StatusUnauthorized)
 	}))
 	defer srv.Close()
-	_, _, _, err := grokOAuthRefresh(context.Background(), srv.Client(), srv.URL, "client-1", "refresh-1")
+	defer standGrokEndpoints(srv.URL)()
+	_, _, _, err := grokOAuthRefresh(t.Context(), srv.Client(), "client-1", "refresh-1")
 	if err == nil || strings.Contains(err.Error(), "secret-leak") || !strings.Contains(err.Error(), "401") {
 		t.Fatal(err)
 	}
@@ -156,7 +166,6 @@ func TestGrokOAuthRefreshFormHidesTheBodyOnFailure(t *testing.T) {
 }
 
 func TestGrokExplicitKeySkipsTheAuthFile(t *testing.T) {
-	t.Setenv("CODDY_GROK_BASE_URL", "")
 	t.Setenv("CODDY_GROK_CLIENT_VERSION", "1.2.3")
 	t.Setenv("CODDY_GROK_AUTH_FILE", filepath.Join(t.TempDir(), "missing.json"))
 	var gotAuth, gotVer string
@@ -179,20 +188,14 @@ func TestGrokExplicitKeySkipsTheAuthFile(t *testing.T) {
 	}
 }
 
-func TestGrokCrossHostRedirectDoesNotResendCredentials(t *testing.T) {
-	ln, err := net.Listen("tcp", "127.0.0.2:0")
-	if err != nil {
-		t.Skip(err)
-	}
+func TestGrokCrossPortRedirectDoesNotResendCredentials(t *testing.T) {
 	var evilAuth string
 	evilHit := false
-	evil := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	evil := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		evilHit = true
 		evilAuth = r.Header.Get("Authorization")
 		http.Error(w, "no", http.StatusOK)
 	}))
-	evil.Listener = ln
-	evil.Start()
 	t.Cleanup(evil.Close)
 
 	good := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -216,10 +219,10 @@ func TestGrokCrossHostRedirectDoesNotResendCredentials(t *testing.T) {
 		t.Setenv("CODDY_GROK_CLIENT_VERSION", "1.2.3")
 		in := ProviderInput{Type: "grok", Name: "grok", Model: "grok-4.7", BaseURL: good.URL}
 		if cli {
-			t.Setenv("CODDY_GROK_BASE_URL", good.URL)
+			in.BaseURL = ""
+			defer standGrokEndpoints(good.URL)()
 			t.Setenv("CODDY_GROK_AUTH_FILE", writeGrokAuth(t, "access-1", "refresh-1", time.Now().Add(time.Hour).UTC().Format(time.RFC3339Nano)))
 		} else {
-			t.Setenv("CODDY_GROK_BASE_URL", "")
 			t.Setenv("CODDY_GROK_AUTH_FILE", filepath.Join(t.TempDir(), "missing.json"))
 			in.APIKey = "explicit-key"
 		}
@@ -254,7 +257,6 @@ func TestGrokCrossHostRedirectDoesNotResendCredentials(t *testing.T) {
 			_, _ = w.Write([]byte(chat))
 		}))
 		t.Cleanup(srv.Close)
-		t.Setenv("CODDY_GROK_BASE_URL", "")
 		t.Setenv("CODDY_GROK_CLIENT_VERSION", "1.2.3")
 		t.Setenv("CODDY_GROK_AUTH_FILE", filepath.Join(t.TempDir(), "missing.json"))
 		p, err := NewProvider(ProviderInput{Type: "grok", Name: "grok", Model: "grok-4.7", APIKey: "explicit-key", BaseURL: srv.URL})
@@ -271,7 +273,6 @@ func TestGrokCrossHostRedirectDoesNotResendCredentials(t *testing.T) {
 }
 
 func TestGrokOtherHostDoesNotSendTheCLIToken(t *testing.T) {
-	t.Setenv("CODDY_GROK_BASE_URL", "")
 	t.Setenv("CODDY_GROK_CLIENT_VERSION", "1.2.3")
 	t.Setenv("CODDY_GROK_AUTH_FILE", writeGrokAuth(t, "access-1", "refresh-1", time.Now().Add(time.Hour).UTC().Format(time.RFC3339Nano)))
 	hit := false
@@ -281,10 +282,9 @@ func TestGrokOtherHostDoesNotSendTheCLIToken(t *testing.T) {
 	}))
 	defer srv.Close()
 	p, err := NewProvider(ProviderInput{Type: "grok", Name: "grok", Model: "grok-4.7", BaseURL: srv.URL})
-	if err != nil {
-		t.Fatal(err)
+	if err == nil {
+		_, err = p.Complete(t.Context(), []Message{{Role: RoleUser, Content: "hi"}}, nil)
 	}
-	_, err = p.Complete(context.Background(), []Message{{Role: RoleUser, Content: "hi"}}, nil)
 	if err == nil || hit {
 		t.Fatalf("err=%v hit=%v", err, hit)
 	}
@@ -303,8 +303,7 @@ func TestGrokVersionComesFromTheBinary(t *testing.T) {
 	}
 	t.Setenv("CODDY_GROK_BIN", bin)
 	t.Setenv("CODDY_GROK_CLIENT_VERSION", "")
-	t.Setenv("CODDY_GROK_BASE_URL", "")
-	got, err := grokClientVersion()
+	got, err := grokClientVersion(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -325,7 +324,7 @@ func TestGrokListModelsSendsTheLogin(t *testing.T) {
 		_, _ = w.Write([]byte(`{"data":[{"id":"grok-4.7"}]}`))
 	}))
 	defer srv.Close()
-	t.Setenv("CODDY_GROK_BASE_URL", srv.URL)
+	defer standGrokEndpoints(srv.URL)()
 	models, err := ListModels(context.Background(), ProviderInput{Type: "grok", Name: "grok"})
 	if err != nil {
 		t.Fatal(err)
@@ -338,7 +337,7 @@ func TestGrokListModelsSendsTheLogin(t *testing.T) {
 	}
 }
 
-func writeGrokAuth(t *testing.T, key, refresh, exp string) string {
+func writeGrokAuth(t testing.TB, key, refresh, exp string) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "auth.json")
 	if err := os.WriteFile(path, []byte(grokAuthJSON(key, refresh, exp)), 0o600); err != nil {
@@ -353,7 +352,7 @@ func grokAuthJSON(key, refresh, exp string) string {
 			"key":            key,
 			"refresh_token":  refresh,
 			"expires_at":     exp,
-			"oidc_issuer":    "https://issuer.example",
+			"oidc_issuer":    "https://auth.x.ai",
 			"oidc_client_id": "client-1",
 			"note":           "keep",
 		},
@@ -362,4 +361,112 @@ func grokAuthJSON(key, refresh, exp string) string {
 		panic(err)
 	}
 	return string(body) + "\n"
+}
+
+func BenchmarkGrokFreshLogin(b *testing.B) {
+	path := writeGrokAuth(b, "access", "refresh", time.Now().Add(time.Hour).Format(time.RFC3339))
+	store := grokStore{Path: path}
+	b.ReportAllocs()
+	for b.Loop() {
+		if _, err := store.access(b.Context()); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+func TestGrokUnsafeOrAmbiguousLogin(t *testing.T) {
+	body := grokAuthJSON("access", "refresh", time.Now().Add(time.Hour).Format(time.RFC3339))
+	for name, raw := range map[string]string{
+		"foreign issuer":  strings.Replace(body, "https://auth.x.ai", "https://cursor.com", 1),
+		"insecure issuer": strings.Replace(body, "https://auth.x.ai", "http://auth.x.ai", 1),
+		"two accounts":    strings.TrimSuffix(body, "}\n") + "," + strings.Replace(body[1:], "work", "personal", 1),
+	} {
+		t.Run(name, func(t *testing.T) {
+			if !json.Valid([]byte(raw)) {
+				t.Fatal("bad fixture")
+			}
+			path := filepath.Join(t.TempDir(), "auth.json")
+			if err := os.WriteFile(path, []byte(raw), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := (&grokStore{Path: path}).access(t.Context()); err == nil {
+				t.Fatal("accepted unsafe login")
+			}
+		})
+	}
+}
+
+func TestGrokRefreshPreservesConcurrentMetadata(t *testing.T) {
+	path := writeGrokAuth(t, "access", "refresh", time.Now().Add(-time.Hour).Format(time.RFC3339))
+	store := grokStore{Path: path, Refresh: func(context.Context, string, string) (string, string, time.Time, error) {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		edited := strings.Replace(string(data), `"note": "keep"`, `"note": 9007199254740993`, 1)
+		if err := os.WriteFile(path, []byte(edited), 0600); err != nil {
+			t.Fatal(err)
+		}
+		return "new", "next", time.Now().Add(time.Hour), nil
+	}}
+	if _, err := store.access(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil || !strings.Contains(string(raw), "9007199254740993") {
+		t.Fatal("lost updated metadata", err)
+	}
+}
+
+func TestGrokVersionRecoversFromFailure(t *testing.T) {
+	t.Setenv("CODDY_GROK_BIN", filepath.Join(t.TempDir(), "missing"))
+	t.Setenv("CODDY_GROK_CLIENT_VERSION", "")
+	rt := &grokRT{}
+	if _, err := rt.version(t.Context()); err == nil {
+		t.Fatal("missing binary succeeded")
+	}
+	t.Setenv("CODDY_GROK_CLIENT_VERSION", "1.2.3")
+	if got, err := rt.version(t.Context()); err != nil || got != "1.2.3" {
+		t.Fatal("cached failure", err)
+	}
+}
+
+func TestGrokRefreshOnceAcrossCallers(t *testing.T) {
+	path := writeGrokAuth(t, "old", "keep", time.Now().Add(-time.Hour).Format(time.RFC3339))
+	var calls atomic.Int32
+	store := grokStore{Path: path, Refresh: func(context.Context, string, string) (string, string, time.Time, error) {
+		calls.Add(1)
+		return "new", "", time.Now().Add(time.Hour), nil
+	}}
+	results := make(chan bool, 4)
+	for range cap(results) {
+		go func() { token, err := store.access(t.Context()); results <- err == nil && token == "new" }()
+	}
+	for range cap(results) {
+		if !<-results {
+			t.Error("refresh failed")
+		}
+	}
+	acc, _, _, err := readGrokAccount(path)
+	if err != nil || calls.Load() != 1 || acc.RefreshToken != "keep" {
+		t.Fatalf("refresh calls = %d, error = %v", calls.Load(), err)
+	}
+}
+
+func TestGrokRefusesAnotherRowsLogin(t *testing.T) {
+	t.Setenv("CODDY_GROK_CLIENT_VERSION", "1.2.3")
+	t.Setenv("CODDY_GROK_AUTH_FILE", writeGrokAuth(t, "fresh", "r", time.Now().Add(time.Hour).Format(time.RFC3339)))
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Error("unexpected request") }))
+	defer srv.Close()
+	defer standGrokEndpoints(srv.URL)()
+	in := ProviderInput{Type: "grok", Name: "other", Model: "m", NoCLILogin: true}
+	if _, err := NewProvider(in); err == nil {
+		t.Error("chat accepted the login")
+	}
+	if _, err := ListModels(t.Context(), in); err == nil {
+		t.Error("discovery accepted the login")
+	}
+	if _, err := withGrokClient(nil, in, grokDefaultBase); err == nil {
+		t.Error("accepted nil HTTP client")
+	}
 }

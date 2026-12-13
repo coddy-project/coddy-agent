@@ -58,3 +58,7 @@ test("the start screen keeps the room around the hero", () => {
     /padding: 24px 0 14px;/,
   );
 });
+
+test("the desktop transcript uses block layout so WebKit honours both scrollbar gutters", () => {
+  expect(rule(desktopBlock(), ".chat-scroll")).toMatch(/display: block;/);
+});

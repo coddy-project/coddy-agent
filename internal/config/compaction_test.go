@@ -19,8 +19,17 @@ func TestCompactionDefaults(t *testing.T) {
 	if !c.IsAutoEnabled() {
 		t.Fatal("automatic compaction must be enabled by default")
 	}
-	if c.ThresholdPercent != CompactionDefaultThresholdPercent {
-		t.Fatalf("threshold = %d, want %d", c.ThresholdPercent, CompactionDefaultThresholdPercent)
+	if c.ThresholdPercent != 95 {
+		t.Errorf("threshold = %d, want 95", c.ThresholdPercent)
+	}
+	for name, root := range describedSchemas(t) {
+		section := descendant(t, root, "compaction")
+		if got := descendant(t, section, "auto_enable")["default"]; got != c.IsAutoEnabled() {
+			t.Errorf("%s: auto_enable default = %v, want %v", name, got, c.IsAutoEnabled())
+		}
+		if got := descendant(t, section, "threshold_percent")["default"]; got != float64(c.ThresholdPercent) {
+			t.Errorf("%s: threshold_percent default = %v, want %d", name, got, c.ThresholdPercent)
+		}
 	}
 	if got := c.EffectiveKeepRecentTurns(); got != CompactionDefaultKeepRecentTurns {
 		t.Fatalf("keep_recent_turns = %d, want %d", got, CompactionDefaultKeepRecentTurns)

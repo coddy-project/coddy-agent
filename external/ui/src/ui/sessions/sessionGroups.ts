@@ -1,3 +1,4 @@
+import { historyProjects, type HistoryProject } from "./projectFilter";
 import type { SessionRow } from "./types";
 import {
   readSessionPref,
@@ -11,12 +12,18 @@ import {
  * the headings fall, so switching the mode costs no request and never reorders
  * what the server sorted inside a group.
  */
-export type SessionGroupMode = "none" | "time" | "workspace" | "tag";
+export type SessionGroupMode =
+  | "none"
+  | "time"
+  | "workspace"
+  | "project"
+  | "tag";
 
 export const SESSION_GROUP_MODES: readonly SessionGroupMode[] = [
   "none",
   "time",
   "workspace",
+  "project",
   "tag",
 ];
 
@@ -226,6 +233,26 @@ function groupByWorkspace(rows: readonly SessionRow[]): SessionGroup[] {
   return out;
 }
 
+function groupByProject(
+  rows: readonly SessionRow[],
+  projects: readonly HistoryProject[],
+): SessionGroup[] {
+  const buckets = new Map<string, SessionGroup>();
+  for (const { id, name } of projects) {
+    buckets.set(id, { key: `project:${id}`, label: name, rows: [] });
+  }
+  const other: SessionGroup = {
+    key: "no-project",
+    labelKey: "sessions.group.noProject",
+    rows: [],
+  };
+  for (const row of rows)
+    (buckets.get(row.workspaceGroupId ?? "") ?? other).rows.push(row);
+  const groups = [...buckets.values()].filter((group) => group.rows.length > 0);
+  if (other.rows.length) groups.push(other);
+  return groups;
+}
+
 function groupByTag(rows: readonly SessionRow[]): SessionGroup[] {
   // A session with three tags is listed under all three: that is what a tag
   // view is for, and hiding it under only the first would make the other two
@@ -275,10 +302,14 @@ export function groupSessions(
   rows: readonly SessionRow[],
   mode: SessionGroupMode,
   now: number = Date.now(),
+  projects?: readonly HistoryProject[],
 ): SessionGroup[] {
   const pinned = rows.filter((row) => row.pinned);
   const rest = rows.filter((row) => !row.pinned);
-  const groups = groupTheRest(rest, mode, now);
+  const groups =
+    mode === "project"
+      ? groupByProject(rest, projects ?? historyProjects(rows))
+      : groupTheRest(rest, mode, now);
   if (pinned.length === 0) {
     return groups;
   }
@@ -290,7 +321,7 @@ export function groupSessions(
 
 function groupTheRest(
   rows: readonly SessionRow[],
-  mode: SessionGroupMode,
+  mode: Exclude<SessionGroupMode, "project">,
   now: number,
 ): SessionGroup[] {
   switch (mode) {

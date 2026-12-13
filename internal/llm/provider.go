@@ -552,7 +552,11 @@ func NewProvider(p ProviderInput) (Provider, error) {
 		// refresh when the CLI login is the credential. An explicit api_key
 		// still wins and never opens the auth file.
 		base := providerBaseURL(p.Type, p.BaseURL)
-		op := newOpenAIProvider(p.Model, "", base, withGrokClient(hc, p.APIKey, base), p.MaxTokens, p.Temperature, p.ReasoningEffort, "")
+		hc, err = withGrokClient(hc, p, base)
+		if err != nil {
+			return nil, err
+		}
+		op := newOpenAIProvider(p.Model, "", base, hc, p.MaxTokens, p.Temperature, p.ReasoningEffort, "")
 		op.tempSet = p.TemperatureSet
 		op.topP = p.TopP
 		op.modelParams = p.SupportedParameters

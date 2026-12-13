@@ -1,5 +1,7 @@
 # Editors (ACP)
 
+For new local ACP sessions, start Coddy with `--workspace-group` to opt into the saved [workspace group](../features/workspace-groups.md). Editor-supplied `additionalDirectories` remains separate.
+
 Two recordings show an editor driving Coddy over ACP.
 
 https://github.com/user-attachments/assets/4fb167a1-ddd8-4a82-8f63-4ea0d156998f

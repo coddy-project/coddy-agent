@@ -57,12 +57,14 @@ func TestAttachedFlags(t *testing.T) {
 	}{
 		{nil, false}, {[]string{"--config=custom"}, true}, {[]string{"--sessions-dir=custom"}, true},
 		{[]string{"--scheduler"}, true}, {[]string{"--scheduler=false"}, false},
+		{[]string{"--workspace-group"}, true}, {[]string{"--workspace-group=false"}, false},
 		{[]string{"--skills-auto-discovery=false"}, true}, {[]string{"--mcp-project-trust=ask"}, true},
 	} {
 		fs := flag.NewFlagSet("test", flag.ContinueOnError)
 		fs.String("config", "", "")
 		fs.String("sessions-dir", "", "")
 		fs.Bool("scheduler", false, "")
+		fs.Bool("workspace-group", false, "")
 		fs.Bool("skills-auto-discovery", true, "")
 		fs.String("mcp-project-trust", "ask", "")
 		if err := fs.Parse(tc.args); err != nil {

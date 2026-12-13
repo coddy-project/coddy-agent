@@ -17,6 +17,7 @@ import (
 	"github.com/EvilFreelancer/coddy-agent/internal/llm"
 	"github.com/EvilFreelancer/coddy-agent/internal/platform"
 	"github.com/EvilFreelancer/coddy-agent/internal/tools/todo"
+	"github.com/EvilFreelancer/coddy-agent/internal/workspace"
 )
 
 // MessagesFileName is the transcript file inside a session bundle; hooks
@@ -411,7 +412,8 @@ type SessionMeta struct {
 	Mode    string `json:"mode"`
 	// AdditionalDirectories are the extra workspace roots the session carries
 	// on top of CWD, in the order the client sent them.
-	AdditionalDirectories []string `json:"additionalDirectories,omitempty"`
+	AdditionalDirectories []string         `json:"additionalDirectories,omitempty"`
+	WorkspaceGroup        *workspace.Group `json:"workspaceGroup,omitempty"`
 	// ACPSystemPrompt is the system-level block the client supplied when it
 	// opened the session (ACP systemPrompt, append mode). It is kept with the
 	// session, so a client that reopens it without resending the block keeps
@@ -805,10 +807,12 @@ func (f *FileStore) MarkSessionActivityRead(sessionID string, live ...*State) (a
 
 // SessionListEntry describes one row for CLI or session/list (subset of ACP SessionInfo).
 type SessionListEntry struct {
-	SessionID string
-	CWD       string
-	Title     string
-	UpdatedAt string
+	SessionID          string
+	CWD                string
+	Title              string
+	UpdatedAt          string
+	WorkspaceGroupName string
+	WorkspaceGroupID   string
 	// AdditionalDirectories are the extra workspace roots the bundle records,
 	// in their stored order. Empty when it records none.
 	AdditionalDirectories []string
@@ -1018,6 +1022,13 @@ func (f *FileStore) appendBundleRow(out []SessionListEntry, dir, id, cwdFilter s
 		bundleDir:             dir,
 		messageCountKnown:     known,
 		noMessage:             noMessage,
+	}
+	if meta.WorkspaceGroup != nil && len(meta.WorkspaceGroup.Folders) > 0 {
+		row.WorkspaceGroupName = workspaceGroupName(meta.CWD, meta.WorkspaceGroup.Name)
+		row.WorkspaceGroupID = meta.WorkspaceGroup.ID
+		if row.WorkspaceGroupID == "" && row.WorkspaceGroupName != "" {
+			row.WorkspaceGroupID = workspace.Identity(meta.CWD, row.WorkspaceGroupName)
+		}
 	}
 	if !SessionMatchesAnyTag(row, opts.Tags) {
 		return out, true
@@ -1261,7 +1272,6 @@ func (f *FileStore) Save(state *State) error {
 	}
 
 	msgs, msgRev, msgEditRev, stateID, rewriteID := state.MessagesForPersist()
-	title := state.ConversationTitleFromMessages(msgs)
 
 	var prevMeta SessionMeta
 	metaExisted := false
@@ -1269,6 +1279,8 @@ func (f *FileStore) Save(state *State) error {
 		metaExisted = true
 		_ = json.Unmarshal(prevMetaBytes, &prevMeta)
 	}
+	state.reconcileConsoleFiling(prevMeta, metaExisted, statMeta(dir))
+	title := state.ConversationTitleFromMessages(msgs)
 
 	newActivitySeq := state.GetActivitySeq()
 	newReadSeq := state.GetReadActivitySeq()
@@ -1353,6 +1365,7 @@ func (f *FileStore) Save(state *State) error {
 		CWD:                   state.CWDForPersist(),
 		Mode:                  state.GetMode(),
 		AdditionalDirectories: state.AdditionalDirectoriesForPersist(),
+		WorkspaceGroup:        state.groupSnapshot(),
 		ACPSystemPrompt:       state.GetACPSystemPrompt(),
 		SelectedModelID:       state.GetSelectedModelID(),
 		SelectedReasoning:     state.GetSelectedReasoning(),
@@ -1451,6 +1464,7 @@ func (f *FileStore) Save(state *State) error {
 	// The extra workspace roots are the same kind of bookkeeping: an editor
 	// restating which roots a session works in has not changed what was said.
 	sameMeta.AdditionalDirectories = prevMeta.AdditionalDirectories
+	sameMeta.WorkspaceGroup = prevMeta.WorkspaceGroup
 	sameMeta.MessageCount = prevMeta.MessageCount
 	sameMeta.MessagesSize = prevMeta.MessagesSize
 	sameMeta.MessagesModTime = prevMeta.MessagesModTime

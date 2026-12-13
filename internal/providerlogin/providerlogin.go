@@ -231,6 +231,8 @@ func signInStored(cfg *config.Config, prov *config.ProviderConfig) bool {
 	case "opencode":
 		st, err := llm.InspectOpenCodeAuth(config.OpenCodeAuthPath(home, prov.Name))
 		return err == nil && st.Connected
+	case "grok":
+		return cfg.ProviderMayUseCLILogin(prov.Name, prov.Type) && llm.GrokLoginStored(prov.APIBase)
 	case "kimi":
 		return KimiSource(cfg, prov) != ""
 	}

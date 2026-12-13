@@ -152,7 +152,10 @@ func ListModels(ctx context.Context, in ProviderInput) ([]ModelEntry, error) {
 		}
 	}
 	if in.Type == "grok" {
-		hc = withGrokClient(hc, in.APIKey, providerBaseURL(in.Type, in.BaseURL))
+		hc, err = withGrokClient(hc, in, providerBaseURL(in.Type, in.BaseURL))
+		if err != nil {
+			return nil, err
+		}
 		in.APIKey = ""
 	}
 	if in.Type == "anthropic" {

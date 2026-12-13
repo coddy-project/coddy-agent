@@ -30,30 +30,6 @@ Coddy advertises the parameterized model picker capability (`clientCapabilities.
 | Coddy | `coddy`, `[acp]` | its own `config.yaml` (give it a `CODDY_HOME` of its own in `env`) | `plan` / `ask` |
 | Pi | `pi-acp` | Pi's own Google AI Ultra login (`/login google-ai-ultra`) | none; leave `modes` unset |
 
-## Pi
-
-Pi keeps the Google AI Ultra login. Coddy is not on the list of apps Google allows for that plan, so Coddy does not sign in to Google and does not read Pi's token. It only speaks ACP to unmodified `pi-acp`.
-
-Sign in inside Pi with `/login google-ai-ultra`. `pi-acp` is looked up on `PATH`. When `pi` is not on `PATH`, set `PI_ACP_PI_COMMAND` to the `pi` program.
-
-```yaml
-providers:
-  - name: pi
-    type: acp
-    acp:
-      command: pi-acp
-      # env: {PI_ACP_PI_COMMAND: pi}
-      permissions: ask
-models:
-  - model: pi/google-ai-ultra/gemini-4-hydrogen
-```
-
-The model id after `pi/` is the id Pi advertises: `google-ai-ultra/gemini-4-hydrogen`, `google-ai-ultra/gemini-4-neon`, `google-ai-ultra/gemini-4-carbon` or `google-ai-ultra/gemini-3.5-flash-lite`.
-
-Pi runs its own tools. `permissions: ask` may not wrap those tools, because Pi executes them itself. Pi's session options are thinking levels, not plan and ask, so leave `modes` unset. A plan or ask turn is refused while `modes.plan` or `modes.ask` is empty.
-
-Sign in again about every 7 days. Google's pilot for this plan in other apps runs through 2027-01-09 and names seven apps: Amp, fx (Vercel), Hermes Agent, omp, OpenClaw, OpenCode and Pi. An unlisted app, a proxy or a copied login can lose the feature. This quota is separate from Antigravity, the Gemini app and AI Studio.
-
 Another Coddy as the agent reads a `config.yaml` of its own and offers the models listed there. The screenshots on this page run this row.
 
 ```yaml
@@ -84,6 +60,26 @@ The other keys of the `acp` block:
 - `idle_timeout_ms` - how long the agent stays up after its last call; 0 means sixty minutes.
 
 On the provider row, `proxy` reaches the agent as its environment: `inherit` (the default) leaves Coddy's proxy variables as they are, `ALL_PROXY` included, `none` removes them, and a proxy URL sets `HTTPS_PROXY` and `HTTP_PROXY`, sets `NO_PROXY` to the loopback addresses and removes `ALL_PROXY`, so the agent's own local traffic stays direct. Whether the agent honours them is up to the agent. `timeout_ms`, when positive, bounds each prompt. `api_base`, `api_key` and `api_key_command` are not read.
+
+## Pi
+
+Sign in to Google AI Ultra inside Pi with `/login google-ai-ultra`. Coddy connects to Pi through `pi-acp` and does not read Pi's token. Put `pi-acp` on `PATH`. If `pi` is not on `PATH`, set `PI_ACP_PI_COMMAND` to the path to `pi`.
+
+```yaml
+providers:
+  - name: pi
+    type: acp
+    acp:
+      command: pi-acp
+      # env: {PI_ACP_PI_COMMAND: pi}
+      permissions: ask
+models:
+  - model: pi/default
+```
+
+`pi/default` uses the model Pi starts with. To select another model, use an id Pi offers, as described in [Settings and the dry run](#settings-and-the-dry-run).
+
+Pi runs its own tools. `permissions: ask` applies only to permission requests Pi sends to Coddy; Coddy cannot intercept actions Pi performs without asking. Pi's session options are thinking levels, not read-only modes, so leave `modes` unset. Coddy refuses plan and ask turns when their mode mapping is unset.
 
 ## A session on an agent
 

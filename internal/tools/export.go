@@ -65,6 +65,7 @@ func NewRegistryForEnvironment(cfg *config.Config, environment platform.Environm
 	if cfg == nil || cfg.Tools.Canvas.ResolvedEnabled() {
 		toolcanvas.RegisterBuiltins(r.Register)
 	}
+	r.Register(RunEvalsTool())
 	r.Register(QuestionTool())
 	r.Register(ConfigGetTool())
 	r.Register(ConfigSetTool())

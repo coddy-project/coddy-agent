@@ -1,6 +1,6 @@
 # Grok
 
-Подключите подписку xAI Grok как провайдера моделей. Войдите через Grok CLI. Coddy читает этот вход и отправляет его на официальный прокси Grok CLI.
+Провайдер `type: grok` обращается к прокси Grok CLI через OpenAI Chat Completions. Для доступа нужен ключ, который принимает этот прокси, или совместимый профиль xAI в Grok CLI.
 
 ## Конфигурация
 
@@ -13,14 +13,34 @@ models:
     max_context_tokens: 256000
 ```
 
-Пустой `api_base` - это `https://cli-chat-proxy.grok.com/v1`. Ключ из `api_key`, `api_key_command` или `NAME_API_KEY` строки отправляется как есть, и файл входа CLI не открывается. Без ключа Coddy читает `~/.grok/auth.json` (или путь из `CODDY_GROK_AUTH_FILE`) и отправляет этот токен только на `cli-chat-proxy.grok.com`. Для другого `api_base` нужен явный ключ. `CODDY_GROK_BASE_URL` перенаправляет все строки Grok в процессе, в том числе туда, куда может уйти токен CLI. Эта переменная нужна для тестового стенда.
+По умолчанию Coddy отправляет запросы на `https://cli-chat-proxy.grok.com/v1`. Для другого `api_base` задайте ключ. Если ключ задан через `api_key`, `api_key_command` или `NAME_API_KEY`, Coddy не читает файл Grok CLI. При перенаправлении на другую схему, хост или порт Coddy прерывает запрос.
 
-Каждый запрос несёт заголовок `x-grok-client-version`. Значение берётся из `CODDY_GROK_CLIENT_VERSION` или из вывода `grok --version`. Coddy ищет `~/.grok/bin/grok`, если этот файл есть, иначе `grok` в `PATH`. `CODDY_GROK_BIN` указывает другую программу.
-
-`user_agent` игнорируется. У этих моделей в CLI окно контекста 256000 токенов. Задайте `max_context_tokens` в строке модели, если нужен этот предел.
+Для заголовка `x-grok-client-version` Coddy берёт значение `CODDY_GROK_CLIENT_VERSION` или запускает `grok --version`. Сначала Coddy ищет программу в `CODDY_GROK_BIN`, затем в `~/.grok/bin/grok` и `PATH`. Настройка `user_agent` не действует. Укажите модель из `grok models` и её лимит контекста вместо значений из примера.
 
 ## Вход
 
-Войдите через Grok CLI (`grok`). У Coddy нет собственного входа по коду устройства для этого провайдера. Когда до `expires_at` остаётся меньше 45 секунд, Coddy обновляет токен у издателя, записанного в файле входа, и записывает обратно `key`, `refresh_token` и `expires_at`. Остальные поля файла сохраняются. Grok CLI не берёт блокировку обновления Coddy, поэтому обновление может пересечься с CLI.
+Выполните `grok login`, затем проверьте вход командой `grok whoami`. Сам по себе вход не гарантирует, что тариф даёт доступ к модели. Если строк `type: grok` несколько, только строка с именем `grok` может использовать профиль CLI.
 
-<!-- docsgen:source sha256=0790c2d6d98c9c71 -->
+В `~/.grok/auth.json` или файле из `CODDY_GROK_AUTH_FILE` должен быть ровно один подходящий профиль с `oidc_issuer` равным `https://auth.x.ai`, полями `key` и `expires_at`. Coddy не отправляет токены Cursor на сервер xAI. Нужен обычный файл до 1 МиБ, в Unix доступ к нему должен быть только у владельца.
+
+За 45 секунд до истечения срока токена или позже Coddy при следующем запросе использует `oidc_client_id` и `refresh_token` для обновления через `https://auth.x.ai/oauth2/token`. Если этих полей нет, снова выполните `grok login`. Coddy обновляет `key`, `expires_at` и, если сервер выдал новый токен обновления, `refresh_token`. Во время обновления не меняйте профиль через Grok CLI. Блокировку учитывают только процессы Coddy.
+
+## Grok Build через ACP
+
+Если Grok Build использует профиль Cursor, оставьте авторизацию в CLI. В Grok Build 2.0.13 можно запустить [агента через ACP](acp-provider.md) с отдельным процессом без общего фонового сервиса:
+
+```yaml
+providers:
+  - name: grok-acp
+    type: acp
+    acp:
+      command: grok
+      args: [agent, --no-leader, stdio]
+      permissions: deny
+models:
+  - model: grok-acp/grok-4.7
+```
+
+В этом режиме инструменты запускает Grok Build, а не Coddy. `permissions: deny` отклоняет запросы разрешения, которые Grok Build передаёт в Coddy. Действия без запроса эта настройка не блокирует. Если нужен прокси, задайте `proxy` в строке провайдера рядом с `type`.
+
+<!-- docsgen:source sha256=852a599014b72245 -->

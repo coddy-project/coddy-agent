@@ -139,13 +139,13 @@ func windowAgent(t *testing.T, st *session.State, comp config.Compaction, provid
 	return ag, logs
 }
 
-// overThresholdAgent is a compact test agent whose context is at 90% of a
-// 10000-token window, with logs captured: 2000 tokens of conversation and 7000
+// overThresholdAgent is a compact test agent whose context is at 96% of a
+// 10000-token window, with logs captured: 2600 tokens of conversation and 7000
 // that every request carries besides it, so that the smallest request a fold can
-// produce is still under the threshold of 8000.
+// produce is still under the default threshold of 9500.
 func overThresholdAgent(t *testing.T, st *session.State, comp config.Compaction, provider llm.Provider) (*Agent, *bytes.Buffer) {
 	t.Helper()
-	return windowAgent(t, st, comp, provider, 10000, 7000, 2000)
+	return windowAgent(t, st, comp, provider, 10000, 7000, 2600)
 }
 
 func tailTokens(msgs []llm.Message, idx int) int {
@@ -1297,9 +1297,9 @@ func TestAutomaticInTurnFoldBudgetIsScaledByTheProvidersCount(t *testing.T) {
 func TestInTurnFoldSpentStopsFurtherAutomaticFoldsButNotTheRecovery(t *testing.T) {
 	st := inTurnSession(t, "Audit every module and report.", 6)
 	provider := &compactCannedProvider{t: t, summary: "the first modules were audited"}
-	// A window of 16000 at 80% triggers at 12800, and 13000 tokens of overhead
+	// A window of 16000 at 95% triggers at 15200, and 15300 tokens of overhead
 	// alone are over it.
-	ag, logs := windowAgent(t, st, config.Compaction{}, provider, 16000, 13000, conversationTokens(windowOf(st), false))
+	ag, logs := windowAgent(t, st, config.Compaction{}, provider, 16000, 15300, conversationTokens(windowOf(st), false))
 
 	if !ag.maybeAutoCompact(context.Background()) {
 		t.Fatalf("the first fold must run:\n%s", logs)

@@ -60,6 +60,12 @@ test("the reader sheet is no wider than its three columns", () => {
   );
 });
 
+test("the lightbox close button stretches to the zoom controls' height", () => {
+  const close = rule(".docs-lightbox-bar .sessions-close");
+  expect(close).toContain("align-self: stretch;");
+  expect(close).toContain("height: auto;");
+});
+
 // The lightbox stage is a flex row: an image that may shrink is pulled back
 // to the stage's width, and a zoom past it would never scroll.
 test("a zoomed image in the lightbox keeps its width", () => {

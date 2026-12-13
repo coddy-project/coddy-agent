@@ -122,8 +122,9 @@ providers:
 
   # xAI Grok subscription through the Grok CLI login (`grok`). Empty api_base
   # is https://cli-chat-proxy.grok.com/v1. An api_key is sent as-is and the
-  # CLI auth file is not opened. With no key, Coddy reads ~/.grok/auth.json
-  # and sends that token only to cli-chat-proxy.grok.com.
+  # CLI auth file is not opened. Without a key, Coddy uses the CLI login only
+  # on the default endpoint and only for the sole Grok row or the row named
+  # grok when several Grok rows are configured.
   # See https://coddy.dev/docs/features/grok.
   # - name: grok
   #   type: grok
@@ -144,7 +145,8 @@ providers:
   #     # process: per_session            # zcode-acp-server: one prompt at a time per process
 
   # Pi keeps the Google AI Ultra login. Coddy only speaks ACP to pi-acp.
-  # Leave modes unset. See the Pi section of
+  # Leave modes unset. permissions: ask applies only when Pi sends a
+  # permission request to Coddy. See the Pi section of
   # https://coddy.dev/docs/features/acp-provider.
   # - name: pi
   #   type: acp
@@ -186,12 +188,9 @@ models:
   # - model: grok/grok-4.7
   #   max_context_tokens: 256000
 
-  # Pi model ids are the ones pi-acp advertises after /login google-ai-ultra.
-  # Leave the provider's modes unset. See the Pi section of the ACP page.
-  # - model: pi/google-ai-ultra/gemini-4-hydrogen
-  # - model: pi/google-ai-ultra/gemini-4-neon
-  # - model: pi/google-ai-ultra/gemini-4-carbon
-  # - model: pi/google-ai-ultra/gemini-3.5-flash-lite
+  # pi/default uses the model Pi starts with. To select another model, use
+  # pi/<id> with an id advertised by pi-acp.
+  # - model: pi/default
 
   # - model: "devin/claude-sonnet-5"  # one entry per Devin family; each level is a variant
   #   reasoning_levels: [low, medium, high, xhigh, max]
@@ -322,7 +321,7 @@ sessions:
 #   auto_enable: true        # automatic compaction: the threshold trigger, the fold of a long turn's
 #                            # earlier steps behind its prompt, and one compaction and retry after a
 #                            # request the provider refused as too large; false keeps manual /compact
-#   threshold_percent: 80    # auto-compact at this percent of the model's context window (1..100)
+#   threshold_percent: 95    # auto-compact at this percent of the model's context window (1..100)
 #   keep_recent_turns: 2     # last N user turns stay verbatim; 0 summarizes everything
 #   instructions: ""         # standing summary instructions, at most 1024 Unicode codepoints including whitespace
 #   model: ""                # optional models[].model for the summarizer; empty = session model

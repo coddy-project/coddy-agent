@@ -1,5 +1,7 @@
 # Tools
 
+A [workspace group](../features/workspace-groups.md) with a `read_only` folder restricts the whole parent agent session to the file-reading tools `read`, `glob`, `grep` and `print_tree`, subject to any narrower restrictions.
+
 The built-in tools the model can call, their arguments, permissions and the modes that expose them. Names, argument names and permission flags are taken from the constructors under `internal/tools` and the optional packages; `internal/tools.NewRegistryFor` builds the registry from them, and `internal/agent.ToolSetForMode` in `internal/agent/toolsets.go` decides which definitions each mode sends to the model. Agent mode is unrestricted; plan and ask carry fixed allowlists, and both re-check their list at execution time so a call replayed from history cannot cross it. The reasoning behind the modes is in [Operating modes](../features/modes.md#the-three-modes); how to add a tool is in [Custom tools](../contributing/custom-tools.md).
 
 Enabled API v2 extensions add their `contributes.tools[]` to the same registry and permission gate. Their `modes` list controls access to built-in and custom modes; the mode is checked again at execution time. Structured `display`, `data` and images travel beside the model-readable `content`. See [Extensions API v2](../features/extensions.md#extensions-api-v2).
@@ -87,10 +89,10 @@ On Bash hosts, `run_command` reads the exported environment from a fresh interac
 | Tool | Purpose | Arguments (short) | Permission | Modes |
 |---|---|---|---|---|
 | `question` | Ask the user one or more multiple-choice questions and wait for the answers; a question also takes an answer the user types unless it sets `custom` to `false`, so the model offers no "Other" option of its own | `questions[]` of `header`, `question`, `options[]` (`label`, `description`), `multiple`, `custom` (default `true`) | none (the turn waits for the user) | agent, plan, ask |
-| `load_skill` | Load the full instructions of a catalogued skill by name; registered only while `skills.auto_discovery` is on ([Skills](../features/skills.md)) | `name` | none | agent, plan, ask |
+| `load_skill` | Load the full instructions of a catalogued skill by name; registered only while `skills.auto_discovery` is on ([Skills](../features/skills.md)) | `name`, `project` | none | agent, plan, ask |
 | `coddy_docs_search` | Search Coddy's own documentation, built into the binary, with BM25 over the sections, in English or Russian ([Built-in documentation](../features/built-in-docs.md#the-agents-tools)) | `query`, `limit`, `lang` | none | agent, plan, ask |
 | `coddy_docs_read` | Read a page or a section of that documentation, or its contents without a page, in the turn's language unless `lang` names one; long pages come in parts | `page`, `offset`, `lang` | none | agent, plan, ask |
-| `spawn_agent` | Delegate a self-contained task to a subagent, waiting for its report or running it as a background task. A detached child wakes the parent on completion by default where available; `notify_on_finish: false` disables it. `resume` continues a finished run in its own child session instead of starting over, and `isolation: "worktree"` runs the child in a git worktree of its own ([Subagents](../features/subagents.md#the-spawn_agent-tool)) | `agent`, `prompt`, `files`, `description`, `model`, `reasoning`, `background`, `expected_seconds`, `timeout_seconds`, `notify_on_finish`, `isolation`, `resume` | with files: operator approval and access to `read` | agent, plan (the child of a plan-mode parent stays in plan mode); hidden in ask, at `subagents.max_depth` unless the session's own definition declared a `spawns` allowlist, and where no runtime exists, such as a scheduled run |
+| `spawn_agent` | Delegate a self-contained task to a subagent, waiting for its report or running it as a background task. A detached child wakes the parent on completion by default where available; `notify_on_finish: false` disables it. `resume` continues a finished run in its own child session instead of starting over, and `isolation: "worktree"` runs the child in a git worktree of its own ([Subagents](../features/subagents.md#the-spawn_agent-tool)) | `agent`, `prompt`, `files`, `description`, `model`, `reasoning`, `background`, `expected_seconds`, `timeout_seconds`, `notify_on_finish`, `isolation`, `resume`, `project` | with files: operator approval and access to `read` | agent, plan (the child of a plan-mode parent stays in plan mode); hidden in ask, at `subagents.max_depth` unless the session's own definition declared a `spawns` allowlist, and where no runtime exists, such as a scheduled run |
 | `subagent_steer` | Queue text or files for your own immediate child in its current run. Does not resume finished runs. | `session_id`, `message`, `files` | with files: operator approval and access to `read` | parent with `spawn_agent` and runtime steering |
 | `subagent_peers` | List live direct siblings and retrieve pending peer messages. | none | none | live native child, subject to its effective tool set |
 | `subagent_message` | Queue text and optional file snapshots for a direct sibling with matching authority; delivery depends on the recipient polling `subagent_peers` ([Subagents](../features/subagents.md#child-sessions)). | `session_id`, `message`, `files` | none | live native child, subject to its effective tool set |
@@ -178,6 +180,12 @@ With the `memory` tag and `memory.enable` on, the model delegates to the memory 
 | `coddy_memory_mkdir` | Create nested folders under a scope | `path` | none | memory child |
 | `coddy_memory_save` | Write or overwrite a note | `title`, `body`, `scope`, `relative_path` | none | memory child |
 | `coddy_memory_delete` | Delete a note or a folder with everything under it, never a root | `path` | none | memory child |
+
+## Tool scripts
+
+| Tool | Purpose | Arguments (short) | Permission | Modes |
+|---|---|---|---|---|
+| `run_evals_tool` | Run an async JavaScript function body that calls MCP and selected read-only built-ins and returns one JSON result ([Tool scripts](../features/tool-scripts.md)) | `code`, `timeout_seconds` | none; nested calls still honor hooks and refuse prompts | agent |
 
 ## MCP tools
 

@@ -38,8 +38,9 @@ func TestGrokProviderFeature(t *testing.T) {
 					_, _ = w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}`))
 				}))
 				defer srv.Close()
-				restore := setGrokEnv(srv.URL, path, "1.2.3")
-				defer restore()
+				defer standGrokEndpoints(srv.URL)()
+				t.Setenv("CODDY_GROK_AUTH_FILE", path)
+				t.Setenv("CODDY_GROK_CLIENT_VERSION", "1.2.3")
 				p, err := NewProvider(ProviderInput{Type: "grok", Name: "grok", Model: "grok-4.7"})
 				if err != nil {
 					return err
@@ -68,21 +69,5 @@ func TestGrokProviderFeature(t *testing.T) {
 	}
 	if suite.Run() != 0 {
 		t.Fatal("grok provider feature failed")
-	}
-}
-
-func setGrokEnv(base, auth, version string) func() {
-	prev := map[string]string{}
-	set := func(k, v string) {
-		prev[k] = os.Getenv(k)
-		_ = os.Setenv(k, v)
-	}
-	set("CODDY_GROK_BASE_URL", base)
-	set("CODDY_GROK_AUTH_FILE", auth)
-	set("CODDY_GROK_CLIENT_VERSION", version)
-	return func() {
-		for k, v := range prev {
-			_ = os.Setenv(k, v)
-		}
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -82,7 +83,7 @@ type readArgs struct {
 	Keep bool `json:"keep"`
 }
 
-func executeRead(_ context.Context, argsJSON string, env *tooling.Env) (string, error) {
+func executeRead(ctx context.Context, argsJSON string, env *tooling.Env) (string, error) {
 	args, err := tooling.ParseArgs[readArgs](argsJSON)
 	if err != nil {
 		return "", err
@@ -92,6 +93,12 @@ func executeRead(_ context.Context, argsJSON string, env *tooling.Env) (string, 
 	}
 
 	path := ResolvePath(args.Path, env.CWD)
+	if env.EvalScript {
+		if env.ReadPathAllowed != nil && !env.ReadPathAllowed(path) {
+			return "", fmt.Errorf("read: path is outside the permitted workspace")
+		}
+		return readEvalFile(ctx, args, path, env)
+	}
 
 	st, err := os.Stat(path)
 	if err != nil {
@@ -126,6 +133,55 @@ func executeRead(_ context.Context, argsJSON string, env *tooling.Env) (string, 
 		return content, err
 	}
 
+	return renderReadText(args, data, record)
+}
+
+func readEvalFile(ctx context.Context, args readArgs, path string, env *tooling.Env) (result string, returnErr error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	f, err := openNonblock(path)
+	if err != nil {
+		return "", fmt.Errorf("read: %w", err)
+	}
+	defer func() { returnErr = errors.Join(returnErr, f.Close()) }()
+	st, err := f.Stat()
+	if err != nil {
+		return "", fmt.Errorf("read: %w", err)
+	}
+	if !st.Mode().IsRegular() {
+		return "", fmt.Errorf("read: not a regular file")
+	}
+	const limit = 4 * 1024 * 1024
+	if st.Size() > limit {
+		return "", fmt.Errorf("read: file exceeds 4 MiB limit")
+	}
+	data, err := io.ReadAll(io.LimitReader(&contextReader{ctx: ctx, reader: f}, limit+1))
+	if err != nil {
+		return "", fmt.Errorf("read: %w", err)
+	}
+	if len(data) > limit {
+		return "", fmt.Errorf("read: file exceeds 4 MiB limit")
+	}
+	if strings.HasPrefix(http.DetectContentType(data), "image/") {
+		return "", fmt.Errorf("read: images are not supported in eval")
+	}
+	return renderReadText(args, data, observeFilePath(env, path, st))
+}
+
+type contextReader struct {
+	ctx    context.Context
+	reader io.Reader
+}
+
+func (r *contextReader) Read(p []byte) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return r.reader.Read(p)
+}
+
+func renderReadText(args readArgs, data []byte, record func()) (string, error) {
 	content, err := decodeText(data)
 	if err != nil {
 		return "", fmt.Errorf("read: %s %w (%s, %d bytes); read shows text files only",

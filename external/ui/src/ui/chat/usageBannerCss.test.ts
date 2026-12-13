@@ -1,4 +1,5 @@
 import { expect, test } from "vitest";
+import { UI_THEME_IDS } from "../theme/themeCookie";
 import { stylesSource } from "../../stylesSource";
 
 const css = stylesSource();
@@ -15,16 +16,6 @@ function background(block: string): string {
   expect(m, "background").not.toBeNull();
   return m![1]!.trim();
 }
-
-const THEMES = [
-  "dark",
-  "light",
-  "midnight",
-  "solarized-dark",
-  "monokai",
-  "nord",
-  "rose-pine",
-];
 
 /** The declarations of one theme's block. */
 function themeBody(theme: string): string {
@@ -51,7 +42,7 @@ test.each([".usage-banner", ".usage-banner--error"])(
 );
 
 test("every theme's canvas colour is opaque, so the banner mixed into it is too", () => {
-  for (const theme of THEMES) {
+  for (const theme of UI_THEME_IDS) {
     const bg = /(?:^|[;\s])--bg:\s*([^;]+);/.exec(themeBody(theme));
     expect(bg?.[1]?.trim(), `${theme} --bg`).toMatch(/^#[0-9a-f]{6}$/i);
   }
@@ -75,7 +66,7 @@ test("the banner names only tokens the themes define", () => {
 // The dismiss control's hover wash mixes the text colour into
 // --coddy-blend-base, which every theme has to define for it to paint.
 test("every theme defines the blend base the hover wash is mixed into", () => {
-  for (const theme of THEMES) {
+  for (const theme of UI_THEME_IDS) {
     expect(themeBody(theme), theme).toMatch(/--coddy-blend-base:\s*[^;]+;/);
   }
 });

@@ -28,7 +28,7 @@ Resolved locations use environment variables and flags (see README). In short:
 - **`CODEX_HOME`** - Codex CLI state directory read by a **`type: codex`** provider when no Coddy-managed credential exists: the only codex row, or the row named **`codex`** among several ([Several profiles of one provider type](#several-profiles-of-one-provider-type)). Default **`~/.codex`**.
 - **`CODDY_CODEX_BASE_URL`** - override for the Codex backend endpoint (default **`https://chatgpt.com/backend-api/codex`**). Process-level on purpose: **`api_base`** stays ignored for **`type: codex`**, so a settings document cannot redirect a ChatGPT OAuth token. Used by the executable specs and by self-hosted Codex gateways.
 - **`CODDY_DEVIN_CLI_CREDENTIALS`** - the Devin CLI **`credentials.toml`** read by **`type: devin`** providers when no Coddy-managed login exists. Default **`~/.local/share/devin/credentials.toml`** (or under **`$XDG_DATA_HOME`**). **`CODDY_DEVIN_API_SERVER_URL`**, **`CODDY_DEVIN_WEBAPP_URL`** and **`CODDY_DEVIN_API_URL`** move the Devin endpoints for the whole process, for stands and tests; see [Devin](../features/devin.md).
-- **`CODDY_GROK_AUTH_FILE`** - the Grok CLI **`auth.json`** a **`type: grok`** row reads when no key is resolved. Default **`~/.grok/auth.json`**. **`CODDY_GROK_BASE_URL`** moves the chat endpoint for the whole process and is the only way a non-official host may receive the CLI token. **`CODDY_GROK_CLIENT_VERSION`** and **`CODDY_GROK_BIN`** set the `x-grok-client-version` header; see [Grok](../features/grok.md).
+- **`CODDY_GROK_AUTH_FILE`** - the path to the Grok CLI **`auth.json`** file. Default **`~/.grok/auth.json`**. When no API key is resolved, Coddy uses the CLI login only on the default endpoint **`https://cli-chat-proxy.grok.com/v1`**. The sole **`type: grok`** row can use this login; if several rows share that type, only the row named **`grok`** can use it. **`CODDY_GROK_CLIENT_VERSION`** and **`CODDY_GROK_BIN`** set the `x-grok-client-version` header; see [Grok](../features/grok.md).
 
 If no **`--config`** is given, the loader uses **`$CODDY_HOME/config.yaml`** (default home **`~/.coddy`**). If that file is missing, built-in defaults apply (no error). A **`config.yaml`** in the process current working directory is not read by itself: it may have come with a checkout, and a config can run commands (**`providers[].api_key_command`**, **`providers[].acp.command`**) and say where keys and prompts go (**`providers[].api_base`**, **`swarm.join`**). A start that finds one while the home has none says so in the log, and **`coddy -t`** names it. To use the file, name it with **`--config`** or **`CODDY_CONFIG`**, or move it to the home.
 
@@ -307,7 +307,7 @@ sessions:
 compaction:
   enable: true             # master switch (manual command and automation)
   auto_enable: true        # false disables only automatic compaction
-  threshold_percent: 80    # auto-compact trigger, 1..100, a percent of the context window
+  threshold_percent: 95    # auto-compact trigger, 1..100, a percent of the context window
   keep_recent_turns: 2     # last N user turns stay verbatim; 0 summarizes everything
   model: ""                # models[].model for the summarizer; empty = session model
   fallback_models: []      # tried in order when the summarizer above them fails; the session

@@ -9,213 +9,199 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"path/filepath"
-	"sort"
+	"runtime"
 	"strings"
 	"time"
+
+	"github.com/EvilFreelancer/coddy-agent/internal/config"
+	"github.com/EvilFreelancer/coddy-agent/internal/platform"
 )
 
-// shortcut: a refresh can still race the grok CLI, which does not take this lock. Upgrade when grok grows a shared refresh lock.
-
-type grokRefreshFunc func(ctx context.Context, issuer, clientID, refreshToken string) (access, next string, exp time.Time, err error)
+const grokIssuer = "https://auth.x.ai"
 
 type grokStore struct {
 	Path    string
-	Now     func() time.Time
-	Refresh grokRefreshFunc
+	Refresh func(ctx context.Context, clientID, refreshToken string) (access, next string, exp time.Time, err error)
 }
 
-func (s *grokStore) now() time.Time {
-	if s.Now != nil {
-		return s.Now()
+type grokAccount struct {
+	Key          string    `json:"key"`
+	RefreshToken string    `json:"refresh_token"`
+	ExpiresAt    time.Time `json:"expires_at"`
+	Issuer       string    `json:"oidc_issuer"`
+	ClientID     string    `json:"oidc_client_id"`
+	UserID       string    `json:"user_id"`
+}
+
+func (a grokAccount) fresh() bool { return time.Now().Add(grokRefreshSkew).Before(a.ExpiresAt) }
+
+// GrokLoginStored checks readiness without running grok or refreshing a token.
+func GrokLoginStored(base string) bool {
+	if !grokUsesCLIToken(grokBaseURL(base)) {
+		return false
 	}
-	return time.Now()
+	a, _, _, err := readGrokAccount(grokAuthPath())
+	return err == nil && (a.fresh() || (a.ClientID != "" && a.RefreshToken != ""))
 }
 
+func readGrokAccount(path string) (grokAccount, map[string]json.RawMessage, string, error) {
+	var account grokAccount
+	var top map[string]json.RawMessage
+	info, err := os.Lstat(path)
+	if err != nil {
+		return account, nil, "", fmt.Errorf("grok: run grok login: %w", err)
+	}
+	const limit = 1 << 20
+	if !info.Mode().IsRegular() || info.Size() > limit || (runtime.GOOS != "windows" && info.Mode().Perm()&0o077 != 0) {
+		return account, nil, "", errors.New("grok: expected a private regular auth file of at most 1 MiB")
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return account, nil, "", err
+	}
+	defer func() { _ = f.Close() }()
+	opened, err := f.Stat()
+	if err != nil || !os.SameFile(info, opened) {
+		return account, nil, "", errors.New("grok: auth file changed while opening")
+	}
+	raw, err := io.ReadAll(io.LimitReader(f, limit+1))
+	if err != nil {
+		return account, nil, "", err
+	}
+	if len(raw) > limit || json.Unmarshal(raw, &top) != nil {
+		return account, nil, "", errors.New("grok: invalid auth file")
+	}
+	var selected string
+	for name, data := range top {
+		var a grokAccount
+		if json.Unmarshal(data, &a) != nil || a.Key == "" || a.ExpiresAt.IsZero() || strings.TrimSuffix(a.Issuer, "/") != grokIssuer {
+			continue
+		}
+		if selected != "" || name == "" {
+			return grokAccount{}, nil, "", errors.New("grok: ambiguous CLI login; select one xAI account or set api_key")
+		}
+		account, selected = a, name
+	}
+	if selected == "" {
+		return account, nil, "", errors.New("grok: no supported xAI login; run grok login or set api_key")
+	}
+	return account, top, selected, nil
+}
+
+// A fresh login needs no lock or write access to the CLI directory. Re-read
+// after acquiring the lock: another Coddy process may already have rotated it.
 func (s *grokStore) access(ctx context.Context) (string, error) {
-	unlock, err := lockAuth(s.Path + ".refresh.lock")
+	a, _, name, err := readGrokAccount(s.Path)
 	if err != nil {
 		return "", err
 	}
-	defer unlock()
-
-	acc, top, accountKey, err := readGrokAccount(s.Path)
+	if a.fresh() {
+		return a.Key, nil
+	}
+	for {
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
+		unlock, ok, err := platform.TryLockFile(s.Path + ".refresh.lock")
+		if err != nil {
+			return "", err
+		}
+		if ok {
+			defer unlock()
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return "", ctx.Err()
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
+	current, _, id, err := readGrokAccount(s.Path)
 	if err != nil {
 		return "", err
 	}
-	exp, err := parseGrokExpiry(acc.ExpiresAt)
+	if id != name || current.UserID != a.UserID {
+		return "", errors.New("grok: CLI account changed")
+	}
+	if current.fresh() {
+		return current.Key, nil
+	}
+	if current.ClientID == "" || current.RefreshToken == "" || s.Refresh == nil {
+		return "", errors.New("grok: CLI login expired; run grok login")
+	}
+	access, next, exp, err := s.Refresh(ctx, current.ClientID, current.RefreshToken)
 	if err != nil {
 		return "", err
 	}
-	if s.now().Before(exp.Add(-grokRefreshSkew)) {
-		return acc.Key, nil
-	}
-	if s.Refresh == nil {
-		return "", errors.New("grok: access token expired and refresh is not configured")
-	}
-	if acc.Issuer == "" || acc.ClientID == "" || acc.RefreshToken == "" {
-		return "", errors.New("grok: auth file has no oidc issuer, client id, or refresh token")
-	}
-	used := acc.RefreshToken
-	access, next, newExp, err := s.Refresh(ctx, acc.Issuer, acc.ClientID, used)
-	if err != nil {
-		return "", err
-	}
-	if access == "" || next == "" || newExp.IsZero() {
+	if access == "" || !exp.After(time.Now()) {
 		return "", errors.New("grok: refresh returned an incomplete token")
 	}
-	again, _, _, err := readGrokAccount(s.Path)
+	if next == "" {
+		next = current.RefreshToken
+	}
+	// Grok CLI does not take Coddy's lock. Preserve edits made during the
+	// network call and never apply the response to a different login.
+	latest, top, id, err := readGrokAccount(s.Path)
 	if err != nil {
 		return "", err
 	}
-	if again.RefreshToken != used {
-		return again.Key, nil
+	if id != name || latest.UserID != current.UserID || latest.ClientID != current.ClientID {
+		return "", errors.New("grok: CLI account changed during refresh")
 	}
-	acc.Key = access
-	acc.RefreshToken = next
-	acc.ExpiresAt = newExp.UTC().Format(time.RFC3339Nano)
-	if err := writeGrokAccount(s.Path, top, accountKey, acc); err != nil {
+	if latest != current {
+		if latest.fresh() {
+			return latest.Key, nil
+		}
+		return "", errors.New("grok: CLI login changed during refresh")
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(top[id], &fields); err != nil {
+		return "", err
+	}
+	for k, v := range map[string]string{"key": access, "refresh_token": next, "expires_at": exp.UTC().Format(time.RFC3339Nano)} {
+		fields[k], err = json.Marshal(v)
+		if err != nil {
+			return "", err
+		}
+	}
+	top[id], err = json.Marshal(fields)
+	if err != nil {
+		return "", err
+	}
+	data, err := json.MarshalIndent(top, "", "  ")
+	if err != nil {
+		return "", err
+	}
+	if err := config.AtomicWriteFile(s.Path, append(data, '\n'), 0o600); err != nil {
 		return "", err
 	}
 	return access, nil
 }
 
-func grokAccess(ctx context.Context, path string, hc *http.Client) (string, error) {
-	if path == "" {
-		return "", errors.New("grok: auth file path is empty")
+func grokOAuthRefresh(ctx context.Context, hc *http.Client, clientID, refreshToken string) (string, string, time.Time, error) {
+	if strings.TrimSpace(clientID) == "" || refreshToken == "" {
+		return "", "", time.Time{}, errors.New("grok: refresh is missing client id or refresh token")
 	}
-	s := &grokStore{
-		Path: path,
-		Refresh: func(ctx context.Context, issuer, clientID, refreshToken string) (string, string, time.Time, error) {
-			return grokOAuthRefresh(ctx, hc, issuer, clientID, refreshToken)
-		},
+	if hc == nil || hc.Transport == nil {
+		return "", "", time.Time{}, errors.New("grok: provider HTTP client is required")
 	}
-	return s.access(ctx)
-}
-
-type grokAccount struct {
-	Key          string
-	RefreshToken string
-	ExpiresAt    string
-	Issuer       string
-	ClientID     string
-	fields       map[string]any
-}
-
-func readGrokAccount(path string) (grokAccount, map[string]json.RawMessage, string, error) {
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		return grokAccount{}, nil, "", err
-	}
-	var top map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &top); err != nil {
-		return grokAccount{}, nil, "", err
-	}
-	names := make([]string, 0, len(top))
-	for name := range top {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	for _, name := range names {
-		var fields map[string]any
-		if err := json.Unmarshal(top[name], &fields); err != nil {
-			continue
-		}
-		key, _ := fields["key"].(string)
-		refresh, _ := fields["refresh_token"].(string)
-		if key == "" || refresh == "" {
-			continue
-		}
-		return grokAccount{
-			Key:          key,
-			RefreshToken: refresh,
-			ExpiresAt:    jsonString(fields["expires_at"]),
-			Issuer:       jsonString(fields["oidc_issuer"]),
-			ClientID:     jsonString(fields["oidc_client_id"]),
-			fields:       fields,
-		}, top, name, nil
-	}
-	return grokAccount{}, nil, "", errors.New("grok: auth file has no refreshable account")
-}
-
-func jsonString(v any) string {
-	s, _ := v.(string)
-	return s
-}
-
-func writeGrokAccount(path string, top map[string]json.RawMessage, accountKey string, acc grokAccount) error {
-	if acc.fields == nil {
-		return errors.New("grok: auth account has no fields")
-	}
-	acc.fields["key"] = acc.Key
-	acc.fields["refresh_token"] = acc.RefreshToken
-	acc.fields["expires_at"] = acc.ExpiresAt
-	body, err := json.Marshal(acc.fields)
-	if err != nil {
-		return err
-	}
-	top[accountKey] = body
-	out, err := json.MarshalIndent(top, "", "  ")
-	if err != nil {
-		return err
-	}
-	out = append(out, '\n')
-	dir := filepath.Dir(path)
-	tmp, err := os.CreateTemp(dir, "auth-*.json")
-	if err != nil {
-		return err
-	}
-	tmpName := tmp.Name()
-	defer os.Remove(tmpName)
-	if err := tmp.Chmod(0o600); err != nil {
-		tmp.Close()
-		return err
-	}
-	if _, err := tmp.Write(out); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Sync(); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	return os.Rename(tmpName, path)
-}
-
-func parseGrokExpiry(v string) (time.Time, error) {
-	for _, layout := range []string{time.RFC3339Nano, time.RFC3339} {
-		if t, err := time.Parse(layout, v); err == nil {
-			return t, nil
-		}
-	}
-	return time.Time{}, errors.New("grok: unparsed expires_at")
-}
-
-func grokOAuthRefresh(ctx context.Context, hc *http.Client, issuer, clientID, refreshToken string) (string, string, time.Time, error) {
-	if strings.TrimSpace(issuer) == "" || strings.TrimSpace(clientID) == "" || refreshToken == "" {
-		return "", "", time.Time{}, errors.New("grok: refresh is missing issuer, client id, or refresh token")
-	}
-	if hc == nil {
-		hc = &http.Client{Timeout: 30 * time.Second, CheckRedirect: refuseRedirect}
-	}
-	endpoint := strings.TrimRight(issuer, "/") + "/oauth2/token"
 	form := url.Values{}
 	form.Set("grant_type", "refresh_token")
 	form.Set("refresh_token", refreshToken)
 	form.Set("client_id", clientID)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, strings.NewReader(form.Encode()))
+	req, err := http.NewRequestWithContext(withoutModelRequestDispatch(ctx), http.MethodPost, grokTokenURL, strings.NewReader(form.Encode()))
 	if err != nil {
 		return "", "", time.Time{}, err
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	resp, err := hc.Do(req)
+	client := *hc
+	client.CheckRedirect = refuseRedirect
+	client.Timeout = 30 * time.Second
+	resp, err := client.Do(req)
 	if err != nil {
 		return "", "", time.Time{}, err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
 		return "", "", time.Time{}, err

@@ -164,6 +164,7 @@
       "description": "Summarize older conversation history so long sessions keep fitting the model context window.",
       "properties": {
         "auto_enable": {
+          "default": true,
           "description": "Compact on its own: fold older turns at the threshold, or the earlier steps of a long turn when there is no earlier turn, and compact and ask again once when the provider refuses a request as larger than its context window. Off keeps manual compaction available. Defaults to true.",
           "title": "Enabled",
           "type": "boolean"
@@ -207,21 +208,25 @@
           "description": "Collapse superseded tool results (read pages, grep dumps, and the listings of glob, print_tree, websearch and webfetch) to placeholders when building the LLM request; the persisted transcript is untouched. Read and grep results survive when marked (keep_result / keep:true) or among the most recent, unless a recorded filesystem mutation makes them stale; listings survive within the latest three steps.",
           "properties": {
             "enable": {
+              "default": true,
               "description": "Master switch for tool result eviction. Defaults to true.",
               "title": "Enabled",
               "type": "boolean"
             },
             "keep_recent": {
+              "default": 2,
               "description": "How many most recent read and grep results stay intact as a working window (default 2 - enough to hold a read and a grep at once; 0 keeps none).",
               "title": "Keep recent results",
               "type": "integer"
             },
             "min_result_bytes": {
+              "default": 2000,
               "description": "Results at or below this size are never evicted (default 2000; 0 makes every result a candidate).",
               "title": "Min result bytes",
               "type": "integer"
             },
             "start_percent": {
+              "default": 50,
               "description": "Start age-based read and grep eviction at this percent of the sending transport's configured max_context_tokens (default 50; 0 removes the threshold). Age eviction does not wait when that transport has no configured limit or can fall back to another model. Below the threshold, an eligible result collapses after a matching recorded built-in filesystem mutation only when both the observation and the mutation have recorded paths.",
               "title": "Start at (%)",
               "type": "integer"
@@ -237,8 +242,8 @@
           ]
         },
         "threshold_percent": {
-          "default": 80,
-          "description": "Compact when the estimated context reaches this percent of the model's context window (1..100, default 80): its max_context_tokens, else the window its provider reports, else 128000.",
+          "default": 95,
+          "description": "Compact when the estimated context reaches this percent of the model's context window (1..100, default 95): its max_context_tokens, else the window its provider reports, else 128000.",
           "title": "Threshold (%)",
           "type": "integer"
         }

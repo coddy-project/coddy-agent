@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { afterEach, expect, test, vi } from "vitest";
 import { stylesFiles } from "../../stylesSource";
+import { UI_THEME_IDS } from "../theme/themeCookie";
 import { readExtensionThemeTokens } from "./theme";
 import {
   EXTENSION_THEME_TOKENS,
@@ -20,7 +21,7 @@ test("the frozen token contract exactly matches the built-in palettes and shared
   const sources = stylesFiles().filter((file) =>
     paletteOrSharedTokens.test(file),
   );
-  expect(sources).toHaveLength(9);
+  expect(sources).toHaveLength(UI_THEME_IDS.length + 1);
   const declared = new Set<string>();
   for (const file of sources) {
     const source = readFileSync(file, "utf8");

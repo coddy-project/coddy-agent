@@ -18,6 +18,7 @@ import (
 	"github.com/EvilFreelancer/coddy-agent/internal/plans"
 	"github.com/EvilFreelancer/coddy-agent/internal/rules"
 	"github.com/EvilFreelancer/coddy-agent/internal/skills"
+	"github.com/EvilFreelancer/coddy-agent/internal/workspace"
 )
 
 // Mode is the current operating mode of a session.
@@ -76,6 +77,7 @@ type State struct {
 	// order the client sent them, and they are what a confined turn and a
 	// mention treat as inside the workspace beside CWD.
 	additionalDirectories []string
+	workspaceGroup        *workspace.Group
 
 	// acpSystemPrompt is the system-level block a client asked for when it
 	// opened this session (ACP systemPrompt, append mode): the editor's own
@@ -236,8 +238,16 @@ type State struct {
 	AgentMemory string
 
 	// TitlePinned, when set, is written to session.json and overrides derived titles from the first user message.
-	TitlePinned          string
-	titlePinnedGenerated bool
+	TitlePinned           string
+	titlePinnedGenerated  bool
+	filingFresh           bool
+	filingTitleRev        uint64
+	filingTagsRev         uint64
+	filingCancel          context.CancelFunc
+	filingPendingTitle    bool
+	filingPendingTags     bool
+	filingPendingTitleRev uint64
+	filingPendingTagsRev  uint64
 
 	// titleNotify publishes a change of the title the session is listed under,
 	// whoever moved it: the model naming the conversation, an operator
@@ -481,11 +491,17 @@ func (s *State) SetCWD(dir string) {
 // into the state through the slice it was handed.
 func (s *State) GetAdditionalDirectories() []string {
 	s.mu.RLock()
-	defer s.mu.RUnlock()
-	if len(s.additionalDirectories) == 0 {
-		return nil
+	roots := slices.Clone(s.additionalDirectories)
+	g := s.workspaceGroup
+	s.mu.RUnlock()
+	if g != nil {
+		for _, f := range g.Folders {
+			if (f.Access == "workspace" || f.Access == "read_only") && groupPathAvailable(f.Path) {
+				roots = append(roots, f.Path)
+			}
+		}
 	}
-	return append([]string(nil), s.additionalDirectories...)
+	return roots
 }
 
 // SetAdditionalDirectories replaces the extra workspace roots and persists
@@ -710,6 +726,8 @@ type SubagentMeta struct {
 	Role string
 	// Tools is the effective tool set the child may call. Not persisted.
 	Tools []string
+	// ProjectMCPTools is non-nil on delegated projects, even if no server is allowed.
+	ProjectMCPTools []string
 	// Spawns is the spawn allowlist the child's definition declared: the
 	// names this session itself may delegate to, including at
 	// subagents.max_depth. Not persisted.
@@ -773,6 +791,7 @@ const SubagentKindGoalVerifier = "goal-verifier"
 // itself: the manager saves the state right after building it.
 func (s *State) SetSubagentMeta(meta SubagentMeta) {
 	meta.Tools = append([]string(nil), meta.Tools...)
+	meta.ProjectMCPTools = slices.Clone(meta.ProjectMCPTools)
 	meta.Spawns = append([]string(nil), meta.Spawns...)
 	meta.FallbackModels = append([]string(nil), meta.FallbackModels...)
 	meta.Scheduler = meta.Scheduler.clone()
@@ -803,6 +822,7 @@ func (s *State) Subagent() *SubagentMeta {
 	}
 	out := *s.subagent
 	out.Tools = append([]string(nil), s.subagent.Tools...)
+	out.ProjectMCPTools = slices.Clone(s.subagent.ProjectMCPTools)
 	out.Spawns = append([]string(nil), s.subagent.Spawns...)
 	out.FallbackModels = append([]string(nil), s.subagent.FallbackModels...)
 	out.Scheduler = s.subagent.Scheduler.clone()
@@ -1508,6 +1528,7 @@ func (s *State) SetTitlePinned(text string) {
 func (s *State) ReplaceTitlePinned(text string) bool {
 	next := strings.TrimSpace(text)
 	s.mu.Lock()
+	s.filingTitleRev++
 	changed := s.TitlePinned != next
 	generated := s.titlePinnedGenerated
 	s.titlePinnedGenerated = false
@@ -1534,6 +1555,7 @@ func (s *State) ReplaceTitlePinned(text string) bool {
 func (s *State) SetTitlePinnedIfUnset(text string) (title string, written bool) {
 	next := strings.TrimSpace(text)
 	s.mu.Lock()
+	s.filingTitleRev++
 	if existing := strings.TrimSpace(s.TitlePinned); existing != "" {
 		s.mu.Unlock()
 		return existing, false
@@ -1553,6 +1575,9 @@ func (s *State) SetTitlePinnedIfUnset(text string) (title string, written bool) 
 // SetTitlePinnedWithoutPersist restores pinned title from disk without writing.
 func (s *State) SetTitlePinnedWithoutPersist(text string) {
 	s.mu.Lock()
+	if s.TitlePinned != strings.TrimSpace(text) {
+		s.filingTitleRev++
+	}
 	s.TitlePinned = strings.TrimSpace(text)
 	s.titlePinnedGenerated = false
 	s.mu.Unlock()
@@ -1656,6 +1681,7 @@ func (s *State) SetTags(tags []string) {
 func (s *State) ReplaceTags(tags []string) (stored []string, changed bool) {
 	next := NormalizeTags(tags)
 	s.mu.Lock()
+	s.filingTagsRev++
 	if slices.Equal(s.Tags, next) {
 		s.mu.Unlock()
 		return append([]string(nil), next...), false
@@ -1673,6 +1699,7 @@ func (s *State) ReplaceTags(tags []string) (stored []string, changed bool) {
 // between - which is the one thing this shape of call is for.
 func (s *State) UpdateTags(add, remove []string) (stored []string, changed bool) {
 	s.mu.Lock()
+	s.filingTagsRev++
 	next := MergeTags(s.Tags, add, remove)
 	if slices.Equal(s.Tags, next) {
 		s.mu.Unlock()
@@ -1686,8 +1713,12 @@ func (s *State) UpdateTags(add, remove []string) (stored []string, changed bool)
 
 // SetTagsWithoutPersist restores tags from disk without writing.
 func (s *State) SetTagsWithoutPersist(tags []string) {
+	next := NormalizeTags(tags)
 	s.mu.Lock()
-	s.Tags = NormalizeTags(tags)
+	if !slices.Equal(s.Tags, next) {
+		s.filingTagsRev++
+	}
+	s.Tags = next
 	s.mu.Unlock()
 }
 
@@ -2000,7 +2031,7 @@ func (s *State) SetTurnRestriction(r *TurnRestriction) {
 func (s *State) GetTurnRestriction() *TurnRestriction {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	return s.turnRestriction
+	return groupRestriction(s.workspaceGroup, s.turnRestriction)
 }
 
 // SetTurnImageGeneration records the per-turn opt-in for native image
@@ -2521,6 +2552,10 @@ func (s *State) CloseAll() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.mcpClosed = true
+	if s.filingCancel != nil {
+		s.filingCancel()
+		s.filingCancel = nil
+	}
 	s.cancelBackgroundMCPLocked()
 	for _, c := range s.configuredMCPClients {
 		_ = c.Close()

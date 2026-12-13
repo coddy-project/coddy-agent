@@ -8,9 +8,14 @@ import (
 	"testing"
 )
 
-func TestWindowButtonsFillTheTitleBar(t *testing.T) {
+func TestTitleBarButtonSizes(t *testing.T) {
 	css := shellSource(t, "shell.css")
 	for selector, fragments := range map[string][]string{
+		`.menu-btn,
+.page-actions .bar-btn`: {"width: 34px;", "height: 33px;"},
+		`.menu-btn svg,
+.page-actions .bar-btn svg`: {"width: 20px;", "height: 20px;"},
+		`.tab`:                    {"height: 33px;", "flex: 0 1 var(--tab-width);", "max-width: var(--tab-width);"},
 		`.window-btns`:            {"align-items: stretch;", "gap: 0;", "margin-top: -5px;", "margin-right: -8px;"},
 		`.window-btns .win`:       {"width: 38px;", "height: 38px;", "border-radius: 0;"},
 		`.window-btns .win:hover`: {"color-mix(in srgb, var(--text) 14%, transparent)", "color: var(--text);"},
@@ -25,6 +30,14 @@ func TestWindowButtonsFillTheTitleBar(t *testing.T) {
 				t.Errorf("%s is missing %q", selector, fragment)
 			}
 		}
+	}
+}
+
+func TestTabStripLeavesRoomForTheTopBorder(t *testing.T) {
+	css := shellSource(t, "shell.css")
+	bar := regexp.MustCompile(`\.tabs\s*\{([^}]*)\}`).FindStringSubmatch(css)
+	if len(bar) != 2 || strings.Contains(bar[1], "border-bottom:") {
+		t.Fatal("the 38px bar needs all 33px below its 5px padding for the tabs")
 	}
 }
 

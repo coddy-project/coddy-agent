@@ -5,11 +5,13 @@ import {
   fireEvent,
   render,
   screen,
+  waitFor,
   within,
 } from "@testing-library/react";
 import { NavRail } from "./NavRail";
 import { OpenRailScreen } from "./railEscape.fakes";
 import { resetAuthStateForTests, setAuthState } from "../auth/authState";
+import { ExtensionRuntime } from "../extensions/runtime";
 import { ExtensionsProvider } from "../extensions/ExtensionsProvider";
 
 afterEach(() => cleanup());
@@ -506,9 +508,68 @@ describe("NavRail on a phone: the More menu", () => {
     ]);
   });
 
+  function stubExtensions(enabled: boolean[]) {
+    const reconcile = vi
+      .spyOn(ExtensionRuntime.prototype, "reconcile")
+      .mockResolvedValue(undefined);
+    restore.push(() => reconcile.mockRestore());
+    vi.stubGlobal("fetch", async () =>
+      Response.json({
+        items: enabled.map((on, i) => ({
+          id: `test-${i}`,
+          api: 1,
+          enabled: on,
+          sha256: `digest-${i}`,
+          ui: { entry: "index.js" },
+        })),
+      }),
+    );
+  }
+
+  it.each([false, true])(
+    "shows Extensions only while a package is enabled (stacked: %s)",
+    async (stacked) => {
+      stubStacked(stacked);
+      const enabled = [false, false];
+      stubExtensions(enabled);
+      render(
+        <ExtensionsProvider>
+          <NavRail {...base} />
+        </ExtensionsProvider>,
+      );
+      await screen.findByTestId("nav-history");
+      if (stacked) fireEvent.click(screen.getByTestId("nav-more"));
+      expect(screen.queryByTestId("nav-extensions")).toBeNull();
+      enabled[1] = true;
+      fireEvent.focus(window);
+      expect(await screen.findByTestId("nav-extensions")).toBeInTheDocument();
+      enabled[1] = false;
+      fireEvent.focus(window);
+      await waitFor(() =>
+        expect(screen.queryByTestId("nav-extensions")).toBeNull(),
+      );
+      expect(
+        screen.getByTestId(stacked ? "nav-more-settings" : "nav-settings"),
+      ).toBeInTheDocument();
+    },
+  );
+
+  it("hides Extensions when no packages are installed", async () => {
+    stubStacked(false);
+    stubExtensions([]);
+    render(
+      <ExtensionsProvider>
+        <NavRail {...base} />
+      </ExtensionsProvider>,
+    );
+    await screen.findByTestId("nav-history");
+    expect(screen.queryByTestId("nav-extensions")).toBeNull();
+  });
+
   it("holds the installation's surfaces, sign-out last under a separator", async () => {
     signIn();
     stubStacked(true);
+    stubExtensions([true]);
     render(
       <ExtensionsProvider>
         <NavRail {...base} onOpenDocs={() => {}} onOpenStatistics={() => {}} />

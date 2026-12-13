@@ -357,7 +357,8 @@ export function NavRail(props: {
   if (showScheduler) present.push("scheduler");
   if (showSwarm) present.push("swarm");
   if (props.onOpenDocs) present.push("docs");
-  if (extensions && props.showHistory !== false) present.push("extensions");
+  if (showHistory && extensions?.entries.some((entry) => entry.enabled))
+    present.push("extensions");
   if (props.onOpenStatistics) present.push("statistics");
   present.push("settings");
   present.push("environment");

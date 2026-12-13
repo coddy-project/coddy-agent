@@ -15,6 +15,7 @@ import {
 } from "./sessionQuery";
 import {
   DEFAULT_PROJECT_FILTER,
+  type HistoryProject,
   type SessionProjectFilter,
 } from "./projectFilter";
 import { Chevron } from "../components/Chevron";
@@ -128,7 +129,7 @@ export function SessionsFilterMenu(props: {
   onGroupModeChange: (mode: SessionGroupMode) => void;
   sortKey: SessionSortKey;
   onSortKeyChange: (key: SessionSortKey) => void;
-  /** Which projects the listing shows; the row appears when a folder is known. */
+  projects?: readonly HistoryProject[];
   projectFilter?: SessionProjectFilter;
   onProjectFilterChange?: (value: SessionProjectFilter) => void;
   /** Local plus every configured remote; omitted when there is only this one. */
@@ -222,22 +223,28 @@ export function SessionsFilterMenu(props: {
     onClose();
   };
 
+  const projectFilter = props.projectFilter ?? DEFAULT_PROJECT_FILTER;
+  const projectOptions: { value: SessionProjectFilter; label: string }[] = [
+    { value: "all", label: t("sessions.filter.project.all") },
+    ...(props.projects ?? []).map(({ id, name }) => ({
+      value: `project:${id}` as const,
+      label: name,
+    })),
+  ];
   const sections: MenuSection[] = [
     ...(props.onProjectFilterChange
       ? [
           {
             key: "project",
             label: t("sessions.filter.project"),
-            value: t(
-              `sessions.filter.project.${props.projectFilter ?? DEFAULT_PROJECT_FILTER}`,
-            ),
-            isDefault:
-              (props.projectFilter ?? DEFAULT_PROJECT_FILTER) ===
-              DEFAULT_PROJECT_FILTER,
-            options: (["project", "all"] as const).map((value) => ({
+            value:
+              projectOptions.find((o) => o.value === projectFilter)?.label ??
+              t("sessions.filter.project.selected"),
+            isDefault: projectFilter === DEFAULT_PROJECT_FILTER,
+            options: projectOptions.map(({ value, label }) => ({
               key: value,
-              label: t(`sessions.filter.project.${value}`),
-              active: (props.projectFilter ?? DEFAULT_PROJECT_FILTER) === value,
+              label,
+              active: projectFilter === value,
               testId: `sessions-filter-project-${value}`,
               onPick: pick(() => props.onProjectFilterChange!(value)),
             })),
@@ -442,6 +449,9 @@ export function SessionsFilterMenu(props: {
                           ? { "aria-current": "true" as const }
                           : {}
                         : { "aria-checked": option.active })}
+                      title={
+                        section.key === "project" ? option.label : undefined
+                      }
                       data-testid={option.testId}
                       onClick={option.onPick}
                     >

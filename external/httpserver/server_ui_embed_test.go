@@ -42,7 +42,7 @@ func TestGETUIStatic(t *testing.T) {
 	if !strings.Contains(string(b), "<title>Coddy Agent</title>") {
 		t.Fatal("missing UI title")
 	}
-	if !strings.Contains(string(b), `href="/coddy-favicon.svg"`) {
+	if !strings.Contains(string(b), `href="/coddy-favicon.svg?v=2"`) {
 		t.Fatal("missing favicon link")
 	}
 }
@@ -63,7 +63,8 @@ func TestEmbeddedUIFaviconAssets(t *testing.T) {
 		path     string
 		contains string
 	}{
-		{"/coddy-favicon.svg", "<svg"},
+		{"/coddy-favicon.svg?v=2", `stroke="#b59dff"`},
+		{"/coddy-favicon-alert.svg?v=2", `stroke="#b59dff"`},
 		{"/coddy-favicon-alert.svg", "#e0342b"},
 		{"/favicon-32.png", "\x89PNG"},
 		{"/favicon.ico", "\x00\x00\x01\x00"},
