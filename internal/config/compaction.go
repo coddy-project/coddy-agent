@@ -10,7 +10,7 @@ import (
 const (
 	// CompactionDefaultThresholdPercent triggers auto-compaction when the estimated
 	// context reaches this percent of the model's context window.
-	CompactionDefaultThresholdPercent = 80
+	CompactionDefaultThresholdPercent = 95
 	// CompactionDefaultKeepRecentTurns is how many recent user turns stay verbatim.
 	CompactionDefaultKeepRecentTurns = 2
 )
@@ -38,11 +38,11 @@ type Compaction struct {
 	// Enabled toggles compaction (the manual command and the automatic trigger).
 	// A nil pointer means the default (true).
 	Enabled *bool `yaml:"enable"`
-	// AutoEnabled turns off only the threshold trigger; manual compaction stays available.
+	// AutoEnabled controls automatic folds and overflow recovery, not manual compaction.
 	AutoEnabled *bool `yaml:"auto_enable"`
 	// ThresholdPercent fires auto-compaction when the estimated context usage
 	// reaches this percent of the effective model's context window (default
-	// 80, valid 1..100): its max_context_tokens, else the window its
+	// 95, valid 1..100): its max_context_tokens, else the window its
 	// provider's model listing reports, else DefaultContextWindowTokens.
 	ThresholdPercent int `yaml:"threshold_percent"`
 	// KeepRecentTurns is how many most recent user turns (each with the agent

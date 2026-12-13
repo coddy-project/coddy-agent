@@ -130,7 +130,7 @@
           <div class="trig">
             <div class="box core" id="t-threshold">
               threshold reached
-              <small><code>threshold_percent</code> (80) of the window, checked before every model call</small>
+              <small><code>threshold_percent</code> (95 by default) of the window, checked before every model call</small>
             </div>
             <div class="box core" id="t-inturn" style="margin-top: 22px">
               fold inside the long turn
@@ -205,7 +205,7 @@
             <small>at a step: one assistant message with its tool results, so a parallel batch is never split</small>
           </div>
           <ul class="mini">
-            <li>keeps the latest steps that fit, at most 4, aiming the request at half the threshold share (40% at 80);</li>
+            <li>keeps the latest steps that fit, at most 4, aiming the request at half the threshold share (47.5% at the default 95%);</li>
             <li>the latest step stays; a recovery may keep none, and first tries the cut between turns;</li>
             <li>the row opens with the turn's prompt verbatim;</li>
             <li>a fold that stays over the threshold ends the automatic folds of the turn.</li>

@@ -1244,7 +1244,7 @@ export const messagesEn: Record<string, string> = {
     "Compact on its own: fold older turns at the threshold, or the earlier steps of a long turn when there is no earlier turn, and compact and ask again once when the provider refuses a request as larger than its context window. Off keeps manual compaction available. Defaults to true.",
   "settings.schema.compaction.threshold_percent.label": "Threshold (%)",
   "settings.schema.compaction.threshold_percent.desc":
-    "Auto-compact when the estimated context reaches this percent of the model's context window (1..100, default 80): its max_context_tokens, else the window its provider reports, else 128000.",
+    "Auto-compact when the estimated context reaches this percent of the model's context window (1..100, default 95): its max_context_tokens, else the window its provider reports, else 128000.",
   "settings.schema.compaction.keep_recent_turns.label": "Keep recent turns",
   "settings.schema.compaction.keep_recent_turns.desc":
     "How many most recent user turns stay verbatim after compaction (default 2; 0 summarizes everything). With no more turns than that, automatic compaction still folds the older ones and keeps the prompt being answered.",

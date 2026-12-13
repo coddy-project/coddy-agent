@@ -2015,23 +2015,29 @@ func TestMaybeAutoCompactThresholdBoundary(t *testing.T) {
 		name        string
 		est         int
 		maxContext  int
+		maxTokens   int
+		threshold   int
 		enabled     bool
 		wantCompact bool
 	}{
-		{name: "exactly at threshold", est: 80, maxContext: 100, enabled: true, wantCompact: true},
-		{name: "below threshold", est: 79, maxContext: 100, enabled: true, wantCompact: false},
-		{name: "above threshold", est: 95, maxContext: 100, enabled: true, wantCompact: true},
+		{name: "default exactly at 95 percent", est: 95, maxContext: 100, enabled: true, wantCompact: true},
+		{name: "default below 95 percent", est: 94, maxContext: 100, enabled: true, wantCompact: false},
+		{name: "default above 95 percent", est: 96, maxContext: 100, enabled: true, wantCompact: true},
+		{name: "configured exactly at 80 percent", est: 80, maxContext: 100, threshold: 80, enabled: true, wantCompact: true},
+		{name: "configured below 80 percent", est: 79, maxContext: 100, threshold: 80, enabled: true, wantCompact: false},
+		{name: "reserve the previous output budget at an explicit 80 percent", est: 170000, maxContext: 200000, maxTokens: 40000, threshold: 80, enabled: true, wantCompact: true},
+		{name: "a saved output budget does not lower the default threshold", est: 170000, maxContext: 200000, maxTokens: 40000, enabled: true, wantCompact: false},
 		// A model without max_context_tokens measures against the default
 		// window, the one GET /v1/models hands the web UI ring (#245).
-		{name: "no max_context_tokens at the default window threshold", est: 102400, maxContext: 0, enabled: true, wantCompact: true},
-		{name: "no max_context_tokens below the default window threshold", est: 102399, maxContext: 0, enabled: true, wantCompact: false},
+		{name: "no max_context_tokens at the default window threshold", est: 121600, maxContext: 0, enabled: true, wantCompact: true},
+		{name: "no max_context_tokens below the default window threshold", est: 121599, maxContext: 0, enabled: true, wantCompact: false},
 		{name: "disabled", est: 1000, maxContext: 100, enabled: false, wantCompact: false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			st := seededCompactState(t, 3)
 			keep := 1
-			comp := config.Compaction{KeepRecentTurns: &keep}
+			comp := config.Compaction{KeepRecentTurns: &keep, ThresholdPercent: tc.threshold}
 			if !tc.enabled {
 				off := false
 				comp.Enabled = &off
@@ -2039,11 +2045,23 @@ func TestMaybeAutoCompactThresholdBoundary(t *testing.T) {
 			provider := &compactCannedProvider{t: t, summary: "auto summary"}
 			ag := compactTestAgent(t, st, comp, provider)
 			ag.cfg.Models[0].MaxContextTokens = tc.maxContext
+			if tc.maxTokens > 0 {
+				ag.cfg.Models[0].MaxTokens = tc.maxTokens
+			}
 			st.SetLastContextBreakdown(&session.ContextBreakdown{EstimatedTotal: tc.est})
 
 			got := ag.maybeAutoCompact(context.Background())
 			if got != tc.wantCompact {
 				t.Fatalf("maybeAutoCompact = %v, want %v", got, tc.wantCompact)
+			}
+			if tc.maxTokens > 0 {
+				rm, err := ag.cfg.ResolveLLM(ag.cfg.Agent.Model)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got := ag.turnProviderInput(rm).MaxTokens; got != tc.maxTokens {
+					t.Fatalf("turn max_tokens = %d, want saved limit %d", got, tc.maxTokens)
+				}
 			}
 			hasSummary := false
 			for _, m := range st.GetMessages() {
@@ -2065,11 +2083,11 @@ func TestMaybeAutoCompactUsesProviderInputAboveEstimate(t *testing.T) {
 	ag := compactTestAgent(t, st, config.Compaction{KeepRecentTurns: &keep}, provider)
 	ag.cfg.Models[0].MaxContextTokens = 100
 	st.SetLastContextBreakdown(&session.ContextBreakdown{EstimatedTotal: 30})
-	ag.recordProviderInputTokens(85, 30)
+	ag.recordProviderInputTokens(90, 30)
 	// The next step added just a little text; the local estimate remains well
 	// below the threshold even though the provider measured a larger prompt.
 	st.SetLastContextBreakdown(&session.ContextBreakdown{
-		EstimatedTotal: 35, ProviderInputTokens: 85, ProviderEstimateTokens: 30,
+		EstimatedTotal: 35, ProviderInputTokens: 90, ProviderEstimateTokens: 30,
 	})
 	if !ag.maybeAutoCompact(context.Background()) {
 		t.Fatal("provider input plus the new text must trigger compaction")
@@ -2106,9 +2124,12 @@ func TestManualCompactionRemainsAvailableWhenAutomationIsOff(t *testing.T) {
 	provider := &compactCannedProvider{t: t, summary: "manual summary"}
 	ag := compactTestAgent(t, st, config.Compaction{KeepRecentTurns: &keep, AutoEnabled: &off}, provider)
 	ag.cfg.Models[0].MaxContextTokens = 100
-	st.SetLastContextBreakdown(&session.ContextBreakdown{EstimatedTotal: 90})
+	st.SetLastContextBreakdown(&session.ContextBreakdown{EstimatedTotal: 96})
 	if ag.maybeAutoCompact(context.Background()) {
 		t.Fatal("automatic trigger ran with auto_enable: false")
+	}
+	if len(provider.requests) != 0 {
+		t.Fatalf("automatic trigger asked the summarizer %d times, want none", len(provider.requests))
 	}
 	if _, err := ag.CompactSession(context.Background(), CompactOptions{Force: true}); err != nil {
 		t.Fatalf("manual compaction with auto_enable: false: %v", err)
@@ -2140,10 +2161,13 @@ func TestMaybeAutoCompactFailOpen(t *testing.T) {
 	provider := &compactCannedProvider{t: t, err: errors.New("summarizer down")}
 	ag := compactTestAgent(t, st, config.Compaction{KeepRecentTurns: &keep}, provider)
 	ag.cfg.Models[0].MaxContextTokens = 100
-	st.SetLastContextBreakdown(&session.ContextBreakdown{EstimatedTotal: 90})
+	st.SetLastContextBreakdown(&session.ContextBreakdown{EstimatedTotal: 96})
 
 	if ag.maybeAutoCompact(context.Background()) {
 		t.Fatal("failed compaction must report false")
+	}
+	if len(provider.requests) != 1 {
+		t.Fatalf("summarizer calls = %d, want 1", len(provider.requests))
 	}
 	if len(st.GetMessages()) != 6 {
 		t.Fatal("history must stay untouched on failure")
@@ -2169,10 +2193,10 @@ func TestMaybeAutoCompactMeasuresAgainstTheSessionWindow(t *testing.T) {
 	// read it from the provider's listing.
 	ag := compactTestAgent(t, st, config.Compaction{KeepRecentTurns: &keep}, provider)
 	ag.state = windowedState{State: st, window: 1000}
-	st.SetLastContextBreakdown(&session.ContextBreakdown{EstimatedTotal: 800})
+	st.SetLastContextBreakdown(&session.ContextBreakdown{EstimatedTotal: 950})
 
 	if !ag.maybeAutoCompact(context.Background()) {
-		t.Fatal("80% of the session's 1000-token window must compact")
+		t.Fatal("95% of the session's 1000-token window must compact")
 	}
 	if len(provider.requests) != 1 {
 		t.Fatalf("summarizer called %d times, want 1", len(provider.requests))
@@ -2224,7 +2248,7 @@ func TestResumeAfterPermissionAutoCompactsBeforeFirstLLMCall(t *testing.T) {
 	keep := 1
 	ag := NewAgent(&config.Config{
 		Providers: []config.ProviderConfig{{Name: "fake", Type: "openai", APIKey: "test"}},
-		// Tiny window: the system prompt alone exceeds 80% of 50 tokens.
+		// Tiny window: the system prompt alone exceeds the threshold.
 		Models:     []config.ModelEntry{{Model: "fake/model", MaxTokens: 100, MaxContextTokens: 50}},
 		Agent:      config.Agent{Model: "fake/model"},
 		Compaction: config.Compaction{KeepRecentTurns: &keep},
@@ -2279,7 +2303,7 @@ func TestRunAutoCompactsBeforeFirstLLMCall(t *testing.T) {
 	provider := &autoCompactRunProvider{}
 	ag := NewAgent(&config.Config{
 		Providers: []config.ProviderConfig{{Name: "fake", Type: "openai", APIKey: "test"}},
-		// Tiny window: the system prompt alone exceeds 80% of 50 tokens.
+		// Tiny window: the system prompt alone exceeds the threshold.
 		Models: []config.ModelEntry{{Model: "fake/model", MaxTokens: 100, MaxContextTokens: 50}},
 		Agent:  config.Agent{Model: "fake/model"},
 	}, st, resumePermissionSender{}, nil)
@@ -4033,7 +4057,7 @@ func TestAnswerIsSignedByTheModelThatWroteIt(t *testing.T) {
 func TestSwitchBeforeTheFirstRequestReachesIt(t *testing.T) {
 	keep := 1
 	h := newSettingsHarnessWith(t, func(cfg *config.Config) {
-		// The system prompt alone crosses 80% of this window, so the turn
+		// The system prompt alone crosses this window's threshold, so the turn
 		// compacts before its first request.
 		cfg.Models[0].MaxContextTokens = 50
 		cfg.Compaction.KeepRecentTurns = &keep

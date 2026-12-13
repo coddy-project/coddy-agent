@@ -74,6 +74,20 @@ test("the foot names the threshold in percent and tokens, and its button compact
   expect(action).not.toBeDisabled();
 });
 
+test("a missing threshold falls back to the 95 percent default", () => {
+  render(
+    <ContextBreakdownPopover
+      open
+      onClose={() => {}}
+      maxContextTokens={1000}
+      compactAutoEnabled
+    />,
+  );
+  expect(screen.getByTestId("context-breakdown-compaction")).toHaveTextContent(
+    "Auto-compact at 95% · 950",
+  );
+});
+
 test("the foot says automatic compaction is off, and the button still compacts", () => {
   render(
     <ContextBreakdownPopover

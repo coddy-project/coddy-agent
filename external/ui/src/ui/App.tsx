@@ -34,6 +34,10 @@ import type { QueuedMessage, QueueMode } from "./chat/Composer";
 import { normalizeClipboardImageFile } from "./chat/clipboardImageFile";
 import { fileFromDataUrl } from "./chat/dataUrlFile";
 import {
+  compactionSettingsFromConfig,
+  DEFAULT_COMPACT_THRESHOLD_PERCENT,
+} from "./chat/compactionSettings";
+import {
   contextUsagePercent,
   withContextUsedTokens,
 } from "./chat/contextUsage";
@@ -738,7 +742,7 @@ export function App() {
   const [compactionSettings, setCompactionSettings] = useState({
     enabled: true,
     autoEnabled: true,
-    threshold: 80,
+    threshold: DEFAULT_COMPACT_THRESHOLD_PERCENT,
   });
   // A provider listing can arrive after /v1/models returned its fallback.
   // Keep the live window per session, scoped to its model and config version;
@@ -3978,12 +3982,7 @@ export function App() {
         const compaction = res.data.compaction as
           | Record<string, unknown>
           | undefined;
-        const threshold = Number(compaction?.threshold_percent);
-        setCompactionSettings({
-          enabled: compaction?.enable !== false,
-          autoEnabled: compaction?.auto_enable !== false,
-          threshold: threshold >= 1 && threshold <= 100 ? threshold : 80,
-        });
+        setCompactionSettings(compactionSettingsFromConfig(compaction));
       }
     })();
   }, [headers, configEpoch]);

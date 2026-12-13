@@ -26,12 +26,12 @@ import (
 )
 
 func (s *compactHTTPFeatureState) startServerTinyWindow() error {
-	// 50 tokens: even a short conversation plus the system prompt exceeds 80%.
+	// 50 tokens: even a short conversation plus the system prompt exceeds the default threshold.
 	return s.startServerWithContextWindow(50)
 }
 
 // providerReportedWindow is the context window the stand-in model listing
-// reports for fake/model: small enough that any prompt crosses 80% of it,
+// reports for fake/model: small enough that any prompt crosses the threshold,
 // while the 128000 default would never be crossed by this conversation.
 const providerReportedWindow = 50
 
