@@ -782,6 +782,8 @@ A backend has 64 MiB of memory, and a messenger takes files of 250 MiB. A blob i
 | `blob.release` | `handle` | `ok` |
 | `blob.publish` | `handle`, optional `ttl_ms` up to one hour | `path`, `expires_at`: a short-lived public read capability under `/coddy/extensions/<id>/blobs/<token>` |
 
+**Host-call results are wrapped in `data` on the wire.** For example, `blob.create` answers `{"data":{"handle":"blob_..."}}`; read the handle from `data`, not from the top level. The Go SDK unwraps this envelope, so `Client.CreateBlob` returns the handle string directly.
+
 A blob belongs to one package, and every instance of that package may use it: the one that downloaded an attachment and the one that later answers in the same conversation are two instances of one backend. One blob holds at most 512 MiB, one package 2 GiB in at most 64 blobs at a time, and a blob that no call touched for 24 hours is released with its file. The host refuses a write that would cross a cap before writing anything.
 
 The scope is `blobs`.
@@ -866,7 +868,7 @@ The host runs the turn without the Telnet path's 30-second limit and sends the r
 | `features.typing` | `channel.typing`; no typing indicator is requested without it. |
 | `features.measure` | `channel.measure`; without it the host counts UTF-16 units of the source text instead of the backend-rendered form. |
 
-The adapter must also implement the matching SDK interface. In particular, a card-capable adapter implements `Ask` to render the card and handles the later callback or polling event that carries the person's answer:
+A missing capability combination leaves a warning in the Coddy log with the channel and the exact fields to add. The adapter must also implement the matching SDK interface. In particular, a card-capable adapter implements `Ask` to render the card and handles the later callback or polling event that carries the person's answer:
 
 ```json
 {
@@ -896,7 +898,7 @@ Use `choices` for a multiple-choice answer or `text` for a custom written answer
 
 `channel.deliver` may set `"async":true`, which returns `accepted` and `turn_id` before the turn runs. A bounded inbox executes it in the background and deduplicates retries of the callback. `channel.stop` cancels the active turn for `/stop` handling in an adapter. `channel.answer` applies only the answer from the same conversation and, when named, the same user; late or invalid answers do not erase the pending card. `permissions_surface` and `questions_surface` opt in to permission and question cards, `ask_timeout_ms` bounds the wait. Incoming `message.attachments` and `reply_to.attachments` are read as blobs, checked against the manifest limits before reading, saved with unique names, and images reach the model as `ImageParts`. Agent files are collected from tool-image assets, generated images and `share_file` artifacts, sent through `channel.file`, and a failed file produces a visible warning instead of silence.
 
-`workspace` and `workspaces` are optional workspace promises for the whole channel or a specific group chat. When set, the directory must exist, and an existing session in a different directory is refused with both paths named. `webhook` declares generic `hmac-sha256` or `jwt-hs256` verification. The public endpoint is `POST /coddy/channels/<extension>/<channel>/webhook`; the host verifies the signature or JWT using the declared environment secret before invoking the backend. A bounded HTTP API of 128 MiB covers these callbacks, and `blob.publish` gives URL-based messengers a short-lived public read capability.
+`workspace` and `workspaces` are optional workspace promises for the whole channel or a specific group chat. The path must be absolute: a relative path is refused before session creation. The directory must exist, and an existing session in a different directory is refused with both paths named. `webhook` declares generic `hmac-sha256` or `jwt-hs256` verification. The public endpoint is `POST /coddy/channels/<extension>/<channel>/webhook`; the host verifies the signature or JWT using the declared environment secret before invoking the backend. A bounded HTTP API of 128 MiB covers these callbacks, and `blob.publish` gives URL-based messengers a short-lived public read capability.
 
 The host cuts an answer to the measured limit, writes no faster than the declared rates, retries transient failures and uses the same `key` on every attempt. A transient failure after the retry budget parks each unsent piece under its own key in `<home>/extension-data/<extension>/channel-<channel>-outbox.json`; attachments have immutable snapshots beside it. The outbox holds at most 50 answers for 24 hours and tries a parked answer at most five times. The acknowledgement of the incoming message has `"queued":true` when its answer is parked.
 
@@ -912,6 +914,8 @@ The reusable Go SDK lives in `sdk/messenger`; independent example packages for M
 | `channels.deliver` | `channel.deliver`: an incoming messenger message entering its Coddy session. Required by a messenger channel. |
 | `blobs` | The `blob.*` calls. |
 | `crypto.hmac` | HMAC-SHA256 with a declared environment secret and hex/base64 encodings. The key never enters the guest. |
+
+`channel.ask` and `channel.file` are operation names, not permission scopes. A typical messenger declares `channels.serve`, `channels.deliver`, `blobs`, `kv` and `net.fetch` as needed. An unknown scope is refused at installation with the complete allowed-scope list in the error.
 
 A package on API 1 or 2 that declares one of them is refused at installation, and a host call of API 3 is refused to a package on API 2 whatever scopes it holds. Every capability of API v2 - tools, modes, commands, mentions, events, schedules, prompt context and message transformation - works for a package on API 3 unchanged.
 

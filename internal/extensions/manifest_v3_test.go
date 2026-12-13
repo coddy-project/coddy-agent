@@ -152,3 +152,16 @@ func TestNetManifestAllowsHosts(t *testing.T) {
 		t.Fatal("a backend without a policy may reach no host")
 	}
 }
+
+func TestUnknownPermissionErrorListsAllowedScopes(t *testing.T) {
+	manifest := `{"api":3,"id":"demo","name":"Demo","version":"1","backend":` + v3Backend + `},"permissions":["channels.ask"]}`
+	err := installManifest(t, manifest, map[string]string{"backend.wasm": wasmFixture(t)})
+	if err == nil {
+		t.Fatal("an unknown channels.ask scope was accepted")
+	}
+	for _, want := range []string{`permission "channels.ask" is not a known scope`, "channels.serve", "channels.deliver", "blobs", "kv"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("error %q does not contain %q", err, want)
+		}
+	}
+}

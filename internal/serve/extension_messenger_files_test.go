@@ -1,11 +1,15 @@
 package serve
 
 import (
+	"bytes"
+	"context"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/EvilFreelancer/coddy-agent/internal/acp"
 	channel "github.com/EvilFreelancer/coddy-agent/internal/channel"
 	"github.com/EvilFreelancer/coddy-agent/internal/config"
 	"github.com/EvilFreelancer/coddy-agent/internal/extensions"
@@ -73,5 +77,29 @@ func TestWorkspacePromiseChecksExistingDirectory(t *testing.T) {
 	conversation.channel.Workspaces["g1"] = filepath.Join(root, "missing")
 	if _, _, err := conversation.workspaceFor(channel.Peer{ChatID: "g1", IsGroup: true}); err == nil {
 		t.Fatal("a missing promised workspace was accepted")
+	}
+	conversation.channel.Workspaces["g1"] = "relative-workspace"
+	if _, _, err := conversation.workspaceFor(channel.Peer{ChatID: "g1", IsGroup: true}); err == nil || !strings.Contains(err.Error(), "absolute path") {
+		t.Fatalf("a relative workspace error = %v", err)
+	}
+}
+
+func TestPermissionWithoutDeclaredSurfaceLogsTheRequiredManifestFields(t *testing.T) {
+	var output bytes.Buffer
+	conversation := &extensionMessengerConversation{
+		runtime: &Runtime{Log: slog.New(slog.NewTextHandler(&output, nil))},
+		channel: extensions.ChannelManifest{ID: "prod"},
+	}
+	sender := &extensionMessengerSender{conversation: conversation, delivery: channel.Delivery{Channel: "max/prod"}}
+	result, err := sender.RequestPermission(context.Background(), acp.PermissionRequestParams{
+		Options: []acp.PermissionOption{{OptionID: "allow", Name: "Allow"}},
+	})
+	if err != nil || result.Outcome != "cancelled" {
+		t.Fatalf("result %+v, err %v", result, err)
+	}
+	for _, want := range []string{"capability is not declared", "permissions", "features.cards and permissions_surface", "max/prod"} {
+		if !strings.Contains(output.String(), want) {
+			t.Fatalf("log %q does not contain %q", output.String(), want)
+		}
 	}
 }

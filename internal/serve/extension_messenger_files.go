@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -27,6 +28,9 @@ func (c *extensionMessengerConversation) workspaceFor(peer channel.Peer) (string
 	}
 	if workspace == "" {
 		return c.runtime.Paths.CWD, false, nil
+	}
+	if !filepath.IsAbs(workspace) {
+		return "", true, fmt.Errorf("the channel workspace %s must be an absolute path", workspace)
 	}
 	absolute, err := filepath.Abs(workspace)
 	if err != nil {
@@ -165,9 +169,18 @@ type extensionMessengerSender struct {
 	files        []channel.Attachment
 }
 
+func (s *extensionMessengerSender) warnCapability(capability, requirement string) {
+	log := s.conversation.runtime.Log
+	if log == nil {
+		log = slog.Default()
+	}
+	log.Warn("extension channel capability is not declared in the manifest", "channel", s.delivery.Channel, "capability", capability, "required", requirement)
+}
+
 func (s *extensionMessengerSender) RequestPermission(ctx context.Context, params acp.PermissionRequestParams) (*acp.PermissionResult, error) {
 	manifest := s.conversation.channel
 	if !manifest.PermissionsSurface || !manifest.Features.Cards || s.conversation.runner == nil {
+		s.warnCapability("permissions", "features.cards and permissions_surface")
 		return &acp.PermissionResult{Outcome: "cancelled", OptionID: "reject"}, nil
 	}
 	options := make([]channel.AskOption, 0, len(params.Options))
@@ -194,6 +207,7 @@ func (s *extensionMessengerSender) RequestPermission(ctx context.Context, params
 func (s *extensionMessengerSender) RequestQuestion(ctx context.Context, params acp.QuestionRequestParams) (*acp.QuestionResult, error) {
 	manifest := s.conversation.channel
 	if !manifest.QuestionsSurface || !manifest.Features.Cards || s.conversation.runner == nil {
+		s.warnCapability("structured questions", "features.cards and questions_surface")
 		return nil, errors.New("this messenger channel does not support structured questions")
 	}
 	result := &acp.QuestionResult{Answers: make([][]string, len(params.Questions))}

@@ -77,7 +77,8 @@ prompt. Agent files are collected from tool images, generated images and
 visible warning instead of silence.
 
 `workspace` and `workspaces` are optional workspace promises for the whole
-channel or a particular group. A promised directory must exist, and a resumed
+channel or a particular group. The path must be absolute; a relative path is
+refused before session creation. A promised directory must exist, and a resumed
 session in another directory is refused with both paths named. Sender identity
 is passed as untrusted turn context. A permission or structured question can be
 sent with `channel.ask` when `permissions_surface` or `questions_surface` is

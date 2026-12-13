@@ -74,6 +74,15 @@ var knownScopes = map[string]bool{
 	"crypto.hmac":           true,
 }
 
+func knownScopeNames() string {
+	names := make([]string, 0, len(knownScopes))
+	for scope := range knownScopes {
+		names = append(names, scope)
+	}
+	sort.Strings(names)
+	return strings.Join(names, ", ")
+}
+
 var locks sync.Map
 
 type Manifest struct {
@@ -203,7 +212,7 @@ func parse(data []byte) (*bundle, error) {
 			return bad("permissions must be dotted lowercase scope names")
 		}
 		if !knownScopes[scope] {
-			return bad("permissions must name known scopes")
+			return bad(fmt.Sprintf("permission %q is not a known scope; allowed scopes: %s", scope, knownScopeNames()))
 		}
 		if m.API < 3 && v3Scopes[scope] {
 			return bad(fmt.Sprintf("permission %s requires api 3", scope))

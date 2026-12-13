@@ -32,6 +32,8 @@ Declare every capability the adapter implements:
 
 The adapter must also implement the matching Go interface: `FileAdapter`, `AskAdapter`, `EditAdapter`, `TypingAdapter` or `MeasureAdapter`.
 
+`channel.ask` and `channel.file` are operation names, not permission scopes. A messenger declares only the scopes it uses, typically `channels.serve`, `channels.deliver`, `blobs`, `kv` and `net.fetch`. An unknown scope is rejected at installation with the complete allowed list in the error.
+
 ## Cards use two operations
 
 **`Ask` posts a card. `Client.Answer` answers it. Returning from `Ask` does not supply the person's choice.**
@@ -83,10 +85,21 @@ A synchronous result returned by a custom `channel.ask` ABI implementation is al
 
 See the complete MAX implementation in [`messenger-extensions/max/adapter.go`](https://github.com/coddy-project/coddy-extentions/blob/main/messenger-extensions/max/adapter.go), including button callbacks, custom answers and keyboard cancellation.
 
+## Blob responses use a data envelope
+
+On the ABI wire, a successful host call carries its result inside `data`. For example, `blob.create` answers:
+
+```json
+{"data":{"handle":"blob_0123456789abcdef0123456789abcdef"}}
+```
+
+Read `handle` from `data`, not from the top level. The Go SDK unwraps this envelope, so `Client.CreateBlob` returns the handle string directly. The same rule applies to the other blob calls.
+
 ## Related contracts
 
 - [`docs/features/extensions.md`](../../docs/features/extensions.md) - the complete channel and manifest contract.
 - [`messenger-extensions/README.md`](https://github.com/coddy-project/coddy-extentions/blob/main/messenger-extensions/README.md) - building and installing independent packages.
 - `Client.Deliver` - incoming messages; `Async: true` acknowledges a webhook before the turn runs.
 - `Client.Stop` - immediate `/stop` handling for the active turn.
+- `workspace` and `workspaces` - absolute paths only; a relative path is refused before session creation, and the directory must already exist.
 - `Client.CreateBlob`, `Client.ReadBlob`, `Client.PublishBlob` - file bodies without large base64 payloads in guest memory.
