@@ -244,6 +244,7 @@ func (m *Manager) UndoRewind(sessionID string) (uint64, error) {
 		return 0, fmt.Errorf("persist restored history: %w", err)
 	}
 	restoreRewoundToolCalls(dir, st.GetMessages())
+	m.invalidateRewoundContextBreakdown(sessionID, st)
 	// A permission prompt the cancelled edited turn was waiting on names a call
 	// that left the history; kept, it would come back as a phantom prompt on
 	// the next load (the rewind clears it the same way).

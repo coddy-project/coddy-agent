@@ -1,6 +1,9 @@
 package session
 
-import "unicode/utf8"
+import (
+	"math"
+	"unicode/utf8"
+)
 
 // ContextBreakdown estimates token usage by prompt category.
 type ContextBreakdown struct {
@@ -25,21 +28,32 @@ type ContextBreakdown struct {
 	ProviderModel          string `json:"providerModel,omitempty"`
 }
 
-// WindowUsage anchors the current projection to the last measured request.
-// Charge new text at the conservative local rate, plus 10% for unseen growth.
-// A smaller projection (e.g. after eviction) invalidates the growth estimate.
+// WindowUsage uses a measurement only for the same model and canonical input.
+// Append-only Responses requests already have a separate wire projection.
 func (b *ContextBreakdown) WindowUsage(model string) int {
-	if b.ResponsesEstimate || b.ProviderInputTokens <= 0 || b.ProviderEstimateTokens <= 0 || (b.ProviderModel != "" && b.ProviderModel != model) {
+	if b.ResponsesEstimate || b.ProviderModel == "" || b.ProviderModel != model {
 		return b.EstimatedTotal
 	}
-	delta := b.EstimatedTotal - b.ProviderEstimateTokens
-	if b.ProviderModel == "" {
-		return max(b.EstimatedTotal, b.ProviderInputTokens+max(0, delta))
+	return ProjectedWindowUsage(b.EstimatedTotal, b.ProviderEstimateTokens, b.ProviderInputTokens)
+}
+
+// ProjectedWindowUsage pairs a route's input count with its estimate at send.
+// Allow up to 10% on unseen growth, without turning a correction into a
+// higher estimate than before. A smaller estimate after eviction
+// does not prove how many tokens the provider will save.
+func ProjectedWindowUsage(estimate, atSend, input int) int {
+	if input <= 0 || atSend <= 0 {
+		return estimate
 	}
-	if delta < 0 {
-		return max(b.EstimatedTotal, b.ProviderInputTokens)
+	if estimate <= atSend {
+		return input
 	}
-	return b.ProviderInputTokens + delta + (delta+9)/10
+	growth := estimate - atSend
+	margin := min(1+(growth-1)/10, max(0, atSend-input))
+	if input > math.MaxInt-growth-margin {
+		return math.MaxInt
+	}
+	return input + growth + margin
 }
 
 // EstimateTokens approximates tokens for existing bounded compaction requests.

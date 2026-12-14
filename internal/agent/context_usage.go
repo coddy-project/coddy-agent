@@ -18,10 +18,7 @@ type routeInputMeasurement struct {
 }
 
 func (m routeInputMeasurement) contextTokens(estimate int) int {
-	if m.tokens > 0 {
-		return max(estimate, m.tokens+max(0, estimate-m.estimate))
-	}
-	return estimate
+	return session.ProjectedWindowUsage(estimate, m.estimate, m.tokens)
 }
 
 func (a *Agent) lastContextBreakdown() *session.ContextBreakdown {

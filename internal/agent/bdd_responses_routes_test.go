@@ -11,6 +11,14 @@ func TestPromptCacheResponsesRoutesFeature(t *testing.T) {
 	suite := godog.TestSuite{
 		Name: "responses-routes",
 		ScenarioInitializer: func(sc *godog.ScenarioContext) {
+			var route string
+			sc.Step(`^the Chat Completions (primary|fallback) reports fewer input tokens than estimated$`, func(r string) { route = r })
+			sc.Step(`^the next request keeps the original prefix despite crossing the local estimate threshold$`, func() error {
+				if !t.Run(route, func(t *testing.T) { checkMeasuredPrefix(t, route == "fallback") }) {
+					return errors.New("premature compaction changed the request")
+				}
+				return nil
+			})
 			var mixed bool
 			var readers runtimeReaderCase
 			sc.Step(`^a Chat Completions primary with a static Responses fallback$`, func() { mixed = true })

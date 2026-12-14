@@ -371,7 +371,21 @@ func (a *Agent) cachedFoldFits(model string, req []llm.Message) bool {
 	if window <= 0 {
 		return false
 	}
-	return estimateMessagesTokens(req)+a.requestOverhead()+a.compactionOutputRoom(model) <= window
+	limit := window - a.compactionOutputRoom(model)
+	overhead := a.requestOverhead()
+	if estimateMessagesTokens(req)+overhead <= limit {
+		return true
+	}
+	// The same overestimate that deferred compaction can otherwise force a
+	// flattened, multi-pass fold. Charge the full measured request for its
+	// prefix, and reserve the new instruction and output separately.
+	b := a.lastContextBreakdown()
+	if b == nil || b.ResponsesEstimate || b.ProviderModel != model || b.ProviderInputTokens <= 0 || b.ProviderEstimateTokens <= 0 || len(req) < 2 {
+		return false
+	}
+	last := len(req) - 1
+	return b.ProviderInputTokens <= limit-session.EstimateContextTokens(req[last].Content) &&
+		overhead+conversationTokens(req[1:last], a.acceptedModelReadsImages(model)) <= b.ProviderEstimateTokens
 }
 
 func (a *Agent) compactionOutputRoom(modelID string) int {

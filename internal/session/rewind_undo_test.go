@@ -356,3 +356,41 @@ func TestStaleRewindUndoIsRetired(t *testing.T) {
 		t.Fatalf("a snapshot a prompt moved past must leave the bundle: %v", err)
 	}
 }
+
+func TestRewindUndoInvalidatesContextBreakdown(t *testing.T) {
+	mgr, fs := newTestManager(t)
+	st := newRewindState(t, mgr, fs, "s1", userMsgs("hello", "world"))
+	dir := st.GetPersistedSessionDir()
+	usage := TokenUsageTotals{InputTokens: 10, OutputTokens: 5, TotalTokens: 15}
+	turn := TokenUsageTurn{TurnIndex: 1, InputTokens: 10, OutputTokens: 5, TotalTokens: 15}
+	check := func(rewrite func() (uint64, error)) {
+		t.Helper()
+		b := &ContextBreakdown{EstimatedTotal: 600, ProviderInputTokens: 550, ProviderEstimateTokens: 600, ProviderModel: "m"}
+		st.SetLastContextBreakdown(b)
+		if err := WriteSessionStats(dir, SessionStats{TokenUsageTotal: usage, TokenUsageByTurn: []TokenUsageTurn{turn}, ContextBreakdown: b}); err != nil {
+			t.Fatal(err)
+		}
+		release := mgr.markTurnActive("s1")
+		_, err := rewrite()
+		release()
+		if !errors.Is(err, ErrSessionTurnActive) || st.GetLastContextBreakdown() == nil {
+			t.Fatalf("refusing an active turn must keep the measurement: %v", err)
+		}
+		if _, err := rewrite(); err != nil {
+			t.Fatal(err)
+		}
+		stats, err := ReadSessionStats(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if st.GetLastContextBreakdown() != nil || stats.ContextBreakdown != nil {
+			t.Fatal("history rewrite kept a stale measurement")
+		}
+		if stats.TokenUsageTotal != usage || len(stats.TokenUsageByTurn) != 1 || stats.TokenUsageByTurn[0] != turn {
+			t.Fatalf("history rewrite changed billed usage: %+v", stats)
+		}
+	}
+	check(func() (uint64, error) { return mgr.RewindSession("s1", 1) })
+	st.AddMessage(llm.Message{Role: llm.RoleUser, Content: "edited world"})
+	check(func() (uint64, error) { return mgr.UndoRewind("s1") })
+}
