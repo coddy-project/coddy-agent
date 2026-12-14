@@ -504,6 +504,7 @@ type SessionStats = {
     subagents: number;
     conversation: number;
     estimatedTotal: number;
+    windowUsage?: number;
   };
 };
 

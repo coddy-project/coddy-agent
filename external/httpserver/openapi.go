@@ -1391,6 +1391,28 @@ func openAPISpec() map[string]interface{} {
 					},
 				},
 			},
+			"/coddy/sessions/{id}/stats": map[string]interface{}{
+				"get": map[string]interface{}{
+					"summary":     "Session token statistics and context window",
+					"description": "Returns session stats and contextWindow. When stats.contextBreakdown is present, windowUsage is the projected window usage for the effective model; estimatedTotal and the category values remain raw estimates, and tokenUsageTotal remains the provider's cumulative counters. Stats is null when no stats file exists.",
+					"parameters":  []interface{}{map[string]interface{}{"name": "id", "in": "path", "required": true, "schema": map[string]string{"type": "string"}}},
+					"responses": map[string]interface{}{
+						"200": map[string]interface{}{"description": "Session statistics", "content": map[string]interface{}{"application/json": map[string]interface{}{"schema": map[string]interface{}{
+							"type": "object", "properties": map[string]interface{}{
+								"object": map[string]interface{}{"type": "string"}, "sessionId": map[string]interface{}{"type": "string"},
+								"contextWindow": map[string]interface{}{"type": "object"},
+								"stats": map[string]interface{}{"type": "object", "nullable": true, "properties": map[string]interface{}{
+									"contextBreakdown": map[string]interface{}{"type": "object", "properties": map[string]interface{}{
+										"windowUsage":    map[string]interface{}{"type": "integer", "description": "Projected context window usage for the effective model."},
+										"estimatedTotal": map[string]interface{}{"type": "integer", "description": "Raw estimated total."},
+									}},
+								}},
+							},
+						}}}},
+						"404": errorResponseRef(), "500": errorResponseRef(), "503": errorResponseRef(),
+					},
+				},
+			},
 			"/coddy/sessions/{id}/activity": map[string]interface{}{
 				"get": map[string]interface{}{
 					"summary":     "Composer activity for a session",

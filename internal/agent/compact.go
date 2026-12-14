@@ -645,11 +645,7 @@ func (a *Agent) maybeAutoCompact(ctx context.Context, afterProjection ...func() 
 // For canonical input, the previous measurement is useful only on the same
 // model and wire shape. An append-only projection is its own estimate.
 func routeContextTokens(b *session.ContextBreakdown, model string) int {
-	used := b.EstimatedTotal
-	if b.ProviderInputTokens > 0 && b.ProviderModel == model && !b.ResponsesEstimate {
-		used = max(used, b.ProviderInputTokens+max(0, used-b.ProviderEstimateTokens))
-	}
-	return used
+	return b.WindowUsage(model)
 }
 
 func (a *Agent) autoCompactLimit(model string) (window int, source string, limit int) {

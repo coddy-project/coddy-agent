@@ -472,9 +472,23 @@ func total(ns []int) int {
 // and rewrites; TestPromptCacheCompactionRepeatsTheRecordedRequest and the
 // prompt_cache_compaction.feature scenarios fail first when they do.
 func BenchmarkCompactionCacheSplit(b *testing.B) {
+	benchmarkCompactionCacheSplit(b, 0)
+}
+
+// Model a provider counting fewer tokens than the conservative local estimate.
+// The split still uses local units, so its prefix costs are comparable.
+func BenchmarkCompactionCacheSplitMeasured(b *testing.B) {
+	for _, percent := range []int{60, 80, 100} {
+		b.Run(fmt.Sprintf("input-%d", percent), func(b *testing.B) {
+			benchmarkCompactionCacheSplit(b, percent)
+		})
+	}
+}
+
+func benchmarkCompactionCacheSplit(b *testing.B, percent int) {
 	var split cacheSplit
 	for i := 0; i < b.N; i++ {
-		split = measureCompactionCache(b)
+		split = measureCompactionCache(b, percent)
 	}
 	b.ReportMetric(float64(split.requests), "requests")
 	b.ReportMetric(float64(split.folds), "folds")
@@ -494,11 +508,13 @@ type cacheSplit struct{ requests, folds, raw, cached, fresh, rewrites int }
 // cacheSplitProvider answers a turn with one read and one reply, and any
 // blocking call (the summarizer) with a short summary, keeping every request.
 type cacheSplitProvider struct {
-	file  string
-	turn  int
-	step  int
-	seen  [][]llm.Message
-	folds int
+	state   *session.State
+	percent int
+	file    string
+	turn    int
+	step    int
+	seen    [][]llm.Message
+	folds   int
 }
 
 func (p *cacheSplitProvider) Complete(_ context.Context, messages []llm.Message, _ []llm.ToolDefinition) (*llm.Response, error) {
@@ -510,13 +526,17 @@ func (p *cacheSplitProvider) Complete(_ context.Context, messages []llm.Message,
 func (p *cacheSplitProvider) Stream(_ context.Context, messages []llm.Message, _ []llm.ToolDefinition, onChunk func(llm.StreamChunk)) (*llm.Response, error) {
 	p.seen = append(p.seen, append([]llm.Message(nil), messages...))
 	p.step++
+	input := 0
+	if p.percent > 0 {
+		input = p.state.GetLastContextBreakdown().EstimatedTotal * p.percent / 100
+	}
 	if p.step%2 == 1 {
 		call := llm.ToolCall{
 			ID:        fmt.Sprintf("read_%03d", p.turn),
 			Name:      "read",
 			InputJSON: fmt.Sprintf(`{"path":%q}`, p.file),
 		}
-		return &llm.Response{ToolCalls: []llm.ToolCall{call}, StopReason: "tool_use"}, nil
+		return &llm.Response{ToolCalls: []llm.ToolCall{call}, StopReason: "tool_use", InputTokens: input, UsageKnown: input > 0}, nil
 	}
 	// The answers are what a fold cannot evict, so they are what pushes the
 	// session past the threshold turn after turn. Every line differs: a reply
@@ -527,15 +547,14 @@ func (p *cacheSplitProvider) Stream(_ context.Context, messages []llm.Message, _
 		fmt.Fprintf(&text, "Call site %d of %s wraps the error of run(ctx, opts) and returns it to its caller.\n", i, p.file)
 	}
 	onChunk(llm.StreamChunk{TextDelta: text.String()})
-	return &llm.Response{Content: text.String(), StopReason: "end_turn"}, nil
+	return &llm.Response{Content: text.String(), StopReason: "end_turn", InputTokens: input, UsageKnown: input > 0}, nil
 }
 
-// measureCompactionCache runs a session of thirty turns over a 200k window and
+// measureCompactionCache runs a session of thirty turns over a 60k window and
 // splits every request it made against the ones before it.
-func measureCompactionCache(b *testing.B) cacheSplit {
+func measureCompactionCache(b *testing.B, percent int) cacheSplit {
 	b.Helper()
 	b.StopTimer()
-	defer b.StartTimer()
 
 	cwd := b.TempDir()
 	// About 6k tokens a turn, which fills the window below every few turns.
@@ -548,7 +567,6 @@ func measureCompactionCache(b *testing.B) cacheSplit {
 			b.Fatal(err)
 		}
 	}
-	provider := &cacheSplitProvider{}
 	cfg := &config.Config{
 		Providers: []config.ProviderConfig{{Name: "fake", Type: "openai", APIKey: "test"}},
 		Models:    []config.ModelEntry{{Model: "fake/model", MaxTokens: 4096, MaxContextTokens: 60000}},
@@ -561,7 +579,9 @@ func measureCompactionCache(b *testing.B) cacheSplit {
 	st := &session.State{ID: "sess_cache_split", CWD: cwd, Mode: session.ModeAgent, SessionDir: store}
 	st.ReplaceRulesCatalog(session.DiscoverRules(cfg, cwd))
 	ag := NewAgent(cfg, st, resumePermissionSender{}, slog.New(slog.DiscardHandler))
+	provider := &cacheSplitProvider{state: st, percent: percent}
 	ag.providerFactory = func(llm.ProviderInput) (llm.Provider, error) { return provider, nil }
+	b.StartTimer()
 	for turn := 0; turn < cacheSplitTurns; turn++ {
 		provider.turn, provider.step = turn, 0
 		provider.file = fmt.Sprintf("service_%02d.go", turn)

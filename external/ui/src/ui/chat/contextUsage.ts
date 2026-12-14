@@ -47,6 +47,7 @@ export type ContextBreakdownLike = {
   subagents?: number;
   conversation?: number;
   estimatedTotal?: number;
+  windowUsage?: number;
 };
 
 /** Estimated tokens occupying the model context window (not cumulative API usage). */
@@ -55,6 +56,12 @@ export function contextUsedTokens(
 ): number {
   if (!breakdown) {
     return 0;
+  }
+  if (
+    typeof breakdown.windowUsage === "number" &&
+    Number.isFinite(breakdown.windowUsage)
+  ) {
+    return Math.max(0, breakdown.windowUsage);
   }
   if (
     typeof breakdown.estimatedTotal === "number" &&
@@ -102,16 +109,10 @@ export function withContextUsedTokens(
     mcp: Math.max(0, breakdown?.mcp || 0),
     subagents: Math.max(0, breakdown?.subagents || 0),
   };
-  const fixed =
-    current.systemPrompt +
-    current.toolDefinitions +
-    current.rules +
-    current.skills +
-    current.mcp +
-    current.subagents;
   return {
     ...current,
-    conversation: Math.max(0, used - fixed),
-    estimatedTotal: used,
+    conversation: Math.max(0, breakdown?.conversation || 0),
+    estimatedTotal: Math.max(0, breakdown?.estimatedTotal || 0),
+    windowUsage: used,
   };
 }

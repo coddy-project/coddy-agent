@@ -193,6 +193,62 @@ test("context popover uses modal head chrome, the percent and the tokens over th
   expect(legend.nextElementSibling).toBe(foot);
 });
 
+test("projected usage sets the total while segment shares stay raw", () => {
+  render(
+    <ContextBreakdownPopover
+      open
+      onClose={() => {}}
+      maxContextTokens={1000}
+      breakdown={{ ...breakdown, windowUsage: 800 }}
+    />,
+  );
+  expect(screen.getByTestId("context-breakdown-usage-row")).toHaveTextContent(
+    "80% used",
+  );
+  expect(screen.getByTestId("context-breakdown-usage-row")).toHaveTextContent(
+    "800 / 1k",
+  );
+  expect(screen.getByTestId("context-local-estimates")).toHaveTextContent(
+    "Local estimates",
+  );
+  expect(screen.getByTestId("context-local-estimates")).toHaveTextContent(
+    "500",
+  );
+  expect(screen.getByTestId("context-local-estimates").nextElementSibling).toBe(
+    screen.getByTestId("context-breakdown-row-systemPrompt").parentElement,
+  );
+  expect(
+    screen.getByTestId("context-breakdown-row-conversation"),
+  ).toHaveTextContent("350");
+  expect(screen.getByTestId("context-meter-fill")).toHaveStyle({
+    width: "80%",
+  });
+  expect(
+    screen
+      .getByTestId("context-meter-fill")
+      .querySelector('[data-segment="conversation"]'),
+  ).toHaveStyle({ flexGrow: "350" });
+});
+
+test.each([
+  { ...breakdown, windowUsage: breakdown.estimatedTotal },
+  { ...breakdown, windowUsage: 0 },
+  { ...breakdown, estimatedTotal: 0, windowUsage: 800 },
+  breakdown,
+])("omits local estimates when totals are equal or unavailable", (value) => {
+  render(
+    <ContextBreakdownPopover
+      open
+      onClose={() => {}}
+      maxContextTokens={1000}
+      breakdown={value}
+    />,
+  );
+  expect(
+    screen.queryByTestId("context-local-estimates"),
+  ).not.toBeInTheDocument();
+});
+
 test("the tokens over the bar shorten without ever rounding up", () => {
   expect(formatContextTokens(0)).toBe("0");
   expect(formatContextTokens(999)).toBe("999");

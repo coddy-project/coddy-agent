@@ -1227,6 +1227,7 @@ func (a *Agent) runReActLoop(
 			callID = requestCallSequence.Add(1)
 		}
 		var prepared []llm.Message
+		var evictedResults bool
 		var estimate llm.ResponsesProjection
 		prepareEstimate := func() int {
 			contextStart := latency.clock()
@@ -1238,7 +1239,7 @@ func (a *Agent) runReActLoop(
 				a.refreshContextBreakdown(sys, turnCtx)
 				return 0
 			}
-			prepared, estimate = a.prepareResponsesContext(ctx, transport, messages, toolDefs, runtimeContext, imageGeneration, cacheDiag, callID)
+			prepared, estimate, evictedResults = a.prepareResponsesContext(ctx, transport, messages, toolDefs, runtimeContext, imageGeneration, cacheDiag, callID)
 			if estimate.Valid() {
 				a.useRouteResponsesEstimate(transport.model, estimate)
 			} else {
@@ -1429,7 +1430,10 @@ func (a *Agent) runReActLoop(
 		projectionStart := latency.clock()
 		sendMessages := prepared
 		if sendMessages == nil {
-			sendMessages = withRuntimeContext(withToolImages(withToolRules(a.codexProjection(ctx, cacheDiag, transport, messages, callID)), a.acceptedModelReadsImages(transport.model), a.loadToolImage), runtimeContext)
+			sendMessages, evictedResults = a.codexProjection(ctx, cacheDiag, transport, messages, callID)
+			sendMessages = withToolRules(sendMessages)
+			sendMessages = withToolImages(sendMessages, a.acceptedModelReadsImages(transport.model), a.loadToolImage)
+			sendMessages = withRuntimeContext(sendMessages, runtimeContext)
 		}
 
 		latency.projected(projectionStart)
@@ -1475,7 +1479,7 @@ func (a *Agent) runReActLoop(
 		}
 		attemptTransport := transport
 		if !transport.mayFallback {
-			a.noteTurnSend(transport, sendMessages, toolDefs, mode, auxiliary)
+			a.noteTurnSend(transport, sendMessages, toolDefs, mode, auxiliary, evictedResults)
 		}
 		// The estimate the provider's incoming input_tokens is anchored to is
 		// taken here, while the breakdown still describes the prompt about to
@@ -1571,7 +1575,7 @@ func (a *Agent) runReActLoop(
 						return attemptCtx, errCanonicalInputThreshold
 					}
 				}
-				a.noteTurnSend(attemptTransport, sendMessages, toolDefs, mode, auxiliary)
+				a.noteTurnSend(attemptTransport, sendMessages, toolDefs, mode, auxiliary, evictedResults)
 				armFirstTokenTimer(attemptTransport)
 				return llm.WithResponsesProjection(attemptCtx, observeProjection), nil
 			})
@@ -1830,7 +1834,7 @@ func (a *Agent) runReActLoop(
 					rebuildAfterFold()
 					projectionTransport := transport
 					projectionTransport.provider = attemptTransport.provider
-					_, folded := a.prepareResponsesContext(ctx, projectionTransport, messages, toolDefs, runtimeContext, imageGeneration, nil, 0)
+					_, folded, _ := a.prepareResponsesContext(ctx, projectionTransport, messages, toolDefs, runtimeContext, imageGeneration, nil, 0)
 					return folded.EstimatedTokens()
 				}
 			}

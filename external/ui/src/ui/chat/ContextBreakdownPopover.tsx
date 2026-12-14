@@ -13,6 +13,7 @@ import { UsageSection } from "./UsageSection";
 import { useEscapeCloses } from "../components/useEscapeCloses";
 import type { ProviderUsage } from "./providerUsage";
 import type { TokenUsage } from "./types";
+import { contextUsedTokens } from "./contextUsage";
 
 export type ContextBreakdown = {
   systemPrompt: number;
@@ -23,9 +24,13 @@ export type ContextBreakdown = {
   subagents: number;
   conversation: number;
   estimatedTotal: number;
+  windowUsage?: number;
 };
 
-type SegmentKey = keyof Omit<ContextBreakdown, "estimatedTotal">;
+type SegmentKey = keyof Omit<
+  ContextBreakdown,
+  "estimatedTotal" | "windowUsage"
+>;
 
 const SEGMENTS: {
   key: SegmentKey;
@@ -285,11 +290,7 @@ export function ContextBreakdownPopover(props: {
     label: t(s.labelKey),
     tokens: b ? Math.max(0, b[s.key] || 0) : 0,
   }));
-  const totalFromParts = rows.reduce((sum, r) => sum + r.tokens, 0);
-  const used =
-    b?.estimatedTotal && b.estimatedTotal > 0
-      ? b.estimatedTotal
-      : totalFromParts;
+  const used = contextUsedTokens(b);
   const showEmptyState = idle || used === 0;
   const displayRows = showEmptyState ? legendRows : rows;
   const fillPct =
@@ -410,6 +411,24 @@ export function ContextBreakdownPopover(props: {
           </div>
           {showEmptyState ? (
             <p className="context-breakdown-empty">{t("chat.contextEmpty")}</p>
+          ) : null}
+          {!idle &&
+          b &&
+          b.estimatedTotal > 0 &&
+          b.windowUsage !== undefined &&
+          b.windowUsage > 0 &&
+          b.estimatedTotal !== b.windowUsage ? (
+            <div
+              className="context-breakdown-usage-row"
+              data-testid="context-local-estimates"
+            >
+              <span className="context-breakdown-label">
+                {t("chat.contextLocalEstimates")}
+              </span>
+              <span className="context-breakdown-value">
+                {fmtInt(b.estimatedTotal)}
+              </span>
+            </div>
           ) : null}
           <ul className="context-breakdown-legend">
             {displayRows.map((r) => (

@@ -60,7 +60,7 @@ func TestPromptCacheResponsesFoldProvenance(t *testing.T) {
 			if err != nil || !main.ResponsesProjection.CanReuse() {
 				t.Fatalf("no accepted main projection: %v", err)
 			}
-			a.noteTurnSend(transport, messages, nil, string(session.ModeAgent), a.captureAuxiliary(transport, true))
+			a.noteTurnSend(transport, messages, nil, string(session.ModeAgent), a.captureAuxiliary(transport, true), false)
 			a.noteAcceptedResponsesProjection(main.ResponsesProjection)
 
 			switch change {

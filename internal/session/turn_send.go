@@ -49,6 +49,11 @@ type TurnSend struct {
 	// EvictionWindow is the accepted transport's age budget (zero for
 	// unconfigured or fallback-capable transports).
 	EvictionWindow int
+	// EvictedResults prevents a later measurement from restoring collapsed rows.
+	EvictedResults bool
+	// A summary can end before the latest request. Keep one earlier
+	// measurement for that shorter prefix, never the messages themselves.
+	PreviousInputTokens, PreviousEstimateTokens int
 }
 
 // ClearTurnSend removes an attempt vetoed before dispatch when no earlier send exists.
