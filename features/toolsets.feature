@@ -12,11 +12,13 @@ Feature: A toolset narrows the tools a session is offered
 
   Scenario: A toolset's allowlist offers exactly the listed tools
     Given a coddy session on a model whose toolset offers "read, grep"
+    And the session has a saved todo checklist
     And a model that answers directly
     When the user sends a message
     Then the model is offered exactly the tools "grep, read"
     And the native tool definitions keep their complete descriptions and schemas
     And the bundled system prompt does not duplicate the tool catalog
+    And the request omits the saved checklist and todo tool instructions
     And the turn ends with the model's answer
 
   Scenario: A toolset's denylist removes tools from the full set

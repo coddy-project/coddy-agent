@@ -139,7 +139,6 @@ func (a *Agent) buildSystemPromptParts(mode string, activeSkills []*skills.Skill
 	if a.subagent != nil && strings.TrimSpace(a.subagent.PromptTemplate) != "" {
 		return a.buildTemplatedChildPrompt(mode, toolDefs, clock)
 	}
-	promptTodoMD := checklistMarkdownFromPlan(a.state.GetPlan())
 	// The session notes only: the memory subagent's report is per-turn text
 	// and never enters the system message (see above).
 	mem := formatSessionNotes(strings.TrimSpace(a.state.GetAgentMemory()))
@@ -168,7 +167,6 @@ func (a *Agent) buildSystemPromptParts(mode string, activeSkills []*skills.Skill
 		Rules:          rulesMD,
 		Tools:          toolsMD,
 		Memory:         mem,
-		TodoList:       promptTodoMD,
 		PlanContext:    planCtx,
 		DiscardedPlans: discardedPlans,
 		Instructions:   standing.User,
@@ -188,6 +186,10 @@ func (a *Agent) buildSystemPromptParts(mode string, activeSkills []*skills.Skill
 		UTCNow: clock.Format(time.RFC3339),
 	}
 	customPrompt, customInherit, customMode := extensions.ModePrompt(a.extensionHome(), mode)
+	// Built-in templates carry the checklist in the turn context only.
+	if tpl.Dir != "" || customMode {
+		data.TodoList = checklistMarkdownFromPlan(a.state.GetPlan())
+	}
 	runtimeCWD := tpl.Dir == "" && (!customMode || customInherit)
 	legacyWorktree := a.surfaceWorktreeRequested() && a.surfaceWorktreeApplies(a.gitWorkspaceContext())
 	environment, hooks, surface, client := a.environment.PromptContext(), a.hookContextBlock(), a.surfaceBlock(), a.clientSystemBlock()

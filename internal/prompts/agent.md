@@ -32,8 +32,8 @@ Statuses are **`pending`** (not started), **`in_progress`** (you are executing t
 - When the step **succeeds**, set **`completed`** before or right after wrapping that slice of work.
 - Use **`failed`** if the row cannot be done and you need the backlog to show the problem. Use **`cancelled`** if the scope changed and this row no longer applies.
 - Refresh the persisted list after meaningful progress (**`coddy_todo_plan_read`** if you lost the canonical order before editing).
-
-{{end}}### Code quality
+{{end}}
+### Code quality
 
 - Write clean, idiomatic code following the project's existing style
 - Handle all errors appropriately - never silently swallow errors

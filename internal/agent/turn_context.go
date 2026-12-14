@@ -157,9 +157,8 @@ func (a *Agent) renderTurnRuntimeContext(ctx context.Context, frozen *systemProm
 		instructions = append(instructions, webUIWorktreePrompt)
 	}
 
-	// Agent mode only, matching the built-in templates: the todo tools are not
-	// offered in plan or ask mode, and a checklist left over from an earlier
-	// agent turn was never shown there.
+	// A preset that excludes the reader opts out of checklist context. A
+	// missing reader on just this request still needs the fallback below.
 	var entries []acp.PlanEntry
 	var revision string
 	if !volatile && mode == "agent" && !a.toolsetHidesTool(todo.ToolNamePlanRead) {
