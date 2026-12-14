@@ -235,6 +235,9 @@ export function FilePreview(props: {
         if (moved) {
           setChanged(true);
           lineToShowRef.current = 1;
+          if (editing?.ready && !editing.dirty && !editing.saving) {
+            reloadFileEditing(sessionId, path);
+          }
           if (offset !== 0) {
             metaRef.current = { path, meta: next };
             setOffset(0);
@@ -407,8 +410,8 @@ export function FilePreview(props: {
   useEffect(() => {
     if (canEdit && !previewOnly && !editing) beginFileEditing(sessionId, path);
   }, [canEdit, previewOnly, editing, sessionId, path]);
-  // The baseline (unlike the draft) only changes on an explicit reload.
-  // Never switch textarea implementations in the middle of native editing.
+  // A clean baseline follows a revalidation; a dirty draft only changes on an
+  // explicit reload. Never switch textarea implementations in native editing.
   const original = editing?.original ?? "";
   const draft = editing?.draft ?? "";
   const large = useMemo(() => exceedsWrappedEditorBudget(original), [original]);
