@@ -177,6 +177,7 @@ func (a *Agent) buildSystemPromptParts(mode string, activeSkills []*skills.Skill
 		// The templates describe switch_model only to a turn that can call
 		// it: a child never can, nor a configuration with nothing to switch.
 		ModelSwitch: offersTool(toolDefs, tools.ToolSwitchModel),
+		TodoTools:   offersTodoTools(toolDefs),
 		// The same holds for the wake a finished background task starts:
 		// promised only where one can happen (shell.WakeAvailable).
 		BackgroundWake: a.subagent == nil && bgtask.Default().CanWake(),
@@ -316,6 +317,15 @@ func instructionsBlock(body string) string {
 		return ""
 	}
 	return "## Project instructions\n\n" + body
+}
+
+func offersTodoTools(defs []llm.ToolDefinition) bool {
+	for _, name := range todo.AllCoddyTodoToolNames {
+		if !offersTool(defs, name) {
+			return false
+		}
+	}
+	return true
 }
 
 // offersTool reports whether the turn's tool definitions include name.

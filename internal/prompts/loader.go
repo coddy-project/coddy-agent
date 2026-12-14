@@ -92,6 +92,9 @@ type TemplateData struct {
 	// told about a tool it cannot call.
 	ModelSwitch bool
 
+	// TodoTools indicates that every tool named in the checklist instructions is offered.
+	TodoTools bool
+
 	// BackgroundWake reports that a background task this turn starts can wake
 	// the session when it finishes: a process with a waker, and a session
 	// that is not a subagent or a scheduled run, whose transcript is sealed

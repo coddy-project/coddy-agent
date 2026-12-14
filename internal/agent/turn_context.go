@@ -112,7 +112,7 @@ func (a *Agent) buildTurnRuntimeContext(frozen *systemPromptBuild, contexts ...c
 	// Agent mode only, matching the built-in templates: the todo tools are not
 	// offered in plan or ask mode, and a checklist left over from an earlier
 	// agent turn was never shown there.
-	if !volatile && mode == "agent" {
+	if !volatile && mode == "agent" && !a.toolsetHidesTool(todo.ToolNamePlanRead) {
 		entries := a.state.GetPlan()
 		if checklist := checklistMarkdownFromPlan(entries); checklist != "" {
 			const heading = "## Current todo checklist\n\n"
