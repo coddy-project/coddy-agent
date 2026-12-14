@@ -18,7 +18,7 @@ type responsesCapabilities struct {
 
 // Only adapters that already selected the Responses protocol call this.
 func effectiveResponsesCapabilities(in ProviderInput, endpoint string) responsesCapabilities {
-	dynamic, replay := models.VerifiedResponsesCapabilities(in.Type, endpoint, in.Model)
+	dynamic, replay := models.DefaultResponsesCapabilities(in.Type, endpoint, in.Model)
 	if in.Responses.DynamicInstructions != nil {
 		dynamic = *in.Responses.DynamicInstructions
 	}

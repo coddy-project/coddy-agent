@@ -77,6 +77,67 @@ func TestToolCallIDsSkipSuffixesAlreadyTaken(t *testing.T) {
 	}
 }
 
+func TestToolCallIDsUseTrimmedHistoryIdentityForSuffixes(t *testing.T) {
+	history := []llm.Message{
+		{Role: llm.RoleAssistant, ToolCalls: []llm.ToolCall{{ID: " call "}}},
+		{Role: llm.RoleTool, ToolCallID: " call_2 "},
+	}
+	ids := newToolCallIDs(history, "")
+	got := ids.calls([]llm.ToolCall{{ID: "\tcall ", Name: "read"}, {ID: " unused ", Name: "read"}})
+	if want := []string{"call_3", " unused "}; !sameIDs(callIDsOf(got), want) {
+		t.Fatalf("ids = %q, want %q", callIDsOf(got), want)
+	}
+}
+
+func TestToolCallIDsSeparateWhitespaceAliasesBeforePersistence(t *testing.T) {
+	for _, stream := range []bool{false, true} {
+		// Use a bundle with no call records: neither announcement has been
+		// persisted when the second ID is claimed.
+		ids := newToolCallIDs(nil, t.TempDir())
+		batch := []llm.ToolCall{{ID: " call "}, {ID: "call"}, {ID: "call_2"}, {ID: " call "}}
+		if stream {
+			for i, want := range []string{" call ", "call_2", "call_2_2"} {
+				named := ids.chunk(llm.StreamChunk{ToolCallNamed: &batch[i]})
+				delta := ids.chunk(llm.StreamChunk{ToolCallDelta: &batch[i]})
+				if named.ToolCallNamed.ID != want || delta.ToolCallDelta.ID != want {
+					t.Errorf("call %d: named ID = %q, delta ID = %q; want %q", i, named.ToolCallNamed.ID, delta.ToolCallDelta.ID, want)
+				}
+			}
+		}
+		if got, want := callIDsOf(ids.calls(batch)), []string{" call ", "call_2", "call_2_2", "call_3"}; !sameIDs(got, want) {
+			t.Errorf("stream=%t: ids = %q, want %q", stream, got, want)
+		}
+	}
+}
+
+func TestToolCallIDsReserveStorageAndWebAliases(t *testing.T) {
+	const unsafe = "../outside"
+	dirName := session.ToolCallDirName(unsafe)
+	for _, tc := range []struct{ name, first, second, wantSecond string }{
+		{"unsafe then literal directory", unsafe, dirName, dirName + "_2"},
+		{"literal directory then unsafe", dirName, unsafe, unsafe + "_2"},
+		{"BOM padding then plain", "\ufeffcall\ufeff", "call", "call_2"},
+		{"plain then BOM padding", "call", "\ufeffcall\ufeff", "call_2"},
+		{"different Go and web identities", "\u0085call", "\ufeffcall", "\ufeffcall"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ids := newToolCallIDs(nil, t.TempDir())
+			first, second := llm.ToolCall{ID: tc.first}, llm.ToolCall{ID: tc.second}
+			for _, call := range []*llm.ToolCall{&first, &second} {
+				ids.chunk(llm.StreamChunk{ToolCallNamed: call})
+			}
+			want := []string{tc.first, tc.wantSecond}
+			if got := callIDsOf(ids.calls([]llm.ToolCall{first, second})); !sameIDs(got, want) {
+				t.Errorf("current batch IDs = %q, want %q", got, want)
+			}
+			ids = newToolCallIDs(historyWithCalls(tc.first), "")
+			if got := ids.streamed(tc.second); got != tc.wantSecond {
+				t.Errorf("new ID after history = %q, want %q", got, tc.wantSecond)
+			}
+		})
+	}
+}
+
 func TestToolCallIDsSeparateTwoCallsOfOneResponse(t *testing.T) {
 	ids := newToolCallIDs(nil, "")
 	got := ids.calls([]llm.ToolCall{

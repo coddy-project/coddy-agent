@@ -1,5 +1,7 @@
 # Правила и инструкции
 
+У дополнительных папок [группы рабочих папок](workspace-groups.md) есть свой режим загрузки инструкций. Загрузка при запуске и по запросу описана в руководстве по группам.
+
 Coddy читает постоянные инструкции из двух мест и добавляет их в системный промпт отдельно от скилов (**`{{.Skills}}`**).
 
 - **Рабочая папка** - её папки правил и `AGENTS.md`, а также папки правил и `AGENTS.md` тех её подпапок, до которых доходит агент; они приходят вместе с чекаутом и действуют для любого, кто его откроет;
@@ -292,4 +294,4 @@ rules:
 - Спецификации - `features/rules_one_folder.feature`, `features/rules_agents_dir.feature`, `features/agents_md_scoping.feature`, `features/rules_nested_folders.feature`, `features/global_instructions.feature` и группа кеша промпта `features/prompt_cache_rules.feature` и `features/prompt_cache_prefix.feature` (`make test-cache`); сколько контекста стоит сессия над собственными правилами этого репозитория, измеряет `BenchmarkContextOfThisRepositoryRules` (`make test-perf BENCH=Context`);
 - Сквозные проверки на реальной модели - `examples/cli/cli_e2e_rules.py` (glob-правило проекта через консоль) и `examples/cli/cli_e2e_global_instructions.py` (`AGENTS.md` и правило в изолированном `CODDY_HOME`, пустая рабочая папка).
 
-<!-- docsgen:source sha256=2fe457fef4c9d6cb -->
+<!-- docsgen:source sha256=b2fa5178aafa04e9 -->

@@ -39,11 +39,6 @@ Feature: UI extension contributions
     When the History listing holds archived and active sessions
     Then the listing shows only the rows every extension filter passes
 
-  Scenario: The History listing opens on the current project
-    Given sessions of two projects
-    When the History listing opens in one of them
-    Then it lists the sessions of that project
-
   Scenario: Watch the browser window lifecycle
     Given an extension watching focus and unloading
     When the window focus changes and unloading starts

@@ -1287,14 +1287,16 @@
             "description": "Optional settings for this model on the Responses API.",
             "properties": {
               "dynamic_instructions": {
-                "description": "Override support for request-specific instructions. Leave unset in YAML to use the verified deployment default.",
+                "description": "Override support for request-specific instructions. Inherit uses the default for the model and endpoint.",
                 "title": "Dynamic instructions",
-                "type": "boolean"
+                "type": "boolean",
+                "x-coddy-inheritable-boolean": true
               },
               "lossless_replay": {
-                "description": "Override support for replaying ordered Responses items. Leave unset in YAML to use the verified deployment default.",
+                "description": "Override support for replaying ordered Responses items. Inherit uses the default for the model and endpoint.",
                 "title": "Lossless replay",
-                "type": "boolean"
+                "type": "boolean",
+                "x-coddy-inheritable-boolean": true
               },
               "use_api": {
                 "description": "For a provider of type openai, send this model's requests to Responses instead of Chat Completions.",
@@ -1507,7 +1509,7 @@
             ]
           },
           "api_base": {
-            "description": "Optional override of the provider's default API base URL. For neuraldeep it picks the deployment (Russia or the international mirror); for opencode it picks the gateway (the Go subscription or pay-as-you-go Console); ignored by codex and devin, which use their official endpoints, and by acp, whose agent runs on this machine.",
+            "description": "Optional override of the provider's default API base URL. For neuraldeep it picks the deployment (Russia or the international mirror); for opencode it picks the gateway (the Go subscription or pay-as-you-go Console); for grok the default is https://cli-chat-proxy.grok.com/v1 and the CLI login token is sent only to that host; ignored by codex and devin, which use their official endpoints, and by acp, whose agent runs on this machine.",
             "title": "API base URL",
             "type": "string"
           },
@@ -1575,6 +1577,7 @@
               "codex",
               "devin",
               "kimi",
+              "grok",
               "acp",
               "cursor"
             ],

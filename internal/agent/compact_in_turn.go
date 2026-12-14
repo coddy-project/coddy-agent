@@ -232,20 +232,16 @@ func (a *Agent) requestOverhead() int {
 	return 0
 }
 
-// providerScale is how many tokens the provider counted for each token Coddy
+// providerScaleFor is how many tokens the route counted for each token Coddy
 // estimated, read off the last request that came back with a count: the
 // provider's input tokens over the estimate of that same prompt (the context
 // breakdown's ProviderInputTokens and ProviderEstimateTokens). It is 1 when
 // there is no such pair, which is the case before the first response and after a
 // compaction, and when either number is not positive. The trigger measures the
 // context by the provider's count, so an in-turn fold scales its aim by it.
-func (a *Agent) providerScale() float64 {
-	rs, ok := a.state.(rulesState)
-	if !ok {
-		return 1
-	}
-	b := rs.GetLastContextBreakdown()
-	if b == nil || b.ProviderInputTokens <= 0 || b.ProviderEstimateTokens <= 0 {
+func (a *Agent) providerScaleFor(model string) float64 {
+	b := a.lastContextBreakdown()
+	if b == nil || b.ProviderModel != model || b.ProviderInputTokens <= 0 || b.ProviderEstimateTokens <= 0 {
 		return 1
 	}
 	return float64(b.ProviderInputTokens) / float64(b.ProviderEstimateTokens)
@@ -272,7 +268,7 @@ func (a *Agent) planInTurn(opts CompactOptions, msgs []llm.Message, viewOffset i
 		// Coddy's estimate: a provider that counts denser would otherwise see a
 		// kept tail that lands over the threshold and folds again at the next
 		// step. A recovery's limit is already in estimate units.
-		if s := a.providerScale(); s > 1 {
+		if s := opts.providerScale; s > 1 {
 			target = int(float64(target) / s)
 		}
 	}
@@ -312,7 +308,7 @@ func (a *Agent) planInTurn(opts CompactOptions, msgs []llm.Message, viewOffset i
 // inTurnRequestTokens is the size of the next request after a fold, in the
 // provider's tokens as far as they are known: what every request carries besides
 // the conversation, plus the window the fold left, scaled by scale (the
-// providerScale read before the fold, since a compaction clears it).
+// provider scale read before the fold, since a compaction clears it).
 func (a *Agent) inTurnRequestTokens(scale float64) int {
 	window := session.MessagesForLLM(a.state.GetMessages())
 	n := a.requestOverhead() + conversationTokens(a.prunedForLLM(window), a.modelReadsImages())

@@ -36,6 +36,10 @@ func SpawnAgentTool() *tooling.Tool {
 						"type":        "string",
 						"description": "Subagent name from the Subagents section (for example \"explore\" or \"general\")",
 					},
+					"project": map[string]interface{}{
+						"type":        "string",
+						"description": "Name of an attached workspace project for the child; omit to use this session's workspace. A resumed child must stay in the same project.",
+					},
 					"prompt": map[string]interface{}{
 						"type":        "string",
 						"description": "The task, self-contained: goal, relevant paths, constraints, and what the report must contain",
@@ -92,6 +96,7 @@ func SpawnAgentTool() *tooling.Tool {
 
 type spawnAgentArgs struct {
 	Agent           string   `json:"agent"`
+	Project         string   `json:"project"`
 	Model           string   `json:"model"`
 	Reasoning       string   `json:"reasoning"`
 	Prompt          string   `json:"prompt"`
@@ -126,6 +131,7 @@ func executeSpawnAgent(ctx context.Context, argsJSON string, env *tooling.Env) (
 	}
 	return env.SpawnAgent(ctx, tooling.SpawnRequest{
 		Agent:           name,
+		Project:         strings.TrimSpace(args.Project),
 		Model:           strings.TrimSpace(args.Model),
 		Reasoning:       strings.ToLower(strings.TrimSpace(args.Reasoning)),
 		Prompt:          args.Prompt,

@@ -1,0 +1,202 @@
+package agent
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/EvilFreelancer/coddy-agent/internal/evalscript"
+	"github.com/EvilFreelancer/coddy-agent/internal/llm"
+	"github.com/EvilFreelancer/coddy-agent/internal/mcp"
+	"github.com/EvilFreelancer/coddy-agent/internal/session"
+	"github.com/EvilFreelancer/coddy-agent/internal/tools"
+)
+
+// Nested calls share the turn's policy, not its transcript row, attachments
+// or permission-resume state. Only the I/O runs concurrently: hook decisions
+// (including a stop for the whole turn) share mutable agent state.
+type evalDispatch struct {
+	agent  *Agent
+	env    *tools.Env
+	mode   string
+	mu     sync.Mutex
+	cancel context.CancelFunc
+}
+
+func (a *Agent) evalRunner(mode string, env *tools.Env) func(context.Context, string, int) (string, error) {
+	return func(ctx context.Context, code string, timeout int) (string, error) {
+		ctx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		d := evalDispatch{agent: a, mode: mode, env: env, cancel: cancel}
+		result, err := evalscript.RunWithLimits(ctx, code, d.call, evalscript.Limits{Timeout: time.Duration(timeout) * time.Second})
+		return string(result), err
+	}
+}
+
+func (d *evalDispatch) call(ctx context.Context, name string, args json.RawMessage) (json.RawMessage, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	a := d.agent
+	tc := llm.ToolCall{ID: "eval_" + session.NewSessionID(), Name: name, InputJSON: string(args)}
+	outcome := ToolOutcomeRefused
+	var duration time.Duration
+	defer func() {
+		a.observeToolCall(name, outcome, duration)
+		if a.hookStopReason != "" {
+			d.cancel()
+		}
+	}()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if a.hookStopReason != "" {
+		return nil, errors.New(a.hookStopReason)
+	}
+	if !strings.HasPrefix(strings.TrimSpace(tc.InputJSON), "{") {
+		return nil, fmt.Errorf("%s: arguments must be an object", name)
+	}
+	if !a.subagentAllows(name) {
+		return nil, fmt.Errorf(session.ToolResultSubagentToolFormat, name)
+	}
+	if reason, denied := a.toolCallRefused(d.mode, name); denied {
+		return nil, errors.New(reason)
+	}
+	client, tool, err := d.resolve(name)
+	if err != nil {
+		return nil, err
+	}
+	if err := d.checkTurn(tc); err != nil {
+		return nil, err
+	}
+	pre, _ := a.runPreToolUseHooks(ctx, &tc, d.mode)
+	if pre.blocked {
+		return nil, fmt.Errorf("%s blocked by hook: %s", name, pre.reason)
+	}
+	if pre.ask {
+		return nil, fmt.Errorf("%s requires approval; call it directly", name)
+	}
+	if tc.InputJSON != string(args) {
+		if err := d.checkTurn(tc); err != nil {
+			return nil, err
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	external, _ := a.runToolExecuteHooks(ctx, tc, d.mode)
+	if external.Stop {
+		a.hookStopReason = stopReasonOr(external.StopReason)
+		return nil, errors.New(a.hookStopReason)
+	}
+	if external.Blocked() {
+		return nil, fmt.Errorf("%s blocked by hook: %s", name, external.Reason)
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	a.publishExtensionEvent("tool.started", d.event(tc, "in_progress"))
+	var text string
+	if external.Handled {
+		text = external.ToolResult
+		if external.ToolError != "" {
+			err = errors.New(external.ToolError)
+		}
+	} else {
+		started := time.Now()
+		d.mu.Unlock()
+		text, err = d.invoke(ctx, tc, client, tool)
+		d.mu.Lock()
+		duration = time.Since(started)
+	}
+	status := "completed"
+	outcome = ToolOutcomeOK
+	if err != nil {
+		status = "failed"
+		outcome = ToolOutcomeError
+	}
+	// Hook annotations target the model, not the script. Only the outer
+	// call has a model-facing observation. Still process stop decisions.
+	a.runPostToolUseHooks(ctx, tc, text, err, duration, d.mode)
+	a.publishExtensionEvent("tool.finished", d.event(tc, status))
+	if err != nil {
+		return nil, err
+	}
+	if client != nil && json.Valid([]byte(text)) {
+		return json.RawMessage(text), nil
+	}
+	return json.Marshal(text)
+}
+
+func (d *evalDispatch) event(tc llm.ToolCall, status string) map[string]any {
+	return map[string]any{"session_id": d.env.SessionID, "call_id": tc.ID, "parent_call_id": d.env.ToolCallID, "name": tc.Name, "status": status}
+}
+
+func (d *evalDispatch) checkTurn(tc llm.ToolCall) error {
+	if st := sessionStatePtr(d.agent.state); st != nil {
+		if r := st.GetTurnRestriction(); r != nil {
+			return checkRestrictedCall(r, tc, d.env.CWD, st.GetAdditionalDirectories(), d.agent.cfg)
+		}
+	}
+	return nil
+}
+
+// Resolve the exact advertised pair, not just an arbitrary name with a
+// double underscore. A server may expose additional unlisted RPC methods.
+func (d *evalDispatch) resolve(name string) (*mcp.Client, string, error) {
+	a := d.agent
+	switch name {
+	case "read", "glob", "grep", "print_tree":
+		if t, ok := a.registry.Get(name); ok && t.Source == "" && !t.RequiresPermission {
+			return nil, name, nil
+		}
+	default:
+		server, tool, ok := strings.Cut(name, "__")
+		if ok && a.modeAllowsMCP(d.mode) && a.state.GetMCPToolFilter()(server, tool) {
+			for _, client := range a.state.GetMCPClients() {
+				if client.Name() != server {
+					continue
+				}
+				for _, info := range client.Tools() {
+					if info.Name == tool {
+						return client, tool, nil
+					}
+				}
+			}
+		}
+	}
+	return nil, "", fmt.Errorf("%q is unavailable in run_evals_tool", name)
+}
+
+func (d *evalDispatch) invoke(ctx context.Context, tc llm.ToolCall, client *mcp.Client, tool string) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	if client != nil {
+		if !d.agent.state.GetMCPToolFilter()(client.Name(), tool) {
+			return "", fmt.Errorf("%s is disabled", tc.Name)
+		}
+		result, err := client.CallEvalToolResult(ctx, tool, tc.InputJSON)
+		if err != nil {
+			return "", err
+		}
+		if len(result.StructuredContent) > 0 {
+			return string(result.StructuredContent), nil
+		}
+		if result.Text == "" && (len(result.Images) > 0 || len(result.Files) > 0) {
+			return "", errors.New("binary result: call the tool directly")
+		}
+		return result.Text, nil
+	}
+	env := *d.env
+	env.ToolCallID = tc.ID
+	env.AttachImage = nil
+	env.ImageRefusal = nil
+	env.AttachResultDisplay = nil
+	env.RecordFileObservation = nil
+	env.EvalScript = true
+	return d.agent.registry.Execute(ctx, tool, tc.InputJSON, &env)
+}

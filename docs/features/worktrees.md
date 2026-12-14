@@ -1,5 +1,7 @@
 # Git worktrees
 
+A folder in a [workspace group](workspace-groups.md) can name a branch to materialize in a worktree. The session keeps the resolved folder snapshot.
+
 Coddy can give a session its own feature branch and working copy. The session's
 working directory moves into the worktree, so its next `run_command`, file tool,
 rule lookup and project-scoped MCP connection use that directory without a

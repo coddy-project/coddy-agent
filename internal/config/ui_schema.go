@@ -82,14 +82,21 @@ func boolPropDefault(title, description string, def bool) map[string]interface{}
 	return out
 }
 
+// inheritableBoolProp lets the form distinguish an unset override from false.
+func inheritableBoolProp(title, description string) map[string]interface{} {
+	out := boolProp(title, description)
+	out["x-coddy-inheritable-boolean"] = true
+	return out
+}
+
 func responsesModelSchema() map[string]interface{} {
 	out := objectSchema("Responses API", "Optional settings for this model on the Responses API.", map[string]interface{}{
 		"use_api":              boolProp("Use Responses API", "For a provider of type openai, send this model's requests to Responses instead of Chat Completions."),
-		"dynamic_instructions": boolProp("Dynamic instructions", "Override support for request-specific instructions. Leave unset in YAML to use the verified deployment default."),
-		"lossless_replay":      boolProp("Lossless replay", "Override support for replaying ordered Responses items. Leave unset in YAML to use the verified deployment default."),
+		"dynamic_instructions": inheritableBoolProp("Dynamic instructions", "Override support for request-specific instructions. Inherit uses the default for the model and endpoint."),
+		"lossless_replay":      inheritableBoolProp("Lossless replay", "Override support for replaying ordered Responses items. Inherit uses the default for the model and endpoint."),
 	}, []string{"use_api", "dynamic_instructions", "lossless_replay"}, nil)
 	// Do not seed an unset capability with false when adding a model or editing
-	// another key in this block; that would override the verified default.
+	// another key in this block; that would override the automatic default.
 	out["default"] = map[string]interface{}{}
 	return out
 }
@@ -292,12 +299,12 @@ func UISchemaMap() map[string]interface{} {
 			"type":        "string",
 			"title":       "Provider type",
 			"description": "Wire protocol for this provider entry.",
-			"enum":        []string{"openai", "anthropic", "neuraldeep", "opencode", "codex", "devin", "kimi", "acp", "cursor"},
+			"enum":        []string{"openai", "anthropic", "neuraldeep", "opencode", "codex", "devin", "kimi", "grok", "acp", "cursor"},
 		},
 		"mode":          map[string]interface{}{"type": "string", "title": "Kimi mode", "description": "Kimi credential mode; empty selects subscription.", "enum": []string{"", "subscription", "platform"}},
 		"kimi_identity": strProp("Kimi identity", "Stable random identity of this Kimi provider row."),
 		"region":        map[string]interface{}{"type": "string", "title": "Kimi region", "description": "Kimi region; empty selects global.", "enum": []string{"", "global", "china"}},
-		"api_base":      strProp("API base URL", "Optional override of the provider's default API base URL. For neuraldeep it picks the deployment (Russia or the international mirror); for opencode it picks the gateway (the Go subscription or pay-as-you-go Console); ignored by codex and devin, which use their official endpoints, and by acp, whose agent runs on this machine."),
+		"api_base":      strProp("API base URL", "Optional override of the provider's default API base URL. For neuraldeep it picks the deployment (Russia or the international mirror); for opencode it picks the gateway (the Go subscription or pay-as-you-go Console); for grok the default is https://cli-chat-proxy.grok.com/v1 and the CLI login token is sent only to that host; ignored by codex and devin, which use their official endpoints, and by acp, whose agent runs on this machine."),
 		"user_agent": map[string]interface{}{
 			"type":        "string",
 			"title":       "User-Agent",

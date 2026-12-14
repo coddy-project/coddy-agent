@@ -50,14 +50,6 @@ func TestExtensionContributionsFeature(t *testing.T) {
 		sc.Step(`^the listing shows only the rows every extension filter passes$`, func() error {
 			return runVitestScenario("src/ui/extensions/ExtensionSessionFilters.test.ts", "session filters the listing shows only the rows every extension filter passes")
 		})
-		sc.Step(`^sessions of two projects$`, func() {})
-		sc.Step(`^the History listing opens in one of them$`, func() {})
-		sc.Step(`^it lists the sessions of that project$`, func() error {
-			if err := runVitestScenario("src/ui/sessions/projectFilter.test.ts", "the project filter a row of the project: the folder, under it, or the same repository"); err != nil {
-				return err
-			}
-			return runVitestScenario("src/ui/sessions/projectFilter.test.ts", "the project filter the filter narrows only in force and only with a folder")
-		})
 		sc.Step(`^an extension watching focus and unloading$`, func() {})
 		sc.Step(`^the window focus changes and unloading starts$`, func() {})
 		sc.Step(`^the extension receives focus and beforeunload events$`, func() error {

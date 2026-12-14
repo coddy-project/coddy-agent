@@ -3,6 +3,9 @@ export type SessionRow = {
   title?: string;
   updatedAt?: string;
   cwd?: string;
+  /** The project chosen when the chat started, independent of cwd and repoRoot. */
+  workspaceGroupId?: string;
+  workspaceGroupName?: string;
   /** Main checkout shared by this session's worktree and its siblings. */
   repoRoot?: string;
   /** Flat labels the session is filed under; normalized by the server. */

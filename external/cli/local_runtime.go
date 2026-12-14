@@ -46,6 +46,10 @@ func checkAttachedFlags(fs *flag.FlagSet) error {
 			if f.Value.String() == "false" {
 				return
 			}
+		case "workspace-group":
+			if f.Value.String() == "false" {
+				return
+			}
 		case config.SkillsAutoDiscoveryFlagName, config.ProjectTrustFlagName:
 		default:
 			return

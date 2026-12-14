@@ -34,7 +34,19 @@ func buildResponsesParams(model, effort string, decodeReasoning func(string) []j
 }
 
 func buildResponsesRequest(model, effort string, decodeReasoning func(string) []json.RawMessage, messages []Message, tools []ToolDefinition, opts responsesWireOptions) (responses.ResponseNewParams, responsesReplayRequest) {
-	var instructions []string
+	runtime, runtimeIndex := appendOnlyResponsesTail(messages, opts)
+	var policy *responsesRuntimePolicy
+	var auxiliaryInstruction Message
+	if a := opts.auxiliary; a != nil {
+		var ok bool
+		if messages, auxiliaryInstruction, ok = a.input(messages); !ok || !opts.project || !a.matchesRoute(opts.route) || a.proof.data.baseScope != opts.scope {
+			return responses.ResponseNewParams{}, responsesReplayRequest{auxiliaryErr: ErrResponsesAuxiliaryIncompatible}
+		}
+		policy = a.proof.data.runtime
+	} else if runtime != nil {
+		policy = &responsesRuntimePolicy{runtime.AppendOnlyInstructions, runtime.AppendOnlyAuthority}
+	}
+	var instructions, appendOnlyInstructions []string
 	for _, m := range messages {
 		if m.Role != RoleSystem {
 			continue
@@ -45,6 +57,14 @@ func buildResponsesRequest(model, effort string, decodeReasoning func(string) []
 		}
 		if strings.TrimSpace(text) != "" {
 			instructions = append(instructions, text)
+		}
+		if policy != nil {
+			if m.DynamicSystem != "" {
+				text = m.DynamicSystem
+			}
+			if strings.TrimSpace(text) != "" {
+				appendOnlyInstructions = append(appendOnlyInstructions, text)
+			}
 		}
 	}
 	params := responses.ResponseNewParams{Model: shared.ResponsesModel(model), Store: openai.Bool(false)}
@@ -67,8 +87,8 @@ func buildResponsesRequest(model, effort string, decodeReasoning func(string) []
 	}
 
 	items := make([]responses.ResponseInputItemUnionParam, 0, len(messages))
-	if len(instructions) > 0 {
-		standing := strings.Join(instructions, "\n\n")
+	standing := strings.Join(instructions, "\n\n")
+	setStanding := func(standing string) {
 		if opts.leadingDeveloper || opts.dynamicInstructions {
 			developer := responses.ResponseInputItemParamOfInputMessage(responses.ResponseInputMessageContentListParam{
 				responses.ResponseInputContentParamOfInputText(standing),
@@ -78,6 +98,9 @@ func buildResponsesRequest(model, effort string, decodeReasoning func(string) []
 		} else {
 			params.Instructions = openai.String(standing)
 		}
+	}
+	if standing != "" {
+		setStanding(standing)
 	}
 	if opts.configure != nil {
 		opts.configure(&params)
@@ -90,21 +113,94 @@ func buildResponsesRequest(model, effort string, decodeReasoning func(string) []
 		// Adapters choose SSE or blocking HTTP after projection. The stream
 		// flag selects delivery framing, not model input or completion options.
 		prefix = newProjectedResponsesPrefix(params)
-		for _, item := range items {
-			prefix.add(item)
+		if policy != nil {
+			if _, ok := prefix.fork(); !ok {
+				runtime, runtimeIndex, policy = nil, -1, nil
+			} else {
+				// Use the adapter's existing standing-instructions lane. Only the
+				// description is standing; all state values stay in user items.
+				standingItems := items
+				legacyParams := params
+				items = nil
+				appendOnlyInstructions = append(appendOnlyInstructions, responsesRuntimeGuide)
+				if policy.instructions != "" {
+					appendOnlyInstructions = append(appendOnlyInstructions, policy.instructions)
+				}
+				setStanding(strings.Join(appendOnlyInstructions, "\n\n"))
+				if candidate := newProjectedResponsesPrefix(params); candidate.h != nil {
+					if policy.authority != "" {
+						request.scope = responsesScope(opts.scope, "coddy/append-only-authority/v1", policy.authority)
+					}
+					prefix = candidate
+				} else {
+					items, params = standingItems, legacyParams
+					runtime, runtimeIndex, policy = nil, -1, nil
+				}
+			}
+		}
+	}
+	if prefix.h == nil {
+		runtime, runtimeIndex, policy = nil, -1, nil
+	}
+	var projection *responsesProjectionData
+	if opts.project && prefix.h != nil {
+		projection = &responsesProjectionData{
+			route: opts.route, baseScope: opts.scope, scope: request.scope, runtime: policy,
+			checkpoints: make([]string, 0, len(messages)+2), optionsTokens: estimateResponsesParams(params),
+		}
+		projection.checkpoints = append(projection.checkpoints, prefix.sum())
+	}
+	for _, item := range items {
+		wire := prefix.add(item)
+		if projection != nil {
+			projection.checkpoints = append(projection.checkpoints, prefix.sum())
+			n, _ := estimateResponsesItem(wire)
+			projection.optionsTokens += n
+		}
+	}
+	var opaqueTokens int
+	appendProjected := func(item responses.ResponseInputItemUnionParam, wire []byte) {
+		items = append(items, item)
+		if wire == nil {
+			wire = prefix.add(item)
+		} else {
+			prefix.addWire(wire)
+		}
+		if projection != nil {
+			projection.checkpoints = append(projection.checkpoints, prefix.sum())
+			n, opaque := estimateResponsesItem(wire)
+			projection.inputTokens += n
+			opaqueTokens += opaque
 		}
 	}
 	appendItem := func(item responses.ResponseInputItemUnionParam) {
-		items = append(items, item)
-		prefix.add(item)
+		appendProjected(item, nil)
+	}
+	appendPrepared := func(part string) {
+		raw := json.RawMessage(part)
+		appendProjected(param.Override[responses.ResponseInputItemUnionParam](raw), raw)
 	}
 
 	var dynamic string
+	var dynamicRuntime bool
+	var baseline *ResponsesRuntimeState
+	var runtimeBaseline **ResponsesRuntimeState
+	if policy != nil {
+		runtimeBaseline = &baseline
+	}
+	transientInput := false
+	var terminalReplayPrefix string
+	tentativeScope := opts.tentativeScope
 	for i, m := range messages {
+		if i == runtimeIndex {
+			continue
+		}
+		transientInput = transientInput || m.Ephemeral
 		switch m.Role {
 		case RoleUser:
 			text := m.Content
 			if opts.dynamicInstructions && i == len(messages)-1 && m.Ephemeral && m.Runtime != nil {
+				dynamicRuntime = true
 				dynamic, text = m.Runtime.Instructions, m.Runtime.UserData
 				if text == "" && len(m.ImageParts) == 0 {
 					continue
@@ -112,17 +208,42 @@ func buildResponsesRequest(model, effort string, decodeReasoning func(string) []
 			}
 			appendItem(responsesUserInputMessage(text, m.ImageParts))
 		case RoleAssistant:
-			r := m.ResponsesReplay
-			if prefix.h != nil && r != nil && r.scope == opts.scope && r.prefix == prefix.sum() && r.MatchesMessage(m) {
-				request.opaqueInput = true
-				for _, part := range r.parts {
-					raw := json.RawMessage(part)
-					items = append(items, param.Override[responses.ResponseInputItemUnionParam](raw))
-					prefix.addWire(raw)
+			diagnostic := opts.replayDiagnostic
+			if replay := m.ResponsesReplay; replay != nil {
+				switch {
+				case !opts.losslessReplay:
+					diagnostic.reject(replayDisabled)
+				case prefix.h == nil:
+					diagnostic.reject(replayPrefixUnavailable)
+				default:
+					scope := request.scope
+					if tentativeScope {
+						// Used only for a cold, unauthenticated estimate. A
+						// tentative scope has to match the first replay's full
+						// options and prefix before it can bind subsequent rows.
+						scope = replay.scope
+					}
+					before := opaqueTokens
+					count, rejection := replay.projectWithRuntime(m, scope, &prefix, runtimeBaseline, appendPrepared)
+					if count != 0 {
+						diagnostic.record(items, len(items)-count, true)
+						request.scope, tentativeScope = scope, false
+						request.opaqueInput = true
+						if i == len(messages)-1 {
+							terminalReplayPrefix = replay.prefix
+						}
+						if guess := opaqueTokens - before; projection != nil && guess > 0 && m.ReasoningTokens > 0 {
+							// Usage belongs to the whole output row, not each
+							// encrypted item. Visible summary stays counted.
+							projection.inputTokens += min(m.ReasoningTokens, 2_000_000) - guess
+						}
+						continue
+					}
+					diagnostic.reject(rejection)
 				}
-				continue
 			}
 			if !opts.losslessReplay && m.ResponsesReplay == nil && decodeReasoning != nil {
+				start := len(items)
 				for _, item := range decodeReasoning(m.ReasoningSignature) {
 					if !unambiguousResponsesItem(item, "reasoning") {
 						continue
@@ -130,6 +251,9 @@ func buildResponsesRequest(model, effort string, decodeReasoning func(string) []
 					request.opaqueInput = true
 					appendItem(param.Override[responses.ResponseInputItemUnionParam](item))
 				}
+				diagnostic.record(items, start, false)
+			} else if m.ResponsesReplay == nil && opts.losslessReplay && strings.TrimSpace(m.ReasoningSignature) != "" {
+				diagnostic.reject(replayLegacyDisabled)
 			}
 			if strings.TrimSpace(m.Content) != "" {
 				appendItem(responsesAssistantOutputMessage(m.Content))
@@ -145,10 +269,45 @@ func buildResponsesRequest(model, effort string, decodeReasoning func(string) []
 			appendItem(responses.ResponseInputItemParamOfFunctionCallOutput(m.ToolCallID, m.Content))
 		}
 	}
+	if runtime != nil {
+		if raw, ok := runtimeUpdate(baseline, *runtime.AppendOnly).wire(); ok {
+			appendPrepared(raw)
+			request.runtimeBefore = raw
+		}
+		overlay := runtime.UserData
+		if runtime.AppendOnlyUserData != nil {
+			overlay = *runtime.AppendOnlyUserData
+		}
+		if overlay != "" {
+			appendItem(responsesUserInputMessage(overlay, nil))
+			transientInput = true
+		}
+		if transientInput {
+			request.skipCapture = true
+			request.runtimeBefore = ""
+		}
+	}
+	if a := opts.auxiliary; a != nil {
+		if projection == nil || prefix.h == nil || !a.accepts(opts, request.scope, projection.checkpoints, terminalReplayPrefix) {
+			return responses.ResponseNewParams{}, responsesReplayRequest{auxiliaryErr: ErrResponsesAuxiliaryIncompatible}
+		}
+		appendItem(responsesUserInputMessage(auxiliaryInstruction.Content, nil))
+		if prefix.h == nil || a.inputLimit > 0 && projection.inputTokens+projection.optionsTokens > a.inputLimit {
+			return responses.ResponseNewParams{}, responsesReplayRequest{auxiliaryErr: ErrResponsesAuxiliaryIncompatible}
+		}
+		request.skipCapture = true
+		request.guardedAuxiliary = true
+	} else if projection != nil && prefix.h != nil {
+		projection.scope = request.scope
+		request.projection = ResponsesProjection{data: projection}
+	}
 
 	params.Input = responses.ResponseNewParamsInputUnion{OfInputItemList: items}
 	if dynamic != "" {
 		params.Instructions = openai.String(dynamic)
+	}
+	if opts.replayDiagnostic != nil {
+		opts.replayDiagnostic.setRuntime(messages, runtime != nil, dynamicRuntime)
 	}
 	request.prefix = prefix.sum()
 	return params, request
@@ -200,15 +359,26 @@ func consumeResponsesStream(stream *ssestream.Stream[responses.ResponseStreamEve
 		request = replay[0]
 	}
 	var captured responsesReplayStream
-	var fullContent, reasoning string
+	var transformed, newSummaryPart bool
+	var contentBuf, reasoningBuf strings.Builder
 	var serviceTier string
 	var toolCalls []ToolCall
 	var generatedImages []GeneratedImage
 	seenImages := make(map[string]bool)
-	streamingCalls := make(map[string]ToolCall)
+	streamingCalls := make(map[responsesCallAlias]ToolCall)
+	progressCall := func() (responsesCallAlias, ToolCall, bool) {
+		if !captured.invalid && captured.currentCall != nil {
+			for _, key := range captured.currentCall.keys {
+				if tc, ok := streamingCalls[key]; ok {
+					return key, tc, true
+				}
+			}
+		}
+		return responsesCallAlias{}, ToolCall{}, false
+	}
 	var reasoningItems []json.RawMessage
 	reasoningSignature := func() string {
-		if request.enabled || encodeReasoning == nil {
+		if transformed || request.enabled || encodeReasoning == nil {
 			return ""
 		}
 		return encodeReasoning(reasoningItems)
@@ -241,14 +411,14 @@ func consumeResponsesStream(stream *ssestream.Stream[responses.ResponseStreamEve
 
 	// Keep completed images and partial prose, never uncommitted function calls.
 	partialWithoutTools := func() *Response {
-		if strings.TrimSpace(fullContent) == "" && strings.TrimSpace(reasoning) == "" && len(generatedImages) == 0 {
+		if strings.TrimSpace(contentBuf.String()) == "" && strings.TrimSpace(reasoningBuf.String()) == "" && len(generatedImages) == 0 {
 			return nil
 		}
 		return &Response{
 			ServiceTier:       serviceTier,
-			Content:           fullContent,
+			Content:           contentBuf.String(),
 			GeneratedImages:   generatedImages,
-			Reasoning:         reasoning,
+			Reasoning:         reasoningBuf.String(),
 			InputTokens:       inputTokens,
 			OutputTokens:      outputTokens,
 			CachedInputTokens: cachedInputTokens,
@@ -267,29 +437,37 @@ func consumeResponsesStream(stream *ssestream.Stream[responses.ResponseStreamEve
 		ev := stream.Current()
 		captured.observe(ev, request.validateTerminal)
 		switch ev.Type {
+		case "response.completed", "response.incomplete", "response.failed":
+			if captured.invalid {
+				return partialWithoutTools(), &responsesProtocolError{label: label}
+			}
+			transformed = transformed || captured.transformed
+			if err := request.auxiliaryTerminalError(transformed); err != nil {
+				return nil, err
+			}
+		}
+		switch ev.Type {
 		case "response.output_text.delta":
 			if d := ev.Delta.OfString; d != "" {
-				fullContent += d
+				contentBuf.WriteString(d)
 				emit(StreamChunk{TextDelta: d})
 			}
 		case "response.refusal.delta":
 			if d := ev.Delta.OfString; request.validateTerminal && d != "" {
-				fullContent += d
+				contentBuf.WriteString(d)
 				emit(StreamChunk{TextDelta: d})
 			}
 		case "response.reasoning_summary_part.added":
-			// Every summary part is a headed block of its own and opens with its
-			// own bold title. Concatenated raw they run into one paragraph where
-			// the markdown of one title swallows the next, so the boundary the
-			// model drew is kept as a blank line - in the stream as well, or the
-			// body redraws once the turn is persisted.
-			if sep := reasoningPartSeparator(reasoning); sep != "" {
-				reasoning += sep
-				emit(StreamChunk{ReasoningDelta: sep})
-			}
+			// The terminal projection skips empty parts. Wait for text before
+			// drawing the blank line that separates nonempty parts.
+			newSummaryPart = true
 		case "response.reasoning_summary_text.delta", "response.reasoning_summary.delta":
 			if d := ev.Delta.OfString; d != "" {
-				reasoning += d
+				if newSummaryPart {
+					d = reasoningPartSeparator(reasoningBuf.String()) + d
+					newSummaryPart = false
+				}
+				reasoningBuf.WriteString(d)
 				emit(StreamChunk{ReasoningDelta: d})
 			}
 		case "response.output_item.added":
@@ -303,30 +481,32 @@ func consumeResponsesStream(stream *ssestream.Stream[responses.ResponseStreamEve
 			// take seconds. Announcing it here is what keeps the transcript from
 			// standing still with nothing but a Stop button on screen. Only a
 			// reconciled terminal response can commit the call.
-			if ev.Item.Type == "function_call" && strings.TrimSpace(ev.Item.Name) != "" {
+			if !captured.invalid && captured.currentCall != nil && ev.Item.Type == "function_call" &&
+				strings.TrimSpace(ev.Item.CallID) != "" && strings.TrimSpace(ev.Item.Name) != "" {
 				if len(streamingCalls) >= maxResponsesObservedItems || len(ev.Item.ID)+len(ev.Item.CallID)+len(ev.Item.Name) > 1024 {
 					// These strings are only for progress. Terminal validation
 					// independently tracks fixed-size fingerprints.
 					continue
 				}
-				streamingCalls[ev.Item.ID] = ToolCall{ID: ev.Item.CallID, Name: ev.Item.Name}
+				streamingCalls[captured.currentCall.firstAlias()] = ToolCall{ID: ev.Item.CallID, Name: ev.Item.Name}
 				emit(StreamChunk{ToolCallNamed: &ToolCall{
 					ID:   ev.Item.CallID,
 					Name: ev.Item.Name,
 				}})
 			}
 		case "response.function_call_arguments.delta":
-			if tc, ok := streamingCalls[ev.ItemID]; ok && ev.Delta.OfString != "" {
+			if _, tc, ok := progressCall(); ok && ev.Delta.OfString != "" {
 				tc.InputJSON = ev.Delta.OfString
 				emit(StreamChunk{ToolCallDelta: &tc})
 			}
 		case "response.output_item.done":
 			// Some gateways omit added. Report progress but withhold the finished
 			// call until the terminal event agrees, even if the stream ends here.
-			if _, named := streamingCalls[ev.Item.ID]; !named && !request.validateTerminal && ev.Item.Type == "function_call" && ev.Item.Name != "" {
+			key, _, named := progressCall()
+			if !captured.invalid && !named && !request.validateTerminal && ev.Item.Type == "function_call" && ev.Item.Name != "" {
 				emit(StreamChunk{ToolCallNamed: &ToolCall{ID: ev.Item.CallID, Name: ev.Item.Name}})
 			}
-			delete(streamingCalls, ev.Item.ID)
+			delete(streamingCalls, key)
 			switch ev.Item.Type {
 			case "image_generation_call":
 				emitted = true
@@ -361,7 +541,7 @@ func consumeResponsesStream(stream *ssestream.Stream[responses.ResponseStreamEve
 		case "response.completed":
 			terminal = ev.Type
 			if request.terminal != nil {
-				request.terminal(ev.Response.RawJSON())
+				request.terminal(captured.terminalRaw)
 			}
 			usage(ev.Response.Usage)
 			serviceTier = string(ev.Response.ServiceTier)
@@ -371,11 +551,11 @@ func consumeResponsesStream(stream *ssestream.Stream[responses.ResponseStreamEve
 			// instead of passing the answer off as an end_turn.
 			terminal = ev.Type
 			if request.terminal != nil {
-				request.terminal(ev.Response.RawJSON())
+				request.terminal(captured.terminalRaw)
 			}
 			usage(ev.Response.Usage)
 			serviceTier = string(ev.Response.ServiceTier)
-			switch reason := ev.Response.IncompleteDetails.Reason; reason {
+			switch reason := captured.incompleteReason; reason {
 			case "max_output_tokens":
 				stopReason = "max_tokens"
 			case "content_filter":
@@ -427,6 +607,9 @@ func consumeResponsesStream(stream *ssestream.Stream[responses.ResponseStreamEve
 		return partialWithImages(), wrapped
 	}
 
+	if captured.invalid && terminal != "" {
+		return partialWithoutTools(), &responsesProtocolError{label: label}
+	}
 	if terminal == "" || incompleteReason != "" {
 		// Cut before a terminal event, or ended for a reason nothing maps.
 		// Mirror the other providers: keep the delivered text and reasoning
@@ -441,6 +624,7 @@ func consumeResponsesStream(stream *ssestream.Stream[responses.ResponseStreamEve
 		return partialWithoutTools(), streamErr
 	}
 
+	fullContent, reasoning := contentBuf.String(), reasoningBuf.String()
 	var replayItems []json.RawMessage
 	var cutCall *ToolCall
 	// Legacy gateways may stream text without repeating it in output. Validate
@@ -453,8 +637,13 @@ func consumeResponsesStream(stream *ssestream.Stream[responses.ResponseStreamEve
 		output, items, ok := captured.reconcile(text, summary, stopReason)
 		if !request.validateTerminal {
 			output.text, output.reasoning = fullContent, reasoning
-			if len(output.calls) > len(captured.legacyCalls) {
-				ok = false
+			for _, call := range output.calls {
+				// Reconciliation checks the status and arguments of any matching
+				// done item. Legacy gateways also require one for every call.
+				if _, done := captured.provisionalCalls[replayFieldDigest(call.ID)]; !done {
+					ok = false
+					break
+				}
 			}
 		}
 		if !ok {
@@ -475,6 +664,13 @@ func consumeResponsesStream(stream *ssestream.Stream[responses.ResponseStreamEve
 		if output.replayable {
 			replayItems = items
 		}
+	} else if captured.output != "" {
+		// Legacy routes still return their streamed prose, but an invalid
+		// terminal array must not authorize carrying opaque reasoning forward.
+		items, ok := captured.items()
+		if _, valid := parseObservedOutput(items, stopReason, true, &captured, nil); !ok || !valid {
+			return partialWithoutTools(), &responsesProtocolError{label: label}
+		}
 	}
 
 	if stopReason == "" {
@@ -494,8 +690,23 @@ func consumeResponsesStream(stream *ssestream.Stream[responses.ResponseStreamEve
 		CachedInputTokens:  cachedInputTokens,
 		ReasoningTokens:    reasoningTokens,
 	}
+	response.ResponsesProjection = ResponsesProjection{data: request.projection.data, accepted: request.projection.Valid() && terminal == "response.completed" && !transformed}
 	if terminal == "response.completed" {
-		response.ResponsesReplay = request.seal(replayItems, response)
+		if !transformed {
+			response.ResponsesReplay = request.seal(replayItems, response)
+		}
+		if response.ResponsesReplay == nil && request.captureOmitted != nil {
+			switch {
+			case transformed:
+				request.captureOmitted("input_transformed")
+			case request.skipCapture:
+				request.captureOmitted("transient_input")
+			case !request.active():
+				request.captureOmitted("prefix_unavailable")
+			default:
+				request.captureOmitted("output_not_replayable")
+			}
+		}
 	}
 	return response, nil
 }

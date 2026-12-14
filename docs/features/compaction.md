@@ -32,6 +32,10 @@ The agent compares context usage with the session model's window. After a model 
 
 Changing the default threshold does not change `max_tokens` for existing models. If the provider counts the prompt and the requested answer against one window, leave room for both. For example, with a 200,000-token window and `max_tokens: 40000`, set `compaction.threshold_percent: 80` to keep the previous margin. At 95%, only 10,000 tokens remain for the answer.
 
+For Responses with `lossless_replay: true` and `dynamic_instructions: false`, the trigger estimates the next projected request instead. It counts every item that occupies the window, including cached input, replayed reasoning and runtime updates. If replay does not apply, it counts the canonical fallback instead of both representations. Provider-reported usage remains a separate measurement.
+
+In a fallback chain, Coddy checks each attempted model against its own context window before sending the request. A Chat Completions attempt uses the ordinary estimate and can use a previous input count from that same model. An append-only Responses attempt uses its own projected input. If the threshold triggers a fold, Coddy rebuilds the request and resumes at that model without trying the earlier models again. The same step does not trigger a second threshold fold. This applies to lists such as `memory.fallback_models`, not to the choice of summarizer in `compaction.fallback_models`.
+
 ### The context window
 
 The compaction trigger, `usage_update` in the console, and `GET /v1/models` for the web context ring use the same order to choose a context window:
@@ -133,6 +137,8 @@ The project rules a tool result or a message carried are not summarised: a rule 
 ### The summariser reads the conversation, not a copy of it
 
 When the summariser is the session's own model, which is the default, Coddy builds the request from the turn's conversation up to the compaction boundary, with the turn's system message, tool definitions and provider parameters. It appends the summary brief as a request-only message, so the brief never reaches the transcript. The provider can reuse the matching prefix if it is still cached.
+
+In that Responses mode, Coddy checks the authenticated scope, request options and ordered prefix before sending a cached fold. If it cannot prove the match, it uses the flattened fold. The next main request carries a fresh runtime checkpoint if the fold broke the replay chain. Prompt suggestions also require a matching prefix and are skipped if it cannot be reproduced.
 
 For Codex, the cached-prefix request keeps the turn's `session_id` when the route, credential file, ChatGPT workspace and identified user stay the same, even if the provider is rebuilt. If the token does not identify a user or the ChatGPT workspace in the token does not match the workspace recorded for the account, the ID is not shared across provider instances. The derived ID has the shape of a UUIDv4. A flattened-transcript request uses a separate ID.
 

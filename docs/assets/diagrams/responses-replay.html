@@ -14,19 +14,20 @@
     <div class="cols">
       <section class="panel stack">
         <h2>1. Build the request</h2>
-        <div class="box green" id="prefix">Stable input<small>Developer prompt, projected history and tools</small></div>
-        <div class="box blue">Dynamic instructions<small>Current Coddy state, outside the cacheable prefix</small></div>
+        <div class="box green" id="prefix">Stable input<small>Standing prompt, projected history and tools</small></div>
+        <div class="box blue">Dynamic instructions<small>Current state in <code>instructions</code>, outside the cacheable prefix</small></div>
+        <div class="box blue">Fixed instructions + lossless replay<small>A user item after history contains only the runtime groups that changed</small></div>
         <p class="note">Free-form extension, hook and browser text keeps user authority.</p>
       </section>
       <section class="panel stack">
         <h2>2. Store the completed answer</h2>
         <div class="box green" id="row">Assistant row<small>Text and calls for the transcript and tool loop</small></div>
-        <div class="box blue">Private replay metadata<small>Commentary → reasoning → reasoning → call</small></div>
-        <p class="note">Original items stay with the row, in provider order.</p>
+        <div class="box blue">Private replay metadata<small>Optional runtime item → original commentary, reasoning and calls</small></div>
+        <p class="note">Original items stay outside the public transcript. Over the replay budget or after an input transformation, keep the valid answer without replay metadata.</p>
       </section>
       <section class="panel stack">
         <h2>3. Check before replay</h2>
-        <div class="box green" id="match">Scope, prefix and row match<small>Send the original items once as input</small></div>
+        <div class="box green" id="match">Scope, prefix and row match<small>Fixed runtime binds the loaded hook policy. Send historical runtime and original output.</small></div>
         <div class="box amber">No match<small>Send the current projected history instead</small></div>
         <p class="note">Only newly returned calls can execute.</p>
       </section>

@@ -775,6 +775,9 @@ export const messagesRu: Record<string, string> = {
   "settings.search.more.other": "Ещё {count} совпадения, уточните запрос",
 
   "settings.array.add": "Добавить",
+  "settings.inheritableBoolean.inherit": "Наследовать",
+  "settings.inheritableBoolean.on": "Вкл.",
+  "settings.inheritableBoolean.off": "Выкл.",
   "settings.array.removeTitle": "Удалить",
   "settings.array.removeAria": "Удалить",
   "settings.array.removeRowAria": "Удалить {name}",
@@ -943,6 +946,21 @@ export const messagesRu: Record<string, string> = {
 
   "settings.schema.models.desc":
     "Именованные записи моделей, которые агент и UI могут выбирать; id ссылаются на префиксы провайдеров.",
+  "settings.schema.models.responses.label": "Responses API",
+  "settings.schema.models.responses.desc":
+    "Дополнительные настройки модели для Responses API.",
+  "settings.schema.models.responses.use_api.label":
+    "Использовать Responses API",
+  "settings.schema.models.responses.use_api.desc":
+    "Для провайдера типа openai отправляет запросы этой модели в Responses вместо Chat Completions.",
+  "settings.schema.models.responses.dynamic_instructions.label":
+    "Динамические инструкции",
+  "settings.schema.models.responses.dynamic_instructions.desc":
+    "Управляет поддержкой инструкций для отдельных запросов. «Наследовать» оставляет значение по умолчанию для модели и эндпоинта.",
+  "settings.schema.models.responses.lossless_replay.label":
+    "Воспроизведение без потерь",
+  "settings.schema.models.responses.lossless_replay.desc":
+    "Управляет поддержкой воспроизведения элементов Responses в исходном порядке. «Наследовать» оставляет значение по умолчанию для модели и эндпоинта.",
   "settings.schema.models.model.label": "Идентификатор модели",
   "settings.schema.models.model.desc":
     "Логический идентификатор вида provider/api-model-id; префикс должен совпадать с именем провайдера.",
@@ -2104,8 +2122,9 @@ export const messagesRu: Record<string, string> = {
   "sessions.filter.status.exclude": "Активные",
   "sessions.filter.status.only": "В архиве",
   "sessions.filter.status.all": "Все",
-  "sessions.filter.project": "Проект",
-  "sessions.filter.project.project": "Текущий проект",
+  "sessions.filter.project": "Проекты",
+  "sessions.filter.project.selected": "Выбранный проект",
+  "sessions.filter.projectsFailed": "Не удалось загрузить сохранённые проекты.",
   "sessions.filter.project.all": "Все проекты",
   "sessions.filter.groupBy": "Группировать по",
   "sessions.filter.sortBy": "Сортировать по",
@@ -2122,6 +2141,8 @@ export const messagesRu: Record<string, string> = {
   "sessions.group.none": "Без группировки",
   "sessions.group.time": "Дате",
   "sessions.group.workspace": "Папке",
+  "sessions.group.project": "Проектам",
+  "sessions.group.noProject": "Без проекта",
   "sessions.group.tag": "Тегу",
   "sessions.group.newChatHere": "Новый чат в папке {folder}",
   "sessions.group.today": "Сегодня",
@@ -2475,9 +2496,9 @@ export const messagesRu: Record<string, string> = {
   "composer.folderModal.noDrives": "Диски не найдены",
   "composer.folderModal.cannotList": "Не удалось прочитать {path}",
   "composer.folderModal.newFolder": "Новая папка",
+  "composer.folderModal.newFolderIn": "Новая папка в {path}",
   "composer.folderModal.newFolderPlaceholder": "Имя папки",
   "composer.folderModal.newFolderCreate": "Создать папку",
-  "composer.folderModal.newFolderCancel": "Отменить создание папки",
   "composer.folderModal.folderExists": "Папка {name} уже существует",
   "composer.folderModal.cannotCreate": "Не удалось создать {name}",
   "composer.folderModal.cancel": "Отмена",
@@ -2641,6 +2662,46 @@ export const messagesRu: Record<string, string> = {
     "Файл будет удалён из рабочей папки. Если он уже был в git, в правках появится удаление. Это нельзя отменить.",
   "changes.deleteYes": "Удалить файл",
   "changes.deleteFailed": "Не удалось удалить файл: {message}",
+  "workspaceGroup.title": "Проект",
+  "workspaceGroup.pick": "Проект",
+  "workspaceGroup.name": "Название проекта",
+  "workspaceGroup.description": "Описание (необязательно)",
+  "workspaceGroup.advanced": "Расширенные настройки",
+  "workspaceGroup.noDependencies":
+    "Добавьте ещё одну папку, чтобы выбрать зависимости.",
+  "workspaceGroup.dependsOn": "Зависит от",
+  "workspaceGroup.access": "Доступ к папке",
+  "workspaceGroup.access.instructions": "Только инструкции",
+  "workspaceGroup.access.workspace": "Файлы и делегирование",
+  "workspaceGroup.access.read_only": "Сессия только для чтения",
+  "workspaceGroup.instructions": "Загрузка инструкций",
+  "workspaceGroup.instructions.on_demand": "По запросу",
+  "workspaceGroup.instructions.startup": "При запуске",
+  "workspaceGroup.instructions.off": "Не загружать",
+  "workspaceGroup.warning.read_only":
+    "Во всей сессии доступны только инструменты чтения. Агент не сможет править файлы, запускать команды оболочки или делегировать задачи.",
+  "workspaceGroup.branch": "Ветка Git для worktree (необязательно)",
+  "workspaceGroup.mcpTools":
+    "Инструменты MCP для делегирования (необязательно)",
+  "workspaceGroup.mcpToolsHint":
+    "Разделяйте полные имена (server__tool) запятыми. Инструменты доступны только субагентам этого проекта после подтверждения доверия.",
+  "workspaceGroup.mcpToolsInvalid":
+    "Укажите полные имена в формате server__tool через запятую.",
+  "workspaceGroup.addFolder": "Добавить папку",
+  "workspaceGroup.removeFolder": "Убрать {name}",
+  "workspaceGroup.invalidNames":
+    "Укажите название проекта и добавьте хотя бы одну папку.",
+  "workspaceGroup.duplicatePath": "Эта папка уже в проекте.",
+  "workspaceGroup.use": "Использовать проект",
+  "workspaceGroup.clear": "Продолжить без проекта",
+  "workspaceGroup.load": "Загрузить сохранённый проект",
+  "workspaceGroup.save": "Сохранить проект",
+  "workspaceGroup.forget": "Удалить сохранённый проект",
+  "workspaceGroup.noSaved": "Для этой папки нет сохранённого проекта.",
+  "workspaceGroup.saved": "Проект сохранён для этой папки.",
+  "workspaceGroup.forgotten": "Сохранённый проект удалён.",
+  "workspaceGroup.storageError":
+    "Не удалось получить доступ к сохранённому проекту.",
   "workspaceBar.label": "Где работает этот чат",
   "workspaceBar.branchTitle": "Ветка {branch}",
   "workspaceBar.worktreeTitle": "Worktree {path} на ветке {branch}",

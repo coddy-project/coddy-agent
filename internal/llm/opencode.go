@@ -353,6 +353,9 @@ func (p *opencodeResponsesProvider) Complete(ctx context.Context, messages []Mes
 }
 
 func (p *opencodeResponsesProvider) Stream(ctx context.Context, messages []Message, tools []ToolDefinition, onChunk func(StreamChunk)) (*Response, error) {
+	if a := responsesAuxiliaryFrom(ctx); a != nil && !matchesResponsesProjectionRoute(p, a.proof) {
+		return nil, ErrResponsesAuxiliaryIncompatible
+	}
 	scope := ""
 	if p.credentials != nil {
 		credential, err := p.credentials.credential(ctx)
@@ -362,18 +365,10 @@ func (p *opencodeResponsesProvider) Stream(ctx context.Context, messages []Messa
 		scope = responsesScope(p.scopeBase, credential.key, credential.org)
 		ctx = context.WithValue(ctx, opencodeCredentialKey{}, credential)
 	}
-	opts := p.capabilities.options("")
-	if p.sessionScoped {
-		opts.scope = scope
+	params, replay := p.buildRequest(ctx, messages, tools, scope)
+	if err := replay.beforeDispatch(ctx); err != nil {
+		return nil, err
 	}
-	opts.configure = func(params *responses.ResponseNewParams) {
-		if p.maxTokens > 0 {
-			params.MaxOutputTokens = openai.Int(int64(p.maxTokens))
-		}
-	}
-	params, replay := buildResponsesRequest(p.model, opencodeResponsesEffort(p.reasoningEffort), func(signature string) []json.RawMessage {
-		return p.decodeReasoningItems(signature, scope)
-	}, messages, tools, opts)
 	if replay.opaqueInput {
 		ctx = context.WithValue(ctx, responsesOpaqueRequest{}, true)
 	}
@@ -389,6 +384,21 @@ func (p *opencodeResponsesProvider) Stream(ctx context.Context, messages []Messa
 		streamErr = redactResponsesError(streamErr)
 	}
 	return response, withToolSchemaRequest(streamErr, params, false)
+}
+
+func (p *opencodeResponsesProvider) buildRequest(ctx context.Context, messages []Message, tools []ToolDefinition, scope string) (responses.ResponseNewParams, responsesReplayRequest) {
+	opts := p.capabilities.options("")
+	if p.sessionScoped {
+		opts.scope = scope
+	}
+	opts.configure = func(params *responses.ResponseNewParams) {
+		if p.maxTokens > 0 {
+			params.MaxOutputTokens = openai.Int(int64(p.maxTokens))
+		}
+	}
+	return buildResponsesRequest(p.model, opencodeResponsesEffort(p.reasoningEffort), func(signature string) []json.RawMessage {
+		return p.decodeReasoningItems(signature, scope)
+	}, messages, tools, opts.withProjection(ctx, responsesProjectionRoute(p)))
 }
 
 // opencodeReasoningEffort maps a coddy reasoning level onto one the gateway

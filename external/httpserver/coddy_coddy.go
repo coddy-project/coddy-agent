@@ -67,6 +67,10 @@ func (s *Server) registerCoddyRoutes() {
 	s.mux.HandleFunc("GET /coddy/info", s.coddyInfoGet)
 	s.mux.HandleFunc("GET /coddy/workspace/files", s.coddyWorkspaceFilesGet)
 	s.mux.HandleFunc("GET /coddy/workspace/context", s.coddyWorkspaceContextGet)
+	s.mux.HandleFunc("GET /coddy/workspace/group", s.coddyWorkspaceGroup)
+	s.mux.HandleFunc("GET /coddy/workspace/groups", s.coddyWorkspaceGroups)
+	s.mux.HandleFunc("PUT /coddy/workspace/group", s.coddyWorkspaceGroup)
+	s.mux.HandleFunc("DELETE /coddy/workspace/group", s.coddyWorkspaceGroup)
 	s.mux.HandleFunc("POST /coddy/workspace/fetch", s.coddyWorkspaceFetchPost)
 	s.mux.HandleFunc("POST /coddy/workspace/branches", s.coddyWorkspaceBranchesPost)
 	s.mux.HandleFunc("GET /coddy/workspace/graph", s.coddyWorkspaceGraphGet)
@@ -1114,6 +1118,10 @@ func (s *Server) coddySessionsList(w http.ResponseWriter, r *http.Request) {
 		}
 		if row.Title != "" {
 			ent["title"] = row.Title
+		}
+		if row.WorkspaceGroupName != "" && row.WorkspaceGroupID != "" {
+			ent["workspaceGroupName"] = row.WorkspaceGroupName
+			ent["workspaceGroupId"] = row.WorkspaceGroupID
 		}
 		if row.UpdatedAt != "" {
 			ent["updatedAt"] = row.UpdatedAt

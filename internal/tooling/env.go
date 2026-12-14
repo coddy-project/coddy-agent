@@ -126,7 +126,8 @@ type Env struct {
 	// LoadSkillBody returns a loaded skill's full instruction body by its command
 	// name, plus the list of available command names, backing the model-driven
 	// load_skill tool. Optional; nil when skills auto-discovery is disabled.
-	LoadSkillBody func(name string) (body string, available []string, found bool)
+	LoadSkillBody    func(name string) (body string, available []string, found bool)
+	LoadProjectSkill func(project, name string) (string, error)
 
 	// ConfigPath is the active Coddy YAML file exposed to the config_* tool family.
 	ConfigPath string
@@ -157,6 +158,12 @@ type Env struct {
 	// Peer hooks are bound to the calling child by the runtime, not model input.
 	SubagentPeers   func() (string, error)
 	SubagentMessage func(ctx context.Context, target, text string, files []string) error
+
+	// RunEvals runs a program against the tools allowed on this turn.
+	RunEvals func(context.Context, string, int) (string, error)
+
+	// EvalScript restricts file operations inside a bounded tool script.
+	EvalScript bool
 
 	// CompactSession folds the older history into a summary for the
 	// compact_context tool, the same work /compact does. Wired by the agent
@@ -335,6 +342,8 @@ const ModelChoiceRule = "only when the user asked for it"
 type SpawnRequest struct {
 	// Agent is the definition name.
 	Agent string
+	// Project selects an attached workspace folder by name, never a path.
+	Project string
 	// Model and Reasoning pick the child's model and reasoning level; empty
 	// follows the definition, then the parent's model.
 	Model     string

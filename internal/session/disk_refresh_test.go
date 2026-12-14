@@ -132,6 +132,51 @@ func TestTurnRereadsASessionAnotherProcessChanged(t *testing.T) {
 	}
 }
 
+func TestTurnDetectsReplacedMetaWithSameSizeAndTime(t *testing.T) {
+	p := newTwoProcesses(t)
+	id := p.startShared(t)
+	path := filepath.Join(p.root, id, "session.json")
+	before, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Simulate a second atomic save within one filesystem clock tick.
+	updated := strings.Replace(string(data), `"mode": "agent"`, `"mode": "plan" `, 1)
+	if updated == string(data) {
+		t.Fatal("missing initial agent mode")
+	}
+	tmp := path + ".new"
+	if err := os.WriteFile(tmp, []byte(updated), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(tmp, before.ModTime(), before.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		t.Fatal(err)
+	}
+	after, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if before.Size() != after.Size() || !before.ModTime().Equal(after.ModTime()) {
+		t.Fatal("replacement must preserve metadata size and modification time")
+	}
+	live := p.b.SessionByID(id)
+	unlock, err := p.b.AcquireComposerTurnLock(id, live)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unlock()
+	if got := live.GetMode(); got != "plan" {
+		t.Fatalf("mode after metadata replacement = %q, want plan", got)
+	}
+}
+
 func TestTurnRefreshesHTTPWakeProfileDespiteAnUnrelatedSave(t *testing.T) {
 	p := newTwoProcesses(t)
 	id := p.startShared(t)

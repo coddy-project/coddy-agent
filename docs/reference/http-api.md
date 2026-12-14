@@ -1,5 +1,9 @@
 # OpenAI-compatible HTTP API
 
+For [workspace groups](../features/workspace-groups.md), `GET /coddy/workspace/group?path=<cwd>` returns the saved group or `{"folders":[]}`; `PUT` at the same URL saves a Group body and `DELETE` forgets it. Before the first prompt, `POST /coddy/sessions/{id}/workspace` with `{"group": Group}` applies a group to a root session. Send it separately from path and branch changes. `GET /coddy/workspace/context` can include the group of an existing session.
+
+`GET /coddy/workspace/groups` lists saved projects as `{"groups":[{"id":"…","name":"…"}]}` without folder paths. In `GET /coddy/sessions`, only chats started with a workspace group have `workspaceGroupId` and `workspaceGroupName`. History matches chats by project ID, not by folder path.
+
 The HTTP surface ships only when the binary is built with **`go build -tags=http`** (`make build TAGS=http`). It exposes OpenAI-shaped routes plus **`/coddy/*`** helpers, backed by the same session manager and ReAct agent as **`coddy acp`**.
 
 It is not a command of its own. **`coddy serve`** runs it whenever **`httpserver.enable`** is true, which it is unless the file says otherwise, alongside every other subsystem the configuration enables - the Telegram gateway, the swarm relay, the cron scheduler. They share one session manager, so a conversation a bot started is a session this API lists, streams and can continue.

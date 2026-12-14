@@ -74,7 +74,7 @@ func (c *Config) FindProvider(name string) *ProviderConfig {
 // alsoRow counts a row the settings form holds but has not saved yet, or a
 // saved row it is switching to providerType. "" means no row may use it.
 func (c *Config) CLILoginRow(providerType, alsoRow string) string {
-	if providerType != "codex" && providerType != "devin" && providerType != "kimi" {
+	if providerType != "codex" && providerType != "devin" && providerType != "kimi" && providerType != "grok" {
 		return ""
 	}
 	seen := map[string]bool{}

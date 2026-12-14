@@ -9,6 +9,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -61,11 +62,14 @@ type ToolFile struct {
 // the text of embedded resources under a line naming them and every resource
 // link, in their order, with a note in place of every block left out; the
 // pictures (image blocks and embedded resources of an image type) and the
-// files come apart.
+// files come apart. StructuredContent is the result's structuredContent
+// verbatim, empty when it carried none (or JSON null) - the field a caller
+// that wants the call's value rather than its text, a nested eval, reads.
 type ToolResult struct {
-	Text   string
-	Images []ToolImage
-	Files  []ToolFile
+	Text              string
+	Images            []ToolImage
+	Files             []ToolFile
+	StructuredContent json.RawMessage
 }
 
 // maxToolImages and maxToolImagesBytes are the most pictures, and the most
@@ -78,6 +82,22 @@ const (
 	maxToolImagesBytes = 20 << 20
 	maxToolFiles       = 20
 )
+
+// transportMaxMessage bounds one JSON-RPC message on the wire, on every
+// transport: a line of stdio output, one event of an event stream, one
+// streamable HTTP response body. A kept result marshals to ~27 MiB (20 MiB
+// of pictures once base64 encoded), but the wire may legitimately carry
+// blocks that overshoot the decode budget - a 15 MiB picture beside a
+// 15 MiB audio is ~40 MiB - so the bound sits well above that, refusing
+// only what no call could still decode.
+const transportMaxMessage = 64 << 20
+
+// evalMaxToolResultBytes bounds the raw tools/call result a nested eval
+// accepts (Client.CallEvalToolResult): evals take the text and the
+// structuredContent, never the pictures, so the wire payload is capped
+// far under transportMaxMessage and an oversize result is refused before
+// it is decoded.
+const evalMaxToolResultBytes = 4 << 20
 
 // transport delivers JSON-RPC messages to and from an MCP server. Send ships
 // one client->server message; Messages streams server->client messages.
@@ -279,6 +299,25 @@ func (c *Client) CallToolResult(ctx context.Context, toolName, argsJSON string) 
 	return c.conn.callTool(ctx, toolName, argsJSON)
 }
 
+// CallEvalToolResult is CallToolResult for a nested eval: it refuses a
+// tools/call result whose wire payload is over evalMaxToolResultBytes
+// before decoding it, where CallToolResult takes whatever the transport
+// bound let through (a picture-heavy call runs to ~27 MiB).
+func (c *Client) CallEvalToolResult(ctx context.Context, toolName, argsJSON string) (ToolResult, error) {
+	if c.closed.Load() {
+		return ToolResult{}, fmt.Errorf("mcp %s: client closed", c.name)
+	}
+	result, err := c.conn.callToolRaw(ctx, toolName, argsJSON)
+	if err != nil {
+		return ToolResult{}, err
+	}
+	if len(result) > evalMaxToolResultBytes {
+		return ToolResult{}, fmt.Errorf("mcp %s: tool %s: a %d-byte result is over the %d MiB eval limit",
+			c.name, toolName, len(result), evalMaxToolResultBytes>>20)
+	}
+	return decodeToolResult(result)
+}
+
 // Close lets the server go: a client that owns its connection ends it, a
 // pool lease is given back. Closing twice is a no-op.
 func (c *Client) Close() error {
@@ -297,24 +336,33 @@ func (c *Client) Close() error {
 // callTool invokes a tool over the connection and returns what its result
 // carries: text, pictures, embedded resources, resource links and audio.
 func (c *conn) callTool(ctx context.Context, toolName, argsJSON string) (ToolResult, error) {
-	// The arguments go to the server as the JSON the model wrote, checked
-	// rather than decoded into an arbitrary value.
-	var args json.RawMessage
-	if argsJSON != "" {
-		if !json.Valid([]byte(argsJSON)) {
-			return ToolResult{}, fmt.Errorf("mcp callTool parse args: invalid JSON")
-		}
-		args = json.RawMessage(argsJSON)
-	}
-
-	result, err := c.call(ctx, "tools/call", map[string]interface{}{
-		"name":      toolName,
-		"arguments": args,
-	})
+	result, err := c.callToolRaw(ctx, toolName, argsJSON)
 	if err != nil {
 		return ToolResult{}, err
 	}
+	return decodeToolResult(result)
+}
 
+// callToolRaw invokes a tool and answers with its raw result; the arguments
+// go to the server as the JSON the model wrote, checked rather than decoded
+// into an arbitrary value.
+func (c *conn) callToolRaw(ctx context.Context, toolName, argsJSON string) (json.RawMessage, error) {
+	var args json.RawMessage
+	if argsJSON != "" {
+		if !json.Valid([]byte(argsJSON)) {
+			return nil, fmt.Errorf("mcp callTool parse args: invalid JSON")
+		}
+		args = json.RawMessage(argsJSON)
+	}
+	return c.call(ctx, "tools/call", map[string]interface{}{
+		"name":      toolName,
+		"arguments": args,
+	})
+}
+
+// decodeToolResult flattens a raw tools/call result: text, pictures,
+// embedded resources, resource links and audio.
+func decodeToolResult(result json.RawMessage) (ToolResult, error) {
 	// Parse MCP tool result.
 	var resp struct {
 		Content []struct {
@@ -329,7 +377,8 @@ func (c *conn) callTool(ctx context.Context, toolName, argsJSON string) (ToolRes
 			Description json.RawMessage `json:"description"`
 			Size        json.RawMessage `json:"size"`
 		} `json:"content"`
-		IsError bool `json:"isError"`
+		IsError           bool            `json:"isError"`
+		StructuredContent json.RawMessage `json:"structuredContent"`
 	}
 	if err := json.Unmarshal(result, &resp); err != nil {
 		return ToolResult{Text: string(result)}, nil
@@ -337,6 +386,9 @@ func (c *conn) callTool(ctx context.Context, toolName, argsJSON string) (ToolRes
 
 	var parts []string
 	out := ToolResult{}
+	if sc := resp.StructuredContent; len(sc) > 0 && string(sc) != "null" {
+		out.StructuredContent = sc
+	}
 	binary, images, audios, resources := 0, 0, 0, 0
 	// decode reads the base64 of a block within what one call keeps, or says
 	// why it does not.
@@ -502,7 +554,6 @@ func uriBaseName(uri string) string {
 func (c *conn) close() error {
 	c.closeOnce.Do(func() {
 		close(c.done)
-		c.markGone()
 		c.failPending(fmt.Errorf("mcp %s: connection closed", c.name))
 		if c.tr != nil {
 			c.closeErr = c.tr.Close()
@@ -585,18 +636,18 @@ func (c *conn) fetchTools(ctx context.Context) ([]ToolInfo, error) {
 }
 
 func (c *conn) call(ctx context.Context, method string, params interface{}) (json.RawMessage, error) {
+	c.mu.Lock()
 	// A connection that ended answers nothing: fail at once rather than
 	// sending into it and waiting for the caller's context.
 	select {
 	case <-c.gone:
+		c.mu.Unlock()
 		return nil, fmt.Errorf("mcp %s: connection closed", c.name)
 	default:
 	}
 
 	id := c.nextID.Add(1)
 	ch := make(chan rpcResult, 1)
-
-	c.mu.Lock()
 	c.pending[float64(id)] = ch
 	c.mu.Unlock()
 
@@ -672,14 +723,19 @@ func (c *conn) readLoop() {
 		case data, ok := <-msgs:
 			if !ok {
 				// Transport died: fail every waiter instead of letting calls
-				// hang until their ctx expires.
-				c.markGone()
-				c.failPending(fmt.Errorf("mcp %s: connection closed", c.name))
+				// hang until their ctx expires. A transport that knows why
+				// its stream ended (Err) names the cause.
+				err := transportErr(c.tr)
+				if err == nil {
+					err = fmt.Errorf("mcp %s: connection closed", c.name)
+				} else {
+					err = fmt.Errorf("mcp %s: %w", c.name, err)
+				}
+				c.failPending(err)
 				return
 			}
 			c.dispatch(data)
 		case <-lost:
-			c.markGone()
 			c.failPending(fmt.Errorf("mcp %s: the server no longer knows this session", c.name))
 			return
 		case <-c.done:
@@ -699,6 +755,20 @@ func (c *conn) failPending(err error) {
 		}
 		delete(c.pending, id)
 	}
+	// Wake callers only after their channels carry the transport error.
+	// Otherwise call can observe gone first and lose the specific cause.
+	c.markGone()
+}
+
+// transportErr reports the fatal error a transport ended its message
+// stream on, when it keeps one (a stdio output line or an event stream
+// over transportMaxMessage, a stream that broke); nil when the stream just
+// ended with the server.
+func transportErr(tr transport) error {
+	if t, ok := tr.(interface{ Err() error }); ok {
+		return t.Err()
+	}
+	return nil
 }
 
 func (c *conn) messagesOrNil() <-chan []byte {
@@ -788,13 +858,14 @@ type stdioTransport struct {
 	log   *slog.Logger
 	cmd   *exec.Cmd
 	stdin io.WriteCloser
-	// writeMu keeps one message whole on stdin while sessions sharing the
+	// writeSlot keeps one message whole on stdin while sessions sharing the
 	// server send side by side (os.File serializes writes as well; the
-	// transport does not lean on that). Close does not take it: closing the
-	// pipe is what wakes a write stuck on a server that stopped reading.
-	writeMu sync.Mutex
-	msgs    chan []byte
-	done    chan struct{}
+	// transport does not lean on that): it is held for as long as one Write
+	// runs. Close does not take it: closing the pipe is what wakes a write
+	// stuck on a server that stopped reading.
+	writeSlot chan struct{}
+	msgs      chan []byte
+	done      chan struct{}
 	// exited is closed once the server process has been waited for, stopped
 	// once Close has finished with its process group.
 	exited    chan struct{}
@@ -808,6 +879,11 @@ type stdioTransport struct {
 	// whatever of its tree is left (platform.KillTreeOnClose); a no-op
 	// elsewhere.
 	closeJob func()
+	// readErr is the fatal error the read loop ended on - a line over
+	// transportMaxMessage, a read failure - recorded before msgs closes so
+	// the calls it was answering report the cause. A stream ended by Close
+	// leaves it nil.
+	readErr error
 }
 
 // newStdioTransport starts the subprocess on a transport-owned lifetime: the
@@ -849,6 +925,7 @@ func newStdioTransport(_ context.Context, name, command string, args []string, e
 		stdin:     stdin,
 		msgs:      make(chan []byte, 16),
 		done:      make(chan struct{}),
+		writeSlot: make(chan struct{}, 1),
 		exited:    make(chan struct{}),
 		stopped:   make(chan struct{}),
 		exitGrace: stdioExitGrace,
@@ -856,40 +933,84 @@ func newStdioTransport(_ context.Context, name, command string, args []string, e
 		closeJob:  closeJob,
 	}
 	go func() {
-		defer close(t.msgs)
 		// Reap the subprocess once its stdout closes so it never lingers as
-		// a zombie (probes and session teardown both end up here).
+		// a zombie (probes and session teardown both end up here). msgs
+		// closes first: a server wedged mid-write must not keep the calls
+		// it was answering waiting on the reap.
 		defer func() {
 			_ = cmd.Wait()
 			close(t.exited)
 		}()
-		reader := bufio.NewReader(stdout)
-		for {
-			line, err := reader.ReadBytes('\n')
-			if err != nil {
-				if err != io.EOF {
-					log.Error("mcp read error", "server", name, "error", err)
-				}
-				return
-			}
+		defer close(t.msgs)
+		// One line is one JSON-RPC message, bounded by transportMaxMessage:
+		// a result bigger than the pictures a call can carry (and the eval
+		// bound) is refused here rather than read without end.
+		scanner := bufio.NewScanner(stdout)
+		scanner.Buffer(make([]byte, 0, 64*1024), transportMaxMessage)
+		for scanner.Scan() {
+			// The scanner hands its buffer out: every message takes a copy.
+			line := append([]byte(nil), scanner.Bytes()...)
 			select {
 			case t.msgs <- line:
 			case <-t.done:
 				return
 			}
 		}
+		if err := scanner.Err(); err != nil {
+			if errors.Is(err, bufio.ErrTooLong) {
+				err = fmt.Errorf("a line of the server output is longer than %d MiB", transportMaxMessage>>20)
+			}
+			log.Error("mcp read error", "server", name, "error", err)
+			select {
+			case <-t.done:
+			default:
+				t.readErr = err
+			}
+		}
 	}()
 	return t, nil
 }
 
-func (t *stdioTransport) Send(_ context.Context, data []byte) error {
-	t.writeMu.Lock()
-	defer t.writeMu.Unlock()
-	_, err := t.stdin.Write(append(data, '\n'))
-	return err
+// Send writes one JSON-RPC message as a line, with at most one Write in
+// flight so messages never interleave on the pipe. A caller still waiting
+// for the writer slot leaves when its ctx ends, and the caller whose Write
+// is in flight leaves the same way: that Write, which a ctx cannot
+// interrupt, finishes in the background and frees the slot when it returns.
+// A server that stopped reading holds the slot for every caller until the
+// Write completes or Close closes the pipe, which is what wakes it.
+func (t *stdioTransport) Send(ctx context.Context, data []byte) error {
+	select {
+	case t.writeSlot <- struct{}{}:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	// The slot may be won by a caller whose ctx already ended (a select
+	// takes a ready arm at random): hand it back instead of dispatching a
+	// write nobody waits for.
+	if err := ctx.Err(); err != nil {
+		<-t.writeSlot
+		return err
+	}
+	res := make(chan error, 1)
+	go func() {
+		_, err := t.stdin.Write(append(data, '\n'))
+		res <- err
+		<-t.writeSlot
+	}()
+	select {
+	case err := <-res:
+		return err
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 func (t *stdioTransport) Messages() <-chan []byte { return t.msgs }
+
+// Err reports the error the read loop ended on - a line over
+// transportMaxMessage, a read failure - or nil when the stream ended with
+// the server, Close included.
+func (t *stdioTransport) Err() error { return t.readErr }
 
 // Close closes the server's stdin and returns; the rest of the shutdown
 // (stop) runs in the background, and Stopped says when it is over.

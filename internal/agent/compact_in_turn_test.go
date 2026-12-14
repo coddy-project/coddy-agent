@@ -1248,6 +1248,17 @@ func TestMaybeAutoCompactInTurnFoldFailsOpen(t *testing.T) {
 // budget is divided by the provider's scale, so the next request, as the
 // provider counts it, is under the trigger and the next step does not fold.
 func TestAutomaticInTurnFoldBudgetIsScaledByTheProvidersCount(t *testing.T) {
+	for _, fallback := range []bool{false, true} {
+		name := "primary"
+		if fallback {
+			name = "narrower fallback"
+		}
+		t.Run(name, func(t *testing.T) { checkAutomaticInTurnFoldScale(t, fallback) })
+	}
+}
+
+func checkAutomaticInTurnFoldScale(t *testing.T, fallback bool) {
+	t.Helper()
 	off := false
 	comp := config.Compaction{ResultEviction: config.ResultEviction{Enabled: &off}}
 	st := stateOf(t, fixtureTurn("Audit every module and report.", 8, 1, 3900))
@@ -1255,15 +1266,25 @@ func TestAutomaticInTurnFoldBudgetIsScaledByTheProvidersCount(t *testing.T) {
 	const window, overhead = 16000, 1500
 	conv := conversationTokens(windowOf(st), false)
 	ag, logs := windowAgent(t, st, comp, provider, window, overhead, conv)
+	model := st.EffectiveModelID(ag.cfg)
+	if fallback {
+		ag.cfg.Models[0].MaxContextTokens = window * 4
+		model = "fake/fallback"
+		ag.cfg.Models = append(ag.cfg.Models, config.ModelEntry{Model: model, MaxContextTokens: window})
+	}
+	compact := func() bool {
+		return ag.maybeAutoCompactRoute(t.Context(), model, routeContextTokens(st.GetLastContextBreakdown(), model))
+	}
 	// The provider counted the last request at two and a half of its tokens for
 	// each one Coddy estimated.
 	const scale = 2.5
-	b := st.GetLastContextBreakdown()
-	b.ProviderInputTokens, b.ProviderEstimateTokens = int(scale*float64(overhead+conv)), overhead+conv
-	st.SetLastContextBreakdown(b)
+	ag.recordRouteInputTokens(model, int(scale*float64(overhead+conv)), overhead+conv)
+	if fallback && ag.providerScaleFor(st.EffectiveModelID(ag.cfg)) != 1 {
+		t.Fatal("the primary inherited the fallback's token scale")
+	}
 	threshold := window * config.CompactionDefaultThresholdPercent / 100
 
-	if !ag.maybeAutoCompact(context.Background()) {
+	if !compact() {
 		t.Fatalf("the turn is over the threshold by the provider's count and must be folded:\n%s", logs)
 	}
 	// The next request as the provider will count it.
@@ -1278,10 +1299,8 @@ func TestAutomaticInTurnFoldBudgetIsScaledByTheProvidersCount(t *testing.T) {
 	// The provider's count of that smaller request comes back, and nothing new
 	// was added: the trigger has nothing to do.
 	after := ag.inTurnRequestTokens(1)
-	b = st.GetLastContextBreakdown()
-	b.ProviderInputTokens, b.ProviderEstimateTokens = int(scale*float64(after)), after
-	st.SetLastContextBreakdown(b)
-	if ag.maybeAutoCompact(context.Background()) {
+	ag.recordRouteInputTokens(model, int(scale*float64(after)), after)
+	if compact() {
 		t.Fatalf("the step after the fold folded again:\n%s", logs)
 	}
 	if len(provider.requests) != 1 {
@@ -1329,7 +1348,7 @@ func TestInTurnFoldSpentStopsFurtherAutomaticFoldsButNotTheRecovery(t *testing.T
 	}
 
 	// A refused request still compacts the turn: the guard is the trigger's.
-	if !ag.recoverFromContextOverflow(context.Background(), errRecoveryRefusal, 15000) {
+	if !ag.recoverFromContextOverflow(context.Background(), ag.state.EffectiveModelID(ag.cfg), errRecoveryRefusal, 15000) {
 		t.Fatalf("the recovery from a refused request did not run:\n%s", logs)
 	}
 	if len(provider.requests) != 2 {
