@@ -93,7 +93,10 @@ func (c *fallbackChain) Stream(ctx context.Context, messages []Message, tools []
 	}
 	var lastErr error
 	attempt, _ := ctx.Value(fallbackStreamAttemptKey{}).(fallbackStreamAttempt)
-	if attempt.prepare != nil {
+	if attempt.start < 0 || attempt.start >= len(c.candidates) {
+		return nil, errors.New("fallback stream: invalid candidate index")
+	}
+	if attempt.start != 0 || attempt.prepare != nil {
 		// The cursor and hook apply only to this chain, not its children.
 		ctx = context.WithValue(ctx, fallbackStreamAttemptKey{}, fallbackStreamAttempt{})
 	}

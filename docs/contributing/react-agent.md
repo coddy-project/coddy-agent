@@ -125,11 +125,16 @@ matching the fingerprint does not guarantee a cache hit on the provider.
 
 With fixed instructions, Coddy stores the new runtime item with the completed response in the private session bundle. If the prefix, assistant row and provider scope match, Coddy replays that item before the original response items. An omitted group is unchanged; an empty group clears its earlier state. Arbitrary temporary data is not kept in this history.
 
-The fixed-instructions replay scope includes the loaded, trusted execution hooks. A change to their
-known configuration starts a new chain. Coddy does not run hooks to compute the fingerprint or
-reuse their decisions: every new tool call still runs through the current execution checks. If
-the policy cannot be identified, or matching synchronous hooks could intercept every available
-reader for runtime details that are needed, Coddy falls back to the full runtime block.
+With fixed instructions, Coddy checks the loaded, trusted hooks for tool calls and subagent
+starts before continuing a replay chain. A change to their effective configuration starts a new
+chain. For project hooks, Coddy also checks the workspace scripts covered by the trust receipt.
+For user hooks, the fingerprint covers the loaded declaration. Editing a user hook script without
+changing its declaration does not start a new chain.
+
+Coddy does not run hooks to compute the fingerprint or reuse their decisions. It checks each new
+tool call against the current execution rules. Coddy sends the full runtime block if it cannot
+identify the hook policy or if synchronous hooks could intercept every available tool that reads
+the required runtime data.
 
 A **rule a tool call activates** - a glob rule whose pattern matches a file the call reads or writes,
 the nested **`AGENTS.md`** and **`DESIGN.md`** of the folders it enters - is not in the block. It

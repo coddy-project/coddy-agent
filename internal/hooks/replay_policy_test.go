@@ -21,7 +21,9 @@ func TestPromptCacheHookReplayPolicyUsesLoadedAdmission(t *testing.T) {
 	}
 	write(script, "fixture original")
 	write(project, fmt.Sprintf(`{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"fixture-executable","args":[%q]}]}]}}`, script))
-	write(user, `{"hooks":{"PreToolUse":[{"matcher":"WebFetch","hooks":[{"type":"command","command":"fixture-executable"}]}],"ToolExecute":[{"matcher":"*","hooks":[{"type":"http"}]}]}}`)
+	userScript := filepath.Join(home, "user.sh")
+	write(userScript, "original")
+	write(user, fmt.Sprintf(`{"hooks":{"PreToolUse":[{"matcher":"WebFetch","hooks":[{"type":"command","command":"fixture-executable","args":[%q]}]}],"ToolExecute":[{"matcher":"*","hooks":[{"type":"http"}]}]}}`, userScript))
 	load := func(files []string, approve bool) *Runner {
 		t.Helper()
 		log := slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -42,6 +44,10 @@ func TestPromptCacheHookReplayPolicyUsesLoadedAdmission(t *testing.T) {
 	}
 	files := []string{project, user}
 	held := get(load(files, false))
+	write(userScript, "changed")
+	if get(load(files, false)).Fingerprint != held.Fingerprint {
+		t.Fatal("user hook replay depends on files outside the declaration")
+	}
 	if held.MayInterceptTool("run_command") || !held.MayInterceptTool("webfetch") || held.MayInterceptTool("background_list") {
 		t.Fatal("held or unsupported hooks contributed, or native aliases did not match")
 	}

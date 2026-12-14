@@ -360,7 +360,7 @@ func consumeResponsesStream(stream *ssestream.Stream[responses.ResponseStreamEve
 	}
 	var captured responsesReplayStream
 	var transformed, newSummaryPart bool
-	var fullContent, reasoning string
+	var contentBuf, reasoningBuf strings.Builder
 	var serviceTier string
 	var toolCalls []ToolCall
 	var generatedImages []GeneratedImage
@@ -411,14 +411,14 @@ func consumeResponsesStream(stream *ssestream.Stream[responses.ResponseStreamEve
 
 	// Keep completed images and partial prose, never uncommitted function calls.
 	partialWithoutTools := func() *Response {
-		if strings.TrimSpace(fullContent) == "" && strings.TrimSpace(reasoning) == "" && len(generatedImages) == 0 {
+		if strings.TrimSpace(contentBuf.String()) == "" && strings.TrimSpace(reasoningBuf.String()) == "" && len(generatedImages) == 0 {
 			return nil
 		}
 		return &Response{
 			ServiceTier:       serviceTier,
-			Content:           fullContent,
+			Content:           contentBuf.String(),
 			GeneratedImages:   generatedImages,
-			Reasoning:         reasoning,
+			Reasoning:         reasoningBuf.String(),
 			InputTokens:       inputTokens,
 			OutputTokens:      outputTokens,
 			CachedInputTokens: cachedInputTokens,
@@ -449,12 +449,12 @@ func consumeResponsesStream(stream *ssestream.Stream[responses.ResponseStreamEve
 		switch ev.Type {
 		case "response.output_text.delta":
 			if d := ev.Delta.OfString; d != "" {
-				fullContent += d
+				contentBuf.WriteString(d)
 				emit(StreamChunk{TextDelta: d})
 			}
 		case "response.refusal.delta":
 			if d := ev.Delta.OfString; request.validateTerminal && d != "" {
-				fullContent += d
+				contentBuf.WriteString(d)
 				emit(StreamChunk{TextDelta: d})
 			}
 		case "response.reasoning_summary_part.added":
@@ -464,10 +464,10 @@ func consumeResponsesStream(stream *ssestream.Stream[responses.ResponseStreamEve
 		case "response.reasoning_summary_text.delta", "response.reasoning_summary.delta":
 			if d := ev.Delta.OfString; d != "" {
 				if newSummaryPart {
-					d = reasoningPartSeparator(reasoning) + d
+					d = reasoningPartSeparator(reasoningBuf.String()) + d
 					newSummaryPart = false
 				}
-				reasoning += d
+				reasoningBuf.WriteString(d)
 				emit(StreamChunk{ReasoningDelta: d})
 			}
 		case "response.output_item.added":
@@ -624,6 +624,7 @@ func consumeResponsesStream(stream *ssestream.Stream[responses.ResponseStreamEve
 		return partialWithoutTools(), streamErr
 	}
 
+	fullContent, reasoning := contentBuf.String(), reasoningBuf.String()
 	var replayItems []json.RawMessage
 	var cutCall *ToolCall
 	// Legacy gateways may stream text without repeating it in output. Validate

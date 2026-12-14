@@ -4,9 +4,32 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net/http"
 	"strings"
 	"testing"
+
+	"github.com/openai/openai-go/packages/ssestream"
+	"github.com/openai/openai-go/responses"
 )
+
+func BenchmarkResponsesStreamDeltas(b *testing.B) {
+	const count = 4096
+	const delta = `data: {"type":"response.output_text.delta","output_index":0,"delta":"abcdefgh"}` + "\n\n"
+	body := strings.Repeat(delta, count) + "data: " + replayCompleted("") + "\n\n"
+	b.ReportAllocs()
+	b.SetBytes(int64(len(body)))
+	for b.Loop() {
+		decoder := ssestream.NewDecoder(&http.Response{Body: io.NopCloser(strings.NewReader(body))})
+		stream := ssestream.NewStream[responses.ResponseStreamEventUnion](decoder, nil)
+		resp, err := consumeResponsesStream(stream, nil, "fixture", nil)
+		if closeErr := stream.Close(); closeErr != nil {
+			b.Fatal(closeErr)
+		}
+		if err != nil || resp == nil || len(resp.Content) != count*8 {
+			b.Fatalf("incomplete stream: %v", err)
+		}
+	}
+}
 
 func BenchmarkACPRouterUpdate(b *testing.B) {
 	const line = routedUpdate + "\n"

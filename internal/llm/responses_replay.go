@@ -621,6 +621,15 @@ func (s *responsesReplayStream) observe(ev responses.ResponseStreamEventUnion, s
 		return
 	}
 	rawEvent := gjson.Parse(ev.RawJSON())
+	// Validate the frequent text events in one pass over the frame.
+	switch ev.Type {
+	case "response.output_text.delta", "response.output_text.done", "response.output_text.annotation.added", "response.refusal.delta", "response.refusal.done":
+		s.trackDelta(rawEvent, ev.Type, "message", strict)
+		return
+	case "response.reasoning_summary_part.added", "response.reasoning_summary_part.done", "response.reasoning_summary_text.delta", "response.reasoning_summary_text.done", "response.reasoning_summary.delta", "response.reasoning_summary.done":
+		s.trackDelta(rawEvent, ev.Type, "reasoning", strict)
+		return
+	}
 	typeFields, ok := responsesWireFields(rawEvent, "type")
 	if !ok || typeFields["type"].Str != ev.Type {
 		s.invalid = true
@@ -635,9 +644,8 @@ func (s *responsesReplayStream) observe(ev responses.ResponseStreamEventUnion, s
 			return
 		}
 		if response := fields["response"]; response.Exists() {
-			terminal, ok := responsesTerminalFields(response)
-			status := terminal["status"]
-			if !ok || status.Exists() && status.Str != strings.TrimPrefix(ev.Type, "response.") {
+			terminal, ok := responsesTerminalFields(response, strings.TrimPrefix(ev.Type, "response."))
+			if !ok {
 				s.invalid = true
 				return
 			}
@@ -753,20 +761,16 @@ func (s *responsesReplayStream) observe(ev responses.ResponseStreamEventUnion, s
 			s.done = make(map[int64]json.RawMessage)
 		}
 		s.done[index] = item
-	case "response.output_text.delta", "response.output_text.done", "response.output_text.annotation.added", "response.refusal.delta", "response.refusal.done":
-		s.trackDelta(rawEvent, "message", strict)
 	case "response.function_call_arguments.delta", "response.function_call_arguments.done":
 		s.sawCall = true
 		s.observeArguments(ev)
-	case "response.reasoning_summary_part.added", "response.reasoning_summary_part.done", "response.reasoning_summary_text.delta", "response.reasoning_summary_text.done", "response.reasoning_summary.delta", "response.reasoning_summary.done":
-		s.trackDelta(rawEvent, "reasoning", strict)
 	}
 }
 
-func (s *responsesReplayStream) trackDelta(raw gjson.Result, kind string, strict bool) {
-	fields, ok := responsesWireFields(raw, "output_index", "item_id")
+func (s *responsesReplayStream) trackDelta(raw gjson.Result, event, kind string, strict bool) {
+	fields, ok := responsesWireFields(raw, "type", "output_index", "item_id")
 	index, indexOK := responsesWireIndex(fields["output_index"])
-	if !ok || !indexOK || !responsesWireType(fields["item_id"], gjson.String, true) {
+	if !ok || fields["type"].Str != event || !indexOK || !responsesWireType(fields["item_id"], gjson.String, true) {
 		s.invalid = true
 		return
 	}

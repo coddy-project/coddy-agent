@@ -66,6 +66,8 @@ func (r *Runner) ReplayPolicy() (ReplayPolicy, bool) {
 				scriptIdentity = digestWithScriptStates(nil, scripts)
 			}
 		case ScopeUser:
+			// User hooks bind to their loaded declaration, not arbitrary
+			// programs or files outside the project trust boundary.
 			if src.Path == "" || !filepath.IsAbs(identity) {
 				return ReplayPolicy{}, false
 			}

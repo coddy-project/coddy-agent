@@ -17,6 +17,8 @@ func TestPromptCacheResponsesRawTerminalAuthority(t *testing.T) {
 	_, request := buildResponsesRequest("fixture", "", nil, nil, nil, responsesWireOptions{losslessReplay: true, scope: "scope"})
 	for _, tc := range []struct{ name, fields string }{
 		{"duplicate status", `"status":"failed","status":"completed","output":[` + replayCallItem + `]`},
+		{"completed but filtered", `"status":"completed","incomplete_details":{"reason":"content_filter"},"output":[` + replayCallItem + `]`},
+		{"completed with error", `"status":"completed","error":{"code":"server_error","message":"failed"},"output":[` + replayCallItem + `]`},
 		{"duplicate output", `"status":"completed","output":[],"output":[` + replayCallItem + `]`},
 		{"escaped duplicate output", `"status":"completed","outp\u0075t":[` + replayCallItem + `],"output":[]`},
 		{"ambiguous transformation", `"status":"completed","output":[` + replayCallItem + `],"input_transformations":[],"input_transformations":[{}]`},
@@ -35,6 +37,8 @@ func TestPromptCacheResponsesRawTerminalAuthority(t *testing.T) {
 		})
 	}
 	assertResponsesUnexecutable(t, request, `{"type":"response.failed","type":"response.completed","response":{"status":"completed","output":[`+replayCallItem+`]}}`)
+	assertResponsesUnexecutable(t, request, replayDone(0, replayCallItem), `{"type":"response.completed","response":{"incomplete_details":{"reason":"content_filter"}}}`)
+	assertResponsesUnexecutable(t, request, replayDone(0, replayCallItem), `{"type":"response.incomplete","response":{"error":{"code":"server_error"},"incomplete_details":{"reason":"max_output_tokens"}}}`)
 	assertResponsesUnexecutable(t, request, `{"type":"response.completed","response":{"status":"failed"},"response":{"status":"completed","output":[`+replayCallItem+`]}}`)
 }
 

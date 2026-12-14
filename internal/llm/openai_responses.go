@@ -134,9 +134,8 @@ func parseAPIResponsesCompletion(wire *responses.Response, replay responsesRepla
 	if wire == nil {
 		return nil, errors.New("openai responses: missing terminal answer")
 	}
-	terminal, valid := responsesTerminalFields(gjson.Parse(wire.RawJSON()))
-	status := terminal["status"].Str
-	if !valid || status != string(wire.Status) {
+	terminal, valid := responsesTerminalFields(gjson.Parse(wire.RawJSON()), string(wire.Status))
+	if !valid || !terminal["status"].Exists() {
 		return nil, &responsesProtocolError{label: "openai responses", blocking: true}
 	}
 	transformed := terminal["input_transformations"].Get("0").Exists()

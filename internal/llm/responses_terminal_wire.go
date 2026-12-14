@@ -34,9 +34,9 @@ func responsesWireType(value gjson.Result, want gjson.Type, optional bool) bool 
 	return value.Type == want || optional && value.Type == gjson.Null
 }
 
-func responsesTerminalFields(object gjson.Result) (map[string]gjson.Result, bool) {
+func responsesTerminalFields(object gjson.Result, status string) (map[string]gjson.Result, bool) {
 	fields, ok := responsesWireFields(object, "status", "output", "incomplete_details", "input_transformations", "error")
-	if !ok || !responsesWireType(fields["status"], gjson.String, !fields["status"].Exists()) {
+	if value := fields["status"]; !ok || value.Exists() && (value.Type != gjson.String || value.Str != status) {
 		return nil, false
 	}
 	if output := fields["output"]; output.Exists() && !output.IsArray() {
@@ -47,13 +47,13 @@ func responsesTerminalFields(object gjson.Result) (map[string]gjson.Result, bool
 	}
 	if details := fields["incomplete_details"]; details.Type != gjson.Null {
 		reason, ok := responsesWireFields(details, "reason")
-		if !ok || !responsesWireType(reason["reason"], gjson.String, true) {
+		if status != "incomplete" || !ok || !responsesWireType(reason["reason"], gjson.String, true) {
 			return nil, false
 		}
 	}
 	if detail := fields["error"]; detail.Type != gjson.Null {
 		values, ok := responsesWireFields(detail, "code", "message")
-		if !ok || !responsesWireType(values["code"], gjson.String, true) || !responsesWireType(values["message"], gjson.String, true) {
+		if status != "failed" || !ok || !responsesWireType(values["code"], gjson.String, true) || !responsesWireType(values["message"], gjson.String, true) {
 			return nil, false
 		}
 	}
