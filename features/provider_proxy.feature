@@ -201,3 +201,19 @@ Feature: Each provider reaches its server the way its own proxy setting says
       | with proxy "inherit"    | 1           | 0   | 0      |
       | with proxy "none"       | 0           | 0   | 1      |
       | with a proxy of its own | 0           | 1   | 0      |
+
+  Scenario Outline: Grok refresh, model discovery, chat and streaming follow the provider proxy
+    Given the environment names a proxy for every request
+    And a "grok" provider "grok" <setting>
+    When "grok" refreshes its CLI login, lists models, chats and streams
+    Then every answer comes back
+    And the environment's proxy carried <environment> requests
+    And the own proxy of "grok" carried <own> requests
+    And the provider's servers were reached directly <direct> times
+
+    Examples:
+      | setting                 | environment | own | direct |
+      | without a proxy setting | 4           | 0   | 0      |
+      | with proxy "inherit"    | 4           | 0   | 0      |
+      | with proxy "none"       | 0           | 0   | 4      |
+      | with a proxy of its own | 0           | 4   | 0      |

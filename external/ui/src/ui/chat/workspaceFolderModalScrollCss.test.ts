@@ -142,7 +142,7 @@ test("the folder modal's controls use the app font", () => {
     ".workspace-modal-path",
     ".workspace-modal-filter.mode-menu-filter",
     ".workspace-modal-row",
-    ".workspace-modal-new-name",
+    ".git-create-form input",
     ".workspace-modal-btn",
   ]) {
     expect(block(selector), selector).toMatch(/font:\s*inherit/);

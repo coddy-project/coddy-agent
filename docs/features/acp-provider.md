@@ -1,6 +1,6 @@
 # ACP agent as a model
 
-A `type: acp` provider runs a local program that speaks the [Agent Client Protocol](https://agentclientprotocol.com) on stdio - `claude-agent-acp`, `codex-acp`, `opencode acp`, `zcode-acp-server`, another `coddy acp` - and serves it as a model. You pick it in the model selector like any other model, and every surface shows its answer as it streams: the console, the web UI, ACP editors, the Telegram gateway.
+A `type: acp` provider runs a local program that speaks the [Agent Client Protocol](https://agentclientprotocol.com) on stdio - `claude-agent-acp`, `codex-acp`, `opencode acp`, `zcode-acp-server`, `pi-acp`, another `coddy acp` - and serves it as a model. You pick it in the model selector like any other model, and every surface shows its answer as it streams: the console, the web UI, ACP editors, the Telegram gateway.
 
 The agent behind the model is a whole agent. It brings its own system prompt, its own tools and whatever sandbox it has, and it runs them in the session's workspace. Coddy sends it the conversation, shows what it reports, and asks you when it asks for permission. Coddy's own tools, rules and skills stay out of it: the agent never calls a Coddy tool, so a turn on such a model is one request and one answer.
 
@@ -28,6 +28,7 @@ Coddy advertises the parameterized model picker capability (`clientCapabilities.
 | OpenCode | `opencode`, `[acp]` | OpenCode's own providers | `plan` |
 | ZCode | `zcode-acp-server` (with `process: per_session`) | ZCode's own provider file | `plan` |
 | Coddy | `coddy`, `[acp]` | its own `config.yaml` (give it a `CODDY_HOME` of its own in `env`) | `plan` / `ask` |
+| Pi | `pi-acp` | Pi's own Google AI Ultra login (`/login google-ai-ultra`) | none; leave `modes` unset |
 
 Another Coddy as the agent reads a `config.yaml` of its own and offers the models listed there. The screenshots on this page run this row.
 
@@ -59,6 +60,26 @@ The other keys of the `acp` block:
 - `idle_timeout_ms` - how long the agent stays up after its last call; 0 means sixty minutes.
 
 On the provider row, `proxy` reaches the agent as its environment: `inherit` (the default) leaves Coddy's proxy variables as they are, `ALL_PROXY` included, `none` removes them, and a proxy URL sets `HTTPS_PROXY` and `HTTP_PROXY`, sets `NO_PROXY` to the loopback addresses and removes `ALL_PROXY`, so the agent's own local traffic stays direct. Whether the agent honours them is up to the agent. `timeout_ms`, when positive, bounds each prompt. `api_base`, `api_key` and `api_key_command` are not read.
+
+## Pi
+
+Sign in to Google AI Ultra inside Pi with `/login google-ai-ultra`. Coddy connects to Pi through `pi-acp` and does not read Pi's token. Put `pi-acp` on `PATH`. If `pi` is not on `PATH`, set `PI_ACP_PI_COMMAND` to the path to `pi`.
+
+```yaml
+providers:
+  - name: pi
+    type: acp
+    acp:
+      command: pi-acp
+      # env: {PI_ACP_PI_COMMAND: pi}
+      permissions: ask
+models:
+  - model: pi/default
+```
+
+`pi/default` uses the model Pi starts with. To select another model, use an id Pi offers, as described in [Settings and the dry run](#settings-and-the-dry-run).
+
+Pi runs its own tools. `permissions: ask` applies only to permission requests Pi sends to Coddy; Coddy cannot intercept actions Pi performs without asking. Pi's session options are thinking levels, not read-only modes, so leave `modes` unset. Coddy refuses plan and ask turns when their mode mapping is unset.
 
 ## A session on an agent
 

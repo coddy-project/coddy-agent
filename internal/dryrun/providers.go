@@ -75,6 +75,17 @@ func (r *runner) probeProvider(ctx context.Context, prov *config.ProviderConfig,
 			"api_key_command did not answer in time; the environment variable is the fallback",
 			"make the credential helper answer within a few seconds, or set api_key"))
 	}
+	if prov.Type == "grok" && key == "" {
+		cli := r.req.Cfg.ProviderMayUseCLILogin(prov.Name, prov.Type) && strings.EqualFold(base, llm.ProviderEndpoint("grok", ""))
+		if !cli || !llm.GrokLoginStored(prov.APIBase) {
+			fix := "set api_key or api_key_command, or export " + config.ProviderAPIKeyEnvVarName(prov.Name)
+			if cli {
+				fix = "run `grok login` with an xAI account, or " + fix
+			}
+			out = append(out, r.check(StatusError, path, path, "no compatible credential for "+base, fix))
+			return append(out, r.skipModels(models, "provider "+prov.Name+" has no credential")...)
+		}
+	}
 	if needsKey(prov) && key == "" {
 		env := config.ProviderAPIKeyEnvVarName(prov.Name)
 		out = append(out, r.check(StatusError, path, path, "no credential for "+base,
@@ -193,6 +204,9 @@ const acpProbeTimeout = 60 * time.Second
 
 // displayBase names the endpoint a provider talks to, for messages.
 func displayBase(prov *config.ProviderConfig) string {
+	if prov.Type == "grok" {
+		return llm.ProviderEndpoint(prov.Type, prov.APIBase)
+	}
 	if prov.Type == "opencode" {
 		// Pinned to the two gateways: a value that names neither is not where
 		// the requests go.
@@ -293,6 +307,8 @@ func proxyAddress(u *url.URL) string {
 // credentialFix names the credential a provider type actually uses.
 func credentialFix(prov *config.ProviderConfig) string {
 	switch prov.Type {
+	case "grok":
+		return "check the explicit key or run `grok login` again if using the CLI login"
 	case "codex":
 		return fmt.Sprintf("run `coddy providers login %s` to sign in again", prov.Name)
 	case "devin":
