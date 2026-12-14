@@ -11,6 +11,7 @@ Feature: The web UI tells the model what it draws
     When the web UI sends "draw the request path" to /v1/responses
     Then the turn's system prompt includes "## Answering in the Coddy web UI"
     And the block names mermaid fences and LaTeX formulas
+    And the block keeps each display math delimiter alone on its own line
     And the rendered block is cleared after the turn
 
   Scenario: The worktree checkbox tells the agent where branch work belongs
