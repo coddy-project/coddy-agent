@@ -8,6 +8,7 @@ import (
 	"io"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/tetratelabs/wazero"
@@ -190,7 +191,7 @@ func (r *Runtime) invokeBytes(ctx context.Context, entry Entry, operation string
 		return nil, fmt.Errorf("WASM request exceeds 4 MiB")
 	}
 	if entry.API >= 3 {
-		return r.invokeGuest(ctx, entry, operation, request, host)
+		return r.invokeGuest(ctx, entry, operation, request, r.store.liveHost(entry, host, nil))
 	}
 	wasm, err := r.store.EnabledAsset(entry.ID, entry.SHA256, entry.Backend.Entry)
 	if err != nil {
@@ -453,6 +454,55 @@ func hostCallError(err error) *HostError {
 		return &HostError{Code: refused.Code, Message: refused.Message}
 	}
 	return &HostError{Code: "host_error", Message: err.Error()}
+}
+
+// A process-local generation also catches disable and re-enable that both
+// finish before a guest next calls the host. The disk check still covers
+// changes made by another process or outside Store.
+var hostGenerations sync.Map // extensionRunKey -> *atomic.Bool
+
+// liveHost guards the last dispatch, including custom hosts that do not use
+// LocalHost. It uses the installed manifest, not just the invocation snapshot.
+func (s *Store) liveHost(entry Entry, host Host, revoke context.CancelFunc) Host {
+	if host == nil {
+		return nil
+	}
+	value, _ := hostGenerations.LoadOrStore(extensionRunKey{s.dir, entry.ID}, new(atomic.Bool))
+	generation := value.(*atomic.Bool)
+	var invalid atomic.Bool
+	unavailable := func() (json.RawMessage, error) {
+		invalid.Store(true)
+		if revoke != nil {
+			revoke()
+		}
+		return nil, &HostCallError{Code: "permission_denied", Message: ErrUnavailable.Error()}
+	}
+	return HostFunc(func(ctx context.Context, request HostRequest) (json.RawMessage, error) {
+		if invalid.Load() || generation.Load() {
+			return unavailable()
+		}
+		current, err := s.enabledEntry(entry.ID, entry.SHA256)
+		if err != nil || generation.Load() {
+			return unavailable()
+		}
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if !current.AllowsHostOperation(request.Operation) {
+			return nil, &HostCallError{Code: "permission_denied", Message: "host operation is not granted: " + request.Operation}
+		}
+		ctx = withCallingEntry(ctx, current)
+		return host.Call(context.WithValue(ctx, authorizedStoreKey{}, s.dir), request)
+	})
+}
+
+// authorizedStoreKey identifies a store that has already admitted this host
+// dispatch. LocalHost can use the verified entry in that same dispatch.
+type authorizedStoreKey struct{}
+
+func (s *Store) authorizedHostCall(ctx context.Context) bool {
+	dir, _ := ctx.Value(authorizedStoreKey{}).(string)
+	return dir == s.dir
 }
 
 // callingEntryKey carries the package a host call was made from to the host.

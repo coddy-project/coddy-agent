@@ -277,7 +277,7 @@ func (s *extensionMessengerSender) RequestPermission(ctx context.Context, params
 	request := channel.AskRequest{
 		Channel: s.delivery.Channel, Kind: "permission", Text: text, Options: options,
 	}
-	if s.delivery.Peer.IsGroup {
+	if s.delivery.Peer.IsGroup || !s.conversation.channelAdmin(s.delivery.Peer.UserID) {
 		return s.requestGroupPermission(ctx, request)
 	}
 	if !s.featureSet().Cards {
@@ -314,7 +314,7 @@ func (s *extensionMessengerSender) requestGroupPermission(ctx context.Context, r
 		request := request
 		request.Conversation = "user:" + adminID
 		request.UserID = adminID
-		request.Text = fmt.Sprintf("Group %s, user %s requested permission:\n%s", s.delivery.Peer.ChatID, s.delivery.Peer.UserID, request.Text)
+		request.Text = fmt.Sprintf("Conversation %s, user %s requested permission:\n%s", s.delivery.Peer.Conversation(), s.delivery.Peer.UserID, request.Text)
 		go func() {
 			answer, err := s.conversation.runner.Ask(ctx, request)
 			results <- outcome{answer: answer, err: err}
@@ -425,25 +425,23 @@ func (s *extensionMessengerSender) SendSessionUpdate(sessionID string, update in
 	return nil
 }
 
-func (s *extensionMessengerSender) artifacts(messages []llm.Message, start int) []channel.Attachment {
+func (s *extensionMessengerSender) artifacts(artifacts []llm.Artifact) []channel.Attachment {
 	files := append([]channel.Attachment(nil), s.files...)
-	for index := max(start, 0); index < len(messages); index++ {
-		for _, artifact := range messages[index].Artifacts {
-			path := session.ArtifactPath(s.sessionDir, artifact.SHA256)
-			kind := "document"
-			mime := ""
-			if file, err := os.Open(path); err == nil {
-				var sample [512]byte
-				if n, _ := file.Read(sample[:]); n > 0 {
-					mime = http.DetectContentType(sample[:n])
-					if strings.HasPrefix(mime, "image/") {
-						kind = "image"
-					}
+	for _, artifact := range artifacts {
+		path := session.ArtifactPath(s.sessionDir, artifact.SHA256)
+		kind := "document"
+		mime := ""
+		if file, err := os.Open(path); err == nil {
+			var sample [512]byte
+			if n, _ := file.Read(sample[:]); n > 0 {
+				mime = http.DetectContentType(sample[:n])
+				if strings.HasPrefix(mime, "image/") {
+					kind = "image"
 				}
-				_ = file.Close()
 			}
-			files = appendMessengerFile(files, channel.Attachment{Kind: kind, Name: artifact.Name, MIME: mime, Path: path})
+			_ = file.Close()
 		}
+		files = appendMessengerFile(files, channel.Attachment{Kind: kind, Name: artifact.Name, MIME: mime, Path: path})
 	}
 	return files
 }

@@ -67,14 +67,12 @@ type extensionMessengerMirror struct {
 }
 
 func (c *extensionMessengerConversation) admitMirror() bool {
+	c.bindingMu.RLock()
+	defer c.bindingMu.RUnlock()
 	if c.mirrorClosed.Load() {
 		return false
 	}
 	c.mirrorWG.Add(1)
-	if c.mirrorClosed.Load() {
-		c.mirrorWG.Done()
-		return false
-	}
 	return true
 }
 
@@ -88,7 +86,7 @@ func (m *extensionMessengerMirror) MirrorTurn(sessionID string, primary acp.Upda
 		return primary, func() {}
 	}
 	features := m.conversation.presentationFor(binding.peer)
-	before := len(binding.state.GetMessages())
+	before := binding.state.MessageCount()
 	origin := fmt.Sprintf("%s:%d:%d", sessionID, before, time.Now().UnixNano())
 	sender := &extensionMessengerMirrorSender{
 		primary: primary,
@@ -103,10 +101,9 @@ func (m *extensionMessengerMirror) MirrorTurn(sessionID string, primary acp.Upda
 			cancelled := binding.state.IsUserCancelledTurn()
 			sender.finish(m.ctx, cancelled)
 			text := sender.remaining()
-			messages := binding.state.GetMessages()
 			answer := channel.Answer{
 				SessionID: sessionID, Text: text, Format: "markdown",
-				Attachments: sender.artifacts(messages, before), OriginID: origin,
+				Attachments: sender.artifacts(binding.state.ArtifactsSince(before)), OriginID: origin,
 			}
 			if answer.Text == "" && len(answer.Attachments) == 0 {
 				m.conversation.mirrorWG.Done()

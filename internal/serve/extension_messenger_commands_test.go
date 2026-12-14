@@ -248,8 +248,8 @@ func TestGroupAccessChecksThePersonAndNarrowsTheirTools(t *testing.T) {
 			t.Fatalf("non-admin restriction = %+v", got)
 		}
 	}
-	if got := conversation.restrictionFor(channel.Peer{UserID: "u3"}); got != nil {
-		t.Fatalf("direct-chat restriction = %+v", got)
+	if got := conversation.restrictionFor(channel.Peer{UserID: "u3"}); got == nil || !got.AskAlways || !got.ConfineToWorkspace || got.Allows("run_command") {
+		t.Fatalf("direct non-admin restriction = %+v", got)
 	}
 }
 
@@ -344,6 +344,50 @@ func TestDirectPermissionWithCardsDisabledExplainsRefusal(t *testing.T) {
 		Options: []acp.PermissionOption{{OptionID: "allow", Name: "Allow"}},
 	})
 	if err != nil || result.Outcome != "cancelled" || result.Reason == "" {
+		t.Fatalf("result %+v, err %v", result, err)
+	}
+}
+
+func TestContributedCommandRequiresAdminBeforeExecution(t *testing.T) {
+	conversation, _, _ := commandConversationForTest(t)
+	if err := conversation.checkContributedCommandAccess(channel.Peer{UserID: "u2", ChatID: "g1", IsGroup: true}); err == nil {
+		t.Fatal("non-admin allowed")
+	}
+	if err := conversation.checkContributedCommandAccess(channel.Peer{UserID: "u1"}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestContributedCommandHostUsesConversationWorkspace(t *testing.T) {
+	conversation, _, _ := commandConversationForTest(t)
+	base := &extensions.LocalHost{Home: "home", CWD: "base"}
+	conversation.host = base
+	host := conversation.commandHost("conversation").(*extensions.LocalHost)
+	if host.CWD != "conversation" || host.Home != "home" || base.CWD != "base" {
+		t.Fatalf("host = %+v, base = %+v", host, base)
+	}
+}
+
+func TestDirectNonAdminCannotApproveOwnPermission(t *testing.T) {
+	conversation, _, _ := commandConversationForTest(t)
+	policy := conversation.runtime.Mgr.Cfg().Extensions.Channels["max/prod"]
+	policy.Admins = nil
+	conversation.runtime.Mgr.Cfg().Extensions.Channels["max/prod"] = policy
+	conversation.channel.Driver = "messenger"
+	conversation.channel.Features.Cards = true
+	conversation.channel.PermissionsSurface = true
+	outbox, err := channel.OpenOutbox(filepath.Join(t.TempDir(), "outbox.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	runner, err := channel.NewRunner(channel.RunnerOptions{Entry: extensions.Entry{Manifest: extensions.Manifest{API: 3, ID: "max"}}, Channel: conversation.channel, Platform: &messengerTestPlatform{}, Conversation: conversation, Outbox: outbox, NewService: func(extensions.Host) (channel.LongService, error) { return nil, nil }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	conversation.runner = runner
+	sender := &extensionMessengerSender{conversation: conversation, delivery: channel.Delivery{Channel: "max/prod", Peer: channel.Peer{UserID: "u2"}}}
+	result, err := sender.RequestPermission(context.Background(), acp.PermissionRequestParams{Options: []acp.PermissionOption{{OptionID: "allow", Name: "Allow"}}})
+	if err != nil || result.Outcome != "cancelled" {
 		t.Fatalf("result %+v, err %v", result, err)
 	}
 }

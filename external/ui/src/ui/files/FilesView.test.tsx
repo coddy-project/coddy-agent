@@ -679,27 +679,17 @@ test("on a phone the window shows the file it was opened on, and a file picked i
 
 test("an open file revalidates on focus and reports a concurrent rewrite", async () => {
   render(view({ initialPath: "notes.txt" }));
-  await waitFor(() => {
-    const el = document.querySelector<HTMLTextAreaElement>(
-      '[data-testid="files-line-editor"] textarea',
-    );
-    expect(el?.value).toBe("first note\nsecond note\nthird note");
-  });
+  await screen.findByText("first note");
   contents["notes.txt"] = "rewritten note";
   await act(async () => {
     fireEvent.focus(window);
   });
-  await waitFor(() =>
-    expect(document.querySelector(".files-changed")).toHaveTextContent(
-      t("files.changed"),
-    ),
+  await screen.findByText("rewritten note");
+  // The changed notice, not the editing head's save state, which is a
+  // status of its own now that the file opened in edit mode.
+  expect(document.querySelector(".files-changed")).toHaveTextContent(
+    t("files.changed"),
   );
-  await waitFor(() => {
-    const current = document.querySelector<HTMLTextAreaElement>(
-      '[data-testid="files-line-editor"] textarea',
-    );
-    expect(current?.value).toBe("rewritten note");
-  });
 });
 
 // The tab names the file; the file is its text. A text file opens straight

@@ -5,6 +5,7 @@ package httpserver
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
@@ -62,6 +63,21 @@ func TestSignedChannelWebhookAndBlobPublication(t *testing.T) {
 	server.cfgAt.Store(cfg)
 	server.registerExtensionRoutes()
 
+	blobs := extensions.BlobStoreForHome(home)
+	var occupied []*extensions.Blob
+	for i := 0; i < 64; i++ {
+		blob, err := blobs.Create("viber", "occupied", "application/octet-stream")
+		if err != nil {
+			t.Fatal(err)
+		}
+		occupied = append(occupied, blob)
+	}
+	t.Cleanup(func() {
+		for _, blob := range occupied {
+			_ = blob.Release()
+		}
+	})
+
 	payload := []byte(`{"event":"message","message_token":1,"sender":{"id":"u1"},"message":{"type":"text","text":"hello"}}`)
 	mac := hmac.New(sha256.New, []byte("test-secret"))
 	_, _ = mac.Write(payload)
@@ -75,14 +91,28 @@ func TestSignedChannelWebhookAndBlobPublication(t *testing.T) {
 	}
 
 	request = httptest.NewRequest("POST", "/coddy/channels/viber/main/webhook", bytes.NewReader(payload))
-	request.Header.Set("X-Viber-Content-Signature", "bad")
+	request.Header.Set("X-Viber-Content-Signature", hex.EncodeToString(make([]byte, sha256.Size)))
 	recorder = httptest.NewRecorder()
 	server.authGate(server.mux).ServeHTTP(recorder, request)
 	if recorder.Code != 401 {
 		t.Fatalf("bad signature: %d %s", recorder.Code, recorder.Body)
 	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	request = httptest.NewRequest("POST", "/coddy/channels/viber/main/webhook", bytes.NewReader(payload)).WithContext(ctx)
+	request.Header.Set("X-Viber-Content-Signature", hex.EncodeToString(mac.Sum(nil)))
+	recorder = httptest.NewRecorder()
+	server.authGate(server.mux).ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusBadGateway || recorder.Body.String() != errorJSON("extension webhook backend failed")+"\n" {
+		t.Fatalf("backend failure: %d %s", recorder.Code, recorder.Body)
+	}
 
-	blobs := extensions.BlobStoreForHome(home)
+	for _, blob := range occupied {
+		if err := blob.Release(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	occupied = nil
 	blob, err := blobs.Create("viber", "report.txt", "text/plain")
 	if err != nil {
 		t.Fatal(err)
@@ -105,6 +135,49 @@ func TestSignedChannelWebhookAndBlobPublication(t *testing.T) {
 	}
 	if recorder.Header().Get("Content-Disposition") != "attachment" || recorder.Header().Get("Content-Security-Policy") == "" {
 		t.Fatalf("publication headers: %+v", recorder.Header())
+	}
+}
+
+func TestExtensionHTTPBodySmallWithoutBlobSlot(t *testing.T) {
+	home := t.TempDir()
+	store := extensions.BlobStoreForHome(home)
+	for i := 0; i < 64; i++ {
+		blob, err := store.Create("demo", "occupied", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = blob.Release() })
+	}
+	request := httptest.NewRequest(http.MethodPost, "/", bytes.NewBufferString("small"))
+	body, err := readExtensionHTTPBody(httptest.NewRecorder(), request, home, "demo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer body.cleanup()
+	if body.base64 != "c21hbGw=" || body.handle != "" || body.size != 5 {
+		t.Fatalf("unexpected body: %+v", body)
+	}
+}
+
+func TestWebhookBodyLimitUnknownLength(t *testing.T) {
+	for _, size := range []int{2 << 20, (2 << 20) + 1} {
+		request := httptest.NewRequest(http.MethodPost, "/", bytes.NewReader(bytes.Repeat([]byte("x"), size)))
+		request.ContentLength = -1
+		mac := hmac.New(sha256.New, []byte("secret"))
+		body, err := readExtensionHTTPBodyMACLimit(httptest.NewRecorder(), request, t.TempDir(), "demo", mac, inlineExtensionAPIBody)
+		if size > 2<<20 {
+			if !errors.Is(err, errExtensionAPIBodyTooLarge) {
+				t.Fatalf("size %d: expected limit error, got %v", size, err)
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		body.cleanup()
+		if body.size != int64(size) || body.handle != "" {
+			t.Fatalf("size %d: unexpected body size %d handle %q", size, body.size, body.handle)
+		}
 	}
 }
 

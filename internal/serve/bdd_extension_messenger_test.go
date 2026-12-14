@@ -12,7 +12,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -26,13 +25,9 @@ import (
 	"github.com/cucumber/godog"
 )
 
-var messengerGuestWASM = sync.OnceValues(func() ([]byte, error) {
+func messengerGuestWASM(dir string) ([]byte, error) {
 	goBin, err := exec.LookPath("go")
 	if err != nil {
-		return nil, err
-	}
-	dir := filepath.Join(os.TempDir(), "coddy-serve-messenger-guest-"+runtime.Version())
-	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
 	output := filepath.Join(dir, "guest.wasm")
@@ -44,7 +39,7 @@ var messengerGuestWASM = sync.OnceValues(func() ([]byte, error) {
 		return nil, fmt.Errorf("build messenger guest: %v: %s", err, out)
 	}
 	return os.ReadFile(output)
-})
+}
 
 type messengerFeatureState struct {
 	mu         sync.Mutex
@@ -99,7 +94,7 @@ func TestExtensionMessengerV3Feature(t *testing.T) {
 }
 
 func (s *messengerFeatureState) givenExtension() error {
-	wasm, err := messengerGuestWASM()
+	wasm, err := messengerGuestWASM(s.root)
 	if err != nil {
 		return err
 	}
@@ -123,7 +118,17 @@ func (s *messengerFeatureState) givenExtension() error {
 	if err != nil {
 		return err
 	}
-	_, err = store.SetEnabled(entry.ID, entry.SHA256, true)
+	entry, err = store.SetEnabled(entry.ID, entry.SHA256, true)
+	if err != nil {
+		return err
+	}
+	// Compile the Go module before the delivery deadline starts. Under -race
+	// a cold compilation alone can exceed the turn budget.
+	backend, err := extensions.RuntimeForHome(s.home)
+	if err != nil {
+		return err
+	}
+	_, err = backend.Invoke(context.Background(), entry, "test.echo", nil, nil)
 	return err
 }
 

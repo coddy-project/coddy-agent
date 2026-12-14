@@ -54,6 +54,7 @@ type Blob struct {
 	// agent made: releasing the handle leaves the file where it is.
 	Attached bool
 
+	source   os.FileInfo // original identity of an attached file
 	store    *BlobStore
 	path     string
 	size     int64
@@ -126,7 +127,7 @@ func (s *BlobStore) Create(owner, name, mime string) (*Blob, error) {
 // Attach makes a file of the host available to owner by handle. The file is
 // not copied, and it stays where it is when the handle is released.
 func (s *BlobStore) Attach(owner, path, name, mime string) (*Blob, error) {
-	info, err := os.Stat(path)
+	info, err := os.Lstat(path)
 	if err != nil {
 		return nil, err
 	}
@@ -148,7 +149,7 @@ func (s *BlobStore) Attach(owner, path, name, mime string) (*Blob, error) {
 	}
 	blob := &Blob{
 		Owner: owner, Handle: blobHandlePrefix + random, Name: blobName(name), MIME: blobMIME(mime),
-		Attached: true, store: s, path: path, size: info.Size(), touched: time.Now(),
+		Attached: true, source: info, store: s, path: path, size: info.Size(), touched: time.Now(),
 	}
 	s.blobs[blob.Handle] = blob
 	return blob, nil
@@ -176,8 +177,8 @@ func (s *BlobStore) Lookup(owner, handle string) (*Blob, error) {
 
 type blobTicket struct {
 	owner     string
-	handle    string
 	path      string
+	size      int64
 	expiresAt time.Time
 }
 
@@ -215,12 +216,54 @@ func (s *BlobStore) Publish(owner, handle string, ttl time.Duration) (PublishedB
 	if tickets >= maxBlobCount {
 		return PublishedBlob{}, &HostCallError{Code: "too_large", Message: "the extension holds too many blob publications"}
 	}
+	// The publication serves an immutable snapshot, never the live file: a
+	// write into the blob after this point must not mutate what the public
+	// already reads, and the release of the blob or the deletion of an
+	// attached file must not take the publication down. Writes hold this
+	// same lock per chunk, so the copy under it is one consistent moment of
+	// the blob. The size is measured now, not at create or attach: a file
+	// the host grew since counts as it is.
+	dir := s.dir(owner)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return PublishedBlob{}, err
+	}
+	snapshot := filepath.Join(dir, blobHandlePrefix+"pub"+token)
+	copied, err := blob.copySnapshot(snapshot)
+	if err != nil {
+		return PublishedBlob{}, err
+	}
+	if err := s.roomLocked(owner, copied); err != nil {
+		_ = os.Remove(snapshot)
+		return PublishedBlob{}, err
+	}
 	blob.touched = now
 	if !blob.Attached {
 		_ = os.Chtimes(blob.path, now, now)
 	}
-	s.tickets[token] = blobTicket{owner: owner, handle: handle, path: blob.path, expiresAt: expires}
+	s.tickets[token] = blobTicket{owner: owner, path: snapshot, size: copied, expiresAt: expires}
 	return PublishedBlob{Path: "/coddy/extensions/" + owner + "/blobs/" + token, ExpiresAt: expires}, nil
+}
+
+func (b *Blob) copySnapshot(destination string) (int64, error) {
+	from, err := b.Reader()
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = from.Close() }()
+	to, err := os.OpenFile(destination, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return 0, err
+	}
+	copied, copyErr := io.Copy(to, io.LimitReader(from, maxBlobBytes+1))
+	if copied > maxBlobBytes {
+		copyErr = errBlobTooLarge
+	}
+	closeErr := to.Close()
+	if copyErr != nil || closeErr != nil {
+		_ = os.Remove(destination)
+		return 0, errors.Join(copyErr, closeErr)
+	}
+	return copied, nil
 }
 
 // Ticket resolves a publication token and expires it when its time is over.
@@ -233,32 +276,22 @@ func (s *BlobStore) Ticket(token string) (owner, path string, expiresAt time.Tim
 	}
 	if time.Now().After(ticket.expiresAt) {
 		delete(s.tickets, token)
-		s.deleteReleasedBlobIfUnusedLocked(ticket.handle)
+		_ = os.Remove(ticket.path)
 		return "", "", time.Time{}, &HostCallError{Code: "not_found", Message: "unknown or expired blob publication"}
 	}
 	return ticket.owner, ticket.path, ticket.expiresAt, nil
 }
 
+// pruneTicketsLocked drops the tickets whose time is over and deletes their
+// snapshots. A snapshot is the store's own copy, so it never outlives the
+// publication it was taken for.
 func (s *BlobStore) pruneTicketsLocked(now time.Time) {
 	for token, ticket := range s.tickets {
 		if !now.Before(ticket.expiresAt) {
 			delete(s.tickets, token)
+			_ = os.Remove(ticket.path)
 		}
 	}
-}
-
-func (s *BlobStore) deleteReleasedBlobIfUnusedLocked(handle string) {
-	blob := s.blobs[handle]
-	if blob == nil || !blob.released || blob.Attached {
-		return
-	}
-	for _, ticket := range s.tickets {
-		if ticket.handle == handle {
-			return
-		}
-	}
-	_ = os.Remove(blob.path)
-	delete(s.blobs, handle)
 }
 
 // Size is how many bytes the blob holds.
@@ -270,7 +303,26 @@ func (b *Blob) Size() int64 {
 
 // Reader opens the blob for reading from its start.
 func (b *Blob) Reader() (*os.File, error) {
-	return os.Open(b.path)
+	info, err := os.Lstat(b.path)
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() || (b.Attached && !os.SameFile(info, b.source)) {
+		return nil, errors.New("blob source changed")
+	}
+	if info.Size() > maxBlobBytes {
+		return nil, errBlobTooLarge
+	}
+	file, err := os.Open(b.path)
+	if err != nil {
+		return nil, err
+	}
+	opened, err := file.Stat()
+	if err != nil || !os.SameFile(info, opened) {
+		_ = file.Close()
+		return nil, errors.Join(err, errors.New("blob source changed while opening"))
+	}
+	return file, nil
 }
 
 // WriteAt writes into a blob the guest created, at offset. The blob grows to
@@ -358,20 +410,12 @@ func (b *Blob) releaseLocked() error {
 		return nil
 	}
 	delete(s.blobs, b.Handle)
+	b.released = true
 	if b.Attached {
-		b.released = true
 		return nil
 	}
-	now := time.Now()
-	s.pruneTicketsLocked(now)
-	for _, ticket := range s.tickets {
-		if ticket.handle == b.Handle {
-			b.released = true
-			s.blobs[b.Handle] = b
-			return nil
-		}
-	}
-	b.released = true
+	// Publications serve their own snapshots, so nothing here outlives the
+	// handle: the file goes away with it.
 	err := os.Remove(b.path)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
@@ -406,12 +450,19 @@ func (s *BlobStore) roomForNewLocked(owner string, size int64) error {
 	return s.roomLocked(owner, size)
 }
 
-// roomLocked reports whether owner may grow its blobs by more bytes.
+// roomLocked reports whether owner may grow its blobs by more bytes. The
+// snapshots of its live publications count too: they are copies on the same
+// disk the extension asked for.
 func (s *BlobStore) roomLocked(owner string, more int64) error {
 	total := more
 	for _, blob := range s.blobs {
 		if blob.Owner == owner {
 			total += blob.size
+		}
+	}
+	for _, ticket := range s.tickets {
+		if ticket.owner == owner {
+			total += ticket.size
 		}
 	}
 	if total > maxBlobTotal {
@@ -435,9 +486,6 @@ func (s *BlobStore) sweepLocked() {
 	now := time.Now()
 	s.swept = now
 	s.pruneTicketsLocked(now)
-	for handle := range s.blobs {
-		s.deleteReleasedBlobIfUnusedLocked(handle)
-	}
 	for _, blob := range s.blobs {
 		if now.Sub(blob.touched) > blobTTL {
 			_ = blob.releaseLocked()

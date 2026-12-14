@@ -199,7 +199,11 @@ func (s *Sender) call(ctx context.Context, conversation string, write bool, oper
 // in UTF-16 code units.
 func (s *Sender) Measure(ctx context.Context, text, format string) (int, error) {
 	if !s.features.Measure {
-		return len(utf16.Encode([]rune(text))), nil
+		units := 0
+		for _, r := range text {
+			units += utf16.RuneLen(r)
+		}
+		return units, nil
 	}
 	var answer struct {
 		Units int `json:"units"`
@@ -244,7 +248,13 @@ func (s *Sender) Split(ctx context.Context, text, format string) ([]string, erro
 		if piece := strings.TrimRight(string(rest[:cut]), " \t\n"); piece != "" {
 			pieces = append(pieces, piece)
 		}
-		rest = []rune(strings.TrimLeft(string(rest[cut:]), " \t\n"))
+		rest = rest[cut:]
+		for len(rest) > 0 && (rest[0] == ' ' || rest[0] == '\t' || rest[0] == '\n') {
+			rest = rest[1:]
+		}
+		if len(rest) == 0 {
+			return pieces, nil
+		}
 	}
 }
 
@@ -253,6 +263,15 @@ func (s *Sender) Split(ctx context.Context, text, format string) ([]string, erro
 // with the text, so a head is taken for what it is only once measured: the
 // search halves the range, and what it returns was measured to fit.
 func (s *Sender) longestHead(ctx context.Context, text []rune, format string, limit int) (int, error) {
+	if !s.features.Measure {
+		for i, r := range text {
+			limit -= utf16.RuneLen(r)
+			if limit < 0 {
+				return i, nil
+			}
+		}
+		return len(text), nil
+	}
 	units, err := s.Measure(ctx, string(text), format)
 	if err != nil {
 		return 0, err

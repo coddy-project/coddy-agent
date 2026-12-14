@@ -329,7 +329,7 @@ func (c *Client) Answer(ctx context.Context, answer AskAnswer) error {
 }
 
 func (c *Client) Admins(ctx context.Context) ([]string, error) {
-	raw, err := c.host.Call(ctx, HostRequest{Operation: "channel.admins"})
+	raw, err := c.host.Call(ctx, HostRequest{Operation: "channel.admins", Data: mustJSON(map[string]string{"channel": c.channel.Name})})
 	if err != nil {
 		return nil, err
 	}
@@ -607,7 +607,7 @@ func (abiHost) Call(_ context.Context, request HostRequest) (json.RawMessage, er
 		return nil, err
 	}
 	if response.Error != nil {
-		return nil, errors.New(response.Error.Code + ": " + response.Error.Message)
+		return nil, &Failure{Code: response.Error.Code, Message: response.Error.Message, Transient: response.Error.Code == "network_error"}
 	}
 	return response.Data, nil
 }
@@ -696,17 +696,11 @@ func dispatch(factory func() Adapter, raw []byte, ctx context.Context) []byte {
 		return fail(err)
 	}
 	adapter := factory()
-	client := &Client{host: abiHost{}, channel: Channel{Name: "extension/default"}}
+	client := NewClient(abiHost{}, Channel{Name: "extension/default"})
 	if len(invocation.Payload) > 0 {
-		var channel struct {
-			Channel  string            `json:"channel"`
-			Driver   string            `json:"driver"`
-			Settings map[string]string `json:"settings"`
-			Features Features          `json:"features"`
-			Limits   Limits            `json:"limits"`
+		if err := json.Unmarshal(invocation.Payload, &client.channel); err != nil {
+			return fail(err)
 		}
-		_ = json.Unmarshal(invocation.Payload, &channel)
-		client.channel = Channel{Name: channel.Channel, Driver: channel.Driver, Settings: channel.Settings, Features: channel.Features, Limits: channel.Limits}
 		if client.channel.Name == "" {
 			client.channel.Name = "extension/default"
 		}
@@ -838,7 +832,7 @@ func dispatch(factory func() Adapter, raw []byte, ctx context.Context) []byte {
 }
 
 func fail(err any) []byte {
-	failure := &Failure{Code: "backend_failed", Message: fmt.Sprint(err), Transient: true}
+	failure := &Failure{Code: "backend_failed", Message: fmt.Sprint(err)}
 	if err, ok := err.(error); ok {
 		failure.Message = err.Error()
 		var typed *Failure

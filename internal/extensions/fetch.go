@@ -11,8 +11,10 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"net/url"
 	"os"
 	"regexp"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -82,6 +84,7 @@ type fetchPolicy struct {
 	net      *NetManifest
 	declared []string
 	secrets  map[string]string // the declared names that are set, with their values
+	redactor *strings.Replacer
 	roots    *x509.CertPool
 	timeout  time.Duration
 }
@@ -95,10 +98,14 @@ func (h *LocalHost) fetchPolicyFor(entry Entry) (*fetchPolicy, error) {
 	if entry.API < 3 {
 		return &fetchPolicy{timeout: 30 * time.Second}, nil
 	}
-	current, ok := h.entry(entry.ID)
-	if !ok {
+	current, err := NewStore(h.Home).enabledEntry(entry.ID, entry.SHA256)
+	if err != nil {
 		return nil, ErrUnavailable
 	}
+	return h.fetchPolicyFromEntry(current)
+}
+
+func (h *LocalHost) fetchPolicyFromEntry(current Entry) (*fetchPolicy, error) {
 	policy := &fetchPolicy{
 		v3: true, store: BlobStoreForHome(h.Home), owner: current.ID,
 		net: current.Backend.Net, declared: current.Backend.SecretEnv, timeout: 30 * time.Second,
@@ -109,6 +116,7 @@ func (h *LocalHost) fetchPolicyFor(entry Entry) (*fetchPolicy, error) {
 			policy.secrets[name] = value
 		}
 	}
+	policy.redactor = fetchSecretRedactor(policy.secrets)
 	if policy.net != nil && policy.net.CAFile != "" {
 		roots, err := h.fetchRootPool(current)
 		if err != nil {
@@ -172,13 +180,53 @@ func (p *fetchPolicy) substituteWithEscaper(text string, escape func(string) str
 // repeating the request does not carry one into the guest. A body is the
 // platform's answer and goes to the guest as it came.
 func (p *fetchPolicy) scrub(text string) string {
-	if !p.v3 {
+	if p.redactor == nil {
 		return text
 	}
-	for _, value := range p.secrets {
-		text = strings.ReplaceAll(text, value, "[redacted]")
+	return p.redactor.Replace(text)
+}
+
+func fetchSecretRedactor(secrets map[string]string) *strings.Replacer {
+	if len(secrets) == 0 {
+		return nil
 	}
-	return text
+	unique := map[string]bool{}
+	for _, value := range secrets {
+		encoded, _ := json.Marshal(value)
+		for _, form := range []string{value, url.PathEscape(value), url.QueryEscape(value), (&url.URL{Path: value}).EscapedPath(), string(encoded[1 : len(encoded)-1])} {
+			unique[form] = true
+		}
+	}
+	forms := make([]string, 0, len(unique))
+	for form := range unique {
+		forms = append(forms, form)
+	}
+	// Match the longest secret first so overlapping values leave no suffix.
+	sort.Slice(forms, func(i, j int) bool { return len(forms[i]) > len(forms[j]) })
+	pairs := make([]string, 0, len(forms)*2)
+	for _, form := range forms {
+		pairs = append(pairs, form, "[redacted]")
+	}
+	return strings.NewReplacer(pairs...)
+}
+
+func (p *fetchPolicy) networkError(err error) *HostCallError {
+	return &HostCallError{Code: "network_error", Message: p.scrub(err.Error())}
+}
+
+// fetchResponseReader distinguishes response read errors from blob storage
+// errors when io.Copy propagates either through Blob.CopyFrom.
+type fetchResponseReader struct {
+	io.Reader
+	policy *fetchPolicy
+}
+
+func (r fetchResponseReader) Read(data []byte) (int, error) {
+	n, err := r.Reader.Read(data)
+	if err != nil && err != io.EOF {
+		return n, r.policy.networkError(err)
+	}
+	return n, err
 }
 
 // configure gives the transport what backend.net declares: the proxy and the
@@ -477,9 +525,16 @@ func (p *fetchPolicy) responseBlob(response *http.Response) (json.RawMessage, er
 	if err != nil {
 		return nil, err
 	}
-	size, err := blob.CopyFrom(response.Body, maxBlobBytes)
+	size, err := blob.CopyFrom(fetchResponseReader{Reader: response.Body, policy: p}, maxBlobBytes)
 	if err != nil {
 		_ = blob.Release()
+		var callErr *HostCallError
+		if errors.As(err, &callErr) {
+			if callErr.Code == "network_error" {
+				return nil, callErr
+			}
+			return nil, &HostCallError{Code: callErr.Code, Message: p.scrub(callErr.Message)}
+		}
 		return nil, errors.New(p.scrub(err.Error()))
 	}
 	return json.Marshal(map[string]any{"status": response.StatusCode, "headers": response.Header, "handle": blob.Handle, "size": size})

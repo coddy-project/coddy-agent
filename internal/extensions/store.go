@@ -20,6 +20,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/EvilFreelancer/coddy-agent/internal/platform"
 )
@@ -131,15 +132,13 @@ type Store struct{ dir string }
 type parsed struct {
 	digest string
 	bundle *bundle
+	info   os.FileInfo
+	entry  Entry
 }
 
-// One derived bundle per installed id, keyed by the folder it lives in. The
-// store is built per request, so the cache sits out here rather than on it:
-// without it List, Asset and CheckEnabled each re-read and re-expand the whole
-// ZIP, and the UI polls List every 15 seconds and on every window focus. The
-// entry records the digest it was parsed from, so bytes that changed always
-// miss and replace it - the check against the record's own digest is repeated
-// either way. At most one bundle per id is held, and Remove drops it.
+// One verified bundle and its last known file identity per installed id. The
+// archive digest keeps parsing cheap when only the enabled flag changes; an
+// unchanged record identity also avoids decoding the archive on host calls.
 var parsedBundles sync.Map // dir + "\x00" + id -> *parsed
 
 func NewStore(home string) *Store { return &Store{dir: filepath.Join(home, "extensions")} }
@@ -351,12 +350,10 @@ func (s *Store) read(root *os.Root, id string) (*bundle, error) {
 	if b.entry.ID != id || b.SHA256 != r.SHA256 {
 		return nil, ErrUnavailable
 	}
-	if !cached {
-		parsedBundles.Store(key, &parsed{digest: sum, bundle: b})
-	}
 	out := *b
 	out.Enabled = r.Enabled
 	out.entry.Enabled = r.Enabled
+	parsedBundles.Store(key, &parsed{digest: sum, bundle: b, info: info, entry: out.entry})
 	return &out, nil
 }
 
@@ -463,7 +460,13 @@ func (s *Store) SetEnabled(id, sha string, enabled bool) (Entry, error) {
 		b.Enabled = enabled
 		b.entry.Enabled = enabled
 		out = b.entry
-		return write(root, id, b.record)
+		if err := write(root, id, b.record); err != nil {
+			return err
+		}
+		if !enabled {
+			s.revokeRunning(id)
+		}
+		return nil
 	})
 	return out, err
 }
@@ -473,24 +476,87 @@ func (s *Store) Remove(id string) error {
 		return ErrInvalid
 	}
 	return s.withRoot(func(root *os.Root) error {
-		err := root.Remove(id + ".json")
+		if err := root.Remove(id + ".json"); err != nil {
+			return err
+		}
 		parsedBundles.Delete(s.dir + "\x00" + id)
-		return err
+		s.revokeRunning(id)
+		return nil
 	})
+}
+
+type extensionRunKey struct{ dir, id string }
+
+// revokeRunning runs under the store mutation lock, so a new service or
+// channel registration cannot pass admission before the revocation finishes.
+func (s *Store) revokeRunning(id string) {
+	if value, ok := hostGenerations.LoadAndDelete(extensionRunKey{s.dir, id}); ok {
+		value.(*atomic.Bool).Store(true)
+	}
+	s.stopServices(id)
+	if broker, ok := channelHostBrokers.Load(filepath.Dir(s.dir)); ok {
+		broker.(*ChannelHostBroker).revoke(id)
+	}
 }
 
 // CheckEnabled authorizes a server-side operation for one approved bundle.
 func (s *Store) CheckEnabled(id, sha string) error {
-	return s.withRoot(func(root *os.Root) error {
-		b, err := s.read(root, id)
-		if err != nil {
-			return err
+	_, err := s.enabledEntry(id, sha)
+	return err
+}
+
+func (s *Store) enabledEntry(id, sha string) (Entry, error) {
+	entry, err := s.verifiedEntry(id)
+	if err != nil {
+		return Entry{}, err
+	}
+	return approvedEntry(entry, sha)
+}
+
+func (s *Store) verifiedEntry(id string) (Entry, error) {
+	if !validID(id) {
+		return Entry{}, ErrInvalid
+	}
+	// Atomic record replacement gives readers a complete snapshot without
+	// taking the mutation lock or creating an extension directory.
+	root, err := os.OpenRoot(s.dir)
+	if err != nil {
+		return Entry{}, err
+	}
+	defer func() { _ = root.Close() }()
+	info, err := root.Stat(id + ".json")
+	if err != nil {
+		return Entry{}, err
+	}
+	if !info.Mode().IsRegular() {
+		return Entry{}, ErrInvalid
+	}
+	if value, ok := parsedBundles.Load(s.dir + "\x00" + id); ok {
+		cached := value.(*parsed)
+		if os.SameFile(info, cached.info) && info.Size() == cached.info.Size() && info.ModTime().Equal(cached.info.ModTime()) {
+			return cached.entry, nil
 		}
-		if !b.Enabled || sha != b.SHA256 {
-			return ErrUnavailable
-		}
-		return nil
-	})
+	}
+	bundle, err := s.read(root, id)
+	if err != nil {
+		return Entry{}, err
+	}
+	return bundle.entry, nil
+}
+
+func (s *Store) readEnabled(root *os.Root, id, sha string) (Entry, error) {
+	b, err := s.read(root, id)
+	if err != nil {
+		return Entry{}, err
+	}
+	return approvedEntry(b.entry, sha)
+}
+
+func approvedEntry(entry Entry, sha string) (Entry, error) {
+	if !entry.Enabled || sha != entry.SHA256 {
+		return Entry{}, ErrUnavailable
+	}
+	return entry, nil
 }
 
 // Asset returns bytes from the exact approved bundle, without extracting it.

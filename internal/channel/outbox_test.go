@@ -1,11 +1,14 @@
 package channel
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/EvilFreelancer/coddy-agent/internal/extensions"
 )
 
 func parked(conversation, key string) OutboxEntry {
@@ -186,7 +189,7 @@ func TestOutboxResplitPreservesAttemptsAndPieceKeys(t *testing.T) {
 	}
 }
 
-func TestOutboxResplitEnforcesCapacity(t *testing.T) {
+func TestOutboxResplitOverflowKeepsFullAnswerAcrossRestart(t *testing.T) {
 	box, err := OpenOutbox(filepath.Join(t.TempDir(), "outbox.json"))
 	if err != nil {
 		t.Fatal(err)
@@ -199,9 +202,49 @@ func TestOutboxResplitEnforcesCapacity(t *testing.T) {
 	if err := box.Resplit(entry, []string{"a", "b"}); err != nil {
 		t.Fatal(err)
 	}
-	pending := box.PendingAll()
-	if len(pending) != 1 || pending[0].Key != "turn:2" {
+	reopened, err := OpenOutbox(box.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pending := reopened.PendingAll()
+	if reopened.Len() != 1 || len(pending) != 2 || pending[0].Key != "turn" || pending[0].Text != "a" {
 		t.Fatalf("pending %+v", pending)
+	}
+	runner := runnerForTest(t, &fakePlatform{}, ConversationFunc(func(context.Context, Delivery) (Answer, error) {
+		return Answer{}, nil
+	}), func(extensions.Host) LongService { return nil })
+	runner.outbox = reopened
+	runner.flush(context.Background())
+	sent := sentRequests(runner.platform.(*fakePlatform))
+	if len(sent) != 2 || sent[0].Key != "turn" || sent[0].Text != "a" || !sent[0].First || sent[0].Last ||
+		sent[1].Key != "turn:2" || sent[1].Text != "b" || sent[1].First || !sent[1].Last || reopened.Len() != 0 {
+		t.Fatalf("sent %+v, %d still pending", sent, reopened.Len())
+	}
+}
+
+func TestOutboxEvictsWholeResplitAnswer(t *testing.T) {
+	box, err := OpenOutbox(filepath.Join(t.TempDir(), "outbox.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	box.max = 2
+	entry := OutboxEntry{Conversation: "user:1", Key: "turn", Text: "a b", NeedsSplit: true}
+	for _, queued := range []OutboxEntry{entry, parked("user:1", "keep")} {
+		if err := box.Park(queued); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := box.Resplit(entry, []string{"a", "b"}); err != nil {
+		t.Fatal(err)
+	}
+	if pending := box.PendingAll(); len(pending) != 3 || pending[0].Key != "turn" || pending[1].Key != "turn:2" || pending[2].Key != "keep" {
+		t.Fatalf("resplit displaced an answer: %+v", pending)
+	}
+	if err := box.Park(parked("user:1", "new")); err != nil {
+		t.Fatal(err)
+	}
+	if pending := box.PendingAll(); len(pending) != 2 || pending[0].Key != "keep" || pending[1].Key != "new" {
+		t.Fatalf("eviction did not remove the whole answer: %+v", pending)
 	}
 }
 

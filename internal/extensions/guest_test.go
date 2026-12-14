@@ -45,10 +45,11 @@ var goGuestWASM = sync.OnceValues(func() ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	dir := filepath.Join(os.TempDir(), "coddy-extension-test-guest-"+runtime.Version())
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	dir, err := os.MkdirTemp("", "coddy-extension-test-guest-*")
+	if err != nil {
 		return nil, err
 	}
+	defer func() { _ = os.RemoveAll(dir) }()
 	output := filepath.Join(dir, "guest.wasm")
 	command := exec.Command(goBin, "build", "-buildmode=c-shared", "-ldflags=-s -w", "-o", output, ".")
 	command.Dir = "testdata/guest"

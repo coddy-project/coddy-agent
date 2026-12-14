@@ -235,6 +235,21 @@ func TestRunnerAskRejectsMalformedAnswerWithoutClosingCard(t *testing.T) {
 			request: AskRequest{Kind: "question", Conversation: "user:19527334", Custom: true, Options: []AskOption{{ID: "a"}}},
 			answer:  AskAnswer{Text: "my answer", Choice: "unknown"},
 		},
+		{
+			name:    "permission text is not a choice",
+			request: AskRequest{Kind: "permission", Conversation: "user:19527334", Options: []AskOption{{ID: "a"}}},
+			answer:  AskAnswer{Text: "my answer"},
+		},
+		{
+			name:    "permission choices array is not a choice",
+			request: AskRequest{Kind: "permission", Conversation: "user:19527334", Options: []AskOption{{ID: "a"}}},
+			answer:  AskAnswer{Choices: []string{"a"}},
+		},
+		{
+			name:    "permission choice cannot mask another answer field",
+			request: AskRequest{Kind: "permission", Conversation: "user:19527334", Options: []AskOption{{ID: "a"}}},
+			answer:  AskAnswer{Choice: "a", Choices: []string{"b"}},
+		},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -251,10 +266,13 @@ func TestRunnerAskRejectsMalformedAnswerWithoutClosingCard(t *testing.T) {
 			}
 			runner.askMu.Lock()
 			kept := runner.asks["ask-1"] == pending
-			delete(runner.asks, "ask-1")
 			runner.askMu.Unlock()
 			if !kept {
 				t.Fatal("a malformed answer closed the card")
+			}
+			applied, err = runner.AnswerAsk(AskAnswer{Channel: "max/prod", AskID: "ask-1", Peer: test.answer.Peer, Choice: "a"})
+			if err != nil || !applied {
+				t.Fatalf("valid follow-up not applied: %v, %v", applied, err)
 			}
 		})
 	}

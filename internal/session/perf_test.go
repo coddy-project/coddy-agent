@@ -1,6 +1,10 @@
 package session
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/EvilFreelancer/coddy-agent/internal/llm"
+)
 
 func BenchmarkWriteSessionStats(b *testing.B) {
 	dir := b.TempDir()
@@ -22,5 +26,13 @@ func BenchmarkWriteSessionStats(b *testing.B) {
 		if err := WriteSessionStats(dir, stats); err != nil {
 			b.Fatal(err)
 		}
+	}
+}
+
+func BenchmarkMarkTurnMessageStart(b *testing.B) {
+	state := &State{Messages: make([]llm.Message, 4096)}
+	b.ReportAllocs()
+	for b.Loop() {
+		state.markTurnMessageStart()
 	}
 }

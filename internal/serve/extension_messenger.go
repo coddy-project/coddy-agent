@@ -34,13 +34,12 @@ func ServeExtensionMessengerChannels(ctx context.Context, runtime *Runtime, home
 	bindings := extensions.MessengerChannels(home)
 	runners := make([]*channel.Runner, 0, len(bindings))
 	conversations := make([]*extensionMessengerConversation, 0, len(bindings))
-	var ready atomic.Int64
 	for _, binding := range bindings {
 		entry, manifest := binding.Entry, binding.Channel
 		baseHost := &extensions.LocalHost{
 			Home: home, CWD: runtime.Paths.CWD, Events: extensions.EventBusForHome(home),
 		}
-		platform := &extensionMessengerPlatform{runtime: backendRuntime, entry: entry, host: baseHost}
+		platform := &extensionMessengerPlatform{runtime: backendRuntime, entry: entry, host: messengerOutboundHost(baseHost), manifest: manifest}
 		outbox, err := channel.OpenOutbox(channel.OutboxPath(home, entry.ID, manifest.ID))
 		if err != nil {
 			return fmt.Errorf("open extension channel %s/%s outbox: %w", entry.ID, manifest.ID, err)
@@ -59,11 +58,6 @@ func ServeExtensionMessengerChannels(ctx context.Context, runtime *Runtime, home
 		runner, err = channel.NewRunner(channel.RunnerOptions{
 			Entry: entry, Channel: manifest, Platform: platform, BaseHost: baseHost,
 			Conversation: conversation, Admins: conversation.channelAdmins, Outbox: outbox, StepStore: stepStore, Blobs: extensions.BlobStoreForHome(home), Log: log,
-			Ready: func() {
-				if ready.Add(1) == int64(len(bindings)) {
-					ReportReady(ctx)
-				}
-			},
 			NewService: func(host extensions.Host) (channel.LongService, error) {
 				return backendRuntime.NewService(entry, extensions.ServiceOptions{
 					Operation: channel.OpServe,
@@ -83,26 +77,73 @@ func ServeExtensionMessengerChannels(ctx context.Context, runtime *Runtime, home
 		conversations = append(conversations, conversation)
 		withdrawMirror := runtime.AddTurnMirror(&extensionMessengerMirror{ctx: ctx, conversation: conversation, runner: runner})
 		defer withdrawMirror()
-		unregister := extensions.RegisterChannelHost(home, runner.Name(), runner.ChannelHost())
+		unregister, err := extensions.RegisterChannelHost(home, runner.Name(), runner.ChannelHost(), entry)
+		if err != nil {
+			return fmt.Errorf("register channel %s: %w", runner.Name(), err)
+		}
 		defer unregister()
 		runners = append(runners, runner)
 	}
+	// The supervisor is ready once local registration succeeds. Remote health
+	// checks and outbox retries must not hold up daemon startup.
+	ReportReady(ctx)
 	err = channel.Serve(ctx, runners, processLog)
 	for _, conversation := range conversations {
+		conversation.bindingMu.Lock()
 		conversation.mirrorClosed.Store(true)
+		conversation.bindingMu.Unlock()
 		conversation.mirrorWG.Wait()
 	}
 	return err
 }
 
 type extensionMessengerPlatform struct {
-	runtime *extensions.Runtime
-	entry   extensions.Entry
-	host    extensions.Host
+	runtime  *extensions.Runtime
+	entry    extensions.Entry
+	host     extensions.Host
+	manifest extensions.ChannelManifest
 }
 
 func (p *extensionMessengerPlatform) Call(ctx context.Context, operation string, payload any) (json.RawMessage, error) {
-	return p.runtime.Invoke(ctx, p.entry, operation, payload, p.host)
+	data, err := messengerCallPayload(p.entry.ID+"/"+p.manifest.ID, p.manifest, payload)
+	if err != nil {
+		return nil, err
+	}
+	return p.runtime.Invoke(ctx, p.entry, operation, data, p.host)
+}
+
+// Outbound calls can run under the sender lock. Only polling and webhook
+// hosts may initiate work that can synchronously acquire that lock again.
+func messengerOutboundHost(base extensions.Host) extensions.Host {
+	return extensions.HostFunc(func(ctx context.Context, req extensions.HostRequest) (json.RawMessage, error) {
+		switch req.Operation {
+		case "channel.deliver", "channel.command", "channel.stop":
+			return nil, &extensions.HostCallError{Code: "permission_denied", Message: "cannot initiate delivery from an outbound channel operation"}
+		}
+		return base.Call(ctx, req)
+	})
+}
+
+func messengerCallPayload(name string, manifest extensions.ChannelManifest, payload any) (map[string]json.RawMessage, error) {
+	data, err := json.Marshal(payload)
+	if err != nil {
+		return nil, err
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return nil, err
+	}
+	if fields == nil {
+		fields = make(map[string]json.RawMessage)
+	}
+	for key, value := range map[string]any{"channel": name, "driver": manifest.Driver, "settings": manifest.Settings, "features": manifest.Features, "limits": manifest.Limits.Resolved()} {
+		encoded, err := json.Marshal(value)
+		if err != nil {
+			return nil, err
+		}
+		fields[key] = encoded
+	}
+	return fields, nil
 }
 
 type extensionServiceOutput struct{ log *slog.Logger }
@@ -153,7 +194,7 @@ func (c *extensionMessengerConversation) Deliver(ctx context.Context, delivery c
 	if promised && !session.SameWorkspacePath(state.CWD, cwd) {
 		return channel.Answer{}, fmt.Errorf("this conversation lives in %s, but the channel promises %s", state.CWD, cwd)
 	}
-	beforeMessages := len(state.GetMessages())
+	beforeMessages := state.MessageCount()
 	attachmentBlocks, imageParts, err := c.prepareAttachments(state, delivery)
 	if err != nil {
 		return channel.Answer{}, err
@@ -185,7 +226,7 @@ func (c *extensionMessengerConversation) Deliver(ctx context.Context, delivery c
 		}
 		answer += result.StopNotice
 	}
-	return channel.Answer{SessionID: state.GetID(), Text: answer, Format: "markdown", Attachments: sender.artifacts(state.GetMessages(), beforeMessages)}, err
+	return channel.Answer{SessionID: state.GetID(), Text: answer, Format: "markdown", Attachments: sender.artifacts(state.ArtifactsSince(beforeMessages))}, err
 }
 
 func (c *extensionMessengerConversation) Stop(ctx context.Context, delivery channel.Delivery) error {

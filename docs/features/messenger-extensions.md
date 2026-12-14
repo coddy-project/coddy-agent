@@ -65,8 +65,9 @@ list is editable in **Settings → Extensions**, beside the installed catalog:
 Secrets belong in `<home>/.env`: `MAX_BOT_TOKEN`, `YANDEX_OAUTH_TOKEN`, `VK_TEAMS_TOKEN`,
 `VIBER_AUTH_TOKEN`, `EXPRESS_SECRET_KEY`, `EXPRESS_BOTX_API_KEY`,
 `BITRIX_BOT_TOKEN` and `BITRIX_WEBHOOK_TOKEN`. The extension manifest names only
-the environment variable; the host substitutes the value and never exposes it
-to the guest.
+the environment variable; the host substitutes the value without directly exposing it to the guest. A remote
+service can still reflect it in a response body, which reaches the guest unchanged.
+Use trusted endpoints and TLS to protect secrets in transit.
 
 ## Files and conversations
 
@@ -90,7 +91,8 @@ and enforces its timeout.
 The host splits rendered UTF-16 text, applies per-channel and per-conversation
 rates, retries transient failures with the same idempotency key and persists
 unsent text and immutable file snapshots in the outbox. `async:true` lets a
-webhook return `accepted` before the turn runs. `channel.stop` cancels the
+webhook return `accepted` before the turn runs. The bounded inbox is in memory,
+so a restart can lose an accepted turn; the outgoing outbox is separate. `channel.stop` cancels the
 active turn, and the mirror sends a final answer started in another surface
 once, after a settling window.
 
@@ -107,14 +109,17 @@ Follow-up work for scheduler and background notices is tracked in [#842](https:/
 With `features.commands` and the `channels.commands` scope, `channel.command` runs `/clear`, `/resume`, `/context`, `/model`, `/mcp`, `/goal`, settings commands and `contributes.commands` through the shared session manager. `kind:"options"` describes a menu with the command `name` and option ids; the adapter returns the selection through another `channel.command`. Ordinary answers use the shared outbox.
 
 `/clear` creates a new session without deleting the old one. `/resume` binds the conversation to one of its previously bound sessions without moving history or exposing sessions of other chats and surfaces. The mapping persists in `channel-<channel>-sessions.json`, and switching is refused during an active turn. `/model`, `/mcp`, `/resume` and `/clear` require an administrator from the host-side `extensions.channels` policy; chat access and per-group absolute workspaces are configured there as well.
+Admitted non-administrators in direct chats and groups have workspace-restricted
+read tools and questions.
 
-Custom commands use `contributes.commands`: `message` answers locally, `prompt` uses the normal session turn and `mode` changes the session mode. MAX renders model and resume choices as inline buttons.
+All contributed commands require a host-policy administrator. Custom commands use `contributes.commands`: `message` answers locally, `prompt` uses the normal session turn and `mode` changes the session mode. MAX renders model and resume choices as inline buttons.
 
 ## Public webhooks and file APIs
 
 `webhook` declares generic `hmac-sha256` or `jwt-hs256` verification, the header
 and the environment secret. The host verifies the request before calling the
-guest. `GET /coddy/extensions/<id>/blobs/<token>` serves a short-lived public
+guest. HMAC signs the raw body, while a JWT bearer token does not sign the body.
+Use TLS to protect webhook requests in transit. `GET /coddy/extensions/<id>/blobs/<token>` serves a short-lived public
 blob capability from `blob.publish`; the token expires, and the file remains
 available to the platform until then. Viber uses this for URL attachments.
 
@@ -143,7 +148,8 @@ dispatcher. See [Running Coddy as a daemon](../operate/serve.md).
 
 Use `sdk/messenger`. Implement `Serve` and `Send`; add `SendFile`, `Webhook`,
 `Health`, `Edit`, `Typing`, `Ask` or `Measure` only when the platform supports
-them. Card support needs `features.cards: true` together with
+them. Generic adapter errors are permanent unless a `Failure` has `Transient: true`;
+the SDK marks host `network_error` failures transient. Card support needs `features.cards: true` together with
 `permissions_surface: true` or `questions_surface: true` in the manifest. The SDK has no platform endpoints. A new adapter needs no Coddy core
 change: put it beside a v3 manifest and build it with the same command as the
 examples. The package contracts and tests in the companion

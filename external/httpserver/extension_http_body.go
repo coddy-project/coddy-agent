@@ -3,6 +3,7 @@
 package httpserver
 
 import (
+	"bytes"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -55,17 +56,28 @@ func readExtensionHTTPBodyMACLimit(w http.ResponseWriter, r *http.Request, home,
 	if r.ContentLength > limit {
 		return extensionHTTPBody{}, errExtensionAPIBodyTooLarge
 	}
+	reader := io.Reader(http.MaxBytesReader(w, r.Body, limit))
+	if mac != nil {
+		reader = io.TeeReader(reader, mac)
+	}
+	data, err := io.ReadAll(io.LimitReader(reader, inlineExtensionAPIBody+1))
+	if err != nil {
+		var maxErr *http.MaxBytesError
+		if errors.As(err, &maxErr) {
+			return extensionHTTPBody{}, errExtensionAPIBodyTooLarge
+		}
+		return extensionHTTPBody{}, err
+	}
+	if int64(len(data)) <= inlineExtensionAPIBody {
+		return extensionHTTPBody{base64: base64.StdEncoding.EncodeToString(data), size: int64(len(data)), cleanup: func() {}}, nil
+	}
 	store := extensions.BlobStoreForHome(home)
 	blob, err := store.Create(owner, "http-request-body", r.Header.Get("Content-Type"))
 	if err != nil {
 		return extensionHTTPBody{}, err
 	}
-	body := extensionHTTPBody{cleanup: func() { _ = blob.Release() }}
-	reader := io.Reader(http.MaxBytesReader(w, r.Body, limit))
-	if mac != nil {
-		reader = io.TeeReader(reader, mac)
-	}
-	size, err := blob.CopyFrom(reader, limit)
+	body := extensionHTTPBody{handle: blob.Handle, cleanup: func() { _ = blob.Release() }}
+	body.size, err = blob.CopyFrom(io.MultiReader(bytes.NewReader(data), reader), limit)
 	if err != nil {
 		body.cleanup()
 		var maxErr *http.MaxBytesError
@@ -74,24 +86,5 @@ func readExtensionHTTPBodyMACLimit(w http.ResponseWriter, r *http.Request, home,
 		}
 		return extensionHTTPBody{}, err
 	}
-	body.size = size
-	if size > inlineExtensionAPIBody {
-		body.handle = blob.Handle
-		return body, nil
-	}
-	file, err := blob.Reader()
-	if err != nil {
-		body.cleanup()
-		return extensionHTTPBody{}, err
-	}
-	data, readErr := io.ReadAll(file)
-	closeErr := file.Close()
-	if readErr != nil || closeErr != nil {
-		body.cleanup()
-		return extensionHTTPBody{}, errors.Join(readErr, closeErr)
-	}
-	body.base64 = base64.StdEncoding.EncodeToString(data)
-	body.cleanup()
-	body.cleanup = func() {}
 	return body, nil
 }

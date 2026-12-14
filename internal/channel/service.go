@@ -23,6 +23,8 @@ const (
 	maxMessageKey = 256
 	maxPeerID     = 256
 	maxPeerName   = 1024
+	maxInbox      = 64
+	maxInboxChats = 4
 )
 
 var serviceRestartBackoff = 5 * time.Second
@@ -166,7 +168,6 @@ type RunnerOptions struct {
 	StepStore    *StepStore
 	Blobs        *extensions.BlobStore
 	NewService   func(extensions.Host) (LongService, error)
-	Ready        func()
 	Log          *slog.Logger
 }
 
@@ -184,9 +185,6 @@ type Runner struct {
 	fileErrorText  string
 	settings       map[string]string
 	newService     func(extensions.Host) (LongService, error)
-	ready          func()
-	readyOnce      sync.Once
-	workerOnce     sync.Once
 	log            *slog.Logger
 	sender         *Sender
 	channelTimeout int
@@ -205,7 +203,8 @@ type Runner struct {
 	recent       map[string]completedDelivery
 	recentKeys   []string
 	queued       map[string]DeliveryResult
-	inbox        chan queuedDelivery
+	inbox        []queuedDelivery
+	inboxWake    chan struct{}
 	stops        map[string]StopResult
 	stopAcked    map[string]bool
 	stopKeys     []string
@@ -215,7 +214,6 @@ type Runner struct {
 type queuedDelivery struct {
 	delivery Delivery
 	key      string
-	result   DeliveryResult
 }
 
 type deliveryCall struct {
@@ -252,18 +250,15 @@ func NewRunner(options RunnerOptions) (*Runner, error) {
 	if options.Log == nil {
 		options.Log = slog.Default()
 	}
-	if options.Ready == nil {
-		options.Ready = func() {}
-	}
 	return &Runner{
 		name:     options.Entry.ID + "/" + options.Channel.ID,
 		entry:    options.Entry,
 		platform: options.Platform, baseHost: options.BaseHost, conversation: options.Conversation,
 		admins: options.Admins,
-		outbox: options.Outbox, steps: options.StepStore, blobs: options.Blobs, fileErrorText: options.Channel.Settings["file_error_template"], settings: options.Channel.Settings, newService: options.NewService, ready: options.Ready, log: options.Log,
+		outbox: options.Outbox, steps: options.StepStore, blobs: options.Blobs, fileErrorText: options.Channel.Settings["file_error_template"], settings: options.Channel.Settings, newService: options.NewService, log: options.Log,
 		sender: NewSender(options.Platform, options.Channel), channelTimeout: options.Channel.AskTimeoutMS,
 		inflight: map[string]*deliveryCall{}, recent: map[string]completedDelivery{},
-		queued: map[string]DeliveryResult{}, inbox: make(chan queuedDelivery, 64), stops: map[string]StopResult{}, stopAcked: map[string]bool{}, stopInflight: map[string]*stopCall{},
+		queued: map[string]DeliveryResult{}, inboxWake: make(chan struct{}, 1), stops: map[string]StopResult{}, stopAcked: map[string]bool{}, stopInflight: map[string]*stopCall{},
 	}, nil
 }
 
@@ -286,6 +281,12 @@ func (r *Runner) setting(key, fallback string) string {
 // The service's return is an error even when the guest returned no error: a
 // messenger service is supposed to live until its context is cancelled.
 func (r *Runner) Run(ctx context.Context) error {
+	start, stop := r.inboxLifecycle(ctx)
+	defer stop()
+	return r.runService(ctx, start)
+}
+
+func (r *Runner) runService(ctx context.Context, startWorkers func()) error {
 	var health Health
 	if err := call(ctx, r.platform, OpHealth, map[string]string{"channel": r.name}, &health); err != nil {
 		r.recordError()
@@ -296,23 +297,7 @@ func (r *Runner) Run(ctx context.Context) error {
 		return errors.New("channel backend is not healthy")
 	}
 	r.flush(ctx)
-	r.readyOnce.Do(r.ready)
-
-	r.workerOnce.Do(func() {
-		go r.runInbox(ctx)
-		go func() {
-			ticker := time.NewTicker(30 * time.Second)
-			defer ticker.Stop()
-			for {
-				select {
-				case <-ctx.Done():
-					return
-				case <-ticker.C:
-					r.flush(ctx)
-				}
-			}
-		}()
-	})
+	startWorkers()
 
 	service, err := r.newService(r.host())
 	if err != nil {
@@ -331,6 +316,32 @@ func (r *Runner) Run(ctx context.Context) error {
 		return errors.New(failure)
 	}
 	return errors.New("channel.serve returned while its context was still live")
+}
+
+// inboxLifecycle starts workers after the first healthy service attempt and
+// keeps them alive through guest restarts, until their owner stops.
+func (r *Runner) inboxLifecycle(parent context.Context) (start, stop func()) {
+	ctx, cancel := context.WithCancel(parent)
+	var workers sync.WaitGroup
+	start = sync.OnceFunc(func() {
+		workers.Go(func() { r.runInbox(ctx) })
+		workers.Go(func() {
+			ticker := time.NewTicker(30 * time.Second)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-ticker.C:
+					r.flush(ctx)
+				}
+			}
+		})
+	})
+	return start, func() {
+		cancel()
+		workers.Wait()
+	}
 }
 
 // ChannelHost is the host endpoint of this live channel, including callbacks
@@ -581,46 +592,79 @@ func (r *Runner) enqueue(delivery Delivery) (DeliveryResult, error) {
 	}
 	result := DeliveryResult{OK: true, Accepted: true, TurnID: delivery.TurnID}
 	r.deliveryMu.Lock()
+	defer r.deliveryMu.Unlock()
 	if recent, ok := r.recent[dedupKey]; ok {
-		r.deliveryMu.Unlock()
 		result = recent.result
 		result.Accepted = true
 		return result, recent.err
 	}
 	if _, ok := r.inflight[dedupKey]; ok {
-		r.deliveryMu.Unlock()
 		return result, nil
 	}
 	if held, ok := r.queued[dedupKey]; ok {
-		r.deliveryMu.Unlock()
 		return held, nil
 	}
-	r.queued[dedupKey] = result
-	select {
-	case r.inbox <- queuedDelivery{delivery: delivery, key: dedupKey, result: result}:
-		r.deliveryMu.Unlock()
-		return result, nil
-	default:
-		delete(r.queued, dedupKey)
-		r.deliveryMu.Unlock()
+	if len(r.inbox) >= maxInbox {
 		return DeliveryResult{}, &extensions.HostCallError{Code: "queue_full", Message: "the channel already has 64 incoming messages waiting"}
 	}
+	r.queued[dedupKey] = result
+	r.inbox = append(r.inbox, queuedDelivery{delivery: delivery, key: dedupKey})
+	select {
+	case r.inboxWake <- struct{}{}:
+	default:
+	}
+	return result, nil
 }
 
 func (r *Runner) runInbox(ctx context.Context) {
-	for {
+	busy := make(map[string]bool, maxInboxChats)
+	finished := make(chan string, maxInboxChats)
+	var workers sync.WaitGroup
+	defer workers.Wait()
+	for ctx.Err() == nil {
+		if len(busy) < maxInboxChats {
+			if item, chat, ok := r.nextInbox(busy); ok {
+				busy[chat] = true
+				workers.Go(func() {
+					r.deliverQueued(ctx, item)
+					finished <- chat
+				})
+				continue
+			}
+		}
 		select {
 		case <-ctx.Done():
 			return
-		case item := <-r.inbox:
-			_, err := r.deliver(ctx, item.delivery, true)
-			r.deliveryMu.Lock()
-			delete(r.queued, item.key)
-			r.deliveryMu.Unlock()
-			if err != nil && ctx.Err() == nil {
-				r.log.Warn("extension channel incoming message failed", "channel", r.name, "peer", item.delivery.Peer.Conversation(), "msg", item.delivery.Message.Key, "err", err)
-			}
+		case <-r.inboxWake:
+		case chat := <-finished:
+			delete(busy, chat)
 		}
+	}
+}
+
+// nextInbox takes the earliest message whose chat has no active worker.
+func (r *Runner) nextInbox(busy map[string]bool) (queuedDelivery, string, bool) {
+	r.deliveryMu.Lock()
+	defer r.deliveryMu.Unlock()
+	for index, item := range r.inbox {
+		chat := item.delivery.Peer.Conversation()
+		if !busy[chat] {
+			copy(r.inbox[index:], r.inbox[index+1:])
+			r.inbox[len(r.inbox)-1] = queuedDelivery{}
+			r.inbox = r.inbox[:len(r.inbox)-1]
+			return item, chat, true
+		}
+	}
+	return queuedDelivery{}, "", false
+}
+
+func (r *Runner) deliverQueued(ctx context.Context, item queuedDelivery) {
+	_, err := r.deliver(ctx, item.delivery, true)
+	r.deliveryMu.Lock()
+	delete(r.queued, item.key)
+	r.deliveryMu.Unlock()
+	if err != nil && ctx.Err() == nil {
+		r.log.Warn("extension channel incoming message failed", "channel", r.name, "peer", item.delivery.Peer.Conversation(), "msg", item.delivery.Message.Key, "err", err)
 	}
 }
 
@@ -792,9 +836,12 @@ func (r *Runner) flush(ctx context.Context) {
 
 // Health reports the host side of the channel to its backend.
 func (r *Runner) Health() Health {
+	r.deliveryMu.Lock()
+	inbox := len(r.inbox)
+	r.deliveryMu.Unlock()
 	r.healthMu.Lock()
 	defer r.healthMu.Unlock()
-	return Health{OK: true, Queue: r.outbox.Len(), Inbox: len(r.inbox), LastDeliveryAt: r.lastDeliveryAt, Errors: r.errors}
+	return Health{OK: true, Queue: r.outbox.Len(), Inbox: inbox, LastDeliveryAt: r.lastDeliveryAt, Errors: r.errors}
 }
 
 func (r *Runner) recordDelivery() {
@@ -881,9 +928,11 @@ func Serve(ctx context.Context, runners []*Runner, log *slog.Logger) error {
 		group.Add(1)
 		go func() {
 			defer group.Done()
+			start, stop := runner.inboxLifecycle(ctx)
+			defer stop()
 			for {
 				log.Info("extension messenger channel starting", "channel", runner.Name())
-				err := runner.Run(ctx)
+				err := runner.runService(ctx, start)
 				if ctx.Err() != nil {
 					log.Info("extension messenger channel stopped", "channel", runner.Name())
 					return

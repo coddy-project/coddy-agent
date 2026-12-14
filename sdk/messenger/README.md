@@ -83,7 +83,7 @@ func (a *adapter) AskCancel(ctx context.Context, client *messenger.Client, chann
 }
 ```
 
-`Client.Answer` fills in the channel id from the client. For multiple choices, set `Choices` instead of `Choice`. The `peer` must identify the card's conversation and, when the original request has `user_id`, that exact user. Invalid or late answers do not close a valid pending card.
+`Client.Answer` fills in the channel id from the client. Permission cards require exactly one offered `Choice`. For multiple-choice questions, set `Choices` instead. The `peer` must identify the card's conversation and, when the original request has `user_id`, that exact user. Invalid or late answers do not close a valid pending card.
 
 A synchronous result returned by a custom `channel.ask` ABI implementation is also only an acknowledgement. The host obtains the answer exclusively from `channel.answer`; an adapter that returns `{"choice":"allow"}` from `channel.ask` without calling `channel.answer` leaves the card waiting until it expires.
 
@@ -129,9 +129,9 @@ if err != nil {
 
 Built-ins are `/clear`, `/resume`, `/context`, `/model`, `/mcp` and `/goal`; existing settings commands use the ordinary parser. `/stop` remains on the immediate adapter path. `contributes.commands` uses `message`, `prompt` and `mode` through the same dispatcher.
 
-`/clear` creates a new session without deleting the old one. `/resume` rebinds the conversation without moving history. Bindings persist in `channel-<channel>-sessions.json` and cannot change during an active turn. `/model`, `/mcp`, `/resume` and `/clear` require an administrator from the host-side `extensions.channels` policy; `Peer.is_admin` is not an authorization decision.
+`/clear` creates a new session without deleting the old one. `/resume` rebinds the conversation without moving history. Bindings persist in `channel-<channel>-sessions.json` and cannot change during an active turn. Contributed commands, `/model`, `/mcp`, `/resume` and `/clear` require an administrator from the host-side `extensions.channels` policy; `Peer.is_admin` is not an authorization decision.
 
-`Client.Admins` returns the current administrator ids from that policy and follows config reloads. In groups, host-side `access: admins` restricts prompts to administrators, while `users` adds an allowlist. Other admitted participants receive workspace-read-only turns. Permission requests are sent to every administrator's direct conversation and the first answer cancels the rest, even when question cards are disabled for the group. `require_workspace` refuses groups without an effective workspace.
+`Client.Admins` returns the current administrator ids from that policy and follows config reloads. In groups, host-side `access: admins` restricts prompts to administrators, while `users` adds an allowlist. Non-admins have read-only workspace access in both direct and group conversations. For groups and non-admins, permission requests go to every administrator's direct conversation and the first answer cancels the rest, even when question cards are disabled for the group. `require_workspace` refuses groups without an effective workspace.
 
 ## Blob responses use a data envelope
 
@@ -147,7 +147,8 @@ Read `handle` from `data`, not from the top level. The Go SDK unwraps this envel
 
 - [`docs/features/extensions.md`](../../docs/features/extensions.md) - the complete channel and manifest contract.
 - [`messenger-extensions/README.md`](https://github.com/coddy-project/coddy-extentions/blob/main/messenger-extensions/README.md) - building and installing independent packages.
-- `Client.Deliver` - incoming messages; `Async: true` acknowledges a webhook before the turn runs.
+- `Client.Deliver` - incoming messages; `Async: true` acknowledges admission to an in-memory queue, not durable delivery. A restart loses queued work and recent deduplication keys.
+- Return `&messenger.Failure{Transient: true}` for retryable errors. The SDK treats host `network_error` as transient and ordinary adapter errors as permanent. Set `Replayable` only if repeating an upload cannot duplicate it.
 - `Client.Stop` - cancels the active turn. The host sends the visible acknowledgement itself and returns whether a turn was found. `Client.StopMessage` additionally supplies the incoming platform key for idempotent acknowledgements; `Client.StopWithResult` returns `stopped` and `queued` to the adapter.
 - Text formats are `markdown`, `html`, `reasoning` and an empty string for plain text. The host normalizes `plain` to the empty value; an adapter must not pass an unknown format through to the platform.
 - The host runtime cancels a long-running invocation and closes its WASM instance. Adapters that need graceful cleanup should wait on cancel-aware host calls such as `Client.Sleep`; `messenger.Cancel` is available for cancellation initiated inside the guest.

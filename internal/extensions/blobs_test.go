@@ -241,12 +241,20 @@ func TestBlobPublicationsAreIndependent(t *testing.T) {
 func TestBlobTicketExpiryKeepsFileCoveredByAnotherTicket(t *testing.T) {
 	store := BlobStoreForHome(t.TempDir())
 	blob, _ := store.Create("owner", "report.txt", "")
+	if _, err := blob.WriteAt([]byte("report"), 0); err != nil {
+		t.Fatal(err)
+	}
 	first, _ := store.Publish("owner", blob.Handle, time.Hour)
 	second, _ := store.Publish("owner", blob.Handle, time.Hour)
+	firstToken := first.Path[strings.LastIndex(first.Path, "/")+1:]
+	secondToken := second.Path[strings.LastIndex(second.Path, "/")+1:]
+	_, firstPath, _, err := store.Ticket(firstToken)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := blob.Release(); err != nil {
 		t.Fatal(err)
 	}
-	firstToken := first.Path[strings.LastIndex(first.Path, "/")+1:]
 	store.mu.Lock()
 	ticket := store.tickets[firstToken]
 	ticket.expiresAt = time.Now().Add(-time.Second)
@@ -255,13 +263,140 @@ func TestBlobTicketExpiryKeepsFileCoveredByAnotherTicket(t *testing.T) {
 	if _, _, _, err := store.Ticket(firstToken); err == nil {
 		t.Fatal("expired ticket resolved")
 	}
-	secondToken := second.Path[strings.LastIndex(second.Path, "/")+1:]
-	if _, _, _, err := store.Ticket(secondToken); err != nil {
+	if _, err := os.Stat(firstPath); !os.IsNotExist(err) {
+		t.Fatalf("the snapshot of an expired ticket is still there: %v", err)
+	}
+	_, secondPath, _, err := store.Ticket(secondToken)
+	if err != nil {
 		t.Fatalf("live ticket lost its file: %v", err)
 	}
-	if _, err := os.Stat(blob.path); err != nil {
-		t.Fatalf("shared file was deleted: %v", err)
+	if _, err := os.Stat(secondPath); err != nil {
+		t.Fatalf("the snapshot of a live ticket was deleted: %v", err)
 	}
+}
+
+func TestBlobPublicationIsAnImmutableSnapshot(t *testing.T) {
+	store := BlobStoreForHome(t.TempDir())
+	blob, err := store.Create("owner", "notes.txt", "text/plain")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := blob.WriteAt([]byte("hello"), 0); err != nil {
+		t.Fatal(err)
+	}
+	publication, err := store.Publish("owner", blob.Handle, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	token := publication.Path[strings.LastIndex(publication.Path, "/")+1:]
+	_, path, _, err := store.Ticket(token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if path == blob.path {
+		t.Fatal("the publication serves the live blob file, not a snapshot")
+	}
+	// A write after the publication must not change what it serves.
+	if _, err := blob.WriteAt([]byte("world"), 0); err != nil {
+		t.Fatal(err)
+	}
+	content, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(content) != "hello" {
+		t.Fatalf("the publication mutated with the blob: %q", content)
+	}
+	// Releasing the blob deletes its file; the publication outlives it.
+	if err := blob.Release(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(blob.path); !os.IsNotExist(err) {
+		t.Fatalf("the file of a released blob is still there: %v", err)
+	}
+	content, err = os.ReadFile(path)
+	if err != nil || string(content) != "hello" {
+		t.Fatalf("the publication did not outlive its blob: %q, %v", content, err)
+	}
+}
+
+func TestBlobPublicationSurvivesTheOutboxFile(t *testing.T) {
+	// An attached blob is the host's file, such as one an outbox hands out
+	// and later deletes or moves: the publication must not die with it.
+	outbox := filepath.Join(t.TempDir(), "outbox.pdf")
+	if err := os.WriteFile(outbox, []byte("the document"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	store := BlobStoreForHome(t.TempDir())
+	blob, err := store.Attach("owner", outbox, "outbox.pdf", "application/pdf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	publication, err := store.Publish("owner", blob.Handle, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(outbox); err != nil {
+		t.Fatal(err)
+	}
+	token := publication.Path[strings.LastIndex(publication.Path, "/")+1:]
+	_, path, _, err := store.Ticket(token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	content, err := os.ReadFile(path)
+	if err != nil || string(content) != "the document" {
+		t.Fatalf("the publication died with the outbox file: %q, %v", content, err)
+	}
+}
+
+func TestBlobPublicationCountsAgainstTheTotal(t *testing.T) {
+	// A snapshot is a copy on the operator's disk: its bytes count against
+	// the same total the extension's blobs count against.
+	home := t.TempDir()
+	store := &BlobStore{home: home, blobs: map[string]*Blob{}, tickets: map[string]blobTicket{}}
+	dir := filepath.Join(home, "extension-data", "owner", "blobs")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "blob_small")
+	if err := os.WriteFile(path, []byte("0123456789"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// A blob another handle of the extension holds fills the total almost
+	// up: the snapshot of even a small file has no room beside it.
+	crowded := &Blob{Owner: "owner", Handle: "blob_crowd", size: maxBlobTotal - 15, store: store, path: path, touched: time.Now()}
+	store.blobs[crowded.Handle] = crowded
+	small := &Blob{Owner: "owner", Handle: "blob_small", size: 10, store: store, path: path, touched: time.Now()}
+	store.blobs[small.Handle] = small
+	if _, err := store.Publish("owner", small.Handle, time.Hour); refusal(err) != "too_large" {
+		t.Fatalf("a snapshot past the total was granted: %v", err)
+	}
+	crowded.size = maxBlobTotal - 100
+	if _, err := store.Publish("owner", small.Handle, time.Hour); err != nil {
+		t.Fatalf("a snapshot inside the total: %v", err)
+	}
+}
+
+func TestBlobPublishAndWriteRace(t *testing.T) {
+	store := BlobStoreForHome(t.TempDir())
+	blob, err := store.Create("owner", "raced.bin", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for index := 0; index < 200; index++ {
+			_, _ = blob.WriteAt([]byte("chunk"), int64(index*5))
+		}
+	}()
+	for index := 0; index < 50; index++ {
+		if _, err := store.Publish("owner", blob.Handle, time.Hour); err != nil {
+			t.Errorf("publish during writes: %v", err)
+		}
+	}
+	<-done
 }
 
 func TestExistingBlobCanGrowAtCountLimit(t *testing.T) {

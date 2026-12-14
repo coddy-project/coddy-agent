@@ -196,9 +196,9 @@ func TestFetchV3RefusesWhatThePackageMayNot(t *testing.T) {
 	}
 	// An error repeats the request, and the scrub reaches that too: a slow
 	// answer times out, and the error of a timeout names the URL.
-	t.Setenv("CODDY_TEST_GUEST_TOKEN", "top-secret-token")
+	t.Setenv("CODDY_TEST_GUEST_TOKEN", "top secret/token")
 	_, err = hostCall(t, host, entry, "net.fetch", map[string]any{"url": server.URL + "/slow/bot${CODDY_TEST_GUEST_TOKEN}/me", "timeout_ms": 1000})
-	if err == nil || !strings.Contains(err.Error(), "Client.Timeout") || strings.Contains(err.Error(), "top-secret-token") || !strings.Contains(err.Error(), "[redacted]") {
+	if refusal(err) != "network_error" || !strings.Contains(err.Error(), "Client.Timeout") || strings.Contains(err.Error(), "top%20secret") || strings.Contains(err.Error(), "top secret") || !strings.Contains(err.Error(), "[redacted]") {
 		t.Fatalf("a failed request reported %v, want it scrubbed", err)
 	}
 	// A disabled extension stops at its next request.
@@ -461,5 +461,40 @@ func TestFetchPolicyConfiguresOnlyWhatAPackageDeclares(t *testing.T) {
 	proxied, roots := transport.Proxy != nil, transport.TLSClientConfig
 	if err := (&fetchPolicy{}).configure(transport); err != nil || (transport.Proxy != nil) != proxied || transport.TLSClientConfig != roots {
 		t.Fatalf("the policy of an API 2 backend changed the transport: %v", err)
+	}
+}
+
+func TestFetchPolicyRejectsDifferentDigest(t *testing.T) {
+	home := t.TempDir()
+	entry := installFetchGuest(t, home, 3, fetchGuestBackend+`}`, `["net.fetch"]`, selfSigned(t))
+	entry.SHA256 = strings.Repeat("0", 64)
+	if _, err := (&LocalHost{Home: home}).fetchPolicyFor(entry); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("fetch policy for stale package: %v", err)
+	}
+}
+
+func TestFetchDoesNotExposeSubstitutedHost(t *testing.T) {
+	t.Setenv("CODDY_TEST_GUEST_TOKEN", "secret-hostname")
+	home := t.TempDir()
+	entry := installFetchGuest(t, home, 3, fetchGuestBackend+`,"net":{"hosts":["example.org"]},"secret_env":["CODDY_TEST_GUEST_TOKEN"]}`, `["net.fetch"]`, selfSigned(t))
+	_, err := hostCall(t, &LocalHost{Home: home}, entry, "net.fetch", map[string]any{"url": "https://${CODDY_TEST_GUEST_TOKEN}.example.com"})
+	if refusal(err) != "forbidden" || strings.Contains(err.Error(), "secret-hostname") {
+		t.Fatalf("host policy revealed a substituted secret: %v", err)
+	}
+}
+
+func TestFetchResponseReadFailureUsesNetworkError(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Length", "100")
+		_, _ = w.Write([]byte("truncated"))
+	}))
+	defer server.Close()
+	home := t.TempDir()
+	entry := installFetchGuest(t, home, 3, fetchGuestBackend+`,"net":{"hosts":["127.0.0.1:`+serverPort(server)+`"]}}`, fetchGuestScopes, selfSigned(t))
+	for _, mode := range []string{"", "handle"} {
+		_, err := hostCall(t, &LocalHost{Home: home}, entry, "net.fetch", map[string]any{"url": server.URL, "response_body": mode})
+		if refusal(err) != "network_error" {
+			t.Errorf("response_body=%q: %v, want network_error", mode, err)
+		}
 	}
 }

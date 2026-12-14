@@ -129,6 +129,9 @@ func (r *Runner) AnswerAsk(answer AskAnswer) (bool, error) {
 	if answer.Peer.Conversation() != request.Conversation || request.UserID != "" && answer.Peer.UserID != request.UserID {
 		return false, &extensions.HostCallError{Code: "permission_denied", Message: "this person cannot answer the card in another conversation"}
 	}
+	if request.Kind == "permission" && (answer.Choice == "" || len(answer.Choices) != 0 || answer.Text != "") {
+		return false, &extensions.HostCallError{Code: "invalid_request", Message: "a permission answer needs exactly one choice"}
+	}
 	if answer.Text != "" && request.Kind == "question" && !request.Custom {
 		return false, &extensions.HostCallError{Code: "invalid_request", Message: "this question does not accept a custom answer"}
 	}

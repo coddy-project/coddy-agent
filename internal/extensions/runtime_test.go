@@ -229,3 +229,70 @@ func TestExtensionToolValidatesImagesBeforeSessionSideEffects(t *testing.T) {
 		t.Fatal("display metadata attached before the result validated")
 	}
 }
+
+func TestRunningWASMHostLosesAuthorityOnStoreMutation(t *testing.T) {
+	home := t.TempDir()
+	runtime, err := NewRuntime(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = runtime.Close(context.Background()) })
+	wasm, err := goGuestWASM()
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := NewStore(home)
+	old, err := store.Install(archive(t, map[string]string{
+		"manifest.json": goGuestManifest, "backend.wasm": string(wasm),
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	old, err = store.SetEnabled(old.ID, old.SHA256, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, mutation := range []struct {
+		name  string
+		apply func() error
+	}{
+		{"disable-and-reenable", func() error {
+			if _, err := store.SetEnabled(old.ID, old.SHA256, false); err != nil {
+				return err
+			}
+			_, err := store.SetEnabled(old.ID, old.SHA256, true)
+			return err
+		}},
+		{"replace", func() error {
+			if err := store.Remove(old.ID); err != nil {
+				return err
+			}
+			current, err := store.Install(archive(t, map[string]string{
+				"manifest.json": strings.Replace(goGuestManifest, `"version":"1"`, `"version":"2"`, 1), "backend.wasm": string(wasm),
+			}))
+			if err != nil {
+				return err
+			}
+			_, err = store.SetEnabled(current.ID, current.SHA256, true)
+			return err
+		}},
+	} {
+		t.Run(mutation.name, func(t *testing.T) {
+			calls := 0
+			result := callGoGuest(t, context.Background(), runtime, old, "test.host", map[string]any{"calls": []map[string]string{
+				{"operation": "time.now"}, {"operation": "time.now"},
+			}}, HostFunc(func(context.Context, HostRequest) (json.RawMessage, error) {
+				calls++
+				if calls == 1 {
+					if err := mutation.apply(); err != nil {
+						return nil, err
+					}
+				}
+				return json.RawMessage(`{"ok":true}`), nil
+			}))
+			if calls != 1 || len(result.Results) != 2 || result.Results[0].code() != "" || result.Results[1].code() != "permission_denied" {
+				t.Fatalf("host admitted %d calls; guest got %+v", calls, result.Results)
+			}
+		})
+	}
+}

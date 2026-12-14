@@ -39,18 +39,20 @@ type Outbox struct {
 
 // OutboxEntry is one answer the platform has not taken yet.
 type OutboxEntry struct {
-	Conversation string            `json:"conversation"`
-	Peer         *Peer             `json:"peer,omitempty"`
-	Key          string            `json:"key"`
-	Text         string            `json:"text"`
-	Format       string            `json:"format,omitempty"`
-	ReplyTo      string            `json:"reply_to,omitempty"`
-	First        bool              `json:"first,omitempty"`
-	Last         bool              `json:"last,omitempty"`
-	NeedsSplit   bool              `json:"needs_split,omitempty"`
-	Attachment   *OutboxAttachment `json:"attachment,omitempty"`
-	StepRequest  *StepRequest      `json:"step_request,omitempty"`
-	CreatedAt    time.Time         `json:"created_at"`
+	Conversation string `json:"conversation"`
+	Peer         *Peer  `json:"peer,omitempty"`
+	Key          string `json:"key"`
+	Text         string `json:"text"`
+	Format       string `json:"format,omitempty"`
+	ReplyTo      string `json:"reply_to,omitempty"`
+	First        bool   `json:"first,omitempty"`
+	Last         bool   `json:"last,omitempty"`
+	NeedsSplit   bool   `json:"needs_split,omitempty"`
+	// SplitGroup ties the pieces of one resplit answer to its original slot.
+	SplitGroup  string            `json:"split_group,omitempty"`
+	Attachment  *OutboxAttachment `json:"attachment,omitempty"`
+	StepRequest *StepRequest      `json:"step_request,omitempty"`
+	CreatedAt   time.Time         `json:"created_at"`
 	// Attempts is how many times the host tried to send it since it was
 	// parked.
 	Attempts int `json:"attempts"`
@@ -173,13 +175,13 @@ func (o *Outbox) Park(entry OutboxEntry) error {
 				return o.saveLocked()
 			}
 			entry.Attempts = held.Attempts
+			entry.SplitGroup = held.SplitGroup
 			o.entries[index] = entry
 			return o.saveLocked()
 		}
 	}
-	for len(o.entries) >= o.max {
-		o.removeMediaLocked(o.entries[0])
-		o.entries = o.entries[1:]
+	for o.slotsLocked() >= o.max {
+		o.evictOldestLocked()
 	}
 	entry.Attempts = 0
 	o.entries = append(o.entries, entry)
@@ -234,6 +236,7 @@ func (o *Outbox) Resplit(entry OutboxEntry, pieces []string) error {
 			part := held
 			part.Text = text
 			part.NeedsSplit = false
+			part.SplitGroup = held.Key
 			part.First = pieceIndex == 0
 			part.Last = pieceIndex == len(pieces)-1
 			if pieceIndex > 0 {
@@ -242,10 +245,6 @@ func (o *Outbox) Resplit(entry OutboxEntry, pieces []string) error {
 			replacement = append(replacement, part)
 		}
 		o.entries = append(o.entries[:index], append(replacement, o.entries[index+1:]...)...)
-		for len(o.entries) > o.max {
-			o.removeMediaLocked(o.entries[0])
-			o.entries = o.entries[1:]
-		}
 		return o.saveLocked()
 	}
 	return nil
@@ -294,7 +293,33 @@ func (o *Outbox) Failed(entry OutboxEntry) (bool, error) {
 func (o *Outbox) Len() int {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	return len(o.entries)
+	return o.slotsLocked()
+}
+
+// Resplit keeps a group's remaining pieces contiguous, even as they are sent.
+func (o *Outbox) slotsLocked() int {
+	slots := 0
+	var previous OutboxEntry
+	for _, entry := range o.entries {
+		if !sameSplitGroup(previous, entry) {
+			slots++
+		}
+		previous = entry
+	}
+	return slots
+}
+
+func sameSplitGroup(a, b OutboxEntry) bool {
+	return a.SplitGroup != "" && a.SplitGroup == b.SplitGroup && a.Conversation == b.Conversation
+}
+
+func (o *Outbox) evictOldestLocked() {
+	oldest := o.entries[0]
+	o.removeMediaLocked(oldest)
+	o.entries = o.entries[1:]
+	for len(o.entries) > 0 && sameSplitGroup(oldest, o.entries[0]) {
+		o.entries = o.entries[1:]
+	}
 }
 
 func (o *Outbox) dropLocked(entry OutboxEntry) error {

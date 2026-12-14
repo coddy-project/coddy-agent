@@ -80,7 +80,7 @@ func (s *Server) extensionChannelWebhook(w http.ResponseWriter, r *http.Request)
 		"channel": entry.ID + "/" + channel.ID, "settings": channel.Settings, "features": channel.Features,
 	})
 	if err != nil {
-		http.Error(w, errorJSON(err.Error()), http.StatusBadGateway)
+		http.Error(w, errorJSON("extension webhook backend failed"), http.StatusBadGateway)
 		return
 	}
 	var result extensionAPIResult
@@ -98,7 +98,10 @@ func (s *Server) extensionChannelWebhook(w http.ResponseWriter, r *http.Request)
 		defer func() { _ = blob.Release() }()
 	}
 	if err := writeExtensionAPIResultBlob(w, result, blob); err != nil {
-		writeExtensionAPIResultError(w, err)
+		var started *extensionResponseStartedError
+		if !errors.As(err, &started) {
+			http.Error(w, errorJSON("extension webhook backend failed"), http.StatusBadGateway)
+		}
 	}
 }
 

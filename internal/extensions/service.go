@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"sync"
 )
 
@@ -86,17 +87,26 @@ func (s *Service) Run(ctx context.Context) (json.RawMessage, error) {
 		s.mu.Unlock()
 	}()
 
+	untrack, err := s.runtime.store.trackService(s.entry, cancel)
+	if err != nil {
+		return nil, err
+	}
+	defer untrack()
 	g, err := s.runtime.acquireGuest(ctx, s.entry)
 	if err != nil {
 		return nil, err
 	}
 	defer g.release()
-	in, err := g.newInstance(ctx, s.entry, "", newWasmCall(s.entry, s.options.Operation, s.request, ctx, s.options.Host), s.options.Output)
+	host := s.runtime.store.liveHost(s.entry, s.options.Host, cancel)
+	in, err := g.newInstance(ctx, s.entry, "", newWasmCall(s.entry, s.options.Operation, s.request, ctx, host), s.options.Output)
 	if err != nil {
 		return nil, fmt.Errorf("instantiate extension %s: %w", s.entry.ID, err)
 	}
 	defer in.close()
 	response, err := in.call.invokeGuest(ctx, in.module, s.request)
+	if err == nil {
+		err = ctx.Err()
+	}
 	return guestResponse(s.entry, response, err, in.log)
 }
 
@@ -107,5 +117,53 @@ func (s *Service) Stop() {
 	defer s.mu.Unlock()
 	if s.cancel != nil {
 		s.cancel()
+	}
+}
+
+// Track runs across Store and Runtime instances over the same home. The store
+// lock serializes registration with disable and removal.
+var activeServiceRuns = struct {
+	sync.Mutex
+	runs map[extensionRunKey]map[*serviceRun]struct{}
+}{runs: make(map[extensionRunKey]map[*serviceRun]struct{})}
+
+type serviceRun struct{ cancel context.CancelFunc }
+
+func (s *Store) trackService(entry Entry, cancel context.CancelFunc) (func(), error) {
+	key := extensionRunKey{s.dir, entry.ID}
+	run := &serviceRun{cancel: cancel}
+	err := s.withRoot(func(root *os.Root) error {
+		if _, err := s.readEnabled(root, entry.ID, entry.SHA256); err != nil {
+			return err
+		}
+		activeServiceRuns.Lock()
+		defer activeServiceRuns.Unlock()
+		if activeServiceRuns.runs[key] == nil {
+			activeServiceRuns.runs[key] = make(map[*serviceRun]struct{})
+		}
+		activeServiceRuns.runs[key][run] = struct{}{}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return func() {
+		activeServiceRuns.Lock()
+		defer activeServiceRuns.Unlock()
+		delete(activeServiceRuns.runs[key], run)
+		if len(activeServiceRuns.runs[key]) == 0 {
+			delete(activeServiceRuns.runs, key)
+		}
+	}, nil
+}
+
+func (s *Store) stopServices(id string) {
+	key := extensionRunKey{s.dir, id}
+	activeServiceRuns.Lock()
+	runs := activeServiceRuns.runs[key]
+	delete(activeServiceRuns.runs, key)
+	activeServiceRuns.Unlock()
+	for run := range runs {
+		run.cancel()
 	}
 }

@@ -47,3 +47,16 @@ func TestInstallConfiguredExtensionsUsesConfigRelativePathsAndEnablement(t *test
 		}
 	}
 }
+
+func TestConfiguredExtensionRejectsNonRegularPackage(t *testing.T) {
+	root := t.TempDir()
+	cfg := &config.Config{Paths: config.Paths{ConfigPath: filepath.Join(root, "config.yaml")}}
+	for _, enabled := range []bool{false, true} {
+		cfg.Extensions.Packages = []config.ExtensionPackageConfig{{Path: root, Enabled: &enabled}}
+		var out bytes.Buffer
+		installConfiguredExtensions(extensions.NewStore(t.TempDir()), cfg, &out)
+		if !bytes.Contains(out.Bytes(), []byte("regular file")) {
+			t.Fatalf("enabled=%v: %s", enabled, out.String())
+		}
+	}
+}

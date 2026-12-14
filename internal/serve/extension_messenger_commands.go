@@ -69,7 +69,7 @@ func (c *extensionMessengerConversation) channelAdmin(userID string) bool {
 }
 
 func (c *extensionMessengerConversation) restrictionFor(peer channel.Peer) *session.TurnRestriction {
-	if peer.IsGroup && !c.channelAdmin(peer.UserID) {
+	if !c.channelAdmin(peer.UserID) {
 		return session.NonAdminTurn()
 	}
 	return nil
@@ -336,6 +336,9 @@ func (c *extensionMessengerConversation) runContributedCommand(ctx context.Conte
 	if !found {
 		return contributedCommandResult{}, false, nil
 	}
+	if err := c.checkContributedCommandAccess(request.Peer); err != nil {
+		return contributedCommandResult{}, true, err
+	}
 	state, err := c.commandState(request.Peer)
 	if err != nil {
 		return contributedCommandResult{}, true, err
@@ -348,7 +351,7 @@ func (c *extensionMessengerConversation) runContributedCommand(ctx context.Conte
 	defer cancel()
 	response, err := runtime.InvokeSession(callCtx, entry, "command.run", extensions.SessionContext{
 		ID: state.GetID(), CWD: state.GetCWD(), Mode: state.GetMode(), Model: state.EffectiveModelID(c.runtime.Mgr.Cfg()),
-	}, map[string]any{"command": request.Message.Name, "args": request.Message.Arguments}, c.host)
+	}, map[string]any{"command": request.Message.Name, "args": request.Message.Arguments}, c.commandHost(state.GetCWD()))
 	if err != nil {
 		return contributedCommandResult{}, true, err
 	}
@@ -357,6 +360,25 @@ func (c *extensionMessengerConversation) runContributedCommand(ctx context.Conte
 		return contributedCommandResult{}, true, err
 	}
 	return result, true, nil
+}
+
+func (c *extensionMessengerConversation) checkContributedCommandAccess(peer channel.Peer) error {
+	if err := c.checkPeerAccess(peer); err != nil {
+		return err
+	}
+	if !c.channelAdmin(peer.UserID) {
+		return &extensions.HostCallError{Code: "permission_denied", Message: "this command requires an administrator named by extensions.channels"}
+	}
+	return nil
+}
+
+func (c *extensionMessengerConversation) commandHost(cwd string) extensions.Host {
+	if host, ok := c.host.(*extensions.LocalHost); ok {
+		copy := *host
+		copy.CWD = cwd
+		return &copy
+	}
+	return c.host
 }
 
 func (c *extensionMessengerConversation) commandState(peer channel.Peer) (*session.State, error) {

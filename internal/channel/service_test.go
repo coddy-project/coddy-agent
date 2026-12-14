@@ -444,6 +444,176 @@ func TestMessengerSynchronousRepeatOfQueuedDeliveryDoesNotStartAnotherTurn(t *te
 	}
 }
 
+func TestMessengerInboxDoesNotBlockAnotherChat(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	firstStarted := make(chan struct{})
+	releaseFirst := make(chan struct{})
+	sent := make(chan string, 3)
+	platform := &fakePlatform{answer: func(call fakeCall) (json.RawMessage, error) {
+		if call.Operation == OpSend {
+			sent <- call.Request.Text
+		}
+		return nil, nil
+	}}
+	runner := runnerForTest(t, platform, ConversationFunc(func(ctx context.Context, delivery Delivery) (Answer, error) {
+		if delivery.Message.Key == "first" {
+			close(firstStarted)
+			select {
+			case <-releaseFirst:
+			case <-ctx.Done():
+				return Answer{}, ctx.Err()
+			}
+		}
+		return Answer{Text: delivery.Message.Key}, nil
+	}), func(extensions.Host) LongService { return nil })
+	workerDone := make(chan struct{})
+	go func() {
+		defer close(workerDone)
+		runner.runInbox(ctx)
+	}()
+	t.Cleanup(func() {
+		cancel()
+		<-workerDone
+	})
+	queue := func(key, user string) {
+		t.Helper()
+		delivery := testDelivery(key)
+		delivery.Peer.UserID = user
+		delivery.Async = true
+		if result, err := runner.Deliver(ctx, delivery); err != nil || !result.Accepted {
+			t.Fatalf("enqueue %s: %+v, %v", key, result, err)
+		}
+	}
+	queue("first", "slow")
+	select {
+	case <-firstStarted:
+	case <-time.After(5 * time.Second):
+		t.Fatal("first chat never started")
+	}
+	queue("second", "slow")
+	started := time.Now()
+	queue("independent", "fast")
+	expectSent := func(want string) {
+		t.Helper()
+		select {
+		case got := <-sent:
+			if got != want {
+				t.Fatalf("sent %q before %q", got, want)
+			}
+		case <-time.After(time.Second):
+			t.Fatalf("chat blocked for %v waiting for %q", time.Since(started), want)
+		}
+	}
+	expectSent("independent")
+	t.Logf("independent chat sent after %v while first chat remained blocked", time.Since(started))
+	close(releaseFirst)
+	expectSent("first")
+	expectSent("second")
+}
+
+func TestMessengerRunWaitsForInboxWorkersOnCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	started := make(chan struct{})
+	stopping := make(chan struct{})
+	release := make(chan struct{})
+	releaseWorker := sync.OnceFunc(func() { close(release) })
+	defer releaseWorker()
+	runner := runnerForTest(t, &fakePlatform{}, ConversationFunc(func(ctx context.Context, _ Delivery) (Answer, error) {
+		close(started)
+		<-ctx.Done()
+		close(stopping)
+		<-release
+		return Answer{}, ctx.Err()
+	}), func(extensions.Host) LongService {
+		return longServiceFunc(func(ctx context.Context) (json.RawMessage, error) {
+			<-ctx.Done()
+			return nil, ctx.Err()
+		})
+	})
+	delivery := testDelivery("cancel-async")
+	delivery.Async = true
+	if result, err := runner.Deliver(ctx, delivery); err != nil || !result.Accepted {
+		t.Fatalf("enqueue: %+v, %v", result, err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- runner.Run(ctx) }()
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("turn never started")
+	}
+	cancel()
+	select {
+	case <-stopping:
+	case <-time.After(5 * time.Second):
+		t.Fatal("turn did not receive cancellation")
+	}
+	select {
+	case err := <-done:
+		t.Fatalf("Run returned %v while the worker was still stopping", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+	releaseWorker()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("Run returned %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Run did not stop")
+	}
+}
+
+func TestMessengerInboxBoundsActiveAndWaitingChats(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	started := make(chan struct{}, maxInboxChats+maxInbox)
+	runner := runnerForTest(t, &fakePlatform{}, ConversationFunc(func(ctx context.Context, _ Delivery) (Answer, error) {
+		started <- struct{}{}
+		<-ctx.Done()
+		return Answer{}, ctx.Err()
+	}), func(extensions.Host) LongService { return nil })
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		runner.runInbox(ctx)
+	}()
+	defer func() {
+		cancel()
+		<-done
+	}()
+	queue := func(index int) error {
+		delivery := testDelivery("message")
+		delivery.Peer.UserID = strconv.Itoa(index)
+		delivery.Async = true
+		_, err := runner.Deliver(ctx, delivery)
+		return err
+	}
+	for i := range maxInboxChats {
+		if err := queue(i); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case <-started:
+		case <-time.After(5 * time.Second):
+			t.Fatalf("only %d chats started", i)
+		}
+	}
+	for i := maxInboxChats; i < maxInboxChats+maxInbox; i++ {
+		if err := queue(i); err != nil {
+			t.Fatalf("enqueue %d: %v", i, err)
+		}
+	}
+	var full *extensions.HostCallError
+	if err := queue(maxInboxChats + maxInbox); !errors.As(err, &full) || full.Code != "queue_full" {
+		t.Fatalf("overflow should be rejected: %v", err)
+	}
+	if inbox := runner.Health().Inbox; inbox != maxInbox {
+		t.Fatalf("inbox has %d waiting, want %d", inbox, maxInbox)
+	}
+}
+
 func TestMessengerConcurrentPublicationsShareOneSend(t *testing.T) {
 	started := make(chan struct{})
 	release := make(chan struct{})

@@ -19,3 +19,10 @@ func TestInterruptedTurnDoesNotMatchPreviousTurnMarker(t *testing.T) {
 		t.Fatalf("interruption was not recorded for the current turn: %+v", messages)
 	}
 }
+
+func TestMarkTurnMessageStartDoesNotCopyHistory(t *testing.T) {
+	state := &State{Messages: make([]llm.Message, 4096)}
+	if n := testing.AllocsPerRun(10, state.markTurnMessageStart); n != 0 {
+		t.Fatalf("got %v allocations marking turn start", n)
+	}
+}

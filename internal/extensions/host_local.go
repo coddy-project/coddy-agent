@@ -45,11 +45,25 @@ func (h *LocalHost) Call(ctx context.Context, request HostRequest) (json.RawMess
 	if h == nil {
 		return nil, errors.New("host is unavailable")
 	}
+	if caller, ok := callingEntry(ctx); ok && caller.API >= 3 {
+		if caller.ID != request.Extension {
+			return nil, &HostCallError{Code: "permission_denied", Message: "cannot call the host as another extension"}
+		}
+		store := NewStore(h.Home)
+		if !store.authorizedHostCall(ctx) {
+			current, err := store.enabledEntry(caller.ID, caller.SHA256)
+			if err != nil {
+				return nil, ErrUnavailable
+			}
+			ctx = withCallingEntry(ctx, current)
+			ctx = context.WithValue(ctx, authorizedStoreKey{}, store.dir)
+		}
+	}
 	switch request.Operation {
 	case "workspace.read":
 		return h.workspaceRead(request.Data)
 	case "workspace.write":
-		return h.workspaceWrite(request)
+		return h.workspaceWrite(ctx, request)
 	case "workspace.switch":
 		var body struct {
 			Path string `json:"path"`
@@ -72,7 +86,7 @@ func (h *LocalHost) Call(ctx context.Context, request HostRequest) (json.RawMess
 		return h.timeSleep(ctx, request.Data)
 	case "blob.create", "blob.write", "blob.read", "blob.stat", "blob.release", "blob.publish":
 		return h.blobCall(request)
-	case "channel.deliver", "channel.answer", "channel.health", "channel.stop", "channel.command":
+	case "channel.deliver", "channel.answer", "channel.health", "channel.stop", "channel.command", "channel.admins":
 		return ChannelHostBrokerForHome(h.Home).Call(ctx, request)
 	case "crypto.hmac":
 		return h.cryptoHMAC(ctx, request)
@@ -300,7 +314,7 @@ func (h *LocalHost) workspaceRead(data json.RawMessage) (json.RawMessage, error)
 	return json.Marshal(map[string]any{"path": body.Path, "size": len(content), "base64": base64.StdEncoding.EncodeToString(content)})
 }
 
-func (h *LocalHost) workspaceWrite(request HostRequest) (json.RawMessage, error) {
+func (h *LocalHost) workspaceWrite(ctx context.Context, request HostRequest) (json.RawMessage, error) {
 	data := request.Data
 	var body struct {
 		Path   string `json:"path"`
@@ -321,7 +335,7 @@ func (h *LocalHost) workspaceWrite(request HostRequest) (json.RawMessage, error)
 	// Writes fail closed like process.exec: the entry must be installed and
 	// enabled at the moment of the call, and the grant must list a glob that
 	// matches the path. An allowlist with no globs writes nothing.
-	entry, ok := h.entry(request.Extension)
+	entry, ok := h.grantedEntry(ctx, request.Extension)
 	if !ok {
 		return nil, ErrUnavailable
 	}
@@ -404,7 +418,7 @@ func extensionProcessEnv() []string {
 }
 
 func (h *LocalHost) processExec(ctx context.Context, request HostRequest) (json.RawMessage, error) {
-	entry, ok := h.entry(request.Extension)
+	entry, ok := h.grantedEntry(ctx, request.Extension)
 	if !ok {
 		return nil, ErrUnavailable
 	}
@@ -441,16 +455,15 @@ func (h *LocalHost) processExec(ctx context.Context, request HostRequest) (json.
 }
 
 func (h *LocalHost) entry(id string) (Entry, bool) {
-	entries, err := NewStore(h.Home).List()
-	if err != nil {
-		return Entry{}, false
+	entry, err := NewStore(h.Home).verifiedEntry(id)
+	return entry, err == nil && entry.Enabled
+}
+
+func (h *LocalHost) grantedEntry(ctx context.Context, id string) (Entry, bool) {
+	if entry, ok := callingEntry(ctx); ok && entry.API >= 3 && NewStore(h.Home).authorizedHostCall(ctx) {
+		return entry, entry.ID == id
 	}
-	for _, entry := range entries {
-		if entry.ID == id && entry.Enabled {
-			return entry, true
-		}
-	}
-	return Entry{}, false
+	return h.entry(id)
 }
 
 func (h *LocalHost) netFetch(ctx context.Context, request HostRequest) (json.RawMessage, error) {
@@ -459,22 +472,29 @@ func (h *LocalHost) netFetch(ctx context.Context, request HostRequest) (json.Raw
 		return nil, err
 	}
 	caller, _ := callingEntry(ctx)
-	policy, err := h.fetchPolicyFor(caller)
+	var policy *fetchPolicy
+	var err error
+	if caller.API >= 3 && NewStore(h.Home).authorizedHostCall(ctx) {
+		policy, err = h.fetchPolicyFromEntry(caller)
+	} else {
+		policy, err = h.fetchPolicyFor(caller)
+	}
 	if err != nil {
 		return nil, err
 	}
 	if err := policy.setTimeout(body.TimeoutMS); err != nil {
 		return nil, err
 	}
-	if body.URL, err = policy.substitute(body.URL); err != nil {
+	expandedURL, err := policy.substitute(body.URL)
+	if err != nil {
 		return nil, err
 	}
-	target, err := url.Parse(body.URL)
+	target, err := url.Parse(expandedURL)
 	if err != nil || target.Hostname() == "" || target.Scheme != "http" && target.Scheme != "https" || target.User != nil || target.Fragment != "" {
 		return nil, errors.New("net.fetch requires an absolute HTTP(S) URL without credentials or a fragment")
 	}
 	if !policy.net.AllowsHost(target.Host, target.Scheme) {
-		return nil, &HostCallError{Code: "forbidden", Message: "backend.net.hosts does not name " + target.Host + "; add it to backend.net.hosts in the extension manifest"}
+		return nil, &HostCallError{Code: "forbidden", Message: "request host is not allowed by backend.net.hosts in the extension manifest"}
 	}
 	method := body.Method
 	if method == "" {
@@ -518,6 +538,7 @@ func (h *LocalHost) netFetch(ctx context.Context, request HostRequest) (json.Raw
 		httpRequest.Header.Set("Content-Type", contentType)
 	}
 	transport := http.DefaultTransport.(*http.Transport).Clone()
+	defer transport.CloseIdleConnections()
 	transport.Proxy = nil
 	if err := policy.configure(transport); err != nil {
 		return nil, err
@@ -526,17 +547,27 @@ func (h *LocalHost) netFetch(ctx context.Context, request HostRequest) (json.Raw
 	response, err := client.Do(httpRequest)
 	if err != nil {
 		if policy.v3 {
-			message := policy.scrub(err.Error())
-			if policy.net != nil && policy.net.CAFile == "" && strings.Contains(strings.ToLower(message), "certificate") {
-				message += "; if this platform uses an additional root certificate, add its PEM bundle as backend.net.ca_file"
+			var requestErr *url.Error
+			if expandedURL != body.URL && errors.As(err, &requestErr) {
+				// net/http may re-encode parts of the URL. Do not return any
+				// representation of a URL that contained a substituted secret.
+				err = &url.Error{Op: requestErr.Op, URL: "[redacted]", Err: requestErr.Err}
 			}
-			return nil, errors.New(message)
+			failure := policy.networkError(err)
+			if policy.net != nil && policy.net.CAFile == "" && strings.Contains(strings.ToLower(failure.Message), "certificate") {
+				failure.Message += "; if this platform uses an additional root certificate, add its PEM bundle as backend.net.ca_file"
+			}
+			return nil, failure
 		}
 		return nil, err
 	}
 	defer func() { _ = response.Body.Close() }()
 	if policy.v3 {
 		for name, values := range response.Header {
+			if policy.scrub(name) != name {
+				delete(response.Header, name)
+				continue
+			}
 			for index, value := range values {
 				values[index] = policy.scrub(value)
 			}
@@ -549,7 +580,7 @@ func (h *LocalHost) netFetch(ctx context.Context, request HostRequest) (json.Raw
 	content, err := io.ReadAll(io.LimitReader(response.Body, 8<<20+1))
 	if err != nil {
 		if policy.v3 {
-			return nil, errors.New(policy.scrub(err.Error()))
+			return nil, policy.networkError(err)
 		}
 		return nil, err
 	}

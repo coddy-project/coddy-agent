@@ -9,16 +9,23 @@ import (
 const interruptedTurnInstruction = "The person interrupted the preceding request and does not want it continued. Answer the next thing the person says; do not resume the interrupted request on your own."
 
 func (s *State) markTurnMessageStart() {
-	start := len(s.GetMessages())
 	s.mu.Lock()
-	s.turnMessageStart = start
+	s.turnMessageStart = len(s.Messages)
 	s.mu.Unlock()
 }
 
-func (s *State) interruptedTurnStart() int {
+func (s *State) hasTurnInterruption() bool {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	return s.turnMessageStart
+	for i := len(s.Messages) - 1; i >= s.turnMessageStart; i-- {
+		if s.Messages[i].InterruptedTurn {
+			return true
+		}
+		if isRealUser(s.Messages[i]) {
+			break
+		}
+	}
+	return false
 }
 
 // recordInterruptedTurn closes a user-cancelled turn in the transcript. The
@@ -29,15 +36,8 @@ func (m *Manager) recordInterruptedTurn(state *State) {
 	if state == nil || !state.IsUserCancelledTurn() || m.isDeleting(state.ID) {
 		return
 	}
-	messages := state.GetMessages()
-	start := state.interruptedTurnStart()
-	for index := len(messages) - 1; index >= start && index >= 0; index-- {
-		if messages[index].InterruptedTurn {
-			return
-		}
-		if isRealUser(messages[index]) {
-			break
-		}
+	if state.hasTurnInterruption() {
+		return
 	}
 	state.AddMessage(llm.Message{
 		Role:            llm.RoleUser,
