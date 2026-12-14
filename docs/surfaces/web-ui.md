@@ -192,6 +192,16 @@ In **Settings → LLM providers**, select **Kimi Code** and use **Sign in with K
 - Empty path fields show where the default leads (`${CODDY_HOME}/sessions`, `${CODDY_HOME}/memory`) or an example of what to write.
 - Automated checks: **`SchemaForm.groups.test.tsx`** (the switch first, the catch-all group, a group placed at its first field, a later key kept, the lists), **`SchemaForm.map.test.tsx`** (a map's rows in the document's order, an edit in place, a row without a name, two rows with one name, a document replaced from outside), **`settingsSections.test.ts`** (the order, Prompts last, the Logger, Gateways and Scheduler tabs, the Sessions tab owning `sessions`), **`TestUISchemaRootPropertyOrder`** (`internal/config/jsondto_schema_test.go`), **`settingsDrawerRhythmCss.test.ts`** (a list row as tall as its input).
 
+## Settings: Responses capabilities
+
+![Responses API model settings with Dynamic instructions set to Off and Lossless replay set to Inherit](../assets/web-ui/settings-responses-capabilities-dark-1280.png)
+
+*An explicit Off for dynamic instructions and an inherited default for lossless replay.*
+
+Open **Settings → Logical models**, select a model, and find **Responses API**. **Dynamic instructions** and **Lossless replay** each have three choices. **Inherit** uses the default for the model and endpoint and removes any override when you save the configuration. **On** and **Off** save explicit `true` and `false`, respectively. Changing one capability leaves the other unchanged.
+
+**Use Responses API** still selects the protocol for a provider of type `openai`. The capability settings do not switch the protocol. See [Responses instructions and reasoning replay](../reference/config.md#responses-instructions-and-reasoning-replay) for the defaults and compatibility notes.
+
 ## Settings: search
 
 ![Settings drawer at 1280 px: the search field at the top of the section rail holding the query proxy, and in the content column the matching settings with the word proxy marked; the first, Proxy URL of the demo provider under LLM providers, Advanced settings, is highlighted](../assets/web-ui/settings-search-results-dark-1280.png)

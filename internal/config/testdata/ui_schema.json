@@ -1146,14 +1146,16 @@
             "description": "Optional settings for this model on the Responses API.",
             "properties": {
               "dynamic_instructions": {
-                "description": "Override support for request-specific instructions. Leave unset in YAML to use the verified deployment default.",
+                "description": "Override support for request-specific instructions. Inherit uses the default for the model and endpoint.",
                 "title": "Dynamic instructions",
-                "type": "boolean"
+                "type": "boolean",
+                "x-coddy-inheritable-boolean": true
               },
               "lossless_replay": {
-                "description": "Override support for replaying ordered Responses items. Leave unset in YAML to use the verified deployment default.",
+                "description": "Override support for replaying ordered Responses items. Inherit uses the default for the model and endpoint.",
                 "title": "Lossless replay",
-                "type": "boolean"
+                "type": "boolean",
+                "x-coddy-inheritable-boolean": true
               },
               "use_api": {
                 "description": "For a provider of type openai, send this model's requests to Responses instead of Chat Completions.",

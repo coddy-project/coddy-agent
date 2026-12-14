@@ -18,6 +18,7 @@ func TestPromptCacheOpenAIResponsesBlockingFailures(t *testing.T) {
 	}{
 		{"null", `null`, "missing terminal answer", 200, false},
 		{"duplicate call", `{"status":"completed","output":[` + replayCallItem + `,` + replayCallItem + `]}`, "invalid terminal output", 200, false},
+		{"ambiguous call type", `{"status":"completed","output":[` + strings.Replace(replayCallItem, `"type":"function_call"`, `"Type":"message","type":"function_call"`, 1) + `]}`, "invalid terminal output", 200, false},
 		{"HTTP error", `{"error":{"code":"context_length_exceeded","message":"private-echo"}}`, "HTTP 400", 400, true},
 		{"terminal failure", `{"status":"failed","error":{"code":"context_length_exceeded","message":"private-echo"}}`, "reported an error", 200, true},
 	} {

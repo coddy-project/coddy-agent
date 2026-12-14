@@ -3,6 +3,7 @@ package agent
 import (
 	"fmt"
 	"strings"
+	"unicode"
 
 	"github.com/EvilFreelancer/coddy-agent/internal/llm"
 	"github.com/EvilFreelancer/coddy-agent/internal/session"
@@ -22,38 +23,69 @@ import (
 // every chunk of a streamed call and the complete call carry the same id, and
 // that is the id the history replays to the provider.
 type toolCallIDs struct {
-	history    map[string]bool
 	sessionDir string
 	// given maps a provider id to the id the chunks of this response carry.
 	given map[string]string
-	// taken holds the ids this response handed out.
-	taken map[string]bool
+	// reserved holds downstream identities from earlier calls and this response.
+	reserved map[toolCallIDKey]bool
 }
 
-// newToolCallIDs reads the ids the session already holds from the history it
-// is about to send and, through the bundle at sessionDir (empty for a session
-// that keeps no bundle), from the records of calls the history no longer has.
+// newToolCallIDs reserves identities from history without rewriting any legacy
+// IDs. The bundle, if present, is also checked for occupied directories.
 func newToolCallIDs(history []llm.Message, sessionDir string) *toolCallIDs {
 	ids := &toolCallIDs{
-		history:    make(map[string]bool),
 		sessionDir: strings.TrimSpace(sessionDir),
 		given:      make(map[string]string),
-		taken:      make(map[string]bool),
+		reserved:   make(map[toolCallIDKey]bool),
 	}
 	for _, m := range history {
 		for _, tc := range m.ToolCalls {
-			ids.history[tc.ID] = true
+			ids.reserve(tc.ID)
 		}
-		if m.ToolCallID != "" {
-			ids.history[m.ToolCallID] = true
-		}
+		ids.reserve(m.ToolCallID)
 	}
 	return ids
 }
 
+type toolCallIDDomain uint8
+
+const (
+	toolCallBackendID toolCallIDDomain = iota
+	toolCallWebID
+	toolCallDirectory
+)
+
+type toolCallIDKey struct {
+	domain toolCallIDDomain
+	value  string
+}
+
+func toolCallIDKeys(id string) [3]toolCallIDKey {
+	return [3]toolCallIDKey{
+		{toolCallBackendID, strings.TrimSpace(id)},
+		{toolCallWebID, strings.TrimFunc(id, isJavaScriptTrimSpace)},
+		{toolCallDirectory, session.ToolCallDirName(id)},
+	}
+}
+
+func isJavaScriptTrimSpace(r rune) bool {
+	// ECMAScript WhiteSpace and LineTerminator include BOM, but not U+0085.
+	return unicode.Is(unicode.Zs, r) || strings.ContainsRune("\t\n\v\f\r\u2028\u2029\ufeff", r)
+}
+
+func (ids *toolCallIDs) reserve(id string) {
+	if strings.TrimSpace(id) != "" {
+		for _, key := range toolCallIDKeys(id) {
+			ids.reserved[key] = true
+		}
+	}
+}
+
 func (ids *toolCallIDs) inUse(id string) bool {
-	if ids.taken[id] || ids.history[id] {
-		return true
+	for _, key := range toolCallIDKeys(id) {
+		if ids.reserved[key] {
+			return true
+		}
 	}
 	return ids.sessionDir != "" && session.ToolCallRecorded(ids.sessionDir, id)
 }
@@ -61,11 +93,12 @@ func (ids *toolCallIDs) inUse(id string) bool {
 // claim hands out the provider's id, or the first suffixed form of it no call
 // of the session carries.
 func (ids *toolCallIDs) claim(id string) string {
+	base := strings.TrimFunc(id, func(r rune) bool { return unicode.IsSpace(r) || r == '\ufeff' })
 	out := id
 	for n := 2; ids.inUse(out); n++ {
-		out = fmt.Sprintf("%s_%d", id, n)
+		out = fmt.Sprintf("%s_%d", base, n)
 	}
-	ids.taken[out] = true
+	ids.reserve(out)
 	return out
 }
 
@@ -113,6 +146,8 @@ func (ids *toolCallIDs) calls(calls []llm.ToolCall) []llm.ToolCall {
 		return calls
 	}
 	out := make([]llm.ToolCall, len(calls))
+	// Match streamed calls by exact provider ID. claim still reserves their
+	// downstream identities, so distinct raw aliases receive distinct rows.
 	placed := make(map[string]bool, len(calls))
 	for i, tc := range calls {
 		out[i] = tc

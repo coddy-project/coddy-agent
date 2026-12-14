@@ -2086,9 +2086,9 @@ func TestMaybeAutoCompactUsesProviderInputAboveEstimate(t *testing.T) {
 	ag.recordProviderInputTokens(90, 30)
 	// The next step added just a little text; the local estimate remains well
 	// below the threshold even though the provider measured a larger prompt.
-	st.SetLastContextBreakdown(&session.ContextBreakdown{
-		EstimatedTotal: 35, ProviderInputTokens: 90, ProviderEstimateTokens: 30,
-	})
+	b := st.GetLastContextBreakdown()
+	b.EstimatedTotal = 35
+	st.SetLastContextBreakdown(b)
 	if !ag.maybeAutoCompact(context.Background()) {
 		t.Fatal("provider input plus the new text must trigger compaction")
 	}

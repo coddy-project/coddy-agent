@@ -82,14 +82,21 @@ func boolPropDefault(title, description string, def bool) map[string]interface{}
 	return out
 }
 
+// inheritableBoolProp lets the form distinguish an unset override from false.
+func inheritableBoolProp(title, description string) map[string]interface{} {
+	out := boolProp(title, description)
+	out["x-coddy-inheritable-boolean"] = true
+	return out
+}
+
 func responsesModelSchema() map[string]interface{} {
 	out := objectSchema("Responses API", "Optional settings for this model on the Responses API.", map[string]interface{}{
 		"use_api":              boolProp("Use Responses API", "For a provider of type openai, send this model's requests to Responses instead of Chat Completions."),
-		"dynamic_instructions": boolProp("Dynamic instructions", "Override support for request-specific instructions. Leave unset in YAML to use the verified deployment default."),
-		"lossless_replay":      boolProp("Lossless replay", "Override support for replaying ordered Responses items. Leave unset in YAML to use the verified deployment default."),
+		"dynamic_instructions": inheritableBoolProp("Dynamic instructions", "Override support for request-specific instructions. Inherit uses the default for the model and endpoint."),
+		"lossless_replay":      inheritableBoolProp("Lossless replay", "Override support for replaying ordered Responses items. Inherit uses the default for the model and endpoint."),
 	}, []string{"use_api", "dynamic_instructions", "lossless_replay"}, nil)
 	// Do not seed an unset capability with false when adding a model or editing
-	// another key in this block; that would override the verified default.
+	// another key in this block; that would override the automatic default.
 	out["default"] = map[string]interface{}{}
 	return out
 }

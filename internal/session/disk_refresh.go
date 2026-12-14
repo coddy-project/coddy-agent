@@ -116,6 +116,15 @@ func (s *State) stampCurrentMessages(file diskStamp, rev, editRev uint64) {
 	s.mu.Unlock()
 }
 
+// LatestReplayPersisted reports whether the last appended envelope belongs
+// to the revision written to the private bundle, not just to live history.
+func (s *State) LatestReplayPersisted(replay *llm.ResponsesReplay) bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return replay != nil && len(s.Messages) != 0 && s.Messages[len(s.Messages)-1].ResponsesReplay == replay &&
+		s.diskMsgs.exists && s.diskMsgs.rev == s.msgRev && s.diskMsgs.editRev == s.msgEditRev
+}
+
 func (s *State) lastPersistedMeta() (SessionMeta, bool) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()

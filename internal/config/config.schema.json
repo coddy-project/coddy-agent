@@ -283,11 +283,11 @@
               },
               "dynamic_instructions": {
                 "type": ["boolean", "null"],
-                "description": "Override support for request-specific instructions independently of lossless_replay. Omit to use the verified deployment default. Explicit false disables the capability. Applies only to Responses requests."
+                "description": "Override support for request-specific instructions independently of lossless_replay. Omit to use the default for the model and endpoint. Explicit false disables the capability. Applies only to Responses requests."
               },
               "lossless_replay": {
                 "type": ["boolean", "null"],
-                "description": "Override support for replaying ordered Responses items independently of dynamic_instructions. Omit to use the verified deployment default. Explicit false disables the capability. Applies only to Responses requests."
+                "description": "Override support for replaying ordered Responses items independently of dynamic_instructions. Omit to use the default for the model and endpoint. Explicit false disables the capability. Applies only to Responses requests."
               }
             }
           }

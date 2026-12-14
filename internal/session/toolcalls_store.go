@@ -216,7 +216,7 @@ func MarkToolCallStarted(sessionDir, toolCallID, name, kind, status string) erro
 	now := time.Now().UTC().Format(toolCallStampLayout)
 	meta := ToolCallMeta{
 		Version:    toolCallMetaVersion,
-		ToolCallID: strings.TrimSpace(toolCallID),
+		ToolCallID: toolCallID,
 		Name:       strings.TrimSpace(name),
 		Kind:       strings.TrimSpace(kind),
 		Status:     strings.TrimSpace(status),
@@ -229,7 +229,7 @@ func MarkToolCallFinished(sessionDir, toolCallID, name, kind, status string) err
 	now := time.Now().UTC().Format(toolCallStampLayout)
 	meta := ToolCallMeta{
 		Version:    toolCallMetaVersion,
-		ToolCallID: strings.TrimSpace(toolCallID),
+		ToolCallID: toolCallID,
 		Name:       strings.TrimSpace(name),
 		Kind:       strings.TrimSpace(kind),
 		Status:     strings.TrimSpace(status),

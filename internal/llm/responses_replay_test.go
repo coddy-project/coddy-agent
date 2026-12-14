@@ -332,7 +332,10 @@ func TestPromptCacheResponsesRejectsEditedRecord(t *testing.T) {
 		strings.Replace(replayTextItem, "assistant", "developer", 1),
 		strings.Repeat(`{"type":"reasoning"},`, maxResponsesReplayItems) + replayTextItem,
 	} {
-		data, err := json.Marshal(responsesReplayRecord{responsesReplayVersion, "scope", "prefix", responsesReplayRow(row.Content, "", nil), "[" + items + "]"})
+		data, err := json.Marshal(responsesReplayRecord{
+			Version: responsesReplayVersion, Scope: "scope", Prefix: "prefix",
+			Row: responsesReplayRow(row.Content, "", nil), Items: "[" + items + "]",
+		})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -340,6 +343,24 @@ func TestPromptCacheResponsesRejectsEditedRecord(t *testing.T) {
 		if err := json.Unmarshal(data, &loaded); err != nil || loaded.MatchesMessage(row) {
 			t.Fatalf("edited replay should be discarded on load: %v", err)
 		}
+	}
+}
+
+func TestPromptCacheResponsesReplayV2ReadCompatibility(t *testing.T) {
+	// This v2 record was valid under the old read rules even though a live
+	// terminal response would no longer be allowed to seal the same part.
+	row := Message{Role: RoleAssistant, Content: "Checking"}
+	item := strings.Replace(replayTextItem, `"text":"Checking"`, `"text":"Earlier","text":"Checking"`, 1)
+	data, err := json.Marshal(responsesReplayRecord{
+		Version: 2, Scope: "scope", Prefix: "prefix",
+		Row: responsesReplayRow(row.Content, "", nil), Items: "[" + item + "]",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var loaded ResponsesReplay
+	if err := json.Unmarshal(data, &loaded); err != nil || !loaded.MatchesMessage(row) {
+		t.Fatalf("existing replay must remain readable: %v", err)
 	}
 }
 
@@ -533,6 +554,10 @@ func TestPromptCacheResponsesArgumentConsistency(t *testing.T) {
 			valid  bool
 		}{
 			{"split", []string{strings.Replace(delta, "{}", "{", 1), strings.Replace(delta, "{}", "}", 1), done}, true},
+			{"split with index-only second fragment", []string{strings.Replace(delta, "{}", "{", 1), strings.NewReplacer(`"item_id":"fc_1",`, "", "{}", "}").Replace(delta)}, true},
+			{"split with late alias", []string{strings.NewReplacer(`"item_id":"fc_1",`, "", "{}", "{").Replace(delta), strings.NewReplacer(`"output_index":0,`, "", "{}", "}").Replace(delta), done}, true},
+			{"explicit null delta", []string{strings.Replace(delta, `"{}"`, `null`, 1)}, false},
+			{"conflicting call ID on delta", []string{strings.Replace(delta, `"delta"`, `"call_id":"wrong","delta"`, 1)}, false},
 			{"different delta", []string{strings.Replace(delta, "{}", `{\"x\":1}`, 1), done}, false},
 			{"different done", []string{strings.Replace(done, "{}", `{\"x\":1}`, 1)}, false},
 			{"unindexed delta", []string{strings.Replace(strings.Replace(delta, `"output_index":0,`, "", 1), "{}", "[]", 1)}, false},
