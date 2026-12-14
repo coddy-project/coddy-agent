@@ -14,16 +14,16 @@ import (
 // turns apart, but each process also has to read what the other wrote before
 // answering, and a stale process must not write its older history back.
 
-// diskStamp is what messages.json looked like when this State last read it
-// or a save wrote or confirmed it, with the message revisions the in-memory
-// history had at that moment.
+// diskStamp records the last observed session.json or messages.json, with
+// the corresponding in-memory revisions for the message history.
 type diskStamp struct {
-	set     bool
-	exists  bool
-	size    int64
-	modTime time.Time
-	rev     uint64
-	editRev uint64
+	set      bool
+	exists   bool
+	size     int64
+	modTime  time.Time
+	metaInfo os.FileInfo
+	rev      uint64
+	editRev  uint64
 }
 
 type sidecarRevisions struct {
@@ -60,19 +60,25 @@ func (s *State) markRestoredSidecarsSaved() {
 // revisions. A missing file is a state of its own, so a history written later
 // by another process still reads as a change.
 func statMessages(dir string) diskStamp {
-	return statDiskFile(filepath.Join(dir, messagesFile))
+	return statDiskFile(dir, messagesFile)
 }
 
 func statMeta(dir string) diskStamp {
-	return statDiskFile(filepath.Join(dir, sessionMetaFile))
+	return statDiskFile(dir, sessionMetaFile)
 }
 
-func statDiskFile(path string) diskStamp {
-	st, err := os.Stat(path)
+func statDiskFile(dir, name string) diskStamp {
+	st, err := os.Stat(filepath.Join(dir, name))
 	if err != nil {
 		return diskStamp{set: true}
 	}
-	return diskStamp{set: true, exists: true, size: st.Size(), modTime: st.ModTime()}
+	stamp := diskStamp{set: true, exists: true, size: st.Size(), modTime: st.ModTime()}
+	// Windows resolves file IDs lazily by path. Capture the ID now, before
+	// another process replaces session.json at that path.
+	if name == sessionMetaFile && os.SameFile(st, st) {
+		stamp.metaInfo = st
+	}
+	return stamp
 }
 
 // sameFile reports whether two stamps describe the same file contents.
@@ -251,6 +257,10 @@ func (m *Manager) refreshFromDiskIfChanged(st *State) {
 	// next time, instead of being stamped as already seen.
 	file, metaFile := statMessages(st.SessionDir), statMeta(st.SessionDir)
 	msgsChanged, metaChanged := !stamp.sameFile(file), !metaStamp.sameFile(metaFile)
+	// Two atomic metadata saves can have the same size and timestamp.
+	if !metaChanged && metaFile.exists {
+		metaChanged = !os.SameFile(metaStamp.metaInfo, metaFile.metaInfo)
+	}
 	if !msgsChanged && !metaChanged {
 		return
 	}
