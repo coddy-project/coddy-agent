@@ -29,6 +29,7 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"reflect"
 	"strings"
 
@@ -51,7 +52,7 @@ const cachedCompactionOutputRoom = 4096
 // compaction of this session can repeat its prefix. An acp model keeps its own
 // context and is never compacted here, and a request that does not open with a
 // system message is not one a summarizer could be asked with.
-func (a *Agent) noteTurnSend(transport llmTransport, sendMessages []llm.Message, toolDefs []llm.ToolDefinition, mode string) {
+func (a *Agent) noteTurnSend(transport llmTransport, sendMessages []llm.Message, toolDefs []llm.ToolDefinition, mode string, auxiliary session.AuxiliaryProvenance) {
 	if transport.agent || len(sendMessages) == 0 || sendMessages[0].Role != llm.RoleSystem {
 		return
 	}
@@ -67,15 +68,48 @@ func (a *Agent) noteTurnSend(transport llmTransport, sendMessages []llm.Message,
 			peerTools = append(peerTools, d.Name)
 		}
 	}
+	system := sendMessages[0]
+	if projection := a.evictionTransport; projection != nil && projection.model != transport.model &&
+		a.acceptedModelReadsImages(projection.model) != a.acceptedModelReadsImages(transport.model) {
+		// A mixed chain shares the primary's outbound image projection. A
+		// fold reconstructed under the fallback's image policy might differ.
+		// Keep the tool offer, but don't treat it as a reusable cache prefix.
+		system = llm.Message{}
+	}
 	st.SetTurnSend(session.TurnSend{
-		PeerPolicy:     peerPolicy,
-		PeerTools:      peerTools,
-		Model:          transport.model,
-		System:         sendMessages[0],
-		Tools:          toolDefs,
-		Input:          transport.in,
-		EvictionWindow: transport.evictionWindow,
+		PeerPolicy:        peerPolicy,
+		PeerTools:         peerTools,
+		Model:             transport.model,
+		System:            system,
+		Tools:             toolDefs,
+		Input:             transport.in,
+		Auxiliary:         auxiliary,
+		AppendOnlyRuntime: llm.SupportsAppendOnlyResponses(transport.provider),
+		EvictionWindow:    transport.evictionWindow,
 	})
+}
+
+func (a *Agent) captureAuxiliary(transport llmTransport, guarded bool) session.AuxiliaryProvenance {
+	p := sessionStatePtr(a.state).CaptureAuxiliaryProvenance(transport.config, guarded && transport.config == a.cfg)
+	if live, ok := a.subagentRuntime.(interface{ Cfg() *config.Config }); ok {
+		p = p.WithLiveConfig(live.Cfg)
+	}
+	return p
+}
+
+func (a *Agent) auxiliaryConfig() *config.Config {
+	if live, ok := a.subagentRuntime.(interface{ Cfg() *config.Config }); ok {
+		return live.Cfg()
+	}
+	return a.cfg
+}
+
+func (a *Agent) noteAcceptedResponsesProjection(projection llm.ResponsesProjection) {
+	st := sessionStatePtr(a.state)
+	if send, ok := a.turnSend(); st != nil && ok {
+		send.ResponsesProjection = projection
+		st.SetTurnSend(send)
+	}
 }
 
 // turnSend is the recorded shape of this session's last request.
@@ -156,7 +190,7 @@ func cachedCompactionInstruction(spec cachedFoldSpec) string {
 // turn sends - a transform that reads past the cut, a history the pairing guard
 // refuses - and the fold then flattens the head as it always did.
 func (a *Agent) cachedCompactionRequest(send session.TurnSend, spec cachedFoldSpec) []llm.Message {
-	if spec.Cut <= 0 || spec.Cut > len(spec.Window) {
+	if send.AppendOnlyRuntime && !send.ResponsesProjection.Valid() || spec.Cut <= 0 || spec.Cut > len(spec.Window) {
 		return nil
 	}
 	previousEvictionTransport := a.evictionTransport
@@ -256,6 +290,17 @@ func (a *Agent) cachedFold(ctx context.Context, chain []compactionCandidate, spe
 	if !held || send.Model == "" || send.Model != chain[0].modelID || send.System.Content == "" {
 		return "", "", false
 	}
+	guarded := send.AppendOnlyRuntime || send.ResponsesProjection.Valid()
+	compatible := func() bool {
+		if !guarded {
+			return true
+		}
+		cfg := a.auxiliaryConfig()
+		return cfg != nil && a.cfg == cfg && send.Auxiliary.Matches(cfg, sessionStatePtr(a.state), guarded) && a.auxiliaryConfig() == cfg
+	}
+	if !compatible() {
+		return "", "", false
+	}
 	// A reasoning level asked for by /compact, the tool or the HTTP route is
 	// honoured by the chain's own provider, not by the turn's.
 	if spec.Reasoning != "" && spec.Reasoning != send.Input.ReasoningEffort {
@@ -265,7 +310,7 @@ func (a *Agent) cachedFold(ctx context.Context, chain []compactionCandidate, spe
 	if req == nil {
 		return "", "", false
 	}
-	if !a.cachedFoldFits(req) {
+	if !send.ResponsesProjection.Valid() && !a.cachedFoldFits(send.Model, req) {
 		a.log.Info("the conversation no longer fits one summarization request; folding the transcript in passes",
 			"session", a.state.GetID(), "model", send.Model)
 		return "", "", false
@@ -283,8 +328,24 @@ func (a *Agent) cachedFold(ctx context.Context, chain []compactionCandidate, spe
 			"session", a.state.GetID(), "model", send.Model, "error", err)
 		return "", "", false
 	}
+	if send.ResponsesProjection.Valid() {
+		window, _ := a.contextWindowFor(send.Model)
+		limit := window - a.compactionOutputRoom(send.Model)
+		if !llm.SupportsAppendOnlyResponses(provider) || limit <= 0 {
+			return "", "", false
+		}
+		ctx = llm.WithResponsesAuxiliary(ctx, send.ResponsesProjection, llm.ResponsesAuxiliaryFold)
+		ctx = llm.WithResponsesAuxiliaryValidity(ctx, compatible)
+		ctx = llm.WithResponsesAuxiliaryInputLimit(ctx, limit)
+	}
+	if !compatible() {
+		return "", "", false
+	}
 	resp, err := provider.Complete(ctx, req, send.Tools)
 	if err != nil {
+		if errors.Is(err, llm.ErrResponsesAuxiliaryIncompatible) {
+			return "", "", false
+		}
 		a.log.Warn("the summary over the turn's own context failed; folding the transcript instead",
 			"session", a.state.GetID(), "model", send.Model, "error", err)
 		return "", "", false
@@ -305,12 +366,12 @@ func (a *Agent) cachedFold(ctx context.Context, chain []compactionCandidate, spe
 // reported smaller after the fact. The estimate counts the messages and adds
 // the overhead every request carries, which counts the system message twice:
 // the error is on the side of folding in passes.
-func (a *Agent) cachedFoldFits(req []llm.Message) bool {
-	window, _ := a.contextWindow()
+func (a *Agent) cachedFoldFits(model string, req []llm.Message) bool {
+	window, _ := a.contextWindowFor(model)
 	if window <= 0 {
 		return false
 	}
-	return estimateMessagesTokens(req)+a.requestOverhead()+a.compactionOutputRoom(a.state.EffectiveModelID(a.cfg)) <= window
+	return estimateMessagesTokens(req)+a.requestOverhead()+a.compactionOutputRoom(model) <= window
 }
 
 func (a *Agent) compactionOutputRoom(modelID string) int {

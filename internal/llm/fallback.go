@@ -1,6 +1,9 @@
 package llm
 
-import "context"
+import (
+	"context"
+	"errors"
+)
 
 // FallbackCandidate is one model of a FallbackChain: the provider built for
 // it and the models[].model id it was built from, for the log line.
@@ -19,6 +22,26 @@ type FallbackCandidate struct {
 type fallbackChain struct {
 	candidates []FallbackCandidate
 	onFallback func(from, to string, err error)
+}
+
+type fallbackStreamAttemptKey struct{}
+
+type fallbackStreamAttempt struct {
+	start   int
+	prepare func(context.Context, int, FallbackCandidate) (context.Context, error)
+}
+
+// HasFallbackCandidates reports whether the provider is a fallback chain.
+func HasFallbackCandidates(provider Provider) bool {
+	_, ok := provider.(*fallbackChain)
+	return ok
+}
+
+// WithFallbackStreamAttempt prepares the context of each candidate reached by
+// Stream. A preparation error pauses dispatch instead of failing over. Start
+// resumes at that candidate after rebuilding a request that was not sent.
+func WithFallbackStreamAttempt(ctx context.Context, start int, prepare func(context.Context, int, FallbackCandidate) (context.Context, error)) context.Context {
+	return context.WithValue(ctx, fallbackStreamAttemptKey{}, fallbackStreamAttempt{start, prepare})
 }
 
 // NewFallbackChain wraps candidates into one Provider. Entries without a
@@ -41,6 +64,9 @@ func NewFallbackChain(candidates []FallbackCandidate, onFallback func(from, to s
 }
 
 func (c *fallbackChain) Complete(ctx context.Context, messages []Message, tools []ToolDefinition) (*Response, error) {
+	if a := responsesAuxiliaryFrom(ctx); a != nil {
+		return c.responsesAuxiliary(a.proof, func(p Provider) (*Response, error) { return p.Complete(ctx, messages, tools) })
+	}
 	var lastErr error
 	for i, cand := range c.candidates {
 		resp, err := cand.Provider.Complete(ctx, messages, tools)
@@ -50,7 +76,7 @@ func (c *fallbackChain) Complete(ctx context.Context, messages []Message, tools 
 		lastErr = err
 		// A cancelled caller is not a failed model, and the last candidate has
 		// nobody behind it.
-		if ImageGenerationEnabled(ctx) || (resp != nil && len(resp.GeneratedImages) > 0) {
+		if errors.Is(err, ErrResponsesInputThreshold) || ImageGenerationEnabled(ctx) || (resp != nil && len(resp.GeneratedImages) > 0) {
 			return resp, err
 		}
 		if ctx.Err() != nil || i+1 == len(c.candidates) {
@@ -62,8 +88,36 @@ func (c *fallbackChain) Complete(ctx context.Context, messages []Message, tools 
 }
 
 func (c *fallbackChain) Stream(ctx context.Context, messages []Message, tools []ToolDefinition, onChunk func(StreamChunk)) (*Response, error) {
+	if a := responsesAuxiliaryFrom(ctx); a != nil {
+		return c.responsesAuxiliary(a.proof, func(p Provider) (*Response, error) { return p.Stream(ctx, messages, tools, onChunk) })
+	}
 	var lastErr error
+	attempt, _ := ctx.Value(fallbackStreamAttemptKey{}).(fallbackStreamAttempt)
+	if attempt.start < 0 || attempt.start >= len(c.candidates) {
+		return nil, errors.New("fallback stream: invalid candidate index")
+	}
+	if attempt.start != 0 || attempt.prepare != nil {
+		// The cursor and hook apply only to this chain, not its children.
+		ctx = context.WithValue(ctx, fallbackStreamAttemptKey{}, fallbackStreamAttempt{})
+	}
 	for i, cand := range c.candidates {
+		if i < attempt.start {
+			continue
+		}
+		candidateCtx := ctx
+		if attempt.prepare != nil {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			var err error
+			candidateCtx, err = attempt.prepare(ctx, i, cand)
+			if err != nil {
+				return nil, err
+			}
+			if err := candidateCtx.Err(); err != nil {
+				return nil, err
+			}
+		}
 		produced := false
 		observe := func(ch StreamChunk) {
 			if chunkHasOutput(ch) {
@@ -73,12 +127,12 @@ func (c *fallbackChain) Stream(ctx context.Context, messages []Message, tools []
 				onChunk(ch)
 			}
 		}
-		resp, err := cand.Provider.Stream(ctx, messages, tools, observe)
+		resp, err := cand.Provider.Stream(candidateCtx, messages, tools, observe)
 		if err == nil {
 			return resp, nil
 		}
 		lastErr = err
-		if ImageGenerationEnabled(ctx) || produced || ctx.Err() != nil || i+1 == len(c.candidates) {
+		if errors.Is(err, ErrResponsesInputThreshold) || ImageGenerationEnabled(ctx) || produced || ctx.Err() != nil || i+1 == len(c.candidates) {
 			// The partial response travels with the error, as the provider
 			// gave it: the loop keeps what was streamed.
 			return resp, err
@@ -86,6 +140,19 @@ func (c *fallbackChain) Stream(ctx context.Context, messages []Message, tools []
 		c.moved(cand.Model, c.candidates[i+1].Model, err)
 	}
 	return nil, lastErr
+}
+
+func (c *fallbackChain) responsesAuxiliary(proof ResponsesProjection, send func(Provider) (*Response, error)) (*Response, error) {
+	for _, cand := range c.candidates {
+		if !matchesResponsesProjectionRoute(cand.Provider, proof) {
+			continue
+		}
+		resp, err := send(cand.Provider)
+		if errors.Is(err, errResponsesAuxiliaryTransformed) || !errors.Is(err, ErrResponsesAuxiliaryIncompatible) {
+			return resp, err
+		}
+	}
+	return nil, ErrResponsesAuxiliaryIncompatible
 }
 
 func (c *fallbackChain) moved(from, to string, err error) {

@@ -6,7 +6,11 @@
 // drawer highlights Save while this says the form differs from the config it
 // was read from or last saved, and asks before it closes over such edits.
 
-import { isStringMapSchema, type JsonSchema } from "./SchemaForm";
+import {
+  isInheritableBoolean,
+  isStringMapSchema,
+  type JsonSchema,
+} from "./SchemaForm";
 
 type Doc = Record<string, unknown>;
 
@@ -21,7 +25,7 @@ function isObject(v: unknown): v is Record<string, unknown> {
  * again, or a switch turned on and off, is no edit.
  */
 function normalized(v: unknown, schema?: JsonSchema): unknown {
-  if (schema?.type === "boolean") {
+  if (schema?.type === "boolean" && !isInheritableBoolean(schema)) {
     // A switch at its default, or not set at all, is the same switch.
     const value = v === undefined || v === null ? schema.default === true : v;
     return value === (schema.default === true) ? undefined : value;
