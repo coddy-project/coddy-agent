@@ -20,6 +20,23 @@ type ContextBreakdown struct {
 	ProviderModel          string `json:"providerModel,omitempty"`
 }
 
+// WindowUsage anchors the current projection to the last measured request.
+// Charge new text at the conservative local rate, plus 10% for unseen growth.
+// A smaller projection (e.g. after eviction) invalidates the growth estimate.
+func (b *ContextBreakdown) WindowUsage(model string) int {
+	if b.ProviderInputTokens <= 0 || b.ProviderEstimateTokens <= 0 || (b.ProviderModel != "" && b.ProviderModel != model) {
+		return b.EstimatedTotal
+	}
+	delta := b.EstimatedTotal - b.ProviderEstimateTokens
+	if b.ProviderModel == "" {
+		return max(b.EstimatedTotal, b.ProviderInputTokens+max(0, delta))
+	}
+	if delta < 0 {
+		return max(b.EstimatedTotal, b.ProviderInputTokens)
+	}
+	return b.ProviderInputTokens + delta + (delta+9)/10
+}
+
 // EstimateTokens approximates tokens for existing bounded compaction requests.
 func EstimateTokens(s string) int {
 	n := utf8.RuneCountInString(s)

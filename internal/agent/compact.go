@@ -649,13 +649,7 @@ func (a *Agent) maybeAutoCompact(ctx context.Context) bool {
 	if b == nil || b.EstimatedTotal <= 0 {
 		return false
 	}
-	used := b.EstimatedTotal
-	if b.ProviderInputTokens > 0 {
-		measured := b.ProviderInputTokens + max(0, b.EstimatedTotal-b.ProviderEstimateTokens)
-		if measured > used {
-			used = measured
-		}
-	}
+	used := b.WindowUsage(a.state.EffectiveModelID(a.cfg))
 	if used*100 < comp.EffectiveThresholdPercent()*window {
 		return false
 	}

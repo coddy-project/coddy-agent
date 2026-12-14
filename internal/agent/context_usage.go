@@ -47,7 +47,7 @@ func (a *Agent) setContextBreakdown(b *session.ContextBreakdown, persist bool) {
 	}
 	_ = a.server.SendSessionUpdate(a.state.GetID(), acp.UsageUpdate{
 		SessionUpdate: acp.UpdateTypeUsage,
-		Used:          cp.EstimatedTotal,
+		Used:          cp.WindowUsage(a.state.EffectiveModelID(a.cfg)),
 		Size:          size,
 	})
 }
