@@ -256,6 +256,11 @@ func NewRunner(options RunnerOptions) (*Runner, error) {
 // Name is the extension/channel identity used in logs and contracts.
 func (r *Runner) Name() string { return r.name }
 
+// TurnID names work started outside channel.deliver, such as a mirrored turn.
+func (r *Runner) TurnID(peer Peer, origin string) string {
+	return turnID(r.name, peer.Conversation(), origin)
+}
+
 func (r *Runner) setting(key, fallback string) string {
 	if value := strings.TrimSpace(r.settings[key]); value != "" {
 		return value
@@ -501,10 +506,7 @@ func (r *Runner) enqueue(delivery Delivery) (DeliveryResult, error) {
 		result.Accepted = true
 		return result, recent.err
 	}
-	if active, ok := r.inflight[dedupKey]; ok {
-		result = active.result
-		result.TurnID = delivery.TurnID
-		result.Accepted = true
+	if _, ok := r.inflight[dedupKey]; ok {
 		r.deliveryMu.Unlock()
 		return result, nil
 	}

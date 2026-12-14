@@ -19,14 +19,20 @@ type messengerTestCall struct {
 }
 
 type messengerTestPlatform struct {
-	mu    sync.Mutex
-	calls []messengerTestCall
+	mu     sync.Mutex
+	calls  []messengerTestCall
+	answer func(messengerTestCall) (json.RawMessage, error)
 }
 
 func (p *messengerTestPlatform) Call(_ context.Context, operation string, payload any) (json.RawMessage, error) {
 	p.mu.Lock()
-	p.calls = append(p.calls, messengerTestCall{operation: operation, payload: payload})
+	call := messengerTestCall{operation: operation, payload: payload}
+	p.calls = append(p.calls, call)
+	answer := p.answer
 	p.mu.Unlock()
+	if answer != nil {
+		return answer(call)
+	}
 	return json.Marshal(map[string]any{"ok": true, "message_key": "mid-1"})
 }
 
@@ -135,5 +141,89 @@ func TestMessengerCancellationSuppressesPendingTextAndClosesSteps(t *testing.T) 
 	state, ok := steps.Get("turn-1:call-1")
 	if !ok || state.Status != "cancelled" {
 		t.Fatalf("state %+v, found %v", state, ok)
+	}
+}
+
+func TestMessengerMirrorAssignsTurnIDToSteps(t *testing.T) {
+	conversation, _, _ := commandConversationForTest(t)
+	conversation.channel.Driver = "messenger"
+	conversation.channel.Features.Steps = true
+	platform := &messengerTestPlatform{}
+	outbox, err := channel.OpenOutbox(filepath.Join(t.TempDir(), "outbox.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	steps, err := channel.OpenStepStore("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	runner, err := channel.NewRunner(channel.RunnerOptions{
+		Entry: extensions.Entry{Manifest: extensions.Manifest{API: 3, ID: "max"}}, Channel: conversation.channel,
+		Platform: platform, Conversation: conversation, Outbox: outbox, StepStore: steps,
+		NewService: func(extensions.Host) (channel.LongService, error) { return nil, nil },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	conversation.runner = runner
+	peer := channel.Peer{UserID: "u1"}
+	sessionID, err := conversation.sessionFor(peer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state, err := conversation.commandState(peer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	conversation.bindings = map[string]messengerBinding{sessionID: {peer: peer, state: state}}
+	ctx, cancel := context.WithCancel(context.Background())
+	mirror := &extensionMessengerMirror{ctx: ctx, conversation: conversation, runner: runner}
+	mirrored, release := mirror.MirrorTurn(sessionID, commandNoopSender{})
+	defer func() {
+		cancel()
+		release()
+	}()
+	sender := mirrored.(*extensionMessengerMirrorSender)
+	sender.recordToolCall("call-mirror", "run_command", "execute", "run_command", "in_progress", nil)
+	if got := platform.count(channel.OpStep); got != 1 {
+		t.Fatalf("%d mirror steps, want 1", got)
+	}
+	if sender.delivery.TurnID == "" || platform.calls[0].payload.(channel.StepRequest).TurnID == "" {
+		t.Fatalf("mirror delivery %+v, step %+v", sender.delivery, platform.calls[0].payload)
+	}
+}
+
+func TestMessengerStreamUsesStableIDWhenMessageIDEmpty(t *testing.T) {
+	sender, platform, _, _ := messengerSenderForTest(t, extensions.ChannelFeatures{Stream: true})
+	update := acp.MessageChunkUpdate{SessionUpdate: acp.UpdateTypeAgentMessageChunk, Content: acp.ContentBlock{Type: acp.ContentTypeText, Text: "local answer"}}
+	if err := sender.SendSessionUpdate("sess", update); err != nil {
+		t.Fatal(err)
+	}
+	sender.finish(context.Background(), false)
+	if got := platform.count(channel.OpSend); got != 1 {
+		t.Fatalf("%d sends, want 1", got)
+	}
+	if sender.streams[""] != nil || sender.streams["turn"] == nil {
+		t.Fatalf("stream states %+v", sender.streams)
+	}
+	if got := sender.remaining(); got != "" {
+		t.Fatalf("remaining text %q duplicates the stream", got)
+	}
+}
+
+func TestMessengerStreamFailedDeliveryRemainsPending(t *testing.T) {
+	sender, platform, _, _ := messengerSenderForTest(t, extensions.ChannelFeatures{Stream: true})
+	platform.answer = func(messengerTestCall) (json.RawMessage, error) {
+		return json.RawMessage(`{"ok":false,"error":{"code":"refused","message":"permanent","transient":false}}`), nil
+	}
+	update := acp.MessageChunkUpdate{SessionUpdate: acp.UpdateTypeAgentMessageChunk, Content: acp.ContentBlock{Type: acp.ContentTypeText, Text: "do not lose me"}}
+	if err := sender.SendSessionUpdate("sess", update); err != nil {
+		t.Fatal(err)
+	}
+	if err := sender.flushStream(context.Background(), "", "markdown"); err == nil {
+		t.Fatal("failed publication was reported as sent")
+	}
+	if got := sender.remaining(); got != "do not lose me" {
+		t.Fatalf("remaining text %q, want the unpublished answer", got)
 	}
 }

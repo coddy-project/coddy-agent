@@ -60,6 +60,15 @@ func (r *Runner) Command(ctx context.Context, request CommandRequest) (CommandRe
 		return CommandResult{}, errors.New("channel commands are unavailable")
 	}
 	result, err := commander.Command(ctx, request)
+	if err == nil && result.Kind == "prompt" {
+		_, err = r.Deliver(ctx, Delivery{
+			Channel: r.name, Peer: request.Peer, Async: true,
+			Message: IncomingMessage{Key: request.Message.Key + ":prompt", Text: result.Text},
+		})
+		if err == nil {
+			result = CommandResult{Kind: "answer"}
+		}
+	}
 	if err != nil {
 		text := "The command could not be completed."
 		var callError *extensions.HostCallError

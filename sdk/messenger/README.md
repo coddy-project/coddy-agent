@@ -125,7 +125,7 @@ if err != nil {
 }
 ```
 
-`kind:"answer"` returns text for `channel.send`. `kind:"options"` includes `name` and `options`: render those buttons and call `Client.Command` again with the selected option id as `arguments`. `kind:"prompt"` is already executed by the host through the ordinary session turn.
+`kind:"answer"` returns text for `channel.send`. `kind:"options"` includes `name` and `options`: render those buttons and call `Client.Command` again with the selected option id as `arguments`. When a command produces `kind:"prompt"`, the host enqueues it with the key `<message.key>:prompt` and immediately returns `kind:"answer"` with empty text. Return to polling or callback handling; the host delivers the streamed and final answer through the usual backend operations, so permission and question callbacks can arrive while that turn is waiting.
 
 Built-ins are `/clear`, `/resume`, `/context`, `/model`, `/mcp` and `/goal`; existing settings commands use the ordinary parser. `/stop` remains on the immediate adapter path. `contributes.commands` uses `message`, `prompt` and `mode` through the same dispatcher.
 

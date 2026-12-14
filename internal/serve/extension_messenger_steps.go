@@ -2,6 +2,7 @@ package serve
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"time"
 
@@ -27,6 +28,13 @@ type messengerStreamState struct {
 	format   string
 	timer    *time.Timer
 	flushing bool
+}
+
+func messengerMessageID(id string) string {
+	if id == "" {
+		return "turn"
+	}
+	return id
 }
 
 func (s *extensionMessengerSender) recordSessionUpdate(update interface{}) {
@@ -147,7 +155,8 @@ func (s *extensionMessengerSender) recordMessageChunk(update acp.MessageChunkUpd
 	}
 	s.stepMu.Lock()
 	defer s.stepMu.Unlock()
-	state := s.streamState(update.MessageID)
+	id := messengerMessageID(update.MessageID)
+	state := s.streamState(id)
 	state.format = format
 	state.pending.WriteString(update.Content.Text)
 	if state.timer != nil {
@@ -158,8 +167,8 @@ func (s *extensionMessengerSender) recordMessageChunk(update acp.MessageChunkUpd
 		if ctx == nil {
 			ctx = context.Background()
 		}
-		if err := s.flushStream(ctx, update.MessageID, format); err != nil {
-			s.conversation.runtime.Log.Warn("extension channel stream failed", "channel", s.delivery.Channel, "message", update.MessageID, "err", err)
+		if err := s.flushStream(ctx, id, format); err != nil {
+			s.conversation.runtime.Log.Warn("extension channel stream failed", "channel", s.delivery.Channel, "message", id, "err", err)
 		}
 	})
 }
@@ -180,6 +189,7 @@ func (s *extensionMessengerSender) flushStream(ctx context.Context, id, format s
 	if s.cancelled.Load() {
 		return nil
 	}
+	id = messengerMessageID(id)
 	s.stepMu.Lock()
 	state := s.streamState(id)
 	if state.flushing || state.pending.Len() == 0 {
@@ -192,9 +202,12 @@ func (s *extensionMessengerSender) flushStream(ctx context.Context, id, format s
 
 	delivery := s.delivery
 	delivery.TurnID += ":stream:" + id
-	_, err := s.conversation.runner.Publish(ctx, delivery.Peer, channel.Answer{
+	result, err := s.conversation.runner.Publish(ctx, delivery.Peer, channel.Answer{
 		Text: text, Format: format, OriginID: delivery.TurnID,
 	})
+	if err == nil && result.Failed {
+		err = errors.New("the streamed answer was not delivered")
+	}
 
 	s.stepMu.Lock()
 	defer s.stepMu.Unlock()
@@ -258,7 +271,7 @@ func (s *extensionMessengerSender) remaining() string {
 	var answer strings.Builder
 	for _, id := range s.order {
 		full := s.messages[id]
-		stream := s.streams[id]
+		stream := s.streams[messengerMessageID(id)]
 		if stream == nil || stream.sent.Len() == 0 {
 			answer.WriteString(full)
 			continue

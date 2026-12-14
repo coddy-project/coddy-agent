@@ -2,7 +2,10 @@ package channel
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"testing"
+	"time"
 
 	"github.com/EvilFreelancer/coddy-agent/internal/extensions"
 )
@@ -42,5 +45,91 @@ func TestRunnerCommandTurnsExpectedFailuresIntoVisibleAnswers(t *testing.T) {
 	result, err := runner.Command(context.Background(), CommandRequest{Channel: "max/prod", Peer: Peer{UserID: "u1"}, Message: CommandMessage{Key: "mid-1", Name: "model"}})
 	if err != nil || !result.OK || result.Kind != "answer" || result.Text != "this chat is not allowed" {
 		t.Fatalf("result %+v, err %v", result, err)
+	}
+}
+
+func TestRunnerPromptCommandReturnsBeforeCardAnswer(t *testing.T) {
+	platform := &fakePlatform{}
+	started := make(chan Delivery, 1)
+	conversation := &commandConversation{result: CommandResult{Kind: "prompt", Text: "/goal test"}}
+	var runner *Runner
+	conversation.ConversationFunc = func(ctx context.Context, delivery Delivery) (Answer, error) {
+		started <- delivery
+		answer, err := runner.Ask(ctx, AskRequest{
+			Channel: "max/prod", Conversation: delivery.Peer.Conversation(), UserID: delivery.Peer.UserID,
+			AskID: "ask-command", Kind: "permission", Text: "Allow?", TimeoutMS: 5000,
+			Options: []AskOption{{ID: "allow", Label: "Allow"}},
+		})
+		if err != nil {
+			return Answer{}, err
+		}
+		return Answer{Text: answer.Choice}, nil
+	}
+	runner = runnerForTest(t, platform, conversation, func(extensions.Host) LongService {
+		return longServiceFunc(func(ctx context.Context) (json.RawMessage, error) {
+			<-ctx.Done()
+			return nil, ctx.Err()
+		})
+	})
+	runner.sender.features.Commands = true
+	runner.entry.Permissions = []string{"channels.commands"}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- runner.Run(ctx) }()
+	defer func() {
+		cancel()
+		if err := <-done; !errors.Is(err, context.Canceled) {
+			t.Errorf("runner shutdown: %v", err)
+		}
+	}()
+
+	request := CommandRequest{
+		Channel: "max/prod", Peer: Peer{UserID: "u1"}, Message: CommandMessage{Key: "mid-1", Name: "goal"},
+	}
+	body, _ := json.Marshal(request)
+	raw, err := runner.ChannelHost().Call(context.Background(), extensions.HostRequest{Operation: "channel.command", Data: body})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var result CommandResult
+	if err := json.Unmarshal(raw, &result); err != nil {
+		t.Fatal(err)
+	}
+	if !result.OK || result.Kind != "answer" || result.Text != "" {
+		t.Fatalf("command result %+v", result)
+	}
+	var delivery Delivery
+	select {
+	case delivery = <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("prompt command did not start its asynchronous turn")
+	}
+	if delivery.TurnID == "" || delivery.Message.Key != "mid-1:prompt" {
+		t.Fatalf("delivery %+v", delivery)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for platform.count(OpAsk) == 0 && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	if platform.count(OpAsk) != 1 {
+		t.Fatal("permission card was not published")
+	}
+	body, _ = json.Marshal(AskAnswer{Channel: "max/prod", AskID: "ask-command", Choice: "allow", Peer: delivery.Peer})
+	raw, err = runner.ChannelHost().Call(context.Background(), extensions.HostRequest{Operation: "channel.answer", Data: body})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var answer struct {
+		Applied bool `json:"applied"`
+	}
+	if err := json.Unmarshal(raw, &answer); err != nil || !answer.Applied {
+		t.Fatalf("answer response %s, err %v", raw, err)
+	}
+	for len(sentRequests(platform)) == 0 && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	sent := sentRequests(platform)
+	if len(sent) != 1 || sent[0].Text != "allow" || sent[0].Key == "" {
+		t.Fatalf("sent %+v", sent)
 	}
 }

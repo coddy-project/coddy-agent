@@ -15,11 +15,7 @@ import (
 )
 
 func (c *extensionMessengerConversation) Command(ctx context.Context, request channel.CommandRequest) (channel.CommandResult, error) {
-	result, err := c.commandDispatch(ctx, request)
-	if err != nil {
-		return channel.CommandResult{}, err
-	}
-	return c.commandResult(ctx, result, request)
+	return c.commandDispatch(ctx, request)
 }
 
 func (c *extensionMessengerConversation) commandDispatch(ctx context.Context, request channel.CommandRequest) (channel.CommandResult, error) {
@@ -333,18 +329,4 @@ func (c *extensionMessengerConversation) finishContributedCommand(ctx context.Co
 		return channel.CommandResult{Kind: "prompt", Text: result.Prompt}, nil
 	}
 	return channel.CommandResult{Kind: "answer", Text: result.Message}, nil
-}
-
-func (c *extensionMessengerConversation) commandResult(ctx context.Context, result channel.CommandResult, request channel.CommandRequest) (channel.CommandResult, error) {
-	if result.Kind != "prompt" {
-		return result, nil
-	}
-	answer, err := c.Deliver(ctx, channel.Delivery{
-		Channel: request.Channel, Peer: request.Peer,
-		Message: channel.IncomingMessage{Key: request.Message.Key + ":prompt", Text: result.Text},
-	})
-	if err != nil {
-		return channel.CommandResult{}, err
-	}
-	return channel.CommandResult{Kind: "answer", Text: answer.Text, SessionID: answer.SessionID}, nil
 }

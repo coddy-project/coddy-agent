@@ -61,14 +61,15 @@ func (m *extensionMessengerMirror) MirrorTurn(sessionID string, primary acp.Upda
 		return primary, func() {}
 	}
 	features := m.conversation.presentationFor(binding.peer)
+	before := len(binding.state.GetMessages())
+	origin := fmt.Sprintf("%s:%d:%d", sessionID, before, time.Now().UnixNano())
 	sender := &extensionMessengerMirrorSender{
 		primary: primary,
 		extensionMessengerSender: extensionMessengerSender{
 			extensionChannelSender: extensionChannelSender{}, sessionDir: binding.state.GetPersistedSessionDir(),
-			conversation: m.conversation, delivery: channel.Delivery{Channel: m.runner.Name(), Peer: binding.peer}, turnCtx: m.ctx, features: &features,
+			conversation: m.conversation, delivery: channel.Delivery{Channel: m.runner.Name(), Peer: binding.peer, TurnID: m.runner.TurnID(binding.peer, "mirror:"+origin)}, turnCtx: m.ctx, features: &features,
 		},
 	}
-	before := len(binding.state.GetMessages())
 	return sender, func() {
 		sender.finish(m.ctx, binding.state.IsUserCancelledTurn())
 		timer := time.NewTimer(3 * time.Second)
@@ -89,7 +90,7 @@ func (m *extensionMessengerMirror) MirrorTurn(sessionID string, primary acp.Upda
 			messages := binding.state.GetMessages()
 			answer := channel.Answer{
 				SessionID: sessionID, Text: text, Format: "markdown",
-				Attachments: sender.artifacts(messages, before), OriginID: fmt.Sprintf("%s:%d:%d", sessionID, before, len(messages)),
+				Attachments: sender.artifacts(messages, before), OriginID: origin,
 			}
 			ctx, cancel := context.WithTimeout(m.ctx, 5*time.Minute)
 			defer cancel()
