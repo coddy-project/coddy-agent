@@ -42,6 +42,7 @@ var v3HostOperations = map[string]bool{
 	"channel.stop":    true,
 	"channel.command": true,
 	"channel.health":  true,
+	"channel.admins":  true,
 	"crypto.hmac":     true,
 }
 
@@ -83,6 +84,7 @@ var hostOperationScopes = map[string]string{
 	"channel.stop":          "channels.deliver",
 	"channel.command":       "channels.commands",
 	"channel.health":        "channels.serve",
+	"channel.admins":        "channels.serve",
 	"crypto.hmac":           "crypto.hmac",
 }
 

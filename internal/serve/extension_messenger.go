@@ -58,7 +58,7 @@ func ServeExtensionMessengerChannels(ctx context.Context, runtime *Runtime, home
 		var runner *channel.Runner
 		runner, err = channel.NewRunner(channel.RunnerOptions{
 			Entry: entry, Channel: manifest, Platform: platform, BaseHost: baseHost,
-			Conversation: conversation, Outbox: outbox, StepStore: stepStore, Blobs: extensions.BlobStoreForHome(home), Log: log,
+			Conversation: conversation, Admins: conversation.channelAdmins, Outbox: outbox, StepStore: stepStore, Blobs: extensions.BlobStoreForHome(home), Log: log,
 			Ready: func() {
 				if ready.Add(1) == int64(len(bindings)) {
 					ReportReady(ctx)
@@ -175,6 +175,7 @@ func (c *extensionMessengerConversation) Deliver(ctx context.Context, delivery c
 		StatisticsSource:    "extension-channel:" + c.entry.ID + "/" + c.channel.ID,
 		SurfaceSystemPrompt: "## Answering through an extension messenger channel\n\nWrite for a messenger chat. Put the answer first and keep formatting simple.",
 		SurfaceTurnContext:  extensionMessengerTurnContext(delivery),
+		Restriction:         c.restrictionFor(delivery.Peer),
 	})
 	sender.finish(ctx, state.IsUserCancelledTurn())
 	answer := sender.remaining()

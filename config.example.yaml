@@ -25,19 +25,22 @@
 #       enabled: false
 #
 # Host-side messenger access policies. Ordinary chats keep allow by default.
-# Configuration-changing commands (model, MCP, resume, clear) need an admin id.
+# Group administrators get full tools; other admitted participants are read-only
+# inside the group workspace. Configuration-changing commands need an admin id.
 #   channels:
 #     max/prod:
 #       admins: ["19527334"]
-#       default_access: allow
+#       default_access: allow        # allow | deny | admins
+#       require_workspace: true      # refuse groups without an effective workspace
 #       chats:
 #         "-82335173335206":
-#           access: allow
+#           access: admins           # only admins and the users below may prompt
+#           users: ["19527335"]      # optional additional allowlist; read-only tools
 #           workspace: /srv/coddy/group
 #           presentation:       # optional per-chat output controls; omitted fields keep current behavior
 #             steps: false       # tool cards and command/path details
 #             narrative: false   # intermediate assistant text
-#             cards: false       # permission and structured-question cards
+#             cards: false       # structured-question cards in this group; admin permission cards still work
 #             reasoning: false   # reasoning output
 
 # api_key must be the provider secret string (often starts with sk-...), a "${ENV}" reference, or empty to use NAME_API_KEY at runtime; never a web page URL.

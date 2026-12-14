@@ -15,13 +15,15 @@ type ExtensionsConfig struct {
 }
 
 type ExtensionChannelPolicy struct {
-	Admins        []string                              `yaml:"admins,omitempty" json:"admins,omitempty"`
-	DefaultAccess string                                `yaml:"default_access,omitempty" json:"default_access,omitempty"`
-	Chats         map[string]ExtensionChannelChatPolicy `yaml:"chats,omitempty" json:"chats,omitempty"`
+	Admins           []string                              `yaml:"admins,omitempty" json:"admins,omitempty"`
+	DefaultAccess    string                                `yaml:"default_access,omitempty" json:"default_access,omitempty"`
+	RequireWorkspace bool                                  `yaml:"require_workspace,omitempty" json:"require_workspace,omitempty"`
+	Chats            map[string]ExtensionChannelChatPolicy `yaml:"chats,omitempty" json:"chats,omitempty"`
 }
 
 type ExtensionChannelChatPolicy struct {
 	Access       string                        `yaml:"access,omitempty" json:"access,omitempty"`
+	Users        []string                      `yaml:"users,omitempty" json:"users,omitempty"`
 	Workspace    string                        `yaml:"workspace,omitempty" json:"workspace,omitempty"`
 	Presentation *ExtensionChannelPresentation `yaml:"presentation,omitempty" json:"presentation,omitempty"`
 }
@@ -57,6 +59,13 @@ func (e ExtensionsConfig) Validate() error {
 			if err := validateExtensionAccess(chat.Access); err != nil {
 				return fmt.Errorf("extensions.channels.%s.chats.%s.access: %w", id, chatID, err)
 			}
+			seenUsers := map[string]bool{}
+			for _, userID := range chat.Users {
+				if strings.TrimSpace(userID) == "" || seenUsers[userID] {
+					return fmt.Errorf("extensions.channels.%s.chats.%s.users: empty or duplicate user", id, chatID)
+				}
+				seenUsers[userID] = true
+			}
 			if chat.Workspace != "" && !filepath.IsAbs(chat.Workspace) {
 				return fmt.Errorf("extensions.channels.%s.chats.%s.workspace: must be an absolute path", id, chatID)
 			}
@@ -67,10 +76,10 @@ func (e ExtensionsConfig) Validate() error {
 
 func validateExtensionAccess(access string) error {
 	switch access {
-	case "", "allow", "deny":
+	case "", "allow", "deny", "admins":
 		return nil
 	default:
-		return fmt.Errorf("must be allow or deny")
+		return fmt.Errorf("must be allow, deny or admins")
 	}
 }
 
@@ -84,6 +93,7 @@ func cloneExtensionChannels(channels map[string]ExtensionChannelPolicy) map[stri
 		if policy.Chats != nil {
 			chats := make(map[string]ExtensionChannelChatPolicy, len(policy.Chats))
 			for chatID, chat := range policy.Chats {
+				chat.Users = append([]string(nil), chat.Users...)
 				if chat.Presentation != nil {
 					presentation := *chat.Presentation
 					presentation.Steps = cloneBoolPtr(presentation.Steps)

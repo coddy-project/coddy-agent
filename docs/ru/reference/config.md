@@ -502,7 +502,7 @@ Coddy for Browser - расширение подключается к HTTP-сер
 | `extensions.packages` | список объектов |  | Пути к ZIP-файлам расширений, относительные к config.yaml или абсолютные. Каждый пакет включён по умолчанию; enabled: false устанавливает пакет без включения. |
 | `extensions.packages[].path` | строка |  | Путь к ZIP-файлу расширения. |
 | `extensions.packages[].enabled` | логическое значение или null |  | Включать ли пакет после установки; если не указано, считается включённым. |
-| `extensions.channels` | словарь объектов |  | Политики доступа каналов мессенджеров на стороне хоста, с ключом по идентификатору расширения и канала. В каждой политике можно задать admins и default_access, а для отдельных чатов переопределить access, workspace и presentation; presentation управляет steps, narrative, cards и reasoning независимо от других переопределений. |
+| `extensions.channels` | словарь объектов |  | Политики доступа каналов мессенджеров на стороне хоста, с ключом по идентификатору расширения и канала. В каждой политике можно задать admins, default_access и require_workspace, а для отдельных чатов переопределить access, users, workspace и presentation; presentation управляет steps, narrative, cards и reasoning независимо от других переопределений. |
 
 ### `metrics`
 

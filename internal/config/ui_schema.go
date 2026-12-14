@@ -1001,22 +1001,24 @@ func UISchemaMap() map[string]interface{} {
 				"channels": map[string]interface{}{
 					"type": "object", "title": "Channel policies", "description": "Host-side access and presentation policies, keyed by extension/channel id.",
 					"additionalProperties": objectSchema("Channel policy", "Administrators and per-chat access.", map[string]interface{}{
-						"admins":         map[string]interface{}{"type": "array", "title": "Administrators", "description": "Platform user ids allowed to change models, sessions and MCP settings.", "items": map[string]interface{}{"type": "string"}},
-						"default_access": map[string]interface{}{"type": "string", "title": "Default access", "description": "allow lets everyone chat, deny requires an explicit chat entry. Empty keeps allow for compatibility.", "enum": []string{"allow", "deny"}},
+						"admins":            map[string]interface{}{"type": "array", "title": "Administrators", "description": "Platform user ids allowed to administer the channel and answer permission cards.", "items": map[string]interface{}{"type": "string"}},
+						"default_access":    map[string]interface{}{"type": "string", "title": "Default access", "description": "allow lets everyone chat, deny requires an explicit chat entry, admins allows only listed administrators. Empty keeps allow for compatibility.", "enum": []string{"allow", "deny", "admins"}},
+						"require_workspace": map[string]interface{}{"type": "boolean", "title": "Require workspace", "description": "Refuse groups without an effective workspace instead of using the daemon working directory."},
 						"chats": map[string]interface{}{
 							"type": "object", "title": "Chat overrides", "description": "Access and workspace for a specific group chat id.",
 							"additionalProperties": objectSchema("Chat policy", "Per-chat access, workspace and presentation.", map[string]interface{}{
-								"access":    map[string]interface{}{"type": "string", "title": "Access", "description": "allow or deny; empty inherits the channel default.", "enum": []string{"allow", "deny"}},
+								"access":    map[string]interface{}{"type": "string", "title": "Access", "description": "allow, deny or admins; empty inherits the channel default.", "enum": []string{"allow", "deny", "admins"}},
+								"users":     map[string]interface{}{"type": "array", "title": "Allowed users", "description": "Additional user ids allowed in this group; non-administrators receive a workspace-read-only turn.", "items": map[string]interface{}{"type": "string"}},
 								"workspace": strProp("Workspace", "Absolute workspace path for this group."),
 								"presentation": objectSchema("Presentation", "Optional output controls; omitted fields keep the channel behavior.", map[string]interface{}{
 									"steps":     map[string]interface{}{"type": "boolean", "title": "Tool steps", "description": "Show tool-call cards and command/path details."},
 									"narrative": map[string]interface{}{"type": "boolean", "title": "Intermediate text", "description": "Show intermediate assistant text."},
-									"cards":     map[string]interface{}{"type": "boolean", "title": "Interactive cards", "description": "Allow permission and structured-question cards."},
+									"cards":     map[string]interface{}{"type": "boolean", "title": "Interactive cards", "description": "Show structured-question cards in this chat. Group permission cards go to administrators directly."},
 									"reasoning": map[string]interface{}{"type": "boolean", "title": "Reasoning", "description": "Show reasoning when the channel supports it."},
 								}, []string{"steps", "narrative", "cards", "reasoning"}, nil),
-							}, []string{"access", "workspace", "presentation"}, nil),
+							}, []string{"access", "users", "workspace", "presentation"}, nil),
 						},
-					}, []string{"admins", "default_access", "chats"}, nil),
+					}, []string{"admins", "default_access", "require_workspace", "chats"}, nil),
 				},
 			},
 			[]string{"packages", "channels"}, nil),

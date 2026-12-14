@@ -27,13 +27,14 @@
         },
         "channels": {
           "type": "object",
-          "description": "Host-side access policies for extension messenger channels, keyed by extension/channel id. Each policy supports admins, default_access and per-chat access, workspace and presentation overrides; presentation independently controls steps, narrative, cards and reasoning.",
+          "description": "Host-side access policies for extension messenger channels, keyed by extension/channel id. Each policy supports admins, default_access, require_workspace and per-chat access, users, workspace and presentation overrides; presentation independently controls steps, narrative, cards and reasoning.",
           "additionalProperties": {
             "type": "object",
             "additionalProperties": false,
             "properties": {
-              "admins": { "type": "array", "items": { "type": "string" }, "description": "Platform user ids allowed to change models, sessions and MCP settings." },
-              "default_access": { "type": "string", "enum": ["allow", "deny"], "description": "allow lets everyone chat, deny requires an explicit chat entry. Empty keeps allow for compatibility." },
+              "admins": { "type": "array", "items": { "type": "string" }, "description": "Platform user ids allowed to administer the channel and answer permission cards." },
+              "default_access": { "type": "string", "enum": ["allow", "deny", "admins"], "description": "allow lets everyone chat, deny requires an explicit chat entry, admins allows only listed administrators. Empty keeps allow for compatibility." },
+              "require_workspace": { "type": "boolean", "description": "Refuse group chats without an effective workspace instead of using the daemon working directory." },
               "chats": {
                 "type": "object",
                 "description": "Access and workspace overrides for a specific group chat id.",
@@ -41,7 +42,8 @@
                   "type": "object",
                   "additionalProperties": false,
                   "properties": {
-                    "access": { "type": "string", "enum": ["allow", "deny"], "description": "allow or deny; empty inherits the channel default." },
+                    "access": { "type": "string", "enum": ["allow", "deny", "admins"], "description": "allow permits participants, admins restricts the chat to administrators and users, deny refuses everyone; empty inherits the channel default." },
+                    "users": { "type": "array", "items": { "type": "string" }, "description": "Additional allowed platform user ids. Narrows allow to this list plus administrators; non-administrators receive a workspace-read-only turn." },
                     "workspace": { "type": "string", "description": "Absolute workspace path for this group." },
                     "presentation": {
                       "type": "object",
@@ -50,7 +52,7 @@
                       "properties": {
                         "steps": { "type": ["boolean", "null"], "description": "Show tool-call cards and command/path details." },
                         "narrative": { "type": ["boolean", "null"], "description": "Show intermediate assistant text." },
-                        "cards": { "type": ["boolean", "null"], "description": "Allow permission and structured-question cards." },
+                        "cards": { "type": ["boolean", "null"], "description": "Show structured-question cards in this chat. Group permission cards go to administrators directly." },
                         "reasoning": { "type": ["boolean", "null"], "description": "Show reasoning when the channel supports it." }
                       }
                     }

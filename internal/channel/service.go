@@ -161,6 +161,7 @@ type RunnerOptions struct {
 	Platform     Platform
 	BaseHost     extensions.Host
 	Conversation Conversation
+	Admins       func() []string
 	Outbox       *Outbox
 	StepStore    *StepStore
 	Blobs        *extensions.BlobStore
@@ -176,6 +177,7 @@ type Runner struct {
 	platform       Platform
 	baseHost       extensions.Host
 	conversation   Conversation
+	admins         func() []string
 	outbox         *Outbox
 	steps          *StepStore
 	blobs          *extensions.BlobStore
@@ -257,6 +259,7 @@ func NewRunner(options RunnerOptions) (*Runner, error) {
 		name:     options.Entry.ID + "/" + options.Channel.ID,
 		entry:    options.Entry,
 		platform: options.Platform, baseHost: options.BaseHost, conversation: options.Conversation,
+		admins: options.Admins,
 		outbox: options.Outbox, steps: options.StepStore, blobs: options.Blobs, fileErrorText: options.Channel.Settings["file_error_template"], settings: options.Channel.Settings, newService: options.NewService, ready: options.Ready, log: options.Log,
 		sender: NewSender(options.Platform, options.Channel), channelTimeout: options.Channel.AskTimeoutMS,
 		inflight: map[string]*deliveryCall{}, recent: map[string]completedDelivery{},
@@ -349,6 +352,12 @@ func (r *Runner) host() extensions.Host {
 			return json.Marshal(result)
 		case "channel.health":
 			return json.Marshal(r.Health())
+		case OpAdmins:
+			admins := []string{}
+			if r.admins != nil {
+				admins = r.admins()
+			}
+			return json.Marshal(map[string]any{"ok": true, "admins": admins})
 		case "channel.answer":
 			var answer AskAnswer
 			if err := json.Unmarshal(request.Data, &answer); err != nil {

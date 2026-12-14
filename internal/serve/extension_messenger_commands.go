@@ -10,6 +10,7 @@ import (
 
 	"github.com/EvilFreelancer/coddy-agent/internal/acp"
 	channel "github.com/EvilFreelancer/coddy-agent/internal/channel"
+	"github.com/EvilFreelancer/coddy-agent/internal/config"
 	"github.com/EvilFreelancer/coddy-agent/internal/extensions"
 	"github.com/EvilFreelancer/coddy-agent/internal/session"
 )
@@ -47,25 +48,65 @@ func (c *extensionMessengerConversation) commandDispatch(ctx context.Context, re
 	}
 }
 
+func (c *extensionMessengerConversation) channelPolicy() config.ExtensionChannelPolicy {
+	if c.runtime == nil || c.runtime.Mgr == nil || c.runtime.Mgr.Cfg() == nil {
+		return config.ExtensionChannelPolicy{}
+	}
+	return c.runtime.Mgr.Cfg().Extensions.Channels[c.entry.ID+"/"+c.channel.ID]
+}
+
+func (c *extensionMessengerConversation) channelAdmins() []string {
+	return append([]string(nil), c.channelPolicy().Admins...)
+}
+
+func (c *extensionMessengerConversation) channelAdmin(userID string) bool {
+	for _, id := range c.channelPolicy().Admins {
+		if id == userID {
+			return true
+		}
+	}
+	return false
+}
+
+func (c *extensionMessengerConversation) restrictionFor(peer channel.Peer) *session.TurnRestriction {
+	if peer.IsGroup && !c.channelAdmin(peer.UserID) {
+		return session.NonAdminTurn()
+	}
+	return nil
+}
+
 func (c *extensionMessengerConversation) checkPeerAccess(peer channel.Peer) error {
-	cfg := c.runtime.Mgr.Cfg()
-	if cfg == nil {
+	if c.runtime == nil || c.runtime.Mgr == nil || c.runtime.Mgr.Cfg() == nil {
 		return nil
 	}
-	policy := cfg.Extensions.Channels[c.entry.ID+"/"+c.channel.ID]
-	admin := false
-	for _, id := range policy.Admins {
-		if id == peer.UserID {
-			admin = true
-			break
-		}
-	}
+	policy := c.channelPolicy()
+	admin := c.channelAdmin(peer.UserID)
 	if peer.IsGroup {
 		chat, named := policy.Chats[peer.ChatID]
-		if named && chat.Access == "deny" || !named && policy.DefaultAccess == "deny" || named && chat.Access != "allow" && policy.DefaultAccess == "deny" {
-			return &extensions.HostCallError{Code: "permission_denied", Message: "this chat is not allowed by the channel policy"}
+		access := policy.DefaultAccess
+		if named && chat.Access != "" {
+			access = chat.Access
 		}
-	} else if policy.DefaultAccess == "deny" && !admin {
+		listed := false
+		for _, id := range chat.Users {
+			if id == peer.UserID {
+				listed = true
+				break
+			}
+		}
+		switch access {
+		case "deny":
+			return &extensions.HostCallError{Code: "permission_denied", Message: "this chat is not allowed by the channel policy"}
+		case "admins":
+			if !admin && !listed {
+				return &extensions.HostCallError{Code: "permission_denied", Message: "this user is not allowed in the group by the channel policy"}
+			}
+		default:
+			if len(chat.Users) > 0 && !admin && !listed {
+				return &extensions.HostCallError{Code: "permission_denied", Message: "this user is not allowed in the group by the channel policy"}
+			}
+		}
+	} else if (policy.DefaultAccess == "deny" || policy.DefaultAccess == "admins") && !admin {
 		return &extensions.HostCallError{Code: "permission_denied", Message: "this user is not allowed by the channel policy"}
 	}
 	return nil

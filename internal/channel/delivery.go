@@ -28,6 +28,7 @@ const (
 	OpEdit    = "channel.edit"
 	OpTyping  = "channel.typing"
 	OpAsk     = "channel.ask"
+	OpAdmins  = "channel.admins"
 )
 
 // maxFailureWait is the longest a platform's retry_after_ms holds a send.

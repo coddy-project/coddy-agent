@@ -1589,6 +1589,24 @@ type TurnRestriction struct {
 	Note string
 }
 
+var nonAdminTools = []string{
+	"read", "grep", "glob", "print_tree",
+	"coddy_docs_search", "coddy_docs_read", "websearch",
+	"question", "plan_read", "plan_list",
+	"coddy_todo_plan_read", "coddy_todo_plan_replace", "coddy_todo_plan_archive",
+	"coddy_todo_item_add", "coddy_todo_item_remove", "coddy_todo_item_update", "coddy_todo_item_move",
+}
+
+// NonAdminTurn limits a messenger participant to workspace reads and questions.
+func NonAdminTurn() *TurnRestriction {
+	return &TurnRestriction{
+		AllowedTools:       append([]string(nil), nonAdminTools...),
+		AskAlways:          true,
+		ConfineToWorkspace: true,
+		Note:               ToolResultTurnNoteAdminOnly,
+	}
+}
+
 // Allows reports whether r lets the turn call the tool named name.
 func (r *TurnRestriction) Allows(name string) bool {
 	if r == nil || r.AllowedTools == nil {

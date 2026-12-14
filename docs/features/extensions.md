@@ -858,6 +858,7 @@ The host runs the turn without the Telnet path's 30-second limit and sends the r
 | `channel.command` | The adapter sends a host call with `peer` and `message{key,name,arguments}`. With `features.commands` and the `channels.commands` scope, the host runs a built-in or contributed command and answers with `kind`, `text`, optional `name`, `session_id`, and `options` for a menu. |
 | `channel.measure` | With `features.measure`, receives `text` and `format` and answers with `units`, the UTF-16 length after the backend rendered the text. Without it the host measures the source text itself. |
 | `channel.health` | Before a service start, answers `{"ok":true}`. As a host call during `channel.serve`, reports the host's `queue`, `inbox`, `last_delivery_at` and `errors`. |
+| `channel.admins` | A host call with the `channels.serve` scope. Answers with the current `admins` array from the host-side channel policy, including after a config reload. |
 
 ### Cards and files require manifest opt-in
 
@@ -933,9 +934,11 @@ extensions:
     max/prod:
       admins: ["19527334"]
       default_access: allow
+      require_workspace: true
       chats:
         "-82335173335206":
-          access: allow
+          access: admins
+          users: ["19527335"]
           workspace: /srv/coddy/group
           presentation:
             steps: false
@@ -944,7 +947,9 @@ extensions:
             reasoning: false
 ```
 
-`default_access: deny` requires an explicit allowed chat (or an administrator in a direct conversation). Access checks cover incoming messages, commands and `/stop`, not only configuration-changing commands. `/model`, `/mcp`, `/resume` and `/clear` additionally require an administrator id. `workspace` must be absolute and overrides the channel's workspace promise for that group. The optional `presentation` block narrows output independently for each group: `steps` controls tool cards and command/path details, `narrative` controls intermediate assistant text, `cards` controls permission and question cards, and `reasoning` controls reasoning output. Omitted fields preserve the channel's existing behavior; setting all four to `false` gives an answer-only group without exposing internal commands, paths or reasoning.
+`default_access: deny` requires an explicit allowed chat (or an administrator in a direct conversation), while `default_access: admins` allows only administrators. A group may use `access: admins` for the same restriction or `users` as an additional allowlist; non-empty `users` also narrows `access: allow` to those people plus administrators. Administrators get the channel's full tools. Other admitted group participants get only workspace-read tools and questions, with paths confined to the workspace; they cannot approve privileged actions themselves. `require_workspace: true` refuses a group without an effective workspace instead of falling back to the daemon's working directory. Numeric and negative chat ids work in `config_set` paths without quoting.
+
+Access checks cover incoming messages, commands and `/stop`, not only configuration-changing commands. `/model`, `/mcp`, `/resume` and `/clear` additionally require an administrator id. `workspace` must be absolute and overrides the channel's workspace promise for that group. The optional `presentation` block narrows output independently for each group: `steps` controls tool cards and command/path details, `narrative` controls intermediate assistant text, `cards` controls structured-question cards in that chat, and `reasoning` controls reasoning output. Omitted fields preserve the channel's existing behavior. Group permission requests go to every administrator's direct conversation even when `cards` is false for the group; the first answer settles the request and cancels the other cards. A short notice in the group says that approval was requested. Direct-chat permission refusals carry an explicit reason instead of claiming that the person rejected them.
 
 `contributes.commands` supplies custom commands through the same dispatcher. `message` becomes a local answer, `prompt` runs a normal session turn through the existing send boundary, and `mode` changes the session mode and requires the same named administrator as the built-in configuration commands. Contributed commands cannot replace built-ins and remain subject to their manifest scopes.
 
@@ -956,7 +961,7 @@ The reusable Go SDK lives in `sdk/messenger`; independent example packages for M
 
 | Scope | Grants |
 | --- | --- |
-| `channels.serve` | `time.now`, `time.sleep` and the `channel.health` host call; required by a messenger channel service. |
+| `channels.serve` | `time.now`, `time.sleep`, `channel.health` and `channel.admins`; required by a messenger channel service. |
 | `channels.deliver` | `channel.deliver`: an incoming messenger message entering its Coddy session. Required by a messenger channel. |
 | `channels.commands` | `channel.command`: built-in and contributed commands from a messenger adapter. |
 | `blobs` | The `blob.*` calls. |

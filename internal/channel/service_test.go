@@ -386,6 +386,26 @@ func TestPermanentDeliveryFailureWarnsWithoutRestartingTheChannel(t *testing.T) 
 	}
 }
 
+func TestChannelAdminsComesFromTheLiveHostPolicy(t *testing.T) {
+	runner := runnerForTest(t, &fakePlatform{}, ConversationFunc(func(context.Context, Delivery) (Answer, error) {
+		return Answer{}, nil
+	}), func(extensions.Host) LongService { return nil })
+	runner.admins = func() []string { return []string{"u1", "u2"} }
+	raw, err := runner.ChannelHost().Call(context.Background(), extensions.HostRequest{Operation: OpAdmins})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var response struct {
+		Admins []string `json:"admins"`
+	}
+	if err := json.Unmarshal(raw, &response); err != nil {
+		t.Fatal(err)
+	}
+	if len(response.Admins) != 2 || response.Admins[0] != "u1" || response.Admins[1] != "u2" {
+		t.Fatalf("admins %v", response.Admins)
+	}
+}
+
 func TestMessengerCancelledDeliveryCanBeRetried(t *testing.T) {
 	platform := &fakePlatform{}
 	turns := 0

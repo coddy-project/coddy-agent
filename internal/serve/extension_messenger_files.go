@@ -27,8 +27,17 @@ const maxMessengerInlineImage = 20 << 20
 
 func (c *extensionMessengerConversation) workspaceFor(peer channel.Peer) (string, bool, error) {
 	workspace := c.channel.Workspace
-	if peer.IsGroup && c.channel.Workspaces[peer.ChatID] != "" {
-		workspace = c.channel.Workspaces[peer.ChatID]
+	if peer.IsGroup {
+		if c.channel.Workspaces[peer.ChatID] != "" {
+			workspace = c.channel.Workspaces[peer.ChatID]
+		}
+		policy := c.channelPolicy()
+		if chat := policy.Chats[peer.ChatID]; chat.Workspace != "" {
+			workspace = chat.Workspace
+		}
+		if policy.RequireWorkspace && workspace == "" {
+			return "", true, fmt.Errorf("group %s needs a workspace because require_workspace is enabled for this channel", peer.ChatID)
+		}
 	}
 	if workspace == "" {
 		return c.runtime.Paths.CWD, false, nil
@@ -252,30 +261,77 @@ func (s *extensionMessengerSender) RequestPermission(ctx context.Context, params
 	manifest := s.conversation.channel
 	if !manifest.PermissionsSurface || !manifest.Features.Cards || s.conversation.runner == nil {
 		s.warnCapability("permissions", "features.cards and permissions_surface")
-		return &acp.PermissionResult{Outcome: "cancelled", OptionID: "reject"}, nil
-	}
-	if !s.featureSet().Cards {
-		return &acp.PermissionResult{Outcome: "cancelled", OptionID: "reject"}, nil
+		return &acp.PermissionResult{Outcome: "cancelled", OptionID: "reject", Reason: "the channel does not declare a permission surface"}, nil
 	}
 	options := make([]channel.AskOption, 0, len(params.Options))
 	for _, option := range params.Options {
 		options = append(options, channel.AskOption{ID: option.OptionID, Label: option.Name, Hint: option.Kind})
 	}
 	if len(options) == 0 {
-		return &acp.PermissionResult{Outcome: "cancelled", OptionID: "reject"}, nil
+		return &acp.PermissionResult{Outcome: "cancelled", OptionID: "reject", Reason: "the permission request has no choices"}, nil
 	}
 	text := params.ToolCall.Title
 	if text == "" {
 		text = params.ToolCall.Name
 	}
-	answer, err := s.conversation.runner.Ask(ctx, channel.AskRequest{
-		Channel: s.delivery.Channel, Conversation: s.delivery.Peer.Conversation(), UserID: s.delivery.Peer.UserID,
-		Kind: "permission", Text: text, Options: options,
-	})
+	request := channel.AskRequest{
+		Channel: s.delivery.Channel, Kind: "permission", Text: text, Options: options,
+	}
+	if s.delivery.Peer.IsGroup {
+		return s.requestGroupPermission(ctx, request)
+	}
+	if !s.featureSet().Cards {
+		return &acp.PermissionResult{Outcome: "cancelled", OptionID: "reject", Reason: "permission cards are disabled for this chat"}, nil
+	}
+	request.Conversation = s.delivery.Peer.Conversation()
+	request.UserID = s.delivery.Peer.UserID
+	answer, err := s.conversation.runner.Ask(ctx, request)
 	if err != nil || answer.Cancelled {
 		return &acp.PermissionResult{Outcome: "cancelled", OptionID: "reject", Reason: "the messenger permission card was not answered"}, nil
 	}
 	return &acp.PermissionResult{Outcome: "selected", OptionID: answer.Choice}, nil
+}
+
+func (s *extensionMessengerSender) requestGroupPermission(ctx context.Context, request channel.AskRequest) (*acp.PermissionResult, error) {
+	admins := s.conversation.channelAdmins()
+	if len(admins) == 0 {
+		return &acp.PermissionResult{Outcome: "cancelled", OptionID: "reject", Reason: "no channel administrator is configured to approve this request"}, nil
+	}
+	origin := s.delivery.TurnID + ":permission-notice"
+	if _, err := s.conversation.runner.Publish(ctx, s.delivery.Peer, channel.Answer{
+		Text: "Approval was requested from a channel administrator.", Format: "plain", OriginID: origin,
+	}); err != nil {
+		s.conversation.runtime.Log.Warn("extension channel permission notice failed", "channel", s.delivery.Channel, "err", err)
+	}
+	type outcome struct {
+		answer channel.AskResult
+		err    error
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	results := make(chan outcome, len(admins))
+	for _, adminID := range admins {
+		request := request
+		request.Conversation = "user:" + adminID
+		request.UserID = adminID
+		request.Text = fmt.Sprintf("Group %s, user %s requested permission:\n%s", s.delivery.Peer.ChatID, s.delivery.Peer.UserID, request.Text)
+		go func() {
+			answer, err := s.conversation.runner.Ask(ctx, request)
+			results <- outcome{answer: answer, err: err}
+		}()
+	}
+	var selected *acp.PermissionResult
+	for range admins {
+		result := <-results
+		if result.err == nil && !result.answer.Cancelled && selected == nil {
+			selected = &acp.PermissionResult{Outcome: "selected", OptionID: result.answer.Choice}
+			cancel()
+		}
+	}
+	if selected != nil {
+		return selected, nil
+	}
+	return &acp.PermissionResult{Outcome: "cancelled", OptionID: "reject", Reason: "no channel administrator answered the permission request"}, nil
 }
 
 func (s *extensionMessengerSender) RequestQuestion(ctx context.Context, params acp.QuestionRequestParams) (*acp.QuestionResult, error) {

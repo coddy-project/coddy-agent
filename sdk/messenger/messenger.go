@@ -328,6 +328,20 @@ func (c *Client) Answer(ctx context.Context, answer AskAnswer) error {
 	return err
 }
 
+func (c *Client) Admins(ctx context.Context) ([]string, error) {
+	raw, err := c.host.Call(ctx, HostRequest{Operation: "channel.admins"})
+	if err != nil {
+		return nil, err
+	}
+	var response struct {
+		Admins []string `json:"admins"`
+	}
+	if err := json.Unmarshal(raw, &response); err != nil {
+		return nil, err
+	}
+	return response.Admins, nil
+}
+
 func (c *Client) Stop(ctx context.Context, peer Peer) error {
 	_, err := c.StopWithResult(ctx, peer, "")
 	return err

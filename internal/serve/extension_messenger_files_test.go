@@ -84,6 +84,24 @@ func TestWorkspacePromiseChecksExistingDirectory(t *testing.T) {
 	}
 }
 
+func TestHostPolicyWorkspaceOverridesManifestAndCanBeRequired(t *testing.T) {
+	conversation, _, _ := commandConversationForTest(t)
+	group := t.TempDir()
+	policy := conversation.runtime.Mgr.Cfg().Extensions.Channels["max/prod"]
+	policy.RequireWorkspace = true
+	policy.Chats["g1"] = config.ExtensionChannelChatPolicy{Access: "allow", Workspace: group}
+	conversation.runtime.Mgr.Cfg().Extensions.Channels["max/prod"] = policy
+	workspace, promised, err := conversation.workspaceFor(channel.Peer{UserID: "u1", ChatID: "g1", IsGroup: true})
+	if err != nil || !promised || workspace != group {
+		t.Fatalf("workspace %q, promised %v, err %v", workspace, promised, err)
+	}
+	policy.Chats["g1"] = config.ExtensionChannelChatPolicy{Access: "allow"}
+	conversation.runtime.Mgr.Cfg().Extensions.Channels["max/prod"] = policy
+	if _, _, err := conversation.workspaceFor(channel.Peer{UserID: "u1", ChatID: "g1", IsGroup: true}); err == nil || !strings.Contains(err.Error(), "require_workspace") {
+		t.Fatalf("required workspace error = %v", err)
+	}
+}
+
 func TestPermissionWithoutDeclaredSurfaceLogsTheRequiredManifestFields(t *testing.T) {
 	var output bytes.Buffer
 	conversation := &extensionMessengerConversation{

@@ -649,6 +649,30 @@ func TestCommitUCICommandsSetsAndDeletesADefaultHeader(t *testing.T) {
 // A key of a map that reads as a number is still a key, not a list position:
 // config_get and a staged command hide its value like any other default
 // header's, and the positions of a list still drop out of the path.
+func TestCommitUCICommandsCreatesNumericChatMapKeys(t *testing.T) {
+	for _, chatID := range []string{"-82335173335206", "123"} {
+		t.Run(chatID, func(t *testing.T) {
+			paths := testPathConfig(t, "logger:\n  level: info\n")
+			path := "extensions.channels.max-messenger/main.chats." + chatID + ".access"
+			if _, err := CommitUCICommands(paths, mustParseUCI(t, "set "+path+"=allow")); err != nil {
+				t.Fatal(err)
+			}
+			cfg, err := LoadWithPaths(paths)
+			if err != nil {
+				t.Fatal(err)
+			}
+			chat, ok := cfg.Extensions.Channels["max-messenger/main"].Chats[chatID]
+			if !ok || chat.Access != "allow" {
+				t.Fatalf("chat %q = %+v, found %v", chatID, chat, ok)
+			}
+			got, err := ReadConfigPath(paths, path)
+			if err != nil || !got.Exists || got.Value != "allow" {
+				t.Fatalf("config_get = %+v, err %v", got, err)
+			}
+		})
+	}
+}
+
 func TestConfigPathKeysKeepANumericKeyOfAMap(t *testing.T) {
 	paths := testPathConfig(t, "tools:\n  http_request:\n    default_headers:\n      \"123\": Bearer t0p-secret\n")
 	got, err := ReadConfigPath(paths, "tools.http_request.default_headers.123")

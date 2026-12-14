@@ -131,6 +131,8 @@ Built-ins are `/clear`, `/resume`, `/context`, `/model`, `/mcp` and `/goal`; exi
 
 `/clear` creates a new session without deleting the old one. `/resume` rebinds the conversation without moving history. Bindings persist in `channel-<channel>-sessions.json` and cannot change during an active turn. `/model`, `/mcp`, `/resume` and `/clear` require an administrator from the host-side `extensions.channels` policy; `Peer.is_admin` is not an authorization decision.
 
+`Client.Admins` returns the current administrator ids from that policy and follows config reloads. In groups, host-side `access: admins` restricts prompts to administrators, while `users` adds an allowlist. Other admitted participants receive workspace-read-only turns. Permission requests are sent to every administrator's direct conversation and the first answer cancels the rest, even when question cards are disabled for the group. `require_workspace` refuses groups without an effective workspace.
+
 ## Blob responses use a data envelope
 
 On the ABI wire, a successful host call carries its result inside `data`. For example, `blob.create` answers:

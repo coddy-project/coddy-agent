@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/EvilFreelancer/coddy-agent/internal/acp"
 	"github.com/EvilFreelancer/coddy-agent/internal/channel"
@@ -201,5 +202,148 @@ func TestLegacyBindingWithoutProvenanceResetsToChannelSession(t *testing.T) {
 	}
 	if err := conversation.resumeSession(peer, "sess_private"); err == nil {
 		t.Fatal("legacy private session remained resumable")
+	}
+}
+
+func TestGroupAccessChecksThePersonAndNarrowsTheirTools(t *testing.T) {
+	conversation, _, _ := commandConversationForTest(t)
+	policy := conversation.runtime.Mgr.Cfg().Extensions.Channels["max/prod"]
+	policy.DefaultAccess = "admins"
+	policy.Chats = map[string]config.ExtensionChannelChatPolicy{
+		"admins-only": {Access: "admins"},
+		"listed":      {Access: "allow", Users: []string{"u2"}},
+		"open":        {Access: "allow"},
+		"denied":      {Access: "deny"},
+		"inherited":   {},
+	}
+	conversation.runtime.Mgr.Cfg().Extensions.Channels["max/prod"] = policy
+	for _, test := range []struct {
+		chatID  string
+		userID  string
+		allowed bool
+	}{
+		{chatID: "admins-only", userID: "u1", allowed: true},
+		{chatID: "admins-only", userID: "u2"},
+		{chatID: "listed", userID: "u1", allowed: true},
+		{chatID: "listed", userID: "u2", allowed: true},
+		{chatID: "listed", userID: "u3"},
+		{chatID: "open", userID: "u3", allowed: true},
+		{chatID: "denied", userID: "u1"},
+		{chatID: "inherited", userID: "u1", allowed: true},
+		{chatID: "inherited", userID: "u2"},
+	} {
+		t.Run(test.chatID+"/"+test.userID, func(t *testing.T) {
+			peer := channel.Peer{UserID: test.userID, ChatID: test.chatID, IsGroup: true}
+			if err := conversation.checkPeerAccess(peer); (err == nil) != test.allowed {
+				t.Fatalf("access = %v, want allowed %v", err, test.allowed)
+			}
+		})
+	}
+	if got := conversation.restrictionFor(channel.Peer{UserID: "u1", ChatID: "open", IsGroup: true}); got != nil {
+		t.Fatalf("admin restriction = %+v", got)
+	}
+	for _, userID := range []string{"u2", "u3"} {
+		got := conversation.restrictionFor(channel.Peer{UserID: userID, ChatID: "open", IsGroup: true})
+		if got == nil || !got.AskAlways || !got.ConfineToWorkspace || got.Allows("run_command") || !got.Allows("read") {
+			t.Fatalf("non-admin restriction = %+v", got)
+		}
+	}
+	if got := conversation.restrictionFor(channel.Peer{UserID: "u3"}); got != nil {
+		t.Fatalf("direct-chat restriction = %+v", got)
+	}
+}
+
+func TestGroupPermissionReachesAdminsDespiteGroupCardsBeingDisabled(t *testing.T) {
+	conversation, _, _ := commandConversationForTest(t)
+	conversation.channel.Driver = "messenger"
+	conversation.channel.Features.Cards = true
+	conversation.channel.PermissionsSurface = true
+	platform := &messengerTestPlatform{}
+	outbox, err := channel.OpenOutbox(filepath.Join(t.TempDir(), "outbox.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	runner, err := channel.NewRunner(channel.RunnerOptions{
+		Entry: extensions.Entry{Manifest: extensions.Manifest{API: 3, ID: "max"}}, Channel: conversation.channel,
+		Platform: platform, Conversation: conversation, Outbox: outbox,
+		NewService: func(extensions.Host) (channel.LongService, error) { return nil, nil },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	conversation.runner = runner
+	policy := conversation.runtime.Mgr.Cfg().Extensions.Channels["max/prod"]
+	policy.Admins = []string{"u1", "u2"}
+	disabled := false
+	policy.Chats["g1"] = config.ExtensionChannelChatPolicy{Access: "allow", Presentation: &config.ExtensionChannelPresentation{Cards: &disabled}}
+	conversation.runtime.Mgr.Cfg().Extensions.Channels["max/prod"] = policy
+	peer := channel.Peer{UserID: "u3", ChatID: "g1", IsGroup: true}
+	features := conversation.presentationFor(peer)
+	sender := &extensionMessengerSender{conversation: conversation, delivery: channel.Delivery{Channel: "max/prod", Peer: peer, TurnID: "turn-group"}, features: &features}
+	type result struct {
+		answer *acp.PermissionResult
+		err    error
+	}
+	done := make(chan result, 1)
+	go func() {
+		answer, err := sender.RequestPermission(context.Background(), acp.PermissionRequestParams{
+			ToolCall: acp.PermissionToolCall{Name: "run_command", Title: "run_command"},
+			Options:  []acp.PermissionOption{{OptionID: "allow", Name: "Allow"}},
+		})
+		done <- result{answer: answer, err: err}
+	}()
+	deadline := time.Now().Add(2 * time.Second)
+	for platform.count(channel.OpAsk) < 2 && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	platform.mu.Lock()
+	var requests []channel.AskRequest
+	for _, call := range platform.calls {
+		if call.operation == channel.OpAsk {
+			requests = append(requests, call.payload.(channel.AskRequest))
+		}
+	}
+	platform.mu.Unlock()
+	if len(requests) != 2 {
+		t.Fatalf("%d permission cards, want 2", len(requests))
+	}
+	if requests[0].UserID != "u1" {
+		requests[0], requests[1] = requests[1], requests[0]
+	}
+	for index, adminID := range []string{"u1", "u2"} {
+		if requests[index].Conversation != "user:"+adminID || requests[index].UserID != adminID {
+			t.Fatalf("request %d = %+v", index, requests[index])
+		}
+	}
+	applied, err := runner.AnswerAsk(channel.AskAnswer{
+		Channel: "max/prod", AskID: requests[1].AskID, Choice: "allow", Peer: channel.Peer{UserID: "u2"},
+	})
+	if err != nil || !applied {
+		t.Fatalf("answer applied %v, err %v", applied, err)
+	}
+	outcome := <-done
+	if outcome.err != nil || outcome.answer.Outcome != "selected" || outcome.answer.OptionID != "allow" {
+		t.Fatalf("permission result %+v, err %v", outcome.answer, outcome.err)
+	}
+	for platform.count(channel.OpAskCancel) == 0 && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	if got := platform.count(channel.OpAskCancel); got != 1 {
+		t.Fatalf("%d cancelled cards, want 1", got)
+	}
+}
+
+func TestDirectPermissionWithCardsDisabledExplainsRefusal(t *testing.T) {
+	conversation, _, _ := commandConversationForTest(t)
+	conversation.channel.Features.Cards = true
+	conversation.channel.PermissionsSurface = true
+	disabled := false
+	features := extensions.ChannelFeatures{Cards: disabled}
+	sender := &extensionMessengerSender{conversation: conversation, delivery: channel.Delivery{Channel: "max/prod", Peer: channel.Peer{UserID: "u1"}}, features: &features}
+	result, err := sender.RequestPermission(context.Background(), acp.PermissionRequestParams{
+		Options: []acp.PermissionOption{{OptionID: "allow", Name: "Allow"}},
+	})
+	if err != nil || result.Outcome != "cancelled" || result.Reason == "" {
+		t.Fatalf("result %+v, err %v", result, err)
 	}
 }
