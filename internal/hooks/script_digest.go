@@ -22,11 +22,13 @@ var projectDirVars = []string{"CODDY_PROJECT_DIR", "CLAUDE_PROJECT_DIR", "PWD"}
 // commands name none keeps the digest of its bytes alone, so receipts
 // written before stay valid.
 func digestWithScripts(data []byte, def *Definition, cwd string) string {
-	sum := sha256.Sum256(data)
-	plain := "sha256:" + hex.EncodeToString(sum[:])
+	return digestWithScriptStates(data, declaredScriptStates(def, cwd))
+}
+
+func declaredScriptStates(def *Definition, cwd string) map[string]string {
 	workspace := lexicalPath(cwd)
 	if def == nil || workspace == "" {
-		return plain
+		return nil
 	}
 	scripts := map[string]string{}
 	for _, groups := range def.Events {
@@ -41,9 +43,10 @@ func digestWithScripts(data []byte, def *Definition, cwd string) string {
 			}
 		}
 	}
-	if len(scripts) == 0 {
-		return plain
-	}
+	return scripts
+}
+
+func digestWithScriptStates(data []byte, scripts map[string]string) string {
 	names := make([]string, 0, len(scripts))
 	for rel := range scripts {
 		names = append(names, rel)

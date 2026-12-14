@@ -2,9 +2,25 @@ package hooks
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 )
+
+func replayMatcherKey(matcher string) string {
+	m := strings.TrimSpace(matcher)
+	if m == "" {
+		return "*"
+	}
+	if simpleMatcher.MatchString(m) {
+		alts := splitAlternatives(m)
+		if len(alts) != 0 {
+			slices.Sort(alts)
+			return strings.Join(slices.Compact(alts), "|")
+		}
+	}
+	return m
+}
 
 // simpleMatcher recognises the values Claude Code treats as an exact name or
 // a list of exact names rather than a regular expression.

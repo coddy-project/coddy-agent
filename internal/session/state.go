@@ -3,6 +3,7 @@ package session
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"slices"
 	"sort"
@@ -233,6 +234,8 @@ type State struct {
 
 	// Plan holds the current todo list entries.
 	Plan []acp.PlanEntry
+	// This opaque revision is valid only for the lifetime of the loaded state.
+	runtimePlanRevision string
 
 	// AgentMemory is optional session notes included in the system prompt template (.Memory).
 	AgentMemory string
@@ -2277,10 +2280,34 @@ func (s *State) GetPlan() []acp.PlanEntry {
 	return result
 }
 
+// RuntimePlanSnapshot reads the plan and its model-facing invalidation token
+// together. A cold load has no token to restore; it issues a new one on demand.
+func (s *State) RuntimePlanSnapshot() ([]acp.PlanEntry, string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.Plan) == 0 {
+		return nil, ""
+	}
+	if s.runtimePlanRevision == "" {
+		s.runtimePlanRevision = rand.Text()
+	}
+	return slices.Clone(s.Plan), s.runtimePlanRevision
+}
+
+func (s *State) setPlanLocked(entries []acp.PlanEntry) {
+	if !slices.EqualFunc(s.Plan, entries, func(a, b acp.PlanEntry) bool {
+		return strings.TrimSpace(a.Content) == strings.TrimSpace(b.Content) &&
+			strings.TrimSpace(a.Priority) == strings.TrimSpace(b.Priority) && strings.TrimSpace(a.Status) == strings.TrimSpace(b.Status)
+	}) {
+		s.runtimePlanRevision = ""
+	}
+	s.Plan = slices.Clone(entries)
+}
+
 // SetPlan replaces the current plan entries.
 func (s *State) SetPlan(entries []acp.PlanEntry) {
 	s.mu.Lock()
-	s.Plan = entries
+	s.setPlanLocked(entries)
 	s.sidecarRev.plan++
 	s.mu.Unlock()
 	s.touchPersist()
@@ -2289,7 +2316,7 @@ func (s *State) SetPlan(entries []acp.PlanEntry) {
 // SetPlanWithoutPersist assigns the plan without touching disk (bootstrap from snapshot).
 func (s *State) SetPlanWithoutPersist(entries []acp.PlanEntry) {
 	s.mu.Lock()
-	s.Plan = entries
+	s.setPlanLocked(entries)
 	s.mu.Unlock()
 }
 
@@ -2329,6 +2356,11 @@ func (s *State) replaceMessagesWithRewrite(msgs []llm.Message, keepGoalStamps bo
 	owned := make([]llm.Message, len(msgs))
 	copy(owned, msgs)
 	for i := range owned {
+		if keepGoalStamps {
+			// Provider replay attachments are owned by the original local row,
+			// never by a client replacement of the conversation.
+			owned[i].ResponsesReplay = nil
+		}
 		if pd := owned[i].PlanDocument; pd != nil {
 			snapshot := *pd
 			owned[i].PlanDocument = &snapshot

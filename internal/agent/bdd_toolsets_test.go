@@ -29,6 +29,7 @@ import (
 )
 
 const (
+	bddChecklistItem      = "SAVED_CHECKLIST_ITEM"
 	bddModelToolsAnswer   = "Answered without touching the repository."
 	bddModelToolsCallID   = "call_unlisted"
 	bddModelToolsFileBody = "written by the model"
@@ -415,6 +416,17 @@ func initializeModelToolsScenario(sc *godog.ScenarioContext) {
 	sc.Step(`^a coddy session on a model whose toolset disallows "([^"]*)"$`, s.sessionWithDisallowed)
 	sc.Step(`^a coddy session on a model without a toolset$`, s.sessionWithoutLists)
 	sc.Step(`^the session picked the toolset "([^"]*)"$`, s.sessionPickedToolset)
+	sc.Step(`^the session has a saved todo checklist$`, func() {
+		s.st.SetPlan([]acp.PlanEntry{{Content: bddChecklistItem, Status: "pending"}})
+	})
+	sc.Step(`^the request omits the saved checklist and todo tool instructions$`, func() error {
+		for _, msg := range s.provider.seen[0] {
+			if strings.Contains(msg.Content, bddChecklistItem) || strings.Contains(msg.Content, "coddy_todo_") {
+				return fmt.Errorf("unexpected checklist or todo tool in %s message", msg.Role)
+			}
+		}
+		return nil
+	})
 	sc.Step(`^a model that answers directly$`, s.modelAnswersDirectly)
 	sc.Step(`^a model that requests the "([^"]+)" tool once, then answers$`, s.modelRequestsToolOnce)
 	sc.Step(`^the user sends a message$`, s.userSendsMessage)

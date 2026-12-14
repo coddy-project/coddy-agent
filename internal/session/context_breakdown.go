@@ -12,6 +12,11 @@ type ContextBreakdown struct {
 	Subagents       int `json:"subagents"`
 	Conversation    int `json:"conversation"`
 	EstimatedTotal  int `json:"estimatedTotal"`
+	// ResponsesEstimate marks an in-process estimate from the provider's wire
+	// projector, rather than from canonical conversation rows.
+	ResponsesEstimate                 bool `json:"-"`
+	ResponsesConversation             int  `json:"-"`
+	CanonicalConversationAtProjection int  `json:"-"`
 	// ProviderInputTokens anchors the last provider-reported prompt size to the
 	// estimate taken immediately before that request. Later additions are
 	// estimated relative to that point, including across session reloads.
@@ -24,7 +29,7 @@ type ContextBreakdown struct {
 // Charge new text at the conservative local rate, plus 10% for unseen growth.
 // A smaller projection (e.g. after eviction) invalidates the growth estimate.
 func (b *ContextBreakdown) WindowUsage(model string) int {
-	if b.ProviderInputTokens <= 0 || b.ProviderEstimateTokens <= 0 || (b.ProviderModel != "" && b.ProviderModel != model) {
+	if b.ResponsesEstimate || b.ProviderInputTokens <= 0 || b.ProviderEstimateTokens <= 0 || (b.ProviderModel != "" && b.ProviderModel != model) {
 		return b.EstimatedTotal
 	}
 	delta := b.EstimatedTotal - b.ProviderEstimateTokens

@@ -327,11 +327,19 @@ func (s *promptSuggestionStore) update(fn func(*promptSuggestionState)) promptSu
 // provider reported that request cost.
 type PromptSuggestionFork struct {
 	// Model is the accepted config selector; Input.Model is the provider ID.
-	Model    string
-	Messages []llm.Message
-	Tools    []llm.ToolDefinition
-	Input    llm.ProviderInput
-	Usage    PromptSuggestionUsage
+	Model     string
+	Messages  []llm.Message
+	Tools     []llm.ToolDefinition
+	Input     llm.ProviderInput
+	Usage     PromptSuggestionUsage
+	Auxiliary AuxiliaryProvenance
+	// ResponsesProjection binds an append-only Responses suggestion to the
+	// accepted main request, including the authenticated route and wire prefix.
+	ResponsesProjection llm.ResponsesProjection
+}
+
+func (f PromptSuggestionFork) authorized(cfg *config.Config, st *State) bool {
+	return f.Auxiliary.Matches(cfg, st, f.ResponsesProjection.Valid())
 }
 
 // PromptSuggestionUsage is the usage of the turn's last provider answer, which
@@ -490,7 +498,7 @@ func (m *Manager) GeneratePromptSuggestion(ctx context.Context, sessionID string
 	side.mu.Lock()
 	// Recheck after taking the side-call lock: a new turn or config reload
 	// may have retired the snapshot while it was being read.
-	if m.activeCfg() != cfg || st.MessagesRev() != rev || m.SessionTurnActiveInProcess(sessionID) {
+	if m.activeCfg() != cfg || !fork.authorized(cfg, st) || st.MessagesRev() != rev || m.SessionTurnActiveInProcess(sessionID) {
 		side.mu.Unlock()
 		return "", errPromptSuggestionSuppressed
 	}
@@ -540,7 +548,7 @@ func (m *Manager) completePromptSuggestion(ctx context.Context, cfg *config.Conf
 	defer side.mu.Unlock()
 	id := st.GetID()
 	current := side.call[id] == call
-	if ctx.Err() != nil || !current || m.activeCfg() != cfg || st.MessagesRev() != call.rev || m.SessionTurnActiveInProcess(id) {
+	if ctx.Err() != nil || !current || m.activeCfg() != cfg || !fork.authorized(cfg, st) || st.MessagesRev() != call.rev || m.SessionTurnActiveInProcess(id) {
 		text, err = "", errPromptSuggestionSuppressed
 	} else if err == nil || IsPromptSuggestionSuppressed(err) {
 		if side.cache == nil {
@@ -560,6 +568,10 @@ func (m *Manager) completePromptSuggestion(ctx context.Context, cfg *config.Conf
 // input so the request differs from the turn's in nothing but its last
 // message.
 func (m *Manager) runPromptSuggestion(ctx context.Context, cfg *config.Config, st *State, fork PromptSuggestionFork) (string, error) {
+	compatible := func() bool { return m.activeCfg() == cfg && fork.authorized(cfg, st) && m.activeCfg() == cfg }
+	if !compatible() || (fork.ResponsesProjection.Valid() && !fork.ResponsesProjection.CanReuse()) {
+		return "", errPromptSuggestionSuppressed
+	}
 	in := fork.Input
 	if promptSuggestionCacheCold(in.Type, fork.Usage) {
 		// The turn itself was not served from the cache, so the side call over
@@ -597,7 +609,9 @@ func (m *Manager) runPromptSuggestion(ctx context.Context, cfg *config.Config, s
 	// reasoning level, the conversation id an opencode-style gateway routes
 	// by - stays as the turn sent it.
 	in.LimitLedger = nil
-	if !promptSuggestionReasons(in.ReasoningEffort) {
+	guarded := fork.ResponsesProjection.CanReuse()
+	// The Responses guard compares request options as well as input items.
+	if !guarded && !promptSuggestionReasons(in.ReasoningEffort) {
 		// Anthropic derives the extended-thinking budget from max_tokens, and
 		// a request whose thinking parameters differ from the turn's reads
 		// none of the message blocks the turn cached. Bound the answer only
@@ -612,25 +626,32 @@ func (m *Manager) runPromptSuggestion(ctx context.Context, cfg *config.Config, s
 	if err != nil {
 		return "", err
 	}
+	if guarded {
+		if !llm.SupportsAppendOnlyResponses(provider) {
+			return "", errPromptSuggestionSuppressed
+		}
+		ctx = llm.WithResponsesAuxiliary(ctx, fork.ResponsesProjection, llm.ResponsesAuxiliarySuggestion)
+		ctx = llm.WithResponsesAuxiliaryValidity(ctx, compatible)
+	}
 
 	// The instruction is request-only: marking it so keeps the provider's
 	// cache mark on the turn's last real message, which is the prefix the
 	// operator's next turn starts from, instead of writing a prefix ending in
 	// an instruction no later request repeats.
 	out := append(append([]llm.Message(nil), fork.Messages...), llm.Message{Role: llm.RoleUser, Content: promptSuggestionInstruction, Ephemeral: true})
-	// A completed fork may predate a settings save. Drop only pictures
-	// after the accepted model loses image support; other attachments are text.
-	current := m.activeCfg()
-	if current != cfg {
-		return "", errPromptSuggestionSuppressed
-	}
-	if model := current.FindModelEntry(fork.Model); model == nil || !model.Multimodal {
+	if model := cfg.FindModelEntry(fork.Model); model == nil || !model.Multimodal {
 		for i := range out {
 			out[i].ImageParts = slices.DeleteFunc(slices.Clone(out[i].ImageParts), llm.IsPicture)
 		}
 	}
+	if !compatible() {
+		return "", errPromptSuggestionSuppressed
+	}
 	response, err := provider.Complete(ctx, out, fork.Tools)
 	if err != nil {
+		if guarded && errors.Is(err, llm.ErrResponsesAuxiliaryIncompatible) {
+			return "", errPromptSuggestionSuppressed
+		}
 		return "", err
 	}
 	if response == nil {

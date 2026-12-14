@@ -748,6 +748,9 @@ export const messagesEn: Record<string, string> = {
     "{count} more settings match - add a word to narrow the list",
 
   "settings.array.add": "Add",
+  "settings.inheritableBoolean.inherit": "Inherit",
+  "settings.inheritableBoolean.on": "On",
+  "settings.inheritableBoolean.off": "Off",
   "settings.array.removeTitle": "Remove",
   "settings.array.removeAria": "Remove",
   "settings.array.removeRowAria": "Remove {name}",
@@ -912,6 +915,19 @@ export const messagesEn: Record<string, string> = {
 
   "settings.schema.models.desc":
     "Named model entries the agent and UI can select; ids reference provider prefixes.",
+  "settings.schema.models.responses.label": "Responses API",
+  "settings.schema.models.responses.desc":
+    "Optional settings for this model on the Responses API.",
+  "settings.schema.models.responses.use_api.label": "Use Responses API",
+  "settings.schema.models.responses.use_api.desc":
+    "For a provider of type openai, send this model's requests to Responses instead of Chat Completions.",
+  "settings.schema.models.responses.dynamic_instructions.label":
+    "Dynamic instructions",
+  "settings.schema.models.responses.dynamic_instructions.desc":
+    "Override support for request-specific instructions. Inherit uses the default for the model and endpoint.",
+  "settings.schema.models.responses.lossless_replay.label": "Lossless replay",
+  "settings.schema.models.responses.lossless_replay.desc":
+    "Override support for replaying ordered Responses items. Inherit uses the default for the model and endpoint.",
   "settings.schema.models.model.label": "Model id",
   "settings.schema.models.model.desc":
     "Logical id in the form provider/api-model-id; must match a provider name prefix.",

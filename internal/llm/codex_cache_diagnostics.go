@@ -292,6 +292,7 @@ func (c *CodexCacheCall) observe(ctx context.Context, attempt int, current codex
 	if shape != nil {
 		attrs = append(attrs, "input_items", len(shape.items))
 	}
+	attrs = codexReplayAttemptFrom(ctx).wireAttrs(attrs, shape)
 	if attempt == 0 {
 		c.firstStatus = status
 	}
