@@ -11,6 +11,14 @@ func TestPromptCacheResponsesRoutesFeature(t *testing.T) {
 	suite := godog.TestSuite{
 		Name: "responses-routes",
 		ScenarioInitializer: func(sc *godog.ScenarioContext) {
+			var results int
+			sc.Step(`^a measured Chat Completions prefix with (\d+) large tool results near the local fold threshold$`, func(n int) { results = n })
+			sc.Step(`^the next read preserves the prefix until the next batch or compaction$`, func() error {
+				if !t.Run("measured batch", func(t *testing.T) { checkMeasuredBatch(t, results) }) {
+					return errors.New("the measured tool result prefix changed")
+				}
+				return nil
+			})
 			var route string
 			sc.Step(`^the Chat Completions (primary|fallback) reports fewer input tokens than estimated$`, func(r string) { route = r })
 			sc.Step(`^the next request keeps the original prefix despite crossing the local estimate threshold$`, func() error {

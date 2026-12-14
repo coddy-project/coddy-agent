@@ -1237,7 +1237,7 @@
                 "integer",
                 "null"
               ],
-              "description": "The fewest most recent evictable read and grep results (read pages, grep dumps) that stay intact as a working window. 0 keeps none. Listing results do not count toward it. The default of 2 keeps a read and a grep live at the same time; with 1, a model comparing two results keeps re-fetching whichever the other evicted. Above zero, results leave the window four at a time, so up to three more than this stay while the next batch fills: a collapsed result rewrites the replayed history and takes from the provider its cached copy of everything after it.",
+              "description": "Minimum number of recent read and grep results to keep. Listings do not count. The default of 2 lets the model compare two results without fetching them again. Set 0 to keep none. Otherwise Coddy evicts results in batches of four, so up to three more can stay until the batch fills. If both keep_recent and start_percent are omitted, Coddy can defer the first batch before automatic compaction to preserve the cached prefix. Up to nine eligible results can then stay temporarily.",
               "default": 2,
               "minimum": 0
             },

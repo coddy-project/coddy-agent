@@ -19,3 +19,7 @@ Feature: Prepare the request on the route that sends it
       | route    |
       | primary  |
       | fallback |
+
+  Scenario: The first batch of reads would break a prefix near a fold
+    Given a measured Chat Completions prefix with 5 large tool results near the local fold threshold
+    Then the next read preserves the prefix until the next batch or compaction
