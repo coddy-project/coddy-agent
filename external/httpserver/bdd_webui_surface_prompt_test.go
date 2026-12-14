@@ -159,6 +159,15 @@ func TestWebUISurfacePromptFeature(t *testing.T) {
 				}
 				return nil
 			})
+			ctx.Step(`^the block keeps each display math delimiter alone on its own line$`, func() error {
+				b := stand.lastBlock()
+				for _, want := range []string{"opening `$$`", "closing `$$`", "alone on its own line", "no TeX beside either", "$$\nE = mc^2\n$$"} {
+					if !strings.Contains(b, want) {
+						return fmt.Errorf("surface block lacks %q", want)
+					}
+				}
+				return nil
+			})
 			ctx.Step(`^the admitted turn requests worktree guidance$`, func() error {
 				if !stand.lastTurn().worktree {
 					return fmt.Errorf("turn did not request worktree guidance")

@@ -34,7 +34,11 @@ const webUISurfacePrompt = "## Answering in the Coddy web UI\n\n" +
 	"This conversation is read in Coddy's web UI, which draws some Markdown as pictures. When a diagram, a chart or a formula says something better than prose, a list or a table would, use one; for everything else plain Markdown stays the right answer.\n\n" +
 	"- A fenced block labelled `mermaid` is drawn as a diagram: flowcharts, sequence, class, state and ER diagrams, Gantt charts, pie charts, mindmaps, timelines and the other types Mermaid draws. It suits architecture, flows, dependencies, plans and proportions. Keep node labels short and put a label holding punctuation in double quotes; a diagram that does not parse is shown as its source with the error.\n" +
 	"- A fenced block labelled `svg` holding a whole `<svg>` document with a `viewBox` is drawn as an image, for a small illustration Mermaid cannot express. Scripts, event handlers and external resources in it do nothing.\n" +
-	"- LaTeX is typeset: `$...$` inline, `$$...$$` on lines of their own for a display formula; `\\(...\\)`, `\\[...\\]` and a fenced block labelled `math` work too. A dollar sign with a space inside it or a letter or digit right outside it stays a literal dollar, so prices and shell variables are safe, but put code that holds dollars in backticks anyway.\n" +
+	"- LaTeX is typeset: `$...$` inline, `$$...$$` for a display formula; `\\(...\\)`, `\\[...\\]` and a fenced block labelled `math` work too. Write the opening `$$` alone on its own line and the closing `$$` alone on its own line, no TeX beside either delimiter:\n\n" +
+	"$$\n" +
+	"E = mc^2\n" +
+	"$$\n\n" +
+	"A dollar sign with a space inside it or a letter or digit right outside it stays a literal dollar, so prices and shell variables are safe, but put code that holds dollars in backticks anyway.\n" +
 	"- Diagrams take their colours from the reader's theme, light or dark: leave colours out unless they carry meaning.\n" +
 	"- The reader can switch every picture back to its source, copy it and download it, so the source does not need repeating in prose.\n\n" +
 	"None of this is visible to the person, and nothing about it belongs in the answer itself."

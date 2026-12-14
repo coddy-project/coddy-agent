@@ -29,7 +29,7 @@ export function normalizeMathDelimiters(text: string): string {
   let previousBlank = true;
   const flush = () => {
     if (prose.length)
-      out.push(rewriteProse(escapeLiteralDollars(prose.join("\n"))));
+      out.push(rewriteProse(escapeLiteralDollars(normalizeDisplays(prose))));
     prose = [];
   };
   for (const line of lines) {
@@ -80,6 +80,86 @@ export function normalizeMathDelimiters(text: string): string {
   }
   flush();
   return out.join("\n");
+}
+
+/** A block marker after an unfinished formula. A comparison or subtraction
+ * on its own line (e.g. `> 0`, `- y`) may still be part of the TeX. */
+function displayBoundary(line: string, next: string): boolean {
+  return (
+    /^ {0,3}(?:#{1,6}\s|(?:>|[-+*]|\d+[.)])\s+[\p{L}]{2,}|<\w+\b[^>]*>|(?:\*{3,}|_{3,}|-{3,})\s*$)/u.test(
+      line,
+    ) ||
+    /^ {0,3}(?:=+|-+)\s*$/.test(next) ||
+    (line.includes("|") && /^\s*\|?\s*:?-+:?\s*(?:\||$)/.test(next))
+  );
+}
+
+/** remark-math treats text after a flow opener as metadata, and only
+ * closes on a separate line. Leave indented list continuations alone. */
+function normalizeDisplays(lines: string[]): string {
+  const text = lines.join("\n");
+  if (!text.includes("$$")) return text;
+  const spans = codeSpans(text);
+  let span = 0;
+  const inCode = (at: number) => {
+    while (span < spans.length && spans[span]![1] <= at) span++;
+    return span < spans.length && spans[span]![0] <= at;
+  };
+  let offset = 0;
+  let start = -1;
+  const abandon = () => {
+    // An unfinished flow fence would consume every following Markdown block.
+    if (start >= 0 && lines[start]!.startsWith("$$"))
+      lines[start] = "\\$\\$" + lines[start]!.slice(2);
+    start = -1;
+  };
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]!;
+    const pos = offset;
+    offset += line.length + 1;
+    const open = /^\$\$(?!\$)/.test(line) && !inCode(pos);
+    const standalone =
+      /^ {0,3}\$\$[ \t\r]*$/.test(line) && !inCode(pos + line.indexOf("$$"));
+    if (start >= 0 && !standalone) {
+      const next = lines[i + 1] ?? "";
+      if (BLANK.test(line)) {
+        if (i !== start + 1 && next.trim() !== "$$") abandon();
+        continue;
+      }
+      if (open || displayBoundary(line, next)) {
+        abandon();
+        if (!open) lines[i] = "\n" + line;
+      }
+    }
+    if (start < 0) {
+      if (!open && !standalone) continue;
+      start = i;
+      if (standalone) continue;
+    }
+    if (!standalone) {
+      const close = line.indexOf("$$", start === i ? 2 : 0);
+      if (close < 0 || inCode(pos + close) || line[close + 2] === "$") continue;
+      let back = close;
+      while (line[back - 1] === "\\") back--;
+      if ((close - back) % 2) continue;
+      const tail = line.slice(close + 2).trimStart();
+      if (start === i && tail) {
+        // A pair followed by prose belongs to the inline parser.
+        start = -1;
+        continue;
+      }
+      if (!lines[start]!.startsWith("$$")) {
+        start = -1;
+        continue;
+      }
+      lines[i] = line.slice(0, close) + "\n$$" + (tail ? "\n" + tail : "");
+    }
+    const first = lines[start]!;
+    if (first.trim() !== "$$") lines[start] = "$$\n" + first.slice(2);
+    start = -1;
+  }
+  abandon();
+  return lines.join("\n");
 }
 
 /** What opens a line inside a container: quote markers, a list marker, indentation. */
