@@ -401,6 +401,8 @@ type State struct {
 	// cancel cancels the active prompt turn.
 	cancel context.CancelFunc
 
+	turnMessageStart int
+
 	// userCancelledTurn is set when the user explicitly requested cancellation (via Stop or cross-process signal).
 	// Cleared at the start of each new turn via SetCancel. Used to distinguish intentional stop from unexpected interruption.
 	userCancelledTurn bool
@@ -2520,6 +2522,16 @@ func (s *State) IsUserCancelledTurn() bool {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return s.userCancelledTurn
+}
+
+func (s *State) cancelUserTurn() {
+	s.mu.Lock()
+	cancel := s.cancel
+	s.userCancelledTurn = true
+	s.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
 }
 
 // Cancel cancels the active prompt turn if any.

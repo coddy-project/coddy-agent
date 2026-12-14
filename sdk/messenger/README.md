@@ -148,6 +148,6 @@ Read `handle` from `data`, not from the top level. The Go SDK unwraps this envel
 - `Client.Deliver` - incoming messages; `Async: true` acknowledges a webhook before the turn runs.
 - `Client.Stop` - cancels the active turn. The host sends the visible acknowledgement itself and returns whether a turn was found. `Client.StopMessage` additionally supplies the incoming platform key for idempotent acknowledgements; `Client.StopWithResult` returns `stopped` and `queued` to the adapter.
 - Text formats are `markdown`, `html`, `reasoning` and an empty string for plain text. The host normalizes `plain` to the empty value; an adapter must not pass an unknown format through to the platform.
-- `coddy_cancel` is an optional WASM export that cancels the active dispatch context. Hosts can call it when a long-running service stops; packages without the export keep the previous cancellation behavior. The Go SDK exposes `messenger.Cancel` for the guest adapter.
+- The host runtime cancels a long-running invocation and closes its WASM instance. Adapters that need graceful cleanup should wait on cancel-aware host calls such as `Client.Sleep`; `messenger.Cancel` is available for cancellation initiated inside the guest.
 - `workspace` and `workspaces` - absolute paths only; a relative path is refused before session creation, and the directory must already exist.
 - `Client.CreateBlob`, `Client.ReadBlob`, `Client.PublishBlob` - file bodies without large base64 payloads in guest memory.

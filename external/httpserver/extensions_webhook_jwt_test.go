@@ -27,10 +27,14 @@ func TestVerifyChannelWebhookJWT(t *testing.T) {
 	if err := verifyChannelWebhookJWT("Bearer "+token, secret, policy); err != nil {
 		t.Fatalf("valid token refused: %v", err)
 	}
+	signedToken := func(body string) string {
+		encoded := base64.RawURLEncoding.EncodeToString([]byte(body))
+		return header + "." + encoded + "." + sign(header+"."+encoded)
+	}
 	for name, candidate := range map[string]string{
 		"bad signature":  header + "." + payload + "." + sign("wrong"),
-		"wrong audience": header + "." + base64.RawURLEncoding.EncodeToString([]byte(`{"aud":["other"],"iss":"express.example","exp":`+jsonInt(time.Now().Add(time.Minute).Unix())+`}`)) + "." + sign(header+"."+payload),
-		"expired":        header + "." + base64.RawURLEncoding.EncodeToString([]byte(`{"aud":["bot-1"],"iss":"express.example","exp":1,"nbf":0}`)) + "." + sign(header+"."+payload),
+		"wrong audience": signedToken(`{"aud":["other"],"iss":"express.example","exp":` + jsonInt(time.Now().Add(time.Minute).Unix()) + `}`),
+		"expired":        signedToken(`{"aud":["bot-1"],"iss":"express.example","exp":1,"nbf":0}`),
 	} {
 		t.Run(name, func(t *testing.T) {
 			if err := verifyChannelWebhookJWT("Bearer "+candidate, secret, policy); err == nil {

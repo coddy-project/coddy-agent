@@ -43,44 +43,83 @@ type guest struct {
 // with, and the first call that comes with the digest of a replacement loads
 // the new package and retires the old backend.
 func (r *Runtime) acquireGuest(ctx context.Context, entry Entry) (*guest, error) {
-	// Loads are serialized so that two callers do not both compile; the map
-	// is locked separately, so a call to a loaded backend never waits for the
-	// compilation of another.
-	r.loadMu.Lock()
-	defer r.loadMu.Unlock()
-	r.mu.Lock()
-	g := r.guests[entry.ID]
-	if r.closed {
+	for {
+		r.mu.Lock()
+		if r.closed {
+			r.mu.Unlock()
+			return nil, errRuntimeClosed
+		}
+		g := r.guests[entry.ID]
 		r.mu.Unlock()
-		return nil, errRuntimeClosed
-	}
-	if g != nil && g.digest == entry.SHA256 {
-		g.inflight.Add(1)
+		if g != nil && g.digest == entry.SHA256 {
+			if err := r.store.CheckEnabled(entry.ID, entry.SHA256); err != nil {
+				return nil, err
+			}
+			r.mu.Lock()
+			if r.closed {
+				r.mu.Unlock()
+				return nil, errRuntimeClosed
+			}
+			if r.guests[entry.ID] == g && g.digest == entry.SHA256 {
+				g.inflight.Add(1)
+				r.mu.Unlock()
+				return g, nil
+			}
+			r.mu.Unlock()
+			continue
+		}
+
+		r.loadMu.Lock()
+		r.mu.Lock()
+		if r.closed {
+			r.mu.Unlock()
+			r.loadMu.Unlock()
+			return nil, errRuntimeClosed
+		}
+		g = r.guests[entry.ID]
+		if g != nil && g.digest == entry.SHA256 {
+			r.mu.Unlock()
+			r.loadMu.Unlock()
+			continue
+		}
+		r.loads.Add(1)
 		r.mu.Unlock()
-		return g, nil
+		loaded, err := r.loadGuest(ctx, entry)
+		r.loads.Done()
+		if err != nil {
+			r.loadMu.Unlock()
+			return nil, err
+		}
+		if err := r.store.CheckEnabled(entry.ID, entry.SHA256); err != nil {
+			go loaded.close() //nolint:gosec // G118: the backend never reached a call, and its closing must not end with the context of the caller
+			r.loadMu.Unlock()
+			return nil, err
+		}
+		r.mu.Lock()
+		if r.closed {
+			r.mu.Unlock()
+			go loaded.close() //nolint:gosec // G118: the backend never reached a call, and its closing must not end with the context of the caller
+			r.loadMu.Unlock()
+			return nil, errRuntimeClosed
+		}
+		if current := r.guests[entry.ID]; current != nil && current.digest == entry.SHA256 {
+			r.mu.Unlock()
+			go loaded.close() //nolint:gosec // G118: the other caller published the backend first
+			r.loadMu.Unlock()
+			continue
+		}
+		if r.guests == nil {
+			r.guests = map[string]*guest{}
+		}
+		r.guests[entry.ID] = loaded
+		loaded.inflight.Add(1)
+		r.mu.Unlock()
+		if g != nil {
+			go g.closeWhenIdle()
+		}
+		r.loadMu.Unlock()
+		return loaded, nil
 	}
-	r.mu.Unlock()
-	loaded, err := r.loadGuest(ctx, entry)
-	if err != nil {
-		return nil, err
-	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if r.closed {
-		go loaded.close() //nolint:gosec // G118: the backend never reached a call, and its closing must not end with the context of the caller
-		return nil, errRuntimeClosed
-	}
-	// Swapped under the lock the map is read under: no call reaches the old
-	// backend after this, only the ones already in flight.
-	if r.guests == nil {
-		r.guests = map[string]*guest{}
-	}
-	r.guests[entry.ID] = loaded
-	loaded.inflight.Add(1)
-	if g != nil {
-		go g.closeWhenIdle()
-	}
-	return loaded, nil
 }
 
 func (r *Runtime) loadGuest(ctx context.Context, entry Entry) (*guest, error) {

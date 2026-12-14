@@ -158,3 +158,70 @@ func TestOutboxSetsADamagedFileAside(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestOutboxResplitPreservesAttemptsAndPieceKeys(t *testing.T) {
+	box, err := OpenOutbox(filepath.Join(t.TempDir(), "outbox.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry := OutboxEntry{Conversation: "user:1", Key: "turn", Text: "a b", NeedsSplit: true, Attempts: 2}
+	if err := box.Park(entry); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if _, err := box.Failed(entry); err != nil {
+			t.Fatal(err)
+		}
+	}
+	entry = box.PendingAll()[0]
+	if err := box.Resplit(entry, []string{"a", "b"}); err != nil {
+		t.Fatal(err)
+	}
+	pending := box.PendingAll()
+	if len(pending) != 2 || pending[0].Key != "turn" || pending[1].Key != "turn:2" || pending[0].NeedsSplit || pending[1].NeedsSplit {
+		t.Fatalf("pending %+v", pending)
+	}
+	if pending[0].Attempts != 2 || pending[1].Attempts != 2 {
+		t.Fatalf("attempts = %d, %d", pending[0].Attempts, pending[1].Attempts)
+	}
+}
+
+func TestOutboxResplitEnforcesCapacity(t *testing.T) {
+	box, err := OpenOutbox(filepath.Join(t.TempDir(), "outbox.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	box.max = 1
+	entry := OutboxEntry{Conversation: "user:1", Key: "turn", Text: "a b", NeedsSplit: true}
+	if err := box.Park(entry); err != nil {
+		t.Fatal(err)
+	}
+	if err := box.Resplit(entry, []string{"a", "b"}); err != nil {
+		t.Fatal(err)
+	}
+	pending := box.PendingAll()
+	if len(pending) != 1 || pending[0].Key != "turn:2" {
+		t.Fatalf("pending %+v", pending)
+	}
+}
+
+func TestOutboxReplacementPreservesAttempts(t *testing.T) {
+	box, err := OpenOutbox(filepath.Join(t.TempDir(), "outbox.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry := OutboxEntry{Conversation: "user:1", Key: "turn", Text: "old"}
+	if err := box.Park(entry); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := box.Failed(entry); err != nil {
+		t.Fatal(err)
+	}
+	entry.Text = "new"
+	if err := box.Park(entry); err != nil {
+		t.Fatal(err)
+	}
+	if got := box.PendingAll()[0].Attempts; got != 1 {
+		t.Fatalf("attempts = %d", got)
+	}
+}

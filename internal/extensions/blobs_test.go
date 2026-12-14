@@ -207,3 +207,92 @@ func TestBlobNameAndMIME(t *testing.T) {
 		}
 	}
 }
+
+func TestBlobPublicationsAreIndependent(t *testing.T) {
+	store := BlobStoreForHome(t.TempDir())
+	first, _ := store.Create("owner", "first.txt", "")
+	second, _ := store.Create("owner", "second.txt", "")
+	firstPublication, err := store.Publish("owner", first.Handle, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	secondPublication, err := store.Publish("owner", second.Handle, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := first.Release(); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := store.Ticket(secondPublication.Path[strings.LastIndex(secondPublication.Path, "/")+1:]); err != nil {
+		t.Fatalf("unrelated publication was revoked: %v", err)
+	}
+	if _, err := store.Lookup("owner", first.Handle); refusal(err) != "not_found" {
+		t.Fatalf("released handle lookup: %v", err)
+	}
+	if _, err := first.WriteAt([]byte("late"), 0); refusal(err) != "invalid_request" {
+		t.Fatalf("released handle write: %v", err)
+	}
+	token := firstPublication.Path[strings.LastIndex(firstPublication.Path, "/")+1:]
+	if _, _, _, err := store.Ticket(token); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestBlobTicketExpiryKeepsFileCoveredByAnotherTicket(t *testing.T) {
+	store := BlobStoreForHome(t.TempDir())
+	blob, _ := store.Create("owner", "report.txt", "")
+	first, _ := store.Publish("owner", blob.Handle, time.Hour)
+	second, _ := store.Publish("owner", blob.Handle, time.Hour)
+	if err := blob.Release(); err != nil {
+		t.Fatal(err)
+	}
+	firstToken := first.Path[strings.LastIndex(first.Path, "/")+1:]
+	store.mu.Lock()
+	ticket := store.tickets[firstToken]
+	ticket.expiresAt = time.Now().Add(-time.Second)
+	store.tickets[firstToken] = ticket
+	store.mu.Unlock()
+	if _, _, _, err := store.Ticket(firstToken); err == nil {
+		t.Fatal("expired ticket resolved")
+	}
+	secondToken := second.Path[strings.LastIndex(second.Path, "/")+1:]
+	if _, _, _, err := store.Ticket(secondToken); err != nil {
+		t.Fatalf("live ticket lost its file: %v", err)
+	}
+	if _, err := os.Stat(blob.path); err != nil {
+		t.Fatalf("shared file was deleted: %v", err)
+	}
+}
+
+func TestExistingBlobCanGrowAtCountLimit(t *testing.T) {
+	store := BlobStoreForHome(t.TempDir())
+	blobs := make([]*Blob, maxBlobCount)
+	for index := range blobs {
+		blob, err := store.Create("owner", "file.bin", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		blobs[index] = blob
+	}
+	if _, err := blobs[maxBlobCount-1].WriteAt([]byte("contents"), 0); err != nil {
+		t.Fatalf("the 64th blob could not be filled: %v", err)
+	}
+	if _, err := blobs[0].WriteAt(nil, 100); err != nil {
+		t.Fatal(err)
+	}
+	if got := blobs[0].Size(); got != 0 {
+		t.Fatalf("empty write inflated size to %d", got)
+	}
+}
+
+func TestBlobNameHandlesWindowsNamesAndUTF8(t *testing.T) {
+	if got := blobName("CON"); got != "_CON" {
+		t.Fatalf("reserved name %q", got)
+	}
+	if got := blobName("report. "); got != "report" {
+		t.Fatalf("trailing dot %q", got)
+	}
+	if got := blobName(strings.Repeat("ё", 150)); len(got) > 200 || !strings.HasPrefix(got, "ё") {
+		t.Fatalf("UTF-8 truncation produced %d bytes", len(got))
+	}
+}

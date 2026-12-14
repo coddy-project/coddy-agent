@@ -8,6 +8,19 @@ import (
 
 const interruptedTurnInstruction = "The person interrupted the preceding request and does not want it continued. Answer the next thing the person says; do not resume the interrupted request on your own."
 
+func (s *State) markTurnMessageStart() {
+	start := len(s.GetMessages())
+	s.mu.Lock()
+	s.turnMessageStart = start
+	s.mu.Unlock()
+}
+
+func (s *State) interruptedTurnStart() int {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.turnMessageStart
+}
+
 // recordInterruptedTurn closes a user-cancelled turn in the transcript. The
 // marker is projected to the model like other host-authored user-role records,
 // while surfaces render it as a system notice. One marker covers all admissions
@@ -17,7 +30,8 @@ func (m *Manager) recordInterruptedTurn(state *State) {
 		return
 	}
 	messages := state.GetMessages()
-	for index := len(messages) - 1; index >= 0; index-- {
+	start := state.interruptedTurnStart()
+	for index := len(messages) - 1; index >= start && index >= 0; index-- {
 		if messages[index].InterruptedTurn {
 			return
 		}

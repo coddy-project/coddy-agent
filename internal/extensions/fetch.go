@@ -135,6 +135,17 @@ func (p *fetchPolicy) setTimeout(ms int) error {
 // substitute puts the values of the backend's secrets where the request names
 // them as ${NAME}. A name the package does not declare stays as written.
 func (p *fetchPolicy) substitute(text string) (string, error) {
+	return p.substituteWithEscaper(text, func(value string) string { return value })
+}
+
+func (p *fetchPolicy) substituteJSON(text string) (string, error) {
+	return p.substituteWithEscaper(text, func(value string) string {
+		encoded, _ := json.Marshal(value)
+		return string(encoded[1 : len(encoded)-1])
+	})
+}
+
+func (p *fetchPolicy) substituteWithEscaper(text string, escape func(string) string) (string, error) {
 	if !p.v3 || len(p.declared) == 0 {
 		return text, nil
 	}
@@ -142,7 +153,7 @@ func (p *fetchPolicy) substitute(text string) (string, error) {
 	replaced := secretReference.ReplaceAllStringFunc(text, func(reference string) string {
 		name := reference[2 : len(reference)-1]
 		if value, ok := p.secrets[name]; ok {
-			return value
+			return escape(value)
 		}
 		for _, declared := range p.declared {
 			if declared == name {
@@ -230,8 +241,11 @@ func (p *fetchPolicy) requestBody(body *fetchRequest, payload []byte) (io.Reader
 	}
 	switch {
 	case body.JSONBody != "":
-		template, err := p.substitute(body.JSONBody)
-		if err != nil || len(template) > maxFetchBody || !json.Valid([]byte(template)) {
+		template, err := p.substituteJSON(body.JSONBody)
+		if err != nil {
+			return nil, 0, nil, "", err
+		}
+		if len(template) > maxFetchBody || !json.Valid([]byte(template)) {
 			return nil, 0, nil, "", invalidFetch("json_body must be valid JSON of at most 4 MiB")
 		}
 		return strings.NewReader(template), int64(len(template)), nil, "application/json", nil
@@ -254,11 +268,12 @@ func (p *fetchPolicy) requestBody(body *fetchRequest, payload []byte) (io.Reader
 		if err != nil {
 			return nil, 0, nil, "", err
 		}
-		if blob.Size() > maxFetchMultipart {
+		size := blob.Size()
+		if size > maxFetchMultipart {
 			return nil, 0, nil, "", errBlobTooLarge
 		}
-		reader := &blobReader{blob: blob, remaining: blob.Size()}
-		return reader, blob.Size(), reader, "", nil
+		reader := &blobReader{blob: blob, remaining: size}
+		return reader, size, reader, "", nil
 	}
 	return bytes.NewReader(payload), int64(len(payload)), nil, "", nil
 }
@@ -266,22 +281,26 @@ func (p *fetchPolicy) requestBody(body *fetchRequest, payload []byte) (io.Reader
 const fetchBlobMarker = `"${BLOB_BASE64}"`
 
 func (p *fetchPolicy) jsonBlobBody(request *fetchJSONBlob) (*multipartBody, string, error) {
-	template, err := p.substitute(request.Template)
-	if err != nil || len(template) > maxFetchBody || !json.Valid([]byte(template)) || strings.Count(template, fetchBlobMarker) != 1 {
+	template, err := p.substituteJSON(request.Template)
+	if err != nil {
+		return nil, "", err
+	}
+	if len(template) > maxFetchBody || !json.Valid([]byte(template)) || strings.Count(template, fetchBlobMarker) != 1 {
 		return nil, "", invalidFetch("json_blob.template must be valid JSON with one quoted ${BLOB_BASE64} marker")
 	}
 	blob, err := p.store.Lookup(p.owner, request.Handle)
 	if err != nil {
 		return nil, "", err
 	}
-	if blob.Size() > maxExtensionJSONBlobBytes {
+	size := blob.Size()
+	if size > maxExtensionJSONBlobBytes {
 		return nil, "", errBlobTooLarge
 	}
 	prefix, suffix, _ := strings.Cut(template, fetchBlobMarker)
 	pipeReader, pipeWriter := io.Pipe()
-	reader := &blobReader{blob: blob, remaining: blob.Size()}
+	reader := &blobReader{blob: blob, remaining: size}
 	body := &multipartBody{Reader: io.MultiReader(strings.NewReader(prefix), strings.NewReader(`"`), pipeReader, strings.NewReader(`"`), strings.NewReader(suffix)), closers: []io.Closer{reader, pipeReader}}
-	body.size = int64(len(prefix)+len(suffix)) + 2 + (blob.Size()+2)/3*4
+	body.size = int64(len(prefix)+len(suffix)) + 2 + (size+2)/3*4
 	go func() {
 		encoder := base64.NewEncoder(base64.StdEncoding, pipeWriter)
 		_, copyErr := io.Copy(encoder, reader)
@@ -336,10 +355,11 @@ func (p *fetchPolicy) multipartBody(parts []fetchPart) (*multipartBody, string, 
 				_ = body.Close()
 				return nil, "", err
 			}
-			reader := &blobReader{blob: blob, remaining: blob.Size()}
+			size := blob.Size()
+			reader := &blobReader{blob: blob, remaining: size}
 			body.closers = append(body.closers, reader)
 			readers = append(readers, reader, strings.NewReader("\r\n"))
-			body.size += blob.Size() + 2
+			body.size += size + 2
 		case part.Value != "":
 			readers = append(readers, strings.NewReader(part.Value), strings.NewReader("\r\n"))
 			body.size += int64(len(part.Value)) + 2
@@ -412,9 +432,16 @@ type blobReader struct {
 	blob      *Blob
 	file      *os.File
 	remaining int64
+	mu        sync.Mutex
+	closed    bool
 }
 
 func (r *blobReader) Read(data []byte) (int, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.closed {
+		return 0, os.ErrClosed
+	}
 	if r.remaining <= 0 {
 		return 0, io.EOF
 	}
@@ -434,6 +461,9 @@ func (r *blobReader) Read(data []byte) (int, error) {
 }
 
 func (r *blobReader) Close() error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.closed = true
 	if r.file == nil {
 		return nil
 	}

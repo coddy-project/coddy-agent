@@ -166,7 +166,7 @@ func countBundleCertificates(pemBytes []byte) int {
 // AllowsHost reports whether the backend may request the URL host host, which
 // carries its port when the URL names one. A policy with no hosts allows
 // every host, as API 2 does.
-func (n *NetManifest) AllowsHost(host string) bool {
+func (n *NetManifest) AllowsHost(host string, schemes ...string) bool {
 	if n == nil || len(n.Hosts) == 0 {
 		return true
 	}
@@ -175,13 +175,20 @@ func (n *NetManifest) AllowsHost(host string) bool {
 		hostname, port = splitHost, splitPort
 	}
 	hostname = strings.ToLower(strings.Trim(hostname, "[]"))
+	scheme := ""
+	if len(schemes) > 0 {
+		scheme = schemes[0]
+	}
 	for _, pattern := range n.Hosts {
 		patternHost, patternPort := pattern, ""
 		if index := strings.LastIndexByte(pattern, ':'); index >= 0 {
 			patternHost, patternPort = pattern[:index], pattern[index+1:]
 		}
 		if patternPort != "" && patternPort != port {
-			continue
+			defaultPort := scheme == "https" && patternPort == "443" || scheme == "http" && patternPort == "80"
+			if port != "" || !defaultPort {
+				continue
+			}
 		}
 		if domain, wildcard := strings.CutPrefix(strings.ToLower(patternHost), "*."); wildcard {
 			if strings.HasSuffix(hostname, domain) && (len(hostname) == len(domain) || hostname[len(hostname)-len(domain)-1] == '.') {
@@ -201,6 +208,9 @@ func (n *NetManifest) AllowsHost(host string) bool {
 // host what arrives, so it needs the two scopes of that and none of the
 // listener's.
 func validateMessengerChannel(b *bundle, channel ChannelManifest) error {
+	if !runnableBackend(b.entry) {
+		return fmt.Errorf("%w: channel %s: a messenger channel needs a supported WASM backend", ErrInvalid, channel.ID)
+	}
 	if b.entry.API < 3 {
 		return fmt.Errorf("%w: channel %s: the messenger driver requires api 3", ErrInvalid, channel.ID)
 	}

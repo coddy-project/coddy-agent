@@ -35,9 +35,10 @@ type Service struct {
 	options ServiceOptions
 	request []byte
 
-	mu      sync.Mutex
-	running bool
-	cancel  context.CancelFunc
+	mu         sync.Mutex
+	running    bool
+	generation uint64
+	cancel     context.CancelFunc
 }
 
 func (r *Runtime) NewService(entry Entry, options ServiceOptions) (*Service, error) {
@@ -69,13 +70,19 @@ func (s *Service) Run(ctx context.Context) (json.RawMessage, error) {
 		s.mu.Unlock()
 		return nil, errors.New("extension service is already running")
 	}
-	ctx, s.cancel = context.WithCancel(ctx)
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	s.generation++
+	generation := s.generation
+	s.cancel = cancel
 	s.running = true
 	s.mu.Unlock()
 	defer func() {
 		s.mu.Lock()
-		s.running = false
-		s.cancel = nil
+		if s.generation == generation {
+			s.running = false
+			s.cancel = nil
+		}
 		s.mu.Unlock()
 	}()
 
@@ -97,9 +104,8 @@ func (s *Service) Run(ctx context.Context) (json.RawMessage, error) {
 // guest has left the call it was in.
 func (s *Service) Stop() {
 	s.mu.Lock()
-	cancel := s.cancel
-	s.mu.Unlock()
-	if cancel != nil {
-		cancel()
+	defer s.mu.Unlock()
+	if s.cancel != nil {
+		s.cancel()
 	}
 }

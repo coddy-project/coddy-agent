@@ -16,6 +16,10 @@ func (h *LocalHost) cryptoHMAC(ctx context.Context, request HostRequest) (json.R
 	if !ok || entry.API < 3 {
 		return nil, &HostCallError{Code: "permission_denied", Message: "crypto.hmac needs the calling API 3 package"}
 	}
+	current, ok := h.entry(entry.ID)
+	if !ok || current.SHA256 != entry.SHA256 {
+		return nil, &HostCallError{Code: "permission_denied", Message: "the calling package is disabled or replaced"}
+	}
 	var body struct {
 		SecretEnv string `json:"secret_env"`
 		Base64    string `json:"base64"`
@@ -25,7 +29,7 @@ func (h *LocalHost) cryptoHMAC(ctx context.Context, request HostRequest) (json.R
 		return nil, &HostCallError{Code: "invalid_request", Message: "crypto.hmac needs secret_env and base64"}
 	}
 	declared := false
-	for _, name := range entry.Backend.SecretEnv {
+	for _, name := range current.Backend.SecretEnv {
 		declared = declared || name == body.SecretEnv
 	}
 	if !declared {

@@ -2,6 +2,7 @@ package serve
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -17,6 +18,7 @@ import (
 	"github.com/EvilFreelancer/coddy-agent/internal/acp"
 	channel "github.com/EvilFreelancer/coddy-agent/internal/channel"
 	"github.com/EvilFreelancer/coddy-agent/internal/extensions"
+	"github.com/EvilFreelancer/coddy-agent/internal/gitws"
 	"github.com/EvilFreelancer/coddy-agent/internal/llm"
 	"github.com/EvilFreelancer/coddy-agent/internal/session"
 )
@@ -122,15 +124,43 @@ func (c *extensionMessengerConversation) prepareAttachments(state *session.State
 }
 
 func saveMessengerBlob(cwd, sessionID, turnID string, index int, blob *extensions.Blob) (string, error) {
-	dir := filepath.Join(cwd, ".coddy", "messenger", sessionID)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	root, err := filepath.EvalSymlinks(cwd)
+	if err != nil {
 		return "", err
 	}
+	dir := root
+	for _, component := range []string{".coddy", "messenger", sessionID} {
+		dir = filepath.Join(dir, component)
+		info, err := os.Lstat(dir)
+		if errors.Is(err, os.ErrNotExist) {
+			if err := os.Mkdir(dir, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
+				return "", err
+			}
+		} else if err != nil {
+			return "", err
+		} else if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+			return "", errors.New("an incoming attachment parent is not a real directory")
+		}
+	}
+	resolved, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return "", err
+	}
+	relative, err := filepath.Rel(root, resolved)
+	if err != nil || relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
+		return "", errors.New("the incoming attachment directory escapes the workspace")
+	}
 	name := fmt.Sprintf("%s-%02d-%s", turnID, index+1, blob.Name)
-	path := filepath.Join(dir, name)
+	path := filepath.Join(resolved, name)
 	if info, err := os.Lstat(path); err == nil {
 		if info.Mode().IsRegular() && info.Size() == blob.Size() {
-			return path, nil
+			matches, err := messengerBlobMatchesFile(path, blob)
+			if err != nil {
+				return "", err
+			}
+			if matches {
+				return path, nil
+			}
 		}
 		return "", errors.New("an incoming attachment path already exists with different content")
 	}
@@ -150,6 +180,32 @@ func saveMessengerBlob(cwd, sessionID, turnID string, index int, blob *extension
 		return "", errors.Join(copyErr, closeErr, fmt.Errorf("saved %d of %d attachment bytes", written, blob.Size()))
 	}
 	return path, nil
+}
+
+func messengerBlobMatchesFile(path string, blob *extensions.Blob) (bool, error) {
+	root, err := os.OpenRoot(filepath.Dir(path))
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = root.Close() }()
+	file, err := gitws.OpenRegularIn(root, filepath.Base(path))
+	if err != nil {
+		return false, err
+	}
+	fileHash := sha256.New()
+	_, fileErr := io.Copy(fileHash, file)
+	fileErr = errors.Join(fileErr, file.Close())
+	reader, err := blob.Reader()
+	if err != nil {
+		return false, err
+	}
+	blobHash := sha256.New()
+	_, blobErr := io.Copy(blobHash, reader)
+	blobErr = errors.Join(blobErr, reader.Close())
+	if fileErr != nil || blobErr != nil {
+		return false, errors.Join(fileErr, blobErr)
+	}
+	return string(fileHash.Sum(nil)) == string(blobHash.Sum(nil)), nil
 }
 
 func messengerAttachmentLimit(limits extensions.ChannelLimits, kind string) int64 {
@@ -274,6 +330,17 @@ func (s *extensionMessengerSender) RequestQuestion(ctx context.Context, params a
 }
 
 func (s *extensionMessengerSender) SendSessionUpdate(sessionID string, update interface{}) error {
+	reasoning := false
+	switch chunk := update.(type) {
+	case acp.MessageChunkUpdate:
+		reasoning = chunk.Content.Type == acp.ContentTypeReasoning
+	case *acp.MessageChunkUpdate:
+		reasoning = chunk != nil && chunk.Content.Type == acp.ContentTypeReasoning
+	}
+	if reasoning {
+		s.recordSessionUpdate(update)
+		return nil
+	}
 	if err := s.extensionChannelSender.SendSessionUpdate(sessionID, update); err != nil {
 		return err
 	}

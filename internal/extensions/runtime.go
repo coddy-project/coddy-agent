@@ -8,6 +8,7 @@ import (
 	"io"
 	"path/filepath"
 	"sync"
+	"time"
 
 	"github.com/tetratelabs/wazero"
 	"github.com/tetratelabs/wazero/api"
@@ -85,6 +86,7 @@ type Runtime struct {
 
 	// loadMu serializes loading a backend; mu guards guests and closed.
 	loadMu sync.Mutex
+	loads  sync.WaitGroup
 	mu     sync.Mutex
 	guests map[string]*guest
 	closed bool
@@ -131,10 +133,26 @@ func (r *Runtime) Close(ctx context.Context) error {
 	// A guest closes by itself once its calls in flight return, which a
 	// running service may hold up to its restart: closing a runtime under a
 	// live call would end that call with an error.
-	for _, g := range guests {
-		go g.closeWhenIdle()
+	done := make(chan error, 1)
+	go func() { //nolint:gosec // G118: cache teardown outlives the caller's request.
+		r.loads.Wait()
+		var retired sync.WaitGroup
+		for _, g := range guests {
+			retired.Add(1)
+			go func() {
+				defer retired.Done()
+				g.closeWhenIdle()
+			}()
+		}
+		retired.Wait()
+		done <- r.cache.Close(context.Background())
+	}()
+	select {
+	case err := <-done:
+		return err
+	case <-ctx.Done():
+		return ctx.Err()
 	}
-	return r.cache.Close(ctx)
 }
 
 func (r *Runtime) Invoke(ctx context.Context, entry Entry, operation string, payload any, host Host) (json.RawMessage, error) {
@@ -359,17 +377,6 @@ func (c *wasmCall) invokeGuest(ctx context.Context, module api.Module, request [
 	if module == nil || module.ExportedFunction("coddy_invoke") == nil {
 		return nil, errors.New("WASM module must export coddy_invoke")
 	}
-	cancelWatch := make(chan struct{})
-	go func() {
-		select {
-		case <-ctx.Done():
-			if cancel := module.ExportedFunction("coddy_cancel"); cancel != nil {
-				_, _ = cancel.Call(context.WithoutCancel(ctx))
-			}
-		case <-cancelWatch:
-		}
-	}()
-	defer close(cancelWatch)
 	ptr, err := writeWASM(ctx, module, request)
 	if err != nil {
 		return nil, err
@@ -378,7 +385,13 @@ func (c *wasmCall) invokeGuest(ctx context.Context, module api.Module, request [
 	if err != nil {
 		return nil, err
 	}
-	return readWASM(module, packed)
+	response, readErr := readWASM(module, packed)
+	if free := module.ExportedFunction("coddy_free"); free != nil {
+		freeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		_, _ = free.Call(freeCtx, uint64(uint32(packed))) //nolint:gosec // G115: the ABI packs the pointer into the low 32 bits.
+		cancel()
+	}
+	return response, readErr
 }
 
 func (c *wasmCall) hostCall(ctx context.Context, module api.Module, ptr, size uint32) uint64 {

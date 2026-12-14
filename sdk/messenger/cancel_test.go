@@ -44,4 +44,5 @@ func TestCancelInterruptsDispatch(t *testing.T) {
 	if !strings.Contains(response.Error.Message, context.Canceled.Error()) {
 		t.Fatalf("response %s", data)
 	}
+	Free(uint32(packed))
 }

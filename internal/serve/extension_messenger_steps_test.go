@@ -115,7 +115,7 @@ func TestMessengerStreamDeliversTextOnceAndReasoningExplicitly(t *testing.T) {
 	if got := sender.remaining(); got != "" {
 		t.Fatalf("remaining text %q duplicates the stream", got)
 	}
-	if got := sender.streams["msg-2"].sent.String(); got != "think" {
+	if got := sender.streams["msg-2|reasoning"].sent.String(); got != "think" {
 		t.Fatalf("reasoning stream %q", got)
 	}
 }
@@ -191,6 +191,9 @@ func TestMessengerMirrorAssignsTurnIDToSteps(t *testing.T) {
 	if sender.delivery.TurnID == "" || platform.calls[0].payload.(channel.StepRequest).TurnID == "" {
 		t.Fatalf("mirror delivery %+v, step %+v", sender.delivery, platform.calls[0].payload)
 	}
+	conversation.mirrorClosed.Store(true)
+	_, closedRelease := mirror.MirrorTurn(sessionID, commandNoopSender{})
+	closedRelease()
 }
 
 func TestMessengerStreamUsesStableIDWhenMessageIDEmpty(t *testing.T) {
@@ -203,7 +206,7 @@ func TestMessengerStreamUsesStableIDWhenMessageIDEmpty(t *testing.T) {
 	if got := platform.count(channel.OpSend); got != 1 {
 		t.Fatalf("%d sends, want 1", got)
 	}
-	if sender.streams[""] != nil || sender.streams["turn"] == nil {
+	if sender.streams[""] != nil || sender.streams["turn|markdown"] == nil {
 		t.Fatalf("stream states %+v", sender.streams)
 	}
 	if got := sender.remaining(); got != "" {
@@ -225,5 +228,23 @@ func TestMessengerStreamFailedDeliveryRemainsPending(t *testing.T) {
 	}
 	if got := sender.remaining(); got != "do not lose me" {
 		t.Fatalf("remaining text %q, want the unpublished answer", got)
+	}
+	firstKey := platform.calls[0].payload.(channel.SendRequest).Key
+	platform.answer = nil
+	if err := sender.flushStream(context.Background(), "", "markdown"); err != nil {
+		t.Fatal(err)
+	}
+	lastKey := platform.calls[len(platform.calls)-1].payload.(channel.SendRequest).Key
+	if firstKey != lastKey {
+		t.Fatalf("retry key %q != original %q", lastKey, firstKey)
+	}
+}
+
+func TestLegacyChannelSenderKeepsReasoningOutOfAnswer(t *testing.T) {
+	sender := &extensionChannelSender{}
+	_ = sender.SendSessionUpdate("sess", acp.MessageChunkUpdate{SessionUpdate: acp.UpdateTypeAgentMessageChunk, MessageID: "reason", Content: acp.ContentBlock{Type: acp.ContentTypeReasoning, Text: "think"}})
+	_ = sender.SendSessionUpdate("sess", acp.MessageChunkUpdate{SessionUpdate: acp.UpdateTypeAgentMessageChunk, MessageID: "answer", Content: acp.ContentBlock{Type: acp.ContentTypeText, Text: "answer"}})
+	if got := sender.String(); got != "answer" {
+		t.Fatalf("legacy answer %q", got)
 	}
 }

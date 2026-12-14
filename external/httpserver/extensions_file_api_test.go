@@ -103,6 +103,9 @@ func TestSignedChannelWebhookAndBlobPublication(t *testing.T) {
 	if recorder.Code != 200 || recorder.Body.String() != "hello" {
 		t.Fatalf("publication: %d %q", recorder.Code, recorder.Body.String())
 	}
+	if recorder.Header().Get("Content-Disposition") != "attachment" || recorder.Header().Get("Content-Security-Policy") == "" {
+		t.Fatalf("publication headers: %+v", recorder.Header())
+	}
 }
 
 func TestExtensionHTTPBodyUsesBlobAndRefusesOversize(t *testing.T) {
@@ -162,5 +165,27 @@ func TestExtensionAPIResultStreamsBodyHandle(t *testing.T) {
 	var decoded map[string]any
 	if err := json.Unmarshal(recorder.Body.Bytes(), &decoded); err == nil {
 		t.Fatalf("binary body unexpectedly parsed as JSON: %+v", decoded)
+	}
+}
+
+func TestExtensionRequestHeadersExcludeHostCredentials(t *testing.T) {
+	headers := http.Header{
+		"Authorization": {"secret"}, "Cookie": {"session=secret"},
+		"X-Viber-Content-Signature": {"signature"}, "Content-Type": {"application/json"},
+		"X-Request-Id": {"request-1"}, "Content-Encoding": {"gzip"},
+	}
+	got := extensionRequestHeaders(headers)
+	if got.Get("Authorization") != "" || got.Get("Cookie") != "" || got.Get("X-Viber-Content-Signature") != "" {
+		t.Fatalf("credential headers forwarded: %+v", got)
+	}
+	if got.Get("Content-Type") != "application/json" || got.Get("X-Request-Id") != "request-1" || got.Get("Content-Encoding") != "gzip" {
+		t.Fatalf("content headers lost: %+v", got)
+	}
+}
+
+func TestExtensionHTTPBodyV2KeepsInlineLimit(t *testing.T) {
+	request := httptest.NewRequest(http.MethodPost, "/coddy/extensions/demo/api/upload", bytes.NewReader(bytes.Repeat([]byte("x"), int(inlineExtensionAPIBody)+1)))
+	if _, err := readExtensionHTTPBodyForAPI(httptest.NewRecorder(), request, t.TempDir(), "demo", 2); !errors.Is(err, errExtensionAPIBodyTooLarge) {
+		t.Fatalf("v2 oversize body: %v", err)
 	}
 }

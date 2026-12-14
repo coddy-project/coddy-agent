@@ -32,8 +32,9 @@ type Outbox struct {
 	ttl  time.Duration
 	now  func() time.Time
 
-	mu      sync.Mutex
-	entries []OutboxEntry
+	mu         sync.Mutex
+	entries    []OutboxEntry
+	mediaTrash []string
 }
 
 // OutboxEntry is one answer the platform has not taken yet.
@@ -46,6 +47,7 @@ type OutboxEntry struct {
 	ReplyTo      string            `json:"reply_to,omitempty"`
 	First        bool              `json:"first,omitempty"`
 	Last         bool              `json:"last,omitempty"`
+	NeedsSplit   bool              `json:"needs_split,omitempty"`
 	Attachment   *OutboxAttachment `json:"attachment,omitempty"`
 	StepRequest  *StepRequest      `json:"step_request,omitempty"`
 	CreatedAt    time.Time         `json:"created_at"`
@@ -86,11 +88,12 @@ func OpenOutbox(path string) (*Outbox, error) {
 }
 
 type OutboxAttachment struct {
-	Name string `json:"name"`
-	MIME string `json:"mime,omitempty"`
-	Kind string `json:"kind,omitempty"`
-	Size int64  `json:"size"`
-	Path string `json:"path"`
+	Name    string `json:"name"`
+	MIME    string `json:"mime,omitempty"`
+	Kind    string `json:"kind,omitempty"`
+	Size    int64  `json:"size"`
+	Caption string `json:"caption,omitempty"`
+	Path    string `json:"path"`
 }
 
 // ParkAttachment snapshots a host file beside the outbox before parking its
@@ -161,15 +164,15 @@ func (o *Outbox) Park(entry OutboxEntry) error {
 	if entry.CreatedAt.IsZero() {
 		entry.CreatedAt = o.now()
 	}
-	entry.Attempts = 0
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	o.expireLocked()
 	for index, held := range o.entries {
 		if held.Conversation == entry.Conversation && held.Key == entry.Key {
 			if held.StepRequest != nil && entry.StepRequest != nil && held.StepRequest.Step.Seq >= entry.StepRequest.Step.Seq {
-				return nil
+				return o.saveLocked()
 			}
+			entry.Attempts = held.Attempts
 			o.entries[index] = entry
 			return o.saveLocked()
 		}
@@ -178,6 +181,7 @@ func (o *Outbox) Park(entry OutboxEntry) error {
 		o.removeMediaLocked(o.entries[0])
 		o.entries = o.entries[1:]
 	}
+	entry.Attempts = 0
 	o.entries = append(o.entries, entry)
 	return o.saveLocked()
 }
@@ -204,6 +208,60 @@ func (o *Outbox) PendingAll() []OutboxEntry {
 	defer o.mu.Unlock()
 	o.expireLocked()
 	return append([]OutboxEntry(nil), o.entries...)
+}
+
+func (o *Outbox) Has(conversation, key string) bool {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.expireLocked()
+	for _, entry := range o.entries {
+		if entry.Conversation == conversation && entry.Key == key {
+			return true
+		}
+	}
+	return false
+}
+
+func (o *Outbox) Resplit(entry OutboxEntry, pieces []string) error {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	for index, held := range o.entries {
+		if held.Conversation != entry.Conversation || held.Key != entry.Key || !held.NeedsSplit {
+			continue
+		}
+		replacement := make([]OutboxEntry, 0, len(pieces))
+		for pieceIndex, text := range pieces {
+			part := held
+			part.Text = text
+			part.NeedsSplit = false
+			part.First = pieceIndex == 0
+			part.Last = pieceIndex == len(pieces)-1
+			if pieceIndex > 0 {
+				part.Key = fmt.Sprintf("%s:%d", held.Key, pieceIndex+1)
+			}
+			replacement = append(replacement, part)
+		}
+		o.entries = append(o.entries[:index], append(replacement, o.entries[index+1:]...)...)
+		for len(o.entries) > o.max {
+			o.removeMediaLocked(o.entries[0])
+			o.entries = o.entries[1:]
+		}
+		return o.saveLocked()
+	}
+	return nil
+}
+
+func (o *Outbox) SetStepMessageKey(entry OutboxEntry, messageKey string) error {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	for index, held := range o.entries {
+		if held.Conversation == entry.Conversation && held.Key == entry.Key && held.StepRequest != nil {
+			held.StepRequest.MessageKey = messageKey
+			o.entries[index] = held
+			return o.saveLocked()
+		}
+	}
+	return nil
 }
 
 // Sent removes an entry the platform took.
@@ -252,8 +310,15 @@ func (o *Outbox) dropLocked(entry OutboxEntry) error {
 
 func (o *Outbox) removeMediaLocked(entry OutboxEntry) {
 	if path, ok := o.AttachmentPath(entry); ok {
+		o.mediaTrash = append(o.mediaTrash, path)
+	}
+}
+
+func (o *Outbox) commitMediaTrashLocked() {
+	for _, path := range o.mediaTrash {
 		_ = os.Remove(path)
 	}
+	o.mediaTrash = nil
 }
 
 // expireLocked drops what outlived its time.
@@ -275,10 +340,11 @@ func (o *Outbox) expireLocked() {
 func (o *Outbox) saveLocked() error {
 	if len(o.entries) == 0 {
 		err := os.Remove(o.path)
-		if errors.Is(err, os.ErrNotExist) {
-			return nil
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
 		}
-		return err
+		o.commitMediaTrashLocked()
+		return nil
 	}
 	data, err := json.Marshal(o.entries)
 	if err != nil {
@@ -295,5 +361,6 @@ func (o *Outbox) saveLocked() error {
 		_ = os.Remove(temp)
 		return err
 	}
+	o.commitMediaTrashLocked()
 	return nil
 }

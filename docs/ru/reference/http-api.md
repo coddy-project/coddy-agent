@@ -15,7 +15,7 @@ HTTP-интерфейс входит в бинарник, только если 
 их интерфейсе живут в браузере; значения сохраняются в config.yaml. Это обычная
 читаемая конфигурация, не больше 128 полей на расширение и 256 КиБ всего.
 
-[Руководство по JavaScript-расширениям](../features/extensions.md) описывает содержимое пакетов и риск включения кода интерфейса. Все маршруты используют обычную политику аутентификации API:
+[Руководство по JavaScript-расширениям](../features/extensions.md) описывает содержимое пакетов и риск включения кода интерфейса. Все маршруты используют обычную политику аутентификации API. Исключения описаны ниже. Это публичные маршруты webhook с отдельной проверкой и маршруты доступа к blob по токену с ограниченным сроком действия:
 
 | Метод и маршрут | Поведение |
 | --- | --- |
@@ -24,15 +24,15 @@ HTTP-интерфейс входит в бинарник, только если 
 | `PUT /coddy/extensions/{id}` | JSON `{sha256, enabled, accept_risk}`. Для включения нужен `accept_risk: true`; `409`, если хеш пакета изменился. Возвращает текущее состояние расширения. |
 | `DELETE /coddy/extensions/{id}` | Удаляет пакет, `204`. Перезагрузите затронутые браузеры, чтобы выгрузить уже выполненный код. |
 | `GET /coddy/extensions/{id}/assets/{file}?sha256=...` | Байты из конкретного включённого пакета: загружаются как вложения с `no-store` и изолирующей CSP; `409` для выключенного или изменённого пакета. В SDK это `assets.text()` и `assets.bytes()`; второй метод можно передать прямо в `WebAssembly.instantiate`. |
-| `GET /coddy/modes` | `{items: [{id, base, label, description, color, source}]}` со встроенными режимами и всеми включёнными режимами расширений v2. |
+| `GET /coddy/modes` | `{items: [{id, base, label, description, color, source}]}` со встроенными режимами и всеми включёнными режимами расширений v2/v3. |
 | `GET /coddy/extensions-events` | SSE-поток `extension_backend_event` с `{type, session_id, data}` для подписок backend, событий сессии, хода, шага, инструментов и вопросов, revisions `message.updated` и `file.edit_proposed` / `file.edit_applied`. Патчи assistant используют `message_patch` в потоке хода с `{messageId, revision, patches}`. |
 | `POST /coddy/extensions/{id}/tools/call` | Вызывает разрешённый инструмент с `{sha256, session_id, name, arguments}` через обычный путь исполнения и разрешений. |
 | `POST /coddy/extensions/{id}/questions/ask` | Публикует вопрос и ждёт ответ или тайм-аут. Тело: `{sha256, session_id, payload: {questions, timeout_ms?}}`. |
 | `POST /coddy/extensions/{id}/questions/answer` | Отвечает на вопрос этого расширения с `{sha256, session_id, request_id, payload: {answers}}`. |
 | `POST /coddy/sessions/{id}/messages/append` | Добавляет сообщение user или assistant с `{extension, sha256, role, content}`, не меняя прежнюю историю. |
-| `ANY /coddy/extensions/{id}/api/{path}?sha256=...` | Вызывает backend WASM v2/v3 включённого пакета с точным хешем через `http.request`; тело запроса не больше 128 МиБ, большие тела передаются как `body_handle`. Модуль задаёт ответ в base64, JSON или `body_handle` и статус в пределах 2xx или 4xx-5xx (3xx или значение вне диапазона превращается в `502`); в ответ Coddy попадают только заголовки содержимого (`Content-Type`, `Content-Language`, `Content-Disposition`), а cookies, перенаправления и запросы аутентификации отбрасываются. Это машинный API, а не same-origin document surface: каждый ответ получает `Content-Disposition: attachment`, `X-Content-Type-Options: nosniff` и sandbox CSP, но programmatic clients по-прежнему читают тело обычным образом. `409` - пакет выключен или изменён, `502` - неверный ответ backend. |
-| `POST /coddy/channels/{id}/{channel}/webhook` | Публичный callback мессенджера API 3. Хост проверяет `hmac-sha256` или `jwt-hs256` объявленным в манифесте секретом до вызова backend. Тело до 128 МиБ, большие тела как `body_handle`; `401` - неверная подпись или токен, `404` - неизвестный канал. |
-| `GET /coddy/extensions/{id}/blobs/{token}` | Отдаёт файл кратковременной capability, созданной `blob.publish`. Учётные данные аккаунта не нужны: случайный токен сам является capability, его срок действия проверяется. |
+| `ANY /coddy/extensions/{id}/api/{path}?sha256=...` | Вызывает backend WASM v2/v3 включённого пакета с точным хешем через `http.request`; API 2 сохраняет лимит 2 МиБ для inline base64, API 3 принимает до 128 МиБ и передаёт большие тела как `body_handle`. Модуль задаёт ответ в base64, JSON или `body_handle` и статус в пределах 2xx или 4xx-5xx (3xx или значение вне диапазона превращается в `502`); в ответ Coddy попадают только заголовки содержимого (`Content-Type`, `Content-Language`, `Content-Disposition`), а cookies, перенаправления и запросы аутентификации отбрасываются. Это машинный API, а не same-origin document surface: каждый ответ получает `Content-Disposition: attachment`, `X-Content-Type-Options: nosniff` и sandbox CSP, но programmatic clients по-прежнему читают тело обычным образом. `409` - пакет выключен или изменён, `502` - неверный ответ backend. |
+| `POST /coddy/channels/{id}/{channel}/webhook` | Публичный callback мессенджера API 3. Хост проверяет `hmac-sha256` или `jwt-hs256` объявленным в манифесте секретом до вызова backend. Тело до 2 МиБ передаётся как inline base64 после проверки; `401` - неверная подпись или токен, `404` - неизвестный канал, `503` - не задан секрет или audience webhook. |
+| `GET /coddy/extensions/{id}/blobs/{token}` | Отдаёт файл кратковременной capability, созданной `blob.publish`. Учётные данные аккаунта не нужны. Случайный токен сам предоставляет доступ, который закрывается по истечении срока действия токена. Содержимое скачивается как вложение с изолирующей CSP. |
 | `POST /coddy/extensions/{id}/fetch` | `application/json` `{sha256, url, method?, headers?, body?}` с необязательным `body` в base64. Выполняет HTTP(S)-запрос с сервера для включённого пакета с точно совпадающим хешем, в том числе к локальным адресам и частной сети; возвращает `200` с ответом целевого сервиса `{status, status_text, headers, body}` (байты в base64, массивы заголовков), включая HTTP-ошибки и перенаправления. Учётные данные и cookies автоматически не передаются, переходов по перенаправлениям нет. Ограничения: 6 МиБ JSON, 4 МиБ тела запроса, 8 МиБ тела ответа, 32/64 КиБ заголовков запроса/ответа, 30 секунд. `400` - неверный запрос или запрещённые заголовки, `409` - недоступный пакет или отменённый вызов, `413` - слишком большой запрос, `415` - неверный тип содержимого, `502` - ошибка целевого сервиса, чтения или размера ответа, `504` - тайм-аут. |
 | `POST /coddy/extensions/{id}/events` | `application/json` `{sha256, type, data}` - одно событие приложения для включённого пакета с точно совпадающим хешем. `type` соответствует `^[a-z][a-z0-9-]{0,63}$`, `data` - одно значение JSON. Публикует `event: extension_event` на `GET /coddy/events` (`{object: coddy.extension_event, extension, type, data}`) для обработчиков хуков и моста IDE, чтобы они могли ответить; SDK доставляет событие и обработчикам `ext.<id>.<type>`. `204`; `400` - неверный запрос, `409` - недоступный пакет. |
 | `POST /coddy/extensions/{id}/request` | `application/json` `{sha256, type, data?, timeout_ms?}` - один запрос приложения для включённого пакета с точно совпадающим хешем; ждёт ответа (по умолчанию 30 с, не больше 60 с). Публикует `event: extension_request` на `GET /coddy/events` (`{object: coddy.extension_request, extension, request_id, nonce, type, data}`); кто обрабатывает запрос, отвечает через `POST /coddy/extensions/{id}/requests/{requestId}`. `200` `{request_id, answered: true, data}` или `{request_id, answered: false}` по истечении тайм-аута. `400` - неверный запрос, `409` - недоступный пакет. |
@@ -64,7 +64,7 @@ HTTP-интерфейс входит в бинарник, только если 
 - переменная окружения `CODDY_HTTP_TOKEN`.
 
 Когда токен настроен, каждый маршрут `/v1/*` и `/coddy/*` требует
-`Authorization: Bearer <token>`, а без него возвращает `401` с вызовом `WWW-Authenticate: Bearer`.
+`Authorization: Bearer <token>`, а без него возвращает `401` с вызовом `WWW-Authenticate: Bearer`, кроме подписанного webhook канала и ссылок на blob с ограниченным сроком действия.
 Оболочка SPA и статические файлы остаются публичными, чтобы клиент мог загрузиться и запросить
 токен; `/docs` и `/openapi.*` защищены, если не задано `httpserver.public_docs: true`. Токен
 никогда не возвращается в `GET /coddy/config` (он скрыт, DTO сообщает только `auth_configured`). Токены,
@@ -844,4 +844,4 @@ PATCH `/coddy/sessions/{id}` принимает `selectedServiceTier`.
 Проверка версии настроек не даёт устаревшим метаданным профиля заменить более новый выбор.
 Начатый ход сохраняет свой режим до завершения.
 
-<!-- docsgen:source sha256=0f42afb63dbbb883 -->
+<!-- docsgen:source sha256=eb7b700009e07026 -->

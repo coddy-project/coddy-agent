@@ -45,11 +45,11 @@ Declare packages in `config.yaml`:
 ```yaml
 extensions:
   packages:
-    - path: ../build/messenger-extensions/max.zip
-    - path: ../build/messenger-extensions/yandex.zip
-    - path: ../build/messenger-extensions/viber.zip
-    - path: ../build/messenger-extensions/bitrix24.zip
-    - path: ../build/messenger-extensions/command-example.zip
+    - path: ../coddy-extentions/build/messenger-extensions/max.zip
+    - path: ../coddy-extentions/build/messenger-extensions/yandex.zip
+    - path: ../coddy-extentions/build/messenger-extensions/viber.zip
+    - path: ../coddy-extentions/build/messenger-extensions/bitrix24.zip
+    - path: ../coddy-extentions/build/messenger-extensions/command-example.zip
 ```
 
 Paths are relative to the configuration file. Packages are enabled by default;
@@ -100,13 +100,13 @@ With `features.steps`, `channel.step` carries normalized tool-call states. `tool
 
 With `features.stream`, intermediate assistant text is buffered by `MessageID` and sent after a tool boundary, 700 ms of quiet or the end of the turn. `features.reasoning` additionally allows reasoning chunks with the `reasoning` format. The final answer contains only text not already delivered. The MAX package implements in-place step cards, paged details, a 12-card turn budget and explicit reasoning markers.
 
-Follow-up work is tracked in [#840](https://github.com/coddy-project/coddy-agent/issues/840) (access policies), [#843](https://github.com/coddy-project/coddy-agent/issues/843) (per-chat presentation controls), [#841](https://github.com/coddy-project/coddy-agent/issues/841) (session rebinding) and [#842](https://github.com/coddy-project/coddy-agent/issues/842) (scheduler and background notices).
+Follow-up work for scheduler and background notices is tracked in [#842](https://github.com/coddy-project/coddy-agent/issues/842).
 
 ## Commands and session rebinding
 
 With `features.commands` and the `channels.commands` scope, `channel.command` runs `/clear`, `/resume`, `/context`, `/model`, `/mcp`, `/goal`, settings commands and `contributes.commands` through the shared session manager. `kind:"options"` describes a menu with the command `name` and option ids; the adapter returns the selection through another `channel.command`. Ordinary answers use the shared outbox.
 
-`/clear` creates a new session without deleting the old one. `/resume` binds the conversation to an existing session without moving history. The mapping persists in `channel-<channel>-sessions.json`, and switching is refused during an active turn. `/model`, `/mcp`, `/resume` and `/clear` require an administrator from the host-side `extensions.channels` policy; chat access and per-group absolute workspaces are configured there as well.
+`/clear` creates a new session without deleting the old one. `/resume` binds the conversation to one of its previously bound sessions without moving history or exposing sessions of other chats and surfaces. The mapping persists in `channel-<channel>-sessions.json`, and switching is refused during an active turn. `/model`, `/mcp`, `/resume` and `/clear` require an administrator from the host-side `extensions.channels` policy; chat access and per-group absolute workspaces are configured there as well.
 
 Custom commands use `contributes.commands`: `message` answers locally, `prompt` uses the normal session turn and `mode` changes the session mode. MAX renders model and resume choices as inline buttons.
 
@@ -118,8 +118,7 @@ guest. `GET /coddy/extensions/<id>/blobs/<token>` serves a short-lived public
 blob capability from `blob.publish`; the token expires, and the file remains
 available to the platform until then. Viber uses this for URL attachments.
 
-The extension HTTP API accepts bodies up to 128 MiB, with large bodies passed
-as blob handles. `json_body` substitutes declared secrets in a JSON template.
+The extension HTTP API accepts inline base64 bodies up to 2 MiB on API 2 and up to 128 MiB on API 3, with large v3 bodies passed as blob handles. Webhook bodies are capped at 2 MiB. `json_body` substitutes declared secrets with JSON-aware escaping in a JSON template.
 `json_blob` streams a blob into one quoted `${BLOB_BASE64}` marker without
 holding the file in guest memory. `crypto.hmac` signs with a declared
 environment secret without exposing it.
@@ -144,7 +143,8 @@ dispatcher. See [Running Coddy as a daemon](../operate/serve.md).
 
 Use `sdk/messenger`. Implement `Serve` and `Send`; add `SendFile`, `Webhook`,
 `Health`, `Edit`, `Typing`, `Ask` or `Measure` only when the platform supports
-them. The SDK has no platform endpoints. A new adapter needs no Coddy core
+them. Card support needs `features.cards: true` together with
+`permissions_surface: true` or `questions_surface: true` in the manifest. The SDK has no platform endpoints. A new adapter needs no Coddy core
 change: put it beside a v3 manifest and build it with the same command as the
 examples. The package contracts and tests in the companion
 [`messenger-extensions`](https://github.com/coddy-project/coddy-extentions/tree/main/messenger-extensions)

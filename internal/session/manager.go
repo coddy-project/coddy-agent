@@ -1778,6 +1778,7 @@ func (m *Manager) beginTurn(ctx context.Context, sessionID string, state *State,
 	// Before the lock, not after: a turn queued behind another one is already
 	// active as far as a client watching the session is concerned.
 	clearActive := m.markTurnActive(sessionID)
+	state.markTurnMessageStart()
 	// The turn's clock starts where the registry says the session became busy,
 	// so the progress the loop reports and the turn_started event agree.
 	turnStartedAt, _ := m.TurnStartedAt(sessionID)
@@ -2057,8 +2058,8 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 	if err != nil {
 		return nil, err
 	}
-	defer m.recordInterruptedTurn(state)
 	defer finish()
+	defer m.recordInterruptedTurn(state)
 
 	if operatorTurn {
 		if opts != nil && opts.ImageGeneration {
@@ -2418,15 +2419,20 @@ func (m *Manager) sendConfigOptionUpdate(sessionID string, state *State) {
 
 func (m *Manager) HandleSessionCancel(params acp.SessionCancelParams) {
 	state := m.getSession(params.SessionID)
-	localActive := m.SessionTurnActiveInProcess(params.SessionID)
+	localActive := false
+	if state != nil {
+		m.activeTurnMu.Lock()
+		if m.activeTurns[params.SessionID] > 0 {
+			localActive = true
+			state.cancelUserTurn()
+		}
+		m.activeTurnMu.Unlock()
+	}
 	active := localActive || state != nil && TurnLockHeld(state.GetPersistedSessionDir())
-	if active {
+	if active || state == nil {
 		_ = m.WriteCrossProcessCancelRequest(params.SessionID)
 	}
-	if state != nil {
-		if localActive {
-			state.SetUserCancelledTurn()
-		}
+	if state != nil && !localActive {
 		state.Cancel()
 	}
 	m.log.Info("session cancelled", "id", params.SessionID, "active", active)

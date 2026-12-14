@@ -35,11 +35,11 @@ PYTHON=python messenger-extensions/build.sh
 ```yaml
 extensions:
   packages:
-    - path: ../build/messenger-extensions/max.zip
-    - path: ../build/messenger-extensions/yandex.zip
-    - path: ../build/messenger-extensions/viber.zip
-    - path: ../build/messenger-extensions/bitrix24.zip
-    - path: ../build/messenger-extensions/command-example.zip
+    - path: ../coddy-extentions/build/messenger-extensions/max.zip
+    - path: ../coddy-extentions/build/messenger-extensions/yandex.zip
+    - path: ../coddy-extentions/build/messenger-extensions/viber.zip
+    - path: ../coddy-extentions/build/messenger-extensions/bitrix24.zip
+    - path: ../coddy-extentions/build/messenger-extensions/command-example.zip
 ```
 
 Пути относительные к файлу конфигурации. Пакеты включены по умолчанию; `enabled: false` устанавливает выключенный пакет. Существующий другой digest никогда не заменяется автоматически. После изменения списка перезапустите `coddy serve`. Агент может создать пакет и зарегистрировать его обычной транзакцией конфигурации, которая одобряет только точный установленный digest. Тот же список редактируется в **"Настройки → Расширения"**, рядом с каталогом установленных пакетов:
@@ -63,13 +63,13 @@ extensions:
 
 При `features.stream` промежуточный текст ассистента накапливается по `MessageID` и отправляется после границы вызова, 700 мс тишины или конца хода. `features.reasoning` дополнительно пропускает блоки reasoning с форматом `reasoning`. Финальный ответ содержит только текст, который ещё не был доставлен. Пакет MAX реализует карточки с правкой на месте, постраничные подробности, бюджет 12 карточек на ход и явные маркеры reasoning.
 
-Дальнейшая работа отслеживается в [#840](https://github.com/coddy-project/coddy-agent/issues/840) (политики доступа), [#843](https://github.com/coddy-project/coddy-agent/issues/843) (настройки показа по чатам), [#841](https://github.com/coddy-project/coddy-agent/issues/841) (перепривязка беседы) и [#842](https://github.com/coddy-project/coddy-agent/issues/842) (уведомления планировщика и фоновых задач).
+Дальнейшая работа над уведомлениями планировщика и фоновыми уведомлениями отслеживается в [#842](https://github.com/coddy-project/coddy-agent/issues/842).
 
 ## Команды и перепривязка беседы
 
 При `features.commands` и области `channels.commands` операция `channel.command` запускает `/clear`, `/resume`, `/context`, `/model`, `/mcp`, `/goal`, settings-команды и `contributes.commands` через общий менеджер сессий. `kind:"options"` описывает меню с именем команды `name` и идентификаторами вариантов; адаптер возвращает выбор через следующий `channel.command`. Обычные ответы используют общую очередь outbox.
 
-`/clear` создаёт новую сессию, не удаляя старую. `/resume` привязывает разговор к существующей сессии, не перенося историю. Отображение сохраняется в `channel-<channel>-sessions.json`, а переключение запрещено во время активного хода. `/model`, `/mcp`, `/resume` и `/clear` требуют администратора из политики `extensions.channels` на стороне хоста; там же настраиваются доступ к чатам и абсолютные рабочие папки групп.
+`/clear` создаёт новую сессию, не удаляя старую. `/resume` привязывает диалог к одной из ранее связанных с ним сессий. История не переносится. Сессии других чатов и интерфейсов остаются недоступными из этого диалога. Отображение сохраняется в `channel-<channel>-sessions.json`, а переключение запрещено во время активного хода. `/model`, `/mcp`, `/resume` и `/clear` требуют администратора из политики `extensions.channels` на стороне хоста; там же настраиваются доступ к чатам и абсолютные рабочие папки групп.
 
 Пользовательские команды задаются через `contributes.commands`: `message` отвечает локально, `prompt` запускает обычный ход, а `mode` меняет режим сессии. MAX рисует выбор модели и беседы inline-кнопками.
 
@@ -77,7 +77,7 @@ extensions:
 
 `webhook` объявляет общий алгоритм `hmac-sha256` или `jwt-hs256`, заголовок и секретную переменную. Хост проверяет запрос до вызова гостя. `GET /coddy/extensions/<id>/blobs/<token>` отдаёт кратковременную публичную ссылку на blob из `blob.publish`; срок действия токена ограничен, а файл остаётся доступным платформе в это время. Viber использует такие ссылки для вложений.
 
-HTTP API расширения принимает тела до 128 МиБ, большие тела передаются дескрипторами blob. `json_body` подставляет объявленные секреты в JSON-шаблон. `json_blob` вставляет blob в одну отмеченную `${BLOB_BASE64}` строку без размещения файла в памяти гостя. `crypto.hmac` подписывает данные объявленным секретом, не раскрывая его.
+HTTP API расширения принимает тела в формате inline base64 размером до 2 МиБ в API 2 и до 128 МиБ в API 3. Большие тела v3 передаются через дескрипторы blob. Тело webhook ограничено 2 МиБ. `json_body` подставляет значения объявленных секретов в JSON-шаблон и экранирует их по правилам JSON. `json_blob` вставляет blob в одну отмеченную `${BLOB_BASE64}` строку без размещения файла в памяти гостя. `crypto.hmac` подписывает данные объявленным секретом, не раскрывая его.
 
 ## Запуск в фоне
 
@@ -94,6 +94,6 @@ coddy serve stop
 
 ## Как реализовать другой мессенджер
 
-Используйте `sdk/messenger`. Реализуйте `Serve` и `Send`; добавьте `SendFile`, `Webhook`, `Health`, `Edit`, `Typing`, `Ask` или `Measure` только если платформа их поддерживает. В SDK нет эндпоинтов платформ. Новый адаптер не требует изменений ядра: поместите его рядом с манифестом v3 и соберите той же командой, что и примеры. Контракты и тесты в сопутствующем репозитории [`messenger-extensions`](https://github.com/coddy-project/coddy-extentions/tree/main/messenger-extensions) показывают polling, подписанные callbacks, обновление токена, multipart-загрузку, JSON-бlobs, идемпотентность и скачивание файлов.
+Используйте `sdk/messenger`. Реализуйте `Serve` и `Send`; добавьте `SendFile`, `Webhook`, `Health`, `Edit`, `Typing`, `Ask` или `Measure` только если платформа их поддерживает. Для карточек включите в манифесте `features.cards: true` вместе с `permissions_surface: true` или `questions_surface: true`. В SDK нет эндпоинтов платформ. Новый адаптер не требует изменений ядра: поместите его рядом с манифестом v3 и соберите той же командой, что и примеры. Контракты и тесты в сопутствующем репозитории [`messenger-extensions`](https://github.com/coddy-project/coddy-extentions/tree/main/messenger-extensions) показывают polling, подписанные callbacks, обновление токена, multipart-загрузку, JSON-blob, идемпотентность и скачивание файлов.
 
-<!-- docsgen:source sha256=0eceb02d50171d11 -->
+<!-- docsgen:source sha256=165edafeeb25d85e -->

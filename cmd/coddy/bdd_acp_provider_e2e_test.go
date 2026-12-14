@@ -898,8 +898,12 @@ func (s *acpE2EState) nextPromptCarriedInterruption(text string) error {
 		return fmt.Errorf("prompts %d on sessions %v; want two on one", len(texts), sessions)
 	}
 	interrupted, answered := false, false
+	const instruction = "The person interrupted the preceding request and does not want it continued. Answer the next thing the person says; do not resume the interrupted request on your own."
 	for _, block := range texts[1] {
-		interrupted = interrupted || strings.Contains(block, "The person interrupted the preceding request")
+		if strings.Contains(block, "long job") {
+			return fmt.Errorf("the interrupted prompt leaked into the next request: %q", texts[1])
+		}
+		interrupted = interrupted || strings.Contains(block, instruction)
 		answered = answered || block == text || strings.HasSuffix(block, "\n"+text)
 	}
 	if !interrupted || !answered {

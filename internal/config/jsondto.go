@@ -873,11 +873,11 @@ func ConfigToJSONDTO(c *Config) *ConfigJSON {
 // JSONDTOToConfig maps JSON DTO into a new Config (Paths must be set by caller before validate).
 func JSONDTOToConfig(j *ConfigJSON, paths Paths) *Config {
 	cfg := &Config{Paths: paths}
-	cfg.Extensions.Packages = cloneExtensionPackages(j.Extensions.Packages)
-	cfg.Extensions.Channels = cloneExtensionChannels(j.Extensions.Channels)
 	if j == nil {
 		return cfg
 	}
+	cfg.Extensions.Packages = cloneExtensionPackages(j.Extensions.Packages)
+	cfg.Extensions.Channels = cloneExtensionChannels(j.Extensions.Channels)
 	cfg.ExtensionValues = cloneExtensionValues(j.ExtensionValues)
 	for _, p := range j.Providers {
 		pc := ProviderConfig(p)

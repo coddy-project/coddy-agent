@@ -18,8 +18,9 @@ type ChannelHostBroker struct {
 }
 
 type channelHostRegistration struct {
-	id   uint64
-	host Host
+	id    uint64
+	owner string
+	host  Host
 }
 
 var channelHostBrokers sync.Map
@@ -38,7 +39,8 @@ func RegisterChannelHost(home, channel string, host Host) (unregister func()) {
 	broker.mu.Lock()
 	broker.next++
 	id := broker.next
-	broker.hosts[channel] = channelHostRegistration{id: id, host: host}
+	owner, _, _ := strings.Cut(channel, "/")
+	broker.hosts[channel] = channelHostRegistration{id: id, owner: owner, host: host}
 	broker.mu.Unlock()
 	var once sync.Once
 	return func() {
@@ -60,8 +62,12 @@ func (b *ChannelHostBroker) Call(ctx context.Context, request HostRequest) (json
 		return nil, &HostCallError{Code: "invalid_request", Message: "channel host call needs a channel"}
 	}
 	b.mu.RLock()
-	host := b.hosts[target.Channel].host
+	registration := b.hosts[target.Channel]
+	host := registration.host
 	b.mu.RUnlock()
+	if host != nil && registration.owner != request.Extension {
+		return nil, &HostCallError{Code: "permission_denied", Message: "channel belongs to another extension"}
+	}
 	if host == nil {
 		return nil, &HostCallError{Code: "unavailable", Message: "channel service is not running"}
 	}

@@ -495,14 +495,14 @@ Persistent scalar values for UI extensions, keyed by extension id and field id. 
 
 ### `extensions`
 
-Operator-approved extension ZIP packages installed on startup. A package is installed or enabled only for the exact digest named by this configuration; an existing different digest is never replaced automatically.
+Operator-approved extension ZIP packages installed on startup. Coddy computes the approved digest from each configured ZIP path and compares it with an existing installation; an existing different digest is never replaced automatically.
 
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
 | `extensions.packages` | list of objects |  | Extension ZIP paths, relative to the configuration file or absolute. Each package is enabled by default; set enabled to false to install without enabling. |
 | `extensions.packages[].path` | string |  | Extension ZIP path. |
 | `extensions.packages[].enabled` | boolean or null |  | Whether the package is enabled after installation; omitted means true. |
-| `extensions.channels` | map of objects |  | Host-side access policies for extension messenger channels, keyed by extension/channel id. |
+| `extensions.channels` | map of objects |  | Host-side access policies for extension messenger channels, keyed by extension/channel id. Each policy supports admins, default_access and per-chat access, workspace and presentation overrides; presentation independently controls steps, narrative, cards and reasoning. |
 
 ### `metrics`
 

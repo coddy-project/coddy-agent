@@ -93,7 +93,9 @@ func (r *Runner) Ask(ctx context.Context, request AskRequest) (AskResult, error)
 	r.askMu.Unlock()
 	defer func() {
 		r.askMu.Lock()
-		delete(r.asks, request.AskID)
+		if r.asks[request.AskID] == pending {
+			delete(r.asks, request.AskID)
+		}
 		r.askMu.Unlock()
 	}()
 	if err := r.sender.call(ctx, request.Conversation, true, OpAsk, request, nil); err != nil {
@@ -130,31 +132,31 @@ func (r *Runner) AnswerAsk(answer AskAnswer) (bool, error) {
 	if answer.Text != "" && request.Kind == "question" && !request.Custom {
 		return false, &extensions.HostCallError{Code: "invalid_request", Message: "this question does not accept a custom answer"}
 	}
-	if answer.Text == "" {
-		choices := answer.Choices
-		if answer.Choice != "" {
-			choices = []string{answer.Choice}
-		}
-		if len(choices) == 0 {
-			return false, &extensions.HostCallError{Code: "invalid_request", Message: "an answer needs a choice or text"}
-		}
-		if len(choices) > 1 && !request.Multiple {
-			return false, &extensions.HostCallError{Code: "invalid_request", Message: "this card accepts only one choice"}
-		}
-		valid := map[string]bool{}
-		for _, option := range request.Options {
-			valid[option.ID] = true
-		}
-		for _, choice := range choices {
-			if !valid[choice] {
-				return false, &extensions.HostCallError{Code: "invalid_request", Message: "unknown choice"}
-			}
+	choices := answer.Choices
+	if answer.Choice != "" {
+		choices = []string{answer.Choice}
+	}
+	if answer.Text == "" && len(choices) == 0 {
+		return false, &extensions.HostCallError{Code: "invalid_request", Message: "an answer needs a choice or text"}
+	}
+	if len(choices) > 1 && !request.Multiple {
+		return false, &extensions.HostCallError{Code: "invalid_request", Message: "this card accepts only one choice"}
+	}
+	valid := map[string]bool{}
+	for _, option := range request.Options {
+		valid[option.ID] = true
+	}
+	for _, choice := range choices {
+		if !valid[choice] {
+			return false, &extensions.HostCallError{Code: "invalid_request", Message: "unknown choice"}
 		}
 	}
 	r.askMu.Lock()
-	if r.asks[answer.AskID] == pending {
-		delete(r.asks, answer.AskID)
+	if r.asks[answer.AskID] != pending {
+		r.askMu.Unlock()
+		return false, nil
 	}
+	delete(r.asks, answer.AskID)
 	r.askMu.Unlock()
 	select {
 	case pending.answer <- answer:

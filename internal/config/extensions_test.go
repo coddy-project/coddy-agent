@@ -46,3 +46,10 @@ func TestExtensionChannelPolicyRejectsBadAccessAndRelativeWorkspace(t *testing.T
 		t.Fatalf("relative workspace error = %v", err)
 	}
 }
+
+func TestJSONDTOToConfigNil(t *testing.T) {
+	cfg := config.JSONDTOToConfig(nil, config.Paths{Home: "home"})
+	if cfg == nil || cfg.Paths.Home != "home" {
+		t.Fatalf("nil DTO config = %+v", cfg)
+	}
+}

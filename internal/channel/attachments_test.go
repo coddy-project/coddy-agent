@@ -230,6 +230,11 @@ func TestRunnerAskRejectsMalformedAnswerWithoutClosingCard(t *testing.T) {
 			request: AskRequest{Kind: "question", Conversation: "user:19527334", Options: []AskOption{{ID: "a"}, {ID: "b"}}},
 			answer:  AskAnswer{Choices: []string{"a", "b"}},
 		},
+		{
+			name:    "custom text does not hide an invalid choice",
+			request: AskRequest{Kind: "question", Conversation: "user:19527334", Custom: true, Options: []AskOption{{ID: "a"}}},
+			answer:  AskAnswer{Text: "my answer", Choice: "unknown"},
+		},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

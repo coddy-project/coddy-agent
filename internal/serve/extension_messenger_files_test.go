@@ -103,3 +103,50 @@ func TestPermissionWithoutDeclaredSurfaceLogsTheRequiredManifestFields(t *testin
 		}
 	}
 }
+
+func TestSaveMessengerBlobRejectsSymlinkEscape(t *testing.T) {
+	root := t.TempDir()
+	outside := t.TempDir()
+	if err := os.Symlink(outside, filepath.Join(root, ".coddy")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	blob, err := extensions.BlobStoreForHome(root).Create("max", "report.txt", "text/plain")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := blob.WriteAt([]byte("secret"), 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := saveMessengerBlob(root, "session", "turn", 0, blob); err == nil {
+		t.Fatal("attachment was written through a workspace symlink")
+	}
+	entries, err := os.ReadDir(outside)
+	if err != nil || len(entries) != 0 {
+		t.Fatalf("outside entries %v, %v", entries, err)
+	}
+}
+
+func TestSaveMessengerBlobChecksExistingContent(t *testing.T) {
+	root := t.TempDir()
+	store := extensions.BlobStoreForHome(root)
+	first, err := store.Create("max", "report.txt", "text/plain")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := first.WriteAt([]byte("first"), 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := saveMessengerBlob(root, "session", "turn", 0, first); err != nil {
+		t.Fatal(err)
+	}
+	second, err := store.Create("max", "report.txt", "text/plain")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := second.WriteAt([]byte("other"), 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := saveMessengerBlob(root, "session", "turn", 0, second); err == nil {
+		t.Fatal("same-size different attachment content was reused")
+	}
+}

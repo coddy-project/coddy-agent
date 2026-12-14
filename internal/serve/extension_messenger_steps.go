@@ -3,6 +3,7 @@ package serve
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -28,6 +29,8 @@ type messengerStreamState struct {
 	format   string
 	timer    *time.Timer
 	flushing bool
+	done     chan struct{}
+	flushSeq uint64
 }
 
 func messengerMessageID(id string) string {
@@ -35,6 +38,10 @@ func messengerMessageID(id string) string {
 		return "turn"
 	}
 	return id
+}
+
+func messengerStreamKey(id, format string) string {
+	return messengerMessageID(id) + "|" + format
 }
 
 func (s *extensionMessengerSender) recordSessionUpdate(update interface{}) {
@@ -88,8 +95,8 @@ func (s *extensionMessengerSender) recordToolCall(id, name, kind, title, status 
 		state.title = state.name
 	}
 	text := toolResultText(content)
-	if text != "" {
-		state.text = text
+	if text == "" {
+		text = state.text
 	}
 	if status == "" {
 		status = "in_progress"
@@ -155,7 +162,7 @@ func (s *extensionMessengerSender) recordMessageChunk(update acp.MessageChunkUpd
 	}
 	s.stepMu.Lock()
 	defer s.stepMu.Unlock()
-	id := messengerMessageID(update.MessageID)
+	id := messengerStreamKey(update.MessageID, format)
 	state := s.streamState(id)
 	state.format = format
 	state.pending.WriteString(update.Content.Text)
@@ -189,38 +196,58 @@ func (s *extensionMessengerSender) flushStream(ctx context.Context, id, format s
 	if s.cancelled.Load() {
 		return nil
 	}
-	id = messengerMessageID(id)
-	s.stepMu.Lock()
-	state := s.streamState(id)
-	if state.flushing || state.pending.Len() == 0 {
-		s.stepMu.Unlock()
-		return nil
+	if id == "" {
+		id = messengerStreamKey(id, format)
 	}
-	text := state.pending.String()
-	state.flushing = true
-	s.stepMu.Unlock()
-
-	delivery := s.delivery
-	delivery.TurnID += ":stream:" + id
-	result, err := s.conversation.runner.Publish(ctx, delivery.Peer, channel.Answer{
-		Text: text, Format: format, OriginID: delivery.TurnID,
-	})
-	if err == nil && result.Failed {
-		err = errors.New("the streamed answer was not delivered")
-	}
-
-	s.stepMu.Lock()
-	defer s.stepMu.Unlock()
-	state.flushing = false
-	if err == nil {
-		current := state.pending.String()
-		if strings.HasPrefix(current, text) {
-			state.pending.Reset()
-			state.pending.WriteString(strings.TrimPrefix(current, text))
+	for {
+		s.stepMu.Lock()
+		state := s.streamState(id)
+		if state.flushing {
+			done := state.done
+			s.stepMu.Unlock()
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-done:
+			}
+			continue
 		}
-		state.sent.WriteString(text)
+		if state.pending.Len() == 0 {
+			s.stepMu.Unlock()
+			return nil
+		}
+		text := state.pending.String()
+		state.flushing = true
+		state.done = make(chan struct{})
+		sequence := state.flushSeq + 1
+		done := state.done
+		s.stepMu.Unlock()
+
+		delivery := s.delivery
+		delivery.TurnID += fmt.Sprintf(":stream:%s:%d", id, sequence)
+		result, err := s.conversation.runner.Publish(ctx, delivery.Peer, channel.Answer{
+			Text: text, Format: format, OriginID: delivery.TurnID,
+		})
+		if err == nil && result.Failed {
+			err = errors.New("the streamed answer was not delivered")
+		}
+
+		s.stepMu.Lock()
+		state.flushing = false
+		if err == nil {
+			current := state.pending.String()
+			if strings.HasPrefix(current, text) {
+				state.pending.Reset()
+				state.pending.WriteString(strings.TrimPrefix(current, text))
+			}
+			state.sent.WriteString(text)
+			state.flushSeq++
+		}
+		close(done)
+		state.done = nil
+		s.stepMu.Unlock()
+		return err
 	}
-	return err
 }
 
 func (s *extensionMessengerSender) finish(ctx context.Context, cancelled bool) {
@@ -266,12 +293,15 @@ func (s *extensionMessengerSender) finish(ctx context.Context, cancelled bool) {
 }
 
 func (s *extensionMessengerSender) remaining() string {
+	if s.cancelled.Load() {
+		return ""
+	}
 	s.stepMu.Lock()
 	defer s.stepMu.Unlock()
 	var answer strings.Builder
 	for _, id := range s.order {
 		full := s.messages[id]
-		stream := s.streams[messengerMessageID(id)]
+		stream := s.streams[messengerStreamKey(id, "markdown")]
 		if stream == nil || stream.sent.Len() == 0 {
 			answer.WriteString(full)
 			continue

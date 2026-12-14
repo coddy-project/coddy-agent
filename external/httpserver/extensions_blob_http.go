@@ -49,7 +49,9 @@ func (s *Server) servePublishedExtensionBlob(w http.ResponseWriter, r *http.Requ
 	}
 	w.Header().Set("Content-Type", contentType)
 	w.Header().Set("Content-Length", strconv.FormatInt(info.Size(), 10))
-	w.Header().Set("Cache-Control", "private, max-age="+strconv.FormatInt(int64(time.Until(expiresAt).Seconds()), 10))
+	w.Header().Set("Cache-Control", "private, max-age="+strconv.FormatInt(max(int64(0), int64(time.Until(expiresAt).Seconds())), 10))
+	w.Header().Set("Content-Disposition", "attachment")
+	w.Header().Set("Content-Security-Policy", "sandbox; default-src 'none'")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	http.ServeContent(w, r, "", time.Time{}, file)
 }

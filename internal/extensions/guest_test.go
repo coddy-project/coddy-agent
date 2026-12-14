@@ -435,3 +435,15 @@ func TestGoGuestTransformsMessages(t *testing.T) {
 		t.Fatalf("transform: %s %v", response, err)
 	}
 }
+
+func TestDisabledCachedGoGuestIsRejected(t *testing.T) {
+	runtime, entry, _ := goGuestRuntime(t)
+	callGoGuest(t, context.Background(), runtime, entry, "test.echo", nil, nil)
+	if _, err := runtime.store.SetEnabled(entry.ID, entry.SHA256, false); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = runtime.store.SetEnabled(entry.ID, entry.SHA256, true) })
+	if _, err := runtime.Invoke(context.Background(), entry, "test.echo", nil, nil); err == nil {
+		t.Fatal("disabled cached backend still answered")
+	}
+}

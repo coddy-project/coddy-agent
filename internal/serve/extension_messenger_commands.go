@@ -118,7 +118,15 @@ func (c *extensionMessengerConversation) commandResume(ctx context.Context, requ
 		return channel.CommandResult{Kind: "answer", Text: "No sessions to resume yet."}, nil
 	}
 	query := strings.TrimSpace(request.Message.Arguments)
-	rows := result.Sessions
+	rows := make([]acp.SessionListInfo, 0, len(result.Sessions))
+	for _, row := range result.Sessions {
+		if c.ownsSession(request.Peer, row.SessionID) {
+			rows = append(rows, row)
+		}
+	}
+	if len(rows) == 0 {
+		return channel.CommandResult{Kind: "answer", Text: "No sessions to resume yet."}, nil
+	}
 	if query != "" {
 		rows = matchMessengerSessions(rows, query)
 	}
@@ -175,7 +183,11 @@ func (c *extensionMessengerConversation) commandContext(request channel.CommandR
 	if err != nil {
 		return channel.CommandResult{}, err
 	}
-	state, err := c.runtime.Mgr.EnsureHTTPSessionAs(context.Background(), id, c.runtime.Paths.CWD, "")
+	cwd, _, err := c.workspaceFor(request.Peer)
+	if err != nil {
+		return channel.CommandResult{}, err
+	}
+	state, err := c.runtime.Mgr.EnsureHTTPSessionAs(context.Background(), id, cwd, "")
 	if err != nil {
 		return channel.CommandResult{}, err
 	}
@@ -213,7 +225,11 @@ func (c *extensionMessengerConversation) commandModel(ctx context.Context, reque
 	}
 	value := strings.TrimSpace(request.Message.Arguments)
 	if value != "" {
-		return c.applyModel(ctx, id, value)
+		cwd, _, err := c.workspaceFor(request.Peer)
+		if err != nil {
+			return channel.CommandResult{}, err
+		}
+		return c.applyModel(ctx, id, cwd, value)
 	}
 	options := make([]channel.CommandOption, 0, len(cfg.Models))
 	for _, model := range cfg.Models {
@@ -222,8 +238,8 @@ func (c *extensionMessengerConversation) commandModel(ctx context.Context, reque
 	return channel.CommandResult{Kind: "options", Name: "model", Text: "Choose an LLM model", Options: options, SessionID: id}, nil
 }
 
-func (c *extensionMessengerConversation) applyModel(ctx context.Context, id, value string) (channel.CommandResult, error) {
-	if _, err := c.runtime.Mgr.EnsureHTTPSessionAs(ctx, id, c.runtime.Paths.CWD, ""); err != nil {
+func (c *extensionMessengerConversation) applyModel(ctx context.Context, id, cwd, value string) (channel.CommandResult, error) {
+	if _, err := c.runtime.Mgr.EnsureHTTPSessionAs(ctx, id, cwd, ""); err != nil {
 		return channel.CommandResult{}, err
 	}
 	if _, err := c.runtime.Mgr.HandleSessionSetConfigOption(ctx, acp.SessionSetConfigOptionParams{
@@ -235,7 +251,11 @@ func (c *extensionMessengerConversation) applyModel(ctx context.Context, id, val
 }
 
 func (c *extensionMessengerConversation) commandMCP(ctx context.Context, request channel.CommandRequest) (channel.CommandResult, error) {
-	servers, err := c.runtime.Mgr.MCPServers(ctx, c.runtime.Paths.CWD)
+	cwd, _, err := c.workspaceFor(request.Peer)
+	if err != nil {
+		return channel.CommandResult{}, err
+	}
+	servers, err := c.runtime.Mgr.MCPServers(ctx, cwd)
 	if err != nil {
 		return channel.CommandResult{}, err
 	}
@@ -251,7 +271,7 @@ func (c *extensionMessengerConversation) commandMCP(ctx context.Context, request
 	if len(arguments) != 2 || arguments[1] != "on" && arguments[1] != "off" {
 		return channel.CommandResult{}, errors.New("usage: /mcp <name> on|off")
 	}
-	if err := c.runtime.Mgr.SetMCPEnabled(ctx, c.runtime.Paths.CWD, arguments[0], "", arguments[1] == "on"); err != nil {
+	if err := c.runtime.Mgr.SetMCPEnabled(ctx, cwd, arguments[0], "", arguments[1] == "on"); err != nil {
 		return channel.CommandResult{}, err
 	}
 	return channel.CommandResult{Kind: "answer", Text: "MCP server " + arguments[0] + " is now " + arguments[1]}, nil
@@ -303,7 +323,11 @@ func (c *extensionMessengerConversation) commandState(peer channel.Peer) (*sessi
 	if err != nil {
 		return nil, err
 	}
-	return c.runtime.Mgr.EnsureHTTPSessionAs(context.Background(), id, c.runtime.Paths.CWD, "")
+	cwd, _, err := c.workspaceFor(peer)
+	if err != nil {
+		return nil, err
+	}
+	return c.runtime.Mgr.EnsureHTTPSessionAs(context.Background(), id, cwd, "")
 }
 
 func (c *extensionMessengerConversation) finishContributedCommand(ctx context.Context, request channel.CommandRequest, result contributedCommandResult, err error) (channel.CommandResult, error) {
@@ -311,6 +335,18 @@ func (c *extensionMessengerConversation) finishContributedCommand(ctx context.Co
 		return channel.CommandResult{}, err
 	}
 	if result.Mode != "" {
+		admin := false
+		if cfg := c.runtime.Mgr.Cfg(); cfg != nil {
+			for _, id := range cfg.Extensions.Channels[c.entry.ID+"/"+c.channel.ID].Admins {
+				if id == request.Peer.UserID {
+					admin = true
+					break
+				}
+			}
+		}
+		if !admin {
+			return channel.CommandResult{}, &extensions.HostCallError{Code: "permission_denied", Message: "changing the session mode requires an administrator named by extensions.channels"}
+		}
 		state, err := c.commandState(request.Peer)
 		if err != nil {
 			return channel.CommandResult{}, err

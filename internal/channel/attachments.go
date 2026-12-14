@@ -26,7 +26,7 @@ func (r *Runner) sendAttachmentsLocked(ctx context.Context, delivery Delivery, a
 			queued = true
 			continue
 		}
-		r.sendFileWarningLocked(ctx, delivery.Peer.Conversation(), delivery.TurnID, index, attachment.Name, err)
+		r.sendFileWarningLocked(ctx, delivery.Peer, delivery.TurnID, index, attachment.Name, err)
 	}
 	return queued
 }
@@ -67,7 +67,7 @@ func (r *Runner) sendAttachmentLocked(ctx context.Context, conversation string, 
 	if TransientFailure(err) && errors.As(err, &failure) && failure.Replayable {
 		entry := OutboxEntry{
 			Conversation: conversation, Peer: &peer, Key: key, ReplyTo: replyTo,
-			Attachment: &OutboxAttachment{Name: blob.Name, MIME: blob.MIME, Kind: attachment.Kind, Size: blob.Size()},
+			Attachment: &OutboxAttachment{Name: blob.Name, MIME: blob.MIME, Kind: attachment.Kind, Size: blob.Size(), Caption: caption},
 		}
 		if parkErr := r.outbox.ParkAttachment(entry, attachment.Path); parkErr != nil {
 			return parkErr
@@ -96,23 +96,23 @@ func (r *Runner) sendOutboxAttachment(ctx context.Context, entry OutboxEntry) er
 	defer func() { _ = blob.Release() }()
 	request := FileRequest{
 		Conversation: entry.Conversation, Key: entry.Key, Handle: blob.Handle,
-		Name: blob.Name, MIME: blob.MIME, Kind: entry.Attachment.Kind, Size: blob.Size(), ReplyTo: entry.ReplyTo,
+		Name: blob.Name, MIME: blob.MIME, Kind: entry.Attachment.Kind, Size: blob.Size(), Caption: entry.Attachment.Caption, ReplyTo: entry.ReplyTo,
 	}
 	if entry.Peer != nil {
 		request.Peer = *entry.Peer
 	}
-	return r.sender.SendFile(ctx, request)
+	return r.sender.SendFileOnce(ctx, request)
 }
 
-func (r *Runner) sendFileWarningLocked(ctx context.Context, conversation, turnID string, index int, name string, cause error) {
+func (r *Runner) sendFileWarningLocked(ctx context.Context, peer Peer, turnID string, index int, name string, cause error) {
 	template := r.fileErrorText
 	if template == "" {
 		template = `⚠️ File "{name}" was not delivered: {error}. The answer text was sent separately.`
 	}
 	message := strings.NewReplacer("{name}", name, "{error}", cause.Error()).Replace(template)
 	key := fmt.Sprintf("%s:file-error:%d", turnID, index+1)
-	_, _, _ = r.sender.Send(ctx, conversation, key, message, "plain", "")
-	r.log.Warn("extension channel file not delivered", "channel", r.name, "peer", conversation, "file", name, "err", cause)
+	_, _, _ = r.sender.Send(ctx, peer.Conversation(), key, message, "plain", "", peer)
+	r.log.Warn("extension channel file not delivered", "channel", r.name, "peer", peer.Conversation(), "file", name, "err", cause)
 }
 
 func (r *Runner) entryID() string {

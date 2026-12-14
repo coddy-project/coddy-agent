@@ -3,6 +3,7 @@ package serve
 import (
 	"context"
 	"fmt"
+	"sync"
 	"time"
 
 	"github.com/EvilFreelancer/coddy-agent/internal/acp"
@@ -44,9 +45,19 @@ func (c *extensionMessengerConversation) leave(sessionID string) {
 
 func (c *extensionMessengerConversation) binding(sessionID string) (messengerBinding, bool) {
 	c.bindingMu.RLock()
-	defer c.bindingMu.RUnlock()
 	binding, ok := c.bindings[sessionID]
-	return binding, ok && c.active[sessionID] == 0
+	ok = ok && c.active[sessionID] == 0
+	c.bindingMu.RUnlock()
+	if !ok || c.checkPeerAccess(binding.peer) != nil {
+		return messengerBinding{}, false
+	}
+	if c.sessions != nil {
+		current, err := c.sessions.Current(binding.peer.Conversation())
+		if err != nil || current != sessionID {
+			return messengerBinding{}, false
+		}
+	}
+	return binding, true
 }
 
 type extensionMessengerMirror struct {
@@ -55,9 +66,25 @@ type extensionMessengerMirror struct {
 	runner       *channel.Runner
 }
 
+func (c *extensionMessengerConversation) admitMirror() bool {
+	if c.mirrorClosed.Load() {
+		return false
+	}
+	c.mirrorWG.Add(1)
+	if c.mirrorClosed.Load() {
+		c.mirrorWG.Done()
+		return false
+	}
+	return true
+}
+
 func (m *extensionMessengerMirror) MirrorTurn(sessionID string, primary acp.UpdateSender) (acp.UpdateSender, func()) {
+	if !m.conversation.admitMirror() {
+		return primary, func() {}
+	}
 	binding, ok := m.conversation.binding(sessionID)
 	if !ok {
+		m.conversation.mirrorWG.Done()
 		return primary, func() {}
 	}
 	features := m.conversation.presentationFor(binding.peer)
@@ -70,34 +97,42 @@ func (m *extensionMessengerMirror) MirrorTurn(sessionID string, primary acp.Upda
 			conversation: m.conversation, delivery: channel.Delivery{Channel: m.runner.Name(), Peer: binding.peer, TurnID: m.runner.TurnID(binding.peer, "mirror:"+origin)}, turnCtx: m.ctx, features: &features,
 		},
 	}
+	var releaseOnce sync.Once
 	return sender, func() {
-		sender.finish(m.ctx, binding.state.IsUserCancelledTurn())
-		timer := time.NewTimer(3 * time.Second)
-		go func() {
-			defer timer.Stop()
-			select {
-			case <-m.ctx.Done():
-				return
-			case <-timer.C:
-			}
-			if binding.state.IsUserCancelledTurn() {
-				return
-			}
+		releaseOnce.Do(func() {
+			cancelled := binding.state.IsUserCancelledTurn()
+			sender.finish(m.ctx, cancelled)
 			text := sender.remaining()
-			if text == "" && len(sender.files) == 0 {
-				return
-			}
 			messages := binding.state.GetMessages()
 			answer := channel.Answer{
 				SessionID: sessionID, Text: text, Format: "markdown",
 				Attachments: sender.artifacts(messages, before), OriginID: origin,
 			}
-			ctx, cancel := context.WithTimeout(m.ctx, 5*time.Minute)
-			defer cancel()
-			if _, err := m.runner.Publish(ctx, binding.peer, answer); err != nil && m.ctx.Err() == nil {
-				m.conversation.runtime.Log.Warn("extension channel mirrored answer failed", "channel", m.runner.Name(), "session", sessionID, "err", err)
+			if answer.Text == "" && len(answer.Attachments) == 0 {
+				m.conversation.mirrorWG.Done()
+				return
 			}
-		}()
+			go func() {
+				defer m.conversation.mirrorWG.Done()
+				timer := time.NewTimer(3 * time.Second)
+				defer timer.Stop()
+				base := m.ctx
+				select {
+				case <-m.ctx.Done():
+					base = context.Background()
+				case <-timer.C:
+				}
+				current, ok := m.conversation.binding(sessionID)
+				if !ok {
+					return
+				}
+				ctx, cancel := context.WithTimeout(base, 5*time.Minute)
+				defer cancel()
+				if _, err := m.runner.Publish(ctx, current.peer, answer); err != nil && m.ctx.Err() == nil {
+					m.conversation.runtime.Log.Warn("extension channel mirrored answer failed", "channel", m.runner.Name(), "session", sessionID, "err", err)
+				}
+			}()
+		})
 	}
 }
 

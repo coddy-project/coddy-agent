@@ -473,7 +473,7 @@ func (h *LocalHost) netFetch(ctx context.Context, request HostRequest) (json.Raw
 	if err != nil || target.Hostname() == "" || target.Scheme != "http" && target.Scheme != "https" || target.User != nil || target.Fragment != "" {
 		return nil, errors.New("net.fetch requires an absolute HTTP(S) URL without credentials or a fragment")
 	}
-	if !policy.net.AllowsHost(target.Host) {
+	if !policy.net.AllowsHost(target.Host, target.Scheme) {
 		return nil, &HostCallError{Code: "forbidden", Message: "backend.net.hosts does not name " + target.Host + "; add it to backend.net.hosts in the extension manifest"}
 	}
 	method := body.Method
@@ -494,6 +494,11 @@ func (h *LocalHost) netFetch(ctx context.Context, request HostRequest) (json.Raw
 			return nil, err
 		}
 	}
+	defer func() {
+		if closer != nil {
+			_ = closer.Close()
+		}
+	}()
 	httpRequest, err := http.NewRequestWithContext(ctx, method, target.String(), reader)
 	if err != nil {
 		return nil, err
@@ -519,9 +524,6 @@ func (h *LocalHost) netFetch(ctx context.Context, request HostRequest) (json.Raw
 	}
 	client := &http.Client{Transport: transport, Timeout: policy.timeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	response, err := client.Do(httpRequest)
-	if closer != nil {
-		_ = closer.Close()
-	}
 	if err != nil {
 		if policy.v3 {
 			message := policy.scrub(err.Error())

@@ -82,8 +82,8 @@ func TestRunnerStepOutboxKeepsOnlyTheNewestState(t *testing.T) {
 		t.Fatalf("outbox still holds %d entries", runner.outbox.Len())
 	}
 	calls := platform.count(OpStep)
-	if calls != 3 {
-		t.Fatalf("%d calls, want two refused states and one final state", calls)
+	if calls != 2 {
+		t.Fatalf("%d calls, want one refused state and the newest queued state", calls)
 	}
 	last := platform.calls[len(platform.calls)-1]
 	if last.Step.Step.Status != "completed" {
@@ -148,5 +148,31 @@ func TestCancelledAnswerIsNotParked(t *testing.T) {
 	result, err := runner.sendAnswer(ctx, stepDelivery(), Answer{Text: "late"})
 	if err == nil || result.Queued || runner.outbox.Len() != 0 {
 		t.Fatalf("result %+v, err %v, queue %d", result, err, runner.outbox.Len())
+	}
+}
+
+func TestRunnerFailedStepReplayStaysQueued(t *testing.T) {
+	platform := &fakePlatform{answer: refuse(true, 0)}
+	runner := runnerForTest(t, platform, ConversationFunc(func(context.Context, Delivery) (Answer, error) {
+		return Answer{}, nil
+	}), func(extensions.Host) LongService { return nil })
+	runner.sender.features.Steps = true
+	runner.sender.retry.TextMS = nil
+	response, err := runner.Step(context.Background(), stepDelivery(), Step{ToolCallID: "call-1", Title: "work", Status: "in_progress", Seq: 1})
+	if err != nil || !response.Queued {
+		t.Fatalf("step %+v, %v", response, err)
+	}
+	runner.flush(context.Background())
+	if runner.outbox.Len() != 1 {
+		t.Fatal("failed replay was acknowledged")
+	}
+	platform.answer = nil
+	runner.flush(context.Background())
+	if runner.outbox.Len() != 0 {
+		t.Fatal("successful replay remained queued")
+	}
+	state, ok := runner.steps.Get("turn_test:call-1")
+	if !ok || state.Seq != 1 || state.Status != "in_progress" {
+		t.Fatalf("stored step %+v, %v", state, ok)
 	}
 }

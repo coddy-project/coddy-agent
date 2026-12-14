@@ -167,6 +167,13 @@ func (r *Runner) step(ctx context.Context, delivery Delivery, step Step) (StepRe
 		Channel: r.name, Conversation: delivery.Peer.Conversation(), Peer: delivery.Peer,
 		TurnID: delivery.TurnID, Key: key, MessageKey: previous.MessageKey, Step: step,
 	}
+	if r.outbox.Has(request.Conversation, key) {
+		entry := OutboxEntry{Conversation: request.Conversation, Peer: &delivery.Peer, Key: key, StepRequest: &request}
+		if err := r.outbox.Park(entry); err != nil {
+			return StepResponse{}, err
+		}
+		return StepResponse{OK: true, MessageKey: previous.MessageKey, Queued: true}, nil
+	}
 	response, err := r.sender.Step(ctx, request)
 	if err != nil {
 		r.recordError()
@@ -188,6 +195,12 @@ func (r *Runner) step(ctx context.Context, delivery Delivery, step Step) (StepRe
 	}
 	r.recordDelivery()
 	return response, nil
+}
+
+func (s *Sender) StepOnce(ctx context.Context, request StepRequest) (StepResponse, error) {
+	var response StepResponse
+	err := s.call(ctx, request.Conversation, true, OpStep, request, &response)
+	return response, err
 }
 
 func (s *Sender) Step(ctx context.Context, request StepRequest) (StepResponse, error) {

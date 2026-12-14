@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 const (
@@ -89,7 +90,7 @@ func (s *BlobStore) Create(owner, name, mime string) (*Blob, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.sweepLocked()
-	if err := s.roomLocked(owner, 0); err != nil {
+	if err := s.roomForNewLocked(owner, 0); err != nil {
 		return nil, err
 	}
 	dir := s.dir(owner)
@@ -132,6 +133,9 @@ func (s *BlobStore) Attach(owner, path, name, mime string) (*Blob, error) {
 	if !info.Mode().IsRegular() {
 		return nil, errors.New("a blob must be a regular file")
 	}
+	if info.Size() > maxBlobBytes {
+		return nil, errBlobTooLarge
+	}
 	random, err := randomHex(16)
 	if err != nil {
 		return nil, err
@@ -139,7 +143,7 @@ func (s *BlobStore) Attach(owner, path, name, mime string) (*Blob, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.sweepLocked()
-	if err := s.roomLocked(owner, info.Size()); err != nil {
+	if err := s.roomForNewLocked(owner, info.Size()); err != nil {
 		return nil, err
 	}
 	blob := &Blob{
@@ -156,7 +160,7 @@ func (s *BlobStore) Lookup(owner, handle string) (*Blob, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	blob := s.blobs[handle]
-	if blob == nil || blob.Owner != owner {
+	if blob == nil || blob.Owner != owner || blob.released {
 		return nil, &HostCallError{Code: "not_found", Message: "unknown blob handle"}
 	}
 	now := time.Now()
@@ -186,10 +190,6 @@ type PublishedBlob struct {
 
 // Publish creates a short-lived public read capability for a blob.
 func (s *BlobStore) Publish(owner, handle string, ttl time.Duration) (PublishedBlob, error) {
-	blob, err := s.Lookup(owner, handle)
-	if err != nil {
-		return PublishedBlob{}, err
-	}
 	if ttl <= 0 || ttl > time.Hour {
 		return PublishedBlob{}, errors.New("publication must last between 0 and 60 minutes")
 	}
@@ -200,6 +200,25 @@ func (s *BlobStore) Publish(owner, handle string, ttl time.Duration) (PublishedB
 	expires := time.Now().Add(ttl)
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	now := time.Now()
+	s.pruneTicketsLocked(now)
+	blob := s.blobs[handle]
+	if blob == nil || blob.Owner != owner || blob.released {
+		return PublishedBlob{}, &HostCallError{Code: "not_found", Message: "unknown blob handle"}
+	}
+	tickets := 0
+	for _, ticket := range s.tickets {
+		if ticket.owner == owner {
+			tickets++
+		}
+	}
+	if tickets >= maxBlobCount {
+		return PublishedBlob{}, &HostCallError{Code: "too_large", Message: "the extension holds too many blob publications"}
+	}
+	blob.touched = now
+	if !blob.Attached {
+		_ = os.Chtimes(blob.path, now, now)
+	}
 	s.tickets[token] = blobTicket{owner: owner, handle: handle, path: blob.path, expiresAt: expires}
 	return PublishedBlob{Path: "/coddy/extensions/" + owner + "/blobs/" + token, ExpiresAt: expires}, nil
 }
@@ -214,13 +233,32 @@ func (s *BlobStore) Ticket(token string) (owner, path string, expiresAt time.Tim
 	}
 	if time.Now().After(ticket.expiresAt) {
 		delete(s.tickets, token)
-		if blob := s.blobs[ticket.handle]; blob != nil && blob.released && !blob.Attached {
-			_ = os.Remove(ticket.path)
-			delete(s.blobs, ticket.handle)
-		}
+		s.deleteReleasedBlobIfUnusedLocked(ticket.handle)
 		return "", "", time.Time{}, &HostCallError{Code: "not_found", Message: "unknown or expired blob publication"}
 	}
 	return ticket.owner, ticket.path, ticket.expiresAt, nil
+}
+
+func (s *BlobStore) pruneTicketsLocked(now time.Time) {
+	for token, ticket := range s.tickets {
+		if !now.Before(ticket.expiresAt) {
+			delete(s.tickets, token)
+		}
+	}
+}
+
+func (s *BlobStore) deleteReleasedBlobIfUnusedLocked(handle string) {
+	blob := s.blobs[handle]
+	if blob == nil || !blob.released || blob.Attached {
+		return
+	}
+	for _, ticket := range s.tickets {
+		if ticket.handle == handle {
+			return
+		}
+	}
+	_ = os.Remove(blob.path)
+	delete(s.blobs, handle)
 }
 
 // Size is how many bytes the blob holds.
@@ -269,7 +307,7 @@ func (b *Blob) write(data []byte, offset, limit int64) (int, error) {
 func (b *Blob) openWrite() (*os.File, error) {
 	b.store.mu.Lock()
 	defer b.store.mu.Unlock()
-	if b.Attached || b.store.blobs[b.Handle] != b {
+	if b.Attached || b.released || b.store.blobs[b.Handle] != b {
 		return nil, errBlobReadOnly
 	}
 	return os.OpenFile(b.path, os.O_WRONLY, 0o600)
@@ -284,18 +322,23 @@ func (b *Blob) writeChunk(file *os.File, data []byte, offset, limit int64) (int,
 	if offset < 0 {
 		return 0, &HostCallError{Code: "invalid_request", Message: "offset must not be negative"}
 	}
-	end := offset + int64(len(data))
-	if end > maxBlobBytes || limit > 0 && end > limit {
+	if b.Attached || b.released || s.blobs[b.Handle] != b {
+		return 0, errBlobReadOnly
+	}
+	if offset > maxBlobBytes || int64(len(data)) > maxBlobBytes-offset || limit > 0 && (offset > limit || int64(len(data)) > limit-offset) {
 		return 0, errBlobTooLarge
 	}
+	end := offset + int64(len(data))
 	if end > b.size {
 		if err := s.roomLocked(b.Owner, end-b.size); err != nil {
 			return 0, err
 		}
 	}
 	written, writeErr := file.WriteAt(data, offset)
-	if end := offset + int64(written); end > b.size {
-		b.size = end
+	if written > 0 {
+		if end := offset + int64(written); end > b.size {
+			b.size = end
+		}
 	}
 	b.touched = time.Now()
 	return written, writeErr
@@ -316,16 +359,17 @@ func (b *Blob) releaseLocked() error {
 	}
 	delete(s.blobs, b.Handle)
 	if b.Attached {
+		b.released = true
 		return nil
 	}
 	now := time.Now()
-	for token, ticket := range s.tickets {
-		if ticket.handle == b.Handle && now.Before(ticket.expiresAt) {
+	s.pruneTicketsLocked(now)
+	for _, ticket := range s.tickets {
+		if ticket.handle == b.Handle {
 			b.released = true
 			s.blobs[b.Handle] = b
 			return nil
 		}
-		delete(s.tickets, token)
 	}
 	b.released = true
 	err := os.Remove(b.path)
@@ -349,18 +393,26 @@ func (w *blobWriter) Write(data []byte) (int, error) {
 	return written, err
 }
 
-// roomLocked reports whether owner may grow its blobs by more bytes.
-func (s *BlobStore) roomLocked(owner string, more int64) error {
-	count, total := 0, more
+func (s *BlobStore) roomForNewLocked(owner string, size int64) error {
+	count := 0
 	for _, blob := range s.blobs {
-		if blob.Owner != owner {
-			continue
+		if blob.Owner == owner {
+			count++
 		}
-		count++
-		total += blob.size
 	}
 	if count >= maxBlobCount {
 		return &HostCallError{Code: "too_large", Message: "the extension holds too many blobs at once"}
+	}
+	return s.roomLocked(owner, size)
+}
+
+// roomLocked reports whether owner may grow its blobs by more bytes.
+func (s *BlobStore) roomLocked(owner string, more int64) error {
+	total := more
+	for _, blob := range s.blobs {
+		if blob.Owner == owner {
+			total += blob.size
+		}
 	}
 	if total > maxBlobTotal {
 		return &HostCallError{Code: "too_large", Message: "the extension's blobs would exceed their total limit"}
@@ -382,6 +434,10 @@ func (s *BlobStore) sweepLocked() {
 	}
 	now := time.Now()
 	s.swept = now
+	s.pruneTicketsLocked(now)
+	for handle := range s.blobs {
+		s.deleteReleasedBlobIfUnusedLocked(handle)
+	}
 	for _, blob := range s.blobs {
 		if now.Sub(blob.touched) > blobTTL {
 			_ = blob.releaseLocked()
@@ -429,16 +485,31 @@ func blobName(name string) string {
 	if name == "." || name == ".." || name == string(filepath.Separator) {
 		return "file"
 	}
-	clean := make([]byte, 0, len(name))
-	for i := 0; i < len(name) && len(clean) < 200; i++ {
-		if char := name[i]; char >= 0x20 && char != 0x7f {
-			clean = append(clean, char)
+	var clean strings.Builder
+	for _, char := range name {
+		if char < 0x20 || char == 0x7f {
+			continue
 		}
+		if strings.ContainsRune(`<>:"/\\|?*`, char) {
+			char = '_'
+		}
+		size := utf8.RuneLen(char)
+		if clean.Len()+size > 200 {
+			break
+		}
+		clean.WriteRune(char)
 	}
-	if len(clean) == 0 {
+	result := strings.TrimRight(clean.String(), " .")
+	if result == "" {
 		return "file"
 	}
-	return string(clean)
+	base := strings.ToUpper(strings.SplitN(result, ".", 2)[0])
+	reserved := base == "CON" || base == "PRN" || base == "AUX" || base == "NUL" ||
+		len(base) == 4 && (strings.HasPrefix(base, "COM") || strings.HasPrefix(base, "LPT")) && base[3] >= '1' && base[3] <= '9'
+	if reserved {
+		result = "_" + result
+	}
+	return result
 }
 
 // blobMIME keeps a plain type/subtype, drops the parameters and replaces

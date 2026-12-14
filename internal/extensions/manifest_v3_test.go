@@ -165,3 +165,13 @@ func TestUnknownPermissionErrorListsAllowedScopes(t *testing.T) {
 		}
 	}
 }
+
+func TestNetworkAllowlistDefaultPorts(t *testing.T) {
+	policy := &NetManifest{Hosts: []string{"api.example.org:443", "plain.example.org:80"}}
+	if !policy.AllowsHost("api.example.org", "https") || !policy.AllowsHost("plain.example.org", "http") {
+		t.Fatal("default ports did not match scheme-less URLs")
+	}
+	if policy.AllowsHost("api.example.org", "http") || policy.AllowsHost("api.example.org:444", "https") {
+		t.Fatal("non-default port matched")
+	}
+}

@@ -20,14 +20,14 @@
 # extensions:
 #   packages:
 #     - path: ./extensions/max.zip
-#     - path: ./extensions/yandex-messenger.zip
+#     - path: ./extensions/yandex.zip
 #     - path: ./extensions/viber.zip
 #       enabled: false
 #
 # Host-side messenger access policies. Ordinary chats keep allow by default.
 # Configuration-changing commands (model, MCP, resume, clear) need an admin id.
 #   channels:
-#     max-messenger/main:
+#     max/prod:
 #       admins: ["19527334"]
 #       default_access: allow
 #       chats:

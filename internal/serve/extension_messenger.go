@@ -33,6 +33,7 @@ func ServeExtensionMessengerChannels(ctx context.Context, runtime *Runtime, home
 	}
 	bindings := extensions.MessengerChannels(home)
 	runners := make([]*channel.Runner, 0, len(bindings))
+	conversations := make([]*extensionMessengerConversation, 0, len(bindings))
 	var ready atomic.Int64
 	for _, binding := range bindings {
 		entry, manifest := binding.Entry, binding.Channel
@@ -79,13 +80,19 @@ func ServeExtensionMessengerChannels(ctx context.Context, runtime *Runtime, home
 			return err
 		}
 		conversation.runner = runner
+		conversations = append(conversations, conversation)
 		withdrawMirror := runtime.AddTurnMirror(&extensionMessengerMirror{ctx: ctx, conversation: conversation, runner: runner})
 		defer withdrawMirror()
 		unregister := extensions.RegisterChannelHost(home, runner.Name(), runner.ChannelHost())
 		defer unregister()
 		runners = append(runners, runner)
 	}
-	return channel.Serve(ctx, runners, processLog)
+	err = channel.Serve(ctx, runners, processLog)
+	for _, conversation := range conversations {
+		conversation.mirrorClosed.Store(true)
+		conversation.mirrorWG.Wait()
+	}
+	return err
 }
 
 type extensionMessengerPlatform struct {
@@ -113,19 +120,28 @@ type extensionMessengerConversation struct {
 	runner   *channel.Runner
 	sessions *channel.BindingStore
 
-	bindingMu sync.RWMutex
-	bindings  map[string]messengerBinding
-	active    map[string]int
+	rebindMu     sync.Mutex
+	bindingMu    sync.RWMutex
+	bindings     map[string]messengerBinding
+	active       map[string]int
+	mirrorWG     sync.WaitGroup
+	mirrorClosed atomic.Bool
 }
 
 func (c *extensionMessengerConversation) Deliver(ctx context.Context, delivery channel.Delivery) (channel.Answer, error) {
 	if err := c.checkPeerAccess(delivery.Peer); err != nil {
 		return channel.Answer{}, err
 	}
+	c.rebindMu.Lock()
 	sessionID, err := c.sessionFor(delivery.Peer)
+	if err == nil {
+		c.enter(sessionID)
+	}
+	c.rebindMu.Unlock()
 	if err != nil {
 		return channel.Answer{}, err
 	}
+	defer c.leave(sessionID)
 	cwd, promised, err := c.workspaceFor(delivery.Peer)
 	if err != nil {
 		return channel.Answer{}, err
@@ -150,8 +166,6 @@ func (c *extensionMessengerConversation) Deliver(ctx context.Context, delivery c
 		conversation: c, delivery: delivery, turnCtx: ctx, features: &features,
 	}
 	c.bind(sessionID, delivery.Peer, state)
-	c.enter(sessionID)
-	defer c.leave(sessionID)
 	mirrored, releaseMirror := c.runtime.MirrorTurn(sessionID, sender)
 	defer releaseMirror()
 	result, err := c.runtime.Mgr.HandleSessionPromptWithSender(ctx, acp.SessionPromptParams{

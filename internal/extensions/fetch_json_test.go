@@ -16,7 +16,8 @@ import (
 func TestFetchJSONBodyAndBlobAreAssembledOnHost(t *testing.T) {
 	home := t.TempDir()
 	entry := installFetchGuest(t, home, 3, `{"type":"wazero","entry":"backend.wasm","abi":1,"secret_env":["TOKEN"]}`, `["net.fetch","blobs"]`, selfSigned(t))
-	if err := os.Setenv("TOKEN", "secret-token"); err != nil {
+	secret := "secret\"\\token"
+	if err := os.Setenv("TOKEN", secret); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.Unsetenv("TOKEN") })
@@ -57,12 +58,12 @@ func TestFetchJSONBodyAndBlobAreAssembledOnHost(t *testing.T) {
 		t.Fatal(err)
 	}
 	first := <-requests
-	if first.ContentType != "application/json" || first.Body["botToken"] != "secret-token" {
+	if first.ContentType != "application/json" || first.Body["botToken"] != secret {
 		t.Fatalf("first request %+v", first)
 	}
 	second := <-requests
 	fields, ok := second.Body["fields"].(map[string]any)
-	if !ok || fields["content"] != "aGVsbG8=" || second.Body["botToken"] != "secret-token" {
+	if !ok || fields["content"] != "aGVsbG8=" || second.Body["botToken"] != secret {
 		t.Fatalf("second request %+v, raw %q", second, second.Raw)
 	}
 }

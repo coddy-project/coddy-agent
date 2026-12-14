@@ -6,6 +6,8 @@ import (
 	"time"
 
 	channel "github.com/EvilFreelancer/coddy-agent/internal/channel"
+	"github.com/EvilFreelancer/coddy-agent/internal/extensions"
+	"github.com/EvilFreelancer/coddy-agent/internal/session"
 )
 
 func (c *extensionMessengerConversation) sessionFor(peer channel.Peer) (string, error) {
@@ -17,7 +19,7 @@ func (c *extensionMessengerConversation) sessionFor(peer channel.Peer) (string, 
 	if err != nil {
 		return "", err
 	}
-	if current != "" {
+	if current != "" && c.ownsSession(peer, current) {
 		return current, nil
 	}
 	current = channel.SessionID(c.entry.ID, c.channel.ID, peer)
@@ -29,11 +31,25 @@ func (c *extensionMessengerConversation) sessionFor(peer channel.Peer) (string, 
 
 func (c *extensionMessengerConversation) sessionBusy(sessionID string) bool {
 	c.bindingMu.RLock()
-	defer c.bindingMu.RUnlock()
-	return c.active[sessionID] != 0
+	active := c.active[sessionID] != 0
+	c.bindingMu.RUnlock()
+	if active || c.runtime.Mgr.SessionTurnActiveInProcess(sessionID) {
+		return true
+	}
+	state := c.runtime.Mgr.SessionByID(sessionID)
+	return state != nil && session.TurnLockHeld(state.GetPersistedSessionDir())
+}
+
+func (c *extensionMessengerConversation) ownsSession(peer channel.Peer, sessionID string) bool {
+	if sessionID == channel.SessionID(c.entry.ID, c.channel.ID, peer) {
+		return true
+	}
+	return c.sessions != nil && c.sessions.Owns(peer.Conversation(), sessionID)
 }
 
 func (c *extensionMessengerConversation) clearSession(peer channel.Peer) (string, error) {
+	c.rebindMu.Lock()
+	defer c.rebindMu.Unlock()
 	current, err := c.sessionFor(peer)
 	if err != nil {
 		return "", err
@@ -49,6 +65,11 @@ func (c *extensionMessengerConversation) clearSession(peer channel.Peer) (string
 }
 
 func (c *extensionMessengerConversation) resumeSession(peer channel.Peer, sessionID string) error {
+	c.rebindMu.Lock()
+	defer c.rebindMu.Unlock()
+	if !c.ownsSession(peer, sessionID) {
+		return &extensions.HostCallError{Code: "permission_denied", Message: "this session does not belong to the conversation"}
+	}
 	current, err := c.sessionFor(peer)
 	if err != nil {
 		return err
@@ -59,7 +80,11 @@ func (c *extensionMessengerConversation) resumeSession(peer channel.Peer, sessio
 	if c.sessionBusy(current) {
 		return fmt.Errorf("stop the active turn before resuming another session")
 	}
-	if _, err := c.runtime.Mgr.EnsureHTTPSessionAs(context.Background(), sessionID, c.runtime.Paths.CWD, ""); err != nil {
+	cwd, _, err := c.workspaceFor(peer)
+	if err != nil {
+		return err
+	}
+	if _, err := c.runtime.Mgr.EnsureHTTPSessionAs(context.Background(), sessionID, cwd, ""); err != nil {
 		return err
 	}
 	return c.sessions.Bind(peer.Conversation(), sessionID)

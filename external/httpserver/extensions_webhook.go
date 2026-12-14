@@ -37,37 +37,45 @@ func (s *Server) extensionChannelWebhook(w http.ResponseWriter, r *http.Request)
 	}
 	policy := *channel.Webhook
 	if policy.Audience == "${bot_id}" {
-		policy.Audience = channel.Settings["bot_id"]
+		policy.Audience = strings.TrimSpace(channel.Settings["bot_id"])
+		if policy.Audience == "" {
+			http.Error(w, errorJSON("channel webhook audience is not configured"), http.StatusServiceUnavailable)
+			return
+		}
 	}
 	var mac hash.Hash
+	var signature []byte
 	if policy.Algorithm == "jwt-hs256" {
 		if err := verifyChannelWebhookJWT(r.Header.Get(policy.SignatureHeader), secret, &policy); err != nil {
 			http.Error(w, errorJSON("invalid webhook token"), http.StatusUnauthorized)
 			return
 		}
 	} else {
-		mac = hmac.New(sha256.New, []byte(secret))
-	}
-	home := s.activeCfg().Paths.Home
-	body, err := readExtensionHTTPBodyMAC(w, r, home, entry.ID, mac)
-	if err != nil {
-		status := http.StatusBadGateway
-		if errors.Is(err, errExtensionAPIBodyTooLarge) {
-			status = http.StatusRequestEntityTooLarge
-		}
-		http.Error(w, errorJSON(err.Error()), status)
-		return
-	}
-	defer body.cleanup()
-	if mac != nil {
-		signature, err := hex.DecodeString(strings.TrimSpace(r.Header.Get(channel.Webhook.SignatureHeader)))
-		if err != nil || !hmac.Equal(signature, mac.Sum(nil)) {
+		var err error
+		signature, err = hex.DecodeString(strings.TrimSpace(r.Header.Get(channel.Webhook.SignatureHeader)))
+		if err != nil || len(signature) != sha256.Size {
 			http.Error(w, errorJSON("invalid webhook signature"), http.StatusUnauthorized)
 			return
 		}
+		mac = hmac.New(sha256.New, []byte(secret))
+	}
+	home := s.activeCfg().Paths.Home
+	body, err := readExtensionHTTPBodyMACLimit(w, r, home, entry.ID, mac, inlineExtensionAPIBody)
+	if err != nil {
+		if errors.Is(err, errExtensionAPIBodyTooLarge) {
+			http.Error(w, errorJSON("webhook body exceeds 2 MiB"), http.StatusRequestEntityTooLarge)
+			return
+		}
+		http.Error(w, errorJSON("cannot store webhook body"), http.StatusInternalServerError)
+		return
+	}
+	defer body.cleanup()
+	if mac != nil && !hmac.Equal(signature, mac.Sum(nil)) {
+		http.Error(w, errorJSON("invalid webhook signature"), http.StatusUnauthorized)
+		return
 	}
 	response, err := s.invokeExtensionBackend(r.Context(), entry, "http.request", map[string]any{
-		"method": r.Method, "path": "webhook", "query": r.URL.RawQuery, "headers": r.Header,
+		"method": r.Method, "path": "webhook", "query": r.URL.RawQuery, "headers": extensionRequestHeaders(r.Header),
 		"base64": body.base64, "body_handle": body.handle, "body_size": body.size,
 		"channel": entry.ID + "/" + channel.ID, "settings": channel.Settings, "features": channel.Features,
 	})
@@ -90,7 +98,7 @@ func (s *Server) extensionChannelWebhook(w http.ResponseWriter, r *http.Request)
 		defer func() { _ = blob.Release() }()
 	}
 	if err := writeExtensionAPIResultBlob(w, result, blob); err != nil {
-		http.Error(w, errorJSON(err.Error()), http.StatusBadGateway)
+		writeExtensionAPIResultError(w, err)
 	}
 }
 

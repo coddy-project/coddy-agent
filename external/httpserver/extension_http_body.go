@@ -5,6 +5,7 @@ package httpserver
 import (
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"hash"
 	"io"
 	"net/http"
@@ -27,11 +28,31 @@ type extensionHTTPBody struct {
 }
 
 func readExtensionHTTPBody(w http.ResponseWriter, r *http.Request, home, owner string) (extensionHTTPBody, error) {
-	return readExtensionHTTPBodyMAC(w, r, home, owner, nil)
+	return readExtensionHTTPBodyMACLimit(w, r, home, owner, nil, maxExtensionAPIBodyBytes)
 }
 
-func readExtensionHTTPBodyMAC(w http.ResponseWriter, r *http.Request, home, owner string, mac hash.Hash) (extensionHTTPBody, error) {
-	if r.ContentLength > maxExtensionAPIBodyBytes {
+func readExtensionHTTPBodyForAPI(w http.ResponseWriter, r *http.Request, home, owner string, api int) (extensionHTTPBody, error) {
+	if api >= 3 {
+		return readExtensionHTTPBody(w, r, home, owner)
+	}
+	if r.ContentLength > inlineExtensionAPIBody {
+		return extensionHTTPBody{}, fmt.Errorf("extension HTTP body exceeds 2 MiB: %w", errExtensionAPIBodyTooLarge)
+	}
+	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, inlineExtensionAPIBody))
+	if err != nil {
+		var maxErr *http.MaxBytesError
+		if errors.As(err, &maxErr) {
+			return extensionHTTPBody{}, fmt.Errorf("extension HTTP body exceeds 2 MiB: %w", errExtensionAPIBodyTooLarge)
+		}
+		return extensionHTTPBody{}, err
+	}
+	return extensionHTTPBody{
+		base64: base64.StdEncoding.EncodeToString(data), size: int64(len(data)), cleanup: func() {},
+	}, nil
+}
+
+func readExtensionHTTPBodyMACLimit(w http.ResponseWriter, r *http.Request, home, owner string, mac hash.Hash, limit int64) (extensionHTTPBody, error) {
+	if r.ContentLength > limit {
 		return extensionHTTPBody{}, errExtensionAPIBodyTooLarge
 	}
 	store := extensions.BlobStoreForHome(home)
@@ -40,11 +61,11 @@ func readExtensionHTTPBodyMAC(w http.ResponseWriter, r *http.Request, home, owne
 		return extensionHTTPBody{}, err
 	}
 	body := extensionHTTPBody{cleanup: func() { _ = blob.Release() }}
-	reader := io.Reader(http.MaxBytesReader(w, r.Body, maxExtensionAPIBodyBytes))
+	reader := io.Reader(http.MaxBytesReader(w, r.Body, limit))
 	if mac != nil {
 		reader = io.TeeReader(reader, mac)
 	}
-	size, err := blob.CopyFrom(reader, maxExtensionAPIBodyBytes)
+	size, err := blob.CopyFrom(reader, limit)
 	if err != nil {
 		body.cleanup()
 		var maxErr *http.MaxBytesError

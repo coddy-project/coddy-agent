@@ -61,9 +61,13 @@ func (r *Runner) Command(ctx context.Context, request CommandRequest) (CommandRe
 	}
 	result, err := commander.Command(ctx, request)
 	if err == nil && result.Kind == "prompt" {
+		key := request.Message.Key + ":prompt"
+		if len(key) > maxMessageKey {
+			key = turnID("prompt", "", request.Message.Key) + ":prompt"
+		}
 		_, err = r.Deliver(ctx, Delivery{
 			Channel: r.name, Peer: request.Peer, Async: true,
-			Message: IncomingMessage{Key: request.Message.Key + ":prompt", Text: result.Text},
+			Message: IncomingMessage{Key: key, Text: result.Text},
 		})
 		if err == nil {
 			result = CommandResult{Kind: "answer"}

@@ -89,8 +89,8 @@ The active YAML file covers these areas (full field tables: `coddy_docs_read` wi
 - `extensions` - operator-approved extension ZIP packages installed on startup: `packages` is a list of `{path, enabled}` entries, relative paths resolve against the configuration file, `enabled` defaults to true, and a different installed digest is never replaced automatically. Build or obtain the ZIP first, then stage its path and restart `coddy serve`; API 3 messenger packages and their daemon lifecycle are covered by https://coddy.dev/docs/features/messenger-extensions.
 - `gateways` - messenger bots: Telegram (`gateways.telegram.enable`, token, access control, and `mini_app` - `url`, the public https address of the web UI (behind a TLS proxy), which the bot's menu button and `/app` open as its Telegram Mini App, and `menu_button` (default true; false leaves the button to @BotFather); the bot advertises the web UI only when it asks for a sign-in or a token, or `httpserver.allow_insecure` is true) and the Pachca integration bot (`gateways.pachca.enable`, `token` or `PACHCA_BOT_TOKEN`, `poll_interval_seconds` 1 to 60, the same `admins` / `default_access` / `default_isolation` / `user_groups` / `chats` as Telegram), each with a `proxy` read like a provider's (`inherit` follows `HTTPS_PROXY`, `none` connects directly, or a URL) (tag `gateway`, or `gateway.telegram` / `gateway.pachca` for one bot). The Pachca bot also needs "Save events history" turned on in its settings in Pachca; see https://coddy.dev/docs/surfaces/pachca.
 
-These four are the subsystems `coddy serve` runs. Each is governed by its own
-`enable`, and one process runs every one that is on, sharing a single session
+These five are the subsystems `coddy serve` runs. The subsystem blocks have their own
+`enable`; an extension package uses its package-level `enabled` instead. One process runs every subsystem that is on, sharing a single session
 manager: a Telegram or Pachca conversation is a session the web UI can watch while it
 happens and continue afterwards. Turning one on that the running binary was not
 built with is refused at startup with the build tag named; a configuration

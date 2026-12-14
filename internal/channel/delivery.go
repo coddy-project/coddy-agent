@@ -321,7 +321,7 @@ func (s *Sender) Send(ctx context.Context, conversation, key, text, format, repl
 	pieces, err := s.Split(ctx, text, format)
 	if err != nil {
 		return 0, []OutboxEntry{{
-			Conversation: conversation, Peer: peer, Key: key, Text: text, Format: format, ReplyTo: replyTo, First: true, Last: true,
+			Conversation: conversation, Peer: peer, Key: key, Text: text, Format: format, ReplyTo: replyTo, First: true, Last: true, NeedsSplit: true,
 		}}, err
 	}
 	for index, piece := range pieces {
@@ -362,6 +362,10 @@ type FileRequest struct {
 	ReplyTo      string `json:"reply_to,omitempty"`
 }
 
+func (s *Sender) SendFileOnce(ctx context.Context, request FileRequest) error {
+	return s.call(ctx, request.Conversation, true, OpFile, request, nil)
+}
+
 // SendFile sends one attachment. Unlike text, an ambiguous transient failure
 // is not repeated unless the backend explicitly says the operation is
 // replayable; repeating an upload can create a second platform file.
@@ -395,6 +399,17 @@ func (s *Sender) Edit(ctx context.Context, conversation, key, text, format strin
 // Typing changes the platform's composing indicator without sending a message.
 func (s *Sender) Typing(ctx context.Context, conversation string, active bool) error {
 	return s.call(ctx, conversation, false, OpTyping, map[string]any{"conversation": conversation, "active": active}, nil)
+}
+
+func (s *Sender) SendPieceOnce(ctx context.Context, conversation, key, text, format, replyTo string, first, last bool, peers ...Peer) error {
+	format = normalizeFormat(format)
+	var peer Peer
+	if len(peers) > 0 {
+		peer = peers[0]
+	}
+	return s.call(ctx, conversation, true, OpSend, SendRequest{
+		Conversation: conversation, Peer: peer, Key: key, Text: text, Format: format, ReplyTo: replyTo, First: first, Last: last,
+	}, nil)
 }
 
 // SendPiece sends one message and, while the platform cannot take it now,

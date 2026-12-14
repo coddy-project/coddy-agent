@@ -3,6 +3,7 @@ package serve
 import (
 	"context"
 	"log/slog"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -150,5 +151,55 @@ func TestBindingStoreRejectsActiveClear(t *testing.T) {
 	defer conversation.leave(id)
 	if _, err := conversation.clearSession(peer); err == nil {
 		t.Fatal("clear during an active turn was allowed")
+	}
+}
+
+func TestResumeRefusesSessionOwnedByAnotherSurface(t *testing.T) {
+	conversation, _, _ := commandConversationForTest(t)
+	peer := channel.Peer{UserID: "u1"}
+	if _, err := conversation.sessionFor(peer); err != nil {
+		t.Fatal(err)
+	}
+	private, err := conversation.runtime.Mgr.HandleSessionNew(context.Background(), acp.SessionNewParams{CWD: conversation.runtime.Paths.CWD})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := conversation.resumeSession(peer, private.SessionID); err == nil {
+		t.Fatal("an unrelated session was resumed")
+	}
+	result, err := conversation.commandResume(context.Background(), channel.CommandRequest{Peer: peer, Message: channel.CommandMessage{Key: "mid-private", Name: "resume", Arguments: private.SessionID}})
+	if err != nil || result.Kind != "answer" || result.SessionID == private.SessionID {
+		t.Fatalf("private resume result %+v, %v", result, err)
+	}
+}
+
+func TestContributedCommandModeRequiresAdministrator(t *testing.T) {
+	conversation, _, _ := commandConversationForTest(t)
+	request := channel.CommandRequest{Peer: channel.Peer{UserID: "u2", ChatID: "g1", IsGroup: true}}
+	if _, err := conversation.finishContributedCommand(context.Background(), request, contributedCommandResult{Mode: "agent"}, nil); err == nil {
+		t.Fatal("a non-admin changed session mode")
+	}
+}
+
+func TestLegacyBindingWithoutProvenanceResetsToChannelSession(t *testing.T) {
+	conversation, _, storePath := commandConversationForTest(t)
+	peer := channel.Peer{UserID: "u1"}
+	if err := os.WriteFile(storePath, []byte(`{"user:u1":"sess_private"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	store, err := channel.OpenBindingStore(storePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	conversation.sessions = store
+	id, err := conversation.sessionFor(peer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if id != channel.SessionID("max", "prod", peer) || id == "sess_private" {
+		t.Fatalf("legacy binding resolved to %q", id)
+	}
+	if err := conversation.resumeSession(peer, "sess_private"); err == nil {
+		t.Fatal("legacy private session remained resumable")
 	}
 }

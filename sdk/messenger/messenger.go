@@ -567,21 +567,27 @@ func (abiHost) Call(_ context.Context, request HostRequest) (json.RawMessage, er
 		return nil, errors.New("host request exceeds 4 MiB")
 	}
 	pointer := Alloc(uint32(len(raw))) //nolint:gosec // G115: the request length is bounded above.
-	copy(pins[pointer], raw)
+	copy(pinBytes(pointer), raw)
 	packed := hostCall(pointer, uint32(len(raw))) //nolint:gosec // G115: the request length is bounded above.
+	deletePin(pointer)
 	if uint64(packed>>32) > uint64(^uint32(0)) {
 		return nil, errors.New("host response is outside guest memory")
 	}
 	resultPointer, size := uint32(packed), uint32(packed>>32) //nolint:gosec // G115: the high word is range-checked above.
 	if size == 0 {
+		deletePin(resultPointer)
 		return nil, errors.New("the host returned no response")
 	}
+	pinsMu.Lock()
 	buffer := pins[resultPointer]
 	if len(buffer) < int(size) {
+		delete(pins, resultPointer)
+		pinsMu.Unlock()
 		return nil, errors.New("the host response is outside guest memory")
 	}
 	data := append([]byte(nil), buffer[:size]...)
 	delete(pins, resultPointer)
+	pinsMu.Unlock()
 	var response HostResponse
 	if err := json.Unmarshal(data, &response); err != nil {
 		return nil, err
@@ -593,6 +599,7 @@ func (abiHost) Call(_ context.Context, request HostRequest) (json.RawMessage, er
 }
 
 var pins = map[uint32][]byte{}
+var pinsMu sync.Mutex
 var invokeMu sync.Mutex
 var dispatchCancelMu sync.Mutex
 var dispatchCancel context.CancelFunc
@@ -611,19 +618,39 @@ func Cancel() {
 func Alloc(size uint32) uint32 {
 	buffer := make([]byte, max(int(size), 1))
 	pointer := uint32(uintptr(unsafe.Pointer(unsafe.SliceData(buffer)))) //nolint:gosec // G103: the WASI ABI passes a live Go slice's address to the host.
+	pinsMu.Lock()
 	pins[pointer] = buffer
+	pinsMu.Unlock()
 	return pointer
 }
+
+func pinBytes(pointer uint32) []byte {
+	pinsMu.Lock()
+	defer pinsMu.Unlock()
+	return pins[pointer]
+}
+
+func deletePin(pointer uint32) {
+	pinsMu.Lock()
+	delete(pins, pointer)
+	pinsMu.Unlock()
+}
+
+//go:wasmexport coddy_free
+func Free(pointer uint32) { deletePin(pointer) }
 
 func Invoke(factory func() Adapter, ptr, size uint32) uint64 {
 	invokeMu.Lock()
 	defer invokeMu.Unlock()
+	pinsMu.Lock()
 	buffer, ok := pins[ptr]
 	if !ok || len(buffer) < int(size) {
+		pinsMu.Unlock()
 		return pack(fail(errors.New("request buffer is not pinned")))
 	}
 	request := append([]byte(nil), buffer[:size]...)
 	delete(pins, ptr)
+	pinsMu.Unlock()
 	ctx, cancel := context.WithCancel(context.Background())
 	dispatchCancelMu.Lock()
 	dispatchCancel = cancel
@@ -642,7 +669,7 @@ func pack(answer []byte) uint64 {
 		answer = []byte(`{"ok":false,"error":{"code":"too_large","message":"response exceeds 8 MiB"}}`)
 	}
 	pointer := Alloc(uint32(len(answer))) //nolint:gosec // G115: the response length is bounded above.
-	copy(pins[pointer], answer)
+	copy(pinBytes(pointer), answer)
 	return uint64(pointer) | uint64(len(answer))<<32
 }
 

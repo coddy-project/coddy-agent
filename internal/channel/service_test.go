@@ -385,3 +385,225 @@ func TestPermanentDeliveryFailureWarnsWithoutRestartingTheChannel(t *testing.T) 
 		t.Fatalf("sent %+v", sent)
 	}
 }
+
+func TestMessengerCancelledDeliveryCanBeRetried(t *testing.T) {
+	platform := &fakePlatform{}
+	turns := 0
+	runner := runnerForTest(t, platform, ConversationFunc(func(ctx context.Context, _ Delivery) (Answer, error) {
+		turns++
+		if turns == 1 {
+			return Answer{}, ctx.Err()
+		}
+		return Answer{Text: "answer"}, nil
+	}), func(extensions.Host) LongService { return nil })
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := runner.Deliver(ctx, testDelivery("retry-cancel")); err == nil {
+		t.Fatal("cancelled delivery succeeded")
+	}
+	result, err := runner.Deliver(context.Background(), testDelivery("retry-cancel"))
+	if err != nil || !result.OK || turns != 2 || platform.count(OpSend) != 1 {
+		t.Fatalf("retry result %+v, err %v, turns %d", result, err, turns)
+	}
+}
+
+func TestMessengerSynchronousRepeatOfQueuedDeliveryDoesNotStartAnotherTurn(t *testing.T) {
+	runner := runnerForTest(t, &fakePlatform{}, ConversationFunc(func(context.Context, Delivery) (Answer, error) {
+		return Answer{Text: "answer"}, nil
+	}), func(extensions.Host) LongService { return nil })
+	delivery := testDelivery("queued-repeat")
+	delivery.Async = true
+	accepted, err := runner.Deliver(context.Background(), delivery)
+	if err != nil || !accepted.Accepted {
+		t.Fatalf("enqueue %+v, %v", accepted, err)
+	}
+	delivery.Async = false
+	repeated, err := runner.Deliver(context.Background(), delivery)
+	if err != nil || repeated != accepted {
+		t.Fatalf("repeat %+v != %+v, err %v", repeated, accepted, err)
+	}
+}
+
+func TestMessengerConcurrentPublicationsShareOneSend(t *testing.T) {
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var once sync.Once
+	platform := &fakePlatform{answer: func(call fakeCall) (json.RawMessage, error) {
+		if call.Operation == OpSend {
+			once.Do(func() { close(started) })
+			<-release
+		}
+		return json.RawMessage(`{"ok":true}`), nil
+	}}
+	runner := runnerForTest(t, platform, ConversationFunc(func(context.Context, Delivery) (Answer, error) {
+		return Answer{}, nil
+	}), func(extensions.Host) LongService { return nil })
+	answer := Answer{Text: "answer", OriginID: "same-origin"}
+	var group sync.WaitGroup
+	for range 2 {
+		group.Add(1)
+		go func() {
+			defer group.Done()
+			if _, err := runner.Publish(context.Background(), Peer{UserID: "u1"}, answer); err != nil {
+				t.Error(err)
+			}
+		}()
+	}
+	<-started
+	close(release)
+	group.Wait()
+	if got := platform.count(OpSend); got != 1 {
+		t.Fatalf("%d sends, want 1", got)
+	}
+}
+
+func TestMessengerRepeatedStopIsIdempotent(t *testing.T) {
+	platform := &fakePlatform{}
+	conversation := &stopConversation{active: true}
+	runner := runnerForTest(t, platform, conversation, func(extensions.Host) LongService { return nil })
+	request := extensions.HostRequest{Operation: "channel.stop", Data: json.RawMessage(`{"channel":"max/prod","peer":{"user_id":"19527334"},"message":{"key":"mid-stop"}}`)}
+	first, err := runner.ChannelHost().Call(context.Background(), request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	conversation.active = false
+	second, err := runner.ChannelHost().Call(context.Background(), request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(first) != string(second) || conversation.calls != 1 || platform.count(OpSend) != 1 {
+		t.Fatalf("first %s second %s calls %d sends %d", first, second, conversation.calls, platform.count(OpSend))
+	}
+}
+
+type measureFailurePlatform struct {
+	*fakePlatform
+	failed bool
+}
+
+func (p *measureFailurePlatform) Call(ctx context.Context, operation string, payload any) (json.RawMessage, error) {
+	if operation == OpMeasure && !p.failed {
+		p.failed = true
+		return json.RawMessage(`{"ok":false,"error":{"code":"unavailable","transient":true}}`), nil
+	}
+	return p.fakePlatform.Call(ctx, operation, payload)
+}
+
+func TestRunnerMeasurementFailureIsSplitOnReplay(t *testing.T) {
+	base := &fakePlatform{units: func(text string) int { return len(text) }}
+	platform := &measureFailurePlatform{fakePlatform: base}
+	runner := runnerForTest(t, platform, ConversationFunc(func(context.Context, Delivery) (Answer, error) {
+		return Answer{}, nil
+	}), func(extensions.Host) LongService { return nil })
+	runner.sender.features.Measure = true
+	runner.sender.retry.TextMS = nil
+	result, err := runner.sendAnswer(context.Background(), testDelivery("measure"), Answer{Text: "answer"})
+	if err != nil || !result.Queued {
+		t.Fatalf("park %+v, %v", result, err)
+	}
+	runner.flush(context.Background())
+	runner.flush(context.Background())
+	if runner.outbox.Len() != 0 || base.count(OpMeasure) != 1 || base.count(OpSend) != 1 {
+		t.Fatalf("queue %d measure %d send %d", runner.outbox.Len(), base.count(OpMeasure), base.count(OpSend))
+	}
+}
+
+type blockingStopConversation struct {
+	ConversationFunc
+	calls   atomic.Int32
+	started chan struct{}
+	release chan struct{}
+	once    sync.Once
+}
+
+func (c *blockingStopConversation) Stop(context.Context, Delivery) error { return nil }
+
+func TestMessengerConcurrentStopsShareOneCancellation(t *testing.T) {
+	conversation := &blockingStopConversation{started: make(chan struct{}), release: make(chan struct{})}
+	conversation.ConversationFunc = func(context.Context, Delivery) (Answer, error) { return Answer{}, nil }
+	runner := runnerForTest(t, &fakePlatform{}, conversation, func(extensions.Host) LongService { return nil })
+	request := extensions.HostRequest{Operation: "channel.stop", Data: json.RawMessage(`{"channel":"max/prod","peer":{"user_id":"19527334"},"message":{"key":"mid-stop"}}`)}
+	var group sync.WaitGroup
+	for range 2 {
+		group.Add(1)
+		go func() {
+			defer group.Done()
+			if _, err := runner.ChannelHost().Call(context.Background(), request); err != nil {
+				t.Error(err)
+			}
+		}()
+	}
+	<-conversation.started
+	close(conversation.release)
+	group.Wait()
+	if got := conversation.calls.Load(); got != 1 {
+		t.Fatalf("%d cancellations", got)
+	}
+}
+
+func (c *blockingStopConversation) StopWithStatus(context.Context, Delivery) (bool, error) {
+	c.calls.Add(1)
+	c.once.Do(func() { close(c.started) })
+	<-c.release
+	return true, nil
+}
+
+type cancelAckStopConversation struct {
+	ConversationFunc
+	calls  atomic.Int32
+	cancel context.CancelFunc
+}
+
+func (c *cancelAckStopConversation) Stop(context.Context, Delivery) error { return nil }
+func (c *cancelAckStopConversation) StopWithStatus(context.Context, Delivery) (bool, error) {
+	c.calls.Add(1)
+	c.cancel()
+	return true, nil
+}
+
+func TestMessengerStopRetriesAcknowledgementWithoutCancellingAgain(t *testing.T) {
+	platform := &fakePlatform{answer: refuse(true, 0)}
+	ctx, cancel := context.WithCancel(context.Background())
+	conversation := &cancelAckStopConversation{cancel: cancel}
+	conversation.ConversationFunc = func(context.Context, Delivery) (Answer, error) { return Answer{}, nil }
+	runner := runnerForTest(t, platform, conversation, func(extensions.Host) LongService { return nil })
+	runner.sender.retry.TextMS = nil
+	request := extensions.HostRequest{Operation: "channel.stop", Data: json.RawMessage(`{"channel":"max/prod","peer":{"user_id":"19527334"},"message":{"key":"mid-stop"}}`)}
+	if _, err := runner.ChannelHost().Call(ctx, request); err == nil {
+		t.Fatal("acknowledgement unexpectedly succeeded")
+	}
+	_, _ = runner.ChannelHost().Call(context.Background(), request)
+	if got := conversation.calls.Load(); got != 1 {
+		t.Fatalf("%d cancellations, want 1", got)
+	}
+}
+
+func TestRunnerStepStateFailureKeepsReplay(t *testing.T) {
+	platform := &fakePlatform{}
+	runner := runnerForTest(t, platform, ConversationFunc(func(context.Context, Delivery) (Answer, error) {
+		return Answer{}, nil
+	}), func(extensions.Host) LongService { return nil })
+	runner.sender.features.Steps = true
+	response, err := runner.Step(context.Background(), stepDelivery(), Step{ToolCallID: "call-1", Title: "work", Status: "in_progress", Seq: 1})
+	if err != nil || !response.OK {
+		t.Fatalf("step %+v, %v", response, err)
+	}
+	failedStep := Step{ToolCallID: "call-1", Title: "work", Status: "completed", Seq: 2}
+	response, err = runner.Step(context.Background(), stepDelivery(), failedStep)
+	if err != nil || !response.OK {
+		t.Fatalf("second step %+v, %v", response, err)
+	}
+	if err := runner.outbox.Park(OutboxEntry{Conversation: "user:19527334", Key: "turn_test:call-1", StepRequest: &StepRequest{Channel: "max/prod", Conversation: "user:19527334", Peer: stepDelivery().Peer, TurnID: "turn_test", Key: "turn_test:call-1", Step: failedStep}}); err != nil {
+		t.Fatal(err)
+	}
+	store, err := OpenStepStore("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	store.path = t.TempDir()
+	runner.steps = store
+	runner.flush(context.Background())
+	if runner.outbox.Len() != 1 {
+		t.Fatal("step replay was acknowledged despite state persistence failure")
+	}
+}

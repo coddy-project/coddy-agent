@@ -184,6 +184,7 @@ type Runner struct {
 	newService     func(extensions.Host) (LongService, error)
 	ready          func()
 	readyOnce      sync.Once
+	workerOnce     sync.Once
 	log            *slog.Logger
 	sender         *Sender
 	channelTimeout int
@@ -197,12 +198,16 @@ type Runner struct {
 	lastDeliveryAt *time.Time
 	errors         uint64
 
-	deliveryMu sync.Mutex
-	inflight   map[string]*deliveryCall
-	recent     map[string]completedDelivery
-	recentKeys []string
-	queued     map[string]DeliveryResult
-	inbox      chan queuedDelivery
+	deliveryMu   sync.Mutex
+	inflight     map[string]*deliveryCall
+	recent       map[string]completedDelivery
+	recentKeys   []string
+	queued       map[string]DeliveryResult
+	inbox        chan queuedDelivery
+	stops        map[string]StopResult
+	stopAcked    map[string]bool
+	stopKeys     []string
+	stopInflight map[string]*stopCall
 }
 
 type queuedDelivery struct {
@@ -219,6 +224,12 @@ type deliveryCall struct {
 
 type completedDelivery struct {
 	result DeliveryResult
+	err    error
+}
+
+type stopCall struct {
+	done   chan struct{}
+	result StopResult
 	err    error
 }
 
@@ -249,7 +260,7 @@ func NewRunner(options RunnerOptions) (*Runner, error) {
 		outbox: options.Outbox, steps: options.StepStore, blobs: options.Blobs, fileErrorText: options.Channel.Settings["file_error_template"], settings: options.Channel.Settings, newService: options.NewService, ready: options.Ready, log: options.Log,
 		sender: NewSender(options.Platform, options.Channel), channelTimeout: options.Channel.AskTimeoutMS,
 		inflight: map[string]*deliveryCall{}, recent: map[string]completedDelivery{},
-		queued: map[string]DeliveryResult{}, inbox: make(chan queuedDelivery, 64),
+		queued: map[string]DeliveryResult{}, inbox: make(chan queuedDelivery, 64), stops: map[string]StopResult{}, stopAcked: map[string]bool{}, stopInflight: map[string]*stopCall{},
 	}, nil
 }
 
@@ -284,37 +295,28 @@ func (r *Runner) Run(ctx context.Context) error {
 	r.flush(ctx)
 	r.readyOnce.Do(r.ready)
 
-	serviceCtx, stop := context.WithCancel(ctx)
-	var flushDone sync.WaitGroup
-	flushDone.Add(2)
-	go func() {
-		defer flushDone.Done()
-		r.runInbox(serviceCtx)
-	}()
-	go func() {
-		defer flushDone.Done()
-		ticker := time.NewTicker(30 * time.Second)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-serviceCtx.Done():
-				return
-			case <-ticker.C:
-				r.flush(serviceCtx)
+	r.workerOnce.Do(func() {
+		go r.runInbox(ctx)
+		go func() {
+			ticker := time.NewTicker(30 * time.Second)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-ticker.C:
+					r.flush(ctx)
+				}
 			}
-		}
-	}()
-	defer func() {
-		stop()
-		flushDone.Wait()
-	}()
+		}()
+	})
 
 	service, err := r.newService(r.host())
 	if err != nil {
 		r.recordError()
 		return err
 	}
-	response, err := service.Run(serviceCtx)
+	response, err := service.Run(ctx)
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
@@ -372,35 +374,7 @@ func (r *Runner) host() extensions.Host {
 			if err := json.Unmarshal(request.Data, &delivery); err != nil || delivery.Channel != r.name {
 				return nil, &extensions.HostCallError{Code: "invalid_request", Message: "channel.stop needs its channel and peer"}
 			}
-			if err := r.validatePeer(delivery.Peer); err != nil {
-				return nil, err
-			}
-			stopper, ok := r.conversation.(ConversationStopper)
-			if !ok {
-				return nil, &extensions.HostCallError{Code: "unavailable", Message: "session cancellation is unavailable"}
-			}
-			stopped := true
-			var err error
-			if withStatus, ok := r.conversation.(ConversationStopperWithStatus); ok {
-				stopped, err = withStatus.StopWithStatus(ctx, delivery)
-			} else {
-				err = stopper.Stop(ctx, delivery)
-			}
-			if err != nil {
-				return nil, err
-			}
-			result := StopResult{OK: true, Stopped: stopped}
-			key := strings.TrimSpace(delivery.Message.Key)
-			if key == "" {
-				key = fmt.Sprintf("stop-%d", time.Now().UnixNano())
-			}
-			delivery.TurnID = turnID(r.name, delivery.Peer.Conversation(), key+":stop")
-			notice := r.setting("stop_idle_text", "No active turn to stop.")
-			if stopped {
-				notice = r.setting("stop_text", "Turn interrupted.")
-			}
-			delivered, err := r.sendAnswer(ctx, delivery, Answer{Text: notice, Format: "plain"})
-			result.Queued = delivered.Queued
+			result, err := r.stop(ctx, delivery)
 			if err != nil {
 				return nil, err
 			}
@@ -412,6 +386,94 @@ func (r *Runner) host() extensions.Host {
 			return r.baseHost.Call(ctx, request)
 		}
 	})
+}
+
+func (r *Runner) stop(ctx context.Context, delivery Delivery) (result StopResult, err error) {
+	if err := r.validatePeer(delivery.Peer); err != nil {
+		return StopResult{}, err
+	}
+	key := strings.TrimSpace(delivery.Message.Key)
+	dedupKey := delivery.Peer.Conversation() + "\x00stop\x00" + key
+	var active *stopCall
+	stoppedAlready := false
+	r.deliveryMu.Lock()
+	if key != "" {
+		if cached, ok := r.stops[dedupKey]; ok {
+			if r.stopAcked[dedupKey] {
+				r.deliveryMu.Unlock()
+				return cached, nil
+			}
+			result = cached
+			stoppedAlready = true
+		}
+		if current, ok := r.stopInflight[dedupKey]; ok {
+			r.deliveryMu.Unlock()
+			select {
+			case <-ctx.Done():
+				return StopResult{}, ctx.Err()
+			case <-current.done:
+			}
+			return current.result, current.err
+		}
+		active = &stopCall{done: make(chan struct{})}
+		r.stopInflight[dedupKey] = active
+	}
+	r.deliveryMu.Unlock()
+	if active != nil {
+		defer func() {
+			active.result, active.err = result, err
+			r.deliveryMu.Lock()
+			delete(r.stopInflight, dedupKey)
+			close(active.done)
+			r.deliveryMu.Unlock()
+		}()
+	}
+	if !stoppedAlready {
+		stopper, ok := r.conversation.(ConversationStopper)
+		if !ok {
+			return StopResult{}, &extensions.HostCallError{Code: "unavailable", Message: "session cancellation is unavailable"}
+		}
+		stopped := true
+		if withStatus, ok := r.conversation.(ConversationStopperWithStatus); ok {
+			stopped, err = withStatus.StopWithStatus(ctx, delivery)
+		} else {
+			err = stopper.Stop(ctx, delivery)
+		}
+		if err != nil {
+			return StopResult{}, err
+		}
+		result = StopResult{OK: true, Stopped: stopped}
+		if key != "" {
+			r.deliveryMu.Lock()
+			r.stops[dedupKey] = result
+			r.stopKeys = append(r.stopKeys, dedupKey)
+			if len(r.stopKeys) > 256 {
+				delete(r.stops, r.stopKeys[0])
+				delete(r.stopAcked, r.stopKeys[0])
+				r.stopKeys = r.stopKeys[1:]
+			}
+			r.deliveryMu.Unlock()
+		}
+	}
+	if key == "" {
+		key = fmt.Sprintf("stop-%d", time.Now().UnixNano())
+	}
+	delivery.TurnID = turnID(r.name, delivery.Peer.Conversation(), key+":stop")
+	notice := r.setting("stop_idle_text", "No active turn to stop.")
+	if result.Stopped {
+		notice = r.setting("stop_text", "Turn interrupted.")
+	}
+	delivered, err := r.sendAnswer(ctx, delivery, Answer{Text: notice, Format: "plain"})
+	result.Queued = delivered.Queued
+	if key != "" {
+		r.deliveryMu.Lock()
+		r.stops[dedupKey] = result
+		if err == nil {
+			r.stopAcked[dedupKey] = true
+		}
+		r.deliveryMu.Unlock()
+	}
+	return result, err
 }
 
 func (r *Runner) normalize(delivery *Delivery) (string, error) {
@@ -426,6 +488,10 @@ func (r *Runner) normalize(delivery *Delivery) (string, error) {
 // Deliver accepts one incoming message. Concurrent repeats and repeats among
 // the 256 most recent keys share the original turn and its delivery result.
 func (r *Runner) Deliver(ctx context.Context, delivery Delivery) (DeliveryResult, error) {
+	return r.deliver(ctx, delivery, false)
+}
+
+func (r *Runner) deliver(ctx context.Context, delivery Delivery, fromQueue bool) (DeliveryResult, error) {
 	if delivery.Async {
 		delivery.Async = false
 		return r.enqueue(delivery)
@@ -448,6 +514,12 @@ func (r *Runner) Deliver(ctx context.Context, delivery Delivery) (DeliveryResult
 		case <-active.done:
 		}
 		return active.result, active.err
+	}
+	if !fromQueue {
+		if held, ok := r.queued[dedupKey]; ok {
+			r.deliveryMu.Unlock()
+			return held, nil
+		}
 	}
 	active := &deliveryCall{done: make(chan struct{})}
 	r.inflight[dedupKey] = active
@@ -480,7 +552,7 @@ func (r *Runner) Deliver(ctx context.Context, delivery Delivery) (DeliveryResult
 
 	r.deliveryMu.Lock()
 	delete(r.inflight, dedupKey)
-	if active.err == nil || active.result.TurnID != "" {
+	if active.err == nil && active.result.OK && !active.result.Failed && ctx.Err() == nil {
 		r.recent[dedupKey] = completedDelivery{result: active.result, err: active.err}
 		r.recentKeys = append(r.recentKeys, dedupKey)
 		if len(r.recentKeys) > 256 {
@@ -532,7 +604,7 @@ func (r *Runner) runInbox(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case item := <-r.inbox:
-			_, err := r.Deliver(ctx, item.delivery)
+			_, err := r.deliver(ctx, item.delivery, true)
 			r.deliveryMu.Lock()
 			delete(r.queued, item.key)
 			r.deliveryMu.Unlock()
@@ -548,7 +620,7 @@ func (r *Runner) runInbox(ctx context.Context) {
 func (r *Runner) Publish(ctx context.Context, peer Peer, answer Answer) (DeliveryResult, error) {
 	origin := answer.OriginID
 	if origin == "" {
-		origin = fmt.Sprintf("%p", &answer)
+		origin = "publish-" + newAskID()
 	}
 	delivery := Delivery{Channel: r.name, Peer: peer, TurnID: turnID(r.name, peer.Conversation(), "mirror:"+origin)}
 	key := peer.Conversation() + "\x00mirror:" + origin
@@ -557,17 +629,32 @@ func (r *Runner) Publish(ctx context.Context, peer Peer, answer Answer) (Deliver
 		r.deliveryMu.Unlock()
 		return recent.result, recent.err
 	}
-	r.deliveryMu.Unlock()
-	result, err := r.sendAnswer(ctx, delivery, answer)
-	r.deliveryMu.Lock()
-	r.recent[key] = completedDelivery{result: result, err: err}
-	r.recentKeys = append(r.recentKeys, key)
-	if len(r.recentKeys) > 256 {
-		delete(r.recent, r.recentKeys[0])
-		r.recentKeys = r.recentKeys[1:]
+	if active, ok := r.inflight[key]; ok {
+		r.deliveryMu.Unlock()
+		select {
+		case <-ctx.Done():
+			return DeliveryResult{}, ctx.Err()
+		case <-active.done:
+		}
+		return active.result, active.err
 	}
+	active := &deliveryCall{done: make(chan struct{})}
+	r.inflight[key] = active
 	r.deliveryMu.Unlock()
-	return result, err
+	active.result, active.err = r.sendAnswer(ctx, delivery, answer)
+	r.deliveryMu.Lock()
+	delete(r.inflight, key)
+	if active.err == nil && active.result.OK && !active.result.Failed && ctx.Err() == nil {
+		r.recent[key] = completedDelivery{result: active.result, err: active.err}
+		r.recentKeys = append(r.recentKeys, key)
+		if len(r.recentKeys) > 256 {
+			delete(r.recent, r.recentKeys[0])
+			r.recentKeys = r.recentKeys[1:]
+		}
+	}
+	close(active.done)
+	r.deliveryMu.Unlock()
+	return active.result, active.err
 }
 
 func (r *Runner) sendAnswer(ctx context.Context, delivery Delivery, answer Answer) (DeliveryResult, error) {
@@ -633,23 +720,59 @@ func (r *Runner) flush(ctx context.Context) {
 			return
 		}
 		var err error
-		if entry.StepRequest != nil {
-			_, err = r.step(ctx, Delivery{Channel: r.name, Peer: *entry.Peer, TurnID: entry.StepRequest.TurnID}, entry.StepRequest.Step)
-		} else if entry.Attachment != nil {
-			err = r.sendOutboxAttachment(ctx, entry)
-		} else if entry.Peer != nil {
-			err = r.sender.SendPiece(ctx, entry.Conversation, entry.Key, entry.Text, entry.Format, entry.ReplyTo, entry.First, entry.Last, *entry.Peer)
-		} else {
-			err = r.sender.SendPiece(ctx, entry.Conversation, entry.Key, entry.Text, entry.Format, entry.ReplyTo, entry.First, entry.Last)
+		var stepResponse StepResponse
+		if entry.NeedsSplit {
+			pieces, splitErr := r.sender.Split(ctx, entry.Text, entry.Format)
+			if splitErr == nil {
+				if err := r.outbox.Resplit(entry, pieces); err != nil {
+					r.log.Warn("extension channel outbox update failed", "channel", r.name, "err", err)
+				}
+				continue
+			}
+			err = splitErr
 		}
 		if err == nil {
-			if err := r.outbox.Sent(entry); err != nil {
-				r.log.Warn("extension channel outbox update failed", "channel", r.name, "err", err)
+			if entry.StepRequest != nil {
+				stepResponse, err = r.sender.StepOnce(ctx, *entry.StepRequest)
+			} else if entry.Attachment != nil {
+				err = r.sendOutboxAttachment(ctx, entry)
+			} else if entry.Peer != nil {
+				err = r.sender.SendPieceOnce(ctx, entry.Conversation, entry.Key, entry.Text, entry.Format, entry.ReplyTo, entry.First, entry.Last, *entry.Peer)
+			} else {
+				err = r.sender.SendPieceOnce(ctx, entry.Conversation, entry.Key, entry.Text, entry.Format, entry.ReplyTo, entry.First, entry.Last)
 			}
-			r.recordDelivery()
-			continue
+		}
+		if err == nil {
+			if entry.StepRequest != nil {
+				messageKey := stepResponse.MessageKey
+				if messageKey == "" {
+					messageKey = entry.StepRequest.MessageKey
+				}
+				if setErr := r.outbox.SetStepMessageKey(entry, messageKey); setErr != nil {
+					err = setErr
+				} else if putErr := r.steps.Put(entry.Key, stepState{MessageKey: messageKey, Seq: entry.StepRequest.Step.Seq, Status: entry.StepRequest.Step.Status}); putErr != nil {
+					err = putErr
+				}
+			}
+			if err == nil {
+				if err := r.outbox.Sent(entry); err != nil {
+					r.log.Warn("extension channel outbox update failed", "channel", r.name, "err", err)
+				}
+				r.recordDelivery()
+				continue
+			}
 		}
 		r.recordError()
+		if entry.Attachment != nil {
+			var failure *Failure
+			if !TransientFailure(err) || !errors.As(err, &failure) || !failure.Replayable {
+				if dropErr := r.outbox.Sent(entry); dropErr != nil {
+					r.log.Warn("extension channel outbox update failed", "channel", r.name, "err", dropErr)
+				}
+				r.log.Warn("extension channel ambiguous attachment retry discarded", "channel", r.name, "peer", entry.Conversation, "msg", entry.Key, "err", err)
+				continue
+			}
+		}
 		dropped, dropErr := r.outbox.Failed(entry)
 		if dropErr != nil {
 			r.log.Warn("extension channel outbox update failed", "channel", r.name, "err", dropErr)
