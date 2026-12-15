@@ -347,14 +347,15 @@ func pruneToolResults(history []llm.Message, opt resultEvictionOptions) []llm.Me
 		}
 		call := pending.call
 		delete(pendingCalls, m.ToolCallID)
-		if filesystemWriteTool(call.Name) {
+		directWrite := filesystemWriteTool(call.Name)
+		if directWrite || call.Name == "run_evals_tool" {
 			if m.FileMutationPaths != nil {
 				for _, p := range *m.FileMutationPaths {
 					if filepath.IsAbs(p) {
 						writes = append(writes, evWrite{msgIdx: i, path: p, observed: true})
 					}
 				}
-			} else if (!opt.StaleReadGrepOnly || len(opt.ListingTools) != 0) && writeResultSucceeded(m.Content) {
+			} else if directWrite && (!opt.StaleReadGrepOnly || len(opt.ListingTools) != 0) && writeResultSucceeded(m.Content) {
 				for _, p := range writeTargets(call.Name, call.InputJSON, opt.CWD) {
 					writes = append(writes, evWrite{msgIdx: i, path: p})
 				}
@@ -475,7 +476,7 @@ func resultBytes(m llm.Message) int {
 }
 
 func emptyFileMutationPaths(tool string) *[]string {
-	if !filesystemWriteTool(tool) {
+	if !filesystemWriteTool(tool) && tool != "run_evals_tool" {
 		return nil
 	}
 	paths := []string{}

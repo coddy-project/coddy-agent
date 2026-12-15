@@ -21,7 +21,7 @@ one server (`project_trust`, `idle_timeout_seconds`), and a config that still ha
 config.yaml](#moving-from-configyaml)).
 
 Tools from all connected MCP servers are merged into the tool list passed to the LLM during
-the ReAct loop (in **`agent`** and **`plan`** modes).
+the ReAct loop (in **`agent`**, **`plan`** and **`ask`** modes).
 
 ![The life of a configured MCP server: where it is declared, the trust gate for project declarations, the shared server pool, the dial and its retries, and what reaches the model](../assets/diagrams/mcp-servers.png)
 *One running server serves every session that resolves its declaration the same way, and a project declaration starts only once the trust gate admits it.*
@@ -206,7 +206,7 @@ never reads as an agent approval or the reverse. A child agent that may use MCP 
 borrow the parent's connections: configured servers are re-resolved for the child's cwd
 **through this trust gate**, exactly as for a new session, and the parent's ACP client-supplied
 servers are redialed ungated, as the original connect was. A child whose tool set cannot contain
-MCP names (the built-in `explore`) never dials anything. See `docs/features/subagents.md`.
+MCP names never dials anything. The built-in `explore` keeps inherited enabled MCP tools. Its role directs read-only use, but this does not block MCP writes. See [Subagents](subagents.md#built-ins).
 
 Hook definition files found inside the workspace (`.coddy/hooks.json`, the Claude Code
 `.claude/settings.json` and `.claude/settings.local.json`) are the third kind of project-local
@@ -582,7 +582,7 @@ namespaced tool, the result landing in the final answer) is specified in
 `features/mcp_tool_calls.feature` for both the OpenAI-compatible HTTP surface and the
 ACP session flow.
 
-In Agent mode, [`run_evals_tool`](tool-scripts.md) can call the same offered MCP tools from JavaScript and return a filtered result to the model.
+In all three built-in modes, [`run_evals_tool`](tool-scripts.md) can call the same offered MCP tools from JavaScript and return a filtered result to the model.
 
 Coddy follows `nextCursor` in `tools/list` even when the cursor is an empty string.
 It allows up to 1024 pages and 64 MiB total for the JSON-RPC results across all pages.

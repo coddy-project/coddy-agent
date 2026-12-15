@@ -108,7 +108,7 @@
           <div class="box blue" id="tools">
             <span class="why turn">mode, model, toolset, MCP</span>
             <span class="k">Tool definitions</span> (the request's <code>tools</code> field)
-            <small>complete permitted names, descriptions and schemas; MCP tools in agent and plan mode</small>
+            <small>complete permitted names, descriptions and schemas; MCP tools in agent, plan and ask modes</small>
           </div>
           <div></div>
 
@@ -260,8 +260,8 @@
     <div class="footer">
       <p>
         Plan and ask mode use their own templates (<code>internal/prompts/plan.md</code>, <code>ask.md</code>) with the
-        same slots, except that plan mode lists the discarded plans instead of a plan context, and ask mode, which is
-        read-only, has no subagent catalog and no MCP tools.
+        same slots, except that plan mode lists the discarded plans instead of a plan context, and ask mode has no
+        subagent catalog. Ask directs read-only use, but MCP tools can write.
       </p>
     </div>
 

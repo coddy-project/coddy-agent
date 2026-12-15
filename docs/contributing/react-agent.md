@@ -534,7 +534,7 @@ Embedded **`plan.md`** keeps the default **registry** surface read-oriented (no 
 Representative builtins exposed to the LLM (registry allowlist):
 
 - `read`, `keep_result`, `glob`, `grep`, `print_tree`
-- `websearch`, `webfetch`
+- `websearch`, `webfetch`, `http_request` (`GET` and `HEAD` only, no body, file uploads or `output_file`)
 - `run_command` with `background_list`, `background_output`, `background_wait`, `background_stop`
 - `plan_write`, `plan_list`, `plan_read`
 
@@ -544,7 +544,7 @@ Plus MCP tools (**`serverName__toolName`**). The allowlist is also enforced at e
 
 ### Ask Mode
 
-Embedded **`ask.md`** describes a read-only assistant: it answers from the repository and the web and never mutates anything. The registry allowlist (**`internal/agent.ToolSetForMode("ask")`**) is **`read`**, **`keep_result`**, **`glob`**, **`grep`**, **`print_tree`**, **`websearch`**, **`webfetch`**, **`question`**, **`load_skill`**, **`coddy_docs_search`** and **`coddy_docs_read`**; there is no shell, no plan, todo or config tool, no **`spawn_agent`**, and **MCP** tools are never appended. As in plan mode the allowlist is also enforced at execution time, so a call replayed from history is refused with a read-only notice; ask refuses MCP tool names there, while plan lets them through to the MCP layer. A plan mention or **`runPlanSlug`** metadata never starts a plan run in ask mode. A subagent child never runs in ask mode unless its parent's turn was already in ask mode, which cannot spawn; a memory child spawned while the session is read-only is built recall-only, with the three read-only tools of its six (**`memory.ToolNames(true)`**, [memory.md](../features/memory.md)).
+Embedded **`ask.md`** directs the assistant to answer from the repository and web without making changes. The registry allowlist (**`internal/agent.ToolSetForMode("ask")`**) includes **`read`**, **`keep_result`**, **`glob`**, **`grep`**, **`print_tree`**, **`websearch`**, **`webfetch`**, **`http_request`**, **`question`**, **`load_skill`**, **`coddy_docs_search`**, **`coddy_docs_read`** and **`run_evals_tool`**. `http_request` follows the same method and argument limits as in Plan. There is no shell, plan, todo or config tool and no **`spawn_agent`**. Enabled tools of connected MCP servers are offered directly and to scripts; MCP writes are not technically prevented. The builtin allowlist is enforced at execution time, while MCP names pass to the MCP layer. A plan mention or **`runPlanSlug`** metadata never starts a plan run in ask mode. A subagent child never runs in ask mode unless its parent's turn was already in ask mode, which cannot spawn; a memory child spawned while the session is read-only is built recall-only, with the three read-only tools of its six (**`memory.ToolNames(true)`**, [memory.md](../features/memory.md)).
 
 ## Built-in Tools Specification
 
