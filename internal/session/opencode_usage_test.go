@@ -14,6 +14,7 @@ import (
 	"github.com/EvilFreelancer/coddy-agent/internal/acp"
 	"github.com/EvilFreelancer/coddy-agent/internal/config"
 	"github.com/EvilFreelancer/coddy-agent/internal/llm"
+	"github.com/EvilFreelancer/coddy-agent/internal/platform"
 )
 
 func TestOpenCodeUsageGateways(t *testing.T) {
@@ -245,14 +246,16 @@ func TestOpenCodeUsageRetriesRejectedLogin(t *testing.T) {
 		status, retryStatus int
 		wantUsage, wantAuth int32
 		wasUnsupported      bool
+		command             string
 	}{
-		{"refresh an unexpired token", 401, 200, 2, 1, false},
-		{"endpoint restored", 401, 200, 3, 1, true},
-		{"second rejection stops retries", 401, 401, 2, 1, false},
-		{"permission denied", 403, 403, 1, 0, false},
+		{"refresh an unexpired token", 401, 200, 2, 1, false, ""},
+		{"endpoint restored", 401, 200, 3, 1, true, ""},
+		{"second rejection stops retries", 401, 401, 2, 1, false, ""},
+		{"empty helper does not restart retries", 401, 401, 2, 1, false, "exit 0"},
+		{"permission denied", 403, 403, 1, 0, false, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			p := config.ProviderConfig{Name: "work", Type: "opencode", Proxy: "none"}
+			p := config.ProviderConfig{Name: "work", Type: "opencode", Proxy: "none", APIKeyCommand: tc.command}
 			m := openCodeTestManager(t, p)
 			clock := newFakeUsageClock()
 			m.SetProviderUsageClock(clock.Now, clock.After)
@@ -316,6 +319,45 @@ func TestOpenCodeUsageRetriesRejectedLogin(t *testing.T) {
 				t.Fatalf("usage calls = %d, refreshes = %d", usage.Load(), auth.Load())
 			}
 		})
+	}
+}
+
+func TestOpenCodeUsageHelperSwitch(t *testing.T) {
+	command := `echo "$CODDY_TEST_USAGE_KEY"`
+	switch platform.CurrentShell().Kind {
+	case platform.ShellPwsh, platform.ShellPowerShell:
+		command = `echo $env:CODDY_TEST_USAGE_KEY`
+	case platform.ShellCmd:
+		command = `echo %CODDY_TEST_USAGE_KEY%`
+	}
+	p := config.ProviderConfig{Name: "work", Type: "opencode", Proxy: "none", APIKeyCommand: command}
+	m := openCodeTestManager(t, p)
+	clock := newFakeUsageClock()
+	m.SetProviderUsageClock(clock.Now, clock.After)
+	var calls atomic.Int32
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n := calls.Add(1)
+		if (r.Header.Get("Authorization") == "Bearer first") != (n <= 2) {
+			t.Error("unexpected credential")
+		}
+		if n == 1 {
+			_, _ = io.WriteString(w, goUsagePayload)
+			return
+		}
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer api.Close()
+	t.Setenv(llm.EnvOpenCodeBaseURL, api.URL)
+	for i, key := range []string{"first", "first", "second"} {
+		t.Setenv("CODDY_TEST_USAGE_KEY", key)
+		u, err := m.ProviderUsage(t.Context(), p.Name, false)
+		if err != nil || u.Stale != (i == 1) || (len(u.Windows) > 0) != (i < 2) || (i > 0 && u.Error != ProviderUsageErrorUnavailable) {
+			t.Fatalf("read %d: %+v, %v", i, u, err)
+		}
+		clock.advance(time.Minute)
+	}
+	if calls.Load() != 3 || len(m.CachedProviderUsage()[p.Name].Windows) != 0 {
+		t.Fatal("metrics retained the previous account's limits")
 	}
 }
 

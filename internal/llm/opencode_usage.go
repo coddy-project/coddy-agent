@@ -64,10 +64,21 @@ func openCodeUsageFingerprint(p config.ProviderConfig, authPath string, saved *o
 	return hex.EncodeToString(sum[:16])
 }
 
+// OpenCodeUsageAttempt carries a rejected token into one fetch and records
+// which credential won. Cache hits must never run the helper to find out.
+type OpenCodeUsageAttempt struct {
+	Rejected      *ProviderUsageRefresh
+	HelperKeyHash string
+	Stored        bool
+}
+
 // OpenCodeUsageForProvider returns the fingerprint of the login used on the
 // wire when a refresh may have rotated it. An explicit key keeps the cache
 // entry's original fingerprint, which never includes a helper's output.
-func OpenCodeUsageForProvider(ctx context.Context, p config.ProviderConfig, authPath string, rejected *ProviderUsageRefresh) (*OpenCodeUsage, string, error) {
+func OpenCodeUsageForProvider(ctx context.Context, p config.ProviderConfig, authPath string, attempt *OpenCodeUsageAttempt) (*OpenCodeUsage, string, error) {
+	if attempt == nil {
+		attempt = &OpenCodeUsageAttempt{}
+	}
 	if !OpenCodeGoUsageSupported(p.APIBase) {
 		return nil, "", &ProviderUsageError{Kind: ProviderUsageUnavailable, Detail: "not an OpenCode Go gateway"}
 	}
@@ -83,10 +94,14 @@ func OpenCodeUsageForProvider(ctx context.Context, p config.ProviderConfig, auth
 	cred := opencodeWireCredential{key: key}
 	var fingerprint string
 	var refreshable bool
+	if key != "" && strings.TrimSpace(p.APIKey) == "" && strings.TrimSpace(p.APIKeyCommand) != "" {
+		attempt.HelperKeyHash = hashSecret([]byte(key))
+	}
 	if key == "" {
 		authCtx, cancel := context.WithTimeout(ctx, requestTimeout)
-		login, err := openCodeStoredCredential(authCtx, authPath, hc, rejected)
+		login, err := openCodeStoredCredential(authCtx, authPath, hc, attempt.Rejected)
 		cancel()
+		attempt.Stored = login != nil || err != nil
 		if err != nil {
 			var status *httpStatusError
 			if errors.As(err, &status) {
@@ -130,7 +145,7 @@ func OpenCodeUsageForProvider(ctx context.Context, p config.ProviderConfig, auth
 	}
 	if resp.StatusCode != http.StatusOK {
 		failure := openCodeUsageHTTPError(resp.StatusCode, resp.Header)
-		if resp.StatusCode == http.StatusUnauthorized && refreshable && rejected == nil {
+		if resp.StatusCode == http.StatusUnauthorized && refreshable && attempt.Rejected == nil {
 			failure.Refresh = &ProviderUsageRefresh{tokenHash: hashSecret([]byte(cred.key))}
 		}
 		return nil, fingerprint, failure

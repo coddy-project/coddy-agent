@@ -71,7 +71,7 @@ type providerUsageEntry struct {
 	unauthorized bool
 	// Helpers and refreshable access tokens can recover on a later read.
 	unauthorizedAt time.Time
-	rejected       *llm.ProviderUsageRefresh
+	openCode       llm.OpenCodeUsageAttempt
 	// unsupported marks a row whose upstream answered that it has no
 	// limits endpoint at all (404/405): it is reported once and never
 	// probed again until the fingerprint moves or a refresh is forced.
@@ -513,12 +513,12 @@ func (m *Manager) usageStartFetchLocked(prov *config.ProviderConfig, authPath st
 	generation := e.generation
 	name := prov.Name
 	provider := *prov
-	rejected := e.rejected
+	attempt := llm.OpenCodeUsageAttempt{Rejected: e.openCode.Rejected}
 	m.usage.wg.Add(1)
 	go func() {
 		defer m.usage.wg.Done()
 		defer cancel()
-		mapped, boundFingerprint, err := m.fetchProviderUsageBound(ctx, provider, authPath, cliLogin, rejected)
+		mapped, boundFingerprint, err := m.fetchProviderUsageBound(ctx, provider, authPath, cliLogin, &attempt)
 		fetchedAt := m.usageNow()
 		m.usage.mu.Lock()
 		if e.generation != generation {
@@ -545,18 +545,21 @@ func (m *Manager) usageStartFetchLocked(prov *config.ProviderConfig, authPath st
 				close(done)
 				return
 			}
-			if want != e.fingerprint && strings.EqualFold(provider.Type, "opencode") {
-				// A refresh can move the login to another organization.
-				// Never attach the previous windows to its first failure.
-				e.update = nil
-				e.unauthorized, e.rejected, e.backoffUntil = false, nil, time.Time{}
+			if strings.EqualFold(provider.Type, "opencode") {
+				// A refresh can switch organizations, or the same command
+				// can start returning a different account's key.
+				if want != e.fingerprint || e.openCode.HelperKeyHash != attempt.HelperKeyHash {
+					e.update, e.unsupported, e.unauthorized = nil, false, false
+					attempt.Rejected, e.backoffUntil = nil, time.Time{}
+				}
+				e.openCode = attempt
 			}
 			e.fingerprint = want
 		}
 		e.inflight, e.inflightCancel = nil, nil
 		if err == nil {
 			e.update, e.fetchedAt = &mapped, fetchedAt
-			e.unauthorized, e.rejected, e.backoffUntil = false, nil, time.Time{}
+			e.unauthorized, e.openCode.Rejected, e.backoffUntil = false, nil, time.Time{}
 			// An upstream that answered it has no limits endpoint is asked
 			// no more; a row that gained one answers at the next probe.
 			e.unsupported = mapped.Unsupported
@@ -619,10 +622,10 @@ func (m *Manager) usageRecordFailureLocked(e *providerUsageEntry, name, provider
 			// A manual probe can reach a previously missing endpoint. Its
 			// rejection now determines when the next automatic read can run.
 			e.unsupported = false
-			e.rejected = nil
+			e.openCode.Rejected = nil
 			var failure *llm.ProviderUsageError
 			if errors.As(err, &failure) {
-				e.rejected = failure.Refresh
+				e.openCode.Rejected = failure.Refresh
 			}
 		}
 		base = fresh
@@ -663,7 +666,10 @@ func (m *Manager) usageRejectionExpiredLocked(prov *config.ProviderConfig, e *pr
 	if e.unauthorizedAt.IsZero() || now.Sub(e.unauthorizedAt) < providerUsageCredentialRetry {
 		return false
 	}
-	return e.rejected != nil || (prov.TakesAPIKey() && strings.TrimSpace(prov.APIKey) == "" && strings.TrimSpace(prov.APIKeyCommand) != "")
+	if e.openCode.Stored {
+		return e.openCode.Rejected != nil
+	}
+	return prov.TakesAPIKey() && strings.TrimSpace(prov.APIKey) == "" && strings.TrimSpace(prov.APIKeyCommand) != ""
 }
 
 // DropProviderUsage forgets the cached usage of a provider, including the
