@@ -1,4 +1,4 @@
-// Remote MCP transports: streamable HTTP (2025-03-26 spec) and the legacy
+// Remote MCP transports: per-request and session-based Streamable HTTP and the legacy
 // HTTP+SSE transport (2024-11-05 spec), plus the shared SSE stream parser.
 package mcp
 
@@ -43,7 +43,7 @@ func newHTTPClient(ctx context.Context, name, rawURL string, headers map[string]
 	if streamErr == nil {
 		return client, nil
 	}
-	if errors.Is(streamErr, errOAuthRequest) {
+	if !errors.Is(streamErr, errTryLegacySSE) {
 		return nil, streamErr
 	}
 	sseClient, sseErr := newSSEClient(ctx, name, rawURL, headers, log, hc)
@@ -71,6 +71,22 @@ func newSSEClient(ctx context.Context, name, rawURL string, headers map[string]s
 	return newClientWithTransport(ctx, name, tr, log)
 }
 
+// Do not let a 307 or 308 replay a tool call or forward its arguments and
+// parameter headers to a new endpoint. Leave the caller's client untouched.
+func postMCP(client *http.Client, req *http.Request) (*http.Response, error) {
+	hc := *client
+	hc.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	resp, err := hc.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
+		_ = resp.Body.Close()
+		return nil, fmt.Errorf("mcp: refused HTTP %d redirect", resp.StatusCode)
+	}
+	return resp, nil
+}
+
 // ---- streamable HTTP transport ----
 
 type streamableHTTPTransport struct {
@@ -79,8 +95,9 @@ type streamableHTTPTransport struct {
 	hc      *http.Client
 	msgs    chan []byte
 
-	mu        sync.Mutex
-	sessionID string
+	mu            sync.Mutex
+	sessionID     string
+	legacyVersion string
 	// closing refuses new requests once Close began; inflight counts the
 	// requests (and the event streams answering them) still running, which
 	// Close waits for before it counts the transport as stopped. life ends
@@ -110,6 +127,10 @@ func (e *httpStatusError) Error() string {
 }
 
 func (t *streamableHTTPTransport) Send(ctx context.Context, data []byte) error {
+	return t.send(ctx, data, nil)
+}
+
+func (t *streamableHTTPTransport) send(ctx context.Context, data []byte, modern http.Header) error {
 	t.mu.Lock()
 	if t.closing {
 		t.mu.Unlock()
@@ -139,16 +160,17 @@ func (t *streamableHTTPTransport) Send(ctx context.Context, data []byte) error {
 	if err != nil {
 		return err
 	}
+	t.applyHeaders(req.Header)
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json, text/event-stream")
-	for k, v := range t.headers {
-		req.Header.Set(k, v)
+	for key, values := range modern {
+		req.Header[key] = values
 	}
 	if sentSession != "" {
 		req.Header.Set("Mcp-Session-Id", sentSession)
 	}
 
-	resp, err := t.hc.Do(req)
+	resp, err := postMCP(t.hc, req)
 	if err != nil {
 		return err
 	}
@@ -158,7 +180,7 @@ func (t *streamableHTTPTransport) Send(ctx context.Context, data []byte) error {
 		// initialize, which is a new connection here.
 		t.lostOnce.Do(func() { close(t.lost) })
 	}
-	if sid := resp.Header.Get("Mcp-Session-Id"); sid != "" {
+	if sid := resp.Header.Get("Mcp-Session-Id"); modern == nil && resp.StatusCode < 300 && sid != "" {
 		t.mu.Lock()
 		t.sessionID = sid
 		t.mu.Unlock()
@@ -166,13 +188,15 @@ func (t *streamableHTTPTransport) Send(ctx context.Context, data []byte) error {
 
 	switch {
 	case resp.StatusCode == http.StatusAccepted || resp.StatusCode == http.StatusNoContent:
-		// Notification (or fire-and-forget request) accepted.
 		_ = resp.Body.Close()
-		return nil
+		return emptyHTTPReply(data)
 	case resp.StatusCode >= 400:
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		body, err := readProtocolError(resp)
 		_ = resp.Body.Close()
-		return &httpStatusError{status: resp.StatusCode, body: string(body)}
+		if err != nil {
+			return err
+		}
+		return &httpStatusError{status: resp.StatusCode, body: string(body[:min(len(body), 4096)])}
 	case strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream"):
 		// Responses stream in as SSE events; read them in the background
 		// until the server closes this response stream, the call that
@@ -204,11 +228,20 @@ func (t *streamableHTTPTransport) Send(ctx context.Context, data []byte) error {
 		if len(body) > transportMaxMessage {
 			return fmt.Errorf("mcp: the response is longer than %d MiB", transportMaxMessage>>20)
 		}
-		if len(bytes.TrimSpace(body)) > 0 {
-			t.deliver(body)
+		if len(bytes.TrimSpace(body)) == 0 {
+			return emptyHTTPReply(data)
 		}
+		t.deliver(body)
 		return nil
 	}
+}
+
+func emptyHTTPReply(data []byte) error {
+	// Only notifications can complete without a JSON-RPC response.
+	if requestID(data) != nil {
+		return errors.New("mcp: empty response to HTTP request")
+	}
+	return nil
 }
 
 // requestID is the id of the JSON-RPC request data, or nil for a
@@ -291,6 +324,17 @@ func (t *streamableHTTPTransport) Close() error {
 	return nil
 }
 
+func (t *streamableHTTPTransport) applyHeaders(h http.Header) {
+	for k, v := range t.headers {
+		if !reservedMCPHeader(k) {
+			h.Set(k, v)
+		}
+	}
+	if t.legacyVersion != "" {
+		h.Set("MCP-Protocol-Version", t.legacyVersion)
+	}
+}
+
 // endSession sends the DELETE that ends sessionID on the server.
 func (t *streamableHTTPTransport) endSession(sessionID string) {
 	ctx, cancel := context.WithTimeout(context.Background(), streamableSessionEndTimeout)
@@ -299,9 +343,7 @@ func (t *streamableHTTPTransport) endSession(sessionID string) {
 	if err != nil {
 		return
 	}
-	for k, v := range t.headers {
-		req.Header.Set(k, v)
-	}
+	t.applyHeaders(req.Header)
 	req.Header.Set("Mcp-Session-Id", sessionID)
 	resp, err := t.hc.Do(req)
 	if err != nil {
@@ -444,7 +486,7 @@ func (t *sseTransport) Send(ctx context.Context, data []byte) error {
 	for k, v := range t.headers {
 		req.Header.Set(k, v)
 	}
-	resp, err := t.hc.Do(req)
+	resp, err := postMCP(t.hc, req)
 	if err != nil {
 		return err
 	}

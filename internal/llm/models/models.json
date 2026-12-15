@@ -30,6 +30,7 @@
 "deepseek-v4-flash-vision-exp":[1000000,50000,1,1],
 "deepseek-v4-pro":[1000000,50000,0,1],
 "deepseek-v4.1-flash":[1000000,50000,1,1],
+"deepseek-v4.1-flash-fast":[1000000,50000,1,1],
 "deepseek-v4.1-flash-free":[200000,10000,1,1],
 "deepseek-v4.1-flash-ultra-fast":[1000000,50000,1,1],
 "exo-free":[1048576,52428,1,1],
