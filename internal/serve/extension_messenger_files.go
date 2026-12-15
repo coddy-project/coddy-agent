@@ -249,6 +249,7 @@ type extensionMessengerSender struct {
 	turnCtx      context.Context
 	features     *extensions.ChannelFeatures
 	cancelled    atomic.Bool
+	failureSent  atomic.Bool
 }
 
 func (s *extensionMessengerSender) featureSet() extensions.ChannelFeatures {
@@ -301,17 +302,20 @@ func (s *extensionMessengerSender) RequestPermission(ctx context.Context, params
 	return &acp.PermissionResult{Outcome: "selected", OptionID: answer.Choice}, nil
 }
 
+func (s *extensionMessengerSender) publishNotice(ctx context.Context, kind, text string) {
+	if _, err := s.conversation.runner.Publish(ctx, s.delivery.Peer, channel.Answer{
+		Text: text, Format: "plain", OriginID: s.delivery.TurnID + ":" + kind,
+	}); err != nil {
+		s.conversation.runtime.Log.Warn("extension channel notice failed", "channel", s.delivery.Channel, "notice", kind, "err", err)
+	}
+}
+
 func (s *extensionMessengerSender) requestGroupPermission(ctx context.Context, request channel.AskRequest) (*acp.PermissionResult, error) {
 	admins := s.conversation.channelAdmins()
 	if len(admins) == 0 {
 		return &acp.PermissionResult{Outcome: "cancelled", OptionID: "reject", Reason: "no channel administrator is configured to approve this request"}, nil
 	}
-	origin := s.delivery.TurnID + ":permission-notice"
-	if _, err := s.conversation.runner.Publish(ctx, s.delivery.Peer, channel.Answer{
-		Text: "Approval was requested from a channel administrator.", Format: "plain", OriginID: origin,
-	}); err != nil {
-		s.conversation.runtime.Log.Warn("extension channel permission notice failed", "channel", s.delivery.Channel, "err", err)
-	}
+	s.publishNotice(ctx, "permission-notice", s.conversation.reply("approval_requested_text", "Approval was requested from a channel administrator."))
 	type outcome struct {
 		answer channel.AskResult
 		err    error

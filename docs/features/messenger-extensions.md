@@ -101,6 +101,8 @@ once, after a settling window.
 
 With `features.steps`, `channel.step` carries normalized tool-call states. `tool_call_id` identifies the card, `seq` orders updates and `message_key` links them to the accepted platform message. The host persists the relation in `channel-<channel>-steps.json`, acknowledges duplicates without another send and keeps only the newest state in the outbox. Terminal states cannot regress, and `/stop` settles unfinished calls.
 
+When a group hides tool steps (`presentation.steps: false`), the first failed call in a turn triggers one plain `channel.send` notice, even with `cards: false`. The host sends only `tool_failure_text`. Tool names, commands, paths and error output stay out of the notice. With steps visible the failure appears on the card. The separate `approval_requested_text` tells the chat when a request goes to administrators for approval.
+
 With `features.stream`, intermediate assistant text is buffered by `MessageID` and sent after a tool boundary, 700 ms of quiet or the end of the turn. `features.reasoning` additionally allows reasoning chunks with the `reasoning` format. The final answer contains only text not already delivered. The MAX package implements in-place step cards, paged details, a 12-card turn budget and explicit reasoning markers.
 
 Follow-up work for scheduler and background notices is tracked in [#842](https://github.com/coddy-project/coddy-agent/issues/842).
@@ -137,6 +139,7 @@ Set reply text in the channel's `settings` in `manifest.json`. For example, `"co
 | --- | --- |
 | `/help`, `/start` | `help_text`, `start_text` |
 | `/clear`, `/stop` | `clear_text`, `clear_busy_text`, `stop_text`, `stop_idle_text` |
+| Tool failure and approval notices | `tool_failure_text`, `approval_requested_text` |
 | `/history` | `history_usage_text`, `history_unavailable_text`, `history_empty_text`, `history_user_text`, `history_assistant_text` |
 | `/resume` | `resume_choose_text`, `resume_empty_text`, `resume_busy_text`, `resume_denied_text`, `resume_missing_template` (`{query}`), `resumed_template` (`{title}`), `resume_workspace_template` (`{actual}`, `{expected}`) |
 | Source | `resume_label_template` (`{source}`, `{title}`), `resume_here_text`, `resume_web_text`, `resume_local_text` |

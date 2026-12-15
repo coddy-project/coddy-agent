@@ -257,6 +257,7 @@ func TestGroupAccessChecksThePersonAndNarrowsTheirTools(t *testing.T) {
 func TestGroupPermissionReachesAdminsDespiteGroupCardsBeingDisabled(t *testing.T) {
 	conversation, _, _ := commandConversationForTest(t)
 	conversation.channel.Driver = "messenger"
+	conversation.channel.Settings = map[string]string{"approval_requested_text": "Запрос отправлен администратору."}
 	conversation.channel.Features.Cards = true
 	conversation.channel.PermissionsSurface = true
 	platform := &messengerTestPlatform{}
@@ -299,7 +300,11 @@ func TestGroupPermissionReachesAdminsDespiteGroupCardsBeingDisabled(t *testing.T
 	}
 	platform.mu.Lock()
 	var requests []channel.AskRequest
+	var notices []channel.SendRequest
 	for _, call := range platform.calls {
+		if call.operation == channel.OpSend {
+			notices = append(notices, call.payload.(channel.SendRequest))
+		}
 		if call.operation == channel.OpAsk {
 			requests = append(requests, call.payload.(channel.AskRequest))
 		}
@@ -331,6 +336,9 @@ func TestGroupPermissionReachesAdminsDespiteGroupCardsBeingDisabled(t *testing.T
 	}
 	if got := platform.count(channel.OpAskCancel); got != 1 {
 		t.Fatalf("%d cancelled cards, want 1", got)
+	}
+	if len(notices) != 1 || notices[0].Conversation != "chat:g1" || notices[0].Text != "Запрос отправлен администратору." {
+		t.Fatalf("group notice: %+v", notices)
 	}
 }
 

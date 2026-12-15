@@ -61,6 +61,8 @@ extensions:
 
 При `features.steps` операция `channel.step` передаёт нормализованные состояния вызовов. `tool_call_id` определяет карточку, `seq` задаёт порядок обновлений, а `message_key` связывает их с сообщением, которое приняла платформа. Хост хранит эту связь в `channel-<channel>-steps.json`, подтверждает повторы без новой отправки и оставляет в очереди исходящих сообщений только последнее состояние каждого вызова. Из конечного состояния вызов не возвращается к более раннему. `/stop` завершает незаконченные вызовы.
 
+Когда в группе скрыты шаги инструментов (`presentation.steps: false`), при первой ошибке за ход хост отправляет обычное сообщение через `channel.send`. Уведомление приходит и при `cards: false`. Оно содержит только `tool_failure_text`. Название инструмента, команда, пути и текст ошибки остаются скрытыми. Если шаги видны, ошибка отображается в карточке. Когда хост запрашивает разрешение у администраторов, в чате появляется отдельное уведомление `approval_requested_text`.
+
 При `features.stream` промежуточный текст ассистента накапливается по `MessageID` и отправляется после перехода между текстом и вызовом инструмента, после паузы в 700 мс или в конце хода. `features.reasoning` включает отправку фрагментов рассуждений в формате `reasoning`. Финальный ответ содержит только текст, который ещё не был доставлен. Пакет MAX обновляет уже отправленные карточки шагов, показывает подробности по страницам, отправляет не больше 12 карточек за ход и явно помечает рассуждения.
 
 Работу над уведомлениями планировщика и фоновых задач отслеживают в [#842](https://github.com/coddy-project/coddy-agent/issues/842).
@@ -97,6 +99,7 @@ extensions:
 | --- | --- |
 | `/help`, `/start` | `help_text`, `start_text` |
 | `/clear`, `/stop` | `clear_text`, `clear_busy_text`, `stop_text`, `stop_idle_text` |
+| Ошибка инструмента и запрос разрешения | `tool_failure_text`, `approval_requested_text` |
 | `/history` | `history_usage_text`, `history_unavailable_text`, `history_empty_text`, `history_user_text`, `history_assistant_text` |
 | `/resume` | `resume_choose_text`, `resume_empty_text`, `resume_busy_text`, `resume_denied_text`, `resume_missing_template` (`{query}`), `resumed_template` (`{title}`), `resume_workspace_template` (`{actual}`, `{expected}`) |
 | Источник | `resume_label_template` (`{source}`, `{title}`), `resume_here_text`, `resume_web_text`, `resume_local_text` |
@@ -131,4 +134,4 @@ coddy serve stop
 
 Используйте `sdk/messenger`. Реализуйте `Serve` и `Send`. Добавьте `SendFile`, `Webhook`, `Health`, `Edit`, `Typing`, `Ask` или `Measure` только если платформа их поддерживает. Для карточек включите в манифесте `features.cards: true` вместе с `permissions_surface: true` или `questions_surface: true`. SDK считает обычные ошибки адаптера постоянными, если `Failure` не содержит `Transient: true`; ошибку хоста `network_error` SDK считает временной. В SDK нет эндпоинтов платформ. Новый адаптер не требует изменений ядра. Поместите его рядом с манифестом v3 и соберите той же командой, что и примеры. Контракты пакетов и тесты в отдельном репозитории [`messenger-extensions`](https://github.com/coddy-project/coddy-extentions/tree/main/messenger-extensions) показывают опрос, подписанные обратные вызовы, обновление токена, загрузку в формате multipart, передачу файлов в JSON, идемпотентность и скачивание файлов.
 
-<!-- docsgen:source sha256=4c8f4f94ab70c70e -->
+<!-- docsgen:source sha256=acd01f1f11ce9f08 -->
