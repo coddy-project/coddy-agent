@@ -133,3 +133,31 @@ func TestRunnerPromptCommandReturnsBeforeCardAnswer(t *testing.T) {
 		t.Fatalf("sent %+v", sent)
 	}
 }
+
+func TestCommandFailureUsesChannelSetting(t *testing.T) {
+	r := runnerForTest(t, &fakePlatform{}, &commandConversation{err: errors.New("internal details")}, nil)
+	r.entry.Permissions = []string{"channels.commands"}
+	r.sender.features.Commands = true
+	r.settings = map[string]string{"command_error_text": "Try later"}
+	result, err := r.Command(t.Context(), CommandRequest{Channel: r.Name(), Peer: Peer{UserID: "alice"}, Message: CommandMessage{Key: "m1", Name: "model"}})
+	if err != nil || result.Text != "Try later" {
+		t.Fatalf("result %+v, %v", result, err)
+	}
+}
+
+func TestAdmissionRequiresScopeChannelAndPeer(t *testing.T) {
+	r := runnerForTest(t, &fakePlatform{}, &commandConversation{}, nil)
+	for _, tc := range []struct{ body, code string }{
+		{`{"channel":"max/prod","peer":{"user_id":"alice"}}`, "permission_denied"},
+		{`{"channel":"max/other","peer":{"user_id":"alice"}}`, "invalid_request"},
+		{`{"channel":"max/prod","peer":{"user_id":"alice","is_group":true}}`, "invalid_request"},
+		{`{"channel":"max/prod","peer":{"user_id":"alice"}}`, "unavailable"},
+	} {
+		_, err := r.ChannelHost().Call(t.Context(), extensions.HostRequest{Operation: "channel.admitted", Data: json.RawMessage(tc.body)})
+		var callErr *extensions.HostCallError
+		if !errors.As(err, &callErr) || callErr.Code != tc.code {
+			t.Fatalf("%s: %v, want %s", tc.body, err, tc.code)
+		}
+		r.entry.Permissions = []string{"channels.serve"}
+	}
+}

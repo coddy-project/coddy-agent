@@ -74,7 +74,7 @@ func (r *Runner) Command(ctx context.Context, request CommandRequest) (CommandRe
 		}
 	}
 	if err != nil {
-		text := "The command could not be completed."
+		text := r.setting("command_error_text", "The command could not be completed.")
 		var callError *extensions.HostCallError
 		if errors.As(err, &callError) {
 			text = callError.Message

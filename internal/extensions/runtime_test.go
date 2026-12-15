@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -118,6 +119,8 @@ func TestWazeroHostCallUsesCapabilities(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer func() { _ = runtime.Close(context.Background()) }()
+			var warnings bytes.Buffer
+			runtime.SetLogger(slog.New(slog.NewTextHandler(&warnings, nil)))
 			called := false
 			response, err := runtime.Invoke(context.Background(), row, "test", nil, HostFunc(func(_ context.Context, request HostRequest) (json.RawMessage, error) {
 				called = true
@@ -128,6 +131,16 @@ func TestWazeroHostCallUsesCapabilities(t *testing.T) {
 			}))
 			if err != nil {
 				t.Fatal(err)
+			}
+			if allowed && warnings.Len() != 0 {
+				t.Fatalf("allowed call logged %s", warnings.String())
+			}
+			if !allowed {
+				for _, want := range []string{"level=WARN", "extension=demo", "operation=kv.get"} {
+					if !strings.Contains(warnings.String(), want) {
+						t.Fatalf("missing %s in %q", want, warnings.String())
+					}
+				}
 			}
 			if allowed && (!called || !bytes.Contains(response, []byte(`"answer":42`))) {
 				t.Fatalf("host response: %s", response)

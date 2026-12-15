@@ -17,7 +17,7 @@
 | `features.commands` | Built-in and contributed commands through `channel.command`. |
 | `features.stream` | Intermediate assistant messages through `channel.send`. |
 | `features.reasoning` | Reasoning chunks through the assistant stream. Requires `features.stream` too. |
-| `features.typing` | `channel.typing`. |
+| `features.typing` | `channel.typing` at turn start, every `limits.typing_interval_ms` milliseconds (default 4000), and once with `active:false` at the end. |
 | `features.measure` | `channel.measure` on the backend-rendered text. Without it, the host measures the source text. |
 
 Without `permissions_surface` or `features.cards`, `RequestPermission` immediately returns `cancelled` with the reject option, and the agent reports that the action was refused. Without `questions_surface` or `features.cards`, `RequestQuestion` reports that structured questions are unavailable. Without `features.files`, an outgoing file is refused and the person receives a delivery warning.
@@ -127,7 +127,9 @@ if err != nil {
 
 `kind:"answer"` returns text for `channel.send`. `kind:"options"` includes `name` and `options`: render those buttons and call `Client.Command` again with the selected option id as `arguments`. When a command produces `kind:"prompt"`, the host enqueues it with the key `<message.key>:prompt` and immediately returns `kind:"answer"` with empty text. Return to polling or callback handling; the host delivers the streamed and final answer through the usual backend operations, so permission and question callbacks can arrive while that turn is waiting.
 
-Built-ins are `/clear`, `/resume`, `/context`, `/model`, `/mcp` and `/goal`; existing settings commands use the ordinary parser. `/stop` remains on the immediate adapter path. `contributes.commands` uses `message`, `prompt` and `mode` through the same dispatcher.
+For a command the adapter handles itself, call `Client.Admitted(ctx, peer)` first. Reply only when it returns `true, nil`. The `channel.admitted` host operation uses `channels.serve` and takes `channel` and `peer`. It checks access without creating a session or starting a turn. Unknown names sent to `Client.Command` can start a model turn.
+
+The host answers `/help` and `/start` locally. See [channel settings](../../docs/features/messenger-extensions.md#commands-and-session-rebinding) for reply templates and `resume_all` access. Other built-ins are `/clear`, `/resume`, `/context`, `/model`, `/mcp` and `/goal`; existing settings commands use the ordinary parser. `/stop` remains on the immediate adapter path. `contributes.commands` uses `message`, `prompt` and `mode` through the same dispatcher.
 
 `/clear` creates a new session without deleting the old one. `/resume` rebinds the conversation without moving history. Bindings persist in `channel-<channel>-sessions.json` and cannot change during an active turn. Contributed commands, `/model`, `/mcp`, `/resume` and `/clear` require an administrator from the host-side `extensions.channels` policy; `Peer.is_admin` is not an authorization decision.
 

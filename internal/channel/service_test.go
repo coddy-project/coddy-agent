@@ -10,6 +10,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/EvilFreelancer/coddy-agent/internal/extensions"
@@ -796,4 +797,38 @@ func TestRunnerStepStateFailureKeepsReplay(t *testing.T) {
 	if runner.outbox.Len() != 1 {
 		t.Fatal("step replay was acknowledged despite state persistence failure")
 	}
+}
+
+type typingPlatform struct {
+	fakePlatform
+	events []bool
+}
+
+func (p *typingPlatform) Call(ctx context.Context, op string, payload any) (json.RawMessage, error) {
+	if op == OpTyping {
+		p.events = append(p.events, payload.(map[string]any)["active"].(bool))
+	}
+	return p.fakePlatform.Call(ctx, op, payload)
+}
+
+func TestTypingRefreshStopsBeforeFinalOff(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p := &typingPlatform{}
+		r := runnerForTest(t, p, ConversationFunc(func(context.Context, Delivery) (Answer, error) {
+			time.Sleep(2500 * time.Millisecond)
+			return Answer{Text: "done"}, nil
+		}), nil)
+		if r.sender.limits.TypingIntervalMS != 4000 {
+			t.Fatal("wrong default interval")
+		}
+		r.sender.features.Typing = true
+		r.sender.limits.TypingIntervalMS = 1000
+		if _, err := r.Deliver(t.Context(), testDelivery("long")); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(2 * time.Second)
+		if len(p.events) != 4 || !p.events[0] || !p.events[1] || !p.events[2] || p.events[3] {
+			t.Fatalf("typing events %v", p.events)
+		}
+	})
 }

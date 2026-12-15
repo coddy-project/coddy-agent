@@ -67,9 +67,39 @@ extensions:
 
 ## Команды и смена сессии диалога
 
-При включённой возможности `features.commands` и разрешении `channels.commands` операция `channel.command` запускает `/clear`, `/resume`, `/context`, `/model`, `/mcp`, `/goal`, команды настроек и `contributes.commands` через общий менеджер сессий. `kind:"options"` описывает меню с именем команды `name` и идентификаторами вариантов; адаптер возвращает выбор через следующий `channel.command`. Обычные ответы проходят через общую очередь исходящих сообщений.
+Для `channel.command` нужны `features.commands` и разрешение `channels.commands`. Хост проверяет доступ и отвечает на `/help` и `/start` без вызова модели. Неизвестная команда может запустить ход. Перед ответом на собственную команду адаптер может вызвать `Client.Admitted(ctx, peer)` из Go SDK или передать `channel` и `peer` в `channel.admitted` с разрешением `channels.serve`. Отвечайте только при `admitted:true`. Проверка не создаёт сессию. При отказе в разрешении на операцию хост пишет в журнал предупреждение WARN с идентификатором расширения и именем операции.
 
-`/clear` создаёт новую сессию, не удаляя старую. `/resume` привязывает диалог к одной из ранее связанных с ним сессий. История не переносится. Сессии других чатов и интерфейсов остаются недоступными из этого диалога. Связь диалога с сессией хранится в `channel-<channel>-sessions.json`, а переключение запрещено во время активного хода. `/model`, `/mcp`, `/resume` и `/clear` доступны только администраторам из политики хоста `extensions.channels`. В этой же политике настраивают доступ к чатам и задают абсолютные пути к рабочим папкам групп. Допущенные пользователи без прав администратора в личных чатах и группах получают доступ к вопросам и инструментам чтения, которые работают только в пределах рабочей папки.
+`/context` показывает название сессии, модель, размер окна и расход токенов. Если названия нет, хост показывает идентификатор. `/goal` запускает ход. Для `/clear`, `/resume`, `/model` и `/mcp` нужны права администратора. `/clear` начинает новую сессию и сохраняет историю старой. В ответ на `kind:"options"` адаптер показывает меню и передаёт идентификатор выбранного варианта в следующем вызове `channel.command`.
+
+По умолчанию `/resume` показывает только сессии текущего чата. Чтобы открыть доступ ко всем сессиям сервера, перечислите нужных администраторов в `resume_all`. В примере Alice видит полный список в личке, а Bob - в группе `team`. **Названия сессий и ответы бота в группе видны всем участникам.**
+
+```yaml
+extensions:
+  channels:
+    max/prod:
+      admins: ["alice", "bob"]
+      resume_all: ["alice"]
+      chats:
+        team:
+          access: admins
+          resume_all: ["bob"]
+```
+
+В меню указан источник сессии. Для поиска отправьте `/resume` с идентификатором, его началом или частью названия. Хост сохраняет выбор в `channel-<channel>-sessions.json` и проверяет права при каждом обращении. Остальные участники продолжают работать со своей сессией чата. Хост отклонит переключение, если рабочая папка не совпадает с заданной для канала или группы либо в одной из сессий идёт ход. Для пользователей без прав администратора доступны вопросы и чтение в пределах рабочей папки.
+
+Тексты ответов задайте в `settings` канала в `manifest.json`. Например, `"context_header_template": "Контекст сессии {title}"`. Пустое значение сохраняет английский текст. По умолчанию `/start` использует текст `/help`.
+
+| Ответ | Ключи и подстановки |
+| --- | --- |
+| `/help`, `/start` | `help_text`, `start_text` |
+| `/clear`, `/stop` | `clear_text`, `clear_busy_text`, `stop_text`, `stop_idle_text` |
+| `/resume` | `resume_choose_text`, `resume_empty_text`, `resume_busy_text`, `resume_denied_text`, `resume_missing_template` (`{query}`), `resumed_template` (`{title}`), `resume_workspace_template` (`{actual}`, `{expected}`) |
+| Источник | `resume_label_template` (`{source}`, `{title}`), `resume_here_text`, `resume_web_text`, `resume_local_text` |
+| `/context` | `context_header_template` (`{title}`), `context_model_template` (`{model}`), `context_window_template` (`{tokens}`), `context_empty_text`, `context_row_template` (`{label}`, `{tokens}`), `context_total_template` (`{tokens}`) |
+| Строки | `context_conversation_text`, `context_system_prompt_text`, `context_tools_text`, `context_rules_text`, `context_skills_text`, `context_mcp_text`, `context_subagents_text` |
+| `/model` | `model_choose_text`, `model_empty_text`, `model_switched_template` (`{model}`) |
+| `/mcp` | `mcp_header_text`, `mcp_usage_text`, `mcp_enabled_text`, `mcp_disabled_text`, `mcp_switched_template` (`{name}`, `{status}`) |
+| Ошибки | `command_error_text`, `message_error_text`, `admin_required_text`, `mode_admin_required_text`, `chat_denied_text`, `user_denied_text`, `group_user_denied_text` |
 
 Все команды расширений доступны только администраторам из политики хоста. Их задают в `contributes.commands`. `message` даёт локальный ответ, `prompt` запускает обычный ход, а `mode` меняет режим сессии. MAX предлагает выбрать модель или сессию кнопками в сообщении.
 
@@ -96,4 +126,4 @@ coddy serve stop
 
 Используйте `sdk/messenger`. Реализуйте `Serve` и `Send`. Добавьте `SendFile`, `Webhook`, `Health`, `Edit`, `Typing`, `Ask` или `Measure` только если платформа их поддерживает. Для карточек включите в манифесте `features.cards: true` вместе с `permissions_surface: true` или `questions_surface: true`. SDK считает обычные ошибки адаптера постоянными, если `Failure` не содержит `Transient: true`; ошибку хоста `network_error` SDK считает временной. В SDK нет эндпоинтов платформ. Новый адаптер не требует изменений ядра. Поместите его рядом с манифестом v3 и соберите той же командой, что и примеры. Контракты пакетов и тесты в отдельном репозитории [`messenger-extensions`](https://github.com/coddy-project/coddy-extentions/tree/main/messenger-extensions) показывают опрос, подписанные обратные вызовы, обновление токена, загрузку в формате multipart, передачу файлов в JSON, идемпотентность и скачивание файлов.
 
-<!-- docsgen:source sha256=d5efbb655f187b96 -->
+<!-- docsgen:source sha256=d39c6c39f9d9ef4e -->

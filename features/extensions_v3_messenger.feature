@@ -9,3 +9,8 @@ Feature: API 3 messenger extension channel
     When the messenger service delivers an incoming message
     Then the agent answer is sent back through the WASM backend
     And the conversation uses a stable extension session
+
+  Scenario: An adapter checks admission and asks for help without a turn
+    Given a session manager whose agent answers "unexpected"
+    When a messenger checks an allowed and a denied peer and requests help and start
+    Then no messenger session or model turn exists

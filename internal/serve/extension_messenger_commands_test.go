@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -73,7 +74,7 @@ func TestSessionBindingSurvivesRestartClearAndResume(t *testing.T) {
 	if err != nil || current != fresh {
 		t.Fatalf("current %q, want %q, err %v", current, fresh, err)
 	}
-	if err := conversation.resumeSession(peer, first); err != nil {
+	if err := conversation.resumeSession(t.Context(), peer, first); err != nil {
 		t.Fatal(err)
 	}
 	current, err = conversation.sessionFor(peer)
@@ -165,7 +166,7 @@ func TestResumeRefusesSessionOwnedByAnotherSurface(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := conversation.resumeSession(peer, private.SessionID); err == nil {
+	if err := conversation.resumeSession(t.Context(), peer, private.SessionID); err == nil {
 		t.Fatal("an unrelated session was resumed")
 	}
 	result, err := conversation.commandResume(context.Background(), channel.CommandRequest{Peer: peer, Message: channel.CommandMessage{Key: "mid-private", Name: "resume", Arguments: private.SessionID}})
@@ -200,7 +201,7 @@ func TestLegacyBindingWithoutProvenanceResetsToChannelSession(t *testing.T) {
 	if id != channel.SessionID("max", "prod", peer) || id == "sess_private" {
 		t.Fatalf("legacy binding resolved to %q", id)
 	}
-	if err := conversation.resumeSession(peer, "sess_private"); err == nil {
+	if err := conversation.resumeSession(t.Context(), peer, "sess_private"); err == nil {
 		t.Fatal("legacy private session remained resumable")
 	}
 }
@@ -389,5 +390,132 @@ func TestDirectNonAdminCannotApproveOwnPermission(t *testing.T) {
 	result, err := sender.RequestPermission(context.Background(), acp.PermissionRequestParams{Options: []acp.PermissionOption{{OptionID: "allow", Name: "Allow"}}})
 	if err != nil || result.Outcome != "cancelled" {
 		t.Fatalf("result %+v, err %v", result, err)
+	}
+}
+
+func TestResumeAllPolicyAndSelection(t *testing.T) {
+	c, _, path := commandConversationForTest(t)
+	direct := channel.Peer{UserID: "u1"}
+	group := channel.Peer{UserID: "u1", ChatID: "g1", IsGroup: true}
+	member := channel.Peer{UserID: "u2", ChatID: "g1", IsGroup: true, IsAdmin: true}
+	local, err := c.commandState(direct)
+	if err != nil {
+		t.Fatal(err)
+	}
+	local.AddMessage(llm.Message{Role: llm.RoleUser, Content: "direct"})
+	other, err := c.commandState(group)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other.AddMessage(llm.Message{Role: llm.RoleUser, Content: "group"})
+	web, err := c.runtime.Mgr.EnsureHTTPSessionAs(t.Context(), "sess_web", c.runtime.Paths.CWD, "webui")
+	if err != nil {
+		t.Fatal(err)
+	}
+	web.AddMessage(llm.Message{Role: llm.RoleUser, Content: "web title"})
+	run := func(peer channel.Peer, query string) channel.CommandResult {
+		t.Helper()
+		result, err := c.Command(t.Context(), channel.CommandRequest{Peer: peer, Message: channel.CommandMessage{Name: "resume", Arguments: query}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	policies := c.runtime.Mgr.Cfg().Extensions.Channels
+	p := policies["max/prod"]
+	p.ResumeAll = []string{"u1"}
+	policies["max/prod"] = p
+	labels := map[string]string{}
+	for _, option := range run(direct, "").Options {
+		labels[option.ID] = option.Label
+	}
+	if !strings.HasPrefix(labels[local.GetID()], "[this chat]") || !strings.HasPrefix(labels[other.GetID()], "[chat:g1]") || !strings.HasPrefix(labels[web.GetID()], "[web]") {
+		t.Fatalf("labels %v", labels)
+	}
+	if result := run(group, ""); len(result.Options) != 1 || result.Options[0].ID != other.GetID() {
+		t.Fatalf("direct grant leaked to group %+v", result)
+	}
+	if result := run(direct, "web title"); result.SessionID != web.GetID() {
+		t.Fatalf("title selection %+v", result)
+	}
+	c.sessions, err = channel.OpenBindingStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(peer channel.Peer, want string) {
+		t.Helper()
+		if got, err := c.sessionFor(peer); err != nil || got != want {
+			t.Fatalf("peer %+v got %q want %q err %v", peer, got, want, err)
+		}
+	}
+	check(direct, web.GetID())
+	if c.ownsSession(direct, web.GetID()) {
+		t.Fatal("selection transferred ownership")
+	}
+	c.bind(web.GetID(), direct, web)
+	p.ResumeAll = nil
+	p.Chats["g1"] = config.ExtensionChannelChatPolicy{Access: "allow", ResumeAll: []string{"u1"}}
+	policies["max/prod"] = p
+	check(direct, local.GetID())
+	if _, ok := c.binding(web.GetID()); ok {
+		t.Fatal("revoked session still mirrored")
+	}
+	if result := run(group, web.GetID()); result.SessionID != web.GetID() {
+		t.Fatalf("group selection %+v", result)
+	}
+	check(member, other.GetID())
+	check(group, web.GetID())
+	if _, err := c.Command(t.Context(), channel.CommandRequest{Peer: member, Message: channel.CommandMessage{Name: "resume"}}); err == nil {
+		t.Fatal("guest admin flag granted access")
+	}
+}
+
+func TestResumeAllHonorsWorkspaceAndBusySession(t *testing.T) {
+	c, _, _ := commandConversationForTest(t)
+	peer := channel.Peer{UserID: "u1"}
+	c.runtime.Mgr.Cfg().Extensions.Channels["max/prod"] = config.ExtensionChannelPolicy{Admins: []string{"u1"}, ResumeAll: []string{"u1"}}
+	c.channel.Settings = map[string]string{"resume_busy_text": "Busy", "resume_workspace_template": "Wrong {actual}"}
+	state, err := c.runtime.Mgr.EnsureHTTPSessionAs(t.Context(), "sess_other", c.runtime.Paths.CWD, "web")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.enter(state.GetID())
+	if err := c.resumeSession(t.Context(), peer, state.GetID()); err == nil || !strings.Contains(err.Error(), "Busy") {
+		t.Fatalf("busy: %v", err)
+	}
+	c.leave(state.GetID())
+	c.channel.Workspace = t.TempDir()
+	if err := c.resumeSession(t.Context(), peer, state.GetID()); err == nil || !strings.Contains(err.Error(), "Wrong "+state.GetCWD()) {
+		t.Fatalf("workspace: %v", err)
+	}
+	if c.sessions.Selected(peer.Conversation()) != "" {
+		t.Fatal("failed switch changed selection")
+	}
+}
+
+func TestMessengerContextTitleModelAndTemplates(t *testing.T) {
+	c, _, _ := commandConversationForTest(t)
+	peer := channel.Peer{UserID: "u1"}
+	cfg := c.runtime.Mgr.Cfg()
+	cfg.Agent.Model = "test/model"
+	cfg.Models[0].MaxContextTokens = 42000
+	state, err := c.commandState(peer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state.SetTitlePinned("Pinned {model}")
+	state.SetLastContextBreakdown(&session.ContextBreakdown{Conversation: 23, EstimatedTotal: 23})
+	c.channel.Settings = map[string]string{"context_header_template": "Usage {title}", "context_conversation_text": "Messages", "context_row_template": "{label}={tokens}", "context_total_template": "Sum {tokens}"}
+	result, err := c.commandContext(t.Context(), channel.CommandRequest{Peer: peer})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, part := range []string{"Usage Pinned {model}", "test/model", "42000", "Messages=23", "Sum 23"} {
+		if !strings.Contains(result.Text, part) {
+			t.Fatalf("missing %q in %q", part, result.Text)
+		}
+	}
+	if strings.Contains(result.Text, state.GetID()) {
+		t.Fatalf("id in %q", result.Text)
 	}
 }

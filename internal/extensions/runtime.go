@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"path/filepath"
 	"sync"
 	"sync/atomic"
@@ -79,6 +80,7 @@ type SessionContext struct {
 }
 
 type Runtime struct {
+	log   atomic.Pointer[slog.Logger]
 	store *Store
 	cache wazero.CompilationCache
 
@@ -91,6 +93,21 @@ type Runtime struct {
 	mu     sync.Mutex
 	guests map[string]*guest
 	closed bool
+}
+
+// SetLogger routes host policy warnings to the server's log.
+func (r *Runtime) SetLogger(log *slog.Logger) { r.log.Store(log) }
+
+func (r *Runtime) warnDenied(ctx context.Context, id, operation string) {
+	log := r.log.Load()
+	if log == nil {
+		log = slog.Default()
+	}
+	// The operation comes from the guest. Keep the log bounded and omit payloads.
+	if len(operation) > 128 {
+		operation = operation[:128] + "..."
+	}
+	log.WarnContext(ctx, "extension host operation denied", "extension", id, "operation", operation)
 }
 
 var runtimes sync.Map
@@ -191,7 +208,7 @@ func (r *Runtime) invokeBytes(ctx context.Context, entry Entry, operation string
 		return nil, fmt.Errorf("WASM request exceeds 4 MiB")
 	}
 	if entry.API >= 3 {
-		return r.invokeGuest(ctx, entry, operation, request, r.store.liveHost(entry, host, nil))
+		return r.invokeGuest(ctx, entry, operation, request, r.liveHost(entry, host, nil))
 	}
 	wasm, err := r.store.EnabledAsset(entry.ID, entry.SHA256, entry.Backend.Entry)
 	if err != nil {
@@ -201,10 +218,7 @@ func (r *Runtime) invokeBytes(ctx context.Context, entry Entry, operation string
 		WithCloseOnContextDone(true).WithMemoryLimitPages(wasmMemoryPages)
 	runtime := wazero.NewRuntimeWithConfig(ctx, runtimeConfig)
 	defer func() { _ = runtime.Close(context.Background()) }()
-	var invocation Invocation
-	_ = json.Unmarshal(request, &invocation)
-	uses, restricted := hostUses(ctx)
-	call := &wasmCall{entry: entry, operation: operation, session: invocation.Session, host: host, uses: uses, restricted: restricted}
+	call := r.newWasmCall(entry, operation, request, ctx, host)
 	if _, err := runtime.NewHostModuleBuilder("coddy").NewFunctionBuilder().
 		WithFunc(call.hostCall).Export("host_call").Instantiate(ctx); err != nil {
 		return nil, fmt.Errorf("instantiate WASM host: %w", err)
@@ -330,6 +344,7 @@ func importsModule(compiled wazero.CompiledModule, name string) bool {
 }
 
 type wasmCall struct {
+	runtime    *Runtime
 	entry      Entry
 	operation  string
 	session    SessionContext
@@ -417,8 +432,10 @@ func (c *wasmCall) answer(ctx context.Context, module api.Module, ptr, size uint
 		} else if request.Extension != "" && request.Extension != c.entry.ID {
 			response.Error = &HostError{Code: "permission_denied", Message: "cannot call the host as another extension"}
 		} else if !c.entry.AllowsHostOperation(request.Operation) {
+			c.runtime.warnDenied(ctx, c.entry.ID, request.Operation)
 			response.Error = &HostError{Code: "permission_denied", Message: "host operation is not granted: " + request.Operation}
 		} else if c.restricted && !operationInUses(request.Operation, c.uses) {
+			c.runtime.warnDenied(ctx, c.entry.ID, request.Operation)
 			response.Error = &HostError{Code: "permission_denied", Message: "host operation is not granted to this tool: " + request.Operation}
 		} else if c.host == nil {
 			response.Error = &HostError{Code: "unavailable", Message: "host API is unavailable"}
@@ -463,7 +480,8 @@ var hostGenerations sync.Map // extensionRunKey -> *atomic.Bool
 
 // liveHost guards the last dispatch, including custom hosts that do not use
 // LocalHost. It uses the installed manifest, not just the invocation snapshot.
-func (s *Store) liveHost(entry Entry, host Host, revoke context.CancelFunc) Host {
+func (r *Runtime) liveHost(entry Entry, host Host, revoke context.CancelFunc) Host {
+	s := r.store
 	if host == nil {
 		return nil
 	}
@@ -489,6 +507,7 @@ func (s *Store) liveHost(entry Entry, host Host, revoke context.CancelFunc) Host
 			return nil, err
 		}
 		if !current.AllowsHostOperation(request.Operation) {
+			r.warnDenied(ctx, current.ID, request.Operation)
 			return nil, &HostCallError{Code: "permission_denied", Message: "host operation is not granted: " + request.Operation}
 		}
 		ctx = withCallingEntry(ctx, current)

@@ -52,8 +52,14 @@ func (c *extensionMessengerConversation) binding(sessionID string) (messengerBin
 		return messengerBinding{}, false
 	}
 	if c.sessions != nil {
-		current, err := c.sessions.Current(binding.peer.Conversation())
-		if err != nil || current != sessionID {
+		current := c.selectedSession(binding.peer)
+		if current == "" {
+			current, _ = c.sessions.Current(binding.peer.Conversation())
+			if !c.ownsSession(binding.peer, current) {
+				return messengerBinding{}, false
+			}
+		}
+		if current != sessionID {
 			return messengerBinding{}, false
 		}
 	}

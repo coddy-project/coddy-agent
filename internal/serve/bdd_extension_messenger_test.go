@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/EvilFreelancer/coddy-agent/internal/acp"
+	"github.com/EvilFreelancer/coddy-agent/internal/channel"
 	"github.com/EvilFreelancer/coddy-agent/internal/config"
 	"github.com/EvilFreelancer/coddy-agent/internal/extensions"
 	"github.com/EvilFreelancer/coddy-agent/internal/platform"
@@ -86,6 +87,8 @@ func TestExtensionMessengerV3Feature(t *testing.T) {
 			sc.Step(`^the messenger service delivers an incoming message$`, state.startService)
 			sc.Step(`^the agent answer is sent back through the WASM backend$`, state.answerWasSent)
 			sc.Step(`^the conversation uses a stable extension session$`, state.stableSession)
+			sc.Step("^a messenger checks an allowed and a denied peer and requests help and start$", state.localCommands)
+			sc.Step("^no messenger session or model turn exists$", state.noSession)
 		},
 	}
 	if suite.Run() != 0 {
@@ -220,6 +223,55 @@ func (s *messengerFeatureState) stableSession() error {
 	}
 	if len(entries) != 1 || entries[0].Name() != sessionIDs[0] {
 		return fmt.Errorf("persisted sessions = %v, live = %v", entries, sessionIDs)
+	}
+	return nil
+}
+
+func (s *messengerFeatureState) localCommands() error {
+	s.runtime.Mgr.Cfg().Extensions.Channels = map[string]config.ExtensionChannelPolicy{"max/prod": {DefaultAccess: "admins", Admins: []string{"alice"}}}
+	entry := extensions.Entry{Manifest: extensions.Manifest{ID: "max", API: 3, Permissions: []string{"channels.serve", "channels.commands"}}}
+	manifest := extensions.ChannelManifest{ID: "prod", Driver: "messenger", Features: extensions.ChannelFeatures{Commands: true}, Settings: map[string]string{"help_text": "Commands", "start_text": "Welcome"}}
+	store, err := channel.OpenBindingStore(filepath.Join(s.home, "bindings.json"))
+	if err != nil {
+		return err
+	}
+	box, err := channel.OpenOutbox(filepath.Join(s.home, "outbox.json"))
+	if err != nil {
+		return err
+	}
+	conversation := &extensionMessengerConversation{runtime: s.runtime, entry: entry, channel: manifest, sessions: store}
+	runner, err := channel.NewRunner(channel.RunnerOptions{Entry: entry, Channel: manifest, Platform: &messengerTestPlatform{}, Conversation: conversation, Outbox: box, NewService: func(extensions.Host) (channel.LongService, error) { return nil, nil }})
+	if err != nil {
+		return err
+	}
+	for _, user := range []string{"alice", "bob"} {
+		peer := channel.Peer{UserID: user, IsAdmin: true}
+		req := channel.CommandRequest{Channel: "max/prod", Peer: peer}
+		body, _ := json.Marshal(map[string]any{"channel": req.Channel, "peer": peer})
+		raw, err := runner.ChannelHost().Call(context.Background(), extensions.HostRequest{Operation: "channel.admitted", Data: body})
+		var result struct{ Admitted bool }
+		if err != nil || json.Unmarshal(raw, &result) != nil || result.Admitted != (user == "alice") {
+			return fmt.Errorf("admission for %s = %s, %v", user, raw, err)
+		}
+		for name, want := range map[string]string{"help": "Commands", "start": "Welcome"} {
+			req.Message = channel.CommandMessage{Key: name, Name: name}
+			reply, err := runner.Command(context.Background(), req)
+			if err != nil || reply.Kind != "answer" || (reply.Text == want) != result.Admitted {
+				return fmt.Errorf("%s for %s = %+v, %v", name, user, reply, err)
+			}
+		}
+		if id, err := store.Current(peer.Conversation()); err != nil || id != "" {
+			return fmt.Errorf("unexpected binding %q, %v", id, err)
+		}
+	}
+	return nil
+}
+
+func (s *messengerFeatureState) noSession() error {
+	entries, err := os.ReadDir(filepath.Join(s.root, "sessions"))
+	_, ids := s.conversationSnapshot()
+	if err != nil || len(entries) != 0 || len(ids) != 0 {
+		return fmt.Errorf("sessions %v, turns %v, err %v", entries, ids, err)
 	}
 	return nil
 }

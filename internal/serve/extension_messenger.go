@@ -31,6 +31,7 @@ func ServeExtensionMessengerChannels(ctx context.Context, runtime *Runtime, home
 	if processLog == nil {
 		processLog = slog.Default()
 	}
+	backendRuntime.SetLogger(processLog)
 	bindings := extensions.MessengerChannels(home)
 	runners := make([]*channel.Runner, 0, len(bindings))
 	conversations := make([]*extensionMessengerConversation, 0, len(bindings))

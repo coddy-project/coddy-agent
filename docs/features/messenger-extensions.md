@@ -106,11 +106,39 @@ Follow-up work for scheduler and background notices is tracked in [#842](https:/
 
 ## Commands and session rebinding
 
-With `features.commands` and the `channels.commands` scope, `channel.command` runs `/clear`, `/resume`, `/context`, `/model`, `/mcp`, `/goal`, settings commands and `contributes.commands` through the shared session manager. `kind:"options"` describes a menu with the command `name` and option ids; the adapter returns the selection through another `channel.command`. Ordinary answers use the shared outbox.
+Enable `features.commands` and grant `channels.commands` to use `channel.command`. The host checks access and answers `/help` and `/start` without calling the model. Unknown commands can start a turn. Before answering an adapter-local command, call `Client.Admitted(ctx, peer)` in the Go SDK or pass `channel` and `peer` to `channel.admitted` with the `channels.serve` scope. Reply only on `admitted:true`. The check creates no session. When the host refuses an operation for a missing grant, it logs a WARN with the extension id and operation name.
 
-`/clear` creates a new session without deleting the old one. `/resume` binds the conversation to one of its previously bound sessions without moving history or exposing sessions of other chats and surfaces. The mapping persists in `channel-<channel>-sessions.json`, and switching is refused during an active turn. `/model`, `/mcp`, `/resume` and `/clear` require an administrator from the host-side `extensions.channels` policy; chat access and per-group absolute workspaces are configured there as well.
-Admitted non-administrators in direct chats and groups have workspace-restricted
-read tools and questions.
+`/context` shows the session title, model, context window and token usage. The session id stands in for a missing title. `/goal` starts a turn. Only administrators can use `/clear`, `/resume`, `/model` and `/mcp`. `/clear` starts a new session and keeps the old history. For `kind:"options"`, display the menu and send the selected id in the next `channel.command` call.
+
+By default `/resume` lists only this chat's sessions. To allow access to all server sessions, list the administrators in `resume_all`. Here Alice can browse all sessions in direct messages and Bob can do so in the `team` group. **Everyone in a group can see the titles and the bot's replies.**
+
+```yaml
+extensions:
+  channels:
+    max/prod:
+      admins: ["alice", "bob"]
+      resume_all: ["alice"]
+      chats:
+        team:
+          access: admins
+          resume_all: ["bob"]
+```
+
+The menu labels each session by source. Search with `/resume` followed by an id, id prefix or part of a title. The host saves the selection in `channel-<channel>-sessions.json` and checks access on each use. Other participants continue in the chat's own session. A workspace mismatch or an active turn in either session prevents switching. Admitted non-administrators can ask questions and read within the workspace.
+
+Set reply text in the channel's `settings` in `manifest.json`. For example, `"context_header_template": "Context for {title}"`. Blank values keep the English defaults. `/start` defaults to the `/help` text.
+
+| Reply | Keys and placeholders |
+| --- | --- |
+| `/help`, `/start` | `help_text`, `start_text` |
+| `/clear`, `/stop` | `clear_text`, `clear_busy_text`, `stop_text`, `stop_idle_text` |
+| `/resume` | `resume_choose_text`, `resume_empty_text`, `resume_busy_text`, `resume_denied_text`, `resume_missing_template` (`{query}`), `resumed_template` (`{title}`), `resume_workspace_template` (`{actual}`, `{expected}`) |
+| Source | `resume_label_template` (`{source}`, `{title}`), `resume_here_text`, `resume_web_text`, `resume_local_text` |
+| `/context` | `context_header_template` (`{title}`), `context_model_template` (`{model}`), `context_window_template` (`{tokens}`), `context_empty_text`, `context_row_template` (`{label}`, `{tokens}`), `context_total_template` (`{tokens}`) |
+| Rows | `context_conversation_text`, `context_system_prompt_text`, `context_tools_text`, `context_rules_text`, `context_skills_text`, `context_mcp_text`, `context_subagents_text` |
+| `/model` | `model_choose_text`, `model_empty_text`, `model_switched_template` (`{model}`) |
+| `/mcp` | `mcp_header_text`, `mcp_usage_text`, `mcp_enabled_text`, `mcp_disabled_text`, `mcp_switched_template` (`{name}`, `{status}`) |
+| Errors | `command_error_text`, `message_error_text`, `admin_required_text`, `mode_admin_required_text`, `chat_denied_text`, `user_denied_text`, `group_user_denied_text` |
 
 All contributed commands require a host-policy administrator. Custom commands use `contributes.commands`: `message` answers locally, `prompt` uses the normal session turn and `mode` changes the session mode. MAX renders model and resume choices as inline buttons.
 

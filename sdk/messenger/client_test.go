@@ -54,3 +54,27 @@ func TestHostTransportFailureRetries(t *testing.T) {
 		t.Fatalf("got %v", err)
 	}
 }
+
+type admissionHost string
+
+func (h admissionHost) Call(_ context.Context, req HostRequest) (json.RawMessage, error) {
+	var target CommandRequest
+	if req.Operation != "channel.admitted" || json.Unmarshal(req.Data, &target) != nil || target.Channel != "chat/team" || target.Peer.UserID != "alice" {
+		return nil, fmt.Errorf("unexpected request %+v", req)
+	}
+	return json.RawMessage(h), nil
+}
+
+func TestAdmittedRequiresExplicitDecision(t *testing.T) {
+	for _, tc := range []struct {
+		body            string
+		allowed, failed bool
+	}{
+		{`{"admitted":true}`, true, false}, {`{"admitted":false}`, false, false}, {`{}`, false, true},
+	} {
+		allowed, err := NewClient(admissionHost(tc.body), Channel{Name: "chat/team"}).Admitted(t.Context(), Peer{UserID: "alice"})
+		if allowed != tc.allowed || (err != nil) != tc.failed {
+			t.Fatalf("%s: %v %v", tc.body, allowed, err)
+		}
+	}
+}

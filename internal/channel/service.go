@@ -363,6 +363,25 @@ func (r *Runner) host() extensions.Host {
 			return json.Marshal(result)
 		case "channel.health":
 			return json.Marshal(r.Health())
+		case "channel.admitted":
+			var target struct {
+				Channel string `json:"channel"`
+				Peer    Peer   `json:"peer"`
+			}
+			if !r.entry.AllowsHostOperation(request.Operation) {
+				return nil, &extensions.HostCallError{Code: "permission_denied", Message: "host operation is not granted: channel.admitted"}
+			}
+			if json.Unmarshal(request.Data, &target) != nil || target.Channel != r.name {
+				return nil, &extensions.HostCallError{Code: "invalid_request", Message: "channel.admitted needs its channel and peer"}
+			}
+			if err := r.validatePeer(target.Peer); err != nil {
+				return nil, err
+			}
+			policy, ok := r.conversation.(interface{ Admitted(Peer) bool })
+			if !ok {
+				return nil, &extensions.HostCallError{Code: "unavailable", Message: "channel policy is unavailable"}
+			}
+			return json.Marshal(map[string]bool{"ok": true, "admitted": policy.Admitted(target.Peer)})
 		case OpAdmins:
 			admins := []string{}
 			if r.admins != nil {
@@ -545,22 +564,12 @@ func (r *Runner) deliver(ctx context.Context, delivery Delivery, fromQueue bool)
 	r.inflight[dedupKey] = active
 	r.deliveryMu.Unlock()
 
-	if r.sender.features.Typing {
-		if err := r.sender.Typing(ctx, delivery.Peer.Conversation(), true); err != nil {
-			r.log.Debug("extension channel typing indicator failed", "channel", r.name, "err", err)
-		}
-	}
-	answer, err := r.conversation.Deliver(ctx, delivery)
-	if r.sender.features.Typing {
-		stopCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		_ = r.sender.Typing(stopCtx, delivery.Peer.Conversation(), false)
-		cancel()
-	}
+	answer, err := r.deliverWithTyping(ctx, delivery)
 	active.result = DeliveryResult{OK: err == nil, TurnID: delivery.TurnID, SessionID: answer.SessionID}
 	active.err = err
 	if err != nil && ctx.Err() == nil {
 		r.log.Warn("extension channel turn failed", "channel", r.name, "peer", delivery.Peer.Conversation(), "msg", delivery.Message.Key, "err", err)
-		text := "The message could not be processed."
+		text := r.setting("message_error_text", "The message could not be processed.")
 		var callError *extensions.HostCallError
 		if errors.As(err, &callError) {
 			text = callError.Message
@@ -950,4 +959,41 @@ func Serve(ctx context.Context, runners []*Runner, log *slog.Logger) error {
 	}
 	group.Wait()
 	return nil
+}
+
+func (r *Runner) deliverWithTyping(ctx context.Context, delivery Delivery) (Answer, error) {
+	if !r.sender.features.Typing {
+		return r.conversation.Deliver(ctx, delivery)
+	}
+	conversation := delivery.Peer.Conversation()
+	typingCtx, cancel := context.WithCancel(ctx)
+	refresh := func() {
+		if err := r.sender.Typing(typingCtx, conversation, true); err != nil && typingCtx.Err() == nil {
+			r.log.Debug("extension channel typing indicator failed", "channel", r.name, "err", err)
+		}
+	}
+	refresh()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		ticker := time.NewTicker(time.Duration(r.sender.limits.TypingIntervalMS) * time.Millisecond)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-typingCtx.Done():
+				return
+			case <-ticker.C:
+				refresh()
+			}
+		}
+	}()
+	defer func() {
+		cancel()
+		// Join an in-flight refresh before switching the indicator off.
+		<-done
+		stopCtx, stop := context.WithTimeout(context.Background(), 5*time.Second)
+		defer stop()
+		_ = r.sender.Typing(stopCtx, conversation, false)
+	}()
+	return r.conversation.Deliver(ctx, delivery)
 }

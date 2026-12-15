@@ -57,10 +57,11 @@ type Features struct {
 }
 
 type Limits struct {
-	TextUnits     float64 `json:"text_units,omitempty"`
-	DocumentBytes int64   `json:"document_bytes,omitempty"`
-	VideoBytes    int64   `json:"video_bytes,omitempty"`
-	AudioBytes    int64   `json:"audio_bytes,omitempty"`
+	TypingIntervalMS int     `json:"typing_interval_ms,omitempty"`
+	TextUnits        float64 `json:"text_units,omitempty"`
+	DocumentBytes    int64   `json:"document_bytes,omitempty"`
+	VideoBytes       int64   `json:"video_bytes,omitempty"`
+	AudioBytes       int64   `json:"audio_bytes,omitempty"`
 }
 
 type Peer struct {
@@ -366,6 +367,24 @@ func (c *Client) StopWithResult(ctx context.Context, peer Peer, messageKey strin
 		return StopResult{}, err
 	}
 	return result, nil
+}
+
+// Admitted checks host policy before the adapter answers a local command.
+func (c *Client) Admitted(ctx context.Context, peer Peer) (bool, error) {
+	raw, err := c.host.Call(ctx, HostRequest{Operation: "channel.admitted", Data: mustJSON(map[string]any{"channel": c.channel.Name, "peer": peer})})
+	if err != nil {
+		return false, err
+	}
+	var result struct {
+		Admitted *bool `json:"admitted"`
+	}
+	if err := json.Unmarshal(raw, &result); err != nil {
+		return false, err
+	}
+	if result.Admitted == nil {
+		return false, errors.New("channel.admitted response lacks admitted")
+	}
+	return *result.Admitted, nil
 }
 
 func (c *Client) Command(ctx context.Context, request CommandRequest) (CommandResult, error) {
