@@ -366,10 +366,16 @@ a git URL or a marketplace URL to install every skill it publishes;
 installs the newer versions of installed skills, or of the one it names,
 and never installs a skill that is not installed.
 .TP
-.B "mcp list | trust | untrust"
+.B "mcp list | trust | untrust | oauth"
 List merged MCP servers and approve or revoke project\-local
 .I .coddy/mcp.json
 declarations for a workspace.
+.B oauth
+authorizes a remote server that declares OAuth: it prints the authorization
+link for the operator to open in a browser and waits for the sign\-in to
+complete. These commands accept
+.BR \-\-cwd " DIR"
+to name the workspace.
 .TP
 .B "providers list | login | logout"
 Manage provider credentials. A NeuralDeep login signs in through the device

@@ -1,7 +1,114 @@
 import { describe, expect, it } from "vitest";
+import { unified } from "unified";
+import remarkParse from "remark-parse";
 import { isLiteralDollarMath, normalizeMathDelimiters } from "./mathDelimiters";
+import { REMARK_PLUGINS } from "./remarkPlugins";
 
 describe("normalizeMathDelimiters", () => {
+  const parser = unified().use(remarkParse).use(REMARK_PLUGINS);
+  const blocks = (text: string) =>
+    parser.parse(normalizeMathDelimiters(text)).children;
+
+  it("keeps prose, a table and the next display outside an attached closer", () => {
+    expect(
+      blocks(String.raw`$$
+(i\in U'\iff Ri\in U).$$
+Therefore:
+
+$$1\longrightarrow4.$$
+
+| A | B |
+|---|---|
+| 1 | 4 |
+
+Result:
+$$
+\boxed{x}
+$$
+Done.`),
+    ).toMatchObject([
+      { type: "math", value: String.raw`(i\in U'\iff Ri\in U).` },
+      { type: "paragraph" },
+      { type: "math", value: String.raw`1\longrightarrow4.` },
+      { type: "table" },
+      { type: "paragraph" },
+      { type: "math", value: String.raw`\boxed{x}` },
+      { type: "paragraph" },
+    ]);
+  });
+
+  it.each(["$$x+1\n$$", "$$\r\nx+1$$  \r\n", "$$x+1$$"])(
+    "accepts %s",
+    (source) => {
+      expect(blocks(source)).toMatchObject([{ type: "math", value: "x+1" }]);
+    },
+  );
+
+  it.each([
+    ["\n\nNext paragraph", "paragraph"],
+    ["\n## Next section", "heading"],
+    ["\n| A | B |\n|---|---|", "table"],
+    ["\n| A |\n:---:", "table"],
+    ["\n- item", "list"],
+    ["\n> quote", "blockquote"],
+    ["\nTitle\n===", "heading"],
+    ["\n***", "thematicBreak"],
+    ["\n<div>next</div>", "html"],
+  ])("does not swallow %s after an unfinished display", (tail, type) => {
+    const nodes = blocks("$$\nx" + tail + "\n\n$$\ny\n$$");
+    expect(nodes[0]).toMatchObject({
+      children: [
+        expect.objectContaining({ value: expect.stringContaining("$$") }),
+      ],
+    });
+    expect(nodes.some((n) => n.type === type && n !== nodes[0])).toBe(true);
+    expect(nodes.filter((n) => n.type === "math")).toMatchObject([
+      { value: "y" },
+    ]);
+  });
+
+  it("resynchronizes at the next display after a list", () => {
+    expect(blocks("$$\nx\n- item\n$$\ny\n$$")).toMatchObject([
+      { type: "paragraph" },
+      { type: "list" },
+      { type: "math", value: "y" },
+    ]);
+  });
+
+  it("separates prose after a display closer", () => {
+    expect(blocks("$$\nx$$ Next")).toMatchObject([
+      { type: "math", value: "x" },
+      { type: "paragraph", children: [{ value: "Next" }] },
+    ]);
+    expect(blocks("$$\nx\\\\$$")).toMatchObject([
+      { type: "math", value: "x\\\\" },
+    ]);
+  });
+
+  it("leaves code, escaped delimiters and inline pairs alone", () => {
+    for (const text of [
+      "  $$\nx\n$$",
+      "$$\nx\n  $$",
+      "- item\n\n  $$x.$$\n\n  after",
+      "- $$\n  x\n  $$",
+      "$$\n\nx\n\n$$",
+      "$$\nx\n- y\n$$",
+      "$$\n\\text{`x`}\n$$",
+      "`$$x$$`",
+      "`start\n$$x$$\nend`",
+      "$$x$$ is positive.",
+      "$$\nx\n> 0\n$$",
+      "```\n$$x$$\n```",
+      "    $$x$$",
+      "\\$\\$x$$",
+      "see $$x$$ here",
+      "$$x$$ and $$y$$",
+      "$$\n\\text{cost: \\$\\$}\n$$",
+      "$$\n|x| + |y|\n$$",
+    ]) {
+      expect(normalizeMathDelimiters(text)).toBe(text);
+    }
+  });
   it("turns \\( \\) into inline dollars", () => {
     expect(normalizeMathDelimiters("Energy \\(E = mc^2\\) here")).toBe(
       "Energy $E = mc^2$ here",

@@ -2159,6 +2159,7 @@ export const messagesEn: Record<string, string> = {
   "chat.transcriptEarlier.failed": "Earlier messages did not load.",
   "chat.transcriptEarlier.retry": "Retry",
   "chat.contextTitle": "Context",
+  "chat.contextLocalEstimates": "Local estimates",
   "chat.contextAutoCompactAt": "Auto-compact at {percent}% · {tokens}",
   "chat.contextAutoCompactOff": "Auto-compact is off",
   "chat.contextCompactNow": "Compact now",

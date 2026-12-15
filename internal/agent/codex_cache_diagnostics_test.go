@@ -472,7 +472,7 @@ func TestPromptCacheCodexDiagnosticFiveToSix(t *testing.T) {
 				for step, n := range []int{12, 14} {
 					id := uint64(step + 41)
 					ctx, call := d.Begin(t.Context(), id, step, 0, true)
-					projected := ag.codexProjection(ctx, d, transport, history[:n], id)
+					projected, _ := ag.codexProjection(ctx, d, transport, history[:n], id)
 					if _, err := provider.Complete(ctx, withTurnContext(projected, tc.tail), nil); err != nil {
 						t.Fatal(err)
 					}

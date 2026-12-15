@@ -117,7 +117,40 @@ func (m *Manager) RewindSession(sessionID string, userMessageIndex int) (uint64,
 		keepDir = filepath.Join(undoDir, toolCallsDirName)
 	}
 	rewindCleanupArtifacts(dir, st.GetMessages(), keepDir)
+	m.invalidateRewoundContextBreakdown(sessionID, st)
 	return st.MessagesRev(), nil
+}
+
+// invalidateRewoundContextBreakdown drops the context estimate after a
+// rewrite of the history (a rewind or its undo): the conversation part was
+// measured over rows the rewrite moved in or out, and the provider anchor
+// tied it to a request whose prompt no longer exists, so neither the
+// breakdown nor the anchor can be kept or corrected at this layer - the next
+// turn measures the new history afresh. The stale copy leaves both the
+// memory of the live session and stats.json, so neither a disk refresh nor
+// a reload revives it; the token totals are history and stay untouched.
+// Best-effort like the artifact cleanup around it: a failed write must not
+// fail the rewrite.
+func (m *Manager) invalidateRewoundContextBreakdown(sessionID string, st *State) {
+	st.SetLastContextBreakdown(nil)
+	dir := strings.TrimSpace(st.GetPersistedSessionDir())
+	if dir == "" {
+		return
+	}
+	stats, err := ReadSessionStats(dir)
+	if err != nil {
+		if !os.IsNotExist(err) && m.log != nil {
+			m.log.Warn("rewind context breakdown", "session", sessionID, "error", err)
+		}
+		return
+	}
+	if stats.ContextBreakdown == nil {
+		return
+	}
+	stats.ContextBreakdown = nil
+	if err := WriteSessionStats(dir, *stats); err != nil && m.log != nil {
+		m.log.Warn("rewind context breakdown", "session", sessionID, "error", err)
+	}
 }
 
 // TruncateMessagesBeforeUserN drops the Nth (0-based) user message and every

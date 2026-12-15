@@ -170,3 +170,52 @@ func TestHTTPSettingsMCPHelperProcess(t *testing.T) {
 	}
 	os.Exit(0)
 }
+
+func TestMCPPutIgnoresOAuth(t *testing.T) {
+	home := t.TempDir()
+	cfg := &config.Config{Paths: config.Paths{Home: home, CWD: home}}
+	mgr := session.NewManager(cfg, noopSender{}, nil, slog.Default(), home, nil)
+	srv := New(cfg, mgr, slog.Default(), home)
+	path := config.GlobalMCPJSONPath(home)
+	stored := config.MCPJSONServer{URL: "https://example.test/mcp", OAuth: &config.MCPOAuthConfig{ClientID: "original", Scope: "read"}}
+	if err := config.UpsertMCPJSONServer(path, "existing", stored); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name string
+		body string
+		want *config.MCPOAuthConfig
+	}{
+		{"new", `{"url":"https://example.test/mcp","oauth":{"clientId":"injected"}}`, nil},
+		{"existing", `{"url":"https://example.test/mcp","oauth":{"clientId":"replacement"}}`, stored.OAuth},
+		{"arbitrary", `{"url":"https://example.test/mcp","oauth":[1,2]}`, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPut, "/coddy/mcp/"+tc.name+"?scope=global", strings.NewReader(tc.body))
+			res := httptest.NewRecorder()
+			srv.Handler().ServeHTTP(res, req)
+			if res.Code != http.StatusOK {
+				t.Fatalf("PUT status = %d: %s", res.Code, res.Body.String())
+			}
+			entries, err := config.ReadMCPJSONFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := entries[tc.name].OAuth
+			if (got == nil) != (tc.want == nil) || got != nil && *got != *tc.want {
+				t.Fatalf("OAuth = %+v, want %+v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestMCPProbeFingerprintIncludesOAuth(t *testing.T) {
+	base := config.MCPServerConfig{Name: "test", URL: "https://example.test/mcp"}
+	withOAuth := base
+	withOAuth.OAuth = &config.MCPOAuthConfig{ClientID: "client", Scope: "read"}
+	changed := withOAuth
+	changed.OAuth = &config.MCPOAuthConfig{ClientID: "client", Scope: "write"}
+	if mcpFingerprint(base) == mcpFingerprint(withOAuth) || mcpFingerprint(withOAuth) == mcpFingerprint(changed) {
+		t.Fatal("probe fingerprint did not change with OAuth identity")
+	}
+}

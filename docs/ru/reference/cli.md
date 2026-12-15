@@ -77,7 +77,7 @@ Usage:
   coddy plugin update [<name>] (install the newer versions of installed skills, or of one)
   coddy plugin remove <name>
   coddy plugin enable <name> | disable <name>
-  coddy mcp list | trust <name> | untrust <name> [--cwd DIR]
+  coddy mcp list | trust <name> | untrust <name> | oauth <name> [--cwd DIR]
   coddy providers list | login <name> [--type neuraldeep|opencode|codex|devin] [--browser] [--devin-cli] [--api-key KEY] [--no-config] [--api-base URL] | logout <name> [--home DIR]
   coddy rules list [--cwd DIR]
   coddy agents list [--cwd DIR]

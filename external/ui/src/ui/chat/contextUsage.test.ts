@@ -20,6 +20,23 @@ describe("contextUsagePercent", () => {
     ).toBeCloseTo(18.58359375, 4);
   });
 
+  it("uses projected window usage without changing raw category shares", () => {
+    const breakdown = {
+      systemPrompt: 100,
+      conversation: 400,
+      estimatedTotal: 500,
+      windowUsage: 800,
+    };
+    expect(contextUsedTokens(breakdown)).toBe(800);
+    expect(contextUsagePercent(1000, breakdown)).toBe(80);
+    expect(contextUsedTokens({ ...breakdown, windowUsage: 0 })).toBe(0);
+    expect(withContextUsedTokens(breakdown, 900)).toMatchObject({
+      conversation: 400,
+      estimatedTotal: 500,
+      windowUsage: 900,
+    });
+  });
+
   it("returns 0 without breakdown", () => {
     expect(contextUsagePercent(128000, null)).toBe(0);
   });
@@ -48,8 +65,9 @@ describe("contextUsagePercent", () => {
     ).toMatchObject({
       systemPrompt: 1000,
       toolDefinitions: 2000,
-      conversation: 39000,
-      estimatedTotal: 42000,
+      conversation: 147000,
+      estimatedTotal: 150000,
+      windowUsage: 42000,
     });
   });
 });

@@ -2228,6 +2228,7 @@ export const messagesRu: Record<string, string> = {
   "chat.transcriptEarlier.failed": "Более ранние сообщения не загрузились.",
   "chat.transcriptEarlier.retry": "Повторить",
   "chat.contextTitle": "Контекст",
+  "chat.contextLocalEstimates": "Локальные оценки",
   "chat.contextAutoCompactAt": "Автосжатие при {percent}% · {tokens}",
   "chat.contextAutoCompactOff": "Автосжатие выключено",
   "chat.contextCompactNow": "Сжать сейчас",

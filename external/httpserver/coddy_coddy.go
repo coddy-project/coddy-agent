@@ -843,6 +843,20 @@ func (s *Server) coddyToolCallGet(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(payload)
 }
 
+func sessionStatsDTO(stats *session.SessionStats, model string) interface{} {
+	if stats.ContextBreakdown == nil {
+		return stats
+	}
+	type projectedBreakdown struct {
+		*session.ContextBreakdown
+		WindowUsage int `json:"windowUsage"`
+	}
+	return struct {
+		*session.SessionStats
+		ContextBreakdown projectedBreakdown `json:"contextBreakdown"`
+	}{stats, projectedBreakdown{stats.ContextBreakdown, stats.ContextBreakdown.WindowUsage(model)}}
+}
+
 func (s *Server) coddySessionStatsGet(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		http.NotFound(w, r)
@@ -877,18 +891,25 @@ func (s *Server) coddySessionStatsGet(w http.ResponseWriter, r *http.Request) {
 		cp := *live
 		stats.ContextBreakdown = &cp
 	}
+	window := s.sessionContextWindow(st)
+	model, _ := window["model"].(string)
+	if model == "" {
+		if cfg := s.activeCfg(); cfg != nil {
+			model = st.EffectiveModelID(cfg)
+		}
+	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]interface{}{
 		"object":    "coddy.session_stats",
 		"sessionId": id,
-		"stats":     stats,
+		"stats":     sessionStatsDTO(stats, model),
 		// The window the breakdown above is a share of, named with the model
 		// it belongs to. A provider listing can answer after GET /v1/models
 		// served its fallback, and a client that was looking at another
 		// session missed the usage_update that carried the correction; asking
 		// the session itself is how it catches up without waiting for the next
 		// turn.
-		"contextWindow": s.sessionContextWindow(st),
+		"contextWindow": window,
 	})
 }
 

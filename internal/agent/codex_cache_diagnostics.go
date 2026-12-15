@@ -58,16 +58,15 @@ func (a *Agent) evictionThreshold(msgs []llm.Message, diag *evictionGate, start,
 	return diag.record(false, "below_threshold", window, source)
 }
 
-func (a *Agent) codexProjection(ctx context.Context, d *llm.CodexCacheDiagnostics, transport llmTransport, msgs []llm.Message, callID uint64) []llm.Message {
+func (a *Agent) codexProjection(ctx context.Context, d *llm.CodexCacheDiagnostics, transport llmTransport, msgs []llm.Message, callID uint64) ([]llm.Message, bool) {
 	// Fallbacks can send the same projection to a different provider/account.
 	// Their bodies and those of auxiliary calls are outside this comparison.
-	if d == nil || transport.in.Type != "codex" || transport.mayFallback || a.cacheLog == nil || !a.cacheLog.Enabled(ctx, slog.LevelDebug) {
-		return a.prunedForLLM(msgs)
-	}
 	var p evictionProjection
-	out := a.projectToolResults(msgs, &p)
-	p.log(ctx, a.cacheLog, callID)
-	return out
+	out := a.projectToolResults(msgs, &p, nil)
+	if d != nil && transport.in.Type == "codex" && !transport.mayFallback && a.cacheLog != nil && a.cacheLog.Enabled(ctx, slog.LevelDebug) {
+		p.log(ctx, a.cacheLog, callID)
+	}
+	return out, p.counts[readAge] > 0 || p.counts[grepAge] > 0
 }
 
 func (p evictionProjection) log(ctx context.Context, log *slog.Logger, callID uint64) {

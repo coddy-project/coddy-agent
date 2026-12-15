@@ -89,6 +89,11 @@ func (d diskStamp) sameFile(o diskStamp) bool {
 	return !d.exists || (d.size == o.size && d.modTime.Equal(o.modTime))
 }
 
+// Two atomic metadata saves can have the same size and timestamp.
+func (d diskStamp) sameMetaFile(o diskStamp) bool {
+	return d.sameFile(o) && (!o.exists || os.SameFile(d.metaInfo, o.metaInfo))
+}
+
 // setDiskStamp records the file as seen, together with the revisions the
 // history had at that moment.
 func (s *State) setDiskStamp(messages, meta diskStamp, rev, editRev uint64) {
@@ -256,11 +261,7 @@ func (m *Manager) refreshFromDiskIfChanged(st *State) {
 	// Stat before the read: a write racing the read still reads as a change the
 	// next time, instead of being stamped as already seen.
 	file, metaFile := statMessages(st.SessionDir), statMeta(st.SessionDir)
-	msgsChanged, metaChanged := !stamp.sameFile(file), !metaStamp.sameFile(metaFile)
-	// Two atomic metadata saves can have the same size and timestamp.
-	if !metaChanged && metaFile.exists {
-		metaChanged = !os.SameFile(metaStamp.metaInfo, metaFile.metaInfo)
-	}
+	msgsChanged, metaChanged := !stamp.sameFile(file), !metaStamp.sameMetaFile(metaFile)
 	if !msgsChanged && !metaChanged {
 		return
 	}

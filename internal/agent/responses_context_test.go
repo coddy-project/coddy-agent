@@ -184,7 +184,7 @@ func TestPromptCacheResponsesProjectionTriggersAutomaticCompaction(t *testing.T)
 	transient := strings.Repeat("temporary external context. ", 850)
 	runtime := turnRuntimeContext{legacy: transient, appendOnlyUserData: &transient, appendOnly: &llm.ResponsesRuntimeState{Workspace: llm.ResponsesRuntimeWorkspace{CWD: st.GetCWD()}}}
 	estimate := func(runtime turnRuntimeContext) int {
-		_, projection := a.prepareResponsesContext(t.Context(), transport, a.buildTurnMessages(sys), nil, runtime, false, nil, 0)
+		_, projection, _ := a.prepareResponsesContext(t.Context(), transport, a.buildTurnMessages(sys), nil, runtime, false, nil, 0)
 		if !projection.Valid() {
 			t.Fatal("no side-effect-free Responses projection")
 		}

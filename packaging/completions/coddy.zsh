@@ -86,7 +86,8 @@ _coddy() {
                         _values 'subcommand' marketplace install update remove enable disable list
                     fi
                     ;;
-                mcp|agents|hooks) _values 'subcommand' list trust untrust ;;
+                mcp)          _values 'subcommand' list trust untrust oauth ;;
+                agents|hooks) _values 'subcommand' list trust untrust ;;
                 providers)
                     if (( CURRENT > 3 )); then
                         _arguments \

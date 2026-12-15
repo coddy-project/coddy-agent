@@ -138,13 +138,14 @@ func TrustWorkspace(cwd string) string {
 // approval, while editing the command line does.
 func Fingerprint(srv config.MCPServerConfig) string {
 	payload := struct {
-		Name      string   `json:"name"`
-		Transport string   `json:"transport"`
-		Command   string   `json:"command"`
-		Args      []string `json:"args"`
-		Env       []string `json:"env"`
-		URL       string   `json:"url"`
-		Headers   []string `json:"headers"`
+		Name      string                 `json:"name"`
+		Transport string                 `json:"transport"`
+		Command   string                 `json:"command"`
+		Args      []string               `json:"args"`
+		Env       []string               `json:"env"`
+		URL       string                 `json:"url"`
+		Headers   []string               `json:"headers"`
+		OAuth     *config.MCPOAuthConfig `json:"oauth,omitempty"`
 	}{
 		Name:      srv.Name,
 		Transport: EffectiveTransport(srv),
@@ -153,6 +154,7 @@ func Fingerprint(srv config.MCPServerConfig) string {
 		Env:       pairsForDigest(len(srv.Env), func(i int) (string, string) { return srv.Env[i].Name, srv.Env[i].Value }),
 		URL:       srv.URL,
 		Headers:   pairsForDigest(len(srv.Headers), func(i int) (string, string) { return srv.Headers[i].Name, srv.Headers[i].Value }),
+		OAuth:     srv.OAuth,
 	}
 	data, err := json.Marshal(payload)
 	if err != nil {

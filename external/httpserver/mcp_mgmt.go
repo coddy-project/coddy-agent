@@ -493,11 +493,15 @@ func (s *Server) coddyMCPServerPut(w http.ResponseWriter, r *http.Request) {
 	if scope == "" {
 		scope = mcp.ScopeLocal
 	}
-	var entry config.MCPJSONServer
-	if err := json.NewDecoder(r.Body).Decode(&entry); err != nil {
+	var body struct {
+		config.MCPJSONServer
+		OAuth json.RawMessage `json:"oauth"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeCoddyMCPErr(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
+	entry := body.MCPJSONServer
 	if strings.TrimSpace(entry.Command) == "" && strings.TrimSpace(entry.URL) == "" {
 		writeCoddyMCPErr(w, http.StatusBadRequest, "either command or url is required")
 		return
