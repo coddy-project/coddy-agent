@@ -18,6 +18,27 @@ Call a tool with `await tools.call(name, args)`. Pass the argument object itself
 
 *The script consumes nested tool results and returns one JSON value to the model.*
 
+## MCP resources
+
+If you know the URI, call `await tools.readResource(server, uri)`. Pass the name of a connected MCP server that advertises `resources`. Coddy sends `resources/read` over the same authenticated connection. Even for `https:` or `file:` URIs, Coddy asks the server for the data without opening the URI itself.
+
+If a tool returns a `resource_link`, use `await tools.callWithLinks(name, args)` instead of `tools.call`. It calls the MCP tool once and returns `{ value, links }`. `value` is the usual tool result. Each link has a `uri` and an optional `name`. The script chooses which links to follow.
+
+```javascript
+const { links } = await tools.callWithLinks("contracts__lookup", { id: "C-101" });
+if (!links.length) throw new Error("Missing contract link");
+const contract = await tools.readResource("contracts", links[0].uri);
+return { status: contract.status };
+```
+
+`readResource` parses each text block as JSON when possible and otherwise keeps the string. One block gives you its value. Multiple blocks give you an array in response order. An empty `contents` array returns `[]`. A binary resource or a server error rejects the promise.
+
+To browse one page, call `await tools.listResources(server)`. Use `page.resources` for the entries and pass `page.nextCursor` as the second argument for the next page. Stop when the cursor is absent or repeats. A link can point to a resource outside the list.
+
+Toolsets, subagents and hooks identify these operations as `server__resources/read` and `server__resources/list`. A toolset that allows only `run_evals_tool` cannot read resources. Each request counts toward the script's call and size limits.
+
+If an MCP tool and a resource operation share the same full name, Coddy blocks the resource operation. For example, if `contracts` offers a tool named `resources/read`, you can still call that tool with `tools.call` and list resources with `tools.listResources`, but `tools.readResource` is unavailable on that server.
+
 ## Example: summarize contracts
 
 Suppose an enabled MCP server named `contracts` offers `get_contract`, which accepts `{ id }` and returns a record with `status` and `renewalDate`. The following `code` body looks up three records, runs at most two lookups at a time and keeps a failed lookup from discarding the other results.

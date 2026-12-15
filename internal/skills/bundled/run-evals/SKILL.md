@@ -1,8 +1,8 @@
 ---
 name: run-evals
 metadata:
-  version: 1.3.0
-description: "Use before writing a run_evals_tool script to automate tools offered on this turn, including webfetch, http_request, other built-ins, extensions and MCP. Batch or chain calls and summarize results without a model step per item. Use a direct tool for a single simple call."
+  version: 1.4.0
+description: "Use before writing a run_evals_tool script to automate tools offered on this turn, including webfetch, http_request, other built-ins, extensions, MCP tools and MCP resources. Batch or chain calls and summarize results without a model step per item. Use a direct tool for a single simple call."
 ---
 
 # Write a tool script
@@ -63,6 +63,19 @@ return {
   failed: statuses.filter(s => s === 'failed').length
 };
 ```
+
+## Follow an MCP resource link
+
+Use `tools.callWithLinks` in place of `tools.call` for an MCP tool that returns resource links. It gives you `{value, links}` in one call. Use the same server to read the URI. Do not fetch it directly or follow unrelated links.
+
+```javascript
+const { links } = await tools.callWithLinks("contracts__lookup", { id: "C-101" });
+if (!links.length) throw new Error("Missing contract link");
+const contract = await tools.readResource("contracts", links[0].uri);
+return { status: contract.status };
+```
+
+For a known URI, start with `await tools.readResource(server, uri)`. Text becomes parsed JSON or a string, multiple blocks become an array, and binary data rejects the call. To browse, use `await tools.listResources(server)` and read `page.resources`. Pass `page.nextCursor` as the second argument until absent or repeated. The server must advertise resources. Toolsets and hooks use `server__resources/read` and `server__resources/list`.
 
 ## Finish safely
 

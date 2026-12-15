@@ -24,6 +24,20 @@ Feature: run_evals_tool evaluates JavaScript orchestration in one model tool cal
       | ask     |
       | explore |
 
+  Scenario Outline: An eval follows an MCP resource link in <context>
+    Given a session in "<context>" with eval MCP servers "alpha" and "beta"
+    And a scripted model that reads a linked resource and looks up its plan in one eval
+    When I run the agent prompt
+    Then the second model request carries only the linked plan summary
+    And the model was asked exactly twice
+
+    Examples:
+      | context |
+      | agent   |
+      | plan    |
+      | ask     |
+      | explore |
+
   Scenario Outline: An eval reads an approved HTTP origin in <mode> mode
     Given a session in "<mode>" mode with an approved HTTP origin
     And a scripted model that fetches a report in one eval

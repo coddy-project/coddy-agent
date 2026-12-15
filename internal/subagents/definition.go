@@ -357,6 +357,12 @@ func AllowsTool(allow, deny []string, tool string) bool {
 		return true
 	}
 	for _, p := range allow {
+		// A server grant such as alpha__* must not grant resource RPCs on
+		// alpha_. Keep deny patterns conservative even for ambiguous names.
+		if server, ok := strings.CutSuffix(strings.TrimSpace(p), "__*"); ok &&
+			(tool == server+"___resources/read" || tool == server+"___resources/list") {
+			continue
+		}
 		if MatchTool(p, tool) {
 			return true
 		}

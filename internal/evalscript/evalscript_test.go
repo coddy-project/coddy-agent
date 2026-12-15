@@ -114,7 +114,7 @@ func TestSandboxAndLimits(t *testing.T) {
 
 func TestIntermediateJSONAndLimits(t *testing.T) {
 	payload := `{"__proto__":{"polluted":true},"data":"` + strings.Repeat("x", 256<<10) + `"}`
-	got, err := RunWithLimits(context.Background(), `const x = await tools.call('large', {}); return {own: Object.prototype.hasOwnProperty.call(x, '__proto__'), polluted: x.__proto__.polluted, length: x.data.length};`, func(context.Context, string, json.RawMessage) (json.RawMessage, error) {
+	got, err := RunWithLimits(context.Background(), `const x = await tools.call('large', {}); return {own: Object.prototype.hasOwnProperty.call(x, '__proto__'), polluted: x.__proto__.polluted, length: x.data.length};`, func(context.Context, Request) (json.RawMessage, error) {
 		return json.RawMessage(payload), nil
 	}, Limits{Timeout: time.Hour})
 	if err != nil {
@@ -123,7 +123,7 @@ func TestIntermediateJSONAndLimits(t *testing.T) {
 	if string(got) != `{"own":true,"polluted":true,"length":262144}` {
 		t.Fatalf("got %s", got)
 	}
-	_, err = RunWithLimits(context.Background(), `return 1`, func(context.Context, string, json.RawMessage) (json.RawMessage, error) { return nil, nil }, Limits{Timeout: time.Hour + time.Second})
+	_, err = RunWithLimits(context.Background(), `return 1`, func(context.Context, Request) (json.RawMessage, error) { return nil, nil }, Limits{Timeout: time.Hour + time.Second})
 	if err == nil {
 		t.Fatal("expected timeout limit error")
 	}

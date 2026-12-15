@@ -124,11 +124,16 @@ func (c *conn) initialize(ctx context.Context) error {
 		return err
 	}
 	var hello struct {
-		Version string `json:"protocolVersion"`
+		Version      string                     `json:"protocolVersion"`
+		Capabilities map[string]json.RawMessage `json:"capabilities"`
 	}
 	if err := json.Unmarshal(result, &hello); err != nil {
 		return fmt.Errorf("invalid initialize result: %w", err)
 	}
+	c.resources = advertisesResources(hello.Capabilities)
+	// Older tool servers can omit capabilities altogether.
+	_, tools := hello.Capabilities["tools"]
+	c.noTools = c.resources && !tools
 	switch hello.Version {
 	case latestHandshakeVersion, "2025-06-18", "2025-03-26", "2024-11-05":
 		c.protocol = hello.Version
@@ -190,6 +195,7 @@ func (c *conn) discover(ctx context.Context) (bool, error) {
 	}
 	_, tools := response.Capabilities["tools"]
 	c.noTools = !tools
+	c.resources = advertisesResources(response.Capabilities)
 	return true, nil
 }
 
