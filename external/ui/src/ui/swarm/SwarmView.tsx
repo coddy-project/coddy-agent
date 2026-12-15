@@ -305,6 +305,7 @@ export function SwarmView(props: {
             data-testid="swarm-search"
             type="search"
             placeholder={t("swarm.search.placeholder")}
+            aria-label={t("swarm.search.ariaLabel")}
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             onKeyDown={(e) => {

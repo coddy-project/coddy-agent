@@ -112,6 +112,11 @@ test("the table asks for the statistics and renders a row per session", async ()
 
   await screen.findByTestId("sessions-manager-row-sess_one");
   expect(calls[0]?.url).toContain("include_stats=true");
+  expect(
+    screen.getByRole("searchbox", {
+      name: "Search chat history by keywords in titles, tags, workspace paths, or any user or assistant message",
+    }),
+  ).toHaveAttribute("placeholder", "Titles, tags, folders, messages");
 
   const first = screen.getByTestId("sessions-manager-row-sess_one");
   expect(first).toHaveTextContent("Refactor the parser");

@@ -1150,7 +1150,14 @@ describe("SwarmView", () => {
     render(<SwarmView />);
     await drawn();
     expect(screen.queryByTestId("swarm-results")).not.toBeInTheDocument();
-    fireEvent.change(screen.getByTestId("swarm-search"), {
+    const search = screen.getByRole("searchbox", {
+      name: "Search titles, tags, workspace paths, any user or assistant message, node names, or node addresses",
+    });
+    expect(search).toHaveAttribute(
+      "placeholder",
+      "Search chats, messages, nodes",
+    );
+    fireEvent.change(search, {
       target: { value: "parser" },
     });
     await waitFor(() => {

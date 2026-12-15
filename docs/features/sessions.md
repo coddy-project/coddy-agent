@@ -32,7 +32,9 @@ The mode (`agent`, `plan` or `ask`), the model and the reasoning level are sessi
 
 ## Tags and the archive
 
-A history that has grown for months is narrowed rather than scrolled, and two fields on the bundle carry that.
+In **History**, enter a few words separated by spaces. For example, `postgres rollback` finds a chat titled "PostgreSQL" if a later reply mentions `rollback`. Word order and case do not matter. The search makes no model call and skips the archive by default.
+
+In the web UI, the agent can call `session_search` with a `query`. The same matching rules apply, but the tool searches only other local chats in the current workspace. It skips the archive, gateway chats, scheduler and `coddy -p` runs, and subagent sessions. The agent gets up to 20 matches without message text. To find sessions with a turn or background task in progress, pass `active_only: true`. You can omit `query` in that case.
 
 **Tags** are a short flat vocabulary a session is filed under: lower case, inner whitespace as a hyphen, duplicates dropped, at most eight of at most thirty-two characters each. Nobody has to invent them. The call that names a new chat, `POST /coddy/describe`, asks the model for the phrase *and* one to three topic labels in the same answer, and the `PATCH` that pins the title carries them along - so filing costs no extra request, and a model that ignores the instruction simply names the chat as before. Every first message goes to the model, however short: `git status` is a usable title and no filing at all, and skipping the call for it left the shortest conversations as the only unlabelled ones. They are editable afterwards: `PATCH /coddy/sessions/{id}` with `tags` replaces the set wholesale, an empty array clears it, and omitting the field leaves it alone. The listing filters on them (`GET /coddy/sessions?tags=backend,ui` keeps a session carrying **any** of them), search matches them beside the title and the workspace, and History groups by them.
 
