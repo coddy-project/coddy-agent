@@ -22,7 +22,7 @@
   </head>
   <body style="--width: 1280px">
     <h1>Tool scripts</h1>
-    <p class="lead">One model call runs a script. Nested tool results go to JavaScript; the returned JSON goes to the model.</p>
+    <p class="lead">One model call runs a script. Tool results and MCP resources go to JavaScript; the returned JSON goes to the model.</p>
 
     <div class="cols flow">
       <div class="stage">
@@ -32,11 +32,11 @@
       </div>
       <div class="stage">
         <h2>2. Run the script</h2>
-        <div class="box blue" id="runtime">QuickJS in WebAssembly<br />Async function body<br /><code>tools.call</code> and <code>parallelMap</code></div>
+        <div class="box blue" id="runtime">QuickJS in WebAssembly<br />Async function body<br /><code>tools.call</code> or <code>tools.callWithLinks</code><br /><code>tools.listResources</code> and <code>tools.readResource</code></div>
       </div>
       <div class="stage nested">
         <h2>3. Dispatch nested calls</h2>
-        <div class="box amber" id="dispatch">Tools offered on this turn<br />Toolset, permissions and hooks</div>
+        <div class="box amber" id="dispatch">Offered tools and MCP resources<br />Toolset, permissions and hooks</div>
         <p class="note">The script has no direct access to the shell, filesystem or network.</p>
       </div>
       <div class="stage">
