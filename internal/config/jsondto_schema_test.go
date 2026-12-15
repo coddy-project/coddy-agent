@@ -69,7 +69,7 @@ func TestUISchemaRootPropertyOrder(t *testing.T) {
 		"providers", "models", "toolsets",
 		"agent", "supervisor", "compaction", "memory", "decisions",
 		"tools", "skills", "subagents", "hooks",
-		"scheduler", "gateways",
+		"extensions", "scheduler", "gateways",
 		"logger", "metrics", "browser", "httpserver", "sessions", "prompts", "instructions",
 	}
 	if !reflect.DeepEqual(ord, want) {

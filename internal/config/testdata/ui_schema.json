@@ -296,6 +296,164 @@
         "threshold"
       ]
     },
+    "extensions": {
+      "additionalProperties": false,
+      "description": "Operator-approved extension ZIP packages installed on startup.",
+      "properties": {
+        "channels": {
+          "additionalProperties": {
+            "additionalProperties": false,
+            "description": "Administrators and per-chat access.",
+            "properties": {
+              "admins": {
+                "description": "Platform user ids allowed to administer the channel and answer permission cards.",
+                "items": {
+                  "type": "string"
+                },
+                "title": "Administrators",
+                "type": "array"
+              },
+              "chats": {
+                "additionalProperties": {
+                  "additionalProperties": false,
+                  "description": "Per-chat access, workspace and presentation.",
+                  "properties": {
+                    "access": {
+                      "description": "allow, deny or admins; empty inherits the channel default.",
+                      "enum": [
+                        "allow",
+                        "deny",
+                        "admins"
+                      ],
+                      "title": "Access",
+                      "type": "string"
+                    },
+                    "presentation": {
+                      "additionalProperties": false,
+                      "description": "Optional output controls; omitted fields keep the channel behavior.",
+                      "properties": {
+                        "cards": {
+                          "description": "Show structured-question cards in this chat. Group permission cards go to administrators directly.",
+                          "title": "Interactive cards",
+                          "type": "boolean"
+                        },
+                        "narrative": {
+                          "description": "Show intermediate assistant text.",
+                          "title": "Intermediate text",
+                          "type": "boolean"
+                        },
+                        "reasoning": {
+                          "description": "Show reasoning when the channel supports it.",
+                          "title": "Reasoning",
+                          "type": "boolean"
+                        },
+                        "steps": {
+                          "description": "Show tool-call cards and command/path details.",
+                          "title": "Tool steps",
+                          "type": "boolean"
+                        }
+                      },
+                      "title": "Presentation",
+                      "type": "object",
+                      "x-coddy-property-order": [
+                        "steps",
+                        "narrative",
+                        "cards",
+                        "reasoning"
+                      ]
+                    },
+                    "users": {
+                      "description": "Additional user ids allowed in this group; non-administrators receive a workspace-read-only turn.",
+                      "items": {
+                        "type": "string"
+                      },
+                      "title": "Allowed users",
+                      "type": "array"
+                    },
+                    "workspace": {
+                      "description": "Absolute workspace path for this group.",
+                      "title": "Workspace",
+                      "type": "string"
+                    }
+                  },
+                  "title": "Chat policy",
+                  "type": "object",
+                  "x-coddy-property-order": [
+                    "access",
+                    "users",
+                    "workspace",
+                    "presentation"
+                  ]
+                },
+                "description": "Access and workspace for a specific group chat id.",
+                "title": "Chat overrides",
+                "type": "object"
+              },
+              "default_access": {
+                "description": "allow lets everyone chat, deny requires an explicit chat entry, admins allows only listed administrators. Empty keeps allow for compatibility.",
+                "enum": [
+                  "allow",
+                  "deny",
+                  "admins"
+                ],
+                "title": "Default access",
+                "type": "string"
+              },
+              "require_workspace": {
+                "description": "Refuse groups without an effective workspace instead of using the daemon working directory.",
+                "title": "Require workspace",
+                "type": "boolean"
+              }
+            },
+            "title": "Channel policy",
+            "type": "object",
+            "x-coddy-property-order": [
+              "admins",
+              "default_access",
+              "require_workspace",
+              "chats"
+            ]
+          },
+          "description": "Host-side access and presentation policies, keyed by extension/channel id.",
+          "title": "Channel policies",
+          "type": "object"
+        },
+        "packages": {
+          "default": [],
+          "description": "Extension ZIP paths, relative to the configuration file or absolute. Each is enabled by default; set enabled to false to install without enabling.",
+          "items": {
+            "additionalProperties": false,
+            "description": "An approved extension ZIP.",
+            "properties": {
+              "enabled": {
+                "default": true,
+                "description": "Enable the package after installation; omitted means true.",
+                "title": "Enabled",
+                "type": "boolean"
+              },
+              "path": {
+                "description": "Extension ZIP path, relative to the configuration file or absolute.",
+                "title": "Path",
+                "type": "string"
+              }
+            },
+            "title": "Package",
+            "type": "object",
+            "x-coddy-property-order": [
+              "path"
+            ]
+          },
+          "title": "Packages",
+          "type": "array"
+        }
+      },
+      "title": "Extension packages",
+      "type": "object",
+      "x-coddy-property-order": [
+        "packages",
+        "channels"
+      ]
+    },
     "gateways": {
       "additionalProperties": false,
       "description": "Telegram and Pachca bots (require the gateway build tag, or gateway.telegram / gateway.pachca for one of them).",
@@ -2141,6 +2299,7 @@
     "skills",
     "subagents",
     "hooks",
+    "extensions",
     "scheduler",
     "gateways",
     "logger",

@@ -33,6 +33,7 @@ const (
 	KindGateway           Kind = "gateway" // the Telegram bot
 	KindGatewayPachca     Kind = "gateway.pachca"
 	KindGatewayExtensions Kind = "gateway.extensions"
+	KindChannelMessenger  Kind = "channel.messenger"
 	KindSwarm             Kind = "swarm"
 	KindScheduler         Kind = "scheduler"
 	KindMetrics           Kind = "metrics"

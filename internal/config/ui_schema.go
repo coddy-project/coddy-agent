@@ -989,6 +989,39 @@ func UISchemaMap() map[string]interface{} {
 			},
 			[]string{"enable", "auto_enable", "threshold_percent", "keep_recent_turns", "instructions", "model", "result_eviction"},
 			nil),
+		"extensions": objectSchema("Extension packages", "Operator-approved extension ZIP packages installed on startup.",
+			map[string]interface{}{
+				"packages": map[string]interface{}{
+					"type": "array", "title": "Packages", "description": "Extension ZIP paths, relative to the configuration file or absolute. Each is enabled by default; set enabled to false to install without enabling.",
+					"items": objectSchema("Package", "An approved extension ZIP.", map[string]interface{}{
+						"path":    strProp("Path", "Extension ZIP path, relative to the configuration file or absolute."),
+						"enabled": boolPropDefault("Enabled", "Enable the package after installation; omitted means true.", true),
+					}, []string{"path"}, nil),
+				},
+				"channels": map[string]interface{}{
+					"type": "object", "title": "Channel policies", "description": "Host-side access and presentation policies, keyed by extension/channel id.",
+					"additionalProperties": objectSchema("Channel policy", "Administrators and per-chat access.", map[string]interface{}{
+						"admins":            map[string]interface{}{"type": "array", "title": "Administrators", "description": "Platform user ids allowed to administer the channel and answer permission cards.", "items": map[string]interface{}{"type": "string"}},
+						"default_access":    map[string]interface{}{"type": "string", "title": "Default access", "description": "allow lets everyone chat, deny requires an explicit chat entry, admins allows only listed administrators. Empty keeps allow for compatibility.", "enum": []string{"allow", "deny", "admins"}},
+						"require_workspace": map[string]interface{}{"type": "boolean", "title": "Require workspace", "description": "Refuse groups without an effective workspace instead of using the daemon working directory."},
+						"chats": map[string]interface{}{
+							"type": "object", "title": "Chat overrides", "description": "Access and workspace for a specific group chat id.",
+							"additionalProperties": objectSchema("Chat policy", "Per-chat access, workspace and presentation.", map[string]interface{}{
+								"access":    map[string]interface{}{"type": "string", "title": "Access", "description": "allow, deny or admins; empty inherits the channel default.", "enum": []string{"allow", "deny", "admins"}},
+								"users":     map[string]interface{}{"type": "array", "title": "Allowed users", "description": "Additional user ids allowed in this group; non-administrators receive a workspace-read-only turn.", "items": map[string]interface{}{"type": "string"}},
+								"workspace": strProp("Workspace", "Absolute workspace path for this group."),
+								"presentation": objectSchema("Presentation", "Optional output controls; omitted fields keep the channel behavior.", map[string]interface{}{
+									"steps":     map[string]interface{}{"type": "boolean", "title": "Tool steps", "description": "Show tool-call cards and command/path details."},
+									"narrative": map[string]interface{}{"type": "boolean", "title": "Intermediate text", "description": "Show intermediate assistant text."},
+									"cards":     map[string]interface{}{"type": "boolean", "title": "Interactive cards", "description": "Show structured-question cards in this chat. Group permission cards go to administrators directly."},
+									"reasoning": map[string]interface{}{"type": "boolean", "title": "Reasoning", "description": "Show reasoning when the channel supports it."},
+								}, []string{"steps", "narrative", "cards", "reasoning"}, nil),
+							}, []string{"access", "users", "workspace", "presentation"}, nil),
+						},
+					}, []string{"admins", "default_access", "require_workspace", "chats"}, nil),
+				},
+			},
+			[]string{"packages", "channels"}, nil),
 		"gateways": objectSchema("Messenger gateways", "Telegram and Pachca bots (require the gateway build tag, or gateway.telegram / gateway.pachca for one of them).",
 			map[string]interface{}{
 				"telegram": objectSchema("Telegram", "Telegram bot adapter settings.", telegramProps,
@@ -1040,7 +1073,7 @@ func UISchemaMap() map[string]interface{} {
 		"providers", "models", "toolsets",
 		"agent", "supervisor", "compaction", "memory", "decisions",
 		"tools", "skills", "subagents", "hooks",
-		"scheduler", "gateways",
+		"extensions", "scheduler", "gateways",
 		"logger", "metrics", "browser", "httpserver", "sessions", "prompts", "instructions",
 	}
 

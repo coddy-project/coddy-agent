@@ -90,9 +90,10 @@ const inTurnSummaryPreamble = "The text above is the message this turn started w
 // output, not something the user typed.
 const StopHookPrefix = "[Stop hook] "
 
-// isRealUser reports a user-role message that is not a compaction summary row.
+// isRealUser reports a user-role message that opens or continues a request.
+// Compaction rows and the host's interruption markers are not prompts.
 func isRealUser(m llm.Message) bool {
-	return m.Role == llm.RoleUser && !m.CompactionSummary
+	return m.Role == llm.RoleUser && !m.CompactionSummary && !m.InterruptedTurn
 }
 
 // isFollowUp reports a user message that belongs to the turn it was sent in

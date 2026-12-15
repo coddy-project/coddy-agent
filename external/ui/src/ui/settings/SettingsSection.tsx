@@ -810,7 +810,22 @@ function BuiltinSettingsSection(props: {
       />
     );
   }
-  if (section.kind === "extensions") return <ExtensionsSection />;
+  if (section.kind === "extensions") {
+    const sub = props_.extensions;
+    return (
+      <div className="settings-sessions-section">
+        {sub ? (
+          <SchemaForm
+            schema={sub}
+            value={asObject(doc.extensions)}
+            onChange={(v) => setKey("extensions", v)}
+            i18nDomain="extensions"
+          />
+        ) : null}
+        <ExtensionsSection />
+      </div>
+    );
+  }
   if (section.kind === "statistics") {
     return (
       <ChunkBoundary>

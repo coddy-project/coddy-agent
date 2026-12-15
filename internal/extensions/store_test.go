@@ -4,14 +4,16 @@ import (
 	"archive/zip"
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 )
 
-func archive(t *testing.T, files map[string]string) []byte {
+func archive(t testing.TB, files map[string]string) []byte {
 	t.Helper()
 	var b bytes.Buffer
 	w := zip.NewWriter(&b)
@@ -42,10 +44,11 @@ func TestManifestAPICompatibility(t *testing.T) {
 	}{
 		{api: 1, ok: true},
 		{api: 2, ok: true},
-		{api: 3, want: "extension api 3 is not supported"},
+		{api: 3, ok: true},
+		{api: 4, want: "extension api 4 is not supported"},
 		{api: 40, want: "extension api 40 is not supported"},
-		{api: 0, want: "expected api 1 or 2"},
-		{api: -1, want: "expected api 1 or 2"},
+		{api: 0, want: "expected api 1 to 3"},
+		{api: -1, want: "expected api 1 to 3"},
 	} {
 		t.Run(fmt.Sprintf("api_%d", tc.api), func(t *testing.T) {
 			manifest := fmt.Sprintf(`{"api":%d,"id":"demo","name":"Demo","version":"1","ui":{"entry":"main.js"}}`, tc.api)
@@ -429,4 +432,84 @@ func TestManifestV2RestrictedCustomModeToolCannotBypassPermission(t *testing.T) 
 			}
 		})
 	}
+}
+
+func TestCheckEnabledRevalidatesReplacementWithSameSizeAndModTime(t *testing.T) {
+	home := t.TempDir()
+	store := NewStore(home)
+	entry, err := store.Install(fixture(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.SetEnabled(entry.ID, entry.SHA256, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.CheckEnabled(entry.ID, entry.SHA256); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(store.dir, entry.ID+".json")
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	updated := bytes.Replace(data, []byte(`"enabled":true`), []byte(`"enabled":null`), 1)
+	if bytes.Equal(updated, data) || len(updated) != len(data) {
+		t.Fatal("fixture did not change the enabled flag at the same size")
+	}
+	temp := filepath.Join(store.dir, "external.tmp")
+	if err := os.WriteFile(temp, updated, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(temp, info.ModTime(), info.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(temp, path); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.CheckEnabled(entry.ID, entry.SHA256); !errors.Is(err, ErrUnavailable) {
+		t.Fatal("replacement with the same size and mtime was admitted")
+	}
+}
+
+func BenchmarkExtensionAuthorization(b *testing.B) {
+	store := NewStore(b.TempDir())
+	asset := make([]byte, 4<<20)
+	random := rand.NewChaCha8([32]byte{})
+	_, _ = random.Read(asset)
+	entry, err := store.Install(archive(b, map[string]string{
+		"manifest.json": `{"api":1,"id":"bench","name":"Bench","version":"1","ui":{"entry":"main.js"}}`,
+		"main.js":       "export {}", "data.bin": string(asset),
+	}))
+	if err != nil {
+		b.Fatal(err)
+	}
+	if _, err := store.SetEnabled(entry.ID, entry.SHA256, true); err != nil {
+		b.Fatal(err)
+	}
+	if err := store.CheckEnabled(entry.ID, entry.SHA256); err != nil {
+		b.Fatal(err)
+	}
+	b.Run("unchanged", func(b *testing.B) {
+		for b.Loop() {
+			if err := store.CheckEnabled(entry.ID, entry.SHA256); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
+	b.Run("revalidate", func(b *testing.B) {
+		root, err := os.OpenRoot(store.dir)
+		if err != nil {
+			b.Fatal(err)
+		}
+		defer func() { _ = root.Close() }()
+		for b.Loop() {
+			if _, err := store.readEnabled(root, entry.ID, entry.SHA256); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
 }

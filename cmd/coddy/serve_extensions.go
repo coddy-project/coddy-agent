@@ -18,6 +18,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/EvilFreelancer/coddy-agent/internal/config"
 	"github.com/EvilFreelancer/coddy-agent/internal/extensions"
 )
 
@@ -66,22 +67,32 @@ func absolutePackagePaths(paths []string) []string {
 // what it has and exits 0.
 func installStartupExtensions(store *extensions.Store, paths []string, w io.Writer) {
 	for _, p := range paths {
-		if err := addExtension(store, p, w); err != nil {
+		if err := addExtension(store, p, true, w); err != nil {
 			_, _ = fmt.Fprintf(w, "warning: --add-extension %s: %v\n", p, err)
 		}
 	}
 }
 
-// addExtension installs one package and enables it, and notes on w when that
-// changes something. The same id and digest already installed and enabled is
-// left exactly as it is; the same id under another digest is never replaced -
-// an approval is for those bytes, not for whatever shares the id now.
-func addExtension(store *extensions.Store, path string, w io.Writer) error {
-	// The operator named this package on the command line; installing it is
-	// the point of the flag.
-	data, err := os.ReadFile(path)
+// A startup approval is for the exact bytes, never another package with the same id.
+func addExtension(store *extensions.Store, path string, enabled bool, w io.Writer) error {
+	info, err := os.Stat(path)
 	if err != nil {
 		return fmt.Errorf("cannot read the package: %w", err)
+	}
+	if !info.Mode().IsRegular() || info.Size() > extensions.MaxArchive {
+		return fmt.Errorf("expected a regular file of at most %d bytes", extensions.MaxArchive)
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return fmt.Errorf("cannot read the package: %w", err)
+	}
+	defer func() { _ = f.Close() }()
+	data, err := io.ReadAll(io.LimitReader(f, extensions.MaxArchive+1))
+	if err != nil {
+		return fmt.Errorf("cannot read the package: %w", err)
+	}
+	if len(data) > extensions.MaxArchive {
+		return fmt.Errorf("package exceeds %d bytes", extensions.MaxArchive)
 	}
 	sum := sha256.Sum256(data)
 	digest := hex.EncodeToString(sum[:])
@@ -94,13 +105,15 @@ func addExtension(store *extensions.Store, path string, w io.Writer) error {
 			if existing.SHA256 != digest {
 				return fmt.Errorf("extension %q is already installed with a different digest (installed %.12s, this file %.12s); an approved package is never replaced - remove it first to install this file", id, existing.SHA256, digest)
 			}
-			if existing.Enabled {
+			if existing.Enabled == enabled {
 				return nil
 			}
-			if _, err := store.SetEnabled(id, digest, true); err != nil {
-				return fmt.Errorf("cannot enable %q: %w", id, err)
+			if _, err := store.SetEnabled(id, digest, enabled); err != nil {
+				return fmt.Errorf("cannot change enablement of %q: %w", id, err)
 			}
-			_, _ = fmt.Fprintf(w, "--add-extension %s: enabled extension %q\n", path, id)
+			if enabled {
+				_, _ = fmt.Fprintf(w, "--add-extension %s: enabled extension %q\n", path, id)
+			}
 			return nil
 		}
 	}
@@ -111,11 +124,30 @@ func addExtension(store *extensions.Store, path string, w io.Writer) error {
 	if err != nil {
 		return err
 	}
+	if !enabled {
+		return nil
+	}
 	if _, err := store.SetEnabled(entry.ID, entry.SHA256, true); err != nil {
 		return fmt.Errorf("installed %q but cannot enable it: %w", entry.ID, err)
 	}
 	_, _ = fmt.Fprintf(w, "--add-extension %s: installed and enabled extension %q\n", path, entry.ID)
 	return nil
+}
+
+func installConfiguredExtensions(store *extensions.Store, cfg *config.Config, w io.Writer) {
+	if cfg == nil {
+		return
+	}
+	base := filepath.Dir(cfg.Paths.ConfigPath)
+	for _, pkg := range cfg.Extensions.Packages {
+		path := pkg.Path
+		if !filepath.IsAbs(path) {
+			path = filepath.Join(base, path)
+		}
+		if err := addExtension(store, path, pkg.IsEnabled(), w); err != nil {
+			_, _ = fmt.Fprintf(w, "warning: extensions.packages %s: %v\n", path, err)
+		}
+	}
 }
 
 // findInstalled is the store's catalog as a lookup by id - a start with

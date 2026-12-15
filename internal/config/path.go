@@ -291,6 +291,10 @@ func findConfigNode(root *yaml.Node, tokens []configPathToken) (*yaml.Node, bool
 }
 
 func mutateConfigNode(current *yaml.Node, tokens []configPathToken, replacement *yaml.Node, deleteValue bool) (bool, error) {
+	return mutateConfigNodePath(current, tokens, tokens, 0, replacement, deleteValue)
+}
+
+func mutateConfigNodePath(current *yaml.Node, tokens, full []configPathToken, depth int, replacement *yaml.Node, deleteValue bool) (bool, error) {
 	token := tokens[0]
 	last := len(tokens) == 1
 	switch current.Kind {
@@ -349,20 +353,20 @@ func mutateConfigNode(current *yaml.Node, tokens []configPathToken, replacement 
 				}}
 				child.Content = append(child.Content, entry)
 			}
-			return mutateConfigNode(entry, tokens[1:], replacement, deleteValue)
+			return mutateConfigNodePath(entry, tokens[1:], full, depth+1, replacement, deleteValue)
 		}
 
 		if !exists {
 			if deleteValue {
 				return false, nil
 			}
-			child = newConfigContainer(tokens[1])
+			child = newConfigContainer(full[:depth+1], tokens[1])
 			current.Content = append(current.Content, scalarYAMLNode(token.key), child)
 		}
 		if child.Kind != yaml.MappingNode && child.Kind != yaml.SequenceNode {
 			return false, fmt.Errorf("config path %q continues through a scalar", token.key)
 		}
-		return mutateConfigNode(child, tokens[1:], replacement, deleteValue)
+		return mutateConfigNodePath(child, tokens[1:], full, depth+1, replacement, deleteValue)
 
 	case yaml.SequenceNode:
 		idx, err := sequenceIndex(token.key, len(current.Content), !deleteValue)
@@ -389,13 +393,13 @@ func mutateConfigNode(current *yaml.Node, tokens []configPathToken, replacement 
 			if deleteValue {
 				return false, nil
 			}
-			current.Content = append(current.Content, newConfigContainer(tokens[1]))
+			current.Content = append(current.Content, newConfigContainer(full[:depth+1], tokens[1]))
 		}
 		child := current.Content[idx]
 		if child.Kind != yaml.MappingNode && child.Kind != yaml.SequenceNode {
 			return false, fmt.Errorf("config sequence path continues through a scalar")
 		}
-		return mutateConfigNode(child, tokens[1:], replacement, deleteValue)
+		return mutateConfigNodePath(child, tokens[1:], full, depth+1, replacement, deleteValue)
 	default:
 		return false, fmt.Errorf("config path continues through a scalar")
 	}
@@ -453,7 +457,17 @@ func sequenceIndex(raw string, length int, allowAppend bool) (int, error) {
 	return idx, nil
 }
 
-func newConfigContainer(next configPathToken) *yaml.Node {
+func newConfigContainer(path []configPathToken, next configPathToken) *yaml.Node {
+	typ, err := configSchemaType(path)
+	if err == nil {
+		for typ.Kind() == reflect.Pointer {
+			typ = typ.Elem()
+		}
+		if typ.Kind() == reflect.Slice || typ.Kind() == reflect.Array {
+			return &yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq"}
+		}
+		return &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
+	}
 	if next.key == "-" {
 		return &yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq"}
 	}

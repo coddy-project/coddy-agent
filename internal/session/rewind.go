@@ -184,8 +184,8 @@ func (s *State) truncateMessagesBeforeUserN(n int, rewriteID string, turnActive 
 	cutMsgs = append([]llm.Message(nil), s.Messages[idx:]...)
 	s.Messages = s.Messages[:idx]
 	// UILog entries are stamped with CountUserTurns, which counts every
-	// user-role row including compaction summaries; the keep bound is the
-	// same count over the surviving prefix, not n.
+	// user-role row including compaction summaries and interruption markers;
+	// the keep bound is the same count over the surviving prefix, not n.
 	uilogBound := CountUserTurns(s.Messages)
 	kept := s.UILog[:0]
 	for _, e := range s.UILog {

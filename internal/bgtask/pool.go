@@ -668,7 +668,7 @@ func (p *Pool) WakePending(sessionID, taskID string) bool {
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	return t.snap.NotifyOnFinish && t.snap.Status.Finished() && !t.resultAcknowledged && !t.snap.WokeAgent
+	return t.snap.NotifyOnFinish && t.snap.Status.Finished() && t.snap.Status != StatusStopped && !t.resultAcknowledged && !t.snap.WokeAgent
 }
 
 // Output returns the retained output window for a task. A positive tailLines

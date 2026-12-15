@@ -65,6 +65,11 @@ export function partialTurnAssistantItemId(
   return `as_${userTurnIndex}_m${messageIndex}`;
 }
 
+/** Stable id for the notice that a person interrupted the preceding request. */
+export function stableInterruptedTurnItemId(messageIndex: number): string {
+  return `stop_m${messageIndex}`;
+}
+
 /** Stable id for a compaction summary row: its message's index in the history. */
 export function stableCompactionItemId(messageIndex: number): string {
   return `cmp_m${messageIndex}`;

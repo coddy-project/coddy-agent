@@ -37,7 +37,7 @@ func channelList(home string) []channelBinding {
 	}
 	var out []channelBinding
 	for _, entry := range entries {
-		if !entry.Enabled || entry.API != 2 {
+		if !entry.Enabled || entry.API < 2 {
 			continue
 		}
 		for _, channel := range entry.Contributes.Channels {
@@ -47,18 +47,68 @@ func channelList(home string) []channelBinding {
 	return out
 }
 
-func ChannelsEnabled(home string) bool { return len(channelList(home)) > 0 }
+// telnetChannels is what the loopback listener serves. A channel on another
+// driver is served by its own subsystem, and its being here would only stop
+// the listener.
+func telnetChannels(home string) []channelBinding {
+	var out []channelBinding
+	for _, binding := range channelList(home) {
+		if binding.Channel.Driver == "telnet" {
+			out = append(out, binding)
+		}
+	}
+	return out
+}
+
+func ChannelsEnabled(home string) bool { return len(telnetChannels(home)) > 0 }
+
+// MessengerBinding is one enabled API 3 channel and the package that serves it.
+type MessengerBinding struct {
+	Entry   Entry
+	Channel ChannelManifest
+}
+
+// MessengerChannels is the catalog the messenger subsystem starts from.
+func MessengerChannels(home string) []MessengerBinding {
+	var out []MessengerBinding
+	for _, binding := range channelList(home) {
+		if binding.Channel.Driver == "messenger" {
+			out = append(out, MessengerBinding(binding))
+		}
+	}
+	return out
+}
+
+func MessengerChannelsEnabled(home string) bool { return len(MessengerChannels(home)) > 0 }
+
+// MessengerChannelsAddress names channels rather than listener addresses:
+// messenger backends connect out to their platforms.
+func MessengerChannelsAddress(home string) string {
+	var names []string
+	for _, binding := range MessengerChannels(home) {
+		names = append(names, binding.Entry.ID+"/"+binding.Channel.ID)
+	}
+	return strings.Join(names, ", ")
+}
+
+func MessengerChannelsFingerprint(home string) string {
+	encoded, err := json.Marshal(MessengerChannels(home))
+	if err != nil {
+		return "unmarshalable"
+	}
+	return string(encoded)
+}
 
 func ChannelsAddress(home string) string {
 	var addresses []string
-	for _, binding := range channelList(home) {
+	for _, binding := range telnetChannels(home) {
 		addresses = append(addresses, binding.Channel.Listen)
 	}
 	return strings.Join(addresses, ", ")
 }
 
 func ChannelsFingerprint(home string) string {
-	encoded, err := json.Marshal(channelList(home))
+	encoded, err := json.Marshal(telnetChannels(home))
 	if err != nil {
 		return "unmarshalable"
 	}
@@ -86,7 +136,7 @@ func ServeChannels(ctx context.Context, home string, delegate ChannelDelegate, r
 	if delegate == nil {
 		return errors.New("extension channel session runtime is unavailable")
 	}
-	bindings := channelList(home)
+	bindings := telnetChannels(home)
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	type runningChannel struct {
@@ -95,10 +145,6 @@ func ServeChannels(ctx context.Context, home string, delegate ChannelDelegate, r
 	}
 	var running []runningChannel
 	for _, binding := range bindings {
-		if binding.Channel.Driver != "telnet" {
-			cancel()
-			return fmt.Errorf("unsupported extension channel driver %q", binding.Channel.Driver)
-		}
 		listener, err := net.Listen("tcp", binding.Channel.Listen)
 		if err != nil {
 			cancel()

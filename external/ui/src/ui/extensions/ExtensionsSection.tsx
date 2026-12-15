@@ -109,7 +109,7 @@ function ExtensionList({
             e.target.value = "";
             if (!file) return;
             void perform(async () => {
-              if (file.size > 8 * 1024 * 1024)
+              if (file.size > 32 * 1024 * 1024)
                 throw new Error(t("extensions.tooLarge"));
               await extensionRequest("", {
                 method: "POST",

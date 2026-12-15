@@ -653,6 +653,8 @@ function tabForms(
       return one("skills", "skills", skillsFormGroups());
     case "subagents":
       return one("subagents", "subagents", subagentsFormGroups());
+    case "extensions":
+      return one("extensions", "extensions", undefined) ?? { forms: [] };
     case "sessions":
       // The table under the form is drawn with or without the section.
       return (

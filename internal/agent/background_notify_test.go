@@ -520,3 +520,13 @@ func TestWakeRecordNamesEachTaskWithItsOutcome(t *testing.T) {
 		t.Fatal("the record shares the snapshot's exit code")
 	}
 }
+
+func TestWakerDoesNotResumeAStoppedTask(t *testing.T) {
+	runner := &recordingRunner{}
+	w := NewBackgroundWaker(slog.Default(), runner.run)
+	w.OnSnapshot(finished("bg_stop", "s1", bgtask.StatusStopped, true))
+	time.Sleep(wakeSettleDelay + 300*time.Millisecond)
+	if sessions, _ := runner.calls(); len(sessions) != 0 {
+		t.Fatalf("a stopped task woke %d turns", len(sessions))
+	}
+}

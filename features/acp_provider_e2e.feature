@@ -34,7 +34,7 @@ Feature: An ACP agent as a model, end to end through coddy acp
     Given coddy acp whose acp row "slow" runs an agent that writes "partial" and waits to be stopped
     When an editor opens a session on "slow/default", asks "long job" and stops it once "partial" arrives
     And the editor asks "next"
-    Then the agent's next prompt carried only "next"
+    Then the agent's next prompt carried the interruption record and "next"
 
   Scenario: ACP through ACP
     Given coddy acp whose acp row "coddy" runs another coddy acp serving the acp row "inner"

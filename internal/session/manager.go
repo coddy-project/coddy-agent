@@ -1589,6 +1589,24 @@ type TurnRestriction struct {
 	Note string
 }
 
+var nonAdminTools = []string{
+	"read", "grep", "glob", "print_tree",
+	"coddy_docs_search", "coddy_docs_read", "websearch",
+	"question", "plan_read", "plan_list",
+	"coddy_todo_plan_read", "coddy_todo_plan_replace", "coddy_todo_plan_archive",
+	"coddy_todo_item_add", "coddy_todo_item_remove", "coddy_todo_item_update", "coddy_todo_item_move",
+}
+
+// NonAdminTurn limits a messenger participant to workspace reads and questions.
+func NonAdminTurn() *TurnRestriction {
+	return &TurnRestriction{
+		AllowedTools:       append([]string(nil), nonAdminTools...),
+		AskAlways:          true,
+		ConfineToWorkspace: true,
+		Note:               ToolResultTurnNoteAdminOnly,
+	}
+}
+
 // Allows reports whether r lets the turn call the tool named name.
 func (r *TurnRestriction) Allows(name string) bool {
 	if r == nil || r.AllowedTools == nil {
@@ -1789,6 +1807,7 @@ func (m *Manager) beginTurn(ctx context.Context, sessionID string, state *State,
 	// Before the lock, not after: a turn queued behind another one is already
 	// active as far as a client watching the session is concerned.
 	clearActive := m.markTurnActive(sessionID)
+	state.markTurnMessageStart()
 	// The turn's clock starts where the registry says the session became busy,
 	// so the progress the loop reports and the turn_started event agree.
 	turnStartedAt, _ := m.TurnStartedAt(sessionID)
@@ -2069,6 +2088,7 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 		return nil, err
 	}
 	defer finish()
+	defer m.recordInterruptedTurn(state)
 
 	if operatorTurn {
 		if opts != nil && opts.ImageGeneration {
@@ -2427,13 +2447,24 @@ func (m *Manager) sendConfigOptionUpdate(sessionID string, state *State) {
 }
 
 func (m *Manager) HandleSessionCancel(params acp.SessionCancelParams) {
-	_ = m.WriteCrossProcessCancelRequest(params.SessionID)
 	state := m.getSession(params.SessionID)
+	localActive := false
 	if state != nil {
-		state.SetUserCancelledTurn()
+		m.activeTurnMu.Lock()
+		if m.activeTurns[params.SessionID] > 0 {
+			localActive = true
+			state.cancelUserTurn()
+		}
+		m.activeTurnMu.Unlock()
+	}
+	active := localActive || state != nil && TurnLockHeld(state.GetPersistedSessionDir())
+	if active || state == nil {
+		_ = m.WriteCrossProcessCancelRequest(params.SessionID)
+	}
+	if state != nil && !localActive {
 		state.Cancel()
 	}
-	m.log.Info("session cancelled", "id", params.SessionID)
+	m.log.Info("session cancelled", "id", params.SessionID, "active", active)
 }
 
 // getSession returns the in-memory state for id, or nil.

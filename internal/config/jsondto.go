@@ -11,6 +11,7 @@ import (
 // ConfigJSON is the JSON shape for GET/PUT /coddy/config (snake_case keys match YAML).
 type ConfigJSON struct {
 	ExtensionValues map[string]map[string]any `json:"extension_values,omitempty"`
+	Extensions      ExtensionsConfig          `json:"extensions,omitempty"`
 	Providers       []ProviderJSON            `json:"providers,omitempty"`
 	Models          []ModelJSON               `json:"models,omitempty"`
 	Toolsets        []ToolsetJSON             `json:"toolsets,omitempty"`
@@ -595,6 +596,8 @@ func ConfigToJSONDTO(c *Config) *ConfigJSON {
 		return &ConfigJSON{}
 	}
 	out := &ConfigJSON{}
+	out.Extensions.Packages = cloneExtensionPackages(c.Extensions.Packages)
+	out.Extensions.Channels = cloneExtensionChannels(c.Extensions.Channels)
 	out.ExtensionValues = cloneExtensionValues(c.ExtensionValues)
 	for _, p := range c.Providers {
 		pj := ProviderJSON(p)
@@ -873,6 +876,8 @@ func JSONDTOToConfig(j *ConfigJSON, paths Paths) *Config {
 	if j == nil {
 		return cfg
 	}
+	cfg.Extensions.Packages = cloneExtensionPackages(j.Extensions.Packages)
+	cfg.Extensions.Channels = cloneExtensionChannels(j.Extensions.Channels)
 	cfg.ExtensionValues = cloneExtensionValues(j.ExtensionValues)
 	for _, p := range j.Providers {
 		pc := ProviderConfig(p)
@@ -1329,6 +1334,8 @@ func preserveSwarmSecrets(next, current *SwarmConfig) {
 // It copies each collection it mutates, leaving the caller's live values untouched.
 func escapeYAMLSecrets(cfg *Config) *Config {
 	out := *cfg
+	out.Extensions.Packages = cloneExtensionPackages(cfg.Extensions.Packages)
+	out.Extensions.Channels = cloneExtensionChannels(cfg.Extensions.Channels)
 	out.Compaction.Instructions = escapeYAMLDollar(cfg.Compaction.Instructions)
 	// Extension variables are literal values written by the SDK. Copy the maps
 	// before escaping dollars so a save cannot mutate the live configuration.
