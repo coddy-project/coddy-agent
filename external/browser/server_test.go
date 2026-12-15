@@ -79,6 +79,32 @@ func TestOnlyAnExtensionOriginReachesTheSocket(t *testing.T) {
 	}
 }
 
+func TestBrowserConnectHead(t *testing.T) {
+	srv := NewServer(NewHub(), keyOf(testKey), nil)
+	req := httptest.NewRequest(http.MethodHead, pathConnect, nil)
+	req.Header.Set("Origin", "chrome-extension://coddyfortestsonly")
+	w := httptest.NewRecorder()
+	srv.ServeHTTP(w, req)
+	if w.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("got HTTP %d, want 405", w.Code)
+	}
+}
+
+func TestBrowserConnectWithoutHijacker(t *testing.T) {
+	srv := NewServer(NewHub(), keyOf(testKey), nil)
+	req := httptest.NewRequest(http.MethodGet, pathConnect, nil)
+	req.Header.Set("Origin", "chrome-extension://coddyfortestsonly")
+	req.Header.Set("Connection", "Upgrade")
+	req.Header.Set("Upgrade", "websocket")
+	req.Header.Set("Sec-WebSocket-Version", "13")
+	req.Header.Set("Sec-WebSocket-Key", "dGhlIHNhbXBsZSBub25jZQ==")
+	w := httptest.NewRecorder()
+	srv.ServeHTTP(w, req)
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("got HTTP %d, want 400", w.Code)
+	}
+}
+
 func TestTheFirstMessageMustBeInitialize(t *testing.T) {
 	_, srv := listener(t)
 	ws, err := websocket.Dial("ws"+strings.TrimPrefix(srv.URL, "http")+pathConnect, "", "chrome-extension://coddyfortestsonly")

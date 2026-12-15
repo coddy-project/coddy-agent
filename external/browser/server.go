@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"golang.org/x/net/http/httpguts"
 	"golang.org/x/net/websocket"
 
 	"github.com/EvilFreelancer/coddy-agent/internal/version"
@@ -103,8 +104,27 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "extension origin required", http.StatusForbidden)
 			return
 		}
-		// The handshake check is the origin above; the key arrives in
-		// initialize, because a browser cannot set headers on a WebSocket.
+		// The GET pattern also matches HEAD, which is not a handshake.
+		if r.Method != http.MethodGet {
+			w.Header().Set("Allow", http.MethodGet)
+			http.Error(w, "GET required", http.StatusMethodNotAllowed)
+			return
+		}
+		// x/net/websocket asserts http.Hijacker before checking the handshake.
+		// Plain HTTP requests can have a gzip writer that hides Hijack.
+		connection := r.Header.Values("Connection")
+		if _, ok := w.(http.Hijacker); !ok || !strings.EqualFold(r.Header.Get("Upgrade"), "websocket") ||
+			!httpguts.HeaderValuesContainsToken(connection, "upgrade") {
+			http.Error(w, "WebSocket upgrade required", http.StatusBadRequest)
+			return
+		}
+		// x/net/websocket reads only the first Connection field.
+		if len(connection) > 1 {
+			r = r.Clone(r.Context())
+			r.Header.Set("Connection", strings.Join(connection, ", "))
+		}
+		// The extension key arrives in initialize, because a browser cannot
+		// set headers on a WebSocket.
 		websocket.Server{Handshake: func(*websocket.Config, *http.Request) error { return nil }, Handler: s.socket}.ServeHTTP(w, r)
 	case strings.HasPrefix(r.URL.Path, pathFilesPrefix):
 		if !s.accepts(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")) {
