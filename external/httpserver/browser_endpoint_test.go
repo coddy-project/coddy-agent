@@ -4,14 +4,112 @@ package httpserver
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/cucumber/godog"
+
 	"github.com/EvilFreelancer/coddy-agent/external/browser/browsertest"
 	"github.com/EvilFreelancer/coddy-agent/internal/config"
 )
+
+func browserConnectStatus(ts *httptest.Server, origin, encoding string, connection ...string) (int, error) {
+	req, err := http.NewRequest(http.MethodGet, ts.URL+"/browser/v1/connect", nil)
+	if err != nil {
+		return 0, err
+	}
+	if origin != "" {
+		req.Header.Set("Origin", origin)
+	}
+	req.Header.Set("Accept-Encoding", encoding)
+	if len(connection) != 0 {
+		req.Header.Set("Upgrade", "websocket")
+		for _, value := range connection {
+			req.Header.Add("Connection", value)
+		}
+		req.Header.Set("Sec-WebSocket-Version", "13")
+		req.Header.Set("Sec-WebSocket-Key", "dGhlIHNhbXBsZSBub25jZQ==")
+	}
+	resp, err := ts.Client().Do(req)
+	if err != nil {
+		return 0, err
+	}
+	_ = resp.Body.Close()
+	return resp.StatusCode, nil
+}
+
+func TestBrowserConnectFeature(t *testing.T) {
+	suite := godog.TestSuite{
+		Name: "browser-connect",
+		ScenarioInitializer: func(sc *godog.ScenarioContext) {
+			var ts *httptest.Server
+			var status int
+			sc.Step(`^the browser endpoint is enabled with an extension key$`, func() {
+				_, ts, _ = browserAuthServer(t, true)
+			})
+			sc.Step(`^an extension sends a GET to /browser/v1/connect accepting gzip without a WebSocket upgrade$`, func() error {
+				var err error
+				status, err = browserConnectStatus(ts, "chrome-extension://coddyfortestsonly", "gzip")
+				return err
+			})
+			sc.Step(`^the server answers HTTP 400 Bad Request$`, func() error {
+				if status != http.StatusBadRequest {
+					return fmt.Errorf("got HTTP %d, want 400", status)
+				}
+				return nil
+			})
+		},
+		Options: &godog.Options{Format: "progress", Paths: []string{"../../features/browser_connect.feature"}, TestingT: t, Strict: true},
+	}
+	if suite.Run() != 0 {
+		t.Fatal("browser connect scenarios failed")
+	}
+}
+
+func TestBrowserConnectOriginAndUpgrade(t *testing.T) {
+	_, ts, _ := browserAuthServer(t, true)
+	const origin = "chrome-extension://coddyfortestsonly"
+	for _, tc := range []struct {
+		name, origin, encoding string
+		connection             []string
+		want                   int
+	}{
+		{"missing origin", "", "gzip", nil, http.StatusForbidden},
+		{"web origin", "https://example.org", "gzip", nil, http.StatusForbidden},
+		{"plain HTTP", origin, "identity", nil, http.StatusBadRequest},
+		{"Firefox", "moz-extension://coddyfortestsonly", "gzip", nil, http.StatusBadRequest},
+		{"not an upgrade token", origin, "gzip", []string{"notupgrade"}, http.StatusBadRequest},
+		{"WebSocket", origin, "gzip, deflate, br", []string{"keep-alive, Upgrade"}, http.StatusSwitchingProtocols},
+		{"split Connection", origin, "gzip", []string{"keep-alive", "Upgrade"}, http.StatusSwitchingProtocols},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := browserConnectStatus(ts, tc.origin, tc.encoding, tc.connection...)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got != tc.want {
+				t.Fatalf("got HTTP %d, want %d", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestBrowserConnectOpenAPI(t *testing.T) {
+	op := openAPIAuthOperation(t, "/browser/v1/connect", "get")
+	if sec, ok := op["security"].([]interface{}); !ok || len(sec) != 0 {
+		t.Fatal("the extension must not inherit the API's credentials")
+	}
+	responses, _ := op["responses"].(map[string]interface{})
+	for _, code := range []string{"101", "400", "403", "404"} {
+		if responses[code] == nil {
+			t.Errorf("missing HTTP %s response", code)
+		}
+	}
+}
 
 func TestBrowserKeyDollarsAuthenticateAfterSettingsReload(t *testing.T) {
 	w := &configRoundTripWorld{}
