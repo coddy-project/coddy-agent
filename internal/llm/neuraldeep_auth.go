@@ -768,7 +768,8 @@ func neuralDeepLoginModels(ctx context.Context, st *NeuralDeepStatus, hub, apiBa
 			continue
 		}
 		indices[id] = len(models)
-		models = append(models, ModelEntry{ID: id, ContextWindow: row.Ctx,
+		imageInput, imageOutput, textOutput := row.ModalitiesInfo()
+		models = append(models, ModelEntry{ID: id, ContextWindow: row.Ctx, Multimodal: imageInput, ImageOutput: imageOutput, TextOutput: textOutput,
 			Decisions: listedDecisionOptions(row.Metadata, "neuraldeep", apiBase, id)})
 	}
 
@@ -789,12 +790,20 @@ func neuralDeepLoginModels(ctx context.Context, st *NeuralDeepStatus, hub, apiBa
 		return models
 	}
 	for _, row := range gateway {
-		if row.Decisions == nil {
-			continue
-		}
 		if i, ok := indices[row.ID]; ok {
-			models[i].Decisions = row.Decisions
-		} else if row.Decisions.Only {
+			if row.Decisions != nil {
+				models[i].Decisions = row.Decisions
+			}
+			if row.Multimodal != nil {
+				models[i].Multimodal = row.Multimodal
+			}
+			if row.ImageOutput != nil {
+				models[i].ImageOutput = row.ImageOutput
+			}
+			if row.TextOutput != nil {
+				models[i].TextOutput = row.TextOutput
+			}
+		} else if row.Decisions != nil && row.Decisions.Only {
 			models = append(models, row)
 		}
 	}
@@ -873,6 +882,7 @@ func ApplyNeuralDeepLoginToConfig(ctx context.Context, cfg *config.Config, name,
 			continue
 		}
 		entry := map[string]any{"model": ref}
+		addLoginModelModalities(entry, m)
 		if cached != nil {
 			entry["decisions"] = cached
 		}

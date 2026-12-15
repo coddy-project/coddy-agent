@@ -793,12 +793,12 @@ tools:
 # commands you approved in a prompt are not checked.
 # If the endpoint gives no verdict, the command still needs approval.
 # A qualified model uses its configured provider (neuraldeep, opencode, or openai).
-# Set api_base on a local or compatible openai provider. The bare model IDs
-# frida-decisions and clef-flash keep the legacy NeuralDeep connection.
+# Set api_base on a local or compatible openai provider. Choose a configured
+# model before enabling the check. There is no default model.
 # See docs/features/decisions.md.
 # decisions:
 #   enable: false
-#   model: local/classifier  # blank uses the legacy frida-decisions default
+#   model: ""              # when enabled, set e.g. local/classifier
 #   threshold: 0.5          # unsafe once p(unsafe) reaches this; 0 = default 0.5, lower is stricter, higher is looser
 
 # Messenger gateways (external/gateway/; build with: go build -tags gateway, or

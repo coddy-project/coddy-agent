@@ -64,7 +64,7 @@ func (v commandVerdict) refusal() string {
 
 // classifyCommand asks the decisions endpoint once about a shell command.
 func (a *Agent) classifyCommand(ctx context.Context, subject llm.DecisionSubject) commandVerdict {
-	model := a.cfg.Decisions.EffectiveModel()
+	model := a.cfg.Decisions.Model
 	threshold := a.cfg.Decisions.EffectiveThreshold()
 	decision, err := commandDecision(ctx, a.cfg, model, subject)
 	if err != nil {
@@ -80,11 +80,7 @@ func (a *Agent) classifyCommand(ctx context.Context, subject llm.DecisionSubject
 	if decision.StateTruncated {
 		// The classifier cut the state: the verdict covers the head of the command
 		// only, and the part the model never read may do the damage.
-		longer := ""
-		if model == config.DecisionsModelFRIDA {
-			longer = fmt.Sprintf(", or set decisions.model to %s, which reads longer commands", config.DecisionsModelClef)
-		}
-		return commandVerdict{reason: fmt.Sprintf("the command is too long for the decisions model %s to read whole; split it into shorter commands or write files with the file tools%s", model, longer)}
+		return commandVerdict{reason: fmt.Sprintf("the command is too long for the decisions model %s to read whole; split it into shorter commands or write files with the file tools", model)}
 	}
 	return commandVerdict{safe: true}
 }
@@ -124,6 +120,9 @@ func askAlwaysTurn(state SessionState) bool {
 // Only the two original short names inherit the first NeuralDeep account.
 // A broken qualified reference must never send a local command to that account.
 func commandDecision(ctx context.Context, cfg *config.Config, ref string, subject llm.DecisionSubject) (*llm.Decision, error) {
+	if strings.TrimSpace(ref) == "" {
+		return nil, fmt.Errorf("no decisions model selected; set decisions.model")
+	}
 	if config.IsDecisionsModel(ref) {
 		p := decisionsProvider(cfg)
 		return llm.DecisionForProvider(ctx, p, config.ProviderConfigAuthPath(cfg.Paths.Home, p), ref, "legacy", subject)

@@ -3347,7 +3347,7 @@ func openAPISpec() map[string]interface{} {
 			"/coddy/providers/{name}/models": map[string]interface{}{
 				"get": map[string]interface{}{
 					"summary":     "List a provider's available models",
-					"description": "Fetches the model list advertised by the named provider's server (openai: **`GET {api_base}/models`**; anthropic: **`GET {api_base}/v1/models`**; neuraldeep: **`GET {selected api_base}/models`**, where api_base is one of the official deployments (**`https://api.neuraldeep.ru/v1`** by default, **`https://api.neuraldeep.tech/v1`** for the international mirror); codex: the fixed official Codex backend with the saved ChatGPT OAuth token, listing every model the account is offered, asked as Codex release 0.999.0 so that a model the backend reserves for a recent Codex release is not left out). The provider is resolved from the saved config, so its credentials and `proxy` apply server-side without exposing secrets. Returns **`{ok:true, models:[{id,name,context_window,catalog,decisions}]}`** on success (`context_window` only when the provider's listing reports one, under `limit.context`, `context_length`, `max_model_len`, `max_context_length`, `context_window`, `max_input_tokens` or `max_context_tokens`; **`catalog`** - **`{context_window, max_tokens, multimodal, image_output}`** - for a model Coddy's built-in models catalog knows; the catalog context window and `max_tokens` are omitted when the provider reports a different window or the catalog has no window, `max_tokens` is also omitted when unknown, and `multimodal` is omitted when the model reads no images; `image_output` is true or false when output modalities are known and omitted otherwise), or **`{ok:false, error, models:[]}`** with HTTP 200 when the upstream call fails so the UI can fall back to manual model entry. Optional `decisions` reports the detected decision protocol and role; discovery includes decision-only rows. Unknown provider name returns 404. Cursor (`type: cursor`) uses `agent models`, preserving any parameterized IDs the CLI lists; it does not report a matrix of parameter values.",
+					"description": "Fetches the model list advertised by the named provider's server (openai: **`GET {api_base}/models`**; anthropic: **`GET {api_base}/v1/models`**; neuraldeep: **`GET {selected api_base}/models`**, where api_base is one of the official deployments (**`https://api.neuraldeep.ru/v1`** by default, **`https://api.neuraldeep.tech/v1`** for the international mirror); codex: the fixed official Codex backend with the saved ChatGPT OAuth token, listing every model the account is offered, asked as Codex release 0.999.0 so that a model the backend reserves for a recent Codex release is not left out). The provider is resolved from the saved config, so its credentials and `proxy` apply server-side without exposing secrets. Returns **`{ok:true, models:[{id,name,context_window,catalog,decisions,multimodal,image_output,text_output}]}`** on success (`context_window` only when the provider's listing reports one, under `limit.context`, `context_length`, `max_model_len`, `max_context_length`, `context_window`, `max_input_tokens` or `max_context_tokens`; **`catalog`** - **`{context_window, max_tokens, multimodal, image_output}`** - for a model Coddy's built-in models catalog knows; the catalog context window and `max_tokens` are omitted when the provider reports a different window or the catalog has no window, `max_tokens` is also omitted when unknown, and `multimodal` is omitted when the model reads no images; `image_output` is true or false when output modalities are known and omitted otherwise), or **`{ok:false, error, models:[]}`** with HTTP 200 when the upstream call fails so the UI can fall back to manual model entry. Optional `multimodal`, `image_output` and `text_output` flags report image input, image generation and text output. Explicit provider flags take precedence over `catalog`. Optional `decisions` reports the detected decision protocol and role; discovery includes decision-only rows. Unknown provider name returns 404. Cursor (`type: cursor`) uses `agent models`, preserving any parameterized IDs the CLI lists; it does not report a matrix of parameter values.",
 					"operationId": "listProviderModels",
 					"parameters": []interface{}{
 						map[string]interface{}{
@@ -3366,7 +3366,7 @@ func openAPISpec() map[string]interface{} {
 			"/coddy/providers/models": map[string]interface{}{
 				"post": map[string]interface{}{
 					"summary":     "Fetch models for a provider description",
-					"description": "Fetches the model list advertised by a provider row posted in the request body (**`{name, type, mode, region, kimi_identity, api_base, user_agent, api_key, api_key_command, proxy}`** - the `providers[]` shape). Unlike the GET route, the row need not be saved in config.yaml: the settings form's provider editor sends the entry being edited, so a provider that only exists in the form (for example right after an OAuth device sign-in) lists its models the same way a stored one does. A sparse **`{name}`** post inherits the saved row. For Kimi, an omitted identity inherits only when type, mode and region match; an explicit empty identity clears it, and an explicit ID selects only that identity. An omitted proxy inherits the saved proxy; an explicit empty proxy inherits the process proxy. The credential pair (**`api_key`** / **`api_key_command`**) is one slot: it is inherited only when the body posts neither field, and only while the resolved **`api_base`** and **`proxy`** still match the saved row, and for Kimi only while type, mode, region and identity match, so an overridden route never receives stored credentials. The body must be **`application/json`**: any other content type (the kinds a cross-site page can send without a preflight) gets **`415`**. A posted **`api_key_command`** is executed server-side, exactly as it would be for a saved provider. A row of **`type: acp`** lists the models its agent offers (**`default`** first, the agent's own model) from the **saved** row only: its **`acp`** block names a program, and a body cannot bring one of its own - an **`acp`** row that is not saved yet is **`400`**. For **`type: cursor`**, Coddy runs `agent models` using the draft proxy and the native CLI profile. Only a saved Cursor row can override the default CLI executable and environment. Coddy does not read API keys or execute a posted API key command for Cursor. Returns the same **`{ok:true, models:[{id,name,context_window,catalog,decisions}]}`** / **`{ok:false, error, models:[]}`** shape as the GET (`context_window` only when the provider's listing reports one, **`catalog`** only for a model the built-in models catalog knows whose window the provider does not report or reports the same); a malformed body or an invalid provider row returns 400.",
+					"description": "Fetches the model list advertised by a provider row posted in the request body (**`{name, type, mode, region, kimi_identity, api_base, user_agent, api_key, api_key_command, proxy}`** - the `providers[]` shape). Unlike the GET route, the row need not be saved in config.yaml: the settings form's provider editor sends the entry being edited, so a provider that only exists in the form (for example right after an OAuth device sign-in) lists its models the same way a stored one does. A sparse **`{name}`** post inherits the saved row. For Kimi, an omitted identity inherits only when type, mode and region match; an explicit empty identity clears it, and an explicit ID selects only that identity. An omitted proxy inherits the saved proxy; an explicit empty proxy inherits the process proxy. The credential pair (**`api_key`** / **`api_key_command`**) is one slot: it is inherited only when the body posts neither field, and only while the resolved **`api_base`** and **`proxy`** still match the saved row, and for Kimi only while type, mode, region and identity match, so an overridden route never receives stored credentials. The body must be **`application/json`**: any other content type (the kinds a cross-site page can send without a preflight) gets **`415`**. A posted **`api_key_command`** is executed server-side, exactly as it would be for a saved provider. A row of **`type: acp`** lists the models its agent offers (**`default`** first, the agent's own model) from the **saved** row only: its **`acp`** block names a program, and a body cannot bring one of its own - an **`acp`** row that is not saved yet is **`400`**. For **`type: cursor`**, Coddy runs `agent models` using the draft proxy and the native CLI profile. Only a saved Cursor row can override the default CLI executable and environment. Coddy does not read API keys or execute a posted API key command for Cursor. Returns the same **`{ok:true, models:[{id,name,context_window,catalog,decisions,multimodal,image_output,text_output}]}`** / **`{ok:false, error, models:[]}`** shape as the GET (`context_window` only when the provider's listing reports one, **`catalog`** only for a model the built-in models catalog knows whose window the provider does not report or reports the same); a malformed body or an invalid provider row returns 400.",
 					"operationId": "fetchProviderModels",
 					"requestBody": map[string]interface{}{
 						"required": true,
@@ -3396,36 +3396,6 @@ func openAPISpec() map[string]interface{} {
 						"400": errorResponseRef(),
 						"415": errorResponseRef(),
 						"500": errorResponseRef(),
-					},
-				},
-			},
-			"/coddy/providers/decisions/probe": map[string]interface{}{
-				"post": map[string]interface{}{
-					"summary":     "Probe a decision model on a saved provider",
-					"description": "Uses the saved provider's endpoint, credentials and proxy to check one model and protocol with a fixed synthetic subject (`pwd`). It neither executes a command nor uses or creates a session. No endpoint, credentials or subject can be supplied by the caller. A compatible response returns `{\"ok\":true}` without exposing the decision or upstream response.",
-					"operationId": "probeProviderDecisions",
-					"requestBody": map[string]interface{}{
-						"required": true,
-						"content": map[string]interface{}{"application/json": map[string]interface{}{
-							"schema": map[string]interface{}{
-								"type": "object", "required": []string{"provider", "model", "api"}, "additionalProperties": false,
-								"properties": map[string]interface{}{
-									"provider": map[string]string{"type": "string", "description": "Saved providers[].name."},
-									"model":    map[string]string{"type": "string", "description": "Bare API model ID, which may contain slashes; do not prepend the provider name."},
-									"api":      map[string]interface{}{"type": "string", "enum": []string{"systemone", "decisions"}},
-								},
-							},
-						}},
-					},
-					"responses": map[string]interface{}{
-						"200": jsonSchemaResponse("Compatible decision response.", "#/components/schemas/CoddyConfigValidateResponse"),
-						"400": jsonSchemaResponse("Invalid request or unsupported saved provider.", "#/components/schemas/CoddyConfigValidateResponse"),
-						"401": map[string]interface{}{"description": "Authentication required."},
-						"403": map[string]interface{}{"description": "Request origin refused."},
-						"404": jsonSchemaResponse("Unknown saved provider.", "#/components/schemas/CoddyConfigValidateResponse"),
-						"415": jsonSchemaResponse("Content-Type must be application/json.", "#/components/schemas/CoddyConfigValidateResponse"),
-						"500": jsonSchemaResponse("Configuration unavailable.", "#/components/schemas/CoddyConfigValidateResponse"),
-						"502": jsonSchemaResponse("The provider did not return a compatible decision. The error does not include upstream details.", "#/components/schemas/CoddyConfigValidateResponse"),
 					},
 				},
 			},
@@ -4728,6 +4698,9 @@ func openAPISpec() map[string]interface{} {
 								"name":           map[string]string{"type": "string"},
 								"context_window": map[string]string{"type": "integer"},
 								"catalog":        map[string]string{"type": "object"},
+								"multimodal":     map[string]string{"type": "boolean", "description": "The model accepts images as input."},
+								"image_output":   map[string]string{"type": "boolean", "description": "The model generates images."},
+								"text_output":    map[string]string{"type": "boolean", "description": "The model generates text."},
 								"decisions":      map[string]string{"$ref": "#/components/schemas/DecisionModelCapability"},
 							},
 						}},
@@ -4752,7 +4725,7 @@ func openAPISpec() map[string]interface{} {
 							"type": "object",
 							"properties": map[string]interface{}{
 								"enable":    map[string]string{"type": "boolean"},
-								"model":     map[string]string{"type": "string", "description": "A configured qualified selector `provider_name/api_model_id`, or the legacy bare NeuralDeep ID `frida-decisions` or `clef-flash`."},
+								"model":     map[string]string{"type": "string", "description": "Required when enabled. Choose a configured `provider_name/api_model_id`. Older configurations can keep an explicit bare NeuralDeep ID."},
 								"threshold": map[string]string{"type": "number"},
 							},
 						},

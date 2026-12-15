@@ -16,13 +16,17 @@ import (
 
 	"github.com/EvilFreelancer/coddy-agent/internal/config"
 	"github.com/EvilFreelancer/coddy-agent/internal/decisioncatalog"
+	"github.com/EvilFreelancer/coddy-agent/internal/llm/models"
 	"github.com/EvilFreelancer/coddy-agent/internal/version"
 )
 
 // ModelEntry is one model advertised by a provider's model-listing endpoint.
 type ModelEntry struct {
-	ID   string `json:"id"`
-	Name string `json:"name,omitempty"`
+	Multimodal  *bool  `json:"multimodal,omitempty"`
+	ImageOutput *bool  `json:"image_output,omitempty"`
+	TextOutput  *bool  `json:"text_output,omitempty"`
+	ID          string `json:"id"`
+	Name        string `json:"name,omitempty"`
 	// ContextWindow is the context window the listing reports for the model,
 	// 0 when it reports none. Served as context_window on the provider models
 	// route; the session manager also reads it for models whose
@@ -250,12 +254,19 @@ func listHTTPModels(ctx context.Context, in ProviderInput, hc *http.Client) ([]M
 		if name == "" {
 			name = strings.TrimSpace(m.DisplayName)
 		}
+		imageInput, imageOutput, textOutput := m.ModalitiesInfo()
+		decisions := listedDecisionOptions(m.Metadata, in.Type, in.BaseURL, id)
+		if decisions != nil && decisions.Only {
+			value := false
+			textOutput = &value
+		}
 		out = append(out, ModelEntry{
+			Multimodal: imageInput, ImageOutput: imageOutput, TextOutput: textOutput,
 			ID:                  id,
 			Name:                name,
 			ContextWindow:       reportedContextWindow(m.Limit, m.ContextLength, m.MaxModelLen, m.MaxContextLength, m.ContextWindow, m.MaxInputTokens, m.MaxContextTokens),
 			SupportedParameters: listedParameters(m.SupportedParameters),
-			Decisions:           listedDecisionOptions(m.Metadata, in.Type, in.BaseURL, id),
+			Decisions:           decisions,
 		})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
@@ -341,7 +352,7 @@ func listKimiProviderModels(ctx context.Context, in ProviderInput) ([]ModelEntry
 	}
 	out := make([]ModelEntry, 0, len(models))
 	for _, m := range models {
-		out = append(out, ModelEntry{ID: m.ID, Name: m.DisplayName, ContextWindow: m.ContextWindow, KimiProtocol: m.Protocol, KimiImageInput: m.ImageInput, KimiThinkingType: m.ThinkingType, KimiReasoningLevels: m.ReasoningLevels, KimiDefaultReasoning: m.DefaultReasoning})
+		out = append(out, ModelEntry{ID: m.ID, Name: m.DisplayName, ContextWindow: m.ContextWindow, KimiProtocol: m.Protocol, KimiImageInput: m.ImageInput, Multimodal: m.ImageInput, KimiThinkingType: m.ThinkingType, KimiReasoningLevels: m.ReasoningLevels, KimiDefaultReasoning: m.DefaultReasoning})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	return out, nil
@@ -552,4 +563,32 @@ func readCodexCatalogCache() ([]codexModelCacheEntry, error) {
 		return nil, fmt.Errorf("list models: parse %s: %w", path, err)
 	}
 	return cache.Models, nil
+}
+
+// ModelImportModalities uses provider evidence before the embedded catalog.
+func ModelImportModalities(m ModelEntry) (bool, bool) {
+	var input, output bool
+	if limits, ok := models.Lookup(m.ID); ok {
+		input = limits.Multimodal
+		if limits.ImageOutput != nil {
+			output = *limits.ImageOutput
+		}
+	}
+	if m.Multimodal != nil {
+		input = *m.Multimodal
+	}
+	if m.ImageOutput != nil {
+		output = *m.ImageOutput
+	}
+	return input, output
+}
+
+func addLoginModelModalities(entry map[string]any, m ModelEntry) {
+	input, output := ModelImportModalities(m)
+	if input {
+		entry["multimodal"] = true
+	}
+	if output {
+		entry["image_generation"] = true
+	}
 }

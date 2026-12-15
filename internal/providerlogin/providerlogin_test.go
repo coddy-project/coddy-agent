@@ -444,7 +444,7 @@ func TestDefaultModelAndProviderReady(t *testing.T) {
 	isolate(t)
 	cfg := &config.Config{
 		Providers: []config.ProviderConfig{{Name: "openai", Type: "openai"}, {Name: "local", Type: "openai", APIBase: "http://127.0.0.1:8080/v1"}},
-		Models:    []config.ModelEntry{{Model: "openai/a"}, {Model: "local/b"}, {Model: "local/c"}},
+		Models:    []config.ModelEntry{{Model: "openai/judge", Decisions: &config.DecisionsModelOptions{Enable: true, Only: true}}, {Model: "openai/a"}, {Model: "local/b"}, {Model: "local/c"}},
 		Agent:     config.Agent{Model: "local/c"},
 	}
 	if ProviderReady(cfg, "openai") || !ProviderReady(cfg, "local") || ProviderReady(cfg, "missing") {
@@ -466,7 +466,7 @@ func TestDefaultModelAndProviderReady(t *testing.T) {
 func TestRepointAgentModelReadsTheFileAsItIsNow(t *testing.T) {
 	home := isolate(t)
 	paths := freshConfig(home).Paths
-	body := "providers:\n  - name: openai\n    type: openai\n  - name: local\n    type: openai\n    api_base: http://127.0.0.1:8080/v1\n  - name: neuraldeep\n    type: neuraldeep\nmodels:\n  - model: openai/a\n  - model: local/b\n  - model: neuraldeep/c\nagent:\n  model: local/b\n"
+	body := "providers:\n  - name: openai\n    type: openai\n  - name: local\n    type: openai\n    api_base: http://127.0.0.1:8080/v1\n  - name: neuraldeep\n    type: neuraldeep\nmodels:\n  - model: openai/a\n  - model: local/b\n  - model: neuraldeep/frida-decisions\n  - model: neuraldeep/c\nagent:\n  model: local/b\n"
 	if err := os.WriteFile(paths.ConfigPath, []byte(body), 0o644); err != nil {
 		t.Fatal(err)
 	}

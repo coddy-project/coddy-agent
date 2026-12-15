@@ -669,8 +669,25 @@ func providerSetupCommands(cfg *config.Config, run *providerSetupRun, ref string
 			if listed.KimiDefaultReasoning != "" {
 				entry["reasoning_default"] = listed.KimiDefaultReasoning
 			}
-		} else if run.preset.ProviderType != "kimi" && presetModelMultimodal(run.preset, ref) {
-			entry["multimodal"] = true
+		} else if run.preset.ProviderType != "kimi" {
+			_, id, _ := config.SplitModelRef(ref)
+			model := llm.ModelEntry{ID: id}
+			if listed != nil {
+				model = *listed
+				if model.ID == "" {
+					model.ID = id
+				}
+			}
+			input, output := llm.ModelImportModalities(model)
+			if listed == nil {
+				input = presetModelMultimodal(run.preset, ref)
+			}
+			if input {
+				entry["multimodal"] = true
+			}
+			if output {
+				entry["image_generation"] = true
+			}
 		}
 		entryJSON, _ := json.Marshal(entry)
 		cmds = append(cmds, config.UCICommand{Op: config.UCIOpSet, Path: fmt.Sprintf("models[model=%s]", ref), Value: string(entryJSON)})

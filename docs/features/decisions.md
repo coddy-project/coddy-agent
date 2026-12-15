@@ -2,12 +2,12 @@
 
 Coddy can ask a separate model to check shell commands before execution. If the check passes, the command runs without a prompt. Otherwise Coddy asks you to approve the command, even in `bypass` mode. If nobody can answer (for example, in a scheduled job or `coddy -p`), Coddy rejects the call. The agent sees the reason in the tool result and can choose another approach.
 
-The check is off by default. Turn it on in Settings → **Command safety (decisions)** or in `config.yaml`:
+The check is off by default. Choose a model in Settings → **Command safety (decisions)** and enable the check. In `config.yaml`, `enable: true` requires an explicit `model`. For example, if you have added `local/nimble`:
 
 ```yaml
 decisions:
   enable: true
-  model: frida-decisions   # or clef-flash, or a configured provider/model
+  model: local/nimble      # use a configured provider/model
   threshold: 0.5           # unsafe once p(unsafe) reaches this
 ```
 
@@ -44,11 +44,17 @@ For `run_command` the classifier receives the command and working directory. For
 
 Choose the safety provider and model independently of the agent's chat model. Set `decisions.model` to a configured `models[].model` in `provider/model` form. The provider must be `neuraldeep`, `opencode`, or an OpenAI-compatible `openai` row with an explicit `api_base` (the official `openai` row can use its default). Coddy sends the request only to that provider and uses its credentials and `proxy`; it never falls back to NeuralDeep for a qualified selection.
 
-The legacy bare IDs `frida-decisions` (default) and `clef-flash` keep using the first `neuraldeep` row, or the default NeuralDeep credential when no row exists. They use the hub's `/decisions` endpoint with System One state. FRIDA has a 512-token state budget and clef-flash 8192; their respective typical latency is about 20 ms and 150 ms, and their quota cost is 1 and 4 units. NeuralDeep decisions quota is separate from chat quota.
+The picker lists only configured decision models. After signing in to NeuralDeep, check the provider’s model list. If your account offers FRIDA and Clef Flash, use `+` to add any that are not already configured. With a provider named `hub` they appear as `hub/frida-decisions` and `hub/clef-flash`.
+
+Older configurations that explicitly set `frida-decisions` or `clef-flash` still use the first `neuraldeep` row or the default NeuralDeep credential if there is no such row. If you previously enabled checks without a `model`, set one before starting Coddy.
 
 Coddy detects capabilities from an exact provider and model match in its built-in snapshot of the [models.dev v2 catalog](https://models.dev/experimental/v2.0/api.json) or from the provider's `/models` listing. Model import uses the listing; for an unknown configured model Coddy fetches the listing before checking a command, without sending the command in that discovery request. Chat-only models cannot serve this check. Decision-only models are hidden from chat and utility roles; hybrid models remain selectable. A qualified selected model whose capability is unknown stays out of chat until classified or explicitly marked hybrid.
 
-To set the protocol manually, open **Settings → Logical models**, select the model and turn on **Supports decisions**. Choose **System One** (`systemone`, `POST /v1/systemone`) or **OpenAI Decisions** (`decisions`, `POST /v1/decisions`). **Test compatibility** sends a synthetic `pwd` question through the saved provider. A successful response verifies the format, not the quality of the classification. A chat completions endpoint alone is insufficient. In YAML, omit `api` for automatic detection, use `only: true` to exclude the classifier from chat or `enable: false` to disable decisions for that model.
+In the provider’s model list, a tree marks decision support, a picture marks image support, and lines of text mark text output. Hover over an icon or focus it with Tab to see the protocol or whether the model reads images, generates them, or both. When you add a model, Coddy sets the corresponding switches from the provider's listing and fills gaps from the embedded models.dev catalog.
+
+![Model capabilities in provider settings](../assets/decisions/decisions-provider-dark-1280.png)
+
+To set the protocol manually, open **Settings → Logical models**, select the model and turn on **Supports decisions**. Choose **System One** (`systemone`, `POST /v1/systemone`) or **OpenAI Decisions** (`decisions`, `POST /v1/decisions`). A chat completions endpoint alone is insufficient. In YAML, omit `api` for automatic detection, use `only: true` to exclude the classifier from chat or `enable: false` to disable decisions for that model.
 
 A `models[].decisions` block requires `enable`. On import, Coddy marks detected capabilities with `detected: true` so the next sign-in can refresh them. Omit or remove `detected` for a manual override.
 
@@ -79,7 +85,7 @@ Local Ollama needs no key. Use a locally hosted model, not a cloud alias. The sa
 
 ![Decision model settings](../assets/decisions/decisions-model-dark-1280.png)
 
-*Protocol, model role and the compatibility check in Logical models.*
+*Protocol and model role in Logical models.*
 
 The endpoint may report that it truncated the state. Coddy treats a safe verdict on a truncated command as no verdict, because the unread part may be destructive. An already unsafe verdict remains unsafe. Split long commands or use file tools instead of a heredoc. Limits and truncation reporting depend on the selected endpoint.
 

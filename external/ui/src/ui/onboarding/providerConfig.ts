@@ -1,7 +1,8 @@
-import { isDecisionOnly } from "../settings/decisionsModels";
 import { neuralDeepRegions } from "../settings/neuralDeepRegions";
 import {
   kimiSourceMatches,
+  modelConfigFromListing,
+  providerModelSupportsText,
   type FetchedModel,
 } from "../settings/useProviderModels";
 
@@ -214,7 +215,7 @@ export function startingModelId(
   preset: ProviderPreset,
   catalog: FetchedModel[],
 ): string {
-  catalog = catalog.filter((model) => !isDecisionOnly(model.decisions));
+  catalog = catalog.filter(providerModelSupportsText);
   if (catalog.length === 0) return "";
   const prefix = `${preset.providerName}/`;
   const bare = preset.defaultModel.startsWith(prefix)
@@ -351,11 +352,14 @@ export function buildOnboardingConfig(input: {
       ? undefined
       : candidate;
   const models = rows(baseDoc.models);
-  const existingModel = models.find((row) => String(row.model || "") === model);
-  if (!existingModel) {
-    const modelRow: Record<string, unknown> = { model };
-    if (listed?.decisions)
-      modelRow.decisions = { ...listed.decisions, detected: true };
+  const existingModelIds = new Set(
+    models.map((row) => String(row.model || "")),
+  );
+  const addModel = (model: string, listed?: FetchedModel) => {
+    if (existingModelIds.has(model)) return;
+    existingModelIds.add(model);
+    const capability = modelConfigFromListing(listed);
+    const modelRow: Record<string, unknown> = { model, ...capability };
     const catalog =
       listed?.catalog &&
       (!listed.context_window ||
@@ -368,13 +372,8 @@ export function buildOnboardingConfig(input: {
       listed?.catalog?.context_window ||
       preset.maxContextTokens;
     if (contextWindow) modelRow.max_context_tokens = contextWindow;
-    if (
-      preset.providerType !== "kimi" ||
-      listed?.kimi_image_input !== undefined
-    ) {
-      modelRow.multimodal =
-        listed?.kimi_image_input ??
-        (catalog ? catalog.multimodal === true : preset.multimodal);
+    if (capability.multimodal === undefined && preset.providerType !== "kimi") {
+      modelRow.multimodal = catalog ? false : preset.multimodal;
     }
     if (listed?.kimi_protocol && listed.kimi_source)
       modelRow.kimi_metadata = {
@@ -391,6 +390,12 @@ export function buildOnboardingConfig(input: {
       modelRow.reasoning_default ??= "medium";
     else modelRow.temperature = 0.2;
     models.push(modelRow);
+  };
+  addModel(model, listed);
+  for (const candidate of input.catalog) {
+    if (candidate.decisions?.enable) {
+      addModel(providerModelRef(preset, candidate.id), candidate);
+    }
   }
 
   return {

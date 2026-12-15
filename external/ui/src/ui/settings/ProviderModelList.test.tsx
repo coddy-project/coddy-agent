@@ -1,14 +1,17 @@
 import {
+  act,
   cleanup,
   fireEvent,
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { ProviderModelList } from "./ProviderModelList";
 import { AUTO_FETCH_DEBOUNCE_MS } from "./useProviderModels";
 import { stylesSource } from "../../stylesSource";
+import { translate } from "../i18n/i18n";
 
 afterEach(() => {
   cleanup();
@@ -18,6 +21,9 @@ afterEach(() => {
 
 type StubModel = {
   id: string;
+  multimodal?: boolean;
+  image_output?: boolean;
+  text_output?: boolean;
   decisions?: {
     enable: boolean;
     api?: "systemone" | "decisions";
@@ -30,6 +36,7 @@ type StubModel = {
     context_window?: number;
     max_tokens?: number;
     multimodal?: boolean;
+    image_output?: boolean;
   };
 };
 
@@ -310,9 +317,10 @@ test("the context window the provider reports shows right of the id", async () =
   const ctx = await screen.findByText("131k");
   expect(ctx.getAttribute("title")).toBe("Context window of 131,072 tokens");
   const row = screen.getByTestId("provider-model-m1");
-  // id, then the window, then the toggle.
+  // The model id and its capabilities lead, then the window and toggle.
   expect([...row.children].map((el) => el.className)).toEqual([
     "provider-models-item-id",
+    "provider-models-capabilities",
     "provider-models-item-ctx",
     "provider-models-toggle",
   ]);
@@ -627,9 +635,15 @@ test("a fetched decisions model is identified and imports its offline capability
       onRemoveModel={noop}
     />,
   );
-  expect(
-    await screen.findByText("Decisions only · OpenAI Decisions"),
-  ).toBeTruthy();
+  const row = await screen.findByTestId("provider-model-vendor/judge");
+  const label = `${translate("settings.modelIcons.decisionsOnly")} · ${translate("settings.decisions.protocol.decisions")}`;
+  const icon = within(row).getByRole("img", { name: label });
+  expect(within(row).getAllByRole("img")).toHaveLength(1);
+  expect(row.textContent).toBe("vendor/judge");
+  act(() => icon.focus());
+  expect(await screen.findByRole("tooltip")).toHaveTextContent(label);
+  fireEvent.keyDown(icon, { key: "Escape" });
+  expect(screen.queryByRole("tooltip")).toBeNull();
   fireEvent.click(toggle("vendor/judge"));
   expect(onAddModel).toHaveBeenCalledWith(
     "alias/vendor/judge",
@@ -638,5 +652,92 @@ test("a fetched decisions model is identified and imports its offline capability
     undefined,
     undefined,
     { id: "vendor/judge", decisions },
+  );
+});
+
+test("one picture icon distinguishes image input, output and both, and hybrids show the other capabilities", async () => {
+  const decisions = { enable: true, api: "systemone" } as const;
+  stubModels([
+    { id: "unknown" },
+    { id: "vision", catalog: { multimodal: true, image_output: false } },
+    {
+      id: "image-only",
+      multimodal: false,
+      image_output: true,
+      text_output: false,
+      catalog: { multimodal: true, image_output: false },
+    },
+    {
+      id: "hybrid",
+      multimodal: true,
+      image_output: true,
+      text_output: true,
+      decisions,
+    },
+  ]);
+  const onAddModel = vi.fn();
+  render(
+    <ProviderModelList
+      provider={{ name: "demo", type: "openai" }}
+      existingModels={[]}
+      onAddModel={onAddModel}
+      onRemoveModel={noop}
+    />,
+  );
+  const text = translate("settings.modelIcons.text");
+  const icons = async (id: string) =>
+    within(await screen.findByTestId(`provider-model-${id}`));
+  expect(
+    (await icons("unknown")).getByRole("img", { name: text }),
+  ).toBeTruthy();
+  const vision = await icons("vision");
+  expect(vision.getByRole("img", { name: text })).toBeTruthy();
+  expect(
+    vision.getByRole("img", {
+      name: translate("settings.modelIcons.imageInput"),
+    }),
+  ).toBeTruthy();
+  const image = await icons("image-only");
+  const label = translate("settings.modelIcons.imageOutput");
+  const picture = image.getByRole("img", { name: label });
+  expect(image.getAllByRole("img")).toHaveLength(1);
+  fireEvent.mouseEnter(picture);
+  expect(await screen.findByRole("tooltip")).toHaveTextContent(label);
+  fireEvent.mouseLeave(picture);
+  expect(screen.queryByRole("tooltip")).toBeNull();
+  const hybrid = await icons("hybrid");
+  expect(hybrid.getAllByRole("img")).toHaveLength(3);
+  expect(hybrid.getByRole("img", { name: text })).toBeTruthy();
+  expect(
+    hybrid.getByRole("img", {
+      name: translate("settings.modelIcons.imageBoth"),
+    }),
+  ).toBeTruthy();
+  expect(
+    hybrid.getByRole("img", {
+      name: `${translate("settings.modelIcons.decisions")} · ${translate("settings.decisions.protocol.systemone")}`,
+    }),
+  ).toBeTruthy();
+  fireEvent.click(toggle("image-only"));
+  fireEvent.click(toggle("vision"));
+  expect(onAddModel).toHaveBeenCalledWith(
+    "demo/image-only",
+    undefined,
+    undefined,
+    false,
+    undefined,
+    expect.objectContaining({
+      multimodal: false,
+      image_output: true,
+      text_output: false,
+    }),
+  );
+  expect(onAddModel).toHaveBeenCalledWith(
+    "demo/vision",
+    undefined,
+    undefined,
+    true,
+    undefined,
+    { id: "vision", catalog: { multimodal: true, image_output: false } },
   );
 });

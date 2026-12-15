@@ -751,30 +751,25 @@ export const messagesRu: Record<string, string> = {
   "settings.decisions.group": "Decisions API",
   "settings.decisions.capability": "Поддерживает decisions",
   "settings.decisions.capabilityDesc":
-    "Используйте модель для проверки безопасности команд. Чтобы снова брать сведения у провайдера или из каталога, верните автоопределение.",
+    "Использовать модель для проверки команд.",
+  "settings.decisions.select": "Выберите модель",
+  "settings.decisions.empty":
+    "Добавьте модель для проверки команд в настройках моделей",
+  "settings.modelIcons.text": "Текстовые ответы",
+  "settings.modelIcons.imageInput": "Распознаёт изображения",
+  "settings.modelIcons.imageOutput": "Создаёт изображения",
+  "settings.modelIcons.imageBoth": "Распознаёт и создаёт изображения",
+  "settings.modelIcons.decisions": "Поддерживает decisions",
+  "settings.modelIcons.decisionsOnly": "Только для decisions",
   "settings.decisions.protocol": "Протокол decisions",
   "settings.decisions.protocol.auto": "Автоматически",
   "settings.decisions.protocol.systemone": "System One",
   "settings.decisions.protocol.decisions": "OpenAI Decisions",
   "settings.decisions.only": "Только для decisions",
-  "settings.decisions.supported": "Decisions",
-  "settings.decisions.automatic": "Автоопределение",
-  "settings.decisions.detected": "Определено автоматически",
-  "settings.decisions.configured": "Задано вручную",
-  "settings.decisions.reset": "Вернуть автоопределение",
   "settings.decisions.unconfirmedModel":
     "Модель выбрана для проверки команд, но её поддержка decisions пока не определена.",
   "settings.decisions.invalidModel":
     "Модель отсутствует или не поддерживает decisions. Выберите другую модель.",
-  "settings.decisions.probe.button": "Проверить совместимость",
-  "settings.decisions.probe.saved":
-    "Проверка использует сохранённые настройки провайдера.",
-  "settings.decisions.probe.unsaved": "Сохраните провайдера перед проверкой.",
-  "settings.decisions.probe.noProtocol": "Выберите протокол для проверки.",
-  "settings.decisions.probe.pending": "Проверяем совместимость…",
-  "settings.decisions.probe.ok": "Совместимость подтверждена.",
-  "settings.decisions.probe.invalidReply":
-    "Неожиданный ответ на проверку совместимости.",
   "settings.group.decisions.verdict": "Модель и порог",
   "settings.group.decisions.verdictDesc":
     "Coddy просит подтвердить запуск, если оценка опасности достигает порога или модель не может проверить команду целиком.",
@@ -1617,7 +1612,7 @@ export const messagesRu: Record<string, string> = {
   "onboarding.proxyHint":
     "Прокси используется для получения списка моделей, авторизации и запросов к модели.",
   "onboarding.noChatModels":
-    "Провайдер вернул только модели для decisions. Выберите провайдера с моделью для чата.",
+    "У этого провайдера нет доступных моделей для чата. Выберите другого.",
   "onboarding.validationFailed": "Конфигурация недействительна.",
   "onboarding.saveFailed": "Не удалось сохранить конфигурацию ({status}).",
   "onboarding.saveFailedGeneric": "Не удалось сохранить конфигурацию.",

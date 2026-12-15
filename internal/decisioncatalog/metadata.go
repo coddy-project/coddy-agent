@@ -98,3 +98,53 @@ func advertised(raw json.RawMessage) bool {
 	raw = bytes.TrimSpace(raw)
 	return len(raw) != 0 && (raw[0] == '{' || bytes.Equal(raw, []byte("true")))
 }
+
+// ModalitiesInfo returns image input, image output and text output when advertised.
+func (m Metadata) ModalitiesInfo() (imageInput, imageOutput, textOutput *bool) {
+	read := func(raw json.RawMessage, key string) []string {
+		var fields map[string]json.RawMessage
+		if json.Unmarshal(raw, &fields) != nil {
+			return nil
+		}
+		var values []string
+		if json.Unmarshal(fields[key], &values) != nil {
+			return nil
+		}
+		return values
+	}
+	contains := func(values []string, name string) *bool {
+		if values == nil {
+			return nil
+		}
+		found := false
+		for _, value := range values {
+			if strings.EqualFold(strings.TrimSpace(value), name) {
+				found = true
+			}
+		}
+		return &found
+	}
+	inputs := read(m.Modalities, "input")
+	if inputs == nil {
+		inputs = read(m.Architecture, "input_modalities")
+	}
+	outputs := read(m.Modalities, "output")
+	if outputs == nil {
+		outputs = read(m.Architecture, "output_modalities")
+	}
+	imageInput, imageOutput, textOutput = contains(inputs, "image"), contains(outputs, "image"), contains(outputs, "text")
+	if textOutput == nil {
+		kind := stringField(m.Type)
+		if isDecision(kind) {
+			v := false
+			textOutput = &v
+		} else if kind == "chat" {
+			v := true
+			textOutput = &v
+		} else if capability, known := m.Capability(); known && !capability.Only {
+			v := true
+			textOutput = &v
+		}
+	}
+	return
+}

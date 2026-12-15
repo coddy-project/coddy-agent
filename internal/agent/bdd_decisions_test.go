@@ -216,6 +216,11 @@ func (s *bddDecisionsState) sessionUnderPermissions(mode string) error {
 	return nil
 }
 
+func (s *bddDecisionsState) selectLegacyModel() error {
+	s.cfg.Decisions.Model = config.DecisionsModelFRIDA
+	return nil
+}
+
 // endpointClassifies serves one canned choice for every decision request and
 // redirects the client at itself through the base-URL environment variable.
 func (s *bddDecisionsState) endpointClassifies(choice string) error {
@@ -235,11 +240,14 @@ func (s *bddDecisionsState) endpointClassifies(choice string) error {
 			return
 		}
 		var asked struct {
+			Model string `json:"model"`
 			State string `json:"state"`
 		}
-		if json.NewDecoder(r.Body).Decode(&asked) == nil {
-			s.standState.Store(asked.State)
+		if json.NewDecoder(r.Body).Decode(&asked) != nil || asked.Model != config.DecisionsModelFRIDA {
+			w.WriteHeader(http.StatusBadRequest)
+			return
 		}
+		s.standState.Store(asked.State)
 		_, _ = w.Write([]byte(body))
 	}))
 	s.oldBase, s.hadBase = os.LookupEnv(llm.EnvNeuralDeepBaseURL)
@@ -458,6 +466,7 @@ func initializeDecisionsScenario(sc *godog.ScenarioContext) {
 	})
 
 	sc.Step(`^a coddy session in agent mode under (bypass|ask) permissions with the decisions check enabled$`, s.sessionUnderPermissions)
+	sc.Step(`^the legacy NeuralDeep model is selected$`, s.selectLegacyModel)
 	sc.Step(`^a decisions endpoint that classifies every command as (safe|unsafe)$`, s.endpointClassifies)
 	sc.Step(`^a model that runs the shell command once, then answers$`, s.modelRunsTheCommandThenAnswers)
 	sc.Step(`^a model that runs a remote command over SSH once, then answers$`, s.modelRunsARemoteCommandThenAnswers)

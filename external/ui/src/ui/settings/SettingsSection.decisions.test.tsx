@@ -19,7 +19,21 @@ afterEach(cleanup);
 function Harness(props: { initial?: Record<string, unknown> }) {
   const [doc, setDoc] = React.useState<Record<string, unknown>>(
     props.initial ?? {
-      decisions: { enable: false, model: "frida-decisions", threshold: 0.5 },
+      providers: [{ name: "hub", type: "neuraldeep" }],
+      models: ["hub/frida-decisions", "hub/clef-flash"].map((model) => ({
+        model,
+        decisions: {
+          enable: true,
+          detected: true,
+          api: "systemone",
+          only: true,
+        },
+      })),
+      decisions: {
+        enable: false,
+        model: "hub/frida-decisions",
+        threshold: 0.5,
+      },
     },
   );
   return (
@@ -40,8 +54,7 @@ function Harness(props: { initial?: Record<string, unknown> }) {
                 enable: { type: "boolean", default: false },
                 model: {
                   type: "string",
-                  enum: ["frida-decisions", "clef-flash"],
-                  default: "frida-decisions",
+                  default: "",
                 },
                 threshold: {
                   type: "number",
@@ -61,15 +74,17 @@ function Harness(props: { initial?: Record<string, unknown> }) {
   );
 }
 
-test("decisions renders the enable switch and offers both decisions models", () => {
+test("NeuralDeep lists only the configured provider-qualified IDs after import", () => {
   render(<Harness />);
   expect(screen.getByRole("switch", { name: /enabled/i })).toHaveAttribute(
     "aria-checked",
     "false",
   );
   fireEvent.focus(screen.getByRole("combobox"));
-  expect(screen.getByText("frida-decisions")).toBeTruthy();
-  expect(screen.getByText("clef-flash")).toBeTruthy();
+  expect(screen.getAllByRole("option").map((row) => row.textContent)).toEqual([
+    "hub/frida-decisions",
+    "hub/clef-flash",
+  ]);
 });
 
 test("toggling the switch flips decisions.enable and keeps the model", () => {
@@ -78,7 +93,7 @@ test("toggling the switch flips decisions.enable and keeps the model", () => {
   const doc = JSON.parse(screen.getByTestId("doc").textContent!);
   expect(doc.decisions).toEqual({
     enable: true,
-    model: "frida-decisions",
+    model: "hub/frida-decisions",
     threshold: 0.5,
   });
 });
@@ -86,11 +101,11 @@ test("toggling the switch flips decisions.enable and keeps the model", () => {
 test("picking another decisions model writes it to the document", () => {
   render(<Harness />);
   fireEvent.focus(screen.getByRole("combobox"));
-  fireEvent.mouseDown(screen.getByText("clef-flash"));
+  fireEvent.mouseDown(screen.getByText("hub/clef-flash"));
   const doc = JSON.parse(screen.getByTestId("doc").textContent!);
   expect(doc.decisions).toEqual({
     enable: false,
-    model: "clef-flash",
+    model: "hub/clef-flash",
     threshold: 0.5,
   });
 });
@@ -128,6 +143,13 @@ test("the switch stands alone above one fieldset of the model and the threshold"
 
 test("a configuration without the section shows the check switched off", () => {
   render(<Harness initial={{}} />);
+  expect(screen.getByRole("combobox")).toHaveValue("");
+  fireEvent.focus(screen.getByRole("combobox"));
+  expect(screen.queryAllByRole("option")).toHaveLength(0);
+  expect(screen.getByRole("combobox")).not.toHaveAttribute(
+    "aria-invalid",
+    "true",
+  );
   expect(screen.getByRole("switch", { name: /enabled/i })).toHaveAttribute(
     "aria-checked",
     "false",
@@ -149,12 +171,14 @@ test("offers only configured decisions models and retains the threshold", () => 
           },
           { model: "hub/hybrid", decisions: { enable: true } },
         ],
-        decisions: { model: "frida-decisions", threshold: 0.8 },
+        decisions: { model: "", threshold: 0.8 },
       }}
     />,
   );
   fireEvent.focus(screen.getByRole("combobox"));
   expect(screen.queryByText("hub/chat")).toBeNull();
+  expect(screen.queryByText("frida-decisions")).toBeNull();
+  expect(screen.queryByText("clef-flash")).toBeNull();
   expect(screen.getByText("hub/hybrid")).toBeTruthy();
   fireEvent.mouseDown(screen.getByText("hub/judge"));
   expect(JSON.parse(screen.getByTestId("doc").textContent!).decisions).toEqual({

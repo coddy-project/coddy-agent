@@ -297,6 +297,98 @@ describe("buildOnboardingConfig", () => {
     expect(provider.api_key_command).toBeUndefined();
   });
 
+  it("imports eligible decisions models under the provider name and keeps manual rows", () => {
+    const manual = {
+      model: "neuraldeep/manual",
+      decisions: { enable: false },
+      max_tokens: 123,
+    };
+    const unrelated = { model: "other/judge", max_tokens: 456 };
+    const decisions = { enable: true, api: "decisions", only: true } as const;
+    const doc = buildOnboardingConfig({
+      preset: preset("neuraldeep"),
+      apiKey: "",
+      apiBase: "",
+      proxy: "",
+      modelId: "chat",
+      baseDoc: { models: [manual, unrelated] },
+      managedLogin: true,
+      catalog: [
+        { id: "chat" },
+        { id: "vendor/frida", decisions },
+        {
+          id: "vendor/clef",
+          decisions: { enable: true, api: "systemone", only: false },
+          image_output: false,
+        },
+        { id: "manual", decisions },
+        { id: "disabled", decisions: { enable: false } },
+      ],
+    });
+    expect(doc.agent).toMatchObject({ model: "neuraldeep/chat" });
+    expect(doc.models).toEqual([
+      manual,
+      unrelated,
+      expect.objectContaining({ model: "neuraldeep/chat" }),
+      expect.objectContaining({
+        model: "neuraldeep/vendor/frida",
+        decisions: { ...decisions, detected: true },
+      }),
+      expect.objectContaining({
+        model: "neuraldeep/vendor/clef",
+        image_generation: false,
+        decisions: {
+          enable: true,
+          api: "systemone",
+          only: false,
+          detected: true,
+        },
+      }),
+    ]);
+  });
+
+  it.each([true, false])(
+    "saves explicit image flags over catalog flags (%s)",
+    (output) => {
+      const doc = buildOnboardingConfig({
+        preset: preset("openai"),
+        apiKey: "",
+        apiBase: "",
+        proxy: "",
+        modelId: "listed",
+        baseDoc: {},
+        catalog: [
+          {
+            id: "listed",
+            context_window: 160000,
+            multimodal: false,
+            image_output: output,
+            text_output: true,
+            catalog: {
+              context_window: 128000,
+              max_tokens: 32000,
+              multimodal: true,
+              image_output: !output,
+            },
+          },
+        ],
+        managedLogin: false,
+      });
+      expect(doc.models).toEqual([
+        expect.objectContaining({
+          model: "openai/listed",
+          multimodal: false,
+          image_generation: output,
+          max_context_tokens: 160000,
+          max_tokens: 8192,
+        }),
+      ]);
+      expect((doc.models as Record<string, unknown>[])[0]).not.toHaveProperty(
+        "text_output",
+      );
+    },
+  );
+
   it("keeps a stored credential helper when nothing is typed", () => {
     const doc = buildOnboardingConfig({
       preset: preset("openai"),
@@ -380,6 +472,14 @@ describe("providerModelRef", () => {
 // preset's default where the provider serves it and on the provider's own
 // first model where it does not.
 describe("startingModelId", () => {
+  it("skips models that explicitly do not return text", () => {
+    expect(
+      startingModelId(preset("openai"), [
+        { id: "gpt-5.6-terra", image_output: true, text_output: false },
+        { id: "chat" },
+      ]),
+    ).toBe("chat");
+  });
   const nd = PROVIDER_PRESETS.find((p) => p.id === "neuraldeep")!;
   const compatible = PROVIDER_PRESETS.find((p) => p.id === "compatible")!;
   const model = (id: string) => ({ id }) as never;

@@ -16,7 +16,6 @@ import (
 func (s *Server) registerProvidersRoutes() {
 	s.mux.HandleFunc("GET /coddy/providers/{name}/models", s.coddyProviderModelsGet)
 	s.mux.HandleFunc("POST /coddy/providers/models", s.coddyProviderModelsPost)
-	s.mux.HandleFunc("POST /coddy/providers/decisions/probe", s.coddyProviderDecisionsProbe)
 	s.registerCodexAuthRoutes()
 	s.registerNeuralDeepAuthRoutes()
 	s.registerOpenCodeAuthRoutes()

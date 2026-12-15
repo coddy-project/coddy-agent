@@ -394,3 +394,40 @@ func TestListModelsDecisionFallbackUsesConfiguredProvider(t *testing.T) {
 		}
 	}
 }
+
+func TestListModelsModalityMetadata(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"data":[{"id":"hybrid","modalities":{"input":["text","image"],"output":["text","image","decisions"]}},{"id":"decision","architecture":{"input_modalities":["text"],"output_modalities":["decisions"]}},{"id":"unknown"}]}`))
+	}))
+	defer srv.Close()
+	got, err := ListModels(context.Background(), ProviderInput{Type: "openai", BaseURL: srv.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range got {
+		b, err := json.Marshal(m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var row map[string]any
+		if err := json.Unmarshal(b, &row); err != nil {
+			t.Fatal(err)
+		}
+		switch m.ID {
+		case "hybrid":
+			if row["multimodal"] != true || row["image_output"] != true || row["text_output"] != true {
+				t.Errorf("hybrid: %s", b)
+			}
+		case "decision":
+			if row["multimodal"] != false || row["image_output"] != false || row["text_output"] != false {
+				t.Errorf("decision: %s", b)
+			}
+		case "unknown":
+			for _, key := range []string{"multimodal", "image_output", "text_output"} {
+				if _, ok := row[key]; ok {
+					t.Errorf("unknown has %s: %s", key, b)
+				}
+			}
+		}
+	}
+}

@@ -8,7 +8,7 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { I18nProvider } from "../i18n/I18nProvider";
-import { initLocale } from "../i18n/i18n";
+import { initLocale, translate } from "../i18n/i18n";
 import { ProviderPickerDialog } from "./ProviderPickerDialog";
 import { PROVIDER_PRESETS } from "./providerConfig";
 import { messagesRu } from "../i18n/messages/ru";
@@ -1223,6 +1223,33 @@ describe("ProviderPickerDialog", () => {
         multimodal: true,
       }),
     );
+  });
+
+  it("does not assign an image-only model as the initial chat model", async () => {
+    const defaultFetch = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(
+      (input: RequestInfo | URL, init?: RequestInit) =>
+        String(input) === "/coddy/providers/models"
+          ? Promise.resolve(
+              Response.json({
+                ok: true,
+                models: [
+                  { id: "paint", image_output: true, text_output: false },
+                ],
+              }),
+            )
+          : defaultFetch(input, init),
+    );
+    const onSaved = renderPicker();
+    fireEvent.click(screen.getByTestId("provider-card-openai"));
+    fireEvent.click(screen.getByTestId("provider-save"));
+    expect(await screen.findByTestId("provider-error")).toHaveTextContent(
+      translate("onboarding.noChatModels"),
+    );
+    expect(
+      fetchMock.mock.calls.some(([, init]) => init?.method === "PUT"),
+    ).toBe(false);
+    expect(onSaved).not.toHaveBeenCalled();
   });
 
   it("completes Devin sign-in from a pasted callback and saves no key", async () => {

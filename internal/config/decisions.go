@@ -20,10 +20,10 @@ const (
 	DecisionsModelClef = "clef-flash"
 )
 
-// DecisionsModels lists the legacy bare model IDs, in UI order.
+// DecisionsModels lists the accepted legacy bare model IDs.
 var DecisionsModels = []string{DecisionsModelFRIDA, DecisionsModelClef}
 
-// IsDecisionsModel says whether model is one the decisions endpoint serves.
+// IsDecisionsModel reports whether model is an accepted legacy bare ID.
 func IsDecisionsModel(model string) bool {
 	for _, m := range DecisionsModels {
 		if model == m {
@@ -46,7 +46,7 @@ type DecisionsConfig struct {
 	// decisions before a command can pass the check.
 	Enabled bool `yaml:"enable"`
 
-	// Model is the decisions model to ask. Empty uses DecisionsModelFRIDA.
+	// Model is the explicit decisions model to ask. It is required when enabled.
 	Model string `yaml:"model"`
 
 	// Threshold is the probability of the unsafe option at or above which a
@@ -60,31 +60,18 @@ func (d *DecisionsConfig) Normalize() {
 	d.Model = strings.TrimSpace(d.Model)
 }
 
-// ApplyDefaults fills the empty model with the default decisions model.
-func (d *DecisionsConfig) ApplyDefaults() {
-	if d.Model == "" {
-		d.Model = DecisionsModelFRIDA
-	}
-}
-
-// EffectiveModel returns model with the default applied, for readers that
-// run on a config the loader did not default (tests, a hand-built Config).
-func (d *DecisionsConfig) EffectiveModel() string {
-	if d.Model == "" {
-		return DecisionsModelFRIDA
-	}
-	return d.Model
-}
-
 // Validate checks the selector's syntax and bounds the threshold to 0..1
 // (0 uses the default). The Config validates qualified references separately.
 func (d *DecisionsConfig) Validate() error {
+	if d.Enabled && strings.TrimSpace(d.Model) == "" {
+		return fmt.Errorf("model is required when enabled")
+	}
 	if strings.Contains(d.Model, "/") {
 		if _, _, err := SplitModelRef(d.Model); err != nil {
 			return fmt.Errorf("model %q: %w", d.Model, err)
 		}
 	} else if d.Model != "" && !IsDecisionsModel(d.Model) {
-		return fmt.Errorf("model %q is not a decisions model (one of %s)", d.Model, strings.Join(DecisionsModels, ", "))
+		return fmt.Errorf("model %q must be a configured provider/model reference", d.Model)
 	}
 	if d.Threshold < 0 || d.Threshold > 1 {
 		return fmt.Errorf("threshold %v is outside 0..1 (0 uses the default %v)", d.Threshold, DecisionsDefaultThreshold)
@@ -199,7 +186,7 @@ func (c *Config) decisionOnly(m *ModelEntry) bool {
 	}
 	// An unclassified qualified selection may be a classifier rather than a
 	// chat model. Keep it out of chat until an explicit block marks it hybrid.
-	return m.Model == c.Decisions.EffectiveModel()
+	return c.Decisions.Model != "" && m.Model == c.Decisions.Model
 }
 
 // ValidateDecisionsProvider checks whether a provider can serve decisions.
@@ -220,7 +207,7 @@ func ValidateDecisionsProvider(p *ProviderConfig) error {
 }
 
 func (c *Config) validateDecisionsModelReference() error {
-	ref := c.Decisions.EffectiveModel()
+	ref := c.Decisions.Model
 	if !strings.Contains(ref, "/") {
 		return nil
 	}

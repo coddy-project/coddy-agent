@@ -8,8 +8,6 @@ export type DecisionsCapability = {
   only?: boolean;
 };
 
-export const LEGACY_DECISIONS_MODELS = ["frida-decisions", "clef-flash"];
-
 export function supportsDecisions(row?: Record<string, unknown>): boolean {
   return (
     row?.type === "neuraldeep" ||

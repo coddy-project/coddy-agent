@@ -7,7 +7,6 @@ import {
   decisionProvider,
   isDecisionOnly,
   modelDecisions,
-  qualifiedModel,
   supportsDecisions,
   useDecisionsListings,
 } from "./decisionsModels";
@@ -15,7 +14,14 @@ import {
   AuthenticationSection,
   AUTHENTICATION_FIELD_TEXTS,
 } from "./AuthenticationSection";
-import { Component, lazy, Suspense, useRef, type ReactNode } from "react";
+import {
+  Component,
+  lazy,
+  Suspense,
+  useReducer,
+  useRef,
+  type ReactNode,
+} from "react";
 import { AppearanceThemePicker } from "../theme/AppearanceModal";
 import {
   applyModelsChange,
@@ -43,7 +49,11 @@ import { MarkdownLineEditor } from "../markdown/MarkdownLineEditor";
 import { ModelField } from "./ModelField";
 import { ModelPicker } from "./ModelPicker";
 import { ProviderModelList } from "./ProviderModelList";
-import type { FetchedModel, ProviderRow } from "./useProviderModels";
+import {
+  modelConfigFromListing,
+  type FetchedModel,
+  type ProviderRow,
+} from "./useProviderModels";
 import { ProxySettingField } from "./ProxySettingField";
 import { ReasoningLevelsField } from "./ReasoningLevelsField";
 import {
@@ -153,8 +163,14 @@ function seedLogicalModel(
   delete row.reasoning_levels;
   delete row.kimi_metadata;
   delete row.decisions;
-  if (listing?.decisions && itemSchema?.properties?.decisions)
-    row.decisions = { ...listing.decisions, detected: true };
+  const flags = modelConfigFromListing(listing);
+  if (flags.decisions && itemSchema?.properties?.decisions)
+    row.decisions = flags.decisions;
+  if (
+    flags.image_generation !== undefined &&
+    itemSchema?.properties?.image_generation
+  )
+    row.image_generation = flags.image_generation;
   row.model = id;
   if (kimiMetadata && itemSchema?.properties?.kimi_metadata) {
     row.kimi_metadata = kimiMetadata;
@@ -235,6 +251,7 @@ function rowProxy(row: Record<string, unknown> | undefined) {
 
 function neuralDeepAPIBaseOverride(
   ctx: FieldOverrideContext,
+  onSignedIn: () => void,
   texts: OverrideTexts,
 ) {
   const providerName = rowText(ctx.parentObj, "name");
@@ -251,6 +268,7 @@ function neuralDeepAPIBaseOverride(
         testid="neuraldeep-api-base"
       />
       <NeuralDeepAuthField
+        onSignedIn={onSignedIn}
         providerName={providerName}
         hasExplicitKey={hasExplicitKey}
         apiBase={apiBase}
@@ -533,7 +551,10 @@ function browserFieldOverride(row: Record<string, unknown>): FieldOverride {
   };
 }
 
-function providerFieldOverride(ctx: FieldOverrideContext) {
+function providerFieldOverride(
+  ctx: FieldOverrideContext,
+  onSignedIn: () => void,
+) {
   const box = boxFor("providers", ctx);
   if (box === false || box === null) {
     return box;
@@ -672,7 +693,7 @@ function providerFieldOverride(ctx: FieldOverrideContext) {
       </>
     );
   }
-  return neuralDeepAPIBaseOverride(ctx, box);
+  return neuralDeepAPIBaseOverride(ctx, onSignedIn, box);
 }
 
 /**
@@ -813,6 +834,10 @@ function BuiltinSettingsSection(props: {
     onSessionTagsChanged,
   } = props;
   const { t } = useT();
+  const [loginRevision, refreshSignedInModels] = useReducer(
+    (revision: number) => revision + 1,
+    0,
+  );
   const fallbackModelCascade = useRef(createModelCascadeState()).current;
   const modelCascade = props.modelCascade ?? fallbackModelCascade;
   const props_ = schema.properties ?? {};
@@ -1056,7 +1081,6 @@ function BuiltinSettingsSection(props: {
                     ...row,
                     decisions: saved?.detected ? saved : undefined,
                   })}
-                  model={qualifiedModel(row.model)}
                   onChange={ctx.onChange}
                   texts={box}
                 />
@@ -1150,7 +1174,7 @@ function BuiltinSettingsSection(props: {
             return null;
           }
         : key === "providers"
-          ? providerFieldOverride
+          ? (ctx) => providerFieldOverride(ctx, refreshSignedInModels)
           : undefined;
     // Renaming a logical model id must follow through to every model selector,
     // or the saved config becomes invalid ("not found in models list").
@@ -1199,6 +1223,7 @@ function BuiltinSettingsSection(props: {
           key === "providers"
             ? (item) => (
                 <ProviderModelList
+                  key={loginRevision}
                   provider={item}
                   doc={doc}
                   rowName={String(item.name ?? "").trim()}
@@ -1299,7 +1324,7 @@ function BuiltinSettingsSection(props: {
   }
   const decisionsOverride: FieldOverride = (ctx) => {
     if (ctx.path !== "model") return null;
-    const value = String(ctx.value ?? "").trim() || "frida-decisions";
+    const value = String(ctx.value ?? "").trim();
     const selected = logicalModels.find((row) => row.model === value);
     const unresolved =
       !!selected &&

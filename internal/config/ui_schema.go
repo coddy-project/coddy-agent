@@ -849,7 +849,7 @@ func UISchemaMap() map[string]interface{} {
 		"decisions": objectSchema("Command safety (decisions)", "Ask the selected decisions model whether a shell command is safe before the permission gate decides: a safe command runs without a prompt, an unsafe one is asked about in every mode, bypass included, and rejected where nobody can answer.",
 			map[string]interface{}{
 				"enable": boolProp("Enabled", "Check run_command and ssh_run_command calls you did not allow explicitly before the permission gate decides: a safe command runs without a prompt, an unsafe one is asked about in every mode, bypass included, and rejected where nobody can answer. The allowlist, a session grant of exactly that command, a hook's allow and commands you approved in a prompt are not checked."),
-				"model":  strProp("Decisions model", "Choose a configured provider/model reference. Legacy bare IDs frida-decisions and clef-flash use NeuralDeep; blank uses frida-decisions."),
+				"model":  strProp("Decisions model", "Choose a configured provider/model reference before enabling the check. No model is selected by default."),
 				"threshold": withNumberBounds(numProp("Unsafe threshold",
 					"The probability of the unsafe option at or above which a command counts as unsafe. 0 uses the default (0.5); lower is stricter, higher lets borderline commands through."), 0, 1),
 			},

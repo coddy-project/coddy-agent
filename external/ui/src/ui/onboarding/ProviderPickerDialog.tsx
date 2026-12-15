@@ -1,7 +1,4 @@
-import {
-  isDecisionOnly,
-  withoutDecisionsMetadata,
-} from "../settings/decisionsModels";
+import { withoutDecisionsMetadata } from "../settings/decisionsModels";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useT } from "../i18n/I18nProvider";
 import { errorMessage } from "../settings/apiError";
@@ -18,6 +15,7 @@ import { KimiAuthField } from "../settings/KimiAuthField";
 import { OpenCodeAuthField } from "../settings/OpenCodeAuthField";
 import {
   kimiSourceMatches,
+  providerModelSupportsText,
   useProviderModels,
 } from "../settings/useProviderModels";
 import { DevinAuthField } from "../settings/DevinAuthField";
@@ -384,10 +382,7 @@ function ScopedProviderPickerDialog(props: {
         setError(t("onboarding.savedChangesRemain"));
         return;
       }
-      if (
-        catalog.length &&
-        catalog.every((model) => isDecisionOnly(model.decisions))
-      ) {
+      if (catalog.length && !catalog.some(providerModelSupportsText)) {
         setError(t("onboarding.noChatModels"));
         return;
       }

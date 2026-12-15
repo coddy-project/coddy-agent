@@ -720,9 +720,9 @@ func TestNeuralDeepLoginImportsDecisionRowsFromGateway(t *testing.T) {
 		}
 		switch r.URL.Path {
 		case "/api/cli/status":
-			_, _ = w.Write([]byte(`{"models":[{"id":"tier-chat","ctx":4096}]}`))
+			_, _ = w.Write([]byte(`{"models":[{"id":"tier-chat","ctx":4096},{"id":"frida-decisions"},{"id":"clef-flash"}]}`))
 		case "/models":
-			_, _ = w.Write([]byte(`{"data":[{"id":"local-decision","type":"decisions","api":{"systemone":{}}},{"id":"other-chat"},{"id":"tier-chat","type":"chat","api":{"decisions":{},"responses":{}}}]}`))
+			_, _ = w.Write([]byte(`{"data":[{"id":"frida-decisions","type":"decisions","modalities":{"input":["text","image"],"output":["decisions"]}},{"id":"clef-flash","type":"decisions","modalities":{"input":["text"],"output":["decisions"]}},{"id":"local-decision","type":"decisions","api":{"systemone":{}}},{"id":"other-chat"},{"id":"tier-chat","type":"chat","api":{"decisions":{},"responses":{}},"modalities":{"input":["text","image"],"output":["text","image"]}}]}`))
 		default:
 			http.NotFound(w, r)
 		}
@@ -740,6 +740,15 @@ func TestNeuralDeepLoginImportsDecisionRowsFromGateway(t *testing.T) {
 	}
 	if loaded.Agent.Model != "neuraldeep/tier-chat" || loaded.FindModelEntry("neuraldeep/other-chat") != nil {
 		t.Fatalf("login must keep the hub's chat choices, got default %q and models %+v", loaded.Agent.Model, loaded.Models)
+	}
+	if m := loaded.FindModelEntry("neuraldeep/frida-decisions"); m == nil || !m.Multimodal || m.ImageGeneration {
+		t.Fatalf("FRIDA gateway modalities: %+v", m)
+	}
+	if m := loaded.FindModelEntry("neuraldeep/clef-flash"); m == nil || m.Multimodal || m.ImageGeneration {
+		t.Fatalf("Clef gateway modalities: %+v", m)
+	}
+	if m := loaded.FindModelEntry("neuraldeep/tier-chat"); m == nil || !m.Multimodal || !m.ImageGeneration {
+		t.Fatalf("gateway modalities not imported: %+v", m)
 	}
 	for id, api := range map[string]string{"local-decision": "systemone", "tier-chat": "decisions"} {
 		m := loaded.FindModelEntry("neuraldeep/" + id)

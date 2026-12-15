@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -69,5 +70,32 @@ func TestDecisionsQualifiedRoute(t *testing.T) {
 	}
 	if hub.calls.Load() != 0 || calls.Load() != 1 {
 		t.Fatalf("NeuralDeep requests %d, local requests %d", hub.calls.Load(), calls.Load())
+	}
+}
+
+func TestDecisionsQualifiedNeuralDeepUsesImportedMetadata(t *testing.T) {
+	const key = "sk-imported-judge-0123456789"
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		var request struct {
+			Model string `json:"model"`
+		}
+		if r.Method != http.MethodPost || r.URL.Path != "/systemone" || r.Header.Get("Authorization") != "Bearer "+key ||
+			json.NewDecoder(r.Body).Decode(&request) != nil || request.Model != "org/classifier" {
+			t.Errorf("unexpected request %s %s for %q", r.Method, r.URL, request.Model)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		_, _ = w.Write([]byte(`{"answers":{"safety":{"type":"choice","choice":"safe","probabilities":{"safe":0.99,"unsafe":0.01}}}}`))
+	}))
+	defer srv.Close()
+	t.Setenv(llm.EnvNeuralDeepBaseURL, srv.URL)
+	ag, _, _ := newDecisionsAgent(t, true)
+	ag.cfg.Providers = append(ag.cfg.Providers, config.ProviderConfig{Name: "imported", Type: "neuraldeep", APIKey: key, Proxy: "none"})
+	ag.cfg.Decisions.Model = "imported/org/classifier"
+	ag.cfg.Models = []config.ModelEntry{{Model: ag.cfg.Decisions.Model, Decisions: &config.DecisionsModelOptions{Enable: true, API: "systemone", Only: true, Detected: true}}}
+	if v := ag.classifyCommand(context.Background(), llm.DecisionSubject{Command: "pwd"}); !v.safe || calls.Load() != 1 {
+		t.Fatalf("verdict = %+v, requests = %d; want one request and a safe verdict", v, calls.Load())
 	}
 }

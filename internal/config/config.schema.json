@@ -1428,8 +1428,7 @@
         },
         "model": {
           "type": "string",
-          "description": "Configured provider/model reference on a neuraldeep, opencode, or openai provider. For an OpenAI-compatible provider other than openai, set its api_base explicitly. Legacy bare IDs frida-decisions and clef-flash keep the NeuralDeep route; empty uses frida-decisions.",
-          "default": "frida-decisions"
+          "description": "Required when decisions.enable is true. Choose a configured provider/model reference on a neuraldeep, opencode, or openai provider. For an OpenAI-compatible provider other than openai, set api_base explicitly. Existing bare IDs frida-decisions and clef-flash still use the legacy NeuralDeep route. There is no default model."
         },
         "threshold": {
           "type": "number",

@@ -69,6 +69,9 @@ models:
 	}
 	doc := get()
 	assertCatalog(doc)
+	if string(doc["decisions"]) != "{}" {
+		t.Fatalf("GET decisions = %s, want no default model", doc["decisions"])
+	}
 	for _, forged := range []json.RawMessage{json.RawMessage(`{"hosted/frida-decisions":{"enable":false,"api":"forged"}}`), json.RawMessage(`"not a capability map"`)} {
 		doc[decisionsCapabilitiesKey] = forged
 		raw, err := json.Marshal(doc)
@@ -94,6 +97,35 @@ models:
 			t.Fatalf("PUT changed model overrides or wrote computed data: %s", saved)
 		}
 		assertCatalog(get())
+	}
+}
+
+func TestDecisionsSaveRequiresExplicitModel(t *testing.T) {
+	home := t.TempDir()
+	paths := config.Paths{Home: home, ConfigPath: filepath.Join(home, "config.yaml")}
+	const source = "decisions: {enable: false}\n"
+	if err := os.WriteFile(paths.ConfigPath, []byte(source), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.LoadWithPaths(paths)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := Backend{
+		Live:    func() *config.Config { return cfg },
+		Install: func(next *config.Config) error { cfg = next; return nil },
+	}
+	rr := httptest.NewRecorder()
+	b.configPut(rr, httptest.NewRequest(http.MethodPut, "/coddy/config", strings.NewReader(`{"decisions":{"enable":true}}`)))
+	if rr.Code != http.StatusBadRequest || !strings.Contains(rr.Body.String(), "model is required") {
+		t.Fatalf("PUT = %d: %s", rr.Code, rr.Body)
+	}
+	saved, err := os.ReadFile(paths.ConfigPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(saved) != source || cfg.Decisions != (config.DecisionsConfig{}) {
+		t.Fatalf("rejected PUT changed configuration: %+v, %s", cfg.Decisions, saved)
 	}
 }
 

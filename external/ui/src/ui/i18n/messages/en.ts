@@ -736,29 +736,24 @@ export const messagesEn: Record<string, string> = {
   "settings.decisions.group": "Decisions API",
   "settings.decisions.capability": "Supports decisions",
   "settings.decisions.capabilityDesc":
-    "Use this model to evaluate command safety. Reset to automatic detection to use the provider or catalog metadata.",
+    "Use this model to check shell commands.",
+  "settings.decisions.select": "Choose a model",
+  "settings.decisions.empty": "Add a decision model in Logical models",
+  "settings.modelIcons.text": "Text output",
+  "settings.modelIcons.imageInput": "Reads images",
+  "settings.modelIcons.imageOutput": "Generates images",
+  "settings.modelIcons.imageBoth": "Reads and generates images",
+  "settings.modelIcons.decisions": "Supports decisions",
+  "settings.modelIcons.decisionsOnly": "Decisions only",
   "settings.decisions.protocol": "Decisions protocol",
   "settings.decisions.protocol.auto": "Automatic",
   "settings.decisions.protocol.systemone": "System One",
   "settings.decisions.protocol.decisions": "OpenAI Decisions",
   "settings.decisions.only": "Decisions only",
-  "settings.decisions.supported": "Decisions",
-  "settings.decisions.automatic": "Automatic detection",
-  "settings.decisions.detected": "Detected automatically",
-  "settings.decisions.configured": "Set manually",
-  "settings.decisions.reset": "Reset to automatic",
   "settings.decisions.unconfirmedModel":
     "This model is configured for command safety. Its decisions support has not been detected.",
   "settings.decisions.invalidModel":
     "This model is missing or does not support decisions. Select another model to repair the reference.",
-  "settings.decisions.probe.button": "Test compatibility",
-  "settings.decisions.probe.saved": "Uses the saved provider settings.",
-  "settings.decisions.probe.unsaved": "Save the provider before testing.",
-  "settings.decisions.probe.noProtocol": "Choose a protocol to test.",
-  "settings.decisions.probe.pending": "Testing compatibility…",
-  "settings.decisions.probe.ok": "Compatibility confirmed.",
-  "settings.decisions.probe.invalidReply":
-    "Unexpected compatibility test response.",
   "settings.group.decisions.verdict": "Model and threshold",
   "settings.group.decisions.verdictDesc":
     "Coddy asks for approval if the unsafe score reaches the threshold or the model cannot judge the entire command.",
@@ -1577,7 +1572,7 @@ export const messagesEn: Record<string, string> = {
   "onboarding.proxyHint":
     "Model discovery, sign-in and chat requests use this route.",
   "onboarding.noChatModels":
-    "This provider listed only decisions models. Choose a provider with a chat model.",
+    "No chat models are available. Choose a different provider.",
   "onboarding.validationFailed": "The configuration is invalid.",
   "onboarding.saveFailed": "Could not save the configuration ({status}).",
   "onboarding.saveFailedGeneric": "Could not save the configuration.",

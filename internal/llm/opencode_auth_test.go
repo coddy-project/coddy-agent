@@ -304,3 +304,25 @@ models:
 		t.Fatalf("login replaced a newer manual override: %+v", m)
 	}
 }
+
+func TestOpenCodeLoginImportsModalitiesWithoutChangingExistingRows(t *testing.T) {
+	opencodeConfigTestCatalog(t, `{"data":[{"id":"fresh","modalities":{"input":["text","image"],"output":["text","image"]}},{"id":"gpt-4o","modalities":{"input":["text"],"output":["text"]}},{"id":"existing","modalities":{"input":["image"],"output":["image"]}}]}`)
+	cfg := opencodeConfigTestHome(t, "providers:\n  - name: opencode\n    type: opencode\nmodels:\n  - model: opencode/existing\n    multimodal: false\n    image_generation: false\n")
+	if _, err := ApplyOpenCodeLoginToConfig(context.Background(), cfg, "opencode", "", "oc-key", ""); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := config.LoadFromCLI(config.CLIPaths{Home: cfg.Paths.Home})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fresh := loaded.FindModelEntry("opencode/fresh")
+	if fresh == nil || !fresh.Multimodal || !fresh.ImageGeneration {
+		t.Fatalf("fresh: %+v", fresh)
+	}
+	for _, id := range []string{"existing", "gpt-4o"} {
+		m := loaded.FindModelEntry("opencode/" + id)
+		if m == nil || m.Multimodal || m.ImageGeneration {
+			t.Errorf("%s: %+v", id, m)
+		}
+	}
+}

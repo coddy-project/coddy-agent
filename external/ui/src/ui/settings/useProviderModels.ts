@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   decisionsCapability,
+  isDecisionOnly,
   observeDecisionsListing,
   supportsDecisions,
   type DecisionsCapability,
@@ -10,6 +11,9 @@ import {
 export interface FetchedModel {
   id: string;
   decisions?: DecisionsCapability;
+  multimodal?: boolean;
+  image_output?: boolean;
+  text_output?: boolean;
   kimi_protocol?: string;
   kimi_source?: {
     name: string;
@@ -29,9 +33,34 @@ export interface FetchedModel {
   catalog?: {
     context_window?: number;
     max_tokens?: number;
-    multimodal?: true;
+    multimodal?: boolean;
     image_output?: boolean;
   };
+}
+
+/** Values from the listing that can be saved on a new models[] row. */
+export function modelConfigFromListing(model?: FetchedModel): {
+  multimodal?: boolean;
+  image_generation?: boolean;
+  decisions?: DecisionsCapability;
+} {
+  const multimodal =
+    model?.multimodal ?? model?.kimi_image_input ?? model?.catalog?.multimodal;
+  const imageGeneration = model?.image_output ?? model?.catalog?.image_output;
+  return {
+    ...(multimodal === undefined ? {} : { multimodal }),
+    ...(imageGeneration === undefined
+      ? {}
+      : { image_generation: imageGeneration }),
+    ...(model?.decisions
+      ? { decisions: { ...model.decisions, detected: true } }
+      : {}),
+  };
+}
+
+/** A plain chat listing often has no modality metadata at all. */
+export function providerModelSupportsText(model: FetchedModel): boolean {
+  return !isDecisionOnly(model.decisions) && model.text_output !== false;
 }
 
 /** A providers[] row as the settings form holds it. */
@@ -130,6 +159,9 @@ type ModelsResponse = {
   models?: {
     id?: string;
     decisions?: unknown;
+    multimodal?: boolean;
+    image_output?: boolean;
+    text_output?: boolean;
     kimi_protocol?: string;
     kimi_image_input?: boolean;
     kimi_thinking_type?: string;
@@ -167,6 +199,10 @@ function normalize(
     const item: FetchedModel = { id: m.id };
     const decisions = decisionsCapability(m.decisions);
     if (decisions) item.decisions = decisions;
+    for (const key of ["multimodal", "image_output", "text_output"] as const) {
+      const value = m[key];
+      if (typeof value === "boolean") item[key] = value;
+    }
     if (source) {
       item.kimi_source = source;
       if (m.kimi_protocol) item.kimi_protocol = m.kimi_protocol;
@@ -191,7 +227,7 @@ function normalize(
     const catalogWindow = tokens(m.catalog?.context_window);
     if (
       catalogWindow ||
-      m.catalog?.multimodal === true ||
+      typeof m.catalog?.multimodal === "boolean" ||
       typeof m.catalog?.image_output === "boolean"
     ) {
       item.catalog = {};
@@ -203,8 +239,8 @@ function normalize(
       if (typeof m.catalog?.image_output === "boolean") {
         item.catalog.image_output = m.catalog.image_output;
       }
-      if (m.catalog?.multimodal === true) {
-        item.catalog.multimodal = true;
+      if (typeof m.catalog?.multimodal === "boolean") {
+        item.catalog.multimodal = m.catalog.multimodal;
       }
     }
     list.push(item);
