@@ -273,7 +273,7 @@ var (
 // quotaWindow is the closed set of usage window identifiers the provider
 // usage readers produce; anything else (a limit a provider names freely) is
 // not exported.
-var quotaWindow = regexp.MustCompile(`^(session|day|week|acu|window-[0-9]+)(-secondary)?$`)
+var quotaWindow = regexp.MustCompile(`^((session|day|week|acu|window-[0-9]+)(-secondary)?|month)$`)
 
 // The kinds and statuses coddy_background_tasks always lists, so a quiet pool
 // is a row of zeros rather than missing series.

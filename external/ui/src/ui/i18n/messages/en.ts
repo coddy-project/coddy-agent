@@ -218,6 +218,7 @@ export const messagesEn: Record<string, string> = {
     "This provider does not expose account limits to Coddy.",
   "stats.limitsUnauthorized": "Sign in to this provider to read its limits.",
   "stats.unlimited": "No volume quota",
+  "stats.limitExhausted": "Limit reached",
   "stats.limitPercent": "{percent}% used",
   "stats.limitUsed": "Used",
   "stats.limitTotal": "Limit",
@@ -877,7 +878,7 @@ export const messagesEn: Record<string, string> = {
     "Optional bound on each LLM HTTP request to this provider, including the streamed body read. 0 (the default) sets no client timeout.",
   "settings.schema.providers.usage_limits_panel.label": "Usage limits panel",
   "settings.schema.providers.usage_limits_panel.desc":
-    "Show the account usage of this NeuralDeep, Codex, Devin or OpenAI-compatible provider here, in the console footer and in /usage, reading its usage endpoint (GET {api_base}/limits for OpenAI-compatible rows). Off hides the panel and stops those reads for this row.",
+    "Show account limits in Statistics, the context popover, the console footer and /usage. Applies to NeuralDeep, Codex, Devin, OpenCode Go and OpenAI-compatible providers (GET {api_base}/limits). Turn off to stop checking this provider.",
 
   "settings.schema.providers.acp.label": "ACP agent",
   "settings.schema.providers.acp.desc":
@@ -2324,6 +2325,7 @@ export const messagesEn: Record<string, string> = {
   "usage.bannerLimitReached": "Usage limit reached",
   "usage.bannerLimitReachedResets": "Usage limit reached · Resets {time}",
   "usage.bannerDismiss": "Dismiss",
+  "usage.window.month": "month",
   "usage.window.week": "week",
   "usage.window.day": "day",
   "usage.bannerRateLimited": "Rate limited · retry in {retry}",

@@ -1460,12 +1460,16 @@ func TestProviderQuotasAreExportedForAdmittedProvidersAndKnownWindows(t *testing
 	l.setStatus(serve.Snapshot{ProviderQuotas: []serve.ProviderQuota{
 		{Provider: "hub", Window: "session", UsedRatio: 0.25, ResetsAt: resets},
 		{Provider: "hub", Window: "window-86400-secondary", UsedRatio: 0.5},
+		{Provider: "hub", Window: "month", UsedRatio: 0.42},
 		{Provider: "hub", Window: "codex:1:some extra limit", UsedRatio: 0.9},
 		{Provider: "ghost", Window: "week", UsedRatio: 1},
 	}})
 	body := scrape(t, newCollector(t, l))
 	if got := total(body, "coddy_provider_quota_used_ratio", lbl("provider", "hub", "window", "session")); got != 0.25 {
 		t.Errorf("session used = %v, want 0.25", got)
+	}
+	if got := total(body, "coddy_provider_quota_used_ratio", lbl("provider", "hub", "window", "month")); got != 0.42 {
+		t.Errorf("month used = %v, want 0.42", got)
 	}
 	if got := total(body, "coddy_provider_quota_used_ratio", lbl("provider", "hub", "window", "window-86400-secondary")); got != 0.5 {
 		t.Errorf("long window used = %v, want 0.5", got)

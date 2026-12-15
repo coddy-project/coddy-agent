@@ -2040,7 +2040,7 @@ test("the usage panel switch shows only for a provider type with a usage source"
             type: {
               type: "string",
               title: "Provider type",
-              enum: ["anthropic", "codex"],
+              enum: ["anthropic", "codex", "opencode"],
             },
             usage_limits_panel: {
               type: "boolean",
@@ -2053,9 +2053,9 @@ test("the usage panel switch shows only for a provider type with a usage source"
       },
     },
   };
-  function TypedHarness(props: { type: string }) {
+  function TypedHarness(props: { type: string; base?: string }) {
     const [doc, setDoc] = React.useState<Record<string, unknown>>({
-      providers: [{ name: "p", type: props.type }],
+      providers: [{ name: "p", type: props.type, api_base: props.base }],
     });
     return (
       <SettingsSection
@@ -2073,6 +2073,22 @@ test("the usage panel switch shows only for a provider type with a usage source"
     screen.queryByRole("switch", { name: "Usage limits panel" }),
   ).toBeNull();
   unmount();
+
+  const consoleRow = render(
+    <TypedHarness type="opencode" base="https://opencode.ai/inference/v1/" />,
+  );
+  fireEvent.click(screen.getByTestId("settings-master-item-0"));
+  expect(
+    screen.queryByRole("switch", { name: "Usage limits panel" }),
+  ).toBeNull();
+  consoleRow.unmount();
+
+  const goRow = render(<TypedHarness type="opencode" />);
+  fireEvent.click(screen.getByTestId("settings-master-item-0"));
+  expect(
+    screen.getByRole("switch", { name: "Usage limits panel" }),
+  ).toBeTruthy();
+  goRow.unmount();
 
   render(<TypedHarness type="codex" />);
   fireEvent.click(screen.getByTestId("settings-master-item-0"));
