@@ -40,7 +40,7 @@ export function isSessionGroupMode(value: string): value is SessionGroupMode {
 
 /**
  * One heading and the rows under it. `labelKey` names a bucket whose title is
- * translated (the age buckets, "no workspace"); `label` carries a value that is
+ * translated (the age buckets, "no tags"); `label` carries a value that is
  * the user's own text (a folder name, a tag) and is never translated.
  */
 export type SessionGroup = {
@@ -190,8 +190,7 @@ function groupByWorkspace(rows: readonly SessionRow[]): SessionGroup[] {
   // are two projects, and merging them under one heading would hide that.
   const byPath = new Map<string, SessionGroup>();
   const unknown: SessionGroup = {
-    key: "no-workspace",
-    labelKey: "sessions.group.noWorkspace",
+    key: "unfiled",
     rows: [],
   };
   for (const row of rows) {

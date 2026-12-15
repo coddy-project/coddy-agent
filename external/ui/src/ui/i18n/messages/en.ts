@@ -2083,7 +2083,6 @@ export const messagesEn: Record<string, string> = {
   "sessions.group.month": "Previous 30 days",
   "sessions.group.older": "Older",
   "sessions.group.undated": "No date",
-  "sessions.group.noWorkspace": "No workspace",
   "sessions.group.untagged": "No tags",
   "sessions.group.collapse": "Collapse {group}",
   "sessions.group.expand": "Expand {group}",
