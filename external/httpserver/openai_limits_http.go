@@ -93,7 +93,7 @@ func limitsProviderName(c *config.Config, q url.Values) (name string, status int
 		}
 		return name, 0, ""
 	default:
-		if ent := c.FindModelEntry(session.ResolveModelID(c, "")); ent != nil {
+		if ent := c.FindChatModel(session.ResolveModelID(c, "")); ent != nil {
 			name = ent.ProviderName()
 		}
 		if !session.ProviderUsageEnabled(c.FindProvider(name)) {

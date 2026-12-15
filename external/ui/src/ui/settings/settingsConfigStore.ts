@@ -14,6 +14,7 @@
 // reloads the page, or, between two remotes, forgets the copy
 // (onEnvironmentSwitch).
 
+import { bindDecisionsMetadata } from "./decisionsModels";
 import type { JsonSchema } from "./SchemaForm";
 import { translate } from "../i18n/i18n";
 import { onEnvironmentSwitch } from "../env/remoteEnv";
@@ -126,6 +127,7 @@ async function read(): Promise<SettingsConfigRead> {
   }
   if (n > applied) {
     applied = n;
+    bindDecisionsMetadata(c.data);
     publish({ schema: s.data, config: c.data, error: null });
   }
   return { ok: true, copy: current };

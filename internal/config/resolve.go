@@ -46,7 +46,7 @@ func (c *Config) ModelRunsACPAgent(modelRef string) bool {
 	if c == nil {
 		return false
 	}
-	entry := c.FindModelEntry(strings.TrimSpace(modelRef))
+	entry := c.FindChatModel(modelRef)
 	if entry == nil {
 		return false
 	}
@@ -121,12 +121,38 @@ func (c *Config) FindModelEntry(ref string) *ModelEntry {
 	return nil
 }
 
-// FirstModelID returns the alphabetically first configured model id, or ""
-// when no models are configured. Surfaces use it as the initial pick for a
+// ChatModels lists the configured models that can be used for chat.
+func (c *Config) ChatModels() []ModelEntry {
+	if c == nil {
+		return nil
+	}
+	var models []ModelEntry
+	for i := range c.Models {
+		if !c.decisionOnly(&c.Models[i]) {
+			models = append(models, c.Models[i])
+		}
+	}
+	return models
+}
+
+// FindChatModel returns the configured model for ref unless it is decision-only.
+func (c *Config) FindChatModel(ref string) *ModelEntry {
+	if c == nil {
+		return nil
+	}
+	m := c.FindModelEntry(ref)
+	if c.decisionOnly(m) {
+		return nil
+	}
+	return m
+}
+
+// FirstModelID returns the alphabetically first configured chat model id, or ""
+// when no chat model is configured. Surfaces use it as the initial pick for a
 // session before any surface-level preference exists.
 func (c *Config) FirstModelID() string {
 	ids := make([]string, 0, len(c.Models))
-	for _, m := range c.Models {
+	for _, m := range c.ChatModels() {
 		if s := strings.TrimSpace(m.Model); s != "" {
 			ids = append(ids, s)
 		}
@@ -144,7 +170,7 @@ func (c *Config) FirstModelID() string {
 // answers inside a session only.
 func (c *Config) FirstNonACPModelID() string {
 	ids := make([]string, 0, len(c.Models))
-	for _, m := range c.Models {
+	for _, m := range c.ChatModels() {
 		if s := strings.TrimSpace(m.Model); s != "" && !c.ModelRunsACPAgent(s) {
 			ids = append(ids, s)
 		}
@@ -168,12 +194,15 @@ func (c *Config) MatchModelID(want string) (string, error) {
 	if w == "" {
 		return "", fmt.Errorf("model is empty")
 	}
-	if entry := c.FindModelEntry(w); entry != nil {
+	if entry := c.FindChatModel(w); entry != nil {
 		return entry.Model, nil
 	}
+	if c.decisionOnly(c.FindModelEntry(w)) {
+		return "", fmt.Errorf("model %q is decision-only", w)
+	}
 	var all []string
-	for i := range c.Models {
-		if id := c.Models[i].Model; id != "" {
+	for _, m := range c.ChatModels() {
+		if id := m.Model; id != "" {
 			all = append(all, id)
 		}
 	}
@@ -226,6 +255,9 @@ func (c *Config) ResolveLLM(modelRef string) (*ResolvedLLM, error) {
 	entry := c.FindModelEntry(ref)
 	if entry == nil {
 		return nil, fmt.Errorf("model %q not found in config", modelRef)
+	}
+	if c.decisionOnly(entry) {
+		return nil, fmt.Errorf("model %q is decision-only", ref)
 	}
 	provName := entry.ProviderName()
 	prov := c.FindProvider(provName)
@@ -374,6 +406,11 @@ func (c *Config) ValidateModelsProvidersAndAgent() error {
 		if err := c.Models[i].validateResponsesProvider(prov.Type); err != nil {
 			return err
 		}
+		if d := c.Models[i].Decisions; d != nil && d.Enable {
+			if err := ValidateDecisionsProvider(prov); err != nil {
+				return fmt.Errorf("models[%s].decisions: %w", c.Models[i].Model, err)
+			}
+		}
 		// The Codex backend serves the Responses API over SSE only, so it cannot honor
 		// the documented meaning of stream: false (one blocking request). Refuse the
 		// combination instead of quietly buffering a stream and calling it non-streaming.
@@ -385,6 +422,9 @@ func (c *Config) ValidateModelsProvidersAndAgent() error {
 	if err := c.validateToolsets(); err != nil {
 		return err
 	}
+	if err := c.validateDecisionsModelReference(); err != nil {
+		return err
+	}
 
 	if len(c.Models) > 0 {
 		// agent.model is optional: interactive surfaces pick a model per
@@ -393,6 +433,23 @@ func (c *Config) ValidateModelsProvidersAndAgent() error {
 		// they resolve it. A name that is set must still resolve.
 		if rm := strings.TrimSpace(c.Agent.Model); rm != "" && c.FindModelEntry(rm) == nil {
 			return fmt.Errorf("agent.model %q: not found in models list", rm)
+		}
+	}
+	for _, setting := range []struct {
+		key  string
+		refs []string
+	}{
+		{"agent.model", []string{c.Agent.Model}},
+		{"compaction.model", []string{c.Compaction.Model}},
+		{"compaction.fallback_models", c.Compaction.FallbackModels},
+		{"memory.model", []string{c.Memory.Model}},
+		{"memory.fallback_models", c.Memory.FallbackModels},
+		{"supervisor.model", []string{c.Supervisor.Model}},
+	} {
+		for _, ref := range setting.refs {
+			if c.decisionOnly(c.FindModelEntry(ref)) {
+				return fmt.Errorf("%s %q: model is decision-only", setting.key, ref)
+			}
 		}
 	}
 	return nil

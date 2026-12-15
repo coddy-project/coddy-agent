@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
 import type { JsonSchema } from "./SchemaForm";
+import { withoutDecisionsMetadata } from "./decisionsModels";
 import { settingsFormDirty } from "./settingsDirty";
 
 const schema: JsonSchema = {
@@ -147,4 +148,13 @@ test("a header named with an empty value is an edit: an empty value leaves the h
   };
   expect(settingsFormDirty(base, withHeader, schema)).toBe(true);
   expect(settingsFormDirty(withHeader, base, schema)).toBe(true);
+});
+
+test("read-only decisions metadata is not an edit or a saved configuration field", () => {
+  const withMetadata = {
+    ...base,
+    decisions_model_capabilities: { "hub/judge": { enable: true } },
+  };
+  expect(settingsFormDirty(base, withMetadata, schema)).toBe(false);
+  expect(withoutDecisionsMetadata(withMetadata)).toEqual(base);
 });

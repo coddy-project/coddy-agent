@@ -440,8 +440,10 @@ func TestDecisionsGateAsksTheEndpointOnce(t *testing.T) {
 			stand := newDecisionsStand(t, decisionResponse{status: tc.status, body: `{"detail":` + quoteJSON(tc.detail) + `}`})
 			ag, st, dir := newDecisionsAgent(t, true)
 			res := runCommandToolCall(t, ag, st, dir, "echo coddy-shell-ok", false)
-			if !strings.HasPrefix(res, commandNotExecutedPrefix) || !strings.Contains(res, tc.detail) {
-				t.Fatalf("result = %q, want the not-executed refusal with the hub's reason", res)
+			// The tool result goes back to the chat model. A server may echo
+			// sensitive input in its diagnostic, so report the status only.
+			if !strings.HasPrefix(res, commandNotExecutedPrefix) || !strings.Contains(res, fmt.Sprintf("HTTP %d", tc.status)) || strings.Contains(res, tc.detail) {
+				t.Fatalf("result = %q, want the HTTP status without the upstream body", res)
 			}
 			if n := stand.calls.Load(); n != 1 {
 				t.Fatalf("calls = %d, want one request and no retries", n)

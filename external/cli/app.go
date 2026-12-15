@@ -527,7 +527,7 @@ func (a *App) adoptSession(id string, modes *acp.ModeState, opts []acp.ConfigOpt
 	if a.modelID == "" {
 		a.modelID = a.config().Agent.Model
 	}
-	if a.modelID == "" {
+	if a.modelID == "" || (a.config().FindModelEntry(a.modelID) != nil && a.config().FindChatModel(a.modelID) == nil) {
 		// agent.model is optional: an interactive console picks a model the
 		// same way the web composer does - the first configured row.
 		a.modelID = a.config().FirstModelID()
@@ -1114,7 +1114,7 @@ func (a *App) modelIDs() []string {
 		return values
 	}
 	var ids []string
-	for _, m := range a.config().Models {
+	for _, m := range a.config().ChatModels() {
 		ids = append(ids, m.Model)
 	}
 	return ids
@@ -1129,6 +1129,9 @@ func (a *App) adoptedModelValues() []string {
 		}
 		var values []string
 		for _, v := range opt.Options {
+			if a.config().FindModelEntry(v.Value) != nil && a.config().FindChatModel(v.Value) == nil {
+				continue
+			}
 			values = append(values, v.Value)
 		}
 		return values

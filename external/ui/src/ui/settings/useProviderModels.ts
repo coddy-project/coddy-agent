@@ -1,8 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  decisionsCapability,
+  observeDecisionsListing,
+  supportsDecisions,
+  type DecisionsCapability,
+} from "./decisionsModels";
 
 /** One model entry as the provider lists it. */
 export interface FetchedModel {
   id: string;
+  decisions?: DecisionsCapability;
   kimi_protocol?: string;
   kimi_source?: {
     name: string;
@@ -122,6 +129,7 @@ type ModelsResponse = {
   error?: string;
   models?: {
     id?: string;
+    decisions?: unknown;
     kimi_protocol?: string;
     kimi_image_input?: boolean;
     kimi_thinking_type?: string;
@@ -157,6 +165,8 @@ function normalize(
     }
     seen.add(m.id);
     const item: FetchedModel = { id: m.id };
+    const decisions = decisionsCapability(m.decisions);
+    if (decisions) item.decisions = decisions;
     if (source) {
       item.kimi_source = source;
       if (m.kimi_protocol) item.kimi_protocol = m.kimi_protocol;
@@ -217,6 +227,7 @@ function normalize(
  */
 export function useProviderModels() {
   const [loading, setLoading] = useState(false);
+  const [listedProvider, setListedProvider] = useState<ProviderRow>();
   const [models, setModels] = useState<FetchedModel[]>([]);
   const [error, setError] = useState("");
   const [fetched, setFetched] = useState(false);
@@ -234,6 +245,7 @@ export function useProviderModels() {
   const reset = useCallback(() => {
     ticket.current++;
     setLoading(false);
+    setListedProvider(undefined);
     setModels([]);
     setError("");
     setFetched(false);
@@ -287,6 +299,9 @@ export function useProviderModels() {
       if (!live()) {
         return null;
       }
+      if (!failure && supportsDecisions(row))
+        observeDecisionsListing(row, list);
+      setListedProvider(failure ? undefined : row);
       setModels(list);
       setError(failure);
       setLoading(false);
@@ -296,7 +311,15 @@ export function useProviderModels() {
     [],
   );
 
-  return { loading, models, error, fetched, fetchModels, reset };
+  return {
+    loading,
+    models,
+    error,
+    fetched,
+    fetchModels,
+    reset,
+    listedProvider,
+  };
 }
 
 /**

@@ -1,4 +1,17 @@
 import {
+  DecisionsModelField,
+  DecisionsModelPicker,
+} from "./DecisionsModelField";
+import {
+  decisionsCapability,
+  decisionProvider,
+  isDecisionOnly,
+  modelDecisions,
+  qualifiedModel,
+  supportsDecisions,
+  useDecisionsListings,
+} from "./decisionsModels";
+import {
   AuthenticationSection,
   AUTHENTICATION_FIELD_TEXTS,
 } from "./AuthenticationSection";
@@ -138,6 +151,9 @@ function seedLogicalModel(
       : {};
   delete row.reasoning_levels;
   delete row.kimi_metadata;
+  delete row.decisions;
+  if (listing?.decisions && itemSchema?.properties?.decisions)
+    row.decisions = { ...listing.decisions, detected: true };
   row.model = id;
   if (kimiMetadata && itemSchema?.properties?.kimi_metadata) {
     row.kimi_metadata = kimiMetadata;
@@ -428,6 +444,16 @@ export function overrideTexts(
     return null;
   }
   if (domain === "models") {
+    if (path === "decisions") {
+      return supportsDecisions(decisionProvider(doc, parent?.model))
+        ? {
+            primary: translate(SETTINGS_TEXTS.decisionsCapability.label),
+            primaryDesc: translate(SETTINGS_TEXTS.decisionsCapability.desc),
+            second: translate(SETTINGS_TEXTS.decisionsProtocol.label),
+            third: translate(SETTINGS_TEXTS.decisionsOnly.label),
+          }
+        : false;
+    }
     if (path === "kimi_metadata") {
       return modelProviderType(rowText(parent, "model"), doc) === "kimi"
         ? null
@@ -787,12 +813,24 @@ function BuiltinSettingsSection(props: {
   const modelCascade = props.modelCascade ?? fallbackModelCascade;
   const props_ = schema.properties ?? {};
 
+  useDecisionsListings();
   const providerRows = asArray(doc.providers).map(asObject) as ProviderRow[];
   // The provider row the model id points at, as it stands in the (unsaved)
   // form: its type decides the Codex reasoning remap server-side, so it must
   // come from the document being edited rather than from the config on disk.
   const providerTypeFor = (modelId: string) => modelProviderType(modelId, doc);
   const modelIds = stringList(doc.models, "model");
+  const logicalModels = asArray(doc.models).map(asObject);
+  const decisionRef = asObject(doc.decisions).model;
+  const chatModelIds = stringList(
+    logicalModels.filter((row) => {
+      const capability = modelDecisions(doc, row);
+      return capability
+        ? !isDecisionOnly(capability)
+        : row.model !== decisionRef;
+    }),
+    "model",
+  );
   const toolsetNames = stringList(doc.toolsets, "name");
 
   const setKey = (key: string, value: unknown) =>
@@ -1000,6 +1038,24 @@ function BuiltinSettingsSection(props: {
                     ))}
                   </select>
                 </div>
+              );
+            }
+            if (ctx.path === "decisions") {
+              const box = boxFor(key, ctx, doc);
+              if (!box) return box;
+              const row = ctx.parentObj ?? {};
+              const saved = decisionsCapability(ctx.value);
+              return (
+                <DecisionsModelField
+                  value={saved?.detected ? undefined : saved}
+                  inferred={modelDecisions(doc, {
+                    ...row,
+                    decisions: saved?.detected ? saved : undefined,
+                  })}
+                  model={qualifiedModel(row.model)}
+                  onChange={ctx.onChange}
+                  texts={box}
+                />
               );
             }
             if (ctx.path === "kimi_metadata") {
@@ -1237,6 +1293,28 @@ function BuiltinSettingsSection(props: {
       </p>
     );
   }
+  const decisionsOverride: FieldOverride = (ctx) => {
+    if (ctx.path !== "model") return null;
+    const value = String(ctx.value ?? "").trim() || "frida-decisions";
+    const selected = logicalModels.find((row) => row.model === value);
+    const unresolved =
+      !!selected &&
+      supportsDecisions(decisionProvider(doc, value)) &&
+      !modelDecisions(doc, selected);
+    return (
+      <DecisionsModelPicker
+        value={value}
+        onChange={ctx.onChange}
+        models={stringList(
+          logicalModels.filter((row) => modelDecisions(doc, row)?.enable),
+          "model",
+        )}
+        unresolved={unresolved}
+        label={schemaFieldLabel(key, "model", ctx.schema.title, "model")}
+        description={schemaFieldDesc(key, "model", ctx.schema.description)}
+      />
+    );
+  };
   const override: FieldOverride | undefined =
     key === "gateways"
       ? gatewaysFieldOverride
@@ -1282,7 +1360,7 @@ function BuiltinSettingsSection(props: {
                       : String(ctx.value)
                   }
                   onChange={(v) => ctx.onChange(v)}
-                  models={modelIds}
+                  models={chatModelIds}
                   label={
                     schemaFieldLabel(key, "model", ctx.schema.title, "model") ||
                     t("settings.field.defaultModelFallback")
@@ -1300,7 +1378,7 @@ function BuiltinSettingsSection(props: {
       schema={sub}
       value={asObject(doc[key])}
       onChange={(v) => setKey(key, v)}
-      fieldOverride={override}
+      fieldOverride={key === "decisions" ? decisionsOverride : override}
       i18nDomain={section.id}
       groups={objectSectionGroups(key)}
     />

@@ -257,7 +257,7 @@ func (c *extensionMessengerConversation) commandContext(request channel.CommandR
 
 func (c *extensionMessengerConversation) commandModel(ctx context.Context, request channel.CommandRequest) (channel.CommandResult, error) {
 	cfg := c.runtime.Mgr.Cfg()
-	if cfg == nil || len(cfg.Models) == 0 {
+	if cfg == nil || len(cfg.ChatModels()) == 0 {
 		return channel.CommandResult{}, errors.New("no models are configured")
 	}
 	id, err := c.sessionFor(request.Peer)
@@ -272,8 +272,8 @@ func (c *extensionMessengerConversation) commandModel(ctx context.Context, reque
 		}
 		return c.applyModel(ctx, id, cwd, value)
 	}
-	options := make([]channel.CommandOption, 0, len(cfg.Models))
-	for _, model := range cfg.Models {
+	options := make([]channel.CommandOption, 0, len(cfg.ChatModels()))
+	for _, model := range cfg.ChatModels() {
 		options = append(options, channel.CommandOption{ID: model.Model, Label: model.Model})
 	}
 	return channel.CommandResult{Kind: "options", Name: "model", Text: "Choose an LLM model", Options: options, SessionID: id}, nil

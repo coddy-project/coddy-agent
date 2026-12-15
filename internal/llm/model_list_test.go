@@ -315,3 +315,82 @@ func slicesLess(a, b []int) bool {
 	}
 	return false
 }
+
+func TestListModelsDecisionMetadata(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"data":[
+			{"id":"both","type":"chat","api":{"systemone":{"base_url":"https://untrusted.invalid"},"decisions":{}},"recommended_api":"decisions"},
+			{"id":"explicit-only","type":"decision","api":{"systemone":{}},"recommended_api":"responses","modalities":{"output":["text"]}},
+			{"id":"modal-only","modalities":{"output":["decisions"]}},
+			{"id":"unsupported","type":"decisions","api":{"custom":{}},"recommended_api":"custom"},
+			{"id":"local-hybrid","architecture":{"output_modalities":["text","decisions"]}},
+			{"id":"ordinary-decisions","structured_output":true,"api":{"responses":{},"decisions":false},"recommended_api":"responses"},
+			{"id":"malformed","type":42,"api":[],"recommended_api":{},"modalities":42}
+		]}`))
+	}))
+	defer srv.Close()
+	models, err := ListModels(context.Background(), ProviderInput{Type: "openai", BaseURL: srv.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(models) != 7 {
+		t.Fatalf("got %d models, want 7", len(models))
+	}
+	want := map[string]struct {
+		api  string
+		only bool
+	}{
+		"both": {"decisions", false}, "explicit-only": {"systemone", true},
+		"modal-only": {"", true}, "unsupported": {"", true}, "local-hybrid": {"systemone", false},
+	}
+	for _, m := range models {
+		expected, ok := want[m.ID]
+		if !ok {
+			if m.Decisions != nil {
+				t.Errorf("%s: unexpected decisions metadata: %+v", m.ID, m.Decisions)
+			}
+			continue
+		}
+		if m.Decisions == nil || m.Decisions.API != expected.api || m.Decisions.Enable != (expected.api != "") || m.Decisions.Only != expected.only || m.Decisions.Detected {
+			t.Errorf("%s: got %+v, want %+v", m.ID, m.Decisions, expected)
+		}
+	}
+}
+
+func TestListModelsDecisionDiscoveryRejectsRedirect(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/models" {
+			t.Error("followed a model-list redirect")
+			return
+		}
+		http.Redirect(w, r, "/other", http.StatusTemporaryRedirect)
+	}))
+	defer srv.Close()
+	if _, err := ListModels(context.Background(), ProviderInput{Type: "openai", BaseURL: srv.URL}); err == nil {
+		t.Fatal("expected redirect to fail")
+	}
+}
+
+func TestListModelsDecisionFallbackUsesConfiguredProvider(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"data":[{"id":"frida-decisions"},{"id":"clef-flash","type":"decisions","api":{"decisions":{}},"recommended_api":"decisions"}]}`))
+	}))
+	defer srv.Close()
+	t.Setenv(EnvNeuralDeepBaseURL, srv.URL)
+	models, err := ListModels(context.Background(), ProviderInput{Type: "neuraldeep", BaseURL: "https://api.neuraldeep.tech/v1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(models) != 2 {
+		t.Fatalf("got %d models, want 2", len(models))
+	}
+	for _, m := range models {
+		want := "systemone"
+		if m.ID == "clef-flash" {
+			want = "decisions"
+		}
+		if m.Decisions == nil || !m.Decisions.Only || !m.Decisions.Enable || m.Decisions.API != want {
+			t.Errorf("%s: decisions = %+v, want %s", m.ID, m.Decisions, want)
+		}
+	}
+}

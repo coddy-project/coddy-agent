@@ -10,6 +10,7 @@ Feature: Each provider reaches its server the way its own proxy setting says
   that needs a proxy and one that must go direct live side by side in one
   config.
 
+  # Login reads both the hub tier and the gateway's decision model catalog.
   Scenario Outline: Every request of a neuraldeep provider follows the provider's setting
     Given the environment names a proxy for every request
     And a "neuraldeep" provider "hub" <setting>
@@ -21,10 +22,10 @@ Feature: Each provider reaches its server the way its own proxy setting says
 
     Examples:
       | setting                 | through the environment | through its own proxy | directly |
-      | without a proxy setting | 11                      | 0                     | 0        |
-      | with proxy "inherit"    | 11                      | 0                     | 0        |
-      | with proxy "none"       | 0                       | 0                     | 11       |
-      | with a proxy of its own | 0                       | 11                    | 0        |
+      | without a proxy setting | 12                      | 0                     | 0        |
+      | with proxy "inherit"    | 12                      | 0                     | 0        |
+      | with proxy "none"       | 0                       | 0                     | 12       |
+      | with a proxy of its own | 0                       | 12                    | 0        |
 
   Scenario Outline: Every request of a codex provider follows the provider's setting
     Given the environment names a proxy for every request
@@ -217,3 +218,19 @@ Feature: Each provider reaches its server the way its own proxy setting says
       | with proxy "inherit"    | 4           | 0   | 0      |
       | with proxy "none"       | 0           | 0   | 4      |
       | with a proxy of its own | 0           | 4   | 0      |
+
+  Scenario Outline: Both decision protocols follow the provider proxy
+    Given the environment names a proxy for every request
+    And an "openai" provider "judge" <setting>
+    When "judge" is asked for both decision protocols
+    Then every answer comes back
+    And the environment's proxy carried <environment> requests
+    And the own proxy of "judge" carried <own> requests
+    And the provider's servers were reached directly <direct> times
+
+    Examples:
+      | setting                 | environment | own | direct |
+      | without a proxy setting | 2           | 0   | 0      |
+      | with proxy "inherit"    | 2           | 0   | 0      |
+      | with proxy "none"       | 0           | 0   | 2      |
+      | with a proxy of its own | 0           | 2   | 0      |

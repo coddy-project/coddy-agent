@@ -692,3 +692,22 @@
     height: 36px;
   }
 }
+
+.settings-decisions-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.settings-decisions-badge {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border-radius: 6px;
+  padding: 2px 6px;
+  background: mix-text(8%);
+  color: mix-text(88%);
+  font-size: 11px;
+}

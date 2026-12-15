@@ -1,7 +1,7 @@
 Feature: Decisions command safety check
   With the check on, a shell command - run_command, or the remote command of
   ssh_run_command - that the operator did not allow explicitly is asked about
-  on the NeuralDeep decisions endpoint before the permission gate decides. A
+  on the selected decisions endpoint before the permission gate decides. A
   safe command runs without a prompt. An unsafe one is asked about, with the
   verdict in the prompt, in every mode. In bypass mode that prompt is one no
   mode and no surface answers by itself, so the operator can still run a
@@ -75,3 +75,14 @@ Feature: Decisions command safety check
     Then the command output is in the session
     And the decisions endpoint was not asked
     And nobody was asked to approve the command
+
+  Scenario: A separate local classifier checks the command without changing the chat model
+    Given a coddy session in agent mode under ask permissions with the decisions check enabled
+    And a decisions endpoint that classifies every command as unsafe
+    And a local provider advertising a System One classifier for command safety
+    And a model that runs the shell command once, then answers
+    When the user asks a question
+    Then only the local classifier received the safety question
+    And nobody was asked to approve the command
+    And the model read the command output in the same turn
+    And the turn ends with the model's answer

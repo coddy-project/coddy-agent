@@ -1,3 +1,7 @@
+import {
+  isDecisionOnly,
+  withoutDecisionsMetadata,
+} from "../settings/decisionsModels";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useT } from "../i18n/I18nProvider";
 import { errorMessage } from "../settings/apiError";
@@ -380,6 +384,13 @@ function ScopedProviderPickerDialog(props: {
         setError(t("onboarding.savedChangesRemain"));
         return;
       }
+      if (
+        catalog.length &&
+        catalog.every((model) => isDecisionOnly(model.decisions))
+      ) {
+        setError(t("onboarding.noChatModels"));
+        return;
+      }
       const deferKimiModel =
         preset.providerType === "kimi" &&
         catalog.length === 0 &&
@@ -412,7 +423,7 @@ function ScopedProviderPickerDialog(props: {
         nextDoc.models = base.models;
         nextDoc.agent = base.agent;
       }
-      const body = JSON.stringify(nextDoc);
+      const body = JSON.stringify(withoutDecisionsMetadata(nextDoc));
       const validation = await fetch("/coddy/config/validate", {
         method: "POST",
         headers: { "Content-Type": "application/json" },

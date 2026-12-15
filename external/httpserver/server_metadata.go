@@ -21,7 +21,7 @@ func metadataResponse(cfg *config.Config, yamlSel string) map[string]string {
 	if cfg == nil {
 		return out
 	}
-	if ent := cfg.FindModelEntry(yamlSel); ent != nil {
+	if ent := cfg.FindChatModel(yamlSel); ent != nil {
 		api := strings.TrimSpace(ent.APIModel())
 		if api != "" {
 			out["api_model"] = api
@@ -69,7 +69,7 @@ func profileModelForImageCheck(cfg *config.Config, st *session.State, raw json.R
 		return "", false
 	}
 	id = strings.TrimSpace(id)
-	if id == "" || cfg == nil || cfg.FindModelEntry(id) == nil {
+	if id == "" || cfg == nil || cfg.FindChatModel(id) == nil {
 		return "", false
 	}
 	return id, true
@@ -128,7 +128,7 @@ func applyProfileSettings(ctx context.Context, mgr *session.Manager, st *session
 		if id == "" {
 			return ErrInvalidMetadataModel
 		}
-		if cfg == nil || cfg.FindModelEntry(id) == nil {
+		if cfg == nil || cfg.FindChatModel(id) == nil {
 			return ErrUnknownMetadataModel
 		}
 		if id != strings.TrimSpace(st.GetSelectedModelID()) {
@@ -145,7 +145,7 @@ func applyProfileSettings(ctx context.Context, mgr *session.Manager, st *session
 			}
 		}
 		level = strings.TrimSpace(level)
-		if level != "" && (cfg == nil || !reasoningLevelOffered(cfg, cfg.FindModelEntry(model), level)) {
+		if level != "" && (cfg == nil || !reasoningLevelOffered(cfg, cfg.FindChatModel(model), level)) {
 			return ErrUnknownReasoningLevel
 		}
 		if level != strings.TrimSpace(st.GetSelectedReasoning()) {
@@ -189,7 +189,7 @@ func applySessionReasoning(cfg *config.Config, st *session.State, level string) 
 	if level == "" {
 		return nil
 	}
-	if cfg == nil || !reasoningLevelOffered(cfg, cfg.FindModelEntry(st.SessionModelID(cfg)), level) {
+	if cfg == nil || !reasoningLevelOffered(cfg, cfg.FindChatModel(st.SessionModelID(cfg)), level) {
 		return ErrUnknownReasoningLevel
 	}
 	return nil
@@ -278,7 +278,7 @@ func configuredModelMultimodal(cfg *config.Config, modelID string) bool {
 	if cfg == nil {
 		return false
 	}
-	entry := cfg.FindModelEntry(modelID)
+	entry := cfg.FindChatModel(modelID)
 	return entry != nil && entry.Multimodal
 }
 
@@ -289,7 +289,7 @@ func applySessionYAMLModel(cfg *config.Config, st *session.State, modelID string
 		st.SetSelectedModelID("")
 		return nil
 	}
-	if cfg == nil || cfg.FindModelEntry(modelID) == nil {
+	if cfg == nil || cfg.FindChatModel(modelID) == nil {
 		return ErrUnknownMetadataModel
 	}
 	st.SetSelectedModelID(modelID)

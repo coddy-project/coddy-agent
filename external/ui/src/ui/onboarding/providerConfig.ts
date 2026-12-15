@@ -1,3 +1,4 @@
+import { isDecisionOnly } from "../settings/decisionsModels";
 import { neuralDeepRegions } from "../settings/neuralDeepRegions";
 import {
   kimiSourceMatches,
@@ -213,6 +214,7 @@ export function startingModelId(
   preset: ProviderPreset,
   catalog: FetchedModel[],
 ): string {
+  catalog = catalog.filter((model) => !isDecisionOnly(model.decisions));
   if (catalog.length === 0) return "";
   const prefix = `${preset.providerName}/`;
   const bare = preset.defaultModel.startsWith(prefix)
@@ -352,6 +354,8 @@ export function buildOnboardingConfig(input: {
   const existingModel = models.find((row) => String(row.model || "") === model);
   if (!existingModel) {
     const modelRow: Record<string, unknown> = { model };
+    if (listed?.decisions)
+      modelRow.decisions = { ...listed.decisions, detected: true };
     const catalog =
       listed?.catalog &&
       (!listed.context_window ||

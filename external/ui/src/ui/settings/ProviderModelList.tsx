@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 
 import { formatTurnTokens } from "../chat/turnProgress";
 import { useT } from "../i18n/I18nProvider";
+import { DecisionsBadge } from "./DecisionsModelField";
 import { IconCheck, IconPlus, IconSync } from "./icons";
 import { SETTINGS_TEXTS, landmarkAnchor } from "./settingsSections";
 import { SpecialRows, useSpecialRowLabel } from "./SettingsSpecialRows";
@@ -84,7 +85,7 @@ export function ProviderModelList(props: {
 }) {
   const { provider, existingModels, onAddModel, onRemoveModel } = props;
   const { t, tp, locale } = useT();
-  const { loading, models, error, fetched, fetchModels } =
+  const { loading, models, error, fetched, fetchModels, listedProvider } =
     useAutoProviderModels(provider);
   const [filter, setFilter] = useState("");
 
@@ -195,7 +196,9 @@ export function ProviderModelList(props: {
           ) {
             onAddModel(...args, undefined, validModel);
           } else {
-            onAddModel(...args);
+            if (validModel?.decisions && listedProvider === provider)
+              onAddModel(...args, undefined, validModel);
+            else onAddModel(...args);
           }
         }}
       >
@@ -271,6 +274,10 @@ export function ProviderModelList(props: {
                   title={modelDisplayName(m)}
                 >
                   <span className="provider-models-item-id">{m.id}</span>
+                  {listedProvider === provider &&
+                  (m.decisions?.enable || m.decisions?.only) ? (
+                    <DecisionsBadge capability={m.decisions} />
+                  ) : null}
                   {contextWindow ? (
                     <span
                       className="provider-models-item-ctx"

@@ -18,6 +18,11 @@ afterEach(() => {
 
 type StubModel = {
   id: string;
+  decisions?: {
+    enable: boolean;
+    api?: "systemone" | "decisions";
+    only?: boolean;
+  };
   kimi_protocol?: string;
   name?: string;
   context_window?: number;
@@ -608,4 +613,30 @@ test("a late Kimi catalog response retains the requested mode and region", async
   });
   fireEvent.click(await screen.findByTestId("provider-model-toggle-m1"));
   expect(add).toHaveBeenCalledWith("kimi/m1", undefined, undefined, undefined);
+});
+
+test("a fetched decisions model is identified and imports its offline capability under the provider alias", async () => {
+  const decisions = { enable: true, api: "decisions", only: true } as const;
+  stubModels([{ id: "vendor/judge", decisions }]);
+  const onAddModel = vi.fn();
+  render(
+    <ProviderModelList
+      provider={{ name: "alias", type: "openai" }}
+      existingModels={[]}
+      onAddModel={onAddModel}
+      onRemoveModel={noop}
+    />,
+  );
+  expect(
+    await screen.findByText("Decisions only · OpenAI Decisions"),
+  ).toBeTruthy();
+  fireEvent.click(toggle("vendor/judge"));
+  expect(onAddModel).toHaveBeenCalledWith(
+    "alias/vendor/judge",
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    { id: "vendor/judge", decisions },
+  );
 });
