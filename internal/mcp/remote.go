@@ -25,10 +25,14 @@ import (
 // HTTP+SSE transport at the same URL, mirroring what Cursor and Claude Code
 // do for url-only entries.
 func NewHTTPClient(ctx context.Context, name, rawURL string, headers map[string]string, log *slog.Logger) (*Client, error) {
+	return newHTTPClient(ctx, name, rawURL, headers, log, http.DefaultClient)
+}
+
+func newHTTPClient(ctx context.Context, name, rawURL string, headers map[string]string, log *slog.Logger, hc *http.Client) (*Client, error) {
 	tr := &streamableHTTPTransport{
 		url:     rawURL,
 		headers: headers,
-		hc:      http.DefaultClient,
+		hc:      hc,
 		msgs:    make(chan []byte, 16),
 		closed:  make(chan struct{}),
 		stopped: make(chan struct{}),
@@ -39,9 +43,14 @@ func NewHTTPClient(ctx context.Context, name, rawURL string, headers map[string]
 	if streamErr == nil {
 		return client, nil
 	}
-	sseClient, sseErr := NewSSEClient(ctx, name, rawURL, headers, log)
+	if errors.Is(streamErr, errOAuthRequest) {
+		return nil, streamErr
+	}
+	sseClient, sseErr := newSSEClient(ctx, name, rawURL, headers, log, hc)
 	if sseErr == nil {
-		log.Info("mcp streamable http failed; connected via legacy SSE", "server", name, "error", streamErr)
+		if log != nil {
+			log.Info("mcp streamable http failed; connected via legacy SSE", "server", name, "error", streamErr)
+		}
 		return sseClient, nil
 	}
 	return nil, fmt.Errorf("streamable http: %v; sse fallback: %w", streamErr, sseErr)
@@ -51,7 +60,11 @@ func NewHTTPClient(ctx context.Context, name, rawURL string, headers map[string]
 // url announces the POST endpoint in its first event and then carries every
 // server->client JSON-RPC message.
 func NewSSEClient(ctx context.Context, name, rawURL string, headers map[string]string, log *slog.Logger) (*Client, error) {
-	tr, err := newSSETransport(ctx, name, rawURL, headers)
+	return newSSEClient(ctx, name, rawURL, headers, log, http.DefaultClient)
+}
+
+func newSSEClient(ctx context.Context, name, rawURL string, headers map[string]string, log *slog.Logger, hc *http.Client) (*Client, error) {
+	tr, err := newSSETransport(ctx, name, rawURL, headers, hc)
 	if err != nil {
 		return nil, err
 	}
@@ -318,7 +331,7 @@ type sseTransport struct {
 	readErr error
 }
 
-func newSSETransport(ctx context.Context, name, rawURL string, headers map[string]string) (*sseTransport, error) {
+func newSSETransport(ctx context.Context, name, rawURL string, headers map[string]string, hc *http.Client) (*sseTransport, error) {
 	// The event stream must outlive the connect ctx: it carries every later
 	// response, so it gets its own lifetime, cancelled by Close. The connect
 	// phase (GET headers + endpoint event), however, must honor the caller's
@@ -337,7 +350,7 @@ func newSSETransport(ctx context.Context, name, rawURL string, headers map[strin
 	for k, v := range headers {
 		req.Header.Set(k, v)
 	}
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := hc.Do(req)
 	if err != nil {
 		cancel()
 		return nil, fmt.Errorf("mcp %s: sse connect: %w", name, err)
@@ -352,7 +365,7 @@ func newSSETransport(ctx context.Context, name, rawURL string, headers map[strin
 
 	t := &sseTransport{
 		headers: headers,
-		hc:      http.DefaultClient,
+		hc:      hc,
 		msgs:    make(chan []byte, 16),
 		stream:  streamCtx,
 		cancel:  cancel,
