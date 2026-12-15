@@ -1,0 +1,854 @@
+// The Dashboard screen: the provider strip, the five columns of session
+// cards and the new-chat dialog. Every colour is a theme token (or mix-text),
+// so all themes read the same structure with their own palette.
+
+@use "../abstracts" as *;
+
+.dashboard-view {
+  /* A page of its own, not a window over the chat: it fills the content area
+     the rail leaves, flush, on the app's own background - no floating sheet,
+     no dimming backdrop, nothing to click beside it. */
+  position: absolute;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  color: var(--text);
+}
+
+/* The board takes the focus when a selection is cleared (the card or the bar
+   button the reader was on goes away): it is a landing place, not a control,
+   so it draws no ring of its own. */
+.dashboard-view:focus,
+.dashboard-view:focus-visible {
+  outline: none;
+}
+
+/* The shared close control is a dark chip. On this sheet it takes the
+   theme's own text, so a light theme does not keep a dark button. */
+.dashboard-view .sessions-close,
+.dashboard-dialog .sessions-close {
+  background: color-mix(in srgb, var(--text) 8%, transparent);
+  color: var(--text);
+  border-color: mix-text(14%);
+}
+
+.dashboard-view .sessions-close:hover,
+.dashboard-view .sessions-close:focus-visible,
+.dashboard-dialog .sessions-close:hover,
+.dashboard-dialog .sessions-close:focus-visible {
+  background: color-mix(in srgb, var(--text) 14%, transparent);
+  border-color: mix-text(22%);
+  color: var(--text);
+}
+
+/* ---------------------------------------------------------------------------
+   The head: title and subtitle on the left, the active count, New chat and
+   the close control on the right.
+   --------------------------------------------------------------------------- */
+
+.dashboard-head {
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  padding-top: 8px;
+  padding-bottom: 8px;
+  min-height: 0;
+}
+
+.dashboard-head-titles {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.dashboard-title {
+  margin: 0;
+  font-size: 15px;
+  letter-spacing: 0.04em;
+}
+
+.dashboard-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+/* The question mark beside the title: a guide, quiet until it is asked. */
+.dashboard-help-btn {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid mix-text(14%);
+  border-radius: 999px;
+  background: var(--coddy-surface-muted);
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.dashboard-help-btn:hover {
+  color: var(--text);
+  background: var(--coddy-surface-raised);
+  border-color: mix-text(24%);
+}
+
+.dashboard-help-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.dashboard-subtitle {
+  margin: 0;
+  font-size: 11px;
+  font-weight: 400;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--muted);
+}
+
+.dashboard-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.dashboard-active {
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--text);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  text-transform: none;
+  white-space: nowrap;
+}
+
+.dashboard-new-chat {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+/* ---------------------------------------------------------------------------
+   The body: the strip over the board. The body itself does not scroll; each
+   column list does, so the title and the strip stay put.
+   --------------------------------------------------------------------------- */
+
+.dashboard-body {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  padding: 12px 28px 28px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+/* ---------------------------------------------------------------------------
+   The provider strip: read only by its button, so nothing moves on its own.
+   --------------------------------------------------------------------------- */
+
+.dashboard-providers {
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  /* Many quota windows must not squeeze the session columns away: the strip
+     keeps its own bounded height and scrolls its data instead. */
+  max-height: clamp(96px, 28vh, 240px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  border: 1px solid mix-text(8%);
+  border-radius: var(--radius);
+  background: var(--coddy-surface-subtle);
+}
+
+.dashboard-providers-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.dashboard-providers-title {
+  margin: 0;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: mix-text(72%);
+}
+
+.dashboard-refresh {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid mix-text(12%);
+  background: var(--coddy-surface-muted);
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.dashboard-refresh:hover:not(:disabled) {
+  background: var(--coddy-surface-raised);
+}
+
+.dashboard-refresh:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.dashboard-refresh:focus-visible,
+.dashboard-new-chat:focus-visible,
+.dashboard-card-hit:focus-visible,
+.dashboard-provider-open:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.dashboard-providers-note {
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.dashboard-providers-note.is-error {
+  color: var(--coddy-danger);
+}
+
+.dashboard-provider-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.dashboard-provider {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  flex: 1 1 170px;
+  max-width: 280px;
+  min-width: 140px;
+  padding: 8px 10px;
+  border: 1px solid mix-text(7%);
+  border-radius: 10px;
+  background: var(--coddy-surface-muted);
+}
+
+.dashboard-provider-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+}
+
+.dashboard-provider-name {
+  font-size: 12px;
+  font-weight: 650;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dashboard-provider-pct {
+  flex: none;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
+
+.dashboard-provider-badge {
+  flex: none;
+  font-size: 10.5px;
+  color: var(--muted);
+}
+
+.dashboard-provider-badge.is-warn {
+  color: var(--coddy-danger);
+}
+
+.dashboard-provider-meter {
+  display: block;
+  height: 4px;
+  border-radius: 999px;
+  background: mix-text(10%);
+  overflow: hidden;
+}
+
+.dashboard-provider-fill {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+}
+
+.dashboard-provider-meter.is-warn .dashboard-provider-fill {
+  background: var(--coddy-danger);
+}
+
+/* One line a window: its label, the percent, the meter and the numbers. A
+   provider reports as many as it has, so the card grows downwards. */
+.dashboard-provider-windows {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.dashboard-provider-window {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.dashboard-provider-window-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.dashboard-provider-window-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dashboard-provider-numbers {
+  font-size: 10.5px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* ---------------------------------------------------------------------------
+   The board: five columns, each one a status, the count in its head.
+   --------------------------------------------------------------------------- */
+
+.dashboard-columns {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: grid;
+  /* One row at every width. A column is at least 240px; when five of them do
+     not fit, the row scrolls sideways instead of stacking. */
+  grid-template-columns: repeat(5, minmax(240px, 1fr));
+  grid-template-rows: minmax(0, 1fr);
+  gap: 12px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+}
+
+.dashboard-column {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  padding: 10px;
+  border: 1px solid mix-text(7%);
+  border-radius: var(--radius);
+  background: var(--coddy-surface-subtle);
+}
+
+.dashboard-column-head {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.dashboard-column-count {
+  min-width: 20px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: mix-text(8%);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+.dashboard-column-note {
+  flex-shrink: 0;
+  margin: -4px 0 0;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.dashboard-column-list {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
+
+.dashboard-column-empty {
+  margin: 0;
+  padding: 8px 2px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+/* The status of a row and of a column: an icon and a word, never the colour
+   alone, the tone only reinforcing them. */
+.dashboard-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--dashboard-tone, var(--muted));
+}
+
+.dashboard-status.is-working {
+  --dashboard-tone: var(--accent);
+}
+
+.dashboard-status.is-background {
+  --dashboard-tone: color-mix(in srgb, var(--accent) 55%, var(--muted));
+}
+
+.dashboard-status.is-waiting {
+  --dashboard-tone: var(--coddy-link-action);
+}
+
+.dashboard-status.is-error {
+  --dashboard-tone: var(--coddy-danger);
+}
+
+.dashboard-status.is-idle {
+  --dashboard-tone: var(--muted);
+}
+
+/* ---------------------------------------------------------------------------
+   A session card: the whole card is one button to its chat.
+   --------------------------------------------------------------------------- */
+
+.dashboard-card {
+  position: relative;
+  border: 1px solid mix-text(8%);
+  border-radius: 12px;
+  background: var(--coddy-surface-raised);
+}
+
+/* The quote's left bar, in the theme's accent rather than the dark theme's
+   lavender, so an unread card keeps that edge in every scheme. */
+.dashboard-card.is-unread {
+  border-left: 3px solid color-mix(in srgb, var(--accent) 55%, transparent);
+}
+
+.dashboard-card.is-selected {
+  border-color: color-mix(in srgb, var(--accent) 60%, transparent);
+  background: color-mix(in srgb, var(--accent) 8%, var(--coddy-surface-raised));
+}
+
+.dashboard-card-hit {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+  padding: 10px;
+  border: 0;
+  border-radius: inherit;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.dashboard-card-hit:hover {
+  background: var(--coddy-surface-muted);
+}
+
+.dashboard-card-title-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 5px;
+  min-width: 0;
+}
+
+.dashboard-card-title-row .dashboard-card-title {
+  flex: 1;
+  min-width: 0;
+}
+
+/* Inline with the first line of the title: the mark takes no line of its own. */
+.dashboard-card-pin {
+  display: inline-flex;
+  flex: none;
+  margin-top: 2px;
+  color: var(--muted);
+}
+
+/* The rename field wears this same line box. A native input is a single line
+   of a different height, and on a phone the text-field rule would enlarge it. */
+.dashboard-card-title,
+.dashboard-card-title-input {
+  font-size: 13px;
+  font-weight: 550;
+  line-height: 1.3;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow-wrap: anywhere;
+}
+
+.dashboard-card.is-unread .dashboard-card-title,
+.dashboard-card.is-unread .dashboard-card-title-input {
+  font-weight: 700;
+}
+
+/* The title stays in flow while it is edited, only hidden, and the field is
+   that same line laid over the box. No border, padding or underline: those
+   change the height the card shows. */
+.dashboard-card-title.is-editing {
+  visibility: hidden;
+}
+
+.dashboard-card-title-input {
+  position: absolute;
+  z-index: 2;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: inherit;
+  outline: none;
+  box-shadow: none;
+  caret-color: var(--text);
+  cursor: text;
+}
+
+.dashboard-card-title-input:focus,
+.dashboard-card-title-input:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+
+.dashboard-card-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.dashboard-card-icon {
+  flex: none;
+  display: block;
+}
+
+.dashboard-card-model {
+  font-family: $coddy-mono-ui;
+  color: mix-text(72%);
+}
+
+.dashboard-card-repo {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.dashboard-card-repo-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dashboard-card-times {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.dashboard-card-time {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.dashboard-card-tasks {
+  font-variant-numeric: tabular-nums;
+}
+
+.dashboard-badge .bgtask-dot {
+  width: 7px;
+  height: 7px;
+}
+
+.dashboard-card-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.dashboard-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid mix-text(10%);
+  background: var(--coddy-surface-muted);
+  font-size: 10.5px;
+  color: mix-text(78%);
+  white-space: nowrap;
+}
+
+/* ---------------------------------------------------------------------------
+   States: loading, the error note over the last answer, and the screen of a
+   switched-off dashboard.
+   --------------------------------------------------------------------------- */
+
+.dashboard-loading {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 28px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.dashboard-error {
+  flex-shrink: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 8px 12px;
+  border: 1px solid color-mix(in srgb, var(--coddy-danger) 45%, transparent);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--coddy-danger) 10%, transparent);
+  font-size: 12px;
+  color: var(--text);
+}
+
+.dashboard-error-note {
+  color: var(--muted);
+}
+
+.dashboard-disabled {
+  max-width: 460px;
+  margin: 8vh auto 0;
+  padding: 18px;
+  border: 1px solid mix-text(8%);
+  border-radius: var(--radius);
+  background: var(--coddy-surface-subtle);
+  text-align: center;
+}
+
+.dashboard-disabled h3 {
+  margin: 0 0 6px;
+  font-size: 15px;
+}
+
+.dashboard-disabled p {
+  margin: 0 0 12px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+/* ---------------------------------------------------------------------------
+   The new-chat dialog: the start screen's composer in a panel.
+   --------------------------------------------------------------------------- */
+
+.dashboard-dialog-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: 8vh 16px 16px;
+  overflow: auto;
+  background: var(--coddy-overlay-scrim-bg);
+}
+
+.dashboard-dialog {
+  width: min(760px, 100%);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  border: 1px solid var(--coddy-glass-panel-border);
+  border-radius: var(--coddy-glass-panel-radius);
+  background: var(--sidebar);
+  box-shadow: var(--shadow);
+}
+
+.dashboard-dialog:focus {
+  outline: none;
+}
+
+.dashboard-dialog-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.dashboard-dialog-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: mix-text(72%);
+}
+
+/* ---------------------------------------------------------------------------
+   The selection bar: what a batch of picked cards is about to do.
+   --------------------------------------------------------------------------- */
+
+.dashboard-selection {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 16px;
+  border-top: 1px solid mix-text(10%);
+  background: var(--coddy-surface-raised);
+}
+
+.dashboard-selection-count {
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: mix-text(80%);
+}
+
+.dashboard-selection-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.dashboard-selection-btn {
+  display: inline-flex;
+  align-items: center;
+  height: 28px;
+  padding: 0 12px;
+  border: 1px solid mix-text(14%);
+  border-radius: 8px;
+  background: var(--coddy-surface-muted);
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background 0.15s ease,
+    border-color 0.15s ease;
+}
+
+.dashboard-selection-btn:hover {
+  border-color: mix-text(24%);
+  background: mix-text(6%);
+}
+
+.dashboard-selection-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* The irreversible one, in the colour that says so. */
+.dashboard-selection-btn.is-danger {
+  color: var(--coddy-danger, #f87171);
+  border-color: color-mix(in srgb, #f87171 35%, transparent);
+}
+
+.dashboard-selection-btn.is-danger:hover {
+  border-color: color-mix(in srgb, #f87171 55%, transparent);
+  background: color-mix(in srgb, #f87171 14%, transparent);
+}
+
+/* ---------------------------------------------------------------------------
+   Widths: the columns stay in one row and scroll sideways when they do not
+   fit. On a phone the dialog takes the width the screen has.
+   --------------------------------------------------------------------------- */
+
+@media (max-width: 1199px) {
+  /* Below the top bar of the stacked shell, which floats over the page. */
+  .dashboard-view {
+    z-index: 70;
+    top: var(--coddy-mobile-top-inset);
+  }
+}
+
+@media (max-width: 599px) {
+  .dashboard-body {
+    padding: 10px 14px 20px;
+  }
+
+  .dashboard-provider {
+    max-width: none;
+  }
+
+  .dashboard-dialog-backdrop {
+    padding: 12px;
+  }
+
+  .dashboard-active {
+    display: none;
+  }
+}

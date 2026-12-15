@@ -419,11 +419,11 @@ describe("NavRail on a relay", () => {
   });
 });
 
-// On a phone and a tablet the top bar is a fixed row: History, the Scheduler,
-// the environment and, on a relay, the swarm, then the More button that holds
-// everything else (navOverflow.ts). jsdom does no layout and nothing is
-// measured any more, so the stacked shell alone is stubbed through matchMedia.
-// The order the row paints in is held by navBarOrderCss.test.ts.
+// On a phone and a tablet the top bar is a fixed row: Dashboard, History, the
+// Scheduler, the environment and, on a relay, the swarm, then the More button
+// that holds everything else (navOverflow.ts). jsdom does no layout and
+// nothing is measured any more, so the stacked shell alone is stubbed through
+// matchMedia. The order the row paints in is held by navBarOrderCss.test.ts.
 describe("NavRail on a phone: the More menu", () => {
   const base = {
     onNewChat: () => {},
@@ -494,6 +494,25 @@ describe("NavRail on a phone: the More menu", () => {
     expect(screen.queryByTestId("nav-docs")).toBeNull();
     expect(screen.queryByTestId("nav-settings")).toBeNull();
     expect(screen.queryByTestId("nav-sign-out")).toBeNull();
+  });
+
+  it("keeps the dashboard in the bar, next to history", async () => {
+    stubStacked(true);
+    render(
+      <ExtensionsProvider>
+        <NavRail {...base} onOpenDashboard={() => {}} />
+      </ExtensionsProvider>,
+    );
+    await screen.findByTestId("nav-dashboard");
+    expect(barIds()).toEqual([
+      "nav-history",
+      "nav-scheduler",
+      "nav-dashboard",
+      "nav-environment",
+      "nav-more",
+    ]);
+    fireEvent.click(screen.getByTestId("nav-more"));
+    expect(screen.queryByTestId("nav-more-dashboard")).toBeNull();
   });
 
   it("adds the swarm to the bar on a relay, beside the environment", () => {

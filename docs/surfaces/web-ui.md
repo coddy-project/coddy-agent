@@ -555,7 +555,7 @@ Closing a screen with Escape
 - Session id is generated client side only after the first message is sent from a new chat.
 - Session id is persisted in the URL fragment.
   - Recommended format `#/s/<sessionId>`
-- The browser tab shows **chat title · project**. It uses the same title as the chat header, including when you open an archived chat from a direct link. For a Git project, the tab names the main checkout even when the chat runs in a linked worktree. Outside Git, it uses the workspace folder name.
+- The browser tab shows **chat title · project**. On the dashboard it shows the board's card counts instead, one number per column in the board's order (**1/2/3/4/5** for five columns), and **Dashboard** alone until the board has an answer; leaving the board restores the chat title. It uses the same title as the chat header, including when you open an archived chat from a direct link. For a Git project, the tab names the main checkout even when the chat runs in a linked worktree. Outside Git, it uses the workspace folder name.
   ![The browser tab shows chat title and project.](../assets/web-ui/browser-tab-session-title-dark-1280.png)
   *The browser tab shows chat title · project.*
 - Unsent composer text may be kept as a client-only draft session.
@@ -801,6 +801,23 @@ Session delete UX
 - If the deleted session is **not** the one currently shown in the main chat, remove it from the list (and refresh from the server) and **keep the History drawer open**. Do not change the URL or clear the transcript for the session that stayed on screen.
 - If the deleted session **is** the one currently shown, navigate to **new chat** (empty start screen, session hash cleared), **close** the History drawer, and clear composer-related state as for a normal home transition.
 - Deleting more than one conversation at a time, and reading what each one cost, is **Settings -> Sessions** (below). History stays the place to *open* a session.
+
+## Session dashboard
+
+`#/dashboard` opens the dashboard of the rail: every session of the server the page talks to, in five columns - **Working**, **Background**, **Waiting for you**, **Failed** and **Finished** - with the usage of the configured providers above them.
+
+- A session is **Waiting for you** when a permission or question prompt holds it, **Working** while its own turn runs, **Background** when that turn is idle and a background task it started is still in flight, **Failed** when its latest outcome failed and nothing runs there now, and **Finished** otherwise. A prompt wins over the turn it keeps open, so a session blocked on you is never shown as working. A running turn stays in **Working** even when background tasks also run.
+- The **Finished** column keeps the sessions finished within `dashboard.idle_window_hours` (24 hours by default). An unread finished session draws the quote's left bar in the theme accent, 3px of `color-mix(in srgb, var(--accent) 55%, transparent)`, and the card's name says unread. There is no unread dot. A pinned session leads its column, whatever its age, in every column.
+- A card opens its chat, including the chat the board was opened from, so returning to the board and choosing that same card opens the chat again. The card shows a pin left of its title when the chat is pinned, the model, the project folder, the progress of its todo checklist while that list still has an open item, how long the session's own turns have run and when it last changed. Work time is a stopwatch and a duration; the last change is a clock and a relative time, and each names itself in its tooltip. Background tasks, when the session has any, are the same count as the session header: a dot and running / total. A right click renames it, pins it, deletes it or archives it. A card whose own turn is running also offers **Stop**, which ends that turn the same way the composer's Stop does. Rename lays the title's own line over itself, so one line and two lines keep the same height and the same wrap; Enter saves a new title, and Escape or leaving the field discards the edit. Delete and archive each ask first. Deleting the chat open under the board stays on `#/dashboard`.
+- Hold ctrl (cmd on a Mac) and click a card to pick it or unpick it without opening the chat; a batch action works on everything you pick. Once something is picked, shift and a click selects every card between the last one you picked and this one, in the order the board draws them. While anything is selected, a bar at the foot of the board says how many and offers **Archive**, **Delete** and **Cancel**: archive and delete ask once and then act on all of them. Escape clears the selection first; the next Escape closes the board.
+- The question mark beside the **Dashboard** title opens the [Session dashboard](dashboard.md) page of the documentation: what each column holds, what a card's right-click menu does, and how ctrl and shift pick a batch.
+- The five columns stay in one row. When they do not fit, the board scrolls sideways, on a phone and a tablet as well as on a desktop.
+- On a phone or a tablet the dashboard is a button of the top bar, immediately before History.
+- The provider strip reads nothing until you press refresh: each node has its own accounts, and the call reaches the providers.
+- **Create chat** opens the ordinary new-chat composer in a dialog; it is the same form as the start screen. Sending starts the chat and stays on the board. The new card is read as soon as the server takes the send, and once more a moment later if that read did not have it yet.
+- Each column scrolls its own cards, so the title, the provider strip and the column headings stay in place.
+- The screen also refreshes every 10 seconds while the tab is visible.
+- `dashboard.enable: false` hides the rail item; the screen then only offers to turn it back on in Settings.
 
 ## Settings: session management
 

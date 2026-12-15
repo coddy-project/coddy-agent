@@ -1220,6 +1220,28 @@
         }
       }
     },
+    "dashboard": {
+      "type": "object",
+      "title": "Session dashboard",
+      "description": "The session dashboard of the web UI: sessions grouped by what they are doing now.",
+      "additionalProperties": false,
+      "properties": {
+        "enable": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Show the Dashboard screen in the web UI. The HTTP endpoint answers either way."
+        },
+        "idle_window_hours": {
+          "type": "integer",
+          "description": "How long a finished session stays in the done column. 0 means the default of 24 hours. At most 8760 hours (one year).",
+          "default": 24,
+          "minimum": 0,
+          "maximum": 8760
+        }
+      }
+    },
     "compaction": {
       "type": "object",
       "title": "Context compaction",

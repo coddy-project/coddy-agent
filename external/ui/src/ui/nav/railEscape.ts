@@ -44,6 +44,7 @@ export type RailScreens = Record<RailScreenId, RailScreen>;
  */
 const RAIL_SCREEN_DEPTH: Record<RailScreenId, number> = {
   statistics: -1,
+  dashboard: -1,
   docs: 0,
   settings: 1,
   swarm: 2,

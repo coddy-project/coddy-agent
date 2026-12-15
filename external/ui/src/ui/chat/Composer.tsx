@@ -419,7 +419,10 @@ const MENTION_CHECK_DELAY_MS = 150;
 type PickerFloatRect = {
   left: number;
   width: number;
-  bottom: number;
+  /** Distance from the viewport bottom, when the picker opens upward. */
+  bottom?: number;
+  /** Distance from the viewport top, when the picker opens downward. */
+  top?: number;
   maxH: number;
 };
 
@@ -611,6 +614,18 @@ export function Composer(props: {
    * next to the session header, so a new chat lists what its folder holds.
    */
   workspacePath?: string;
+  /**
+   * Extra class on the portaled pickers (the slash and mention menus and the
+   * sheet backdrop). A host that draws them inside a higher stacking layer,
+   * such as the dashboard's new-chat dialog, raises them with it.
+   */
+  pickerLayerClassName?: string;
+  /**
+   * Open the portaled pickers below the field instead of above it. A host
+   * that puts the composer near the top of its own panel, such as the
+   * dashboard's new-chat dialog, asks for this.
+   */
+  pickerOpensDown?: boolean;
   worktreePref?: boolean;
   /** The workspace is chosen once: locked as soon as the conversation starts. */
   workspaceLocked?: boolean;
@@ -1366,14 +1381,26 @@ export function Composer(props: {
       // Expanded, the picker keeps inside the field it opens in.
       fieldExpanded ? Math.max(0, Math.round(r.height - 24)) : Infinity,
     );
-    setPickerFloatRect({
-      left: r.left,
-      width: r.width,
-      // Expanded, the field reaches the header: the picker opens at its foot.
-      bottom: window.innerHeight - (fieldExpanded ? r.bottom : r.top) + 8,
-      maxH,
-    });
-  }, [pickerOpen, pickerUseSheet, fieldExpanded]);
+    setPickerFloatRect(
+      props.pickerOpensDown
+        ? {
+            left: r.left,
+            width: r.width,
+            top: r.bottom + 8,
+            maxH: Math.min(
+              maxH,
+              Math.max(0, window.innerHeight - r.bottom - 16),
+            ),
+          }
+        : {
+            left: r.left,
+            width: r.width,
+            // Expanded, the field reaches the header: the picker opens at its foot.
+            bottom: window.innerHeight - (fieldExpanded ? r.bottom : r.top) + 8,
+            maxH,
+          },
+    );
+  }, [pickerOpen, pickerUseSheet, fieldExpanded, props.pickerOpensDown]);
 
   useLayoutEffect(() => {
     if (!pickerOpen) {
@@ -4827,7 +4854,13 @@ export function Composer(props: {
               <>
                 <button
                   type="button"
-                  className="slash-sheet-backdrop slash-sheet-backdrop--clear"
+                  className={[
+                    "slash-sheet-backdrop",
+                    "slash-sheet-backdrop--clear",
+                    props.pickerLayerClassName ?? "",
+                  ]
+                    .filter(Boolean)
+                    .join(" ")}
                   aria-label={t("composer.closePicker")}
                   tabIndex={-1}
                   onMouseDown={(e) => {
@@ -4839,6 +4872,7 @@ export function Composer(props: {
                   className={[
                     "slash-menu slash-menu--sheet",
                     !props.isEmpty ? "slash-menu--above-composer" : "",
+                    props.pickerLayerClassName ?? "",
                   ]
                     .filter(Boolean)
                     .join(" ")}
@@ -4864,14 +4898,21 @@ export function Composer(props: {
               </>
             ) : pickerFloatRect ? (
               <div
-                className="slash-menu slash-menu--portal"
+                className={[
+                  "slash-menu slash-menu--portal",
+                  props.pickerLayerClassName ?? "",
+                ]
+                  .filter(Boolean)
+                  .join(" ")}
                 data-testid={pickerTestId}
                 role={pickerRole}
                 aria-label={pickerAriaLabel}
                 style={{
                   left: pickerFloatRect.left,
                   width: pickerFloatRect.width,
-                  bottom: pickerFloatRect.bottom,
+                  ...(pickerFloatRect.top !== undefined
+                    ? { top: pickerFloatRect.top }
+                    : { bottom: pickerFloatRect.bottom }),
                 }}
               >
                 {pickerChrome}

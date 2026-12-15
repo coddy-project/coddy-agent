@@ -172,6 +172,17 @@ import type { WorkspaceGroup } from "./chat/workspaceGroup";
 import { setHostShell } from "./chat/hostShell";
 import { NavRail } from "./nav/NavRail";
 const StatisticsView = lazy(() => import("./statistics/StatisticsView"));
+const DashboardView = lazy(() => import("./dashboard/DashboardView"));
+import { refreshDashboardConfig, useDashboardConfig } from "./dashboard/config";
+import type {
+  DashboardCreatedSession,
+  NewChatComposer,
+} from "./dashboard/types";
+import {
+  useNewChatDialogState,
+  type NewChatDeps,
+  type NewChatStart,
+} from "./dashboard/newChatDialogState";
 import {
   phoneMaxWidthMediaQuery,
   shellStackMaxWidthMediaQuery,
@@ -322,6 +333,7 @@ import {
   stripHistorySidebarFromHash,
   appNavHrefSwarm,
   appNavHrefDocs,
+  appNavHrefDashboard,
   setDocsHash,
 } from "./scheduler/hashRoute";
 import { DocsView } from "./docs/DocsView";
@@ -678,6 +690,10 @@ export function App() {
   // The files attached in the composer. Held here, not in the composer, so a
   // send the server never took can put them back next to the text.
   const [composerFiles, setComposerFiles] = useState<File[]>([]);
+  // The new-chat dialog over the dashboard keeps its own text and attachments,
+  // so editing or sending there never touches the chat underneath the board.
+  const [dashboardDraft, setDashboardDraft] = useState("");
+  const [dashboardFiles, setDashboardFiles] = useState<File[]>([]);
   // Workspace context chips: folder / git branch / worktree state per session.
   const [workspaceSnapshot, setWorkspaceSnapshot] = useState<{
     sid: string;
@@ -1498,6 +1514,15 @@ export function App() {
     initialRoute.branch === "statistics",
   );
   const statisticsReturnHashRef = useRef("");
+  const [dashboardRoute, setDashboardRoute] = useState(
+    () => initialRoute.branch === "dashboard",
+  );
+  const dashboardReturnHashRef = useRef("");
+  const dashboardConfig = useDashboardConfig();
+  // A chat the dashboard dialog started, once the server has taken the send.
+  // The board reads it at once instead of waiting for the next poll.
+  const [dashboardCreated, setDashboardCreated] =
+    useState<DashboardCreatedSession | null>(null);
   const [swarmRoute, setSwarmRoute] = useState(
     () => initialRoute.branch === "swarm",
   );
@@ -2269,9 +2294,13 @@ export function App() {
     (!sessionId ? pathBasename(pendingWorkspacePath) : "") ||
     pathBasename(currentSessionRow?.cwd || "");
   useLayoutEffect(() => {
-    document.title = project
-      ? `${currentTitle} · ${project}`
-      : namedTitle || "Coddy Agent";
+    // The board names the tab itself (DashboardView). Writing the chat title
+    // here would leave the previous page's name in the tab.
+    if (!dashboardRoute) {
+      document.title = project
+        ? `${currentTitle} · ${project}`
+        : namedTitle || "Coddy Agent";
+    }
     document.documentElement.dataset.coddyDesktopSession = sessionId;
     document.documentElement.dataset.coddyDesktopTitle = namedTitle
       ? childHeaderTitle !== undefined
@@ -2281,6 +2310,7 @@ export function App() {
         : currentTitle
       : "";
   }, [
+    dashboardRoute,
     currentTitle,
     namedTitle,
     project,
@@ -2751,70 +2781,86 @@ export function App() {
     setWorkspaceSnapshot({ sid, homePath: sid ? "" : ctx.path, ctx });
   }
 
-  async function switchWorkspace(payload: {
+  /**
+   * A folder or a branch picked for a chat that does not exist yet: the choice
+   * is parked for the first send and its context is previewed. The dashboard's
+   * new-chat dialog calls this even while a conversation is open underneath,
+   * because the chat it starts is a new one - routing the pick through
+   * switchWorkspace would move the open conversation's folder instead.
+   */
+  async function applyNewChatWorkspace(payload: {
     path?: string;
     branch?: string;
     worktree?: boolean;
   }) {
     workspacePickRef.current += 1;
+    // Remember the choice and preview the target context. A folder picked is
+    // this browser's for the next start screen too.
+    const manualWorkspace =
+      payload.path !== undefined || payload.branch !== undefined;
+    if (manualWorkspace) {
+      desktopFolderPickRef.current += 1;
+      desktopWorkspaceWaitRef.current?.finish();
+    }
+    if (payload.path) {
+      const path = payload.path;
+      setPendingGroup((previous) =>
+        previous?.path === path ? previous : null,
+      );
+      homeLookupRef.current = null;
+      writeLastWorkspaceDir(payload.path);
+    }
+    setPendingWorkspace(
+      payload.path
+        ? payload
+        : { ...(pendingWorkspaceRef.current || {}), ...payload },
+      manualWorkspace,
+    );
+    if (payload.path) {
+      const gen = ++workspaceCtxGenRef.current;
+      try {
+        const res = await fetch(
+          "/coddy/workspace/context?path=" + encodeURIComponent(payload.path),
+        );
+        if (res.ok) {
+          const ctx = (await res.json()) as WorkspaceContext;
+          if (gen === workspaceCtxGenRef.current) {
+            if (isAppEnvironment()) reconcileWorkspaceRecents(ctx);
+            setWorkspaceSnapshot({ sid: "", homePath: payload.path, ctx });
+          }
+        }
+      } catch {
+        // ignore
+      }
+    } else if (payload.branch) {
+      workspaceCtxGenRef.current += 1;
+      const nextBranch = payload.branch;
+      setWorkspaceSnapshot((prev) =>
+        prev
+          ? {
+              ...prev,
+              ctx: {
+                ...prev.ctx,
+                branch: nextBranch,
+                is_worktree: Boolean(payload.worktree),
+              },
+            }
+          : prev,
+      );
+    }
+  }
+
+  async function switchWorkspace(payload: {
+    path?: string;
+    branch?: string;
+    worktree?: boolean;
+  }) {
     const sid = sessionId.trim();
     if (!sid) {
-      // No session yet: remember the choice and preview the target context.
-      // A folder picked is this browser's for the next start screen too.
-      const manualWorkspace =
-        payload.path !== undefined || payload.branch !== undefined;
-      if (manualWorkspace) {
-        desktopFolderPickRef.current += 1;
-        desktopWorkspaceWaitRef.current?.finish();
-      }
-      if (payload.path) {
-        const path = payload.path;
-        setPendingGroup((previous) =>
-          previous?.path === path ? previous : null,
-        );
-        homeLookupRef.current = null;
-        writeLastWorkspaceDir(payload.path);
-      }
-      setPendingWorkspace(
-        payload.path
-          ? payload
-          : { ...(pendingWorkspaceRef.current || {}), ...payload },
-        manualWorkspace,
-      );
-      if (payload.path) {
-        const gen = ++workspaceCtxGenRef.current;
-        try {
-          const res = await fetch(
-            "/coddy/workspace/context?path=" + encodeURIComponent(payload.path),
-          );
-          if (res.ok) {
-            const ctx = (await res.json()) as WorkspaceContext;
-            if (gen === workspaceCtxGenRef.current) {
-              if (isAppEnvironment()) reconcileWorkspaceRecents(ctx);
-              setWorkspaceSnapshot({ sid, homePath: payload.path, ctx });
-            }
-          }
-        } catch {
-          // ignore
-        }
-      } else if (payload.branch) {
-        workspaceCtxGenRef.current += 1;
-        const nextBranch = payload.branch;
-        setWorkspaceSnapshot((prev) =>
-          prev
-            ? {
-                ...prev,
-                ctx: {
-                  ...prev.ctx,
-                  branch: nextBranch,
-                  is_worktree: Boolean(payload.worktree),
-                },
-              }
-            : prev,
-        );
-      }
+      await applyNewChatWorkspace(payload);
       return;
     }
+    workspacePickRef.current += 1;
     try {
       const res = await fetch(
         `/coddy/sessions/${encodeURIComponent(sid)}/workspace`,
@@ -3082,11 +3128,27 @@ export function App() {
   const applyLocationHash = useCallback(() => {
     const p = parseAppHash();
     setStatisticsRoute(p.branch === "statistics");
+    setDashboardRoute(p.branch === "dashboard");
     // The Files and the edits windows have addresses of their own; any other
     // one puts them away.
     if (!(p.branch === "session" && p.filesOpen)) setFilesOpen(false);
     if (!(p.branch === "session" && p.editsOpen)) setChangesViewerOpen(false);
     if (p.branch === "statistics") {
+      setDocsRoute(null);
+      setSwarmRoute(false);
+      setSettingsRoute(false);
+      setSchedulerOpen(false);
+      setSchedulerEditor(null);
+      setSessionsOpen(false);
+      if (isStackedShell()) setTasksOpen(false);
+      return;
+    }
+    if (p.branch === "dashboard") {
+      // The board is a page of its own: what it shows is its own list and its
+      // own new-chat dialog, and the conversation it opened over stays exactly
+      // as it was underneath - not switched, not cleared, not PATCHed - so
+      // closing the board goes back to it. The dialog never reads this
+      // session's selectors; it carries its own new-chat state.
       setDocsRoute(null);
       setSwarmRoute(false);
       setSettingsRoute(false);
@@ -4164,6 +4226,7 @@ export function App() {
       noteSettingsConfigReloaded();
       extensions?.runtime.events.emit("configReloaded", {});
       void refreshConfiguredRemotes();
+      void refreshDashboardConfig();
     },
     // A session is shared: this is what someone else queued, in another
     // browser or from a console attached over --remote.
@@ -4962,6 +5025,13 @@ export function App() {
 
   function pickSession(id: string) {
     if (isRedundantSessionPick(id, sessionId)) {
+      // The board is a screen of its own: the chat it was opened from is not
+      // on screen. A card for that chat is how you get back to it. Treating
+      // the pick as redundant left the address on #/dashboard, so the same
+      // card did nothing the second time.
+      if (parseAppHash().branch === "dashboard") {
+        setSessionHashInLocation(id.trim());
+      }
       return;
     }
     persistComposerDraftBeforeLeave();
@@ -5090,16 +5160,21 @@ export function App() {
     setViewedGoal({ sid: "", goal: null });
   }
 
-  async function deleteSession(id: string) {
+  async function deleteSession(
+    id: string,
+    opts?: { skipConfirm?: boolean; keepRoute?: boolean },
+  ) {
     if (isClientDraftSessionId(id)) {
-      const ok = await confirm({
-        title: t("confirm.session.deleteDraft.title"),
-        message: t("confirm.session.deleteDraft.message"),
-        confirmLabel: t("common.delete"),
-        variant: "danger",
-      });
-      if (!ok) {
-        return;
+      if (!opts?.skipConfirm) {
+        const ok = await confirm({
+          title: t("confirm.session.deleteDraft.title"),
+          message: t("confirm.session.deleteDraft.message"),
+          confirmLabel: t("common.delete"),
+          variant: "danger",
+        });
+        if (!ok) {
+          return;
+        }
       }
       const rows = removeClientDraftSession(id);
       setClientDraftSessions(rows);
@@ -5109,29 +5184,57 @@ export function App() {
       }
       return;
     }
-    const ok = await confirm({
-      title: t("confirm.session.deleteChat.title"),
-      message: t("confirm.session.deleteChat.message"),
-      confirmLabel: t("common.delete"),
-      variant: "danger",
-      // The row's trash does one thing, and this dialog asks about that one
-      // thing: focus the answer so Enter finishes what the click started.
-      initialFocus: "confirm",
-    });
-    if (!ok) {
-      return;
+    if (!opts?.skipConfirm) {
+      const ok = await confirm({
+        title: t("confirm.session.deleteChat.title"),
+        message: t("confirm.session.deleteChat.message"),
+        confirmLabel: t("common.delete"),
+        variant: "danger",
+        // The row's trash does one thing, and this dialog asks about that one
+        // thing: focus the answer so Enter finishes what the click started.
+        initialFocus: "confirm",
+      });
+      if (!ok) {
+        return;
+      }
     }
-    clearQuestionPromptRecords(id);
-    await fetch(`/coddy/sessions/${encodeURIComponent(id)}`, {
+    const res = await fetch(`/coddy/sessions/${encodeURIComponent(id)}`, {
       method: "DELETE",
       headers,
     });
+    if (!res.ok) {
+      let message = `${res.status}`;
+      try {
+        const body = (await res.json()) as {
+          error?: { message?: string };
+        };
+        if (body?.error?.message) message = body.error.message;
+      } catch {
+        // The body is optional; the status still names the failure.
+      }
+      throw new Error(message);
+    }
+    clearQuestionPromptRecords(id);
     setSessions((prev) => prev.filter((s) => s.id !== id));
     const viewingId = sidebarActiveId.trim();
     if (id === viewingId) {
-      setSessionsOpen(false);
-      goHome();
-      return;
+      if (opts?.keepRoute) {
+        // The board stays on #/dashboard. Drop the chat underneath it without
+        // writing a new address, which would close the board.
+        viewedSessionIdRef.current = "";
+        setSessionId("");
+        setActiveDraftId("");
+        setItems([]);
+        setSessionLoading(false);
+        setTokenUsage(null);
+        setDraft("");
+        // The chat the board would return to no longer exists.
+        dashboardReturnHashRef.current = "";
+      } else {
+        setSessionsOpen(false);
+        goHome();
+        return;
+      }
     }
     await loadSessionsList(true);
   }
@@ -5147,23 +5250,29 @@ export function App() {
    * before that has come back, a listing is shown with the move applied, so a
    * read already in flight cannot put the row back either (archiveMoves.ts).
    */
-  async function archiveSession(id: string, archived: boolean) {
+  async function archiveSession(
+    id: string,
+    archived: boolean,
+  ): Promise<boolean> {
     // One conversation, one request at a time. Two PATCHes for the same session
     // in flight together settle in whatever order the network gives them, so a
     // quick archive-then-unarchive could leave the archive flag opposite to the
     // last thing the operator pressed.
     if (archivingRef.current.has(id)) {
-      return;
+      return false;
     }
     archivingRef.current.add(id);
     try {
-      await runArchiveSession(id, archived);
+      return await runArchiveSession(id, archived);
     } finally {
       archivingRef.current.delete(id);
     }
   }
 
-  async function runArchiveSession(id: string, archived: boolean) {
+  async function runArchiveSession(
+    id: string,
+    archived: boolean,
+  ): Promise<boolean> {
     const rowStays = rowVisibleUnder(sessionsArchiveFilter, archived);
     const place = rowPlace(sessions, id);
     const removesLoaded = !!place && !rowStays;
@@ -5211,7 +5320,8 @@ export function App() {
       } else {
         setSessionsError(message);
       }
-      return;
+      // The board that asked for this keeps its card: the move did not take.
+      return false;
     }
     archiveMovesRef.current.set(id, {
       archived,
@@ -5239,6 +5349,21 @@ export function App() {
     if (viewedSessionIdRef.current.trim() === id) {
       setViewedArchived(archived);
     }
+    // The board returns to the chat it was opened from. Once that chat is in the
+    // archive, closing the board must not lead back to it: the way address goes
+    // to the start screen, the way deleting it already does. The comparison is
+    // exact - a session id inside another id, or in a query of the address, is
+    // not the chat the board came from.
+    const back = dashboardReturnHashRef.current;
+    if (archived && back) {
+      // The address of a chat is `#/s/<id>` with a query of its own; the path
+      // alone is compared, exactly, so no other id matches it.
+      const path = (back.split("?")[0] ?? back).replace(/\/$/, "");
+      if (path === `#/s/${encodeURIComponent(id)}`) {
+        dashboardReturnHashRef.current = "#/";
+      }
+    }
+    return true;
   }
 
   /**
@@ -6179,11 +6304,34 @@ export function App() {
        */
       restoreOnRefusal?: boolean;
       /**
+       * Start a chat even when a session is open underneath (the dashboard's
+       * new-chat dialog): the send never continues the viewed conversation.
+       */
+      newChat?: boolean;
+      /**
+       * The new chat's settings and workspace as the surface that started it
+       * holds them (the board's dialog, whose selectors belong to no session).
+       * Given, the first send reads nothing of the conversation on screen: not
+       * its model, mode or tier, not its folder, not whether it is loading.
+       */
+      start?: NewChatStart;
+      /**
+       * Keep the client-only draft row that was open in History: a chat started
+       * from the dashboard board is unrelated to it and must not consume it.
+       */
+      keepActiveDraft?: boolean;
+      /**
        * Called when the server never took this send, for a sender with a
        * draft of its own (the canvas's prompt bar), which the composer's
        * restore does not reach.
        */
       onRefusal?: () => void;
+      /**
+       * The server took this send and is streaming it. The dashboard uses it
+       * to read the new card at once. `sessionId` is the id the stream is on
+       * after the server's own id, when it sent one, has replaced the preview.
+       */
+      onAdmitted?: (sessionId: string) => void;
     },
   ) {
     const abortCtl = new AbortController();
@@ -6191,7 +6339,12 @@ export function App() {
     let completedNormally = false;
     let assistantStreamId = "";
     let postCursor: ComposerStreamCursor | undefined;
-    const isNewChatFirstSend = !sessionId.trim();
+    const isNewChatFirstSend = opts?.newChat === true || !sessionId.trim();
+    // The new chat of the surface that started this send, when it names one:
+    // every setting and workspace choice below comes from it rather than from
+    // the conversation on screen, which this send has no right to read or to
+    // change.
+    const start = opts?.start;
     setStartNotice("");
     let releaseSessionId: ((id: string) => void) | undefined;
     const sessionIdWhenKnown = isNewChatFirstSend
@@ -6225,7 +6378,7 @@ export function App() {
         ]);
     };
     const giveBack = () => {
-      const key = restoreKey || sessionId.trim();
+      const key = restoreKey || (opts?.newChat ? "" : sessionId.trim());
       if (userItemId)
         applyStreamItemsForSession(key, (prev) =>
           prev.filter((it) => it.id !== userItemId),
@@ -6238,12 +6391,14 @@ export function App() {
         return;
       restoreToComposer();
     };
-    // The opened session's settings are still being read, so the selectors
-    // name another session's, and what a prompt takes from them (the mode as
-    // the top-level `model`, metadata.model, metadata.reasoning) would be
-    // applied to this session and kept. The composer holds Send back; this is
-    // the one door every other sender passes.
-    if (sessionLoading) {
+    // The composer holds Send back while the opened session's settings are
+    // still being read, because the selectors then name another session's
+    // model, mode and reasoning and what a prompt takes from them would be
+    // applied to this session and kept. A send that carries its own new-chat
+    // state reads none of those selectors, so the conversation loading under it
+    // is none of its business: waiting on it would drop a send whose dialog had
+    // already closed.
+    if (sessionLoading && !start) {
       giveBack();
       return;
     }
@@ -6251,7 +6406,12 @@ export function App() {
       postAbortBySidRef.current.get(postSessionKey) === abortCtl;
 
     try {
-      let sid = sessionId;
+      let sid = opts?.newChat === true ? "" : sessionId;
+      // The board stays up while this new chat is accepted. If the reader
+      // leaves it before the server answers, the chat opens then.
+      let openAfterAdmit = false;
+      // The conversation the board opened over, taken at the moment of the send.
+      let boardUnderSid = "";
       if (!sid) {
         sid = randomSessionId();
         // The chat opens on its first message at once (issue #357): what the
@@ -6259,13 +6419,23 @@ export function App() {
         // under, the folder and the branch picked on the start screen - is
         // settled below, with the message already on screen.
         migrateWorkspaceAtRecents(WORKSPACE_AT_RECENTS_NO_SESSION_KEY, sid);
-        if (activeDraftId.trim()) {
+        if (!opts?.keepActiveDraft && activeDraftId.trim()) {
           setClientDraftSessions(
             removeClientDraftSession(activeDraftId.trim()),
           );
           setActiveDraftId("");
         }
-        openSessionFromRoute(sid);
+        // Creating a chat from the board leaves the board on screen: its card is
+        // how that chat is opened, and replacing the route would close the board
+        // before the new row could be read. Where the reader is when the server
+        // answers decides what happens then, so the place this send started from
+        // is remembered with it.
+        if (parseAppHash().branch === "dashboard") {
+          openAfterAdmit = true;
+          boardUnderSid = viewedSessionIdRef.current.trim();
+        } else {
+          openSessionFromRoute(sid);
+        }
       }
       sidEffective = sid;
       let latestPreviewSid = sid;
@@ -6317,18 +6487,28 @@ export function App() {
         await desktopWorkspaceWait.done;
       }
 
-      const firstPick = pendingWorkspaceRef.current;
-      const firstLookup = explicitWorkspaceRef.current
-        ? null
-        : homeLookupRef.current;
+      // The new chat's folder and branch: the dialog carries its own pick, so
+      // the start screen's pending choice is neither read nor cleared here.
+      const firstPick = start
+        ? start.workspacePick
+        : pendingWorkspaceRef.current;
+      const firstLookup =
+        start || explicitWorkspaceRef.current ? null : homeLookupRef.current;
+      // The folder the new chat works in, as the surface that started it sees
+      // it: a chat begun under the board is never named from the folder of the
+      // conversation that happened to be open there.
+      const newChatFolder = start ? start.folder : chatWorkspace;
 
+      // A group belongs to the start screen's folder; the dialog names none.
       const firstGroup =
-        pendingGroup?.path === chatWorkspace ? pendingGroup.group : undefined;
+        start || pendingGroup?.path !== newChatFolder
+          ? undefined
+          : pendingGroup.group;
       const beginNaming = (): TitleSuggestHandle | null => {
         // A first send of attachments alone has no text to name the chat by.
         if (!isNewChatFirstSend || !sessionIdWhenKnown || !text.trim())
           return null;
-        const namingFolder = chatWorkspace;
+        const namingFolder = newChatFolder;
         setNamingSessionIds((prev) => new Set(prev).add(sid));
         // The chat is in History from its first send, under a placeholder
         // for the name describe is working out.
@@ -6349,9 +6529,11 @@ export function App() {
           userText: text,
           model: (() => {
             const typed = sessionScopedModelCommand(text);
+            // The model this send actually names: the dialog's own choice, not
+            // the model of the conversation the board happens to sit over.
             return typed && llmModelIds.includes(typed)
               ? typed
-              : llmModel.trim();
+              : (start?.model ?? llmModel).trim();
           })(),
           // The folder this chat was started in, as the send saw it: the
           // server describes the slash commands of that workspace.
@@ -6438,36 +6620,42 @@ export function App() {
       }
 
       if (isNewChatFirstSend) {
-        // The toolset picked on the start screen now belongs to the session
-        // this send creates, before anything here waits: a new chat started
-        // meanwhile must not hand its own pick to this one.
-        if (pendingToolsetRef.current.name) {
-          setPendingToolset(pendingToolsetRef.current.name, sid);
+        // A send carrying its own new-chat state binds nothing to the page's
+        // shared pickers: those belong to the start screen and to the
+        // conversation the board sits over. Its toolset, permission mode and
+        // folder travel in the request itself instead.
+        if (!start) {
+          // The toolset picked on the start screen now belongs to the session
+          // this send creates, before anything here waits: a new chat started
+          // meanwhile must not hand its own pick to this one.
+          if (pendingToolsetRef.current.name) {
+            setPendingToolset(pendingToolsetRef.current.name, sid);
+          }
+          // The start screen's pick now belongs to the session this send
+          // creates, and the chip keeps naming what the start screen showed
+          // until that session's own snapshot arrives. With no pick and no word
+          // from the server on its configured mode, what the chip shows is sent
+          // as the pick: the first turn runs under the mode the operator saw,
+          // never under one the page could not name.
+          // A read of the mode in flight (a reload, a reconnect) is waited for,
+          // briefly: the chip may still show the mode it is replacing, and a
+          // first turn pinned to that one would outlive the change.
+          const reading = serverPermissionReadingRef.current;
+          if (reading) {
+            await Promise.race([
+              reading,
+              new Promise((resolve) => setTimeout(resolve, 1500)),
+            ]);
+          }
+          setPendingPermissionMode(
+            pendingPermissionModeRef.current.mode ||
+              (serverPermissionModeRef.current === null
+                ? startPermissionMode
+                : ""),
+            sid,
+          );
+          setPermissionMode(startPermissionMode);
         }
-        // The start screen's pick now belongs to the session this send
-        // creates, and the chip keeps naming what the start screen showed
-        // until that session's own snapshot arrives. With no pick and no word
-        // from the server on its configured mode, what the chip shows is sent
-        // as the pick: the first turn runs under the mode the operator saw,
-        // never under one the page could not name.
-        // A read of the mode in flight (a reload, a reconnect) is waited for,
-        // briefly: the chip may still show the mode it is replacing, and a
-        // first turn pinned to that one would outlive the change.
-        const reading = serverPermissionReadingRef.current;
-        if (reading) {
-          await Promise.race([
-            reading,
-            new Promise((resolve) => setTimeout(resolve, 1500)),
-          ]);
-        }
-        setPendingPermissionMode(
-          pendingPermissionModeRef.current.mode ||
-            (serverPermissionModeRef.current === null
-              ? startPermissionMode
-              : ""),
-          sid,
-        );
-        setPermissionMode(startPermissionMode);
         // The folder and the branch picked on the start screen: a send whose
         // workspace did not take is not sent into another one (below).
         const workspaceFailed = await applyPendingWorkspace(
@@ -6509,20 +6697,36 @@ export function App() {
           return;
         }
         if (firstGroup) beginNaming();
-        setPendingGroup((current) =>
-          current === pendingGroup ? null : current,
-        );
+        // A dialog send owns no start-screen group, so it clears none.
+        if (!start) {
+          setPendingGroup((current) =>
+            current === pendingGroup ? null : current,
+          );
+        }
       }
 
+      // What this send carries: the new chat's own choices when the surface
+      // that started it names them, else the selectors on screen. Reading them
+      // once here keeps the rest of the send off the viewed conversation.
+      const sendMode = start?.mode ?? mode;
+      const sendModel = start?.model ?? llmModel;
+      const sendLevel = start?.reasoning ?? llmReasoning;
+      const sendTier = start?.serviceTier ?? serviceTier;
+      const sendTierChoices = start
+        ? start.serviceTierChoices
+        : serviceTierChoices;
+      const sendWorkspaceCtx = start ? start.workspaceCtx : workspaceCtx;
+      const sendWorktree = start ? start.worktree : worktreePref;
+
       const reqBody: Record<string, unknown> = {
-        model: opts?.modeOverride || mode || "agent",
+        model: opts?.modeOverride || sendMode || "agent",
         input: text,
         stream: true,
       };
       // The "@" mentions of the text are resolved by the server, when the
       // message is sent (internal/session/mentions.go): one grammar for
       // every surface, so nothing is derived here but the recent picks.
-      const profileModel = profileModes.includes(mode);
+      const profileModel = profileModes.includes(sendMode);
       if (profileModel) {
         const wk = sid.trim() || WORKSPACE_AT_RECENTS_NO_SESSION_KEY;
         for (const a of extractAtFileAttachments(text)) {
@@ -6590,8 +6794,8 @@ export function App() {
           (f): f is { name: string; data_url: string } => f !== null,
         );
       }
-      const yamlSel = llmModel.trim();
-      const reasoningSel = llmReasoning.trim();
+      const yamlSel = sendModel.trim();
+      const reasoningSel = sendLevel.trim();
       const runSlug = (opts?.runPlanSlug || "").trim();
       // The version of the settings snapshot these selectors mirror: when a
       // newer one was published meanwhile (the model switched from another
@@ -6601,16 +6805,18 @@ export function App() {
           ? settingsVersionRef.current.version
           : 0;
       // The level the chip names for a session with none of its own is shown,
-      // not chosen: sent, it would pin the session to it (#362).
-      const sendReasoning =
-        reasoningSel !== "" && !(sid.trim() && reasoningImpliedRef.current);
+      // not chosen: sent, it would pin the session to it (#362). The dialog's
+      // level is its own choice from the first moment, so it is sent.
+      const sendReasoning = start
+        ? reasoningSel !== ""
+        : reasoningSel !== "" && !(sid.trim() && reasoningImpliedRef.current);
       // The web UI names itself, so the turn's system prompt says what it
       // draws: Mermaid and SVG fences as pictures, LaTeX as formulas
       // (external/httpserver/webui_prompt.go).
       const meta: Record<string, unknown> = { surface: "webui" };
       if (
-        workspaceCtx?.is_git_repo &&
-        (worktreePref || workspaceCtx.is_worktree)
+        sendWorkspaceCtx?.is_git_repo &&
+        (sendWorktree || sendWorkspaceCtx.is_worktree)
       )
         meta.worktree = true;
       // The turn's @coddy: mentions and the agent's documentation tools
@@ -6621,15 +6827,19 @@ export function App() {
       }
       if (yamlSel) meta.model = yamlSel;
       if (sendReasoning) meta.reasoning = reasoningSel;
-      meta.service_tier = pickServiceTier(serviceTier, serviceTierChoices);
+      meta.service_tier = pickServiceTier(sendTier, sendTierChoices);
       if (runSlug) meta.runPlanSlug = runSlug;
       if (heldVersion > 0) meta.settingsVersion = String(heldVersion);
       // A toolset picked on the start screen goes with the messages of the
-      // session it was bound to until the server has taken one.
+      // session it was bound to until the server has taken one; the dialog's
+      // pick belongs to the chat it starts from the first moment.
       const toolsetPick = pendingToolsetRef.current;
-      if (toolsetPick.name && toolsetPick.sid === sid.trim()) {
-        meta.toolset = toolsetPick.name;
-      }
+      const sendToolset = start
+        ? start.toolset
+        : toolsetPick.sid === sid.trim()
+          ? toolsetPick.name
+          : "";
+      if (sendToolset) meta.toolset = sendToolset;
       // In the side panel of Coddy for Browser the turn names the tab it is
       // written from; the panel has given that tab to this chat by then. A
       // chat of another environment gets none: the tab is in the browser of
@@ -6646,7 +6856,11 @@ export function App() {
       // a reload being read again, a server that does not say) it is sent,
       // because the configured mode may be another one - bypass, say, under
       // an explicit "Ask first".
-      const pick = pendingPermissionModeRef.current;
+      // The dialog's chip names its own mode; the start screen's pick is the
+      // one held pending for the session this send creates.
+      const pick = start
+        ? { mode: start.permissionMode, sid: sid.trim() }
+        : pendingPermissionModeRef.current;
       if (
         pick.mode &&
         pick.sid === sid.trim() &&
@@ -6784,8 +6998,34 @@ export function App() {
         return;
       }
 
-      // Admission is now settled. Reconcile events ignored while the POST was
-      // pending, including a real end whose response reader never finishes.
+      // Admission is now settled. While the reader stays on the board the new
+      // card is how they open the chat, so the board is told about it and the
+      // route is left alone. A reader who went elsewhere before this answer
+      // chose that place: an open chat or a draft they picked is not moved out
+      // from under them to the chat this send created.
+      // One contract for where the reader ends up: whoever chose a place for
+      // themselves after this send keeps it, and only a reader who is still on
+      // the board or back on the chat the board opened over is moved.
+      //  - on the board: the board stays, its new card is how the chat opens;
+      //  - back on the conversation the board sat over (Escape, the backdrop):
+      //    that was no choice of a place, so the chat this send created opens;
+      //  - another chat, a draft, the settings, the reader, statistics, the
+      //    swarm or History: the operator picked it - nothing is moved and no
+      //    screen of theirs is closed;
+      //  - the start screen: nothing was chosen, so the new chat opens there.
+      if (openAfterAdmit) {
+        const route = parseAppHash();
+        const backUnderTheBoard =
+          route.branch === "session" &&
+          route.sessionId.trim() === boardUnderSid;
+        // On the board, or on a place the operator chose, nothing moves.
+        if (backUnderTheBoard || route.branch === "none") {
+          openSessionFromRoute(streamKey);
+        }
+      }
+      opts?.onAdmitted?.(streamKey);
+      // Reconcile events ignored while the POST was pending, including a real
+      // end whose response reader never finishes.
       void turnActivity.refresh(streamKey);
       const reader = res.body.getReader();
       const dec = new TextDecoder();
@@ -7131,8 +7371,8 @@ export function App() {
     }
   }
 
-  async function stopActiveGeneration(): Promise<void> {
-    const sid = sessionId.trim();
+  async function stopActiveGeneration(targetId?: string): Promise<void> {
+    const sid = (targetId ?? sessionId).trim();
     if (!sid || stopPendingBySidRef.current.has(sid)) return;
     const request = { superseded: false };
     stopPendingBySidRef.current.set(sid, request);
@@ -8128,11 +8368,13 @@ export function App() {
   /**
    * `/docs [page or words]` in the composer, as in the console: the command
    * alone reopens the book, a page's address or title opens that page (and
-   * section), anything else opens the reader on that search.
+   * section), anything else opens the reader on that search. It clears nothing:
+   * the draft belongs to the composer that ran the command, and each of them
+   * clears its own (App's callers below), so a command in one never erases the
+   * text of another.
    */
   const openDocsCommand = useCallback(
     (arg: string) => {
-      setDraft("");
       if (!arg) {
         setDocsSearchSeed(null);
         openDocsFromNav();
@@ -8264,7 +8506,10 @@ export function App() {
   const tasksPanelOpen = tasksOpen && !!sessionId.trim();
   // The dock beside the chat holds the background tasks; `tasksOpen` is its
   // open state, which every Escape path and stacked-shell rule speaks.
-  const dockOpen = tasksPanelOpen;
+  // The dashboard is a page of its own, with no chat under it for the dock to
+  // stand beside: keeping the panel drawn there would cover the board with a
+  // fixed layer. Its state stays as it was, so leaving the board brings it back.
+  const dockOpen = tasksPanelOpen && !dashboardRoute;
 
   // What the turn waits for while the Files window covers the chat: a board
   // of a .canvas file shows the same cards and takes the same answers.
@@ -8421,7 +8666,14 @@ export function App() {
     onPick: pickSession,
     onTitleSave: saveSessionTitle as (id: string, title: string) => void,
     onTagsSave: (id: string, tags: string[]) => saveSessionTags(id, tags),
-    onDelete: deleteSession as (id: string) => void | Promise<void>,
+    onDelete: (id: string) => {
+      void deleteSession(id).catch((e) => {
+        const message = t("sessions.manage.deleteFailed", {
+          error: e instanceof Error ? e.message : String(e),
+        });
+        setSessionRowErrors((prev) => ({ ...prev, [id]: message }));
+      });
+    },
     onArchive: (id: string, archived: boolean) =>
       void archiveSession(id, archived),
     onPin: (id: string, pinned: boolean) => void pinSession(id, pinned),
@@ -8477,8 +8729,188 @@ export function App() {
       (sessionId.trim() ? `#/s/${encodeURIComponent(sessionId.trim())}` : "#/");
     statisticsReturnHashRef.current = "";
   };
+  const openDashboard = () => {
+    if (parseAppHash().branch !== "dashboard")
+      dashboardReturnHashRef.current = window.location.hash;
+    window.location.hash = appNavHrefDashboard();
+  };
+  const closeDashboard = () => {
+    setDashboardRoute(false);
+    // The board's dialog keeps its own folder preview, so the chat returned to
+    // never lost its plate; this only reads that plate again after the board's
+    // own reads and polls have had their say.
+    const sid = sessionId.trim();
+    if (sid) void refreshWorkspaceContext(sid);
+    window.location.hash =
+      dashboardReturnHashRef.current ||
+      (sessionId.trim() ? `#/s/${encodeURIComponent(sessionId.trim())}` : "#/");
+    dashboardReturnHashRef.current = "";
+  };
+  // The two handlers the start screen's composer shares with the dashboard's
+  // new-chat dialog: the same command opens the MCP settings and refreshes
+  // the context ring wherever the form is rendered.
+  const openMcpSettings = () => {
+    setSchedulerOpen(false);
+    setSchedulerEditor(null);
+    setTasksOpen(false);
+    setSessionsOpen(false);
+    setSettingsSectionHash(MCP_SECTION_ID);
+  };
+  const refreshContextRing = () => {
+    const sid = sessionId.trim();
+    if (sid) {
+      void refreshSessionStats(sid);
+    }
+  };
+  // The board's new-chat dialog starts a chat of its own. Its selectors, its
+  // workspace and its draft belong to that chat and to no other: they begin
+  // from the browser's defaults - the cookies, then what the server says a new
+  // session starts under - and changing one writes a cookie, never the
+  // conversation the board happens to open over.
+  const newChatDeps = useMemo<NewChatDeps>(
+    () => ({
+      backends: llmModelIds,
+      modelRows: modelInfos,
+      toolsetChoices:
+        serverToolsets.length > 0 ? [...serverToolsets, "default"] : [],
+      configuredPermissionMode: shownConfiguredPermissionMode,
+      messages: { noFolder: t("workspace.noFolderChosen") },
+    }),
+    [llmModelIds, modelInfos, serverToolsets, shownConfiguredPermissionMode, t],
+  );
+  const newChat = useNewChatDialogState(newChatDeps);
+  const { reset: resetNewChatDialog, sync: syncNewChatDialog } = newChat;
+  const boardWasOpenRef = useRef(false);
+  useEffect(() => {
+    // Opening the board reads the dialog's defaults afresh, once: what the
+    // board sits over hands nothing of itself to the chat it starts.
+    if (dashboardRoute && !boardWasOpenRef.current) {
+      resetNewChatDialog(newChatDeps);
+    }
+    boardWasOpenRef.current = dashboardRoute;
+    // A default that arrives late - the model list, the toolsets or the
+    // configured mode the page reads after the board is already up - fills the
+    // fields the operator has not touched, so the dialog is never left without
+    // a model because it opened before the answer. Syncing is idempotent: it
+    // keeps the same state object when nothing moved.
+    if (dashboardRoute) syncNewChatDialog(newChatDeps);
+  }, [dashboardRoute, newChatDeps, resetNewChatDialog, syncNewChatDialog]);
+  // The start screen's composer, handed to the dashboard's new-chat dialog:
+  // the very form the home hero renders (chat/HeroComposer), with the same
+  // props and handlers, so the dialog never keeps a second, thinner form.
+  // It starts a new chat, so its workspace is picked freely, its context ring
+  // is idle and its permission chip begins at the start screen's mode.
+  const dashboardComposer: NewChatComposer = {
+    value: dashboardDraft,
+    attachedFiles: dashboardFiles,
+    onAttachedFilesChange: setDashboardFiles,
+    focusEpoch: heroHomeGeneration,
+    // The dialog starts a chat of its own even under the board, so the folder
+    // its requests are scoped to is the one its plate shows - never the open
+    // chat's. The pick answers before its preview does (or the preview fails),
+    // so mentions and slash commands follow the pick at once.
+    workspacePath:
+      newChat.workspaceCtx?.path || newChat.workspacePick?.path || "",
+    // The context ring and the usage of another conversation say nothing here.
+    contextIdle: true,
+    mode: newChat.settings.mode,
+    modes: profileModes,
+    tokenUsage: null,
+    providerUsage: providerUsageState.usage ?? null,
+    contextBreakdown: null,
+    compactionSettings,
+    ...(llmModelIds.length > 0
+      ? {
+          llmModels: llmModelIds,
+          llmModel: newChat.settings.model,
+          onLlmModelChange: newChat.setModel,
+          llmModelMultimodal: newChat.multimodal,
+          llmReasoningLevelsByModel,
+          ...(newChat.reasoningLevels.length > 0
+            ? {
+                llmReasoningLevels: newChat.reasoningLevels,
+                llmReasoning: newChat.settings.reasoning,
+                onLlmReasoningChange: newChat.setReasoning,
+              }
+            : {}),
+        }
+      : {}),
+    onModeChange: newChat.setMode,
+    permissionMode: newChat.settings.permissionMode,
+    configuredPermissionMode: shownConfiguredPermissionMode,
+    onPermissionModeChange: newChat.setPermissionMode,
+    ...(newChat.serviceTierControl
+      ? { serviceTierControl: newChat.serviceTierControl }
+      : {}),
+    ...(newChat.toolsetControl
+      ? { toolsetControl: newChat.toolsetControl }
+      : {}),
+    // A command run here clears this dialog's draft and never the one of the
+    // conversation under the board; openDocsCommand and openMcpSettings touch no
+    // draft themselves, so each composer owns its own text.
+    onDocsCommand: (arg: string) => {
+      setDashboardDraft("");
+      openDocsCommand(arg);
+    },
+    onMCPCommand: () => {
+      setDashboardDraft("");
+      openMcpSettings();
+    },
+    // No ring to refresh: the dialog shows no conversation's context, and the
+    // handler would read the stats of the chat underneath the board.
+    ...(knownSkillNames.size > 0 ? { knownSkillNames } : {}),
+    workspaceCtx: newChat.workspaceCtx,
+    worktreePref: newChat.settings.worktree,
+    workspaceLocked: false,
+    // The dialog's own picks only: neither switchWorkspace nor the pending
+    // workspace of the start screen, either of which would move the folder of
+    // the conversation the board sits over.
+    onWorkspacePickFolder: newChat.pickFolder,
+    onWorkspacePickBranch: newChat.pickBranch,
+    onWorkspaceCreateBranch: newChat.createBranch,
+    onWorkspaceRefreshBranches: newChat.refreshBranches,
+    onWorktreeToggle: newChat.toggleWorktree,
+    onChange: setDashboardDraft,
+    onSend: (text, files) => {
+      setDashboardDraft("");
+      setDashboardFiles([]);
+      setRewindUndo(null);
+      setRewindUndoDismissed("");
+      void streamResponses(text, {
+        restoreOnRefusal: false,
+        newChat: true,
+        keepActiveDraft: true,
+        // The send carries the dialog's own choices: model, level, mode,
+        // permission, tier, toolset, folder. Nothing of the conversation under
+        // the board is read, so it cannot be changed by this send either.
+        start: newChat.start(newChatDeps),
+        onRefusal: () => {
+          setDashboardDraft((current) =>
+            !current.trim() || current.trim() === text.trim()
+              ? text
+              : `${text}\n\n${current}`,
+          );
+          const restoreFiles = files ?? [];
+          if (restoreFiles.length > 0) {
+            setDashboardFiles((prev) => [
+              ...restoreFiles,
+              ...prev.filter((f) => !restoreFiles.includes(f)),
+            ]);
+          }
+        },
+        onAdmitted: (id) => {
+          setDashboardCreated((prev) => ({
+            id,
+            nonce: (prev?.nonce ?? 0) + 1,
+          }));
+        },
+        ...(files ? { files } : {}),
+      });
+    },
+  };
   useRailScreenEscape({
     statistics: { open: statisticsRoute, close: closeStatistics },
+    dashboard: { open: dashboardRoute, close: closeDashboard },
     history: { open: sessionsOpen, close: sessionPanelShared.onClose },
     scheduler: {
       open: schedulerOpen && schedulerHttpLinked === true,
@@ -8885,6 +9317,8 @@ export function App() {
           ? { onOpenStatistics: openStatistics }
           : {})}
         statisticsOpen={statisticsRoute}
+        {...(dashboardConfig.enabled ? { onOpenDashboard: openDashboard } : {})}
+        dashboardOpen={dashboardRoute}
         // A relay has no chat to start: its home is the map, and the brand
         // leads there as it leads an agent's page to a new chat.
         onNewChat={atSwarmRoot ? openSwarmFromNav : goHome}
@@ -8902,7 +9336,11 @@ export function App() {
         // the map is what is on screen, whichever address shows it.
         swarmOpen={
           swarmRoute ||
-          (atSwarmRoot && !settingsRoute && !docsRoute && !statisticsRoute)
+          (atSwarmRoot &&
+            !settingsRoute &&
+            !docsRoute &&
+            !statisticsRoute &&
+            !dashboardRoute)
         }
         {...(localDocs ? { onOpenDocs: openDocsFromNav } : {})}
         docsOpen={docsRoute !== null}
@@ -9056,7 +9494,11 @@ export function App() {
         ) : null}
 
         {swarmRoute ||
-        (atSwarmRoot && !settingsRoute && !docsRoute && !statisticsRoute) ? (
+        (atSwarmRoot &&
+          !settingsRoute &&
+          !docsRoute &&
+          !statisticsRoute &&
+          !dashboardRoute) ? (
           <div className="swarm-dock-cluster">
             <SwarmView
               onOpenNode={(nodePath: string[]) =>
@@ -9091,6 +9533,31 @@ export function App() {
             />
           </Suspense>
         ) : null}
+        {dashboardRoute ? (
+          <Suspense fallback={null}>
+            <DashboardView
+              onClose={closeDashboard}
+              onOpenSession={openSessionInPlace}
+              onOpenSettings={() => setSettingsSectionHash("dashboard")}
+              enabled={dashboardConfig.enabled}
+              composer={dashboardComposer}
+              createdSession={dashboardCreated}
+              onRenameSession={(id, title) => {
+                void saveSessionTitle(id, title);
+              }}
+              onDeleteSession={(id) =>
+                deleteSession(id, { skipConfirm: true, keepRoute: true })
+              }
+              onArchiveSession={(id) => archiveSession(id, true)}
+              onStopSession={(id) => stopActiveGeneration(id)}
+              onPinSession={(id, pinned) => pinSession(id, pinned)}
+              // Every opening of the dialog is a new chat: the selectors and the
+              // workspace choice start from the defaults again, so a pick made
+              // for the last chat on this board is never inherited by the next.
+              onNewChatOpen={() => newChat.reset(newChatDeps)}
+            />
+          </Suspense>
+        ) : null}
         {docsRoute ? (
           <div className="docs-dock-cluster">
             <DocsView
@@ -9110,6 +9577,7 @@ export function App() {
               onConfigSaved={() => {
                 setConfigEpoch((e) => e + 1);
                 void refreshConfiguredRemotes();
+                void refreshDashboardConfig();
               }}
               {...(atSwarmRoot
                 ? {}
@@ -9232,7 +9700,10 @@ export function App() {
             }}
           />
         ) : null}
-        {atSwarmRoot ? null : (
+        {/* The dashboard is a screen of its own, not a window over the chat:
+            nothing of the chat is rendered under it (as Statistics and
+            Settings own their routes). */}
+        {atSwarmRoot || dashboardRoute ? null : (
           <ChatScreen
             title={currentTitle}
             {...(childHeaderTitle !== undefined
@@ -9400,12 +9871,7 @@ export function App() {
             {...(!generating && lastUserText.trim() && !subagentTranscript
               ? { onRetryLast: handleRetryLast }
               : {})}
-            onContextRingOpen={() => {
-              const sid = sessionId.trim();
-              if (sid) {
-                void refreshSessionStats(sid);
-              }
-            }}
+            onContextRingOpen={refreshContextRing}
             onStop={() => stopActiveGeneration()}
             {...(subagentTranscript
               ? {}
@@ -9501,14 +9967,10 @@ export function App() {
                 })()
               : {})}
             {...(knownSkillNames.size > 0 ? { knownSkillNames } : {})}
-            onDocsCommand={openDocsCommand}
-            onMCPCommand={() => {
+            onDocsCommand={(arg: string) => {
+              // The command ran in this composer, so its own draft goes.
               setDraft("");
-              setSchedulerOpen(false);
-              setSchedulerEditor(null);
-              setTasksOpen(false);
-              setSessionsOpen(false);
-              setSettingsSectionHash(MCP_SECTION_ID);
+              openDocsCommand(arg);
             }}
             attachedFiles={composerFiles}
             onAttachedFilesChange={setComposerFiles}
@@ -9573,6 +10035,7 @@ export function App() {
                   setShowProviderPicker(false);
                   setConfigEpoch((epoch) => epoch + 1);
                   void refreshConfiguredRemotes();
+                  void refreshDashboardConfig();
                   maybeStartTour();
                 }}
                 onSkip={() => {

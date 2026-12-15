@@ -123,10 +123,15 @@
     min-width: 0;
     width: auto;
   }
-  /* The top bar reads History, Scheduler, the environment, the swarm, then
-     More (DESIGN.md, Layout - the top bar). The environment stands before the
-     swarm here although the rail keeps it at its foot, so the row is ordered
-     rather than mirrored in markup. */
+  /* The top bar reads Dashboard, History, Scheduler, the environment, the
+     swarm, then More. Dashboard sits in the rail below History, so this row
+     pulls it to the front. The environment stands before the swarm here
+     although the rail keeps it at its foot, so the row is ordered rather than
+     mirrored in markup. */
+  .rail-middle > .rail-tip-host:has([data-testid="nav-dashboard"]) {
+    order: -1;
+  }
+
   .rail-middle > .rail-env-host {
     order: 3;
   }

@@ -962,6 +962,13 @@ func UISchemaMap() map[string]interface{} {
 			},
 			[]string{"dir"},
 			nil),
+		"dashboard": objectSchema("Dashboard", "The session dashboard of the web UI: sessions grouped by what they are doing now.",
+			map[string]interface{}{
+				"enable":            boolPropDefault("Show the dashboard", "Show the Dashboard screen in the web UI. The HTTP endpoint answers either way.", true),
+				"idle_window_hours": intProp("Idle window (hours)", "How long a finished session stays in the done column. 0 means the default of 24 hours."),
+			},
+			[]string{"enable", "idle_window_hours"},
+			nil),
 		"compaction": objectSchema("Context compaction", "Summarize older conversation history so long sessions keep fitting the model context window.",
 			map[string]interface{}{
 				"enable":            boolProp("Enabled", "Master switch for compaction (manual command and automatic trigger). Defaults to true."),
@@ -1074,7 +1081,7 @@ func UISchemaMap() map[string]interface{} {
 		"agent", "supervisor", "compaction", "memory", "decisions",
 		"tools", "skills", "subagents", "hooks",
 		"extensions", "scheduler", "gateways",
-		"logger", "metrics", "browser", "httpserver", "sessions", "prompts", "instructions",
+		"logger", "metrics", "browser", "httpserver", "sessions", "dashboard", "prompts", "instructions",
 	}
 
 	doc := map[string]interface{}{

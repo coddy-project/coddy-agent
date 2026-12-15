@@ -27,6 +27,7 @@ import type { ProviderUsage } from "./providerUsage";
 import { ChatHeader } from "./ChatHeader";
 import { Composer } from "./Composer";
 import type { QueuedMessage, QueueMode } from "./Composer";
+import { HeroComposer } from "./HeroComposer";
 import type { MessageListProps } from "../messages/MessageList";
 import type { BackgroundTask } from "../tasks/types";
 import { countRunningTasks, isAwaitingPermission } from "../tasks/taskStatus";
@@ -1263,10 +1264,8 @@ export function ChatScreen(props: {
               />
             )}
             {subagentBox ?? readOnlyNotice ?? (
-              <Composer
+              <HeroComposer
                 value={props.draft}
-                isEmpty={true}
-                providerUsage={props.providerUsage ?? null}
                 attachedFiles={attachedFiles}
                 onAttachedFilesChange={setAttachedFiles}
                 focusEpoch={props.heroComposerFocusEpoch}
@@ -1276,6 +1275,7 @@ export function ChatScreen(props: {
                 mode={props.mode}
                 modes={props.modes}
                 tokenUsage={props.tokenUsage}
+                providerUsage={props.providerUsage ?? null}
                 {...(props.contextPct !== undefined
                   ? { contextPct: props.contextPct }
                   : {})}

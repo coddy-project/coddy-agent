@@ -27,6 +27,7 @@ type ConfigJSON struct {
 	Hooks           HooksJSON                 `json:"hooks,omitempty"`
 	Logger          LoggerJSON                `json:"logger,omitempty"`
 	Sessions        SessionsJSON              `json:"sessions,omitempty"`
+	Dashboard       DashboardJSON             `json:"dashboard,omitempty"`
 	Compaction      CompactionJSON            `json:"compaction,omitempty"`
 	Memory          MemoryJSON                `json:"memory,omitempty"`
 	Decisions       DecisionsJSON             `json:"decisions,omitempty"`
@@ -328,6 +329,13 @@ type LoggerRotationJSON struct {
 // SessionsJSON mirrors Sessions.
 type SessionsJSON struct {
 	Dir string `json:"dir,omitempty"`
+}
+
+// DashboardJSON mirrors Dashboard. The pointer keeps the unset/explicit
+// distinction of enable, which defaults to true.
+type DashboardJSON struct {
+	Enable          *bool `json:"enable,omitempty"`
+	IdleWindowHours int   `json:"idle_window_hours,omitempty"`
 }
 
 // CompactionJSON mirrors Compaction. Pointer fields keep the unset/explicit
@@ -708,6 +716,7 @@ func ConfigToJSONDTO(c *Config) *ConfigJSON {
 		out.Logger.Levels = append(out.Logger.Levels, LoggerComponentLevelJSON(lv))
 	}
 	out.Sessions = SessionsJSON{Dir: c.Sessions.Dir}
+	out.Dashboard = DashboardJSON{Enable: c.Dashboard.Enable, IdleWindowHours: c.Dashboard.IdleWindowHours}
 	out.Compaction = CompactionJSON{
 		Enabled:          cloneBoolPtr(c.Compaction.Enabled),
 		AutoEnabled:      cloneBoolPtr(c.Compaction.AutoEnabled),
@@ -994,6 +1003,7 @@ func JSONDTOToConfig(j *ConfigJSON, paths Paths) *Config {
 		cfg.Logger.Levels = append(cfg.Logger.Levels, LoggerComponentLevel(lv))
 	}
 	cfg.Sessions = Sessions{Dir: j.Sessions.Dir}
+	cfg.Dashboard = Dashboard{Enable: j.Dashboard.Enable, IdleWindowHours: j.Dashboard.IdleWindowHours}
 	cfg.Compaction = Compaction{
 		Enabled:          cloneBoolPtr(j.Compaction.Enabled),
 		AutoEnabled:      cloneBoolPtr(j.Compaction.AutoEnabled),

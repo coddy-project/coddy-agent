@@ -1,6 +1,8 @@
 import React from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, test } from "vitest";
+import { setLocale } from "../i18n/i18n";
+import { objectSectionGroups } from "./SettingsSection";
 import {
   act,
   cleanup,
@@ -513,4 +515,43 @@ test("a fold hears a reveal asked the moment it is in the page, before its passi
       env.IS_REACT_ACT_ENVIRONMENT = actEnvironment;
     }
   }
+});
+
+const dashboardSchema = {
+  type: "object",
+  "x-coddy-property-order": ["enable", "idle_window_hours"],
+  properties: {
+    enable: {
+      type: "boolean",
+      title: "Show the dashboard",
+      description: "Show the Dashboard screen in the web UI.",
+    },
+    idle_window_hours: {
+      type: "integer",
+      title: "Idle window (hours)",
+      description: "How long a finished session stays in the done column.",
+    },
+  },
+} as unknown as JsonSchema;
+
+test("dashboard settings are one fieldset, legend on the frame, both fields inside it", () => {
+  setLocale("ru");
+  const { container } = render(
+    <Harness
+      schema={dashboardSchema}
+      groups={objectSectionGroups("dashboard") ?? []}
+      domain="dashboard"
+      initial={{ enable: true, idle_window_hours: 24 }}
+    />,
+  );
+  expect(blocks(container)).toEqual(["FS:Настройки дашборда"]);
+  const box = screen.getByTestId("settings-group-dashboard");
+  expect(box.tagName).toBe("FIELDSET");
+  expect(within(box).getByRole("switch")).toBeTruthy();
+  expect(within(box).getByText("Показывать дашборд")).toBeTruthy();
+  expect(within(box).getByText("Окно простоя (часы)")).toBeTruthy();
+  expect(
+    container.querySelector(".settings-schema-root > .settings-field"),
+  ).toBeNull();
+  setLocale("en");
 });

@@ -343,6 +343,12 @@ sessions:
   # Leave empty to use default $CODDY_HOME/sessions.
   dir: ""
 
+# Session dashboard of the web UI: every session in the column it belongs to
+# (waiting on you, working, failed, finished).
+# dashboard:
+#   enable: true            # show the Dashboard screen (default true)
+#   idle_window_hours: 24   # how long a finished session stays in the done column
+
 # Context compaction: summarize older history so long sessions keep fitting the
 # model context window. Manual /compact command plus automatic trigger.
 # compaction:

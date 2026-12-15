@@ -151,3 +151,37 @@ test("every field of the Metrics tab has Russian text, not the schema's English"
     expect(desc).toMatch(/[а-яё]/i);
   }
 });
+
+test("the Dashboard tab's fields keep the schema's English and have Russian of their own", () => {
+  const fields = ["enable", "idle_window_hours"] as const;
+  const english = {
+    enable: ["Show the dashboard", "Show the Dashboard screen"],
+    idle_window_hours: ["Idle window (hours)", "done column"],
+  };
+  for (const field of fields) {
+    expect(schemaFieldLabel("dashboard", field, "Schema title", field)).toBe(
+      english[field][0],
+    );
+    expect(schemaFieldDesc("dashboard", field, "Schema desc")).toContain(
+      english[field][1],
+    );
+  }
+  setLocale("ru");
+  expect(
+    schemaFieldLabel("dashboard", "enable", "Schema title", "enable"),
+  ).toBe("Показывать дашборд");
+  expect(schemaFieldDesc("dashboard", "enable", "Schema desc")).toMatch(
+    /веб-интерфейсе/,
+  );
+  expect(
+    schemaFieldLabel(
+      "dashboard",
+      "idle_window_hours",
+      "Schema title",
+      "idle_window_hours",
+    ),
+  ).toBe("Окно простоя (часы)");
+  expect(
+    schemaFieldDesc("dashboard", "idle_window_hours", "Schema desc"),
+  ).toMatch(/24 часа/);
+});

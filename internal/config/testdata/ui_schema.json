@@ -260,6 +260,29 @@
         "result_eviction"
       ]
     },
+    "dashboard": {
+      "additionalProperties": false,
+      "description": "The session dashboard of the web UI: sessions grouped by what they are doing now.",
+      "properties": {
+        "enable": {
+          "default": true,
+          "description": "Show the Dashboard screen in the web UI. The HTTP endpoint answers either way.",
+          "title": "Show the dashboard",
+          "type": "boolean"
+        },
+        "idle_window_hours": {
+          "description": "How long a finished session stays in the done column. 0 means the default of 24 hours.",
+          "title": "Idle window (hours)",
+          "type": "integer"
+        }
+      },
+      "title": "Dashboard",
+      "type": "object",
+      "x-coddy-property-order": [
+        "enable",
+        "idle_window_hours"
+      ]
+    },
     "decisions": {
       "additionalProperties": false,
       "description": "Ask the NeuralDeep decisions API whether a shell command is safe before the permission gate decides: a safe command runs without a prompt, an unsafe one is asked about in every mode, bypass included, and rejected where nobody can answer.",
@@ -2307,6 +2330,7 @@
     "browser",
     "httpserver",
     "sessions",
+    "dashboard",
     "prompts",
     "instructions"
   ]

@@ -350,6 +350,75 @@ export const messagesEn: Record<string, string> = {
   "stats.clear.title": "Reset all statistics?",
   "stats.clear.message":
     "Every recorded counter is removed and counting starts from nothing. Chats stay as they are. This cannot be undone.",
+  "dashboard.title": "Dashboard",
+  "dashboard.subtitle":
+    "Sessions of this server, grouped by what they are doing now.",
+  "dashboard.active.one": "{count} active session",
+  "dashboard.active.other": "{count} active sessions",
+  "dashboard.newChat": "New chat",
+  "dashboard.close": "Close",
+  "dashboard.refresh": "Refresh",
+  "dashboard.loading": "Loading sessions",
+  "dashboard.error.title": "The dashboard could not be loaded",
+  "dashboard.error.note": "Showing the last answer.",
+  "dashboard.deleteError": "Could not delete the chat: {error}",
+  "dashboard.archiveError":
+    "The chat stayed on the board: the server refused to archive it.",
+  "dashboard.archiveErrorSome":
+    "Some chats stayed on the board: the server refused to archive them.",
+  "dashboard.retry": "Retry",
+  "dashboard.disabled.title": "The dashboard is off",
+  "dashboard.disabled.text":
+    "It is switched off in the configuration. Turn it on in Settings to see the sessions here.",
+  "dashboard.disabled.action": "Open Settings",
+  "dashboard.column.working": "Working",
+  "dashboard.column.background": "Background",
+  "dashboard.column.waiting": "Waiting for you",
+  "dashboard.column.error": "Failed",
+  "dashboard.column.idle": "Finished",
+  "dashboard.column.empty": "Nothing here",
+  "dashboard.column.aria": "{column}: {count}",
+  "dashboard.column.idleWindow": "Last {hours} h",
+  "dashboard.card.open": "Open session {title}",
+  "dashboard.card.openUnread": "Open session {title}, unread",
+  "dashboard.card.menu": "Actions for {title}",
+  "dashboard.card.stop": "Stop",
+  "dashboard.card.pinned": "Pinned",
+  "dashboard.card.permission": "Permission pending",
+  "dashboard.card.question": "Question pending",
+  "dashboard.card.todos": "Todos {done}/{total}",
+  "dashboard.card.work": "Time worked: {time}",
+  "dashboard.card.changed": "Last change: {time}",
+  "dashboard.card.noTitle": "Untitled session",
+  "dashboard.help.open": "How the dashboard works",
+  "dashboard.providers.title": "Provider limits",
+  "dashboard.providers.refresh": "Refresh provider limits",
+  "dashboard.providers.empty":
+    "Limits are not loaded. Press Refresh to read them.",
+  "dashboard.providers.loading": "Reading limits",
+  "dashboard.providers.error": "The limits could not be read",
+  "dashboard.providers.window": "{provider}, {window}",
+  "dashboard.providers.blocked": "Blocked",
+  "dashboard.providers.rate": "per minute",
+  "dashboard.providers.none": "No provider reports limits.",
+  "dashboard.newChat.title": "New chat",
+  "dashboard.newChat.close": "Close the new chat dialog",
+  "dashboard.selection.aria": "Actions for the selected chats",
+  "dashboard.selection.count.one": "{count} chat selected",
+  "dashboard.selection.count.other": "{count} chats selected",
+  "dashboard.selection.archive.title": "Archive the selected chats?",
+  "dashboard.selection.archive.message.one":
+    "{count} chat leaves the board and stays in History.",
+  "dashboard.selection.archive.message.other":
+    "{count} chats leave the board and stay in History.",
+  "dashboard.selection.delete.title": "Delete the selected chats?",
+  "dashboard.selection.delete.message.one":
+    "{count} chat and its messages are removed from this machine. This cannot be undone.",
+  "dashboard.selection.delete.message.other":
+    "{count} chats and their messages are removed from this machine. This cannot be undone.",
+  "dashboard.selection.cancel": "Cancel",
+  "dashboard.settings.label": "Dashboard",
+  "dashboard.settings.description": "Session board and idle window",
   "appearance.themeLabel": "Theme",
   "appearance.themeGroupAria": "Theme",
   "appearance.simpleLabel": "Simplified mode",
@@ -473,6 +542,9 @@ export const messagesEn: Record<string, string> = {
   "confirm.session.deleteChat.title": "Delete chat?",
   "confirm.session.deleteChat.message":
     "This conversation will be permanently deleted.",
+  "confirm.session.archiveChat.title": "Archive chat?",
+  "confirm.session.archiveChat.message":
+    "This conversation will be put in the archive and leave the board.",
   "confirm.scheduler.deleteJob.title": 'Delete scheduler job "{id}"?',
   "confirm.scheduler.deleteJob.message":
     "This scheduled job will be permanently deleted.",
@@ -737,6 +809,7 @@ export const messagesEn: Record<string, string> = {
     "The decisions model is asked about every shell command, local or over SSH, that you did not allow explicitly, and the command counts as unsafe once the probability of the unsafe option reaches the threshold. A command longer than the model reads counts as unsafe too: frida-decisions reads 512 tokens, clef-flash 8192. The check needs a NeuralDeep credential on the neuraldeep provider row.",
   "settings.group.scheduler.jobs": "Jobs",
   "settings.group.logger.main": "Logger settings",
+  "settings.group.dashboard.main": "Dashboard settings",
   "settings.group.sessions.storage": "Storage",
   "settings.group.sessions.storageDesc":
     "Where session bundles are stored on the machine running coddy.",
@@ -1379,6 +1452,15 @@ export const messagesEn: Record<string, string> = {
   "settings.schema.sessions.dir.desc":
     "Override sessions root; empty resolves under CODDY_HOME.",
   "settings.schema.sessions.dir.ph": "${CODDY_HOME}/sessions",
+  "settings.schema.dashboard.label": "Dashboard",
+  "settings.schema.dashboard.desc":
+    "The session dashboard of the web UI: sessions grouped by what they are doing now.",
+  "settings.schema.dashboard.enable.label": "Show the dashboard",
+  "settings.schema.dashboard.enable.desc":
+    "Show the Dashboard screen in the web UI. The HTTP endpoint answers either way.",
+  "settings.schema.dashboard.idle_window_hours.label": "Idle window (hours)",
+  "settings.schema.dashboard.idle_window_hours.desc":
+    "How long a finished session stays in the done column. 0 means the default of 24 hours.",
   "settings.schema.gateways.label": "Messenger gateways",
   "settings.schema.gateways.telegram.label": "Telegram",
   "settings.schema.gateways.telegram.desc": "Telegram bot adapter settings.",
@@ -1975,6 +2057,7 @@ export const messagesEn: Record<string, string> = {
   "nav.statistics": "Statistics",
   "nav.settings": "Settings",
   "nav.more": "More",
+  "nav.dashboard": "Dashboard",
 
   "sessions.history": "History",
   "sessions.closeHistory": "Close history",
@@ -3118,6 +3201,7 @@ export const messagesEn: Record<string, string> = {
     "Open branch switches in a dedicated worktree",
   "workspace.folderPicker": "Choose folder",
   "workspace.branchPicker": "Choose branch",
+  "workspace.noFolderChosen": "Choose a folder first",
   "workspace.recent": "Recent",
   "workspace.filterRecent": "Filter recent folders",
   "workspace.filterBranches": "Filter branches",

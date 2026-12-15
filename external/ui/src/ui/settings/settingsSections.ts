@@ -67,6 +67,7 @@ const SECTION_LABEL_KEYS = {
   browser: "settings.section.browser.label",
   gateways: "settings.section.gateways.label",
   swarm: "settings.section.swarm.label",
+  dashboard: "dashboard.settings.label",
 } as const;
 
 /**
@@ -102,6 +103,7 @@ const SECTION_DESC_KEYS = {
   browser: "settings.section.browser.desc",
   gateways: "settings.section.gateways.desc",
   swarm: "settings.section.swarm.desc",
+  dashboard: "dashboard.settings.description",
 } as const;
 
 /**

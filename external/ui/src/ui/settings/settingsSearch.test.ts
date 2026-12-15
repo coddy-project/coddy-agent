@@ -971,6 +971,47 @@ test("the Metrics tab and each of its four fields are found by name, by config k
   setLocale("en");
 });
 
+const DASHBOARD_FIELDS = ["enable", "idle_window_hours"] as const;
+
+test("the Dashboard tab is one fieldset: the switch and the idle window sit under its legend, in English and in Russian", () => {
+  for (const locale of ["en", "ru"] as const) {
+    setLocale(locale);
+    const index = indexOf(AGENT_SCHEMA);
+    const tab = inTab(index, "dashboard");
+    const tabLabel = translate("dashboard.settings.label");
+    const legend = translate("settings.group.dashboard.main");
+    const names = DASHBOARD_FIELDS.map((key) =>
+      translate(`settings.schema.dashboard.${key}.label`),
+    );
+    expect(
+      tab.map((e) => e.kind),
+      locale,
+    ).toEqual(["section", "group", "field", "field"]);
+    expect(
+      tab.map((e) => e.names[0]),
+      locale,
+    ).toEqual([tabLabel, legend, ...names]);
+    expect(tab.slice(2).map((e) => e.keyPath)).toEqual(
+      DASHBOARD_FIELDS.map((key) => `dashboard.${key}`),
+    );
+    expect(tab.slice(2).map((e) => e.anchor)).toEqual(
+      DASHBOARD_FIELDS.map((key) => fieldAnchor("dashboard", key)),
+    );
+    expect(tab[1]!.anchor).toBe(groupAnchor("dashboard", "dashboard"));
+    expect(
+      tab
+        .slice(2)
+        .every((e) => e.where.join(" / ") === `${tabLabel} / ${legend}`),
+    ).toBe(true);
+    if (locale === "ru") {
+      expect(legend).toBe("Настройки дашборда");
+      expect(names[0]).toBe("Показывать дашборд");
+      expect(names[1]).toBe("Окно простоя (часы)");
+    }
+  }
+  setLocale("en");
+});
+
 // ---- the System tab: a display page, found by its name and by its four blocks
 
 const SYSTEM_BLOCKS = [
