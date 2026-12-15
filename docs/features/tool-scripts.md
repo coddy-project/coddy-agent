@@ -18,6 +18,42 @@ Call a tool with `await tools.call(name, args)`. Pass the argument object itself
 
 *The script consumes nested tool results and returns one JSON value to the model.*
 
+## Computer use
+
+The optional `computer_use` tool controls the desktop of the machine running Coddy. Use a dedicated interactive session. A screenshot can include other windows and notifications. It goes to the model provider and can remain in the session history. Check which window has focus before sending keys, especially after answering a permission prompt.
+
+Use Agent mode and a model with `multimodal: true`. Include both tools in a restricted toolset. Subagents cannot inherit desktop control. Enable one driver before starting Coddy:
+
+- On Windows, set `$env:CODDY_COMPUTER_USE = 'native'` in PowerShell. This driver uses Win32 directly. Hold Escape to stop the next input. If you move the pointer between actions, Coddy stops the batch.
+- For the portable driver, leave `CODDY_COMPUTER_USE` unset. Install PyAutoGUI and Pillow in a trusted Python 3 environment outside the workspace (`python -m pip install pyautogui pillow`). Set `CODDY_COMPUTER_USE_PYTHON` to its absolute interpreter path. Use the primary display on Windows or macOS, or an X11 session on Linux. On macOS grant screen recording and accessibility access. Move the pointer to a corner to trigger PyAutoGUI's fail-safe on the next input.
+- Set `CODDY_COMPUTER_USE=off` and restart to disable either driver.
+
+Start with a screenshot through `run_evals_tool`.
+
+```json
+{"computer_use":true,"code":"return await computer.screenshot()"}
+```
+
+JavaScript receives metadata. The model sees the last JPEG with the script result. Use pixels from the top left of that image. Coddy limits the longer side to 1600 pixels. If a button is at (420, 260), send a new script.
+
+```json
+{"computer_use":true,"max_actions":2,"code":"await computer.move(420,260); return await computer.click()"}
+```
+
+Set `max_actions` to the number of desktop calls needed (1-10, default 1). Await each call in order. The usual permission modes and hooks apply. A nested hook that requires a prompt blocks the call. A failed action stops further desktop input in that script. Check a fresh screenshot before retrying. An earlier action can already have taken effect.
+
+| JavaScript | Effect |
+| --- | --- |
+| `move(x,y)`, `click(x,y)`, `doubleClick(x,y)`, `rightClick(x,y)` | Use the last frame's coordinates. After `move`, a click on the same object can reuse the point. |
+| `drag(x,y,toX,toY)`, `scroll(x,y,steps)` | Drag with the left button or scroll 1 to 20 steps. Negative values scroll down. |
+| `type(text)`, `press("ctrl+a")` | Type up to 256 characters or press a shortcut. Windows native supports Unicode. Python accepts printable ASCII and depends on the active layout. |
+| `waitForChange(ms)` | Watch for a new change for 1-5000 ms, default 1500. Input already waits up to 450 ms for a repaint. Check `changed` and the picture. |
+| `zoom(x,y,width,height)`, `region(x,y,width,height)` | Zoom captures a crop specified in full-frame pixels. Repeat the same rectangle with `computer.region(...).click(x,y)` to use pixels from that crop. |
+
+With the native driver, call `return await computer.windows()` to list visible windows. Select an ID from that list or a unique exact title with `const app = computer.window(id)`. Call `await app.focus()` to request focus, then use `app.screenshot()`, `app.click(x,y)` or `app.type(text)`. A window must be in the foreground. Window coordinates include its frame. `app.controls()` lists up to 200 visible Win32 child controls. Use `app.click({ref})` with a current entry. Custom-drawn controls may appear only in the picture. Window targeting checks focus and pointer location but cannot isolate the desktop or prevent a shortcut from switching apps.
+
+The same operations are available through `tools.call("computer_use", args)`. The wrapper parses the JSON string for you. For direct calls, use `action` with `screenshot`, `move`, `click`, `double_click`, `right_click`, `drag`, `scroll`, `type`, `key`, `wait` or, on native Windows, `windows`, `focus` and `controls`.
+
 ## MCP resources
 
 If you know the URI, call `await tools.readResource(server, uri)`. Pass the name of a connected MCP server that advertises `resources`. Coddy sends `resources/read` over the same authenticated connection. Even for `https:` or `file:` URIs, Coddy asks the server for the data without opening the URI itself.

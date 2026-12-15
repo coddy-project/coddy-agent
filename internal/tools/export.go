@@ -1,6 +1,10 @@
 package tools
 
 import (
+	"os"
+	"path/filepath"
+
+	"github.com/EvilFreelancer/coddy-agent/internal/computeruse"
 	"github.com/EvilFreelancer/coddy-agent/internal/config"
 	"github.com/EvilFreelancer/coddy-agent/internal/platform"
 	"github.com/EvilFreelancer/coddy-agent/internal/tooling"
@@ -65,7 +69,16 @@ func NewRegistryForEnvironment(cfg *config.Config, environment platform.Environm
 	if cfg == nil || cfg.Tools.Canvas.ResolvedEnabled() {
 		toolcanvas.RegisterBuiltins(r.Register)
 	}
-	r.Register(RunEvalsTool())
+	python := os.Getenv("CODDY_COMPUTER_USE_PYTHON")
+	desktopEnabled := filepath.IsAbs(python)
+	if mode := os.Getenv("CODDY_COMPUTER_USE"); mode != "" {
+		desktopEnabled = mode == "native" && computeruse.NativeAvailable
+		python = ""
+	}
+	if desktopEnabled {
+		r.Register(computerUseTool(python))
+	}
+	r.Register(runEvalsTool(desktopEnabled))
 	r.Register(QuestionTool())
 	r.Register(ConfigGetTool())
 	r.Register(ConfigSetTool())

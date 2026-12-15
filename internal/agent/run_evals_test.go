@@ -20,6 +20,53 @@ import (
 	"github.com/EvilFreelancer/coddy-agent/internal/tools"
 )
 
+func TestEvalComputerUsePermission(t *testing.T) {
+	st := &session.State{ID: "sess_eval", CWD: t.TempDir(), Mode: session.ModeAgent}
+	sender := &bddHTTPPermissionSender{answer: "reject"}
+	a := NewAgent(&config.Config{}, st, sender, nil)
+	calls := 0
+	a.registry.Register(&tools.Tool{Definition: llm.ToolDefinition{Name: tools.ToolComputerUse}, RequiresPermission: true,
+		Execute: func(context.Context, string, *tools.Env) (string, error) { calls++; return "frame", nil }})
+	const step = `await tools.call("computer_use",{action:"screenshot"});`
+	env := a.buildToolEnv("agent", "")
+	tc := llm.ToolCall{ID: "test", Name: tools.ToolRunEvals, InputJSON: `{"computer_use":true,"code":"return await tools.call('computer_use',{action:'screenshot'})"}`}
+	if _, err := a.executeToolCall(t.Context(), tc, env, "agent", st.ID, false); err != nil || len(sender.requests) != 1 || calls != 0 {
+		t.Fatalf("denied script: prompts=%d calls=%d err=%v", len(sender.requests), calls, err)
+	}
+	st.SetPermissionMode(config.PermModeBypass)
+	for _, mode := range []string{"ask", "plan", "agent"} {
+		limit := 1
+		if mode == "agent" {
+			limit = 0
+		}
+		if _, err := a.evalRunnerWithDesktop(mode, env, limit)(t.Context(), step, 10); err == nil || calls != 0 {
+			t.Fatalf("unapproved access in %s: %v", mode, err)
+		}
+	}
+	st.SetTurnRestriction(&session.TurnRestriction{AllowedTools: []string{tools.ToolRunEvals}})
+	if _, err := a.evalRunnerWithDesktop("agent", env, 1)(t.Context(), step, 10); err == nil || calls != 0 {
+		t.Fatal("escaped restricted turn")
+	}
+	st.SetTurnRestriction(nil)
+	if _, err := a.evalRunnerWithDesktop("agent", env, 1)(t.Context(), step+step, 10); err == nil || calls != 1 {
+		t.Fatalf("expected one action, got %d: %v", calls, err)
+	}
+	st.SetPermissionMode(config.PermModeAsk)
+	extension, _ := a.registry.Get(tools.ToolComputerUse)
+	extension.Execute = func(context.Context, string, *tools.Env) (string, error) {
+		calls++
+		return "", errors.New("lost focus")
+	}
+	const retry = `try {await computer.screenshot()} catch {} return await computer.click(2,3)`
+	if _, err := a.evalRunnerWithDesktop("agent", env, 2)(t.Context(), retry, 10); err == nil || calls != 2 {
+		t.Fatalf("continued after focus loss: calls=%d, %v", calls, err)
+	}
+	extension.Source = "custom"
+	if _, err := a.evalRunnerWithDesktop("agent", env, 1)(t.Context(), step, 10); err == nil || calls != 2 || a.desktopLimit(tc) > 0 {
+		t.Fatal("an extension inherited the desktop permission")
+	}
+}
+
 func TestEvalToolAccess(t *testing.T) {
 	st := &session.State{ID: "sess_eval", CWD: t.TempDir(), Mode: session.ModeAgent}
 	if err := os.WriteFile(filepath.Join(st.CWD, "note.txt"), []byte("private text"), 0600); err != nil {

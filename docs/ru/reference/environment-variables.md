@@ -8,6 +8,8 @@
 |---|---|---|---|
 | `CODDY_HOME` | `internal/config/paths.go` | Каталог состояния, в нём `config.yaml`, `sessions/`, `skills/`, учётные данные провайдеров в `providers/`, расписки о доверии и `.env`. По умолчанию `~/.coddy`; флаг `--home` перекрывает переменную. | [Конфигурация](../getting-started/configuration.md#расположение-файла-конфигурации-и-пути) |
 | `CODDY_CWD` | `internal/config/paths.go` | Рабочий каталог сессии, клиент которой его не передаёт; при запуске приводится к абсолютному пути. По умолчанию рабочий каталог процесса; флаг `--cwd` перекрывает переменную. | [Конфигурация](../getting-started/configuration.md#расположение-файла-конфигурации-и-пути) |
+| `CODDY_COMPUTER_USE` | `internal/tools/export.go` | Значение `native` включает управление через Win32 без Python. Любое другое непустое значение отключает оба драйвера. | [Управление компьютером](../features/tool-scripts.md#управление-компьютером) |
+| `CODDY_COMPUTER_USE_PYTHON` | `internal/tools/export.go` | Абсолютный путь к доверенному интерпретатору Python 3 с PyAutoGUI и Pillow. Включает управление рабочим столом. По умолчанию выключено. | [Управление компьютером](../features/tool-scripts.md#управление-компьютером) |
 | `CODDY_CONFIG` | `internal/config/paths.go` | Файл конфигурации, который нужно загрузить. По умолчанию `$CODDY_HOME/config.yaml`; флаг `--config` перекрывает переменную. | [Конфигурация](../getting-started/configuration.md#расположение-файла-конфигурации-и-пути) |
 
 `${CODDY_HOME}` внутри `config.yaml` при чтении файла заменяется на итоговый каталог состояния (`internal/config/expand.go`), что бы ни содержала сама переменная.
@@ -237,4 +239,4 @@ MCP-серверы, запущенные через stdio, получают ок
 | `SEC_SCANNERS`, `SEC_FAIL_TRIVY`, `SEC_FAIL_SEMGREP`, `SEC_FAIL_GOVULNCHECK`, `GOVULNCHECK_TAGS`, `SEC_DOCKER`, `SEMGREP_CONFIGS` | `scripts/security-scan.sh` | Какие сканеры AppSec запускает `make security`, где проходит порог (`CRITICAL` для находок trivy об уязвимостях и секретах, выключен для semgrep, вызов уязвимой функции для govulncheck), с какими тегами сборки govulncheck загружает код, разрешён ли закреплённый запасной вариант через docker и какие наборы правил из реестра загружает semgrep. | [Сканирование AppSec](../contributing/security-scanning.md) |
 | `SEMGREP_APP_TOKEN` | `scripts/security-scan.sh`, передаётся semgrep | Необязательный токен реестра Semgrep. Снимает ограничения частоты для анонимных запросов и включает правила Pro. Пул-реквестам из форков он недоступен. | [Сканирование AppSec](../contributing/security-scanning.md) |
 
-<!-- docsgen:source sha256=b0d740e4154893c3 -->
+<!-- docsgen:source sha256=9922e373fadbc895 -->

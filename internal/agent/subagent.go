@@ -92,6 +92,7 @@ func (a *Agent) SetDetachedPermissionBroker(b DetachedPermissionBroker) {
 // user, cannot rewrite the agent's own configuration, and cannot leave plan
 // mode on the operator's behalf.
 var subagentMandatoryExclusions = []string{
+	tools.ToolComputerUse,
 	"question",
 	"config_set", "config_changes", "config_commit", "config_revert", "config_rollback",
 	"plan_exit",

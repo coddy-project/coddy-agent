@@ -21,6 +21,7 @@ import (
 	"github.com/EvilFreelancer/coddy-agent/internal/mcp"
 	"github.com/EvilFreelancer/coddy-agent/internal/session"
 	"github.com/EvilFreelancer/coddy-agent/internal/subagents"
+	"github.com/EvilFreelancer/coddy-agent/internal/tools"
 )
 
 const evalWorkflow = `
@@ -141,6 +142,44 @@ func TestRunEvalsToolFeature(t *testing.T) {
 			a = NewAgent(cfg, st, resumePermissionSender{}, nil)
 			a.SetProviderFactory(func(llm.ProviderInput) (llm.Provider, error) { return &s.provider, nil })
 		}
+		sc.Step(`^a multimodal agent with a simulated desktop$`, func() {
+			prepare(&session.State{ID: "sess_eval", CWD: t.TempDir(), Mode: session.ModeAgent})
+			a.cfg.Models[0].Multimodal = true
+			a.registry.Register(&tools.Tool{
+				Definition: llm.ToolDefinition{Name: "computer_use"}, RequiresPermission: true,
+				Execute: func(_ context.Context, args string, env *tools.Env) (string, error) {
+					if env.EvalScript && env.AttachImage != nil && sameToolArgs(args, `{"action":"move","x":25,"y":50}`) {
+						return `{"action":"move"}`, env.AttachImage("before.jpg", "image/jpeg", []byte("before"))
+					}
+					if !env.EvalScript || env.AttachImage == nil || !sameToolArgs(args, `{"action":"click","x":25,"y":50}`) {
+						return "", fmt.Errorf("unexpected click: %s", args)
+					}
+					return `{"x":25,"y":50}`, env.AttachImage("screen.jpg", "image/jpeg", []byte("frame"))
+				},
+			})
+		})
+		sc.Step(`^a scripted model that moves and clicks through an eval$`, func() {
+			s.provider.steps = []scriptStep{toolStep(llm.ToolCall{ID: "eval", Name: "run_evals_tool",
+				InputJSON: `{"computer_use":true,"max_actions":2,"code":"const move = await computer.move(25,50); if(move.action !== 'move') throw Error('move'); return await computer.click()"}`}), answerStep("done")}
+		})
+		sc.Step(`^the next model request contains the screen and the eval coordinates$`, func() error {
+			if len(s.provider.requests) != 2 {
+				return fmt.Errorf("got %d requests", len(s.provider.requests))
+			}
+			var coordinates, frame bool
+			for _, m := range s.provider.requests[1] {
+				if m.Role == llm.RoleTool && m.ToolCallID == "eval" && m.Content == `{"x":25,"y":50}` {
+					coordinates = true
+				}
+				if len(m.ImageParts) == 1 && m.ImageParts[0].Name == "screen.jpg" && m.ImageParts[0].DataURL == "data:image/jpeg;base64,ZnJhbWU=" {
+					frame = true
+				}
+			}
+			if !coordinates || !frame {
+				return fmt.Errorf("coordinates=%t frame=%t", coordinates, frame)
+			}
+			return nil
+		})
 		sc.Step(`^a session in "(agent|plan|ask)" mode with an approved HTTP origin$`, func(mode string) {
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if _, err := fmt.Fprint(w, "report-42"); err != nil {

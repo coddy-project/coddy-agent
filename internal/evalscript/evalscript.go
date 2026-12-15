@@ -4,6 +4,7 @@ package evalscript
 import (
 	"bytes"
 	"context"
+	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -33,8 +34,12 @@ var compilationCache = wazero.NewCompilationCache()
 // Limits controls the maximum script duration. Timeout defaults to one minute
 // and cannot exceed one hour. The context deadline can shorten it further.
 type Limits struct {
-	Timeout time.Duration
+	Timeout     time.Duration
+	ComputerUse bool
 }
+
+//go:embed computer.js
+var computerAPI string
 
 // Request identifies the operation independently of the server's tool names.
 type Request struct {
@@ -152,7 +157,11 @@ func RunWithLimits(ctx context.Context, code string, call func(context.Context, 
 	}
 	defer func() { cancel(); close(jobs); wg.Wait() }()
 
-	if err = q.Eval(ctx, bootstrap+"\n"+"__start(async function(){\n"+code+"\n});", false); err != nil {
+	setup := bootstrap
+	if limits.ComputerUse {
+		setup += "\n" + computerAPI
+	}
+	if err = q.Eval(ctx, setup+"\n"+"__start(async function(){\n"+code+"\n});", false); err != nil {
 		return nil, scriptError(ctx, err)
 	}
 	active, total := 0, 0
