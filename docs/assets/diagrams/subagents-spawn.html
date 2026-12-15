@@ -198,18 +198,18 @@
         <h2>3. What the child may do</h2>
         <div class="ops" id="narrow">
           <div></div>
-          <div class="box">tools the parent can call now, MCP included</div>
+          <div class="box">parent tools before model filtering, MCP included</div>
           <div class="op">∩</div>
           <div class="box">the child mode's set</div>
           <div class="op">∩</div>
           <div class="box amber">definition <code>tools</code> (empty: all)</div>
           <div class="op">−</div>
-          <div class="box amber">definition <code>disallowed_tools</code></div>
+          <div class="box amber">definition <code>disallowed_tools</code> (e.g. <code>explore</code>)</div>
           <div class="op">−</div>
           <div class="box red">
             mandatory exclusions
-            <small><code>question</code>, <code>config_*</code>, <code>plan_exit</code>, <code>switch_model</code>,
-              <code>worktree_*</code>; <code>spawn_agent</code> at the cap</small>
+            <small><code>question</code>, config tools except <code>config_get</code>, <code>plan_exit</code>, <code>switch_model</code>,
+              <code>session_goal</code>, <code>worktree_open</code> and <code>worktree_exit</code>; delegation at the depth cap</small>
           </div>
           <div class="op">=</div>
           <div class="box blue b">effective set <small><code>subagents.EffectiveTools</code>, then the child model's

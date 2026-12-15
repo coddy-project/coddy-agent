@@ -28,7 +28,7 @@
       <div class="stage">
         <h2>1. Call from the model</h2>
         <div class="box core" id="model-call"><code>run_evals_tool</code><br /><code>{ code, timeout_seconds? }</code></div>
-        <p class="note">Agent mode offers the tool unless the toolset removes it.</p>
+        <p class="note">Agent, Plan and Ask offer the tool unless the toolset removes it.</p>
       </div>
       <div class="stage">
         <h2>2. Run the script</h2>
@@ -36,7 +36,7 @@
       </div>
       <div class="stage nested">
         <h2>3. Dispatch nested calls</h2>
-        <div class="box amber" id="dispatch">Turn restrictions and hooks<br />Selected built-ins and enabled MCP</div>
+        <div class="box amber" id="dispatch">Tools offered on this turn<br />Toolset, permissions and hooks</div>
         <p class="note">The script has no direct access to the shell, filesystem or network.</p>
       </div>
       <div class="stage">

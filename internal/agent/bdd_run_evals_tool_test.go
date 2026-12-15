@@ -20,6 +20,7 @@ import (
 	"github.com/EvilFreelancer/coddy-agent/internal/llm"
 	"github.com/EvilFreelancer/coddy-agent/internal/mcp"
 	"github.com/EvilFreelancer/coddy-agent/internal/session"
+	"github.com/EvilFreelancer/coddy-agent/internal/subagents"
 )
 
 const evalWorkflow = `
@@ -108,9 +109,34 @@ func TestRunEvalsToolFeature(t *testing.T) {
 	suite := godog.TestSuite{Name: "run_evals_tool", Options: &godog.Options{Format: "pretty", Paths: []string{"../../features/run_evals_tool.feature"}, TestingT: t}, ScenarioInitializer: func(sc *godog.ScenarioContext) {
 		s := &evalScenario{calls: make(map[string][]map[string]string), pair: make(chan struct{})}
 		var a *Agent
-		sc.Step(`^an agent session with eval MCP servers "alpha" and "beta"$`, func() error {
+		var origin string
+		workflow := evalWorkflow
+		wantResult := `eval:{"score":91,"labels":["echo:east","echo:west","echo:south"]}`
+		prepare := func(st *session.State) {
+			cfg := &config.Config{Paths: config.Paths{Home: t.TempDir(), CWD: st.CWD}, Providers: []config.ProviderConfig{{Name: "fake", Type: "openai", APIKey: "test"}}, Models: []config.ModelEntry{{Model: "fake/model", MaxTokens: 200}}, Agent: config.Agent{Model: "fake/model"}}
+			a = NewAgent(cfg, st, resumePermissionSender{}, nil)
+			a.SetProviderFactory(func(llm.ProviderInput) (llm.Provider, error) { return &s.provider, nil })
+		}
+		sc.Step(`^a session in "(agent|plan|ask)" mode with an approved HTTP origin$`, func(mode string) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if _, err := fmt.Fprint(w, "report-42"); err != nil {
+					t.Errorf("write report: %v", err)
+				}
+			}))
+			t.Cleanup(srv.Close)
+			origin = srv.URL
+			st := &session.State{ID: "sess_eval", CWD: t.TempDir(), Mode: session.Mode(mode)}
+			st.SetPermissionMode(config.PermModeAcceptEdits)
+			st.AddHTTPGrantIfNew("origin|" + origin)
+			prepare(st)
+		})
+		sc.Step(`^a session in "(agent|plan|ask|explore)" with eval MCP servers "alpha" and "beta"$`, func(mode string) error {
+			explore := mode == "explore"
+			if explore {
+				mode = "agent"
+			}
 			cwd := t.TempDir()
-			st := &session.State{ID: "sess_eval", CWD: cwd, Mode: session.ModeAgent}
+			st := &session.State{ID: "sess_eval", CWD: cwd, Mode: session.Mode(mode)}
 			for name, names := range map[string][]string{"alpha": {"profile", "echo"}, "beta": {"plan", "score", "fallback"}} {
 				srv := s.server(name, names...)
 				t.Cleanup(srv.Close)
@@ -127,13 +153,28 @@ func TestRunEvalsToolFeature(t *testing.T) {
 				})
 				st.AddSessionMCPClient(client)
 			}
-			cfg := &config.Config{Paths: config.Paths{Home: t.TempDir(), CWD: cwd}, Providers: []config.ProviderConfig{{Name: "fake", Type: "openai", APIKey: "test"}}, Models: []config.ModelEntry{{Model: "fake/model", MaxTokens: 200}}, Agent: config.Agent{Model: "fake/model"}}
-			a = NewAgent(cfg, st, resumePermissionSender{}, nil)
-			a.SetProviderFactory(func(llm.ProviderInput) (llm.Provider, error) { return &s.provider, nil })
+			if explore {
+				def := subagents.FindByName(subagents.Bundled(), "explore")
+				parent := NewAgent(&config.Config{}, st, resumePermissionSender{}, nil)
+				names := subagents.EffectiveTools(parent.parentToolNames(mode), nil, def, subagentMandatoryExclusions)
+				st.SetSubagentMeta(session.SubagentMeta{Name: def.Name, Builtin: def.Builtin, ParentSessionID: "sess_parent", Depth: 1, Tools: names})
+			}
+			prepare(st)
 			return nil
 		})
-		sc.Step(`^a scripted model that runs the two-server eval workflow and then answers$`, func() error {
-			b, err := json.Marshal(map[string]string{"code": evalWorkflow})
+		sc.Step(`^a scripted model that (runs the two-server eval workflow and then answers|fetches a report in one eval|fetches, saves and reads a report in one eval)$`, func(action string) error {
+			if action == "fetches a report in one eval" {
+				workflow = fmt.Sprintf(`return {found: (await tools.call('http_request', {url: %q})).includes('report-42')};`, origin)
+				wantResult = `eval:{"found":true}`
+			} else if origin != "" {
+				workflow = fmt.Sprintf(`
+const response = await tools.call('http_request', {url: %q});
+await tools.call('write', {path: 'report.txt', content: response});
+const saved = await tools.call('read', {path: 'report.txt'});
+return {saved: saved.includes('report-42')};`, origin)
+				wantResult = `eval:{"saved":true}`
+			}
+			b, err := json.Marshal(map[string]string{"code": workflow})
 			if err != nil {
 				return err
 			}
@@ -146,9 +187,9 @@ func TestRunEvalsToolFeature(t *testing.T) {
 			_, err := a.Run(ctx, []acp.ContentBlock{{Type: "text", Text: "summarize the scores"}})
 			return err
 		})
-		sc.Step(`^the model was offered the tool "run_evals_tool"$`, func() error {
-			if !s.provider.everOffered("run_evals_tool") {
-				return fmt.Errorf("missing eval definition")
+		sc.Step(`^the model was offered the tool "(run_evals_tool|http_request)"$`, func(name string) error {
+			if !s.provider.everOffered(name) {
+				return fmt.Errorf("missing %s definition", name)
 			}
 			return nil
 		})
@@ -177,7 +218,7 @@ func TestRunEvalsToolFeature(t *testing.T) {
 			}
 			return nil
 		})
-		sc.Step(`^the second model request carries only the final aggregate JSON for the eval call$`, func() error {
+		sc.Step(`^the second model request carries only the (?:final aggregate JSON for the eval call|saved report summary|fetched report summary)$`, func() error {
 			if len(s.provider.requests) < 2 {
 				return fmt.Errorf("no second request")
 			}
@@ -187,7 +228,7 @@ func TestRunEvalsToolFeature(t *testing.T) {
 					results = append(results, m.ToolCallID+":"+m.Content)
 				}
 			}
-			if !slices.Equal(results, []string{`eval:{"score":91,"labels":["echo:east","echo:west","echo:south"]}`}) {
+			if !slices.Equal(results, []string{wantResult}) {
 				return fmt.Errorf("tool results: %v", results)
 			}
 			return nil

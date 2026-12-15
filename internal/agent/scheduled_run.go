@@ -235,6 +235,7 @@ func RunScheduledJob(ctx context.Context, cfg *config.Config, rt SubagentRuntime
 			ID:              runID,
 			ParentSessionID: jobSessionID,
 			Name:            name,
+			Builtin:         def != nil && def.Builtin,
 			TaskID:          taskID,
 			CWD:             spec.CWD,
 			Mode:            mode,

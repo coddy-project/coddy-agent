@@ -2,9 +2,8 @@ package agent
 
 // Godog harness for features/ask_mode.feature: drives the real Agent.Run in
 // ask mode with a fake LLM provider. One scenario checks the tool definitions
-// the model is offered; another replays a call to a hidden tool and verifies
-// the execution-time refusal, which is what keeps the read-only promise when a
-// model echoes a call from history recorded in another mode. A control
+// the model is offered; another calls an enabled MCP tool. A third replays a
+// hidden built-in call and verifies the execution-time refusal. A control
 // scenario runs the same call in agent mode so the refusal is provably the
 // only thing standing between the call and the file.
 
@@ -22,14 +21,16 @@ import (
 	"github.com/EvilFreelancer/coddy-agent/internal/acp"
 	"github.com/EvilFreelancer/coddy-agent/internal/config"
 	"github.com/EvilFreelancer/coddy-agent/internal/llm"
+	"github.com/EvilFreelancer/coddy-agent/internal/mcp"
+	"github.com/EvilFreelancer/coddy-agent/internal/mcp/mcptest"
 	"github.com/EvilFreelancer/coddy-agent/internal/session"
 )
 
-// bddAskReadOnlyTools is spelled out rather than derived from ToolSetForMode so
-// the spec still catches a mutating tool slipping into the allowlist itself.
-var bddAskReadOnlyTools = map[string]bool{
+// bddAskBuiltins is spelled out rather than derived from ToolSetForMode so
+// the spec still catches an unexpected built-in slipping into the allowlist.
+var bddAskBuiltins = map[string]bool{
 	"read": true, "keep_result": true, "glob": true, "grep": true, "print_tree": true,
-	"websearch": true, "webfetch": true, "question": true, "load_skill": true,
+	"websearch": true, "webfetch": true, "http_request": true, "question": true, "load_skill": true, "run_evals_tool": true,
 	"coddy_docs_search": true, "coddy_docs_read": true, "worktree_list": true, "git_branch_list": true,
 }
 
@@ -37,6 +38,9 @@ const (
 	bddAskAnswer     = "The repository runs a ReAct loop; nothing was changed."
 	bddAskHiddenCall = "call_hidden"
 	bddAskFileBody   = "written by the model"
+	bddAskMCPCall    = "call_mcp"
+	bddAskMCPTool    = "ask_fixture__" + mcptest.Tool
+	bddAskMCPToken   = "ASK-MCP-RESULT"
 )
 
 // bddAskProvider answers directly, or requests one tool call on its first
@@ -85,12 +89,14 @@ func (s *askModeSender) RequestPermission(ctx context.Context, p acp.PermissionR
 }
 
 type askModeFeatureState struct {
-	tmpDirs  []string
-	st       *session.State
-	ag       *Agent
-	cfg      *config.Config
-	provider *bddAskProvider
-	sender   *askModeSender
+	tmpDirs   []string
+	st        *session.State
+	ag        *Agent
+	cfg       *config.Config
+	provider  *bddAskProvider
+	sender    *askModeSender
+	mcpServer *mcptest.Server
+	mcpClient *mcp.Client
 	// target is the file the simulated model tries to write.
 	target string
 
@@ -109,6 +115,14 @@ func (s *askModeFeatureState) reset() error {
 }
 
 func (s *askModeFeatureState) close() {
+	if s.mcpClient != nil {
+		_ = s.mcpClient.Close()
+		s.mcpClient = nil
+	}
+	if s.mcpServer != nil {
+		s.mcpServer.Close()
+		s.mcpServer = nil
+	}
 	for _, d := range s.tmpDirs {
 		_ = os.RemoveAll(d)
 	}
@@ -170,6 +184,50 @@ func (s *askModeFeatureState) modelAnswersDirectly() error {
 	return s.buildAgent()
 }
 
+func (s *askModeFeatureState) enabledMCPTool() error {
+	s.mcpServer = mcptest.NewHTTPServer(bddAskMCPToken)
+	client, err := mcp.Connect(context.Background(), config.MCPServerConfig{Name: "ask_fixture", URL: s.mcpServer.URL}, s.st.CWD, nil)
+	if err != nil {
+		return err
+	}
+	s.mcpClient = client
+	s.st.AddSessionMCPClient(client)
+	s.st.SetPermissionMode(config.PermModeBypass)
+	return nil
+}
+
+func (s *askModeFeatureState) modelRequestsMCPTool() error {
+	s.provider = &bddAskProvider{
+		toolCall: &llm.ToolCall{ID: bddAskMCPCall, Name: bddAskMCPTool, InputJSON: `{}`},
+	}
+	return s.buildAgent()
+}
+
+func (s *askModeFeatureState) modelWasOfferedMCPTool() error {
+	if len(s.provider.offered) == 0 || !offersTool(s.provider.offered[0], bddAskMCPTool) {
+		return fmt.Errorf("the model was not offered %q", bddAskMCPTool)
+	}
+	return nil
+}
+
+func (s *askModeFeatureState) modelReceivesMCPResult() error {
+	if calls := s.mcpServer.Calls(); calls != 1 {
+		return fmt.Errorf("the MCP server received %d calls, want 1", calls)
+	}
+	if len(s.provider.seen) < 2 {
+		return fmt.Errorf("the model was not re-prompted after the MCP call")
+	}
+	for _, m := range s.provider.seen[1] {
+		if m.Role == llm.RoleTool && m.ToolCallID == bddAskMCPCall {
+			if m.Content != bddAskMCPToken {
+				return fmt.Errorf("MCP tool result = %q, want %q", m.Content, bddAskMCPToken)
+			}
+			return nil
+		}
+	}
+	return fmt.Errorf("the MCP tool result was not sent back to the model")
+}
+
 func (s *askModeFeatureState) modelRequestsToolOnceThenAnswers(tool string) error {
 	if tool != "write" {
 		return fmt.Errorf("the suite only simulates the write tool, got %q", tool)
@@ -192,19 +250,19 @@ func (s *askModeFeatureState) userAsksQuestion() error {
 	return nil
 }
 
-func (s *askModeFeatureState) everyOfferedToolIsReadOnly() error {
+func (s *askModeFeatureState) onlyAskBuiltinsAreOffered() error {
 	if len(s.provider.offered) == 0 {
 		return fmt.Errorf("the model was never called")
 	}
 	defs := s.provider.offered[0]
 	if len(defs) == 0 {
-		return fmt.Errorf("ask mode offered no tools at all; expected the read-only set")
+		return fmt.Errorf("ask mode offered no tools at all; expected the Ask built-in set")
 	}
 	names := make(map[string]bool, len(defs))
 	for _, d := range defs {
 		names[d.Name] = true
-		if !bddAskReadOnlyTools[d.Name] {
-			return fmt.Errorf("tool %q offered in ask mode is not a read-only tool", d.Name)
+		if !bddAskBuiltins[d.Name] {
+			return fmt.Errorf("tool %q offered in ask mode is not an Ask built-in", d.Name)
 		}
 	}
 	for _, want := range []string{"read", "glob", "grep", "print_tree"} {
@@ -311,9 +369,13 @@ func initializeAskModeScenario(sc *godog.ScenarioContext) {
 
 	sc.Step(`^a coddy session in "([^"]+)" mode$`, s.sessionInMode)
 	sc.Step(`^a model that answers directly$`, s.modelAnswersDirectly)
+	sc.Step(`^an enabled MCP tool on a connected server$`, s.enabledMCPTool)
+	sc.Step(`^a model that requests the MCP tool once, then answers$`, s.modelRequestsMCPTool)
+	sc.Step(`^the model was offered the MCP tool$`, s.modelWasOfferedMCPTool)
+	sc.Step(`^the model receives the MCP tool result$`, s.modelReceivesMCPResult)
 	sc.Step(`^a model that requests the "([^"]+)" tool once, then answers$`, s.modelRequestsToolOnceThenAnswers)
 	sc.Step(`^the user asks a question$`, s.userAsksQuestion)
-	sc.Step(`^every tool offered to the model is read-only$`, s.everyOfferedToolIsReadOnly)
+	sc.Step(`^the model was offered only Ask built-ins$`, s.onlyAskBuiltinsAreOffered)
 	sc.Step(`^the file is not written$`, s.fileIsNotWritten)
 	sc.Step(`^the file is written$`, s.fileIsWritten)
 	sc.Step(`^the tool call is answered with the ask-mode refusal$`, s.toolCallAnsweredWithRefusal)

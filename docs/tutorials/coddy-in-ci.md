@@ -40,7 +40,7 @@ A pipeline step that asks the agent one question and reads the answer: a review 
    coddy --dry-run   # the file, then the providers it names
    ```
 
-5. **Run the prompt.** `-p` takes the prompt. `--mode ask` restricts the turn to the read-only tools (`read`, `glob`, `grep`, `print_tree`, `websearch`, `webfetch`, `question`, `load_skill`, `coddy_docs_search`, `coddy_docs_read`: no shell, no file writes, no MCP tools), which is the right shape for a review and means no permission prompt can arise. `--model` picks one of the configured models, `--cwd` the workspace. The answer goes to stdout and everything else to stderr, so redirecting stdout gives a file you can post as a comment.
+5. **Run the prompt.** `-p` takes the prompt. `--mode ask` hides the built-in shell and file writes but still offers enabled MCP tools. For a read-only review, disable any MCP tools that can change data. `--model` picks one of the configured models, `--cwd` the workspace. The answer goes to stdout and everything else to stderr, so redirecting stdout gives a file you can post as a comment.
 
    ```bash
    git diff origin/main...HEAD | coddy -p "Review this change. Read the files it touches for context, report defects with path:line, and end with one line: VERDICT: ok or VERDICT: needs work." --mode ask > review.md

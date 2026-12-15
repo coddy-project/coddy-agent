@@ -78,7 +78,7 @@ On Bash hosts, `run_command` reads the exported environment from a fresh interac
 |---|---|---|---|---|
 | `websearch` | Search several engines at once and merge the results, reporting each engine's outcome | `query`, `page`, `max_results`, `site` | none | agent, plan, ask |
 | `webfetch` | Download a public page and return its main text as Markdown; private networks and localhost are refused, every redirect included | `url`, `timeout_seconds`, `max_chars` | none | agent, plan, ask |
-| `http_request` | Send any HTTP or HTTPS request, like curl, and return the status line, headers and body, or save the body to a file ([HTTP requests](../features/http-requests.md)) | `url`, `method`, `query`, `headers`, one of `body` / `body_base64` / `body_file` / `json` / `form` / `form_data`, `output_file`, `follow_redirects`, `proxy`, `verify_tls`, `timeout_seconds`, `permission_rationale` | http | agent |
+| `http_request` | Send any HTTP or HTTPS request, like curl, and return the status line, headers and body, or save the body to a file ([HTTP requests](../features/http-requests.md)) | `url`, `method`, `query`, `headers`, one of `body` / `body_base64` / `body_file` / `json` / `form` / `form_data`, `output_file`, `follow_redirects`, `proxy`, `verify_tls`, `timeout_seconds`, `permission_rationale` | http | agent (full), plan and ask (`GET`/`HEAD` only, no body, file uploads or `output_file`) |
 
 `websearch` asks the engines named in `tools.websearch.engines` (Brave then Bing by default) and reports each one's outcome next to the results, so an engine that answered a challenge page is named rather than counted as nothing found; a search where every engine was turned away fails instead of returning an empty list. Which engines exist, how the relevance gate discards an unrelated result set, and how to point it at your own SearXNG: [Web search](../features/web-search.md).
 
@@ -128,7 +128,7 @@ Plan documents live at `plans/<slug>.plan.md` inside the session bundle ([Operat
 
 | Tool | Purpose | Arguments (short) | Permission | Modes |
 |---|---|---|---|---|
-| `compact_context` | Fold the older history into a summary so the session keeps fitting the model's context window ([Context compaction](../features/compaction.md#the-model-can-ask-for-it)) | `instructions`, `model` (the summariser for this one call, passed only when the user named one: a configured model id, its name without the provider, or a part of one that matches exactly one) | none | agent, plan; not in ask, whose tools stay read-only; hidden when `compaction.enable` is false |
+| `compact_context` | Fold the older history into a summary so the session keeps fitting the model's context window ([Context compaction](../features/compaction.md#the-model-can-ask-for-it)) | `instructions`, `model` (the summariser for this one call, passed only when the user named one: a configured model id, its name without the provider, or a part of one that matches exactly one) | none | agent, plan; not in ask; hidden when `compaction.enable` is false |
 
 ## The session's own filing
 
@@ -136,7 +136,7 @@ The title a conversation is listed under and the tags it is grouped by ([Session
 
 | Tool | Purpose | Arguments (short) | Permission | Modes |
 |------|---------|-------------------|------------|-------|
-| `session_describe` | Read the session's title and tags, and change either; called with no arguments it only reports them | `title`, `tags`, `add_tags`, `remove_tags` | none | agent, plan; not in ask, whose tools stay read-only |
+| `session_describe` | Read the session's title and tags, and change either; called with no arguments it only reports them | `title`, `tags`, `add_tags`, `remove_tags` | none | agent, plan; not in ask |
 
 ## Self-configuration
 
@@ -185,11 +185,11 @@ With the `memory` tag and `memory.enable` on, the model delegates to the memory 
 
 | Tool | Purpose | Arguments (short) | Permission | Modes |
 |---|---|---|---|---|
-| `run_evals_tool` | Run an async JavaScript function body that calls MCP and selected read-only built-ins and returns one JSON result ([Tool scripts](../features/tool-scripts.md)) | `code`, `timeout_seconds` | none; nested calls still honor hooks and refuse prompts | agent |
+| `run_evals_tool` | Run JavaScript and return one JSON result. The script can call any tool offered this turn except `run_evals_tool` itself ([Tool scripts](../features/tool-scripts.md)) | `code`, `timeout_seconds` | none; toolset restrictions, permissions and hooks apply. Call the tool directly if it needs approval | agent, plan, ask |
 
 ## MCP tools
 
-Every enabled tool of every connected MCP server joins the same function-calling list under the name `server__tool`, with the server's own input schema and a description prefixed with `[server]` (`internal/mcp/client.go`; [MCP servers](../features/mcp.md#tool-namespacing)). Because `__` is the separator, a server name may not contain it. The definitions are appended in agent and plan mode and never in ask mode, where a call to such a name is refused at execution time; in plan mode the name passes that check and the MCP layer decides about the call as in agent mode. A call whose name contains `__` bypasses the registry: the agent routes it to the owning server and applies the `default` output limit to the result. There is no built-in permission prompt for MCP calls; whether a server may start is the workspace trust decision, and the per-server and per-tool disable switches bound what a running server may do ([MCP servers](../features/mcp.md#permission-model)).
+Every enabled tool of every connected MCP server joins the same function-calling list under the name `server__tool`, with the server's own input schema and a description prefixed with `[server]` (`internal/mcp/client.go`; [MCP servers](../features/mcp.md#tool-namespacing)). Because `__` is the separator, a server name may not contain it. The definitions are appended in all three built-in modes; the name passes the mode check and the MCP layer decides about the call. The ask prompt directs read-only use, but MCP writes are not technically prevented. A call whose name contains `__` bypasses the registry: the agent routes it to the owning server and applies the `default` output limit to the result. There is no built-in permission prompt for MCP calls; whether a server may start is the workspace trust decision, and the per-server and per-tool disable switches bound what a running server may do ([MCP servers](../features/mcp.md#permission-model)).
 
 Such a call reads as an action like every built-in one rather than as its registry id: the transcript row and the console box say *calling `browser_navigate` on the MCP server `playwright`* (Russian: *запускаю browser_navigate на MCP-сервере playwright*), and the live status line spends its target on `playwright/browser_navigate`, since the generic verb cannot say what the call does. The `mcp__server__tool` spelling other agents use is read the same way. Beside the label the row names what the call acts on, from its `path`, `url` or `name` argument as for a built-in tool; a server that names its arguments otherwise falls back to the first one that reads as a label - single-line, not a body ([Web UI](../surfaces/web-ui.md#tool-call-card-bundled-spa-current)).
 

@@ -19,7 +19,7 @@ func TestRunEvalsSkillExamples(t *testing.T) {
 		}
 	}
 	examples := regexp.MustCompile("(?s)```javascript\r?\n(.*?)\r?\n```").FindAllStringSubmatch(body, -1)
-	want := []string{`{"lines":2}`, `{"overdue":1,"failed":1}`}
+	want := []string{`{"lines":2}`, `{"mentionsAPI":true,"status":"HTTP/1.1 200 OK"}`, `{"overdue":1,"failed":1}`}
 	if len(examples) != len(want) {
 		t.Fatalf("got %d script examples, want %d", len(examples), len(want))
 	}
@@ -28,6 +28,10 @@ func TestRunEvalsSkillExamples(t *testing.T) {
 			switch name + ":" + string(args) {
 			case `read:{"path":"README.md"}`:
 				return json.RawMessage(`"first\nsecond\n"`), nil
+			case `webfetch:{"url":"https://example.org/guide"}`:
+				return json.RawMessage(`"API guide"`), nil
+			case `http_request:{"url":"https://example.org/api/status"}`:
+				return json.RawMessage(`"HTTP/1.1 200 OK\r\n\r\nready"`), nil
 			case `billing__list:{}`:
 				return json.RawMessage(`[{"id":1,"balance":2},{"id":2,"balance":0},{"id":3,"balance":1}]`), nil
 			case `billing__last_payment:{"id":1}`:

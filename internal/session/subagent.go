@@ -131,6 +131,8 @@ type SubagentSpec struct {
 	ParentSessionID string
 	// Name is the subagent definition name.
 	Name string
+	// Builtin marks a built-in definition; it is not persisted.
+	Builtin bool
 	// TaskID is the pool task representing this run, assigned before creation.
 	TaskID string
 	// CWD is the working directory, normally the parent's.
@@ -162,7 +164,7 @@ type SubagentSpec struct {
 	MaxTurns int
 	// ConnectMCP dials configured MCP servers (through the trust gate) and the
 	// client-supplied declarations below. Off when the child's tool set cannot
-	// contain MCP tools, so a read-only explorer never starts a process.
+	// contain MCP tools, avoiding unnecessary MCP server processes.
 	ConnectMCP bool
 	// ProjectMCPTools limits a cross-project child to explicitly named tools
 	// from project-local declarations. A non-nil slice disables ACP redials.
@@ -310,6 +312,7 @@ func (m *Manager) CreateSubagentSession(ctx context.Context, spec SubagentSpec) 
 	// child, never an ordinary session that turns into one later.
 	state.SetSubagentMeta(SubagentMeta{
 		Name:            name,
+		Builtin:         spec.Builtin,
 		ParentSessionID: parentID,
 		TaskID:          strings.TrimSpace(spec.TaskID),
 		Depth:           spec.Depth,

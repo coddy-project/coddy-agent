@@ -343,15 +343,18 @@ func TestBuiltinsHaveTheDocumentedShape(t *testing.T) {
 	if explore == nil || general == nil {
 		t.Fatal("bundled explore and general are required")
 	}
-	if len(general.Tools) != 0 {
-		t.Fatalf("general inherits the parent's tools, got allowlist %v", general.Tools)
+	if len(general.Tools) != 0 || len(general.DisallowedTools) != 0 || len(explore.Tools) != 0 {
+		t.Fatal("general and explore must inherit tools; only explore narrows the set")
 	}
-	want := []string{"read", "keep_result", "glob", "grep", "print_tree", "websearch", "webfetch", "load_skill", "coddy_docs_search", "coddy_docs_read", "background_list", "background_output", "background_wait"}
-	if strings.Join(explore.Tools, ",") != strings.Join(want, ",") {
-		t.Fatalf("explore tools = %v, want %v", explore.Tools, want)
+	for _, name := range []string{"read", "http_request", "run_evals_tool", "context7__search", "other__lookup", "future_tool", "git_branch_list", "coddy_scheduler_job_runs", "plan_read"} {
+		if !explore.Allows(name) || !general.Allows(name) {
+			t.Errorf("both definitions should inherit %q", name)
+		}
 	}
-	if explore.Allows("run_command") || explore.Allows("context7__search") {
-		t.Fatal("explore must not allow run_command or MCP tools")
+	for _, name := range []string{"run_command", "ssh_run_command", "write", "rm", "edit", "apply_patch", "git_branch_create", "spawn_agent", "subagent_peers", "subagent_message", "browser", "preview_publish", "coddy_scheduler_job_run", "plan_write", "background_stop", "coddy_memory_save", "coddy_todo_item_add"} {
+		if explore.Allows(name) || !general.Allows(name) {
+			t.Errorf("only general should inherit %q", name)
+		}
 	}
 }
 

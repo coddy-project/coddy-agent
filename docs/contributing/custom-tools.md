@@ -24,7 +24,7 @@ ReAct loop (internal/agent/react.go)
     │
     ├── FilterToolDefinitions(..., ToolSetForMode(mode))  ← internal/agent/toolsets.go
     │
-    ├── (agent or plan mode, never ask) append MCP tool definitions
+    ├── (all built-in modes) append MCP tool definitions
     │
     ├── narrow to the session's toolset (its /toolset pick, else models[].toolset)  ← internal/agent/toolsets.go
     │
@@ -215,7 +215,7 @@ Mode-specific visibility is **not** configured on the `Tool` struct. Instead, `i
 defines a `ToolSet` allowlist:
 
 - **`agent`** mode uses an **empty** `ToolSet`, which means **no filtering** - every tool in the registry is advertised, and MCP tools are appended.
-- **`plan`** mode filters **registry** builtins to a **fixed allowlist** (`read_file`, `list_dir`, `search_files`, `websearch`, `webfetch`, `run_command`). Other builtins (writes, todo tools, scheduler, memory, etc.) stay registered for execution consistency but are **hidden** from the LLM. **MCP** tool definitions from connected servers are **still appended** after that filter, same wiring as agent mode.
+- **`plan`** mode filters **registry** builtins to a **fixed allowlist** (`read`, `glob`, `grep`, `websearch`, `webfetch`, `run_command`, `run_evals_tool`, among others). Other builtins (writes, todo tools, scheduler, memory, etc.) stay registered for execution consistency but are **hidden** from the LLM. **MCP** tool definitions from connected servers are **still appended** after that filter, same wiring as agent and ask modes.
 
 When you add a new built-in that should be plan-safe, append its name to `planToolNames` in `internal/agent/toolsets.go` and extend tests in `internal/agent/toolsets_test.go`.
 
@@ -228,6 +228,8 @@ before execution proceeds.
 Use `RequiresPermission: true` for:
 - Tools that execute external processes or shell commands
 - Tools that delete or irreversibly modify data outside clearly read-only flows
+
+Plan and Ask also offer `http_request`, limited to `GET` and `HEAD` without a body, file uploads or `output_file`. The restriction is checked at execution time in addition to the permission gate.
 
 Network tools may still use `RequiresPermission: false` when the implementation enforces its own guardrails (for example SSRF checks and response size limits on `webfetch`). A network tool whose request the model shapes freely, like `http_request`, sets `RequiresPermission: true` and gets its own branch in the gate (`permission.HTTPRequestAllowedWithSession`), which decides on the destination and on what the request carries.
 

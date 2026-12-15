@@ -144,5 +144,5 @@ DeepSeek cache entries include a SHA-256 fingerprint of the API key, never the k
 
 [Tools](../reference/tools.md) - every built-in tool and its arguments;
 [Configuration](../getting-started/configuration.md) - where `config.yaml` lives and how to check it;
-[Operating modes](modes.md) - `websearch` and `webfetch` are offered in every mode, including the read-only `ask`;
+[Operating modes](modes.md) - `websearch` and `webfetch` are offered in every mode, including `ask`;
 [HTTP requests](http-requests.md) - `http_request`, the agent's curl, and the client `webfetch` is built on.

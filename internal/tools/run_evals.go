@@ -15,7 +15,7 @@ func RunEvalsTool() *Tool {
 	return &Tool{
 		Definition: llm.ToolDefinition{
 			Name:        ToolRunEvals,
-			Description: `Run a JavaScript async function body to combine many tool calls without model steps. Use await tools.call("server__tool", args) for enabled MCP tools (structured data, parsed JSON or text), or read (regular text files up to 4 MiB), grep, glob, print_tree (strings). Use await parallelMap(items, 8, async item => ...) for bounded parallelism. Return a compact JSON value. No direct filesystem, network or shell. Calls may have side effects and are not rolled back; await every call. For syntax and examples, load the run-evals skill if available.`,
+			Description: `Run an async JavaScript function body. Use await tools.call(name, args) for any tool offered this turn except run_evals_tool itself. Built-ins (including webfetch and http_request) and extensions return strings; MCP server__tool returns structured data, parsed JSON or text. Toolsets, permissions and hooks apply. Calls needing approval reject; make those calls directly. Use await parallelMap(items, 8, async item => ...) for independent calls. Await every call and return compact JSON. No direct filesystem, network or shell APIs. Side effects are not rolled back. Load the run-evals skill for examples.`,
 			InputSchema: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
