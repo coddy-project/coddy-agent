@@ -31,8 +31,7 @@ const (
 	// poolHoldEnv names a file the stub waits for before it answers
 	// initialize: a server that is still starting.
 	poolHoldEnv = "CODDY_TEST_POOL_HOLD"
-	// poolFailFirstEnv names a file the stub creates and then exits without
-	// answering when it does not exist yet: a first start that fails.
+	// poolFailFirstEnv makes the first two starts exit without answering.
 	poolFailFirstEnv = "CODDY_TEST_POOL_FAIL_FIRST"
 	// poolPIDEnv names a file the stub writes its pid to.
 	poolPIDEnv = "CODDY_TEST_POOL_PID"
@@ -50,11 +49,9 @@ func TestHelperPoolServer(t *testing.T) {
 	if pidFile := os.Getenv(poolPIDEnv); pidFile != "" {
 		_ = os.WriteFile(pidFile, []byte(strconv.Itoa(os.Getpid())), 0o644)
 	}
-	if first := os.Getenv(poolFailFirstEnv); first != "" {
-		if _, err := os.Stat(first); err != nil {
-			_ = os.WriteFile(first, []byte("1"), 0o644)
-			os.Exit(3)
-		}
+	if os.Getenv(poolFailFirstEnv) != "" && recorded(record, "started") <= 2 {
+		bufio.NewScanner(os.Stdin).Scan()
+		os.Exit(3)
 	}
 	in := bufio.NewScanner(os.Stdin)
 	out := json.NewEncoder(os.Stdout)
@@ -437,15 +434,18 @@ func TestPoolStopsAServerNobodyWaitsFor(t *testing.T) {
 func TestPoolDoesNotRememberAFailedStart(t *testing.T) {
 	dir := t.TempDir()
 	record := filepath.Join(dir, "record")
-	srv := globalServer(poolStub("flaky", record, config.EnvVarConfig{Name: poolFailFirstEnv, Value: filepath.Join(dir, "failed-once")}))
+	srv := globalServer(poolStub("flaky", record, config.EnvVarConfig{Name: poolFailFirstEnv, Value: "1"}))
 	pool := newTestPool(t)
 	if _, err := pool.Acquire(testCtx(t), srv, ""); err == nil {
 		t.Fatal("a server that exited without answering was handed out")
 	}
+	if got := recorded(record, "started"); got != 2 {
+		t.Fatalf("first Acquire started %d processes, want 2 failed attempts", got)
+	}
 	c := acquire(t, pool, srv, "")
 	defer func() { _ = c.Close() }()
-	if got := recorded(record, "started"); got != 2 {
-		t.Fatalf("starts = %d, want the failed start retried", got)
+	if got := recorded(record, "started"); got != 3 {
+		t.Fatalf("starts = %d, want a third successful start", got)
 	}
 }
 

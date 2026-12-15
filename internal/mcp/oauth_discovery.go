@@ -288,38 +288,56 @@ func readOAuthMetadata(ctx context.Context, client *http.Client, location string
 	}
 }
 
+// Probe with the same safe, read-only method as the authenticated client.
+// A legacy server may only challenge initialize or the opening SSE GET.
 func probeOAuthChallenge(ctx context.Context, client *http.Client, resource *url.URL, legacySSE bool) (oauthChallenge, error) {
-	var resp *http.Response
-	var err error
 	if !legacySSE {
-		// Streamable HTTP can reject GET while challenging POST initialize.
-		// Never use a tool call as an authorization probe.
-		body, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": initializeParams()})
-		if err != nil {
-			return oauthChallenge{}, err
-		}
-		req, err := http.NewRequestWithContext(ctx, http.MethodPost, resource.String(), bytes.NewReader(body))
-		if err != nil {
-			return oauthChallenge{}, errors.New("mcp oauth: could not build initialize request")
-		}
-		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("Accept", "application/json, text/event-stream")
-		resp, err = doOAuthDiscovery(client, req)
-		if err != nil {
-			return oauthChallenge{}, err
-		}
-		if resp.StatusCode == http.StatusMethodNotAllowed || resp.StatusCode == http.StatusNotFound {
+		for _, method := range []string{methodDiscover, "initialize"} {
+			params := initializeParams(latestHandshakeVersion)
+			if method == methodDiscover {
+				params = map[string]any{"_meta": requestMeta()}
+			}
+			body, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": method, "params": params})
+			if err != nil {
+				return oauthChallenge{}, err
+			}
+			req, err := http.NewRequestWithContext(ctx, http.MethodPost, resource.String(), bytes.NewReader(body))
+			if err != nil {
+				return oauthChallenge{}, errors.New("mcp oauth: could not build challenge request")
+			}
+			if method == methodDiscover {
+				req.Header = modernHeaders(method)
+			}
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("Accept", "application/json, text/event-stream")
+			resp, err := doOAuthDiscovery(client, req)
+			if err != nil {
+				return oauthChallenge{}, err
+			}
+			if method == methodDiscover && (resp.StatusCode == http.StatusBadRequest || resp.StatusCode == http.StatusNotFound) {
+				_, readErr := readProtocolError(resp)
+				_ = resp.Body.Close()
+				if readErr != nil {
+					return oauthChallenge{}, readErr
+				}
+				continue
+			}
 			_ = resp.Body.Close()
-			resp = nil
+			if resp.StatusCode == http.StatusMethodNotAllowed || resp.StatusCode == http.StatusNotFound {
+				break
+			}
+			return challengeFromResponse(resp)
 		}
 	}
-	if resp == nil {
-		resp, err = getOAuthDiscovery(ctx, client, resource.String(), "text/event-stream")
-	}
+	resp, err := getOAuthDiscovery(ctx, client, resource.String(), "text/event-stream")
 	if err != nil {
 		return oauthChallenge{}, err
 	}
-	defer func() { _ = resp.Body.Close() }()
+	_ = resp.Body.Close()
+	return challengeFromResponse(resp)
+}
+
+func challengeFromResponse(resp *http.Response) (oauthChallenge, error) {
 	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
 		return oauthChallenge{}, errors.New("mcp oauth: resource redirected during challenge discovery")
 	}

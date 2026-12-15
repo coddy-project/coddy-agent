@@ -253,8 +253,10 @@ nothing. A session in the middle of a turn keeps its tools for that turn: a serv
 off or no longer trusted is closed when the turn ends, and one switched on starts when the
 session's next turn starts. Saving or deleting a server through the API or Settings reaches
 live sessions the same way, and a server whose declaration was edited is started again from
-the new one. A server that does not answer its handshake within 30 seconds does not hold
-anything up: it is left out and the session's next turn tries it again.
+the new one. A refresh shares a 30-second deadline across live sessions, with a
+20-second limit per connection attempt. Coddy retries a configured server on the
+session's next turn if the refresh cut its attempt short or if it hit its own
+limit for the first time.
 
 ## Management API and UI
 
@@ -362,11 +364,22 @@ included, and nothing binary.
 
 ## Supported Transports
 
+For stdio and Streamable HTTP (including `remote`), Coddy starts with `server/discover`.
+Requests on the `2026-07-28` path carry the protocol version, client info and client
+capabilities in `params._meta`. Coddy tries `initialize` when the response indicates a
+legacy server or when the stdio discovery probe gets no answer. It recognizes `-32020`,
+`-32021` and `-32022` as modern protocol errors and does not downgrade on those codes.
+Coddy negotiates legacy versions `2025-11-25`, `2025-06-18`, `2025-03-26` and `2024-11-05`.
+Support for `2026-07-28` is limited to the tool flows described here.
+
 ### stdio (supported)
 
 The MCP server runs as a subprocess. Communication via stdin/stdout (newline-delimited
 JSON-RPC 2.0). The subprocess gets a process group of its own, so stopping the server
 stops what it started as well ([Shared servers](#shared-servers)).
+If stdout closes before the initial `server/discover` gets a reply, Coddy starts
+a new process at most once and starts the handshake with `initialize`.
+When a pending stdio tool call is cancelled, Coddy sends `notifications/cancelled`.
 
 Coddy runs `command` with `args` exactly as they are written: a program by its path or
 by its name on `PATH`, a package runner such as `npx -y <package>` or `uvx <package>`,
@@ -403,14 +416,19 @@ In `~/.coddy/mcp.json`:
 
 ### Streamable HTTP (supported)
 
-`type: http` connects to `url` over the
-MCP streamable HTTP transport (2025-03-26 spec): JSON-RPC messages are POSTed to the
-endpoint and answered as `application/json` bodies or `text/event-stream` chunks; the
-`Mcp-Session-Id` issued on initialize is echoed on subsequent requests. `headers` are sent
-with every request (e.g. `Authorization`). URL-only entries (no `command`, no `type`)
-default to `http`. When the endpoint rejects the handshake (legacy servers answer POST
-with 4xx), the client automatically falls back to the legacy SSE transport at the same
-URL, mirroring Cursor and Claude Code behavior. Coddy limits incoming messages to 64 MiB per stdio line, HTTP JSON response body or
+`type: http` sends JSON-RPC requests to `url` by POST and accepts `application/json`
+and `text/event-stream` responses. Modern requests send `Mcp-Protocol-Version` and
+`Mcp-Method`, plus `Mcp-Name` for tool calls. On the legacy HTTP path, subsequent
+requests use the negotiated MCP version in `Mcp-Protocol-Version` and echo `Mcp-Session-Id`
+if the server issued one. Coddy applies configured `headers` such as `Authorization`.
+On POST it sets `Content-Type` and `Accept` itself. It reserves `MCP-Protocol-Version`,
+`Mcp-Method`, `Mcp-Name`, `Mcp-Session-Id` and `Mcp-Param-*` and ignores configured
+values for those headers. URL-only entries (no `command`, no `type`) default to `http`.
+If the endpoint rejects POST in a way that indicates legacy SSE, Coddy tries SSE at the same URL.
+An HTTP 404 carrying JSON-RPC error `-32601` does not trigger a switch to SSE.
+Coddy refuses HTTP redirects on MCP POST requests for both modern and legacy Streamable HTTP.
+
+Coddy limits incoming messages to 64 MiB per stdio line, HTTP JSON response body or
 SSE event, including events split across multiple data lines. Coddy does not resume a stream, so a call
 whose event stream closes or breaks before its answer fails at once instead of waiting
 for the turn to be cancelled. The agent advertises
@@ -481,8 +499,10 @@ Then start authorization:
 coddy mcp oauth my-mcp
 ```
 
-Append `--cwd DIR` to either command to select another workspace. To get the initial MCP
-challenge, Coddy sends an `initialize` POST for Streamable HTTP or a GET for legacy SSE.
+Append `--cwd DIR` to either command to select another workspace. For the initial MCP
+challenge, Coddy probes Streamable HTTP without credentials, starting with a
+`server/discover` POST and trying an `initialize` POST for older servers. For legacy SSE
+it uses GET. Coddy does not send configured `headers` on any of these OAuth probes.
 It uses `resource_metadata` from the MCP server's `WWW-Authenticate` challenge on HTTP 401
 when present. Otherwise it tries `/.well-known/oauth-protected-resource`
 with the MCP endpoint's path appended, then `/.well-known/oauth-protected-resource` at the
@@ -563,6 +583,20 @@ namespaced tool, the result landing in the final answer) is specified in
 ACP session flow.
 
 In Agent mode, [`run_evals_tool`](tool-scripts.md) can call the same offered MCP tools from JavaScript and return a filtered result to the model.
+
+Coddy follows `nextCursor` in `tools/list` even when the cursor is an empty string.
+It allows up to 1024 pages and 64 MiB total for the JSON-RPC results across all pages.
+It excludes invalid tool declarations and checks schemas locally using JSON Schema 2020-12
+by default, without fetching external references. On modern HTTP, `x-mcp-header` in a tool's
+input schema maps marked arguments to `Mcp-Param-*` headers on `tools/call`. The arguments
+stay in the JSON body. If the tool declares an `outputSchema` and the result includes
+`structuredContent`, Coddy rejects the result if that content fails validation. An
+explicit `null` also fails unless the schema allows it.
+
+Coddy advertises no capabilities for handling server requests for input. It reports an
+`input_required` result as incomplete, with an error and no retry. Coddy rejects an invalid
+`resultType` and does not replay tool calls automatically, even after reconnecting or
+refreshing a token.
 
 ## Permission Model
 
@@ -714,11 +748,10 @@ and paged transcript reads, never start a deferred server.
    ([Shared servers](#shared-servers)). The servers are
    dialed **concurrently**, each under its own 20-second bound - the servers
    an ACP client sends too, which get no second try since only that client
-   can declare them again (a new session does): the call costs
-   the slowest server rather than the sum of them, and a server that starts
-   and never answers `initialize` - a stdio command as much as a remote URL
-   that accepts the connection and stays silent - fails alone, with a
-   warning, while the others connect beside it. A session restored from
+   can declare them again (a new session does). The call waits for the
+   slowest server. A server that does not
+   finish connecting by its deadline fails with a warning while the other
+   servers continue to connect. A session restored from
    disk - reopened by an editor with `session/load`, or read by the web UI or
    a chat - connects its configured servers before its first turn instead,
    through the same gate: reading a stored conversation starts no process,
@@ -801,8 +834,8 @@ rejected request. Compacting the conversation does not shrink tool schemas.
   and the server is not dialed again at every turn: an edit of its declaration,
   its switch (`/mcp`, Settings → MCP servers), a changed trust policy or a new
   session tries it again
-- A server that starts and never answers `initialize` is given up after 20
-  seconds, and the warning names the bound. It is tried once more when the
+- If a connection attempt times out after 20 seconds, Coddy reports the
+  deadline in a warning. Coddy tries the server once more when the
   session's next turn starts, because a first start can outlast the bound for
   a good reason: `npx -y <package>` installs the package before it runs it
   (16 s for `@modelcontextprotocol/server-everything` on a laptop with an

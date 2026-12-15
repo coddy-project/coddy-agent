@@ -295,8 +295,18 @@ func TestOAuthInitializeChallenge(t *testing.T) {
 		var msg struct {
 			Method string `json:"method"`
 		}
-		if json.NewDecoder(r.Body).Decode(&msg) != nil || msg.Method != "initialize" || r.Header.Get("Authorization") != "" {
-			t.Error("expected only an anonymous initialize")
+		if json.NewDecoder(r.Body).Decode(&msg) != nil || r.Header.Get("Authorization") != "" {
+			t.Error("expected anonymous protocol discovery")
+		}
+		if msg.Method == "server/discover" {
+			if r.Header.Get("Mcp-Method") != msg.Method || r.Header.Get("MCP-Protocol-Version") != "2026-07-28" {
+				t.Error("missing discovery headers")
+			}
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		if msg.Method != "initialize" {
+			t.Errorf("unexpected challenge method %q", msg.Method)
 		}
 		w.Header().Set("WWW-Authenticate", `Bearer resource_metadata="`+srv.URL+`/custom", scope="read"`)
 		w.WriteHeader(http.StatusUnauthorized)

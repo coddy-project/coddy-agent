@@ -63,7 +63,7 @@ type ToolFile struct {
 // link, in their order, with a note in place of every block left out; the
 // pictures (image blocks and embedded resources of an image type) and the
 // files come apart. StructuredContent is the result's structuredContent
-// verbatim, empty when it carried none (or JSON null) - the field a caller
+// verbatim, empty only when absent - the field a caller
 // that wants the call's value rather than its text, a nested eval, reads.
 type ToolResult struct {
 	Text              string
@@ -140,7 +140,10 @@ type conn struct {
 	pending map[interface{}]chan rpcResult
 	mu      sync.Mutex
 
-	tools []ToolInfo
+	tools    []ToolInfo
+	schemas  map[string]*toolSchema
+	protocol string
+	noTools  bool
 
 	// done is closed by close. gone is closed by close as well, and when the
 	// transport's stream ends on its own: the server exited or dropped the
@@ -223,11 +226,25 @@ func newClientWithTransport(ctx context.Context, name string, tr transport, log 
 
 // NewStdioClient starts an MCP server subprocess and connects to it.
 func NewStdioClient(ctx context.Context, name, command string, args []string, env []string, log *slog.Logger) (*Client, error) {
-	tr, err := newStdioTransport(ctx, name, command, args, env, log)
-	if err != nil {
-		return nil, err
+	if log == nil {
+		log = slog.Default()
 	}
-	return newClientWithTransport(ctx, name, tr, log)
+	for legacy := false; ; legacy = true {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		tr, err := newStdioTransport(ctx, name, command, args, env, log)
+		if err != nil {
+			return nil, err
+		}
+		tr.skipDiscovery = legacy
+		client, err := newClientWithTransport(ctx, name, tr, log)
+		// A legacy process may exit on a first message other than initialize.
+		// newConn has reaped it. Never retry a list or tool invocation here.
+		if legacy || !errors.Is(err, errProbeClosed) {
+			return client, err
+		}
+	}
 }
 
 // NewStaticClient returns a Client carrying only a name and a fixed tool
@@ -315,7 +332,7 @@ func (c *Client) CallEvalToolResult(ctx context.Context, toolName, argsJSON stri
 		return ToolResult{}, fmt.Errorf("mcp %s: tool %s: a %d-byte result is over the %d MiB eval limit",
 			c.name, toolName, len(result), evalMaxToolResultBytes>>20)
 	}
-	return decodeToolResult(result)
+	return c.conn.decodeResult(toolName, result)
 }
 
 // Close lets the server go: a client that owns its connection ends it, a
@@ -340,14 +357,14 @@ func (c *conn) callTool(ctx context.Context, toolName, argsJSON string) (ToolRes
 	if err != nil {
 		return ToolResult{}, err
 	}
-	return decodeToolResult(result)
+	return c.decodeResult(toolName, result)
 }
 
 // callToolRaw invokes a tool and answers with its raw result; the arguments
 // go to the server as the JSON the model wrote, checked rather than decoded
 // into an arbitrary value.
 func (c *conn) callToolRaw(ctx context.Context, toolName, argsJSON string) (json.RawMessage, error) {
-	var args json.RawMessage
+	args := json.RawMessage(`{}`)
 	if argsJSON != "" {
 		if !json.Valid([]byte(argsJSON)) {
 			return nil, fmt.Errorf("mcp callTool parse args: invalid JSON")
@@ -360,12 +377,26 @@ func (c *conn) callToolRaw(ctx context.Context, toolName, argsJSON string) (json
 	})
 }
 
+func (c *conn) decodeResult(name string, raw json.RawMessage) (ToolResult, error) {
+	out, err := decodeToolResult(raw)
+	if err != nil {
+		return ToolResult{}, err
+	}
+	if schema := c.schemas[name]; schema != nil && schema.output != nil {
+		if err := schema.validateOutput(out.StructuredContent); err != nil {
+			return ToolResult{}, fmt.Errorf("mcp %s: %s: structuredContent does not match outputSchema", c.name, name)
+		}
+	}
+	return out, nil
+}
+
 // decodeToolResult flattens a raw tools/call result: text, pictures,
 // embedded resources, resource links and audio.
 func decodeToolResult(result json.RawMessage) (ToolResult, error) {
 	// Parse MCP tool result.
 	var resp struct {
-		Content []struct {
+		ResultType json.RawMessage `json:"resultType"`
+		Content    []struct {
 			Type        string          `json:"type"`
 			Text        string          `json:"text"`
 			Data        json.RawMessage `json:"data"`
@@ -380,15 +411,18 @@ func decodeToolResult(result json.RawMessage) (ToolResult, error) {
 		IsError           bool            `json:"isError"`
 		StructuredContent json.RawMessage `json:"structuredContent"`
 	}
+	if bytes.Equal(bytes.TrimSpace(result), []byte("null")) {
+		return ToolResult{}, errors.New("mcp: null tool result")
+	}
 	if err := json.Unmarshal(result, &resp); err != nil {
-		return ToolResult{Text: string(result)}, nil
+		return ToolResult{}, fmt.Errorf("mcp: invalid tool result: %w", err)
+	}
+	if err := checkResultType(resp.ResultType); err != nil {
+		return ToolResult{}, err
 	}
 
 	var parts []string
-	out := ToolResult{}
-	if sc := resp.StructuredContent; len(sc) > 0 && string(sc) != "null" {
-		out.StructuredContent = sc
-	}
+	out := ToolResult{StructuredContent: resp.StructuredContent}
 	binary, images, audios, resources := 0, 0, 0, 0
 	// decode reads the base64 of a block within what one call keeps, or says
 	// why it does not.
@@ -554,7 +588,7 @@ func uriBaseName(uri string) string {
 func (c *conn) close() error {
 	c.closeOnce.Do(func() {
 		close(c.done)
-		c.failPending(fmt.Errorf("mcp %s: connection closed", c.name))
+		c.failPending(fmt.Errorf("mcp %s: %w", c.name, errConnClosed))
 		if c.tr != nil {
 			c.closeErr = c.tr.Close()
 		}
@@ -578,75 +612,14 @@ func (c *conn) stopped() <-chan struct{} {
 	return done
 }
 
-func initializeParams() map[string]any {
-	return map[string]any{
-		"protocolVersion": "2024-11-05",
-		"capabilities":    map[string]interface{}{},
-		"clientInfo": map[string]interface{}{
-			"name":    "coddy-agent",
-			"version": "0.1.0",
-		},
-	}
-}
-
-func (c *conn) initialize(ctx context.Context) error {
-	_, err := c.call(ctx, "initialize", initializeParams())
-	if err != nil {
-		return err
-	}
-	// Send initialized notification.
-	return c.notify(ctx, "notifications/initialized", nil)
-}
-
-// listTools asks the server for its tools at the handshake and keeps the list
-// as the connection's: every session holding the connection is offered it.
-func (c *conn) listTools(ctx context.Context) error {
-	tools, err := c.fetchTools(ctx)
-	if err != nil {
-		return err
-	}
-	c.tools = tools
-	return nil
-}
-
-// fetchTools asks the server for the tools it offers now, without touching
-// the list the connection was opened with.
-func (c *conn) fetchTools(ctx context.Context) ([]ToolInfo, error) {
-	result, err := c.call(ctx, "tools/list", nil)
-	if err != nil {
-		return nil, err
-	}
-
-	var resp struct {
-		Tools []struct {
-			Name        string      `json:"name"`
-			Description string      `json:"description"`
-			InputSchema interface{} `json:"inputSchema"`
-		} `json:"tools"`
-	}
-	if err := json.Unmarshal(result, &resp); err != nil {
-		return nil, fmt.Errorf("parse tools/list: %w", err)
-	}
-
-	tools := make([]ToolInfo, len(resp.Tools))
-	for i, t := range resp.Tools {
-		tools[i] = ToolInfo{
-			Name:        t.Name,
-			Description: t.Description,
-			InputSchema: t.InputSchema,
-		}
-	}
-	return tools, nil
-}
-
-func (c *conn) call(ctx context.Context, method string, params interface{}) (json.RawMessage, error) {
+func (c *conn) call(ctx context.Context, method string, params map[string]any) (json.RawMessage, error) {
 	c.mu.Lock()
 	// A connection that ended answers nothing: fail at once rather than
 	// sending into it and waiting for the caller's context.
 	select {
 	case <-c.gone:
 		c.mu.Unlock()
-		return nil, fmt.Errorf("mcp %s: connection closed", c.name)
+		return nil, fmt.Errorf("mcp %s: %w", c.name, errConnClosed)
 	default:
 	}
 
@@ -666,6 +639,12 @@ func (c *conn) call(ctx context.Context, method string, params interface{}) (jso
 		"id":      id,
 		"method":  method,
 	}
+	if c.protocol == perRequestVersion {
+		if params == nil {
+			params = make(map[string]any)
+		}
+		params["_meta"] = requestMeta()
+	}
 	if params != nil {
 		msg["params"] = params
 	}
@@ -684,9 +663,10 @@ func (c *conn) call(ctx context.Context, method string, params interface{}) (jso
 		case res := <-ch:
 			return res.result, res.err
 		default:
-			return nil, fmt.Errorf("mcp %s: connection closed", c.name)
+			return nil, fmt.Errorf("mcp %s: %w", c.name, errConnClosed)
 		}
 	case <-ctx.Done():
+		c.cancelStdio(id, method)
 		return nil, ctx.Err()
 	}
 }
@@ -702,13 +682,22 @@ func (c *conn) notify(ctx context.Context, method string, params interface{}) er
 	return c.send(ctx, msg)
 }
 
-func (c *conn) send(ctx context.Context, v interface{}) error {
+func (c *conn) send(ctx context.Context, v map[string]any) error {
 	if c.tr == nil {
 		return fmt.Errorf("mcp %s: no transport (static client)", c.name)
 	}
 	data, err := json.Marshal(v)
 	if err != nil {
 		return err
+	}
+	if tr, ok := c.tr.(*streamableHTTPTransport); ok && c.protocol == perRequestVersion {
+		method, _ := v["method"].(string)
+		params, _ := v["params"].(map[string]any)
+		headers, err := c.requestHeaders(method, params)
+		if err != nil {
+			return err
+		}
+		return tr.send(ctx, data, headers)
 	}
 	return c.tr.Send(ctx, data)
 }
@@ -731,7 +720,7 @@ func (c *conn) readLoop() {
 				// its stream ended (Err) names the cause.
 				err := transportErr(c.tr)
 				if err == nil {
-					err = fmt.Errorf("mcp %s: connection closed", c.name)
+					err = fmt.Errorf("mcp %s: %w", c.name, errConnClosed)
 				} else {
 					err = fmt.Errorf("mcp %s: %w", c.name, err)
 				}
@@ -790,7 +779,9 @@ func (c *conn) dispatch(data []byte) {
 	}
 	var raw map[string]json.RawMessage
 	if err := json.Unmarshal(data, &raw); err != nil {
-		c.log.Warn("mcp invalid json", "server", c.name, "data", string(data))
+		if c.log != nil {
+			c.log.Warn("mcp invalid json", "server", c.name)
+		}
 		return
 	}
 
@@ -825,12 +816,9 @@ func (c *conn) dispatch(data []byte) {
 	}
 	// Propagate the JSON-RPC error object so callers see real failures
 	// (unknown tool, invalid params) instead of a silent empty success.
-	var rpcErr struct {
-		Code    int    `json:"code"`
-		Message string `json:"message"`
-	}
+	var rpcErr rpcError
 	_ = json.Unmarshal(raw["error"], &rpcErr)
-	answer(ch, rpcResult{err: fmt.Errorf("mcp %s: jsonrpc error %d: %s", c.name, rpcErr.Code, rpcErr.Message)})
+	answer(ch, rpcResult{err: fmt.Errorf("mcp %s: %w", c.name, &rpcErr)})
 }
 
 // answer hands a call its result without blocking the read loop: the call
@@ -858,10 +846,11 @@ const (
 
 // stdioTransport speaks newline-delimited JSON-RPC with a subprocess.
 type stdioTransport struct {
-	name  string
-	log   *slog.Logger
-	cmd   *exec.Cmd
-	stdin io.WriteCloser
+	skipDiscovery bool
+	name          string
+	log           *slog.Logger
+	cmd           *exec.Cmd
+	stdin         io.WriteCloser
 	// writeSlot keeps one message whole on stdin while sessions sharing the
 	// server send side by side (os.File serializes writes as well; the
 	// transport does not lean on that): it is held for as long as one Write

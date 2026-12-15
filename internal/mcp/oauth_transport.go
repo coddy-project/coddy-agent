@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -54,7 +55,12 @@ func (a *oauthClient) RoundTrip(req *http.Request) (*http.Response, error) {
 		return nil, err
 	}
 	if resp.StatusCode >= 300 {
-		_ = resp.Body.Close()
+		defer func(body io.ReadCloser) { _ = body.Close() }(resp.Body)
+		if resp.StatusCode == http.StatusBadRequest || resp.StatusCode == http.StatusNotFound {
+			if _, err := readProtocolError(resp); err != nil {
+				return nil, fmt.Errorf("%w: %w", errOAuthRequest, err)
+			}
+		}
 		if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
 			challenge, err := parseOAuthChallenge(resp.Header.Values("WWW-Authenticate"))
 			if err != nil {

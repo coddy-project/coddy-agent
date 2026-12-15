@@ -154,6 +154,11 @@
     "output": 0.48,
     "cached": 0.0024
   },
+  "deepseek-v4.1-flash-fast": {
+    "input": 0.6,
+    "output": 2.4,
+    "cached": 0.012
+  },
   "deepseek-v4.1-flash-free": {
     "input": 0,
     "output": 0,
