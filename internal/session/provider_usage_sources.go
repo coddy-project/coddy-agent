@@ -58,11 +58,11 @@ func providerUsageFingerprint(provider config.ProviderConfig, authPath string, c
 // fetchProviderUsage keeps transport payloads below the session layer while
 // every source shares the manager's scheduling and surface-facing snapshot.
 func (m *Manager) fetchProviderUsage(ctx context.Context, provider config.ProviderConfig, authPath string, cliLogin bool) (acp.ProviderUsageUpdate, error) {
-	u, _, err := m.fetchProviderUsageBound(ctx, provider, authPath, cliLogin)
+	u, _, err := m.fetchProviderUsageBound(ctx, provider, authPath, cliLogin, nil)
 	return u, err
 }
 
-func (m *Manager) fetchProviderUsageBound(ctx context.Context, provider config.ProviderConfig, authPath string, cliLogin bool) (acp.ProviderUsageUpdate, string, error) {
+func (m *Manager) fetchProviderUsageBound(ctx context.Context, provider config.ProviderConfig, authPath string, cliLogin bool, rejected *llm.ProviderUsageRefresh) (acp.ProviderUsageUpdate, string, error) {
 	switch strings.ToLower(strings.TrimSpace(provider.Type)) {
 	case "neuraldeep":
 		u, err := llm.NeuralDeepUsageForProvider(ctx, provider, authPath)
@@ -71,7 +71,7 @@ func (m *Manager) fetchProviderUsageBound(ctx context.Context, provider config.P
 		}
 		return mapNeuralDeepUsage(u, provider.Name, m.usageNow()), "", nil
 	case "opencode":
-		u, fingerprint, err := llm.OpenCodeUsageForProvider(ctx, provider, authPath)
+		u, fingerprint, err := llm.OpenCodeUsageForProvider(ctx, provider, authPath, rejected)
 		if err != nil {
 			return acp.ProviderUsageUpdate{}, fingerprint, err
 		}
@@ -233,6 +233,10 @@ func mapOpenCodeUsage(u *llm.OpenCodeUsage, provider string, now time.Time) acp.
 	out := acp.ProviderUsageUpdate{
 		SessionUpdate: acp.UpdateTypeProviderUsage, Provider: provider, ProviderType: "opencode",
 		FetchedAt: now.UTC().Format(time.RFC3339),
+	}
+	if u.Unsupported {
+		out.Unsupported = true
+		return out
 	}
 	for _, item := range []struct {
 		id, label string

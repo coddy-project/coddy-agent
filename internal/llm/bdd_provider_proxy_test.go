@@ -632,7 +632,7 @@ func (s *providerProxyState) askOpenCodeAccount(name string) error {
 		return err
 	}
 	s.setenv(config.ProviderAPIKeyEnvVarName(name), "")
-	if _, _, err := OpenCodeUsageForProvider(ctx, config.ProviderConfig{Name: name, Type: row.typ, Proxy: row.setting}, path); err != nil {
+	if _, _, err := OpenCodeUsageForProvider(ctx, config.ProviderConfig{Name: name, Type: row.typ, Proxy: row.setting}, path, nil); err != nil {
 		return err
 	}
 	in := ProviderInput{Type: "opencode", Model: "glm-5.3", AuthPath: path, ProxyURL: row.setting, RetryDisabled: true}

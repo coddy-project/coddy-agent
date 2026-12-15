@@ -114,6 +114,10 @@ Open **Statistics → Limits** to see how much of your five-hour, weekly and mon
 
 Coddy calls `GET /inference/go/v1/usage` with the Go provider's login or API key. A key needs permission to read usage. If you have enabled **Use balance** in OpenCode, requests can continue against your balance after you reach a limit. Coddy marks that period as exhausted and leaves the account available.
 
+If Go rejects the access token from a device login (HTTP 401), Coddy hides the previous usage figures. At the next automatic check, at least a minute later, Coddy requests a new token unless another process has already saved one. If Go rejects the new token too, sign in again.
+
+If the limits endpoint returns HTTP 404 or 405, Coddy stops polling it. Click **Refresh** to check again.
+
 Set `usage_limits_panel: false` on the provider to stop these requests. The pay-as-you-go Console gateway has no Go limits panel.
 
 ## Testing

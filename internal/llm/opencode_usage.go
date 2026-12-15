@@ -17,9 +17,10 @@ import (
 // OpenCodeUsage is the Go gateway's subscription usage. Console bills by
 // consumption and has no Go windows, even when both rows share a login.
 type OpenCodeUsage struct {
-	Rolling OpenCodeUsageWindow `json:"rolling"`
-	Weekly  OpenCodeUsageWindow `json:"weekly"`
-	Monthly OpenCodeUsageWindow `json:"monthly"`
+	Rolling     OpenCodeUsageWindow `json:"rolling"`
+	Weekly      OpenCodeUsageWindow `json:"weekly"`
+	Monthly     OpenCodeUsageWindow `json:"monthly"`
+	Unsupported bool                `json:"-"`
 }
 
 type OpenCodeUsageWindow struct {
@@ -66,7 +67,7 @@ func openCodeUsageFingerprint(p config.ProviderConfig, authPath string, saved *o
 // OpenCodeUsageForProvider returns the fingerprint of the login used on the
 // wire when a refresh may have rotated it. An explicit key keeps the cache
 // entry's original fingerprint, which never includes a helper's output.
-func OpenCodeUsageForProvider(ctx context.Context, p config.ProviderConfig, authPath string) (*OpenCodeUsage, string, error) {
+func OpenCodeUsageForProvider(ctx context.Context, p config.ProviderConfig, authPath string, rejected *ProviderUsageRefresh) (*OpenCodeUsage, string, error) {
 	if !OpenCodeGoUsageSupported(p.APIBase) {
 		return nil, "", &ProviderUsageError{Kind: ProviderUsageUnavailable, Detail: "not an OpenCode Go gateway"}
 	}
@@ -78,17 +79,18 @@ func OpenCodeUsageForProvider(ctx context.Context, p config.ProviderConfig, auth
 	if err != nil {
 		return nil, "", &ProviderUsageError{Kind: ProviderUsageUnavailable, Detail: "credential helper failed"}
 	}
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
+	const requestTimeout = 5 * time.Second
 	cred := opencodeWireCredential{key: key}
 	var fingerprint string
 	var refreshable bool
 	if key == "" {
-		login, err := openCodeStoredCredential(ctx, authPath, hc)
+		authCtx, cancel := context.WithTimeout(ctx, requestTimeout)
+		login, err := openCodeStoredCredential(authCtx, authPath, hc, rejected)
+		cancel()
 		if err != nil {
 			var status *httpStatusError
 			if errors.As(err, &status) {
-				return nil, "", openCodeUsageHTTPError(status.status, status.header, false)
+				return nil, "", openCodeUsageHTTPError(status.status, status.header)
 			}
 			kind := ProviderUsageUnavailable
 			if errors.Is(err, errOpenCodeGrantDenied) {
@@ -110,6 +112,8 @@ func OpenCodeUsageForProvider(ctx context.Context, p config.ProviderConfig, auth
 		return nil, fingerprint, &ProviderUsageError{Kind: ProviderUsageUnavailable, Detail: "client unavailable"}
 	}
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	ctx, cancel := context.WithTimeout(ctx, requestTimeout)
+	defer cancel()
 	ctx = context.WithValue(ctx, opencodeCredentialKey{}, cred)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, opencodeAPIBase(p.APIBase)+"/usage", nil)
 	if err != nil {
@@ -121,8 +125,15 @@ func OpenCodeUsageForProvider(ctx context.Context, p config.ProviderConfig, auth
 		return nil, fingerprint, &ProviderUsageError{Kind: ProviderUsageUnavailable, Detail: "request failed"}
 	}
 	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusMethodNotAllowed {
+		return &OpenCodeUsage{Unsupported: true}, fingerprint, nil
+	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, fingerprint, openCodeUsageHTTPError(resp.StatusCode, resp.Header, refreshable)
+		failure := openCodeUsageHTTPError(resp.StatusCode, resp.Header)
+		if resp.StatusCode == http.StatusUnauthorized && refreshable && rejected == nil {
+			failure.Refresh = &ProviderUsageRefresh{tokenHash: hashSecret([]byte(cred.key))}
+		}
+		return nil, fingerprint, failure
 	}
 	const maxBody = 256 << 10
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBody+1))
@@ -138,14 +149,13 @@ func OpenCodeUsageForProvider(ctx context.Context, p config.ProviderConfig, auth
 	return &payload.Usage, fingerprint, nil
 }
 
-func openCodeUsageHTTPError(status int, header http.Header, refreshable bool) *ProviderUsageError {
+func openCodeUsageHTTPError(status int, header http.Header) *ProviderUsageError {
 	failure := &ProviderUsageError{
 		Kind: ProviderUsageUnavailable, Status: status,
 		RetryAfter: parseUsageRetryAfter(header.Get("Retry-After")), Detail: "upstream error",
 	}
 	if status == http.StatusUnauthorized || status == http.StatusForbidden {
 		failure.Kind = ProviderUsageUnauthorized
-		failure.Refreshable = refreshable
 	}
 	return failure
 }

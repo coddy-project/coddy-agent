@@ -209,6 +209,9 @@ func TestOpenCodeUsageRecoversAfterRejectedAccessToken(t *testing.T) {
 	var calls atomic.Int32
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
+		if r.URL.Path != "/usage" {
+			t.Error("another process already rotated the rejected token")
+		}
 		if r.Header.Get("Authorization") != "Bearer rotated" {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
@@ -217,6 +220,7 @@ func TestOpenCodeUsageRecoversAfterRejectedAccessToken(t *testing.T) {
 	}))
 	defer api.Close()
 	t.Setenv(llm.EnvOpenCodeBaseURL, api.URL)
+	t.Setenv(llm.EnvOpenCodeConsoleURL, api.URL)
 	now := time.Now()
 	m.SetProviderUsageClock(func() time.Time { return now }, nil)
 	for _, token := range []string{"rejected", "rotated"} {
@@ -232,6 +236,118 @@ func TestOpenCodeUsageRecoversAfterRejectedAccessToken(t *testing.T) {
 	}
 	if calls.Load() != 2 {
 		t.Fatal("expected a fresh read")
+	}
+}
+
+func TestOpenCodeUsageRetriesRejectedLogin(t *testing.T) {
+	for _, tc := range []struct {
+		name                string
+		status, retryStatus int
+		wantUsage, wantAuth int32
+		wasUnsupported      bool
+	}{
+		{"refresh an unexpired token", 401, 200, 2, 1, false},
+		{"endpoint restored", 401, 200, 3, 1, true},
+		{"second rejection stops retries", 401, 401, 2, 1, false},
+		{"permission denied", 403, 403, 1, 0, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := config.ProviderConfig{Name: "work", Type: "opencode", Proxy: "none"}
+			m := openCodeTestManager(t, p)
+			clock := newFakeUsageClock()
+			m.SetProviderUsageClock(clock.Now, clock.After)
+			path := usageAuthPath(m.activeCfg(), &p)
+			data := fmt.Sprintf(`{"access_token":"rejected","refresh_token":"refresh","expires_at":%d,"org_id":"org-one","org_name":"One"}`, time.Now().Add(time.Hour).Unix())
+			if err := llm.SaveOpenCodeAuthFile(path, []byte(data)); err != nil {
+				t.Fatal(err)
+			}
+			var usage, auth atomic.Int32
+			api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/auth/device/token":
+					auth.Add(1)
+					_, _ = io.WriteString(w, `{"access_token":"fresh","refresh_token":"rotated","expires_in":3600,"org_id":"org-one"}`)
+				case "/usage":
+					if usage.Add(1) == 1 && tc.wasUnsupported {
+						w.WriteHeader(http.StatusNotFound)
+						return
+					}
+					if r.Header.Get("Authorization") == "Bearer rejected" {
+						w.WriteHeader(tc.status)
+						return
+					}
+					if r.Header.Get("Authorization") != "Bearer fresh" || r.Header.Get("x-org-id") != "org-one" {
+						t.Error("retried with the rejected token or wrong organization")
+						w.WriteHeader(http.StatusUnauthorized)
+						return
+					}
+					w.WriteHeader(tc.retryStatus)
+					_, _ = io.WriteString(w, goUsagePayload)
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			defer api.Close()
+			t.Setenv(llm.EnvOpenCodeBaseURL, api.URL)
+			t.Setenv(llm.EnvOpenCodeConsoleURL, api.URL)
+			if tc.wasUnsupported {
+				if u, err := m.ProviderUsage(t.Context(), p.Name, false); err != nil || !u.Unsupported {
+					t.Fatalf("missing endpoint: %+v, %v", u, err)
+				}
+				clock.advance(time.Minute)
+			}
+			read := func(refresh, success bool) {
+				t.Helper()
+				u, err := m.ProviderUsage(t.Context(), p.Name, refresh)
+				if err != nil || success && (u.Error != "" || len(u.Windows) != 3) || !success && (u.Error != "unauthorized" || len(u.Windows) != 0) {
+					t.Fatalf("usage after %d requests: %+v, %v", usage.Load(), u, err)
+				}
+			}
+			read(tc.wasUnsupported, false)
+			clock.advance(30 * time.Second)
+			read(false, false)
+			clock.advance(30 * time.Second)
+			read(false, tc.retryStatus == 200)
+			if tc.retryStatus != 200 {
+				clock.advance(2 * time.Minute)
+				read(false, false)
+			}
+			if usage.Load() != tc.wantUsage || auth.Load() != tc.wantAuth {
+				t.Fatalf("usage calls = %d, refreshes = %d", usage.Load(), auth.Load())
+			}
+		})
+	}
+}
+
+func TestOpenCodeUsageMissingEndpoint(t *testing.T) {
+	for _, status := range []int{http.StatusNotFound, http.StatusMethodNotAllowed} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			p := config.ProviderConfig{Name: "work", Type: "opencode", APIKey: "test", Proxy: "none"}
+			m := openCodeTestManager(t, p)
+			clock := newFakeUsageClock()
+			m.SetProviderUsageClock(clock.Now, clock.After)
+			var calls atomic.Int32
+			api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				if calls.Add(1) == 1 {
+					w.WriteHeader(status)
+					return
+				}
+				_, _ = io.WriteString(w, goUsagePayload)
+			}))
+			defer api.Close()
+			t.Setenv(llm.EnvOpenCodeBaseURL, api.URL)
+			for range 2 {
+				u, err := m.ProviderUsage(t.Context(), p.Name, false)
+				if err != nil || !u.Unsupported || u.Disabled || u.Error != "" || calls.Load() != 1 {
+					t.Fatalf("missing endpoint: %+v, %v, %d calls", u, err, calls.Load())
+				}
+				clock.advance(time.Minute)
+			}
+			u, err := m.ProviderUsage(t.Context(), p.Name, true)
+			if err != nil || u.Unsupported || len(u.Windows) != 3 || calls.Load() != 2 {
+				t.Fatalf("manual refresh: %+v, %v, %d calls", u, err, calls.Load())
+			}
+		})
 	}
 }
 

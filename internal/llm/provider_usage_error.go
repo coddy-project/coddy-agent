@@ -11,13 +11,23 @@ const (
 	ProviderUsageInvalid      = "invalid"
 )
 
+// ProviderUsageRefresh identifies a rejected access token without retaining
+// the secret. The next scheduled read can refresh it once, unless another
+// request has already rotated it.
+type ProviderUsageRefresh struct {
+	tokenHash string
+}
+
+func (r *ProviderUsageRefresh) matches(token string) bool {
+	return r != nil && r.tokenHash == hashSecret([]byte(token))
+}
+
 type ProviderUsageError struct {
 	Status     int
 	Kind       string
 	RetryAfter time.Duration
 	Detail     string
-	// A rejected access token can rotate without changing the account.
-	Refreshable bool
+	Refresh    *ProviderUsageRefresh
 }
 
 func (e *ProviderUsageError) Error() string {

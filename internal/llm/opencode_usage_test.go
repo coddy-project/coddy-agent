@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -38,16 +39,16 @@ func TestOpenCodeUsageCredentials(t *testing.T) {
 	}))
 	defer api.Close()
 	t.Setenv(EnvOpenCodeBaseURL, api.URL+"/go/v1/")
-	u, fp, err := OpenCodeUsageForProvider(t.Context(), p, path)
+	u, fp, err := OpenCodeUsageForProvider(t.Context(), p, path, nil)
 	if err != nil || u.Weekly.Percent == nil || *u.Weekly.Percent != 12 || fp != OpenCodeUsageFingerprint(p, path) {
 		t.Fatalf("saved key: %+v, %v", u, err)
 	}
 	t.Setenv(env, "other-key")
-	if _, _, err := OpenCodeUsageForProvider(t.Context(), p, path); err == nil || OpenCodeUsageFingerprint(p, path) == fp {
+	if _, _, err := OpenCodeUsageForProvider(t.Context(), p, path, nil); err == nil || OpenCodeUsageFingerprint(p, path) == fp {
 		t.Error("environment key did not supersede login")
 	}
 	p.APIKey = "saved-key"
-	if _, _, err := OpenCodeUsageForProvider(t.Context(), p, path); err != nil {
+	if _, _, err := OpenCodeUsageForProvider(t.Context(), p, path, nil); err != nil {
 		t.Error(err)
 	}
 }
@@ -84,7 +85,7 @@ func TestOpenCodeUsageFailures(t *testing.T) {
 			defer api.Close()
 			t.Setenv(EnvOpenCodeBaseURL, api.URL)
 			p := config.ProviderConfig{Type: "opencode", Proxy: "none", APIKey: "private"}
-			_, _, err := OpenCodeUsageForProvider(t.Context(), p, "")
+			_, _, err := OpenCodeUsageForProvider(t.Context(), p, "", nil)
 			var failure *ProviderUsageError
 			if !errors.As(err, &failure) || failure.Kind != tc.kind || strings.Contains(err.Error(), "private") {
 				t.Fatalf("error: %v", err)
@@ -93,6 +94,44 @@ func TestOpenCodeUsageFailures(t *testing.T) {
 				t.Error("lost retry delay")
 			}
 		})
+	}
+}
+
+func TestOpenCodeUsageDeadlineStartsAfterRefresh(t *testing.T) {
+	p := config.ProviderConfig{Name: "work", Type: "opencode", Proxy: "inherit"}
+	t.Setenv(config.ProviderAPIKeyEnvVarName(p.Name), "")
+	path := filepath.Join(t.TempDir(), "auth.json")
+	if err := SaveOpenCodeAuthFile(path, []byte(`{"access_token":"expired","refresh_token":"refresh","expires_at":1}`)); err != nil {
+		t.Fatal(err)
+	}
+	// Observe the actual outgoing requests without sleeping for either timeout.
+	var tokenDeadline, usageDeadline time.Time
+	proxy := func(r *http.Request) (*url.URL, error) {
+		switch r.URL.Path {
+		case "/auth/device/token":
+			tokenDeadline, _ = r.Context().Deadline()
+		case "/usage":
+			usageDeadline, _ = r.Context().Deadline()
+		}
+		return nil, nil
+	}
+	prev := environmentProxy.Swap(&proxy)
+	t.Cleanup(func() { environmentProxy.Store(prev) })
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/auth/device/token" {
+			_, _ = io.WriteString(w, `{"access_token":"fresh","refresh_token":"rotated","expires_in":3600}`)
+			return
+		}
+		_, _ = io.WriteString(w, openCodeUsageFixture)
+	}))
+	defer api.Close()
+	t.Setenv(EnvOpenCodeConsoleURL, api.URL)
+	t.Setenv(EnvOpenCodeBaseURL, api.URL)
+	if _, _, err := OpenCodeUsageForProvider(t.Context(), p, path, nil); err != nil {
+		t.Fatal(err)
+	}
+	if tokenDeadline.IsZero() || !usageDeadline.After(tokenDeadline) {
+		t.Fatalf("usage deadline %v must follow refresh deadline %v", usageDeadline, tokenDeadline)
 	}
 }
 
@@ -113,7 +152,7 @@ func TestOpenCodeUsageRefreshBackoff(t *testing.T) {
 	defer api.Close()
 	t.Setenv(EnvOpenCodeConsoleURL, api.URL)
 	t.Setenv(EnvOpenCodeBaseURL, api.URL)
-	_, _, err := OpenCodeUsageForProvider(t.Context(), p, path)
+	_, _, err := OpenCodeUsageForProvider(t.Context(), p, path, nil)
 	var failure *ProviderUsageError
 	if !errors.As(err, &failure) || failure.Status != http.StatusTooManyRequests || failure.Kind != ProviderUsageUnavailable || failure.RetryAfter != 90*time.Second || strings.Contains(err.Error(), "private") {
 		t.Fatalf("refresh backoff: %v", err)

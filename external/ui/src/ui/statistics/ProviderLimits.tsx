@@ -164,7 +164,8 @@ export function ProviderLimits({
                     <h3>{usage.provider}</h3>
                     <span className="statistics-muted">
                       {[
-                        usage.providerType === "opencode" && !usage.unsupported
+                        usage.providerType === "opencode" &&
+                        (!usage.unsupported || usage.disabled)
                           ? usageProviderBrand(usage)
                           : usage.providerType,
                         usage.plan,

@@ -245,7 +245,7 @@ func openCodeCredential(ctx context.Context, explicit, path string, client *http
 	if explicit != "" {
 		return explicit, "", nil
 	}
-	f, err := openCodeStoredCredential(ctx, path, client)
+	f, err := openCodeStoredCredential(ctx, path, client, nil)
 	if err != nil || f == nil {
 		return "", "", err
 	}
@@ -262,7 +262,7 @@ func (f *opencodeAuthFile) wireCredential() opencodeWireCredential {
 
 // Return the exact login that supplied the token, including its identity
 // after any refresh. A second file read could observe a different login.
-func openCodeStoredCredential(ctx context.Context, path string, client *http.Client) (*opencodeAuthFile, error) {
+func openCodeStoredCredential(ctx context.Context, path string, client *http.Client, rejected *ProviderUsageRefresh) (*opencodeAuthFile, error) {
 	if client == nil {
 		return nil, errors.New("opencode: missing account HTTP client")
 	}
@@ -279,7 +279,7 @@ func openCodeStoredCredential(ctx context.Context, path string, client *http.Cli
 		}
 		return credential, nil
 	}
-	if !openCodeAccessUsable(credential) {
+	if !openCodeAccessUsable(credential) || rejected.matches(credential.AccessToken) {
 		var token openCodeToken
 		if err := openCodeAccountRequest(ctx, client, "/auth/device/token", map[string]any{"grant_type": "refresh_token", "refresh_token": credential.RefreshToken, "client_id": openCodeClientID}, "", &token); err != nil {
 			return nil, err
