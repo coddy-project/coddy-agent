@@ -45,6 +45,8 @@ func (s *evalScenario) server(name string, names ...string) *httptest.Server {
 			Method string
 			Params struct {
 				Name      string
+				URI       string
+				Cursor    *string
 				Arguments map[string]string
 			}
 		}
@@ -56,6 +58,23 @@ func (s *evalScenario) server(name string, names ...string) *httptest.Server {
 		switch req.Method {
 		case "initialize":
 			result["protocolVersion"] = "2024-11-05"
+			if name == "alpha" || name == "alpha_" {
+				result["capabilities"] = map[string]any{"tools": struct{}{}, "resources": struct{}{}}
+			}
+		case "resources/list":
+			switch {
+			case req.Params.Cursor == nil:
+				result["resources"] = []any{}
+				result["nextCursor"] = " /+= "
+			case *req.Params.Cursor == " /+= ":
+				result["resources"] = []any{}
+				result["nextCursor"] = ""
+			case *req.Params.Cursor == "":
+				result["resources"] = []map[string]string{{"name": "intro", "uri": "notes://intro"}}
+			}
+		case "resources/read":
+			text := map[string]string{"notes://server": name, "notes://intro": "hello", "users://profile/12?rev=1": `{"user":"u-12"}`}[req.Params.URI]
+			result["contents"] = []map[string]string{{"uri": req.Params.URI, "text": text}}
 		case "tools/list":
 			var defs []map[string]any
 			for _, tool := range names {
@@ -69,6 +88,9 @@ func (s *evalScenario) server(name string, names ...string) *httptest.Server {
 			s.mu.Unlock()
 			var text string
 			switch tool {
+			case "alpha__lookup":
+				result["structuredContent"] = map[string]string{"status": "active"}
+				result["content"] = []map[string]string{{"type": "resource_link", "name": "profile", "uri": "users://profile/12?rev=1"}}
 			case "alpha__profile":
 				text = `{"id":"u-12","labels":["east","west","south"]}`
 			case "beta__plan":
@@ -96,7 +118,9 @@ func (s *evalScenario) server(name string, names ...string) *httptest.Server {
 				s.mu.Unlock()
 				text = "echo:" + req.Params.Arguments["label"]
 			}
-			result["content"] = []map[string]string{{"type": "text", "text": text}}
+			if result["content"] == nil {
+				result["content"] = []map[string]string{{"type": "text", "text": text}}
+			}
 		}
 		w.Header().Set("Content-Type", "application/json")
 		if err := json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": result}); err != nil {
@@ -137,7 +161,7 @@ func TestRunEvalsToolFeature(t *testing.T) {
 			}
 			cwd := t.TempDir()
 			st := &session.State{ID: "sess_eval", CWD: cwd, Mode: session.Mode(mode)}
-			for name, names := range map[string][]string{"alpha": {"profile", "echo"}, "beta": {"plan", "score", "fallback"}} {
+			for name, names := range map[string][]string{"alpha": {"profile", "echo", "lookup"}, "beta": {"plan", "score", "fallback"}} {
 				srv := s.server(name, names...)
 				t.Cleanup(srv.Close)
 				ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
@@ -162,8 +186,15 @@ func TestRunEvalsToolFeature(t *testing.T) {
 			prepare(st)
 			return nil
 		})
-		sc.Step(`^a scripted model that (runs the two-server eval workflow and then answers|fetches a report in one eval|fetches, saves and reads a report in one eval)$`, func(action string) error {
-			if action == "fetches a report in one eval" {
+		sc.Step(`^a scripted model that (runs the two-server eval workflow and then answers|reads a linked resource and looks up its plan in one eval|fetches a report in one eval|fetches, saves and reads a report in one eval)$`, func(action string) error {
+			if action == "reads a linked resource and looks up its plan in one eval" {
+				workflow = `
+const {value, links} = await tools.callWithLinks('alpha__lookup', {});
+const profile = await tools.readResource('alpha', links[0].uri);
+const plan = await tools.call('beta__plan', {user:profile.user});
+return {status:value.status, user:profile.user, plan:plan.id};`
+				wantResult = `eval:{"status":"active","user":"u-12","plan":"gold"}`
+			} else if action == "fetches a report in one eval" {
 				workflow = fmt.Sprintf(`return {found: (await tools.call('http_request', {url: %q})).includes('report-42')};`, origin)
 				wantResult = `eval:{"found":true}`
 			} else if origin != "" {
@@ -218,7 +249,7 @@ return {saved: saved.includes('report-42')};`, origin)
 			}
 			return nil
 		})
-		sc.Step(`^the second model request carries only the (?:final aggregate JSON for the eval call|saved report summary|fetched report summary)$`, func() error {
+		sc.Step(`^the second model request carries only the (?:final aggregate JSON for the eval call|linked plan summary|saved report summary|fetched report summary)$`, func() error {
 			if len(s.provider.requests) < 2 {
 				return fmt.Errorf("no second request")
 			}

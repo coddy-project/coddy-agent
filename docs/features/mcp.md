@@ -418,7 +418,7 @@ In `~/.coddy/mcp.json`:
 
 `type: http` sends JSON-RPC requests to `url` by POST and accepts `application/json`
 and `text/event-stream` responses. Modern requests send `Mcp-Protocol-Version` and
-`Mcp-Method`, plus `Mcp-Name` for tool calls. On the legacy HTTP path, subsequent
+`Mcp-Method`, plus `Mcp-Name` for tool calls and for `resources/read` (the resource URI). On the legacy HTTP path, subsequent
 requests use the negotiated MCP version in `Mcp-Protocol-Version` and echo `Mcp-Session-Id`
 if the server issued one. Coddy applies configured `headers` such as `Authorization`.
 On POST it sets `Content-Type` and `Accept` itself. It reserves `MCP-Protocol-Version`,
@@ -582,7 +582,7 @@ namespaced tool, the result landing in the final answer) is specified in
 `features/mcp_tool_calls.feature` for both the OpenAI-compatible HTTP surface and the
 ACP session flow.
 
-In all three built-in modes, [`run_evals_tool`](tool-scripts.md) can call the same offered MCP tools from JavaScript and return a filtered result to the model.
+In all three built-in modes, [`run_evals_tool`](tool-scripts.md) can call the same offered MCP tools from JavaScript and return a filtered result to the model. Read [resource links](tool-scripts.md#mcp-resources) explicitly with `tools.readResource(server, uri)` through the connected server and its existing authentication, not by fetching the URI directly.
 
 Coddy follows `nextCursor` in `tools/list` even when the cursor is an empty string.
 It allows up to 1024 pages and 64 MiB total for the JSON-RPC results across all pages.

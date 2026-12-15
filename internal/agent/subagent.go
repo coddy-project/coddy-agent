@@ -818,6 +818,12 @@ func (a *Agent) parentToolNames(mode string) []string {
 	for _, d := range defs {
 		names = append(names, d.Name)
 	}
+	// Eval resource operations are policy names, never model-facing tool
+	// definitions. They can ride the ordinary inheritance narrowing only
+	// where the eval tool itself can be inherited.
+	if containsString(names, tools.ToolRunEvals) {
+		names = append(names, a.evalResourceNames(mode)...)
+	}
 	sort.Strings(names)
 	return names
 }
