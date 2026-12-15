@@ -38,8 +38,14 @@ throw new Error('failed after a write');`
 		t.Fatalf("expected script failure after the write, got %q, %v", result, err)
 	}
 	evalResult := a.callResultMessage(eval, result, err, "")
-	if got := evalResult.FileMutationPaths; got == nil || !slices.Equal(*got, []string{changed}) {
-		t.Errorf("failed script result lost its observed mutation: %v", got)
+	// A symlink or a Windows short name can give the write a distinct resolved target.
+	resolved, err := filepath.EvalSymlinks(changed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := slices.Compact([]string{changed, resolved})
+	if got := evalResult.FileMutationPaths; got == nil || !slices.Equal(*got, want) {
+		t.Errorf("failed script mutation paths: got %v, want %v", got, want)
 	}
 	if len(a.callMutationPaths) != 0 {
 		t.Errorf("mutation paths carried over to the next call: %v", a.callMutationPaths)
