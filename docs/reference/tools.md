@@ -185,7 +185,7 @@ With the `memory` tag and `memory.enable` on, the model delegates to the memory 
 
 | Tool | Purpose | Arguments (short) | Permission | Modes |
 |---|---|---|---|---|
-| `run_evals_tool` | Run JavaScript and return one JSON result. The script can call any tool offered this turn except `run_evals_tool` itself ([Tool scripts](../features/tool-scripts.md)) | `code`, `timeout_seconds` | none; toolset restrictions, permissions and hooks apply. Call the tool directly if it needs approval | agent, plan, ask |
+| `run_evals_tool` | Run JavaScript and return one JSON result. The script can call any tool offered this turn except `run_evals_tool` itself and read MCP resources through the connected server ([MCP resources](../features/tool-scripts.md#mcp-resources)) | `code`, `timeout_seconds` | none; toolset restrictions, permissions and hooks apply. Call the tool directly if it needs approval | agent, plan, ask |
 
 ## MCP tools
 

@@ -120,6 +120,10 @@ func (s *subscriptionUsageBDD) start(kind string) error {
 	s.kind, s.home = kind, s.t.TempDir()
 	prov := config.ProviderConfig{Name: "subscription", Type: kind, Proxy: "none"}
 	switch kind {
+	case "opencode":
+		if err := s.startOpenCode(); err != nil {
+			return err
+		}
 	case "codex":
 		if err := s.startCodex(); err != nil {
 			return err
@@ -154,6 +158,53 @@ func (s *subscriptionUsageBDD) start(kind string) error {
 			}
 		}
 	})
+	return nil
+}
+
+func (s *subscriptionUsageBDD) startOpenCode() error {
+	s.t.Setenv(config.ProviderAPIKeyEnvVarName("subscription"), "")
+	s.api = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/inference/go/v1/usage" {
+			http.NotFound(w, r)
+			return
+		}
+		if r.Header.Get("Authorization") != "Bearer "+subscriptionUsageToken || r.Header.Get("x-org-id") != "org-test" {
+			http.Error(w, "incorrect credential", http.StatusUnauthorized)
+			return
+		}
+		s.requests.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"usage":{
+			"rolling":{"status":"ok","percent":0,"resetsAt":"2037-01-01T10:00:00.000Z"},
+			"weekly":{"status":"ok","percent":12,"resetsAt":"2037-01-05T00:00:00.000Z"},
+			"monthly":{"status":"ok","percent":56,"resetsAt":"2037-02-01T00:00:00.000Z"}}}`)
+	}))
+	s.t.Setenv(llm.EnvOpenCodeBaseURL, s.api.URL+"/inference/go/v1")
+	s.secrets = []string{subscriptionUsageToken, "org-test", "test-refresh"}
+	return llm.SaveOpenCodeAuthFile(config.OpenCodeAuthPath(s.home, "subscription"),
+		[]byte(`{"access_token":"`+subscriptionUsageToken+`","refresh_token":"test-refresh","org_id":"org-test","expires_at":2208988800}`))
+}
+
+func (s *subscriptionUsageBDD) readLimits() error {
+	res, err := http.Get(s.ts.URL + "/coddy/providers/usage")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = res.Body.Close() }()
+	s.body, err = io.ReadAll(res.Body)
+	if err != nil {
+		return err
+	}
+	var out struct {
+		Providers []acp.ProviderUsageUpdate `json:"providers"`
+	}
+	if err := json.Unmarshal(s.body, &out); err != nil {
+		return err
+	}
+	if res.StatusCode != http.StatusOK || len(out.Providers) != 1 || out.Providers[0].Provider != "subscription" || out.Providers[0].ProviderType != s.kind || out.Providers[0].Unsupported || out.Providers[0].Error != "" {
+		return fmt.Errorf("provider limits unavailable: HTTP %d %s", res.StatusCode, s.body)
+	}
+	s.usage = out.Providers[0]
 	return nil
 }
 
@@ -345,6 +396,13 @@ func TestSubscriptionUsageBDD(t *testing.T) {
 				return ctx, nil
 			})
 			sc.Step(`^a subscription usage server for "([^"]+)"$`, func(kind string) error { return s.start(kind) })
+			sc.Step(`^I read the provider limits in Statistics$`, func() error { return s.readLimits() })
+			sc.Step(`^the subscription was read upstream once$`, func() error {
+				if n := s.requests.Load(); n != 1 {
+					return fmt.Errorf("got %d upstream reads, want 1", n)
+				}
+				return nil
+			})
 			sc.Step(`^I read the subscription usage over REST$`, func() error { return s.readUsage() })
 			sc.Step(`^the subscription usage names the plan "([^"]+)"$`, func(plan string) error { return s.plan(plan) })
 			sc.Step(`^the subscription has a "([^"]+)" window labelled "([^"]+)" at (\d+) percent$`, func(id, label string, pct int) error { return s.window(id, label, pct) })

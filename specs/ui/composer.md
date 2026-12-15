@@ -179,8 +179,8 @@ See the paired UI rule ([Cursor](../../.cursor/rules/ui-spa.mdc), [Claude Code](
 ### Context popover usage section and usage banner
 
 The account quota behind the selected model's provider (today: `neuraldeep`,
-`codex` and `devin`; the hub's `GET /v1/limits`, the Codex backend's usage
-endpoint and the Devin seat-management status RPC, read by the server, see
+`codex`, `devin` and `opencode` on Go; the hub's `GET /v1/limits`, the Codex backend's usage
+endpoint, the Devin seat-management status RPC and OpenCode Go usage, read by the server, see
 `docs/plans/neuraldeep-usage.md`).
 The composer carries no extra control for it: account usage lives under the
 context window in the context popover, and a banner speaks up only when
@@ -202,7 +202,7 @@ something needs the user.
   failed read but no meter (warn when the read failed). Below it one **meter
   per metered window** the source reports (NeuralDeep's session, week and
   day - the day only when it is above zero; Codex's duration-labelled
-  windows and feature-scoped entries; Devin's day/week quota or `ACU`), each a label in the reader's language
+  windows and feature-scoped entries; Devin's day/week quota or `ACU`, OpenCode Go's `5h`, `week` and `month`), each a label in the reader's language
   (`week` / `неделя`; a duration the hub chose, `3h`, stands as is), the
   reset time in the reader's clock and the percent **used** on the right,
   and a 6 px track (**`.context-usage-track`** / **`.context-usage-fill`**,

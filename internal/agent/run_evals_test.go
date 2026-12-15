@@ -344,3 +344,108 @@ return [await tools.call('read',{path:'note'}), ...errors];`
 		}
 	}
 }
+
+func TestEvalResourceAccess(t *testing.T) {
+	st := &session.State{ID: "sess_eval", CWD: t.TempDir(), Mode: session.ModeAsk}
+	for _, name := range []string{"alpha", "alpha_"} {
+		srv := (&evalScenario{calls: make(map[string][]map[string]string)}).server(name, "profile")
+		t.Cleanup(srv.Close)
+		client, err := mcp.NewHTTPClient(t.Context(), name, srv.URL, nil, slog.Default())
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			if err := client.Close(); err != nil {
+				t.Error(err)
+			}
+		})
+		st.AddSessionMCPClient(client)
+	}
+	a := NewAgent(&config.Config{}, st, resumePermissionSender{}, nil)
+	run := a.evalRunner("ask", a.buildToolEnv("ask", ""))
+	const code = `
+const first = await tools.listResources('alpha');
+const second = await tools.listResources('alpha', first.nextCursor);
+const last = await tools.listResources('alpha', second.nextCursor);
+return [first.nextCursor, second.nextCursor, 'nextCursor' in last, await tools.readResource('alpha', last.resources[0].uri)];`
+	if got, err := run(t.Context(), code, 10); err != nil || got != `[" /+= ","",false,"hello"]` {
+		t.Fatalf("list and read: %s %v", got, err)
+	}
+	const read = `return await tools.readResource('alpha','notes://intro')`
+	refused := func(script, reason string) {
+		t.Helper()
+		if got, err := run(t.Context(), script, 10); err == nil || !strings.Contains(err.Error(), reason) {
+			t.Errorf("expected %s: %q, %v", reason, got, err)
+		}
+	}
+	refused(`return await tools.callWithLinks('read',{path:'note'})`, "requires an MCP tool")
+	const other = `return await tools.readResource('alpha_', 'notes://server')`
+	for _, grant := range []string{"alpha__resources/read", "alpha__*"} {
+		a.offer = &toolOffer{toolset: &config.Toolset{Name: "alpha", Tools: []string{tools.ToolRunEvals, grant}}}
+		if got, err := run(t.Context(), read, 10); err != nil || got != `"hello"` {
+			t.Errorf("%s: %s %v", grant, got, err)
+		}
+		refused(other, "toolset")
+	}
+	def := &subagents.Definition{Tools: []string{tools.ToolRunEvals, "alpha__*"}}
+	names := subagents.EffectiveTools(a.parentToolNames("ask"), nil, def, subagentMandatoryExclusions)
+	for _, method := range []string{mcp.ResourceList, mcp.ResourceRead} {
+		if !slices.Contains(names, "alpha__"+method) || slices.Contains(names, "alpha___"+method) {
+			t.Errorf("unexpected inherited resource permissions: %v", names)
+		}
+	}
+	a.offer = &toolOffer{toolset: &config.Toolset{Name: "other", Tools: []string{tools.ToolRunEvals, "alpha___*"}}}
+	refused(read, "toolset")
+	if got, err := run(t.Context(), other, 10); err != nil || got != `"alpha_"` {
+		t.Errorf("trailing underscore: %s %v", got, err)
+	}
+	if got, err := run(t.Context(), `return (await tools.listResources('alpha_')).nextCursor`, 10); err != nil || got != `" /+= "` {
+		t.Errorf("list with trailing underscore: %s %v", got, err)
+	}
+	a.offer = nil
+	refused(`return await tools.call('alpha__resources/read',{uri:'notes://intro'})`, "unavailable")
+	refused(`return await tools.readResource('unknown','notes://intro')`, "unavailable")
+	refused(`return await tools.readResource('alpha','')`, "uri")
+	a.offer = &toolOffer{toolset: &config.Toolset{Name: "eval-only", Tools: []string{tools.ToolRunEvals, "alpha__profile"}}}
+	refused(read, "toolset")
+	a.offer = nil
+	st.SetTurnRestriction(&session.TurnRestriction{AllowedTools: []string{tools.ToolRunEvals}, Note: "restricted"})
+	refused(read, "restricted")
+	st.SetTurnRestriction(nil)
+	st.AddSessionMCPClient(mcp.NewStaticClient("alpha", []mcp.ToolInfo{{Name: "_resources/read"}}))
+	refused(other, "unavailable")
+	st.MCPFilterFactory = func() func(string, string) bool { return func(string, string) bool { return false } }
+	refused(read, "unavailable")
+}
+
+func TestEvalResourceHook(t *testing.T) {
+	var s hooksFeatureState
+	if err := s.reset(); err != nil {
+		t.Fatal(err)
+	}
+	defer s.close()
+	if err := s.hookExitsTwo("PreToolUse", "^alpha__resources/read$", "resource denied"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.agentSession(); err != nil {
+		t.Fatal(err)
+	}
+	srv := (&evalScenario{}).server("alpha", "profile")
+	defer srv.Close()
+	client, err := mcp.NewHTTPClient(t.Context(), "alpha", srv.URL, nil, slog.Default())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := client.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	s.sess.AddSessionMCPClient(client)
+	if err := s.runTurn(llm.ToolCall{ID: "eval", Name: tools.ToolRunEvals, InputJSON: `{"code":"return await tools.readResource('alpha','notes://intro')"}`}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(s.results["eval"], "resource denied") {
+		t.Fatalf("hook bypassed: %q", s.results["eval"])
+	}
+}

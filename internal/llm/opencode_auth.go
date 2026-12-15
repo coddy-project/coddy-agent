@@ -34,6 +34,17 @@ type opencodeAuthFile struct {
 	OrgID        string `json:"org_id,omitempty"`
 	OrgName      string `json:"org_name,omitempty"`
 	Email        string `json:"email,omitempty"`
+	// Only logins without an original sign-in time need a separate id.
+	LoginID string `json:"login_id,omitempty"`
+}
+
+// Keep the identity of an imported login across token rotations, even if
+// it has no email, organization or sign-in timestamp.
+func (f *opencodeAuthFile) loginID() string {
+	if f.LoginID != "" {
+		return f.LoginID
+	}
+	return hashSecret([]byte("opencode-login\x00" + f.RefreshToken))
 }
 
 // opencodeAuthMu serializes credential file access process-wide, mirroring

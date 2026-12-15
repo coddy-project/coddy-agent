@@ -116,6 +116,10 @@ func modernHeaders(method string) http.Header {
 
 func (c *conn) requestHeaders(method string, params map[string]any) (http.Header, error) {
 	h := modernHeaders(method)
+	if method == ResourceRead {
+		uri, _ := params["uri"].(string)
+		h.Set("Mcp-Name", encodeMCPHeader(uri))
+	}
 	if method == "tools/call" {
 		name, _ := params["name"].(string)
 		h.Set("Mcp-Name", encodeMCPHeader(name))

@@ -118,6 +118,7 @@ const USAGE_PANEL_PROVIDER_TYPES = new Set([
   "neuraldeep",
   "codex",
   "devin",
+  "opencode",
   "openai",
 ]);
 
@@ -381,7 +382,10 @@ export function overrideTexts(
     }
     if (
       path === "usage_limits_panel" &&
-      !USAGE_PANEL_PROVIDER_TYPES.has(providerType)
+      (!USAGE_PANEL_PROVIDER_TYPES.has(providerType) ||
+        (providerType === "opencode" &&
+          matchOpenCodeAPIBase(parent?.api_base) ===
+            OPENCODE_API_BASE_OPTIONS[1].value))
     ) {
       return false;
     }

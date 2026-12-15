@@ -148,6 +148,7 @@ providers:
   #   type: opencode
   #   # api_base: "https://opencode.ai/inference/v1"  # Console instead of Go
   #   api_key: "${OPENCODE_API_KEY}"
+  #   # usage_limits_panel: false   # stop reading the Go subscription limits
 
   # xAI Grok subscription through the Grok CLI login (`grok`). Empty api_base
   # is https://cli-chat-proxy.grok.com/v1. An api_key is sent as-is and the

@@ -1,6 +1,6 @@
 // Package mcp implements an MCP (Model Context Protocol) client.
 // It connects to MCP servers over stdio, streamable HTTP, or legacy SSE
-// transports and exposes their tools.
+// transports and exposes their tools and resources.
 package mcp
 
 import (
@@ -70,6 +70,7 @@ type ToolResult struct {
 	Images            []ToolImage
 	Files             []ToolFile
 	StructuredContent json.RawMessage
+	Links             []ResourceLink
 }
 
 // maxToolImages and maxToolImagesBytes are the most pictures, and the most
@@ -140,10 +141,11 @@ type conn struct {
 	pending map[interface{}]chan rpcResult
 	mu      sync.Mutex
 
-	tools    []ToolInfo
-	schemas  map[string]*toolSchema
-	protocol string
-	noTools  bool
+	tools     []ToolInfo
+	schemas   map[string]*toolSchema
+	protocol  string
+	noTools   bool
+	resources bool
 
 	// done is closed by close. gone is closed by close as well, and when the
 	// transport's stream ends on its own: the server exited or dropped the
@@ -509,7 +511,11 @@ func decodeToolResult(result json.RawMessage) (ToolResult, error) {
 				file(ToolFile{Kind: "resource", Index: resources, Name: uriBaseName(uri), URI: uri, MIMEType: mimeType}, res.Blob)
 			}
 		case "resource_link":
-			parts = append(parts, resourceLink(jsonString(block.URI), jsonString(block.Title), jsonString(block.Name),
+			uri, name := jsonString(block.URI), jsonString(block.Name)
+			if uri != "" {
+				out.Links = append(out.Links, ResourceLink{URI: uri, Name: name})
+			}
+			parts = append(parts, resourceLink(uri, jsonString(block.Title), name,
 				jsonString(block.Description), jsonString(block.MIMEType), block.Size))
 		}
 	}
