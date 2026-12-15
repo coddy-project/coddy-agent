@@ -96,42 +96,56 @@ export function SwarmView(props: {
     picture?.topology ?? null,
   );
   const [search, setSearch] = useState("");
-  const [error, setError] = useState<string | null>(null);
+  const [mapError, setMapError] = useState<string | null>(null);
+  const [searchError, setSearchError] = useState<string | null>(null);
+  const error = mapError ?? searchError;
   const [loading, setLoading] = useState(!picture);
   const [layoutMode, setLayoutMode] = useState(readSwarmLayoutMode);
 
-  const searchRef = useRef(search);
-  searchRef.current = search;
+  const query = search.trim();
+  const canSearch = info !== null;
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const relay = useMemo(
+    () => (relayBase ? { baseUrl: relayBase, token: relayToken } : undefined),
+    [relayBase, relayToken],
+  );
+
+  const requestError = useCallback(
+    (e: unknown) => {
+      // /swarm/info is public, so a relay can answer the probe and refuse
+      // everything else. Saying "no nodes" there would be a lie.
+      const status = (e as SwarmHttpError)?.status;
+      return status === 401 || status === 403
+        ? t("swarm.error.needsToken")
+        : String((e as Error)?.message || e);
+    },
+    [t],
+  );
 
   const reload = useCallback(
-    async (signal?: AbortSignal) => {
-      const relay = relayBase
-        ? { baseUrl: relayBase, token: relayToken }
-        : undefined;
+    async (signal: AbortSignal) => {
       const probe = await probeSwarm(signal, relay);
+      if (signal.aborted) return;
       if (!probe) {
         setInfo(null);
-        setError(t("swarm.error.notRelay"));
+        setMapError(t("swarm.error.notRelay"));
         setLoading(false);
         return;
       }
       setInfo(probe);
-      setError(null);
-      const query = searchRef.current.trim();
+      setMapError(null);
       try {
-        const [nodeList, sessionList, topo, found] = await Promise.all([
+        const [nodeList, sessionList, topo] = await Promise.all([
           fetchNodes(signal, relay),
           // Unfiltered, because this list is what the map counts work from. A
           // search narrows the rows under the map, never the picture.
           fetchSwarmSessions({}, signal, relay),
           fetchTopology(signal, relay).catch(() => null),
-          query ? fetchSwarmSessions({ q: query }, signal, relay) : null,
         ]);
+        if (signal.aborted) return;
         setNodes(nodeList);
         setSessions(sessionList.sessions);
         setWarnings(sessionList.warnings);
-        setResults(found ? found.sessions : []);
         if (topo) {
           setTopology(topo);
         }
@@ -144,40 +158,72 @@ export function SwarmView(props: {
           topology: topo ?? swarmPicture(key)?.topology ?? null,
         });
       } catch (e) {
-        if ((e as Error)?.name !== "AbortError") {
-          // /swarm/info is public, so a relay answers the probe and then refuses
-          // everything else. Saying "no nodes" there would be a lie.
-          const status = (e as SwarmHttpError)?.status;
-          setError(
-            status === 401 || status === 403
-              ? t("swarm.error.needsToken")
-              : String((e as Error)?.message || e),
-          );
-        }
+        if (!signal.aborted) setMapError(requestError(e));
       } finally {
-        setLoading(false);
+        if (!signal.aborted) setLoading(false);
       }
     },
-    [t, relayBase, relayToken],
+    [t, relayBase, relay, requestError],
   );
 
+  const refreshMapRef = useRef<(() => void) | null>(null);
   useEffect(() => {
     const ac = new AbortController();
-    void reload(ac.signal);
+    let inFlight = false;
+    const refresh = () => {
+      if (inFlight) return;
+      inFlight = true;
+      void reload(ac.signal).finally(() => {
+        inFlight = false;
+      });
+    };
+    refreshMapRef.current = refresh;
+    refresh();
     // A relay holds nothing of its own, so what it reports is only as fresh as
     // the last time we asked.
-    const timer = window.setInterval(() => void reload(), 5000);
+    const timer = window.setInterval(refresh, 5000);
     return () => {
+      refreshMapRef.current = null;
       ac.abort();
       window.clearInterval(timer);
     };
   }, [reload]);
 
-  // The search runs on the relay, so it is debounced rather than filtered here.
+  // Search fans out on the relay independently of the unfiltered map refresh.
   useEffect(() => {
-    const handle = window.setTimeout(() => void reload(), 250);
-    return () => window.clearTimeout(handle);
-  }, [search, reload]);
+    setSearchError(null);
+    if (!query || !canSearch) {
+      setResults([]);
+      return;
+    }
+    const controller = new AbortController();
+    const { signal } = controller;
+    let inFlight = false;
+    const refresh = async () => {
+      if (signal.aborted || inFlight) return;
+      inFlight = true;
+      try {
+        const found = await fetchSwarmSessions({ q: query }, signal, relay);
+        if (signal.aborted) return;
+        setResults(found.sessions);
+        setSearchError(null);
+      } catch (e) {
+        if (!signal.aborted) setSearchError(requestError(e));
+      } finally {
+        inFlight = false;
+      }
+    };
+    const debounce = window.setTimeout(() => {
+      refreshMapRef.current?.();
+      void refresh();
+    }, 250);
+    const poll = window.setInterval(() => void refresh(), 5000);
+    return () => {
+      controller.abort();
+      window.clearTimeout(debounce);
+      window.clearInterval(poll);
+    };
+  }, [query, canSearch, relay, requestError]);
 
   // "/" focuses the search, as it does in the documentation reader - unless
   // the reader is already typing somewhere.
@@ -215,7 +261,6 @@ export function SwarmView(props: {
   };
   const summary = topology ? topologySummary(topology) : null;
   const current = props.currentNode?.join("/") || "";
-  const query = search.trim();
   // A query also names nodes: the sessions are asked of the relay, while the
   // nodes are already here - a name, an uuid or an address match drops a row
   // into the same answer.

@@ -10,7 +10,6 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/EvilFreelancer/coddy-agent/internal/gitws"
 	"github.com/EvilFreelancer/coddy-agent/internal/llm"
 )
 
@@ -68,7 +67,7 @@ func (f *FileStore) matchesSearch(ctx context.Context, row SessionListEntry, ter
 }
 
 // Keep only the searchable projection between keystrokes, never tool results,
-// attachment bodies, or another copy on disk. A full cache still searches misses.
+// or attachment bodies. Each entry is validated against messages.json.
 const maxSearchCacheBytes = 32 << 20
 
 type transcriptSearchCache struct {
@@ -90,33 +89,31 @@ func (c *transcriptSearchCache) read(ctx context.Context, path string) (string, 
 	if !info.Mode().IsRegular() {
 		return "", os.ErrInvalid
 	}
+	if text, ok := c.lookup(path, info); ok {
+		return text, nil
+	}
+	entry, err := loadSearchText(ctx, path)
+	if err != nil {
+		return "", err
+	}
+	c.store(path, entry)
+	return entry.text, nil
+}
+
+func (c *transcriptSearchCache) lookup(path string, info os.FileInfo) (string, bool) {
 	c.mu.Lock()
 	cached, ok := c.entries[path]
 	c.mu.Unlock()
-	if ok && cached.info.Size() == info.Size() && cached.info.ModTime().Equal(info.ModTime()) && os.SameFile(cached.info, info) {
-		return cached.text, nil
+	if ok && sameSearchSource(cached.info, info) {
+		return cached.text, true
 	}
-	root, err := os.OpenRoot(filepath.Dir(path))
-	if err != nil {
-		return "", err
-	}
-	defer func() { _ = root.Close() }()
-	file, err := gitws.OpenRegularIn(root, filepath.Base(path))
-	if err != nil {
-		return "", err
-	}
-	defer func() { _ = file.Close() }()
-	// Use the stamp of the open file: a save can replace it between Lstat and Open.
-	info, err = file.Stat()
-	if err != nil {
-		return "", err
-	}
-	text, err := readSearchText(ctx, file)
-	if err != nil {
-		return "", err
-	}
+	return "", false
+}
+
+func (c *transcriptSearchCache) store(path string, entry searchText) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	text := entry.text
 	c.bytes -= len(c.entries[path].text)
 	delete(c.entries, path)
 	if len(text) <= maxSearchCacheBytes {
@@ -132,10 +129,9 @@ func (c *transcriptSearchCache) read(ctx context.Context, path string) (string, 
 		if c.entries == nil {
 			c.entries = make(map[string]searchText)
 		}
-		c.entries[path] = searchText{info: info, text: text}
+		c.entries[path] = entry
 		c.bytes += len(text)
 	}
-	return text, nil
 }
 
 // Decode a row at a time: tool-heavy bundles can be much larger than the text
@@ -179,17 +175,7 @@ func readSearchText(ctx context.Context, r io.Reader) (string, error) {
 			if m.CompactionSummary || m.BackgroundWake != nil || m.GoalTurn != nil || m.InterruptedTurn {
 				continue
 			}
-			switch m.Role {
-			case llm.RoleUser:
-				m.Content = UserMessageDisplayText(m.Content)
-			case llm.RoleAssistant:
-			default:
-				continue
-			}
-			if m.Content != "" {
-				text.WriteString(strings.ToLower(m.Content))
-				text.WriteByte('\n')
-			}
+			appendSearchMessage(&text, m.Role, m.Content)
 		}
 		if _, err := dec.Token(); err != nil {
 			return "", err

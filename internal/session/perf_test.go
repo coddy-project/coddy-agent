@@ -57,15 +57,23 @@ func BenchmarkHistorySearch(b *testing.B) {
 		b.Fatal(err)
 	}
 	rows := []SessionListEntry{{bundleDir: root}}
-	for _, name := range []string{"cold", "cached"} {
+	for _, name := range []string{"rebuild", "disk", "cached"} {
 		b.Run(name, func(b *testing.B) {
 			fs := &FileStore{Root: root}
 			b.ReportAllocs()
-			if name == "cold" {
+			if name == "rebuild" {
 				b.SetBytes(int64(len(data)))
 			}
+			if _, err := fs.FilterSnapshotListForSearch(rows, "repository 298"); err != nil {
+				b.Fatal(err)
+			}
 			for b.Loop() {
-				if name == "cold" {
+				if name == "rebuild" {
+					if err := os.Remove(filepath.Join(root, searchSidecar)); err != nil {
+						b.Fatal(err)
+					}
+				}
+				if name != "cached" {
 					fs = &FileStore{Root: root}
 				}
 				if got, err := fs.FilterSnapshotListForSearch(rows, "repository 298"); err != nil || len(got) != 1 {

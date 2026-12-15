@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -55,6 +57,16 @@ func TestHistoryKeywordsFeature(t *testing.T) {
 				if err := mgr.FileStore().Save(st); err != nil {
 					return err
 				}
+			}
+			return nil
+		})
+		sc.Step(`^the saved search text includes the late reply$`, func() error {
+			data, err := os.ReadFile(filepath.Join(mgr.FileStore().SessionPath("sess_work"), "search.txt"))
+			if err != nil {
+				return err
+			}
+			if !strings.Contains(string(data), "предусмотрите откат") {
+				return fmt.Errorf("missing reply in search text")
 			}
 			return nil
 		})

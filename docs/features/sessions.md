@@ -14,6 +14,7 @@ A session spawned by another one is stored inside it, at `<parent>/subagents/<ch
 |---|---|
 | `session.json` | id, `cwd`, `mode`, the session's model and reasoning overrides, the session's permission mode, the title (derived, or pinned by the user), the `tags` it is filed under, whether it is `pinned` (with `pinnedAt` and `pinnedRank`) and whether it is `archived` (with `archivedAt`), `updatedAt`, the context handed over by `SessionStart` hooks, the run metadata of a scheduler or subagent bundle, and the activity counters behind the unread dot |
 | `messages.json` | the transcript the model sees: `user`, `assistant` and `tool` rows, compaction summaries included; hooks receive its path as `transcript_path` |
+| `search.txt` | a local search cache with a version line, a checksum and lower-case text from saved user and assistant messages. Protect this file like `messages.json` |
 | `assets/` | files uploaded through the composer and copies of files returned by tools, saved read-only, with PNG previews where available under `thumbnails/` |
 | `todos/active.md` | the current todo checklist; `todos/archive/` keeps replaced and archived lists |
 | `plans/<slug>.plan.md` | design plans written in plan mode |
@@ -33,6 +34,10 @@ The mode (`agent`, `plan` or `ask`), the model and the reasoning level are sessi
 ## Tags and the archive
 
 In **History**, enter a few words separated by spaces. For example, `postgres rollback` finds a chat titled "PostgreSQL" if a later reply mentions `rollback`. Word order and case do not matter. The search makes no model call and skips the archive by default.
+
+When the HTTP server starts, it prepares `search.txt` for existing chats in the background, working through the regular list before the archive. A search that reaches a chat before the cache is ready reads `messages.json` directly. The first search over a large archive can take several seconds.
+
+Coddy updates the cache when it saves a changed conversation. It leaves out tool results, attachment bodies, reasoning, system messages, automatic notices and compaction summaries. You can delete `search.txt` without losing messages. If the file is missing, stale or damaged, Coddy rebuilds it from the transcript. Search still works if Coddy cannot write the cache.
 
 In the web UI, the agent can call `session_search` with a `query`. The same matching rules apply, but the tool searches only other local chats in the current workspace. It skips the archive, gateway chats, scheduler and `coddy -p` runs, and subagent sessions. The agent gets up to 20 matches without message text. To find sessions with a turn or background task in progress, pass `active_only: true`. You can omit `query` in that case.
 

@@ -1234,6 +1234,8 @@ func (f *FileStore) Save(state *State) error {
 	usable := cached != nil && cached.owner == stateID && cached.matchesFile(msgPath)
 
 	var pending []byte
+	var searchPrefix string
+	var projected int
 	messagesUnchanged := stale || (usable && cached.rev == msgRev)
 	if !messagesUnchanged {
 		// Only a history that grew purely at the end can be spliced onto what
@@ -1242,9 +1244,16 @@ func (f *FileStore) Save(state *State) error {
 		if usable && cached.editRev == msgEditRev {
 			base = cached
 		}
-		data, _, err := encodeMessagesFile(msgs, base, rewriteID)
+		data, encoded, err := encodeMessagesFile(msgs, base, rewriteID)
 		if err != nil {
 			return err
+		}
+		if encoded < len(msgs) {
+			if info, err := os.Stat(msgPath); err == nil {
+				if text, ok := f.searchCache.lookup(msgPath, info); ok {
+					searchPrefix, projected = text, len(msgs)-encoded
+				}
+			}
 		}
 		// A revision moves on any edit, including one that changed nothing in
 		// the end. Comparing what was encoded against what is already there
@@ -1417,6 +1426,9 @@ func (f *FileStore) Save(state *State) error {
 		entry := &persistedMessages{owner: stateID, rev: msgRev, editRev: msgEditRev, count: len(msgs), bytes: pending}
 		if st, err := os.Stat(msgPath); err == nil {
 			entry.size, entry.modTime = st.Size(), st.ModTime()
+			if !meta.IsSubagentRun() && !meta.ExcludedFromComposerSessionList(meta.ID) && !IsPrintOrigin(meta.Origin) {
+				f.searchCache.saved(msgPath, st, projectSearchMessages(msgs[projected:], searchPrefix))
+			}
 		}
 		f.rememberMessages(msgPath, entry)
 	case usable && (cached.rev != msgRev || cached.editRev != msgEditRev):
