@@ -76,8 +76,9 @@ reading. They are saved with unique names under `.coddy/messenger/<session-id>/`
 in the session workspace. Images reach the model as image inputs, including
 images from a replied-to message. Other documents receive a safe path in the
 prompt. Agent files are collected from tool images, generated images and
-`share_file` artifacts, and are delivered by the backend. A failed upload has a
-visible warning instead of silence.
+`share_file` artifacts. Within a turn the host sends each path once. If a tool
+image and an artifact have different paths, the host sends one copy when their
+names, sizes and SHA-256 digests match. A failed upload shows a warning.
 
 `workspace` and `workspaces` are optional workspace promises for the whole
 channel or a particular group. The path must be absolute; a relative path is
@@ -108,7 +109,11 @@ Follow-up work for scheduler and background notices is tracked in [#842](https:/
 
 Enable `features.commands` and grant `channels.commands` to use `channel.command`. The host checks access and answers `/help` and `/start` without calling the model. Unknown commands can start a turn. Before answering an adapter-local command, call `Client.Admitted(ctx, peer)` in the Go SDK or pass `channel` and `peer` to `channel.admitted` with the `channels.serve` scope. Reply only on `admitted:true`. The check creates no session. When the host refuses an operation for a missing grant, it logs a WARN with the extension id and operation name.
 
-`/context` shows the session title, model, context window and token usage. The session id stands in for a missing title. `/goal` starts a turn. Only administrators can use `/clear`, `/resume`, `/model` and `/mcp`. `/clear` starts a new session and keeps the old history. For `kind:"options"`, display the menu and send the selected id in the next `channel.command` call.
+`/context` shows the session title, model, context window and token usage. The session id stands in for a missing title. `/goal` starts a turn. Only administrators can use `/clear`, `/resume`, `/history`, `/model` and `/mcp`. `/clear` starts a new session and keeps the old history. For `kind:"options"`, display the menu and send the selected id in the next `channel.command` call.
+
+`/history <session_id>` returns the last 15 user and assistant messages, newest first. For example, after `/resume`, pass its `session_id` to `channel.command` with `name: "history"`. The response includes `history.title`, `total`, `lines` (role, timestamp when available and text) and `has_more`. Tool output and reasoning stay private.
+
+Use `/history <session_id> 0` for the first page. The host returns `history.page`, `pages`, `text` and `has_more`. Each page holds up to 3,500 UTF-16 units. Only messages longer than a page are split. Reading leaves the current session unchanged. The host checks administrator rights, session access and workspace restrictions on every request. Everyone in a group can read any history the bot posts there.
 
 By default `/resume` lists only this chat's sessions. To allow access to all server sessions, list the administrators in `resume_all`. Here Alice can browse all sessions in direct messages and Bob can do so in the `team` group. **Everyone in a group can see the titles and the bot's replies.**
 
@@ -132,6 +137,7 @@ Set reply text in the channel's `settings` in `manifest.json`. For example, `"co
 | --- | --- |
 | `/help`, `/start` | `help_text`, `start_text` |
 | `/clear`, `/stop` | `clear_text`, `clear_busy_text`, `stop_text`, `stop_idle_text` |
+| `/history` | `history_usage_text`, `history_unavailable_text`, `history_empty_text`, `history_user_text`, `history_assistant_text` |
 | `/resume` | `resume_choose_text`, `resume_empty_text`, `resume_busy_text`, `resume_denied_text`, `resume_missing_template` (`{query}`), `resumed_template` (`{title}`), `resume_workspace_template` (`{actual}`, `{expected}`) |
 | Source | `resume_label_template` (`{source}`, `{title}`), `resume_here_text`, `resume_web_text`, `resume_local_text` |
 | `/context` | `context_header_template` (`{title}`), `context_model_template` (`{model}`), `context_window_template` (`{tokens}`), `context_empty_text`, `context_row_template` (`{label}`, `{tokens}`), `context_total_template` (`{tokens}`) |

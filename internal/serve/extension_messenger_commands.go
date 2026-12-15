@@ -25,7 +25,7 @@ func (c *extensionMessengerConversation) commandDispatch(ctx context.Context, re
 	}
 	switch request.Message.Name {
 	case "help", "start":
-		help := c.reply("help_text", "/help, /start, /context, /goal, /stop\nAdmin commands: /clear, /resume, /model, /mcp")
+		help := c.reply("help_text", "/help, /start, /context, /goal, /stop\nAdmin commands: /clear, /resume, /history, /model, /mcp")
 		if request.Message.Name == "start" {
 			help = c.reply("start_text", help)
 		}
@@ -34,6 +34,8 @@ func (c *extensionMessengerConversation) commandDispatch(ctx context.Context, re
 		return c.commandClear(request)
 	case "resume":
 		return c.commandResume(ctx, request)
+	case "history":
+		return c.commandHistory(ctx, request)
 	case "context":
 		return c.commandContext(ctx, request)
 	case "model":
@@ -145,7 +147,7 @@ func (c *extensionMessengerConversation) checkCommandAccess(name string, peer ch
 
 func commandNeedsAdmin(name string) bool {
 	switch name {
-	case "clear", "resume", "model", "mcp":
+	case "clear", "resume", "history", "model", "mcp":
 		return true
 	default:
 		return false

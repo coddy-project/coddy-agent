@@ -1,6 +1,7 @@
 package serve
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
@@ -191,19 +192,27 @@ func saveMessengerBlob(cwd, sessionID, turnID string, index int, blob *extension
 	return path, nil
 }
 
-func messengerBlobMatchesFile(path string, blob *extensions.Blob) (bool, error) {
+func messengerFileSHA256(path string) ([]byte, error) {
 	root, err := os.OpenRoot(filepath.Dir(path))
 	if err != nil {
-		return false, err
+		return nil, err
 	}
 	defer func() { _ = root.Close() }()
 	file, err := gitws.OpenRegularIn(root, filepath.Base(path))
 	if err != nil {
-		return false, err
+		return nil, err
 	}
 	fileHash := sha256.New()
 	_, fileErr := io.Copy(fileHash, file)
 	fileErr = errors.Join(fileErr, file.Close())
+	return fileHash.Sum(nil), fileErr
+}
+
+func messengerBlobMatchesFile(path string, blob *extensions.Blob) (bool, error) {
+	fileHash, err := messengerFileSHA256(path)
+	if err != nil {
+		return false, err
+	}
 	reader, err := blob.Reader()
 	if err != nil {
 		return false, err
@@ -211,10 +220,10 @@ func messengerBlobMatchesFile(path string, blob *extensions.Blob) (bool, error) 
 	blobHash := sha256.New()
 	_, blobErr := io.Copy(blobHash, reader)
 	blobErr = errors.Join(blobErr, reader.Close())
-	if fileErr != nil || blobErr != nil {
-		return false, errors.Join(fileErr, blobErr)
+	if blobErr != nil {
+		return false, blobErr
 	}
-	return string(fileHash.Sum(nil)) == string(blobHash.Sum(nil)), nil
+	return bytes.Equal(fileHash, blobHash.Sum(nil)), nil
 }
 
 func messengerAttachmentLimit(limits extensions.ChannelLimits, kind string) int64 {
@@ -448,9 +457,34 @@ func (s *extensionMessengerSender) artifacts(artifacts []llm.Artifact) []channel
 
 func appendMessengerFile(files []channel.Attachment, file channel.Attachment) []channel.Attachment {
 	for _, existing := range files {
-		if existing.Path == file.Path {
+		if sameMessengerFile(existing, file) {
 			return files
 		}
 	}
 	return append(files, file)
+}
+
+// A tool image can also be published by share_file under a different path.
+// If either copy is unreadable, leave delivery and its warning to the sender.
+func sameMessengerFile(a, b channel.Attachment) bool {
+	if a.Path == b.Path {
+		return true
+	}
+	if a.Name != b.Name {
+		return false
+	}
+	left, err := os.Lstat(a.Path)
+	if err != nil || !left.Mode().IsRegular() {
+		return false
+	}
+	right, err := os.Lstat(b.Path)
+	if err != nil || !right.Mode().IsRegular() || left.Size() != right.Size() {
+		return false
+	}
+	x, err := messengerFileSHA256(a.Path)
+	if err != nil {
+		return false
+	}
+	y, err := messengerFileSHA256(b.Path)
+	return err == nil && bytes.Equal(x, y)
 }

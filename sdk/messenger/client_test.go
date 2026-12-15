@@ -78,3 +78,22 @@ func TestAdmittedRequiresExplicitDecision(t *testing.T) {
 		}
 	}
 }
+
+type historyHost struct{}
+
+func (historyHost) Call(_ context.Context, req HostRequest) (json.RawMessage, error) {
+	var r CommandRequest
+	if req.Operation != "channel.command" || json.Unmarshal(req.Data, &r) != nil || r.Message.Name != "history" || r.Message.Arguments != "sess_a 0" {
+		return nil, fmt.Errorf("bad history request: %+v", req)
+	}
+	return json.RawMessage(`{"ok":true,"kind":"answer","session_id":"sess_a","history":{"title":"Trip","total":22,"pages":3,"text":"User: hello","has_more":true}}`), nil
+}
+
+func TestHistoryCommand(t *testing.T) {
+	client := NewClient(historyHost{}, Channel{Name: "chat/team"})
+	result, err := client.Command(t.Context(), CommandRequest{Message: CommandMessage{Name: "history", Key: "read", Arguments: "sess_a 0"}})
+	h := result.History
+	if err != nil || h == nil || h.Page != 0 || h.Pages != 3 || !h.HasMore || h.Title != "Trip" || h.Total != 22 || h.Text != "User: hello" {
+		t.Fatalf("history %+v %v", h, err)
+	}
+}

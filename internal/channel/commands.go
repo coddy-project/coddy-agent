@@ -25,7 +25,25 @@ type CommandOption struct {
 	Label string `json:"label"`
 }
 
+type HistoryLine struct {
+	Role string `json:"role"`
+	At   string `json:"at,omitempty"`
+	Text string `json:"text"`
+}
+
+// HistoryPage holds either the latest lines or one zero-based transcript page.
+type HistoryPage struct {
+	Title   string        `json:"title,omitempty"`
+	Total   int           `json:"total"`
+	Lines   []HistoryLine `json:"lines,omitempty"`
+	Page    int           `json:"page,omitempty"`
+	Pages   int           `json:"pages,omitempty"`
+	Text    string        `json:"text,omitempty"`
+	HasMore bool          `json:"has_more,omitempty"`
+}
+
 type CommandResult struct {
+	History   *HistoryPage    `json:"history,omitempty"`
 	OK        bool            `json:"ok"`
 	Kind      string          `json:"kind,omitempty"`
 	Name      string          `json:"name,omitempty"`
