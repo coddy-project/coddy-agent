@@ -53,7 +53,7 @@ vi.mock("./chat/HeroComposer", () => ({
     value: string;
     onChange?: (value: string) => void;
     onSend?: (text: string, files?: File[]) => void;
-    workspaceCtx?: { path?: string } | null;
+    workspaceCtx?: { path?: string; branch?: string } | null;
     onWorkspacePickFolder?: (path: string) => void;
     llmModel?: string;
     llmReasoning?: string;
@@ -75,6 +75,9 @@ vi.mock("./chat/HeroComposer", () => ({
     <>
       <output data-testid="new-chat-workspace">
         {props.workspaceCtx?.path || ""}
+      </output>
+      <output data-testid="new-chat-branch">
+        {props.workspaceCtx?.branch || ""}
       </output>
       <output data-testid="new-chat-model">{props.llmModel || ""}</output>
       <output data-testid="new-chat-reasoning">
@@ -112,6 +115,13 @@ vi.mock("./chat/HeroComposer", () => ({
         onClick={() => props.onWorkspacePickFolder?.("/projects/picked")}
       >
         pick folder
+      </button>
+      <button
+        type="button"
+        data-testid="pick-new-chat-folder-second"
+        onClick={() => props.onWorkspacePickFolder?.("/projects/second")}
+      >
+        pick second folder
       </button>
       <button
         type="button"
@@ -279,7 +289,7 @@ const fetchMock = vi.fn(
         path: picked,
         name: picked.split("/").at(-1),
         is_git_repo: true,
-        branch: "main",
+        branch: picked === "/projects/second" ? "release" : "main",
       });
     }
     if (path === "/coddy/workspace/context") {
@@ -402,6 +412,42 @@ test("a folder picked in the board's new-chat dialog belongs to the new chat, no
   expect(screen.getByTestId("chat-workspace").textContent).toBe(
     SESSION_WORKSPACE,
   );
+});
+
+test("a folder switch in the board's new-chat dialog brings that folder's branch", async () => {
+  render(
+    <ConfirmProvider>
+      <App />
+    </ConfirmProvider>,
+  );
+  await screen.findByTestId("chat-screen-stub");
+
+  history.replaceState(null, "", "/#/dashboard");
+  window.dispatchEvent(new HashChangeEvent("hashchange"));
+  await screen.findByTestId("dashboard-view", {}, { timeout: 5000 });
+
+  fireEvent.click(await screen.findByTestId("dashboard-new-chat"));
+  await screen.findByTestId("dashboard-new-chat-dialog");
+
+  fireEvent.click(await screen.findByTestId("pick-new-chat-folder"));
+  await waitFor(() =>
+    expect(screen.getByTestId("new-chat-workspace").textContent).toBe(
+      "/projects/picked",
+    ),
+  );
+  await waitFor(() =>
+    expect(screen.getByTestId("new-chat-branch").textContent).toBe("main"),
+  );
+
+  // The branch of the folder picked before belongs to that folder: the plate
+  // shows the branch the new folder is on, not the one left behind.
+  fireEvent.click(await screen.findByTestId("pick-new-chat-folder-second"));
+  await waitFor(() =>
+    expect(screen.getByTestId("new-chat-workspace").textContent).toBe(
+      "/projects/second",
+    ),
+  );
+  expect(screen.getByTestId("new-chat-branch").textContent).toBe("release");
 });
 
 test("Escape drops the board's selection first and closes the board next", async () => {

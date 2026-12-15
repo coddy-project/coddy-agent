@@ -191,7 +191,10 @@ export function useNewChatDialogState(initial: NewChatDeps): NewChatState {
       if (gen !== ctxGenRef.current) return;
       reconcileWorkspaceRecents(ctx);
       setWorkspaceCtx((prev) =>
-        prev?.branch
+        // A branch picked for one folder says nothing about another: the
+        // answer of a new folder replaces the old plate whole, and only a
+        // refresh of the same one keeps the branch the operator chose.
+        prev && prev.path === ctx.path && prev.branch
           ? { ...ctx, branch: prev.branch, is_worktree: prev.is_worktree }
           : ctx,
       );

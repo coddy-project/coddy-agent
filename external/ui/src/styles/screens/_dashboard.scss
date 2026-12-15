@@ -737,6 +737,21 @@
   outline: none;
 }
 
+/* The composer's pickers and its context breakdown are portalled to the body
+   (the sheet variants on a phone), so they compete with the dialog's own layer
+   instead of living inside it. Opened from the dialog they must sit above it,
+   or the form covers them. */
+body:has(.dashboard-dialog) {
+  .slash-menu--portal,
+  .slash-menu--sheet,
+  .context-breakdown-menu--portal,
+  .context-breakdown-menu--sheet,
+  .goal-popover--portal,
+  .goal-popover--sheet {
+    z-index: 81;
+  }
+}
+
 .dashboard-dialog-head {
   display: flex;
   align-items: center;
