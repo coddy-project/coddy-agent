@@ -4,7 +4,13 @@ Feature: run_evals_tool evaluates JavaScript orchestration in one model tool cal
   MCP text that is JSON becomes the parsed value.
   parallelMap maps items with a bounded number of workers. The model is not asked
   again for the calls the script makes: only the eval's final return value, encoded
-  as JSON, comes back as the tool result.
+  as JSON, comes back as the tool result. A computer action can also attach a frame.
+
+  Scenario: An approved sequence shows the model the final screen
+    Given a multimodal agent with a simulated desktop
+    And a scripted model that moves and clicks through an eval
+    When I run the agent prompt
+    Then the next model request contains the screen and the eval coordinates
 
   Scenario Outline: An eval combines calls on two MCP servers in <context>
     Given a session in "<context>" with eval MCP servers "alpha" and "beta"

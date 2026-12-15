@@ -8,6 +8,8 @@ Every variable the `coddy` binary reads, grouped by area, with the file that rea
 |---|---|---|---|
 | `CODDY_HOME` | `internal/config/paths.go` | The state directory: `config.yaml`, `sessions/`, `skills/`, provider credentials under `providers/`, trust receipts, `.env`. Default `~/.coddy`; the `--home` flag wins over it. | [Configuration](../getting-started/configuration.md#config-file-location-and-paths) |
 | `CODDY_CWD` | `internal/config/paths.go` | The working directory of a session whose client sends none, made absolute at startup. Default: the process working directory; the `--cwd` flag wins. | [Configuration](../getting-started/configuration.md#config-file-location-and-paths) |
+| `CODDY_COMPUTER_USE` | `internal/tools/export.go` | Set to `native` for Win32 desktop control without Python. Any other nonempty value disables both drivers. | [Computer use](../features/tool-scripts.md#computer-use) |
+| `CODDY_COMPUTER_USE_PYTHON` | `internal/tools/export.go` | Absolute path to a trusted Python 3 interpreter with PyAutoGUI and Pillow. Enables host desktop control. Disabled by default. | [Computer use](../features/tool-scripts.md#computer-use) |
 | `CODDY_CONFIG` | `internal/config/paths.go` | The configuration file to load. Default `$CODDY_HOME/config.yaml`; the `--config` flag wins. | [Configuration](../getting-started/configuration.md#config-file-location-and-paths) |
 
 `${CODDY_HOME}` inside `config.yaml` is substituted with the resolved home when the file is read (`internal/config/expand.go`), whatever the variable itself holds.

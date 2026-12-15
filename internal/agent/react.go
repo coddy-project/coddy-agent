@@ -3020,6 +3020,11 @@ func (a *Agent) executeToolCall(ctx context.Context, tc llm.ToolCall, env *tools
 
 	if requiresPerm && !skipPermission {
 		promptBody := permission.PromptBody(tc.Name, tc.InputJSON)
+		if n := a.desktopLimit(tc); n > 0 {
+			promptBody = fmt.Sprintf("Allow up to %d desktop calls in this script? It can read windows, send mouse and keyboard input, and share the last screenshot with the model and session.\n\n%s", n, tc.InputJSON)
+		} else if tc.Name == tools.ToolComputerUse && a.hasDesktopTool() {
+			promptBody = "Allow one host desktop action? The model and session may receive the screenshot or window details.\n\n" + tc.InputJSON
+		}
 		if transferFiles {
 			promptBody = fmt.Sprintf("Copy workspace files from %q to a subagent.\nArguments: %s", env.CWD, tc.InputJSON)
 		}
@@ -3193,7 +3198,7 @@ func (a *Agent) executeToolCall(ctx context.Context, tc llm.ToolCall, env *tools
 		if tc.Name == tools.ToolRunEvals {
 			// Extension grants do not delegate the session's tool set.
 			if stack, _ := ctx.Value(extensionToolCallStackKey{}).([]string); len(stack) == 0 {
-				env.RunEvals = a.evalRunner(mode, env)
+				env.RunEvals = a.evalRunnerWithDesktop(mode, env, a.desktopLimit(tc))
 				defer func() { env.RunEvals = nil }()
 			}
 		}
@@ -3227,7 +3232,7 @@ type toolPermissionDecision struct {
 func (a *Agent) toolPermission(ctx context.Context, tc llm.ToolCall, env *tools.Env, hookRes preToolUseOutcome, skipPermission bool) toolPermissionDecision {
 	// Check if tool requires permission.
 	tool, ok := a.registry.Get(tc.Name)
-	requiresPerm := ok && tool.RequiresPermission
+	requiresPerm := (ok && tool.RequiresPermission) || a.desktopLimit(tc) > 0
 
 	var sessCmdGrants, sessWriteGrants, sessHTTPGrants []string
 	// A restricted turn is not the turn of whoever granted "always allow":

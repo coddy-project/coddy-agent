@@ -10,6 +10,35 @@ import (
 	"time"
 )
 
+func TestComputerAPI(t *testing.T) {
+	const script = `
+const app = computer.window("Notes");
+await app.move(12, 14);
+await app.click();
+await app.type("Привет");
+await app.press("ctrl+a");
+await app.drag(1,2,3,4);
+return await app.region(10,20,30,40).screenshot();`
+	var actions []string
+	result, err := RunWithLimits(t.Context(), script, func(_ context.Context, req Request) (json.RawMessage, error) {
+		var args struct {
+			Action, Window, Text string
+			X, Y                 int
+		}
+		if req.Name != "computer_use" || json.Unmarshal(req.Args, &args) != nil || args.Window != "Notes" {
+			return nil, errors.New("lost target")
+		}
+		if args.Action == "click" && (args.X != 12 || args.Y != 14) || args.Action == "type" && args.Text != "Привет" {
+			return nil, errors.New("incorrect arguments")
+		}
+		actions = append(actions, args.Action)
+		return json.Marshal(string(req.Args))
+	}, Limits{ComputerUse: true})
+	if err != nil || strings.Join(actions, ",") != "move,click,type,key,drag,screenshot" || !strings.Contains(string(result), `"width":30`) {
+		t.Fatalf("%v %s: %v", actions, result, err)
+	}
+}
+
 func TestRunCallsTool(t *testing.T) {
 	got, err := Run(context.Background(), `const x = await tools.call('srv__tool', {n: 2}); return {value: x.n + 1};`, func(_ context.Context, name string, args json.RawMessage) (json.RawMessage, error) {
 		if name != "srv__tool" || string(args) != `{"n":2}` {
