@@ -52,6 +52,7 @@ func (e *BlockedError) Error() string {
 // TrustGate applies the mcp.project_trust policy and the operator's recorded
 // approvals to merged server declarations.
 type TrustGate struct {
+	home   string
 	policy string
 	store  *TrustStore
 }
@@ -61,6 +62,7 @@ type TrustGate struct {
 // the next session without a restart.
 func NewTrustGate(cfg *config.Config) *TrustGate {
 	return &TrustGate{
+		home:   cfg.Paths.Home,
 		policy: cfg.MCP.ResolvedProjectTrust(),
 		store:  NewTrustStore(cfg.Paths.Home),
 	}
@@ -109,7 +111,8 @@ func (g *TrustGate) Connect(ctx context.Context, srv ManagedServer, workspace st
 	if err := g.Check(workspace, srv); err != nil {
 		return nil, err
 	}
-	client, err := Connect(ctx, srv.Config, workspace, log)
+	srv.oauthHome = g.home
+	client, err := connectManaged(ctx, srv, workspace, log)
 	if err != nil {
 		return nil, err
 	}
@@ -126,16 +129,19 @@ func (g *TrustGate) Acquire(ctx context.Context, pool *Pool, srv ManagedServer, 
 	if err := g.Check(workspace, srv); err != nil {
 		return nil, err
 	}
+	srv.oauthHome = g.home
 	return pool.Acquire(ctx, srv, workspace)
 }
 
 // Probe checks the gate and then probes, so listing servers in the UI never
 // starts a command the operator has not approved.
 func (g *TrustGate) Probe(ctx context.Context, srv ManagedServer, workspace string, log *slog.Logger) ([]ToolInfo, error) {
-	if err := g.Check(workspace, srv); err != nil {
+	client, err := g.Connect(ctx, srv, workspace, log)
+	if err != nil {
 		return nil, err
 	}
-	return Probe(ctx, srv.Config, workspace, log)
+	defer func() { _ = client.Close() }()
+	return client.Tools(), nil
 }
 
 // ProbeShared is Probe through pool: a server the pool runs already is asked

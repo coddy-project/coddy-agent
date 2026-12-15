@@ -578,15 +578,19 @@ func (c *conn) stopped() <-chan struct{} {
 	return done
 }
 
-func (c *conn) initialize(ctx context.Context) error {
-	_, err := c.call(ctx, "initialize", map[string]interface{}{
+func initializeParams() map[string]any {
+	return map[string]any{
 		"protocolVersion": "2024-11-05",
 		"capabilities":    map[string]interface{}{},
 		"clientInfo": map[string]interface{}{
 			"name":    "coddy-agent",
 			"version": "0.1.0",
 		},
-	})
+	}
+}
+
+func (c *conn) initialize(ctx context.Context) error {
+	_, err := c.call(ctx, "initialize", initializeParams())
 	if err != nil {
 		return err
 	}

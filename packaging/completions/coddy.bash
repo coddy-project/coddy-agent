@@ -64,7 +64,7 @@ _coddy() {
                 COMPREPLY=($(compgen -W "add list update remove trust untrust" -- "${cur}"))
             ;;
         mcp)
-            [ "${COMP_CWORD}" -eq 2 ] && COMPREPLY=($(compgen -W "list trust untrust" -- "${cur}"))
+            [ "${COMP_CWORD}" -eq 2 ] && COMPREPLY=($(compgen -W "list trust untrust oauth" -- "${cur}"))
             [ "${COMP_CWORD}" -gt 2 ] && COMPREPLY=($(compgen -W "--cwd" -- "${cur}"))
             ;;
         providers)

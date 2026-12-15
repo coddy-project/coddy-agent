@@ -13,6 +13,9 @@ import (
 // explicit type when set, else "http" for url-only entries, else "stdio".
 func EffectiveTransport(srv config.MCPServerConfig) string {
 	typ := strings.ToLower(strings.TrimSpace(srv.Type))
+	if typ == "remote" {
+		return "http"
+	}
 	if typ != "" {
 		return typ
 	}
@@ -25,7 +28,7 @@ func EffectiveTransport(srv config.MCPServerConfig) string {
 // SupportedTransport reports whether Connect can handle the transport name.
 func SupportedTransport(typ string) bool {
 	switch strings.ToLower(strings.TrimSpace(typ)) {
-	case "stdio", "http", "sse", "streamable-http", "streamable_http":
+	case "stdio", "remote", "http", "sse", "streamable-http", "streamable_http":
 		return true
 	default:
 		return false
@@ -34,12 +37,15 @@ func SupportedTransport(typ string) bool {
 
 // Connect establishes a client for one configured MCP server, dispatching on
 // its transport type: "stdio" (default) runs a local command, "http" (also
-// accepted: "streamable-http", "streamable_http") speaks streamable HTTP with
+// accepted: "remote", "streamable-http", "streamable_http") speaks HTTP with
 // a legacy-SSE fallback, "sse" forces the legacy HTTP+SSE transport. The
 // command, args, env, headers and url resolve as config.ExpandMCPValue says,
 // the same for every declaration: ${CWD} against cwd, ${NAME} from the
 // environment.
 func Connect(ctx context.Context, srv config.MCPServerConfig, cwd string, log *slog.Logger) (*Client, error) {
+	if srv.OAuth != nil {
+		return nil, fmt.Errorf("mcp %s: OAuth requires a trusted mcp.json declaration", srv.Name)
+	}
 	switch EffectiveTransport(srv) {
 	case "stdio":
 		if strings.TrimSpace(srv.Command) == "" {

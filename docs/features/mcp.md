@@ -151,7 +151,7 @@ the operator approves that exact declaration for that workspace.
   linked git worktree uses its main checkout's:
   [Git worktrees](worktrees.md#what-a-worktree-shares-with-its-main-checkout)) and by
   a SHA-256 digest of the command-bearing declaration (transport, command, args, env, url,
-  headers). Each record is a receipt naming what was approved - env and header **names**
+  headers, OAuth settings). Each record is a receipt naming what was approved - env and header **names**
   and the variables its values read, never their values;
 - rewriting an approved entry changes the digest and withdraws the approval, so the next
   session asks again. Enable/disable and `disabledTools` do not: they are operational
@@ -415,7 +415,7 @@ SSE event, including events split across multiple data lines. Coddy does not res
 whose event stream closes or breaks before its answer fails at once instead of waiting
 for the turn to be cancelled. The agent advertises
 `mcpCapabilities.http: true` and `mcpCapabilities.sse: true`. The `type` value is `stdio`,
-`http` or `sse`, and the `streamable-http` / `streamable_http` aliases for `http` are
+`http` or `sse`, and the `remote`, `streamable-http` / `streamable_http` aliases for `http` are
 accepted as well.
 
 ```json
@@ -429,6 +429,94 @@ accepted as well.
   }
 }
 ```
+
+### OAuth for remote servers
+
+Coddy uses the OAuth authorization code flow with PKCE for remote servers declared in either
+`mcp.json` file. Register a public client with the authorization server first. Coddy supports
+pre-registration only: no client secret, Client ID Metadata Documents or dynamic registration.
+The registration must allow the native callback at `http://127.0.0.1:<ephemeral port>/oauth/callback`.
+Replace the MCP URL, client ID and issuer below with the values from the server provider.
+
+```json
+{
+  "mcpServers": {
+    "my-mcp": {
+      "type": "remote",
+      "url": "https://mcp.example.com/mcp",
+      "oauth": { "clientId": "my-mcp", "issuer": "https://auth.example.com/tenant" }
+    }
+  }
+}
+```
+
+Enter `oauth.clientId` as a literal client identifier. Set `oauth.issuer` to the exact HTTPS
+issuer URL for that registration, without a query or fragment. This field is optional but
+recommended. Without it, Coddy remembers the first validated issuer for this client and
+rejects a change. To move to another issuer, update the configuration with the new registration.
+The optional `oauth.scope` contains space-delimited scopes.
+
+OAuth works with the `http` (including `remote`) and legacy `sse` transports described here.
+It does not extend the transport versions Coddy supports or apply to stdio or ACP client-supplied
+declarations. Do not combine OAuth with an `Authorization` header or put raw tokens in the settings.
+
+Coddy sends the full resolved MCP URL as the public `resource` identifier in authorization and
+token requests. Keep secrets out of that URL. HTTP is allowed on loopback only, for the MCP
+endpoint, its protected resource metadata and the native callback. The issuer URL and both
+authorization server endpoints (authorization and token) require HTTPS, even on loopback.
+Coddy rejects URLs with a `userinfo` component or a fragment. Discovery, token and
+OAuth-authenticated MCP requests do not follow redirects. Discovery restricts access to
+private network addresses. Discovery and token requests ignore system proxies, and MCP
+requests over loopback HTTP bypass proxies.
+
+If a project declaration requires approval, approve it first:
+
+```bash
+coddy mcp trust my-mcp
+```
+
+Then start authorization:
+
+```bash
+coddy mcp oauth my-mcp
+```
+
+Append `--cwd DIR` to either command to select another workspace. To get the initial MCP
+challenge, Coddy sends an `initialize` POST for Streamable HTTP or a GET for legacy SSE.
+It uses `resource_metadata` from the MCP server's `WWW-Authenticate` challenge on HTTP 401
+when present. Otherwise it tries `/.well-known/oauth-protected-resource`
+with the MCP endpoint's path appended, then `/.well-known/oauth-protected-resource` at the
+origin root. The protected resource metadata is required, and its `resource` field must
+exactly match the resolved MCP URL. Coddy does not guess the issuer from the MCP origin.
+The authorization server's metadata must identify the exact issuer and explicitly list `S256` in
+`code_challenge_methods_supported`.
+
+For initial authorization, Coddy requests the `scope` from the challenge. With no challenge
+scope, it falls back to `oauth.scope` or, if that is unset, `scopes_supported` from the
+protected resource metadata. If none supplies scopes, Coddy omits the `scope` parameter.
+
+Open the printed URL in a browser on the same host and complete sign-in within five minutes.
+Before exchanging the authorization code, Coddy checks the loopback response under
+[RFC 9207](https://www.rfc-editor.org/rfc/rfc9207.html). When `iss` is present, it must match
+the validated issuer exactly; when the authorization server advertises `iss` support,
+Coddy also rejects a response that omits it. Sessions and probes never start interactive
+sign-in or open a consent screen.
+
+Coddy stores tokens in private files under `${CODDY_HOME}/mcp-oauth`, keyed by issuer, resolved
+server declaration and workspace binding. It refreshes an expired token when a refresh token is
+available. On HTTP 401 without a changed challenge, it tries once to refresh a rejected token
+when possible. If refresh fails, no refresh token is available, or a declaration change selects
+a different credential, run `coddy mcp oauth <name>` again.
+
+If the MCP server responds with HTTP 403 and an `insufficient_scope` challenge, or sends a
+changed authorization challenge, Coddy asks you to run `coddy mcp oauth <name>` again. On a
+scope challenge, the command requests the newly required scopes alongside those already granted.
+Coddy does not grant consent or replay the failed request. Disabling a server or withdrawing
+trust does not delete saved tokens; a token does not grant workspace trust.
+
+![MCP OAuth flow from trust and discovery to browser authorization and token refresh](../assets/diagrams/mcp-oauth.png)
+
+*Only the explicit CLI command starts sign-in. Later connections use the credential for the validated issuer.*
 
 ### SSE (supported, legacy)
 
@@ -570,7 +658,9 @@ mcp:
 Sessions share a connection when the declaration resolves to the same thing for them:
 the name, the transport, the command line and the environment of a stdio server (or the
 URL and the headers of a remote one) and, for a server tied to a workspace, the
-workspace. A switched-off tool splits nothing, since every session filters its own tool
+workspace. For OAuth servers, the OAuth settings and the declaration's origin (global or
+project) must also match.
+A switched-off tool splits nothing, since every session filters its own tool
 list. An edit of the file or a switch reconciles the live sessions as described below, and a
 server whose declaration did not change keeps its process through it; a server whose
 command line was edited is started once from the new declaration, and the old process

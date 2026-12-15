@@ -1,7 +1,7 @@
 ---
 name: configure-coddy
 metadata:
-  version: 1.2.11
+  version: 1.2.13
 description: "Change Coddy's own configuration when the user asks for it: edit settings, providers, models, logging, permissions, or find, install, update, and remove MCP servers and skills. Stages UCI-style commands for config.yaml and commits only after the user confirms saving; MCP servers are entries of the mcp.json files. Load when the user explicitly asks to change a Coddy setting, or when the request implies it (install an MCP server, add a skill, switch a model, roll back the config). Do not load for ordinary coding or unrelated tasks."
 ---
 
@@ -124,6 +124,12 @@ Both hold one `mcpServers` object keyed by server name:
 ```
 
 A remote server has `"type": "http"` (or `"sse"`) and a `url`, with `headers` as an object. A value may name an environment variable as `${NAME}` or `${NAME:-default}`, resolved when the server starts, the same in both files; use it for every secret, so no token lands in the file, and `${CWD}` for the session workspace.
+
+For a remote OAuth server, set `"oauth": {"clientId": "<registered-public-client-id>", "issuer": "https://auth.example.com/tenant"}` in its `mcpServers` entry, using the provider's literal client ID and exact HTTPS issuer (no query or fragment). The issuer is optional but recommended. If omitted, Coddy remembers the first validated issuer for this client and rejects changes until the configuration names a new registration. Use a pre-registered public client that accepts the native loopback callback. Coddy does not use a client secret, Client ID Metadata Documents or dynamic registration. This flow works with Coddy's `http` (also `remote`) and legacy `sse` transports, not stdio or ACP-supplied servers. Do not combine OAuth with an `Authorization` header or write tokens to either MCP server file.
+
+Protected resource metadata must identify the exact resolved MCP URL. Coddy uses the metadata URL from the HTTP 401 challenge or tries the well-known path and then the root. It does not infer the issuer from the MCP origin. The authorization server metadata must list `S256` explicitly, and Coddy checks callback `iss` under RFC 9207. Loopback HTTP is allowed only for the MCP endpoint, protected resource metadata and callback; the issuer, authorization endpoint and token endpoint require HTTPS. If the challenge does not name scopes, Coddy uses the space-delimited `oauth.scope` when set or the scopes advertised in the protected resource metadata.
+
+Approve a project declaration first if required. Ask the user to run `coddy mcp oauth <name> [--cwd DIR]` and open its printed URL on the same host within five minutes. Tokens are stored privately per issuer under `${CODDY_HOME}/mcp-oauth` and refreshed when possible. If the server responds with HTTP 403 for insufficient scope or changes the challenge, ask the user to run the command again; Coddy requests newly required scopes alongside those already granted. Coddy does not grant consent or replay the failed request. See https://coddy.dev/docs/features/mcp.
 
 For third-party MCP servers, use `websearch` and `webfetch` to verify the official repository or registry entry, the current install command, required environment variables, and trust implications. Never invent a package name. Explain any new executable, network service, filesystem access, or secret the component will receive, and write nothing before the user agreed. Then read the file (it may not exist yet), add the entry beside the ones already there and write it back as valid JSON. A running Coddy picks the edit up within a few seconds; the server's tools reach the session on its next turn, under the server's name, so tell the user that rather than calling them in the same turn. To remove a server, delete its entry the same way. The user can also add, edit and remove servers in Settings -> MCP servers, and switch a server or one of its tools off with `/mcp`.
 

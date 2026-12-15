@@ -19,6 +19,7 @@ type MCPJSONServer struct {
 	Env           map[string]string `json:"env,omitempty"`
 	URL           string            `json:"url,omitempty"`
 	Headers       map[string]string `json:"headers,omitempty"`
+	OAuth         *MCPOAuthConfig   `json:"oauth,omitempty"`
 	Disabled      bool              `json:"disabled,omitempty"`
 	DisabledTools []string          `json:"disabledTools,omitempty"`
 }
@@ -166,6 +167,7 @@ func mcpJSONServerToConfig(name string, e MCPJSONServer) MCPServerConfig {
 		Command:       e.Command,
 		Args:          append([]string(nil), e.Args...),
 		URL:           e.URL,
+		OAuth:         e.OAuth,
 		Disabled:      e.Disabled,
 		DisabledTools: append([]string(nil), e.DisabledTools...),
 	}
@@ -202,6 +204,7 @@ func MCPJSONFromServer(srv MCPServerConfig) MCPJSONServer {
 		Command:       srv.Command,
 		Args:          append([]string(nil), srv.Args...),
 		URL:           srv.URL,
+		OAuth:         srv.OAuth,
 		Disabled:      srv.Disabled,
 		DisabledTools: append([]string(nil), srv.DisabledTools...),
 	}

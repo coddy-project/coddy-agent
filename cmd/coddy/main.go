@@ -273,7 +273,7 @@ func printUsage(w io.Writer) {
   %[1]s plugin update [<name>] (install the newer versions of installed skills, or of one)
   %[1]s plugin remove <name>
   %[1]s plugin enable <name> | disable <name>
-  %[1]s mcp list | trust <name> | untrust <name> [--cwd DIR]
+  %[1]s mcp list | trust <name> | untrust <name> | oauth <name> [--cwd DIR]
   %[1]s providers list | login <name> [--type neuraldeep|opencode|codex|devin] [--browser] [--devin-cli] [--api-key KEY] [--no-config] [--api-base URL] | logout <name> [--home DIR]
   %[1]s rules list [--cwd DIR]
   %[1]s agents list [--cwd DIR]

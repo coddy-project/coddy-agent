@@ -6,18 +6,23 @@ package main
 // operator decides here, in their own terminal, before a session starts.
 
 import (
+	"context"
 	"flag"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/EvilFreelancer/coddy-agent/internal/config"
 	"github.com/EvilFreelancer/coddy-agent/internal/mcp"
 )
 
 func mcpUsage() string {
-	return fmt.Sprintf("usage: %s mcp list|trust <name>|untrust <name> [--cwd DIR]", os.Args[0])
+	return fmt.Sprintf(`usage: %[1]s mcp list [--cwd DIR]
+       %[1]s mcp trust <name> [--cwd DIR]
+       %[1]s mcp untrust <name> [--cwd DIR]
+       %[1]s mcp oauth <name> [--cwd DIR]`, os.Args[0])
 }
 
 func runMCP(args []string) error {
@@ -70,6 +75,14 @@ func runMCP(args []string) error {
 			return fmt.Errorf("usage: %s mcp untrust <name> [--cwd DIR]", os.Args[0])
 		}
 		return mcpUntrust(cfg, cwd, name)
+	case "oauth":
+		if name == "" {
+			return fmt.Errorf("usage: %s mcp oauth <name> [--cwd DIR]", os.Args[0])
+		}
+		if fs.NArg() != 0 {
+			return fmt.Errorf("unexpected argument %q\nusage: %s mcp oauth <name> [--cwd DIR]", fs.Arg(0), os.Args[0])
+		}
+		return mcpOAuth(cfg, cwd, name)
 	default:
 		return fmt.Errorf("unknown mcp subcommand %q (%s)", sub, mcpUsage())
 	}
@@ -162,6 +175,12 @@ func mcpTrust(cfg *config.Config, cwd, name string) error {
 		}
 		fmt.Printf("  %s %s\n", label, target)
 	}
+	if oauth := srv.Config.OAuth; oauth != nil {
+		fmt.Printf("  oauth:     client ID %q, scope %q\n", oauth.ClientID, oauth.Scope)
+		if oauth.Issuer != "" {
+			fmt.Printf("  issuer:    %q\n", oauth.Issuer)
+		}
+	}
 	// Names only, never values: they routinely hold secrets, and the decision
 	// rests on which variables travel to the child, not on what is in them.
 	if len(srv.Config.Env) > 0 {
@@ -192,6 +211,23 @@ func mcpTrust(cfg *config.Config, cwd, name string) error {
 	}
 	fmt.Printf("  digest:    %s\n", mcp.Fingerprint(srv.Config))
 	fmt.Println("Approved. New sessions in this workspace will start it; editing the entry asks again.")
+	return nil
+}
+
+func mcpOAuth(cfg *config.Config, cwd, name string) error {
+	srv, err := mcpFind(cfg, cwd, name)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	if err := mcp.NewTrustGate(cfg).OAuth(ctx, *srv, cwd, func(authURL string) error {
+		_, err := fmt.Printf("Open this link in your browser to authorize MCP server %q:\n%s\n", srv.Config.Name, authURL)
+		return err
+	}); err != nil {
+		return err
+	}
+	fmt.Printf("MCP server %q authorized.\n", srv.Config.Name)
 	return nil
 }
 

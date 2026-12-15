@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"os"
+	"path/filepath"
 	"reflect"
 	"sync/atomic"
 	"testing"
@@ -202,6 +204,24 @@ func TestConsoleFilingPreservesOtherManagersClear(t *testing.T) {
 	}
 	if snap.Meta.TitlePinned != "" || len(snap.Meta.Tags) != 0 {
 		t.Fatalf("other manager's clear overwritten: %+v", snap.Meta)
+	}
+}
+
+func TestConsoleFilingPreservesClearWithinOneClockTick(t *testing.T) {
+	meta := func() diskStamp {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, sessionMetaFile), []byte(`{}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return statMeta(dir)
+	}
+	before, after := meta(), meta()
+	after.modTime = before.modTime
+	st := &State{diskMeta: before, TitlePinned: "Generated", Tags: []string{"generated"},
+		filingPendingTitle: true, filingPendingTags: true}
+	st.reconcileConsoleFiling(SessionMeta{}, true, after)
+	if st.TitlePinned != "" || len(st.Tags) != 0 {
+		t.Fatal("generated metadata overwrote a manual clear within the same clock tick")
 	}
 }
 

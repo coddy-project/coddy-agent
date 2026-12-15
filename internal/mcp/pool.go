@@ -224,15 +224,20 @@ func boundWorkspace(srv ManagedServer, workspace string) string {
 func PoolKey(srv ManagedServer, workspace string) string {
 	cfg := srv.Config
 	payload := struct {
-		Name      string      `json:"name"`
-		Transport string      `json:"transport"`
-		Command   string      `json:"command,omitempty"`
-		Args      []string    `json:"args,omitempty"`
-		Env       []string    `json:"env,omitempty"`
-		URL       string      `json:"url,omitempty"`
-		Headers   [][2]string `json:"headers,omitempty"`
-		Workspace string      `json:"workspace,omitempty"`
+		Name      string                 `json:"name"`
+		Transport string                 `json:"transport"`
+		Command   string                 `json:"command,omitempty"`
+		Args      []string               `json:"args,omitempty"`
+		Env       []string               `json:"env,omitempty"`
+		URL       string                 `json:"url,omitempty"`
+		Headers   [][2]string            `json:"headers,omitempty"`
+		Workspace string                 `json:"workspace,omitempty"`
+		OAuth     *config.MCPOAuthConfig `json:"oauth,omitempty"`
+		Origin    string                 `json:"origin,omitempty"`
 	}{Name: cfg.Name, Transport: EffectiveTransport(cfg)}
+	if cfg.OAuth != nil {
+		payload.OAuth, payload.Origin = cfg.OAuth, srv.Origin
+	}
 	if payload.Transport == "stdio" {
 		command, args, env := stdioSpec(cfg, workspace)
 		payload.Command, payload.Args, payload.Env = command, args, effectiveEnv(env)
@@ -566,7 +571,7 @@ func (p *Pool) dropExpiredStartLocked(e *poolEntry) {
 func (p *Pool) dial(ctx context.Context, cancel context.CancelFunc, e *poolEntry) {
 	defer p.dials.Done()
 	defer cancel()
-	client, err := poolConnect(ctx, e.server.Config, e.workspace, p.log)
+	client, err := connectManaged(ctx, e.server, e.workspace, p.log)
 	p.mu.Lock()
 	if err == nil && (p.closed || p.entries[e.key] != e) {
 		// Close cancelled the start, or its time ran out and the entry was

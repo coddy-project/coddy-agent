@@ -129,7 +129,7 @@ func (m *Manager) startConsoleFiling(st *State, text string, enabled bool) {
 func (s *State) reconcileConsoleFiling(disk SessionMeta, exists bool, stamp diskStamp) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	foreignWrite := s.diskMeta.set && !s.diskMeta.sameFile(stamp)
+	foreignWrite := s.diskMeta.set && !s.diskMeta.sameMetaFile(stamp)
 	if s.filingPendingTitle {
 		if exists && s.filingTitleRev == s.filingPendingTitleRev && (foreignWrite || strings.TrimSpace(disk.TitlePinned) != "") {
 			s.TitlePinned = strings.TrimSpace(disk.TitlePinned)
