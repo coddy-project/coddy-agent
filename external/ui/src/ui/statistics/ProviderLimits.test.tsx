@@ -167,3 +167,45 @@ test("swarm keeps equal provider names on separate nodes and reports failed node
   expect(screen.getByRole("heading", { name: "offline" })).toBeInTheDocument();
   expect(screen.getByRole("alert")).toHaveTextContent("Could not read limits.");
 });
+
+test("OpenCode Go shows three percentage windows in Russian", async () => {
+  initLocale("ru");
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () =>
+      Response.json({
+        providers: [
+          {
+            provider: "work",
+            providerType: "opencode",
+            windows: [
+              { id: "session", label: "5h", usedPercent: 0 },
+              { id: "week", label: "week", usedPercent: 100, exhausted: true },
+              { id: "month", label: "month", usedPercent: 100 },
+            ],
+          },
+        ],
+      }),
+    ),
+  );
+  render(
+    <ProviderLimits
+      aggregate={false}
+      nodes={undefined}
+      node=""
+      timezone="UTC"
+    />,
+  );
+  await screen.findByText("OpenCode Go");
+  expect(screen.getByText("Лимит исчерпан")).toBeInTheDocument();
+  for (const [label, value] of [
+    ["5h", "0"],
+    ["неделя", "100"],
+    ["месяц", "100"],
+  ] as const) {
+    expect(screen.getByRole("progressbar", { name: label })).toHaveAttribute(
+      "value",
+      value,
+    );
+  }
+});

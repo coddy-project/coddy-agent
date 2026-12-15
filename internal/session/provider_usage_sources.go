@@ -23,6 +23,8 @@ func providerUsageFingerprint(provider config.ProviderConfig, authPath string, c
 	switch strings.ToLower(strings.TrimSpace(provider.Type)) {
 	case "neuraldeep":
 		return llm.NeuralDeepUsageFingerprint(provider, authPath)
+	case "opencode":
+		return llm.OpenCodeUsageFingerprint(provider, authPath)
 	case "codex":
 		return llm.CodexUsageFingerprint(provider, authPath, cliLogin)
 	case "devin":
@@ -68,6 +70,12 @@ func (m *Manager) fetchProviderUsageBound(ctx context.Context, provider config.P
 			return acp.ProviderUsageUpdate{}, "", err
 		}
 		return mapNeuralDeepUsage(u, provider.Name, m.usageNow()), "", nil
+	case "opencode":
+		u, fingerprint, err := llm.OpenCodeUsageForProvider(ctx, provider, authPath)
+		if err != nil {
+			return acp.ProviderUsageUpdate{}, fingerprint, err
+		}
+		return mapOpenCodeUsage(u, provider.Name, m.usageNow()), fingerprint, nil
 	case "codex":
 		u, err := llm.CodexUsageForProvider(ctx, provider, authPath, cliLogin)
 		if err != nil {
@@ -217,6 +225,26 @@ func providerUsageFailure(err error) (string, time.Duration) {
 		return nd.Kind, nd.RetryAfter
 	}
 	return ProviderUsageErrorUnavailable, 0
+}
+
+// A Go window can run out while requests continue against the Console
+// balance. Only the window is exhausted, not necessarily the account.
+func mapOpenCodeUsage(u *llm.OpenCodeUsage, provider string, now time.Time) acp.ProviderUsageUpdate {
+	out := acp.ProviderUsageUpdate{
+		SessionUpdate: acp.UpdateTypeProviderUsage, Provider: provider, ProviderType: "opencode",
+		FetchedAt: now.UTC().Format(time.RFC3339),
+	}
+	for _, item := range []struct {
+		id, label string
+		window    llm.OpenCodeUsageWindow
+	}{{"session", "5h", u.Rolling}, {"week", "week", u.Weekly}, {"month", "month", u.Monthly}} {
+		w := item.window
+		out.Windows = append(out.Windows, acp.UsageWindow{
+			ID: item.id, Label: item.label, UsedPercent: float64(*w.Percent), Exhausted: w.Status == "rate-limited",
+			ResetsAt: w.ResetsAt.UTC().Format(time.RFC3339), ResetInSec: max(0, int(w.ResetsAt.Sub(now).Seconds())),
+		})
+	}
+	return out
 }
 
 func mapCodexUsage(u *llm.CodexUsage, provider string, fetchedAt time.Time) acp.ProviderUsageUpdate {

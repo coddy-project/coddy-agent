@@ -122,6 +122,12 @@ func answerProviderRequest(t *testing.T, w http.ResponseWriter, r *http.Request)
 	case r.Method == http.MethodPost && path == "/console/auth/device/token":
 		requireOpenCodeClientID(t, r, "")
 		_, _ = io.WriteString(w, `{"access_token":"account-access","refresh_token":"account-refresh","expires_in":600,"org_id":"org-test"}`)
+	case r.Method == http.MethodGet && path == "/inference/go/v1/usage":
+		if r.Header.Get("Authorization") != "Bearer account-access" || r.Header.Get("x-org-id") != "org-test" {
+			http.Error(w, "wrong account", http.StatusUnauthorized)
+			return true
+		}
+		_, _ = io.WriteString(w, openCodeUsageFixture)
 	case r.Method == http.MethodGet && path == "/console/api/user":
 		_, _ = io.WriteString(w, `{"id":"user-test","email":"test@example.com"}`)
 	case r.Method == http.MethodGet && path == "/console/api/orgs":
@@ -623,6 +629,10 @@ func (s *providerProxyState) askOpenCodeAccount(name string) error {
 	}
 	credential.ExpiresAt = 1
 	if err := saveOpenCodeCredential(path, credential); err != nil {
+		return err
+	}
+	s.setenv(config.ProviderAPIKeyEnvVarName(name), "")
+	if _, _, err := OpenCodeUsageForProvider(ctx, config.ProviderConfig{Name: name, Type: row.typ, Proxy: row.setting}, path); err != nil {
 		return err
 	}
 	in := ProviderInput{Type: "opencode", Model: "glm-5.3", AuthPath: path, ProxyURL: row.setting, RetryDisabled: true}
@@ -1131,7 +1141,7 @@ func initializeProviderProxyScenario(t *testing.T) func(*godog.ScenarioContext) 
 		sc.Step(`^"([^"]*)" is asked for a completion, its model list and its account usage$`, s.askOpenAIEverything)
 		sc.Step(`^"([^"]*)" is asked for a Responses completion and stream$`, s.askOpenAIResponses)
 		sc.Step(`^"([^"]*)" is asked for all OpenCode protocols and streams, its model list and a login config apply on "([^"]*)"$`, s.askOpenCodeEverything)
-		sc.Step(`^"([^"]*)" signs in an OpenCode account, refreshes it, lists models and chats$`, s.askOpenCodeAccount)
+		sc.Step(`^"([^"]*)" signs in an OpenCode account, refreshes it, reads Go usage, lists models and chats$`, s.askOpenCodeAccount)
 		sc.Step(`^"([^"]*)" signs in, refreshes, lists subscription models, reads usage and chats with all three streams$`, s.askKimiSubscription)
 		sc.Step(`^"([^"]*)" lists Platform models and chats$`, s.askKimiPlatform)
 		sc.Step(`^"([^"]*)" is asked for a completion, its model list, its account usage, a command safety decision and its auth flow$`, s.askNeuralDeepEverything)

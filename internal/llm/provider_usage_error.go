@@ -16,6 +16,8 @@ type ProviderUsageError struct {
 	Kind       string
 	RetryAfter time.Duration
 	Detail     string
+	// A rejected access token can rotate without changing the account.
+	Refreshable bool
 }
 
 func (e *ProviderUsageError) Error() string {

@@ -245,26 +245,44 @@ func openCodeCredential(ctx context.Context, explicit, path string, client *http
 	if explicit != "" {
 		return explicit, "", nil
 	}
+	f, err := openCodeStoredCredential(ctx, path, client)
+	if err != nil || f == nil {
+		return "", "", err
+	}
+	cred := f.wireCredential()
+	return cred.key, cred.org, nil
+}
+
+func (f *opencodeAuthFile) wireCredential() opencodeWireCredential {
+	if f.RefreshToken == "" {
+		return opencodeWireCredential{key: f.APIKey}
+	}
+	return opencodeWireCredential{key: f.AccessToken, org: f.OrgID}
+}
+
+// Return the exact login that supplied the token, including its identity
+// after any refresh. A second file read could observe a different login.
+func openCodeStoredCredential(ctx context.Context, path string, client *http.Client) (*opencodeAuthFile, error) {
 	if client == nil {
-		return "", "", errors.New("opencode: missing account HTTP client")
+		return nil, errors.New("opencode: missing account HTTP client")
 	}
 	refresh := opencodeRefreshLock(path)
 	refresh.Lock()
 	defer refresh.Unlock()
 	credential, err := loadOpenCodeAuth(path)
 	if err != nil || credential == nil {
-		return "", "", err
+		return nil, err
 	}
 	if credential.RefreshToken == "" {
 		if credential.AccessToken != "" {
-			return "", "", errors.New("opencode: missing refresh token; run providers login again")
+			return nil, errors.New("opencode: missing refresh token; run providers login again")
 		}
-		return credential.APIKey, "", nil
+		return credential, nil
 	}
 	if !openCodeAccessUsable(credential) {
 		var token openCodeToken
 		if err := openCodeAccountRequest(ctx, client, "/auth/device/token", map[string]any{"grant_type": "refresh_token", "refresh_token": credential.RefreshToken, "client_id": openCodeClientID}, "", &token); err != nil {
-			return "", "", err
+			return nil, err
 		}
 		if token.Error != "" {
 			// Another Coddy process on the same home (a `coddy serve` next to
@@ -273,12 +291,15 @@ func openCodeCredential(ctx context.Context, explicit, path string, client *http
 			// one stored is on disk, and it is as good as a refresh of our own.
 			if current, err := loadOpenCodeAuth(path); err == nil && current != nil &&
 				current.RefreshToken != credential.RefreshToken && openCodeAccessUsable(current) {
-				return current.AccessToken, current.OrgID, nil
+				return current, nil
 			}
-			return "", "", openCodeGrantError(token.Error)
+			return nil, openCodeGrantError(token.Error)
+		}
+		if credential.ObtainedAt == "" {
+			credential.LoginID = credential.loginID()
 		}
 		if err := applyOpenCodeToken(credential, token); err != nil {
-			return "", "", err
+			return nil, err
 		}
 		if credential.OrgName == "" && credential.OrgID != "" {
 			// A refresh that moved the organization lost its name. Refill it
@@ -287,10 +308,10 @@ func openCodeCredential(ctx context.Context, explicit, path string, client *http
 			_ = discoverOpenCodeAccount(ctx, client, credential)
 		}
 		if err := saveOpenCodeCredential(path, credential); err != nil {
-			return "", "", err
+			return nil, err
 		}
 	}
-	return credential.AccessToken, credential.OrgID, nil
+	return credential, nil
 }
 
 // openCodeAccessUsable reports whether the stored access token outlives the
@@ -299,10 +320,12 @@ func openCodeAccessUsable(credential *opencodeAuthFile) bool {
 	return credential.AccessToken != "" && credential.ExpiresAt > time.Now().Add(60*time.Second).Unix()
 }
 
+var errOpenCodeGrantDenied = errors.New("opencode: authorization expired or was denied; run providers login again")
+
 func openCodeGrantError(code string) error {
 	switch code {
 	case "invalid_grant", "access_denied", "expired_token":
-		return errors.New("opencode: authorization expired or was denied; run providers login again")
+		return errOpenCodeGrantDenied
 	default:
 		return errors.New("opencode: account authorization failed")
 	}

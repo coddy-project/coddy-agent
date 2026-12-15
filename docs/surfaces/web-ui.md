@@ -178,7 +178,7 @@ In **Settings → LLM providers**, select **Kimi Code** and use **Sign in with K
 
 *A toolset: the allowlist of the tools a small local model needs, and a denylist applied after it.*
 
-- The **Usage limits panel** switch (`providers[].usage_limits_panel`) renders only for provider types with a usage source (`neuraldeep`, `codex`, `devin`, `openai`); for the others it would change nothing.
+- The **Usage limits panel** switch (`providers[].usage_limits_panel`) appears for `neuraldeep`, `codex`, `devin`, `openai` and `opencode` on the Go gateway.
 - The Settings drawer is 680px wide on a desktop: enough for three theme cards a row on **Appearance** and a readable measure for the forms.
 - Automated checks: **`ProviderModelList.test.tsx`** (the fetch with the row as the form holds it and without the command, the refetch for a new id or type only, add and remove, the stale row, the error line, the context badge, the filter, the containment rules), **`ModelField.test.tsx`**, **`ContextWindowField.test.tsx`** (the reported window as the placeholder, the explicit fetch writing it, a late answer for a changed id dropped), **`SettingsArraySection.test.tsx`** (the address in both directions, the back link), **`SettingsSection.test.tsx`**, **`SettingsSection.providers.test.tsx`** and **`applyProvidersChange.test.ts`** (the form blocks, provider and model cascades through every selector and fallback chain, the Toolsets tab, the reported window and the usage switch), **`features/provider_models_web_ui.feature`** (**`external/ui/bdd_provider_models_ui_test.go`**), **`features/toolsets_web_ui.feature`** (**`external/ui/bdd_toolsets_ui_test.go`**), and on the API side **`features/provider_models_fetch.feature`** with **`external/httpserver/providers_models_http_test.go`**. Live check at **390px**: the provider form scrolls vertically only (`.settings-scroll` has `scrollWidth` equal to `clientWidth`), long ids ellipsize.
 
@@ -1971,8 +1971,7 @@ Automated checks:
 
 *The Devin usage section as a bottom sheet on a phone*
 
-- When the selected model's provider reports account usage (today
-  `neuraldeep`, `codex`, `devin` and `openai`), the **context popover** (the context ring next to Send)
+- When the selected model's provider reports account usage, the **context popover** (the context ring next to Send)
   ends with a **usage section**, the way Claude Desktop lists its plan
   limits under the context window: the provider and plan (with the row
   next to the brand, **`Codex · codex-work · Plus`**, unless the row is
@@ -1986,7 +1985,7 @@ Automated checks:
   shown are the ones the source reports: NeuralDeep's session/week/day,
   Codex's duration-labelled windows (`5h`, `week`, and feature-scoped
   entries such as `Fast model · week`), Devin's `day`/`week` quota meters
-  or its `ACU` meter; a source with no quota to report shows the plan with
+  or its `ACU` meter, and the five-hour, weekly and monthly limits of OpenCode Go. A source with no quota to report shows the plan with
   a `quota unavailable` note, never an invented meter. Only NeuralDeep
   hides a day meter at zero and reports a wallet. At 80 % the
   meter turns amber and a **banner** above the composer says `You've used
