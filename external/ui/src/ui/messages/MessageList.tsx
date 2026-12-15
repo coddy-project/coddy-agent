@@ -358,6 +358,7 @@ export function MessageList(props: {
                 {...(it.body !== undefined ? { body: it.body } : {})}
                 {...(it.path ? { path: it.path } : {})}
                 discarded={it.discarded === true}
+                generating={props.generating === true}
                 expanded={it.expanded}
                 onExpandedChange={(ex) =>
                   props.onPlanDocumentExpanded?.(it.id, ex)

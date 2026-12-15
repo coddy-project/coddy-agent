@@ -2,6 +2,8 @@
 
 The `http_request` tool is the agent's curl. The model chooses the method, the query parameters and every header, sends a body of any kind or a workspace file, and reads the answer the way `curl -i` prints it. It is what the agent uses to call an API, to check the dev server it has just started on localhost, and to upload or download a file.
 
+The tool is available in all three [operating modes](modes.md). Agent mode supports the full request options below. Plan, Ask and the built-in [`explore` subagent](subagents.md#built-ins) allow only `GET` and `HEAD`, with no request body, file uploads or `output_file`. These limits apply to direct and scripted calls.
+
 `webfetch` stays the tool for reading an article: it takes one public URL and returns the main text as Markdown. The two share one HTTP client - `webfetch` is `http_request` with a narrower contract, described [below](#webfetch-on-the-same-client).
 
 Because a request the model shapes itself can change things somewhere else and can carry anything the agent has read, it goes through the permission gate: under `ask` the operator sees where the request goes and what it carries before anything is sent.
@@ -155,6 +157,8 @@ Without `proxy`, a request uses the proxies the environment of the Coddy process
 ## Permissions
 
 `http_request` is gated like `run_command`: whether it asks depends on the session's permission mode, on `tools.http_request.allowlist` and on what was approved earlier in the session.
+
+The same permission rules apply in Agent, Plan and Ask. A call from a [tool script](tool-scripts.md) fails if it would need an approval prompt; call `http_request` directly to request approval.
 
 | Mode | What asks |
 |------|-----------|

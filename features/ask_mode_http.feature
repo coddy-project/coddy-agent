@@ -1,14 +1,12 @@
-Feature: The HTTP gateway serves the read-only ask mode end to end
-  The ask profile is a session mode like agent and plan: POST /v1/responses with
-  model "ask" runs the ReAct loop over the real OpenAI-compatible transport with
-  the read-only tool set, and a mutating call the model emits anyway is refused
-  on its way to the tool. Agent and plan keep the tool sets they had, so the
-  third mode changes nothing for the two that already exist.
+Feature: The HTTP gateway serves Ask mode end to end
+  POST /v1/responses with model "ask" runs the ReAct loop with restricted built-ins,
+  tool scripts, and any enabled MCP tools. A built-in write call is refused before it runs.
+  These scenarios have no MCP server configured.
 
   Scenario: An ask turn reads the workspace and answers over SSE
     Given a coddy server backed by a streaming stub model that reads a file, then answers
     When a client sends a streaming "ask" prompt over POST /v1/responses
-    Then the model was offered only read-only tools
+    Then the model was offered only Ask built-ins
     And the client received the answer over SSE with the file contents
     And the transcript reports the session in "ask" mode
 

@@ -12,7 +12,7 @@ Start a request with `/run-evals` to give the model the [bundled skill](skills.m
 {"code":"const text = await tools.call('read', { path: 'README.md' }); return { firstLine: text.split('\\n')[0] };"}
 ```
 
-Call a tool with `await tools.call(name, args)`. Pass the argument object itself, not a JSON string or a wrapper. Built-in `read`, `grep`, `glob` and `print_tree` return strings. For an MCP call, pass the tool's `server__tool` name and use its input schema. Coddy returns MCP `structuredContent` when present. Otherwise it parses the text as JSON, or returns the text as a string if it is not JSON. Scripts do not receive binary attachments. Call the MCP tool directly if you need the attachment. `tools.call` rejects on a call error, so use `try`/`catch` around the `await` to handle it.
+Call a tool with `await tools.call(name, args)`. Pass the argument object itself, not a JSON string or a wrapper. Built-in tools and extension tools return strings. For an MCP call, pass the tool's `server__tool` name and use its input schema. Coddy returns MCP `structuredContent` when present. Otherwise it parses the text as JSON, or returns the text as a string if it is not JSON. Scripts do not receive binary attachments. Call the tool directly if you need the attachment. `tools.call` rejects on a call error, so use `try`/`catch` around the `await` to handle it.
 
 ![Tool script flow from the model through the JavaScript sandbox and back](../assets/diagrams/tool-scripts.png)
 
@@ -41,11 +41,15 @@ return await parallelMap(ids, 2, async (id) => {
 
 ## Access and permissions
 
-Coddy offers `run_evals_tool` in Agent mode by default. A [toolset](../getting-started/configuration.md#toolsets) can remove it. There is no separate configuration key or API for tool scripts.
+Coddy offers `run_evals_tool` by default in Agent, Plan and Ask. Scripts can use enabled MCP tools in all three modes. Ask and the built-in [`explore` subagent](subagents.md#built-ins) direct read-only use, but MCP tools can still write. `explore` can batch reads and searches with built-ins and inherited MCP tools, including restricted HTTP lookups through `http_request`. Its scripts cannot make shell or built-in file-write calls. A [toolset](../getting-started/configuration.md#toolsets) can exclude `run_evals_tool`. There is no separate configuration key or API for tool scripts.
 
-The script runs in QuickJS compiled to WebAssembly, with no direct shell, filesystem or network access. The only built-in tools reachable through `tools.call` are `read`, `grep`, `glob` and `print_tree`. The script's `read` accepts regular text files up to 4 MiB. Scripted `grep` and `glob` use the built-in walker rather than ripgrep, so they skip hidden files and do not apply `.gitignore`. Other built-ins, including `run_evals_tool` itself, cannot be called from the script.
+A script can use `tools.call` for any tool available to the agent on this turn except `run_evals_tool` itself. For example, `webfetch` returns the text of a public page and `http_request` returns an HTTP response with status and headers. Neither requires an MCP server. In Plan, Ask and an `explore` run, `http_request` accepts only `GET` and `HEAD` without a body, file uploads or `output_file`.
 
-The script can also call enabled [MCP tools](mcp.md), including tools that write or change external state. [Disable MCP tools](mcp.md#enable--disable-switches) you do not want the agent to call. Coddy applies the same toolset, subagent and turn restrictions to nested calls as it does to direct calls. [Tool hooks](hooks.md) still apply. Hook annotations on nested calls do not enter the script data or the model response. If a nested call would ask the operator for permission, Coddy refuses that call instead of opening a prompt from the script.
+Coddy checks each nested call. If the toolset lists only `run_evals_tool` and `webfetch`, the script cannot call `http_request`, even in `bypass` mode. Mode, subagent and turn restrictions and [MCP switches](mcp.md#enable--disable-switches) still apply. After switching workspaces or reloading configuration, finish the script. Start a new script for subsequent calls.
+
+Coddy runs [tool hooks](hooks.md) and checks permissions on the arguments after any hook rewrite. If a call needs operator approval, `tools.call` rejects without opening a prompt. In that case, call the tool directly. Hook annotations on nested calls do not enter the script data or the model response.
+
+The script runs in QuickJS compiled to WebAssembly, with no direct shell, filesystem or network access. The script's `read` accepts regular text files up to 4 MiB. Scripted `grep` and `glob` use the built-in walker rather than ripgrep, so they skip hidden files and do not apply `.gitignore`.
 
 Stopping the turn cancels the script and its outstanding calls. Neither cancellation nor an error rolls back side effects from calls already dispatched.
 
@@ -55,4 +59,4 @@ The source and the final returned JSON each have a 64 KiB limit. For each nested
 
 `parallelMap` accepts an integer concurrency from 1 to 128. Coddy runs at most 32 tool calls at once, allows up to 128 pending calls and caps the script at 10,000 calls total. Await **every** call before returning. Pending calls cause an error. Catch errors inside each callback as in the example. When an outer `catch` runs, other callbacks may still have calls in flight. A turn deadline can stop the script before `timeout_seconds` elapses.
 
-The [runtime tests](../../internal/evalscript/evalscript_test.go) cover script execution. The [agent tests](../../internal/agent/run_evals_test.go) cover tool access. The [end-to-end scenario](../../features/run_evals_tool.feature) checks that the model receives one final observation without nested tool results.
+The [runtime tests](../../internal/evalscript/evalscript_test.go) cover script execution. The [agent tests](../../internal/agent/run_evals_test.go) cover tool access. The [end-to-end scenarios](../../features/run_evals_tool.feature) check that the model receives only the final result for both built-in and MCP calls.

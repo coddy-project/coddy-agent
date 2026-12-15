@@ -1,13 +1,13 @@
 Feature: run_evals_tool evaluates JavaScript orchestration in one model tool call
   The eval tool runs the asynchronous function body the model sends in code. Inside
-  it, tools.call invokes connected tools by their ordinary namespaced names; a text
-  result that is JSON becomes the parsed value, while any other text stays a string.
+  it, tools.call invokes tools by their session names. Local tools return strings;
+  MCP text that is JSON becomes the parsed value.
   parallelMap maps items with a bounded number of workers. The model is not asked
   again for the calls the script makes: only the eval's final return value, encoded
   as JSON, comes back as the tool result.
 
-  Scenario: An eval combines dependent, conditional and parallel calls on two MCP servers
-    Given an agent session with eval MCP servers "alpha" and "beta"
+  Scenario Outline: An eval combines calls on two MCP servers in <context>
+    Given a session in "<context>" with eval MCP servers "alpha" and "beta"
     And a scripted model that runs the two-server eval workflow and then answers
     When I run the agent prompt
     Then the model was offered the tool "run_evals_tool"
@@ -15,4 +15,31 @@ Feature: run_evals_tool evaluates JavaScript orchestration in one model tool cal
     And the eval took the active branch and skipped the fallback tool
     And parallelMap reached concurrency 2 and never exceeded it
     And the second model request carries only the final aggregate JSON for the eval call
+    And the model was asked exactly twice
+
+    Examples:
+      | context |
+      | agent   |
+      | plan    |
+      | ask     |
+      | explore |
+
+  Scenario Outline: An eval reads an approved HTTP origin in <mode> mode
+    Given a session in "<mode>" mode with an approved HTTP origin
+    And a scripted model that fetches a report in one eval
+    When I run the agent prompt
+    Then the model was offered the tool "http_request"
+    And the second model request carries only the fetched report summary
+    And the model was asked exactly twice
+
+    Examples:
+      | mode |
+      | ask  |
+      | plan |
+
+  Scenario: A script saves a response using session permissions without an MCP server
+    Given a session in "agent" mode with an approved HTTP origin
+    And a scripted model that fetches, saves and reads a report in one eval
+    When I run the agent prompt
+    Then the second model request carries only the saved report summary
     And the model was asked exactly twice

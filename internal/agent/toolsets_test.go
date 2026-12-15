@@ -45,14 +45,14 @@ func TestToolCallRefusedByModeNeverRefusesWhatIsOffered(t *testing.T) {
 				}
 			}
 			// The comparison is not vacuous: the read tools are offered, and the
-			// MCP tool of the connected server is offered in plan mode only.
+			// MCP tool of the connected server is offered in both modes.
 			for _, want := range []string{"read", "grep", "glob"} {
 				if !names[want] {
 					t.Errorf("%s mode does not offer %q: %v", mode, want, names)
 				}
 			}
-			if wantMCP := mode == session.ModePlan; names["srv__echo"] != wantMCP {
-				t.Errorf("%s mode offers the MCP tool = %v, want %v", mode, names["srv__echo"], wantMCP)
+			if !names["srv__echo"] {
+				t.Errorf("%s mode does not offer the connected MCP tool", mode)
 			}
 		})
 	}
@@ -62,7 +62,7 @@ func TestToolCallRefusedByModeNeverRefusesWhatIsOffered(t *testing.T) {
 // of the check (a mode branch, an early return) and not the list contents:
 // every built-in outside the mode's list is refused with a notice naming the
 // tool and the mode, every one inside it runs, and no built-in is named like an
-// MCP tool, which the plan check would wave through.
+// MCP tool, which the mode check would wave through.
 func TestToolCallRefusedByModeCoversEveryBuiltIn(t *testing.T) {
 	registry := tools.NewRegistry()
 	for _, mode := range []string{"plan", "ask"} {
@@ -104,19 +104,14 @@ func TestToolCallRefusedByModePlan(t *testing.T) {
 	}
 }
 
-// MCP tools are part of what plan mode offers, so a namespaced name passes the
-// mode check; whether the server is connected and the tool enabled is decided
-// by callMCPTool, as in agent mode. Ask mode offers no MCP tool and refuses all.
+// The mode check lets MCP names through. The MCP layer decides whether the
+// server is connected and the tool is enabled.
 func TestToolCallRefusedByModeMCPNames(t *testing.T) {
-	for _, name := range []string{"srv__echo", "my-server__do_thing", "a__b__c"} {
-		if _, refused := toolCallRefusedByMode("plan", name); refused {
-			t.Errorf("plan mode must let the MCP tool %q through to the MCP layer", name)
-		}
-		if _, refused := toolCallRefusedByMode("agent", name); refused {
-			t.Errorf("agent mode must not refuse the MCP tool %q", name)
-		}
-		if _, refused := toolCallRefusedByMode("ask", name); !refused {
-			t.Errorf("ask mode must refuse the MCP tool %q", name)
+	for _, mode := range []string{"agent", "plan", "ask"} {
+		for _, name := range []string{"srv__echo", "my-server__do_thing", "a__b__c"} {
+			if _, refused := toolCallRefusedByMode(mode, name); refused {
+				t.Errorf("%s mode must let the MCP tool %q through to the MCP layer", mode, name)
+			}
 		}
 	}
 }
@@ -292,9 +287,9 @@ func TestResumeAfterPermissionInPlanModeRunsAnAllowedTool(t *testing.T) {
 	t.Fatal("missing tool result for the resumed read")
 }
 
-// A child or a scheduled run is narrowed by what its mode admits, and plan
-// mode admits the MCP tools it offers: narrowing by the bare allowlist would
-// drop them. Ask admits none, and agent mode narrows nothing.
+// A child or a scheduled run is narrowed by what its mode admits. In plan and
+// ask, narrowing by the built-in allowlist alone would drop the MCP tools.
+// Agent mode narrows nothing.
 func TestModeToolNamesKeepsMCPToolsWhereTheModeOffersThem(t *testing.T) {
 	names := []string{"read", "write", "run_command", "srv__tool", "spawn_agent"}
 	for _, tc := range []struct {
@@ -302,14 +297,14 @@ func TestModeToolNamesKeepsMCPToolsWhereTheModeOffersThem(t *testing.T) {
 		want []string
 	}{
 		{"plan", []string{"read", "run_command", "srv__tool", "spawn_agent"}},
-		{"ask", []string{"read"}},
+		{"ask", []string{"read", "srv__tool"}},
 	} {
 		got := modeToolNames(tc.mode, names)
 		if strings.Join(got, ",") != strings.Join(tc.want, ",") {
 			t.Errorf("%s mode narrows %v to %v, want %v", tc.mode, names, got, tc.want)
 		}
 		if offers := modeOffersMCP(tc.mode); offers != containsString(got, "srv__tool") {
-			t.Errorf("%s mode offers MCP tools = %v but its narrowing keeps them = %v", tc.mode, offers, !offers)
+			t.Errorf("%s mode offers MCP tools = %v but its narrowing returned %v", tc.mode, offers, got)
 		}
 	}
 	if got := modeToolNames("agent", names); got != nil {
@@ -334,11 +329,12 @@ func TestScheduledRunDialsMCPForWhatTheDefinitionCanAdmit(t *testing.T) {
 	}{
 		{"agent, no definition", "agent", nil, true},
 		{"plan, no definition", "plan", nil, true},
-		{"ask, no definition", "ask", nil, false},
+		{"ask, no definition", "ask", nil, true},
 		{"plan, an exact MCP tool", "plan", def("read", "srv__lookup"), true},
 		{"agent, the server's pattern", "agent", def("srv__*"), true},
 		{"agent, built-ins only", "agent", def("read", "grep"), false},
-		{"ask, an exact MCP tool", "ask", def("srv__lookup"), false},
+		{"ask, an exact MCP tool", "ask", def("srv__lookup"), true},
+		{"ask, built-ins only", "ask", def("read", "grep"), false},
 	} {
 		if got := scheduledRunDialsMCP(tc.mode, tc.def, servers); got != tc.want {
 			t.Errorf("%s: dials MCP = %v, want %v", tc.name, got, tc.want)

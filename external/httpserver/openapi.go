@@ -2295,6 +2295,27 @@ func openAPISpec() map[string]interface{} {
 					},
 				},
 			},
+			"/browser/v1/connect": map[string]interface{}{
+				"get": map[string]interface{}{
+					"summary":     "Open the Coddy for Browser WebSocket",
+					"description": "The extension sends its key in the first `initialize` message after the upgrade. This endpoint does not use HTTP API credentials.",
+					"operationId": "browserConnect",
+					"security":    []interface{}{},
+					"parameters": []interface{}{
+						map[string]interface{}{"in": "header", "name": "Origin", "required": true, "schema": map[string]string{"type": "string"}, "description": "A chrome-extension:// or moz-extension:// origin."},
+						map[string]interface{}{"in": "header", "name": "Connection", "required": true, "schema": map[string]string{"type": "string"}, "description": "Must include the Upgrade token."},
+						map[string]interface{}{"in": "header", "name": "Upgrade", "required": true, "schema": map[string]string{"type": "string", "example": "websocket"}},
+						map[string]interface{}{"in": "header", "name": "Sec-WebSocket-Key", "required": true, "schema": map[string]string{"type": "string"}},
+						map[string]interface{}{"in": "header", "name": "Sec-WebSocket-Version", "required": true, "schema": map[string]string{"type": "string", "example": "13"}},
+					},
+					"responses": map[string]interface{}{
+						"101": map[string]interface{}{"description": "Switching protocols to WebSocket"},
+						"400": map[string]interface{}{"description": "Missing or invalid WebSocket upgrade, regardless of Accept-Encoding"},
+						"403": map[string]interface{}{"description": "Missing or invalid extension origin"},
+						"404": map[string]interface{}{"description": "Browser endpoint disabled or no extension key configured"},
+					},
+				},
+			},
 			"/coddy/browser/v1/browsers": map[string]interface{}{
 				"get": map[string]interface{}{
 					"summary": "List the browsers connected to this server, for a chat of another Coddy process",

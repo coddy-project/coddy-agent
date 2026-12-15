@@ -3009,113 +3009,14 @@ func (a *Agent) executeToolCall(ctx context.Context, tc llm.ToolCall, env *tools
 		}
 	}
 
-	// Check if tool requires permission.
-	tool, ok := a.registry.Get(tc.Name)
-	requiresPerm := ok && tool.RequiresPermission
-
-	var sessCmdGrants, sessWriteGrants, sessHTTPGrants []string
-	// A restricted turn is not the turn of whoever granted "always allow":
-	// the grants of the session stay with the people who gave them.
-	if st := sessionStatePtr(a.state); st != nil && (st.GetTurnRestriction() == nil || !st.GetTurnRestriction().AskAlways) {
-		sessCmdGrants = st.GetPermissionCommandGrants()
-		sessWriteGrants = st.GetPermissionWriteGrants()
-		sessHTTPGrants = st.GetPermissionHTTPGrants()
+	if err := a.checkReadOnlyHTTP(mode, tc, env); err != nil {
+		a.finishToolCall(sessionDir, sessionID, tc, err.Error(), nil, "cancelled")
+		return err.Error(), nil
 	}
 
-	if tc.Name == "run_command" {
-		switch env.PermissionMode {
-		case config.PermModeBypass:
-			requiresPerm = false
-		case config.PermModeAcceptEdits:
-			cmd := permission.ExtractRunCommand(tc.InputJSON)
-			if permission.CommandAllowedWithSession(env, sessCmdGrants, cmd) {
-				requiresPerm = false
-			} else {
-				requiresPerm = true
-			}
-		default: // ask
-			cmd := permission.ExtractRunCommand(tc.InputJSON)
-			if permission.CommandAllowedWithSession(env, sessCmdGrants, cmd) {
-				requiresPerm = false
-			} else {
-				requiresPerm = true
-			}
-		}
-	} else if tc.Name == toolweb.ToolHTTPRequest {
-		// The gate decides on where the request goes and on what it carries
-		// beyond that - files, a proxy, an unchecked certificate, a file it
-		// writes - so an approved origin never approves an upload by itself.
-		requiresPerm = !permission.HTTPRequestAllowedWithSession(env, sessHTTPGrants, tc.InputJSON)
-	} else if configWriteTool(tc.Name) {
-		// Committing or rolling back the agent's own configuration can start
-		// new MCP processes and change the permission policy itself, so
-		// accept_edits does NOT auto-approve it the way it approves project
-		// file writes. Only the explicit bypass mode skips the prompt.
-		requiresPerm = env.PermissionMode != config.PermModeBypass
-	} else if filesystemWriteTool(tc.Name) {
-		switch env.PermissionMode {
-		case config.PermModeBypass:
-			requiresPerm = false
-		case config.PermModeAcceptEdits:
-			// accept_edits approves the edits of the project. A write into
-			// the agent's home (hooks.json, mcp.json, config.yaml, the trust
-			// receipts) or anywhere outside the workspace reaches what
-			// config_commit asks about, and one into git's own directory
-			// (hooks, core.sshCommand) runs at the next git command, so they
-			// ask too.
-			keys := permission.WriteGrantKeys(tc.Name, tc.InputJSON, env.CWD)
-			if permission.AllWriteKeysGranted(sessWriteGrants, keys) {
-				requiresPerm = false
-			} else {
-				requiresPerm = !a.writeStaysInWorkspace(tc, env.CWD)
-			}
-		default: // ask
-			keys := permission.WriteGrantKeys(tc.Name, tc.InputJSON, env.CWD)
-			if permission.AllWriteKeysGranted(sessWriteGrants, keys) {
-				requiresPerm = false
-			} else {
-				requiresPerm = true
-			}
-		}
-	}
-
-	// A hook's allow skips the prompt; its ask forces one even in a mode that
-	// would auto-approve.
-	if hookRes.allow {
-		requiresPerm = false
-	}
-	if hookRes.ask {
-		requiresPerm = true
-	}
-	transferFiles := tools.SubagentCallTransfersFiles(tc.Name, tc.InputJSON)
-	if transferFiles {
-		requiresPerm = true
-	}
-
-	// The decisions safety check stands in for the prompt of a shell command
-	// nobody allowed explicitly (decisions.go): safe runs without a prompt,
-	// anything else is asked about in every mode, bypass included, and is
-	// rejected where nobody answers. A command the allowlist, a session grant
-	// or a hook's allow approves is trusted and not checked, a hook's ask
-	// keeps its prompt, a restricted turn keeps every prompt for its surface
-	// to refuse, and a call the operator already approved (skipPermission) is
-	// not checked again.
-	safetyNote, safetyRefusal := "", ""
-	if a.cfg.Decisions.Enabled && !skipPermission && !hookRes.allow && !hookRes.ask && !askAlwaysTurn(a.state) {
-		if subject, ok := commandSafetySubject(tc.Name, tc.InputJSON, env); ok && !commandAllowlisted(tc, env, sessCmdGrants) {
-			verdict := a.classifyCommand(ctx, subject)
-			if verdict.safe {
-				requiresPerm = false
-			} else {
-				requiresPerm = true
-				safetyNote = "Safety check: " + verdict.reason + "."
-				safetyRefusal = verdict.refusal()
-			}
-		}
-	}
-	// A hook's ask and the check's prompt are for a person: no mode and no
-	// surface answers them by itself.
-	forced := hookRes.ask || safetyNote != "" || transferFiles
+	decision := a.toolPermission(ctx, tc, env, hookRes, skipPermission)
+	requiresPerm, forced, transferFiles := decision.required, decision.forced, decision.transferFiles
+	safetyNote, safetyRefusal := decision.safetyNote, decision.safetyRefusal
 
 	if requiresPerm && !skipPermission {
 		promptBody := permission.PromptBody(tc.Name, tc.InputJSON)
@@ -3279,13 +3180,7 @@ func (a *Agent) executeToolCall(ctx context.Context, tc llm.ToolCall, env *tools
 				return result, nil
 			}
 			previous := env.RecordFileMutation
-			env.RecordFileMutation = func(paths ...string) {
-				for _, path := range paths {
-					if abs, err := filepath.Abs(path); err == nil {
-						a.callMutationPaths = append(a.callMutationPaths, abs)
-					}
-				}
-			}
+			env.RecordFileMutation = a.recordFileMutation
 			defer func() { env.RecordFileMutation = previous }()
 		}
 		if tc.Name == "read" || tc.Name == "grep" {
@@ -3314,6 +3209,134 @@ func (a *Agent) executeToolCall(ctx context.Context, tc llm.ToolCall, env *tools
 		outcome = ToolOutcomeError
 	}
 	return a.completeToolCall(ctx, sessionDir, sessionID, tc, hookRes, mode, result, execErr, ranFor)
+}
+
+func (a *Agent) recordFileMutation(paths ...string) {
+	for _, path := range paths {
+		if abs, err := filepath.Abs(path); err == nil {
+			a.callMutationPaths = append(a.callMutationPaths, abs)
+		}
+	}
+}
+
+type toolPermissionDecision struct {
+	required, forced, transferFiles bool
+	safetyNote, safetyRefusal       string
+}
+
+func (a *Agent) toolPermission(ctx context.Context, tc llm.ToolCall, env *tools.Env, hookRes preToolUseOutcome, skipPermission bool) toolPermissionDecision {
+	// Check if tool requires permission.
+	tool, ok := a.registry.Get(tc.Name)
+	requiresPerm := ok && tool.RequiresPermission
+
+	var sessCmdGrants, sessWriteGrants, sessHTTPGrants []string
+	// A restricted turn is not the turn of whoever granted "always allow":
+	// the grants of the session stay with the people who gave them.
+	if st := sessionStatePtr(a.state); st != nil && (st.GetTurnRestriction() == nil || !st.GetTurnRestriction().AskAlways) {
+		sessCmdGrants = st.GetPermissionCommandGrants()
+		sessWriteGrants = st.GetPermissionWriteGrants()
+		sessHTTPGrants = st.GetPermissionHTTPGrants()
+	}
+
+	if tc.Name == "run_command" {
+		switch env.PermissionMode {
+		case config.PermModeBypass:
+			requiresPerm = false
+		case config.PermModeAcceptEdits:
+			cmd := permission.ExtractRunCommand(tc.InputJSON)
+			if permission.CommandAllowedWithSession(env, sessCmdGrants, cmd) {
+				requiresPerm = false
+			} else {
+				requiresPerm = true
+			}
+		default: // ask
+			cmd := permission.ExtractRunCommand(tc.InputJSON)
+			if permission.CommandAllowedWithSession(env, sessCmdGrants, cmd) {
+				requiresPerm = false
+			} else {
+				requiresPerm = true
+			}
+		}
+	} else if tc.Name == toolweb.ToolHTTPRequest {
+		// The gate decides on where the request goes and on what it carries
+		// beyond that - files, a proxy, an unchecked certificate, a file it
+		// writes - so an approved origin never approves an upload by itself.
+		requiresPerm = !permission.HTTPRequestAllowedWithSession(env, sessHTTPGrants, tc.InputJSON)
+	} else if configWriteTool(tc.Name) {
+		// Committing or rolling back the agent's own configuration can start
+		// new MCP processes and change the permission policy itself, so
+		// accept_edits does NOT auto-approve it the way it approves project
+		// file writes. Only the explicit bypass mode skips the prompt.
+		requiresPerm = env.PermissionMode != config.PermModeBypass
+	} else if filesystemWriteTool(tc.Name) {
+		switch env.PermissionMode {
+		case config.PermModeBypass:
+			requiresPerm = false
+		case config.PermModeAcceptEdits:
+			// accept_edits approves the edits of the project. A write into
+			// the agent's home (hooks.json, mcp.json, config.yaml, the trust
+			// receipts) or anywhere outside the workspace reaches what
+			// config_commit asks about, and one into git's own directory
+			// (hooks, core.sshCommand) runs at the next git command, so they
+			// ask too.
+			keys := permission.WriteGrantKeys(tc.Name, tc.InputJSON, env.CWD)
+			if permission.AllWriteKeysGranted(sessWriteGrants, keys) {
+				requiresPerm = false
+			} else {
+				requiresPerm = !a.writeStaysInWorkspace(tc, env.CWD)
+			}
+		default: // ask
+			keys := permission.WriteGrantKeys(tc.Name, tc.InputJSON, env.CWD)
+			if permission.AllWriteKeysGranted(sessWriteGrants, keys) {
+				requiresPerm = false
+			} else {
+				requiresPerm = true
+			}
+		}
+	}
+
+	// A hook's allow skips the prompt; its ask forces one even in a mode that
+	// would auto-approve.
+	if hookRes.allow {
+		requiresPerm = false
+	}
+	if hookRes.ask {
+		requiresPerm = true
+	}
+	transferFiles := tools.SubagentCallTransfersFiles(tc.Name, tc.InputJSON)
+	if transferFiles {
+		requiresPerm = true
+	}
+
+	// The decisions safety check stands in for the prompt of a shell command
+	// nobody allowed explicitly (decisions.go): safe runs without a prompt,
+	// anything else is asked about in every mode, bypass included, and is
+	// rejected where nobody answers. A command the allowlist, a session grant
+	// or a hook's allow approves is trusted and not checked, a hook's ask
+	// keeps its prompt, a restricted turn keeps every prompt for its surface
+	// to refuse, and a call the operator already approved (skipPermission) is
+	// not checked again.
+	safetyNote, safetyRefusal := "", ""
+	if a.cfg.Decisions.Enabled && !skipPermission && !hookRes.allow && !hookRes.ask && !askAlwaysTurn(a.state) {
+		if subject, ok := commandSafetySubject(tc.Name, tc.InputJSON, env); ok && !commandAllowlisted(tc, env, sessCmdGrants) {
+			verdict := a.classifyCommand(ctx, subject)
+			if verdict.safe {
+				requiresPerm = false
+			} else {
+				requiresPerm = true
+				safetyNote = "Safety check: " + verdict.reason + "."
+				safetyRefusal = verdict.refusal()
+			}
+		}
+	}
+	// A hook's ask and the check's prompt are for a person: no mode and no
+	// surface answers them by itself.
+	forced := hookRes.ask || safetyNote != "" || transferFiles
+
+	return toolPermissionDecision{
+		required: requiresPerm, forced: forced, transferFiles: transferFiles,
+		safetyNote: safetyNote, safetyRefusal: safetyRefusal,
+	}
 }
 
 // completeToolCall closes one tool call: PostToolUse feedback and the

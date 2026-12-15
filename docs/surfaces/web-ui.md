@@ -2094,7 +2094,11 @@ Data and API:
 - Persisted in **`messages.json`**; hydrated fields include **`slug`**, **`name`**, **`overview`**, **`content`**, optional **`body`**, **`path`**, **`discarded`**.
 - Body edit: **`PUT /coddy/sessions/{id}/plans/{slug}`** with **`{ "body": "<markdown>" }`** (debounced autosave).
 - Discard: **`DELETE /coddy/sessions/{id}/plans/{slug}`** sets **`discarded: true`**; card remains visible, controls disabled.
-- Run plan: client triggers implementation run (metadata / prompt; see **`docs/reference/acp-protocol.md`**).
+- Run plan: client triggers implementation run (metadata / prompt; see **`docs/reference/acp-protocol.md`**). Run plan is disabled while the session has an active turn. When the turn ends, you can run the plan again unless you discarded it.
+
+![Disabled Run plan button](../assets/web-ui/run-plan-active-dark-1280.png)
+
+*Run plan is unavailable while Coddy implements the plan.*
 
 UI requirements:
 

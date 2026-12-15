@@ -717,6 +717,8 @@ func (s *State) SessionMCPDeclarations() []config.MCPServerConfig {
 type SubagentMeta struct {
 	// Name is the subagent definition name.
 	Name string
+	// Builtin marks a built-in definition; it is not persisted.
+	Builtin bool
 	// ParentSessionID is the session whose turn spawned this child; the pool
 	// task representing the child lives under that session.
 	ParentSessionID string

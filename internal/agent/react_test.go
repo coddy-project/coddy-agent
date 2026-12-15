@@ -1655,8 +1655,8 @@ func TestToolCallRefusedByModeEnforcesAsk(t *testing.T) {
 	if msg, refused := toolCallRefusedByMode("ask", "write"); !refused || !strings.Contains(msg, "Ask mode") {
 		t.Errorf("ask mode must refuse write at execution time, got refused=%v msg=%q", refused, msg)
 	}
-	if _, refused := toolCallRefusedByMode("ask", "mcp_server__lookup"); !refused {
-		t.Error("ask mode must refuse MCP tool calls at execution time")
+	if _, refused := toolCallRefusedByMode("ask", "mcp_server__lookup"); refused {
+		t.Error("ask mode must let MCP tool calls reach the MCP layer")
 	}
 	if _, refused := toolCallRefusedByMode("ask", "read"); refused {
 		t.Error("ask mode must allow read")

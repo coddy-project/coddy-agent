@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/EvilFreelancer/coddy-agent/internal/config"
 	"github.com/EvilFreelancer/coddy-agent/internal/evalscript"
 	"github.com/EvilFreelancer/coddy-agent/internal/llm"
 	"github.com/EvilFreelancer/coddy-agent/internal/mcp"
@@ -20,24 +21,41 @@ import (
 // or permission-resume state. Only the I/O runs concurrently: hook decisions
 // (including a stop for the whole turn) share mutable agent state.
 type evalDispatch struct {
-	agent  *Agent
-	env    *tools.Env
-	mode   string
-	mu     sync.Mutex
-	cancel context.CancelFunc
+	agent   *Agent
+	env     *tools.Env
+	mode    string
+	offered map[string]bool
+	changed bool
+	turn    sync.RWMutex
+	mu      sync.Mutex
+	cancel  context.CancelFunc
 }
 
 func (a *Agent) evalRunner(mode string, env *tools.Env) func(context.Context, string, int) (string, error) {
 	return func(ctx context.Context, code string, timeout int) (string, error) {
 		ctx, cancel := context.WithCancel(ctx)
 		defer cancel()
-		d := evalDispatch{agent: a, mode: mode, env: env, cancel: cancel}
+		d := evalDispatch{agent: a, mode: mode, env: env, cancel: cancel, offered: make(map[string]bool)}
+		for _, def := range a.currentToolDefinitions(mode) {
+			if def.Name != tools.ToolRunEvals {
+				d.offered[def.Name] = true
+			}
+		}
 		result, err := evalscript.RunWithLimits(ctx, code, d.call, evalscript.Limits{Timeout: time.Duration(timeout) * time.Second})
 		return string(result), err
 	}
 }
 
 func (d *evalDispatch) call(ctx context.Context, name string, args json.RawMessage) (json.RawMessage, error) {
+	// Keep stateful tools exclusive for the entire check-and-execute sequence.
+	// In particular a workspace switch must not race a path or grant check.
+	if evalParallelIO(name) {
+		d.turn.RLock()
+		defer d.turn.RUnlock()
+	} else {
+		d.turn.Lock()
+		defer d.turn.Unlock()
+	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	a := d.agent
@@ -65,6 +83,9 @@ func (d *evalDispatch) call(ctx context.Context, name string, args json.RawMessa
 	if reason, denied := a.toolCallRefused(d.mode, name); denied {
 		return nil, errors.New(reason)
 	}
+	if d.changed {
+		return nil, errors.New("workspace or configuration changed; start a new script with the updated tools")
+	}
 	client, tool, err := d.resolve(name)
 	if err != nil {
 		return nil, err
@@ -76,13 +97,22 @@ func (d *evalDispatch) call(ctx context.Context, name string, args json.RawMessa
 	if pre.blocked {
 		return nil, fmt.Errorf("%s blocked by hook: %s", name, pre.reason)
 	}
-	if pre.ask {
-		return nil, fmt.Errorf("%s requires approval; call it directly", name)
-	}
 	if tc.InputJSON != string(args) {
 		if err := d.checkTurn(tc); err != nil {
 			return nil, err
 		}
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	env := *d.env
+	env.PermissionMode = effectivePermMode(a.state, a.cfg)
+	if err := a.checkReadOnlyHTTP(d.mode, tc, &env); err != nil {
+		return nil, err
+	}
+	decision := a.toolPermission(ctx, tc, &env, pre, false)
+	if decision.required && (decision.forced || env.PermissionMode != config.PermModeBypass) {
+		return nil, fmt.Errorf("%s requires approval; call it directly", name)
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -108,7 +138,7 @@ func (d *evalDispatch) call(ctx context.Context, name string, args json.RawMessa
 	} else {
 		started := time.Now()
 		d.mu.Unlock()
-		text, err = d.invoke(ctx, tc, client, tool)
+		text, err = d.invoke(ctx, tc, client, tool, &env)
 		d.mu.Lock()
 		duration = time.Since(started)
 	}
@@ -144,18 +174,26 @@ func (d *evalDispatch) checkTurn(tc llm.ToolCall) error {
 	return nil
 }
 
-// Resolve the exact advertised pair, not just an arbitrary name with a
-// double underscore. A server may expose additional unlisted RPC methods.
+// This controls concurrency only. New session tools run exclusively by default.
+func evalParallelIO(name string) bool {
+	switch name {
+	case "read", "glob", "grep", "print_tree", "webfetch", "websearch", "http_request", "run_command", "ssh_run_command":
+		return true
+	}
+	return isMCPToolName(name)
+}
+
+// A server may expose additional unlisted RPC methods. Resolve only the
+// advertised pair, checking the live MCP switches again before dispatch.
 func (d *evalDispatch) resolve(name string) (*mcp.Client, string, error) {
 	a := d.agent
-	switch name {
-	case "read", "glob", "grep", "print_tree":
-		if t, ok := a.registry.Get(name); ok && t.Source == "" && !t.RequiresPermission {
-			return nil, name, nil
-		}
-	default:
-		server, tool, ok := strings.Cut(name, "__")
-		if ok && a.modeAllowsMCP(d.mode) && a.state.GetMCPToolFilter()(server, tool) {
+	if d.offered[name] {
+		server, tool, remote := strings.Cut(name, "__")
+		if !remote {
+			if _, ok := a.registry.Get(name); ok {
+				return nil, name, nil
+			}
+		} else if a.modeAllowsMCP(d.mode) && a.state.GetMCPToolFilter()(server, tool) {
 			for _, client := range a.state.GetMCPClients() {
 				if client.Name() != server {
 					continue
@@ -171,7 +209,7 @@ func (d *evalDispatch) resolve(name string) (*mcp.Client, string, error) {
 	return nil, "", fmt.Errorf("%q is unavailable in run_evals_tool", name)
 }
 
-func (d *evalDispatch) invoke(ctx context.Context, tc llm.ToolCall, client *mcp.Client, tool string) (string, error) {
+func (d *evalDispatch) invoke(ctx context.Context, tc llm.ToolCall, client *mcp.Client, tool string, env *tools.Env) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
@@ -191,12 +229,36 @@ func (d *evalDispatch) invoke(ctx context.Context, tc llm.ToolCall, client *mcp.
 		}
 		return result.Text, nil
 	}
-	env := *d.env
 	env.ToolCallID = tc.ID
+	env.RunEvals = nil
 	env.AttachImage = nil
 	env.ImageRefusal = nil
 	env.AttachResultDisplay = nil
 	env.RecordFileObservation = nil
 	env.EvalScript = true
-	return d.agent.registry.Execute(ctx, tool, tc.InputJSON, &env)
+	a := d.agent
+	if filesystemWriteTool(tool) {
+		env.RecordFileMutation = a.recordFileMutation
+	}
+	if tool == "question" {
+		a.runQuestionHooks(ctx, d.mode, tc)
+		a.publishExtensionEvent("question.asked", d.event(tc, "in_progress"))
+		answered := waitingFor(&pendingQuestions)
+		defer answered()
+	}
+	env.WorkspaceChanged, env.ConfigReloaded, env.ContextCompacted = false, false, false
+	text, err := a.registry.Execute(ctx, tool, tc.InputJSON, env)
+	if tool == "question" {
+		a.publishExtensionEvent("question.answered", map[string]any{"session_id": env.SessionID, "call_id": tc.ID, "answered": err == nil})
+	}
+	if env.WorkspaceChanged || env.ConfigReloaded {
+		d.changed = true
+		d.env.CWD = env.CWD
+		d.env.WorkspaceChanged = d.env.WorkspaceChanged || env.WorkspaceChanged
+		d.env.ConfigReloaded = d.env.ConfigReloaded || env.ConfigReloaded
+	}
+	if env.ContextCompacted {
+		d.env.ContextCompacted = true
+	}
+	return text, err
 }

@@ -1243,6 +1243,7 @@ func (a *Agent) spawnSubagentInMode(ctx context.Context, req tooling.SpawnReques
 		ID:                  childID,
 		ParentSessionID:     parentID,
 		Name:                def.Name,
+		Builtin:             def.Builtin,
 		CWD:                 childCWD,
 		Mode:                childMode,
 		PermissionMode:      childPerm,
