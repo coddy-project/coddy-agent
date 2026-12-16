@@ -187,9 +187,10 @@ Session ids are chosen per node and **do** collide, so nothing keyed on a bare i
 A node that is slow or gone becomes an entry in `warnings` beside the results rather than an
 error instead of them: one unreachable machine should not blank a fleet-wide list.
 
-**Search** covers the work and the machine. A term matching a node's name or address returns
-everything that node holds; otherwise the term is pushed down to each node, which matches it
-against the session title, the first user message, and the working directory.
+**Search**. The relay compares the whole query with each node's name and address. It requests
+the session list without a keyword filter from matching nodes and forwards **`q`** to the rest.
+Child relays repeat the check. Each node uses its own version of [History search](../surfaces/web-ui.md#session-list),
+so older nodes miss matches in later messages. Nodes send no message text to the relay for this search.
 
 ## Rings and routes
 

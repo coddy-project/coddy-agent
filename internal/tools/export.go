@@ -82,6 +82,9 @@ func NewRegistryForEnvironment(cfg *config.Config, environment platform.Environm
 	// Filing the session it runs in: a conversation the model renamed or
 	// tagged is one the operator can find again.
 	r.Register(SessionDescribeTool())
+	// Keep the offer stable across a web turn and its background wakes.
+	// Only an interactive turn with a search capability can execute it.
+	r.Register(SessionSearchTool())
 	// The session's goal is managed by its main agent, never by a child.
 	r.Register(SessionGoalTool(cfg))
 	// Coddy's own documentation, embedded in the binary: read-only, so
@@ -130,10 +133,11 @@ func modelSwitchOffered(cfg *config.Config) bool {
 	if cfg == nil {
 		return false
 	}
-	if len(cfg.Models) > 1 {
+	models := cfg.ChatModels()
+	if len(models) > 1 {
 		return true
 	}
-	return len(cfg.Models) == 1 && len(cfg.ReasoningChoicesFor(&cfg.Models[0])) > 0
+	return len(models) == 1 && len(cfg.ReasoningChoicesFor(&models[0])) > 0
 }
 
 // ResolvePath returns an absolute filesystem path resolved against cwd.

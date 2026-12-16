@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { newChatWorkspaceIsReady } from "./newChatWorkspace";
 
 describe("newChatWorkspaceIsReady", () => {
-  const pending = { path: "/srv/one", nonce: 1 };
+  const pending = { path: "/srv/one" };
 
   it("waits while a conversation is still current", () => {
     // Applying here would move the folder of the session being left, and the
@@ -17,6 +17,6 @@ describe("newChatWorkspaceIsReady", () => {
 
   it("has nothing to apply without a pick", () => {
     expect(newChatWorkspaceIsReady(null, "")).toBe(false);
-    expect(newChatWorkspaceIsReady({ path: "  ", nonce: 1 }, "")).toBe(false);
+    expect(newChatWorkspaceIsReady({ path: " " }, "")).toBe(false);
   });
 });

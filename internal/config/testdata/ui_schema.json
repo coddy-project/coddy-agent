@@ -262,7 +262,7 @@
     },
     "decisions": {
       "additionalProperties": false,
-      "description": "Ask the NeuralDeep decisions API whether a shell command is safe before the permission gate decides: a safe command runs without a prompt, an unsafe one is asked about in every mode, bypass included, and rejected where nobody can answer.",
+      "description": "Ask the selected decisions model whether a shell command is safe before the permission gate decides: a safe command runs without a prompt, an unsafe one is asked about in every mode, bypass included, and rejected where nobody can answer.",
       "properties": {
         "enable": {
           "description": "Check run_command and ssh_run_command calls you did not allow explicitly before the permission gate decides: a safe command runs without a prompt, an unsafe one is asked about in every mode, bypass included, and rejected where nobody can answer. The allowlist, a session grant of exactly that command, a hook's allow and commands you approved in a prompt are not checked.",
@@ -270,12 +270,7 @@
           "type": "boolean"
         },
         "model": {
-          "default": "frida-decisions",
-          "description": "frida-decisions: encoder pass, up to 512 tokens of command text, ~20 ms per request. clef-flash: up to 8192 tokens, ~150 ms.",
-          "enum": [
-            "frida-decisions",
-            "clef-flash"
-          ],
+          "description": "Choose a configured provider/model reference before enabling the check. No model is selected by default.",
           "title": "Decisions model",
           "type": "string"
         },
@@ -1242,6 +1237,49 @@
             "title": "Allow disabling reasoning",
             "type": "boolean"
           },
+          "decisions": {
+            "additionalProperties": false,
+            "description": "Manual decisions settings or cached discovery for this model. Omit the block to use automatic detection.",
+            "properties": {
+              "api": {
+                "description": "Use SystemOne or Decisions. Empty detects the protocol automatically.",
+                "enum": [
+                  "",
+                  "systemone",
+                  "decisions"
+                ],
+                "title": "Decisions API",
+                "type": "string"
+              },
+              "detected": {
+                "description": "Cached capability from model discovery, not a manual override.",
+                "readOnly": true,
+                "title": "Detected",
+                "type": "boolean"
+              },
+              "enable": {
+                "description": "Allow the command safety check to select this model. Explicit false disables decisions for this model.",
+                "title": "Enable decisions",
+                "type": "boolean"
+              },
+              "only": {
+                "description": "Hide this model from chat and utility roles, even when decisions are disabled.",
+                "title": "Decision-only",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "enable"
+            ],
+            "title": "Decisions",
+            "type": "object",
+            "x-coddy-property-order": [
+              "enable",
+              "api",
+              "only",
+              "detected"
+            ]
+          },
           "image_generation": {
             "description": "When true, the model may emit images natively through the provider's image generation tool, and the tool is included in every chat request sent with this model.",
             "title": "Image generation",
@@ -1382,7 +1420,8 @@
           "reasoning_default",
           "allow_reasoning_off",
           "toolset",
-          "responses"
+          "responses",
+          "decisions"
         ]
       },
       "title": "Logical models",
@@ -1621,7 +1660,7 @@
           },
           "usage_limits_panel": {
             "default": true,
-            "description": "Show the account usage of this NeuralDeep, Codex, Devin or OpenAI-compatible provider here, in the console footer and in /usage, reading its usage endpoint (GET {api_base}/limits for OpenAI-compatible rows). Off hides the panel and stops those reads for this row.",
+            "description": "Show account limits in Statistics, the context popover, the console footer and /usage. Applies to NeuralDeep, Codex, Devin, OpenCode Go and OpenAI-compatible providers (GET {api_base}/limits). Turn off to stop checking this provider.",
             "title": "Usage limits panel",
             "type": "boolean"
           },

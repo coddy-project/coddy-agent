@@ -293,8 +293,8 @@ func (c *extensionMessengerConversation) commandContext(ctx context.Context, req
 }
 
 func (c *extensionMessengerConversation) commandModel(ctx context.Context, request channel.CommandRequest) (channel.CommandResult, error) {
-	cfg := c.runtime.Mgr.Cfg()
-	if cfg == nil || len(cfg.Models) == 0 {
+	models := c.runtime.Mgr.Cfg().ChatModels()
+	if len(models) == 0 {
 		return channel.CommandResult{}, &extensions.HostCallError{Code: "unavailable", Message: c.reply("model_empty_text", "No models are configured.")}
 	}
 	id, err := c.sessionFor(request.Peer)
@@ -309,8 +309,8 @@ func (c *extensionMessengerConversation) commandModel(ctx context.Context, reque
 		}
 		return c.applyModel(ctx, id, cwd, value)
 	}
-	options := make([]channel.CommandOption, 0, len(cfg.Models))
-	for _, model := range cfg.Models {
+	options := make([]channel.CommandOption, 0, len(models))
+	for _, model := range models {
 		options = append(options, channel.CommandOption{ID: model.Model, Label: model.Model})
 	}
 	return channel.CommandResult{Kind: "options", Name: "model", Text: c.reply("model_choose_text", "Choose an LLM model"), Options: options, SessionID: id}, nil

@@ -1339,7 +1339,7 @@ func (s *State) ContextWindow(cfg *config.Config) (tokens int, source string) {
 // EffectiveModelID returns the model id used for LLM calls for this session.
 func (s *State) EffectiveModelID(cfg *config.Config) string {
 	// The running turn's own model wins while the configuration still knows it.
-	if turn := s.TurnSetting(SettingModel); turn != "" && cfg != nil && cfg.FindModelEntry(turn) != nil {
+	if turn := s.TurnSetting(SettingModel); turn != "" && cfg != nil && cfg.FindChatModel(turn) != nil {
 		return turn
 	}
 	s.mu.RLock()
@@ -1387,15 +1387,13 @@ func normalizeModelID(cfg *config.Config, id string) string {
 	if id == "" {
 		return ""
 	}
-	for i := range cfg.Models {
-		if cfg.Models[i].Model == id {
-			return id
-		}
+	if cfg.FindChatModel(id) != nil || len(cfg.Models) == 0 {
+		return id
 	}
-	if len(cfg.Models) > 0 {
-		return cfg.Models[0].Model
+	if models := cfg.ChatModels(); len(models) > 0 {
+		return models[0].Model
 	}
-	return id
+	return ""
 }
 
 // AddMessage appends a message to the conversation history. A row stored

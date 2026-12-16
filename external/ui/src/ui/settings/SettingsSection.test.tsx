@@ -936,6 +936,17 @@ test("NeuralDeep Sign In opens the hub and completes device authorization", asyn
   const fetchMock = vi.fn(
     async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
+      if (url.endsWith("/models")) {
+        return Response.json({
+          ok: true,
+          models: approved
+            ? ["frida-decisions", "clef-flash"].map((id) => ({
+                id,
+                decisions: { api: "systemone", only: true, enable: true },
+              }))
+            : [],
+        });
+      }
       if (init?.method === "POST") {
         return {
           ok: true,
@@ -986,6 +997,11 @@ test("NeuralDeep Sign In opens the hub and completes device authorization", asyn
       { timeout: 2000 },
     ),
   ).toBeInTheDocument();
+  for (const id of ["frida-decisions", "clef-flash"]) {
+    expect(
+      await screen.findByTestId(`provider-model-${id}`),
+    ).toBeInTheDocument();
+  }
 });
 
 test("NeuralDeep Sign In carries the endpoint picked in the form", async () => {
@@ -2040,7 +2056,7 @@ test("the usage panel switch shows only for a provider type with a usage source"
             type: {
               type: "string",
               title: "Provider type",
-              enum: ["anthropic", "codex"],
+              enum: ["anthropic", "codex", "opencode"],
             },
             usage_limits_panel: {
               type: "boolean",
@@ -2053,9 +2069,9 @@ test("the usage panel switch shows only for a provider type with a usage source"
       },
     },
   };
-  function TypedHarness(props: { type: string }) {
+  function TypedHarness(props: { type: string; base?: string }) {
     const [doc, setDoc] = React.useState<Record<string, unknown>>({
-      providers: [{ name: "p", type: props.type }],
+      providers: [{ name: "p", type: props.type, api_base: props.base }],
     });
     return (
       <SettingsSection
@@ -2073,6 +2089,22 @@ test("the usage panel switch shows only for a provider type with a usage source"
     screen.queryByRole("switch", { name: "Usage limits panel" }),
   ).toBeNull();
   unmount();
+
+  const consoleRow = render(
+    <TypedHarness type="opencode" base="https://opencode.ai/inference/v1/" />,
+  );
+  fireEvent.click(screen.getByTestId("settings-master-item-0"));
+  expect(
+    screen.queryByRole("switch", { name: "Usage limits panel" }),
+  ).toBeNull();
+  consoleRow.unmount();
+
+  const goRow = render(<TypedHarness type="opencode" />);
+  fireEvent.click(screen.getByTestId("settings-master-item-0"));
+  expect(
+    screen.getByRole("switch", { name: "Usage limits panel" }),
+  ).toBeTruthy();
+  goRow.unmount();
 
   render(<TypedHarness type="codex" />);
   fireEvent.click(screen.getByTestId("settings-master-item-0"));
@@ -2228,7 +2260,15 @@ test("a model added from the provider list carries the catalog's window, max_tok
               context_window: 200000,
               max_tokens: 40000,
               multimodal: true,
+              image_output: true,
             },
+          },
+          {
+            id: "hybrid",
+            multimodal: false,
+            image_output: true,
+            decisions: { enable: true, api: "systemone" },
+            catalog: { multimodal: true, image_output: false },
           },
         ],
       }),
@@ -2251,6 +2291,8 @@ test("a model added from the provider list carries the catalog's window, max_tok
             },
             max_tokens: { type: "integer", title: "Max tokens" },
             multimodal: { type: "boolean", title: "Multimodal" },
+            image_generation: { type: "boolean", title: "Image generation" },
+            decisions: { type: "object" },
             reasoning_levels: {
               type: "array",
               title: "Reasoning levels",
@@ -2262,6 +2304,8 @@ test("a model added from the provider list carries the catalog's window, max_tok
             "max_context_tokens",
             "max_tokens",
             "multimodal",
+            "image_generation",
+            "decisions",
             "reasoning_levels",
           ],
         },
@@ -2271,7 +2315,9 @@ test("a model added from the provider list carries the catalog's window, max_tok
   let latest: Record<string, unknown> = {};
   function Seeded() {
     const [doc, setDoc] = React.useState<Record<string, unknown>>({
-      providers: [{ name: "demo", type: "openai" }],
+      providers: [
+        { name: "demo", type: "openai", api_base: "http://localhost:8000/v1" },
+      ],
       models: [],
     });
     return (
@@ -2297,8 +2343,18 @@ test("a model added from the provider list carries the catalog's window, max_tok
       max_context_tokens: 200000,
       max_tokens: 40000,
       multimodal: true,
+      image_generation: true,
     },
   ]);
+  fireEvent.click(await screen.findByTestId("provider-model-toggle-hybrid"));
+  expect(latest.models).toContainEqual({
+    model: "demo/hybrid",
+    max_context_tokens: 0,
+    max_tokens: 0,
+    multimodal: false,
+    image_generation: true,
+    decisions: { enable: true, api: "systemone", detected: true },
+  });
 });
 
 // The provider form is three blocks: Provider settings, Advanced settings

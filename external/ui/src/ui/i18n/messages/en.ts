@@ -218,6 +218,7 @@ export const messagesEn: Record<string, string> = {
     "This provider does not expose account limits to Coddy.",
   "stats.limitsUnauthorized": "Sign in to this provider to read its limits.",
   "stats.unlimited": "No volume quota",
+  "stats.limitExhausted": "Limit reached",
   "stats.limitPercent": "{percent}% used",
   "stats.limitUsed": "Used",
   "stats.limitTotal": "Limit",
@@ -732,9 +733,30 @@ export const messagesEn: Record<string, string> = {
   "settings.group.memory.runs": "Runs",
   "settings.group.memory.limits": "Limits",
   "settings.group.memory.instructions": "Instructions",
+  "settings.decisions.group": "Decisions API",
+  "settings.decisions.capability": "Supports decisions",
+  "settings.decisions.capabilityDesc":
+    "Use this model to check shell commands.",
+  "settings.decisions.select": "Choose a model",
+  "settings.decisions.empty": "Add a decision model in Logical models",
+  "settings.modelIcons.text": "Text output",
+  "settings.modelIcons.imageInput": "Reads images",
+  "settings.modelIcons.imageOutput": "Generates images",
+  "settings.modelIcons.imageBoth": "Reads and generates images",
+  "settings.modelIcons.decisions": "Supports decisions",
+  "settings.modelIcons.decisionsOnly": "Decisions only",
+  "settings.decisions.protocol": "Decisions protocol",
+  "settings.decisions.protocol.auto": "Automatic",
+  "settings.decisions.protocol.systemone": "System One",
+  "settings.decisions.protocol.decisions": "OpenAI Decisions",
+  "settings.decisions.only": "Decisions only",
+  "settings.decisions.unconfirmedModel":
+    "This model is configured for command safety. Its decisions support has not been detected.",
+  "settings.decisions.invalidModel":
+    "This model is missing or does not support decisions. Select another model to repair the reference.",
   "settings.group.decisions.verdict": "Model and threshold",
   "settings.group.decisions.verdictDesc":
-    "The decisions model is asked about every shell command, local or over SSH, that you did not allow explicitly, and the command counts as unsafe once the probability of the unsafe option reaches the threshold. A command longer than the model reads counts as unsafe too: frida-decisions reads 512 tokens, clef-flash 8192. The check needs a NeuralDeep credential on the neuraldeep provider row.",
+    "Coddy asks for approval if the unsafe score reaches the threshold or the model cannot judge the entire command.",
   "settings.group.scheduler.jobs": "Jobs",
   "settings.group.logger.main": "Logger settings",
   "settings.group.sessions.storage": "Storage",
@@ -877,7 +899,7 @@ export const messagesEn: Record<string, string> = {
     "Optional bound on each LLM HTTP request to this provider, including the streamed body read. 0 (the default) sets no client timeout.",
   "settings.schema.providers.usage_limits_panel.label": "Usage limits panel",
   "settings.schema.providers.usage_limits_panel.desc":
-    "Show the account usage of this NeuralDeep, Codex, Devin or OpenAI-compatible provider here, in the console footer and in /usage, reading its usage endpoint (GET {api_base}/limits for OpenAI-compatible rows). Off hides the panel and stops those reads for this row.",
+    "Show account limits in Statistics, the context popover, the console footer and /usage. Applies to NeuralDeep, Codex, Devin, OpenCode Go and OpenAI-compatible providers (GET {api_base}/limits). Turn off to stop checking this provider.",
 
   "settings.schema.providers.acp.label": "ACP agent",
   "settings.schema.providers.acp.desc":
@@ -1225,7 +1247,7 @@ export const messagesEn: Record<string, string> = {
     "Ask the NeuralDeep decisions API whether a shell command, local or over SSH, is safe before the permission gate decides. A safe command runs without a prompt; an unsafe one is asked about in every mode, bypass included, and rejected where nobody can answer, the rejection landing in the chat as the command's result. The command allowlist, a session grant of exactly that command, a hook's allow and commands you approved in a prompt are not checked.",
   "settings.schema.decisions.model.label": "Decisions model",
   "settings.schema.decisions.model.desc":
-    "frida-decisions: encoder pass, up to 512 tokens of command text, ~20 ms per request, 1 quota unit. clef-flash: up to 8192 tokens, ~150 ms, 4 quota units.",
+    "Select a logical model with decisions support, or use one of the built-in NeuralDeep choices.",
   "settings.schema.decisions.threshold.label": "Unsafe threshold",
   "settings.schema.decisions.threshold.desc":
     "The probability of the unsafe option at or above which a command counts as unsafe. 0 uses the default (0.5); lower is stricter, higher lets borderline commands through.",
@@ -1549,6 +1571,8 @@ export const messagesEn: Record<string, string> = {
   "onboarding.proxy": "Proxy URL",
   "onboarding.proxyHint":
     "Model discovery, sign-in and chat requests use this route.",
+  "onboarding.noChatModels":
+    "No chat models are available. Choose a different provider.",
   "onboarding.validationFailed": "The configuration is invalid.",
   "onboarding.saveFailed": "Could not save the configuration ({status}).",
   "onboarding.saveFailedGeneric": "Could not save the configuration.",
@@ -1978,8 +2002,10 @@ export const messagesEn: Record<string, string> = {
 
   "sessions.history": "History",
   "sessions.closeHistory": "Close history",
-  "sessions.searchPlaceholder": "Search by title or first message",
-  "sessions.searchAriaLabel": "Search history by title or first user message",
+  "sessions.searchPlaceholder": "Titles, tags, folders, messages",
+  "sessions.searchAriaLabel":
+    "Search chat history by keywords in titles, tags, workspace paths, or any user or assistant message",
+  "sessions.focusSearch": "Focus history search",
   "sessions.clearSearch": "Clear search",
   "sessions.empty": "No history yet",
   "sessions.permissionRequired": "Permission required",
@@ -2082,7 +2108,6 @@ export const messagesEn: Record<string, string> = {
   "sessions.group.month": "Previous 30 days",
   "sessions.group.older": "Older",
   "sessions.group.undated": "No date",
-  "sessions.group.noWorkspace": "No workspace",
   "sessions.group.untagged": "No tags",
   "sessions.group.collapse": "Collapse {group}",
   "sessions.group.expand": "Expand {group}",
@@ -2324,6 +2349,7 @@ export const messagesEn: Record<string, string> = {
   "usage.bannerLimitReached": "Usage limit reached",
   "usage.bannerLimitReachedResets": "Usage limit reached · Resets {time}",
   "usage.bannerDismiss": "Dismiss",
+  "usage.window.month": "month",
   "usage.window.week": "week",
   "usage.window.day": "day",
   "usage.bannerRateLimited": "Rate limited · retry in {retry}",
@@ -3261,7 +3287,9 @@ export const messagesEn: Record<string, string> = {
   "swarm.state.dialsOut": "dials out",
   "swarm.state.offline": "offline",
   "swarm.state.noRoute": "no route",
-  "swarm.search.placeholder": "Search by task, folder, node or address",
+  "swarm.search.placeholder": "Search chats, messages, nodes",
+  "swarm.search.ariaLabel":
+    "Search titles, tags, workspace paths, any user or assistant message, node names, or node addresses",
   "swarm.results.label": "Search results",
   "swarm.results.nodes": "Nodes",
   "swarm.results.sessions": "Sessions",

@@ -1,8 +1,27 @@
 import {
+  DecisionsModelField,
+  DecisionsModelPicker,
+} from "./DecisionsModelField";
+import {
+  decisionsCapability,
+  decisionProvider,
+  isDecisionOnly,
+  modelDecisions,
+  supportsDecisions,
+  useDecisionsListings,
+} from "./decisionsModels";
+import {
   AuthenticationSection,
   AUTHENTICATION_FIELD_TEXTS,
 } from "./AuthenticationSection";
-import { Component, lazy, Suspense, useRef, type ReactNode } from "react";
+import {
+  Component,
+  lazy,
+  Suspense,
+  useReducer,
+  useRef,
+  type ReactNode,
+} from "react";
 import { AppearanceThemePicker } from "../theme/AppearanceModal";
 import {
   applyModelsChange,
@@ -30,7 +49,11 @@ import { MarkdownLineEditor } from "../markdown/MarkdownLineEditor";
 import { ModelField } from "./ModelField";
 import { ModelPicker } from "./ModelPicker";
 import { ProviderModelList } from "./ProviderModelList";
-import type { FetchedModel, ProviderRow } from "./useProviderModels";
+import {
+  modelConfigFromListing,
+  type FetchedModel,
+  type ProviderRow,
+} from "./useProviderModels";
 import { ProxySettingField } from "./ProxySettingField";
 import { ReasoningLevelsField } from "./ReasoningLevelsField";
 import {
@@ -47,7 +70,6 @@ import { ExtensionSectionBody } from "../extensions/ExtensionSections";
 import { schemaFieldDesc, schemaFieldLabel } from "./schemaI18n";
 import { SettingsArraySection } from "./SettingsArraySection";
 import { SpecialRows } from "./SettingsSpecialRows";
-import { SessionsManager } from "../sessions/SessionsManager";
 import { SKILLS_HAND_DRAWN_FIELD, SkillsSection } from "./SkillsSection";
 import { SubagentsSection } from "./SubagentsSection";
 import {
@@ -59,10 +81,10 @@ import {
 import { useT } from "../i18n/I18nProvider";
 import { translate } from "../i18n/i18n";
 
-// The System tab is the one page of the SPA loaded on demand by React.lazy: its
-// charts and the formatting of the status document are a chunk of their own
-// (vite.config.ts names it SystemSection-<hash>.js), so app.js carries only the
-// store, the badge and the strings.
+// Keep the table, charts and statistics out of the initial chat bundle.
+const SessionsManager = lazy(async () => ({
+  default: (await import("../sessions/SessionsManager")).SessionsManager,
+}));
 const SystemSection = lazy(() => import("./SystemSection"));
 const StatisticsSettings = lazy(
   () => import("../statistics/StatisticsSettings"),
@@ -105,6 +127,7 @@ const USAGE_PANEL_PROVIDER_TYPES = new Set([
   "neuraldeep",
   "codex",
   "devin",
+  "opencode",
   "openai",
 ]);
 
@@ -138,6 +161,15 @@ function seedLogicalModel(
       : {};
   delete row.reasoning_levels;
   delete row.kimi_metadata;
+  delete row.decisions;
+  const flags = modelConfigFromListing(listing);
+  if (flags.decisions && itemSchema?.properties?.decisions)
+    row.decisions = flags.decisions;
+  if (
+    flags.image_generation !== undefined &&
+    itemSchema?.properties?.image_generation
+  )
+    row.image_generation = flags.image_generation;
   row.model = id;
   if (kimiMetadata && itemSchema?.properties?.kimi_metadata) {
     row.kimi_metadata = kimiMetadata;
@@ -218,6 +250,7 @@ function rowProxy(row: Record<string, unknown> | undefined) {
 
 function neuralDeepAPIBaseOverride(
   ctx: FieldOverrideContext,
+  onSignedIn: () => void,
   texts: OverrideTexts,
 ) {
   const providerName = rowText(ctx.parentObj, "name");
@@ -234,6 +267,7 @@ function neuralDeepAPIBaseOverride(
         testid="neuraldeep-api-base"
       />
       <NeuralDeepAuthField
+        onSignedIn={onSignedIn}
         providerName={providerName}
         hasExplicitKey={hasExplicitKey}
         apiBase={apiBase}
@@ -365,7 +399,10 @@ export function overrideTexts(
     }
     if (
       path === "usage_limits_panel" &&
-      !USAGE_PANEL_PROVIDER_TYPES.has(providerType)
+      (!USAGE_PANEL_PROVIDER_TYPES.has(providerType) ||
+        (providerType === "opencode" &&
+          matchOpenCodeAPIBase(parent?.api_base) ===
+            OPENCODE_API_BASE_OPTIONS[1].value))
     ) {
       return false;
     }
@@ -428,6 +465,16 @@ export function overrideTexts(
     return null;
   }
   if (domain === "models") {
+    if (path === "decisions") {
+      return supportsDecisions(decisionProvider(doc, parent?.model))
+        ? {
+            primary: translate(SETTINGS_TEXTS.decisionsCapability.label),
+            primaryDesc: translate(SETTINGS_TEXTS.decisionsCapability.desc),
+            second: translate(SETTINGS_TEXTS.decisionsProtocol.label),
+            third: translate(SETTINGS_TEXTS.decisionsOnly.label),
+          }
+        : false;
+    }
     if (path === "kimi_metadata") {
       return modelProviderType(rowText(parent, "model"), doc) === "kimi"
         ? null
@@ -503,7 +550,10 @@ function browserFieldOverride(row: Record<string, unknown>): FieldOverride {
   };
 }
 
-function providerFieldOverride(ctx: FieldOverrideContext) {
+function providerFieldOverride(
+  ctx: FieldOverrideContext,
+  onSignedIn: () => void,
+) {
   const box = boxFor("providers", ctx);
   if (box === false || box === null) {
     return box;
@@ -642,7 +692,7 @@ function providerFieldOverride(ctx: FieldOverrideContext) {
       </>
     );
   }
-  return neuralDeepAPIBaseOverride(ctx, box);
+  return neuralDeepAPIBaseOverride(ctx, onSignedIn, box);
 }
 
 /**
@@ -783,16 +833,32 @@ function BuiltinSettingsSection(props: {
     onSessionTagsChanged,
   } = props;
   const { t } = useT();
+  const [loginRevision, refreshSignedInModels] = useReducer(
+    (revision: number) => revision + 1,
+    0,
+  );
   const fallbackModelCascade = useRef(createModelCascadeState()).current;
   const modelCascade = props.modelCascade ?? fallbackModelCascade;
   const props_ = schema.properties ?? {};
 
+  useDecisionsListings();
   const providerRows = asArray(doc.providers).map(asObject) as ProviderRow[];
   // The provider row the model id points at, as it stands in the (unsaved)
   // form: its type decides the Codex reasoning remap server-side, so it must
   // come from the document being edited rather than from the config on disk.
   const providerTypeFor = (modelId: string) => modelProviderType(modelId, doc);
   const modelIds = stringList(doc.models, "model");
+  const logicalModels = asArray(doc.models).map(asObject);
+  const decisionRef = asObject(doc.decisions).model;
+  const chatModelIds = stringList(
+    logicalModels.filter((row) => {
+      const capability = modelDecisions(doc, row);
+      return capability
+        ? !isDecisionOnly(capability)
+        : row.model !== decisionRef;
+    }),
+    "model",
+  );
   const toolsetNames = stringList(doc.toolsets, "name");
 
   const setKey = (key: string, value: unknown) =>
@@ -858,11 +924,15 @@ function BuiltinSettingsSection(props: {
           doc={doc}
           nodes={{
             manage: (
-              <SessionsManager
-                {...(activeSessionId ? { activeSessionId } : {})}
-                {...(onSessionsDeleted ? { onSessionsDeleted } : {})}
-                {...(onSessionTagsChanged ? { onSessionTagsChanged } : {})}
-              />
+              <ChunkBoundary>
+                <Suspense fallback={<SystemPending />}>
+                  <SessionsManager
+                    {...(activeSessionId ? { activeSessionId } : {})}
+                    {...(onSessionsDeleted ? { onSessionsDeleted } : {})}
+                    {...(onSessionTagsChanged ? { onSessionTagsChanged } : {})}
+                  />
+                </Suspense>
+              </ChunkBoundary>
             ),
           }}
         />
@@ -1002,6 +1072,23 @@ function BuiltinSettingsSection(props: {
                 </div>
               );
             }
+            if (ctx.path === "decisions") {
+              const box = boxFor(key, ctx, doc);
+              if (!box) return box;
+              const row = ctx.parentObj ?? {};
+              const saved = decisionsCapability(ctx.value);
+              return (
+                <DecisionsModelField
+                  value={saved?.detected ? undefined : saved}
+                  inferred={modelDecisions(doc, {
+                    ...row,
+                    decisions: saved?.detected ? saved : undefined,
+                  })}
+                  onChange={ctx.onChange}
+                  texts={box}
+                />
+              );
+            }
             if (ctx.path === "kimi_metadata") {
               const box = boxFor(key, ctx, doc);
               return box === false ? false : null;
@@ -1090,7 +1177,7 @@ function BuiltinSettingsSection(props: {
             return null;
           }
         : key === "providers"
-          ? providerFieldOverride
+          ? (ctx) => providerFieldOverride(ctx, refreshSignedInModels)
           : undefined;
     // Renaming a logical model id must follow through to every model selector,
     // or the saved config becomes invalid ("not found in models list").
@@ -1139,6 +1226,7 @@ function BuiltinSettingsSection(props: {
           key === "providers"
             ? (item) => (
                 <ProviderModelList
+                  key={loginRevision}
                   provider={item}
                   doc={doc}
                   rowName={String(item.name ?? "").trim()}
@@ -1237,6 +1325,28 @@ function BuiltinSettingsSection(props: {
       </p>
     );
   }
+  const decisionsOverride: FieldOverride = (ctx) => {
+    if (ctx.path !== "model") return null;
+    const value = String(ctx.value ?? "").trim();
+    const selected = logicalModels.find((row) => row.model === value);
+    const unresolved =
+      !!selected &&
+      supportsDecisions(decisionProvider(doc, value)) &&
+      !modelDecisions(doc, selected);
+    return (
+      <DecisionsModelPicker
+        value={value}
+        onChange={ctx.onChange}
+        models={stringList(
+          logicalModels.filter((row) => modelDecisions(doc, row)?.enable),
+          "model",
+        )}
+        unresolved={unresolved}
+        label={schemaFieldLabel(key, "model", ctx.schema.title, "model")}
+        description={schemaFieldDesc(key, "model", ctx.schema.description)}
+      />
+    );
+  };
   const override: FieldOverride | undefined =
     key === "gateways"
       ? gatewaysFieldOverride
@@ -1282,7 +1392,7 @@ function BuiltinSettingsSection(props: {
                       : String(ctx.value)
                   }
                   onChange={(v) => ctx.onChange(v)}
-                  models={modelIds}
+                  models={chatModelIds}
                   label={
                     schemaFieldLabel(key, "model", ctx.schema.title, "model") ||
                     t("settings.field.defaultModelFallback")
@@ -1300,7 +1410,7 @@ function BuiltinSettingsSection(props: {
       schema={sub}
       value={asObject(doc[key])}
       onChange={(v) => setKey(key, v)}
-      fieldOverride={override}
+      fieldOverride={key === "decisions" ? decisionsOverride : override}
       i18nDomain={section.id}
       groups={objectSectionGroups(key)}
     />

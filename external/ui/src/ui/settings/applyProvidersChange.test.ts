@@ -986,3 +986,32 @@ test("logical model rename updates metadata matching the previous visible id", (
   ]);
   expect(next.agent).toEqual({ model: "other/c" });
 });
+
+test("decisions follows renames but does not fall back silently on removal", () => {
+  const doc = {
+    ...documentWithReferences(),
+    decisions: { model: "custom/deepseek/v4", threshold: 0.8 },
+  };
+  const modelRename = applyModelsChange(doc, [
+    { model: "custom/judge" },
+    { model: "other/qwen" },
+  ]);
+  expect(modelRename.decisions).toEqual({
+    model: "custom/judge",
+    threshold: 0.8,
+  });
+  const providerRename = applyProvidersChange(doc, [
+    { name: "new", type: "openai" },
+    providers[1],
+  ]);
+  expect(providerRename.decisions).toEqual({
+    model: "new/deepseek/v4",
+    threshold: 0.8,
+  });
+  expect(applyProvidersChange(doc, [providers[1]]).decisions).toEqual(
+    doc.decisions,
+  );
+  expect(applyModelsChange(doc, [{ model: "other/qwen" }]).decisions).toEqual(
+    doc.decisions,
+  );
+});

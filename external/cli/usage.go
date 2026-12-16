@@ -101,6 +101,8 @@ func usageBrand(u *acp.ProviderUsageUpdate) string {
 			return "Codex"
 		case "devin":
 			return "Devin"
+		case "opencode":
+			return "OpenCode Go"
 		}
 	}
 	if u != nil && u.Provider != "" {
@@ -343,7 +345,7 @@ func usageFooterSegments(u *acp.ProviderUsageUpdate, modelID string, now time.Ti
 		return []usageSegment{{text: provider + ": key rejected, /login " + provider, role: roleWarning}}
 	}
 	// A missing ProviderType is the legacy NeuralDeep shape; only the
-	// subscription sources (Codex, Devin) get the new presentation.
+	// subscription sources get the new presentation.
 	neuraldeep := u.ProviderType == "" || strings.EqualFold(u.ProviderType, "neuraldeep")
 	if u.Error != "" && len(u.Windows) == 0 && u.Wallet == nil && !u.Blocked {
 		// NeuralDeep keeps the footer silent on a failed first read; the

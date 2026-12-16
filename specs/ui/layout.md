@@ -111,7 +111,7 @@ A phone gives the shell 360 to 430 CSS px. Everything below lives in one **`@med
   not a band across the list, and it is **`flex: 1 1 auto`**: all of the row up to the **`+`** folds it,
   because a finger aims at a row and not at a word. **12.5px**, weight **600**, muted until hover, and in the **case the name already has** -
   upper-casing a folder path is a small lie. The label is translated for a fixed bucket (dates,
-  *No workspace*, *No tags*) and is the operator's own text for a folder name or a tag.
+  *No tags*) and is the operator's own text for a folder name or a tag.
 - **The end of the bar is the `+`** (**`.session-group-new`**), an **18px** icon in a **34x32px** box whose
   centre stands in the **same column as the rows' own ⋮**. It is **visible at
   rest**, not revealed on hover: a way to start work in this folder is worth a glance, not a hunt with
@@ -124,11 +124,9 @@ A phone gives the shell 360 to 430 CSS px. Everything below lives in one **`@med
   to keep the tail moves the leading slash to the other side, and a path that reads as ending in
   **`/`** is a worse lie than a truncated one. **`SessionGroup.subLabel`** carries it, set by
   **`groupSessions`** only for the names that repeat.
-- **Buckets** that hold nothing are not drawn. Collapse state lives in the drawer, keyed by group, so a
-  heading that comes and goes with a search keeps its state while it is on screen.
-- **A folder heading carries a `+`** (**`.session-group-new`**) that starts a new chat in that workspace. Only a heading that *stands for a
-  folder* has one - a date bucket is not a place to put a session - which is why **`SessionGroup`**
-  carries **`workspacePath`** (the full path) next to the name it shows.
+- **Empty groups** disappear. Older rows without a folder appear without a heading. The drawer remembers which groups the user collapsed by group key.
+- **The folder `+`** (**`.session-group-new`**) resumes the latest new-chat draft for that full path or opens a blank chat. Other grouping modes omit the path and the button.
+- **Drafts** keep text and files together across switches. The browser stores new-chat text and paths by environment. Only this tab holds the files and the unsent replies keyed by session id. Opening History alone does not switch drafts.
 - **The pinned group** (**`.session-group.is-pinned`**) leads every mode, headed *Pinned* and closed by a
   hairline: the pins are one list kept by hand, and the groups below are the ones the machine made.
   **`groupSessions`** lifts the pinned rows out first, so a pin is held **once** - a conversation at the
@@ -307,7 +305,9 @@ Every item of the rail but **Sign out** and the environment (which opens a menu,
 
 Tests: **`nav/railEscape.test.tsx`** (the stacking order, the claim, a held, modified or composing key, the steps and whose they are, the chat under a screen), **`App.railEscape.test.tsx`** (every screen of the table through the real app, the scheduler's and Settings' steps, the search, a row menu of History, the backdrop and the relay's home), **`components/useEscapeCloses.test.tsx`** (the claim, a screen under the layer, a layer in a hidden pane, **`PanePortal`**), **`Settings.test.tsx`** (**`describe("settings search")`**: Escape's steps, Telegram's Back, each layer of a hidden tab), and in their own tests the claims of **`Combobox`**, **`FieldHint`**, **`NavRail`**, **`ContextBreakdownPopover`**, **`ChatHeader`**, **`QuestionPromptSection`**, **`SkillsSection`**, the composer's menus (**`ComposerModelMenu.test.tsx`**), **`EnvironmentSwitcher`**, **`WorkspaceChips`** and the folder browser, each against a screen that listens from before it opened where a screen can be under it (**`nav/railEscape.fakes.tsx`**). Scenarios: **`features/web_ui_rail_escape.feature`**.
 
-Sessions search uses **`GET /coddy/sessions?q=...`** (**title or first persisted user message substring only**); list uses infinite scroll toward older pages.
+In the open History drawer, `/` focuses search outside editable controls. The empty, unfocused field shows a `/` button inside its right edge. With text, an inline × clears the field and returns focus to it. Neither button appears in an empty focused field.
+
+Sessions search uses **`GET /coddy/sessions?q=...`**. Whitespace-separated, case-insensitive substring terms must all match somewhere in the same session id, title, cwd or tags, or in any saved user or assistant text. Tool and system messages, reasoning and attachment bodies do not participate. Archived sessions remain excluded unless the archive filter selects them. The list uses infinite scroll toward older pages.
 
 Desktop navigation wider than Full HD optionally shows labels on the expanded rail (**cookie** remembers preference).
 

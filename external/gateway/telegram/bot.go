@@ -557,7 +557,7 @@ func (b *Bot) processTurn(ctx context.Context, bot *tgbotapi.BotAPI, msg *tgbota
 	// reach this) - when an admin typed it, since the remembered model is
 	// what every fresh chat of the bot starts on.
 	if line, err := session.ParseSettingsCommands(text); err == nil && line.Session.Model != nil && b.cfg.IsAdmin(userID) {
-		if id := strings.TrimSpace(*line.Session.Model); b.runner.Cfg().FindModelEntry(id) != nil {
+		if id := strings.TrimSpace(*line.Session.Model); b.runner.Cfg().FindChatModel(id) != nil {
 			b.store.SetLastModel(id)
 		}
 	}

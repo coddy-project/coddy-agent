@@ -1,6 +1,10 @@
 package config
 
-import "testing"
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+)
 
 func TestDecisionsDefaults(t *testing.T) {
 	cfg, err := parseValidateYAMLBytes("", Paths{})
@@ -10,8 +14,8 @@ func TestDecisionsDefaults(t *testing.T) {
 	if cfg.Decisions.Enabled {
 		t.Fatal("decisions must be disabled by default")
 	}
-	if got := cfg.Decisions.Model; got != DecisionsModelFRIDA {
-		t.Fatalf("default model = %q, want %q", got, DecisionsModelFRIDA)
+	if got := cfg.Decisions.Model; got != "" {
+		t.Fatalf("default model = %q, want no selection", got)
 	}
 }
 
@@ -33,13 +37,41 @@ decisions:
 	}
 }
 
-func TestDecisionsModelBlankFallsBackToDefault(t *testing.T) {
-	cfg, err := parseValidateYAMLBytes("decisions:\n  enable: true\n  model: \"\"\n", Paths{})
-	if err != nil {
-		t.Fatal(err)
+func TestDecisionsEnabledRequiresExplicitModel(t *testing.T) {
+	for _, modelField := range []string{"", "  model: \"\"\n", "  model: \" \"\n"} {
+		_, err := parseValidateYAMLBytes("decisions:\n  enable: true\n"+modelField, Paths{})
+		if err == nil || !strings.Contains(err.Error(), "model is required") {
+			t.Errorf("enable: true with %q: error = %v, want model required", modelField, err)
+		}
 	}
-	if got := cfg.Decisions.Model; got != DecisionsModelFRIDA {
-		t.Fatalf("model = %q, want %q", got, DecisionsModelFRIDA)
+}
+
+func TestDecisionsSelectionJSONRoundTrip(t *testing.T) {
+	for _, tc := range []struct {
+		name, yaml string
+		want       DecisionsConfig
+	}{
+		{"disabled", "decisions: {enable: false, model: ' '}\n", DecisionsConfig{}},
+		{"legacy", "decisions: {enable: true, model: frida-decisions}\n", DecisionsConfig{Enabled: true, Model: DecisionsModelFRIDA}},
+		{"qualified", "decisions: {enable: true, model: hosted/clef-flash}\n", DecisionsConfig{Enabled: true, Model: "hosted/clef-flash"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg, err := parseValidateYAMLBytes(decisionModelsYAML+tc.yaml, Paths{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw, err := json.Marshal(ConfigToJSONDTO(cfg))
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := ParseAndValidateConfigJSON(raw, Paths{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.Decisions != tc.want {
+				t.Errorf("round-trip decisions = %+v, want %+v", got.Decisions, tc.want)
+			}
+		})
 	}
 }
 
@@ -54,9 +86,9 @@ func TestDecisionsRejectsUnknownModel(t *testing.T) {
 	}
 }
 
-func TestDecisionsValidateAcceptsServedModels(t *testing.T) {
+func TestDecisionsValidateAcceptsExplicitLegacyModels(t *testing.T) {
 	for _, m := range DecisionsModels {
-		d := DecisionsConfig{Model: m}
+		d := DecisionsConfig{Enabled: true, Model: m}
 		if err := d.Validate(); err != nil {
 			t.Fatalf("model %q: %v", m, err)
 		}

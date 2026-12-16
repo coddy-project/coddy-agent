@@ -118,6 +118,7 @@ The composer is a plain `textarea`; keys not listed here keep their browser mean
 | Escape | folder browser (Open folder…) | close the new-folder dialog, clear and collapse the filter, then close the browser. Each press takes one step, skipping the closed dialog or collapsed filter. Escape has no effect while the creation request is pending |
 | / | folder browser (Open folder…) open, new-folder dialog closed, cursor not in a text field | show and focus the folder filter ([Filtering folders](../surfaces/web-ui.md#per-session-workspace-folder--branch--worktree)) |
 | Escape | Skills install search in Settings, with a query typed | clear it and take the marketplace results away; the next Escape is the drawer's |
+| / | History open, outside a text field or select | focus the History search field |
 | / | Settings, outside a text field or a select | put the cursor in the settings search and show its results; on a narrow screen with a section open, go back to the tiles first; a `/` badge in the empty field shows the key while the field is not focused, on every width, and a touch-only device has none ([Web UI](../surfaces/web-ui.md#settings-search)) |
 | ArrowUp / ArrowDown, Enter | settings search with results | move the highlighted result, open it |
 | Escape | settings search | with results showing, clear the query; in the field with them hidden, clear the query; the next Escape belongs to the drawer |

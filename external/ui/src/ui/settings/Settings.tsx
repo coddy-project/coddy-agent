@@ -9,6 +9,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { type JsonSchema } from "./SchemaForm";
+import { withoutDecisionsMetadata } from "./decisionsModels";
 import { createModelCascadeState } from "./applyModelsChange";
 import {
   deriveSettingsSections,
@@ -766,7 +767,7 @@ export function Settings(props: {
     // The green of an earlier save says nothing about this one.
     clearSaved();
     try {
-      const body = JSON.stringify(sent);
+      const body = JSON.stringify(withoutDecisionsMetadata(sent));
       const v = await fetch("/coddy/config/validate", {
         method: "POST",
         headers: { "Content-Type": "application/json" },

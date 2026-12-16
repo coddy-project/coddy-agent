@@ -48,6 +48,7 @@ type DeviceLogin = {
  * stored login the widget says so instead of pretending the login is active.
  */
 type Props = {
+  onSignedIn?: () => void;
   providerName: string;
   hasExplicitKey: boolean;
   /**
@@ -206,6 +207,7 @@ function NeuralDeepAuthRow(
     setBusy(false);
   }
 
+  const { onSignedIn } = props;
   const refreshStatus = useCallback(
     async (controller: AbortController) => {
       statusRead.current?.abort();
@@ -214,7 +216,10 @@ function NeuralDeepAuthRow(
       setRefreshRequired(true);
       try {
         await readStatus(controller.signal);
-        if (!controller.signal.aborted) setRefreshRequired(false);
+        if (!controller.signal.aborted) {
+          setRefreshRequired(false);
+          onSignedIn?.();
+        }
       } catch (err) {
         if (!controller.signal.aborted)
           setError(err instanceof Error ? err.message : String(err));
@@ -222,7 +227,7 @@ function NeuralDeepAuthRow(
         finish(controller);
       }
     },
-    [readStatus],
+    [readStatus, onSignedIn],
   );
 
   useEffect(() => {

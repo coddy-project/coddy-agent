@@ -87,7 +87,7 @@ func TestLiveDecisionsE2E(t *testing.T) {
 		Models:    []config.ModelEntry{{Model: "fake/model", MaxTokens: 128}},
 		Agent:     config.Agent{Model: "fake/model", MaxTurns: 6},
 		Tools:     config.Tools{PermissionMode: config.PermModeBypass},
-		Decisions: config.DecisionsConfig{Enabled: true},
+		Decisions: config.DecisionsConfig{Enabled: true, Model: config.DecisionsModelFRIDA},
 	}
 	st := &session.State{ID: "sess_live_decisions", CWD: cwd, Mode: session.ModeAgent, SessionDir: sessionDir}
 	ag := NewAgent(cfg, st, &decisionsPromptSender{}, nil)

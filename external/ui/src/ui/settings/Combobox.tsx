@@ -25,6 +25,8 @@ export function Combobox(props: {
   ariaLabel?: string | undefined;
   testid?: string | undefined;
   disabled?: boolean | undefined;
+  invalid?: boolean;
+  describedBy?: string | undefined;
   /** Only listed values may be selected; display their labels in the field. */
   selectOnly?: boolean;
   /** Let options take space inside a scrolling panel instead of overlapping it. */
@@ -123,6 +125,8 @@ export function Combobox(props: {
         aria-autocomplete={props.selectOnly ? "none" : "list"}
         readOnly={props.selectOnly}
         aria-label={ariaLabel}
+        aria-invalid={props.invalid || undefined}
+        aria-describedby={props.describedBy}
         data-testid={testid}
         value={
           props.selectOnly

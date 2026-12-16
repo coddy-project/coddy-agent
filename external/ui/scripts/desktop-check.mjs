@@ -640,6 +640,12 @@ async function main() {
   const firstSessionID = await page.evaluate(
     () => JSON.parse(localStorage.getItem("coddy.desktop.tabs.v1"))[0].session,
   );
+  // The stand sets HOME to root, separately from --home and --cwd.
+  const firstFolder = fs.realpathSync(root);
+  expect(
+    listed.sessions.find((s) => s.id === firstSessionID)?.cwd === firstFolder,
+    "the first chat starts in the desktop user's home directory",
+  );
   const browserPages = context.pages().length;
   const activeHash = () =>
     page.evaluate(() => {
@@ -721,7 +727,7 @@ async function main() {
     return frame
       ?.getAttribute("src")
       ?.includes(`desktop_workspace=${encodeURIComponent(folder)}`);
-  }, workspace);
+  }, firstFolder);
   expect(
     context.pages().length === browserPages,
     "nav-new-chat opened no browser window",
@@ -815,7 +821,7 @@ async function main() {
         .querySelector("[data-testid='composer-workspace-chip']")
         ?.getAttribute("title") === folder
     );
-  }, workspace);
+  }, firstFolder);
   await page
     .frameLocator(".frames iframe")
     .nth(1)
@@ -829,7 +835,7 @@ async function main() {
     return frame
       ?.getAttribute("src")
       ?.includes(`desktop_workspace=${encodeURIComponent(folder)}`);
-  }, workspace);
+  }, firstFolder);
   await page.locator("#strip .tab").nth(2).locator(".close").click();
   await page.waitForFunction(
     () => document.querySelectorAll("#strip .tab").length === 2,
