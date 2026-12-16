@@ -111,7 +111,7 @@ A phone gives the shell 360 to 430 CSS px. Everything below lives in one **`@med
   not a band across the list, and it is **`flex: 1 1 auto`**: all of the row up to the **`+`** folds it,
   because a finger aims at a row and not at a word. **12.5px**, weight **600**, muted until hover, and in the **case the name already has** -
   upper-casing a folder path is a small lie. The label is translated for a fixed bucket (dates,
-  *No workspace*, *No tags*) and is the operator's own text for a folder name or a tag.
+  *No tags*) and is the operator's own text for a folder name or a tag.
 - **The end of the bar is the `+`** (**`.session-group-new`**), an **18px** icon in a **34x32px** box whose
   centre stands in the **same column as the rows' own ⋮**. It is **visible at
   rest**, not revealed on hover: a way to start work in this folder is worth a glance, not a hunt with
@@ -124,11 +124,9 @@ A phone gives the shell 360 to 430 CSS px. Everything below lives in one **`@med
   to keep the tail moves the leading slash to the other side, and a path that reads as ending in
   **`/`** is a worse lie than a truncated one. **`SessionGroup.subLabel`** carries it, set by
   **`groupSessions`** only for the names that repeat.
-- **Buckets** that hold nothing are not drawn. Collapse state lives in the drawer, keyed by group, so a
-  heading that comes and goes with a search keeps its state while it is on screen.
-- **A folder heading carries a `+`** (**`.session-group-new`**) that starts a new chat in that workspace. Only a heading that *stands for a
-  folder* has one - a date bucket is not a place to put a session - which is why **`SessionGroup`**
-  carries **`workspacePath`** (the full path) next to the name it shows.
+- **Empty groups** disappear. Older rows without a folder appear without a heading. The drawer remembers which groups the user collapsed by group key.
+- **The folder `+`** (**`.session-group-new`**) resumes the latest new-chat draft for that full path or opens a blank chat. Other grouping modes omit the path and the button.
+- **Drafts** keep text and files together across switches. The browser stores new-chat text and paths by environment. Only this tab holds the files and the unsent replies keyed by session id. Opening History alone does not switch drafts.
 - **The pinned group** (**`.session-group.is-pinned`**) leads every mode, headed *Pinned* and closed by a
   hairline: the pins are one list kept by hand, and the groups below are the ones the machine made.
   **`groupSessions`** lifts the pinned rows out first, so a pin is held **once** - a conversation at the

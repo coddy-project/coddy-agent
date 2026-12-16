@@ -3,7 +3,7 @@ import type { WorkspaceContext } from "./workspaceContext";
 async function readContext(path: string): Promise<WorkspaceContext | null> {
   const res = await fetch(
     "/coddy/workspace/context" +
-      (path ? "?path=" + encodeURIComponent(path) : ""),
+      (path ? "?path=" + encodeURIComponent(path) : "?home=true"),
   );
   if (res.status === 400 && path) return null;
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -20,6 +20,7 @@ export async function resolveHomeWorkspace(path: string, explicit: boolean) {
     ctx = await readContext(path);
   }
   if (!ctx) throw new Error("HTTP 400");
+  if (!path) path = ctx.path;
   const source = ctx;
   if (
     (!explicit || missing) &&

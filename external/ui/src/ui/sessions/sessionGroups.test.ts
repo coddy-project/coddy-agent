@@ -70,7 +70,7 @@ describe("groupSessions", () => {
     const groups = groupSessions(rows, "workspace", NOW);
     expect(groups.map((g) => g.label)).toEqual(["one", "two", undefined]);
     expect(groups[0]?.rows.map((r) => r.id)).toEqual(["a", "c"]);
-    expect(groups[2]?.key).toBe("no-workspace");
+    expect(groups[2]?.key).toBe("unfiled");
   });
 
   it("groups the main checkout and its linked worktrees under the project root", () => {

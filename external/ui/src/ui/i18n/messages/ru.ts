@@ -2177,7 +2177,6 @@ export const messagesRu: Record<string, string> = {
   "sessions.group.month": "Предыдущие 30 дней",
   "sessions.group.older": "Раньше",
   "sessions.group.undated": "Без даты",
-  "sessions.group.noWorkspace": "Без воркспейса",
   "sessions.group.untagged": "Без тегов",
   "sessions.group.collapse": "Свернуть группу {group}",
   "sessions.group.expand": "Развернуть группу {group}",

@@ -277,12 +277,9 @@ import {
 import {
   isClientDraftSessionId,
   mergeSessionsWithDrafts,
-  newClientDraftId,
-  readClientDraftSessions,
-  removeClientDraftSession,
-  upsertClientDraftSession,
-  type ClientDraftSession,
+  randomSessionHex,
 } from "./sessions/draftSessions";
+import { useComposerDrafts } from "./sessions/useComposerDrafts";
 import { isRedundantSessionPick } from "./sessions/pickSessionGuard";
 import {
   startSuggestSessionTitle,
@@ -512,10 +509,7 @@ type SessionStats = {
 };
 
 function randomSessionId(): string {
-  const hex = [...crypto.getRandomValues(new Uint8Array(18))]
-    .map((b) => b.toString(16).padStart(2, "0"))
-    .join("");
-  return `sess_${hex}`;
+  return `sess_${randomSessionHex(18)}`;
 }
 
 /** One page of GET /coddy/sessions. */
@@ -670,12 +664,6 @@ export function App() {
   const [rewindUndoBusy, setRewindUndoBusy] = useState(false);
   // Held synchronously, so two clicks inside one render post one undo.
   const rewindUndoBusyRef = useRef(false);
-  const [draft, setDraft] = useState(() => {
-    if (initialRoute.branch !== "draft") return "";
-    const id = initialRoute.draftId.trim();
-    const row = readClientDraftSessions().find((r) => r.localId === id);
-    return row?.draftText || "";
-  });
   // The follow-up prompt suggestion of the finished turn of the viewed
   // session (chat/promptSuggestion.ts): shown dim in the empty composer,
   // taken with Tab, and settled - taken, retyped, or ignored - when the
@@ -701,9 +689,6 @@ export function App() {
     () => subscribeEnv(retirePromptSuggestion),
     [retirePromptSuggestion],
   );
-  // The files attached in the composer. Held here, not in the composer, so a
-  // send the server never took can put them back next to the text.
-  const [composerFiles, setComposerFiles] = useState<File[]>([]);
   // Workspace context chips: folder / git branch / worktree state per session.
   const [workspaceSnapshot, setWorkspaceSnapshot] = useState<{
     sid: string;
@@ -770,11 +755,24 @@ export function App() {
     workspaceCtx?.path,
   );
   const filesWindowKey = useFilesWindowKey(sessionId, workspaceCtx?.path || "");
-  const [clientDraftSessions, setClientDraftSessions] = useState<
-    ClientDraftSession[]
-  >(() => readClientDraftSessions());
   const [activeDraftId, setActiveDraftId] = useState(() =>
     initialRoute.branch === "draft" ? initialRoute.draftId.trim() : "",
+  );
+  const composerDrafts = useComposerDrafts(
+    sessionId,
+    activeDraftId,
+    pendingWorkspacePath,
+    editingPrevDraftRef.current,
+  );
+  const {
+    draft,
+    setDraft,
+    files: composerFiles,
+    setFiles: setComposerFiles,
+    rows: clientDraftSessions,
+  } = composerDrafts;
+  const activeDraft = clientDraftSessions.find(
+    (row) => row.localId === activeDraftId,
   );
   const [permissionPendingSids, setPermissionPendingSids] = useState<
     Set<string>
@@ -2538,7 +2536,7 @@ export function App() {
 
   /**
    * Reads the start screen's folder again - the pending pick, else the
-   * server's default - so it names the branch the folder is on now: one
+   * user's home - so it names the branch the folder is on now: one
    * switched with git switch since it was last read shows. A branch picked on
    * the start screen stays the choice over the folder's own.
    */
@@ -2677,23 +2675,21 @@ export function App() {
       }
     }, [sessionId]);
 
-  // Load the workspace context whenever the viewed session changes. A pending
-  // home workspace survives the route change so the next chat starts where the
-  // user left off, and is read again for the branch it is on now.
-  //
   // A folder picked from a History heading is applied here rather than where it
   // was picked: leaving a conversation is asynchronous, and a workspace change
   // issued before the session is gone lands on the conversation being left.
   // It replaces the default probe rather than running beside it - two context
   // fetches in flight would be decided by whichever answered last.
   useEffect(() => {
-    const wanted = newChatWorkspaceRef.current;
+    const wanted =
+      newChatWorkspaceRef.current ??
+      (activeDraft?.cwd ? { path: activeDraft.cwd } : null);
     if (newChatWorkspaceIsReady(wanted, sessionId)) {
       newChatWorkspaceRef.current = null;
-      void switchWorkspace({ path: String(wanted?.path ?? "") });
+      desktopWorkspaceHandoffAvailableRef.current = false;
+      void switchWorkspace({ path: wanted.path });
       return;
     }
-    // The start screen opens on the folder last picked in this browser.
     const desktopHandoff = desktopWorkspaceHandoffAvailableRef.current
       ? desktopWorkspaceHandoff
       : { path: "", pending: false };
@@ -2721,6 +2717,7 @@ export function App() {
     refreshWorkspaceContext,
     refreshHomeWorkspace,
     newChatWorkspaceEpoch,
+    activeDraftId,
     setPendingWorkspace,
     desktopWorkspaceHandoff,
   ]);
@@ -3202,10 +3199,6 @@ export function App() {
       setSessionId("");
       viewedSessionIdRef.current = "";
       setActiveDraftId(p.draftId.trim());
-      const row = readClientDraftSessions().find(
-        (r) => r.localId === p.draftId.trim(),
-      );
-      setDraft(row?.draftText || "");
       setItems([]);
       setSessionsOpen(!!p.historyOpen);
       return;
@@ -5082,29 +5075,10 @@ export function App() {
     }
   }
 
-  function persistComposerDraftBeforeLeave() {
-    if (sessionId.trim()) {
-      return;
-    }
-    const text = draft.trim();
-    const existing = activeDraftId.trim();
-    if (!text && !existing) {
-      return;
-    }
-    const localId = existing || newClientDraftId();
-    const rows = upsertClientDraftSession({
-      localId,
-      draftText: text,
-      updatedAt: new Date().toISOString(),
-    });
-    setClientDraftSessions(rows);
-  }
-
   function pickSession(id: string) {
     if (isRedundantSessionPick(id, sessionId)) {
       return;
     }
-    persistComposerDraftBeforeLeave();
     reasoningDurationMsByContentRef.current = new Map();
     if (fadeOutTimerRef.current !== null) {
       clearTimeout(fadeOutTimerRef.current);
@@ -5116,8 +5090,6 @@ export function App() {
       setActiveDraftId(id);
       setSessionId("");
       viewedSessionIdRef.current = "";
-      const row = readClientDraftSessions().find((r) => r.localId === id);
-      setDraft(row?.draftText || "");
       setDraftHashInLocation(id, { historySidebar: sessionsOpen });
       evictStaleSessionCaches("");
       return;
@@ -5200,11 +5172,18 @@ export function App() {
       }
     }
   }
-  function goHome() {
-    // The chat left hands nothing of its workspace to the next one: the start
-    // screen opens on the folder last picked in this browser (the effect on
-    // the session id reads it once the chat is gone), on that folder's branch.
-    persistComposerDraftBeforeLeave();
+  function goHome(cwd?: string) {
+    const saved = composerDrafts.stash();
+    // New chat can also be clicked on an unsent draft: no session id changes
+    // in that case, but the previous pick still belongs to the old draft.
+    newChatWorkspaceRef.current = cwd ? { path: cwd } : null;
+    setNewChatWorkspaceEpoch((n) => n + 1);
+    setPendingWorkspace(null);
+    setWorkspaceSnapshot(null);
+    const resume =
+      cwd === undefined
+        ? undefined
+        : saved.find((row) => (row.cwd ?? "") === cwd);
     setSessionsOpen(false);
     setSchedulerOpen(false);
     setSchedulerEditor(null);
@@ -5218,7 +5197,11 @@ export function App() {
     setItems([]);
     setSessionLoading(false);
     setSessionFadingOut(false);
-    setDraft("");
+    composerDrafts.show(resume);
+    if (resume) {
+      setActiveDraftId(resume.localId);
+      setDraftHashInLocation(resume.localId);
+    }
     setTokenUsage(null);
     setContextBreakdown(null);
     reasoningDurationMsByContentRef.current = new Map();
@@ -5241,9 +5224,8 @@ export function App() {
       if (!ok) {
         return;
       }
-      const rows = removeClientDraftSession(id);
-      setClientDraftSessions(rows);
-      if (id === activeDraftId || id === sidebarActiveId) {
+      composerDrafts.forget(id);
+      if (id === sidebarActiveIdRef.current) {
         setSessionsOpen(false);
         goHome();
       }
@@ -5261,13 +5243,23 @@ export function App() {
     if (!ok) {
       return;
     }
+    try {
+      const res = await fetch(`/coddy/sessions/${encodeURIComponent(id)}`, {
+        method: "DELETE",
+        headers,
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    } catch (err) {
+      const message = t("sessions.manage.deleteFailed", {
+        error: errorDetail(err),
+      });
+      setSessionRowErrors((current) => ({ ...current, [id]: message }));
+      return;
+    }
     clearQuestionPromptRecords(id);
-    await fetch(`/coddy/sessions/${encodeURIComponent(id)}`, {
-      method: "DELETE",
-      headers,
-    });
+    composerDrafts.forget(id);
     setSessions((prev) => prev.filter((s) => s.id !== id));
-    const viewingId = sidebarActiveId.trim();
+    const viewingId = sidebarActiveIdRef.current.trim();
     if (id === viewingId) {
       setSessionsOpen(false);
       goHome();
@@ -5493,6 +5485,7 @@ export function App() {
     }
     const gone = new Set(ids);
     for (const id of ids) {
+      composerDrafts.forget(id);
       clearQuestionPromptRecords(id);
     }
     setSessions((prev) => prev.filter((row) => !gone.has(row.id)));
@@ -5657,11 +5650,7 @@ export function App() {
     setEditingAssetNote("");
     setEditingFiles([]);
     setEditingSnippet("");
-    // Attachments outlive a switch of conversation; the ones an open edit set
-    // aside go back to the composer instead of being dropped with the edit.
-    const setAside = editingPrevDraftRef.current;
     editingPrevDraftRef.current = null;
-    if (setAside && setAside.files.length > 0) setComposerFiles(setAside.files);
     // Another conversation: the older pages read for the last one go, and the
     // reader starts at the newest message of this one.
     setOlderTranscript(null);
@@ -5680,8 +5669,10 @@ export function App() {
       const back = startScreenRestoreRef.current;
       startScreenRestoreRef.current = null;
       setItems([]);
-      setDraft(back ? back.text : "");
-      if (back && back.files.length > 0) setComposerFiles(back.files);
+      if (back) {
+        setDraft(back.text);
+        setComposerFiles(back.files);
+      }
       setSessionLoading(false);
       void loadSessionsList(true);
       // The Back button to "#/" or a draft in History leaves the chat without
@@ -5689,7 +5680,6 @@ export function App() {
       if (!back) resetNewChatSettings();
       return;
     }
-    setDraft("");
     setTokenUsage(null);
     setContextBreakdown(null);
     const lifecycle = new AbortController();
@@ -6371,12 +6361,15 @@ export function App() {
           prev.filter((it) => it.id !== userItemId),
         );
       opts?.onRefusal?.();
-      if (
-        !opts?.restoreOnRefusal ||
-        (key && viewedSessionIdRef.current.trim() !== key)
-      )
-        return;
-      restoreToComposer();
+      if (!opts?.restoreOnRefusal) return;
+      const visible = !key || viewedSessionIdRef.current.trim() === key;
+      if (key)
+        composerDrafts.refused(
+          key,
+          { draft: text, files: opts.files ?? [] },
+          visible,
+        );
+      if (visible) restoreToComposer();
     };
     // The opened session's settings are still being read, so the selectors
     // name another session's, and what a prompt takes from them (the mode as
@@ -6399,12 +6392,7 @@ export function App() {
         // under, the folder and the branch picked on the start screen - is
         // settled below, with the message already on screen.
         migrateWorkspaceAtRecents(WORKSPACE_AT_RECENTS_NO_SESSION_KEY, sid);
-        if (activeDraftId.trim()) {
-          setClientDraftSessions(
-            removeClientDraftSession(activeDraftId.trim()),
-          );
-          setActiveDraftId("");
-        }
+        composerDrafts.beginFirstSend();
         openSessionFromRoute(sid);
       }
       sidEffective = sid;
@@ -6623,28 +6611,37 @@ export function App() {
           // The session never reached the server: whatever the send gave
           // it - a name on its way, a row in History, the start screen's
           // "@" picks - goes back.
-          giveBack();
+          opts?.onRefusal?.();
           naming?.cancel();
           setSessions((prev) => prev.filter((row) => row.id !== sid));
           migrateWorkspaceAtRecents(sid, WORKSPACE_AT_RECENTS_NO_SESSION_KEY);
           setStartNotice(
             t("app.workspacePrepareFailed", { reason: workspaceFailed }),
           );
-          // The text goes back to the start screen wherever the operator is
-          // now: at once when they are on it, when they next open it when
-          // they went on to another chat.
           const viewing = viewedSessionIdRef.current.trim();
           if (opts?.restoreOnRefusal) {
-            if (!viewing) {
+            const files = opts.files ?? [];
+            if (viewing === sid)
+              startScreenRestoreRef.current = { text, files };
+            if (
+              !sidebarActiveIdRef.current &&
+              !activeDraftId &&
+              pendingWorkspacePath === (pendingWorkspaceRef.current?.path ?? "")
+            ) {
               restoreToComposer();
-            } else {
-              startScreenRestoreRef.current = {
-                text,
-                files: opts.files ?? [],
-              };
+            } else if (activeDraftId || viewing !== sid) {
+              composerDrafts.refused(sid, { draft: text, files }, false);
             }
           }
-          if (viewing === sid) clearSessionRoute();
+          if (viewing === sid) {
+            if (firstPick?.path)
+              newChatWorkspaceRef.current = { path: firstPick.path };
+            clearSessionRoute();
+            if (activeDraftId) {
+              setActiveDraftId(activeDraftId);
+              setDraftHashInLocation(activeDraftId);
+            }
+          }
           completedNormally = true;
           return;
         }
@@ -6802,6 +6799,7 @@ export function App() {
         signal: abortCtl.signal,
       });
       responded = true;
+      if (res.ok) composerDrafts.admitted();
       // The server took the session's first message, and with it the pick.
       if (res.ok && pendingPermissionModeRef.current.sid === sid.trim()) {
         setPendingPermissionMode("");
@@ -6843,6 +6841,7 @@ export function App() {
       const sidHdr = res.headers.get(HDR);
       if (sidHdr && sidHdr !== sid) {
         const oldKey = postSessionKey;
+        composerDrafts.renameSession(sid, sidHdr);
         migrateWorkspaceAtRecents(sid, sidHdr);
         sidEffective = sidHdr;
         postSessionKey = sidHdr.trim();
@@ -8587,14 +8586,7 @@ export function App() {
       setSessionsSortKey(key);
       writeSessionPref(SESSION_PREF_COOKIES.sort, key);
     },
-    onNewChatInWorkspace: (cwd: string) => {
-      // Park the folder and leave; the effect below applies it on the first
-      // render with no session current. Doing it here would post the folder to
-      // the conversation being left and leave the new chat in the default one.
-      newChatWorkspaceRef.current = { path: cwd, nonce: Date.now() };
-      setNewChatWorkspaceEpoch((n) => n + 1);
-      goHome();
-    },
+    onNewChatInWorkspace: goHome,
     searchDraft: sessionFilterDraft,
     onSearchDraftChange: setSessionFilterDraft,
     onSearchClear: () => setSessionFilterDraft(""),
@@ -9027,7 +9019,7 @@ export function App() {
         statisticsOpen={statisticsRoute}
         // A relay has no chat to start: its home is the map, and the brand
         // leads there as it leads an agent's page to a new chat.
-        onNewChat={atSwarmRoot ? openSwarmFromNav : goHome}
+        onNewChat={atSwarmRoot ? openSwarmFromNav : () => goHome()}
         onOpenHistory={onOpenHistoryFromNav}
         historyOpen={sessionsOpen}
         historyActiveCount={historyActiveCount}
