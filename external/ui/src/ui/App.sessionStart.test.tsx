@@ -470,16 +470,12 @@ test.each([200, 400, 503])(
       );
       await sendFirstMessage();
       await act(async () => release());
-      if (status === 400) {
-        await waitFor(() => expect(responsesPosted).toBe(1));
-        expect(workspacePosts()).toHaveLength(0);
-        return;
-      }
+      const expected = status === 400 ? DEFAULT_WORKSPACE : DATA_WORKSPACE;
       await waitFor(() => expect(workspacePosts()).toHaveLength(1));
       expect(JSON.parse(String(workspacePosts()[0]?.[1]?.body))).toEqual({
-        path: DATA_WORKSPACE,
+        path: expected,
       });
-      answerWorkspace(ctx(DATA_WORKSPACE));
+      answerWorkspace(ctx(expected));
       await waitFor(() => expect(responsesPosted).toBe(1));
     } finally {
       fetchMock.mockImplementation(passthrough);

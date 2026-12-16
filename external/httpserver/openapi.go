@@ -1002,6 +1002,11 @@ func openAPISpec() map[string]interface{} {
 					"operationId": "coddyWorkspaceContextGet",
 					"parameters": []interface{}{
 						map[string]interface{}{
+							"name": "home", "in": "query", "required": false,
+							"schema":      map[string]string{"type": "boolean"},
+							"description": "Preview the server user's home directory instead of path, the session or the server cwd. Returns 400 if unavailable.",
+						},
+						map[string]interface{}{
 							"name": "X-Coddy-Session-ID", "in": "header", "required": false,
 							"schema":      map[string]string{"type": "string"},
 							"description": "Session whose **cwd** is described (ignored when **`path`** is set).",

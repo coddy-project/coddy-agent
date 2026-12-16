@@ -949,6 +949,9 @@ export function SessionsSidebar(props: {
         {groupMode === "none" && !visibleSessions.some((s) => s.pinned)
           ? visibleSessions.map((row) => renderRow(row))
           : groups.map((group) => {
+              // Older rows can lack a path. Keep them accessible without a fictitious folder.
+              if (group.key === "unfiled")
+                return group.rows.map((row) => renderRow(row));
               const isCollapsed = collapsed.has(group.key);
               const label = groupLabel(group);
               return (

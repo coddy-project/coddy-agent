@@ -6,12 +6,12 @@
  * chat starts in the default one. So the folder is parked and applied on the
  * first render where no session is current any more.
  */
-export type PendingNewChatWorkspace = { path: string; nonce: number } | null;
+export type PendingNewChatWorkspace = { path: string } | null;
 
 /** Whether a parked folder may be applied now. */
 export function newChatWorkspaceIsReady(
   pending: PendingNewChatWorkspace,
   sessionId: string,
-): boolean {
+): pending is { path: string } {
   return !!pending?.path.trim() && !sessionId.trim();
 }

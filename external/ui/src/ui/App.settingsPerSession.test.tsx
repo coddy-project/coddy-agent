@@ -299,8 +299,11 @@ const fetchMock = vi.fn(
     if (path === "/coddy/config")
       return json({ agent: { queue_mode: "steer" } });
     if (path.startsWith("/coddy/slash-commands")) return json({ items: [] });
-    if (path === "/coddy/workspace/context")
-      return json({ cwd: "/workspace", is_git_repo: false });
+    if (
+      path.startsWith("/coddy/workspace/context") ||
+      path.endsWith("/workspace")
+    )
+      return json({ path: "/workspace", is_git_repo: false });
     return json({}, 404);
   },
 );
