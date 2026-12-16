@@ -34,7 +34,7 @@ export function UsageSection(props: {
   const u = props.usage as ProviderUsage;
   const title = usageProviderTitle(u);
   const windowName = (w: UsageWindow) => {
-    const key = usageWindowLabelKey(w);
+    const key = usageWindowLabelKey(w, u.providerType);
     return key ? t(key) : w.label || w.id;
   };
 

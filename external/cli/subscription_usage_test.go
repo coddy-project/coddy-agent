@@ -11,10 +11,10 @@ import (
 )
 
 func TestSubscriptionUsagePresentation(t *testing.T) {
-	for _, kind := range []string{"codex", "devin"} {
+	for _, kind := range []string{"codex", "devin", "opencode"} {
 		t.Run(kind, func(t *testing.T) {
 			u := &acp.ProviderUsageUpdate{Provider: "work", ProviderType: kind, Plan: "pro", Windows: []acp.UsageWindow{{ID: "day", Label: "day", UsedPercent: 0}}}
-			wantBrand := map[string]string{"codex": "Codex", "devin": "Devin"}[kind]
+			wantBrand := map[string]string{"codex": "Codex", "devin": "Devin", "opencode": "OpenCode Go"}[kind]
 			if usageBrand(u) != wantBrand {
 				t.Errorf("brand = %s, want %s", usageBrand(u), wantBrand)
 			}

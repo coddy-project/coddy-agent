@@ -223,6 +223,7 @@ export const messagesRu: Record<string, string> = {
   "stats.limitsUnauthorized":
     "Войдите в аккаунт провайдера, чтобы получить лимиты.",
   "stats.unlimited": "Без лимита объёма",
+  "stats.limitExhausted": "Лимит исчерпан",
   "stats.limitPercent": "Использовано {percent}%",
   "stats.limitUsed": "Использовано",
   "stats.limitTotal": "Лимит",
@@ -898,7 +899,7 @@ export const messagesRu: Record<string, string> = {
     "Необязательный предел на каждый HTTP-запрос к LLM этого провайдера, включая чтение потокового тела ответа. 0 (по умолчанию) — без клиентского таймаута.",
   "settings.schema.providers.usage_limits_panel.label": "Панель лимитов",
   "settings.schema.providers.usage_limits_panel.desc":
-    "Показывать использование квоты аккаунта этого провайдера NeuralDeep, Codex, Devin или OpenAI-совместимого API здесь, в футере консоли и в /usage, читая его эндпоинт лимитов (GET {api_base}/limits для OpenAI-совместимых строк). Выключено скрывает панель и прекращает эти запросы для данной строки.",
+    "Показывать лимиты аккаунта в статистике, во всплывающей панели контекста, внизу консоли и в /usage. Работает с NeuralDeep, Codex, Devin, OpenCode Go и OpenAI-совместимыми провайдерами (GET {api_base}/limits). Если выключить панель, Coddy перестанет запрашивать лимиты этого провайдера.",
 
   "settings.schema.providers.acp.label": "ACP-агент",
   "settings.schema.providers.acp.desc":
@@ -2394,6 +2395,7 @@ export const messagesRu: Record<string, string> = {
   "usage.bannerLimitReachedResets":
     "Лимит использования исчерпан · Сброс {time}",
   "usage.bannerDismiss": "Скрыть",
+  "usage.window.month": "месяц",
   "usage.window.week": "неделя",
   "usage.window.day": "день",
   "usage.bannerRateLimited": "Лимит запросов · повтор через {retry}",
