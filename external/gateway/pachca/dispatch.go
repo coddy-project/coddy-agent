@@ -419,7 +419,7 @@ func (b *Bot) processMessage(ctx context.Context, in inbound, key string) {
 	// like a button click - when an admin typed it, since the remembered model
 	// is what every fresh conversation of the bot starts on.
 	if line, err := session.ParseSettingsCommands(text); err == nil && line.Session.Model != nil && b.cfg.IsAdmin(userID) {
-		if id := strings.TrimSpace(*line.Session.Model); b.runner.Cfg().FindModelEntry(id) != nil {
+		if id := strings.TrimSpace(*line.Session.Model); b.runner.Cfg().FindChatModel(id) != nil {
 			b.store.SetLastModel(id)
 		}
 	}
@@ -549,7 +549,7 @@ func (b *Bot) applyInitialModel(ctx context.Context, st *session.State) {
 	}
 	cfg := b.runner.Cfg()
 	initial := cfg.FirstModelID()
-	if last := b.store.LastModel(); cfg.FindModelEntry(last) != nil {
+	if last := b.store.LastModel(); cfg.FindChatModel(last) != nil {
 		initial = last
 	}
 	if initial == "" || initial == st.EffectiveModelID(cfg) {

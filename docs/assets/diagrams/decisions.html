@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Command safety provider selection</title>
+    <link rel="stylesheet" href="diagram.css" />
+    <style>
+      .flow { grid-template-columns: repeat(4, 1fr); gap: 20px; }
+      .box { margin: 10px 0; }
+    </style>
+  </head>
+  <body style="--width: 1280px">
+    <h1>Command safety provider selection</h1>
+    <p class="lead">The safety model is independent of the chat model. A qualified choice stays on its selected provider.</p>
+    <div class="cols flow">
+      <div><h2>1. Select</h2><div class="box blue">decisions.model</div><div class="box gray">Legacy bare ID: first NeuralDeep row</div><div class="box gray">provider/model: selected row only</div></div>
+      <div><h2>2. Resolve capability</h2><div class="box blue">Override or exact catalog match</div><div class="box gray">Unknown: fetch provider /models</div><p class="note">Discovery sends no command.</p></div>
+      <div><h2>3. Ask the provider</h2><div class="box green">Command + execution location</div><div class="box gray">systemone or decisions API</div><p class="note">The provider's credentials and proxy apply.</p></div>
+      <div><h2>4. Permission gate</h2><div class="box green">Safe and complete: run</div><div class="box amber">Unsafe or no verdict: ask</div><p class="note">Without an answer, reject. No fallback provider.</p></div>
+    </div>
+    <div class="footer"><p>A local classifier keeps this check local; the primary agent's provider still receives its conversation and tool calls.</p></div>
+    <script src="diagram.js"></script>
+    <script>wires([]);</script>
+  </body>
+</html>

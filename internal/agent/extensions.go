@@ -41,7 +41,7 @@ func (a *Agent) callExtensionHost(ctx context.Context, request extensions.HostRe
 		return nil, errors.New("extension host is unavailable")
 	}
 	if request.Operation == "llm.models" {
-		return json.Marshal(map[string]any{"models": a.cfg.Models})
+		return json.Marshal(map[string]any{"models": a.cfg.ChatModels()})
 	}
 	host := &extensions.LocalHost{
 		Home:            a.cfg.Paths.Home,
