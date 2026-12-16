@@ -5967,7 +5967,7 @@ func coddyPagingParams() []interface{} {
 			"name":        "q",
 			"in":          "query",
 			"schema":      map[string]string{"type": "string"},
-			"description": `Optional substring filter over session title OR the first persisted user message content only (case-insensitive). Other messages are not searched.`,
+			"description": `Every whitespace-separated term must occur as a case-insensitive substring in the same session. Terms can match different fields: id, title, working directory, tags, saved user messages and assistant replies. Excludes attachment bodies, tool output and reasoning. Applied before pagination.`,
 		},
 	}
 }

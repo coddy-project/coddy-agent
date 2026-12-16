@@ -2002,8 +2002,10 @@ export const messagesEn: Record<string, string> = {
 
   "sessions.history": "History",
   "sessions.closeHistory": "Close history",
-  "sessions.searchPlaceholder": "Search by title or first message",
-  "sessions.searchAriaLabel": "Search history by title or first user message",
+  "sessions.searchPlaceholder": "Titles, tags, folders, messages",
+  "sessions.searchAriaLabel":
+    "Search chat history by keywords in titles, tags, workspace paths, or any user or assistant message",
+  "sessions.focusSearch": "Focus history search",
   "sessions.clearSearch": "Clear search",
   "sessions.empty": "No history yet",
   "sessions.permissionRequired": "Permission required",
@@ -3285,7 +3287,9 @@ export const messagesEn: Record<string, string> = {
   "swarm.state.dialsOut": "dials out",
   "swarm.state.offline": "offline",
   "swarm.state.noRoute": "no route",
-  "swarm.search.placeholder": "Search by task, folder, node or address",
+  "swarm.search.placeholder": "Search chats, messages, nodes",
+  "swarm.search.ariaLabel":
+    "Search titles, tags, workspace paths, any user or assistant message, node names, or node addresses",
   "swarm.results.label": "Search results",
   "swarm.results.nodes": "Nodes",
   "swarm.results.sessions": "Sessions",

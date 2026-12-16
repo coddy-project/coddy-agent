@@ -70,7 +70,6 @@ import { ExtensionSectionBody } from "../extensions/ExtensionSections";
 import { schemaFieldDesc, schemaFieldLabel } from "./schemaI18n";
 import { SettingsArraySection } from "./SettingsArraySection";
 import { SpecialRows } from "./SettingsSpecialRows";
-import { SessionsManager } from "../sessions/SessionsManager";
 import { SKILLS_HAND_DRAWN_FIELD, SkillsSection } from "./SkillsSection";
 import { SubagentsSection } from "./SubagentsSection";
 import {
@@ -82,10 +81,10 @@ import {
 import { useT } from "../i18n/I18nProvider";
 import { translate } from "../i18n/i18n";
 
-// The System tab is the one page of the SPA loaded on demand by React.lazy: its
-// charts and the formatting of the status document are a chunk of their own
-// (vite.config.ts names it SystemSection-<hash>.js), so app.js carries only the
-// store, the badge and the strings.
+// Keep the table, charts and statistics out of the initial chat bundle.
+const SessionsManager = lazy(async () => ({
+  default: (await import("../sessions/SessionsManager")).SessionsManager,
+}));
 const SystemSection = lazy(() => import("./SystemSection"));
 const StatisticsSettings = lazy(
   () => import("../statistics/StatisticsSettings"),
@@ -925,11 +924,15 @@ function BuiltinSettingsSection(props: {
           doc={doc}
           nodes={{
             manage: (
-              <SessionsManager
-                {...(activeSessionId ? { activeSessionId } : {})}
-                {...(onSessionsDeleted ? { onSessionsDeleted } : {})}
-                {...(onSessionTagsChanged ? { onSessionTagsChanged } : {})}
-              />
+              <ChunkBoundary>
+                <Suspense fallback={<SystemPending />}>
+                  <SessionsManager
+                    {...(activeSessionId ? { activeSessionId } : {})}
+                    {...(onSessionsDeleted ? { onSessionsDeleted } : {})}
+                    {...(onSessionTagsChanged ? { onSessionTagsChanged } : {})}
+                  />
+                </Suspense>
+              </ChunkBoundary>
             ),
           }}
         />

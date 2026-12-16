@@ -1072,7 +1072,10 @@ func (s *Server) coddySessionsList(w http.ResponseWriter, r *http.Request) {
 	}
 	rows = kept
 	if q := strings.TrimSpace(r.URL.Query().Get("q")); q != "" {
-		rows, err = fs.FilterSnapshotListForSearch(rows, q)
+		rows, err = fs.FilterSnapshotListForSearchContext(r.Context(), rows, q)
+		if r.Context().Err() != nil {
+			return
+		}
 		if err != nil {
 			s.log.Error("coddy sessions list filter", "error", err)
 			http.Error(w, `{"error":{"message":"list failed"}}`, http.StatusInternalServerError)

@@ -1861,6 +1861,7 @@ func (s *Server) handleResponsesCreate(w http.ResponseWriter, r *http.Request) {
 		var bridge *Sender
 		profileCtx, cancelProfile := profileTurnContext(ctx, st, body.Stream)
 		defer cancelProfile()
+		profileCtx = s.sessionSearchTurn(profileCtx, st, body.Metadata)
 		rel := s.beginComposerRelay(sid)
 		defer s.endComposerRelay(sid, rel)
 		if body.Stream {

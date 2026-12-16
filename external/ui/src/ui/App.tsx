@@ -520,6 +520,29 @@ type SessionsPage = {
   active_count?: number;
 };
 
+const HISTORY_ACTIVITY_FIELDS = [
+  "turnActive",
+  "backgroundRunning",
+  "activitySeq",
+  "readActivitySeq",
+  "lastErrorSeq",
+  "unreadComplete",
+  "permissionPending",
+  "questionPending",
+] as const;
+
+function mergeHistoryActivity(row: SessionRow, fresh?: SessionRow): SessionRow {
+  if (!fresh) return row;
+  return {
+    ...row,
+    ...Object.fromEntries(
+      HISTORY_ACTIVITY_FIELDS.filter((key) => fresh[key] !== undefined).map(
+        (key) => [key, fresh[key]],
+      ),
+    ),
+  };
+}
+
 async function fetchJSON<T>(
   path: string,
   init?: RequestInit,
@@ -1737,8 +1760,19 @@ export function App() {
   const archiveMovesRef = useRef<Map<string, ArchiveMove>>(new Map());
   const sessionsListSeqRef = useRef(0);
   const sessionsCountSeqRef = useRef(0);
+  const sessionsPageActivitySeqRef = useRef(0);
+  const sessionsRecoveryRowsRef = useRef(
+    new Map<string, { seq: number; row: SessionRow }>(),
+  );
   const sessionsHasLoadedMoreRef = useRef(false);
   const sessionsListOpenRef = useRef<Set<number>>(new Set());
+  const sessionsKeywordReadsRef = useRef(
+    new Map<
+      number,
+      { controller: AbortController; kind: "rows" | "activity" | "recovery" }
+    >(),
+  );
+  const sessionsListMountedRef = useRef(true);
   // The number of the latest listing read from the first page: a page issued
   // before it belongs to the list that read replaced.
   const sessionsListResetSeqRef = useRef(0);
@@ -1762,7 +1796,7 @@ export function App() {
   const [sessionsHasMore, setSessionsHasMore] = useState(false);
   const [sessionsLoadingMore, setSessionsLoadingMore] = useState(false);
   const sessionsHasMoreRef = useRef(false);
-  const sessionsLoadingMoreRef = useRef(false);
+  const sessionsPageSeqRef = useRef<number | null>(null);
   const [viewportXL, setViewportXL] = useState(false);
   const [railLabelsWide, setRailLabelsWide] = useState(false);
   const [mode, setMode] = useState<string>(readChatModeCookie);
@@ -3791,10 +3825,6 @@ export function App() {
     sessionsHasMoreRef.current = sessionsHasMore;
   }, [sessionsHasMore]);
 
-  useEffect(() => {
-    sessionsLoadingMoreRef.current = sessionsLoadingMore;
-  }, [sessionsLoadingMore]);
-
   // Forgets the archive moves and removals that no listing still out, or yet
   // to be issued, can be affected by (archiveMoves.ts).
   const pruneArchiveLists = useCallback(() => {
@@ -3846,28 +3876,84 @@ export function App() {
     },
   );
 
-  const loadSessionsList = useCallback(
+  const finishSessionsPage = useCallback((seq: number) => {
+    if (sessionsPageSeqRef.current !== seq) return;
+    sessionsPageSeqRef.current = null;
+    setSessionsLoadingMore(false);
+  }, []);
+
+  const abortSessionsKeywordReads = useCallback(
+    (includeActivity: boolean) => {
+      if (includeActivity) sessionsRecoveryRowsRef.current.clear();
+      for (const [seq, read] of sessionsKeywordReadsRef.current) {
+        if (read.kind !== "rows" && !includeActivity) continue;
+        read.controller.abort();
+        sessionsKeywordReadsRef.current.delete(seq);
+        sessionsListOpenRef.current.delete(seq);
+        finishSessionsPage(seq);
+      }
+      pruneArchiveLists();
+    },
+    [finishSessionsPage, pruneArchiveLists],
+  );
+
+  useEffect(() => {
+    sessionsListMountedRef.current = true;
+    return () => {
+      sessionsListMountedRef.current = false;
+    };
+  }, []);
+
+  // Only a change to the server listing (or leaving History) retires its
+  // activity reads. A same-filter reset supersedes row and page reads only.
+  useEffect(() => {
+    return () => abortSessionsKeywordReads(true);
+  }, [
+    abortSessionsKeywordReads,
+    sessionsOpen,
+    sessionFilterQ,
+    sessionsArchiveFilter,
+    sessionsOrigin,
+    sessionsSortKey,
+  ]);
+
+  // A mutation can finish after the filter moved. Refresh the listing that
+  // is current when it settles, not the one its handler originally saw.
+  const loadSessionsList = useStableHandler(
     async (
       reset: boolean,
-      activityOnly = false,
+      activityOnly: boolean = false,
+      poll: boolean = false,
     ): Promise<SessionRow[] | null> => {
+      if (!sessionsListMountedRef.current) return null;
+      const reads = [...sessionsKeywordReadsRef.current.values()];
+      const recovery =
+        poll && reset && reads.some((read) => read.kind === "rows");
+      if (recovery) {
+        // Recover activity without restarting the keyword read or scanning
+        // transcripts again. This poll owns neither the rows nor the cursor.
+        reset = false;
+        activityOnly = true;
+      }
+      const kind = recovery ? "recovery" : activityOnly ? "activity" : "rows";
+      if (poll && reads.some((read) => read.kind === kind)) return null;
+      const page = !reset && !activityOnly;
       if (reset) {
+        abortSessionsKeywordReads(false);
         sessionsHasLoadedMoreRef.current = false;
         sessionsCursorRef.current = null;
         setSessionsCursor(null);
       } else if (
-        !activityOnly &&
-        (!sessionsHasMoreRef.current || sessionsLoadingMoreRef.current)
+        page &&
+        (!sessionsHasMoreRef.current ||
+          sessionsCursorRef.current === null ||
+          sessionsPageSeqRef.current !== null)
       ) {
         return null;
       }
-      if (!reset && !activityOnly) {
-        sessionsLoadingMoreRef.current = true;
-        setSessionsLoadingMore(true);
-      }
       const ps = new URLSearchParams();
       ps.set("limit", "30");
-      if (!reset && !activityOnly) {
+      if (page) {
         // An archive still in flight may reach the server before this page
         // does and move every row after it up by one; starting a row earlier
         // per such archive costs at worst a row fetched twice, which the merge
@@ -3881,8 +3967,9 @@ export function App() {
           ps.set("cursor", cur);
         }
       }
-      if (sessionFilterQ) {
-        ps.set("q", sessionFilterQ);
+      const query = sessionsOpen && !recovery ? sessionFilterQ : "";
+      if (query) {
+        ps.set("q", query);
       }
       ps.set("archived", sessionsArchiveFilter);
       if (sessionsOrigin) {
@@ -3893,6 +3980,14 @@ export function App() {
       ps.set("include_activity", "true");
       const seq = ++sessionsListSeqRef.current;
       if (reset) sessionsListResetSeqRef.current = seq;
+      if (page) {
+        sessionsPageSeqRef.current = seq;
+        setSessionsLoadingMore(true);
+      }
+      const controller = query || recovery ? new AbortController() : undefined;
+      if (controller) {
+        sessionsKeywordReadsRef.current.set(seq, { controller, kind });
+      }
       sessionsListOpenRef.current.add(seq);
       let res: { ok: boolean; status: number; data?: SessionsPage };
       try {
@@ -3900,18 +3995,42 @@ export function App() {
           `/coddy/sessions?${ps.toString()}`,
           {
             headers,
+            ...(controller && { signal: controller.signal }),
           },
         );
+        if (recovery && res.data && controller && !controller.signal.aborted) {
+          const listed = new Set(res.data.sessions.map((row) => row.id));
+          const offPage = sessions.filter(
+            (row) => row.turnActive && !listed.has(row.id),
+          );
+          const extra = await Promise.allSettled(
+            offPage.map(async ({ id }) => {
+              const activity = await fetchJSON<Omit<SessionRow, "id">>(
+                `/coddy/sessions/${encodeURIComponent(id)}/activity`,
+                { headers, signal: controller.signal },
+              );
+              return activity.data ? { ...activity.data, id } : null;
+            }),
+          );
+          res.data.sessions.push(
+            ...extra.flatMap((row) =>
+              row.status === "fulfilled" && row.value ? [row.value] : [],
+            ),
+          );
+        }
       } catch {
         // A request that never got an answer; without this the loading flag
         // below stayed up and History never asked for the page again.
         res = { ok: false, status: 0 };
       } finally {
         sessionsListOpenRef.current.delete(seq);
+        sessionsKeywordReadsRef.current.delete(seq);
       }
-      if (!reset && !activityOnly) {
-        sessionsLoadingMoreRef.current = false;
-        setSessionsLoadingMore(false);
+      if (!sessionsListMountedRef.current) return null;
+      if (page) finishSessionsPage(seq);
+      if (controller?.signal.aborted) {
+        pruneArchiveLists();
+        return null;
       }
       // The list was read again from the top after this request left: its
       // rows and its offset belong to the listing that read replaced (another
@@ -3920,7 +4039,7 @@ export function App() {
         pruneArchiveLists();
         return null;
       }
-      if (!reset && !activityOnly && seq < sessionsCountSeqRef.current) {
+      if (page && seq < sessionsPageActivitySeqRef.current) {
         pruneArchiveLists();
         return null;
       }
@@ -3931,12 +4050,26 @@ export function App() {
       }
       if (activityOnly && seq < sessionsCountSeqRef.current) return null;
       if (!activityOnly) setSessionsError(null);
-      if (
-        typeof res.data.active_count === "number" &&
-        seq > sessionsCountSeqRef.current
-      ) {
-        sessionsCountSeqRef.current = seq;
-        setHistoryActiveCount(res.data.active_count);
+      if (typeof res.data.active_count === "number") {
+        if (!recovery)
+          sessionsPageActivitySeqRef.current = Math.max(
+            sessionsPageActivitySeqRef.current,
+            seq,
+          );
+        if (seq > sessionsCountSeqRef.current) {
+          sessionsCountSeqRef.current = seq;
+          setHistoryActiveCount(res.data.active_count);
+        }
+      }
+      if (recovery) {
+        const rows = new Map(res.data.sessions.map((row) => [row.id, row]));
+        for (const [id, row] of rows) {
+          sessionsRecoveryRowsRef.current.set(id, { seq, row });
+        }
+        setSessions((prev) =>
+          prev.map((row) => mergeHistoryActivity(row, rows.get(row.id))),
+        );
+        return res.data.sessions;
       }
       revalidateHistoryTitle(sessionId, res.data.sessions || []);
       if (activityOnly) {
@@ -3970,7 +4103,12 @@ export function App() {
         archiveMovesRef.current,
         seq,
         sessionsArchiveFilter,
-      );
+      ).map((row) => {
+        const activity = sessionsRecoveryRowsRef.current.get(row.id);
+        return activity && activity.seq > seq
+          ? mergeHistoryActivity(row, activity.row)
+          : row;
+      });
       const removedSince = archiveRemovalsRef.current.filter(
         (at) => at >= seq,
       ).length;
@@ -3994,17 +4132,6 @@ export function App() {
       sessionsHasMoreRef.current = hm;
       return next;
     },
-    [
-      sessionFilterQ,
-      sessionsArchiveFilter,
-      sessionsOrigin,
-      sessionsSortKey,
-      sessionId,
-      headers,
-      t,
-      pruneArchiveLists,
-      revalidateHistoryTitle,
-    ],
   );
 
   useEffect(() => {
@@ -4077,10 +4204,10 @@ export function App() {
     }
     const timer = window.setInterval(() => {
       // Turn recovery needs the full reset read: it refreshes every row field
-      // (unread, permissions, stats) and drops rows whose turn ended. Only the
-      // detached-work case uses the pagination-preserving count/activity read.
+      // (unread, permissions, stats) and drops rows whose turn ended. A pending
+      // keyword read takes priority over that reset; activity can still refresh.
       if (document.visibilityState !== "hidden")
-        void loadSessionsList(pollForTurns, !pollForTurns);
+        void loadSessionsList(pollForTurns, !pollForTurns, true);
     }, 2000);
     return () => window.clearInterval(timer);
   }, [
@@ -4304,7 +4431,17 @@ export function App() {
       return;
     }
     void loadSessionsList(true);
-  }, [sessionsOpen, sessionFilterQ, sessionId, loadSessionsList]);
+  }, [
+    sessionsOpen,
+    sessionFilterQ,
+    sessionsArchiveFilter,
+    sessionsOrigin,
+    sessionsSortKey,
+    sessionId,
+    headers,
+    t,
+    loadSessionsList,
+  ]);
 
   /**
    * The messages revision each transcript returned by loadMessages was read at, for

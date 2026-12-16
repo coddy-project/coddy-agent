@@ -2067,9 +2067,10 @@ export const messagesRu: Record<string, string> = {
 
   "sessions.history": "История",
   "sessions.closeHistory": "Закрыть историю",
-  "sessions.searchPlaceholder": "Поиск по заголовку или первому сообщению",
+  "sessions.searchPlaceholder": "Заголовки, теги, папки, текст",
   "sessions.searchAriaLabel":
-    "Поиск в истории по заголовку или первому сообщению",
+    "Поиск по ключевым словам в заголовках, тегах, путях к рабочим папкам и любых сообщениях пользователя или ассистента",
+  "sessions.focusSearch": "Перейти к поиску по истории",
   "sessions.clearSearch": "Очистить поиск",
   "sessions.empty": "История пуста",
   "sessions.permissionRequired": "Требуется разрешение",
@@ -3415,7 +3416,9 @@ export const messagesRu: Record<string, string> = {
   "swarm.state.dialsOut": "исходящее подключение",
   "swarm.state.offline": "не в сети",
   "swarm.state.noRoute": "нет маршрута",
-  "swarm.search.placeholder": "Поиск по задаче, папке, узлу или адресу",
+  "swarm.search.placeholder": "Поиск чатов, сообщений и узлов",
+  "swarm.search.ariaLabel":
+    "Поиск по заголовкам, тегам, путям к рабочим папкам, любым сообщениям пользователя или ассистента, именам и адресам узлов",
   "swarm.results.label": "Результаты поиска",
   "swarm.results.nodes": "Узлы",
   "swarm.results.sessions": "Сессии",

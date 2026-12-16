@@ -305,7 +305,9 @@ Every item of the rail but **Sign out** and the environment (which opens a menu,
 
 Tests: **`nav/railEscape.test.tsx`** (the stacking order, the claim, a held, modified or composing key, the steps and whose they are, the chat under a screen), **`App.railEscape.test.tsx`** (every screen of the table through the real app, the scheduler's and Settings' steps, the search, a row menu of History, the backdrop and the relay's home), **`components/useEscapeCloses.test.tsx`** (the claim, a screen under the layer, a layer in a hidden pane, **`PanePortal`**), **`Settings.test.tsx`** (**`describe("settings search")`**: Escape's steps, Telegram's Back, each layer of a hidden tab), and in their own tests the claims of **`Combobox`**, **`FieldHint`**, **`NavRail`**, **`ContextBreakdownPopover`**, **`ChatHeader`**, **`QuestionPromptSection`**, **`SkillsSection`**, the composer's menus (**`ComposerModelMenu.test.tsx`**), **`EnvironmentSwitcher`**, **`WorkspaceChips`** and the folder browser, each against a screen that listens from before it opened where a screen can be under it (**`nav/railEscape.fakes.tsx`**). Scenarios: **`features/web_ui_rail_escape.feature`**.
 
-Sessions search uses **`GET /coddy/sessions?q=...`** (**title or first persisted user message substring only**); list uses infinite scroll toward older pages.
+In the open History drawer, `/` focuses search outside editable controls. The empty, unfocused field shows a `/` button inside its right edge. With text, an inline × clears the field and returns focus to it. Neither button appears in an empty focused field.
+
+Sessions search uses **`GET /coddy/sessions?q=...`**. Whitespace-separated, case-insensitive substring terms must all match somewhere in the same session id, title, cwd or tags, or in any saved user or assistant text. Tool and system messages, reasoning and attachment bodies do not participate. Archived sessions remain excluded unless the archive filter selects them. The list uses infinite scroll toward older pages.
 
 Desktop navigation wider than Full HD optionally shows labels on the expanded rail (**cookie** remembers preference).
 
