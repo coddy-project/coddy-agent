@@ -649,6 +649,7 @@ console.log(`engine: ${ENGINE}`);
  */
 async function openPage({
   throughRelay = true,
+  pickedFolder = "",
   width = 1280,
   height = 820,
   theme = "dark",
@@ -669,6 +670,17 @@ async function openPage({
     { name: "coddy_ui_theme", value: theme, url: origin },
     { name: "coddy_ui_lang", value: "en", url: origin },
   ]);
+  // A fresh browser starts in the server user's home, not the stand's --cwd.
+  if (pickedFolder) {
+    const key = throughRelay ? `remote:${MOUNT}` : "local";
+    await context.addCookies([
+      {
+        name: "coddy_workspace_dir",
+        value: encodeURIComponent(JSON.stringify({ [key]: pickedFolder })),
+        url: origin,
+      },
+    ]);
+  }
   if (throughRelay) {
     await context.addInitScript(
       `localStorage.setItem("coddy_env", ${JSON.stringify(JSON.stringify({ mode: "remote", baseUrl: MOUNT, token: RELAY_TOKEN }))});`,
@@ -1081,7 +1093,7 @@ async function startScreen(page) {
 }
 
 async function scenarioViews() {
-  const a = await openPage();
+  const a = await openPage({ pickedFolder: workspace });
   await a.page.goto(`${RELAY}/`);
   const start = await startScreen(a.page);
   check(
@@ -1855,7 +1867,7 @@ async function scenarioDiscard(sid) {
 
 /** A chat in a clean working copy: the plate without a count, Files and Tasks in the header. */
 async function scenarioNoEdits() {
-  const c = await openPage();
+  const c = await openPage({ pickedFolder: workspace });
   await c.page.goto(`${RELAY}/`);
   await composer(c.page).waitFor();
   await composer(c.page).fill("Say hello");
@@ -2453,7 +2465,10 @@ async function scenarioRussianMenu(sid) {
  */
 async function scenarioShots() {
   if (!SHOTS) return;
-  const d = await openPage({ throughRelay: false });
+  const d = await openPage({
+    throughRelay: false,
+    pickedFolder: shotsWorkspace,
+  });
   await d.page.goto(`${SHOTS_NODE}/`);
   const sid = await writeReleaseNotes(d.page);
   const both = async (name, show) => {
