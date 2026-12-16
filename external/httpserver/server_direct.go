@@ -135,7 +135,7 @@ func (s *Server) directYAMLProvider(ctx context.Context, st *session.State, yaml
 	// sends a reasoning level reads it itself, waiting as briefly as a turn
 	// does; without a level the listed parameters change nothing.
 	if cfg != nil && opts.SupportedParameters == nil && opts.ReasoningEffort != "" {
-		if ent := cfg.FindModelEntry(yamlSel); ent != nil {
+		if ent := cfg.FindChatModel(yamlSel); ent != nil {
 			if s.mgr != nil {
 				s.mgr.AwaitContextWindows(ctx, cfg, []string{yamlSel}, session.ContextWindowWait)
 			}
@@ -183,7 +183,7 @@ func directRequestOptions(cfg *config.Config, model string, req chatCompletionRe
 	apiModel := ""
 	baseURL := ""
 	if cfg != nil {
-		if ent = cfg.FindModelEntry(model); ent != nil {
+		if ent = cfg.FindChatModel(model); ent != nil {
 			apiModel = ent.APIModel()
 			if prov := cfg.FindProvider(ent.ProviderName()); prov != nil {
 				providerType = prov.Type
@@ -229,7 +229,7 @@ func directIgnoredOutputCap(cfg *config.Config, model string, parameters ...stri
 	if len(parameters) == 0 || cfg == nil {
 		return ""
 	}
-	entry := cfg.FindModelEntry(model)
+	entry := cfg.FindChatModel(model)
 	if entry == nil {
 		return ""
 	}
@@ -259,7 +259,7 @@ func (s *Server) contextWindowFor(cfg *config.Config, modelRef string) int {
 	var tokens int
 	if s.mgr != nil {
 		tokens, _ = s.mgr.ContextWindow(cfg, strings.TrimSpace(modelRef))
-	} else if ent := cfg.FindModelEntry(strings.TrimSpace(modelRef)); ent != nil {
+	} else if ent := cfg.FindChatModel(strings.TrimSpace(modelRef)); ent != nil {
 		tokens = ent.MaxContextTokens
 	}
 	if tokens <= 0 {

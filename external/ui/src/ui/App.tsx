@@ -377,7 +377,7 @@ import { postSubagentMessage } from "./chat/subagentMessage";
 import type { BackgroundTask } from "./tasks/types";
 import type { SchedulerInfo, SchedulerJob } from "./scheduler/types";
 import { parseSchedulerJobRef, schedulerJobRef } from "./scheduler/types";
-import { Settings } from "./settings/Settings";
+import { withoutDecisionsMetadata } from "./settings/decisionsModels";
 import { noteSettingsConfigReloaded } from "./settings/settingsConfigStore";
 import { MCP_SECTION_ID } from "./settings/settingsSections";
 import {
@@ -394,6 +394,9 @@ import type {
   SubagentPermissionEvent,
 } from "./chat/serverEvents";
 
+const Settings = lazy(() =>
+  import("./settings/Settings").then(({ Settings }) => ({ default: Settings })),
+);
 const ProviderPickerDialog = lazy(() =>
   import("./onboarding/ProviderPickerDialog").then((module) => ({
     default: module.ProviderPickerDialog,
@@ -8688,7 +8691,7 @@ export function App() {
         method: "PUT",
         headers: { ...headers, "Content-Type": "application/json" },
         body: JSON.stringify({
-          ...current.data,
+          ...withoutDecisionsMetadata(current.data),
           agent: { ...agent, queue_mode: mode },
         }),
       });
@@ -9242,32 +9245,34 @@ export function App() {
         ) : null}
         {settingsRoute ? (
           <div className="settings-dock-cluster">
-            <Settings
-              onClose={closeToChat}
-              onConfigSaved={() => {
-                setConfigEpoch((e) => e + 1);
-                void refreshConfiguredRemotes();
-              }}
-              {...(atSwarmRoot
-                ? {}
-                : { onRestartOnboarding: restartOnboarding })}
-              initialSection={settingsSection}
-              initialItem={settingsItem}
-              initialField={settingsField}
-              activeSessionId={sidebarActiveId}
-              onSessionsDeleted={onSessionsDeletedInSettings}
-              // spawn_agent resolves definitions against the session's own
-              // cwd: the viewed session's workspace (or the folder a new chat
-              // picked) is the one the Subagents and Skills tabs list.
-              workspacePath={chatWorkspace || undefined}
-              onSessionTagsChanged={(id: string, tags: string[]) =>
-                setSessions((prev) =>
-                  prev.map((s) => (s.id === id ? { ...s, tags } : s)),
-                )
-              }
-              // On a relay the drawer edits the relay's own deployment.
-              relay={atSwarmRoot}
-            />
+            <Suspense fallback={null}>
+              <Settings
+                onClose={closeToChat}
+                onConfigSaved={() => {
+                  setConfigEpoch((e) => e + 1);
+                  void refreshConfiguredRemotes();
+                }}
+                {...(atSwarmRoot
+                  ? {}
+                  : { onRestartOnboarding: restartOnboarding })}
+                initialSection={settingsSection}
+                initialItem={settingsItem}
+                initialField={settingsField}
+                activeSessionId={sidebarActiveId}
+                onSessionsDeleted={onSessionsDeletedInSettings}
+                // spawn_agent resolves definitions against the session's own
+                // cwd: the viewed session's workspace (or the folder a new chat
+                // picked) is the one the Subagents and Skills tabs list.
+                workspacePath={chatWorkspace || undefined}
+                onSessionTagsChanged={(id: string, tags: string[]) =>
+                  setSessions((prev) =>
+                    prev.map((s) => (s.id === id ? { ...s, tags } : s)),
+                  )
+                }
+                // On a relay the drawer edits the relay's own deployment.
+                relay={atSwarmRoot}
+              />
+            </Suspense>
           </div>
         ) : null}
         {dockOpen ? (

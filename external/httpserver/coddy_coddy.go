@@ -1948,7 +1948,7 @@ func (s *Server) coddySessionPatch(w http.ResponseWriter, r *http.Request) {
 		case mid == "":
 			// Clearing the selection goes back to the configured agent model.
 			change.Model = &mid
-		case s.activeCfg() == nil || s.activeCfg().FindModelEntry(mid) == nil:
+		case s.activeCfg() == nil || s.activeCfg().FindChatModel(mid) == nil:
 			http.Error(w, errorJSON(ErrUnknownMetadataModel.Error()), http.StatusBadRequest)
 			return
 		default:

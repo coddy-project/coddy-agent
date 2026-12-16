@@ -15,13 +15,18 @@ import (
 	"time"
 
 	"github.com/EvilFreelancer/coddy-agent/internal/config"
+	"github.com/EvilFreelancer/coddy-agent/internal/decisioncatalog"
+	"github.com/EvilFreelancer/coddy-agent/internal/llm/models"
 	"github.com/EvilFreelancer/coddy-agent/internal/version"
 )
 
 // ModelEntry is one model advertised by a provider's model-listing endpoint.
 type ModelEntry struct {
-	ID   string `json:"id"`
-	Name string `json:"name,omitempty"`
+	Multimodal  *bool  `json:"multimodal,omitempty"`
+	ImageOutput *bool  `json:"image_output,omitempty"`
+	TextOutput  *bool  `json:"text_output,omitempty"`
+	ID          string `json:"id"`
+	Name        string `json:"name,omitempty"`
 	// ContextWindow is the context window the listing reports for the model,
 	// 0 when it reports none. Served as context_window on the provider models
 	// route; the session manager also reads it for models whose
@@ -32,12 +37,13 @@ type ModelEntry struct {
 	// them. nil when the listing says nothing (or says it in another shape), an
 	// empty slice when it lists none. Kept for the requests of a session, never
 	// served on the provider models route.
-	SupportedParameters  []string `json:"-"`
-	KimiProtocol         string   `json:"kimi_protocol,omitempty"`
-	KimiImageInput       *bool    `json:"kimi_image_input,omitempty"`
-	KimiThinkingType     string   `json:"kimi_thinking_type,omitempty"`
-	KimiReasoningLevels  []string `json:"kimi_reasoning_levels,omitempty"`
-	KimiDefaultReasoning string   `json:"kimi_default_reasoning,omitempty"`
+	SupportedParameters  []string                      `json:"-"`
+	KimiProtocol         string                        `json:"kimi_protocol,omitempty"`
+	KimiImageInput       *bool                         `json:"kimi_image_input,omitempty"`
+	KimiThinkingType     string                        `json:"kimi_thinking_type,omitempty"`
+	KimiReasoningLevels  []string                      `json:"kimi_reasoning_levels,omitempty"`
+	KimiDefaultReasoning string                        `json:"kimi_default_reasoning,omitempty"`
+	Decisions            *config.DecisionsModelOptions `json:"decisions,omitempty"`
 }
 
 // modelListTimeout bounds a single provider model-listing request.
@@ -48,6 +54,17 @@ const modelListTimeout = 15 * time.Second
 // (`models[model=<provider>/<id>]`), so anything outside this safe alphabet is
 // skipped rather than staged.
 var catalogModelIDRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
+
+// OpenCode and NeuralDeep may advertise namespaced IDs. The dotted UCI path
+// parser keeps slashes inside a selector value; brackets and equals still
+// cannot appear in an imported ID.
+var decisionCatalogModelIDRe = regexp.MustCompile(`^[A-Za-z0-9@][A-Za-z0-9._:@-]*(/[A-Za-z0-9@][A-Za-z0-9._:@-]*)*$`)
+
+// Keep the original allowlist for ordinary tier and gateway rows. Only the
+// decision catalog needs namespaced IDs such as typesafe/jev-1.14.
+func validLoginModelID(id string, decisions *config.DecisionsModelOptions) bool {
+	return catalogModelIDRe.MatchString(id) || decisions != nil && decisionCatalogModelIDRe.MatchString(id)
+}
 
 // codexModelsClientVersion is the Codex release the model catalog is asked
 // for; it has nothing to do with Coddy's own version. The backend leaves out
@@ -108,6 +125,17 @@ func ListModels(ctx context.Context, in ProviderInput) ([]ModelEntry, error) {
 		}
 		return normalizeCodexModels(entries), nil
 	}
+	hc, err := HTTPClientForProviderProxy(in.ProxyURL)
+	if err != nil {
+		return nil, err
+	}
+	return listHTTPModels(ctx, in, hc)
+}
+
+func listHTTPModels(ctx context.Context, in ProviderInput, hc *http.Client) ([]ModelEntry, error) {
+	if hc == nil {
+		return nil, fmt.Errorf("list models: provider HTTP client is required")
+	}
 	var url string
 	switch in.Type {
 	case "openai", "anthropic", "neuraldeep", "opencode", "grok":
@@ -127,11 +155,6 @@ func ListModels(ctx context.Context, in ProviderInput) ([]ModelEntry, error) {
 		}
 	default:
 		return nil, &UnsupportedProviderError{Provider: in.Type}
-	}
-
-	hc, err := HTTPClientForProviderProxy(in.ProxyURL)
-	if err != nil {
-		return nil, err
 	}
 
 	ctx, cancel := context.WithTimeout(ctx, modelListTimeout)
@@ -177,7 +200,11 @@ func ListModels(ctx context.Context, in ProviderInput) ([]ModelEntry, error) {
 		hc = wrapped
 	}
 
-	resp, err := hc.Do(req)
+	// Discovery can determine which protocol receives later requests. Do not
+	// accept a capability list (or forward credentials) from a redirect target.
+	client := *hc
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	resp, err := client.Do(req)
 	if err != nil {
 		return nil, err
 	}
@@ -190,6 +217,7 @@ func ListModels(ctx context.Context, in ProviderInput) ([]ModelEntry, error) {
 
 	var parsed struct {
 		Data []struct {
+			decisioncatalog.Metadata
 			ID          string `json:"id"`
 			Name        string `json:"name"`
 			DisplayName string `json:"display_name"`
@@ -226,15 +254,72 @@ func ListModels(ctx context.Context, in ProviderInput) ([]ModelEntry, error) {
 		if name == "" {
 			name = strings.TrimSpace(m.DisplayName)
 		}
+		imageInput, imageOutput, textOutput := m.ModalitiesInfo()
+		decisions := listedDecisionOptions(m.Metadata, in.Type, in.BaseURL, id)
+		if decisions != nil && decisions.Only {
+			value := false
+			textOutput = &value
+		}
 		out = append(out, ModelEntry{
+			Multimodal: imageInput, ImageOutput: imageOutput, TextOutput: textOutput,
 			ID:                  id,
 			Name:                name,
 			ContextWindow:       reportedContextWindow(m.Limit, m.ContextLength, m.MaxModelLen, m.MaxContextLength, m.ContextWindow, m.MaxInputTokens, m.MaxContextTokens),
 			SupportedParameters: listedParameters(m.SupportedParameters),
+			Decisions:           decisions,
 		})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	return out, nil
+}
+
+// listedDecisionOptions prefers live evidence and fills in missing capabilities
+// from the exact provider/model match, never from a base advertised in the list.
+func listedDecisionOptions(metadata decisioncatalog.Metadata, providerType, apiBase, id string) *config.DecisionsModelOptions {
+	capability, classified := metadata.Capability()
+	if capability.API == "" || !classified {
+		api, only := decisioncatalog.Lookup(providerType, apiBase, id)
+		if capability.API == "" {
+			capability.API = api
+		}
+		if !classified {
+			capability.Only = only
+		}
+	}
+	if capability.API == "" && metadata.HasSystemOneOutput() {
+		capability.API = "systemone"
+	}
+	if capability.API == "" && !capability.Only && !metadata.HasDecisionOutput() {
+		return nil
+	}
+	return &config.DecisionsModelOptions{Enable: capability.API != "", API: capability.API, Only: capability.Only}
+}
+
+func loginDecisionOptions(discovered *config.DecisionsModelOptions, existing *config.ModelEntry) *config.DecisionsModelOptions {
+	if discovered == nil || existing != nil && existing.Decisions != nil && !existing.Decisions.Detected {
+		return nil
+	}
+	cached := *discovered
+	cached.Detected = true
+	return &cached
+}
+
+func loginChatModel(cfg *config.Config, existing *config.ModelEntry, discovered, cached *config.DecisionsModelOptions) bool {
+	if discovered != nil && discovered.Only {
+		return false
+	}
+	if cached != nil {
+		return !cached.Only
+	}
+	return existing == nil || cfg.FindChatModel(existing.Model) != nil
+}
+
+func stageLoginDecisionRefresh(ref string, existing *config.ModelEntry, cached *config.DecisionsModelOptions) (config.UCICommand, bool) {
+	if cached == nil || existing.Decisions != nil && *existing.Decisions == *cached {
+		return config.UCICommand{}, false
+	}
+	value, _ := json.Marshal(cached)
+	return config.RefreshLoginModelDecisions(ref, string(value)), true
 }
 
 func listKimiProviderModels(ctx context.Context, in ProviderInput) ([]ModelEntry, error) {
@@ -267,7 +352,7 @@ func listKimiProviderModels(ctx context.Context, in ProviderInput) ([]ModelEntry
 	}
 	out := make([]ModelEntry, 0, len(models))
 	for _, m := range models {
-		out = append(out, ModelEntry{ID: m.ID, Name: m.DisplayName, ContextWindow: m.ContextWindow, KimiProtocol: m.Protocol, KimiImageInput: m.ImageInput, KimiThinkingType: m.ThinkingType, KimiReasoningLevels: m.ReasoningLevels, KimiDefaultReasoning: m.DefaultReasoning})
+		out = append(out, ModelEntry{ID: m.ID, Name: m.DisplayName, ContextWindow: m.ContextWindow, KimiProtocol: m.Protocol, KimiImageInput: m.ImageInput, Multimodal: m.ImageInput, KimiThinkingType: m.ThinkingType, KimiReasoningLevels: m.ReasoningLevels, KimiDefaultReasoning: m.DefaultReasoning})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	return out, nil
@@ -478,4 +563,32 @@ func readCodexCatalogCache() ([]codexModelCacheEntry, error) {
 		return nil, fmt.Errorf("list models: parse %s: %w", path, err)
 	}
 	return cache.Models, nil
+}
+
+// ModelImportModalities uses provider evidence before the embedded catalog.
+func ModelImportModalities(m ModelEntry) (bool, bool) {
+	var input, output bool
+	if limits, ok := models.Lookup(m.ID); ok {
+		input = limits.Multimodal
+		if limits.ImageOutput != nil {
+			output = *limits.ImageOutput
+		}
+	}
+	if m.Multimodal != nil {
+		input = *m.Multimodal
+	}
+	if m.ImageOutput != nil {
+		output = *m.ImageOutput
+	}
+	return input, output
+}
+
+func addLoginModelModalities(entry map[string]any, m ModelEntry) {
+	input, output := ModelImportModalities(m)
+	if input {
+		entry["multimodal"] = true
+	}
+	if output {
+		entry["image_generation"] = true
+	}
 }

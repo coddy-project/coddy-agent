@@ -936,6 +936,17 @@ test("NeuralDeep Sign In opens the hub and completes device authorization", asyn
   const fetchMock = vi.fn(
     async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
+      if (url.endsWith("/models")) {
+        return Response.json({
+          ok: true,
+          models: approved
+            ? ["frida-decisions", "clef-flash"].map((id) => ({
+                id,
+                decisions: { api: "systemone", only: true, enable: true },
+              }))
+            : [],
+        });
+      }
       if (init?.method === "POST") {
         return {
           ok: true,
@@ -986,6 +997,11 @@ test("NeuralDeep Sign In opens the hub and completes device authorization", asyn
       { timeout: 2000 },
     ),
   ).toBeInTheDocument();
+  for (const id of ["frida-decisions", "clef-flash"]) {
+    expect(
+      await screen.findByTestId(`provider-model-${id}`),
+    ).toBeInTheDocument();
+  }
 });
 
 test("NeuralDeep Sign In carries the endpoint picked in the form", async () => {
@@ -2244,7 +2260,15 @@ test("a model added from the provider list carries the catalog's window, max_tok
               context_window: 200000,
               max_tokens: 40000,
               multimodal: true,
+              image_output: true,
             },
+          },
+          {
+            id: "hybrid",
+            multimodal: false,
+            image_output: true,
+            decisions: { enable: true, api: "systemone" },
+            catalog: { multimodal: true, image_output: false },
           },
         ],
       }),
@@ -2267,6 +2291,8 @@ test("a model added from the provider list carries the catalog's window, max_tok
             },
             max_tokens: { type: "integer", title: "Max tokens" },
             multimodal: { type: "boolean", title: "Multimodal" },
+            image_generation: { type: "boolean", title: "Image generation" },
+            decisions: { type: "object" },
             reasoning_levels: {
               type: "array",
               title: "Reasoning levels",
@@ -2278,6 +2304,8 @@ test("a model added from the provider list carries the catalog's window, max_tok
             "max_context_tokens",
             "max_tokens",
             "multimodal",
+            "image_generation",
+            "decisions",
             "reasoning_levels",
           ],
         },
@@ -2287,7 +2315,9 @@ test("a model added from the provider list carries the catalog's window, max_tok
   let latest: Record<string, unknown> = {};
   function Seeded() {
     const [doc, setDoc] = React.useState<Record<string, unknown>>({
-      providers: [{ name: "demo", type: "openai" }],
+      providers: [
+        { name: "demo", type: "openai", api_base: "http://localhost:8000/v1" },
+      ],
       models: [],
     });
     return (
@@ -2313,8 +2343,18 @@ test("a model added from the provider list carries the catalog's window, max_tok
       max_context_tokens: 200000,
       max_tokens: 40000,
       multimodal: true,
+      image_generation: true,
     },
   ]);
+  fireEvent.click(await screen.findByTestId("provider-model-toggle-hybrid"));
+  expect(latest.models).toContainEqual({
+    model: "demo/hybrid",
+    max_context_tokens: 0,
+    max_tokens: 0,
+    multimodal: false,
+    image_generation: true,
+    decisions: { enable: true, api: "systemone", detected: true },
+  });
 });
 
 // The provider form is three blocks: Provider settings, Advanced settings

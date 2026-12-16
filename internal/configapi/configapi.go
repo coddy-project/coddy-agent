@@ -22,6 +22,8 @@ import (
 	"github.com/EvilFreelancer/coddy-agent/internal/config"
 )
 
+const decisionsCapabilitiesKey = "decisions_model_capabilities"
+
 // Backend is one surface's configuration editor.
 type Backend struct {
 	// Live returns the configuration running now. Required.
@@ -95,6 +97,9 @@ func (b *Backend) configGet(w http.ResponseWriter, _ *http.Request) {
 		return
 	}
 	dto := config.ConfigToJSONDTO(c)
+	if len(b.Sections) == 0 {
+		dto.DecisionsModelCapabilities = c.DecisionsCatalogCapabilities()
+	}
 	// The document names the configuration it was read from, and a PUT that
 	// sends it back is measured against that one.
 	if b.Revisions != nil {
@@ -152,6 +157,7 @@ func (b *Backend) scope(body []byte, base *config.Config) ([]byte, error) {
 	if sent == nil {
 		return nil, fmt.Errorf("the settings are a JSON object")
 	}
+	delete(sent, decisionsCapabilitiesKey)
 	taken := map[string]bool{"revision": true}
 	for _, k := range b.Sections {
 		taken[k] = true

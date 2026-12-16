@@ -3,12 +3,144 @@ package configapi
 import (
 	"bytes"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/EvilFreelancer/coddy-agent/internal/config"
 )
+
+func TestDecisionsModelCapabilitiesGetAndSave(t *testing.T) {
+	home := t.TempDir()
+	paths := config.Paths{Home: home, ConfigPath: filepath.Join(home, "config.yaml")}
+	source := `providers:
+  - name: hosted
+    type: neuraldeep
+  - name: custom
+    type: openai
+    api_base: http://localhost:8000/v1
+models:
+  - model: hosted/frida-decisions
+    decisions: {enable: false}
+  - model: hosted/clef-flash
+  - model: custom/frida-decisions
+    decisions: {enable: true, api: decisions, only: true}
+`
+	if err := os.WriteFile(paths.ConfigPath, []byte(source), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.LoadWithPaths(paths)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	b := Backend{
+		Live:      func() *config.Config { return cfg },
+		Install:   func(next *config.Config) error { cfg = next; return nil },
+		Revisions: NewRevisions(),
+	}
+	b.Register(mux)
+	get := func() map[string]json.RawMessage {
+		t.Helper()
+		rr := httptest.NewRecorder()
+		mux.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/coddy/config", nil))
+		if rr.Code != http.StatusOK {
+			t.Fatalf("GET = %d: %s", rr.Code, rr.Body)
+		}
+		var doc map[string]json.RawMessage
+		if err := json.Unmarshal(rr.Body.Bytes(), &doc); err != nil {
+			t.Fatal(err)
+		}
+		return doc
+	}
+	assertCatalog := func(doc map[string]json.RawMessage) {
+		t.Helper()
+		var catalog map[string]config.DecisionsModelOptions
+		if err := json.Unmarshal(doc[decisionsCapabilitiesKey], &catalog); err != nil {
+			t.Fatalf("GET omitted or returned invalid %s: %v", decisionsCapabilitiesKey, err)
+		}
+		want := config.DecisionsModelOptions{Enable: true, API: "systemone", Only: true}
+		if len(catalog) != 2 || catalog["hosted/frida-decisions"] != want || catalog["hosted/clef-flash"] != want {
+			t.Fatalf("GET catalog = %+v, want catalog options for both hosted models only", catalog)
+		}
+	}
+	doc := get()
+	assertCatalog(doc)
+	if string(doc["decisions"]) != "{}" {
+		t.Fatalf("GET decisions = %s, want no default model", doc["decisions"])
+	}
+	for _, forged := range []json.RawMessage{json.RawMessage(`{"hosted/frida-decisions":{"enable":false,"api":"forged"}}`), json.RawMessage(`"not a capability map"`)} {
+		doc[decisionsCapabilitiesKey] = forged
+		raw, err := json.Marshal(doc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rr := httptest.NewRecorder()
+		mux.ServeHTTP(rr, httptest.NewRequest(http.MethodPut, "/coddy/config", bytes.NewReader(raw)))
+		if rr.Code != http.StatusOK || strings.Contains(rr.Body.String(), decisionsCapabilitiesKey) {
+			t.Fatalf("PUT = %d: %s", rr.Code, rr.Body)
+		}
+		saved, err := os.ReadFile(paths.ConfigPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		disabled := cfg.FindModelEntry("hosted/frida-decisions")
+		auto := cfg.FindModelEntry("hosted/clef-flash")
+		manual := cfg.FindModelEntry("custom/frida-decisions")
+		if strings.Contains(string(saved), decisionsCapabilitiesKey) ||
+			auto == nil || auto.Decisions != nil ||
+			disabled == nil || disabled.Decisions == nil || *disabled.Decisions != (config.DecisionsModelOptions{}) ||
+			manual == nil || manual.Decisions == nil || *manual.Decisions != (config.DecisionsModelOptions{Enable: true, API: "decisions", Only: true}) {
+			t.Fatalf("PUT changed model overrides or wrote computed data: %s", saved)
+		}
+		assertCatalog(get())
+	}
+}
+
+func TestDecisionsSaveRequiresExplicitModel(t *testing.T) {
+	home := t.TempDir()
+	paths := config.Paths{Home: home, ConfigPath: filepath.Join(home, "config.yaml")}
+	const source = "decisions: {enable: false}\n"
+	if err := os.WriteFile(paths.ConfigPath, []byte(source), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.LoadWithPaths(paths)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := Backend{
+		Live:    func() *config.Config { return cfg },
+		Install: func(next *config.Config) error { cfg = next; return nil },
+	}
+	rr := httptest.NewRecorder()
+	b.configPut(rr, httptest.NewRequest(http.MethodPut, "/coddy/config", strings.NewReader(`{"decisions":{"enable":true}}`)))
+	if rr.Code != http.StatusBadRequest || !strings.Contains(rr.Body.String(), "model is required") {
+		t.Fatalf("PUT = %d: %s", rr.Code, rr.Body)
+	}
+	saved, err := os.ReadFile(paths.ConfigPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(saved) != source || cfg.Decisions != (config.DecisionsConfig{}) {
+		t.Fatalf("rejected PUT changed configuration: %+v, %s", cfg.Decisions, saved)
+	}
+}
+
+func TestDecisionsModelCapabilitiesOmittedWithoutCatalogMatches(t *testing.T) {
+	cfg := &config.Config{
+		Providers: []config.ProviderConfig{{Name: "local", Type: "openai", APIBase: "http://localhost:8000/v1"}},
+		Models:    []config.ModelEntry{{Model: "local/gpt-6-luna", Decisions: &config.DecisionsModelOptions{Enable: true, API: "decisions"}}},
+	}
+	b := Backend{Live: func() *config.Config { return cfg }}
+	rr := httptest.NewRecorder()
+	b.configGet(rr, httptest.NewRequest(http.MethodGet, "/coddy/config", nil))
+	if rr.Code != http.StatusOK || strings.Contains(rr.Body.String(), decisionsCapabilitiesKey) {
+		t.Fatalf("GET = %d: %s", rr.Code, rr.Body)
+	}
+}
 
 // One live configuration keeps one revision; a revision this process never issued -
 // from before a restart, or made up - names nothing, and neither does one older than
