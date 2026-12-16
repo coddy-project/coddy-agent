@@ -130,10 +130,11 @@ func modelSwitchOffered(cfg *config.Config) bool {
 	if cfg == nil {
 		return false
 	}
-	if len(cfg.Models) > 1 {
+	models := cfg.ChatModels()
+	if len(models) > 1 {
 		return true
 	}
-	return len(cfg.Models) == 1 && len(cfg.ReasoningChoicesFor(&cfg.Models[0])) > 0
+	return len(models) == 1 && len(cfg.ReasoningChoicesFor(&models[0])) > 0
 }
 
 // ResolvePath returns an absolute filesystem path resolved against cwd.

@@ -733,9 +733,30 @@ export const messagesEn: Record<string, string> = {
   "settings.group.memory.runs": "Runs",
   "settings.group.memory.limits": "Limits",
   "settings.group.memory.instructions": "Instructions",
+  "settings.decisions.group": "Decisions API",
+  "settings.decisions.capability": "Supports decisions",
+  "settings.decisions.capabilityDesc":
+    "Use this model to check shell commands.",
+  "settings.decisions.select": "Choose a model",
+  "settings.decisions.empty": "Add a decision model in Logical models",
+  "settings.modelIcons.text": "Text output",
+  "settings.modelIcons.imageInput": "Reads images",
+  "settings.modelIcons.imageOutput": "Generates images",
+  "settings.modelIcons.imageBoth": "Reads and generates images",
+  "settings.modelIcons.decisions": "Supports decisions",
+  "settings.modelIcons.decisionsOnly": "Decisions only",
+  "settings.decisions.protocol": "Decisions protocol",
+  "settings.decisions.protocol.auto": "Automatic",
+  "settings.decisions.protocol.systemone": "System One",
+  "settings.decisions.protocol.decisions": "OpenAI Decisions",
+  "settings.decisions.only": "Decisions only",
+  "settings.decisions.unconfirmedModel":
+    "This model is configured for command safety. Its decisions support has not been detected.",
+  "settings.decisions.invalidModel":
+    "This model is missing or does not support decisions. Select another model to repair the reference.",
   "settings.group.decisions.verdict": "Model and threshold",
   "settings.group.decisions.verdictDesc":
-    "The decisions model is asked about every shell command, local or over SSH, that you did not allow explicitly, and the command counts as unsafe once the probability of the unsafe option reaches the threshold. A command longer than the model reads counts as unsafe too: frida-decisions reads 512 tokens, clef-flash 8192. The check needs a NeuralDeep credential on the neuraldeep provider row.",
+    "Coddy asks for approval if the unsafe score reaches the threshold or the model cannot judge the entire command.",
   "settings.group.scheduler.jobs": "Jobs",
   "settings.group.logger.main": "Logger settings",
   "settings.group.sessions.storage": "Storage",
@@ -1226,7 +1247,7 @@ export const messagesEn: Record<string, string> = {
     "Ask the NeuralDeep decisions API whether a shell command, local or over SSH, is safe before the permission gate decides. A safe command runs without a prompt; an unsafe one is asked about in every mode, bypass included, and rejected where nobody can answer, the rejection landing in the chat as the command's result. The command allowlist, a session grant of exactly that command, a hook's allow and commands you approved in a prompt are not checked.",
   "settings.schema.decisions.model.label": "Decisions model",
   "settings.schema.decisions.model.desc":
-    "frida-decisions: encoder pass, up to 512 tokens of command text, ~20 ms per request, 1 quota unit. clef-flash: up to 8192 tokens, ~150 ms, 4 quota units.",
+    "Select a logical model with decisions support, or use one of the built-in NeuralDeep choices.",
   "settings.schema.decisions.threshold.label": "Unsafe threshold",
   "settings.schema.decisions.threshold.desc":
     "The probability of the unsafe option at or above which a command counts as unsafe. 0 uses the default (0.5); lower is stricter, higher lets borderline commands through.",
@@ -1550,6 +1571,8 @@ export const messagesEn: Record<string, string> = {
   "onboarding.proxy": "Proxy URL",
   "onboarding.proxyHint":
     "Model discovery, sign-in and chat requests use this route.",
+  "onboarding.noChatModels":
+    "No chat models are available. Choose a different provider.",
   "onboarding.validationFailed": "The configuration is invalid.",
   "onboarding.saveFailed": "Could not save the configuration ({status}).",
   "onboarding.saveFailedGeneric": "Could not save the configuration.",

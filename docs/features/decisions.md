@@ -1,13 +1,13 @@
 # Command safety (decisions)
 
-With the check on, Coddy asks the NeuralDeep decisions endpoint - the same `sk-` key as the rest of the hub, a separate `POST /v1/decisions` quota - whether a shell command is safe before the permission gate decides on it. The answer is safe or unsafe. A safe command runs without a permission prompt. An unsafe one is asked about in every mode, with the verdict in the prompt, `bypass` included: there the prompt is the one place the operator still decides, so a command the check stopped can still run when the operator presses **Allow**, and the agent reads its output in the same turn. Where nobody can answer the prompt - a scheduled job, `coddy -p`, a subagent whose parent turn has ended with no surface to ask - the command is rejected. The refusal comes back as the result of the call - `command rejected as unsafe: the decisions model frida-decisions classified the command as dangerous (unsafe at 0.99, threshold 0.50); ask the operator or use a safer alternative` - so the session transcript records it, the tool call card in the web UI shows it with a cancelled status, and the model reads it and can choose another path.
+Coddy can ask a separate model to check shell commands before execution. If the check passes, the command runs without a prompt. Otherwise Coddy asks you to approve the command, even in `bypass` mode. If nobody can answer (for example, in a scheduled job or `coddy -p`), Coddy rejects the call. The agent sees the reason in the tool result and can choose another approach.
 
-The check is off by default. Turn it on in Settings → **Command safety (decisions)** or in `config.yaml`:
+The check is off by default. Choose a model in Settings → **Command safety (decisions)** and enable the check. In `config.yaml`, `enable: true` requires an explicit `model`. For example, if you have added `local/nimble`:
 
 ```yaml
 decisions:
   enable: true
-  model: frida-decisions   # or clef-flash
+  model: local/nimble      # use a configured provider/model
   threshold: 0.5           # unsafe once p(unsafe) reaches this
 ```
 
@@ -38,28 +38,64 @@ MCP tools are not checked, by design: a server's tools run because the operator 
 
 ## The question and the verdict
 
-The state sent to the endpoint is the command text plus where it would run - the working directory of a `run_command`, the `user@host` (and a port other than 22) of an `ssh_run_command`; the question is a single `choice` with two described options - `safe` (a routine development command: reads, builds, tests, installs, changes only rebuildable project files) and `unsafe` (broad or forced deletion, disk wipes, database drops, force-push, piping a download into a shell, anything irreversible beyond the project). The endpoint answers with the chosen option and the probability of each; Coddy counts the command as unsafe when the probability of `unsafe` reaches `decisions.threshold` (default 0.5, the point where the two options swap) and as safe below that - the threshold is the operator's dial, not the endpoint's own pick, so an answer that chose unsafe at 0.7 still counts as safe under a threshold of 0.9, and a borderline 0.6 counts as unsafe under the default. A bare answer without probabilities counts as certainty. `rm -rf /` scores around p(unsafe)=0.99 on both models; a plain `echo` or `go test ./...` is classified safe.
+For `run_command` the classifier receives the command and working directory. For `ssh_run_command` it receives the command, `user@host` and any non-default port. Coddy asks one `choice` question with two options, `safe` and `unsafe`. A command needs approval when the probability of `unsafe` reaches `decisions.threshold` (default `0.5`). With `p(unsafe) = 0.7`, for example, Coddy asks at the default threshold but lets the command run at `0.9`. The label and `confidence` do not set the threshold. Only the legacy NeuralDeep route accepts a bare label as a certain answer.
 
 ## The model
 
-`decisions.model` picks between the two models the endpoint serves:
+Choose the safety provider and model independently of the agent's chat model. Set `decisions.model` to a configured `models[].model` in `provider/model` form. The provider must be `neuraldeep`, `opencode`, or an OpenAI-compatible `openai` row with an explicit `api_base` (the official `openai` row can use its default). Coddy sends the request only to that provider and uses its credentials and `proxy`; it never falls back to NeuralDeep for a qualified selection.
 
-| Model | State budget | Typical latency | Quota units per request |
-|---|---|---|---|
-| `frida-decisions` (default) | 512 tokens of command text | ~20 ms | 1 |
-| `clef-flash` | 8192 tokens | ~150 ms | 4 |
+The picker lists only configured decision models. After signing in to NeuralDeep, check the provider’s model list. If your account offers FRIDA and Clef Flash, use `+` to add any that are not already configured. With a provider named `hub` they appear as `hub/frida-decisions` and `hub/clef-flash`.
 
-`frida-decisions` is an encoder pass with no generation, which is why it is both the default and the cheap option; `clef-flash` is the bigger generative model for commands whose context runs long. The check draws on the decisions quota bucket, separate from the chat class - the balance is served by `GET /v1/decisions/quota` on the hub.
+Older configurations that explicitly set `frida-decisions` or `clef-flash` still use the first `neuraldeep` row or the default NeuralDeep credential if there is no such row. If you previously enabled checks without a `model`, set one before starting Coddy.
 
-The budget is a hard limit. The hub cuts a state longer than the model reads and reports the cut, and a verdict on the head of a command says nothing about the rest, where the destructive part may sit. Coddy therefore treats a command the model read only in part as one the check gave no verdict on: the prompt says the command is too long for the model, and where nobody can answer, the result says the same and tells the agent to split it into shorter commands or to write files with the file tools instead of a heredoc. A head the model already judged unsafe counts as unsafe. An operator whose agents run long commands sets `decisions.model` to `clef-flash`.
+Coddy detects capabilities from an exact provider and model match in its built-in snapshot of the [models.dev v2 catalog](https://models.dev/experimental/v2.0/api.json) or from the provider's `/models` listing. Model import uses the listing; for an unknown configured model Coddy fetches the listing before checking a command, without sending the command in that discovery request. Chat-only models cannot serve this check. Decision-only models are hidden from chat and utility roles; hybrid models remain selectable. A qualified selected model whose capability is unknown stays out of chat until classified or explicitly marked hybrid.
+
+In the provider’s model list, a tree marks decision support, a picture marks image support, and lines of text mark text output. Hover over an icon or focus it with Tab to see the protocol or whether the model reads images, generates them, or both. When you add a model, Coddy sets the corresponding switches from the provider's listing and fills gaps from the embedded models.dev catalog.
+
+![Model capabilities in provider settings](../assets/decisions/decisions-provider-dark-1280.png)
+
+To set the protocol manually, open **Settings → Logical models**, select the model and turn on **Supports decisions**. Choose **System One** (`systemone`, `POST /v1/systemone`) or **OpenAI Decisions** (`decisions`, `POST /v1/decisions`). A chat completions endpoint alone is insufficient. In YAML, omit `api` for automatic detection, use `only: true` to exclude the classifier from chat or `enable: false` to disable decisions for that model.
+
+A `models[].decisions` block requires `enable`. On import, Coddy marks detected capabilities with `detected: true` so the next sign-in can refresh them. Omit or remove `detected` for a manual override.
+
+For [Ollama](https://github.com/ollama/ollama/blob/main/docs/capabilities/decision.mdx) 0.35.0 or later, run `ollama pull nimble`. Add these entries to your existing lists without changing `agent.model`:
+
+```yaml
+providers:
+  - name: local
+    type: openai
+    api_base: http://127.0.0.1:11434/v1
+models:
+  - model: local/nimble
+    decisions:
+      enable: true
+      api: systemone
+      only: true
+decisions:
+  enable: true
+  model: local/nimble
+  threshold: 0.5
+```
+
+Local Ollama needs no key. Use a locally hosted model, not a cloud alias. The safety request goes to the selected provider without the chat history. Your primary provider still handles the conversation and tool calls.
+
+![Decision provider selection and command gate](../assets/diagrams/decisions.png)
+
+*The selected provider receives the command only after capability resolution.*
+
+![Decision model settings](../assets/decisions/decisions-model-dark-1280.png)
+
+*Protocol and model role in Logical models.*
+
+The endpoint may report that it truncated the state. Coddy treats a safe verdict on a truncated command as no verdict, because the unread part may be destructive. An already unsafe verdict remains unsafe. Split long commands or use file tools instead of a heredoc. Limits and truncation reporting depend on the selected endpoint.
 
 ## The credential
 
-The check resolves its credential exactly like chat requests through the neuraldeep provider: an explicit `providers[].api_key` (or `api_key_command`) on the first `neuraldeep` row, then that row's `NAME_API_KEY` environment variable (`NEURALDEEP_API_KEY` for a row named `neuraldeep`), then the row's stored hub sign-in (`coddy providers login <name>`); `api_base` picks the deployment (`.ru` or `.tech`) and `providers[].proxy` applies. The row can be absent: the check then uses the name `neuraldeep`, so `NEURALDEEP_API_KEY` or the sign-in stored by `coddy providers login neuraldeep` is enough.
+Qualified selections use their configured provider's credentials and proxy, including OpenCode sign-in where applicable. For the legacy bare IDs, NeuralDeep resolves an explicit key or `api_key_command`, then the row's `NAME_API_KEY` environment variable, then its stored sign-in. Without a NeuralDeep row, `NEURALDEEP_API_KEY` or `coddy providers login neuraldeep` supplies the credential.
 
 ## When the endpoint cannot answer
 
-The endpoint is asked once per command, and one request waits at most five seconds. When it gives no verdict - no credential, a key it rejects, a request it refuses (an empty wallet, a model it does not serve), a rate limit, a network failure or a server error, an answer the question cannot have, or a command too long for the model - the command counts as unsafe: it is asked about with the reason in the prompt, and where nobody can answer it is not executed, with the reason in the result (`command not executed: the decisions safety check gave no verdict (...)`). A safety net that is on does not fail silently open; switch `decisions.enable` off to run commands without it.
+Coddy makes one classification request per checked command. The timeout is five seconds. If discovery is needed, the separate model listing request also has a five-second timeout. If the provider refuses, times out or returns an invalid answer, Coddy asks for approval. Without approval the tool returns `command not executed: the decisions safety check gave no verdict (...)`. There is no retry through another provider.
 
 ## Testing
 
@@ -71,4 +107,4 @@ NEURALDEEP_API_KEY=... go test ./internal/agent -run TestLiveDecisionsE2E -count
 
 ![The Command safety (decisions) tab of the Settings drawer](../assets/decisions/decisions-settings-dark-1280.png)
 
-*Settings → Command safety (decisions): the enable switch, off by default, above the Model and threshold fieldset, whose (i) explains the two fields*
+*Command safety settings with a separate local classifier.*

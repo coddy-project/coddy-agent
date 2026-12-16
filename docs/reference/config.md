@@ -103,6 +103,11 @@ Named model entries the agent and UI can select.
 | `models[].responses.use_api` | boolean | false | For a provider of type openai, use the Responses API for this model instead of Chat Completions. Set to true only if the endpoint serves Responses. It has no effect when omitted or false. |
 | `models[].responses.dynamic_instructions` | boolean or null |  | Override support for request-specific instructions independently of lossless_replay. Omit to use the default for the model and endpoint. Explicit false disables the capability. Applies only to Responses requests. |
 | `models[].responses.lossless_replay` | boolean or null |  | Override support for replaying ordered Responses items independently of dynamic_instructions. Omit to use the default for the model and endpoint. Explicit false disables the capability. Applies only to Responses requests. |
+| `models[].decisions` | object or null |  | Manual decisions settings or cached discovery for this model. Omit the block to use automatic detection. |
+| `models[].decisions.enable` | boolean |  | Required for a decisions block. True allows selecting the model for command safety decisions; false disables decisions for the model. |
+| `models[].decisions.api` | string, one of `""`, `systemone`, `decisions` |  | Protocol for this model. Empty uses the catalog or lets the selected provider advertise the protocol. |
+| `models[].decisions.only` | boolean |  | Hide this model from chat and utility roles, even when decisions are disabled. Models known to support only decisions remain excluded. |
+| `models[].decisions.detected` | boolean |  | Marks cached capability from model discovery rather than a manual override. Login may refresh a detected block. Omit this key or set it to false in a manual block. |
 
 ### `agent`
 
@@ -477,12 +482,12 @@ Coddy for Browser: the extension connects to the HTTP server, lets chats work in
 
 ### `decisions`
 
-Ask the NeuralDeep decisions API whether a shell command is safe before the permission gate decides: a safe command runs without a prompt, an unsafe one is asked about in every mode, bypass included, and rejected where nobody can answer. See https://coddy.dev/docs/features/decisions.
+Ask the selected decisions model whether a shell command is safe before the permission gate decides: a safe command runs without a prompt, an unsafe one is asked about in every mode, bypass included, and rejected where nobody can answer. See https://coddy.dev/docs/features/decisions.
 
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
-| `decisions.enable` | boolean | false | Check run_command and ssh_run_command calls the operator did not allow explicitly against the decisions endpoint before the permission gate decides. A safe command runs without a prompt; an unsafe one, or one the check gave no verdict on, is asked about in every mode, bypass included, with the verdict in a prompt no mode or surface answers by itself, and where nobody can answer it is rejected, the rejection returned as the tool result so the session records it. Commands the allowlist, a session grant of exactly that command or a hook's allow approves are not checked, and neither are commands the operator approved in a prompt; a program-wide or prefix grant does not exempt a command from the check. Needs a NeuralDeep credential on the first provider row of type neuraldeep: its api_key or api_key_command, its NAME_API_KEY environment variable (NEURALDEEP_API_KEY for a row named neuraldeep or when there is no row) or its stored hub sign-in. |
-| `decisions.model` | string, one of `frida-decisions`, `clef-flash` | frida-decisions | Decisions model to ask: frida-decisions (encoder pass, up to 512 tokens of command text, ~20 ms per request) or clef-flash (up to 8192 tokens, ~150 ms). |
+| `decisions.enable` | boolean | false | Check run_command and ssh_run_command calls the operator did not allow explicitly against the decisions endpoint before the permission gate decides. A safe command runs without a prompt; an unsafe one, or one the check gave no verdict on, is asked about in every mode, bypass included, with the verdict in a prompt no mode or surface answers by itself, and where nobody can answer it is rejected, the rejection returned as the tool result so the session records it. Commands the allowlist, a session grant of exactly that command or a hook's allow approves are not checked, and neither are commands the operator approved in a prompt; a program-wide or prefix grant does not exempt a command from the check. A qualified model uses its configured provider. Legacy bare IDs use the first NeuralDeep provider or the default NeuralDeep connection when none is configured. |
+| `decisions.model` | string |  | Required when decisions.enable is true. Choose a configured provider/model reference on a neuraldeep, opencode, or openai provider. For an OpenAI-compatible provider other than openai, set api_base explicitly. Existing bare IDs frida-decisions and clef-flash still use the legacy NeuralDeep route. There is no default model. |
 | `decisions.threshold` | number | 0.5 | Probability of the unsafe option at or above which a command counts as unsafe. 0 uses the default (0.5); lower is stricter, higher lets borderline commands through. A bare unsafe answer counts as 1. |
 
 ### `extension_values`

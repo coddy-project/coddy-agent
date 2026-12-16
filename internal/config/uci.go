@@ -33,9 +33,22 @@ var ErrConfigStateUncertain = errors.New("config state is uncertain")
 
 // UCICommand is one staged configuration edit in uci-like notation.
 type UCICommand struct {
-	Op    string
-	Path  string
-	Value string
+	Op             string
+	Path           string
+	Value          string
+	loginModelEdit string
+}
+
+// SetLoginModelIfAbsent stages an import guarded against a model added since
+// discovery. ref must be a model ID safe for a dotted UCI selector.
+func SetLoginModelIfAbsent(ref, value string) UCICommand {
+	return UCICommand{Op: UCIOpSet, Path: "models[model=" + ref + "]", Value: value, loginModelEdit: "add"}
+}
+
+// RefreshLoginModelDecisions stages a metadata update guarded against a model
+// removed or manually edited since discovery.
+func RefreshLoginModelDecisions(ref, value string) UCICommand {
+	return UCICommand{Op: UCIOpSet, Path: "models[model=" + ref + "].decisions", Value: value, loginModelEdit: "refresh"}
 }
 
 // String renders the command in its canonical single-line form.
@@ -291,6 +304,30 @@ func applyUCICommand(root *yaml.Node, cmd UCICommand) error {
 	}
 	if err := refuseRedactedSelector(tokens); err != nil {
 		return fmt.Errorf("%s: %w", cmd.RedactedString(), err)
+	}
+	if cmd.loginModelEdit != "" {
+		_, exists, err := findConfigNode(root, tokens[:1])
+		if err != nil {
+			return err
+		}
+		if cmd.loginModelEdit == "add" && exists || cmd.loginModelEdit == "refresh" && !exists {
+			return nil
+		}
+		if cmd.loginModelEdit == "refresh" {
+			node, found, err := findConfigNode(root, tokens)
+			if err != nil {
+				return err
+			}
+			if found {
+				var existing *DecisionsModelOptions
+				if err := node.Decode(&existing); err != nil {
+					return err
+				}
+				if existing != nil && !existing.Detected {
+					return nil
+				}
+			}
+		}
 	}
 	switch cmd.Op {
 	case UCIOpSet:

@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/EvilFreelancer/coddy-agent/internal/config"
+	"github.com/EvilFreelancer/coddy-agent/internal/decisioncatalog"
 )
 
 // NeuralDeep hub sign-in. Two flows share the stored credential:
@@ -677,6 +678,7 @@ func FetchNeuralDeepWhoami(ctx context.Context, hub, key string, proxyOrClient a
 
 // NeuralDeepStatusModel is one chat model the key can use.
 type NeuralDeepStatusModel struct {
+	decisioncatalog.Metadata
 	ID  string `json:"id"`
 	Ctx int    `json:"ctx"`
 }
@@ -754,9 +756,63 @@ func neuralDeepHTTPError(op string, resp *http.Response) error {
 		op, resp.StatusCode, redactNeuralDeepSecrets(strings.TrimSpace(string(snippet))))
 }
 
+// neuralDeepLoginModels retains the tier's chat ordering and imports the
+// decision models the API gateway advertises to the same credential. A hub
+// response alone can contain only the tier's chat models.
+func neuralDeepLoginModels(ctx context.Context, st *NeuralDeepStatus, hub, apiBase, key string, hc *http.Client) []ModelEntry {
+	models := make([]ModelEntry, 0, len(st.Models))
+	indices := make(map[string]int, len(st.Models))
+	for _, row := range st.Models {
+		id := strings.TrimSpace(row.ID)
+		if _, ok := indices[id]; ok {
+			continue
+		}
+		indices[id] = len(models)
+		imageInput, imageOutput, textOutput := row.ModalitiesInfo()
+		models = append(models, ModelEntry{ID: id, ContextWindow: row.Ctx, Multimodal: imageInput, ImageOutput: imageOutput, TextOutput: textOutput,
+			Decisions: listedDecisionOptions(row.Metadata, "neuraldeep", apiBase, id)})
+	}
+
+	if strings.TrimSpace(hub) == "" {
+		hub = NeuralDeepHub()
+	}
+	// Use the login's matching official deployment, not an API URL obtained
+	// from the hub response. A stand must explicitly replace the API too.
+	if !strings.EqualFold(strings.TrimRight(strings.TrimSpace(hub), "/"), NeuralDeepOfficialHubFor(apiBase)) &&
+		strings.TrimSpace(os.Getenv(EnvNeuralDeepBaseURL)) == "" {
+		return models
+	}
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	gateway, err := listHTTPModels(ctx, ProviderInput{Type: "neuraldeep", APIKey: key, BaseURL: apiBase}, hc)
+	if err != nil {
+		slog.Debug("neuraldeep login: decision catalog unavailable; keeping hub model list")
+		return models
+	}
+	for _, row := range gateway {
+		if i, ok := indices[row.ID]; ok {
+			if row.Decisions != nil {
+				models[i].Decisions = row.Decisions
+			}
+			if row.Multimodal != nil {
+				models[i].Multimodal = row.Multimodal
+			}
+			if row.ImageOutput != nil {
+				models[i].ImageOutput = row.ImageOutput
+			}
+			if row.TextOutput != nil {
+				models[i].TextOutput = row.TextOutput
+			}
+		} else if row.Decisions != nil && row.Decisions.Only {
+			models = append(models, row)
+		}
+	}
+	return models
+}
+
 // ApplyNeuralDeepLoginToConfig makes a fresh login usable without hand-editing
-// YAML: it appends the provider entry and the tier's chat models (never
-// touching entries the user already has) through the staged-commit machinery
+// YAML: it adds the provider and tier models, and refreshes cached decisions
+// metadata without replacing manual overrides, through the staged-commit machinery
 // (validate, snapshot, atomic write), and sets agent.model only when it is
 // empty. apiBase is the deployment the login was made against: it is recorded
 // on a newly created provider row when it names a non-default deployment, and
@@ -765,7 +821,11 @@ func neuralDeepHTTPError(op string, resp *http.Response) error {
 // the other). It returns human-readable names of everything it changed; an
 // empty slice means the config already covered the login.
 func ApplyNeuralDeepLoginToConfig(ctx context.Context, cfg *config.Config, name, hub, apiBase, key string, proxyOrClient any) ([]string, error) {
-	st, err := FetchNeuralDeepStatus(ctx, hub, key, proxyOrClient)
+	client, err := providerHTTPClientArg(proxyOrClient)
+	if err != nil {
+		return nil, err
+	}
+	st, err := FetchNeuralDeepStatus(ctx, hub, key, client)
 	if err != nil {
 		return nil, fmt.Errorf("fetch the tier model catalog: %w", err)
 	}
@@ -800,29 +860,42 @@ func ApplyNeuralDeepLoginToConfig(ctx context.Context, cfg *config.Config, name,
 			}
 		}
 	}
-	for _, m := range st.Models {
-		id := strings.TrimSpace(m.ID)
-		if !catalogModelIDRe.MatchString(id) {
+	var defaultRef string
+	for _, m := range neuralDeepLoginModels(ctx, st, hub, loginBase, key, client) {
+		id := m.ID
+		if !validLoginModelID(id, m.Decisions) {
 			// The id feeds a config path; a hub (or a stand-in) must not be
 			// able to smuggle path syntax into the staged commands.
 			continue
 		}
 		ref := name + "/" + id
-		if cfg.FindModelEntry(ref) != nil {
+		existing := cfg.FindModelEntry(ref)
+		cached := loginDecisionOptions(m.Decisions, existing)
+		if defaultRef == "" && loginChatModel(cfg, existing, m.Decisions, cached) {
+			defaultRef = ref
+		}
+		if existing != nil {
+			if cmd, ok := stageLoginDecisionRefresh(ref, existing, cached); ok {
+				cmds = append(cmds, cmd)
+				added = append(added, "model "+ref+" decisions")
+			}
 			continue
 		}
 		entry := map[string]any{"model": ref}
-		if m.Ctx > 0 {
-			entry["max_context_tokens"] = m.Ctx
+		addLoginModelModalities(entry, m)
+		if cached != nil {
+			entry["decisions"] = cached
+		}
+		if m.ContextWindow > 0 {
+			entry["max_context_tokens"] = m.ContextWindow
 		}
 		entryJSON, _ := json.Marshal(entry)
-		cmds = append(cmds, config.UCICommand{Op: config.UCIOpSet, Path: fmt.Sprintf("models[model=%s]", ref), Value: string(entryJSON)})
+		cmds = append(cmds, config.SetLoginModelIfAbsent(ref, string(entryJSON)))
 		added = append(added, "model "+ref)
 	}
-	if strings.TrimSpace(cfg.Agent.Model) == "" && len(st.Models) > 0 {
-		def := name + "/" + st.Models[0].ID
-		cmds = append(cmds, config.UCICommand{Op: config.UCIOpSet, Path: "agent.model", Value: def})
-		added = append(added, "agent.model "+def)
+	if strings.TrimSpace(cfg.Agent.Model) == "" && defaultRef != "" {
+		cmds = append(cmds, config.UCICommand{Op: config.UCIOpSet, Path: "agent.model", Value: defaultRef})
+		added = append(added, "agent.model "+defaultRef)
 	}
 	if len(cmds) == 0 {
 		return nil, nil

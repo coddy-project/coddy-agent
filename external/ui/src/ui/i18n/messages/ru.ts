@@ -748,9 +748,31 @@ export const messagesRu: Record<string, string> = {
   "settings.group.memory.runs": "Запуски",
   "settings.group.memory.limits": "Ограничения",
   "settings.group.memory.instructions": "Инструкции",
+  "settings.decisions.group": "Decisions API",
+  "settings.decisions.capability": "Поддерживает decisions",
+  "settings.decisions.capabilityDesc":
+    "Использовать модель для проверки команд.",
+  "settings.decisions.select": "Выберите модель",
+  "settings.decisions.empty":
+    "Добавьте модель для проверки команд в настройках моделей",
+  "settings.modelIcons.text": "Текстовые ответы",
+  "settings.modelIcons.imageInput": "Распознаёт изображения",
+  "settings.modelIcons.imageOutput": "Создаёт изображения",
+  "settings.modelIcons.imageBoth": "Распознаёт и создаёт изображения",
+  "settings.modelIcons.decisions": "Поддерживает decisions",
+  "settings.modelIcons.decisionsOnly": "Только для decisions",
+  "settings.decisions.protocol": "Протокол decisions",
+  "settings.decisions.protocol.auto": "Автоматически",
+  "settings.decisions.protocol.systemone": "System One",
+  "settings.decisions.protocol.decisions": "OpenAI Decisions",
+  "settings.decisions.only": "Только для decisions",
+  "settings.decisions.unconfirmedModel":
+    "Модель выбрана для проверки команд, но её поддержка decisions пока не определена.",
+  "settings.decisions.invalidModel":
+    "Модель отсутствует или не поддерживает decisions. Выберите другую модель.",
   "settings.group.decisions.verdict": "Модель и порог",
   "settings.group.decisions.verdictDesc":
-    "Модель decisions получает каждую команду оболочки, локальную или через SSH, которую вы не разрешили явно, и команда считается небезопасной, когда вероятность небезопасного варианта достигает порога. Команда длиннее того, что читает модель, тоже считается небезопасной, frida-decisions читает 512 токенов, clef-flash 8192. Для проверки нужны учётные данные NeuralDeep в строке провайдера neuraldeep.",
+    "Coddy просит подтвердить запуск, если оценка опасности достигает порога или модель не может проверить команду целиком.",
   "settings.group.scheduler.jobs": "Задания",
   "settings.group.logger.main": "Настройки логирования",
   "settings.group.sessions.storage": "Хранилище",
@@ -1257,7 +1279,7 @@ export const messagesRu: Record<string, string> = {
     "Спрашивать NeuralDeep decisions API, безопасна ли команда оболочки, локальная или через SSH, до того как решает шлюз разрешений. Безопасная команда выполняется без запроса. О небезопасной спрашивают в любом режиме, включая bypass, а если ответить некому, её отклоняют, и отказ попадает в чат как результат команды. Список разрешённых команд, грант сессии именно на эту команду, allow-хук и команды, одобренные в запросе разрешения, не проверяются.",
   "settings.schema.decisions.model.label": "Модель decisions",
   "settings.schema.decisions.model.desc":
-    "frida-decisions: проход энкодера, до 512 токенов текста команды, ~20 мс на запрос, 1 единица квоты. clef-flash: до 8192 токенов, ~150 мс, 4 единицы квоты.",
+    "Выберите логическую модель с поддержкой decisions или один из встроенных вариантов NeuralDeep.",
   "settings.schema.decisions.threshold.label": "Порог небезопасности",
   "settings.schema.decisions.threshold.desc":
     'Вероятность опции "небезопасно", начиная с которой команда считается небезопасной. 0 - значение по умолчанию (0,5); ниже - строже, выше - допускает пограничные команды.',
@@ -1589,6 +1611,8 @@ export const messagesRu: Record<string, string> = {
   "onboarding.proxy": "URL прокси",
   "onboarding.proxyHint":
     "Прокси используется для получения списка моделей, авторизации и запросов к модели.",
+  "onboarding.noChatModels":
+    "У этого провайдера нет доступных моделей для чата. Выберите другого.",
   "onboarding.validationFailed": "Конфигурация недействительна.",
   "onboarding.saveFailed": "Не удалось сохранить конфигурацию ({status}).",
   "onboarding.saveFailedGeneric": "Не удалось сохранить конфигурацию.",

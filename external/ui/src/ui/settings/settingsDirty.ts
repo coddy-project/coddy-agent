@@ -6,6 +6,7 @@
 // drawer highlights Save while this says the form differs from the config it
 // was read from or last saved, and asks before it closes over such edits.
 
+import { withoutDecisionsMetadata } from "./decisionsModels";
 import {
   isInheritableBoolean,
   isStringMapSchema,
@@ -73,7 +74,7 @@ export function settingsFormDirty(
     return false;
   }
   const strip = (d: Doc): Doc => {
-    const { revision: _revision, ...rest } = d;
+    const { revision: _revision, ...rest } = withoutDecisionsMetadata(d);
     const httpserver = rest.httpserver;
     if (!isObject(httpserver) || !isObject(httpserver.login)) return rest;
     const {

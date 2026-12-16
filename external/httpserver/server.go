@@ -422,7 +422,7 @@ func defaultProviderFromAgentModel(cfg *config.Config) (llm.Provider, error) {
 		return nil, fmt.Errorf("config unavailable")
 	}
 	modelRef := strings.TrimSpace(cfg.Agent.Model)
-	if modelRef == "" {
+	if cfg.FindChatModel(modelRef) == nil {
 		// agent.model is optional since #336: the describe call is a
 		// server-side utility with no picker of its own, so it borrows the
 		// first configured model before declaring nothing is available.
@@ -662,12 +662,12 @@ func (s *Server) profileRow(cfg *config.Config, mode session.Mode, limits modelL
 	maxOutput := 0
 	params := slices.Clone(profileParameters)
 	if cfg != nil {
-		// ResolveModelID falls back to models[0] for an unlisted agent.model,
+		// ResolveModelID falls back to the first chat model for an unlisted agent.model,
 		// exactly the model the session would run, so the whole row describes
 		// one model.
 		ref := session.ResolveModelID(cfg, "")
 		window = s.contextWindowFor(cfg, ref)
-		ent := cfg.FindModelEntry(ref)
+		ent := cfg.FindChatModel(ref)
 		if ent != nil && providerTypeOf(cfg, ent) != "codex" && !cfg.ModelRunsACPAgent(ref) {
 			maxOutput = ent.MaxTokens
 		}
@@ -744,7 +744,7 @@ func (s *Server) findModelRow(cfg *config.Config, id string) (modelObj, bool) {
 	if cfg == nil {
 		return modelObj{}, false
 	}
-	if ent := cfg.FindModelEntry(id); ent != nil {
+	if ent := cfg.FindChatModel(id); ent != nil {
 		return s.directRow(cfg, ent, strings.TrimSpace(ent.Model), limits, session.ResolveModelID(cfg, "")), true
 	}
 	return modelObj{}, false
@@ -761,7 +761,9 @@ func (s *Server) handleModelGet(w http.ResponseWriter, r *http.Request) {
 		if s.httpModelIsCoddyProfile(id) {
 			ref = session.ResolveModelID(cfg, "")
 		}
-		s.mgr.AwaitContextWindows(r.Context(), cfg, []string{ref}, session.ContextWindowWait)
+		if cfg.FindChatModel(ref) != nil {
+			s.mgr.AwaitContextWindows(r.Context(), cfg, []string{ref}, session.ContextWindowWait)
+		}
 	}
 	if row, ok := s.findModelRow(cfg, id); ok {
 		w.Header().Set("Content-Type", "application/json")
@@ -783,20 +785,19 @@ func (s *Server) handleModels(w http.ResponseWriter, r *http.Request) {
 		Data:   nil,
 	}
 	cfg := s.activeCfg()
-	if cfg != nil {
+	chatModels := cfg.ChatModels()
+	if s.mgr != nil && len(chatModels) > 0 {
 		// max_context_tokens is the window the composer ring draws against,
 		// so it is the one the session's compaction trigger measures against
 		// (session.Manager.ContextWindow). context_length repeats it under
 		// OpenRouter's spelling, the one OpenAI-compatible clients read,
 		// another Coddy's provider included (issue #575). A model without the key reads its
 		// provider's listing: wait a bounded moment for one never read.
-		refs := make([]string, 0, len(cfg.Models))
-		for i := range cfg.Models {
-			refs = append(refs, cfg.Models[i].Model)
+		refs := make([]string, 0, len(chatModels))
+		for _, entry := range chatModels {
+			refs = append(refs, entry.Model)
 		}
-		if s.mgr != nil {
-			s.mgr.AwaitContextWindows(r.Context(), cfg, refs, session.ContextWindowWait)
-		}
+		s.mgr.AwaitContextWindows(r.Context(), cfg, refs, session.ContextWindowWait)
 	}
 	limits := modelLimitsOf(clientToolLimitsOf(cfg))
 	for _, mode := range sessionProfileModes(cfg) {
@@ -804,11 +805,11 @@ func (s *Server) handleModels(w http.ResponseWriter, r *http.Request) {
 	}
 	if cfg != nil {
 		// The same resolution a session applies to an empty selection:
-		// agent.model when it is listed, the first models[] row when it names
+		// agent.model when it is listed, the first chat row when it names
 		// one that is not, nothing while it is empty.
 		defaultModel := session.ResolveModelID(cfg, "")
-		for i := range cfg.Models {
-			ent := &cfg.Models[i]
+		for i := range chatModels {
+			ent := &chatModels[i]
 			mid := strings.TrimSpace(ent.Model)
 			if mid == "" {
 				continue
