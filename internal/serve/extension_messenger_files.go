@@ -267,6 +267,32 @@ func (s *extensionMessengerSender) warnCapability(capability, requirement string
 	log.Warn("extension channel capability is not declared in the manifest", "channel", s.delivery.Channel, "capability", capability, "required", requirement)
 }
 
+const permissionPromptRunes = 1200
+
+// Use the permission prompt prepared by the agent. Step output can be hidden
+// and is not part of the approval request.
+func permissionPromptText(content []acp.ToolCallResultItem) string {
+	for _, item := range content {
+		if item.Content.Type != "" && item.Content.Type != acp.ContentTypeText {
+			continue
+		}
+		body := strings.TrimSpace(item.Content.Text)
+		if body == "" {
+			continue
+		}
+		// Stop at the first omitted rune without copying a large request.
+		n := 0
+		for i := range body {
+			if n == permissionPromptRunes {
+				return body[:i] + "…"
+			}
+			n++
+		}
+		return body
+	}
+	return ""
+}
+
 func (s *extensionMessengerSender) RequestPermission(ctx context.Context, params acp.PermissionRequestParams) (*acp.PermissionResult, error) {
 	manifest := s.conversation.channel
 	if !manifest.PermissionsSurface || !manifest.Features.Cards || s.conversation.runner == nil {
@@ -280,9 +306,15 @@ func (s *extensionMessengerSender) RequestPermission(ctx context.Context, params
 	if len(options) == 0 {
 		return &acp.PermissionResult{Outcome: "cancelled", OptionID: "reject", Reason: "the permission request has no choices"}, nil
 	}
-	text := params.ToolCall.Title
+	text := strings.TrimSpace(params.ToolCall.Title)
 	if text == "" {
-		text = params.ToolCall.Name
+		text = strings.TrimSpace(params.ToolCall.Name)
+	}
+	if body := permissionPromptText(params.ToolCall.Content); body != "" {
+		if text != "" {
+			text += "\n\n"
+		}
+		text += body
 	}
 	request := channel.AskRequest{
 		Channel: s.delivery.Channel, Kind: "permission", Text: text, Options: options,

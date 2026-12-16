@@ -89,6 +89,13 @@ sent with `channel.ask` when `permissions_surface` or `questions_surface` is
 enabled; `channel.answer` binds the answer to the right conversation and user
 and enforces its timeout.
 
+Permission cards show the call title or tool name, followed by the first
+nonempty text block from the permission prompt. This can be the rationale,
+arguments or an HTTP request. An ellipsis after 1,200 characters marks a
+truncated preview. For a group request, administrators receive the details
+in direct messages even when the group hides steps and cards. The group
+receives only the approval notice.
+
 The host splits rendered UTF-16 text, applies per-channel and per-conversation
 rates, retries transient failures with the same idempotency key and persists
 unsent text and immutable file snapshots in the outbox. `async:true` lets a

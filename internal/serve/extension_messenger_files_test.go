@@ -102,6 +102,32 @@ func TestHostPolicyWorkspaceOverridesManifestAndCanBeRequired(t *testing.T) {
 	}
 }
 
+func TestPermissionPromptTextQuotesTheCall(t *testing.T) {
+	if got := permissionPromptText(nil); got != "" {
+		t.Fatalf("empty body %q", got)
+	}
+	const rationale = "Read the project settings."
+	content := []acp.ToolCallResultItem{
+		{Content: acp.ContentBlock{Type: acp.ContentTypeReasoning, Text: "private"}},
+		{Content: acp.ContentBlock{Type: acp.ContentTypeText, Text: " \n"}},
+		{Content: acp.ContentBlock{Type: acp.ContentTypeText, Text: " " + rationale + "\n"}},
+		{Content: acp.ContentBlock{Type: acp.ContentTypeText, Text: "another block"}},
+	}
+	if got := permissionPromptText(content); got != rationale {
+		t.Fatalf("prompt %q", got)
+	}
+	limit := strings.Repeat("я", permissionPromptRunes-1) + "📂"
+	for _, tc := range []struct{ input, want string }{
+		{limit, limit},
+		{limit + "ещё", limit + "…"},
+	} {
+		got := permissionPromptText([]acp.ToolCallResultItem{{Content: acp.ContentBlock{Text: tc.input}}})
+		if got != tc.want {
+			t.Fatalf("got %d runes, want %d", len([]rune(got)), len([]rune(tc.want)))
+		}
+	}
+}
+
 func TestPermissionWithoutDeclaredSurfaceLogsTheRequiredManifestFields(t *testing.T) {
 	var output bytes.Buffer
 	conversation := &extensionMessengerConversation{

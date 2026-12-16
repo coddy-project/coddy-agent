@@ -2,6 +2,7 @@ package serve
 
 import (
 	"context"
+	"encoding/json"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -254,6 +255,36 @@ func TestGroupAccessChecksThePersonAndNarrowsTheirTools(t *testing.T) {
 	}
 }
 
+func TestDirectPermissionCardShowsPromptBody(t *testing.T) {
+	sender, platform, runner, _ := messengerSenderForTest(t, extensions.ChannelFeatures{Cards: true})
+	conversation, _, _ := commandConversationForTest(t)
+	conversation.channel.Features.Cards = true
+	conversation.channel.PermissionsSurface = true
+	conversation.runner = runner
+	sender.conversation = conversation
+	var card channel.AskRequest
+	platform.answer = func(call messengerTestCall) (json.RawMessage, error) {
+		card = call.payload.(channel.AskRequest)
+		_, err := runner.AnswerAsk(channel.AskAnswer{
+			Channel: card.Channel, AskID: card.AskID, Choice: "allow", Peer: sender.delivery.Peer,
+		})
+		return json.RawMessage(`{"ok":true}`), err
+	}
+	const body = `Arguments: {"command":"ls -la"}`
+	result, err := sender.RequestPermission(t.Context(), acp.PermissionRequestParams{
+		ToolCall: acp.PermissionToolCall{Name: "run_command", Title: "Run: run_command", Content: []acp.ToolCallResultItem{
+			{Type: "content", Content: acp.ContentBlock{Type: "text", Text: body}},
+		}},
+		Options: []acp.PermissionOption{{OptionID: "allow", Name: "Allow"}},
+	})
+	if err != nil || result.Outcome != "selected" || result.OptionID != "allow" {
+		t.Fatalf("answer %+v, err %v", result, err)
+	}
+	if card.Conversation != "user:u1" || card.Text != "Run: run_command\n\n"+body {
+		t.Fatalf("permission card %+v", card)
+	}
+}
+
 func TestGroupPermissionReachesAdminsDespiteGroupCardsBeingDisabled(t *testing.T) {
 	conversation, _, _ := commandConversationForTest(t)
 	conversation.channel.Driver = "messenger"
@@ -289,8 +320,10 @@ func TestGroupPermissionReachesAdminsDespiteGroupCardsBeingDisabled(t *testing.T
 	done := make(chan result, 1)
 	go func() {
 		answer, err := sender.RequestPermission(context.Background(), acp.PermissionRequestParams{
-			ToolCall: acp.PermissionToolCall{Name: "run_command", Title: "run_command"},
-			Options:  []acp.PermissionOption{{OptionID: "allow", Name: "Allow"}},
+			ToolCall: acp.PermissionToolCall{Name: "http_request", Content: []acp.ToolCallResultItem{
+				{Content: acp.ContentBlock{Type: "text", Text: "GET /private HTTP/1.1\nHost: example.org"}},
+			}},
+			Options: []acp.PermissionOption{{OptionID: "allow", Name: "Allow"}},
 		})
 		done <- result{answer: answer, err: err}
 	}()
@@ -319,6 +352,9 @@ func TestGroupPermissionReachesAdminsDespiteGroupCardsBeingDisabled(t *testing.T
 	for index, adminID := range []string{"u1", "u2"} {
 		if requests[index].Conversation != "user:"+adminID || requests[index].UserID != adminID {
 			t.Fatalf("request %d = %+v", index, requests[index])
+		}
+		if !strings.HasSuffix(requests[index].Text, "\nhttp_request\n\nGET /private HTTP/1.1\nHost: example.org") {
+			t.Errorf("missing request body for %s: %q", adminID, requests[index].Text)
 		}
 	}
 	applied, err := runner.AnswerAsk(channel.AskAnswer{
