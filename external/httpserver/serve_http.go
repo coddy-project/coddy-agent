@@ -99,7 +99,7 @@ func Serve(ctx context.Context, opts Options) error {
 	warmDone := make(chan struct{})
 	go func() {
 		defer close(warmDone)
-		opts.Mgr.FileStore().WarmSearchSidecars(warmCtx)
+		opts.Mgr.FileStore().WarmSearchSidecars(warmCtx, s.log)
 	}()
 	defer func() {
 		stopWarm()

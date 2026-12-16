@@ -38,7 +38,7 @@ func TestSearchWarmFeature(t *testing.T) {
 			})
 			sc.Step(`^search sidecars are prepared$`, func() {
 				prepared = nil
-				store.warmSearchSidecars(context.Background(), 0, func(ctx context.Context, path string) error {
+				store.warmSearchSidecars(context.Background(), func(ctx context.Context, path string) error {
 					if err := ensureSearchSidecar(ctx, path); err != nil {
 						warmErr = err
 						return err

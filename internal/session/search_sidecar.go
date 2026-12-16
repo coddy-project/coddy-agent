@@ -38,28 +38,28 @@ func searchHeader(info os.FileInfo, identity string, text []byte) string {
 	return fmt.Sprintf("coddy-search-v1 %s %d %d %d %x", identity, info.Size(), info.ModTime().UnixNano(), searchChangeTime(info), sha256.Sum256(text))
 }
 
-func readSearchSidecar(ctx context.Context, root *os.Root, info os.FileInfo, identity string) (string, bool) {
+func readSearchSidecar(ctx context.Context, root *os.Root, info os.FileInfo, identity string) ([]byte, bool) {
 	if identity == "" {
-		return "", false
+		return nil, false
 	}
 	file, err := gitws.OpenRegularIn(root, searchSidecar)
 	if err != nil {
-		return "", false
+		return nil, false
 	}
 	defer func() { _ = file.Close() }()
 	st, err := file.Stat()
 	if err != nil || st.Size() > maxSearchCacheBytes+256 {
-		return "", false
+		return nil, false
 	}
 	data := make([]byte, st.Size())
 	if _, err := io.ReadFull(searchContextReader{ctx, file}, data); err != nil {
-		return "", false
+		return nil, false
 	}
 	header, body, ok := bytes.Cut(data, []byte{'\n'})
 	if !ok || string(header) != searchHeader(info, identity, body) {
-		return "", false
+		return nil, false
 	}
-	return string(body), true
+	return body, true
 }
 
 func writeSearchSidecar(root *os.Root, info os.FileInfo, identity, text string) error {
@@ -95,9 +95,17 @@ func sameSearchSource(a, b os.FileInfo) bool {
 	return a.Size() == b.Size() && a.ModTime().Equal(b.ModTime()) && os.SameFile(a, b) && searchChangeTime(a) == searchChangeTime(b)
 }
 
+var errSearchCacheMiss = errors.New("search text needs rebuilding")
+
 // Both lazy search and the startup worker can repair a legacy bundle. Never
 // create the directory here: a conversation may have been deleted mid-scan.
 func loadSearchText(ctx context.Context, path string) (searchText, error) {
+	return readSearchSource(ctx, path, false)
+}
+
+// A probe validates the same checksum as a search without copying the body
+// to a string or keeping the transcript open while the worker waits.
+func readSearchSource(ctx context.Context, path string, probe bool) (searchText, error) {
 	if err := ctx.Err(); err != nil {
 		return searchText{}, err
 	}
@@ -117,7 +125,13 @@ func loadSearchText(ctx context.Context, path string) (searchText, error) {
 	}
 	identity := searchFileIdentity(file, info)
 	if text, ok := readSearchSidecar(ctx, root, info, identity); ok {
-		return searchText{info, text}, nil
+		if probe {
+			return searchText{}, nil
+		}
+		return searchText{info, string(text)}, nil
+	}
+	if probe {
+		return searchText{}, errSearchCacheMiss
 	}
 	text, err := readSearchText(ctx, searchContextReader{ctx, file})
 	if err != nil {

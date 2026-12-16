@@ -37,6 +37,8 @@ In **History**, enter a few words separated by spaces. For example, `postgres ro
 
 When the HTTP server starts, it prepares `search.txt` for existing chats in the background, working through the regular list before the archive. A search that reaches a chat before the cache is ready reads `messages.json` directly. The first search over a large archive can take several seconds.
 
+When the server finds the first chat that needs indexing, it logs `indexing sessions in the background` once at `INFO` level. It checks up-to-date files without pausing and leaves at least 100 ms between cache rebuilds.
+
 Coddy updates the cache when it saves a changed conversation. It leaves out tool results, attachment bodies, reasoning, system messages, automatic notices and compaction summaries. You can delete `search.txt` without losing messages. If the file is missing, stale or damaged, Coddy rebuilds it from the transcript. Search still works if Coddy cannot write the cache.
 
 In the web UI, the agent can call `session_search` with a `query`. The same matching rules apply, but the tool searches only other local chats in the current workspace. It skips the archive, gateway chats, scheduler and `coddy -p` runs, and subagent sessions. The agent gets up to 20 matches without message text. To find sessions with a turn or background task in progress, pass `active_only: true`. You can omit `query` in that case.

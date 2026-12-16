@@ -3,7 +3,9 @@ package session
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -16,11 +18,32 @@ const searchWarmPause = 100 * time.Millisecond
 
 // WarmSearchSidecars prepares root conversation sidecars until the scan finishes
 // or ctx is cancelled. It does not populate the in-memory search cache.
-func (f *FileStore) WarmSearchSidecars(ctx context.Context) {
-	f.warmSearchSidecars(ctx, searchWarmPause, ensureSearchSidecar)
+func (f *FileStore) WarmSearchSidecars(ctx context.Context, log *slog.Logger) {
+	var next time.Time
+	f.warmSearchSidecars(ctx, func(ctx context.Context, path string) error {
+		if _, err := readSearchSource(ctx, path, true); !errors.Is(err, errSearchCacheMiss) {
+			return err
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if next.IsZero() {
+			log.InfoContext(ctx, "indexing sessions in the background")
+		} else if remaining := time.Until(next); remaining > 0 {
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(remaining):
+			}
+		}
+		// A foreground search or save may have repaired the file meanwhile.
+		err := ensureSearchSidecar(ctx, path)
+		next = time.Now().Add(searchWarmPause)
+		return err
+	})
 }
 
-func (f *FileStore) warmSearchSidecars(ctx context.Context, pause time.Duration, ensure func(context.Context, string) error) {
+func (f *FileStore) warmSearchSidecars(ctx context.Context, ensure func(context.Context, string) error) {
 	if f == nil || f.Root == "" {
 		return
 	}
@@ -55,14 +78,6 @@ func (f *FileStore) warmSearchSidecars(ctx context.Context, pause time.Duration,
 					break
 				}
 				_ = ensure(ctx, path) // A damaged or concurrently removed bundle is skipped.
-				if pause > 0 {
-					timer := time.NewTimer(pause)
-					select {
-					case <-ctx.Done():
-						timer.Stop()
-					case <-timer.C:
-					}
-				}
 			}
 			if readErr != nil {
 				break
