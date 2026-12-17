@@ -62,6 +62,14 @@ Prefer this over the install script on a machine you administer: the files are t
 package database, the man page and shell completions are wired up for you, and `coddy update`
 knows not to fight your package manager.
 
+The [Coddy package repository](https://repo.coddy.dev/) provides the 10 latest stable versions for
+**amd64** and **arm64**, with signed APT and DNF indexes and signed RPM packages. Follow the setup
+instructions on the repository page. Before trusting the signing key, check that its fingerprint is
+**`615DC82EB0F9199D2D5F3648AD063F6A44F984FA`**. After adding the repository, install Coddy with
+**`sudo apt install coddy`** or **`sudo dnf install coddy`**.
+
+You can also install a release package manually.
+
 **Debian, Ubuntu and derivatives**
 
 ```bash
@@ -150,9 +158,7 @@ The package removal cannot reach into each account's **`~/.config`**, so it leav
 service enabled and prints the commands that clear it
 ([Removing the service](../operate/serve.md#removing-the-service)).
 
-There is no apt or dnf repository to subscribe to: the packages are release assets, so a new version
-arrives when you install the newer file or run **`sudo coddy update`**, not from a background
-**`apt upgrade`**.
+With the repository connected, package manager upgrades can install new Coddy releases.
 
 ### Building the packages yourself
 
