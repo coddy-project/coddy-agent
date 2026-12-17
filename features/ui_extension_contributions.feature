@@ -24,6 +24,12 @@ Feature: UI extension contributions
     When a call of that tool waits for permission
     Then the preview appears under the host call preview and the host options remain
 
+  Scenario: Extend the session dashboard without modifying the host DOM
+    Given an extension that subscribes to the dashboard toolbar
+    When the dashboard opens and closes
+    Then the extension receives the toolbar and then null
+    And it can rename the dashboard refresh interval by its schema key
+
   Scenario: Open a panel from a menu item
     Given an extension panel and a menu action that opens it
     When the user selects the menu action

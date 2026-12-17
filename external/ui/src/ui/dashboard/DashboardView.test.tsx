@@ -537,6 +537,8 @@ describe("polling", () => {
       </ConfirmProvider>
     );
     const view = renderRtl(board(false));
+    const toolbar = '[data-extension-anchor="dashboard.toolbar"]';
+    expect(view.container.querySelector(toolbar)).toBeInTheDocument();
     expect(
       screen.queryByRole("region", { name: "Provider limits" }),
     ).not.toBeInTheDocument();
@@ -597,6 +599,9 @@ describe("switched off", () => {
       />,
     );
     expect(screen.getByTestId("dashboard-disabled")).toBeInTheDocument();
+    expect(
+      document.querySelector('[data-extension-anchor="dashboard.toolbar"]'),
+    ).toBeNull();
     expect(screen.queryByTestId("dashboard-columns")).toBeNull();
     expect(fetchMock).not.toHaveBeenCalled();
     fireEvent.click(screen.getByTestId("dashboard-open-settings"));

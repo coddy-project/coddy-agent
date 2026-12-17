@@ -698,9 +698,6 @@ export function NavRail(props: {
             </div>
           ) : null}
 
-          {inBar("extensions") ? (
-            <ExtensionMenu className={navBtnCls} wide={pillWide} />
-          ) : null}
           <ExtensionAnchor name="nav.rail" />
           {inBar("dashboard") ? (
             <div className="rail-tip-host">
@@ -750,6 +747,10 @@ export function NavRail(props: {
                 </span>
               ) : null}
             </div>
+          ) : null}
+
+          {inBar("extensions") ? (
+            <ExtensionMenu className={navBtnCls} wide={pillWide} />
           ) : null}
 
           {inBar("settings") ? (

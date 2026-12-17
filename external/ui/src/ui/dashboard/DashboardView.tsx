@@ -7,6 +7,7 @@ import {
   useState,
 } from "react";
 import { useConfirm } from "../components/useConfirm";
+import { ExtensionAnchor } from "../extensions/ExtensionAnchor";
 import { useT } from "../i18n/I18nProvider";
 import { CoddyWorkIndicator } from "../messages/CoddyWorkIndicator";
 import { useRailEscapeStep } from "../nav/railEscape";
@@ -623,6 +624,7 @@ export default function DashboardView({
         </div>
       ) : (
         <div className="dashboard-body">
+          <ExtensionAnchor name="dashboard.toolbar" />
           {showProviderLimits ? <ProviderStrip /> : null}
           {error ? (
             <div className="dashboard-error" role="alert">

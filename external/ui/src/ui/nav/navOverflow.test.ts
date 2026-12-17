@@ -29,9 +29,9 @@ describe("splitNavItems", () => {
     expect(splitNavItems(everything).menu).toEqual([
       "dashboard",
       "scheduler",
-      "extensions",
       "docs",
       "statistics",
+      "extensions",
       "settings",
       "signOut",
     ]);

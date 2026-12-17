@@ -361,7 +361,11 @@ coddy.ui.registerMenuItem({
 
 `coddy.ui.registerPanel` gives an extension a surface of its own, and `coddy.ui.openPanel(id)` opens it. `placement` is `"slide-over"`, `"full"` or `"drawer"`; one panel is open at a time. Escape and the close button run the mount cleanup. The handle updates and removes the panel the way a page's does.
 
-An anchor is a named box of the host surface: `composer.actions`, `composer.tabs`, `chat.header`, `nav.rail`, `statusline`, `sessions.toolbar` or `settings.footer`. `coddy.ui.anchor(name)` returns the box, or `null` while its surface is closed - the host mounts a box only while its surface is open. `coddy.ui.onAnchor(name, fn)` returns a `remove()` handle and calls `fn(boxOrNull)` on attach and detach, immediately with the box when it is already there.
+An anchor is a named box of the host surface: `composer.actions`, `composer.tabs`, `chat.header`, `nav.rail`, `statusline`, `sessions.toolbar`, `dashboard.toolbar` or `settings.footer`. `coddy.ui.anchor(name)` returns the box, or `null` while its surface is closed - the host mounts a box only while its surface is open. `coddy.ui.onAnchor(name, fn)` returns a `remove()` handle and calls `fn(boxOrNull)` on attach and detach, immediately with the box when it is already there.
+
+Declare `dashboard.toolbar` in `required_features` and subscribe with `coddy.ui.onAnchor("dashboard.toolbar", fn)`. The box sits above the board columns even when provider limits are hidden. The callback receives `null` when the dashboard closes or is disabled. Remove your controls and cancel pending requests then. Use the `dashboard` section for settings fields. `coddy.settings.renameRow("dashboard", "refresh_interval_seconds", label)` takes the schema key, not the translated label.
+
+![The Dashboard summary extension counts waiting and failed sessions](../assets/extensions/dashboard-toolbar-dark-1280.png)
 
 ## Hooks in interface elements
 

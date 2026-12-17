@@ -5,7 +5,7 @@
  * folds and shows every item it has.
  *
  * `NAV_BAR` is the row in bar order. `NAV_MENU_ORDER` is the menu under More:
- * dashboard, scheduler, extensions, documentation, statistics and settings,
+ * dashboard, scheduler, documentation, statistics, extensions and settings,
  * then a separator and signing out last.
  */
 export type NavItemId =
@@ -29,9 +29,9 @@ export const NAV_BAR: readonly NavItemId[] = [
 export const NAV_MENU_ORDER: readonly NavItemId[] = [
   "dashboard",
   "scheduler",
-  "extensions",
   "docs",
   "statistics",
+  "extensions",
   "settings",
   "signOut",
 ];

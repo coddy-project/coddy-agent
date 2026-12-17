@@ -583,6 +583,37 @@ describe("NavRail on a phone: the More menu", () => {
     },
   );
 
+  it("places Extensions immediately above Settings on the desktop rail", async () => {
+    stubStacked(false);
+    stubExtensions([true]);
+    render(
+      <ExtensionsProvider>
+        <NavRail
+          {...base}
+          onOpenDashboard={() => {}}
+          onOpenStatistics={() => {}}
+        />
+      </ExtensionsProvider>,
+    );
+    await screen.findByTestId("nav-extensions");
+    const order = Array.from(document.querySelectorAll("[data-testid]"), (el) =>
+      el.getAttribute("data-testid"),
+    ).filter((id) =>
+      [
+        "nav-dashboard",
+        "nav-statistics",
+        "nav-extensions",
+        "nav-settings",
+      ].includes(id ?? ""),
+    );
+    expect(order).toEqual([
+      "nav-dashboard",
+      "nav-statistics",
+      "nav-extensions",
+      "nav-settings",
+    ]);
+  });
+
   it("hides Extensions when no packages are installed", async () => {
     stubStacked(false);
     stubExtensions([]);
@@ -625,9 +656,9 @@ describe("NavRail on a phone: the More menu", () => {
     ).toEqual([
       "nav-more-dashboard",
       "nav-more-scheduler",
-      "nav-extensions",
       "nav-more-docs",
       "nav-more-statistics",
+      "nav-extensions",
       "nav-more-settings",
       "separator",
       "nav-more-sign-out",

@@ -35,6 +35,14 @@ func TestExtensionContributionsFeature(t *testing.T) {
 		sc.Step(`^the preview appears under the host call preview and the host options remain$`, func() error {
 			return runVitestScenario("src/ui/extensions/ExtensionPermissionPreview.test.tsx", "the preview appears under the host call preview and the host options remain")
 		})
+		sc.Step(`^an extension that subscribes to the dashboard toolbar$`, func() {})
+		sc.Step(`^the dashboard opens and closes$`, func() {})
+		sc.Step(`^the extension receives the toolbar and then null$`, func() error {
+			return runVitestScenario("src/ui/extensions/runtimeContributions.test.ts", "the widened extension API dashboard toolbar registrations follow the board lifetime")
+		})
+		sc.Step(`^it can rename the dashboard refresh interval by its schema key$`, func() error {
+			return runVitestScenario("src/ui/extensions/runtimeContributions.test.ts", "the widened extension API renameRow accepts schema paths that are not contribution IDs")
+		})
 		sc.Step(`^an extension panel and a menu action that opens it$`, func() {})
 		sc.Step(`^the user selects the menu action$`, func() {})
 		sc.Step(`^the panel opens with the extension content$`, func() error {
