@@ -39,6 +39,7 @@ Usage:
         the swarm relay, the cron scheduler)
   coddy serve -d | --daemon (the same, in the background under a dispatcher
         that starts it again if it dies)
+  coddy serve --hide-terminal (start the dispatcher without a terminal window)
   coddy serve --add-extension ZIP (install and enable an extension package before
         the server serves; repeat for several. The named file is the operator's
         approval of that exact package, enabled with no prompt; the same id
@@ -223,6 +224,8 @@ Usage of serve (runs every subsystem enabled in config.yaml):
     	check config.yaml and probe what it points at - paths, model servers and their credentials, listen addresses, MCP commands, the Telegram and Pachca tokens - then exit without starting anything; prints only problems and a status line (add --test-config for the full report); exit status 1 when a probe fails
   -gateway
     	run the Telegram bot; overrides gateways.telegram.enable (the Pachca bot follows gateways.pachca.enable)
+  -hide-terminal
+    	start the dispatcher in the background without a terminal window (implies --daemon)
   -home string
     	agent state directory (CODDY_HOME, default ~/.coddy)
   -host string

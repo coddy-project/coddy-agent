@@ -25,6 +25,7 @@ import (
 	"github.com/EvilFreelancer/coddy-agent/internal/extensions"
 	"github.com/EvilFreelancer/coddy-agent/internal/llm"
 	"github.com/EvilFreelancer/coddy-agent/internal/logger"
+	"github.com/EvilFreelancer/coddy-agent/internal/platform"
 	"github.com/EvilFreelancer/coddy-agent/internal/serve"
 	"github.com/EvilFreelancer/coddy-agent/internal/tools/preview"
 	"github.com/EvilFreelancer/coddy-agent/internal/version"
@@ -97,6 +98,7 @@ func runServeContext(ctx context.Context, args []string, ready func()) error {
 
 	daemon := fs.Bool("daemon", false, "run in the background under a dispatcher that restarts the process if it dies (see `coddy serve status|stop|restart`)")
 	fs.BoolVar(daemon, "d", false, "alias of --daemon")
+	hideTerminal := fs.Bool("hide-terminal", false, "start the dispatcher in the background without a terminal window (implies --daemon)")
 
 	// Extension packages an embedding ships beside the binary, installed and
 	// enabled before any surface serves (serve_extensions.go).
@@ -137,6 +139,12 @@ func runServeContext(ctx context.Context, args []string, ready func()) error {
 	// report instead of the problems-only one.
 	if *testConfig && !*dryRun {
 		return runConfigTest(cli)
+	}
+	// The dispatcher keeps --hide-terminal for worker replacements and restart.
+	// Only the original command should launch a daemon.
+	if *hideTerminal && !*dryRun && serve.Role() == "" {
+		platform.HideOwnConsole()
+		*daemon = true
 	}
 
 	// applyProcessOverrides re-applies everything the operator decided outside
@@ -255,10 +263,11 @@ func runServeContext(ctx context.Context, args []string, ready func()) error {
 	// configuration this binary cannot honour is refused in the terminal that
 	// typed the command, not in a log file nobody is tailing yet.
 	daemonOpts := serve.DaemonOptions{
-		Home:   paths.Home,
-		Config: paths.ConfigPath,
-		Args:   typedServeFlags(fs),
-		Log:    log,
+		Home:         paths.Home,
+		Config:       paths.ConfigPath,
+		Args:         typedServeFlags(fs),
+		HideTerminal: *hideTerminal,
+		Log:          log,
 	}
 	switch {
 	case serve.Role() == serve.RoleDispatcher:
