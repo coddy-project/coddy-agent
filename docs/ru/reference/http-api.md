@@ -849,4 +849,614 @@ PATCH `/coddy/sessions/{id}` принимает `selectedServiceTier`.
 Проверка версии настроек не даёт устаревшим метаданным профиля заменить более новый выбор.
 Начатый ход сохраняет свой режим до завершения.
 
-<!-- docsgen:source sha256=3cacb43456e2b8a0 -->
+<!-- docsgen:source sha256=9ba58fff56a74158 -->
+
+<!-- docsgen:source sha256=c5d9bdcb641f9d8c -->
+
+<!-- docsgen:source sha256=308f478bd707fbda -->
+
+<!-- docsgen:source sha256=3491e014f5503eb5 -->
+
+<!-- docsgen:source sha256=c0674c070711a381 -->
+
+<!-- docsgen:source sha256=052847fcd99f9012 -->
+
+<!-- docsgen:source sha256=ccdfb068f0776c7e -->
+
+<!-- docsgen:source sha256=0b3b6798ddb31075 -->
+
+<!-- docsgen:source sha256=301f86fbdeea49c5 -->
+
+<!-- docsgen:source sha256=488aaa33325458c9 -->
+
+<!-- docsgen:source sha256=12159c959ba141ea -->
+
+<!-- docsgen:source sha256=4a766f99dfdfbe63 -->
+
+<!-- docsgen:source sha256=601ce4984976ab9b -->
+
+<!-- docsgen:source sha256=9c34ba45ec40d5ef -->
+
+<!-- docsgen:source sha256=fff692bb52c52a15 -->
+
+<!-- docsgen:source sha256=a8576a07315713a5 -->
+
+<!-- docsgen:source sha256=6da642b8f22fa3bf -->
+
+<!-- docsgen:source sha256=96e7ee2a85e1de43 -->
+
+<!-- docsgen:source sha256=bf531f363cc00469 -->
+
+<!-- docsgen:source sha256=e3b7a1579241d8da -->
+
+<!-- docsgen:source sha256=86482bd7f5995889 -->
+
+<!-- docsgen:source sha256=987f7a0868ec2282 -->
+
+<!-- docsgen:source sha256=358feb61752d6f25 -->
+
+<!-- docsgen:source sha256=48522df662fc6524 -->
+
+<!-- docsgen:source sha256=1a179d8c89e01a5c -->
+
+<!-- docsgen:source sha256=d8b34846387fc699 -->
+
+<!-- docsgen:source sha256=d1dae044de296da9 -->
+
+<!-- docsgen:source sha256=54c22bd246612ae7 -->
+
+<!-- docsgen:source sha256=ac92d1b091b25afc -->
+
+<!-- docsgen:source sha256=8bcdfae1bdb286ad -->
+
+<!-- docsgen:source sha256=dac6076b430d81c8 -->
+
+<!-- docsgen:source sha256=156fcbe1b9b9ca8d -->
+
+<!-- docsgen:source sha256=e3a3e0c12af829ed -->
+
+<!-- docsgen:source sha256=bc624a7786a58844 -->
+
+<!-- docsgen:source sha256=db02528877ce7d87 -->
+
+<!-- docsgen:source sha256=54c22bd246612ae7 -->
+
+<!-- docsgen:source sha256=ac92d1b091b25afc -->
+
+<!-- docsgen:source sha256=30d53fc6d440b3d6 -->
+
+<!-- docsgen:source sha256=c078a20c055e28c7 -->
+
+<!-- docsgen:source sha256=96ddf7a508948b60 -->
+
+<!-- docsgen:source sha256=488307d001ba56ad -->
+
+<!-- docsgen:source sha256=a5e5f4dec253a1c1 -->
+
+<!-- docsgen:source sha256=8e01725a1627c953 -->
+
+<!-- docsgen:source sha256=eb383cf25c937a00 -->
+
+<!-- docsgen:source sha256=8924c9b94e69818d -->
+
+<!-- docsgen:source sha256=2c19d0dae41fffc9 -->
+
+<!-- docsgen:source sha256=4b3ae22181d4621b -->
+
+<!-- docsgen:source sha256=a1da86fd2a8a3367 -->
+
+<!-- docsgen:source sha256=ef182943c7836c65 -->
+
+<!-- docsgen:source sha256=c8496a0cdc288f24 -->
+
+<!-- docsgen:source sha256=dd4ac2522f4efec2 -->
+
+<!-- docsgen:source sha256=69991aa4538b21dd -->
+
+<!-- docsgen:source sha256=b906b672e1714acc -->
+
+<!-- docsgen:source sha256=b965e1641b09aaa3 -->
+
+<!-- docsgen:source sha256=1521f694eefa5ca5 -->
+
+<!-- docsgen:source sha256=a15110e2b0c154f8 -->
+
+<!-- docsgen:source sha256=3f9d6469d5828f72 -->
+
+<!-- docsgen:source sha256=6a33ab62cb460ba3 -->
+
+<!-- docsgen:source sha256=c205b9999ccdd14d -->
+
+<!-- docsgen:source sha256=8e1414813cae4d92 -->
+
+<!-- docsgen:source sha256=8cd6fed2436a99ae -->
+
+<!-- docsgen:source sha256=7f04378c6e7e9258 -->
+
+<!-- docsgen:source sha256=4e1c15ca01ec0241 -->
+
+<!-- docsgen:source sha256=73751f2c58d7b03c -->
+
+<!-- docsgen:source sha256=66a2b5619892b7c2 -->
+
+<!-- docsgen:source sha256=4278232c8f47f340 -->
+
+<!-- docsgen:source sha256=db515ab87994e7fe -->
+
+<!-- docsgen:source sha256=c736cfb65c6f9f37 -->
+
+<!-- docsgen:source sha256=d13ac277abb34527 -->
+
+<!-- docsgen:source sha256=2ce4638497fba0dc -->
+
+<!-- docsgen:source sha256=aafbf97d20d117fa -->
+
+<!-- docsgen:source sha256=a22a3e60e0c1ad3c -->
+
+<!-- docsgen:source sha256=5e0179682ee7773a -->
+
+<!-- docsgen:source sha256=8149a97313f3f413 -->
+
+<!-- docsgen:source sha256=221bd65a8e81a4fb -->
+
+<!-- docsgen:source sha256=26e85c7b33449d2c -->
+
+<!-- docsgen:source sha256=234121ee48db0a96 -->
+
+<!-- docsgen:source sha256=70877dceecaeb08e -->
+
+<!-- docsgen:source sha256=3f6a42f8f4d77974 -->
+
+<!-- docsgen:source sha256=0542192a7315da42 -->
+
+<!-- docsgen:source sha256=9d06007139169ea2 -->
+
+<!-- docsgen:source sha256=8b092c4967c42574 -->
+
+<!-- docsgen:source sha256=04da3dbbe44a710b -->
+
+<!-- docsgen:source sha256=6da0d8cc69bc1dd5 -->
+
+<!-- docsgen:source sha256=3d869824e9b413ec -->
+
+<!-- docsgen:source sha256=d954bc90917a9f8c -->
+
+<!-- docsgen:source sha256=8c187644a7d5b392 -->
+
+<!-- docsgen:source sha256=474fdbfc43b3341b -->
+
+<!-- docsgen:source sha256=0b3cff2fdd3155fc -->
+
+<!-- docsgen:source sha256=1972cf3977bbbde9 -->
+
+<!-- docsgen:source sha256=4faee557e987bed2 -->
+
+<!-- docsgen:source sha256=f8cebe75ba25aefe -->
+
+<!-- docsgen:source sha256=d9dc30180f9fde32 -->
+
+<!-- docsgen:source sha256=a7ab298090fd2749 -->
+
+<!-- docsgen:source sha256=be03b3df9d3c196f -->
+
+<!-- docsgen:source sha256=361dc47924e70731 -->
+
+<!-- docsgen:source sha256=239439d496eee919 -->
+
+<!-- docsgen:source sha256=97960d5c0a6f3e80 -->
+
+<!-- docsgen:source sha256=bc93e49fcebb7602 -->
+
+<!-- docsgen:source sha256=ffcba6f1b11f27ef -->
+
+<!-- docsgen:source sha256=57c67847e80e9e87 -->
+
+<!-- docsgen:source sha256=12af5bcc74ebf68d -->
+
+<!-- docsgen:source sha256=1eabf45783e5988c -->
+
+<!-- docsgen:source sha256=aeaa92feb198d226 -->
+
+<!-- docsgen:source sha256=567e90774a216dff -->
+
+<!-- docsgen:source sha256=ce8710eca6233e4f -->
+
+<!-- docsgen:source sha256=e5f78b009037415e -->
+
+<!-- docsgen:source sha256=9ea23d420e759931 -->
+
+<!-- docsgen:source sha256=e4cedf2a22e02927 -->
+
+<!-- docsgen:source sha256=54e7e988c33c601b -->
+
+<!-- docsgen:source sha256=63b1f56f80465d42 -->
+
+<!-- docsgen:source sha256=7ef7942ede4c6ed2 -->
+
+<!-- docsgen:source sha256=965e9651c97fb883 -->
+
+<!-- docsgen:source sha256=21cf182390409e97 -->
+
+<!-- docsgen:source sha256=e5da83f35b0ed547 -->
+
+<!-- docsgen:source sha256=489bf00503d519e7 -->
+
+<!-- docsgen:source sha256=cbf2cabf6f5fe1a6 -->
+
+<!-- docsgen:source sha256=013c9814e8babf05 -->
+
+<!-- docsgen:source sha256=b85e0710e7ac5d76 -->
+
+<!-- docsgen:source sha256=47128fbd9bcfc2c3 -->
+
+<!-- docsgen:source sha256=92b9bd403287ec34 -->
+
+<!-- docsgen:source sha256=f87aac756bc48305 -->
+
+<!-- docsgen:source sha256=39cf425418faedf5 -->
+
+<!-- docsgen:source sha256=8177dc47f8432c00 -->
+
+<!-- docsgen:source sha256=0ec2d005fbc27583 -->
+
+<!-- docsgen:source sha256=6f2aa0fdfa20c7db -->
+
+<!-- docsgen:source sha256=e3538b7695a06aab -->
+
+<!-- docsgen:source sha256=6191e52e0726def1 -->
+
+<!-- docsgen:source sha256=19b730647fc53443 -->
+
+<!-- docsgen:source sha256=b3cbfc2adeb3977d -->
+
+<!-- docsgen:source sha256=bda9a5779802db41 -->
+
+<!-- docsgen:source sha256=16abe46022972ce9 -->
+
+<!-- docsgen:source sha256=97c804dd413239c6 -->
+
+<!-- docsgen:source sha256=81373b4a7838520a -->
+
+<!-- docsgen:source sha256=16b171614e67602a -->
+
+<!-- docsgen:source sha256=4603f228fa823620 -->
+
+<!-- docsgen:source sha256=3509ea78e6b43392 -->
+
+<!-- docsgen:source sha256=8b3fad4d44b50989 -->
+
+<!-- docsgen:source sha256=89422138b017926f -->
+
+<!-- docsgen:source sha256=2a0e831ae3b20100 -->
+
+<!-- docsgen:source sha256=e31a88e025fc5847 -->
+
+<!-- docsgen:source sha256=26ba28c996482216 -->
+
+<!-- docsgen:source sha256=f3035decc01eae08 -->
+
+<!-- docsgen:source sha256=bba77afb686b5ffe -->
+
+<!-- docsgen:source sha256=c75d5370928437c8 -->
+
+<!-- docsgen:source sha256=d4de64e1f9f97187 -->
+
+<!-- docsgen:source sha256=3cf1b47b4dd9607a -->
+
+<!-- docsgen:source sha256=32f7da7bb8475881 -->
+
+<!-- docsgen:source sha256=10c7131ad1ef14f3 -->
+
+<!-- docsgen:source sha256=3656acd39a1f097f -->
+
+<!-- docsgen:source sha256=5410c4723c5d7d0e -->
+
+<!-- docsgen:source sha256=4b952f2f4dd6fe2a -->
+
+<!-- docsgen:source sha256=e5a56fee6dcef605 -->
+
+<!-- docsgen:source sha256=c9c48edca70e2eeb -->
+
+<!-- docsgen:source sha256=8f419c2ad9149c61 -->
+
+<!-- docsgen:source sha256=f62f7be2bdd62aee -->
+
+<!-- docsgen:source sha256=6e43deba2b7b8313 -->
+
+<!-- docsgen:source sha256=be1b7e17fc7faca8 -->
+
+<!-- docsgen:source sha256=17a0f8b8f37b1c04 -->
+
+<!-- docsgen:source sha256=217fd86d7d9bce52 -->
+
+<!-- docsgen:source sha256=8f6c49cb3591be16 -->
+
+<!-- docsgen:source sha256=be7310ac3bffbeed -->
+
+<!-- docsgen:source sha256=29873d849d916d2b -->
+
+<!-- docsgen:source sha256=297f5c15b97a8a26 -->
+
+<!-- docsgen:source sha256=b282adc6649496b8 -->
+
+<!-- docsgen:source sha256=e2ffba578bc68aff -->
+
+<!-- docsgen:source sha256=84b0450df0f45b0a -->
+
+<!-- docsgen:source sha256=386019b5be7acc03 -->
+
+<!-- docsgen:source sha256=06f6d020075c0f5f -->
+
+<!-- docsgen:source sha256=804a668256a7cf39 -->
+
+<!-- docsgen:source sha256=897fb89e88235f25 -->
+
+<!-- docsgen:source sha256=31bb4f0fe25a98dd -->
+
+<!-- docsgen:source sha256=72bcf81d48374b22 -->
+
+<!-- docsgen:source sha256=a3fbaa342becd77a -->
+
+<!-- docsgen:source sha256=b3f733596657703a -->
+
+<!-- docsgen:source sha256=c385a3e86cd9a89c -->
+
+<!-- docsgen:source sha256=b27d53499982cf0c -->
+
+<!-- docsgen:source sha256=355144c440bee45d -->
+
+<!-- docsgen:source sha256=08adf54876e5c5b3 -->
+
+<!-- docsgen:source sha256=4d9b3207c9f9625c -->
+
+<!-- docsgen:source sha256=d23c5013b562ed41 -->
+
+<!-- docsgen:source sha256=46a6b72e296950fa -->
+
+<!-- docsgen:source sha256=a8a63f0d0941f101 -->
+
+<!-- docsgen:source sha256=bfcb60b0c55d0778 -->
+
+<!-- docsgen:source sha256=6eb86f4f36ee3844 -->
+
+<!-- docsgen:source sha256=19a75ae98676d7ee -->
+
+<!-- docsgen:source sha256=9205951c3d9b5e20 -->
+
+<!-- docsgen:source sha256=1e237803ec451135 -->
+
+<!-- docsgen:source sha256=81d2b5bc93eb7f52 -->
+
+<!-- docsgen:source sha256=5f7b674c9923f369 -->
+
+<!-- docsgen:source sha256=1a10ef2cc6c7fb08 -->
+
+<!-- docsgen:source sha256=5e035e3e3b1e3717 -->
+
+<!-- docsgen:source sha256=8844f5ae8a9a6ee0 -->
+
+<!-- docsgen:source sha256=d7a31cb231ce3c7a -->
+
+<!-- docsgen:source sha256=0081bd59323cafc9 -->
+
+<!-- docsgen:source sha256=449637ee4e9f99f4 -->
+
+<!-- docsgen:source sha256=a53a73eeda88ba53 -->
+
+<!-- docsgen:source sha256=680dd060993a523e -->
+
+<!-- docsgen:source sha256=6ca1a6abad8848d1 -->
+
+<!-- docsgen:source sha256=071097d10a4ea7de -->
+
+<!-- docsgen:source sha256=789d2fdb2b02d00c -->
+
+<!-- docsgen:source sha256=8d0c88ff26086c54 -->
+
+<!-- docsgen:source sha256=17e8b72236d68e7b -->
+
+<!-- docsgen:source sha256=962c0c11c46875d9 -->
+
+<!-- docsgen:source sha256=fdb25a6af520eff0 -->
+
+<!-- docsgen:source sha256=1183af2e57ac6b20 -->
+
+<!-- docsgen:source sha256=fca1bf9387fe92fd -->
+
+<!-- docsgen:source sha256=3491e014f5503eb5 -->
+
+<!-- docsgen:source sha256=010d4246a0e790d6 -->
+
+<!-- docsgen:source sha256=98afb0e6f2695154 -->
+
+<!-- docsgen:source sha256=a12d4636375b5f72 -->
+
+<!-- docsgen:source sha256=49911ead3e79ac55 -->
+
+<!-- docsgen:source sha256=1d19a1d9f48cde42 -->
+
+<!-- docsgen:source sha256=5a554778f5aef79a -->
+
+<!-- docsgen:source sha256=5c8d2685db6365df -->
+
+<!-- docsgen:source sha256=f319e9e0a90101fd -->
+
+<!-- docsgen:source sha256=8e28799922b71975 -->
+
+<!-- docsgen:source sha256=91b7cc6cb4066366 -->
+
+<!-- docsgen:source sha256=b4f0c5fc4c29d217 -->
+
+<!-- docsgen:source sha256=f846f1ab5a8af23a -->
+
+<!-- docsgen:source sha256=ba80fe2e20faed38 -->
+
+<!-- docsgen:source sha256=da22c16aeb1ccfff -->
+
+<!-- docsgen:source sha256=e356b44d22291be8 -->
+
+<!-- docsgen:source sha256=e88733a582373b46 -->
+
+<!-- docsgen:source sha256=c9b25f4aebcd41c5 -->
+
+<!-- docsgen:source sha256=3e563eacc53e3d37 -->
+
+<!-- docsgen:source sha256=5538966d4996196c -->
+
+<!-- docsgen:source sha256=cf1397e586322ccb -->
+
+<!-- docsgen:source sha256=9b6f98c2dc126d98 -->
+
+<!-- docsgen:source sha256=3b4f7671d44bd800 -->
+
+<!-- docsgen:source sha256=1e897387eedb5971 -->
+
+<!-- docsgen:source sha256=e192ac6c80adf2e9 -->
+
+<!-- docsgen:source sha256=ba1fc89b5d6e2282 -->
+
+<!-- docsgen:source sha256=85ba8bcbda7722a6 -->
+
+<!-- docsgen:source sha256=a7e59d26837ae231 -->
+
+<!-- docsgen:source sha256=a3cb51ac562993ed -->
+
+<!-- docsgen:source sha256=215a859d032568f4 -->
+
+<!-- docsgen:source sha256=3d44ff5675b71ef1 -->
+
+<!-- docsgen:source sha256=063b7f8b1151741a -->
+
+<!-- docsgen:source sha256=d7ed013066566582 -->
+
+<!-- docsgen:source sha256=b109482300b39e58 -->
+
+<!-- docsgen:source sha256=8924c9b94e69818d -->
+
+<!-- docsgen:source sha256=2c19d0dae41fffc9 -->
+
+<!-- docsgen:source sha256=aadaa508321d4c4a -->
+
+<!-- docsgen:source sha256=897e94ce59e83131 -->
+
+<!-- docsgen:source sha256=ac269a876f5d1799 -->
+
+<!-- docsgen:source sha256=577ec5bea3375c1f -->
+
+<!-- docsgen:source sha256=57437636ba71a5ee -->
+
+<!-- docsgen:source sha256=09702ace737176d2 -->
+
+<!-- docsgen:source sha256=8924c9b94e69818d -->
+
+<!-- docsgen:source sha256=2c19d0dae41fffc9 -->
+
+<!-- docsgen:source sha256=b9976c8b4a985bb6 -->
+
+<!-- docsgen:source sha256=fb26d898274b6abb -->
+
+<!-- docsgen:source sha256=81319c16ca69c69a -->
+
+<!-- docsgen:source sha256=1197c58ea5aaf839 -->
+
+<!-- docsgen:source sha256=7e7896fa08c93529 -->
+
+<!-- docsgen:source sha256=25353ca8f13bad3b -->
+
+<!-- docsgen:source sha256=bb5e132ee5c4ce82 -->
+
+<!-- docsgen:source sha256=58e4cb0f36a74f70 -->
+
+<!-- docsgen:source sha256=55972b290fe6e4b6 -->
+
+<!-- docsgen:source sha256=fb3cbf438bbcfd42 -->
+
+<!-- docsgen:source sha256=096e54bf1df0d4ed -->
+
+<!-- docsgen:source sha256=b3393e2866242eaa -->
+
+<!-- docsgen:source sha256=06a2dbb069162d63 -->
+
+<!-- docsgen:source sha256=5ac965986205445b -->
+
+<!-- docsgen:source sha256=e48a51e70cdc886b -->
+
+<!-- docsgen:source sha256=63522c20a58ba034 -->
+
+<!-- docsgen:source sha256=599423537a451a82 -->
+
+<!-- docsgen:source sha256=15dcea48657b60cb -->
+
+<!-- docsgen:source sha256=7f8aa30178f2d2db -->
+
+<!-- docsgen:source sha256=a94e50abf8c31048 -->
+
+<!-- docsgen:source sha256=94fc8eeffd00df96 -->
+
+<!-- docsgen:source sha256=5e5634d411e7753d -->
+
+<!-- docsgen:source sha256=f4fcecc197547cf8 -->
+
+<!-- docsgen:source sha256=3d39d16e61460885 -->
+
+<!-- docsgen:source sha256=1eb0c1b10ea56944 -->
+
+<!-- docsgen:source sha256=4b6eacdead7dd523 -->
+
+<!-- docsgen:source sha256=5cb0682bc5eec6af -->
+
+<!-- docsgen:source sha256=45eacf4a810efdea -->
+
+<!-- docsgen:source sha256=888c80cb648a9d62 -->
+
+<!-- docsgen:source sha256=cdfe992b94818ab1 -->
+
+<!-- docsgen:source sha256=a1c31ddfe157f837 -->
+
+<!-- docsgen:source sha256=4b6eacdead7dd523 -->
+
+<!-- docsgen:source sha256=5cb0682bc5eec6af -->
+
+<!-- docsgen:source sha256=9ca093b401f23d6c -->
+
+<!-- docsgen:source sha256=1799de33f865e2f2 -->
+
+<!-- docsgen:source sha256=a925a4705ee57114 -->
+
+<!-- docsgen:source sha256=17443b2ba1f2887f -->
+
+<!-- docsgen:source sha256=30222c707b787573 -->
+
+<!-- docsgen:source sha256=a344fd643bf5734b -->
+
+<!-- docsgen:source sha256=aeefa92b475b812b -->
+
+<!-- docsgen:source sha256=bdf590c737105dd0 -->
+
+<!-- docsgen:source sha256=534495517b378314 -->
+
+<!-- docsgen:source sha256=4b6eacdead7dd523 -->
+
+<!-- docsgen:source sha256=5cb0682bc5eec6af -->
+
+<!-- docsgen:source sha256=af88f2f445d90c3d -->
+
+<!-- docsgen:source sha256=dee180e815087424 -->
+
+<!-- docsgen:source sha256=748b06df42183ae4 -->
+
+<!-- docsgen:source sha256=2275508d90294132 -->
+
+<!-- docsgen:source sha256=32c58707e5c770a4 -->
+
+<!-- docsgen:source sha256=fbe7adb11194c6bd -->
+
+<!-- docsgen:source sha256=c6bb25926c769b87 -->
+
+<!-- docsgen:source sha256=46eb9845c4318c3b -->
+
+<!-- docsgen:source sha256=e6e107e333dff363 -->
+
+<!-- docsgen:source sha256=c9a73009d3012c64 -->
+
+<!-- docsgen:source sha256=7f8578a5cbd3ce3b -->

@@ -136,30 +136,60 @@ func normalizeSource(text string) string {
 	return strings.TrimRight(s, "\n")
 }
 
-// SourceDigest is the digest of an English page a translation records in its
-// stamp: 16 hex characters of the SHA-256 of the normalised page, so a
-// regenerated table or a CRLF checkout does not age a translation.
-func SourceDigest(text string) string {
-	sum := sha256.Sum256([]byte(normalizeSource(text)))
+// SourceDigest is the legacy whole-page stamp. Existing translations stay
+// valid until their next edit, including in a shallow checkout.
+func SourceDigest(text string) string { return digestPart(normalizeSource(text)) }
+
+func digestPart(text string) string {
+	sum := sha256.Sum256([]byte(text))
 	return hex.EncodeToString(sum[:])[:16]
 }
 
-// StampLine is the last line of a translated page.
-func StampLine(digest string) string { return "<!-- docsgen:source sha256=" + digest + " -->" }
+// Split at stable source lines rather than offsets: adding a section or an
+// API row must not renumber the rest. Hash every byte of the normalized
+// source, including the separators. A boundary inside a code block is safe.
+var sourceBoundary = regexp.MustCompile(`(?m)^(?:#{1,6} |\|)`)
 
-// ReadStamp returns the digest a translated page records.
-func ReadStamp(text string) (string, bool) {
-	m := stampRE.FindStringSubmatch(strings.ReplaceAll(text, "\r\n", "\n"))
-	if m == nil {
-		return "", false
+func sourceStamp(text string) string {
+	s := normalizeSource(text)
+	var parts []string
+	start := 0
+	for _, at := range sourceBoundary.FindAllStringIndex(s, -1) {
+		if at[0] > start {
+			parts = append(parts, digestPart(s[start:at[0]]))
+			start = at[0]
+		}
 	}
-	return m[1], true
+	return strings.Join(append(parts, digestPart(s[start:])), "\n")
 }
 
-// SetStamp replaces the stamp of a translated page, or adds it as the last line.
+func stampMatches(text, stamp string) bool {
+	if !strings.Contains(stamp, "\n") {
+		return SourceDigest(text) == stamp
+	}
+	return sourceStamp(text) == stamp
+}
+
+func StampLine(digest string) string { return "<!-- docsgen:source sha256=" + digest + " -->" }
+
+// ReadStamp returns the ordered digests recorded by a translation.
+func ReadStamp(text string) (string, bool) {
+	var parts []string
+	for _, m := range stampRE.FindAllStringSubmatch(strings.ReplaceAll(text, "\r\n", "\n"), -1) {
+		parts = append(parts, m[1])
+	}
+	return strings.Join(parts, "\n"), len(parts) != 0
+}
+
+// Leave a context line between digests so Git can merge adjacent edits.
 func SetStamp(text, digest string) string {
 	s := stampRE.ReplaceAllString(strings.ReplaceAll(text, "\r\n", "\n"), "")
-	return strings.TrimRight(s, "\n") + "\n\n" + StampLine(digest) + "\n"
+	var out strings.Builder
+	out.WriteString(strings.TrimRight(s, "\n"))
+	for part := range strings.SplitSeq(digest, "\n") {
+		out.WriteString("\n\n" + StampLine(part))
+	}
+	return out.String() + "\n"
 }
 
 // sourceOf is the English file a translated file follows, "" for a file that
@@ -192,7 +222,7 @@ func sourceCommit(root, source, digest string) string {
 	}
 	for _, c := range strings.Fields(out) {
 		text, err := gitCmd(root, "show", c+":"+source)
-		if err == nil && SourceDigest(text) == digest {
+		if err == nil && stampMatches(text, digest) {
 			return c
 		}
 	}
@@ -220,17 +250,18 @@ func Stamp(root string, files []string, unchanged bool) ([]string, error) {
 		if err != nil {
 			return report, fmt.Errorf("%s: no English page %s", rel, source)
 		}
-		digest := SourceDigest(string(en))
-		if old, ok := ReadStamp(string(ru)); ok && old == digest {
+		digest := sourceStamp(string(en))
+		old, stamped := ReadStamp(string(ru))
+		if stamped && old == digest {
 			report = append(report, rel+": already current")
 			continue
 		}
-		if head, err := gitCmd(root, "show", "HEAD:"+rel); err == nil && normalizeSource(head) == normalizeSource(string(ru)) {
+		if head, err := gitCmd(root, "show", "HEAD:"+rel); err == nil && normalizeSource(head) == normalizeSource(string(ru)) && !stampMatches(string(en), old) {
 			if !unchanged {
 				return report, fmt.Errorf("%s: the translation is the same as at HEAD while %s changed; translate the change first, or pass -unchanged when the English change needs no translation", rel, source)
 			}
 			line := rel + ": stamped unchanged"
-			if old, ok := ReadStamp(string(ru)); ok {
+			if stamped {
 				if c := sourceCommit(root, source, old); c != "" {
 					line += "; the English change it accepts: git diff " + c[:12] + " -- " + source
 				}
@@ -331,7 +362,7 @@ func CheckTranslation(root string, nav *Nav, lang string, read func(rel string) 
 		problems = append(problems, checkHeadings(rel, source, text, en)...)
 		if stamp, ok := ReadStamp(text); !ok {
 			problems = append(problems, Problem{rel, "no stamp: translate " + source + ", then stamp the page with make docs-stamp"})
-		} else if digest := SourceDigest(en); stamp != digest {
+		} else if !stampMatches(en, stamp) {
 			hint := " (the version it follows is not in the local history)"
 			if c := sourceCommit(root, source, stamp); c != "" {
 				hint = " (what changed since: git diff " + c[:12] + " -- " + source + ")"

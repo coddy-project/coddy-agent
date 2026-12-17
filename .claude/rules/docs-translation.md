@@ -56,8 +56,9 @@ files), and the pages the map lists from the repository root (`CONTRIBUTING.md`,
   are translated; the image file is the English one. A diagram (`docs/assets/diagrams/`) keeps its
   English labels, and the Russian page translates only its alt text and caption. `make docs-check`
   reports an alt text of more than one word with no Cyrillic letter in it.
-- **The stamp**: the last line, `<!-- docsgen:source sha256=<16 hex> -->`, is the digest of the
-  English page the translation follows. docsgen writes it; never edit it by hand.
+- **The stamp**: `make docs-stamp` writes `<!-- docsgen:source sha256=<16 hex> -->` lines at the
+  end of the translation, split by source headings and table rows so independent changes can merge.
+  A single whole-page digest remains valid until the next restamp. Never edit the hashes by hand.
 
 ## Commands
 
