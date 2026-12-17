@@ -2,7 +2,7 @@
 
 Open **Dashboard** in the sidebar or go to `#/dashboard`. The window over
 your chat shows which conversations need your attention and which tasks are
-still running. The list refreshes every 10 seconds while the tab is visible.
+still running. By default, the list refreshes every 10 seconds while the tab is visible.
 
 ![The session dashboard with four columns](../assets/dashboard/dashboard-board-dark-1280.png)
 *Chats on the current server grouped by status.*
@@ -14,7 +14,7 @@ still running. The list refreshes every 10 seconds while the tab is visible.
 
 ## The columns
 
-- **Working** - the chat is running a turn. If the turn ends while a subagent or background command is still running, the card shows **Background**;
+- **Working** - the chat is running a turn. If the turn ends while a subagent or background command is still running, the card shows **Background**. It stays in **Working** until the parent resumes if the result triggers a new turn;
 - **Waiting for you** - a question or permission request needs your answer. The chat moves here even if its turn is still open;
 - **Failed** - the last non-cancelled turn failed and nothing is running in the chat;
 - **Finished** - other chats updated within the last `dashboard.idle_window_hours` hours (24 by default).
@@ -61,12 +61,17 @@ see what did not go.
 
 ## Settings
 
-Both keys live under Dashboard in Settings:
+Open **Settings** > **Dashboard**, make your changes and save them.
 
-- `dashboard.enable` - whether the web UI shows the board; with `false` the
-  rail item is hidden and the screen only points to Settings;
-- `dashboard.idle_window_hours` - how long a finished chat stays in Finished,
-  24 by default and at most 8760 (one year).
+![Session dashboard settings](../assets/dashboard/dashboard-settings-dark-1280.png)
+*The dashboard and its provider limits have separate switches.*
+
+- `dashboard.enable` - turn off the board to hide it from navigation. The direct link offers to open Settings. The HTTP API remains available;
+- `dashboard.show_provider_limits` - hide the provider limits section without disabling the board. When hidden, the board makes no usage requests;
+- `dashboard.refresh_interval_seconds` - refresh the session list every 5 to 3600 seconds. The default is 10 seconds. This does not refresh provider limits;
+- `dashboard.idle_window_hours` - keep finished chats visible for up to 8760 hours (one year). The default is 24 hours.
+
+Set either number to `0` to use its default. Both switches are on by default.
 
 ## On a phone
 

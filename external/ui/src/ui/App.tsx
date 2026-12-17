@@ -9141,7 +9141,9 @@ export function App() {
           ? { onOpenStatistics: openStatistics }
           : {})}
         statisticsOpen={statisticsRoute}
-        {...(dashboardConfig.enabled ? { onOpenDashboard: openDashboard } : {})}
+        {...(dashboardConfig?.enabled
+          ? { onOpenDashboard: openDashboard }
+          : {})}
         dashboardOpen={dashboardRoute}
         // A relay has no chat to start: its home is the map, and the brand
         // leads there as it leads an agent's page to a new chat.
@@ -9366,7 +9368,11 @@ export function App() {
                 onClose={closeDashboard}
                 onOpenSession={openSessionInPlace}
                 onOpenSettings={() => setSettingsSectionHash("dashboard")}
-                enabled={dashboardConfig.enabled}
+                enabled={dashboardConfig?.enabled ?? null}
+                {...(dashboardConfig && {
+                  showProviderLimits: dashboardConfig.showProviderLimits,
+                  refreshIntervalMs: dashboardConfig.refreshIntervalMs,
+                })}
                 onRenameSession={(id, title) => {
                   void saveSessionTitle(id, title);
                 }}

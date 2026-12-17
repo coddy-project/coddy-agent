@@ -13,12 +13,10 @@ import { useRailEscapeStep } from "../nav/railEscape";
 import { ATTENTION_EVENT } from "../pwa/notifications";
 import { PanelHelp } from "../PanelHelp";
 import { fetchDashboard } from "./api";
+import { DASHBOARD_POLL_MS } from "./config";
 import { ProviderStrip } from "./ProviderStrip";
 import { knownStatus, SessionCard } from "./SessionCard";
 import type { DashboardAnswer, DashboardSession } from "./types";
-
-/** How often the board reads the server while the tab is visible. */
-export const DASHBOARD_POLL_MS = 10_000;
 
 /** Give a stopped turn time to settle before the follow-up read. */
 const DASHBOARD_STOP_RETRY_MS = 500;
@@ -47,6 +45,8 @@ export default function DashboardView({
   onOpenSession,
   onOpenSettings,
   enabled,
+  showProviderLimits = true,
+  refreshIntervalMs = DASHBOARD_POLL_MS,
   onRenameSession,
   onDeleteSession,
   onArchiveSession,
@@ -56,8 +56,10 @@ export default function DashboardView({
   onClose: () => void;
   onOpenSession: (id: string) => void;
   onOpenSettings: () => void;
-  /** dashboard.enable of the server's configuration. */
-  enabled: boolean;
+  /** Null until the first read of dashboard.enable settles. */
+  enabled: boolean | null;
+  showProviderLimits?: boolean;
+  refreshIntervalMs?: number;
   onRenameSession?: (id: string, title: string) => void;
   onDeleteSession?: (id: string) => void | Promise<void>;
   onArchiveSession?: (id: string) => boolean | Promise<boolean>;
@@ -259,19 +261,23 @@ export default function DashboardView({
       return undefined;
     }
     void read();
-    const timer = setInterval(() => {
-      if (!document.hidden) void read();
-    }, DASHBOARD_POLL_MS);
     return () => {
-      clearInterval(timer);
       request.current?.controller.abort();
       request.current = null;
     };
   }, [enabled, read]);
 
+  useEffect(() => {
+    if (!enabled) return;
+    const timer = setInterval(() => {
+      if (!document.hidden) void read();
+    }, refreshIntervalMs);
+    return () => clearInterval(timer);
+  }, [enabled, read, refreshIntervalMs]);
+
   // A notification means a session changed state while this tab was out of
   // sight, and coming back changes what the poll does: read at once instead of
-  // waiting for the next ten-second tick.
+  // waiting for the next scheduled poll.
   useEffect(() => {
     if (!enabled) return undefined;
     let disposed = false;
@@ -600,7 +606,7 @@ export default function DashboardView({
         </div>
       </header>
 
-      {!enabled ? (
+      {enabled === null ? null : !enabled ? (
         <div className="dashboard-body">
           <div className="dashboard-disabled" data-testid="dashboard-disabled">
             <h3>{t("dashboard.disabled.title")}</h3>
@@ -617,7 +623,7 @@ export default function DashboardView({
         </div>
       ) : (
         <div className="dashboard-body">
-          <ProviderStrip />
+          {showProviderLimits ? <ProviderStrip /> : null}
           {error ? (
             <div className="dashboard-error" role="alert">
               <span>{t("dashboard.error.title")}</span>

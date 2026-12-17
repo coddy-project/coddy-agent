@@ -19,10 +19,8 @@ import (
 	"github.com/EvilFreelancer/coddy-agent/internal/tools/todo"
 )
 
-// The dashboard columns. The screen shows a running turn, then background work
-// that outlives it, then what waits on the reader, then a failure, then the
-// rest. The rank below puts what needs the reader first, so a short page
-// keeps those rows.
+// The API distinguishes the parent's turn from delegated work. The board
+// displays both in Working, but only the parent's turn can be stopped there.
 const (
 	dashboardWaiting    = "waiting"
 	dashboardWorking    = "working"
@@ -33,15 +31,15 @@ const (
 
 // dashboardStatus places a session in its column. A turn held open by a
 // permission or a question prompt waits on the reader, so that wins over the
-// turn it keeps active. Background work that outlives the turn has its own
-// column; a turn that is still running stays with the other turns.
-func dashboardStatus(turnActive bool, backgroundRunning int, permissionPending, questionPending bool, lastErrorSeq uint64) string {
+// turn it keeps active. A wake waiting for admission keeps the parent busy
+// even when no processes remain in flight.
+func dashboardStatus(turnActive, backgroundBusy, permissionPending, questionPending bool, lastErrorSeq uint64) string {
 	switch {
 	case permissionPending || questionPending:
 		return dashboardWaiting
 	case turnActive:
 		return dashboardWorking
-	case backgroundRunning > 0:
+	case backgroundBusy:
 		return dashboardBackground
 	case lastErrorSeq > 0:
 		return dashboardError
@@ -88,7 +86,7 @@ func (s *Server) coddyDashboard(w http.ResponseWriter, r *http.Request) {
 	snap, err := s.scanSessionList(fs, session.ListOptions{
 		Archived:     session.ArchiveExclude,
 		IncludeEmpty: true,
-	})
+	}, true)
 	if err != nil {
 		s.log.Error("coddy dashboard", "error", err)
 		http.Error(w, `{"error":{"message":"list failed"}}`, http.StatusInternalServerError)
@@ -110,7 +108,7 @@ func (s *Server) coddyDashboard(w http.ResponseWriter, r *http.Request) {
 		actSeq, readSeq, lastErrorSeq, _ := fs.ReadDiskActivity(row.SessionID)
 		permission := session.PendingPermissionHeld(dir)
 		question := QuestionPending(row.SessionID)
-		status := dashboardStatus(turnActive, background, permission, question, lastErrorSeq)
+		status := dashboardStatus(turnActive, background > 0 || snap.wakePending[row.SessionID], permission, question, lastErrorSeq)
 
 		at, err := time.Parse(time.RFC3339, row.UpdatedAt)
 		atKnown := err == nil

@@ -356,6 +356,8 @@ sessions:
 # dashboard:
 #   enable: true            # show the Dashboard screen (default true)
 #   idle_window_hours: 24   # how long a finished session stays in the done column
+#   show_provider_limits: true  # show provider limits (default true)
+#   refresh_interval_seconds: 10 # 0 selects 10 seconds; otherwise 5 to 3600
 
 # Context compaction: summarize older history so long sessions keep fitting the
 # model context window. Manual /compact command plus automatic trigger.

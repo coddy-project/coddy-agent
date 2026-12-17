@@ -1,12 +1,6 @@
-// The dashboard section of the server's configuration (/coddy/config): whether
-// the screen is offered at all and the idle window it groups finished sessions
-// by. Read once per page and again on every config_reloaded the page hears, the
-// way the configured remotes are (env/configuredRemotes.ts).
-//
-// Until the first answer - and on a server from before the key, whose answer
-// carries no dashboard section - the screen is offered as it is by default. A
-// failed read keeps what is on hand: the dashboard is optional, and hiding it
-// because one request failed would take the screen away from a working server.
+// Read dashboard settings on first use and after config changes. The board
+// waits for the first read so a disabled board never starts a poll. A failed
+// read keeps the last settings, or uses the defaults on a first failure.
 
 import { useEffect, useSyncExternalStore } from "react";
 
@@ -15,11 +9,20 @@ export type DashboardConfig = {
   enabled: boolean;
   /** The window a finished session stays listed in, in hours. */
   idleWindowHours: number;
+  showProviderLimits: boolean;
+  refreshIntervalMs: number;
 };
 
-const DEFAULTS: DashboardConfig = { enabled: true, idleWindowHours: 24 };
+export const DASHBOARD_POLL_MS = 10_000;
 
-let current: DashboardConfig = DEFAULTS;
+const DEFAULTS: DashboardConfig = {
+  enabled: true,
+  idleWindowHours: 24,
+  showProviderLimits: true,
+  refreshIntervalMs: DASHBOARD_POLL_MS,
+};
+
+let current: DashboardConfig | null = null;
 let started = false;
 /** Reads are numbered: an answer older than the one applied is dropped. */
 let issued = 0;
@@ -39,19 +42,30 @@ export function parseDashboardConfig(cfg: unknown): DashboardConfig {
     return DEFAULTS;
   }
   const hours = section.idle_window_hours;
+  const seconds = section.refresh_interval_seconds;
   return {
     enabled: section.enable !== false,
     idleWindowHours:
       typeof hours === "number" && Number.isFinite(hours) && hours > 0
         ? hours
         : DEFAULTS.idleWindowHours,
+    showProviderLimits: section.show_provider_limits !== false,
+    refreshIntervalMs:
+      typeof seconds === "number" &&
+      Number.isInteger(seconds) &&
+      seconds >= 5 &&
+      seconds <= 3600
+        ? seconds * 1000
+        : DEFAULTS.refreshIntervalMs,
   };
 }
 
 function publish(next: DashboardConfig): void {
   if (
-    next.enabled === current.enabled &&
-    next.idleWindowHours === current.idleWindowHours
+    next.enabled === current?.enabled &&
+    next.idleWindowHours === current.idleWindowHours &&
+    next.showProviderLimits === current.showProviderLimits &&
+    next.refreshIntervalMs === current.refreshIntervalMs
   ) {
     return;
   }
@@ -74,11 +88,13 @@ export async function refreshDashboardConfig(): Promise<void> {
   } catch {
     next = null;
   }
-  if (next === null || n < applied) {
-    return;
+  if (n < applied) return;
+  if (next) {
+    applied = n;
+    publish(next);
+  } else if (current === null) {
+    publish(DEFAULTS);
   }
-  applied = n;
-  publish(next);
 }
 
 export function subscribeDashboardConfig(cb: () => void): () => void {
@@ -88,12 +104,12 @@ export function subscribeDashboardConfig(cb: () => void): () => void {
   };
 }
 
-export function snapshotDashboardConfig(): DashboardConfig {
+export function snapshotDashboardConfig(): DashboardConfig | null {
   return current;
 }
 
 /** useDashboardConfig is the section for a component, read on first use. */
-export function useDashboardConfig(): DashboardConfig {
+export function useDashboardConfig(): DashboardConfig | null {
   useEffect(() => {
     if (!started) {
       void refreshDashboardConfig();
@@ -108,9 +124,8 @@ export function useDashboardConfig(): DashboardConfig {
 
 /** resetDashboardConfigForTests forgets the section and every read on its way. */
 export function resetDashboardConfigForTests(): void {
-  current = DEFAULTS;
+  current = null;
   started = false;
-  issued = 0;
-  applied = 0;
+  applied = ++issued;
   listeners.forEach((cb) => cb());
 }

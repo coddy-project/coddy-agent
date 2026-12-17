@@ -487,6 +487,8 @@ The session dashboard of the web UI: sessions grouped by what they are doing now
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
 | `dashboard.enable` | boolean or null | true | Show the Dashboard screen in the web UI. The HTTP endpoint answers either way. |
+| `dashboard.show_provider_limits` | boolean or null | true | Show provider limits on the dashboard. Defaults to true. |
+| `dashboard.refresh_interval_seconds` | integer | 10 | Dashboard refresh interval in seconds. 0 means the default of 10 seconds. Allowed range: 5 to 3600 seconds. |
 | `dashboard.idle_window_hours` | integer | 24 | How long a finished session stays in the done column. 0 means the default of 24 hours. At most 8760 hours (one year). |
 
 ### `decisions`

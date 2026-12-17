@@ -337,8 +337,10 @@ type SessionsJSON struct {
 // DashboardJSON mirrors Dashboard. The pointer keeps the unset/explicit
 // distinction of enable, which defaults to true.
 type DashboardJSON struct {
-	Enable          *bool `json:"enable,omitempty"`
-	IdleWindowHours int   `json:"idle_window_hours,omitempty"`
+	ShowProviderLimits     *bool `json:"show_provider_limits,omitempty"`
+	RefreshIntervalSeconds int   `json:"refresh_interval_seconds,omitempty"`
+	Enable                 *bool `json:"enable,omitempty"`
+	IdleWindowHours        int   `json:"idle_window_hours,omitempty"`
 }
 
 // CompactionJSON mirrors Compaction. Pointer fields keep the unset/explicit
@@ -720,7 +722,7 @@ func ConfigToJSONDTO(c *Config) *ConfigJSON {
 		out.Logger.Levels = append(out.Logger.Levels, LoggerComponentLevelJSON(lv))
 	}
 	out.Sessions = SessionsJSON{Dir: c.Sessions.Dir}
-	out.Dashboard = DashboardJSON{Enable: c.Dashboard.Enable, IdleWindowHours: c.Dashboard.IdleWindowHours}
+	out.Dashboard = DashboardJSON{Enable: c.Dashboard.Enable, IdleWindowHours: c.Dashboard.IdleWindowHours, ShowProviderLimits: c.Dashboard.ShowProviderLimits, RefreshIntervalSeconds: c.Dashboard.RefreshIntervalSeconds}
 	out.Compaction = CompactionJSON{
 		Enabled:          cloneBoolPtr(c.Compaction.Enabled),
 		AutoEnabled:      cloneBoolPtr(c.Compaction.AutoEnabled),
@@ -1008,7 +1010,7 @@ func JSONDTOToConfig(j *ConfigJSON, paths Paths) *Config {
 		cfg.Logger.Levels = append(cfg.Logger.Levels, LoggerComponentLevel(lv))
 	}
 	cfg.Sessions = Sessions{Dir: j.Sessions.Dir}
-	cfg.Dashboard = Dashboard{Enable: j.Dashboard.Enable, IdleWindowHours: j.Dashboard.IdleWindowHours}
+	cfg.Dashboard = Dashboard{Enable: j.Dashboard.Enable, IdleWindowHours: j.Dashboard.IdleWindowHours, ShowProviderLimits: j.Dashboard.ShowProviderLimits, RefreshIntervalSeconds: j.Dashboard.RefreshIntervalSeconds}
 	cfg.Compaction = Compaction{
 		Enabled:          cloneBoolPtr(j.Compaction.Enabled),
 		AutoEnabled:      cloneBoolPtr(j.Compaction.AutoEnabled),

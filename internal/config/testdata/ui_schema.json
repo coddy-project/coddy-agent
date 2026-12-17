@@ -274,13 +274,27 @@
           "description": "How long a finished session stays in the done column. 0 means the default of 24 hours.",
           "title": "Idle window (hours)",
           "type": "integer"
+        },
+        "refresh_interval_seconds": {
+          "default": 10,
+          "description": "Dashboard refresh interval in seconds. 0 means the default of 10 seconds. Allowed range: 5 to 3600 seconds.",
+          "title": "Refresh interval (seconds)",
+          "type": "integer"
+        },
+        "show_provider_limits": {
+          "default": true,
+          "description": "Show provider limits on the dashboard. Defaults to true.",
+          "title": "Show provider limits",
+          "type": "boolean"
         }
       },
       "title": "Dashboard",
       "type": "object",
       "x-coddy-property-order": [
         "enable",
-        "idle_window_hours"
+        "show_provider_limits",
+        "idle_window_hours",
+        "refresh_interval_seconds"
       ]
     },
     "decisions": {

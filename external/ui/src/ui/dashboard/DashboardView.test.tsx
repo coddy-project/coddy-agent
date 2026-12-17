@@ -11,7 +11,8 @@ import type { ReactElement } from "react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { ConfirmProvider } from "../components/useConfirm";
 import { initLocale } from "../i18n/i18n";
-import DashboardView, { DASHBOARD_POLL_MS } from "./DashboardView";
+import { DASHBOARD_POLL_MS, parseDashboardConfig } from "./config";
+import DashboardView from "./DashboardView";
 
 function render(ui: ReactElement) {
   return renderRtl(<ConfirmProvider>{ui}</ConfirmProvider>);
@@ -99,6 +100,54 @@ afterEach(() => {
 });
 
 describe("columns", () => {
+  test("keeps the parent in Working during background work and resumption", async () => {
+    vi.useFakeTimers();
+    setHidden(false);
+    const snapshots = [
+      { status: "working", turnActive: true, backgroundRunning: 0 },
+      { status: "background", turnActive: false, backgroundRunning: 1 },
+      { status: "background", turnActive: false, backgroundRunning: 0 },
+      { status: "working", turnActive: true, backgroundRunning: 0 },
+      { status: "idle", turnActive: false, backgroundRunning: 0 },
+    ];
+    const fetchMock = vi.fn(async () =>
+      json({
+        sessions: [
+          { id: "parent", title: "Parent chat", ...snapshots.shift() },
+        ],
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    render(
+      <DashboardView
+        enabled
+        onClose={noop}
+        onOpenSession={noop}
+        onOpenSettings={noop}
+      />,
+    );
+    await act(async () => {});
+    const working = screen.getByTestId("dashboard-column-working");
+    const finished = screen.getByTestId("dashboard-column-idle");
+    const assertWorking = (background: boolean) => {
+      const card = within(working).getByRole("button", {
+        name: "Open session Parent chat",
+      });
+      expect(within(card).queryByText("Background") !== null).toBe(background);
+      expect(
+        within(finished).queryByText("Parent chat"),
+      ).not.toBeInTheDocument();
+    };
+    assertWorking(false);
+    for (const background of [true, true, false]) {
+      await act(() => vi.advanceTimersByTimeAsync(DASHBOARD_POLL_MS));
+      assertWorking(background);
+    }
+    await act(() => vi.advanceTimersByTimeAsync(DASHBOARD_POLL_MS));
+    expect(within(working).queryByText("Parent chat")).not.toBeInTheDocument();
+    expect(within(finished).getByText("Parent chat")).toBeInTheDocument();
+  });
+
   test.each([
     ["permissionPending", "Permission pending"],
     ["questionPending", "Question pending"],
@@ -410,6 +459,100 @@ describe("columns", () => {
 });
 
 describe("polling", () => {
+  test.each([
+    [undefined, 10_000],
+    [0, 10_000],
+    [4, 10_000],
+    [5, 5_000],
+    [5.5, 10_000],
+    ["10", 10_000],
+    [3600, 3_600_000],
+    [3601, 10_000],
+  ])(
+    "uses the effective interval for %s seconds from config",
+    (seconds, ms) => {
+      expect(
+        parseDashboardConfig({
+          dashboard: {
+            refresh_interval_seconds: seconds,
+            idle_window_hours: 0,
+          },
+        }),
+      ).toEqual({
+        enabled: true,
+        showProviderLimits: true,
+        idleWindowHours: 24,
+        refreshIntervalMs: ms,
+      });
+    },
+  );
+
+  test("changing the refresh interval reschedules polling without another initial read", async () => {
+    vi.useFakeTimers();
+    setHidden(false);
+    const fetchMock = fetchAnswering();
+    vi.stubGlobal("fetch", fetchMock);
+    const board = (refreshIntervalMs: number) => (
+      <ConfirmProvider>
+        <DashboardView
+          enabled
+          refreshIntervalMs={refreshIntervalMs}
+          onClose={noop}
+          onOpenSession={noop}
+          onOpenSettings={noop}
+        />
+      </ConfirmProvider>
+    );
+    const view = renderRtl(board(5_000));
+    await act(() => vi.advanceTimersByTimeAsync(5_000));
+    expect(dashboardCalls(fetchMock)).toBe(2);
+    view.rerender(board(30_000));
+    await act(() => vi.advanceTimersByTimeAsync(29_999));
+    expect(dashboardCalls(fetchMock)).toBe(2);
+    await act(() => vi.advanceTimersByTimeAsync(1));
+    expect(dashboardCalls(fetchMock)).toBe(3);
+  });
+
+  test("hiding provider limits removes the strip and cancels its request", async () => {
+    const providerSignals: AbortSignal[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+        if (String(input).startsWith("/coddy/providers/usage")) {
+          providerSignals.push(init!.signal!);
+          return new Promise<Response>(() => {});
+        }
+        return Promise.resolve(json(answer));
+      }),
+    );
+    const board = (showProviderLimits: boolean) => (
+      <ConfirmProvider>
+        <DashboardView
+          enabled
+          showProviderLimits={showProviderLimits}
+          onClose={noop}
+          onOpenSession={noop}
+          onOpenSettings={noop}
+        />
+      </ConfirmProvider>
+    );
+    const view = renderRtl(board(false));
+    expect(
+      screen.queryByRole("region", { name: "Provider limits" }),
+    ).not.toBeInTheDocument();
+    expect(providerSignals).toHaveLength(0);
+    view.rerender(board(true));
+    fireEvent.click(screen.getByTestId("dashboard-providers-refresh"));
+    expect(providerSignals).toHaveLength(1);
+    view.rerender(board(false));
+    expect(providerSignals[0]?.aborted).toBe(true);
+    expect(
+      screen.queryByRole("region", { name: "Provider limits" }),
+    ).not.toBeInTheDocument();
+    await screen.findByText("Fixing the parser");
+    expect(providerSignals).toHaveLength(1);
+  });
+
   test("reads every ten seconds, and nothing while the tab is hidden", async () => {
     vi.useFakeTimers();
     const fetchMock = fetchAnswering();

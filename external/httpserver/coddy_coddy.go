@@ -1049,7 +1049,7 @@ func (s *Server) coddySessionsList(w http.ResponseWriter, r *http.Request) {
 	}
 	// The badge uses the unfiltered, parent-only History scope.
 	// Filtered pages need their own scan.
-	snap, err := s.scanSessionList(fs, listOpts)
+	snap, err := s.scanSessionList(fs, listOpts, false)
 	if err != nil {
 		s.log.Error("coddy sessions list", "error", err)
 		http.Error(w, `{"error":{"message":"list failed"}}`, http.StatusInternalServerError)
@@ -1249,6 +1249,13 @@ type sessionListSnapshot struct {
 	activeCount       int
 	turnActive        func(id string) bool
 	backgroundRunning map[string]int
+	// wakePending marks the roots whose finished background work is still
+	// handing its result back - the waker is coalescing it or waiting for
+	// the turn lock - so the conversation is busy while no task and no turn
+	// runs. Only the listing that asked for it (the dashboard) has it set;
+	// History leaves it nil, so a pending wake never keeps a row there or
+	// lifts its badge.
+	wakePending map[string]bool
 }
 
 // scanSessionList runs listSessionRows for opts and enriches it the way every
@@ -1256,26 +1263,35 @@ type sessionListSnapshot struct {
 // background work of the task pool, the active count over the unfiltered
 // History scope, and the drop of conversations nobody wrote in unless
 // something runs there. GET /coddy/sessions and GET /coddy/dashboard share it
-// so the two listings cannot drift.
-func (s *Server) scanSessionList(fs *session.FileStore, listOpts session.ListOptions) (sessionListSnapshot, error) {
+// so the two listings cannot drift. The pool is read once, and with
+// includeWakes that same snapshot also answers which roots have an automatic
+// continuation pending: those count as busy beside a running task, because a
+// conversation between its child's finish and the turn that result resumes is
+// not idle yet. turnActive and backgroundRunning keep their own meanings
+// either way - a pending wake inflates neither.
+func (s *Server) scanSessionList(fs *session.FileStore, listOpts session.ListOptions, includeWakes bool) (sessionListSnapshot, error) {
 	rows, historyRows, err := listSessionRows(fs.ListSnapshotsWith, listOpts)
 	if err != nil {
 		return sessionListSnapshot{}, err
 	}
+	running, waking := bgtask.Default().HistoryActivityBySession()
 	snap := sessionListSnapshot{
-		backgroundRunning: bgtask.Default().RunningHistoryCountsBySession(),
+		backgroundRunning: running,
 		turnActive: func(id string) bool {
 			return s.mgr.SessionTurnActiveInProcess(id) || session.TurnLockHeld(fs.SessionPath(id))
 		},
 	}
+	if includeWakes {
+		snap.wakePending = waking
+	}
 	for _, row := range historyRows {
-		if snap.turnActive(row.SessionID) || snap.backgroundRunning[row.SessionID] > 0 {
+		if snap.turnActive(row.SessionID) || snap.backgroundRunning[row.SessionID] > 0 || snap.wakePending[row.SessionID] {
 			snap.activeCount++
 		}
 	}
 	kept := rows[:0]
 	for _, row := range rows {
-		if !row.HoldsNoMessage() || snap.turnActive(row.SessionID) || snap.backgroundRunning[row.SessionID] > 0 {
+		if !row.HoldsNoMessage() || snap.turnActive(row.SessionID) || snap.backgroundRunning[row.SessionID] > 0 || snap.wakePending[row.SessionID] {
 			kept = append(kept, row)
 		}
 	}

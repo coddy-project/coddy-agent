@@ -5,6 +5,7 @@ package httpserver
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -13,6 +14,8 @@ import (
 	"time"
 
 	"github.com/cucumber/godog"
+
+	"github.com/EvilFreelancer/coddy-agent/internal/bgtask"
 )
 
 // TestSessionDashboardFeature drives GET /coddy/dashboard over a real server and
@@ -49,6 +52,21 @@ func TestSessionDashboardFeature(t *testing.T) {
 
 	suite := godog.TestSuite{
 		ScenarioInitializer: func(sc *godog.ScenarioContext) {
+			var finishChild, finishCommand func()
+			sc.Step(`^a chat with a running subagent and a command started by that subagent$`, func() error {
+				_, srv, root = testHTTPServerPersist(t)
+				if err := writeSession("sess_parent", map[string]interface{}{"updatedAt": ago(time.Minute)}); err != nil {
+					return err
+				}
+				if err := writeSession(filepath.Join("sess_parent", "subagents", "sess_worker"), map[string]interface{}{"updatedAt": ago(time.Minute), "subagentRun": true}); err != nil {
+					return err
+				}
+				finishChild = launchDashboardTask(t, bgtask.Spec{SessionID: "sess_parent", Kind: bgtask.KindAgent, Agent: &bgtask.AgentInfo{Name: "worker", SessionID: "sess_worker"}})
+				finishCommand = launchDashboardTask(t, bgtask.Spec{SessionID: "sess_worker", Kind: bgtask.KindCommand, Command: "held"})
+				return nil
+			})
+			sc.Step(`^the subagent finishes but its command keeps running$`, func() { finishChild() })
+			sc.Step(`^the remaining command finishes without requesting a new turn$`, func() { finishCommand() })
 			sc.Step(`^sessions in a main checkout and its linked worktree$`, func() error {
 				_, srv, root = testHTTPServerPersist(t)
 				workspace, err := filepath.EvalSymlinks(t.TempDir())
@@ -163,5 +181,25 @@ func TestSessionDashboardFeature(t *testing.T) {
 	}
 	if suite.Run() != 0 {
 		t.Fatal("feature failed")
+	}
+}
+
+func launchDashboardTask(t *testing.T, spec bgtask.Spec) func() {
+	t.Helper()
+	pool := bgtask.Default()
+	h := &replayHeldTask{done: make(chan struct{})}
+	snap, err := pool.Launch(spec, func(string, io.Writer) (bgtask.Handle, error) { return h, nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { pool.StopSession(spec.SessionID); pool.ReleaseSession(spec.SessionID) })
+	return func() {
+		t.Helper()
+		if err := h.Stop(0); err != nil {
+			t.Fatal(err)
+		}
+		if finished, err := pool.Wait(t.Context(), spec.SessionID, snap.ID, 5*time.Second); err != nil || !finished.Status.Finished() {
+			t.Fatalf("settling task: %v, %v", finished.Status, err)
+		}
 	}
 }

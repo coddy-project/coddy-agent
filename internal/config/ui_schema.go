@@ -976,10 +976,12 @@ func UISchemaMap() map[string]interface{} {
 			nil),
 		"dashboard": objectSchema("Dashboard", "The session dashboard of the web UI: sessions grouped by what they are doing now.",
 			map[string]interface{}{
-				"enable":            boolPropDefault("Show the dashboard", "Show the Dashboard screen in the web UI. The HTTP endpoint answers either way.", true),
-				"idle_window_hours": intProp("Idle window (hours)", "How long a finished session stays in the done column. 0 means the default of 24 hours."),
+				"enable":                   boolPropDefault("Show the dashboard", "Show the Dashboard screen in the web UI. The HTTP endpoint answers either way.", true),
+				"idle_window_hours":        intProp("Idle window (hours)", "How long a finished session stays in the done column. 0 means the default of 24 hours."),
+				"show_provider_limits":     boolPropDefault("Show provider limits", "Show provider limits on the dashboard. Defaults to true.", true),
+				"refresh_interval_seconds": map[string]interface{}{"type": "integer", "title": "Refresh interval (seconds)", "description": "Dashboard refresh interval in seconds. 0 means the default of 10 seconds. Allowed range: 5 to 3600 seconds.", "default": 10},
 			},
-			[]string{"enable", "idle_window_hours"},
+			[]string{"enable", "show_provider_limits", "idle_window_hours", "refresh_interval_seconds"},
 			nil),
 		"compaction": objectSchema("Context compaction", "Summarize older conversation history so long sessions keep fitting the model context window.",
 			map[string]interface{}{

@@ -1611,13 +1611,17 @@ export function objectSectionGroups(
     return [{ id: "logger", legend: translate("settings.group.logger.main") }];
   }
   if (key === "dashboard") {
-    // One frame, the way the logger tab is drawn: the switch and the idle
-    // window sit together under the legend rather than as a bare list.
+    // Keep the board controls together in one fieldset.
     return [
       {
         id: "dashboard",
         legend: translate("settings.group.dashboard.main"),
-        paths: ["enable", "idle_window_hours"],
+        paths: [
+          "enable",
+          "show_provider_limits",
+          "idle_window_hours",
+          "refresh_interval_seconds",
+        ],
       },
     ];
   }

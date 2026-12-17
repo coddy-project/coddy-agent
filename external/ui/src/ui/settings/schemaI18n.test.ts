@@ -152,11 +152,24 @@ test("every field of the Metrics tab has Russian text, not the schema's English"
   }
 });
 
-test("the Dashboard tab's fields keep the schema's English and have Russian of their own", () => {
-  const fields = ["enable", "idle_window_hours"] as const;
+test("the Dashboard tab has localized labels and useful hints", () => {
+  const fields = [
+    "enable",
+    "show_provider_limits",
+    "idle_window_hours",
+    "refresh_interval_seconds",
+  ] as const;
   const english = {
-    enable: ["Show the dashboard", "Show the Dashboard screen"],
-    idle_window_hours: ["Idle window (hours)", "done column"],
+    enable: ["Show the dashboard", "web navigation"],
+    idle_window_hours: ["Finished sessions (hours)", "24 hours"],
+    show_provider_limits: [
+      "Show provider limits",
+      "does not request provider usage",
+    ],
+    refresh_interval_seconds: [
+      "Refresh interval (seconds)",
+      "5 to 3600 seconds",
+    ],
   };
   for (const field of fields) {
     expect(schemaFieldLabel("dashboard", field, "Schema title", field)).toBe(
@@ -171,7 +184,7 @@ test("the Dashboard tab's fields keep the schema's English and have Russian of t
     schemaFieldLabel("dashboard", "enable", "Schema title", "enable"),
   ).toBe("Показывать дашборд");
   expect(schemaFieldDesc("dashboard", "enable", "Schema desc")).toMatch(
-    /веб-интерфейсе/,
+    /по прямой ссылке/,
   );
   expect(
     schemaFieldLabel(
@@ -180,8 +193,14 @@ test("the Dashboard tab's fields keep the schema's English and have Russian of t
       "Schema title",
       "idle_window_hours",
     ),
-  ).toBe("Окно простоя (часы)");
+  ).toBe("Завершённые сессии (часы)");
   expect(
     schemaFieldDesc("dashboard", "idle_window_hours", "Schema desc"),
   ).toMatch(/24 часа/);
+  expect(
+    schemaFieldDesc("dashboard", "show_provider_limits", "Schema desc"),
+  ).toContain("не запрашивает");
+  expect(
+    schemaFieldDesc("dashboard", "refresh_interval_seconds", "Schema desc"),
+  ).toContain("5 до 3600 секунд");
 });

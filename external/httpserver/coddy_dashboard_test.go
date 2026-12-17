@@ -37,7 +37,7 @@ func TestDashboardStatusPriority(t *testing.T) {
 		{"background wins over an old failure", false, 1, false, false, 3, dashboardBackground},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got := dashboardStatus(tc.turnActive, tc.background, tc.permission, tc.question, tc.lastError)
+			got := dashboardStatus(tc.turnActive, tc.background > 0, tc.permission, tc.question, tc.lastError)
 			if got != tc.want {
 				t.Fatalf("status = %q, want %q", got, tc.want)
 			}

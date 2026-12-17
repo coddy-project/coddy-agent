@@ -19,3 +19,15 @@ Feature: Session dashboard
     When I open the dashboard
     Then "sess_main" shows branch "main"
     And "sess_linked" shows branch "feature/dashboard"
+
+  Scenario: A parent stays busy while delegated work outlives its turn
+    Given a chat with a running subagent and a command started by that subagent
+    When I open the dashboard
+    Then "sess_parent" is shown as "background"
+    And "sess_worker" is not shown
+    When the subagent finishes but its command keeps running
+    And I open the dashboard
+    Then "sess_parent" is shown as "background"
+    When the remaining command finishes without requesting a new turn
+    And I open the dashboard
+    Then "sess_parent" is shown as "idle"

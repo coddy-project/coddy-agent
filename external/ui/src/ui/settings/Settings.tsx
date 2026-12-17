@@ -112,7 +112,7 @@ const SETTINGS_SECTION_HELP = new Map([
   ["httpserver", "surfaces/web-ui#settings-authentication"],
   ["gateways", "reference/config#gateways"],
   ["swarm", "operate/swarm#where-the-settings-live"],
-  ["dashboard", "surfaces/dashboard"],
+  ["dashboard", "surfaces/dashboard#settings"],
 ]);
 
 type ValidateResponse = { ok: boolean; error?: string };

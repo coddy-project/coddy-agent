@@ -424,7 +424,7 @@ export const messagesRu: Record<string, string> = {
     "{count} чатов будут удалены с этой машины вместе с сообщениями. Отменить это нельзя.",
   "dashboard.selection.cancel": "Отмена",
   "dashboard.settings.label": "Дашборд",
-  "dashboard.settings.description": "Доска сессий и окно простоя",
+  "dashboard.settings.description": "Доска сессий и лимиты",
   "appearance.themeLabel": "Тема",
   "appearance.themeGroupAria": "Тема",
   "appearance.simpleLabel": "Упрощённый режим",
@@ -1515,13 +1515,22 @@ export const messagesRu: Record<string, string> = {
   "settings.schema.sessions.dir.ph": "${CODDY_HOME}/sessions",
   "settings.schema.dashboard.label": "Дашборд",
   "settings.schema.dashboard.desc":
-    "Дашборд сессий веб-интерфейса: сессии сгруппированы по тому, чем они заняты сейчас.",
+    "Доска сессий в веб-интерфейсе. Сессии распределены по статусам.",
   "settings.schema.dashboard.enable.label": "Показывать дашборд",
   "settings.schema.dashboard.enable.desc":
-    "Показывать экран дашборда в веб-интерфейсе. HTTP-эндпоинт отвечает независимо от этого.",
-  "settings.schema.dashboard.idle_window_hours.label": "Окно простоя (часы)",
+    "Показывать дашборд в навигации веб-интерфейса. Если он выключен, по прямой ссылке открывается сообщение с переходом в настройки.",
+  "settings.schema.dashboard.idle_window_hours.label":
+    "Завершённые сессии (часы)",
   "settings.schema.dashboard.idle_window_hours.desc":
-    "Сколько времени завершённая сессия остаётся в колонке завершённых. 0 — значение по умолчанию, 24 часа.",
+    'Сколько времени сессия видна в колонке "Закончено". Укажите 0, чтобы использовать 24 часа по умолчанию.',
+  "settings.schema.dashboard.show_provider_limits.label":
+    "Показывать лимиты провайдеров",
+  "settings.schema.dashboard.show_provider_limits.desc":
+    "Показывать лимиты провайдеров на доске сессий. Если настройка выключена, дашборд не запрашивает данные о расходе.",
+  "settings.schema.dashboard.refresh_interval_seconds.label":
+    "Интервал обновления (секунды)",
+  "settings.schema.dashboard.refresh_interval_seconds.desc":
+    "Как часто открытый дашборд обновляет список сессий, пока вкладка видна. Укажите от 5 до 3600 секунд или 0, чтобы использовать 10 секунд по умолчанию.",
   "settings.schema.gateways.label": "Шлюзы мессенджеров",
   "settings.schema.gateways.telegram.label": "Telegram",
   "settings.schema.gateways.telegram.desc": "Настройки адаптера Telegram-бота.",

@@ -409,7 +409,7 @@ export const messagesEn: Record<string, string> = {
     "{count} chats and their messages are removed from this machine. This cannot be undone.",
   "dashboard.selection.cancel": "Cancel",
   "dashboard.settings.label": "Dashboard",
-  "dashboard.settings.description": "Session board and idle window",
+  "dashboard.settings.description": "Session board and limits",
   "appearance.themeLabel": "Theme",
   "appearance.themeGroupAria": "Theme",
   "appearance.simpleLabel": "Simplified mode",
@@ -1469,10 +1469,19 @@ export const messagesEn: Record<string, string> = {
     "The session dashboard of the web UI: sessions grouped by what they are doing now.",
   "settings.schema.dashboard.enable.label": "Show the dashboard",
   "settings.schema.dashboard.enable.desc":
-    "Show the Dashboard screen in the web UI. The HTTP endpoint answers either way.",
-  "settings.schema.dashboard.idle_window_hours.label": "Idle window (hours)",
+    "Show the session board in the web navigation. When off, a direct link to the board opens a notice with a link back to Settings.",
+  "settings.schema.dashboard.idle_window_hours.label":
+    "Finished sessions (hours)",
   "settings.schema.dashboard.idle_window_hours.desc":
-    "How long a finished session stays in the done column. 0 means the default of 24 hours.",
+    "How long a session stays in Finished. Enter 0 to use the default of 24 hours.",
+  "settings.schema.dashboard.show_provider_limits.label":
+    "Show provider limits",
+  "settings.schema.dashboard.show_provider_limits.desc":
+    "Show provider limits on the session board. When off, the board does not request provider usage.",
+  "settings.schema.dashboard.refresh_interval_seconds.label":
+    "Refresh interval (seconds)",
+  "settings.schema.dashboard.refresh_interval_seconds.desc":
+    "How often the visible board refreshes the session list. Enter 5 to 3600 seconds, or 0 to use the default of 10 seconds.",
   "settings.schema.gateways.label": "Messenger gateways",
   "settings.schema.gateways.telegram.label": "Telegram",
   "settings.schema.gateways.telegram.desc": "Telegram bot adapter settings.",

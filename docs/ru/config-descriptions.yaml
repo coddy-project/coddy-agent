@@ -533,6 +533,12 @@ dashboard:
 dashboard.enable:
   en: "Show the Dashboard screen in the web UI. The HTTP endpoint answers either way."
   ru: "Показывать экран дашборда в веб-интерфейсе. HTTP-эндпоинт отвечает независимо от этого."
+dashboard.show_provider_limits:
+  en: "Show provider limits on the dashboard. Defaults to true."
+  ru: "Показывать лимиты провайдеров на дашборде. По умолчанию включено."
+dashboard.refresh_interval_seconds:
+  en: "Dashboard refresh interval in seconds. 0 means the default of 10 seconds. Allowed range: 5 to 3600 seconds."
+  ru: "Интервал обновления дашборда в секундах. Укажите от 5 до 3600 секунд или 0, чтобы использовать интервал по умолчанию - 10 секунд."
 dashboard.idle_window_hours:
   en: "How long a finished session stays in the done column. 0 means the default of 24 hours. At most 8760 hours (one year)."
   ru: "Сколько времени завершённая сессия остаётся в колонке завершённых. 0 - значение по умолчанию, 24 часа. Не больше 8760 часов (одного года)."

@@ -1,5 +1,6 @@
 import React from "react";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -9,7 +10,9 @@ import {
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { App } from "./App";
 import { ConfirmProvider } from "./components/useConfirm";
+import { resetDashboardConfigForTests } from "./dashboard/config";
 import { initLocale } from "./i18n/i18n";
+import { resetSettingsConfigForTests } from "./settings/settingsConfigStore";
 
 // The mounted chat exposes its draft to verify that closing the dock preserves it.
 vi.mock("./chat/ChatScreen", () => ({
@@ -43,6 +46,24 @@ const heldStream = () =>
     headers: { "Content-Type": "text/event-stream" },
   });
 
+const dashboardSchema = {
+  type: "object",
+  properties: {
+    enable: { type: "boolean", default: true },
+    idle_window_hours: { type: "integer" },
+    show_provider_limits: { type: "boolean", default: true },
+    refresh_interval_seconds: { type: "integer", maximum: 3600 },
+  },
+};
+let config: {
+  dashboard?: {
+    enable?: boolean;
+    show_provider_limits?: boolean;
+    refresh_interval_seconds?: number;
+  };
+};
+let configRead: Promise<void> | undefined;
+
 const fetchMock = vi.fn(
   async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input);
@@ -60,7 +81,20 @@ const fetchMock = vi.fn(
       return json({ sessions: [{ id: SID, title: "A chat" }] });
     if (path.startsWith(`/coddy/sessions/${SID}/messages`))
       return json({ session_id: SID, messages: [] });
-    if (path === "/coddy/config") return json({});
+    if (path === "/coddy/config/schema")
+      return json({
+        type: "object",
+        properties: { dashboard: dashboardSchema },
+      });
+    if (path === "/coddy/config/validate") return json({ ok: true });
+    if (path === "/coddy/config") {
+      if (init?.method === "PUT") {
+        config = JSON.parse(String(init.body));
+        return json({ ok: true });
+      }
+      await configRead;
+      return json(config);
+    }
     if (path.startsWith("/coddy/slash-commands")) return json({ items: [] });
     if (path === `/coddy/sessions/${SID}` && init?.method === "PATCH")
       return json({ id: SID, archived: true });
@@ -71,6 +105,10 @@ const fetchMock = vi.fn(
 beforeEach(() => {
   initLocale("en");
   localStorage.clear();
+  config = {};
+  configRead = undefined;
+  resetDashboardConfigForTests();
+  resetSettingsConfigForTests();
   history.replaceState(null, "", `/#/s/${SID}`);
   fetchMock.mockClear();
   vi.stubGlobal("fetch", fetchMock);
@@ -79,6 +117,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  vi.useRealTimers();
   history.replaceState(null, "", "/");
 });
 
@@ -132,6 +171,87 @@ test("closing a directly opened dashboard returns home", async () => {
   await screen.findByTestId("dashboard-view");
   fireEvent.keyDown(document.body, { key: "Escape" });
   await waitFor(() => expect(window.location.hash).toBe("#/"));
+});
+
+test("the disabled direct route waits for config and opens the Dashboard settings", async () => {
+  let releaseConfig!: () => void;
+  config = { dashboard: { enable: false } };
+  configRead = new Promise((resolve) => {
+    releaseConfig = resolve;
+  });
+  history.replaceState(null, "", "/#/dashboard");
+  render(
+    <ConfirmProvider>
+      <App />
+    </ConfirmProvider>,
+  );
+  await screen.findByTestId("dashboard-view");
+  releaseConfig();
+  await screen.findByTestId("dashboard-disabled");
+  expect(
+    fetchMock.mock.calls.some(([url]) =>
+      String(url).startsWith("/coddy/dashboard"),
+    ),
+  ).toBe(false);
+  expect(screen.queryByTestId("nav-dashboard")).not.toBeInTheDocument();
+  fireEvent.click(screen.getByTestId("dashboard-open-settings"));
+  await screen.findByRole("switch", { name: "Show the dashboard" });
+  expect(window.location.hash).toBe("#/settings/dashboard");
+  const tab = screen.getByTestId("settings-tab-dashboard");
+  expect(tab).toHaveAttribute("aria-current", "page");
+  expect(
+    screen.getByRole("link", { name: "Open help for this panel" }),
+  ).toHaveAttribute("href", "#/docs/surfaces/dashboard#settings");
+});
+
+test("saving Dashboard settings rereads config and updates the rail and board", async () => {
+  history.replaceState(null, "", "/#/settings/dashboard");
+  render(
+    <ConfirmProvider>
+      <App />
+    </ConfirmProvider>,
+  );
+  const enabled = await screen.findByRole("switch", {
+    name: "Show the dashboard",
+  });
+  const limits = screen.getByRole("switch", { name: "Show provider limits" });
+  const interval = screen.getByRole("spinbutton", {
+    name: "Refresh interval (seconds)",
+  });
+  expect(limits).toBeChecked();
+  fireEvent.click(limits);
+  fireEvent.change(interval, { target: { value: "30" } });
+  fireEvent.click(enabled);
+  fireEvent.click(screen.getByTestId("settings-save"));
+  await waitFor(() =>
+    expect(config.dashboard).toMatchObject({
+      enable: false,
+      show_provider_limits: false,
+      refresh_interval_seconds: 30,
+    }),
+  );
+  await waitFor(() =>
+    expect(screen.queryByTestId("nav-dashboard")).not.toBeInTheDocument(),
+  );
+
+  fireEvent.click(enabled);
+  fireEvent.click(screen.getByTestId("settings-save"));
+  const dashboardItem = await screen.findByTestId("nav-dashboard");
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  fireEvent.click(dashboardItem);
+  await screen.findByTestId("dashboard-card");
+  expect(
+    screen.queryByRole("region", { name: "Provider limits" }),
+  ).not.toBeInTheDocument();
+  const boardReads = () =>
+    fetchMock.mock.calls.filter(([url]) =>
+      String(url).startsWith("/coddy/dashboard"),
+    ).length;
+  expect(boardReads()).toBe(1);
+  await act(() => vi.advanceTimersByTimeAsync(29_999));
+  expect(boardReads()).toBe(1);
+  await act(() => vi.advanceTimersByTimeAsync(1));
+  expect(boardReads()).toBe(2);
 });
 
 test("Escape drops the board's selection first and closes the board next", async () => {
