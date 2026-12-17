@@ -72,6 +72,16 @@ coddy providers login opencode --api-key -
 
 Пустой `api_base` означает Go. Если значение не соответствует ни одному из этих шлюзов, Coddy использует Go, так что ключ OpenCode никогда не уходит на произвольный хост. В веб-интерфейсе в разделе **Настройки → Провайдеры LLM** в строке провайдера вместо поля для ввода базового адреса отображается список выбора шлюза. `CODDY_OPENCODE_BASE_URL` переводит весь процесс на другой адрес - для стенда или теста.
 
+## Настройки модели из каталога шлюза
+
+Когда вы добавляете модель из списка или входите через `coddy providers login`, Coddy получает от выбранного шлюза размер окна контекста, форматы изображений и уровни рассуждения. Если модель принимает `image/jpeg` или `image/png`, она поддерживает ввод изображений. Coddy выбирает указанный шлюзом уровень по умолчанию, только если он есть в списке доступных уровней.
+
+Если у модели общее окно на 1 000 000 токенов и лимит выходных токенов составляет 384 000, Coddy задаёт начальное значение `max_tokens: 50000`. Для промпта остаётся 95% окна до порога автосжатия по умолчанию. Если шлюз отдельно ограничивает размер входных данных и этот предел меньше окна контекста, Coddy может использовать полный лимит выходных токенов.
+
+![Настройки модели после добавления из каталога OpenCode](../../assets/opencode/model-imported-dark-1280.png)
+
+Обновление списка сохраняет настройки уже добавленных моделей. Чтобы обновить уровни рассуждения, откройте **Настройки → Логические модели**, выберите модель и нажмите **Получить уровни ризонинга**. Перед сохранением проверьте значения.
+
 ## Протокол обмена для каждой модели
 
 Шлюз OpenCode отдаёт разные модели по разным протоколам. Список `/models` содержит только id моделей и не указывает их протоколы. Coddy выбирает протокол по id модели.
@@ -144,4 +154,64 @@ Coddy добавляет оба заголовка к запросам гене�
 - [Переменные окружения](../reference/environment-variables.md) - `OPENCODE_API_KEY`, `CODDY_OPENCODE_BASE_URL`, `CODDY_OPENCODE_CONSOLE_URL`;
 - [Справочник конфигурации](../reference/config.md) - поля `providers[]` и `models[]`.
 
-<!-- docsgen:source sha256=0cedd24528141113 -->
+<!-- docsgen:source sha256=89d26b944c484442 -->
+
+<!-- docsgen:source sha256=cf9eb6954d487305 -->
+
+<!-- docsgen:source sha256=4e29e2eb3df06bd5 -->
+
+<!-- docsgen:source sha256=efc1aaf1756c9185 -->
+
+<!-- docsgen:source sha256=9ad49a2a72b846ac -->
+
+<!-- docsgen:source sha256=ecdc11082df9ecf2 -->
+
+<!-- docsgen:source sha256=26f64c8b21e801e1 -->
+
+<!-- docsgen:source sha256=c4feca7bd559d411 -->
+
+<!-- docsgen:source sha256=4f9bedf09e8b160c -->
+
+<!-- docsgen:source sha256=a7c7e09f76aa0911 -->
+
+<!-- docsgen:source sha256=40c5da1f98b1764a -->
+
+<!-- docsgen:source sha256=ad714a98420822f2 -->
+
+<!-- docsgen:source sha256=d637d79f7f42aab5 -->
+
+<!-- docsgen:source sha256=605c25facc702139 -->
+
+<!-- docsgen:source sha256=d70f2bbc753af3a8 -->
+
+<!-- docsgen:source sha256=b8911ab8fab21c44 -->
+
+<!-- docsgen:source sha256=5cb138577dc8c62a -->
+
+<!-- docsgen:source sha256=3f0f12f62172d7b0 -->
+
+<!-- docsgen:source sha256=b129d7471ac266f4 -->
+
+<!-- docsgen:source sha256=197408d7b9e8e3f0 -->
+
+<!-- docsgen:source sha256=7d18b5c0333b761f -->
+
+<!-- docsgen:source sha256=7ad0561085f069ac -->
+
+<!-- docsgen:source sha256=49cb07d894e20e76 -->
+
+<!-- docsgen:source sha256=c4e83f1d469a5137 -->
+
+<!-- docsgen:source sha256=42c524bcaaf46662 -->
+
+<!-- docsgen:source sha256=a9e436d2babd638a -->
+
+<!-- docsgen:source sha256=a4c34df9c7e10925 -->
+
+<!-- docsgen:source sha256=313121b96a720cb2 -->
+
+<!-- docsgen:source sha256=00babb94d944eb2a -->
+
+<!-- docsgen:source sha256=4a7143647c181972 -->
+
+<!-- docsgen:source sha256=af5c2efec79f9f4b -->

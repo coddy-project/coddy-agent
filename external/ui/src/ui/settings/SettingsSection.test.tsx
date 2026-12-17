@@ -3792,3 +3792,56 @@ test("Kimi provider list seeds image and reasoning capabilities into new logical
     multimodal: true,
   });
 });
+
+test("OpenCode uses live budgets and effort tiers ahead of the embedded catalog", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => ({
+      ok: true,
+      json: async () => ({
+        ok: true,
+        models: [
+          {
+            id: "vision",
+            context_window: 1000000,
+            max_output_tokens: 32000,
+            max_tokens: 32000,
+            reasoning_levels: ["low", "high", "max"],
+            reasoning_default: "max",
+            multimodal: true,
+            catalog: {
+              context_window: 1000000,
+              max_tokens: 50000,
+              multimodal: false,
+            },
+          },
+        ],
+      }),
+    })),
+  );
+  const setDoc = vi.fn();
+  render(
+    <SettingsSection
+      section={providersSection}
+      schema={AGENT_SCHEMA as JsonSchema}
+      doc={{ providers: [{ name: "oc", type: "opencode" }], models: [] }}
+      setDoc={setDoc}
+    />,
+  );
+  fireEvent.click(screen.getByTestId("settings-master-item-0"));
+  fireEvent.click(await screen.findByTestId("provider-model-toggle-vision"));
+  expect(setDoc).toHaveBeenCalledWith(
+    expect.objectContaining({
+      models: [
+        expect.objectContaining({
+          model: "oc/vision",
+          max_context_tokens: 1000000,
+          max_tokens: 32000,
+          multimodal: true,
+          reasoning_levels: ["low", "high", "max"],
+          reasoning_default: "max",
+        }),
+      ],
+    }),
+  );
+});

@@ -25,6 +25,7 @@ import (
 
 	"github.com/EvilFreelancer/coddy-agent/internal/config"
 	"github.com/EvilFreelancer/coddy-agent/internal/llm"
+	"github.com/EvilFreelancer/coddy-agent/internal/statistics"
 )
 
 const (
@@ -80,6 +81,7 @@ type contextWindowEntry struct {
 	// it takes (supported_parameters); a model the listing names none for is
 	// absent.
 	params    map[string][]string
+	prices    map[string]statistics.Price
 	fetchedAt time.Time
 	failedAt  time.Time
 	// inflight is closed when the running fetch ends; nil while idle.
@@ -129,7 +131,7 @@ func providerListsContextWindows(p *config.ProviderConfig) bool {
 		return false
 	}
 	switch strings.TrimSpace(p.Type) {
-	case "neuraldeep", "devin", "codex", "anthropic", "kimi":
+	case "neuraldeep", "devin", "codex", "anthropic", "kimi", "opencode":
 		return true
 	case "openai":
 		return strings.TrimSpace(p.APIBase) != ""
@@ -138,7 +140,7 @@ func providerListsContextWindows(p *config.ProviderConfig) bool {
 	}
 }
 
-// contextWindowKey names the listing a provider row reads. Kimi adds an
+// contextWindowKey names the listing a provider row reads. Kimi and OpenCode add an
 // account-sensitive fingerprint in contextWindowCacheKey.
 func contextWindowKey(p *config.ProviderConfig) string {
 	return strings.Join([]string{
@@ -152,6 +154,9 @@ func contextWindowKey(p *config.ProviderConfig) string {
 
 func contextWindowCacheKey(cfg *config.Config, p *config.ProviderConfig) string {
 	key := contextWindowKey(p)
+	if p.Type == "opencode" {
+		return key + "|" + llm.OpenCodeUsageFingerprint(*p, config.ProviderConfigAuthPath(cfg.Paths.Home, *p))
+	}
 	if strings.TrimSpace(p.Type) != "kimi" {
 		return key
 	}
@@ -268,6 +273,8 @@ func (m *Manager) AwaitContextWindows(ctx context.Context, cfg *config.Config, m
 		return
 	}
 	var waits []<-chan struct{}
+	// A price-only refresh must not delay a turn. A later model on the
+	// same row may still need the window and can join that same read.
 	seen := make(map[string]bool)
 	for _, ref := range modelRefs {
 		ent := cfg.FindModelEntry(strings.TrimSpace(ref))
@@ -275,15 +282,19 @@ func (m *Manager) AwaitContextWindows(ctx context.Context, cfg *config.Config, m
 			continue
 		}
 		prov := cfg.FindProvider(ent.ProviderName())
-		if !providerListsContextWindows(prov) || !listingWanted(cfg, ent, prov) {
+		if !providerListsContextWindows(prov) {
 			continue
 		}
+		wait := listingWanted(cfg, ent, prov)
+		if !wait && prov.Type != "opencode" {
+			continue
+		}
+		if waited, started := seen[prov.Name]; started && (waited || !wait) {
+			continue
+		}
+		seen[prov.Name] = wait
 		key := contextWindowCacheKey(cfg, prov)
-		if seen[key] {
-			continue
-		}
-		seen[key] = true
-		if ch := m.refreshContextWindows(cfg, *prov, key); ch != nil {
+		if ch := m.refreshContextWindows(cfg, *prov, key); ch != nil && wait {
 			waits = append(waits, ch)
 		}
 	}
@@ -367,7 +378,7 @@ func (m *Manager) refreshContextWindows(cfg *config.Config, prov config.Provider
 			delete(w.detached, done)
 			return
 		}
-		if strings.TrimSpace(prov.Type) == "kimi" && contextWindowCacheKey(cfg, &prov) != key {
+		if contextWindowCacheKey(cfg, &prov) != key {
 			e.inflight, e.cancel = nil, nil
 			return
 		}
@@ -381,9 +392,16 @@ func (m *Manager) refreshContextWindows(cfg *config.Config, prov config.Provider
 		}
 		windows := make(map[string]int, len(models))
 		params := make(map[string][]string)
+		var prices map[string]statistics.Price
 		for _, model := range models {
 			if model.ContextWindow > 0 {
 				windows[model.ID] = model.ContextWindow
+			}
+			if p := model.Price; p != nil && prov.Type == "opencode" {
+				if prices == nil {
+					prices = make(map[string]statistics.Price)
+				}
+				prices[model.ID] = statistics.Price{Input: p.Input, Output: p.Output, Cached: p.Cached, Currency: statistics.CurrencyUSD}
 			}
 			if model.SupportedParameters != nil {
 				params[model.ID] = model.SupportedParameters
@@ -391,6 +409,7 @@ func (m *Manager) refreshContextWindows(cfg *config.Config, prov config.Provider
 		}
 		e.windows = windows
 		e.params = params
+		e.prices = prices
 		e.fetchedAt = w.nowLocked()
 		e.failedAt = time.Time{}
 		m.log.Debug("provider context windows read", "provider", prov.Name, "models", len(windows))
@@ -428,7 +447,8 @@ func (m *Manager) ForgetContextWindows(providerName string) {
 			continue
 		}
 		e.gen++
-		if strings.HasPrefix(key, "kimi|") {
+		if strings.HasPrefix(key, "kimi|") || strings.HasPrefix(key, "opencode|") {
+			e.prices = nil
 			e.windows, e.params = nil, nil
 		}
 		e.fetchedAt = time.Time{}

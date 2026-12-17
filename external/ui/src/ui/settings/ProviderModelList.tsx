@@ -11,6 +11,7 @@ import {
   modelDisplayName,
   modelConfigFromListing,
   kimiSourceMatches,
+  listingMatchesProvider,
   providerRowFetchable,
   useAutoProviderModels,
   type FetchedModel,
@@ -164,16 +165,14 @@ export function ProviderModelList(props: {
             return;
           }
           const validModel =
-            model &&
-            (str(provider.type).trim() === "kimi" || model.kimi_source) &&
-            !kimiSourceMatches(model, provider)
-              ? undefined
-              : model;
+            model && listingMatchesProvider(model, provider, listedProvider)
+              ? model
+              : undefined;
           const flags = modelConfigFromListing(validModel);
           const args = [
             full,
             validModel?.context_window || validModel?.catalog?.context_window,
-            catalogFor(validModel)?.max_tokens,
+            validModel?.max_tokens ?? catalogFor(validModel)?.max_tokens,
             flags.multimodal,
           ] as const;
           const source = validModel?.kimi_source;
@@ -199,6 +198,7 @@ export function ProviderModelList(props: {
             if (
               validModel &&
               (currentDecisions ||
+                validModel.reasoning_levels !== undefined ||
                 flags.image_generation !== undefined ||
                 validModel.text_output !== undefined)
             ) {

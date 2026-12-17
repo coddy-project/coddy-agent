@@ -287,6 +287,7 @@ func newOpenCodeProvider(p ProviderInput, hc *http.Client) (Provider, error) {
 		return &opencodeGoogleProvider{input: p, client: client, base: strings.TrimSuffix(base, "/v1") + "/google/v1beta"}, nil
 	case opencodeMessages:
 		ap := newAnthropicProvider(p.Model, key, opencodeAnthropicBase(base), client, p.MaxTokens, p.Temperature, p.ReasoningEffort, "")
+		ap.openCodeMessages = true
 		ap.tempSet = p.TemperatureSet
 		ap.blocking = p.DisableStream
 		return ap, nil
