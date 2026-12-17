@@ -17,7 +17,7 @@
 | `features.commands` | Built-in and contributed commands through `channel.command`. |
 | `features.stream` | Intermediate assistant messages through `channel.send`. |
 | `features.reasoning` | Reasoning chunks through the assistant stream. Requires `features.stream` too. |
-| `features.typing` | `channel.typing`. |
+| `features.typing` | `channel.typing` at turn start, every `limits.typing_interval_ms` milliseconds (default 4000), and once with `active:false` at the end. |
 | `features.measure` | `channel.measure` on the backend-rendered text. Without it, the host measures the source text. |
 
 Without `permissions_surface` or `features.cards`, `RequestPermission` immediately returns `cancelled` with the reject option, and the agent reports that the action was refused. Without `questions_surface` or `features.cards`, `RequestQuestion` reports that structured questions are unavailable. Without `features.files`, an outgoing file is refused and the person receives a delivery warning.
@@ -127,9 +127,17 @@ if err != nil {
 
 `kind:"answer"` returns text for `channel.send`. `kind:"options"` includes `name` and `options`: render those buttons and call `Client.Command` again with the selected option id as `arguments`. When a command produces `kind:"prompt"`, the host enqueues it with the key `<message.key>:prompt` and immediately returns `kind:"answer"` with empty text. Return to polling or callback handling; the host delivers the streamed and final answer through the usual backend operations, so permission and question callbacks can arrive while that turn is waiting.
 
-Built-ins are `/clear`, `/resume`, `/context`, `/model`, `/mcp` and `/goal`; existing settings commands use the ordinary parser. `/stop` remains on the immediate adapter path. `contributes.commands` uses `message`, `prompt` and `mode` through the same dispatcher.
+For a command the adapter handles itself, call `Client.Admitted(ctx, peer)` first. Reply only when it returns `true, nil`. The `channel.admitted` host operation uses `channels.serve` and takes `channel` and `peer`. It checks access without creating a session or starting a turn. Unknown names sent to `Client.Command` can start a model turn.
 
-`/clear` creates a new session without deleting the old one. `/resume` rebinds the conversation without moving history. Bindings persist in `channel-<channel>-sessions.json` and cannot change during an active turn. Contributed commands, `/model`, `/mcp`, `/resume` and `/clear` require an administrator from the host-side `extensions.channels` policy; `Peer.is_admin` is not an authorization decision.
+The host answers `/help` and `/start` locally. See [channel settings](../../docs/features/messenger-extensions.md#commands-and-session-rebinding) for reply templates and `resume_all` access. Other built-ins are `/clear`, `/resume`, `/history`, `/context`, `/model`, `/mcp` and `/goal`; existing settings commands use the ordinary parser. `/stop` remains on the immediate adapter path. `contributes.commands` uses `message`, `prompt` and `mode` through the same dispatcher.
+
+For `/resume` lists, set `message.page_size` to 1–100 to enable pagination. `message.page` is zero-based and defaults to 0. The host rechecks the caller's current access on each request, then clamps an oversized page to the last available page. A paginated options result reports `page`, `pages` and `total` (the current page, page count and total number of options). An omitted `page` in the result means 0. Without `page_size`, the host keeps the legacy limit of 100 options.
+
+For navigation, send `/resume` with the requested page, the page size and empty `arguments`. Never replay a nonempty search query for navigation: the host may find a single match and select it. In groups, `/resume` uses session IDs only, including option labels, and does not look up titles. `/context` shows the session ID instead of the title.
+
+Administrators can still request history explicitly, including in groups. Pass the selected `SessionID` as the `Arguments` of `history`. Read `result.History.Lines` for a preview (up to 15 messages, newest first). Append a space and a zero-based page number to the id for `History.Text`, `Page`, `Pages` and `HasMore`. Check for a nil `History` before rendering. Always send the peer who clicked the button so the host can recheck access.
+
+`/clear` creates a new session without deleting the old one. `/resume` rebinds the conversation without moving history. Bindings persist in `channel-<channel>-sessions.json` and cannot change during an active turn. Contributed commands, `/model`, `/mcp`, `/history`, `/resume` and `/clear` require an administrator from the host-side `extensions.channels` policy; `Peer.is_admin` is not an authorization decision.
 
 `Client.Admins` returns the current administrator ids from that policy and follows config reloads. In groups, host-side `access: admins` restricts prompts to administrators, while `users` adds an allowlist. Non-admins have read-only workspace access in both direct and group conversations. For groups and non-admins, permission requests go to every administrator's direct conversation and the first answer cancels the rest, even when question cards are disabled for the group. `require_workspace` refuses groups without an effective workspace.
 

@@ -177,7 +177,7 @@ func (r *Runtime) invokeGuest(ctx context.Context, entry Entry, operation string
 		return nil, err
 	}
 	defer g.release()
-	in, err := g.newInstance(ctx, entry, "", newWasmCall(entry, operation, request, ctx, host), nil)
+	in, err := g.newInstance(ctx, entry, "", r.newWasmCall(entry, operation, request, ctx, host), nil)
 	if err != nil {
 		return nil, fmt.Errorf("instantiate extension %s: %w", entry.ID, err)
 	}
@@ -186,11 +186,11 @@ func (r *Runtime) invokeGuest(ctx context.Context, entry Entry, operation string
 	return guestResponse(entry, response, err, in.log)
 }
 
-func newWasmCall(entry Entry, operation string, request []byte, ctx context.Context, host Host) *wasmCall {
+func (r *Runtime) newWasmCall(entry Entry, operation string, request []byte, ctx context.Context, host Host) *wasmCall {
 	var invocation Invocation
 	_ = json.Unmarshal(request, &invocation)
 	uses, restricted := hostUses(ctx)
-	return &wasmCall{entry: entry, operation: operation, session: invocation.Session, host: host, uses: uses, restricted: restricted}
+	return &wasmCall{runtime: r, entry: entry, operation: operation, session: invocation.Session, host: host, uses: uses, restricted: restricted}
 }
 
 // instance is one module instance of a backend, bound to the call it serves.

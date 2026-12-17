@@ -850,7 +850,7 @@ The host runs the turn without the Telnet path's 30-second limit and sends the r
 | `channel.file` | `conversation`, `peer`, `key`, `handle`, `name`, `mime`, `kind`, `size`, optional `caption` and `reply_to`. The backend streams the blob to the platform. A transient file error is retried only with `"replayable":true`, which says repeating cannot duplicate the upload. |
 | `channel.edit` | `conversation`, `key`, `text` and `format`, idempotently changing an accepted message. Used for step updates and other in-place cards. |
 | `channel.step` | With `features.steps`, a normalized tool call: `turn_id`, `key`, optional `message_key`, and `step{tool_call_id,name,kind,title,status,text,seq,started_at,finished_at}`. Answers with `message_key`. |
-| `channel.typing` | `conversation` and `active`, without creating a message. |
+| `channel.typing` | The host sends `conversation` and `active:true` at the start of a turn and every `limits.typing_interval_ms` milliseconds (default 4000, range 100 to 60000). It sends `active:false` when the turn ends. |
 | `channel.ask` | The host invokes the adapter with `kind`, `ask_id`, `text`, `options`, optional `user_id`, `custom`, `multiple` and `timeout_ms`. The adapter later sends the person's answer through the `channel.answer` host call. |
 | `channel.answer` | The adapter sends a host call with the `operation`/`data` envelope. `data` contains `channel`, `ask_id`, `peer` and `choice`, `choices` or `text`. |
 | `channel.stop` | The adapter sends a host call with `channel`, `peer` and the incoming `message.key`. The host cancels that turn and returns `stopped`, then sends a visible acknowledgement. |
@@ -859,6 +859,7 @@ The host runs the turn without the Telnet path's 30-second limit and sends the r
 | `channel.measure` | With `features.measure`, receives `text` and `format` and answers with `units`, the UTF-16 length after the backend rendered the text. Without it the host measures the source text itself. |
 | `channel.health` | Before a service start, answers `{"ok":true}`. As a host call during `channel.serve`, reports the host's `queue`, `inbox`, `last_delivery_at` and `errors`. |
 | `channel.admins` | A host call with the `channels.serve` scope. Answers with the current `admins` array from the host-side channel policy, including after a config reload. |
+| `channel.admitted` | With `channels.serve`, pass `channel` and `peer`. The host returns `admitted` as a boolean without creating a session or running a turn. |
 
 ### Cards and files require manifest opt-in
 
@@ -922,9 +923,9 @@ With `features.stream`, ordinary assistant text is buffered by `MessageID` and d
 
 ### Commands and session rebinding
 
-`channel.command` is the host-call counterpart of backend `command.run`. Built-in `/clear`, `/resume`, `/context`, `/model`, `/mcp` and `/goal` use the session manager directly, while settings commands continue through the existing parser and turn pipeline. `/stop` stays on the adapter's immediate path. A result with `kind:"options"` and `name:"model"` or `name:"resume"` describes a menu: the adapter renders the options, returns the selection through another `channel.command`, and applies no command twice for the same callback. A result with `kind:"prompt"` is enqueued under `<message.key>:prompt`; the host immediately returns `kind:"answer"` with empty text and delivers the turn through the usual backend operations. The adapter therefore returns to polling or callback handling while the turn waits for a permission or question answer.
+The host answers `/help` and `/start` without calling the model. `channel.command` is the host-call counterpart of backend `command.run`. Built-in `/clear`, `/resume`, `/history`, `/context`, `/model`, `/mcp` and `/goal` use the session manager directly, while settings commands continue through the existing parser and turn pipeline. `/stop` stays on the adapter's immediate path. A result with `kind:"options"` and `name:"model"` or `name:"resume"` describes a menu: the adapter renders the options, returns the selection through another `channel.command`, and applies no command twice for the same callback. A result with `kind:"prompt"` is enqueued under `<message.key>:prompt`; the host immediately returns `kind:"answer"` with empty text and delivers the turn through the usual backend operations. The adapter therefore returns to polling or callback handling while the turn waits for a permission or question answer.
 
-`/clear` binds a new session without deleting the old one. `/resume [id/title]` lists or searches only sessions previously bound to this conversation and rebinds to one of them; history is not moved and sessions of other chats or surfaces stay private. The mapping `conversation → session_id` persists in `<home>/extension-data/<extension>/channel-<channel>-sessions.json`. Switching is refused while the channel has an active turn.
+`/clear` starts a new session and keeps the old one. By default `/resume [id/title]` searches this chat's sessions. List ids from `admins` in `resume_all` to let those administrators search and open any server session. The channel list applies only to direct messages. Each group needs its own `chats.<id>.resume_all` list. Group members can see titles and replies. The host saves the selection in `<home>/extension-data/<extension>/channel-<channel>-sessions.json`. Revoking access returns the user to the chat's own session. The host checks the workspace and refuses to switch while either session has an active turn. See [examples and reply templates](messenger-extensions.md#commands-and-session-rebinding).
 
 Access is decided by the host in `extensions.channels`, not by `Peer.is_admin`:
 
@@ -933,6 +934,7 @@ extensions:
   channels:
     max/prod:
       admins: ["19527334"]
+      resume_all: ["19527334"]
       default_access: allow
       require_workspace: true
       chats:
@@ -949,7 +951,7 @@ extensions:
 
 `default_access: deny` requires an explicit allowed chat (or an administrator in a direct conversation), while `default_access: admins` allows only administrators. A group may use `access: admins` for the same restriction or `users` as an additional allowlist; non-empty `users` also narrows `access: allow` to those people plus administrators. Administrators get the channel's full tools. Other admitted users in groups and direct chats get only workspace-read tools and questions, with paths confined to the workspace; they cannot approve privileged actions themselves. `require_workspace: true` refuses a group without an effective workspace instead of falling back to the daemon's working directory. Numeric and negative chat ids work in `config_set` paths without quoting.
 
-Access checks cover incoming messages, commands and `/stop`, not only configuration-changing commands. `/model`, `/mcp`, `/resume` and `/clear` additionally require an administrator id. `workspace` must be absolute and overrides the channel's workspace promise for that group. The optional `presentation` block narrows output independently for each group: `steps` controls tool cards and command/path details, `narrative` controls intermediate assistant text, `cards` controls structured-question cards in that chat, and `reasoning` controls reasoning output. Omitted fields preserve the channel's existing behavior. Group permission requests go to every administrator's direct conversation even when `cards` is false for the group; the first answer settles the request and cancels the other cards. A short notice in the group says that approval was requested. Direct-chat permission refusals carry an explicit reason instead of claiming that the person rejected them.
+Access checks cover incoming messages, commands and `/stop`, not only configuration-changing commands. `/model`, `/mcp`, `/history`, `/resume` and `/clear` additionally require an administrator id. `workspace` must be absolute and overrides the channel's workspace promise for that group. The optional `presentation` block narrows output independently for each group: `steps` controls tool cards and command/path details, `narrative` controls intermediate assistant text, `cards` controls structured-question cards in that chat, and `reasoning` controls reasoning output. Omitted fields preserve the channel's existing behavior. Group permission requests go to every administrator's direct conversation even when `cards` is false for the group; the first answer settles the request and cancels the other cards. A short notice in the group says that approval was requested. Direct-chat permission refusals carry an explicit reason instead of claiming that the person rejected them.
 
 `contributes.commands` supplies custom commands through the same dispatcher. `message` becomes a local answer, `prompt` runs a normal session turn through the existing send boundary, and `mode` changes the session mode. All contributed commands require an administrator from the host policy. Contributed commands cannot replace built-ins and remain subject to their manifest scopes.
 
@@ -961,7 +963,7 @@ The reusable Go SDK lives in `sdk/messenger`; independent example packages for M
 
 | Scope | Grants |
 | --- | --- |
-| `channels.serve` | `time.now`, `time.sleep`, `channel.health` and `channel.admins`; required by a messenger channel service. |
+| `channels.serve` | `time.now`, `time.sleep`, `channel.health`, `channel.admitted` and `channel.admins`; required by a messenger channel service. |
 | `channels.deliver` | `channel.deliver`: an incoming messenger message entering its Coddy session. Required by a messenger channel. |
 | `channels.commands` | `channel.command`: built-in and contributed commands from a messenger adapter. |
 | `blobs` | The `blob.*` calls. |

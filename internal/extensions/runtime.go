@@ -6,10 +6,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/tetratelabs/wazero"
 	"github.com/tetratelabs/wazero/api"
@@ -28,6 +32,14 @@ const wasiModule = "wasi_snapshot_preview1"
 // maxGuestLog is how much of what a guest wrote to its standard streams the
 // host keeps to say why a module died.
 const maxGuestLog = 4 << 10
+
+// warnDeniedInterval is how often denials of one extension reach the log:
+// the first warning is written at once, the denials inside the interval are
+// counted and folded into the next warning as "suppressed".
+const warnDeniedInterval = time.Second
+
+// maxDeniedOperation is how many bytes of a guest's operation a warning keeps.
+const maxDeniedOperation = 128
 
 // runnableBackend reports whether the runtime may call entry's backend: a
 // wazero module on ABI 1, on an API this Coddy speaks.
@@ -79,6 +91,7 @@ type SessionContext struct {
 }
 
 type Runtime struct {
+	log   atomic.Pointer[slog.Logger]
 	store *Store
 	cache wazero.CompilationCache
 
@@ -91,6 +104,68 @@ type Runtime struct {
 	mu     sync.Mutex
 	guests map[string]*guest
 	closed bool
+
+	// denied bounds the flood to one warning per warnDeniedInterval per
+	// extension and counts the suppressed ones; deniedMu guards the map.
+	deniedMu sync.Mutex
+	denied   map[string]deniedLog
+}
+
+// deniedLog is the suppression state of one extension's denial warnings.
+type deniedLog struct {
+	at         time.Time
+	suppressed uint64
+}
+
+// SetLogger routes host policy warnings to the server's log.
+func (r *Runtime) SetLogger(log *slog.Logger) { r.log.Store(log) }
+
+func (r *Runtime) warnDenied(ctx context.Context, id, operation string) {
+	now := time.Now()
+	r.deniedMu.Lock()
+	if r.denied == nil {
+		r.denied = make(map[string]deniedLog)
+	}
+	d := r.denied[id]
+	if now.Sub(d.at) < warnDeniedInterval {
+		d.suppressed++
+		r.denied[id] = d
+		r.deniedMu.Unlock()
+		return
+	}
+	suppressed := d.suppressed
+	r.denied[id] = deniedLog{at: now}
+	r.deniedMu.Unlock()
+	log := r.log.Load()
+	if log == nil {
+		log = slog.Default()
+	}
+	// The operation comes from the guest; keep it bounded and omit payloads.
+	attrs := []any{"extension", deniedLogText(id), "operation", deniedLogText(operation)}
+	if suppressed > 0 {
+		attrs = append(attrs, "suppressed", suppressed)
+	}
+	log.WarnContext(ctx, "extension host operation denied", attrs...)
+}
+
+// deniedLogText makes a guest-controlled string safe for one log attribute:
+// the bound lands on a rune boundary so no UTF-8 sequence is cut, then
+// control characters are dropped so it cannot forge a log entry. Truncating
+// first keeps the scan of a guest's payload bounded by maxDeniedOperation.
+func deniedLogText(s string) string {
+	if len(s) > maxDeniedOperation {
+		end := maxDeniedOperation
+		for end > 0 && !utf8.RuneStart(s[end]) {
+			end--
+		}
+		s = s[:end] + "..."
+	}
+	return strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return -1
+		}
+		return r
+	}, s)
 }
 
 var runtimes sync.Map
@@ -191,7 +266,7 @@ func (r *Runtime) invokeBytes(ctx context.Context, entry Entry, operation string
 		return nil, fmt.Errorf("WASM request exceeds 4 MiB")
 	}
 	if entry.API >= 3 {
-		return r.invokeGuest(ctx, entry, operation, request, r.store.liveHost(entry, host, nil))
+		return r.invokeGuest(ctx, entry, operation, request, r.liveHost(entry, host, nil))
 	}
 	wasm, err := r.store.EnabledAsset(entry.ID, entry.SHA256, entry.Backend.Entry)
 	if err != nil {
@@ -201,10 +276,7 @@ func (r *Runtime) invokeBytes(ctx context.Context, entry Entry, operation string
 		WithCloseOnContextDone(true).WithMemoryLimitPages(wasmMemoryPages)
 	runtime := wazero.NewRuntimeWithConfig(ctx, runtimeConfig)
 	defer func() { _ = runtime.Close(context.Background()) }()
-	var invocation Invocation
-	_ = json.Unmarshal(request, &invocation)
-	uses, restricted := hostUses(ctx)
-	call := &wasmCall{entry: entry, operation: operation, session: invocation.Session, host: host, uses: uses, restricted: restricted}
+	call := r.newWasmCall(entry, operation, request, ctx, host)
 	if _, err := runtime.NewHostModuleBuilder("coddy").NewFunctionBuilder().
 		WithFunc(call.hostCall).Export("host_call").Instantiate(ctx); err != nil {
 		return nil, fmt.Errorf("instantiate WASM host: %w", err)
@@ -330,6 +402,7 @@ func importsModule(compiled wazero.CompiledModule, name string) bool {
 }
 
 type wasmCall struct {
+	runtime    *Runtime
 	entry      Entry
 	operation  string
 	session    SessionContext
@@ -417,8 +490,10 @@ func (c *wasmCall) answer(ctx context.Context, module api.Module, ptr, size uint
 		} else if request.Extension != "" && request.Extension != c.entry.ID {
 			response.Error = &HostError{Code: "permission_denied", Message: "cannot call the host as another extension"}
 		} else if !c.entry.AllowsHostOperation(request.Operation) {
+			c.runtime.warnDenied(ctx, c.entry.ID, request.Operation)
 			response.Error = &HostError{Code: "permission_denied", Message: "host operation is not granted: " + request.Operation}
 		} else if c.restricted && !operationInUses(request.Operation, c.uses) {
+			c.runtime.warnDenied(ctx, c.entry.ID, request.Operation)
 			response.Error = &HostError{Code: "permission_denied", Message: "host operation is not granted to this tool: " + request.Operation}
 		} else if c.host == nil {
 			response.Error = &HostError{Code: "unavailable", Message: "host API is unavailable"}
@@ -463,7 +538,8 @@ var hostGenerations sync.Map // extensionRunKey -> *atomic.Bool
 
 // liveHost guards the last dispatch, including custom hosts that do not use
 // LocalHost. It uses the installed manifest, not just the invocation snapshot.
-func (s *Store) liveHost(entry Entry, host Host, revoke context.CancelFunc) Host {
+func (r *Runtime) liveHost(entry Entry, host Host, revoke context.CancelFunc) Host {
+	s := r.store
 	if host == nil {
 		return nil
 	}
@@ -489,6 +565,7 @@ func (s *Store) liveHost(entry Entry, host Host, revoke context.CancelFunc) Host
 			return nil, err
 		}
 		if !current.AllowsHostOperation(request.Operation) {
+			r.warnDenied(ctx, current.ID, request.Operation)
 			return nil, &HostCallError{Code: "permission_denied", Message: "host operation is not granted: " + request.Operation}
 		}
 		ctx = withCallingEntry(ctx, current)

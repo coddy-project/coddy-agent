@@ -380,6 +380,14 @@
                         "reasoning"
                       ]
                     },
+                    "resume_all": {
+                      "description": "Administrator ids allowed to list and resume all server sessions in this group. The group can see titles and replies. Empty keeps the group limited to its own sessions.",
+                      "items": {
+                        "type": "string"
+                      },
+                      "title": "Resume all sessions",
+                      "type": "array"
+                    },
                     "users": {
                       "description": "Additional user ids allowed in this group; non-administrators receive a workspace-read-only turn.",
                       "items": {
@@ -399,6 +407,7 @@
                   "x-coddy-property-order": [
                     "access",
                     "users",
+                    "resume_all",
                     "workspace",
                     "presentation"
                   ]
@@ -421,12 +430,21 @@
                 "description": "Refuse groups without an effective workspace instead of using the daemon working directory.",
                 "title": "Require workspace",
                 "type": "boolean"
+              },
+              "resume_all": {
+                "description": "Administrator ids allowed to list and resume all server sessions in direct messages. Empty limits each conversation to its own sessions.",
+                "items": {
+                  "type": "string"
+                },
+                "title": "Resume all sessions",
+                "type": "array"
               }
             },
             "title": "Channel policy",
             "type": "object",
             "x-coddy-property-order": [
               "admins",
+              "resume_all",
               "default_access",
               "require_workspace",
               "chats"
