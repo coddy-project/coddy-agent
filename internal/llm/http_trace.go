@@ -35,18 +35,20 @@ type HTTPRequestTiming struct {
 
 // HTTPTraceSnapshot is an independent copy of a collector's bounded records.
 type HTTPTraceSnapshot struct {
-	Requests        []HTTPRequestTiming `json:"requests"`
-	TotalRequests   int                 `json:"total_requests"`
-	DroppedRequests int                 `json:"dropped_requests"`
+	FirstResponsesEventMS *float64            `json:"first_responses_event_ms,omitempty"`
+	Requests              []HTTPRequestTiming `json:"requests"`
+	TotalRequests         int                 `json:"total_requests"`
+	DroppedRequests       int                 `json:"dropped_requests"`
 }
 
 // HTTPTrace collects HTTP timing metadata for requests carrying its context.
 // It is safe for concurrent requests, trace callbacks and snapshots.
 type HTTPTrace struct {
-	mu       sync.Mutex
-	begin    time.Time
-	requests []HTTPRequestTiming
-	total    int
+	mu                    sync.Mutex
+	begin                 time.Time
+	requests              []HTTPRequestTiming
+	total                 int
+	firstResponsesEventMS *float64
 }
 
 // WithHTTPTrace starts a collector scoped to the returned context.
@@ -68,7 +70,20 @@ func (t *HTTPTrace) Snapshot() HTTPTraceSnapshot {
 		r.Reused = copyTimingValue(r.Reused)
 		records[i] = r
 	}
-	return HTTPTraceSnapshot{Requests: records, TotalRequests: t.total, DroppedRequests: t.total - len(records)}
+	return HTTPTraceSnapshot{
+		Requests: records, TotalRequests: t.total, DroppedRequests: t.total - len(records),
+		FirstResponsesEventMS: copyTimingValue(t.firstResponsesEventMS),
+	}
+}
+
+// Transport retries share one trace. Only the first decoded event counts.
+func (t *HTTPTrace) noteResponsesEvent() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.firstResponsesEventMS == nil {
+		ms := timingMS(time.Since(t.begin))
+		t.firstResponsesEventMS = &ms
+	}
 }
 
 func copyTimingValue[T any](v *T) *T {

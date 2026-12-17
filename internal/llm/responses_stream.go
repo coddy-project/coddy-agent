@@ -353,7 +353,7 @@ func responsesAssistantOutputMessage(text string) responses.ResponseInputItemUni
 // packs the turn's encrypted reasoning items for storage on the assistant
 // message. The stream is the one ssestream.NewStream built over the provider's
 // own event decoder; the caller closes it.
-func consumeResponsesStream(stream *ssestream.Stream[responses.ResponseStreamEventUnion], onChunk func(StreamChunk), label string, encodeReasoning func([]json.RawMessage) string, replay ...responsesReplayRequest) (*Response, error) {
+func consumeResponsesStream(ctx context.Context, stream *ssestream.Stream[responses.ResponseStreamEventUnion], onChunk func(StreamChunk), label string, encodeReasoning func([]json.RawMessage) string, replay ...responsesReplayRequest) (*Response, error) {
 	var request responsesReplayRequest
 	if len(replay) > 0 {
 		request = replay[0]
@@ -433,7 +433,12 @@ func consumeResponsesStream(stream *ssestream.Stream[responses.ResponseStreamEve
 		return partialWithoutTools()
 	}
 
+	trace, _ := ctx.Value(httpTraceKey{}).(*HTTPTrace)
 	for stream.Next() {
+		if trace != nil {
+			trace.noteResponsesEvent()
+			trace = nil
+		}
 		ev := stream.Current()
 		captured.observe(ev, request.validateTerminal)
 		switch ev.Type {

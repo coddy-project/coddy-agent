@@ -275,7 +275,7 @@ func (p *codexProvider) Stream(ctx context.Context, messages []Message, tools []
 	stream := ssestream.NewStream[responses.ResponseStreamEventUnion](newCodexEventDecoder(raw), reqErr)
 	defer func() { _ = stream.Close() }()
 
-	response, streamErr := consumeResponsesStream(stream, onChunk, "codex", func(items []json.RawMessage) string {
+	response, streamErr := consumeResponsesStream(ctx, stream, onChunk, "codex", func(items []json.RawMessage) string {
 		return p.encodeReasoningItems(items, scope)
 	}, replay)
 	if replay.opaqueInput || p.capabilities.losslessReplay || p.capabilities.dynamicInstructions {
