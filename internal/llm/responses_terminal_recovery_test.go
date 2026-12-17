@@ -340,7 +340,7 @@ func TestPromptCacheResponsesTerminalRecoveryLegacyTransformations(t *testing.T)
 						t.Error(err)
 					}
 				})
-				resp, err := consumeResponsesStream(stream, nil, "fixture", func(items []json.RawMessage) string {
+				resp, err := consumeResponsesStream(t.Context(), stream, nil, "fixture", func(items []json.RawMessage) string {
 					return legacy.encodeReasoningItems(items, scope)
 				})
 				if err != nil || resp == nil || resp.Reasoning != "A" || resp.ResponsesReplay != nil {

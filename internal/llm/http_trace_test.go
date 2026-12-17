@@ -407,3 +407,24 @@ func TestHTTPTraceWriteOutcomes(t *testing.T) {
 		})
 	}
 }
+
+func TestHTTPTraceFirstResponsesEvent(t *testing.T) {
+	_, trace := WithHTTPTrace(t.Context())
+	if trace.Snapshot().FirstResponsesEventMS != nil {
+		t.Fatal("fabricated event before decoding")
+	}
+	trace.noteResponsesEvent()
+	event := trace.Snapshot().FirstResponsesEventMS
+	if event == nil || *event < 0 {
+		t.Fatal("missing first event timing")
+	}
+	first := *event
+	*event = -1
+	if got := trace.Snapshot().FirstResponsesEventMS; got == nil || *got != first {
+		t.Fatal("snapshot aliases trace")
+	}
+	trace.noteResponsesEvent()
+	if got := trace.Snapshot().FirstResponsesEventMS; got == nil || *got != first {
+		t.Fatal("retry replaced first event timing")
+	}
+}
