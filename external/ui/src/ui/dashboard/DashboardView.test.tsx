@@ -131,8 +131,9 @@ describe("columns", () => {
       const card = await screen.findByTestId("dashboard-card");
       expect(card).not.toHaveTextContent(reason);
       expect(card).toHaveAttribute("title", reason);
-      expect(card).toHaveAccessibleDescription(reason);
-      expect(card).toHaveTextContent("Todos 1/2");
+      expect(card).toHaveAccessibleDescription(`${reason} · Todos 1/2`);
+      expect(card).toHaveTextContent("1/2");
+      expect(card).not.toHaveTextContent("Todos");
     },
   );
 
@@ -202,8 +203,19 @@ describe("columns", () => {
       active.querySelectorAll(".dashboard-card-time .dashboard-card-icon"),
     ).toHaveLength(2);
     expect(
-      active.querySelectorAll(".dashboard-badge .dashboard-card-icon"),
+      active.querySelectorAll(
+        ".dashboard-card-model > .dashboard-card-icon:first-child",
+      ),
     ).toHaveLength(1);
+    const progress = active.querySelector(
+      ".dashboard-card-times > :last-child",
+    );
+    expect(progress).toHaveTextContent(/^1\/4$/);
+    expect(progress).toHaveAttribute("title", "Todos 1/4");
+    expect(progress?.querySelector("svg")).toBeInTheDocument();
+    expect(progress?.previousElementSibling).toBe(
+      within(active).getByTestId("dashboard-card-changed"),
+    );
     expect(screen.getByTestId("dashboard-card-tasks")).toHaveTextContent(
       "0 / 10",
     );
@@ -910,7 +922,7 @@ describe("selection", () => {
   });
 });
 
-test("the todo badge shows only while something in the checklist is open", async () => {
+test("progress without timestamps shows only while something in the checklist is open", async () => {
   vi.stubGlobal(
     "fetch",
     fetchAnswering({
@@ -942,8 +954,8 @@ test("the todo badge shows only while something in the checklist is open", async
     />,
   );
   await screen.findByText("Half a plan");
-  expect(screen.getByText("Todos 1/4")).toBeInTheDocument();
-  expect(screen.queryByText("Todos 8/8")).toBeNull();
+  expect(screen.getByText("1/4")).toHaveAttribute("title", "Todos 1/4");
+  expect(screen.queryByText("8/8")).toBeNull();
 });
 
 describe("the guide", () => {

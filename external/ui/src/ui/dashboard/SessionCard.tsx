@@ -112,6 +112,15 @@ function FolderIcon() {
   );
 }
 
+function RobotIcon() {
+  return (
+    <CardIcon>
+      <rect x="4" y="7" width="16" height="13" rx="3" />
+      <path d="M12 7V3h-2M2 12v3M22 12v3M9 12v2M15 12v2" />
+    </CardIcon>
+  );
+}
+
 function ListIcon() {
   return (
     <CardIcon>
@@ -179,7 +188,7 @@ export function SessionCard({
 }) {
   const { t, locale } = useT();
   const status = knownStatus(session.status);
-  const backgroundChipId = useId();
+  const descriptionId = useId();
   const name = session.title?.trim() || t("dashboard.card.noTitle");
   const where = session.cwd || session.repoRoot || "";
   const whereName = where
@@ -203,7 +212,6 @@ export function SessionCard({
   const badges: {
     key: string;
     label: string;
-    icon?: ReactNode;
     title?: string;
     dot?: "running" | "muted";
   }[] = [];
@@ -230,18 +238,17 @@ export function SessionCard({
       dot: tasksRunning > 0 ? "running" : "muted",
     });
   }
-  // Only while something in the checklist is still open: a plan whose every
-  // item is done is not an active one, and the card has nothing to report.
-  if (todos > todoDone) {
-    badges.push({
-      key: "todos",
-      label: t("dashboard.card.todos", {
-        done: todoDone,
-        total: todos,
-      }),
-      icon: <ListIcon />,
-    });
-  }
+  const progress =
+    todos > todoDone
+      ? t("dashboard.card.todos", { done: todoDone, total: todos })
+      : "";
+  const description = [
+    waitingReason,
+    status === "background" && t("dashboard.column.background"),
+    progress,
+  ]
+    .filter(Boolean)
+    .join(" · ");
   // A waiting permission or question prompt keeps the turn active even though
   // the row sits in Waiting, so Stop follows the turn itself, not the column.
   const turnRunning = session.turnActive === true;
@@ -345,9 +352,7 @@ export function SessionCard({
             ? t("dashboard.card.openUnread", { title: name })
             : t("dashboard.card.open", { title: name })
         }
-        aria-describedby={
-          status === "background" ? backgroundChipId : undefined
-        }
+        aria-describedby={description ? descriptionId : undefined}
         data-testid="dashboard-card"
         data-status={status}
       >
@@ -393,10 +398,11 @@ export function SessionCard({
           ) : null}
           {session.model ? (
             <span className="dashboard-card-model" title={session.model}>
-              {session.model}
+              <RobotIcon />
+              <span className="dashboard-card-model-name">{session.model}</span>
             </span>
           ) : null}
-          {work || updated ? (
+          {work || updated || progress ? (
             <span className="dashboard-card-times">
               {work ? (
                 <span
@@ -405,7 +411,7 @@ export function SessionCard({
                   data-testid="dashboard-card-work"
                 >
                   <StopwatchIcon />
-                  {work}
+                  <span>{work}</span>
                 </span>
               ) : null}
               {updated ? (
@@ -415,7 +421,13 @@ export function SessionCard({
                   data-testid="dashboard-card-changed"
                 >
                   <ClockIcon />
-                  {updated}
+                  <span>{updated}</span>
+                </span>
+              ) : null}
+              {progress ? (
+                <span className="dashboard-card-todos" title={progress}>
+                  <ListIcon />
+                  {todoDone}/{todos}
                 </span>
               ) : null}
             </span>
@@ -433,7 +445,6 @@ export function SessionCard({
                       : ""
                 }`}
                 key={badge.key}
-                id={badge.key === "background" ? backgroundChipId : undefined}
                 {...(badge.title ? { title: badge.title } : {})}
                 {...(badge.key === "tasks"
                   ? { "data-testid": "dashboard-card-tasks" }
@@ -445,13 +456,17 @@ export function SessionCard({
                     aria-hidden
                   />
                 ) : null}
-                {badge.icon}
                 {badge.label}
               </span>
             ))}
           </span>
         ) : null}
       </button>
+      {description ? (
+        <span id={descriptionId} hidden>
+          {description}
+        </span>
+      ) : null}
       {editing && titleBox ? (
         <input
           ref={editorRef}

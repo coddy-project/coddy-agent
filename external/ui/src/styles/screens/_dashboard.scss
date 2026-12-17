@@ -454,6 +454,13 @@
 }
 
 .dashboard-card-model {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.dashboard-card-model-name {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -494,12 +501,26 @@
   margin-top: 2px;
 }
 
-.dashboard-card-time {
+.dashboard-card-time,
+.dashboard-card-todos {
   display: inline-flex;
   align-items: center;
   gap: 4px;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+}
+
+.dashboard-card-time {
+  min-width: 0;
+}
+
+.dashboard-card-time > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dashboard-card-todos {
+  flex: none;
 }
 
 .dashboard-card-tasks {

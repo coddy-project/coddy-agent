@@ -63,7 +63,7 @@ test("long model and folder names do not push times or titles out of the card", 
   expect(rule(".dashboard-card-meta")).toContain("display: grid;");
   expect(rule(".dashboard-card-times")).toContain("grid-column: 1 / -1;");
   for (const selector of [
-    ".dashboard-card-model",
+    ".dashboard-card-model-name",
     ".dashboard-card-repo-name, .dashboard-card-branch-name",
   ]) {
     expect(rule(selector)).toContain("text-overflow: ellipsis;");
