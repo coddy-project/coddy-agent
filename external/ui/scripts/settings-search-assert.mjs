@@ -141,26 +141,28 @@ export async function backToTiles(target) {
     if (!(await back.isVisible().catch(() => false))) break;
     const label = await back.getAttribute("aria-label");
     await press(target, back);
-    await target
-      .waitForFunction(
-        ({ grid, headBack, previous }) => {
-          const g = document.querySelector(grid);
-          const b = document.querySelector(headBack);
-          return (
-            (g && g.getClientRects().length > 0) ||
-            !b ||
-            b.getAttribute("aria-label") !== previous
-          );
-        },
-        { grid: TILE_GRID, headBack: HEAD_BACK, previous: label },
-        { timeout: 5000 },
-      )
-      .catch(() => {
-        throw new Error(
-          "The head's arrow did not lead back: the tiles never came.",
-        );
-      });
+    await waitForBackStep(target, label);
   }
+}
+
+async function waitForBackStep(target, label) {
+  await target
+    .waitForFunction(
+      ({ grid, headBack, previous }) => {
+        const g = document.querySelector(grid);
+        const b = document.querySelector(headBack);
+        return (
+          (g && g.getClientRects().length > 0) ||
+          !b ||
+          b.getAttribute("aria-label") !== previous
+        );
+      },
+      { grid: TILE_GRID, headBack: HEAD_BACK, previous: label },
+      { timeout: 5000 },
+    )
+    .catch(() => {
+      throw new Error("The Settings back action did not change.");
+    });
 }
 
 /**
@@ -531,7 +533,14 @@ export async function assertDrawerState(target, expected) {
 
 /** One Escape, and the drawer it should leave behind. */
 export async function escapeTo(target, expected) {
+  // The row unmounts before its effect tells the drawer to change the back
+  // action. A second Escape in that gap would try to close the same row.
+  const closingRow = expected.rowOpen === null && expected.tiles === false;
+  const label = closingRow
+    ? await target.locator(HEAD_BACK).first().getAttribute("aria-label")
+    : null;
   await pressKey(target, "Escape");
+  if (closingRow) await waitForBackStep(target, label);
   await assertDrawerState(target, expected);
 }
 
