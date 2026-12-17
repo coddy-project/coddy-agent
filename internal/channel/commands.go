@@ -9,6 +9,8 @@ import (
 )
 
 type CommandMessage struct {
+	Page      int    `json:"page,omitempty"`
+	PageSize  int    `json:"page_size,omitempty"`
 	Key       string `json:"key"`
 	Name      string `json:"name"`
 	Arguments string `json:"arguments,omitempty"`
@@ -43,6 +45,9 @@ type HistoryPage struct {
 }
 
 type CommandResult struct {
+	Page      int             `json:"page,omitempty"`
+	Pages     int             `json:"pages,omitempty"`
+	Total     int             `json:"total,omitempty"`
 	History   *HistoryPage    `json:"history,omitempty"`
 	OK        bool            `json:"ok"`
 	Kind      string          `json:"kind,omitempty"`

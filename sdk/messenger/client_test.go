@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"testing"
 )
 
@@ -95,5 +96,45 @@ func TestHistoryCommand(t *testing.T) {
 	h := result.History
 	if err != nil || h == nil || h.Page != 0 || h.Pages != 3 || !h.HasMore || h.Title != "Trip" || h.Total != 22 || h.Text != "User: hello" {
 		t.Fatalf("history %+v %v", h, err)
+	}
+}
+
+func TestCommandPaginationJSON(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		value  any
+		input  string
+		output string
+	}{
+		{"paged message", &CommandMessage{}, `{"key":"next","name":"resume","page":2,"page_size":10}`, ""},
+		{"first page message", &CommandMessage{}, `{"key":"first","name":"resume","page":0,"page_size":10}`, `{"key":"first","name":"resume","page_size":10}`},
+		{"legacy message", &CommandMessage{}, `{"key":"legacy","name":"resume","arguments":"sess_a"}`, ""},
+		{"paged result", &CommandResult{}, `{"ok":true,"kind":"options","page":2,"pages":3,"total":24}`, ""},
+		{"first page result", &CommandResult{}, `{"ok":true,"kind":"options","page":0,"pages":3,"total":24}`, `{"ok":true,"kind":"options","pages":3,"total":24}`},
+		{"legacy result", &CommandResult{}, `{"ok":true,"kind":"answer"}`, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := json.Unmarshal([]byte(tc.input), tc.value); err != nil {
+				t.Fatal(err)
+			}
+			encoded, err := json.Marshal(tc.value)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := tc.output
+			if want == "" {
+				want = tc.input
+			}
+			var gotFields, wantFields map[string]any
+			if err := json.Unmarshal(encoded, &gotFields); err != nil {
+				t.Fatal(err)
+			}
+			if err := json.Unmarshal([]byte(want), &wantFields); err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(gotFields, wantFields) {
+				t.Errorf("got %s, want %s", encoded, want)
+			}
+		})
 	}
 }

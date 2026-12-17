@@ -162,7 +162,13 @@ func (c *extensionMessengerConversation) commandClear(request channel.CommandReq
 	return channel.CommandResult{Kind: "answer", Text: c.reply("clear_text", "Started a new session. The previous session is kept on disk."), SessionID: id}, nil
 }
 
+const maxResumePageSize = 100
+
 func (c *extensionMessengerConversation) commandResume(ctx context.Context, request channel.CommandRequest) (channel.CommandResult, error) {
+	page, size := request.Message.Page, request.Message.PageSize
+	if page < 0 || size < 0 || size > maxResumePageSize || (page != 0 && size == 0) {
+		return channel.CommandResult{}, &extensions.HostCallError{Code: "invalid_request", Message: "invalid resume page or page size"}
+	}
 	// Use the same snapshots as HandleSessionList, retaining the origin for labels.
 	cwd, promised, err := c.workspaceFor(request.Peer)
 	if err != nil {
@@ -191,6 +197,13 @@ func (c *extensionMessengerConversation) commandResume(ctx context.Context, requ
 	if len(rows) == 0 {
 		return channel.CommandResult{Kind: "answer", Text: c.reply("resume_empty_text", "No sessions to resume yet.")}, nil
 	}
+	// A title may be the first message. Hide it before matching, not just
+	// when rendering the menu, so a group cannot probe it through search.
+	if peer.IsGroup {
+		for i := range rows {
+			rows[i].Title = ""
+		}
+	}
 	query := strings.TrimSpace(request.Message.Arguments)
 	if query != "" {
 		rows = matchMessengerSessions(rows, query)
@@ -205,14 +218,23 @@ func (c *extensionMessengerConversation) commandResume(ctx context.Context, requ
 			return channel.CommandResult{Kind: "answer", Text: c.reply("resumed_template", "Resumed {title}. Send a message to continue it.", "{title}", messengerSessionTitle(row)), SessionID: row.SessionID}, nil
 		}
 	}
-	return c.resumeMenu(peer, rows), nil
+	if size == 0 {
+		return c.resumeMenu(peer, rows), nil
+	}
+	total := len(rows)
+	pages := (total-1)/size + 1
+	page = min(page, pages-1)
+	start := page * size
+	result := c.resumeMenu(peer, rows[start:min(start+size, total)])
+	result.Page, result.Pages, result.Total = page, pages, total
+	return result, nil
 }
 
 func (c *extensionMessengerConversation) resumeMenu(peer channel.Peer, rows []session.SessionListEntry) channel.CommandResult {
 	text := c.reply("resume_choose_text", "Choose a session to resume")
-	if len(rows) > 100 {
-		rows = rows[:100]
-		text += "\n" + c.reply("resume_limit_text", "Showing the first 100 matches. Use /resume with an id or title to narrow the list.")
+	if len(rows) > maxResumePageSize {
+		rows = rows[:maxResumePageSize]
+		text += "\n" + c.reply("resume_limit_text", "Showing the first 100 matches. Use /resume with an id prefix to narrow the list.")
 	}
 	owners := c.sessions.Owners()
 	baseID := channel.SessionID(c.entry.ID, c.channel.ID, peer)
@@ -267,9 +289,11 @@ func (c *extensionMessengerConversation) commandContext(ctx context.Context, req
 	if err != nil {
 		return channel.CommandResult{}, err
 	}
-	title := state.ConversationTitle()
-	if title == "" {
-		title = id
+	title := id
+	if !request.Peer.IsGroup {
+		if name := state.ConversationTitle(); name != "" {
+			title = name
+		}
 	}
 	var text strings.Builder
 	text.WriteString(c.reply("context_header_template", "Context usage of {title}", "{title}", title))

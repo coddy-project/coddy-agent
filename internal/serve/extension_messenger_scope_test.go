@@ -1,6 +1,7 @@
 package serve
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -94,5 +95,89 @@ func TestMessengerResumeMenuLimit(t *testing.T) {
 	hits := matchMessengerSessions(rows, "sess_100")
 	if len(hits) != 1 || hits[0].SessionID != "sess_100" {
 		t.Fatalf("lost match: %+v", hits)
+	}
+}
+
+func TestMessengerGroupHidesTitlesUntilHistory(t *testing.T) {
+	c, _, _ := commandConversationForTest(t)
+	peer := channel.Peer{UserID: "u1", IsGroup: true, ChatID: "g1"}
+	policy := c.runtime.Mgr.Cfg().Extensions.Channels["max/prod"]
+	policy.Chats["g1"] = config.ExtensionChannelChatPolicy{Access: "admins", ResumeAll: []string{"u1"}}
+	st, err := c.runtime.Mgr.EnsureHTTPSessionAs(t.Context(), "sess_web", c.runtime.Paths.CWD, "web")
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.AddMessage(llm.Message{Role: llm.RoleUser, Content: "confidential first question"})
+	run := func(name, arg string) channel.CommandResult {
+		t.Helper()
+		r, err := c.Command(t.Context(), channel.CommandRequest{Peer: peer, Message: channel.CommandMessage{Name: name, Arguments: arg}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, err := json.Marshal(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if name != "history" && strings.Contains(string(raw), "confidential") {
+			t.Errorf("%s disclosed title: %s", name, raw)
+		}
+		return r
+	}
+	if r := run("resume", ""); len(r.Options) != 1 || !strings.Contains(r.Options[0].Label, "sess_web") {
+		t.Errorf("menu %+v", r)
+	}
+	if r := run("resume", "question"); r.SessionID != "" || len(r.Options) != 0 {
+		t.Error("matched hidden title")
+	}
+	if r := run("resume", "sess_web"); r.SessionID != "sess_web" {
+		t.Fatal(r)
+	}
+	run("context", "")
+	if r := run("history", "sess_web 0"); !strings.Contains(r.Text, "confidential") {
+		t.Fatal(r)
+	}
+}
+
+func TestMessengerResumeBeyondFirstHundred(t *testing.T) {
+	c, _, _ := commandConversationForTest(t)
+	c.runtime.Mgr.Cfg().Extensions.Channels["max/prod"] = config.ExtensionChannelPolicy{Admins: []string{"u1"}, ResumeAll: []string{"u1"}}
+	for i := range 101 {
+		dir := filepath.Join(c.runtime.Mgr.FileStore().Root, fmt.Sprintf("sess_%03d", i))
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		data, err := json.Marshal(session.SessionMeta{ID: filepath.Base(dir), Pinned: true, Title: "shared"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "session.json"), data, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	req := channel.CommandRequest{Peer: channel.Peer{UserID: "u1"}, Message: channel.CommandMessage{Name: "resume", PageSize: 10}}
+	ids := map[string]bool{}
+	for i := range 11 {
+		req.Message.Page = i
+		r, err := c.Command(t.Context(), req)
+		if err != nil || r.Page != i || r.Pages != 11 || r.Total != 101 || len(r.Options) != min(10, 101-i*10) {
+			t.Fatalf("page %d: total=%d pages=%d options=%d err=%v", i, r.Total, r.Pages, len(r.Options), err)
+		}
+		for _, o := range r.Options {
+			ids[o.ID] = true
+		}
+	}
+	if len(ids) != 101 {
+		t.Fatal(len(ids))
+	}
+	req.Message.Page = int(^uint(0) >> 1)
+	r, err := c.Command(t.Context(), req)
+	if err != nil || r.Page != 10 || len(r.Options) != 1 {
+		t.Fatal(r, err)
+	}
+	for _, pair := range [][2]int{{-1, 10}, {1, 0}, {0, -1}, {0, 101}} {
+		req.Message.Page, req.Message.PageSize = pair[0], pair[1]
+		if _, err := c.Command(t.Context(), req); err == nil {
+			t.Errorf("accepted %v", pair)
+		}
 	}
 }

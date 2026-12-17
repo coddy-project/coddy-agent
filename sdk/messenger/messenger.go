@@ -179,6 +179,8 @@ type CommandMessage struct {
 	Key       string `json:"key"`
 	Name      string `json:"name"`
 	Arguments string `json:"arguments,omitempty"`
+	Page      int    `json:"page,omitempty"`
+	PageSize  int    `json:"page_size,omitempty"`
 }
 
 type CommandRequest struct {
@@ -218,6 +220,9 @@ type CommandResult struct {
 	Format    string          `json:"format,omitempty"`
 	SessionID string          `json:"session_id,omitempty"`
 	Options   []CommandOption `json:"options,omitempty"`
+	Page      int             `json:"page,omitempty"`
+	Pages     int             `json:"pages,omitempty"`
+	Total     int             `json:"total,omitempty"`
 	Message   string          `json:"message,omitempty"`
 	Prompt    string          `json:"prompt,omitempty"`
 	Mode      string          `json:"mode,omitempty"`
