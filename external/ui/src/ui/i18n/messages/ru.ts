@@ -583,6 +583,8 @@ export const messagesRu: Record<string, string> = {
   "settings.error.schemaLoadFailed": "схема",
   "settings.error.configLoadFailed": "конфиг",
   "settings.error.validationFailed": "ошибка валидации",
+  "settings.error.incompleteModel":
+    'В разделе "Логические модели" выберите провайдера и укажите идентификатор модели в строке № {n}.',
   "settings.error.saveFailed": "не удалось сохранить ({status})",
   "settings.error.requestFailed": "ошибка запроса",
   "settings.error.failedToLoad": "Не удалось загрузить: {error}",

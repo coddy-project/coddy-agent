@@ -80,6 +80,16 @@ var providers = map[string]bool{
 	"opencode": false, "opencode-go": false,
 }
 
+// TokenBudgets chooses the prompt window and a starting output budget for
+// both live and embedded listings. Keep room for the prompt up to compaction.
+func TokenBudgets(window, input, output int) (int, int) {
+	if input > 0 && input < window {
+		return input, output
+	}
+	reserve := int(int64(window) * (100 - config.CompactionDefaultThresholdPercent) / 100)
+	return window, min(output, reserve)
+}
+
 // Compact turns models.dev's api.json into models.json: one line per model id
 // of the providers above, sorted, with its window, its max_tokens and whether
 // it reads images (modalities.input names "image"), and whether it outputs
@@ -127,12 +137,7 @@ func Compact(api []byte) ([]byte, error) {
 			continue
 		}
 		for id, m := range p.Models {
-			window, out := m.Limit.Context, m.Limit.Output
-			if in := m.Limit.Input; in > 0 && in < window {
-				window = in
-			} else {
-				out = min(out, window*(100-config.CompactionDefaultThresholdPercent)/100)
-			}
+			window, out := TokenBudgets(m.Limit.Context, m.Limit.Input, m.Limit.Output)
 			if strings.TrimSpace(id) == "" {
 				continue
 			}

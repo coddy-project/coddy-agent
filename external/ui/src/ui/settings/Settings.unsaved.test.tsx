@@ -10,6 +10,7 @@ import {
 } from "@testing-library/react";
 import { PanelHelpContext } from "../PanelHelp";
 import { Settings } from "./Settings";
+import { AGENT_SCHEMA } from "./settingsServer.fakes";
 import {
   noteSettingsConfigReloaded,
   resetSettingsConfigForTests,
@@ -68,7 +69,13 @@ beforeEach(() => {
         status,
         json: async () => structuredClone(body),
       });
-      if (path === "/coddy/config/schema") return reply(200, schema);
+      if (path === "/coddy/config/schema")
+        return reply(200, config.models ? AGENT_SCHEMA : schema);
+      if (path === "/coddy/providers/models")
+        return reply(200, {
+          ok: true,
+          models: [{ id: "first" }, { id: "second" }],
+        });
       if (path === "/coddy/config" && method === "GET") {
         return reply(200, config);
       }
@@ -99,6 +106,87 @@ const saveButton = () => screen.getByTestId("settings-save");
 const status = () => screen.getByTestId("settings-save-status").textContent;
 const maxTurns = async () =>
   (await screen.findByLabelText("Max turns")) as HTMLInputElement;
+
+async function openNewModel() {
+  config.providers = [{ name: "oc", type: "opencode" }];
+  config.models = [{ model: "oc/existing" }];
+  render(<Settings onClose={() => {}} initialSection="models" />);
+  fireEvent.click(await screen.findByTestId("settings-master-add"));
+  await screen.findByTestId("model-field-model");
+}
+
+test("leaving an untouched model form saves only the models picked from the provider list", async () => {
+  await openNewModel();
+  fireEvent.click(screen.getByTestId("settings-head-back"));
+  expect(screen.queryByTestId("settings-master-item-1")).toBeNull();
+  expect(status()).toBe("");
+  fireEvent.click(screen.getByTestId("settings-master-add"));
+  fireEvent.click(screen.getByTestId("settings-tab-providers"));
+  fireEvent.click(screen.getByTestId("settings-master-item-0"));
+  for (const id of ["first", "second"])
+    fireEvent.click(await screen.findByTestId("provider-model-toggle-" + id));
+  fireEvent.click(saveButton());
+  await waitFor(() => expect(puts).toHaveLength(1));
+  expect((puts[0]!.models as Doc[]).map((m) => m.model)).toEqual([
+    "oc/existing",
+    "oc/first",
+    "oc/second",
+  ]);
+});
+
+test("Escape drops an untouched first model and preserves an earlier edit", async () => {
+  config.models = [];
+  config.providers = [{ name: "oc", type: "opencode" }];
+  const onClose = vi.fn();
+  render(
+    <>
+      <OpenRailScreen id="settings" onClose={onClose} />
+      <Settings onClose={onClose} initialSection="models" />
+    </>,
+  );
+  fireEvent.click(await screen.findByTestId("settings-master-add"));
+  fireEvent.keyDown(document.body, { key: "Escape" });
+  expect(screen.queryByTestId("settings-master-item-0")).toBeNull();
+  expect(status()).toBe("");
+  fireEvent.click(screen.getByTestId("settings-master-add"));
+  fireEvent.change(screen.getByTestId("model-field-model"), {
+    target: { value: "oc/vendor/name" },
+  });
+  fireEvent.click(screen.getByTestId("settings-head-back"));
+  fireEvent.click(screen.getByTestId("settings-master-add"));
+  fireEvent.keyDown(document.body, { key: "Escape" });
+  expect(onClose).not.toHaveBeenCalled();
+  expect(status()).toBe("Unsaved changes");
+  fireEvent.click(saveButton());
+  await waitFor(() => expect(puts).toHaveLength(1));
+  expect(puts[0]!.models).toEqual([
+    expect.objectContaining({ model: "oc/vendor/name" }),
+  ]);
+});
+
+test("an edited model without an id keeps its settings and reports its row on Save", async () => {
+  await openNewModel();
+  fireEvent.change(screen.getByLabelText("Max tokens"), {
+    target: { value: "7200" },
+  });
+  fireEvent.click(screen.getByTestId("settings-head-back"));
+  fireEvent.click(saveButton());
+  await screen.findByText(/Logical models.*provider.*model id.*#2/i);
+  expect(puts).toHaveLength(0);
+  fireEvent.click(screen.getByTestId("settings-master-item-1"));
+  expect(screen.getByLabelText("Max tokens")).toHaveValue(7200);
+  fireEvent.focus(screen.getByTestId("model-field-provider"));
+  fireEvent.mouseDown(screen.getByText("oc"));
+  fireEvent.change(screen.getByTestId("model-field-model"), {
+    target: { value: "new" },
+  });
+  fireEvent.click(saveButton());
+  await waitFor(() => expect(puts).toHaveLength(1));
+  expect((puts[0]!.models as Doc[])[1]).toMatchObject({
+    model: "oc/new",
+    max_tokens: 7200,
+  });
+});
 
 test("an edit makes Save stand out and says it is not saved until Save is pressed", async () => {
   render(<Settings onClose={() => {}} initialSection="agent" />);
