@@ -84,10 +84,13 @@ published, and **`SHA256SUMS`** beside them covers the packages too:
 sha256sum -c --ignore-missing SHA256SUMS
 ```
 
-The packages suggest **`tmux`** and do not install it. Coddy runs without it, and its console runs
-well inside it: a session there outlives a closed terminal or a dropped SSH connection. **`apt`**
-lists it under *Suggested packages*; add it with **`sudo apt-get install tmux`** or
-**`sudo dnf install tmux`**.
+The DEB and RPM packages require only **`ca-certificates`** for trusted HTTPS roots, recommend
+**`git`** and **`ripgrep`**, and suggest **`tmux`** and **`chromium`**. They do not require
+**`tar`**. Coddy runs without tmux; inside it, a console session outlives a closed terminal or a
+dropped SSH connection.
+
+To install without recommended packages, add **`--no-install-recommends`** to the
+**`apt-get install`** command or **`--setopt=install_weak_deps=False`** to the **`dnf install`** command.
 
 ### What the package installs
 

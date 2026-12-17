@@ -636,6 +636,10 @@
       "api": "systemone",
       "only": true
     },
+    "jev-1.16.0": {
+      "api": "systemone",
+      "only": true
+    },
     "jev-latest": {
       "api": "systemone",
       "only": true

@@ -94,12 +94,11 @@ fails until **`packaging/systemd/coddy.service`** matches it byte for byte. The 
 packages** CI job then checks that both package formats carry that file and the maintainer
 scripts.
 
-The packages suggest **`tmux`** and require nothing. Coddy runs without it, and its console runs
-well inside it, where a session outlives a closed terminal or a dropped SSH connection. A
-suggestion is named and never installed - **`apt`** and **`zypper`** list it during the install,
-**`dnf`** keeps it in the metadata (**`rpm -q --suggests`**) - so the choice stays with the user.
-The **Distribution packages** CI job checks that the deb and the rpm suggest it and neither
-requires nor recommends it.
+The DEB and RPM packages require only **`ca-certificates`** for trusted HTTPS roots, recommend
+**`git`** and **`ripgrep`**, and suggest **`tmux`** and **`chromium`**. They do not require
+**`tar`**. Coddy runs without tmux; inside it, a console session outlives a closed terminal or a
+dropped SSH connection. The **Distribution packages** CI job checks all three dependency groups in
+the built packages.
 
 Version strings are normalised for the two formats by **`scripts/package-version.sh`** - rpm forbids
 **`-`** in a version and dpkg reads the last one as the start of the Debian revision, so
