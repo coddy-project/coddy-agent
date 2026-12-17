@@ -76,6 +76,20 @@ func (r *compactionRow) step(step, total int) {
 	r.status("in_progress", fmt.Sprintf("compacting context: pass %d of %d", step, total))
 }
 
+// A merge may take one long call, even on the cached path with no passes.
+func (r *compactionRow) merging(step, total int) {
+	if r == nil || r.agent == nil {
+		return
+	}
+	text := "merging earlier summaries"
+	if total > 1 {
+		text += fmt.Sprintf(": pass %d of %d", step, total)
+	} else if step != 0 {
+		return
+	}
+	r.status("in_progress", text)
+}
+
 // done closes a row this compaction owns with what it folded.
 func (r *compactionRow) done(text string) {
 	if r == nil || r.agent == nil || !r.owned {
