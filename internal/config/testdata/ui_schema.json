@@ -260,6 +260,43 @@
         "result_eviction"
       ]
     },
+    "dashboard": {
+      "additionalProperties": false,
+      "description": "The session dashboard of the web UI: sessions grouped by what they are doing now.",
+      "properties": {
+        "enable": {
+          "default": true,
+          "description": "Show the Dashboard screen in the web UI. The HTTP endpoint answers either way.",
+          "title": "Show the dashboard",
+          "type": "boolean"
+        },
+        "idle_window_hours": {
+          "description": "How long a finished session stays in the done column. 0 means the default of 24 hours.",
+          "title": "Idle window (hours)",
+          "type": "integer"
+        },
+        "refresh_interval_seconds": {
+          "default": 10,
+          "description": "Dashboard refresh interval in seconds. 0 means the default of 10 seconds. Allowed range: 5 to 3600 seconds.",
+          "title": "Refresh interval (seconds)",
+          "type": "integer"
+        },
+        "show_provider_limits": {
+          "default": true,
+          "description": "Show provider limits on the dashboard. Defaults to true.",
+          "title": "Show provider limits",
+          "type": "boolean"
+        }
+      },
+      "title": "Dashboard",
+      "type": "object",
+      "x-coddy-property-order": [
+        "enable",
+        "show_provider_limits",
+        "idle_window_hours",
+        "refresh_interval_seconds"
+      ]
+    },
     "decisions": {
       "additionalProperties": false,
       "description": "Ask the selected decisions model whether a shell command is safe before the permission gate decides: a safe command runs without a prompt, an unsafe one is asked about in every mode, bypass included, and rejected where nobody can answer.",
@@ -2364,6 +2401,7 @@
     "browser",
     "httpserver",
     "sessions",
+    "dashboard",
     "prompts",
     "instructions"
   ]

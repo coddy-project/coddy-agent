@@ -356,6 +356,75 @@ export const messagesRu: Record<string, string> = {
   "stats.clear.title": "Сбросить всю статистику?",
   "stats.clear.message":
     "Все записанные счётчики будут удалены, счёт начнётся с нуля. Чаты останутся на месте. Отменить это нельзя.",
+  "dashboard.title": "Дашборд",
+  "dashboard.close": "Закрыть",
+  "dashboard.loading": "Загружаю сессии",
+  "dashboard.error.title": "Не удалось загрузить дашборд",
+  "dashboard.error.note": "Показан последний ответ.",
+  "dashboard.deleteError": "Не удалось удалить чат: {error}",
+  "dashboard.archiveError":
+    "Чат остался на доске: сервер отказался его архивировать.",
+  "dashboard.archiveErrorSome":
+    "Некоторые чаты остались на доске: сервер отказался их архивировать.",
+  "dashboard.retry": "Повторить",
+  "dashboard.disabled.title": "Дашборд выключен",
+  "dashboard.disabled.text":
+    "Он выключен в конфигурации. Включите его в настройках, чтобы видеть сессии здесь.",
+  "dashboard.disabled.action": "Открыть настройки",
+  "dashboard.column.working": "В работе",
+  "dashboard.column.background": "В фоне",
+  "dashboard.column.waiting": "Ждут реакции",
+  "dashboard.column.error": "Ошибка",
+  "dashboard.column.idle": "Закончено",
+  "dashboard.column.empty": "Здесь пусто",
+  "dashboard.column.aria": "{column}: {count}",
+  "dashboard.column.idleWindow": "Последние {hours} ч",
+  "dashboard.card.open": "Открыть сессию {title}",
+  "dashboard.card.openUnread": "Открыть сессию {title}, не прочитано",
+  "dashboard.card.menu": "Действия: {title}",
+  "dashboard.card.stop": "Остановить",
+  "dashboard.card.pinned": "Закреплено",
+  "dashboard.card.permission": "Ждёт разрешения",
+  "dashboard.card.question": "Ждёт ответа",
+  "dashboard.card.todos": "Задачи {done}/{total}",
+  "dashboard.card.work": "Время работы: {time}",
+  "dashboard.card.changed": "Последнее изменение: {time}",
+  "dashboard.card.noTitle": "Сессия без названия",
+  "dashboard.help.open": "Как устроен дашборд",
+  "dashboard.providers.title": "Лимиты провайдеров",
+  "dashboard.providers.refresh": "Обновить лимиты провайдеров",
+  "dashboard.providers.loading": "Читаю лимиты",
+  "dashboard.providers.error": "Не удалось прочитать лимиты",
+  "dashboard.providers.window": "{provider}, {window}",
+  "dashboard.providers.blocked": "Заблокировано",
+  "dashboard.providers.rate": "в минуту",
+  "dashboard.providers.none": "Ни один провайдер не сообщает лимиты.",
+  "dashboard.selection.aria": "Действия с выбранными чатами",
+  "dashboard.selection.count.one": "{count} чат выбран",
+  "dashboard.selection.count.few": "{count} чата выбрано",
+  "dashboard.selection.count.many": "{count} чатов выбрано",
+  "dashboard.selection.count.other": "{count} чата выбрано",
+  "dashboard.selection.archive.title": "Заархивировать выбранные чаты?",
+  "dashboard.selection.archive.message.one":
+    "{count} чат уйдёт с дашборда и останется в истории.",
+  "dashboard.selection.archive.message.few":
+    "{count} чата уйдут с дашборда и останутся в истории.",
+  "dashboard.selection.archive.message.many":
+    "{count} чатов уйдут с дашборда и останутся в истории.",
+  "dashboard.selection.archive.message.other":
+    "{count} чатов уйдут с дашборда и останутся в истории.",
+  "dashboard.selection.delete.title": "Удалить выбранные чаты?",
+  "dashboard.selection.delete.message.one":
+    "{count} чат будет удалён с этой машины вместе с сообщениями. Отменить это нельзя.",
+  "dashboard.selection.delete.message.few":
+    "{count} чата будут удалены с этой машины вместе с сообщениями. Отменить это нельзя.",
+  "dashboard.selection.delete.message.many":
+    "{count} чатов будут удалены с этой машины вместе с сообщениями. Отменить это нельзя.",
+  "dashboard.selection.delete.message.other":
+    "{count} чатов будут удалены с этой машины вместе с сообщениями. Отменить это нельзя.",
+  "dashboard.selection.cancel": "Отмена",
+  "dashboard.settings.label": "Дашборд",
+  "dashboard.settings.description": "Доска сессий и лимиты",
   "appearance.themeLabel": "Тема",
   "appearance.themeGroupAria": "Тема",
   "appearance.simpleLabel": "Упрощённый режим",
@@ -481,6 +550,9 @@ export const messagesRu: Record<string, string> = {
   "confirm.session.deleteChat.title": "Удалить чат?",
   "confirm.session.deleteChat.message":
     "Этот чат будет удален без возможности восстановления.",
+  "confirm.session.archiveChat.title": "Архивировать чат?",
+  "confirm.session.archiveChat.message":
+    "Чат уйдёт в архив и пропадёт с доски.",
   "confirm.scheduler.deleteJob.title": "Удалить задачу планировщика «{id}»?",
   "confirm.scheduler.deleteJob.message":
     "Эта запланированная задача будет удалена без возможности восстановления.",
@@ -775,6 +847,7 @@ export const messagesRu: Record<string, string> = {
     "Coddy просит подтвердить запуск, если оценка опасности достигает порога или модель не может проверить команду целиком.",
   "settings.group.scheduler.jobs": "Задания",
   "settings.group.logger.main": "Настройки логирования",
+  "settings.group.dashboard.main": "Настройки дашборда",
   "settings.group.sessions.storage": "Хранилище",
   "settings.group.sessions.storageDesc":
     "Где на машине с coddy хранятся бандлы сессий.",
@@ -1440,6 +1513,24 @@ export const messagesRu: Record<string, string> = {
   "settings.schema.sessions.dir.desc":
     "Переопределение корня сессий; пусто — внутри CODDY_HOME.",
   "settings.schema.sessions.dir.ph": "${CODDY_HOME}/sessions",
+  "settings.schema.dashboard.label": "Дашборд",
+  "settings.schema.dashboard.desc":
+    "Доска сессий в веб-интерфейсе. Сессии распределены по статусам.",
+  "settings.schema.dashboard.enable.label": "Показывать дашборд",
+  "settings.schema.dashboard.enable.desc":
+    "Показывать дашборд в навигации веб-интерфейса. Если он выключен, по прямой ссылке открывается сообщение с переходом в настройки.",
+  "settings.schema.dashboard.idle_window_hours.label":
+    "Завершённые сессии (часы)",
+  "settings.schema.dashboard.idle_window_hours.desc":
+    'Сколько времени сессия видна в колонке "Закончено". Укажите 0, чтобы использовать 24 часа по умолчанию.',
+  "settings.schema.dashboard.show_provider_limits.label":
+    "Показывать лимиты провайдеров",
+  "settings.schema.dashboard.show_provider_limits.desc":
+    "Показывать лимиты провайдеров на доске сессий. Если настройка выключена, дашборд не запрашивает данные о расходе.",
+  "settings.schema.dashboard.refresh_interval_seconds.label":
+    "Интервал обновления (секунды)",
+  "settings.schema.dashboard.refresh_interval_seconds.desc":
+    "Как часто открытый дашборд обновляет список сессий, пока вкладка видна. Укажите от 5 до 3600 секунд или 0, чтобы использовать 10 секунд по умолчанию.",
   "settings.schema.gateways.label": "Шлюзы мессенджеров",
   "settings.schema.gateways.telegram.label": "Telegram",
   "settings.schema.gateways.telegram.desc": "Настройки адаптера Telegram-бота.",
@@ -2064,6 +2155,7 @@ export const messagesRu: Record<string, string> = {
   "nav.statistics": "Статистика",
   "nav.settings": "Настройки",
   "nav.more": "Ещё",
+  "nav.dashboard": "Дашборд",
 
   "sessions.history": "История",
   "sessions.closeHistory": "Закрыть историю",
@@ -3246,6 +3338,7 @@ export const messagesRu: Record<string, string> = {
     "Переход на другую ветку откроется в отдельном worktree",
   "workspace.folderPicker": "Выбор папки",
   "workspace.branchPicker": "Выбор ветки",
+  "workspace.noFolderChosen": "Сначала выберите папку",
   "workspace.recent": "Недавние",
   "workspace.filterRecent": "Фильтровать недавние папки",
   "workspace.filterBranches": "Фильтровать ветки",
@@ -3324,6 +3417,7 @@ export const messagesRu: Record<string, string> = {
   "tasks.header.aria": "Фоновые задачи: выполняется {running}, всего {total}",
   "tasks.header.ariaEmpty": "Фоновые задачи: пока нет",
 
+  "docs.panelHelp": "Открыть справку об этом окне",
   "docs.close": "Закрыть документацию (F1)",
   "docs.anchor.label": "Ссылка на раздел {heading}",
   "docs.site.label": "coddy.dev",

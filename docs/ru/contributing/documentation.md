@@ -57,7 +57,7 @@
 - у перевода те же заголовки, что у источника, - столько же, в том же порядке и тех же уровней, потому что один адрес называет раздел на обоих языках через его место;
 - блоки кода, инлайн-код, команды, ключи, пути и вывод программы остаются как есть, а элемент веб-интерфейса называется своей подписью из русского словаря (`external/ui/src/ui/i18n/messages/ru.ts`);
 - ссылки копируются так, как их пишет английская страница: `make docs` подправит их под папку перевода, добавит лишний `../` ассету или файлу репозитория и заменит якорь английского заголовка якорем переведённого;
-- когда перевод говорит то же, что английская страница, `make docs-stamp PAGES="docs/ru/<group>/<page>.md"` записывает в последнюю строку перевода хеш английской страницы, `<!-- docsgen:source sha256=... -->`. Штамп не ставится на перевод, который не менялся с `HEAD`; `UNCHANGED=1` разрешает его, когда английская правка перевода не требует, например исправленная опечатка.
+- после перевода правок запустите `make docs-stamp PAGES="docs/ru/<group>/<page>.md"`. Команда записывает в конец перевода хеши английского оригинала. У каждого раздела и каждой строки таблицы свой хеш, поэтому Git может объединить независимые правки в разных частях страницы. Проверка по-прежнему принимает один хеш на всю страницу. Если перевод не менялся с `HEAD`, указывайте `UNCHANGED=1` только для правок, которые не требуют перевода, например при исправлении опечатки в оригинале.
 
 Новый или переписанный русский текст до штампа читают ревьюеры, которые его не писали. Бриф со всеми изменёнными местами на обоих языках проверяет скил `/crossreview` или другая группа не меньше чем из трёх ревьюеров, которые не видят ответов друг друга. Тот, кто проводит ревью, сам сверяет каждую находку с английской страницей и сам решает, что принять, а во втором круге, при необходимости и в третьем, но не дальше, ревьюеры читают переписанные места. Порядок шагов описан в правиле о переводе, в разделе *Cross-review of a translation*.
 
@@ -169,4 +169,88 @@ make site-docs-check  # report drift without writing
 
 [`DESIGN.md`](../../../DESIGN.md) содержит общие правила и ссылки на спецификации встроенного SPA в `specs/ui/`. `make docs-check` ограничивает корневой `DESIGN.md` 8 КиБ, а `AGENTS.md` - 48 КиБ. Изменение в `external/ui/src/`, которое меняет внешний вид компонента или его поведение, обновляет соответствующую спецификацию в том же изменении, а страницу интерфейса [Веб-интерфейс](../surfaces/web-ui.md) - когда разницу видит пользователь. Файлы бренда (логотипы, фавиконки, превью для соцсетей) описаны в указателе ассетов.
 
-<!-- docsgen:source sha256=0196bea341b2f830 -->
+<!-- docsgen:source sha256=78d1b1e9ea2bdeaa -->
+
+<!-- docsgen:source sha256=cf37bb69be01b50b -->
+
+<!-- docsgen:source sha256=2b304c8e11bac2fc -->
+
+<!-- docsgen:source sha256=1ba6547e382a0172 -->
+
+<!-- docsgen:source sha256=d052a5d39f25c373 -->
+
+<!-- docsgen:source sha256=54b40454c907a5c3 -->
+
+<!-- docsgen:source sha256=0891ee6005f294b1 -->
+
+<!-- docsgen:source sha256=cca7b314a8738a75 -->
+
+<!-- docsgen:source sha256=347e493b8e7b3626 -->
+
+<!-- docsgen:source sha256=c97e3e0aaa0e51aa -->
+
+<!-- docsgen:source sha256=0fca9862e48e2078 -->
+
+<!-- docsgen:source sha256=41770362d4a289ef -->
+
+<!-- docsgen:source sha256=37755fdee204bcea -->
+
+<!-- docsgen:source sha256=062475427c6529b8 -->
+
+<!-- docsgen:source sha256=15ca064dee0b3f83 -->
+
+<!-- docsgen:source sha256=d5beae46b5396d68 -->
+
+<!-- docsgen:source sha256=f0f8d29c8489220e -->
+
+<!-- docsgen:source sha256=b334d7d004fa2849 -->
+
+<!-- docsgen:source sha256=277d8ef88cc91e76 -->
+
+<!-- docsgen:source sha256=039be31c5b5f7453 -->
+
+<!-- docsgen:source sha256=504f910c12d0fa4f -->
+
+<!-- docsgen:source sha256=f33379822b117f1e -->
+
+<!-- docsgen:source sha256=c9f00ca684d4aafe -->
+
+<!-- docsgen:source sha256=4197c9b624a7fa5d -->
+
+<!-- docsgen:source sha256=0cebcccd8b6a81b3 -->
+
+<!-- docsgen:source sha256=9264513b7f8b856c -->
+
+<!-- docsgen:source sha256=68d5f42606abf55d -->
+
+<!-- docsgen:source sha256=ee247b89d15a0ad7 -->
+
+<!-- docsgen:source sha256=504df7c1707fc713 -->
+
+<!-- docsgen:source sha256=fa9ca7aa0bb5a851 -->
+
+<!-- docsgen:source sha256=016b878ea3a6b835 -->
+
+<!-- docsgen:source sha256=fddcb838ad46f93d -->
+
+<!-- docsgen:source sha256=84c47e75da148593 -->
+
+<!-- docsgen:source sha256=cee8172d2f1dfcc1 -->
+
+<!-- docsgen:source sha256=9e495eace08743bf -->
+
+<!-- docsgen:source sha256=f4fde60c91f206f9 -->
+
+<!-- docsgen:source sha256=ec4e2e6c9f1e451a -->
+
+<!-- docsgen:source sha256=5f44967959b2c518 -->
+
+<!-- docsgen:source sha256=8fb068ae0eeb1e51 -->
+
+<!-- docsgen:source sha256=1b878d63e1b515d2 -->
+
+<!-- docsgen:source sha256=e60ef0e4feb065c6 -->
+
+<!-- docsgen:source sha256=a02e94d97fa52a96 -->
+
+<!-- docsgen:source sha256=66deb8536b0be936 -->

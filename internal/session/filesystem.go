@@ -682,14 +682,7 @@ func (f *FileStore) readSnapshotAt(dir, sessionID string) (*LoadedSnapshot, erro
 		_ = json.Unmarshal(b, &history)
 	}
 
-	var uiEntries []UILogEntry
-	ulPath := filepath.Join(dir, uiLogFile)
-	if b, readErr := os.ReadFile(ulPath); readErr == nil {
-		var wrap uiLogFileData
-		if jsonErr := json.Unmarshal(b, &wrap); jsonErr == nil {
-			uiEntries = wrap.Entries
-		}
-	}
+	uiEntries := readUILog(dir)
 
 	var plan []acp.PlanEntry
 	activePath := ActiveTodoPath(dir)

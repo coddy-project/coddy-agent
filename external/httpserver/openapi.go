@@ -399,6 +399,89 @@ func openAPISpec() map[string]interface{} {
 					},
 				},
 			},
+			"/coddy/dashboard": map[string]interface{}{
+				"get": map[string]interface{}{
+					"summary": "The session dashboard of this server",
+					"description": "One card per root conversation of this server, each with the status it is in: **waiting** (a permission or a question prompt holds it), **working** (its own turn runs), **background** (its own turn is not active and work it started is still in flight - a background process or a delegated subagent run, nested ones counted under the root - or a finished run's automatic continuation is on its way to resume the session), **error** (its latest outcome failed and nothing runs there now) or **idle** (finished). A waiting session wins over every other state its open turn or its work would give it, and a running turn stays in **working** even when background work also runs. " +
+						"Statuses come in that order, and inside one status rows are newest first by **updatedAt**; on the dashboard screen **working** and **background** share the Working column - the status says which of the two a card is in. Only the **idle** rows are cut, at **dashboard.idle_window_hours** of this server's configuration (default 24): a failure stays until a later successful turn clears it, as in History. " +
+						"Optional **all=true** (or **1**) returns every eligible row from one scan in a single answer, ignoring **limit** and **cursor**, with **nextCursor** null and **hasMore** false; the dashboard screen reads the board this way so its columns cannot shift under it while it reads. " +
+						"Without it rows are paged like **GET /coddy/sessions**: **limit** (capped at 100) and a numeric **cursor** offset, with **nextCursor** (null on the last page) and **hasMore** in the answer. The columns are sorted before paging, so every eligible session beyond the idle window stays reachable page by page rather than silently disappearing; offsets are not a snapshot when sessions change between requests. " +
+						"Like **GET /coddy/sessions**, only root conversations are listed - subagent children never become rows - and a conversation nobody wrote in is left out unless it is pinned, something runs there or a continuation is on its way to it. " +
+						"A row carries **gitBranch** when the session working directory is in a checkout with HEAD on a readable local branch. It is omitted outside Git, with detached HEAD, or when the branch cannot be read. " +
+						"A row carries **model** when the session overrode the default, **todoDone** / **todoTotal** when its todo checklist has entries, **workMs** for how long this session's own turns have run (the clocks they left, plus the turn this process is still running), **tasksRunning** / **tasksTotal** for background tasks as the session header counts them (this session's own, system tasks left out, finished ones in the total), **turnStartedAt** / **turnElapsedMs** while this process runs its turn, and **unread** when its activity is newer than the reader's cursor. " +
+						"**turnActive** describes only the session's own turn, and **backgroundRunning** only the tasks actually in flight - running background work, a child's included, folded into this root - so it reads zero while a finished run's result is being handed back to the session, the gap the **background** status still covers. " +
+						"The dashboard is per server: a client attached to another node reads that node's sessions, and nothing is aggregated across a swarm. Provider limits are not part of this answer; they are served by the providers usage route and read on demand.",
+					"parameters": []interface{}{
+						map[string]interface{}{
+							"name":        "limit",
+							"in":          "query",
+							"schema":      map[string]string{"type": "integer"},
+							"description": "How many rows the answer carries, capped at 100. The columns are sorted before the limit applies, so a smaller page keeps the sessions that need the reader most.",
+						},
+						map[string]interface{}{
+							"name":        "cursor",
+							"in":          "query",
+							"schema":      map[string]string{"type": "integer"},
+							"description": "Numeric offset from a previous answer's **nextCursor**, to read the next page of the sorted columns.",
+						},
+						map[string]interface{}{
+							"name":        "all",
+							"in":          "query",
+							"schema":      map[string]string{"type": "string"},
+							"description": "Return every eligible row in one answer (accepts **true** or **1**), ignoring **limit** and **cursor**; the dashboard board reads the whole snapshot this way. Paginated clients keep using **limit** and **cursor**.",
+						},
+					},
+					"responses": map[string]interface{}{
+						"200": map[string]interface{}{
+							"description": "The sessions of this server in their columns",
+							"content": map[string]interface{}{
+								"application/json": map[string]interface{}{
+									"schema": map[string]interface{}{
+										"type": "object",
+										"properties": map[string]interface{}{
+											"object":          map[string]string{"type": "string"},
+											"generatedAt":     map[string]string{"type": "string"},
+											"activeCount":     map[string]string{"type": "integer"},
+											"idleWindowHours": map[string]string{"type": "integer"},
+											"nextCursor":      map[string]interface{}{"type": "string", "nullable": true},
+											"hasMore":         map[string]string{"type": "boolean"},
+											"sessions": map[string]interface{}{
+												"type": "array",
+												"items": map[string]interface{}{
+													"type": "object",
+													"properties": map[string]interface{}{
+														"id":                map[string]string{"type": "string"},
+														"status":            map[string]interface{}{"type": "string", "enum": []string{"waiting", "working", "background", "error", "idle"}},
+														"title":             map[string]string{"type": "string"},
+														"model":             map[string]string{"type": "string"},
+														"cwd":               map[string]string{"type": "string"},
+														"repoRoot":          map[string]string{"type": "string"},
+														"gitBranch":         map[string]string{"type": "string"},
+														"updatedAt":         map[string]string{"type": "string"},
+														"turnStartedAt":     map[string]string{"type": "string"},
+														"turnElapsedMs":     map[string]string{"type": "integer"},
+														"workMs":            map[string]string{"type": "integer"},
+														"todoDone":          map[string]string{"type": "integer"},
+														"todoTotal":         map[string]string{"type": "integer"},
+														"tasksRunning":      map[string]string{"type": "integer"},
+														"tasksTotal":        map[string]string{"type": "integer"},
+														"unread":            map[string]string{"type": "boolean"},
+														"pinned":            map[string]string{"type": "boolean"},
+														"turnActive":        map[string]string{"type": "boolean"},
+														"backgroundRunning": map[string]string{"type": "integer"},
+														"permissionPending": map[string]string{"type": "boolean"},
+														"questionPending":   map[string]string{"type": "boolean"},
+													},
+												},
+											},
+										},
+									},
+								},
+							},
+						},
+					},
+				},
+			},
 			"/coddy/sessions/pins/reorder": map[string]interface{}{
 				"post": map[string]interface{}{
 					"summary": "Write the order of the pinned sessions",

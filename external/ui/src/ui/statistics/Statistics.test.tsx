@@ -23,6 +23,29 @@ afterEach(() => {
   initLocale("en");
 });
 
+test("puts the Statistics help link next to its title", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => new Response(JSON.stringify(fixture()))),
+  );
+  render(
+    <StatisticsView
+      onClose={vi.fn()}
+      onSettings={vi.fn()}
+      swarm={false}
+      relayHome={false}
+      cwd="/project"
+    />,
+  );
+  await screen.findByText("Token activity");
+  const heading = screen.getByRole("heading", { name: "Statistics" });
+  expect(heading.nextElementSibling).toHaveClass("panel-help");
+  expect(heading.nextElementSibling).toHaveAttribute(
+    "href",
+    "#/docs/features/statistics",
+  );
+});
+
 test("the activity chart follows the selected rolling period", async () => {
   initLocale("en");
   const data = fixture();

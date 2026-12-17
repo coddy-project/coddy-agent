@@ -281,6 +281,7 @@ httpserver:
 | POST | **`/v1/responses`** | **`model`**, **`input`**, необязательный **`stream`**, необязательные **`attachments`** (**`path`** относительно рабочей папки внутри cwd сессии, кроме случая с **`source.literal`**, где он только называет тело и может быть URI редактора **`file://`** или абсолютным путём; только для **`agent`** / **`plan`** / **`ask`**; тела файлов подставляются как текст, и файл, сохранённый в другой распознанной кодировке, например Windows-1251, конвертируется в UTF-8; сервер отклоняет выход за пределы папки, слишком большие и нетекстовые файлы (двоичные или с нераспознаваемой кодировкой), а также **`path`** папки; необязательные **`source.startLine`** / **`source.endLine`** сужают файл до диапазона строк, считая с 1 включительно, который модель видит как **`lines="N-M"`**, а диапазон, которого в файле нет, даёт **`400`**; необязательный **`kind: "stdin"`** вместе с **`source.literal`** помечает тело как данные, поданные на вход разового запуска (это то, что **`coddy -p --remote`** отправляет для своего stdin), и модель читает его как вложение **`kind="stdin"`**, из которого не читаются ни упоминания, ни команды, а любой другой **`kind`** даёт **`400`**), необязательные **`inline_files`** (массив **`{name, data_url}`**; **`data_url`** - URI вида `data:<mime>;base64,...`; работает во всех режимах, когда действующая YAML-модель мультимодальна, - и с прямой YAML-моделью, и с **`agent`** / **`plan`** / **`ask`**; непустой список для немультимодальной модели отклоняется с **`400`** и **`error.param`** **`inline_files`**). Для **`agent`** / **`plan`** / **`ask`** каждый файл сохраняется в каталог сессии **`assets/`** (`~/.coddy/sessions/<id>/assets/`) с правами **`0o444`** (только чтение); модель получает в сообщении пользователя аннотацию `<coddy_session_assets>`, чтобы выполнить над файлами `read` или `cp`, не передавая их байты через API повторно. Для прямой YAML-модели каждая запись становится частью сообщения пользователя с картинкой, чтобы мультимодальные модели получили файл прямо в запросе. Для профилей **agent** / **plan** / **ask** **`input`** остаётся полным текстом поля ввода, и его упоминания **`@`** сервер разрешает в начале хода (вложение, уже отправленное для того же пути и диапазона, второй раз не читается). У профилей при использовании заголовков история сохраняется между ходами. Селектор **`models[].model`** выбирает подмножество OpenAI Responses API без сохранения состояния. Каждый запрос передаёт весь диалог в **`input`**, как описано в разделе [Прямой Responses API](#прямой-responses-api). **`409`** при потоковом или непотоковом вызове, когда блокировку хода сессии уже держит другой ход, будь то ход **agent**, **plan**, **ask** или прямой запрос к модели, и **`409`**, когда **`X-Coddy-Session-ID`** называет дочернюю сессию, порождённую **`spawn_agent`**; этот маршрут отклоняет запрос для модели любого вида, а ошибка называет родительскую сессию. Каждый ход **agent** / **plan** / **ask** публикуется в релей поля ввода сессии при любом значении **`stream`**, поэтому другие клиенты могут следить за ним через **`GET /coddy/sessions/{id}/composer-stream`**; с **`stream: false`** тело ответа не меняется. Ход с **`stream: false`** отменяется, когда обрывается его HTTP-запрос, а потоковый продолжает работать. Потоковый ответ, который 15 с не выдал ни одного кадра, отправляет keepalive-комментарий SSE, поэтому ход на YAML-модели с **`stream: false`**, который молчит на линии, пока не сгенерирован весь ответ, не обрывает прокси с тайм-аутом простоя. Обратите внимание на два несвязанных значения **`stream`**. Это поле запроса выбирает форму ответа для клиента, а **`models[].stream`** в **config.yaml** выбирает транспорт, которым coddy обращается к LLM. |
 | GET | `/v1/responses/{id}` | Снимок метаданных активной сессии по её id. Маршрут не возвращает сохранённые объекты `resp_`. |
 | GET | **`/coddy/sessions`** | Пагинация через **`limit`/`cursor`** (cursor - числовой токен смещения). Сессия без сообщений (открытая и оставленная без промпта) в список не попадает, если она не закреплена и в ней нет активного хода или фоновой работы, поэтому новый чат виден в списке с первой отправки; запуск режима печати выводится с **`include_print=true`** и без сообщений; области **`all`** и **`archived`** у **`POST /coddy/sessions/bulk-delete`** такой бандл всё равно удаляют. Поле **`active_count`** всегда присутствует в ответе и показывает общее число активных корневых диалогов, доступных в Истории, независимо от возвращённой страницы и фильтров поиска, архива, тегов, происхождения или сортировки. Каждый родительский диалог учитывается один раз, если идёт его собственный ход или выполняется фоновый процесс либо субагент. Архивные сессии, сессии заданий планировщика с их запусками и запуски режима печати с их дочерними сессиями не учитываются. Счётчик и строки используют одно сканирование корневого каталога и не перечисляют каталоги **`subagents/`**. Строка сессии в git несёт **`repoRoot`**, путь основного чекаута, общего для её worktree, а **`cwd`** остаётся фактической папкой сессии. Необязательный **`cwd`** оставляет только сессии этой рабочей папки и сравнивает её как папку (путь нормализуется, симлинки разрешаются, на Windows и macOS регистр не учитывается), а не как сохранённую строку; родительская или дочерняя папка не совпадает. В необязательном параметре **`q`** разделяйте слова пробельными символами. Coddy ищет каждое слово как подстроку без учёта регистра. Все слова должны встретиться в одной сессии, но могут находиться в разных полях или сообщениях. Поиск охватывает ID, название, путь рабочей папки, теги и текст сохранённых сообщений **`user`** и **`assistant`**. В поиск не входят автоматические уведомления, сообщения `tool` и `system`, рассуждения, содержимое вложений и сводки, которые Coddy создаёт при сжатии контекста. Поиск не обращается к модели. Сервер возвращает только метаданные сессий и делит список на страницы **после** фильтрации. По умолчанию **`archived=exclude`** исключает архив. Чтобы искать только в архиве, передайте **`archived=only`**, а чтобы искать и в архиве, и в рабочем списке, передайте **`archived=all`**. Строки сортируются по **`session.json` `updatedAt`** (новые первыми), затем по **`id`** для стабильного порядка при равенстве; **`updatedAt`** сдвигается вперёд при сохранении (новые ходы, закрепление названия и т. п.), а не когда сервер только загружает бандл, чтобы ответить на **GET**-запрос. **`include_scheduler=true`** включает **сессии заданий** планировщика (у них в **`session.json`** задан **`schedulerRun`** с **`schedulerJobId`**, они держат запуски задания как дочерние и по умолчанию **не попадают** в список поля ввода). Список всегда возвращает только корневые диалоги без дочерних строк и не перечисляет каталоги **`subagents/`**. **`include_print=true`** включает запуски одноразового режима печати (**`coddy -p`**, **`origin: print`**), которые по умолчанию скрыты вместе с порождёнными ими дочерними сессиями. **`include_activity=true`** добавляет к каждой строке **`turnActive`**, **`activitySeq`**, **`readActivitySeq`**, **`lastErrorSeq`**, **`unreadComplete`**, **`permissionPending`**, **`questionPending`** и **`backgroundRunning`** для веб-интерфейса с несколькими вкладками. **`turnActive`** описывает только собственный ход сессии. **`questionPending`** локален для процесса сервера Coddy, который владеет интерактивным ожиданием. **`lastErrorSeq`** - поколение активности последнего настоящего сбоя хода или ноль, если последний исход не был ошибкой; клиент сравнивает его с **`readActivitySeq`**, чтобы отличить непросмотренный сбой от уже просмотренного. **`backgroundRunning`** считает фоновые процессы сессии и делегированные запуски субагентов, которые ещё выполняются (собственную работу модели, без завершённых задач и без системных поручений вроде запуска памяти на каждом ходу), а отсоединённая работа переживает ход, который её начал, поэтому значение может быть больше нуля, пока **`turnActive`** равен **`false`**. **`include_stats=true`** добавляет то, что показывает таблица управления сессиями, - **`messageCount`** (сохранённые строки транскрипта всех ролей), **`tokenUsage`** **`{inputTokens, outputTokens, totalTokens}`** из **`stats.json`** бандла (или **`null`**, если в его итогах стоит **`usageKnown: false`**; отсутствующий или нечитаемый файл даёт нули), **`createdAt`** и **`model`**. **`createdAt`** **опускается** для бандла, сохранённого до появления этого поля (когда сессия началась, восстановить нельзя, и это не выдумывается), а **`model`** **опускается** для сессии, которая ни разу не переопределяла **`agent.model`**, поэтому клиент показывает их как неизвестные, а не как значение. Необязательный **`archived`** выбирает, какую сторону архива показать, - **`exclude`** (рабочий список по умолчанию), **`only`** или **`all`**; архивная строка несёт **`archived: true`** и **`archivedAt`**. Необязательный **`tags`** - список через запятую, он оставляет сессии, у которых есть **любой** из этих тегов, нормализованных так же, как сохранённые теги, поэтому **`Backend`** находит **`backend`**; строка несёт свои **`tags`**, если они есть. Необязательный **`origin`** оставляет сессии одного интерфейса - **`local`** для открытых человеком на этом хосте, **`gateway`** для чатов, которые держит шлюз мессенджера, **`print`** для запусков одноразового режима печати (выводятся без **`include_print`**; **`local`** их никогда не выводит); строка, начатая шлюзом, несёт **`origin`** (**`gateway:telegram`**), запуск режима печати - **`print`**. Необязательные **`sort`** (по умолчанию **`updated`**, либо **`created`**, **`title`**, **`messages`**, **`tokens`**) и **`order`** (по умолчанию **`desc`**, либо **`asc`**) заменяют порядок по умолчанию; они применяются ко **всему отфильтрованному списку до разбиения на страницы**, поэтому вторая страница отсортированного списка продолжает первую. **Закреплённая** сессия идёт в начале списка, что бы ни говорил **`sort`**, а закреплённые сессии упорядочены между собой по **`pinnedRank`**, то есть в том порядке, в который их перетащил оператор, и новые закрепления идут первыми, пока ни одно не перетащили. Сессия, о которой колонка сортировки ничего не говорит (нет отметки создания, нет названия), идёт **последней в обоих направлениях**, равенство решается по id, а **`tokens`** читает **`stats.json`** каждого бандла, так что это стоит одного лишнего чтения маленького файла на сессию и только тогда, когда запрошена именно эта колонка. Неизвестное значение **`archived`**, **`origin`**, **`sort`** или **`order`** даёт **`400`**, а не молча заменяется значением по умолчанию. |
+| GET | **`/coddy/dashboard`** | Дашборд сессий текущего сервера. На каждый корневой диалог приходится одна карточка. Поле **`status`** принимает одно из значений: **`waiting`** (сессия ждёт разрешения или ответа на вопрос), **`working`** (идёт собственный ход сессии), **`background`** (собственного хода нет, но работают фоновые команды или субагенты, в том числе вложенные, либо сессия ждёт автоматического продолжения после их завершения. В последнем случае **`backgroundRunning`** может быть равен нулю), **`error`** (последний неотменённый ход завершился ошибкой, сейчас в сессии ничего не выполняется) или **`idle`** (работа завершена). В ответ также входят **`activeCount`**, **`idleWindowHours`** и поля пагинации **`nextCursor`**/**`hasMore`**. Поля карточки: **`title`**, **`cwd`**, **`repoRoot`** (основная копия репозитория, если сессия работает в связанном worktree), необязательное **`gitBranch`** (текущая локальная ветка рабочего каталога сессии, если каталог находится в Git, HEAD не отсоединён и ветку удалось прочитать), **`pinned`**, **`model`**, **`turnActive`**, **`backgroundRunning`**, **`permissionPending`**, **`questionPending`**, **`todoDone`**/**`todoTotal`**, **`workMs`** (суммарная длительность собственных завершённых ходов сессии в миллисекундах плюс время с начала текущего хода в этом процессе), **`tasksRunning`**/**`tasksTotal`** (как и в заголовке сессии, сервер учитывает только фоновые задачи самой сессии, исключая системные. В общее число входят и завершённые задачи), **`turnStartedAt`**/**`turnElapsedMs`** (пока ход выполняется в этом процессе) и **`unread`**. В ответе карточки сгруппированы по статусам в указанном порядке. В каждой группе сначала идут закреплённые чаты, затем остальные. В обоих случаях первыми идут самые свежие. Ограничение по времени действует только для **`idle`**. Его задаёт параметр **`dashboard.idle_window_hours`** на сервере (по умолчанию 24 часа). Как и в списке сессий, в ответе только корневые диалоги. Диалог без сообщений попадает в ответ, только если он закреплён или в нём что-то выполняется. Дашборд показывает сессии одного сервера. Если клиент подключён к другому узлу, он получает сессии этого узла. Данные разных узлов роя не объединяются. С параметром **`all=true`** (или **`1`**) сервер за один проход собирает все подходящие карточки и возвращает их в одном ответе. При этом он игнорирует **`limit`** и **`cursor`**, возвращает **`null`** в **`nextCursor`** и **`false`** в **`hasMore`**. Дашборд запрашивает все карточки сразу, чтобы состав колонок не менялся во время загрузки. Без этого параметра ответ разбит на страницы, как в списке сессий. Можно указать **`limit`** (не больше 100) и числовое смещение **`cursor`**. По полям **`nextCursor`** (**`null`** на последней странице) и **`hasMore`** можно последовательно получить все подходящие сессии. Если сессии меняются между запросами, страницы могут отражать разные состояния списка. Лимиты провайдеров в ответ не входят. Чтобы получить их, запросите **`/coddy/providers/usage`**. |
 | POST | **`/coddy/describe`** | JSON **`{"text"}`**, чтобы получить короткую фразу-описание и **`tags`**, которые модель предложила для разметки диалога. Теги приходят в том же вызове, который уже даёт название новому чату, поэтому сессия получает теги без второго запроса к модели; модель, которая проигнорировала инструкцию, отвечает одной фразой, и **`tags`** приходит пустым массивом. Вопрос задаётся про любой текст, каким бы коротким он ни был, потому что первому сообщению из двух слов метки нужнее всего. Вывод вызова ограничен 512 токенами, потому что backend формы OpenAI считает внутри этого лимита и скрытые токены рассуждения, а рассуждающая модель тратит на них сотню и больше, прежде чем напишет фразу; модель, у которой в конфигурации **`max_tokens`** меньше, сохраняет свой, более узкий предел. Слово **`/name`**, которое называет скил или встроенное действие рабочей папки, описывается модели строкой из каталога, поэтому **`/rpa-init`** получает название по тому, что он делает; ответ, в котором только имя команды, заменяется словами вокруг команды, а для команды, набранной отдельно, самой командой в том виде, как её набрали. Команды настроек в начале текста (**`/model`**, **`/plan`**) отбрасываются, а на текст, в котором больше ничего нет, приходит пустой **`short`**, и модель не спрашивают. Рабочая папка берётся из сессии в **`X-Coddy-Session-ID`**, если она есть на сервере, иначе из параметра запроса **`cwd`** (папка, выбранная для нового чата), иначе используется папка сервера по умолчанию; неизвестная сессия или непригодная папка не ломают вызов, а дают эту замену. Команда **`/model`** в начале текста, включая вариант с **`--once`**, имеет приоритет над необязательным полем **`model`**, если она называет модель из конфигурации. Модель для хода имеет приоритет над моделью для сессии. Сервер строит провайдер для выбранной модели и, если это невозможно, переходит к действующей модели сессии, затем к модели сервера по умолчанию. Ошибка `Complete` не вызывает повтор с другим провайдером. Модель ACP заменяется первой настроенной моделью другого типа. |
 | POST | **`/coddy/enhance-prompt`** | JSON **`{"text"}`** - переписывает черновик пользователя в более ясный и конкретный промпт одним прямым завершением LLM без инструментов. Черновик служит только исходным текстом, на него никогда не отвечают и его не выполняют. Необязательный **`X-Coddy-Session-ID`** выбирает действующую модель этой сессии; иначе эндпоинт берёт **`agent.model`**, затем первую настроенную строку **`models[]`**. Ответ JSON **`{"object":"coddy.enhance_prompt","text"}`**; **`400`** для пустого черновика, **`502`** при сбое LLM и **`503`**, когда нет доступной модели. Поле ввода заменяет черновик результатом, а **Ctrl+Z**/**⌘Z** возвращает исходный текст. |
 | GET | **`/coddy/slash-commands`** | Слэш-команды из настроенных скилов, постранично (**`page`** и **`page_size`** обязательны). Необязательный **`prefix`** фильтрует по **`name`** (без учёта регистра). Необязательный **`X-Coddy-Session-ID`** разрешает раскрытие **`${CWD}`** для **`skills.dirs`**, как и в других запросах в контексте сессии. Необязательный **`cwd`** (абсолютный путь к существующей папке, иначе **`400`**) называет рабочую папку, когда за запросом нет сессии, то есть папку, которую новый чат выбрал до первого сообщения. Он действует, когда **`X-Coddy-Session-ID`** отсутствует или называет сессию, которой у сервера ещё нет, и игнорируется рядом с сессией, которая у сервера есть. JSON **`items[].name`** и **`items[].description`**, **`total`**, **`has_more`**. Встроенные команды (**`/compact`**, **`/goal`**, **`/export`**, **`/plugin`**) здесь не перечислены; их отдельно отдаёт **`/coddy/commands`**, редакторам они объявляются через обновление ACP available-commands, и они выполняются детерминированно, если отправлены как промпт (например, **`POST /v1/responses`** с **`input:"/plugin marketplace list"`**). |
@@ -848,4 +849,614 @@ PATCH `/coddy/sessions/{id}` принимает `selectedServiceTier`.
 Проверка версии настроек не даёт устаревшим метаданным профиля заменить более новый выбор.
 Начатый ход сохраняет свой режим до завершения.
 
-<!-- docsgen:source sha256=2472a4ff7f2cdd22 -->
+<!-- docsgen:source sha256=9ba58fff56a74158 -->
+
+<!-- docsgen:source sha256=c5d9bdcb641f9d8c -->
+
+<!-- docsgen:source sha256=308f478bd707fbda -->
+
+<!-- docsgen:source sha256=3491e014f5503eb5 -->
+
+<!-- docsgen:source sha256=c0674c070711a381 -->
+
+<!-- docsgen:source sha256=052847fcd99f9012 -->
+
+<!-- docsgen:source sha256=ccdfb068f0776c7e -->
+
+<!-- docsgen:source sha256=0b3b6798ddb31075 -->
+
+<!-- docsgen:source sha256=301f86fbdeea49c5 -->
+
+<!-- docsgen:source sha256=488aaa33325458c9 -->
+
+<!-- docsgen:source sha256=12159c959ba141ea -->
+
+<!-- docsgen:source sha256=4a766f99dfdfbe63 -->
+
+<!-- docsgen:source sha256=601ce4984976ab9b -->
+
+<!-- docsgen:source sha256=9c34ba45ec40d5ef -->
+
+<!-- docsgen:source sha256=fff692bb52c52a15 -->
+
+<!-- docsgen:source sha256=a8576a07315713a5 -->
+
+<!-- docsgen:source sha256=6da642b8f22fa3bf -->
+
+<!-- docsgen:source sha256=96e7ee2a85e1de43 -->
+
+<!-- docsgen:source sha256=bf531f363cc00469 -->
+
+<!-- docsgen:source sha256=e3b7a1579241d8da -->
+
+<!-- docsgen:source sha256=86482bd7f5995889 -->
+
+<!-- docsgen:source sha256=987f7a0868ec2282 -->
+
+<!-- docsgen:source sha256=358feb61752d6f25 -->
+
+<!-- docsgen:source sha256=48522df662fc6524 -->
+
+<!-- docsgen:source sha256=1a179d8c89e01a5c -->
+
+<!-- docsgen:source sha256=d8b34846387fc699 -->
+
+<!-- docsgen:source sha256=d1dae044de296da9 -->
+
+<!-- docsgen:source sha256=54c22bd246612ae7 -->
+
+<!-- docsgen:source sha256=ac92d1b091b25afc -->
+
+<!-- docsgen:source sha256=8bcdfae1bdb286ad -->
+
+<!-- docsgen:source sha256=dac6076b430d81c8 -->
+
+<!-- docsgen:source sha256=156fcbe1b9b9ca8d -->
+
+<!-- docsgen:source sha256=e3a3e0c12af829ed -->
+
+<!-- docsgen:source sha256=bc624a7786a58844 -->
+
+<!-- docsgen:source sha256=db02528877ce7d87 -->
+
+<!-- docsgen:source sha256=54c22bd246612ae7 -->
+
+<!-- docsgen:source sha256=ac92d1b091b25afc -->
+
+<!-- docsgen:source sha256=30d53fc6d440b3d6 -->
+
+<!-- docsgen:source sha256=c078a20c055e28c7 -->
+
+<!-- docsgen:source sha256=96ddf7a508948b60 -->
+
+<!-- docsgen:source sha256=488307d001ba56ad -->
+
+<!-- docsgen:source sha256=a5e5f4dec253a1c1 -->
+
+<!-- docsgen:source sha256=8e01725a1627c953 -->
+
+<!-- docsgen:source sha256=eb383cf25c937a00 -->
+
+<!-- docsgen:source sha256=8924c9b94e69818d -->
+
+<!-- docsgen:source sha256=2c19d0dae41fffc9 -->
+
+<!-- docsgen:source sha256=4b3ae22181d4621b -->
+
+<!-- docsgen:source sha256=a1da86fd2a8a3367 -->
+
+<!-- docsgen:source sha256=ef182943c7836c65 -->
+
+<!-- docsgen:source sha256=c8496a0cdc288f24 -->
+
+<!-- docsgen:source sha256=dd4ac2522f4efec2 -->
+
+<!-- docsgen:source sha256=69991aa4538b21dd -->
+
+<!-- docsgen:source sha256=b906b672e1714acc -->
+
+<!-- docsgen:source sha256=b965e1641b09aaa3 -->
+
+<!-- docsgen:source sha256=1521f694eefa5ca5 -->
+
+<!-- docsgen:source sha256=a15110e2b0c154f8 -->
+
+<!-- docsgen:source sha256=3f9d6469d5828f72 -->
+
+<!-- docsgen:source sha256=6a33ab62cb460ba3 -->
+
+<!-- docsgen:source sha256=c205b9999ccdd14d -->
+
+<!-- docsgen:source sha256=8e1414813cae4d92 -->
+
+<!-- docsgen:source sha256=9aadb78430196615 -->
+
+<!-- docsgen:source sha256=7f04378c6e7e9258 -->
+
+<!-- docsgen:source sha256=4e1c15ca01ec0241 -->
+
+<!-- docsgen:source sha256=73751f2c58d7b03c -->
+
+<!-- docsgen:source sha256=66a2b5619892b7c2 -->
+
+<!-- docsgen:source sha256=4278232c8f47f340 -->
+
+<!-- docsgen:source sha256=db515ab87994e7fe -->
+
+<!-- docsgen:source sha256=c736cfb65c6f9f37 -->
+
+<!-- docsgen:source sha256=d13ac277abb34527 -->
+
+<!-- docsgen:source sha256=2ce4638497fba0dc -->
+
+<!-- docsgen:source sha256=aafbf97d20d117fa -->
+
+<!-- docsgen:source sha256=a22a3e60e0c1ad3c -->
+
+<!-- docsgen:source sha256=5e0179682ee7773a -->
+
+<!-- docsgen:source sha256=8149a97313f3f413 -->
+
+<!-- docsgen:source sha256=221bd65a8e81a4fb -->
+
+<!-- docsgen:source sha256=26e85c7b33449d2c -->
+
+<!-- docsgen:source sha256=234121ee48db0a96 -->
+
+<!-- docsgen:source sha256=70877dceecaeb08e -->
+
+<!-- docsgen:source sha256=3f6a42f8f4d77974 -->
+
+<!-- docsgen:source sha256=0542192a7315da42 -->
+
+<!-- docsgen:source sha256=9d06007139169ea2 -->
+
+<!-- docsgen:source sha256=8b092c4967c42574 -->
+
+<!-- docsgen:source sha256=04da3dbbe44a710b -->
+
+<!-- docsgen:source sha256=6da0d8cc69bc1dd5 -->
+
+<!-- docsgen:source sha256=3d869824e9b413ec -->
+
+<!-- docsgen:source sha256=d954bc90917a9f8c -->
+
+<!-- docsgen:source sha256=8c187644a7d5b392 -->
+
+<!-- docsgen:source sha256=474fdbfc43b3341b -->
+
+<!-- docsgen:source sha256=0b3cff2fdd3155fc -->
+
+<!-- docsgen:source sha256=1972cf3977bbbde9 -->
+
+<!-- docsgen:source sha256=4faee557e987bed2 -->
+
+<!-- docsgen:source sha256=f8cebe75ba25aefe -->
+
+<!-- docsgen:source sha256=d9dc30180f9fde32 -->
+
+<!-- docsgen:source sha256=a7ab298090fd2749 -->
+
+<!-- docsgen:source sha256=be03b3df9d3c196f -->
+
+<!-- docsgen:source sha256=361dc47924e70731 -->
+
+<!-- docsgen:source sha256=239439d496eee919 -->
+
+<!-- docsgen:source sha256=97960d5c0a6f3e80 -->
+
+<!-- docsgen:source sha256=bc93e49fcebb7602 -->
+
+<!-- docsgen:source sha256=ffcba6f1b11f27ef -->
+
+<!-- docsgen:source sha256=57c67847e80e9e87 -->
+
+<!-- docsgen:source sha256=12af5bcc74ebf68d -->
+
+<!-- docsgen:source sha256=1eabf45783e5988c -->
+
+<!-- docsgen:source sha256=aeaa92feb198d226 -->
+
+<!-- docsgen:source sha256=567e90774a216dff -->
+
+<!-- docsgen:source sha256=ce8710eca6233e4f -->
+
+<!-- docsgen:source sha256=e5f78b009037415e -->
+
+<!-- docsgen:source sha256=9ea23d420e759931 -->
+
+<!-- docsgen:source sha256=e4cedf2a22e02927 -->
+
+<!-- docsgen:source sha256=54e7e988c33c601b -->
+
+<!-- docsgen:source sha256=63b1f56f80465d42 -->
+
+<!-- docsgen:source sha256=7ef7942ede4c6ed2 -->
+
+<!-- docsgen:source sha256=965e9651c97fb883 -->
+
+<!-- docsgen:source sha256=21cf182390409e97 -->
+
+<!-- docsgen:source sha256=e5da83f35b0ed547 -->
+
+<!-- docsgen:source sha256=489bf00503d519e7 -->
+
+<!-- docsgen:source sha256=cbf2cabf6f5fe1a6 -->
+
+<!-- docsgen:source sha256=013c9814e8babf05 -->
+
+<!-- docsgen:source sha256=b85e0710e7ac5d76 -->
+
+<!-- docsgen:source sha256=47128fbd9bcfc2c3 -->
+
+<!-- docsgen:source sha256=92b9bd403287ec34 -->
+
+<!-- docsgen:source sha256=f87aac756bc48305 -->
+
+<!-- docsgen:source sha256=39cf425418faedf5 -->
+
+<!-- docsgen:source sha256=8177dc47f8432c00 -->
+
+<!-- docsgen:source sha256=0ec2d005fbc27583 -->
+
+<!-- docsgen:source sha256=6f2aa0fdfa20c7db -->
+
+<!-- docsgen:source sha256=e3538b7695a06aab -->
+
+<!-- docsgen:source sha256=6191e52e0726def1 -->
+
+<!-- docsgen:source sha256=19b730647fc53443 -->
+
+<!-- docsgen:source sha256=b3cbfc2adeb3977d -->
+
+<!-- docsgen:source sha256=bda9a5779802db41 -->
+
+<!-- docsgen:source sha256=16abe46022972ce9 -->
+
+<!-- docsgen:source sha256=97c804dd413239c6 -->
+
+<!-- docsgen:source sha256=81373b4a7838520a -->
+
+<!-- docsgen:source sha256=16b171614e67602a -->
+
+<!-- docsgen:source sha256=4603f228fa823620 -->
+
+<!-- docsgen:source sha256=3509ea78e6b43392 -->
+
+<!-- docsgen:source sha256=8b3fad4d44b50989 -->
+
+<!-- docsgen:source sha256=89422138b017926f -->
+
+<!-- docsgen:source sha256=2a0e831ae3b20100 -->
+
+<!-- docsgen:source sha256=e31a88e025fc5847 -->
+
+<!-- docsgen:source sha256=26ba28c996482216 -->
+
+<!-- docsgen:source sha256=f3035decc01eae08 -->
+
+<!-- docsgen:source sha256=bba77afb686b5ffe -->
+
+<!-- docsgen:source sha256=c75d5370928437c8 -->
+
+<!-- docsgen:source sha256=d4de64e1f9f97187 -->
+
+<!-- docsgen:source sha256=3cf1b47b4dd9607a -->
+
+<!-- docsgen:source sha256=32f7da7bb8475881 -->
+
+<!-- docsgen:source sha256=10c7131ad1ef14f3 -->
+
+<!-- docsgen:source sha256=3656acd39a1f097f -->
+
+<!-- docsgen:source sha256=5410c4723c5d7d0e -->
+
+<!-- docsgen:source sha256=4b952f2f4dd6fe2a -->
+
+<!-- docsgen:source sha256=e5a56fee6dcef605 -->
+
+<!-- docsgen:source sha256=c9c48edca70e2eeb -->
+
+<!-- docsgen:source sha256=8f419c2ad9149c61 -->
+
+<!-- docsgen:source sha256=f62f7be2bdd62aee -->
+
+<!-- docsgen:source sha256=6e43deba2b7b8313 -->
+
+<!-- docsgen:source sha256=be1b7e17fc7faca8 -->
+
+<!-- docsgen:source sha256=17a0f8b8f37b1c04 -->
+
+<!-- docsgen:source sha256=217fd86d7d9bce52 -->
+
+<!-- docsgen:source sha256=8f6c49cb3591be16 -->
+
+<!-- docsgen:source sha256=be7310ac3bffbeed -->
+
+<!-- docsgen:source sha256=29873d849d916d2b -->
+
+<!-- docsgen:source sha256=297f5c15b97a8a26 -->
+
+<!-- docsgen:source sha256=b282adc6649496b8 -->
+
+<!-- docsgen:source sha256=e2ffba578bc68aff -->
+
+<!-- docsgen:source sha256=84b0450df0f45b0a -->
+
+<!-- docsgen:source sha256=386019b5be7acc03 -->
+
+<!-- docsgen:source sha256=06f6d020075c0f5f -->
+
+<!-- docsgen:source sha256=804a668256a7cf39 -->
+
+<!-- docsgen:source sha256=897fb89e88235f25 -->
+
+<!-- docsgen:source sha256=31bb4f0fe25a98dd -->
+
+<!-- docsgen:source sha256=72bcf81d48374b22 -->
+
+<!-- docsgen:source sha256=a3fbaa342becd77a -->
+
+<!-- docsgen:source sha256=b3f733596657703a -->
+
+<!-- docsgen:source sha256=c385a3e86cd9a89c -->
+
+<!-- docsgen:source sha256=b27d53499982cf0c -->
+
+<!-- docsgen:source sha256=355144c440bee45d -->
+
+<!-- docsgen:source sha256=08adf54876e5c5b3 -->
+
+<!-- docsgen:source sha256=4d9b3207c9f9625c -->
+
+<!-- docsgen:source sha256=d23c5013b562ed41 -->
+
+<!-- docsgen:source sha256=46a6b72e296950fa -->
+
+<!-- docsgen:source sha256=a8a63f0d0941f101 -->
+
+<!-- docsgen:source sha256=bfcb60b0c55d0778 -->
+
+<!-- docsgen:source sha256=6eb86f4f36ee3844 -->
+
+<!-- docsgen:source sha256=19a75ae98676d7ee -->
+
+<!-- docsgen:source sha256=9205951c3d9b5e20 -->
+
+<!-- docsgen:source sha256=1e237803ec451135 -->
+
+<!-- docsgen:source sha256=81d2b5bc93eb7f52 -->
+
+<!-- docsgen:source sha256=5f7b674c9923f369 -->
+
+<!-- docsgen:source sha256=1a10ef2cc6c7fb08 -->
+
+<!-- docsgen:source sha256=5e035e3e3b1e3717 -->
+
+<!-- docsgen:source sha256=8844f5ae8a9a6ee0 -->
+
+<!-- docsgen:source sha256=d7a31cb231ce3c7a -->
+
+<!-- docsgen:source sha256=0081bd59323cafc9 -->
+
+<!-- docsgen:source sha256=449637ee4e9f99f4 -->
+
+<!-- docsgen:source sha256=a53a73eeda88ba53 -->
+
+<!-- docsgen:source sha256=680dd060993a523e -->
+
+<!-- docsgen:source sha256=6ca1a6abad8848d1 -->
+
+<!-- docsgen:source sha256=071097d10a4ea7de -->
+
+<!-- docsgen:source sha256=789d2fdb2b02d00c -->
+
+<!-- docsgen:source sha256=8d0c88ff26086c54 -->
+
+<!-- docsgen:source sha256=17e8b72236d68e7b -->
+
+<!-- docsgen:source sha256=962c0c11c46875d9 -->
+
+<!-- docsgen:source sha256=fdb25a6af520eff0 -->
+
+<!-- docsgen:source sha256=1183af2e57ac6b20 -->
+
+<!-- docsgen:source sha256=fca1bf9387fe92fd -->
+
+<!-- docsgen:source sha256=3491e014f5503eb5 -->
+
+<!-- docsgen:source sha256=010d4246a0e790d6 -->
+
+<!-- docsgen:source sha256=98afb0e6f2695154 -->
+
+<!-- docsgen:source sha256=a12d4636375b5f72 -->
+
+<!-- docsgen:source sha256=49911ead3e79ac55 -->
+
+<!-- docsgen:source sha256=1d19a1d9f48cde42 -->
+
+<!-- docsgen:source sha256=5a554778f5aef79a -->
+
+<!-- docsgen:source sha256=5c8d2685db6365df -->
+
+<!-- docsgen:source sha256=f319e9e0a90101fd -->
+
+<!-- docsgen:source sha256=8e28799922b71975 -->
+
+<!-- docsgen:source sha256=91b7cc6cb4066366 -->
+
+<!-- docsgen:source sha256=b4f0c5fc4c29d217 -->
+
+<!-- docsgen:source sha256=f846f1ab5a8af23a -->
+
+<!-- docsgen:source sha256=ba80fe2e20faed38 -->
+
+<!-- docsgen:source sha256=da22c16aeb1ccfff -->
+
+<!-- docsgen:source sha256=e356b44d22291be8 -->
+
+<!-- docsgen:source sha256=e88733a582373b46 -->
+
+<!-- docsgen:source sha256=c9b25f4aebcd41c5 -->
+
+<!-- docsgen:source sha256=3e563eacc53e3d37 -->
+
+<!-- docsgen:source sha256=5538966d4996196c -->
+
+<!-- docsgen:source sha256=cf1397e586322ccb -->
+
+<!-- docsgen:source sha256=9b6f98c2dc126d98 -->
+
+<!-- docsgen:source sha256=3b4f7671d44bd800 -->
+
+<!-- docsgen:source sha256=1e897387eedb5971 -->
+
+<!-- docsgen:source sha256=e192ac6c80adf2e9 -->
+
+<!-- docsgen:source sha256=ba1fc89b5d6e2282 -->
+
+<!-- docsgen:source sha256=85ba8bcbda7722a6 -->
+
+<!-- docsgen:source sha256=a7e59d26837ae231 -->
+
+<!-- docsgen:source sha256=a3cb51ac562993ed -->
+
+<!-- docsgen:source sha256=215a859d032568f4 -->
+
+<!-- docsgen:source sha256=3d44ff5675b71ef1 -->
+
+<!-- docsgen:source sha256=063b7f8b1151741a -->
+
+<!-- docsgen:source sha256=d7ed013066566582 -->
+
+<!-- docsgen:source sha256=b109482300b39e58 -->
+
+<!-- docsgen:source sha256=8924c9b94e69818d -->
+
+<!-- docsgen:source sha256=2c19d0dae41fffc9 -->
+
+<!-- docsgen:source sha256=aadaa508321d4c4a -->
+
+<!-- docsgen:source sha256=897e94ce59e83131 -->
+
+<!-- docsgen:source sha256=ac269a876f5d1799 -->
+
+<!-- docsgen:source sha256=577ec5bea3375c1f -->
+
+<!-- docsgen:source sha256=57437636ba71a5ee -->
+
+<!-- docsgen:source sha256=09702ace737176d2 -->
+
+<!-- docsgen:source sha256=8924c9b94e69818d -->
+
+<!-- docsgen:source sha256=2c19d0dae41fffc9 -->
+
+<!-- docsgen:source sha256=b9976c8b4a985bb6 -->
+
+<!-- docsgen:source sha256=fb26d898274b6abb -->
+
+<!-- docsgen:source sha256=81319c16ca69c69a -->
+
+<!-- docsgen:source sha256=1197c58ea5aaf839 -->
+
+<!-- docsgen:source sha256=7e7896fa08c93529 -->
+
+<!-- docsgen:source sha256=25353ca8f13bad3b -->
+
+<!-- docsgen:source sha256=bb5e132ee5c4ce82 -->
+
+<!-- docsgen:source sha256=58e4cb0f36a74f70 -->
+
+<!-- docsgen:source sha256=55972b290fe6e4b6 -->
+
+<!-- docsgen:source sha256=fb3cbf438bbcfd42 -->
+
+<!-- docsgen:source sha256=096e54bf1df0d4ed -->
+
+<!-- docsgen:source sha256=b3393e2866242eaa -->
+
+<!-- docsgen:source sha256=06a2dbb069162d63 -->
+
+<!-- docsgen:source sha256=5ac965986205445b -->
+
+<!-- docsgen:source sha256=e48a51e70cdc886b -->
+
+<!-- docsgen:source sha256=63522c20a58ba034 -->
+
+<!-- docsgen:source sha256=599423537a451a82 -->
+
+<!-- docsgen:source sha256=15dcea48657b60cb -->
+
+<!-- docsgen:source sha256=7f8aa30178f2d2db -->
+
+<!-- docsgen:source sha256=a94e50abf8c31048 -->
+
+<!-- docsgen:source sha256=94fc8eeffd00df96 -->
+
+<!-- docsgen:source sha256=5e5634d411e7753d -->
+
+<!-- docsgen:source sha256=f4fcecc197547cf8 -->
+
+<!-- docsgen:source sha256=3d39d16e61460885 -->
+
+<!-- docsgen:source sha256=1eb0c1b10ea56944 -->
+
+<!-- docsgen:source sha256=4b6eacdead7dd523 -->
+
+<!-- docsgen:source sha256=5cb0682bc5eec6af -->
+
+<!-- docsgen:source sha256=45eacf4a810efdea -->
+
+<!-- docsgen:source sha256=888c80cb648a9d62 -->
+
+<!-- docsgen:source sha256=cdfe992b94818ab1 -->
+
+<!-- docsgen:source sha256=a1c31ddfe157f837 -->
+
+<!-- docsgen:source sha256=4b6eacdead7dd523 -->
+
+<!-- docsgen:source sha256=5cb0682bc5eec6af -->
+
+<!-- docsgen:source sha256=9ca093b401f23d6c -->
+
+<!-- docsgen:source sha256=1799de33f865e2f2 -->
+
+<!-- docsgen:source sha256=a925a4705ee57114 -->
+
+<!-- docsgen:source sha256=17443b2ba1f2887f -->
+
+<!-- docsgen:source sha256=30222c707b787573 -->
+
+<!-- docsgen:source sha256=a344fd643bf5734b -->
+
+<!-- docsgen:source sha256=aeefa92b475b812b -->
+
+<!-- docsgen:source sha256=bdf590c737105dd0 -->
+
+<!-- docsgen:source sha256=534495517b378314 -->
+
+<!-- docsgen:source sha256=4b6eacdead7dd523 -->
+
+<!-- docsgen:source sha256=5cb0682bc5eec6af -->
+
+<!-- docsgen:source sha256=af88f2f445d90c3d -->
+
+<!-- docsgen:source sha256=dee180e815087424 -->
+
+<!-- docsgen:source sha256=748b06df42183ae4 -->
+
+<!-- docsgen:source sha256=2275508d90294132 -->
+
+<!-- docsgen:source sha256=32c58707e5c770a4 -->
+
+<!-- docsgen:source sha256=fbe7adb11194c6bd -->
+
+<!-- docsgen:source sha256=c6bb25926c769b87 -->
+
+<!-- docsgen:source sha256=46eb9845c4318c3b -->
+
+<!-- docsgen:source sha256=e6e107e333dff363 -->
+
+<!-- docsgen:source sha256=c9a73009d3012c64 -->
+
+<!-- docsgen:source sha256=7f8578a5cbd3ce3b -->

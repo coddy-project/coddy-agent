@@ -8,6 +8,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import { PanelHelpContext } from "../PanelHelp";
 import { Settings } from "./Settings";
 import {
   noteSettingsConfigReloaded,
@@ -117,6 +118,33 @@ test("an edit makes Save stand out and says it is not saved until Save is presse
   expect(saveButton().className).not.toContain("is-dirty");
   expect(status()).toBe("");
   expect((puts[0]!.agent as Doc).max_turns).toBe(41);
+});
+
+test("opening Settings help keeps unsaved changes in this tab", async () => {
+  const onClose = vi.fn();
+  const openDocs = vi.fn();
+  const { container } = render(
+    <PanelHelpContext.Provider value={openDocs}>
+      <Settings onClose={onClose} initialSection="agent" />
+    </PanelHelpContext.Provider>,
+  );
+  const input = await maxTurns();
+  const help = container.querySelector("a.panel-help")!;
+  expect(help).not.toHaveAttribute("target", "_blank");
+  fireEvent.click(help);
+  expect(openDocs).toHaveBeenCalledWith("reference/config", "agent");
+  openDocs.mockClear();
+
+  fireEvent.change(input, { target: { value: "41" } });
+  expect(help).toHaveAttribute("target", "_blank");
+  const address = window.location.href;
+  fireEvent.click(help);
+  expect(openDocs).not.toHaveBeenCalled();
+  expect(window.location.href).toBe(address);
+  expect(input).toHaveValue(41);
+  expect(status()).toBe("Unsaved changes");
+  expect(onClose).not.toHaveBeenCalled();
+  expect(puts).toHaveLength(0);
 });
 
 test("an edit put back as it was leaves Save as it was", async () => {

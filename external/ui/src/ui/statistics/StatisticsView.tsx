@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ProviderLimits } from "./ProviderLimits";
 import { StatisticsSheet } from "./StatisticsSheet";
 import { useT } from "../i18n/I18nProvider";
+import { PanelHelp } from "../PanelHelp";
 import { CoddyWorkIndicator } from "../messages/CoddyWorkIndicator";
 import { ActivityCalendar } from "./ActivityCalendar";
 import {
@@ -397,7 +398,10 @@ export default function StatisticsView({
     >
       <div className="docs-view statistics-view">
         <header className="sessions-head statistics-head">
-          <h2>{t("stats.title")}</h2>
+          <div className="panel-title-row">
+            <h2>{t("stats.title")}</h2>
+            <PanelHelp page="features/statistics" />
+          </div>
           <div className="statistics-actions">
             <div
               className="statistics-actions-anchor"

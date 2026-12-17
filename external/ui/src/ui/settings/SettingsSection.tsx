@@ -1610,6 +1610,21 @@ export function objectSectionGroups(
   if (key === "logger") {
     return [{ id: "logger", legend: translate("settings.group.logger.main") }];
   }
+  if (key === "dashboard") {
+    // Keep the board controls together in one fieldset.
+    return [
+      {
+        id: "dashboard",
+        legend: translate("settings.group.dashboard.main"),
+        paths: [
+          "enable",
+          "show_provider_limits",
+          "idle_window_hours",
+          "refresh_interval_seconds",
+        ],
+      },
+    ];
+  }
   if (key === "hooks") {
     // The switch opens the tab and the files list stands as a block of its
     // own; what is left is how a hook runs.

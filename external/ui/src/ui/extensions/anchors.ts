@@ -14,6 +14,7 @@ export const EXTENSION_ANCHORS = [
   "nav.rail",
   "statusline",
   "sessions.toolbar",
+  "dashboard.toolbar",
   "settings.footer",
 ] as const;
 export type ExtensionAnchorName = (typeof EXTENSION_ANCHORS)[number];

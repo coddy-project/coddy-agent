@@ -22,6 +22,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
+import { PanelHelpContext } from "./PanelHelp";
 import type { CSSProperties } from "react";
 import { ChatScreen } from "./chat/ChatScreen";
 import {
@@ -172,6 +173,8 @@ import type { WorkspaceGroup } from "./chat/workspaceGroup";
 import { setHostShell } from "./chat/hostShell";
 import { NavRail } from "./nav/NavRail";
 const StatisticsView = lazy(() => import("./statistics/StatisticsView"));
+const DashboardView = lazy(() => import("./dashboard/DashboardView"));
+import { refreshDashboardConfig, useDashboardConfig } from "./dashboard/config";
 import {
   phoneMaxWidthMediaQuery,
   shellStackMaxWidthMediaQuery,
@@ -319,6 +322,7 @@ import {
   stripHistorySidebarFromHash,
   appNavHrefSwarm,
   appNavHrefDocs,
+  appNavHrefDashboard,
   setDocsHash,
 } from "./scheduler/hashRoute";
 import { DocsView } from "./docs/DocsView";
@@ -1522,6 +1526,11 @@ export function App() {
     initialRoute.branch === "statistics",
   );
   const statisticsReturnHashRef = useRef("");
+  const [dashboardRoute, setDashboardRoute] = useState(
+    () => initialRoute.branch === "dashboard",
+  );
+  const dashboardReturnHashRef = useRef("");
+  const dashboardConfig = useDashboardConfig();
   const [swarmRoute, setSwarmRoute] = useState(
     () => initialRoute.branch === "swarm",
   );
@@ -2304,9 +2313,13 @@ export function App() {
     (!sessionId ? pathBasename(pendingWorkspacePath) : "") ||
     pathBasename(currentSessionRow?.cwd || "");
   useLayoutEffect(() => {
-    document.title = project
-      ? `${currentTitle} · ${project}`
-      : namedTitle || "Coddy Agent";
+    // The board names the tab itself (DashboardView). Writing the chat title
+    // here would leave the previous page's name in the tab.
+    if (!dashboardRoute) {
+      document.title = project
+        ? `${currentTitle} · ${project}`
+        : namedTitle || "Coddy Agent";
+    }
     document.documentElement.dataset.coddyDesktopSession = sessionId;
     document.documentElement.dataset.coddyDesktopTitle = namedTitle
       ? childHeaderTitle !== undefined
@@ -2316,6 +2329,7 @@ export function App() {
         : currentTitle
       : "";
   }, [
+    dashboardRoute,
     currentTitle,
     namedTitle,
     project,
@@ -2785,70 +2799,83 @@ export function App() {
     setWorkspaceSnapshot({ sid, homePath: sid ? "" : ctx.path, ctx });
   }
 
-  async function switchWorkspace(payload: {
+  /**
+   * A folder or a branch picked for a chat that does not exist yet: the choice
+   * is parked for the first send and its context is previewed.
+   */
+  async function applyNewChatWorkspace(payload: {
     path?: string;
     branch?: string;
     worktree?: boolean;
   }) {
     workspacePickRef.current += 1;
+    // Remember the choice and preview the target context. A folder picked is
+    // this browser's for the next start screen too.
+    const manualWorkspace =
+      payload.path !== undefined || payload.branch !== undefined;
+    if (manualWorkspace) {
+      desktopFolderPickRef.current += 1;
+      desktopWorkspaceWaitRef.current?.finish();
+    }
+    if (payload.path) {
+      const path = payload.path;
+      setPendingGroup((previous) =>
+        previous?.path === path ? previous : null,
+      );
+      homeLookupRef.current = null;
+      writeLastWorkspaceDir(payload.path);
+    }
+    setPendingWorkspace(
+      payload.path
+        ? payload
+        : { ...(pendingWorkspaceRef.current || {}), ...payload },
+      manualWorkspace,
+    );
+    if (payload.path) {
+      const gen = ++workspaceCtxGenRef.current;
+      try {
+        const res = await fetch(
+          "/coddy/workspace/context?path=" + encodeURIComponent(payload.path),
+        );
+        if (res.ok) {
+          const ctx = (await res.json()) as WorkspaceContext;
+          if (gen === workspaceCtxGenRef.current) {
+            if (isAppEnvironment()) reconcileWorkspaceRecents(ctx);
+            setWorkspaceSnapshot({ sid: "", homePath: payload.path, ctx });
+          }
+        }
+      } catch {
+        // ignore
+      }
+    } else if (payload.branch) {
+      workspaceCtxGenRef.current += 1;
+      const nextBranch = payload.branch;
+      setWorkspaceSnapshot((prev) =>
+        prev
+          ? {
+              ...prev,
+              ctx: {
+                ...prev.ctx,
+                branch: nextBranch,
+                is_worktree: Boolean(payload.worktree),
+              },
+            }
+          : prev,
+      );
+    }
+  }
+
+  async function switchWorkspace(payload: {
+    path?: string;
+    branch?: string;
+    worktree?: boolean;
+  }) {
     const sid = sessionId.trim();
     if (!sid) {
-      // No session yet: remember the choice and preview the target context.
-      // A folder picked is this browser's for the next start screen too.
-      const manualWorkspace =
-        payload.path !== undefined || payload.branch !== undefined;
-      if (manualWorkspace) {
-        desktopFolderPickRef.current += 1;
-        desktopWorkspaceWaitRef.current?.finish();
-      }
-      if (payload.path) {
-        const path = payload.path;
-        setPendingGroup((previous) =>
-          previous?.path === path ? previous : null,
-        );
-        homeLookupRef.current = null;
-        writeLastWorkspaceDir(payload.path);
-      }
-      setPendingWorkspace(
-        payload.path
-          ? payload
-          : { ...(pendingWorkspaceRef.current || {}), ...payload },
-        manualWorkspace,
-      );
-      if (payload.path) {
-        const gen = ++workspaceCtxGenRef.current;
-        try {
-          const res = await fetch(
-            "/coddy/workspace/context?path=" + encodeURIComponent(payload.path),
-          );
-          if (res.ok) {
-            const ctx = (await res.json()) as WorkspaceContext;
-            if (gen === workspaceCtxGenRef.current) {
-              if (isAppEnvironment()) reconcileWorkspaceRecents(ctx);
-              setWorkspaceSnapshot({ sid, homePath: payload.path, ctx });
-            }
-          }
-        } catch {
-          // ignore
-        }
-      } else if (payload.branch) {
-        workspaceCtxGenRef.current += 1;
-        const nextBranch = payload.branch;
-        setWorkspaceSnapshot((prev) =>
-          prev
-            ? {
-                ...prev,
-                ctx: {
-                  ...prev.ctx,
-                  branch: nextBranch,
-                  is_worktree: Boolean(payload.worktree),
-                },
-              }
-            : prev,
-        );
-      }
+      await applyNewChatWorkspace(payload);
       return;
     }
+    workspacePickRef.current += 1;
     try {
       const res = await fetch(
         `/coddy/sessions/${encodeURIComponent(sid)}/workspace`,
@@ -3116,11 +3143,22 @@ export function App() {
   const applyLocationHash = useCallback(() => {
     const p = parseAppHash();
     setStatisticsRoute(p.branch === "statistics");
+    setDashboardRoute(p.branch === "dashboard");
     // The Files and the edits windows have addresses of their own; any other
     // one puts them away.
     if (!(p.branch === "session" && p.filesOpen)) setFilesOpen(false);
     if (!(p.branch === "session" && p.editsOpen)) setChangesViewerOpen(false);
     if (p.branch === "statistics") {
+      setDocsRoute(null);
+      setSwarmRoute(false);
+      setSettingsRoute(false);
+      setSchedulerOpen(false);
+      setSchedulerEditor(null);
+      setSessionsOpen(false);
+      if (isStackedShell()) setTasksOpen(false);
+      return;
+    }
+    if (p.branch === "dashboard") {
       setDocsRoute(null);
       setSwarmRoute(false);
       setSettingsRoute(false);
@@ -3143,6 +3181,7 @@ export function App() {
       setSessionsOpen(false);
       return;
     }
+    docsReturnHashRef.current = "";
     setDocsRoute(null);
     if (p.branch === "session") {
       setSettingsRoute(false);
@@ -4287,6 +4326,7 @@ export function App() {
       noteSettingsConfigReloaded();
       extensions?.runtime.events.emit("configReloaded", {});
       void refreshConfiguredRemotes();
+      void refreshDashboardConfig();
     },
     // A session is shared: this is what someone else queued, in another
     // browser or from a console attached over --remote.
@@ -5077,6 +5117,13 @@ export function App() {
 
   function pickSession(id: string) {
     if (isRedundantSessionPick(id, sessionId)) {
+      // The board is a screen of its own: the chat it was opened from is not
+      // on screen. A card for that chat is how you get back to it. Treating
+      // the pick as redundant left the address on #/dashboard, so the same
+      // card did nothing the second time.
+      if (parseAppHash().branch === "dashboard") {
+        setSessionHashInLocation(id.trim());
+      }
       return;
     }
     reasoningDurationMsByContentRef.current = new Map();
@@ -5213,16 +5260,21 @@ export function App() {
     setViewedGoal({ sid: "", goal: null });
   }
 
-  async function deleteSession(id: string) {
+  async function deleteSession(
+    id: string,
+    opts?: { skipConfirm?: boolean; keepRoute?: boolean },
+  ) {
     if (isClientDraftSessionId(id)) {
-      const ok = await confirm({
-        title: t("confirm.session.deleteDraft.title"),
-        message: t("confirm.session.deleteDraft.message"),
-        confirmLabel: t("common.delete"),
-        variant: "danger",
-      });
-      if (!ok) {
-        return;
+      if (!opts?.skipConfirm) {
+        const ok = await confirm({
+          title: t("confirm.session.deleteDraft.title"),
+          message: t("confirm.session.deleteDraft.message"),
+          confirmLabel: t("common.delete"),
+          variant: "danger",
+        });
+        if (!ok) {
+          return;
+        }
       }
       composerDrafts.forget(id);
       if (id === sidebarActiveIdRef.current) {
@@ -5231,39 +5283,59 @@ export function App() {
       }
       return;
     }
-    const ok = await confirm({
-      title: t("confirm.session.deleteChat.title"),
-      message: t("confirm.session.deleteChat.message"),
-      confirmLabel: t("common.delete"),
-      variant: "danger",
-      // The row's trash does one thing, and this dialog asks about that one
-      // thing: focus the answer so Enter finishes what the click started.
-      initialFocus: "confirm",
-    });
-    if (!ok) {
-      return;
+    if (!opts?.skipConfirm) {
+      const ok = await confirm({
+        title: t("confirm.session.deleteChat.title"),
+        message: t("confirm.session.deleteChat.message"),
+        confirmLabel: t("common.delete"),
+        variant: "danger",
+        // The row's trash does one thing, and this dialog asks about that one
+        // thing: focus the answer so Enter finishes what the click started.
+        initialFocus: "confirm",
+      });
+      if (!ok) {
+        return;
+      }
     }
-    try {
-      const res = await fetch(`/coddy/sessions/${encodeURIComponent(id)}`, {
-        method: "DELETE",
-        headers,
-      });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    } catch (err) {
-      const message = t("sessions.manage.deleteFailed", {
-        error: errorDetail(err),
-      });
-      setSessionRowErrors((current) => ({ ...current, [id]: message }));
-      return;
+    const res = await fetch(`/coddy/sessions/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+      headers,
+    });
+    if (!res.ok) {
+      let message = `${res.status}`;
+      try {
+        const body = (await res.json()) as {
+          error?: { message?: string };
+        };
+        if (body?.error?.message) message = body.error.message;
+      } catch {
+        // The body is optional; the status still names the failure.
+      }
+      throw new Error(message);
     }
     clearQuestionPromptRecords(id);
     composerDrafts.forget(id);
+
     setSessions((prev) => prev.filter((s) => s.id !== id));
     const viewingId = sidebarActiveIdRef.current.trim();
     if (id === viewingId) {
-      setSessionsOpen(false);
-      goHome();
-      return;
+      if (opts?.keepRoute) {
+        // The board stays on #/dashboard. Drop the chat underneath it without
+        // writing a new address, which would close the board.
+        viewedSessionIdRef.current = "";
+        setSessionId("");
+        setActiveDraftId("");
+        setItems([]);
+        setSessionLoading(false);
+        setTokenUsage(null);
+        setDraft("");
+        // The chat the board would return to no longer exists.
+        dashboardReturnHashRef.current = "";
+      } else {
+        setSessionsOpen(false);
+        goHome();
+        return;
+      }
     }
     await loadSessionsList(true);
   }
@@ -5279,23 +5351,29 @@ export function App() {
    * before that has come back, a listing is shown with the move applied, so a
    * read already in flight cannot put the row back either (archiveMoves.ts).
    */
-  async function archiveSession(id: string, archived: boolean) {
+  async function archiveSession(
+    id: string,
+    archived: boolean,
+  ): Promise<boolean> {
     // One conversation, one request at a time. Two PATCHes for the same session
     // in flight together settle in whatever order the network gives them, so a
     // quick archive-then-unarchive could leave the archive flag opposite to the
     // last thing the operator pressed.
     if (archivingRef.current.has(id)) {
-      return;
+      return false;
     }
     archivingRef.current.add(id);
     try {
-      await runArchiveSession(id, archived);
+      return await runArchiveSession(id, archived);
     } finally {
       archivingRef.current.delete(id);
     }
   }
 
-  async function runArchiveSession(id: string, archived: boolean) {
+  async function runArchiveSession(
+    id: string,
+    archived: boolean,
+  ): Promise<boolean> {
     const rowStays = rowVisibleUnder(sessionsArchiveFilter, archived);
     const place = rowPlace(sessions, id);
     const removesLoaded = !!place && !rowStays;
@@ -5343,7 +5421,8 @@ export function App() {
       } else {
         setSessionsError(message);
       }
-      return;
+      // The board that asked for this keeps its card: the move did not take.
+      return false;
     }
     archiveMovesRef.current.set(id, {
       archived,
@@ -5371,6 +5450,21 @@ export function App() {
     if (viewedSessionIdRef.current.trim() === id) {
       setViewedArchived(archived);
     }
+    // The board returns to the chat it was opened from. Once that chat is in the
+    // archive, closing the board must not lead back to it: the way address goes
+    // to the start screen, the way deleting it already does. The comparison is
+    // exact - a session id inside another id, or in a query of the address, is
+    // not the chat the board came from.
+    const back = dashboardReturnHashRef.current;
+    if (archived && back) {
+      // The address of a chat is `#/s/<id>` with a query of its own; the path
+      // alone is compared, exactly, so no other id matches it.
+      const path = (back.split("?")[0] ?? back).replace(/\/$/, "");
+      if (path === `#/s/${encodeURIComponent(id)}`) {
+        dashboardReturnHashRef.current = "#/";
+      }
+    }
+    return true;
   }
 
   /**
@@ -7270,8 +7364,8 @@ export function App() {
     }
   }
 
-  async function stopActiveGeneration(): Promise<void> {
-    const sid = sessionId.trim();
+  async function stopActiveGeneration(targetId?: string): Promise<void> {
+    const sid = (targetId ?? sessionId).trim();
     if (!sid || stopPendingBySidRef.current.has(sid)) return;
     const request = { superseded: false };
     stopPendingBySidRef.current.set(sid, request);
@@ -8248,7 +8342,6 @@ export function App() {
       setSchedulerEditor(null);
       if (isStackedShell()) setTasksOpen(false);
       setSessionsOpen(false);
-      setSettingsRoute(false);
       window.location.hash = appNavHrefDocs(slug, anchor);
     },
     [],
@@ -8267,11 +8360,13 @@ export function App() {
   /**
    * `/docs [page or words]` in the composer, as in the console: the command
    * alone reopens the book, a page's address or title opens that page (and
-   * section), anything else opens the reader on that search.
+   * section), anything else opens the reader on that search. It clears nothing:
+   * the draft belongs to the composer that ran the command, and each of them
+   * clears its own (App's callers below), so a command in one never erases the
+   * text of another.
    */
   const openDocsCommand = useCallback(
     (arg: string) => {
-      setDraft("");
       if (!arg) {
         setDocsSearchSeed(null);
         openDocsFromNav();
@@ -8304,14 +8399,14 @@ export function App() {
   );
 
   const onCloseDocs = useCallback(() => {
-    setDocsRoute(null);
     setDocsSearchSeed(null);
     const back = docsReturnHashRef.current;
-    docsReturnHashRef.current = "";
     if (back && !back.startsWith("#/docs")) {
+      // Let the hash handler swap both panels in one render, retaining drafts.
       window.location.hash = back;
       return;
     }
+    setDocsRoute(null);
     const sid = sessionId.trim();
     if (sid) {
       setSessionHashInLocation(sid);
@@ -8403,7 +8498,7 @@ export function App() {
   const tasksPanelOpen = tasksOpen && !!sessionId.trim();
   // The dock beside the chat holds the background tasks; `tasksOpen` is its
   // open state, which every Escape path and stacked-shell rule speaks.
-  const dockOpen = tasksPanelOpen;
+  const dockOpen = tasksPanelOpen && !dashboardRoute;
 
   // What the turn waits for while the Files window covers the chat: a board
   // of a .canvas file shows the same cards and takes the same answers.
@@ -8440,6 +8535,7 @@ export function App() {
     (schedulerOpen && schedulerHttpLinked === true) ||
     settingsRoute ||
     statisticsRoute ||
+    dashboardRoute ||
     swarmRoute ||
     docsRoute !== null;
 
@@ -8560,7 +8656,14 @@ export function App() {
     onPick: pickSession,
     onTitleSave: saveSessionTitle as (id: string, title: string) => void,
     onTagsSave: (id: string, tags: string[]) => saveSessionTags(id, tags),
-    onDelete: deleteSession as (id: string) => void | Promise<void>,
+    onDelete: (id: string) => {
+      void deleteSession(id).catch((e) => {
+        const message = t("sessions.manage.deleteFailed", {
+          error: e instanceof Error ? e.message : String(e),
+        });
+        setSessionRowErrors((prev) => ({ ...prev, [id]: message }));
+      });
+    },
     onArchive: (id: string, archived: boolean) =>
       void archiveSession(id, archived),
     onPin: (id: string, pinned: boolean) => void pinSession(id, pinned),
@@ -8609,8 +8712,29 @@ export function App() {
       (sessionId.trim() ? `#/s/${encodeURIComponent(sessionId.trim())}` : "#/");
     statisticsReturnHashRef.current = "";
   };
+  const openDashboard = () => {
+    if (parseAppHash().branch !== "dashboard")
+      dashboardReturnHashRef.current = window.location.hash;
+    window.location.hash = appNavHrefDashboard();
+  };
+  const closeDashboard = () => {
+    setDashboardRoute(false);
+    const sid = sessionId.trim();
+    if (sid) void refreshWorkspaceContext(sid);
+    window.location.hash =
+      dashboardReturnHashRef.current ||
+      (sessionId.trim() ? `#/s/${encodeURIComponent(sessionId.trim())}` : "#/");
+    dashboardReturnHashRef.current = "";
+  };
+  const refreshContextRing = () => {
+    const sid = sessionId.trim();
+    if (sid) {
+      void refreshSessionStats(sid);
+    }
+  };
   useRailScreenEscape({
     statistics: { open: statisticsRoute, close: closeStatistics },
+    dashboard: { open: dashboardRoute, close: closeDashboard },
     history: { open: sessionsOpen, close: sessionPanelShared.onClose },
     scheduler: {
       open: schedulerOpen && schedulerHttpLinked === true,
@@ -9001,7 +9125,7 @@ export function App() {
       />
     );
 
-  return (
+  const shell = (
     <div
       className={[
         "shell",
@@ -9017,6 +9141,10 @@ export function App() {
           ? { onOpenStatistics: openStatistics }
           : {})}
         statisticsOpen={statisticsRoute}
+        {...(dashboardConfig?.enabled
+          ? { onOpenDashboard: openDashboard }
+          : {})}
+        dashboardOpen={dashboardRoute}
         // A relay has no chat to start: its home is the map, and the brand
         // leads there as it leads an agent's page to a new chat.
         onNewChat={atSwarmRoot ? openSwarmFromNav : () => goHome()}
@@ -9034,7 +9162,11 @@ export function App() {
         // the map is what is on screen, whichever address shows it.
         swarmOpen={
           swarmRoute ||
-          (atSwarmRoot && !settingsRoute && !docsRoute && !statisticsRoute)
+          (atSwarmRoot &&
+            !settingsRoute &&
+            !docsRoute &&
+            !statisticsRoute &&
+            !dashboardRoute)
         }
         {...(localDocs ? { onOpenDocs: openDocsFromNav } : {})}
         docsOpen={docsRoute !== null}
@@ -9081,6 +9213,8 @@ export function App() {
               // Statistics goes back where it was opened from, as its own
               // close control and Escape do.
               else if (statisticsRoute) closeStatistics();
+              else if (dashboardRoute) closeDashboard();
+              else if (docsRoute) onCloseDocs();
               else closeAllShellDrawers();
             }
           }}
@@ -9188,7 +9322,11 @@ export function App() {
         ) : null}
 
         {swarmRoute ||
-        (atSwarmRoot && !settingsRoute && !docsRoute && !statisticsRoute) ? (
+        (atSwarmRoot &&
+          !settingsRoute &&
+          !docsRoute &&
+          !statisticsRoute &&
+          !dashboardRoute) ? (
           <div className="swarm-dock-cluster">
             <SwarmView
               onOpenNode={(nodePath: string[]) =>
@@ -9223,6 +9361,31 @@ export function App() {
             />
           </Suspense>
         ) : null}
+        {dashboardRoute ? (
+          <div className="docs-dock-cluster dashboard-dock-cluster">
+            <Suspense fallback={null}>
+              <DashboardView
+                onClose={closeDashboard}
+                onOpenSession={openSessionInPlace}
+                onOpenSettings={() => setSettingsSectionHash("dashboard")}
+                enabled={dashboardConfig?.enabled ?? null}
+                {...(dashboardConfig && {
+                  showProviderLimits: dashboardConfig.showProviderLimits,
+                  refreshIntervalMs: dashboardConfig.refreshIntervalMs,
+                })}
+                onRenameSession={(id, title) => {
+                  void saveSessionTitle(id, title);
+                }}
+                onDeleteSession={(id) =>
+                  deleteSession(id, { skipConfirm: true, keepRoute: true })
+                }
+                onArchiveSession={(id) => archiveSession(id, true)}
+                onStopSession={(id) => stopActiveGeneration(id)}
+                onPinSession={(id, pinned) => pinSession(id, pinned)}
+              />
+            </Suspense>
+          </div>
+        ) : null}
         {docsRoute ? (
           <div className="docs-dock-cluster">
             <DocsView
@@ -9235,14 +9398,19 @@ export function App() {
             />
           </div>
         ) : null}
-        {settingsRoute ? (
-          <div className="settings-dock-cluster">
+        {settingsRoute ||
+        (docsRoute && docsReturnHashRef.current.startsWith("#/settings")) ? (
+          <div
+            className="settings-dock-cluster"
+            style={settingsRoute ? undefined : { display: "none" }}
+          >
             <Suspense fallback={null}>
               <Settings
                 onClose={closeToChat}
                 onConfigSaved={() => {
                   setConfigEpoch((e) => e + 1);
                   void refreshConfiguredRemotes();
+                  void refreshDashboardConfig();
                 }}
                 {...(atSwarmRoot
                   ? {}
@@ -9534,12 +9702,7 @@ export function App() {
             {...(!generating && lastUserText.trim() && !subagentTranscript
               ? { onRetryLast: handleRetryLast }
               : {})}
-            onContextRingOpen={() => {
-              const sid = sessionId.trim();
-              if (sid) {
-                void refreshSessionStats(sid);
-              }
-            }}
+            onContextRingOpen={refreshContextRing}
             onStop={() => stopActiveGeneration()}
             {...(subagentTranscript
               ? {}
@@ -9635,14 +9798,10 @@ export function App() {
                 })()
               : {})}
             {...(knownSkillNames.size > 0 ? { knownSkillNames } : {})}
-            onDocsCommand={openDocsCommand}
-            onMCPCommand={() => {
+            onDocsCommand={(arg: string) => {
+              // The command ran in this composer, so its own draft goes.
               setDraft("");
-              setSchedulerOpen(false);
-              setSchedulerEditor(null);
-              setTasksOpen(false);
-              setSessionsOpen(false);
-              setSettingsSectionHash(MCP_SECTION_ID);
+              openDocsCommand(arg);
             }}
             attachedFiles={composerFiles}
             onAttachedFilesChange={setComposerFiles}
@@ -9707,6 +9866,7 @@ export function App() {
                   setShowProviderPicker(false);
                   setConfigEpoch((epoch) => epoch + 1);
                   void refreshConfiguredRemotes();
+                  void refreshDashboardConfig();
                   maybeStartTour();
                 }}
                 onSkip={() => {
@@ -9729,5 +9889,10 @@ export function App() {
         ) : null}
       </div>
     </div>
+  );
+  return (
+    <PanelHelpContext.Provider value={localDocs && openDocsAt}>
+      {shell}
+    </PanelHelpContext.Provider>
   );
 }

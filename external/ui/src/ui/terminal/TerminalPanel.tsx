@@ -1,3 +1,4 @@
+import { PanelHelp } from "../PanelHelp";
 import {
   useCallback,
   useEffect,
@@ -228,8 +229,8 @@ export function TerminalPanel(props: {
   };
 
   const toggleMaximized = (event?: { target: EventTarget | null }) => {
-    // A double click on Restart or Close is that button's, not the window's.
-    if (event && (event.target as HTMLElement)?.closest?.("button")) return;
+    // A double click on a head control belongs to the control, not the window.
+    if (event && (event.target as HTMLElement)?.closest?.("button, a")) return;
     const next = !maximized;
     writeTerminalMaximized(next);
     setMaximized(next);
@@ -283,8 +284,8 @@ export function TerminalPanel(props: {
   };
 
   const beginMove = (event: React.PointerEvent<HTMLElement>) => {
-    // A press on one of the head's buttons is that button's, not the window's.
-    if ((event.target as HTMLElement).closest("button")) return;
+    // A press on a head control belongs to the control, not the window.
+    if ((event.target as HTMLElement).closest("button, a")) return;
     const start = frame;
     drag(event, (dx, dy, vw, vh) => moveTerminalFrame(start, dx, dy, vw, vh));
   };
@@ -343,6 +344,7 @@ export function TerminalPanel(props: {
             data-running={snapshot?.running ?? false}
           />
           <strong>{t("terminal.title")}</strong>
+          <PanelHelp page="surfaces/web-ui#terminal-window" newTab />
           <span className="terminal-shell" title={snapshot?.shell || ""}>
             {snapshot?.shell?.split(/[\\/]/).pop() || t("terminal.starting")}
           </span>

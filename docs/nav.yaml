@@ -50,6 +50,9 @@ groups:
       - path: surfaces/web-ui.md
         title: Web UI
         summary: The embedded single-page app served by coddy serve, with sessions, the composer, modes and models, attachments, settings, themes and languages.
+      - path: surfaces/dashboard.md
+        title: Session dashboard
+        summary: Track chats by status, find pending requests and manage several chats at once.
       - path: surfaces/desktop.md
         title: Desktop window
         summary: coddy desktop, the web interface as an application window with chats as tabs, the port it remembers, the keys, and what each platform gives the window.

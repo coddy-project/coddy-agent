@@ -1,3 +1,4 @@
+import { PanelHelp } from "../PanelHelp";
 import {
   useCallback,
   useEffect,
@@ -426,7 +427,10 @@ export function EditsView(props: {
             <IconTree />
           </button>
           <div className="files-title-text">
-            <h2 className="files-title">{t("changes.viewer.title")}</h2>
+            <div className="panel-title-row">
+              <h2 className="files-title">{t("changes.viewer.title")}</h2>
+              <PanelHelp page="surfaces/web-ui#edits-of-a-chat" />
+            </div>
             <p
               className="files-subtitle"
               title={

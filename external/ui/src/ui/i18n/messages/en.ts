@@ -351,6 +351,65 @@ export const messagesEn: Record<string, string> = {
   "stats.clear.title": "Reset all statistics?",
   "stats.clear.message":
     "Every recorded counter is removed and counting starts from nothing. Chats stay as they are. This cannot be undone.",
+  "dashboard.title": "Dashboard",
+  "dashboard.close": "Close",
+  "dashboard.loading": "Loading sessions",
+  "dashboard.error.title": "The dashboard could not be loaded",
+  "dashboard.error.note": "Showing the last answer.",
+  "dashboard.deleteError": "Could not delete the chat: {error}",
+  "dashboard.archiveError":
+    "The chat stayed on the board: the server refused to archive it.",
+  "dashboard.archiveErrorSome":
+    "Some chats stayed on the board: the server refused to archive them.",
+  "dashboard.retry": "Retry",
+  "dashboard.disabled.title": "The dashboard is off",
+  "dashboard.disabled.text":
+    "It is switched off in the configuration. Turn it on in Settings to see the sessions here.",
+  "dashboard.disabled.action": "Open Settings",
+  "dashboard.column.working": "Working",
+  "dashboard.column.background": "Background",
+  "dashboard.column.waiting": "Waiting for you",
+  "dashboard.column.error": "Failed",
+  "dashboard.column.idle": "Finished",
+  "dashboard.column.empty": "Nothing here",
+  "dashboard.column.aria": "{column}: {count}",
+  "dashboard.column.idleWindow": "Last {hours} h",
+  "dashboard.card.open": "Open session {title}",
+  "dashboard.card.openUnread": "Open session {title}, unread",
+  "dashboard.card.menu": "Actions for {title}",
+  "dashboard.card.stop": "Stop",
+  "dashboard.card.pinned": "Pinned",
+  "dashboard.card.permission": "Permission pending",
+  "dashboard.card.question": "Question pending",
+  "dashboard.card.todos": "Todos {done}/{total}",
+  "dashboard.card.work": "Time worked: {time}",
+  "dashboard.card.changed": "Last change: {time}",
+  "dashboard.card.noTitle": "Untitled session",
+  "dashboard.help.open": "How the dashboard works",
+  "dashboard.providers.title": "Provider limits",
+  "dashboard.providers.refresh": "Refresh provider limits",
+  "dashboard.providers.loading": "Reading limits",
+  "dashboard.providers.error": "The limits could not be read",
+  "dashboard.providers.window": "{provider}, {window}",
+  "dashboard.providers.blocked": "Blocked",
+  "dashboard.providers.rate": "per minute",
+  "dashboard.providers.none": "No provider reports limits.",
+  "dashboard.selection.aria": "Actions for the selected chats",
+  "dashboard.selection.count.one": "{count} chat selected",
+  "dashboard.selection.count.other": "{count} chats selected",
+  "dashboard.selection.archive.title": "Archive the selected chats?",
+  "dashboard.selection.archive.message.one":
+    "{count} chat leaves the board and stays in History.",
+  "dashboard.selection.archive.message.other":
+    "{count} chats leave the board and stay in History.",
+  "dashboard.selection.delete.title": "Delete the selected chats?",
+  "dashboard.selection.delete.message.one":
+    "{count} chat and its messages are removed from this machine. This cannot be undone.",
+  "dashboard.selection.delete.message.other":
+    "{count} chats and their messages are removed from this machine. This cannot be undone.",
+  "dashboard.selection.cancel": "Cancel",
+  "dashboard.settings.label": "Dashboard",
+  "dashboard.settings.description": "Session board and limits",
   "appearance.themeLabel": "Theme",
   "appearance.themeGroupAria": "Theme",
   "appearance.simpleLabel": "Simplified mode",
@@ -474,6 +533,9 @@ export const messagesEn: Record<string, string> = {
   "confirm.session.deleteChat.title": "Delete chat?",
   "confirm.session.deleteChat.message":
     "This conversation will be permanently deleted.",
+  "confirm.session.archiveChat.title": "Archive chat?",
+  "confirm.session.archiveChat.message":
+    "This conversation will be put in the archive and leave the board.",
   "confirm.scheduler.deleteJob.title": 'Delete scheduler job "{id}"?',
   "confirm.scheduler.deleteJob.message":
     "This scheduled job will be permanently deleted.",
@@ -759,6 +821,7 @@ export const messagesEn: Record<string, string> = {
     "Coddy asks for approval if the unsafe score reaches the threshold or the model cannot judge the entire command.",
   "settings.group.scheduler.jobs": "Jobs",
   "settings.group.logger.main": "Logger settings",
+  "settings.group.dashboard.main": "Dashboard settings",
   "settings.group.sessions.storage": "Storage",
   "settings.group.sessions.storageDesc":
     "Where session bundles are stored on the machine running coddy.",
@@ -1401,6 +1464,24 @@ export const messagesEn: Record<string, string> = {
   "settings.schema.sessions.dir.desc":
     "Override sessions root; empty resolves under CODDY_HOME.",
   "settings.schema.sessions.dir.ph": "${CODDY_HOME}/sessions",
+  "settings.schema.dashboard.label": "Dashboard",
+  "settings.schema.dashboard.desc":
+    "The session dashboard of the web UI: sessions grouped by what they are doing now.",
+  "settings.schema.dashboard.enable.label": "Show the dashboard",
+  "settings.schema.dashboard.enable.desc":
+    "Show the session board in the web navigation. When off, a direct link to the board opens a notice with a link back to Settings.",
+  "settings.schema.dashboard.idle_window_hours.label":
+    "Finished sessions (hours)",
+  "settings.schema.dashboard.idle_window_hours.desc":
+    "How long a session stays in Finished. Enter 0 to use the default of 24 hours.",
+  "settings.schema.dashboard.show_provider_limits.label":
+    "Show provider limits",
+  "settings.schema.dashboard.show_provider_limits.desc":
+    "Show provider limits on the session board. When off, the board does not request provider usage.",
+  "settings.schema.dashboard.refresh_interval_seconds.label":
+    "Refresh interval (seconds)",
+  "settings.schema.dashboard.refresh_interval_seconds.desc":
+    "How often the visible board refreshes the session list. Enter 5 to 3600 seconds, or 0 to use the default of 10 seconds.",
   "settings.schema.gateways.label": "Messenger gateways",
   "settings.schema.gateways.telegram.label": "Telegram",
   "settings.schema.gateways.telegram.desc": "Telegram bot adapter settings.",
@@ -1999,6 +2080,7 @@ export const messagesEn: Record<string, string> = {
   "nav.statistics": "Statistics",
   "nav.settings": "Settings",
   "nav.more": "More",
+  "nav.dashboard": "Dashboard",
 
   "sessions.history": "History",
   "sessions.closeHistory": "Close history",
@@ -3144,6 +3226,7 @@ export const messagesEn: Record<string, string> = {
     "Open branch switches in a dedicated worktree",
   "workspace.folderPicker": "Choose folder",
   "workspace.branchPicker": "Choose branch",
+  "workspace.noFolderChosen": "Choose a folder first",
   "workspace.recent": "Recent",
   "workspace.filterRecent": "Filter recent folders",
   "workspace.filterBranches": "Filter branches",
@@ -3212,6 +3295,7 @@ export const messagesEn: Record<string, string> = {
   "tasks.header.aria": "Background tasks: {running} running, {total} in total",
   "tasks.header.ariaEmpty": "Background tasks: none yet",
 
+  "docs.panelHelp": "Open help for this panel",
   "docs.close": "Close the documentation (F1)",
   "docs.anchor.label": "Link to the section {heading}",
   "docs.site.label": "coddy.dev",

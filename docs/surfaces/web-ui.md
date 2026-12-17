@@ -260,7 +260,7 @@ Open **Settings → Logical models**, select a model, and find **Responses API**
 
 *Hovering the (i) beside a field's name shows what the field means, above it and over the page.*
 
-- A settings form shows the names of its fields and the controls, nothing else. What a field means is behind the **(i)** right after its name: hover it (or reach it with Tab) and the description appears above it; on a touch screen tap it. Moving away, Escape, a tap elsewhere or scrolling the form closes it. Fieldsets (the provider **Models** list, the Skills **Marketplaces**, **MCP discovery**, the Subagents **Definitions**, the object and list blocks of the generated forms) carry their description the same way, beside the legend.
+- A settings form shows the names of its fields and the controls, nothing else. What a field means is behind the **(i)** right after its name. If the name wraps, the icon follows the last word on the last line. Hover it (or reach it with Tab) and the description appears above it; on a touch screen tap it. Moving away, Escape, a tap elsewhere or scrolling the form closes it. Fieldsets (the provider **Models** list, the Skills **Marketplaces**, **MCP discovery**, the Subagents **Definitions**, the object and list blocks of the generated forms) carry their description the same way, beside the legend.
 - The tip is drawn over the whole page, not inside the settings panel, so it is never clipped by the panel and never adds a scrollbar to it. Text that reports a state (a fetch result, a sign-in code, a warning about a stored value) stays in the form under its control.
 - Automated checks: **`FieldHint.test.tsx`**. Live check: hover an (i) at **1280px** and tap one at **390px**; the tip is a child of `<body>`, sits 8px above the (i) and centred on it, and `.settings-scroll` keeps `scrollWidth` equal to `clientWidth`.
 
@@ -296,7 +296,7 @@ The change applies without restarting Coddy.
 - Every on/off option in the settings forms renders through the shared **`SwitchField`** (**`external/ui/src/ui/settings/SwitchField.tsx`**): the **`Switch`** control and a label cell on one two-column grid (**`.settings-switch-field`**). This covers the schema-driven booleans of **`SchemaForm`** (for example **Logical models → Multimodal** and **Stream responses**, **Tools and permissions → Background tasks → Enabled**, the **Gateways → Telegram** flags) and the **Skills → Skill auto-discovery** row.
 - The label sits level with the switch (vertical centres match within 1px, 8px gap), and the field's description is the (i) right after the label, as on every other field.
 - The label is a real **`<label for>`**: clicking the text toggles the switch; clicking the (i) only opens the description. The switch is named by that label (**`aria-labelledby`**); when the visible text is state copy (**Enabled** / **Disabled**) the row passes an explicit **`ariaLabel`**, which takes precedence.
-- Automated checks: **`SwitchField.test.tsx`** (structure and CSS rules), **`SchemaForm.switch.test.tsx`**, **`SkillsSection.autoDiscovery.test.tsx`**. Live check: open a model form at **1280px** and **390px**, and for each **`[role=switch]`** compare **`getBoundingClientRect()`** of the switch, **`.settings-switch-field-label`** and its **`.field-hint`** (centre delta ≤ 1px).
+- Automated checks: **`SwitchField.test.tsx`** (structure and CSS rules), **`SchemaForm.switch.test.tsx`**, **`SkillsSection.autoDiscovery.test.tsx`**. Live check: open a model form at **1280px** and **390px**, and check that the switch is centred on the label block. The **(i)** sits 6px after the last word, even if the label wraps.
 
 ## Live configuration reloads
 
@@ -498,7 +498,7 @@ The shell has four tiers by the width of the window: a **phone** up to **599px**
 
 *A chat at 375 px: the MCP tool row wraps its label and moves its target and duration under it, and the long link in the answer breaks instead of widening the page.*
 
-- **Top bar.** The brand takes two lines, **Coddy** over **agent**, with the plus of a new chat after it, the icons are **40px** with a **4px** gap and keep to the right edge. The bar is a fixed row and never measures: **History**, the **Scheduler**, the environment and, on a relay, the **Swarm**, then a **More** button (three dots) as the last control. Everything else stands in the menu under it - **Extensions**, **Docs**, **Statistics**, **Settings** and, under a separator, **Sign out** - because it belongs to the installation, not to the conversation in front of the reader, and whether the window has room to spare changes nothing. A pick, **Escape** or a press outside closes it; the button is highlighted while a folded panel is open. The split is **`nav/navOverflow.ts`**, measured by **`NavRail`** on the stacked shell only.
+- **Top bar.** The new chat button sits beside the Coddy logo. On the right are **History**, the environment switcher, **Swarm** on a relay, then **More** (three dots). Icons are **40px** with a **4px** gap. **More** lists **Dashboard**, **Scheduler**, **Docs**, **Statistics**, **Extensions**, **Settings** and, below a separator, **Sign out**. Available items depend on the server configuration. Pick an item, press **Escape** or click outside to close the menu. **More** stays highlighted while a panel from the menu is open. **`nav/navOverflow.ts`** sets the order.
 - **Composer, plate.** The composer card has no chip row: the workspace is on the plate over it, one line whose folder and branch shrink with an ellipsis. On a phone and on any touch screen the plate's picks and the worktree checkbox are **36px** tall, and git's count keeps its slim framed look with an invisible **40px** hit area over it, so a finger can hit them; the improve-prompt wand stands in the field's top right corner.
 - **Composer, selector chips.** The attach button of a multimodal model, then mode, model, reasoning and permission (this order on every width) form one strip that scrolls sideways under a fade at its right edge; the context ring and **Send** never shrink, so no chip is ever drawn under them. A long model name ends in an ellipsis.
 - **Start screen.** The hero is one grid track that cannot grow past its container (**`grid-template-columns: minmax(0, 1fr)`**), so the page never scrolls sideways and the title stays centred.
@@ -555,7 +555,7 @@ Closing a screen with Escape
 - Session id is generated client side only after the first message is sent from a new chat.
 - Session id is persisted in the URL fragment.
   - Recommended format `#/s/<sessionId>`
-- The browser tab shows **chat title · project**. It uses the same title as the chat header, including when you open an archived chat from a direct link. For a Git project, the tab names the main checkout even when the chat runs in a linked worktree. Outside Git, it uses the workspace folder name.
+- The browser tab shows **chat title · project**. On the dashboard it shows the board's card counts instead, one number per column in the board's order (**1/2/3/4** for four columns), and **Dashboard** alone until the board has an answer; leaving the board restores the chat title. It uses the same title as the chat header, including when you open an archived chat from a direct link. For a Git project, the tab names the main checkout even when the chat runs in a linked worktree. Outside Git, it uses the workspace folder name.
   ![The browser tab shows chat title and project.](../assets/web-ui/browser-tab-session-title-dark-1280.png)
   *The browser tab shows chat title · project.*
 - If you start a chat with **+** next to a folder and switch to another chat, click the same **+** to get your text and attachments back. This works even if you attached a file without typing anything. You can also open the **Draft** row in History (`#/draft/<draftId>`). Sending the first message removes the row.
@@ -805,6 +805,12 @@ Session delete UX
 - If the deleted session is **not** the one currently shown in the main chat, remove it from the list (and refresh from the server) and **keep the History drawer open**. Do not change the URL or clear the transcript for the session that stayed on screen.
 - If the deleted session **is** the one currently shown, navigate to **new chat** (empty start screen, session hash cleared), **close** the History drawer, and clear composer-related state as for a normal home transition.
 - Deleting more than one conversation at a time, and reading what each one cost, is **Settings -> Sessions** (below). History stays the place to *open* a session.
+
+## Session dashboard
+
+Open [Dashboard](dashboard.md) in the sidebar or at `#/dashboard`. The window over the chat groups the current server's sessions into four categories. When a turn ends but a subagent or background command is still running, the chat stays in **Working** with a **Background** label. On a phone, choose **More** > **Dashboard** and swipe sideways between columns.
+
+Click a card to open the chat or right-click for actions. Hold Ctrl (Cmd on a Mac) to select several chats or Shift to select a range. Escape clears the selection or closes the window if nothing is selected.
 
 ## Settings: session management
 
@@ -2378,6 +2384,10 @@ Guide: `docs/operate/swarm.md`. Visual contract: `DESIGN.md` (**Swarm screen**).
 
 Guide: `docs/features/built-in-docs.md`. Visual contract: `DESIGN.md` (**Documentation screen**).
 
+- Click **?** beside a window title to open its guide. For example, **?** in
+  [Dashboard](dashboard.md) opens the guide to session statuses. Press **Escape**
+  to return to the dashboard. If you have unsaved changes in Settings, the guide
+  opens in a new tab so you can keep editing.
 - **Docs** in the rail (above Settings), **F1** anywhere in the app, or an address
   **`#/docs/<page>#<section>`** opens the reader (**`ui/docs/DocsView.tsx`**) in the
   same glass dock the swarm screen uses, one width for both (**`--coddy-dock-width`**).
@@ -2807,7 +2817,7 @@ These scenarios are intended to be automated via Playwright against the Vite dev
   - Then `document.documentElement.scrollWidth` equals `clientWidth`
   - And the `#btn-send` rect intersects no visible part of a `.composer-tab`
   - And the `.rail-brand` rect intersects no top bar icon
-  - And every top bar icon lies inside the pill; below about 270px the bar shows History, Settings and More, and More lists Docs and Scheduler
+  - And every top bar icon lies inside the pill; More lists Dashboard, Scheduler and Docs when available
   - And `textarea#composer` computes to 16px
   - When the viewport is 768 or 1280px
   - Then the composer rows wrap and the top bar looks as before the phone block

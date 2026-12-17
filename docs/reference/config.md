@@ -480,6 +480,17 @@ Coddy for Browser: the extension connects to the HTTP server, lets chats work in
 | `browser.serve_remote` | boolean | false | Let other Coddy processes drive the browsers connected here: a console or an editor on this machine, a node of the swarm. They call /coddy/browser/v1 with this server's API credential, and the extension asks the person before the first action of each such chat. Needs browser.token. |
 | `browser.remotes` | list of strings | [] | Coddy servers whose browsers the chats of this process may use, besides its own: a name of httpserver.remotes, or a server address such as a node mount of a swarm relay (https://relay:8443/swarm/nodes/home), whose token is found like --remote's. That server needs browser.serve_remote. |
 
+### `dashboard`
+
+The session dashboard of the web UI: sessions grouped by what they are doing now.
+
+| Key | Type | Default | Description |
+|-----|------|---------|-------------|
+| `dashboard.enable` | boolean or null | true | Show the Dashboard screen in the web UI. The HTTP endpoint answers either way. |
+| `dashboard.show_provider_limits` | boolean or null | true | Show provider limits on the dashboard. Defaults to true. |
+| `dashboard.refresh_interval_seconds` | integer | 10 | Dashboard refresh interval in seconds. 0 means the default of 10 seconds. Allowed range: 5 to 3600 seconds. |
+| `dashboard.idle_window_hours` | integer | 24 | How long a finished session stays in the done column. 0 means the default of 24 hours. At most 8760 hours (one year). |
+
 ### `decisions`
 
 Ask the selected decisions model whether a shell command is safe before the permission gate decides: a safe command runs without a prompt, an unsafe one is asked about in every mode, bypass included, and rejected where nobody can answer. See https://coddy.dev/docs/features/decisions.
