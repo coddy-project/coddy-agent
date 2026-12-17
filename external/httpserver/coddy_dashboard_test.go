@@ -174,3 +174,54 @@ func TestDashboardListsRootSessionsWithinTheIdleWindow(t *testing.T) {
 		t.Fatalf("all=true listing = %v, want every session in one snapshot", got)
 	}
 }
+
+func TestDashboardGitBranchReflectsCurrentHEAD(t *testing.T) {
+	_, srv, sessionRoot := testHTTPServerPersist(t)
+	cwd := t.TempDir()
+	gitDir := filepath.Join(cwd, ".git")
+	for _, dir := range []string{filepath.Join(gitDir, "objects"), filepath.Join(gitDir, "refs"), filepath.Join(sessionRoot, "sess_branch")} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	meta, err := json.Marshal(map[string]interface{}{
+		"version": 1, "id": "sess_branch", "pinned": true, "cwd": cwd,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(sessionRoot, "sess_branch", "session.json"), meta, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ head, branch string }{
+		{"ref: refs/heads/main\n", "main"},
+		{"ref: refs/heads/feature/next\n", "feature/next"},
+		{"1234567890123456789012345678901234567890\n", ""},
+	} {
+		if err := os.WriteFile(filepath.Join(gitDir, "HEAD"), []byte(tc.head), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		rec := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/coddy/dashboard", nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status %d: %s", rec.Code, rec.Body.String())
+		}
+		var body struct {
+			Sessions []map[string]interface{} `json:"sessions"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+			t.Fatal(err)
+		}
+		if len(body.Sessions) != 1 || body.Sessions[0]["id"] != "sess_branch" {
+			t.Fatalf("sessions = %v, want sess_branch", body.Sessions)
+		}
+		got, present := body.Sessions[0]["gitBranch"]
+		if tc.branch == "" {
+			if present {
+				t.Fatalf("detached HEAD returned gitBranch = %v, want field omitted", got)
+			}
+		} else if got != tc.branch {
+			t.Fatalf("gitBranch = %v, want %q", got, tc.branch)
+		}
+	}
+}

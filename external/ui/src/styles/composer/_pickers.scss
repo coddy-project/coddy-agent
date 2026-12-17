@@ -103,18 +103,6 @@
   overflow-y: auto;
 }
 
-/* The dashboard's new-chat dialog is a backdrop at z-index 80, while the
-   composer's pickers are portaled to the body at the shell's own layer. A host
-   that opens the composer inside a higher layer raises them with this class. */
-.slash-menu.slash-menu--portal.slash-picker--over-dashboard,
-.slash-menu.slash-menu--sheet.slash-picker--over-dashboard {
-  z-index: 90;
-}
-
-.slash-sheet-backdrop.slash-picker--over-dashboard {
-  z-index: 85;
-}
-
 .slash-menu-title {
   font-size: 11px;
   letter-spacing: 0.04em;

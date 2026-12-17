@@ -1,13 +1,10 @@
-import type { HeroComposerProps } from "../chat/HeroComposer";
-
 /**
  * Wire types of the session dashboard (`GET /coddy/dashboard`). The server
  * groups and sorts the rows already: waiting, working, background, error,
- * idle, the newest first inside a column. The screen shows working, then
- * background, then the rest. Optional fields are absent when they do not apply.
+ * idle, pinned first and newest first within each pin group. Optional fields are absent when they do not apply.
  */
 
-/** The column a session is shown in. */
+/** The status assigned by the server. */
 export type DashboardStatus =
   | "waiting"
   | "working"
@@ -23,6 +20,7 @@ export type DashboardSession = {
   model?: string;
   cwd?: string;
   repoRoot?: string;
+  gitBranch?: string;
   updatedAt?: string;
   turnStartedAt?: string;
   /** How long the running turn has been going, in milliseconds. */
@@ -66,20 +64,4 @@ export type DashboardAnswer = {
   /** Whether the server holds more rows after this answer. */
   hasMore?: boolean;
   sessions?: DashboardSession[];
-};
-
-/**
- * What the new-chat dialog mounts: the start screen's composer form itself
- * (chat/HeroComposer), which App fills from the same state it gives the home
- * hero. One form, one type - the dialog never keeps a second one.
- */
-export type NewChatComposer = HeroComposerProps;
-
-/**
- * A chat the dashboard's dialog just handed to the server. `nonce` changes on
- * every such chat, so a second one with a repeated id still refreshes.
- */
-export type DashboardCreatedSession = {
-  id: string;
-  nonce: number;
 };

@@ -23,6 +23,7 @@ func TestSessionDashboardFeature(t *testing.T) {
 	var srv *Server
 	var root string
 	var rows map[string]string
+	var branches map[string]string
 	var listed []string
 
 	// writeSession stores a session bundle with its metadata. Pinned keeps an
@@ -48,6 +49,39 @@ func TestSessionDashboardFeature(t *testing.T) {
 
 	suite := godog.TestSuite{
 		ScenarioInitializer: func(sc *godog.ScenarioContext) {
+			sc.Step(`^sessions in a main checkout and its linked worktree$`, func() error {
+				_, srv, root = testHTTPServerPersist(t)
+				workspace, err := filepath.EvalSymlinks(t.TempDir())
+				if err != nil {
+					return err
+				}
+				main := filepath.Join(workspace, "main")
+				linked := filepath.Join(workspace, "linked")
+				common := filepath.Join(main, ".git")
+				admin := filepath.Join(common, "worktrees", "linked")
+				for _, dir := range []string{admin, filepath.Join(common, "objects"), filepath.Join(common, "refs"), filepath.Join(linked, "pkg")} {
+					if err := os.MkdirAll(dir, 0o755); err != nil {
+						return err
+					}
+				}
+				for path, body := range map[string]string{
+					filepath.Join(common, "HEAD"):     "ref: refs/heads/main\n",
+					filepath.Join(admin, "HEAD"):      "ref: refs/heads/feature/dashboard\n",
+					filepath.Join(admin, "commondir"): "../..\n",
+					filepath.Join(admin, "gitdir"):    filepath.Join(linked, ".git") + "\n",
+					filepath.Join(linked, ".git"):     "gitdir: " + admin + "\n",
+				} {
+					if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+						return err
+					}
+				}
+				for id, cwd := range map[string]string{"sess_main": main, "sess_linked": filepath.Join(linked, "pkg")} {
+					if err := writeSession(id, map[string]interface{}{"cwd": cwd, "updatedAt": ago(time.Minute)}); err != nil {
+						return err
+					}
+				}
+				return nil
+			})
 			sc.Step(`^a server holding a session waiting for permission$`, func() error {
 				_, server, sessionRoot := testHTTPServerPersist(t)
 				srv, root = server, sessionRoot
@@ -84,18 +118,27 @@ func TestSessionDashboardFeature(t *testing.T) {
 				}
 				var body struct {
 					Sessions []struct {
-						ID     string `json:"id"`
-						Status string `json:"status"`
+						ID        string `json:"id"`
+						Status    string `json:"status"`
+						GitBranch string `json:"gitBranch"`
 					} `json:"sessions"`
 				}
 				if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
 					return err
 				}
 				rows = make(map[string]string, len(body.Sessions))
+				branches = make(map[string]string, len(body.Sessions))
 				listed = listed[:0]
 				for _, row := range body.Sessions {
 					rows[row.ID] = row.Status
+					branches[row.ID] = row.GitBranch
 					listed = append(listed, row.ID)
+				}
+				return nil
+			})
+			sc.Step(`^"([^"]*)" shows branch "([^"]*)"$`, func(id, want string) error {
+				if got := branches[id]; got != want {
+					return fmt.Errorf("%s has gitBranch %q, want %q", id, got, want)
 				}
 				return nil
 			})

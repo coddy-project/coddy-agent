@@ -1,13 +1,7 @@
 import { expect, test } from "vitest";
 import { stylesPartial } from "../../stylesSource";
 
-/**
- * The top bar of a phone and a tablet reads Dashboard, History, the Scheduler,
- * the environment, the swarm and then More. Dashboard is marked up after
- * History, and the rail keeps the environment at its foot, below the swarm, so
- * the row is ordered rather than mirrored in the markup. jsdom paints nothing,
- * so a vitest that renders NavRail cannot see the order these rules give.
- */
+/** The stacked bar orders the environment before the swarm and More last. */
 
 const stacked = stylesPartial("shell/stacked");
 
@@ -23,14 +17,6 @@ function ruleBody(selector: string): string {
     .replace(/\s+/g, " ");
 }
 
-test("the dashboard stands before history in the phone bar", () => {
-  expect(
-    ruleBody(
-      '.rail-middle > .rail-tip-host:has([data-testid="nav-dashboard"])',
-    ),
-  ).toContain("order: -1");
-});
-
 test("the environment stands before the swarm in the phone bar", () => {
   expect(ruleBody(".rail-middle > .rail-env-host")).toContain("order: 3");
 });
@@ -43,4 +29,14 @@ test("the swarm follows the environment", () => {
 
 test("More is the last control of the bar", () => {
   expect(ruleBody(".rail-middle > .rail-more-host")).toContain("order: 5");
+});
+
+test("the desktop environment has the same gap above it as below New Chat", () => {
+  const rail = stylesPartial("shell/rail").replace(/\s+/g, " ");
+  expect(rail).toContain(
+    ".rail-new-chat-host { margin-block: var(--rail-action-gap);",
+  );
+  expect(rail).toContain(
+    ".rail-env-host { margin-block-start: var(--rail-action-gap);",
+  );
 });

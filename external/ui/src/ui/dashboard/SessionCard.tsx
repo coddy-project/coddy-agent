@@ -1,4 +1,11 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import {
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import { BranchIcon } from "../chat/workspaceIcons";
 import { useT } from "../i18n/I18nProvider";
 import { SessionRowMenu } from "../sessions/SessionRowMenu";
 import type { DashboardSession, DashboardStatus } from "./types";
@@ -135,24 +142,6 @@ function StopwatchIcon() {
   );
 }
 
-/** The title as one line. A contenteditable may carry a break the view never shows. */
-function readTitle(el: HTMLElement): string {
-  return (el.textContent ?? "").replace(/\n/g, "");
-}
-
-function insertPlainText(text: string) {
-  const sel = window.getSelection?.();
-  if (!sel || sel.rangeCount === 0) return;
-  const range = sel.getRangeAt(0);
-  range.deleteContents();
-  const node = document.createTextNode(text);
-  range.insertNode(node);
-  range.setStartAfter(node);
-  range.collapse(true);
-  sel.removeAllRanges();
-  sel.addRange(range);
-}
-
 /** One session of a column: what it is doing, where, and what waits on it. */
 export function SessionCard({
   session,
@@ -190,8 +179,9 @@ export function SessionCard({
 }) {
   const { t, locale } = useT();
   const status = knownStatus(session.status);
+  const backgroundChipId = useId();
   const name = session.title?.trim() || t("dashboard.card.noTitle");
-  const where = session.repoRoot || session.cwd || "";
+  const where = session.cwd || session.repoRoot || "";
   const whereName = where
     ? where
         .replace(/[\\/]+$/, "")
@@ -217,15 +207,15 @@ export function SessionCard({
     title?: string;
     dot?: "running" | "muted";
   }[] = [];
-  if (session.permissionPending) {
-    badges.push({
-      key: "permission",
-      label: t("dashboard.card.permission"),
-    });
+  if (status === "background") {
+    badges.push({ key: "background", label: t("dashboard.column.background") });
   }
-  if (session.questionPending) {
-    badges.push({ key: "question", label: t("dashboard.card.question") });
-  }
+  const waitingReason = [
+    session.permissionPending && t("dashboard.card.permission"),
+    session.questionPending && t("dashboard.card.question"),
+  ]
+    .filter(Boolean)
+    .join(" · ");
   if (tasksTotal > 0) {
     badges.push({
       key: "tasks",
@@ -257,12 +247,10 @@ export function SessionCard({
   const turnRunning = session.turnActive === true;
   const cardRef = useRef<HTMLElement>(null);
   const titleRef = useRef<HTMLSpanElement>(null);
-  const editorRef = useRef<HTMLSpanElement>(null);
-  const editorReady = useRef(false);
+  const editorRef = useRef<HTMLInputElement>(null);
   const renameSettled = useRef(false);
   const [menuAt, setMenuAt] = useState<{ x: number; y: number } | null>(null);
   const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState("");
   const [titleBox, setTitleBox] = useState<{
     top: number;
     left: number;
@@ -272,7 +260,6 @@ export function SessionCard({
 
   useLayoutEffect(() => {
     if (!editing) {
-      editorReady.current = false;
       setTitleBox(null);
       return;
     }
@@ -299,34 +286,25 @@ export function SessionCard({
       width: box.width,
       height: box.height,
     });
-  }, [editing, draft]);
+  }, [editing]);
 
   useLayoutEffect(() => {
-    if (!editing || !titleBox || editorReady.current) return;
+    if (!editing || !titleBox) return;
     const field = editorRef.current;
     if (!field) return;
-    editorReady.current = true;
-    field.textContent = draft;
-    field.focus();
-    const sel = window.getSelection?.();
-    if (!sel) return;
-    const range = document.createRange();
-    range.selectNodeContents(field);
-    sel.removeAllRanges();
-    sel.addRange(range);
-  }, [editing, titleBox, draft]);
+    field.focus({ preventScroll: true });
+    field.select();
+  }, [editing, titleBox]);
 
   function beginRename() {
     renameSettled.current = false;
-    editorReady.current = false;
-    setDraft(session.title ?? "");
     setEditing(true);
   }
 
   function finishRename(save: boolean) {
     if (renameSettled.current) return;
     renameSettled.current = true;
-    const typed = editorRef.current ? readTitle(editorRef.current) : draft;
+    const typed = editorRef.current?.value ?? "";
     setEditing(false);
     if (!save) return;
     const next = typed.trim();
@@ -348,6 +326,7 @@ export function SessionCard({
       <button
         type="button"
         className="dashboard-card-hit"
+        title={waitingReason || undefined}
         onClick={(ev) => {
           if ((ev.ctrlKey || ev.metaKey) && onSelectToggle) {
             ev.preventDefault();
@@ -366,6 +345,9 @@ export function SessionCard({
             ? t("dashboard.card.openUnread", { title: name })
             : t("dashboard.card.open", { title: name })
         }
+        aria-describedby={
+          status === "background" ? backgroundChipId : undefined
+        }
         data-testid="dashboard-card"
         data-status={status}
       >
@@ -382,18 +364,36 @@ export function SessionCard({
           <span
             ref={titleRef}
             className={`dashboard-card-title${editing ? " is-editing" : ""}`}
+            title={name}
           >
-            {editing ? draft || "\u00a0" : name}
+            {name}
           </span>
         </span>
         <span className="dashboard-card-meta">
-          {session.model ? (
-            <span className="dashboard-card-model">{session.model}</span>
+          {whereName || session.gitBranch ? (
+            <span className="dashboard-card-workspace">
+              {whereName ? (
+                <span className="dashboard-card-repo" title={where}>
+                  <FolderIcon />
+                  <span className="dashboard-card-repo-name">{whereName}</span>
+                </span>
+              ) : null}
+              {session.gitBranch ? (
+                <span
+                  className="dashboard-card-branch"
+                  title={session.gitBranch}
+                >
+                  <BranchIcon className="dashboard-card-icon" />
+                  <span className="dashboard-card-branch-name">
+                    {session.gitBranch}
+                  </span>
+                </span>
+              ) : null}
+            </span>
           ) : null}
-          {whereName ? (
-            <span className="dashboard-card-repo" title={where}>
-              <FolderIcon />
-              <span className="dashboard-card-repo-name">{whereName}</span>
+          {session.model ? (
+            <span className="dashboard-card-model" title={session.model}>
+              {session.model}
             </span>
           ) : null}
           {work || updated ? (
@@ -426,9 +426,14 @@ export function SessionCard({
             {badges.map((badge) => (
               <span
                 className={`dashboard-badge${
-                  badge.key === "tasks" ? " dashboard-card-tasks" : ""
+                  badge.key === "tasks"
+                    ? " dashboard-card-tasks"
+                    : badge.key === "background"
+                      ? " dashboard-card-background"
+                      : ""
                 }`}
                 key={badge.key}
+                id={badge.key === "background" ? backgroundChipId : undefined}
                 {...(badge.title ? { title: badge.title } : {})}
                 {...(badge.key === "tasks"
                   ? { "data-testid": "dashboard-card-tasks" }
@@ -448,32 +453,15 @@ export function SessionCard({
         ) : null}
       </button>
       {editing && titleBox ? (
-        <span
+        <input
           ref={editorRef}
           className="dashboard-card-title dashboard-card-title-input"
           style={titleBox}
-          contentEditable
-          suppressContentEditableWarning
-          role="textbox"
-          aria-multiline="true"
+          type="text"
+          defaultValue={session.title ?? ""}
           aria-label={t("sessions.rename")}
           spellCheck={false}
           data-testid={`dashboard-card-rename-${session.id}`}
-          onInput={(ev) => setDraft(readTitle(ev.currentTarget))}
-          onBeforeInput={(ev) => {
-            const kind = (ev.nativeEvent as InputEvent).inputType;
-            if (kind === "insertParagraph" || kind === "insertLineBreak") {
-              ev.preventDefault();
-            }
-          }}
-          onPaste={(ev) => {
-            ev.preventDefault();
-            const text = ev.clipboardData
-              .getData("text/plain")
-              .replace(/\r?\n/g, " ");
-            insertPlainText(text);
-            setDraft(readTitle(ev.currentTarget));
-          }}
           onKeyDown={(ev) => {
             if (ev.nativeEvent.isComposing) return;
             if (ev.key === "Enter") {

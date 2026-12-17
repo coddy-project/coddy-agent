@@ -11,27 +11,17 @@ import { useT } from "../i18n/I18nProvider";
 import { CoddyWorkIndicator } from "../messages/CoddyWorkIndicator";
 import { useRailEscapeStep } from "../nav/railEscape";
 import { ATTENTION_EVENT } from "../pwa/notifications";
-import { appNavHrefDocs } from "../scheduler/hashRoute";
+import { PanelHelp } from "../PanelHelp";
 import { fetchDashboard } from "./api";
-import { NewChatDialog } from "./NewChatDialog";
 import { ProviderStrip } from "./ProviderStrip";
 import { knownStatus, SessionCard } from "./SessionCard";
-import type {
-  DashboardAnswer,
-  DashboardCreatedSession,
-  DashboardSession,
-  DashboardStatus,
-  NewChatComposer,
-} from "./types";
+import type { DashboardAnswer, DashboardSession } from "./types";
 
 /** How often the board reads the server while the tab is visible. */
 export const DASHBOARD_POLL_MS = 10_000;
 
-/**
- * How long to wait before reading again when a chat the dialog just started
- * was not in the read taken as the server accepted it.
- */
-export const DASHBOARD_CREATE_RETRY_MS = 500;
+/** Give a stopped turn time to settle before the follow-up read. */
+const DASHBOARD_STOP_RETRY_MS = 500;
 
 /**
  * A board read that has not answered in this long is given up on: its request is
@@ -43,86 +33,31 @@ export const DASHBOARD_READ_TIMEOUT_MS = 30_000;
 /** How long to wait before asking again after a read whose answer was dropped. */
 export const DASHBOARD_STALE_RETRY_MS = 500;
 
-/**
- * The columns in the order the screen shows them: a running turn, background
- * work that outlives it, what waits for the person, what failed, what is done.
- * The server sorts inside each.
- */
-const COLUMNS: readonly DashboardStatus[] = [
-  "working",
-  "background",
-  "waiting",
-  "error",
-  "idle",
-];
+const COLUMNS = ["working", "waiting", "error", "idle"] as const;
+type DashboardColumn = (typeof COLUMNS)[number];
 
-function IconPlus() {
-  return (
-    <svg
-      width="16"
-      height="16"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.9"
-      strokeLinecap="round"
-      aria-hidden
-    >
-      <path d="M12 5v14M5 12h14" />
-    </svg>
-  );
+function updatedTime(session: DashboardSession): number {
+  const time = Date.parse(session.updatedAt ?? "");
+  return Number.isNaN(time) ? -Infinity : time;
 }
 
-/** The question mark beside the title: the board's guide, not an action. */
-function IconHelp() {
-  return (
-    <svg
-      width="15"
-      height="15"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.9"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden
-    >
-      <circle cx="12" cy="12" r="9" />
-      <path d="M9.7 9.3a2.4 2.4 0 1 1 3.3 2.2c-.7.3-1 .9-1 1.6v.3" />
-      <path d="M12 16.9h.01" />
-    </svg>
-  );
-}
-
-/**
- * The session board: five columns of sessions, the provider strip over them
- * and the new-chat dialog. It reads `GET /coddy/dashboard` every ten seconds
- * while the tab is visible, and again as soon as a chat started from the
- * dialog is accepted. The provider limits are read only when their refresh
- * button is pressed.
- */
+/** The session board polls while visible; provider limits refresh on demand. */
 export default function DashboardView({
   onClose,
   onOpenSession,
   onOpenSettings,
   enabled,
-  composer,
-  createdSession,
   onRenameSession,
   onDeleteSession,
   onArchiveSession,
   onStopSession,
   onPinSession,
-  onNewChatOpen,
 }: {
   onClose: () => void;
   onOpenSession: (id: string) => void;
   onOpenSettings: () => void;
   /** dashboard.enable of the server's configuration. */
   enabled: boolean;
-  composer: NewChatComposer;
-  /** Set when the dialog's send has been taken by the server. */
-  createdSession?: DashboardCreatedSession | null;
   onRenameSession?: (id: string, title: string) => void;
   onDeleteSession?: (id: string) => void | Promise<void>;
   onArchiveSession?: (id: string) => boolean | Promise<boolean>;
@@ -130,10 +65,6 @@ export default function DashboardView({
   onStopSession?: (id: string) => void | Promise<void>;
   /** Pins that session to the top of its column, or unpins it. */
   onPinSession?: (id: string, pinned: boolean) => void | Promise<void>;
-  /** Opens the new-chat dialog. App takes it as the dialog's "New chat": the
-   *  selectors and the workspace choice start fresh every time it opens, while
-   *  the text and the attachments typed on the board are kept. */
-  onNewChatOpen?: () => void;
 }) {
   const { t, tp } = useT();
   const confirm = useConfirm();
@@ -145,7 +76,6 @@ export default function DashboardView({
   const [archiveError, setArchiveError] = useState("");
   const [loading, setLoading] = useState(true);
   const [now, setNow] = useState(() => Date.now());
-  const [newChatOpen, setNewChatOpen] = useState(false);
   /** The cards picked for a batch action, by session id. */
   const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(
     () => new Set(),
@@ -264,7 +194,7 @@ export default function DashboardView({
     }): Promise<DashboardAnswer | undefined> => {
       // A slow answer keeps its request: the periodic poll joins it instead of
       // aborting it every ten seconds and starving the board forever. Explicit
-      // refreshes, and the post-send reads, replace it. A request that started
+      // refreshes replace it. A request that started
       // before a local move joined instead of replaced would answer with the
       // board of the past, so only a current one is joined.
       if (request.current && !opts?.force) {
@@ -321,37 +251,6 @@ export default function DashboardView({
     [queueStaleRead],
   );
   readRef.current = read;
-
-  // A chat started from this screen: read it at once, and once more if that
-  // answer did not have it yet. The ten-second poll is too slow to be the
-  // first time the new card appears.
-  useEffect(() => {
-    if (!enabled || !createdSession) return undefined;
-    const id = createdSession.id;
-    let cancelled = false;
-    let retry: ReturnType<typeof setTimeout> | undefined;
-    void (async () => {
-      const first = await read({ force: true });
-      if (cancelled) return;
-      // A dropped answer (a local move landed while it was out, or the read was
-      // given up on) says nothing about the new card: look again rather than
-      // leaving the board without it until the next poll.
-      if (!first) {
-        retry = setTimeout(() => {
-          if (!cancelled) void read({ force: true });
-        }, DASHBOARD_CREATE_RETRY_MS);
-        return;
-      }
-      if ((first.sessions ?? []).some((session) => session.id === id)) return;
-      retry = setTimeout(() => {
-        if (!cancelled) void read({ force: true });
-      }, DASHBOARD_CREATE_RETRY_MS);
-    })();
-    return () => {
-      cancelled = true;
-      if (retry !== undefined) clearTimeout(retry);
-    };
-  }, [enabled, createdSession, read]);
 
   // Off, the screen reads nothing at all: there is nothing to show until the
   // person turns it on in Settings.
@@ -428,7 +327,7 @@ export default function DashboardView({
         stopRetry.current = setTimeout(() => {
           stopRetry.current = null;
           void read({ force: true });
-        }, DASHBOARD_CREATE_RETRY_MS);
+        }, DASHBOARD_STOP_RETRY_MS);
       })();
     },
     [onStopSession, read],
@@ -448,16 +347,23 @@ export default function DashboardView({
   );
 
   const byStatus = useMemo(() => {
-    const groups: Record<DashboardStatus, DashboardSession[]> = {
+    const groups: Record<DashboardColumn, DashboardSession[]> = {
       waiting: [],
       working: [],
-      background: [],
       error: [],
       idle: [],
     };
     for (const session of answer?.sessions ?? []) {
-      groups[knownStatus(session.status)].push(session);
+      const status = knownStatus(session.status);
+      groups[status === "background" ? "working" : status].push(session);
     }
+    // The server sorts each status separately. Restore the same order across
+    // both statuses now that they share a column.
+    groups.working.sort(
+      (a, b) =>
+        Number(!!b.pinned) - Number(!!a.pinned) ||
+        updatedTime(b) - updatedTime(a),
+    );
     return groups;
   }, [answer]);
 
@@ -650,7 +556,6 @@ export default function DashboardView({
   // it. A dialog over it claims the key before this step is reached.
   useRailEscapeStep("dashboard", selectedIds.size > 0 ? clearSelection : null);
 
-  const activeCount = answer?.activeCount ?? 0;
   /** Card counts of the columns, in the order the board shows them. */
   const columnCounts = COLUMNS.map((status) => byStatus[status].length);
   const columnCountsLabel = columnCounts.join("/");
@@ -668,45 +573,21 @@ export default function DashboardView({
       className="dashboard-view"
       ref={boardRef}
       tabIndex={-1}
+      role="dialog"
+      aria-modal="true"
+      aria-label={t("dashboard.title")}
       data-testid="dashboard-view"
     >
       <header className="sessions-head dashboard-head">
-        <div className="dashboard-head-titles">
-          <div className="dashboard-title-row">
-            <h2 className="dashboard-title">{t("dashboard.title")}</h2>
-            <a
-              className="dashboard-help-btn"
-              href={appNavHrefDocs("surfaces/dashboard")}
-              aria-label={t("dashboard.help.open")}
-              data-testid="dashboard-help"
-            >
-              <IconHelp />
-            </a>
-          </div>
-          <p className="dashboard-subtitle">{t("dashboard.subtitle")}</p>
+        <div className="panel-title-row">
+          <h2 className="dashboard-title">{t("dashboard.title")}</h2>
+          <PanelHelp
+            page="surfaces/dashboard"
+            label={t("dashboard.help.open")}
+            testId="dashboard-help"
+          />
         </div>
         <div className="dashboard-actions">
-          {enabled && answer ? (
-            <span className="dashboard-active" data-testid="dashboard-active">
-              {tp("dashboard.active", activeCount)}
-            </span>
-          ) : null}
-          {enabled ? (
-            <button
-              type="button"
-              className="settings-btn dashboard-new-chat"
-              onClick={() => {
-                // The board asks App for a fresh chat: the selectors and the
-                // workspace choice start over, the text typed here stays.
-                onNewChatOpen?.();
-                setNewChatOpen(true);
-              }}
-              data-testid="dashboard-new-chat"
-            >
-              <IconPlus />
-              <span>{t("dashboard.newChat")}</span>
-            </button>
-          ) : null}
           <button
             type="button"
             className="sessions-close"
@@ -883,13 +764,6 @@ export default function DashboardView({
             </button>
           </div>
         </div>
-      ) : null}
-
-      {newChatOpen ? (
-        <NewChatDialog
-          composer={composer}
-          onClose={() => setNewChatOpen(false)}
-        />
       ) : null}
     </div>
   );

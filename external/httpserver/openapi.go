@@ -407,6 +407,7 @@ func openAPISpec() map[string]interface{} {
 						"Optional **all=true** (or **1**) returns every eligible row from one scan in a single answer, ignoring **limit** and **cursor**, with **nextCursor** null and **hasMore** false; the dashboard screen reads the board this way so its columns cannot shift under it while it reads. " +
 						"Without it rows are paged like **GET /coddy/sessions**: **limit** (capped at 100) and a numeric **cursor** offset, with **nextCursor** (null on the last page) and **hasMore** in the answer. The columns are sorted before paging, so every eligible session beyond the idle window stays reachable page by page rather than silently disappearing; offsets are not a snapshot when sessions change between requests. " +
 						"Like **GET /coddy/sessions**, only root conversations are listed - subagent children never become rows - and a conversation nobody wrote in is left out unless it is pinned or something runs there. " +
+						"A row carries **gitBranch** when the session working directory is in a checkout with HEAD on a readable local branch. It is omitted outside Git, with detached HEAD, or when the branch cannot be read. " +
 						"A row carries **model** when the session overrode the default, **todoDone** / **todoTotal** when its todo checklist has entries, **workMs** for how long this session's own turns have run (the clocks they left, plus the turn this process is still running), **tasksRunning** / **tasksTotal** for background tasks as the session header counts them (this session's own, system tasks left out, finished ones in the total), **turnStartedAt** / **turnElapsedMs** while this process runs its turn, and **unread** when its activity is newer than the reader's cursor. " +
 						"The dashboard is per server: a client attached to another node reads that node's sessions, and nothing is aggregated across a swarm. Provider limits are not part of this answer; they are served by the providers usage route and read on demand.",
 					"parameters": []interface{}{
@@ -454,6 +455,7 @@ func openAPISpec() map[string]interface{} {
 														"model":             map[string]string{"type": "string"},
 														"cwd":               map[string]string{"type": "string"},
 														"repoRoot":          map[string]string{"type": "string"},
+														"gitBranch":         map[string]string{"type": "string"},
 														"updatedAt":         map[string]string{"type": "string"},
 														"turnStartedAt":     map[string]string{"type": "string"},
 														"turnElapsedMs":     map[string]string{"type": "integer"},

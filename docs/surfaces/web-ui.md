@@ -498,7 +498,7 @@ The shell has four tiers by the width of the window: a **phone** up to **599px**
 
 *A chat at 375 px: the MCP tool row wraps its label and moves its target and duration under it, and the long link in the answer breaks instead of widening the page.*
 
-- **Top bar.** The brand takes two lines, **Coddy** over **agent**, with the plus of a new chat after it, the icons are **40px** with a **4px** gap and keep to the right edge. The bar is a fixed row and never measures: **History**, the **Scheduler**, the environment and, on a relay, the **Swarm**, then a **More** button (three dots) as the last control. Everything else stands in the menu under it - **Extensions**, **Docs**, **Statistics**, **Settings** and, under a separator, **Sign out** - because it belongs to the installation, not to the conversation in front of the reader, and whether the window has room to spare changes nothing. A pick, **Escape** or a press outside closes it; the button is highlighted while a folded panel is open. The split is **`nav/navOverflow.ts`**, measured by **`NavRail`** on the stacked shell only.
+- **Top bar.** The new chat button sits beside the Coddy logo. On the right are **History**, the environment switcher, **Swarm** on a relay, then **More** (three dots). Icons are **40px** with a **4px** gap. **More** lists **Dashboard**, **Scheduler**, **Extensions**, **Docs**, **Statistics**, **Settings** and, below a separator, **Sign out**. Available items depend on the server configuration. Pick an item, press **Escape** or click outside to close the menu. **More** stays highlighted while a panel from the menu is open. **`nav/navOverflow.ts`** sets the order.
 - **Composer, plate.** The composer card has no chip row: the workspace is on the plate over it, one line whose folder and branch shrink with an ellipsis. On a phone and on any touch screen the plate's picks and the worktree checkbox are **36px** tall, and git's count keeps its slim framed look with an invisible **40px** hit area over it, so a finger can hit them; the improve-prompt wand stands in the field's top right corner.
 - **Composer, selector chips.** The attach button of a multimodal model, then mode, model, reasoning and permission (this order on every width) form one strip that scrolls sideways under a fade at its right edge; the context ring and **Send** never shrink, so no chip is ever drawn under them. A long model name ends in an ellipsis.
 - **Start screen.** The hero is one grid track that cannot grow past its container (**`grid-template-columns: minmax(0, 1fr)`**), so the page never scrolls sideways and the title stays centred.
@@ -555,7 +555,7 @@ Closing a screen with Escape
 - Session id is generated client side only after the first message is sent from a new chat.
 - Session id is persisted in the URL fragment.
   - Recommended format `#/s/<sessionId>`
-- The browser tab shows **chat title · project**. On the dashboard it shows the board's card counts instead, one number per column in the board's order (**1/2/3/4/5** for five columns), and **Dashboard** alone until the board has an answer; leaving the board restores the chat title. It uses the same title as the chat header, including when you open an archived chat from a direct link. For a Git project, the tab names the main checkout even when the chat runs in a linked worktree. Outside Git, it uses the workspace folder name.
+- The browser tab shows **chat title · project**. On the dashboard it shows the board's card counts instead, one number per column in the board's order (**1/2/3/4** for four columns), and **Dashboard** alone until the board has an answer; leaving the board restores the chat title. It uses the same title as the chat header, including when you open an archived chat from a direct link. For a Git project, the tab names the main checkout even when the chat runs in a linked worktree. Outside Git, it uses the workspace folder name.
   ![The browser tab shows chat title and project.](../assets/web-ui/browser-tab-session-title-dark-1280.png)
   *The browser tab shows chat title · project.*
 - If you start a chat with **+** next to a folder and switch to another chat, click the same **+** to get your text and attachments back. This works even if you attached a file without typing anything. You can also open the **Draft** row in History (`#/draft/<draftId>`). Sending the first message removes the row.
@@ -808,20 +808,9 @@ Session delete UX
 
 ## Session dashboard
 
-`#/dashboard` opens the dashboard of the rail: every session of the server the page talks to, in five columns - **Working**, **Background**, **Waiting for you**, **Failed** and **Finished** - with the usage of the configured providers above them.
+Open [Dashboard](dashboard.md) in the sidebar or at `#/dashboard`. The window over the chat groups the current server's sessions into four categories. When a turn ends but a subagent or background command is still running, the chat stays in **Working** with a **Background** label. On a phone, choose **More** > **Dashboard** and swipe sideways between columns.
 
-- A session is **Waiting for you** when a permission or question prompt holds it, **Working** while its own turn runs, **Background** when that turn is idle and a background task it started is still in flight, **Failed** when its latest outcome failed and nothing runs there now, and **Finished** otherwise. A prompt wins over the turn it keeps open, so a session blocked on you is never shown as working. A running turn stays in **Working** even when background tasks also run.
-- The **Finished** column keeps the sessions finished within `dashboard.idle_window_hours` (24 hours by default). An unread finished session draws the quote's left bar in the theme accent, 3px of `color-mix(in srgb, var(--accent) 55%, transparent)`, and the card's name says unread. There is no unread dot. A pinned session leads its column, whatever its age, in every column.
-- A card opens its chat, including the chat the board was opened from, so returning to the board and choosing that same card opens the chat again. The card shows a pin left of its title when the chat is pinned, the model, the project folder, the progress of its todo checklist while that list still has an open item, how long the session's own turns have run and when it last changed. Work time is a stopwatch and a duration; the last change is a clock and a relative time, and each names itself in its tooltip. Background tasks, when the session has any, are the same count as the session header: a dot and running / total. A right click renames it, pins it, deletes it or archives it. A card whose own turn is running also offers **Stop**, which ends that turn the same way the composer's Stop does. Rename lays the title's own line over itself, so one line and two lines keep the same height and the same wrap; Enter saves a new title, and Escape or leaving the field discards the edit. Delete and archive each ask first. Deleting the chat open under the board stays on `#/dashboard`.
-- Hold ctrl (cmd on a Mac) and click a card to pick it or unpick it without opening the chat; a batch action works on everything you pick. Once something is picked, shift and a click selects every card between the last one you picked and this one, in the order the board draws them. While anything is selected, a bar at the foot of the board says how many and offers **Archive**, **Delete** and **Cancel**: archive and delete ask once and then act on all of them. Escape clears the selection first; the next Escape closes the board.
-- The question mark beside the **Dashboard** title opens the [Session dashboard](dashboard.md) page of the documentation: what each column holds, what a card's right-click menu does, and how ctrl and shift pick a batch.
-- The five columns stay in one row. When they do not fit, the board scrolls sideways, on a phone and a tablet as well as on a desktop.
-- On a phone or a tablet the dashboard is a button of the top bar, immediately before History.
-- The provider strip reads nothing until you press refresh: each node has its own accounts, and the call reaches the providers.
-- **Create chat** opens the ordinary new-chat composer in a dialog; it is the same form as the start screen. Sending starts the chat and stays on the board. The new card is read as soon as the server takes the send, and once more a moment later if that read did not have it yet.
-- Each column scrolls its own cards, so the title, the provider strip and the column headings stay in place.
-- The screen also refreshes every 10 seconds while the tab is visible.
-- `dashboard.enable: false` hides the rail item; the screen then only offers to turn it back on in Settings.
+Click a card to open the chat or right-click for actions. Hold Ctrl (Cmd on a Mac) to select several chats or Shift to select a range. Escape clears the selection or closes the window if nothing is selected.
 
 ## Settings: session management
 
@@ -2395,6 +2384,10 @@ Guide: `docs/operate/swarm.md`. Visual contract: `DESIGN.md` (**Swarm screen**).
 
 Guide: `docs/features/built-in-docs.md`. Visual contract: `DESIGN.md` (**Documentation screen**).
 
+- Click **?** beside a window title to open its guide. For example, **?** in
+  [Dashboard](dashboard.md) opens the guide to session statuses. Press **Escape**
+  to return to the dashboard. If you have unsaved changes in Settings, the guide
+  opens in a new tab so you can keep editing.
 - **Docs** in the rail (above Settings), **F1** anywhere in the app, or an address
   **`#/docs/<page>#<section>`** opens the reader (**`ui/docs/DocsView.tsx`**) in the
   same glass dock the swarm screen uses, one width for both (**`--coddy-dock-width`**).
@@ -2824,7 +2817,7 @@ These scenarios are intended to be automated via Playwright against the Vite dev
   - Then `document.documentElement.scrollWidth` equals `clientWidth`
   - And the `#btn-send` rect intersects no visible part of a `.composer-tab`
   - And the `.rail-brand` rect intersects no top bar icon
-  - And every top bar icon lies inside the pill; below about 270px the bar shows History, Settings and More, and More lists Docs and Scheduler
+  - And every top bar icon lies inside the pill; More lists Dashboard, Scheduler and Docs when available
   - And `textarea#composer` computes to 16px
   - When the viewport is 768 or 1280px
   - Then the composer rows wrap and the top bar looks as before the phone block

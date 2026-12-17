@@ -56,9 +56,15 @@ test("reads nothing until the refresh button is pressed, then reads once", async
   vi.stubGlobal("fetch", fetchMock);
   render(<ProviderStrip />);
   expect(fetchMock).not.toHaveBeenCalled();
-  expect(
-    screen.getByText("Limits are not loaded. Press Refresh to read them."),
-  ).toBeInTheDocument();
+  const refresh = screen.getByRole("button", {
+    name: "Refresh provider limits",
+  });
+  expect(refresh).toHaveClass("settings-legend-action");
+  expect(refresh.textContent).toBe("");
+  expect(refresh).toHaveAttribute("title", "Refresh provider limits");
+  expect(refresh.querySelector("svg")).toHaveAttribute("aria-hidden", "true");
+  expect(refresh.previousElementSibling).toBe(screen.getByRole("heading"));
+  expect(screen.getByText("Limits are not loaded.")).toBeInTheDocument();
 
   fireEvent.click(screen.getByTestId("dashboard-providers-refresh"));
   await screen.findAllByTestId("dashboard-provider");

@@ -488,8 +488,16 @@ a.rail-brand {
 }
 
 @media (min-width: 1200px) {
+  .rail-pill {
+    --rail-action-gap: 14px;
+  }
+
   .rail-pill:not(.is-wide) .rail-new-chat-host {
-    margin-block: 14px;
+    margin-block: var(--rail-action-gap);
+  }
+
+  .rail-pill .rail-env-host {
+    margin-block-start: var(--rail-action-gap);
   }
 }
 

@@ -1,3 +1,4 @@
+import { PanelHelp } from "../PanelHelp";
 import {
   discardFileEditingIn,
   endFileEditing,
@@ -474,7 +475,10 @@ export function FilesView(props: {
             <IconTree />
           </button>
           <div className="files-title-text">
-            <h2 className="files-title">{t("files.title")}</h2>
+            <div className="panel-title-row">
+              <h2 className="files-title">{t("files.title")}</h2>
+              <PanelHelp page="surfaces/web-ui#workspace-files" newTab />
+            </div>
             {workspaceName ? (
               <p
                 className="files-subtitle"

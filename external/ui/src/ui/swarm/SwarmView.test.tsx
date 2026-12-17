@@ -248,6 +248,17 @@ afterEach(() => {
 });
 
 describe("SwarmView", () => {
+  it("puts the Swarm help link next to its title", async () => {
+    render(<SwarmView />);
+    await drawn();
+    const heading = screen.getByRole("heading", { name: "Swarm" });
+    expect(heading.nextElementSibling).toHaveClass("panel-help");
+    expect(heading.nextElementSibling).toHaveAttribute(
+      "href",
+      "#/docs/operate/swarm#the-ui",
+    );
+  });
+
   it("starts as a tree and remembers the graph layout in this browser", async () => {
     const first = render(<SwarmView />);
     await drawn();

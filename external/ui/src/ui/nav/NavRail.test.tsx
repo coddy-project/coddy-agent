@@ -419,8 +419,8 @@ describe("NavRail on a relay", () => {
   });
 });
 
-// On a phone and a tablet the top bar is a fixed row: Dashboard, History, the
-// Scheduler, the environment and, on a relay, the swarm, then the More button
+// On a phone and a tablet the top bar is a fixed row: History, the
+// environment and, on a relay, the swarm, then the More button
 // that holds everything else (navOverflow.ts). jsdom does no layout and
 // nothing is measured any more, so the stacked shell alone is stubbed through
 // matchMedia. The order the row paints in is held by navBarOrderCss.test.ts.
@@ -481,46 +481,56 @@ describe("NavRail on a phone: the More menu", () => {
     while (restore.length) restore.pop()!();
   });
 
-  it("keeps history, the scheduler and the environment in the bar, the rest behind More", () => {
+  it("keeps history and the environment in the bar, the rest behind More", () => {
     signIn();
     stubStacked(true);
     render(<NavRail {...base} onOpenDocs={() => {}} />);
-    expect(barIds()).toEqual([
-      "nav-history",
-      "nav-scheduler",
-      "nav-environment",
-      "nav-more",
-    ]);
+    expect(barIds()).toEqual(["nav-history", "nav-environment", "nav-more"]);
     expect(screen.queryByTestId("nav-docs")).toBeNull();
     expect(screen.queryByTestId("nav-settings")).toBeNull();
     expect(screen.queryByTestId("nav-sign-out")).toBeNull();
   });
 
-  it("keeps the dashboard in the bar, next to history", async () => {
-    stubStacked(true);
-    render(
-      <ExtensionsProvider>
-        <NavRail {...base} onOpenDashboard={() => {}} />
-      </ExtensionsProvider>,
-    );
-    await screen.findByTestId("nav-dashboard");
-    expect(barIds()).toEqual([
-      "nav-history",
-      "nav-scheduler",
-      "nav-dashboard",
-      "nav-environment",
-      "nav-more",
-    ]);
-    fireEvent.click(screen.getByTestId("nav-more"));
-    expect(screen.queryByTestId("nav-more-dashboard")).toBeNull();
-  });
+  it.each(["dashboard", "scheduler", "docs"] as const)(
+    "folds %s into More, closes on selection and reflects its active state",
+    (id) => {
+      stubStacked(true);
+      const open = vi.fn();
+      const props = {
+        ...base,
+        onOpenDashboard: id === "dashboard" ? open : () => {},
+        onOpenDocs: id === "docs" ? open : () => {},
+        onOpenScheduler: id === "scheduler" ? open : () => {},
+      };
+      const { rerender } = render(<NavRail {...props} />);
+      expect(screen.queryByTestId(`nav-${id}`)).toBeNull();
+      const more = screen.getByTestId("nav-more");
+      expect(more).not.toHaveClass("is-active");
+      fireEvent.click(more);
+      expect(screen.getAllByTestId(`nav-more-${id}`)).toHaveLength(1);
+      fireEvent.click(screen.getByTestId(`nav-more-${id}`));
+      expect(open).toHaveBeenCalledTimes(1);
+      expect(screen.queryByRole("menu")).toBeNull();
+      rerender(
+        <NavRail
+          {...props}
+          dashboardOpen={id === "dashboard"}
+          schedulerOpen={id === "scheduler"}
+          docsOpen={id === "docs"}
+        />,
+      );
+      expect(more).toHaveClass("is-active");
+      fireEvent.click(more);
+      expect(screen.getByTestId(`nav-more-${id}`)).toHaveClass("is-active");
+      expect(screen.queryByTestId(`nav-${id}`)).toBeNull();
+    },
+  );
 
   it("adds the swarm to the bar on a relay, beside the environment", () => {
     stubStacked(true);
     render(<NavRail {...base} showSwarm onOpenDocs={() => {}} />);
     expect(barIds()).toEqual([
       "nav-history",
-      "nav-scheduler",
       "nav-swarm",
       "nav-environment",
       "nav-more",
@@ -591,7 +601,12 @@ describe("NavRail on a phone: the More menu", () => {
     stubExtensions([true]);
     render(
       <ExtensionsProvider>
-        <NavRail {...base} onOpenDocs={() => {}} onOpenStatistics={() => {}} />
+        <NavRail
+          {...base}
+          onOpenDashboard={() => {}}
+          onOpenDocs={() => {}}
+          onOpenStatistics={() => {}}
+        />
       </ExtensionsProvider>,
     );
     const more = await screen.findByTestId("nav-more");
@@ -608,6 +623,8 @@ describe("NavRail on a phone: the More menu", () => {
         (e) => e.getAttribute("data-testid") ?? e.getAttribute("role"),
       ),
     ).toEqual([
+      "nav-more-dashboard",
+      "nav-more-scheduler",
       "nav-extensions",
       "nav-more-docs",
       "nav-more-statistics",
@@ -637,15 +654,16 @@ describe("NavRail on a phone: the More menu", () => {
     expect(screen.queryByTestId("nav-more-sign-out")).toBeNull();
   });
 
-  it("keeps the scheduler's active count on its bar item", () => {
+  it("keeps the scheduler's active count on its menu item", () => {
     stubStacked(true);
     render(
       <NavRail {...base} schedulerActiveCount={2} onOpenDocs={() => {}} />,
     );
-    const count = screen.getByTestId("nav-scheduler-active-count");
+    fireEvent.click(screen.getByTestId("nav-more"));
+    const count = screen.getByTestId("nav-more-scheduler-active-count");
     expect(count).toHaveTextContent("2");
     expect(count.parentElement).toHaveClass("rail-nav-icon");
-    expect(screen.getByTestId("nav-scheduler")).toHaveAccessibleName(
+    expect(screen.getByTestId("nav-more-scheduler")).toHaveAccessibleName(
       "Scheduler jobs, 2 active runs",
     );
   });
@@ -707,11 +725,14 @@ describe("NavRail on a phone: the More menu", () => {
   it("a desktop rail never folds", () => {
     signIn();
     stubStacked(false);
-    render(<NavRail {...base} onOpenDocs={() => {}} />);
+    render(
+      <NavRail {...base} onOpenDocs={() => {}} onOpenDashboard={() => {}} />,
+    );
     expect(barIds()).toEqual([
       "nav-history",
       "nav-scheduler",
       "nav-docs",
+      "nav-dashboard",
       "nav-settings",
       "nav-environment",
       "nav-sign-out",

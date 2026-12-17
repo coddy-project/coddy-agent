@@ -13,3 +13,9 @@ Feature: Session dashboard
     And "sess_recent" is shown as "idle"
     And "sess_old" is not shown
     And "sess_child" is not shown
+
+  Scenario: Cards show the branch of their own checkout
+    Given sessions in a main checkout and its linked worktree
+    When I open the dashboard
+    Then "sess_main" shows branch "main"
+    And "sess_linked" shows branch "feature/dashboard"

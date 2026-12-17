@@ -370,6 +370,18 @@ function renderDrawer(
   );
 }
 
+test("puts the History help link next to its title", () => {
+  renderDrawer();
+  const heading = screen.getByText("History", {
+    selector: ".sessions-head span",
+  });
+  expect(heading.nextElementSibling).toHaveClass("panel-help");
+  expect(heading.nextElementSibling).toHaveAttribute(
+    "href",
+    "#/docs/surfaces/web-ui#session-list",
+  );
+});
+
 const dated = (id: string, title: string, updatedAt: string): SessionRow => ({
   id,
   title,

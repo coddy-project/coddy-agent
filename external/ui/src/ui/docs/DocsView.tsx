@@ -9,6 +9,7 @@ import {
 } from "react";
 import { Chevron } from "../components/Chevron";
 import { useT } from "../i18n/I18nProvider";
+import { PanelHelp } from "../PanelHelp";
 import { Markdown } from "../markdown/Markdown";
 import { appNavHrefDocs } from "../scheduler/hashRoute";
 import { sameTabInAppNavClick } from "../nav/sameTabInAppNav";
@@ -360,7 +361,10 @@ export function DocsView(props: {
     >
       <header className="docs-header">
         <div className="docs-title-block">
-          <h1 className="docs-title">{t("docs.title")}</h1>
+          <div className="panel-title-row">
+            <h1 className="docs-title">{t("docs.title")}</h1>
+            <PanelHelp page="features/built-in-docs#the-web-ui-reader" />
+          </div>
           <p className="docs-subtitle">
             {contents
               ? t("docs.subtitle", { version: contents.version })

@@ -1,44 +1,28 @@
 # Session dashboard
 
-The dashboard answers one question: what is going on right now on this Coddy
-server. It shows every chat of the server in five columns, with the usage of
-the configured providers above them. It is a screen of the rail at
-`#/dashboard`; on a phone it is the first item of the top bar, before History.
-The question mark beside the title opens this page.
+Open **Dashboard** in the sidebar or go to `#/dashboard`. The window over
+your chat shows which conversations need your attention and which tasks are
+still running. The list refreshes every 10 seconds while the tab is visible.
+Click the refresh icon next to **Provider limits** to check the limits.
 
-![The session dashboard with its five columns](../assets/dashboard/dashboard-board-dark-1280.png)
-*The board: chats working, in the background, waiting, failed and finished,
-with the provider limits above them.*
+![The session dashboard with four columns](../assets/dashboard/dashboard-board-dark-1280.png)
+*Chats on the current server grouped by status.*
 
 ## The columns
 
-Five columns, in this order: **Working**, **Background**, **Waiting for you**,
-**Failed**, **Finished**. The server decides the column of a chat
-(`GET /coddy/dashboard`), and a prompt wins over the turn it keeps open:
+- **Working** - the chat is running a turn. If the turn ends while a subagent or background command is still running, the card shows **Background**;
+- **Waiting for you** - a question or permission request needs your answer. The chat moves here even if its turn is still open;
+- **Failed** - the last non-cancelled turn failed and nothing is running in the chat;
+- **Finished** - other chats updated within the last `dashboard.idle_window_hours` hours (24 by default).
 
-- **Waiting for you** - a permission request or a question holds the chat;
-- **Working** - the chat's own turn runs, even when background tasks run too;
-- **Background** - the turn is over, but background work it started is still
-  going;
-- **Failed** - the last turn failed and nothing runs in the chat now;
-- **Finished** - everything else, kept for `dashboard.idle_window_hours`
-  (24 hours by default).
+Pinned chats come first in each group. Both pinned and unpinned chats show the most recently updated first. The browser tab shows the card counts in group order, for example `1/2/0/4`.
 
-A pinned chat leads its column whatever its age, and the rest stay newest
-first. An unread finished chat draws an accent bar on its left. The browser tab
-shows the counts of the columns (`1/1/1/1/2`), so the board reads from the tab
-strip too.
-
-![The same board in the light theme](../assets/dashboard/dashboard-board-light-1280.png)
-*The board follows the theme; the unread chat keeps its accent bar.*
+![The dashboard in the light theme](../assets/dashboard/dashboard-board-light-1280.png)
+*The bar on the left marks an unread finished chat.*
 
 ## The cards
 
-A card is one chat: its title, model, project folder, the progress of its todo
-checklist while that list has an open item, how long the chat's own turns have
-run and when it changed last. A pin on the left of the title marks a pinned
-chat, and the background-task count is the one of the chat header. A click
-opens the chat, the one the board was opened from included.
+Click a card to open its chat. Hover over a truncated title to read it in full. The working directory comes first, followed by the current Git branch if there is one. The model, time worked and last update appear below. A checklist with open items shows its progress. The background task count matches the chat header.
 
 ## The card menu
 
@@ -71,16 +55,6 @@ The bar at the foot of the board counts the picked chats and offers
 act on all of them. A chat the server refuses to move stays selected, so you
 see what did not go.
 
-## Creating a chat
-
-**New chat** opens the composer of the start screen in a dialog. It keeps its
-own model, mode, permission mode, folder and attachments: what you pick there
-belongs to the new chat, never to the chat under the board. A send starts the
-chat and stays on the board, which reads again as soon as the server takes it.
-
-![The New chat dialog over the board](../assets/dashboard/dashboard-new-chat-dark-1280.png)
-*New chat: the start screen's composer in a dialog, with settings of its own.*
-
 ## Settings
 
 Both keys live under Dashboard in Settings:
@@ -92,11 +66,7 @@ Both keys live under Dashboard in Settings:
 
 ## On a phone
 
-![The dashboard in the stacked layout at 500 px](../assets/dashboard/dashboard-board-dark-500.png)
-*The stacked shell: the dashboard is a top-bar item before History, and each
-column scrolls its own cards.*
+![Dashboard at 390 pixels wide](../assets/dashboard/dashboard-board-dark-390.png)
+*Swipe sideways between columns and scroll vertically through the cards in each column.*
 
-Below 1200 px the rail becomes a top bar and the dashboard is its first item
-before History. The five columns keep one row and scroll sideways; each column
-scrolls its own cards, so the title, the provider limits and the column
-headings stay in place.
+On phones and tablets, open **More** (three dots) and select **Dashboard**. From 600 to 959 pixels wide, groups stack vertically with two cards per row.

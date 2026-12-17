@@ -1,6 +1,6 @@
 import { useCallback, useMemo, useRef, useState } from "react";
 import { useT } from "../i18n/I18nProvider";
-import { CoddyWorkIndicator } from "../messages/CoddyWorkIndicator";
+import { IconSync } from "../settings/icons";
 import {
   USAGE_WARN_PERCENT,
   usagePercent,
@@ -63,25 +63,6 @@ export function providerHasLimits(u: ProviderUsage): boolean {
   return providerLimitRows(u).length > 0 || u.blocked === true;
 }
 
-function IconRefresh() {
-  return (
-    <svg
-      width="16"
-      height="16"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.9"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden
-    >
-      <path d="M20 11a8 8 0 1 0-2.3 6.3" />
-      <path d="M20 4v7h-7" />
-    </svg>
-  );
-}
-
 /**
  * Provider limits over the board: every window each provider reports, one
  * meter a row, and no card for a provider that reports none. Nothing is read
@@ -141,14 +122,15 @@ export function ProviderStrip() {
         </h3>
         <button
           type="button"
-          className="dashboard-refresh"
+          className="settings-legend-action"
           onClick={() => void read()}
           disabled={busy}
+          aria-busy={busy}
+          title={t("dashboard.providers.refresh")}
           aria-label={t("dashboard.providers.refresh")}
           data-testid="dashboard-providers-refresh"
         >
-          {busy ? <CoddyWorkIndicator /> : <IconRefresh />}
-          <span>{t("dashboard.refresh")}</span>
+          <IconSync className={busy ? "settings-icon-spin" : undefined} />
         </button>
       </div>
       {error ? (

@@ -1,3 +1,4 @@
+import { PanelHelp } from "../PanelHelp";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useT } from "../i18n/I18nProvider";
 import { formatTurnTokens } from "../chat/turnProgress";
@@ -654,7 +655,10 @@ export function BackgroundTasksPanel(props: {
       data-testid="bgtasks-panel"
     >
       <div className="sessions-head bgtasks-panel-head">
-        <span>{props.title || t("tasks.panelTitle")}</span>
+        <div className="panel-title-row">
+          <span>{props.title || t("tasks.panelTitle")}</span>
+          <PanelHelp page="surfaces/web-ui#background-tasks-panel" />
+        </div>
         <button
           type="button"
           className="sessions-close"

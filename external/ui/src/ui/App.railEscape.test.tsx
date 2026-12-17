@@ -341,8 +341,7 @@ test("on desktop Tasks stays open across rail screens and uses local panel state
   expect(window.location.hash).not.toContain("/tasks");
 });
 
-// The dashboard is a page of its own: the Tasks dock belongs to the chat and
-// must not cover the board, while its state waits for the chat to come back.
+// Keep the chat’s Tasks dock out of the way until the board closes.
 test("the dashboard hides the Tasks panel and gives it back on return", async () => {
   mountInChat();
   fireEvent.click(await screen.findByTestId("open-tasks"));
@@ -470,9 +469,6 @@ test("every screen of the rail closes on Escape and gives the address back to th
 // outlived a click beside it.
 test("every screen of the rail dims the chat and closes on a click beside it", async () => {
   for (const id of RAIL_SCREENS) {
-    // The dashboard is a page of its own, not a window over the chat: nothing
-    // is dimmed beside it and a click outside it means nothing.
-    if (id === "dashboard") continue;
     const page = RAIL_SCREEN_PAGES[id];
     mountInChat();
     await screen.findByTestId("nav-settings");
@@ -512,8 +508,6 @@ test("the backdrop takes the swarm screen down too", async () => {
   await backInChat("swarm-view");
 });
 
-// The dashboard is a screen of the rail, not a window over the chat: nothing
-// of the chat is rendered under it (the operator saw it through the board).
 test("the same dashboard card opens its chat again after returning to the board", async () => {
   mountInChat();
   await screen.findByTestId("chat-screen-stub");
@@ -542,20 +536,31 @@ test("the same dashboard card opens its chat again after returning to the board"
   expect(screen.getByTestId("chat-screen-stub")).toBeTruthy();
 });
 
-test("the dashboard owns its route: the chat is not rendered under it", async () => {
+test("the dashboard guide returns to the board on Escape", async () => {
   mountInChat();
-  await screen.findByTestId("chat-screen-stub");
+  fireEvent.click(await screen.findByTestId("nav-dashboard"));
+  fireEvent.click(await screen.findByTestId("dashboard-help"));
+  await findScreen("docs-view");
+  await settle();
+  pressEscape();
+  await findScreen("dashboard-view");
+  expect(window.location.hash).toBe("#/dashboard");
+});
+
+test("the dashboard owns the tab title but keeps the chat mounted", async () => {
+  mountInChat();
+  const chat = await screen.findByTestId("chat-screen-stub");
   const chatTitle = document.title;
   expect(chatTitle).not.toMatch(/^Dashboard/);
   history.replaceState(null, "", "/#/dashboard");
   window.dispatchEvent(new HashChangeEvent("hashchange"));
   await screen.findByTestId("dashboard-view");
-  expect(screen.queryByTestId("chat-screen-stub")).toBeNull();
+  expect(screen.getByTestId("chat-screen-stub")).toBe(chat);
   // The board names the tab itself while it is open, whatever it says.
   await waitFor(() => expect(document.title).not.toBe(chatTitle));
   pressEscape();
   await backInChat("dashboard-view");
-  expect(screen.getByTestId("chat-screen-stub")).toBeTruthy();
+  expect(screen.getByTestId("chat-screen-stub")).toBe(chat);
   await waitFor(() => expect(document.title).toBe(chatTitle));
 });
 

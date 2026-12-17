@@ -52,7 +52,7 @@ groups:
         summary: The embedded single-page app served by coddy serve, with sessions, the composer, modes and models, attachments, settings, themes and languages.
       - path: surfaces/dashboard.md
         title: Session dashboard
-        summary: The board of every chat of the server, its columns, cards, card menu, batch selection, the new-chat dialog and the settings.
+        summary: Track chats by status, find pending requests and manage several chats at once.
       - path: surfaces/desktop.md
         title: Desktop window
         summary: coddy desktop, the web interface as an application window with chats as tabs, the port it remembers, the keys, and what each platform gives the window.

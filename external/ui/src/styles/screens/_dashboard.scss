@@ -1,16 +1,8 @@
-// The Dashboard screen: the provider strip, the five columns of session
-// cards and the new-chat dialog. Every colour is a theme token (or mix-text),
-// so all themes read the same structure with their own palette.
-
 @use "../abstracts" as *;
 
+// The shared documentation dock owns the backdrop, position and safe area.
 .dashboard-view {
-  /* A page of its own, not a window over the chat: it fills the content area
-     the rail leaves, flush, on the app's own background - no floating sheet,
-     no dimming backdrop, nothing to click beside it. */
-  position: absolute;
-  inset: 0;
-  z-index: 50;
+  flex: 1 1 auto;
   display: flex;
   flex-direction: column;
   min-width: 0;
@@ -29,129 +21,31 @@
 
 /* The shared close control is a dark chip. On this sheet it takes the
    theme's own text, so a light theme does not keep a dark button. */
-.dashboard-view .sessions-close,
-.dashboard-dialog .sessions-close {
+.dashboard-view .sessions-close {
   background: color-mix(in srgb, var(--text) 8%, transparent);
   color: var(--text);
   border-color: mix-text(14%);
 }
 
 .dashboard-view .sessions-close:hover,
-.dashboard-view .sessions-close:focus-visible,
-.dashboard-dialog .sessions-close:hover,
-.dashboard-dialog .sessions-close:focus-visible {
+.dashboard-view .sessions-close:focus-visible {
   background: color-mix(in srgb, var(--text) 14%, transparent);
   border-color: mix-text(22%);
   color: var(--text);
 }
 
-/* ---------------------------------------------------------------------------
-   The head: title and subtitle on the left, the active count, New chat and
-   the close control on the right.
-   --------------------------------------------------------------------------- */
-
-.dashboard-head {
-  flex-wrap: wrap;
-  gap: 6px 12px;
-  padding-top: 8px;
-  padding-bottom: 8px;
-  min-height: 0;
-}
-
-.dashboard-head-titles {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-
 .dashboard-title {
   margin: 0;
-  font-size: 15px;
-  letter-spacing: 0.04em;
+  font: inherit;
+  line-height: 1.4;
 }
-
-.dashboard-title-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-}
-
-/* The question mark beside the title: a guide, quiet until it is asked. */
-.dashboard-help-btn {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 24px;
-  height: 24px;
-  padding: 0;
-  border: 1px solid mix-text(14%);
-  border-radius: 999px;
-  background: var(--coddy-surface-muted);
-  color: var(--muted);
-  cursor: pointer;
-}
-
-.dashboard-help-btn:hover {
-  color: var(--text);
-  background: var(--coddy-surface-raised);
-  border-color: mix-text(24%);
-}
-
-.dashboard-help-btn:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
-
-.dashboard-subtitle {
-  margin: 0;
-  font-size: 11px;
-  font-weight: 400;
-  letter-spacing: 0;
-  text-transform: none;
-  color: var(--muted);
-}
-
-.dashboard-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-left: auto;
-}
-
-.dashboard-active {
-  padding: 3px 8px;
-  border-radius: 999px;
-  border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
-  background: color-mix(in srgb, var(--accent) 14%, transparent);
-  color: var(--text);
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.02em;
-  text-transform: none;
-  white-space: nowrap;
-}
-
-.dashboard-new-chat {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  white-space: nowrap;
-}
-
-/* ---------------------------------------------------------------------------
-   The body: the strip over the board. The body itself does not scroll; each
-   column list does, so the title and the strip stay put.
-   --------------------------------------------------------------------------- */
 
 .dashboard-body {
   flex: 1;
   min-width: 0;
   min-height: 0;
   overflow: hidden;
-  padding: 12px 28px 28px;
+  padding: 14px var(--coddy-panel-head-inline) 18px;
   display: flex;
   flex-direction: column;
   gap: 14px;
@@ -181,7 +75,6 @@
 .dashboard-providers-head {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: 8px;
 }
 
@@ -195,31 +88,6 @@
   color: mix-text(72%);
 }
 
-.dashboard-refresh {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 4px 10px;
-  border-radius: 999px;
-  border: 1px solid mix-text(12%);
-  background: var(--coddy-surface-muted);
-  color: var(--text);
-  font: inherit;
-  font-size: 12px;
-  cursor: pointer;
-}
-
-.dashboard-refresh:hover:not(:disabled) {
-  background: var(--coddy-surface-raised);
-}
-
-.dashboard-refresh:disabled {
-  opacity: 0.6;
-  cursor: default;
-}
-
-.dashboard-refresh:focus-visible,
-.dashboard-new-chat:focus-visible,
 .dashboard-card-hit:focus-visible,
 .dashboard-provider-open:focus-visible {
   outline: 2px solid var(--accent);
@@ -353,7 +221,7 @@
 }
 
 /* ---------------------------------------------------------------------------
-   The board: five columns, each one a status, the count in its head.
+   The board: four columns, each one a status, the count in its head.
    --------------------------------------------------------------------------- */
 
 .dashboard-columns {
@@ -361,14 +229,10 @@
   min-width: 0;
   min-height: 0;
   display: grid;
-  /* One row at every width. A column is at least 240px; when five of them do
-     not fit, the row scrolls sideways instead of stacking. */
-  grid-template-columns: repeat(5, minmax(240px, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   grid-template-rows: minmax(0, 1fr);
   gap: 12px;
-  overflow-x: auto;
-  overflow-y: hidden;
-  overscroll-behavior-x: contain;
+  overflow: hidden;
 }
 
 .dashboard-column {
@@ -469,6 +333,8 @@
    --------------------------------------------------------------------------- */
 
 .dashboard-card {
+  flex: none;
+  min-width: 0;
   position: relative;
   border: 1px solid mix-text(8%);
   border-radius: 12px;
@@ -506,6 +372,7 @@
 }
 
 .dashboard-card-title-row {
+  width: 100%;
   display: flex;
   align-items: flex-start;
   gap: 5px;
@@ -525,18 +392,15 @@
   color: var(--muted);
 }
 
-/* The rename field wears this same line box. A native input is a single line
-   of a different height, and on a phone the text-field rule would enlarge it. */
 .dashboard-card-title,
 .dashboard-card-title-input {
   font-size: 13px;
   font-weight: 550;
   line-height: 1.3;
   overflow: hidden;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow-wrap: anywhere;
+  display: block;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .dashboard-card.is-unread .dashboard-card-title,
@@ -565,6 +429,7 @@
   box-shadow: none;
   caret-color: var(--text);
   cursor: text;
+  text-overflow: clip;
 }
 
 .dashboard-card-title-input:focus,
@@ -574,8 +439,9 @@
 }
 
 .dashboard-card-meta {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
   align-items: center;
   gap: 4px 8px;
   font-size: 11px;
@@ -588,11 +454,23 @@
 }
 
 .dashboard-card-model {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-family: $coddy-mono-ui;
   color: mix-text(72%);
 }
 
-.dashboard-card-repo {
+.dashboard-card-workspace {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.dashboard-card-repo,
+.dashboard-card-branch {
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -600,7 +478,8 @@
   max-width: 100%;
 }
 
-.dashboard-card-repo-name {
+.dashboard-card-repo-name,
+.dashboard-card-branch-name {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -608,10 +487,11 @@
 }
 
 .dashboard-card-times {
+  grid-column: 1 / -1;
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  margin-left: auto;
+  margin-top: 2px;
 }
 
 .dashboard-card-time {
@@ -706,69 +586,6 @@
 }
 
 /* ---------------------------------------------------------------------------
-   The new-chat dialog: the start screen's composer in a panel.
-   --------------------------------------------------------------------------- */
-
-.dashboard-dialog-backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: 80;
-  display: flex;
-  align-items: flex-start;
-  justify-content: center;
-  padding: 8vh 16px 16px;
-  overflow: auto;
-  background: var(--coddy-overlay-scrim-bg);
-}
-
-.dashboard-dialog {
-  width: min(760px, 100%);
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 14px;
-  border: 1px solid var(--coddy-glass-panel-border);
-  border-radius: var(--coddy-glass-panel-radius);
-  background: var(--sidebar);
-  box-shadow: var(--shadow);
-}
-
-.dashboard-dialog:focus {
-  outline: none;
-}
-
-/* The composer's pickers and its context breakdown are portalled to the body
-   (the sheet variants on a phone), so they compete with the dialog's own layer
-   instead of living inside it. Opened from the dialog they must sit above it,
-   or the form covers them. */
-body:has(.dashboard-dialog) {
-  .slash-menu--portal,
-  .slash-menu--sheet,
-  .context-breakdown-menu--portal,
-  .context-breakdown-menu--sheet,
-  .goal-popover--portal,
-  .goal-popover--sheet {
-    z-index: 81;
-  }
-}
-
-.dashboard-dialog-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.dashboard-dialog-title {
-  margin: 0;
-  font-size: 14px;
-  font-weight: 700;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  color: mix-text(72%);
-}
-
-/* ---------------------------------------------------------------------------
    The selection bar: what a batch of picked cards is about to do.
    --------------------------------------------------------------------------- */
 
@@ -837,33 +654,103 @@ body:has(.dashboard-dialog) {
   background: color-mix(in srgb, #f87171 14%, transparent);
 }
 
-/* ---------------------------------------------------------------------------
-   Widths: the columns stay in one row and scroll sideways when they do not
-   fit. On a phone the dialog takes the width the screen has.
-   --------------------------------------------------------------------------- */
+@media (max-width: 959px) {
+  .dashboard-body {
+    padding: 10px;
+    gap: 10px;
+  }
+}
 
-@media (max-width: 1199px) {
-  /* Below the top bar of the stacked shell, which floats over the page. */
-  .dashboard-view {
-    z-index: 70;
-    top: var(--coddy-mobile-top-inset);
+@media (min-width: 600px) and (max-width: 959px) {
+  .dashboard-columns {
+    display: flex;
+    flex-direction: column;
+    overflow-x: hidden;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    gap: 10px;
+  }
+
+  .dashboard-column {
+    flex: none;
+    padding: 8px;
+  }
+
+  .dashboard-column-list {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    flex: none;
+    overflow: visible;
+    scrollbar-gutter: auto;
+  }
+
+  .dashboard-column-list:has(.dashboard-column-empty) {
+    display: none;
+  }
+
+  .dashboard-column:has(.dashboard-column-empty) .dashboard-column-note {
+    display: none;
   }
 }
 
 @media (max-width: 599px) {
-  .dashboard-body {
-    padding: 10px 14px 20px;
+  // Leave a sliver of the next list visible. Only the board pans sideways.
+  .dashboard-columns {
+    display: flex;
+    gap: 8px;
+    overflow-x: auto;
+    scroll-snap-type: x mandatory;
+    overscroll-behavior-x: contain;
+    scrollbar-width: thin;
+  }
+
+  .dashboard-column {
+    flex: 0 0 calc(100% - 24px);
+    scroll-snap-align: start;
+    padding: 8px;
+  }
+
+  .dashboard-column:last-child {
+    scroll-snap-align: end;
+  }
+
+  .dashboard-column-list {
+    overflow-x: hidden;
+    overflow-y: auto;
+    overscroll-behavior-x: auto;
+    scrollbar-gutter: auto;
   }
 
   .dashboard-provider {
     max-width: none;
   }
 
-  .dashboard-dialog-backdrop {
-    padding: 12px;
+  .dashboard-providers {
+    padding: 6px 8px;
+    scrollbar-gutter: auto;
   }
 
-  .dashboard-active {
-    display: none;
+  .dashboard-providers-title {
+    font-size: 11px;
+    letter-spacing: 0.02em;
+  }
+
+  .dashboard-selection {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+    padding: 8px;
+  }
+
+  .dashboard-selection-actions {
+    gap: 4px;
+    margin-left: 0;
+  }
+
+  .dashboard-selection-btn {
+    flex: 1;
+    justify-content: center;
+    height: 36px;
+    padding: 0 5px;
   }
 }

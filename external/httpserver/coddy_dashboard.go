@@ -14,6 +14,7 @@ import (
 
 	"github.com/EvilFreelancer/coddy-agent/internal/bgtask"
 	"github.com/EvilFreelancer/coddy-agent/internal/config"
+	"github.com/EvilFreelancer/coddy-agent/internal/gitws"
 	"github.com/EvilFreelancer/coddy-agent/internal/session"
 	"github.com/EvilFreelancer/coddy-agent/internal/tools/todo"
 )
@@ -102,7 +103,6 @@ func (s *Server) coddyDashboard(w http.ResponseWriter, r *http.Request) {
 		pinned bool
 	}
 	rows := make([]dashboardRow, 0, len(snap.rows))
-	repoRoots := make(map[string]string)
 	for _, row := range snap.rows {
 		dir := fs.SessionPath(row.SessionID)
 		turnActive := snap.turnActive(row.SessionID)
@@ -137,14 +137,6 @@ func (s *Server) coddyDashboard(w http.ResponseWriter, r *http.Request) {
 		}
 		if row.CWD != "" {
 			ent["cwd"] = row.CWD
-			root, seen := repoRoots[row.CWD]
-			if !seen {
-				root = sessionRepoRoot(row.CWD)
-				repoRoots[row.CWD] = root
-			}
-			if root != "" {
-				ent["repoRoot"] = root
-			}
 		}
 		if row.Model != "" {
 			ent["model"] = row.Model
@@ -225,6 +217,26 @@ func (s *Server) coddyDashboard(w http.ResponseWriter, r *http.Request) {
 		if end < len(rows) {
 			nextCursor = strconv.Itoa(end)
 			hasMore = true
+		}
+	}
+
+	type checkout struct{ root, branch string }
+	checkouts := make(map[string]checkout)
+	for _, card := range sessions {
+		cwd, _ := card["cwd"].(string)
+		if cwd == "" {
+			continue
+		}
+		info, seen := checkouts[cwd]
+		if !seen {
+			info.root, info.branch = gitws.CheckoutHead(cwd)
+			checkouts[cwd] = info
+		}
+		if info.root != "" {
+			card["repoRoot"] = info.root
+		}
+		if info.branch != "" {
+			card["gitBranch"] = info.branch
 		}
 	}
 

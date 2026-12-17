@@ -3,6 +3,7 @@
 package gitws
 
 import (
+	"os"
 	"path/filepath"
 	"syscall"
 	"testing"
@@ -29,5 +30,43 @@ func TestMainCheckoutFolderDoesNotBlockOnAFifoDotGit(t *testing.T) {
 		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("MainCheckoutFolder blocked on a FIFO .git")
+	}
+}
+
+func TestCheckoutHeadDoesNotBlockOnFifoMetadata(t *testing.T) {
+	main, linked, common, admin := checkoutFixture(t)
+	for _, tc := range []struct{ cwd, path string }{
+		{main, filepath.Join(common, "HEAD")},
+		{linked, filepath.Join(admin, "HEAD")},
+		{linked, filepath.Join(admin, "commondir")},
+		{linked, filepath.Join(admin, "gitdir")},
+		{linked, filepath.Join(linked, ".git")},
+	} {
+		t.Run(filepath.Base(tc.path), func(t *testing.T) {
+			if err := os.Rename(tc.path, tc.path+".bak"); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				if err := os.Rename(tc.path+".bak", tc.path); err != nil {
+					t.Error(err)
+				}
+			})
+			if err := syscall.Mkfifo(tc.path, 0o600); err != nil {
+				t.Skipf("mkfifo: %v", err)
+			}
+			done := make(chan string, 1)
+			go func() {
+				_, branch := CheckoutHead(tc.cwd)
+				done <- branch
+			}()
+			select {
+			case branch := <-done:
+				if branch != "" {
+					t.Fatalf("FIFO supplied branch %q", branch)
+				}
+			case <-time.After(3 * time.Second):
+				t.Fatal("CheckoutHead blocked on FIFO")
+			}
+		})
 	}
 }

@@ -109,6 +109,19 @@ afterEach(() => {
 });
 
 describe("DocsView", () => {
+  it("puts the Documentation help link next to its title", async () => {
+    render(
+      <DocsView slug="features/mentions" anchor={null} onOpen={vi.fn()} />,
+    );
+    await screen.findByText("Intro text.");
+    const heading = screen.getByRole("heading", { name: "Documentation" });
+    expect(heading.nextElementSibling).toHaveClass("panel-help");
+    expect(heading.nextElementSibling).toHaveAttribute(
+      "href",
+      "#/docs/features/built-in-docs#the-web-ui-reader",
+    );
+  });
+
   it("opens the first page of the contents when no page is named", async () => {
     const onOpen = vi.fn();
     render(<DocsView slug={null} anchor={null} onOpen={onOpen} />);

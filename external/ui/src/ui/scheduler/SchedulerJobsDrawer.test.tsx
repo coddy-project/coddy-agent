@@ -40,6 +40,18 @@ function renderDrawer(
   );
 }
 
+test("puts the Scheduler help link next to its title", () => {
+  renderDrawer(null, []);
+  const heading = screen.getByText("Scheduler", {
+    selector: ".sessions-head span",
+  });
+  expect(heading.nextElementSibling).toHaveClass("panel-help");
+  expect(heading.nextElementSibling).toHaveAttribute(
+    "href",
+    "#/docs/operate/scheduler",
+  );
+});
+
 test("selected job row has active class like History", () => {
   renderDrawer("b", [baseJob("a"), baseJob("b")]);
   expect(screen.getByTestId("scheduler-job-row-a")).not.toHaveClass("active");

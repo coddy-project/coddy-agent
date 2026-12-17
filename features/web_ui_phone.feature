@@ -33,10 +33,11 @@ Feature: The web UI on a phone
     Then the brand gives way and the top bar icons never slide over it
     And the start screen never widens the page
 
-  Scenario: The top bar keeps four controls and folds the rest behind More
-    Then a phone bar keeps History, the Scheduler, the environment and More
+  Scenario: The top bar folds Dashboard and Scheduler into More
+    Then a phone bar keeps History, the environment and More
     And a relay bar adds the swarm beside the environment
-    And the menu holds settings, extensions, docs, statistics and sign-out, sign-out last
+    And the menu lists Dashboard, Scheduler and the other available panels, with sign-out last
+    And Dashboard and Scheduler open from More and the scheduler count stays visible there
     And picking a folded item opens it and closes the menu
 
   Scenario: The phone is a tier of the layout grid

@@ -1,12 +1,6 @@
 import { expect, test } from "vitest";
 import { stylesPartial } from "../../stylesSource";
 
-// The board used to scroll as one page, so a long column carried the title,
-// the provider strip and the other columns with it. Each column now scrolls
-// its own cards. The five columns stay in one row and scroll sideways when
-// they do not fit. Renaming lays the title's own line over itself, so one
-// line and two lines keep the same height and the same wrap.
-
 const css = () => stylesPartial("screens/dashboard").replace(/\s+/g, " ");
 
 function rule(selector: string): string {
@@ -17,20 +11,14 @@ function rule(selector: string): string {
   return found?.[1] ?? "";
 }
 
-test("the board is a page of its own, and its close control follows the text colour", () => {
+test("the dashboard fills its shared dock instead of covering the chat itself", () => {
   const view = rule(".dashboard-view");
-  expect(view).toMatch(/position: absolute;/);
-  expect(view).toMatch(/inset: 0;/);
-  expect(view).toMatch(/color: var\(--text\);/);
-  // Not a window floating over the chat: no glass sheet and no chrome.
-  expect(view).not.toMatch(/coddy-glass-panel/);
-  expect(view).not.toMatch(/border-radius/);
-  expect(view).not.toMatch(/box-shadow/);
-  const close = rule(
-    ".dashboard-view .sessions-close, .dashboard-dialog .sessions-close",
+  expect(view).toMatch(/flex: 1 1 auto;/);
+  expect(view).not.toMatch(/position: absolute;/);
+  expect(rule(".dashboard-view .sessions-close")).toMatch(
+    /color: var\(--text\);/,
   );
-  expect(close).toMatch(/color: var\(--text\);/);
-  expect(close).not.toMatch(/rgba\(20, 20, 22/);
+  expect(css()).not.toMatch(/dashboard-(?:new-chat|active|dialog)/);
 });
 
 test("the board body does not scroll", () => {
@@ -51,18 +39,35 @@ test("a column scrolls its own cards inside the height the board has left", () =
   expect(columns).toMatch(/grid-template-rows: minmax\(0, 1fr\);/);
   expect(columns).toMatch(/min-height: 0;/);
   expect(columns).toMatch(/min-width: 0;/);
-  expect(columns).toMatch(/overflow-x: auto;/);
-  expect(columns).toMatch(/overflow-y: hidden;/);
-  expect(columns).toMatch(
-    /grid-template-columns: repeat\(5, minmax\(240px, 1fr\)\);/,
+  expect(columns).toContain(
+    "grid-template-columns: repeat(4, minmax(0, 1fr));",
   );
+  expect(columns).not.toContain("overflow-x: auto;");
   const list = rule(".dashboard-column-list");
   expect(list).toMatch(/overflow: auto;/);
   expect(list).toMatch(/min-height: 0;/);
   expect(rule(".dashboard-column")).toMatch(/min-height: 0;/);
-  const sheet = css();
-  expect(sheet).not.toMatch(/grid-template-columns: repeat\(2,/);
-  expect(sheet).not.toMatch(/grid-template-columns: minmax\(0, 1fr\)/);
+});
+
+test("a tablet scrolls one vertical list, not nested columns", () => {
+  const narrow = css().split(
+    "@media (min-width: 600px) and (max-width: 959px)",
+  )[1];
+  expect(narrow).toMatch(
+    /\.dashboard-columns \{[^}]*flex-direction: column;[^}]*overflow-y: auto;/,
+  );
+  expect(narrow).toMatch(/\.dashboard-column-list \{[^}]*overflow: visible;/);
+});
+
+test("long model and folder names do not push times or titles out of the card", () => {
+  expect(rule(".dashboard-card-meta")).toContain("display: grid;");
+  expect(rule(".dashboard-card-times")).toContain("grid-column: 1 / -1;");
+  for (const selector of [
+    ".dashboard-card-model",
+    ".dashboard-card-repo-name, .dashboard-card-branch-name",
+  ]) {
+    expect(rule(selector)).toContain("text-overflow: ellipsis;");
+  }
 });
 
 test("an unread card draws the quote's left bar in the theme accent", () => {
@@ -77,9 +82,9 @@ test("renaming a card reuses the title's line box", () => {
   expect(line).toMatch(/font-size: 13px;/);
   expect(line).toMatch(/font-weight: 550;/);
   expect(line).toMatch(/line-height: 1.3;/);
-  expect(line).toMatch(/display: -webkit-box;/);
-  expect(line).toMatch(/-webkit-line-clamp: 2;/);
-  expect(line).toMatch(/overflow-wrap: anywhere;/);
+  expect(line).toContain("white-space: nowrap;");
+  expect(line).toContain("text-overflow: ellipsis;");
+  expect(line).not.toContain("line-clamp");
   expect(rule(".dashboard-card-title.is-editing")).toMatch(
     /visibility: hidden;/,
   );
@@ -92,4 +97,25 @@ test("renaming a card reuses the title's line box", () => {
   expect(field).toMatch(/margin: 0;/);
   expect(field).toMatch(/box-shadow: none;/);
   expect(field).not.toMatch(/appearance:/);
+});
+
+test("the dashboard title inherits the shared panel typography", () => {
+  expect(rule(".dashboard-title")).toContain("font: inherit;");
+  expect(rule(".dashboard-title")).not.toMatch(/font-size|letter-spacing/);
+});
+
+test("the directory and branch stay together at the start of one line", () => {
+  const row = rule(".dashboard-card-workspace");
+  expect(row).toContain("display: flex;");
+  expect(row).toContain("gap: 8px;");
+  expect(row).not.toMatch(/space-between|wrap/);
+});
+
+test("phones snap to one status at a time and scroll cards inside each list", () => {
+  const phone = css().split("@media (max-width: 599px)")[1];
+  expect(phone).toMatch(
+    /\.dashboard-columns \{[^}]*overflow-x: auto;[^}]*scroll-snap-type: x mandatory;/,
+  );
+  expect(phone).toMatch(/\.dashboard-column \{[^}]*scroll-snap-align: start;/);
+  expect(phone).toMatch(/\.dashboard-column-list \{[^}]*overflow-y: auto;/);
 });
