@@ -801,12 +801,21 @@ func TestRunnerStepStateFailureKeepsReplay(t *testing.T) {
 
 type typingPlatform struct {
 	fakePlatform
-	events []bool
+	typingMu sync.Mutex
+	events   []bool
+	onTyping func(context.Context, string, bool)
 }
 
 func (p *typingPlatform) Call(ctx context.Context, op string, payload any) (json.RawMessage, error) {
 	if op == OpTyping {
-		p.events = append(p.events, payload.(map[string]any)["active"].(bool))
+		request := payload.(map[string]any)
+		active := request["active"].(bool)
+		p.typingMu.Lock()
+		p.events = append(p.events, active)
+		p.typingMu.Unlock()
+		if p.onTyping != nil {
+			p.onTyping(ctx, request["conversation"].(string), active)
+		}
 	}
 	return p.fakePlatform.Call(ctx, op, payload)
 }
@@ -829,6 +838,135 @@ func TestTypingRefreshStopsBeforeFinalOff(t *testing.T) {
 		time.Sleep(2 * time.Second)
 		if len(p.events) != 4 || !p.events[0] || !p.events[1] || !p.events[2] || p.events[3] {
 			t.Fatalf("typing events %v", p.events)
+		}
+	})
+}
+
+func TestTypingStaysActiveUntilLastDeliveryInChat(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p := &typingPlatform{}
+		firstStarted, secondStarted := make(chan struct{}), make(chan struct{})
+		finishFirst, finishSecond := make(chan struct{}), make(chan struct{})
+		releaseSecond := sync.OnceFunc(func() { close(finishSecond) })
+		defer releaseSecond()
+		r := runnerForTest(t, p, ConversationFunc(func(_ context.Context, d Delivery) (Answer, error) {
+			if d.Message.Key == "first" {
+				close(firstStarted)
+				<-finishFirst
+			} else {
+				close(secondStarted)
+				<-finishSecond
+			}
+			return Answer{}, nil
+		}), nil)
+		r.sender.features.Typing = true
+		start := func(ctx context.Context, key string) <-chan error {
+			done := make(chan error, 1)
+			go func() {
+				_, err := r.Deliver(ctx, testDelivery(key))
+				done <- err
+			}()
+			return done
+		}
+		firstCtx, cancelFirst := context.WithCancel(t.Context())
+		defer cancelFirst()
+		first := start(firstCtx, "first")
+		<-firstStarted
+		second := start(t.Context(), "second")
+		<-secondStarted
+		cancelFirst()
+		close(finishFirst)
+		if err := <-first; err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(4 * time.Second)
+		synctest.Wait()
+		if len(p.events) != 2 || !p.events[0] || !p.events[1] {
+			t.Fatalf("typing events with second delivery active = %v, want initial on and one refresh", p.events)
+		}
+		releaseSecond()
+		if err := <-second; err != nil {
+			t.Fatal(err)
+		}
+		if len(p.events) != 3 || p.events[2] {
+			t.Fatalf("typing events after both deliveries = %v, want one final off", p.events)
+		}
+	})
+}
+
+func TestTypingCancelsBlockedRefreshWithoutBlockingOtherChats(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		slow := testDelivery("slow")
+		fast := testDelivery("fast")
+		fast.Peer.UserID = "other"
+		refreshStarted := make(chan struct{})
+		refreshCancelled := make(chan error, 1)
+		finishSlow, unblockRefresh := make(chan struct{}), make(chan struct{})
+		releaseSlow := sync.OnceFunc(func() { close(finishSlow) })
+		defer releaseSlow()
+		defer close(unblockRefresh)
+		var slowOn int
+		p := &typingPlatform{onTyping: func(ctx context.Context, chat string, active bool) {
+			if chat != slow.Peer.Conversation() || !active {
+				return
+			}
+			slowOn++
+			if slowOn == 2 {
+				close(refreshStarted)
+				select {
+				case <-ctx.Done():
+					refreshCancelled <- ctx.Err()
+				case <-unblockRefresh:
+				}
+			}
+		}}
+		r := runnerForTest(t, p, ConversationFunc(func(_ context.Context, d Delivery) (Answer, error) {
+			if d.Message.Key == "slow" {
+				<-finishSlow
+			}
+			return Answer{}, nil
+		}), nil)
+		r.sender.features.Typing = true
+		start := func(d Delivery) <-chan error {
+			done := make(chan error, 1)
+			go func() {
+				_, err := r.Deliver(t.Context(), d)
+				done <- err
+			}()
+			return done
+		}
+		slowDone := start(slow)
+		<-refreshStarted
+		fastDone := start(fast)
+		synctest.Wait()
+		select {
+		case err := <-fastDone:
+			if err != nil {
+				t.Fatal(err)
+			}
+		default:
+			t.Fatal("another chat waited for the blocked typing refresh")
+		}
+		releaseSlow()
+		synctest.Wait()
+		select {
+		case err := <-refreshCancelled:
+			if !errors.Is(err, context.Canceled) {
+				t.Fatalf("refresh ended with %v, want cancellation", err)
+			}
+		default:
+			t.Fatal("blocked refresh was not cancelled when delivery finished")
+		}
+		select {
+		case err := <-slowDone:
+			if err != nil {
+				t.Fatal(err)
+			}
+		default:
+			t.Fatal("delivery did not finish after cancelling the refresh")
+		}
+		if p.events[len(p.events)-1] {
+			t.Fatalf("typing events %v, want final off", p.events)
 		}
 	})
 }

@@ -164,10 +164,16 @@ func (c *extensionMessengerConversation) commandClear(request channel.CommandReq
 
 func (c *extensionMessengerConversation) commandResume(ctx context.Context, request channel.CommandRequest) (channel.CommandResult, error) {
 	// Use the same snapshots as HandleSessionList, retaining the origin for labels.
+	cwd, promised, err := c.workspaceFor(request.Peer)
+	if err != nil {
+		return channel.CommandResult{}, err
+	}
+	if !promised {
+		cwd = ""
+	}
 	var rows []session.SessionListEntry
 	if store := c.runtime.Mgr.FileStore(); store != nil && store.Root != "" {
-		var err error
-		rows, err = store.ListSnapshots("", false)
+		rows, err = store.ListSnapshots(cwd, false)
 		if err != nil {
 			return channel.CommandResult{}, err
 		}
@@ -199,6 +205,15 @@ func (c *extensionMessengerConversation) commandResume(ctx context.Context, requ
 			return channel.CommandResult{Kind: "answer", Text: c.reply("resumed_template", "Resumed {title}. Send a message to continue it.", "{title}", messengerSessionTitle(row)), SessionID: row.SessionID}, nil
 		}
 	}
+	return c.resumeMenu(peer, rows), nil
+}
+
+func (c *extensionMessengerConversation) resumeMenu(peer channel.Peer, rows []session.SessionListEntry) channel.CommandResult {
+	text := c.reply("resume_choose_text", "Choose a session to resume")
+	if len(rows) > 100 {
+		rows = rows[:100]
+		text += "\n" + c.reply("resume_limit_text", "Showing the first 100 matches. Use /resume with an id or title to narrow the list.")
+	}
 	owners := c.sessions.Owners()
 	baseID := channel.SessionID(c.entry.ID, c.channel.ID, peer)
 	options := make([]channel.CommandOption, 0, len(rows))
@@ -217,7 +232,7 @@ func (c *extensionMessengerConversation) commandResume(ctx context.Context, requ
 		label := c.reply("resume_label_template", "[{source}] {title}", "{source}", source, "{title}", messengerSessionTitle(row))
 		options = append(options, channel.CommandOption{ID: row.SessionID, Label: label})
 	}
-	return channel.CommandResult{Kind: "options", Name: "resume", Text: c.reply("resume_choose_text", "Choose a session to resume"), Options: options}, nil
+	return channel.CommandResult{Kind: "options", Name: "resume", Text: text, Options: options}
 }
 
 func messengerSessionTitle(row session.SessionListEntry) string {
@@ -248,11 +263,7 @@ func (c *extensionMessengerConversation) commandContext(ctx context.Context, req
 	if err != nil {
 		return channel.CommandResult{}, err
 	}
-	cwd, _, err := c.workspaceFor(request.Peer)
-	if err != nil {
-		return channel.CommandResult{}, err
-	}
-	state, err := c.runtime.Mgr.EnsureHTTPSessionAs(ctx, id, cwd, "")
+	state, err := c.messengerState(ctx, request.Peer, id, "")
 	if err != nil {
 		return channel.CommandResult{}, err
 	}
@@ -303,11 +314,7 @@ func (c *extensionMessengerConversation) commandModel(ctx context.Context, reque
 	}
 	value := strings.TrimSpace(request.Message.Arguments)
 	if value != "" {
-		cwd, _, err := c.workspaceFor(request.Peer)
-		if err != nil {
-			return channel.CommandResult{}, err
-		}
-		return c.applyModel(ctx, id, cwd, value)
+		return c.applyModel(ctx, request.Peer, id, value)
 	}
 	options := make([]channel.CommandOption, 0, len(models))
 	for _, model := range models {
@@ -316,8 +323,8 @@ func (c *extensionMessengerConversation) commandModel(ctx context.Context, reque
 	return channel.CommandResult{Kind: "options", Name: "model", Text: c.reply("model_choose_text", "Choose an LLM model"), Options: options, SessionID: id}, nil
 }
 
-func (c *extensionMessengerConversation) applyModel(ctx context.Context, id, cwd, value string) (channel.CommandResult, error) {
-	if _, err := c.runtime.Mgr.EnsureHTTPSessionAs(ctx, id, cwd, ""); err != nil {
+func (c *extensionMessengerConversation) applyModel(ctx context.Context, peer channel.Peer, id, value string) (channel.CommandResult, error) {
+	if _, err := c.messengerState(ctx, peer, id, ""); err != nil {
 		return channel.CommandResult{}, err
 	}
 	if _, err := c.runtime.Mgr.HandleSessionSetConfigOption(ctx, acp.SessionSetConfigOptionParams{
@@ -423,11 +430,7 @@ func (c *extensionMessengerConversation) commandState(peer channel.Peer) (*sessi
 	if err != nil {
 		return nil, err
 	}
-	cwd, _, err := c.workspaceFor(peer)
-	if err != nil {
-		return nil, err
-	}
-	return c.runtime.Mgr.EnsureHTTPSessionAs(context.Background(), id, cwd, "")
+	return c.messengerState(context.Background(), peer, id, "")
 }
 
 func (c *extensionMessengerConversation) finishContributedCommand(ctx context.Context, request channel.CommandRequest, result contributedCommandResult, err error) (channel.CommandResult, error) {

@@ -465,7 +465,7 @@ func (s *extensionMessengerSender) SendSessionUpdate(sessionID string, update in
 		if info, err := os.Lstat(path); err != nil || !info.Mode().IsRegular() {
 			continue
 		}
-		s.files = appendMessengerFile(s.files, channel.Attachment{Kind: "image", Name: image.Name, MIME: image.MIMEType, Path: path})
+		s.files = append(s.files, channel.Attachment{Kind: "image", Name: image.Name, MIME: image.MIMEType, Path: path})
 	}
 	return nil
 }
@@ -486,41 +486,56 @@ func (s *extensionMessengerSender) artifacts(artifacts []llm.Artifact) []channel
 			}
 			_ = file.Close()
 		}
-		files = appendMessengerFile(files, channel.Attachment{Kind: kind, Name: artifact.Name, MIME: mime, Path: path})
+		files = append(files, channel.Attachment{Kind: kind, Name: artifact.Name, MIME: mime, Path: path})
 	}
-	return files
+	return uniqueMessengerFiles(files)
 }
 
-func appendMessengerFile(files []channel.Attachment, file channel.Attachment) []channel.Attachment {
-	for _, existing := range files {
-		if sameMessengerFile(existing, file) {
-			return files
+// Compact the turn in delivery order. Read content only for matching names
+// and sizes, and hash each candidate at most once even on large collisions.
+func uniqueMessengerFiles(files []channel.Attachment) []channel.Attachment {
+	if len(files) < 2 {
+		return files
+	}
+	type key struct {
+		name string
+		size int64
+	}
+	paths := make(map[string]bool, len(files))
+	groups := make(map[key][]int)
+	for i, f := range files {
+		if paths[f.Path] {
+			continue
+		}
+		paths[f.Path] = true
+		if info, err := os.Lstat(f.Path); err == nil && info.Mode().IsRegular() {
+			k := key{f.Name, info.Size()}
+			groups[k] = append(groups[k], i)
 		}
 	}
-	return append(files, file)
-}
-
-// A tool image can also be published by share_file under a different path.
-// If either copy is unreadable, leave delivery and its warning to the sender.
-func sameMessengerFile(a, b channel.Attachment) bool {
-	if a.Path == b.Path {
-		return true
+	for _, indices := range groups {
+		if len(indices) < 2 {
+			continue
+		}
+		seen := make(map[string]bool, len(indices))
+		for _, i := range indices {
+			path := files[i].Path
+			sum, err := messengerFileSHA256(path)
+			if err != nil {
+				continue
+			} // Let delivery report unreadable files.
+			if seen[string(sum)] {
+				delete(paths, path)
+			}
+			seen[string(sum)] = true
+		}
 	}
-	if a.Name != b.Name {
-		return false
+	out := files[:0]
+	for _, f := range files {
+		if paths[f.Path] {
+			out = append(out, f)
+			delete(paths, f.Path)
+		}
 	}
-	left, err := os.Lstat(a.Path)
-	if err != nil || !left.Mode().IsRegular() {
-		return false
-	}
-	right, err := os.Lstat(b.Path)
-	if err != nil || !right.Mode().IsRegular() || left.Size() != right.Size() {
-		return false
-	}
-	x, err := messengerFileSHA256(a.Path)
-	if err != nil {
-		return false
-	}
-	y, err := messengerFileSHA256(b.Path)
-	return err == nil && bytes.Equal(x, y)
+	return out
 }

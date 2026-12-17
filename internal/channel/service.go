@@ -194,6 +194,9 @@ type Runner struct {
 
 	sendMu sync.Mutex
 
+	typingMu sync.Mutex
+	typing   map[string]*chatTyping
+
 	healthMu       sync.Mutex
 	lastDeliveryAt *time.Time
 	errors         uint64
@@ -214,6 +217,12 @@ type Runner struct {
 type queuedDelivery struct {
 	delivery Delivery
 	key      string
+}
+
+type chatTyping struct {
+	active int
+	cancel context.CancelFunc
+	done   chan struct{}
 }
 
 type deliveryCall struct {
@@ -962,38 +971,82 @@ func Serve(ctx context.Context, runners []*Runner, log *slog.Logger) error {
 }
 
 func (r *Runner) deliverWithTyping(ctx context.Context, delivery Delivery) (Answer, error) {
-	if !r.sender.features.Typing {
-		return r.conversation.Deliver(ctx, delivery)
-	}
-	conversation := delivery.Peer.Conversation()
-	typingCtx, cancel := context.WithCancel(ctx)
-	refresh := func() {
-		if err := r.sender.Typing(typingCtx, conversation, true); err != nil && typingCtx.Err() == nil {
-			r.log.Debug("extension channel typing indicator failed", "channel", r.name, "err", err)
+	if r.sender.features.Typing {
+		if typing := r.startTyping(ctx, delivery.Peer.Conversation()); typing != nil {
+			defer r.stopTyping(typing)
 		}
 	}
-	refresh()
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		ticker := time.NewTicker(time.Duration(r.sender.limits.TypingIntervalMS) * time.Millisecond)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-typingCtx.Done():
-				return
-			case <-ticker.C:
-				refresh()
+	return r.conversation.Deliver(ctx, delivery)
+}
+
+func (r *Runner) startTyping(ctx context.Context, chat string) *chatTyping {
+	for ctx.Err() == nil {
+		r.typingMu.Lock()
+		typing := r.typing[chat]
+		if typing == nil {
+			// The refresh loop belongs to all active deliveries, not the first one.
+			refreshCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+			typing = &chatTyping{active: 1, cancel: cancel, done: make(chan struct{})}
+			if r.typing == nil {
+				r.typing = make(map[string]*chatTyping)
 			}
+			r.typing[chat] = typing
+			r.typingMu.Unlock()
+			r.refreshTyping(ctx, chat)
+			go r.runTyping(refreshCtx, chat, typing.done)
+			return typing
 		}
-	}()
+		if typing.active > 0 {
+			typing.active++
+			r.typingMu.Unlock()
+			return typing
+		}
+		r.typingMu.Unlock()
+		// Do not send a new on until the preceding off has finished.
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-typing.done:
+		}
+	}
+	return nil
+}
+
+func (r *Runner) stopTyping(typing *chatTyping) {
+	r.typingMu.Lock()
+	typing.active--
+	last := typing.active == 0
+	r.typingMu.Unlock()
+	if last {
+		typing.cancel()
+		<-typing.done
+	}
+}
+
+func (r *Runner) refreshTyping(ctx context.Context, chat string) {
+	if err := r.sender.Typing(ctx, chat, true); err != nil && ctx.Err() == nil {
+		r.log.Debug("extension channel typing indicator failed", "channel", r.name, "err", err)
+	}
+}
+
+func (r *Runner) runTyping(ctx context.Context, chat string, done chan struct{}) {
 	defer func() {
-		cancel()
-		// Join an in-flight refresh before switching the indicator off.
-		<-done
 		stopCtx, stop := context.WithTimeout(context.Background(), 5*time.Second)
 		defer stop()
-		_ = r.sender.Typing(stopCtx, conversation, false)
+		_ = r.sender.Typing(stopCtx, chat, false)
+		r.typingMu.Lock()
+		delete(r.typing, chat)
+		close(done)
+		r.typingMu.Unlock()
 	}()
-	return r.conversation.Deliver(ctx, delivery)
+	ticker := time.NewTicker(time.Duration(r.sender.limits.TypingIntervalMS) * time.Millisecond)
+	defer ticker.Stop()
+	for ctx.Err() == nil {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			r.refreshTyping(ctx, chat)
+		}
+	}
 }

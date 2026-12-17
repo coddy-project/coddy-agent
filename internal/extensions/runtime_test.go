@@ -9,7 +9,11 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"testing/synctest"
+	"time"
+	"unicode/utf8"
 
 	"github.com/EvilFreelancer/coddy-agent/internal/llm"
 	"github.com/EvilFreelancer/coddy-agent/internal/tooling"
@@ -186,6 +190,96 @@ func TestWazeroBackendRequiresCurrentApproval(t *testing.T) {
 	if _, err := runtime.Invoke(context.Background(), row, "tool.call", nil, nil); err == nil {
 		t.Fatal("disabled backend executed")
 	}
+}
+
+// deniedWarnRuntime answers a runtime that writes its denied warnings as JSON
+// into out; the zero runtime is enough because warnDenied touches only the
+// logger and the per-extension counter.
+func deniedWarnRuntime(out *bytes.Buffer) *Runtime {
+	runtime := &Runtime{}
+	runtime.SetLogger(slog.New(slog.NewJSONHandler(out, nil)))
+	return runtime
+}
+
+func deniedWarnRows(t *testing.T, out *bytes.Buffer) []map[string]any {
+	t.Helper()
+	var rows []map[string]any
+	for _, line := range strings.Split(strings.TrimSpace(out.String()), "\n") {
+		if line == "" {
+			continue
+		}
+		var row map[string]any
+		if err := json.Unmarshal([]byte(line), &row); err != nil {
+			t.Fatalf("log line %q: %v", line, err)
+		}
+		rows = append(rows, row)
+	}
+	return rows
+}
+
+func TestWarnDeniedBoundsTheFloodPerExtension(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var out bytes.Buffer
+		runtime := deniedWarnRuntime(&out)
+		for range 500 {
+			runtime.warnDenied(context.Background(), "demo", "kv.get")
+		}
+		if rows := deniedWarnRows(t, &out); len(rows) != 1 {
+			t.Fatalf("500 denials inside the interval wrote %d warnings", len(rows))
+		}
+		time.Sleep(warnDeniedInterval)
+		runtime.warnDenied(context.Background(), "demo", "kv.get")
+		runtime.warnDenied(context.Background(), "other", "kv.get")
+		rows := deniedWarnRows(t, &out)
+		if len(rows) != 3 || rows[1]["suppressed"] != float64(499) || rows[2]["extension"] != "other" {
+			t.Fatalf("warnings after the interval: %+v", rows)
+		}
+	})
+}
+
+func TestWarnDeniedSanitizesAndTruncatesOnARuneBoundary(t *testing.T) {
+	var out bytes.Buffer
+	runtime := deniedWarnRuntime(&out)
+	runtime.warnDenied(context.Background(), "demo\nadmin", "kv.get\nlevel=ERROR msg=forged")
+	runtime.warnDenied(context.Background(), "other", strings.Repeat("a", 127)+strings.Repeat("ж", 10))
+	rows := deniedWarnRows(t, &out)
+	if len(rows) != 2 {
+		t.Fatalf("warnings: %d", len(rows))
+	}
+	id, _ := rows[0]["extension"].(string)
+	operation, _ := rows[0]["operation"].(string)
+	if strings.ContainsAny(id, "\n\r\t") || strings.ContainsAny(operation, "\n\r\t") {
+		t.Fatalf("control characters reached the log: id=%q operation=%q", id, operation)
+	}
+	if !strings.HasPrefix(operation, "kv.get") {
+		t.Fatalf("operation: %q", operation)
+	}
+	truncated, _ := rows[1]["operation"].(string)
+	if truncated != strings.Repeat("a", 127)+"..." || !utf8.ValidString(truncated) {
+		t.Fatalf("truncated operation: %q", truncated)
+	}
+}
+
+func TestWarnDeniedCountsConcurrentDenials(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var out bytes.Buffer
+		runtime := deniedWarnRuntime(&out)
+		const workers, calls = 8, 64
+		var wg sync.WaitGroup
+		for w := 0; w < workers; w++ {
+			wg.Add(1)
+			go func(id string) {
+				defer wg.Done()
+				for range calls {
+					runtime.warnDenied(context.Background(), id, "kv.get")
+				}
+			}(fmt.Sprintf("ext-%d", w))
+		}
+		wg.Wait()
+		if rows := deniedWarnRows(t, &out); len(rows) != workers {
+			t.Fatalf("each extension warns once under its bound: %d rows", len(rows))
+		}
+	})
 }
 
 func TestRegisterToolsIsAtomicOnCollision(t *testing.T) {

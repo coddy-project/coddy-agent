@@ -184,16 +184,9 @@ func (c *extensionMessengerConversation) Deliver(ctx context.Context, delivery c
 		return channel.Answer{}, err
 	}
 	defer c.leave(sessionID)
-	cwd, promised, err := c.workspaceFor(delivery.Peer)
+	state, err := c.messengerState(ctx, delivery.Peer, sessionID, session.GatewayOrigin("extension-"+c.entry.ID))
 	if err != nil {
 		return channel.Answer{}, err
-	}
-	state, err := c.runtime.Mgr.EnsureHTTPSessionAs(ctx, sessionID, cwd, session.GatewayOrigin("extension-"+c.entry.ID))
-	if err != nil {
-		return channel.Answer{}, err
-	}
-	if promised && !session.SameWorkspacePath(state.CWD, cwd) {
-		return channel.Answer{}, fmt.Errorf("this conversation lives in %s, but the channel promises %s", state.CWD, cwd)
 	}
 	beforeMessages := state.MessageCount()
 	attachmentBlocks, imageParts, err := c.prepareAttachments(state, delivery)
@@ -235,7 +228,7 @@ func (c *extensionMessengerConversation) Stop(ctx context.Context, delivery chan
 	return err
 }
 
-func (c *extensionMessengerConversation) StopWithStatus(_ context.Context, delivery channel.Delivery) (bool, error) {
+func (c *extensionMessengerConversation) StopWithStatus(ctx context.Context, delivery channel.Delivery) (bool, error) {
 	if delivery.Channel != c.entry.ID+"/"+c.channel.ID {
 		return false, errors.New("channel.stop names another channel")
 	}
@@ -247,6 +240,11 @@ func (c *extensionMessengerConversation) StopWithStatus(_ context.Context, deliv
 		return false, err
 	}
 	state := c.runtime.Mgr.SessionByID(sessionID)
+	if state != nil {
+		if _, err := c.messengerState(ctx, delivery.Peer, sessionID, ""); err != nil {
+			return false, err
+		}
+	}
 	active := c.runtime.Mgr.SessionTurnActiveInProcess(sessionID) || state != nil && session.TurnLockHeld(state.GetPersistedSessionDir())
 	if !active {
 		return false, nil

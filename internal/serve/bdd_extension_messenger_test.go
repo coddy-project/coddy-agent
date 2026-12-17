@@ -21,6 +21,7 @@ import (
 	"github.com/EvilFreelancer/coddy-agent/internal/channel"
 	"github.com/EvilFreelancer/coddy-agent/internal/config"
 	"github.com/EvilFreelancer/coddy-agent/internal/extensions"
+	"github.com/EvilFreelancer/coddy-agent/internal/llm"
 	"github.com/EvilFreelancer/coddy-agent/internal/platform"
 	"github.com/EvilFreelancer/coddy-agent/internal/session"
 	"github.com/cucumber/godog"
@@ -43,16 +44,17 @@ func messengerGuestWASM(dir string) ([]byte, error) {
 }
 
 type messengerFeatureState struct {
-	mu         sync.Mutex
-	home       string
-	root       string
-	runtime    *Runtime
-	answer     string
-	prompt     string
-	cancel     context.CancelFunc
-	done       chan error
-	lastSend   map[string]json.RawMessage
-	sessionIDs []string
+	mu                  sync.Mutex
+	home                string
+	root                string
+	runtime             *Runtime
+	answer              string
+	prompt              string
+	cancel              context.CancelFunc
+	done                chan error
+	lastSend            map[string]json.RawMessage
+	sessionIDs          []string
+	historyConversation *extensionMessengerConversation
 }
 
 func TestExtensionMessengerV3Feature(t *testing.T) {
@@ -89,6 +91,8 @@ func TestExtensionMessengerV3Feature(t *testing.T) {
 			sc.Step(`^the conversation uses a stable extension session$`, state.stableSession)
 			sc.Step("^a messenger checks an allowed and a denied peer and requests help and start$", state.localCommands)
 			sc.Step("^no messenger session or model turn exists$", state.noSession)
+			sc.Step("^an administrator resumes a web session, reads page 0 and continues the conversation$", state.resumeHistoryContinue)
+			sc.Step("^revoking resume_all blocks its history and stops using that session$", state.revokeHistory)
 		},
 	}
 	if suite.Run() != 0 {
@@ -272,6 +276,79 @@ func (s *messengerFeatureState) noSession() error {
 	_, ids := s.conversationSnapshot()
 	if err != nil || len(entries) != 0 || len(ids) != 0 {
 		return fmt.Errorf("sessions %v, turns %v, err %v", entries, ids, err)
+	}
+	return nil
+}
+
+func (s *messengerFeatureState) resumeHistoryContinue() error {
+	ctx := context.Background()
+	s.runtime.Mgr.Cfg().Extensions.Channels = map[string]config.ExtensionChannelPolicy{"max/prod": {Admins: []string{"alice"}, ResumeAll: []string{"alice"}}}
+	entry := extensions.Entry{Manifest: extensions.Manifest{ID: "max", API: 3, Permissions: []string{"channels.serve", "channels.commands"}}}
+	manifest := extensions.ChannelManifest{ID: "prod", Driver: "messenger", Features: extensions.ChannelFeatures{Commands: true}}
+	store, err := channel.OpenBindingStore(filepath.Join(s.home, "bindings.json"))
+	if err != nil {
+		return err
+	}
+	box, err := channel.OpenOutbox(filepath.Join(s.home, "outbox.json"))
+	if err != nil {
+		return err
+	}
+	c := &extensionMessengerConversation{runtime: s.runtime, entry: entry, channel: manifest, sessions: store}
+	s.historyConversation = c
+	runner, err := channel.NewRunner(channel.RunnerOptions{Entry: entry, Channel: manifest, Platform: &messengerTestPlatform{}, Conversation: c, Outbox: box, NewService: func(extensions.Host) (channel.LongService, error) { return nil, nil }})
+	if err != nil {
+		return err
+	}
+	web, err := s.runtime.Mgr.EnsureHTTPSessionAs(ctx, "sess_web", s.root, "web")
+	if err != nil {
+		return err
+	}
+	web.AddMessage(llm.Message{Role: llm.RoleUser, Content: "earlier question"})
+	peer := channel.Peer{UserID: "alice"}
+	command := func(name, args string) (json.RawMessage, error) {
+		body, err := json.Marshal(channel.CommandRequest{Channel: "max/prod", Peer: peer, Message: channel.CommandMessage{Key: name, Name: name, Arguments: args}})
+		if err != nil {
+			return nil, err
+		}
+		return runner.ChannelHost().Call(ctx, extensions.HostRequest{Operation: "channel.command", Data: body})
+	}
+	raw, err := command("resume", "sess_web")
+	if err != nil {
+		return err
+	}
+	var resumed channel.CommandResult
+	if err = json.Unmarshal(raw, &resumed); err != nil || resumed.SessionID != "sess_web" {
+		return fmt.Errorf("resume: %s: %v", raw, err)
+	}
+	raw, err = command("history", "sess_web 0")
+	if err != nil {
+		return err
+	}
+	var result struct {
+		History map[string]json.RawMessage `json:"history"`
+	}
+	if err = json.Unmarshal(raw, &result); err != nil || string(result.History["page"]) != "0" || !strings.Contains(string(result.History["text"]), "earlier question") {
+		return fmt.Errorf("history: %s: %v", raw, err)
+	}
+	answer, err := c.Deliver(ctx, channel.Delivery{Channel: "max/prod", Peer: peer, Message: channel.IncomingMessage{Key: "continue", Text: "continue"}})
+	if err != nil || answer.SessionID != "sess_web" {
+		return fmt.Errorf("continue: %+v: %v", answer, err)
+	}
+	return nil
+}
+
+func (s *messengerFeatureState) revokeHistory() error {
+	policies := s.runtime.Mgr.Cfg().Extensions.Channels
+	p := policies["max/prod"]
+	p.ResumeAll = nil
+	policies["max/prod"] = p
+	peer := channel.Peer{UserID: "alice"}
+	if _, err := s.historyConversation.Command(context.Background(), historyRequest(peer, "sess_web 0")); err == nil {
+		return errors.New("history remained accessible")
+	}
+	id, err := s.historyConversation.sessionFor(peer)
+	if err != nil || id == "sess_web" {
+		return fmt.Errorf("session after revocation: %q: %v", id, err)
 	}
 	return nil
 }

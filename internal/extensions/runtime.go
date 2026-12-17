@@ -8,9 +8,12 @@ import (
 	"io"
 	"log/slog"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/tetratelabs/wazero"
 	"github.com/tetratelabs/wazero/api"
@@ -29,6 +32,14 @@ const wasiModule = "wasi_snapshot_preview1"
 // maxGuestLog is how much of what a guest wrote to its standard streams the
 // host keeps to say why a module died.
 const maxGuestLog = 4 << 10
+
+// warnDeniedInterval is how often denials of one extension reach the log:
+// the first warning is written at once, the denials inside the interval are
+// counted and folded into the next warning as "suppressed".
+const warnDeniedInterval = time.Second
+
+// maxDeniedOperation is how many bytes of a guest's operation a warning keeps.
+const maxDeniedOperation = 128
 
 // runnableBackend reports whether the runtime may call entry's backend: a
 // wazero module on ABI 1, on an API this Coddy speaks.
@@ -93,21 +104,68 @@ type Runtime struct {
 	mu     sync.Mutex
 	guests map[string]*guest
 	closed bool
+
+	// denied bounds the flood to one warning per warnDeniedInterval per
+	// extension and counts the suppressed ones; deniedMu guards the map.
+	deniedMu sync.Mutex
+	denied   map[string]deniedLog
+}
+
+// deniedLog is the suppression state of one extension's denial warnings.
+type deniedLog struct {
+	at         time.Time
+	suppressed uint64
 }
 
 // SetLogger routes host policy warnings to the server's log.
 func (r *Runtime) SetLogger(log *slog.Logger) { r.log.Store(log) }
 
 func (r *Runtime) warnDenied(ctx context.Context, id, operation string) {
+	now := time.Now()
+	r.deniedMu.Lock()
+	if r.denied == nil {
+		r.denied = make(map[string]deniedLog)
+	}
+	d := r.denied[id]
+	if now.Sub(d.at) < warnDeniedInterval {
+		d.suppressed++
+		r.denied[id] = d
+		r.deniedMu.Unlock()
+		return
+	}
+	suppressed := d.suppressed
+	r.denied[id] = deniedLog{at: now}
+	r.deniedMu.Unlock()
 	log := r.log.Load()
 	if log == nil {
 		log = slog.Default()
 	}
-	// The operation comes from the guest. Keep the log bounded and omit payloads.
-	if len(operation) > 128 {
-		operation = operation[:128] + "..."
+	// The operation comes from the guest; keep it bounded and omit payloads.
+	attrs := []any{"extension", deniedLogText(id), "operation", deniedLogText(operation)}
+	if suppressed > 0 {
+		attrs = append(attrs, "suppressed", suppressed)
 	}
-	log.WarnContext(ctx, "extension host operation denied", "extension", id, "operation", operation)
+	log.WarnContext(ctx, "extension host operation denied", attrs...)
+}
+
+// deniedLogText makes a guest-controlled string safe for one log attribute:
+// the bound lands on a rune boundary so no UTF-8 sequence is cut, then
+// control characters are dropped so it cannot forge a log entry. Truncating
+// first keeps the scan of a guest's payload bounded by maxDeniedOperation.
+func deniedLogText(s string) string {
+	if len(s) > maxDeniedOperation {
+		end := maxDeniedOperation
+		for end > 0 && !utf8.RuneStart(s[end]) {
+			end--
+		}
+		s = s[:end] + "..."
+	}
+	return strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return -1
+		}
+		return r
+	}, s)
 }
 
 var runtimes sync.Map

@@ -41,7 +41,13 @@ func (c *extensionMessengerConversation) sessionBusy(sessionID string) bool {
 		return true
 	}
 	state := c.runtime.Mgr.SessionByID(sessionID)
-	return state != nil && session.TurnLockHeld(state.GetPersistedSessionDir())
+	if state != nil {
+		return session.TurnLockHeld(state.GetPersistedSessionDir())
+	}
+	if store := c.runtime.Mgr.FileStore(); store != nil && store.Root != "" {
+		return session.TurnLockHeld(store.SessionPath(sessionID))
+	}
+	return false
 }
 
 // A direct-message grant never exposes the menu in a group.
@@ -98,33 +104,46 @@ func (c *extensionMessengerConversation) resumeSession(ctx context.Context, peer
 	if err != nil {
 		return err
 	}
-	if current == sessionID {
-		return nil
-	}
 	if c.sessionBusy(current) || c.sessionBusy(sessionID) {
 		return &extensions.HostCallError{Code: "busy", Message: c.reply("resume_busy_text", "Stop the active turn before resuming another session.")}
 	}
-	cwd, promised, err := c.workspaceFor(peer)
-	if err != nil {
+	if _, err := c.messengerState(ctx, peer, sessionID, ""); err != nil {
 		return err
 	}
-	var state *session.State
-	if owned {
-		state, err = c.runtime.Mgr.EnsureHTTPSessionAs(ctx, sessionID, cwd, "")
-	} else {
-		state, err = c.runtime.Mgr.LoadHTTPSession(ctx, sessionID)
-	}
-	if err != nil {
-		return err
-	}
-	if state == nil {
-		return &extensions.HostCallError{Code: "not_found", Message: c.reply("resume_empty_text", "No sessions to resume yet.")}
-	}
-	if promised && !session.SameWorkspacePath(state.GetCWD(), cwd) {
-		return &extensions.HostCallError{Code: "permission_denied", Message: c.reply("resume_workspace_template", "This conversation lives in {actual}, but the channel promises {expected}.", "{actual}", state.GetCWD(), "{expected}", cwd)}
+	if current == sessionID {
+		return nil
 	}
 	if !owned {
 		return c.sessions.Select(peer.Conversation(), sessionID)
 	}
 	return c.sessions.Bind(peer.Conversation(), sessionID)
+}
+
+// A saved selection can outlive a workspace policy or a deleted session.
+// Only the chat's own sessions may be created on demand.
+func (c *extensionMessengerConversation) messengerState(ctx context.Context, peer channel.Peer, sessionID, origin string) (*session.State, error) {
+	owned := c.ownsSession(peer, sessionID)
+	if !owned && !c.canBrowseSessions(peer) {
+		return nil, &extensions.HostCallError{Code: "permission_denied", Message: c.reply("resume_denied_text", "This session does not belong to the conversation.")}
+	}
+	cwd, promised, err := c.workspaceFor(peer)
+	if err != nil {
+		return nil, err
+	}
+	var state *session.State
+	if owned {
+		state, err = c.runtime.Mgr.EnsureHTTPSessionAs(ctx, sessionID, cwd, origin)
+	} else {
+		state, err = c.runtime.Mgr.LoadHTTPSession(ctx, sessionID)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if state == nil || state.IsSubagentRun() {
+		return nil, &extensions.HostCallError{Code: "not_found", Message: c.reply("resume_empty_text", "No sessions to resume yet.")}
+	}
+	if promised && !session.SameWorkspacePath(state.GetCWD(), cwd) {
+		return nil, &extensions.HostCallError{Code: "permission_denied", Message: c.reply("resume_workspace_template", "This conversation lives in {actual}, but the channel promises {expected}.", "{actual}", state.GetCWD(), "{expected}", cwd)}
+	}
+	return state, nil
 }

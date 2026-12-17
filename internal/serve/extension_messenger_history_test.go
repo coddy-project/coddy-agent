@@ -1,6 +1,7 @@
 package serve
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
@@ -118,5 +119,46 @@ func TestMessengerHistoryPageBounds(t *testing.T) {
 	}
 	if joined.String() != "User: "+a+"Assistant: "+b+"User: "+long {
 		t.Fatal("split lost or reordered text")
+	}
+}
+
+func TestMessengerHistoryPreviewBoundsAndPageJSON(t *testing.T) {
+	c, _, _ := commandConversationForTest(t)
+	peer := channel.Peer{UserID: "u1"}
+	state, err := c.commandState(peer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state.AddMessage(llm.Message{Role: llm.RoleUser, Content: strings.Repeat("😀", 2000)})
+	result, err := c.Command(t.Context(), historyRequest(peer, state.GetID()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.History.Lines) != 1 || len(utf16.Encode([]rune(result.History.Lines[0].Text))) > 3500 || !result.History.HasMore {
+		t.Fatalf("unbounded preview: %+v", result.History)
+	}
+	result, err = c.Command(t.Context(), historyRequest(peer, state.GetID()+" 0"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := json.Marshal(result.History)
+	if err != nil || !strings.Contains(string(data), `"page":0`) {
+		t.Fatalf("page JSON %s: %v", data, err)
+	}
+}
+
+func TestMessengerHistoryPreviewTextHasMore(t *testing.T) {
+	c, _, _ := commandConversationForTest(t)
+	peer := channel.Peer{UserID: "u1"}
+	state, err := c.commandState(peer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 3 {
+		state.AddMessage(llm.Message{Role: llm.RoleUser, Content: strings.Repeat("x", 1400)})
+	}
+	result, err := c.Command(t.Context(), historyRequest(peer, state.GetID()))
+	if err != nil || !result.History.HasMore {
+		t.Fatalf("incomplete text: %+v, %v", result.History, err)
 	}
 }

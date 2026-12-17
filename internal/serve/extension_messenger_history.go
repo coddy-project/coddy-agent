@@ -58,13 +58,16 @@ func (c *extensionMessengerConversation) commandHistory(ctx context.Context, req
 	if h.Title == "" {
 		h.Title = id
 	}
-	lines, total := messengerHistoryLines(state.GetMessages(), page < 0)
+	lines, total, truncated := messengerHistoryLines(state.GetMessages(), page < 0)
 	h.Total = total
 	if page < 0 {
 		h.Lines = lines
-		h.HasMore = total > len(lines)
+		h.HasMore = total > len(lines) || truncated
 	}
 	text, pages := c.historyPage(lines, max(0, page))
+	if page < 0 && pages > 1 {
+		h.HasMore = true
+	}
 	if page >= pages {
 		return usage()
 	}
@@ -79,9 +82,10 @@ func (c *extensionMessengerConversation) commandHistory(ctx context.Context, req
 	return channel.CommandResult{Kind: "answer", SessionID: id, History: h, Text: text}, nil
 }
 
-func messengerHistoryLines(messages []llm.Message, preview bool) ([]channel.HistoryLine, int) {
+func messengerHistoryLines(messages []llm.Message, preview bool) ([]channel.HistoryLine, int, bool) {
 	var lines []channel.HistoryLine
 	total := 0
+	truncated := false
 	for i := len(messages) - 1; i >= 0; i-- {
 		m := &messages[i]
 		if m.Role != llm.RoleUser && m.Role != llm.RoleAssistant {
@@ -99,10 +103,21 @@ func messengerHistoryLines(messages []llm.Message, preview bool) ([]channel.Hist
 		}
 		total++
 		if !preview || total <= historyTail {
+			if preview {
+				units := 0
+				for i, r := range text {
+					units += utf16.RuneLen(r)
+					if units > historyPageUnits {
+						text = text[:i]
+						truncated = true
+						break
+					}
+				}
+			}
 			lines = append(lines, channel.HistoryLine{Role: string(m.Role), At: m.CreatedAt, Text: text})
 		}
 	}
-	return lines, total
+	return lines, total, truncated
 }
 
 // Count every page but retain only the requested text. Keep a message whole

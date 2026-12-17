@@ -218,7 +218,7 @@ func TestAppendMessengerFile_KeepsOneFileFromTwoRoads(t *testing.T) {
 		{makeFile("smaller", "winter.png", "small"), 4},
 		{channel.Attachment{Path: filepath.Join(dir, "missing"), Name: "winter.png"}, 5},
 	} {
-		files = appendMessengerFile(files, tc.file)
+		files = uniqueMessengerFiles(append(files, tc.file))
 		if len(files) != tc.want || files[0].Path != first.Path {
 			t.Fatalf("after %s: %+v", tc.file.Path, files)
 		}

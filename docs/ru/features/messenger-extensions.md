@@ -75,7 +75,7 @@ extensions:
 
 `/context` показывает название сессии, модель, размер окна и расход токенов. Если названия нет, хост показывает идентификатор. `/goal` запускает ход. Для `/clear`, `/resume`, `/history`, `/model` и `/mcp` нужны права администратора. `/clear` начинает новую сессию и сохраняет историю старой. В ответ на `kind:"options"` адаптер показывает меню и передаёт идентификатор выбранного варианта в следующем вызове `channel.command`.
 
-`/history <session_id>` возвращает последние 15 сообщений пользователя и ассистента, начиная с самого нового. Например, после `/resume` передайте полученный `session_id` в `channel.command` с `name: "history"`. В ответе есть поля `history.title`, `total`, `lines` (роль, время при наличии и текст) и `has_more`. Хост скрывает вывод инструментов и рассуждения модели.
+`/history <session_id>` возвращает не более 15 последних сообщений пользователя и ассистента, начиная с самого нового. Текст каждого сообщения занимает до 3500 кодовых единиц UTF-16. Например, после `/resume` передайте полученный `session_id` в `channel.command` с `name: "history"`. В ответе есть поля `history.title`, `total`, `lines` (роль, время при наличии и текст) и `has_more`. Последнее поле также сообщает об усечении сообщения или о тексте предварительного просмотра, который не поместился в текстовый ответ `Text`. Хост скрывает вывод инструментов и рассуждения модели.
 
 Чтобы получить первую страницу, отправьте `/history <session_id> 0`. Хост вернёт `history.page`, `pages`, `text` и `has_more`. На странице помещается до 3500 кодовых единиц UTF-16. Хост делит только те сообщения, которые длиннее страницы. Чтение истории сохраняет текущую сессию. При каждом запросе хост проверяет права администратора, доступ к сессии и ограничения рабочей папки. В группе все участники видят опубликованную ботом переписку.
 
@@ -93,7 +93,7 @@ extensions:
           resume_all: ["bob"]
 ```
 
-В меню указан источник сессии. Для поиска отправьте `/resume` с идентификатором, его началом или частью названия. Хост сохраняет выбор в `channel-<channel>-sessions.json` и проверяет права при каждом обращении. Остальные участники продолжают работать со своей сессией чата. Хост отклонит переключение, если рабочая папка не совпадает с заданной для канала или группы либо в одной из сессий идёт ход. Для пользователей без прав администратора доступны вопросы и чтение в пределах рабочей папки.
+В меню указан источник сессии. Если в `workspace` или `workspaces` задана рабочая папка, в меню попадают только сессии из неё. Для поиска отправьте `/resume` с идентификатором, его началом или частью названия. Поиск охватывает весь доступный список, а меню содержит не больше 100 первых результатов. Если результатов больше, хост добавляет подсказку `resume_limit_text`. Хост сохраняет выбор в `channel-<channel>-sessions.json` и проверяет права при каждом обращении. При командах, которые открывают сохранённый выбор, и при зеркалировании ответа хост повторно проверяет актуальную настройку рабочей папки. Остальные участники продолжают работать со своей сессией чата. Хост отклонит переключение, если рабочая папка не совпадает с заданной для канала или группы либо в одной из сессий идёт ход. Для пользователей без прав администратора доступны вопросы и чтение в пределах рабочей папки.
 
 Тексты ответов задайте в `settings` канала в `manifest.json`. Например, `"context_header_template": "Контекст сессии {title}"`. Пустое значение сохраняет английский текст. По умолчанию `/start` использует текст `/help`.
 
@@ -103,7 +103,7 @@ extensions:
 | `/clear`, `/stop` | `clear_text`, `clear_busy_text`, `stop_text`, `stop_idle_text` |
 | Ошибка инструмента и запрос разрешения | `tool_failure_text`, `approval_requested_text` |
 | `/history` | `history_usage_text`, `history_unavailable_text`, `history_empty_text`, `history_user_text`, `history_assistant_text` |
-| `/resume` | `resume_choose_text`, `resume_empty_text`, `resume_busy_text`, `resume_denied_text`, `resume_missing_template` (`{query}`), `resumed_template` (`{title}`), `resume_workspace_template` (`{actual}`, `{expected}`) |
+| `/resume` | `resume_choose_text`, `resume_empty_text`, `resume_limit_text`, `resume_busy_text`, `resume_denied_text`, `resume_missing_template` (`{query}`), `resumed_template` (`{title}`), `resume_workspace_template` (`{actual}`, `{expected}`) |
 | Источник | `resume_label_template` (`{source}`, `{title}`), `resume_here_text`, `resume_web_text`, `resume_local_text` |
 | `/context` | `context_header_template` (`{title}`), `context_model_template` (`{model}`), `context_window_template` (`{tokens}`), `context_empty_text`, `context_row_template` (`{label}`, `{tokens}`), `context_total_template` (`{tokens}`) |
 | Строки | `context_conversation_text`, `context_system_prompt_text`, `context_tools_text`, `context_rules_text`, `context_skills_text`, `context_mcp_text`, `context_subagents_text` |
@@ -136,4 +136,4 @@ coddy serve stop
 
 Используйте `sdk/messenger`. Реализуйте `Serve` и `Send`. Добавьте `SendFile`, `Webhook`, `Health`, `Edit`, `Typing`, `Ask` или `Measure` только если платформа их поддерживает. Для карточек включите в манифесте `features.cards: true` вместе с `permissions_surface: true` или `questions_surface: true`. SDK считает обычные ошибки адаптера постоянными, если `Failure` не содержит `Transient: true`; ошибку хоста `network_error` SDK считает временной. В SDK нет эндпоинтов платформ. Новый адаптер не требует изменений ядра. Поместите его рядом с манифестом v3 и соберите той же командой, что и примеры. Контракты пакетов и тесты в отдельном репозитории [`messenger-extensions`](https://github.com/coddy-project/coddy-extentions/tree/main/messenger-extensions) показывают опрос, подписанные обратные вызовы, обновление токена, загрузку в формате multipart, передачу файлов в JSON, идемпотентность и скачивание файлов.
 
-<!-- docsgen:source sha256=9ab31fe29bd1cbd9 -->
+<!-- docsgen:source sha256=a56e9dc9573fc4cc -->

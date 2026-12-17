@@ -35,7 +35,7 @@ func OpenBindingStore(path string) (*BindingStore, error) {
 		return store, nil
 	}
 	var sessions map[string]string
-	if err := json.Unmarshal(data, &sessions); err == nil {
+	if err := json.Unmarshal(data, &sessions); err == nil && sessions != nil {
 		store.sessions = sessions
 		return store, nil
 	}

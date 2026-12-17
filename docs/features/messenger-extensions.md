@@ -120,7 +120,7 @@ Enable `features.commands` and grant `channels.commands` to use `channel.command
 
 `/context` shows the session title, model, context window and token usage. The session id stands in for a missing title. `/goal` starts a turn. Only administrators can use `/clear`, `/resume`, `/history`, `/model` and `/mcp`. `/clear` starts a new session and keeps the old history. For `kind:"options"`, display the menu and send the selected id in the next `channel.command` call.
 
-`/history <session_id>` returns the last 15 user and assistant messages, newest first. For example, after `/resume`, pass its `session_id` to `channel.command` with `name: "history"`. The response includes `history.title`, `total`, `lines` (role, timestamp when available and text) and `has_more`. Tool output and reasoning stay private.
+`/history <session_id>` returns up to the last 15 user and assistant messages, newest first, with each message capped at 3,500 UTF-16 units. For example, after `/resume`, pass its `session_id` to `channel.command` with `name: "history"`. The response includes `history.title`, `total`, `lines` (role, timestamp when available and text) and `has_more`. The last field also reports a truncated message or additional preview text omitted from the plain-text `Text` fallback. Tool output and reasoning stay private.
 
 Use `/history <session_id> 0` for the first page. The host returns `history.page`, `pages`, `text` and `has_more`. Each page holds up to 3,500 UTF-16 units. Only messages longer than a page are split. Reading leaves the current session unchanged. The host checks administrator rights, session access and workspace restrictions on every request. Everyone in a group can read any history the bot posts there.
 
@@ -138,7 +138,7 @@ extensions:
           resume_all: ["bob"]
 ```
 
-The menu labels each session by source. Search with `/resume` followed by an id, id prefix or part of a title. The host saves the selection in `channel-<channel>-sessions.json` and checks access on each use. Other participants continue in the chat's own session. A workspace mismatch or an active turn in either session prevents switching. Admitted non-administrators can ask questions and read within the workspace.
+The menu labels each session by source. When `workspace` or `workspaces` promises a directory, the menu includes only sessions in that directory. Search with `/resume` followed by an id, id prefix or part of a title. The host searches the full accessible list before showing at most 100 options. If more options remain, `resume_limit_text` tells the user how to narrow the search. The host saves the selection in `channel-<channel>-sessions.json` and checks access on each use. The host rechecks the current workspace promise whenever a command opens a saved selection or mirrors an answer. Other participants continue in the chat's own session. A workspace mismatch or an active turn in either session prevents switching. Admitted non-administrators can ask questions and read within the workspace.
 
 Set reply text in the channel's `settings` in `manifest.json`. For example, `"context_header_template": "Context for {title}"`. Blank values keep the English defaults. `/start` defaults to the `/help` text.
 
@@ -148,7 +148,7 @@ Set reply text in the channel's `settings` in `manifest.json`. For example, `"co
 | `/clear`, `/stop` | `clear_text`, `clear_busy_text`, `stop_text`, `stop_idle_text` |
 | Tool failure and approval notices | `tool_failure_text`, `approval_requested_text` |
 | `/history` | `history_usage_text`, `history_unavailable_text`, `history_empty_text`, `history_user_text`, `history_assistant_text` |
-| `/resume` | `resume_choose_text`, `resume_empty_text`, `resume_busy_text`, `resume_denied_text`, `resume_missing_template` (`{query}`), `resumed_template` (`{title}`), `resume_workspace_template` (`{actual}`, `{expected}`) |
+| `/resume` | `resume_choose_text`, `resume_empty_text`, `resume_limit_text`, `resume_busy_text`, `resume_denied_text`, `resume_missing_template` (`{query}`), `resumed_template` (`{title}`), `resume_workspace_template` (`{actual}`, `{expected}`) |
 | Source | `resume_label_template` (`{source}`, `{title}`), `resume_here_text`, `resume_web_text`, `resume_local_text` |
 | `/context` | `context_header_template` (`{title}`), `context_model_template` (`{model}`), `context_window_template` (`{tokens}`), `context_empty_text`, `context_row_template` (`{label}`, `{tokens}`), `context_total_template` (`{tokens}`) |
 | Rows | `context_conversation_text`, `context_system_prompt_text`, `context_tools_text`, `context_rules_text`, `context_skills_text`, `context_mcp_text`, `context_subagents_text` |

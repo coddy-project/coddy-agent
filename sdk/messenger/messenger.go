@@ -203,7 +203,7 @@ type HistoryPage struct {
 	Title   string        `json:"title,omitempty"`
 	Total   int           `json:"total"`
 	Lines   []HistoryLine `json:"lines,omitempty"`
-	Page    int           `json:"page,omitempty"`
+	Page    int           `json:"page"`
 	Pages   int           `json:"pages,omitempty"`
 	Text    string        `json:"text,omitempty"`
 	HasMore bool          `json:"has_more,omitempty"`

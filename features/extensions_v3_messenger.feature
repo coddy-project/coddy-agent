@@ -14,3 +14,8 @@ Feature: API 3 messenger extension channel
     Given a session manager whose agent answers "unexpected"
     When a messenger checks an allowed and a denied peer and requests help and start
     Then no messenger session or model turn exists
+
+  Scenario: An administrator resumes and reads a session before access is revoked
+    Given a session manager whose agent answers "continued"
+    When an administrator resumes a web session, reads page 0 and continues the conversation
+    Then revoking resume_all blocks its history and stops using that session
