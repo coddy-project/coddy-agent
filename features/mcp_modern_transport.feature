@@ -16,3 +16,9 @@ Feature: Modern MCP transport
     Given a strict modern MCP server over stdio
     When Coddy connects and calls its advertised tool
     Then the modern server returns the tool result
+
+  Scenario: Keep usable tools when another name would invalidate the model request
+    Given an MCP server offering issue.get and 2nd_lookup-v1
+    When Coddy loads the tool catalog
+    Then only 2nd_lookup-v1 is listed and callable
+    And a warning identifies the server, the skipped tool and the name rule
