@@ -63,6 +63,14 @@ coddy -v
 man-страница и автодополнения оболочки подключаются за вас, а `coddy update` знает, что спорить с
 вашим пакетным менеджером не нужно.
 
+В [репозитории пакетов Coddy](https://repo.coddy.dev/) доступны 10 последних стабильных версий для
+**amd64** и **arm64**. Пакеты RPM и индексы APT и DNF подписаны. Следуйте инструкции по подключению
+на странице репозитория. Прежде чем доверять ключу подписи, убедитесь, что его отпечаток совпадает с
+**`615DC82EB0F9199D2D5F3648AD063F6A44F984FA`**. После подключения репозитория установите Coddy командой
+**`sudo apt install coddy`** или **`sudo dnf install coddy`**.
+
+Пакет релиза можно установить и вручную.
+
 **Debian, Ubuntu и производные дистрибутивы**
 
 ```bash
@@ -85,10 +93,13 @@ sudo dnf install ./coddy_1.0.10_linux_amd64.rpm
 sha256sum -c --ignore-missing SHA256SUMS
 ```
 
-Пакеты предлагают **`tmux`**, но не устанавливают его. Coddy работает и без него, а консоль Coddy
-хорошо работает внутри tmux, потому что сессия там переживает закрытый терминал или оборванное
-SSH-соединение. **`apt`** показывает его в списке *Suggested packages*; поставьте его командой
-**`sudo apt-get install tmux`** или **`sudo dnf install tmux`**.
+Пакеты DEB и RPM требуют только **`ca-certificates`** для доверенных корневых сертификатов HTTPS,
+рекомендуют **`git`** и **`ripgrep`** и предлагают **`tmux`** и **`chromium`**. **`tar`** пакетам
+не нужен. Coddy работает без tmux; внутри него консольная сессия переживает закрытие терминала или
+обрыв SSH-соединения.
+
+Чтобы установить пакет без рекомендуемых зависимостей, добавьте **`--no-install-recommends`** к
+команде **`apt-get install`** или **`--setopt=install_weak_deps=False`** к команде **`dnf install`**.
 
 ### Что устанавливает пакет
 
@@ -149,9 +160,7 @@ rm -rf ~/.coddy ~/Coddy      # only if you also want the sessions, config and wo
 сервис остаётся включённым, а удаление печатает команды, которые его убирают
 ([Удаление сервиса](../operate/serve.md#удаление-сервиса)).
 
-Репозитория apt или dnf, на который можно подписаться, нет. Пакеты - это файлы релиза, поэтому
-новая версия появляется, когда вы ставите более новый файл или запускаете **`sudo coddy update`**, а
-фоновый **`apt upgrade`** её не принесёт.
+После подключения репозитория пакетный менеджер сможет устанавливать новые релизы Coddy при обновлении.
 
 ### Самостоятельная сборка пакетов
 
@@ -333,4 +342,86 @@ coddy update -y
 
 См. [build.md](../contributing/build.md) и раздел README **Other installation methods**.
 
-<!-- docsgen:source sha256=a21e890a3ef6a996 -->
+<!-- docsgen:source sha256=ce346bfdf6885a07 -->
+
+<!-- docsgen:source sha256=87761449bf006950 -->
+
+<!-- docsgen:source sha256=93a02681d34fe400 -->
+
+<!-- docsgen:source sha256=ac92d1b091b25afc -->
+
+<!-- docsgen:source sha256=ffaeb40f52b02263 -->
+
+<!-- docsgen:source sha256=b568efac8719b597 -->
+
+<!-- docsgen:source sha256=340aec3cc8dac4fc -->
+
+<!-- docsgen:source sha256=6c3d1c2f5647a1ae -->
+
+<!-- docsgen:source sha256=1be07ba24af6b911 -->
+
+<!-- docsgen:source sha256=be1c8efad4f76236 -->
+
+<!-- docsgen:source sha256=5cb6815968978394 -->
+
+<!-- docsgen:source sha256=3474e570cc2bad03 -->
+
+<!-- docsgen:source sha256=76a21ffb7886876a -->
+
+<!-- docsgen:source sha256=2d5571f3f9e27ca0 -->
+
+<!-- docsgen:source sha256=25f39ba8815a5da8 -->
+
+<!-- docsgen:source sha256=cb3e398440ed6920 -->
+
+<!-- docsgen:source sha256=862081ea0f10f89d -->
+
+<!-- docsgen:source sha256=02d590ecd8299c21 -->
+
+<!-- docsgen:source sha256=4722486717c932d7 -->
+
+<!-- docsgen:source sha256=9908787c63592f37 -->
+
+<!-- docsgen:source sha256=94f4640b533f7feb -->
+
+<!-- docsgen:source sha256=ffccdb453a1bb7ce -->
+
+<!-- docsgen:source sha256=9bcaf48b36ea393c -->
+
+<!-- docsgen:source sha256=f7c4bea6eea60ee4 -->
+
+<!-- docsgen:source sha256=9e43aa98fdef939e -->
+
+<!-- docsgen:source sha256=75f4826102ddd2ac -->
+
+<!-- docsgen:source sha256=bc38fc87444ed637 -->
+
+<!-- docsgen:source sha256=55a98876a999011f -->
+
+<!-- docsgen:source sha256=31aaca1324429f06 -->
+
+<!-- docsgen:source sha256=f382dbd29a59d773 -->
+
+<!-- docsgen:source sha256=fffd83f40cf767c1 -->
+
+<!-- docsgen:source sha256=3474e570cc2bad03 -->
+
+<!-- docsgen:source sha256=a779ae8910d6929e -->
+
+<!-- docsgen:source sha256=31f83b094b869ce1 -->
+
+<!-- docsgen:source sha256=7b692302539bec18 -->
+
+<!-- docsgen:source sha256=5617edd1b16ce20e -->
+
+<!-- docsgen:source sha256=c5a9dda111abc480 -->
+
+<!-- docsgen:source sha256=30901785675b47ea -->
+
+<!-- docsgen:source sha256=df2e98f2a2a7cd75 -->
+
+<!-- docsgen:source sha256=e04c3d0fca28f452 -->
+
+<!-- docsgen:source sha256=c7e396a194b2ee4c -->
+
+<!-- docsgen:source sha256=005b62665742eccd -->

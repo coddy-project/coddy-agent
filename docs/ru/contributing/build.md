@@ -79,7 +79,7 @@ make rpm PKG_TAGS="http cli"      # lean binary, no npm step
 
 Пользовательский unit устанавливается, но не включается, и сообщение после установки об этом говорит; каждый пользователь, которому нужен сервис, запускает **`coddy serve install`**. Системный сервис, системная учётная запись и файлы в **`/etc`** не создаются, потому что каждый пользователь хранит состояние в **`~/.coddy`**. Unit не пишется вручную. Его генерирует **`serve.PackagedUnitFile()`** (**`internal/serve/systemd.go`**), та же функция, которая записывает unit при установке скриптом, и **`TestPackagedUnitIsTheRenderedOne`** падает, пока **`packaging/systemd/coddy.service`** не совпадёт с ней байт в байт. Затем задание CI **Distribution packages** проверяет, что оба формата пакетов содержат этот файл и maintainer-скрипты.
 
-Пакеты предлагают **`tmux`** (suggests) и ничего не требуют. Coddy работает без него, а его консоль хорошо работает внутри tmux, где сессия переживает закрытый терминал или оборванное SSH-соединение. Предложенный пакет только называется и никогда не устанавливается - **`apt`** и **`zypper`** показывают его при установке, **`dnf`** хранит его в метаданных (**`rpm -q --suggests`**), - так что выбор остаётся за пользователем. Задание CI **Distribution packages** проверяет, что deb и rpm предлагают его и ни один из них его не требует и не рекомендует.
+Пакеты DEB и RPM требуют только **`ca-certificates`** для доверенных корневых сертификатов HTTPS, рекомендуют **`git`** и **`ripgrep`** и предлагают **`tmux`** и **`chromium`**. **`tar`** пакетам не нужен. Coddy работает без tmux; внутри него консольная сессия переживает закрытие терминала или обрыв SSH-соединения. Задание CI **Distribution packages** проверяет все три группы зависимостей в готовых пакетах.
 
 Строки версий приводит к виду, подходящему обоим форматам, **`scripts/package-version.sh`** - rpm запрещает **`-`** в версии, а dpkg считает последний дефис началом ревизии Debian, поэтому **`1.0.8-5-gb6b7d31-dirty`** упаковывается как **`1.0.8+5.gb6b7d31.dirty`**, что принимают оба формата и оба сортируют после **`1.0.8`**.
 
@@ -381,4 +381,104 @@ go install github.com/EvilFreelancer/coddy-agent/cmd/coddy@latest
 
 Так компилируется то, что модуль собирает по умолчанию, **без** ваших локальных **`TAGS`**. Чтобы получить известный набор возможностей (HTTP, веб-интерфейс, планировщик, память, консоль, шлюз мессенджеров), клонируйте репозиторий и используйте **`make build TAGS="http ui scheduler memory cli gateway swarm metrics browser desktop"`** (или **`go build -tags=...`**, как выше).
 
-<!-- docsgen:source sha256=8f12fe181a899146 -->
+<!-- docsgen:source sha256=687c096353b678b4 -->
+
+<!-- docsgen:source sha256=37ccd508c511c3ca -->
+
+<!-- docsgen:source sha256=7fb04183f9f47ff3 -->
+
+<!-- docsgen:source sha256=00fc680573fa2664 -->
+
+<!-- docsgen:source sha256=a249f5489492581f -->
+
+<!-- docsgen:source sha256=c7b8baffb7d39b77 -->
+
+<!-- docsgen:source sha256=2109e031f784cfe7 -->
+
+<!-- docsgen:source sha256=6fcd137e3633f235 -->
+
+<!-- docsgen:source sha256=16fbe546901a25f9 -->
+
+<!-- docsgen:source sha256=37e7450392c1d29f -->
+
+<!-- docsgen:source sha256=ae11f17f4132b660 -->
+
+<!-- docsgen:source sha256=68a85b615f57d383 -->
+
+<!-- docsgen:source sha256=c5ca0f78b80ecaf1 -->
+
+<!-- docsgen:source sha256=73f6b802a9e84d81 -->
+
+<!-- docsgen:source sha256=991b6ff0fdcbcc8f -->
+
+<!-- docsgen:source sha256=d7ce75c04ca293eb -->
+
+<!-- docsgen:source sha256=141a3d6b0b8df6a6 -->
+
+<!-- docsgen:source sha256=17bee40ac3b1c1d9 -->
+
+<!-- docsgen:source sha256=b89fc47d10aa046a -->
+
+<!-- docsgen:source sha256=2a83dc0715dc3834 -->
+
+<!-- docsgen:source sha256=fea71a8290cbd36d -->
+
+<!-- docsgen:source sha256=6773ef31a02356bd -->
+
+<!-- docsgen:source sha256=ee74861cc151efa4 -->
+
+<!-- docsgen:source sha256=bdf1d74fa3a56da3 -->
+
+<!-- docsgen:source sha256=04b6b263d46d10c3 -->
+
+<!-- docsgen:source sha256=4d6a951664c5e887 -->
+
+<!-- docsgen:source sha256=9797967256c0613a -->
+
+<!-- docsgen:source sha256=925eea9d22db0c2c -->
+
+<!-- docsgen:source sha256=062b7d63b863c24b -->
+
+<!-- docsgen:source sha256=42236fa979f30826 -->
+
+<!-- docsgen:source sha256=ed8a53b83113b931 -->
+
+<!-- docsgen:source sha256=2092f72cee27fdfb -->
+
+<!-- docsgen:source sha256=7cfc1a97ed13389b -->
+
+<!-- docsgen:source sha256=8ebd03b84cd3aea9 -->
+
+<!-- docsgen:source sha256=b9ccddb29d99ce01 -->
+
+<!-- docsgen:source sha256=72569e43f5ce929b -->
+
+<!-- docsgen:source sha256=21cd5dab286e6e8d -->
+
+<!-- docsgen:source sha256=e101f7dd66f6ee8d -->
+
+<!-- docsgen:source sha256=ace2f03e88601abb -->
+
+<!-- docsgen:source sha256=cab1955e6038cf03 -->
+
+<!-- docsgen:source sha256=a65a9fe331f24238 -->
+
+<!-- docsgen:source sha256=d04fdb8c6062bf98 -->
+
+<!-- docsgen:source sha256=6cf5fcf7a191e3b0 -->
+
+<!-- docsgen:source sha256=fd0560c433138bc5 -->
+
+<!-- docsgen:source sha256=90f3ffc862f65d90 -->
+
+<!-- docsgen:source sha256=74b1ba5277c58ecf -->
+
+<!-- docsgen:source sha256=0e5111d08a68b6aa -->
+
+<!-- docsgen:source sha256=b87802ac922769c4 -->
+
+<!-- docsgen:source sha256=92f4673bc76ca151 -->
+
+<!-- docsgen:source sha256=001bfc9e6ae20e87 -->
+
+<!-- docsgen:source sha256=5ba45e3f8b3e8416 -->
