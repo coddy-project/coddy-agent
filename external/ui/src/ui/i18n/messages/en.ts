@@ -388,7 +388,6 @@ export const messagesEn: Record<string, string> = {
   "dashboard.help.open": "How the dashboard works",
   "dashboard.providers.title": "Provider limits",
   "dashboard.providers.refresh": "Refresh provider limits",
-  "dashboard.providers.empty": "Limits are not loaded.",
   "dashboard.providers.loading": "Reading limits",
   "dashboard.providers.error": "The limits could not be read",
   "dashboard.providers.window": "{provider}, {window}",

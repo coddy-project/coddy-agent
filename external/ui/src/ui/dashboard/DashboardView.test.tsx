@@ -237,7 +237,11 @@ describe("columns", () => {
     );
     expect(changed.textContent).toMatch(/ago|yesterday/);
     expect(document.title).toBe("2/1/1/1");
-    expect(screen.getByTestId("dashboard-column-idle")).toHaveTextContent(
+    const idleHeader = screen
+      .getByTestId("dashboard-column-idle")
+      .querySelector("h3");
+    expect(idleHeader?.querySelector(".dashboard-column-note")).toHaveAttribute(
+      "title",
       "Last 24 h",
     );
   });

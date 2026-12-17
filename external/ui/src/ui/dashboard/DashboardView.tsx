@@ -66,7 +66,7 @@ export default function DashboardView({
   /** Pins that session to the top of its column, or unpins it. */
   onPinSession?: (id: string, pinned: boolean) => void | Promise<void>;
 }) {
-  const { t, tp } = useT();
+  const { t, tp, locale } = useT();
   const confirm = useConfirm();
   const [answer, setAnswer] = useState<DashboardAnswer | null>(null);
   const [error, setError] = useState("");
@@ -680,6 +680,20 @@ export default function DashboardView({
                       <span className={`dashboard-status is-${status}`}>
                         {label}
                       </span>
+                      {status === "idle" && answer.idleWindowHours ? (
+                        <span
+                          className="dashboard-column-note"
+                          title={t("dashboard.column.idleWindow", {
+                            hours: answer.idleWindowHours,
+                          })}
+                        >
+                          {new Intl.NumberFormat(locale, {
+                            style: "unit",
+                            unit: "hour",
+                            unitDisplay: "narrow",
+                          }).format(answer.idleWindowHours)}
+                        </span>
+                      ) : null}
                       <span
                         className="dashboard-column-count"
                         aria-hidden
@@ -688,13 +702,6 @@ export default function DashboardView({
                         {rows.length}
                       </span>
                     </h3>
-                    {status === "idle" && answer.idleWindowHours ? (
-                      <p className="dashboard-column-note">
-                        {t("dashboard.column.idleWindow", {
-                          hours: answer.idleWindowHours,
-                        })}
-                      </p>
-                    ) : null}
                     <div className="dashboard-column-list">
                       {rows.map((session) => (
                         <SessionCard

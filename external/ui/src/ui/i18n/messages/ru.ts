@@ -393,7 +393,6 @@ export const messagesRu: Record<string, string> = {
   "dashboard.help.open": "Как устроен дашборд",
   "dashboard.providers.title": "Лимиты провайдеров",
   "dashboard.providers.refresh": "Обновить лимиты провайдеров",
-  "dashboard.providers.empty": "Лимиты не загружены.",
   "dashboard.providers.loading": "Читаю лимиты",
   "dashboard.providers.error": "Не удалось прочитать лимиты",
   "dashboard.providers.window": "{provider}, {window}",

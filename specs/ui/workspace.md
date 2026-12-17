@@ -42,7 +42,7 @@ The browser tab shows **chat title · project**. On **`#/dashboard`** it shows t
 - A card opens its chat. Its single-line title truncates with an ellipsis and exposes the full text on hover. Keep the working directory and optional Git branch together on one left-aligned line. Show model, work time, last change, open checklist progress and the chat header's task counts below. The context menu supports rename (Enter saves, Escape or blur cancels), pin, archive, delete and Stop only for an active turn. Removing the underlying session leaves the board open.
 - Ctrl/Cmd+click toggles a card. Shift+click selects a range in display order. Escape clears a selection before it closes the board. Archive and Delete confirm once per batch. Refused changes leave the affected cards selected.
 - Desktop columns scroll individually. From 600 to 959px one vertical scroll area holds the groups, with two cards per row. Below 600px the board snaps horizontally between statuses and cards scroll vertically inside each column. Below 1200px Dashboard and Scheduler lead the More menu.
-- Poll the current server every 10 seconds while visible. Only the provider strip's Refresh button requests provider usage.
+- Poll the current server every 10 seconds while visible. Provider limits start collapsed. The first expansion and the separate refresh control request usage. Reopening the strip keeps the last snapshot. The chevron precedes the label as in Advanced settings. Scroll provider cards horizontally when they do not fit.
 
 ### Background tasks panel
 

@@ -3,10 +3,14 @@
 Open **Dashboard** in the sidebar or go to `#/dashboard`. The window over
 your chat shows which conversations need your attention and which tasks are
 still running. The list refreshes every 10 seconds while the tab is visible.
-Click the refresh icon next to **Provider limits** to check the limits.
 
 ![The session dashboard with four columns](../assets/dashboard/dashboard-board-dark-1280.png)
 *Chats on the current server grouped by status.*
+
+**Provider limits** is collapsed by default. Open it to load quotas. Click the refresh icon next to the heading to fetch them again. If the cards do not fit, scroll sideways to see the other providers.
+
+![Provider limits on the dashboard](../assets/dashboard/dashboard-limits-dark-1280.png)
+*Each bar shows the share of the quota used for that period.*
 
 ## The columns
 

@@ -52,40 +52,50 @@
 }
 
 /* ---------------------------------------------------------------------------
-   The provider strip: read only by its button, so nothing moves on its own.
+   Provider limits: the first expansion loads the strip.
    --------------------------------------------------------------------------- */
 
 .dashboard-providers {
-  flex-shrink: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 10px 12px;
-  /* Many quota windows must not squeeze the session columns away: the strip
-     keeps its own bounded height and scrolls its data instead. */
-  max-height: clamp(96px, 28vh, 240px);
+  flex: none;
+  min-width: 0;
+  max-height: clamp(96px, 32vh, 240px);
   overflow-y: auto;
   overscroll-behavior: contain;
-  scrollbar-gutter: stable;
-  border: 1px solid mix-text(8%);
+  border: 1px solid transparent;
   border-radius: var(--radius);
-  background: var(--coddy-surface-subtle);
+  padding: 0 10px;
+}
+
+.dashboard-providers.is-open {
+  background: var(--coddy-surface-fieldset);
+  border-color: var(--coddy-glass-panel-border);
+  padding-bottom: 10px;
 }
 
 .dashboard-providers-head {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 8px;
+  min-height: 32px;
 }
 
 .dashboard-providers-title {
   margin: 0;
   font: inherit;
-  font-size: 12px;
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: mix-text(72%);
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
+// The title toggles the whole row except the separate refresh control.
+.dashboard-providers-title button::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+
+.dashboard-providers-head .settings-legend-action {
+  position: relative;
 }
 
 .dashboard-card-hit:focus-visible,
@@ -106,20 +116,23 @@
 
 .dashboard-provider-list {
   display: flex;
-  flex-wrap: wrap;
   gap: 8px;
   margin: 0;
   padding: 0;
   list-style: none;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scroll-snap-type: x proximity;
+  scrollbar-width: thin;
 }
 
 .dashboard-provider {
   display: flex;
   flex-direction: column;
   gap: 5px;
-  flex: 1 1 170px;
-  max-width: 280px;
-  min-width: 140px;
+  flex: 1 0 min(240px, 100%);
+  min-width: 0;
+  scroll-snap-align: start;
   padding: 8px 10px;
   border: 1px solid mix-text(7%);
   border-radius: 10px;
@@ -178,12 +191,11 @@
   background: var(--coddy-danger);
 }
 
-/* One line a window: its label, the percent, the meter and the numbers. A
-   provider reports as many as it has, so the card grows downwards. */
+/* Put the amount and percentage above each meter. */
 .dashboard-provider-windows {
   display: flex;
   flex-direction: column;
-  gap: 7px;
+  gap: 5px;
   margin: 0;
   padding: 0;
   list-style: none;
@@ -214,6 +226,7 @@
 }
 
 .dashboard-provider-numbers {
+  margin-left: auto;
   font-size: 10.5px;
   color: var(--muted);
   font-variant-numeric: tabular-nums;
@@ -260,6 +273,7 @@
 }
 
 .dashboard-column-count {
+  margin-left: auto;
   min-width: 20px;
   padding: 1px 6px;
   border-radius: 999px;
@@ -270,9 +284,9 @@
 }
 
 .dashboard-column-note {
-  flex-shrink: 0;
-  margin: -4px 0 0;
   font-size: 11px;
+  font-weight: 400;
+  white-space: nowrap;
   color: var(--muted);
 }
 
@@ -357,7 +371,7 @@
   flex-direction: column;
   gap: 6px;
   width: 100%;
-  padding: 10px;
+  padding: 12px;
   border: 0;
   border-radius: inherit;
   background: none;
@@ -365,6 +379,11 @@
   font: inherit;
   text-align: left;
   cursor: pointer;
+}
+
+// The unread accent is 2px wider than the normal border.
+.dashboard-card.is-unread .dashboard-card-hit {
+  padding-left: 10px;
 }
 
 .dashboard-card-hit:hover {
@@ -443,7 +462,8 @@
   grid-template-columns: minmax(0, 1fr);
   min-width: 0;
   align-items: center;
-  gap: 4px 8px;
+  row-gap: 6px;
+  line-height: 1.3;
   font-size: 11px;
   color: var(--muted);
 }
@@ -498,7 +518,6 @@
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  margin-top: 2px;
 }
 
 .dashboard-card-time,
@@ -742,18 +761,16 @@
     scrollbar-gutter: auto;
   }
 
-  .dashboard-provider {
-    max-width: none;
+  .dashboard-provider:not(:only-child) {
+    flex: 0 0 calc(100% - 24px);
   }
 
-  .dashboard-providers {
-    padding: 6px 8px;
-    scrollbar-gutter: auto;
+  .dashboard-provider-list {
+    scroll-snap-type: x mandatory;
   }
 
-  .dashboard-providers-title {
-    font-size: 11px;
-    letter-spacing: 0.02em;
+  .dashboard-provider:last-child {
+    scroll-snap-align: end;
   }
 
   .dashboard-selection {

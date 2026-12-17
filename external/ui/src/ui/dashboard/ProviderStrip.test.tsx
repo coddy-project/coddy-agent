@@ -49,7 +49,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-test("reads nothing until the refresh button is pressed, then reads once", async () => {
+test("refresh also opens a folded strip and reads just once", async () => {
   const fetchMock = vi.fn(async (_input?: RequestInfo | URL) =>
     json(providers),
   );
@@ -64,7 +64,7 @@ test("reads nothing until the refresh button is pressed, then reads once", async
   expect(refresh).toHaveAttribute("title", "Refresh provider limits");
   expect(refresh.querySelector("svg")).toHaveAttribute("aria-hidden", "true");
   expect(refresh.previousElementSibling).toBe(screen.getByRole("heading"));
-  expect(screen.getByText("Limits are not loaded.")).toBeInTheDocument();
+  expect(screen.queryByText("Limits are not loaded.")).toBeNull();
 
   fireEvent.click(screen.getByTestId("dashboard-providers-refresh"));
   await screen.findAllByTestId("dashboard-provider");
@@ -101,7 +101,9 @@ test("every window of a provider is a row of its own, with label and percent", a
   expect(
     screen.getByTestId("dashboard-provider-window-acme-week"),
   ).toHaveTextContent("75%");
-  expect(screen.getByText("200 / 1K")).toBeInTheDocument();
+  expect(screen.getByText("200 / 1K").parentElement).toHaveClass(
+    "dashboard-provider-window-head",
+  );
   expect(screen.getByText("1.5K / 2K")).toBeInTheDocument();
   expect(screen.getByRole("progressbar", { name: "acme, 5h" })).toHaveAttribute(
     "aria-valuenow",
@@ -181,4 +183,50 @@ test("a failed read says so", async () => {
   expect(
     await screen.findByText("The limits could not be read"),
   ).toBeInTheDocument();
+});
+
+test("an OpenCode monthly window uses the reader's language", async () => {
+  initLocale("ru");
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () =>
+      json({
+        providers: [
+          {
+            provider: "opencode",
+            providerType: "opencode",
+            windows: [{ id: "monthly", label: "month", usedPercent: 64 }],
+          },
+        ],
+      }),
+    ),
+  );
+  render(<ProviderStrip />);
+  fireEvent.click(screen.getByTestId("dashboard-providers-refresh"));
+  expect(await screen.findByText("месяц")).toBeInTheDocument();
+});
+
+test("limits start folded, load on first open and keep the result across folds", async () => {
+  const fetchMock = vi.fn(async () => json(providers));
+  vi.stubGlobal("fetch", fetchMock);
+  render(<ProviderStrip />);
+  const toggle = screen.getByRole("button", { name: "Provider limits" });
+  expect(toggle).toHaveAttribute("aria-expanded", "false");
+  expect(toggle.firstChild).toBe(toggle.querySelector(".coddy-chevron"));
+  expect(toggle.querySelector(".coddy-chevron")).not.toHaveClass("is-open");
+  expect(fetchMock).not.toHaveBeenCalled();
+  fireEvent.click(toggle);
+  const card = await screen.findByTestId("dashboard-provider");
+  expect(toggle).toHaveAttribute("aria-expanded", "true");
+  expect(toggle.querySelector(".coddy-chevron")).toHaveClass("is-open");
+  expect(card).toBeVisible();
+  fireEvent.click(toggle);
+  expect(card).not.toBeVisible();
+  fireEvent.click(toggle);
+  expect(card).toBeVisible();
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+  fireEvent.click(screen.getByTestId("dashboard-providers-refresh"));
+  expect(toggle).toHaveAttribute("aria-expanded", "true");
+  await screen.findByTestId("dashboard-provider");
+  expect(fetchMock).toHaveBeenCalledTimes(2);
 });

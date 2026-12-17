@@ -1,5 +1,6 @@
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useId, useMemo, useRef, useState } from "react";
 import { useT } from "../i18n/I18nProvider";
+import { Chevron } from "../components/Chevron";
 import { IconSync } from "../settings/icons";
 import {
   USAGE_WARN_PERCENT,
@@ -30,7 +31,7 @@ export type ProviderLimitRow = {
  */
 export function providerLimitRows(u: ProviderUsage): ProviderLimitRow[] {
   const rows: ProviderLimitRow[] = (u.windows ?? []).map((w) => {
-    const labelKey = usageWindowLabelKey(w);
+    const labelKey = usageWindowLabelKey(w, u.providerType);
     return {
       id: w.id,
       label: w.label || w.id,
@@ -67,16 +68,19 @@ export function providerHasLimits(u: ProviderUsage): boolean {
  * Provider limits over the board: every window each provider reports, one
  * meter a row, and no card for a provider that reports none. Nothing is read
  * on its own: the quotas move on the providers' clock, not on the page's, so
- * the strip asks only when the refresh button is pressed.
+ * the first expansion loads the strip and only Refresh reads it again.
  */
 export function ProviderStrip() {
   const { t, locale } = useT();
+  const bodyId = useId();
+  const [open, setOpen] = useState(false);
   const [providers, setProviders] = useState<ProviderUsage[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const request = useRef<AbortController | null>(null);
 
   const read = useCallback(async () => {
+    setOpen(true);
     request.current?.abort();
     const controller = new AbortController();
     request.current = controller;
@@ -113,12 +117,24 @@ export function ProviderStrip() {
 
   return (
     <section
-      className="dashboard-providers"
+      className={`dashboard-providers${open ? " is-open" : ""}`}
       aria-label={t("dashboard.providers.title")}
     >
       <div className="dashboard-providers-head">
         <h3 className="dashboard-providers-title">
-          {t("dashboard.providers.title")}
+          <button
+            type="button"
+            className="settings-fieldset-toggle"
+            aria-expanded={open}
+            aria-controls={bodyId}
+            onClick={() => {
+              if (!open && providers === null && !busy) void read();
+              else setOpen(!open);
+            }}
+          >
+            <Chevron open={open} />
+            {t("dashboard.providers.title")}
+          </button>
         </h3>
         <button
           type="button"
@@ -133,92 +149,95 @@ export function ProviderStrip() {
           <IconSync className={busy ? "settings-icon-spin" : undefined} />
         </button>
       </div>
-      {error ? (
-        <p className="dashboard-providers-note is-error" role="alert">
-          {t("dashboard.providers.error")}
-        </p>
-      ) : providers === null ? (
-        <p className="dashboard-providers-note">
-          {busy
-            ? t("dashboard.providers.loading")
-            : t("dashboard.providers.empty")}
-        </p>
-      ) : shown.length === 0 ? (
-        <p className="dashboard-providers-note">
-          {t("dashboard.providers.none")}
-        </p>
-      ) : (
-        <ul className="dashboard-provider-list">
-          {shown.map((u) => {
-            const rows = providerLimitRows(u);
-            const name = usageProviderTitle(u);
-            return (
-              <li
-                className="dashboard-provider"
-                key={u.provider}
-                data-testid="dashboard-provider"
-                data-provider={u.provider}
-              >
-                <span className="dashboard-provider-head">
-                  <span className="dashboard-provider-name">{name}</span>
-                  {u.blocked ? (
-                    <span className="dashboard-provider-badge is-warn">
-                      {t("dashboard.providers.blocked")}
-                    </span>
-                  ) : null}
-                </span>
-                {rows.length > 0 ? (
-                  <ul className="dashboard-provider-windows">
-                    {rows.map((row) => {
-                      const label = row.labelKey ? t(row.labelKey) : row.label;
-                      const warn =
-                        row.exhausted === true ||
-                        row.percent >= USAGE_WARN_PERCENT;
-                      return (
-                        <li
-                          className="dashboard-provider-window"
-                          key={row.id}
-                          data-testid={`dashboard-provider-window-${u.provider}-${row.id}`}
-                        >
-                          <span className="dashboard-provider-window-head">
-                            <span className="dashboard-provider-window-label">
-                              {label}
-                            </span>
-                            <span className="dashboard-provider-pct">
-                              {row.percent}%
-                            </span>
-                          </span>
-                          <span
-                            className={`dashboard-provider-meter${warn ? " is-warn" : ""}`}
-                            role="progressbar"
-                            aria-label={t("dashboard.providers.window", {
-                              provider: name,
-                              window: label,
-                            })}
-                            aria-valuemin={0}
-                            aria-valuemax={100}
-                            aria-valuenow={row.percent}
+      <div id={bodyId} hidden={!open} className="dashboard-providers-body">
+        {error ? (
+          <p className="dashboard-providers-note is-error" role="alert">
+            {t("dashboard.providers.error")}
+          </p>
+        ) : providers === null ? (
+          <p className="dashboard-providers-note">
+            {t("dashboard.providers.loading")}
+          </p>
+        ) : shown.length === 0 ? (
+          <p className="dashboard-providers-note">
+            {t("dashboard.providers.none")}
+          </p>
+        ) : (
+          <ul className="dashboard-provider-list">
+            {shown.map((u) => {
+              const rows = providerLimitRows(u);
+              const name = usageProviderTitle(u);
+              return (
+                <li
+                  className="dashboard-provider"
+                  key={u.provider}
+                  data-testid="dashboard-provider"
+                  data-provider={u.provider}
+                >
+                  <span className="dashboard-provider-head">
+                    <span className="dashboard-provider-name">{name}</span>
+                    {u.blocked ? (
+                      <span className="dashboard-provider-badge is-warn">
+                        {t("dashboard.providers.blocked")}
+                      </span>
+                    ) : null}
+                  </span>
+                  {rows.length > 0 ? (
+                    <ul className="dashboard-provider-windows">
+                      {rows.map((row) => {
+                        const label = row.labelKey
+                          ? t(row.labelKey)
+                          : row.label;
+                        const warn =
+                          row.exhausted === true ||
+                          row.percent >= USAGE_WARN_PERCENT;
+                        return (
+                          <li
+                            className="dashboard-provider-window"
+                            key={row.id}
+                            data-testid={`dashboard-provider-window-${u.provider}-${row.id}`}
                           >
-                            <span
-                              className="dashboard-provider-fill"
-                              style={{ width: `${row.percent}%` }}
-                            />
-                          </span>
-                          {row.used !== undefined && row.limit !== undefined ? (
-                            <span className="dashboard-provider-numbers">
-                              {nf.format(row.used)} / {nf.format(row.limit)}
+                            <span className="dashboard-provider-window-head">
+                              <span className="dashboard-provider-window-label">
+                                {label}
+                              </span>
+                              {row.used !== undefined &&
+                              row.limit !== undefined ? (
+                                <span className="dashboard-provider-numbers">
+                                  {nf.format(row.used)} / {nf.format(row.limit)}
+                                </span>
+                              ) : null}
+                              <span className="dashboard-provider-pct">
+                                {row.percent}%
+                              </span>
                             </span>
-                          ) : null}
-                        </li>
-                      );
-                    })}
-                  </ul>
-                ) : null}
-              </li>
-            );
-          })}
-        </ul>
-      )}
+                            <span
+                              className={`dashboard-provider-meter${warn ? " is-warn" : ""}`}
+                              role="progressbar"
+                              aria-label={t("dashboard.providers.window", {
+                                provider: name,
+                                window: label,
+                              })}
+                              aria-valuemin={0}
+                              aria-valuemax={100}
+                              aria-valuenow={row.percent}
+                            >
+                              <span
+                                className="dashboard-provider-fill"
+                                style={{ width: `${row.percent}%` }}
+                              />
+                            </span>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  ) : null}
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </div>
     </section>
   );
 }

@@ -29,7 +29,7 @@ test("the board body does not scroll", () => {
 
 test("a tall provider strip scrolls inside its own bounded height", () => {
   const providers = rule(".dashboard-providers");
-  expect(providers).toMatch(/max-height: clamp\(96px, 28vh, 240px\);/);
+  expect(providers).toMatch(/max-height: clamp\(96px, 32vh, 240px\);/);
   expect(providers).toMatch(/overflow-y: auto;/);
   expect(providers).toMatch(/overscroll-behavior: contain;/);
 });
@@ -118,4 +118,11 @@ test("phones snap to one status at a time and scroll cards inside each list", ()
   );
   expect(phone).toMatch(/\.dashboard-column \{[^}]*scroll-snap-align: start;/);
   expect(phone).toMatch(/\.dashboard-column-list \{[^}]*overflow-y: auto;/);
+});
+
+test("limits stay in one scrollable row and card metadata has even spacing", () => {
+  expect(rule(".dashboard-provider-list")).toContain("overflow-x: auto;");
+  expect(rule(".dashboard-provider-list")).not.toContain("flex-wrap: wrap;");
+  expect(rule(".dashboard-card-times")).not.toContain("margin-top");
+  expect(rule(".dashboard-card-meta")).toContain("row-gap: 6px;");
 });
