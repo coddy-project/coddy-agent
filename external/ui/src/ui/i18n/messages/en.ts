@@ -565,6 +565,8 @@ export const messagesEn: Record<string, string> = {
   "settings.error.schemaLoadFailed": "schema",
   "settings.error.configLoadFailed": "config",
   "settings.error.validationFailed": "validation failed",
+  "settings.error.incompleteModel":
+    "In Logical models, select a provider and enter a model id for row #{n}.",
   "settings.error.saveFailed": "save failed ({status})",
   "settings.error.requestFailed": "request failed",
   "settings.error.failedToLoad": "Failed to load: {error}",
