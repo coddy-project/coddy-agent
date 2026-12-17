@@ -191,6 +191,19 @@ Files referenced by the configuration outside the service home, such as swarm TL
 coddy serve --daemon      # or -d
 ```
 
+In a script, use `coddy serve --hide-terminal`. It implies `--daemon` and
+`coddy serve restart` keeps the setting. On Windows, Coddy hides its own console
+and starts each worker without a window. On Linux and macOS, the dispatcher
+detaches from the terminal just as it does with `--daemon`. Your shell window
+stays open.
+
+Windows can show a console before the standard binary reads its arguments.
+To prevent even a brief flash, run `make windows-gui` from the repository root.
+Use the resulting `build/windows-gui/coddy.exe` on its own. For example, set
+the target of a Windows shortcut to `"C:\Coddy\coddy.exe" serve --hide-terminal`
+after copying the file there. Interactive shells can return the prompt before
+this build finishes. Keep the standard binary for interactive CLI work.
+
 The command detaches and returns. What it leaves behind is a **dispatcher**: a process
 that runs the subsystems in a **worker** process and starts a new worker whenever that
 one goes away for any reason other than being told to stop. A panic that escaped a

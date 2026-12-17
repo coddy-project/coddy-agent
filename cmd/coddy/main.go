@@ -235,6 +235,7 @@ func printUsage(w io.Writer) {
         the swarm relay, the cron scheduler)
   %[1]s serve -d | --daemon (the same, in the background under a dispatcher
         that starts it again if it dies)
+  %[1]s serve --hide-terminal (start the dispatcher without a terminal window)
   %[1]s serve --add-extension ZIP (install and enable an extension package before
         the server serves; repeat for several. The named file is the operator's
         approval of that exact package, enabled with no prompt; the same id

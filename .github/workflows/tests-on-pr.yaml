@@ -504,6 +504,12 @@ jobs:
           go build -tags='http' -o build/coddy.exe ./cmd/coddy
           python examples/cli/cli_e2e_windows_service.py --binary build/coddy.exe
 
+      - name: Check windowless Windows startup
+        shell: pwsh
+        run: |
+          go build -tags='http,windowsgui' -ldflags='-H=windowsgui' -o build/windows-gui/coddy.exe ./cmd/coddy
+          python examples/cli/cli_e2e_windows_service.py --windowless --binary build/windows-gui/coddy.exe
+
       - name: Test the repository rule adapters
         shell: bash
         run: |
