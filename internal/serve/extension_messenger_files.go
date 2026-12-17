@@ -1,6 +1,7 @@
 package serve
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
@@ -191,19 +192,27 @@ func saveMessengerBlob(cwd, sessionID, turnID string, index int, blob *extension
 	return path, nil
 }
 
-func messengerBlobMatchesFile(path string, blob *extensions.Blob) (bool, error) {
+func messengerFileSHA256(path string) ([]byte, error) {
 	root, err := os.OpenRoot(filepath.Dir(path))
 	if err != nil {
-		return false, err
+		return nil, err
 	}
 	defer func() { _ = root.Close() }()
 	file, err := gitws.OpenRegularIn(root, filepath.Base(path))
 	if err != nil {
-		return false, err
+		return nil, err
 	}
 	fileHash := sha256.New()
 	_, fileErr := io.Copy(fileHash, file)
 	fileErr = errors.Join(fileErr, file.Close())
+	return fileHash.Sum(nil), fileErr
+}
+
+func messengerBlobMatchesFile(path string, blob *extensions.Blob) (bool, error) {
+	fileHash, err := messengerFileSHA256(path)
+	if err != nil {
+		return false, err
+	}
 	reader, err := blob.Reader()
 	if err != nil {
 		return false, err
@@ -211,10 +220,10 @@ func messengerBlobMatchesFile(path string, blob *extensions.Blob) (bool, error) 
 	blobHash := sha256.New()
 	_, blobErr := io.Copy(blobHash, reader)
 	blobErr = errors.Join(blobErr, reader.Close())
-	if fileErr != nil || blobErr != nil {
-		return false, errors.Join(fileErr, blobErr)
+	if blobErr != nil {
+		return false, blobErr
 	}
-	return string(fileHash.Sum(nil)) == string(blobHash.Sum(nil)), nil
+	return bytes.Equal(fileHash, blobHash.Sum(nil)), nil
 }
 
 func messengerAttachmentLimit(limits extensions.ChannelLimits, kind string) int64 {
@@ -240,6 +249,7 @@ type extensionMessengerSender struct {
 	turnCtx      context.Context
 	features     *extensions.ChannelFeatures
 	cancelled    atomic.Bool
+	failureSent  atomic.Bool
 }
 
 func (s *extensionMessengerSender) featureSet() extensions.ChannelFeatures {
@@ -257,6 +267,32 @@ func (s *extensionMessengerSender) warnCapability(capability, requirement string
 	log.Warn("extension channel capability is not declared in the manifest", "channel", s.delivery.Channel, "capability", capability, "required", requirement)
 }
 
+const permissionPromptRunes = 1200
+
+// Use the permission prompt prepared by the agent. Step output can be hidden
+// and is not part of the approval request.
+func permissionPromptText(content []acp.ToolCallResultItem) string {
+	for _, item := range content {
+		if item.Content.Type != "" && item.Content.Type != acp.ContentTypeText {
+			continue
+		}
+		body := strings.TrimSpace(item.Content.Text)
+		if body == "" {
+			continue
+		}
+		// Stop at the first omitted rune without copying a large request.
+		n := 0
+		for i := range body {
+			if n == permissionPromptRunes {
+				return body[:i] + "…"
+			}
+			n++
+		}
+		return body
+	}
+	return ""
+}
+
 func (s *extensionMessengerSender) RequestPermission(ctx context.Context, params acp.PermissionRequestParams) (*acp.PermissionResult, error) {
 	manifest := s.conversation.channel
 	if !manifest.PermissionsSurface || !manifest.Features.Cards || s.conversation.runner == nil {
@@ -270,9 +306,15 @@ func (s *extensionMessengerSender) RequestPermission(ctx context.Context, params
 	if len(options) == 0 {
 		return &acp.PermissionResult{Outcome: "cancelled", OptionID: "reject", Reason: "the permission request has no choices"}, nil
 	}
-	text := params.ToolCall.Title
+	text := strings.TrimSpace(params.ToolCall.Title)
 	if text == "" {
-		text = params.ToolCall.Name
+		text = strings.TrimSpace(params.ToolCall.Name)
+	}
+	if body := permissionPromptText(params.ToolCall.Content); body != "" {
+		if text != "" {
+			text += "\n\n"
+		}
+		text += body
 	}
 	request := channel.AskRequest{
 		Channel: s.delivery.Channel, Kind: "permission", Text: text, Options: options,
@@ -292,17 +334,20 @@ func (s *extensionMessengerSender) RequestPermission(ctx context.Context, params
 	return &acp.PermissionResult{Outcome: "selected", OptionID: answer.Choice}, nil
 }
 
+func (s *extensionMessengerSender) publishNotice(ctx context.Context, kind, text string) {
+	if _, err := s.conversation.runner.Publish(ctx, s.delivery.Peer, channel.Answer{
+		Text: text, Format: "plain", OriginID: s.delivery.TurnID + ":" + kind,
+	}); err != nil {
+		s.conversation.runtime.Log.Warn("extension channel notice failed", "channel", s.delivery.Channel, "notice", kind, "err", err)
+	}
+}
+
 func (s *extensionMessengerSender) requestGroupPermission(ctx context.Context, request channel.AskRequest) (*acp.PermissionResult, error) {
 	admins := s.conversation.channelAdmins()
 	if len(admins) == 0 {
 		return &acp.PermissionResult{Outcome: "cancelled", OptionID: "reject", Reason: "no channel administrator is configured to approve this request"}, nil
 	}
-	origin := s.delivery.TurnID + ":permission-notice"
-	if _, err := s.conversation.runner.Publish(ctx, s.delivery.Peer, channel.Answer{
-		Text: "Approval was requested from a channel administrator.", Format: "plain", OriginID: origin,
-	}); err != nil {
-		s.conversation.runtime.Log.Warn("extension channel permission notice failed", "channel", s.delivery.Channel, "err", err)
-	}
+	s.publishNotice(ctx, "permission-notice", s.conversation.reply("approval_requested_text", "Approval was requested from a channel administrator."))
 	type outcome struct {
 		answer channel.AskResult
 		err    error
@@ -420,7 +465,7 @@ func (s *extensionMessengerSender) SendSessionUpdate(sessionID string, update in
 		if info, err := os.Lstat(path); err != nil || !info.Mode().IsRegular() {
 			continue
 		}
-		s.files = appendMessengerFile(s.files, channel.Attachment{Kind: "image", Name: image.Name, MIME: image.MIMEType, Path: path})
+		s.files = append(s.files, channel.Attachment{Kind: "image", Name: image.Name, MIME: image.MIMEType, Path: path})
 	}
 	return nil
 }
@@ -441,16 +486,56 @@ func (s *extensionMessengerSender) artifacts(artifacts []llm.Artifact) []channel
 			}
 			_ = file.Close()
 		}
-		files = appendMessengerFile(files, channel.Attachment{Kind: kind, Name: artifact.Name, MIME: mime, Path: path})
+		files = append(files, channel.Attachment{Kind: kind, Name: artifact.Name, MIME: mime, Path: path})
 	}
-	return files
+	return uniqueMessengerFiles(files)
 }
 
-func appendMessengerFile(files []channel.Attachment, file channel.Attachment) []channel.Attachment {
-	for _, existing := range files {
-		if existing.Path == file.Path {
-			return files
+// Compact the turn in delivery order. Read content only for matching names
+// and sizes, and hash each candidate at most once even on large collisions.
+func uniqueMessengerFiles(files []channel.Attachment) []channel.Attachment {
+	if len(files) < 2 {
+		return files
+	}
+	type key struct {
+		name string
+		size int64
+	}
+	paths := make(map[string]bool, len(files))
+	groups := make(map[key][]int)
+	for i, f := range files {
+		if paths[f.Path] {
+			continue
+		}
+		paths[f.Path] = true
+		if info, err := os.Lstat(f.Path); err == nil && info.Mode().IsRegular() {
+			k := key{f.Name, info.Size()}
+			groups[k] = append(groups[k], i)
 		}
 	}
-	return append(files, file)
+	for _, indices := range groups {
+		if len(indices) < 2 {
+			continue
+		}
+		seen := make(map[string]bool, len(indices))
+		for _, i := range indices {
+			path := files[i].Path
+			sum, err := messengerFileSHA256(path)
+			if err != nil {
+				continue
+			} // Let delivery report unreadable files.
+			if seen[string(sum)] {
+				delete(paths, path)
+			}
+			seen[string(sum)] = true
+		}
+	}
+	out := files[:0]
+	for _, f := range files {
+		if paths[f.Path] {
+			out = append(out, f)
+			delete(paths, f.Path)
+		}
+	}
+	return out
 }

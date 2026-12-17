@@ -276,6 +276,7 @@ func validateMessengerChannel(b *bundle, channel ChannelManifest) error {
 		low   float64
 		high  float64
 	}{
+		{"typing_interval_ms", float64(limits.TypingIntervalMS), 100, 60000},
 		{"text_units", limits.TextUnits, 256, 32000},
 		{"writes_per_second", limits.WritesPerSecond, 0.1, 50},
 		{"requests_per_second", limits.RequestsPerSecond, 0.5, 200},
@@ -333,6 +334,9 @@ func (l *ChannelLimits) Resolved() ChannelLimits {
 		return DefaultChannelLimits()
 	}
 	resolved := *l
+	if resolved.TypingIntervalMS == 0 {
+		resolved.TypingIntervalMS = 4000
+	}
 	if resolved.TextUnits == 0 {
 		resolved.TextUnits = 4000
 	}
@@ -357,7 +361,7 @@ func (l *ChannelLimits) Resolved() ChannelLimits {
 // DefaultChannelLimits is what MAX takes, the first messenger driver.
 func DefaultChannelLimits() ChannelLimits {
 	return ChannelLimits{
-		TextUnits: 4000, WritesPerSecond: 2, RequestsPerSecond: 30,
+		TypingIntervalMS: 4000, TextUnits: 4000, WritesPerSecond: 2, RequestsPerSecond: 30,
 		DocumentBytes: 50 << 20, VideoBytes: 250 << 20, AudioBytes: 256 << 20,
 	}
 }

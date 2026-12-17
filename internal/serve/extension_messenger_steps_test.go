@@ -10,6 +10,7 @@ import (
 
 	"github.com/EvilFreelancer/coddy-agent/internal/acp"
 	channel "github.com/EvilFreelancer/coddy-agent/internal/channel"
+	"github.com/EvilFreelancer/coddy-agent/internal/config"
 	"github.com/EvilFreelancer/coddy-agent/internal/extensions"
 )
 
@@ -246,5 +247,66 @@ func TestLegacyChannelSenderKeepsReasoningOutOfAnswer(t *testing.T) {
 	_ = sender.SendSessionUpdate("sess", acp.MessageChunkUpdate{SessionUpdate: acp.UpdateTypeAgentMessageChunk, MessageID: "answer", Content: acp.ContentBlock{Type: acp.ContentTypeText, Text: "answer"}})
 	if got := sender.String(); got != "answer" {
 		t.Fatalf("legacy answer %q", got)
+	}
+}
+
+func TestMessengerHiddenStepsWarnOncePerTurn(t *testing.T) {
+	sender, platform, _, _ := messengerSenderForTest(t, extensions.ChannelFeatures{Steps: true, Cards: true})
+	sender.delivery.Peer = channel.Peer{UserID: "u1", ChatID: "g1", IsGroup: true}
+	c, _, _ := commandConversationForTest(t)
+	off := false
+	c.runtime.Mgr.Cfg().Extensions.Channels["max/prod"].Chats["g1"] = config.ExtensionChannelChatPolicy{
+		Access: "allow", Presentation: &config.ExtensionChannelPresentation{Steps: &off, Cards: &off},
+	}
+	c.channel.Features = sender.conversation.channel.Features
+	features := c.presentationFor(sender.delivery.Peer)
+	sender.features = &features
+	sender.conversation.channel.Settings = map[string]string{"tool_failure_text": "Не удалось выполнить действие."}
+	sender.recordSessionUpdate(acp.ToolCallUpdate{ToolCallID: "read-1", Name: "read", Title: "read /private/file", Status: "pending"})
+	for _, status := range []string{"in_progress", "completed", "cancelled"} {
+		sender.recordSessionUpdate(acp.ToolCallStatusUpdate{ToolCallID: status, Status: status})
+	}
+	if len(platform.calls) != 0 {
+		t.Fatalf("unexpected messages before failure: %+v", platform.calls)
+	}
+	failure := &acp.ToolCallStatusUpdate{ToolCallID: "read-1", Status: "failed", Content: []acp.ToolCallResultItem{{Content: acp.ContentBlock{Type: acp.ContentTypeText, Text: "no such file /private/file"}}}}
+	sender.recordSessionUpdate(failure)
+	sender.recordSessionUpdate(*failure)
+	sender.recordSessionUpdate(acp.ToolCallUpdate{ToolCallID: "read-2", Name: "read", Status: "failed"})
+	sender.finish(t.Context(), false)
+	if len(platform.calls) != 1 || platform.calls[0].operation != channel.OpSend {
+		t.Fatalf("want one send and no steps: %+v", platform.calls)
+	}
+	got := platform.calls[0].payload.(channel.SendRequest)
+	if got.Conversation != "chat:g1" || got.Format != "" || got.Text != "Не удалось выполнить действие." || len(sender.steps) != 0 || sender.remaining() != "" {
+		t.Fatalf("unexpected notice or hidden step data: %+v", got)
+	}
+	next := &extensionMessengerSender{conversation: sender.conversation, delivery: sender.delivery, features: sender.features}
+	next.delivery.TurnID = "turn-2"
+	next.conversation.channel.Settings = nil
+	next.recordSessionUpdate(failure)
+	if platform.count(channel.OpSend) != 2 || platform.calls[1].payload.(channel.SendRequest).Text != "⚠️ A tool failed. The answer may be incomplete." {
+		t.Fatalf("missing default notice on next turn: %+v", platform.calls)
+	}
+}
+
+func TestMessengerVisibleAndCancelledStepsDoNotWarn(t *testing.T) {
+	sender, platform, _, _ := messengerSenderForTest(t, extensions.ChannelFeatures{Steps: true})
+	sender.delivery.Peer = channel.Peer{UserID: "u1", ChatID: "g1", IsGroup: true}
+	sender.recordToolCall("call", "read", "read", "read", "failed", nil)
+	if platform.count(channel.OpStep) != 1 || platform.count(channel.OpSend) != 0 {
+		t.Fatalf("visible failure: %+v", platform.calls)
+	}
+	sender.features = &extensions.ChannelFeatures{}
+	sender.delivery.Peer = channel.Peer{UserID: "u1"}
+	sender.recordToolCall("direct", "read", "read", "read", "failed", nil)
+	if platform.count(channel.OpSend) != 0 {
+		t.Fatal("group notice sent in a direct message")
+	}
+	sender.delivery.Peer = channel.Peer{UserID: "u1", ChatID: "g1", IsGroup: true}
+	sender.finish(t.Context(), true)
+	sender.recordToolCall("late", "read", "read", "read", "failed", nil)
+	if platform.count(channel.OpSend) != 0 {
+		t.Fatal("late failure after stop")
 	}
 }

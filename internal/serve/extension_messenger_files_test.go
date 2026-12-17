@@ -102,6 +102,32 @@ func TestHostPolicyWorkspaceOverridesManifestAndCanBeRequired(t *testing.T) {
 	}
 }
 
+func TestPermissionPromptTextQuotesTheCall(t *testing.T) {
+	if got := permissionPromptText(nil); got != "" {
+		t.Fatalf("empty body %q", got)
+	}
+	const rationale = "Read the project settings."
+	content := []acp.ToolCallResultItem{
+		{Content: acp.ContentBlock{Type: acp.ContentTypeReasoning, Text: "private"}},
+		{Content: acp.ContentBlock{Type: acp.ContentTypeText, Text: " \n"}},
+		{Content: acp.ContentBlock{Type: acp.ContentTypeText, Text: " " + rationale + "\n"}},
+		{Content: acp.ContentBlock{Type: acp.ContentTypeText, Text: "another block"}},
+	}
+	if got := permissionPromptText(content); got != rationale {
+		t.Fatalf("prompt %q", got)
+	}
+	limit := strings.Repeat("я", permissionPromptRunes-1) + "📂"
+	for _, tc := range []struct{ input, want string }{
+		{limit, limit},
+		{limit + "ещё", limit + "…"},
+	} {
+		got := permissionPromptText([]acp.ToolCallResultItem{{Content: acp.ContentBlock{Text: tc.input}}})
+		if got != tc.want {
+			t.Fatalf("got %d runes, want %d", len([]rune(got)), len([]rune(tc.want)))
+		}
+	}
+}
+
 func TestPermissionWithoutDeclaredSurfaceLogsTheRequiredManifestFields(t *testing.T) {
 	var output bytes.Buffer
 	conversation := &extensionMessengerConversation{
@@ -166,5 +192,35 @@ func TestSaveMessengerBlobChecksExistingContent(t *testing.T) {
 	}
 	if _, err := saveMessengerBlob(root, "session", "turn", 0, second); err == nil {
 		t.Fatal("same-size different attachment content was reused")
+	}
+}
+
+func TestAppendMessengerFile_KeepsOneFileFromTwoRoads(t *testing.T) {
+	dir := t.TempDir()
+	makeFile := func(path, name, data string) channel.Attachment {
+		t.Helper()
+		path = filepath.Join(dir, path)
+		if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+		return channel.Attachment{Path: path, Name: name}
+	}
+	first := makeFile("winter-sha.png", "winter.png", "picture")
+	files := []channel.Attachment{first}
+	for _, tc := range []struct {
+		file channel.Attachment
+		want int
+	}{
+		{channel.Attachment{Path: first.Path, Name: "alias.png"}, 1},
+		{makeFile("artifact", "winter.png", "picture"), 1},
+		{makeFile("renamed", "summer.png", "picture"), 2},
+		{makeFile("different", "winter.png", "another"), 3},
+		{makeFile("smaller", "winter.png", "small"), 4},
+		{channel.Attachment{Path: filepath.Join(dir, "missing"), Name: "winter.png"}, 5},
+	} {
+		files = uniqueMessengerFiles(append(files, tc.file))
+		if len(files) != tc.want || files[0].Path != first.Path {
+			t.Fatalf("after %s: %+v", tc.file.Path, files)
+		}
 	}
 }

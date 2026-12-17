@@ -19,6 +19,7 @@ func TestMessengerChannelManifestValidation(t *testing.T) {
 		{name: "service scope", api: 3, permissions: `"channels.deliver"`, channel: `{"id":"prod","driver":"messenger"}`, want: "channels.serve permission"},
 		{name: "delivery scope", api: 3, permissions: `"channels.serve"`, channel: `{"id":"prod","driver":"messenger"}`, want: "channels.deliver permission"},
 		{name: "listener", api: 3, permissions: `"channels.serve","channels.deliver"`, channel: `{"id":"prod","driver":"messenger","listen":"127.0.0.1:2323"}`, want: "listens nowhere"},
+		{name: "typing interval", api: 3, permissions: `"channels.serve","channels.deliver"`, channel: `{"id":"prod","driver":"messenger","limits":{"typing_interval_ms":-1}}`, want: "limits.typing_interval_ms"},
 		{name: "text limit", api: 3, permissions: `"channels.serve","channels.deliver"`, channel: `{"id":"prod","driver":"messenger","limits":{"text_units":1}}`, want: "limits.text_units"},
 		{name: "retry pause", api: 3, permissions: `"channels.serve","channels.deliver"`, channel: `{"id":"prod","driver":"messenger","retry":{"text_ms":[1]}}`, want: "retry.text_ms"},
 	} {

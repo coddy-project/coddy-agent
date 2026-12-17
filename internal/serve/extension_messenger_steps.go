@@ -68,7 +68,19 @@ func (s *extensionMessengerSender) recordSessionUpdate(update interface{}) {
 }
 
 func (s *extensionMessengerSender) recordToolCall(id, name, kind, title, status string, content []acp.ToolCallResultItem) {
-	if id == "" || !s.featureSet().Steps || s.cancelled.Load() {
+	if id == "" || s.cancelled.Load() || s.conversation.runner == nil {
+		return
+	}
+	ctx := s.turnCtx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if !s.featureSet().Steps {
+		// Hidden steps must never reach the adapter, even on failure. Only
+		// send a fixed notice, once across all tool calls in this turn.
+		if status == "failed" && s.delivery.Peer.IsGroup && ctx.Err() == nil && s.failureSent.CompareAndSwap(false, true) {
+			s.publishNotice(ctx, "tool-failure", s.conversation.reply("tool_failure_text", "⚠️ A tool failed. The answer may be incomplete."))
+		}
 		return
 	}
 	now := time.Now()
@@ -114,14 +126,8 @@ func (s *extensionMessengerSender) recordToolCall(id, name, kind, title, status 
 	if stepTerminalState(status) {
 		step.FinishedAt = now
 	}
-	if s.conversation.runner != nil {
-		ctx := s.turnCtx
-		if ctx == nil {
-			ctx = context.Background()
-		}
-		if _, err := s.conversation.runner.Step(ctx, s.delivery, step); err != nil {
-			s.conversation.runtime.Log.Warn("extension channel step failed", "channel", s.delivery.Channel, "tool_call", id, "err", err)
-		}
+	if _, err := s.conversation.runner.Step(ctx, s.delivery, step); err != nil {
+		s.conversation.runtime.Log.Warn("extension channel step failed", "channel", s.delivery.Channel, "tool_call", id, "err", err)
 	}
 }
 

@@ -3,6 +3,7 @@ package channel
 import (
 	"encoding/json"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"sync"
@@ -14,6 +15,7 @@ type BindingStore struct {
 	mu       sync.Mutex
 	sessions map[string]string
 	owned    map[string]map[string]bool
+	selected map[string]string
 }
 
 func BindingStorePath(home, extensionID, channelID string) string {
@@ -33,12 +35,13 @@ func OpenBindingStore(path string) (*BindingStore, error) {
 		return store, nil
 	}
 	var sessions map[string]string
-	if err := json.Unmarshal(data, &sessions); err == nil {
+	if err := json.Unmarshal(data, &sessions); err == nil && sessions != nil {
 		store.sessions = sessions
 		return store, nil
 	}
 	var stored struct {
 		Sessions map[string]string          `json:"sessions"`
+		Selected map[string]string          `json:"selected"`
 		Owned    map[string]map[string]bool `json:"owned"`
 	}
 	if err := json.Unmarshal(data, &stored); err != nil || stored.Sessions == nil {
@@ -49,6 +52,7 @@ func OpenBindingStore(path string) (*BindingStore, error) {
 		return store, nil
 	}
 	store.sessions = stored.Sessions
+	store.selected = stored.Selected
 	store.owned = stored.Owned
 	if store.owned == nil {
 		store.owned = map[string]map[string]bool{}
@@ -68,26 +72,55 @@ func (s *BindingStore) Owns(conversation, sessionID string) bool {
 	return s.owned[conversation][sessionID]
 }
 
-func (s *BindingStore) Bind(conversation, sessionID string) error {
+// Owners returns the original conversations for menu labels in one pass.
+// Selecting another conversation's session never changes its owner.
+func (s *BindingStore) Owners() map[string]string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	sessions := make(map[string]string, len(s.sessions)+1)
-	for key, value := range s.sessions {
-		sessions[key] = value
-	}
-	sessions[conversation] = sessionID
-	owned := make(map[string]map[string]bool, len(s.owned)+1)
-	for key, values := range s.owned {
-		owned[key] = make(map[string]bool, len(values)+1)
-		for id, allowed := range values {
-			owned[key][id] = allowed
+	owners := make(map[string]string)
+	for peer, ids := range s.owned {
+		for id, owned := range ids {
+			if owned {
+				owners[id] = peer
+			}
 		}
 	}
-	if owned[conversation] == nil {
-		owned[conversation] = map[string]bool{}
+	return owners
+}
+
+func (s *BindingStore) Selected(conversation string) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.selected[conversation]
+}
+
+func (s *BindingStore) Bind(conversation, sessionID string) error {
+	return s.bind(conversation, sessionID, true)
+}
+
+// Select records a switch that still requires administrator privileges on use.
+func (s *BindingStore) Select(conversation, sessionID string) error {
+	return s.bind(conversation, sessionID, false)
+}
+
+func (s *BindingStore) bind(conversation, sessionID string, own bool) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	sessions := maps.Clone(s.sessions)
+	selected := make(map[string]string, len(s.selected)+1)
+	maps.Copy(selected, s.selected)
+	owned := maps.Clone(s.owned)
+	if own {
+		sessions[conversation] = sessionID
+		delete(selected, conversation)
+		ids := make(map[string]bool, len(owned[conversation])+1)
+		maps.Copy(ids, owned[conversation])
+		ids[sessionID] = true
+		owned[conversation] = ids
+	} else {
+		selected[conversation] = sessionID
 	}
-	owned[conversation][sessionID] = true
-	data, err := json.Marshal(map[string]any{"sessions": sessions, "owned": owned})
+	data, err := json.Marshal(map[string]any{"sessions": sessions, "owned": owned, "selected": selected})
 	if err != nil {
 		return err
 	}
@@ -106,6 +139,7 @@ func (s *BindingStore) Bind(conversation, sessionID string) error {
 	}
 	s.sessions = sessions
 	s.owned = owned
+	s.selected = selected
 	return nil
 }
 
