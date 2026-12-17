@@ -148,6 +148,7 @@ providers:
   #   type: opencode
   #   # api_base: "https://opencode.ai/inference/v1"  # Console instead of Go
   #   api_key: "${OPENCODE_API_KEY}"
+  #   # usage_limits_panel: false   # stop reading the Go subscription limits
 
   # xAI Grok subscription through the Grok CLI login (`grok`). Empty api_base
   # is https://cli-chat-proxy.grok.com/v1. An api_key is sent as-is and the
@@ -238,6 +239,13 @@ models:
   #     # only if the endpoint and model support the capability; false disables it.
   #     # dynamic_instructions: true
   #     # lossless_replay: true
+
+  # Override decisions capability only when automatic detection is not enough.
+  # - model: "local/classifier"      # type: openai with an explicit api_base
+  #   decisions:
+  #     enable: true                 # set false to opt out
+  #     api: systemone               # systemone, decisions, or empty for auto
+  #     only: true                   # keep this model out of chat and utility roles
 
   # NeuralDeep examples (reasoning levels auto-detect to low, medium, high).
   # - model: "neuraldeep/qwen3.8-27b"
@@ -783,24 +791,20 @@ tools:
 
 # Command safety decisions: before the permission gate decides on a shell command
 # (run_command, or the remote command of ssh_run_command) you did not allow
-# explicitly, ask the NeuralDeep decisions API whether it is safe. A safe command
+# explicitly, ask the selected decisions model whether it is safe. A safe command
 # runs without a prompt; an unsafe one is asked about in every mode, bypass
 # included, the verdict in the prompt, and rejected where nobody can answer - the
 # rejection comes back as the result of the call, so the session records it. The
 # command allowlist, a session grant of exactly that command, a hook's allow and
 # commands you approved in a prompt are not checked.
-# When the endpoint gives no verdict (no credential, a refusal from the hub, a
-# network error, a command longer than the model reads - 512 tokens on
-# frida-decisions) the command counts as unsafe. Needs a NeuralDeep credential on
-# the first provider row of type neuraldeep: its api_key or api_key_command, its
-# NAME_API_KEY variable (NEURALDEEP_API_KEY for a row named neuraldeep or without a
-# row), or its stored hub sign-in. Every checked command draws on the decisions
-# quota - 1 unit on frida-decisions, 4 on clef-flash - and adds ~20 ms
-# (frida-decisions) or ~150 ms (clef-flash).
+# If the endpoint gives no verdict, the command still needs approval.
+# A qualified model uses its configured provider (neuraldeep, opencode, or openai).
+# Set api_base on a local or compatible openai provider. Choose a configured
+# model before enabling the check. There is no default model.
 # See docs/features/decisions.md.
 # decisions:
 #   enable: false
-#   model: frida-decisions  # frida-decisions (512 tokens of command text, ~20 ms) or clef-flash (8192 tokens, ~150 ms)
+#   model: ""              # when enabled, set e.g. local/classifier
 #   threshold: 0.5          # unsafe once p(unsafe) reaches this; 0 = default 0.5, lower is stricter, higher is looser
 
 # Messenger gateways (external/gateway/; build with: go build -tags gateway, or

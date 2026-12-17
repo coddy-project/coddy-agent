@@ -692,3 +692,14 @@ func TestPasteReachesOnlyAModalThatTakesText(t *testing.T) {
 		t.Fatalf("a paste leaked past a modal into the editor: %q", got)
 	}
 }
+
+func TestProviderSetupUsesAdvertisedModalities(t *testing.T) {
+	no, yes := false, true
+	run := &providerSetupRun{preset: preset(t, "compatible")}
+	listed := &llm.ModelEntry{ID: "gpt-4o", Multimodal: &no, ImageOutput: &yes}
+	cmds, _ := providerSetupCommands(&config.Config{}, run, "custom/gpt-4o", listed)
+	entry, ok := valueAt(cmds, "models[model=custom/gpt-4o]")
+	if !ok || strings.Contains(entry, `"multimodal":true`) || !strings.Contains(entry, `"image_generation":true`) {
+		t.Fatalf("provider metadata ignored: %s", entry)
+	}
+}

@@ -254,6 +254,7 @@ Single implementation: **`MarkdownLineEditor`** in **`external/ui/src/ui/markdow
 **Run plan**
 
 - Starts implementation via session prompt metadata (see **`docs/reference/acp-protocol.md`**, **Run plan**).
+- **Run plan** is disabled while **`generating`** is true (the session has an active turn, including the run the button started) and enabled again when the turn ends. A **`discarded`** plan keeps it disabled; **Discard** stays available while the plan itself is not discarded.
 
 **Tests**
 

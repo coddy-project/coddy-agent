@@ -98,6 +98,7 @@ On Bash hosts, `run_command` reads the exported environment from a fresh interac
 | `subagent_message` | Queue text and optional file snapshots for a direct sibling with matching authority; delivery depends on the recipient polling `subagent_peers` ([Subagents](../features/subagents.md#child-sessions)). | `session_id`, `message`, `files` | none | live native child, subject to its effective tool set |
 | `switch_model` | Change the model or reasoning level only when the user asks; applies from the next request for the session by default, or only this turn with `scope: turn` ([Session settings](../features/session-settings.md#changing-the-model-on-request)) | `model`, `reasoning`, `scope` (`session` or `turn`) | none | agent, plan, ask; never offered to a subagent |
 | `session_goal` | Read, set, pause, resume or clear the session goal only when the user asks. `set` and `resume` start work at the current turn's boundary; `model` and `reasoning` choose the supervisor, not the worker ([Session goal and supervisor](../features/session-supervisor.md#commands)) | `action` (`show` by default, `set`, `pause`, `resume`, `clear`), `objective`, `model`, `reasoning`, `then_file` | none | agent; never offered to a subagent |
+| `session_search` | Search other local chats in this workspace using [History matching](../features/sessions.md#tags-and-the-archive). Returns up to 20 metadata rows without messages. `truncated` is `true` if more match | `query` required unless `active_only: true` | always | agent mode in the web UI, no subagents |
 
 ## Todo checklist
 
@@ -185,7 +186,7 @@ With the `memory` tag and `memory.enable` on, the model delegates to the memory 
 
 | Tool | Purpose | Arguments (short) | Permission | Modes |
 |---|---|---|---|---|
-| `run_evals_tool` | Run JavaScript and return one JSON result. The script can call any tool offered this turn except `run_evals_tool` itself ([Tool scripts](../features/tool-scripts.md)) | `code`, `timeout_seconds` | none; toolset restrictions, permissions and hooks apply. Call the tool directly if it needs approval | agent, plan, ask |
+| `run_evals_tool` | Run JavaScript and return one JSON result. The script can call any tool offered this turn except `run_evals_tool` itself and read MCP resources through the connected server ([MCP resources](../features/tool-scripts.md#mcp-resources)) | `code`, `timeout_seconds` | none; toolset restrictions, permissions and hooks apply. Call the tool directly if it needs approval | agent, plan, ask |
 
 ## MCP tools
 

@@ -174,6 +174,8 @@ export function SessionsManager(props: {
   // Every fetch carries a ticket; an answer that arrives after the search moved
   // on is dropped instead of overwriting the newer listing.
   const ticketRef = useRef(0);
+  const listReadRef = useRef<AbortController | null>(null);
+  const mountedRef = useRef(true);
 
   const activeId = String(props.activeSessionId ?? "").trim();
   // A client-only draft has no bundle on the server, so it is never a row here
@@ -248,7 +250,11 @@ export function SessionsManager(props: {
 
   const load = useCallback(
     async (reset: boolean, at: string | null) => {
+      if (!mountedRef.current) return;
       const ticket = ++ticketRef.current;
+      listReadRef.current?.abort();
+      const controller = new AbortController();
+      listReadRef.current = controller;
       setLoading(true);
       const ps = new URLSearchParams();
       ps.set("limit", String(PAGE_SIZE));
@@ -276,12 +282,14 @@ export function SessionsManager(props: {
         ps.set("cursor", at);
       }
       try {
-        const res = await fetch(`/coddy/sessions?${ps.toString()}`);
+        const res = await fetch(`/coddy/sessions?${ps.toString()}`, {
+          signal: controller.signal,
+        });
         if (!res.ok) {
           throw new Error(String(res.status));
         }
         const data = (await res.json()) as ListResponse;
-        if (ticket !== ticketRef.current) {
+        if (controller.signal.aborted || ticket !== ticketRef.current) {
           return;
         }
         const next = data.sessions ?? [];
@@ -296,7 +304,7 @@ export function SessionsManager(props: {
         setHasMore(!!data.hasMore);
         setError(null);
       } catch (e) {
-        if (ticket !== ticketRef.current) {
+        if (controller.signal.aborted || ticket !== ticketRef.current) {
           return;
         }
         setError(
@@ -305,7 +313,8 @@ export function SessionsManager(props: {
           }),
         );
       } finally {
-        if (ticket === ticketRef.current) {
+        if (listReadRef.current === controller) {
+          listReadRef.current = null;
           setLoading(false);
         }
       }
@@ -318,6 +327,16 @@ export function SessionsManager(props: {
   // while the dialog is up would otherwise be overwritten by the older query.
   const loadRef = useRef(load);
   loadRef.current = load;
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      const read = listReadRef.current;
+      listReadRef.current = null;
+      read?.abort();
+    };
+  }, []);
 
   useEffect(() => {
     void load(true, null);

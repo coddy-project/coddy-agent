@@ -238,6 +238,8 @@ test("Escape closes the documentation reader opened from the rail", async () => 
 test("Escape closes Settings opened from the rail", async () => {
   mountInChat();
   fireEvent.click(await screen.findByTestId("nav-settings"));
+  // The first click loads the Settings chunk before the drawer can mount.
+  await act(() => vi.dynamicImportSettled());
   await screen.findByTestId("settings-screen");
   pressEscape();
   await backInChat("settings-screen");

@@ -374,6 +374,12 @@ export const SETTINGS_TEXTS = {
     label: "codexAuth.fieldLabel",
     desc: "codexAuth.description",
   },
+  decisionsCapability: {
+    label: "settings.decisions.capability",
+    desc: "settings.decisions.capabilityDesc",
+  },
+  decisionsProtocol: { label: "settings.decisions.protocol" },
+  decisionsOnly: { label: "settings.decisions.only" },
   modelProvider: { label: "settings.field.provider" },
   appearanceTheme: { label: "appearance.themeLabel" },
   appearanceSimple: {
@@ -436,6 +442,7 @@ export type OverrideTexts = {
   /** A second name drawn in the box (the proxy's switch, a model's Provider). */
   second?: string | undefined;
   secondDesc?: string | undefined;
+  third?: string | undefined;
 };
 
 /** The data-settings-anchor of a hand-drawn block. */

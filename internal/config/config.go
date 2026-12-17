@@ -254,7 +254,6 @@ func applyDefaults(cfg *Config) {
 	cfg.Memory.ApplyDefaults()
 
 	cfg.Decisions.Normalize()
-	cfg.Decisions.ApplyDefaults()
 
 	cfg.Scheduler.Normalize(p)
 	cfg.Scheduler.ApplyDefaults(p)

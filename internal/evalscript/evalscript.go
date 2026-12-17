@@ -36,10 +36,13 @@ type Limits struct {
 	Timeout time.Duration
 }
 
-type request struct {
-	ID   int             `json:"id"`
-	Name string          `json:"name"`
-	Args json.RawMessage `json:"args"`
+// Request identifies the operation independently of the server's tool names.
+type Request struct {
+	Resource  bool            `json:"resource"`
+	WithLinks bool            `json:"withLinks"`
+	ID        int             `json:"id"`
+	Name      string          `json:"name"`
+	Args      json.RawMessage `json:"args"`
 }
 
 type completion struct {
@@ -49,7 +52,7 @@ type completion struct {
 }
 
 type snapshot struct {
-	Requests []request       `json:"requests"`
+	Requests []Request       `json:"requests"`
 	Done     bool            `json:"done"`
 	Result   json.RawMessage `json:"result"`
 	Error    string          `json:"error"`
@@ -73,11 +76,19 @@ func (b *cappedBuffer) Write(p []byte) (int, error) {
 // context is canceled. At most 32 callbacks run at once; outstanding calls are
 // canceled and drained before Run returns.
 func Run(ctx context.Context, code string, call func(context.Context, string, json.RawMessage) (json.RawMessage, error)) (json.RawMessage, error) {
-	return RunWithLimits(ctx, code, call, Limits{})
+	if call == nil {
+		return nil, errors.New("tool callback is nil")
+	}
+	return RunWithLimits(ctx, code, func(ctx context.Context, req Request) (json.RawMessage, error) {
+		if req.Resource || req.WithLinks {
+			return nil, errors.New("MCP resources require an agent turn")
+		}
+		return call(ctx, req.Name, req.Args)
+	}, Limits{})
 }
 
 // RunWithLimits runs a script with the specified time limit.
-func RunWithLimits(ctx context.Context, code string, call func(context.Context, string, json.RawMessage) (json.RawMessage, error), limits Limits) (result json.RawMessage, err error) {
+func RunWithLimits(ctx context.Context, code string, call func(context.Context, Request) (json.RawMessage, error), limits Limits) (result json.RawMessage, err error) {
 	if len(code) > maxCode {
 		return nil, errors.New("script exceeds size limit")
 	}
@@ -107,7 +118,7 @@ func RunWithLimits(ctx context.Context, code string, call func(context.Context, 
 	if err = q.SetInterruptBudget(ctx, 10000); err != nil {
 		return nil, err
 	}
-	jobs := make(chan request, maxQueue)
+	jobs := make(chan Request, maxQueue)
 	results := make(chan completion)
 	var wg sync.WaitGroup
 	for range maxWorkers {
@@ -116,7 +127,7 @@ func RunWithLimits(ctx context.Context, code string, call func(context.Context, 
 				if ctx.Err() != nil {
 					return
 				}
-				value, e := call(ctx, job.Name, job.Args)
+				value, e := call(ctx, job)
 				res := completion{ID: job.ID}
 				if e != nil {
 					res.Error = e.Error()
@@ -253,24 +264,36 @@ const bootstrap = `
   let failure = "";
   let failed = false;
 
-  globalThis.tools = Object.freeze({
-    call(name, args) {
-      if (pending.size >= 128) {
-        return Promise.reject(new Error("too many pending tool calls"));
-      }
-      if (typeof name !== "string") {
-        return Promise.reject(new Error("tool name must be a string"));
-      }
-      const encoded = JSON.stringify(args);
-      if (encoded === undefined || encoded.length > 2097152) {
-        return Promise.reject(new Error("invalid or oversized arguments"));
-      }
-      const id = next++;
-      return new Promise((resolve, reject) => {
-        pending.set(id, {resolve, reject});
-        requests.push({id, name, args: JSON.parse(encoded)});
-      });
+  function enqueue(name, args, resource, withLinks) {
+    if (pending.size >= 128) {
+      return Promise.reject(new Error("too many pending tool calls"));
     }
+    if (typeof name !== "string") {
+      return Promise.reject(new Error("tool name must be a string"));
+    }
+    const encoded = JSON.stringify(args);
+    if (encoded === undefined || encoded.length > 2097152) {
+      return Promise.reject(new Error("invalid or oversized arguments"));
+    }
+    const id = next++;
+    return new Promise((resolve, reject) => {
+      pending.set(id, {resolve, reject});
+      requests.push({id, name, resource, withLinks, args: JSON.parse(encoded)});
+    });
+  }
+
+  function resource(server, method, args) {
+    if (typeof server !== "string" || !server || server.includes("__")) {
+      return Promise.reject(new Error("invalid MCP server name"));
+    }
+    return enqueue(server + "__" + method, args, true, false);
+  }
+
+  globalThis.tools = Object.freeze({
+    call: (name, args) => enqueue(name, args, false, false),
+    callWithLinks: (name, args) => enqueue(name, args, false, true),
+    readResource: (server, uri) => resource(server, "resources/read", {uri}),
+    listResources: (server, cursor) => resource(server, "resources/list", {cursor})
   });
 
   globalThis.parallelMap = async (items, concurrency, fn) => {

@@ -38,6 +38,7 @@ type SidebarProps = {
   sessions?: Array<{
     id: string;
     archived?: boolean;
+    turnActive?: boolean;
     backgroundRunning?: number;
   }>;
   error?: string | null;
@@ -48,6 +49,7 @@ type SidebarProps = {
   onPick?: (id: string) => void;
   onClose?: () => void;
   onLoadMore?: () => void;
+  onSearchDraftChange?: (value: string) => void;
 };
 let sidebarOnArchive: SidebarProps["onArchive"];
 let sidebarOnPick: SidebarProps["onPick"];
@@ -78,6 +80,8 @@ const patchGate: Array<() => void> = [];
 let storedIds: string[] = [];
 let historyActive = 0;
 let backgroundRunning = 0;
+let backgroundTurn = false;
+let backgroundTurnId = "sess_00";
 // The PATCH reaches the disk only when the test releases it, so a listing
 // read while it is in flight still carries the row.
 let applyPatchOnRelease = false;
@@ -87,6 +91,12 @@ let holdCursorPages = false;
 let snapshotHeldPage = false;
 let throwCursorPages = false;
 const pageGate: Array<() => void> = [];
+let holdKeywordLists = false;
+let snapshotHeldKeywordList = false;
+const keywordGate: Array<{
+  signal: AbortSignal | null | undefined;
+  reply: () => void;
+}> = [];
 
 function listPage(url: string) {
   const q = new URL(url, "http://coddy.test").searchParams;
@@ -98,6 +108,7 @@ function listPage(url: string) {
       id,
       title: id,
       archived: archivedById.get(id) ?? false,
+      turnActive: id === backgroundTurnId && backgroundTurn,
       backgroundRunning: id === "sess_00" ? backgroundRunning : 0,
     }))
     .filter((row) =>
@@ -155,6 +166,18 @@ const fetchStub = vi.fn(
       return answer();
     }
     if (url.startsWith("/coddy/sessions?")) {
+      if (
+        holdKeywordLists &&
+        new URL(url, "http://coddy.test").searchParams.has("q")
+      ) {
+        const snapshot = snapshotHeldKeywordList ? listPage(url) : null;
+        return new Promise<Response>((resolve) => {
+          keywordGate.push({
+            signal: init?.signal,
+            reply: () => resolve(snapshot ?? listPage(url)),
+          });
+        });
+      }
       if (url.includes("cursor=")) {
         if (throwCursorPages) throw new TypeError("Failed to fetch");
         if (holdCursorPages) {
@@ -166,6 +189,9 @@ const fetchStub = vi.fn(
         }
       }
       return listPage(url);
+    }
+    if (url === `/coddy/sessions/${backgroundTurnId}/activity`) {
+      return json({ turnActive: backgroundTurn });
     }
     if ((init?.method ?? "GET") === "PATCH") {
       const patchMatch = url.match(/\/coddy\/sessions\/([^/?]+)/);
@@ -220,12 +246,17 @@ beforeEach(() => {
   storedIds = [];
   historyActive = 0;
   backgroundRunning = 0;
+  backgroundTurn = false;
+  backgroundTurnId = "sess_00";
   applyPatchOnRelease = false;
   failArchivePatch = false;
   holdCursorPages = false;
   snapshotHeldPage = false;
   throwCursorPages = false;
   pageGate.length = 0;
+  holdKeywordLists = false;
+  snapshotHeldKeywordList = false;
+  keywordGate.length = 0;
   archivedById.clear();
   holdMessages = false;
   holdArchivePatch = false;
@@ -240,6 +271,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
   window.location.hash = "";
 });
@@ -403,6 +435,129 @@ async function loadNextPage() {
   });
   await waitFor(() => expect(shownIds().length).toBeGreaterThan(before));
 }
+
+test("History aborts obsolete keyword reads on filter change and clear", async () => {
+  storedIds = sessionIds(45);
+  archivedById.set("sess_40", true);
+  renderApp();
+  await openHistory();
+  holdKeywordLists = true;
+  await act(async () => sidebar.onSearchDraftChange?.("older"));
+  await waitFor(() => expect(keywordGate).toHaveLength(1));
+
+  await act(async () => sidebar.onArchiveFilterChange?.("only"));
+  await waitFor(() => expect(keywordGate).toHaveLength(2));
+  expect(keywordGate[0]?.signal?.aborted).toBe(true);
+  expect(keywordGate[1]?.signal?.aborted).toBe(false);
+
+  await act(async () => sidebar.onSearchDraftChange?.(""));
+  await waitFor(() => expect(shownIds()).toEqual(["sess_40"]));
+  expect(keywordGate[1]?.signal?.aborted).toBe(true);
+  await act(async () => keywordGate.forEach(({ reply }) => reply()));
+  expect(shownIds()).toEqual(["sess_40"]);
+  expect(sidebar.error).toBeUndefined();
+});
+
+test("closing History aborts its pending keyword page", async () => {
+  storedIds = sessionIds(45);
+  renderApp();
+  await openHistory();
+  await act(async () => sidebar.onSearchDraftChange?.("sess"));
+  await waitFor(() => expect(listCalls().at(-1)).toContain("q=sess"));
+  holdKeywordLists = true;
+  await act(async () => sidebar.onLoadMore?.());
+  await waitFor(() => expect(keywordGate).toHaveLength(1));
+  expect(listCalls().at(-1)).toContain("cursor=30");
+
+  await act(async () => sidebar.onClose?.());
+  expect(keywordGate[0]?.signal?.aborted).toBe(true);
+  await act(async () => keywordGate[0]?.reply());
+  holdKeywordLists = false;
+  await openHistory();
+  await loadNextPage();
+  expect(shownIds()).toEqual(sessionIds(45));
+});
+
+test("History refreshes activity alongside a pending keyword reset", async () => {
+  storedIds = sessionIds(45);
+  historyActive = 1;
+  renderApp();
+  await openHistory();
+  holdKeywordLists = true;
+  await act(async () => sidebar.onSearchDraftChange?.("sess"));
+  await waitFor(() => expect(keywordGate).toHaveLength(2), { timeout: 3500 });
+  expect(keywordGate[0]?.signal?.aborted).toBe(false);
+  expect(keywordGate[1]?.signal?.aborted).toBe(false);
+
+  historyActive = 2;
+  await act(async () => keywordGate[1]?.reply());
+  expect(document.querySelector(".rail-active-count")?.textContent).toBe("2");
+  holdKeywordLists = false;
+  await act(async () => keywordGate[0]?.reply());
+  await loadNextPage();
+  expect(shownIds()).toEqual(sessionIds(45));
+}, 6500);
+
+test.each(["reset", "page", "off-page reset"])(
+  "History recovers a known turn with events disconnected during a keyword %s",
+  async (kind) => {
+    const setInterval = window.setInterval;
+    const intervals = vi
+      .spyOn(window, "setInterval")
+      .mockImplementation((callback, delay, ...args) =>
+        Reflect.apply(setInterval, window, [
+          callback,
+          delay === 2000 ? 60_000 : delay,
+          ...args,
+        ]),
+      );
+    storedIds = sessionIds(45);
+    historyActive = 1;
+    backgroundTurn = true;
+    if (kind === "off-page reset") backgroundTurnId = "sess_35";
+    const turnActive = () =>
+      sidebar.sessions?.find((row) => row.id === backgroundTurnId)?.turnActive;
+    renderApp();
+    await openHistory();
+    if (kind === "off-page reset") await loadNextPage();
+    expect(turnActive()).toBe(true);
+
+    holdKeywordLists = kind !== "page";
+    snapshotHeldKeywordList = true;
+    await act(async () => sidebar.onSearchDraftChange?.("sess"));
+    await waitFor(() => expect(listCalls().at(-1)).toContain("q=sess"));
+    if (kind === "page") {
+      holdKeywordLists = true;
+      await act(async () => sidebar.onLoadMore?.());
+      expect(listCalls().at(-1)).toContain("cursor=30");
+    }
+    expect(keywordGate).toHaveLength(1);
+
+    const before = listCalls().length;
+    historyActive = 0;
+    backgroundTurn = false;
+    const poll = intervals.mock.calls
+      .filter(([, delay]) => delay === 2000)
+      .at(-1)?.[0];
+    if (typeof poll !== "function")
+      throw new Error("History did not schedule recovery");
+    await act(async () => poll());
+    const recovery = listCalls().slice(before);
+    expect(recovery).toHaveLength(1);
+    expect(recovery[0]).toContain("include_activity=true");
+    expect(recovery[0]).not.toContain("q=");
+    expect(keywordGate[0]?.signal?.aborted).toBe(false);
+    expect(turnActive()).toBe(false);
+    expect(document.querySelector(".rail-active-count")).toBeNull();
+
+    holdKeywordLists = false;
+    await act(async () => keywordGate[0]?.reply());
+    expect(document.querySelector(".rail-active-count")).toBeNull();
+    if (kind !== "page") await loadNextPage();
+    expect(turnActive()).toBe(false);
+    expect(shownIds()).toEqual(sessionIds(45));
+  },
+);
 
 // Archiving from History used to wait for the PATCH and then read the list
 // again from its first page: the rows scrolling had loaded were gone, and so

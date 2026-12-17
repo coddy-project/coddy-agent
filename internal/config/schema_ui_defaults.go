@@ -101,7 +101,6 @@ func SchemaExampleConfigJSON() *ConfigJSON {
 		},
 		Decisions: DecisionsJSON{
 			Enabled:   false,
-			Model:     DecisionsModelFRIDA,
 			Threshold: DecisionsDefaultThreshold,
 		},
 		Subagents: SubagentsJSON{

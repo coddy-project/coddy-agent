@@ -137,7 +137,7 @@ func RunScheduledJob(ctx context.Context, cfg *config.Config, rt SubagentRuntime
 	model := strings.TrimSpace(spec.Model)
 	unknownModel := ""
 	if model == "" && def != nil && def.Model != "" {
-		if cfg.FindModelEntry(def.Model) != nil {
+		if cfg.FindChatModel(def.Model) != nil {
 			model = def.Model
 		} else {
 			unknownModel = def.Model
@@ -150,7 +150,7 @@ func RunScheduledJob(ctx context.Context, cfg *config.Config, rt SubagentRuntime
 	reasoning := ""
 	if def != nil && def.Reasoning != "" && def.Reasoning != config.ReasoningDefault {
 		runModel := session.ResolveModelID(cfg, model)
-		if containsString(cfg.ReasoningChoicesFor(cfg.FindModelEntry(runModel)), def.Reasoning) {
+		if containsString(cfg.ReasoningChoicesFor(cfg.FindChatModel(runModel)), def.Reasoning) {
 			reasoning = def.Reasoning
 		} else {
 			log.Warn("scheduled run: the definition names a reasoning level its model does not offer; the default is used", "job_id", jobID, "agent", def.Name, "reasoning", def.Reasoning, "model", runModel)

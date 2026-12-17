@@ -41,7 +41,7 @@ func (s *Server) coddyOnboardingStatusGet(w http.ResponseWriter, r *http.Request
 		}
 	}
 	modelRef := strings.TrimSpace(c.Agent.Model)
-	if modelRef == "" {
+	if c.FindChatModel(modelRef) == nil {
 		modelRef = c.FirstModelID()
 	}
 	agentReady := false
@@ -53,7 +53,7 @@ func (s *Server) coddyOnboardingStatusGet(w http.ResponseWriter, r *http.Request
 		FirstRun:            !hasConfig,
 		HasConfig:           hasConfig,
 		HasProviders:        len(c.Providers) > 0,
-		HasModels:           len(c.Models) > 0,
+		HasModels:           len(c.ChatModels()) > 0,
 		HasAgentModel:       modelRef != "",
 		HasAgentCredentials: agentReady,
 		MissingAPIKeys:      missing,

@@ -122,6 +122,12 @@ func answerProviderRequest(t *testing.T, w http.ResponseWriter, r *http.Request)
 	case r.Method == http.MethodPost && path == "/console/auth/device/token":
 		requireOpenCodeClientID(t, r, "")
 		_, _ = io.WriteString(w, `{"access_token":"account-access","refresh_token":"account-refresh","expires_in":600,"org_id":"org-test"}`)
+	case r.Method == http.MethodGet && path == "/inference/go/v1/usage":
+		if r.Header.Get("Authorization") != "Bearer account-access" || r.Header.Get("x-org-id") != "org-test" {
+			http.Error(w, "wrong account", http.StatusUnauthorized)
+			return true
+		}
+		_, _ = io.WriteString(w, openCodeUsageFixture)
 	case r.Method == http.MethodGet && path == "/console/api/user":
 		_, _ = io.WriteString(w, `{"id":"user-test","email":"test@example.com"}`)
 	case r.Method == http.MethodGet && path == "/console/api/orgs":
@@ -149,10 +155,18 @@ func answerProviderRequest(t *testing.T, w http.ResponseWriter, r *http.Request)
 	case r.Method == http.MethodGet && strings.HasSuffix(path, "/models"):
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = io.WriteString(w, `{"data":[{"id":"m"}]}`)
-	case r.Method == http.MethodPost && strings.HasSuffix(path, "/decisions"):
-		// The NeuralDeep decisions endpoint behind the command safety check.
+	case r.Method == http.MethodPost && (strings.HasSuffix(path, "/decisions") || strings.HasSuffix(path, "/systemone")):
+		var payload map[string]json.RawMessage
+		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+			http.Error(w, "invalid request", 400)
+			return true
+		}
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = io.WriteString(w, `{"answers":{"safety":{"choice":"safe","probabilities":{"safe":0.98,"unsafe":0.02}}}}`)
+		if payload["input"] != nil {
+			_, _ = io.WriteString(w, `{"answers":[{"type":"choice","name":"safety","choice":"safe","probabilities":[{"value":"safe","probability":0.98},{"value":"unsafe","probability":0.02}]}]}`)
+		} else {
+			_, _ = io.WriteString(w, `{"answers":{"safety":{"choice":"safe","probabilities":{"safe":0.98,"unsafe":0.02}}}}`)
+		}
 	case r.Method == http.MethodGet && strings.HasSuffix(path, "/limits"):
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = io.WriteString(w, neuralDeepUsageFixture)
@@ -625,6 +639,10 @@ func (s *providerProxyState) askOpenCodeAccount(name string) error {
 	if err := saveOpenCodeCredential(path, credential); err != nil {
 		return err
 	}
+	s.setenv(config.ProviderAPIKeyEnvVarName(name), "")
+	if _, _, err := OpenCodeUsageForProvider(ctx, config.ProviderConfig{Name: name, Type: row.typ, Proxy: row.setting}, path, nil); err != nil {
+		return err
+	}
 	in := ProviderInput{Type: "opencode", Model: "glm-5.3", AuthPath: path, ProxyURL: row.setting, RetryDisabled: true}
 	if _, err := ListModels(ctx, in); err != nil {
 		return err
@@ -638,6 +656,20 @@ func (s *providerProxyState) askOpenCodeAccount(name string) error {
 	}
 	_, err = p.Stream(ctx, []Message{{Role: RoleUser, Content: "ping"}}, nil, func(StreamChunk) {})
 	return err
+}
+
+func (s *providerProxyState) askDecisionProtocols(name string) error {
+	row, err := s.row(name)
+	if err != nil {
+		return err
+	}
+	for _, api := range []string{"systemone", "decisions"} {
+		p := config.ProviderConfig{Name: name, Type: "openai", APIBase: s.model.srv.URL, Proxy: row.setting}
+		if _, err := DecisionForProvider(context.Background(), p, "", "m", api, DecisionSubject{Command: "ls"}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (s *providerProxyState) askOpenAIEverything(name string) error {
@@ -1130,8 +1162,9 @@ func initializeProviderProxyScenario(t *testing.T) func(*godog.ScenarioContext) 
 		sc.Step(`^"([^"]*)" is asked for a completion and its model list$`, s.askCompletionAndModels)
 		sc.Step(`^"([^"]*)" is asked for a completion, its model list and its account usage$`, s.askOpenAIEverything)
 		sc.Step(`^"([^"]*)" is asked for a Responses completion and stream$`, s.askOpenAIResponses)
+		sc.Step(`^"([^"]*)" is asked for both decision protocols$`, s.askDecisionProtocols)
 		sc.Step(`^"([^"]*)" is asked for all OpenCode protocols and streams, its model list and a login config apply on "([^"]*)"$`, s.askOpenCodeEverything)
-		sc.Step(`^"([^"]*)" signs in an OpenCode account, refreshes it, lists models and chats$`, s.askOpenCodeAccount)
+		sc.Step(`^"([^"]*)" signs in an OpenCode account, refreshes it, reads Go usage, lists models and chats$`, s.askOpenCodeAccount)
 		sc.Step(`^"([^"]*)" signs in, refreshes, lists subscription models, reads usage and chats with all three streams$`, s.askKimiSubscription)
 		sc.Step(`^"([^"]*)" lists Platform models and chats$`, s.askKimiPlatform)
 		sc.Step(`^"([^"]*)" is asked for a completion, its model list, its account usage, a command safety decision and its auth flow$`, s.askNeuralDeepEverything)

@@ -21,7 +21,7 @@ import (
 
 func (b *Bot) handleModelCommand(ctx context.Context, bot *tgbotapi.BotAPI, msg *tgbotapi.Message, key string) {
 	cfg := b.runner.Cfg()
-	if len(cfg.Models) == 0 {
+	if len(cfg.ChatModels()) == 0 {
 		b.reply(bot, msg.Chat.ID, msg.MessageID, "⚠️ No models configured.")
 		return
 	}
@@ -31,11 +31,11 @@ func (b *Bot) handleModelCommand(ctx context.Context, bot *tgbotapi.BotAPI, msg 
 		return
 	}
 	current := st.EffectiveModelID(cfg)
-	kb := buildModelKeyboard(cfg.Models, current)
+	kb := buildModelKeyboard(cfg.ChatModels(), current)
 	b.log.Debug("telegram: model menu",
 		"session", st.GetID(),
 		"current", current,
-		"models", len(cfg.Models),
+		"models", len(cfg.ChatModels()),
 	)
 	m := tgbotapi.NewMessage(msg.Chat.ID, modelMenuText(current))
 	m.ReplyToMessageID = msg.MessageID
@@ -242,7 +242,7 @@ func (b *Bot) handleCallback(ctx context.Context, bot *tgbotapi.BotAPI, cbq *tgb
 
 	value := payload
 	if action == callbackActionModel {
-		model, ok := resolveModelCallback(b.runner.Cfg().Models, payload)
+		model, ok := resolveModelCallback(b.runner.Cfg().ChatModels(), payload)
 		if !ok {
 			b.log.Warn("telegram: callback model unknown", "payload", payload, "session", sessionID)
 			b.replyToTap(bot, cbq, "❌ That model is no longer configured.")
@@ -300,7 +300,7 @@ func (b *Bot) applyModel(ctx context.Context, bot *tgbotapi.BotAPI, cbq *tgbotap
 		b.store.SetLastModel(newModel)
 	}
 	cfg := b.runner.Cfg()
-	kb := buildModelKeyboard(cfg.Models, newModel)
+	kb := buildModelKeyboard(cfg.ChatModels(), newModel)
 	// A tap on the model the menu already marks current leaves nothing to
 	// show, and Telegram refuses an edit that changes nothing ("message is
 	// not modified"). The menu's text names the same model as its tick.
@@ -382,7 +382,7 @@ func (b *Bot) applyInitialModel(ctx context.Context, st *session.State) {
 	}
 	cfg := b.runner.Cfg()
 	initial := cfg.FirstModelID()
-	if last := b.store.LastModel(); cfg.FindModelEntry(last) != nil {
+	if last := b.store.LastModel(); cfg.FindChatModel(last) != nil {
 		initial = last
 	}
 	if initial == "" || initial == st.EffectiveModelID(cfg) {

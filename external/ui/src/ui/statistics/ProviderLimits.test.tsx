@@ -167,3 +167,84 @@ test("swarm keeps equal provider names on separate nodes and reports failed node
   expect(screen.getByRole("heading", { name: "offline" })).toBeInTheDocument();
   expect(screen.getByRole("alert")).toHaveTextContent("Could not read limits.");
 });
+
+test("disabled OpenCode Go keeps its brand without labeling Console as Go", async () => {
+  initLocale("en");
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () =>
+      Response.json({
+        providers: [
+          {
+            provider: "subscription",
+            providerType: "opencode",
+            unsupported: true,
+            disabled: true,
+          },
+          { provider: "console", providerType: "opencode", unsupported: true },
+        ],
+      }),
+    ),
+  );
+  render(
+    <ProviderLimits
+      aggregate={false}
+      nodes={undefined}
+      node=""
+      timezone="UTC"
+    />,
+  );
+  const go = await screen.findByRole("heading", { name: "subscription" });
+  expect(go.closest("article")).toHaveTextContent("OpenCode Go");
+  expect(go.closest("article")).toHaveTextContent(
+    "Limit reads are disabled in this provider’s settings.",
+  );
+  const consoleRow = screen.getByRole("heading", { name: "console" });
+  expect(consoleRow.closest("article")).not.toHaveTextContent("OpenCode Go");
+  expect(consoleRow.closest("article")).toHaveTextContent(
+    "This provider does not expose account limits to Coddy.",
+  );
+  expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
+});
+
+test("OpenCode Go shows three percentage windows in Russian", async () => {
+  initLocale("ru");
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () =>
+      Response.json({
+        providers: [
+          {
+            provider: "work",
+            providerType: "opencode",
+            windows: [
+              { id: "session", label: "5h", usedPercent: 0 },
+              { id: "week", label: "week", usedPercent: 100, exhausted: true },
+              { id: "month", label: "month", usedPercent: 100 },
+            ],
+          },
+        ],
+      }),
+    ),
+  );
+  render(
+    <ProviderLimits
+      aggregate={false}
+      nodes={undefined}
+      node=""
+      timezone="UTC"
+    />,
+  );
+  await screen.findByText("OpenCode Go");
+  expect(screen.getByText("Лимит исчерпан")).toBeInTheDocument();
+  for (const [label, value] of [
+    ["5h", "0"],
+    ["неделя", "100"],
+    ["месяц", "100"],
+  ] as const) {
+    expect(screen.getByRole("progressbar", { name: label })).toHaveAttribute(
+      "value",
+      value,
+    );
+  }
+});

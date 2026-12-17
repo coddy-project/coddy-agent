@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useT } from "../i18n/I18nProvider";
 import {
   usagePercent,
+  usageProviderBrand,
   usageWindowLabelKey,
   type ProviderUsage,
 } from "../chat/providerUsage";
@@ -162,7 +163,13 @@ export function ProviderLimits({
                   <header>
                     <h3>{usage.provider}</h3>
                     <span className="statistics-muted">
-                      {[usage.providerType, usage.plan]
+                      {[
+                        usage.providerType === "opencode" &&
+                        (!usage.unsupported || usage.disabled)
+                          ? usageProviderBrand(usage)
+                          : usage.providerType,
+                        usage.plan,
+                      ]
                         .filter(Boolean)
                         .join(" · ")}
                     </span>
@@ -207,7 +214,10 @@ export function ProviderLimits({
                         </p>
                       )}
                       {(usage.windows ?? []).map((window) => {
-                        const labelKey = usageWindowLabelKey(window);
+                        const labelKey = usageWindowLabelKey(
+                          window,
+                          usage.providerType,
+                        );
                         const label = labelKey
                           ? t(labelKey)
                           : window.label || window.id;
@@ -223,6 +233,12 @@ export function ProviderLimits({
                                 {t("stats.limitPercent", { percent })}
                               </span>
                             </div>
+                            {usage.providerType === "opencode" &&
+                              window.exhausted && (
+                                <p className="statistics-warning">
+                                  {t("stats.limitExhausted")}
+                                </p>
+                              )}
                             <progress
                               max={100}
                               value={Math.min(100, percent)}

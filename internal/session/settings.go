@@ -283,10 +283,10 @@ func (m *Manager) validateSettingsChange(st *State, ch SettingsChange) (map[stri
 	model := ""
 	if ch.Model != nil {
 		v := strings.TrimSpace(*ch.Model)
-		if cfg == nil || len(cfg.Models) == 0 {
+		if len(cfg.ChatModels()) == 0 {
 			return nil, fmt.Errorf("no models configured")
 		}
-		if v != "" && cfg.FindModelEntry(v) == nil {
+		if v != "" && cfg.FindChatModel(v) == nil {
 			return nil, fmt.Errorf("unknown model %q (configured: %s)", v, strings.Join(configuredModelIDs(cfg), ", "))
 		}
 		if v == "" && ch.Turns > 0 {
@@ -498,8 +498,8 @@ func configuredModelIDs(cfg *config.Config) []string {
 		return nil
 	}
 	out := make([]string, 0, len(cfg.Models))
-	for i := range cfg.Models {
-		out = append(out, cfg.Models[i].Model)
+	for _, model := range cfg.ChatModels() {
+		out = append(out, model.Model)
 	}
 	return out
 }

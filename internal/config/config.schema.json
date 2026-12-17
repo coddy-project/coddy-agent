@@ -158,7 +158,7 @@
               "boolean",
               "null"
             ],
-            "description": "Show this provider's account usage panel (the console footer line and /usage, the usage section and banner in the web UI) and read the provider's usage endpoint for it (GET /v1/limits for type neuraldeep, the Codex backend's usage endpoint for type codex, the seat-management status RPC for type devin, GET {api_base}/limits for type openai). For type kimi, subscription usage reads /usages and Platform has no usage source. Omit or true keeps the panel on; false hides it and stops those reads for this row. Only providers whose type has a usage source are affected.",
+            "description": "Show this provider's account usage panel (the console footer line and /usage, the usage section and banner in the web UI) and read the provider's usage endpoint for it (GET /v1/limits for type neuraldeep, the Codex backend's usage endpoint for type codex, the seat-management status RPC for type devin, GET {api_base}/limits for type openai). For type opencode, only the Go gateway reports limits (GET /inference/go/v1/usage). For type kimi, subscription usage reads /usages and Platform has no usage source. Omit or true keeps the panel on; false hides it and stops those reads for this row. Only providers whose type has a usage source are affected.",
             "default": true
           },
           "acp": {
@@ -346,6 +346,31 @@
               "lossless_replay": {
                 "type": ["boolean", "null"],
                 "description": "Override support for replaying ordered Responses items independently of dynamic_instructions. Omit to use the default for the model and endpoint. Explicit false disables the capability. Applies only to Responses requests."
+              }
+            }
+          },
+          "decisions": {
+            "type": ["object", "null"],
+            "description": "Manual decisions settings or cached discovery for this model. Omit the block to use automatic detection.",
+            "additionalProperties": false,
+            "required": ["enable"],
+            "properties": {
+              "enable": {
+                "type": "boolean",
+                "description": "Required for a decisions block. True allows selecting the model for command safety decisions; false disables decisions for the model."
+              },
+              "api": {
+                "type": "string",
+                "enum": ["", "systemone", "decisions"],
+                "description": "Protocol for this model. Empty uses the catalog or lets the selected provider advertise the protocol."
+              },
+              "only": {
+                "type": "boolean",
+                "description": "Hide this model from chat and utility roles, even when decisions are disabled. Models known to support only decisions remain excluded."
+              },
+              "detected": {
+                "type": "boolean",
+                "description": "Marks cached capability from model discovery rather than a manual override. Login may refresh a detected block. Omit this key or set it to false in a manual block."
               }
             }
           }
@@ -1415,22 +1440,17 @@
     "decisions": {
       "type": "object",
       "title": "Command safety decisions",
-      "description": "Ask the NeuralDeep decisions API whether a shell command is safe before the permission gate decides: a safe command runs without a prompt, an unsafe one is asked about in every mode, bypass included, and rejected where nobody can answer. See https://coddy.dev/docs/features/decisions.",
+      "description": "Ask the selected decisions model whether a shell command is safe before the permission gate decides: a safe command runs without a prompt, an unsafe one is asked about in every mode, bypass included, and rejected where nobody can answer. See https://coddy.dev/docs/features/decisions.",
       "additionalProperties": false,
       "properties": {
         "enable": {
           "type": "boolean",
-          "description": "Check run_command and ssh_run_command calls the operator did not allow explicitly against the decisions endpoint before the permission gate decides. A safe command runs without a prompt; an unsafe one, or one the check gave no verdict on, is asked about in every mode, bypass included, with the verdict in a prompt no mode or surface answers by itself, and where nobody can answer it is rejected, the rejection returned as the tool result so the session records it. Commands the allowlist, a session grant of exactly that command or a hook's allow approves are not checked, and neither are commands the operator approved in a prompt; a program-wide or prefix grant does not exempt a command from the check. Needs a NeuralDeep credential on the first provider row of type neuraldeep: its api_key or api_key_command, its NAME_API_KEY environment variable (NEURALDEEP_API_KEY for a row named neuraldeep or when there is no row) or its stored hub sign-in.",
+          "description": "Check run_command and ssh_run_command calls the operator did not allow explicitly against the decisions endpoint before the permission gate decides. A safe command runs without a prompt; an unsafe one, or one the check gave no verdict on, is asked about in every mode, bypass included, with the verdict in a prompt no mode or surface answers by itself, and where nobody can answer it is rejected, the rejection returned as the tool result so the session records it. Commands the allowlist, a session grant of exactly that command or a hook's allow approves are not checked, and neither are commands the operator approved in a prompt; a program-wide or prefix grant does not exempt a command from the check. A qualified model uses its configured provider. Legacy bare IDs use the first NeuralDeep provider or the default NeuralDeep connection when none is configured.",
           "default": false
         },
         "model": {
           "type": "string",
-          "description": "Decisions model to ask: frida-decisions (encoder pass, up to 512 tokens of command text, ~20 ms per request) or clef-flash (up to 8192 tokens, ~150 ms).",
-          "enum": [
-            "frida-decisions",
-            "clef-flash"
-          ],
-          "default": "frida-decisions"
+          "description": "Required when decisions.enable is true. Choose a configured provider/model reference on a neuraldeep, opencode, or openai provider. For an OpenAI-compatible provider other than openai, set api_base explicitly. Existing bare IDs frida-decisions and clef-flash still use the legacy NeuralDeep route. There is no default model."
         },
         "threshold": {
           "type": "number",

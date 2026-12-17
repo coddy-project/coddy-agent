@@ -1057,7 +1057,10 @@ func (s *Server) coddySessionsList(w http.ResponseWriter, r *http.Request) {
 	}
 	rows, activeCount := snap.rows, snap.activeCount
 	if q := strings.TrimSpace(r.URL.Query().Get("q")); q != "" {
-		rows, err = fs.FilterSnapshotListForSearch(rows, q)
+		rows, err = fs.FilterSnapshotListForSearchContext(r.Context(), rows, q)
+		if r.Context().Err() != nil {
+			return
+		}
 		if err != nil {
 			s.log.Error("coddy sessions list filter", "error", err)
 			http.Error(w, `{"error":{"message":"list failed"}}`, http.StatusInternalServerError)
@@ -1972,7 +1975,7 @@ func (s *Server) coddySessionPatch(w http.ResponseWriter, r *http.Request) {
 		case mid == "":
 			// Clearing the selection goes back to the configured agent model.
 			change.Model = &mid
-		case s.activeCfg() == nil || s.activeCfg().FindModelEntry(mid) == nil:
+		case s.activeCfg() == nil || s.activeCfg().FindChatModel(mid) == nil:
 			http.Error(w, errorJSON(ErrUnknownMetadataModel.Error()), http.StatusBadRequest)
 			return
 		default:

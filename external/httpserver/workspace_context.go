@@ -62,10 +62,24 @@ func workspaceContextPayload(cwd string) map[string]interface{} {
 	return payload
 }
 
-// coddyWorkspaceContextGet reports the workspace state for ?path= when given
-// (pre-session preview), otherwise for the session in X-Coddy-Session-ID
-// (or the server default cwd without the header).
+// A new web chat without a folder pick previews the server user's home.
+// This does not change the default cwd for API clients or existing sessions.
 func (s *Server) coddyWorkspaceContextGet(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Query().Get("home") == "true" {
+		home, err := os.UserHomeDir()
+		if err != nil || !filepath.IsAbs(home) {
+			http.Error(w, errorJSON("user home directory is unavailable"), http.StatusBadRequest)
+			return
+		}
+		dir, err := session.ValidateWorkspaceDir(home)
+		if err != nil {
+			http.Error(w, errorJSON(err.Error()), http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(workspaceContextPayload(dir))
+		return
+	}
 	cwd, ok := s.workspaceContextCWD(w, r)
 	if !ok {
 		return

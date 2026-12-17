@@ -223,6 +223,7 @@ export const messagesRu: Record<string, string> = {
   "stats.limitsUnauthorized":
     "Войдите в аккаунт провайдера, чтобы получить лимиты.",
   "stats.unlimited": "Без лимита объёма",
+  "stats.limitExhausted": "Лимит исчерпан",
   "stats.limitPercent": "Использовано {percent}%",
   "stats.limitUsed": "Использовано",
   "stats.limitTotal": "Лимит",
@@ -831,9 +832,31 @@ export const messagesRu: Record<string, string> = {
   "settings.group.memory.runs": "Запуски",
   "settings.group.memory.limits": "Ограничения",
   "settings.group.memory.instructions": "Инструкции",
+  "settings.decisions.group": "Decisions API",
+  "settings.decisions.capability": "Поддерживает decisions",
+  "settings.decisions.capabilityDesc":
+    "Использовать модель для проверки команд.",
+  "settings.decisions.select": "Выберите модель",
+  "settings.decisions.empty":
+    "Добавьте модель для проверки команд в настройках моделей",
+  "settings.modelIcons.text": "Текстовые ответы",
+  "settings.modelIcons.imageInput": "Распознаёт изображения",
+  "settings.modelIcons.imageOutput": "Создаёт изображения",
+  "settings.modelIcons.imageBoth": "Распознаёт и создаёт изображения",
+  "settings.modelIcons.decisions": "Поддерживает decisions",
+  "settings.modelIcons.decisionsOnly": "Только для decisions",
+  "settings.decisions.protocol": "Протокол decisions",
+  "settings.decisions.protocol.auto": "Автоматически",
+  "settings.decisions.protocol.systemone": "System One",
+  "settings.decisions.protocol.decisions": "OpenAI Decisions",
+  "settings.decisions.only": "Только для decisions",
+  "settings.decisions.unconfirmedModel":
+    "Модель выбрана для проверки команд, но её поддержка decisions пока не определена.",
+  "settings.decisions.invalidModel":
+    "Модель отсутствует или не поддерживает decisions. Выберите другую модель.",
   "settings.group.decisions.verdict": "Модель и порог",
   "settings.group.decisions.verdictDesc":
-    "Модель decisions получает каждую команду оболочки, локальную или через SSH, которую вы не разрешили явно, и команда считается небезопасной, когда вероятность небезопасного варианта достигает порога. Команда длиннее того, что читает модель, тоже считается небезопасной, frida-decisions читает 512 токенов, clef-flash 8192. Для проверки нужны учётные данные NeuralDeep в строке провайдера neuraldeep.",
+    "Coddy просит подтвердить запуск, если оценка опасности достигает порога или модель не может проверить команду целиком.",
   "settings.group.scheduler.jobs": "Задания",
   "settings.group.logger.main": "Настройки логирования",
   "settings.group.dashboard.main": "Настройки дашборда",
@@ -983,7 +1006,7 @@ export const messagesRu: Record<string, string> = {
     "Необязательный предел на каждый HTTP-запрос к LLM этого провайдера, включая чтение потокового тела ответа. 0 (по умолчанию) — без клиентского таймаута.",
   "settings.schema.providers.usage_limits_panel.label": "Панель лимитов",
   "settings.schema.providers.usage_limits_panel.desc":
-    "Показывать использование квоты аккаунта этого провайдера NeuralDeep, Codex, Devin или OpenAI-совместимого API здесь, в футере консоли и в /usage, читая его эндпоинт лимитов (GET {api_base}/limits для OpenAI-совместимых строк). Выключено скрывает панель и прекращает эти запросы для данной строки.",
+    "Показывать лимиты аккаунта в статистике, во всплывающей панели контекста, внизу консоли и в /usage. Работает с NeuralDeep, Codex, Devin, OpenCode Go и OpenAI-совместимыми провайдерами (GET {api_base}/limits). Если выключить панель, Coddy перестанет запрашивать лимиты этого провайдера.",
 
   "settings.schema.providers.acp.label": "ACP-агент",
   "settings.schema.providers.acp.desc":
@@ -1341,7 +1364,7 @@ export const messagesRu: Record<string, string> = {
     "Спрашивать NeuralDeep decisions API, безопасна ли команда оболочки, локальная или через SSH, до того как решает шлюз разрешений. Безопасная команда выполняется без запроса. О небезопасной спрашивают в любом режиме, включая bypass, а если ответить некому, её отклоняют, и отказ попадает в чат как результат команды. Список разрешённых команд, грант сессии именно на эту команду, allow-хук и команды, одобренные в запросе разрешения, не проверяются.",
   "settings.schema.decisions.model.label": "Модель decisions",
   "settings.schema.decisions.model.desc":
-    "frida-decisions: проход энкодера, до 512 токенов текста команды, ~20 мс на запрос, 1 единица квоты. clef-flash: до 8192 токенов, ~150 мс, 4 единицы квоты.",
+    "Выберите логическую модель с поддержкой decisions или один из встроенных вариантов NeuralDeep.",
   "settings.schema.decisions.threshold.label": "Порог небезопасности",
   "settings.schema.decisions.threshold.desc":
     'Вероятность опции "небезопасно", начиная с которой команда считается небезопасной. 0 - значение по умолчанию (0,5); ниже - строже, выше - допускает пограничные команды.',
@@ -1682,6 +1705,8 @@ export const messagesRu: Record<string, string> = {
   "onboarding.proxy": "URL прокси",
   "onboarding.proxyHint":
     "Прокси используется для получения списка моделей, авторизации и запросов к модели.",
+  "onboarding.noChatModels":
+    "У этого провайдера нет доступных моделей для чата. Выберите другого.",
   "onboarding.validationFailed": "Конфигурация недействительна.",
   "onboarding.saveFailed": "Не удалось сохранить конфигурацию ({status}).",
   "onboarding.saveFailedGeneric": "Не удалось сохранить конфигурацию.",
@@ -2137,9 +2162,10 @@ export const messagesRu: Record<string, string> = {
 
   "sessions.history": "История",
   "sessions.closeHistory": "Закрыть историю",
-  "sessions.searchPlaceholder": "Поиск по заголовку или первому сообщению",
+  "sessions.searchPlaceholder": "Заголовки, теги, папки, текст",
   "sessions.searchAriaLabel":
-    "Поиск в истории по заголовку или первому сообщению",
+    "Поиск по ключевым словам в заголовках, тегах, путях к рабочим папкам и любых сообщениях пользователя или ассистента",
+  "sessions.focusSearch": "Перейти к поиску по истории",
   "sessions.clearSearch": "Очистить поиск",
   "sessions.empty": "История пуста",
   "sessions.permissionRequired": "Требуется разрешение",
@@ -2246,7 +2272,6 @@ export const messagesRu: Record<string, string> = {
   "sessions.group.month": "Предыдущие 30 дней",
   "sessions.group.older": "Раньше",
   "sessions.group.undated": "Без даты",
-  "sessions.group.noWorkspace": "Без воркспейса",
   "sessions.group.untagged": "Без тегов",
   "sessions.group.collapse": "Свернуть группу {group}",
   "sessions.group.expand": "Развернуть группу {group}",
@@ -2488,6 +2513,7 @@ export const messagesRu: Record<string, string> = {
   "usage.bannerLimitReachedResets":
     "Лимит использования исчерпан · Сброс {time}",
   "usage.bannerDismiss": "Скрыть",
+  "usage.window.month": "месяц",
   "usage.window.week": "неделя",
   "usage.window.day": "день",
   "usage.bannerRateLimited": "Лимит запросов · повтор через {retry}",
@@ -3486,7 +3512,9 @@ export const messagesRu: Record<string, string> = {
   "swarm.state.dialsOut": "исходящее подключение",
   "swarm.state.offline": "не в сети",
   "swarm.state.noRoute": "нет маршрута",
-  "swarm.search.placeholder": "Поиск по задаче, папке, узлу или адресу",
+  "swarm.search.placeholder": "Поиск чатов, сообщений и узлов",
+  "swarm.search.ariaLabel":
+    "Поиск по заголовкам, тегам, путям к рабочим папкам, любым сообщениям пользователя или ассистента, именам и адресам узлов",
   "swarm.results.label": "Результаты поиска",
   "swarm.results.nodes": "Узлы",
   "swarm.results.sessions": "Сессии",

@@ -407,6 +407,8 @@ export function usageProviderBrand(u: ProviderUsage): string {
       return "Codex";
     case "devin":
       return "Devin";
+    case "opencode":
+      return "OpenCode Go";
     case "kimi":
       return "Kimi";
     default:
@@ -446,8 +448,11 @@ export function usagePlanLabel(plan: string | undefined): string {
  */
 export function usageWindowLabelKey(
   w: Pick<UsageWindow, "id"> & Partial<Pick<UsageWindow, "label">>,
+  providerType?: string,
 ): string {
   switch (w.label || w.id) {
+    case "month":
+      return providerType === "opencode" ? "usage.window.month" : "";
     case "week":
       return "usage.window.week";
     case "day":

@@ -170,7 +170,7 @@ test("permission preview uses the matching tool call arguments", () => {
   expect(screen.queryByText("Update the requested component")).toBeNull();
 });
 
-test("plan document forwards Run plan and Discard to the transcript handlers", () => {
+test("Run plan stays disabled until the turn ends", () => {
   const items: TranscriptItem[] = [
     {
       id: "p1",
@@ -185,18 +185,25 @@ test("plan document forwards Run plan and Discard to the transcript handlers", (
   const onRun = vi.fn();
   const onDiscard = vi.fn();
 
-  render(
-    <MessageList
-      items={items}
-      sessionId="sess_1"
-      onPlanDocumentRun={onRun}
-      onPlanDocumentDiscard={onDiscard}
-    />,
-  );
-
-  fireEvent.click(screen.getByRole("button", { name: /run plan/i }));
-  fireEvent.click(screen.getByRole("button", { name: /discard/i }));
+  const props = {
+    items,
+    sessionId: "sess_1",
+    onPlanDocumentRun: onRun,
+    onPlanDocumentDiscard: onDiscard,
+  };
+  const { rerender } = render(<MessageList {...props} />);
+  const run = screen.getByRole("button", { name: /run plan/i });
+  fireEvent.click(run);
   expect(onRun).toHaveBeenCalledWith("demo-plan");
+  rerender(<MessageList {...props} generating />);
+  expect(run).toBeDisabled();
+  fireEvent.click(run);
+  expect(onRun).toHaveBeenCalledTimes(1);
+  expect(screen.getByRole("button", { name: /discard/i })).toBeEnabled();
+
+  rerender(<MessageList {...props} generating={false} />);
+  expect(run).toBeEnabled();
+  fireEvent.click(screen.getByRole("button", { name: /discard/i }));
   expect(onDiscard).toHaveBeenCalledWith("p1", "demo-plan");
 });
 

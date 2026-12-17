@@ -112,6 +112,11 @@ test("the table asks for the statistics and renders a row per session", async ()
 
   await screen.findByTestId("sessions-manager-row-sess_one");
   expect(calls[0]?.url).toContain("include_stats=true");
+  expect(
+    screen.getByRole("searchbox", {
+      name: "Search chat history by keywords in titles, tags, workspace paths, or any user or assistant message",
+    }),
+  ).toHaveAttribute("placeholder", "Titles, tags, folders, messages");
 
   const first = screen.getByTestId("sessions-manager-row-sess_one");
   expect(first).toHaveTextContent("Refactor the parser");
@@ -339,6 +344,41 @@ test("a failed listing says so instead of rendering an empty history", async () 
   renderTable();
   const error = await screen.findByTestId("sessions-manager-error");
   expect(error).toHaveTextContent("503");
+});
+
+test("Sessions aborts a replaced keyword listing and aborts again on unmount", async () => {
+  const pending: Array<AbortSignal | null | undefined> = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.includes("q=parser")) {
+        pending.push(init?.signal);
+        return new Promise<Response>((_, reject) => {
+          init?.signal?.addEventListener("abort", () =>
+            reject(init.signal?.reason),
+          );
+        });
+      }
+      return Response.json({ sessions: rows, hasMore: false });
+    }),
+  );
+  const table = renderTable();
+  await screen.findByTestId("sessions-manager-row-sess_one");
+  fireEvent.change(screen.getByTestId("sessions-manager-search"), {
+    target: { value: "parser" },
+  });
+  await waitFor(() => expect(pending).toHaveLength(1));
+
+  fireEvent.change(screen.getByTestId("sessions-manager-archive-filter"), {
+    target: { value: "all" },
+  });
+  await waitFor(() => expect(pending).toHaveLength(2));
+  expect(pending[0]?.aborted).toBe(true);
+  expect(pending[1]?.aborted).toBe(false);
+  expect(screen.queryByTestId("sessions-manager-error")).toBeNull();
+
+  table.unmount();
+  expect(pending[1]?.aborted).toBe(true);
 });
 
 // A narrowed search is a new working set: the ticks that went with the rows it

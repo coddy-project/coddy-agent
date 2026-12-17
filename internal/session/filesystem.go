@@ -56,6 +56,7 @@ type FileStore struct {
 
 	listMetaMu    sync.Mutex
 	listMetaCache map[string]cachedListMeta
+	searchCache   transcriptSearchCache
 
 	// childMu guards the index of nested bundles: the id of every session
 	// found inside another one, mapped to the directory it lives in.
@@ -1141,81 +1142,6 @@ func (f *FileStore) messageCountAt(dir string) int {
 	return len(wrap.Messages)
 }
 
-// FirstUserMessageContent returns trimmed content of the first message with role user
-// in messages.json order (skipping system, assistant, tool, etc. before it).
-func (f *FileStore) FirstUserMessageContent(sessionID string) (content string, found bool, err error) {
-	if f == nil || sessionID == "" {
-		return "", false, nil
-	}
-	msgPath := filepath.Join(f.SessionPath(sessionID), messagesFile)
-	b, readErr := os.ReadFile(msgPath)
-	if readErr != nil {
-		if os.IsNotExist(readErr) {
-			return "", false, nil
-		}
-		return "", false, readErr
-	}
-	var wrap messagesFileData
-	if jsonErr := json.Unmarshal(b, &wrap); jsonErr != nil {
-		return "", false, nil
-	}
-	for _, m := range wrap.Messages {
-		if m.Role == llm.RoleUser {
-			c := strings.TrimSpace(m.Content)
-			return c, c != "", nil
-		}
-	}
-	return "", false, nil
-}
-
-// matchesAnyTagSubstring reports whether one of the session's tags contains the
-// (already lower-cased) needle. Tags are stored normalized, so no folding here.
-func matchesAnyTagSubstring(tags []string, needle string) bool {
-	for _, tag := range tags {
-		if strings.Contains(tag, needle) {
-			return true
-		}
-	}
-	return false
-}
-
-// FilterSnapshotListForSearch keeps sessions where the title, the working directory, a tag,
-// or the first role-user message content matches needle (case-insensitive substring), checked
-// in that order because the first three are already in hand and the last needs a file read.
-//
-// The working directory is part of the search because it is often how someone remembers a
-// session: not by what they called it, but by which checkout it was about.
-func (f *FileStore) FilterSnapshotListForSearch(entries []SessionListEntry, q string) ([]SessionListEntry, error) {
-	needle := strings.ToLower(strings.TrimSpace(q))
-	if needle == "" {
-		return entries, nil
-	}
-	out := make([]SessionListEntry, 0)
-	for _, row := range entries {
-		title := strings.ToLower(strings.TrimSpace(row.Title))
-		if strings.Contains(title, needle) {
-			out = append(out, row)
-			continue
-		}
-		if cwd := strings.ToLower(strings.TrimSpace(row.CWD)); cwd != "" && strings.Contains(cwd, needle) {
-			out = append(out, row)
-			continue
-		}
-		if matchesAnyTagSubstring(row.Tags, needle) {
-			out = append(out, row)
-			continue
-		}
-		content, _, err := f.FirstUserMessageContent(row.SessionID)
-		if err != nil {
-			continue
-		}
-		if strings.Contains(strings.ToLower(content), needle) {
-			out = append(out, row)
-		}
-	}
-	return out, nil
-}
-
 // sameSessionMetaContents ignores timestamps, activity counters and message
 // statistics, which can advance in another process without this State changing
 // its own metadata.
@@ -1301,6 +1227,8 @@ func (f *FileStore) Save(state *State) error {
 	usable := cached != nil && cached.owner == stateID && cached.matchesFile(msgPath)
 
 	var pending []byte
+	var searchPrefix string
+	var projected int
 	messagesUnchanged := stale || (usable && cached.rev == msgRev)
 	if !messagesUnchanged {
 		// Only a history that grew purely at the end can be spliced onto what
@@ -1309,9 +1237,16 @@ func (f *FileStore) Save(state *State) error {
 		if usable && cached.editRev == msgEditRev {
 			base = cached
 		}
-		data, _, err := encodeMessagesFile(msgs, base, rewriteID)
+		data, encoded, err := encodeMessagesFile(msgs, base, rewriteID)
 		if err != nil {
 			return err
+		}
+		if encoded < len(msgs) {
+			if info, err := os.Stat(msgPath); err == nil {
+				if text, ok := f.searchCache.lookup(msgPath, info); ok {
+					searchPrefix, projected = text, len(msgs)-encoded
+				}
+			}
 		}
 		// A revision moves on any edit, including one that changed nothing in
 		// the end. Comparing what was encoded against what is already there
@@ -1484,6 +1419,9 @@ func (f *FileStore) Save(state *State) error {
 		entry := &persistedMessages{owner: stateID, rev: msgRev, editRev: msgEditRev, count: len(msgs), bytes: pending}
 		if st, err := os.Stat(msgPath); err == nil {
 			entry.size, entry.modTime = st.Size(), st.ModTime()
+			if !meta.IsSubagentRun() && !meta.ExcludedFromComposerSessionList(meta.ID) && !IsPrintOrigin(meta.Origin) {
+				f.searchCache.saved(msgPath, st, projectSearchMessages(msgs[projected:], searchPrefix))
+			}
 		}
 		f.rememberMessages(msgPath, entry)
 	case usable && (cached.rev != msgRev || cached.editRev != msgEditRev):

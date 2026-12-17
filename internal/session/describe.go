@@ -30,7 +30,7 @@ const DescribeMaxTokens = 512
 
 // DescribeTokenLimit preserves a selected model's smaller output cap.
 func DescribeTokenLimit(cfg *config.Config, model string) int {
-	if entry := cfg.FindModelEntry(model); entry != nil && entry.MaxTokens > 0 && entry.MaxTokens < DescribeMaxTokens {
+	if entry := cfg.FindChatModel(model); entry != nil && entry.MaxTokens > 0 && entry.MaxTokens < DescribeMaxTokens {
 		return entry.MaxTokens
 	}
 	return DescribeMaxTokens
@@ -40,11 +40,11 @@ func DescribeTokenLimit(cfg *config.Config, model string) int {
 // with turn-only settings taking precedence over the session setting.
 func DescribeRequestedModel(cfg *config.Config, model, text string) string {
 	if line, err := ParseSettingsCommands(text); err == nil {
-		if line.Session.Model != nil && cfg.FindModelEntry(*line.Session.Model) != nil {
+		if line.Session.Model != nil && cfg.FindChatModel(*line.Session.Model) != nil {
 			model = *line.Session.Model
 		}
 		for _, change := range line.Turns {
-			if change.Model != nil && cfg.FindModelEntry(*change.Model) != nil {
+			if change.Model != nil && cfg.FindChatModel(*change.Model) != nil {
 				model = *change.Model
 			}
 		}

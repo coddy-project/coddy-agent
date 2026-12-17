@@ -195,7 +195,7 @@ groups:
         summary: The on-demand memory subagent the model delegates to through spawn_agent, what it recalls and saves, its tools, the storage layout, configuration and cost.
       - path: features/decisions.md
         title: Command safety (decisions)
-        summary: "The NeuralDeep decisions check that asks whether a shell command is safe before the permission gate: a safe command runs without a prompt, an unsafe one is asked about in every mode, bypass included, and rejected where nobody can answer."
+        summary: "A configurable provider and model check shell commands before the permission gate; unsafe commands and missing verdicts require approval in every mode."
       - path: features/session-export.md
         title: Session export
         summary: /export and coddy sessions export, formats, path rules, trimming options, the JSON document.

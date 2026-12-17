@@ -42,7 +42,7 @@ func TestDesktopSurfacesRejectUntrustedBrowserOrigins(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				_ = res.Body.Close()
+				drainDesktopResponse(t, res)
 				if res.StatusCode == http.StatusForbidden || res.StatusCode == http.StatusMisdirectedRequest {
 					t.Fatalf("the desktop rejected its own %s request: %s", method, res.Status)
 				}
@@ -70,11 +70,7 @@ func TestDesktopSurfacesRejectUntrustedBrowserOrigins(t *testing.T) {
 					if err != nil {
 						t.Fatal(err)
 					}
-					defer func() {
-						if err := res.Body.Close(); err != nil {
-							t.Error(err)
-						}
-					}()
+					drainDesktopResponse(t, res)
 					if res.StatusCode != http.StatusForbidden && res.StatusCode != http.StatusMisdirectedRequest {
 						t.Fatalf("untrusted browser request reached the password-free desktop: %s (Access-Control-Allow-Origin %q)", res.Status, res.Header.Get("Access-Control-Allow-Origin"))
 					}
@@ -84,6 +80,18 @@ func TestDesktopSurfacesRejectUntrustedBrowserOrigins(t *testing.T) {
 				})
 			}
 		})
+	}
+}
+
+// Let the transport reuse the connection. Closing an unread body can leave
+// a spare dial waiting for its first request while the stand shuts down.
+func drainDesktopResponse(t *testing.T, res *http.Response) {
+	t.Helper()
+	if _, err := io.Copy(io.Discard, res.Body); err != nil {
+		t.Error(err)
+	}
+	if err := res.Body.Close(); err != nil {
+		t.Error(err)
 	}
 }
 
@@ -182,7 +190,7 @@ func TestDesktopBridgeExternalAuthBoundary(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer func() { _ = res.Body.Close() }()
+			drainDesktopResponse(t, res)
 			if res.StatusCode != want {
 				t.Fatalf("got %d, want %d", res.StatusCode, want)
 			}

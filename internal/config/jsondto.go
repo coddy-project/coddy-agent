@@ -45,6 +45,8 @@ type ConfigJSON struct {
 	// config_commit, a hand edit). A document without one is measured against the
 	// configuration live when the PUT arrives.
 	Revision string `json:"revision,omitempty"`
+	// DecisionsModelCapabilities is catalog metadata attached only to GET.
+	DecisionsModelCapabilities map[string]DecisionsModelOptions `json:"decisions_model_capabilities,omitempty"`
 }
 
 // GatewaysJSON mirrors GatewayConfig for JSON APIs.
@@ -147,6 +149,7 @@ type ModelJSON struct {
 	Stream    *bool                  `json:"stream,omitempty"`
 	Toolset   string                 `json:"toolset,omitempty"`
 	Responses *ResponsesModelOptions `json:"responses,omitempty"`
+	Decisions *DecisionsModelOptions `json:"decisions,omitempty"`
 }
 
 // ToolsetJSON mirrors Toolset. Empty and absent lists mean the same (no
@@ -621,6 +624,7 @@ func ConfigToJSONDTO(c *Config) *ConfigJSON {
 		mj.ReasoningLevels = cloneStringsPtr(m.ReasoningLevels)
 		mj.Stream = cloneBoolPtr(m.Stream)
 		mj.Responses = m.Responses.clone()
+		mj.Decisions = m.Decisions.clone()
 		out.Models = append(out.Models, mj)
 	}
 	for _, ts := range c.Toolsets {
@@ -903,6 +907,7 @@ func JSONDTOToConfig(j *ConfigJSON, paths Paths) *Config {
 		me.ReasoningLevels = cloneStringsPtr(m.ReasoningLevels)
 		me.Stream = cloneBoolPtr(m.Stream)
 		me.Responses = m.Responses.clone()
+		me.Decisions = m.Decisions.clone()
 		cfg.Models = append(cfg.Models, me)
 	}
 	for _, ts := range j.Toolsets {
@@ -1225,7 +1230,13 @@ func ParseAndValidateConfigJSON(data []byte, paths Paths) (*Config, error) {
 // This lets the UI save an edited, redacted config without wiping tokens it never received.
 func ParseConfigJSONPreservingSecrets(data []byte, paths Paths, current *Config) (*Config, error) {
 	var j ConfigJSON
-	if err := json.Unmarshal(data, &j); err != nil {
+	// Shadow the read-only field so a client can echo it back without its
+	// contents becoming part of validation or the saved configuration.
+	input := struct {
+		*ConfigJSON
+		DecisionsModelCapabilities json.RawMessage `json:"decisions_model_capabilities"`
+	}{ConfigJSON: &j}
+	if err := json.Unmarshal(data, &input); err != nil {
 		return nil, fmt.Errorf("json: %w", err)
 	}
 	cfg := JSONDTOToConfig(&j, paths)
