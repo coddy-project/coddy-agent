@@ -16,6 +16,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/EvilFreelancer/coddy-agent/internal/config"
 	"github.com/EvilFreelancer/coddy-agent/internal/platform"
@@ -231,10 +232,24 @@ func readPiUltraBearer(ctx context.Context, piBin string, env []string) (string,
 			return "", &ProviderUsageError{Kind: ProviderUsageUnavailable, Detail: "pi could not be started"}
 		}
 	}
-	if err != nil || token == "" || strings.ContainsAny(token, " \t") {
+	if err != nil || piBearerRejected(token) {
 		return "", &ProviderUsageError{Kind: ProviderUsageUnauthorized, Detail: "pi google-ai-ultra login is not ready"}
 	}
 	return token, nil
+}
+
+// piBearerRejected is true when the first stdout line is empty or contains
+// whitespace or a control character. Those bytes are not a bearer.
+func piBearerRejected(token string) bool {
+	if token == "" {
+		return true
+	}
+	for _, r := range token {
+		if unicode.IsSpace(r) || r < 0x20 || r == 0x7f {
+			return true
+		}
+	}
+	return false
 }
 
 type cappedBuffer struct {

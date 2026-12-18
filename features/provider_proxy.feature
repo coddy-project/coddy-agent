@@ -201,3 +201,19 @@ Feature: Each provider reaches its server the way its own proxy setting says
       | with proxy "inherit"    | 1           | 0   | 0      |
       | with proxy "none"       | 0           | 0   | 1      |
       | with a proxy of its own | 0           | 1   | 0      |
+
+  Scenario Outline: Pi Google AI Ultra quota read follows the ACP provider proxy
+    Given the environment names a proxy for every request
+    And an "acp" provider "pi" <setting>
+    When "pi" is asked for its Google AI Ultra account usage
+    Then every answer comes back
+    And the environment's proxy carried <environment> requests
+    And the own proxy of "pi" carried <own> requests
+    And the provider's servers were reached directly <direct> times
+
+    Examples:
+      | setting                 | environment | own | direct |
+      | without a proxy setting | 1           | 0   | 0      |
+      | with proxy "inherit"    | 1           | 0   | 0      |
+      | with proxy "none"       | 0           | 0   | 1      |
+      | with a proxy of its own | 0           | 1   | 0      |

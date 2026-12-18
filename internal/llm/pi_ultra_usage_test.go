@@ -140,6 +140,52 @@ func TestReadPiUltraBearerDropsCommandOutput(t *testing.T) {
 	}
 }
 
+func TestReadPiUltraBearerRejectsDirtyOutput(t *testing.T) {
+	empty := writePiStub(t, "", 0)
+	_, err := readPiUltraBearer(context.Background(), empty, nil)
+	if err == nil || !strings.Contains(err.Error(), ProviderUsageUnauthorized) {
+		t.Fatalf("empty: %v", err)
+	}
+
+	for _, token := range []string{"Refreshing...\rnot-ready", "ya29.a\vb", "ya29.a\fb", "ya29.a\u00a0b", "ya29.a\x7fb", "ya29.a\x01b"} {
+		if !piBearerRejected(token) {
+			t.Fatalf("accepted %q", token)
+		}
+	}
+	if piBearerRejected("ya29.ready-bearer") {
+		t.Fatal("clean token rejected")
+	}
+	scriptName, scriptBody := dirtyPiBearerScript()
+	dirty := writePiScript(t, scriptName, scriptBody)
+	_, err = readPiUltraBearer(context.Background(), dirty, nil)
+	if err == nil || !strings.Contains(err.Error(), ProviderUsageUnauthorized) || strings.Contains(err.Error(), "not-ready") || strings.Contains(err.Error(), "Refreshing") {
+		t.Fatalf("internal cr: %v", err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err = readPiUltraBearer(ctx, writePiStub(t, "ya29.ready-bearer", 0), nil)
+	if err == nil || !strings.Contains(err.Error(), ProviderUsageUnavailable) || !strings.Contains(err.Error(), "pi auth timed out") || strings.Contains(err.Error(), "ya29") {
+		t.Fatalf("cancel: %v", err)
+	}
+}
+
+func dirtyPiBearerScript() (name, body string) {
+	if runtime.GOOS == "windows" {
+		return "pi.cmd", "@echo off\r\npowershell -NoProfile -Command \"[Console]::Out.Write(('Refreshing...' + [char]13 + 'not-ready' + [char]10))\"\r\n"
+	}
+	return "pi", "#!/bin/sh\nprintf 'Refreshing...\\rnot-ready\\n'\n"
+}
+
+func writePiScript(t *testing.T, name, body string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), name)
+	if err := os.WriteFile(path, []byte(body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
 func TestReadPiUltraBearerStartFailureIsUnavailable(t *testing.T) {
 	missing := filepath.Join(t.TempDir(), "missing-pi")
 	_, err := readPiUltraBearer(context.Background(), missing, nil)
@@ -150,7 +196,11 @@ func TestReadPiUltraBearerStartFailureIsUnavailable(t *testing.T) {
 
 func TestPiBinaryPrefersTheRowCommand(t *testing.T) {
 	dir := t.TempDir()
-	sibling := filepath.Join(dir, piSiblingNames()[0])
+	name := "pi"
+	if runtime.GOOS == "windows" {
+		name = "pi.exe"
+	}
+	sibling := filepath.Join(dir, name)
 	if err := os.WriteFile(sibling, []byte("pi"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -158,6 +208,19 @@ func TestPiBinaryPrefersTheRowCommand(t *testing.T) {
 	got, err := piBinary(row)
 	if err != nil || got != sibling {
 		t.Fatalf("sibling pi: got %q err %v", got, err)
+	}
+	if runtime.GOOS == "windows" {
+		if err := os.Remove(sibling); err != nil {
+			t.Fatal(err)
+		}
+		cmdShim := filepath.Join(dir, "pi.cmd")
+		if err := os.WriteFile(cmdShim, []byte("pi"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		got, err = piBinary(row)
+		if err != nil || got != cmdShim {
+			t.Fatalf("sibling pi.cmd: got %q err %v", got, err)
+		}
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -212,7 +275,7 @@ func TestGoogleAIUltraUsageRejectsABadProxyBeforeReadingTheBearer(t *testing.T) 
 }
 
 func TestPiAuthEnvFollowsTheRowProxyAndExpandsHome(t *testing.T) {
-	for _, kv := range [][2]string{
+	proxyVars := [][2]string{
 		{"HTTPS_PROXY", "http://env-proxy.example"},
 		{"https_proxy", "http://env-proxy.example"},
 		{"HTTP_PROXY", "http://env-proxy.example"},
@@ -221,7 +284,8 @@ func TestPiAuthEnvFollowsTheRowProxyAndExpandsHome(t *testing.T) {
 		{"all_proxy", "http://env-all.example"},
 		{"NO_PROXY", "*"},
 		{"no_proxy", "*"},
-	} {
+	}
+	for _, kv := range proxyVars {
 		t.Setenv(kv[0], kv[1])
 	}
 	home, err := os.UserHomeDir()
@@ -256,8 +320,8 @@ func TestPiAuthEnvFollowsTheRowProxyAndExpandsHome(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range proxyEnvNames {
-		requireEnvAbsent(t, direct, name)
+	for _, kv := range proxyVars {
+		requireEnvAbsent(t, direct, kv[0])
 	}
 	requireEnv(t, direct, "PI_CODING_AGENT_DIR", profile)
 
