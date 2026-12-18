@@ -205,10 +205,30 @@ func providerUsageSource(providerType string) bool {
 	}
 }
 
-// ProviderUsageEnabled says whether a row is read at all: its type has a
-// usage source and its panel is on (providers[].usage_limits_panel).
+// ProviderUsageEnabled says whether a row is read at all: it has a usage
+// source and its panel is on (providers[].usage_limits_panel). A pi-acp
+// command is a source even though its type is acp; other ACP commands are not.
 func ProviderUsageEnabled(prov *config.ProviderConfig) bool {
-	return prov != nil && providerUsageSource(prov.Type) && (!strings.EqualFold(strings.TrimSpace(prov.Type), "kimi") || strings.TrimSpace(prov.Mode) != "platform") && prov.EffectiveUsageLimitsPanel()
+	if prov == nil || !prov.EffectiveUsageLimitsPanel() {
+		return false
+	}
+	if providerUsageSource(prov.Type) {
+		return !strings.EqualFold(strings.TrimSpace(prov.Type), "kimi") || strings.TrimSpace(prov.Mode) != "platform"
+	}
+	return llm.PiACPUsageSource(*prov)
+}
+
+// providerUsageDisabled reports the Disabled flag of an unread row. A typed
+// source stays disabled for kimi platform mode, matching the previous
+// answer. A pi-acp row is disabled only when its panel is off.
+func providerUsageDisabled(prov *config.ProviderConfig) bool {
+	if prov == nil {
+		return false
+	}
+	if providerUsageSource(prov.Type) {
+		return true
+	}
+	return llm.PiACPUsageSource(*prov) && !prov.EffectiveUsageLimitsPanel()
 }
 
 func usageAuthPath(cfg *config.Config, prov *config.ProviderConfig) string {
@@ -278,7 +298,7 @@ func (m *Manager) providerUsageRead(ctx context.Context, providerName string, re
 			Provider:      prov.Name,
 			ProviderType:  prov.Type,
 			Unsupported:   true,
-			Disabled:      providerUsageSource(prov.Type),
+			Disabled:      providerUsageDisabled(prov),
 		}, nil
 	}
 	authPath := usageAuthPath(cfg, prov)

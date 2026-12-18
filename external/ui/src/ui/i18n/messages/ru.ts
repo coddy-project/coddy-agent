@@ -2361,6 +2361,7 @@ export const messagesRu: Record<string, string> = {
   "usage.bannerDismiss": "Скрыть",
   "usage.window.week": "неделя",
   "usage.window.day": "день",
+  "usage.window.month": "месяц",
   "usage.bannerRateLimited": "Лимит запросов · повтор через {retry}",
   "usage.bannerKeyBlocked": "Ключ заблокирован на хабе",
   "usage.bannerWalletEmpty": "Кошелёк пуст, пополните его, чтобы продолжить",

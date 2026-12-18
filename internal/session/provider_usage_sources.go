@@ -45,6 +45,11 @@ func providerUsageFingerprint(provider config.ProviderConfig, authPath string, c
 		return fmt.Sprintf("%x", sum)
 	case "openai":
 		return llm.OpenAIUsageFingerprint(provider)
+	case "acp":
+		if llm.PiACPUsageSource(provider) {
+			return llm.PiACPUsageFingerprint(provider)
+		}
+		return ""
 	default:
 		// No usage source, no cache key: a caller that skipped the
 		// providerUsageSource gate must not get NeuralDeep's fingerprint
@@ -172,8 +177,40 @@ func (m *Manager) fetchProviderUsageBound(ctx context.Context, provider config.P
 			return mapNeuralDeepUsage(payload.Neural, provider.Name, m.usageNow()), "", nil
 		}
 		return acp.ProviderUsageUpdate{}, "", &llm.ProviderUsageError{Kind: llm.ProviderUsageInvalid, Detail: "the limits answer carries no usable usage"}
+	case "acp":
+		if !llm.PiACPUsageSource(provider) {
+			return acp.ProviderUsageUpdate{}, "", fmt.Errorf("provider usage: unsupported source")
+		}
+		u, err := llm.GoogleAIUltraUsageForProvider(ctx, provider)
+		if err != nil {
+			return acp.ProviderUsageUpdate{}, "", err
+		}
+		return mapPiUltraUsage(u, provider.Name, m.usageNow()), "", nil
 	default:
 		return acp.ProviderUsageUpdate{}, "", fmt.Errorf("provider usage: unsupported source")
+	}
+}
+
+func mapPiUltraUsage(u *llm.GoogleAIUltraUsage, provider string, now time.Time) acp.ProviderUsageUpdate {
+	w := acp.UsageWindow{
+		ID:          "month",
+		Label:       "month",
+		UsedPercent: clampPercent(100 - u.RemainingPercent),
+		Exhausted:   u.RemainingPercent <= 0,
+	}
+	if !u.ResetAt.IsZero() {
+		w.ResetsAt = u.ResetAt.UTC().Format(time.RFC3339)
+		if seconds := int(u.ResetAt.Sub(now).Seconds()); seconds > 0 {
+			w.ResetInSec = seconds
+		}
+	}
+	return acp.ProviderUsageUpdate{
+		SessionUpdate: acp.UpdateTypeProviderUsage,
+		Provider:      provider,
+		ProviderType:  "acp",
+		Plan:          "Google AI Ultra",
+		FetchedAt:     now.UTC().Format(time.RFC3339),
+		Windows:       []acp.UsageWindow{w},
 	}
 }
 

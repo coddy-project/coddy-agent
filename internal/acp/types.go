@@ -982,8 +982,9 @@ type SessionInfoUpdate struct {
 // session's model: how much of each metered window is spent, when it resets,
 // the wallet balance for wallet keys, and whether a request would be refused
 // right now. The provider types that fill it today are neuraldeep (GET
-// /v1/limits on the hub), codex (the Codex backend's usage endpoint) and
-// devin (the seat-management status RPC); consumers branch on ProviderType.
+// /v1/limits on the hub), codex (the Codex backend's usage endpoint),
+// devin (the seat-management status RPC) and a pi-acp row (the Google AI
+// Ultra monthly allowance); consumers branch on ProviderType.
 // The update never carries a credential, a hub URL, or a dollar amount.
 //
 // Relative durations (ResetInSec, RetryInSec, Rate.ResetInSec) are corrected
