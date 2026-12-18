@@ -142,7 +142,7 @@ func piBinary(provider config.ProviderConfig) (string, error) {
 		command := expandLeadingHome(strings.TrimSpace(provider.ACP.Command))
 		if commandHasDir(command) {
 			for _, name := range piSiblingNames() {
-				sibling := filepath.Join(filepath.Dir(command), name)
+				sibling := piSiblingPath(command, name)
 				if info, err := os.Stat(sibling); err == nil && !info.IsDir() {
 					return sibling, nil
 				}
@@ -162,6 +162,16 @@ func piSiblingNames() []string {
 		return []string{"pi.exe", "pi.cmd"}
 	}
 	return []string{"pi"}
+}
+
+// piSiblingPath keeps a relative directory. filepath.Join cleans "." away,
+// and a bare name would be a PATH lookup instead of the sibling of pi-acp.
+func piSiblingPath(command, name string) string {
+	sibling := filepath.Join(filepath.Dir(command), name)
+	if commandHasDir(command) && !commandHasDir(sibling) {
+		return "." + string(filepath.Separator) + name
+	}
+	return sibling
 }
 
 func commandHasDir(command string) bool {
@@ -294,8 +304,8 @@ func fetchGoogleAIUltraUsage(ctx context.Context, quotaURL, token, proxy string)
 	reqCtx, cancel := context.WithTimeout(ctx, googleAIUltraReadTimeout)
 	defer cancel()
 	req = req.WithContext(reqCtx)
+	// Transport may still read Header after Do. The request stays local.
 	resp, err := client.Do(req)
-	req.Header.Del("Authorization")
 	if err != nil {
 		return nil, &ProviderUsageError{Kind: ProviderUsageUnavailable, Detail: "quota request failed"}
 	}

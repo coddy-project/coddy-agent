@@ -194,6 +194,26 @@ func TestReadPiUltraBearerStartFailureIsUnavailable(t *testing.T) {
 	}
 }
 
+func TestPiSiblingPathKeepsARelativeDirectory(t *testing.T) {
+	sep := string(filepath.Separator)
+	name := "pi"
+	if runtime.GOOS == "windows" {
+		name = "pi.exe"
+	}
+	got := piSiblingPath("."+sep+"pi-acp", name)
+	if want := "." + sep + name; got != want {
+		t.Fatalf("dot sibling: got %q want %q", got, want)
+	}
+	got = piSiblingPath("."+sep+"."+sep+"pi-acp", name)
+	if want := "." + sep + name; got != want {
+		t.Fatalf("cleaned dot sibling: got %q want %q", got, want)
+	}
+	got = piSiblingPath("tools"+sep+"pi-acp", name)
+	if want := "tools" + sep + name; got != want {
+		t.Fatalf("nested sibling: got %q want %q", got, want)
+	}
+}
+
 func TestPiBinaryPrefersTheRowCommand(t *testing.T) {
 	dir := t.TempDir()
 	name := "pi"
