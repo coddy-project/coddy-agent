@@ -437,21 +437,37 @@ func killPidFile(path string) {
 
 func writePiStub(t *testing.T, token string, exitCode int) string {
 	t.Helper()
-	dir := t.TempDir()
-	var name, body string
-	if runtime.GOOS == "windows" {
-		name = "pi.cmd"
-		body = "@echo off\r\necho " + token + "\r\n"
-		if exitCode != 0 {
-			body += "exit /b " + strconv.Itoa(exitCode) + "\r\n"
-		}
-	} else {
-		name = "pi"
-		body = "#!/bin/sh\nprintf '%s\\n' '" + token + "'\nexit " + strconv.Itoa(exitCode) + "\n"
-	}
-	path := filepath.Join(dir, name)
+	name, body := piStubScript(runtime.GOOS, token, exitCode)
+	path := filepath.Join(t.TempDir(), name)
 	if err := os.WriteFile(path, []byte(body), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	return path
+}
+
+// piStubScript builds the fake pi process. An empty token on Windows must
+// not use bare `echo`, which prints "ECHO is off." instead of nothing.
+func piStubScript(goos, token string, exitCode int) (string, string) {
+	if goos == "windows" {
+		body := "@echo off\r\n"
+		if token != "" {
+			body += "echo " + token + "\r\n"
+		}
+		if exitCode != 0 {
+			body += "exit /b " + strconv.Itoa(exitCode) + "\r\n"
+		}
+		return "pi.cmd", body
+	}
+	return "pi", "#!/bin/sh\nprintf '%s\\n' '" + token + "'\nexit " + strconv.Itoa(exitCode) + "\n"
+}
+
+func TestWindowsEmptyPiStubPrintsNothing(t *testing.T) {
+	name, body := piStubScript("windows", "", 0)
+	if name != "pi.cmd" || body != "@echo off\r\n" {
+		t.Fatalf("empty windows stub: name=%q body=%q", name, body)
+	}
+	name, body = piStubScript("windows", "ya29.ready-bearer", 1)
+	if name != "pi.cmd" || !strings.Contains(body, "echo ya29.ready-bearer\r\n") || !strings.Contains(body, "exit /b 1\r\n") {
+		t.Fatalf("token windows stub: name=%q body=%q", name, body)
+	}
 }
