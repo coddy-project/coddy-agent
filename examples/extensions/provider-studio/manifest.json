@@ -1,0 +1,9 @@
+{
+  "api": 4,
+  "id": "provider-studio",
+  "name": "Provider Studio",
+  "version": "1.0.0",
+  "ui": { "entry": "main.js" },
+  "required_features": ["providers.register.v1", "onboarding.providers.v1"],
+  "permissions": ["ui.alter", "config.write"]
+}

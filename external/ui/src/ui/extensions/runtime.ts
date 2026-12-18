@@ -1,4 +1,5 @@
 import * as React from "react";
+import { ProviderCatalog, type ProviderUI } from "./providerCatalog";
 import { requireEnvironmentReload } from "../env/remoteEnv";
 import { extensionNetwork, type ExtensionNetwork } from "./network";
 import {
@@ -182,7 +183,8 @@ export type ExtensionAPI = {
   /** The model catalog of the server the page talks to. */
   models: ExtensionModelsAPI;
   /** The configured providers and the models they advertise. */
-  providers: ExtensionProvidersAPI;
+  providers: ExtensionProvidersAPI & ProviderUI["providers"];
+  onboarding: ProviderUI["onboarding"];
   /** The composer's draft and picks: what an alternative input line drives. */
   ide: Pick<ReturnType<typeof submissionAPI>, "registerEditor">;
   composer: {
@@ -388,6 +390,7 @@ export class ExtensionRuntime {
       this.reportError(owner, String(error));
     },
   );
+  readonly providerCatalog = new ProviderCatalog(() => this.publish({}));
   readonly settingsAlters = new Contributions<SettingsSectionAlter>(() =>
     this.publish({}),
   );
@@ -691,6 +694,7 @@ export class ExtensionRuntime {
       } as Partial<RuntimeSnapshot>);
     };
     const submission = submissionAPI(entry, controller.signal);
+    const providerUI = this.providerCatalog.bind(entry, controller.signal);
     const api: ExtensionAPI = {
       api: 1,
       id: entry.id,
@@ -824,10 +828,14 @@ export class ExtensionRuntime {
       },
       tasks: extensionTasks(controller.signal),
       models: extensionModels(controller.signal),
-      providers: extensionProviders(controller.signal, {
-        owner: entry.id,
-        sha256: entry.sha256,
-      }),
+      providers: {
+        ...extensionProviders(controller.signal, {
+          owner: entry.id,
+          sha256: entry.sha256,
+        }),
+        ...providerUI.providers,
+      },
+      onboarding: providerUI.onboarding,
       ide: { registerEditor: submission.registerEditor },
       composer: {
         beforeSubmit: submission.beforeSubmit,

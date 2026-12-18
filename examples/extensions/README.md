@@ -15,6 +15,14 @@ For a separate product, review `product.json` and run `coddy product install /ab
 
 Install these separately in a disposable setup. The product does not enable them.
 
+### Provider Studio
+
+Install `optional/provider-studio.zip` and restart onboarding from Settings > Appearance. The example registers Studio Local, puts it first in Settings and offers four cards during setup. It expects an OpenAI-compatible server at `http://127.0.0.1:11434/v1` on the Coddy host. Select a model installed there or edit `apiBase` and `model` in the example before packaging.
+
+Choose Studio Local to see the fixed endpoint and editable model without a key prompt. The example saves Workspace name and Starting view as sample preferences under `extension_values.provider-studio`. A distribution can read them with `coddy.settings.get`. They do not switch folders or tabs by themselves. Choose OpenAI-compatible to see the required gateway key and editable URL. The example never receives those credentials as onboarding answers.
+
+Disabling the extension restores the default catalog. Connections you saved remain in Settings.
+
 ### Project Desk
 
 Install `optional/project-desk.zip` on its own. It combines the project list and Code/Chat switcher in a single extension. If you already use Workbench and Code and Cowork, disable those examples first to avoid duplicate controls.

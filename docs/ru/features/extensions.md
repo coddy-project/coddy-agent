@@ -1050,7 +1050,36 @@ export async function activate(coddy) {
 
 ![Запрос с префиксом в Review Desk](../../assets/extensions/review-desk-composer-dark-1280.png)
 
-В [инструкции к примерам](../../../examples/extensions/README.md) описаны четыре отдельных пакета из `optional/`. Project Desk объединяет список проектов и вкладки Code и Chat. Policy Lab меняет порядок запроса разрешений и показывает результат правки без сохранения. Проверяйте его во временной папке. Для просмотра и отмены правок в Editor Review нужен мост IDE. Notice Inbox сохраняет текст уведомлений в локальном хранилище расширения.
+В [инструкции к примерам](../../../examples/extensions/README.md) описаны пять отдельных пакетов из `optional/`. Provider Studio меняет список подключений и поля мастера. Project Desk объединяет список проектов и вкладки Code и Chat. Policy Lab меняет порядок запроса разрешений и показывает результат правки без сохранения. Проверяйте его во временной папке. Для просмотра и отмены правок в Editor Review нужен мост IDE. Notice Inbox сохраняет текст уведомлений в локальном хранилище расширения.
+
+### Каталог провайдеров и онбординг
+
+[Provider Studio](../../../examples/extensions/provider-studio/main.js) регистрирует шлюз на встроенном протоколе OpenAI или Anthropic. Установите `optional/provider-studio.zip` и перезапустите онбординг в разделе "Настройки" > "Внешний вид". Укажите `providers.register.v1` и `onboarding.providers.v1` в `required_features`. Веб-интерфейс и настольное приложение используют один каталог.
+
+```js
+const preset = coddy.providers.register({
+  id: "studio", label: "Studio Local", description: "Local inference server",
+  type: "openai", apiBase: "http://127.0.0.1:11434/v1", model: "qwen3:8b"
+})
+coddy.providers.configureList({ id: "priority", order: ["studio"] })
+coddy.onboarding.configure({
+  id: "setup", only: ["studio", "compatible"], order: ["studio"],
+  fields: { studio: { apiKey: { hidden: true }, model: { required: true } } }
+})
+coddy.onboarding.registerField({
+  id: "layout", provider: "studio", type: "select", label: "Starting view",
+  options: ["Code", "Chat"]
+})
+```
+
+- Для всех четырёх методов нужны API 4 и `ui.alter`. Для регистрации провайдера или дополнительного поля также нужно право `config.write`. Каждый метод возвращает объект с методом `remove()`. При выгрузке расширения его элементы исчезают. Сохранённые подключения остаются в конфигурации.
+- `providers.register` добавляет шаблон в настройки и карточку в мастер. Укажите уникальный идентификатор в нижнем регистре, тип `openai` или `anthropic`, адрес HTTP(S) без учётных данных, строки запроса и фрагмента, а также имя модели без префикса провайдера. Необязательные `multimodal` и `maxContextTokens` задают параметры модели по умолчанию. За список моделей, прокси, ключи и запросы отвечает Coddy. Если у сохранённого провайдера с тем же именем другой адрес или протокол, мастер блокирует подключение. Для прямой записи в конфигурацию используйте `providers.upsert`.
+- `providers.configureList` управляет списком сохранённых подключений и шаблонов в настройках по имени. `onboarding.configure` управляет карточками по идентификатору. `only` задаёт список видимых элементов, `hide` исключает отдельные записи, `order` перемещает указанные имена в начало. Остальные строки сохраняют относительный порядок. Если карточек не осталось, мастер показывает встроенный каталог. Конфигурация и результат `providers.list()` не меняются.
+- В `fields` для каждой карточки можно настроить поля `apiKey`, `apiBase`, `proxy` и `model`. Укажите подпись `label` и подсказку `placeholder`. Для некоторых полей доступны `hidden` и `required`. Адрес зарегистрированного шлюза всегда виден и доступен только для чтения. На карточке совместимого API адрес можно ввести вручную. Скрыть ключ или потребовать его ввод можно только для протоколов OpenAI и Anthropic. Для провайдеров со входом через аккаунт остаётся штатная авторизация. Если поле прокси скрыто, мастер сохраняет прежний прокси.
+- `registerField` принимает `text`, `select` со списком строк `options` или `boolean`. Задайте начальное значение через `default`. Для обязательного текста укажите `required`. Без `provider` поле появится на всех карточках. При сохранении мастер записывает активные поля в `extension_values.<owner>` вместе с остальной конфигурацией после проверки. Используйте эти поля только для несекретных настроек.
+
+![Настройка Provider Studio](../../assets/extensions/provider-studio-setup-dark-1280.png)
+![Provider Studio на телефоне](../../assets/extensions/provider-studio-setup-dark-390.png)
 
 ### Project Desk
 
@@ -1716,7 +1745,9 @@ extensions:
 
 <!-- docsgen:source sha256=fd96afa788e8377d -->
 
-<!-- docsgen:source sha256=d48ed84051af9e35 -->
+<!-- docsgen:source sha256=01de3d71ae41ef74 -->
+
+<!-- docsgen:source sha256=5f253555dbadcb26 -->
 
 <!-- docsgen:source sha256=ea9ff887bf5bde11 -->
 

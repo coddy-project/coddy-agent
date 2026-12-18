@@ -21,6 +21,8 @@ export const EXTENSION_FEATURES = Object.freeze([
   "sessions.normalized",
   "providers.read",
   "providers.upsert",
+  "providers.register.v1",
+  "onboarding.providers.v1",
   "config.write",
   "theme.tokens",
   "theme.color",

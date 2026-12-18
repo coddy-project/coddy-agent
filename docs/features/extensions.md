@@ -1050,7 +1050,36 @@ In Review, click **Add #review** and send a message. The prefix adds a checklist
 
 ![Review Desk with a marked request](../assets/extensions/review-desk-composer-dark-1280.png)
 
-The [example guide](../../examples/extensions/README.md) covers four separate packages under `optional/`. Project Desk combines project navigation with Code and Chat. Policy Lab demonstrates permission overrides and a preview without saving. Test it in a disposable folder. Editor Review needs an IDE bridge for native review and undo. Notice Inbox stores notification text in local extension storage.
+The [example guide](../../examples/extensions/README.md) covers five separate packages under `optional/`. Provider Studio customizes the provider list and setup fields. Project Desk combines project navigation with Code and Chat. Policy Lab demonstrates permission overrides and a preview without saving. Test it in a disposable folder. Editor Review needs an IDE bridge for native review and undo. Notice Inbox stores notification text in local extension storage.
+
+### Provider catalog and onboarding
+
+[Provider Studio](../../examples/extensions/provider-studio/main.js) registers a gateway with a native OpenAI or Anthropic transport. Install `optional/provider-studio.zip` and restart onboarding from Settings > Appearance. Declare `providers.register.v1` and `onboarding.providers.v1` in `required_features`. The web and desktop UI share this catalog.
+
+```js
+const preset = coddy.providers.register({
+  id: "studio", label: "Studio Local", description: "Local inference server",
+  type: "openai", apiBase: "http://127.0.0.1:11434/v1", model: "qwen3:8b"
+})
+coddy.providers.configureList({ id: "priority", order: ["studio"] })
+coddy.onboarding.configure({
+  id: "setup", only: ["studio", "compatible"], order: ["studio"],
+  fields: { studio: { apiKey: { hidden: true }, model: { required: true } } }
+})
+coddy.onboarding.registerField({
+  id: "layout", provider: "studio", type: "select", label: "Starting view",
+  options: ["Code", "Chat"]
+})
+```
+
+- All four methods require API 4 and `ui.alter`. Registering a preset or extra field also requires `config.write`. Each returns a handle with `remove()`. Unloading removes the contributions. Saved connections stay in the configuration.
+- `providers.register` adds a template in Settings and a card in onboarding. Use a unique lowercase ID, `openai` or `anthropic`, an HTTP(S) endpoint without credentials, query or fragment, and a model ID relative to the provider. Optional `multimodal` and `maxContextTokens` supply model defaults. Coddy handles model discovery, proxy settings, keys and requests. A saved name with a different endpoint or protocol blocks setup. Use `providers.upsert` for a direct configuration write.
+- `providers.configureList` controls saved names and templates in Settings. `onboarding.configure` controls cards by preset ID. `only` limits the list, `hide` excludes entries and `order` moves names to the front. Other rows keep their relative order. If no cards remain, the picker falls back to the built-in catalog. The underlying configuration and `providers.list()` stay intact.
+- `fields` maps card IDs to `apiKey`, `apiBase`, `proxy` and `model` controls. Set `label` and `placeholder`, or `hidden` or `required` where applicable. A custom endpoint stays visible and fixed. The compatible card accepts a typed URL. Only OpenAI and Anthropic transports support hiding or requiring a key. The host keeps its sign-in flow for account providers. Hiding the proxy preserves a saved proxy.
+- `registerField` accepts `text`, `select` with string `options` or `boolean`. Use `default` for an initial value and `required` for nonempty text. Omit `provider` to show a field on every card. Save writes active fields into `extension_values.<owner>` in the same validated transaction. Use these fields for non-secret preferences only.
+
+![Provider Studio setup](../assets/extensions/provider-studio-setup-dark-1280.png)
+![Provider Studio on a phone](../assets/extensions/provider-studio-setup-dark-390.png)
 
 ### Project Desk
 

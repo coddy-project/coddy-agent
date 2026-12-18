@@ -1688,6 +1688,9 @@ export const messagesRu: Record<string, string> = {
   "onboarding.provider.codex.description": "Ваша подписка через OAuth",
   "onboarding.provider.opencode.description": "Ваша подписка Go или Console",
   "onboarding.provider.devin.description": "Подписка Devin со входом в аккаунт",
+  "onboarding.providerConflict":
+    "У провайдера с этим именем другой протокол или адрес. Проверьте его в настройках.",
+  "onboarding.modelId": "Идентификатор модели",
   "onboarding.apiKey": "Ключ API",
   "onboarding.showKey": "Показать",
   "onboarding.hideKey": "Скрыть",

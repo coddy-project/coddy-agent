@@ -1638,6 +1638,9 @@ export const messagesEn: Record<string, string> = {
   "onboarding.provider.opencode.description":
     "OpenCode Go or Console with account sign-in",
   "onboarding.provider.devin.description": "Devin models with browser sign-in",
+  "onboarding.providerConflict":
+    "This provider name already uses a different protocol or endpoint. Check it in Settings.",
+  "onboarding.modelId": "Model ID",
   "onboarding.apiKey": "API key",
   "onboarding.showKey": "Show",
   "onboarding.hideKey": "Hide",
