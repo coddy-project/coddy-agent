@@ -6,6 +6,7 @@ import {
   type CSSProperties,
   type ReactNode,
 } from "react";
+import { Chevron } from "../components/Chevron";
 import { FilePreview } from "../files/FilePreview";
 import { useExtensions } from "./ExtensionsProvider";
 import {
@@ -282,7 +283,10 @@ function Items({ tab, inputs }: { tab: Tab; inputs: Inputs }) {
           case "group":
             return (
               <details key={item.title + i} open={!item.collapsed}>
-                <summary>{item.title}</summary>
+                <summary>
+                  <Chevron />
+                  {item.title}
+                </summary>
                 <Items tab={{ row, items: item.items }} inputs={inputs} />
               </details>
             );

@@ -324,9 +324,22 @@
 }
 .ext-side summary,
 .ext-region summary {
-  color: var(--muted);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  list-style: none;
+  color: inherit;
+  opacity: 0.8;
   cursor: pointer;
   padding: 6px;
+}
+.ext-side summary::-webkit-details-marker,
+.ext-region summary::-webkit-details-marker {
+  display: none;
+}
+.ext-side details[open] > summary .coddy-chevron,
+.ext-region details[open] > summary .coddy-chevron {
+  transform: rotate(90deg);
 }
 .ext-side button,
 .ext-region button {
@@ -363,7 +376,8 @@
 .ext-muted,
 .ext-side small,
 .ext-region small {
-  color: var(--muted);
+  color: inherit;
+  opacity: 0.8;
 }
 .ext-side small {
   white-space: nowrap;
