@@ -128,7 +128,9 @@ func acpCommandBase(command string) string {
 	if i := strings.LastIndexAny(base, `/\`); i >= 0 {
 		base = base[i+1:]
 	}
-	return strings.TrimSuffix(base, ".exe")
+	// npm on Windows installs pi-acp.cmd beside pi-acp.exe.
+	base = strings.TrimSuffix(base, ".exe")
+	return strings.TrimSuffix(base, ".cmd")
 }
 
 func piBinary(provider config.ProviderConfig) (string, error) {
@@ -212,9 +214,13 @@ func readPiUltraBearer(ctx context.Context, piBin string, env []string) (string,
 	stdout.lim = piBearerOutputCap
 	cmd.Stdout = &stdout
 	cmd.Stderr = io.Discard
+	// A pi.cmd shim, or a wrapper whose grandchild keeps stdout, would hold
+	// Run past the deadline and pin the usage fetch. The same grace bounds
+	// an ACP agent's process group.
+	cmd.WaitDelay = acpTermGrace
 	platform.AdaptCommand(cmd)
 	err := cmd.Run()
-	if ctx.Err() != nil {
+	if ctx.Err() != nil || errors.Is(err, exec.ErrWaitDelay) {
 		return "", &ProviderUsageError{Kind: ProviderUsageUnavailable, Detail: "pi auth timed out"}
 	}
 	line, _, _ := strings.Cut(stdout.String(), "\n")

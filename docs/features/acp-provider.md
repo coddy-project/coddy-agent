@@ -63,7 +63,7 @@ On the provider row, `proxy` reaches the agent as its environment: `inherit` (th
 
 ## Pi and Google AI Ultra
 
-A row whose command is `pi-acp` (a path such as `/usr/local/bin/pi-acp` counts, and so does `pi-acp.exe`) shows the Google AI Ultra monthly allowance in the usage panel: the console footer, `/usage`, the web UI and `GET /coddy/providers/{name}/usage`. Coddy runs `pi auth print-bearer-token --provider google-ai-ultra`, then reads `remainingPercentage` and `resetTime` from `https://generativelanguage.googleapis.com/v1alpha:getUsagePerUserQuota`. The bearer is used for that one GET. It is not logged, it is not put in the usage snapshot, and model calls stay on unmodified `pi-acp`. Coddy does not sign in to Google.
+A row whose command is `pi-acp` (a path such as `/usr/local/bin/pi-acp` counts, and so do `pi-acp.exe` and `pi-acp.cmd`) shows the Google AI Ultra monthly allowance in the usage panel: the console footer, `/usage`, the web UI and `GET /coddy/providers/{name}/usage`. Coddy runs `pi auth print-bearer-token --provider google-ai-ultra`, then reads `remainingPercentage` and `resetTime` from `https://generativelanguage.googleapis.com/v1alpha:getUsagePerUserQuota`. The bearer is used for that one GET. It is not logged, it is not put in the usage snapshot, and model calls stay on unmodified `pi-acp`. Coddy does not sign in to Google.
 
 `pi` is `PI_ACP_PI_COMMAND` when that variable is set on the row, otherwise the `pi` program next to `pi-acp` when the command is a path, otherwise `pi` on `PATH`. Sign in inside Pi with `/login google-ai-ultra`.
 

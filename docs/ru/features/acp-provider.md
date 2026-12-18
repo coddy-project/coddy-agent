@@ -63,7 +63,7 @@ models:
 
 ## Pi и Google AI Ultra
 
-Строка с командой `pi-acp` (считается и путь вроде `/usr/local/bin/pi-acp`, и `pi-acp.exe`) показывает месячный лимит Google AI Ultra в панели лимитов: футер консоли, `/usage`, веб-интерфейс и `GET /coddy/providers/{name}/usage`. Coddy запускает `pi auth print-bearer-token --provider google-ai-ultra` и читает `remainingPercentage` и `resetTime` по адресу `https://generativelanguage.googleapis.com/v1alpha:getUsagePerUserQuota`. Bearer нужен только для этого GET. В лог и в снимок расхода он не попадает, а запросы модели идут в неизменённый `pi-acp`. В Google Coddy не входит.
+Строка с командой `pi-acp` (считается и путь вроде `/usr/local/bin/pi-acp`, и `pi-acp.exe`, и `pi-acp.cmd`) показывает месячный лимит Google AI Ultra в панели лимитов: футер консоли, `/usage`, веб-интерфейс и `GET /coddy/providers/{name}/usage`. Coddy запускает `pi auth print-bearer-token --provider google-ai-ultra` и читает `remainingPercentage` и `resetTime` по адресу `https://generativelanguage.googleapis.com/v1alpha:getUsagePerUserQuota`. Bearer нужен только для этого GET. В лог и в снимок расхода он не попадает, а запросы модели идут в неизменённый `pi-acp`. В Google Coddy не входит.
 
 `pi` берётся из `PI_ACP_PI_COMMAND`, если эта переменная задана в строке. Иначе, когда команда задана путём, это программа `pi` рядом с `pi-acp`. Иначе это `pi` из `PATH`. Вход выполняется в Pi командой `/login google-ai-ultra`.
 
@@ -210,4 +210,4 @@ Cursor работает как локальный агент со своими �
 - `exited` со stderr агента - агент остановился. Следующий вызов запустит его снова; запустите команду вручную, чтобы увидеть причину;
 - `Session is not active` от ZCode - две сессии одновременно обратились к одному процессу ZCode; задайте `process: per_session`.
 
-<!-- docsgen:source sha256=c59c3931ab4afb2c -->
+<!-- docsgen:source sha256=c3e51b34506b28f1 -->

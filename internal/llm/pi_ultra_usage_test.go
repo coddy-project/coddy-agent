@@ -26,6 +26,11 @@ func TestPiACPUsageSourceOnlyMatchesPiACP(t *testing.T) {
 	if !PiACPUsageSource(exe) {
 		t.Fatal("pi-acp.exe is a usage source")
 	}
+	cmdShim := pi
+	cmdShim.ACP = &config.ACPProviderConfig{Command: `C:\Users\alice\AppData\Roaming\npm\pi-acp.cmd`}
+	if !PiACPUsageSource(cmdShim) {
+		t.Fatal("pi-acp.cmd is a usage source")
+	}
 	for _, row := range []config.ProviderConfig{
 		{Type: "acp", ACP: &config.ACPProviderConfig{Command: "agy", Args: []string{"acp"}}},
 		{Type: "acp", ACP: &config.ACPProviderConfig{Command: "claude-agent-acp"}},
@@ -154,10 +159,15 @@ func TestPiBinaryPrefersTheRowCommand(t *testing.T) {
 	if err != nil || got != sibling {
 		t.Fatalf("sibling pi: got %q err %v", got, err)
 	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := filepath.Join(home, "configured", "pi")
 	row.ACP.Env = map[string]string{piACPPiCommandEnv: "~/configured/pi"}
 	got, err = piBinary(row)
-	if err != nil || got != expandLeadingHome("~/configured/pi") {
-		t.Fatalf("env pi: got %q err %v", got, err)
+	if err != nil || got != want {
+		t.Fatalf("env pi: got %q want %q err %v", got, want, err)
 	}
 }
 
@@ -191,11 +201,174 @@ func TestGoogleAIUltraUsageRejectsABadProxyBeforeReadingTheBearer(t *testing.T) 
 	defer restore()
 	_, err := GoogleAIUltraUsageForProvider(context.Background(), config.ProviderConfig{
 		Type: "acp", Proxy: "://bad",
-		ACP: &config.ACPProviderConfig{Command: "pi-acp"},
+		ACP: &config.ACPProviderConfig{
+			Command: "pi-acp",
+			Env:     map[string]string{piACPPiCommandEnv: "/opt/pi/pi"},
+		},
 	})
-	if err == nil || !strings.Contains(err.Error(), ProviderUsageUnavailable) || strings.Contains(err.Error(), "://bad") || called {
+	if err == nil || !strings.Contains(err.Error(), "invalid proxy configuration") || strings.Contains(err.Error(), "://bad") || called {
 		t.Fatalf("bad proxy err=%v called=%v", err, called)
 	}
+}
+
+func TestPiAuthEnvFollowsTheRowProxyAndExpandsHome(t *testing.T) {
+	for _, kv := range [][2]string{
+		{"HTTPS_PROXY", "http://env-proxy.example"},
+		{"https_proxy", "http://env-proxy.example"},
+		{"HTTP_PROXY", "http://env-proxy.example"},
+		{"http_proxy", "http://env-proxy.example"},
+		{"ALL_PROXY", "http://env-all.example"},
+		{"all_proxy", "http://env-all.example"},
+		{"NO_PROXY", "*"},
+		{"no_proxy", "*"},
+	} {
+		t.Setenv(kv[0], kv[1])
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	profile := filepath.Join(home, "pi-profile")
+	row := config.ProviderConfig{Type: "acp", ACP: &config.ACPProviderConfig{Env: map[string]string{
+		"PI_CODING_AGENT_DIR": "~/pi-profile",
+		"Z_LAST":              "kept",
+	}}}
+
+	inherited, err := piAuthEnv(row)
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireEnv(t, inherited, "HTTPS_PROXY", "http://env-proxy.example")
+	requireEnv(t, inherited, "ALL_PROXY", "http://env-all.example")
+	requireEnv(t, inherited, "NO_PROXY", "*")
+	requireEnv(t, inherited, "PI_CODING_AGENT_DIR", profile)
+	requireEnv(t, inherited, "Z_LAST", "kept")
+	if len(inherited) < 2 {
+		t.Fatal("short env")
+	}
+	tail := inherited[len(inherited)-2:]
+	if tail[0] != "PI_CODING_AGENT_DIR="+profile || tail[1] != "Z_LAST=kept" {
+		t.Fatalf("overlay order = %#v", tail)
+	}
+
+	row.Proxy = "none"
+	direct, err := piAuthEnv(row)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range proxyEnvNames {
+		requireEnvAbsent(t, direct, name)
+	}
+	requireEnv(t, direct, "PI_CODING_AGENT_DIR", profile)
+
+	const proxyURL = "http://row-proxy.example:8080"
+	row.Proxy = proxyURL
+	routed, err := piAuthEnv(row)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"} {
+		requireEnv(t, routed, name, proxyURL)
+	}
+	for _, name := range []string{"NO_PROXY", "no_proxy"} {
+		requireEnv(t, routed, name, "localhost,127.0.0.1,::1")
+	}
+	requireEnvAbsent(t, routed, "ALL_PROXY")
+	requireEnvAbsent(t, routed, "all_proxy")
+	requireEnv(t, routed, "PI_CODING_AGENT_DIR", profile)
+
+	row.ACP.Env["HTTPS_PROXY"] = "http://from-profile.example"
+	overlaid, err := piAuthEnv(row)
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireEnv(t, overlaid, "HTTPS_PROXY", "http://from-profile.example")
+	requireEnv(t, overlaid, "https_proxy", proxyURL)
+}
+
+func TestReadPiUltraBearerUsesTheGivenEnv(t *testing.T) {
+	dir := t.TempDir()
+	var name, body string
+	if runtime.GOOS == "windows" {
+		name = "pi.cmd"
+		body = "@echo off\r\nif not \"%PI_CODING_AGENT_DIR%\"==\"profile-dir\" exit /b 1\r\necho ya29.ready-bearer\r\n"
+	} else {
+		name = "pi"
+		body = "#!/bin/sh\nif [ \"$PI_CODING_AGENT_DIR\" = profile-dir ]; then printf '%s\\n' 'ya29.ready-bearer'; exit 0; fi\nexit 1\n"
+	}
+	path := filepath.Join(dir, name)
+	if err := os.WriteFile(path, []byte(body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	token, err := readPiUltraBearer(context.Background(), path, []string{"PI_CODING_AGENT_DIR=profile-dir"})
+	if err != nil || token != "ya29.ready-bearer" {
+		t.Fatalf("token=%q err=%v", token, err)
+	}
+}
+
+func TestReadPiUltraBearerStopsWhenStdoutStaysOpen(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the hold is a Unix grandchild on the stdout pipe")
+	}
+	dir := t.TempDir()
+	path := filepath.Join(dir, "pi")
+	body := "#!/bin/sh\nsleep 60 &\necho $! > \"$0.pid\"\nexit 0\n"
+	if err := os.WriteFile(path, []byte(body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	pidFile := path + ".pid"
+	t.Cleanup(func() { killPidFile(pidFile) })
+	start := time.Now()
+	_, err := readPiUltraBearer(context.Background(), path, nil)
+	elapsed := time.Since(start)
+	killPidFile(pidFile)
+	if elapsed >= 12*time.Second {
+		t.Fatalf("stdout hold waited %s", elapsed)
+	}
+	if err == nil || !strings.Contains(err.Error(), ProviderUsageUnavailable) || !strings.Contains(err.Error(), "pi auth timed out") {
+		t.Fatalf("stdout hold: %v after %s", err, elapsed)
+	}
+}
+
+func requireEnv(t *testing.T, env []string, key, want string) {
+	t.Helper()
+	got, ok := envValue(env, key)
+	if !ok || got != want {
+		t.Fatalf("%s = %q, want %q", key, got, want)
+	}
+}
+
+func requireEnvAbsent(t *testing.T, env []string, key string) {
+	t.Helper()
+	if _, ok := envValue(env, key); ok {
+		t.Fatalf("%s is still set", key)
+	}
+}
+
+func envValue(env []string, key string) (string, bool) {
+	prefix := key + "="
+	for _, kv := range env {
+		if strings.HasPrefix(kv, prefix) {
+			return strings.TrimPrefix(kv, prefix), true
+		}
+	}
+	return "", false
+}
+
+func killPidFile(path string) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(raw)))
+	if err != nil || pid <= 1 {
+		return
+	}
+	proc, err := os.FindProcess(pid)
+	if err != nil {
+		return
+	}
+	_ = proc.Kill()
 }
 
 func writePiStub(t *testing.T, token string, exitCode int) string {
