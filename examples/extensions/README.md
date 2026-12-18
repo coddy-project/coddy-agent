@@ -23,6 +23,14 @@ Choose Studio Local to see the fixed endpoint and editable model without a key p
 
 Disabling the extension restores the default catalog. Connections you saved remain in Settings.
 
+### Foxxy Context Optimizer
+
+Install `optional/foxxy-context-optimizer.zip` alone or alongside Project Desk. It applies to messages you send from the composer. Open **Context** on the right after a reply. The tool, system and skill counts are estimates. Session totals come from provider usage reports. An unavailable counter shows a dash.
+
+- In Agent mode, send "Find the tool that lists a project tree". The first request offers read, grep, glob and tool_search where allowed. A search for print_tree adds its schema to the next request in this turn. A provider may choose a different tool.
+- Start a message with `#lookup` to offer only read, grep and glob. Start one with `#chat` or use Project Desk's Chat tab to omit all tools. Both use a shorter Agent prompt without the skills list. Prefixes remain in the message.
+- Send another ordinary request in Code to reset the selection. Disable the optimizer and reload to compare with the default catalog. Loading a schema on demand can cost an extra model call and change prompt cache reuse.
+
 ### Project Desk
 
 Install `optional/project-desk.zip` on its own. It combines the project list and Code/Chat switcher in a single extension. If you already use Workbench and Code and Cowork, disable those examples first to avoid duplicate controls.

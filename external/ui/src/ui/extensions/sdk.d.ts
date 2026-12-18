@@ -10,6 +10,11 @@ export type {
   NavigationOptions,
   WorkspaceTabHandle,
 } from "./workspaceTabs";
+export type {
+  CatalogOptions,
+  ToolPresentation,
+  PromptProfile,
+} from "./contextPolicy";
 export type { ExtensionAPI as Coddy } from "./runtime";
 export type {
   SlotName,

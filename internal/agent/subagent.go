@@ -1020,7 +1020,7 @@ func (a *Agent) spawnSubagentInMode(ctx context.Context, req tooling.SpawnReques
 		parentNames := a.parentToolNames(parentMode)
 		if project != "" {
 			parentNames = nil
-			for _, tool := range a.currentToolDefinitions(parentMode) {
+			for _, tool := range a.availableToolDefinitions(parentMode) {
 				// An MCP name alone does not identify its project server. A
 				// namesake in another project must not inherit its authority.
 				if !strings.Contains(tool.Name, "__") || session.SameWorkspacePath(parentCWD, selectedCWD) {
@@ -1028,6 +1028,17 @@ func (a *Agent) spawnSubagentInMode(ctx context.Context, req tooling.SpawnReques
 				}
 			}
 			parentNames = append(parentNames, projectMCPTools...)
+		}
+		if st := sessionStatePtr(a.state); st != nil && a.catalog != nil {
+			if r := st.GetTurnRestriction(); r != nil {
+				filtered := parentNames[:0]
+				for _, name := range parentNames {
+					if r.Allows(name) {
+						filtered = append(filtered, name)
+					}
+				}
+				parentNames = filtered
+			}
 		}
 		effective = subagents.EffectiveTools(parentNames, a.narrowNamesToMode(childMode, parentNames), def, exclusions)
 		if len(effective) == 0 {

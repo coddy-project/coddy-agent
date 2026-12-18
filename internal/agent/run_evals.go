@@ -38,7 +38,7 @@ func (a *Agent) evalRunner(mode string, env *tools.Env) func(context.Context, st
 		ctx, cancel := context.WithCancel(ctx)
 		defer cancel()
 		d := evalDispatch{agent: a, mode: mode, env: env, cancel: cancel, offered: make(map[string]bool)}
-		for _, def := range a.currentToolDefinitions(mode) {
+		for _, def := range a.availableToolDefinitions(mode) {
 			if def.Name != tools.ToolRunEvals {
 				d.offered[def.Name] = true
 			}

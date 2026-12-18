@@ -31,7 +31,7 @@ HTTP-интерфейс входит в бинарник, только если 
 | `DELETE /coddy/extensions/{id}` | Удаляет пакет, `204`. Перезагрузите затронутые браузеры, чтобы выгрузить уже выполненный код. |
 | `GET /coddy/extensions/{id}/assets/{file}?sha256=...` | Байты из конкретного включённого пакета: загружаются как вложения с `no-store` и изолирующей CSP; `409` для выключенного или изменённого пакета. В SDK это `assets.text()` и `assets.bytes()`; второй метод можно передать прямо в `WebAssembly.instantiate`. |
 | `POST /coddy/workspace/relativize` | Передайте `{"paths":["src/main.go"]}`, до 256 существующих путей. `?path=` задаёт папку, иначе `X-Coddy-Session-ID` выбирает сессию. Ответ `{"paths":[...]}` сохраняет порядок. Если путь отсутствует или ссылка ведёт за пределы рабочей папки, сервер отклоняет весь запрос с кодом `400`. |
-| `POST /v1/responses` с `extension_turn` | Для профиля в этом необязательном поле верхнего уровня передайте `{session_id, workspace, contexts:[{id,sha256,text}], editor:{id,sha256,executor,key}}`. Можно опустить `contexts` и `editor`. Сессия и папка должны совпадать. Права и лимиты описаны в [API расширений v4](../features/extensions.md). При несовпадении сервер возвращает `400`. |
+| `POST /v1/responses` с `extension_turn` | Для профиля в этом необязательном поле верхнего уровня передайте `{session_id, workspace, contexts:[{id,sha256,text}], editor:{id,sha256,executor,key}, policies:[{id,sha256,allowOnly,catalog,descriptions,profile}]}`. Поля `contexts`, `editor` и `policies` необязательны. В каждой записи `policies` обязательны `id` и `sha256`. Пустой список `allowOnly:[]` отключает инструменты на одну отправку. Сессия и папка должны совпадать. Права и лимиты описаны в [API расширений v4](../features/extensions.md). При несовпадении сервер возвращает `400`. |
 | `POST /coddy/extensions/{id}/editor` | Для опроса передайте `{key}` со случайным 32-байтовым ключом этой отправки в шестнадцатеричном виде. Ответ `200` содержит `{nonce,call}` с полями `session_id`, `workspace`, `tool_call_id`, `tool`, `arguments`, `preview` и `deadline` в миллисекундах Unix. Один раз отправьте `{key,nonce,result:{status,version,output,error}}`. Для `handled` верните `preview.version`. Другие статусы - `declined`, `rejected`, `error` и `unknown_outcome`. `204` означает, что время ожидания истекло или результат принят. `400` - неверный запрос, `404` - неизвестный ключ, `409` - устаревший ответ или отключённое расширение, `410` - ход завершён. |
 | `GET /coddy/modes` | `{items: [{id, base, label, description, color, source}]}` со встроенными режимами и всеми режимами включённых расширений с API v2/v3/v4. |
 | `GET /coddy/extensions-events` | SSE-поток `extension_backend_event` с `{type, session_id, data}` для подписок backend, событий сессии, хода, шага, инструментов и вопросов, revisions `message.updated` и `file.edit_proposed` / `file.edit_applied`. Патчи assistant используют `message_patch` в потоке хода с `{messageId, revision, patches}`. |
@@ -875,7 +875,7 @@ PATCH `/coddy/sessions/{id}` принимает `selectedServiceTier`.
 
 <!-- docsgen:source sha256=6ad05a60a179890a -->
 
-<!-- docsgen:source sha256=5b16071b15b64784 -->
+<!-- docsgen:source sha256=ee8c424336df9072 -->
 
 <!-- docsgen:source sha256=41b06c6e70acdd29 -->
 

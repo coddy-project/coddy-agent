@@ -52,7 +52,7 @@ The id uses lowercase ASCII letters, digits and hyphens, starts with a letter an
 
 Before the first app render, the browser fetches the enabled packages' `ui.styles` and the legacy engine's `ui.compat_styles` and installs them. Activation adopts the same nodes later, so nothing flashes or loads twice. This gate waits for CSS only, never for JavaScript evaluation or `activate()`; a stalled or broken asset gives up after five seconds and is reported on the extension card instead of holding the app off the screen.
 
-The optional top-level `permissions` lists the scopes the package declares: `ui.page`, `ui.alter`, `sessions.read`, `sessions.assets.write`, `sessions.title`, `sessions.prompt`, `workspace.switch`, `workspace.read`, `workspace.write`, `process.exec`, `net.fetch`, `events.publish`, `ide.actions`, `api.publish`, `hooks.run`, `permissions.decide`, `tools.execute`, `context.submit`, `kv`, `config.read`, `config.write` and `llm.complete`. The vocabulary is closed - at most 32 dotted lowercase names, and an unknown one is refused at install. Enablement stays the authority gate for browser code; v2 backend host calls also check these scopes and the calling tool's `uses`.
+The optional top-level `permissions` lists the scopes the package declares: `ui.page`, `ui.alter`, `sessions.read`, `sessions.assets.write`, `sessions.title`, `sessions.prompt`, `workspace.switch`, `workspace.read`, `workspace.write`, `process.exec`, `net.fetch`, `events.publish`, `ide.actions`, `api.publish`, `hooks.run`, `permissions.decide`, `tools.execute`, `context.submit`, `context.manage`, `kv`, `config.read`, `config.write` and `llm.complete`. The vocabulary is closed - at most 32 dotted lowercase names, and an unknown one is refused at install. Enablement stays the authority gate for browser code; v2 backend host calls also check these scopes and the calling tool's `uses`.
 
 `required_features` names the API capabilities the package needs, such as `composer.controls`, `stream.text`, `providers.upsert` or `theme.color`. `engines.coddy` holds space-separated semver comparisons, for example `>=1.4.23 <2.0.0`. Coddy checks both before it reads or imports the module. A missing feature or an incompatible host leaves an actionable error in Settings and runs no package code.
 
@@ -1050,7 +1050,7 @@ In Review, click **Add #review** and send a message. The prefix adds a checklist
 
 ![Review Desk with a marked request](../assets/extensions/review-desk-composer-dark-1280.png)
 
-The [example guide](../../examples/extensions/README.md) covers five separate packages under `optional/`. Provider Studio customizes the provider list and setup fields. Project Desk combines project navigation with Code and Chat. Policy Lab demonstrates permission overrides and a preview without saving. Test it in a disposable folder. Editor Review needs an IDE bridge for native review and undo. Notice Inbox stores notification text in local extension storage.
+The [example guide](../../examples/extensions/README.md) covers six separate packages under `optional/`. Provider Studio customizes the provider list and setup fields. Project Desk combines project navigation with Code and Chat. Policy Lab demonstrates permission overrides and a preview without saving. Test it in a disposable folder. Editor Review needs an IDE bridge for native review and undo. Notice Inbox stores notification text in local extension storage.
 
 ### Provider catalog and onboarding
 
@@ -1080,6 +1080,39 @@ coddy.onboarding.registerField({
 
 ![Provider Studio setup](../assets/extensions/provider-studio-setup-dark-1280.png)
 ![Provider Studio on a phone](../assets/extensions/provider-studio-setup-dark-390.png)
+
+### Foxxy Context Optimizer
+
+Install [Foxxy Context Optimizer](../../examples/extensions/foxxy-context-optimizer/main.js) from `optional/foxxy-context-optimizer.zip` by itself or with Project Desk. The extension selects a short Agent prompt for Chat and `#chat`, a read-only profile for `#lookup` and lazy tool discovery for Code. Prefixes stay in the message. Disable the extension and reload to restore the default catalog and prompt.
+
+Declare `context.policy.v1` in `required_features` and grant `context.manage`. A composer callback also needs `context.submit` and `composer.submit`. This example sets defaults and narrows individual sends.
+
+```js
+coddy.tools.configureCatalog({
+  strategy: "lazy", alwaysInclude: ["read", "grep", "glob"], discoveryTool: "tool_search"
+})
+coddy.tools.describe("read", { description: "Read a file by path.", compactSchema: true })
+coddy.prompts.registerProfile({
+  id: "light-chat", inherit: false, system: "Answer without tools.",
+  includeSkills: false, includeToolInstructions: false
+})
+coddy.composer.beforeSubmit(ctx => {
+  if (ctx.workspaceTab === "project-desk/chat" || ctx.text.startsWith("#chat ")) {
+    ctx.tools.disableAll()
+    ctx.setPromptProfile("light-chat")
+  } else if (ctx.text.startsWith("#lookup ")) {
+    ctx.tools.allowOnly(["read", "grep", "glob"])
+  }
+})
+```
+
+Registrations return a handle with `remove()` and expire on unload. Use `ctx.tools.configureCatalog({strategy:"eager"})` to send all permitted schemas for one turn. In lazy mode the model can call `tool_search` with `{query:"print_tree"}` or a keyword. An exact name or up to five matches appear on the next step. This can add a model call and change cache reuse. If a real tool owns that name or the active policy excludes search, Coddy sends the permitted catalog immediately. Compact schemas omit annotations. Execution still uses the original definitions and permission checks.
+
+The built-in Agent template supports `inherit:false` to replace its working guidance. Project rules and host context remain. The other modes and operator templates keep their instructions. Coddy appends the profile's `system` text literally. The server checks each enabled extension's digest and intersects tool lists with mode, tab and workspace limits. Only one catalog, one profile and one description per tool can apply. Conflicts reject the send. Limits per request are 16 owners, 64 KiB of policies and 256 descriptions. Each list holds up to 256 tool names. Profile text can use 8192 bytes and each description 1024 bytes.
+
+Open **Context** after a reply. With `sessions.read`, await `coddy.context.breakdown()` for the latest context, `coddy.tools.estimateTokens()` for its tool and MCP estimate and `coddy.context.cacheStats()` for cumulative usage. Each accepts a session ID and returns `null` if no statistics are available. Providers may omit cached input. `await coddy.context.estimate(text)` uses Coddy's local estimate. The screenshot uses a local test provider.
+
+![Tool discovery and context estimates](../assets/extensions/foxxy-context-optimizer-dark-1280.png)
 
 ### Project Desk
 

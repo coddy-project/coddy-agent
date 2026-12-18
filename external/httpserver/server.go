@@ -1829,6 +1829,11 @@ func (s *Server) handleResponsesCreate(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		defer releaseEditor()
+		policy, restriction, policyErr := s.extensionPolicy(body.ExtensionTurn)
+		if policyErr != nil {
+			writeOpenAIValidationError(w, policyErr.Error(), "extension_turn.policies")
+			return
+		}
 		promptBlocks, err := session.BuildHydratedComposerPrompt(cwdAbs, strings.TrimSpace(body.Input), body.Attachments)
 		if err != nil {
 			// The log keeps the full error; the client gets the safe reason
@@ -1853,6 +1858,7 @@ func (s *Server) handleResponsesCreate(w http.ResponseWriter, r *http.Request) {
 		}
 
 		promptOpts := httpPromptRunOpts(body.Metadata)
+		promptOpts.Restriction = restriction
 		if promptOpts.ImageGeneration {
 			taken, err := s.mgr.PrepareImageGenerationPrompt(ctx, sid, promptBlocks, promptOpts)
 			if err != nil {
@@ -1894,6 +1900,9 @@ func (s *Server) handleResponsesCreate(w http.ResponseWriter, r *http.Request) {
 		}
 		if editor != nil {
 			profileCtx = agent.WithEditor(profileCtx, editor)
+		}
+		if policy != nil {
+			profileCtx = agent.WithContextPolicy(profileCtx, sid, *policy)
 		}
 		promptOpts.SurfaceTurnContext += extra
 		promptParams := acp.SessionPromptParams{

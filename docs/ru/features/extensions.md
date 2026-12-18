@@ -52,7 +52,7 @@
 
 Перед первой отрисовкой приложения браузер загружает `ui.styles` включённых пакетов, а на устаревшем движке ещё и `ui.compat_styles`, и устанавливает их. При активации расширение использует те же узлы, поэтому интерфейс не мигает, а стили не загружаются повторно. Этот этап ждёт только загрузки CSS; он никогда не ждёт выполнения JavaScript или `activate()`. Зависший или сломанный файл прекращает загрузку через пять секунд; приложение отрисовывается, а ошибка появляется на карточке расширения.
 
-Необязательное поле `permissions` верхнего уровня перечисляет области пакета: `ui.page`, `ui.alter`, `sessions.read`, `sessions.assets.write`, `sessions.title`, `sessions.prompt`, `workspace.switch`, `workspace.read`, `workspace.write`, `process.exec`, `net.fetch`, `events.publish`, `ide.actions`, `api.publish`, `hooks.run`, `permissions.decide`, `tools.execute`, `context.submit`, `kv`, `config.read`, `config.write` и `llm.complete`. Словарь закрытый - не больше 32 имён из строчных латинских букв и точек, неизвестное имя установка отклоняет. Для браузерного кода права даёт включение; вызовы backend v2 дополнительно проверяют эти области и `uses` вызвавшего инструмента.
+Необязательное поле `permissions` верхнего уровня перечисляет области пакета: `ui.page`, `ui.alter`, `sessions.read`, `sessions.assets.write`, `sessions.title`, `sessions.prompt`, `workspace.switch`, `workspace.read`, `workspace.write`, `process.exec`, `net.fetch`, `events.publish`, `ide.actions`, `api.publish`, `hooks.run`, `permissions.decide`, `tools.execute`, `context.submit`, `context.manage`, `kv`, `config.read`, `config.write` и `llm.complete`. Словарь закрытый - не больше 32 имён из строчных латинских букв и точек, неизвестное имя установка отклоняет. Для браузерного кода права даёт включение; вызовы backend v2 дополнительно проверяют эти области и `uses` вызвавшего инструмента.
 
 `required_features` перечисляет возможности API, которые нужны пакету, например `composer.controls`, `stream.text`, `providers.upsert` или `theme.color`. `engines.coddy` содержит сравнения версий semver через пробел, например `>=1.4.23 <2.0.0`. Coddy проверяет оба поля до чтения и импорта модуля. Если возможности нет или хост несовместим, код пакета не выполняется, а в настройках появляется понятная ошибка.
 
@@ -1050,7 +1050,7 @@ export async function activate(coddy) {
 
 ![Запрос с префиксом в Review Desk](../../assets/extensions/review-desk-composer-dark-1280.png)
 
-В [инструкции к примерам](../../../examples/extensions/README.md) описаны пять отдельных пакетов из `optional/`. Provider Studio меняет список подключений и поля мастера. Project Desk объединяет список проектов и вкладки Code и Chat. Policy Lab меняет порядок запроса разрешений и показывает результат правки без сохранения. Проверяйте его во временной папке. Для просмотра и отмены правок в Editor Review нужен мост IDE. Notice Inbox сохраняет текст уведомлений в локальном хранилище расширения.
+В [инструкции к примерам](../../../examples/extensions/README.md) описаны шесть отдельных пакетов из `optional/`. Provider Studio меняет список подключений и поля мастера. Project Desk объединяет список проектов и вкладки Code и Chat. Policy Lab меняет порядок запроса разрешений и показывает результат правки без сохранения. Проверяйте его во временной папке. Для просмотра и отмены правок в Editor Review нужен мост IDE. Notice Inbox сохраняет текст уведомлений в локальном хранилище расширения.
 
 ### Каталог провайдеров и онбординг
 
@@ -1080,6 +1080,39 @@ coddy.onboarding.registerField({
 
 ![Настройка Provider Studio](../../assets/extensions/provider-studio-setup-dark-1280.png)
 ![Provider Studio на телефоне](../../assets/extensions/provider-studio-setup-dark-390.png)
+
+### Foxxy Context Optimizer
+
+Установите [Foxxy Context Optimizer](../../../examples/extensions/foxxy-context-optimizer/main.js) из `optional/foxxy-context-optimizer.zip` отдельно или вместе с Project Desk. Расширение выбирает короткий промпт Agent для Chat и `#chat`, профиль для чтения для `#lookup` и поиск инструментов по запросу для Code. Префиксы остаются в сообщении. Чтобы вернуть обычный каталог и промпт, отключите расширение и перезагрузите интерфейс.
+
+Укажите `context.policy.v1` в `required_features` и запросите право `context.manage`. Для обработки отправки также нужны право `context.submit` и функция `composer.submit`. Пример задаёт общие настройки и ограничивает инструменты для отдельных сообщений.
+
+```js
+coddy.tools.configureCatalog({
+  strategy: "lazy", alwaysInclude: ["read", "grep", "glob"], discoveryTool: "tool_search"
+})
+coddy.tools.describe("read", { description: "Read a file by path.", compactSchema: true })
+coddy.prompts.registerProfile({
+  id: "light-chat", inherit: false, system: "Answer without tools.",
+  includeSkills: false, includeToolInstructions: false
+})
+coddy.composer.beforeSubmit(ctx => {
+  if (ctx.workspaceTab === "project-desk/chat" || ctx.text.startsWith("#chat ")) {
+    ctx.tools.disableAll()
+    ctx.setPromptProfile("light-chat")
+  } else if (ctx.text.startsWith("#lookup ")) {
+    ctx.tools.allowOnly(["read", "grep", "glob"])
+  }
+})
+```
+
+Метод `remove()` отменяет регистрацию. При выгрузке расширения Coddy удаляет все его регистрации. Чтобы сразу передать все разрешённые схемы для одного сообщения, вызовите `ctx.tools.configureCatalog({strategy:"eager"})`. В режиме `lazy` модель вызывает `tool_search` с `{query:"print_tree"}` или ключевым словом. На следующем шаге она получит схему по точному имени или до пяти совпадений. Поиск может потребовать дополнительного вызова модели и повлиять на повторное использование кеша. Если имя занято или поиск запрещён, Coddy сразу передаёт разрешённый каталог. Компактные схемы опускают пояснения. При выполнении действуют исходные схемы и проверки прав.
+
+Во встроенном шаблоне Agent параметр `inherit:false` заменяет инструкции по работе. Правила проекта и контекст Coddy сохраняются. Другие режимы и шаблоны оператора сохраняют свои инструкции. Coddy добавляет текст `system` из профиля без обработки. Сервер сверяет хеш каждого включённого расширения и оставляет только инструменты, разрешённые всеми списками, режимом, вкладкой и рабочей папкой. Для одной отправки допустимы один каталог, один профиль и одно описание на инструмент. При конфликте сервер отклоняет запрос. Лимиты на запрос составляют 16 расширений, 64 КиБ настроек и 256 описаний. В одном списке может быть до 256 имён инструментов. На текст профиля отведено 8192 байта, на каждое описание 1024 байта.
+
+После ответа откройте **Контекст**. С правом `sessions.read` вызовите `coddy.context.breakdown()` для разбивки последнего контекста, `coddy.tools.estimateTokens()` для оценки объёма инструментов и MCP или `coddy.context.cacheStats()` для суммарных счётчиков. Каждый метод принимает необязательный идентификатор сеанса и возвращает `Promise`. Если статистики нет, результат равен `null`. Провайдер может не сообщить число токенов из кеша. Метод `await coddy.context.estimate(text)` даёт локальную оценку Coddy. На снимке подключён локальный тестовый провайдер.
+
+![Поиск инструментов и оценка контекста](../../assets/extensions/foxxy-context-optimizer-dark-1280.png)
 
 ### Project Desk
 
@@ -1347,7 +1380,7 @@ extensions:
 
 <!-- docsgen:source sha256=fa1a340c75c90c4f -->
 
-<!-- docsgen:source sha256=320cc3569025bd0d -->
+<!-- docsgen:source sha256=f8d7ae9fb5dc5db5 -->
 
 <!-- docsgen:source sha256=e035be4679d6a2d0 -->
 
@@ -1759,9 +1792,11 @@ extensions:
 
 <!-- docsgen:source sha256=fd96afa788e8377d -->
 
-<!-- docsgen:source sha256=01de3d71ae41ef74 -->
+<!-- docsgen:source sha256=054e30641c3a125b -->
 
 <!-- docsgen:source sha256=5f253555dbadcb26 -->
+
+<!-- docsgen:source sha256=89e5d3e9b99b6e3c -->
 
 <!-- docsgen:source sha256=6f09fa72cad769f2 -->
 

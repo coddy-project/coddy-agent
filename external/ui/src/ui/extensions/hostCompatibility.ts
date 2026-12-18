@@ -22,6 +22,7 @@ export const EXTENSION_FEATURES = Object.freeze([
   "ui.navigation.v1",
   "workspace.api",
   "composer.submit",
+  "context.policy.v1",
   "ide.editor",
   "hooks.run",
   "permissions.decide",

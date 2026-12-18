@@ -51,7 +51,7 @@ func validateV4(m Manifest) error {
 		}
 	}
 	if m.API < 4 {
-		if len(c.Hooks)+len(c.ToolExecutors) > 0 || has("hooks.run") || has("tools.execute") || has("permissions.decide") || has("context.submit") {
+		if len(c.Hooks)+len(c.ToolExecutors) > 0 || has("hooks.run") || has("tools.execute") || has("permissions.decide") || has("context.submit") || has("context.manage") {
 			return fmt.Errorf("%w: hooks, executors and submission context require api 4", ErrInvalid)
 		}
 		return nil

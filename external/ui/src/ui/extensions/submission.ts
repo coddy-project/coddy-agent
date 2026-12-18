@@ -1,4 +1,5 @@
 import type { ExtensionEntry } from "./runtime";
+import { snapshotPolicies } from "./contextPolicy";
 import { boundWorkspace } from "./workspace";
 
 type DocumentState = {
@@ -31,7 +32,8 @@ export type EditorAdapter = {
   applyEdit(edit: Edit): Promise<void>;
   undo(group: string): Promise<void>;
 };
-type Capture = {
+type Capture = ReturnType<ReturnType<typeof snapshotPolicies>["bind"]> & {
+  workspaceTab?: string;
   sessionId: string;
   workspace: string;
   text: string;
@@ -195,13 +197,18 @@ export async function prepareSubmission(
 ) {
   const bound = boundWorkspace();
   const row = editor;
-  if (!captures.size && !row && !bound) return undefined;
+  const policies = snapshotPolicies();
+  if (!captures.size && !row && !bound && !policies.hasPolicies)
+    return undefined;
   const res = await fetch("/coddy/workspace/context", {
     headers: { "X-Coddy-Session-ID": sessionId },
     signal,
   });
   if (!res.ok) throw new Error("Session workspace unavailable");
-  const { path: workspace } = (await res.json()) as { path: string };
+  const { path: workspace, workspaceTab } = (await res.json()) as {
+    path: string;
+    workspaceTab?: string;
+  };
   if (!workspace || (bound && workspace !== bound))
     throw new Error("Workspace mismatch");
   const contexts: { id: string; sha256: string; text: string }[] = [];
@@ -209,6 +216,8 @@ export async function prepareSubmission(
     const chunks: string[] = [];
     const combined = combineSignals(signal, item.signal);
     await item.fn({
+      ...policies.bind(item.owner, combined),
+      ...(workspaceTab ? { workspaceTab } : {}),
       sessionId,
       text,
       workspace,
@@ -223,7 +232,13 @@ export async function prepareSubmission(
         text: chunks.join("\n"),
       });
   }
-  const turn = { session_id: sessionId, workspace, contexts };
+  const selected = policies.finish();
+  const turn = {
+    session_id: sessionId,
+    workspace,
+    contexts,
+    ...(selected.length ? { policies: selected } : {}),
+  };
   if (!row || row.adapter.workspace !== workspace) return turn;
   row.signal.throwIfAborted();
   signal.throwIfAborted();

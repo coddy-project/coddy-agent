@@ -96,6 +96,7 @@ type SessionState interface {
 
 // Agent runs the ReAct loop for a single session turn.
 type Agent struct {
+	catalog             *turnCatalog
 	cfg                 *config.Config
 	state               SessionState
 	server              acp.UpdateSender
@@ -273,6 +274,8 @@ func (a *Agent) wireWorkspaceTool(env *tools.Env) {
 
 // Run executes the ReAct loop and returns the stop reason.
 func (a *Agent) Run(ctx context.Context, prompt []acp.ContentBlock) (turnStop string, turnErr error) {
+	a.startCatalog(ctx)
+	defer func() { a.catalog = nil }()
 	imageGeneration := llm.ImageGenerationEnabled(ctx)
 	if scoped, ok := a.state.(interface{ GetTurnImageGeneration() bool }); ok {
 		imageGeneration = imageGeneration || scoped.GetTurnImageGeneration()
@@ -2597,6 +2600,15 @@ func (a *Agent) runReActLoop(
 				return string(acp.StopReasonRefused), fmt.Errorf("stopped by hook: %s", reason)
 			}
 		}
+		if a.catalog != nil && a.catalog.changed {
+			a.catalog.changed = false
+			clear(canonicalUsage)
+			toolDefs = a.currentToolDefinitions(mode)
+			sys = a.buildSystemPromptParts(mode, activeSkills, toolDefs)
+			if len(messages) > 0 && messages[0].Role == llm.RoleSystem {
+				messages[0] = sys.message()
+			}
+		}
 		// The model folded its own history: the transcript the loop replays is
 		// shorter now, so the outgoing slice is rebuilt from it before the next
 		// call, the way an automatic compaction between steps rebuilds it. Done
@@ -2895,6 +2907,7 @@ func (a *Agent) executeToolCall(ctx context.Context, tc llm.ToolCall, env *tools
 	env.Confined = false
 	env.ReadPathAllowed = nil
 	env.Lang = ""
+	discovery := a.catalog.discovery(tc.Name)
 	if st := sessionStatePtr(a.state); st != nil {
 		env.Lang = st.GetTurnLang()
 		if r := st.GetTurnRestriction(); r != nil {
@@ -2969,6 +2982,11 @@ func (a *Agent) executeToolCall(ctx context.Context, tc llm.ToolCall, env *tools
 	// call replayed from history can still name a hidden tool; refuse it here so
 	// the mode boundary holds at execution time too. The session's toolset is
 	// checked right after the mode, before any hook or permission prompt.
+	if a.catalog != nil && offersTool(a.catalog.deferred, tc.Name) {
+		reason := "Discover this tool with " + a.catalog.discoveryName() + " before calling it."
+		a.finishToolCall(sessionDir, sessionID, tc, reason, nil, "cancelled")
+		return reason, nil
+	}
 	if refusal, refused := a.toolCallRefused(mode, tc.Name); refused {
 		a.finishToolCall(sessionDir, sessionID, tc, refusal, nil, "cancelled")
 		return refusal, nil
@@ -3025,6 +3043,17 @@ func (a *Agent) executeToolCall(ctx context.Context, tc llm.ToolCall, env *tools
 		}
 	}
 
+	if discovery {
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
+		result, err := a.catalog.search(tc.InputJSON)
+		outcome = ToolOutcomeOK
+		if err != nil {
+			outcome = ToolOutcomeError
+		}
+		return a.completeToolCall(ctx, sessionDir, sessionID, tc, hookRes, mode, result, err, 0)
+	}
 	if err := a.checkReadOnlyHTTP(mode, tc, env); err != nil {
 		a.finishToolCall(sessionDir, sessionID, tc, err.Error(), nil, "cancelled")
 		return err.Error(), nil
@@ -3617,9 +3646,28 @@ func (a *Agent) callMCPTool(ctx context.Context, serverName, toolName, argsJSON 
 // session runs with (toolsets.go). It is resolved on every call, so a switch of
 // the model or of the toolset changes the set from the next request.
 func (a *Agent) currentToolDefinitions(mode string) []llm.ToolDefinition {
+	defs := a.availableToolDefinitions(mode)
+	if a.catalog == nil {
+		return defs
+	}
+	name := a.catalog.discoveryName()
+	allowed := false
+	if name != "" {
+		_, refused := a.toolCallRefused(mode, name)
+		allowed = !refused
+		if st := sessionStatePtr(a.state); st != nil {
+			allowed = allowed && st.GetTurnRestriction().Allows(name)
+		}
+	}
+	return a.catalog.project(defs, allowed)
+}
+
+// Internal dispatch and child agents need the actual tools, independent of
+// which descriptions the model has requested so far.
+func (a *Agent) availableToolDefinitions(mode string) []llm.ToolDefinition {
 	ts := a.activeToolset()
 	defs := filterToolDefsByToolset(a.sessionToolDefinitions(mode), ts)
-	if st := sessionStatePtr(a.state); st != nil && (st.ReadOnlyWorkspaceGroup() || st.WorkspaceTab() != nil) {
+	if st := sessionStatePtr(a.state); st != nil && (a.catalog != nil || st.ReadOnlyWorkspaceGroup() || st.WorkspaceTab() != nil) {
 		restriction := st.GetTurnRestriction()
 		filtered := defs[:0]
 		for _, def := range defs {
@@ -3629,10 +3677,10 @@ func (a *Agent) currentToolDefinitions(mode string) []llm.ToolDefinition {
 		}
 		defs = filtered
 	}
-	if toolsetAllows(ts, session.SubagentPeersToolName) {
-		return defs
+	if !toolsetAllows(ts, session.SubagentPeersToolName) {
+		defs = withoutSiblingTools(defs)
 	}
-	return withoutSiblingTools(defs)
+	return defs
 }
 
 func withoutSiblingTools(defs []llm.ToolDefinition) []llm.ToolDefinition {

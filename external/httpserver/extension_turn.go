@@ -23,8 +23,9 @@ import (
 // The snapshot travels in the submission itself. No latest-buffer cache, and
 // no editor key or context on the shared session event stream.
 type extensionTurn struct {
-	Workspace string `json:"workspace"`
-	Session   string `json:"session_id"`
+	Policies  []extensionPolicy `json:"policies,omitempty"`
+	Workspace string            `json:"workspace"`
+	Session   string            `json:"session_id"`
 	Contexts  []struct {
 		ID   string `json:"id"`
 		SHA  string `json:"sha256"`

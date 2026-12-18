@@ -46,6 +46,7 @@ var knownScopes = map[string]bool{
 	"api.publish":           true,
 	"tools.execute":         true,
 	"context.submit":        true,
+	"context.manage":        true,
 	"ui.page":               true,
 	"ui.alter":              true,
 	"sessions.read":         true,

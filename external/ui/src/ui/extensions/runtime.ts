@@ -107,6 +107,7 @@ import {
   type APIMethod,
 } from "./namespaces";
 import { WorkspaceTabs, type NavigationOptions } from "./workspaceTabs";
+import { contextPolicyAPI } from "./contextPolicy";
 import { submissionAPI } from "./submission";
 import { extensionWorkspace } from "./workspace";
 export type ExtensionEntry = {
@@ -161,7 +162,9 @@ export type ExtensionAPI = {
   config: ExtensionConfigAPI;
   workspace: ReturnType<typeof extensionWorkspace>;
   sessions: ExtensionSessionsAPI;
-  tools: ExtensionToolsAPI;
+  tools: ExtensionToolsAPI & ReturnType<typeof contextPolicyAPI>["tools"];
+  prompts: ReturnType<typeof contextPolicyAPI>["prompts"];
+  context: ReturnType<typeof contextPolicyAPI>["context"];
   questions: ExtensionQuestionsAPI;
   /** Where the app is and where an extension may take it. */
   nav: ExtensionNavAPI;
@@ -701,6 +704,9 @@ export class ExtensionRuntime {
     };
     const submission = submissionAPI(entry, controller.signal);
     const providerUI = this.providerCatalog.bind(entry, controller.signal);
+    const policy = contextPolicyAPI(entry, controller.signal, () =>
+      api.sessions.current(),
+    );
     const api: ExtensionAPI = {
       api: 1,
       id: entry.id,
@@ -816,7 +822,9 @@ export class ExtensionRuntime {
         owner: entry.id,
         sha256: entry.sha256,
       }),
-      tools: actions.tools,
+      tools: { ...actions.tools, ...policy.tools },
+      prompts: policy.prompts,
+      context: policy.context,
       questions: actions.questions,
       nav: extensionNav(),
       chat: {

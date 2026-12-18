@@ -91,12 +91,23 @@ func TestExtensionSubmissionEditor(t *testing.T) {
 
 func installEditorFixture(t *testing.T, home string) extensions.Entry {
 	t.Helper()
+	return installSubmissionFixture(t, home, "ide", false)
+}
+
+func installSubmissionFixture(t *testing.T, home, id string, manage bool) extensions.Entry {
+	t.Helper()
 	var buf bytes.Buffer
 	writer := zip.NewWriter(&buf)
 	for name, text := range map[string]string{
 		"manifest.json": `{"api":4,"id":"ide","name":"IDE","version":"1","permissions":["context.submit","tools.execute"],"ui":{"entry":"main.js"},"contributes":{"tool_executors":[{"id":"native","handler":"editor","tools":["write","read"]}]}}`,
 		"main.js":       "export {}",
 	} {
+		if name == "manifest.json" {
+			text = strings.Replace(text, `"id":"ide"`, `"id":"`+id+`"`, 1)
+			if manage {
+				text = strings.Replace(text, `"context.submit"`, `"context.submit","context.manage"`, 1)
+			}
+		}
 		f, err := writer.Create(name)
 		if err != nil {
 			t.Fatal(err)
@@ -117,4 +128,39 @@ func installEditorFixture(t *testing.T, home string) extensions.Entry {
 		t.Fatal(err)
 	}
 	return row
+}
+
+func TestExtensionContextPolicy(t *testing.T) {
+	cfg := &config.Config{}
+	cfg.Paths.Home = t.TempDir()
+	s := &Server{}
+	s.cfgAt.Store(cfg)
+	first := installSubmissionFixture(t, cfg.Paths.Home, "first", true)
+	second := installSubmissionFixture(t, cfg.Paths.Home, "second", true)
+	editor := installEditorFixture(t, cfg.Paths.Home)
+	var turn extensionTurn
+	raw := fmt.Sprintf(`{"policies":[{"id":"first","sha256":"%s","allowOnly":["read","write"],"catalog":{"strategy":"lazy"}},{"id":"second","sha256":"%s","allowOnly":["grep","read"],"profile":{"id":"light","system":"Hello"}}]}`, first.SHA256, second.SHA256)
+	if err := json.Unmarshal([]byte(raw), &turn); err != nil {
+		t.Fatal(err)
+	}
+	p, r, err := s.extensionPolicy(&turn)
+	if err != nil || p.Catalog == nil || p.Profile == nil || !r.Allows("read") || r.Allows("write") || r.Allows("grep") {
+		t.Fatalf("bad intersection: %+v %+v %v", p, r, err)
+	}
+	turn.Policies[0].AllowOnly = []string{}
+	if _, r, err = s.extensionPolicy(&turn); err != nil || r.Allows("read") {
+		t.Fatal("empty list widened", err)
+	}
+	for _, invalid := range []extensionPolicy{
+		{ID: first.ID, SHA: "stale"},
+		{ID: editor.ID, SHA: editor.SHA256},
+		{ID: first.ID, SHA: first.SHA256, AllowOnly: []string{"*"}},
+		{ID: first.ID, SHA: first.SHA256, ContextPolicy: agent.ContextPolicy{Catalog: &agent.CatalogOptions{Strategy: "lazy", DiscoveryTool: "write"}}},
+		{ID: first.ID, SHA: first.SHA256, ContextPolicy: agent.ContextPolicy{Profile: &agent.PromptProfile{ID: "other", System: "Ambiguous"}}},
+	} {
+		turn.Policies[0] = invalid
+		if _, _, err = s.extensionPolicy(&turn); err == nil {
+			t.Fatalf("accepted %+v", invalid)
+		}
+	}
 }

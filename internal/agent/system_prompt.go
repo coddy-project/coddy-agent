@@ -185,6 +185,24 @@ func (a *Agent) buildSystemPromptParts(mode string, activeSkills []*skills.Skill
 		// available to an operator's own prompts.dir template, at that cost.
 		UTCNow: clock.Format(time.RFC3339),
 	}
+	var profile *PromptProfile
+	if a.catalog != nil {
+		profile = a.catalog.Profile
+	}
+	if profile != nil && mode == "agent" && tpl.Dir == "" {
+		data.ReplaceAgent = profile.Inherit != nil && !*profile.Inherit
+		data.OmitToolInstructions = data.ReplaceAgent
+		if profile.IncludeToolInstructions != nil {
+			data.OmitToolInstructions = !*profile.IncludeToolInstructions
+		}
+		if profile.IncludeSkills != nil && !*profile.IncludeSkills {
+			skillsMD = ""
+			data.Skills = ""
+		}
+		if data.OmitToolInstructions {
+			data.Subagents = ""
+		}
+	}
 	customPrompt, customInherit, customMode := extensions.ModePrompt(a.extensionHome(), mode)
 	// Built-in templates carry the checklist in the turn context only.
 	if tpl.Dir != "" || customMode {
@@ -198,6 +216,9 @@ func (a *Agent) buildSystemPromptParts(mode string, activeSkills []*skills.Skill
 		full := a.renderWithDocuments(mode, tpl, standing, data)
 		if customMode && customInherit {
 			full = joinNonEmptyPromptBlocks(full, customPrompt)
+		}
+		if profile != nil {
+			full = joinNonEmptyPromptBlocks(full, profile.System)
 		}
 		worktree := ""
 		if !runtime && legacyWorktree {
