@@ -163,7 +163,10 @@ func TestProviderUsagePiUnauthorizedDatesTheReplacement(t *testing.T) {
 	m := newUsageManagerWith(t, newUsageStand(t), &usageCapture{}, nil, func(cfg *config.Config) {
 		cfg.Providers = append(cfg.Providers, config.ProviderConfig{
 			Name: "pi", Type: "acp", Proxy: "none",
-			ACP: &config.ACPProviderConfig{Command: "pi-acp"},
+			ACP: &config.ACPProviderConfig{
+				Command: "pi-acp",
+				Env:     map[string]string{"PI_ACP_PI_COMMAND": "/opt/pi/pi"},
+			},
 		})
 	})
 	clock := newFakeUsageClock()
