@@ -117,6 +117,21 @@ describe("an answer never widens the transcript", () => {
     expect(decl(rule(".md"), "overflow-wrap")).toBe("anywhere");
   });
 
+  test("a table frame breaks out only by the room the chat scrollport measured", () => {
+    // Nothing in an answer is wider than the transcript scrollport: a table
+    // wider than the column may widen into the free room beside it, and that
+    // room comes from the chat scrollport and the column (MarkdownTable.tsx),
+    // never from the viewport and never a width query.
+    const expanded = css.match(
+      /\.md-table\.is-expanded\s+\.md-table-head,\s*\.md-table\.is-expanded\s+\.md-table-scroll\s*\{([^}]*)\}/,
+    );
+    expect(expanded).not.toBeNull();
+    const body = expanded![1]!;
+    expect(decl(body, "width")).toContain("var(--md-table-room");
+    expect(decl(body, "margin-inline")).toContain("var(--md-table-room");
+    expect(body).not.toMatch(/\d\s*vw\b/);
+  });
+
   test("a path an answer names breaks like the prose around it", () => {
     expect(decl(rule(".md a.md-file-link"), "overflow-wrap")).toBe("anywhere");
   });
