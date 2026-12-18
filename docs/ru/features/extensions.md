@@ -1044,17 +1044,17 @@ export async function activate(coddy) {
 
 ### Как запустить примеры API 4
 
-Из корня репозитория выполните `python examples/extensions/build.py`. Понадобятся Python 3 и версия Go из `go.mod`. Распакуйте `build/coddy-v4-examples.zip`. Установите один из вложенных ZIP в разделе "Настройки" > "Расширения" или проверьте собранный `product.json` и [установите профиль](product-profiles.md). Профиль включает Workbench, Code и Cowork, FoxxyCode API и Review Desk.
+По [инструкции к сборке](https://github.com/coddy-project/coddy-extentions/blob/0b302e6fee1d79da31512de62b0ef78342d09281/api-v4/README.md) клонируйте `coddy-extentions` и совместимую версию Coddy с SDK в соседние папки. В корне `coddy-extentions` выполните `python api-v4/build.py`. Распакуйте `build/coddy-v4-examples.zip`. Установите один из вложенных ZIP в разделе "Настройки" > "Расширения" или проверьте собранный `product.json` и [установите профиль](product-profiles.md). Профиль включает Workbench, Code и Cowork, FoxxyCode API и Review Desk.
 
 На вкладке Review нажмите **Добавить #review** и отправьте сообщение. В папке, открытой при запуске, этот префикс добавляет к запросу список проверок. Он действует и на других вкладках в той же папке. Если включён FoxxyCode API, Review Desk также передаёт текст с префиксом в его WASM-метод и прикладывает хеш SHA-256. Отправьте следующее сообщение без префикса, чтобы пропустить оба действия.
 
 ![Запрос с префиксом в Review Desk](../../assets/extensions/review-desk-composer-dark-1280.png)
 
-В [инструкции к примерам](../../../examples/extensions/README.md) описаны шесть отдельных пакетов из `optional/`. Provider Studio меняет список подключений и поля мастера. Project Desk объединяет список проектов и вкладки Code и Chat. Policy Lab меняет порядок запроса разрешений и показывает результат правки без сохранения. Проверяйте его во временной папке. Для просмотра и отмены правок в Editor Review нужен мост IDE. Notice Inbox сохраняет текст уведомлений в локальном хранилище расширения.
+В [инструкции к примерам](https://github.com/coddy-project/coddy-extentions/blob/0b302e6fee1d79da31512de62b0ef78342d09281/api-v4/README.md) описаны шесть отдельных пакетов из `optional/`. Provider Studio меняет список подключений и поля мастера. Project Desk объединяет список проектов и вкладки Code и Chat. Policy Lab меняет порядок запроса разрешений и показывает результат правки без сохранения. Проверяйте его во временной папке. Для просмотра и отмены правок в Editor Review нужен мост IDE. Notice Inbox сохраняет текст уведомлений в локальном хранилище расширения.
 
 ### Каталог провайдеров и онбординг
 
-[Provider Studio](../../../examples/extensions/provider-studio/main.js) регистрирует шлюз на встроенном протоколе OpenAI или Anthropic. Установите `optional/provider-studio.zip` и перезапустите онбординг в разделе "Настройки" > "Внешний вид". Укажите `providers.register.v1` и `onboarding.providers.v1` в `required_features`. Веб-интерфейс и настольное приложение используют один каталог.
+[Provider Studio](https://github.com/coddy-project/coddy-extentions/blob/0b302e6fee1d79da31512de62b0ef78342d09281/api-v4/provider-studio/main.js) регистрирует шлюз на встроенном протоколе OpenAI или Anthropic. Установите `optional/provider-studio.zip` и перезапустите онбординг в разделе "Настройки" > "Внешний вид". Укажите `providers.register.v1` и `onboarding.providers.v1` в `required_features`. Веб-интерфейс и настольное приложение используют один каталог.
 
 ```js
 const preset = coddy.providers.register({
@@ -1083,7 +1083,7 @@ coddy.onboarding.registerField({
 
 ### Foxxy Context Optimizer
 
-Установите [Foxxy Context Optimizer](../../../examples/extensions/foxxy-context-optimizer/main.js) из `optional/foxxy-context-optimizer.zip` отдельно или вместе с Project Desk. Расширение выбирает короткий промпт Agent для Chat и `#chat`, профиль для чтения для `#lookup` и поиск инструментов по запросу для Code. Префиксы остаются в сообщении. Чтобы вернуть обычный каталог и промпт, отключите расширение и перезагрузите интерфейс.
+Установите [Foxxy Context Optimizer](https://github.com/coddy-project/coddy-extentions/blob/0b302e6fee1d79da31512de62b0ef78342d09281/api-v4/foxxy-context-optimizer/main.js) из `optional/foxxy-context-optimizer.zip` отдельно или вместе с Project Desk. Расширение выбирает короткий промпт Agent для Chat и `#chat`, профиль для чтения для `#lookup` и поиск инструментов по запросу для Code. Префиксы остаются в сообщении. Чтобы вернуть обычный каталог и промпт, отключите расширение и перезагрузите интерфейс.
 
 Укажите `context.policy.v1` в `required_features` и запросите право `context.manage`. Для обработки отправки также нужны право `context.submit` и функция `composer.submit`. Пример задаёт общие настройки и ограничивает инструменты для отдельных сообщений.
 
@@ -1116,7 +1116,7 @@ coddy.composer.beforeSubmit(ctx => {
 
 ### Project Desk
 
-Установите [Project Desk](../../../examples/extensions/project-desk/main.js) отдельно из `optional/project-desk.zip`. Поиск по имени папки или названию чата работает на текущей странице. На странице помещается до 80 диалогов. В списке также видны закреплённые чаты и недавние папки. Выберите **Code** или **Chat** и нажмите **+** рядом с папкой, чтобы начать в ней диалог. В Code доступны инструменты, разрешённые в Coddy. В Chat модель работает без инструментов. При запуске без открытого чата выбрана вкладка **Code**. На компьютере список проектов заменяет боковую панель Coddy. В конце списка есть кнопки **Настройки** и **Показать навигацию Coddy**. Вторая возвращает панель и вкладку продукта.
+Установите [Project Desk](https://github.com/coddy-project/coddy-extentions/blob/0b302e6fee1d79da31512de62b0ef78342d09281/api-v4/project-desk/main.js) отдельно из `optional/project-desk.zip`. Поиск по имени папки или названию чата работает на текущей странице. На странице помещается до 80 диалогов. В списке также видны закреплённые чаты и недавние папки. Выберите **Code** или **Chat** и нажмите **+** рядом с папкой, чтобы начать в ней диалог. В Code доступны инструменты, разрешённые в Coddy. В Chat модель работает без инструментов. При запуске без открытого чата выбрана вкладка **Code**. На компьютере список проектов заменяет боковую панель Coddy. В конце списка есть кнопки **Настройки** и **Показать навигацию Coddy**. Вторая возвращает панель и вкладку продукта.
 
 По центру остаются чат и поле ввода Coddy. Кнопки **Скрыть сведения** и **Показать сведения** слева управляют правой панелью. В ней можно раскрыть раздел **О сеансе**, проверить фоновые задачи или просмотреть один из первых 100 изменённых файлов. Кнопка **Посмотреть изменения** открывает полный список. На узком экране обе панели раскрываются над чатом.
 
@@ -1160,7 +1160,7 @@ function restoreNavigation() {
 
 `hideRail` скрывает боковую панель на компьютере. Верхнее меню на узких экранах и навигация ретранслятора роя остаются доступны. `hideDefaultTab` скрывает вкладку продукта, пока у расширения есть хотя бы одна своя вкладка. При запуске без открытого чата Coddy выбирает первую из таких вкладок в порядке регистрации. Открытые сессии и черновики сохраняют привязку к вкладкам. Каждый вызов заменяет настройки этого расширения. Вызов `remove()` или выгрузка расширения отменяет только его настройки. Другие расширения могут скрывать те же элементы.
 
-[Пример Code и Cowork](../../../examples/extensions/workspace-tabs/main.js) использует текущую папку и другую папку из недавних, если она есть. В меню расширений можно выбрать папку для каждой вкладки. Пример сохраняет выбор в `extension_values.workspace-tabs`. В дистрибутиве можно заранее задать там поля `code` и `cowork`.
+[Пример Code и Cowork](https://github.com/coddy-project/coddy-extentions/blob/0b302e6fee1d79da31512de62b0ef78342d09281/api-v4/workspace-tabs/main.js) использует текущую папку и другую папку из недавних, если она есть. В меню расширений можно выбрать папку для каждой вкладки. Пример сохраняет выбор в `extension_values.workspace-tabs`. В дистрибутиве можно заранее задать там поля `code` и `cowork`.
 
 ![Вкладка Cowork с папкой Research](../../assets/extensions/workspace-tabs-cowork-dark-1280.png)
 ![Вкладка Code с папкой Studio на телефоне](../../assets/extensions/workspace-tabs-code-dark-390.png)
@@ -1201,10 +1201,10 @@ const digest = await foxxycode.crypto.sha256("abc")
 
 `get(name, options)` сразу возвращает API или `undefined`. Если владелец или хеш не совпал, оба способа поиска возвращают ошибку. `list()` перечисляет имена, владельцев, хеши и пути к методам. TypeScript выводит сигнатуры алиасов при регистрации. Вызывающее расширение может указать общий интерфейс в `waitFor<T>` или `get<T>`. После `remove()` или выгрузки владельца старые ссылки перестают работать. При выгрузке любой из сторон SDK отменяет незавершённые запросы к WASM.
 
-Соберите [пример FoxxyCode](../../../examples/extensions/foxxycode-api/main.js) с [модулем на Go](../../../examples/extensions/foxxycode-api/main_wasip1.go), затем установите ZIP и включите расширение в настройках. Пример предоставляет шесть методов рабочей папки и вычисляет хеш текста в UTF-8.
+Соберите [пример FoxxyCode](https://github.com/coddy-project/coddy-extentions/blob/0b302e6fee1d79da31512de62b0ef78342d09281/api-v4/foxxycode-api/main.js) с [модулем на Go](https://github.com/coddy-project/coddy-extentions/blob/0b302e6fee1d79da31512de62b0ef78342d09281/api-v4/foxxycode-api/main_wasip1.go), затем установите ZIP и включите расширение в настройках. Пример предоставляет шесть методов рабочей папки и вычисляет хеш текста в UTF-8.
 
 ```sh
-cd examples/extensions/foxxycode-api
+cd api-v4/foxxycode-api
 GOOS=wasip1 GOARCH=wasm CGO_ENABLED=0 go build -buildmode=c-shared -ldflags="-s -w" -o backend.wasm .
 zip foxxycode-api.zip manifest.json main.js backend.wasm
 ```
@@ -1230,7 +1230,7 @@ zip foxxycode-api.zip manifest.json main.js backend.wasm
 
 Для поиска в боковой панели передайте `search: { placeholder, empty }` в `registerSlot`. Coddy ищет по уже загруженным названиям групп и подписям кнопок на клиенте. Параметр `create: { label, run }` добавляет к группе кнопку с плюсом. Программа экранного доступа читает подпись `label`. Для кнопок и групп можно указать `icon` из [списка значков](../../../external/ui/src/ui/extensions/slots.ts).
 
-Добавьте `ui.slots.v1` в `required_features` и запросите право `ui.page`. [Расширение Workbench](../../../examples/extensions/workbench/main.js) группирует недавние сессии по проектам и открывает изменённый файл во вкладке для чтения. Чат и запросы разрешений остаются в Coddy. Чтобы попробовать пример, положите `main.js` и `manifest.json` в корень ZIP-архива.
+Добавьте `ui.slots.v1` в `required_features` и запросите право `ui.page`. [Расширение Workbench](https://github.com/coddy-project/coddy-extentions/blob/0b302e6fee1d79da31512de62b0ef78342d09281/api-v4/workbench/main.js) группирует недавние сессии по проектам и открывает изменённый файл во вкладке для чтения. Чат и запросы разрешений остаются в Coddy. Чтобы попробовать пример, положите `main.js` и `manifest.json` в корень ZIP-архива.
 
 ```js
 const tools = coddy.ui.registerSlot({
@@ -1792,21 +1792,21 @@ extensions:
 
 <!-- docsgen:source sha256=fd96afa788e8377d -->
 
-<!-- docsgen:source sha256=054e30641c3a125b -->
+<!-- docsgen:source sha256=c67be349d931938d -->
 
-<!-- docsgen:source sha256=5f253555dbadcb26 -->
+<!-- docsgen:source sha256=f72defcf37e85872 -->
 
-<!-- docsgen:source sha256=89e5d3e9b99b6e3c -->
+<!-- docsgen:source sha256=2b184edad6b7f4c4 -->
 
-<!-- docsgen:source sha256=6f09fa72cad769f2 -->
+<!-- docsgen:source sha256=245c72e7c226f5cb -->
 
-<!-- docsgen:source sha256=c0efce9deabb5570 -->
+<!-- docsgen:source sha256=83762b16980642ae -->
 
-<!-- docsgen:source sha256=68d1e957ff1acb74 -->
+<!-- docsgen:source sha256=77aeab68682e8b83 -->
 
 <!-- docsgen:source sha256=89c46fe6f7b4de1e -->
 
-<!-- docsgen:source sha256=2ef28dfe2961b6ed -->
+<!-- docsgen:source sha256=fdf93926782a62d2 -->
 
 <!-- docsgen:source sha256=ea8cae82403033d0 -->
 

@@ -1,6 +1,6 @@
 # Профили продуктов
 
-К одному и тому же бинарнику Coddy можно приложить название продукта, оформление, начальные настройки и [расширения](extensions.md). [Пример Studio](../../../examples/products/studio/product.json) использует [расширение Workbench](../../../examples/extensions/workbench/main.js). Профиль меняет веб-интерфейс и окно настольного приложения. Имя команды, исполняемый файл и его системная иконка остаются прежними.
+К одному и тому же бинарнику Coddy можно приложить название продукта, оформление, начальные настройки и [расширения](extensions.md). [Пример Studio](https://github.com/coddy-project/coddy-extentions/blob/0b302e6fee1d79da31512de62b0ef78342d09281/api-v4/studio/product.json) использует [расширение Workbench](https://github.com/coddy-project/coddy-extentions/blob/0b302e6fee1d79da31512de62b0ef78342d09281/api-v4/workbench/main.js). Профиль меняет веб-интерфейс и окно настольного приложения. Имя команды, исполняемый файл и его системная иконка остаются прежними.
 
 ![Studio с навигацией по проектам и режимом "План"](../../assets/product-profiles/studio-home-dark-1280.png)
 
@@ -49,7 +49,7 @@ coddy product run studio desktop
 
 Остановите продукт и выполните `coddy product export studio > prefs.json` и `coddy product import studio prefs.json`. Переносятся только поля `extension_values` из списка `portable`. Пустой список разрешает логические значения. Непустой разрешает только перечисленные общедоступные строки. Не указывайте в нём секреты. В экспорт не попадают учётные данные провайдеров, произвольный текст, хуки и разрешения на выполнение. Если файл относится к другому продукту или содержит незаявленное поле, импорт остановится до записи.
 
-<!-- docsgen:source sha256=204ab32c02a02222 -->
+<!-- docsgen:source sha256=d87c707273d2e386 -->
 
 <!-- docsgen:source sha256=4fe72ce82af132eb -->
 

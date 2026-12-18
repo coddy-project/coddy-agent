@@ -1,9 +1,0 @@
-{
-  "api": 4,
-  "id": "foxxy-context-optimizer",
-  "name": "Foxxy Context Optimizer",
-  "version": "1.0.0",
-  "ui": { "entry": "main.js" },
-  "required_features": ["context.policy.v1", "composer.submit", "ui.slots.v1"],
-  "permissions": ["context.manage", "context.submit", "sessions.read", "ui.page"]
-}

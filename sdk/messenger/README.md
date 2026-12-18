@@ -8,7 +8,7 @@
 
 | Manifest field | Required for |
 | --- | --- |
-| `features.notice` | API 4 `channel.notice` through `NoticeAdapter.Notice`. The [local inbox](../../examples/extensions/notice-inbox/main_wasip1.go) saves each piece by key. |
+| `features.notice` | API 4 `channel.notice` through `NoticeAdapter.Notice`. The [local inbox](https://github.com/coddy-project/coddy-extentions/blob/0b302e6fee1d79da31512de62b0ef78342d09281/api-v4/notice-inbox/main_wasip1.go) saves each piece by key. |
 | `features.files` | `channel.file` and outgoing agent files. |
 | `features.cards` | Any interactive card through `channel.ask`. |
 | `permissions_surface` | Permission cards. Requires `features.cards` too. |

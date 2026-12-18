@@ -1044,17 +1044,17 @@ With `workspace.read`, a WASM `ToolExecute` handler also receives `preview` for 
 
 ### Run the API 4 examples
 
-Run `python examples/extensions/build.py` from the repository root with Python 3 and the Go version from `go.mod`. Unpack `build/coddy-v4-examples.zip`. Install an inner ZIP in Settings > Extensions or review the generated `product.json` and [install the profile](product-profiles.md). The profile enables Workbench, Code and Cowork, FoxxyCode API and Review Desk.
+Follow the [setup instructions](https://github.com/coddy-project/coddy-extentions/blob/0b302e6fee1d79da31512de62b0ef78342d09281/api-v4/README.md) to check out `coddy-extentions` and the matching Coddy SDK side by side. From the root of `coddy-extentions`, run `python api-v4/build.py`. Unpack `build/coddy-v4-examples.zip`. Install an inner ZIP in Settings > Extensions or review the generated `product.json` and [install the profile](product-profiles.md). The profile enables Workbench, Code and Cowork, FoxxyCode API and Review Desk.
 
 In Review, click **Add #review** and send a message. The prefix adds a checklist to this request in the startup folder, even if another tab is active. When FoxxyCode API is enabled, Review Desk also passes the marked text to its WASM method and includes the SHA-256 digest. Send the next message without the prefix to skip both.
 
 ![Review Desk with a marked request](../assets/extensions/review-desk-composer-dark-1280.png)
 
-The [example guide](../../examples/extensions/README.md) covers six separate packages under `optional/`. Provider Studio customizes the provider list and setup fields. Project Desk combines project navigation with Code and Chat. Policy Lab demonstrates permission overrides and a preview without saving. Test it in a disposable folder. Editor Review needs an IDE bridge for native review and undo. Notice Inbox stores notification text in local extension storage.
+The [example guide](https://github.com/coddy-project/coddy-extentions/blob/0b302e6fee1d79da31512de62b0ef78342d09281/api-v4/README.md) covers six separate packages under `optional/`. Provider Studio customizes the provider list and setup fields. Project Desk combines project navigation with Code and Chat. Policy Lab demonstrates permission overrides and a preview without saving. Test it in a disposable folder. Editor Review needs an IDE bridge for native review and undo. Notice Inbox stores notification text in local extension storage.
 
 ### Provider catalog and onboarding
 
-[Provider Studio](../../examples/extensions/provider-studio/main.js) registers a gateway with a native OpenAI or Anthropic transport. Install `optional/provider-studio.zip` and restart onboarding from Settings > Appearance. Declare `providers.register.v1` and `onboarding.providers.v1` in `required_features`. The web and desktop UI share this catalog.
+[Provider Studio](https://github.com/coddy-project/coddy-extentions/blob/0b302e6fee1d79da31512de62b0ef78342d09281/api-v4/provider-studio/main.js) registers a gateway with a native OpenAI or Anthropic transport. Install `optional/provider-studio.zip` and restart onboarding from Settings > Appearance. Declare `providers.register.v1` and `onboarding.providers.v1` in `required_features`. The web and desktop UI share this catalog.
 
 ```js
 const preset = coddy.providers.register({
@@ -1083,7 +1083,7 @@ coddy.onboarding.registerField({
 
 ### Foxxy Context Optimizer
 
-Install [Foxxy Context Optimizer](../../examples/extensions/foxxy-context-optimizer/main.js) from `optional/foxxy-context-optimizer.zip` by itself or with Project Desk. The extension selects a short Agent prompt for Chat and `#chat`, a read-only profile for `#lookup` and lazy tool discovery for Code. Prefixes stay in the message. Disable the extension and reload to restore the default catalog and prompt.
+Install [Foxxy Context Optimizer](https://github.com/coddy-project/coddy-extentions/blob/0b302e6fee1d79da31512de62b0ef78342d09281/api-v4/foxxy-context-optimizer/main.js) from `optional/foxxy-context-optimizer.zip` by itself or with Project Desk. The extension selects a short Agent prompt for Chat and `#chat`, a read-only profile for `#lookup` and lazy tool discovery for Code. Prefixes stay in the message. Disable the extension and reload to restore the default catalog and prompt.
 
 Declare `context.policy.v1` in `required_features` and grant `context.manage`. A composer callback also needs `context.submit` and `composer.submit`. This example sets defaults and narrows individual sends.
 
@@ -1116,7 +1116,7 @@ Open **Context** after a reply. With `sessions.read`, await `coddy.context.break
 
 ### Project Desk
 
-Install [Project Desk](../../examples/extensions/project-desk/main.js) from `optional/project-desk.zip` on its own. Search by folder or chat title on the current page. Each page holds up to 80 conversations. The list also includes pinned chats and recent folders. Select **Code** or **Chat** and use **+** beside a folder to start a conversation there. Code inherits the host's tools. Chat offers the model no tools. On a fresh start, **Code** is selected. The project list replaces the desktop rail. At the end of Projects, **Settings** opens the host settings and **Show Coddy navigation** brings back the rail and product tab.
+Install [Project Desk](https://github.com/coddy-project/coddy-extentions/blob/0b302e6fee1d79da31512de62b0ef78342d09281/api-v4/project-desk/main.js) from `optional/project-desk.zip` on its own. Search by folder or chat title on the current page. Each page holds up to 80 conversations. The list also includes pinned chats and recent folders. Select **Code** or **Chat** and use **+** beside a folder to start a conversation there. Code inherits the host's tools. Chat offers the model no tools. On a fresh start, **Code** is selected. The project list replaces the desktop rail. At the end of Projects, **Settings** opens the host settings and **Show Coddy navigation** brings back the rail and product tab.
 
 The center keeps Coddy's chat and composer. Use **Hide details** or **Show details** on the left to toggle the right panel. Expand **Session info**, check background tasks or preview one of the first 100 changed files. **Review changes** opens the full list. On narrow screens, expand either panel above the chat.
 
@@ -1160,7 +1160,7 @@ function restoreNavigation() {
 
 `hideRail` hides the desktop side rail. The top bar on narrow screens and the swarm relay's navigation stay available. `hideDefaultTab` hides the product tab while the extension has at least one registered tab. The first matching tab in registration order becomes the default on a fresh start. Existing sessions and drafts retain their bindings. Each call replaces that extension's preferences. Removing the handle or unloading the extension releases only its own preferences. Other extensions can still request the same changes.
 
-The [Code and Cowork example](../../examples/extensions/workspace-tabs/main.js) starts with the current folder and another recent folder if available. Pick a folder for either tab in the Extensions menu. The example saves those choices in `extension_values.workspace-tabs`. A distribution can set `code` and `cowork` there in advance.
+The [Code and Cowork example](https://github.com/coddy-project/coddy-extentions/blob/0b302e6fee1d79da31512de62b0ef78342d09281/api-v4/workspace-tabs/main.js) starts with the current folder and another recent folder if available. Pick a folder for either tab in the Extensions menu. The example saves those choices in `extension_values.workspace-tabs`. A distribution can set `code` and `cowork` there in advance.
 
 ![Cowork with the Research folder selected](../assets/extensions/workspace-tabs-cowork-dark-1280.png)
 ![Code with the Studio folder on a phone](../assets/extensions/workspace-tabs-code-dark-390.png)
@@ -1201,10 +1201,10 @@ const digest = await foxxycode.crypto.sha256("abc")
 
 `get(name, options)` returns immediately with the API or `undefined`. A pin mismatch fails both lookups. `list()` returns names, owners, digests and method paths. TypeScript infers the registered alias signatures. Consumers can supply their shared interface to `waitFor<T>` or `get<T>`. Calling `remove()` or unloading the provider invalidates existing references. Unloading either side aborts pending WASM requests.
 
-Build the [FoxxyCode example](../../examples/extensions/foxxycode-api/main.js) with its [Go backend](../../examples/extensions/foxxycode-api/main_wasip1.go), then install and enable the ZIP in Settings. It exposes six workspace methods and hashes UTF-8 text.
+Build the [FoxxyCode example](https://github.com/coddy-project/coddy-extentions/blob/0b302e6fee1d79da31512de62b0ef78342d09281/api-v4/foxxycode-api/main.js) with its [Go backend](https://github.com/coddy-project/coddy-extentions/blob/0b302e6fee1d79da31512de62b0ef78342d09281/api-v4/foxxycode-api/main_wasip1.go), then install and enable the ZIP in Settings. It exposes six workspace methods and hashes UTF-8 text.
 
 ```sh
-cd examples/extensions/foxxycode-api
+cd api-v4/foxxycode-api
 GOOS=wasip1 GOARCH=wasm CGO_ENABLED=0 go build -buildmode=c-shared -ldflags="-s -w" -o backend.wasm .
 zip foxxycode-api.zip manifest.json main.js backend.wasm
 ```
@@ -1230,7 +1230,7 @@ Return `{"decision":"ask"}` to require a person even in bypass mode. Returning `
 
 For a searchable side panel, pass `search: { placeholder, empty }` to `registerSlot`. Coddy filters the loaded group titles and button labels locally. A group can expose a plus button with `create: { label, run }`. The label names the action for screen readers. Buttons and groups accept an optional `icon` from the [slot icon list](../../external/ui/src/ui/extensions/slots.ts).
 
-Add `ui.slots.v1` to `required_features` and request `ui.page`. The [Workbench example](../../examples/extensions/workbench/main.js) groups recent sessions by project, opens a changed file in a read-only tab and keeps the chat and permission prompts in Coddy. Zip `main.js` and `manifest.json` at the archive root to try it.
+Add `ui.slots.v1` to `required_features` and request `ui.page`. The [Workbench example](https://github.com/coddy-project/coddy-extentions/blob/0b302e6fee1d79da31512de62b0ef78342d09281/api-v4/workbench/main.js) groups recent sessions by project, opens a changed file in a read-only tab and keeps the chat and permission prompts in Coddy. Zip `main.js` and `manifest.json` at the archive root to try it.
 
 ```js
 const tools = coddy.ui.registerSlot({

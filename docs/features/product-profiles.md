@@ -1,6 +1,6 @@
 # Product profiles
 
-Ship the same Coddy binary with a product name, artwork, defaults and [extensions](extensions.md). The [Studio example](../../examples/products/studio/product.json) uses the [Workbench extension](../../examples/extensions/workbench/main.js). The profile changes the web interface and desktop window. The executable, operating system icon and command name stay the same.
+Ship the same Coddy binary with a product name, artwork, defaults and [extensions](extensions.md). The [Studio example](https://github.com/coddy-project/coddy-extentions/blob/0b302e6fee1d79da31512de62b0ef78342d09281/api-v4/studio/product.json) uses the [Workbench extension](https://github.com/coddy-project/coddy-extentions/blob/0b302e6fee1d79da31512de62b0ef78342d09281/api-v4/workbench/main.js). The profile changes the web interface and desktop window. The executable, operating system icon and command name stay the same.
 
 ![Studio with project navigation and the Plan mode](../assets/product-profiles/studio-home-dark-1280.png)
 
