@@ -155,6 +155,8 @@ export const messagesRu: Record<string, string> = {
     "Включайте только расширения, которым доверяете. JavaScript-интерфейс работает без изоляции и получает доступ к чатам, учётным данным и API сервера. WASM-модуль работает на сервере Coddy и использует только возможности, объявленные в пакете.",
   "extensions.install": "Установить ZIP",
   "extensions.refresh": "Обновить список",
+  "extensions.unsupportedApi":
+    "Расширение не поддерживается. Ему нужен API {requested}. Эта версия Coddy поддерживает API от 1 до {max}.",
   "extensions.tooLarge": "Размер ZIP не должен превышать 32 МиБ.",
   "extensions.empty": "Расширения пока не установлены.",
   "extensions.enable": "Включить",

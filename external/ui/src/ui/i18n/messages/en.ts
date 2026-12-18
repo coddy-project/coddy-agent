@@ -151,6 +151,8 @@ export const messagesEn: Record<string, string> = {
     "Enable extensions only when you trust them. JavaScript UI runs without sandboxing and can access chats, credentials and server APIs. A WASM backend runs on the Coddy server with the capabilities declared by the package.",
   "extensions.install": "Install ZIP",
   "extensions.refresh": "Refresh",
+  "extensions.unsupportedApi":
+    "This extension is unsupported. It requires API {requested}. This version of Coddy supports API 1 through {max}.",
   "extensions.tooLarge": "The ZIP must be no larger than 32 MiB.",
   "extensions.empty": "No extensions installed.",
   "extensions.enable": "Enable",

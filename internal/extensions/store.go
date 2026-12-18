@@ -227,12 +227,20 @@ func parse(data []byte) (*bundle, error) {
 		}
 		b.files[name] = body
 	}
+	// A future API may change the types of fields this host already knows.
+	// Identify it before trying to decode those fields with today's schema.
+	var header struct {
+		API int `json:"api"`
+	}
+	if err := json.Unmarshal(b.files["manifest.json"], &header); err != nil {
+		return bad("manifest.json is missing or invalid")
+	}
+	if header.API > LatestAPI {
+		return bad(fmt.Sprintf("extension api %d is not supported; this Coddy supports api 1 to %d", header.API, LatestAPI))
+	}
 	var m Manifest
 	if err := json.Unmarshal(b.files["manifest.json"], &m); err != nil {
 		return bad("manifest.json is missing or invalid")
-	}
-	if m.API > LatestAPI {
-		return bad(fmt.Sprintf("extension api %d is not supported; this Coddy supports api 1 to %d", m.API, LatestAPI))
 	}
 	if !supportedAPI(m.API) || !validID(m.ID) || strings.TrimSpace(m.Name) == "" || len(m.Name) > 120 || strings.TrimSpace(m.Version) == "" || len(m.Version) > 64 || len(m.Description) > 2000 {
 		return bad(fmt.Sprintf("expected api 1 to %d, an id (up to 32 lowercase letters, digits and hyphens), name and version", LatestAPI))

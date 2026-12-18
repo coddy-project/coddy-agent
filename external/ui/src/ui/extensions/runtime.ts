@@ -95,6 +95,7 @@ import { ExtensionStylePreloader } from "./stylePreloader";
 import { readAppliedUiLocale } from "../i18n/uiLocale";
 import {
   fetchExtensionHostInfo,
+  supportsExtensionAPI,
   validateExtensionCompatibility,
   type ExtensionHostInfo,
 } from "./hostCompatibility";
@@ -524,8 +525,7 @@ export class ExtensionRuntime {
   /** Checks declarations before any package CSS or JavaScript is loaded. */
   async preflight(entries: ExtensionEntry[]) {
     for (const entry of entries) {
-      if (!entry.enabled || this.failed.get(entry.id) === entry.sha256)
-        continue;
+      if (!entry.enabled || !this.canActivate(entry)) continue;
       if (!entry.required_features?.length && !entry.engines?.coddy) continue;
       try {
         validateExtensionCompatibility(entry, await this.hostInformation());
@@ -536,13 +536,18 @@ export class ExtensionRuntime {
     }
   }
   canActivate(entry: ExtensionEntry) {
-    return this.failed.get(entry.id) !== entry.sha256;
+    return (
+      supportsExtensionAPI(entry.api) &&
+      this.failed.get(entry.id) !== entry.sha256
+    );
   }
 
   /** Reconciles what is installed with what is running. retryFailed asks again
    * for the ones a previous attempt failed, which only an explicit user action
    * does - the list poll leaves a failed digest alone instead of hammering it. */
   async reconcile(entries: ExtensionEntry[], retryFailed = false) {
+    // Direct reconciliation and explicit retries can skip preflight.
+    entries = entries.filter((entry) => supportsExtensionAPI(entry.api));
     for (const [id, digest] of this.evaluatedDigests) {
       if (
         !entries.some((e) => e.id === id && e.enabled && e.sha256 === digest)

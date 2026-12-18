@@ -2,6 +2,11 @@ import { useRef, useState, useSyncExternalStore } from "react";
 import { useT } from "../i18n/I18nProvider";
 import { useConfirm } from "../components/useConfirm";
 import { extensionRequest, useExtensions } from "./ExtensionsProvider";
+import {
+  LATEST_EXTENSION_API,
+  supportsExtensionAPI,
+  unsupportedAPIFromError,
+} from "./hostCompatibility";
 import type { ExtensionEntry } from "./runtime";
 import { IconTrash } from "../settings/SchemaForm";
 
@@ -30,7 +35,11 @@ function ExtensionList({
     try {
       await fn();
     } catch (e) {
-      setError(String(e));
+      const message = e instanceof Error ? e.message : String(e);
+      const unsupported = unsupportedAPIFromError(message);
+      setError(
+        unsupported ? t("extensions.unsupportedApi", unsupported) : message,
+      );
     } finally {
       setBusy(false);
     }
@@ -137,7 +146,9 @@ function ExtensionList({
             role="switch"
             aria-checked={entry.enabled}
             className="skill-switch"
-            disabled={busy}
+            disabled={
+              busy || (!entry.enabled && !supportsExtensionAPI(entry.api))
+            }
             onClick={() => void toggle(entry)}
             title={t(
               entry.enabled
@@ -174,7 +185,14 @@ function ExtensionList({
                 })}
               </div>
             ) : null}
-            {snapshot.errors[entry.id] ? (
+            {!supportsExtensionAPI(entry.api) ? (
+              <p role="alert" className="extension-card-error">
+                {t("extensions.unsupportedApi", {
+                  requested: entry.api,
+                  max: LATEST_EXTENSION_API,
+                })}
+              </p>
+            ) : snapshot.errors[entry.id] ? (
               <p role="alert" className="extension-card-error">
                 {snapshot.errors[entry.id]}
               </p>

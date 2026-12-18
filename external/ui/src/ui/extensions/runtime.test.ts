@@ -41,6 +41,25 @@ function setup() {
   URL.createObjectURL = vi.fn(() => "blob:demo");
   URL.revokeObjectURL = vi.fn();
 }
+test.each([5, 40])(
+  "API %i is rejected before assets, imports and retries",
+  async (api) => {
+    setup();
+    const load = vi.fn();
+    const runtime = new ExtensionRuntime(vi.fn(), load);
+    const future = { ...entry, api };
+    await runtime.preflight([future]);
+    expect(runtime.canActivate(future)).toBe(false);
+    await runtime.reconcile([future]);
+    await runtime.reconcile([future], true);
+    expect(fetch).not.toHaveBeenCalled();
+    expect(load).not.toHaveBeenCalled();
+    expect(runtime.canActivate({ ...entry, api: 4, version: "5.0.0" })).toBe(
+      true,
+    );
+  },
+);
+
 describe("API namespaces", () => {
   async function pair() {
     setup();

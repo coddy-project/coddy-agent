@@ -17,6 +17,34 @@ import (
 	"github.com/EvilFreelancer/coddy-agent/internal/extensions"
 )
 
+func TestExtensionRejectsFutureManifestBeforeDecodingUI(t *testing.T) {
+	cfg := &config.Config{}
+	cfg.Paths.Home = t.TempDir()
+	s := &Server{mux: http.NewServeMux()}
+	s.cfgAt.Store(cfg)
+	s.registerExtensionRoutes()
+	var b bytes.Buffer
+	z := zip.NewWriter(&b)
+	f, err := z.Create("manifest.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = f.Write([]byte(`{"ui":["future.js"],"id":"demo","version":"1","name":"Demo","api":5}`)); err != nil {
+		t.Fatal(err)
+	}
+	if err := z.Close(); err != nil {
+		t.Fatal(err)
+	}
+	w := httptest.NewRecorder()
+	s.mux.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/coddy/extensions", &b))
+	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "extension api 5 is not supported; this Coddy supports api 1 to 4") {
+		t.Fatalf("install: %d %s", w.Code, w.Body)
+	}
+	if entries, err := extensions.NewStore(cfg.Paths.Home).List(); err != nil || len(entries) != 0 {
+		t.Fatalf("installed entries = %v, error = %v", entries, err)
+	}
+}
+
 func TestUIExtensionRoutes(t *testing.T) {
 	cfg := &config.Config{}
 	cfg.Paths.Home = t.TempDir()

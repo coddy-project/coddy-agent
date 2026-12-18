@@ -979,7 +979,7 @@ A package on API 1 or 2 that declares one of them is refused at installation, an
 
 ## Extensions API v4
 
-Set `"api": 4` for synchronous WASM hooks, editor execution and context attached to one submission. API 1 through 3 packages continue to work. The UI SDK keeps `coddy.api` at `1`. Use `required_features` to check specific capabilities.
+Set `"api": 4` for synchronous WASM hooks, editor execution and context attached to one submission. API 1 through 3 packages continue to work. If `api` exceeds 4, installation reports the requested API and the supported range. The web client also checks the API before loading styles, themes or JavaScript from a newer server. The UI SDK keeps `coddy.api` at `1`. Use `required_features` to check specific capabilities.
 
 ### Workspace and submission context
 
