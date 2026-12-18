@@ -7,6 +7,7 @@ package hooks
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -80,6 +81,8 @@ const HandlerCommand = "command"
 
 // Handler is one command run for a matching event.
 type Handler struct {
+	// Invoke is set only by the host for an installed extension. Files cannot supply it.
+	Invoke func(context.Context, []byte) ([]byte, error) `json:"-"`
 	// Type is the handler type; only HandlerCommand runs.
 	Type string
 	// Command is the command line (shell form) or the executable (exec form).

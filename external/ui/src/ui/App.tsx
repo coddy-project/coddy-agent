@@ -82,6 +82,9 @@ import {
   useExtensions,
   useExtensionShell,
 } from "./extensions/ExtensionsProvider";
+import { prepareSubmission } from "./extensions/submission";
+import { attachWorkspace, boundWorkspace } from "./extensions/workspace";
+import { WorkspaceFolderModal } from "./chat/WorkspaceFolderModal";
 import { ExtensionShellHost } from "./extensions/ExtensionSurfaces";
 import { chatBridge, snapshotChatStatus } from "./extensions/chatBridge";
 import { selectMessageRenderer } from "./extensions/messageRenderers";
@@ -2698,6 +2701,13 @@ export function App() {
     const wanted =
       newChatWorkspaceRef.current ??
       (activeDraft?.cwd ? { path: activeDraft.cwd } : null);
+    const locked = boundWorkspace();
+    if (!sessionId && locked) {
+      newChatWorkspaceRef.current = null;
+      desktopWorkspaceHandoffAvailableRef.current = false;
+      void switchWorkspace({ path: locked });
+      return;
+    }
     if (newChatWorkspaceIsReady(wanted, sessionId)) {
       newChatWorkspaceRef.current = null;
       desktopWorkspaceHandoffAvailableRef.current = false;
@@ -2808,6 +2818,8 @@ export function App() {
     branch?: string;
     worktree?: boolean;
   }) {
+    if (!sessionId && boundWorkspace() && payload.path !== boundWorkspace())
+      throw new Error("Workspace locked");
     workspacePickRef.current += 1;
     // Remember the choice and preview the target context. A folder picked is
     // this browser's for the next start screen too.
@@ -2823,7 +2835,7 @@ export function App() {
         previous?.path === path ? previous : null,
       );
       homeLookupRef.current = null;
-      writeLastWorkspaceDir(payload.path);
+      if (!boundWorkspace()) writeLastWorkspaceDir(payload.path);
     }
     setPendingWorkspace(
       payload.path
@@ -5220,6 +5232,7 @@ export function App() {
     }
   }
   function goHome(cwd?: string) {
+    cwd = boundWorkspace() ?? cwd;
     const saved = composerDrafts.stash();
     // New chat can also be clicked on an unsent draft: no session id changes
     // in that case, but the previous pick still belongs to the old draft.
@@ -6425,8 +6438,11 @@ export function App() {
       : null;
 
     let sidEffective = "";
-    // Set once the POST has an answer: a failure before it means the server
-    // never admitted this send, and the prompt goes back to the composer.
+    const submission = new AbortController();
+    abortCtl.signal.addEventListener("abort", () => submission.abort(), {
+      once: true,
+    });
+    // A failure before a response restores the draft.
     let responded = false;
     // The server never took this send: the bubble drawn for it (once drawn)
     // leaves the transcript, and what the operator wrote returns to the
@@ -6886,6 +6902,12 @@ export function App() {
         reqBody.input = `/permissions ${pick.mode}\n${text}`;
       }
       if (!ownsPost() || abortCtl.signal.aborted) return;
+      reqBody.extension_turn = await prepareSubmission(
+        sid.trim(),
+        text,
+        submission.signal,
+      );
+      if (!ownsPost() || abortCtl.signal.aborted) return;
       const res = await fetch("/v1/responses", {
         method: "POST",
         headers: { ...hdrs, "Content-Type": "application/json" },
@@ -7304,6 +7326,7 @@ export function App() {
         completedNormally = true;
       }
     } finally {
+      submission.abort();
       releaseSessionId?.(sidEffective);
       if (pendingPostBySidRef.current.get(postSessionKey) === abortCtl) {
         pendingPostBySidRef.current.delete(postSessionKey);
@@ -9112,17 +9135,56 @@ export function App() {
       }),
     );
   });
-  // The shell takeover: an extension that takes the window draws it alone,
-  // while the app keeps its machinery running underneath.
+  const [extensionPicker, setExtensionPicker] = useState<{
+    path: string;
+    finish: (value: string | null) => void;
+  } | null>(null);
+  useLayoutEffect(() =>
+    attachWorkspace({
+      path: workspaceCtx?.path || pendingWorkspacePath,
+      session: sessionId,
+      open: goHome,
+      pick: (path, signal) =>
+        new Promise((resolve) => {
+          const cancel = () => finish(null);
+          const finish = (value: string | null) => {
+            signal.removeEventListener("abort", cancel);
+            setExtensionPicker((current) =>
+              current?.finish === finish ? null : current,
+            );
+            resolve(value);
+          };
+          signal.addEventListener("abort", cancel, { once: true });
+          setExtensionPicker({ path, finish });
+        }),
+    }),
+  );
+  useEffect(
+    () => () => {
+      extensionPicker?.finish(null);
+    },
+    [extensionPicker],
+  );
+  const folderDialog = extensionPicker ? (
+    <WorkspaceFolderModal
+      open
+      startPath={extensionPicker.path}
+      onClose={() => extensionPicker.finish(null)}
+      onPick={extensionPicker.finish}
+    />
+  ) : null;
   const extensionShell = useExtensionShell();
   if (extensionShell)
     return (
-      <ExtensionShellHost
-        shell={extensionShell}
-        onRelease={() =>
-          extensions?.runtime.closeSurface("shell", extensionShell.key)
-        }
-      />
+      <>
+        {folderDialog}
+        <ExtensionShellHost
+          shell={extensionShell}
+          onRelease={() =>
+            extensions?.runtime.closeSurface("shell", extensionShell.key)
+          }
+        />
+      </>
     );
 
   const shell = (
@@ -9134,6 +9196,7 @@ export function App() {
         .filter(Boolean)
         .join(" ")}
     >
+      {folderDialog}
       <EnvHealthBanner />
       <NavRail
         localHost={localHost}

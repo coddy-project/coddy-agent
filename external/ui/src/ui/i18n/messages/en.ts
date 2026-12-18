@@ -171,7 +171,7 @@ export const messagesEn: Record<string, string> = {
   "extensions.removeTitle": "Remove {name}?",
   "extensions.manage": "Manage extensions…",
   "extensions.format":
-    "ZIP format: manifest.json at the root with api 1, 2 or 3. API 1 uses a JavaScript ui.entry. API 2 may add backend.type wazero, a .wasm entry and static tools, modes, commands or mention providers. API 3 may add messenger channels. JavaScript loading requires HTTPS or localhost.",
+    "ZIP format: manifest.json at the root with api 1, 2, 3 or 4. API 1 uses a JavaScript ui.entry. API 2 may add backend.type wazero, a .wasm entry and static tools, modes, commands or mention providers. API 3 may add messenger channels. API 4 adds hooks, submission context and editor tools. JavaScript loading requires HTTPS or localhost.",
   "settings.schema.extensions.packages.label": "Packages",
   "settings.schema.extensions.packages.desc":
     "Extension ZIP paths, relative to the configuration file or absolute. Each is enabled by default; disable a package to install it without enabling it.",

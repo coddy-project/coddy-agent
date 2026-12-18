@@ -1,3 +1,5 @@
+import { normalizeSummaries } from "./sessionSummaries";
+import { prepareSubmission } from "./submission";
 import { parseAppHash } from "../scheduler/hashRoute";
 
 /**
@@ -78,6 +80,7 @@ export type ExtensionSessionsAPI = {
     sessionId: string;
     text: string;
     files?: readonly { name: string; dataUrl: string }[];
+    mode?: string;
     model?: string;
     reasoning?: string;
   }) => Promise<SessionSendResult>;
@@ -187,28 +190,6 @@ export function decodeLiveEvent(
   return [];
 }
 
-function normalizeSummaries(rows: unknown[]): readonly SessionSummary[] {
-  return rows.map((value) => {
-    const row = (value ?? {}) as Record<string, unknown>;
-    return Object.freeze({
-      id: String(row.id ?? ""),
-      title: String(row.title ?? ""),
-      cwd: String(row.cwd ?? ""),
-      repoRoot: String(row.repoRoot ?? ""),
-      archived: row.archived === true,
-      pinned: row.pinned === true,
-      origin: String(row.origin ?? ""),
-      tags: Object.freeze(Array.isArray(row.tags) ? row.tags.map(String) : []),
-      updatedAt: String(row.updatedAt ?? ""),
-      turnActive: row.turnActive === true,
-      permissionPending: row.permissionPending === true,
-      questionPending: row.questionPending === true,
-      backgroundRunning:
-        typeof row.backgroundRunning === "number" ? row.backgroundRunning : 0,
-    });
-  });
-}
-
 function normalizeMessages(rows: unknown[]): readonly SessionMessage[] {
   return rows.map((value) => {
     const row = (value ?? {}) as Record<string, unknown>;
@@ -308,36 +289,61 @@ export function extensionSessions(
       const metadata: Record<string, unknown> = {};
       if (req.model) metadata.model = req.model;
       if (req.reasoning) metadata.reasoning = req.reasoning;
-      const body = {
-        input: req.text,
-        ...(req.files?.length ? { inline_files: [...req.files] } : {}),
-        ...(Object.keys(metadata).length ? { metadata } : {}),
-      };
-      const response = await call("/v1/responses", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "X-Coddy-Session-ID": req.sessionId,
-        },
-        body: JSON.stringify(body),
-        signal,
-      });
-      if (response.ok)
-        return Object.freeze({
-          accepted: true,
-          status: response.status,
-          error: "",
-        });
-      let error = `HTTP ${response.status}`;
+      const turn = new AbortController();
+      const cancel = () => turn.abort();
+      signal.addEventListener("abort", cancel, { once: true });
       try {
-        const parsed = (await response.json()) as {
-          error?: { message?: string };
+        const body = {
+          model: req.mode ?? "agent",
+          extension_turn: await prepareSubmission(
+            req.sessionId,
+            req.text,
+            turn.signal,
+          ),
+          input: req.text,
+          ...(req.files?.length
+            ? {
+                inline_files: req.files.map((f) => ({
+                  name: f.name,
+                  data_url: f.dataUrl,
+                })),
+              }
+            : {}),
+          ...(Object.keys(metadata).length ? { metadata } : {}),
         };
-        if (parsed.error?.message) error = parsed.error.message;
-      } catch {
-        /* Status is enough for non-JSON errors. */
+        const response = await call("/v1/responses", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "X-Coddy-Session-ID": req.sessionId,
+          },
+          body: JSON.stringify(body),
+          signal,
+        });
+        if (response.ok)
+          return Object.freeze({
+            accepted: true,
+            status: response.status,
+            error: "",
+          });
+        let error = `HTTP ${response.status}`;
+        try {
+          const parsed = (await response.json()) as {
+            error?: { message?: string };
+          };
+          if (parsed.error?.message) error = parsed.error.message;
+        } catch {
+          /* Status is enough for non-JSON errors. */
+        }
+        return Object.freeze({
+          accepted: false,
+          status: response.status,
+          error,
+        });
+      } finally {
+        turn.abort();
+        signal.removeEventListener("abort", cancel);
       }
-      return Object.freeze({ accepted: false, status: response.status, error });
     },
     async append(req) {
       active();

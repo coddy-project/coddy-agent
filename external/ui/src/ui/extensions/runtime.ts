@@ -98,6 +98,8 @@ import {
   type ExtensionHostInfo,
 } from "./hostCompatibility";
 
+import { submissionAPI } from "./submission";
+import { extensionWorkspace } from "./workspace";
 export type ExtensionEntry = {
   api: number;
   id: string;
@@ -145,6 +147,7 @@ export type ExtensionAPI = {
   i18n: ExtensionI18nAPI;
   host: ExtensionHostAPI;
   config: ExtensionConfigAPI;
+  workspace: ReturnType<typeof extensionWorkspace>;
   sessions: ExtensionSessionsAPI;
   tools: ExtensionToolsAPI;
   questions: ExtensionQuestionsAPI;
@@ -171,7 +174,9 @@ export type ExtensionAPI = {
   /** The configured providers and the models they advertise. */
   providers: ExtensionProvidersAPI;
   /** The composer's draft and picks: what an alternative input line drives. */
+  ide: Pick<ReturnType<typeof submissionAPI>, "registerEditor">;
   composer: {
+    beforeSubmit: ReturnType<typeof submissionAPI>["beforeSubmit"];
     getText: () => string;
     setText: (text: string) => void;
     /** Replaces the draft around the caret; falls back to appending. */
@@ -666,6 +671,7 @@ export class ExtensionRuntime {
         [list]: this.state[list].filter((r) => r.key !== key),
       } as Partial<RuntimeSnapshot>);
     };
+    const submission = submissionAPI(entry, controller.signal);
     const api: ExtensionAPI = {
       api: 1,
       id: entry.id,
@@ -770,6 +776,7 @@ export class ExtensionRuntime {
       ),
       i18n: this.i18n.api(entry.id, controller.signal),
       config: extensionConfig(entry.id, entry.sha256, controller.signal),
+      workspace: extensionWorkspace(controller.signal),
       sessions: extensionSessions(controller.signal, {
         owner: entry.id,
         sha256: entry.sha256,
@@ -796,7 +803,9 @@ export class ExtensionRuntime {
         owner: entry.id,
         sha256: entry.sha256,
       }),
+      ide: { registerEditor: submission.registerEditor },
       composer: {
+        beforeSubmit: submission.beforeSubmit,
         getText: () => composerBridge.text(),
         setText: (text) => {
           if (!active()) throw new Error("Extension disposed");

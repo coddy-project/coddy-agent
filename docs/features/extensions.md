@@ -2,7 +2,7 @@
 
 The web UI can load operator-installed JavaScript extensions. Open **Settings → Extensions** at any time to install a ZIP and switch extensions on or off; the **Extensions** entry appears in the navigation menu (under **More** on a narrow screen) only once at least one extension is enabled.
 
-An extension can add pages, panels and menu actions, process incoming turn data, observe lifecycle events and every stream frame, render tool calls and transcript rows, decorate permission prompts, paint with and override the app's theme colours, translate its own strings, add fields and sections to Settings and narrow the session list. The browser UI is available in both API versions. API v2 also runs WASM backends with agent tools, modes, commands, mentions and host capabilities. Native executables and marketplaces from the [extension issue](https://github.com/coddy-project/coddy-agent/issues/347) and [expanded specification](https://gist.github.com/hijera/95b016e1721608e8c3974fe3b80e29dc) are not implemented.
+An extension can add pages, panels and menu actions, process incoming turn data, observe lifecycle events and every stream frame, render tool calls and transcript rows, decorate permission prompts, paint with and override the app's theme colours, translate its own strings, add fields and sections to Settings and narrow the session list. The browser UI is available in all API versions. API v2 also runs WASM backends with agent tools, modes, commands, mentions and host capabilities. Native executables and marketplaces from the [extension issue](https://github.com/coddy-project/coddy-agent/issues/347) and [expanded specification](https://gist.github.com/hijera/95b016e1721608e8c3974fe3b80e29dc) are not implemented.
 
 Start with [Your first JavaScript extension](../tutorials/first-extension.md) for a short walkthrough, or use the [example index](https://github.com/coddy-project/coddy-extentions/blob/main/README.md).
 
@@ -52,7 +52,7 @@ The id uses lowercase ASCII letters, digits and hyphens, starts with a letter an
 
 Before the first app render, the browser fetches the enabled packages' `ui.styles` and the legacy engine's `ui.compat_styles` and installs them. Activation adopts the same nodes later, so nothing flashes or loads twice. This gate waits for CSS only, never for JavaScript evaluation or `activate()`; a stalled or broken asset gives up after five seconds and is reported on the extension card instead of holding the app off the screen.
 
-The optional top-level `permissions` lists the scopes the package declares: `ui.page`, `ui.alter`, `sessions.read`, `sessions.assets.write`, `sessions.title`, `sessions.prompt`, `workspace.switch`, `workspace.read`, `workspace.write`, `process.exec`, `net.fetch`, `events.publish`, `ide.actions`, `kv`, `config.read`, `config.write` and `llm.complete`. The vocabulary is closed - at most 32 dotted lowercase names, and an unknown one is refused at install. Enablement stays the authority gate for browser code; v2 backend host calls also check these scopes and the calling tool's `uses`.
+The optional top-level `permissions` lists the scopes the package declares: `ui.page`, `ui.alter`, `sessions.read`, `sessions.assets.write`, `sessions.title`, `sessions.prompt`, `workspace.switch`, `workspace.read`, `workspace.write`, `process.exec`, `net.fetch`, `events.publish`, `ide.actions`, `hooks.run`, `tools.execute`, `context.submit`, `kv`, `config.read`, `config.write` and `llm.complete`. The vocabulary is closed - at most 32 dotted lowercase names, and an unknown one is refused at install. Enablement stays the authority gate for browser code; v2 backend host calls also check these scopes and the calling tool's `uses`.
 
 `required_features` names the API capabilities the package needs, such as `composer.controls`, `stream.text`, `providers.upsert` or `theme.color`. `engines.coddy` holds space-separated semver comparisons, for example `>=1.4.23 <2.0.0`. Coddy checks both before it reads or imports the module. A missing feature or an incompatible host leaves an actionable error in Settings and runs no package code.
 
@@ -570,7 +570,7 @@ python -m zipfile -c stream-tools.zip manifest.json main.js
 
 ## Extensions API v2
 
-API v2 adds server-side WASM backends, agent tools, custom modes, commands, mention providers and turn context. A package may be manifest-only, UI-only, backend-only or combine both sides. API 1 packages keep the existing browser behavior. A package on API 3 has all of this as well, plus what the next section adds; a package with `api` 4 or higher is refused at installation with an unsupported-version error.
+API v2 adds server-side WASM backends, agent tools, custom modes, commands, mention providers and turn context. A package may be manifest-only, UI-only, backend-only or combine both sides. API 1 packages keep the existing browser behavior. A package on API 3 has all of this as well, plus what the next section adds; a package with `api` 5 or higher is refused at installation with an unsupported-version error.
 
 ![Extensions v2 package, backend runtime and browser WebAssembly paths](../assets/diagrams/extensions-v2.png)
 
@@ -717,7 +717,7 @@ No manifest key is needed for a frontend `.wasm` file. The complete `wasm-ui` ex
 
 ## Extensions API v3
 
-API v3 is API v2 plus what a backend needs to carry a conversation between Coddy and a messenger: a backend that stays loaded while it is called many times a second, a network policy with host-side secret substitution, file bodies that stay outside the module's memory, and a clock. It is opt-in. A package asks for it with `"api": 3`, a package with `api` 4 or higher is refused at installation, and packages on API 1 and 2 run as before.
+API v3 is API v2 plus what a backend needs to carry a conversation between Coddy and a messenger: a backend that stays loaded while it is called many times a second, a network policy with host-side secret substitution, file bodies that stay outside the module's memory, and a clock. It is opt-in. A package asks for it with `"api": 3`, a package with `api` 5 or higher is refused at installation, and packages on API 1 and 2 run as before.
 
 ### A module built by a toolchain
 
@@ -977,6 +977,71 @@ The reusable Go SDK lives in `sdk/messenger`; independent example packages for M
 
 A package on API 1 or 2 that declares one of them is refused at installation, and a host call of API 3 is refused to a package on API 2 whatever scopes it holds. Every capability of API v2 - tools, modes, commands, mentions, events, schedules, prompt context and message transformation - works for a package on API 3 unchanged.
 
+## Extensions API v4
+
+Set `"api": 4` for synchronous WASM hooks, editor execution and context attached to one submission. API 1 through 3 packages continue to work. The UI SDK keeps `coddy.api` at `1`. Use `required_features` to check specific capabilities.
+
+### Workspace and submission context
+
+- `await coddy.workspace.current()` returns the session's workspace context or the folder selected for a new chat. `listRecent()` returns this browser's recent folders. `lastSession()` returns the most recently updated unarchived root session in that exact folder or `null`.
+- `pickFolder()` opens the folder picker and returns the path or `null` on cancel. `open(path)` checks the folder and opens a new chat there. `bind(path)` pins new chats in this window to the folder until the extension unloads. A linked checkout keeps its own path. Existing sessions keep their own folders. A send from a bound window fails on a workspace mismatch. This preference does not sandbox the browser or restrict other API clients.
+- `relativize(paths)` returns slash-separated paths in the same order. All paths must exist inside the workspace after link resolution.
+
+The embedding editor supplies `window.myEditorAdapter` in this example. Bundle the adapter with your extension or provide it through the IDE's own bridge.
+
+```json
+{
+  "api": 4,
+  "id": "editor",
+  "name": "Editor",
+  "version": "1.0.0",
+  "ui": { "entry": "main.js" },
+  "permissions": ["context.submit", "tools.execute"],
+  "required_features": ["workspace.api", "composer.submit", "ide.editor"],
+  "contributes": {
+    "tool_executors": [
+      { "id": "native", "tools": ["write", "edit", "apply_patch"], "handler": "editor", "timeout_ms": 60000 }
+    ]
+  }
+}
+```
+
+```js
+export async function activate(coddy) {
+  const editor = window.myEditorAdapter
+  if (!editor) return
+  await coddy.workspace.bind(editor.workspace)
+  coddy.composer.beforeSubmit(async ({ workspace, signal, attachContext }) => {
+    if (workspace !== editor.workspace) return
+    const text = await editor.selection(signal)
+    if (text) attachContext(text)
+  })
+  const registration = coddy.ide.registerEditor("native", editor)
+  return () => registration.remove()
+}
+```
+
+`beforeSubmit` runs for the composer and `coddy.sessions.send`. It receives `sessionId`, `workspace`, `text`, `signal` and `attachContext`. A thrown error cancels submission. Context travels in the same request as the prompt, reaches the model in the ephemeral turn context and stays out of stored messages. Limit each contribution to 32 KiB and the combined encoded sections to 64 KiB. Only attach text the user intended to share with the provider.
+
+### Editor execution
+
+`registerEditor` accepts one adapter per window. Its `workspace` is the absolute session folder. The adapter implements these operations.
+
+- `readDocument(path)` returns `{text, version, dirty, exists}`, including for a new file. Coddy computes `preview.path`, `before`, `after` and a disk version using its file tools. Files over 1 MiB, binary files and paths that cannot be previewed stay with local tools.
+- `showDiff(edit)` opens native review and returns `"accept"` or `"reject"`. The SDK compares the document with the preview and rechecks the document version after review. Dirty or changed documents stop the edit.
+- `applyEdit(edit)` must check `expectedVersion`, the workspace, `signal` and `deadline` immediately before changing the document, then save `preview.after` in one native `undoGroup`. `registration.undo(group)` calls the adapter's `undo(group)`. The IDE owns its undo stack.
+- For a declared `read`, optional `read(call, signal)` returns the tool output from the editor, respecting the requested range. Without this method Coddy reads locally.
+
+Only the submitting client receives the call. A decline before execution permits local dispatch. Rejection, a conflict, a lost reply or an uncertain save ends the call without repeating it locally. Subagents do not use the editor.
+
+### WASM hooks
+
+Declare `hooks.run` and a backend. Add `{"event":"FirstPrompt","handler":"context.first","fail_closed":true,"timeout_seconds":5}` to `contributes.hooks`. The handler names the WASM operation. Its payload and JSON answer follow the [hook contract](hooks.md), including `matcher`, `updatedInput`, `additionalContext` and decision priority. The agent runs file hooks first and extension hooks in declaration order. The global hook switch applies.
+
+For `ToolExecute` also declare `tools.execute`. Alternatively, declare a `tool_executors` entry with a WASM operation as `handler` in place of `editor` and grant `tools.execute`. A handler can answer `{"hookSpecificOutput":{"hookEventName":"ToolExecute","handled":true,"toolResult":"done"}}` after the permission check. Return `{}` only if no action was taken. Executor failures block local execution. The ordinary post-call hooks and output limits apply.
+
+With `workspace.read`, a WASM `ToolExecute` handler also receives `preview` for supported file edits. An executor may use `{"status":"handled","output":"done"}`, `{"status":"declined"}`, `{"status":"error","error":"conflict"}` or `{"status":"unknown_outcome"}` instead of a hook answer. Only decline before taking any action.
+
 ## Gaps for alternative interfaces
 
 An alternative interface built as an extension - the `ok-coddy` panel after the coddy-duck-prototype - draws its own surfaces, reads the theme layer, observes the live stream, and reaches the network, the configuration and the hook slots. What the API still owes such an interface is listed below by area. Every item marks where the work lands: **frontend** is the SPA layer of the SDK (wrappers, placements and registries over routes the server already serves), and **host** is Go and server work. Most of the conversation surface is frontend: the endpoints exist and the SPA already calls them.
@@ -1028,7 +1093,7 @@ Reading, stopping and clearing tasks and answering permission prompts ship as `c
 Surface openings and closings, window focus, unloading and the configuration swap ship as the `surfaceChanged`, `overlaysChanged`, `focusChanged`, `beforeUnload` and `configReloaded` events. Backend session, turn, tool, permission and question events ship on the extension event stream, and assistant text has a synchronous transform path.
 
 - **The host event set** (`session.created`, `turn.started`, `tool.finished`, `question.asked`, ...) ships through backend subscriptions - host;
-- **Synchronous hooks with a decision**, the `handled` shape of the PreToolUse handlers - host;
+- **Synchronous hooks with a decision**, including `handled` on `ToolExecute`, ship in API 4;
 - **Surface events** - opened, closed, focus and beforeunload ship; `beforeUnload` is observational and cannot cancel the unload - frontend.
 
 ### Settings and configuration

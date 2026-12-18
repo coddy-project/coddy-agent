@@ -45,6 +45,7 @@ var errInvalidOriginHeader = errors.New(`invalid ` + session.OriginHeader + `: t
 
 // Server serves OpenAI-compatible HTTP endpoints.
 type Server struct {
+	editorTurns       sync.Map // per-submission editor keys to private mailboxes
 	workspaceMediaKey string
 	cfgAt             atomic.Pointer[config.Config]
 	mgr               *session.Manager
@@ -1683,11 +1684,12 @@ func (s *Server) handleResponsesCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		Model       string                         `json:"model"`
-		Input       string                         `json:"input"`
-		Stream      bool                           `json:"stream"`
-		Metadata    json.RawMessage                `json:"metadata,omitempty"`
-		Attachments []session.PromptFileAttachment `json:"attachments,omitempty"`
+		Model         string                         `json:"model"`
+		Input         string                         `json:"input"`
+		Stream        bool                           `json:"stream"`
+		Metadata      json.RawMessage                `json:"metadata,omitempty"`
+		ExtensionTurn *extensionTurn                 `json:"extension_turn,omitempty"`
+		Attachments   []session.PromptFileAttachment `json:"attachments,omitempty"`
 		// InlineFiles carries base64 data URIs from the browser file picker.
 		// It is forwarded only when the effective YAML model is multimodal.
 		InlineFiles []inlineFileJSON `json:"inline_files,omitempty"`
@@ -1821,6 +1823,12 @@ func (s *Server) handleResponsesCreate(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, `{"error":{"message":"session cwd unavailable"}}`, http.StatusInternalServerError)
 			return
 		}
+		extra, editor, releaseEditor, turnErr := s.prepareExtensionTurn(body.ExtensionTurn, sid, st.GetCWD())
+		if turnErr != nil {
+			writeOpenAIValidationError(w, turnErr.Error(), "extension_turn")
+			return
+		}
+		defer releaseEditor()
 		promptBlocks, err := session.BuildHydratedComposerPrompt(cwdAbs, strings.TrimSpace(body.Input), body.Attachments)
 		if err != nil {
 			// The log keeps the full error; the client gets the safe reason
@@ -1884,6 +1892,10 @@ func (s *Server) handleResponsesCreate(w http.ResponseWriter, r *http.Request) {
 			promptOpts.SurfaceTurnContext = panel.TurnContext
 			defer func() { _ = browser.ClearPanelTurn(sessionDir) }()
 		}
+		if editor != nil {
+			profileCtx = agent.WithEditor(profileCtx, editor)
+		}
+		promptOpts.SurfaceTurnContext += extra
 		promptParams := acp.SessionPromptParams{
 			SessionID: sid,
 			Prompt:    promptBlocks,

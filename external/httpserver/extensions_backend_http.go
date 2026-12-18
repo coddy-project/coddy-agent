@@ -20,6 +20,7 @@ import (
 )
 
 func (s *Server) registerExtensionBackendRoutes() {
+	s.mux.HandleFunc("POST /coddy/extensions/{id}/editor", s.extensionEditor)
 	s.mux.HandleFunc("GET /coddy/extensions-events", s.extensionEventsStream)
 	s.mux.HandleFunc("GET /coddy/modes", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")

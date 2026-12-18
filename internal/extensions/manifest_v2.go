@@ -171,6 +171,8 @@ type WorkspaceManifest struct {
 }
 
 type ContributionsManifest struct {
+	Hooks            []HookManifest         `json:"hooks,omitempty"`
+	ToolExecutors    []ExecutorManifest     `json:"tool_executors,omitempty"`
 	Tools            []ToolManifest         `json:"tools,omitempty"`
 	Modes            []ModeManifest         `json:"modes,omitempty"`
 	Commands         []CommandManifest      `json:"commands,omitempty"`

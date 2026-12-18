@@ -45,10 +45,11 @@ func TestManifestAPICompatibility(t *testing.T) {
 		{api: 1, ok: true},
 		{api: 2, ok: true},
 		{api: 3, ok: true},
-		{api: 4, want: "extension api 4 is not supported"},
+		{api: 4, ok: true},
+		{api: 5, want: "extension api 5 is not supported"},
 		{api: 40, want: "extension api 40 is not supported"},
-		{api: 0, want: "expected api 1 to 3"},
-		{api: -1, want: "expected api 1 to 3"},
+		{api: 0, want: "expected api 1 to 4"},
+		{api: -1, want: "expected api 1 to 4"},
 	} {
 		t.Run(fmt.Sprintf("api_%d", tc.api), func(t *testing.T) {
 			manifest := fmt.Sprintf(`{"api":%d,"id":"demo","name":"Demo","version":"1","ui":{"entry":"main.js"}}`, tc.api)

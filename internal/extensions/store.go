@@ -41,6 +41,9 @@ var versionComparatorPattern = regexp.MustCompile(`^(>=|<=|>|<|=)?v?[0-9]+\.[0-9
 // package record beside ui. `ide.actions` is reserved for the IDE bridge that
 // answers host events with editor actions.
 var knownScopes = map[string]bool{
+	"hooks.run":             true,
+	"tools.execute":         true,
+	"context.submit":        true,
 	"ui.page":               true,
 	"ui.alter":              true,
 	"sessions.read":         true,
@@ -273,6 +276,9 @@ func parse(data []byte) (*bundle, error) {
 		}
 	}
 	b.entry.Manifest = m
+	if err := validateV4(m); err != nil {
+		return nil, err
+	}
 	if m.API >= 2 {
 		if err := validateV2(b); err != nil {
 			return nil, err

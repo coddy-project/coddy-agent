@@ -52,6 +52,11 @@ func mergeResponsesOpenAPI(doc map[string]interface{}) {
 	schemas["OpenAIResponsesCreateRequest"] = directRequest
 	profileRequest := schemas["ResponsesCreateRequest"].(map[string]interface{})
 	profileRequest["properties"].(map[string]interface{})["model"] = enum("agent", "plan", "ask")
+	profileRequest["properties"].(map[string]any)["extension_turn"] = obj(map[string]any{
+		"workspace": str(), "session_id": str(),
+		"contexts": array(obj(map[string]any{"id": str(), "sha256": str(), "text": str()}, "id", "sha256", "text")),
+		"editor":   obj(map[string]any{"id": str(), "sha256": str(), "key": str(), "executor": str()}, "id", "sha256", "key", "executor"),
+	}, "workspace", "session_id")
 	schemas["CoddyResponsesCreateRequest"] = profileRequest
 	schemas["ResponsesCreateRequest"] = union(ref("OpenAIResponsesCreateRequest"), ref("CoddyResponsesCreateRequest"))
 

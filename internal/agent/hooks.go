@@ -32,6 +32,7 @@ func (a *Agent) buildHookRunner(mode string) *hooks.Runner {
 		WithStore(hooks.NewTrustStore(a.cfg.Paths.Home))
 	loader.Log = a.log
 	sources := loader.Load(a.state.GetCWD(), a.cfg.Paths.Home)
+	sources = append(sources, a.extensionHookSources(mode)...)
 	if len(sources) == 0 {
 		return nil
 	}

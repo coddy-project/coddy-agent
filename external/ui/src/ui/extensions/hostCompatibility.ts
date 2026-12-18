@@ -1,4 +1,9 @@
 export const EXTENSION_FEATURES = Object.freeze([
+  "workspace.api",
+  "composer.submit",
+  "ide.editor",
+  "hooks.run",
+  "tools.execute",
   "ui.pages",
   "dashboard.toolbar",
   "composer.controls",

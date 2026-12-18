@@ -256,6 +256,22 @@ func (res execResult) failure(label string) string {
 }
 
 func (r *Runner) exec(ctx context.Context, event string, h Handler, payload []byte) execResult {
+	timeout := h.TimeoutSeconds
+	if timeout <= 0 {
+		timeout = r.TimeoutSeconds
+	}
+	if timeout <= 0 {
+		timeout = defaultTimeoutSeconds
+	}
+	if h.Invoke != nil {
+		call, cancel := context.WithTimeout(ctx, time.Duration(timeout)*time.Second)
+		defer cancel()
+		body, err := h.Invoke(call, payload)
+		if len(body) > captureLimit {
+			err = fmt.Errorf("hook response exceeds %d bytes", captureLimit)
+		}
+		return execResult{started: true, stdout: string(body), err: err, timeout: timeout, timedOut: call.Err() == context.DeadlineExceeded, cancelled: call.Err() == context.Canceled}
+	}
 	command := h.Command
 	if runtime.GOOS == "windows" && strings.TrimSpace(h.CommandWindows) != "" {
 		command = h.CommandWindows
@@ -282,13 +298,6 @@ func (r *Runner) exec(ctx context.Context, event string, h Handler, payload []by
 	platform.DetachProcessGroup(cmd)
 	platform.AdaptCommand(cmd)
 
-	timeout := h.TimeoutSeconds
-	if timeout <= 0 {
-		timeout = r.TimeoutSeconds
-	}
-	if timeout <= 0 {
-		timeout = defaultTimeoutSeconds
-	}
 	res := execResult{timeout: timeout}
 	if err := cmd.Start(); err != nil {
 		res.err = err

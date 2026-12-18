@@ -3167,6 +3167,17 @@ func (a *Agent) executeToolCall(ctx context.Context, tc llm.ToolCall, env *tools
 		}
 	}
 
+	if handled, output, editorErr := a.executeEditor(ctx, tc); handled {
+		ranFor = time.Since(started)
+		outcome = ToolOutcomeOK
+		if editorErr != nil {
+			outcome = ToolOutcomeError
+			execErr = tools.ApplyOutputLimitError(editorErr, tc.Name, env)
+		} else {
+			result = tools.ApplyOutputLimit(output, tc.Name, env)
+		}
+		return a.completeToolCall(ctx, sessionDir, sessionID, tc, hookRes, mode, result, execErr, ranFor)
+	}
 	// Check if it's an MCP tool (name contains __).
 	if idx := strings.Index(tc.Name, "__"); idx >= 0 {
 		serverName := tc.Name[:idx]

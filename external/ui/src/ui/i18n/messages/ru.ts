@@ -175,7 +175,7 @@ export const messagesRu: Record<string, string> = {
   "extensions.removeTitle": "Удалить {name}?",
   "extensions.manage": "Управление расширениями…",
   "extensions.format":
-    "Формат ZIP: manifest.json в корне, api 1, 2 или 3. Для api 1 задаётся JavaScript ui.entry. Для api 2 можно добавить backend.type wazero, WASM-файл и статические инструменты, режимы, команды или mention-провайдеры. В api 3 доступны каналы мессенджеров. Для загрузки JavaScript нужен HTTPS или localhost.",
+    "Формат ZIP: manifest.json в корне, api 1, 2, 3 или 4. Для api 1 задаётся JavaScript ui.entry. Для api 2 можно добавить backend.type wazero, WASM-файл и статические инструменты, режимы, команды или mention-провайдеры. В api 3 доступны каналы мессенджеров. В api 4 можно подключать хуки, добавлять контекст к сообщению и передавать вызовы инструментов редактору. Для загрузки JavaScript нужен HTTPS или localhost.",
   "settings.schema.extensions.packages.label": "Пакеты",
   "settings.schema.extensions.packages.desc":
     "Пути к ZIP-архивам расширений относительно файла конфигурации или абсолютные. Каждый пакет включён по умолчанию; выключите его, чтобы установить без включения.",

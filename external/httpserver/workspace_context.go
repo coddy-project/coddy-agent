@@ -62,6 +62,27 @@ func workspaceContextPayload(cwd string) map[string]interface{} {
 	return payload
 }
 
+func (s *Server) workspaceRelativize(w http.ResponseWriter, r *http.Request) {
+	cwd, ok := s.workspaceContextCWD(w, r)
+	if !ok {
+		return
+	}
+	var body struct {
+		Paths []string `json:"paths"`
+	}
+	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&body) != nil || body.Paths == nil {
+		http.Error(w, errorJSON("expected paths"), 400)
+		return
+	}
+	paths, err := workspace.RelativePaths(cwd, body.Paths)
+	if err != nil {
+		http.Error(w, errorJSON(err.Error()), 400)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{"paths": paths})
+}
+
 // A new web chat without a folder pick previews the server user's home.
 // This does not change the default cwd for API clients or existing sessions.
 func (s *Server) coddyWorkspaceContextGet(w http.ResponseWriter, r *http.Request) {
