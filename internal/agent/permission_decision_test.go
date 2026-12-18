@@ -120,3 +120,30 @@ func TestPermissionDecisionPhases(t *testing.T) {
 		})
 	}
 }
+
+func TestPermissionDecisionCancellationPreventsDispatch(t *testing.T) {
+	a, st, dir, sender := newDecisionsPromptAgent(t, config.PermModeAsk)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	var invoked, executed bool
+	before := func(context.Context, []byte) ([]byte, error) {
+		invoked = true
+		cancel()
+		return []byte(`{"decision":"bypass"}`), nil
+	}
+	execute := func(context.Context, []byte) ([]byte, error) {
+		executed = true
+		return nil, nil
+	}
+	events := map[string][]hooks.Group{
+		hooks.EventPrePermissionDecision: {{Matcher: "Bash", Handlers: []hooks.Handler{{Invoke: before}}}},
+		hooks.EventToolExecute:           {{Matcher: "Bash", Handlers: []hooks.Handler{{Invoke: execute}}}},
+	}
+	a.hooksLoaded = true
+	a.hooks = &hooks.Runner{Sources: []*hooks.Source{{Trust: hooks.TrustTrusted, Definition: &hooks.Definition{Events: events}}}}
+	mode := string(session.ModeAgent)
+	result, err := a.executeToolCall(ctx, llm.ToolCall{ID: "cancel-before", Name: "run_command", InputJSON: `{"command":"echo must-not-run"}`}, a.buildToolEnv(mode, dir), mode, st.ID, false)
+	if err != nil || !invoked || executed || len(sender.prompts) != 0 || result != session.ToolResultCancelledBeforeRun {
+		t.Fatalf("invoked=%v executed=%v prompts=%d result=%q err=%v", invoked, executed, len(sender.prompts), result, err)
+	}
+}

@@ -3031,11 +3031,17 @@ func (a *Agent) executeToolCall(ctx context.Context, tc llm.ToolCall, env *tools
 	}
 
 	decision := a.toolPermission(ctx, tc, env, mode, hookRes, skipPermission)
-	if decision.blocked != "" || ctx.Err() != nil {
+	// Use the same cancellation signal as the external executor. Once the
+	// executor returns a handled result, that result takes precedence below.
+	select {
+	case <-ctx.Done():
+		result := session.ToolResultCancelledBeforeRun
+		a.finishToolCall(sessionDir, sessionID, tc, result, nil, "cancelled")
+		return result, nil
+	default:
+	}
+	if decision.blocked != "" {
 		result := session.ToolResultHookBlockedPrefix + decision.blocked
-		if ctx.Err() != nil {
-			result = session.ToolResultCancelledBeforeRun
-		}
 		a.finishToolCall(sessionDir, sessionID, tc, result, nil, "cancelled")
 		return result, nil
 	}
