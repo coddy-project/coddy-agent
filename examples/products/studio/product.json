@@ -1,0 +1,14 @@
+{
+  "id": "studio",
+  "name": "Studio",
+  "branding": {
+    "logo": "assets/mark.svg",
+    "icon": "assets/mark.svg",
+    "window_title": "Studio",
+    "default_theme": "nord"
+  },
+  "defaults": { "mode": "plan", "language": "ru" },
+  "extensions": ["workbench"],
+  "versions": { "workbench": ">=1.0.0 <2.0.0" },
+  "portable": { "workbench": { "compact": [], "density": ["normal", "compact"] } }
+}

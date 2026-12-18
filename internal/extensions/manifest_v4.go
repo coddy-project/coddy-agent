@@ -29,7 +29,7 @@ func validateV4(m Manifest) error {
 	c := m.Contributes
 	has := func(scope string) bool { return slices.Contains(m.Permissions, scope) }
 	if m.API < 4 {
-		if len(c.Hooks)+len(c.ToolExecutors) > 0 || has("hooks.run") || has("tools.execute") || has("context.submit") {
+		if len(c.Hooks)+len(c.ToolExecutors) > 0 || has("hooks.run") || has("tools.execute") || has("permissions.decide") || has("context.submit") {
 			return fmt.Errorf("%w: hooks, executors and submission context require api 4", ErrInvalid)
 		}
 		return nil
@@ -40,6 +40,9 @@ func validateV4(m Manifest) error {
 	for _, h := range c.Hooks {
 		if !has("hooks.run") || m.Backend.Entry == "" || !hooks.KnownEvent(h.Event) || !handlerName.MatchString(h.Handler) || len(h.Matcher) > 256 || h.TimeoutSeconds < 0 || h.TimeoutSeconds > 300 {
 			return fmt.Errorf("%w: invalid hook %q (requires a backend and hooks.run)", ErrInvalid, h.Event)
+		}
+		if (h.Event == hooks.EventPrePermissionDecision || h.Event == hooks.EventPostPermissionDecision) && !has("permissions.decide") {
+			return fmt.Errorf("%w: %s requires permissions.decide", ErrInvalid, h.Event)
 		}
 		if h.Event == hooks.EventToolExecute && !has("tools.execute") {
 			return fmt.Errorf("%w: ToolExecute requires tools.execute", ErrInvalid)

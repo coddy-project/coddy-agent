@@ -7,7 +7,7 @@ _coddy() {
     cur="${COMP_WORDS[COMP_CWORD]}"
     prev="${COMP_WORDS[COMP_CWORD-1]}"
 
-    commands="cli acp serve desktop sessions workspace skills plugin mcp providers rules agents hooks docs update help"
+    commands="cli acp serve desktop sessions workspace skills product plugin mcp providers rules agents hooks docs update help"
     # The one-shot flags of the console, after `coddy` and after `coddy cli`.
     local prompt_flags="-p --prompt -i --prompt-file --no-stdin --ephemeral --workspace-group"
 
@@ -57,6 +57,9 @@ _coddy() {
         skills)
             [ "${COMP_CWORD}" -eq 2 ] && COMPREPLY=($(compgen -W "list enable disable add sync remove" -- "${cur}"))
             [ "${COMP_CWORD}" -gt 2 ] && [ "${COMP_WORDS[2]}" = add ] && COMPREPLY=($(compgen -W "--project" -- "${cur}"))
+            ;;
+        product)
+            [ "${COMP_CWORD}" -eq 2 ] && COMPREPLY=($(compgen -W "install run rollback export import" -- "${cur}"))
             ;;
         plugin)
             [ "${COMP_CWORD}" -eq 2 ] && COMPREPLY=($(compgen -W "marketplace install update remove enable disable list" -- "${cur}"))

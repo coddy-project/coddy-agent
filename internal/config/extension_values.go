@@ -24,6 +24,9 @@ func cloneExtensionValues(source map[string]map[string]any) map[string]map[strin
 	return out
 }
 
+// ValidateExtensionValues checks the same scalar settings on product imports and config loads.
+func ValidateExtensionValues(v map[string]map[string]any) error { return validateExtensionValues(v) }
+
 func validateExtensionValues(values map[string]map[string]any) error {
 	for owner, fields := range values {
 		if len(owner) > 32 || !extensionValueOwner.MatchString(owner) {

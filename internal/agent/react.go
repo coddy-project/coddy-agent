@@ -3030,7 +3030,15 @@ func (a *Agent) executeToolCall(ctx context.Context, tc llm.ToolCall, env *tools
 		return err.Error(), nil
 	}
 
-	decision := a.toolPermission(ctx, tc, env, hookRes, skipPermission)
+	decision := a.toolPermission(ctx, tc, env, mode, hookRes, skipPermission)
+	if decision.blocked != "" || ctx.Err() != nil {
+		result := session.ToolResultHookBlockedPrefix + decision.blocked
+		if ctx.Err() != nil {
+			result = session.ToolResultCancelledBeforeRun
+		}
+		a.finishToolCall(sessionDir, sessionID, tc, result, nil, "cancelled")
+		return result, nil
+	}
 	requiresPerm, forced, transferFiles := decision.required, decision.forced, decision.transferFiles
 	safetyNote, safetyRefusal := decision.safetyNote, decision.safetyRefusal
 
@@ -3247,11 +3255,11 @@ func (a *Agent) recordFileMutation(paths ...string) {
 }
 
 type toolPermissionDecision struct {
-	required, forced, transferFiles bool
-	safetyNote, safetyRefusal       string
+	required, forced, transferFiles    bool
+	safetyNote, safetyRefusal, blocked string
 }
 
-func (a *Agent) toolPermission(ctx context.Context, tc llm.ToolCall, env *tools.Env, hookRes preToolUseOutcome, skipPermission bool) toolPermissionDecision {
+func (a *Agent) toolPermission(ctx context.Context, tc llm.ToolCall, env *tools.Env, mode string, hookRes preToolUseOutcome, skipPermission bool) toolPermissionDecision {
 	// Check if tool requires permission.
 	tool, ok := a.registry.Get(tc.Name)
 	requiresPerm := ok && tool.RequiresPermission
@@ -3335,35 +3343,28 @@ func (a *Agent) toolPermission(ctx context.Context, tc llm.ToolCall, env *tools.
 		requiresPerm = true
 	}
 
-	// The decisions safety check stands in for the prompt of a shell command
-	// nobody allowed explicitly (decisions.go): safe runs without a prompt,
-	// anything else is asked about in every mode, bypass included, and is
-	// rejected where nobody answers. A command the allowlist, a session grant
-	// or a hook's allow approves is trusted and not checked, a hook's ask
-	// keeps its prompt, a restricted turn keeps every prompt for its surface
-	// to refuse, and a call the operator already approved (skipPermission) is
-	// not checked again.
-	safetyNote, safetyRefusal := "", ""
-	if a.cfg.Decisions.Enabled && !skipPermission && !hookRes.allow && !hookRes.ask && !askAlwaysTurn(a.state) {
-		if subject, ok := commandSafetySubject(tc.Name, tc.InputJSON, env); ok && !commandAllowlisted(tc, env, sessCmdGrants) {
-			verdict := a.classifyCommand(ctx, subject)
-			if verdict.safe {
-				requiresPerm = false
-			} else {
-				requiresPerm = true
-				safetyNote = "Safety check: " + verdict.reason + "."
-				safetyRefusal = verdict.refusal()
-			}
-		}
+	d := toolPermissionDecision{required: requiresPerm, forced: hookRes.ask || transferFiles, transferFiles: transferFiles}
+	if skipPermission || hookRes.allow || hookRes.ask || transferFiles || askAlwaysTurn(a.state) {
+		return d
 	}
-	// A hook's ask and the check's prompt are for a person: no mode and no
-	// surface answers them by itself.
-	forced := hookRes.ask || safetyNote != "" || transferFiles
-
-	return toolPermissionDecision{
-		required: requiresPerm, forced: forced, transferFiles: transferFiles,
-		safetyNote: safetyNote, safetyRefusal: safetyRefusal,
+	subject, command := commandSafetySubject(tc.Name, tc.InputJSON, env)
+	check := a.cfg.Decisions.Enabled && command && !commandAllowlisted(tc, env, sessCmdGrants)
+	if !check && !requiresPerm && (!ok || !tool.RequiresPermission) {
+		return d
 	}
+	if a.interceptPermission(ctx, mode, env.PermissionMode, tc, &d, check, nil) || !check || ctx.Err() != nil {
+		return d
+	}
+	verdict := a.classifyCommand(ctx, subject)
+	d.required, d.forced = !verdict.safe, !verdict.safe
+	if !verdict.safe {
+		d.safetyNote = "Safety check: " + verdict.reason + "."
+		d.safetyRefusal = verdict.refusal()
+	}
+	if ctx.Err() == nil {
+		a.interceptPermission(ctx, mode, env.PermissionMode, tc, &d, true, &verdict)
+	}
+	return d
 }
 
 // completeToolCall closes one tool call: PostToolUse feedback and the

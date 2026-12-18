@@ -174,6 +174,11 @@ import {
 import { WorkspaceGroupControl } from "./chat/WorkspaceGroupControl";
 import type { WorkspaceGroup } from "./chat/workspaceGroup";
 import { setHostShell } from "./chat/hostShell";
+import { productOfInfo, type Product } from "./product";
+import { readUiLocaleCookie } from "./i18n/localeCookie";
+import { setLocale } from "./i18n/i18n";
+import { extensionThemeRegistry } from "./extensions/themeRegistry";
+import { readUiThemeCookie } from "./theme/themeCookie";
 import { NavRail } from "./nav/NavRail";
 const StatisticsView = lazy(() => import("./statistics/StatisticsView"));
 const DashboardView = lazy(() => import("./dashboard/DashboardView"));
@@ -1812,6 +1817,24 @@ export function App() {
   const [viewportXL, setViewportXL] = useState(false);
   const [railLabelsWide, setRailLabelsWide] = useState(false);
   const [mode, setMode] = useState<string>(readChatModeCookie);
+  const [product, setProduct] = useState<Product>();
+  useEffect(() => {
+    if (!product) return;
+    if (product.defaults.language && !readUiLocaleCookie())
+      setLocale(product.defaults.language);
+    const theme = product.branding.default_theme;
+    if (!theme) return;
+    const select = () => {
+      if (readUiThemeCookie()) return;
+      const matches = extensionThemeRegistry
+        .list()
+        .filter((t) => t.id === theme || t.themeId === theme);
+      if (matches.length === 1)
+        void extensionThemeRegistry.apply(matches[0]!.id);
+    };
+    select();
+    return extensionThemeRegistry.subscribe(select);
+  }, [product]);
   /**
    * The viewed session's permission mode and the configuration's one, which
    * it follows until it is switched, the settings changed for the next turns, and the version of the
@@ -1930,6 +1953,12 @@ export function App() {
       .then((res) => (res.ok ? res.json() : null))
       .then((info: unknown) => {
         if (read === serverPermissionReadRef.current && isAppEnvironment()) {
+          const selected = productOfInfo(info);
+          setProduct((prev) =>
+            JSON.stringify(prev) === JSON.stringify(selected) ? prev : selected,
+          );
+          if (!sessionId && selected?.defaults.mode)
+            setMode(readChatModeCookie(selected.defaults.mode));
           setServerToolsets(toolsetsOfInfo(info));
           setServerCollectsStatistics(statisticsOfInfo(info));
         }
@@ -2319,9 +2348,11 @@ export function App() {
     // The board names the tab itself (DashboardView). Writing the chat title
     // here would leave the previous page's name in the tab.
     if (!dashboardRoute) {
-      document.title = project
-        ? `${currentTitle} · ${project}`
-        : namedTitle || "Coddy Agent";
+      const title = project ? `${currentTitle} · ${project}` : namedTitle;
+      const brand = product?.branding.window_title || product?.name;
+      document.title = brand
+        ? [title, brand].filter(Boolean).join(" · ")
+        : title || "Coddy Agent";
     }
     document.documentElement.dataset.coddyDesktopSession = sessionId;
     document.documentElement.dataset.coddyDesktopTitle = namedTitle
@@ -2333,6 +2364,7 @@ export function App() {
       : "";
   }, [
     dashboardRoute,
+    product,
     currentTitle,
     namedTitle,
     project,
@@ -5204,7 +5236,7 @@ export function App() {
     reasoningImpliedRef.current = false;
     // A new chat runs under the configured permission mode until it is changed.
     settingsVersionRef.current = { sid: "", version: 0 };
-    setMode(readChatModeCookie());
+    setMode(readChatModeCookie(product?.defaults.mode));
     // The start screen's chip names the configured mode again (or a mode
     // picked there): it is derived, so nothing of the session left is shown.
     setPendingPermissionMode("");
@@ -9198,7 +9230,11 @@ export function App() {
     >
       {folderDialog}
       <EnvHealthBanner />
+      {product?.branding.icon && (
+        <link rel="icon" href={product.branding.icon} />
+      )}
       <NavRail
+        product={product}
         localHost={localHost}
         {...(serverCollectsStatistics
           ? { onOpenStatistics: openStatistics }

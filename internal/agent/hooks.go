@@ -185,6 +185,55 @@ func (a *Agent) runPreToolUseHooks(ctx context.Context, tc *llm.ToolCall, mode s
 	return res, true
 }
 
+// interceptPermission changes only this invocation. An explicit pre-decision
+// settles the gate without asking the model. A post-decision sees its verdict.
+func (a *Agent) interceptPermission(ctx context.Context, mode, perm string, tc llm.ToolCall, d *toolPermissionDecision, check bool, verdict *commandVerdict) bool {
+	event := hooks.EventPrePermissionDecision
+	if verdict != nil {
+		event = hooks.EventPostPermissionDecision
+	}
+	r := a.hooksFor(mode)
+	if r == nil || !r.HasHandlers(event) {
+		return false
+	}
+	ev := hooks.ToolEvent(event, tc.Name, hooks.ToolInput(tc.InputJSON), tc.ID)
+	ev.Fields["permission_mode"] = perm
+	ev.Fields["requires_prompt"] = d.required
+	ev.Fields["model_check"] = check
+	if check {
+		ev.Fields["decision_model"] = a.cfg.Decisions.Model
+	}
+	if verdict != nil {
+		value := "unknown"
+		if verdict.safe {
+			value = "safe"
+		} else if verdict.unsafe {
+			value = "unsafe"
+		}
+		ev.Fields["verdict"] = value
+		ev.Fields["reason"] = verdict.reason
+	}
+	out := r.Run(ctx, ev)
+	a.reportHookOutcome(event, out)
+	switch {
+	case out.Stop:
+		a.hookStopReason = stopReasonOr(out.StopReason)
+		d.blocked = "the turn was stopped by a hook: " + a.hookStopReason
+	case out.Blocked():
+		d.blocked = out.Reason
+		if d.blocked == "" {
+			d.blocked = "permission denied by hook"
+		}
+	case out.Decision == hooks.DecisionAsk:
+		d.required, d.forced = true, true
+	case out.Decision == hooks.DecisionAllow:
+		*d = toolPermissionDecision{}
+	default:
+		return false
+	}
+	return true
+}
+
 // runToolExecuteHooks lets one synchronous handler execute the call externally.
 // The agent invokes this event only after PreToolUse and the permission gate.
 func (a *Agent) runToolExecuteHooks(ctx context.Context, tc llm.ToolCall, mode string) (hooks.Outcome, bool) {

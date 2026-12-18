@@ -1,10 +1,54 @@
 // No framework, HTML, stylesheet or host selectors. Zip this file and manifest.json.
 export function activate(coddy) {
-  const add = (id, slot, title, view, width) =>
-    coddy.ui.registerSlot({ id, slot, title, view, width });
+  const labels = {
+    Projects: "Проекты",
+    Workspace: "Рабочая папка",
+    Changes: "Изменения",
+    Preview: "Просмотр",
+    Activity: "Активность",
+    Welcome: "Начало работы",
+    "Working copy": "Рабочая копия",
+    "New session": "Новый чат",
+    "Search history": "Поиск по истории",
+    "Choose project": "Выбрать проект",
+    Refresh: "Обновить",
+    Settings: "Настройки",
+    Files: "Файлы",
+    Terminal: "Терминал",
+    "Background tasks": "Фоновые задачи",
+    "Running tasks": "Запущенные задачи",
+    "Review edits": "Проверить правки",
+    "Review working copy": "Проверить изменения",
+    Pinned: "Закреплённые",
+    Running: "В работе",
+    Other: "Другие",
+    "History unavailable": "История недоступна",
+    "No changed files": "Нет изменённых файлов",
+    "Choose a folder": "Выбрать папку",
+    "What are we working on?": "Над чем поработаем?",
+  };
+  const t = (name) =>
+    coddy.i18n.locale() === "ru" && Object.hasOwn(labels, name)
+      ? labels[name]
+      : name;
+  const titles = new Map();
+  const add = (id, slot, title, view, width) => {
+    const handle = coddy.ui.registerSlot({
+      id,
+      slot,
+      title: t(title),
+      view,
+      width,
+    });
+    titles.set(handle, title);
+    return handle;
+  };
+  coddy.i18n.onChange(() => {
+    for (const [handle, title] of titles) handle.update({ title: t(title) });
+  });
   const button = (label, action, detail) => ({
     type: "button",
-    label,
+    label: t(label),
     action,
     detail,
   });
@@ -32,13 +76,13 @@ export function activate(coddy) {
   function projectList(ctx) {
     const groups = new Map();
     for (const row of recent) {
-      const label = row.pinned ? "Pinned" : row.cwd;
+      const label = row.pinned ? t("Pinned") : row.cwd;
       if (!groups.has(label)) groups.set(label, []);
       groups.get(label).push({
         ...button(
           row.title || row.id,
           { session: row.id },
-          row.turnActive ? "Running" : "",
+          row.turnActive ? t("Running") : "",
         ),
         active: ctx.sessionId === row.id,
       });
@@ -51,10 +95,10 @@ export function activate(coddy) {
         if (path) await coddy.workspace.open(path);
       }),
       button("Refresh", refresh),
-      ...(failed ? [caption("History unavailable")] : []),
+      ...(failed ? [caption(t("History unavailable"))] : []),
       ...Array.from(groups, ([path, items]) => ({
         type: "group",
-        title: basename(path) || "Other",
+        title: basename(path) || t("Other"),
         items,
       })),
       button("Settings", "settings"),
@@ -69,13 +113,13 @@ export function activate(coddy) {
   );
   void refresh();
   add("welcome", "home.welcome", "Welcome", () => [
-    { type: "text", tone: "heading", text: "What are we working on?" },
+    { type: "text", tone: "heading", text: t("What are we working on?") },
   ]);
   add("workspace", "workspace.right", "Workspace", (ctx) => [
     {
       type: "text",
       tone: "heading",
-      text: basename(ctx.workspace) || "Choose a folder",
+      text: basename(ctx.workspace) || t("Choose a folder"),
     },
     caption(ctx.branch || ctx.workspace),
     button("Files", "files"),
@@ -97,7 +141,7 @@ export function activate(coddy) {
       ),
       disabled: f.status === "deleted",
     })),
-    ...(ctx.changes.length ? [] : [caption("No changed files")]),
+    ...(ctx.changes.length ? [] : [caption(t("No changed files"))]),
   ]);
   const fileView = (id, path) => (ctx) =>
     ctx.sessionId === id && ctx.sessionId

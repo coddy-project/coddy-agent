@@ -1385,6 +1385,11 @@ func openAPISpec() map[string]interface{} {
 												"items":       map[string]string{"type": "string"},
 												"description": "The toolsets[] presets by name, in the order of the configuration; empty without one.",
 											},
+											"product": map[string]interface{}{"type": "object", "description": "Optional public product identity and defaults. Logo and icon are image data URLs.", "properties": map[string]interface{}{
+												"id": map[string]string{"type": "string"}, "name": map[string]string{"type": "string"},
+												"branding": map[string]interface{}{"type": "object", "additionalProperties": map[string]string{"type": "string"}},
+												"defaults": map[string]interface{}{"type": "object", "additionalProperties": map[string]string{"type": "string"}},
+											}},
 											"extension_features": map[string]interface{}{"type": "array", "items": map[string]string{"type": "string"}, "description": "Optional extension capabilities this server supports, including assets.bytes and backend.wazero."},
 											"ui": map[string]interface{}{
 												"type":        "object",

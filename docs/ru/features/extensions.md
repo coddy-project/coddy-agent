@@ -52,7 +52,7 @@
 
 Перед первой отрисовкой приложения браузер загружает `ui.styles` включённых пакетов, а на устаревшем движке ещё и `ui.compat_styles`, и устанавливает их. При активации расширение использует те же узлы, поэтому интерфейс не мигает, а стили не загружаются повторно. Этот этап ждёт только загрузки CSS; он никогда не ждёт выполнения JavaScript или `activate()`. Зависший или сломанный файл прекращает загрузку через пять секунд; приложение отрисовывается, а ошибка появляется на карточке расширения.
 
-Необязательное поле `permissions` верхнего уровня перечисляет области пакета: `ui.page`, `ui.alter`, `sessions.read`, `sessions.assets.write`, `sessions.title`, `sessions.prompt`, `workspace.switch`, `workspace.read`, `workspace.write`, `process.exec`, `net.fetch`, `events.publish`, `ide.actions`, `hooks.run`, `tools.execute`, `context.submit`, `kv`, `config.read`, `config.write` и `llm.complete`. Словарь закрытый - не больше 32 имён из строчных латинских букв и точек, неизвестное имя установка отклоняет. Для браузерного кода права даёт включение; вызовы backend v2 дополнительно проверяют эти области и `uses` вызвавшего инструмента.
+Необязательное поле `permissions` верхнего уровня перечисляет области пакета: `ui.page`, `ui.alter`, `sessions.read`, `sessions.assets.write`, `sessions.title`, `sessions.prompt`, `workspace.switch`, `workspace.read`, `workspace.write`, `process.exec`, `net.fetch`, `events.publish`, `ide.actions`, `hooks.run`, `permissions.decide`, `tools.execute`, `context.submit`, `kv`, `config.read`, `config.write` и `llm.complete`. Словарь закрытый - не больше 32 имён из строчных латинских букв и точек, неизвестное имя установка отклоняет. Для браузерного кода права даёт включение; вызовы backend v2 дополнительно проверяют эти области и `uses` вызвавшего инструмента.
 
 `required_features` перечисляет возможности API, которые нужны пакету, например `composer.controls`, `stream.text`, `providers.upsert` или `theme.color`. `engines.coddy` содержит сравнения версий semver через пробел, например `>=1.4.23 <2.0.0`. Coddy проверяет оба поля до чтения и импорта модуля. Если возможности нет или хост несовместим, код пакета не выполняется, а в настройках появляется понятная ошибка.
 
@@ -1042,6 +1042,23 @@ export async function activate(coddy) {
 
 С правом `workspace.read` обработчик WASM для `ToolExecute` также получает `preview` для поддерживаемых правок. Исполнитель может вернуть вместо ответа хука `{"status":"handled","output":"done"}`, `{"status":"declined"}`, `{"status":"error","error":"conflict"}` или `{"status":"unknown_outcome"}`. Отказаться от выполнения можно только до начала работы.
 
+### Перехват разрешений
+
+Для обоих событий нужны API 4, backend WASM, `hooks.run` и `permissions.decide`. Добавьте в `contributes.hooks` обработчики нужных инструментов. Доверенные файлы хуков принимают те же события.
+
+```json
+[
+  {"event":"PrePermissionDecision","matcher":"run_command|write","handler":"policy.before","fail_closed":true},
+  {"event":"PostPermissionDecision","matcher":"run_command","handler":"policy.after","fail_closed":true}
+]
+```
+
+Первое событие получает аргументы после `PreToolUse`, `permission_mode`, `requires_prompt` и `model_check`. Если нужна модель, указан `decision_model`. Ответ `{}` сохраняет обычный порядок. Явное решение завершает проверку до обращения к модели. Второе событие возникает только после попытки проверки. Оно получает также `verdict` (`safe`, `unsafe` или `unknown`) и `reason`.
+
+Верните `{"decision":"ask"}`, чтобы спросить человека даже в режиме `bypass`. Ответ `{"decision":"bypass"}` разрешает одну операцию без диалога, в том числе после отрицательного вердикта или ошибки модели. Выдавайте это право только доверенным расширениям. При конфликте `deny` сильнее `ask`, а `ask` сильнее `bypass`. Можно использовать и `hookSpecificOutput.permissionDecision`. Обработчики не меняют аргументы и режим сессии. Они пропускают явное решение `PreToolUse`, повтор уже одобренной операции, обязательное подтверждение передачи файлов и ходы с `AskAlways`.
+
+[Профили продуктов](product-profiles.md) объединяют расширения и оформление. Вызов `await coddy.host.info()` возвращает общедоступную часть профиля в поле `product`.
+
 ### Декларативные слоты интерфейса
 
 Добавьте `ui.slots.v1` в `required_features` и запросите право `ui.page`. [Расширение Workbench](../../../examples/extensions/workbench/main.js) группирует недавние сессии по проектам и открывает изменённый файл во вкладке для чтения. Чат и запросы разрешений остаются в Coddy. Чтобы попробовать пример, положите `main.js` и `manifest.json` в корень ZIP-архива.
@@ -1194,7 +1211,7 @@ extensions:
 
 <!-- docsgen:source sha256=fa1a340c75c90c4f -->
 
-<!-- docsgen:source sha256=bcdd37157162a11c -->
+<!-- docsgen:source sha256=52110794c48fdbb8 -->
 
 <!-- docsgen:source sha256=e035be4679d6a2d0 -->
 
@@ -1605,6 +1622,8 @@ extensions:
 <!-- docsgen:source sha256=c70cf41f47117ade -->
 
 <!-- docsgen:source sha256=fd96afa788e8377d -->
+
+<!-- docsgen:source sha256=89c46fe6f7b4de1e -->
 
 <!-- docsgen:source sha256=0ad2647e47bc3adf -->
 

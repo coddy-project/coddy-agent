@@ -75,7 +75,7 @@ func (r *Runner) ReplayPolicy() (ReplayPolicy, bool) {
 			return ReplayPolicy{}, false
 		}
 		entry := sourcePolicy{Scope: src.Scope, Identity: identity, Scripts: scriptIdentity, Events: make(map[string][]Group)}
-		for _, event := range []string{EventPreToolUse, EventToolExecute, EventPostToolUse, EventPostToolUseFailure, EventSubagentStart} {
+		for _, event := range []string{EventPreToolUse, EventPrePermissionDecision, EventPostPermissionDecision, EventToolExecute, EventPostToolUse, EventPostToolUseFailure, EventSubagentStart} {
 			for _, group := range src.Definition.Events[event] {
 				effective := Group{Matcher: replayMatcherKey(group.Matcher)}
 				intercepts := false
@@ -88,7 +88,7 @@ func (r *Runner) ReplayPolicy() (ReplayPolicy, bool) {
 				if len(effective.Handlers) != 0 {
 					entry.Events[event] = append(entry.Events[event], effective)
 				}
-				if intercepts && (event == EventPreToolUse || event == EventToolExecute || event == EventPostToolUse) {
+				if intercepts && (event == EventPreToolUse || isPermissionDecision(event) || event == EventToolExecute || event == EventPostToolUse) {
 					policy.readMatchers = append(policy.readMatchers, group.Matcher)
 				}
 			}

@@ -1,9 +1,12 @@
+import { productOfInfo, type Product } from "../product";
+
 export const EXTENSION_FEATURES = Object.freeze([
   "ui.slots.v1",
   "workspace.api",
   "composer.submit",
   "ide.editor",
   "hooks.run",
+  "permissions.decide",
   "tools.execute",
   "ui.pages",
   "dashboard.toolbar",
@@ -26,6 +29,7 @@ export const EXTENSION_FEATURES = Object.freeze([
 ] as const);
 
 export type ExtensionHostInfo = Readonly<{
+  product?: Product;
   sdk_version: 1;
   coddy_version: string;
   features: readonly string[];
@@ -54,7 +58,9 @@ export async function fetchExtensionHostInfo(
         (feature): feature is string => typeof feature === "string",
       )
     : [];
+  const product = productOfInfo(body);
   return Object.freeze({
+    ...(product ? { product } : {}),
     sdk_version: 1 as const,
     coddy_version: body.version,
     features: Object.freeze([

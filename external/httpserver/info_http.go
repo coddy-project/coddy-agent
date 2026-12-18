@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/EvilFreelancer/coddy-agent/internal/config"
+	"github.com/EvilFreelancer/coddy-agent/internal/product"
 	"github.com/EvilFreelancer/coddy-agent/internal/version"
 )
 
@@ -61,6 +62,14 @@ func (s *Server) coddyInfoGet(w http.ResponseWriter, _ *http.Request) {
 	// theme a fresh browser opens on and the gallery file it shows until the
 	// person picks a background of their own.
 	ui := map[string]string{}
+	if cfg := s.activeCfg(); cfg != nil {
+		if p, ok := product.ForHome(cfg.Paths.Home); ok {
+			answer["product"] = p
+			if p.Branding.Theme != "" {
+				ui["theme"] = p.Branding.Theme
+			}
+		}
+	}
 	if theme := strings.TrimSpace(os.Getenv(config.UIThemeEnvVar)); theme != "" {
 		ui["theme"] = theme
 	}

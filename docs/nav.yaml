@@ -124,6 +124,9 @@ groups:
       - path: features/extensions.md
         title: Extensions
         summary: JavaScript UI and wazero backends, agent tools, custom modes, commands, mentions, host capabilities and binary assets.
+      - path: features/product-profiles.md
+        title: Product profiles
+        summary: Ship a branded distribution with a verified set of extensions, upgrade it and roll back.
       - path: features/messenger-extensions.md
         title: Messenger extensions
         summary: Platform-neutral messenger SDK, independent WASM channels for MAX, Yandex, VK Teams, Viber, eXpress and Bitrix24, file delivery, webhooks and daemon operation.

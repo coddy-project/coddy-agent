@@ -52,7 +52,7 @@ The id uses lowercase ASCII letters, digits and hyphens, starts with a letter an
 
 Before the first app render, the browser fetches the enabled packages' `ui.styles` and the legacy engine's `ui.compat_styles` and installs them. Activation adopts the same nodes later, so nothing flashes or loads twice. This gate waits for CSS only, never for JavaScript evaluation or `activate()`; a stalled or broken asset gives up after five seconds and is reported on the extension card instead of holding the app off the screen.
 
-The optional top-level `permissions` lists the scopes the package declares: `ui.page`, `ui.alter`, `sessions.read`, `sessions.assets.write`, `sessions.title`, `sessions.prompt`, `workspace.switch`, `workspace.read`, `workspace.write`, `process.exec`, `net.fetch`, `events.publish`, `ide.actions`, `hooks.run`, `tools.execute`, `context.submit`, `kv`, `config.read`, `config.write` and `llm.complete`. The vocabulary is closed - at most 32 dotted lowercase names, and an unknown one is refused at install. Enablement stays the authority gate for browser code; v2 backend host calls also check these scopes and the calling tool's `uses`.
+The optional top-level `permissions` lists the scopes the package declares: `ui.page`, `ui.alter`, `sessions.read`, `sessions.assets.write`, `sessions.title`, `sessions.prompt`, `workspace.switch`, `workspace.read`, `workspace.write`, `process.exec`, `net.fetch`, `events.publish`, `ide.actions`, `hooks.run`, `permissions.decide`, `tools.execute`, `context.submit`, `kv`, `config.read`, `config.write` and `llm.complete`. The vocabulary is closed - at most 32 dotted lowercase names, and an unknown one is refused at install. Enablement stays the authority gate for browser code; v2 backend host calls also check these scopes and the calling tool's `uses`.
 
 `required_features` names the API capabilities the package needs, such as `composer.controls`, `stream.text`, `providers.upsert` or `theme.color`. `engines.coddy` holds space-separated semver comparisons, for example `>=1.4.23 <2.0.0`. Coddy checks both before it reads or imports the module. A missing feature or an incompatible host leaves an actionable error in Settings and runs no package code.
 
@@ -1041,6 +1041,23 @@ Declare `hooks.run` and a backend. Add `{"event":"FirstPrompt","handler":"contex
 For `ToolExecute` also declare `tools.execute`. Alternatively, declare a `tool_executors` entry with a WASM operation as `handler` in place of `editor` and grant `tools.execute`. A handler can answer `{"hookSpecificOutput":{"hookEventName":"ToolExecute","handled":true,"toolResult":"done"}}` after the permission check. Return `{}` only if no action was taken. Executor failures block local execution. The ordinary post-call hooks and output limits apply.
 
 With `workspace.read`, a WASM `ToolExecute` handler also receives `preview` for supported file edits. An executor may use `{"status":"handled","output":"done"}`, `{"status":"declined"}`, `{"status":"error","error":"conflict"}` or `{"status":"unknown_outcome"}` instead of a hook answer. Only decline before taking any action.
+
+### Permission interception
+
+Both events require API 4, a WASM backend, `hooks.run` and `permissions.decide`. Register the handlers in `contributes.hooks` for the tools you need. Trusted hook files accept the same events.
+
+```json
+[
+  {"event":"PrePermissionDecision","matcher":"run_command|write","handler":"policy.before","fail_closed":true},
+  {"event":"PostPermissionDecision","matcher":"run_command","handler":"policy.after","fail_closed":true}
+]
+```
+
+The first event receives the arguments after `PreToolUse`, `permission_mode`, `requires_prompt` and `model_check`. A planned check also names `decision_model`. Return `{}` for the ordinary flow. An explicit decision settles this call before contacting the model. The second event runs only after a check was attempted. It also receives `verdict` (`safe`, `unsafe` or `unknown`) and `reason`.
+
+Return `{"decision":"ask"}` to require a person even in bypass mode. Returning `{"decision":"bypass"}` approves this operation without a dialog, even after an unsafe verdict or a failed check. Grant this authority only to trusted extensions. Within each phase `deny` takes priority over `ask`, then `bypass`. The existing `hookSpecificOutput.permissionDecision` works too. Neither event changes arguments or the session mode. Explicit `PreToolUse` decisions, previously approved calls on resume, mandatory file transfers and `AskAlways` turns skip these handlers.
+
+[Product profiles](product-profiles.md) bundle extensions and branding. Read the public profile from the optional `product` field of `await coddy.host.info()`.
 
 ### Declarative UI slots
 

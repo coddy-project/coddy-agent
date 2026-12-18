@@ -256,6 +256,12 @@ pages:
     en:
       title: "Extensions"
       summary: "JavaScript UI and wazero backends, agent tools, custom modes, commands, mentions, host capabilities and binary assets."
+  features/product-profiles.md:
+    title: "Профили продуктов"
+    summary: "Как собрать дистрибутив со своим оформлением и проверенным комплектом расширений, обновить его и откатить изменения."
+    en:
+      title: "Product profiles"
+      summary: "Ship a branded distribution with a verified set of extensions, upgrade it and roll back."
   features/messenger-extensions.md:
     title: "Расширения мессенджеров"
     summary: "SDK для мессенджеров без привязки к платформе, независимые WASM-каналы для MAX, Yandex, VK Teams, Viber, eXpress и Bitrix24, доставка файлов, вебхуки и работа в режиме демона."
