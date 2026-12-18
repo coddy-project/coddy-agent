@@ -9,7 +9,8 @@ package llm
 // device-auth endpoints; codex streams, catalog, usage, token refresh,
 // device sign-in and the login apply; devin JWT mints, catalog, chat, usage
 // and the PKCE exchange; openai and anthropic completions and model lists,
-// and the openai account-usage read.
+// and the openai account-usage read. The Pi Google AI Ultra quota GET is
+// the one request an acp pi-acp row makes for account usage.
 // The model server counts the requests that reach it directly. The
 // environment's proxy is stood in through the environmentProxy seam: net/http
 // reads HTTPS_PROXY once per process and never proxies a loopback address,
@@ -170,6 +171,9 @@ func answerProviderRequest(t *testing.T, w http.ResponseWriter, r *http.Request)
 	case r.Method == http.MethodGet && strings.HasSuffix(path, "/limits"):
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = io.WriteString(w, neuralDeepUsageFixture)
+	case r.Method == http.MethodGet && strings.HasSuffix(path, ":getUsagePerUserQuota"):
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"remainingPercentage":12.5,"resetTime":"2027-01-01T08:00:00Z"}`)
 	case r.Method == http.MethodGet && strings.HasSuffix(path, "/wham/usage"):
 		// The Codex subscription usage endpoint.
 		w.Header().Set("Content-Type", "application/json")
@@ -501,6 +505,36 @@ func (s *providerProxyState) askNativeImageGeneration(name string) error {
 		s.fail(err)
 	} else if response.Content != "pong" {
 		s.fail(fmt.Errorf("native Responses answer = %q", response.Content))
+	}
+	return nil
+}
+
+func (s *providerProxyState) askPiUltraUsage(name string) error {
+	row, err := s.row(name)
+	if err != nil {
+		return err
+	}
+	restore := SetPiUltraUsageTestHooks(func(context.Context, string) (string, error) {
+		return "ya29.bdd-bearer", nil
+	}, s.model.srv.URL+"/v1alpha:getUsagePerUserQuota")
+	defer restore()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	usage, err := GoogleAIUltraUsageForProvider(ctx, config.ProviderConfig{
+		Name:  name,
+		Type:  row.typ,
+		Proxy: row.setting,
+		ACP: &config.ACPProviderConfig{
+			Command: "pi-acp",
+			Env:     map[string]string{piACPPiCommandEnv: "/opt/pi/pi"},
+		},
+	})
+	if err != nil {
+		s.fail(fmt.Errorf("%s: google ai ultra usage: %w", name, err))
+		return nil
+	}
+	if usage == nil || usage.RemainingPercent != 12.5 {
+		s.fail(fmt.Errorf("%s: remaining = %v", name, usage))
 	}
 	return nil
 }
@@ -1159,6 +1193,7 @@ func initializeProviderProxyScenario(t *testing.T) func(*godog.ScenarioContext) 
 		sc.Step(`^"([^"]*)" is asked for a completion$`, s.askCompletion)
 		sc.Step(`^"([^"]*)" refreshes its CLI login, lists models, chats and streams$`, s.askGrokEverything)
 		sc.Step(`^"([^"]*)" is explicitly asked for native image generation$`, s.askNativeImageGeneration)
+		sc.Step(`^"([^"]*)" is asked for its Google AI Ultra account usage$`, s.askPiUltraUsage)
 		sc.Step(`^"([^"]*)" is asked for a completion and its model list$`, s.askCompletionAndModels)
 		sc.Step(`^"([^"]*)" is asked for a completion, its model list and its account usage$`, s.askOpenAIEverything)
 		sc.Step(`^"([^"]*)" is asked for a Responses completion and stream$`, s.askOpenAIResponses)

@@ -442,17 +442,17 @@ export function usagePlanLabel(plan: string | undefined): string {
 
 /**
  * The i18n key naming a window when the server's label is a plain English
- * word ("week", "day"); the session window's label is a duration the hub
- * chose ("3h") and reads the same in every language. Empty when the label
- * stands as is.
+ * word ("week", "day", "month"); the session window's label is a duration
+ * the hub chose ("3h") and reads the same in every language. Empty when the
+ * label stands as is.
  */
 export function usageWindowLabelKey(
   w: Pick<UsageWindow, "id"> & Partial<Pick<UsageWindow, "label">>,
-  providerType?: string,
+  _providerType?: string,
 ): string {
   switch (w.label || w.id) {
     case "month":
-      return providerType === "opencode" ? "usage.window.month" : "";
+      return "usage.window.month";
     case "week":
       return "usage.window.week";
     case "day":

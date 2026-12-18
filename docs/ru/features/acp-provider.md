@@ -63,7 +63,7 @@ models:
 
 ## Pi
 
-Войдите в Google AI Ultra внутри Pi командой `/login google-ai-ultra`. Coddy подключается к Pi через `pi-acp` и не читает токен Pi. Добавьте `pi-acp` в `PATH`. Если `pi` нет в `PATH`, задайте в `PI_ACP_PI_COMMAND` путь к программе `pi`.
+Войдите в Google AI Ultra внутри Pi командой `/login google-ai-ultra`. Coddy подключается к Pi через `pi-acp`. Запросы модели не используют токен Google из Pi. Добавьте `pi-acp` в `PATH`. Если `pi` нет в `PATH`, задайте в `PI_ACP_PI_COMMAND` путь к программе `pi`.
 
 ```yaml
 providers:
@@ -80,6 +80,16 @@ models:
 `pi/default` использует модель, с которой запускается Pi. Чтобы выбрать другую модель, укажите id, который предлагает Pi, как описано в разделе [Настройки и пробный запуск](#настройки-и-пробный-запуск).
 
 Pi запускает собственные инструменты. `permissions: ask` действует только на запросы разрешения, которые Pi отправляет в Coddy. Coddy не может перехватить действия, которые Pi выполняет без запроса. Опции сессии Pi задают уровни мышления, а не режимы только для чтения, поэтому не задавайте `modes`. Coddy отклоняет ходы в режимах "План" и "Чат", если для них не задан режим агента.
+
+## Pi и Google AI Ultra
+
+Строка с командой `pi-acp` (считается и путь вроде `/usr/local/bin/pi-acp`, и `pi-acp.exe`, и `pi-acp.cmd`) показывает месячный лимит Google AI Ultra в панели лимитов: футер консоли, `/usage`, веб-интерфейс и `GET /coddy/providers/{name}/usage`. Coddy запускает `pi auth print-bearer-token --provider google-ai-ultra` и читает `remainingPercentage` и `resetTime` по адресу `https://generativelanguage.googleapis.com/v1alpha:getUsagePerUserQuota`. Bearer нужен только для этого GET. В лог и в снимок расхода он не попадает, а запросы модели идут в неизменённый `pi-acp`. В Google Coddy не входит.
+
+`pi` берётся из `PI_ACP_PI_COMMAND`, если эта переменная задана в строке. Иначе, когда команда задана путём, это программа `pi` рядом с `pi-acp`. Иначе это `pi` из `PATH`. Вход выполняется в Pi командой `/login google-ai-ultra`.
+
+Панель показывает одно окно, `month`. Процент использования - это 100 минус `remainingPercentage`. Значения `usedPercentage` по моделям - доли того же пула, отдельные потолки они не задают, поэтому не показываются. Если `remainingPercentage` нет, чтение не удалось. Другие команды ACP не читаются. `usage_limits_panel: false` в строке прекращает чтение. Переключатель в Настройках для типа `acp` скрыт: его показывает тип провайдера, а этот источник - только команда `pi-acp`.
+
+`proxy` и `acp.env` строки применяются к этой команде `pi` и к GET квоты. `~` в начале этих значений - домашняя папка.
 
 ## Сессия на агенте
 
@@ -220,4 +230,44 @@ Cursor работает как локальный агент со своими �
 - `exited` со stderr агента - агент остановился. Следующий вызов запустит его снова; запустите команду вручную, чтобы увидеть причину;
 - `Session is not active` от ZCode - две сессии одновременно обратились к одному процессу ZCode; задайте `process: per_session`.
 
-<!-- docsgen:source sha256=5c0aeefad0403d88 -->
+<!-- docsgen:source sha256=54db151b1ae59302 -->
+
+<!-- docsgen:source sha256=5c42f01adb06e449 -->
+
+<!-- docsgen:source sha256=3d5885914fbcf5c9 -->
+
+<!-- docsgen:source sha256=e246b588984abccc -->
+
+<!-- docsgen:source sha256=252068308d67e2c5 -->
+
+<!-- docsgen:source sha256=4a16aed905497c78 -->
+
+<!-- docsgen:source sha256=614d9eb156afce2d -->
+
+<!-- docsgen:source sha256=d68dadc5251ac2a3 -->
+
+<!-- docsgen:source sha256=94e2eaf4a97d53d4 -->
+
+<!-- docsgen:source sha256=054711c057d093b4 -->
+
+<!-- docsgen:source sha256=c922a5a85628bc2e -->
+
+<!-- docsgen:source sha256=8b8a448e43adee13 -->
+
+<!-- docsgen:source sha256=61305299b87d2c4b -->
+
+<!-- docsgen:source sha256=b379380bb8ca90ac -->
+
+<!-- docsgen:source sha256=117c9cfedd5a4cf0 -->
+
+<!-- docsgen:source sha256=65ad2a0e5b2ea63c -->
+
+<!-- docsgen:source sha256=5c5bdc60dc3534eb -->
+
+<!-- docsgen:source sha256=ff2480005307d754 -->
+
+<!-- docsgen:source sha256=f88671a9e506355d -->
+
+<!-- docsgen:source sha256=40d5d9f9fa7c5ba5 -->
+
+<!-- docsgen:source sha256=ac81a27bf99e1750 -->

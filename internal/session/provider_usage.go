@@ -216,10 +216,17 @@ func usageBindsCredential(providerType string) bool {
 	return false
 }
 
-// ProviderUsageEnabled says whether a row is read at all: its type has a
-// usage source and its panel is on (providers[].usage_limits_panel).
+// ProviderUsageEnabled says whether a row is read at all: it has a usage
+// source and its panel is on (providers[].usage_limits_panel). A pi-acp
+// command is a source even though its type is acp; other ACP commands are not.
 func ProviderUsageEnabled(prov *config.ProviderConfig) bool {
-	return prov != nil && providerUsageSource(prov) && (!strings.EqualFold(strings.TrimSpace(prov.Type), "kimi") || strings.TrimSpace(prov.Mode) != "platform") && prov.EffectiveUsageLimitsPanel()
+	if prov == nil || !prov.EffectiveUsageLimitsPanel() {
+		return false
+	}
+	if providerUsageSource(prov) {
+		return !strings.EqualFold(strings.TrimSpace(prov.Type), "kimi") || strings.TrimSpace(prov.Mode) != "platform"
+	}
+	return llm.PiACPUsageSource(*prov)
 }
 
 func usageAuthPath(cfg *config.Config, prov *config.ProviderConfig) string {
@@ -289,7 +296,7 @@ func (m *Manager) providerUsageRead(ctx context.Context, providerName string, re
 			Provider:      prov.Name,
 			ProviderType:  prov.Type,
 			Unsupported:   true,
-			Disabled:      providerUsageSource(prov),
+			Disabled:      providerUsageSource(prov) || llm.PiACPUsageSource(*prov),
 		}, nil
 	}
 	authPath := usageAuthPath(cfg, prov)
@@ -648,9 +655,9 @@ func (m *Manager) usageRecordFailureLocked(e *providerUsageEntry, name, provider
 			e.backoffUntil = at.Add(pause)
 		}
 	}
-	// An OpenCode rejection replaces the old limits. Date it so a
+	// A rejection replaces the old limits for every provider. Date it so a
 	// client ordering updates by FetchedAt can discard the old numbers.
-	if e.update == nil || (kind == llm.ProviderUsageUnauthorized && strings.EqualFold(providerType, "opencode")) {
+	if e.update == nil || kind == llm.ProviderUsageUnauthorized {
 		e.fetchedAt = at
 		base.FetchedAt = at.UTC().Format(time.RFC3339)
 	}
@@ -665,6 +672,10 @@ func (m *Manager) usageRecordFailureLocked(e *providerUsageEntry, name, provider
 func (m *Manager) usageRejectionExpiredLocked(prov *config.ProviderConfig, e *providerUsageEntry, now time.Time) bool {
 	if e.unauthorizedAt.IsZero() || now.Sub(e.unauthorizedAt) < providerUsageCredentialRetry {
 		return false
+	}
+	// Pi's login lives outside Coddy, so the fingerprint cannot see it change.
+	if llm.PiACPUsageSource(*prov) {
+		return true
 	}
 	if e.openCode.Stored {
 		return e.openCode.Rejected != nil
@@ -860,11 +871,13 @@ func (m *Manager) publishProviderUsageOnReady(sessionID string, st *State) {
 	m.usage.mu.Lock()
 	e := m.usageEntryLocked(prov.Name, fingerprint)
 	now := m.usageNow()
+	// Pi's login and an OpenCode access token rotate outside the fingerprint.
+	retryable := strings.EqualFold(prov.Type, "opencode") || llm.PiACPUsageSource(*prov)
 	var deliverNow *acp.ProviderUsageUpdate
 	switch {
 	case e.inflight != nil:
 		e.waiters = appendSession(e.waiters, sessionID)
-	case e.update != nil && (e.unauthorized && (!strings.EqualFold(prov.Type, "opencode") || !m.usageRejectionExpiredLocked(prov, e, now)) || e.unsupported || now.Sub(e.fetchedAt) < providerUsageTTL ||
+	case e.update != nil && (e.unauthorized && (!retryable || !m.usageRejectionExpiredLocked(prov, e, now)) || e.unsupported || now.Sub(e.fetchedAt) < providerUsageTTL ||
 		(!e.backoffUntil.IsZero() && now.Before(e.backoffUntil))):
 		u := m.usageDeliverableLocked(e, now)
 		deliverNow = &u

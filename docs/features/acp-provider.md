@@ -63,7 +63,7 @@ On the provider row, `proxy` reaches the agent as its environment: `inherit` (th
 
 ## Pi
 
-Sign in to Google AI Ultra inside Pi with `/login google-ai-ultra`. Coddy connects to Pi through `pi-acp` and does not read Pi's token. Put `pi-acp` on `PATH`. If `pi` is not on `PATH`, set `PI_ACP_PI_COMMAND` to the path to `pi`.
+Sign in to Google AI Ultra inside Pi with `/login google-ai-ultra`. Coddy connects to Pi through `pi-acp`. Model calls do not use Pi's Google token. Put `pi-acp` on `PATH`. If `pi` is not on `PATH`, set `PI_ACP_PI_COMMAND` to the path to `pi`.
 
 ```yaml
 providers:
@@ -80,6 +80,16 @@ models:
 `pi/default` uses the model Pi starts with. To select another model, use an id Pi offers, as described in [Settings and the dry run](#settings-and-the-dry-run).
 
 Pi runs its own tools. `permissions: ask` applies only to permission requests Pi sends to Coddy; Coddy cannot intercept actions Pi performs without asking. Pi's session options are thinking levels, not read-only modes, so leave `modes` unset. Coddy refuses plan and ask turns when their mode mapping is unset.
+
+## Pi and Google AI Ultra
+
+A row whose command is `pi-acp` (a path such as `/usr/local/bin/pi-acp` counts, and so do `pi-acp.exe` and `pi-acp.cmd`) shows the Google AI Ultra monthly allowance in the usage panel: the console footer, `/usage`, the web UI and `GET /coddy/providers/{name}/usage`. Coddy runs `pi auth print-bearer-token --provider google-ai-ultra`, then reads `remainingPercentage` and `resetTime` from `https://generativelanguage.googleapis.com/v1alpha:getUsagePerUserQuota`. The bearer is used for that one GET. It is not logged, it is not put in the usage snapshot, and model calls stay on unmodified `pi-acp`. Coddy does not sign in to Google.
+
+`pi` is `PI_ACP_PI_COMMAND` when that variable is set on the row, otherwise the `pi` program next to `pi-acp` when the command is a path, otherwise `pi` on `PATH`. Sign in inside Pi with `/login google-ai-ultra`.
+
+The panel is one window, `month`. Percent used is 100 minus `remainingPercentage`. Per-model `usedPercentage` values are shares of that same pool, not separate caps, so they are not shown. A missing `remainingPercentage` is a failed read. Other ACP commands are not read. `usage_limits_panel: false` on the row stops the read. The Settings switch stays hidden for type `acp`, because that switch is chosen by provider type and this source is the `pi-acp` command only.
+
+The row's `proxy` and `acp.env` apply to that `pi` command and to the quota GET. A leading `~` in those values is the home folder.
 
 ## A session on an agent
 
