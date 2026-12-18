@@ -3,7 +3,6 @@ import {
   useLayoutEffect,
   useRef,
   useState,
-  type CSSProperties,
   type ReactNode,
 } from "react";
 import { useT } from "../i18n/I18nProvider";
@@ -89,34 +88,54 @@ function CollapseGlyph() {
 
 export function MarkdownTable(props: { children?: ReactNode }) {
   const { t } = useT();
+  const wrapperRef = useRef<HTMLDivElement | null>(null);
   const frameRef = useRef<HTMLDivElement | null>(null);
-  const [room, setRoom] = useState(0);
+  // The offered state and the expansion are what render; the room itself is
+  // written onto the wrapper as the variable and never re-renders a table
+  // that changed nothing of its own. A transcript holds dozens of tables while
+  // the reader scrolls, and every one of them that fits stays a plain render.
+  const offeredRef = useRef(false);
+  const expandedRef = useRef(false);
+  const roomRef = useRef(0);
   const [offered, setOffered] = useState(false);
   const [expanded, setExpanded] = useState(false);
-  // What the stylesheet applies right now: the measurement reads it back so
-  // an expanded frame is compared by the column it sits in, not its own.
-  const roomRef = useRef(0);
-  const expandedRef = useRef(false);
+
+  const writeRoom = useCallback(() => {
+    const wrapper = wrapperRef.current;
+    if (!wrapper) return;
+    if (expandedRef.current) {
+      wrapper.style.setProperty("--md-table-room", `${roomRef.current}px`);
+    } else {
+      wrapper.style.removeProperty("--md-table-room");
+    }
+  }, []);
 
   const measure = useCallback(() => {
     const frame = frameRef.current;
     if (!frame) return;
-    const nextRoom = freeRoom(frame);
+    const room = freeRoom(frame);
+    // While expanded the frame is wider than the column by the room it took;
+    // comparing against the enlarged width would read as "the table fits now"
+    // and take the control away the moment it did its job.
     const columnWidth = expandedRef.current
       ? frame.clientWidth - 2 * roomRef.current
       : frame.clientWidth;
     const overflows = frame.scrollWidth > columnWidth + 1;
-    const nextOffered = overflows && nextRoom >= MIN_GAIN_PX;
-    roomRef.current = nextRoom;
-    setRoom(nextRoom);
-    setOffered(nextOffered);
+    const nextOffered = overflows && room >= MIN_GAIN_PX;
+    roomRef.current = room;
+    writeRoom();
+    if (offeredRef.current !== nextOffered) {
+      offeredRef.current = nextOffered;
+      setOffered(nextOffered);
+    }
     // A screen that loses its room takes the control and the expansion with
     // it; the table falls back to the column it fits by scrolling.
     if (!nextOffered && expandedRef.current) {
       expandedRef.current = false;
+      writeRoom();
       setExpanded(false);
     }
-  }, []);
+  }, [writeRoom]);
 
   useLayoutEffect(() => {
     measure();
@@ -129,24 +148,19 @@ export function MarkdownTable(props: { children?: ReactNode }) {
     if (table) observer.observe(table);
     const port = frame.closest<HTMLElement>(".chat-scroll");
     if (port) observer.observe(port);
-    const column = frame.closest<HTMLElement>(".messages-inner");
-    if (column) observer.observe(column);
     return () => observer.disconnect();
   }, [measure]);
 
   const toggle = useCallback(() => {
     expandedRef.current = !expandedRef.current;
+    writeRoom();
     setExpanded(expandedRef.current);
-  }, []);
+  }, [writeRoom]);
 
   return (
     <div
+      ref={wrapperRef}
       className={"md-table" + (expanded ? " is-expanded" : "")}
-      style={
-        expanded
-          ? ({ "--md-table-room": `${room}px` } as CSSProperties)
-          : undefined
-      }
     >
       {offered ? (
         <div className="md-table-head">
