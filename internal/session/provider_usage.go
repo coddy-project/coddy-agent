@@ -651,10 +651,12 @@ func (m *Manager) usageRecordFailureLocked(e *providerUsageEntry, name, provider
 // enough to retry for a row whose key is produced by a command: the
 // fingerprint cannot see the command's output change, so time does.
 func (m *Manager) usageRejectionExpiredLocked(prov *config.ProviderConfig, e *providerUsageEntry, now time.Time) bool {
-	// The command is the credential in use only when the row takes a key at
-	// all and no literal key outranks it (EffectiveAPIKey: api_key, then the
-	// command, then the env var).
-	if !prov.TakesAPIKey() || strings.TrimSpace(prov.APIKeyCommand) == "" || strings.TrimSpace(prov.APIKey) != "" {
+	// Pi's login lives outside Coddy, so the fingerprint cannot see it change.
+	// The same timer covers an api_key_command whose output the fingerprint
+	// also cannot see. A literal api_key outranks that command.
+	pi := llm.PiACPUsageSource(*prov)
+	commandKey := prov.TakesAPIKey() && strings.TrimSpace(prov.APIKeyCommand) != "" && strings.TrimSpace(prov.APIKey) == ""
+	if !pi && !commandKey {
 		return false
 	}
 	return !e.unauthorizedAt.IsZero() && now.Sub(e.unauthorizedAt) >= providerUsageCommandRetry
@@ -848,11 +850,12 @@ func (m *Manager) publishProviderUsageOnReady(sessionID string, st *State) {
 	m.usage.mu.Lock()
 	e := m.usageEntryLocked(prov.Name, fingerprint)
 	now := m.usageNow()
+	unauthorizedSticky := e.unauthorized && !m.usageRejectionExpiredLocked(prov, e, now)
 	var deliverNow *acp.ProviderUsageUpdate
 	switch {
 	case e.inflight != nil:
 		e.waiters = appendSession(e.waiters, sessionID)
-	case e.update != nil && (e.unauthorized || e.unsupported || now.Sub(e.fetchedAt) < providerUsageTTL ||
+	case e.update != nil && (unauthorizedSticky || e.unsupported || now.Sub(e.fetchedAt) < providerUsageTTL ||
 		(!e.backoffUntil.IsZero() && now.Before(e.backoffUntil))):
 		u := m.usageDeliverableLocked(e, now)
 		deliverNow = &u

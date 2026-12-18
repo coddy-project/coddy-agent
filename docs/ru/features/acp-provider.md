@@ -30,14 +30,6 @@ Coddy сообщает каждому агенту о поддержке пар�
 | Coddy | `coddy`, `[acp]` | собственный `config.yaml` (задайте ему отдельный `CODDY_HOME` в `env`) | `plan` / `ask` |
 | Pi | `pi-acp` | собственный вход Google AI Ultra в Pi | оставьте `modes` пустыми |
 
-## Pi и Google AI Ultra
-
-Строка с командой `pi-acp` (считается и путь вроде `/usr/local/bin/pi-acp`, и `pi-acp.exe`) показывает месячный остаток Google AI Ultra в панели лимитов: футер консоли, `/usage`, веб-интерфейс и `GET /coddy/providers/{name}/usage`. Coddy запускает `pi auth print-bearer-token --provider google-ai-ultra` и читает `remainingPercentage` и `resetTime` по адресу `https://generativelanguage.googleapis.com/v1alpha:getUsagePerUserQuota`. Bearer нужен только для этого GET. В лог и в снимок расхода он не попадает, а запросы модели идут в неизменённый `pi-acp`. В Google Coddy не входит.
-
-`pi` берётся из `PI_ACP_PI_COMMAND`, если эта переменная задана в строке. Иначе, когда команда задана путём, это программа `pi` рядом с `pi-acp`. Иначе это `pi` из `PATH`. Вход выполняется в Pi командой `/login google-ai-ultra`.
-
-Панель показывает одно окно, `month`. Процент использования - это 100 минус `remainingPercentage`. Значения `usedPercentage` по моделям - доли того же пула, отдельные потолки они не задают, поэтому не показываются. Если `remainingPercentage` нет, чтение не удалось. Другие команды ACP не читаются. `usage_limits_panel: false` в строке прекращает чтение. Переключатель в Настройках для типа `acp` скрыт: его показывает тип провайдера, а этот источник - только команда `pi-acp`.
-
 Другой Coddy в роли агента читает собственный `config.yaml` и предлагает модели, которые в нём перечислены. Скриншоты на этой странице сняты с такой строкой.
 
 ```yaml
@@ -68,6 +60,16 @@ models:
 - `idle_timeout_ms` - сколько агент живёт после последнего вызова; 0 - шестьдесят минут.
 
 Ключ `proxy` строки провайдера передаётся агенту через окружение. `inherit` (по умолчанию) оставляет переменные прокси из окружения Coddy как есть, включая `ALL_PROXY`. `none` убирает их. URL прокси задаёт `HTTPS_PROXY` и `HTTP_PROXY`, записывает в `NO_PROXY` loopback-адреса и убирает `ALL_PROXY`, чтобы собственный локальный трафик агента шёл напрямую. Учитывает ли их агент, решает сам агент. `timeout_ms`, если он больше нуля, ограничивает время каждого промпта. `api_base`, `api_key` и `api_key_command` не читаются.
+
+## Pi и Google AI Ultra
+
+Строка с командой `pi-acp` (считается и путь вроде `/usr/local/bin/pi-acp`, и `pi-acp.exe`) показывает месячный лимит Google AI Ultra в панели лимитов: футер консоли, `/usage`, веб-интерфейс и `GET /coddy/providers/{name}/usage`. Coddy запускает `pi auth print-bearer-token --provider google-ai-ultra` и читает `remainingPercentage` и `resetTime` по адресу `https://generativelanguage.googleapis.com/v1alpha:getUsagePerUserQuota`. Bearer нужен только для этого GET. В лог и в снимок расхода он не попадает, а запросы модели идут в неизменённый `pi-acp`. В Google Coddy не входит.
+
+`pi` берётся из `PI_ACP_PI_COMMAND`, если эта переменная задана в строке. Иначе, когда команда задана путём, это программа `pi` рядом с `pi-acp`. Иначе это `pi` из `PATH`. Вход выполняется в Pi командой `/login google-ai-ultra`.
+
+Панель показывает одно окно, `month`. Процент использования - это 100 минус `remainingPercentage`. Значения `usedPercentage` по моделям - доли того же пула, отдельные потолки они не задают, поэтому не показываются. Если `remainingPercentage` нет, чтение не удалось. Другие команды ACP не читаются. `usage_limits_panel: false` в строке прекращает чтение. Переключатель в Настройках для типа `acp` скрыт: его показывает тип провайдера, а этот источник - только команда `pi-acp`.
+
+`proxy` и `acp.env` строки применяются к этой команде `pi` и к GET квоты. `~` в начале этих значений - домашняя папка.
 
 ## Сессия на агенте
 
@@ -208,4 +210,4 @@ Cursor работает как локальный агент со своими �
 - `exited` со stderr агента - агент остановился. Следующий вызов запустит его снова; запустите команду вручную, чтобы увидеть причину;
 - `Session is not active` от ZCode - две сессии одновременно обратились к одному процессу ZCode; задайте `process: per_session`.
 
-<!-- docsgen:source sha256=03c91ac5333348ec -->
+<!-- docsgen:source sha256=c59c3931ab4afb2c -->

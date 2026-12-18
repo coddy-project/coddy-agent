@@ -7,6 +7,8 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -49,6 +51,19 @@ func TestPiACPUsageFingerprintIgnoresTheBearer(t *testing.T) {
 	if PiACPUsageFingerprint(row) == PiACPUsageFingerprint(moved) {
 		t.Fatal("PI_ACP_PI_COMMAND is part of the fingerprint")
 	}
+	proxied := row
+	proxied.Proxy = "none"
+	if PiACPUsageFingerprint(row) == PiACPUsageFingerprint(proxied) {
+		t.Fatal("proxy is part of the fingerprint")
+	}
+	profile := row
+	profile.ACP = &config.ACPProviderConfig{Command: "/opt/pi-acp", Env: map[string]string{
+		"PI_ACP_PI_COMMAND":   "/opt/pi",
+		"PI_CODING_AGENT_DIR": "/other-profile",
+	}}
+	if PiACPUsageFingerprint(row) == PiACPUsageFingerprint(profile) {
+		t.Fatal("acp.env is part of the fingerprint")
+	}
 }
 
 func TestParseGoogleAIUltraUsage(t *testing.T) {
@@ -78,7 +93,7 @@ func TestFetchGoogleAIUltraUsageDoesNotLeakTheBearer(t *testing.T) {
 		_, _ = w.Write([]byte(`{"error":"` + token + `"}`))
 	}))
 	defer unauthorized.Close()
-	_, err := fetchGoogleAIUltraUsage(context.Background(), unauthorized.URL, token)
+	_, err := fetchGoogleAIUltraUsage(context.Background(), unauthorized.URL, token, "none")
 	if err == nil || !strings.Contains(err.Error(), ProviderUsageUnauthorized) || strings.Contains(err.Error(), token) {
 		t.Fatalf("unauthorized error leaked or lost its kind: %v", err)
 	}
@@ -93,7 +108,7 @@ func TestFetchGoogleAIUltraUsageDoesNotLeakTheBearer(t *testing.T) {
 		http.Redirect(w, r, next.URL, http.StatusFound)
 	}))
 	defer redirect.Close()
-	_, err = fetchGoogleAIUltraUsage(context.Background(), redirect.URL, token)
+	_, err = fetchGoogleAIUltraUsage(context.Background(), redirect.URL, token, "none")
 	var usageErr *ProviderUsageError
 	if !errors.As(err, &usageErr) || usageErr.Status != http.StatusFound || usageErr.Kind != ProviderUsageUnavailable {
 		t.Fatalf("redirect: %v", err)
@@ -107,30 +122,31 @@ func TestFetchGoogleAIUltraUsageDoesNotLeakTheBearer(t *testing.T) {
 }
 
 func TestReadPiUltraBearerDropsCommandOutput(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "pi")
-	script := "#!/bin/sh\nprintf '%s\\n' 'ya29.from-stdout'\nexit 1\n"
-	if err := os.WriteFile(path, []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	_, err := readPiUltraBearer(context.Background(), path)
+	failed := writePiStub(t, "ya29.from-stdout", 1)
+	_, err := readPiUltraBearer(context.Background(), failed, nil)
 	if err == nil || strings.Contains(err.Error(), "ya29.from-stdout") || !strings.Contains(err.Error(), ProviderUsageUnauthorized) {
 		t.Fatalf("failed pi auth: %v", err)
 	}
 
-	if err := os.WriteFile(path, []byte("#!/bin/sh\nprintf '%s\\n' 'ya29.ready-bearer'\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	token, err := readPiUltraBearer(context.Background(), path)
+	ready := writePiStub(t, "ya29.ready-bearer", 0)
+	token, err := readPiUltraBearer(context.Background(), ready, nil)
 	if err != nil || token != "ya29.ready-bearer" {
 		t.Fatalf("token=%q err=%v", token, err)
 	}
 }
 
+func TestReadPiUltraBearerStartFailureIsUnavailable(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "missing-pi")
+	_, err := readPiUltraBearer(context.Background(), missing, nil)
+	if err == nil || !strings.Contains(err.Error(), ProviderUsageUnavailable) || strings.Contains(err.Error(), "missing-pi") {
+		t.Fatalf("start failure: %v", err)
+	}
+}
+
 func TestPiBinaryPrefersTheRowCommand(t *testing.T) {
 	dir := t.TempDir()
-	sibling := filepath.Join(dir, "pi")
-	if err := os.WriteFile(sibling, []byte("#!/bin/sh\n"), 0o755); err != nil {
+	sibling := filepath.Join(dir, piSiblingNames()[0])
+	if err := os.WriteFile(sibling, []byte("pi"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	row := config.ProviderConfig{Type: "acp", ACP: &config.ACPProviderConfig{Command: filepath.Join(dir, "pi-acp")}}
@@ -138,9 +154,67 @@ func TestPiBinaryPrefersTheRowCommand(t *testing.T) {
 	if err != nil || got != sibling {
 		t.Fatalf("sibling pi: got %q err %v", got, err)
 	}
-	row.ACP.Env = map[string]string{piACPPiCommandEnv: "/configured/pi"}
+	row.ACP.Env = map[string]string{piACPPiCommandEnv: "~/configured/pi"}
 	got, err = piBinary(row)
-	if err != nil || got != "/configured/pi" {
+	if err != nil || got != expandLeadingHome("~/configured/pi") {
 		t.Fatalf("env pi: got %q err %v", got, err)
 	}
+}
+
+func TestFetchGoogleAIUltraUsageUsesTheRowProxy(t *testing.T) {
+	const token = "ya29.secret-bearer"
+	var gotAuth string
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotAuth = r.Header.Get("Authorization")
+		if r.Host != "quota.invalid" && r.URL.Host != "quota.invalid" {
+			t.Errorf("proxy saw host %q url %q", r.Host, r.URL.String())
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"remainingPercentage":12.5,"resetTime":"2027-01-01T08:00:00Z"}`))
+	}))
+	defer proxy.Close()
+	got, err := fetchGoogleAIUltraUsage(context.Background(), "http://quota.invalid/quota", token, proxy.URL)
+	if err != nil || got == nil || got.RemainingPercent != 12.5 {
+		t.Fatalf("proxy read: %+v err=%v", got, err)
+	}
+	if gotAuth != "Bearer "+token {
+		t.Fatalf("proxy authorization = %q", gotAuth)
+	}
+}
+
+func TestGoogleAIUltraUsageRejectsABadProxyBeforeReadingTheBearer(t *testing.T) {
+	called := false
+	restore := SetPiUltraUsageTestHooks(func(context.Context, string) (string, error) {
+		called = true
+		return "ya29.secret-bearer", nil
+	}, "http://127.0.0.1:0")
+	defer restore()
+	_, err := GoogleAIUltraUsageForProvider(context.Background(), config.ProviderConfig{
+		Type: "acp", Proxy: "://bad",
+		ACP: &config.ACPProviderConfig{Command: "pi-acp"},
+	})
+	if err == nil || !strings.Contains(err.Error(), ProviderUsageUnavailable) || strings.Contains(err.Error(), "://bad") || called {
+		t.Fatalf("bad proxy err=%v called=%v", err, called)
+	}
+}
+
+func writePiStub(t *testing.T, token string, exitCode int) string {
+	t.Helper()
+	dir := t.TempDir()
+	var name, body string
+	if runtime.GOOS == "windows" {
+		name = "pi.cmd"
+		body = "@echo off\r\necho " + token + "\r\n"
+		if exitCode != 0 {
+			body += "exit /b " + strconv.Itoa(exitCode) + "\r\n"
+		}
+	} else {
+		name = "pi"
+		body = "#!/bin/sh\nprintf '%s\\n' '" + token + "'\nexit " + strconv.Itoa(exitCode) + "\n"
+	}
+	path := filepath.Join(dir, name)
+	if err := os.WriteFile(path, []byte(body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return path
 }

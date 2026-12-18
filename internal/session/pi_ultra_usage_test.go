@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/EvilFreelancer/coddy-agent/internal/config"
 	"github.com/EvilFreelancer/coddy-agent/internal/llm"
@@ -28,13 +29,15 @@ func TestProviderUsagePiACPShowsTheMonthlyWindow(t *testing.T) {
 
 	m := newUsageManagerWith(t, newUsageStand(t), &usageCapture{}, nil, func(cfg *config.Config) {
 		cfg.Providers = append(cfg.Providers, config.ProviderConfig{
-			Name: "pi", Type: "acp",
+			Name: "pi", Type: "acp", Proxy: "none",
 			ACP: &config.ACPProviderConfig{
 				Command: "/opt/pi/pi-acp",
 				Env:     map[string]string{"PI_ACP_PI_COMMAND": "/opt/pi/pi"},
 			},
 		})
 	})
+	clock := newFakeUsageClock()
+	m.SetProviderUsageClock(clock.Now, clock.After)
 	u, err := m.ProviderUsage(context.Background(), "pi", false)
 	if err != nil {
 		t.Fatal(err)
@@ -49,8 +52,10 @@ func TestProviderUsagePiACPShowsTheMonthlyWindow(t *testing.T) {
 	if len(u.Windows) != 1 || u.Windows[0].ID != "month" || u.Windows[0].Label != "month" || u.Windows[0].UsedPercent != 100 || !u.Windows[0].Exhausted {
 		t.Fatalf("window = %+v", u.Windows)
 	}
-	if u.Windows[0].ResetsAt != "2027-01-01T08:00:00Z" || u.Windows[0].ResetInSec <= 0 {
-		t.Fatalf("reset = %+v", u.Windows[0])
+	resetAt := time.Date(2027, 1, 1, 8, 0, 0, 0, time.UTC)
+	wantReset := int(resetAt.Sub(clock.Now()).Seconds())
+	if u.Windows[0].ResetsAt != "2027-01-01T08:00:00Z" || u.Windows[0].ResetInSec != wantReset {
+		t.Fatalf("reset = %+v want %d", u.Windows[0], wantReset)
 	}
 }
 
@@ -94,4 +99,50 @@ func TestProviderUsagePiPanelOffIsNotRead(t *testing.T) {
 	if err != nil || u == nil || !u.Unsupported || !u.Disabled || called {
 		t.Fatalf("panel off err=%v update=%+v called=%v", err, u, called)
 	}
+}
+
+func TestProviderUsagePiUnauthorizedRetriesAfterTheCommandDelay(t *testing.T) {
+	calls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"remainingPercentage":0,"resetTime":"2027-01-01T08:00:00Z"}`))
+	}))
+	defer srv.Close()
+	restore := llm.SetPiUltraUsageTestHooks(func(context.Context, string) (string, error) {
+		calls++
+		if calls == 1 {
+			return "", &llm.ProviderUsageError{Kind: llm.ProviderUsageUnauthorized, Detail: "pi google-ai-ultra login is not ready"}
+		}
+		return "ya29.session-bearer", nil
+	}, srv.URL)
+	defer restore()
+	m := newUsageManagerWith(t, newUsageStand(t), &usageCapture{}, nil, func(cfg *config.Config) {
+		cfg.Providers = append(cfg.Providers, config.ProviderConfig{
+			Name: "pi", Type: "acp", Proxy: "none",
+			ACP: &config.ACPProviderConfig{Command: "pi-acp"},
+		})
+	})
+	clock := newFakeUsageClock()
+	m.SetProviderUsageClock(clock.Now, clock.After)
+	first, err := m.ProviderUsage(context.Background(), "pi", false)
+	if err != nil || first.Error != ProviderUsageErrorUnauthorized || calls != 1 {
+		t.Fatalf("first err=%v update=%+v calls=%d", err, first, calls)
+	}
+	second, err := m.ProviderUsage(context.Background(), "pi", false)
+	if err != nil || second.Error != ProviderUsageErrorUnauthorized || calls != 1 {
+		t.Fatalf("sticky err=%v update=%+v calls=%d", err, second, calls)
+	}
+	clock.advance(providerUsageCommandRetry)
+	third, err := m.ProviderUsage(context.Background(), "pi", false)
+	if err != nil || third.Error != "" || calls != 2 || len(third.Windows) != 1 || third.Windows[0].UsedPercent != 100 {
+		t.Fatalf("retry err=%v update=%+v calls=%d", err, third, calls)
+	}
+	if strings.Contains(string(mustJSON(third)), "ya29.session-bearer") {
+		t.Fatal("snapshot contains the bearer")
+	}
+}
+
+func mustJSON(v any) []byte {
+	raw, _ := json.Marshal(v)
+	return raw
 }
