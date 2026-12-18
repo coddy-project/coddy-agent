@@ -12,6 +12,8 @@ const paths = {
   file: "M5 2h9l5 5v15H5z M13 2v6h6M9 13h6m-6 4h6",
   refresh: "M20 10a8 8 0 1 0-1 7M20 4v6h-6",
   close: "M6 6l12 12M6 18 18 6",
+  settings:
+    "M4 6h5m4 0h7M4 12h10m4 0h2M4 18h3m4 0h9M9 4v4h4V4zM14 10v4h4v-4zM7 16v4h4v-4z",
   history: "M3 12a9 9 0 1 0 2-6L3 8M3 3v5h5m4-1v6l4 2",
 };
 export function SlotGlyph({ name }: { name: SlotIcon }) {

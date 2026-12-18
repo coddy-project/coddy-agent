@@ -23,6 +23,13 @@ export async function activate(coddy) {
     preview,
     project,
     tabs;
+  let navigation;
+  function hideNavigation() {
+    return coddy.ui.configureNavigation({
+      hideRail: true,
+      hideDefaultTab: true,
+    });
+  }
   const closed = () => coddy.signal.aborted;
   const mode = () =>
     coddy.tabs.current()?.key === tabs.code.key ? "code" : "chat";
@@ -242,6 +249,22 @@ export async function activate(coddy) {
       ...button(t("Refresh", "Обновить"), "refresh", () => load(offset)),
       disabled: pending,
     });
+    items.push(
+      button(t("Settings", "Настройки"), "settings", "settings"),
+      button(
+        navigation
+          ? t("Show Coddy navigation", "Показать навигацию Coddy")
+          : t("Hide Coddy navigation", "Скрыть навигацию Coddy"),
+        "panel",
+        () => {
+          if (navigation) {
+            navigation.remove();
+            navigation = undefined;
+          } else navigation = hideNavigation();
+          redraw();
+        },
+      ),
+    );
     return items;
   }
   function details(ctx) {
@@ -345,6 +368,7 @@ export async function activate(coddy) {
     title: t("Details", "Сведения"),
     view: details,
   });
+  navigation = hideNavigation();
   coddy.i18n.onChange(redraw);
   coddy.events.on("turnEnded", () => load());
   coddy.events.on("focusChanged", ({ focused }) => {

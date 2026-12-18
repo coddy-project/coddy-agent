@@ -50,6 +50,7 @@ export const slotIcons = [
   "refresh",
   "close",
   "history",
+  "settings",
 ] as const;
 export type SlotIcon = (typeof slotIcons)[number];
 export type SlotItem =

@@ -7,6 +7,7 @@ export type {
 export type {
   WorkspaceTab,
   WorkspaceTabSpec,
+  NavigationOptions,
   WorkspaceTabHandle,
 } from "./workspaceTabs";
 export type { ExtensionAPI as Coddy } from "./runtime";

@@ -61,8 +61,68 @@ function setup(
   const tabs = registry.bind(entry, life.signal, () =>
     extensionSessions(life.signal, { request }),
   );
-  return { registry, life, host, tabs, request };
+  return { registry, life, host, tabs, request, entry };
 }
+
+test("navigation changes are scoped to a live API 4 extension with ui.alter", () => {
+  const { registry, entry, life } = setup(4, ["ui.alter"]);
+  const configure = (owner = entry) =>
+    registry.configureNavigation(owner, life.signal, { hideRail: true });
+  expect(() => configure({ ...entry, api: 3 })).toThrow(/API 4/);
+  expect(() => configure({ ...entry, permissions: [] })).toThrow(/ui.alter/);
+  expect(() =>
+    registry.configureNavigation(entry, life.signal, {
+      hideRail: "yes" as never,
+    }),
+  ).toThrow(/Invalid/);
+  const old = configure();
+  const replacement = configure();
+  old.remove();
+  expect(registry.snapshot().hideRail).toBe(true);
+  configure({ ...entry, id: "another" });
+  replacement.remove();
+  expect(registry.snapshot().hideRail).toBe(true);
+  life.abort();
+  expect(registry.snapshot().hideRail).toBe(false);
+  expect(configure).toThrow(/disposed/);
+});
+
+test("only an owner's own tabs replace the product tab on a fresh home", () => {
+  const { registry, entry, tabs, life, host } = setup(4, [
+    "ui.alter",
+    "ui.page",
+    "workspace.switch",
+    "sessions.read",
+  ]);
+  const foreign = registry.configureNavigation(
+    { ...entry, id: "another" },
+    life.signal,
+    { hideDefaultTab: true },
+  );
+  const first = tabs.register(code);
+  const second = tabs.register(cowork);
+  expect(registry.snapshot().homeTab).toBeNull();
+  const handle = registry.configureNavigation(entry, life.signal, {
+    hideDefaultTab: true,
+  });
+  expect(registry.snapshot().hideRail).toBe(false);
+  expect(registry.snapshot().homeTab?.key).toBe(first.key);
+  registry.observe("native", "", "/project");
+  expect(tabs.current()).toBeNull();
+  registry.observe("", "", "/project");
+  expect(tabs.current()).toBeNull();
+  registry.observe("", "", "", true);
+  expect(tabs.current()?.key).toBe(first.key);
+  expect(host.open).not.toHaveBeenCalled();
+  registry.observe("other", second.key, "/project");
+  expect(tabs.current()?.key).toBe(second.key);
+  first.remove();
+  expect(registry.snapshot().homeTab?.key).toBe(second.key);
+  second.remove();
+  expect(registry.snapshot().homeTab).toBeNull();
+  handle.remove();
+  foreign.remove();
+});
 
 test("workspace tabs remember the last selected chat and isolate sessions in the same folder", async () => {
   const { registry, life, host, tabs, request } = setup();

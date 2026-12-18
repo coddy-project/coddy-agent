@@ -36,11 +36,29 @@ type Host = {
   open: (id: string) => void;
 };
 type Row = { tab: WorkspaceTab; handle: WorkspaceTabHandle; last?: string };
-type Snapshot = { tabs: readonly WorkspaceTab[]; current: WorkspaceTab | null };
-export const noTabs: Snapshot = { tabs: [], current: null };
+export type NavigationOptions = Readonly<{
+  hideRail?: boolean;
+  hideDefaultTab?: boolean;
+}>;
+type Snapshot = {
+  tabs: readonly WorkspaceTab[];
+  current: WorkspaceTab | null;
+  hideRail: boolean;
+  homeTab: WorkspaceTab | null;
+};
+export const noTabs: Snapshot = {
+  tabs: [],
+  current: null,
+  hideRail: false,
+  homeTab: null,
+};
 
 export class WorkspaceTabs {
   private rows = new Map<string, Row>();
+  private navigation = new Map<
+    string,
+    NavigationOptions & { detach(): void }
+  >();
   private state: Snapshot = noTabs;
   private host?: Host | undefined;
   private listeners = new Set<() => void>();
@@ -61,18 +79,70 @@ export class WorkspaceTabs {
       if (this.host === host) this.host = undefined;
     };
   }
+  configureNavigation(
+    entry: ExtensionEntry,
+    signal: AbortSignal,
+    options: NavigationOptions,
+  ) {
+    if (entry.api !== 4 || !entry.permissions?.includes("ui.alter"))
+      throw new Error("Navigation requires API 4 and ui.alter");
+    if (signal.aborted) throw new Error("Extension disposed");
+    if (
+      !options ||
+      typeof options !== "object" ||
+      Array.isArray(options) ||
+      Object.entries(options).some(
+        ([key, value]) =>
+          (key !== "hideRail" && key !== "hideDefaultTab") ||
+          typeof value !== "boolean",
+      )
+    )
+      throw new Error("Invalid navigation options");
+    const request = {
+      ...options,
+      detach: () => signal.removeEventListener("abort", remove),
+    };
+    this.navigation.get(entry.id)?.detach();
+    this.navigation.set(entry.id, request);
+    const remove = () => {
+      request.detach();
+      if (this.navigation.get(entry.id) !== request) return;
+      this.navigation.delete(entry.id);
+      this.publish(this.state.current);
+    };
+    signal.addEventListener("abort", remove, { once: true });
+    this.publish(this.state.current);
+    return { remove };
+  }
   private publish(current: WorkspaceTab | null) {
+    const tabs = Object.freeze(
+      Array.from(this.rows.values(), (row) => row.tab),
+    );
     this.state = {
       current,
-      tabs: Object.freeze(Array.from(this.rows.values(), (row) => row.tab)),
+      tabs,
+      hideRail: Array.from(this.navigation.values()).some((n) => n.hideRail),
+      // A replacement must belong to the extension hiding the product tab.
+      homeTab:
+        tabs.find((tab) => this.navigation.get(tab.owner)?.hideDefaultTab) ??
+        null,
     };
     for (const fn of this.listeners) fn();
   }
   // A deep link, a history pick and a browser back action all restore the
   // server's tab. Ignore snapshots that belong to an earlier navigation.
-  observe(sid: string, key: string, path: string) {
+  observe(sid: string, key: string, path: string, freshHome = false) {
     this.viewed = sid || key ? { sid, key, path } : undefined;
     if (!sid && !key) {
+      const { homeTab } = this.state;
+      if (
+        freshHome &&
+        !this.state.current &&
+        homeTab &&
+        (!boundWorkspace() || boundWorkspace() === homeTab.workspace)
+      ) {
+        this.publish(homeTab);
+      }
       const current = this.rows.get(this.state.current?.key ?? "");
       if (current) current.last = "";
       else this.defaultSession = "";

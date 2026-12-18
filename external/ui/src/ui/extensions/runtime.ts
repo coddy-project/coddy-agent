@@ -106,7 +106,7 @@ import {
   type NamespaceAPI,
   type APIMethod,
 } from "./namespaces";
-import { WorkspaceTabs } from "./workspaceTabs";
+import { WorkspaceTabs, type NavigationOptions } from "./workspaceTabs";
 import { submissionAPI } from "./submission";
 import { extensionWorkspace } from "./workspace";
 export type ExtensionEntry = {
@@ -242,6 +242,7 @@ export type ExtensionAPI = {
   };
   ui: {
     slots: typeof slotNames;
+    configureNavigation: (options: NavigationOptions) => { remove(): void };
     registerSlot: (
       row: SlotContribution,
     ) => ContributionHandle<SlotContribution>;
@@ -960,6 +961,8 @@ export class ExtensionRuntime {
       },
       ui: {
         slots: slotNames,
+        configureNavigation: (options) =>
+          this.tabs.configureNavigation(entry, controller.signal, options),
         registerSlot: (row) => {
           if (entry.api < 4 || !entry.permissions?.includes("ui.page"))
             throw new Error("UI slots require API 4 and ui.page");

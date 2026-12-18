@@ -1784,6 +1784,8 @@ export function App() {
   // the place you are. Shared with the rail's environment menu and read
   // again on every config reload (env/configuredRemotes.ts).
   const configuredRemotes = useConfiguredRemotes();
+  // An extension can register its home tab after the initial workspace probe.
+  const homeTabWorkspace = sessionId ? undefined : activeTab?.workspace;
   // A folder picked from a History heading, waiting for the conversation on
   // screen to be gone before it is applied (see newChatWorkspace.ts). The value
   // is a ref and the trigger a counter, so the one effect that owns "the
@@ -2756,7 +2758,7 @@ export function App() {
     const wanted =
       newChatWorkspaceRef.current ??
       (activeDraft?.cwd ? { path: activeDraft.cwd } : null);
-    const locked = boundWorkspace() ?? activeTab?.workspace;
+    const locked = boundWorkspace() ?? homeTabWorkspace;
     if (!sessionId && locked) {
       newChatWorkspaceRef.current = null;
       desktopWorkspaceHandoffAvailableRef.current = false;
@@ -2796,6 +2798,7 @@ export function App() {
     refreshWorkspaceContext,
     refreshHomeWorkspace,
     newChatWorkspaceEpoch,
+    homeTabWorkspace,
     activeDraftId,
     setPendingWorkspace,
     desktopWorkspaceHandoff,
@@ -9221,6 +9224,7 @@ export function App() {
         "",
         activeDraft?.workspaceTab ?? "",
         activeDraft?.cwd ?? "",
+        !activeDraftId && !newChatWorkspaceRef.current,
       );
     else if (workspaceSnapshot?.sid === sessionId)
       tabs?.observe(
@@ -9228,7 +9232,14 @@ export function App() {
         workspaceSnapshot.ctx.workspaceTab ?? "",
         workspaceSnapshot.ctx.path,
       );
-  }, [tabs, sessionId, workspaceSnapshot, activeDraft]);
+  }, [
+    tabs,
+    sessionId,
+    workspaceSnapshot,
+    activeDraft,
+    activeDraftId,
+    tabState.homeTab,
+  ]);
   const [extensionPicker, setExtensionPicker] = useState<{
     path: string;
     finish: (value: string | null) => void;
@@ -9286,6 +9297,7 @@ export function App() {
       className={[
         "shell",
         viewportXL && railLabelsWide ? "shell-rail-wide" : "",
+        tabState.hideRail && !atSwarmRoot ? "shell-hide-rail" : "",
       ]
         .filter(Boolean)
         .join(" ")}
@@ -9700,7 +9712,10 @@ export function App() {
             workspaceTabs={
               tabs && tabState.tabs.length > 0 ? (
                 <div className="ext-workspace-tabs">
-                  {[null, ...tabState.tabs].map((tab) => (
+                  {(tabState.homeTab
+                    ? tabState.tabs
+                    : [null, ...tabState.tabs]
+                  ).map((tab) => (
                     <button
                       type="button"
                       key={tab?.key ?? ""}

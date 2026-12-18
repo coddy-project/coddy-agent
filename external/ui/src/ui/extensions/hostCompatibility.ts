@@ -19,6 +19,7 @@ export function unsupportedAPIFromError(message: string) {
 export const EXTENSION_FEATURES = Object.freeze([
   "api.namespaces.v1",
   "ui.slots.v1",
+  "ui.navigation.v1",
   "workspace.api",
   "composer.submit",
   "ide.editor",

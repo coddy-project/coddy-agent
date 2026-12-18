@@ -1083,7 +1083,7 @@ coddy.onboarding.registerField({
 
 ### Project Desk
 
-Install [Project Desk](../../examples/extensions/project-desk/main.js) from `optional/project-desk.zip` on its own. Search by folder or chat title on the current page. Each page holds up to 80 conversations. The list also includes pinned chats and recent folders. Select **Code** or **Chat** and use **+** beside a folder to start a conversation there. Code inherits the host's tools. Chat offers the model no tools. The product tab stays available.
+Install [Project Desk](../../examples/extensions/project-desk/main.js) from `optional/project-desk.zip` on its own. Search by folder or chat title on the current page. Each page holds up to 80 conversations. The list also includes pinned chats and recent folders. Select **Code** or **Chat** and use **+** beside a folder to start a conversation there. Code inherits the host's tools. Chat offers the model no tools. On a fresh start, **Code** is selected. The project list replaces the desktop rail. At the end of Projects, **Settings** opens the host settings and **Show Coddy navigation** brings back the rail and product tab.
 
 The center keeps Coddy's chat and composer. Use **Hide details** or **Show details** on the left to toggle the right panel. Expand **Session info**, check background tasks or preview one of the first 100 changed files. **Review changes** opens the full list. On narrow screens, expand either panel above the chat.
 
@@ -1112,6 +1112,20 @@ await cowork.activate()
 const chats = await cowork.listSessions({ limit: 20 })
 if (chats.length) await cowork.openSession(chats[0].id)
 ```
+
+With API 4, `ui.alter` and the `ui.navigation.v1` feature, an extension can hide either part of the native navigation. Both flags default to `false`.
+
+```js
+const navigation = coddy.ui.configureNavigation({
+  hideRail: true,
+  hideDefaultTab: true
+})
+function restoreNavigation() {
+  navigation.remove()
+}
+```
+
+`hideRail` hides the desktop side rail. The top bar on narrow screens and the swarm relay's navigation stay available. `hideDefaultTab` hides the product tab while the extension has at least one registered tab. The first matching tab in registration order becomes the default on a fresh start. Existing sessions and drafts retain their bindings. Each call replaces that extension's preferences. Removing the handle or unloading the extension releases only its own preferences. Other extensions can still request the same changes.
 
 The [Code and Cowork example](../../examples/extensions/workspace-tabs/main.js) starts with the current folder and another recent folder if available. Pick a folder for either tab in the Extensions menu. The example saves those choices in `extension_values.workspace-tabs`. A distribution can set `code` and `cowork` there in advance.
 
