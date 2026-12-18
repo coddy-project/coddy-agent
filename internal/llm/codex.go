@@ -238,25 +238,44 @@ func (p *codexProvider) Complete(ctx context.Context, messages []Message, tools 
 }
 
 func (p *codexProvider) Stream(ctx context.Context, messages []Message, tools []ToolDefinition, onChunk func(StreamChunk)) (*Response, error) {
+	if a := responsesAuxiliaryFrom(ctx); a != nil && !matchesResponsesProjectionRoute(p, a.proof) {
+		return nil, ErrResponsesAuxiliaryIncompatible
+	}
 	client, scope, err := p.apiClient(ctx)
 	if err != nil {
 		return nil, err
 	}
+	call, _ := ctx.Value(codexDiagnosticKey{}).(*CodexCacheCall)
+	ctx, diagnostic := call.withReplayAttempt(ctx)
 	params, replay := p.buildRequest(ctx, messages, tools, scope)
+	if err := replay.beforeDispatch(ctx); err != nil {
+		call.logReplayPreparation(ctx, diagnostic, err)
+		return nil, err
+	}
 	if replay.opaqueInput {
 		ctx = context.WithValue(ctx, responsesOpaqueRequest{}, true)
 	}
-	if _, ok := ctx.Value(codexDiagnosticKey{}).(*CodexCacheCall); ok {
+	if call != nil {
 		replay.terminal = func(raw string) { logCodexInputTransformations(ctx, raw) }
+	}
+	var sendsBefore int
+	if diagnostic != nil {
+		sendsBefore = call.sends
+		if replay.enabled {
+			replay.captureOmitted = func(reason string) { call.logReplayCaptureOmission(ctx, reason) }
+		}
 	}
 	// The request is the one ResponseService.NewStreaming sends; only the
 	// frames are read by codexEventDecoder instead of the SDK decoder.
 	var raw *http.Response
 	reqErr := client.Post(withSDKPreparation(ctx), "responses", params, &raw, option.WithJSONSet("stream", true))
+	if diagnostic != nil && call.sends == sendsBefore {
+		call.logReplayPreparation(ctx, diagnostic, reqErr)
+	}
 	stream := ssestream.NewStream[responses.ResponseStreamEventUnion](newCodexEventDecoder(raw), reqErr)
 	defer func() { _ = stream.Close() }()
 
-	response, streamErr := consumeResponsesStream(stream, onChunk, "codex", func(items []json.RawMessage) string {
+	response, streamErr := consumeResponsesStream(ctx, stream, onChunk, "codex", func(items []json.RawMessage) string {
 		return p.encodeReasoningItems(items, scope)
 	}, replay)
 	if replay.opaqueInput || p.capabilities.losslessReplay || p.capabilities.dynamicInstructions {
@@ -291,17 +310,28 @@ func (p *codexProvider) encodeReasoningItems(items []json.RawMessage, scope stri
 // decodeReasoningItems unpacks reasoning items stored on an assistant message.
 // Signatures from other providers, or from another model, yield nothing.
 func (p *codexProvider) decodeReasoningItems(signature, scope string) []json.RawMessage {
+	items, _ := p.decodeReasoningCarrier(signature, scope)
+	return items
+}
+
+func (p *codexProvider) decodeReasoningCarrier(signature, scope string) ([]json.RawMessage, replayRejection) {
 	if strings.TrimSpace(signature) == "" {
-		return nil
+		return nil, ""
 	}
 	var carrier codexReasoningCarrier
 	if err := json.Unmarshal([]byte(signature), &carrier); err != nil || !carrier.Codex {
-		return nil
+		return nil, replayLegacyInvalid
 	}
-	if carrier.Model != p.model || scope == "" || carrier.Scope != scope {
-		return nil
+	if carrier.Model != p.model {
+		return nil, replayLegacyModel
 	}
-	return carrier.Items
+	if scope == "" || carrier.Scope != scope {
+		return nil, replayLegacyScope
+	}
+	if len(carrier.Items) == 0 {
+		return carrier.Items, replayLegacyInvalid
+	}
+	return carrier.Items, ""
 }
 
 // codexReasoningEffort maps a coddy reasoning level onto a level the Codex
@@ -386,6 +416,9 @@ func (p *codexProvider) buildRequest(ctx context.Context, messages []Message, to
 	// high/xhigh, so "minimal" (which coddy offers for every gpt-5 model) and
 	// the "off" pseudo level both become its lowest tier, "none".
 	opts := p.capabilities.options(scope)
+	if ctx.Value(responsesProjectionEstimateKey{}) == nil {
+		opts.replayDiagnostic = codexReplayAttemptFrom(ctx)
+	}
 	opts.leadingDeveloper = strings.TrimRight(p.baseURL, "/") == codexDefaultBaseURL
 	opts.configure = func(params *responses.ResponseNewParams) {
 		if p.serviceTier != nil {
@@ -396,8 +429,10 @@ func (p *codexProvider) buildRequest(ctx context.Context, messages []Message, to
 		}
 	}
 	return buildResponsesRequest(p.model, codexReasoningEffort(p.reasoningEffort), func(signature string) []json.RawMessage {
-		return p.decodeReasoningItems(signature, scope)
-	}, messages, tools, opts)
+		items, rejection := p.decodeReasoningCarrier(signature, scope)
+		opts.replayDiagnostic.reject(rejection)
+		return items
+	}, messages, tools, opts.withProjection(ctx, responsesProjectionRoute(p)))
 }
 
 // newCodexSessionID returns a random UUIDv4 string for the session_id header.

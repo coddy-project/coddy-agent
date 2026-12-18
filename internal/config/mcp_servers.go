@@ -1,5 +1,12 @@
 package config
 
+// MCPOAuthConfig identifies a public OAuth client and its requested scopes.
+type MCPOAuthConfig struct {
+	ClientID string `json:"clientId"`
+	Issuer   string `json:"issuer,omitempty"`
+	Scope    string `json:"scope,omitempty"`
+}
+
 // MCPServerConfig is one MCP server declaration as the runtime holds it: an
 // entry of <home>/mcp.json or the project's .coddy/mcp.json, or one an ACP
 // client sent. The yaml tags read the old mcp_servers key of config.yaml when
@@ -12,6 +19,7 @@ type MCPServerConfig struct {
 	Env     []EnvVarConfig     `yaml:"env"`
 	URL     string             `yaml:"url"`
 	Headers []HTTPHeaderConfig `yaml:"headers"`
+	OAuth   *MCPOAuthConfig    `json:"oauth,omitempty" yaml:"-"`
 	// Disabled skips connecting this server without removing its definition.
 	Disabled bool `yaml:"disabled"`
 	// DisabledTools hides individual tools of this server from the agent.

@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"net/textproto"
+	"strconv"
 	"strings"
 	"time"
 
@@ -25,6 +26,8 @@ func (s *Server) registerExtensionBackendRoutes() {
 		_ = json.NewEncoder(w).Encode(map[string]any{"items": extensions.ListModes(s.activeCfg().Paths.Home)})
 	})
 	s.mux.HandleFunc("/coddy/extensions/{id}/api/{path...}", s.extensionBackendAPI)
+	s.registerExtensionChannelWebhookRoute()
+	s.registerExtensionBlobPublicationRoute()
 	s.mux.HandleFunc("POST /coddy/extensions/{id}/tools/call", s.extensionToolCall)
 	s.mux.HandleFunc("POST /coddy/extensions/{id}/questions/ask", s.extensionQuestionAsk)
 	s.mux.HandleFunc("POST /coddy/extensions/{id}/questions/answer", s.extensionQuestionAnswer)
@@ -71,7 +74,7 @@ func extensionBackendEntry(home, id, digest string) (extensions.Entry, bool) {
 		return extensions.Entry{}, false
 	}
 	for _, entry := range entries {
-		if entry.ID == id && entry.Enabled && entry.API == 2 && entry.Backend.Type != "" && entry.SHA256 == digest {
+		if entry.ID == id && entry.Enabled && entry.HasBackend() && entry.SHA256 == digest {
 			return entry, true
 		}
 	}
@@ -89,6 +92,22 @@ func (s *Server) invokeExtensionBackend(ctx context.Context, entry extensions.En
 	return runtime.InvokeSession(callCtx, entry, operation, extensions.SessionContext{CWD: s.activeCfg().Paths.CWD}, payload, &extensions.LocalHost{Home: home, CWD: s.activeCfg().Paths.CWD})
 }
 
+var extensionRequestHeaderAllowlist = map[string]bool{
+	"Accept": true, "Accept-Language": true, "Content-Encoding": true, "Content-Length": true,
+	"Content-Type": true, "User-Agent": true, "X-Correlation-Id": true, "X-Request-Id": true,
+}
+
+func extensionRequestHeaders(headers http.Header) http.Header {
+	out := make(http.Header)
+	for name, values := range headers {
+		canonical := textproto.CanonicalMIMEHeaderKey(name)
+		if extensionRequestHeaderAllowlist[canonical] {
+			out[canonical] = append([]string(nil), values...)
+		}
+	}
+	return out
+}
+
 func (s *Server) extensionBackendAPI(w http.ResponseWriter, r *http.Request) {
 	digest := r.URL.Query().Get("sha256")
 	if digest == "" {
@@ -99,13 +118,20 @@ func (s *Server) extensionBackendAPI(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, errorJSON("extension backend is unavailable or its digest changed"), http.StatusConflict)
 		return
 	}
-	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 2<<20))
+	home := s.activeCfg().Paths.Home
+	body, err := readExtensionHTTPBodyForAPI(w, r, home, entry.ID, entry.API)
 	if err != nil {
-		http.Error(w, errorJSON("request body exceeds 2 MiB"), http.StatusRequestEntityTooLarge)
+		status := http.StatusBadGateway
+		if errors.Is(err, errExtensionAPIBodyTooLarge) {
+			status = http.StatusRequestEntityTooLarge
+		}
+		http.Error(w, errorJSON(err.Error()), status)
 		return
 	}
+	defer body.cleanup()
 	response, err := s.invokeExtensionBackend(r.Context(), entry, "http.request", map[string]any{
-		"method": r.Method, "path": r.PathValue("path"), "query": r.URL.RawQuery, "base64": base64.StdEncoding.EncodeToString(body),
+		"method": r.Method, "path": r.PathValue("path"), "query": r.URL.RawQuery,
+		"headers": extensionRequestHeaders(r.Header), "base64": body.base64, "body_handle": body.handle, "body_size": body.size,
 	})
 	if err != nil {
 		http.Error(w, errorJSON(err.Error()), http.StatusBadGateway)
@@ -116,19 +142,42 @@ func (s *Server) extensionBackendAPI(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, errorJSON("extension returned an invalid HTTP response"), http.StatusBadGateway)
 		return
 	}
-	if err := writeExtensionAPIResult(w, result); err != nil {
-		http.Error(w, errorJSON(err.Error()), http.StatusBadGateway)
+	var blob *extensions.Blob
+	if result.BodyHandle != "" {
+		blob, err = extensions.BlobStoreForHome(home).Lookup(entry.ID, result.BodyHandle)
+		if err != nil {
+			http.Error(w, errorJSON("extension returned an unknown body handle"), http.StatusBadGateway)
+			return
+		}
+		defer func() { _ = blob.Release() }()
+	}
+	if err := writeExtensionAPIResultBlob(w, result, blob); err != nil {
+		writeExtensionAPIResultError(w, err)
 		return
 	}
 }
 
 // extensionAPIResult is a v2 WASM backend's answer to http.request as it comes
 // off the wire; writeExtensionAPIResult maps it onto the Coddy origin.
+type extensionResponseStartedError struct{ err error }
+
+func (e *extensionResponseStartedError) Error() string { return e.err.Error() }
+func (e *extensionResponseStartedError) Unwrap() error { return e.err }
+
+func writeExtensionAPIResultError(w http.ResponseWriter, err error) {
+	var started *extensionResponseStartedError
+	if errors.As(err, &started) {
+		return
+	}
+	http.Error(w, errorJSON(err.Error()), http.StatusBadGateway)
+}
+
 type extensionAPIResult struct {
-	Status  int               `json:"status,omitempty"`
-	Headers map[string]string `json:"headers,omitempty"`
-	Base64  string            `json:"base64,omitempty"`
-	Data    json.RawMessage   `json:"data,omitempty"`
+	Status     int               `json:"status,omitempty"`
+	Headers    map[string]string `json:"headers,omitempty"`
+	Base64     string            `json:"base64,omitempty"`
+	BodyHandle string            `json:"body_handle,omitempty"`
+	Data       json.RawMessage   `json:"data,omitempty"`
 }
 
 // extensionAPIContentHeaders lists the response headers an extension backend
@@ -158,9 +207,25 @@ func extensionAPIStatus(status int) int {
 // and clamping the status with extensionAPIStatus. It writes nothing when the
 // base64 body does not decode.
 func writeExtensionAPIResult(w http.ResponseWriter, result extensionAPIResult) error {
+	return writeExtensionAPIResultBlob(w, result, nil)
+}
+
+func writeExtensionAPIResultBlob(w http.ResponseWriter, result extensionAPIResult, blob *extensions.Blob) error {
 	var content []byte
+	var reader io.Reader
 	hasBody := false
-	if result.Base64 != "" {
+	if result.BodyHandle != "" {
+		if blob == nil || blob.Size() > maxExtensionAPIBodyBytes {
+			return errors.New("extension returned an invalid body handle")
+		}
+		file, err := blob.Reader()
+		if err != nil {
+			return err
+		}
+		defer func() { _ = file.Close() }()
+		reader, hasBody = file, true
+		w.Header().Set("Content-Length", strconv.FormatInt(blob.Size(), 10))
+	} else if result.Base64 != "" {
 		decoded, err := base64.StdEncoding.DecodeString(result.Base64)
 		if err != nil {
 			return errors.New("extension returned invalid binary content")
@@ -176,7 +241,7 @@ func writeExtensionAPIResult(w http.ResponseWriter, result extensionAPIResult) e
 		}
 		w.Header().Set(canonical, value)
 	}
-	if len(result.Data) > 0 && result.Base64 == "" {
+	if len(result.Data) > 0 && result.Base64 == "" && result.BodyHandle == "" {
 		w.Header().Set("Content-Type", "application/json")
 	}
 	// The route is a machine API, not an extension-hosted document surface.
@@ -197,6 +262,12 @@ func writeExtensionAPIResult(w http.ResponseWriter, result extensionAPIResult) e
 		status = extensionAPIStatus(status)
 	}
 	w.WriteHeader(status)
+	if reader != nil {
+		_, err := io.Copy(w, reader)
+		if err != nil {
+			return &extensionResponseStartedError{err: err}
+		}
+	}
 	if hasBody {
 		_, _ = w.Write(content)
 	}
@@ -226,7 +297,9 @@ func (s *Server) tryExtensionHostRequest(ctx context.Context, id, digest string,
 
 func extensionActionEntry(home, id, digest, operation string) (extensions.Entry, bool) {
 	entry, ok := extensions.FindEnabledEntry(home, id)
-	return entry, ok && entry.API == 2 && entry.SHA256 == digest && entry.AllowsHostOperation(operation)
+	// A package needs no backend to act for its own page: the permissions
+	// alone grant it, as they do a manifest-only package on API 2.
+	return entry, ok && entry.API >= 2 && entry.SHA256 == digest && entry.AllowsHostOperation(operation)
 }
 
 func extensionActionBody(w http.ResponseWriter, r *http.Request) (map[string]json.RawMessage, bool) {

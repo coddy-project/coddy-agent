@@ -76,6 +76,8 @@ type CompactOptions struct {
 	// LimitTokens is the size, in Coddy's estimate units, the next request has to
 	// fit under. Unset, it is the session's context window. Only InTurn reads it.
 	LimitTokens int
+	// The route's input-token scale for an automatic in-turn fold.
+	providerScale float64
 }
 
 // CompactionResult reports what a successful compaction did.
@@ -338,7 +340,7 @@ func (a *Agent) CompactSession(ctx context.Context, opts CompactOptions) (*Compa
 	// The chain grows by a row per compaction; one that outgrew its share of the
 	// window has its earliest rows retold as one. A merge that fails leaves the
 	// chain as it was and the compaction done.
-	merged, mergeErr := a.mergeChain(ctx, chain, mergeInstructions, reasoning, row.step)
+	merged, mergeErr := a.mergeChain(ctx, chain, mergeInstructions, reasoning, row)
 	if mergeErr != nil {
 		a.log.Warn("compaction could not merge the earliest summaries; the chain stays as it is", "error", mergeErr)
 	}
@@ -390,7 +392,7 @@ func compactionOutcomeText(res *CompactionResult) string {
 		text += fmt.Sprintf(" The history did not fit one summarization request, so it was folded in %d passes.", res.Steps)
 	}
 	if res.MergedSummaries > 0 {
-		text += fmt.Sprintf(" The %d earliest summaries were merged into one to keep them within their share of the context window.", res.MergedSummaries)
+		text += fmt.Sprintf(" The %d earliest summaries were merged into one.", res.MergedSummaries)
 	}
 	if res.MergeError != "" {
 		text += " The earliest summaries could not be merged and stay as they are: " + res.MergeError
@@ -627,20 +629,7 @@ func onlyCompactCommands(rows []llm.Message) bool {
 // nothing-to-compact right after a previous compaction) leaves the turn
 // running uncompacted. Returns true when history was compacted and the
 // outgoing message slice must be rebuilt.
-func (a *Agent) maybeAutoCompact(ctx context.Context) bool {
-	comp := &a.cfg.Compaction
-	if !comp.IsAutoEnabled() {
-		return false
-	}
-	if a.cfg.ModelRunsACPAgent(a.state.EffectiveModelID(a.cfg)) {
-		// A local ACP agent keeps its own context and compacts it itself;
-		// folding this transcript would only start it over from a summary.
-		return false
-	}
-	window, source := a.contextWindow()
-	if window <= 0 {
-		return false
-	}
+func (a *Agent) maybeAutoCompact(ctx context.Context, afterProjection ...func() int) bool {
 	rs, ok := a.state.(rulesState)
 	if !ok {
 		return false
@@ -649,22 +638,36 @@ func (a *Agent) maybeAutoCompact(ctx context.Context) bool {
 	if b == nil || b.EstimatedTotal <= 0 {
 		return false
 	}
-	used := b.EstimatedTotal
-	if b.ProviderInputTokens > 0 {
-		measured := b.ProviderInputTokens + max(0, b.EstimatedTotal-b.ProviderEstimateTokens)
-		if measured > used {
-			used = measured
-		}
+	model := a.state.EffectiveModelID(a.cfg)
+	return a.maybeAutoCompactRoute(ctx, model, routeContextTokens(b, model), afterProjection...)
+}
+
+// For canonical input, the previous measurement is useful only on the same
+// model and wire shape. An append-only projection is its own estimate.
+func routeContextTokens(b *session.ContextBreakdown, model string) int {
+	return b.WindowUsage(model)
+}
+
+func (a *Agent) autoCompactLimit(model string) (window int, source string, limit int) {
+	if !a.cfg.Compaction.IsAutoEnabled() || a.cfg.ModelRunsACPAgent(model) {
+		return 0, "", 0 // An ACP agent manages its own context.
 	}
-	if used*100 < comp.EffectiveThresholdPercent()*window {
+	window, source = a.contextWindowFor(model)
+	return window, source, (window*a.cfg.Compaction.EffectiveThresholdPercent() + 99) / 100
+}
+
+func (a *Agent) maybeAutoCompactRoute(ctx context.Context, model string, used int, afterProjection ...func() int) bool {
+	window, source, limit := a.autoCompactLimit(model)
+	if limit <= 0 || used < limit {
 		return false
 	}
+	comp := &a.cfg.Compaction
+	scale := a.providerScaleFor(model)
 	res, err := a.CompactSession(ctx, CompactOptions{})
-	scale := a.providerScale()
 	if errors.Is(err, ErrNothingToCompact) && !a.inTurnFoldSpent {
 		// No earlier turn to fold: the window holds the turn being answered and
 		// nothing else, so the turn's own earlier steps are what there is.
-		res, err = a.CompactSession(ctx, CompactOptions{InTurn: true})
+		res, err = a.CompactSession(ctx, CompactOptions{InTurn: true, LimitTokens: window, providerScale: scale})
 	}
 	if err != nil {
 		switch {
@@ -687,8 +690,14 @@ func (a *Agent) maybeAutoCompact(ctx context.Context) bool {
 		}
 		return false
 	}
+	after := 0
+	if len(afterProjection) != 0 {
+		after = afterProjection[0]()
+	}
 	if res.InTurn {
-		after := a.inTurnRequestTokens(scale)
+		if after <= 0 {
+			after = a.inTurnRequestTokens(scale)
+		}
 		a.log.Info("auto-compacted the turn in progress",
 			"contextTokens", used,
 			"contextWindow", window,
@@ -726,6 +735,7 @@ func (a *Agent) maybeAutoCompact(ctx context.Context) bool {
 type compactionCandidate struct {
 	provider llm.Provider
 	modelID  string
+	merge    *mergeRun // shared across passes and fallback models of a merge only
 }
 
 // compactionChain is the summarizers a compaction tries, in order: the model

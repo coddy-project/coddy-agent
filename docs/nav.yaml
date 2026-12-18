@@ -50,6 +50,9 @@ groups:
       - path: surfaces/web-ui.md
         title: Web UI
         summary: The embedded single-page app served by coddy serve, with sessions, the composer, modes and models, attachments, settings, themes and languages.
+      - path: surfaces/dashboard.md
+        title: Session dashboard
+        summary: Track chats by status, find pending requests and manage several chats at once.
       - path: surfaces/desktop.md
         title: Desktop window
         summary: coddy desktop, the web interface as an application window with chats as tabs, the port it remembers, the keys, and what each platform gives the window.
@@ -100,6 +103,9 @@ groups:
       - path: features/sessions.md
         title: Sessions
         summary: Session bundles on disk, resuming, history rewind on message edit, todo lists, the sessions CLI.
+      - path: features/workspace-groups.md
+        title: Multi-folder projects
+        summary: Additional project folders, instruction policies, session snapshots and delegated project trust.
       - path: features/worktrees.md
         title: Git worktrees
         summary: Fresh feature branches from origin, session moves, the web composer and project grouping.
@@ -118,12 +124,21 @@ groups:
       - path: features/extensions.md
         title: Extensions
         summary: JavaScript UI and wazero backends, agent tools, custom modes, commands, mentions, host capabilities and binary assets.
+      - path: features/messenger-extensions.md
+        title: Messenger extensions
+        summary: Platform-neutral messenger SDK, independent WASM channels for MAX, Yandex, VK Teams, Viber, eXpress and Bitrix24, file delivery, webhooks and daemon operation.
       - path: features/mcp.md
         title: MCP servers
         summary: Connecting MCP servers over stdio, streamable HTTP and SSE, mcp.json files, workspace trust, enable switches, the management API.
+      - path: features/tool-scripts.md
+        title: Tool scripts
+        summary: Call tools offered on the current turn from sandboxed JavaScript and return one JSON result to the model.
       - path: features/kimi.md
         title: Kimi
         summary: Kimi Code subscription and Platform configuration, regional endpoints, CLI credentials, usage and security.
+      - path: features/grok.md
+        title: Grok
+        summary: xAI Grok subscription through the Grok CLI login, the client version header, and where that login token is sent.
       - path: features/devin.md
         title: Devin
         summary: Using the models of a Devin (Cognition) account - browser sign-in or the Devin CLI login, one model per family with reasoning levels mapped to its variants, where the session token comes from.
@@ -132,7 +147,7 @@ groups:
         summary: Using the OpenCode Go and Console gateways with account login or a service account key - model protocols, client headers and gateway selection.
       - path: features/acp-provider.md
         title: ACP agent as a model
-        summary: Serving a local ACP agent (Claude Code, Codex, OpenCode, ZCode, another Coddy) as a model - the acp block, one agent session per Coddy session, its permission requests, plan and ask modes, the agent process.
+        summary: Serving a local ACP agent (Claude Code, Codex, OpenCode, ZCode, Pi, another Coddy) as a model - the acp block, one agent session per Coddy session, its permission requests, plan and ask modes, the agent process.
       - path: features/web-search.md
         title: Web search
         summary: The engines websearch asks, how a blocked backend is reported instead of counted as nothing found, the relevance gate, and pointing it at your own SearXNG.
@@ -180,7 +195,7 @@ groups:
         summary: The on-demand memory subagent the model delegates to through spawn_agent, what it recalls and saves, its tools, the storage layout, configuration and cost.
       - path: features/decisions.md
         title: Command safety (decisions)
-        summary: "The NeuralDeep decisions check that asks whether a shell command is safe before the permission gate: a safe command runs without a prompt, an unsafe one is asked about in every mode, bypass included, and rejected where nobody can answer."
+        summary: "A configurable provider and model check shell commands before the permission gate; unsafe commands and missing verdicts require approval in every mode."
       - path: features/session-export.md
         title: Session export
         summary: /export and coddy sessions export, formats, path rules, trimming options, the JSON document.

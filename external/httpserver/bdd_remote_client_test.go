@@ -667,6 +667,8 @@ func initializeRemoteClientScenario(sc *godog.ScenarioContext) {
 	sc.Step(`^the remote session is switched to plan mode$`, s.remoteSessionSwitchedToPlan)
 	sc.Step(`^the loaded session mode is "([^"]*)"$`, s.loadedSessionModeIs)
 	sc.Step(`^the client answers permissions with "([^"]*)"$`, s.clientAnswersPermissions)
+	sc.Step(`^the interactive console sends two prompts to the remote server$`, s.sendConsolePrompts)
+	sc.Step(`^the session list shows the title and tags suggested for the first prompt$`, s.checkConsoleFiling)
 	sc.Step(`^the client starts a session$`, s.clientStartsSession)
 	sc.Step(`^the client sends the prompt "([^"]*)"$`, s.clientSendsPrompt)
 	sc.Step(`^the client receives the streamed text "([^"]*)"$`, s.clientReceivedText)

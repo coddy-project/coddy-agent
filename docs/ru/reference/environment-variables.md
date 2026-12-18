@@ -38,6 +38,9 @@
 | `CODDY_DEVIN_WEBAPP_URL`, `CODDY_DEVIN_API_URL` | `internal/llm/devin_auth.go` | Хост страницы входа (`https://app.devin.ai`) и Devin API, который при `coddy providers login devin` обменивает код входа на токен сессии (`https://api.devin.ai`). Предназначены для стендов и тестов. | [Devin](../features/devin.md#стенды-и-тесты) |
 | `CODDY_ACP_DEPTH` | `internal/llm/acp_pool.go` | Coddy задаёт её в окружении агента, которого запускает провайдер `type: acp`. Значение на единицу больше, чем у самого Coddy (если у него переменной нет, его значение считается равным 0). Coddy, запущенный так (`coddy acp` как агент строки `acp`), при значении 3 не запускает своего агента, и цепочка агентов, запускающих друг друга, обрывается. Вручную её не задают. | [ACP-агент как модель](../features/acp-provider.md#процесс-агента) |
 | `CODDY_DEVIN_CLI_CREDENTIALS` | `internal/llm/devin_auth.go` | Файл `credentials.toml` Devin CLI, к которому обращается провайдер `type: devin`, если собственного входа Coddy нет. По умолчанию `$XDG_DATA_HOME/devin/credentials.toml` или `~/.local/share/devin/credentials.toml`, смотря какой из них существует. | [Devin](../features/devin.md#откуда-берётся-токен-сессии) |
+| `CODDY_GROK_AUTH_FILE` | `internal/llm/grok.go` | Файл `auth.json` Grok CLI. Coddy читает его, только если строка `type: grok` может использовать вход через CLI, работает с эндпоинтом по умолчанию и не имеет ключа. По умолчанию `~/.grok/auth.json`. | [Grok](../features/grok.md#конфигурация) |
+| `CODDY_GROK_BIN` | `internal/llm/grok.go` | Программа, чей `--version` задаёт `x-grok-client-version`, если `CODDY_GROK_CLIENT_VERSION` пуст. По умолчанию `~/.grok/bin/grok`, когда этот файл есть, иначе `grok` в `PATH`. | [Grok](../features/grok.md#конфигурация) |
+| `CODDY_GROK_CLIENT_VERSION` | `internal/llm/grok.go` | Значение заголовка `x-grok-client-version`. Если пусто, Coddy запускает `grok --version`. | [Grok](../features/grok.md#конфигурация) |
 | `SSH_AUTH_SOCK` | `internal/tools/ssh/agent.go` | Сокет SSH-агента, который `ssh_run_command` пробует раньше файлов ключей; если переменная не задана или сокет недоступен, используются только файлы ключей. | [Конфигурация](../getting-started/configuration.md#удалённое-выполнение-по-ssh) |
 | `BROWSER`, `NO_BROWSER` | `internal/platform/browser.go` | Может ли `coddy providers login` открыть браузер и чем. `BROWSER` называет программу, которая откроет страницу (`none` отключает открытие; шаблон с `%` или список через `:` игнорируются, и вместо них перебираются программы из `PATH`); заданная `NO_BROWSER` тоже отключает открытие. В Linux должна быть задана `DISPLAY` или `WAYLAND_DISPLAY`, а SSH-сессия (задана `SSH_CONNECTION`, `SSH_TTY` или `SSH_CLIENT`) на любой платформе считается сессией без браузера. | [Безопасность и доверие](../operate/security.md#секреты) |
 | `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY` | `internal/netx/dial.go` (`http.ProxyFromEnvironment` из Go) | Прокси для HTTP-транспортов, которые строит `internal/netx`, если раздел, который они обслуживают, не задаёт свой `proxy`; явный `proxy` их заменяет. Их учитывают и `http_request` с `webfetch`, если вызов не передаёт свой `proxy` (или `direct`), и все запросы строки LLM-провайдера и Telegram-бота, если `providers[].proxy` или `gateways.telegram.proxy` не равен `none` и не содержит URL прокси. Читаются и написания в нижнем регистре (`http_proxy`, `https_proxy`, `no_proxy`); если заданы оба написания одной переменной, побеждает верхний регистр, причём для туннеля роя, который устанавливает `internal/netx`, так же, как для запросов рядом с ним. `ALL_PROXY` не читается. | [Рой](../operate/swarm.md#шифрование-и-прокси), [Прокси провайдера](../getting-started/configuration.md#прокси-провайдера), [Telegram-шлюз](../surfaces/gateway.md#прокси) |
@@ -105,8 +108,21 @@ Coddy берёт предыдущий ход одного из этих типо
   верхнего уровня, кроме `input`, `instructions` и `tools`, а `field_layout_changed` - к именам
   и порядку полей верхнего уровня.
 
+В записи `codex cache wire` поле `runtime_mode` показывает, как запрос передал состояние
+рантайма, а `runtime_fallback_reason` объясняет, почему Coddy выбрал запасной режим.
+Счётчики `replay_envelopes_sent`, `replay_items_sent` и `replay_reasoning_items_sent` показывают,
+сколько конвертов, исходных элементов ответа и элементов рассуждения из этих конвертов Coddy
+подтвердил в исходящем запросе. `reasoning_items_sent` учитывает и элементы рассуждения,
+отправленные без конверта. `local_rejections` показывает, сколько конвертов или записей
+рассуждения старого формата Coddy не использовал и по каким причинам.
+Отдельная запись `codex cache replay capture` объясняет, почему готовый ответ не получил конверт.
+Запись `codex cache replay storage` показывает, подтвердил ли Coddy запись конверта на диск,
+оставил его в текущей истории без подтверждения записи или отбросил. Подтверждение записи не
+означает, что Coddy отправил конверт в одном из последующих запросов.
+
 Если бэкенд сообщает `input_transformations`, запись `codex cache input transformations` показывает их число.
 `reasoning_prefix_mismatch_removed` показывает, сколько элементов рассуждения бэкенд удалил из-за несовпадения префикса.
+Если список преобразований не пуст, Coddy не создаёт конверт для повторной передачи. Это правило действует и при динамических инструкциях.
 В журнал не попадают идентификаторы элементов, текст промпта и зашифрованное рассуждение.
 
 Если сравнение невозможно, запись содержит `baseline_reason`. Примеры значений:
@@ -221,4 +237,4 @@ MCP-серверы, запущенные через stdio, получают ок
 | `SEC_SCANNERS`, `SEC_FAIL_TRIVY`, `SEC_FAIL_SEMGREP`, `SEC_FAIL_GOVULNCHECK`, `GOVULNCHECK_TAGS`, `SEC_DOCKER`, `SEMGREP_CONFIGS` | `scripts/security-scan.sh` | Какие сканеры AppSec запускает `make security`, где проходит порог (`CRITICAL` для находок trivy об уязвимостях и секретах, выключен для semgrep, вызов уязвимой функции для govulncheck), с какими тегами сборки govulncheck загружает код, разрешён ли закреплённый запасной вариант через docker и какие наборы правил из реестра загружает semgrep. | [Сканирование AppSec](../contributing/security-scanning.md) |
 | `SEMGREP_APP_TOKEN` | `scripts/security-scan.sh`, передаётся semgrep | Необязательный токен реестра Semgrep. Снимает ограничения частоты для анонимных запросов и включает правила Pro. Пул-реквестам из форков он недоступен. | [Сканирование AppSec](../contributing/security-scanning.md) |
 
-<!-- docsgen:source sha256=218241f518da028d -->
+<!-- docsgen:source sha256=b0d740e4154893c3 -->

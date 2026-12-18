@@ -12,6 +12,7 @@ _coddy() {
         'serve:run every subsystem enabled in config.yaml'
         'desktop:open Coddy as a window on this machine'
         'sessions:manage stored sessions'
+        'workspace:manage the saved workspace group'
         'skills:manage skills'
         'plugin:manage plugins and marketplaces'
         'mcp:list and trust MCP servers'
@@ -32,6 +33,7 @@ _coddy() {
         '(-i --prompt-file)'{-i,--prompt-file}'[run one prompt read from a file (- for stdin)]:prompt file:_files' \
         '--no-stdin[one-shot run: do not attach piped stdin]' \
         '--ephemeral[one-shot run: delete its session when the run ends]' \
+        '--workspace-group[use the saved group for new local sessions]' \
         '--resume[pick a session to resume]' \
         '1: :->command' \
         '*:: :->argument'
@@ -42,6 +44,13 @@ _coddy() {
             ;;
         argument)
             case $words[1] in
+                workspace)
+                    if (( CURRENT == 2 )); then
+                        _values 'subcommand' set show forget
+                    else
+                        _arguments '--cwd[project directory]:directory:_files -/' '--home[agent state directory]:directory:_files -/' '--file[group JSON file]:file:_files'
+                    fi
+                    ;;
                 sessions)
                     case $words[2] in
                         list)
@@ -77,7 +86,8 @@ _coddy() {
                         _values 'subcommand' marketplace install update remove enable disable list
                     fi
                     ;;
-                mcp|agents|hooks) _values 'subcommand' list trust untrust ;;
+                mcp)          _values 'subcommand' list trust untrust oauth ;;
+                agents|hooks) _values 'subcommand' list trust untrust ;;
                 providers)
                     if (( CURRENT > 3 )); then
                         _arguments \
@@ -132,6 +142,7 @@ _coddy() {
                     ;;
                 cli|acp)
                     _arguments \
+                        '--workspace-group[use the saved group for new local sessions]' \
                         '(-t --test-config)'{-t,--test-config}'[check config.yaml against the schema and exit]' \
                         '--dry-run[check config.yaml, then probe the paths, servers and credentials it names, and exit]' \
                         '--config[path to config.yaml]:file:_files' \

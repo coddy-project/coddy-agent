@@ -11,6 +11,7 @@ import {
   stableAssistantItemId,
   stableCompactionItemId,
   stableGoalTurnItemId,
+  stableInterruptedTurnItemId,
   stablePlanDocumentItemId,
   stableThinkingItemId,
   stableToolCallItemId,
@@ -137,6 +138,22 @@ export function transcriptItemsFromMessages(p: {
     const role = (m?.role || "").trim();
     const joinAt = continuableRow;
     continuableRow = -1;
+    if (
+      role === "user" &&
+      (m as Record<string, unknown>).interrupted_turn === true
+    ) {
+      next.push(...notices.beforeUserRow());
+      userTurnIdx++;
+      const cat = readMessageCreatedAtUTC(m as Record<string, unknown>);
+      next.push({
+        id: stableInterruptedTurnItemId(abs),
+        type: "system_notice",
+        level: "notice",
+        message: m.content || "",
+        ...(cat ? { createdAtUtc: cat } : {}),
+      });
+      return;
+    }
     if (role === "user") {
       next.push(...notices.beforeUserRow());
       // A compaction summary row is a user-role message flagged by the server;

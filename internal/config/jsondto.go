@@ -11,6 +11,7 @@ import (
 // ConfigJSON is the JSON shape for GET/PUT /coddy/config (snake_case keys match YAML).
 type ConfigJSON struct {
 	ExtensionValues map[string]map[string]any `json:"extension_values,omitempty"`
+	Extensions      ExtensionsConfig          `json:"extensions,omitempty"`
 	Providers       []ProviderJSON            `json:"providers,omitempty"`
 	Models          []ModelJSON               `json:"models,omitempty"`
 	Toolsets        []ToolsetJSON             `json:"toolsets,omitempty"`
@@ -26,6 +27,7 @@ type ConfigJSON struct {
 	Hooks           HooksJSON                 `json:"hooks,omitempty"`
 	Logger          LoggerJSON                `json:"logger,omitempty"`
 	Sessions        SessionsJSON              `json:"sessions,omitempty"`
+	Dashboard       DashboardJSON             `json:"dashboard,omitempty"`
 	Compaction      CompactionJSON            `json:"compaction,omitempty"`
 	Memory          MemoryJSON                `json:"memory,omitempty"`
 	Decisions       DecisionsJSON             `json:"decisions,omitempty"`
@@ -43,6 +45,8 @@ type ConfigJSON struct {
 	// config_commit, a hand edit). A document without one is measured against the
 	// configuration live when the PUT arrives.
 	Revision string `json:"revision,omitempty"`
+	// DecisionsModelCapabilities is catalog metadata attached only to GET.
+	DecisionsModelCapabilities map[string]DecisionsModelOptions `json:"decisions_model_capabilities,omitempty"`
 }
 
 // GatewaysJSON mirrors GatewayConfig for JSON APIs.
@@ -145,6 +149,7 @@ type ModelJSON struct {
 	Stream    *bool                  `json:"stream,omitempty"`
 	Toolset   string                 `json:"toolset,omitempty"`
 	Responses *ResponsesModelOptions `json:"responses,omitempty"`
+	Decisions *DecisionsModelOptions `json:"decisions,omitempty"`
 }
 
 // ToolsetJSON mirrors Toolset. Empty and absent lists mean the same (no
@@ -327,6 +332,15 @@ type LoggerRotationJSON struct {
 // SessionsJSON mirrors Sessions.
 type SessionsJSON struct {
 	Dir string `json:"dir,omitempty"`
+}
+
+// DashboardJSON mirrors Dashboard. The pointer keeps the unset/explicit
+// distinction of enable, which defaults to true.
+type DashboardJSON struct {
+	ShowProviderLimits     *bool `json:"show_provider_limits,omitempty"`
+	RefreshIntervalSeconds int   `json:"refresh_interval_seconds,omitempty"`
+	Enable                 *bool `json:"enable,omitempty"`
+	IdleWindowHours        int   `json:"idle_window_hours,omitempty"`
 }
 
 // CompactionJSON mirrors Compaction. Pointer fields keep the unset/explicit
@@ -595,6 +609,8 @@ func ConfigToJSONDTO(c *Config) *ConfigJSON {
 		return &ConfigJSON{}
 	}
 	out := &ConfigJSON{}
+	out.Extensions.Packages = cloneExtensionPackages(c.Extensions.Packages)
+	out.Extensions.Channels = cloneExtensionChannels(c.Extensions.Channels)
 	out.ExtensionValues = cloneExtensionValues(c.ExtensionValues)
 	for _, p := range c.Providers {
 		pj := ProviderJSON(p)
@@ -610,6 +626,7 @@ func ConfigToJSONDTO(c *Config) *ConfigJSON {
 		mj.ReasoningLevels = cloneStringsPtr(m.ReasoningLevels)
 		mj.Stream = cloneBoolPtr(m.Stream)
 		mj.Responses = m.Responses.clone()
+		mj.Decisions = m.Decisions.clone()
 		out.Models = append(out.Models, mj)
 	}
 	for _, ts := range c.Toolsets {
@@ -705,6 +722,7 @@ func ConfigToJSONDTO(c *Config) *ConfigJSON {
 		out.Logger.Levels = append(out.Logger.Levels, LoggerComponentLevelJSON(lv))
 	}
 	out.Sessions = SessionsJSON{Dir: c.Sessions.Dir}
+	out.Dashboard = DashboardJSON{Enable: c.Dashboard.Enable, IdleWindowHours: c.Dashboard.IdleWindowHours, ShowProviderLimits: c.Dashboard.ShowProviderLimits, RefreshIntervalSeconds: c.Dashboard.RefreshIntervalSeconds}
 	out.Compaction = CompactionJSON{
 		Enabled:          cloneBoolPtr(c.Compaction.Enabled),
 		AutoEnabled:      cloneBoolPtr(c.Compaction.AutoEnabled),
@@ -873,6 +891,8 @@ func JSONDTOToConfig(j *ConfigJSON, paths Paths) *Config {
 	if j == nil {
 		return cfg
 	}
+	cfg.Extensions.Packages = cloneExtensionPackages(j.Extensions.Packages)
+	cfg.Extensions.Channels = cloneExtensionChannels(j.Extensions.Channels)
 	cfg.ExtensionValues = cloneExtensionValues(j.ExtensionValues)
 	for _, p := range j.Providers {
 		pc := ProviderConfig(p)
@@ -889,6 +909,7 @@ func JSONDTOToConfig(j *ConfigJSON, paths Paths) *Config {
 		me.ReasoningLevels = cloneStringsPtr(m.ReasoningLevels)
 		me.Stream = cloneBoolPtr(m.Stream)
 		me.Responses = m.Responses.clone()
+		me.Decisions = m.Decisions.clone()
 		cfg.Models = append(cfg.Models, me)
 	}
 	for _, ts := range j.Toolsets {
@@ -989,6 +1010,7 @@ func JSONDTOToConfig(j *ConfigJSON, paths Paths) *Config {
 		cfg.Logger.Levels = append(cfg.Logger.Levels, LoggerComponentLevel(lv))
 	}
 	cfg.Sessions = Sessions{Dir: j.Sessions.Dir}
+	cfg.Dashboard = Dashboard{Enable: j.Dashboard.Enable, IdleWindowHours: j.Dashboard.IdleWindowHours, ShowProviderLimits: j.Dashboard.ShowProviderLimits, RefreshIntervalSeconds: j.Dashboard.RefreshIntervalSeconds}
 	cfg.Compaction = Compaction{
 		Enabled:          cloneBoolPtr(j.Compaction.Enabled),
 		AutoEnabled:      cloneBoolPtr(j.Compaction.AutoEnabled),
@@ -1210,7 +1232,13 @@ func ParseAndValidateConfigJSON(data []byte, paths Paths) (*Config, error) {
 // This lets the UI save an edited, redacted config without wiping tokens it never received.
 func ParseConfigJSONPreservingSecrets(data []byte, paths Paths, current *Config) (*Config, error) {
 	var j ConfigJSON
-	if err := json.Unmarshal(data, &j); err != nil {
+	// Shadow the read-only field so a client can echo it back without its
+	// contents becoming part of validation or the saved configuration.
+	input := struct {
+		*ConfigJSON
+		DecisionsModelCapabilities json.RawMessage `json:"decisions_model_capabilities"`
+	}{ConfigJSON: &j}
+	if err := json.Unmarshal(data, &input); err != nil {
 		return nil, fmt.Errorf("json: %w", err)
 	}
 	cfg := JSONDTOToConfig(&j, paths)
@@ -1329,6 +1357,8 @@ func preserveSwarmSecrets(next, current *SwarmConfig) {
 // It copies each collection it mutates, leaving the caller's live values untouched.
 func escapeYAMLSecrets(cfg *Config) *Config {
 	out := *cfg
+	out.Extensions.Packages = cloneExtensionPackages(cfg.Extensions.Packages)
+	out.Extensions.Channels = cloneExtensionChannels(cfg.Extensions.Channels)
 	out.Compaction.Instructions = escapeYAMLDollar(cfg.Compaction.Instructions)
 	// Extension variables are literal values written by the SDK. Copy the maps
 	// before escaping dollars so a save cannot mutate the live configuration.

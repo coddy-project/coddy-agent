@@ -38,11 +38,9 @@ const (
 	// providerUsageBackoffCap bounds the pause a Retry-After can impose: a
 	// hub that asks for hours would otherwise freeze the line until a login.
 	providerUsageBackoffCap = 5 * time.Minute
-	// providerUsageCommandRetry is how long a rejected key stays sticky for a
-	// row whose key comes from api_key_command: the command's text is in the
-	// fingerprint, its output is not, so a helper that starts answering with
-	// a fresh key is noticed on the next automatic read after this long.
-	providerUsageCommandRetry = time.Minute
+	// A helper's output and an OpenCode login's rotating access token can
+	// change without changing the account fingerprint.
+	providerUsageCredentialRetry = time.Minute
 )
 
 // Failure kinds carried by ProviderUsageUpdate.Error.
@@ -71,8 +69,9 @@ type providerUsageEntry struct {
 	fetchedAt    time.Time
 	lastAttempt  time.Time
 	unauthorized bool
-	// unauthorizedAt is when the rejection was recorded (the command retry).
+	// Helpers and refreshable access tokens can recover on a later read.
 	unauthorizedAt time.Time
+	openCode       llm.OpenCodeUsageAttempt
 	// unsupported marks a row whose upstream answered that it has no
 	// limits endpoint at all (404/405): it is reported once and never
 	// probed again until the fingerprint moves or a refresh is forced.
@@ -195,14 +194,26 @@ func (m *Manager) notifyUsageObservers(sessionID string, u acp.ProviderUsageUpda
 	}
 }
 
-// providerUsageSource says whether a provider type has a usage source.
-func providerUsageSource(providerType string) bool {
-	switch strings.ToLower(strings.TrimSpace(providerType)) {
+// providerUsageSource includes only gateways that report account limits.
+func providerUsageSource(prov *config.ProviderConfig) bool {
+	switch strings.ToLower(strings.TrimSpace(prov.Type)) {
+	case "opencode":
+		return llm.OpenCodeGoUsageSupported(prov.APIBase)
 	case "neuraldeep", "codex", "devin", "kimi", "openai":
 		return true
 	default:
 		return false
 	}
+}
+
+// A usage read can refresh these credentials itself. Check the credential
+// it actually used before publishing its result or exporting a cached copy.
+func usageBindsCredential(providerType string) bool {
+	switch strings.ToLower(strings.TrimSpace(providerType)) {
+	case "kimi", "opencode":
+		return true
+	}
+	return false
 }
 
 // ProviderUsageEnabled says whether a row is read at all: it has a usage
@@ -212,23 +223,10 @@ func ProviderUsageEnabled(prov *config.ProviderConfig) bool {
 	if prov == nil || !prov.EffectiveUsageLimitsPanel() {
 		return false
 	}
-	if providerUsageSource(prov.Type) {
+	if providerUsageSource(prov) {
 		return !strings.EqualFold(strings.TrimSpace(prov.Type), "kimi") || strings.TrimSpace(prov.Mode) != "platform"
 	}
 	return llm.PiACPUsageSource(*prov)
-}
-
-// providerUsageDisabled reports the Disabled flag of an unread row. A typed
-// source stays disabled for kimi platform mode, matching the previous
-// answer. A pi-acp row is disabled only when its panel is off.
-func providerUsageDisabled(prov *config.ProviderConfig) bool {
-	if prov == nil {
-		return false
-	}
-	if providerUsageSource(prov.Type) {
-		return true
-	}
-	return llm.PiACPUsageSource(*prov) && !prov.EffectiveUsageLimitsPanel()
 }
 
 func usageAuthPath(cfg *config.Config, prov *config.ProviderConfig) string {
@@ -263,7 +261,7 @@ func (m *Manager) CachedProviderUsage() map[string]acp.ProviderUsageUpdate {
 			continue
 		}
 		prov := cfg.FindProvider(name)
-		if strings.EqualFold(strings.TrimSpace(prov.Type), "kimi") && e.fingerprint != providerUsageFingerprint(*prov, usageAuthPath(cfg, prov), cfg.ProviderMayUseCLILogin(prov.Name, prov.Type)) {
+		if usageBindsCredential(prov.Type) && e.fingerprint != providerUsageFingerprint(*prov, usageAuthPath(cfg, prov), cfg.ProviderMayUseCLILogin(prov.Name, prov.Type)) {
 			continue
 		}
 		out[name] = m.usageDeliverableLocked(e, now)
@@ -298,7 +296,7 @@ func (m *Manager) providerUsageRead(ctx context.Context, providerName string, re
 			Provider:      prov.Name,
 			ProviderType:  prov.Type,
 			Unsupported:   true,
-			Disabled:      providerUsageDisabled(prov),
+			Disabled:      providerUsageSource(prov) || llm.PiACPUsageSource(*prov),
 		}, nil
 	}
 	authPath := usageAuthPath(cfg, prov)
@@ -522,11 +520,12 @@ func (m *Manager) usageStartFetchLocked(prov *config.ProviderConfig, authPath st
 	generation := e.generation
 	name := prov.Name
 	provider := *prov
+	attempt := llm.OpenCodeUsageAttempt{Rejected: e.openCode.Rejected}
 	m.usage.wg.Add(1)
 	go func() {
 		defer m.usage.wg.Done()
 		defer cancel()
-		mapped, boundFingerprint, err := m.fetchProviderUsageBound(ctx, provider, authPath, cliLogin)
+		mapped, boundFingerprint, err := m.fetchProviderUsageBound(ctx, provider, authPath, cliLogin, &attempt)
 		fetchedAt := m.usageNow()
 		m.usage.mu.Lock()
 		if e.generation != generation {
@@ -536,7 +535,7 @@ func (m *Manager) usageStartFetchLocked(prov *config.ProviderConfig, authPath st
 			close(done)
 			return
 		}
-		if strings.EqualFold(strings.TrimSpace(provider.Type), "kimi") {
+		if usageBindsCredential(provider.Type) {
 			cfg := m.activeCfg()
 			var current *config.ProviderConfig
 			if cfg != nil {
@@ -553,12 +552,21 @@ func (m *Manager) usageStartFetchLocked(prov *config.ProviderConfig, authPath st
 				close(done)
 				return
 			}
+			if strings.EqualFold(provider.Type, "opencode") {
+				// A refresh can switch organizations, or the same command
+				// can start returning a different account's key.
+				if want != e.fingerprint || e.openCode.HelperKeyHash != attempt.HelperKeyHash {
+					e.update, e.unsupported, e.unauthorized = nil, false, false
+					attempt.Rejected, e.backoffUntil = nil, time.Time{}
+				}
+				e.openCode = attempt
+			}
 			e.fingerprint = want
 		}
 		e.inflight, e.inflightCancel = nil, nil
 		if err == nil {
 			e.update, e.fetchedAt = &mapped, fetchedAt
-			e.unauthorized, e.backoffUntil = false, time.Time{}
+			e.unauthorized, e.openCode.Rejected, e.backoffUntil = false, nil, time.Time{}
 			// An upstream that answered it has no limits endpoint is asked
 			// no more; a row that gained one answers at the next probe.
 			e.unsupported = mapped.Unsupported
@@ -617,6 +625,16 @@ func (m *Manager) usageRecordFailureLocked(e *providerUsageEntry, name, provider
 		// The upstream's word is final: numbers read with a credential it
 		// no longer honours are not this account's numbers any more.
 		e.unauthorized, e.unauthorizedAt = true, at
+		if strings.EqualFold(providerType, "opencode") {
+			// A manual probe can reach a previously missing endpoint. Its
+			// rejection now determines when the next automatic read can run.
+			e.unsupported = false
+			e.openCode.Rejected = nil
+			var failure *llm.ProviderUsageError
+			if errors.As(err, &failure) {
+				e.openCode.Rejected = failure.Refresh
+			}
+		}
 		base = fresh
 		base.Error = ProviderUsageErrorUnauthorized
 	case llm.NeuralDeepUsageForbidden:
@@ -637,7 +655,9 @@ func (m *Manager) usageRecordFailureLocked(e *providerUsageEntry, name, provider
 			e.backoffUntil = at.Add(pause)
 		}
 	}
-	if e.update == nil {
+	// An OpenCode rejection replaces the old limits. Date it so a
+	// client ordering updates by FetchedAt can discard the old numbers.
+	if e.update == nil || (kind == llm.ProviderUsageUnauthorized && strings.EqualFold(providerType, "opencode")) {
 		e.fetchedAt = at
 		base.FetchedAt = at.UTC().Format(time.RFC3339)
 	}
@@ -647,19 +667,20 @@ func (m *Manager) usageRecordFailureLocked(e *providerUsageEntry, name, provider
 	}
 }
 
-// usageRejectionExpiredLocked reports whether a sticky rejection is old
-// enough to retry for a row whose key is produced by a command: the
-// fingerprint cannot see the command's output change, so time does.
+// A helper or a refreshable OpenCode login can recover without a config
+// change. Static keys and a denied refresh grant stay rejected until login.
 func (m *Manager) usageRejectionExpiredLocked(prov *config.ProviderConfig, e *providerUsageEntry, now time.Time) bool {
-	// Pi's login lives outside Coddy, so the fingerprint cannot see it change.
-	// The same timer covers an api_key_command whose output the fingerprint
-	// also cannot see. A literal api_key outranks that command.
-	pi := llm.PiACPUsageSource(*prov)
-	commandKey := prov.TakesAPIKey() && strings.TrimSpace(prov.APIKeyCommand) != "" && strings.TrimSpace(prov.APIKey) == ""
-	if !pi && !commandKey {
+	if e.unauthorizedAt.IsZero() || now.Sub(e.unauthorizedAt) < providerUsageCredentialRetry {
 		return false
 	}
-	return !e.unauthorizedAt.IsZero() && now.Sub(e.unauthorizedAt) >= providerUsageCommandRetry
+	// Pi's login lives outside Coddy, so the fingerprint cannot see it change.
+	if llm.PiACPUsageSource(*prov) {
+		return true
+	}
+	if e.openCode.Stored {
+		return e.openCode.Rejected != nil
+	}
+	return prov.TakesAPIKey() && strings.TrimSpace(prov.APIKey) == "" && strings.TrimSpace(prov.APIKeyCommand) != ""
 }
 
 // DropProviderUsage forgets the cached usage of a provider, including the
@@ -850,12 +871,13 @@ func (m *Manager) publishProviderUsageOnReady(sessionID string, st *State) {
 	m.usage.mu.Lock()
 	e := m.usageEntryLocked(prov.Name, fingerprint)
 	now := m.usageNow()
-	unauthorizedSticky := e.unauthorized && !m.usageRejectionExpiredLocked(prov, e, now)
+	// Pi's login and an OpenCode access token rotate outside the fingerprint.
+	retryable := strings.EqualFold(prov.Type, "opencode") || llm.PiACPUsageSource(*prov)
 	var deliverNow *acp.ProviderUsageUpdate
 	switch {
 	case e.inflight != nil:
 		e.waiters = appendSession(e.waiters, sessionID)
-	case e.update != nil && (unauthorizedSticky || e.unsupported || now.Sub(e.fetchedAt) < providerUsageTTL ||
+	case e.update != nil && (e.unauthorized && (!retryable || !m.usageRejectionExpiredLocked(prov, e, now)) || e.unsupported || now.Sub(e.fetchedAt) < providerUsageTTL ||
 		(!e.backoffUntil.IsZero() && now.Before(e.backoffUntil))):
 		u := m.usageDeliverableLocked(e, now)
 		deliverNow = &u

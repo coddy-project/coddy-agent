@@ -48,6 +48,8 @@ const THEMES = [
   "monokai",
   "nord",
   "rose-pine",
+  "neuraldeep",
+  "coddy-system",
 ];
 const WIDTHS = [
   [1280, 800],

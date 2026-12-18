@@ -50,7 +50,7 @@ func RegisterTools(registry *tooling.Registry, home string, host Host) (int, err
 	built := make([]builtExtensionTool, 0)
 	seen := make(map[string]bool)
 	for _, entry := range entries {
-		if !entry.Enabled || entry.API != 2 {
+		if !entry.Enabled || entry.API < 2 {
 			continue
 		}
 		for _, declaration := range entry.Contributes.Tools {

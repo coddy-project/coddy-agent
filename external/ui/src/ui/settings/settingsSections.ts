@@ -67,6 +67,7 @@ const SECTION_LABEL_KEYS = {
   browser: "settings.section.browser.label",
   gateways: "settings.section.gateways.label",
   swarm: "settings.section.swarm.label",
+  dashboard: "dashboard.settings.label",
 } as const;
 
 /**
@@ -102,6 +103,7 @@ const SECTION_DESC_KEYS = {
   browser: "settings.section.browser.desc",
   gateways: "settings.section.gateways.desc",
   swarm: "settings.section.swarm.desc",
+  dashboard: "dashboard.settings.description",
 } as const;
 
 /**
@@ -144,9 +146,9 @@ export const ARRAY_LABEL_FIELDS: Record<string, string> = {
  * deriveSettingsSections turns the root config JSON Schema into ordered tab
  * descriptors. Top-level schema properties map 1:1 to tabs (using the schema's
  * `x-coddy-property-order` and each property's `title`), except that the rarely
- * edited tail keys are folded into a single "System" tab and a synthetic
- * client-side "Appearance" tab is appended. The Appearance tab is present even
- * when no schema is available (theme is purely client-side).
+ * edited tail keys are folded into a single Prompts tab. The head group does
+ * not wait for the schema, except for Dashboard, which follows Sessions when
+ * the server offers it.
  */
 export function deriveSettingsSections(
   schema: JsonSchema | null | undefined,
@@ -200,6 +202,7 @@ export function deriveSettingsSections(
     label: labelFor("extensions"),
     description: translate(SECTION_DESC_KEYS.extensions),
     kind: "extensions",
+    schemaKey: "extensions",
   };
   const statistics: SectionDescriptor = {
     id: "statistics",
@@ -207,9 +210,29 @@ export function deriveSettingsSections(
     description: translate("stats.settings.description"),
     kind: "statistics",
   };
+  const dashboardSchema =
+    schema?.type === "object" ? schema.properties?.dashboard : undefined;
+  const dashboard: SectionDescriptor[] = dashboardSchema
+    ? [
+        {
+          id: "dashboard",
+          label: labelFor("dashboard", dashboardSchema),
+          description: translate(SECTION_DESC_KEYS.dashboard),
+          kind: "object",
+          schemaKey: "dashboard",
+        },
+      ]
+    : [];
   const head = relay
     ? [appearance]
-    : [appearance, extensions, sessionsManager, status, statistics];
+    : [
+        appearance,
+        extensions,
+        sessionsManager,
+        ...dashboard,
+        status,
+        statistics,
+      ];
   if (!schema || schema.type !== "object" || !schema.properties) {
     return head;
   }
@@ -238,7 +261,11 @@ export function deriveSettingsSections(
       return;
     }
     seen.add(key);
-    if (key === SESSIONS_CONFIG_KEY) {
+    if (
+      key === SESSIONS_CONFIG_KEY ||
+      key === "extensions" ||
+      key === "dashboard"
+    ) {
       return;
     }
     if (SYSTEM_KEYS.includes(key)) {
@@ -371,6 +398,12 @@ export const SETTINGS_TEXTS = {
     label: "codexAuth.fieldLabel",
     desc: "codexAuth.description",
   },
+  decisionsCapability: {
+    label: "settings.decisions.capability",
+    desc: "settings.decisions.capabilityDesc",
+  },
+  decisionsProtocol: { label: "settings.decisions.protocol" },
+  decisionsOnly: { label: "settings.decisions.only" },
   modelProvider: { label: "settings.field.provider" },
   appearanceTheme: { label: "appearance.themeLabel" },
   appearanceSimple: {
@@ -433,6 +466,7 @@ export type OverrideTexts = {
   /** A second name drawn in the box (the proxy's switch, a model's Provider). */
   second?: string | undefined;
   secondDesc?: string | undefined;
+  third?: string | undefined;
 };
 
 /** The data-settings-anchor of a hand-drawn block. */

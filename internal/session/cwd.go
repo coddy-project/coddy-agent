@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/EvilFreelancer/coddy-agent/internal/gitws"
+	"github.com/EvilFreelancer/coddy-agent/internal/mcp"
 )
 
 // EffectiveSessionCWD resolves the filesystem working directory for a new session.
@@ -53,6 +54,12 @@ func (m *Manager) setSessionWorkspace(ctx context.Context, st *State, dir string
 		return err
 	}
 	prevCWD := st.GetCWD()
+	if st.groupSnapshot() != nil && mcp.TrustWorkspace(prevCWD) != mcp.TrustWorkspace(abs) {
+		if turnOwned || len(st.GetMessages()) != 0 {
+			return fmt.Errorf("cannot move a workspace group to another project")
+		}
+		st.setGroupSnapshot(nil)
+	}
 	st.SetCWD(abs)
 	if SameWorkspacePath(prevCWD, abs) {
 		return nil
@@ -201,6 +208,15 @@ func (m *Manager) SessionsInWorkspace(dir, self string) []string {
 		}
 		if cwd := st.GetCWD(); cwd != "" && pathWithin(root, realPath(cwd)) {
 			out = append(out, id)
+			continue
+		}
+		if g := st.groupSnapshot(); g != nil {
+			for _, f := range g.Folders {
+				if pathWithin(root, realPath(f.Path)) {
+					out = append(out, id)
+					break
+				}
+			}
 		}
 	}
 	sort.Strings(out)

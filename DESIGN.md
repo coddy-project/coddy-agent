@@ -18,7 +18,7 @@ Read the relevant SPA contract below before changing layout, styles, interaction
 | --- | --- |
 | Stylesheet, tokens, themes, localization and onboarding | [Foundations](specs/ui/foundations.md) |
 | Settings, System tab, statistics and sparklines | [Settings](specs/ui/settings.md) |
-| Sessions, scheduler routes, tasks, Files, Terminal, Edits, Canvas and plan cards | [Workspace](specs/ui/workspace.md) |
+| Sessions, scheduler routes, tasks, Files, Terminal, Edits, Canvas, plan cards and the session dashboard | [Workspace](specs/ui/workspace.md) |
 | Breakpoints, phone layout, history and navigation rail | [Layout](specs/ui/layout.md) |
 | Tool rows, permissions, questions, tasks, attachments in the transcript and history rewind | [Transcript](specs/ui/transcript.md) |
 | Composer, goals, model controls, attachments, context and transcript scrolling | [Composer](specs/ui/composer.md) |

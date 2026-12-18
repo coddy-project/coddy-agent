@@ -164,6 +164,7 @@
       "description": "Summarize older conversation history so long sessions keep fitting the model context window.",
       "properties": {
         "auto_enable": {
+          "default": true,
           "description": "Compact on its own: fold older turns at the threshold, or the earlier steps of a long turn when there is no earlier turn, and compact and ask again once when the provider refuses a request as larger than its context window. Off keeps manual compaction available. Defaults to true.",
           "title": "Enabled",
           "type": "boolean"
@@ -207,21 +208,25 @@
           "description": "Collapse superseded tool results (read pages, grep dumps, and the listings of glob, print_tree, websearch and webfetch) to placeholders when building the LLM request; the persisted transcript is untouched. Read and grep results survive when marked (keep_result / keep:true) or among the most recent, unless a recorded filesystem mutation makes them stale; listings survive within the latest three steps.",
           "properties": {
             "enable": {
+              "default": true,
               "description": "Master switch for tool result eviction. Defaults to true.",
               "title": "Enabled",
               "type": "boolean"
             },
             "keep_recent": {
+              "default": 2,
               "description": "How many most recent read and grep results stay intact as a working window (default 2 - enough to hold a read and a grep at once; 0 keeps none).",
               "title": "Keep recent results",
               "type": "integer"
             },
             "min_result_bytes": {
+              "default": 2000,
               "description": "Results at or below this size are never evicted (default 2000; 0 makes every result a candidate).",
               "title": "Min result bytes",
               "type": "integer"
             },
             "start_percent": {
+              "default": 50,
               "description": "Start age-based read and grep eviction at this percent of the sending transport's configured max_context_tokens (default 50; 0 removes the threshold). Age eviction does not wait when that transport has no configured limit or can fall back to another model. Below the threshold, an eligible result collapses after a matching recorded built-in filesystem mutation only when both the observation and the mutation have recorded paths.",
               "title": "Start at (%)",
               "type": "integer"
@@ -237,8 +242,8 @@
           ]
         },
         "threshold_percent": {
-          "default": 80,
-          "description": "Compact when the estimated context reaches this percent of the model's context window (1..100, default 80): its max_context_tokens, else the window its provider reports, else 128000.",
+          "default": 95,
+          "description": "Compact when the estimated context reaches this percent of the model's context window (1..100, default 95): its max_context_tokens, else the window its provider reports, else 128000.",
           "title": "Threshold (%)",
           "type": "integer"
         }
@@ -255,9 +260,46 @@
         "result_eviction"
       ]
     },
+    "dashboard": {
+      "additionalProperties": false,
+      "description": "The session dashboard of the web UI: sessions grouped by what they are doing now.",
+      "properties": {
+        "enable": {
+          "default": true,
+          "description": "Show the Dashboard screen in the web UI. The HTTP endpoint answers either way.",
+          "title": "Show the dashboard",
+          "type": "boolean"
+        },
+        "idle_window_hours": {
+          "description": "How long a finished session stays in the done column. 0 means the default of 24 hours.",
+          "title": "Idle window (hours)",
+          "type": "integer"
+        },
+        "refresh_interval_seconds": {
+          "default": 10,
+          "description": "Dashboard refresh interval in seconds. 0 means the default of 10 seconds. Allowed range: 5 to 3600 seconds.",
+          "title": "Refresh interval (seconds)",
+          "type": "integer"
+        },
+        "show_provider_limits": {
+          "default": true,
+          "description": "Show provider limits on the dashboard. Defaults to true.",
+          "title": "Show provider limits",
+          "type": "boolean"
+        }
+      },
+      "title": "Dashboard",
+      "type": "object",
+      "x-coddy-property-order": [
+        "enable",
+        "show_provider_limits",
+        "idle_window_hours",
+        "refresh_interval_seconds"
+      ]
+    },
     "decisions": {
       "additionalProperties": false,
-      "description": "Ask the NeuralDeep decisions API whether a shell command is safe before the permission gate decides: a safe command runs without a prompt, an unsafe one is asked about in every mode, bypass included, and rejected where nobody can answer.",
+      "description": "Ask the selected decisions model whether a shell command is safe before the permission gate decides: a safe command runs without a prompt, an unsafe one is asked about in every mode, bypass included, and rejected where nobody can answer.",
       "properties": {
         "enable": {
           "description": "Check run_command and ssh_run_command calls you did not allow explicitly before the permission gate decides: a safe command runs without a prompt, an unsafe one is asked about in every mode, bypass included, and rejected where nobody can answer. The allowlist, a session grant of exactly that command, a hook's allow and commands you approved in a prompt are not checked.",
@@ -265,12 +307,7 @@
           "type": "boolean"
         },
         "model": {
-          "default": "frida-decisions",
-          "description": "frida-decisions: encoder pass, up to 512 tokens of command text, ~20 ms per request. clef-flash: up to 8192 tokens, ~150 ms.",
-          "enum": [
-            "frida-decisions",
-            "clef-flash"
-          ],
+          "description": "Choose a configured provider/model reference before enabling the check. No model is selected by default.",
           "title": "Decisions model",
           "type": "string"
         },
@@ -289,6 +326,182 @@
         "enable",
         "model",
         "threshold"
+      ]
+    },
+    "extensions": {
+      "additionalProperties": false,
+      "description": "Operator-approved extension ZIP packages installed on startup.",
+      "properties": {
+        "channels": {
+          "additionalProperties": {
+            "additionalProperties": false,
+            "description": "Administrators and per-chat access.",
+            "properties": {
+              "admins": {
+                "description": "Platform user ids allowed to administer the channel and answer permission cards.",
+                "items": {
+                  "type": "string"
+                },
+                "title": "Administrators",
+                "type": "array"
+              },
+              "chats": {
+                "additionalProperties": {
+                  "additionalProperties": false,
+                  "description": "Per-chat access, workspace and presentation.",
+                  "properties": {
+                    "access": {
+                      "description": "allow, deny or admins; empty inherits the channel default.",
+                      "enum": [
+                        "allow",
+                        "deny",
+                        "admins"
+                      ],
+                      "title": "Access",
+                      "type": "string"
+                    },
+                    "presentation": {
+                      "additionalProperties": false,
+                      "description": "Optional output controls; omitted fields keep the channel behavior.",
+                      "properties": {
+                        "cards": {
+                          "description": "Show structured-question cards in this chat. Group permission cards go to administrators directly.",
+                          "title": "Interactive cards",
+                          "type": "boolean"
+                        },
+                        "narrative": {
+                          "description": "Show intermediate assistant text.",
+                          "title": "Intermediate text",
+                          "type": "boolean"
+                        },
+                        "reasoning": {
+                          "description": "Show reasoning when the channel supports it.",
+                          "title": "Reasoning",
+                          "type": "boolean"
+                        },
+                        "steps": {
+                          "description": "Show tool-call cards and command/path details.",
+                          "title": "Tool steps",
+                          "type": "boolean"
+                        }
+                      },
+                      "title": "Presentation",
+                      "type": "object",
+                      "x-coddy-property-order": [
+                        "steps",
+                        "narrative",
+                        "cards",
+                        "reasoning"
+                      ]
+                    },
+                    "resume_all": {
+                      "description": "Administrator ids allowed to list and resume all server sessions in this group. The group can see titles and replies. Empty keeps the group limited to its own sessions.",
+                      "items": {
+                        "type": "string"
+                      },
+                      "title": "Resume all sessions",
+                      "type": "array"
+                    },
+                    "users": {
+                      "description": "Additional user ids allowed in this group; non-administrators receive a workspace-read-only turn.",
+                      "items": {
+                        "type": "string"
+                      },
+                      "title": "Allowed users",
+                      "type": "array"
+                    },
+                    "workspace": {
+                      "description": "Absolute workspace path for this group.",
+                      "title": "Workspace",
+                      "type": "string"
+                    }
+                  },
+                  "title": "Chat policy",
+                  "type": "object",
+                  "x-coddy-property-order": [
+                    "access",
+                    "users",
+                    "resume_all",
+                    "workspace",
+                    "presentation"
+                  ]
+                },
+                "description": "Access and workspace for a specific group chat id.",
+                "title": "Chat overrides",
+                "type": "object"
+              },
+              "default_access": {
+                "description": "allow lets everyone chat, deny requires an explicit chat entry, admins allows only listed administrators. Empty keeps allow for compatibility.",
+                "enum": [
+                  "allow",
+                  "deny",
+                  "admins"
+                ],
+                "title": "Default access",
+                "type": "string"
+              },
+              "require_workspace": {
+                "description": "Refuse groups without an effective workspace instead of using the daemon working directory.",
+                "title": "Require workspace",
+                "type": "boolean"
+              },
+              "resume_all": {
+                "description": "Administrator ids allowed to list and resume all server sessions in direct messages. Empty limits each conversation to its own sessions.",
+                "items": {
+                  "type": "string"
+                },
+                "title": "Resume all sessions",
+                "type": "array"
+              }
+            },
+            "title": "Channel policy",
+            "type": "object",
+            "x-coddy-property-order": [
+              "admins",
+              "resume_all",
+              "default_access",
+              "require_workspace",
+              "chats"
+            ]
+          },
+          "description": "Host-side access and presentation policies, keyed by extension/channel id.",
+          "title": "Channel policies",
+          "type": "object"
+        },
+        "packages": {
+          "default": [],
+          "description": "Extension ZIP paths, relative to the configuration file or absolute. Each is enabled by default; set enabled to false to install without enabling.",
+          "items": {
+            "additionalProperties": false,
+            "description": "An approved extension ZIP.",
+            "properties": {
+              "enabled": {
+                "default": true,
+                "description": "Enable the package after installation; omitted means true.",
+                "title": "Enabled",
+                "type": "boolean"
+              },
+              "path": {
+                "description": "Extension ZIP path, relative to the configuration file or absolute.",
+                "title": "Path",
+                "type": "string"
+              }
+            },
+            "title": "Package",
+            "type": "object",
+            "x-coddy-property-order": [
+              "path"
+            ]
+          },
+          "title": "Packages",
+          "type": "array"
+        }
+      },
+      "title": "Extension packages",
+      "type": "object",
+      "x-coddy-property-order": [
+        "packages",
+        "channels"
       ]
     },
     "gateways": {
@@ -1061,6 +1274,49 @@
             "title": "Allow disabling reasoning",
             "type": "boolean"
           },
+          "decisions": {
+            "additionalProperties": false,
+            "description": "Manual decisions settings or cached discovery for this model. Omit the block to use automatic detection.",
+            "properties": {
+              "api": {
+                "description": "Use SystemOne or Decisions. Empty detects the protocol automatically.",
+                "enum": [
+                  "",
+                  "systemone",
+                  "decisions"
+                ],
+                "title": "Decisions API",
+                "type": "string"
+              },
+              "detected": {
+                "description": "Cached capability from model discovery, not a manual override.",
+                "readOnly": true,
+                "title": "Detected",
+                "type": "boolean"
+              },
+              "enable": {
+                "description": "Allow the command safety check to select this model. Explicit false disables decisions for this model.",
+                "title": "Enable decisions",
+                "type": "boolean"
+              },
+              "only": {
+                "description": "Hide this model from chat and utility roles, even when decisions are disabled.",
+                "title": "Decision-only",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "enable"
+            ],
+            "title": "Decisions",
+            "type": "object",
+            "x-coddy-property-order": [
+              "enable",
+              "api",
+              "only",
+              "detected"
+            ]
+          },
           "image_generation": {
             "description": "When true, the model may emit images natively through the provider's image generation tool, and the tool is included in every chat request sent with this model.",
             "title": "Image generation",
@@ -1141,14 +1397,16 @@
             "description": "Optional settings for this model on the Responses API.",
             "properties": {
               "dynamic_instructions": {
-                "description": "Override support for request-specific instructions. Leave unset in YAML to use the verified deployment default.",
+                "description": "Override support for request-specific instructions. Inherit uses the default for the model and endpoint.",
                 "title": "Dynamic instructions",
-                "type": "boolean"
+                "type": "boolean",
+                "x-coddy-inheritable-boolean": true
               },
               "lossless_replay": {
-                "description": "Override support for replaying ordered Responses items. Leave unset in YAML to use the verified deployment default.",
+                "description": "Override support for replaying ordered Responses items. Inherit uses the default for the model and endpoint.",
                 "title": "Lossless replay",
-                "type": "boolean"
+                "type": "boolean",
+                "x-coddy-inheritable-boolean": true
               },
               "use_api": {
                 "description": "For a provider of type openai, send this model's requests to Responses instead of Chat Completions.",
@@ -1199,7 +1457,8 @@
           "reasoning_default",
           "allow_reasoning_off",
           "toolset",
-          "responses"
+          "responses",
+          "decisions"
         ]
       },
       "title": "Logical models",
@@ -1361,7 +1620,7 @@
             ]
           },
           "api_base": {
-            "description": "Optional override of the provider's default API base URL. For neuraldeep it picks the deployment (Russia or the international mirror); for opencode it picks the gateway (the Go subscription or pay-as-you-go Console); ignored by codex and devin, which use their official endpoints, and by acp, whose agent runs on this machine.",
+            "description": "Optional override of the provider's default API base URL. For neuraldeep it picks the deployment (Russia or the international mirror); for opencode it picks the gateway (the Go subscription or pay-as-you-go Console); for grok the default is https://cli-chat-proxy.grok.com/v1 and the CLI login token is sent only to that host; ignored by codex and devin, which use their official endpoints, and by acp, whose agent runs on this machine.",
             "title": "API base URL",
             "type": "string"
           },
@@ -1429,6 +1688,7 @@
               "codex",
               "devin",
               "kimi",
+              "grok",
               "acp",
               "cursor"
             ],
@@ -1437,7 +1697,7 @@
           },
           "usage_limits_panel": {
             "default": true,
-            "description": "Show the account usage of this NeuralDeep, Codex, Devin or OpenAI-compatible provider here, in the console footer and in /usage, reading its usage endpoint (GET {api_base}/limits for OpenAI-compatible rows). Off hides the panel and stops those reads for this row.",
+            "description": "Show account limits in Statistics, the context popover, the console footer and /usage. Applies to NeuralDeep, Codex, Devin, OpenCode Go and OpenAI-compatible providers (GET {api_base}/limits). Turn off to stop checking this provider.",
             "title": "Usage limits panel",
             "type": "boolean"
           },
@@ -2133,6 +2393,7 @@
     "skills",
     "subagents",
     "hooks",
+    "extensions",
     "scheduler",
     "gateways",
     "logger",
@@ -2140,6 +2401,7 @@
     "browser",
     "httpserver",
     "sessions",
+    "dashboard",
     "prompts",
     "instructions"
   ]

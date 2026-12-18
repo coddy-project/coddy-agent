@@ -100,7 +100,12 @@ function openApp(hash: string) {
 test("a load at an address that names a setting rings it and puts the cursor in it", async () => {
   openApp("#/settings/agent?field=agent%3Amax_turns");
 
-  const input = (await screen.findByLabelText("Max turns")) as HTMLInputElement;
+  // The initial route also loads the Settings chunk.
+  const input = await screen.findByLabelText(
+    "Max turns",
+    {},
+    { timeout: 5000 },
+  );
   await waitFor(() =>
     expect(box("agent:max_turns")!.classList.contains("is-search-target")).toBe(
       true,

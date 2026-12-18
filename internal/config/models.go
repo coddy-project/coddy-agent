@@ -60,6 +60,7 @@ type ModelEntry struct {
 	// would. See toolsets.go and internal/agent/toolsets.go.
 	Toolset   string                 `yaml:"toolset,omitempty"`
 	Responses *ResponsesModelOptions `yaml:"responses,omitempty"`
+	Decisions *DecisionsModelOptions `yaml:"decisions,omitempty"`
 }
 
 // ResponsesModelOptions selects the Responses wire for an OpenAI row and
@@ -110,8 +111,17 @@ func (m *ModelEntry) Normalize() {
 
 // Validate checks a single model entry after Normalize (provider existence checked separately).
 func (m *ModelEntry) Validate() error {
-	_, _, err := SplitModelRef(m.Model)
-	return err
+	if _, _, err := SplitModelRef(m.Model); err != nil {
+		return err
+	}
+	if m.Decisions != nil {
+		switch m.Decisions.API {
+		case "", "systemone", "decisions":
+		default:
+			return fmt.Errorf("models[%s].decisions.api: must be systemone, decisions, or empty for automatic detection", m.Model)
+		}
+	}
+	return nil
 }
 
 func (m *ModelEntry) validateResponsesProvider(providerType string) error {

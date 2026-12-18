@@ -14,7 +14,7 @@ func ListSchedules(home string) []ScheduleBinding {
 	}
 	var out []ScheduleBinding
 	for _, entry := range entries {
-		if !entry.Enabled || entry.API != 2 {
+		if !entry.Enabled || entry.API < 2 {
 			continue
 		}
 		for _, schedule := range entry.Contributes.Schedules {

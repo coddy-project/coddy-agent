@@ -1,3 +1,4 @@
+import { historyProjects, type HistoryProject } from "./projectFilter";
 import type { SessionRow } from "./types";
 import {
   readSessionPref,
@@ -11,12 +12,18 @@ import {
  * the headings fall, so switching the mode costs no request and never reorders
  * what the server sorted inside a group.
  */
-export type SessionGroupMode = "none" | "time" | "workspace" | "tag";
+export type SessionGroupMode =
+  | "none"
+  | "time"
+  | "workspace"
+  | "project"
+  | "tag";
 
 export const SESSION_GROUP_MODES: readonly SessionGroupMode[] = [
   "none",
   "time",
   "workspace",
+  "project",
   "tag",
 ];
 
@@ -33,7 +40,7 @@ export function isSessionGroupMode(value: string): value is SessionGroupMode {
 
 /**
  * One heading and the rows under it. `labelKey` names a bucket whose title is
- * translated (the age buckets, "no workspace"); `label` carries a value that is
+ * translated (the age buckets, "no tags"); `label` carries a value that is
  * the user's own text (a folder name, a tag) and is never translated.
  */
 export type SessionGroup = {
@@ -183,8 +190,7 @@ function groupByWorkspace(rows: readonly SessionRow[]): SessionGroup[] {
   // are two projects, and merging them under one heading would hide that.
   const byPath = new Map<string, SessionGroup>();
   const unknown: SessionGroup = {
-    key: "no-workspace",
-    labelKey: "sessions.group.noWorkspace",
+    key: "unfiled",
     rows: [],
   };
   for (const row of rows) {
@@ -224,6 +230,26 @@ function groupByWorkspace(rows: readonly SessionRow[]): SessionGroup[] {
     out.push(unknown);
   }
   return out;
+}
+
+function groupByProject(
+  rows: readonly SessionRow[],
+  projects: readonly HistoryProject[],
+): SessionGroup[] {
+  const buckets = new Map<string, SessionGroup>();
+  for (const { id, name } of projects) {
+    buckets.set(id, { key: `project:${id}`, label: name, rows: [] });
+  }
+  const other: SessionGroup = {
+    key: "no-project",
+    labelKey: "sessions.group.noProject",
+    rows: [],
+  };
+  for (const row of rows)
+    (buckets.get(row.workspaceGroupId ?? "") ?? other).rows.push(row);
+  const groups = [...buckets.values()].filter((group) => group.rows.length > 0);
+  if (other.rows.length) groups.push(other);
+  return groups;
 }
 
 function groupByTag(rows: readonly SessionRow[]): SessionGroup[] {
@@ -275,10 +301,14 @@ export function groupSessions(
   rows: readonly SessionRow[],
   mode: SessionGroupMode,
   now: number = Date.now(),
+  projects?: readonly HistoryProject[],
 ): SessionGroup[] {
   const pinned = rows.filter((row) => row.pinned);
   const rest = rows.filter((row) => !row.pinned);
-  const groups = groupTheRest(rest, mode, now);
+  const groups =
+    mode === "project"
+      ? groupByProject(rest, projects ?? historyProjects(rows))
+      : groupTheRest(rest, mode, now);
   if (pinned.length === 0) {
     return groups;
   }
@@ -290,7 +320,7 @@ export function groupSessions(
 
 function groupTheRest(
   rows: readonly SessionRow[],
-  mode: SessionGroupMode,
+  mode: Exclude<SessionGroupMode, "project">,
   now: number,
 ): SessionGroup[] {
   switch (mode) {

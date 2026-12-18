@@ -53,7 +53,7 @@ function question(fill: string, ink: string): string {
 const done = badge(
   '<circle cx="50" cy="50" r="12" fill="#c4b5fd" stroke="#211932" stroke-width="4"/>',
 );
-const failed = "/coddy-favicon-alert.svg";
+const failed = "/coddy-favicon-alert.svg?v=2";
 const bright = question("#ddd6fe", "#271448");
 const dim = question("#6d28d9", "#ffffff");
 

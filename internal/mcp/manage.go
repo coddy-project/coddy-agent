@@ -33,9 +33,10 @@ const (
 
 // ManagedServer is one merged server definition with its scope and origin.
 type ManagedServer struct {
-	Config config.MCPServerConfig
-	Scope  string
-	Origin string
+	Config    config.MCPServerConfig
+	Scope     string
+	Origin    string
+	oauthHome string
 }
 
 // ListManagedServers merges the global and the project servers for cwd in
@@ -69,7 +70,13 @@ func loadMCPJSONTolerant(path string, log *slog.Logger) []config.MCPServerConfig
 // project file over them. A broken file is logged and skipped, as at session
 // start.
 func GlobalServers(cfg *config.Config, log *slog.Logger) []ManagedServer {
-	return mergeManaged(loadMCPJSONTolerant(config.GlobalMCPJSONPath(cfg.Paths.Home), log), nil)
+	servers := mergeManaged(loadMCPJSONTolerant(config.GlobalMCPJSONPath(cfg.Paths.Home), log), nil)
+	for i := range servers {
+		if servers[i].Config.OAuth != nil {
+			servers[i].oauthHome = cfg.Paths.Home
+		}
+	}
+	return servers
 }
 
 // ListManagedServersTolerant is ListManagedServers with a broken mcp.json
@@ -219,8 +226,19 @@ func SaveServer(cfg *config.Config, cwd, name, scope string, entry config.MCPJSO
 		if err != nil {
 			return config.MCPJSONServer{}, err
 		}
+		// Editors without OAuth fields omit them. Keeping the stored client
+		// is subject to the same fingerprint check as a redacted value.
+		if exists && next.OAuth == nil && stored.OAuth != nil {
+			next.OAuth = stored.OAuth
+			kept = true
+		}
 		if kept && scope == ScopeLocal && shown == "" {
 			return config.MCPJSONServer{}, fmt.Errorf("mcp server %q: keeping a stored value of a project entry needs the fingerprint the list showed for it", name)
+		}
+		if next.OAuth != nil {
+			if err := validateOAuthConfig(config.MCPServerFromJSON(name, next)); err != nil {
+				return config.MCPJSONServer{}, fmt.Errorf("%w; edit oauth in mcp.json", err)
+			}
 		}
 		return next, nil
 	})

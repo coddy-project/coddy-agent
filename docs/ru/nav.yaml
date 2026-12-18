@@ -52,6 +52,12 @@ pages:
     en:
       title: "Kimi"
       summary: "Kimi Code subscription and Platform configuration, regional endpoints, CLI credentials, usage and security."
+  features/grok.md:
+    title: "Grok"
+    summary: "Подписка xAI Grok через вход Grok CLI, заголовок версии клиента и куда уходит токен этого входа."
+    en:
+      title: "Grok"
+      summary: "xAI Grok subscription through the Grok CLI login, the client version header, and where that login token is sent."
   features/browser.md:
     title: "Coddy for Browser"
     summary: "Ваш собственный браузер - Chrome, Яндекс Браузер или Firefox - как руки агента через расширение Coddy for Browser - инструмент browser, группы вкладок, одобрение сайтов, файлы, веб-интерфейс в боковой панели, чаты других процессов и роя."
@@ -124,6 +130,12 @@ pages:
     en:
       title: "Web UI"
       summary: "The embedded single-page app served by coddy serve, with sessions, the composer, modes and models, attachments, settings, themes and languages."
+  surfaces/dashboard.md:
+    title: "Дашборд сессий"
+    summary: "Как следить за статусом чатов, находить запросы, которые ждут ответа, и управлять несколькими чатами сразу."
+    en:
+      title: "Session dashboard"
+      summary: "Track chats by status, find pending requests and manage several chats at once."
   surfaces/desktop.md:
     title: "Окно на рабочем столе"
     summary: "coddy desktop, веб-интерфейс как окно приложения с чатами по вкладкам, запоминаемый порт, клавиши и что даёт окну каждая платформа."
@@ -208,6 +220,12 @@ pages:
     en:
       title: "Sessions"
       summary: "Session bundles on disk, resuming, history rewind on message edit, todo lists, the sessions CLI."
+  features/workspace-groups.md:
+    title: "Проекты с несколькими папками"
+    summary: "Дополнительные папки проектов, режимы загрузки инструкций, снимки сессий и проверка доверия при делегировании задач в другой проект."
+    en:
+      title: "Multi-folder projects"
+      summary: "Additional project folders, instruction policies, session snapshots and delegated project trust."
   features/worktrees.md:
     title: "Git worktree"
     summary: "Новые ветки для задач от origin, перенос сессий, поле ввода веб-интерфейса и группировка по проектам."
@@ -238,6 +256,12 @@ pages:
     en:
       title: "Extensions"
       summary: "JavaScript UI and wazero backends, agent tools, custom modes, commands, mentions, host capabilities and binary assets."
+  features/messenger-extensions.md:
+    title: "Расширения мессенджеров"
+    summary: "SDK для мессенджеров без привязки к платформе, независимые WASM-каналы для MAX, Yandex, VK Teams, Viber, eXpress и Bitrix24, доставка файлов, вебхуки и работа в режиме демона."
+    en:
+      title: "Messenger extensions"
+      summary: "Platform-neutral messenger SDK, independent WASM channels for MAX, Yandex, VK Teams, Viber, eXpress and Bitrix24, file delivery, webhooks and daemon operation."
   features/hooks.md:
     title: "Хуки"
     summary: "Хуки жизненного цикла в формате hooks.json из Claude Code, события, матчеры, данные на stdin, коды выхода и JSON-ответы, доверие к проекту."
@@ -250,6 +274,12 @@ pages:
     en:
       title: "MCP servers"
       summary: "Connecting MCP servers over stdio, streamable HTTP and SSE, mcp.json files, workspace trust, enable switches, the management API."
+  features/tool-scripts.md:
+    title: "Скрипты вызова инструментов"
+    summary: "Как вызвать доступные на этом ходу инструменты из песочницы JavaScript и вернуть модели одно значение JSON."
+    en:
+      title: "Tool scripts"
+      summary: "Call tools offered on the current turn from sandboxed JavaScript and return one JSON result to the model."
   features/devin.md:
     title: "Devin"
     summary: "Модели аккаунта Devin (Cognition) - вход через браузер или вход из Devin CLI, одна модель на семейство с уровнями рассуждения, сопоставленными её вариантам, и откуда берётся токен сессии."
@@ -264,10 +294,10 @@ pages:
       summary: "Using the OpenCode Go and Console gateways with account login or a service account key - model protocols, client headers and gateway selection."
   features/acp-provider.md:
     title: "ACP-агент как модель"
-    summary: "Локальный ACP-агент (Claude Code, Codex, OpenCode, ZCode, другой Coddy) в роли модели - блок acp, одна сессия агента на сессию Coddy, запросы разрешений агента, режимы \"План\" и \"Чат\", процесс агента."
+    summary: "Локальный ACP-агент (Claude Code, Codex, OpenCode, ZCode, Pi, другой Coddy) в роли модели - блок acp, одна сессия агента на сессию Coddy, запросы разрешений агента, режимы \"План\" и \"Чат\", процесс агента."
     en:
       title: "ACP agent as a model"
-      summary: "Serving a local ACP agent (Claude Code, Codex, OpenCode, ZCode, another Coddy) as a model - the acp block, one agent session per Coddy session, its permission requests, plan and ask modes, the agent process."
+      summary: "Serving a local ACP agent (Claude Code, Codex, OpenCode, ZCode, Pi, another Coddy) as a model - the acp block, one agent session per Coddy session, its permission requests, plan and ask modes, the agent process."
   features/web-search.md:
     title: "Веб-поиск"
     summary: "Какие поисковые системы опрашивает websearch, как заблокированный бэкенд попадает в отчёт, а не считается пустой выдачей, порог релевантности и подключение собственного SearXNG."
@@ -354,10 +384,10 @@ pages:
       summary: "The on-demand memory subagent the model delegates to through spawn_agent, what it recalls and saves, its tools, the storage layout, configuration and cost."
   features/decisions.md:
     title: "Безопасность команд (decisions)"
-    summary: "Проверка NeuralDeep decisions, которая спрашивает, безопасна ли shell-команда, до шлюза разрешений: безопасная выполняется без запроса, о небезопасной спрашивают в любом режиме, включая bypass, а если ответить некому, её отклоняют."
+    summary: "Настроенные провайдер и модель проверяют shell-команды до шлюза разрешений; небезопасная команда и отсутствие вердикта требуют одобрения в любом режиме."
     en:
       title: "Command safety (decisions)"
-      summary: "The NeuralDeep decisions check that asks whether a shell command is safe before the permission gate: a safe command runs without a prompt, an unsafe one is asked about in every mode, bypass included, and rejected where nobody can answer."
+      summary: "A configurable provider and model check shell commands before the permission gate; unsafe commands and missing verdicts require approval in every mode."
   features/session-export.md:
     title: "Экспорт сессии"
     summary: "/export и coddy sessions export, форматы, правила путей, параметры обрезки, JSON-документ."

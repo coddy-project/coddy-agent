@@ -135,7 +135,7 @@ func TestProviderUsagePiUnauthorizedRetriesAfterTheCommandDelay(t *testing.T) {
 	if err != nil || second.Error != ProviderUsageErrorUnauthorized || calls != 1 {
 		t.Fatalf("sticky err=%v update=%+v calls=%d", err, second, calls)
 	}
-	clock.advance(providerUsageCommandRetry)
+	clock.advance(providerUsageCredentialRetry)
 	third, err := m.ProviderUsage(context.Background(), "pi", false)
 	if err != nil || third.Error != "" || calls != 2 || len(third.Windows) != 1 || third.Windows[0].UsedPercent != 100 {
 		t.Fatalf("retry err=%v update=%+v calls=%d", err, third, calls)

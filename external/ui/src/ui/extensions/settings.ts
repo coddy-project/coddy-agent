@@ -1,3 +1,4 @@
+import { withoutDecisionsMetadata } from "../settings/decisionsModels";
 import type {
   AnySettingsField,
   SettingsSection,
@@ -135,7 +136,7 @@ export function extensionSettings(
         const response = await fetch("/coddy/config", {
           method: "PUT",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(next),
+          body: JSON.stringify(withoutDecisionsMetadata(next)),
           signal,
         });
         if (!response.ok)

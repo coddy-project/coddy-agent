@@ -152,6 +152,16 @@ const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
   if (path === "/coddy/config/schema") return json(configSchema);
   if (path === "/coddy/config")
     return json({ models: [{ model: "fake/alpha" }] });
+  if (path.startsWith("/coddy/dashboard")) {
+    return json({
+      activeCount: 1,
+      idleWindowHours: 24,
+      sessions: [
+        { id: SID, title: "A chat", status: "idle" },
+        { id: OTHER_SID, title: "Another chat", status: "working" },
+      ],
+    });
+  }
   if (path.startsWith("/coddy/sessions?")) {
     return json({
       active_count: 2,
@@ -206,6 +216,12 @@ function pressEscape(
 
 const settle = () => act(async () => new Promise((r) => setTimeout(r, 50)));
 
+// A screen of the rail is a lazy chunk: under a full parallel run the module
+// can take longer to load than the one-second default of findBy*, so the wait
+// is explicit. The assertion stays the same - the screen must appear.
+const findScreen = (testId: string) =>
+  screen.findByTestId(testId, {}, { timeout: 5000 });
+
 async function backInChat(screenTestId: string) {
   await waitFor(() => expect(screen.queryByTestId(screenTestId)).toBeNull());
   await waitFor(() => expect(window.location.hash).toBe(`#/s/${SID}`));
@@ -222,6 +238,8 @@ test("Escape closes the documentation reader opened from the rail", async () => 
 test("Escape closes Settings opened from the rail", async () => {
   mountInChat();
   fireEvent.click(await screen.findByTestId("nav-settings"));
+  // The first click loads the Settings chunk before the drawer can mount.
+  await act(() => vi.dynamicImportSettled());
   await screen.findByTestId("settings-screen");
   pressEscape();
   await backInChat("settings-screen");
@@ -323,6 +341,23 @@ test("on desktop Tasks stays open across rail screens and uses local panel state
   expect(window.location.hash).not.toContain("/tasks");
 });
 
+// Keep the chat’s Tasks dock out of the way until the board closes.
+test("the dashboard hides the Tasks panel and gives it back on return", async () => {
+  mountInChat();
+  fireEvent.click(await screen.findByTestId("open-tasks"));
+  await screen.findByTestId("bgtasks-panel");
+
+  fireEvent.click(await screen.findByTestId("nav-dashboard"));
+  await findScreen("dashboard-view");
+  expect(screen.queryByTestId("bgtasks-panel")).toBeNull();
+
+  fireEvent.click(screen.getByTestId("dashboard-close"));
+  await waitFor(() =>
+    expect(screen.queryByTestId("dashboard-view")).toBeNull(),
+  );
+  await screen.findByTestId("bgtasks-panel");
+});
+
 // Tasks belongs to the chat on screen, not to the rail: on desktop it stays
 // open while History picks another chat and shows that chat's tasks, and the
 // backdrop that takes History down leaves it where it was.
@@ -400,6 +435,7 @@ const RAIL_SCREEN_PAGES: Record<
   { href: string; testId: string }
 > = {
   statistics: { href: "#/statistics", testId: "statistics-view" },
+  dashboard: { href: "#/dashboard", testId: "dashboard-view" },
   history: { href: appNavHrefHistory(), testId: "sessions" },
   scheduler: { href: appNavHrefScheduler(), testId: "scheduler-drawer" },
   swarm: { href: appNavHrefSwarm(), testId: "swarm-view" },
@@ -414,7 +450,7 @@ test("every screen of the rail closes on Escape and gives the address back to th
     await screen.findByTestId("nav-settings");
     history.replaceState(null, "", `/${page.href}`);
     window.dispatchEvent(new HashChangeEvent("hashchange"));
-    await screen.findByTestId(page.testId);
+    await findScreen(page.testId);
     // What the screen reads on opening is in (the reader moves on to its
     // first page): the operator presses Escape on a screen they see.
     await settle();
@@ -438,7 +474,7 @@ test("every screen of the rail dims the chat and closes on a click beside it", a
     await screen.findByTestId("nav-settings");
     history.replaceState(null, "", `/${page.href}`);
     window.dispatchEvent(new HashChangeEvent("hashchange"));
-    await screen.findByTestId(page.testId);
+    await findScreen(page.testId);
     await settle();
     const backdrop = document.querySelector(".backdrop.is-open");
     expect(backdrop, id).not.toBeNull();
@@ -470,6 +506,62 @@ test("the backdrop takes the swarm screen down too", async () => {
   await screen.findByTestId("swarm-view");
   fireEvent.click(document.querySelector(".backdrop.is-open")!);
   await backInChat("swarm-view");
+});
+
+test("the same dashboard card opens its chat again after returning to the board", async () => {
+  mountInChat();
+  await screen.findByTestId("chat-screen-stub");
+
+  const openBoard = async () => {
+    history.replaceState(null, "", "/#/dashboard");
+    window.dispatchEvent(new HashChangeEvent("hashchange"));
+    await screen.findByTestId("dashboard-view");
+  };
+  const openCard = async (title: string) => {
+    fireEvent.click(
+      await screen.findByRole("button", { name: `Open session ${title}` }),
+    );
+  };
+
+  await openBoard();
+  await openCard("Another chat");
+  await waitFor(() => expect(window.location.hash).toBe(`#/s/${OTHER_SID}`));
+  expect(screen.queryByTestId("dashboard-view")).toBeNull();
+  expect(screen.getByTestId("chat-screen-stub")).toBeTruthy();
+
+  await openBoard();
+  await openCard("Another chat");
+  await waitFor(() => expect(window.location.hash).toBe(`#/s/${OTHER_SID}`));
+  expect(screen.queryByTestId("dashboard-view")).toBeNull();
+  expect(screen.getByTestId("chat-screen-stub")).toBeTruthy();
+});
+
+test("the dashboard guide returns to the board on Escape", async () => {
+  mountInChat();
+  fireEvent.click(await screen.findByTestId("nav-dashboard"));
+  fireEvent.click(await screen.findByTestId("dashboard-help"));
+  await findScreen("docs-view");
+  await settle();
+  pressEscape();
+  await findScreen("dashboard-view");
+  expect(window.location.hash).toBe("#/dashboard");
+});
+
+test("the dashboard owns the tab title but keeps the chat mounted", async () => {
+  mountInChat();
+  const chat = await screen.findByTestId("chat-screen-stub");
+  const chatTitle = document.title;
+  expect(chatTitle).not.toMatch(/^Dashboard/);
+  history.replaceState(null, "", "/#/dashboard");
+  window.dispatchEvent(new HashChangeEvent("hashchange"));
+  await screen.findByTestId("dashboard-view");
+  expect(screen.getByTestId("chat-screen-stub")).toBe(chat);
+  // The board names the tab itself while it is open, whatever it says.
+  await waitFor(() => expect(document.title).not.toBe(chatTitle));
+  pressEscape();
+  await backInChat("dashboard-view");
+  expect(screen.getByTestId("chat-screen-stub")).toBe(chat);
+  await waitFor(() => expect(document.title).toBe(chatTitle));
 });
 
 test("on a relay the swarm is home: Escape leaves it, and closes what opened over it", async () => {

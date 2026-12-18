@@ -1,4 +1,4 @@
-// Remote MCP transports: streamable HTTP (2025-03-26 spec) and the legacy
+// Remote MCP transports: per-request and session-based Streamable HTTP and the legacy
 // HTTP+SSE transport (2024-11-05 spec), plus the shared SSE stream parser.
 package mcp
 
@@ -25,10 +25,14 @@ import (
 // HTTP+SSE transport at the same URL, mirroring what Cursor and Claude Code
 // do for url-only entries.
 func NewHTTPClient(ctx context.Context, name, rawURL string, headers map[string]string, log *slog.Logger) (*Client, error) {
+	return newHTTPClient(ctx, name, rawURL, headers, log, http.DefaultClient)
+}
+
+func newHTTPClient(ctx context.Context, name, rawURL string, headers map[string]string, log *slog.Logger, hc *http.Client) (*Client, error) {
 	tr := &streamableHTTPTransport{
 		url:     rawURL,
 		headers: headers,
-		hc:      http.DefaultClient,
+		hc:      hc,
 		msgs:    make(chan []byte, 16),
 		closed:  make(chan struct{}),
 		stopped: make(chan struct{}),
@@ -39,9 +43,14 @@ func NewHTTPClient(ctx context.Context, name, rawURL string, headers map[string]
 	if streamErr == nil {
 		return client, nil
 	}
-	sseClient, sseErr := NewSSEClient(ctx, name, rawURL, headers, log)
+	if !errors.Is(streamErr, errTryLegacySSE) {
+		return nil, streamErr
+	}
+	sseClient, sseErr := newSSEClient(ctx, name, rawURL, headers, log, hc)
 	if sseErr == nil {
-		log.Info("mcp streamable http failed; connected via legacy SSE", "server", name, "error", streamErr)
+		if log != nil {
+			log.Info("mcp streamable http failed; connected via legacy SSE", "server", name, "error", streamErr)
+		}
 		return sseClient, nil
 	}
 	return nil, fmt.Errorf("streamable http: %v; sse fallback: %w", streamErr, sseErr)
@@ -51,11 +60,31 @@ func NewHTTPClient(ctx context.Context, name, rawURL string, headers map[string]
 // url announces the POST endpoint in its first event and then carries every
 // server->client JSON-RPC message.
 func NewSSEClient(ctx context.Context, name, rawURL string, headers map[string]string, log *slog.Logger) (*Client, error) {
-	tr, err := newSSETransport(ctx, name, rawURL, headers)
+	return newSSEClient(ctx, name, rawURL, headers, log, http.DefaultClient)
+}
+
+func newSSEClient(ctx context.Context, name, rawURL string, headers map[string]string, log *slog.Logger, hc *http.Client) (*Client, error) {
+	tr, err := newSSETransport(ctx, name, rawURL, headers, hc)
 	if err != nil {
 		return nil, err
 	}
 	return newClientWithTransport(ctx, name, tr, log)
+}
+
+// Do not let a 307 or 308 replay a tool call or forward its arguments and
+// parameter headers to a new endpoint. Leave the caller's client untouched.
+func postMCP(client *http.Client, req *http.Request) (*http.Response, error) {
+	hc := *client
+	hc.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	resp, err := hc.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
+		_ = resp.Body.Close()
+		return nil, fmt.Errorf("mcp: refused HTTP %d redirect", resp.StatusCode)
+	}
+	return resp, nil
 }
 
 // ---- streamable HTTP transport ----
@@ -66,8 +95,9 @@ type streamableHTTPTransport struct {
 	hc      *http.Client
 	msgs    chan []byte
 
-	mu        sync.Mutex
-	sessionID string
+	mu            sync.Mutex
+	sessionID     string
+	legacyVersion string
 	// closing refuses new requests once Close began; inflight counts the
 	// requests (and the event streams answering them) still running, which
 	// Close waits for before it counts the transport as stopped. life ends
@@ -97,6 +127,10 @@ func (e *httpStatusError) Error() string {
 }
 
 func (t *streamableHTTPTransport) Send(ctx context.Context, data []byte) error {
+	return t.send(ctx, data, nil)
+}
+
+func (t *streamableHTTPTransport) send(ctx context.Context, data []byte, modern http.Header) error {
 	t.mu.Lock()
 	if t.closing {
 		t.mu.Unlock()
@@ -126,16 +160,17 @@ func (t *streamableHTTPTransport) Send(ctx context.Context, data []byte) error {
 	if err != nil {
 		return err
 	}
+	t.applyHeaders(req.Header)
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json, text/event-stream")
-	for k, v := range t.headers {
-		req.Header.Set(k, v)
+	for key, values := range modern {
+		req.Header[key] = values
 	}
 	if sentSession != "" {
 		req.Header.Set("Mcp-Session-Id", sentSession)
 	}
 
-	resp, err := t.hc.Do(req)
+	resp, err := postMCP(t.hc, req)
 	if err != nil {
 		return err
 	}
@@ -145,7 +180,7 @@ func (t *streamableHTTPTransport) Send(ctx context.Context, data []byte) error {
 		// initialize, which is a new connection here.
 		t.lostOnce.Do(func() { close(t.lost) })
 	}
-	if sid := resp.Header.Get("Mcp-Session-Id"); sid != "" {
+	if sid := resp.Header.Get("Mcp-Session-Id"); modern == nil && resp.StatusCode < 300 && sid != "" {
 		t.mu.Lock()
 		t.sessionID = sid
 		t.mu.Unlock()
@@ -153,13 +188,15 @@ func (t *streamableHTTPTransport) Send(ctx context.Context, data []byte) error {
 
 	switch {
 	case resp.StatusCode == http.StatusAccepted || resp.StatusCode == http.StatusNoContent:
-		// Notification (or fire-and-forget request) accepted.
 		_ = resp.Body.Close()
-		return nil
+		return emptyHTTPReply(data)
 	case resp.StatusCode >= 400:
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		body, err := readProtocolError(resp)
 		_ = resp.Body.Close()
-		return &httpStatusError{status: resp.StatusCode, body: string(body)}
+		if err != nil {
+			return err
+		}
+		return &httpStatusError{status: resp.StatusCode, body: string(body[:min(len(body), 4096)])}
 	case strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream"):
 		// Responses stream in as SSE events; read them in the background
 		// until the server closes this response stream, the call that
@@ -183,16 +220,28 @@ func (t *streamableHTTPTransport) Send(ctx context.Context, data []byte) error {
 		}()
 		return nil
 	default:
-		body, err := io.ReadAll(resp.Body)
+		body, err := io.ReadAll(io.LimitReader(resp.Body, transportMaxMessage+1))
 		_ = resp.Body.Close()
 		if err != nil {
 			return err
 		}
-		if len(bytes.TrimSpace(body)) > 0 {
-			t.deliver(body)
+		if len(body) > transportMaxMessage {
+			return fmt.Errorf("mcp: the response is longer than %d MiB", transportMaxMessage>>20)
 		}
+		if len(bytes.TrimSpace(body)) == 0 {
+			return emptyHTTPReply(data)
+		}
+		t.deliver(body)
 		return nil
 	}
+}
+
+func emptyHTTPReply(data []byte) error {
+	// Only notifications can complete without a JSON-RPC response.
+	if requestID(data) != nil {
+		return errors.New("mcp: empty response to HTTP request")
+	}
+	return nil
 }
 
 // requestID is the id of the JSON-RPC request data, or nil for a
@@ -275,6 +324,17 @@ func (t *streamableHTTPTransport) Close() error {
 	return nil
 }
 
+func (t *streamableHTTPTransport) applyHeaders(h http.Header) {
+	for k, v := range t.headers {
+		if !reservedMCPHeader(k) {
+			h.Set(k, v)
+		}
+	}
+	if t.legacyVersion != "" {
+		h.Set("MCP-Protocol-Version", t.legacyVersion)
+	}
+}
+
 // endSession sends the DELETE that ends sessionID on the server.
 func (t *streamableHTTPTransport) endSession(sessionID string) {
 	ctx, cancel := context.WithTimeout(context.Background(), streamableSessionEndTimeout)
@@ -283,9 +343,7 @@ func (t *streamableHTTPTransport) endSession(sessionID string) {
 	if err != nil {
 		return
 	}
-	for k, v := range t.headers {
-		req.Header.Set(k, v)
-	}
+	t.applyHeaders(req.Header)
 	req.Header.Set("Mcp-Session-Id", sessionID)
 	resp, err := t.hc.Do(req)
 	if err != nil {
@@ -308,9 +366,14 @@ type sseTransport struct {
 	cancel    context.CancelFunc
 	closed    chan struct{}
 	closeOnce sync.Once
+	// readErr is the error the event stream ended on - an event or a line
+	// over transportMaxMessage, a dead connection - recorded before msgs
+	// closes so pending calls report the cause; a deliberate Close leaves
+	// it nil.
+	readErr error
 }
 
-func newSSETransport(ctx context.Context, name, rawURL string, headers map[string]string) (*sseTransport, error) {
+func newSSETransport(ctx context.Context, name, rawURL string, headers map[string]string, hc *http.Client) (*sseTransport, error) {
 	// The event stream must outlive the connect ctx: it carries every later
 	// response, so it gets its own lifetime, cancelled by Close. The connect
 	// phase (GET headers + endpoint event), however, must honor the caller's
@@ -329,7 +392,7 @@ func newSSETransport(ctx context.Context, name, rawURL string, headers map[strin
 	for k, v := range headers {
 		req.Header.Set(k, v)
 	}
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := hc.Do(req)
 	if err != nil {
 		cancel()
 		return nil, fmt.Errorf("mcp %s: sse connect: %w", name, err)
@@ -344,7 +407,7 @@ func newSSETransport(ctx context.Context, name, rawURL string, headers map[strin
 
 	t := &sseTransport{
 		headers: headers,
-		hc:      http.DefaultClient,
+		hc:      hc,
 		msgs:    make(chan []byte, 16),
 		stream:  streamCtx,
 		cancel:  cancel,
@@ -358,7 +421,7 @@ func newSSETransport(ctx context.Context, name, rawURL string, headers map[strin
 		// the stream dies fails pending calls fast instead of letting them
 		// hang until their ctx expires.
 		defer close(t.msgs)
-		_ = readSSE(resp.Body, func(event, data string) {
+		if err := readSSE(resp.Body, func(event, data string) {
 			if event == "endpoint" {
 				select {
 				case endpointCh <- data:
@@ -371,7 +434,15 @@ func newSSETransport(ctx context.Context, name, rawURL string, headers map[strin
 			case t.msgs <- []byte(data):
 			case <-t.closed:
 			}
-		})
+		}); err != nil {
+			// A stream that broke on its own is why pending calls are
+			// failing; a deliberate Close is not a failure.
+			select {
+			case <-t.closed:
+			default:
+				t.readErr = err
+			}
+		}
 	}()
 
 	select {
@@ -415,7 +486,7 @@ func (t *sseTransport) Send(ctx context.Context, data []byte) error {
 	for k, v := range t.headers {
 		req.Header.Set(k, v)
 	}
-	resp, err := t.hc.Do(req)
+	resp, err := postMCP(t.hc, req)
 	if err != nil {
 		return err
 	}
@@ -430,6 +501,10 @@ func (t *sseTransport) Send(ctx context.Context, data []byte) error {
 
 func (t *sseTransport) Messages() <-chan []byte { return t.msgs }
 
+// Err reports the error the event stream ended on, or nil when it ended
+// with the server or with Close.
+func (t *sseTransport) Err() error { return t.readErr }
+
 // Close ends the event stream. Closing twice is a no-op.
 func (t *sseTransport) Close() error {
 	t.closeOnce.Do(func() {
@@ -441,25 +516,21 @@ func (t *sseTransport) Close() error {
 
 // ---- SSE parsing ----
 
-// sseMaxLine bounds one line of an event stream. A server sends a JSON-RPC
-// message as one data line, and a tool result may carry 20 MiB of pictures
-// (maxToolImagesBytes), about 27 MiB once base64 encoded, with its text
-// beside them.
-const sseMaxLine = 32 << 20
-
 // readSSE parses a text/event-stream, invoking emit once per event with the
-// event name ("" for unnamed = "message" events) and the joined data payload.
+// event name ("" for unnamed = "message" events) and the joined data
+// payload. One line is bounded by the scanner, and the event it
+// accumulates into, by transportMaxMessage.
 func readSSE(r io.Reader, emit func(event, data string)) error {
 	scanner := bufio.NewScanner(r)
-	scanner.Buffer(make([]byte, 0, 64*1024), sseMaxLine)
+	scanner.Buffer(make([]byte, 0, 64*1024), transportMaxMessage)
 	event := ""
-	var dataLines []string
+	var payload strings.Builder
 	flush := func() {
-		if len(dataLines) > 0 {
-			emit(event, strings.Join(dataLines, "\n"))
+		if payload.Len() > 0 {
+			emit(event, strings.TrimSuffix(payload.String(), "\n"))
 		}
 		event = ""
-		dataLines = nil
+		payload.Reset()
 	}
 	for scanner.Scan() {
 		line := scanner.Text()
@@ -471,12 +542,19 @@ func readSSE(r io.Reader, emit func(event, data string)) error {
 		case strings.HasPrefix(line, "event:"):
 			event = strings.TrimSpace(strings.TrimPrefix(line, "event:"))
 		case strings.HasPrefix(line, "data:"):
-			dataLines = append(dataLines, strings.TrimPrefix(strings.TrimPrefix(line, "data:"), " "))
+			data := strings.TrimPrefix(strings.TrimPrefix(line, "data:"), " ")
+			if payload.Len()+len(data)+1 > transportMaxMessage {
+				return fmt.Errorf("an event of the stream is longer than %d MiB", transportMaxMessage>>20)
+			}
+			payload.WriteString(data)
+			payload.WriteByte('\n')
 		}
 	}
-	flush()
+	if scanner.Err() == nil {
+		flush()
+	}
 	if errors.Is(scanner.Err(), bufio.ErrTooLong) {
-		return fmt.Errorf("a line of the event stream is longer than %d MiB", sseMaxLine>>20)
+		return fmt.Errorf("a line of the event stream is longer than %d MiB", transportMaxMessage>>20)
 	}
 	return scanner.Err()
 }

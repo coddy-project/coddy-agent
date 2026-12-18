@@ -41,6 +41,14 @@ test("preserves known image output without catalog windows", async () => {
         { id: "yes", catalog: { image_output: true } },
         { id: "no", context_window: 100, catalog: { image_output: false } },
         { id: "unknown", catalog: { context_window: 200 } },
+        {
+          id: "explicit",
+          multimodal: false,
+          image_output: false,
+          text_output: false,
+          catalog: { multimodal: true, image_output: true },
+        },
+        { id: "legacy-input", catalog: { multimodal: false } },
       ],
     }),
   } as Response);
@@ -57,6 +65,14 @@ test("preserves known image output without catalog windows", async () => {
       { id: "yes", catalog: { image_output: true } },
       { id: "no", context_window: 100, catalog: { image_output: false } },
       { id: "unknown", catalog: { context_window: 200 } },
+      {
+        id: "explicit",
+        multimodal: false,
+        image_output: false,
+        text_output: false,
+        catalog: { multimodal: true, image_output: true },
+      },
+      { id: "legacy-input", catalog: { multimodal: false } },
     ]);
   } finally {
     fetchMock.mockRestore();

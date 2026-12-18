@@ -24,6 +24,12 @@ Feature: UI extension contributions
     When a call of that tool waits for permission
     Then the preview appears under the host call preview and the host options remain
 
+  Scenario: Extend the session dashboard without modifying the host DOM
+    Given an extension that subscribes to the dashboard toolbar
+    When the dashboard opens and closes
+    Then the extension receives the toolbar and then null
+    And it can rename the dashboard refresh interval by its schema key
+
   Scenario: Open a panel from a menu item
     Given an extension panel and a menu action that opens it
     When the user selects the menu action
@@ -38,11 +44,6 @@ Feature: UI extension contributions
     Given an extension session filter that hides archived rows
     When the History listing holds archived and active sessions
     Then the listing shows only the rows every extension filter passes
-
-  Scenario: The History listing opens on the current project
-    Given sessions of two projects
-    When the History listing opens in one of them
-    Then it lists the sessions of that project
 
   Scenario: Watch the browser window lifecycle
     Given an extension watching focus and unloading

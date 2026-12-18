@@ -1,4 +1,7 @@
-// Package extensions stores operator-uploaded UI bundles. It never executes code.
+// Package extensions stores the packages an operator uploaded and runs the
+// backends of them. A UI bundle is served to the web console and is never run
+// by Coddy; a WASM backend runs on wazero and reaches the host only through
+// the calls its manifest was granted.
 package extensions
 
 import (
@@ -17,12 +20,13 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/EvilFreelancer/coddy-agent/internal/platform"
 )
 
-const MaxArchive = 8 << 20
-const maxExpanded = 16 << 20
+const MaxArchive = 32 << 20
+const maxExpanded = 64 << 20
 
 var ErrConflict = errors.New("extension already installed; remove it before installing another version")
 var ErrInvalid = errors.New("invalid extension")
@@ -65,6 +69,20 @@ var knownScopes = map[string]bool{
 	"questions.answer":      true,
 	"permissions.answer":    true,
 	"messages.transform":    true,
+	"channels.serve":        true,
+	"channels.deliver":      true,
+	"channels.commands":     true,
+	"blobs":                 true,
+	"crypto.hmac":           true,
+}
+
+func knownScopeNames() string {
+	names := make([]string, 0, len(knownScopes))
+	for scope := range knownScopes {
+		names = append(names, scope)
+	}
+	sort.Strings(names)
+	return strings.Join(names, ", ")
 }
 
 var locks sync.Map
@@ -114,15 +132,13 @@ type Store struct{ dir string }
 type parsed struct {
 	digest string
 	bundle *bundle
+	info   os.FileInfo
+	entry  Entry
 }
 
-// One derived bundle per installed id, keyed by the folder it lives in. The
-// store is built per request, so the cache sits out here rather than on it:
-// without it List, Asset and CheckEnabled each re-read and re-expand the whole
-// ZIP, and the UI polls List every 15 seconds and on every window focus. The
-// entry records the digest it was parsed from, so bytes that changed always
-// miss and replace it - the check against the record's own digest is repeated
-// either way. At most one bundle per id is held, and Remove drops it.
+// One verified bundle and its last known file identity per installed id. The
+// archive digest keeps parsing cheap when only the enabled flag changes; an
+// unchanged record identity also avoids decoding the archive on host calls.
 var parsedBundles sync.Map // dir + "\x00" + id -> *parsed
 
 func NewStore(home string) *Store { return &Store{dir: filepath.Join(home, "extensions")} }
@@ -136,7 +152,7 @@ func validPath(name string) bool {
 func parse(data []byte) (*bundle, error) {
 	bad := func(msg string) (*bundle, error) { return nil, fmt.Errorf("%w: %s", ErrInvalid, msg) }
 	if len(data) > MaxArchive {
-		return bad("ZIP exceeds 8 MiB")
+		return bad("ZIP exceeds 32 MiB")
 	}
 	z, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
 	if err != nil {
@@ -174,7 +190,7 @@ func parse(data []byte) (*bundle, error) {
 		}
 		total += len(body)
 		if total > maxExpanded {
-			return bad("expanded ZIP exceeds 16 MiB")
+			return bad("expanded ZIP exceeds 64 MiB")
 		}
 		b.files[name] = body
 	}
@@ -182,11 +198,11 @@ func parse(data []byte) (*bundle, error) {
 	if err := json.Unmarshal(b.files["manifest.json"], &m); err != nil {
 		return bad("manifest.json is missing or invalid")
 	}
-	if m.API > 2 {
-		return bad(fmt.Sprintf("extension api %d is not supported; this Coddy supports api 1 and 2", m.API))
+	if m.API > LatestAPI {
+		return bad(fmt.Sprintf("extension api %d is not supported; this Coddy supports api 1 to %d", m.API, LatestAPI))
 	}
-	if (m.API != 1 && m.API != 2) || !validID(m.ID) || strings.TrimSpace(m.Name) == "" || len(m.Name) > 120 || strings.TrimSpace(m.Version) == "" || len(m.Version) > 64 || len(m.Description) > 2000 {
-		return bad("expected api 1 or 2, an id (up to 32 lowercase letters, digits and hyphens), name and version")
+	if !supportedAPI(m.API) || !validID(m.ID) || strings.TrimSpace(m.Name) == "" || len(m.Name) > 120 || strings.TrimSpace(m.Version) == "" || len(m.Version) > 64 || len(m.Description) > 2000 {
+		return bad(fmt.Sprintf("expected api 1 to %d, an id (up to 32 lowercase letters, digits and hyphens), name and version", LatestAPI))
 	}
 	if len(m.Permissions) > 32 {
 		return bad("too many permissions")
@@ -196,8 +212,16 @@ func parse(data []byte) (*bundle, error) {
 			return bad("permissions must be dotted lowercase scope names")
 		}
 		if !knownScopes[scope] {
-			return bad("permissions must name known scopes")
+			return bad(fmt.Sprintf("permission %q is not a known scope; allowed scopes: %s", scope, knownScopeNames()))
 		}
+		if m.API < 3 && v3Scopes[scope] {
+			return bad(fmt.Sprintf("permission %s requires api 3", scope))
+		}
+	}
+	// backend.net and backend.secret_env are what API 3 added, and a package
+	// that carries them was written for it.
+	if m.API < 3 && (m.Backend.Net != nil || len(m.Backend.SecretEnv) > 0) {
+		return bad("backend.net and backend.secret_env require api 3")
 	}
 	if len(m.RequiredFeatures) > 32 {
 		return bad("too many required features")
@@ -249,8 +273,13 @@ func parse(data []byte) (*bundle, error) {
 		}
 	}
 	b.entry.Manifest = m
-	if m.API == 2 {
+	if m.API >= 2 {
 		if err := validateV2(b); err != nil {
+			return nil, err
+		}
+	}
+	if m.API >= 3 {
+		if err := validateV3(b); err != nil {
 			return nil, err
 		}
 	}
@@ -321,12 +350,10 @@ func (s *Store) read(root *os.Root, id string) (*bundle, error) {
 	if b.entry.ID != id || b.SHA256 != r.SHA256 {
 		return nil, ErrUnavailable
 	}
-	if !cached {
-		parsedBundles.Store(key, &parsed{digest: sum, bundle: b})
-	}
 	out := *b
 	out.Enabled = r.Enabled
 	out.entry.Enabled = r.Enabled
+	parsedBundles.Store(key, &parsed{digest: sum, bundle: b, info: info, entry: out.entry})
 	return &out, nil
 }
 
@@ -433,7 +460,13 @@ func (s *Store) SetEnabled(id, sha string, enabled bool) (Entry, error) {
 		b.Enabled = enabled
 		b.entry.Enabled = enabled
 		out = b.entry
-		return write(root, id, b.record)
+		if err := write(root, id, b.record); err != nil {
+			return err
+		}
+		if !enabled {
+			s.revokeRunning(id)
+		}
+		return nil
 	})
 	return out, err
 }
@@ -443,24 +476,87 @@ func (s *Store) Remove(id string) error {
 		return ErrInvalid
 	}
 	return s.withRoot(func(root *os.Root) error {
-		err := root.Remove(id + ".json")
+		if err := root.Remove(id + ".json"); err != nil {
+			return err
+		}
 		parsedBundles.Delete(s.dir + "\x00" + id)
-		return err
+		s.revokeRunning(id)
+		return nil
 	})
+}
+
+type extensionRunKey struct{ dir, id string }
+
+// revokeRunning runs under the store mutation lock, so a new service or
+// channel registration cannot pass admission before the revocation finishes.
+func (s *Store) revokeRunning(id string) {
+	if value, ok := hostGenerations.LoadAndDelete(extensionRunKey{s.dir, id}); ok {
+		value.(*atomic.Bool).Store(true)
+	}
+	s.stopServices(id)
+	if broker, ok := channelHostBrokers.Load(filepath.Dir(s.dir)); ok {
+		broker.(*ChannelHostBroker).revoke(id)
+	}
 }
 
 // CheckEnabled authorizes a server-side operation for one approved bundle.
 func (s *Store) CheckEnabled(id, sha string) error {
-	return s.withRoot(func(root *os.Root) error {
-		b, err := s.read(root, id)
-		if err != nil {
-			return err
+	_, err := s.enabledEntry(id, sha)
+	return err
+}
+
+func (s *Store) enabledEntry(id, sha string) (Entry, error) {
+	entry, err := s.verifiedEntry(id)
+	if err != nil {
+		return Entry{}, err
+	}
+	return approvedEntry(entry, sha)
+}
+
+func (s *Store) verifiedEntry(id string) (Entry, error) {
+	if !validID(id) {
+		return Entry{}, ErrInvalid
+	}
+	// Atomic record replacement gives readers a complete snapshot without
+	// taking the mutation lock or creating an extension directory.
+	root, err := os.OpenRoot(s.dir)
+	if err != nil {
+		return Entry{}, err
+	}
+	defer func() { _ = root.Close() }()
+	info, err := root.Stat(id + ".json")
+	if err != nil {
+		return Entry{}, err
+	}
+	if !info.Mode().IsRegular() {
+		return Entry{}, ErrInvalid
+	}
+	if value, ok := parsedBundles.Load(s.dir + "\x00" + id); ok {
+		cached := value.(*parsed)
+		if os.SameFile(info, cached.info) && info.Size() == cached.info.Size() && info.ModTime().Equal(cached.info.ModTime()) {
+			return cached.entry, nil
 		}
-		if !b.Enabled || sha != b.SHA256 {
-			return ErrUnavailable
-		}
-		return nil
-	})
+	}
+	bundle, err := s.read(root, id)
+	if err != nil {
+		return Entry{}, err
+	}
+	return bundle.entry, nil
+}
+
+func (s *Store) readEnabled(root *os.Root, id, sha string) (Entry, error) {
+	b, err := s.read(root, id)
+	if err != nil {
+		return Entry{}, err
+	}
+	return approvedEntry(b.entry, sha)
+}
+
+func approvedEntry(entry Entry, sha string) (Entry, error) {
+	if !entry.Enabled || sha != entry.SHA256 {
+		return Entry{}, ErrUnavailable
+	}
+	return entry, nil
 }
 
 // Asset returns bytes from the exact approved bundle, without extracting it.

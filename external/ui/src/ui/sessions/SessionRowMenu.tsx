@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
 
 /** One line of a row menu. */
@@ -24,11 +24,37 @@ export type SessionRowMenuItem = {
  * It is rendered into the document rather than into the drawer: the drawer is
  * `overflow: hidden` and would cut the menu off at its edge.
  */
+/** Where a context menu opens: the pointer, in viewport coordinates. */
+export type SessionRowMenuPoint = { x: number; y: number };
+
+/** Keeps a menu of about this size inside the window. */
+function styleAtPoint(
+  point: SessionRowMenuPoint,
+  itemCount: number,
+): CSSProperties {
+  const menuW = 200;
+  const menuH = 20 + Math.max(itemCount, 1) * 36;
+  const margin = 8;
+  let left = point.x;
+  let top = point.y;
+  if (typeof window !== "undefined") {
+    if (left + menuW > window.innerWidth - margin) {
+      left = Math.max(margin, window.innerWidth - menuW - margin);
+    }
+    if (top + menuH > window.innerHeight - margin) {
+      top = Math.max(margin, point.y - menuH);
+    }
+  }
+  return { left, top };
+}
+
 export function SessionRowMenu(props: {
   open: boolean;
   onClose: () => void;
   /** The ⋮ button's rectangle; the menu hangs under it. */
   anchor: DOMRect | null;
+  /** A pointer position. When set, the menu opens there instead of under `anchor`. */
+  point?: SessionRowMenuPoint | null;
   items: SessionRowMenuItem[];
   ariaLabel: string;
 }) {
@@ -53,9 +79,11 @@ export function SessionRowMenu(props: {
   }
 
   const anchor = props.anchor;
+  const point = props.point;
   // Below the button by default; above it when the row sits near the foot of
   // the window and the menu would be cut off there.
   const opensUp =
+    !point &&
     !!anchor &&
     typeof window !== "undefined" &&
     anchor.bottom + 160 > window.innerHeight;
@@ -77,14 +105,16 @@ export function SessionRowMenu(props: {
         role="menu"
         aria-label={props.ariaLabel}
         style={
-          anchor
-            ? {
-                right: Math.max(8, window.innerWidth - anchor.right),
-                ...(opensUp
-                  ? { bottom: window.innerHeight - anchor.top + 6 }
-                  : { top: anchor.bottom + 6 }),
-              }
-            : undefined
+          point
+            ? styleAtPoint(point, props.items.length)
+            : anchor
+              ? {
+                  right: Math.max(8, window.innerWidth - anchor.right),
+                  ...(opensUp
+                    ? { bottom: window.innerHeight - anchor.top + 6 }
+                    : { top: anchor.bottom + 6 }),
+                }
+              : undefined
         }
       >
         {props.items.map((item) => (

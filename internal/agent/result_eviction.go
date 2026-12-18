@@ -81,6 +81,7 @@ type resultEvictionOptions struct {
 	// recorded paths for both the observation and the write. It does not
 	// change the separate listing policy.
 	StaleReadGrepOnly bool
+	deferFirstBatch   bool
 	counts            *evictionCounts
 }
 
@@ -103,10 +104,10 @@ func (a *Agent) evictionOptions() resultEvictionOptions {
 // there is room, since rewriting an old result invalidates the cached prefix
 // from that point onward.
 func (a *Agent) prunedForLLM(msgs []llm.Message) []llm.Message {
-	return a.projectToolResults(msgs, nil)
+	return a.projectToolResults(msgs, nil, nil)
 }
 
-func (a *Agent) projectToolResults(msgs []llm.Message, diag *evictionProjection) []llm.Message {
+func (a *Agent) projectToolResults(msgs []llm.Message, diag *evictionProjection, replay *session.TurnSend) []llm.Message {
 	opt := a.evictionOptions()
 	if !opt.Enabled {
 		if diag != nil {
@@ -121,6 +122,9 @@ func (a *Agent) projectToolResults(msgs []llm.Message, diag *evictionProjection)
 		opt.StaleReadGrepOnly = !a.readGrepEvictionDue(msgs, &diag.readGrep)
 		opt.counts = &diag.counts
 	}
+	if !opt.StaleReadGrepOnly {
+		opt.deferFirstBatch = a.deferFirstResultBatch(replay)
+	}
 	var listing *evictionGate
 	if diag != nil {
 		listing = &diag.listing
@@ -129,6 +133,37 @@ func (a *Agent) projectToolResults(msgs []llm.Message, diag *evictionProjection)
 		opt.ListingTools = nil
 	}
 	return pruneToolResults(msgs, opt)
+}
+
+// A conservative local estimate can already be past the fold threshold while
+// the measured prefix still fits. Give that prefix one batch to reach a cached
+// fold instead of invalidating it twice. Never enlarge subsequent batches.
+func (a *Agent) deferFirstResultBatch(replay *session.TurnSend) bool {
+	c := &a.cfg.Compaction
+	if a.evictionForced || !c.IsAutoEnabled() || c.ResultEviction.KeepRecent != nil || c.ResultEviction.StartPercent != nil {
+		return false
+	}
+	model := a.state.EffectiveModelID(a.cfg)
+	if model == "" || c.Model != "" && c.Model != model {
+		return false
+	}
+	if t := a.evictionTransport; t != nil && (t.mayFallback || t.model != model || llm.SupportsAppendOnlyResponses(t.provider)) {
+		return false
+	}
+	window := a.resultEvictionWindow()
+	var input, estimate int
+	if replay != nil {
+		// The reply can cross the fold threshold. Rebuild the summary with
+		// the measurement available before that request, not after it.
+		if replay.EvictedResults || replay.AppendOnlyRuntime || replay.ResponsesProjection.Valid() || window <= 0 {
+			return false
+		}
+		input, estimate = replay.PreviousInputTokens, replay.PreviousEstimateTokens
+	} else if b := a.previousPrefixMeasurement(model, window); b != nil {
+		input, estimate = b.ProviderInputTokens, b.ProviderEstimateTokens
+	}
+	limit := (window*c.EffectiveThresholdPercent() + 99) / 100
+	return input > 0 && input >= (window+1)/2 && estimate >= limit && input < limit
 }
 
 // listingEvictionDue retains the listing policy: measure against the ordinary
@@ -312,14 +347,15 @@ func pruneToolResults(history []llm.Message, opt resultEvictionOptions) []llm.Me
 		}
 		call := pending.call
 		delete(pendingCalls, m.ToolCallID)
-		if filesystemWriteTool(call.Name) {
+		directWrite := filesystemWriteTool(call.Name)
+		if directWrite || call.Name == "run_evals_tool" {
 			if m.FileMutationPaths != nil {
 				for _, p := range *m.FileMutationPaths {
 					if filepath.IsAbs(p) {
 						writes = append(writes, evWrite{msgIdx: i, path: p, observed: true})
 					}
 				}
-			} else if (!opt.StaleReadGrepOnly || len(opt.ListingTools) != 0) && writeResultSucceeded(m.Content) {
+			} else if directWrite && (!opt.StaleReadGrepOnly || len(opt.ListingTools) != 0) && writeResultSucceeded(m.Content) {
 				for _, p := range writeTargets(call.Name, call.InputJSON, opt.CWD) {
 					writes = append(writes, evWrite{msgIdx: i, path: p})
 				}
@@ -356,7 +392,11 @@ func pruneToolResults(history []llm.Message, opt resultEvictionOptions) []llm.Me
 	// step window below.
 	var windowIdx map[int]struct{}
 	if !opt.StaleReadGrepOnly {
-		windowIdx = recentCandidateWindow(reads, greps, opt.KeepRecent, opt.Batch)
+		keep := opt.KeepRecent
+		if opt.deferFirstBatch && len(reads)+len(greps) < keep+2*opt.Batch {
+			keep += opt.Batch
+		}
+		windowIdx = recentCandidateWindow(reads, greps, keep, opt.Batch)
 	}
 	stepWindow := listingStepWindow(listings, max(opt.KeepRecentSteps, 1), opt.Batch)
 
@@ -436,7 +476,7 @@ func resultBytes(m llm.Message) int {
 }
 
 func emptyFileMutationPaths(tool string) *[]string {
-	if !filesystemWriteTool(tool) {
+	if !filesystemWriteTool(tool) && tool != "run_evals_tool" {
 		return nil
 	}
 	paths := []string{}

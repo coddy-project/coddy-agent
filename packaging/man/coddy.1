@@ -51,6 +51,15 @@ on a terminal does the same.
 .B acp
 Agent Client Protocol server on stdio, for editors and ACP clients.
 .TP
+.B "workspace set | show | forget"
+Manage the saved workspace group bound to a project. All verbs accept
+.BI \-\-cwd " DIR"
+and
+.BI \-\-home " DIR" .
+Set requires
+.BI \-\-file " FILE"
+containing a JSON group; show prints JSON and forget removes the saved group.
+.TP
 .B serve
 Run every subsystem enabled in
 .IR config.yaml ,
@@ -357,10 +366,16 @@ a git URL or a marketplace URL to install every skill it publishes;
 installs the newer versions of installed skills, or of the one it names,
 and never installs a skill that is not installed.
 .TP
-.B "mcp list | trust | untrust"
+.B "mcp list | trust | untrust | oauth"
 List merged MCP servers and approve or revoke project\-local
 .I .coddy/mcp.json
 declarations for a workspace.
+.B oauth
+authorizes a remote server that declares OAuth: it prints the authorization
+link for the operator to open in a browser and waits for the sign\-in to
+complete. These commands accept
+.BR \-\-cwd " DIR"
+to name the workspace.
 .TP
 .B "providers list | login | logout"
 Manage provider credentials. A NeuralDeep login signs in through the device
@@ -521,6 +536,11 @@ it behind. Not accepted with
 .TP
 .B \-\-resume
 Console: pick a session to resume.
+.TP
+.B \-\-workspace\-group
+Use the project's saved group for new local console or ACP sessions. This
+option is not accepted with remote or attached service sessions. Reopened
+sessions keep their own saved group snapshot.
 .TP
 .BR \-t ", " \-\-test\-config
 Check the configuration file against the published JSON Schema and the

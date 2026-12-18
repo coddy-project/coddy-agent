@@ -3,6 +3,7 @@ package session
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"slices"
 	"sort"
@@ -18,6 +19,7 @@ import (
 	"github.com/EvilFreelancer/coddy-agent/internal/plans"
 	"github.com/EvilFreelancer/coddy-agent/internal/rules"
 	"github.com/EvilFreelancer/coddy-agent/internal/skills"
+	"github.com/EvilFreelancer/coddy-agent/internal/workspace"
 )
 
 // Mode is the current operating mode of a session.
@@ -76,6 +78,7 @@ type State struct {
 	// order the client sent them, and they are what a confined turn and a
 	// mention treat as inside the workspace beside CWD.
 	additionalDirectories []string
+	workspaceGroup        *workspace.Group
 
 	// acpSystemPrompt is the system-level block a client asked for when it
 	// opened this session (ACP systemPrompt, append mode): the editor's own
@@ -231,13 +234,23 @@ type State struct {
 
 	// Plan holds the current todo list entries.
 	Plan []acp.PlanEntry
+	// This opaque revision is valid only for the lifetime of the loaded state.
+	runtimePlanRevision string
 
 	// AgentMemory is optional session notes included in the system prompt template (.Memory).
 	AgentMemory string
 
 	// TitlePinned, when set, is written to session.json and overrides derived titles from the first user message.
-	TitlePinned          string
-	titlePinnedGenerated bool
+	TitlePinned           string
+	titlePinnedGenerated  bool
+	filingFresh           bool
+	filingTitleRev        uint64
+	filingTagsRev         uint64
+	filingCancel          context.CancelFunc
+	filingPendingTitle    bool
+	filingPendingTags     bool
+	filingPendingTitleRev uint64
+	filingPendingTagsRev  uint64
 
 	// titleNotify publishes a change of the title the session is listed under,
 	// whoever moved it: the model naming the conversation, an operator
@@ -393,6 +406,8 @@ type State struct {
 	// cancel cancels the active prompt turn.
 	cancel context.CancelFunc
 
+	turnMessageStart int
+
 	// userCancelledTurn is set when the user explicitly requested cancellation (via Stop or cross-process signal).
 	// Cleared at the start of each new turn via SetCancel. Used to distinguish intentional stop from unexpected interruption.
 	userCancelledTurn bool
@@ -481,11 +496,17 @@ func (s *State) SetCWD(dir string) {
 // into the state through the slice it was handed.
 func (s *State) GetAdditionalDirectories() []string {
 	s.mu.RLock()
-	defer s.mu.RUnlock()
-	if len(s.additionalDirectories) == 0 {
-		return nil
+	roots := slices.Clone(s.additionalDirectories)
+	g := s.workspaceGroup
+	s.mu.RUnlock()
+	if g != nil {
+		for _, f := range g.Folders {
+			if (f.Access == "workspace" || f.Access == "read_only") && groupPathAvailable(f.Path) {
+				roots = append(roots, f.Path)
+			}
+		}
 	}
-	return append([]string(nil), s.additionalDirectories...)
+	return roots
 }
 
 // SetAdditionalDirectories replaces the extra workspace roots and persists
@@ -696,6 +717,8 @@ func (s *State) SessionMCPDeclarations() []config.MCPServerConfig {
 type SubagentMeta struct {
 	// Name is the subagent definition name.
 	Name string
+	// Builtin marks a built-in definition; it is not persisted.
+	Builtin bool
 	// ParentSessionID is the session whose turn spawned this child; the pool
 	// task representing the child lives under that session.
 	ParentSessionID string
@@ -710,6 +733,8 @@ type SubagentMeta struct {
 	Role string
 	// Tools is the effective tool set the child may call. Not persisted.
 	Tools []string
+	// ProjectMCPTools is non-nil on delegated projects, even if no server is allowed.
+	ProjectMCPTools []string
 	// Spawns is the spawn allowlist the child's definition declared: the
 	// names this session itself may delegate to, including at
 	// subagents.max_depth. Not persisted.
@@ -773,6 +798,7 @@ const SubagentKindGoalVerifier = "goal-verifier"
 // itself: the manager saves the state right after building it.
 func (s *State) SetSubagentMeta(meta SubagentMeta) {
 	meta.Tools = append([]string(nil), meta.Tools...)
+	meta.ProjectMCPTools = slices.Clone(meta.ProjectMCPTools)
 	meta.Spawns = append([]string(nil), meta.Spawns...)
 	meta.FallbackModels = append([]string(nil), meta.FallbackModels...)
 	meta.Scheduler = meta.Scheduler.clone()
@@ -803,6 +829,7 @@ func (s *State) Subagent() *SubagentMeta {
 	}
 	out := *s.subagent
 	out.Tools = append([]string(nil), s.subagent.Tools...)
+	out.ProjectMCPTools = slices.Clone(s.subagent.ProjectMCPTools)
 	out.Spawns = append([]string(nil), s.subagent.Spawns...)
 	out.FallbackModels = append([]string(nil), s.subagent.FallbackModels...)
 	out.Scheduler = s.subagent.Scheduler.clone()
@@ -1312,7 +1339,7 @@ func (s *State) ContextWindow(cfg *config.Config) (tokens int, source string) {
 // EffectiveModelID returns the model id used for LLM calls for this session.
 func (s *State) EffectiveModelID(cfg *config.Config) string {
 	// The running turn's own model wins while the configuration still knows it.
-	if turn := s.TurnSetting(SettingModel); turn != "" && cfg != nil && cfg.FindModelEntry(turn) != nil {
+	if turn := s.TurnSetting(SettingModel); turn != "" && cfg != nil && cfg.FindChatModel(turn) != nil {
 		return turn
 	}
 	s.mu.RLock()
@@ -1360,15 +1387,13 @@ func normalizeModelID(cfg *config.Config, id string) string {
 	if id == "" {
 		return ""
 	}
-	for i := range cfg.Models {
-		if cfg.Models[i].Model == id {
-			return id
-		}
+	if cfg.FindChatModel(id) != nil || len(cfg.Models) == 0 {
+		return id
 	}
-	if len(cfg.Models) > 0 {
-		return cfg.Models[0].Model
+	if models := cfg.ChatModels(); len(models) > 0 {
+		return models[0].Model
 	}
-	return id
+	return ""
 }
 
 // AddMessage appends a message to the conversation history. A row stored
@@ -1508,6 +1533,7 @@ func (s *State) SetTitlePinned(text string) {
 func (s *State) ReplaceTitlePinned(text string) bool {
 	next := strings.TrimSpace(text)
 	s.mu.Lock()
+	s.filingTitleRev++
 	changed := s.TitlePinned != next
 	generated := s.titlePinnedGenerated
 	s.titlePinnedGenerated = false
@@ -1534,6 +1560,7 @@ func (s *State) ReplaceTitlePinned(text string) bool {
 func (s *State) SetTitlePinnedIfUnset(text string) (title string, written bool) {
 	next := strings.TrimSpace(text)
 	s.mu.Lock()
+	s.filingTitleRev++
 	if existing := strings.TrimSpace(s.TitlePinned); existing != "" {
 		s.mu.Unlock()
 		return existing, false
@@ -1553,6 +1580,9 @@ func (s *State) SetTitlePinnedIfUnset(text string) (title string, written bool) 
 // SetTitlePinnedWithoutPersist restores pinned title from disk without writing.
 func (s *State) SetTitlePinnedWithoutPersist(text string) {
 	s.mu.Lock()
+	if s.TitlePinned != strings.TrimSpace(text) {
+		s.filingTitleRev++
+	}
 	s.TitlePinned = strings.TrimSpace(text)
 	s.titlePinnedGenerated = false
 	s.mu.Unlock()
@@ -1656,6 +1686,7 @@ func (s *State) SetTags(tags []string) {
 func (s *State) ReplaceTags(tags []string) (stored []string, changed bool) {
 	next := NormalizeTags(tags)
 	s.mu.Lock()
+	s.filingTagsRev++
 	if slices.Equal(s.Tags, next) {
 		s.mu.Unlock()
 		return append([]string(nil), next...), false
@@ -1673,6 +1704,7 @@ func (s *State) ReplaceTags(tags []string) (stored []string, changed bool) {
 // between - which is the one thing this shape of call is for.
 func (s *State) UpdateTags(add, remove []string) (stored []string, changed bool) {
 	s.mu.Lock()
+	s.filingTagsRev++
 	next := MergeTags(s.Tags, add, remove)
 	if slices.Equal(s.Tags, next) {
 		s.mu.Unlock()
@@ -1686,8 +1718,12 @@ func (s *State) UpdateTags(add, remove []string) (stored []string, changed bool)
 
 // SetTagsWithoutPersist restores tags from disk without writing.
 func (s *State) SetTagsWithoutPersist(tags []string) {
+	next := NormalizeTags(tags)
 	s.mu.Lock()
-	s.Tags = NormalizeTags(tags)
+	if !slices.Equal(s.Tags, next) {
+		s.filingTagsRev++
+	}
+	s.Tags = next
 	s.mu.Unlock()
 }
 
@@ -2000,7 +2036,7 @@ func (s *State) SetTurnRestriction(r *TurnRestriction) {
 func (s *State) GetTurnRestriction() *TurnRestriction {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	return s.turnRestriction
+	return groupRestriction(s.workspaceGroup, s.turnRestriction)
 }
 
 // SetTurnImageGeneration records the per-turn opt-in for native image
@@ -2246,10 +2282,34 @@ func (s *State) GetPlan() []acp.PlanEntry {
 	return result
 }
 
+// RuntimePlanSnapshot reads the plan and its model-facing invalidation token
+// together. A cold load has no token to restore; it issues a new one on demand.
+func (s *State) RuntimePlanSnapshot() ([]acp.PlanEntry, string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.Plan) == 0 {
+		return nil, ""
+	}
+	if s.runtimePlanRevision == "" {
+		s.runtimePlanRevision = rand.Text()
+	}
+	return slices.Clone(s.Plan), s.runtimePlanRevision
+}
+
+func (s *State) setPlanLocked(entries []acp.PlanEntry) {
+	if !slices.EqualFunc(s.Plan, entries, func(a, b acp.PlanEntry) bool {
+		return strings.TrimSpace(a.Content) == strings.TrimSpace(b.Content) &&
+			strings.TrimSpace(a.Priority) == strings.TrimSpace(b.Priority) && strings.TrimSpace(a.Status) == strings.TrimSpace(b.Status)
+	}) {
+		s.runtimePlanRevision = ""
+	}
+	s.Plan = slices.Clone(entries)
+}
+
 // SetPlan replaces the current plan entries.
 func (s *State) SetPlan(entries []acp.PlanEntry) {
 	s.mu.Lock()
-	s.Plan = entries
+	s.setPlanLocked(entries)
 	s.sidecarRev.plan++
 	s.mu.Unlock()
 	s.touchPersist()
@@ -2258,7 +2318,7 @@ func (s *State) SetPlan(entries []acp.PlanEntry) {
 // SetPlanWithoutPersist assigns the plan without touching disk (bootstrap from snapshot).
 func (s *State) SetPlanWithoutPersist(entries []acp.PlanEntry) {
 	s.mu.Lock()
-	s.Plan = entries
+	s.setPlanLocked(entries)
 	s.mu.Unlock()
 }
 
@@ -2298,6 +2358,11 @@ func (s *State) replaceMessagesWithRewrite(msgs []llm.Message, keepGoalStamps bo
 	owned := make([]llm.Message, len(msgs))
 	copy(owned, msgs)
 	for i := range owned {
+		if keepGoalStamps {
+			// Provider replay attachments are owned by the original local row,
+			// never by a client replacement of the conversation.
+			owned[i].ResponsesReplay = nil
+		}
 		if pd := owned[i].PlanDocument; pd != nil {
 			snapshot := *pd
 			owned[i].PlanDocument = &snapshot
@@ -2503,6 +2568,16 @@ func (s *State) IsUserCancelledTurn() bool {
 	return s.userCancelledTurn
 }
 
+func (s *State) cancelUserTurn() {
+	s.mu.Lock()
+	cancel := s.cancel
+	s.userCancelledTurn = true
+	s.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+}
+
 // Cancel cancels the active prompt turn if any.
 func (s *State) Cancel() {
 	s.mu.RLock()
@@ -2521,6 +2596,10 @@ func (s *State) CloseAll() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.mcpClosed = true
+	if s.filingCancel != nil {
+		s.filingCancel()
+		s.filingCancel = nil
+	}
 	s.cancelBackgroundMCPLocked()
 	for _, c := range s.configuredMCPClients {
 		_ = c.Close()

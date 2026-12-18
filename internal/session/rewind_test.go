@@ -290,7 +290,7 @@ func TestRewindUILogBoundCountsSummaries(t *testing.T) {
 		{Role: llm.RoleAssistant, Content: "ok3"},
 	}
 	st := newRewindState(t, mgr, fs, "s1", msgs)
-	// Entries are stamped with CountUserTurns over every user-role row,
+	// Entries are stamped with CountUserTurns over every user-role prompt,
 	// summaries included: hello=1, summary=2, world=3, drop me=4.
 	st.AppendUILogNotice(3, "belongs to the surviving 'world' turn")
 	st.AppendUILogError(4, "belongs to the dropped turn")

@@ -70,7 +70,7 @@ describe("groupSessions", () => {
     const groups = groupSessions(rows, "workspace", NOW);
     expect(groups.map((g) => g.label)).toEqual(["one", "two", undefined]);
     expect(groups[0]?.rows.map((r) => r.id)).toEqual(["a", "c"]);
-    expect(groups[2]?.key).toBe("no-workspace");
+    expect(groups[2]?.key).toBe("unfiled");
   });
 
   it("groups the main checkout and its linked worktrees under the project root", () => {
@@ -147,16 +147,17 @@ describe("sessionTagVocabulary", () => {
 });
 
 describe("isSessionGroupMode", () => {
-  it("accepts the four modes and nothing else", () => {
+  it("accepts the five modes and nothing else", () => {
     for (const mode of [
       "none",
       "time",
       "workspace",
+      "project",
       "tag",
     ] as SessionGroupMode[]) {
       expect(isSessionGroupMode(mode)).toBe(true);
     }
-    expect(isSessionGroupMode("project")).toBe(false);
+    expect(isSessionGroupMode("other")).toBe(false);
     expect(isSessionGroupMode("")).toBe(false);
   });
 });
@@ -225,6 +226,7 @@ describe("the pinned group", () => {
     for (const mode of [
       "time",
       "workspace",
+      "project",
       "tag",
       "none",
     ] as SessionGroupMode[]) {

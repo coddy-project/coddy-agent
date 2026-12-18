@@ -365,13 +365,13 @@ Top to bottom:
   usage (today: `neuraldeep`, read from the hub's `GET /v1/limits`; `codex`,
   read from the Codex backend's usage endpoint; `openai`, read with
   `GET {api_base}/limits` from the row's own `api_base`; `devin`, read from the
-  seat-management status RPC):
+  seat-management status RPC, and `opencode` on Go, read from `GET /inference/go/v1/usage`):
   `Pro • 3h 3% • week 7% • wallet -1 229 ₽`,
   the plan, each metered window as percent **used**, and the account's own
   ruble balance for NeuralDeep wallet keys. The reset times stay out of the
   footer: `/usage` prints them in your clock (time of day within 24 h, weekday
   within a week, date and time beyond), and so does a hit limit. NeuralDeep
-  shows the day window only when it is above zero; Codex and Devin show every
+  shows the day window only when it is above zero; Codex, Devin and OpenCode Go show every
   window they report, a zero one included. Codex windows are labelled by
   their upstream durations (`5h`, `week`, and feature-scoped entries such as
   `Fast model · week`); a Devin quota plan reads `day` and `week` (its
@@ -494,7 +494,7 @@ breakdown as a dim block, headed by the brand and, unless the row is named
 after its type, the row (`Codex · codex-work`): every window with a ten-cell bar, its percent, counters and reset
 time, the live requests-per-minute, the cooldown, the wallet with the last
 30 days of spend, a `refresh in Ns (pacing)` line when the pacing
-floor deferred the read, and the snapshot's age. A source reports only the
+floor deferred the read, and the snapshot's age. OpenCode Go shows `5h`, `week` and `month`. A source reports only the
 fields it has: Codex and Devin print the windows and the plan, never rpm,
 cooldown or a wallet, and a source with nothing to report prints `quota
 unavailable` rather than inventing numbers. Under `--remote` the

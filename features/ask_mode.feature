@@ -1,15 +1,22 @@
-Feature: Read-only ask mode
-  Ask mode answers questions from the repository and the web without changing
-  anything. The model is offered only the read-only tools, and a call that
-  names a hidden tool anyway - for example one echoed from history recorded in
-  agent mode - is refused when it is about to run, so the read-only promise
-  holds even when the model does not respect the tool list it was given.
+Feature: Ask mode offers enabled MCP tools and restricts built-ins
+  Ask mode offers built-ins for repository and web research, tool scripts,
+  and the enabled tools on connected MCP servers. A hidden built-in call,
+  such as a write echoed from a previous agent turn, is refused before it runs.
 
-  Scenario: The model is offered only read-only tools
+  Scenario: Without connected MCP servers the model is offered only Ask built-ins
     Given a coddy session in "ask" mode
     And a model that answers directly
     When the user asks a question
-    Then every tool offered to the model is read-only
+    Then the model was offered only Ask built-ins
+    And the turn ends with the model's answer
+
+  Scenario: The model calls an enabled MCP tool in ask mode
+    Given a coddy session in "ask" mode
+    And an enabled MCP tool on a connected server
+    And a model that requests the MCP tool once, then answers
+    When the user asks a question
+    Then the model was offered the MCP tool
+    And the model receives the MCP tool result
     And the turn ends with the model's answer
 
   Scenario: A hidden tool call is refused instead of executed

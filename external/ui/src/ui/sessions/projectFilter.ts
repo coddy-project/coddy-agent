@@ -1,49 +1,42 @@
 import type { SessionRow } from "./types";
 
-/**
- * Which projects a listing shows. The default is "project": the listing opens
- * on the folder the operator is working in, and the filter menu takes it back
- * to every project. A row belongs to the project when its folder or its
- * repository root is the project folder, under it, or above it - a session in
- * a linked worktree is a session of the repository's project.
- */
-export type SessionProjectFilter = "project" | "all";
+export type HistoryProject = { id: string; name: string };
+export type SessionProjectFilter = "all" | `project:${string}`;
+export const DEFAULT_PROJECT_FILTER = "all";
 
-export const SESSION_PROJECT_FILTERS: readonly SessionProjectFilter[] = [
-  "project",
-  "all",
-];
-
-export const DEFAULT_PROJECT_FILTER: SessionProjectFilter = "project";
-
-/** Type guard, so a cookie from an older build cannot set a state that is gone. */
-export function isSessionProjectFilter(v: string): v is SessionProjectFilter {
-  return (SESSION_PROJECT_FILTERS as readonly string[]).includes(v);
+export function isSessionProjectFilter(
+  value: string,
+): value is SessionProjectFilter {
+  return value === "all" || /^project:[a-f0-9]{64}$/.test(value);
 }
 
-function normalize(path: string): string {
-  return path.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+// A saved group can predate its first conversation. A conversation also
+// keeps its original project after that definition is renamed or forgotten.
+export function historyProjects(
+  rows: readonly SessionRow[],
+  saved: readonly HistoryProject[] = [],
+): HistoryProject[] {
+  const names = new Map(saved.map(({ id, name }) => [id, name]));
+  for (const { workspaceGroupId: id, workspaceGroupName: name } of rows) {
+    if (id && name) names.set(id, name);
+  }
+  const seen = new Set<string>();
+  const duplicates = new Set<string>();
+  for (const name of names.values()) {
+    if (seen.has(name)) duplicates.add(name);
+    seen.add(name);
+  }
+  return Array.from(names, ([id, name]) => ({
+    id,
+    name: duplicates.has(name) ? `${name} (${id.slice(0, 6)})` : name,
+  })).sort((a, b) => a.name.localeCompare(b.name));
 }
 
-export function isSameProject(
-  row: Pick<SessionRow, "cwd" | "repoRoot">,
-  projectPath: string,
-): boolean {
-  const root = normalize(projectPath);
-  if (!root) return true;
-  const cwd = row.cwd ? normalize(row.cwd) : "";
-  const repo = row.repoRoot ? normalize(row.repoRoot) : "";
-  const within = (path: string) =>
-    path === root || path.startsWith(root + "/") || root.startsWith(path + "/");
-  return within(cwd) || within(repo);
-}
-
-/** The rows one project filter keeps. */
 export function applyProjectFilter(
   rows: SessionRow[],
   filter: SessionProjectFilter,
-  projectPath: string | undefined,
 ): SessionRow[] {
-  if (filter === "all" || !projectPath) return rows;
-  return rows.filter((row) => isSameProject(row, projectPath));
+  if (filter === "all") return rows;
+  const id = filter.slice("project:".length);
+  return rows.filter((row) => row.workspaceGroupId === id);
 }

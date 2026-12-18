@@ -104,7 +104,10 @@ const fetchMock = vi.fn(
     if (raw.startsWith("/coddy/sessions?")) {
       return json({ sessions: serverSessions });
     }
-    if (url.pathname === "/coddy/workspace/context") {
+    if (
+      url.pathname === "/coddy/workspace/context" ||
+      url.pathname.endsWith("/workspace")
+    ) {
       return json({
         path: WORKSPACE,
         name: "папка",

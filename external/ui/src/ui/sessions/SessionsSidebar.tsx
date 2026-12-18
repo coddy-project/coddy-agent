@@ -8,6 +8,7 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from "react";
 import { useT } from "../i18n/I18nProvider";
+import { PanelHelp } from "../PanelHelp";
 import { ExtensionAnchor } from "../extensions/ExtensionAnchor";
 import {
   applyExtensionSessionFilters,
@@ -16,6 +17,8 @@ import {
 } from "../extensions/ExtensionSessionFilters";
 import {
   applyProjectFilter,
+  historyProjects,
+  type HistoryProject,
   DEFAULT_PROJECT_FILTER,
   type SessionProjectFilter,
 } from "./projectFilter";
@@ -180,9 +183,7 @@ export function SessionsSidebar(props: {
   /** What the shell asked the server to order the listing by. */
   sortKey?: SessionSortKey;
   onSortKeyChange?: (key: SessionSortKey) => void;
-  /** Folder the listing is narrowed to by default ("project" filter). */
-  projectPath?: string;
-  /** Which projects the listing shows; "project" while a folder is known. */
+  /** Filter by the project chosen for a chat, never by folder membership. */
   projectFilter?: SessionProjectFilter;
   onProjectFilterChange?: (value: SessionProjectFilter) => void;
   /** Local plus every configured remote, for the environment section. */
@@ -202,6 +203,8 @@ export function SessionsSidebar(props: {
   const listRef = useRef<HTMLDivElement>(null);
   const sentinelRef = useRef<HTMLDivElement>(null);
   const isOpen = !!props.open;
+  const searchRef = useRef<HTMLInputElement>(null);
+  const [searchFocused, setSearchFocused] = useState(false);
   const permissionPending =
     props.permissionPendingSessionIds ?? new Set<string>();
   const questionPending = props.questionPendingSessionIds ?? new Set<string>();
@@ -240,6 +243,40 @@ export function SessionsSidebar(props: {
   const draggedRef = useRef(false);
   const pinnedListRef = useRef<HTMLDivElement>(null);
   const [filtersOpen, setFiltersOpen] = useState(false);
+  useEffect(() => {
+    if (!isOpen || filtersOpen || rowMenu || tagEditor || renaming) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (
+        event.key !== "/" ||
+        event.defaultPrevented ||
+        event.ctrlKey ||
+        event.metaKey ||
+        event.altKey ||
+        event.isComposing ||
+        event.keyCode === 229
+      ) {
+        return;
+      }
+      const active = document.activeElement;
+      if (
+        active?.closest("input, textarea, select, [role='textbox']") ||
+        (active instanceof HTMLElement && active.isContentEditable) ||
+        document.querySelector(
+          '[aria-modal="true"], [role="menu"], dialog[open]',
+        )
+      ) {
+        return;
+      }
+      const input = searchRef.current;
+      if (input) {
+        event.preventDefault();
+        input.focus();
+      }
+    };
+    // Let controls and document-level shortcuts claim the key first.
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [isOpen, filtersOpen, rowMenu, tagEditor, renaming]);
   // The menu is portaled out of the drawer (which clips what overflows it), so
   // it is placed from the trigger's rectangle rather than by being inside it.
   const [filtersAnchor, setFiltersAnchor] = useState<DOMRect | null>(null);
@@ -248,17 +285,43 @@ export function SessionsSidebar(props: {
   const sortKey: SessionSortKey = props.sortKey ?? "updated";
   const projectFilter: SessionProjectFilter =
     props.projectFilter ?? DEFAULT_PROJECT_FILTER;
+  const [savedProjects, setSavedProjects] = useState<HistoryProject[]>([]);
+  const [projectsFailed, setProjectsFailed] = useState(false);
+  const needsProjects =
+    groupMode === "project" || (filtersOpen && !!props.onProjectFilterChange);
+  useEffect(() => {
+    if (!isOpen || !needsProjects) return;
+    const controller = new AbortController();
+    async function readProjects() {
+      try {
+        const response = await fetch("/coddy/workspace/groups", {
+          signal: controller.signal,
+        });
+        if (!response.ok) throw new Error(String(response.status));
+        const { groups } = await response.json();
+        if (!Array.isArray(groups)) throw new Error("Invalid project list");
+        if (!controller.signal.aborted) {
+          setSavedProjects(groups);
+          setProjectsFailed(false);
+        }
+      } catch {
+        if (!controller.signal.aborted) setProjectsFailed(true);
+      }
+    }
+    void readProjects();
+    return () => controller.abort();
+  }, [isOpen, needsProjects]);
+  const projects = useMemo(
+    () => historyProjects(props.sessions, savedProjects),
+    [props.sessions, savedProjects],
+  );
   // What the listing shows: the operator's project first, then every
   // registered extension filter narrowing it further.
   const extensionFilters = useExtensionSessionFilters();
   const visibleSessions = useMemo(() => {
-    const rows = applyProjectFilter(
-      props.sessions,
-      projectFilter,
-      props.projectPath,
-    );
+    const rows = applyProjectFilter(props.sessions, projectFilter);
     return applyExtensionSessionFilters(rows, extensionFilters);
-  }, [props.sessions, projectFilter, props.projectPath, extensionFilters]);
+  }, [props.sessions, projectFilter, extensionFilters]);
 
   // Collapsed headings are keyed by group, so a group that comes and goes with
   // a search, drawer close, or route change keeps the state the operator gave it.
@@ -267,8 +330,8 @@ export function SessionsSidebar(props: {
   );
 
   const groups = useMemo(
-    () => groupSessions(visibleSessions, groupMode, props.now),
-    [visibleSessions, groupMode, props.now],
+    () => groupSessions(visibleSessions, groupMode, props.now, projects),
+    [visibleSessions, groupMode, props.now, projects],
   );
 
   // What the label picker offers: the words this history already files under,
@@ -309,6 +372,9 @@ export function SessionsSidebar(props: {
 
   const { onReorderPins } = props;
   const pinnedIds = props.sessions.filter((s) => s.pinned).map((s) => s.id);
+  const visiblePinnedIds = visibleSessions
+    .filter((s) => s.pinned)
+    .map((s) => s.id);
 
   /**
    * Drags one pin through the list by the row itself, so a finger can do it too:
@@ -326,7 +392,7 @@ export function SessionsSidebar(props: {
     if ((ev.target as Element).closest("button, input")) {
       return;
     }
-    const from = pinnedIds.indexOf(id);
+    const from = visiblePinnedIds.indexOf(id);
     if (from < 0) {
       return;
     }
@@ -334,6 +400,7 @@ export function SessionsSidebar(props: {
     const { pointerId, clientX: x0, clientY: y0 } = ev;
     const touch = ev.pointerType === "touch";
     let dragging = false;
+    let over = from;
 
     const rowsOf = () =>
       [...(pinnedListRef.current?.querySelectorAll(".session-item") ?? [])].map(
@@ -347,7 +414,7 @@ export function SessionsSidebar(props: {
       } catch {
         // The pointer is already gone; the release below still ends the drag.
       }
-      setDrag({ id, over: from });
+      setDrag({ id, over });
     };
     const holdTimer = touch ? window.setTimeout(begin, PIN_HOLD_MS) : 0;
 
@@ -367,9 +434,8 @@ export function SessionsSidebar(props: {
         }
         begin();
       }
-      setDrag((prev) =>
-        prev ? { ...prev, over: pinDropIndex(rowsOf(), move.clientY) } : prev,
-      );
+      over = pinDropIndex(rowsOf(), move.clientY);
+      setDrag({ id, over });
     };
     // Once the hold has taken the row, the finger must not also pan the list.
     const holdScroll = (touchEv: TouchEvent) => {
@@ -399,12 +465,18 @@ export function SessionsSidebar(props: {
         return;
       }
       draggedRef.current = true;
-      setDrag((prev) => {
-        if (commit && prev && prev.over !== from) {
-          onReorderPins?.(reorderPins(pinnedIds, from, prev.over));
-        }
-        return null;
-      });
+      setDrag(null);
+      if (commit && over !== from) {
+        const reordered = reorderPins(visiblePinnedIds, from, over);
+        const visible = new Set(visiblePinnedIds);
+        let next = 0;
+        // The drop index counts visible rows only. Hidden pins keep their slots.
+        onReorderPins?.(
+          pinnedIds.map((pin) =>
+            visible.has(pin) ? (reordered[next++] ?? pin) : pin,
+          ),
+        );
+      }
     }
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
@@ -816,7 +888,10 @@ export function SessionsSidebar(props: {
       data-variant="drawer"
     >
       <div className="sessions-head">
-        <span>{t("sessions.history")}</span>
+        <div className="panel-title-row">
+          <span>{t("sessions.history")}</span>
+          <PanelHelp page="surfaces/web-ui#session-list" />
+        </div>
         <button
           type="button"
           className="sessions-close"
@@ -829,26 +904,45 @@ export function SessionsSidebar(props: {
       </div>
 
       <div className="sessions-search-row">
-        <input
-          type="search"
-          className="sessions-search-input"
-          placeholder={t("sessions.searchPlaceholder")}
-          value={props.searchDraft}
-          onChange={(ev) => props.onSearchDraftChange(ev.target.value)}
-          aria-label={t("sessions.searchAriaLabel")}
-          data-testid="sessions-search"
-        />
-        {props.searchDraft.trim() ? (
-          <button
-            type="button"
-            className="sessions-search-clear"
-            aria-label={t("sessions.clearSearch")}
-            data-testid="sessions-search-clear"
-            onClick={props.onSearchClear}
-          >
-            ×
-          </button>
-        ) : null}
+        <div className="history-search-field">
+          <input
+            ref={searchRef}
+            type="search"
+            className="sessions-search-input"
+            placeholder={t("sessions.searchPlaceholder")}
+            value={props.searchDraft}
+            onChange={(ev) => props.onSearchDraftChange(ev.target.value)}
+            onFocus={() => setSearchFocused(true)}
+            onBlur={() => setSearchFocused(false)}
+            aria-label={t("sessions.searchAriaLabel")}
+            aria-keyshortcuts="/"
+            data-testid="sessions-search"
+          />
+          {props.searchDraft !== "" ? (
+            <button
+              type="button"
+              className="history-search-action"
+              aria-label={t("sessions.clearSearch")}
+              data-testid="sessions-search-clear"
+              onClick={() => {
+                searchRef.current?.focus();
+                props.onSearchClear();
+              }}
+            >
+              ×
+            </button>
+          ) : !searchFocused ? (
+            <button
+              type="button"
+              className="history-search-action"
+              aria-label={t("sessions.focusSearch")}
+              data-testid="sessions-search-shortcut"
+              onClick={() => searchRef.current?.focus()}
+            >
+              <kbd aria-hidden="true">/</kbd>
+            </button>
+          ) : null}
+        </div>
         {/* The filters sit with the search, not up in the head beside the
             close button: both narrow the list below, and the close button
             does something else entirely. */}
@@ -876,8 +970,9 @@ export function SessionsSidebar(props: {
           open={filtersOpen}
           onClose={() => setFiltersOpen(false)}
           anchor={filtersAnchor}
-          {...(props.onProjectFilterChange && props.projectPath
+          {...(props.onProjectFilterChange
             ? {
+                projects,
                 projectFilter,
                 onProjectFilterChange: props.onProjectFilterChange,
               }
@@ -895,19 +990,27 @@ export function SessionsSidebar(props: {
       </div>
 
       <div className="session-list" id="session-list" ref={listRef}>
+        {projectsFailed && filtersOpen ? (
+          <div role="alert" className="sessions-empty">
+            {t("sessions.filter.projectsFailed")}
+          </div>
+        ) : null}
         {props.error ? (
           <div className="sessions-empty" data-testid="sessions-error">
             {props.error}
           </div>
         ) : null}
-        {!props.error && props.sessions.length === 0 ? (
+        {!props.error && visibleSessions.length === 0 && !props.hasMore ? (
           <div className="sessions-empty" data-testid="sessions-empty">
             {t("sessions.empty")}
           </div>
         ) : null}
-        {groupMode === "none" && !props.sessions.some((s) => s.pinned)
-          ? props.sessions.map((row) => renderRow(row))
+        {groupMode === "none" && !visibleSessions.some((s) => s.pinned)
+          ? visibleSessions.map((row) => renderRow(row))
           : groups.map((group) => {
+              // Older rows can lack a path. Keep them accessible without a fictitious folder.
+              if (group.key === "unfiled")
+                return group.rows.map((row) => renderRow(row));
               const isCollapsed = collapsed.has(group.key);
               const label = groupLabel(group);
               return (

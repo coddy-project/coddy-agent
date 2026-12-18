@@ -27,4 +27,7 @@ Feature: Accessible settings pickers in the web composer
     Then the filter button opens the folder filter and collapses it without hiding folders
     And pressing slash focuses the folder filter
     And typing in the folder filter narrows the listed folders by name and clearing it restores them
-    And pressing Escape folds the new folder row, then clears the filter, then closes the folder browser
+    And pressing Escape closes the new folder modal, then clears the filter, then closes the folder browser
+
+  Scenario: Creating and picking a folder in the folder browser
+    Then the new folder dialog creates a folder and Open picks it without another browse

@@ -37,7 +37,7 @@ func (m *Manager) sendContextUsageUpdate(sessionID string, st *State) {
 	}
 	_ = m.server.SendSessionUpdate(sessionID, acp.UsageUpdate{
 		SessionUpdate: acp.UpdateTypeUsage,
-		Used:          b.EstimatedTotal,
+		Used:          b.WindowUsage(st.EffectiveModelID(cfg)),
 		Size:          size,
 	})
 }

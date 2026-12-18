@@ -1,6 +1,8 @@
 package session
 
 import (
+	"os"
+	"path/filepath"
 	"reflect"
 	"testing"
 	"time"
@@ -60,5 +62,29 @@ func TestGenerationSummaryKeepsHowLongTheTurnRan(t *testing.T) {
 	}
 	if replay := rows[0].GenerationProgress(); replay.ElapsedMs != got {
 		t.Fatalf("replay elapsed = %d, want %d", replay.ElapsedMs, got)
+	}
+}
+
+func TestGenerationWorkMsSumsFinishedTurnsOnce(t *testing.T) {
+	dir := t.TempDir()
+	if GenerationWorkMs(dir) != 0 {
+		t.Fatal("a session without a log has no work to sum")
+	}
+	if err := os.WriteFile(filepath.Join(dir, uiLogFile), []byte(`{"version":1,"entries":[
+		{"id":"n","level":"notice","message":"no clock","generation":{"outputTokens":1}},
+		{"id":"a","generation":{"elapsedMs":90000}},
+		{"id":"b","generation":{"elapsedMs":30000}},
+		{"id":"z","generation":{"elapsedMs":0}}
+	]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := GenerationWorkMs(dir); got != 120_000 {
+		t.Fatalf("work = %d, want 120000", got)
+	}
+	if err := os.WriteFile(filepath.Join(dir, uiLogFile), []byte("{"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if GenerationWorkMs(dir) != 0 {
+		t.Fatal("a log that cannot be read counts as no work")
 	}
 }

@@ -7,7 +7,10 @@
 </p>
 
 <p align="center">
-  <img src="docs/assets/coddy-logo-wordmark.svg" alt="Coddy agent" height="156" />
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/coddy-logo-wordmark.svg" />
+    <img src="docs/assets/coddy-logo-wordmark-light.svg" alt="Coddy agent" width="524" />
+  </picture>
 </p>
 
 <p align="center">
@@ -18,7 +21,7 @@
 
 | Desktop (1920×1080) | Mobile (390×844) |
 |---|---|
-| ![Start screen](docs/assets/screenshot-fullhd-start.png) | ![Mobile start](docs/assets/screenshot-mobile-start.png) |
+| ![Coddy System with the Orbit wallpaper](docs/assets/screenshot-fullhd-start.png) | ![Coddy System with the Spaceport wallpaper](docs/assets/screenshot-mobile-start.png) |
 
 ![Console turn with a tool call](docs/assets/screenshot-console-chat.png)
 
@@ -100,11 +103,11 @@ agent:
 - **Context compaction and long-term memory**: `/compact` and automatic summarisation at a threshold, result eviction with `keep_result`, a memory subagent that runs per turn in the background, recalls what the notes hold and saves what you ask it to keep ([Compaction](docs/features/compaction.md), [Memory](docs/features/memory.md)).
 - **Self-configuration**: the agent edits its own YAML through staged `config_*` tools; nothing lands until you approve the commit ([config.yaml reference](docs/reference/config.md)).
 - **Sessions everywhere**: bundles on disk, resume from any surface, history rewind on message edit, `/export` to Markdown, HTML or JSON ([Sessions](docs/features/sessions.md), [Session export](docs/features/session-export.md)).
-- **Any model**: OpenAI, Anthropic, NeuralDeep, ChatGPT through Codex, the models of a Devin account ([Devin](docs/features/devin.md)), a local ACP agent such as Claude Code, Codex or OpenCode served as a model ([ACP agent as a model](docs/features/acp-provider.md)), Ollama, llama.cpp, vLLM and every OpenAI-compatible API, with reasoning levels and multimodal attachments per model and retries that honour `Retry-After` ([Configuration](docs/getting-started/configuration.md)).
+- **Any model**: OpenAI, Anthropic, NeuralDeep, ChatGPT through Codex, the models of a Devin account ([Devin](docs/features/devin.md)), an xAI Grok subscription through the Grok CLI login ([Grok](docs/features/grok.md)), a local ACP agent such as Claude Code, Codex, OpenCode or Pi served as a model ([ACP agent as a model](docs/features/acp-provider.md)), Ollama, llama.cpp, vLLM and every OpenAI-compatible API, with reasoning levels and multimodal attachments per model and retries that honour `Retry-After` ([Configuration](docs/getting-started/configuration.md)).
 - **Usage and limits**: the quota behind the current model in the console footer and in the web UI for providers that publish one (NeuralDeep, Codex, Devin, and OpenAI-compatible endpoints with `GET /v1/limits`), and a turn that hits a limit can wait for the reset and resume by itself ([Console](docs/surfaces/console.md), [config.yaml reference](docs/reference/config.md)).
 - **Config check, dry run and hot reload**: `coddy -t` validates `config.yaml` against the embedded schema with `file:line:col` and a fix line, `--dry-run` probes paths, providers and models, ports, MCP servers, the Telegram token, remotes and swarm joins before anything starts, and a running `coddy serve` picks up an edited file without a restart ([Configuration](docs/getting-started/configuration.md), [coddy serve](docs/operate/serve.md)).
 - **Fleets**: a swarm relay lists and reaches many nodes, mounts their sessions into one list, routes across rings and pulls in nodes that can only dial out through a reverse tunnel; `--remote` drives a `coddy serve` on another machine from the console, an editor or the browser ([Swarm](docs/operate/swarm.md), [Remote mode](docs/operate/remote.md)).
-- **In the browser**: eight themes, English and Russian, `@` mentions and multimodal attachments in the composer, a History grouped by folder with tags, pins and an archive, a plan document card, a Tasks panel, the documentation reader, a scheduler editor and a swarm map with the topology; it installs as an app and notifies you when the agent finishes or waits for you ([Web UI](docs/surfaces/web-ui.md)).
+- **In the browser**: nine themes, optional wallpapers, English and Russian, `@` mentions and multimodal attachments in the composer, a History grouped by folder with tags, pins and an archive, a plan document card, a Tasks panel, the documentation reader, a scheduler editor and a swarm map with the topology; it installs as an app and notifies you when the agent finishes or waits for you ([Web UI](docs/surfaces/web-ui.md)).
 
 - **Closed when it is on a network**: a bearer token gates the API for clients, and an optional password sign-in gates the browser - `coddy serve set-password`, or `CODDY_HTTP_USER` / `CODDY_HTTP_PASSWORD` in `~/.coddy/.env`, with one-time codes from an authenticator app and backup codes on top (enrolled in the web UI under Settings, Authentication) - so a `coddy serve` on `0.0.0.0` is not readable by whoever finds the port ([Remote mode](docs/operate/remote.md#the-sign-in-form), [Security and trust](docs/operate/security.md)).
 

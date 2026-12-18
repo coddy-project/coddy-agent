@@ -21,7 +21,7 @@ one server (`project_trust`, `idle_timeout_seconds`), and a config that still ha
 config.yaml](#moving-from-configyaml)).
 
 Tools from all connected MCP servers are merged into the tool list passed to the LLM during
-the ReAct loop (in **`agent`** and **`plan`** modes).
+the ReAct loop (in **`agent`**, **`plan`** and **`ask`** modes).
 
 ![The life of a configured MCP server: where it is declared, the trust gate for project declarations, the shared server pool, the dial and its retries, and what reaches the model](../assets/diagrams/mcp-servers.png)
 *One running server serves every session that resolves its declaration the same way, and a project declaration starts only once the trust gate admits it.*
@@ -151,7 +151,7 @@ the operator approves that exact declaration for that workspace.
   linked git worktree uses its main checkout's:
   [Git worktrees](worktrees.md#what-a-worktree-shares-with-its-main-checkout)) and by
   a SHA-256 digest of the command-bearing declaration (transport, command, args, env, url,
-  headers). Each record is a receipt naming what was approved - env and header **names**
+  headers, OAuth settings). Each record is a receipt naming what was approved - env and header **names**
   and the variables its values read, never their values;
 - rewriting an approved entry changes the digest and withdraws the approval, so the next
   session asks again. Enable/disable and `disabledTools` do not: they are operational
@@ -206,7 +206,7 @@ never reads as an agent approval or the reverse. A child agent that may use MCP 
 borrow the parent's connections: configured servers are re-resolved for the child's cwd
 **through this trust gate**, exactly as for a new session, and the parent's ACP client-supplied
 servers are redialed ungated, as the original connect was. A child whose tool set cannot contain
-MCP names (the built-in `explore`) never dials anything. See `docs/features/subagents.md`.
+MCP names never dials anything. The built-in `explore` keeps inherited enabled MCP tools. Its role directs read-only use, but this does not block MCP writes. See [Subagents](subagents.md#built-ins).
 
 Hook definition files found inside the workspace (`.coddy/hooks.json`, the Claude Code
 `.claude/settings.json` and `.claude/settings.local.json`) are the third kind of project-local
@@ -253,8 +253,10 @@ nothing. A session in the middle of a turn keeps its tools for that turn: a serv
 off or no longer trusted is closed when the turn ends, and one switched on starts when the
 session's next turn starts. Saving or deleting a server through the API or Settings reaches
 live sessions the same way, and a server whose declaration was edited is started again from
-the new one. A server that does not answer its handshake within 30 seconds does not hold
-anything up: it is left out and the session's next turn tries it again.
+the new one. A refresh shares a 30-second deadline across live sessions, with a
+20-second limit per connection attempt. Coddy retries a configured server on the
+session's next turn if the refresh cut its attempt short or if it hit its own
+limit for the first time.
 
 ## Management API and UI
 
@@ -362,11 +364,22 @@ included, and nothing binary.
 
 ## Supported Transports
 
+For stdio and Streamable HTTP (including `remote`), Coddy starts with `server/discover`.
+Requests on the `2026-07-28` path carry the protocol version, client info and client
+capabilities in `params._meta`. Coddy tries `initialize` when the response indicates a
+legacy server or when the stdio discovery probe gets no answer. It recognizes `-32020`,
+`-32021` and `-32022` as modern protocol errors and does not downgrade on those codes.
+Coddy negotiates legacy versions `2025-11-25`, `2025-06-18`, `2025-03-26` and `2024-11-05`.
+Support for `2026-07-28` is limited to the tool flows described here.
+
 ### stdio (supported)
 
 The MCP server runs as a subprocess. Communication via stdin/stdout (newline-delimited
 JSON-RPC 2.0). The subprocess gets a process group of its own, so stopping the server
 stops what it started as well ([Shared servers](#shared-servers)).
+If stdout closes before the initial `server/discover` gets a reply, Coddy starts
+a new process at most once and starts the handshake with `initialize`.
+When a pending stdio tool call is cancelled, Coddy sends `notifications/cancelled`.
 
 Coddy runs `command` with `args` exactly as they are written: a program by its path or
 by its name on `PATH`, a package runner such as `npx -y <package>` or `uvx <package>`,
@@ -403,20 +416,24 @@ In `~/.coddy/mcp.json`:
 
 ### Streamable HTTP (supported)
 
-`type: http` connects to `url` over the
-MCP streamable HTTP transport (2025-03-26 spec): JSON-RPC messages are POSTed to the
-endpoint and answered as `application/json` bodies or `text/event-stream` chunks; the
-`Mcp-Session-Id` issued on initialize is echoed on subsequent requests. `headers` are sent
-with every request (e.g. `Authorization`). URL-only entries (no `command`, no `type`)
-default to `http`. When the endpoint rejects the handshake (legacy servers answer POST
-with 4xx), the client automatically falls back to the legacy SSE transport at the same
-URL, mirroring Cursor and Claude Code behavior. A message on an event stream - this
-transport's or the legacy one's - may take up to 32 MB on one line, room for a result
-that carries 20 MB of pictures as base64. Coddy does not resume a stream, so a call
+`type: http` sends JSON-RPC requests to `url` by POST and accepts `application/json`
+and `text/event-stream` responses. Modern requests send `Mcp-Protocol-Version` and
+`Mcp-Method`, plus `Mcp-Name` for tool calls and for `resources/read` (the resource URI). On the legacy HTTP path, subsequent
+requests use the negotiated MCP version in `Mcp-Protocol-Version` and echo `Mcp-Session-Id`
+if the server issued one. Coddy applies configured `headers` such as `Authorization`.
+On POST it sets `Content-Type` and `Accept` itself. It reserves `MCP-Protocol-Version`,
+`Mcp-Method`, `Mcp-Name`, `Mcp-Session-Id` and `Mcp-Param-*` and ignores configured
+values for those headers. URL-only entries (no `command`, no `type`) default to `http`.
+If the endpoint rejects POST in a way that indicates legacy SSE, Coddy tries SSE at the same URL.
+An HTTP 404 carrying JSON-RPC error `-32601` does not trigger a switch to SSE.
+Coddy refuses HTTP redirects on MCP POST requests for both modern and legacy Streamable HTTP.
+
+Coddy limits incoming messages to 64 MiB per stdio line, HTTP JSON response body or
+SSE event, including events split across multiple data lines. Coddy does not resume a stream, so a call
 whose event stream closes or breaks before its answer fails at once instead of waiting
 for the turn to be cancelled. The agent advertises
 `mcpCapabilities.http: true` and `mcpCapabilities.sse: true`. The `type` value is `stdio`,
-`http` or `sse`, and the `streamable-http` / `streamable_http` aliases for `http` are
+`http` or `sse`, and the `remote`, `streamable-http` / `streamable_http` aliases for `http` are
 accepted as well.
 
 ```json
@@ -430,6 +447,96 @@ accepted as well.
   }
 }
 ```
+
+### OAuth for remote servers
+
+Coddy uses the OAuth authorization code flow with PKCE for remote servers declared in either
+`mcp.json` file. Register a public client with the authorization server first. Coddy supports
+pre-registration only: no client secret, Client ID Metadata Documents or dynamic registration.
+The registration must allow the native callback at `http://127.0.0.1:<ephemeral port>/oauth/callback`.
+Replace the MCP URL, client ID and issuer below with the values from the server provider.
+
+```json
+{
+  "mcpServers": {
+    "my-mcp": {
+      "type": "remote",
+      "url": "https://mcp.example.com/mcp",
+      "oauth": { "clientId": "my-mcp", "issuer": "https://auth.example.com/tenant" }
+    }
+  }
+}
+```
+
+Enter `oauth.clientId` as a literal client identifier. Set `oauth.issuer` to the exact HTTPS
+issuer URL for that registration, without a query or fragment. This field is optional but
+recommended. Without it, Coddy remembers the first validated issuer for this client and
+rejects a change. To move to another issuer, update the configuration with the new registration.
+The optional `oauth.scope` contains space-delimited scopes.
+
+OAuth works with the `http` (including `remote`) and legacy `sse` transports described here.
+It does not extend the transport versions Coddy supports or apply to stdio or ACP client-supplied
+declarations. Do not combine OAuth with an `Authorization` header or put raw tokens in the settings.
+
+Coddy sends the full resolved MCP URL as the public `resource` identifier in authorization and
+token requests. Keep secrets out of that URL. HTTP is allowed on loopback only, for the MCP
+endpoint, its protected resource metadata and the native callback. The issuer URL and both
+authorization server endpoints (authorization and token) require HTTPS, even on loopback.
+Coddy rejects URLs with a `userinfo` component or a fragment. Discovery, token and
+OAuth-authenticated MCP requests do not follow redirects. Discovery restricts access to
+private network addresses. Discovery and token requests ignore system proxies, and MCP
+requests over loopback HTTP bypass proxies.
+
+If a project declaration requires approval, approve it first:
+
+```bash
+coddy mcp trust my-mcp
+```
+
+Then start authorization:
+
+```bash
+coddy mcp oauth my-mcp
+```
+
+Append `--cwd DIR` to either command to select another workspace. For the initial MCP
+challenge, Coddy probes Streamable HTTP without credentials, starting with a
+`server/discover` POST and trying an `initialize` POST for older servers. For legacy SSE
+it uses GET. Coddy does not send configured `headers` on any of these OAuth probes.
+It uses `resource_metadata` from the MCP server's `WWW-Authenticate` challenge on HTTP 401
+when present. Otherwise it tries `/.well-known/oauth-protected-resource`
+with the MCP endpoint's path appended, then `/.well-known/oauth-protected-resource` at the
+origin root. The protected resource metadata is required, and its `resource` field must
+exactly match the resolved MCP URL. Coddy does not guess the issuer from the MCP origin.
+The authorization server's metadata must identify the exact issuer and explicitly list `S256` in
+`code_challenge_methods_supported`.
+
+For initial authorization, Coddy requests the `scope` from the challenge. With no challenge
+scope, it falls back to `oauth.scope` or, if that is unset, `scopes_supported` from the
+protected resource metadata. If none supplies scopes, Coddy omits the `scope` parameter.
+
+Open the printed URL in a browser on the same host and complete sign-in within five minutes.
+Before exchanging the authorization code, Coddy checks the loopback response under
+[RFC 9207](https://www.rfc-editor.org/rfc/rfc9207.html). When `iss` is present, it must match
+the validated issuer exactly; when the authorization server advertises `iss` support,
+Coddy also rejects a response that omits it. Sessions and probes never start interactive
+sign-in or open a consent screen.
+
+Coddy stores tokens in private files under `${CODDY_HOME}/mcp-oauth`, keyed by issuer, resolved
+server declaration and workspace binding. It refreshes an expired token when a refresh token is
+available. On HTTP 401 without a changed challenge, it tries once to refresh a rejected token
+when possible. If refresh fails, no refresh token is available, or a declaration change selects
+a different credential, run `coddy mcp oauth <name>` again.
+
+If the MCP server responds with HTTP 403 and an `insufficient_scope` challenge, or sends a
+changed authorization challenge, Coddy asks you to run `coddy mcp oauth <name>` again. On a
+scope challenge, the command requests the newly required scopes alongside those already granted.
+Coddy does not grant consent or replay the failed request. Disabling a server or withdrawing
+trust does not delete saved tokens; a token does not grant workspace trust.
+
+![MCP OAuth flow from trust and discovery to browser authorization and token refresh](../assets/diagrams/mcp-oauth.png)
+
+*Only the explicit CLI command starts sign-in. Later connections use the credential for the validated issuer.*
 
 ### SSE (supported, legacy)
 
@@ -474,6 +581,28 @@ happy path (two servers over stdio and streamable HTTP, the model picking one by
 namespaced tool, the result landing in the final answer) is specified in
 `features/mcp_tool_calls.feature` for both the OpenAI-compatible HTTP surface and the
 ACP session flow.
+
+In all three built-in modes, [`run_evals_tool`](tool-scripts.md) can call the same offered MCP tools from JavaScript and return a filtered result to the model. Read [resource links](tool-scripts.md#mcp-resources) explicitly with `tools.readResource(server, uri)` through the connected server and its existing authentication, not by fetching the URI directly.
+
+Coddy follows `nextCursor` in `tools/list` even when the cursor is an empty string.
+It allows up to 1024 pages and 64 MiB total for the JSON-RPC results across all pages.
+It excludes invalid tool declarations and checks schemas locally using JSON Schema 2020-12
+by default, without fetching external references. On modern HTTP, `x-mcp-header` in a tool's
+input schema maps marked arguments to `Mcp-Param-*` headers on `tools/call`. The arguments
+stay in the JSON body. If the tool declares an `outputSchema` and the result includes
+`structuredContent`, Coddy rejects the result if that content fails validation. An
+explicit `null` also fails unless the schema allows it.
+
+When loading `tools/list`, Coddy checks each `server__tool` against `^[A-Za-z][A-Za-z0-9_-]*$`
+so that providers such as Kimi accept the names. Coddy skips incompatible tools and logs
+`mcp skipped invalid tool definition` at `WARN` with `server`, `tool` and `reason`. If the
+server name fails the check, Coddy skips all its tools. Rename the server in `mcp.json`
+(for example, change `my.server` to `my-server`) or ask the maintainer to rename the tool.
+
+Coddy advertises no capabilities for handling server requests for input. It reports an
+`input_required` result as incomplete, with an error and no retry. Coddy rejects an invalid
+`resultType` and does not replay tool calls automatically, even after reconnecting or
+refreshing a token.
 
 ## Permission Model
 
@@ -569,7 +698,9 @@ mcp:
 Sessions share a connection when the declaration resolves to the same thing for them:
 the name, the transport, the command line and the environment of a stdio server (or the
 URL and the headers of a remote one) and, for a server tied to a workspace, the
-workspace. A switched-off tool splits nothing, since every session filters its own tool
+workspace. For OAuth servers, the OAuth settings and the declaration's origin (global or
+project) must also match.
+A switched-off tool splits nothing, since every session filters its own tool
 list. An edit of the file or a switch reconciles the live sessions as described below, and a
 server whose declaration did not change keeps its process through it; a server whose
 command line was edited is started once from the new declaration, and the old process
@@ -623,11 +754,10 @@ and paged transcript reads, never start a deferred server.
    ([Shared servers](#shared-servers)). The servers are
    dialed **concurrently**, each under its own 20-second bound - the servers
    an ACP client sends too, which get no second try since only that client
-   can declare them again (a new session does): the call costs
-   the slowest server rather than the sum of them, and a server that starts
-   and never answers `initialize` - a stdio command as much as a remote URL
-   that accepts the connection and stays silent - fails alone, with a
-   warning, while the others connect beside it. A session restored from
+   can declare them again (a new session does). The call waits for the
+   slowest server. A server that does not
+   finish connecting by its deadline fails with a warning while the other
+   servers continue to connect. A session restored from
    disk - reopened by an editor with `session/load`, or read by the web UI or
    a chat - connects its configured servers before its first turn instead,
    through the same gate: reading a stored conversation starts no process,
@@ -710,8 +840,8 @@ rejected request. Compacting the conversation does not shrink tool schemas.
   and the server is not dialed again at every turn: an edit of its declaration,
   its switch (`/mcp`, Settings → MCP servers), a changed trust policy or a new
   session tries it again
-- A server that starts and never answers `initialize` is given up after 20
-  seconds, and the warning names the bound. It is tried once more when the
+- If a connection attempt times out after 20 seconds, Coddy reports the
+  deadline in a warning. Coddy tries the server once more when the
   session's next turn starts, because a first start can outlast the bound for
   a good reason: `npx -y <package>` installs the package before it runs it
   (16 s for `@modelcontextprotocol/server-everything` on a laptop with an

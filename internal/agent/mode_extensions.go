@@ -44,7 +44,7 @@ func (a *Agent) modePolicy(mode string) resolvedModePolicy {
 		policy.mcp = true
 	case "plan", "ask":
 		policy.restricted = true
-		policy.mcp = custom.Base == "plan"
+		policy.mcp = modeOffersMCP(custom.Base)
 		policy.tools = ToolSetForMode(custom.Base)
 	case "empty":
 		policy.restricted = true

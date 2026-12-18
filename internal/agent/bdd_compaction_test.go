@@ -736,6 +736,24 @@ func (s *compactionFeatureState) clientToldCompactionWasRunning() error {
 	return nil
 }
 
+func (s *compactionFeatureState) clientSeesMerge() error {
+	var id string
+	for _, event := range s.sender.updates {
+		update, ok := event.(acp.ToolCallStatusUpdate)
+		if !ok || len(update.Content) == 0 {
+			continue
+		}
+		text := update.Content[0].Content.Text
+		if update.Status == "in_progress" && strings.Contains(text, "merging earlier summaries") {
+			id = update.ToolCallID
+		}
+		if id != "" && update.ToolCallID == id && update.Status == "completed" && strings.Contains(text, "were merged") {
+			return nil
+		}
+	}
+	return fmt.Errorf("missing merge progress or outcome on the compaction row")
+}
+
 // modelCallsCompactContext runs a turn whose first step is the model asking for
 // a compaction, so the fold goes through the tool the way the model reaches it.
 func (s *compactionFeatureState) modelCallsCompactContext() error {
@@ -861,6 +879,7 @@ func initializeCompactionScenario(sc *godog.ScenarioContext) {
 	sc.Step(`^the summarizer writes summaries of (\d+) tokens$`, s.summarizerWritesSummariesOf)
 	sc.Step(`^standing guidance is configured for compaction$`, s.configureStandingGuidance)
 	sc.Step(`^every fold and merge request carries the standing guidance once$`, s.allSummarizationsCarryGuidance)
+	sc.Step(`^the client sees the merge start and finish on the same compaction row$`, s.clientSeesMerge)
 	sc.Step(`^the session is compacted (\d+) times, with (\d+) exchanges added before each compaction after the first$`, s.compactedTimesWithExchangesBetween)
 	sc.Step(`^a compaction merged the earliest summaries into one row that starts the chain$`, s.aCompactionMergedTheEarliestSummaries)
 	sc.Step(`^the transcript still contains every summary row that was written$`, s.transcriptKeepsEverySummaryRow)

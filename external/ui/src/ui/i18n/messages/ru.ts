@@ -155,7 +155,7 @@ export const messagesRu: Record<string, string> = {
     "Включайте только расширения, которым доверяете. JavaScript-интерфейс работает без изоляции и получает доступ к чатам, учётным данным и API сервера. WASM-модуль работает на сервере Coddy и использует только возможности, объявленные в пакете.",
   "extensions.install": "Установить ZIP",
   "extensions.refresh": "Обновить список",
-  "extensions.tooLarge": "Размер ZIP не должен превышать 8 МиБ.",
+  "extensions.tooLarge": "Размер ZIP не должен превышать 32 МиБ.",
   "extensions.empty": "Расширения пока не установлены.",
   "extensions.enable": "Включить",
   "extensions.disable": "Выключить и перезагрузить",
@@ -175,7 +175,16 @@ export const messagesRu: Record<string, string> = {
   "extensions.removeTitle": "Удалить {name}?",
   "extensions.manage": "Управление расширениями…",
   "extensions.format":
-    "Формат ZIP: manifest.json в корне, api 1 или 2. Для api 1 задаётся JavaScript ui.entry. Для api 2 можно добавить backend.type wazero, WASM-файл и статические инструменты, режимы, команды или mention-провайдеры. Для загрузки JavaScript нужен HTTPS или localhost.",
+    "Формат ZIP: manifest.json в корне, api 1, 2 или 3. Для api 1 задаётся JavaScript ui.entry. Для api 2 можно добавить backend.type wazero, WASM-файл и статические инструменты, режимы, команды или mention-провайдеры. В api 3 доступны каналы мессенджеров. Для загрузки JavaScript нужен HTTPS или localhost.",
+  "settings.schema.extensions.packages.label": "Пакеты",
+  "settings.schema.extensions.packages.desc":
+    "Пути к ZIP-архивам расширений относительно файла конфигурации или абсолютные. Каждый пакет включён по умолчанию; выключите его, чтобы установить без включения.",
+  "settings.schema.extensions.packages.path.label": "Путь",
+  "settings.schema.extensions.packages.path.desc":
+    "Путь к ZIP-архиву расширения относительно файла конфигурации или абсолютный.",
+  "settings.schema.extensions.packages.enabled.label": "Включено",
+  "settings.schema.extensions.packages.enabled.desc":
+    "Включить пакет после установки; если поле не задано, пакет включён.",
   "extensions.backend": "Backend: {type}",
   "extensions.permissions": "Возможности на сервере: {list}",
   "stats.durationSeconds": "{seconds} с",
@@ -214,6 +223,7 @@ export const messagesRu: Record<string, string> = {
   "stats.limitsUnauthorized":
     "Войдите в аккаунт провайдера, чтобы получить лимиты.",
   "stats.unlimited": "Без лимита объёма",
+  "stats.limitExhausted": "Лимит исчерпан",
   "stats.limitPercent": "Использовано {percent}%",
   "stats.limitUsed": "Использовано",
   "stats.limitTotal": "Лимит",
@@ -346,6 +356,75 @@ export const messagesRu: Record<string, string> = {
   "stats.clear.title": "Сбросить всю статистику?",
   "stats.clear.message":
     "Все записанные счётчики будут удалены, счёт начнётся с нуля. Чаты останутся на месте. Отменить это нельзя.",
+  "dashboard.title": "Дашборд",
+  "dashboard.close": "Закрыть",
+  "dashboard.loading": "Загружаю сессии",
+  "dashboard.error.title": "Не удалось загрузить дашборд",
+  "dashboard.error.note": "Показан последний ответ.",
+  "dashboard.deleteError": "Не удалось удалить чат: {error}",
+  "dashboard.archiveError":
+    "Чат остался на доске: сервер отказался его архивировать.",
+  "dashboard.archiveErrorSome":
+    "Некоторые чаты остались на доске: сервер отказался их архивировать.",
+  "dashboard.retry": "Повторить",
+  "dashboard.disabled.title": "Дашборд выключен",
+  "dashboard.disabled.text":
+    "Он выключен в конфигурации. Включите его в настройках, чтобы видеть сессии здесь.",
+  "dashboard.disabled.action": "Открыть настройки",
+  "dashboard.column.working": "В работе",
+  "dashboard.column.background": "В фоне",
+  "dashboard.column.waiting": "Ждут реакции",
+  "dashboard.column.error": "Ошибка",
+  "dashboard.column.idle": "Закончено",
+  "dashboard.column.empty": "Здесь пусто",
+  "dashboard.column.aria": "{column}: {count}",
+  "dashboard.column.idleWindow": "Последние {hours} ч",
+  "dashboard.card.open": "Открыть сессию {title}",
+  "dashboard.card.openUnread": "Открыть сессию {title}, не прочитано",
+  "dashboard.card.menu": "Действия: {title}",
+  "dashboard.card.stop": "Остановить",
+  "dashboard.card.pinned": "Закреплено",
+  "dashboard.card.permission": "Ждёт разрешения",
+  "dashboard.card.question": "Ждёт ответа",
+  "dashboard.card.todos": "Задачи {done}/{total}",
+  "dashboard.card.work": "Время работы: {time}",
+  "dashboard.card.changed": "Последнее изменение: {time}",
+  "dashboard.card.noTitle": "Сессия без названия",
+  "dashboard.help.open": "Как устроен дашборд",
+  "dashboard.providers.title": "Лимиты провайдеров",
+  "dashboard.providers.refresh": "Обновить лимиты провайдеров",
+  "dashboard.providers.loading": "Читаю лимиты",
+  "dashboard.providers.error": "Не удалось прочитать лимиты",
+  "dashboard.providers.window": "{provider}, {window}",
+  "dashboard.providers.blocked": "Заблокировано",
+  "dashboard.providers.rate": "в минуту",
+  "dashboard.providers.none": "Ни один провайдер не сообщает лимиты.",
+  "dashboard.selection.aria": "Действия с выбранными чатами",
+  "dashboard.selection.count.one": "{count} чат выбран",
+  "dashboard.selection.count.few": "{count} чата выбрано",
+  "dashboard.selection.count.many": "{count} чатов выбрано",
+  "dashboard.selection.count.other": "{count} чата выбрано",
+  "dashboard.selection.archive.title": "Заархивировать выбранные чаты?",
+  "dashboard.selection.archive.message.one":
+    "{count} чат уйдёт с дашборда и останется в истории.",
+  "dashboard.selection.archive.message.few":
+    "{count} чата уйдут с дашборда и останутся в истории.",
+  "dashboard.selection.archive.message.many":
+    "{count} чатов уйдут с дашборда и останутся в истории.",
+  "dashboard.selection.archive.message.other":
+    "{count} чатов уйдут с дашборда и останутся в истории.",
+  "dashboard.selection.delete.title": "Удалить выбранные чаты?",
+  "dashboard.selection.delete.message.one":
+    "{count} чат будет удалён с этой машины вместе с сообщениями. Отменить это нельзя.",
+  "dashboard.selection.delete.message.few":
+    "{count} чата будут удалены с этой машины вместе с сообщениями. Отменить это нельзя.",
+  "dashboard.selection.delete.message.many":
+    "{count} чатов будут удалены с этой машины вместе с сообщениями. Отменить это нельзя.",
+  "dashboard.selection.delete.message.other":
+    "{count} чатов будут удалены с этой машины вместе с сообщениями. Отменить это нельзя.",
+  "dashboard.selection.cancel": "Отмена",
+  "dashboard.settings.label": "Дашборд",
+  "dashboard.settings.description": "Доска сессий и лимиты",
   "appearance.themeLabel": "Тема",
   "appearance.themeGroupAria": "Тема",
   "appearance.simpleLabel": "Упрощённый режим",
@@ -356,6 +435,7 @@ export const messagesRu: Record<string, string> = {
   "appearance.locale.en": "English",
   "appearance.locale.ru": "Русский",
   "appearance.toggleLabel": "Оформление",
+  "appearance.theme.coddySystem": "Coddy System",
   "appearance.theme.dark": "Coddy",
   "appearance.theme.light": "Light",
   "appearance.theme.midnight": "Midnight",
@@ -377,6 +457,8 @@ export const messagesRu: Record<string, string> = {
     "Уведомлениям нужно защищённое соединение. Откройте Coddy по https или на localhost.",
   "appearance.notifications.unsupported":
     "Этот браузер не показывает уведомления веб-страниц.",
+  "appearance.wallpaper.orbit": "Орбита",
+  "appearance.wallpaper.spaceport": "Космодром",
   "appearance.wallpaper.upload": "Загрузить картинку",
   "appearance.wallpaper.clear": "Убрать фон",
   "appearance.wallpaper.delete": "Удалить {name}",
@@ -468,6 +550,9 @@ export const messagesRu: Record<string, string> = {
   "confirm.session.deleteChat.title": "Удалить чат?",
   "confirm.session.deleteChat.message":
     "Этот чат будет удален без возможности восстановления.",
+  "confirm.session.archiveChat.title": "Архивировать чат?",
+  "confirm.session.archiveChat.message":
+    "Чат уйдёт в архив и пропадёт с доски.",
   "confirm.scheduler.deleteJob.title": "Удалить задачу планировщика «{id}»?",
   "confirm.scheduler.deleteJob.message":
     "Эта запланированная задача будет удалена без возможности восстановления.",
@@ -735,11 +820,34 @@ export const messagesRu: Record<string, string> = {
   "settings.group.memory.runs": "Запуски",
   "settings.group.memory.limits": "Ограничения",
   "settings.group.memory.instructions": "Инструкции",
+  "settings.decisions.group": "Decisions API",
+  "settings.decisions.capability": "Поддерживает decisions",
+  "settings.decisions.capabilityDesc":
+    "Использовать модель для проверки команд.",
+  "settings.decisions.select": "Выберите модель",
+  "settings.decisions.empty":
+    "Добавьте модель для проверки команд в настройках моделей",
+  "settings.modelIcons.text": "Текстовые ответы",
+  "settings.modelIcons.imageInput": "Распознаёт изображения",
+  "settings.modelIcons.imageOutput": "Создаёт изображения",
+  "settings.modelIcons.imageBoth": "Распознаёт и создаёт изображения",
+  "settings.modelIcons.decisions": "Поддерживает decisions",
+  "settings.modelIcons.decisionsOnly": "Только для decisions",
+  "settings.decisions.protocol": "Протокол decisions",
+  "settings.decisions.protocol.auto": "Автоматически",
+  "settings.decisions.protocol.systemone": "System One",
+  "settings.decisions.protocol.decisions": "OpenAI Decisions",
+  "settings.decisions.only": "Только для decisions",
+  "settings.decisions.unconfirmedModel":
+    "Модель выбрана для проверки команд, но её поддержка decisions пока не определена.",
+  "settings.decisions.invalidModel":
+    "Модель отсутствует или не поддерживает decisions. Выберите другую модель.",
   "settings.group.decisions.verdict": "Модель и порог",
   "settings.group.decisions.verdictDesc":
-    "Модель decisions получает каждую команду оболочки, локальную или через SSH, которую вы не разрешили явно, и команда считается небезопасной, когда вероятность небезопасного варианта достигает порога. Команда длиннее того, что читает модель, тоже считается небезопасной, frida-decisions читает 512 токенов, clef-flash 8192. Для проверки нужны учётные данные NeuralDeep в строке провайдера neuraldeep.",
+    "Coddy просит подтвердить запуск, если оценка опасности достигает порога или модель не может проверить команду целиком.",
   "settings.group.scheduler.jobs": "Задания",
   "settings.group.logger.main": "Настройки логирования",
+  "settings.group.dashboard.main": "Настройки дашборда",
   "settings.group.sessions.storage": "Хранилище",
   "settings.group.sessions.storageDesc":
     "Где на машине с coddy хранятся бандлы сессий.",
@@ -763,6 +871,9 @@ export const messagesRu: Record<string, string> = {
   "settings.search.more.other": "Ещё {count} совпадения, уточните запрос",
 
   "settings.array.add": "Добавить",
+  "settings.inheritableBoolean.inherit": "Наследовать",
+  "settings.inheritableBoolean.on": "Вкл.",
+  "settings.inheritableBoolean.off": "Выкл.",
   "settings.array.removeTitle": "Удалить",
   "settings.array.removeAria": "Удалить",
   "settings.array.removeRowAria": "Удалить {name}",
@@ -883,7 +994,7 @@ export const messagesRu: Record<string, string> = {
     "Необязательный предел на каждый HTTP-запрос к LLM этого провайдера, включая чтение потокового тела ответа. 0 (по умолчанию) — без клиентского таймаута.",
   "settings.schema.providers.usage_limits_panel.label": "Панель лимитов",
   "settings.schema.providers.usage_limits_panel.desc":
-    "Показывать использование квоты аккаунта этого провайдера NeuralDeep, Codex, Devin или OpenAI-совместимого API здесь, в футере консоли и в /usage, читая его эндпоинт лимитов (GET {api_base}/limits для OpenAI-совместимых строк). Выключено скрывает панель и прекращает эти запросы для данной строки.",
+    "Показывать лимиты аккаунта в статистике, во всплывающей панели контекста, внизу консоли и в /usage. Работает с NeuralDeep, Codex, Devin, OpenCode Go и OpenAI-совместимыми провайдерами (GET {api_base}/limits). Если выключить панель, Coddy перестанет запрашивать лимиты этого провайдера.",
 
   "settings.schema.providers.acp.label": "ACP-агент",
   "settings.schema.providers.acp.desc":
@@ -931,6 +1042,21 @@ export const messagesRu: Record<string, string> = {
 
   "settings.schema.models.desc":
     "Именованные записи моделей, которые агент и UI могут выбирать; id ссылаются на префиксы провайдеров.",
+  "settings.schema.models.responses.label": "Responses API",
+  "settings.schema.models.responses.desc":
+    "Дополнительные настройки модели для Responses API.",
+  "settings.schema.models.responses.use_api.label":
+    "Использовать Responses API",
+  "settings.schema.models.responses.use_api.desc":
+    "Для провайдера типа openai отправляет запросы этой модели в Responses вместо Chat Completions.",
+  "settings.schema.models.responses.dynamic_instructions.label":
+    "Динамические инструкции",
+  "settings.schema.models.responses.dynamic_instructions.desc":
+    "Управляет поддержкой инструкций для отдельных запросов. «Наследовать» оставляет значение по умолчанию для модели и эндпоинта.",
+  "settings.schema.models.responses.lossless_replay.label":
+    "Воспроизведение без потерь",
+  "settings.schema.models.responses.lossless_replay.desc":
+    "Управляет поддержкой воспроизведения элементов Responses в исходном порядке. «Наследовать» оставляет значение по умолчанию для модели и эндпоинта.",
   "settings.schema.models.model.label": "Идентификатор модели",
   "settings.schema.models.model.desc":
     "Логический идентификатор вида provider/api-model-id; префикс должен совпадать с именем провайдера.",
@@ -1226,7 +1352,7 @@ export const messagesRu: Record<string, string> = {
     "Спрашивать NeuralDeep decisions API, безопасна ли команда оболочки, локальная или через SSH, до того как решает шлюз разрешений. Безопасная команда выполняется без запроса. О небезопасной спрашивают в любом режиме, включая bypass, а если ответить некому, её отклоняют, и отказ попадает в чат как результат команды. Список разрешённых команд, грант сессии именно на эту команду, allow-хук и команды, одобренные в запросе разрешения, не проверяются.",
   "settings.schema.decisions.model.label": "Модель decisions",
   "settings.schema.decisions.model.desc":
-    "frida-decisions: проход энкодера, до 512 токенов текста команды, ~20 мс на запрос, 1 единица квоты. clef-flash: до 8192 токенов, ~150 мс, 4 единицы квоты.",
+    "Выберите логическую модель с поддержкой decisions или один из встроенных вариантов NeuralDeep.",
   "settings.schema.decisions.threshold.label": "Порог небезопасности",
   "settings.schema.decisions.threshold.desc":
     'Вероятность опции "небезопасно", начиная с которой команда считается небезопасной. 0 - значение по умолчанию (0,5); ниже - строже, выше - допускает пограничные команды.',
@@ -1273,7 +1399,7 @@ export const messagesRu: Record<string, string> = {
     "Сжимать самостоятельно: сворачивать старые ходы на пороге, а если их нет, более ранние шаги длинного хода, и один раз сжать и повторить запрос, который провайдер отклонил как слишком большой для окна контекста. При выключении ручное сжатие остаётся доступным. По умолчанию включено.",
   "settings.schema.compaction.threshold_percent.label": "Порог (%)",
   "settings.schema.compaction.threshold_percent.desc":
-    "Авто-сжатие, когда оценка контекста достигает этой доли от окна контекста модели (1..100, по умолчанию 80): её max_context_tokens, иначе окно, которое сообщает провайдер, иначе 128000.",
+    "Авто-сжатие, когда оценка контекста достигает этой доли от окна контекста модели (1..100, по умолчанию 95): её max_context_tokens, иначе окно, которое сообщает провайдер, иначе 128000.",
   "settings.schema.compaction.keep_recent_turns.label":
     "Сохранять последние ходы",
   "settings.schema.compaction.keep_recent_turns.desc":
@@ -1387,6 +1513,24 @@ export const messagesRu: Record<string, string> = {
   "settings.schema.sessions.dir.desc":
     "Переопределение корня сессий; пусто — внутри CODDY_HOME.",
   "settings.schema.sessions.dir.ph": "${CODDY_HOME}/sessions",
+  "settings.schema.dashboard.label": "Дашборд",
+  "settings.schema.dashboard.desc":
+    "Доска сессий в веб-интерфейсе. Сессии распределены по статусам.",
+  "settings.schema.dashboard.enable.label": "Показывать дашборд",
+  "settings.schema.dashboard.enable.desc":
+    "Показывать дашборд в навигации веб-интерфейса. Если он выключен, по прямой ссылке открывается сообщение с переходом в настройки.",
+  "settings.schema.dashboard.idle_window_hours.label":
+    "Завершённые сессии (часы)",
+  "settings.schema.dashboard.idle_window_hours.desc":
+    'Сколько времени сессия видна в колонке "Закончено". Укажите 0, чтобы использовать 24 часа по умолчанию.',
+  "settings.schema.dashboard.show_provider_limits.label":
+    "Показывать лимиты провайдеров",
+  "settings.schema.dashboard.show_provider_limits.desc":
+    "Показывать лимиты провайдеров на доске сессий. Если настройка выключена, дашборд не запрашивает данные о расходе.",
+  "settings.schema.dashboard.refresh_interval_seconds.label":
+    "Интервал обновления (секунды)",
+  "settings.schema.dashboard.refresh_interval_seconds.desc":
+    "Как часто открытый дашборд обновляет список сессий, пока вкладка видна. Укажите от 5 до 3600 секунд или 0, чтобы использовать 10 секунд по умолчанию.",
   "settings.schema.gateways.label": "Шлюзы мессенджеров",
   "settings.schema.gateways.telegram.label": "Telegram",
   "settings.schema.gateways.telegram.desc": "Настройки адаптера Telegram-бота.",
@@ -1558,6 +1702,8 @@ export const messagesRu: Record<string, string> = {
   "onboarding.proxy": "URL прокси",
   "onboarding.proxyHint":
     "Прокси используется для получения списка моделей, авторизации и запросов к модели.",
+  "onboarding.noChatModels":
+    "У этого провайдера нет доступных моделей для чата. Выберите другого.",
   "onboarding.validationFailed": "Конфигурация недействительна.",
   "onboarding.saveFailed": "Не удалось сохранить конфигурацию ({status}).",
   "onboarding.saveFailedGeneric": "Не удалось сохранить конфигурацию.",
@@ -2009,12 +2155,14 @@ export const messagesRu: Record<string, string> = {
   "nav.statistics": "Статистика",
   "nav.settings": "Настройки",
   "nav.more": "Ещё",
+  "nav.dashboard": "Дашборд",
 
   "sessions.history": "История",
   "sessions.closeHistory": "Закрыть историю",
-  "sessions.searchPlaceholder": "Поиск по заголовку или первому сообщению",
+  "sessions.searchPlaceholder": "Заголовки, теги, папки, текст",
   "sessions.searchAriaLabel":
-    "Поиск в истории по заголовку или первому сообщению",
+    "Поиск по ключевым словам в заголовках, тегах, путях к рабочим папкам и любых сообщениях пользователя или ассистента",
+  "sessions.focusSearch": "Перейти к поиску по истории",
   "sessions.clearSearch": "Очистить поиск",
   "sessions.empty": "История пуста",
   "sessions.permissionRequired": "Требуется разрешение",
@@ -2092,8 +2240,9 @@ export const messagesRu: Record<string, string> = {
   "sessions.filter.status.exclude": "Активные",
   "sessions.filter.status.only": "В архиве",
   "sessions.filter.status.all": "Все",
-  "sessions.filter.project": "Проект",
-  "sessions.filter.project.project": "Текущий проект",
+  "sessions.filter.project": "Проекты",
+  "sessions.filter.project.selected": "Выбранный проект",
+  "sessions.filter.projectsFailed": "Не удалось загрузить сохранённые проекты.",
   "sessions.filter.project.all": "Все проекты",
   "sessions.filter.groupBy": "Группировать по",
   "sessions.filter.sortBy": "Сортировать по",
@@ -2110,6 +2259,8 @@ export const messagesRu: Record<string, string> = {
   "sessions.group.none": "Без группировки",
   "sessions.group.time": "Дате",
   "sessions.group.workspace": "Папке",
+  "sessions.group.project": "Проектам",
+  "sessions.group.noProject": "Без проекта",
   "sessions.group.tag": "Тегу",
   "sessions.group.newChatHere": "Новый чат в папке {folder}",
   "sessions.group.today": "Сегодня",
@@ -2118,7 +2269,6 @@ export const messagesRu: Record<string, string> = {
   "sessions.group.month": "Предыдущие 30 дней",
   "sessions.group.older": "Раньше",
   "sessions.group.undated": "Без даты",
-  "sessions.group.noWorkspace": "Без воркспейса",
   "sessions.group.untagged": "Без тегов",
   "sessions.group.collapse": "Свернуть группу {group}",
   "sessions.group.expand": "Развернуть группу {group}",
@@ -2195,6 +2345,7 @@ export const messagesRu: Record<string, string> = {
   "chat.transcriptEarlier.failed": "Более ранние сообщения не загрузились.",
   "chat.transcriptEarlier.retry": "Повторить",
   "chat.contextTitle": "Контекст",
+  "chat.contextLocalEstimates": "Локальные оценки",
   "chat.contextAutoCompactAt": "Автосжатие при {percent}% · {tokens}",
   "chat.contextAutoCompactOff": "Автосжатие выключено",
   "chat.contextCompactNow": "Сжать сейчас",
@@ -2359,6 +2510,7 @@ export const messagesRu: Record<string, string> = {
   "usage.bannerLimitReachedResets":
     "Лимит использования исчерпан · Сброс {time}",
   "usage.bannerDismiss": "Скрыть",
+  "usage.window.month": "месяц",
   "usage.window.week": "неделя",
   "usage.window.day": "день",
   "usage.window.month": "месяц",
@@ -2464,9 +2616,9 @@ export const messagesRu: Record<string, string> = {
   "composer.folderModal.noDrives": "Диски не найдены",
   "composer.folderModal.cannotList": "Не удалось прочитать {path}",
   "composer.folderModal.newFolder": "Новая папка",
+  "composer.folderModal.newFolderIn": "Новая папка в {path}",
   "composer.folderModal.newFolderPlaceholder": "Имя папки",
   "composer.folderModal.newFolderCreate": "Создать папку",
-  "composer.folderModal.newFolderCancel": "Отменить создание папки",
   "composer.folderModal.folderExists": "Папка {name} уже существует",
   "composer.folderModal.cannotCreate": "Не удалось создать {name}",
   "composer.folderModal.cancel": "Отмена",
@@ -2630,6 +2782,46 @@ export const messagesRu: Record<string, string> = {
     "Файл будет удалён из рабочей папки. Если он уже был в git, в правках появится удаление. Это нельзя отменить.",
   "changes.deleteYes": "Удалить файл",
   "changes.deleteFailed": "Не удалось удалить файл: {message}",
+  "workspaceGroup.title": "Проект",
+  "workspaceGroup.pick": "Проект",
+  "workspaceGroup.name": "Название проекта",
+  "workspaceGroup.description": "Описание (необязательно)",
+  "workspaceGroup.advanced": "Расширенные настройки",
+  "workspaceGroup.noDependencies":
+    "Добавьте ещё одну папку, чтобы выбрать зависимости.",
+  "workspaceGroup.dependsOn": "Зависит от",
+  "workspaceGroup.access": "Доступ к папке",
+  "workspaceGroup.access.instructions": "Только инструкции",
+  "workspaceGroup.access.workspace": "Файлы и делегирование",
+  "workspaceGroup.access.read_only": "Сессия только для чтения",
+  "workspaceGroup.instructions": "Загрузка инструкций",
+  "workspaceGroup.instructions.on_demand": "По запросу",
+  "workspaceGroup.instructions.startup": "При запуске",
+  "workspaceGroup.instructions.off": "Не загружать",
+  "workspaceGroup.warning.read_only":
+    "Во всей сессии доступны только инструменты чтения. Агент не сможет править файлы, запускать команды оболочки или делегировать задачи.",
+  "workspaceGroup.branch": "Ветка Git для worktree (необязательно)",
+  "workspaceGroup.mcpTools":
+    "Инструменты MCP для делегирования (необязательно)",
+  "workspaceGroup.mcpToolsHint":
+    "Разделяйте полные имена (server__tool) запятыми. Инструменты доступны только субагентам этого проекта после подтверждения доверия.",
+  "workspaceGroup.mcpToolsInvalid":
+    "Укажите полные имена в формате server__tool через запятую.",
+  "workspaceGroup.addFolder": "Добавить папку",
+  "workspaceGroup.removeFolder": "Убрать {name}",
+  "workspaceGroup.invalidNames":
+    "Укажите название проекта и добавьте хотя бы одну папку.",
+  "workspaceGroup.duplicatePath": "Эта папка уже в проекте.",
+  "workspaceGroup.use": "Использовать проект",
+  "workspaceGroup.clear": "Продолжить без проекта",
+  "workspaceGroup.load": "Загрузить сохранённый проект",
+  "workspaceGroup.save": "Сохранить проект",
+  "workspaceGroup.forget": "Удалить сохранённый проект",
+  "workspaceGroup.noSaved": "Для этой папки нет сохранённого проекта.",
+  "workspaceGroup.saved": "Проект сохранён для этой папки.",
+  "workspaceGroup.forgotten": "Сохранённый проект удалён.",
+  "workspaceGroup.storageError":
+    "Не удалось получить доступ к сохранённому проекту.",
   "workspaceBar.label": "Где работает этот чат",
   "workspaceBar.branchTitle": "Ветка {branch}",
   "workspaceBar.worktreeTitle": "Worktree {path} на ветке {branch}",
@@ -3147,6 +3339,7 @@ export const messagesRu: Record<string, string> = {
     "Переход на другую ветку откроется в отдельном worktree",
   "workspace.folderPicker": "Выбор папки",
   "workspace.branchPicker": "Выбор ветки",
+  "workspace.noFolderChosen": "Сначала выберите папку",
   "workspace.recent": "Недавние",
   "workspace.filterRecent": "Фильтровать недавние папки",
   "workspace.filterBranches": "Фильтровать ветки",
@@ -3225,6 +3418,7 @@ export const messagesRu: Record<string, string> = {
   "tasks.header.aria": "Фоновые задачи: выполняется {running}, всего {total}",
   "tasks.header.ariaEmpty": "Фоновые задачи: пока нет",
 
+  "docs.panelHelp": "Открыть справку об этом окне",
   "docs.close": "Закрыть документацию (F1)",
   "docs.anchor.label": "Ссылка на раздел {heading}",
   "docs.site.label": "coddy.dev",
@@ -3317,7 +3511,9 @@ export const messagesRu: Record<string, string> = {
   "swarm.state.dialsOut": "исходящее подключение",
   "swarm.state.offline": "не в сети",
   "swarm.state.noRoute": "нет маршрута",
-  "swarm.search.placeholder": "Поиск по задаче, папке, узлу или адресу",
+  "swarm.search.placeholder": "Поиск чатов, сообщений и узлов",
+  "swarm.search.ariaLabel":
+    "Поиск по заголовкам, тегам, путям к рабочим папкам, любым сообщениям пользователя или ассистента, именам и адресам узлов",
   "swarm.results.label": "Результаты поиска",
   "swarm.results.nodes": "Узлы",
   "swarm.results.sessions": "Сессии",

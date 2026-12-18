@@ -34,6 +34,8 @@ func ProviderEndpoint(providerType, configured string) string {
 		return codexBaseURL()
 	case "devin":
 		return DevinAPIServerURL()
+	case "grok":
+		return grokBaseURL(configured)
 	}
 	if base := strings.TrimSpace(configured); base != "" {
 		return base

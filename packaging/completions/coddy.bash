@@ -7,9 +7,9 @@ _coddy() {
     cur="${COMP_WORDS[COMP_CWORD]}"
     prev="${COMP_WORDS[COMP_CWORD-1]}"
 
-    commands="cli acp serve desktop sessions skills plugin mcp providers rules agents hooks docs update help"
+    commands="cli acp serve desktop sessions workspace skills plugin mcp providers rules agents hooks docs update help"
     # The one-shot flags of the console, after `coddy` and after `coddy cli`.
-    local prompt_flags="-p --prompt -i --prompt-file --no-stdin --ephemeral"
+    local prompt_flags="-p --prompt -i --prompt-file --no-stdin --ephemeral --workspace-group"
 
     # -i reads the prompt from a file (or - for stdin); --add-extension takes
     # the path of an extension package.
@@ -42,6 +42,10 @@ _coddy() {
     fi
 
     case "${COMP_WORDS[1]}" in
+        workspace)
+            [ "${COMP_CWORD}" -eq 2 ] && COMPREPLY=($(compgen -W "set show forget" -- "${cur}"))
+            [ "${COMP_CWORD}" -gt 2 ] && COMPREPLY=($(compgen -W "--cwd --home --file" -- "${cur}"))
+            ;;
         sessions)
             [ "${COMP_CWORD}" -eq 2 ] && COMPREPLY=($(compgen -W "list show update delete export" -- "${cur}"))
             [ "${COMP_CWORD}" -gt 2 ] && [ "${COMP_WORDS[2]}" = list ] && COMPREPLY=($(compgen -W "--cwd --origin --sessions-dir --format" -- "${cur}"))
@@ -60,7 +64,7 @@ _coddy() {
                 COMPREPLY=($(compgen -W "add list update remove trust untrust" -- "${cur}"))
             ;;
         mcp)
-            [ "${COMP_CWORD}" -eq 2 ] && COMPREPLY=($(compgen -W "list trust untrust" -- "${cur}"))
+            [ "${COMP_CWORD}" -eq 2 ] && COMPREPLY=($(compgen -W "list trust untrust oauth" -- "${cur}"))
             [ "${COMP_CWORD}" -gt 2 ] && COMPREPLY=($(compgen -W "--cwd" -- "${cur}"))
             ;;
         providers)
@@ -117,7 +121,7 @@ _coddy() {
             COMPREPLY=($(compgen -W "-t --test-config --dry-run --config --home --cwd --log-level --log-output --log-file --log-format --remote --remote-token -c --continue ${prompt_flags} --model --mode --permission-mode" -- "${cur}"))
             ;;
         acp)
-            COMPREPLY=($(compgen -W "-t --test-config --dry-run --config --home --cwd --log-level --log-output --log-file --log-format --remote --remote-token" -- "${cur}"))
+            COMPREPLY=($(compgen -W "-t --test-config --dry-run --config --home --cwd --log-level --log-output --log-file --log-format --remote --remote-token --workspace-group" -- "${cur}"))
             ;;
         -*)
             # `coddy -p ...`: the console's flags.

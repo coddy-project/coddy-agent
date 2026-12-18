@@ -61,6 +61,7 @@ export function applyModelsChange(
   for (const key of MODEL_REFERENCE_SECTIONS) {
     base[key] = renameModelRef(base[key], renames, hasFallbackModels(key));
   }
+  base.decisions = renameModelRef(base.decisions, renames, false);
   return base;
 }
 
@@ -167,6 +168,11 @@ export function applyProvidersChange(
           hasFallbackModels(key),
         );
       }
+      base.decisions = mapModelRef(
+        base.decisions,
+        (id) => renameProviderId(id, providerRenames),
+        false,
+      );
     }
     return base;
   }

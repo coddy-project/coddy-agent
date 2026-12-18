@@ -83,7 +83,7 @@ func (p *apiResponsesProvider) request(ctx context.Context, messages []Message, 
 			addResponsesImageTool(params)
 		}
 	}
-	return buildResponsesRequest(p.input.Model, opencodeResponsesEffort(p.input.ReasoningEffort), nil, messages, tools, opts)
+	return buildResponsesRequest(p.input.Model, opencodeResponsesEffort(p.input.ReasoningEffort), nil, messages, tools, opts.withProjection(ctx, responsesProjectionRoute(p)))
 }
 
 func addResponsesImageTool(params *responses.ResponseNewParams) {
@@ -92,11 +92,14 @@ func addResponsesImageTool(params *responses.ResponseNewParams) {
 
 func (p *apiResponsesProvider) Stream(ctx context.Context, messages []Message, tools []ToolDefinition, onChunk func(StreamChunk)) (*Response, error) {
 	params, replay := p.request(ctx, messages, tools)
+	if err := replay.beforeDispatch(ctx); err != nil {
+		return nil, err
+	}
 	var raw *http.Response
 	reqErr := p.client.Post(ctx, "responses", params, &raw, option.WithJSONSet("stream", true), option.WithHeader("Accept", "text/event-stream"))
 	stream := ssestream.NewStream[responses.ResponseStreamEventUnion](newCodexEventDecoder(raw), reqErr)
 	defer func() { _ = stream.Close() }()
-	resp, err := consumeResponsesStream(stream, onChunk, "openai responses", nil, replay)
+	resp, err := consumeResponsesStream(ctx, stream, onChunk, "openai responses", nil, replay)
 	return resp, withToolSchemaRequest(redactResponsesError(err), params, false)
 }
 
@@ -105,6 +108,9 @@ func (p *apiResponsesProvider) Complete(ctx context.Context, messages []Message,
 		return p.Stream(ctx, messages, tools, nil)
 	}
 	params, replay := p.request(ctx, messages, tools)
+	if err := replay.beforeDispatch(ctx); err != nil {
+		return nil, err
+	}
 	wire, err := p.client.Responses.New(ctx, params, option.WithMiddleware(limitResponsesBody))
 	if err != nil {
 		return nil, withToolSchemaRequest(fmt.Errorf("openai responses: %w", redactResponsesError(err)), params, false)
@@ -128,11 +134,19 @@ func parseAPIResponsesCompletion(wire *responses.Response, replay responsesRepla
 	if wire == nil {
 		return nil, errors.New("openai responses: missing terminal answer")
 	}
+	terminal, valid := responsesTerminalFields(gjson.Parse(wire.RawJSON()), string(wire.Status))
+	if !valid || !terminal["status"].Exists() {
+		return nil, &responsesProtocolError{label: "openai responses", blocking: true}
+	}
+	transformed := terminal["input_transformations"].Get("0").Exists()
+	if err := replay.auxiliaryTerminalError(transformed); err != nil {
+		return nil, err
+	}
 	var stop string
 	switch wire.Status {
 	case responses.ResponseStatusCompleted:
 	case responses.ResponseStatusIncomplete:
-		switch wire.IncompleteDetails.Reason {
+		switch terminal["incomplete_details"].Get("reason").Str {
 		case "max_output_tokens":
 			stop = "max_tokens"
 		case "content_filter":
@@ -145,19 +159,23 @@ func parseAPIResponsesCompletion(wire *responses.Response, replay responsesRepla
 	default:
 		return nil, fmt.Errorf("openai responses: missing terminal answer")
 	}
-	rawItems := make([]json.RawMessage, 0, len(wire.Output))
-	for _, item := range wire.Output {
-		rawItems = append(rawItems, json.RawMessage(item.RawJSON()))
+	var rawItems []json.RawMessage
+	if json.Unmarshal([]byte(terminal["output"].Raw), &rawItems) != nil || rawItems == nil {
+		return nil, &responsesProtocolError{label: "openai responses", blocking: true}
 	}
-	output, ok := parseResponsesOutput(rawItems, stop)
-	if !ok || !wire.JSON.Output.Valid() {
-		return nil, errors.New("openai responses: invalid terminal output")
+	output, ok := parseObservedOutput(rawItems, stop, true, nil, nil)
+	if !ok {
+		return nil, &responsesProtocolError{label: "openai responses", blocking: true}
+	}
+	if stop == "content_filter" {
+		output.calls = nil
 	}
 	if stop == "" {
 		stop = codexStopReason(output.calls)
 	}
 	resp := apiResponsesResult(wire, output.text, output.reasoning, stop, output.calls, output.cut)
-	if output.replayable {
+	resp.ResponsesProjection = ResponsesProjection{data: replay.projection.data, accepted: replay.projection.Valid() && !transformed && wire.Status == responses.ResponseStatusCompleted}
+	if output.replayable && !transformed {
 		resp.ResponsesReplay = replay.seal(rawItems, resp)
 	}
 	return resp, nil

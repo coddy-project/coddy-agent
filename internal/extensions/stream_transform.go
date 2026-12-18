@@ -27,12 +27,13 @@ type StreamTransformer struct {
 	compiled wazero.CompiledModule
 	module   api.Module
 	call     wasmCall
+	log      guestLog
 	mu       sync.Mutex
 	closed   bool
 }
 
 func (r *Runtime) NewStreamTransformer(ctx context.Context, entry Entry) (*StreamTransformer, error) {
-	if entry.API != 2 || !entry.Contributes.MessageTransform || entry.Backend.Type != "wazero" {
+	if !runnableBackend(entry) || !entry.Contributes.MessageTransform {
 		return nil, errors.New("extension is not a WASM message transformer")
 	}
 	if err := r.store.CheckEnabled(entry.ID, entry.SHA256); err != nil {
@@ -45,24 +46,26 @@ func (r *Runtime) NewStreamTransformer(ctx context.Context, entry Entry) (*Strea
 	config := wazero.NewRuntimeConfig().WithCompilationCache(r.cache).WithCloseOnContextDone(true).WithMemoryLimitPages(wasmMemoryPages)
 	runtime := wazero.NewRuntimeWithConfig(ctx, config)
 	stream := &StreamTransformer{home: r.storeHome(), entry: entry, runtime: runtime}
-	stream.call = wasmCall{entry: entry, operation: "message.transform"}
+	stream.call = wasmCall{runtime: r, entry: entry, operation: "message.transform"}
 	if _, err := runtime.NewHostModuleBuilder("coddy").NewFunctionBuilder().WithFunc(stream.call.hostCall).Export("host_call").Instantiate(ctx); err != nil {
 		_ = runtime.Close(context.Background())
 		return nil, err
 	}
-	r.compileMu.Lock()
-	compiled, err := runtime.CompileModule(ctx, wasm)
-	r.compileMu.Unlock()
+	compiled, err := r.compileGuest(ctx, runtime, entry, wasm)
 	if err != nil {
 		_ = runtime.Close(context.Background())
 		return nil, err
 	}
-	module, err := runtime.InstantiateModule(ctx, compiled, wazero.NewModuleConfig().WithName(""))
+	module, err := instantiateGuest(ctx, runtime, entry, compiled, "", &stream.log)
 	if err != nil {
 		_ = runtime.Close(context.Background())
-		return nil, err
+		return nil, fmt.Errorf("instantiate extension %s: %w", entry.ID, err)
 	}
 	stream.compiled = compiled
+	if err := initializeGuest(ctx, module); err != nil {
+		_ = runtime.Close(context.Background())
+		return nil, fmt.Errorf("instantiate extension %s: %w", entry.ID, err)
+	}
 	stream.module = module
 	return stream, nil
 }
@@ -109,6 +112,20 @@ func (s *StreamTransformer) Call(ctx context.Context, operation string, session 
 	return json.RawMessage(response), nil
 }
 
+// newModule instantiates the transformer's module on its runtime. A call that
+// overran its budget left the instance closed, and this is what the next call
+// gets instead of failing until the whole stream is rebuilt.
+func (s *StreamTransformer) newModule(ctx context.Context) (api.Module, error) {
+	module, err := instantiateGuest(ctx, s.runtime, s.entry, s.compiled, "", &s.log)
+	if err != nil {
+		return nil, err
+	}
+	if err := initializeGuest(ctx, module); err != nil {
+		return nil, err
+	}
+	return module, nil
+}
+
 // ensureModule re-instantiates the module after wazero closed it: the runtime
 // is built WithCloseOnContextDone, so a call that overruns its budget is cut
 // off by closing the instance underneath it. The compiled module is kept for
@@ -118,7 +135,7 @@ func (s *StreamTransformer) ensureModule(ctx context.Context) (api.Module, error
 	if s.module != nil && !s.module.IsClosed() {
 		return s.module, nil
 	}
-	module, err := s.runtime.InstantiateModule(ctx, s.compiled, wazero.NewModuleConfig().WithName(""))
+	module, err := s.newModule(ctx)
 	if err != nil {
 		return nil, err
 	}

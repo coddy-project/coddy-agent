@@ -1,6 +1,6 @@
 # Extensions
 
-The web UI can load operator-installed JavaScript extensions. Open **Extensions** in the navigation menu, or **Settings → Extensions**, to install a ZIP and switch extensions on or off.
+The web UI can load operator-installed JavaScript extensions. Open **Settings → Extensions** at any time to install a ZIP and switch extensions on or off; the **Extensions** entry appears in the navigation menu (under **More** on a narrow screen) only once at least one extension is enabled.
 
 An extension can add pages, panels and menu actions, process incoming turn data, observe lifecycle events and every stream frame, render tool calls and transcript rows, decorate permission prompts, paint with and override the app's theme colours, translate its own strings, add fields and sections to Settings and narrow the session list. The browser UI is available in both API versions. API v2 also runs WASM backends with agent tools, modes, commands, mentions and host capabilities. Native executables and marketplaces from the [extension issue](https://github.com/coddy-project/coddy-agent/issues/347) and [expanded specification](https://gist.github.com/hijera/95b016e1721608e8c3974fe3b80e29dc) are not implemented.
 
@@ -33,7 +33,7 @@ The packages and switches belong to the server, including when accessed through 
 
 ## Package format
 
-A package is one ZIP, up to 8 MiB compressed, 16 MiB expanded and 128 entries. Put `manifest.json` at the root:
+A package is one ZIP, up to 32 MiB compressed, 64 MiB expanded and 128 entries. Put `manifest.json` at the root:
 
 ```json
 {
@@ -76,7 +76,7 @@ The optional top-level `themes` array adds appearance themes without JavaScript 
 }
 ```
 
-A theme id is lowercase and becomes `ext:<extension id>/<theme id>` in the theme cookie and `data-theme`. `name` or `title` labels the swatch (the id is the fallback), `mode` is `dark` (the default) or `light`, and `styles` lists package CSS files to apply while the theme is selected. `swatch` is optional; the registry derives one from the mode. The selected theme's CSS loads before the first app render; other themes load when picked. A removed package, a duplicate or malformed theme, or a failed selected asset returns the app to the built-in dark theme and rewrites the cookie. The browser parses and validates this field from the package's `manifest.json`; install-time Go validation is not part of this phase.
+A theme id is lowercase and becomes `ext:<extension id>/<theme id>` in the theme cookie and `data-theme`. `name` or `title` labels the swatch (the id is the fallback), `mode` is `dark` (the default) or `light`, and `styles` lists package CSS files to apply while the theme is selected. `swatch` is optional; the registry derives one from the mode. The selected theme's CSS loads before the first app render; other themes load when picked. A removed package, a duplicate or malformed theme, or a failed selected asset returns the app to the built-in Coddy System theme (`coddy-system`) and rewrites the cookie. The browser parses and validates this field from the package's `manifest.json`; install-time Go validation is not part of this phase.
 
 An existing id cannot be overwritten. Remove the old package, install the new ZIP and approve its new digest. There is no automatic update or rollback in this version.
 
@@ -319,7 +319,7 @@ paint(coddy.theme.get());
 const watched = coddy.theme.onChange(paint);
 ```
 
-`coddy.theme.get()` returns a frozen snapshot. `id` names the theme (`dark`, `light`, `midnight`, `solarized-dark`, `monokai`, `nord` or `rose-pine`), `mode` is `light` or `dark`, and `colors` maps `bg`, `text`, `muted`, `accent`, `danger`, `link`, `border` and `surface` to computed colours (`rgb()` or `rgba()`, and `color(srgb ...)` for a token written with `color-mix()`) that a canvas and an element style can both use. `surface` is the frosted ground of `--coddy-glass-panel-bg`, `border` its border.
+`coddy.theme.get()` returns a frozen snapshot. `id` names the theme (for example, `coddy-system`, `dark` or `ext:demo/ocean`), `mode` is `light` or `dark`, and `colors` maps `bg`, `text`, `muted`, `accent`, `danger`, `link`, `border` and `surface` to computed colours (`rgb()` or `rgba()`, and `color(srgb ...)` for a token written with `color-mix()`) that a canvas and an element style can both use. `surface` is the frosted ground of `--coddy-glass-panel-bg`, `border` its border.
 
 `coddy.theme.onChange(listener)` hands the new frozen snapshot on every theme switch and returns a `remove()` handle. Delivery runs by extension id in ascending ASCII order, then registration order. The host consumes rejected promises, removes a failing listener and reports its error in Settings, as it does for the lifecycle events. The lifetime signal removes listeners, and `get` and `onChange` stop with the lifetime the way registrations do. The [Hello example](https://github.com/coddy-project/coddy-extentions/blob/main/hello/main.js) paints its swatches this way.
 
@@ -361,7 +361,11 @@ coddy.ui.registerMenuItem({
 
 `coddy.ui.registerPanel` gives an extension a surface of its own, and `coddy.ui.openPanel(id)` opens it. `placement` is `"slide-over"`, `"full"` or `"drawer"`; one panel is open at a time. Escape and the close button run the mount cleanup. The handle updates and removes the panel the way a page's does.
 
-An anchor is a named box of the host surface: `composer.actions`, `composer.tabs`, `chat.header`, `nav.rail`, `statusline`, `sessions.toolbar` or `settings.footer`. `coddy.ui.anchor(name)` returns the box, or `null` while its surface is closed - the host mounts a box only while its surface is open. `coddy.ui.onAnchor(name, fn)` returns a `remove()` handle and calls `fn(boxOrNull)` on attach and detach, immediately with the box when it is already there.
+An anchor is a named box of the host surface: `composer.actions`, `composer.tabs`, `chat.header`, `nav.rail`, `statusline`, `sessions.toolbar`, `dashboard.toolbar` or `settings.footer`. `coddy.ui.anchor(name)` returns the box, or `null` while its surface is closed - the host mounts a box only while its surface is open. `coddy.ui.onAnchor(name, fn)` returns a `remove()` handle and calls `fn(boxOrNull)` on attach and detach, immediately with the box when it is already there.
+
+Declare `dashboard.toolbar` in `required_features` and subscribe with `coddy.ui.onAnchor("dashboard.toolbar", fn)`. The box sits above the board columns even when provider limits are hidden. The callback receives `null` when the dashboard closes or is disabled. Remove your controls and cancel pending requests then. Use the `dashboard` section for settings fields. `coddy.settings.renameRow("dashboard", "refresh_interval_seconds", label)` takes the schema key, not the translated label.
+
+![The Dashboard summary extension counts waiting and failed sessions](../assets/extensions/dashboard-toolbar-dark-1280.png)
 
 ## Hooks in interface elements
 
@@ -566,7 +570,7 @@ python -m zipfile -c stream-tools.zip manifest.json main.js
 
 ## Extensions API v2
 
-API v2 adds server-side WASM backends, agent tools, custom modes, commands, mention providers and turn context. A package may be manifest-only, UI-only, backend-only or combine both sides. API 1 packages keep the existing browser behavior. A package with `api` 3 or higher is refused at installation with an unsupported-version error.
+API v2 adds server-side WASM backends, agent tools, custom modes, commands, mention providers and turn context. A package may be manifest-only, UI-only, backend-only or combine both sides. API 1 packages keep the existing browser behavior. A package on API 3 has all of this as well, plus what the next section adds; a package with `api` 4 or higher is refused at installation with an unsupported-version error.
 
 ![Extensions v2 package, backend runtime and browser WebAssembly paths](../assets/diagrams/extensions-v2.png)
 
@@ -612,13 +616,13 @@ A backend package names a WebAssembly file of the same ZIP:
 }
 ```
 
-The manifest is validated before any WASM executes. Tool names use the extension id as a snake_case prefix and cannot contain the MCP separator `__`. A mode id is `<extension-id>/<name>` and uses `agent`, `plan`, `ask` or `empty` as its base. `empty` starts without built-in tools, MCP or subagents; the mode's own `tools` list defines its set. A custom prompt can append to the base prompt or replace the base text of that custom mode. Host identity, project instructions and safety blocks remain mandatory. A disabled custom mode falls back to read-only `ask`.
+The manifest is validated before any WASM executes. Tool names use the extension id as a snake_case prefix and cannot contain the MCP separator `__`. A mode id is `<extension-id>/<name>` and uses `agent`, `plan`, `ask` or `empty` as its base. `empty` starts without built-in tools, MCP or subagents; the mode's own `tools` list defines its set. A custom prompt can append to the base prompt or replace the base text of that custom mode. Host identity, project instructions and safety blocks remain mandatory. A disabled custom mode falls back to `ask`.
 
-A tool listed in a built-in `modes` array adds only itself. In read-only `ask` and `plan`, including a custom mode based on either one, a tool whose declared effect is `write` or `execute` must keep the ordinary permission prompt; the manifest cannot combine such an effect with `requires_permission: false` there. An extension cannot remove or replace a built-in tool, change the permission engine, replace the ReAct loop or override a built-in command. Definitions and the execution-time mode check use the same resolved set. Toolsets and subagent restrictions still narrow it afterwards.
+A tool listed in a built-in `modes` array adds only itself. In `ask` and `plan`, including a custom mode based on either one, a tool whose declared effect is `write` or `execute` must keep the ordinary permission prompt; the manifest cannot combine such an effect with `requires_permission: false` there. An extension cannot remove or replace a built-in tool, change the permission engine, replace the ReAct loop or override a built-in command. Definitions and the execution-time mode check use the same resolved set. Toolsets and subagent restrictions still narrow it afterwards.
 
 The backend answers `tool.call` with JSON containing `content`, optional `is_error`, `display`, `data` and `images`. `content` is the standalone text the model and every surface read. `display` supports UI-specific data, while `data` is opaque JSON for the extension's registered tool renderer. Both survive a reload through the tool-call store. Images use base64 and the ordinary session-asset and multimodal checks. The host applies the usual output limits.
 
-Other backend operations are `command.run`, `prompt.context`, `mention.search`, `mention.resolve`, `event.notify`, `extension.request` and `http.request`. Prompt context travels in the trailing ephemeral turn-context message, never in the cached system prompt or the stored user message. A resolved mention is persisted with the message like any other mention. Commands run only for input that starts with `/`, can return `message`, `prompt` or `mode`, and have a two-minute backend budget. Custom HTTP APIs live at `/coddy/extensions/{id}/api/{path}` and require the enabled package digest. They accept request bodies up to 2 MiB and are machine APIs, not extension-hosted document surfaces: responses are forced to attachment disposition with `nosniff` and a sandboxing CSP so HTML or SVG cannot execute as Coddy-origin content, while fetch and other programmatic clients still read the bytes. `/coddy/modes` lists every mode, and `/coddy/extensions-events` provides backend and file-edit events over SSE.
+On API 2, other backend operations are `command.run`, `prompt.context`, `mention.search`, `mention.resolve`, `event.notify`, `extension.request` and `http.request`. Prompt context travels in the trailing ephemeral turn-context message, never in the cached system prompt or the stored user message. A resolved mention is persisted with the message like any other mention. Commands run only for input that starts with `/`, can return `message`, `prompt` or `mode`, and have a two-minute backend budget. Custom HTTP APIs live at `/coddy/extensions/{id}/api/{path}` and require the enabled package digest. API 2 accepts inline base64 request bodies up to 2 MiB as before. API 3 accepts request bodies up to 128 MiB, with large bodies passed as blob handles, and can return bodies by handle as well. They remain machine APIs, not extension-hosted document surfaces: responses are forced to attachment disposition with `nosniff` and a sandboxing CSP so HTML or SVG cannot execute as Coddy-origin content, while fetch and other programmatic clients still read the bytes. `/coddy/modes` lists every mode, and `/coddy/extensions-events` provides backend and file-edit events over SSE.
 
 ### Backend host capabilities
 
@@ -686,7 +690,7 @@ A full messenger adapter such as [M-G](https://github.com/mrbp-20/M-G) needs mor
 
 ### WASM ABI and compilation
 
-The ABI is versioned separately as `backend.abi: 1`. The guest exports `memory`, `coddy_alloc(size)` and `coddy_invoke(pointer, length)`. The host imports `coddy.host_call(pointer, length)`. Invocation and host-call payloads are JSON with bounded binary data. SDKs hide allocation and the packed pointer/length result from extension authors.
+The ABI is versioned separately as `backend.abi: 1`. The guest exports `memory`, `coddy_alloc(size)` and `coddy_invoke(pointer, length)`. SDK guests also export `coddy_free(pointer)` so the host releases each invocation response after copying it. The guest imports `coddy.host_call(pointer, length)` from the host. Invocation and host-call payloads are JSON with bounded binary data. SDKs hide allocation and the packed pointer/length result from extension authors.
 
 Coddy uses `wazero` with its compiler where the platform supports it and the interpreter elsewhere. `CompileModule` performs AOT compilation into machine code of the current OS and architecture. The compilation cache under `<home>/extensions/.wazero-cache` is shared across calls and persisted between restarts. It is tied to the platform and `wazero` version; it is not a portable bytecode artifact and is not part of the extension package. There is no separate build step or user action. The first uncached call pays compilation, later calls reuse it. Each invocation has a separate runtime, a 64 MiB memory limit, cancellation and the tool's timeout.
 
@@ -710,6 +714,268 @@ export async function activate(coddy) {
 
 No manifest key is needed for a frontend `.wasm` file. The complete `wasm-ui` example is under [`wasm-ui`](https://github.com/coddy-project/coddy-extentions/tree/main/wasm-ui); `wasm-backend` and the manifest-only `debug-mode` show the other package forms.
 
+
+## Extensions API v3
+
+API v3 is API v2 plus what a backend needs to carry a conversation between Coddy and a messenger: a backend that stays loaded while it is called many times a second, a network policy with host-side secret substitution, file bodies that stay outside the module's memory, and a clock. It is opt-in. A package asks for it with `"api": 3`, a package with `api` 4 or higher is refused at installation, and packages on API 1 and 2 run as before.
+
+### A module built by a toolchain
+
+The two backends of API v2 are written by hand in WAT. A backend on API 3 can come out of a real toolchain. Building the Go example requires Go 1.24 or newer for `wasip1` c-shared and `//go:wasmexport`; this repository uses the toolchain from `go.mod`. Go needs nothing beyond its standard library: a reactor built for `wasip1` exports `coddy_alloc` and `coddy_invoke` with `//go:wasmexport` and imports `coddy.host_call` with `//go:wasmimport`.
+
+```bash
+GOOS=wasip1 GOARCH=wasm CGO_ENABLED=0 go build -buildmode=c-shared -ldflags="-s -w" -o backend.wasm .
+```
+
+Coddy gives such a module WASI preview 1 when it imports it, calls `_initialize` when it exports it, and, on API 3, sets its clock by the system clock. (The clock wazero provides by itself advances by one millisecond per reading, which suits a module that never looks at it.) The Go heap is the linear memory, so a buffer whose address goes to the host is an ordinary slice kept alive until the host is done with it; an arena carved out of low addresses overwrites the program's own data. A module with `encoding/json` is about 4.4 MB, which fits the 32 MiB archive once zipped and the 64 MiB expanded limit as it is.
+
+What the module writes to its standard streams is kept, the last 4 KiB of it, and goes into the error when the module dies. A Go module prints a panic and its stack trace there, which is the only account of why it stopped.
+
+### One loaded backend, an instance per call
+
+API 2 compiles the module and builds a wazero runtime for every call. For the small modules API v2 was written for that costs a few hundred microseconds; for a module of a real toolchain it is tens of milliseconds, and a backend that streams a turn into a messenger is called many times a second. On API 3 Coddy loads a backend once: one runtime, one compiled module, and an instance for every call. Measured on the Go module above, a call that builds its own runtime took about 68 ms and an instance of a loaded backend under 4 ms.
+
+Nothing a call leaves in its instance is there for the next call: state that must outlive a call goes through `kv`. A call that dies, by a panic or a timeout, closes its instance alone and the backend keeps serving. When the package is replaced, the first call that comes with the new digest loads the new backend, and the old one closes once the calls in flight return. Every instance has the 64 MiB memory limit of API 2.
+
+### Network policy and secrets
+
+`backend.net` and `backend.secret_env` are what API 3 adds to the backend block:
+
+```json
+"backend": {
+  "type": "wazero", "entry": "backend.wasm", "abi": 1,
+  "net": { "hosts": ["platform-api2.max.ru"], "proxy": "inherit", "ca_file": "ca.pem" },
+  "secret_env": ["MAX_BOT_TOKEN"]
+}
+```
+
+| Key | What it does |
+| --- | --- |
+| `net.hosts` | When it names any host, `net.fetch` reaches only those: exact names, `*.example.org` for a domain with its subdomains, each with an optional port. At most 32. Without it every host is allowed, as on API 2. |
+| `net.proxy` | `inherit` sends the requests of the backend through the proxy the Coddy process reads from `HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY`. Empty and `none` connect directly, as on API 2. |
+| `net.ca_file` | A PEM bundle inside the package. Its certificates join the system roots for the requests of this backend only. |
+| `secret_env` | Up to 16 names of environment variables. Where a request names one as `${NAME}`, in a header value, URL, `json_body` or `json_blob` template, the host puts the value in. JSON templates use JSON-aware escaping. |
+
+The host substitutes secrets when making a request and removes them from error messages and response headers before they reach the backend. The response body passes through unchanged, so a remote service can reflect a secret into the module. Use trusted endpoints and TLS to protect secrets in transit. A name in `secret_env` that is not set fails the request with `secret_unset` before anything is sent, and a `${NAME}` the package does not declare stays as written. Coddy reads `<home>/.env` when it starts and sets the variables that are not set yet, so a token can live there.
+
+A package that asks for API 2 may carry neither key: the store refuses it.
+
+### Requests of `net.fetch` on API 3
+
+| Field | What it does |
+| --- | --- |
+| `timeout_ms` | Bounds the whole request, from 1000 to 120000. Zero and an absent field are the 30 seconds of API 2; a long poll holds a connection for about half a minute. |
+| `body_handle` | Sends the content of a blob as the body instead of `base64`. |
+| `multipart` | Assembles a `multipart/form-data` body out of parts, each a blob (`handle`, with `filename` and `mime`) or a text `value` of at most 64 KiB. At most 16 parts. The host sets `Content-Type` with its own boundary and sends a `Content-Length`. |
+| `response_body` | `handle` writes the body of a successful answer into a new blob and answers with `handle` and `size` instead of `base64`. A failed answer stays inline, up to the 8 MiB of API 2. |
+| `json_body` | A JSON template. The host replaces declared `${NAME}` secrets and validates the result before sending. |
+| `json_blob` | `template` with one quoted `${BLOB_BASE64}` and `handle`. The host streams JSON around the blob's base64, up to 128 MiB, without buffering the file in guest memory. |
+
+An API 2 backend is read as before: none of these fields means anything to it.
+
+### Bodies by handle
+
+A backend has 64 MiB of memory, and a messenger takes files of 250 MiB. A blob is a file the host keeps for the backend under `<home>/extension-data/<id>/blobs/`; the backend knows it by a handle, `blob_` followed by 32 hex digits, and never by a path.
+
+| Host call | Request | Answer |
+| --- | --- | --- |
+| `blob.create` | `name`, `mime` | `handle`, `max_bytes` |
+| `blob.write` | `handle`, `offset`, `base64` of at most 2 MiB | `size` |
+| `blob.read` | `handle`, `offset`, `limit` of at most 2 MiB | `base64`, `size` |
+| `blob.stat` | `handle` | `handle`, `name`, `mime`, `size`, `attached` |
+| `blob.release` | `handle` | `ok` |
+| `blob.publish` | `handle`, optional `ttl_ms` up to one hour | `path`, `expires_at`: a short-lived public read capability under `/coddy/extensions/<id>/blobs/<token>` |
+
+**Host-call results are wrapped in `data` on the wire.** For example, `blob.create` answers `{"data":{"handle":"blob_..."}}`; read the handle from `data`, not from the top level. The Go SDK unwraps this envelope, so `Client.CreateBlob` returns the handle string directly.
+
+A blob belongs to one package, and every instance of that package may use it: the one that downloaded an attachment and the one that later answers in the same conversation are two instances of one backend. One blob holds at most 512 MiB, one package 2 GiB in at most 64 blobs at a time, and a blob that no call touched for 24 hours is released with its file. The host refuses a write that would cross a cap before writing anything.
+
+The scope is `blobs`.
+
+### Time
+
+| Host call | Request | Answer |
+| --- | --- | --- |
+| `time.now` | none | `unix_ms`, `iso` |
+| `time.sleep` | `ms`, at most 600000 | `cancelled` |
+
+A module on API 3 has the system clock and can sleep by itself, but wazero runs an instance on one thread, so a module that sleeps on its own clock spends that time on the processor. `time.sleep` waits on a timer of the host instead.
+
+### Messenger channels
+
+API 3 adds the `messenger` channel driver for a backend that connects out to a chat platform and stays in a long `channel.serve` call. The loopback Telnet driver is unchanged. A minimal manifest is:
+
+![Messenger extension lifecycle and delivery through the shared session manager](../assets/diagrams/extensions-v3-messenger.png)
+
+```json
+{
+  "api": 3,
+  "id": "max",
+  "name": "MAX",
+  "version": "1",
+  "backend": {"type": "wazero", "entry": "backend.wasm", "abi": 1},
+  "permissions": ["channels.serve", "channels.deliver", "net.fetch", "blobs"],
+  "contributes": {
+    "channels": [{
+      "id": "prod",
+      "driver": "messenger",
+      "features": {"measure": true},
+      "limits": {"text_units": 4000, "writes_per_second": 2, "requests_per_second": 30},
+      "retry": {"text_ms": [2000, 4000, 8000]}
+    }]
+  }
+}
+```
+
+Both channel scopes are required. A messenger has no `listen` address: it makes outbound requests through `net.fetch`, subject to `backend.net`. `coddy serve` runs each enabled contribution as a separate `channel.messenger` subsystem. Before every start it invokes `channel.health` on the backend and requires `{"ok":true}`. It then drains the persistent outbox and starts `channel.serve`. If that call fails or returns while its context is live, the host waits five seconds and starts it again; a new call never overlaps the previous one. Cancelling the subsystem stops the call.
+
+The payload of `channel.serve` contains `channel` (`max/prod` in the example), `driver`, and the resolved `limits`, `features` and `retry`. Defaults for limits are 4000 UTF-16 units, two writes per second per conversation and 30 backend calls per second. Default attachment limits are 50 MiB for a document, 250 MiB for video and 256 MiB for audio. Default text retries wait 2, 4 and 8 seconds.
+
+The backend delivers an incoming message with a host call:
+
+```json
+{
+  "operation": "channel.deliver",
+  "data": {
+    "channel": "max/prod",
+    "peer": {"user_id": "19527334", "display": "Vladimir", "is_admin": true},
+    "message": {"key": "mid.1", "text": "hello", "reply_to": {"key": "mid.0", "text": "earlier text"}}
+  }
+}
+```
+
+A group also carries `peer.chat_id` and `"is_group":true`. The host answers with `turn_id`, `session_id` and `queued`. `turn_id` is stable for the channel, conversation and message key. Among the 256 most recent deliveries of a live runner, a repeated or concurrent delivery of the same key shares the first turn and does not send its answer twice. A direct chat maps to one stable Coddy session per user; a group maps to one per `chat_id`. Sender display name, IDs, group status and admin status are passed to the model as untrusted turn context. In particular, `is_admin` does not grant host permissions.
+
+The host runs the turn without the Telnet path's 30-second limit and sends the resulting answer back through backend operations:
+
+| Operation | Direction and contract |
+| --- | --- |
+| `channel.send` | `conversation`, `peer`, `key`, `text`, `format`, optional `reply_to`, and `first` / `last` for the pieces of one answer. `format` is `markdown`, `html`, `reasoning`, or empty for plain text; the host normalizes `plain` to an empty value. Answer `{"ok":true,"message_key":"…"}`, or `{"ok":false,"error":{"code":"…","transient":true,"retry_after_ms":3000}}`. |
+| `channel.file` | `conversation`, `peer`, `key`, `handle`, `name`, `mime`, `kind`, `size`, optional `caption` and `reply_to`. The backend streams the blob to the platform. A transient file error is retried only with `"replayable":true`, which says repeating cannot duplicate the upload. |
+| `channel.edit` | `conversation`, `key`, `text` and `format`, idempotently changing an accepted message. Used for step updates and other in-place cards. |
+| `channel.step` | With `features.steps`, a normalized tool call: `turn_id`, `key`, optional `message_key`, and `step{tool_call_id,name,kind,title,status,text,seq,started_at,finished_at}`. Answers with `message_key`. |
+| `channel.typing` | The host sends `conversation` and `active:true` at the start of a turn and every `limits.typing_interval_ms` milliseconds (default 4000, range 100 to 60000). It sends `active:false` when the turn ends. |
+| `channel.ask` | The host invokes the adapter with `kind`, `ask_id`, `text`, `options`, optional `user_id`, `custom`, `multiple` and `timeout_ms`. The adapter later sends the person's answer through the `channel.answer` host call. |
+| `channel.answer` | The adapter sends a host call with the `operation`/`data` envelope. `data` contains `channel`, `ask_id`, `peer` and `choice`, `choices` or `text`. |
+| `channel.stop` | The adapter sends a host call with `channel`, `peer` and the incoming `message.key`. The host cancels that turn and returns `stopped`, then sends a visible acknowledgement. |
+| `channel.ask_cancel` | The host tells the adapter that a card timed out or was cancelled, so it can remove the keyboard. |
+| `channel.command` | The adapter sends a host call with `peer` and `message{key,name,arguments}`. With `features.commands` and the `channels.commands` scope, the host runs a built-in or contributed command and answers with `kind`, `text`, optional `name`, `session_id`, and `options` for a menu. |
+| `channel.measure` | With `features.measure`, receives `text` and `format` and answers with `units`, the UTF-16 length after the backend rendered the text. Without it the host measures the source text itself. |
+| `channel.health` | Before a service start, answers `{"ok":true}`. As a host call during `channel.serve`, reports the host's `queue`, `inbox`, `last_delivery_at` and `errors`. |
+| `channel.admins` | A host call with the `channels.serve` scope. Answers with the current `admins` array from the host-side channel policy, including after a config reload. |
+| `channel.admitted` | With `channels.serve`, pass `channel` and `peer`. The host returns `admitted` as a boolean without creating a session or running a turn. |
+
+### Cards and files require manifest opt-in
+
+**Cards and files are disabled unless the channel manifest explicitly enables them.** The adapter's Go code cannot switch these capabilities on by itself:
+
+| Manifest field | What it enables |
+| --- | --- |
+| `features.files` | Outgoing files through `channel.file`. Without it, an agent file is refused and the person receives a delivery warning. |
+| `features.cards` | Interactive cards through `channel.ask`. Both this feature and the corresponding surface are required. |
+| `permissions_surface` | Permission requests, together with `features.cards`. Without either switch, `RequestPermission` immediately returns `cancelled` with the reject option, so the agent reports that the action was refused. |
+| `questions_surface` | Structured questions, together with `features.cards`. Without either switch, `RequestQuestion` reports that the channel does not support them. |
+| `features.edit` | `channel.edit`; a channel without it cannot edit accepted messages. |
+| `features.steps` | Structured tool-call progress through `channel.step`. |
+| `features.commands` | Built-in and contributed commands through `channel.command`. |
+| `features.stream` | Intermediate assistant text before the final answer. |
+| `features.reasoning` | Reasoning chunks through the assistant stream. Requires `features.stream` too. |
+| `features.typing` | `channel.typing`; no typing indicator is requested without it. |
+| `features.measure` | `channel.measure`; without it the host counts UTF-16 units of the source text instead of the backend-rendered form. |
+
+A missing capability combination leaves a warning in the Coddy log with the channel and the exact fields to add. The adapter must also implement the matching SDK interface. In particular, a card-capable adapter implements `Ask` to render the card and handles the later callback or polling event that carries the person's answer:
+
+```json
+{
+  "driver": "messenger",
+  "features": {"files": true, "cards": true, "steps": true, "commands": true, "stream": true, "reasoning": true, "edit": true, "typing": true, "measure": true},
+  "permissions_surface": true,
+  "questions_surface": true,
+  "ask_timeout_ms": 300000
+}
+```
+
+### A card answer is a separate channel.answer call
+
+**The backend's return value from `channel.ask` is only an acknowledgement that the card was posted. It is not the person's answer and the host does not read a choice from it.** The host waits for the pending `ask_id` until a separate `channel.answer` arrives or the timeout expires. The adapter keeps polling or receiving callbacks after posting the card; when the person acts, it calls `channel.answer` with the same `ask_id` and the answering `peer`:
+
+```json
+{
+  "operation": "channel.answer",
+  "data": {
+    "channel": "example/main",
+    "ask_id": "ask_9f3c",
+    "choice": "allow",
+    "peer": {"chat_id": "chat-7", "user_id": "42", "is_group": true}
+  }
+}
+```
+
+Use `choices` for a multiple-choice answer or `text` for a custom written answer. The peer must belong to the card's conversation and, when the request names `user_id`, to that user. An unknown choice, the wrong person or a custom answer that was not offered is rejected without deleting the pending card. `channel.ask_cancel` settles a timed-out or cancelled card; an SDK adapter can implement `AskCancelAdapter` to remove its keyboard. The complete request/response example is in [`sdk/messenger/README.md`](../../sdk/messenger/README.md).
+
+`channel.deliver` may set `"async":true`, which returns `accepted` and `turn_id` before the turn runs. A bounded in-memory inbox executes it in the background and deduplicates retries of the callback. Acceptance is not durable: a process restart can lose a queued turn. A permanent delivery failure produces a visible warning and does not stop `channel.serve`; transient failures use the persistent outbox. Expected command and delivery failures produce a short visible answer instead of silence; internal failures use a generic message and keep the detailed error in the Coddy log. When a backend returns `{"ok":false,"error":{...}}`, the runner returns that error instead of hiding it behind a generic `channel.serve returned` message. `channel.stop` cancels the active turn for `/stop` handling in an adapter, answers `{"ok":true,"stopped":true}` when it found one or `stopped:false` when there was none, and sends a visible acknowledgement through the ordinary delivery path. `stop_text` and `stop_idle_text` in channel settings override the default acknowledgements. A completed cancellation also writes one structured `interrupted_turn` record after the cancelled turn: the next model request is told not to resume the old request, while the web UI renders a system notice rather than a user bubble. Cancelling a turn leaves already-running background tasks under their own lifecycle; a task stopped explicitly is not allowed to wake the agent. `channel.answer` applies only the answer from the same conversation and, when named, the same user; late or invalid answers do not erase the pending card. `permissions_surface` and `questions_surface` opt in to permission and question cards, `ask_timeout_ms` bounds the wait. Incoming `message.attachments` and `reply_to.attachments` are read as blobs, checked against the manifest limits before reading, saved with unique names, and images reach the model as `ImageParts`. Agent files are collected from tool-image assets, generated images and `share_file` artifacts, sent through `channel.file`, and a failed file produces a visible warning instead of silence. UI-only `<coddy_file .../>` placement markers are removed by the host before measuring or sending any messenger text; the artifacts themselves still go through `channel.file`.
+
+`workspace` and `workspaces` are optional workspace promises for the whole channel or a specific group chat. The path must be absolute: a relative path is refused before session creation. The directory must exist, and an existing session in a different directory is refused with both paths named. `webhook` declares generic `hmac-sha256` or `jwt-hs256` verification. The public endpoint is `POST /coddy/channels/<extension>/<channel>/webhook`; the host verifies the signature or JWT using the declared environment secret before invoking the backend. HMAC covers the raw body; a JWT bearer token authenticates the token and does not sign the body. Use TLS to protect the request in transit. Webhook bodies are capped at 2 MiB and travel as inline base64 after signature verification, and `blob.publish` gives URL-based messengers a short-lived public read capability served as an attachment with a sandboxing CSP.
+
+The host cuts an answer to the measured limit, writes no faster than the declared rates, retries transient failures and uses the same `key` on every attempt. SDK adapter errors are permanent unless a `Failure` has `Transient: true`; the SDK marks host `network_error` failures transient. A transient failure after the retry budget parks each unsent piece under its own key in `<home>/extension-data/<extension>/channel-<channel>-outbox.json`; attachments have immutable snapshots beside it. The outbox holds at most 50 answers for 24 hours and tries a parked answer at most five times. The acknowledgement of the incoming message has `"queued":true` when its answer is parked.
+
+### Tool steps and intermediate assistant messages
+
+`channel.step` gives the adapter a state, not an instruction to post another message. A `tool_call_id` identifies the card, `seq` orders its states, and `message_key` links the next update to the accepted platform message. Duplicate or older states are acknowledged without another send, and a terminal `completed`, `failed` or `cancelled` state cannot regress. The host stores this relation in `<home>/extension-data/<extension>/channel-<channel>-steps.json`. A pending outbox keeps only the newest state of each call, so an undelivered `in_progress` can be replaced by `completed`. `/stop` settles unfinished calls as `cancelled` and suppresses late drafts.
+
+With `features.stream`, ordinary assistant text is buffered by `MessageID` and delivered through `channel.send` after a tool boundary, a 700 ms quiet interval or the end of the turn. An empty `MessageID` uses the stable per-turn stream id `turn`. The final answer contains only text not already delivered; a failed stream publication remains pending for this final fallback. `features.reasoning` additionally allows `ContentTypeReasoning`; it is sent with the `reasoning` format so the adapter can mark it, and it never silently appears in the final answer. A channel without `edit` can use append-only steps and stream messages.
+
+### Commands and session rebinding
+
+The host answers `/help` and `/start` without calling the model. `channel.command` is the host-call counterpart of backend `command.run`. Built-in `/clear`, `/resume`, `/history`, `/context`, `/model`, `/mcp` and `/goal` use the session manager directly, while settings commands continue through the existing parser and turn pipeline. `/stop` stays on the adapter's immediate path. A result with `kind:"options"` and `name:"model"` or `name:"resume"` describes a menu: the adapter renders the options, returns the selection through another `channel.command`, and applies no command twice for the same callback. A result with `kind:"prompt"` is enqueued under `<message.key>:prompt`; the host immediately returns `kind:"answer"` with empty text and delivers the turn through the usual backend operations. The adapter therefore returns to polling or callback handling while the turn waits for a permission or question answer.
+
+`/clear` starts a new session and keeps the old one. By default `/resume [id/title]` searches this chat's sessions. List ids from `admins` in `resume_all` to let those administrators search and open any server session. The channel list applies only to direct messages. Each group needs its own `chats.<id>.resume_all` list. Group members can see titles and replies. The host saves the selection in `<home>/extension-data/<extension>/channel-<channel>-sessions.json`. Revoking access returns the user to the chat's own session. The host checks the workspace and refuses to switch while either session has an active turn. See [examples and reply templates](messenger-extensions.md#commands-and-session-rebinding).
+
+Access is decided by the host in `extensions.channels`, not by `Peer.is_admin`:
+
+```yaml
+extensions:
+  channels:
+    max/prod:
+      admins: ["19527334"]
+      resume_all: ["19527334"]
+      default_access: allow
+      require_workspace: true
+      chats:
+        "-82335173335206":
+          access: admins
+          users: ["19527335"]
+          workspace: /srv/coddy/group
+          presentation:
+            steps: false
+            narrative: false
+            cards: false
+            reasoning: false
+```
+
+`default_access: deny` requires an explicit allowed chat (or an administrator in a direct conversation), while `default_access: admins` allows only administrators. A group may use `access: admins` for the same restriction or `users` as an additional allowlist; non-empty `users` also narrows `access: allow` to those people plus administrators. Administrators get the channel's full tools. Other admitted users in groups and direct chats get only workspace-read tools and questions, with paths confined to the workspace; they cannot approve privileged actions themselves. `require_workspace: true` refuses a group without an effective workspace instead of falling back to the daemon's working directory. Numeric and negative chat ids work in `config_set` paths without quoting.
+
+Access checks cover incoming messages, commands and `/stop`, not only configuration-changing commands. `/model`, `/mcp`, `/history`, `/resume` and `/clear` additionally require an administrator id. `workspace` must be absolute and overrides the channel's workspace promise for that group. The optional `presentation` block narrows output independently for each group: `steps` controls tool cards and command/path details, `narrative` controls intermediate assistant text, `cards` controls structured-question cards in that chat, and `reasoning` controls reasoning output. Omitted fields preserve the channel's existing behavior. Group permission requests go to every administrator's direct conversation even when `cards` is false for the group; the first answer settles the request and cancels the other cards. A short notice in the group says that approval was requested. Direct-chat permission refusals carry an explicit reason instead of claiming that the person rejected them.
+
+`contributes.commands` supplies custom commands through the same dispatcher. `message` becomes a local answer, `prompt` runs a normal session turn through the existing send boundary, and `mode` changes the session mode. All contributed commands require an administrator from the host policy. Contributed commands cannot replace built-ins and remain subject to their manifest scopes.
+
+For mirroring, the channel remembers its session-to-chat binding and sends final answers started in the web UI or another surface once, after a short settling window, with its own idempotent key. `coddy serve --daemon` runs every channel under the existing dispatcher; `status`, `stop` and `restart` manage it, and the Linux systemd and Windows Service integrations use the same subsystem.
+
+The reusable Go SDK lives in `sdk/messenger`; independent example packages for MAX, Yandex Messenger, VK Teams, Viber, eXpress (Bot API and BotX), `express-botx`, Bitrix24 and the custom `command-example` live in the companion [`coddy-extentions`](https://github.com/coddy-project/coddy-extentions/tree/main/messenger-extensions) repository. Their adapters are separate WASM packages: adding or updating a messenger does not require a Coddy core change.
+
+### Scopes of API 3
+
+| Scope | Grants |
+| --- | --- |
+| `channels.serve` | `time.now`, `time.sleep`, `channel.health`, `channel.admitted` and `channel.admins`; required by a messenger channel service. |
+| `channels.deliver` | `channel.deliver`: an incoming messenger message entering its Coddy session. Required by a messenger channel. |
+| `channels.commands` | `channel.command`: built-in and contributed commands from a messenger adapter. |
+| `blobs` | The `blob.*` calls. |
+| `crypto.hmac` | HMAC-SHA256 with a declared environment secret and hex/base64 encodings. The key never enters the guest. |
+
+`channel.ask` and `channel.file` are operation names, not permission scopes. A typical messenger declares `channels.serve`, `channels.deliver`, `channels.commands`, `blobs`, `kv` and `net.fetch` as needed. An unknown scope is refused at installation with the complete allowed-scope list in the error.
+
+A package on API 1 or 2 that declares one of them is refused at installation, and a host call of API 3 is refused to a package on API 2 whatever scopes it holds. Every capability of API v2 - tools, modes, commands, mentions, events, schedules, prompt context and message transformation - works for a package on API 3 unchanged.
 
 ## Gaps for alternative interfaces
 
@@ -785,7 +1051,7 @@ Direct browser streaming and WebSocket ship as `coddy.net.browserFetch` and `cod
 
 ### Theme and drawing
 
-Token contract version `1` pins both the keys `theme.tokens()` returns and the names `theme.override()` accepts. Manifest styles preload before the first app render without waiting for activation, and manifest themes join the Appearance swatches with a dark fallback on revocation.
+Token contract version `1` pins both the keys `theme.tokens()` returns and the names `theme.override()` accepts. Manifest styles preload before the first app render without waiting for activation, and manifest themes join the Appearance swatches with Coddy System (`coddy-system`) as the fallback on revocation.
 
 - **Pre-paint** - the CSS-only preloader installs `ui.styles` and legacy `ui.compat_styles` before the first commit - frontend;
 - **Manifest themes** (`themes[]` of the specification) - parsed in the SPA, added to the switcher and loaded on selection; install-time Go validation remains - frontend;

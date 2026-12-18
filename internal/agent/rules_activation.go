@@ -53,7 +53,10 @@ func (a *Agent) toolCallRules(mode string, tc llm.ToolCall, cwd string) string {
 	if a.rulesRendered(mode) {
 		files := withoutDirectories(paths)
 		matched = rules.MatchScoped(rs.GetRulesCatalog(), files)
-		matched = append(matched, a.nestedRules(cwd, files)...)
+		if rules.HasWorkspaceGroup(a.workspaceGroup()) {
+			matched = rules.QualifyProjectRules(rules.WorkspaceDisplayNames(cwd, a.workspaceGroup())["main"], cwd, matched)
+		}
+		matched = append(matched, a.pathRules(cwd, files, paths, false)...)
 	}
 	matched = append(matched, a.nestedDocuments(cwd, paths)...)
 	matched = withoutTargets(matched, paths)
@@ -85,25 +88,46 @@ func (a *Agent) nestedDocuments(cwd string, paths []string) []*rules.Rule {
 	if a.subagent != nil && strings.TrimSpace(a.subagent.PromptTemplate) != "" {
 		return nil
 	}
-	return rules.AgentsForPaths(cwd, paths, nil)
+	matched := rules.AgentsForPaths(cwd, paths, nil)
+	group := a.workspaceGroup()
+	if !rules.HasWorkspaceGroup(group) {
+		return matched
+	}
+	primary, displayGroup := rules.WorkspaceDisplayGroup(cwd, group)
+	for _, r := range matched {
+		r.Name = primary + "/" + r.Name
+	}
+	for _, folder := range displayGroup.Folders {
+		matched = append(matched, rules.WorkspaceDocuments(folder, paths)...)
+	}
+	return matched
 }
 
-// nestedRules returns the rules of the rule folders of the subfolders on the
-// way down to the paths it is given that apply to one of them (issue #557):
-// the folders are read on the spot (rules.Factory.Nested), and a rule applies
-// within its own subtree and, when it has globs, to a path they match there. They are rules, so
-// rules.auto_discover and rules.systems govern them as they do the workspace's
-// folders, and callers ask only when the template prints {{.Rules}}. A tool
-// call passes files, not folders: a folder a call lists or searches brings in
-// none, the way it brings in no glob rule, so one grep across a group of
-// projects does not attach the rules of every one of them. A mention passes
-// the folders it names as well, as it does for the workspace's glob rules.
+// nestedRules attaches path rules to a mention, including folders named
+// explicitly. Directory tool calls instead attach only an on-demand project's
+// unconditional root rules, leaving glob and nested rules for file targets.
 func (a *Agent) nestedRules(cwd string, paths []string) []*rules.Rule {
-	if a.cfg == nil || !a.cfg.Rules.AutoDiscoverEnabled() || len(paths) == 0 {
+	return a.pathRules(cwd, paths, paths, true)
+}
+
+func (a *Agent) pathRules(cwd string, mainPaths, groupPaths []string, directoryScopes bool) []*rules.Rule {
+	if a.cfg == nil || !a.cfg.Rules.AutoDiscoverEnabled() || len(groupPaths) == 0 {
 		return nil
 	}
-	nested := rules.DefaultFactory("").Nested(cwd, paths, rules.ParseSystems(a.cfg.Rules.Systems))
-	return rules.MatchScoped(nested, paths)
+	systems := rules.ParseSystems(a.cfg.Rules.Systems)
+	nested := rules.DefaultFactory("").Nested(cwd, mainPaths, systems)
+	matched := rules.MatchScoped(nested, mainPaths)
+	group := a.workspaceGroup()
+	if !rules.HasWorkspaceGroup(group) {
+		return matched
+	}
+	primary, displayGroup := rules.WorkspaceDisplayGroup(cwd, group)
+	matched = rules.QualifyProjectRules(primary, cwd, matched)
+	keys := a.documentKeys()
+	for _, folder := range displayGroup.Folders {
+		matched = append(matched, rules.WorkspacePathRules(folder, groupPaths, directoryScopes, systems, keys)...)
+	}
+	return matched
 }
 
 // withoutPromptDocuments drops the candidates whose file the system prompt

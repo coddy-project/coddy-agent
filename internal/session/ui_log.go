@@ -3,6 +3,9 @@ package session
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
+	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -91,6 +94,8 @@ func (s *State) AppendGenerationSummary(startedAt time.Time, turn, tokens int, s
 }
 
 // CountUserTurns counts llm.RoleUser messages in order (matches memory subagent turn index).
+// Host-authored interruption records count for UI-log and pagination alignment,
+// but isRealUser still excludes them from prompt handling.
 func CountUserTurns(msgs []llm.Message) int {
 	n := 0
 	for _, m := range msgs {
@@ -105,6 +110,35 @@ func newUILogID() string {
 	var b [8]byte
 	_, _ = rand.Read(b[:])
 	return "ulog_" + hex.EncodeToString(b[:])
+}
+
+// readUILog reads the session bundle's UI log. A missing or unreadable file
+// is an empty log: the caller has nothing to show, not a failure.
+func readUILog(dir string) []UILogEntry {
+	b, err := os.ReadFile(filepath.Join(dir, uiLogFile))
+	if err != nil {
+		return nil
+	}
+	var wrap uiLogFileData
+	if json.Unmarshal(b, &wrap) != nil {
+		return nil
+	}
+	return wrap.Entries
+}
+
+// GenerationWorkMs sums the clocks finished turns left in dir's UI log. Each
+// generation summary stores the clock the live line showed when that turn
+// ended, and a continued turn keeps one summary, so it is counted once. A
+// turn still running is not in the log yet. A missing log is zero.
+func GenerationWorkMs(dir string) int64 {
+	var sum int64
+	for _, row := range readUILog(dir) {
+		if row.Generation == nil || row.Generation.ElapsedMs <= 0 {
+			continue
+		}
+		sum += row.Generation.ElapsedMs
+	}
+	return sum
 }
 
 // GetUILog returns a copy of persisted UI log entries.

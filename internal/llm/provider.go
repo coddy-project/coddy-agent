@@ -121,6 +121,10 @@ type Message struct {
 	// or failed turn. Surfaces show a one-line row instead of the text, which
 	// the model reads like any other user message.
 	GoalTurn *GoalTurn `json:"goal_turn,omitempty"`
+	// InterruptedTurn marks the host's record that the person cancelled the
+	// preceding request. It is an instruction not to resume that request, shown
+	// as a system notice rather than as something the person typed.
+	InterruptedTurn bool `json:"interrupted_turn,omitempty"`
 	// FollowUp marks a user-role message the user queued while a turn ran: it
 	// belongs to that turn and does not open one of its own, so a compaction
 	// never takes it for the prompt being answered (session.OpeningPromptIndex).
@@ -166,7 +170,22 @@ type Message struct {
 type RuntimeContext struct {
 	Instructions string
 	UserData     string
+	// FallbackReason is a local diagnostic code, never part of model input.
+	FallbackReason string
+	// AppendOnly is an agent-owned snapshot, not parsed from message content.
+	AppendOnly *ResponsesRuntimeState
+	// AppendOnlyInstructions is trusted standing guidance kept out of the
+	// state item. A change to it changes the guarded prefix.
+	AppendOnlyInstructions string
+	// AppendOnlyAuthority binds local policy that is not expressed in the wire
+	// request. It is an opaque digest and is never added to model input.
+	AppendOnlyAuthority string
+	// AppendOnlyUserData omits facts carried in the typed workspace item.
+	// Nil keeps the ordinary request-only UserData.
+	AppendOnlyUserData *string
 }
+
+const RuntimeFallbackUnsupportedCapability = "unsupported_capability"
 
 // AgentToolCall is a tool call an agent ran on its own side: the agent
 // behind an acp provider reads, edits and runs commands with tools of its
@@ -258,6 +277,9 @@ type Response struct {
 	// ReasoningSignature pairs with Reasoning for providers that sign reasoning blocks (Anthropic).
 	ReasoningSignature string
 	ResponsesReplay    *ResponsesReplay `json:"-"`
+	// ResponsesProjection proves the input of this accepted main request, not
+	// a failed attempt that might have preceded it on another route.
+	ResponsesProjection ResponsesProjection `json:"-"`
 	// StopReason explains why generation stopped.
 	// "end_turn" | "tool_use" | "max_tokens"
 	StopReason string
@@ -434,6 +456,9 @@ func providerBaseURL(providerType, configured string) string {
 		// process as a whole for tests and stands.
 		return opencodeAPIBase(configured)
 	}
+	if providerType == "grok" {
+		return grokBaseURL(configured)
+	}
 	return strings.TrimSpace(configured)
 }
 
@@ -544,6 +569,20 @@ func NewProvider(p ProviderInput) (Provider, error) {
 		if err != nil {
 			return nil, err
 		}
+	case "grok":
+		// Empty SDK key: the tripper sets Authorization per request, after a
+		// refresh when the CLI login is the credential. An explicit api_key
+		// still wins and never opens the auth file.
+		base := providerBaseURL(p.Type, p.BaseURL)
+		hc, err = withGrokClient(hc, p, base)
+		if err != nil {
+			return nil, err
+		}
+		op := newOpenAIProvider(p.Model, "", base, hc, p.MaxTokens, p.Temperature, p.ReasoningEffort, "")
+		op.tempSet = p.TemperatureSet
+		op.topP = p.TopP
+		op.modelParams = p.SupportedParameters
+		inner = op
 	case "acp":
 		// A local agent over stdio: no HTTP client of Coddy's carries its
 		// requests; the row's proxy reaches the agent as its environment.

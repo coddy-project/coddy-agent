@@ -21,6 +21,12 @@ import (
 	"github.com/EvilFreelancer/coddy-agent/internal/session"
 )
 
+const (
+	describeCommandsHeading         = "Commands the text invokes:"
+	describeMaxCommands             = 5
+	describeCommandDescriptionRunes = 280
+)
+
 // scriptedTitleModel answers every describe call with the same reply and
 // remembers what it was asked, and how many times.
 type scriptedTitleModel struct {
@@ -322,48 +328,5 @@ func TestCoddyDescribeDropsWrappedCommandsAndTheirSeparators(t *testing.T) {
 		if short != tc.want {
 			t.Fatalf("reply %q: short = %q, want %q", tc.reply, short, tc.want)
 		}
-	}
-}
-
-// An underscore is part of a command name: a command named with a trailing
-// one is recognised, and a longer word is not taken for a shorter command.
-func TestCoddyDescribeKeepsTheUnderscoreOfACommandName(t *testing.T) {
-	cmds := []describedCommand{{Name: "foo_"}, {Name: "warm_up"}}
-	if !describeIsCommandWord("/foo_", cmds) {
-		t.Fatal("/foo_ is not recognised as the command foo_")
-	}
-	if describeIsCommandWord("/warm_up_", cmds) {
-		t.Fatal("/warm_up_ is taken for the command warm_up")
-	}
-}
-
-// The naming call's cap pays for the reasoning tokens an OpenAI-shaped
-// backend hides, not only for the phrase it asks for: at 96 a chat on a
-// reasoning model came back with finish_reason=length and an empty answer, and
-// the new chat kept the first words of its message as a title with no tags.
-// The cap leaves room for that reasoning, and a model entry with a narrower
-// cap of its own still narrows it.
-func TestDescribeTokenLimitKeepsRoomForAReasoningModel(t *testing.T) {
-	const model = "neuraldeep/qwen3.8-27b"
-	tests := []struct {
-		name  string
-		entry *config.ModelEntry
-		want  int
-	}{
-		{name: "no entry for the model", want: 512},
-		{name: "a model without a cap of its own", entry: &config.ModelEntry{Model: model}, want: 512},
-		{name: "a model capped wider", entry: &config.ModelEntry{Model: model, MaxTokens: 8192}, want: 512},
-		{name: "a model capped narrower", entry: &config.ModelEntry{Model: model, MaxTokens: 64}, want: 64},
-	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			cfg := &config.Config{}
-			if tc.entry != nil {
-				cfg.Models = []config.ModelEntry{*tc.entry}
-			}
-			if got := describeTokenLimit(cfg, model); got != tc.want {
-				t.Fatalf("describeTokenLimit = %d, want %d", got, tc.want)
-			}
-		})
 	}
 }

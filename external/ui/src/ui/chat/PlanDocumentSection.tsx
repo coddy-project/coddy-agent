@@ -19,6 +19,7 @@ export type PlanDocumentSectionProps = {
   body?: string;
   path?: string;
   discarded?: boolean;
+  generating?: boolean;
   expanded: boolean;
   onExpandedChange: (expanded: boolean) => void;
   /**
@@ -86,6 +87,7 @@ function PlanPreviewEyeToggle(p: { previewOn: boolean; onToggle: () => void }) {
 
 function PlanDocumentActions(p: {
   discarded: boolean;
+  generating: boolean;
   onRunPlan: (() => void) | undefined;
   onDiscard: (() => void) | undefined;
 }) {
@@ -109,7 +111,7 @@ function PlanDocumentActions(p: {
           type="button"
           className="plan-document-run"
           data-test="plan_document_run"
-          disabled={p.discarded}
+          disabled={p.discarded || p.generating}
           onClick={() => onRunPlan()}
         >
           <span className="plan-document-run-ic" aria-hidden>
@@ -293,6 +295,7 @@ export function PlanDocumentSection(props: PlanDocumentSectionProps) {
           <footer className="plan-document-foot">
             <PlanDocumentActions
               discarded={discarded}
+              generating={props.generating === true}
               onRunPlan={props.onRunPlan}
               onDiscard={props.onDiscard}
             />

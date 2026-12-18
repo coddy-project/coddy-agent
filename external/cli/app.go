@@ -22,6 +22,7 @@ import (
 	"github.com/EvilFreelancer/coddy-agent/internal/rules"
 	"github.com/EvilFreelancer/coddy-agent/internal/session"
 	"github.com/EvilFreelancer/coddy-agent/internal/tools/shell"
+	"github.com/EvilFreelancer/coddy-agent/internal/workspace"
 )
 
 // appTerminal is the terminal contract the app needs beyond rendering.
@@ -526,7 +527,7 @@ func (a *App) adoptSession(id string, modes *acp.ModeState, opts []acp.ConfigOpt
 	if a.modelID == "" {
 		a.modelID = a.config().Agent.Model
 	}
-	if a.modelID == "" {
+	if a.modelID == "" || (a.config().FindModelEntry(a.modelID) != nil && a.config().FindChatModel(a.modelID) == nil) {
 		// agent.model is optional: an interactive console picks a model the
 		// same way the web composer does - the first configured row.
 		a.modelID = a.config().FirstModelID()
@@ -564,11 +565,13 @@ func (a *App) populateHeader() {
 	cfg := a.config()
 	cwd := cfg.Paths.CWD
 	st := a.mgr.SessionByID(a.sessionID)
+	var group workspace.Group
 	if st != nil {
 		cwd = st.GetCWD()
+		group = st.WorkspaceGroup()
 	}
 	a.headerCWD = cwd
-	contextFiles, unreadFiles := standingContextFiles(cfg, cwd)
+	contextFiles, unreadFiles := standingContextFiles(cfg, cwd, group)
 	if st != nil {
 		for _, sk := range st.GetSkills() {
 			skillNames = append(skillNames, sk.Name)
@@ -582,13 +585,13 @@ func (a *App) populateHeader() {
 
 // standingContextFiles lists the documents a session in cwd carries in its
 // prompt - the AGENTS.md and DESIGN.md of the agent home and of the workspace,
-// then the files instructions.files adds, each once (rules.LoadStanding) -
+// the startup projects, then instructions.files, each once -
 // and, apart, the entries of instructions.files that name a file the session
 // cannot read, each with the reason (session.UnreadInstructionFiles): a file
 // the session skips would otherwise simply be missing from the list.
-func standingContextFiles(cfg *config.Config, cwd string) (read, unread []string) {
+func standingContextFiles(cfg *config.Config, cwd string, group workspace.Group) (read, unread []string) {
 	home := cfg.Paths.Home
-	standing := rules.LoadStanding(home, cwd, session.ResolveInstructionFiles(cfg.Instructions.Files, cwd, home))
+	standing := rules.LoadWorkspaceStanding(home, cwd, session.ResolveInstructionFiles(cfg.Instructions.Files, cwd, home), group)
 	for _, doc := range append(standing.Docs, standing.User...) {
 		read = append(read, doc.Label)
 	}
@@ -1031,6 +1034,7 @@ func (a *App) submitPrompt(text string) {
 		Prompt:     []acp.ContentBlock{{Type: "text", Text: text}},
 		ImageParts: a.imagePartsFor(text),
 	}, &session.PromptRunOpts{
+		AutoDescribe:     true,
 		StatisticsSource: "console",
 		Lang:             docs.TurnLangFromEnv(os.Getenv),
 	}, nil)
@@ -1110,7 +1114,7 @@ func (a *App) modelIDs() []string {
 		return values
 	}
 	var ids []string
-	for _, m := range a.config().Models {
+	for _, m := range a.config().ChatModels() {
 		ids = append(ids, m.Model)
 	}
 	return ids
@@ -1125,6 +1129,9 @@ func (a *App) adoptedModelValues() []string {
 		}
 		var values []string
 		for _, v := range opt.Options {
+			if a.config().FindModelEntry(v.Value) != nil && a.config().FindChatModel(v.Value) == nil {
+				continue
+			}
 			values = append(values, v.Value)
 		}
 		return values

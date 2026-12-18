@@ -5,6 +5,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import React from "react";
 import { WorkspaceFolderModal } from "./WorkspaceFolderModal";
@@ -37,6 +38,19 @@ const filterListing = {
 
 function jsonResponse(body: unknown) {
   return Promise.resolve(new Response(JSON.stringify(body), { status: 200 }));
+}
+
+function deferSecondRequest() {
+  let finish!: (response: Response) => void;
+  const pending = new Promise<Response>((resolve) => {
+    finish = resolve;
+  });
+  const fetch = vi
+    .fn()
+    .mockReturnValueOnce(jsonResponse(rootListing))
+    .mockReturnValueOnce(pending);
+  vi.stubGlobal("fetch", fetch);
+  return { fetch, finish };
 }
 
 function renderModal() {
@@ -313,6 +327,7 @@ describe("WorkspaceFolderModal", () => {
 
     expect(await screen.findByTestId("workspace-modal-row-C:")).not.toBeNull();
     expect(screen.getByTestId("workspace-modal-row-H:")).not.toBeNull();
+    expect(screen.getByTestId("workspace-modal-new-folder")).toBeDisabled();
     expect(screen.queryByTestId("workspace-modal-filter-toggle")).toBeNull();
     expect(fireEvent.keyDown(screen.getByRole("dialog"), { key: "/" })).toBe(
       true,
@@ -342,21 +357,20 @@ describe("WorkspaceFolderModal", () => {
     expect(screen.queryByTestId("workspace-modal-filter")).toBeNull();
   });
 
-  it("folds the new folder row on Escape, then clears the filter, then closes the browser", async () => {
+  it("closes the new folder modal on Escape, then clears the filter, then closes the browser", async () => {
     const props = renderFilterModal();
     await screen.findByTestId("workspace-modal-row-comfy_api_nodes");
     const filter = openFilter();
     fireEvent.change(filter, { target: { value: "comfy" } });
     expect(screen.queryByTestId("workspace-modal-row-other")).toBeNull();
 
-    // Open the new-folder row over the active filter.
+    // Open the new-folder dialog over the active filter.
     fireEvent.click(screen.getByTestId("workspace-modal-new-folder"));
     expect(
       screen.getByTestId("workspace-modal-new-folder-name"),
     ).not.toBeNull();
 
-    // First Escape (the global capture listener): only the row folds; the
-    // filter and the dialog stay.
+    // The first Escape leaves the filter and the browser intact.
     fireEvent.keyDown(document.body, { key: "Escape" });
     expect(screen.queryByTestId("workspace-modal-new-folder-name")).toBeNull();
     expect(filter).toHaveValue("comfy");
@@ -457,16 +471,92 @@ describe("WorkspaceFolderModal", () => {
   it("leaves slash in the path, filter and new-folder name fields", async () => {
     renderFilterModal();
     await screen.findByTestId("workspace-modal-row-other");
-    fireEvent.click(screen.getByTestId("workspace-modal-new-folder"));
     openFilter();
-    const fields = screen.getAllByRole("textbox");
-    expect(fields).toHaveLength(3);
-    for (const field of fields) {
+    for (const field of screen.getAllByRole("textbox")) {
       field.focus();
       expect(fireEvent.keyDown(field, { key: "/" })).toBe(true);
       expect(field).toHaveFocus();
     }
+    fireEvent.click(screen.getByTestId("workspace-modal-new-folder"));
+    const name = screen.getByLabelText("Folder name");
+    expect(fireEvent.keyDown(name, { key: "/" })).toBe(true);
+    expect(name).toHaveFocus();
   });
+
+  it.each(["Cancel", "Close", "backdrop", "Escape"])(
+    "returns focus to New folder on %s without clearing the filter",
+    async (action) => {
+      const props = renderFilterModal();
+      await screen.findByTestId("workspace-modal-row-other");
+      const filter = openFilter();
+      fireEvent.change(filter, { target: { value: "comfy" } });
+      const plus = screen.getByTestId("workspace-modal-new-folder");
+      fireEvent.click(plus);
+      const dialog = screen.getByRole("dialog", { name: "New folder" });
+      expect(dialog).toHaveTextContent("/workspace");
+      expect(screen.getByLabelText("Folder name")).toHaveFocus();
+      const close = within(dialog).getByRole("button", { name: "Close" });
+      close.focus();
+      fireEvent.keyDown(close, { key: "/" });
+      expect(close).toHaveFocus();
+      if (action === "backdrop")
+        expect(fireEvent.mouseDown(dialog.parentElement!)).toBe(false);
+      else if (action === "Escape") fireEvent.keyDown(close, { key: "Escape" });
+      else
+        fireEvent.click(within(dialog).getByRole("button", { name: action }));
+      expect(dialog).not.toBeInTheDocument();
+      expect(plus).toHaveFocus();
+      expect(filter).toHaveValue("comfy");
+      expect(props.onClose).not.toHaveBeenCalled();
+    },
+  );
+
+  it("waits for the requested listing before offering to create a folder", async () => {
+    const { finish } = deferSecondRequest();
+    renderModal();
+    await screen.findByTestId("workspace-modal-row-visible");
+    fireEvent.click(screen.getByTestId("workspace-modal-show-hidden"));
+    const plus = screen.getByTestId("workspace-modal-new-folder");
+    expect(plus).toBeDisabled();
+    finish(await jsonResponse(rootListing));
+    await waitFor(() => expect(plus).toBeEnabled());
+  });
+
+  it.each([409, 500])(
+    "locks creation until the POST settles and refocuses the name after %i",
+    async (status) => {
+      const { fetch, finish } = deferSecondRequest();
+      const props = renderModal();
+      await screen.findByTestId("workspace-modal-row-visible");
+      fireEvent.click(screen.getByTestId("workspace-modal-new-folder"));
+      const dialog = screen.getByRole("dialog", { name: "New folder" });
+      const name = screen.getByLabelText("Folder name");
+      fireEvent.change(name, { target: { value: "taken" } });
+      const submit = screen.getByTestId("workspace-modal-new-folder-create");
+      submit.focus();
+      fireEvent.click(submit);
+      expect(submit).toHaveTextContent("Creating…");
+      expect(name).toBeDisabled();
+      for (const button of within(dialog).getAllByRole("button"))
+        expect(button).toBeDisabled();
+      fireEvent.keyDown(document.body, { key: "Escape" });
+      fireEvent.mouseDown(dialog.parentElement!);
+      fireEvent.submit(screen.getByTestId("workspace-modal-create-form"));
+      expect(fetch).toHaveBeenCalledTimes(2);
+      expect(props.onClose).not.toHaveBeenCalled();
+      finish(new Response(null, { status }));
+      const error = await within(dialog).findByRole("alert");
+      expect(name).toHaveFocus();
+      expect(name).toHaveValue("taken");
+      expect(name).toHaveAccessibleDescription(error.textContent!);
+      expect(screen.getByTestId("workspace-modal-path")).toHaveValue(
+        "/workspace",
+      );
+      fireEvent.change(name, { target: { value: "fresh" } });
+      expect(error).not.toBeInTheDocument();
+      expect(submit).toBeEnabled();
+    },
+  );
 
   it("reopens with the filter collapsed after closing with focus in the filter", async () => {
     vi.stubGlobal(

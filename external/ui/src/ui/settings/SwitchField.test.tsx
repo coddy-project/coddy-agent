@@ -129,7 +129,7 @@ test("clicking the (i) does not toggle the switch", () => {
 // CSS contract. jsdom does no layout, so the geometry that makes the row read
 // right is pinned as source rules: a grid whose first column is the control's
 // own width, an 8px gap, both cells vertically centred, and the label cell a
-// flex row centring the label and its (i). The description paragraph and the
+// text block whose (i) follows the final word. The description paragraph and the
 // hard-coded 28px indent that once put it under the switch are both gone.
 // Anchored at line start so an indented @media override can never be pinned
 // in place of the base rule.
@@ -146,8 +146,7 @@ test("switch field grid centres the label cell on the switch", () => {
   expect(field![1]).toMatch(/align-items:\s*center/);
   const cell = css.match(/^\.settings-switch-field-label-cell\s*\{([^}]*)\}/m);
   expect(cell).not.toBeNull();
-  expect(cell![1]).toMatch(/display:\s*flex/);
-  expect(cell![1]).toMatch(/align-items:\s*center/);
+  expect(cell![1]).toMatch(/display:\s*block/);
   expect(cell![1]).toMatch(/min-width:\s*0/);
   expect(css).not.toMatch(/\.settings-switch-field-desc/);
   expect(css).not.toMatch(/\.settings-field-desc-below-checkbox/);

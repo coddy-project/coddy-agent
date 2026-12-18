@@ -19,33 +19,16 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode/utf8"
 
 	"github.com/EvilFreelancer/coddy-agent/internal/acp"
 	"github.com/EvilFreelancer/coddy-agent/internal/bgtask"
 	"github.com/EvilFreelancer/coddy-agent/internal/gitws"
 	"github.com/EvilFreelancer/coddy-agent/internal/llm"
 	"github.com/EvilFreelancer/coddy-agent/internal/platform"
-	"github.com/EvilFreelancer/coddy-agent/internal/prompts"
 	"github.com/EvilFreelancer/coddy-agent/internal/session"
+	"github.com/EvilFreelancer/coddy-agent/internal/skills"
 	"github.com/EvilFreelancer/coddy-agent/internal/tools/todo"
 )
-
-func describeFallbackTitle(words []string) string {
-	if len(words) == 0 {
-		return ""
-	}
-	n := min(8, len(words))
-	return strings.Join(words[:n], " ")
-}
-
-func describeClampWords(s string, maxWords int) string {
-	w := strings.Fields(s)
-	if len(w) <= maxWords {
-		return strings.Join(w, " ")
-	}
-	return strings.Join(w[:maxWords], " ")
-}
 
 // repoRootCache memoizes gitws.MainCheckoutRoot per session cwd for a short
 // window: the sessions list is polled while History is open, and a
@@ -71,22 +54,6 @@ func sessionRepoRoot(cwd string) string {
 	return root
 }
 
-func describeStripLineNoise(s string) string {
-	s = strings.TrimSpace(s)
-	s = strings.TrimPrefix(s, "- ")
-	s = strings.TrimPrefix(s, "* ")
-	s = strings.Trim(s, `"'“”„`)
-	for strings.HasPrefix(s, "**") {
-		s = strings.TrimPrefix(s, "**")
-		if i := strings.Index(s, "**"); i >= 0 {
-			s = strings.TrimSpace(s[:i] + s[i+2:])
-		} else {
-			break
-		}
-	}
-	return strings.TrimSpace(s)
-}
-
 // jsonTagList renders a tag set for a JSON body: an empty set is an empty array
 // rather than null, so a client can assign it without a nil check.
 func jsonTagList(tags []string) []string {
@@ -96,127 +63,14 @@ func jsonTagList(tags []string) []string {
 	return tags
 }
 
-// describeTagsPrefix is how the title prompt asks for the labels. The tags ride
-// on the request that already names the conversation, so a session is filed
-// without a second call to the model.
-const describeTagsPrefix = "tags:"
-
-// describeSplitTagsLine takes the tag line out of the model answer and returns
-// what is left for the phrase. A model that ignored the instruction leaves no
-// such line and gets exactly the behaviour it had before tags existed: the
-// title is what matters, the tags are a bonus.
-func describeSplitTagsLine(raw string) (rest string, tags []string) {
-	kept := make([]string, 0, 4)
-	for _, line := range strings.Split(raw, "\n") {
-		trimmed := describeStripLineNoise(line)
-		// The prefix is ASCII, so it is matched case-insensitively on the head of
-		// the original line and cut at its own fixed length. Measuring the offset
-		// on a lower-cased copy would be wrong: case folding changes how many
-		// bytes a rune takes (Ⱥ is two, ⱥ is three), so the offset can land
-		// inside a rune, or before the start of the string.
-		if len(trimmed) >= len(describeTagsPrefix) &&
-			strings.EqualFold(trimmed[:len(describeTagsPrefix)], describeTagsPrefix) {
-			tags = append(tags, session.ParseTagList(trimmed[len(describeTagsPrefix):])...)
-			continue
-		}
-		kept = append(kept, line)
-	}
-	return strings.Join(kept, "\n"), session.NormalizeTags(tags)
-}
-
-// describePickPhraseFromLLM picks a usable title from model output. Some models emit a junk first line (e.g. "Po") then the real phrase.
-func describePickPhraseFromLLM(llmRaw string, userWords []string) string {
-	trimmed := strings.TrimSpace(llmRaw)
-	if trimmed == "" {
-		return describeFallbackTitle(userWords)
-	}
-	type scored struct {
-		text  string
-		words int
-		chars int
-	}
-	var cands []scored
-	for _, line := range strings.Split(trimmed, "\n") {
-		part := describeStripLineNoise(line)
-		if part == "" || describeIsAnswerLine(part) {
-			continue
-		}
-		fw := strings.Fields(part)
-		if len(fw) == 0 {
-			continue
-		}
-		joined := strings.Join(fw, " ")
-		cands = append(cands, scored{
-			text:  joined,
-			words: len(fw),
-			chars: utf8.RuneCountInString(joined),
-		})
-	}
-	bestText := ""
-	bestScore := 0
-	substantial := func(c scored) bool {
-		if c.words >= 3 {
-			return true
-		}
-		return c.words >= 2 && c.chars >= 12
-	}
-	for _, c := range cands {
-		if !substantial(c) {
-			continue
-		}
-		score := c.words*120 + min(c.chars, 140)
-		if score > bestScore {
-			bestScore = score
-			bestText = c.text
-		}
-	}
-	if bestText == "" && len(cands) > 0 {
-		longest := ""
-		for _, c := range cands {
-			if c.chars > utf8.RuneCountInString(longest) {
-				longest = c.text
-			}
-		}
-		if utf8.RuneCountInString(longest) >= 8 {
-			bestText = longest
-		}
-	}
-	if bestText == "" || utf8.RuneCountInString(bestText) < 4 {
-		return describeFallbackTitle(userWords)
-	}
-	return describeClampWords(bestText, 12)
-}
-
-// describeAnswerOpeners are how a model's answer to a message begins, as
-// opposed to a title for it: a refusal, an apology, a complaint that an image
-// or a file did not come, a request for more. A title is a phrase about the
-// request and does not start in the first person or with a plea.
-var describeAnswerOpeners = []string{
-	"i'm ", "i am ", "i can", "i don't", "i do not", "i'd ", "i would ", "i need ",
-	"sorry", "unfortunately", "as an ai",
-	"no image", "no picture", "no file", "no attachment", "there is no ", "there's no ", "there are no ",
-	"please provide", "please upload", "please attach", "please share", "please send",
-	"it seems", "it looks like",
-	"я не ", "к сожалению", "извините", "простите", "пожалуйста, ", "не вижу", "нет изображения",
-}
-
-// describeIsAnswerLine reports whether a line of a model reply answers the
-// message instead of naming it. Such a line is never a title: the chat falls
-// back to the user's own words rather than read "No image has been provided".
-func describeIsAnswerLine(line string) bool {
-	l := strings.ToLower(strings.ReplaceAll(line, "’", "'"))
-	for _, opener := range describeAnswerOpeners {
-		if strings.HasPrefix(l, opener) {
-			return true
-		}
-	}
-	return false
-}
-
 func (s *Server) registerCoddyRoutes() {
 	s.mux.HandleFunc("GET /coddy/info", s.coddyInfoGet)
 	s.mux.HandleFunc("GET /coddy/workspace/files", s.coddyWorkspaceFilesGet)
 	s.mux.HandleFunc("GET /coddy/workspace/context", s.coddyWorkspaceContextGet)
+	s.mux.HandleFunc("GET /coddy/workspace/group", s.coddyWorkspaceGroup)
+	s.mux.HandleFunc("GET /coddy/workspace/groups", s.coddyWorkspaceGroups)
+	s.mux.HandleFunc("PUT /coddy/workspace/group", s.coddyWorkspaceGroup)
+	s.mux.HandleFunc("DELETE /coddy/workspace/group", s.coddyWorkspaceGroup)
 	s.mux.HandleFunc("POST /coddy/workspace/fetch", s.coddyWorkspaceFetchPost)
 	s.mux.HandleFunc("POST /coddy/workspace/branches", s.coddyWorkspaceBranchesPost)
 	s.mux.HandleFunc("GET /coddy/workspace/graph", s.coddyWorkspaceGraphGet)
@@ -229,6 +83,7 @@ func (s *Server) registerCoddyRoutes() {
 	s.mux.HandleFunc("GET /coddy/commands", s.coddyCommandsGet)
 	s.mux.HandleFunc("GET /coddy/events", s.coddyEventsStream)
 	s.mux.HandleFunc("GET /coddy/sessions", s.coddySessionsList)
+	s.mux.HandleFunc("GET /coddy/dashboard", s.coddyDashboard)
 	s.mux.HandleFunc("POST /coddy/sessions/bulk-delete", s.coddySessionsBulkDelete)
 	s.mux.HandleFunc("POST /coddy/sessions/pins/reorder", s.coddySessionPinsReorder)
 	s.mux.HandleFunc("POST /coddy/describe", s.coddyDescribePost)
@@ -646,7 +501,7 @@ func (s *Server) coddyDescribePost(w http.ResponseWriter, r *http.Request) {
 
 	// A text made only of settings commands configures the session and names
 	// nothing: the answer is empty, and the chat keeps whatever name it has.
-	text, ok := describePromptText(raw)
+	text, ok := session.DescribePromptText(raw)
 	if !ok {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]interface{}{
@@ -657,13 +512,6 @@ func (s *Server) coddyDescribePost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Every text is asked about, however short. A first message of two words is
-	// exactly the one that needs the model: "git status" is a usable title and
-	// no filing at all, and the tags ride on this call - echoing the words back
-	// would leave the shortest conversations the only unlabelled ones.
-	commands := s.describeInvokedCommands(r, text)
-	words := describeFallbackWords(text, commands)
-
 	provider, err := s.describeProvider(r, body.Model, raw)
 	if err != nil {
 		s.log.Error("describe provider", "error", err)
@@ -673,20 +521,13 @@ func (s *Server) coddyDescribePost(w http.ResponseWriter, r *http.Request) {
 
 	ctx, finishStatistics := s.auxiliaryStatistics(r.Context(), "background")
 	defer finishStatistics()
-	resp, err := provider.Complete(ctx, []llm.Message{
-		{Role: llm.RoleSystem, Content: prompts.WithIdentity(describeSystemPrompt(commands))},
-		{Role: llm.RoleUser, Content: text},
-	}, nil)
+	short, tags, err := session.CompletePromptDescription(ctx, s.activeCfg(), provider, text, func() []skills.SkillSummary {
+		return s.describeSkillCatalog(r)
+	})
 	if err != nil {
 		s.log.Error("describe llm", "error", err)
 		http.Error(w, `{"error":{"message":"LLM error"}}`, http.StatusBadGateway)
 		return
-	}
-
-	phraseLines, tags := describeSplitTagsLine(resp.Content)
-	short := describePickPhraseFromLLM(describeDropCommandEchoes(phraseLines, commands), words)
-	if short == "" {
-		short = strings.Join(words[:min(3, len(words))], " ")
 	}
 
 	w.Header().Set("Content-Type", "application/json")
@@ -1003,6 +844,20 @@ func (s *Server) coddyToolCallGet(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(payload)
 }
 
+func sessionStatsDTO(stats *session.SessionStats, model string) interface{} {
+	if stats.ContextBreakdown == nil {
+		return stats
+	}
+	type projectedBreakdown struct {
+		*session.ContextBreakdown
+		WindowUsage int `json:"windowUsage"`
+	}
+	return struct {
+		*session.SessionStats
+		ContextBreakdown projectedBreakdown `json:"contextBreakdown"`
+	}{stats, projectedBreakdown{stats.ContextBreakdown, stats.ContextBreakdown.WindowUsage(model)}}
+}
+
 func (s *Server) coddySessionStatsGet(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		http.NotFound(w, r)
@@ -1037,18 +892,25 @@ func (s *Server) coddySessionStatsGet(w http.ResponseWriter, r *http.Request) {
 		cp := *live
 		stats.ContextBreakdown = &cp
 	}
+	window := s.sessionContextWindow(st)
+	model, _ := window["model"].(string)
+	if model == "" {
+		if cfg := s.activeCfg(); cfg != nil {
+			model = st.EffectiveModelID(cfg)
+		}
+	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]interface{}{
 		"object":    "coddy.session_stats",
 		"sessionId": id,
-		"stats":     stats,
+		"stats":     sessionStatsDTO(stats, model),
 		// The window the breakdown above is a share of, named with the model
 		// it belongs to. A provider listing can answer after GET /v1/models
 		// served its fallback, and a client that was looking at another
 		// session missed the usage_update that carried the correction; asking
 		// the session itself is how it catches up without waiting for the next
 		// turn.
-		"contextWindow": s.sessionContextWindow(st),
+		"contextWindow": window,
 	})
 }
 
@@ -1187,31 +1049,18 @@ func (s *Server) coddySessionsList(w http.ResponseWriter, r *http.Request) {
 	}
 	// The badge uses the unfiltered, parent-only History scope.
 	// Filtered pages need their own scan.
-	rows, historyRows, err := listSessionRows(fs.ListSnapshotsWith, listOpts)
+	snap, err := s.scanSessionList(fs, listOpts, false)
 	if err != nil {
 		s.log.Error("coddy sessions list", "error", err)
 		http.Error(w, `{"error":{"message":"list failed"}}`, http.StatusInternalServerError)
 		return
 	}
-	turnActive := func(id string) bool {
-		return s.mgr.SessionTurnActiveInProcess(id) || session.TurnLockHeld(fs.SessionPath(id))
-	}
-	backgroundRunning := bgtask.Default().RunningHistoryCountsBySession()
-	activeCount := 0
-	for _, row := range historyRows {
-		if turnActive(row.SessionID) || backgroundRunning[row.SessionID] > 0 {
-			activeCount++
-		}
-	}
-	kept := rows[:0]
-	for _, row := range rows {
-		if !row.HoldsNoMessage() || turnActive(row.SessionID) || backgroundRunning[row.SessionID] > 0 {
-			kept = append(kept, row)
-		}
-	}
-	rows = kept
+	rows, activeCount := snap.rows, snap.activeCount
 	if q := strings.TrimSpace(r.URL.Query().Get("q")); q != "" {
-		rows, err = fs.FilterSnapshotListForSearch(rows, q)
+		rows, err = fs.FilterSnapshotListForSearchContext(r.Context(), rows, q)
+		if r.Context().Err() != nil {
+			return
+		}
 		if err != nil {
 			s.log.Error("coddy sessions list filter", "error", err)
 			http.Error(w, `{"error":{"message":"list failed"}}`, http.StatusInternalServerError)
@@ -1279,6 +1128,10 @@ func (s *Server) coddySessionsList(w http.ResponseWriter, r *http.Request) {
 		if row.Title != "" {
 			ent["title"] = row.Title
 		}
+		if row.WorkspaceGroupName != "" && row.WorkspaceGroupID != "" {
+			ent["workspaceGroupName"] = row.WorkspaceGroupName
+			ent["workspaceGroupId"] = row.WorkspaceGroupID
+		}
 		if row.UpdatedAt != "" {
 			ent["updatedAt"] = row.UpdatedAt
 		}
@@ -1328,7 +1181,7 @@ func (s *Server) coddySessionsList(w http.ResponseWriter, r *http.Request) {
 		}
 		if includeActivity {
 			dir := fs.SessionPath(row.SessionID)
-			turnActive := s.mgr.SessionTurnActiveInProcess(row.SessionID) || session.TurnLockHeld(dir)
+			turnActive := snap.turnActive(row.SessionID)
 			actSeq, readSeq, lastErrorSeq, _ := fs.ReadDiskActivity(row.SessionID)
 			ent["turnActive"] = turnActive
 			ent["activitySeq"] = actSeq
@@ -1342,7 +1195,7 @@ func (s *Server) coddySessionsList(w http.ResponseWriter, r *http.Request) {
 			// The count is the pool's own, which already leaves out the
 			// runtime's system errands and everything that has finished; the
 			// whole listing reads it in one pass, above.
-			ent["backgroundRunning"] = backgroundRunning[row.SessionID]
+			ent["backgroundRunning"] = snap.backgroundRunning[row.SessionID]
 		}
 		sessions = append(sessions, ent)
 	}
@@ -1386,6 +1239,64 @@ func isNormalHistoryList(opts session.ListOptions) bool {
 		len(opts.Tags) == 0 &&
 		opts.Origin == session.OriginAny &&
 		!opts.IncludePrintRuns
+}
+
+// sessionListSnapshot is one History scan with the activity of its rows: the
+// rows after the empty-conversation filter, the parent-only active count, and
+// what enriching a row needs, read once for the whole listing.
+type sessionListSnapshot struct {
+	rows              []session.SessionListEntry
+	activeCount       int
+	turnActive        func(id string) bool
+	backgroundRunning map[string]int
+	// wakePending marks the roots whose finished background work is still
+	// handing its result back - the waker is coalescing it or waiting for
+	// the turn lock - so the conversation is busy while no task and no turn
+	// runs. Only the listing that asked for it (the dashboard) has it set;
+	// History leaves it nil, so a pending wake never keeps a row there or
+	// lifts its badge.
+	wakePending map[string]bool
+}
+
+// scanSessionList runs listSessionRows for opts and enriches it the way every
+// session listing must: a turn of this process or a held turn lock, the
+// background work of the task pool, the active count over the unfiltered
+// History scope, and the drop of conversations nobody wrote in unless
+// something runs there. GET /coddy/sessions and GET /coddy/dashboard share it
+// so the two listings cannot drift. The pool is read once, and with
+// includeWakes that same snapshot also answers which roots have an automatic
+// continuation pending: those count as busy beside a running task, because a
+// conversation between its child's finish and the turn that result resumes is
+// not idle yet. turnActive and backgroundRunning keep their own meanings
+// either way - a pending wake inflates neither.
+func (s *Server) scanSessionList(fs *session.FileStore, listOpts session.ListOptions, includeWakes bool) (sessionListSnapshot, error) {
+	rows, historyRows, err := listSessionRows(fs.ListSnapshotsWith, listOpts)
+	if err != nil {
+		return sessionListSnapshot{}, err
+	}
+	running, waking := bgtask.Default().HistoryActivityBySession()
+	snap := sessionListSnapshot{
+		backgroundRunning: running,
+		turnActive: func(id string) bool {
+			return s.mgr.SessionTurnActiveInProcess(id) || session.TurnLockHeld(fs.SessionPath(id))
+		},
+	}
+	if includeWakes {
+		snap.wakePending = waking
+	}
+	for _, row := range historyRows {
+		if snap.turnActive(row.SessionID) || snap.backgroundRunning[row.SessionID] > 0 || snap.wakePending[row.SessionID] {
+			snap.activeCount++
+		}
+	}
+	kept := rows[:0]
+	for _, row := range rows {
+		if !row.HoldsNoMessage() || snap.turnActive(row.SessionID) || snap.backgroundRunning[row.SessionID] > 0 || snap.wakePending[row.SessionID] {
+			kept = append(kept, row)
+		}
+	}
+	snap.rows = kept
+	return snap, nil
 }
 
 // coddySessionTokenUsage reads the provider token totals a session accumulated.
@@ -2080,7 +1991,7 @@ func (s *Server) coddySessionPatch(w http.ResponseWriter, r *http.Request) {
 		case mid == "":
 			// Clearing the selection goes back to the configured agent model.
 			change.Model = &mid
-		case s.activeCfg() == nil || s.activeCfg().FindModelEntry(mid) == nil:
+		case s.activeCfg() == nil || s.activeCfg().FindChatModel(mid) == nil:
 			http.Error(w, errorJSON(ErrUnknownMetadataModel.Error()), http.StatusBadRequest)
 			return
 		default:

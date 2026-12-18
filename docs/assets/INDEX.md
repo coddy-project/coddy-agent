@@ -13,7 +13,7 @@ Screenshots taken as evidence for a pull request do not belong here. Attach them
 
 ## Capture recipes
 
-**Web UI, Full HD tour.** `make build TAGS="http ui scheduler memory cli gateway swarm metrics browser desktop"`, then `coddy serve` on a disposable `CODDY_HOME` at a presentable path (the Skills tab prints the resolved `skills.dirs`) with a small project as the workspace, and Playwright at **1920x1080**, mobile at **390x844**, the default Dark theme, browser locale `en-US`. The conversations are real turns of a model, not files laid out by hand. The start screen picks its verb at random, so an init script that pins `Math.random` keeps the frame stable. Never capture the provider detail pane of a row that holds a key: it renders `api_key` values in full; the provider list (names only) is safe, and a signed-in row is captured on a made-up credential file, since the masked key is still a piece of a real one. The account usage comes from the provider, so for a frame that shows it `CODDY_NEURALDEEP_BASE_URL` points at a local proxy that answers `GET /v1/limits` with made-up numbers and passes everything else through. The current set was captured on 2026-10-11 (1.3.0): `screenshot-fullhd-*.png` and `screenshot-mobile-*.png`.
+**Web UI, Full HD tour.** `make build TAGS="http ui scheduler memory cli gateway swarm metrics browser desktop"`, then `coddy serve` on a disposable `CODDY_HOME` at a presentable path (the Skills tab prints the resolved `skills.dirs`) with a small project as the workspace, and Playwright at **1920x1080**, mobile at **390x844**, the original Coddy theme, browser locale `en-US`. The conversations are real turns of a model, not files laid out by hand. The start screen picks its verb at random, so an init script that pins `Math.random` keeps the frame stable. Never capture the provider detail pane of a row that holds a key: it renders `api_key` values in full; the provider list (names only) is safe, and a signed-in row is captured on a made-up credential file, since the masked key is still a piece of a real one. The account usage comes from the provider, so for a frame that shows it `CODDY_NEURALDEEP_BASE_URL` points at a local proxy that answers `GET /v1/limits` with made-up numbers and passes everything else through. The README start screens use Coddy System with Orbit on desktop and Spaceport on mobile.
 
 **Feature captures.** Playwright against `coddy serve` with the SPA embedded, one image per view and state, Dark 1280 wide as the default, Light and 390 wide when the page discusses them. Issue and pull request numbers do not belong in file names; name the surface and the state.
 
@@ -23,31 +23,30 @@ Screenshots taken as evidence for a pull request do not belong here. Attach them
 
 ## Brand
 
-`coddy-logo-wordmark.svg` (README header), `coddy-logo-wordmark-light.svg`, `coddy-logo-mark.svg` (with halo filters), `coddy-logo-mark-flat.svg` (aliased by `coddy-favicon.svg`, the same file coddy.dev serves), `coddy-logo-mark-flat-alert.svg` (the same mark with a red alert badge, aliased by `coddy-favicon-alert.svg`), `coddy-logo-mark-icon.svg` (square, full-bleed plate, no rim), `coddy-logo-mark-light.svg`, `coddy-logo-social.svg` with its PNG exports `coddy-logo-social-1280x640.png` and `coddy-logo-social-640x320.png` (the GitHub social preview, uploaded in the repository settings). The `Dockerfile` copies `coddy-logo-mark-flat.svg`, `favicon-32.png`, `favicon.ico` and `apple-touch-icon.png` into the image for the embedded SPA. The embedded SPA writes **Coddy agent** as text in the nav rail and on the sign-in screen; the rest of the logos are for the README, the site and the favicons. Both wordmarks carry the same rounded plate behind the mark, so the light one has a light plate rather than a ring floating in the empty half of its box.
+`coddy-logo-wordmark.svg` (README header), `coddy-logo-wordmark-light.svg`, `coddy-logo-mark.svg` (with halo filters), `coddy-logo-mark-flat.svg` (aliased by `coddy-favicon.svg`, the same file coddy.dev serves), `coddy-logo-mark-flat-alert.svg` (the same mark with a red alert badge, aliased by `coddy-favicon-alert.svg`), `coddy-logo-mark-icon.svg` (square, full-bleed plate, no rim), `coddy-logo-mark-light.svg`, `coddy-logo-social.svg` with its PNG exports `coddy-logo-social-1280x640.png` and `coddy-logo-social-640x320.png` (the GitHub social preview, uploaded in the repository settings). The `Dockerfile` copies `coddy-logo-mark-flat.svg`, `favicon-32.png`, `favicon.ico` and `apple-touch-icon.png` into the image for the embedded SPA. The embedded SPA writes **Coddy agent** as text in the nav rail and on the sign-in screen; the rest of the logos are for the README, the site and the favicons. The README selects the wordmark for the reader's colour scheme. The circular favicon also supplies the desktop and PWA icons. The maskable PWA icon uses the square background of `coddy-logo-mark-icon.svg` so the operating system can crop it.
 
 ## Inventory
 
 Generated by `make docs`. "Used by" lists the files that reference the asset.
 
 <!-- docsgen:assets:start -->
-420 files, 103.2 MB in total.
 
 ### docs/assets
 
 | File | Size | Used by |
 |------|------|---------|
-| `apple-touch-icon.png` | 14 KB | Dockerfile, docs/assets/INDEX.md |
+| `apple-touch-icon.png` | 23 KB | Dockerfile, docs/assets/INDEX.md |
 | `coddy-favicon.svg` | 24 B | docs/assets/INDEX.md |
 | `coddy-logo-mark-flat-alert.svg` | 1 KB | docs/assets/INDEX.md |
-| `coddy-logo-mark-flat.svg` | 1 KB | docs/ru/surfaces/web-ui.md, docs/surfaces/web-ui.md, external/ui/src/logo-preview.html, docs/assets/INDEX.md |
-| `coddy-logo-mark-icon.svg` | 1 KB | external/ui/src/logo-preview.html, docs/assets/INDEX.md |
+| `coddy-logo-mark-flat.svg` | 809 B | docs/ru/surfaces/web-ui.md, docs/surfaces/web-ui.md, external/ui/src/logo-preview.html, docs/assets/INDEX.md |
+| `coddy-logo-mark-icon.svg` | 839 B | external/ui/src/logo-preview.html, docs/assets/INDEX.md |
 | `coddy-logo-mark-light.svg` | 992 B | external/ui/src/logo-preview.html, docs/assets/INDEX.md |
 | `coddy-logo-mark.svg` | 2 KB | external/ui/src/logo-preview.html, docs/assets/INDEX.md |
 | `coddy-logo-social-1280x640.png` | 109 KB | docs/assets/INDEX.md |
 | `coddy-logo-social-640x320.png` | 48 KB | docs/assets/INDEX.md |
 | `coddy-logo-social.svg` | 3 KB | docs/assets/INDEX.md |
-| `coddy-logo-wordmark-light.svg` | 1 KB | external/ui/src/logo-preview.html, docs/assets/INDEX.md |
-| `coddy-logo-wordmark.svg` | 2 KB | README.md, external/ui/src/logo-preview.html, docs/assets/INDEX.md |
+| `coddy-logo-wordmark-light.svg` | 6 KB | README.md, external/ui/src/logo-preview.html, docs/assets/INDEX.md |
+| `coddy-logo-wordmark.svg` | 6 KB | README.md, external/ui/src/logo-preview.html, docs/assets/INDEX.md |
 | `compact-model-picker-open-dark-1280.png` | 201 KB | docs/ru/surfaces/web-ui.md, docs/surfaces/web-ui.md |
 | `compact-reasoning-picker-open-dark-1280.png` | 257 KB | docs/ru/surfaces/web-ui.md, docs/surfaces/web-ui.md |
 | `compaction-model-open-dark-1280.png` | 139 KB | docs/ru/surfaces/web-ui.md, docs/surfaces/web-ui.md |
@@ -57,8 +56,8 @@ Generated by `make docs`. "Used by" lists the files that reference the asset.
 | `confirm-delete-chat-dark-1280.png` | 95 KB | docs/ru/surfaces/web-ui.md, docs/surfaces/web-ui.md |
 | `console-clickable-link-message-dark-1920.png` | 9 KB | docs/ru/surfaces/console.md, docs/surfaces/console.md |
 | `env-menu-states-dark-1280.png` | 282 KB | docs/operate/remote.md, docs/ru/operate/remote.md |
-| `favicon-32.png` | 1 KB | Dockerfile, docs/assets/INDEX.md |
-| `favicon.ico` | 5 KB | Dockerfile, docs/assets/INDEX.md |
+| `favicon-32.png` | 2 KB | Dockerfile, docs/assets/INDEX.md |
+| `favicon.ico` | 3 KB | Dockerfile, docs/assets/INDEX.md |
 | `localization-ru-wide.png` | 224 KB | docs/ru/surfaces/web-ui.md, docs/surfaces/web-ui.md |
 | `mcp-image-preview-dark-1280.png` | 280 KB | docs/features/images.md, docs/ru/features/images.md |
 | `modes-menu-dark-1280.png` | 180 KB | docs/features/modes.md, docs/ru/features/modes.md |
@@ -86,12 +85,12 @@ Generated by `make docs`. "Used by" lists the files that reference the asset.
 | `screenshot-fullhd-settings-mcp.png` | 196 KB | docs/operate/security.md, docs/ru/operate/security.md, docs/ru/surfaces/web-ui.md, docs/surfaces/web-ui.md |
 | `screenshot-fullhd-settings-skills.png` | 685 KB | docs/features/skills.md, docs/ru/features/skills.md |
 | `screenshot-fullhd-settings.png` | 186 KB | docs/ru/surfaces/web-ui.md, docs/surfaces/web-ui.md |
-| `screenshot-fullhd-start.png` | 828 KB | README.md |
+| `screenshot-fullhd-start.png` | 757 KB | README.md |
 | `screenshot-fullhd-tasks.png` | 312 KB | docs/ru/surfaces/web-ui.md, docs/surfaces/web-ui.md |
 | `screenshot-hooks-notice-dark.png` | 199 KB | docs/features/hooks.md, docs/operate/security.md, docs/ru/features/hooks.md, docs/ru/operate/security.md, docs/ru/surfaces/web-ui.md, docs/surfaces/web-ui.md |
 | `screenshot-hooks-notice-light.png` | 162 KB | docs/features/hooks.md, docs/ru/features/hooks.md |
 | `screenshot-mobile-chat.png` | 101 KB | docs/ru/surfaces/web-ui.md, docs/surfaces/web-ui.md |
-| `screenshot-mobile-start.png` | 220 KB | README.md |
+| `screenshot-mobile-start.png` | 258 KB | README.md |
 | `screenshot-tool-previews-dark.png` | 195 KB | docs/ru/surfaces/web-ui.md, docs/surfaces/web-ui.md |
 | `screenshot-tool-previews-overflow-dark.png` | 107 KB | docs/ru/surfaces/web-ui.md, docs/surfaces/web-ui.md |
 | `scroll-to-bottom-visible-dark-1280.png` | 203 KB | docs/ru/surfaces/web-ui.md, docs/surfaces/web-ui.md |
@@ -231,6 +230,7 @@ Generated by `make docs`. "Used by" lists the files that reference the asset.
 | File | Size | Used by |
 |------|------|---------|
 | `compact-row-running-dark-1280.png` | 219 KB | docs/features/compaction.md, docs/ru/features/compaction.md |
+| `compaction-defaults-dark-1280.png` | 437 KB | docs/features/compaction.md, docs/ru/features/compaction.md |
 | `context-popover-threshold-dark-1280.png` | 580 KB | docs/features/compaction.md, docs/ru/features/compaction.md |
 | `context-window-after-dark-1280.png` | 189 KB | docs/features/compaction.md, docs/ru/features/compaction.md |
 | `context-window-after-dark-390.png` | 63 KB | docs/features/compaction.md, docs/ru/features/compaction.md |
@@ -245,11 +245,25 @@ Generated by `make docs`. "Used by" lists the files that reference the asset.
 | `kimi-picker-dark-1280.png` | 11 KB | docs/ru/surfaces/console.md, docs/surfaces/console.md |
 | `tool-input-preparing-dark-1280.png` | 22 KB | docs/ru/surfaces/console.md, docs/surfaces/console.md |
 
+### docs/assets/dashboard
+
+| File | Size | Used by |
+|------|------|---------|
+| `dashboard-board-dark-1280.png` | 156 KB | docs/ru/surfaces/dashboard.md, docs/surfaces/dashboard.md |
+| `dashboard-board-dark-390.png` | 60 KB | docs/ru/surfaces/dashboard.md, docs/surfaces/dashboard.md |
+| `dashboard-board-light-1280.png` | 85 KB | docs/ru/surfaces/dashboard.md, docs/surfaces/dashboard.md |
+| `dashboard-card-menu-dark-1280.png` | 159 KB | docs/ru/surfaces/dashboard.md, docs/surfaces/dashboard.md |
+| `dashboard-limits-dark-1280.png` | 151 KB | docs/ru/surfaces/dashboard.md, docs/surfaces/dashboard.md |
+| `dashboard-selection-dark-1280.png` | 164 KB | docs/ru/surfaces/dashboard.md, docs/surfaces/dashboard.md |
+| `dashboard-settings-dark-1280.png` | 366 KB | docs/ru/surfaces/dashboard.md, docs/surfaces/dashboard.md |
+
 ### docs/assets/decisions
 
 | File | Size | Used by |
 |------|------|---------|
-| `decisions-settings-dark-1280.png` | 166 KB | docs/features/decisions.md, docs/ru/features/decisions.md |
+| `decisions-model-dark-1280.png` | 367 KB | docs/features/decisions.md, docs/ru/features/decisions.md |
+| `decisions-provider-dark-1280.png` | 368 KB | docs/features/decisions.md, docs/ru/features/decisions.md |
+| `decisions-settings-dark-1280.png` | 340 KB | docs/features/decisions.md, docs/ru/features/decisions.md |
 
 ### docs/assets/desktop
 
@@ -276,23 +290,29 @@ Generated by `make docs`. "Used by" lists the files that reference the asset.
 | `compaction-chain.html` | 8 KB | scripts/render-diagrams.sh |
 | `compaction-chain.png` | 529 KB | docs/features/compaction.md, docs/ru/features/compaction.md |
 | `compaction-flow.html` | 14 KB | scripts/render-diagrams.sh |
-| `compaction-flow.png` | 841 KB | docs/features/compaction.md, docs/ru/features/compaction.md |
+| `compaction-flow.png` | 845 KB | docs/features/compaction.md, docs/ru/features/compaction.md |
+| `decisions.html` | 1 KB | scripts/render-diagrams.sh |
+| `decisions.png` | 122 KB | docs/features/decisions.md, docs/ru/features/decisions.md |
 | `desktop-window.html` | 9 KB | scripts/render-diagrams.sh |
 | `desktop-window.png` | 619 KB | docs/ru/surfaces/desktop.md, docs/surfaces/desktop.md |
-| `diagram.css` | 7 KB | docs/assets/INDEX.md, docs/assets/diagrams/background-tasks.html, docs/assets/diagrams/browser-flow.html, docs/assets/diagrams/chat-image-generation.html, docs/assets/diagrams/codex-cache-baseline.html, docs/assets/diagrams/compaction-chain.html, docs/assets/diagrams/compaction-flow.html, docs/assets/diagrams/desktop-window.html, docs/assets/diagrams/extensions-v2.html, docs/assets/diagrams/hooks-lifecycle.html, docs/assets/diagrams/local-wallpapers.html, docs/assets/diagrams/mcp-servers.html, docs/assets/diagrams/queue-interrupt.html, docs/assets/diagrams/responses-replay.html, docs/assets/diagrams/rules-context.html, docs/assets/diagrams/serve-runtime.html, docs/assets/diagrams/statistics-history.html, docs/assets/diagrams/subagents-spawn.html, docs/assets/diagrams/system-prompt.html, docs/assets/diagrams/ui-extensions.html |
-| `diagram.js` | 5 KB | docs/assets/INDEX.md, docs/assets/diagrams/background-tasks.html, docs/assets/diagrams/browser-flow.html, docs/assets/diagrams/chat-image-generation.html, docs/assets/diagrams/codex-cache-baseline.html, docs/assets/diagrams/compaction-chain.html, docs/assets/diagrams/compaction-flow.html, docs/assets/diagrams/desktop-window.html, docs/assets/diagrams/extensions-v2.html, docs/assets/diagrams/hooks-lifecycle.html, docs/assets/diagrams/local-wallpapers.html, docs/assets/diagrams/mcp-servers.html, docs/assets/diagrams/queue-interrupt.html, docs/assets/diagrams/responses-replay.html, docs/assets/diagrams/rules-context.html, docs/assets/diagrams/serve-runtime.html, docs/assets/diagrams/statistics-history.html, docs/assets/diagrams/subagents-spawn.html, docs/assets/diagrams/system-prompt.html, docs/assets/diagrams/ui-extensions.html |
+| `diagram.css` | 7 KB | docs/assets/INDEX.md, docs/assets/diagrams/background-tasks.html, docs/assets/diagrams/browser-flow.html, docs/assets/diagrams/chat-image-generation.html, docs/assets/diagrams/codex-cache-baseline.html, docs/assets/diagrams/compaction-chain.html, docs/assets/diagrams/compaction-flow.html, docs/assets/diagrams/decisions.html, docs/assets/diagrams/desktop-window.html, docs/assets/diagrams/extensions-v2.html, docs/assets/diagrams/extensions-v3-messenger.html, docs/assets/diagrams/hooks-lifecycle.html, docs/assets/diagrams/local-wallpapers.html, docs/assets/diagrams/mcp-oauth.html, docs/assets/diagrams/mcp-servers.html, docs/assets/diagrams/queue-interrupt.html, docs/assets/diagrams/responses-replay.html, docs/assets/diagrams/rules-context.html, docs/assets/diagrams/serve-runtime.html, docs/assets/diagrams/statistics-history.html, docs/assets/diagrams/subagents-spawn.html, docs/assets/diagrams/system-prompt.html, docs/assets/diagrams/tool-scripts.html, docs/assets/diagrams/ui-extensions.html, docs/assets/diagrams/workspace-groups.html |
+| `diagram.js` | 5 KB | docs/assets/INDEX.md, docs/assets/diagrams/background-tasks.html, docs/assets/diagrams/browser-flow.html, docs/assets/diagrams/chat-image-generation.html, docs/assets/diagrams/codex-cache-baseline.html, docs/assets/diagrams/compaction-chain.html, docs/assets/diagrams/compaction-flow.html, docs/assets/diagrams/decisions.html, docs/assets/diagrams/desktop-window.html, docs/assets/diagrams/extensions-v2.html, docs/assets/diagrams/extensions-v3-messenger.html, docs/assets/diagrams/hooks-lifecycle.html, docs/assets/diagrams/local-wallpapers.html, docs/assets/diagrams/mcp-oauth.html, docs/assets/diagrams/mcp-servers.html, docs/assets/diagrams/queue-interrupt.html, docs/assets/diagrams/responses-replay.html, docs/assets/diagrams/rules-context.html, docs/assets/diagrams/serve-runtime.html, docs/assets/diagrams/statistics-history.html, docs/assets/diagrams/subagents-spawn.html, docs/assets/diagrams/system-prompt.html, docs/assets/diagrams/tool-scripts.html, docs/assets/diagrams/ui-extensions.html, docs/assets/diagrams/workspace-groups.html |
 | `extensions-v2.html` | 2 KB | scripts/render-diagrams.sh |
-| `extensions-v2.png` | 218 KB | docs/features/extensions.md, docs/ru/features/extensions.md |
+| `extensions-v2.png` | 199 KB | docs/features/extensions.md, docs/ru/features/extensions.md |
+| `extensions-v3-messenger.html` | 3 KB | scripts/render-diagrams.sh |
+| `extensions-v3-messenger.png` | 202 KB | docs/features/extensions.md, docs/features/messenger-extensions.md, docs/ru/features/extensions.md, docs/ru/features/messenger-extensions.md |
 | `hooks-lifecycle.html` | 12 KB | scripts/render-diagrams.sh |
 | `hooks-lifecycle.png` | 815 KB | docs/features/hooks.md, docs/ru/features/hooks.md |
 | `local-wallpapers.html` | 4 KB | scripts/render-diagrams.sh |
 | `local-wallpapers.png` | 378 KB | docs/reference/http-api.md, docs/ru/reference/http-api.md |
+| `mcp-oauth.html` | 2 KB | scripts/render-diagrams.sh |
+| `mcp-oauth.png` | 147 KB | docs/features/mcp.md, docs/ru/features/mcp.md |
 | `mcp-servers.html` | 13 KB | scripts/render-diagrams.sh |
-| `mcp-servers.png` | 742 KB | docs/features/mcp.md, docs/ru/features/mcp.md |
+| `mcp-servers.png` | 746 KB | docs/features/mcp.md, docs/ru/features/mcp.md |
 | `queue-interrupt.html` | 4 KB | scripts/render-diagrams.sh |
 | `queue-interrupt.png` | 312 KB | docs/features/message-queue.md, docs/ru/features/message-queue.md |
-| `responses-replay.html` | 1 KB | scripts/render-diagrams.sh |
-| `responses-replay.png` | 162 KB | docs/reference/config.md, docs/ru/reference/config.md |
+| `responses-replay.html` | 2 KB | scripts/render-diagrams.sh |
+| `responses-replay.png` | 232 KB | docs/reference/config.md, docs/ru/reference/config.md |
 | `rules-context.html` | 10 KB | scripts/render-diagrams.sh |
 | `rules-context.png` | 647 KB | docs/features/rules.md, docs/ru/features/rules.md |
 | `serve-runtime.html` | 15 KB | scripts/render-diagrams.sh |
@@ -300,16 +320,21 @@ Generated by `make docs`. "Used by" lists the files that reference the asset.
 | `statistics-history.html` | 2 KB | scripts/render-diagrams.sh |
 | `statistics-history.png` | 174 KB | docs/features/statistics.md, docs/ru/features/statistics.md |
 | `subagents-spawn.html` | 13 KB | scripts/render-diagrams.sh |
-| `subagents-spawn.png` | 742 KB | docs/features/subagents.md, docs/ru/features/subagents.md |
+| `subagents-spawn.png` | 754 KB | docs/features/subagents.md, docs/ru/features/subagents.md |
 | `system-prompt.html` | 10 KB | scripts/render-diagrams.sh |
-| `system-prompt.png` | 904 KB | docs/contributing/react-agent.md, docs/ru/contributing/react-agent.md |
+| `system-prompt.png` | 678 KB | docs/contributing/react-agent.md, docs/ru/contributing/react-agent.md |
+| `tool-scripts.html` | 2 KB | scripts/render-diagrams.sh |
+| `tool-scripts.png` | 130 KB | docs/features/tool-scripts.md, docs/ru/features/tool-scripts.md |
 | `ui-extensions.html` | 5 KB | scripts/render-diagrams.sh |
 | `ui-extensions.png` | 433 KB | docs/features/extensions.md, docs/ru/features/extensions.md |
+| `workspace-groups.html` | 1 KB | scripts/render-diagrams.sh |
+| `workspace-groups.png` | 124 KB | docs/features/workspace-groups.md, docs/ru/features/workspace-groups.md |
 
 ### docs/assets/extensions
 
 | File | Size | Used by |
 |------|------|---------|
+| `dashboard-toolbar-dark-1280.png` | 145 KB | docs/features/extensions.md, docs/ru/features/extensions.md |
 | `extensions-approval-dark-1280.png` | 281 KB | docs/features/extensions.md, docs/ru/features/extensions.md |
 | `extensions-custom-mode-dark-1280.png` | 545 KB | docs/features/modes.md, docs/ru/features/modes.md |
 | `extensions-events-dark-1280.png` | 267 KB | docs/features/extensions.md, docs/ru/features/extensions.md |
@@ -387,6 +412,12 @@ Generated by `make docs`. "Used by" lists the files that reference the asset.
 | `stop-queue-cancel-failed-dark-1280.png` | 195 KB | docs/ru/surfaces/web-ui.md, docs/surfaces/web-ui.md |
 | `stop-queue-remote-tui-dark-1280.png` | 34 KB | docs/ru/surfaces/console.md, docs/surfaces/console.md |
 
+### docs/assets/messenger-extensions
+
+| File | Size | Used by |
+|------|------|---------|
+| `extension-packages-dark-1280.png` | 338 KB | docs/features/messenger-extensions.md, docs/ru/features/messenger-extensions.md |
+
 ### docs/assets/monitoring
 
 | File | Size | Used by |
@@ -394,6 +425,12 @@ Generated by `make docs`. "Used by" lists the files that reference the asset.
 | `grafana-dashboard-dark-1280.png` | 245 KB | docs/operate/monitoring.md, docs/ru/operate/monitoring.md |
 | `metrics-settings-dark-1280.png` | 166 KB | docs/operate/monitoring.md, docs/ru/operate/monitoring.md |
 | `metrics-settings-dark-390.png` | 99 KB | docs/operate/monitoring.md, docs/ru/operate/monitoring.md |
+
+### docs/assets/opencode
+
+| File | Size | Used by |
+|------|------|---------|
+| `opencode-limits-dark-1280.png` | 121 KB | docs/features/opencode.md, docs/ru/features/opencode.md |
 
 ### docs/assets/opencode-login
 
@@ -545,7 +582,7 @@ Generated by `make docs`. "Used by" lists the files that reference the asset.
 | File | Size | Used by |
 |------|------|---------|
 | `folder-picker-after-dark-1280.png` | 429 KB | docs/ru/surfaces/web-ui.md, docs/surfaces/web-ui.md |
-| `folder-picker-new-row-dark-1280.png` | 425 KB | docs/ru/surfaces/web-ui.md, docs/surfaces/web-ui.md |
+| `folder-picker-new-folder-modal-dark-1280.png` | 239 KB | docs/ru/surfaces/web-ui.md, docs/surfaces/web-ui.md |
 | `folder-picker-phone-dark-390.png` | 83 KB | docs/ru/surfaces/web-ui.md, docs/surfaces/web-ui.md |
 
 ### docs/assets/ui-usage
@@ -584,7 +621,10 @@ Generated by `make docs`. "Used by" lists the files that reference the asset.
 | `authentication-backup-codes-dark-390.png` | 97 KB | docs/ru/surfaces/web-ui.md, docs/surfaces/web-ui.md |
 | `authentication-enrollment-dark-1280.png` | 366 KB | docs/ru/surfaces/web-ui.md, docs/surfaces/web-ui.md |
 | `browser-tab-session-title-dark-1280.png` | 500 KB | docs/ru/surfaces/web-ui.md, docs/surfaces/web-ui.md |
+| `chat-drafts-composer-dark-1280.png` | 568 KB | docs/ru/surfaces/web-ui.md, docs/surfaces/web-ui.md |
+| `chat-drafts-history-dark-1280.png` | 451 KB | docs/ru/surfaces/web-ui.md, docs/surfaces/web-ui.md |
 | `chat-image-generation-dark-1280.png` | 455 KB | docs/ru/surfaces/web-ui.md, docs/surfaces/web-ui.md |
+| `coddy-system-orbit-dark-1280.png` | 427 KB | docs/ru/surfaces/web-ui.md, docs/surfaces/web-ui.md |
 | `diagrams-charts-dark-1280.png` | 273 KB | docs/ru/surfaces/web-ui.md, docs/surfaces/web-ui.md |
 | `diagrams-charts-light-1280.png` | 168 KB | docs/ru/surfaces/web-ui.md, docs/surfaces/web-ui.md |
 | `diagrams-flowchart-dark-1280.png` | 258 KB | docs/ru/surfaces/web-ui.md, docs/surfaces/web-ui.md |
@@ -595,6 +635,7 @@ Generated by `make docs`. "Used by" lists the files that reference the asset.
 | `git-branch-create-open-dark-1280.png` | 461 KB | docs/ru/surfaces/web-ui.md, docs/surfaces/web-ui.md |
 | `git-graph-open-dark-1280.png` | 278 KB | docs/ru/surfaces/web-ui.md, docs/surfaces/web-ui.md |
 | `git-graph-open-dark-390.png` | 103 KB | docs/ru/surfaces/web-ui.md, docs/surfaces/web-ui.md |
+| `history-search-late-message-dark-1280.png` | 447 KB | docs/ru/surfaces/web-ui.md, docs/surfaces/web-ui.md |
 | `kimi-onboarding-dark-1280.png` | 44 KB | docs/features/kimi.md, docs/ru/features/kimi.md |
 | `kimi-onboarding-platform-dark-390.png` | 49 KB | docs/features/kimi.md, docs/ru/features/kimi.md |
 | `late-reasoning-after-dark-1280.png` | 533 KB | docs/ru/surfaces/web-ui.md, docs/surfaces/web-ui.md |
@@ -618,11 +659,13 @@ Generated by `make docs`. "Used by" lists the files that reference the asset.
 | `provider-user-agent-anthropic-dark-1280.png` | 371 KB | docs/ru/surfaces/web-ui.md, docs/surfaces/web-ui.md |
 | `provider-user-agent-openai-dark-1280.png` | 371 KB | docs/ru/surfaces/web-ui.md, docs/surfaces/web-ui.md |
 | `question-card-own-answer-dark-1280.png` | 273 KB | docs/ru/surfaces/web-ui.md, docs/surfaces/web-ui.md |
+| `run-plan-active-dark-1280.png` | 584 KB | docs/ru/surfaces/web-ui.md, docs/surfaces/web-ui.md |
 | `settings-authentication-oidc-dark-1280.png` | 372 KB | docs/ru/surfaces/web-ui.md, docs/surfaces/web-ui.md |
 | `settings-codex-signin-dark-1280.png` | 368 KB | docs/ru/surfaces/web-ui.md, docs/surfaces/web-ui.md |
 | `settings-devin-signin-dark-1280.png` | 374 KB | docs/ru/surfaces/web-ui.md, docs/surfaces/web-ui.md |
 | `settings-kimi-signin-dark-1280.png` | 365 KB | docs/ru/surfaces/web-ui.md, docs/surfaces/web-ui.md |
 | `settings-neuraldeep-device-dark-1280.png` | 376 KB | docs/ru/surfaces/web-ui.md, docs/surfaces/web-ui.md |
+| `settings-responses-capabilities-dark-1280.png` | 375 KB | docs/ru/surfaces/web-ui.md, docs/surfaces/web-ui.md |
 | `settings-search-results-dark-1280.png` | 221 KB | docs/ru/surfaces/web-ui.md, docs/surfaces/web-ui.md |
 | `settings-search-results-dark-390.png` | 92 KB | docs/ru/surfaces/web-ui.md, docs/surfaces/web-ui.md |
 | `shared-file-deleted-dark-1280.png` | 280 KB | docs/ru/surfaces/web-ui.md, docs/surfaces/web-ui.md |
@@ -649,6 +692,13 @@ Generated by `make docs`. "Used by" lists the files that reference the asset.
 | `tool-structured-documents-dark-1280.png` | 278 KB | docs/ru/surfaces/web-ui.md, docs/surfaces/web-ui.md |
 | `user-message-controls-dark-1280.png` | 465 KB | docs/ru/surfaces/web-ui.md, docs/surfaces/web-ui.md, specs/ui/transcript.md |
 | `wallpaper-gallery-dark-1280.png` | 170 KB | docs/ru/surfaces/web-ui.md, docs/surfaces/web-ui.md |
-| `wallpaper-setting-dark-1280.png` | 200 KB | docs/ru/surfaces/web-ui.md, docs/surfaces/web-ui.md |
+| `wallpaper-setting-dark-1280.png` | 295 KB | docs/ru/surfaces/web-ui.md, docs/surfaces/web-ui.md |
 | `zoom-controls-dark-390.png` | 42 KB | docs/ru/surfaces/web-ui.md, docs/surfaces/web-ui.md |
+
+### docs/assets/workspace-groups
+
+| File | Size | Used by |
+|------|------|---------|
+| `workspace-groups-editor-dark-1280.png` | 488 KB | docs/features/workspace-groups.md, docs/ru/features/workspace-groups.md |
+| `workspace-groups-history-dark-1280.png` | 474 KB | docs/features/workspace-groups.md, docs/ru/features/workspace-groups.md |
 <!-- docsgen:assets:end -->

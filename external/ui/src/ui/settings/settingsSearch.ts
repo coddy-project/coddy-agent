@@ -411,8 +411,9 @@ function walkField(frame: FieldFrame): void {
     primaryDesc: schemaFieldDesc(form.domain, path, schema.description),
   };
   const primary = settingsRowLabel(walk.rowPlan, path, texts.primary);
-  const names =
-    texts.second === undefined ? [primary] : [primary, texts.second];
+  const names = [primary, texts.second, texts.third].filter(
+    (name): name is string => name !== undefined,
+  );
   const anchor = fieldAnchor(form.domain, path);
   const passwordHint =
     form.domain === "httpserver.login" && path === "password"
@@ -653,6 +654,8 @@ function tabForms(
       return one("skills", "skills", skillsFormGroups());
     case "subagents":
       return one("subagents", "subagents", subagentsFormGroups());
+    case "extensions":
+      return one("extensions", "extensions", undefined) ?? { forms: [] };
     case "sessions":
       // The table under the form is drawn with or without the section.
       return (

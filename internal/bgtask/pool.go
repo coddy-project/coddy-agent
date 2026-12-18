@@ -235,6 +235,9 @@ type task struct {
 	// resultAcknowledged means the model already received the terminal result
 	// or stopped the task; its completion must not start a redundant turn.
 	resultAcknowledged bool
+	// wakeHandoff bridges settlement and the waker's decision. It never counts
+	// against concurrency limits and is not restored from persisted history.
+	wakeHandoff bool
 }
 
 // requestTermination joins a pending or successful attempt. Only a completed
@@ -423,10 +426,12 @@ func (p *Pool) start(spec Spec, launch LaunchFunc) (Snapshot, error) {
 	if err != nil {
 		t.sink.Close()
 		finished := p.now()
+		canWake := p.CanWake()
 		t.mu.Lock()
 		t.snap.Status = StatusFailed
 		t.snap.Error = err.Error()
 		t.snap.FinishedAt = &finished
+		t.wakeHandoff = canWake && t.snap.NotifyOnFinish
 		if a := t.termination; a != nil {
 			a.err = err
 			close(a.done)
@@ -525,6 +530,7 @@ func (p *Pool) supervise(t *task, timeout time.Duration) {
 		<-result.attempt.done
 	}
 
+	canWake := p.CanWake()
 	t.mu.Lock()
 	switch {
 	case result.attempt != nil && result.attempt.err == nil:
@@ -542,6 +548,7 @@ func (p *Pool) supervise(t *task, timeout time.Duration) {
 	code := result.code
 	t.snap.ExitCode = &code
 	t.snap.FinishedAt = &finished
+	t.wakeHandoff = canWake && t.snap.NotifyOnFinish && t.snap.Status != StatusStopped
 	t.mu.Unlock()
 
 	// Persist before releasing waiters: Stop and Wait return the moment done
@@ -668,7 +675,7 @@ func (p *Pool) WakePending(sessionID, taskID string) bool {
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	return t.snap.NotifyOnFinish && t.snap.Status.Finished() && !t.resultAcknowledged && !t.snap.WokeAgent
+	return t.snap.NotifyOnFinish && t.snap.Status.Finished() && t.snap.Status != StatusStopped && !t.resultAcknowledged && !t.snap.WokeAgent
 }
 
 // Output returns the retained output window for a task. A positive tailLines
@@ -1095,17 +1102,44 @@ func (p *Pool) RunningCountsBySession() map[string]int {
 // background command a run left behind - keeps the root conversation's row
 // busy even after the record that named the child is forgotten.
 func (p *Pool) RunningHistoryCountsBySession() map[string]int {
+	running, _ := p.HistoryActivityBySession()
+	return running
+}
+
+// HistoryActivityBySession snapshots running tasks and pending continuations
+// together. A task may finish between polls; its parent is still busy while
+// the waker coalesces results or waits for the turn lock.
+func (p *Pool) HistoryActivityBySession() (running map[string]int, waking map[string]bool) {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
-	counts := make(map[string]int, len(p.tasks))
+	running = make(map[string]int, len(p.tasks))
+	waking = make(map[string]bool)
 	for _, t := range p.tasks {
 		t.mu.Lock()
-		if !t.snap.SystemTask() && !t.snap.Status.Finished() {
-			counts[t.owner]++
+		if !t.snap.SystemTask() {
+			if !t.snap.Status.Finished() {
+				running[t.owner]++
+			} else if t.wakeHandoff && !p.draining && !t.resultAcknowledged && !t.snap.WokeAgent {
+				waking[t.owner] = true
+			}
 		}
 		t.mu.Unlock()
 	}
-	return counts
+	return running, waking
+}
+
+// FinishWake releases the dashboard handoff even if admission failed or the
+// wake budget ran out. This is not an acknowledgement or a successful wake.
+func (p *Pool) FinishWake(batch []Snapshot) {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	for _, snap := range batch {
+		if t := p.tasks[taskKey(snap.SessionID, snap.ID)]; t != nil {
+			t.mu.Lock()
+			t.wakeHandoff = false
+			t.mu.Unlock()
+		}
+	}
 }
 
 // historyOwnerLocked answers the session a history row stands for: the root

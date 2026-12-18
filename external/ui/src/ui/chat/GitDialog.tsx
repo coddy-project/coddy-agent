@@ -64,8 +64,11 @@ export function GitDialog(props: {
     <div
       className="git-dialog-backdrop"
       onMouseDown={(event) => {
-        if (event.target === event.currentTarget && !props.busy)
+        if (event.target === event.currentTarget && !props.busy) {
+          // Otherwise the browser blurs the opener after cleanup restores focus.
+          event.preventDefault();
           props.onClose();
+        }
       }}
     >
       <div

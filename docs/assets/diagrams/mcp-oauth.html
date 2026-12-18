@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>MCP OAuth sign-in</title>
+    <link rel="stylesheet" href="diagram.css" />
+    <style>
+      .flow { grid-template-columns: repeat(4, 1fr); gap: 35px; }
+      .flow .box { min-height: 158px; }
+    </style>
+  </head>
+  <body style="--width: 1400px">
+    <h1>MCP OAuth sign-in</h1>
+    <p class="lead">Sign in with a pre-registered public client for one remote MCP declaration.</p>
+    <div class="cols flow">
+      <div>
+        <h2>1. Configure and trust</h2>
+        <div class="box amber b" id="config">mcp.json<span class="sub">Set clientId and, preferably, the exact HTTPS issuer. Without it, Coddy remembers the first validated issuer. Approve project declarations if required.</span></div>
+      </div>
+      <div>
+        <h2>2. Discover</h2>
+        <div class="box core b" id="discover">coddy mcp oauth &lt;name&gt;<span class="sub">Use the metadata URL from the 401 challenge. If absent, try the well-known path, then root. Require resource metadata and S256 support.</span></div>
+      </div>
+      <div>
+        <h2>3. Authorize</h2>
+        <div class="box amber b" id="browser">Browser on the same host<span class="sub">Use the printed URL within five minutes. Coddy checks the loopback callback issuer (RFC 9207) before exchanging the code with PKCE.</span></div>
+      </div>
+      <div>
+        <h2>4. Connect</h2>
+        <div class="box green b" id="token">Private token file<span class="sub">Coddy stores tokens per issuer and resolved declaration under &lt;home&gt;/mcp-oauth. Connections refresh the token when possible.</span></div>
+      </div>
+    </div>
+    <p class="footer">If the server needs more scopes, run the command again to authorize the combined scopes. Coddy does not replay the failed request.</p>
+    <script src="diagram.js"></script>
+    <script>
+      wires([
+        { from: "#config", to: "#discover", color: "amber" },
+        { from: "#discover", to: "#browser", color: "blue" },
+        { from: "#browser", to: "#token", color: "green" },
+      ]);
+    </script>
+  </body>
+</html>

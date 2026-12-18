@@ -57,8 +57,8 @@ type Source struct {
 	Err   error
 	Trust TrustState
 
-	// data and cwd are what the digest was made from, kept for a source that
-	// runs on a receipt: its scripts are read again before each run.
+	// data holds the approved declaration for a receipt-bound source. cwd is
+	// the project script root regardless of how the source was admitted.
 	data []byte
 	cwd  string
 	// withdrawn is set once a script of an approved source changed: it stays
@@ -80,10 +80,7 @@ func (s *Source) stillApproved() bool {
 	if s.withdrawn.Load() {
 		return false
 	}
-	if s.data == nil {
-		return true
-	}
-	if digestWithScripts(s.data, s.Definition, s.cwd) == s.Digest {
+	if s.data == nil || digestWithScripts(s.data, s.Definition, s.cwd) == s.Digest {
 		return true
 	}
 	s.withdrawn.Store(true)
@@ -167,21 +164,22 @@ func (l *Loader) Load(cwd, home string) []*Source {
 				log.Warn("hooks file warning", "path", path, "warning", w)
 			}
 			if scope == ScopeProject {
+				src.cwd = cwd
 				src.Digest = digestWithScripts(data, def, cwd)
 			}
 		}
-		src.Trust = l.trustFor(src, data, cwd, workspace, policy)
+		src.Trust = l.trustFor(src, data, workspace, policy)
 		out = append(out, src)
 	}
 	return out
 }
 
-func (l *Loader) trustFor(src *Source, data []byte, cwd, workspace, policy string) TrustState {
+func (l *Loader) trustFor(src *Source, data []byte, workspace, policy string) TrustState {
 	if src.Scope != ScopeProject || policy == config.ProjectTrustAllow {
 		return TrustTrusted
 	}
 	if l.Approved != nil && src.Err == nil && l.Approved(workspace, src.Display, src.Digest) {
-		src.data, src.cwd = data, cwd
+		src.data = data
 		return TrustTrusted
 	}
 	return TrustNeedsApproval

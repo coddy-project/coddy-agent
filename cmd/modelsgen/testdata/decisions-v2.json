@@ -1,0 +1,9 @@
+{
+  "provider": {"models": {
+    "hybrid": {"id":"hybrid", "type":"chat", "api":{"responses":{},"decisions":{"base_url":"https://discard.invalid"}}, "recommended_api":"responses"},
+    "preferred": {"id":"preferred", "type":"decision", "api":{"decisions":{},"systemone":{}}, "recommended_api":"systemone"},
+    "modal-only": {"id":"modal-only", "modalities":{"output":["decisions"]}, "api":{"systemone":{}}},
+    "unrecognized": {"id":"unrecognized", "type":"decision", "api":{"unknown":{}}},
+    "structured": {"id":"structured", "structured_output":true, "api":{"responses":{},"systemone":null}}
+  }}
+}

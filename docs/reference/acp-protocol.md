@@ -1,5 +1,7 @@
 # ACP Protocol Reference
 
+For a new local ACP session, `--workspace-group` explicitly opts into the saved [workspace group](../features/workspace-groups.md). ACP `additionalDirectories` remains a separate client-supplied list.
+
 ## Overview
 
 Coddy implements ACP as the **wire contract for the harness**. ACP standardizes how clients (for example editors, scripts, or orchestrators) talk to an agent process. The stock configuration presents a **coding agent**, but transports and RPC methods are generic harness surface area - initialize, session lifecycle, `session/prompt`, permission flows, and MCP-related options.
@@ -654,7 +656,7 @@ A context compaction is not one of them: it is an ordinary message row of the se
   (`providers[].usage_limits_panel`, default true); the types with a source
   today are `neuraldeep` (the hub's read-only `GET /v1/limits`), `codex`
   (the Codex backend's usage endpoint), `devin` (the seat-management
-  status RPC) and `openai` (`GET {api_base}/limits` of the row's own
+  status RPC), `opencode` (Go only, `GET /inference/go/v1/usage`) and `openai` (`GET {api_base}/limits` of the row's own
   `api_base`, in NeuralDeep schema-1 form or with the `coddy` member another
   Coddy adds). NeuralDeep's `kimi` member contributes its subscription windows
   to the same list. The snapshot is account-wide

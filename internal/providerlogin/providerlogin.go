@@ -231,6 +231,8 @@ func signInStored(cfg *config.Config, prov *config.ProviderConfig) bool {
 	case "opencode":
 		st, err := llm.InspectOpenCodeAuth(config.OpenCodeAuthPath(home, prov.Name))
 		return err == nil && st.Connected
+	case "grok":
+		return cfg.ProviderMayUseCLILogin(prov.Name, prov.Type) && llm.GrokLoginStored(prov.APIBase)
 	case "kimi":
 		return KimiSource(cfg, prov) != ""
 	}
@@ -305,17 +307,17 @@ func SignedIn(cfg *config.Config, name, providerType string) bool {
 
 // DefaultModel is the model a session moves to after a sign-in to provider:
 // agent.model when it runs on that provider, else the provider's first
-// model in config.yaml, which a sign-in lists in the provider's own order.
+// chat model in config.yaml, which a sign-in lists in the provider's own order.
 // "" when config.yaml lists none.
 func DefaultModel(cfg *config.Config, provider string) string {
 	if cfg == nil {
 		return ""
 	}
-	if owner, _, _ := config.SplitModelRef(strings.TrimSpace(cfg.Agent.Model)); owner == provider {
-		return strings.TrimSpace(cfg.Agent.Model)
+	if current := cfg.FindChatModel(strings.TrimSpace(cfg.Agent.Model)); current != nil && current.ProviderName() == provider {
+		return current.Model
 	}
-	for _, m := range cfg.Models {
-		if owner, _, _ := config.SplitModelRef(m.Model); owner == provider {
+	for _, m := range cfg.ChatModels() {
+		if m.ProviderName() == provider {
 			return m.Model
 		}
 	}
@@ -462,12 +464,7 @@ func RepointAgentModel(paths config.Paths, provider string) (from, to string, er
 	if owner == provider || ProviderReady(cfg, owner) {
 		return "", "", nil
 	}
-	for _, m := range cfg.Models {
-		if o, _, _ := config.SplitModelRef(m.Model); o == provider {
-			to = m.Model
-			break
-		}
-	}
+	to = DefaultModel(cfg, provider)
 	if to == "" {
 		return "", "", nil
 	}

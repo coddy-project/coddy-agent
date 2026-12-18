@@ -40,7 +40,7 @@
    coddy --dry-run   # the file, then the providers it names
    ```
 
-5. **Запустите промпт.** `-p` принимает промпт. `--mode ask` ограничивает ход инструментами только для чтения (`read`, `glob`, `grep`, `print_tree`, `websearch`, `webfetch`, `question`, `load_skill`, `coddy_docs_search`, `coddy_docs_read`, без оболочки, записи файлов и инструментов MCP). Для ревью это как раз то, что нужно, и запросов разрешений при этом не возникает. `--model` выбирает одну из настроенных моделей, `--cwd` - рабочую папку. Ответ идёт в stdout, всё остальное в stderr, поэтому перенаправленный stdout даёт файл, который можно опубликовать как комментарий.
+5. **Запустите промпт.** `-p` принимает промпт. В режиме `--mode ask` недоступны встроенные инструменты запуска команд и записи файлов, но включённые инструменты MCP остаются доступны. Для ревью без изменений отключите все инструменты MCP, которые могут менять данные. `--model` выбирает одну из настроенных моделей, `--cwd` - рабочую папку. Ответ идёт в stdout, всё остальное в stderr, поэтому перенаправленный stdout даёт файл, который можно опубликовать как комментарий.
 
    ```bash
    git diff origin/main...HEAD | coddy -p "Review this change. Read the files it touches for context, report defects with path:line, and end with one line: VERDICT: ok or VERDICT: needs work." --mode ask > review.md
@@ -109,4 +109,4 @@ jobs:
           grep -q 'VERDICT: ok' review.md
 ```
 
-<!-- docsgen:source sha256=dc31e67cda913766 -->
+<!-- docsgen:source sha256=da03904bafb15a25 -->

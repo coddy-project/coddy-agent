@@ -40,11 +40,11 @@ const (
 	askE2ERefusalText = "not available in Ask mode"
 )
 
-// askE2EReadOnlyTools is the read-only set spelled out independently of the
-// agent package, so a mutating tool slipping into the allowlist fails here.
-var askE2EReadOnlyTools = map[string]bool{
+// askE2EBuiltins is the Ask allowlist spelled out independently of the
+// agent package, so an unexpected built-in slipping into it fails here.
+var askE2EBuiltins = map[string]bool{
 	"read": true, "keep_result": true, "glob": true, "grep": true, "print_tree": true,
-	"websearch": true, "webfetch": true, "question": true, "load_skill": true,
+	"websearch": true, "webfetch": true, "http_request": true, "question": true, "load_skill": true, "run_evals_tool": true,
 	"coddy_docs_search": true, "coddy_docs_read": true, "worktree_list": true, "git_branch_list": true,
 }
 
@@ -260,7 +260,7 @@ func (s *askModeE2EState) offeredTools() ([]string, error) {
 	return names, nil
 }
 
-func (s *askModeE2EState) offeredOnlyReadOnlyTools() error {
+func (s *askModeE2EState) offeredOnlyAskBuiltins() error {
 	names, err := s.offeredTools()
 	if err != nil {
 		return err
@@ -268,7 +268,7 @@ func (s *askModeE2EState) offeredOnlyReadOnlyTools() error {
 	seen := map[string]bool{}
 	for _, n := range names {
 		seen[n] = true
-		if !askE2EReadOnlyTools[n] {
+		if !askE2EBuiltins[n] {
 			return fmt.Errorf("ask mode offered %q to the model; offered set: %v", n, names)
 		}
 	}
@@ -428,7 +428,7 @@ func initializeAskModeE2EScenario(sc *godog.ScenarioContext) {
 
 	sc.Step(`^a coddy server backed by a streaming stub model that (reads|writes) a file, then answers$`, s.startServer)
 	sc.Step(`^a client sends a streaming "([^"]+)" prompt over POST /v1/responses$`, s.sendStreamingPrompt)
-	sc.Step(`^the model was offered only read-only tools$`, s.offeredOnlyReadOnlyTools)
+	sc.Step(`^the model was offered only Ask built-ins$`, s.offeredOnlyAskBuiltins)
 	sc.Step(`^the model was offered the full agent tool set$`, s.offeredFullAgentToolSet)
 	sc.Step(`^the model was offered the plan tool set$`, s.offeredPlanToolSet)
 	sc.Step(`^the client received the answer over SSE with the file contents$`, s.answerOverSSEWithFileContents)

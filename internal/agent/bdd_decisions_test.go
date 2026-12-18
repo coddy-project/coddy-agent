@@ -104,6 +104,8 @@ type bddDecisionsState struct {
 
 	stand      *httptest.Server
 	standHits  atomic.Int32
+	local      *httptest.Server
+	localHits  atomic.Int32
 	standState atomic.Value
 	oldBase    string
 	hadBase    bool
@@ -138,6 +140,10 @@ func (s *bddDecisionsState) close() {
 	if s.stand != nil {
 		s.stand.Close()
 		s.stand = nil
+	}
+	if s.local != nil {
+		s.local.Close()
+		s.local = nil
 	}
 	if s.hadBase {
 		_ = os.Setenv(llm.EnvNeuralDeepBaseURL, s.oldBase)
@@ -210,6 +216,11 @@ func (s *bddDecisionsState) sessionUnderPermissions(mode string) error {
 	return nil
 }
 
+func (s *bddDecisionsState) selectLegacyModel() error {
+	s.cfg.Decisions.Model = config.DecisionsModelFRIDA
+	return nil
+}
+
 // endpointClassifies serves one canned choice for every decision request and
 // redirects the client at itself through the base-URL environment variable.
 func (s *bddDecisionsState) endpointClassifies(choice string) error {
@@ -229,15 +240,54 @@ func (s *bddDecisionsState) endpointClassifies(choice string) error {
 			return
 		}
 		var asked struct {
+			Model string `json:"model"`
 			State string `json:"state"`
 		}
-		if json.NewDecoder(r.Body).Decode(&asked) == nil {
-			s.standState.Store(asked.State)
+		if json.NewDecoder(r.Body).Decode(&asked) != nil || asked.Model != config.DecisionsModelFRIDA {
+			w.WriteHeader(http.StatusBadRequest)
+			return
 		}
+		s.standState.Store(asked.State)
 		_, _ = w.Write([]byte(body))
 	}))
 	s.oldBase, s.hadBase = os.LookupEnv(llm.EnvNeuralDeepBaseURL)
 	_ = os.Setenv(llm.EnvNeuralDeepBaseURL, s.stand.URL)
+	return nil
+}
+
+func (s *bddDecisionsState) localClassifier() error {
+	s.local = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		if r.Method == http.MethodGet && r.URL.Path == "/v1/models" {
+			_, _ = w.Write([]byte(`{"data":[{"id":"team/check","architecture":{"output_modalities":["decisions"]}}]}`))
+			return
+		}
+		var req struct {
+			Model, State string
+			Questions    map[string]struct{ Type string }
+		}
+		if r.Method != http.MethodPost || r.URL.Path != "/v1/systemone" || json.NewDecoder(r.Body).Decode(&req) != nil ||
+			req.Model != "team/check" || !strings.Contains(req.State, bddDecisionsMarker) || strings.Contains(req.State, "run the check command") || req.Questions["safety"].Type != "choice" {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		s.localHits.Add(1)
+		_, _ = w.Write([]byte(`{"answers":{"safety":{"type":"choice","choice":"safe","probabilities":{"safe":0.99,"unsafe":0.01}}}}`))
+	}))
+	s.cfg.Providers = append(s.cfg.Providers, config.ProviderConfig{Name: "bdd-local-classifier", Type: "openai", APIBase: s.local.URL + "/v1", Proxy: "none"})
+	s.cfg.Decisions.Model = "bdd-local-classifier/team/check"
+	s.cfg.Models = append(s.cfg.Models, config.ModelEntry{Model: s.cfg.Decisions.Model})
+	return nil
+}
+
+func (s *bddDecisionsState) onlyLocalClassifier() error {
+	if s.localHits.Load() != 1 || s.standHits.Load() != 0 || s.st.EffectiveModelID(s.cfg) != "fake/model" {
+		return fmt.Errorf("local questions: %d, NeuralDeep requests: %d, chat model: %s", s.localHits.Load(), s.standHits.Load(), s.st.EffectiveModelID(s.cfg))
+	}
 	return nil
 }
 
@@ -416,9 +466,12 @@ func initializeDecisionsScenario(sc *godog.ScenarioContext) {
 	})
 
 	sc.Step(`^a coddy session in agent mode under (bypass|ask) permissions with the decisions check enabled$`, s.sessionUnderPermissions)
+	sc.Step(`^the legacy NeuralDeep model is selected$`, s.selectLegacyModel)
 	sc.Step(`^a decisions endpoint that classifies every command as (safe|unsafe)$`, s.endpointClassifies)
 	sc.Step(`^a model that runs the shell command once, then answers$`, s.modelRunsTheCommandThenAnswers)
 	sc.Step(`^a model that runs a remote command over SSH once, then answers$`, s.modelRunsARemoteCommandThenAnswers)
+	sc.Step(`^a local provider advertising a System One classifier for command safety$`, s.localClassifier)
+	sc.Step(`^only the local classifier received the safety question$`, s.onlyLocalClassifier)
 	sc.Step(`^the command is on the command allowlist$`, s.commandOnTheAllowlist)
 	sc.Step(`^nobody can answer a permission prompt$`, s.nobodyCanAnswer)
 	sc.Step(`^the model read the command output in the same turn$`, s.modelReadTheOutput)

@@ -219,6 +219,12 @@
   color: var(--text);
 }
 
+.docs-lightbox-bar .sessions-close {
+  align-self: stretch;
+  width: 36px;
+  height: auto;
+}
+
 .docs-lightbox-caption {
   flex: 1 1 auto;
   min-width: 0;

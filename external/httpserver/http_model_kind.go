@@ -20,7 +20,7 @@ func httpModelListed(cfg *config.Config, sel string) bool {
 	if session.IsValidMode(sel) {
 		return true
 	}
-	if cfg.FindModelEntry(sel) != nil {
+	if cfg.FindChatModel(sel) != nil {
 		return true
 	}
 	if strings.Contains(sel, "/") {
@@ -37,7 +37,7 @@ func httpModelIsCoddyProfile(sel string, configs ...*config.Config) bool {
 	if session.IsValidMode(sel) {
 		return true
 	}
-	if len(configs) == 0 || configs[0] == nil || configs[0].FindModelEntry(sel) != nil {
+	if len(configs) == 0 || configs[0] == nil || configs[0].FindChatModel(sel) != nil {
 		return false
 	}
 	_, ok := extensions.FindMode(configs[0].Paths.Home, sel)

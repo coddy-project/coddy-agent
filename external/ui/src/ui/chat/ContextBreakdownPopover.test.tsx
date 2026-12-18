@@ -74,6 +74,20 @@ test("the foot names the threshold in percent and tokens, and its button compact
   expect(action).not.toBeDisabled();
 });
 
+test("a missing threshold falls back to the 95 percent default", () => {
+  render(
+    <ContextBreakdownPopover
+      open
+      onClose={() => {}}
+      maxContextTokens={1000}
+      compactAutoEnabled
+    />,
+  );
+  expect(screen.getByTestId("context-breakdown-compaction")).toHaveTextContent(
+    "Auto-compact at 95% · 950",
+  );
+});
+
 test("the foot says automatic compaction is off, and the button still compacts", () => {
   render(
     <ContextBreakdownPopover
@@ -177,6 +191,62 @@ test("context popover uses modal head chrome, the percent and the tokens over th
     "context-breakdown-row-conversation",
   ).parentElement!;
   expect(legend.nextElementSibling).toBe(foot);
+});
+
+test("projected usage sets the total while segment shares stay raw", () => {
+  render(
+    <ContextBreakdownPopover
+      open
+      onClose={() => {}}
+      maxContextTokens={1000}
+      breakdown={{ ...breakdown, windowUsage: 800 }}
+    />,
+  );
+  expect(screen.getByTestId("context-breakdown-usage-row")).toHaveTextContent(
+    "80% used",
+  );
+  expect(screen.getByTestId("context-breakdown-usage-row")).toHaveTextContent(
+    "800 / 1k",
+  );
+  expect(screen.getByTestId("context-local-estimates")).toHaveTextContent(
+    "Local estimates",
+  );
+  expect(screen.getByTestId("context-local-estimates")).toHaveTextContent(
+    "500",
+  );
+  expect(screen.getByTestId("context-local-estimates").nextElementSibling).toBe(
+    screen.getByTestId("context-breakdown-row-systemPrompt").parentElement,
+  );
+  expect(
+    screen.getByTestId("context-breakdown-row-conversation"),
+  ).toHaveTextContent("350");
+  expect(screen.getByTestId("context-meter-fill")).toHaveStyle({
+    width: "80%",
+  });
+  expect(
+    screen
+      .getByTestId("context-meter-fill")
+      .querySelector('[data-segment="conversation"]'),
+  ).toHaveStyle({ flexGrow: "350" });
+});
+
+test.each([
+  { ...breakdown, windowUsage: breakdown.estimatedTotal },
+  { ...breakdown, windowUsage: 0 },
+  { ...breakdown, estimatedTotal: 0, windowUsage: 800 },
+  breakdown,
+])("omits local estimates when totals are equal or unavailable", (value) => {
+  render(
+    <ContextBreakdownPopover
+      open
+      onClose={() => {}}
+      maxContextTokens={1000}
+      breakdown={value}
+    />,
+  );
+  expect(
+    screen.queryByTestId("context-local-estimates"),
+  ).not.toBeInTheDocument();
 });
 
 test("the tokens over the bar shorten without ever rounding up", () => {

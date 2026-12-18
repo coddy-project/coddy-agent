@@ -93,6 +93,8 @@ export type JsonSchema = {
   pattern?: string;
   "x-coddy-property-order"?: string[];
   "x-coddy-provider-api-key-env-placeholder"?: boolean;
+  /** An optional boolean whose absence inherits a runtime default. */
+  "x-coddy-inheritable-boolean"?: boolean;
   /**
    * A credential the configuration document serves empty (a relay's tokens):
    * drawn as a password field, kept on save when left empty, replaced when
@@ -172,7 +174,23 @@ export function isStringMapSchema(s: JsonSchema): boolean {
   );
 }
 
+export function isInheritableBoolean(s?: JsonSchema): boolean {
+  return s?.type === "boolean" && s["x-coddy-inheritable-boolean"] === true;
+}
+
+function withFieldValue(
+  obj: Record<string, unknown>,
+  key: string,
+  schema: JsonSchema,
+  value: unknown,
+): Record<string, unknown> {
+  const next = { ...obj, [key]: value };
+  if (value === undefined && isInheritableBoolean(schema)) delete next[key];
+  return next;
+}
+
 export function defaultForSchema(s: JsonSchema): unknown {
+  if (isInheritableBoolean(s)) return undefined;
   if (s.default !== undefined) {
     if (s.type === "array" && Array.isArray(s.default)) {
       return s.default;
@@ -196,6 +214,7 @@ export function defaultForSchema(s: JsonSchema): unknown {
       s.properties,
       s["x-coddy-property-order"],
     )) {
+      if (isInheritableBoolean(sub)) continue;
       if (sub.default !== undefined) {
         o[k] = sub.default;
       } else {
@@ -353,7 +372,7 @@ function SchemaField(props: {
         fieldOverride={fieldOverride}
         i18nDomain={i18nDomain}
         rowPlan={rowPlan}
-        onChange={(nv) => onChange({ ...obj, [k]: nv })}
+        onChange={(nv) => onChange(withFieldValue(obj, k, sub, nv))}
       />
     ));
     if (entryLabel !== undefined) {
@@ -470,6 +489,29 @@ function SchemaField(props: {
           {tr("settings.array.add")}
         </button>
       </fieldset>,
+    );
+  }
+
+  if (isInheritableBoolean(schema)) {
+    return box(
+      <div className="settings-row">
+        <FieldLabel label={label} description={desc} />
+        <select
+          className="settings-input"
+          aria-label={label}
+          value={value === true ? "on" : value === false ? "off" : "inherit"}
+          onChange={(e) => {
+            const choice = e.target.value;
+            onChange(choice === "inherit" ? undefined : choice === "on");
+          }}
+        >
+          <option value="inherit">
+            {tr("settings.inheritableBoolean.inherit")}
+          </option>
+          <option value="on">{tr("settings.inheritableBoolean.on")}</option>
+          <option value="off">{tr("settings.inheritableBoolean.off")}</option>
+        </select>
+      </div>,
     );
   }
 
@@ -1075,9 +1117,16 @@ export function CollapsibleFieldset(props: {
       data-settings-anchor={props.anchor}
     >
       <legend>
-        <span className="settings-legend-line">
+        <span
+          className={
+            props.description
+              ? "settings-legend-line settings-fold-hint"
+              : "settings-legend-line"
+          }
+        >
           <button
             type="button"
+            id={`${bodyId}-toggle`}
             className="settings-fieldset-toggle"
             aria-expanded={open}
             aria-controls={bodyId}
@@ -1085,10 +1134,13 @@ export function CollapsibleFieldset(props: {
             onClick={() => setOpen((o) => !o)}
           >
             <Chevron open={open} />
-            <span>{props.legend}</span>
+            {!props.description ? <span>{props.legend}</span> : null}
           </button>
           {props.description ? (
-            <FieldHint text={props.description} label={props.legend} />
+            <>
+              <label htmlFor={`${bodyId}-toggle`}>{props.legend}</label>
+              <FieldHint text={props.description} label={props.legend} />
+            </>
           ) : null}
         </span>
       </legend>
@@ -1274,7 +1326,7 @@ export function SchemaForm(props: {
       fieldOverride={fieldOverride}
       i18nDomain={i18nDomain}
       rowPlan={rowPlan}
-      onChange={(nv) => onChange({ ...value, [k]: nv })}
+      onChange={(nv) => onChange(withFieldValue(value, k, sub, nv))}
     />
   );
   const renderGroup = (g: SchemaFormGroup, fields: [string, JsonSchema][]) => {

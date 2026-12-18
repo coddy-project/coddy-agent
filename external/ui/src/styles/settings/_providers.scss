@@ -269,6 +269,32 @@
   color: mix-text(88%);
 }
 
+.provider-models-capabilities {
+  display: inline-flex;
+  flex: none;
+  gap: 2px;
+  color: var(--muted);
+}
+
+.provider-models-capability {
+  display: inline-grid;
+  place-items: center;
+  width: 18px;
+  height: 22px;
+  border-radius: 4px;
+  cursor: help;
+
+  &:hover,
+  &:focus-visible {
+    color: var(--text);
+    background: mix-text(8%);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--accent);
+  }
+}
+
 .provider-models-item-ctx {
   flex: 0 0 auto;
   font-size: 11px;

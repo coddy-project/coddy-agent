@@ -115,7 +115,7 @@ function heldStream() {
 }
 
 const ACTIVE_WORKSPACE = "/projects/active";
-const DEFAULT_WORKSPACE = "/projects/default";
+const DEFAULT_WORKSPACE = "/home/user";
 const MAIN_CHECKOUT = "/projects/main";
 /** The branch the folder is on right now, as git would say; a test switches it. */
 let headBranch = "main";
@@ -155,7 +155,10 @@ const fetchMock = vi.fn(
         messages: [{ role: "user", content: "hello" }],
       });
     }
-    if (path === "/coddy/workspace/context") {
+    if (
+      path === "/coddy/workspace/context" ||
+      path === "/coddy/workspace/context?home=true"
+    ) {
       const sid = new Headers(init?.headers).get("X-Coddy-Session-ID");
       if (sid === "sess_wt") {
         return json({
@@ -168,7 +171,11 @@ const fetchMock = vi.fn(
         });
       }
       const selected =
-        sid === "sess_active" ? ACTIVE_WORKSPACE : DEFAULT_WORKSPACE;
+        sid === "sess_active"
+          ? ACTIVE_WORKSPACE
+          : path.endsWith("?home=true")
+            ? DEFAULT_WORKSPACE
+            : "/server/cwd";
       return json({
         path: selected,
         name: selected.split("/").at(-1),
@@ -307,7 +314,7 @@ test("a draft tells the desktop shell which folder it picked", async () => {
   const posted = vi.spyOn(window, "postMessage").mockImplementation(() => {});
   mountApp();
   await waitFor(() =>
-    expect(state().textContent).toBe("home:/projects/default"),
+    expect(state().textContent).toBe(`home:${DEFAULT_WORKSPACE}`),
   );
   fireEvent.click(screen.getByTestId("pick-folder"));
   await waitFor(() =>
@@ -344,7 +351,58 @@ test("a new chat starts in the folder last picked in this browser, not the chat'
   ).toBe(false);
 });
 
-test("with no folder picked in this browser a new chat starts in the server's default", async () => {
+test("a new chat restores the main checkout instead of a remembered worktree", async () => {
+  history.replaceState(null, "", "/#/s/sess_wt");
+  writeLastWorkspaceDir(LINKED_WORKTREE);
+  headBranch = "master";
+  mountApp();
+  await waitFor(() =>
+    expect(state().textContent).toBe(`sess_wt:${LINKED_WORKTREE}`),
+  );
+  fireEvent.click(screen.getByTestId("new-chat"));
+  await waitFor(() =>
+    expect(state().textContent).toBe(`home:${MAIN_CHECKOUT}`),
+  );
+  expect(state().getAttribute("data-branch")).toBe("master");
+  expect(readLastWorkspaceDir()).toBe(MAIN_CHECKOUT);
+  fireEvent.click(screen.getByTestId("refresh-branches"));
+  await waitFor(() => expect(fetchCalls()).toHaveLength(1));
+  expect(String(fetchCalls()[0]![0])).toContain(
+    encodeURIComponent(MAIN_CHECKOUT),
+  );
+  delete document.body.dataset.refresh;
+});
+
+test("a desktop worktree handoff opens its project without replacing another pick", async () => {
+  writeLastWorkspaceDir(PICKED);
+  history.replaceState(
+    null,
+    "",
+    `/?desktop_workspace=${encodeURIComponent(LINKED_WORKTREE)}#/`,
+  );
+  mountApp();
+  await waitFor(() =>
+    expect(state().textContent).toBe(`home:${MAIN_CHECKOUT}`),
+  );
+  expect(state().getAttribute("data-branch")).toBe("main");
+  expect(readLastWorkspaceDir()).toBe(PICKED);
+});
+
+test("the previous worktree is not shown while the home folder loads", async () => {
+  history.replaceState(null, "", "/#/s/sess_wt");
+  writeLastWorkspaceDir(MAIN_CHECKOUT);
+  mountApp();
+  await waitFor(() =>
+    expect(state().textContent).toBe(`sess_wt:${LINKED_WORKTREE}`),
+  );
+  fireEvent.click(screen.getByTestId("new-chat"));
+  expect(state().textContent).not.toContain(LINKED_WORKTREE);
+  await waitFor(() =>
+    expect(state().textContent).toBe(`home:${MAIN_CHECKOUT}`),
+  );
+});
+
+test("with no folder picked in this browser a new chat starts in the user home directory", async () => {
   history.replaceState(null, "", "/#/s/sess_wt");
   mountApp();
   await waitFor(() =>
@@ -415,8 +473,8 @@ test("the folder picked and the worktree checkbox are remembered in this browser
 });
 
 // A folder picked once and gone since: the start screen falls back to the
-// server's default and forgets it.
-test("a remembered folder that is gone falls back to the server's default", async () => {
+// user's home and forgets the missing pick.
+test("a remembered folder that is gone falls back to the user home directory", async () => {
   writeLastWorkspaceDir("/projects/gone");
   history.replaceState(null, "", "/");
   mountApp();

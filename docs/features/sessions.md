@@ -14,6 +14,7 @@ A session spawned by another one is stored inside it, at `<parent>/subagents/<ch
 |---|---|
 | `session.json` | id, `cwd`, `mode`, the session's model and reasoning overrides, the session's permission mode, the title (derived, or pinned by the user), the `tags` it is filed under, whether it is `pinned` (with `pinnedAt` and `pinnedRank`) and whether it is `archived` (with `archivedAt`), `updatedAt`, the context handed over by `SessionStart` hooks, the run metadata of a scheduler or subagent bundle, and the activity counters behind the unread dot |
 | `messages.json` | the transcript the model sees: `user`, `assistant` and `tool` rows, compaction summaries included; hooks receive its path as `transcript_path` |
+| `search.txt` | a local search cache with a version line, a checksum and lower-case text from saved user and assistant messages. Protect this file like `messages.json` |
 | `assets/` | files uploaded through the composer and copies of files returned by tools, saved read-only, with PNG previews where available under `thumbnails/` |
 | `todos/active.md` | the current todo checklist; `todos/archive/` keeps replaced and archived lists |
 | `plans/<slug>.plan.md` | design plans written in plan mode |
@@ -32,9 +33,19 @@ The mode (`agent`, `plan` or `ask`), the model and the reasoning level are sessi
 
 ## Tags and the archive
 
-A history that has grown for months is narrowed rather than scrolled, and two fields on the bundle carry that.
+In **History**, enter a few words separated by spaces. For example, `postgres rollback` finds a chat titled "PostgreSQL" if a later reply mentions `rollback`. Word order and case do not matter. The search makes no model call and skips the archive by default.
+
+When the HTTP server starts, it prepares `search.txt` for existing chats in the background, working through the regular list before the archive. A search that reaches a chat before the cache is ready reads `messages.json` directly. The first search over a large archive can take several seconds.
+
+When the server finds the first chat that needs indexing, it logs `indexing sessions in the background` once at `INFO` level. It checks up-to-date files without pausing and leaves at least 100 ms between cache rebuilds.
+
+Coddy updates the cache when it saves a changed conversation. It leaves out tool results, attachment bodies, reasoning, system messages, automatic notices and compaction summaries. You can delete `search.txt` without losing messages. If the file is missing, stale or damaged, Coddy rebuilds it from the transcript. Search still works if Coddy cannot write the cache.
+
+In the web UI, the agent can call `session_search` with a `query`. The same matching rules apply, but the tool searches only other local chats in the current workspace. It skips the archive, gateway chats, scheduler and `coddy -p` runs, and subagent sessions. The agent gets up to 20 matches without message text. To find sessions with a turn or background task in progress, pass `active_only: true`. You can omit `query` in that case.
 
 **Tags** are a short flat vocabulary a session is filed under: lower case, inner whitespace as a hyphen, duplicates dropped, at most eight of at most thirty-two characters each. Nobody has to invent them. The call that names a new chat, `POST /coddy/describe`, asks the model for the phrase *and* one to three topic labels in the same answer, and the `PATCH` that pins the title carries them along - so filing costs no extra request, and a model that ignores the instruction simply names the chat as before. Every first message goes to the model, however short: `git status` is a usable title and no filing at all, and skipping the call for it left the shortest conversations as the only unlabelled ones. They are editable afterwards: `PATCH /coddy/sessions/{id}` with `tags` replaces the set wholesale, an empty array clears it, and omitting the field leaves it alone. The listing filters on them (`GET /coddy/sessions?tags=backend,ui` keeps a session carrying **any** of them), search matches them beside the title and the workspace, and History groups by them.
+
+The interactive console also asks for a title and tags in one background request when you start a conversation. With `--remote`, the server makes that request. Open the same session in Desktop or the web UI to see its tags in History. Resuming a conversation does not rename it, and `-p` runs skip this request.
 
 **A conversation nobody wrote in is not listed.** A session is opened before its first prompt - a console starts with one, an editor opens a thread, a web chat applies the folder it picked - and one left without a prompt holds nothing to come back to. History, `GET /coddy/sessions`, `coddy sessions list`, `coddy -c`, the console's picker, ACP `session/list` and the `@session:` completion leave out a session that holds no message, unless it is pinned; History keeps a new chat whose first turn is still preparing, so the chat is in the list from its first send. A print run that failed before its prompt is still listed wherever print runs are asked for, since a script may need to look at it. Deleting the whole history or the archive removes such a bundle all the same. The console goes further and writes a session only with its first prompt ([Console](../surfaces/console.md)).
 
@@ -103,7 +114,11 @@ A sent edit can be taken back. The rewind keeps the tail it cut in the bundle (`
 
 ## The todo checklist
 
-The `coddy_todo_*` tools (`plan_read`, `plan_replace`, `plan_archive`, `item_add`, `item_update`, `item_remove`, `item_move`, with the statuses `pending`, `in_progress`, `completed`, `failed` and `cancelled`) keep the session's checklist. Every change is mirrored to `todos/active.md` and published to the client as a `plan` update, and while the list is non-empty the system prompt carries a `### Current todo checklist` block that is refreshed before every model call of the turn, so an item ticked mid-turn is visible at once. With an empty list there is no such block, and instead of an empty result `coddy_todo_plan_read` answers with a note that no plan is active, naming `coddy_todo_plan_replace`. Some models that get nothing back repeat the same call until the [loop guard](../operate/security.md#loop-guards-and-caps) stops the turn. `item_update`, `item_remove` and `item_move` answer an empty list with a `plan is empty` error. Ask mode offers no todo tools.
+The `coddy_todo_*` tools (`plan_read`, `plan_replace`, `plan_archive`, `item_add`, `item_update`, `item_remove`, `item_move`) manage the session's checklist. Each item has one of five statuses: `pending`, `in_progress`, `completed`, `failed` or `cancelled`. Coddy saves each change to `todos/active.md` and sends it to the client as a `plan` update.
+
+In Agent mode with the built-in prompt, Coddy includes the current state of a non-empty checklist in the context of each model call, separately from the system prompt. If the selected toolset excludes `coddy_todo_plan_read`, Coddy omits this state. The system prompt explains how to manage the checklist only when the model has all seven tools. With just `coddy_todo_plan_read`, the model gets the checklist state without editing instructions.
+
+When the list is empty, `coddy_todo_plan_read` reports that no plan is active and names `coddy_todo_plan_replace`. Some models that get nothing back repeat the same call until the [loop guard](../operate/security.md#loop-guards-and-caps) stops the turn. `item_update`, `item_remove` and `item_move` answer an empty list with a `plan is empty` error. Ask mode offers no todo tools.
 
 Two rules govern replacement. `coddy_todo_plan_replace` is refused while any item is not `completed` - finish the rows or archive first - and when every row is completed the previous `active.md` moves to `todos/archive/todo-<nanos>.md` before the new list is written. `coddy_todo_plan_archive` marks the open rows completed, writes `todos/archive/plan_<unix_seconds>.md` and clears the active list. Over HTTP the same list is `GET` and `PUT /coddy/sessions/{id}/plan`, and `POST /coddy/sessions/{id}/plan/archive`. Every read of the transcript, `GET /coddy/sessions/{id}/messages`, carries the list as `todoPlan`, and the web UI shows it under the newest message ([Web UI](../surfaces/web-ui.md#todo-checklist-under-the-transcript)).
 

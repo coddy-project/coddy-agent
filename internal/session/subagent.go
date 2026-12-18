@@ -14,6 +14,7 @@ import (
 	"github.com/EvilFreelancer/coddy-agent/internal/acp"
 	"github.com/EvilFreelancer/coddy-agent/internal/bgtask"
 	"github.com/EvilFreelancer/coddy-agent/internal/config"
+	"github.com/EvilFreelancer/coddy-agent/internal/mcp"
 	"github.com/EvilFreelancer/coddy-agent/internal/platform"
 	"github.com/EvilFreelancer/coddy-agent/internal/skills"
 )
@@ -87,6 +88,38 @@ const maxTreeRescans = 1024
 // skipped like a failed one.
 const subagentMCPDialTimeout = mcpReloadTimeout
 
+func (m *Manager) connectProjectSubagentMCP(ctx context.Context, state *State, names []string) {
+	servers := make(map[string]bool)
+	for _, name := range names {
+		server, tool, ok := strings.Cut(name, "__")
+		if ok && server != "" && tool != "" {
+			servers[server] = true
+		}
+	}
+	cwd := state.GetCWD()
+	targets, held := m.configuredTargets(m.activeCfg(), cwd)
+	selected := make([]mcpDialTarget, 0, len(targets))
+	for _, target := range targets {
+		if target.Server.Origin == mcp.OriginProject && servers[target.Server.Config.Name] {
+			selected = append(selected, target)
+		}
+	}
+	for _, h := range held {
+		if h.Server.Origin == mcp.OriginProject && servers[h.Server.Config.Name] {
+			m.logHeld(cwd, h)
+		}
+	}
+	for _, result := range m.dialConcurrently(ctx, selected, nil) {
+		if !result.CutShort {
+			m.logDial(result)
+		}
+		if result.Err == nil && result.Client != nil {
+			state.addConfiguredMCPClient(result.Client)
+		}
+	}
+	m.installMCPFilter(state)
+}
+
 // SubagentSpec describes the child session the runtime asks the manager to
 // create. Every decision (narrowed mode and permission mode, model, tool set,
 // role) is made by the runtime before this call; the manager only builds and
@@ -98,6 +131,8 @@ type SubagentSpec struct {
 	ParentSessionID string
 	// Name is the subagent definition name.
 	Name string
+	// Builtin marks a built-in definition; it is not persisted.
+	Builtin bool
 	// TaskID is the pool task representing this run, assigned before creation.
 	TaskID string
 	// CWD is the working directory, normally the parent's.
@@ -129,8 +164,11 @@ type SubagentSpec struct {
 	MaxTurns int
 	// ConnectMCP dials configured MCP servers (through the trust gate) and the
 	// client-supplied declarations below. Off when the child's tool set cannot
-	// contain MCP tools, so a read-only explorer never starts a process.
+	// contain MCP tools, avoiding unnecessary MCP server processes.
 	ConnectMCP bool
+	// ProjectMCPTools limits a cross-project child to explicitly named tools
+	// from project-local declarations. A non-nil slice disables ACP redials.
+	ProjectMCPTools []string
 	// ClientMCPServers are the parent's ACP client-supplied declarations to
 	// redial; they exist nowhere in the configuration.
 	ClientMCPServers []config.MCPServerConfig
@@ -274,12 +312,14 @@ func (m *Manager) CreateSubagentSession(ctx context.Context, spec SubagentSpec) 
 	// child, never an ordinary session that turns into one later.
 	state.SetSubagentMeta(SubagentMeta{
 		Name:            name,
+		Builtin:         spec.Builtin,
 		ParentSessionID: parentID,
 		TaskID:          strings.TrimSpace(spec.TaskID),
 		Depth:           spec.Depth,
 		MaxTurns:        spec.MaxTurns,
 		Role:            spec.Role,
 		Tools:           spec.Tools,
+		ProjectMCPTools: spec.ProjectMCPTools,
 		Spawns:          spec.Spawns,
 		Kind:            strings.TrimSpace(spec.Kind),
 		PromptTemplate:  spec.PromptTemplate,
@@ -435,8 +475,12 @@ func (m *Manager) CreateSubagentSession(ctx context.Context, spec SubagentSpec) 
 
 	if spec.ConnectMCP {
 		dialCtx, cancel := context.WithTimeout(ctx, subagentMCPDialTimeout)
-		m.connectConfiguredMCPServers(dialCtx, state)
-		m.connectSessionMCPServers(dialCtx, state, spec.ClientMCPServers)
+		if spec.ProjectMCPTools != nil {
+			m.connectProjectSubagentMCP(dialCtx, state, spec.ProjectMCPTools)
+		} else {
+			m.connectConfiguredMCPServers(dialCtx, state)
+			m.connectSessionMCPServers(dialCtx, state, spec.ClientMCPServers)
+		}
 		cancel()
 	}
 	if err := ctx.Err(); err != nil {

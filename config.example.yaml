@@ -14,6 +14,35 @@
 #
 # Supported syntax: KEY=value, export KEY=value, "quoted values", # comments.
 
+# Optional operator-approved extension packages, installed on startup.
+# Paths are resolved relative to this config file. Existing different digests
+# are never replaced automatically.
+# extensions:
+#   packages:
+#     - path: ./extensions/max.zip
+#     - path: ./extensions/yandex.zip
+#     - path: ./extensions/viber.zip
+#       enabled: false
+#
+# Host-side messenger access policies. Ordinary chats keep allow by default.
+# Group administrators get full tools; other admitted participants are read-only
+# inside the group workspace. Configuration-changing commands need an admin id.
+#   channels:
+#     max/prod:
+#       admins: ["19527334"]
+#       default_access: allow        # allow | deny | admins
+#       require_workspace: true      # refuse groups without an effective workspace
+#       chats:
+#         "-82335173335206":
+#           access: admins           # only admins and the users below may prompt
+#           users: ["19527335"]      # optional additional allowlist; read-only tools
+#           workspace: /srv/coddy/group
+#           presentation:       # optional per-chat output controls; omitted fields keep current behavior
+#             steps: false       # tool cards and command/path details
+#             narrative: false   # intermediate assistant text
+#             cards: false       # structured-question cards in this group; admin permission cards still work
+#             reasoning: false   # reasoning output
+
 # api_key must be the provider secret string (often starts with sk-...), a "${ENV}" reference, or empty to use NAME_API_KEY at runtime; never a web page URL.
 providers:
   # OpenAI/Anthropic-compatible rows: user_agent: coddy identifies this app.
@@ -119,6 +148,17 @@ providers:
   #   type: opencode
   #   # api_base: "https://opencode.ai/inference/v1"  # Console instead of Go
   #   api_key: "${OPENCODE_API_KEY}"
+  #   # usage_limits_panel: false   # stop reading the Go subscription limits
+
+  # xAI Grok subscription through the Grok CLI login (`grok`). Empty api_base
+  # is https://cli-chat-proxy.grok.com/v1. An api_key is sent as-is and the
+  # CLI auth file is not opened. Without a key, Coddy uses the CLI login only
+  # on the default endpoint and only for the sole Grok row or the row named
+  # grok when several Grok rows are configured.
+  # See https://coddy.dev/docs/features/grok.
+  # - name: grok
+  #   type: grok
+  #   # api_key: "${GROK_API_KEY}"
 
   # A local agent that speaks the Agent Client Protocol on stdio, served as a
   # model: it runs its own tools in the session's workspace and asks you
@@ -133,6 +173,17 @@ providers:
   #     # auth_method: api-key            # codex-acp with OPENAI_API_KEY in env
   #     # env: {OPENAI_API_KEY: "${OPENAI_API_KEY}"}
   #     # process: per_session            # zcode-acp-server: one prompt at a time per process
+
+  # Pi keeps the Google AI Ultra login. Coddy only speaks ACP to pi-acp.
+  # Leave modes unset. permissions: ask applies only when Pi sends a
+  # permission request to Coddy. See the Pi section of
+  # https://coddy.dev/docs/features/acp-provider.
+  # - name: pi
+  #   type: acp
+  #   acp:
+  #     command: pi-acp
+  #     # env: {PI_ACP_PI_COMMAND: pi}
+  #     permissions: ask
 
   # Cursor CLI (agent login first). Defaults to agent acp and Cursor modes;
   # an optional acp block can override its command and execution settings.
@@ -164,6 +215,12 @@ models:
   #   # allow_reasoning_off: true     # optional: add Off only after verifying this deployment honours Coddy's disable-reasoning request
 
   # - model: "claude/default"          # an acp row: the agent's own model
+  # - model: grok/grok-4.7
+  #   max_context_tokens: 256000
+
+  # pi/default uses the model Pi starts with. To select another model, use
+  # pi/<id> with an id advertised by pi-acp.
+  # - model: pi/default
 
   # - model: "devin/claude-sonnet-5"  # one entry per Devin family; each level is a variant
   #   reasoning_levels: [low, medium, high, xhigh, max]
@@ -177,11 +234,18 @@ models:
   # - model: "openai/gpt-5.6-terra"
   #   responses:
   #     use_api: true
-  #     # These overrides are independent and never switch the API. Omit either
-  #     # for the verified default (off for unlisted deployments). Set true only
-  #     # if the endpoint and model support that capability; false disables it.
+  #     # Omit either key to inherit its default. Both default to off for type: openai.
+  #     # Only the official Codex backend uses GPT generation defaults. Set true
+  #     # only if the endpoint and model support the capability; false disables it.
   #     # dynamic_instructions: true
   #     # lossless_replay: true
+
+  # Override decisions capability only when automatic detection is not enough.
+  # - model: "local/classifier"      # type: openai with an explicit api_base
+  #   decisions:
+  #     enable: true                 # set false to opt out
+  #     api: systemone               # systemone, decisions, or empty for auto
+  #     only: true                   # keep this model out of chat and utility roles
 
   # NeuralDeep examples (reasoning levels auto-detect to low, medium, high).
   # - model: "neuraldeep/qwen3.8-27b"
@@ -287,6 +351,14 @@ sessions:
   # Leave empty to use default $CODDY_HOME/sessions.
   dir: ""
 
+# Session dashboard of the web UI: every session in the column it belongs to
+# (waiting on you, working, failed, finished).
+# dashboard:
+#   enable: true            # show the Dashboard screen (default true)
+#   idle_window_hours: 24   # how long a finished session stays in the done column
+#   show_provider_limits: true  # show provider limits (default true)
+#   refresh_interval_seconds: 10 # 0 selects 10 seconds; otherwise 5 to 3600
+
 # Context compaction: summarize older history so long sessions keep fitting the
 # model context window. Manual /compact command plus automatic trigger.
 # compaction:
@@ -294,7 +366,7 @@ sessions:
 #   auto_enable: true        # automatic compaction: the threshold trigger, the fold of a long turn's
 #                            # earlier steps behind its prompt, and one compaction and retry after a
 #                            # request the provider refused as too large; false keeps manual /compact
-#   threshold_percent: 80    # auto-compact at this percent of the model's context window (1..100)
+#   threshold_percent: 95    # auto-compact at this percent of the model's context window (1..100)
 #   keep_recent_turns: 2     # last N user turns stay verbatim; 0 summarizes everything
 #   instructions: ""         # standing summary instructions, at most 1024 Unicode codepoints including whitespace
 #   model: ""                # optional models[].model for the summarizer; empty = session model
@@ -721,24 +793,20 @@ tools:
 
 # Command safety decisions: before the permission gate decides on a shell command
 # (run_command, or the remote command of ssh_run_command) you did not allow
-# explicitly, ask the NeuralDeep decisions API whether it is safe. A safe command
+# explicitly, ask the selected decisions model whether it is safe. A safe command
 # runs without a prompt; an unsafe one is asked about in every mode, bypass
 # included, the verdict in the prompt, and rejected where nobody can answer - the
 # rejection comes back as the result of the call, so the session records it. The
 # command allowlist, a session grant of exactly that command, a hook's allow and
 # commands you approved in a prompt are not checked.
-# When the endpoint gives no verdict (no credential, a refusal from the hub, a
-# network error, a command longer than the model reads - 512 tokens on
-# frida-decisions) the command counts as unsafe. Needs a NeuralDeep credential on
-# the first provider row of type neuraldeep: its api_key or api_key_command, its
-# NAME_API_KEY variable (NEURALDEEP_API_KEY for a row named neuraldeep or without a
-# row), or its stored hub sign-in. Every checked command draws on the decisions
-# quota - 1 unit on frida-decisions, 4 on clef-flash - and adds ~20 ms
-# (frida-decisions) or ~150 ms (clef-flash).
+# If the endpoint gives no verdict, the command still needs approval.
+# A qualified model uses its configured provider (neuraldeep, opencode, or openai).
+# Set api_base on a local or compatible openai provider. Choose a configured
+# model before enabling the check. There is no default model.
 # See docs/features/decisions.md.
 # decisions:
 #   enable: false
-#   model: frida-decisions  # frida-decisions (512 tokens of command text, ~20 ms) or clef-flash (8192 tokens, ~150 ms)
+#   model: ""              # when enabled, set e.g. local/classifier
 #   threshold: 0.5          # unsafe once p(unsafe) reaches this; 0 = default 0.5, lower is stricter, higher is looser
 
 # Messenger gateways (external/gateway/; build with: go build -tags gateway, or

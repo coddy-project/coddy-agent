@@ -29,8 +29,8 @@ import (
 // error stays in the chain: surfaces read its status from it, and its words are
 // the last thing the message says. compacted says the turn was already compacted
 // for this request and the smaller one was refused as well.
-func (a *Agent) contextOverflowError(streamErr error, estimated int, compacted bool) error {
-	window, source := a.contextWindow()
+func (a *Agent) contextOverflowError(model string, streamErr error, estimated int, compacted bool) error {
+	window, source := a.contextWindowFor(model)
 	detail := llm.OverflowDetailOf(streamErr)
 	// The numbers side by side are what tells a window set too high from an
 	// estimate that fell short, so they are logged whatever the message shows.
@@ -118,8 +118,8 @@ func recoveryLimitTokens(window int, detail llm.OverflowDetail, estimateAtSend i
 // of the step as larger than its window, so the step can be asked again. The
 // limit the new request has to fit under is the one the refusal revealed
 // (recoveryLimitTokens), in Coddy's units.
-func (a *Agent) compactForOverflow(ctx context.Context, streamErr error, estimateAtSend int) (*CompactionResult, int, error) {
-	window, _ := a.contextWindow()
+func (a *Agent) compactForOverflow(ctx context.Context, model string, streamErr error, estimateAtSend int) (*CompactionResult, int, error) {
+	window, _ := a.contextWindowFor(model)
 	limit := recoveryLimitTokens(window, llm.OverflowDetailOf(streamErr), estimateAtSend)
 	res, err := a.CompactSession(ctx, CompactOptions{InTurn: true, Recovery: true, LimitTokens: limit})
 	return res, limit, err
@@ -128,9 +128,9 @@ func (a *Agent) compactForOverflow(ctx context.Context, streamErr error, estimat
 // recoverFromContextOverflow runs the compaction a refused request asks for and
 // says what came of it. It reports true when the history was folded and the
 // step can be asked again; the reason it did not is logged either way.
-func (a *Agent) recoverFromContextOverflow(ctx context.Context, streamErr error, estimateAtSend int) bool {
+func (a *Agent) recoverFromContextOverflow(ctx context.Context, model string, streamErr error, estimateAtSend int) bool {
 	detail := llm.OverflowDetailOf(streamErr)
-	res, limit, err := a.compactForOverflow(ctx, streamErr, estimateAtSend)
+	res, limit, err := a.compactForOverflow(ctx, model, streamErr, estimateAtSend)
 	if err != nil {
 		switch {
 		case errors.Is(err, ErrNothingToCompact):

@@ -180,6 +180,8 @@ func runCommand(args []string) error {
 		return runDesktop(args[1:])
 	case "sessions":
 		return runSessions(args[1:])
+	case "workspace":
+		return runWorkspace(args[1:])
 	case "skills":
 		return runSkills(args[1:])
 	case "plugin":
@@ -227,6 +229,7 @@ func printUsage(w io.Writer) {
         exits without starting anything; cli, acp and serve take the same flag)
   %[1]s cli [flags] (interactive console TUI)
   %[1]s acp [flags] (Agent Client Protocol)
+  %[1]s --workspace-group (use the saved group for new local console sessions; also cli and acp)
   %[1]s serve [flags] (run every subsystem enabled in config.yaml:
         the OpenAI-compatible HTTP API and web UI, the messenger gateway,
         the swarm relay, the cron scheduler)
@@ -256,6 +259,7 @@ func printUsage(w io.Writer) {
   %[1]s sessions update <id> [--title TEXT] [--tags TAGS] [--archived=true|false] [--sessions-dir DIR] [--format text|json]
   %[1]s sessions delete <id> [--yes] [--sessions-dir DIR] [--format text|json]
   %[1]s sessions export <id> [--format md|html|json|jsonl] [--out PATH] [--no-tools] [--no-thinking]
+  %[1]s workspace set --file FILE [--cwd DIR] [--home DIR] | show | forget
   %[1]s skills list
   %[1]s skills enable <name>
   %[1]s skills disable <name>
@@ -269,7 +273,7 @@ func printUsage(w io.Writer) {
   %[1]s plugin update [<name>] (install the newer versions of installed skills, or of one)
   %[1]s plugin remove <name>
   %[1]s plugin enable <name> | disable <name>
-  %[1]s mcp list | trust <name> | untrust <name> [--cwd DIR]
+  %[1]s mcp list | trust <name> | untrust <name> | oauth <name> [--cwd DIR]
   %[1]s providers list | login <name> [--type neuraldeep|opencode|codex|devin] [--browser] [--devin-cli] [--api-key KEY] [--no-config] [--api-base URL] | logout <name> [--home DIR]
   %[1]s rules list [--cwd DIR]
   %[1]s agents list [--cwd DIR]
@@ -302,6 +306,7 @@ func runACP(args []string) error {
 	persistedSession := fs.String("session-id", "", "if snapshots exist under this id, session/new restores them once (CLI UX); otherwise a new bundle uses this folder name")
 	remoteFlag := fs.String("remote", "", "serve ACP against a remote coddy serve server (configured remote name, host:port, or http(s) URL)")
 	remoteToken := fs.String("remote-token", "", "bearer token for --remote (default from CODDY_REMOTE_TOKEN)")
+	workspaceGroup := fs.Bool("workspace-group", false, "use the saved workspace group for new local sessions")
 	schedulerEnabled := fs.Bool("scheduler", false, "run the cron scheduler in this process; overrides scheduler.enable (build with -tags scheduler)")
 	skillsAutoDiscovery := fs.Bool(config.SkillsAutoDiscoveryFlagName, true, "model-driven skill auto-discovery (load_skill tool); pass =false to disable and override config")
 	projectTrust := fs.String(config.ProjectTrustFlagName, config.ProjectTrustAsk, config.ProjectTrustFlagUsage)
@@ -376,6 +381,9 @@ func runACP(args []string) error {
 		return err
 	}
 	if ropts != nil {
+		if *workspaceGroup {
+			return errors.New("--workspace-group requires a local ACP session, not --remote")
+		}
 		// Remote client mode: no local store, scheduler, or agent loop; every
 		// session call proxies to the remote coddy serve server.
 		ropts.Log = log
@@ -435,6 +443,7 @@ func runACP(args []string) error {
 		return loop.Run(ctx, prompt)
 	}
 	mgr = session.NewManager(cfg, ref, runner, log, paths.CWD, store)
+	mgr.UseSavedWorkspaceGroup(*workspaceGroup)
 	mgr.SetConfigAdjuster(applyProcessOverrides)
 	// A met goal is confirmed against the workspace by the goal verifier.
 	mgr.SetGoalVerifier(agent.NewGoalVerifier(mgr, log))

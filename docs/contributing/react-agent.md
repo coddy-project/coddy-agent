@@ -104,8 +104,9 @@ is never stored in the transcript. Where it goes depends on the adapter:
 | Request path | What Coddy sends |
 | --- | --- |
 | Legacy | One trailing `user` message with the clock, Git workspace, current checklist in agent mode, running background tasks, and any extra runtime data. |
-| Responses with dynamic instructions | Top-level `instructions` with host guidance, the clock and validated workspace facts. The checklist and running tasks are described by counts or IDs; use `coddy_todo_plan_read` or `background_list` for details. |
-| User data with dynamic instructions | A trailing `user` item only when there is data to send: unvalidated Git paths or refs, browser panel context, `FirstPrompt` hook output, or extension prompt context. It remains data at user-message authority. |
+| Responses with dynamic instructions | Top-level `instructions` with host guidance, the clock and validated workspace facts. Coddy sends the checklist count and the IDs of running or queued tasks. When the relevant tools are available, the model can read the details with `coddy_todo_plan_read` or `background_list` (`background_output` reads a task's output by ID). |
+| User data with dynamic instructions | A trailing `user` item only when there is data to send: unvalidated Git paths or refs, browser panel context, `FirstPrompt` hook output, extension prompt context, or checklist and task details that the model cannot read with a tool. This text carries only user-message authority. |
+| Responses with lossless replay and fixed instructions | Fixed standing instructions and a compact `user` item for current state. The first item contains all groups; later items contain only the groups that changed. |
 
 The clock is stamped with the system prompt and reused until it is rebuilt. Validated Git facts
 include the current directory, main checkout, default branch when known, and linked worktree status.
@@ -121,6 +122,19 @@ item, even though it leaves the preceding prefix unchanged, is part of the origi
 fingerprint. When it is absent from the replayed history, Coddy cannot reuse the response's opaque
 items and falls back to the canonical transcript. That is different from a provider cache miss;
 matching the fingerprint does not guarantee a cache hit on the provider.
+
+With fixed instructions, Coddy stores the new runtime item with the completed response in the private session bundle. If the prefix, assistant row and provider scope match, Coddy replays that item before the original response items. An omitted group is unchanged; an empty group clears its earlier state. Arbitrary temporary data is not kept in this history.
+
+With fixed instructions, Coddy checks the loaded, trusted hooks for tool calls and subagent
+starts before continuing a replay chain. A change to their effective configuration starts a new
+chain. For project hooks, Coddy also checks the workspace scripts covered by the trust receipt.
+For user hooks, the fingerprint covers the loaded declaration. Editing a user hook script without
+changing its declaration does not start a new chain.
+
+Coddy does not run hooks to compute the fingerprint or reuse their decisions. It checks each new
+tool call against the current execution rules. Coddy sends the full runtime block if it cannot
+identify the hook policy or if synchronous hooks could intercept every available tool that reads
+the required runtime data.
 
 A **rule a tool call activates** - a glob rule whose pattern matches a file the call reads or writes,
 the nested **`AGENTS.md`** and **`DESIGN.md`** of the folders it enters - is not in the block. It
@@ -474,7 +488,8 @@ messages: [
    calls including transport-layer retries), `transport_retries`, `call_reason`
    (one of `step`, `empty_reissue`, `empty_nudge`, `output_limit_nudge`,
    `first_token_retry`, `provider_recovery`, `loop_guard`, `quota_reset_wait`,
-   `stop_hook`, `queued_followup`, `context_overflow_recovery`), and
+   `stop_hook`, `queued_followup`, `context_compaction`, `responses_context_compaction`,
+   `context_overflow_recovery`), and
    `retries_remaining` (budget slots left after this call). Completion and usage
    records also carry `session` and a process-monotonic `call_id`. With the agent
    debug component enabled, `request_latency.go` emits correlated local, HTTP
@@ -519,7 +534,7 @@ Embedded **`plan.md`** keeps the default **registry** surface read-oriented (no 
 Representative builtins exposed to the LLM (registry allowlist):
 
 - `read`, `keep_result`, `glob`, `grep`, `print_tree`
-- `websearch`, `webfetch`
+- `websearch`, `webfetch`, `http_request` (`GET` and `HEAD` only, no body, file uploads or `output_file`)
 - `run_command` with `background_list`, `background_output`, `background_wait`, `background_stop`
 - `plan_write`, `plan_list`, `plan_read`
 
@@ -529,7 +544,7 @@ Plus MCP tools (**`serverName__toolName`**). The allowlist is also enforced at e
 
 ### Ask Mode
 
-Embedded **`ask.md`** describes a read-only assistant: it answers from the repository and the web and never mutates anything. The registry allowlist (**`internal/agent.ToolSetForMode("ask")`**) is **`read`**, **`keep_result`**, **`glob`**, **`grep`**, **`print_tree`**, **`websearch`**, **`webfetch`**, **`question`**, **`load_skill`**, **`coddy_docs_search`** and **`coddy_docs_read`**; there is no shell, no plan, todo or config tool, no **`spawn_agent`**, and **MCP** tools are never appended. As in plan mode the allowlist is also enforced at execution time, so a call replayed from history is refused with a read-only notice; ask refuses MCP tool names there, while plan lets them through to the MCP layer. A plan mention or **`runPlanSlug`** metadata never starts a plan run in ask mode. A subagent child never runs in ask mode unless its parent's turn was already in ask mode, which cannot spawn; a memory child spawned while the session is read-only is built recall-only, with the three read-only tools of its six (**`memory.ToolNames(true)`**, [memory.md](../features/memory.md)).
+Embedded **`ask.md`** directs the assistant to answer from the repository and web without making changes. The registry allowlist (**`internal/agent.ToolSetForMode("ask")`**) includes **`read`**, **`keep_result`**, **`glob`**, **`grep`**, **`print_tree`**, **`websearch`**, **`webfetch`**, **`http_request`**, **`question`**, **`load_skill`**, **`coddy_docs_search`**, **`coddy_docs_read`** and **`run_evals_tool`**. `http_request` follows the same method and argument limits as in Plan. There is no shell, plan, todo or config tool and no **`spawn_agent`**. Enabled tools of connected MCP servers are offered directly and to scripts; MCP writes are not technically prevented. The builtin allowlist is enforced at execution time, while MCP names pass to the MCP layer. A plan mention or **`runPlanSlug`** metadata never starts a plan run in ask mode. A subagent child never runs in ask mode unless its parent's turn was already in ask mode, which cannot spawn; a memory child spawned while the session is read-only is built recall-only, with the three read-only tools of its six (**`memory.ToolNames(true)`**, [memory.md](../features/memory.md)).
 
 ## Built-in Tools Specification
 
@@ -562,6 +577,7 @@ Plan entries are updated as the agent progresses:
 
 - LLM API error: draw from the `agent.llm_retry_max` shared per-step budget (default 3; explicit 0 disables); transport retries, first-token re-issues, no-answer recoveries, and the output-limit recovery share the same pool; the budget resets on tool progress and is not a per-turn lifetime cap on all LLM calls
 - LLM stream stalled (no bytes after the first ones for `llm_stream_idle_timeout_ms`): persist the partial answer, fail turn with the stall named; retried within the remaining shared budget only when nothing was delivered
+- When a valid Responses stream ends with `content_filter`, Coddy keeps any allowed answer text. Already announced tool calls that the filter prevents from running get status `failed` in the session. Coddy excludes them from the history it sends to the model.
 - Tool execution error: return error as observation, let LLM decide next step
 - Permission denied: return "permission denied" observation
 - Tool timeout: return "timeout" observation after configured timeout

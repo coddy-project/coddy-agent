@@ -35,6 +35,14 @@ func TestExtensionContributionsFeature(t *testing.T) {
 		sc.Step(`^the preview appears under the host call preview and the host options remain$`, func() error {
 			return runVitestScenario("src/ui/extensions/ExtensionPermissionPreview.test.tsx", "the preview appears under the host call preview and the host options remain")
 		})
+		sc.Step(`^an extension that subscribes to the dashboard toolbar$`, func() {})
+		sc.Step(`^the dashboard opens and closes$`, func() {})
+		sc.Step(`^the extension receives the toolbar and then null$`, func() error {
+			return runVitestScenario("src/ui/extensions/runtimeContributions.test.ts", "the widened extension API dashboard toolbar registrations follow the board lifetime")
+		})
+		sc.Step(`^it can rename the dashboard refresh interval by its schema key$`, func() error {
+			return runVitestScenario("src/ui/extensions/runtimeContributions.test.ts", "the widened extension API renameRow accepts schema paths that are not contribution IDs")
+		})
 		sc.Step(`^an extension panel and a menu action that opens it$`, func() {})
 		sc.Step(`^the user selects the menu action$`, func() {})
 		sc.Step(`^the panel opens with the extension content$`, func() error {
@@ -49,14 +57,6 @@ func TestExtensionContributionsFeature(t *testing.T) {
 		sc.Step(`^the History listing holds archived and active sessions$`, func() {})
 		sc.Step(`^the listing shows only the rows every extension filter passes$`, func() error {
 			return runVitestScenario("src/ui/extensions/ExtensionSessionFilters.test.ts", "session filters the listing shows only the rows every extension filter passes")
-		})
-		sc.Step(`^sessions of two projects$`, func() {})
-		sc.Step(`^the History listing opens in one of them$`, func() {})
-		sc.Step(`^it lists the sessions of that project$`, func() error {
-			if err := runVitestScenario("src/ui/sessions/projectFilter.test.ts", "the project filter a row of the project: the folder, under it, or the same repository"); err != nil {
-				return err
-			}
-			return runVitestScenario("src/ui/sessions/projectFilter.test.ts", "the project filter the filter narrows only in force and only with a folder")
 		})
 		sc.Step(`^an extension watching focus and unloading$`, func() {})
 		sc.Step(`^the window focus changes and unloading starts$`, func() {})

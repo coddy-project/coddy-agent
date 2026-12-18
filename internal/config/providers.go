@@ -31,6 +31,7 @@ var AllowedLLMProviderTypes = map[string]struct{}{
 	"codex":            {},
 	"devin":            {},
 	"kimi":             {},
+	"grok":             {},
 	"acp":              {},
 	CursorProviderType: {},
 }

@@ -1,6 +1,6 @@
 # ACP-агент как модель
 
-Провайдер `type: acp` запускает локальную программу, которая говорит по [Agent Client Protocol](https://agentclientprotocol.com) через stdio, - `claude-agent-acp`, `codex-acp`, `opencode acp`, `zcode-acp-server`, другой `coddy acp` - и подключает её как модель. Её выбирают в селекторе моделей, как любую другую, и каждый интерфейс показывает её ответ по мере поступления: консоль, веб-интерфейс, редакторы с ACP, Telegram-шлюз.
+Провайдер `type: acp` запускает локальную программу, которая говорит по [Agent Client Protocol](https://agentclientprotocol.com) через stdio, - `claude-agent-acp`, `codex-acp`, `opencode acp`, `zcode-acp-server`, `pi-acp`, другой `coddy acp` - и подключает её как модель. Её выбирают в селекторе моделей, как любую другую, и каждый интерфейс показывает её ответ по мере поступления: консоль, веб-интерфейс, редакторы с ACP, Telegram-шлюз.
 
 За такой моделью стоит целый агент. У него свой системный промпт, свои инструменты и своя песочница, если она у него есть, и запускает он их в рабочей папке сессии. Coddy передаёт ему диалог, показывает то, что агент сообщает, и спрашивает вас, когда агент просит разрешения. Инструменты, правила и скилы Coddy к нему не относятся. Агент никогда не вызывает инструмент Coddy, поэтому ход на такой модели - один запрос и один ответ.
 
@@ -28,7 +28,7 @@ Coddy сообщает каждому агенту о поддержке пар�
 | OpenCode | `opencode`, `[acp]` | собственные провайдеры OpenCode | `plan` |
 | ZCode | `zcode-acp-server` (с `process: per_session`) | собственный файл провайдеров ZCode | `plan` |
 | Coddy | `coddy`, `[acp]` | собственный `config.yaml` (задайте ему отдельный `CODDY_HOME` в `env`) | `plan` / `ask` |
-| Pi | `pi-acp` | собственный вход Google AI Ultra в Pi | оставьте `modes` пустыми |
+| Pi | `pi-acp` | собственный вход Google AI Ultra в Pi (`/login google-ai-ultra`) | нет; `modes` не задавайте |
 
 Другой Coddy в роли агента читает собственный `config.yaml` и предлагает модели, которые в нём перечислены. Скриншоты на этой странице сняты с такой строкой.
 
@@ -60,6 +60,26 @@ models:
 - `idle_timeout_ms` - сколько агент живёт после последнего вызова; 0 - шестьдесят минут.
 
 Ключ `proxy` строки провайдера передаётся агенту через окружение. `inherit` (по умолчанию) оставляет переменные прокси из окружения Coddy как есть, включая `ALL_PROXY`. `none` убирает их. URL прокси задаёт `HTTPS_PROXY` и `HTTP_PROXY`, записывает в `NO_PROXY` loopback-адреса и убирает `ALL_PROXY`, чтобы собственный локальный трафик агента шёл напрямую. Учитывает ли их агент, решает сам агент. `timeout_ms`, если он больше нуля, ограничивает время каждого промпта. `api_base`, `api_key` и `api_key_command` не читаются.
+
+## Pi
+
+Войдите в Google AI Ultra внутри Pi командой `/login google-ai-ultra`. Coddy подключается к Pi через `pi-acp`. Запросы модели не используют токен Google из Pi. Добавьте `pi-acp` в `PATH`. Если `pi` нет в `PATH`, задайте в `PI_ACP_PI_COMMAND` путь к программе `pi`.
+
+```yaml
+providers:
+  - name: pi
+    type: acp
+    acp:
+      command: pi-acp
+      # env: {PI_ACP_PI_COMMAND: pi}
+      permissions: ask
+models:
+  - model: pi/default
+```
+
+`pi/default` использует модель, с которой запускается Pi. Чтобы выбрать другую модель, укажите id, который предлагает Pi, как описано в разделе [Настройки и пробный запуск](#настройки-и-пробный-запуск).
+
+Pi запускает собственные инструменты. `permissions: ask` действует только на запросы разрешения, которые Pi отправляет в Coddy. Coddy не может перехватить действия, которые Pi выполняет без запроса. Опции сессии Pi задают уровни мышления, а не режимы только для чтения, поэтому не задавайте `modes`. Coddy отклоняет ходы в режимах "План" и "Чат", если для них не задан режим агента.
 
 ## Pi и Google AI Ultra
 
@@ -210,4 +230,44 @@ Cursor работает как локальный агент со своими �
 - `exited` со stderr агента - агент остановился. Следующий вызов запустит его снова; запустите команду вручную, чтобы увидеть причину;
 - `Session is not active` от ZCode - две сессии одновременно обратились к одному процессу ZCode; задайте `process: per_session`.
 
-<!-- docsgen:source sha256=c3e51b34506b28f1 -->
+<!-- docsgen:source sha256=54db151b1ae59302 -->
+
+<!-- docsgen:source sha256=5c42f01adb06e449 -->
+
+<!-- docsgen:source sha256=3d5885914fbcf5c9 -->
+
+<!-- docsgen:source sha256=e246b588984abccc -->
+
+<!-- docsgen:source sha256=252068308d67e2c5 -->
+
+<!-- docsgen:source sha256=4a16aed905497c78 -->
+
+<!-- docsgen:source sha256=614d9eb156afce2d -->
+
+<!-- docsgen:source sha256=d68dadc5251ac2a3 -->
+
+<!-- docsgen:source sha256=94e2eaf4a97d53d4 -->
+
+<!-- docsgen:source sha256=054711c057d093b4 -->
+
+<!-- docsgen:source sha256=c922a5a85628bc2e -->
+
+<!-- docsgen:source sha256=8b8a448e43adee13 -->
+
+<!-- docsgen:source sha256=61305299b87d2c4b -->
+
+<!-- docsgen:source sha256=b379380bb8ca90ac -->
+
+<!-- docsgen:source sha256=117c9cfedd5a4cf0 -->
+
+<!-- docsgen:source sha256=65ad2a0e5b2ea63c -->
+
+<!-- docsgen:source sha256=5c5bdc60dc3534eb -->
+
+<!-- docsgen:source sha256=ff2480005307d754 -->
+
+<!-- docsgen:source sha256=f88671a9e506355d -->
+
+<!-- docsgen:source sha256=40d5d9f9fa7c5ba5 -->
+
+<!-- docsgen:source sha256=ac81a27bf99e1750 -->

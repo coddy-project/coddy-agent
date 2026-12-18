@@ -32,9 +32,9 @@ func BuildACPConfigOptions(cfg *config.Config, state *State) []acp.ConfigOption 
 	}
 
 	out := []acp.ConfigOption{modeOpt}
-	if len(cfg.Models) > 0 {
-		opts := make([]acp.ConfigOptionValue, 0, len(cfg.Models))
-		for _, d := range cfg.Models {
+	if models := cfg.ChatModels(); len(models) > 0 {
+		opts := make([]acp.ConfigOptionValue, 0, len(models))
+		for _, d := range models {
 			name := d.Model
 			desc := ""
 			if p := cfg.FindProvider(d.ProviderName()); p != nil {

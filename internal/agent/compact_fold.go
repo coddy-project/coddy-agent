@@ -309,6 +309,9 @@ func (a *Agent) foldOnePass(
 		for attempt := 0; ; attempt++ {
 			req := compactionRequest(earlier, carry, chunk.body, instructions)
 			resp, callErr := cand.provider.Complete(ctx, req, nil)
+			if err := cand.merge.record(ctx, resp); err != nil {
+				return "", "", 0, err
+			}
 			if callErr == nil {
 				out := strings.TrimSpace(resp.Content)
 				if out == "" {

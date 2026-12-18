@@ -24,6 +24,8 @@ var planToolNames = []string{
 	"print_tree",
 	"websearch",
 	"webfetch",
+	"http_request",
+	"run_evals_tool",
 	"run_command",
 	// Background execution is available in plan mode for the same reason
 	// run_command is: a planner investigating a repo should not have to sit
@@ -67,9 +69,7 @@ var planToolNames = []string{
 	"git_branch_list",
 }
 
-// askToolNames is the fixed allowlist for ask mode: repository reads and web
-// research only. No shell, no plan tools, no config tools, and no MCP tools
-// (modePolicies offers none in this mode).
+// askToolNames limits built-ins. Connected MCP tools join them separately.
 var askToolNames = []string{
 	"read",
 	"keep_result",
@@ -78,6 +78,8 @@ var askToolNames = []string{
 	"print_tree",
 	"websearch",
 	"webfetch",
+	"http_request",
+	"run_evals_tool",
 	"question",
 	// Read-only: lets the assistant pull a catalogued skill's instructions when
 	// skills.auto_discovery is on (the tool is only registered when enabled).
@@ -117,6 +119,7 @@ var modePolicies = map[string]modePolicy{
 	},
 	"ask": {
 		tools:   askToolNames,
+		mcp:     true,
 		refusal: session.ToolResultAskModeFormat,
 	},
 }
@@ -135,7 +138,7 @@ func ToolSetForMode(mode string) ToolSet {
 }
 
 // modeOffersMCP reports whether the tools of the connected MCP servers are
-// offered in mode: in agent and plan mode, not in ask mode.
+// offered in mode. All three built-in modes offer them.
 func modeOffersMCP(mode string) bool {
 	p, ok := modePolicies[mode]
 	return !ok || p.mcp
@@ -186,11 +189,8 @@ func modeToolNames(mode string, names []string) []string {
 // provider can ignore the offered list, so ask and plan mode re-check their
 // allowlists here. The same check guards the permission-resume path.
 //
-// Ask offers no MCP tools, so MCP tool names (server__tool) are refused there.
-// Plan offers the tools of the connected MCP servers next to its allowlist, so
-// an MCP name passes the mode check and callMCPTool decides about it as in
-// agent mode: it rejects a server that is not connected and a tool the
-// per-tool switches disabled. Agent mode is unrestricted.
+// In each built-in mode, MCP names pass the mode check. The MCP layer
+// checks whether the server is connected and the tool enabled.
 func toolCallRefusedByMode(mode, name string) (string, bool) {
 	if modeAdmits(mode, name) {
 		return "", false

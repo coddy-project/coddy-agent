@@ -351,7 +351,7 @@ func TestFilterSnapshotListForSearchMatchesFirstUserNotTitle(t *testing.T) {
 	}
 }
 
-func TestFilterSnapshotListAssistantPrefixNoFirstUserSkippedForMessageMatch(t *testing.T) {
+func TestFilterSnapshotListMatchesAssistantWithoutUser(t *testing.T) {
 	root := t.TempDir()
 	fs := &FileStore{Root: root}
 
@@ -381,8 +381,8 @@ func TestFilterSnapshotListAssistantPrefixNoFirstUserSkippedForMessageMatch(t *t
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(filtered) != 0 {
-			t.Fatalf("q=%q expected no rows (no user message); got %+v", needle, filtered)
+		if len(filtered) != 1 || filtered[0].SessionID != id {
+			t.Fatalf("q=%q expected assistant match; got %+v", needle, filtered)
 		}
 	}
 	filteredGamma, err := fs.FilterSnapshotListForSearch(rows, "gamma")
@@ -394,7 +394,7 @@ func TestFilterSnapshotListAssistantPrefixNoFirstUserSkippedForMessageMatch(t *t
 	}
 }
 
-func TestFilterSnapshotFirstUserAfterSystemIgnoredForSecondUser(t *testing.T) {
+func TestFilterSnapshotMatchesFirstAndLaterUserMessages(t *testing.T) {
 	root := t.TempDir()
 	fs := &FileStore{Root: root}
 
@@ -423,8 +423,8 @@ func TestFilterSnapshotFirstUserAfterSystemIgnoredForSecondUser(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got) != 0 {
-		t.Fatalf("second user must not match, got %+v", got)
+	if len(got) != 1 || got[0].SessionID != id {
+		t.Fatalf("second user must match, got %+v", got)
 	}
 	got2, err := fs.FilterSnapshotListForSearch(rows, "hello")
 	if err != nil {

@@ -66,9 +66,10 @@ func TestChainMergeCount(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			k, ok := chainMergeCount(tc.msgs, window)
+			plan, ok := planChainMerge(tc.msgs, window)
+			k := len(plan.blocks)
 			if k != tc.wantK || ok != tc.ok {
-				t.Fatalf("chainMergeCount = %d, %v; want %d, %v", k, ok, tc.wantK, tc.ok)
+				t.Fatalf("planChainMerge = %d, %v; want %d, %v", k, ok, tc.wantK, tc.ok)
 			}
 		})
 	}

@@ -26,6 +26,7 @@ func LoadSkillTool() *tooling.Tool {
 			InputSchema: map[string]interface{}{
 				"type": "object",
 				"properties": map[string]interface{}{
+					"project": map[string]interface{}{"type": "string", "description": "Optional workspace project name. Omit for the primary project. Load its local skill without changing the parent model or reasoning."},
 					"name": map[string]interface{}{
 						"type":        "string",
 						"description": "Skill/command name from the catalog (with or without the leading slash).",
@@ -40,7 +41,8 @@ func LoadSkillTool() *tooling.Tool {
 }
 
 type loadSkillArgs struct {
-	Name string `json:"name"`
+	Name    string `json:"name"`
+	Project string `json:"project"`
 }
 
 func executeLoadSkill(ctx context.Context, argsJSON string, env *tooling.Env) (string, error) {
@@ -54,6 +56,17 @@ func executeLoadSkill(ctx context.Context, argsJSON string, env *tooling.Env) (s
 	}
 	if env == nil || env.LoadSkillBody == nil {
 		return "", fmt.Errorf("load_skill: skill auto-discovery is not available in this session")
+	}
+	if project := strings.TrimSpace(args.Project); project != "" && project != "main" {
+		if env.LoadProjectSkill == nil {
+			return "", fmt.Errorf("load_skill: project skills are unavailable")
+		}
+		body, err := env.LoadProjectSkill(project, name)
+		if err != nil {
+			return "", err
+		}
+		statistics.RecordSkill(ctx, name)
+		return body, nil
 	}
 	body, available, found := env.LoadSkillBody(name)
 	if !found {

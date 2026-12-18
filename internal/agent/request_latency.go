@@ -10,6 +10,7 @@ import (
 )
 
 var requestCallSequence atomic.Uint64
+var reactRunSequence atomic.Uint64
 
 // requestLatency belongs to one loop request, including transport retries. It
 // retains fixed-size clocks only, plus the HTTP collector's bounded records.
@@ -114,6 +115,9 @@ func (d *requestLatency) finish(ctx context.Context) {
 	snapshot := llm.HTTPTraceSnapshot{}
 	if d.http != nil {
 		snapshot = d.http.Snapshot()
+	}
+	if snapshot.FirstResponsesEventMS != nil {
+		attrs = append(attrs, "first_responses_event_ms", *snapshot.FirstResponsesEventMS)
 	}
 	attrs = append(attrs, "http_requests", snapshot.TotalRequests, "http_requests_dropped", snapshot.DroppedRequests)
 	d.log.DebugContext(ctx, "llm request latency", attrs...)

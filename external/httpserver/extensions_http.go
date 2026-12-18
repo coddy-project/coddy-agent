@@ -103,7 +103,7 @@ func (s *Server) registerExtensionRoutes() {
 		r.Body = http.MaxBytesReader(w, r.Body, extensions.MaxArchive)
 		data, err := io.ReadAll(r.Body)
 		if err != nil {
-			http.Error(w, errorJSON("ZIP exceeds 8 MiB or cannot be read"), http.StatusRequestEntityTooLarge)
+			http.Error(w, errorJSON("ZIP exceeds 32 MiB or cannot be read"), http.StatusRequestEntityTooLarge)
 			return
 		}
 		row, err := store().Install(data)

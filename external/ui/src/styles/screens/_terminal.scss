@@ -143,11 +143,14 @@
   min-width: 0;
 }
 
+.terminal-title-row {
+  color: mix-text(72%);
+}
+
 .terminal-title-row strong {
   font-size: 12px;
   letter-spacing: 0.08em;
   text-transform: uppercase;
-  color: mix-text(72%);
 }
 
 .terminal-status {

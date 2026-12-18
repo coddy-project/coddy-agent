@@ -15,6 +15,7 @@ import {
 } from "../auth/authState";
 import {
   appNavHrefDocs,
+  appNavHrefDashboard,
   appNavHrefHistory,
   appNavHrefHome,
   appNavHrefScheduler,
@@ -186,6 +187,29 @@ function IconStatistics(props: { className?: string }) {
   );
 }
 
+/** Panels of a board: the dashboard. */
+function IconDashboard(props: { className?: string }) {
+  return (
+    <svg
+      className={props.className}
+      width="18"
+      height="18"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.75"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden
+    >
+      <rect x="3.5" y="4" width="7" height="7" rx="1.5" />
+      <rect x="13.5" y="4" width="7" height="7" rx="1.5" />
+      <rect x="3.5" y="14" width="7" height="6" rx="1.5" />
+      <rect x="13.5" y="14" width="7" height="6" rx="1.5" />
+    </svg>
+  );
+}
+
 function IconSettings(props: { className?: string }) {
   return (
     <svg
@@ -271,6 +295,9 @@ export function NavRail(props: {
   /** Statistics stands between the documentation and the settings. */
   onOpenStatistics?: () => void;
   statisticsOpen?: boolean;
+  /** The session dashboard; absent hides the entry (dashboard.enable off). */
+  onOpenDashboard?: () => void;
+  dashboardOpen?: boolean;
   onOpenHistory: () => void;
   historyOpen: boolean;
   /** Currently active sessions across History's normal eligible listing. */
@@ -357,8 +384,10 @@ export function NavRail(props: {
   if (showScheduler) present.push("scheduler");
   if (showSwarm) present.push("swarm");
   if (props.onOpenDocs) present.push("docs");
-  if (extensions && props.showHistory !== false) present.push("extensions");
+  if (showHistory && extensions?.entries.some((entry) => entry.enabled))
+    present.push("extensions");
   if (props.onOpenStatistics) present.push("statistics");
+  if (props.onOpenDashboard) present.push("dashboard");
   present.push("settings");
   present.push("environment");
   if (signedIn) present.push("signOut");
@@ -372,6 +401,7 @@ export function NavRail(props: {
       (id === "scheduler" && props.schedulerOpen) ||
       (id === "docs" && props.docsOpen === true) ||
       (id === "statistics" && props.statisticsOpen === true) ||
+      (id === "dashboard" && props.dashboardOpen === true) ||
       (id === "settings" && props.settingsOpen),
   );
 
@@ -668,10 +698,32 @@ export function NavRail(props: {
             </div>
           ) : null}
 
-          {inBar("extensions") ? (
-            <ExtensionMenu className={navBtnCls} wide={pillWide} />
-          ) : null}
           <ExtensionAnchor name="nav.rail" />
+          {inBar("dashboard") ? (
+            <div className="rail-tip-host">
+              <a
+                href={appNavHrefDashboard()}
+                className={`${navBtnCls} ${props.dashboardOpen ? "is-active" : ""}`}
+                aria-label={t("nav.dashboard")}
+                aria-pressed={props.dashboardOpen}
+                data-testid="nav-dashboard"
+                onClick={(ev) =>
+                  sameTabInAppNavClick(ev, props.onOpenDashboard ?? (() => {}))
+                }
+              >
+                <IconDashboard className="rail-svg rail-nav-hit-svg" />
+                {pillWide ? (
+                  <span className="rail-nav-label">{t("nav.dashboard")}</span>
+                ) : null}
+              </a>
+              {!pillWide && !props.dashboardOpen ? (
+                <span className="rail-tip" role="tooltip">
+                  {t("nav.dashboard")}
+                </span>
+              ) : null}
+            </div>
+          ) : null}
+
           {inBar("statistics") ? (
             <div className="rail-tip-host">
               <a
@@ -695,6 +747,10 @@ export function NavRail(props: {
                 </span>
               ) : null}
             </div>
+          ) : null}
+
+          {inBar("extensions") ? (
+            <ExtensionMenu className={navBtnCls} wide={pillWide} />
           ) : null}
 
           {inBar("settings") ? (
@@ -804,6 +860,27 @@ export function NavRail(props: {
                         >
                           <IconDocs className="rail-svg" />
                           <span>{t("nav.docs")}</span>
+                        </a>
+                      );
+                    }
+                    if (id === "dashboard") {
+                      return (
+                        <a
+                          key="dashboard"
+                          role="menuitem"
+                          href={appNavHrefDashboard()}
+                          className={`rail-more-item ${props.dashboardOpen ? "is-active" : ""}`}
+                          data-testid="nav-more-dashboard"
+                          onClick={(ev) => {
+                            setMoreOpen(false);
+                            sameTabInAppNavClick(
+                              ev,
+                              props.onOpenDashboard ?? (() => {}),
+                            );
+                          }}
+                        >
+                          <IconDashboard className="rail-svg" />
+                          <span>{t("nav.dashboard")}</span>
                         </a>
                       );
                     }

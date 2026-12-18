@@ -1,4 +1,5 @@
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -247,6 +248,17 @@ afterEach(() => {
 });
 
 describe("SwarmView", () => {
+  it("puts the Swarm help link next to its title", async () => {
+    render(<SwarmView />);
+    await drawn();
+    const heading = screen.getByRole("heading", { name: "Swarm" });
+    expect(heading.nextElementSibling).toHaveClass("panel-help");
+    expect(heading.nextElementSibling).toHaveAttribute(
+      "href",
+      "#/docs/operate/swarm#the-ui",
+    );
+  });
+
   it("starts as a tree and remembers the graph layout in this browser", async () => {
     const first = render(<SwarmView />);
     await drawn();
@@ -1150,7 +1162,14 @@ describe("SwarmView", () => {
     render(<SwarmView />);
     await drawn();
     expect(screen.queryByTestId("swarm-results")).not.toBeInTheDocument();
-    fireEvent.change(screen.getByTestId("swarm-search"), {
+    const search = screen.getByRole("searchbox", {
+      name: "Search titles, tags, workspace paths, any user or assistant message, node names, or node addresses",
+    });
+    expect(search).toHaveAttribute(
+      "placeholder",
+      "Search chats, messages, nodes",
+    );
+    fireEvent.change(search, {
       target: { value: "parser" },
     });
     await waitFor(() => {
@@ -1168,6 +1187,65 @@ describe("SwarmView", () => {
     // Each row names the node it lives on and the route that reaches it.
     expect(rows).toHaveTextContent("nas02");
     expect(rows).not.toHaveTextContent("train the model");
+  });
+
+  it("aborts obsolete searches independently of the map refresh", async () => {
+    const answer = stubFetch();
+    const pending = new Map<
+      string,
+      { signal: AbortSignal | null | undefined; reply: () => void }
+    >();
+    let mapSignal: AbortSignal | null | undefined;
+    let releaseMap: (() => void) | undefined;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        const path = new URL(url, "http://test");
+        if (path.pathname === "/swarm/topology" && !releaseMap) {
+          mapSignal = init?.signal;
+          return new Promise<Response>((resolve) => {
+            releaseMap = () => resolve(answer(url));
+          });
+        }
+        const query = path.searchParams.get("q");
+        if (query) {
+          return new Promise<Response>((resolve) => {
+            pending.set(query, {
+              signal: init?.signal,
+              reply: () => resolve(answer(url)),
+            });
+          });
+        }
+        return answer(url);
+      }),
+    );
+    const view = render(<SwarmView />);
+    const input = screen.getByTestId("swarm-search");
+    await waitFor(() => expect(releaseMap).toBeDefined());
+    fireEvent.change(input, { target: { value: "parser" } });
+    await waitFor(() => expect(pending.has("parser")).toBe(true));
+    fireEvent.change(input, { target: { value: "train" } });
+    expect(pending.get("parser")?.signal?.aborted).toBe(true);
+    expect(mapSignal?.aborted).toBe(false);
+
+    await waitFor(() => expect(pending.has("train")).toBe(true));
+    await act(async () => pending.get("train")?.reply());
+    expect(screen.getByTestId("swarm-results")).toHaveTextContent(
+      "train the model",
+    );
+    await act(async () => pending.get("parser")?.reply());
+    expect(screen.getByTestId("swarm-results")).not.toHaveTextContent(
+      "refactor the parser",
+    );
+    await act(async () => releaseMap?.());
+    await drawn();
+
+    fireEvent.change(input, { target: { value: "parser" } });
+    await waitFor(() =>
+      expect(pending.get("parser")?.signal?.aborted).toBe(false),
+    );
+    view.unmount();
+    expect(pending.get("parser")?.signal?.aborted).toBe(true);
   });
 
   it("names the route of a session several hops away", async () => {

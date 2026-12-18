@@ -1,6 +1,9 @@
 package session
 
-import "unicode/utf8"
+import (
+	"math"
+	"unicode/utf8"
+)
 
 // ContextBreakdown estimates token usage by prompt category.
 type ContextBreakdown struct {
@@ -12,12 +15,45 @@ type ContextBreakdown struct {
 	Subagents       int `json:"subagents"`
 	Conversation    int `json:"conversation"`
 	EstimatedTotal  int `json:"estimatedTotal"`
+	// ResponsesEstimate marks an in-process estimate from the provider's wire
+	// projector, rather than from canonical conversation rows.
+	ResponsesEstimate                 bool `json:"-"`
+	ResponsesConversation             int  `json:"-"`
+	CanonicalConversationAtProjection int  `json:"-"`
 	// ProviderInputTokens anchors the last provider-reported prompt size to the
 	// estimate taken immediately before that request. Later additions are
 	// estimated relative to that point, including across session reloads.
 	ProviderInputTokens    int    `json:"providerInputTokens,omitempty"`
 	ProviderEstimateTokens int    `json:"providerEstimateTokens,omitempty"`
 	ProviderModel          string `json:"providerModel,omitempty"`
+}
+
+// WindowUsage uses a measurement only for the same model and canonical input.
+// Append-only Responses requests already have a separate wire projection.
+func (b *ContextBreakdown) WindowUsage(model string) int {
+	if b.ResponsesEstimate || b.ProviderModel == "" || b.ProviderModel != model {
+		return b.EstimatedTotal
+	}
+	return ProjectedWindowUsage(b.EstimatedTotal, b.ProviderEstimateTokens, b.ProviderInputTokens)
+}
+
+// ProjectedWindowUsage pairs a route's input count with its estimate at send.
+// Allow up to 10% on unseen growth, without turning a correction into a
+// higher estimate than before. A smaller estimate after eviction
+// does not prove how many tokens the provider will save.
+func ProjectedWindowUsage(estimate, atSend, input int) int {
+	if input <= 0 || atSend <= 0 {
+		return estimate
+	}
+	if estimate <= atSend {
+		return input
+	}
+	growth := estimate - atSend
+	margin := min(1+(growth-1)/10, max(0, atSend-input))
+	if input > math.MaxInt-growth-margin {
+		return math.MaxInt
+	}
+	return input + growth + margin
 }
 
 // EstimateTokens approximates tokens for existing bounded compaction requests.

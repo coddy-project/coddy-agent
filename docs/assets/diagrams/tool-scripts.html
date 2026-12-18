@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Tool scripts</title>
+    <link rel="stylesheet" href="diagram.css" />
+    <style>
+      .flow {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 22px 40px;
+      }
+      .stage {
+        min-width: 0;
+      }
+      .nested {
+        grid-area: 2 / 2;
+      }
+      .stage .box {
+        min-height: 82px;
+      }
+    </style>
+  </head>
+  <body style="--width: 1280px">
+    <h1>Tool scripts</h1>
+    <p class="lead">One model call runs a script. Tool results and MCP resources go to JavaScript; the returned JSON goes to the model.</p>
+
+    <div class="cols flow">
+      <div class="stage">
+        <h2>1. Call from the model</h2>
+        <div class="box core" id="model-call"><code>run_evals_tool</code><br /><code>{ code, timeout_seconds? }</code></div>
+        <p class="note">Agent, Plan and Ask offer the tool unless the toolset removes it.</p>
+      </div>
+      <div class="stage">
+        <h2>2. Run the script</h2>
+        <div class="box blue" id="runtime">QuickJS in WebAssembly<br />Async function body<br /><code>tools.call</code> or <code>tools.callWithLinks</code><br /><code>tools.listResources</code> and <code>tools.readResource</code></div>
+      </div>
+      <div class="stage nested">
+        <h2>3. Dispatch nested calls</h2>
+        <div class="box amber" id="dispatch">Offered tools and MCP resources<br />Toolset, permissions and hooks</div>
+        <p class="note">The script has no direct access to the shell, filesystem or network.</p>
+      </div>
+      <div class="stage">
+        <h2>4. Return to the model</h2>
+        <div class="box green" id="model-result">One JSON tool result<br />Script <code>return</code> value</div>
+        <p class="note">Intermediate tool results stay in the script.</p>
+      </div>
+    </div>
+
+    <script src="diagram.js"></script>
+    <script>
+      wires([
+        { from: "#model-call", to: "#runtime", route: "straight" },
+        { from: "#runtime", to: "#dispatch", fromSide: "bottom", toSide: "top", fromShift: 0.4, toShift: 0.4, both: true, route: "straight" },
+        { from: "#runtime", to: "#model-result", route: "straight", color: "green" },
+      ]);
+    </script>
+  </body>
+</html>

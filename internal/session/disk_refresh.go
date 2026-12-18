@@ -14,16 +14,16 @@ import (
 // turns apart, but each process also has to read what the other wrote before
 // answering, and a stale process must not write its older history back.
 
-// diskStamp is what messages.json looked like when this State last read it
-// or a save wrote or confirmed it, with the message revisions the in-memory
-// history had at that moment.
+// diskStamp records the last observed session.json or messages.json, with
+// the corresponding in-memory revisions for the message history.
 type diskStamp struct {
-	set     bool
-	exists  bool
-	size    int64
-	modTime time.Time
-	rev     uint64
-	editRev uint64
+	set      bool
+	exists   bool
+	size     int64
+	modTime  time.Time
+	metaInfo os.FileInfo
+	rev      uint64
+	editRev  uint64
 }
 
 type sidecarRevisions struct {
@@ -60,19 +60,25 @@ func (s *State) markRestoredSidecarsSaved() {
 // revisions. A missing file is a state of its own, so a history written later
 // by another process still reads as a change.
 func statMessages(dir string) diskStamp {
-	return statDiskFile(filepath.Join(dir, messagesFile))
+	return statDiskFile(dir, messagesFile)
 }
 
 func statMeta(dir string) diskStamp {
-	return statDiskFile(filepath.Join(dir, sessionMetaFile))
+	return statDiskFile(dir, sessionMetaFile)
 }
 
-func statDiskFile(path string) diskStamp {
-	st, err := os.Stat(path)
+func statDiskFile(dir, name string) diskStamp {
+	st, err := os.Stat(filepath.Join(dir, name))
 	if err != nil {
 		return diskStamp{set: true}
 	}
-	return diskStamp{set: true, exists: true, size: st.Size(), modTime: st.ModTime()}
+	stamp := diskStamp{set: true, exists: true, size: st.Size(), modTime: st.ModTime()}
+	// Windows resolves file IDs lazily by path. Capture the ID now, before
+	// another process replaces session.json at that path.
+	if name == sessionMetaFile && os.SameFile(st, st) {
+		stamp.metaInfo = st
+	}
+	return stamp
 }
 
 // sameFile reports whether two stamps describe the same file contents.
@@ -81,6 +87,11 @@ func (d diskStamp) sameFile(o diskStamp) bool {
 		return false
 	}
 	return !d.exists || (d.size == o.size && d.modTime.Equal(o.modTime))
+}
+
+// Two atomic metadata saves can have the same size and timestamp.
+func (d diskStamp) sameMetaFile(o diskStamp) bool {
+	return d.sameFile(o) && (!o.exists || os.SameFile(d.metaInfo, o.metaInfo))
 }
 
 // setDiskStamp records the file as seen, together with the revisions the
@@ -114,6 +125,15 @@ func (s *State) stampCurrentMessages(file diskStamp, rev, editRev uint64) {
 	s.mu.Lock()
 	s.diskMsgs = file
 	s.mu.Unlock()
+}
+
+// LatestReplayPersisted reports whether the last appended envelope belongs
+// to the revision written to the private bundle, not just to live history.
+func (s *State) LatestReplayPersisted(replay *llm.ResponsesReplay) bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return replay != nil && len(s.Messages) != 0 && s.Messages[len(s.Messages)-1].ResponsesReplay == replay &&
+		s.diskMsgs.exists && s.diskMsgs.rev == s.msgRev && s.diskMsgs.editRev == s.msgEditRev
 }
 
 func (s *State) lastPersistedMeta() (SessionMeta, bool) {
@@ -199,6 +219,7 @@ func restorePersistedNonMessageFields(st *State, snap *LoadedSnapshot) {
 		st.RestoreGoalWithoutPersist(*snap.Meta.Goal)
 	}
 	st.SetAdditionalDirectoriesWithoutPersist(snap.Meta.AdditionalDirectories)
+	st.setGroupSnapshot(snap.Meta.WorkspaceGroup)
 	st.SetACPSystemPromptWithoutPersist(snap.Meta.ACPSystemPrompt)
 	st.SetTitlePinnedWithoutPersist(snap.Meta.TitlePinned)
 	st.setTitlePinnedGeneratedWithoutPersist(snap.Meta.TitlePinnedGenerated)
@@ -240,7 +261,7 @@ func (m *Manager) refreshFromDiskIfChanged(st *State) {
 	// Stat before the read: a write racing the read still reads as a change the
 	// next time, instead of being stamped as already seen.
 	file, metaFile := statMessages(st.SessionDir), statMeta(st.SessionDir)
-	msgsChanged, metaChanged := !stamp.sameFile(file), !metaStamp.sameFile(metaFile)
+	msgsChanged, metaChanged := !stamp.sameFile(file), !metaStamp.sameMetaFile(metaFile)
 	if !msgsChanged && !metaChanged {
 		return
 	}

@@ -9,6 +9,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { type JsonSchema } from "./SchemaForm";
+import { withoutDecisionsMetadata } from "./decisionsModels";
 import { createModelCascadeState } from "./applyModelsChange";
 import {
   deriveSettingsSections,
@@ -69,6 +70,7 @@ import {
   setSettingsSectionHash,
 } from "../scheduler/hashRoute";
 import { useT } from "../i18n/I18nProvider";
+import { PanelHelp } from "../PanelHelp";
 import { hasTranslation, translate } from "../i18n/i18n";
 import { useRailCloseGuard, useRailEscapeStep } from "../nav/railEscape";
 import { ConfirmDialog } from "../components/ConfirmDialog";
@@ -81,6 +83,37 @@ import {
   subscribeStatisticsSettings,
 } from "../statistics/statisticsSettingsStore";
 import { settingsFormDirty } from "./settingsDirty";
+
+const SETTINGS_HELP_PAGE = "surfaces/web-ui#settings-opening-and-saving";
+const SETTINGS_SECTION_HELP = new Map([
+  ["appearance", "surfaces/web-ui#appearance-theme--language"],
+  ["extensions", "features/extensions#install-and-enable"],
+  ["sessions_manager", "surfaces/web-ui#settings-session-management"],
+  ["status", "surfaces/web-ui#system-settings-tab"],
+  ["statistics", "features/statistics#switching-the-collection-off"],
+  ["providers", "surfaces/web-ui#settings-provider-models"],
+  ["models", "reference/config#models"],
+  ["toolsets", "reference/config#toolsets"],
+  ["agent", "reference/config#agent"],
+  ["supervisor", "features/session-supervisor"],
+  ["tools", "reference/config#tools"],
+  ["mcp_servers", "features/mcp"],
+  ["skills", "surfaces/web-ui#skill-marketplaces-settings-tab"],
+  ["memory", "features/memory"],
+  ["decisions", "features/decisions"],
+  ["system", "reference/config#prompts"],
+  ["compaction", "features/compaction"],
+  ["subagents", "features/subagents"],
+  ["hooks", "features/hooks"],
+  ["scheduler", "operate/scheduler#enabling"],
+  ["logger", "reference/config#logger"],
+  ["metrics", "operate/monitoring"],
+  ["browser", "features/browser"],
+  ["httpserver", "surfaces/web-ui#settings-authentication"],
+  ["gateways", "reference/config#gateways"],
+  ["swarm", "operate/swarm#where-the-settings-live"],
+  ["dashboard", "surfaces/dashboard#settings"],
+]);
 
 type ValidateResponse = { ok: boolean; error?: string };
 
@@ -543,6 +576,14 @@ export function Settings(props: {
   const [rowOpen, setRowOpen] = useState(false);
   const [closeRowSignal, setCloseRowSignal] = useState(0);
   const headSection = isMobileShell ? mobileSection : activeSection;
+  const helpSection = !showing
+    ? (headSection?.id ??
+      (isMobileShell ? mobilePending : pendingTab(activeTab)))
+    : null;
+  const helpPage =
+    SETTINGS_SECTION_HELP.get(helpSection ?? "") ?? SETTINGS_HELP_PAGE;
+  // A row editor can still hold input that has not reached the settings draft.
+  const openHelpInNewTab = dirty || rowOpen;
   const rowTitle = rowOpen && headSection ? itemFormTitle(headSection) : null;
   const closeRowForm = useCallback(() => setCloseRowSignal((n) => n + 1), []);
 
@@ -766,7 +807,7 @@ export function Settings(props: {
     // The green of an earlier save says nothing about this one.
     clearSaved();
     try {
-      const body = JSON.stringify(sent);
+      const body = JSON.stringify(withoutDecisionsMetadata(sent));
       const v = await fetch("/coddy/config/validate", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -999,43 +1040,48 @@ export function Settings(props: {
         data-variant="drawer"
       >
         <div className="sessions-head">
-          {rowTitle && headSection && !showing ? (
-            <span className="settings-head-titlegroup">
-              <button
-                type="button"
-                className="settings-head-back"
-                aria-label={t("settings.array.backTo", {
-                  list: headSection.label,
-                })}
-                title={t("settings.array.backTo", { list: headSection.label })}
-                data-testid="settings-head-back"
-                onClick={closeRowForm}
-              >
-                <IconArrowLeft />
-              </button>
-              <span className="settings-head-section">{rowTitle}</span>
-            </span>
-          ) : isMobileShell && (mobileSection || mobilePending) ? (
-            <span className="settings-head-titlegroup">
-              <button
-                type="button"
-                className="settings-head-back"
-                aria-label={t("settings.backToSections")}
-                title={t("settings.backToSections")}
-                data-testid="settings-head-back"
-                onClick={backToGrid}
-              >
-                <IconArrowLeft />
-              </button>
-              <span className="settings-head-section">
-                {mobileSection
-                  ? mobileSection.label
-                  : (knownSectionLabel(mobilePending ?? "") ?? "")}
-              </span>
-            </span>
-          ) : (
-            <span>{t("settings.title")}</span>
-          )}
+          <span className="settings-head-titlegroup">
+            {rowTitle && headSection && !showing ? (
+              <>
+                <button
+                  type="button"
+                  className="settings-head-back"
+                  aria-label={t("settings.array.backTo", {
+                    list: headSection.label,
+                  })}
+                  title={t("settings.array.backTo", {
+                    list: headSection.label,
+                  })}
+                  data-testid="settings-head-back"
+                  onClick={closeRowForm}
+                >
+                  <IconArrowLeft />
+                </button>
+                <span className="settings-head-section">{rowTitle}</span>
+              </>
+            ) : isMobileShell && (mobileSection || mobilePending) ? (
+              <>
+                <button
+                  type="button"
+                  className="settings-head-back"
+                  aria-label={t("settings.backToSections")}
+                  title={t("settings.backToSections")}
+                  data-testid="settings-head-back"
+                  onClick={backToGrid}
+                >
+                  <IconArrowLeft />
+                </button>
+                <span className="settings-head-section">
+                  {mobileSection
+                    ? mobileSection.label
+                    : (knownSectionLabel(mobilePending ?? "") ?? "")}
+                </span>
+              </>
+            ) : (
+              <span>{t("settings.title")}</span>
+            )}
+            <PanelHelp page={helpPage} newTab={openHelpInNewTab} />
+          </span>
           <button
             type="button"
             className="sessions-close"
