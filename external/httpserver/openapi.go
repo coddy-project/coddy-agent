@@ -5015,7 +5015,7 @@ func openAPISpec() map[string]interface{} {
 				"UsageWindow": map[string]interface{}{
 					"type": "object",
 					"properties": map[string]interface{}{
-						"id":          map[string]interface{}{"type": "string", "enum": []string{"session", "week", "day", "month"}, "description": "Provider window identifier. OpenCode Go uses session (5h), week and month."},
+						"id":          map[string]interface{}{"type": "string", "description": "Provider window identifier. OpenCode Go uses session (5h), week and month."},
 						"label":       map[string]interface{}{"type": "string"},
 						"used":        map[string]interface{}{"type": "integer"},
 						"limit":       map[string]interface{}{"type": "integer"},

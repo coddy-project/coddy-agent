@@ -2434,7 +2434,6 @@ export const messagesEn: Record<string, string> = {
   "usage.window.month": "month",
   "usage.window.week": "week",
   "usage.window.day": "day",
-  "usage.window.month": "month",
   "usage.bannerRateLimited": "Rate limited · retry in {retry}",
   "usage.bannerKeyBlocked": "The key is blocked on the hub",
   "usage.bannerWalletEmpty": "The wallet is empty: top it up to keep going",

@@ -655,9 +655,9 @@ func (m *Manager) usageRecordFailureLocked(e *providerUsageEntry, name, provider
 			e.backoffUntil = at.Add(pause)
 		}
 	}
-	// An OpenCode rejection replaces the old limits. Date it so a
+	// A rejection replaces the old limits for every provider. Date it so a
 	// client ordering updates by FetchedAt can discard the old numbers.
-	if e.update == nil || (kind == llm.ProviderUsageUnauthorized && strings.EqualFold(providerType, "opencode")) {
+	if e.update == nil || kind == llm.ProviderUsageUnauthorized {
 		e.fetchedAt = at
 		base.FetchedAt = at.UTC().Format(time.RFC3339)
 	}

@@ -448,17 +448,15 @@ export function usagePlanLabel(plan: string | undefined): string {
  */
 export function usageWindowLabelKey(
   w: Pick<UsageWindow, "id"> & Partial<Pick<UsageWindow, "label">>,
-  providerType?: string,
+  _providerType?: string,
 ): string {
   switch (w.label || w.id) {
     case "month":
-      return providerType === "opencode" ? "usage.window.month" : "";
+      return "usage.window.month";
     case "week":
       return "usage.window.week";
     case "day":
       return "usage.window.day";
-    case "month":
-      return "usage.window.month";
     default:
       return "";
   }
