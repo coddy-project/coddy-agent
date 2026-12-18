@@ -1,0 +1,22 @@
+{
+  "api": 4,
+  "id": "review-desk",
+  "name": "Review Desk",
+  "version": "1.0.0",
+  "permissions": [
+    "ui.page",
+    "sessions.read",
+    "workspace.switch",
+    "context.submit"
+  ],
+  "required_features": [
+    "workspace.tabs.v1",
+    "ui.slots.v1",
+    "composer.submit",
+    "workspace.api",
+    "api.namespaces.v1"
+  ],
+  "ui": {
+    "entry": "main.js"
+  }
+}

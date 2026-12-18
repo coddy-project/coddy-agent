@@ -1,0 +1,52 @@
+{
+  "api": 4,
+  "id": "policy-lab",
+  "name": "Policy Lab",
+  "version": "1.0.0",
+  "permissions": [
+    "hooks.run",
+    "permissions.decide",
+    "tools.execute",
+    "workspace.read"
+  ],
+  "required_features": [
+    "hooks.run",
+    "permissions.decide",
+    "tools.execute"
+  ],
+  "backend": {
+    "type": "wazero",
+    "entry": "backend.wasm",
+    "abi": 1
+  },
+  "contributes": {
+    "hooks": [
+      {
+        "event": "PrePermissionDecision",
+        "matcher": "run_command",
+        "handler": "policy.before",
+        "fail_closed": true,
+        "timeout_seconds": 5
+      },
+      {
+        "event": "PostPermissionDecision",
+        "matcher": "run_command",
+        "handler": "policy.after",
+        "fail_closed": true,
+        "timeout_seconds": 5
+      }
+    ],
+    "tool_executors": [
+      {
+        "id": "preview",
+        "tools": [
+          "write",
+          "edit",
+          "apply_patch"
+        ],
+        "handler": "preview.execute",
+        "timeout_ms": 5000
+      }
+    ]
+  }
+}

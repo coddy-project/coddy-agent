@@ -1,0 +1,27 @@
+{
+  "api": 4,
+  "id": "notice-inbox",
+  "name": "Local notice inbox",
+  "version": "1.0.0",
+  "permissions": [
+    "channels.serve",
+    "channels.deliver",
+    "kv"
+  ],
+  "backend": {
+    "type": "wazero",
+    "entry": "backend.wasm",
+    "abi": 1
+  },
+  "contributes": {
+    "channels": [
+      {
+        "id": "local",
+        "driver": "messenger",
+        "features": {
+          "notice": true
+        }
+      }
+    ]
+  }
+}

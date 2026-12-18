@@ -1,0 +1,32 @@
+{
+  "api": 4,
+  "id": "editor-review",
+  "name": "Native edit review",
+  "version": "1.0.0",
+  "permissions": [
+    "tools.execute",
+    "workspace.switch",
+    "ui.page"
+  ],
+  "required_features": [
+    "workspace.api",
+    "ide.editor"
+  ],
+  "ui": {
+    "entry": "main.js"
+  },
+  "contributes": {
+    "tool_executors": [
+      {
+        "id": "native",
+        "tools": [
+          "write",
+          "edit",
+          "apply_patch"
+        ],
+        "handler": "editor",
+        "timeout_ms": 60000
+      }
+    ]
+  }
+}

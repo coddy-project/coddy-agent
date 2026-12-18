@@ -1042,6 +1042,16 @@ export async function activate(coddy) {
 
 С правом `workspace.read` обработчик WASM для `ToolExecute` также получает `preview` для поддерживаемых правок. Исполнитель может вернуть вместо ответа хука `{"status":"handled","output":"done"}`, `{"status":"declined"}`, `{"status":"error","error":"conflict"}` или `{"status":"unknown_outcome"}`. Отказаться от выполнения можно только до начала работы.
 
+### Как запустить примеры API 4
+
+Из корня репозитория выполните `python examples/extensions/build.py`. Понадобятся Python 3 и версия Go из `go.mod`. Распакуйте `build/coddy-v4-examples.zip`. Установите один из вложенных ZIP в разделе "Настройки" > "Расширения" или проверьте собранный `product.json` и [установите профиль](product-profiles.md). Профиль включает Workbench, Code и Cowork, FoxxyCode API и Review Desk.
+
+На вкладке Review нажмите **Добавить #review** и отправьте сообщение. В папке, открытой при запуске, этот префикс добавляет к запросу список проверок. Он действует и на других вкладках в той же папке. Если включён FoxxyCode API, Review Desk также передаёт текст с префиксом в его WASM-метод и прикладывает хеш SHA-256. Отправьте следующее сообщение без префикса, чтобы пропустить оба действия.
+
+![Запрос с префиксом в Review Desk](../../assets/extensions/review-desk-composer-dark-1280.png)
+
+В [инструкции к примерам](../../../examples/extensions/README.md) описаны три отдельных пакета из `optional/`. Policy Lab меняет порядок запроса разрешений и показывает результат правки без сохранения. Проверяйте его во временной папке. Для просмотра и отмены правок в Editor Review нужен мост IDE. Notice Inbox сохраняет текст уведомлений в локальном хранилище расширения.
+
 ### Вкладки рабочих папок
 
 Расширение API 4 может добавить вкладки над чатом. У каждой вкладки своя папка, фильтр истории и необязательный список инструментов агента. Укажите `workspace.tabs.v1` в `required_features` и разрешения `ui.page`, `workspace.switch` и `sessions.read`. Передавайте абсолютные пути на сервере. Их можно получить через `coddy.workspace.pickFolder()` или `listRecent()`.
@@ -1694,6 +1704,8 @@ extensions:
 <!-- docsgen:source sha256=c70cf41f47117ade -->
 
 <!-- docsgen:source sha256=fd96afa788e8377d -->
+
+<!-- docsgen:source sha256=864bd947da84f5ca -->
 
 <!-- docsgen:source sha256=f481b8629f6d7a05 -->
 

@@ -1042,6 +1042,16 @@ For `ToolExecute` also declare `tools.execute`. Alternatively, declare a `tool_e
 
 With `workspace.read`, a WASM `ToolExecute` handler also receives `preview` for supported file edits. An executor may use `{"status":"handled","output":"done"}`, `{"status":"declined"}`, `{"status":"error","error":"conflict"}` or `{"status":"unknown_outcome"}` instead of a hook answer. Only decline before taking any action.
 
+### Run the API 4 examples
+
+Run `python examples/extensions/build.py` from the repository root with Python 3 and the Go version from `go.mod`. Unpack `build/coddy-v4-examples.zip`. Install an inner ZIP in Settings > Extensions or review the generated `product.json` and [install the profile](product-profiles.md). The profile enables Workbench, Code and Cowork, FoxxyCode API and Review Desk.
+
+In Review, click **Add #review** and send a message. The prefix adds a checklist to this request in the startup folder, even if another tab is active. When FoxxyCode API is enabled, Review Desk also passes the marked text to its WASM method and includes the SHA-256 digest. Send the next message without the prefix to skip both.
+
+![Review Desk with a marked request](../assets/extensions/review-desk-composer-dark-1280.png)
+
+The [example guide](../../examples/extensions/README.md) covers three separate packages under `optional/`. Policy Lab demonstrates permission overrides and a preview without saving. Test it in a disposable folder. Editor Review needs an IDE bridge for native review and undo. Notice Inbox stores notification text in local extension storage.
+
 ### Workspace tabs
 
 An API 4 extension can add tabs above the chat. Each tab has a folder, a history filter and an optional list of agent tools. Declare `workspace.tabs.v1` in `required_features` and grant `ui.page`, `workspace.switch` and `sessions.read`. Pass absolute paths on the server. Use the paths from `coddy.workspace.pickFolder()` or `listRecent()`.
