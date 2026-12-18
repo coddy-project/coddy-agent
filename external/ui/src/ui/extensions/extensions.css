@@ -562,6 +562,27 @@
 .ext-workspace-tabs button:focus-visible {
   outline: 2px solid var(--accent);
 }
+@media (min-width: 1200px) {
+  /* All three columns start at the same edge, including a new chat. */
+  .main.is-empty:has(> .ext-workspace-tabs) {
+    padding-top: 0;
+  }
+  .ext-tabs,
+  .ext-workspace-tabs {
+    min-height: var(--coddy-panel-head-height);
+    padding: 0 var(--coddy-panel-head-inline);
+  }
+  .ext-workspace-tabs button {
+    line-height: 1.5;
+    padding-block: 6px;
+  }
+  .ext-filter {
+    margin-top: var(--coddy-top-rhythm);
+  }
+  .ext-tabs + .ext-side-content {
+    padding-top: var(--coddy-top-rhythm);
+  }
+}
 @media (max-width: 1199px) {
   .ext-workspace-tabs button {
     min-height: 40px;
