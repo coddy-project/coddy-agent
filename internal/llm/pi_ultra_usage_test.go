@@ -48,7 +48,9 @@ func TestPiACPUsageFingerprintIgnoresTheBearer(t *testing.T) {
 		Command: "/opt/pi-acp",
 		Env:     map[string]string{"PI_ACP_PI_COMMAND": "/opt/pi"},
 	}}
-	if PiACPUsageFingerprint(row) != PiACPUsageFingerprint(row) {
+	first := PiACPUsageFingerprint(row)
+	again := PiACPUsageFingerprint(row)
+	if first != again {
 		t.Fatal("fingerprint must be stable")
 	}
 	moved := row
