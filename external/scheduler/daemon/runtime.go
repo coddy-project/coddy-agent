@@ -299,7 +299,7 @@ func (r *Runtime) StartRun(_ context.Context, req schedservice.RunRequest) (sche
 		// is to stop.
 		go func() { _, _ = r.pool.Stop(runRef.JobSessionID, runRef.TaskID) }()
 	}
-	go r.watch(runRef, release) //nolint:gosec // G118: the watch outlives the request that started the run, which goes on after it
+	go r.watch(runRef, ref.Workspace, release) //nolint:gosec // G118: the watch outlives the request that started the run, which goes on after it
 	return runRef, nil
 }
 
@@ -323,7 +323,7 @@ func mcpServerNames(cfg *config.Config, cwd string, log *slog.Logger) []string {
 // cancels its runs, which is what settles them, and the bookkeeping below has
 // to run for a run that settled that way too. The pool's own hard timeout is
 // what guarantees every task settles, so the wait cannot hang for good.
-func (r *Runtime) watch(ref schedservice.RunRef, release func()) {
+func (r *Runtime) watch(ref schedservice.RunRef, workspace string, release func()) {
 	snap, err := r.pool.Wait(context.Background(), ref.JobSessionID, ref.TaskID, 0)
 	status := string(snap.Status)
 	if err != nil || status == "" {
@@ -338,6 +338,9 @@ func (r *Runtime) watch(ref schedservice.RunRef, release func()) {
 		attrs = append(attrs, "error", errStr)
 	}
 	r.log.Info("scheduler_run_finish", attrs...)
+	if err == nil {
+		r.mgr.PublishSchedulerReport(session.SchedulerReport{JobID: ref.JobID, Workspace: workspace, RunID: ref.RunSessionID, CWD: snap.CWD, Status: status})
+	}
 
 	if c := r.cfg(); c != nil {
 		if perr := r.retain(ref.JobSessionID, c.SchedulerRetainSessionsEffective()); perr != nil {

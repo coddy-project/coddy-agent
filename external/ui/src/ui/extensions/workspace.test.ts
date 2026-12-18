@@ -36,7 +36,9 @@ test("workspace resolves the selected session, paginates history, picks, opens a
   const request = vi.fn(async (url: string, init: RequestInit) => {
     if (url.startsWith("/coddy/sessions"))
       return url.includes("cursor")
-        ? json({ items: [{ id: "s2", cwd: "/repo", updatedAt: "2026-03-01" }] })
+        ? json({
+            sessions: [{ id: "s2", cwd: "/repo", updatedAt: "2026-03-01" }],
+          })
         : json({
             items: [{ id: "s1", cwd: "/repo", updatedAt: "2026-02-01" }],
             nextCursor: "1",

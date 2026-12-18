@@ -39,15 +39,17 @@ type Outbox struct {
 
 // OutboxEntry is one answer the platform has not taken yet.
 type OutboxEntry struct {
-	Conversation string `json:"conversation"`
-	Peer         *Peer  `json:"peer,omitempty"`
-	Key          string `json:"key"`
-	Text         string `json:"text"`
-	Format       string `json:"format,omitempty"`
-	ReplyTo      string `json:"reply_to,omitempty"`
-	First        bool   `json:"first,omitempty"`
-	Last         bool   `json:"last,omitempty"`
-	NeedsSplit   bool   `json:"needs_split,omitempty"`
+	NoticeScope  *NoticeScope  `json:"notice_scope,omitempty"`
+	Notice       *NoticeHeader `json:"notice,omitempty"`
+	Conversation string        `json:"conversation"`
+	Peer         *Peer         `json:"peer,omitempty"`
+	Key          string        `json:"key"`
+	Text         string        `json:"text"`
+	Format       string        `json:"format,omitempty"`
+	ReplyTo      string        `json:"reply_to,omitempty"`
+	First        bool          `json:"first,omitempty"`
+	Last         bool          `json:"last,omitempty"`
+	NeedsSplit   bool          `json:"needs_split,omitempty"`
 	// SplitGroup ties the pieces of one resplit answer to its original slot.
 	SplitGroup  string            `json:"split_group,omitempty"`
 	Attachment  *OutboxAttachment `json:"attachment,omitempty"`

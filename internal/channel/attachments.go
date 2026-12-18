@@ -11,11 +11,11 @@ import (
 	"github.com/EvilFreelancer/coddy-agent/internal/extensions"
 )
 
-func (r *Runner) sendAttachmentsLocked(ctx context.Context, delivery Delivery, answer Answer, replyTo string) bool {
+func (r *Runner) sendAttachmentsLocked(ctx context.Context, delivery Delivery, answer Answer, replyTo string, notice *NoticeHeader) bool {
 	queued := false
 	for index, attachment := range answer.Attachments {
 		key := fmt.Sprintf("%s:file:%d", delivery.TurnID, index+1)
-		err := r.sendAttachmentLocked(ctx, delivery.Peer.Conversation(), delivery.Peer, key, attachment, attachmentCaption(answer.Text, attachment.Name), replyTo)
+		err := r.sendAttachmentLocked(ctx, delivery.Peer.Conversation(), delivery.Peer, key, attachment, attachmentCaption(answer.Text, attachment.Name), replyTo, notice)
 		if err == nil {
 			r.recordDelivery()
 			continue
@@ -35,7 +35,7 @@ type attachmentParked struct{}
 
 func (*attachmentParked) Error() string { return "attachment parked" }
 
-func (r *Runner) sendAttachmentLocked(ctx context.Context, conversation string, peer Peer, key string, attachment Attachment, caption, replyTo string) error {
+func (r *Runner) sendAttachmentLocked(ctx context.Context, conversation string, peer Peer, key string, attachment Attachment, caption, replyTo string, notice *NoticeHeader) error {
 	if !r.sender.features.Files {
 		return errors.New("the extension did not declare features.files")
 	}
@@ -68,6 +68,9 @@ func (r *Runner) sendAttachmentLocked(ctx context.Context, conversation string, 
 		entry := OutboxEntry{
 			Conversation: conversation, Peer: &peer, Key: key, ReplyTo: replyTo,
 			Attachment: &OutboxAttachment{Name: blob.Name, MIME: blob.MIME, Kind: attachment.Kind, Size: blob.Size(), Caption: caption},
+		}
+		if notice != nil {
+			entry.NoticeScope = notice.scope
 		}
 		if parkErr := r.outbox.ParkAttachment(entry, attachment.Path); parkErr != nil {
 			return parkErr

@@ -1042,6 +1042,52 @@ For `ToolExecute` also declare `tools.execute`. Alternatively, declare a `tool_e
 
 With `workspace.read`, a WASM `ToolExecute` handler also receives `preview` for supported file edits. An executor may use `{"status":"handled","output":"done"}`, `{"status":"declined"}`, `{"status":"error","error":"conflict"}` or `{"status":"unknown_outcome"}` instead of a hook answer. Only decline before taking any action.
 
+### Declarative UI slots
+
+Add `ui.slots.v1` to `required_features` and request `ui.page`. The [Workbench example](../../examples/extensions/workbench/main.js) groups recent sessions by project, opens a changed file in a read-only tab and keeps the chat and permission prompts in Coddy. Zip `main.js` and `manifest.json` at the archive root to try it.
+
+```js
+const tools = coddy.ui.registerSlot({
+  id: "tools",
+  slot: "workspace.right",
+  title: "Tools",
+  view: ctx => [
+    { type: "text", text: ctx.title },
+    { type: "button", label: "Files", action: "files" },
+    { type: "button", label: "Tasks", detail: String(ctx.runningTasks), action: "tasks" }
+  ]
+})
+```
+
+`coddy.ui.slots` lists the available positions. Pick a name instead of looking up a DOM element. Coddy renders the controls and handles themes, resizing and narrow screens.
+
+- `workspace.left` and `workspace.right` group contributions into tabs. `width` suggests a desktop width from 180 to 900 pixels. Use `workspace.header` and `workspace.footer` for rows around the central column.
+- `chat.header`, `chat.after` and `composer.before` place controls above the transcript, below it and above the input.
+- `home.welcome` replaces the empty chat heading and requires `ui.alter`. Returning `[]` hides a contribution. If all welcome views fail or return nothing, the original heading stays.
+
+`view` runs synchronously with a read-only snapshot of the session, workspace, branch, generation state, running task count and changes. Request `workspace.read` for `changes` and `file` previews. Use a workspace-relative path in an active session. Return `text`, `button`, `group`, `progress`, `code` or `file` items. A button can call a function, open a session with `{session: id}`, select one of your tabs with `{tab: id}` or invoke `newChat`, `history`, `settings`, `files`, `terminal`, `tasks` or `edits`. Use `tools.update({view})` after an asynchronous read and `tools.remove()` to unregister. Coddy removes slots on unload.
+
+![Projects, chat and file preview](../assets/extensions/workbench-preview-dark-1280.png)
+![Collapsed panels on a phone](../assets/extensions/workbench-preview-dark-390.png)
+
+### Messenger notices
+
+An API 4 messenger can set `features.notice` to `true` in its `contributes.channels` entry and implement `channel.notice` alongside `channel.send`. Keep `channels.serve` and `channels.deliver`. Both sources are off by default. Configure each channel separately in `config.yaml`.
+
+```yaml
+extensions:
+  channels:
+    "example/prod":
+      background_notices: true
+      scheduler_notices:
+        - job: daily
+          user_id: "42"
+```
+
+A route without `workspace` matches a user job. For a project job supply its absolute `workspace`. Set `chat_id` for a group and `target_id` for a specific destination. Coddy checks access and workspace restrictions again before retrying. Background notifications go to the bound owner of the session and contain the task label and status. Scheduler reports use the final answer or the run status.
+
+`channel.notice` carries the usual message fields plus `kind` (`scheduler.report` or `background.completed`), `title`, `idempotency_key` and optional `attachments` with `key`, `name` and `mime`. With `features.files`, Coddy sends the bytes separately through `channel.file`. Ordinary rate limits, retries and the persistent outbox apply. Coddy remembers the last 4096 accepted or queued notices per channel. The notice ID groups all pieces of a run or task for a conversation. Deduplicate each piece by `key` in the adapter too, since Coddy may restart between remote acceptance and recording the receipt.
+
 ## Gaps for alternative interfaces
 
 An alternative interface built as an extension - the `ok-coddy` panel after the coddy-duck-prototype - draws its own surfaces, reads the theme layer, observes the live stream, and reaches the network, the configuration and the hook slots. What the API still owes such an interface is listed below by area. Every item marks where the work lands: **frontend** is the SPA layer of the SDK (wrappers, placements and registries over routes the server already serves), and **host** is Go and server work. Most of the conversation surface is frontend: the endpoints exist and the SPA already calls them.

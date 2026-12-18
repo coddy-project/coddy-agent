@@ -1,4 +1,11 @@
 export type { ExtensionAPI as Coddy } from "./runtime";
+export type {
+  SlotName,
+  SlotContext,
+  SlotAction,
+  SlotItem,
+  SlotContribution,
+} from "./slots";
 export type { EditorCall, EditorAdapter } from "./submission";
 export type { ExtensionHostInfo } from "./hostCompatibility";
 export type { ComposerControl } from "./composerControls";

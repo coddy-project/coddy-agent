@@ -1,3 +1,4 @@
+import { useExtensionSlots } from "../extensions/ExtensionSlots";
 import { contextLimitForSessionModel } from "./contextUsage";
 import { attachmentOrigin } from "./attachmentCopy";
 import { type ServiceTierControl } from "./serviceTier";
@@ -81,6 +82,11 @@ const COMPOSER_EXPAND_BUTTON_PX = 34;
 const READER_RESIZE_WINDOW_MS = 500;
 
 export function ChatScreen(props: {
+  slotCommands?: {
+    newChat: () => void;
+    history: () => void;
+    settings: () => void;
+  };
   title: string;
   headerTitle?: string;
   /** The chat's name is being worked out: the header shows a placeholder. */
@@ -1166,6 +1172,32 @@ export function ChatScreen(props: {
       : {}),
   };
 
+  const slots = useExtensionSlots(
+    {
+      sessionId: props.sessionId || null,
+      title: props.title,
+      workspace: props.workspaceCtx?.path ?? "",
+      branch: props.workspaceCtx?.branch ?? "",
+      generating: !!props.generating,
+      runningTasks,
+      changes: workingCopy.changes.files,
+    },
+    {
+      ...props.slotCommands,
+      session: props.onOpenSession,
+      ...(props.sessionId
+        ? {
+            ...(openFiles ? { files: openFiles } : {}),
+            ...(props.onOpenTerminal ? { terminal: props.onOpenTerminal } : {}),
+            ...(props.onOpenBackgroundTasks
+              ? { tasks: props.onOpenBackgroundTasks }
+              : {}),
+            ...(props.onOpenEdits ? { edits: props.onOpenEdits } : {}),
+          }
+        : {}),
+    },
+    finishedToolCalls(props.items),
+  );
   const mainClassName = [
     "main",
     isEmpty && !showSkeleton ? "is-empty" : "",
@@ -1174,8 +1206,9 @@ export function ChatScreen(props: {
     .filter(Boolean)
     .join(" ");
 
-  return (
+  const main = (
     <main className={mainClassName}>
+      {slots.region("workspace.header")}
       {showSkeleton ? (
         <div className="chat-skeleton" aria-hidden="true">
           <div className="chat-skeleton-header">
@@ -1188,7 +1221,11 @@ export function ChatScreen(props: {
             <div className="chat-skeleton-row chat-skeleton-row--user">
               <div
                 className="chat-skeleton-bar"
-                style={{ width: "220px", height: "38px", borderRadius: "12px" }}
+                style={{
+                  width: "220px",
+                  height: "38px",
+                  borderRadius: "12px",
+                }}
               />
             </div>
             <div className="chat-skeleton-row">
@@ -1208,7 +1245,11 @@ export function ChatScreen(props: {
             <div className="chat-skeleton-row chat-skeleton-row--user">
               <div
                 className="chat-skeleton-bar"
-                style={{ width: "160px", height: "38px", borderRadius: "12px" }}
+                style={{
+                  width: "160px",
+                  height: "38px",
+                  borderRadius: "12px",
+                }}
               />
             </div>
             <div className="chat-skeleton-row">
@@ -1225,31 +1266,35 @@ export function ChatScreen(props: {
         </div>
       ) : isEmpty ? (
         <div className="hero" id="hero">
-          <h1 className="hero-title">
-            {(() => {
-              const verb = t(`chat.heroVerb.${props.heroAccentVerb}`);
-              // A sentinel that cannot occur in translated copy, so the split finds the
-              // {verb} slot itself rather than the first space of the sentence.
-              const marker = "\u0000";
-              const full = t("chat.heroTitle", { verb: marker });
-              const i = full.indexOf(marker);
-              const before = i >= 0 ? full.slice(0, i) : full;
-              const after = i >= 0 ? full.slice(i + marker.length) : "";
-              return (
-                <span className="hero-title-muted">
-                  {before}
-                  <span
-                    className="hero-title-accent"
-                    data-testid="hero-title-accent"
-                  >
-                    {verb}
+          {slots.region(
+            "home.welcome",
+            <h1 className="hero-title">
+              {(() => {
+                const verb = t(`chat.heroVerb.${props.heroAccentVerb}`);
+                // A sentinel that cannot occur in translated copy, so the split finds the
+                // {verb} slot itself rather than the first space of the sentence.
+                const marker = "\u0000";
+                const full = t("chat.heroTitle", { verb: marker });
+                const i = full.indexOf(marker);
+                const before = i >= 0 ? full.slice(0, i) : full;
+                const after = i >= 0 ? full.slice(i + marker.length) : "";
+                return (
+                  <span className="hero-title-muted">
+                    {before}
+                    <span
+                      className="hero-title-accent"
+                      data-testid="hero-title-accent"
+                    >
+                      {verb}
+                    </span>
+                    {after}
                   </span>
-                  {after}
-                </span>
-              );
-            })()}
-          </h1>
+                );
+              })()}
+            </h1>,
+          )}
           <div className="hero-composer">
+            {slots.region("composer.before")}
             {readOnlyNotice || subagentBox ? null : (
               <UsageBanner
                 usage={props.providerUsage}
@@ -1317,7 +1362,9 @@ export function ChatScreen(props: {
                   ? { permissionMode: props.permissionMode }
                   : {})}
                 {...(props.configuredPermissionMode !== undefined
-                  ? { configuredPermissionMode: props.configuredPermissionMode }
+                  ? {
+                      configuredPermissionMode: props.configuredPermissionMode,
+                    }
                   : {})}
                 {...(props.onPermissionModeChange
                   ? { onPermissionModeChange: props.onPermissionModeChange }
@@ -1330,7 +1377,10 @@ export function ChatScreen(props: {
                   ? { settingsOverrides: props.settingsOverrides }
                   : {})}
                 {...(props.goalActions
-                  ? { goal: props.goal ?? null, goalActions: props.goalActions }
+                  ? {
+                      goal: props.goal ?? null,
+                      goalActions: props.goalActions,
+                    }
                   : {})}
                 onChange={props.onDraftChange}
                 onSend={props.onSend}
@@ -1448,6 +1498,7 @@ export function ChatScreen(props: {
                       }
                     : {})}
                 />
+                {slots.region("chat.header")}
               </div>
             </div>
             <WorkspaceFilesContext.Provider value={filesScope}>
@@ -1482,6 +1533,7 @@ export function ChatScreen(props: {
                 }
               />
             </WorkspaceFilesContext.Provider>
+            {slots.region("chat.after")}
             <div className="chat-scroll-tail" aria-hidden />
           </div>
           {readOnlyNotice ? null : (
@@ -1504,6 +1556,7 @@ export function ChatScreen(props: {
 
           <div className="chat-bottom">
             <div className="chat-bottom-inner" ref={composerHostRef}>
+              {slots.region("composer.before")}
               <ExtensionAnchor name="statusline" />
               <ScrollToBottomButton
                 visible={showScrollToBottom && !composerExpanded}
@@ -1701,6 +1754,14 @@ export function ChatScreen(props: {
           </div>
         </div>
       )}
+      {slots.region("workspace.footer")}
     </main>
+  );
+  return (
+    <>
+      {slots.region("workspace.left")}
+      {slots.region("workspace.right")}
+      {main}
+    </>
   );
 }

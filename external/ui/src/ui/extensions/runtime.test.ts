@@ -42,6 +42,40 @@ function setup() {
   URL.revokeObjectURL = vi.fn();
 }
 describe("extension lifetime", () => {
+  test("slots are versioned, scoped and removed on disable", async () => {
+    setup();
+    let api!: ExtensionAPI;
+    const runtime = new ExtensionRuntime(
+      vi.fn(),
+      async () => ({
+        activate(value) {
+          api = value;
+        },
+      }),
+      vi.fn(),
+    );
+    const row = {
+      id: "files",
+      slot: "workspace.right" as const,
+      title: "Files",
+      view: () => [],
+    };
+    await runtime.reconcile([entry]);
+    expect(() => api.ui.registerSlot(row)).toThrow(/API 4/);
+    await runtime.reconcile([]);
+    await runtime.reconcile([{ ...entry, api: 4, permissions: ["ui.page"] }]);
+    expect(api.ui.slots).toContain("workspace.right");
+    const handle = api.ui.registerSlot(row);
+    expect(() => handle.update({ slot: "home.welcome" })).toThrow(/ui.alter/);
+    expect(() => handle.update({ width: 10000 })).toThrow();
+    handle.update({ title: "Review" });
+    expect(runtime.slots.rows[0]?.title).toBe("Review");
+    expect(() => api.ui.registerSlot(row)).toThrow(/Duplicate/);
+    await runtime.reconcile([]);
+    expect(runtime.slots.rows).toHaveLength(0);
+    expect(() => handle.update({ title: "Stale" })).toThrow();
+    runtime.stop();
+  });
   test("disabled packages never fetch or execute code", async () => {
     setup();
     const load = vi.fn();

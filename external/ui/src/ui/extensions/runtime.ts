@@ -98,6 +98,7 @@ import {
   type ExtensionHostInfo,
 } from "./hostCompatibility";
 
+import { slotNames, validateSlot, type SlotContribution } from "./slots";
 import { submissionAPI } from "./submission";
 import { extensionWorkspace } from "./workspace";
 export type ExtensionEntry = {
@@ -228,6 +229,10 @@ export type ExtensionAPI = {
     }) => FrameHandle;
   };
   ui: {
+    slots: typeof slotNames;
+    registerSlot: (
+      row: SlotContribution,
+    ) => ContributionHandle<SlotContribution>;
     registerPage: (page: ExtensionPage) => Handle<ExtensionPage>;
     registerMenuItem: (item: MenuItem) => Handle<MenuItem>;
     openPage: (id: string) => void;
@@ -402,6 +407,9 @@ export class ExtensionRuntime {
   );
   readonly frames = new FrameObserver((owner, message) =>
     this.reportError(owner, message),
+  );
+  readonly slots = new Contributions<SlotContribution & { readFiles: boolean }>(
+    () => this.publish({}),
   );
   readonly anchors = new AnchorRegistry();
   readonly i18n = new ExtensionI18n(
@@ -921,6 +929,29 @@ export class ExtensionRuntime {
         },
       },
       ui: {
+        slots: slotNames,
+        registerSlot: (row) => {
+          if (entry.api < 4 || !entry.permissions?.includes("ui.page"))
+            throw new Error("UI slots require API 4 and ui.page");
+          const readFiles = entry.permissions.includes("workspace.read");
+          const handle = this.slots.register(
+            entry.id,
+            api,
+            { ...row, readFiles },
+            (value) => {
+              validateSlot(value);
+              if (
+                value.slot === "home.welcome" &&
+                !entry.permissions?.includes("ui.alter")
+              )
+                throw new Error("home.welcome requires ui.alter");
+            },
+          );
+          return {
+            remove: handle.remove,
+            update: (patch) => handle.update({ ...patch, readFiles }),
+          };
+        },
         registerToolRenderer: (renderer) =>
           this.renderers.register(entry.id, api, renderer, validateRenderer),
         registerMessageRenderer: (renderer) => {

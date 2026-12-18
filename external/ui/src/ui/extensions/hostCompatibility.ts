@@ -1,4 +1,5 @@
 export const EXTENSION_FEATURES = Object.freeze([
+  "ui.slots.v1",
   "workspace.api",
   "composer.submit",
   "ide.editor",

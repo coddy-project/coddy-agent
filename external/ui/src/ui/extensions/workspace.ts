@@ -125,10 +125,13 @@ export function extensionWorkspace(signal: AbortSignal) {
         );
         if (!res.ok) throw new Error("Session list unavailable");
         const page = (await res.json()) as {
+          sessions?: unknown[];
           items?: unknown[];
           nextCursor?: string;
         };
-        for (const row of normalizeSummaries(page.items ?? [])) {
+        for (const row of normalizeSummaries(
+          page.sessions ?? page.items ?? [],
+        )) {
           if (
             row.cwd === path &&
             !row.archived &&

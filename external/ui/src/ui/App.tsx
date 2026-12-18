@@ -9599,6 +9599,11 @@ export function App() {
         ) : null}
         {atSwarmRoot ? null : (
           <ChatScreen
+            slotCommands={{
+              newChat: () => goHome(),
+              history: onOpenHistoryFromNav,
+              settings: openSettingsFromNav,
+            }}
             title={currentTitle}
             {...(childHeaderTitle !== undefined
               ? { headerTitle: childHeaderTitle }

@@ -230,14 +230,14 @@ export function extensionSessions(
     offset?: number;
   }) => {
     const params = new URLSearchParams();
-    if (query?.archive) params.set("archive", query.archive);
+    if (query?.archive) params.set("archived", query.archive);
     if (query?.limit !== undefined) params.set("limit", String(query.limit));
-    if (query?.offset !== undefined) params.set("offset", String(query.offset));
+    if (query?.offset !== undefined) params.set("cursor", String(query.offset));
     const suffix = params.toString() ? `?${params}` : "";
-    const body = await getJSON<{ items?: unknown[] }>(
+    const body = await getJSON<{ sessions?: unknown[]; items?: unknown[] }>(
       `/coddy/sessions${suffix}`,
     );
-    return normalizeSummaries(body.items ?? []);
+    return normalizeSummaries(body.sessions ?? body.items ?? []);
   };
   const patch = async (sessionId: string, body: Record<string, unknown>) => {
     active();
