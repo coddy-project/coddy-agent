@@ -1,3 +1,9 @@
+export type {
+  NamespaceAPI,
+  NamespaceBinding,
+  NamespaceOf,
+  APIMethod,
+} from "./namespaces";
 export type { ExtensionAPI as Coddy } from "./runtime";
 export type {
   SlotName,
@@ -29,6 +35,7 @@ export type CoddyManifest = (
 ) & {
   backend?: { type: "wazero"; entry: string; abi: 1 };
   contributes?: {
+    api_methods?: readonly import("./namespaces").APIMethod[];
     hooks?: readonly {
       event: string;
       handler: string;

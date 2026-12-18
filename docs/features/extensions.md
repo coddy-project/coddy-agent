@@ -52,7 +52,7 @@ The id uses lowercase ASCII letters, digits and hyphens, starts with a letter an
 
 Before the first app render, the browser fetches the enabled packages' `ui.styles` and the legacy engine's `ui.compat_styles` and installs them. Activation adopts the same nodes later, so nothing flashes or loads twice. This gate waits for CSS only, never for JavaScript evaluation or `activate()`; a stalled or broken asset gives up after five seconds and is reported on the extension card instead of holding the app off the screen.
 
-The optional top-level `permissions` lists the scopes the package declares: `ui.page`, `ui.alter`, `sessions.read`, `sessions.assets.write`, `sessions.title`, `sessions.prompt`, `workspace.switch`, `workspace.read`, `workspace.write`, `process.exec`, `net.fetch`, `events.publish`, `ide.actions`, `hooks.run`, `permissions.decide`, `tools.execute`, `context.submit`, `kv`, `config.read`, `config.write` and `llm.complete`. The vocabulary is closed - at most 32 dotted lowercase names, and an unknown one is refused at install. Enablement stays the authority gate for browser code; v2 backend host calls also check these scopes and the calling tool's `uses`.
+The optional top-level `permissions` lists the scopes the package declares: `ui.page`, `ui.alter`, `sessions.read`, `sessions.assets.write`, `sessions.title`, `sessions.prompt`, `workspace.switch`, `workspace.read`, `workspace.write`, `process.exec`, `net.fetch`, `events.publish`, `ide.actions`, `api.publish`, `hooks.run`, `permissions.decide`, `tools.execute`, `context.submit`, `kv`, `config.read`, `config.write` and `llm.complete`. The vocabulary is closed - at most 32 dotted lowercase names, and an unknown one is refused at install. Enablement stays the authority gate for browser code; v2 backend host calls also check these scopes and the calling tool's `uses`.
 
 `required_features` names the API capabilities the package needs, such as `composer.controls`, `stream.text`, `providers.upsert` or `theme.color`. `engines.coddy` holds space-separated semver comparisons, for example `>=1.4.23 <2.0.0`. Coddy checks both before it reads or imports the module. A missing feature or an incompatible host leaves an actionable error in Settings and runs no package code.
 
@@ -1041,6 +1041,45 @@ Declare `hooks.run` and a backend. Add `{"event":"FirstPrompt","handler":"contex
 For `ToolExecute` also declare `tools.execute`. Alternatively, declare a `tool_executors` entry with a WASM operation as `handler` in place of `editor` and grant `tools.execute`. A handler can answer `{"hookSpecificOutput":{"hookEventName":"ToolExecute","handled":true,"toolResult":"done"}}` after the permission check. Return `{}` only if no action was taken. Executor failures block local execution. The ordinary post-call hooks and output limits apply.
 
 With `workspace.read`, a WASM `ToolExecute` handler also receives `preview` for supported file edits. An executor may use `{"status":"handled","output":"done"}`, `{"status":"declined"}`, `{"status":"error","error":"conflict"}` or `{"status":"unknown_outcome"}` instead of a hook answer. Only decline before taking any action.
+
+### API namespaces
+
+An API 4 UI extension can publish a named group of methods in the current window. Add `api.namespaces.v1` to `required_features`. The registry leaves `window` and `coddy` intact. A package that only aliases SDK methods needs no backend.
+
+```js
+export function activate(coddy) {
+  const { api: foxxycode, remove } = coddy.namespaces.register("foxxycode", {
+    "workspace.current": { alias: "coddy.workspace.current" },
+    "projects.recent": { alias: "workspace.listRecent" },
+    "crypto.sha256": { wasm: "sha256" },
+  })
+  return remove
+}
+```
+
+An alias runs on the caller's SDK. It preserves arguments, return values and the caller's permissions. The `coddy.` prefix is optional. Use 1-128 methods per registration and up to eight segments per method. Start each name with a lowercase ASCII letter and use up to 64 letters, digits or underscores. Coddy rejects duplicate namespaces, conflicting paths such as `a` and `a.b`, prototype names, `then` and the namespace `coddy`.
+
+For WASM, also require `api.methods.v1`, declare a backend, add `api.publish` to `permissions` and set `"contributes": {"api_methods": [{"name": "sha256"}]}`. Declare up to 64 methods. The guest receives operation `api.call` with `payload` equal to `{"method":"sha256","args":["abc"]}` and returns one JSON value. A method can call the host only through its own `uses` list, a subset of the provider's permissions. An empty or omitted list grants no host calls. Validate all arguments in the guest. Anyone with access to the Coddy API can call a published method while the package is enabled, even after the UI removes a namespace.
+
+Another extension can wait for the provider during parallel activation. Pin the owner ID and optionally the package `sha256`. The default timeout is 3000 ms. Pass `timeoutMs` to set 1-60000 ms.
+
+```js
+const foxxycode = await coddy.namespaces.waitFor("foxxycode", {
+  owner: "foxxycode-api",
+})
+const workspace = await foxxycode.workspace.current()
+const digest = await foxxycode.crypto.sha256("abc")
+```
+
+`get(name, options)` returns immediately with the API or `undefined`. A pin mismatch fails both lookups. `list()` returns names, owners, digests and method paths. TypeScript infers the registered alias signatures. Consumers can supply their shared interface to `waitFor<T>` or `get<T>`. Calling `remove()` or unloading the provider invalidates existing references. Unloading either side aborts pending WASM requests.
+
+Build the [FoxxyCode example](../../examples/extensions/foxxycode-api/main.js) with its [Go backend](../../examples/extensions/foxxycode-api/main_wasip1.go), then install and enable the ZIP in Settings. It exposes six workspace methods and hashes UTF-8 text.
+
+```sh
+cd examples/extensions/foxxycode-api
+GOOS=wasip1 GOARCH=wasm CGO_ENABLED=0 go build -buildmode=c-shared -ldflags="-s -w" -o backend.wasm .
+zip foxxycode-api.zip manifest.json main.js backend.wasm
+```
 
 ### Permission interception
 

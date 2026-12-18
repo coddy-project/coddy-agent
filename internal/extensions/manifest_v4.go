@@ -8,6 +8,11 @@ import (
 	"github.com/EvilFreelancer/coddy-agent/internal/hooks"
 )
 
+type APIMethodManifest struct {
+	Name string   `json:"name"`
+	Uses []string `json:"uses,omitempty"`
+}
+
 type HookManifest struct {
 	Event          string `json:"event"`
 	Matcher        string `json:"matcher,omitempty"`
@@ -28,6 +33,23 @@ var handlerName = regexp.MustCompile(`^[a-z][a-z0-9._-]{0,63}$`)
 func validateV4(m Manifest) error {
 	c := m.Contributes
 	has := func(scope string) bool { return slices.Contains(m.Permissions, scope) }
+	if len(c.APIMethods) > 0 || has("api.publish") {
+		if m.API != 4 || m.Backend.Entry == "" || !has("api.publish") || len(c.APIMethods) == 0 || len(c.APIMethods) > 64 {
+			return fmt.Errorf("%w: publishing methods requires api 4, a backend, api.publish and 1-64 methods", ErrInvalid)
+		}
+		seen := map[string]bool{}
+		for _, method := range c.APIMethods {
+			if !handlerName.MatchString(method.Name) || seen[method.Name] {
+				return fmt.Errorf("%w: invalid or duplicate API method %q", ErrInvalid, method.Name)
+			}
+			seen[method.Name] = true
+			for _, scope := range method.Uses {
+				if !has(scope) {
+					return fmt.Errorf("%w: API method %q uses undeclared permission %q", ErrInvalid, method.Name, scope)
+				}
+			}
+		}
+	}
 	if m.API < 4 {
 		if len(c.Hooks)+len(c.ToolExecutors) > 0 || has("hooks.run") || has("tools.execute") || has("permissions.decide") || has("context.submit") {
 			return fmt.Errorf("%w: hooks, executors and submission context require api 4", ErrInvalid)

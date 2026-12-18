@@ -1,6 +1,7 @@
 import { productOfInfo, type Product } from "../product";
 
 export const EXTENSION_FEATURES = Object.freeze([
+  "api.namespaces.v1",
   "ui.slots.v1",
   "workspace.api",
   "composer.submit",

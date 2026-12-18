@@ -52,7 +52,7 @@
 
 Перед первой отрисовкой приложения браузер загружает `ui.styles` включённых пакетов, а на устаревшем движке ещё и `ui.compat_styles`, и устанавливает их. При активации расширение использует те же узлы, поэтому интерфейс не мигает, а стили не загружаются повторно. Этот этап ждёт только загрузки CSS; он никогда не ждёт выполнения JavaScript или `activate()`. Зависший или сломанный файл прекращает загрузку через пять секунд; приложение отрисовывается, а ошибка появляется на карточке расширения.
 
-Необязательное поле `permissions` верхнего уровня перечисляет области пакета: `ui.page`, `ui.alter`, `sessions.read`, `sessions.assets.write`, `sessions.title`, `sessions.prompt`, `workspace.switch`, `workspace.read`, `workspace.write`, `process.exec`, `net.fetch`, `events.publish`, `ide.actions`, `hooks.run`, `permissions.decide`, `tools.execute`, `context.submit`, `kv`, `config.read`, `config.write` и `llm.complete`. Словарь закрытый - не больше 32 имён из строчных латинских букв и точек, неизвестное имя установка отклоняет. Для браузерного кода права даёт включение; вызовы backend v2 дополнительно проверяют эти области и `uses` вызвавшего инструмента.
+Необязательное поле `permissions` верхнего уровня перечисляет области пакета: `ui.page`, `ui.alter`, `sessions.read`, `sessions.assets.write`, `sessions.title`, `sessions.prompt`, `workspace.switch`, `workspace.read`, `workspace.write`, `process.exec`, `net.fetch`, `events.publish`, `ide.actions`, `api.publish`, `hooks.run`, `permissions.decide`, `tools.execute`, `context.submit`, `kv`, `config.read`, `config.write` и `llm.complete`. Словарь закрытый - не больше 32 имён из строчных латинских букв и точек, неизвестное имя установка отклоняет. Для браузерного кода права даёт включение; вызовы backend v2 дополнительно проверяют эти области и `uses` вызвавшего инструмента.
 
 `required_features` перечисляет возможности API, которые нужны пакету, например `composer.controls`, `stream.text`, `providers.upsert` или `theme.color`. `engines.coddy` содержит сравнения версий semver через пробел, например `>=1.4.23 <2.0.0`. Coddy проверяет оба поля до чтения и импорта модуля. Если возможности нет или хост несовместим, код пакета не выполняется, а в настройках появляется понятная ошибка.
 
@@ -1042,6 +1042,45 @@ export async function activate(coddy) {
 
 С правом `workspace.read` обработчик WASM для `ToolExecute` также получает `preview` для поддерживаемых правок. Исполнитель может вернуть вместо ответа хука `{"status":"handled","output":"done"}`, `{"status":"declined"}`, `{"status":"error","error":"conflict"}` или `{"status":"unknown_outcome"}`. Отказаться от выполнения можно только до начала работы.
 
+### Пространства имён API
+
+Расширение интерфейса с API 4 может опубликовать группу методов под общим именем в текущем окне. Добавьте `api.namespaces.v1` в `required_features`. Реестр не меняет `window` и `coddy`. Если пакет задаёт только алиасы методов SDK, ему не нужен backend.
+
+```js
+export function activate(coddy) {
+  const { api: foxxycode, remove } = coddy.namespaces.register("foxxycode", {
+    "workspace.current": { alias: "coddy.workspace.current" },
+    "projects.recent": { alias: "workspace.listRecent" },
+    "crypto.sha256": { wasm: "sha256" },
+  })
+  return remove
+}
+```
+
+Алиас вызывает метод SDK того расширения, которое к нему обратилось. Сохраняются аргументы, возвращаемые значения и права вызывающего расширения. Префикс `coddy.` можно опустить. За один вызов можно зарегистрировать от 1 до 128 методов. В пути к методу допускается до восьми частей. Каждое имя начинается со строчной латинской буквы и содержит до 64 латинских букв, цифр или знаков подчёркивания. Coddy отклоняет занятые имена, пересекающиеся пути вроде `a` и `a.b`, имена свойств прототипа, `then` и пространство `coddy`.
+
+Для WASM укажите также `api.methods.v1`, объявите backend, добавьте `api.publish` в `permissions` и задайте `"contributes": {"api_methods": [{"name": "sha256"}]}`. Можно объявить до 64 методов. Модуль получает операцию `api.call` с `payload` вида `{"method":"sha256","args":["abc"]}` и возвращает одно значение JSON. Для обращений к хосту метод может использовать только те разрешения пакета, которые перечислены в `uses` самого метода. Если список пуст или отсутствует, вызовы хоста запрещены. Проверяйте все аргументы в модуле. Пока пакет включён, его опубликованный метод доступен всем, у кого есть доступ к API Coddy, даже после удаления пространства имён из интерфейса.
+
+Если расширения запускаются параллельно, другое расширение может дождаться регистрации. Укажите ID владельца и при необходимости `sha256` пакета. По умолчанию ожидание длится 3000 мс. Параметр `timeoutMs` принимает значения от 1 до 60000 мс.
+
+```js
+const foxxycode = await coddy.namespaces.waitFor("foxxycode", {
+  owner: "foxxycode-api",
+})
+const workspace = await foxxycode.workspace.current()
+const digest = await foxxycode.crypto.sha256("abc")
+```
+
+`get(name, options)` сразу возвращает API или `undefined`. Если владелец или хеш не совпал, оба способа поиска возвращают ошибку. `list()` перечисляет имена, владельцев, хеши и пути к методам. TypeScript выводит сигнатуры алиасов при регистрации. Вызывающее расширение может указать общий интерфейс в `waitFor<T>` или `get<T>`. После `remove()` или выгрузки владельца старые ссылки перестают работать. При выгрузке любой из сторон SDK отменяет незавершённые запросы к WASM.
+
+Соберите [пример FoxxyCode](../../../examples/extensions/foxxycode-api/main.js) с [модулем на Go](../../../examples/extensions/foxxycode-api/main_wasip1.go), затем установите ZIP и включите расширение в настройках. Пример предоставляет шесть методов рабочей папки и вычисляет хеш текста в UTF-8.
+
+```sh
+cd examples/extensions/foxxycode-api
+GOOS=wasip1 GOARCH=wasm CGO_ENABLED=0 go build -buildmode=c-shared -ldflags="-s -w" -o backend.wasm .
+zip foxxycode-api.zip manifest.json main.js backend.wasm
+```
+
 ### Перехват разрешений
 
 Для обоих событий нужны API 4, backend WASM, `hooks.run` и `permissions.decide`. Добавьте в `contributes.hooks` обработчики нужных инструментов. Доверенные файлы хуков принимают те же события.
@@ -1211,7 +1250,7 @@ extensions:
 
 <!-- docsgen:source sha256=fa1a340c75c90c4f -->
 
-<!-- docsgen:source sha256=52110794c48fdbb8 -->
+<!-- docsgen:source sha256=320cc3569025bd0d -->
 
 <!-- docsgen:source sha256=e035be4679d6a2d0 -->
 
@@ -1622,6 +1661,8 @@ extensions:
 <!-- docsgen:source sha256=c70cf41f47117ade -->
 
 <!-- docsgen:source sha256=fd96afa788e8377d -->
+
+<!-- docsgen:source sha256=68d1e957ff1acb74 -->
 
 <!-- docsgen:source sha256=89c46fe6f7b4de1e -->
 

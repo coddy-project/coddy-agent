@@ -99,6 +99,11 @@ import {
 } from "./hostCompatibility";
 
 import { slotNames, validateSlot, type SlotContribution } from "./slots";
+import {
+  NamespaceRegistry,
+  type NamespaceAPI,
+  type APIMethod,
+} from "./namespaces";
 import { submissionAPI } from "./submission";
 import { extensionWorkspace } from "./workspace";
 export type ExtensionEntry = {
@@ -114,6 +119,7 @@ export type ExtensionEntry = {
    * the declaration is the vocabulary a later phase enforces. */
   permissions?: readonly string[];
   required_features?: readonly string[];
+  contributes?: { api_methods?: readonly APIMethod[] };
   backend?: { type: string; entry: string; abi: number };
   engines?: { coddy?: string };
   ui: { entry: string; styles?: string[]; compat_styles?: string[] };
@@ -147,6 +153,7 @@ export type ExtensionAPI = {
   settings: ExtensionSettingsAPI;
   i18n: ExtensionI18nAPI;
   host: ExtensionHostAPI;
+  namespaces: NamespaceAPI;
   config: ExtensionConfigAPI;
   workspace: ReturnType<typeof extensionWorkspace>;
   sessions: ExtensionSessionsAPI;
@@ -436,6 +443,7 @@ export class ExtensionRuntime {
   private evaluatedDigests = new Map<string, string>();
   private failed = new Map<string, string>();
   private compatStyles = new Map<string, HTMLStyleElement[]>();
+  private readonly namespaceRegistry = new NamespaceRegistry();
   private hostInfo: Promise<ExtensionHostInfo> | null = null;
   readonly incoming = new IncomingStream((owner, message) => {
     this.publish({ errors: { ...this.state.errors, [owner]: message } });
@@ -685,6 +693,11 @@ export class ExtensionRuntime {
       id: entry.id,
       signal: controller.signal,
       React,
+      namespaces: this.namespaceRegistry.bind(
+        entry,
+        controller.signal,
+        () => api,
+      ),
       assets: { text: assetText, bytes: assetBytes },
       net: extensionNetwork(entry.id, entry.sha256, controller.signal),
       events: {

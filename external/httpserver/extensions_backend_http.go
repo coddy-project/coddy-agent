@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"mime"
 	"net/http"
 	"net/textproto"
 	"strconv"
@@ -20,6 +21,7 @@ import (
 )
 
 func (s *Server) registerExtensionBackendRoutes() {
+	s.mux.HandleFunc("POST /coddy/extensions/{id}/methods/call", s.extensionMethodCall)
 	s.mux.HandleFunc("POST /coddy/extensions/{id}/editor", s.extensionEditor)
 	s.mux.HandleFunc("GET /coddy/extensions-events", s.extensionEventsStream)
 	s.mux.HandleFunc("GET /coddy/modes", func(w http.ResponseWriter, _ *http.Request) {
@@ -33,6 +35,51 @@ func (s *Server) registerExtensionBackendRoutes() {
 	s.mux.HandleFunc("POST /coddy/extensions/{id}/questions/ask", s.extensionQuestionAsk)
 	s.mux.HandleFunc("POST /coddy/extensions/{id}/questions/answer", s.extensionQuestionAnswer)
 	s.mux.HandleFunc("POST /coddy/sessions/{id}/messages/append", s.extensionMessageAppend)
+}
+
+// Only api.call is reachable here. A public method name is data, never a
+// guest operation such as a hook, a tool or the HTTP adapter.
+func (s *Server) extensionMethodCall(w http.ResponseWriter, r *http.Request) {
+	if media, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type")); media != "application/json" {
+		http.Error(w, errorJSON("expected application/json"), http.StatusUnsupportedMediaType)
+		return
+	}
+	var req struct {
+		SHA256 string            `json:"sha256"`
+		Method string            `json:"method"`
+		Args   []json.RawMessage `json:"args"`
+	}
+	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
+	if errors.As(err, new(*http.MaxBytesError)) {
+		http.Error(w, errorJSON("method request exceeds 1 MiB"), http.StatusRequestEntityTooLarge)
+		return
+	}
+	if err != nil || json.Unmarshal(raw, &req) != nil || req.SHA256 == "" || req.Method == "" || req.Args == nil {
+		http.Error(w, errorJSON("expected sha256, method and args array"), http.StatusBadRequest)
+		return
+	}
+	entry, ok := extensionBackendEntry(s.activeCfg().Paths.Home, r.PathValue("id"), req.SHA256)
+	if !ok || entry.API != 4 {
+		http.Error(w, errorJSON("extension backend is unavailable or its digest changed"), http.StatusConflict)
+		return
+	}
+	for _, method := range entry.Contributes.APIMethods {
+		if method.Name != req.Method {
+			continue
+		}
+		ctx := extensions.WithHostUses(r.Context(), method.Uses)
+		result, err := s.invokeExtensionBackend(ctx, entry, "api.call", map[string]any{"method": method.Name, "args": req.Args})
+		if err != nil {
+			http.Error(w, errorJSON(err.Error()), http.StatusBadGateway)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		_ = json.NewEncoder(w).Encode(map[string]json.RawMessage{"result": result})
+		return
+	}
+	http.Error(w, errorJSON("method is not published"), http.StatusForbidden)
 }
 
 func (s *Server) extensionEventsStream(w http.ResponseWriter, r *http.Request) {

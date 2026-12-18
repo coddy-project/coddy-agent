@@ -43,6 +43,7 @@ var versionComparatorPattern = regexp.MustCompile(`^(>=|<=|>|<|=)?v?[0-9]+\.[0-9
 var knownScopes = map[string]bool{
 	"hooks.run":             true,
 	"permissions.decide":    true,
+	"api.publish":           true,
 	"tools.execute":         true,
 	"context.submit":        true,
 	"ui.page":               true,
