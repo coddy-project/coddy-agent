@@ -1,5 +1,7 @@
 # OpenAI-compatible HTTP API
 
+To start a chat in a [workspace tab](../features/extensions.md#workspace-tabs), send `{"path":"/srv/studio","workspaceTab":{"owner":"demo","id":"code","sha256":"…","tools":["read"]}}` to `POST /coddy/sessions/{id}/workspace` with a fresh session ID and an enabled API 4 UI package. A stale digest or invalid tool list returns 400. An existing session or mixed workspace operation returns 409. The workspace context and History rows carry `workspaceTab` as `demo/code`. `GET /coddy/sessions?workspace_tab=demo%2Fcode` filters before pagination and leaves the global activity badge unchanged.
+
 For [workspace groups](../features/workspace-groups.md), `GET /coddy/workspace/group?path=<cwd>` returns the saved group or `{"folders":[]}`; `PUT` at the same URL saves a Group body and `DELETE` forgets it. Before the first prompt, `POST /coddy/sessions/{id}/workspace` with `{"group": Group}` applies a group to a root session. Send it separately from path and branch changes. `GET /coddy/workspace/context` can include the group of an existing session.
 
 `GET /coddy/workspace/groups` lists saved projects as `{"groups":[{"id":"…","name":"…"}]}` without folder paths. In `GET /coddy/sessions`, only chats started with a workspace group have `workspaceGroupId` and `workspaceGroupName`. History matches chats by project ID, not by folder path.

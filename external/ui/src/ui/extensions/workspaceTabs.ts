@@ -1,0 +1,299 @@
+import { randomSessionHex } from "../sessions/draftSessions";
+import type { ExtensionEntry } from "./runtime";
+import type { ExtensionSessionsAPI, SessionSummary } from "./sessions";
+import { boundWorkspace } from "./workspace";
+
+export type WorkspaceTabSpec = Readonly<{
+  id: string;
+  title: string;
+  workspace: string;
+  /** Exact tool names. Omitting tools follows the host, [] offers no tools. */
+  tools?: readonly string[];
+}>;
+export type WorkspaceTab = WorkspaceTabSpec &
+  Readonly<{ key: string; owner: string; sha256: string }>;
+type Page = {
+  limit?: number;
+  offset?: number;
+  archive?: "exclude" | "only" | "all";
+};
+export type WorkspaceTabHandle = {
+  key: string;
+  activate(): Promise<void>;
+  /** Open an empty composer. The chat is created on the first send. */
+  newSession(): Promise<void>;
+  /** Create a server session for sessions.send without changing the view. */
+  createSession(): Promise<string>;
+  openSession(id: string): Promise<void>;
+  listSessions(page?: Page): Promise<readonly SessionSummary[]>;
+  remove(): void;
+};
+export function tabBinding({ owner, id, sha256, tools }: WorkspaceTab) {
+  return { owner, id, sha256, tools };
+}
+type Host = {
+  home: (path?: string, fresh?: boolean) => void;
+  open: (id: string) => void;
+};
+type Row = { tab: WorkspaceTab; handle: WorkspaceTabHandle; last?: string };
+type Snapshot = { tabs: readonly WorkspaceTab[]; current: WorkspaceTab | null };
+export const noTabs: Snapshot = { tabs: [], current: null };
+
+export class WorkspaceTabs {
+  private rows = new Map<string, Row>();
+  private state: Snapshot = noTabs;
+  private host?: Host | undefined;
+  private listeners = new Set<() => void>();
+  private generation = 0;
+  private defaultSession = "";
+  private viewed: { sid: string; key: string; path: string } | undefined;
+
+  snapshot = () => this.state;
+  subscribe = (notify: () => void) => {
+    this.listeners.add(notify);
+    return () => {
+      this.listeners.delete(notify);
+    };
+  };
+  attach(host: Host) {
+    this.host = host;
+    return () => {
+      if (this.host === host) this.host = undefined;
+    };
+  }
+  private publish(current: WorkspaceTab | null) {
+    this.state = {
+      current,
+      tabs: Object.freeze(Array.from(this.rows.values(), (row) => row.tab)),
+    };
+    for (const fn of this.listeners) fn();
+  }
+  // A deep link, a history pick and a browser back action all restore the
+  // server's tab. Ignore snapshots that belong to an earlier navigation.
+  observe(sid: string, key: string, path: string) {
+    this.viewed = sid || key ? { sid, key, path } : undefined;
+    if (!sid && !key) {
+      const current = this.rows.get(this.state.current?.key ?? "");
+      if (current) current.last = "";
+      else this.defaultSession = "";
+      return;
+    }
+    if (!key) this.defaultSession = sid;
+    const row = this.rows.get(key);
+    const next = row && row.tab.workspace === path ? row : undefined;
+    if (next) next.last = sid;
+    if (this.state.current !== (next?.tab ?? null)) {
+      this.generation++;
+      this.publish(next?.tab ?? null);
+    }
+  }
+  async activate(key: string | null) {
+    if (!key) {
+      this.generation++;
+      this.viewed = undefined;
+      this.publish(null);
+      if (this.defaultSession) this.host?.open(this.defaultSession);
+      else this.host?.home();
+      return;
+    }
+    const row = this.rows.get(key);
+    if (!row) throw new Error("Unknown workspace tab");
+    await row.handle.activate();
+  }
+
+  bind(
+    entry: ExtensionEntry,
+    signal: AbortSignal,
+    sessions: () => ExtensionSessionsAPI,
+  ) {
+    const alive = () => {
+      if (entry.api !== 4) throw new Error("Workspace tabs require API 4");
+      if (signal.aborted) throw new Error("Extension disposed");
+    };
+    const register = (spec: WorkspaceTabSpec): WorkspaceTabHandle => {
+      alive();
+      for (const scope of ["ui.page", "workspace.switch", "sessions.read"]) {
+        if (!entry.permissions?.includes(scope))
+          throw new Error("Workspace tabs require " + scope);
+      }
+      const { id, title, workspace, tools } = spec;
+      if (
+        typeof id !== "string" ||
+        !/^[a-z][a-z0-9_-]{0,63}$/.test(id) ||
+        !title.trim() ||
+        title.length > 80 ||
+        !/^(?:\/|[a-zA-Z]:[\\/]|\\\\)/.test(workspace.trim())
+      )
+        throw new Error("Invalid workspace tab");
+      if (
+        tools !== undefined &&
+        (!Array.isArray(tools) ||
+          tools.length > 256 ||
+          new Set(tools).size !== tools.length ||
+          tools.some(
+            (n) => typeof n !== "string" || !/^[a-zA-Z0-9_.:-]{1,256}$/.test(n),
+          ))
+      )
+        throw new Error("Invalid tab tools");
+      const key = entry.id + "/" + id;
+      if (this.rows.has(key))
+        throw new Error("Duplicate workspace tab: " + key);
+      const tab: WorkspaceTab = Object.freeze({
+        key,
+        id,
+        title: title.trim(),
+        workspace: workspace.trim().startsWith("/")
+          ? workspace.trim()
+          : workspace.trim().replaceAll("/", "\\"),
+
+        owner: entry.id,
+        sha256: entry.sha256,
+        ...(tools ? { tools: Object.freeze([...tools]) } : {}),
+      });
+      const check = () => {
+        alive();
+        if (this.rows.get(key) !== row)
+          throw new Error("Workspace tab removed");
+      };
+      const listSessions = async (page: Page = {}) => {
+        check();
+        const items = await sessions().list({
+          ...page,
+          cwd: tab.workspace,
+          workspaceTab: key,
+        });
+        check();
+        return items.filter((s) => s.workspaceTab === key);
+      };
+      const select = async (target?: "new" | { id: string }) => {
+        check();
+        const seq = ++this.generation;
+        const res = await fetch(
+          "/coddy/workspace/context?path=" + encodeURIComponent(tab.workspace),
+          { signal },
+        );
+        if (!res.ok || (await res.json()).path !== tab.workspace)
+          throw new Error("Workspace unavailable: " + tab.workspace);
+        let sid = target === "new" ? "" : (target?.id ?? row.last);
+        if (target && target !== "new" && !target.id.trim())
+          throw new Error("Missing session ID");
+        if (sid) {
+          const response = await fetch("/coddy/workspace/context", {
+            signal,
+            headers: { "X-Coddy-Session-ID": sid },
+          });
+          if (!response.ok && response.status !== 404)
+            throw new Error("Session workspace unavailable");
+          const ctx = response.ok ? await response.json() : null;
+          if (ctx?.workspaceTab !== key || ctx.path !== tab.workspace) {
+            if (target) throw new Error("Session outside workspace tab");
+            sid = undefined;
+          }
+        }
+        if (sid === undefined) {
+          const [first] = await listSessions({ limit: 1 });
+          sid = first?.id ?? "";
+        }
+        check();
+        if (seq !== this.generation) return;
+        if (!this.host) throw new Error("Workspace surface unavailable");
+        if (boundWorkspace() && boundWorkspace() !== tab.workspace)
+          throw new Error("Workspace locked");
+        this.viewed = undefined;
+        row.last = sid ?? "";
+        this.publish(tab);
+        if (sid) this.host.open(sid);
+        else this.host.home(tab.workspace, target === "new");
+      };
+      const remove = () => {
+        if (this.rows.get(key) !== row) return;
+        this.rows.delete(key);
+        signal.removeEventListener("abort", remove);
+        this.publish(this.state.current === tab ? null : this.state.current);
+      };
+      const handle = {
+        key,
+        activate: () => select(),
+        newSession: () => select("new"),
+        createSession: async () => {
+          check();
+          if (boundWorkspace() && boundWorkspace() !== tab.workspace)
+            throw new Error("Workspace locked");
+          const sid = "sess_" + randomSessionHex(18);
+          const response = await fetch(
+            "/coddy/sessions/" + sid + "/workspace",
+            {
+              method: "POST",
+              headers: {
+                "Content-Type": "application/json",
+                "X-Coddy-Session-ID": sid,
+              },
+              body: JSON.stringify({
+                path: tab.workspace,
+                workspaceTab: tabBinding(tab),
+              }),
+              signal,
+            },
+          );
+          if (!response.ok)
+            throw new Error("Workspace tab: HTTP " + response.status);
+          const ctx = await response.json();
+          check();
+          if (
+            ctx.workspaceTab !== key ||
+            ctx.path !== tab.workspace ||
+            ctx.id !== sid
+          )
+            throw new Error("Workspace tab mismatch");
+          return sid;
+        },
+        openSession: (id: string) => select({ id }),
+        listSessions,
+        remove,
+      };
+      const row: Row = { tab, handle };
+      this.rows.set(key, row);
+      signal.addEventListener("abort", remove, { once: true });
+      this.publish(this.state.current);
+      if (this.viewed?.key === key)
+        this.observe(this.viewed.sid, key, this.viewed.path);
+      return handle;
+    };
+    return {
+      register,
+      current: () => {
+        alive();
+        return this.state.current;
+      },
+      list: () => {
+        alive();
+        return this.state.tabs;
+      },
+      activate: (key: string | null) => {
+        alive();
+        if (!entry.permissions?.includes("workspace.switch"))
+          throw new Error("Requires workspace.switch");
+        return this.activate(key);
+      },
+      onDidChange: (fn: (tab: WorkspaceTab | null) => void) => {
+        alive();
+        let previous = this.state.current;
+        const unsubscribe = this.subscribe(() => {
+          if (previous === this.state.current) return;
+          previous = this.state.current;
+          try {
+            fn(previous);
+          } catch (error) {
+            console.warn("Workspace tab listener failed", error);
+          }
+        });
+        const remove = () => {
+          unsubscribe();
+          signal.removeEventListener("abort", remove);
+        };
+        signal.addEventListener("abort", remove, { once: true });
+        return { remove };
+      },
+    };
+  }
+}

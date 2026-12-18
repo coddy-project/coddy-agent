@@ -104,6 +104,7 @@ import {
   type NamespaceAPI,
   type APIMethod,
 } from "./namespaces";
+import { WorkspaceTabs } from "./workspaceTabs";
 import { submissionAPI } from "./submission";
 import { extensionWorkspace } from "./workspace";
 export type ExtensionEntry = {
@@ -154,6 +155,7 @@ export type ExtensionAPI = {
   i18n: ExtensionI18nAPI;
   host: ExtensionHostAPI;
   namespaces: NamespaceAPI;
+  tabs: ReturnType<WorkspaceTabs["bind"]>;
   config: ExtensionConfigAPI;
   workspace: ReturnType<typeof extensionWorkspace>;
   sessions: ExtensionSessionsAPI;
@@ -443,6 +445,7 @@ export class ExtensionRuntime {
   private evaluatedDigests = new Map<string, string>();
   private failed = new Map<string, string>();
   private compatStyles = new Map<string, HTMLStyleElement[]>();
+  readonly tabs = new WorkspaceTabs();
   private readonly namespaceRegistry = new NamespaceRegistry();
   private hostInfo: Promise<ExtensionHostInfo> | null = null;
   readonly incoming = new IncomingStream((owner, message) => {
@@ -693,6 +696,7 @@ export class ExtensionRuntime {
       id: entry.id,
       signal: controller.signal,
       React,
+      tabs: this.tabs.bind(entry, controller.signal, () => api.sessions),
       namespaces: this.namespaceRegistry.bind(
         entry,
         controller.signal,

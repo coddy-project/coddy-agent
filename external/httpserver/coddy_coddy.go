@@ -1057,6 +1057,15 @@ func (s *Server) coddySessionsList(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rows, activeCount := snap.rows, snap.activeCount
+	if tab := r.URL.Query().Get("workspace_tab"); tab != "" {
+		filtered := rows[:0]
+		for _, row := range rows {
+			if row.WorkspaceTab == tab {
+				filtered = append(filtered, row)
+			}
+		}
+		rows = filtered
+	}
 	if q := strings.TrimSpace(r.URL.Query().Get("q")); q != "" {
 		rows, err = fs.FilterSnapshotListForSearchContext(r.Context(), rows, q)
 		if r.Context().Err() != nil {
@@ -1138,6 +1147,9 @@ func (s *Server) coddySessionsList(w http.ResponseWriter, r *http.Request) {
 		}
 		if row.CWD != "" {
 			ent["cwd"] = row.CWD
+			if row.WorkspaceTab != "" {
+				ent["workspaceTab"] = row.WorkspaceTab
+			}
 			root, seen := repoRoots[row.CWD]
 			if !seen {
 				root = sessionRepoRoot(row.CWD)

@@ -3619,7 +3619,7 @@ func (a *Agent) callMCPTool(ctx context.Context, serverName, toolName, argsJSON 
 func (a *Agent) currentToolDefinitions(mode string) []llm.ToolDefinition {
 	ts := a.activeToolset()
 	defs := filterToolDefsByToolset(a.sessionToolDefinitions(mode), ts)
-	if st := sessionStatePtr(a.state); st != nil && st.ReadOnlyWorkspaceGroup() {
+	if st := sessionStatePtr(a.state); st != nil && (st.ReadOnlyWorkspaceGroup() || st.WorkspaceTab() != nil) {
 		restriction := st.GetTurnRestriction()
 		filtered := defs[:0]
 		for _, def := range defs {
@@ -3627,7 +3627,7 @@ func (a *Agent) currentToolDefinitions(mode string) []llm.ToolDefinition {
 				filtered = append(filtered, def)
 			}
 		}
-		return filtered
+		defs = filtered
 	}
 	if toolsetAllows(ts, session.SubagentPeersToolName) {
 		return defs

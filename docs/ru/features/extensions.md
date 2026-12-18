@@ -1042,6 +1042,39 @@ export async function activate(coddy) {
 
 С правом `workspace.read` обработчик WASM для `ToolExecute` также получает `preview` для поддерживаемых правок. Исполнитель может вернуть вместо ответа хука `{"status":"handled","output":"done"}`, `{"status":"declined"}`, `{"status":"error","error":"conflict"}` или `{"status":"unknown_outcome"}`. Отказаться от выполнения можно только до начала работы.
 
+### Вкладки рабочих папок
+
+Расширение API 4 может добавить вкладки над чатом. У каждой вкладки своя папка, фильтр истории и необязательный список инструментов агента. Укажите `workspace.tabs.v1` в `required_features` и разрешения `ui.page`, `workspace.switch` и `sessions.read`. Передавайте абсолютные пути на сервере. Их можно получить через `coddy.workspace.pickFolder()` или `listRecent()`.
+
+```js
+const code = coddy.tabs.register({
+  id: "code",
+  title: "Code",
+  workspace: "/srv/studio",
+  tools: ["read", "edit", "write", "run_command"]
+})
+const cowork = coddy.tabs.register({
+  id: "cowork",
+  title: "Cowork",
+  workspace: "/srv/research",
+  tools: ["read", "glob", "grep", "websearch"]
+})
+
+await cowork.activate()
+const chats = await cowork.listSessions({ limit: 20 })
+if (chats.length) await cowork.openSession(chats[0].id)
+```
+
+[Пример Code и Cowork](../../../examples/extensions/workspace-tabs/main.js) использует текущую папку и другую папку из недавних, если она есть. В меню расширений можно выбрать папку для каждой вкладки. Пример сохраняет выбор в `extension_values.workspace-tabs`. В дистрибутиве можно заранее задать там поля `code` и `cowork`.
+
+![Вкладка Cowork с папкой Research](../../assets/extensions/workspace-tabs-cowork-dark-1280.png)
+![Вкладка Code с папкой Studio на телефоне](../../assets/extensions/workspace-tabs-code-dark-390.png)
+
+- `activate()` возвращает последний открытый чат вкладки. При первом выборе откроется первая сессия из истории или пустое поле ввода. `newSession()` открывает новый чат. `createSession()` создаёт сессию на сервере и возвращает её ID без перехода на другой экран. Передайте ID в `coddy.sessions.send` с разрешением `sessions.prompt`. Пустой чат появится в истории после первого сообщения.
+- `listSessions({ offset, limit, archive })` отбирает сессии по папке и ключу `extension-id/tab-id` до разбивки на страницы. `openSession(id)` проверяет оба условия. Две вкладки могут работать в одной папке и хранить отдельные чаты и черновики. На основной вкладке продукта доступна вся история.
+- `coddy.tabs.list()` возвращает список вкладок, `current()` - текущую вкладку. `activate(key)` выбирает вкладку, `activate(null)` возвращает на основную вкладку, `onDidChange(fn)` подписывает обработчик на переключения. Вызовите `remove()` у подписки или регистрации, чтобы её убрать. При выгрузке расширения вкладки исчезнут, сохранённые чаты останутся.
+- Ключ вкладки и список инструментов хранятся в сессии и сохраняются после перезапуска. Укажите до 256 точных имён встроенных инструментов, инструментов расширений или MCP. Пропустите `tools` для обычного набора или передайте `[]`, чтобы отключить все инструменты. Сервер фильтрует инструменты для модели и проверяет вызовы перед выполнением. Режим, набор инструментов, запросы разрешений и другие ограничения продолжают действовать. Изменения касаются новых чатов. У вкладок общий сервер Coddy, учётные данные и права в ОС. Рабочая папка задаёт текущий каталог и не изолирует команды или секреты.
+
 ### Пространства имён API
 
 Расширение интерфейса с API 4 может опубликовать группу методов под общим именем в текущем окне. Добавьте `api.namespaces.v1` в `required_features`. Реестр не меняет `window` и `coddy`. Если пакет задаёт только алиасы методов SDK, ему не нужен backend.
@@ -1661,6 +1694,8 @@ extensions:
 <!-- docsgen:source sha256=c70cf41f47117ade -->
 
 <!-- docsgen:source sha256=fd96afa788e8377d -->
+
+<!-- docsgen:source sha256=f481b8629f6d7a05 -->
 
 <!-- docsgen:source sha256=68d1e957ff1acb74 -->
 

@@ -1116,6 +1116,7 @@ func (m *Manager) loadSessionFromDisk(ctx context.Context, params acp.SessionLoa
 	st.RestoreMetaWithoutPersist(mode, snap.Meta.SelectedModelID, snap.Meta.SelectedReasoning, snap.Meta.SelectedServiceTier, snap.Meta.AgentMemory)
 	st.restoreTurnServiceTier(snap.Meta.TurnServiceTier)
 	st.RestoreToolsetWithoutPersist(snap.Meta.SelectedToolset)
+	st.restoreWorkspaceTab(snap.Meta.WorkspaceTab)
 	if snap.Meta.Goal != nil {
 		st.RestoreGoalWithoutPersist(*snap.Meta.Goal)
 	}
@@ -1436,6 +1437,7 @@ func (m *Manager) PreviewHTTPSession(sessionID string) (*State, error) {
 	st.RestoreMetaWithoutPersist(mode, snap.Meta.SelectedModelID, snap.Meta.SelectedReasoning, snap.Meta.SelectedServiceTier, snap.Meta.AgentMemory)
 	st.restoreTurnServiceTier(snap.Meta.TurnServiceTier)
 	st.RestoreToolsetWithoutPersist(snap.Meta.SelectedToolset)
+	st.restoreWorkspaceTab(snap.Meta.WorkspaceTab)
 	if snap.Meta.IsSubagentRun() {
 		st.SetSubagentMeta(SubagentMeta{
 			Name:            snap.Meta.SubagentName,

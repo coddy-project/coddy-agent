@@ -404,11 +404,12 @@ func (s *Server) coddySessionWorkspacePost(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	var body struct {
-		Path     string          `json:"path"`
-		Branch   string          `json:"branch"`
-		Worktree bool            `json:"worktree"`
-		Create   bool            `json:"create"`
-		Group    json.RawMessage `json:"group"`
+		Path     string               `json:"path"`
+		Branch   string               `json:"branch"`
+		Worktree bool                 `json:"worktree"`
+		Create   bool                 `json:"create"`
+		Group    json.RawMessage      `json:"group"`
+		Tab      *workspaceTabRequest `json:"workspaceTab"`
 	}
 	var raw json.RawMessage
 	decoder := json.NewDecoder(r.Body)
@@ -448,6 +449,18 @@ func (s *Server) coddySessionWorkspacePost(w http.ResponseWriter, r *http.Reques
 			existing = fs.HasPersistedSnapshot(id)
 		}
 	}
+	var tab *session.WorkspaceTab
+	if body.Tab != nil {
+		if existing || !filepath.IsAbs(strings.TrimSpace(body.Path)) || group != nil || body.Create || body.Worktree || body.Branch != "" {
+			http.Error(w, errorJSON("workspaceTab requires a fresh session and an absolute path only"), http.StatusConflict)
+			return
+		}
+		tab = body.Tab.resolve(s.activeCfg().Paths.Home)
+		if tab == nil {
+			http.Error(w, errorJSON("invalid or unavailable workspace tab"), http.StatusBadRequest)
+			return
+		}
+	}
 	if p := strings.TrimSpace(body.Path); p != "" && !existing {
 		abs, verr := session.ValidateWorkspaceDir(p)
 		if verr != nil {
@@ -482,6 +495,14 @@ func (s *Server) coddySessionWorkspacePost(w http.ResponseWriter, r *http.Reques
 	}
 
 	switch {
+	case tab != nil:
+		if err := s.mgr.BindWorkspaceTab(r.Context(), st, body.Path, *tab); err != nil {
+			http.Error(w, errorJSON(err.Error()), http.StatusConflict)
+			return
+		}
+	case st.WorkspaceTab() != nil:
+		http.Error(w, errorJSON("workspace tab is already bound"), http.StatusConflict)
+		return
 	case group != nil:
 		if err := s.mgr.ApplyWorkspaceGroup(r.Context(), st, *group); err != nil {
 			status := http.StatusBadRequest

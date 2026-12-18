@@ -4,6 +4,11 @@ export type {
   NamespaceOf,
   APIMethod,
 } from "./namespaces";
+export type {
+  WorkspaceTab,
+  WorkspaceTabSpec,
+  WorkspaceTabHandle,
+} from "./workspaceTabs";
 export type { ExtensionAPI as Coddy } from "./runtime";
 export type {
   SlotName,

@@ -15,6 +15,7 @@ export type SessionSummary = Readonly<{
   id: string;
   title: string;
   cwd: string;
+  workspaceTab?: string;
   repoRoot: string;
   archived: boolean;
   pinned: boolean;
@@ -58,6 +59,8 @@ export type ExtensionSessionsAPI = {
   /** One page of the session listing, filtered like the History screen. */
   list: (query?: {
     archive?: "exclude" | "only" | "all";
+    workspaceTab?: string;
+    cwd?: string;
     limit?: number;
     offset?: number;
   }) => Promise<readonly SessionSummary[]>;
@@ -226,10 +229,14 @@ export function extensionSessions(
   };
   const list = async (query?: {
     archive?: "exclude" | "only" | "all";
+    workspaceTab?: string;
+    cwd?: string;
     limit?: number;
     offset?: number;
   }) => {
     const params = new URLSearchParams();
+    if (query?.workspaceTab) params.set("workspace_tab", query.workspaceTab);
+    if (query?.cwd) params.set("cwd", query.cwd);
     if (query?.archive) params.set("archived", query.archive);
     if (query?.limit !== undefined) params.set("limit", String(query.limit));
     if (query?.offset !== undefined) params.set("cursor", String(query.offset));

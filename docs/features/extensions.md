@@ -1042,6 +1042,39 @@ For `ToolExecute` also declare `tools.execute`. Alternatively, declare a `tool_e
 
 With `workspace.read`, a WASM `ToolExecute` handler also receives `preview` for supported file edits. An executor may use `{"status":"handled","output":"done"}`, `{"status":"declined"}`, `{"status":"error","error":"conflict"}` or `{"status":"unknown_outcome"}` instead of a hook answer. Only decline before taking any action.
 
+### Workspace tabs
+
+An API 4 extension can add tabs above the chat. Each tab has a folder, a history filter and an optional list of agent tools. Declare `workspace.tabs.v1` in `required_features` and grant `ui.page`, `workspace.switch` and `sessions.read`. Pass absolute paths on the server. Use the paths from `coddy.workspace.pickFolder()` or `listRecent()`.
+
+```js
+const code = coddy.tabs.register({
+  id: "code",
+  title: "Code",
+  workspace: "/srv/studio",
+  tools: ["read", "edit", "write", "run_command"]
+})
+const cowork = coddy.tabs.register({
+  id: "cowork",
+  title: "Cowork",
+  workspace: "/srv/research",
+  tools: ["read", "glob", "grep", "websearch"]
+})
+
+await cowork.activate()
+const chats = await cowork.listSessions({ limit: 20 })
+if (chats.length) await cowork.openSession(chats[0].id)
+```
+
+The [Code and Cowork example](../../examples/extensions/workspace-tabs/main.js) starts with the current folder and another recent folder if available. Pick a folder for either tab in the Extensions menu. The example saves those choices in `extension_values.workspace-tabs`. A distribution can set `code` and `cowork` there in advance.
+
+![Cowork with the Research folder selected](../assets/extensions/workspace-tabs-cowork-dark-1280.png)
+![Code with the Studio folder on a phone](../assets/extensions/workspace-tabs-code-dark-390.png)
+
+- `activate()` returns to the last chat viewed in that tab. On first activation it opens the first row in History or an empty composer. `newSession()` opens a fresh composer. `createSession()` returns a server session ID without navigating. Pass it to `coddy.sessions.send` with `sessions.prompt`. Empty chats enter History on their first message.
+- `listSessions({ offset, limit, archive })` filters by folder and the key `extension-id/tab-id` before paging. `openSession(id)` checks both. Two tabs can share a folder while keeping their own chats and drafts. The product tab gives access to all history.
+- `coddy.tabs.list()` and `current()` return registered tabs and the current tab, respectively. `activate(key)` selects one, `activate(null)` returns to the product tab and `onDidChange(fn)` subscribes to switches. Use `remove()` on the subscription or registration to release it. Unloading the extension removes its tabs and leaves saved chats intact.
+- A session keeps the tab key and tool list it started with across restarts. Supply up to 256 exact names of built-in, extension or MCP tools. Omit `tools` to follow the host or pass `[]` to offer none. The server filters the model's tools and checks calls before execution. Mode, toolset, approvals and other restrictions still apply. Changes affect new chats. Tabs share the Coddy server, user credentials and OS permissions. A folder selects a working directory and does not sandbox commands or isolate secrets.
+
 ### API namespaces
 
 An API 4 UI extension can publish a named group of methods in the current window. Add `api.namespaces.v1` to `required_features`. The registry leaves `window` and `coddy` intact. A package that only aliases SDK methods needs no backend.

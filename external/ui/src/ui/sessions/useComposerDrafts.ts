@@ -9,7 +9,12 @@ import {
 } from "./draftSessions";
 
 type Input = { draft: string; files: File[] };
-type Snapshot = Input & { sid: string; draftId: string; cwd: string };
+type Snapshot = Input & {
+  workspaceTab: string;
+  sid: string;
+  draftId: string;
+  cwd: string;
+};
 
 /** A saved chat owns its input by id. Only unsent new chats get History rows. */
 export function useComposerDrafts(
@@ -17,6 +22,7 @@ export function useComposerDrafts(
   draftId: string,
   cwd: string,
   beforeEdit: Input | null,
+  workspaceTab = "",
 ) {
   const [rows, setRows] = useState(readClientDraftSessions);
   const [draft, setDraft] = useState(
@@ -42,7 +48,7 @@ export function useComposerDrafts(
       from.sid = "";
       retry.current = null;
     }
-    const { sid, draftId, draft, files, cwd } = from;
+    const { sid, draftId, draft, files, cwd, workspaceTab } = from;
     if (sid) {
       if (draft || files.length) chats.current.set(sid, { draft, files });
       else chats.current.delete(sid);
@@ -55,6 +61,7 @@ export function useComposerDrafts(
             {
               localId: draftId || newClientDraftId(),
               draftText: draft,
+              ...(workspaceTab ? { workspaceTab } : {}),
               files,
               cwd,
               updatedAt: new Date().toISOString(),
@@ -83,12 +90,13 @@ export function useComposerDrafts(
         files: row?.files ?? [],
       };
       chats.current.delete(sid);
-      previous.current = { sid, draftId, cwd, ...input };
+      previous.current = { sid, draftId, cwd, workspaceTab, ...input };
       setDraft(input.draft);
       setFiles(input.files);
       return;
     }
     previous.current = {
+      workspaceTab,
       sid,
       draftId,
       cwd,
@@ -135,6 +143,7 @@ export function useComposerDrafts(
       localId: draftId || newClientDraftId(),
       cwd,
       draftText: input.draft,
+      ...(workspaceTab ? { workspaceTab } : {}),
       files: input.files,
       updatedAt: new Date().toISOString(),
     };

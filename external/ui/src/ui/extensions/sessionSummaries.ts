@@ -7,6 +7,9 @@ export function normalizeSummaries(rows: unknown[]): readonly SessionSummary[] {
       id: String(row.id ?? ""),
       title: String(row.title ?? ""),
       cwd: String(row.cwd ?? ""),
+      ...(typeof row.workspaceTab === "string"
+        ? { workspaceTab: row.workspaceTab }
+        : {}),
       repoRoot: String(row.repoRoot ?? ""),
       archived: row.archived === true,
       pinned: row.pinned === true,

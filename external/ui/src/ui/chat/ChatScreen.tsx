@@ -82,6 +82,7 @@ const COMPOSER_EXPAND_BUTTON_PX = 34;
 const READER_RESIZE_WINDOW_MS = 500;
 
 export function ChatScreen(props: {
+  workspaceTabs?: ReactNode;
   slotCommands?: {
     newChat: () => void;
     history: () => void;
@@ -1208,6 +1209,7 @@ export function ChatScreen(props: {
 
   const main = (
     <main className={mainClassName}>
+      {props.workspaceTabs}
       {slots.region("workspace.header")}
       {showSkeleton ? (
         <div className="chat-skeleton" aria-hidden="true">

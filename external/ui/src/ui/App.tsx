@@ -82,6 +82,12 @@ import {
   useExtensions,
   useExtensionShell,
 } from "./extensions/ExtensionsProvider";
+import { FolderIcon } from "./chat/workspaceIcons";
+import {
+  noTabs,
+  tabBinding,
+  type WorkspaceTab,
+} from "./extensions/workspaceTabs";
 import { prepareSubmission } from "./extensions/submission";
 import { attachWorkspace, boundWorkspace } from "./extensions/workspace";
 import { WorkspaceFolderModal } from "./chat/WorkspaceFolderModal";
@@ -579,8 +585,18 @@ function isStackedShell(): boolean {
   );
 }
 
+const idleTabs = () => () => {};
+const emptyTabs = () => noTabs;
 export function App() {
   const extensions = useExtensions();
+  const tabs = extensions?.runtime?.tabs;
+  const tabState = useSyncExternalStore(
+    tabs?.subscribe ?? idleTabs,
+    tabs?.snapshot ?? emptyTabs,
+    emptyTabs,
+  );
+  const activeTab = tabState.current;
+  const [tabError, setTabError] = useState("");
   const { t, locale } = useT();
   const confirm = useConfirm();
   const [knownSkillNames, setKnownSkillNames] = useState<Set<string>>(
@@ -775,6 +791,7 @@ export function App() {
     activeDraftId,
     pendingWorkspacePath,
     editingPrevDraftRef.current,
+    activeTab?.key,
   );
   const {
     draft,
@@ -1440,7 +1457,12 @@ export function App() {
   sidebarActiveIdRef.current = sidebarActiveId;
 
   const sessionsForSidebar = useMemo(() => {
-    const rows = mergeSessionsWithDrafts(sessions, clientDraftSessions);
+    const rows = mergeSessionsWithDrafts(sessions, clientDraftSessions).filter(
+      (row) =>
+        !activeTab ||
+        (row.workspaceTab === activeTab.key &&
+          (!row.cwd || row.cwd === activeTab.workspace)),
+    );
     // The open conversation's row follows this tab's own view of its turn, not the
     // last listing: the listing is refreshed on a poll, and the activity dot must
     // not trail a turn the reader is watching start or end. Only turnActive is
@@ -1458,6 +1480,7 @@ export function App() {
   }, [
     sessions,
     clientDraftSessions,
+    activeTab,
     sessionId,
     generating,
     describePreviews,
@@ -2733,7 +2756,7 @@ export function App() {
     const wanted =
       newChatWorkspaceRef.current ??
       (activeDraft?.cwd ? { path: activeDraft.cwd } : null);
-    const locked = boundWorkspace();
+    const locked = boundWorkspace() ?? activeTab?.workspace;
     if (!sessionId && locked) {
       newChatWorkspaceRef.current = null;
       desktopWorkspaceHandoffAvailableRef.current = false;
@@ -2867,7 +2890,8 @@ export function App() {
         previous?.path === path ? previous : null,
       );
       homeLookupRef.current = null;
-      if (!boundWorkspace()) writeLastWorkspaceDir(payload.path);
+      if (!boundWorkspace() && !tabs?.snapshot().current)
+        writeLastWorkspaceDir(payload.path);
     }
     setPendingWorkspace(
       payload.path
@@ -2955,6 +2979,7 @@ export function App() {
     pick: typeof pendingWorkspaceRef.current,
     lookup: typeof homeLookupRef.current,
     group: WorkspaceGroup | undefined,
+    tab?: WorkspaceTab | null,
   ): Promise<string | null> {
     let pending = pick;
     if (lookup && !pick?.branch && lookup.path === (pick?.path ?? "")) {
@@ -2994,6 +3019,8 @@ export function App() {
             : remoteHttpErrorMessage(res.status, getEnv(), reason);
         }
         const ctx = (await res.json()) as WorkspaceContext;
+        if (tab && (ctx.workspaceTab !== tab.key || ctx.path !== tab.workspace))
+          return t("app.workspacePrepareFailedUnknown");
         if (viewedSessionIdRef.current.trim() === sid) {
           workspaceCtxGenRef.current += 1;
           setWorkspaceSnapshot({ sid, homePath: "", ctx });
@@ -3005,7 +3032,10 @@ export function App() {
           await fetch(`/coddy/sessions/${encodeURIComponent(sid)}/workspace`, {
             method: "POST",
             headers: base,
-            body: JSON.stringify({ path: pending.path }),
+            body: JSON.stringify({
+              path: pending.path,
+              ...(tab ? { workspaceTab: tabBinding(tab) } : {}),
+            }),
           }),
         );
         if (failed) return failed;
@@ -3994,6 +4024,7 @@ export function App() {
   }, [
     abortSessionsKeywordReads,
     sessionsOpen,
+    activeTab,
     sessionFilterQ,
     sessionsArchiveFilter,
     sessionsOrigin,
@@ -4036,6 +4067,10 @@ export function App() {
       }
       const ps = new URLSearchParams();
       ps.set("limit", "30");
+      if (activeTab) {
+        ps.set("workspace_tab", activeTab.key);
+        ps.set("cwd", activeTab.workspace);
+      }
       if (page) {
         // An archive still in flight may reach the server before this page
         // does and move every row after it up by one; starting a row earlier
@@ -4517,6 +4552,7 @@ export function App() {
     void loadSessionsList(true);
   }, [
     sessionsOpen,
+    activeTab,
     sessionFilterQ,
     sessionsArchiveFilter,
     sessionsOrigin,
@@ -5263,8 +5299,9 @@ export function App() {
       }
     }
   }
-  function goHome(cwd?: string) {
-    cwd = boundWorkspace() ?? cwd;
+  function goHome(cwd?: string, fresh = false) {
+    const selected = tabs?.snapshot().current;
+    cwd = boundWorkspace() ?? selected?.workspace ?? cwd;
     const saved = composerDrafts.stash();
     // New chat can also be clicked on an unsent draft: no session id changes
     // in that case, but the previous pick still belongs to the old draft.
@@ -5273,9 +5310,12 @@ export function App() {
     setPendingWorkspace(null);
     setWorkspaceSnapshot(null);
     const resume =
-      cwd === undefined
+      fresh || cwd === undefined
         ? undefined
-        : saved.find((row) => (row.cwd ?? "") === cwd);
+        : saved.find(
+            (row) =>
+              (row.cwd ?? "") === cwd && row.workspaceTab === selected?.key,
+          );
     setSessionsOpen(false);
     setSchedulerOpen(false);
     setSchedulerEditor(null);
@@ -6587,13 +6627,18 @@ export function App() {
         await desktopWorkspaceWait.done;
       }
 
-      const firstPick = pendingWorkspaceRef.current;
-      const firstLookup = explicitWorkspaceRef.current
-        ? null
-        : homeLookupRef.current;
+      const firstPick = activeTab
+        ? { path: activeTab.workspace }
+        : pendingWorkspaceRef.current;
+      const firstLookup =
+        activeTab || explicitWorkspaceRef.current
+          ? null
+          : homeLookupRef.current;
 
       const firstGroup =
-        pendingGroup?.path === chatWorkspace ? pendingGroup.group : undefined;
+        !activeTab && pendingGroup?.path === chatWorkspace
+          ? pendingGroup.group
+          : undefined;
       const beginNaming = (): TitleSuggestHandle | null => {
         // A first send of attachments alone has no text to name the chat by.
         if (!isNewChatFirstSend || !sessionIdWhenKnown || !text.trim())
@@ -6610,6 +6655,7 @@ export function App() {
                   id: sid,
                   title: "",
                   ...(namingFolder ? { cwd: namingFolder } : {}),
+                  ...(activeTab ? { workspaceTab: activeTab.key } : {}),
                 },
                 ...prev,
               ],
@@ -6745,6 +6791,7 @@ export function App() {
           firstPick,
           firstLookup,
           firstGroup,
+          activeTab,
         );
         if (workspaceFailed) {
           // A retry from a chat created without its workspace would go into
@@ -9167,6 +9214,21 @@ export function App() {
       }),
     );
   });
+  useLayoutEffect(() => tabs?.attach({ home: goHome, open: pickSession }));
+  useLayoutEffect(() => {
+    if (!sessionId)
+      tabs?.observe(
+        "",
+        activeDraft?.workspaceTab ?? "",
+        activeDraft?.cwd ?? "",
+      );
+    else if (workspaceSnapshot?.sid === sessionId)
+      tabs?.observe(
+        sessionId,
+        workspaceSnapshot.ctx.workspaceTab ?? "",
+        workspaceSnapshot.ctx.path,
+      );
+  }, [tabs, sessionId, workspaceSnapshot, activeDraft]);
   const [extensionPicker, setExtensionPicker] = useState<{
     path: string;
     finish: (value: string | null) => void;
@@ -9635,6 +9697,45 @@ export function App() {
         ) : null}
         {atSwarmRoot ? null : (
           <ChatScreen
+            workspaceTabs={
+              tabs && tabState.tabs.length > 0 ? (
+                <div className="ext-workspace-tabs">
+                  {[null, ...tabState.tabs].map((tab) => (
+                    <button
+                      type="button"
+                      key={tab?.key ?? ""}
+                      aria-pressed={tab === activeTab}
+                      title={tab?.workspace}
+                      onClick={() => {
+                        if (tab === activeTab) return;
+                        setTabError("");
+                        void tabs
+                          .activate(tab?.key ?? null)
+                          .catch((e) => setTabError(errorDetail(e)));
+                      }}
+                    >
+                      {tab?.title ?? product?.name ?? "Coddy"}
+                    </button>
+                  ))}
+                  {tabError ? (
+                    <span role="alert">{tabError}</span>
+                  ) : (
+                    activeTab && (
+                      <span
+                        className="ext-tab-folder"
+                        title={activeTab.workspace}
+                      >
+                        <FolderIcon />
+                        <span>
+                          {pathBasename(activeTab.workspace) ||
+                            activeTab.workspace}
+                        </span>
+                      </span>
+                    )
+                  )}
+                </div>
+              ) : null
+            }
             slotCommands={{
               newChat: () => goHome(),
               history: onOpenHistoryFromNav,
@@ -9679,7 +9780,7 @@ export function App() {
             onCloseBackgroundTasks={closeTasksDrawer}
             workspaceCtx={workspaceCtx}
             workspaceGroupControl={
-              !sessionId && chatWorkspace && workspaceCtx ? (
+              !activeTab && !sessionId && chatWorkspace && workspaceCtx ? (
                 <WorkspaceGroupControl
                   key={chatWorkspace}
                   path={chatWorkspace}
@@ -9698,7 +9799,7 @@ export function App() {
             }
             chatWorkspacePath={chatWorkspace}
             worktreePref={worktreePref}
-            workspaceLocked={items.length > 0}
+            workspaceLocked={!!activeTab || items.length > 0}
             onWorkspacePickFolder={(p: string) =>
               void switchWorkspace({ path: p })
             }

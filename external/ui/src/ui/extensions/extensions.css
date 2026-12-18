@@ -477,3 +477,70 @@
     padding: 2px 8px;
   }
 }
+
+.ext-workspace-tabs {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 12px;
+  overflow-x: auto;
+  border-bottom: 1px solid var(--coddy-glass-panel-border);
+}
+.ext-workspace-tabs button {
+  flex: none;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--muted);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  padding: 7px 14px;
+  cursor: pointer;
+  max-width: min(60vw, 260px);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ext-workspace-tabs button:hover {
+  color: var(--text);
+  background: color-mix(in srgb, var(--text) 6%, transparent);
+}
+.ext-workspace-tabs button[aria-pressed="true"] {
+  color: var(--text);
+  background: color-mix(in srgb, var(--accent) 15%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 35%, transparent);
+}
+.ext-workspace-tabs button:focus-visible {
+  outline: 2px solid var(--accent);
+}
+@media (max-width: 1199px) {
+  .ext-workspace-tabs button {
+    min-height: 40px;
+  }
+}
+
+.ext-tab-folder {
+  display: flex;
+  margin-inline-start: auto;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 12px;
+  min-width: 64px;
+  max-width: 40%;
+}
+.ext-tab-folder span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+@media (max-width: 599px) {
+  .ext-workspace-tabs {
+    padding-inline: 6px;
+  }
+  .ext-workspace-tabs button {
+    padding-inline: 9px;
+  }
+}
