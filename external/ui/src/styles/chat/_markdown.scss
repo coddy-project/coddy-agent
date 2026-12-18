@@ -4,7 +4,9 @@
 @use "../abstracts" as *;
 
 /* A long link, path or identifier breaks where it has to rather than widening the
-   transcript. Tables keep their width (max-content) and scroll in their own box. */
+   transcript. Tables keep their width (max-content) and scroll in their own box;
+   on a screen that leaves room beside the reading column the table widens into
+   that room and back (MarkdownTable.tsx). */
 .md {
   color: mix-text(90%);
   line-height: 1.55;
@@ -86,8 +88,14 @@
   color: rgba(167, 139, 250, 0.95);
 }
 
+.md-table {
+  min-width: 0;
+  max-width: 100%;
+}
+
 .md-table-scroll {
   display: block;
+  box-sizing: border-box;
   max-width: 100%;
   margin: 12px 0;
   overflow-x: auto;
@@ -138,6 +146,82 @@
 .md-table-scroll :where(tbody tr:hover td),
 .md :where(tbody tr:hover td) {
   background: mix-text(3%);
+}
+
+/* A table wider than the column, on a screen with free room beside it: the
+   control above the frame widens it symmetrically into that room
+   (MarkdownTable.tsx). --md-table-room is the free width on one side, measured
+   from the chat scrollport, so the box never passes its edges and the page
+   never scrolls sideways. Collapsed, the head is absent and the frame is the
+   plain box it always was. */
+.md-table-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px 8px;
+  margin: 12px 0 0;
+  padding: 5px 5px 5px 12px;
+  box-sizing: border-box;
+  border: 1px solid mix-text(10%);
+  border-bottom: 0;
+  border-radius: 14px 14px 0 0;
+  background: var(--coddy-surface-muted);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+/* The head is the frame's own top strip, not a box standing over it. */
+.md-table-head + .md-table-scroll {
+  margin-top: 0;
+  border-top: 0;
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+}
+
+.md-table.is-expanded .md-table-head,
+.md-table.is-expanded .md-table-scroll {
+  width: calc(100% + 2 * var(--md-table-room, 0px));
+  max-width: none;
+  margin-inline: calc(-1 * var(--md-table-room, 0px));
+}
+
+.md-table-expand {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: 1px solid mix-text(14%);
+  border-radius: 8px;
+  background: var(--coddy-glass-panel-bg);
+  padding: 4px 8px;
+  font: inherit;
+  font-size: 12px;
+  line-height: 14px;
+  color: mix-text(62%);
+  cursor: pointer;
+}
+
+.md-table-expand:hover {
+  background: color-mix(in srgb, var(--text) 8%, var(--coddy-glass-panel-bg));
+  color: mix-text(90%);
+}
+
+.md-table-expand:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--accent) 45%, transparent);
+  outline-offset: 2px;
+}
+
+.md-table-expand[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+  color: var(--text);
+}
+
+.md-table-expand-glyph {
+  display: block;
+  flex: 0 0 auto;
+  width: 14px;
+  height: 14px;
 }
 
 .md :where(code:not(.md-inline-code)) {

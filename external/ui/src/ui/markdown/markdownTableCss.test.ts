@@ -1,0 +1,109 @@
+/**
+ * Contract: a Markdown table keeps its width and scrolls inside its own frame;
+ * where the chat scrollport leaves free room beside the reading column, the
+ * frame widens symmetrically into that room by the measured `--md-table-room`.
+ *
+ * The expansion is a measurement (MarkdownTable.tsx reads the column and the
+ * chat scrollport), never a viewport width or a new width query; jsdom lays
+ * nothing out, so the rules are pinned here and the live geometry is measured
+ * by scripts/phone-overflow-check.mjs.
+ */
+import { describe, expect, test } from "vitest";
+import { stylesSource } from "../../stylesSource";
+
+const css = stylesSource().replace(/\/\*[\s\S]*?\*\//g, "");
+
+/** Declarations of every rule whose selector list names the selector. */
+function blocks(selector: string): string[] {
+  const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const out: string[] = [];
+  for (const m of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    if (new RegExp(`(?:^|[,\\s])${escaped}(?:$|[,\\s:])`).test(m[1]!)) {
+      out.push(m[2]!);
+    }
+  }
+  return out;
+}
+
+function decl(body: string, prop: string): string | undefined {
+  const values = [
+    ...body.matchAll(new RegExp(`(?:^|[;{\\s])${prop}\\s*:\\s*([^;]+)`, "g")),
+  ].map((m) => (m[1] ?? "").trim());
+  return values[values.length - 1];
+}
+
+describe("a Markdown table keeps its frame and scrolls inside it", () => {
+  test("the collapsed frame holds the column and scrolls sideways", () => {
+    // The collapsed rule alone, not the expanded one that overrides its caps.
+    const frame = css.match(/(?:^|\})\s*\.md-table-scroll\s*\{([^}]*)\}/)![1]!;
+    expect(decl(frame, "max-width")).toBe("100%");
+    expect(decl(frame, "overflow-x")).toBe("auto");
+    expect(decl(frame, "overflow-y")).toBe("hidden");
+  });
+
+  test("the table is as wide as its content and at least the frame", () => {
+    const table = blocks(".md-table-scroll table").join(";");
+    expect(decl(table, "width")).toBe("max-content");
+    expect(decl(table, "min-width")).toBe("100%");
+  });
+});
+
+describe("an expanded table widens into the measured room", () => {
+  test("the frame and its head take the room on both sides symmetrically", () => {
+    const expanded = css.match(
+      /\.md-table\.is-expanded\s+\.md-table-head,\s*\.md-table\.is-expanded\s+\.md-table-scroll\s*\{([^}]*)\}/,
+    );
+    expect(expanded).not.toBeNull();
+    const body = expanded![1]!;
+    expect(decl(body, "width")).toBe(
+      "calc(100% + 2 * var(--md-table-room, 0px))",
+    );
+    expect(decl(body, "max-width")).toBe("none");
+    expect(decl(body, "margin-inline")).toBe(
+      "calc(-1 * var(--md-table-room, 0px))",
+    );
+  });
+
+  test("the room is measured, never the viewport and never a width query", () => {
+    const tableRules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)]
+      .filter((m) => m[1]!.includes(".md-table"))
+      .map((m) => m[1]! + m[2]!)
+      .join(";");
+    expect(tableRules).toContain("var(--md-table-room");
+    expect(tableRules).not.toMatch(/\d\s*vw\b/);
+    for (const media of css.matchAll(
+      /@media[^{]*\{(?:[^{}]*\{[^{}]*\})*[^{}]*\}/g,
+    )) {
+      expect(media[0]).not.toContain(".md-table");
+    }
+  });
+
+  test("the wrapper stays inside the column and gives the frame its box", () => {
+    const wrapper = blocks(".md-table").join(";");
+    expect(decl(wrapper, "max-width")).toBe("100%");
+    expect(decl(wrapper, "min-width")).toBe("0");
+  });
+});
+
+describe("the expand control sits in the table's own chrome", () => {
+  test("its head is the frame's top strip, not a box over the table", () => {
+    const head = blocks(".md-table-head").join(";");
+    expect(decl(head, "border-bottom")).toBe("0");
+    expect(decl(head, "border-radius")).toBe("14px 14px 0 0");
+    const merged = blocks(".md-table-head + .md-table-scroll").join(";");
+    expect(decl(merged, "border-top")).toBe("0");
+    expect(decl(merged, "border-top-left-radius")).toBe("0");
+    expect(decl(merged, "margin-top")).toBe("0");
+  });
+
+  test("the button is a real control with hover, focus and pressed states", () => {
+    const button = blocks(".md-table-expand").join(";");
+    expect(decl(button, "cursor")).toBe("pointer");
+    const focus = blocks(".md-table-expand:focus-visible").join(";");
+    expect(decl(focus, "outline")).toContain("var(--accent)");
+    const pressed = blocks('.md-table-expand[aria-pressed="true"]').join(";");
+    expect(decl(pressed, "background")).toContain("var(--accent)");
+    const glyph = blocks(".md-table-expand-glyph").join(";");
+    expect(decl(glyph, "width")).toBe("14px");
+  });
+});

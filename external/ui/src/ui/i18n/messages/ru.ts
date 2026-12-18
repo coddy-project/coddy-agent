@@ -3623,6 +3623,8 @@ export const messagesRu: Record<string, string> = {
   "markdown.math.label": "Формула",
   "markdown.math.copySource": "Скопировать исходник формулы",
   "markdown.math.inlineTitle": "{source} (нажмите, чтобы скопировать)",
+  "markdown.table.expand": "Развернуть таблицу",
+  "markdown.table.collapse": "Свернуть таблицу",
   "goal.title": "Цель",
   "goal.close": "Закрыть цель",
   "goal.chipLabel": "Цель: {status}",
