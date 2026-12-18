@@ -24,6 +24,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"net/http"
 	"os"
 	"path"
@@ -150,7 +151,10 @@ var assets embed.FS
 // gave it a window to act on (nil draws no window buttons). It answers only
 // the files it has; anything else under the prefix is a 404, so a typo does
 // not fall through to the SPA and come back as a chat.
-func Handler(ctl WindowControl) http.Handler {
+func Handler(ctl WindowControl) http.Handler { return BrandedHandler(ctl, "", "") }
+
+// BrandedHandler inserts only the operator's public title and image.
+func BrandedHandler(ctl WindowControl, title, icon string) http.Handler {
 	// One window, one drag at a time, so the gesture's state belongs to the
 	// handler rather than to a request.
 	drag := &dragGesture{}
@@ -182,7 +186,7 @@ func Handler(ctl WindowControl) http.Handler {
 		}
 		name := strings.TrimPrefix(path.Clean("/"+strings.TrimPrefix(r.URL.Path, Prefix)), "/")
 		if name == "" || name == "." || name == "index.html" {
-			serveAsset(w, "index.html", "text/html; charset=utf-8", true)
+			serveAsset(w, "index.html", "text/html; charset=utf-8", true, title, icon)
 			return
 		}
 		switch name {
@@ -557,7 +561,7 @@ func sameOrigin(r *http.Request) bool {
 	}
 }
 
-func serveAsset(w http.ResponseWriter, name, contentType string, marker bool) {
+func serveAsset(w http.ResponseWriter, name, contentType string, marker bool, branding ...string) {
 	b, err := assets.ReadFile(name)
 	if err != nil {
 		http.Error(w, "not found", http.StatusNotFound)
@@ -569,6 +573,14 @@ func serveAsset(w http.ResponseWriter, name, contentType string, marker bool) {
 	// is nothing to gain from caching and something to lose after an update.
 	w.Header().Set("Cache-Control", "no-store")
 	if marker {
+		if len(branding) == 2 {
+			if branding[0] != "" {
+				b = []byte(strings.Replace(string(b), "<title>Coddy</title>", "<title>"+html.EscapeString(branding[0])+"</title>", 1))
+			}
+			if strings.HasPrefix(branding[1], "data:image/") {
+				b = []byte(strings.Replace(string(b), "</head>", `<link rel="icon" href="`+html.EscapeString(branding[1])+`"></head>`, 1))
+			}
+		}
 		w.Header().Set(MarkerHeader, "1")
 	}
 	// G705: b is an asset embedded in this binary, never anything a request carried.

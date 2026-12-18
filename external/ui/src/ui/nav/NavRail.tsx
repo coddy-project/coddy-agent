@@ -289,6 +289,7 @@ function IconMore(props: { className?: string }) {
 }
 
 export function NavRail(props: {
+  product?: import("../product").Product | undefined;
   /** The host name of the page's own server, for the environment item. */
   localHost?: string;
   onNewChat: () => void;
@@ -325,6 +326,18 @@ export function NavRail(props: {
 }) {
   const { t, tp } = useT();
   const extensions = useExtensions();
+  const brand = props.product;
+  const brandMark = brand?.branding.logo ? (
+    <img
+      src={brand.branding.logo}
+      alt={brand.name}
+      title={brand.name}
+      style={{ width: 32, height: 32, objectFit: "contain" }}
+    />
+  ) : (
+    brand?.name
+  );
+
   // The sign-in state is read here rather than threaded down from the gate: the
   // rail is the one place in the app that is always on screen, which is where a
   // "you are signed in as ..., and here is the way out" belongs.
@@ -512,9 +525,9 @@ export function NavRail(props: {
                 onClick={(ev) => sameTabInAppNavClick(ev, props.onNewChat)}
               >
                 <span className="rail-brand-text-header-single">
-                  {t("nav.brandTitle")}{" "}
+                  {brand?.name ?? t("nav.brandTitle")}{" "}
                   <span className="rail-brand-header-agent">
-                    {t("nav.brandSub")}
+                    {brand ? "" : t("nav.brandSub")}
                   </span>
                 </span>
               </a>
@@ -544,9 +557,11 @@ export function NavRail(props: {
                 >
                   <span className="rail-brand-text">
                     <span className="rail-brand-title">
-                      {t("nav.brandTitle")}
+                      {brandMark ?? t("nav.brandTitle")}
                     </span>
-                    <span className="rail-brand-sub">{t("nav.brandSub")}</span>
+                    <span className="rail-brand-sub">
+                      {brand ? "" : t("nav.brandSub")}
+                    </span>
                   </span>
                 </a>
               </div>
@@ -563,8 +578,12 @@ export function NavRail(props: {
               onClick={(ev) => sameTabInAppNavClick(ev, props.onNewChat)}
             >
               <span className="rail-brand-text">
-                <span className="rail-brand-title">{t("nav.brandTitle")}</span>
-                <span className="rail-brand-sub">{t("nav.brandSub")}</span>
+                <span className="rail-brand-title">
+                  {brandMark ?? t("nav.brandTitle")}
+                </span>
+                <span className="rail-brand-sub">
+                  {brand ? "" : t("nav.brandSub")}
+                </span>
               </span>
             </a>
           </div>

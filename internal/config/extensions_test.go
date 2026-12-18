@@ -13,6 +13,7 @@ func TestExtensionChannelPolicyValidationAndRoundTrip(t *testing.T) {
 	disabled := false
 	cfg.Extensions.Channels = map[string]config.ExtensionChannelPolicy{
 		"max/prod": {
+			SchedulerNotices: []config.SchedulerNoticeRoute{{Job: "daily", Workspace: workspace, UserID: "u1"}}, BackgroundNotices: true,
 			Admins: []string{"u1"}, ResumeAll: []string{"u1"}, DefaultAccess: "deny", RequireWorkspace: true,
 			Chats: map[string]config.ExtensionChannelChatPolicy{"g1": {Access: "allow", Users: []string{"u2"}, ResumeAll: []string{"u1"}, Workspace: workspace, Presentation: &config.ExtensionChannelPresentation{Steps: &disabled, Reasoning: &disabled}}},
 		},
@@ -22,6 +23,10 @@ func TestExtensionChannelPolicyValidationAndRoundTrip(t *testing.T) {
 	}
 	back := config.JSONDTOToConfig(config.ConfigToJSONDTO(cfg), config.Paths{})
 	policy := back.Extensions.Channels["max/prod"]
+	cfg.Extensions.Channels["max/prod"].SchedulerNotices[0].Job = "changed"
+	if len(policy.SchedulerNotices) != 1 || policy.SchedulerNotices[0].Job != "daily" || !policy.BackgroundNotices {
+		t.Fatal(policy)
+	}
 	if len(policy.Admins) != 1 || policy.Admins[0] != "u1" || policy.Chats["g1"].Workspace != workspace || !policy.RequireWorkspace {
 		t.Fatalf("policy after round trip %+v", policy)
 	}

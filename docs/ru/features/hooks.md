@@ -83,6 +83,8 @@ Coddy читает файлы, перечисленные в `hooks.files`, на
 | `FirstPrompt` | до того как первое принятое сообщение пользователя сессии станет сообщением; запускается снова, если первая попытка была отклонена до сохранения | нет | да, промпт отклоняется |
 | `UserPromptSubmit` | когда пользователь отправляет промпт, после распознавания встроенных команд `/compact`, `/plugin`, `/export` и `/worktree` и до того, как промпт становится сообщением | нет | да, промпт отклоняется |
 | `PreToolUse` | перед выполнением вызова инструмента, после проверок режима и субагента и до запроса разрешения, при любом режиме разрешений; запускается снова, когда возобновляется разрешение, сохранённое через HTTP, на тех аргументах, которые показал запрос (запрет по-прежнему запрещает; хук, который снова меняет эти аргументы, отменяет вызов, потому что ответ относился к тому, что видел пользователь). Аргументы, которые показывает запрос, сначала сохраняются, и неудачная запись отменяет вызов вместо запроса; возобновление, у которого сохранённые аргументы отсутствуют или не читаются, завершается ошибкой и оставляет ожидающий запрос для повторной попытки, а отказу ничего из бандла не нужно | имя инструмента | да - запретить, принудительно показать или пропустить запрос |
+| `PrePermissionDecision` | после `PreToolUse` перед проверкой модели или обычным запросом разрешения | имя инструмента | `ask`, `bypass` или `deny` для этого вызова |
+| `PostPermissionDecision` | после ответа модели или ошибки проверки, до показа запроса | имя инструмента | те же решения с учётом `verdict` |
 | `ToolExecute` | после всех решений `PreToolUse` и проверки разрешения, вместо локального выполнения, если обработчик отвечает `handled`; запускается только первый исполнитель | имя инструмента | да - выполнить во внешнем исполнителе и вернуть результат |
 | `PostToolUse` | после того как инструмент вернулся без ошибки | имя инструмента | нет; только обратная связь и контекст |
 | `PostToolUseFailure` | после того как инструмент вернул ошибку (но не после отказа в разрешении или запрета хуком) | имя инструмента | нет; только контекст |
@@ -399,4 +401,196 @@ exit 0
 - юнит-тесты - `internal/hooks/hooks_test.go` (формат файла, матчеры, области загрузчика, контракт раннера), `internal/hooks/trust_test.go` (расписки, каталог), `internal/config/hooks_test.go`, `cmd/coddy/hooks_test.go`;
 - сквозные тесты с настоящей моделью на каждом интерфейсе, подключённые к трём раннерам, - `examples/acp/acp_e2e_hooks.py` (ACP через stdio; `coddy hooks list` и `coddy hooks trust` между ходами), `examples/httpserver/http_e2e_hooks.py` (`GET /coddy/hooks` с ожидающим одобрения файлом проекта, строка `notice` в `uiLog`, `POST /coddy/hooks/trust`, второй ход, который запускает одобренный хук, `POST /coddy/hooks/untrust`) и `examples/cli/cli_e2e_hooks.py` (консольный TUI с теми же хуками-регистраторами, уведомление в `ui_log.json` сессии, одобрение через CLI). Каждый из них записывает входные данные всех `PreToolUse` и `PostToolUse` настоящего вызова `run_command` через хуки пользовательской области, проверяет, что хук проектной области остаётся неодобренным, одобряет его и проверяет, что следующий ход той же сессии его запускает.
 
-<!-- docsgen:source sha256=1e3f9a50204782f7 -->
+<!-- docsgen:source sha256=80300fc58abeb004 -->
+
+<!-- docsgen:source sha256=df1b9f95dc5c6529 -->
+
+<!-- docsgen:source sha256=abe7f65c8f97f27b -->
+
+<!-- docsgen:source sha256=5cb0682bc5eec6af -->
+
+<!-- docsgen:source sha256=b5c54b3cf1fa174c -->
+
+<!-- docsgen:source sha256=2d4241b76f5cba39 -->
+
+<!-- docsgen:source sha256=922ae67efd494d93 -->
+
+<!-- docsgen:source sha256=561d41f15dccd362 -->
+
+<!-- docsgen:source sha256=2be7737a5dfbe3b7 -->
+
+<!-- docsgen:source sha256=9da9c0208dd80b12 -->
+
+<!-- docsgen:source sha256=ac92d1b091b25afc -->
+
+<!-- docsgen:source sha256=408efc9b1753866e -->
+
+<!-- docsgen:source sha256=56a07757d7ea9edb -->
+
+<!-- docsgen:source sha256=8963c20ade5bd556 -->
+
+<!-- docsgen:source sha256=9b1597039fa2d66a -->
+
+<!-- docsgen:source sha256=cede0bbade8ad9cd -->
+
+<!-- docsgen:source sha256=dd6d9d2e9a2909c0 -->
+
+<!-- docsgen:source sha256=fe6dfb840b01f5f0 -->
+
+<!-- docsgen:source sha256=9ab333b96ede86bd -->
+
+<!-- docsgen:source sha256=33ab81c1afe501df -->
+
+<!-- docsgen:source sha256=3077f4a7b004bf34 -->
+
+<!-- docsgen:source sha256=831fe3c04df7a963 -->
+
+<!-- docsgen:source sha256=0c841f893aa73c6d -->
+
+<!-- docsgen:source sha256=b439f2df22139a7a -->
+
+<!-- docsgen:source sha256=c130ecaec1109cea -->
+
+<!-- docsgen:source sha256=2b6ade66e1531faa -->
+
+<!-- docsgen:source sha256=b9a5dc5f00bedaf8 -->
+
+<!-- docsgen:source sha256=a98032dac6c7dcd1 -->
+
+<!-- docsgen:source sha256=a0eee15ff51c4d4c -->
+
+<!-- docsgen:source sha256=28e6966e5c3bb162 -->
+
+<!-- docsgen:source sha256=4dc44c108a3d9e17 -->
+
+<!-- docsgen:source sha256=abe5225968fe5205 -->
+
+<!-- docsgen:source sha256=977034ca188fe1df -->
+
+<!-- docsgen:source sha256=2ce2e6539a430b8f -->
+
+<!-- docsgen:source sha256=d7d1913be1497aee -->
+
+<!-- docsgen:source sha256=2e5d09af727eaae6 -->
+
+<!-- docsgen:source sha256=5e73640df6d09ae4 -->
+
+<!-- docsgen:source sha256=33381652e3c58b68 -->
+
+<!-- docsgen:source sha256=50a9dc193ef1ddde -->
+
+<!-- docsgen:source sha256=9cd4f4e8dd90156c -->
+
+<!-- docsgen:source sha256=9da9c0208dd80b12 -->
+
+<!-- docsgen:source sha256=ac92d1b091b25afc -->
+
+<!-- docsgen:source sha256=4ba766afb9d3bcab -->
+
+<!-- docsgen:source sha256=cf7a563ca155133c -->
+
+<!-- docsgen:source sha256=d7c1dea15a1e7766 -->
+
+<!-- docsgen:source sha256=636b835f9af3cbc1 -->
+
+<!-- docsgen:source sha256=2030e5932e037a55 -->
+
+<!-- docsgen:source sha256=4bd0c796d032bc99 -->
+
+<!-- docsgen:source sha256=442cd6ec0271282c -->
+
+<!-- docsgen:source sha256=6ba4437fa77859cc -->
+
+<!-- docsgen:source sha256=70a5597faf34b543 -->
+
+<!-- docsgen:source sha256=3909d2c540e9acc4 -->
+
+<!-- docsgen:source sha256=1ff5a273fdc28213 -->
+
+<!-- docsgen:source sha256=d90ae948732c9be1 -->
+
+<!-- docsgen:source sha256=72fb47dfba809f61 -->
+
+<!-- docsgen:source sha256=dd6211694a975ead -->
+
+<!-- docsgen:source sha256=dd35f284c0392fdc -->
+
+<!-- docsgen:source sha256=558101f6b7fac69f -->
+
+<!-- docsgen:source sha256=0a4151dd4ff3a610 -->
+
+<!-- docsgen:source sha256=3a1105b167ce5650 -->
+
+<!-- docsgen:source sha256=a0e627035b380932 -->
+
+<!-- docsgen:source sha256=f34e991cc6b96c1e -->
+
+<!-- docsgen:source sha256=42d13cc1edf905cb -->
+
+<!-- docsgen:source sha256=b669def6dc909a11 -->
+
+<!-- docsgen:source sha256=b863a27274d1e0ef -->
+
+<!-- docsgen:source sha256=4b5b6d96a11f4c2b -->
+
+<!-- docsgen:source sha256=9051970e9a6202c3 -->
+
+<!-- docsgen:source sha256=ac92d1b091b25afc -->
+
+<!-- docsgen:source sha256=8faa9a5b7f36d13c -->
+
+<!-- docsgen:source sha256=957d87b78c93c733 -->
+
+<!-- docsgen:source sha256=3baec422548e7cbd -->
+
+<!-- docsgen:source sha256=f2a5900acb523a75 -->
+
+<!-- docsgen:source sha256=f956871567414a6e -->
+
+<!-- docsgen:source sha256=77d2b6dbb48e6a2e -->
+
+<!-- docsgen:source sha256=e531207135835d01 -->
+
+<!-- docsgen:source sha256=5cb0682bc5eec6af -->
+
+<!-- docsgen:source sha256=664e0abbc85cafea -->
+
+<!-- docsgen:source sha256=b2bc96a8c5f11f96 -->
+
+<!-- docsgen:source sha256=8ffd11410127ed15 -->
+
+<!-- docsgen:source sha256=4e23c1096c6aa53c -->
+
+<!-- docsgen:source sha256=f2d5b98eed89b05e -->
+
+<!-- docsgen:source sha256=6a3ebd448ea9619b -->
+
+<!-- docsgen:source sha256=82589612ff741530 -->
+
+<!-- docsgen:source sha256=e3e48a81eebb9358 -->
+
+<!-- docsgen:source sha256=ac92d1b091b25afc -->
+
+<!-- docsgen:source sha256=fc6b13e44196fa21 -->
+
+<!-- docsgen:source sha256=57692e963ebb125f -->
+
+<!-- docsgen:source sha256=7f2ef83ce6cb8df6 -->
+
+<!-- docsgen:source sha256=b9fd858d04926145 -->
+
+<!-- docsgen:source sha256=ffcc33364e0b1cf8 -->
+
+<!-- docsgen:source sha256=ed4aae9bba2be65d -->
+
+<!-- docsgen:source sha256=932ab0ffc811e6ef -->
+
+<!-- docsgen:source sha256=546e102fcb5246f0 -->
+
+<!-- docsgen:source sha256=f4e2d83a12afd095 -->
+
+<!-- docsgen:source sha256=53a366dcfea2137b -->
+
+<!-- docsgen:source sha256=6858afdfcd89fc8e -->
+
+<!-- docsgen:source sha256=39d539b528242afd -->

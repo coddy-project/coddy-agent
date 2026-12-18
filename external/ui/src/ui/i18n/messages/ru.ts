@@ -155,6 +155,8 @@ export const messagesRu: Record<string, string> = {
     "Включайте только расширения, которым доверяете. JavaScript-интерфейс работает без изоляции и получает доступ к чатам, учётным данным и API сервера. WASM-модуль работает на сервере Coddy и использует только возможности, объявленные в пакете.",
   "extensions.install": "Установить ZIP",
   "extensions.refresh": "Обновить список",
+  "extensions.unsupportedApi":
+    "Расширение не поддерживается. Ему нужен API {requested}. Эта версия Coddy поддерживает API от 1 до {max}.",
   "extensions.tooLarge": "Размер ZIP не должен превышать 32 МиБ.",
   "extensions.empty": "Расширения пока не установлены.",
   "extensions.enable": "Включить",
@@ -175,7 +177,7 @@ export const messagesRu: Record<string, string> = {
   "extensions.removeTitle": "Удалить {name}?",
   "extensions.manage": "Управление расширениями…",
   "extensions.format":
-    "Формат ZIP: manifest.json в корне, api 1, 2 или 3. Для api 1 задаётся JavaScript ui.entry. Для api 2 можно добавить backend.type wazero, WASM-файл и статические инструменты, режимы, команды или mention-провайдеры. В api 3 доступны каналы мессенджеров. Для загрузки JavaScript нужен HTTPS или localhost.",
+    "Формат ZIP: manifest.json в корне, api 1, 2, 3 или 4. Для api 1 задаётся JavaScript ui.entry. Для api 2 можно добавить backend.type wazero, WASM-файл и статические инструменты, режимы, команды или mention-провайдеры. В api 3 доступны каналы мессенджеров. В api 4 можно подключать хуки, добавлять контекст к сообщению и передавать вызовы инструментов редактору. Для загрузки JavaScript нужен HTTPS или localhost.",
   "settings.schema.extensions.packages.label": "Пакеты",
   "settings.schema.extensions.packages.desc":
     "Пути к ZIP-архивам расширений относительно файла конфигурации или абсолютные. Каждый пакет включён по умолчанию; выключите его, чтобы установить без включения.",
@@ -1688,6 +1690,9 @@ export const messagesRu: Record<string, string> = {
   "onboarding.provider.codex.description": "Ваша подписка через OAuth",
   "onboarding.provider.opencode.description": "Ваша подписка Go или Console",
   "onboarding.provider.devin.description": "Подписка Devin со входом в аккаунт",
+  "onboarding.providerConflict":
+    "У провайдера с этим именем другой протокол или адрес. Проверьте его в настройках.",
+  "onboarding.modelId": "Идентификатор модели",
   "onboarding.apiKey": "Ключ API",
   "onboarding.showKey": "Показать",
   "onboarding.hideKey": "Скрыть",

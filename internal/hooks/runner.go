@@ -165,7 +165,7 @@ func (r *Runner) approved(src *Source) bool {
 // matcher, everything else is a plain match on the subject.
 func subjectMatches(ev Event, matcher string) bool {
 	switch ev.Name {
-	case EventPreToolUse, EventToolExecute, EventPostToolUse, EventPostToolUseFailure:
+	case EventPreToolUse, EventPrePermissionDecision, EventPostPermissionDecision, EventToolExecute, EventPostToolUse, EventPostToolUseFailure:
 		return MatchTool(matcher, ev.Subject)
 	case EventUserPromptSubmit, EventStop, EventFirstPrompt, EventTurnEnd:
 		return true
@@ -256,6 +256,22 @@ func (res execResult) failure(label string) string {
 }
 
 func (r *Runner) exec(ctx context.Context, event string, h Handler, payload []byte) execResult {
+	timeout := h.TimeoutSeconds
+	if timeout <= 0 {
+		timeout = r.TimeoutSeconds
+	}
+	if timeout <= 0 {
+		timeout = defaultTimeoutSeconds
+	}
+	if h.Invoke != nil {
+		call, cancel := context.WithTimeout(ctx, time.Duration(timeout)*time.Second)
+		defer cancel()
+		body, err := h.Invoke(call, payload)
+		if len(body) > captureLimit {
+			err = fmt.Errorf("hook response exceeds %d bytes", captureLimit)
+		}
+		return execResult{started: true, stdout: string(body), err: err, timeout: timeout, timedOut: call.Err() == context.DeadlineExceeded, cancelled: call.Err() == context.Canceled}
+	}
 	command := h.Command
 	if runtime.GOOS == "windows" && strings.TrimSpace(h.CommandWindows) != "" {
 		command = h.CommandWindows
@@ -282,13 +298,6 @@ func (r *Runner) exec(ctx context.Context, event string, h Handler, payload []by
 	platform.DetachProcessGroup(cmd)
 	platform.AdaptCommand(cmd)
 
-	timeout := h.TimeoutSeconds
-	if timeout <= 0 {
-		timeout = r.TimeoutSeconds
-	}
-	if timeout <= 0 {
-		timeout = defaultTimeoutSeconds
-	}
 	res := execResult{timeout: timeout}
 	if err := cmd.Start(); err != nil {
 		res.err = err
@@ -491,7 +500,7 @@ func (r *Runner) fail(out *Outcome, ev Event, b bound, msg string) {
 // block records a deny (tool events) or a block (other events).
 func (r *Runner) block(out *Outcome, ev Event, reason string) {
 	decision := DecisionBlock
-	if ev.Name == EventPreToolUse {
+	if ev.Name == EventPreToolUse || isPermissionDecision(ev.Name) {
 		decision = DecisionDeny
 	}
 	mergeDecision(out, decision, reason)
@@ -515,6 +524,10 @@ func mergeDecision(out *Outcome, decision, reason string) {
 	}
 }
 
+func isPermissionDecision(event string) bool {
+	return event == EventPrePermissionDecision || event == EventPostPermissionDecision
+}
+
 func (r *Runner) apply(out *Outcome, ev Event, label string, o hookOutput, fields map[string]interface{}) {
 	if o.Continue != nil && !*o.Continue {
 		out.Stop = true
@@ -532,8 +545,16 @@ func (r *Runner) apply(out *Outcome, ev Event, label string, o hookOutput, field
 			reason = "blocked by hook in " + label
 		}
 		r.block(out, ev, r.truncate(reason))
+	case DecisionAsk:
+		if isPermissionDecision(ev.Name) {
+			mergeDecision(out, DecisionAsk, r.truncate(strings.TrimSpace(o.Reason)))
+		}
+	case "bypass":
+		if isPermissionDecision(ev.Name) {
+			mergeDecision(out, DecisionAllow, "")
+		}
 	case DecisionAllow, "approve":
-		if ev.Name == EventPreToolUse {
+		if ev.Name == EventPreToolUse || isPermissionDecision(ev.Name) {
 			mergeDecision(out, DecisionAllow, "")
 		}
 	}
@@ -550,6 +571,10 @@ func (r *Runner) apply(out *Outcome, ev Event, label string, o hookOutput, field
 		r.block(out, ev, r.truncate(reason))
 	case DecisionAsk:
 		mergeDecision(out, DecisionAsk, r.truncate(strings.TrimSpace(sp.PermissionDecisionReason)))
+	case "bypass":
+		if isPermissionDecision(ev.Name) {
+			mergeDecision(out, DecisionAllow, "")
+		}
 	case DecisionAllow:
 		mergeDecision(out, DecisionAllow, "")
 	}

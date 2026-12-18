@@ -38,7 +38,7 @@ func (a *Agent) evalRunner(mode string, env *tools.Env) func(context.Context, st
 		ctx, cancel := context.WithCancel(ctx)
 		defer cancel()
 		d := evalDispatch{agent: a, mode: mode, env: env, cancel: cancel, offered: make(map[string]bool)}
-		for _, def := range a.currentToolDefinitions(mode) {
+		for _, def := range a.availableToolDefinitions(mode) {
 			if def.Name != tools.ToolRunEvals {
 				d.offered[def.Name] = true
 			}
@@ -157,7 +157,10 @@ func (d *evalDispatch) call(ctx context.Context, req evalscript.Request) (json.R
 	if err := a.checkReadOnlyHTTP(d.mode, tc, &env); err != nil {
 		return nil, err
 	}
-	decision := a.toolPermission(ctx, tc, &env, pre, false)
+	decision := a.toolPermission(ctx, tc, &env, d.mode, pre, false)
+	if decision.blocked != "" {
+		return nil, fmt.Errorf("%s blocked by hook: %s", name, decision.blocked)
+	}
 	if decision.required && (decision.forced || env.PermissionMode != config.PermModeBypass) {
 		return nil, fmt.Errorf("%s requires approval; call it directly", name)
 	}

@@ -135,6 +135,7 @@ type ChannelLimits struct {
 // ChannelFeatures is what the backend of a messenger channel can do beyond
 // sending text. What it leaves out it cannot do.
 type ChannelFeatures struct {
+	Notice bool `json:"notice,omitempty"`
 	// Edit is a message already sent being changed in place.
 	Edit bool `json:"edit,omitempty"`
 	// Typing is telling the chat that the agent is writing.
@@ -171,6 +172,9 @@ type WorkspaceManifest struct {
 }
 
 type ContributionsManifest struct {
+	Hooks            []HookManifest         `json:"hooks,omitempty"`
+	APIMethods       []APIMethodManifest    `json:"api_methods,omitempty"`
+	ToolExecutors    []ExecutorManifest     `json:"tool_executors,omitempty"`
 	Tools            []ToolManifest         `json:"tools,omitempty"`
 	Modes            []ModeManifest         `json:"modes,omitempty"`
 	Commands         []CommandManifest      `json:"commands,omitempty"`
@@ -377,6 +381,9 @@ func validateV2(b *bundle) error {
 	}
 	channels := map[string]bool{}
 	for _, channel := range m.Contributes.Channels {
+		if channel.Features.Notice && (m.API < 4 || channel.Driver != "messenger") {
+			return fmt.Errorf("%w: features.notice requires an API 4 messenger", ErrInvalid)
+		}
 		if !contributionIDPattern.MatchString(channel.ID) || channels[channel.ID] {
 			return fmt.Errorf("%w: channel %q is invalid or duplicated", ErrInvalid, channel.ID)
 		}

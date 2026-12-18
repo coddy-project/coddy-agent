@@ -38,8 +38,8 @@ test("the desktop chat column fills the window's height", () => {
 // itself by those 14px, so the chat header stands exactly where it did and only
 // the text passing behind it reaches the top edge.
 test("the chat header keeps its distance from the top kerb", () => {
-  expect(rule(desktopBlock(), ".chat-scroll-sticky-head")).toMatch(
-    /padding-top: 14px;/,
+  expect(rule(desktopBlock(), ".chat-scroll-sticky-head")).toContain(
+    "padding-top: var(--coddy-top-rhythm);",
   );
 });
 

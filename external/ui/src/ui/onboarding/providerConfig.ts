@@ -19,7 +19,8 @@ export type ProviderPresetId =
   | "acp";
 
 export type ProviderPreset = {
-  id: ProviderPresetId;
+  id: string;
+  extension?: { owner: string; description: string };
   label: string;
   descriptionKey: string;
   providerName: string;

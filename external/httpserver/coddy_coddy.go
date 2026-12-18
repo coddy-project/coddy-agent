@@ -66,6 +66,7 @@ func jsonTagList(tags []string) []string {
 func (s *Server) registerCoddyRoutes() {
 	s.mux.HandleFunc("GET /coddy/info", s.coddyInfoGet)
 	s.mux.HandleFunc("GET /coddy/workspace/files", s.coddyWorkspaceFilesGet)
+	s.mux.HandleFunc("POST /coddy/workspace/relativize", s.workspaceRelativize)
 	s.mux.HandleFunc("GET /coddy/workspace/context", s.coddyWorkspaceContextGet)
 	s.mux.HandleFunc("GET /coddy/workspace/group", s.coddyWorkspaceGroup)
 	s.mux.HandleFunc("GET /coddy/workspace/groups", s.coddyWorkspaceGroups)
@@ -1056,6 +1057,15 @@ func (s *Server) coddySessionsList(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rows, activeCount := snap.rows, snap.activeCount
+	if tab := r.URL.Query().Get("workspace_tab"); tab != "" {
+		filtered := rows[:0]
+		for _, row := range rows {
+			if row.WorkspaceTab == tab {
+				filtered = append(filtered, row)
+			}
+		}
+		rows = filtered
+	}
 	if q := strings.TrimSpace(r.URL.Query().Get("q")); q != "" {
 		rows, err = fs.FilterSnapshotListForSearchContext(r.Context(), rows, q)
 		if r.Context().Err() != nil {
@@ -1137,6 +1147,9 @@ func (s *Server) coddySessionsList(w http.ResponseWriter, r *http.Request) {
 		}
 		if row.CWD != "" {
 			ent["cwd"] = row.CWD
+			if row.WorkspaceTab != "" {
+				ent["workspaceTab"] = row.WorkspaceTab
+			}
 			root, seen := repoRoots[row.CWD]
 			if !seen {
 				root = sessionRepoRoot(row.CWD)

@@ -36,10 +36,11 @@ type AgentRunner func(ctx context.Context, state *State, prompt []acp.ContentBlo
 
 // Manager handles all active sessions and implements acp.Handler.
 type Manager struct {
-	cfgAt      atomic.Pointer[config.Config]
-	server     acp.UpdateSender
-	skillsLoad *skills.Loader
-	runner     AgentRunner
+	schedulerReports sync.Map // per-channel callbacks for completed runs
+	cfgAt            atomic.Pointer[config.Config]
+	server           acp.UpdateSender
+	skillsLoad       *skills.Loader
+	runner           AgentRunner
 	// goalJudge and goalVerifier check a goal turn's result
 	// (supervisor.go); nil judge means the model-based default.
 	goalJudge    GoalJudge
@@ -1115,6 +1116,7 @@ func (m *Manager) loadSessionFromDisk(ctx context.Context, params acp.SessionLoa
 	st.RestoreMetaWithoutPersist(mode, snap.Meta.SelectedModelID, snap.Meta.SelectedReasoning, snap.Meta.SelectedServiceTier, snap.Meta.AgentMemory)
 	st.restoreTurnServiceTier(snap.Meta.TurnServiceTier)
 	st.RestoreToolsetWithoutPersist(snap.Meta.SelectedToolset)
+	st.restoreWorkspaceTab(snap.Meta.WorkspaceTab)
 	if snap.Meta.Goal != nil {
 		st.RestoreGoalWithoutPersist(*snap.Meta.Goal)
 	}
@@ -1435,6 +1437,7 @@ func (m *Manager) PreviewHTTPSession(sessionID string) (*State, error) {
 	st.RestoreMetaWithoutPersist(mode, snap.Meta.SelectedModelID, snap.Meta.SelectedReasoning, snap.Meta.SelectedServiceTier, snap.Meta.AgentMemory)
 	st.restoreTurnServiceTier(snap.Meta.TurnServiceTier)
 	st.RestoreToolsetWithoutPersist(snap.Meta.SelectedToolset)
+	st.restoreWorkspaceTab(snap.Meta.WorkspaceTab)
 	if snap.Meta.IsSubagentRun() {
 		st.SetSubagentMeta(SubagentMeta{
 			Name:            snap.Meta.SubagentName,

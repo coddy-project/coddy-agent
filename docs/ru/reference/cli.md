@@ -64,6 +64,8 @@ Usage:
   coddy sessions delete <id> [--yes] [--sessions-dir DIR] [--format text|json]
   coddy sessions export <id> [--format md|html|json|jsonl] [--out PATH] [--no-tools] [--no-thinking]
   coddy workspace set --file FILE [--cwd DIR] [--home DIR] | show | forget
+  coddy product install /absolute/path/product.json | run ID serve|desktop [options]
+  coddy product rollback ID | export ID | import ID FILE
   coddy skills list
   coddy skills enable <name>
   coddy skills disable <name>
@@ -378,6 +380,21 @@ Usage of providers:
     	login: type of a provider config.yaml does not list yet (neuraldeep, opencode, codex, devin or kimi), so another profile of a type is created by signing it in
 ```
 
+### coddy product
+
+```text
+coddy product install /absolute/path/product.json
+coddy product run ID serve|desktop [options]
+coddy product rollback ID
+coddy product export ID
+coddy product import ID FILE
+
+Install only a trusted distribution. Installation approves and enables every
+listed ZIP with its declared permissions. Use the same install command to
+update a stopped product. Rollback restores the previous generation and its
+configuration. Export writes portable preferences to stdout.
+```
+
 ### coddy plugin
 
 ```text
@@ -419,4 +436,6 @@ Downloads release assets from https://github.com/coddy-project/coddy-agent/relea
 ```
 <!-- docsgen:cli:end -->
 
-<!-- docsgen:source sha256=7e8da0d76416dc24 -->
+<!-- docsgen:source sha256=9f12523410f41ab4 -->
+
+<!-- docsgen:source sha256=60748aa9ee292ee9 -->

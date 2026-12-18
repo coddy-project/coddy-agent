@@ -45,6 +45,7 @@ type Channel struct {
 }
 
 type Features struct {
+	Notice    bool `json:"notice,omitempty"`
 	Files     bool `json:"files,omitempty"`
 	Edit      bool `json:"edit,omitempty"`
 	Typing    bool `json:"typing,omitempty"`
@@ -110,6 +111,22 @@ type SendRequest struct {
 	ReplyTo      string `json:"reply_to,omitempty"`
 	First        bool   `json:"first,omitempty"`
 	Last         bool   `json:"last,omitempty"`
+}
+
+// NoticeRequest groups the pieces of one report by IdempotencyKey.
+// Key identifies one individual delivery, including on retry.
+type NoticeRequest struct {
+	SendRequest
+	Kind           string       `json:"kind"`
+	Title          string       `json:"title"`
+	IdempotencyKey string       `json:"idempotency_key"`
+	Attachments    []NoticeFile `json:"attachments,omitempty"`
+}
+
+type NoticeFile struct {
+	Key  string `json:"key"`
+	Name string `json:"name"`
+	MIME string `json:"mime,omitempty"`
 }
 
 type FileRequest struct {
@@ -264,6 +281,10 @@ type StopResult struct {
 type Adapter interface {
 	Serve(context.Context, *Client) error
 	Send(context.Context, *Client, SendRequest) (SendResponse, error)
+}
+
+type NoticeAdapter interface {
+	Notice(context.Context, *Client, NoticeRequest) (SendResponse, error)
 }
 
 type WebhookAdapter interface {
@@ -762,6 +783,14 @@ func dispatch(factory func() Adapter, raw []byte, ctx context.Context) []byte {
 		err = json.Unmarshal(invocation.Payload, &request)
 		if err == nil {
 			answer, err = adapter.Send(ctx, client, request)
+		}
+	case "channel.notice":
+		var request NoticeRequest
+		err = json.Unmarshal(invocation.Payload, &request)
+		if notices, ok := adapter.(NoticeAdapter); ok && err == nil {
+			answer, err = notices.Notice(ctx, client, request)
+		} else if err == nil {
+			err = errors.New("notices are not implemented")
 		}
 	case "channel.measure":
 		var request SendRequest

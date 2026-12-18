@@ -1,4 +1,32 @@
+import { productOfInfo, type Product } from "../product";
+
+export const LATEST_EXTENSION_API = 4;
+
+export function supportsExtensionAPI(api: number): boolean {
+  return Number.isInteger(api) && api >= 1 && api <= LATEST_EXTENSION_API;
+}
+
+// The ZIP endpoint reports the server's own limit, which can differ from
+// the web client's when connected to a remote environment.
+export function unsupportedAPIFromError(message: string) {
+  const match =
+    /^invalid extension: extension api (\d+) is not supported; this Coddy supports api 1 to (\d+)$/.exec(
+      message,
+    );
+  return match ? { requested: match[1]!, max: match[2]! } : null;
+}
+
 export const EXTENSION_FEATURES = Object.freeze([
+  "api.namespaces.v1",
+  "ui.slots.v1",
+  "ui.navigation.v1",
+  "workspace.api",
+  "composer.submit",
+  "context.policy.v1",
+  "ide.editor",
+  "hooks.run",
+  "permissions.decide",
+  "tools.execute",
   "ui.pages",
   "dashboard.toolbar",
   "composer.controls",
@@ -11,6 +39,8 @@ export const EXTENSION_FEATURES = Object.freeze([
   "sessions.normalized",
   "providers.read",
   "providers.upsert",
+  "providers.register.v1",
+  "onboarding.providers.v1",
   "config.write",
   "theme.tokens",
   "theme.color",
@@ -20,6 +50,7 @@ export const EXTENSION_FEATURES = Object.freeze([
 ] as const);
 
 export type ExtensionHostInfo = Readonly<{
+  product?: Product;
   sdk_version: 1;
   coddy_version: string;
   features: readonly string[];
@@ -48,7 +79,9 @@ export async function fetchExtensionHostInfo(
         (feature): feature is string => typeof feature === "string",
       )
     : [];
+  const product = productOfInfo(body);
   return Object.freeze({
+    ...(product ? { product } : {}),
     sdk_version: 1 as const,
     coddy_version: body.version,
     features: Object.freeze([

@@ -131,6 +131,7 @@ func (m *Manager) continueGoalChain(st *State, done GoalState, verifyRan bool, u
 	// (rememberPermissionMode), and a session keeps it across a restart.
 	ns.SetSelectedModelID(st.GetSelectedModelID())
 	ns.SetSelectedReasoning(st.GetSelectedReasoning())
+	ns.restoreWorkspaceTab(st.WorkspaceTab())
 	ns.SetSelectedToolset(st.GetSelectedToolset())
 	ns.SetPermissionMode(st.GetPermissionMode())
 	next.Start = goalStartFor(ns.GetCWD())

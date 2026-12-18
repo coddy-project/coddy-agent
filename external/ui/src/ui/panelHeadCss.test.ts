@@ -1,4 +1,6 @@
 import { expect, test } from "vitest";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { stylesSource } from "../stylesSource";
 
 const css = stylesSource();
@@ -34,6 +36,24 @@ test("every head of a window, a panel or a popover takes one height", () => {
   expect(body(".terminal-head")).toMatch(/padding: 0 /);
   expect(body(".context-breakdown-head")).toContain("padding: 0 12px");
   expect(body(".goal-popover-head")).toContain("padding: 0 12px");
+});
+
+test("desktop workspace and side tabs share a divider and content inset", () => {
+  const extensionStyles = readFileSync(
+    join(import.meta.dirname, "extensions/extensions.css"),
+    "utf8",
+  );
+  const tabs = /\.ext-tabs,\s*\.ext-workspace-tabs\s*\{([^}]*)\}/.exec(
+    extensionStyles,
+  )?.[1];
+  expect(tabs).toContain("min-height: var(--coddy-panel-head-height)");
+  expect(tabs).toContain("padding: 0 var(--coddy-panel-head-inline)");
+  expect(extensionStyles).toMatch(
+    /\.main\.is-empty:has\(> \.ext-workspace-tabs\)\s*\{\s*padding-top: 0;/,
+  );
+  expect(extensionStyles).toMatch(
+    /\.ext-filter\s*\{\s*margin-top: var\(--coddy-top-rhythm\);/,
+  );
 });
 
 // The documentation and the swarm laid their heads on the inset of their pages,

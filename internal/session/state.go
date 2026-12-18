@@ -98,6 +98,7 @@ type State struct {
 	// (/toolset): a toolsets[] preset by name, or "default" for none. Empty
 	// follows the toolset the session's model names.
 	SelectedToolset string
+	workspaceTab    *WorkspaceTab
 	// SelectedReasoning overrides the reasoning level for LLM calls when non-empty.
 	// Resolved against the effective model's levels by EffectiveReasoning.
 	SelectedReasoning   string
@@ -2036,7 +2037,7 @@ func (s *State) SetTurnRestriction(r *TurnRestriction) {
 func (s *State) GetTurnRestriction() *TurnRestriction {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	return groupRestriction(s.workspaceGroup, s.turnRestriction)
+	return tabRestriction(s.workspaceTab, groupRestriction(s.workspaceGroup, s.turnRestriction))
 }
 
 // SetTurnImageGeneration records the per-turn opt-in for native image

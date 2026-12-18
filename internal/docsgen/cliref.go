@@ -32,6 +32,7 @@ var cliSections = []cliSection{
 	{"coddy sessions delete", []string{"sessions", "delete", "--help"}},
 	{"coddy sessions export", []string{"sessions", "export", "--help"}},
 	{"coddy providers", []string{"providers", "list", "--help"}},
+	{"coddy product", []string{"product", "--help"}},
 	{"coddy plugin", []string{"plugin", "--help"}},
 	{"coddy update", []string{"update", "--help"}},
 }

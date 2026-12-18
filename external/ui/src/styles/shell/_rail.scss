@@ -39,6 +39,19 @@
   min-height: 0;
 }
 
+/* The stacked shell keeps its top bar and environment switcher. */
+@media (min-width: 1200px) {
+  .shell.shell-hide-rail {
+    grid-template-columns: minmax(0, 1fr);
+    --rail-shell-track-width: 0px;
+    --nav-floating-gutter: 0px;
+  }
+
+  .shell-hide-rail > .rail-column {
+    display: none;
+  }
+}
+
 /* Nav rail column */
 .rail-column {
   position: relative;

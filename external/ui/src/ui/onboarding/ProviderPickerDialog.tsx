@@ -23,9 +23,17 @@ import {
   buildOnboardingConfig,
   startingModelId,
   OPENCODE_API_BASE_OPTIONS,
-  PROVIDER_PRESETS,
-  type ProviderPresetId,
+  type ProviderPreset,
 } from "./providerConfig";
+import { useProviderCatalog } from "../extensions/useProviderCatalog";
+import {
+  ExtraField,
+  extraFields,
+  fieldOptions,
+  providerCards,
+  withAnswers,
+  type Answers,
+} from "./providerContributions";
 
 /** EyeIcon is the reveal control of a secret field: an open eye while the
  * value is on screen, the same eye struck through while it is hidden. The
@@ -55,9 +63,10 @@ function EyeIcon({ off }: { off: boolean }) {
 export function ProviderPickerDialog(
   props: Parameters<typeof ScopedProviderPickerDialog>[0],
 ) {
+  const catalog = useProviderCatalog();
   return (
     <NeuralDeepCleanupScope>
-      <ScopedProviderPickerDialog {...props} />
+      <ScopedProviderPickerDialog key={catalog.revision} {...props} />
     </NeuralDeepCleanupScope>
   );
 }
@@ -68,11 +77,18 @@ function ScopedProviderPickerDialog(props: {
   onSkip: () => void;
 }) {
   const { t } = useT();
-  // The picker opens on the first preset, which is what the order of
-  // PROVIDER_PRESETS means: no card is picked out of the grid by hand.
-  const [selected, setSelected] = useState<ProviderPresetId>(
-    PROVIDER_PRESETS[0].id,
-  );
+  const catalog = useProviderCatalog();
+  const cards = useMemo(() => providerCards(catalog), [catalog]);
+  const [selected, setSelected] = useState(cards[0]!.id);
+  const preset = cards.find((card) => card.id === selected) ?? cards[0]!;
+  const fields = fieldOptions(catalog, selected);
+  const [answers, setAnswers] = useState<Answers>({});
+  const [modelInput, setModelInput] = useState("");
+  const showModel =
+    !preset.commandTyped &&
+    !fields.model?.hidden &&
+    (!!preset.extension || !!fields.model);
+  const modelId = showModel ? modelInput.trim() : "";
   const [kimiMode, setKimiMode] = useState<"subscription" | "platform">(
     "subscription",
   );
@@ -81,7 +97,7 @@ function ScopedProviderPickerDialog(props: {
   const [apiKey, setApiKey] = useState("");
   const [apiBase, setApiBase] = useState("");
   const [command, setCommand] = useState("");
-  const [proxy, setProxy] = useState("");
+  const [proxyInput, setProxy] = useState<string>();
   const [showKey, setShowKey] = useState(false);
   // What the provider's own sign-in would do, published by its field. A modal
   // shows one primary action at a time, so this one takes the actions row
@@ -104,8 +120,26 @@ function ScopedProviderPickerDialog(props: {
     url: string;
     fingerprint: string;
   } | null>(null);
+  const savedProvider = Array.isArray(baseDoc?.providers)
+    ? baseDoc.providers.find((p) => p?.name === preset.providerName)
+    : undefined;
+  // A preset must never retarget an existing key or credential helper.
+  const conflict = !!(
+    preset.extension &&
+    savedProvider &&
+    (savedProvider.type !== preset.providerType ||
+      savedProvider.api_base !== preset.apiBase)
+  );
+  const savedProxy =
+    typeof savedProvider?.proxy === "string" ? savedProvider.proxy : "";
+  const proxy = fields.proxy?.hidden
+    ? savedProxy
+    : (proxyInput ?? (preset.extension ? savedProxy : ""));
+  const extra = extraFields(catalog, selected, baseDoc, answers);
   const formFingerprint = JSON.stringify({
     selected,
+    modelId,
+    answers,
     kimiMode,
     kimiRegion,
     kimiIdentity,
@@ -116,6 +150,14 @@ function ScopedProviderPickerDialog(props: {
   });
   const currentForm = useRef(formFingerprint);
   currentForm.current = formFingerprint;
+  // A changed or unloaded extension remounts this form. Invalidate an old
+  // pending discovery or validation before it can commit stale settings.
+  useEffect(() => {
+    currentForm.current = formFingerprint;
+    return () => {
+      currentForm.current = "";
+    };
+  }, [formFingerprint]);
   const baseLoad = useRef<Promise<Record<string, unknown>> | null>(null);
   const gridRef = useRef<HTMLDivElement>(null);
   const {
@@ -126,12 +168,6 @@ function ScopedProviderPickerDialog(props: {
     reset: resetModels,
   } = useProviderModels();
 
-  const preset = useMemo(
-    () =>
-      PROVIDER_PRESETS.find((item) => item.id === selected) ??
-      PROVIDER_PRESETS[0],
-    [selected],
-  );
   const effectiveApiBase = apiBase.trim() || preset.apiBase || "";
   // The compatible preset has no endpoint of its own: without a typed api_base
   // the row would save keyless with no destination, so Test and Save wait. An
@@ -141,7 +177,27 @@ function ScopedProviderPickerDialog(props: {
   const commandMissing =
     preset.commandTyped === true && !effectiveCommand.trim();
   const incomplete =
-    apiBaseMissing || commandMissing || (selected === "kimi" && !baseDoc);
+    apiBaseMissing ||
+    commandMissing ||
+    conflict ||
+    ((selected === "kimi" ||
+      preset.extension ||
+      extra.length ||
+      fields.proxy?.hidden) &&
+      !baseDoc) ||
+    (!!fields.apiKey?.required &&
+      !fields.apiKey.hidden &&
+      !apiKey.trim() &&
+      (preset.providerType === "openai" ||
+        preset.providerType === "anthropic")) ||
+    (!!fields.proxy?.required && !fields.proxy.hidden && !proxy.trim()) ||
+    (showModel && !!fields.model?.required && !modelId) ||
+    extra.some(
+      (row) =>
+        row.value.type === "text" &&
+        row.value.required &&
+        !String(row.answer).trim(),
+    );
   const keyless =
     (preset.providerType === "kimi" && kimiMode === "subscription") ||
     preset.providerType === "codex" ||
@@ -284,7 +340,15 @@ function ScopedProviderPickerDialog(props: {
     if (!baseLoadFailed) setError(null);
     setManagedLogin(false);
     setApiBase(preset.apiBase || "");
+    setModelInput(
+      preset.extension
+        ? preset.defaultModel.slice(preset.providerName.length + 1)
+        : "",
+    );
     setApiKey("");
+    setShowKey(false);
+    setProxy(undefined);
+    setAnswers({});
     // Known ACP agents (Cursor) open with their command already filled in.
     setCommand(preset.commandDefault || "");
     // The sign-in action is not reset here: a child effect runs before its
@@ -361,11 +425,11 @@ function ScopedProviderPickerDialog(props: {
           return;
         }
       }
-      // No field asks for a model any more, so Save is where the catalog is
-      // learned when nothing fetched it before: without it an endpoint the
+      // Save learns the catalog when nothing fetched it before. An endpoint the
       // operator brought would start on the preset's default, which it may
       // not serve at all. A provider that cannot answer is not an error here
       // - the row is still written, on that default.
+      if (currentForm.current !== formFingerprint) return;
       let catalog =
         preset.providerType === "kimi"
           ? fetchedModels.filter((model) =>
@@ -400,20 +464,27 @@ function ScopedProviderPickerDialog(props: {
         setError(modelsError || t("onboarding.validationFailed"));
         return;
       }
-      const nextDoc = buildOnboardingConfig({
-        preset,
-        apiKey,
-        apiBase: effectiveApiBase,
-        command: effectiveCommand,
-        proxy,
-        modelId: startingModelId(preset, catalog),
-        baseDoc: base,
-        catalog,
-        managedLogin,
-        kimiMode,
-        kimiRegion,
-        kimiIdentity,
-      });
+      const nextDoc = withAnswers(
+        buildOnboardingConfig({
+          preset,
+          apiKey,
+          apiBase: effectiveApiBase,
+          command: effectiveCommand,
+          proxy,
+          modelId:
+            modelId ||
+            (preset.extension
+              ? preset.defaultModel
+              : startingModelId(preset, catalog)),
+          baseDoc: base,
+          catalog,
+          managedLogin,
+          kimiMode,
+          kimiRegion,
+          kimiIdentity,
+        }),
+        extra,
+      );
       if (deferKimiModel) {
         nextDoc.models = base.models;
         nextDoc.agent = base.agent;
@@ -493,6 +564,8 @@ function ScopedProviderPickerDialog(props: {
   }, [
     apiKey,
     baseDoc,
+    modelId,
+    extra,
     command,
     effectiveApiBase,
     checkSavedStatus,
@@ -543,37 +616,42 @@ function ScopedProviderPickerDialog(props: {
       </label>
     ) : null;
 
-  const keyField = (
-    <label className="provider-picker-field">
-      <span>{t("onboarding.apiKey")}</span>
-      <div className="provider-picker-secret">
-        <input
-          className="provider-picker-input"
-          type={showKey ? "text" : "password"}
-          value={apiKey}
-          onChange={(event) => {
-            setApiKey(event.target.value);
-          }}
-          placeholder={preset.envKey || "sk-..."}
-          autoComplete="off"
-          data-testid="provider-api-key"
-        />
-        <button
-          type="button"
-          className="provider-picker-eye"
-          onClick={() => setShowKey((value) => !value)}
-          aria-label={
-            showKey ? t("onboarding.hideKey") : t("onboarding.showKey")
-          }
-          title={showKey ? t("onboarding.hideKey") : t("onboarding.showKey")}
-          aria-pressed={showKey}
-          data-testid="provider-key-reveal"
-        >
-          <EyeIcon off={!showKey} />
-        </button>
-      </div>
-    </label>
-  );
+  const keyField =
+    fields.apiKey?.hidden &&
+    (preset.providerType === "openai" ||
+      preset.providerType === "anthropic") ? null : (
+      <label className="provider-picker-field">
+        <span>{fields.apiKey?.label ?? t("onboarding.apiKey")}</span>
+        <div className="provider-picker-secret">
+          <input
+            className="provider-picker-input"
+            type={showKey ? "text" : "password"}
+            value={apiKey}
+            onChange={(event) => {
+              setApiKey(event.target.value);
+            }}
+            placeholder={
+              fields.apiKey?.placeholder ?? preset.envKey ?? "sk-..."
+            }
+            autoComplete="off"
+            data-testid="provider-api-key"
+          />
+          <button
+            type="button"
+            className="provider-picker-eye"
+            onClick={() => setShowKey((value) => !value)}
+            aria-label={
+              showKey ? t("onboarding.hideKey") : t("onboarding.showKey")
+            }
+            title={showKey ? t("onboarding.hideKey") : t("onboarding.showKey")}
+            aria-pressed={showKey}
+            data-testid="provider-key-reveal"
+          >
+            <EyeIcon off={!showKey} />
+          </button>
+        </div>
+      </label>
+    );
 
   // A key typed into the form is a decision: the person brought their own
   // credential and does not want the account flow, so the action goes back to
@@ -585,7 +663,7 @@ function ScopedProviderPickerDialog(props: {
       ? null
       : signInAction;
 
-  const card = (item: (typeof PROVIDER_PRESETS)[number]) => (
+  const card = (item: ProviderPreset) => (
     <button
       key={item.id}
       type="button"
@@ -595,7 +673,7 @@ function ScopedProviderPickerDialog(props: {
     >
       <span className="provider-picker-card-title">{item.label}</span>
       <span className="provider-picker-card-desc">
-        {t(item.descriptionKey)}
+        {item.extension?.description ?? t(item.descriptionKey)}
       </span>
     </button>
   );
@@ -632,10 +710,24 @@ function ScopedProviderPickerDialog(props: {
           role="group"
           aria-label={t("onboarding.title")}
         >
-          {PROVIDER_PRESETS.map(card)}
+          {cards.map(card)}
         </div>
 
         <div className="provider-picker-form">
+          {preset.extension && (
+            <div
+              className="provider-picker-hint"
+              data-testid="provider-extension"
+            >
+              {preset.extension.owner} · {preset.providerType}
+              {!fields.apiBase && " · " + preset.apiBase}
+            </div>
+          )}
+          {conflict && (
+            <div role="alert" className="provider-picker-error">
+              {t("onboarding.providerConflict")}
+            </div>
+          )}
           {selected === "kimi" ? (
             <>
               <label className="provider-picker-field">
@@ -785,15 +877,18 @@ function ScopedProviderPickerDialog(props: {
             </label>
           ) : null}
 
-          {selected === "compatible" ? (
+          {selected === "compatible" || (preset.extension && fields.apiBase) ? (
             <label className="provider-picker-field">
-              <span>{t("onboarding.apiBase")}</span>
+              <span>{fields.apiBase?.label ?? t("onboarding.apiBase")}</span>
               <input
                 className="provider-picker-input"
                 value={apiBase}
-                onChange={(event) => setApiBase(event.target.value)}
+                readOnly={!!preset.extension}
+                onChange={(event) => changeApiBase(event.target.value)}
                 placeholder={
-                  preset.apiBaseExample || "https://api.example.com/v1"
+                  fields.apiBase?.placeholder ??
+                  preset.apiBaseExample ??
+                  "https://api.example.com/v1"
                 }
                 data-testid="provider-api-base"
               />
@@ -808,32 +903,66 @@ function ScopedProviderPickerDialog(props: {
             </label>
           ) : null}
 
-          <div className="provider-picker-advanced-fold">
-            <CollapsibleFieldset
-              legend={t("settings.providers.group.advanced")}
-              testid="provider-advanced"
-            >
-              <div className="provider-picker-advanced">
-                {apiBaseField}
-                {keyIsAdvanced ? keyField : null}
-                <label className="provider-picker-field">
-                  <span>{t("onboarding.proxy")}</span>
-                  <input
-                    className="provider-picker-input"
-                    value={proxy}
-                    onChange={(event) => setProxy(event.target.value)}
-                    placeholder={t("settings.providerProxy.placeholderSystem")}
-                    autoComplete="off"
-                    spellCheck={false}
-                    data-testid="provider-proxy"
-                  />
-                  <span className="provider-picker-hint">
-                    {t("onboarding.proxyHint")}
-                  </span>
-                </label>
-              </div>
-            </CollapsibleFieldset>
-          </div>
+          {showModel && (
+            <label className="provider-picker-field">
+              <span>{fields.model?.label ?? t("onboarding.modelId")}</span>
+              <input
+                className="provider-picker-input"
+                value={modelInput}
+                placeholder={fields.model?.placeholder ?? preset.defaultModel}
+                data-testid="provider-model"
+                autoComplete="off"
+                spellCheck={false}
+                onChange={(event) => setModelInput(event.target.value)}
+              />
+            </label>
+          )}
+          {extra.map((row) => (
+            <ExtraField
+              key={row.key}
+              row={row}
+              onChange={(value) =>
+                setAnswers((previous) => ({ ...previous, [row.key]: value }))
+              }
+            />
+          ))}
+          {(!fields.proxy?.hidden ||
+            apiBaseField ||
+            (keyIsAdvanced && keyField)) && (
+            <div className="provider-picker-advanced-fold">
+              <CollapsibleFieldset
+                legend={t("settings.providers.group.advanced")}
+                testid="provider-advanced"
+              >
+                <div className="provider-picker-advanced">
+                  {apiBaseField}
+                  {keyIsAdvanced ? keyField : null}
+                  {!fields.proxy?.hidden && (
+                    <label className="provider-picker-field">
+                      <span>
+                        {fields.proxy?.label ?? t("onboarding.proxy")}
+                      </span>
+                      <input
+                        className="provider-picker-input"
+                        value={proxy}
+                        onChange={(event) => setProxy(event.target.value)}
+                        placeholder={
+                          fields.proxy?.placeholder ??
+                          t("settings.providerProxy.placeholderSystem")
+                        }
+                        autoComplete="off"
+                        spellCheck={false}
+                        data-testid="provider-proxy"
+                      />
+                      <span className="provider-picker-hint">
+                        {t("onboarding.proxyHint")}
+                      </span>
+                    </label>
+                  )}
+                </div>
+              </CollapsibleFieldset>
+            </div>
+          )}
 
           {modelsFetched && modelsError ? (
             <span

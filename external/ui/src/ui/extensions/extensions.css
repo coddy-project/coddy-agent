@@ -261,3 +261,354 @@
   background: var(--bg);
   color: var(--text);
 }
+
+/* Host-owned slots. Extension packages never need the shell's selectors. */
+.ext-side,
+.ext-region {
+  min-width: 0;
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.ext-side {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--coddy-surface-subtle);
+  border-inline: 1px solid var(--coddy-glass-panel-border);
+}
+.ext-tabs,
+.ext-region,
+.ext-region section {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.ext-region {
+  padding: 6px 0;
+  max-height: 24dvh;
+  overflow: auto;
+  flex-shrink: 0;
+}
+.ext-tabs {
+  flex-wrap: nowrap;
+  flex-shrink: 0;
+  padding: 8px;
+  overflow-x: auto;
+  border-bottom: 1px solid var(--coddy-glass-panel-border);
+}
+.ext-side-content,
+.ext-side details {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+.ext-side-content {
+  flex: 1;
+  overflow: auto;
+  padding: 12px;
+}
+.ext-filter {
+  flex: none;
+  min-width: 0;
+  font: inherit;
+  color: inherit;
+  padding: 8px 10px;
+  background: var(--coddy-surface-muted);
+  border: 1px solid var(--coddy-glass-panel-border);
+  border-radius: 9px;
+  margin: 12px 12px 0;
+}
+.ext-side details > :is(span, strong) {
+  display: block;
+  padding: 4px 8px;
+  overflow-wrap: anywhere;
+}
+.ext-side summary > span,
+.ext-region summary > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ext-side :is(summary, button) > svg,
+.ext-region :is(summary, button) > svg {
+  flex: none;
+}
+.ext-side button > svg + span,
+.ext-region button > svg + span {
+  flex: 1;
+}
+.ext-side summary .ext-create,
+.ext-region summary .ext-create {
+  margin-inline-start: auto;
+  padding: 4px;
+  flex: none;
+}
+.ext-side details:has(> summary .ext-create) {
+  padding: 0;
+}
+.ext-side details:has(> summary .ext-create) > summary {
+  font-weight: 600;
+  padding-block: 0;
+}
+.ext-side details:has(> summary .ext-create) > button {
+  padding-inline-start: 28px;
+}
+.ext-side-content > * {
+  flex-shrink: 0;
+}
+.ext-side details > * {
+  width: 100%;
+}
+.ext-side details {
+  padding-block: 4px;
+}
+.ext-side summary,
+.ext-region summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  list-style: none;
+  color: inherit;
+  opacity: 0.8;
+  cursor: pointer;
+  padding: 6px;
+}
+.ext-side summary::-webkit-details-marker,
+.ext-region summary::-webkit-details-marker {
+  display: none;
+}
+.ext-side details[open] > summary .coddy-chevron,
+.ext-region details[open] > summary .coddy-chevron {
+  transform: rotate(90deg);
+}
+.ext-side button,
+.ext-region button {
+  font: inherit;
+  text-align: start;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  justify-content: space-between;
+  background: transparent;
+  color: inherit;
+  border: 0;
+  padding: 7px 9px;
+  border-radius: 8px;
+  cursor: pointer;
+  min-width: 0;
+  max-width: 100%;
+}
+.ext-side button > span,
+.ext-region button > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ext-side button:is(:hover, [aria-pressed="true"]),
+.ext-region button:is(:hover, [aria-pressed="true"]) {
+  background: var(--coddy-surface-muted);
+}
+.ext-side button:disabled,
+.ext-region button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.ext-muted,
+.ext-side small,
+.ext-region small {
+  color: inherit;
+  opacity: 0.8;
+}
+.ext-side small {
+  white-space: nowrap;
+}
+.ext-tabs button {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+.ext-tabs .ext-fold {
+  margin-inline-start: auto;
+}
+.ext-side strong {
+  padding: 8px 6px 2px;
+}
+.ext-region[data-slot="home.welcome"] {
+  justify-content: center;
+  font-size: clamp(20px, 3vw, 36px);
+  letter-spacing: -0.03em;
+}
+.ext-region[data-slot="chat.after"] {
+  max-width: 860px;
+  margin: auto;
+}
+.ext-file {
+  display: flex;
+  flex: 1 0 240px;
+  min-height: 240px;
+  width: 100%;
+  overflow: hidden;
+}
+.ext-side pre,
+.ext-region pre {
+  overflow: auto;
+  max-width: 100%;
+  font-size: 12px;
+}
+.ext-grip {
+  display: none;
+}
+@media (min-width: 1200px) {
+  .shell-main:has(> .ext-side) {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-rows: minmax(0, 1fr);
+  }
+  .shell-main:has(> .ext-side) > .main {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  .ext-side {
+    grid-row: 1;
+    width: var(--slot-width);
+  }
+  .ext-side-left {
+    grid-column: 1;
+    max-width: 23vw;
+  }
+  .ext-side-right {
+    grid-column: 3;
+    max-width: 32vw;
+  }
+  .ext-tabs .ext-fold {
+    display: none;
+  }
+  .ext-grip {
+    display: block;
+    position: absolute;
+    inset-block: 0;
+    width: 6px;
+    touch-action: none;
+    cursor: col-resize;
+  }
+  .ext-grip:hover,
+  .ext-grip:focus-visible {
+    background: var(--accent);
+  }
+  .ext-side-left .ext-grip {
+    right: -3px;
+  }
+  .ext-side-right .ext-grip {
+    left: -3px;
+  }
+}
+@media (max-width: 1199px) {
+  .ext-side {
+    flex: none;
+    max-height: 36dvh;
+  }
+  .ext-side[data-open="false"] .ext-filter,
+  .ext-side[data-open="false"] .ext-side-content {
+    display: none;
+  }
+  .ext-side button,
+  .ext-region button {
+    min-height: 40px;
+  }
+  .ext-tabs {
+    padding: 2px 8px;
+  }
+}
+
+.ext-workspace-tabs {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 12px;
+  overflow-x: auto;
+  border-bottom: 1px solid var(--coddy-glass-panel-border);
+}
+.ext-workspace-tabs button {
+  flex: none;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--muted);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  padding: 7px 14px;
+  cursor: pointer;
+  max-width: min(60vw, 260px);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ext-workspace-tabs button:hover {
+  color: var(--text);
+  background: color-mix(in srgb, var(--text) 6%, transparent);
+}
+.ext-workspace-tabs button[aria-pressed="true"] {
+  color: var(--text);
+  background: color-mix(in srgb, var(--accent) 15%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 35%, transparent);
+}
+.ext-workspace-tabs button:focus-visible {
+  outline: 2px solid var(--accent);
+}
+@media (min-width: 1200px) {
+  /* All three columns start at the same edge, including a new chat. */
+  .main.is-empty:has(> .ext-workspace-tabs) {
+    padding-top: 0;
+  }
+  .ext-tabs,
+  .ext-workspace-tabs {
+    min-height: var(--coddy-panel-head-height);
+    padding: 0 var(--coddy-panel-head-inline);
+  }
+  .ext-workspace-tabs button {
+    line-height: 1.5;
+    padding-block: 6px;
+  }
+  .ext-filter {
+    margin-top: var(--coddy-top-rhythm);
+  }
+  .ext-tabs + .ext-side-content {
+    padding-top: var(--coddy-top-rhythm);
+  }
+}
+@media (max-width: 1199px) {
+  .ext-workspace-tabs button {
+    min-height: 40px;
+  }
+}
+
+.ext-tab-folder {
+  display: flex;
+  margin-inline-start: auto;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 12px;
+  min-width: 64px;
+  max-width: 40%;
+}
+.ext-tab-folder span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+@media (max-width: 599px) {
+  .ext-workspace-tabs {
+    padding-inline: 6px;
+  }
+  .ext-workspace-tabs button {
+    padding-inline: 9px;
+  }
+}

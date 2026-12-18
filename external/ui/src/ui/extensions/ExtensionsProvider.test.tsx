@@ -1,6 +1,15 @@
 import { afterEach, expect, test, vi } from "vitest";
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { ExtensionsProvider, useExtensions } from "./ExtensionsProvider";
+import { ExtensionsSection } from "./ExtensionsSection";
+import { ConfirmProvider } from "../components/useConfirm";
 import { ExtensionRuntime } from "./runtime";
 import { extensionThemeRegistry } from "./themeRegistry";
 import { I18nProvider } from "../i18n/I18nProvider";
@@ -38,6 +47,43 @@ const installed = {
   enabled: false,
   ui: { entry: "main.js" },
 };
+
+test("Settings explains unsupported local and remote APIs before enabling a package", async () => {
+  initLocale("ru");
+  const request = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValueOnce(Response.json({ items: [{ ...installed, api: 5 }] }))
+    .mockResolvedValueOnce(
+      Response.json(
+        {
+          error: {
+            message:
+              "invalid extension: extension api 6 is not supported; this Coddy supports api 1 to 5",
+          },
+        },
+        { status: 400 },
+      ),
+    );
+  render(
+    <I18nProvider>
+      <ConfirmProvider>
+        <ExtensionsProvider>
+          <ExtensionsSection />
+        </ExtensionsProvider>
+      </ConfirmProvider>
+    </I18nProvider>,
+  );
+  expect((await screen.findByRole("alert")).textContent).toMatch(
+    /Расширение не поддерживается.*API 5.*от 1 до 4/,
+  );
+  expect((screen.getByRole("switch") as HTMLButtonElement).disabled).toBe(true);
+  fireEvent.change(screen.getByLabelText("Установить ZIP"), {
+    target: { files: [new File(["zip"], "future.zip")] },
+  });
+  await screen.findByText(/Расширение не поддерживается.*API 6.*от 1 до 5/);
+  expect(request).toHaveBeenCalledTimes(2);
+  initLocale("en");
+});
 
 test("a poll that finds the same packages does not re-render the context", async () => {
   const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(

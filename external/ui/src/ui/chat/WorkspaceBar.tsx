@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useSyncExternalStore, useState, type ReactNode } from "react";
 import { GitGraphDialog } from "./GitGraphDialog";
 import { useT } from "../i18n/I18nProvider";
 import { getLocale } from "../i18n/i18n";
@@ -10,6 +10,10 @@ import {
 } from "./workspaceContext";
 import { FitMiddleText } from "./FitMiddleText";
 import { BranchIcon, FolderIcon } from "./workspaceIcons";
+import {
+  boundWorkspace,
+  subscribeWorkspaceBinding,
+} from "../extensions/workspace";
 import { WorkspaceChips } from "./WorkspaceChips";
 import { WorkspaceGroupSummary } from "./WorkspaceGroupControl";
 
@@ -50,6 +54,11 @@ export function WorkspaceBar(props: {
   const { t, tp } = useT();
   const [graphOpen, setGraphOpen] = useState(false);
   const ctx = props.context;
+  const locked = useSyncExternalStore(
+    subscribeWorkspaceBinding,
+    boundWorkspace,
+    boundWorkspace,
+  );
   const number = new Intl.NumberFormat(getLocale());
   const branch = ctx.branch || t("workspace.detached");
   const copy = props.workingCopy;
@@ -64,7 +73,7 @@ export function WorkspaceBar(props: {
       aria-label={t("workspaceBar.label")}
       data-testid="workspace-bar"
     >
-      {props.pick ? (
+      {props.pick && !locked ? (
         <WorkspaceChips
           context={ctx}
           worktreePref={props.pick.worktreePref}

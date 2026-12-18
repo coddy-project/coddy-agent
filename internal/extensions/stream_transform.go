@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"path/filepath"
 	"sync"
 	"time"
 
@@ -71,7 +70,7 @@ func (r *Runtime) NewStreamTransformer(ctx context.Context, entry Entry) (*Strea
 }
 
 func (r *Runtime) storeHome() string {
-	return filepath.Dir(r.store.dir)
+	return r.store.home
 }
 
 func (s *StreamTransformer) Call(ctx context.Context, operation string, session SessionContext, payload any) (json.RawMessage, error) {

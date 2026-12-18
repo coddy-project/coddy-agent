@@ -425,6 +425,7 @@ type SessionMeta struct {
 	SelectedReasoning   string           `json:"selectedReasoning,omitempty"`
 	SelectedServiceTier string           `json:"selectedServiceTier,omitempty"`
 	TurnServiceTier     *TurnServiceTier `json:"turnServiceTier,omitempty"`
+	WorkspaceTab        *WorkspaceTab    `json:"workspaceTab,omitempty"`
 	SelectedToolset     string           `json:"selectedToolset,omitempty"`
 	AgentMemory         string           `json:"agentMemory,omitempty"`
 	// HookContext is what SessionStart hooks handed to the session.
@@ -801,6 +802,7 @@ func (f *FileStore) MarkSessionActivityRead(sessionID string, live ...*State) (a
 
 // SessionListEntry describes one row for CLI or session/list (subset of ACP SessionInfo).
 type SessionListEntry struct {
+	WorkspaceTab       string
 	SessionID          string
 	CWD                string
 	Title              string
@@ -1019,6 +1021,9 @@ func (f *FileStore) appendBundleRow(out []SessionListEntry, dir, id, cwdFilter s
 		bundleDir:             dir,
 		messageCountKnown:     known,
 		noMessage:             noMessage,
+	}
+	if meta.WorkspaceTab != nil {
+		row.WorkspaceTab = meta.WorkspaceTab.Key
 	}
 	if meta.WorkspaceGroup != nil && len(meta.WorkspaceGroup.Folders) > 0 {
 		row.WorkspaceGroupName = workspaceGroupName(meta.CWD, meta.WorkspaceGroup.Name)
@@ -1302,6 +1307,7 @@ func (f *FileStore) Save(state *State) error {
 		SelectedReasoning:     state.GetSelectedReasoning(),
 		SelectedServiceTier:   state.GetSelectedServiceTier(),
 		TurnServiceTier:       state.persistedTurnServiceTier(),
+		WorkspaceTab:          state.WorkspaceTab(),
 		SelectedToolset:       state.GetSelectedToolset(),
 		HookContext:           state.GetHookContext(),
 		AgentMemory:           state.GetAgentMemory(),

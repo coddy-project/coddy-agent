@@ -7,6 +7,7 @@ package hooks
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -21,9 +22,11 @@ const (
 	// becomes a message: the place to enrich the context with the working
 	// state (what is open in the editor, the state of the checkout) at the
 	// moment the first message goes out. Same contract as UserPromptSubmit.
-	EventFirstPrompt      = "FirstPrompt"
-	EventUserPromptSubmit = "UserPromptSubmit"
-	EventPreToolUse       = "PreToolUse"
+	EventFirstPrompt            = "FirstPrompt"
+	EventUserPromptSubmit       = "UserPromptSubmit"
+	EventPreToolUse             = "PreToolUse"
+	EventPrePermissionDecision  = "PrePermissionDecision"
+	EventPostPermissionDecision = "PostPermissionDecision"
 	// EventToolExecute runs after PreToolUse and the permission gate. Its
 	// handler may execute the call externally and return its result.
 	EventToolExecute        = "ToolExecute"
@@ -50,6 +53,8 @@ var Events = []string{
 	EventFirstPrompt,
 	EventUserPromptSubmit,
 	EventPreToolUse,
+	EventPrePermissionDecision,
+	EventPostPermissionDecision,
 	EventToolExecute,
 	EventPostToolUse,
 	EventPostToolUseFailure,
@@ -80,6 +85,8 @@ const HandlerCommand = "command"
 
 // Handler is one command run for a matching event.
 type Handler struct {
+	// Invoke is set only by the host for an installed extension. Files cannot supply it.
+	Invoke func(context.Context, []byte) ([]byte, error) `json:"-"`
 	// Type is the handler type; only HandlerCommand runs.
 	Type string
 	// Command is the command line (shell form) or the executable (exec form).
