@@ -1,0 +1,9 @@
+{
+  "api": 4,
+  "id": "project-desk",
+  "name": "Project Desk",
+  "version": "1.0.0",
+  "ui": { "entry": "main.js" },
+  "required_features": ["ui.slots.v1", "workspace.tabs.v1", "workspace.api", "sessions.normalized"],
+  "permissions": ["ui.page", "sessions.read", "workspace.switch", "workspace.read"]
+}

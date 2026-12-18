@@ -1050,7 +1050,16 @@ In Review, click **Add #review** and send a message. The prefix adds a checklist
 
 ![Review Desk with a marked request](../assets/extensions/review-desk-composer-dark-1280.png)
 
-The [example guide](../../examples/extensions/README.md) covers three separate packages under `optional/`. Policy Lab demonstrates permission overrides and a preview without saving. Test it in a disposable folder. Editor Review needs an IDE bridge for native review and undo. Notice Inbox stores notification text in local extension storage.
+The [example guide](../../examples/extensions/README.md) covers four separate packages under `optional/`. Project Desk combines project navigation with Code and Chat. Policy Lab demonstrates permission overrides and a preview without saving. Test it in a disposable folder. Editor Review needs an IDE bridge for native review and undo. Notice Inbox stores notification text in local extension storage.
+
+### Project Desk
+
+Install [Project Desk](../../examples/extensions/project-desk/main.js) from `optional/project-desk.zip` on its own. Search by folder or chat title on the current page. Each page holds up to 80 conversations. The list also includes pinned chats and recent folders. Select **Code** or **Chat** and use **+** beside a folder to start a conversation there. Code inherits the host's tools. Chat offers the model no tools. The product tab stays available.
+
+The center keeps Coddy's chat and composer. Use **Hide details** or **Show details** on the left to toggle the right panel. Expand **Session info**, check background tasks or preview one of the first 100 changed files. **Review changes** opens the full list. On narrow screens, expand either panel above the chat.
+
+![Code with projects and session details](../assets/extensions/project-desk-code-dark-1280.png)
+![Searching the project list on a phone](../assets/extensions/project-desk-search-dark-390.png)
 
 ### Workspace tabs
 
@@ -1142,6 +1151,8 @@ Return `{"decision":"ask"}` to require a person even in bypass mode. Returning `
 [Product profiles](product-profiles.md) bundle extensions and branding. Read the public profile from the optional `product` field of `await coddy.host.info()`.
 
 ### Declarative UI slots
+
+For a searchable side panel, pass `search: { placeholder, empty }` to `registerSlot`. Coddy filters the loaded group titles and button labels locally. A group can expose a plus button with `create: { label, run }`. The label names the action for screen readers. Buttons and groups accept an optional `icon` from the [slot icon list](../../external/ui/src/ui/extensions/slots.ts).
 
 Add `ui.slots.v1` to `required_features` and request `ui.page`. The [Workbench example](../../examples/extensions/workbench/main.js) groups recent sessions by project, opens a changed file in a read-only tab and keeps the chat and permission prompts in Coddy. Zip `main.js` and `manifest.json` at the archive root to try it.
 

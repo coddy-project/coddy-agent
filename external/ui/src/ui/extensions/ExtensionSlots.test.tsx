@@ -77,6 +77,65 @@ test("a broken welcome falls back, workspace tabs and host actions use data only
   fireEvent.click(screen.getByText("Inspect"));
   expect(screen.getByText("a.txt")).toBeTruthy();
 });
+test("side search keeps matching project groups and their create buttons", () => {
+  const runtime = (host.runtime = new ExtensionRuntime(vi.fn(), vi.fn()));
+  const api = { signal: new AbortController().signal } as ExtensionAPI;
+  const run = vi.fn();
+  runtime.slots.register(
+    "demo",
+    api,
+    {
+      id: "projects",
+      slot: "workspace.left",
+      title: "Projects",
+      readFiles: false,
+      search: { placeholder: "Find projects", empty: "No results" },
+      view: () => [
+        {
+          type: "group",
+          title: "Studio",
+          collapsed: true,
+          icon: "folder",
+          create: { label: "New in Studio", run },
+          items: [
+            {
+              type: "button",
+              label: "Fix login",
+              icon: "code",
+              action: { session: "login" },
+            },
+            {
+              type: "button",
+              label: "Read notes",
+              icon: "chat",
+              action: "history",
+            },
+          ],
+        },
+      ],
+    },
+    () => {},
+  );
+  render(<Stand />);
+  const search = screen.getByRole("searchbox");
+  const find = (value: string) =>
+    fireEvent.change(search, { target: { value } });
+  find("LOGIN");
+  expect(screen.queryByText("Read notes")).toBeNull();
+  const project = screen.getByText("Studio").closest("details")!;
+  expect(project.open).toBe(true);
+  fireEvent.click(screen.getByRole("button", { name: "New in Studio" }));
+  expect(run).toHaveBeenCalledOnce();
+  expect(project.open).toBe(true);
+  fireEvent.click(screen.getByText("Fix login"));
+  expect(open).toHaveBeenCalledWith("login");
+  find("studio");
+  expect(screen.getByText("Read notes")).toBeTruthy();
+  find("unrelated");
+  expect(screen.getByText("No results")).toBeTruthy();
+  find("");
+  expect(screen.getByText("Studio").closest("details")!.open).toBe(false);
+});
 test("slot trees enforce workspace scope, path boundaries and a depth limit", () => {
   const file = (path: string): SlotContribution => ({
     id: "test",

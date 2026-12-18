@@ -35,11 +35,29 @@ export type SlotAction =
   | { session: string }
   | { tab: string; prepare?: () => void }
   | (() => void | Promise<void>);
+// The extension picks a name. The host owns the glyph and its theme.
+export const slotIcons = [
+  "folder",
+  "plus",
+  "pin",
+  "code",
+  "chat",
+  "panel",
+  "tasks",
+  "terminal",
+  "changes",
+  "file",
+  "refresh",
+  "close",
+  "history",
+] as const;
+export type SlotIcon = (typeof slotIcons)[number];
 export type SlotItem =
   | { type: "text"; text: string; tone?: "muted" | "heading" }
   | {
       type: "button";
       label: string;
+      icon?: SlotIcon;
       detail?: string;
       active?: boolean;
       disabled?: boolean;
@@ -50,6 +68,8 @@ export type SlotItem =
       title: string;
       items: readonly SlotItem[];
       collapsed?: boolean;
+      icon?: SlotIcon;
+      create?: { label: string; run: () => void | Promise<void> };
     }
   | { type: "progress"; label: string; value: number; max: number }
   | { type: "file"; path: string; line?: number }
@@ -59,6 +79,8 @@ export type SlotContribution = {
   slot: SlotName;
   title: string;
   weight?: number;
+  /** A local filter over the loaded side panel items. */
+  search?: { placeholder: string; empty: string };
   /** Preferred desktop width in pixels for a side tab. */
   width?: number;
   /** Return an empty list to hide the contribution in the current context. */
@@ -67,6 +89,10 @@ export type SlotContribution = {
 export function validateSlot(row: SlotContribution) {
   if (
     !slotNames.includes(row.slot) ||
+    (row.search !== undefined &&
+      (!(row.slot === "workspace.left" || row.slot === "workspace.right") ||
+        typeof row.search?.placeholder !== "string" ||
+        typeof row.search.empty !== "string")) ||
     !row.title?.trim() ||
     row.title.length > 120 ||
     typeof row.view !== "function" ||
@@ -90,6 +116,12 @@ export function slotItems(
       throw new Error("Invalid UI slot items");
     for (const item of items as readonly SlotItem[]) {
       if (--remaining < 0) throw new Error("Too many slot items");
+      if (
+        (item.type === "button" || item.type === "group") &&
+        item.icon !== undefined &&
+        !slotIcons.includes(item.icon)
+      )
+        throw new Error("Invalid slot icon");
       switch (item.type) {
         case "button": {
           const a = item.action;
@@ -124,7 +156,13 @@ export function slotItems(
           break;
         }
         case "group":
-          if (typeof item.title !== "string") throw new Error("Invalid group");
+          if (
+            typeof item.title !== "string" ||
+            (item.create !== undefined &&
+              (typeof item.create?.label !== "string" ||
+                typeof item.create.run !== "function"))
+          )
+            throw new Error("Invalid group");
           check(item.items, depth + 1);
           break;
         case "text":

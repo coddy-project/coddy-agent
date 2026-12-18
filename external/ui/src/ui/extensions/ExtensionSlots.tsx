@@ -6,6 +6,7 @@ import {
   type CSSProperties,
   type ReactNode,
 } from "react";
+import { SlotGlyph } from "./SlotIcon";
 import { Chevron } from "../components/Chevron";
 import { FilePreview } from "../files/FilePreview";
 import { useExtensions } from "./ExtensionsProvider";
@@ -191,9 +192,7 @@ function Side({
           {mobile ? "−" : "+"}
         </button>
       </div>
-      <div className="ext-side-content" key={active.row.key}>
-        <Items tab={active} inputs={inputs} />
-      </div>
+      <SideItems key={active.row.key} tab={active} inputs={inputs} />
       <div
         role="separator"
         aria-label={active.row.title}
@@ -225,6 +224,51 @@ function Side({
         }}
       />
     </aside>
+  );
+}
+
+function filtered(items: readonly SlotItem[], query: string): SlotItem[] {
+  const matches = (s: string) => s.toLowerCase().includes(query);
+  const visible: SlotItem[] = [];
+  for (const item of items) {
+    if (item.type === "group") {
+      const children = matches(item.title)
+        ? item.items
+        : filtered(item.items, query);
+      if (children.length || matches(item.title))
+        visible.push({ ...item, items: children, collapsed: false });
+    } else if (item.type === "button" && matches(item.label)) {
+      visible.push(item);
+    }
+  }
+  return visible;
+}
+
+function SideItems({ tab, inputs }: { tab: Tab; inputs: Inputs }) {
+  const [value, setValue] = useState("");
+  const search = tab.row.search;
+  const query = search && value.trim().toLowerCase();
+  const items = query ? filtered(tab.items, query) : tab.items;
+  return (
+    <>
+      {search && (
+        <input
+          className="ext-filter"
+          type="search"
+          aria-label={search.placeholder}
+          placeholder={search.placeholder}
+          value={value}
+          onChange={(event) => setValue(event.target.value)}
+        />
+      )}
+      <div className="ext-side-content" key={query ? "matches" : "all"}>
+        {!items.length && search ? (
+          <span className="ext-muted">{search.empty}</span>
+        ) : (
+          <Items tab={{ ...tab, items }} inputs={inputs} />
+        )}
+      </div>
+    </>
   );
 }
 
@@ -265,7 +309,8 @@ function Items({ tab, inputs }: { tab: Tab; inputs: Inputs }) {
                 }
                 onClick={() => void run(item.action)}
               >
-                <span>{item.label}</span>
+                {item.icon && <SlotGlyph name={item.icon} />}
+                <span title={item.label}>{item.label}</span>
                 {item.detail && <small>{item.detail}</small>}
               </button>
             );
@@ -285,7 +330,22 @@ function Items({ tab, inputs }: { tab: Tab; inputs: Inputs }) {
               <details key={item.title + i} open={!item.collapsed}>
                 <summary>
                   <Chevron />
-                  {item.title}
+                  {item.icon && <SlotGlyph name={item.icon} />}
+                  <span title={item.title}>{item.title}</span>
+                  {item.create && (
+                    <button
+                      className="ext-create"
+                      type="button"
+                      title={item.create.label}
+                      aria-label={item.create.label}
+                      onClick={(event) => {
+                        event.preventDefault();
+                        void run(item.create!.run);
+                      }}
+                    >
+                      <SlotGlyph name="plus" />
+                    </button>
+                  )}
                 </summary>
                 <Items tab={{ row, items: item.items }} inputs={inputs} />
               </details>

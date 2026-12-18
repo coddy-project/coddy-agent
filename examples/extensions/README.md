@@ -15,6 +15,15 @@ For a separate product, review `product.json` and run `coddy product install /ab
 
 Install these separately in a disposable setup. The product does not enable them.
 
+### Project Desk
+
+Install `optional/project-desk.zip` on its own. It combines the project list and Code/Chat switcher in a single extension. If you already use Workbench and Code and Cowork, disable those examples first to avoid duplicate controls.
+
+- Search the current page of 80 conversations by folder or title. Pinned chats also appear in their folders. Use Older conversations and Newer conversations at the end of the list. The most recent folders from this browser also appear without a chat.
+- Select Code or Chat, then click the plus beside a project to start there. Code inherits the host tool policy. Chat offers no tools to the model. New conversation defaults to Chat when the product tab is active. Each mode has its own sessions and drafts in the selected folder.
+- Toggle Details from the left panel. Open session information, inspect running tasks or select a changed file for a read-only preview. The panel lists the first 100 changed files. Review changes opens the full list.
+- Coddy renders the slots, conversation and composer. Search, icons and the plus button use the API 4 slot renderer in this branch. On narrow screens expand Projects or Details above the chat.
+
 ### Policy Lab
 
 Set `hooks.enable: true` in the Coddy configuration. This example can override permission checks. With `run_command` and **only** the `command` argument, `echo coddy-ask` asks before the model and `echo coddy-bypass` skips confirmation. After a decision model check, `echo coddy-after` forces a prompt and `echo coddy-after-bypass` skips it, even on an unsafe verdict. Other calls keep their existing policy.

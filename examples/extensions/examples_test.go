@@ -58,6 +58,7 @@ func TestBuiltExamples(t *testing.T) {
 		}
 	}
 	install("optional", "editor-review")
+	install("optional", "project-desk")
 	api := install("extensions", "foxxycode-api")
 	call(api, "api.call", `{"method":"sha256","args":["abc"]}`, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
 	policy := install("optional", "policy-lab")

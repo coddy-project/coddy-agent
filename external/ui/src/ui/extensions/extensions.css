@@ -313,6 +313,52 @@
   overflow: auto;
   padding: 12px;
 }
+.ext-filter {
+  flex: none;
+  min-width: 0;
+  font: inherit;
+  color: inherit;
+  padding: 8px 10px;
+  background: var(--coddy-surface-muted);
+  border: 1px solid var(--coddy-glass-panel-border);
+  border-radius: 9px;
+  margin: 12px 12px 0;
+}
+.ext-side details > :is(span, strong) {
+  display: block;
+  padding: 4px 8px;
+  overflow-wrap: anywhere;
+}
+.ext-side summary > span,
+.ext-region summary > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ext-side :is(summary, button) > svg,
+.ext-region :is(summary, button) > svg {
+  flex: none;
+}
+.ext-side button > svg + span,
+.ext-region button > svg + span {
+  flex: 1;
+}
+.ext-side summary .ext-create,
+.ext-region summary .ext-create {
+  margin-inline-start: auto;
+  padding: 4px;
+  flex: none;
+}
+.ext-side details:has(> summary .ext-create) {
+  padding: 0;
+}
+.ext-side details:has(> summary .ext-create) > summary {
+  font-weight: 600;
+  padding-block: 0;
+}
+.ext-side details:has(> summary .ext-create) > button {
+  padding-inline-start: 28px;
+}
 .ext-side-content > * {
   flex-shrink: 0;
 }
@@ -466,6 +512,7 @@
     flex: none;
     max-height: 36dvh;
   }
+  .ext-side[data-open="false"] .ext-filter,
   .ext-side[data-open="false"] .ext-side-content {
     display: none;
   }
