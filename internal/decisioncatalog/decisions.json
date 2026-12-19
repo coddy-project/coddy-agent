@@ -129,6 +129,10 @@
       "api": "systemone",
       "only": true
     },
+    "jev-1.16.0": {
+      "api": "systemone",
+      "only": true
+    },
     "mammoth-1": {
       "api": "systemone",
       "only": true
@@ -222,6 +226,11 @@
       "only": true
     }
   },
+  "google-vertex": {
+    "gemini-decision-2": {
+      "only": true
+    }
+  },
   "greenpt": {
     "metis": {
       "api": "systemone",
@@ -285,6 +294,10 @@
     }
   },
   "ollama-cloud": {
+    "clef-2:35b-a3b": {
+      "api": "systemone",
+      "only": true
+    },
     "clef:27b": {
       "api": "systemone",
       "only": true
@@ -319,6 +332,10 @@
     "jev-1.14": {
       "api": "systemone",
       "only": true
+    },
+    "jev-1.16": {
+      "api": "systemone",
+      "only": true
     }
   },
   "opencode-go": {
@@ -335,6 +352,10 @@
       "only": true
     },
     "jev-1.14": {
+      "api": "systemone",
+      "only": true
+    },
+    "jev-1.16": {
       "api": "systemone",
       "only": true
     }
@@ -361,6 +382,10 @@
       "only": true
     },
     "baseten/mammoth-1": {
+      "api": "systemone",
+      "only": true
+    },
+    "celeris/celeris-1.1-decision": {
       "api": "systemone",
       "only": true
     },
@@ -690,6 +715,10 @@
       "api": "decisions",
       "only": true
     },
+    "langchain/raven-1": {
+      "api": "decisions",
+      "only": true
+    },
     "liquid/d1.2": {
       "api": "decisions",
       "only": true
@@ -711,10 +740,6 @@
       "only": true
     },
     "modaic/mo": {
-      "api": "decisions",
-      "only": true
-    },
-    "nace-ai/drex-max-v1.2": {
       "api": "decisions",
       "only": true
     },
