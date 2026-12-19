@@ -65,6 +65,37 @@ func (c *Config) FindProvider(name string) *ProviderConfig {
 	return nil
 }
 
+// ProviderEnabled reports whether the provider row named name still offers its
+// models. A row without the key and a name no row answers to count as enabled;
+// only an explicit providers[].enable: false turns the row off.
+func (c *Config) ProviderEnabled(name string) bool {
+	if c == nil {
+		return true
+	}
+	if prov := c.FindProvider(name); prov != nil {
+		return prov.EffectiveEnabled()
+	}
+	return true
+}
+
+// DisabledProviderOf names the switched-off provider row that owns modelRef,
+// or "" when the model is not configured or its provider is still on. The
+// request paths use it so a refusal names the row and the key that turn it
+// back on.
+func (c *Config) DisabledProviderOf(modelRef string) string {
+	if c == nil {
+		return ""
+	}
+	entry := c.FindModelEntry(modelRef)
+	if entry == nil {
+		return ""
+	}
+	if name := entry.ProviderName(); !c.ProviderEnabled(name) {
+		return name
+	}
+	return ""
+}
+
 // CLILoginRow names the row of providerType that the machine-wide CLI login
 // of that type stands in for when the row has no login of its own: the Codex
 // CLI's ~/.codex/auth.json for "codex", the Devin CLI's credentials for
@@ -128,6 +159,13 @@ func (c *Config) ChatModels() []ModelEntry {
 	}
 	var models []ModelEntry
 	for i := range c.Models {
+		// A switched-off provider keeps its models[] entries in the
+		// configuration (providers[].enable: false) and offers none of them:
+		// every model picker of every surface reads this list, so the row
+		// leaves GET /v1/models, the console, the gateways and ACP together.
+		if !c.ProviderEnabled(c.Models[i].ProviderName()) {
+			continue
+		}
 		if !c.decisionOnly(&c.Models[i]) {
 			models = append(models, c.Models[i])
 		}
@@ -141,6 +179,10 @@ func (c *Config) FindChatModel(ref string) *ModelEntry {
 		return nil
 	}
 	m := c.FindModelEntry(ref)
+	if m != nil && !c.ProviderEnabled(m.ProviderName()) {
+		// A model of a switched-off provider is configured but not offered.
+		return nil
+	}
 	if c.decisionOnly(m) {
 		return nil
 	}

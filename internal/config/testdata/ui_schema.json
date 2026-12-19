@@ -1635,6 +1635,12 @@
             "title": "API key command",
             "type": "string"
           },
+          "enable": {
+            "default": true,
+            "description": "Offer this provider's models in the model pickers of the web UI, the console, the Telegram and Pachca gateways and ACP. Off keeps the row, its credentials and its models[] entries in the configuration but hides the models from every picker and refuses turns on them; turn the row back on to use the provider again.",
+            "title": "Enabled",
+            "type": "boolean"
+          },
           "kimi_identity": {
             "description": "Stable random identity of this Kimi provider row.",
             "title": "Kimi identity",
@@ -1722,6 +1728,7 @@
         "x-coddy-property-order": [
           "name",
           "type",
+          "enable",
           "region",
           "mode",
           "kimi_identity",

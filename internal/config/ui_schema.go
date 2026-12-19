@@ -343,6 +343,9 @@ func UISchemaMap() map[string]interface{} {
 		"usage_limits_panel": boolPropDefault("Usage limits panel",
 			"Show account limits in Statistics, the context popover, the console footer and /usage. Applies to NeuralDeep, Codex, Devin, OpenCode Go and OpenAI-compatible providers (GET {api_base}/limits). Turn off to stop checking this provider.",
 			true),
+		"enable": boolPropDefault("Enabled",
+			"Offer this provider's models in the model pickers of the web UI, the console, the Telegram and Pachca gateways and ACP. Off keeps the row, its credentials and its models[] entries in the configuration but hides the models from every picker and refuses turns on them; turn the row back on to use the provider again.",
+			true),
 		"acp": acpProviderSchema(),
 	}
 	modelProps := map[string]interface{}{
@@ -527,7 +530,7 @@ func UISchemaMap() map[string]interface{} {
 			"title":       "LLM providers",
 			"description": "API credentials and transport selection for upstream LLM vendors.",
 			"items": objectSchema("", "", providerProps,
-				[]string{"name", "type", "region", "mode", "kimi_identity", "acp", "api_base", "user_agent", "api_key", "api_key_command", "proxy", "timeout_ms", "usage_limits_panel"},
+				[]string{"name", "type", "enable", "region", "mode", "kimi_identity", "acp", "api_base", "user_agent", "api_key", "api_key_command", "proxy", "timeout_ms", "usage_limits_panel"},
 				[]string{"name", "type"}),
 		},
 		"models": map[string]interface{}{

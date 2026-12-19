@@ -163,6 +163,14 @@
             "description": "Show this provider's account usage panel (the console footer line and /usage, the usage section and banner in the web UI) and read the provider's usage endpoint for it (GET /v1/limits for type neuraldeep, the Codex backend's usage endpoint for type codex, the seat-management status RPC for type devin, GET {api_base}/limits for type openai). For type opencode, only the Go gateway reports limits (GET /inference/go/v1/usage). For type kimi, subscription usage reads /usages and Platform has no usage source. Omit or true keeps the panel on; false hides it and stops those reads for this row. Only providers whose type has a usage source are affected.",
             "default": true
           },
+          "enable": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Offer this provider's models in the model pickers - the web UI composer, the console, the Telegram and Pachca gateways and ACP - and accept turns on them. Omit or true keeps the row on; false keeps the row, its credentials and its models[] entries in the configuration but hides the models from every picker and refuses a turn naming them with a message naming this key. Set it back to true to use the provider again.",
+            "default": true
+          },
           "acp": {
             "type": [
               "object",

@@ -123,6 +123,10 @@ type ProviderJSON struct {
 	// UsageLimitsPanel keeps the three states of the YAML key: absent (on),
 	// true, false. omitempty leaves an unset switch out of the document.
 	UsageLimitsPanel *bool `json:"usage_limits_panel,omitempty"`
+	// Enable keeps the three states of the YAML key as well: absent (on),
+	// true, false. A switched-off row stays in the document with its key and
+	// its models, so Settings can turn it back on.
+	Enable *bool `json:"enable,omitempty"`
 	// ACP carries its own json tags (ACPProviderConfig), so the block keeps
 	// the YAML keys in the JSON document.
 	ACP *ACPProviderConfig `json:"acp,omitempty"`
@@ -616,6 +620,7 @@ func ConfigToJSONDTO(c *Config) *ConfigJSON {
 		pj := ProviderJSON(p)
 		// Hand the DTO its own copy of the pointer field, as the models do.
 		pj.UsageLimitsPanel = cloneBoolPtr(p.UsageLimitsPanel)
+		pj.Enable = cloneBoolPtr(p.Enable)
 		out.Providers = append(out.Providers, pj)
 	}
 	for _, m := range c.Models {
@@ -897,6 +902,7 @@ func JSONDTOToConfig(j *ConfigJSON, paths Paths) *Config {
 	for _, p := range j.Providers {
 		pc := ProviderConfig(p)
 		pc.UsageLimitsPanel = cloneBoolPtr(p.UsageLimitsPanel)
+		pc.Enable = cloneBoolPtr(p.Enable)
 		// The settings form seeds every new row from the schema defaults, the
 		// acp block included: only an acp row keeps it.
 		if strings.TrimSpace(pc.Type) != "acp" && strings.TrimSpace(pc.Type) != CursorProviderType {
