@@ -92,3 +92,12 @@ Feature: The settings form fetches the model list a provider advertises
     Then the gateway answers with context window 150000 for "seed-model"
     And the gateway answers with the window, max_tokens and image support the models catalog has for "claude-sonnet-4-5"
     And the model list reports the context window 150000 for "claude/seed-model"
+
+  Scenario: OpenCode lists the same capabilities for the saved provider and its settings form
+    Given a saved OpenCode gateway advertising a vision model with effort tiers and text rates
+    When the settings form posts only the provider name "oc"
+    Then the listing carries the advertised image support, token budgets, reasoning and prices
+    When the settings form reads the models of the saved provider "oc"
+    Then the listing carries the advertised image support, token budgets, reasoning and prices
+    And fetching reasoning levels with provider type "opencode" returns "low,high,max"
+    And fetching reasoning levels with provider type "openai" returns ""

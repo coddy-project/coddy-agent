@@ -118,7 +118,8 @@ func (m Metadata) ModalitiesInfo() (imageInput, imageOutput, textOutput *bool) {
 		}
 		found := false
 		for _, value := range values {
-			if strings.EqualFold(strings.TrimSpace(value), name) {
+			value = strings.ToLower(strings.TrimSpace(value))
+			if value == name || name == "image" && strings.HasPrefix(value, "image/") && len(value) > len("image/") {
 				found = true
 			}
 		}

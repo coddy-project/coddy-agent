@@ -12,6 +12,8 @@ import (
 	"github.com/EvilFreelancer/coddy-agent/internal/acp"
 	"github.com/EvilFreelancer/coddy-agent/internal/config"
 	"github.com/EvilFreelancer/coddy-agent/internal/llm"
+	"github.com/EvilFreelancer/coddy-agent/internal/llm/models"
+	"github.com/EvilFreelancer/coddy-agent/internal/statistics"
 )
 
 // windowListing is a stand-in model listing: it counts calls, records what it
@@ -600,4 +602,79 @@ func TestSwitchingModelReadsItsWindowAtOnce(t *testing.T) {
 	if tokens, source := m.ContextWindow(cfg, nd); tokens != 131072 || source != ContextWindowFromProvider {
 		t.Fatalf("the model armed for the next turn: %d/%q, want the provider's 131072", tokens, source)
 	}
+}
+
+func TestOpenCodeListingPricesAndWindows(t *testing.T) {
+	cfg := windowTestConfig(t.TempDir())
+	cfg.Providers = append(cfg.Providers, config.ProviderConfig{Name: "oc", Type: "opencode", APIKey: "one"})
+	cfg.Models = append(cfg.Models, config.ModelEntry{Model: "oc/vision", MaxContextTokens: 77777}, config.ModelEntry{Model: "oc/second"})
+	m := newWindowTestManager(t, cfg, &windowListing{}, nil)
+	var calls atomic.Int32
+	m.SetContextWindowLister(func(_ context.Context, in llm.ProviderInput) ([]llm.ModelEntry, error) {
+		calls.Add(1)
+		zero := 0.0
+		return []llm.ModelEntry{
+			{ID: "vision", ContextWindow: 200000, Price: &models.Price{Input: 2, Output: 4, Cached: &zero}},
+			{ID: "second", ContextWindow: 100000},
+		}, nil
+	}, nil)
+	st := m.Statistics()
+	if err := st.Append(statistics.Event{ID: "one", Kind: "call", At: time.Now(), Provider: "oc", Model: "vision", Input: statistics.Int(1000000), Output: statistics.Int(500000), Cached: statistics.Int(500000)}); err != nil {
+		t.Fatal(err)
+	}
+	check := func(want float64) {
+		t.Helper()
+		st := m.Statistics()
+		report, all, err := st.Page(statistics.Filter{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		export, err := st.Query(statistics.Filter{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, r := range []statistics.Report{report, all, export} {
+			if want < 0 && r.Totals.UnpricedCalls != 1 || want >= 0 && (r.Totals.CostUSD == nil || *r.Totals.CostUSD != want) {
+				t.Fatalf("want cost %v, got %+v", want, r.Totals)
+			}
+		}
+	}
+	check(-1)
+	if calls.Load() != 0 {
+		t.Fatal("report fetched a catalog")
+	}
+	m.AwaitContextWindows(t.Context(), cfg, []string{"oc/vision"}, time.Second)
+	if err := m.WaitContextWindowsIdle(5 * time.Second); err != nil {
+		t.Fatal(err)
+	}
+	if calls.Load() != 1 {
+		t.Fatal("a configured window still needs live prices")
+	}
+	m.AwaitContextWindows(t.Context(), cfg, []string{"oc/second"}, time.Second)
+	if n, _ := m.ContextWindow(cfg, "oc/vision"); n != 77777 {
+		t.Errorf("overrode window: %d", n)
+	}
+	if n, _ := m.ContextWindow(cfg, "oc/second"); n != 100000 {
+		t.Errorf("missing window: %d", n)
+	}
+	check(3)
+	if calls.Load() != 1 {
+		t.Fatal("listing was not reused")
+	}
+	if err := st.UpdateSettings(func(st *statistics.Settings) error {
+		st.Prices["vision"] = statistics.Price{Input: 4, Output: 2}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	check(5)
+	if err := st.UpdateSettings(func(st *statistics.Settings) error {
+		delete(st.Prices, "vision")
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	check(3)
+	m.ForgetContextWindows("oc")
+	check(-1)
 }
