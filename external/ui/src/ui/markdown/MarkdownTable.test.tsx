@@ -14,7 +14,7 @@ import { Markdown } from "./Markdown";
  *
  * jsdom lays nothing out, so the column, the chat scrollport and the table
  * frame are stubbed here; the real geometry is measured in a browser by
- * scripts/phone-overflow-check.mjs. The room is counted from the chat
+ * scripts/transcript-window-check.mjs. The room is counted from the chat
  * scrollport and the column (not the viewport), so an expanded frame stays
  * inside the area the page actually gives the transcript.
  */
@@ -62,6 +62,7 @@ const realResizeObserver = globalThis.ResizeObserver;
 
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
   ResizeObserverStandIn.instances = [];
   globalThis.ResizeObserver = realResizeObserver;
 });
@@ -122,13 +123,14 @@ function mountTable(over: Partial<Geometry> = {}) {
   ResizeObserverStandIn.instances = [];
   globalThis.ResizeObserver =
     ResizeObserverStandIn as unknown as typeof ResizeObserver;
-  const view = render(
+  const transcript = (text: string) => (
     <div className="chat-scroll">
       <div className="messages-inner">
-        <Markdown text={WIDE_TABLE} />
+        <Markdown text={text} />
       </div>
-    </div>,
+    </div>
   );
+  const view = render(transcript(WIDE_TABLE));
   const port = view.container.querySelector(".chat-scroll") as HTMLElement;
   const column = view.container.querySelector(".messages-inner") as HTMLElement;
   const frame = view.container.querySelector(".md-table-scroll") as HTMLElement;
@@ -136,6 +138,10 @@ function mountTable(over: Partial<Geometry> = {}) {
   place(column, {
     left: () => (geometry.port - geometry.column) / 2,
     width: () => geometry.column,
+  });
+  place(tableWrapper(frame), {
+    left: () => (geometry.port - geometry.frame) / 2,
+    width: () => geometry.frame,
   });
   placeFrame(frame, geometry);
   const remeasure = (next: Partial<Geometry> = {}) => {
@@ -145,7 +151,11 @@ function mountTable(over: Partial<Geometry> = {}) {
     });
   };
   remeasure();
-  return { view, frame, port, column, geometry, remeasure };
+  return {
+    frame,
+    remeasure,
+    update: (text: string) => view.rerender(transcript(text)),
+  };
 }
 
 describe("a wide Markdown table", () => {
@@ -235,6 +245,28 @@ describe("a wide Markdown table", () => {
     ).toHaveAttribute("aria-pressed", "true");
   });
 
+  test("an expanded table closes when updated content fits the original column", () => {
+    const { frame, remeasure, update } = mountTable({ table: 1050 });
+    fireEvent.click(screen.getByRole("button"));
+    remeasure();
+    expect(isExpanded(frame)).toBe(true);
+    remeasure({ table: 600 });
+    update("| A | B |\n|---|---|\n| 1 | 2 |");
+    remeasure();
+    expect(isExpanded(frame)).toBe(false);
+    expect(screen.queryByRole("button")).toBeNull();
+  });
+
+  test("an indented frame expands around the reading column", () => {
+    const { frame, remeasure } = mountTable({ frame: 874 });
+    place(tableWrapper(frame), { left: () => 372, width: () => 874 });
+    remeasure();
+    fireEvent.click(screen.getByRole("button"));
+    expect(tableWrapper(frame).style.getPropertyValue("--md-table-shift")).toBe(
+      "-9px",
+    );
+  });
+
   test("a table outside the transcript column expands nowhere", () => {
     cleanup();
     globalThis.ResizeObserver =
@@ -245,6 +277,19 @@ describe("a wide Markdown table", () => {
 
   test("without ResizeObserver the table renders without a control and without errors", () => {
     globalThis.ResizeObserver = undefined as unknown as typeof ResizeObserver;
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(
+      function (this: Element) {
+        return this.matches(".chat-scroll")
+          ? new DOMRect(0, 0, 1600, 900)
+          : new DOMRect(340, 0, 920, 100);
+      },
+    );
+    vi.spyOn(Element.prototype, "clientWidth", "get").mockImplementation(
+      function (this: Element) {
+        return this.matches(".chat-scroll") ? 1600 : 920;
+      },
+    );
+    vi.spyOn(Element.prototype, "scrollWidth", "get").mockReturnValue(1500);
     render(
       <div className="chat-scroll">
         <div className="messages-inner">

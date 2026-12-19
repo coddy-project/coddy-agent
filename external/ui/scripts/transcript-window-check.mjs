@@ -6,8 +6,8 @@
  * relay - measured in a real engine under CPU throttling, the old phone the
  * report came from.
  *
- * The script is self-contained. It writes two sessions to a scratch home (one
- * of 3306 messages and about 9 MB, the size of the report, and a short one),
+ * The script is self-contained. It writes test sessions to a scratch home (one
+ * of 3306 messages and about 9 MB, the size of the report, a short one and a wide table),
  * serves a scripted OpenAI-compatible model of its own, and starts the real
  * binary twice: a `coddy serve` node with the web UI, and a `coddy serve
  * --swarm` relay that mounts it. Every scenario prints what it measured; a
@@ -29,7 +29,7 @@
  *   CODDY_PORT_BASE     first of three loopback ports (default 19870)
  *   CODDY_BUDGET_SCALE  multiplies every time budget (a slow machine: 2)
  *   CODDY_SCENARIOS     a comma list of scenarios to run (open, scroll, phone,
- *                       edit, retry, prompt, short, two-browsers, swarm); all
+ *                       edit, retry, prompt, short, table, two-browsers, swarm); all
  *                       by default
  *   CODDY_E2E_KEEP=1    leave the stand running after the checks, for a look
  *
@@ -471,6 +471,28 @@ writeSession(
   SHORT,
   buildHistory(60, "the newest message of the short one"),
   "Short session",
+);
+const TABLE = "sess_table";
+writeSession(
+  nodeHome,
+  TABLE,
+  [
+    { role: "user", content: "Compare the models." },
+    {
+      role: "assistant",
+      content: [
+        "Scores by model:",
+        "",
+        // Indented and wider than every test viewport, even after expansion.
+        "- Results",
+        "",
+        `  |${" Evaluation benchmark results (extended) |".repeat(10)}`,
+        `  |${"---|".repeat(10)}`,
+        `  |${" 94.2 |".repeat(10)}`,
+      ].join("\n"),
+    },
+  ],
+  "Wide table",
 );
 console.log(
   `stand in ${scratch}: ${LONG} holds ${longHistory.length} messages, ${(longBytes / 1e6).toFixed(1)} MB`,
@@ -1109,6 +1131,121 @@ async function scenarioShort() {
   await context.close();
 }
 
+async function scenarioTable() {
+  for (const [lang, expand, collapse] of [
+    ["en", "Expand table", "Collapse table"],
+    ["ru", "Развернуть таблицу", "Свернуть таблицу"],
+  ]) {
+    const { context, page } = await openPage(
+      { width: 1200, height: 900 },
+      { throttle: 1 },
+    );
+    await page.goto(`${NODE}/?lang=${lang}#/s/${TABLE}`);
+    const frame = page.locator(".md-table-scroll");
+    const button = page.getByRole("button", { name: expand, exact: true });
+    const measure = () =>
+      frame.evaluate((el) => {
+        const port = el.closest(".chat-scroll");
+        const left = port.getBoundingClientRect().left + port.clientLeft;
+        const rect = el.getBoundingClientRect();
+        const doc = document.documentElement;
+        return {
+          width: rect.width,
+          left: rect.left - left,
+          right: left + port.clientWidth - rect.right,
+          prose: el.closest(".md").querySelector("p").clientWidth,
+          scroll: el.scrollWidth - el.clientWidth,
+          page: doc.scrollWidth - doc.clientWidth,
+        };
+      });
+    for (const width of [1200, 1280, 1920]) {
+      const at = `table ${lang} ${width}`;
+      await page.setViewportSize({ width, height: 900 });
+      await button.focus();
+      await page.evaluate(async () => {
+        await document.fonts.ready;
+        await Promise.allSettled(
+          document
+            .getAnimations()
+            .filter((a) => a.effect?.getTiming().iterations !== Infinity)
+            .map((a) => a.finished),
+        );
+      });
+      const before = await measure();
+      await page.keyboard.press("Enter");
+      const open = await measure();
+      check(
+        `${at}: Enter expands and keeps focus`,
+        await page
+          .getByRole("button", { name: collapse, pressed: true })
+          .evaluate((el) => el === document.activeElement),
+      );
+      check(
+        `${at}: expands symmetrically within the chat`,
+        open.width > before.width &&
+          Math.abs(open.left - open.right) <= 1 &&
+          Math.min(open.left, open.right) >= 16,
+        JSON.stringify(open),
+      );
+      check(
+        `${at}: only the table scrolls sideways`,
+        open.scroll > 0 &&
+          open.scroll < before.scroll &&
+          before.page === 0 &&
+          open.page === 0 &&
+          open.prose === before.prose,
+      );
+      await page.keyboard.press("Space");
+      check(
+        `${at}: Space restores the original width and keeps focus`,
+        (await measure()).width === before.width &&
+          (await button.evaluate(
+            (el) =>
+              el === document.activeElement &&
+              el.getAttribute("aria-pressed") === "false",
+          )),
+      );
+      await button.click();
+      if (width === 1920) {
+        // At this width Tasks covers the right margin without resizing the column.
+        await page.getByTestId("chat-views-tasks").click();
+        const panel = page.getByTestId("bgtasks-panel");
+        await panel.waitFor();
+        await page.waitForFunction(
+          () => {
+            const box = document
+              .querySelector(".md-table-scroll")
+              .getBoundingClientRect();
+            return (
+              box.right <=
+              document.querySelector(".bgtasks-panel").getBoundingClientRect()
+                .left -
+                16
+            );
+          },
+          null,
+          { timeout: 5000 },
+        );
+        check(
+          `${at}: the frame clears Tasks`,
+          (await measure()).width < open.width,
+        );
+        await page.getByTestId("bgtasks-panel-close").click();
+        await panel.waitFor({ state: "detached" });
+        await page.locator(".md-table-expand").waitFor();
+      }
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.locator(".md-table-expand").waitFor({ state: "detached" });
+      const narrow = await measure();
+      check(
+        `${at}: narrowing resets expansion`,
+        narrow.width <= narrow.prose && narrow.scroll > 0 && narrow.page === 0,
+      );
+    }
+    await context.close();
+  }
+}
+
 async function scenarioTwoBrowsers() {
   // Two browsers on one session: B reads far up in the history while A runs
   // a turn, then A edits its prompt (a rewind) - B follows both.
@@ -1253,6 +1390,7 @@ const SCENARIOS = [
   ["retry", scenarioRetry],
   ["prompt", scenarioPrompt],
   ["short", scenarioShort],
+  ["table", scenarioTable],
   ["two-browsers", scenarioTwoBrowsers],
   ["swarm", scenarioSwarm],
 ];

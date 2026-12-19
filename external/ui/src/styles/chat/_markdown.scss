@@ -152,7 +152,7 @@
    control above the frame widens it symmetrically into that room
    (MarkdownTable.tsx). --md-table-room is the free width on one side, measured
    from the chat scrollport, so the box never passes its edges and the page
-   never scrolls sideways. Collapsed, the head is absent and the frame is the
+   never scrolls sideways. Without a toggle, the head is absent and the frame is the
    plain box it always was. */
 .md-table-head {
   display: flex;
@@ -181,6 +181,8 @@
 
 .md-table.is-expanded .md-table-head,
 .md-table.is-expanded .md-table-scroll {
+  position: relative;
+  left: var(--md-table-shift, 0px);
   width: calc(100% + 2 * var(--md-table-room, 0px));
   max-width: none;
   margin-inline: calc(-1 * var(--md-table-room, 0px));

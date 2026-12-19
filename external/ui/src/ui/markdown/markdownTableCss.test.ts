@@ -6,7 +6,7 @@
  * The expansion is a measurement (MarkdownTable.tsx reads the column and the
  * chat scrollport), never a viewport width or a new width query; jsdom lays
  * nothing out, so the rules are pinned here and the live geometry is measured
- * by scripts/phone-overflow-check.mjs.
+ * by scripts/transcript-window-check.mjs.
  */
 import { describe, expect, test } from "vitest";
 import { stylesSource } from "../../stylesSource";
