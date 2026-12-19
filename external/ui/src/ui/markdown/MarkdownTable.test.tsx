@@ -163,32 +163,36 @@ describe("a wide Markdown table", () => {
     const { frame } = mountTable();
     const button = screen.getByRole("button", { name: "Expand table" });
     expect(button).toHaveAttribute("aria-pressed", "false");
-    expect(button.closest(".md-table-head")).not.toBeNull();
+    expect(button.closest(".md-table-action")).not.toBeNull();
     expect(isExpanded(frame)).toBe(false);
     expect(frame.querySelector("table")).not.toBeNull();
   });
 
-  test("the control sits above the table frame in the table's own wrapper", () => {
+  test("the icon stays outside the scroller and its tooltip names the next action", () => {
     const { frame } = mountTable();
-    const head = document.querySelector(".md-table-head") as HTMLElement;
-    const wrapper = tableWrapper(frame);
-    expect(wrapper.contains(head)).toBe(true);
-    expect(head.compareDocumentPosition(frame)).toBe(
-      head.compareDocumentPosition(frame) | Node.DOCUMENT_POSITION_FOLLOWING,
-    );
+    const button = screen.getByRole("button", { name: "Expand table" });
+    const tip = screen.getByRole("tooltip", { hidden: true });
+    expect(button.querySelector("svg")).not.toBeNull();
+    expect(button).toHaveTextContent(/^$/);
+    expect(frame).not.toContainElement(button);
+    expect(button.closest(".rail-tip-host")).toContainElement(tip);
+    expect(tip).toHaveTextContent("Expand table");
+    fireEvent.click(button);
+    expect(button).toHaveAccessibleName("Collapse table");
+    expect(tip).toHaveTextContent("Collapse table");
   });
 
   test("a table that fits the column offers no expand control", () => {
     const { frame } = mountTable({ table: 600 });
     expect(screen.queryByRole("button")).toBeNull();
-    expect(document.querySelector(".md-table-head")).toBeNull();
+    expect(document.querySelector(".md-table-action")).toBeNull();
     expect(isExpanded(frame)).toBe(false);
   });
 
   test("a wide table on a screen with no room beside the column offers no expand control", () => {
     const { frame } = mountTable({ port: 920 });
     expect(screen.queryByRole("button")).toBeNull();
-    expect(document.querySelector(".md-table-head")).toBeNull();
+    expect(document.querySelector(".md-table-action")).toBeNull();
     expect(isExpanded(frame)).toBe(false);
   });
 
@@ -203,8 +207,8 @@ describe("a wide Markdown table", () => {
     const { frame } = mountTable();
     fireEvent.click(screen.getByRole("button", { name: "Expand table" }));
     expect(isExpanded(frame)).toBe(true);
-    // (1600 - 920) / 2 - 16 = 324 px of room on each side.
-    expect(frameRoom(frame)).toBe(324);
+    // (1600 - 920) / 2 - 16 = 324px per side, less 16px for the icon.
+    expect(frameRoom(frame)).toBe(308);
   });
 
   test("the expanded control names the collapse action and stays pressed", () => {
@@ -238,8 +242,8 @@ describe("a wide Markdown table", () => {
     const { frame, remeasure } = mountTable();
     fireEvent.click(screen.getByRole("button", { name: "Expand table" }));
     remeasure({ port: 1920 });
-    // (1920 - 920) / 2 - 16 = 484 px.
-    expect(frameRoom(frame)).toBe(484);
+    // (1920 - 920) / 2 - 16 = 484px, less 16px for the icon.
+    expect(frameRoom(frame)).toBe(468);
     expect(
       screen.getByRole("button", { name: "Collapse table" }),
     ).toHaveAttribute("aria-pressed", "true");

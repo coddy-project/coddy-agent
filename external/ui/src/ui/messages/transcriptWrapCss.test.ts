@@ -123,7 +123,7 @@ describe("an answer never widens the transcript", () => {
     // room comes from the chat scrollport and the column (MarkdownTable.tsx),
     // never from the viewport and never a width query.
     const expanded = css.match(
-      /\.md-table\.is-expanded\s+\.md-table-head,\s*\.md-table\.is-expanded\s+\.md-table-scroll\s*\{([^}]*)\}/,
+      /\.md-table\.is-expanded\s+\.md-table-scroll\s*\{([^}]*)\}/,
     );
     expect(expanded).not.toBeNull();
     const body = expanded![1]!;

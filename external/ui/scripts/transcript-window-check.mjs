@@ -1161,6 +1161,24 @@ async function scenarioTable() {
     for (const width of [1200, 1280, 1920]) {
       const at = `table ${lang} ${width}`;
       await page.setViewportSize({ width, height: 900 });
+      if (
+        width === 1200 &&
+        (await page.evaluate(() => matchMedia("(hover: hover)").matches))
+      ) {
+        await button.hover();
+        await page.waitForFunction(
+          () =>
+            getComputedStyle(
+              document.querySelector(".md-table-action .rail-tip"),
+            ).opacity === "1",
+        );
+        check(
+          `${at}: hovering the icon names the action`,
+          (await page.locator(".md-table-action .rail-tip").textContent()) ===
+            expand,
+        );
+        await page.mouse.move(0, 0);
+      }
       await button.focus();
       await page.evaluate(async () => {
         await document.fonts.ready;
@@ -1213,14 +1231,19 @@ async function scenarioTable() {
         await panel.waitFor();
         await page.waitForFunction(
           () => {
-            const box = document
+            const icon = document
+              .querySelector(".md-table-expand")
+              .getBoundingClientRect();
+            const frame = document
               .querySelector(".md-table-scroll")
               .getBoundingClientRect();
+            const panel = document
+              .querySelector(".bgtasks-panel")
+              .getBoundingClientRect();
             return (
-              box.right <=
-              document.querySelector(".bgtasks-panel").getBoundingClientRect()
-                .left -
-                16
+              icon.left >= frame.right &&
+              icon.right < panel.left &&
+              frame.right <= panel.left - 16
             );
           },
           null,

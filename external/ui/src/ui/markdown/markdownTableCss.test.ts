@@ -49,9 +49,9 @@ describe("a Markdown table keeps its frame and scrolls inside it", () => {
 });
 
 describe("an expanded table widens into the measured room", () => {
-  test("the frame and its head take the room on both sides symmetrically", () => {
+  test("the frame takes the room on both sides symmetrically", () => {
     const expanded = css.match(
-      /\.md-table\.is-expanded\s+\.md-table-head,\s*\.md-table\.is-expanded\s+\.md-table-scroll\s*\{([^}]*)\}/,
+      /\.md-table\.is-expanded\s+\.md-table-scroll\s*\{([^}]*)\}/,
     );
     expect(expanded).not.toBeNull();
     const body = expanded![1]!;
@@ -85,25 +85,19 @@ describe("an expanded table widens into the measured room", () => {
   });
 });
 
-describe("the expand control sits in the table's own chrome", () => {
-  test("its head is the frame's top strip, not a box over the table", () => {
-    const head = blocks(".md-table-head").join(";");
-    expect(decl(head, "border-bottom")).toBe("0");
-    expect(decl(head, "border-radius")).toBe("14px 14px 0 0");
-    const merged = blocks(".md-table-head + .md-table-scroll").join(";");
-    expect(decl(merged, "border-top")).toBe("0");
-    expect(decl(merged, "border-top-left-radius")).toBe("0");
-    expect(decl(merged, "margin-top")).toBe("0");
+describe("the table action uses the chat's floating controls", () => {
+  test("the icon sits in the margin without adding a toolbar row", () => {
+    const host = blocks(".md-table-action.rail-tip-host").join(";");
+    expect(decl(host, "position")).toBe("absolute");
+    expect(decl(host, "left")).toContain("--md-table-room");
+    expect(css).not.toContain(".md-table-head");
   });
 
-  test("the button is a real control with hover, focus and pressed states", () => {
+  test("the button uses theme colors and has a visible keyboard focus", () => {
     const button = blocks(".md-table-expand").join(";");
-    expect(decl(button, "cursor")).toBe("pointer");
+    expect(decl(button, "border-radius")).toBe("50%");
+    expect(decl(button, "background")).toContain("var(--coddy-glass-panel-bg)");
     const focus = blocks(".md-table-expand:focus-visible").join(";");
     expect(decl(focus, "outline")).toContain("var(--accent)");
-    const pressed = blocks('.md-table-expand[aria-pressed="true"]').join(";");
-    expect(decl(pressed, "background")).toContain("var(--accent)");
-    const glyph = blocks(".md-table-expand-glyph").join(";");
-    expect(decl(glyph, "width")).toBe("14px");
   });
 });

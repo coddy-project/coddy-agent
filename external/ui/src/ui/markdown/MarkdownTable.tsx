@@ -5,43 +5,26 @@ import {
   type CSSProperties,
   type ReactNode,
 } from "react";
+import { IconExpand, IconRestore } from "../files/windowIcons";
 import { useT } from "../i18n/I18nProvider";
 
 // A 920px column needs a 1048px scrollport to gain 48px on each side.
 const MIN_GAIN_PX = 48;
 const SCROLLPORT_INSET_PX = 16;
+// The row padding and scrollport inset already leave 30px beside the frame.
+// A further 16px fits the 28px button, a 6px gap and 12px to the edge.
+const ACTION_RESERVE_PX = 16;
 
 type Expansion = { room: number; shift: number; expanded: boolean };
-
-function TableGlyph({ expanded }: { expanded: boolean }) {
-  return (
-    <svg
-      className="md-table-expand-glyph"
-      viewBox="0 0 16 16"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.5"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden
-    >
-      <path d="M13.5 2.5 9.2 6.8M2.5 13.5 6.8 9.2" />
-      <path
-        d={
-          expanded
-            ? "M9.4 2.9v3.9h3.9M6.6 13.1V9.2H2.7"
-            : "M9.8 2.5h3.7v3.7M6.2 13.5H2.5V9.8"
-        }
-      />
-    </svg>
-  );
-}
 
 export function MarkdownTable({ children }: { children?: ReactNode }) {
   const { t } = useT();
   const frameRef = useRef<HTMLDivElement>(null);
   const [layout, setLayout] = useState<Expansion | null>(null);
   const expanded = layout?.expanded ?? false;
+  const label = t(
+    expanded ? "markdown.table.collapse" : "markdown.table.expand",
+  );
 
   useLayoutEffect(() => {
     const frame = frameRef.current;
@@ -130,24 +113,27 @@ export function MarkdownTable({ children }: { children?: ReactNode }) {
       style={
         layout?.expanded
           ? ({
-              "--md-table-room": `${layout.room}px`,
+              "--md-table-room": `${layout.room - ACTION_RESERVE_PX}px`,
               "--md-table-shift": `${layout.shift}px`,
             } as CSSProperties)
           : undefined
       }
     >
       {layout && (
-        <div className="md-table-head">
+        <span className="rail-tip-host md-table-action">
           <button
             type="button"
             className="md-table-expand"
+            aria-label={label}
             aria-pressed={expanded}
             onClick={() => setLayout({ ...layout, expanded: !expanded })}
           >
-            <TableGlyph expanded={expanded} />
-            {t(expanded ? "markdown.table.collapse" : "markdown.table.expand")}
+            {expanded ? <IconRestore /> : <IconExpand />}
           </button>
-        </div>
+          <span className="rail-tip" role="tooltip" aria-hidden="true">
+            {label}
+          </span>
+        </span>
       )}
       <div className="md-table-scroll" ref={frameRef}>
         <table>{children}</table>
