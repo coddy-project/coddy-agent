@@ -3488,6 +3488,8 @@ export const messagesEn: Record<string, string> = {
   "markdown.math.label": "Formula",
   "markdown.math.copySource": "Copy the formula source",
   "markdown.math.inlineTitle": "{source} (click to copy)",
+  "markdown.table.expand": "Expand table",
+  "markdown.table.collapse": "Collapse table",
   "goal.title": "Goal",
   "goal.close": "Close the goal",
   "goal.chipLabel": "Goal: {status}",

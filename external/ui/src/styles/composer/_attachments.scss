@@ -383,9 +383,10 @@
   top: auto;
   bottom: calc(100% + 12px);
   transform: translateX(-50%);
-  /* One line that fits itself: the tip said five things and needed a floor
-     of its own, and now it is "20.1% · 201k / 1M". */
-  white-space: nowrap;
+  /* Keep token counts on one line, but wrap a longer localized status at
+     the width cap. Even a hidden tip can widen the document. */
+  white-space: normal;
+  overflow-wrap: anywhere;
   min-width: 0;
   width: max-content;
   max-width: min(320px, calc(100vw - 32px));

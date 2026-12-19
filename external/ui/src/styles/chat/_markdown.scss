@@ -4,7 +4,9 @@
 @use "../abstracts" as *;
 
 /* A long link, path or identifier breaks where it has to rather than widening the
-   transcript. Tables keep their width (max-content) and scroll in their own box. */
+   transcript. Tables keep their width (max-content) and scroll in their own box;
+   on a screen that leaves room beside the reading column the table widens into
+   that room and back (MarkdownTable.tsx). */
 .md {
   color: mix-text(90%);
   line-height: 1.55;
@@ -86,8 +88,15 @@
   color: rgba(167, 139, 250, 0.95);
 }
 
+.md-table {
+  position: relative;
+  min-width: 0;
+  max-width: 100%;
+}
+
 .md-table-scroll {
   display: block;
+  box-sizing: border-box;
   max-width: 100%;
   margin: 12px 0;
   overflow-x: auto;
@@ -138,6 +147,58 @@
 .md-table-scroll :where(tbody tr:hover td),
 .md :where(tbody tr:hover td) {
   background: mix-text(3%);
+}
+
+/* Keep the action beside the header, outside the horizontal scroller. */
+.md-table-action.rail-tip-host {
+  position: absolute;
+  top: 7px;
+  left: calc(
+    100% + var(--md-table-room, 0px) + var(--md-table-shift, 0px) + 6px
+  );
+  width: max-content;
+  z-index: 1;
+}
+
+.md-table-action .rail-tip {
+  inset: auto 0 calc(100% + 6px) auto;
+  transform: none;
+}
+
+.md-table.is-expanded .md-table-scroll {
+  position: relative;
+  left: var(--md-table-shift, 0px);
+  width: calc(100% + 2 * var(--md-table-room, 0px));
+  max-width: none;
+  margin-inline: calc(-1 * var(--md-table-room, 0px));
+}
+
+.md-table-expand {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid var(--coddy-glass-panel-border);
+  border-radius: 50%;
+  background: var(--coddy-glass-panel-bg);
+  box-shadow: $float-lift;
+  color: mix-text(76%);
+  cursor: pointer;
+}
+
+[data-theme="light"] .md-table-expand {
+  box-shadow: $float-lift-light;
+}
+
+.md-table-expand:hover {
+  color: var(--text);
+  border-color: mix-text(24%);
+}
+
+.md-table-expand:focus-visible {
+  outline: 1.5px solid var(--accent);
+  outline-offset: 2px;
 }
 
 .md :where(code:not(.md-inline-code)) {
