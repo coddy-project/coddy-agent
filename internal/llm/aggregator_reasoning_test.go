@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -19,6 +20,52 @@ import (
 
 func aggregatorChunk(delta string) string {
 	return `data: {"id":"c1","object":"chat.completion.chunk","model":"qwen/qwen3.8-flash","choices":[{"index":0,"delta":` + delta + `,"finish_reason":null}]}` + "\n\n"
+}
+
+func TestChatStreamReasoningOrder(t *testing.T) {
+	type delta struct{ reasoning, text string }
+	for _, tc := range []struct {
+		name, frames string
+		want         []delta
+	}{
+		{
+			"same delta",
+			aggregatorChunk(`{"reasoning_content":"Think"}`) +
+				aggregatorChunk(`{"content":"An","reasoning_content":"."}`) +
+				aggregatorChunk(`{"content":"swer"}`),
+			[]delta{{reasoning: "Think"}, {reasoning: "."}, {text: "An"}, {text: "swer"}},
+		},
+		{
+			"separate deltas",
+			aggregatorChunk(`{"content":"An"}`) +
+				aggregatorChunk(`{"reasoning":"Think."}`) +
+				aggregatorChunk(`{"content":"swer"}`),
+			[]delta{{text: "An"}, {reasoning: "Think."}, {text: "swer"}},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sse := tc.frames + "data: [DONE]\n\n"
+			openAI, done := streamStubProvider(t, sse)
+			defer done()
+			for name, p := range map[string]Provider{"openai": openAI, "kimi": kimiChatStreamFixture(t, sse)} {
+				t.Run(name, func(t *testing.T) {
+					var got []delta
+					resp, err := p.Stream(context.Background(), nil, nil, func(c StreamChunk) {
+						got = append(got, delta{c.ReasoningDelta, c.TextDelta})
+					})
+					if err != nil {
+						t.Fatal(err)
+					}
+					if !slices.Equal(got, tc.want) {
+						t.Errorf("stream = %+v, want %+v", got, tc.want)
+					}
+					if resp.Content != "Answer" {
+						t.Errorf("answer = %q, want Answer", resp.Content)
+					}
+				})
+			}
+		})
+	}
 }
 
 func TestOpenAIStreamReadsAggregatorReasoning(t *testing.T) {

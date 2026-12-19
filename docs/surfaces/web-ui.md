@@ -913,6 +913,8 @@ SSE payloads
   - `usage_update` (`used` / `size` for the current model context; emitted again after compaction)
   - Default (no `event:`): chat completion chunk deltas, including `delta.content` and optional `delta.reasoning_content`, which carries the model's reasoning whichever field the provider sent it in (`reasoning_content`, `reasoning` or `thinking`)
 
+When a Chat Completions provider sends the end of its reasoning and the start of its answer in one delta, Coddy shows the reasoning first. The first word of the answer stays together even if it spans two deltas.
+
 Reasoning that arrives after answer text moves its **Thinking** disclosure above the existing answer instead of splitting the answer's Markdown into separate bubbles. Reasoning after a tool call stays in stream order, and the next text opens a new bubble. A pending tool update replayed from the stream's tail buffer does not reset the row's start time.
 
 ![Late reasoning above one complete answer](../assets/web-ui/late-reasoning-after-dark-1280.png)
