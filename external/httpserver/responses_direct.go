@@ -30,7 +30,7 @@ func (s *Server) handleDirectResponses(w http.ResponseWriter, r *http.Request, r
 	req.Model = strings.TrimSpace(req.Model)
 	cfg := s.activeCfg()
 	if !httpModelListed(cfg, req.Model) {
-		writeUnknownModelError(w)
+		writeModelNotListedError(w, cfg, req.Model)
 		return
 	}
 	if err := coerceMetadataJSON(req.Metadata); err != nil {

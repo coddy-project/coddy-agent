@@ -945,7 +945,7 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !httpModelListed(s.activeCfg(), model) {
-		writeUnknownModelError(w)
+		writeModelNotListedError(w, s.activeCfg(), model)
 		return
 	}
 	parsedOpts, paramErr := validateChatParameters(raw, s.httpModelIsCoddyProfile(model))
@@ -1708,7 +1708,7 @@ func (s *Server) handleResponsesCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !httpModelListed(s.activeCfg(), model) {
-		writeUnknownModelError(w)
+		writeModelNotListedError(w, s.activeCfg(), model)
 		return
 	}
 	if err := coerceMetadataJSON(body.Metadata); err != nil {

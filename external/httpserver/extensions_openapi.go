@@ -75,7 +75,7 @@ func mergeExtensionsOpenAPI(doc map[string]interface{}) {
 		"sha256": str,
 		"provider": object(map[string]any{
 			"name": str, "type": str, "api_key": str, "api_base": str, "proxy": str,
-			"timeout_ms": map[string]any{"type": "integer"}, "usage_limits_panel": boolean,
+			"timeout_ms": map[string]any{"type": "integer"}, "usage_limits_panel": boolean, "enable": boolean,
 		}),
 		"models": array(object(map[string]any{
 			"model": str, "max_tokens": map[string]any{"type": "integer"},

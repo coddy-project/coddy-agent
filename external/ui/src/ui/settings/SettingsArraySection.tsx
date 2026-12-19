@@ -34,6 +34,17 @@ function rowLabel(
   return translate("settings.array.unnamed", { n: index + 1 });
 }
 
+/** A provider row switched off (providers[].enable: false) says so in the
+ * closed list too, so its state reads without opening the form and is not
+ * carried by a colour alone. */
+function rowOffMarker(row: unknown, domain: string | undefined): string {
+  if (domain !== "providers") return "";
+  if (!row || typeof row !== "object" || Array.isArray(row)) return "";
+  return (row as Record<string, unknown>).enable === false
+    ? translate("settings.providers.offBadge")
+    : "";
+}
+
 /**
  * SettingsArraySection renders an array config section (providers, models)
  * as a master-detail list: a list of named buttons with Add/Remove,
@@ -302,6 +313,9 @@ export function SettingsArraySection(props: {
                 onClick={() => setView({ mode: "edit", index: i })}
               >
                 {rowLabel(row, labelField, i)}
+                {rowOffMarker(row, i18nDomain)
+                  ? ` (${rowOffMarker(row, i18nDomain)})`
+                  : ""}
               </button>
               <button
                 type="button"

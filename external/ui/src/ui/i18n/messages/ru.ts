@@ -995,6 +995,10 @@ export const messagesRu: Record<string, string> = {
   "settings.schema.providers.usage_limits_panel.label": "Панель лимитов",
   "settings.schema.providers.usage_limits_panel.desc":
     "Показывать лимиты аккаунта в статистике, во всплывающей панели контекста, внизу консоли и в /usage. Работает с NeuralDeep, Codex, Devin, OpenCode Go и OpenAI-совместимыми провайдерами (GET {api_base}/limits). Если выключить панель, Coddy перестанет запрашивать лимиты этого провайдера.",
+  "settings.schema.providers.enable.label": "Включён",
+  "settings.schema.providers.enable.desc":
+    "Предлагать модели этого провайдера в списках выбора модели в веб-интерфейсе, консоли, Telegram- и Pachca-шлюзах и ACP. Выключите, чтобы приостановить провайдера: строка, ключ и модели остаются в config.yaml и здесь, а ход на модели этого провайдера отклоняется. Включите обратно, чтобы снова им пользоваться.",
+  "settings.providers.offBadge": "Выкл.",
 
   "settings.schema.providers.acp.label": "ACP-агент",
   "settings.schema.providers.acp.desc":

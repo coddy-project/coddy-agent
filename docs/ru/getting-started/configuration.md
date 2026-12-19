@@ -670,7 +670,7 @@ providers:
 
 Разделение в YAML:
 
-- **`providers`** - **`name`** (уникальное), **`type`**, **`api_key`**, необязательный **`api_base`** (переопределение базового URL для SDK провайдера - OpenAI-совместимый эндпоинт или хост Ollama без **`/v1`** для **`type: openai`** либо Anthropic-совместимый шлюз или релей для **`type: anthropic`**; для **`type: neuraldeep`** он выбирает развёртывание, **`https://api.neuraldeep.ru/v1`** или **`https://api.neuraldeep.tech/v1`**, а любое другое значение сводится к первому), необязательный **`proxy`** (маршрут всех запросов строки - по умолчанию **`inherit`**, **`none`** для прямого подключения или URL прокси **`http://`**, **`https://`**, **`socks5://`** или **`socks5h://`**; см. [Прокси провайдера](#прокси-провайдера)), необязательный **`usage_limits_panel`** (булево значение, по умолчанию **`true`**; **`false`** скрывает панель лимитов аккаунта этой строки во всех интерфейсах и прекращает чтение расхода лимитов для неё, сейчас это имеет смысл для **`type: neuraldeep`**, **`type: codex`**, **`type: devin`** и **`type: openai`** с источником **`GET {api_base}/limits`**);
+- **`providers`** - **`name`** (уникальное), **`type`**, **`api_key`**, необязательный **`api_base`** (переопределение базового URL для SDK провайдера - OpenAI-совместимый эндпоинт или хост Ollama без **`/v1`** для **`type: openai`** либо Anthropic-совместимый шлюз или релей для **`type: anthropic`**; для **`type: neuraldeep`** он выбирает развёртывание, **`https://api.neuraldeep.ru/v1`** или **`https://api.neuraldeep.tech/v1`**, а любое другое значение сводится к первому), необязательный **`proxy`** (маршрут всех запросов строки - по умолчанию **`inherit`**, **`none`** для прямого подключения или URL прокси **`http://`**, **`https://`**, **`socks5://`** или **`socks5h://`**; см. [Прокси провайдера](#прокси-провайдера)), необязательный **`usage_limits_panel`** (булево значение, по умолчанию **`true`**; **`false`** скрывает панель лимитов аккаунта этой строки во всех интерфейсах и прекращает чтение расхода лимитов для неё, сейчас это имеет смысл для **`type: neuraldeep`**, **`type: codex`**, **`type: devin`** и **`type: openai`** с источником **`GET {api_base}/limits`**), необязательный **`enable`** (булево значение, по умолчанию **`true`**; **`false`** оставляет строку, её учётные данные и записи **`models[]`** в конфигурации, но скрывает модели провайдера из всех списков выбора модели - в поле ввода веб-интерфейса, консоли, Telegram- и Pachca-шлюзах и ACP - и отклоняет ход, который называет одну из них, с сообщением, где названы строка и ключ; переключатель **Включён** в разделе Настройки → Провайдеры LLM записывает этот ключ);
 - **`models`** - **`model`** (строка **`provider_name/api_model_id`**, селектор сессии и значение **`agent.model`**; первый сегмент называет **`providers[].name`**, остаток - id модели в API), **`max_tokens`**, **`temperature`**, необязательный **`max_context_tokens`** (окно контекста модели, относительно которого считают кольцо контекста в веб-интерфейсе, процент контекста в консоли и автоматическое сжатие контекста; 0 берёт значение из списка моделей провайдера, если провайдер его сообщает, иначе 128000 - см. [Сжатие контекста](../features/compaction.md#окно-контекста)), необязательный **`multimodal`** (булево значение, по умолчанию **`false`**; **`true`** означает, что модель принимает изображения и файлы, - интерфейс показывает кнопку прикрепления файла в поле ввода только для этой модели, а [`read`](../reference/tools.md#файлы) показывает такой модели картинку из файла изображения, а не отказывает, см. [Изображения](../features/images.md)), необязательный **`reasoning_levels`** (список строк; переопределяет уровни рассуждения, предлагаемые для этой модели, - если его нет, они определяются автоматически по id модели в API, для **`gpt-5*`** и **`gpt-6*`** это **`minimal,low,medium,high`**, а для серии OpenAI **`o`**, **`gpt-oss*`**, **`qwen3*`** (qwen3, qwen3.5, qwen3.6, qwen3.8, ...) и моделей Claude с расширенным мышлением - **`low,medium,high`**; явный пустой список скрывает выбор уровня рассуждения в поле ввода), необязательный **`reasoning_default`** (уровень, выбранный заранее для новых чатов; должен быть одним из итоговых уровней), необязательный **`allow_reasoning_off`** (булево значение, по умолчанию **`false`**; добавляет **`off`** к вариантам этой модели, только если оператор проверил, что развёртывание провайдера и модели выполняет специфичный для провайдера запрос Coddy на отключение рассуждения) и необязательный **`toolset`** (имя пресета из **`toolsets[]`**, который сужает набор инструментов сессии на этой модели, - для локальной модели с небольшим окном; см. [Наборы инструментов](#наборы-инструментов)). Уровни рассуждения переводятся в **`reasoning_effort`** OpenAI и **`budget_tokens`** расширенного мышления Anthropic. Модели Claude, которые отвергают бюджет мышления, - Opus 4.7, 4.8, 5 и 5.5, Sonnet 5 и 5.5, Haiku 5.5 и модели Fable - получают вместо него адаптивное мышление. Уровень уходит как **`output_config.effort`** вместе с `thinking.display: "summarized"`, поэтому чат показывает их рассуждение, а без уровня модель работает со своим значением по умолчанию. Фиксированного бюджета мышления у них нет, поэтому небольшой лимит **`max_tokens`** сохраняется как задан, а настроенная **`temperature`** в их запросы не попадает. Opus 5.5, Sonnet 5.5 и модели Fable рассуждают всегда, и у провайдера **`type: anthropic`** **`off`** для них не предлагается даже при **`allow_reasoning_off`**. Для моделей **`qwen3*`** у OpenAI-совместимых провайдеров запрос также несёт **`chat_template_kwargs`** **`{"enable_thinking": true}`**, чтобы переключатель мышления в шаблоне чата оставался включённым. Бэкенд Codex отвергает **`max_output_tokens`**, поэтому для провайдеров **`codex`** **`max_tokens`** не отправляется; он отвергает и уровень **`minimal`**, который обычно подразумевают id **`gpt-5*`** и **`gpt-6*`**, поэтому модели на Codex предлагают вместо него **`none`** (в выборе уровня в поле ввода и в **`GET /v1/models`**). Ходы с рассуждением запрашивают сводки (**`summary: auto`**), чтобы рассуждение передавалось потоком, и зашифрованное рассуждение (**`include: reasoning.encrypted_content`**), чтобы цепочка рассуждений воспроизводилась между вызовами инструментов так же, как это делает Codex CLI. О сроке жизни токенов и отчёте об учётных данных при запуске см. [config-reference.md](../reference/config.md).
 
 Для нативной генерации изображений задайте `image_generation: true` у логической модели, которая поддерживает инструмент Responses для генерации изображений. По умолчанию значение равно `false`. Эта настройка не зависит от `multimodal`, который включает приём изображений. Для такой модели поле ввода показывает переключатель **Изображения**. Включите его перед отправкой сообщения. Чат поддерживает провайдеров `openai` (с API-ключом) и `codex`, если модель явно включена и провайдер совместим с этой функцией. Codex проверен с тестовым бэкендом, но право реальной учётной записи на генерацию изображений не проверено. Coddy отклоняет генерацию изображений в прямых запросах к модели.
@@ -847,4 +847,294 @@ Coddy предлагает его для следующих точных иде�
 Применение режимов **Быстрый** и **Сверхбыстрый** в реальных запросах пока не подтверждено.
 На фактический режим могут влиять доступ аккаунта, наличие модели и правила провайдера.
 
-<!-- docsgen:source sha256=d5e4f33b8207e1e0 -->
+<!-- docsgen:source sha256=7571aaea45b04855 -->
+
+<!-- docsgen:source sha256=cb3024e762088348 -->
+
+<!-- docsgen:source sha256=1094bb61d0a10502 -->
+
+<!-- docsgen:source sha256=ec5a153bd9d07973 -->
+
+<!-- docsgen:source sha256=37a1fa6e9f2d1556 -->
+
+<!-- docsgen:source sha256=87e4204f05789f80 -->
+
+<!-- docsgen:source sha256=6bf658436f23d90e -->
+
+<!-- docsgen:source sha256=6495ca14902cb5d8 -->
+
+<!-- docsgen:source sha256=1e9d13b3a5187e5b -->
+
+<!-- docsgen:source sha256=70de8772d73ca8a4 -->
+
+<!-- docsgen:source sha256=98d5f266295c5095 -->
+
+<!-- docsgen:source sha256=929f111a40d67020 -->
+
+<!-- docsgen:source sha256=444914828f8470ce -->
+
+<!-- docsgen:source sha256=817319cf5cf57299 -->
+
+<!-- docsgen:source sha256=a375e612b3cb2b1f -->
+
+<!-- docsgen:source sha256=0b7ed42d337acf83 -->
+
+<!-- docsgen:source sha256=d4391366dafad3fa -->
+
+<!-- docsgen:source sha256=65fcd34bf03aae0e -->
+
+<!-- docsgen:source sha256=13cadcc6d221fe44 -->
+
+<!-- docsgen:source sha256=831c3279c374e878 -->
+
+<!-- docsgen:source sha256=9f67b96bfa129f34 -->
+
+<!-- docsgen:source sha256=ccc99ed4be98882b -->
+
+<!-- docsgen:source sha256=b8999f10e6f9e28c -->
+
+<!-- docsgen:source sha256=a7454a25b61ec3e0 -->
+
+<!-- docsgen:source sha256=d4a44008d8aea68d -->
+
+<!-- docsgen:source sha256=00d06d1e2fde7571 -->
+
+<!-- docsgen:source sha256=d6f6c5111cc5a1b7 -->
+
+<!-- docsgen:source sha256=849f3bd024d3dfa5 -->
+
+<!-- docsgen:source sha256=efcbabd9624a59a4 -->
+
+<!-- docsgen:source sha256=c9986af7c118ea4c -->
+
+<!-- docsgen:source sha256=5fb298dd11152312 -->
+
+<!-- docsgen:source sha256=1a89dd4542953b70 -->
+
+<!-- docsgen:source sha256=551692ce1d6dc1b8 -->
+
+<!-- docsgen:source sha256=928df7d3d267701f -->
+
+<!-- docsgen:source sha256=45371307477b8c3e -->
+
+<!-- docsgen:source sha256=477f97ab13f95511 -->
+
+<!-- docsgen:source sha256=5a84d43620c6159a -->
+
+<!-- docsgen:source sha256=1963b831792ccee3 -->
+
+<!-- docsgen:source sha256=f927d2b39474a633 -->
+
+<!-- docsgen:source sha256=c8ff74fd63c8f3d5 -->
+
+<!-- docsgen:source sha256=482d5856c6811bf1 -->
+
+<!-- docsgen:source sha256=53c8197466d8098e -->
+
+<!-- docsgen:source sha256=838b1617a2517c62 -->
+
+<!-- docsgen:source sha256=2af9f4accd682dde -->
+
+<!-- docsgen:source sha256=7bf4f326f6553849 -->
+
+<!-- docsgen:source sha256=8c33a8165e64ad67 -->
+
+<!-- docsgen:source sha256=0b17b7c21af6ba23 -->
+
+<!-- docsgen:source sha256=d65d38de7c4df61c -->
+
+<!-- docsgen:source sha256=476870f2c2631887 -->
+
+<!-- docsgen:source sha256=1cb5e9c6a4a87192 -->
+
+<!-- docsgen:source sha256=33837069a28e413b -->
+
+<!-- docsgen:source sha256=e1c361e37db01d59 -->
+
+<!-- docsgen:source sha256=0e4c2e30868ca295 -->
+
+<!-- docsgen:source sha256=9f862726ba2d8aea -->
+
+<!-- docsgen:source sha256=fd1c168fa6d6ceee -->
+
+<!-- docsgen:source sha256=662e19108b1abad3 -->
+
+<!-- docsgen:source sha256=70604d8d471c0369 -->
+
+<!-- docsgen:source sha256=fdce96f75d3a97fe -->
+
+<!-- docsgen:source sha256=50a205ca20ccaf3f -->
+
+<!-- docsgen:source sha256=70096fe227c41ba7 -->
+
+<!-- docsgen:source sha256=4fb4f26c11c88c65 -->
+
+<!-- docsgen:source sha256=07cabc1f00af8e2e -->
+
+<!-- docsgen:source sha256=70017fe22b90be29 -->
+
+<!-- docsgen:source sha256=8e7df39678b3950f -->
+
+<!-- docsgen:source sha256=507f04949e87f7b7 -->
+
+<!-- docsgen:source sha256=5907e8b88ad8b48b -->
+
+<!-- docsgen:source sha256=03b37a776cd7d582 -->
+
+<!-- docsgen:source sha256=a9a782d7e16a5de1 -->
+
+<!-- docsgen:source sha256=3c047be1c4ce1316 -->
+
+<!-- docsgen:source sha256=0a3a28a44e17b0d9 -->
+
+<!-- docsgen:source sha256=a8e87a609a5544e0 -->
+
+<!-- docsgen:source sha256=36fa78c607c46b24 -->
+
+<!-- docsgen:source sha256=663c7862ca4dddfd -->
+
+<!-- docsgen:source sha256=70017fe22b90be29 -->
+
+<!-- docsgen:source sha256=40a6cd0c97df1045 -->
+
+<!-- docsgen:source sha256=5907e8b88ad8b48b -->
+
+<!-- docsgen:source sha256=f5a4a540e76f5b3f -->
+
+<!-- docsgen:source sha256=30d3458dcb98bdb0 -->
+
+<!-- docsgen:source sha256=25fb8d01b47840ae -->
+
+<!-- docsgen:source sha256=40c260535d049171 -->
+
+<!-- docsgen:source sha256=fd1cc7e061955d21 -->
+
+<!-- docsgen:source sha256=ef8e283c314c76d6 -->
+
+<!-- docsgen:source sha256=f26b56cd500ccbbc -->
+
+<!-- docsgen:source sha256=89f1bc22c0552256 -->
+
+<!-- docsgen:source sha256=43ae231faf856e1f -->
+
+<!-- docsgen:source sha256=cfec2885b828ceb1 -->
+
+<!-- docsgen:source sha256=6f3624b3c56ee744 -->
+
+<!-- docsgen:source sha256=8baa7eff8f765f41 -->
+
+<!-- docsgen:source sha256=7676463f5dd51a7e -->
+
+<!-- docsgen:source sha256=b5195ffbeb5b31d5 -->
+
+<!-- docsgen:source sha256=663a0046a557a2f5 -->
+
+<!-- docsgen:source sha256=fde552b06fd699f9 -->
+
+<!-- docsgen:source sha256=3cceaf1581682ccc -->
+
+<!-- docsgen:source sha256=13e4443bc0831016 -->
+
+<!-- docsgen:source sha256=6f3624b3c56ee744 -->
+
+<!-- docsgen:source sha256=e899bcd325ff20ff -->
+
+<!-- docsgen:source sha256=9b1f0b168968f144 -->
+
+<!-- docsgen:source sha256=de50909e22f7bb9c -->
+
+<!-- docsgen:source sha256=751366e7337d46c0 -->
+
+<!-- docsgen:source sha256=aecb31076ebe91b9 -->
+
+<!-- docsgen:source sha256=ac6382ada986f6bf -->
+
+<!-- docsgen:source sha256=831fe3c04df7a963 -->
+
+<!-- docsgen:source sha256=33d2756ada8147f5 -->
+
+<!-- docsgen:source sha256=d5cda12734eae0c5 -->
+
+<!-- docsgen:source sha256=1cdf14f136be051d -->
+
+<!-- docsgen:source sha256=4cbd6a41bea33c22 -->
+
+<!-- docsgen:source sha256=bbfa0d7c6626a3e4 -->
+
+<!-- docsgen:source sha256=600053eb300d8dea -->
+
+<!-- docsgen:source sha256=10b54bf58ba1c9cc -->
+
+<!-- docsgen:source sha256=75dd662806f6b95d -->
+
+<!-- docsgen:source sha256=62e2f7754e475d55 -->
+
+<!-- docsgen:source sha256=20e7ebd04f4f8e7b -->
+
+<!-- docsgen:source sha256=8108032cd3ba9717 -->
+
+<!-- docsgen:source sha256=424621813bc00904 -->
+
+<!-- docsgen:source sha256=873cd850c2d7b9c6 -->
+
+<!-- docsgen:source sha256=6520959f2d12d717 -->
+
+<!-- docsgen:source sha256=a8df0e837446d0bd -->
+
+<!-- docsgen:source sha256=1a6e338169d54f4b -->
+
+<!-- docsgen:source sha256=400583cd058d3bbd -->
+
+<!-- docsgen:source sha256=7592d1ba318367ff -->
+
+<!-- docsgen:source sha256=2eb4c077ef7e48da -->
+
+<!-- docsgen:source sha256=a4b09c10133073db -->
+
+<!-- docsgen:source sha256=eb742e2621cd8317 -->
+
+<!-- docsgen:source sha256=7d41adefd998fa93 -->
+
+<!-- docsgen:source sha256=2b1cc0edc559cf9f -->
+
+<!-- docsgen:source sha256=16553d568f6d14ff -->
+
+<!-- docsgen:source sha256=a5b48792e42b78f6 -->
+
+<!-- docsgen:source sha256=f883184c023a9928 -->
+
+<!-- docsgen:source sha256=388e3501269b89ea -->
+
+<!-- docsgen:source sha256=b60bbcb84110100c -->
+
+<!-- docsgen:source sha256=4e9870a96928dcea -->
+
+<!-- docsgen:source sha256=e1d76bda432cf433 -->
+
+<!-- docsgen:source sha256=b6b99d192433e65a -->
+
+<!-- docsgen:source sha256=e47df52583828f9e -->
+
+<!-- docsgen:source sha256=cf5dbefa21b7265d -->
+
+<!-- docsgen:source sha256=47bbe906a8ecb26c -->
+
+<!-- docsgen:source sha256=bcf74fa462aae81e -->
+
+<!-- docsgen:source sha256=ad77f92dac5b63b1 -->
+
+<!-- docsgen:source sha256=85257787872273f5 -->
+
+<!-- docsgen:source sha256=43bbde52b7b3b608 -->
+
+<!-- docsgen:source sha256=5cb0682bc5eec6af -->
+
+<!-- docsgen:source sha256=21c43165efc387ce -->
+
+<!-- docsgen:source sha256=6d81b27b0400455d -->
+
+<!-- docsgen:source sha256=8f086eb1c64f6aaf -->
+
+<!-- docsgen:source sha256=8244700081db8ffa -->
+
+<!-- docsgen:source sha256=3c8ea37958b46363 -->
