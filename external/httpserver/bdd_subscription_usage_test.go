@@ -102,24 +102,41 @@ var subscriptionDevinPlanOnlyPayload = bddPB(func(w *bddPBWriter) {
 })
 
 type subscriptionUsageBDD struct {
-	t        *testing.T
-	home     string
-	kind     string
-	mgr      *session.Manager
-	server   *Server
-	api      *httptest.Server
-	ts       *httptest.Server
-	requests atomic.Int32
-	usage    acp.ProviderUsageUpdate
-	body     []byte
-	updates  chan acp.ProviderUsageUpdate
-	secrets  []string
+	t         *testing.T
+	home      string
+	kind      string
+	mgr       *session.Manager
+	server    *Server
+	api       *httptest.Server
+	ts        *httptest.Server
+	requests  atomic.Int32
+	piCalls   atomic.Int32
+	restorePi func()
+	usage     acp.ProviderUsageUpdate
+	body      []byte
+	updates   chan acp.ProviderUsageUpdate
+	secrets   []string
 }
 
 func (s *subscriptionUsageBDD) start(kind string) error {
 	s.kind, s.home = kind, s.t.TempDir()
 	prov := config.ProviderConfig{Name: "subscription", Type: kind, Proxy: "none"}
 	switch kind {
+	case "acp":
+		prov.ACP = &config.ACPProviderConfig{Command: "pi-acp", Env: map[string]string{"PI_ACP_PI_COMMAND": "/opt/pi/pi"}}
+		s.api = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodGet || r.Header.Get("Authorization") != "Bearer "+subscriptionUsageToken {
+				http.Error(w, "unexpected quota request", http.StatusBadRequest)
+				return
+			}
+			s.requests.Add(1)
+			_, _ = io.WriteString(w, `{"remainingPercentage":40,"resetTime":"2037-01-01T00:00:00Z","modelUsages":[{"usedPercentage":12}]}`)
+		}))
+		s.secrets = []string{subscriptionUsageToken}
+		s.restorePi = llm.SetPiUltraUsageTestHooks(func(context.Context, string) (string, error) {
+			s.piCalls.Add(1)
+			return subscriptionUsageToken, nil
+		}, s.api.URL)
 	case "opencode":
 		if err := s.startOpenCode(); err != nil {
 			return err
@@ -285,6 +302,9 @@ func (s *subscriptionUsageBDD) close() {
 	if s.mgr != nil {
 		s.mgr.ShutdownProviderUsage(3 * time.Second)
 	}
+	if s.restorePi != nil {
+		s.restorePi()
+	}
 	if s.api != nil {
 		s.api.Close()
 	}
@@ -397,6 +417,12 @@ func TestSubscriptionUsageBDD(t *testing.T) {
 			})
 			sc.Step(`^a subscription usage server for "([^"]+)"$`, func(kind string) error { return s.start(kind) })
 			sc.Step(`^I read the provider limits in Statistics$`, func() error { return s.readLimits() })
+			sc.Step(`^Pi was called once$`, func() error {
+				if n := s.piCalls.Load(); n != 1 {
+					return fmt.Errorf("got %d Pi calls, want 1", n)
+				}
+				return nil
+			})
 			sc.Step(`^the subscription was read upstream once$`, func() error {
 				if n := s.requests.Load(); n != 1 {
 					return fmt.Errorf("got %d upstream reads, want 1", n)

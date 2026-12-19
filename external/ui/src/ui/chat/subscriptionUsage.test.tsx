@@ -225,6 +225,22 @@ test("authorization failure keeps the rejected-key hint rather than the unavaila
   expect(container.querySelector(".context-usage-track")).toBeNull();
 });
 
+test.each(["en", "ru"])(
+  "an acp row points at the agent's own sign-in, not coddy providers login (%s)",
+  (locale) => {
+    setLocale(locale);
+    const { container } = render(
+      <UsageSection
+        usage={snapshot({ providerType: "acp", error: "unauthorized" })}
+        modelId={modelId}
+      />,
+    );
+    const note = container.querySelector(".context-usage-note")?.textContent;
+    expect(note).toContain("/login google-ai-ultra");
+    expect(note).not.toContain("coddy providers login");
+  },
+);
+
 test("only explicit unlimited flags or lists grant unlimited status", () => {
   expect(
     summarizeUsage(snapshot({ windows: [], unlimited: true }), modelId).kind,

@@ -63,7 +63,7 @@ models:
 
 ## Pi
 
-Войдите в Google AI Ultra внутри Pi командой `/login google-ai-ultra`. Coddy подключается к Pi через `pi-acp` и не читает токен Pi. Добавьте `pi-acp` в `PATH`. Если `pi` нет в `PATH`, задайте в `PI_ACP_PI_COMMAND` путь к программе `pi`.
+Войдите в Google AI Ultra внутри Pi командой `/login google-ai-ultra`. Coddy подключается к Pi через `pi-acp`. Запросы модели не используют токен Google из Pi. Добавьте `pi-acp` в `PATH`. Если `pi` нет в `PATH`, задайте в `PI_ACP_PI_COMMAND` путь к программе `pi`.
 
 ```yaml
 providers:
@@ -80,6 +80,22 @@ models:
 `pi/default` использует модель, с которой запускается Pi. Чтобы выбрать другую модель, укажите id, который предлагает Pi, как описано в разделе [Настройки и пробный запуск](#настройки-и-пробный-запуск).
 
 Pi запускает собственные инструменты. `permissions: ask` действует только на запросы разрешения, которые Pi отправляет в Coddy. Coddy не может перехватить действия, которые Pi выполняет без запроса. Опции сессии Pi задают уровни мышления, а не режимы только для чтения, поэтому не задавайте `modes`. Coddy отклоняет ходы в режимах "План" и "Чат", если для них не задан режим агента.
+
+## Pi и Google AI Ultra
+
+Строка с командой `pi-acp` (считается и путь вроде `/usr/local/bin/pi-acp`, и `pi-acp.exe`, и `pi-acp.cmd`) показывает месячный лимит Google AI Ultra в панели лимитов: футер консоли, `/usage`, веб-интерфейс и `GET /coddy/providers/{name}/usage`. Coddy запускает `pi auth print-bearer-token --provider google-ai-ultra` и читает `remainingPercentage` и `resetTime` по адресу `https://generativelanguage.googleapis.com/v1alpha:getUsagePerUserQuota`. Bearer нужен только для этого GET. В лог и в снимок расхода он не попадает, а запросы модели идут в неизменённый `pi-acp`. В Google Coddy не входит.
+
+`PI_ACP_PI_COMMAND` из `acp.env` строки или унаследованного окружения переопределяет программу `pi`. Если переменной нет, Coddy использует `pi` рядом с `pi-acp`, когда команда задана путём, иначе ищет `pi` в эффективном `PATH`. Войдите внутри Pi командой `/login google-ai-ultra`, а не через `/login` в Coddy.
+
+Панель показывает одно окно, `month`. Процент использования - это 100 минус `remainingPercentage`. Окно показывает месячный лимит подписки отдельно от лимитов на вызовы модели. Значения `usedPercentage` по моделям - доли того же пула, отдельные потолки они не задают, поэтому не показываются. Если `remainingPercentage` нет, чтение не удалось. Другие команды ACP не читаются. Чтобы прекратить чтение, задайте `providers[].usage_limits_panel: false` в YAML. Переключатель в Настройках для типа `acp` скрыт, потому что его наличие зависит от типа провайдера, а этот источник определяется только командой `pi-acp`.
+
+![Панель лимитов Pi с месячным лимитом, использованным на 60 %, и остатком 40 %](../../assets/acp-provider/pi-usage-month-dark-1280.png)
+
+*Пример месячного лимита Google AI Ultra, где осталось 40 %, а использовано 60 %.*
+
+Аккаунт общий для провайдера. Если `command`, `acp.cwd` или `acp.env` содержит `${CWD}`, строка не может выбрать один общий профиль Pi, поэтому Coddy не читает её квоту. Аргументы `args` на эту проверку не влияют.
+
+`acp.env` настраивает только запущенный процесс Pi. GET квоты использует `providers[].proxy`, а не `acp.env`. Coddy раскрывает начальный символ `~` в окружении процесса Pi так же, как для ACP.
 
 ## Сессия на агенте
 
@@ -220,4 +236,44 @@ Cursor работает как локальный агент со своими �
 - `exited` со stderr агента - агент остановился. Следующий вызов запустит его снова; запустите команду вручную, чтобы увидеть причину;
 - `Session is not active` от ZCode - две сессии одновременно обратились к одному процессу ZCode; задайте `process: per_session`.
 
-<!-- docsgen:source sha256=5c0aeefad0403d88 -->
+<!-- docsgen:source sha256=54db151b1ae59302 -->
+
+<!-- docsgen:source sha256=5c42f01adb06e449 -->
+
+<!-- docsgen:source sha256=3d5885914fbcf5c9 -->
+
+<!-- docsgen:source sha256=e246b588984abccc -->
+
+<!-- docsgen:source sha256=252068308d67e2c5 -->
+
+<!-- docsgen:source sha256=4a16aed905497c78 -->
+
+<!-- docsgen:source sha256=614d9eb156afce2d -->
+
+<!-- docsgen:source sha256=d68dadc5251ac2a3 -->
+
+<!-- docsgen:source sha256=94e2eaf4a97d53d4 -->
+
+<!-- docsgen:source sha256=054711c057d093b4 -->
+
+<!-- docsgen:source sha256=c922a5a85628bc2e -->
+
+<!-- docsgen:source sha256=3e7a7a79e2386b16 -->
+
+<!-- docsgen:source sha256=61305299b87d2c4b -->
+
+<!-- docsgen:source sha256=b379380bb8ca90ac -->
+
+<!-- docsgen:source sha256=117c9cfedd5a4cf0 -->
+
+<!-- docsgen:source sha256=65ad2a0e5b2ea63c -->
+
+<!-- docsgen:source sha256=5c5bdc60dc3534eb -->
+
+<!-- docsgen:source sha256=ff2480005307d754 -->
+
+<!-- docsgen:source sha256=f88671a9e506355d -->
+
+<!-- docsgen:source sha256=40d5d9f9fa7c5ba5 -->
+
+<!-- docsgen:source sha256=ac81a27bf99e1750 -->
