@@ -38,6 +38,9 @@
     }
   },
   "azure": {
+    "gpt-6-luna": {
+      "api": "decisions"
+    },
     "microsoft-decision-1.1": {
       "api": "systemone",
       "only": true
@@ -466,14 +469,6 @@
       "only": true
     },
     "morph/reflex": {
-      "api": "systemone",
-      "only": true
-    },
-    "nace-ai/drex-max": {
-      "api": "systemone",
-      "only": true
-    },
-    "nace-ai/drex-max-finance": {
       "api": "systemone",
       "only": true
     },
