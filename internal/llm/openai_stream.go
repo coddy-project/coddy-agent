@@ -606,14 +606,16 @@ func (p *openAIProvider) Stream(ctx context.Context, messages []Message, tools [
 
 		delta := choice.Delta
 
-		if delta.Content != "" {
-			fullContent += delta.Content
-			emit(StreamChunk{TextDelta: delta.Content})
-		}
-
+		// One delta can finish reasoning and start the answer. Sending text
+		// first would reopen the thinking row inside the first word.
 		if r := openAIReasoningText(delta.RawJSON()); r != "" {
 			reasoningBuf.WriteString(r)
 			emit(StreamChunk{ReasoningDelta: r})
+		}
+
+		if delta.Content != "" {
+			fullContent += delta.Content
+			emit(StreamChunk{TextDelta: delta.Content})
 		}
 
 		for _, tc := range delta.ToolCalls {

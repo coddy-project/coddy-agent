@@ -33,8 +33,6 @@ import (
 )
 
 const (
-	aggregatorReasoning       = "Weighing the request."
-	aggregatorAnswer          = "Here it is."
 	aggregatorReasoningTokens = 42
 	aggregatorSessionID       = "sess_aggregator_reasoning"
 )
@@ -71,8 +69,9 @@ func (b *aggregatorBackend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		frames := []string{
 			chunk(map[string]any{"role": "assistant", "content": "", "reasoning": "Weighing "}, nil),
-			chunk(map[string]any{"reasoning": "the request."}, nil),
-			chunk(map[string]any{"content": aggregatorAnswer}, nil),
+			// The last reasoning delta also starts the first word of the answer.
+			chunk(map[string]any{"reasoning": "the request.", "content": "He"}, nil),
+			chunk(map[string]any{"content": "re it is."}, nil),
 			chunk(map[string]any{}, "stop"),
 			fmt.Sprintf(`data: {"id":"gen-1","object":"chat.completion.chunk","created":1786903885,"model":%q,"choices":[],"usage":{"prompt_tokens":120,"completion_tokens":50,"total_tokens":170,"completion_tokens_details":{"reasoning_tokens":%d}}}`+"\n\n", b.model, aggregatorReasoningTokens),
 			"data: [DONE]\n\n",
@@ -256,15 +255,23 @@ func (s *aggregatorReasoningState) theAggregatorWasAskedForEffort(effort string)
 	return nil
 }
 
-func (s *aggregatorReasoningState) theStreamCarriesTheReasoning(want string) error {
-	var got strings.Builder
+func (s *aggregatorReasoningState) reasoningBeforeAnswer(wantReasoning, wantAnswer string) error {
+	var reasoning, answer strings.Builder
 	for _, f := range s.frames {
-		if f.event == "" && f.data != "[DONE]" {
-			got.WriteString(gjson.Get(f.data, "choices.0.delta.reasoning_content").String())
+		if f.event != "" || f.data == "[DONE]" {
+			continue
 		}
+		delta := gjson.Get(f.data, "choices.0.delta")
+		if r := delta.Get("reasoning_content").String(); r != "" {
+			if answer.Len() > 0 {
+				return fmt.Errorf("reasoning %q arrived after answer text %q", r, answer.String())
+			}
+			reasoning.WriteString(r)
+		}
+		answer.WriteString(delta.Get("content").String())
 	}
-	if got.String() != want {
-		return fmt.Errorf("streamed reasoning = %q, want %q; stream:\n%s", got.String(), want, s.body)
+	if reasoning.String() != wantReasoning || answer.String() != wantAnswer {
+		return fmt.Errorf("streamed reasoning %q and answer %q, want %q and %q", reasoning.String(), answer.String(), wantReasoning, wantAnswer)
 	}
 	return nil
 }
@@ -316,7 +323,7 @@ func initializeAggregatorReasoningScenario(sc *godog.ScenarioContext) {
 	sc.Step(`^a coddy client streams a turn at reasoning level "([^"]+)"$`, s.aCoddyClientStreamsATurnAt)
 	sc.Step(`^a client streams a direct call at reasoning level "([^"]+)" with no session header$`, s.aClientStreamsADirectCallWithNoSessionHeader)
 	sc.Step(`^the aggregator was asked for reasoning with effort "([^"]+)" and without reasoning_effort$`, s.theAggregatorWasAskedForEffort)
-	sc.Step(`^the stream carries the reasoning "([^"]+)" as reasoning_content$`, s.theStreamCarriesTheReasoning)
+	sc.Step(`^the stream carries "([^"]+)" as reasoning_content before the answer "([^"]+)"$`, s.reasoningBeforeAnswer)
 	sc.Step(`^the stream's token_usage reports (\d+) reasoning tokens$`, s.tokenUsageReportsReasoningTokens)
 	sc.Step(`^the session history keeps the reasoning "([^"]+)" with (\d+) reasoning tokens$`, s.historyKeepsTheReasoning)
 }
