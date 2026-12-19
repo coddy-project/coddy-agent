@@ -56,8 +56,11 @@ func openCodeReasoning(raw json.RawMessage) (*[]string, string) {
 		return nil, ""
 	}
 	var def struct{ Type, Value string }
-	if json.Unmarshal(r.Default, &def) == nil && def.Type == "effort" && slices.Contains(levels, def.Value) {
-		return &levels, def.Value
+	if json.Unmarshal(r.Default, &def) == nil && def.Type == "effort" {
+		level := strings.ToLower(strings.TrimSpace(def.Value))
+		if slices.Contains(levels, level) {
+			return &levels, level
+		}
 	}
 	return &levels, ""
 }

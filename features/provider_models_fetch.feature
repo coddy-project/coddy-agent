@@ -99,4 +99,5 @@ Feature: The settings form fetches the model list a provider advertises
     Then the listing carries the advertised image support, token budgets, reasoning and prices
     When the settings form reads the models of the saved provider "oc"
     Then the listing carries the advertised image support, token budgets, reasoning and prices
-    And fetching reasoning levels for the saved OpenCode model offers the advertised tiers
+    And fetching reasoning levels with provider type "opencode" returns "low,high,max"
+    And fetching reasoning levels with provider type "openai" returns ""

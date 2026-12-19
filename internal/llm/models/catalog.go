@@ -86,7 +86,13 @@ func TokenBudgets(window, input, output int) (int, int) {
 	if input > 0 && input < window {
 		return input, output
 	}
-	reserve := int(int64(window) * (100 - config.CompactionDefaultThresholdPercent) / 100)
+	// A partial listing can still cap the answer. Reserve against the
+	// runtime fallback without reporting a window the provider never gave.
+	shared := window
+	if shared <= 0 {
+		shared = config.DefaultContextWindowTokens
+	}
+	reserve := int(int64(shared) * (100 - config.CompactionDefaultThresholdPercent) / 100)
 	return window, min(output, reserve)
 }
 

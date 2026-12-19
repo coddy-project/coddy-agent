@@ -100,7 +100,7 @@ func applyPrice(e *Event, prices, listed map[string]Price, usdToRub float64) {
 	}
 	// A namespaced model id can look like another provider's qualified
 	// selector. Only custom tariffs may match an unqualified id.
-	if !ok {
+	if !ok && len(listed) > 0 {
 		p, ok = listed[e.Provider+"/"+e.Model]
 	}
 	if !ok {
@@ -230,10 +230,15 @@ func summarizeEach(events []Event, filters []Filter, st Settings, listed map[str
 	return out, nil
 }
 
+// A refreshed listing gives identical cache rates new pointer addresses.
+func samePrice(a, b Price) bool {
+	return a.Input == b.Input && a.Output == b.Output && a.Currency == b.Currency &&
+		(a.Cached == b.Cached || a.Cached != nil && b.Cached != nil && *a.Cached == *b.Cached)
+}
+
 // Page answers the filtered report a screen draws and the lifetime summary it
 // shows beside it. The lifetime one covers everything and so reads every
-// journal; it is kept until a journal or the settings move, which leaves the
-// usual read of an open screen the period alone.
+// journal; it is kept until a journal, settings or catalog prices change.
 func (s *Store) Page(f Filter) (Report, Report, error) {
 	var report, lifetime Report
 	prices := s.catalogPrices()
@@ -256,7 +261,7 @@ func (s *Store) Page(f Filter) (Report, Report, error) {
 			return err
 		}
 		key := stamp + "|" + g.stamp + "|" + zone
-		if g.lifetimeKey == key && maps.Equal(g.lifetimePrices, prices) {
+		if g.lifetimeKey == key && maps.EqualFunc(g.lifetimePrices, prices, samePrice) {
 			lower, upper := f.window()
 			events, err := s.events(st.Cutoff, lower, upper)
 			if err != nil {

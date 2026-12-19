@@ -45,7 +45,8 @@ func (s *Server) coddyConfigReasoningLevelsGet(w http.ResponseWriter, r *http.Re
 	w.Header().Set("Content-Type", "application/json")
 	// A half-typed id ("valera/" or "qwen3") is normal while the form is open, so
 	// report it inline instead of failing the request.
-	if _, _, err := config.SplitModelRef(model); err != nil {
+	provName, apiModel, err := config.SplitModelRef(model)
+	if err != nil {
 		_ = json.NewEncoder(w).Encode(map[string]interface{}{
 			"ok":       false,
 			"error":    err.Error(),
@@ -59,7 +60,6 @@ func (s *Server) coddyConfigReasoningLevelsGet(w http.ResponseWriter, r *http.Re
 	// An acp provider is asked for the levels of the model it is on. The name
 	// guess does not know those ids, and selecting another of its models to
 	// read the levels would write the agent's configuration.
-	provName, apiModel, _ := config.SplitModelRef(model)
 	formType := strings.TrimSpace(r.URL.Query().Get("provider_type"))
 	prov := c.FindProvider(provName)
 	savedType := ""
@@ -93,8 +93,8 @@ func (s *Server) coddyConfigReasoningLevelsGet(w http.ResponseWriter, r *http.Re
 	// same provider-aware remap the composer and GET /v1/models use.
 	entry := &config.ModelEntry{Model: model}
 	var levels []string
-	if providerType := strings.TrimSpace(r.URL.Query().Get("provider_type")); providerType != "" {
-		levels = config.ReasoningLevelsForProviderType(entry, providerType)
+	if formType != "" {
+		levels = config.ReasoningLevelsForProviderType(entry, formType)
 	} else {
 		levels = c.ReasoningLevelsFor(entry)
 	}

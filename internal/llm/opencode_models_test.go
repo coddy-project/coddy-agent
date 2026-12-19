@@ -2,6 +2,8 @@ package llm
 
 import (
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 )
@@ -40,6 +42,40 @@ func TestOpenCodeModelMetadataIsolation(t *testing.T) {
 		if b.ContextWindow != 128000 || d.Price == nil || d.Price.Cached != nil || d.ReasoningLevels == nil || len(*d.ReasoningLevels) != 0 {
 			t.Errorf("missing and explicit values: %+v, %+v", b, d)
 		}
+	}
+}
+
+func TestOpenCodeListingUsesSelectedGateway(t *testing.T) {
+	t.Setenv(EnvOpenCodeBaseURL, "")
+	stand := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		level := map[string]string{"/go/v1/models": "low", "/v1/models": "high"}[r.URL.Path]
+		_, _ = w.Write([]byte(`{"data":[{"id":"shared","capabilities":{"reasoning":{"effort":["` + level + `"]}}}]}`))
+	}))
+	defer stand.Close()
+	original := opencodeEndpoints
+	opencodeEndpoints = []string{stand.URL + "/go/v1", stand.URL + "/v1"}
+	t.Cleanup(func() { opencodeEndpoints = original })
+	for i, want := range []string{"low", "high"} {
+		base := opencodeEndpoints[i]
+		rows, err := ListModels(t.Context(), ProviderInput{Type: "opencode", BaseURL: base, ProxyURL: "none"})
+		if err != nil || len(rows) != 1 || rows[0].ReasoningLevels == nil || strings.Join(*rows[0].ReasoningLevels, ",") != want {
+			t.Fatalf("%s: want %s, got %+v, %v", base, want, rows, err)
+		}
+	}
+}
+
+func TestOpenCodePartialLimitsAndDefault(t *testing.T) {
+	var m ModelEntry
+	m.readOpenCodeMetadata([]byte(`{"output":2048}`), []byte(`{"reasoning":{"effort":["HIGH"],"default":{"type":"effort","value":" HIGH "}}}`), nil)
+	if m.MaxTokens != 2048 || m.ContextWindow != 0 {
+		t.Errorf("output-only limit: %+v", m)
+	}
+	if m.ReasoningDefault != "high" {
+		t.Errorf("default effort = %q, want high", m.ReasoningDefault)
+	}
+	m.readOpenCodeMetadata([]byte(`{"output":384000}`), nil, nil)
+	if m.MaxTokens <= 0 || m.MaxTokens > 8192 || m.MaxOutputTokens != 384000 {
+		t.Errorf("unbounded starting budget: %+v", m)
 	}
 }
 

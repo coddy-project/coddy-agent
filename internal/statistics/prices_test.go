@@ -61,6 +61,30 @@ func TestRUBCustomTariffIsConvertedToUSDCost(t *testing.T) {
 	}
 }
 
+func TestLifetimeReportReusesEquivalentCatalogPrices(t *testing.T) {
+	s := New(t.TempDir())
+	e := Event{ID: "cached", At: time.Now(), Kind: "call", Provider: "oc", Model: "vision", Input: Int(1000000), Cached: Int(1000000), Output: Int(0)}
+	if err := s.Append(e); err != nil {
+		t.Fatal(err)
+	}
+	page := func(cached *float64) *float64 {
+		t.Helper()
+		s.CatalogPrices = func() map[string]Price { return map[string]Price{"oc/vision": {Input: 2, Cached: cached}} }
+		_, lifetime, err := s.Page(Filter{})
+		if err != nil || lifetime.Totals.CostUSD == nil {
+			t.Fatalf("lifetime totals: %+v, %v", lifetime.Totals, err)
+		}
+		return lifetime.Totals.CostUSD
+	}
+	first := page(new(float64))
+	if *first != 0 || page(new(float64)) != first {
+		t.Error("an unchanged free cache rate rebuilt the lifetime report")
+	}
+	if got := *page(nil); got != 2 {
+		t.Errorf("missing cache rate: got %v, want the input rate 2", got)
+	}
+}
+
 func TestLivePriceOnlyAppliesToItsProvider(t *testing.T) {
 	store := New(t.TempDir())
 	store.CatalogPrices = func() map[string]Price { return map[string]Price{"oc/vision": {Input: 2, Output: 4}} }

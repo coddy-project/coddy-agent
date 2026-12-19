@@ -80,11 +80,11 @@ For a shared window of 1,000,000 tokens and an output limit of 384,000, Coddy st
 
 ![Model settings after adding an OpenCode model](../assets/opencode/model-imported-dark-1280.png)
 
-Refreshing the list preserves saved model settings. To update the levels for an existing model, open **Settings → Logical models**, select the model and click **Fetch reasoning levels**. Review the values before saving.
+Refreshing the list preserves saved model settings. To update the levels for an existing model, open **Settings → Logical models**, select the model and click **Fetch reasoning levels**. This button uses the saved gateway and connection settings. Save any changes to the connection before fetching levels.
 
 ## The wire protocol per model
 
-The OpenCode gateway serves different models over different protocols, and its `/models` list carries no hint of which - only ids. Coddy chooses from the model id:
+Coddy chooses the protocol by gateway and model id, even when the `/models` response includes a `recommended_api` field.
 
 | Protocol | Endpoint | Model families |
 |----------|----------|----------------|

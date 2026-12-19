@@ -218,9 +218,10 @@ func (m *Manager) reportedContextWindow(cfg *config.Config, ent *config.ModelEnt
 	if err != nil {
 		return 0, false
 	}
+	key := contextWindowCacheKey(cfg, prov)
 	m.windows.mu.Lock()
 	defer m.windows.mu.Unlock()
-	e := m.windows.entries[contextWindowCacheKey(cfg, prov)]
+	e := m.windows.entries[key]
 	if e == nil {
 		return 0, false
 	}
@@ -240,9 +241,10 @@ func (m *Manager) ModelParameters(cfg *config.Config, providerName, apiModel str
 	if !providerListsContextWindows(prov) {
 		return nil
 	}
+	key := contextWindowCacheKey(cfg, prov)
 	m.windows.mu.Lock()
 	defer m.windows.mu.Unlock()
-	e := m.windows.entries[contextWindowCacheKey(cfg, prov)]
+	e := m.windows.entries[key]
 	if e == nil {
 		return nil
 	}
@@ -369,6 +371,8 @@ func (m *Manager) refreshContextWindows(cfg *config.Config, prov config.Provider
 			// The same account a request of this row would use.
 			NoCLILogin: !cfg.ProviderMayUseCLILogin(prov.Name, prov.Type),
 		})
+		// Computing the account fingerprint can read the login file.
+		currentKey := contextWindowCacheKey(cfg, &prov)
 		w.mu.Lock()
 		defer w.mu.Unlock()
 		if e.gen != gen {
@@ -378,7 +382,7 @@ func (m *Manager) refreshContextWindows(cfg *config.Config, prov config.Provider
 			delete(w.detached, done)
 			return
 		}
-		if contextWindowCacheKey(cfg, &prov) != key {
+		if currentKey != key {
 			e.inflight, e.cancel = nil, nil
 			return
 		}
@@ -433,7 +437,7 @@ func (w *contextWindowState) nowLocked() time.Time {
 // one. The credential handlers call it after a login or a logout: a read that
 // failed for want of a sign-in says nothing once the row signs in, and a
 // listing read with another account may lack the models this one is offered.
-// For Kimi the previous windows are cleared; other providers keep serving the
+// For Kimi and OpenCode the old listing is cleared. Other providers serve the
 // windows already read until the next read lands. A read still out asks
 // with the previous credential: it is called off and let go, so the next
 // reader starts the read of the new credential at once instead of waiting for
