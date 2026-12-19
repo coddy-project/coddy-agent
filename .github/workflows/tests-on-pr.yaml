@@ -674,22 +674,26 @@ jobs:
             fi
           done
 
-      # tmux is suggested and nothing more (issue #326): apt and zypper name it
-      # during the install and leave the choice to the user. A Depends or a
-      # Recommends would install it behind the user's back.
-      - name: Check that the packages suggest tmux without pulling it in
+      - name: Check Linux package dependencies
         run: |
-          for package in dist/*.deb; do
-            dpkg-deb --field "$package" Suggests | grep -qw tmux || { echo "::error::$package does not suggest tmux"; exit 1; }
-            if dpkg-deb --field "$package" Depends Pre-Depends Recommends | grep -qw tmux; then
-              echo "::error::$package depends on or recommends tmux"; exit 1
+          # dpkg-deb separates names with commas, rpm prints one per line.
+          check_deps() {
+            local actual
+            actual=$(tr -s ',[:space:]' '\n' | LC_ALL=C sort | paste -sd ' ' -)
+            if [[ "$actual" != "$2" ]]; then
+              echo "::error::$package $1: expected '$2', got '$actual'"; exit 1
             fi
+          }
+          for package in dist/*.deb; do
+            dpkg-deb --field "$package" Pre-Depends | check_deps Pre-Depends ''
+            dpkg-deb --field "$package" Depends | check_deps Depends 'ca-certificates'
+            dpkg-deb --field "$package" Recommends | check_deps Recommends 'git ripgrep'
+            dpkg-deb --field "$package" Suggests | check_deps Suggests 'chromium tmux'
           done
           for package in dist/*.rpm; do
-            rpm -qp --suggests "$package" | grep -qw tmux || { echo "::error::$package does not suggest tmux"; exit 1; }
-            if rpm -qp --requires "$package" | grep -qw tmux || rpm -qp --recommends "$package" | grep -qw tmux; then
-              echo "::error::$package requires or recommends tmux"; exit 1
-            fi
+            rpm -qp --requires "$package" | check_deps Requires 'ca-certificates'
+            rpm -qp --recommends "$package" | check_deps Recommends 'git ripgrep'
+            rpm -qp --suggests "$package" | check_deps Suggests 'chromium tmux'
           done
 
       # Same reasoning one step further: the Homebrew cask is rendered only by
