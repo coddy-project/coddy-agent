@@ -2417,6 +2417,8 @@ export const messagesEn: Record<string, string> = {
   "usage.resuming": "Auto-resuming when the limit resets",
   "usage.keyRejected":
     "The {provider} key was rejected: sign in again (Settings, or coddy providers login {provider})",
+  "usage.acpKeyRejected":
+    "The {provider} login is not ready: run /login google-ai-ultra inside the Pi agent",
   "usage.unlimitedModel": "This model bypasses the session and week windows",
   "usage.rateLimited": "Rate limited, retry in {retry}",
   "usage.keyBlocked": "The key is blocked on the hub",

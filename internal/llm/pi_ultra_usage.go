@@ -1,7 +1,6 @@
 package llm
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -23,7 +22,6 @@ import (
 )
 
 const (
-	piACPCommandName         = "pi-acp"
 	piACPPiCommandEnv        = "PI_ACP_PI_COMMAND"
 	googleAIUltraProviderID  = "google-ai-ultra"
 	googleAIUltraQuotaURL    = "https://generativelanguage.googleapis.com/v1alpha:getUsagePerUserQuota"
@@ -36,8 +34,8 @@ const (
 var googleAIUltraQuotaEndpoint = googleAIUltraQuotaURL
 
 // piUltraBearer reads the Google AI Ultra bearer. Tests replace it. The
-// token must not be logged or returned in an error. The env is the row's
-// process environment, already expanded and with the row proxy applied.
+// token must not be logged or returned in an error. The ACP spec supplies
+// the same working directory and environment as the model process.
 var piUltraBearer = readPiUltraBearer
 
 // GoogleAIUltraUsage is the pooled monthly allowance. RemainingPercent is
@@ -53,17 +51,29 @@ func PiACPUsageSource(provider config.ProviderConfig) bool {
 	if !strings.EqualFold(strings.TrimSpace(provider.Type), "acp") || provider.ACP == nil {
 		return false
 	}
-	return acpCommandBase(provider.ACP.Command) == piACPCommandName
+	// Match Windows paths in a config even when the host uses slash paths.
+	command := strings.TrimSpace(provider.ACP.Command)
+	switch strings.ToLower(command[strings.LastIndexAny(command, `/\`)+1:]) {
+	case "pi-acp", "pi-acp.exe", "pi-acp.cmd":
+	default:
+		return false
+	}
+	// Usage is shared across workspaces. Pi auth does not use the ACP args,
+	// but its command, working directory and profile must identify one account.
+	profile := *provider.ACP
+	profile.Args = nil
+	return !profile.NamesWorkspace()
 }
 
 // PiACPUsageFingerprint identifies the Pi install and the row proxy, not
 // the bearer. A token refresh must not bust the usage cache. acp.env is
 // included because it selects which Pi profile the bearer comes from.
 func PiACPUsageFingerprint(provider config.ProviderConfig) string {
-	command := ""
+	command, dir := "", ""
 	var env map[string]string
 	if provider.ACP != nil {
 		command = strings.TrimSpace(provider.ACP.Command)
+		dir = strings.TrimSpace(provider.ACP.CWD)
 		env = provider.ACP.Env
 	}
 	h := sha256.New()
@@ -72,6 +82,7 @@ func PiACPUsageFingerprint(provider config.ProviderConfig) string {
 		_, _ = h.Write([]byte{0})
 	}
 	write(command)
+	write(dir)
 	write(strings.TrimSpace(provider.Proxy))
 	if len(env) > 0 {
 		keys := make([]string, 0, len(env))
@@ -89,15 +100,18 @@ func PiACPUsageFingerprint(provider config.ProviderConfig) string {
 // GoogleAIUltraUsageForProvider reads the monthly allowance for a pi-acp row.
 // The bearer is dropped after the GET. It is not a model credential.
 func GoogleAIUltraUsageForProvider(ctx context.Context, provider config.ProviderConfig) (*GoogleAIUltraUsage, error) {
-	env, err := piAuthEnv(provider)
+	if !PiACPUsageSource(provider) {
+		return nil, &ProviderUsageError{Kind: ProviderUsageUnavailable, Detail: "no shared Pi profile"}
+	}
+	spec, err := resolveACPSpec(ProviderInput{ACP: provider.ACP, ProxyURL: provider.Proxy}, "", "")
+	if err != nil {
+		return nil, &ProviderUsageError{Kind: ProviderUsageUnavailable, Detail: "invalid Pi configuration"}
+	}
+	bin, err := piBinary(spec)
 	if err != nil {
 		return nil, err
 	}
-	bin, err := piBinary(provider)
-	if err != nil {
-		return nil, err
-	}
-	token, err := piUltraBearer(ctx, bin, env)
+	token, err := piUltraBearer(ctx, bin, spec)
 	if err != nil {
 		return nil, err
 	}
@@ -109,7 +123,7 @@ func GoogleAIUltraUsageForProvider(ctx context.Context, provider config.Provider
 func SetPiUltraUsageTestHooks(bearer func(context.Context, string) (string, error), quotaURL string) func() {
 	prevBearer, prevURL := piUltraBearer, googleAIUltraQuotaEndpoint
 	if bearer != nil {
-		piUltraBearer = func(ctx context.Context, bin string, _ []string) (string, error) {
+		piUltraBearer = func(ctx context.Context, bin string, _ acpSpec) (string, error) {
 			return bearer(ctx, bin)
 		}
 	}
@@ -122,39 +136,49 @@ func SetPiUltraUsageTestHooks(bearer func(context.Context, string) (string, erro
 	}
 }
 
-func acpCommandBase(command string) string {
-	// Split on both separators: a Windows command string is matched on Linux
-	// CI, where filepath.Base leaves the backslashes in place.
-	base := strings.ToLower(strings.TrimSpace(command))
-	if i := strings.LastIndexAny(base, `/\`); i >= 0 {
-		base = base[i+1:]
-	}
-	// npm on Windows installs pi-acp.cmd beside pi-acp.exe.
-	base = strings.TrimSuffix(base, ".exe")
-	return strings.TrimSuffix(base, ".cmd")
-}
-
-func piBinary(provider config.ProviderConfig) (string, error) {
-	if provider.ACP != nil {
-		if env := expandLeadingHome(strings.TrimSpace(provider.ACP.Env[piACPPiCommandEnv])); env != "" {
-			return env, nil
+func piBinary(spec acpSpec) (string, error) {
+	// exec.LookPath on a bare name would search Coddy's PATH, not the one
+	// pi-acp passes to Pi. On Windows the last spelling of an env key wins.
+	var name, path string
+	for _, entry := range spec.env {
+		key, value, _ := strings.Cut(entry, "=")
+		if runtime.GOOS == "windows" {
+			key = strings.ToUpper(key)
 		}
-		command := expandLeadingHome(strings.TrimSpace(provider.ACP.Command))
-		if commandHasDir(command) {
-			for _, name := range piSiblingNames() {
-				sibling := piSiblingPath(command, name)
-				if info, err := os.Stat(sibling); err == nil && !info.IsDir() {
+		switch key {
+		case piACPPiCommandEnv:
+			name = strings.TrimSpace(value)
+		case "PATH":
+			path = value
+		}
+	}
+	if commandHasDir(name) {
+		return name, nil
+	}
+	if name == "" {
+		name = "pi"
+		if commandHasDir(spec.command) {
+			for _, candidate := range piSiblingNames() {
+				sibling := piSiblingPath(spec.command, candidate)
+				check := sibling
+				if spec.dir != "" && !filepath.IsAbs(check) {
+					check = filepath.Join(spec.dir, check)
+				}
+				if info, err := os.Stat(check); err == nil && !info.IsDir() {
 					return sibling, nil
 				}
 			}
 		}
 	}
-	// LookPath("pi") honors PATHEXT, so a Windows npm shim named pi.cmd is found.
-	path, err := exec.LookPath("pi")
-	if err != nil {
-		return "", &ProviderUsageError{Kind: ProviderUsageUnavailable, Detail: "pi is not on PATH"}
+	for _, dir := range filepath.SplitList(path) {
+		if !filepath.IsAbs(dir) {
+			continue
+		}
+		if bin, err := exec.LookPath(filepath.Join(dir, name)); err == nil {
+			return bin, nil
+		}
 	}
-	return path, nil
+	return "", &ProviderUsageError{Kind: ProviderUsageUnavailable, Detail: "pi is not on PATH"}
 }
 
 func piSiblingNames() []string {
@@ -178,51 +202,12 @@ func commandHasDir(command string) bool {
 	return strings.ContainsAny(command, `/\`)
 }
 
-// piAuthEnv is the environment of `pi auth`. It follows the same proxy rules
-// as an ACP row: none strips the process proxy, a URL sets it, inherit keeps
-// the process environment. acp.env is expanded and overlaid, so the quota
-// read uses the same Pi profile as the agent.
-func piAuthEnv(provider config.ProviderConfig) ([]string, error) {
-	mode, proxyURL, err := config.ParseProxySetting(provider.Proxy)
-	if err != nil {
-		return nil, &ProviderUsageError{Kind: ProviderUsageUnavailable, Detail: "invalid proxy configuration"}
-	}
-	overrides := map[string]string{}
-	var removed []string
-	switch mode {
-	case config.ProxyModeNone:
-		removed = proxyEnvNames
-	case config.ProxyModeURL:
-		removed = []string{"ALL_PROXY", "all_proxy"}
-		for _, n := range []string{"HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"} {
-			overrides[n] = proxyURL.String()
-		}
-		for _, n := range []string{"NO_PROXY", "no_proxy"} {
-			overrides[n] = "localhost,127.0.0.1,::1"
-		}
-	}
-	if provider.ACP != nil {
-		keys := make([]string, 0, len(provider.ACP.Env))
-		for k := range provider.ACP.Env {
-			keys = append(keys, k)
-		}
-		sort.Strings(keys)
-		for _, k := range keys {
-			overrides[k] = expandLeadingHome(provider.ACP.Env[k])
-		}
-	}
-	return mergeEnv(os.Environ(), overrides, removed), nil
-}
-
-func readPiUltraBearer(ctx context.Context, piBin string, env []string) (string, error) {
+func readPiUltraBearer(ctx context.Context, piBin string, spec acpSpec) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, googleAIUltraReadTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, piBin, "auth", "print-bearer-token", "--provider", googleAIUltraProviderID)
-	if len(env) > 0 {
-		cmd.Env = env
-	}
-	var stdout cappedBuffer
-	stdout.lim = piBearerOutputCap
+	cmd.Env, cmd.Dir = spec.env, spec.dir
+	var stdout piOutput
 	cmd.Stdout = &stdout
 	cmd.Stderr = io.Discard
 	// A pi.cmd shim, or a wrapper whose grandchild keeps stdout, would hold
@@ -234,15 +219,16 @@ func readPiUltraBearer(ctx context.Context, piBin string, env []string) (string,
 	if ctx.Err() != nil || errors.Is(err, exec.ErrWaitDelay) {
 		return "", &ProviderUsageError{Kind: ProviderUsageUnavailable, Detail: "pi auth timed out"}
 	}
-	line, _, _ := strings.Cut(stdout.String(), "\n")
-	token := strings.TrimSpace(strings.TrimSuffix(line, "\r"))
+	line, _, _ := strings.Cut(string(stdout), "\n")
+	line = strings.TrimSuffix(line, "\r")
+	token := strings.TrimSpace(line)
 	if err != nil {
 		var exitErr *exec.ExitError
 		if !errors.As(err, &exitErr) {
 			return "", &ProviderUsageError{Kind: ProviderUsageUnavailable, Detail: "pi could not be started"}
 		}
 	}
-	if err != nil || piBearerRejected(token) {
+	if err != nil || len(line) > piBearerOutputCap || piBearerRejected(token) {
 		return "", &ProviderUsageError{Kind: ProviderUsageUnauthorized, Detail: "pi google-ai-ultra login is not ready"}
 	}
 	return token, nil
@@ -262,25 +248,14 @@ func piBearerRejected(token string) bool {
 	return false
 }
 
-type cappedBuffer struct {
-	buf bytes.Buffer
-	n   int
-	lim int
-}
+// Keep room for CRLF so an exact-length line differs from a truncated one.
+type piOutput []byte
 
-func (c *cappedBuffer) Write(p []byte) (int, error) {
-	if remain := c.lim - c.n; remain > 0 {
-		chunk := p
-		if len(chunk) > remain {
-			chunk = chunk[:remain]
-		}
-		_, _ = c.buf.Write(chunk)
-		c.n += len(chunk)
-	}
+func (out *piOutput) Write(p []byte) (int, error) {
+	n := min(len(p), piBearerOutputCap+2-len(*out))
+	*out = append(*out, p[:n]...)
 	return len(p), nil
 }
-
-func (c *cappedBuffer) String() string { return c.buf.String() }
 
 func fetchGoogleAIUltraUsage(ctx context.Context, quotaURL, token, proxy string) (*GoogleAIUltraUsage, error) {
 	token = strings.TrimSpace(token)
@@ -295,15 +270,14 @@ func fetchGoogleAIUltraUsage(ctx context.Context, quotaURL, token, proxy string)
 	// so the policy is set on a copy.
 	client := *hc
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	ctx, cancel := context.WithTimeout(ctx, googleAIUltraReadTimeout)
+	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, quotaURL, nil)
 	if err != nil {
 		return nil, &ProviderUsageError{Kind: ProviderUsageUnavailable, Detail: "quota request could not be built"}
 	}
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("Authorization", "Bearer "+token)
-	reqCtx, cancel := context.WithTimeout(ctx, googleAIUltraReadTimeout)
-	defer cancel()
-	req = req.WithContext(reqCtx)
 	// Transport may still read Header after Do. The request stays local.
 	resp, err := client.Do(req)
 	if err != nil {
@@ -325,11 +299,7 @@ func fetchGoogleAIUltraUsage(ctx context.Context, quotaURL, token, proxy string)
 			Detail:     "google quota read failed",
 		}
 	}
-	usage, err := parseGoogleAIUltraUsage(body)
-	if err != nil {
-		return nil, err
-	}
-	return usage, nil
+	return parseGoogleAIUltraUsage(body)
 }
 
 func parseGoogleAIUltraUsage(body []byte) (*GoogleAIUltraUsage, error) {

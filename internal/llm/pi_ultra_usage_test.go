@@ -34,6 +34,7 @@ func TestPiACPUsageSourceOnlyMatchesPiACP(t *testing.T) {
 	for _, row := range []config.ProviderConfig{
 		{Type: "acp", ACP: &config.ACPProviderConfig{Command: "agy", Args: []string{"acp"}}},
 		{Type: "acp", ACP: &config.ACPProviderConfig{Command: "claude-agent-acp"}},
+		{Type: "acp", ACP: &config.ACPProviderConfig{Command: "pi-acp.cmd.exe"}},
 		{Type: "openai", ACP: &config.ACPProviderConfig{Command: "pi-acp"}},
 		{Type: "acp"},
 	} {
@@ -70,6 +71,68 @@ func TestPiACPUsageFingerprintIgnoresTheBearer(t *testing.T) {
 	}}
 	if PiACPUsageFingerprint(row) == PiACPUsageFingerprint(profile) {
 		t.Fatal("acp.env is part of the fingerprint")
+	}
+}
+
+func TestPiUsageNeedsOneProviderWideProfile(t *testing.T) {
+	for _, c := range []config.ACPProviderConfig{
+		{Command: "${CWD}/pi-acp"},
+		{Command: "pi-acp", CWD: "${CWD}"},
+		{Command: "pi-acp", Env: map[string]string{"PI_CODING_AGENT_DIR": "${CWD}/.pi"}},
+	} {
+		if PiACPUsageSource(config.ProviderConfig{Type: "acp", ACP: &c}) {
+			t.Errorf("workspace-dependent profile accepted: %+v", c)
+		}
+	}
+	p := config.ProviderConfig{Type: "acp", ACP: &config.ACPProviderConfig{Command: "pi-acp"}}
+	before := PiACPUsageFingerprint(p)
+	p.ACP.CWD = "/another/dir"
+	if PiACPUsageFingerprint(p) == before {
+		t.Error("changing acp.cwd must invalidate the usage cache")
+	}
+}
+
+func resolveTestPi(t *testing.T, row config.ProviderConfig) (string, error) {
+	t.Helper()
+	spec, err := resolveACPSpec(ProviderInput{ACP: row.ACP, ProxyURL: row.Proxy}, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return piBinary(spec)
+}
+
+func TestPiBinaryUsesEffectiveEnvironment(t *testing.T) {
+	local := writePiStub(t, "fixture", 0)
+	other := writePiStub(t, "fixture", 0)
+	t.Setenv("PATH", filepath.Dir(other))
+	t.Setenv(piACPPiCommandEnv, other)
+	row := config.ProviderConfig{Type: "acp", ACP: &config.ACPProviderConfig{
+		Command: filepath.Join(filepath.Dir(local), "pi-acp"),
+	}}
+	if got, err := resolveTestPi(t, row); err != nil || got != other {
+		t.Errorf("inherited override: got %q, %v; want %q", got, err, other)
+	}
+	row.ACP.Command = "pi-acp"
+	for _, name := range []string{"", "pi"} {
+		row.ACP.Env = map[string]string{piACPPiCommandEnv: name, "PATH": filepath.Dir(local)}
+		if got, err := resolveTestPi(t, row); err != nil || got != local {
+			t.Errorf("override %q with row PATH: got %q, %v; want %q", name, got, err, local)
+		}
+	}
+}
+
+func TestReadPiUltraBearerRejectsTruncation(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("cmd.exe limits the length of an echo command")
+	}
+	for _, n := range []int{piBearerOutputCap, piBearerOutputCap + 1} {
+		got, err := readPiUltraBearer(t.Context(), writePiStub(t, strings.Repeat("x", n), 0), acpSpec{})
+		if n == piBearerOutputCap && (err != nil || len(got) != n) {
+			t.Fatalf("complete line: %d bytes, %v", len(got), err)
+		}
+		if n > piBearerOutputCap && (err == nil || got != "") {
+			t.Fatal("accepted a truncated first line")
+		}
 	}
 }
 
@@ -130,13 +193,13 @@ func TestFetchGoogleAIUltraUsageDoesNotLeakTheBearer(t *testing.T) {
 
 func TestReadPiUltraBearerDropsCommandOutput(t *testing.T) {
 	failed := writePiStub(t, "ya29.from-stdout", 1)
-	_, err := readPiUltraBearer(context.Background(), failed, nil)
+	_, err := readPiUltraBearer(context.Background(), failed, acpSpec{})
 	if err == nil || strings.Contains(err.Error(), "ya29.from-stdout") || !strings.Contains(err.Error(), ProviderUsageUnauthorized) {
 		t.Fatalf("failed pi auth: %v", err)
 	}
 
 	ready := writePiStub(t, "ya29.ready-bearer", 0)
-	token, err := readPiUltraBearer(context.Background(), ready, nil)
+	token, err := readPiUltraBearer(context.Background(), ready, acpSpec{})
 	if err != nil || token != "ya29.ready-bearer" {
 		t.Fatalf("token=%q err=%v", token, err)
 	}
@@ -144,7 +207,7 @@ func TestReadPiUltraBearerDropsCommandOutput(t *testing.T) {
 
 func TestReadPiUltraBearerRejectsDirtyOutput(t *testing.T) {
 	empty := writePiStub(t, "", 0)
-	_, err := readPiUltraBearer(context.Background(), empty, nil)
+	_, err := readPiUltraBearer(context.Background(), empty, acpSpec{})
 	if err == nil || !strings.Contains(err.Error(), ProviderUsageUnauthorized) {
 		t.Fatalf("empty: %v", err)
 	}
@@ -159,14 +222,14 @@ func TestReadPiUltraBearerRejectsDirtyOutput(t *testing.T) {
 	}
 	scriptName, scriptBody := dirtyPiBearerScript()
 	dirty := writePiScript(t, scriptName, scriptBody)
-	_, err = readPiUltraBearer(context.Background(), dirty, nil)
+	_, err = readPiUltraBearer(context.Background(), dirty, acpSpec{})
 	if err == nil || !strings.Contains(err.Error(), ProviderUsageUnauthorized) || strings.Contains(err.Error(), "not-ready") || strings.Contains(err.Error(), "Refreshing") {
 		t.Fatalf("internal cr: %v", err)
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	_, err = readPiUltraBearer(ctx, writePiStub(t, "ya29.ready-bearer", 0), nil)
+	_, err = readPiUltraBearer(ctx, writePiStub(t, "ya29.ready-bearer", 0), acpSpec{})
 	if err == nil || !strings.Contains(err.Error(), ProviderUsageUnavailable) || !strings.Contains(err.Error(), "pi auth timed out") || strings.Contains(err.Error(), "ya29") {
 		t.Fatalf("cancel: %v", err)
 	}
@@ -190,7 +253,7 @@ func writePiScript(t *testing.T, name, body string) string {
 
 func TestReadPiUltraBearerStartFailureIsUnavailable(t *testing.T) {
 	missing := filepath.Join(t.TempDir(), "missing-pi")
-	_, err := readPiUltraBearer(context.Background(), missing, nil)
+	_, err := readPiUltraBearer(context.Background(), missing, acpSpec{})
 	if err == nil || !strings.Contains(err.Error(), ProviderUsageUnavailable) || strings.Contains(err.Error(), "missing-pi") {
 		t.Fatalf("start failure: %v", err)
 	}
@@ -217,6 +280,7 @@ func TestPiSiblingPathKeepsARelativeDirectory(t *testing.T) {
 }
 
 func TestPiBinaryPrefersTheRowCommand(t *testing.T) {
+	t.Setenv(piACPPiCommandEnv, "")
 	dir := t.TempDir()
 	name := "pi"
 	if runtime.GOOS == "windows" {
@@ -227,7 +291,7 @@ func TestPiBinaryPrefersTheRowCommand(t *testing.T) {
 		t.Fatal(err)
 	}
 	row := config.ProviderConfig{Type: "acp", ACP: &config.ACPProviderConfig{Command: filepath.Join(dir, "pi-acp")}}
-	got, err := piBinary(row)
+	got, err := resolveTestPi(t, row)
 	if err != nil || got != sibling {
 		t.Fatalf("sibling pi: got %q err %v", got, err)
 	}
@@ -239,7 +303,7 @@ func TestPiBinaryPrefersTheRowCommand(t *testing.T) {
 		if err := os.WriteFile(cmdShim, []byte("pi"), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		got, err = piBinary(row)
+		got, err = resolveTestPi(t, row)
 		if err != nil || got != cmdShim {
 			t.Fatalf("sibling pi.cmd: got %q err %v", got, err)
 		}
@@ -250,7 +314,7 @@ func TestPiBinaryPrefersTheRowCommand(t *testing.T) {
 	}
 	want := filepath.Join(home, "configured", "pi")
 	row.ACP.Env = map[string]string{piACPPiCommandEnv: "~/configured/pi"}
-	got, err = piBinary(row)
+	got, err = resolveTestPi(t, row)
 	if err != nil || got != want {
 		t.Fatalf("env pi: got %q want %q err %v", got, want, err)
 	}
@@ -291,104 +355,49 @@ func TestGoogleAIUltraUsageRejectsABadProxyBeforeReadingTheBearer(t *testing.T) 
 			Env:     map[string]string{piACPPiCommandEnv: "/opt/pi/pi"},
 		},
 	})
-	if err == nil || !strings.Contains(err.Error(), "invalid proxy configuration") || strings.Contains(err.Error(), "://bad") || called {
+	if err == nil || !strings.Contains(err.Error(), ProviderUsageUnavailable) || strings.Contains(err.Error(), "://bad") || called {
 		t.Fatalf("bad proxy err=%v called=%v", err, called)
 	}
 }
 
-func TestPiAuthEnvFollowsTheRowProxyAndExpandsHome(t *testing.T) {
-	proxyVars := [][2]string{
-		{"HTTPS_PROXY", "http://env-proxy.example"},
-		{"https_proxy", "http://env-proxy.example"},
-		{"HTTP_PROXY", "http://env-proxy.example"},
-		{"http_proxy", "http://env-proxy.example"},
-		{"ALL_PROXY", "http://env-all.example"},
-		{"all_proxy", "http://env-all.example"},
-		{"NO_PROXY", "*"},
-		{"no_proxy", "*"},
-	}
-	for _, kv := range proxyVars {
-		t.Setenv(kv[0], kv[1])
-	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		t.Fatal(err)
-	}
-	profile := filepath.Join(home, "pi-profile")
-	row := config.ProviderConfig{Type: "acp", ACP: &config.ACPProviderConfig{Env: map[string]string{
-		"PI_CODING_AGENT_DIR": "~/pi-profile",
-		"Z_LAST":              "kept",
-	}}}
-
-	inherited, err := piAuthEnv(row)
-	if err != nil {
-		t.Fatal(err)
-	}
-	requireEnv(t, inherited, "HTTPS_PROXY", "http://env-proxy.example")
-	requireEnv(t, inherited, "ALL_PROXY", "http://env-all.example")
-	requireEnv(t, inherited, "NO_PROXY", "*")
-	requireEnv(t, inherited, "PI_CODING_AGENT_DIR", profile)
-	requireEnv(t, inherited, "Z_LAST", "kept")
-	if len(inherited) < 2 {
-		t.Fatal("short env")
-	}
-	tail := inherited[len(inherited)-2:]
-	if tail[0] != "PI_CODING_AGENT_DIR="+profile || tail[1] != "Z_LAST=kept" {
-		t.Fatalf("overlay order = %#v", tail)
-	}
-
-	row.Proxy = "none"
-	direct, err := piAuthEnv(row)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, kv := range proxyVars {
-		requireEnvAbsent(t, direct, kv[0])
-	}
-	requireEnv(t, direct, "PI_CODING_AGENT_DIR", profile)
-
-	const proxyURL = "http://row-proxy.example:8080"
-	row.Proxy = proxyURL
-	routed, err := piAuthEnv(row)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, name := range []string{"HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"} {
-		requireEnv(t, routed, name, proxyURL)
-	}
-	for _, name := range []string{"NO_PROXY", "no_proxy"} {
-		requireEnv(t, routed, name, "localhost,127.0.0.1,::1")
-	}
-	requireEnvAbsent(t, routed, "ALL_PROXY")
-	requireEnvAbsent(t, routed, "all_proxy")
-	requireEnv(t, routed, "PI_CODING_AGENT_DIR", profile)
-
-	row.ACP.Env["HTTPS_PROXY"] = "http://from-profile.example"
-	overlaid, err := piAuthEnv(row)
-	if err != nil {
-		t.Fatal(err)
-	}
-	requireEnv(t, overlaid, "HTTPS_PROXY", "http://from-profile.example")
-	requireEnv(t, overlaid, "https_proxy", proxyURL)
-}
-
-func TestReadPiUltraBearerUsesTheGivenEnv(t *testing.T) {
+func TestPiUsageRunsInTheAgentEnvironment(t *testing.T) {
+	t.Setenv("HTTPS_PROXY", "http://proxy.invalid")
 	dir := t.TempDir()
-	var name, body string
-	if runtime.GOOS == "windows" {
-		name = "pi.cmd"
-		body = "@echo off\r\nif not \"%PI_CODING_AGENT_DIR%\"==\"profile-dir\" exit /b 1\r\necho ya29.ready-bearer\r\n"
-	} else {
-		name = "pi"
-		body = "#!/bin/sh\nif [ \"$PI_CODING_AGENT_DIR\" = profile-dir ]; then printf '%s\\n' 'ya29.ready-bearer'; exit 0; fi\nexit 1\n"
-	}
-	path := filepath.Join(dir, name)
-	if err := os.WriteFile(path, []byte(body), 0o755); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "profile"), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	token, err := readPiUltraBearer(context.Background(), path, []string{"PI_CODING_AGENT_DIR=profile-dir"})
-	if err != nil || token != "ya29.ready-bearer" {
-		t.Fatalf("token=%q err=%v", token, err)
+	name, body := "pi", `#!/bin/sh
+[ "$*" = "auth print-bearer-token --provider google-ai-ultra" ] || exit 1
+[ -f "$PI_CODING_AGENT_DIR" ] && [ -z "$HTTPS_PROXY" ] || exit 1
+echo fixture
+`
+	if runtime.GOOS == "windows" {
+		name, body = "pi.cmd", `@echo off
+if not "%*"=="auth print-bearer-token --provider google-ai-ultra" exit /b 1
+if not exist "%PI_CODING_AGENT_DIR%" exit /b 1
+if defined HTTPS_PROXY exit /b 1
+echo fixture
+`
+	}
+	if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer fixture" {
+			t.Error("missing fixture login")
+		}
+		_, _ = w.Write([]byte(`{"remainingPercentage":37.5}`))
+	}))
+	defer srv.Close()
+	defer SetPiUltraUsageTestHooks(nil, srv.URL)()
+	u, err := GoogleAIUltraUsageForProvider(t.Context(), config.ProviderConfig{
+		Type: "acp", Proxy: "none", ACP: &config.ACPProviderConfig{
+			Command: "./pi-acp", CWD: dir,
+			Env: map[string]string{piACPPiCommandEnv: "", "PI_CODING_AGENT_DIR": "profile"},
+		},
+	})
+	if err != nil || u.RemainingPercent != 37.5 {
+		t.Fatalf("usage = %+v, error = %v", u, err)
 	}
 }
 
@@ -405,7 +414,7 @@ func TestReadPiUltraBearerStopsWhenStdoutStaysOpen(t *testing.T) {
 	pidFile := path + ".pid"
 	t.Cleanup(func() { killPidFile(pidFile) })
 	start := time.Now()
-	_, err := readPiUltraBearer(context.Background(), path, nil)
+	_, err := readPiUltraBearer(context.Background(), path, acpSpec{})
 	elapsed := time.Since(start)
 	killPidFile(pidFile)
 	if elapsed >= 12*time.Second {
@@ -414,31 +423,6 @@ func TestReadPiUltraBearerStopsWhenStdoutStaysOpen(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), ProviderUsageUnavailable) || !strings.Contains(err.Error(), "pi auth timed out") {
 		t.Fatalf("stdout hold: %v after %s", err, elapsed)
 	}
-}
-
-func requireEnv(t *testing.T, env []string, key, want string) {
-	t.Helper()
-	got, ok := envValue(env, key)
-	if !ok || got != want {
-		t.Fatalf("%s = %q, want %q", key, got, want)
-	}
-}
-
-func requireEnvAbsent(t *testing.T, env []string, key string) {
-	t.Helper()
-	if _, ok := envValue(env, key); ok {
-		t.Fatalf("%s is still set", key)
-	}
-}
-
-func envValue(env []string, key string) (string, bool) {
-	prefix := key + "="
-	for _, kv := range env {
-		if strings.HasPrefix(kv, prefix) {
-			return strings.TrimPrefix(kv, prefix), true
-		}
-	}
-	return "", false
 }
 
 func killPidFile(path string) {

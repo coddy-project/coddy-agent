@@ -57,6 +57,18 @@ func TestProviderUsagePiACPShowsTheMonthlyWindow(t *testing.T) {
 	if u.Windows[0].ResetsAt != "2027-01-01T08:00:00Z" || u.Windows[0].ResetInSec != wantReset {
 		t.Fatalf("reset = %+v want %d", u.Windows[0], wantReset)
 	}
+	if len(m.CachedProviderUsage()["pi"].Windows) != 1 {
+		t.Fatal("missing Pi month in the cached snapshot")
+	}
+	next := usageConfigClone(m.Cfg())
+	row := next.FindProvider("pi")
+	profile := *row.ACP
+	profile.CWD = t.TempDir()
+	row.ACP = &profile
+	m.storeConfig(next)
+	if _, ok := m.CachedProviderUsage()["pi"]; ok {
+		t.Fatal("cached snapshot still shows the previous Pi profile")
+	}
 }
 
 func TestProviderUsageOtherACPIsNotRead(t *testing.T) {
@@ -172,7 +184,7 @@ func TestProviderUsagePiUnauthorizedDatesTheReplacement(t *testing.T) {
 	clock := newFakeUsageClock()
 	m.SetProviderUsageClock(clock.Now, clock.After)
 	first, err := m.ProviderUsage(context.Background(), "pi", false)
-	if err != nil || first.Error != "" || first.FetchedAt == "" || len(first.Windows) != 1 {
+	if err != nil || first.Error != "" || first.FetchedAt == "" || len(first.Windows) != 1 || first.Windows[0].UsedPercent != 60 || first.Windows[0].Exhausted {
 		t.Fatalf("first err=%v update=%+v", err, first)
 	}
 	clock.advance(providerUsageFloor)

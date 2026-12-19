@@ -194,9 +194,11 @@ func (m *Manager) notifyUsageObservers(sessionID string, u acp.ProviderUsageUpda
 	}
 }
 
-// providerUsageSource includes only gateways that report account limits.
+// providerUsageSource reports whether this row has an account usage reader.
 func providerUsageSource(prov *config.ProviderConfig) bool {
 	switch strings.ToLower(strings.TrimSpace(prov.Type)) {
+	case "acp":
+		return llm.PiACPUsageSource(*prov)
 	case "opencode":
 		return llm.OpenCodeGoUsageSupported(prov.APIBase)
 	case "neuraldeep", "codex", "devin", "kimi", "openai":
@@ -206,11 +208,11 @@ func providerUsageSource(prov *config.ProviderConfig) bool {
 	}
 }
 
-// A usage read can refresh these credentials itself. Check the credential
-// it actually used before publishing its result or exporting a cached copy.
+// These sources can refresh credentials or switch profiles. Check the
+// account before publishing a result or exporting a cached copy.
 func usageBindsCredential(providerType string) bool {
 	switch strings.ToLower(strings.TrimSpace(providerType)) {
-	case "kimi", "opencode":
+	case "kimi", "opencode", "acp":
 		return true
 	}
 	return false
@@ -220,13 +222,8 @@ func usageBindsCredential(providerType string) bool {
 // source and its panel is on (providers[].usage_limits_panel). A pi-acp
 // command is a source even though its type is acp; other ACP commands are not.
 func ProviderUsageEnabled(prov *config.ProviderConfig) bool {
-	if prov == nil || !prov.EffectiveUsageLimitsPanel() {
-		return false
-	}
-	if providerUsageSource(prov) {
-		return !strings.EqualFold(strings.TrimSpace(prov.Type), "kimi") || strings.TrimSpace(prov.Mode) != "platform"
-	}
-	return llm.PiACPUsageSource(*prov)
+	return prov != nil && prov.EffectiveUsageLimitsPanel() && providerUsageSource(prov) &&
+		(!strings.EqualFold(strings.TrimSpace(prov.Type), "kimi") || strings.TrimSpace(prov.Mode) != "platform")
 }
 
 func usageAuthPath(cfg *config.Config, prov *config.ProviderConfig) string {
@@ -296,7 +293,7 @@ func (m *Manager) providerUsageRead(ctx context.Context, providerName string, re
 			Provider:      prov.Name,
 			ProviderType:  prov.Type,
 			Unsupported:   true,
-			Disabled:      providerUsageSource(prov) || llm.PiACPUsageSource(*prov),
+			Disabled:      providerUsageSource(prov),
 		}, nil
 	}
 	authPath := usageAuthPath(cfg, prov)
@@ -872,7 +869,7 @@ func (m *Manager) publishProviderUsageOnReady(sessionID string, st *State) {
 	e := m.usageEntryLocked(prov.Name, fingerprint)
 	now := m.usageNow()
 	// Pi's login and an OpenCode access token rotate outside the fingerprint.
-	retryable := strings.EqualFold(prov.Type, "opencode") || llm.PiACPUsageSource(*prov)
+	retryable := strings.EqualFold(prov.Type, "opencode") || strings.EqualFold(prov.Type, "acp")
 	var deliverNow *acp.ProviderUsageUpdate
 	switch {
 	case e.inflight != nil:

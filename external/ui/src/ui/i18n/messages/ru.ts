@@ -2495,6 +2495,8 @@ export const messagesRu: Record<string, string> = {
   "usage.resuming": "Продолжим автоматически после сброса лимита",
   "usage.keyRejected":
     "Ключ {provider} отклонён: войдите заново (Настройки или coddy providers login {provider})",
+  "usage.acpKeyRejected":
+    "Для входа в {provider} выполните /login google-ai-ultra в Pi",
   "usage.unlimitedModel": "Эта модель идёт мимо окон сессии и недели",
   "usage.rateLimited": "Лимит запросов, повтор через {retry}",
   "usage.keyBlocked": "Ключ заблокирован на хабе",

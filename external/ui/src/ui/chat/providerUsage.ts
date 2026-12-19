@@ -448,7 +448,6 @@ export function usagePlanLabel(plan: string | undefined): string {
  */
 export function usageWindowLabelKey(
   w: Pick<UsageWindow, "id"> & Partial<Pick<UsageWindow, "label">>,
-  _providerType?: string,
 ): string {
   switch (w.label || w.id) {
     case "month":
