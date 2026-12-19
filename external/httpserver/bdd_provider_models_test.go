@@ -22,6 +22,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -49,10 +50,12 @@ type providerModelsWorld struct {
 	codexRows     []codexCatalogRow
 	codexVersions []string
 
-	ok      bool
-	models  []string
-	ctx     map[string]int
-	catalog map[string]*models.Limits
+	openCodeCalls atomic.Int32
+	first         llm.ModelEntry
+	ok            bool
+	models        []string
+	ctx           map[string]int
+	catalog       map[string]*models.Limits
 }
 
 // codexCatalogRow is one model of the stand-in Codex catalog: its slug and
@@ -408,9 +411,8 @@ func (w *providerModelsWorld) readModels(res *http.Response) error {
 	var payload struct {
 		OK     bool `json:"ok"`
 		Models []struct {
-			ID            string `json:"id"`
-			ContextWindow int    `json:"context_window"`
-			Catalog       *struct {
+			llm.ModelEntry
+			Catalog *struct {
 				ContextWindow int   `json:"context_window"`
 				MaxTokens     int   `json:"max_tokens"`
 				Multimodal    bool  `json:"multimodal"`
@@ -420,6 +422,9 @@ func (w *providerModelsWorld) readModels(res *http.Response) error {
 	}
 	if err := json.NewDecoder(res.Body).Decode(&payload); err != nil {
 		return err
+	}
+	if len(payload.Models) > 0 {
+		w.first = payload.Models[0].ModelEntry
 	}
 	w.ok = payload.OK
 	w.models = nil
@@ -530,11 +535,67 @@ func (w *providerModelsWorld) modelListReportsWindow(want int, ref string) error
 	return fmt.Errorf("GET /v1/models has no %s row", ref)
 }
 
+func (w *providerModelsWorld) openCodeGateway(t *testing.T) error {
+	stand := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		w.openCodeCalls.Add(1)
+		if r.URL.Path != "/models" || r.Header.Get("Authorization") != "Bearer oc-key" {
+			http.Error(rw, "unexpected listing request", http.StatusBadRequest)
+			return
+		}
+		_, _ = fmt.Fprint(rw, `{"data":[{"id":"vision","modalities":{"input":["text","image/png"],"output":["text"]},
+			"limit":{"context":1000000,"output":384000},
+			"capabilities":{"reasoning":{"supported":true,"effort":["low","high","max"],"default":{"type":"effort","value":"high"}}},
+			"cost":{"text":{"input":{"price":0.15,"cache":{"read":0.003}},"output":{"price":0.6}}}}]}`)
+	}))
+	t.Cleanup(stand.Close)
+	t.Setenv(llm.EnvOpenCodeBaseURL, stand.URL)
+	return w.startGateway(t, "providers: [{name: oc, type: opencode, api_base: https://opencode.ai/inference/v1, api_key: oc-key}]\n", "oc")
+}
+
+func (w *providerModelsWorld) wantOpenCodeMetadata() error {
+	if err := w.wantModels("vision"); err != nil {
+		return err
+	}
+	row := w.first
+	if row.Multimodal == nil || !*row.Multimodal || row.ContextWindow != 1000000 || row.MaxOutputTokens != 384000 || row.MaxTokens != 50000 ||
+		row.ReasoningLevels == nil || strings.Join(*row.ReasoningLevels, ",") != "low,high,max" || row.ReasoningDefault != "high" ||
+		row.Price == nil || row.Price.Input != 0.15 || row.Price.Output != 0.6 || row.Price.Cached == nil || *row.Price.Cached != 0.003 {
+		return fmt.Errorf("incomplete OpenCode listing: %+v", row)
+	}
+	return nil
+}
+
+func (w *providerModelsWorld) wantOpenCodeLevels(providerType, want string) error {
+	before := w.openCodeCalls.Load()
+	res, err := http.Get(w.ts.URL + "/coddy/config/reasoning-levels?model=oc%2Fvision&provider_type=" + providerType)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = res.Body.Close() }()
+	var result struct {
+		OK     bool     `json:"ok"`
+		Levels []string `json:"levels"`
+	}
+	if err := json.NewDecoder(res.Body).Decode(&result); err != nil {
+		return err
+	}
+	if providerType != "opencode" && before != w.openCodeCalls.Load() {
+		return fmt.Errorf("retyped provider still queried OpenCode")
+	}
+	if !result.OK || strings.Join(result.Levels, ",") != want {
+		return fmt.Errorf("reasoning levels: %v", result.Levels)
+	}
+	return nil
+}
+
 func TestProviderModelsFetchFeature(t *testing.T) {
 	suite := godog.TestSuite{
 		Name: "provider_models_fetch",
 		ScenarioInitializer: func(sc *godog.ScenarioContext) {
 			w := &providerModelsWorld{}
+			sc.Step(`^a saved OpenCode gateway advertising a vision model with effort tiers and text rates$`, func() error { return w.openCodeGateway(t) })
+			sc.Step(`^the listing carries the advertised image support, token budgets, reasoning and prices$`, w.wantOpenCodeMetadata)
+			sc.Step(`^fetching reasoning levels with provider type "(opencode|openai)" returns "([^"]*)"$`, w.wantOpenCodeLevels)
 			sc.Step(`^an Anthropic model endpoint serving "([^"]*)"$`, func(csv string) error {
 				return w.anthropicServing(t, csv)
 			})

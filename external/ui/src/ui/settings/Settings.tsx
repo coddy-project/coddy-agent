@@ -786,6 +786,17 @@ export function Settings(props: {
       setError(translate("settings.error.otherServer"));
       return false;
     }
+    if (Array.isArray(doc.models)) {
+      const index = doc.models.findIndex((row) => {
+        const ref = String(row?.model ?? "").trim();
+        const slash = ref.indexOf("/");
+        return slash <= 0 || slash === ref.length - 1;
+      });
+      if (index >= 0) {
+        setError(translate("settings.error.incompleteModel", { n: index + 1 }));
+        return false;
+      }
+    }
     const sent = doc;
     const editsAtSend = edits.current;
     const replacedAtSend = draft.replaced;

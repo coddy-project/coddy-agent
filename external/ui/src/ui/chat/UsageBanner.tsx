@@ -71,7 +71,7 @@ export function UsageBanner(props: {
   } else if (summary.kind === "metered" && summary.warn) {
     const w = usageWarnWindow(u);
     if (!w) return null;
-    const labelKey = usageWindowLabelKey(w, u.providerType);
+    const labelKey = usageWindowLabelKey(w);
     text = t("usage.bannerUsed", {
       percent: String(usagePercent(w.usedPercent)),
       brand,

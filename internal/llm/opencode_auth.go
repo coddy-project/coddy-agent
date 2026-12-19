@@ -239,6 +239,7 @@ func ApplyOpenCodeLoginToConfig(ctx context.Context, cfg *config.Config, name, a
 		}
 		entry := map[string]any{"model": ref}
 		addLoginModelModalities(entry, m)
+		m.AddOpenCodeDefaults(entry)
 		if cached != nil {
 			entry["decisions"] = cached
 		}

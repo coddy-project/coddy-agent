@@ -366,7 +366,7 @@ export function buildOnboardingConfig(input: {
         listed.context_window === listed.catalog.context_window)
         ? listed.catalog
         : undefined;
-    modelRow.max_tokens = catalog?.max_tokens ?? 8192;
+    modelRow.max_tokens = listed?.max_tokens ?? catalog?.max_tokens ?? 8192;
     const contextWindow =
       listed?.context_window ||
       listed?.catalog?.context_window ||
@@ -382,10 +382,11 @@ export function buildOnboardingConfig(input: {
         mode: listed.kimi_source.mode,
         region: listed.kimi_source.region,
       };
-    if (listed?.kimi_reasoning_levels)
-      modelRow.reasoning_levels = listed.kimi_reasoning_levels;
-    if (listed?.kimi_default_reasoning)
-      modelRow.reasoning_default = listed.kimi_default_reasoning;
+    const levels = listed?.reasoning_levels ?? listed?.kimi_reasoning_levels;
+    const defaultLevel =
+      listed?.reasoning_default ?? listed?.kimi_default_reasoning;
+    if (levels !== undefined) modelRow.reasoning_levels = levels;
+    if (defaultLevel) modelRow.reasoning_default = defaultLevel;
     if (["openai", "codex", "devin"].includes(preset.id))
       modelRow.reasoning_default ??= "medium";
     else modelRow.temperature = 0.2;

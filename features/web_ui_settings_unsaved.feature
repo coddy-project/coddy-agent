@@ -14,6 +14,9 @@ Feature: Settings say when a change is not saved yet
   Scenario: An edit put back is no edit
     Then an edit put back as it was leaves Save as it was
 
+  Scenario: Leaving an untouched model form does not add a blank model
+    Then only the models picked from the provider list are added after leaving an untouched model form
+
   Scenario: Closing over unsaved edits asks first
     Then closing the drawer over unsaved edits asks to save them or keep editing
     And Escape over unsaved edits asks first
