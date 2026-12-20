@@ -585,6 +585,8 @@ export const messagesRu: Record<string, string> = {
   "settings.error.schemaLoadFailed": "схема",
   "settings.error.configLoadFailed": "конфиг",
   "settings.error.validationFailed": "ошибка валидации",
+  "settings.error.incompleteModel":
+    'В разделе "Логические модели" выберите провайдера и укажите идентификатор модели в строке № {n}.',
   "settings.error.saveFailed": "не удалось сохранить ({status})",
   "settings.error.requestFailed": "ошибка запроса",
   "settings.error.failedToLoad": "Не удалось загрузить: {error}",
@@ -760,6 +762,68 @@ export const messagesRu: Record<string, string> = {
   "settings.section.browser.label": "Браузер",
   "settings.section.browser.desc":
     "Coddy for Browser, ключ и кто им пользуется",
+  "settings.section.computer_use.label": "Управление компьютером",
+  "settings.section.computer_use.desc":
+    "Управление рабочим столом с помощью модели",
+  "settings.schema.computer_use.enable.label":
+    "Включить управление компьютером",
+  "settings.group.computer_use.desktop": "Рабочий стол",
+  "settings.group.computer_use.desktop.desc":
+    "Coddy работает с рабочим столом компьютера, на котором запущен агент.",
+  "settings.schema.computer_use.enable.desc":
+    "Включайте, только если согласны отправлять скриншоты рабочего стола провайдеру модели. По умолчанию модель также может управлять мышью и клавиатурой.",
+  "settings.schema.computer_use.backend.label": "Драйвер",
+  "settings.schema.computer_use.backend.desc":
+    "В режиме auto Coddy сам выберет драйвер. В Linux можно указать xorg или wayland. В Windows и macOS используйте native.",
+  "settings.schema.computer_use.screenshot.label": "Скриншоты",
+  "settings.schema.computer_use.screenshot.desc":
+    "Небольшие скриншоты быстрее передаются, но мелкий текст на них труднее прочитать.",
+  "settings.computerUse.nativeSize": "Исходный размер",
+  "settings.error.screenshotResolution":
+    'Выберите "Исходный размер" или укажите ширину и высоту скриншота через ×. Каждая сторона должна быть от 240 до 4096 пикселей, всего не более 8 847 360 пикселей.',
+  "settings.schema.computer_use.screenshot.resolution.label":
+    "Масштабирование скриншота",
+  "settings.schema.computer_use.screenshot.resolution.desc":
+    'В режиме "Исходный размер" Coddy отправляет модели полноразмерный PNG без потерь. Файл больше, чем JPEG. Выберите размер или введите свой. Coddy впишет снимок в эти границы без обрезки и увеличения, сохранив пропорции. Настройка качества JPEG действует только при заданном размере.',
+  "settings.schema.computer_use.screenshot.jpeg_quality.label": "Качество JPEG",
+  "settings.schema.computer_use.screenshot.jpeg_quality.desc":
+    'Укажите число от 1 до 100 для снимков заданного размера. В режиме "Исходный размер" Coddy отправляет PNG и не учитывает эту настройку.',
+  "settings.schema.computer_use.screenshot.settle_timeout_ms.label":
+    "Ожидание обновления экрана (мс)",
+  "settings.schema.computer_use.screenshot.settle_timeout_ms.desc":
+    "Сколько ждать после ввода, пока изображение перестанет меняться. Максимум 5000 мс. Укажите 0, чтобы сделать снимок сразу.",
+  "settings.schema.computer_use.input.label": "Ввод",
+  "settings.schema.computer_use.input.desc":
+    "Отключите оба переключателя, чтобы модель могла только наблюдать за рабочим столом.",
+  "settings.schema.computer_use.input.allow_mouse.label":
+    "Разрешить управление мышью",
+  "settings.schema.computer_use.input.allow_mouse.desc":
+    "Модель сможет перемещать указатель, нажимать кнопки мыши, перетаскивать объекты и прокручивать страницы.",
+  "settings.schema.computer_use.input.allow_keyboard.label":
+    "Разрешить ввод с клавиатуры",
+  "settings.schema.computer_use.input.allow_keyboard.desc":
+    "Модель сможет вводить текст и использовать сочетания клавиш.",
+  "settings.schema.computer_use.safety.label": "Безопасность",
+  "settings.schema.computer_use.safety.desc":
+    "Ограничьте время на одно действие с рабочим столом.",
+  "settings.schema.computer_use.safety.action_timeout_seconds.label":
+    "Тайм-аут действия (с)",
+  "settings.schema.computer_use.safety.action_timeout_seconds.desc":
+    "Укажите время от 1 до 300 секунд. Когда оно истечёт, Coddy отменит действие.",
+  "settings.schema.computer_use.scripts.label": "Скрипты",
+  "settings.schema.computer_use.scripts.desc":
+    "Задайте число действий с рабочим столом за один вызов run_evals_tool.",
+  "settings.schema.computer_use.scripts.allow_scripts.label":
+    "Разрешить действия в скриптах",
+  "settings.schema.computer_use.scripts.allow_scripts.desc":
+    "Разрешить скриптам вызывать computer.*. Если отключить, модель сможет работать с рабочим столом только через прямые вызовы инструмента.",
+  "settings.schema.computer_use.scripts.max_actions.label": "Максимум действий",
+  "settings.schema.computer_use.scripts.max_actions.desc":
+    "Сколько действий может запросить скрипт. Укажите число от 1 до 10.",
+  "settings.schema.computer_use.scripts.default_actions.label":
+    "Лимит по умолчанию",
+  "settings.schema.computer_use.scripts.default_actions.desc":
+    "Этот лимит действует, если скрипт не указал max_actions. Укажите число от 1 до заданного максимума.",
   "browserSetup.step.install": "Установите расширение",
   "browserSetup.step.key": "Возьмите адрес и ключ",
   "browserSetup.step.paste": "Откройте настройки расширения и вставьте их туда",
@@ -997,6 +1061,10 @@ export const messagesRu: Record<string, string> = {
   "settings.schema.providers.usage_limits_panel.label": "Панель лимитов",
   "settings.schema.providers.usage_limits_panel.desc":
     "Показывать лимиты аккаунта в статистике, во всплывающей панели контекста, внизу консоли и в /usage. Работает с NeuralDeep, Codex, Devin, OpenCode Go и OpenAI-совместимыми провайдерами (GET {api_base}/limits). Если выключить панель, Coddy перестанет запрашивать лимиты этого провайдера.",
+  "settings.schema.providers.enable.label": "Включён",
+  "settings.schema.providers.enable.desc":
+    "Выключите провайдера, чтобы скрыть его модели в чате. Ключи и модели сохранятся. Вместо сохранённой модели Coddy выберет первую доступную. Запросы с явным указанием отключённой модели вернут ошибку. Проверку лимитов можно выключить отдельно.",
+  "settings.providers.offBadge": "Выкл.",
 
   "settings.schema.providers.acp.label": "ACP-агент",
   "settings.schema.providers.acp.desc":
@@ -1211,7 +1279,7 @@ export const messagesRu: Record<string, string> = {
   "settings.schema.tools.background.max_concurrent.label":
     "Максимум одновременно",
   "settings.schema.tools.background.max_concurrent.desc":
-    "Сколько фоновых задач одна сессия может запускать одновременно (по умолчанию 5).",
+    "Сколько фоновых задач может одновременно выполняться в одной сессии (по умолчанию 20).",
   "settings.schema.tools.background.default_timeout_seconds.label":
     "Таймаут по умолчанию (с)",
   "settings.schema.tools.background.default_timeout_seconds.desc":
@@ -1300,10 +1368,10 @@ export const messagesRu: Record<string, string> = {
     'Определения, найденные внутри рабочего пространства, приходят вместе с чекаутом. Значение "ask" загружает их, но отказывает в запуске, пока определение не одобрено для этого рабочего пространства на машине, где запущен coddy (щитом в его строке в разделе "Определения", командой coddy agents trust на машине, где запущен coddy, или POST /coddy/subagents/{name}/trust). Значение "allow" считает их вашими собственными файлами. Значение "deny" никогда их не читает.',
   "settings.schema.subagents.max_concurrent.label": "Максимум одновременно",
   "settings.schema.subagents.max_concurrent.desc":
-    "Сколько запусков субагентов может одновременно выполняться во всём процессе (по умолчанию 4). Лишние запуски отклоняются, а не ставятся в очередь.",
+    "Сколько субагентов могут работать одновременно во всём процессе (по умолчанию 10). При достижении лимита Coddy отклоняет новые запуски без очереди.",
   "settings.schema.subagents.max_depth.label": "Максимальная глубина",
   "settings.schema.subagents.max_depth.desc":
-    "Насколько глубоко может вкладываться порождение субагентов. Значение 1 позволяет сессии запускать субагентов, которые сами не могут порождать дальше (по умолчанию), 0 запрещает порождение везде.",
+    "Число уровней субагентов под корневой сессией (по умолчанию 3). При значении 1 запускать субагентов может только корневая сессия, при 0 запуск запрещён.",
   "settings.schema.subagents.default_timeout_seconds.label":
     "Таймаут по умолчанию (с)",
   "settings.schema.subagents.default_timeout_seconds.desc":
@@ -2500,6 +2568,8 @@ export const messagesRu: Record<string, string> = {
   "usage.resuming": "Продолжим автоматически после сброса лимита",
   "usage.keyRejected":
     "Ключ {provider} отклонён: войдите заново (Настройки или coddy providers login {provider})",
+  "usage.acpKeyRejected":
+    "Для входа в {provider} выполните /login google-ai-ultra в Pi",
   "usage.unlimitedModel": "Эта модель идёт мимо окон сессии и недели",
   "usage.rateLimited": "Лимит запросов, повтор через {retry}",
   "usage.keyBlocked": "Ключ заблокирован на хабе",
@@ -3628,6 +3698,8 @@ export const messagesRu: Record<string, string> = {
   "markdown.math.label": "Формула",
   "markdown.math.copySource": "Скопировать исходник формулы",
   "markdown.math.inlineTitle": "{source} (нажмите, чтобы скопировать)",
+  "markdown.table.expand": "Развернуть таблицу",
+  "markdown.table.collapse": "Свернуть таблицу",
   "goal.title": "Цель",
   "goal.close": "Закрыть цель",
   "goal.chipLabel": "Цель: {status}",

@@ -15,7 +15,10 @@ import { schemaFieldDesc } from "./schemaI18n";
 import { useT } from "../i18n/I18nProvider";
 import { translate } from "../i18n/i18n";
 
-type View = { mode: "list" } | { mode: "edit"; index: number };
+type View =
+  | { mode: "list" }
+  | { mode: "edit"; index: number }
+  | { mode: "new"; seed: unknown };
 
 function rowLabel(
   row: unknown,
@@ -87,7 +90,7 @@ export function SettingsArraySection(props: {
   const { t } = useT();
   const catalog = useProviderCatalog();
   const itemSchema = schema.items;
-  const arr = Array.isArray(value) ? value : [];
+  const rows = Array.isArray(value) ? value : [];
   const labelOf = (row: unknown): string => {
     if (
       !labelField ||
@@ -105,13 +108,20 @@ export function SettingsArraySection(props: {
     return String((row as Record<string, unknown>).name ?? "");
   };
   const findByLabel = (label: string) =>
-    label ? arr.findIndex((row) => labelOf(row) === label) : -1;
+    label ? rows.findIndex((row) => labelOf(row) === label) : -1;
 
   const routeItem = (props.routeItem ?? "").trim();
-  const [view, setView] = useState<View>(() => {
+  const [selection, setView] = useState<View>(() => {
     const i = findByLabel(routeItem);
     return i >= 0 ? { mode: "edit", index: i } : { mode: "list" };
   });
+  // Keep the new model in the editor until the first field change. Back,
+  // Escape and tab switches can then leave without editing the document.
+  const arr = selection.mode === "new" ? [...rows, selection.seed] : rows;
+  const view =
+    selection.mode === "new"
+      ? { mode: "edit" as const, index: rows.length }
+      : selection;
   // A newer copy of the config replaced the list under an open form: the row
   // the address names is found again by its name, before any effect reads the
   // index, which in the new list may belong to another row.
@@ -280,6 +290,7 @@ export function SettingsArraySection(props: {
             }
             const next = [...arr];
             next[index] = nv;
+            if (selection.mode === "new") setView({ mode: "edit", index });
             onChange(next);
           }}
         />
@@ -298,6 +309,10 @@ export function SettingsArraySection(props: {
     ? ordered(catalog.preset, (item) => item.value.id, catalog.list)
     : [];
   const append = (seed: unknown) => {
+    if (i18nDomain === "models") {
+      setView({ mode: "new", seed });
+      return;
+    }
     if (providers) resetProviderVisibility(providerName(seed));
     onChange([...arr, seed]);
     setView({ mode: "edit", index: arr.length });
@@ -319,6 +334,13 @@ export function SettingsArraySection(props: {
                 onClick={() => setView({ mode: "edit", index: i })}
               >
                 {rowLabel(row, labelField, i)}
+                {i18nDomain === "providers" &&
+                row !== null &&
+                typeof row === "object" &&
+                "enable" in row &&
+                row.enable === false
+                  ? ` (${t("settings.providers.offBadge")})`
+                  : ""}
               </button>
               <button
                 type="button"

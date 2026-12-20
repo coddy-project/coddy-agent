@@ -57,5 +57,3 @@ VS Code Copilot подключает любой OpenAI-совместимый э
    ```
 
    Сообщение "Response contained no choices." в Copilot значит, что сервер не завершил choice. Проверьте, что `coddy serve` той версии, которая передаёт в потоке `finish_reason` (`coddy -v`, 1.1.5 или новее), и что ничто между ними не переписывает поток.
-
-<!-- docsgen:source sha256=ca07bd6399ce6554 -->

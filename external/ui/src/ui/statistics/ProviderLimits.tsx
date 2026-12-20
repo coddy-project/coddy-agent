@@ -214,10 +214,7 @@ export function ProviderLimits({
                         </p>
                       )}
                       {(usage.windows ?? []).map((window) => {
-                        const labelKey = usageWindowLabelKey(
-                          window,
-                          usage.providerType,
-                        );
+                        const labelKey = usageWindowLabelKey(window);
                         const label = labelKey
                           ? t(labelKey)
                           : window.label || window.id;

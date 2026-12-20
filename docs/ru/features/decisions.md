@@ -110,27 +110,3 @@ NEURALDEEP_API_KEY=... go test ./internal/agent -run TestLiveDecisionsE2E -count
 ![Вкладка Command safety (decisions) в настройках](../../assets/decisions/decisions-settings-dark-1280.png)
 
 *В настройках безопасности команд выбран локальный классификатор.*
-
-<!-- docsgen:source sha256=e5778d28b3272c0c -->
-
-<!-- docsgen:source sha256=068047f84f00795b -->
-
-<!-- docsgen:source sha256=aa29bf95149ca43c -->
-
-<!-- docsgen:source sha256=5cb0682bc5eec6af -->
-
-<!-- docsgen:source sha256=d572614f17fd96bb -->
-
-<!-- docsgen:source sha256=2cb19a8d05391ac1 -->
-
-<!-- docsgen:source sha256=45685c9faf0361c6 -->
-
-<!-- docsgen:source sha256=a61f1c177ac69682 -->
-
-<!-- docsgen:source sha256=9fe4b767607239d7 -->
-
-<!-- docsgen:source sha256=59f299b1efca5b43 -->
-
-<!-- docsgen:source sha256=be38f269858e71cd -->
-
-<!-- docsgen:source sha256=87663a569bd3ca26 -->

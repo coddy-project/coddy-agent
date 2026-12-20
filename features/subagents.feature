@@ -56,8 +56,18 @@ Feature: The agent delegates bounded work to subagents
     Then the parent's client received the spawn_agent tool call
     And the parent's client received no message chunk containing "REPORT: quiet"
 
+  Scenario: The default depth allows three generations of subagents
+    Given the user scope holds a subagent definition "lead"
+    And the user scope holds a subagent definition "reviewer"
+    And the user scope holds a subagent definition "checker"
+    And a parent agent session in that workspace
+    When the parent delegates to "lead" which delegates to "reviewer" which delegates to "checker"
+    Then a child session ran as subagent "checker"
+    And the "checker" child was not offered the spawn_agent tool
+
   Scenario: A child at the depth limit is not offered spawn_agent
     Given a workspace with a subagent definition "reviewer" under .coddy/agents
+    And the subagent depth limit is 1
     And a parent agent session in that workspace
     And the workspace definition "reviewer" is approved for that workspace
     When the parent model spawns "reviewer" in the foreground and the child answers "REPORT: leaf"

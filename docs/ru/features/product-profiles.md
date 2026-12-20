@@ -48,13 +48,3 @@ coddy product run studio desktop
 ## Перенос настроек
 
 Остановите продукт и выполните `coddy product export studio > prefs.json` и `coddy product import studio prefs.json`. Переносятся только поля `extension_values` из списка `portable`. Пустой список разрешает логические значения. Непустой разрешает только перечисленные общедоступные строки. Не указывайте в нём секреты. В экспорт не попадают учётные данные провайдеров, произвольный текст, хуки и разрешения на выполнение. Если файл относится к другому продукту или содержит незаявленное поле, импорт остановится до записи.
-
-<!-- docsgen:source sha256=d87c707273d2e386 -->
-
-<!-- docsgen:source sha256=4fe72ce82af132eb -->
-
-<!-- docsgen:source sha256=ec935ff86100ef80 -->
-
-<!-- docsgen:source sha256=94301f60addfcd03 -->
-
-<!-- docsgen:source sha256=91015b0ef2f033e5 -->

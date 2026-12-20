@@ -18,7 +18,7 @@ import (
 
 // Defaults used when the configuration leaves a knob unset.
 const (
-	defaultMaxConcurrent      = 5
+	defaultMaxConcurrent      = 20
 	defaultTimeoutSeconds     = 900
 	defaultMaxTimeoutSeconds  = 3600
 	defaultOutputBufferBytes  = 256 * 1024

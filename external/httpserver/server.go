@@ -945,8 +945,8 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 		writeOpenAIValidationError(w, "model is required", "model")
 		return
 	}
-	if !httpModelListed(s.activeCfg(), model) {
-		writeUnknownModelError(w)
+	if cfg := s.activeCfg(); !httpModelListed(cfg, model) {
+		writeModelNotListedError(w, cfg, model)
 		return
 	}
 	parsedOpts, paramErr := validateChatParameters(raw, s.httpModelIsCoddyProfile(model))
@@ -1080,11 +1080,7 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 
 	if s.httpModelIsCoddyProfile(model) {
 		if err := applyProfileSettings(ctx, s.mgr, st, sessionID, model, req.Metadata); err != nil {
-			if errors.Is(err, ErrInvalidMetadataModel) || errors.Is(err, ErrUnknownMetadataModel) {
-				http.Error(w, errorJSON(err.Error()), http.StatusBadRequest)
-				return
-			}
-			writeOpenAIValidationError(w, "invalid metadata", "metadata")
+			writeProfileSettingsError(w, err)
 			return
 		}
 		if runPlanRefusedInAskMode(model, req.Metadata) {
@@ -1709,8 +1705,8 @@ func (s *Server) handleResponsesCreate(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, `{"error":{"message":"unknown or missing model"}}`, http.StatusBadRequest)
 		return
 	}
-	if !httpModelListed(s.activeCfg(), model) {
-		writeUnknownModelError(w)
+	if cfg := s.activeCfg(); !httpModelListed(cfg, model) {
+		writeModelNotListedError(w, cfg, model)
 		return
 	}
 	if err := coerceMetadataJSON(body.Metadata); err != nil {
@@ -1785,11 +1781,7 @@ func (s *Server) handleResponsesCreate(w http.ResponseWriter, r *http.Request) {
 
 	if s.httpModelIsCoddyProfile(model) {
 		if err := applyProfileSettings(ctx, s.mgr, st, sid, model, body.Metadata); err != nil {
-			if errors.Is(err, ErrInvalidMetadataModel) || errors.Is(err, ErrUnknownMetadataModel) {
-				http.Error(w, errorJSON(err.Error()), http.StatusBadRequest)
-				return
-			}
-			writeOpenAIValidationError(w, "invalid metadata", "metadata")
+			writeProfileSettingsError(w, err)
 			return
 		}
 		if runPlanRefusedInAskMode(model, body.Metadata) {

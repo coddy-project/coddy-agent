@@ -22,9 +22,30 @@ package browser
 
 import (
 	"log/slog"
+	"net/url"
+	"regexp"
 
 	"github.com/EvilFreelancer/coddy-agent/internal/session"
 )
+
+var safariOrigin = regexp.MustCompile(`^safari-web-extension://[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$`)
+
+// ExtensionOrigin is shared by the browser endpoint and the desktop guard.
+// A website must never gain access to the socket, even on localhost.
+func ExtensionOrigin(origin string) bool {
+	u, err := url.Parse(origin)
+	if err != nil || u.Host == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" {
+		return false
+	}
+	switch u.Scheme {
+	case "chrome-extension", "moz-extension":
+		return true
+	case "safari-web-extension":
+		return safariOrigin.MatchString(origin)
+	default:
+		return false
+	}
+}
 
 // The routes the endpoint takes on the HTTP server. They are reached with the
 // extension key, never with the HTTP API's credentials, so the server's own

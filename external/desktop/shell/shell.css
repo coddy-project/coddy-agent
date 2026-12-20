@@ -11,11 +11,9 @@
  * mix-text() does. All nine themes therefore reach the strip, and the values
  * below are only what it draws with before the first chat has loaded.
  *
- * The tabs are the Files window's tabs of the web UI itself (.files-tab in
- * styles/screens/_files.scss): 33px tall, rounded at the top, the one in front
- * on a lighter ground inside a hairline, a close on every tab. Ahead of the
- * name each tab carries the state dot of the History list, so a window of five
- * chats says which of them is working, which is done and which failed.
+ * Tabs are 33px tall, with a stronger contour and a lighter ground on the
+ * active tab. Each tab carries its own close button and the state dot from
+ * the History list.
  */
 
 :root {
@@ -119,7 +117,7 @@ body {
   align-items: stretch;
   align-self: stretch;
   gap: 2px;
-  flex: 0 1 auto;
+  flex: 0 1 max-content;
   min-width: 0;
   overflow-x: auto;
   scrollbar-width: none;
@@ -144,16 +142,16 @@ body {
   display: flex;
   align-items: center;
   gap: 7px;
-  /* WebKit sizes the strip by max-width. A larger cap leaves a gap before +. */
-  --tab-width: 220px;
-  flex: 0 1 var(--tab-width);
-  min-width: 108px;
-  max-width: var(--tab-width);
+  /* A preferred width, not just a flex basis, also gives the scrollport its
+     intrinsic width. Labels don't get to decide how much room each tab gets. */
+  flex: 0 1 auto;
+  width: 224px;
+  min-width: 80px;
   height: 33px;
   align-self: flex-end;
   padding: 0 5px 0 10px;
-  border: 1px solid color-mix(in srgb, var(--text) 14%, transparent);
-  border-bottom: 0;
+  border: 1px solid color-mix(in srgb, var(--text) 9%, transparent);
+  border-bottom-color: transparent;
   border-radius: 9px 9px 0 0;
   background: transparent;
   color: color-mix(in srgb, var(--text) 62%, transparent);
@@ -170,6 +168,7 @@ body {
 .tab[aria-selected="true"] {
   background: color-mix(in srgb, var(--text) 7%, transparent);
   border-color: color-mix(in srgb, var(--text) 22%, transparent);
+  border-bottom-color: transparent;
   color: var(--text);
 }
 
@@ -430,6 +429,59 @@ body {
   color: #ffffff;
 }
 
+/* Keep the active tab and the plus usable when the title bar has to fit both
+   the AppKit inset or window buttons and the scroll arrows. */
+@media (max-width: 480px) {
+  .tabs {
+    padding-right: 6px;
+    padding-left: var(--strip-start, 6px);
+  }
+
+  .menu-btn,
+  .page-actions .bar-btn,
+  .new {
+    width: 28px;
+  }
+
+  .menu-btn svg,
+  .page-actions .bar-btn svg {
+    width: 18px;
+    height: 18px;
+  }
+
+  .page-actions,
+  .new {
+    margin-inline: 0 2px;
+  }
+
+  .tab {
+    min-width: 72px;
+    gap: 5px;
+    padding-inline: 7px 5px;
+  }
+
+  .drag {
+    min-width: 12px;
+  }
+
+  .scroll-btns,
+  .window-btns {
+    margin-left: 4px;
+  }
+
+  .scroll-btns .win {
+    width: 26px;
+  }
+
+  .window-btns {
+    margin-right: -6px;
+  }
+
+  .window-btns .win {
+    width: 30px;
+  }
+}
+
 /* --- the desktop menu --------------------------------------------------- */
 
 /* The menu hangs under its button, which stands first on the bar. */
@@ -568,5 +620,11 @@ body {
 
 :root[data-frame="system"][data-framed="false"] {
   /* The inset names the menu SVG, 7px inside its 34px button. */
-  --strip-start: max(0px, calc(var(--window-left-inset, 0px) - 7px));
+  --strip-start: max(0px, calc(var(--window-left-inset, 0px) - var(--menu-icon-inset, 7px)));
+}
+
+@media (max-width: 480px) {
+  :root[data-frame="system"][data-framed="false"] {
+    --menu-icon-inset: 5px;
+  }
 }

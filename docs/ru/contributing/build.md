@@ -19,7 +19,7 @@
 **HTTP-шлюз**, **встроенный SPA**, **планировщик**, **память**, **шлюз мессенджеров** (**`gateway`**, см. [`docs/surfaces/gateway.md`](../surfaces/gateway.md)) и **интерактивная консоль** (**`cli`**, **`coddy`** без аргументов в терминале, см. [`docs/surfaces/console.md`](../surfaces/console.md)) управляются тегами сборки Go. Один бинарник, который соответствует **Docker**-образу по умолчанию и включает все необязательные возможности, собирается так.
 
 ```bash
-make build TAGS="http ui scheduler memory cli gateway swarm metrics browser desktop"
+make build TAGS="http ui scheduler memory cli gateway swarm metrics browser desktop computeruse"
 ```
 
 Результат - **`build/coddy`**.
@@ -36,20 +36,20 @@ go build -tags=http,ui,scheduler,memory,cli,gateway,swarm,metrics,browser \
   ./cmd/coddy/
 ```
 
-[**Dockerfile**](../../../Dockerfile) следует той же схеме, передаёт теги через запятую в **`BUILD_TAGS`** (по умолчанию **`http,scheduler,ui,memory,gateway,cli,swarm,metrics`**) и, кроме флага версии **`X`**, убирает отладочные символы через **`-ldflags "-s -w ..."`**.
+[**Dockerfile**](../../../Dockerfile) следует той же схеме, передаёт теги через запятую в **`BUILD_TAGS`** (по умолчанию **`http,scheduler,ui,memory,gateway,cli,swarm,metrics,browser,desktop,computeruse`**) и, кроме флага версии **`X`**, убирает отладочные символы через **`-ldflags "-s -w ..."`**.
 
 ## Установка в PATH
 
 **`make install`** копирует **`build/coddy`** в каталог из вашего **`PATH`**:
 
-- если **`build/coddy`** уже есть (например, после **`make build TAGS="http ui scheduler memory cli gateway swarm metrics browser desktop"`**), он устанавливается как есть, без пересборки;
-- если бинарника нет, **`make install`** сначала запускает **`make build TAGS="http ui scheduler memory cli gateway swarm metrics browser desktop"`**.
+- если **`build/coddy`** уже есть (например, после **`make build TAGS="http ui scheduler memory cli gateway swarm metrics browser desktop computeruse"`**), он устанавливается как есть, без пересборки;
+- если бинарника нет, **`make install`** сначала запускает **`make build TAGS="http ui scheduler memory cli gateway swarm metrics browser desktop computeruse"`**.
 
 - **root** - **`/usr/local/bin/coddy`**, man-страница в **`/usr/local/share/man/man1`**;
 - **не root** - **`~/.local/bin/coddy`** (убедитесь, что этот каталог есть в **`PATH`**), man-страница в **`~/.local/share/man/man1`**.
 
 ```bash
-make build TAGS="http ui scheduler memory cli gateway swarm metrics browser desktop"
+make build TAGS="http ui scheduler memory cli gateway swarm metrics browser desktop computeruse"
 make install
 ```
 
@@ -67,7 +67,7 @@ make rpm
 | Переменная | По умолчанию | Назначение |
 |----------|---------|------|
 | **`PKG_ARCHS`** | **`GOARCH`** хоста | архитектуры для упаковки, например **`"amd64 arm64"`** |
-| **`PKG_TAGS`** | **`http ui scheduler memory cli gateway swarm metrics browser desktop`** | теги сборки упакованного бинарника |
+| **`PKG_TAGS`** | **`http ui scheduler memory cli gateway swarm metrics browser desktop computeruse`** | теги сборки упакованного бинарника |
 | **`DIST_DIR`** | **`dist`** | куда кладутся пакеты |
 
 ```bash
@@ -217,7 +217,7 @@ make build TAGS="http ui desktop"
 ## Android (Termux)
 
 ```bash
-make android TAGS="http ui scheduler memory cli gateway swarm metrics browser desktop"   # build/coddy-android-arm64, -amd64
+make android TAGS="http ui scheduler memory cli gateway swarm metrics browser desktop computeruse"   # build/coddy-android-arm64, -amd64
 make check-android                                              # go vet with GOOS=android, test files included
 ```
 
@@ -285,7 +285,7 @@ go build \
 В **`Makefile`** список **`TAGS`** разделяется **пробелами**.
 
 ```bash
-make build TAGS="http ui scheduler memory cli gateway swarm metrics browser desktop"
+make build TAGS="http ui scheduler memory cli gateway swarm metrics browser desktop computeruse"
 ```
 
 **`go build`** ожидает список **через запятую** (без пробелов).
@@ -309,9 +309,10 @@ go build -tags=http,ui,scheduler,memory,cli,gateway,swarm,metrics,browser ...
 | **`gateway`** | Все адаптеры мессенджеров (надмножество **`gateway.telegram`**; включает будущие адаптеры Discord и Slack) | [`docs/surfaces/gateway.md`](../surfaces/gateway.md) |
 | **`swarm`** | Релей без состояния, который объединяет узлы и запускается **`coddy serve`** при **`swarm.enable`** | [`docs/operate/swarm.md`](../operate/swarm.md) · [`external/swarm/`](../../../external/swarm) |
 | **`metrics`** | Экспортёр Prometheus, который запускает **`coddy serve`** при **`metrics.enable`** (по умолчанию выключен); отдаёт **`/metrics`** на отдельном порту | [`docs/operate/monitoring.md`](../operate/monitoring.md) · [`external/metrics/`](../../../external/metrics) |
-| **`desktop`** | Окно на рабочем столе: команда **`coddy desktop`**, оболочка вкладок, которую HTTP-сервер монтирует на `/desktop/` для процесса, открывшего окно, и бэкенд браузера, который его открывает. Рядом нужны **`http`** и **`ui`**; входит в **`FULL_TAGS`** и не входит в образ контейнера | [`docs/surfaces/desktop.md`](../surfaces/desktop.md) · [`external/desktop/`](../../../external/desktop) |
+| **`computeruse`** | Нативные инструменты управления компьютером для Windows, macOS и Linux. По умолчанию они выключены. Чтобы включить их, задайте **`computer_use.enable`**. Поддержка Wayland в Linux зависит от портала рабочего стола. Сборка не требует Python или новых зависимостей. | - |
+| **`desktop`** | Окно на рабочем столе - команда **`coddy desktop`**, оболочка вкладок, которую HTTP-сервер монтирует на `/desktop/` для процесса, открывшего окно, и бэкенд браузера, который его открывает. Также нужны **`http`** и **`ui`**. Тег входит в **`FULL_TAGS`** и в образ контейнера | [`docs/surfaces/desktop.md`](../surfaces/desktop.md) · [`external/desktop/`](../../../external/desktop) |
 
-**`make test`** - экспресс-прогон всего дерева один раз со всеми необязательными модулями, включёнными в сборку (**`http,ui,scheduler,memory,cli,gateway,swarm,metrics,browser,desktop`**). CI запускает его один раз в задании **`Test suite (all tags)`**. **`make test-matrix`** перебирает все сочетания из списка **`TEST_TAG_SETS`** в [`Makefile`](../../../Makefile) как необязательную исчерпывающую локальную проверку; CI её не запускает. Отдельное задание **`Surface end-to-end tests`** запускает реальные бинарники, управляет консолью через pty (`examples/cli/cli_e2e_startup.py`) и проверяет браузерные интерфейсы. Задание **Telegram stand (tgfake)** запускает Telegram-бота на стенде с релизным бинарником [tgfake](tgfake.md) (`examples/gateway/tg_e2e_offline.sh`; запускаемый им бинарник собран с `gateway metrics`, и после чата скрипт опрашивает экспортёр). Задание **Docker image** собирает образ рантайма для **`linux/amd64`** и **`linux/arm64`**, платформ, которые публикует релиз, и проверяет, что в каждом варианте лежит бинарник его собственной платформы (**`make check-image`**, см. [Проверка платформ образа](../getting-started/docker.md#проверка-платформ-образа)). **`make test-race`** прогоняет всё дерево под детектором гонок Go со всеми тегами, кроме `ui`; CI запускает его на каждом пул-реквесте в задании **Race detector**, а `GOFLAGS=-count=3 make test-race` локально повторяет каждый тест, чтобы поймать редко проявляющуюся гонку. Две группы можно запускать отдельно. **`make test-cache`** - группа кеша промптов (спецификации `features/prompt_cache_*.feature` и тесты `TestPromptCache*`, входят в `make test`; они проверяют, что каждый запрос отправляет провайдеру, байт в байт на протяжении сессии), а **`make test-perf`** - группа производительности (бенчмарки файлов `perf_test.go`, никогда не входят в `make test`; они измеряют время работы, которую повторяет каждый ход, и стоимость контекста сессии над собственными правилами этого репозитория в виде `system-tokens`, `request-tokens` и `duplicate-rules`).
+**`make test`** - экспресс-прогон всего дерева один раз со всеми необязательными модулями, включёнными в сборку (**`http,ui,scheduler,memory,cli,gateway,swarm,metrics,browser,desktop,computeruse`**). CI запускает его один раз в задании **`Test suite (all tags)`**. **`make test-matrix`** перебирает все сочетания из списка **`TEST_TAG_SETS`** в [`Makefile`](../../../Makefile) как необязательную исчерпывающую локальную проверку; CI её не запускает. Отдельное задание **`Surface end-to-end tests`** запускает реальные бинарники, управляет консолью через pty (`examples/cli/cli_e2e_startup.py`) и проверяет браузерные интерфейсы. Задание **Telegram stand (tgfake)** запускает Telegram-бота на стенде с релизным бинарником [tgfake](tgfake.md) (`examples/gateway/tg_e2e_offline.sh`; запускаемый им бинарник собран с `gateway metrics`, и после чата скрипт опрашивает экспортёр). Задание **Docker image** собирает образ рантайма для **`linux/amd64`** и **`linux/arm64`**, платформ, которые публикует релиз, и проверяет, что в каждом варианте лежит бинарник его собственной платформы (**`make check-image`**, см. [Проверка платформ образа](../getting-started/docker.md#проверка-платформ-образа)). **`make test-race`** прогоняет всё дерево под детектором гонок Go со всеми тегами, кроме `ui`; CI запускает его на каждом пул-реквесте в задании **Race detector**, а `GOFLAGS=-count=3 make test-race` локально повторяет каждый тест, чтобы поймать редко проявляющуюся гонку. Две группы можно запускать отдельно. **`make test-cache`** - группа кеша промптов (спецификации `features/prompt_cache_*.feature` и тесты `TestPromptCache*`, входят в `make test`; они проверяют, что каждый запрос отправляет провайдеру, байт в байт на протяжении сессии), а **`make test-perf`** - группа производительности (бенчмарки файлов `perf_test.go`, никогда не входят в `make test`; они измеряют время работы, которую повторяет каждый ход, и стоимость контекста сессии над собственными правилами этого репозитория в виде `system-tokens`, `request-tokens` и `duplicate-rules`).
 
 В Windows запускайте Make через Git Bash. Цели сборки и установки используют суффикс исполняемых файлов Go (`coddy.exe`), в том числе для бинарника, который запускает `make docs`. `.gitattributes` сохраняет окончания строк LF в текстовых файлах, включая CSS для проверок исходников и встроенную документацию Markdown. Запускайте `GOFLAGS=-p=4 make test`, чтобы дочерним процессам MCP и PowerShell хватало времени на запуск. Задание CI для Windows проверяет адаптеры правил, SPA и весь набор Go-тестов с тегами релизной сборки.
 
@@ -379,106 +380,4 @@ GitHub не отдаёт секрет обратно, поэтому храни�
 go install github.com/EvilFreelancer/coddy-agent/cmd/coddy@latest
 ```
 
-Так компилируется то, что модуль собирает по умолчанию, **без** ваших локальных **`TAGS`**. Чтобы получить известный набор возможностей (HTTP, веб-интерфейс, планировщик, память, консоль, шлюз мессенджеров), клонируйте репозиторий и используйте **`make build TAGS="http ui scheduler memory cli gateway swarm metrics browser desktop"`** (или **`go build -tags=...`**, как выше).
-
-<!-- docsgen:source sha256=687c096353b678b4 -->
-
-<!-- docsgen:source sha256=37ccd508c511c3ca -->
-
-<!-- docsgen:source sha256=7fb04183f9f47ff3 -->
-
-<!-- docsgen:source sha256=00fc680573fa2664 -->
-
-<!-- docsgen:source sha256=a249f5489492581f -->
-
-<!-- docsgen:source sha256=c7b8baffb7d39b77 -->
-
-<!-- docsgen:source sha256=2109e031f784cfe7 -->
-
-<!-- docsgen:source sha256=6fcd137e3633f235 -->
-
-<!-- docsgen:source sha256=16fbe546901a25f9 -->
-
-<!-- docsgen:source sha256=37e7450392c1d29f -->
-
-<!-- docsgen:source sha256=ae11f17f4132b660 -->
-
-<!-- docsgen:source sha256=68a85b615f57d383 -->
-
-<!-- docsgen:source sha256=c5ca0f78b80ecaf1 -->
-
-<!-- docsgen:source sha256=73f6b802a9e84d81 -->
-
-<!-- docsgen:source sha256=991b6ff0fdcbcc8f -->
-
-<!-- docsgen:source sha256=d7ce75c04ca293eb -->
-
-<!-- docsgen:source sha256=141a3d6b0b8df6a6 -->
-
-<!-- docsgen:source sha256=17bee40ac3b1c1d9 -->
-
-<!-- docsgen:source sha256=b89fc47d10aa046a -->
-
-<!-- docsgen:source sha256=2a83dc0715dc3834 -->
-
-<!-- docsgen:source sha256=fea71a8290cbd36d -->
-
-<!-- docsgen:source sha256=6773ef31a02356bd -->
-
-<!-- docsgen:source sha256=ee74861cc151efa4 -->
-
-<!-- docsgen:source sha256=bdf1d74fa3a56da3 -->
-
-<!-- docsgen:source sha256=04b6b263d46d10c3 -->
-
-<!-- docsgen:source sha256=4d6a951664c5e887 -->
-
-<!-- docsgen:source sha256=9797967256c0613a -->
-
-<!-- docsgen:source sha256=925eea9d22db0c2c -->
-
-<!-- docsgen:source sha256=062b7d63b863c24b -->
-
-<!-- docsgen:source sha256=42236fa979f30826 -->
-
-<!-- docsgen:source sha256=ed8a53b83113b931 -->
-
-<!-- docsgen:source sha256=2092f72cee27fdfb -->
-
-<!-- docsgen:source sha256=7cfc1a97ed13389b -->
-
-<!-- docsgen:source sha256=8ebd03b84cd3aea9 -->
-
-<!-- docsgen:source sha256=b9ccddb29d99ce01 -->
-
-<!-- docsgen:source sha256=72569e43f5ce929b -->
-
-<!-- docsgen:source sha256=21cd5dab286e6e8d -->
-
-<!-- docsgen:source sha256=e101f7dd66f6ee8d -->
-
-<!-- docsgen:source sha256=ace2f03e88601abb -->
-
-<!-- docsgen:source sha256=cab1955e6038cf03 -->
-
-<!-- docsgen:source sha256=a65a9fe331f24238 -->
-
-<!-- docsgen:source sha256=d04fdb8c6062bf98 -->
-
-<!-- docsgen:source sha256=6cf5fcf7a191e3b0 -->
-
-<!-- docsgen:source sha256=fd0560c433138bc5 -->
-
-<!-- docsgen:source sha256=90f3ffc862f65d90 -->
-
-<!-- docsgen:source sha256=74b1ba5277c58ecf -->
-
-<!-- docsgen:source sha256=0e5111d08a68b6aa -->
-
-<!-- docsgen:source sha256=b87802ac922769c4 -->
-
-<!-- docsgen:source sha256=92f4673bc76ca151 -->
-
-<!-- docsgen:source sha256=001bfc9e6ae20e87 -->
-
-<!-- docsgen:source sha256=5ba45e3f8b3e8416 -->
+Так компилируется то, что модуль собирает по умолчанию, **без** ваших локальных **`TAGS`**. Чтобы получить известный набор возможностей (HTTP, веб-интерфейс, планировщик, память, консоль, шлюз мессенджеров), клонируйте репозиторий и используйте **`make build TAGS="http ui scheduler memory cli gateway swarm metrics browser desktop computeruse"`** (или **`go build -tags=...`**, как выше).

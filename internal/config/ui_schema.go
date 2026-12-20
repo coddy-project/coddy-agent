@@ -343,6 +343,9 @@ func UISchemaMap() map[string]interface{} {
 		"usage_limits_panel": boolPropDefault("Usage limits panel",
 			"Show account limits in Statistics, the context popover, the console footer and /usage. Applies to NeuralDeep, Codex, Devin, OpenCode Go and OpenAI-compatible providers (GET {api_base}/limits). Turn off to stop checking this provider.",
 			true),
+		"enable": boolPropDefault("Enabled",
+			"Turn off to hide this provider's chat models without deleting its keys or models. Saved selections fall back to the first available chat model. Requests that explicitly name a disabled model fail. Usage checks have a separate switch.",
+			true),
 		"acp": acpProviderSchema(),
 	}
 	modelProps := map[string]interface{}{
@@ -527,7 +530,7 @@ func UISchemaMap() map[string]interface{} {
 			"title":       "LLM providers",
 			"description": "API credentials and transport selection for upstream LLM vendors.",
 			"items": objectSchema("", "", providerProps,
-				[]string{"name", "type", "region", "mode", "kimi_identity", "acp", "api_base", "user_agent", "api_key", "api_key_command", "proxy", "timeout_ms", "usage_limits_panel"},
+				[]string{"name", "type", "enable", "region", "mode", "kimi_identity", "acp", "api_base", "user_agent", "api_key", "api_key_command", "proxy", "timeout_ms", "usage_limits_panel"},
 				[]string{"name", "type"}),
 		},
 		"models": map[string]interface{}{
@@ -628,7 +631,7 @@ func UISchemaMap() map[string]interface{} {
 							"title":       "Enabled",
 							"description": "Offer the background option on run_command and the background task tools (default true).",
 						},
-						"max_concurrent":          intProp("Max concurrent", "How many background tasks one session may run at once (default 5)."),
+						"max_concurrent":          intProp("Max concurrent", "How many background tasks one session may run at once (default 20)."),
 						"default_timeout_seconds": intProp("Default timeout (s)", "Hard limit for a task started without a timeout or a duration estimate (default 900)."),
 						"max_timeout_seconds":     intProp("Max timeout (s)", "Ceiling applied to any requested or estimated timeout (default 3600)."),
 						"output_buffer_bytes":     intProp("Output buffer (bytes)", "How much of each task's output stays in memory for the ticker; the full log still goes to the session bundle (default 262144)."),
@@ -766,8 +769,8 @@ func UISchemaMap() map[string]interface{} {
 					"description": "Definitions found inside the workspace travel with the checkout. \"ask\": load them but refuse to spawn one until it is approved for this workspace (the shield of its row in Definitions, coddy agents trust on the machine running coddy, or POST /coddy/subagents/{name}/trust). \"allow\": treat them like your own files. \"deny\": never read them.",
 					"enum":        []string{SubagentsProjectTrustAsk, SubagentsProjectTrustAllow, SubagentsProjectTrustDeny},
 				},
-				"max_concurrent":          intProp("Max concurrent", "How many subagent runs the whole process may have in flight at once (default 4). Extra spawns are refused, not queued."),
-				"max_depth":               intProp("Max depth", "How deep spawning may nest: 1 lets a session spawn subagents that cannot spawn further (default), 0 forbids spawning everywhere."),
+				"max_concurrent":          intProp("Max concurrent", "How many subagent runs the whole process may have in flight at once (default 10). Extra spawns are refused, not queued."),
+				"max_depth":               intProp("Max depth", "Number of subagent levels below the root session (default 3). Set to 1 for direct children only or 0 to disable spawning."),
 				"default_timeout_seconds": intProp("Default timeout (s)", "Hard limit for one run whose definition and call give no timeout (default 1800); capped by the background max timeout."),
 				"max_turns":               intProp("Max turns", "ReAct rounds a child may take; 0 follows agent.max_turns."),
 			},
@@ -958,6 +961,32 @@ func UISchemaMap() map[string]interface{} {
 					"items":       map[string]interface{}{"type": "string"},
 				},
 			}, []string{"enable", "token", "serve_remote", "remotes"}, nil),
+		"computer_use": objectSchema("Computer use", "Model-driven desktop control. It takes effect only in a binary built with the computeruse tag on a supported platform.", map[string]interface{}{
+			"enable":  boolPropDefault("Enable computer use", "Send desktop screenshots to the model provider and let the model control keyboard and mouse input on this host. Enable only when you consent to both.", false),
+			"backend": map[string]interface{}{"type": "string", "title": "Desktop backend", "description": "Select a desktop backend. Use auto to detect the desktop, xorg or wayland for Linux, or native for Windows and macOS.", "enum": []string{"auto", "xorg", "wayland", "native"}},
+			"screenshot": objectSchema("Screenshots", "Screenshot size, encoding and capture delay.", map[string]interface{}{
+				"resolution": map[string]interface{}{
+					"type":        "string",
+					"title":       "Screenshot scaling",
+					"description": "Use source to capture at native dimensions as lossless PNG, or enter WIDTHxHEIGHT in ASCII with no leading zeros to capture a scaled JPEG. Each custom dimension must be 240-4096 pixels and the area must not exceed 4096 x 2160 pixels.",
+					"pattern":     computerUseResolutionPattern,
+				},
+				"jpeg_quality":      withNumberBounds(intProp("JPEG quality", "JPEG quality when the screenshot resolution is an explicit size. Does not apply to PNG screenshots captured in source mode."), 1, 100),
+				"settle_timeout_ms": withNumberBounds(intProp("Screenshot delay (ms)", "Wait this long after a desktop action before taking a screenshot. Set 0 to skip the wait."), 0, 5000),
+			}, []string{"resolution", "jpeg_quality", "settle_timeout_ms"}, nil),
+			"input": objectSchema("Input", "Desktop input the model may control.", map[string]interface{}{
+				"allow_mouse":    boolPropDefault("Allow mouse input", "Let the model use the mouse.", true),
+				"allow_keyboard": boolPropDefault("Allow keyboard input", "Let the model use the keyboard.", true),
+			}, []string{"allow_mouse", "allow_keyboard"}, nil),
+			"safety": objectSchema("Safety", "Limits for desktop actions.", map[string]interface{}{
+				"action_timeout_seconds": withNumberBounds(intProp("Action timeout (seconds)", "Time limit in seconds for a desktop action."), 1, 300),
+			}, []string{"action_timeout_seconds"}, nil),
+			"scripts": objectSchema("Scripts", "Computer use script execution and action limits.", map[string]interface{}{
+				"allow_scripts":   boolPropDefault("Allow scripts", "Let the model run computer use scripts.", true),
+				"max_actions":     withNumberBounds(intProp("Maximum script actions", "Maximum number of desktop actions per script."), 1, 10),
+				"default_actions": withNumberBounds(intProp("Default script actions", "Action budget when a script call leaves it unspecified. Cannot exceed scripts.max_actions."), 1, 10),
+			}, []string{"allow_scripts", "max_actions", "default_actions"}, nil),
+		}, []string{"enable", "backend", "screenshot", "input", "safety", "scripts"}, nil),
 		"metrics": objectSchema("Metrics", "Prometheus exporter on a port of its own. It takes effect only in a binary built with the metrics tag.",
 			map[string]interface{}{
 				"enable": boolProp("Enabled", "Serve /metrics from this process."),
@@ -1097,7 +1126,7 @@ func UISchemaMap() map[string]interface{} {
 		"agent", "supervisor", "compaction", "memory", "decisions",
 		"tools", "skills", "subagents", "hooks",
 		"extensions", "scheduler", "gateways",
-		"logger", "metrics", "browser", "httpserver", "sessions", "dashboard", "prompts", "instructions",
+		"logger", "metrics", "browser", "computer_use", "httpserver", "sessions", "dashboard", "prompts", "instructions",
 	}
 
 	doc := map[string]interface{}{

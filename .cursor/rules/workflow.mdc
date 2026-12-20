@@ -32,7 +32,7 @@ When adding or changing behavior (including words like feature, add, implement, 
    that asserts the observable outcome (red). Edge cases go in unit tests, not the spec.
 2. Run the narrowest test scope that proves the failure is real.
 3. Implement the smallest change that makes the test pass (green).
-4. Run **`make test`** - the express run: **`test-agent-rules`**, **`ui-build`**, **`ui-test`**, then one **`go test`** over the whole tree with every optional module compiled in (**`http,ui,scheduler,memory,cli,gateway,swarm,metrics,browser,desktop`**). Everything must pass. GitHub Actions runs this full shipped-tag suite once in **`Test suite (all tags)`**. The optional **`make test-matrix`** remains a local exhaustive check and does not run in CI. When the change moves a build-tag boundary (a **`_stub.go`**, an **`Available`** const, a **`//go:build`** line), run the affected combination by hand with **`go test -tags=<set> ./...`**; **`make lint`** checks the untagged and shipped builds.
+4. Run **`make test`** - the express run: **`test-agent-rules`**, **`ui-build`**, **`ui-test`**, then one **`go test`** over the whole tree with every optional module compiled in (**`http,ui,scheduler,memory,cli,gateway,swarm,metrics,browser,desktop,computeruse`**). Everything must pass. GitHub Actions runs this full shipped-tag suite once in **`Test suite (all tags)`**. The optional **`make test-matrix`** remains a local exhaustive check and does not run in CI. When the change moves a build-tag boundary (a **`_stub.go`**, an **`Available`** const, a **`//go:build`** line), run the affected combination by hand with **`go test -tags=<set> ./...`**; **`make lint`** checks the untagged and shipped builds.
 5. **UI screenshots in the PR** - if the change touches the SPA (**`external/ui/**`**: `.tsx`, the stylesheet, rendered markup), attach screenshots of **every** changed surface to the PR description. Per edit, not one image per PR.
    - Screenshot the **running build** you already verified per the **UI verification rule** (**`npx vite`** in **`external/ui`**, browser tools). Never a mockup, a hand-drawn approximation, or a re-used older image.
    - One image per affected **view and state** - a new dialog needs open *and* the surface it returns to; a changed row needs the row in each state the edit reaches.
@@ -143,13 +143,13 @@ When adding or changing behavior (including words like feature, add, implement, 
     - **Translation** - the documentation is also in Russian: **`docs/ru/<group>/<page>.md`** translates
       **`docs/<group>/<page>.md`** under the same path. A change to an English page carries the same change
       into its translation in the same pull request; new or rewritten Russian prose is read by reviewers who
-      did not write it (*Cross-review of a translation* in the documentation translation rule), then
-      **`make docs-stamp PAGES="docs/ru/..."`** records that the translation follows the English page; a new page brings its translation and its entry in
+      did not write it (*Cross-review of a translation* in the documentation translation rule).
+      A new page brings its translation and its entry in
       **`docs/ru/nav.yaml`**, a changed title or summary its translation there with **`en:`** set to the new English text, a schema description its entry
       in **`docs/ru/config-descriptions.yaml`**. Link targets are copied from the English page and
       **`make docs`** makes them right for the translation's folder. **`make docs-check`** fails on a missing
-      translation, different headings, a stamp behind its English page and Russian typography the rules
-      forbid; the pre-commit hook only warns about a stale stamp. The conventions, the glossary and the
+      translation, mismatched heading levels and Russian typography the rules forbid. Check the
+      meaning against the source yourself. The conventions, the glossary and the
       writing rules for both languages are the paired **documentation translation rule**
       (**`.cursor/rules/docs-translation.mdc`**, **`.claude/rules/docs-translation.md`**).
     - **Design records** - **`docs/plans/**`** keep decisions as they were taken and are not rewritten
@@ -192,6 +192,7 @@ Add a light/dark theme variant only when the change modifies theme colors or tok
 
 ## Verification
 - Exact commands and their outcome
+- For documentation changes, list the translations updated, report any translation review and explain which changes needed no translation and why.
 
 ## Known limitations / CI
 - Unresolved limitations, skipped checks, and the current CI state
@@ -227,7 +228,7 @@ Add a light/dark theme variant only when the change modifies theme colors or tok
 - **`make site-docs-check`** clean when a documentation page, **`docs/nav.yaml`** or the schema changed: the interceptor script, **`docs-anchors-ru.json`** and the llms files of both languages on coddy.dev follow the repository.
 - **No stale spelling of anything renamed**: `git grep -nI '<old name>'` comes back empty outside **`docs/plans/**`** - docs, `config.example.yaml`, `examples/`, Go comments, every `external/ui/src/ui/i18n/messages/` dictionary and `internal/skills/bundled/` included.
 - **Man page and completions match the usage text** when the CLI surface changed: `go test ./cmd/coddy -run 'TestUsage|TestPackaging'` green, and the flags of the changed command present in **`packaging/completions/*`** and **`packaging/man/coddy.1`**.
-- **`make docs-check`** clean: every new page in **`docs/nav.yaml`**, the generated pages regenerated with **`make docs`**, no broken relative link or anchor, no asset without a page, every changed English page carried into its translation under **`docs/ru/`**, cross-reviewed when its prose is new or rewritten, and restamped. The page of every user-visible change updated, with a screenshot on the page when the change is visible in the web UI or the console.
+- **`make docs-check`** clean: every new page in **`docs/nav.yaml`**, the generated pages regenerated with **`make docs`**, no broken relative link or anchor, no asset without a page, every changed English page carried into its translation under **`docs/ru/`**, cross-reviewed when its prose is new or rewritten. Record the translation status in the pull request description. The page of every user-visible change updated, with a screenshot on the page when the change is visible in the web UI or the console.
 - **`make lint`** clean.
 - **`make models-catalog-check`** clean, as the last step once everything above is: a refresh it asks for (**`make models-catalog`**) goes into this pull request, and its description names the models that moved. When models.dev cannot be reached, say so under **Known limitations / CI** and go on.
 - **Rules sync** - when one representation of shared policy changes, update every deliberate counterpart in the same commit:

@@ -365,14 +365,17 @@ Top to bottom:
   usage (today: `neuraldeep`, read from the hub's `GET /v1/limits`; `codex`,
   read from the Codex backend's usage endpoint; `openai`, read with
   `GET {api_base}/limits` from the row's own `api_base`; `devin`, read from the
-  seat-management status RPC, and `opencode` on Go, read from `GET /inference/go/v1/usage`):
+  seat-management status RPC, `opencode` on Go, read from `GET /inference/go/v1/usage`, and
+  `pi-acp` ACP rows, read from the Google AI Ultra monthly allowance):
   `Pro • 3h 3% • week 7% • wallet -1 229 ₽`,
   the plan, each metered window as percent **used**, and the account's own
   ruble balance for NeuralDeep wallet keys. The reset times stay out of the
   footer: `/usage` prints them in your clock (time of day within 24 h, weekday
   within a week, date and time beyond), and so does a hit limit. NeuralDeep
   shows the day window only when it is above zero; Codex, Devin and OpenCode Go show every
-  window they report, a zero one included. Codex windows are labelled by
+  window they report, a zero one included. A Pi ACP row shows `month` as the percentage
+  of the monthly Google AI Ultra allowance used, separately from model-call limits.
+  Sign in with `/login google-ai-ultra` inside Pi, not with Coddy's `/login`. Codex windows are labelled by
   their upstream durations (`5h`, `week`, and feature-scoped entries such as
   `Fast model · week`); a Devin quota plan reads `day` and `week` (its
   remaining percents shown as used), an ACU plan reads `acu`, and a source

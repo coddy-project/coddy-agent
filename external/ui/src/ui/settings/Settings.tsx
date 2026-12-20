@@ -9,6 +9,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { type JsonSchema } from "./SchemaForm";
+import { withSavedResolution } from "./ComputerUseField";
 import { withoutDecisionsMetadata } from "./decisionsModels";
 import { createModelCascadeState } from "./applyModelsChange";
 import {
@@ -786,7 +787,22 @@ export function Settings(props: {
       setError(translate("settings.error.otherServer"));
       return false;
     }
-    const sent = doc;
+    if (Array.isArray(doc.models)) {
+      const index = doc.models.findIndex((row) => {
+        const ref = String(row?.model ?? "").trim();
+        const slash = ref.indexOf("/");
+        return slash <= 0 || slash === ref.length - 1;
+      });
+      if (index >= 0) {
+        setError(translate("settings.error.incompleteModel", { n: index + 1 }));
+        return false;
+      }
+    }
+    const sent = withSavedResolution(doc);
+    if (!sent) {
+      setError(translate("settings.error.screenshotResolution"));
+      return false;
+    }
     const editsAtSend = edits.current;
     const replacedAtSend = draft.replaced;
     setBusy(true);
@@ -856,7 +872,7 @@ export function Settings(props: {
               seen: saved,
               base: saved,
               doc:
-                d.doc === sent ? saved : afterSettingsConfigSaved(d.doc, sent),
+                d.doc === doc ? saved : afterSettingsConfigSaved(d.doc, sent),
             }
           : d,
       );

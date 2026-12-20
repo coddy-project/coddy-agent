@@ -57,18 +57,21 @@ func TestBrowserBlockValidation(t *testing.T) {
 // uses the browsers of other servers needs no HTTP server of its own.
 func TestTheBrowserNeedsTheHTTPServer(t *testing.T) {
 	off := false
-	cfg := &Config{Browser: BrowserConfig{Enable: true, Token: strings.Repeat("x", 32)}, HTTPServer: HTTPServerConfig{Enabled: &off}}
-	if err := validateSubconfigs(cfg); err == nil || !strings.Contains(err.Error(), "httpserver.enable") {
+	cfg := configWithDecodeDefaults(Paths{})
+	cfg.Browser = BrowserConfig{Enable: true, Token: strings.Repeat("x", 32)}
+	cfg.HTTPServer.Enabled = &off
+	if err := validateSubconfigs(&cfg); err == nil || !strings.Contains(err.Error(), "httpserver.enable") {
 		t.Fatalf("browser without the HTTP server: %v", err)
 	}
 	// With the HTTP server on, nothing about the browser is refused (a bare
 	// struct trips over other sections' unapplied defaults, not this one).
 	cfg.HTTPServer.Enabled = nil
-	if err := validateSubconfigs(cfg); err != nil && strings.Contains(err.Error(), "browser") {
+	if err := validateSubconfigs(&cfg); err != nil && strings.Contains(err.Error(), "browser") {
 		t.Fatal(err)
 	}
-	cfg = &Config{Browser: BrowserConfig{Enable: true, Remotes: []string{"home"}}, HTTPServer: HTTPServerConfig{Enabled: &off}}
-	if err := validateSubconfigs(cfg); err != nil && strings.Contains(err.Error(), "browser") {
+	cfg.Browser = BrowserConfig{Enable: true, Remotes: []string{"home"}}
+	cfg.HTTPServer.Enabled = &off
+	if err := validateSubconfigs(&cfg); err != nil && strings.Contains(err.Error(), "browser") {
 		t.Fatalf("browser remotes without the HTTP server: %v", err)
 	}
 }

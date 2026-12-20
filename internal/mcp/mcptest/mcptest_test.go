@@ -20,7 +20,7 @@ import (
 func TestHelperMCPTestServer(t *testing.T) { mcptest.Main() }
 
 // TestEveryTransportAnswersItsToken connects to one server of each kind the
-// way a session does, calls its tool, and takes a screenshot over 3 MiB with
+// way a session does, calls its tool, and takes a screenshot over 3.75 MiB with
 // it: over 4 MiB of base64 on one line of JSON, and on one data line of an
 // event stream for the remote servers that answer with one.
 func TestEveryTransportAnswersItsToken(t *testing.T) {
@@ -61,6 +61,9 @@ func TestEveryTransportAnswersItsToken(t *testing.T) {
 			shot, err := client.CallToolResult(ctx, mcptest.ScreenshotTool, `{"large":true}`)
 			if err != nil {
 				t.Fatalf("the screenshot call: %v", err)
+			}
+			if len(shot.Images) == 1 && len(shot.Images[0].Data) <= 3*1024*1024+768*1024 {
+				t.Fatalf("fixture is too small: %d bytes", len(shot.Images[0].Data))
 			}
 			if shot.Text != tc.token || len(shot.Images) != 1 || !bytes.Equal(shot.Images[0].Data, mcptest.LargePicture(tc.token)) {
 				t.Fatalf("the screenshot call answered text %q and %d images, want the token and the large picture", shot.Text, len(shot.Images))

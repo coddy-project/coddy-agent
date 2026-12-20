@@ -116,5 +116,3 @@ coddy sessions export <session-id> [--format md|html|json|jsonl] [--out <path>] 
 - `internal/agent/export_command.go` - разбор команды и ответ; `Agent.Run` обрабатывает команду до цикла ReAct;
 - `cmd/coddy/sessions.go` - подкоманда `coddy sessions export` (`PrepareExportOutput` отображает `--out` на корень вывода, `FileStore.ResolveSessionID` принимает уникальный префикс id); спецификация `features/session_export_cli.feature`, харнес `cmd/coddy/bdd_sessions_export_test.go`;
 - `features/session_export.feature` - спецификация основного сценария, которую через `POST /v1/responses` прогоняет `external/httpserver/bdd_session_export_test.go` (запускается под `-tags http`); выходы за пределы рабочей папки, символические ссылки, неизвестные форматы и опции покрыты модульными тестами рядом с кодом.
-
-<!-- docsgen:source sha256=c99d50a4c6e4b0c4 -->

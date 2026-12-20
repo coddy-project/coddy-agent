@@ -15,7 +15,33 @@ import (
 )
 
 func (m *Manager) Statistics() *statistics.Store {
-	return statistics.New(m.activeCfg().Paths.Home)
+	cfg := m.activeCfg()
+	store := statistics.New(cfg.Paths.Home)
+	store.CatalogPrices = func() map[string]statistics.Price {
+		// Reports only read the cache of saved rows. A provider preview in
+		// Settings must never change the price of an existing account.
+		var prices map[string]statistics.Price
+		for i := range cfg.Providers {
+			p := &cfg.Providers[i]
+			if p.Type != "opencode" {
+				continue
+			}
+			key := contextWindowCacheKey(cfg, p)
+			m.windows.mu.Lock()
+			entry := m.windows.entries[key]
+			if entry != nil && len(entry.prices) > 0 {
+				if prices == nil {
+					prices = make(map[string]statistics.Price)
+				}
+				for model, price := range entry.prices {
+					prices[p.Name+"/"+model] = price
+				}
+			}
+			m.windows.mu.Unlock()
+		}
+		return prices
+	}
+	return store
 }
 
 // StartStatisticsImport takes a process-wide lease and returns immediately.

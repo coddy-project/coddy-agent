@@ -16,7 +16,7 @@ import (
 // would offer with no reasoning_levels override configured, so the settings form
 // can fill the field instead of asking the operator to remember the tiers. The
 // model id arrives as a query parameter because the entry being edited is not
-// saved yet. The only provider-dependent step is the Codex remap (that backend
+// saved yet. The form can request the Codex remap (that backend
 // serves gpt-5* ids but calls the lowest tier "none", not "minimal"): the form
 // sends the provider type it currently shows as provider_type, which wins over
 // the saved config so an unsaved or just-retyped provider row resolves the way
@@ -45,7 +45,8 @@ func (s *Server) coddyConfigReasoningLevelsGet(w http.ResponseWriter, r *http.Re
 	w.Header().Set("Content-Type", "application/json")
 	// A half-typed id ("valera/" or "qwen3") is normal while the form is open, so
 	// report it inline instead of failing the request.
-	if _, _, err := config.SplitModelRef(model); err != nil {
+	provName, apiModel, err := config.SplitModelRef(model)
+	if err != nil {
 		_ = json.NewEncoder(w).Encode(map[string]interface{}{
 			"ok":       false,
 			"error":    err.Error(),
@@ -59,7 +60,6 @@ func (s *Server) coddyConfigReasoningLevelsGet(w http.ResponseWriter, r *http.Re
 	// An acp provider is asked for the levels of the model it is on. The name
 	// guess does not know those ids, and selecting another of its models to
 	// read the levels would write the agent's configuration.
-	provName, apiModel, _ := config.SplitModelRef(model)
 	formType := strings.TrimSpace(r.URL.Query().Get("provider_type"))
 	prov := c.FindProvider(provName)
 	savedType := ""
@@ -93,10 +93,27 @@ func (s *Server) coddyConfigReasoningLevelsGet(w http.ResponseWriter, r *http.Re
 	// same provider-aware remap the composer and GET /v1/models use.
 	entry := &config.ModelEntry{Model: model}
 	var levels []string
-	if providerType := strings.TrimSpace(r.URL.Query().Get("provider_type")); providerType != "" {
-		levels = config.ReasoningLevelsForProviderType(entry, providerType)
+	if formType != "" {
+		levels = config.ReasoningLevelsForProviderType(entry, formType)
 	} else {
 		levels = c.ReasoningLevelsFor(entry)
+	}
+	if savedType == "opencode" && (formType == "" || formType == savedType) {
+		// Only the saved OpenCode row can supply credentials and a trusted
+		// gateway. A model without effort metadata keeps id-based detection.
+		listed, err := listProviderModels(r.Context(), c, prov)
+		if err != nil {
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"ok": false, "error": "could not read OpenCode model list", "model": model, "levels": []string{}, "detected": false,
+			})
+			return
+		}
+		for _, m := range listed {
+			if m.ID == apiModel && m.ReasoningLevels != nil {
+				levels = *m.ReasoningLevels
+				break
+			}
+		}
 	}
 	if levels == nil {
 		levels = []string{}

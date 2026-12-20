@@ -678,6 +678,9 @@ func providerSetupCommands(cfg *config.Config, run *providerSetupRun, ref string
 					model.ID = id
 				}
 			}
+			if run.preset.ProviderType == "opencode" {
+				model.AddOpenCodeDefaults(entry)
+			}
 			input, output := llm.ModelImportModalities(model)
 			if listed == nil {
 				input = presetModelMultimodal(run.preset, ref)

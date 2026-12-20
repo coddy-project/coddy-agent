@@ -68,7 +68,9 @@ function expect(condition, what) {
 
 // --- the stand ------------------------------------------------------------
 
-const root = fs.mkdtempSync(path.join(os.tmpdir(), "coddy-desktop-check-"));
+const root = fs.realpathSync(
+  fs.mkdtempSync(path.join(os.tmpdir(), "coddy-desktop-check-")),
+);
 const home = path.join(root, "home");
 const workspace = path.join(root, "project");
 fs.mkdirSync(home, { recursive: true });
@@ -101,7 +103,9 @@ for (const opener of OPENERS) {
 const MODEL_PORT = Number(process.env.CODDY_PORT_BASE || 19910);
 fs.writeFileSync(
   path.join(home, "config.yaml"),
-  `providers:
+  `httpserver:
+  enable: false
+providers:
   - name: stub
     type: openai
     api_base: "http://127.0.0.1:${MODEL_PORT}/v1"
@@ -124,6 +128,14 @@ logger:
  * the strip has a real title to draw. It answers one sentence and calls no
  * tool: what is being checked here is the shell, not the agent.
  */
+const heldPrompt = "Hold this desktop reply: ";
+const heldAnswer = (number) => `This is the reply for desktop tab ${number}.`;
+const heldReplies = new Map();
+let releaseHeldReplies;
+const replyGate = new Promise((resolve) => {
+  releaseHeldReplies = resolve;
+});
+
 function startModel(port) {
   const server = http.createServer((req, res) => {
     let body = "";
@@ -148,11 +160,17 @@ function startModel(port) {
       } catch {
         /* not JSON */
       }
-      const answer = "The window holds one chat per tab.";
       // A turn the checks can watch while it runs: the state dot on a tab is
       // the point of it, and a turn that ends in a tenth of a second is one no
       // poll of the session list would ever catch working.
       const asked = JSON.stringify(parsed.input ?? parsed.messages ?? "");
+      const held =
+        parsed.stream && asked.match(/Hold this desktop reply: (\d+)/);
+      const replyNumber = held ? Number(held[1]) : null;
+      const answer =
+        replyNumber === null
+          ? "The window holds one chat per tab."
+          : heldAnswer(replyNumber);
       const pace = asked.includes("slowly") ? 900 : 15;
       if (!parsed.stream) {
         res.writeHead(200, {
@@ -189,6 +207,10 @@ function startModel(port) {
         choices: [{ index: 0, delta, finish_reason: finish }],
       });
       send(chunk({ role: "assistant", content: "" }));
+      if (replyNumber !== null) {
+        heldReplies.set(replyNumber, (heldReplies.get(replyNumber) ?? 0) + 1);
+        await replyGate;
+      }
       for (const piece of answer.split(" ")) {
         await sleep(pace);
         send(chunk({ content: piece + " " }));
@@ -372,6 +394,363 @@ async function waitForShell(port, bound = 30000) {
 
 // --- the checks -----------------------------------------------------------
 
+async function checkChatWhileRepliesAreHeld(browser, shellURL) {
+  const context = await browser.newContext({ locale: "en-US" });
+  try {
+    const page = await context.newPage();
+    const turns = [];
+    let httpSends = 0;
+    page.on("request", (request) => {
+      if (
+        request.method() === "POST" &&
+        new URL(request.url()).pathname === "/v1/responses"
+      )
+        httpSends++;
+    });
+    page.on("websocket", (socket) => {
+      if (new URL(socket.url()).pathname !== "/desktop/stream") return;
+      const turn = { starts: 0, admission: null, sse: "", socketError: false };
+      const decoder = new TextDecoder();
+      socket.on("framesent", ({ payload }) => {
+        if (typeof payload !== "string" || JSON.parse(payload).kind !== "turn")
+          return;
+        if (turn.starts++ === 0) turns.push(turn);
+      });
+      socket.on("framereceived", ({ payload }) => {
+        if (!turn.starts) return;
+        if (typeof payload !== "string")
+          turn.sse += decoder.decode(payload, { stream: true });
+        else if (payload === "end") turn.sse += decoder.decode();
+        else if (turn.admission === null) turn.admission = JSON.parse(payload);
+        else turn.socketError = true;
+      });
+      socket.on("socketerror", () => {
+        turn.socketError = true;
+      });
+    });
+    await page.goto(shellURL, { waitUntil: "domcontentloaded" });
+    const activeComposer = () =>
+      page
+        .frameLocator(".frames iframe:not([hidden])")
+        .locator("textarea#composer");
+    for (let i = 1; i <= 6; i++) {
+      const composer = activeComposer();
+      await composer.waitFor({ timeout: 10000 });
+      await composer.fill(`${heldPrompt}${i}`);
+      await composer.press("Enter");
+      const deadline = Date.now() + 10000;
+      while (!heldReplies.has(i) && Date.now() < deadline) await sleep(50);
+      expect(
+        heldReplies.has(i),
+        `reply ${i} reached the model and is held open`,
+      );
+      await page.locator("#new-tab").click();
+    }
+    const freshComposer = activeComposer();
+    await freshComposer.waitFor({ timeout: 10000 });
+    expect(
+      (await page.locator("#strip .tab").count()) === 7 &&
+        (await freshComposer.inputValue()) === "",
+      "a seventh chat opens to its composer while six replies are still held",
+    );
+    // A small motion while pressing a tab must not become a failed reorder.
+    // Repaint during the press as a background session can finish at any time.
+    const tab = page.locator("#strip .tab").first();
+    const box = await tab.evaluate((el) => el.getBoundingClientRect().toJSON());
+    const x = box.x + box.width / 2;
+    const y = box.y + box.height / 2;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.evaluate(() => {
+      document
+        .querySelector(".frames iframe")
+        .contentWindow.dispatchEvent(new Event("hashchange"));
+    });
+    await page.mouse.move(x + 5, y + 2);
+    await page.mouse.up();
+    expect(
+      (await tab.getAttribute("aria-selected")) === "true" &&
+        (await page.locator(".frames iframe").first().isVisible()),
+      "one press with slight pointer movement selects the first streaming chat",
+    );
+    await page.locator("#strip .tab").nth(1).click();
+    await tab.click();
+    expect(
+      (await tab.getAttribute("aria-selected")) === "true" &&
+        (await page.locator(".frames iframe").first().isVisible()),
+      "the next click on the same tab still works",
+    );
+    releaseHeldReplies();
+    const originalFrames = page.frameLocator(".frames iframe");
+    for (let i = 1; i <= 6; i++) {
+      const reply = originalFrames.nth(i - 1).locator(".msg-assistant");
+      await reply
+        .getByText(heldAnswer(i), { exact: true })
+        .waitFor({ state: "attached", timeout: 30000 });
+      expect(
+        (await reply.count()) === 1,
+        `original tab ${i} received exactly its own answer`,
+      );
+    }
+    await page.waitForFunction(
+      () =>
+        [...document.querySelectorAll("#strip .tab")]
+          .slice(0, 6)
+          .every((tab) => tab.querySelector(".dot:is(.is-idle, .is-unread)")),
+      null,
+      { timeout: 30000 },
+    );
+    expect(
+      turns.length === 6 &&
+        turns.every((turn) => turn.starts === 1) &&
+        httpSends === 0 &&
+        heldReplies.size === 6 &&
+        [...heldReplies.values()].every((count) => count === 1),
+      `each turn was sent once over /desktop/stream (${turns.length} turn sockets, ${httpSends} HTTP sends, model counts ${JSON.stringify([...heldReplies])})`,
+    );
+    // The composer cancels its reader after [DONE], possibly before the
+    // outer WebSocket end marker arrives. Require successful SSE completion.
+    const outcomes = turns.map(({ admission, sse, socketError }) => ({
+      status: admission?.status,
+      type: admission?.type,
+      done: /(?:^|\n)data: \[DONE\]\r?\n/.test(sse),
+      failed: socketError || /(?:^|\n)event: error\r?\n/.test(sse),
+    }));
+    expect(
+      outcomes.every(
+        ({ status, type, done, failed }) =>
+          status === 200 &&
+          type?.startsWith("text/event-stream") &&
+          done &&
+          !failed,
+      ),
+      `all six turn streams ended successfully (${JSON.stringify(outcomes)})`,
+    );
+  } finally {
+    releaseHeldReplies();
+    await context.close();
+  }
+}
+
+async function checkTabLayout(browser, shellURL, frame) {
+  const context = await browser.newContext({
+    locale: "en-US",
+    viewport: { width: 1280, height: 800 },
+  });
+  const page = await context.newPage();
+  await page.route("**/desktop/window", (route) =>
+    route.fulfill({ json: { supported: true, ...frame } }),
+  );
+  // The actual shell creates each tab. Use empty chat documents here so that
+  // measuring the full strip doesn't need a hundred copies of the SPA.
+  await page.route(
+    (url) => url.origin === new URL(shellURL).origin && url.pathname === "/",
+    (route) =>
+      route.fulfill({
+        contentType: "text/html",
+        // The shell watches for a mounted SPA; avoid watchdog reloads in this fixture.
+        body: '<!doctype html><title>Chat</title><div id="root"><main></main></div>',
+      }),
+  );
+  await page.goto(shellURL, { waitUntil: "domcontentloaded" });
+  await page
+    .locator(
+      frame.frame ? 'html[data-frame="system"]' : "#window-btns:not([hidden])",
+    )
+    .waitFor({ state: "attached" });
+  const strip = page.locator("#strip");
+  const resize = async (width) => {
+    await page.setViewportSize({ width, height: 800 });
+    await page.waitForFunction((expected) => innerWidth === expected, width);
+    // Let this viewport reach the browser's layout and ResizeObserver phase
+    // before another input or viewport change can overtake it.
+    await page.evaluate(
+      () =>
+        new Promise((resolve) => {
+          requestAnimationFrame(() => requestAnimationFrame(resolve));
+        }),
+    );
+  };
+  const addTabs = (count) =>
+    page.locator("#new-tab").evaluate((plus, n) => {
+      for (let i = 0; i < n; i++) plus.click();
+    }, count);
+  const measure = () =>
+    strip.evaluate((el) => {
+      const rect = (node) => node.getBoundingClientRect();
+      const centerY = (node) => {
+        const { top, bottom } = rect(node);
+        return (top + bottom) / 2;
+      };
+      const tabs = [...el.querySelectorAll(".tab")];
+      const plus = document.querySelector("#new-tab");
+      return {
+        widths: tabs.map((tab) => rect(tab).width),
+        alignment: tabs.map((tab) =>
+          Math.abs(centerY(tab.querySelector(".dot")) - centerY(plus)),
+        ),
+        gap: rect(plus).left - rect(tabs.at(-1)).right,
+        inset: rect(document.querySelector("#menu-btn svg")).left,
+        overflow: el.scrollWidth - el.clientWidth,
+        drag: rect(document.querySelector("#drag")).width,
+      };
+    });
+  await strip.locator(".tab").first().waitFor();
+  const single = await measure();
+  expect(
+    single.widths[0] >= 180 &&
+      single.widths[0] <= 240 &&
+      single.gap <= 8 &&
+      single.gap >= 0,
+    `the plus follows a capped single tab (${JSON.stringify(single)})`,
+  );
+  if (frame.frame) {
+    expect(
+      Math.abs(single.inset - frame.left_inset) <= 1,
+      `the first icon respects the AppKit inset (${single.inset}px)`,
+    );
+  }
+  await addTabs(1);
+  await resize(390);
+  const pair = await measure();
+  expect(
+    pair.overflow <= 1 && pair.widths.length === 2,
+    `two tabs fit without arrows in a narrow title bar (${JSON.stringify(pair)})`,
+  );
+  await resize(1280);
+  await addTabs(7);
+  const fitted = await measure();
+  expect(
+    fitted.widths.length === 9 &&
+      fitted.overflow <= 1 &&
+      Math.max(...fitted.widths) - Math.min(...fitted.widths) <= 1 &&
+      fitted.widths.every((width) => width < single.widths[0]) &&
+      fitted.gap >= 0 &&
+      fitted.gap <= 8 &&
+      fitted.drag <= 30,
+    `tabs share the available strip width before overflowing (${JSON.stringify(fitted)})`,
+  );
+  expect(
+    fitted.alignment.every((offset) => offset < 0.25),
+    `tab dots and the plus share a center line (${fitted.alignment.join(", ")})`,
+  );
+
+  await resize(390);
+  if (frame.frame) {
+    const narrow = await measure();
+    expect(
+      Math.abs(narrow.inset - frame.left_inset) <= 1,
+      `the first icon respects the AppKit inset on a narrow window (${narrow.inset}px)`,
+    );
+  }
+  await addTabs(91);
+  expect(
+    (await strip.locator(".tab").count()) === 100,
+    "the strip renders 100 tabs",
+  );
+  await page.locator("#scroll-btns").waitFor({ state: "visible" });
+  const selectedIsVisible = (phase) =>
+    page
+      .waitForFunction(
+        () => {
+          const strip = document
+            .querySelector("#strip")
+            .getBoundingClientRect();
+          const tab = document
+            .querySelector('.tab[aria-selected="true"]')
+            ?.getBoundingClientRect();
+          return (
+            tab && tab.left >= strip.left - 1 && tab.right <= strip.right + 1
+          );
+        },
+        null,
+        { timeout: 10000 },
+      )
+      .catch((error) => {
+        throw new Error(`selected tab not visible ${phase}: ${error.message}`, {
+          cause: error,
+        });
+      });
+  await selectedIsVisible("after opening 100 tabs");
+  expect(
+    await page.locator("#new-tab").evaluate((plus) => {
+      const box = plus.getBoundingClientRect();
+      return plus.contains(
+        document.elementFromPoint(
+          (box.left + box.right) / 2,
+          (box.top + box.bottom) / 2,
+        ),
+      );
+    }),
+    "the plus stays on screen and clickable with the last tab selected",
+  );
+  await resize(1280);
+  await selectedIsVisible("after widening the overflowed strip");
+  await resize(390);
+  await selectedIsVisible("after narrowing the overflowed strip");
+  ok("resizing keeps the last tab visible");
+  const manualScrollKept = await strip.evaluate((el) => {
+    el.scrollLeft = 0;
+    const frame = document.querySelector(".frames iframe");
+    frame.contentWindow.dispatchEvent(new Event("hashchange"));
+    return (
+      el.scrollLeft === 0 &&
+      el.lastElementChild.getAttribute("aria-selected") === "true"
+    );
+  });
+  expect(
+    manualScrollKept,
+    "repainting the tabs does not undo manual scrolling",
+  );
+  await page.keyboard.press("Alt+w");
+  await selectedIsVisible("after closing the last tab");
+  expect(
+    (await strip.locator(".tab").count()) === 99 &&
+      (await strip.locator(".tab").last().getAttribute("aria-selected")) ===
+        "true",
+    "closing the selected tab reveals its replacement",
+  );
+  await resize(1280);
+  await selectedIsVisible("after widening for the drag");
+  const selected = await strip
+    .locator('.tab[aria-selected="true"]')
+    .boundingBox();
+  const scrollport = await strip.boundingBox();
+  const tabY = selected.y + selected.height / 2;
+  await page.mouse.move(selected.x + selected.width / 2, tabY);
+  await page.mouse.down();
+  // An iframe can update its title before the pointer crosses the drag threshold.
+  await page.evaluate(() => {
+    const frame = document.querySelector(".frames iframe");
+    frame.contentWindow.dispatchEvent(new Event("hashchange"));
+  });
+  await page.mouse.move(scrollport.x + 8, tabY, { steps: 4 });
+  await page.mouse.up();
+  await selectedIsVisible("after the drag");
+  expect(
+    (await strip.locator(".tab").last().getAttribute("aria-selected")) ===
+      "false",
+    "reordering the selected tab keeps it selected and visible",
+  );
+  await page.keyboard.press("Alt+1");
+  await selectedIsVisible("after switching to the first tab");
+  expect(
+    (await strip.locator(".tab").first().getAttribute("aria-selected")) ===
+      "true",
+    "switching to the first tab scrolls it into view",
+  );
+  await strip.evaluate((el) => {
+    el.scrollLeft = el.scrollWidth;
+  });
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await selectedIsVisible("after restoring the strip");
+  expect(
+    (await strip.locator(".tab").count()) === 99,
+    "restoring the strip keeps its selected tab visible",
+  );
+  await context.close();
+}
+
 async function main() {
   if (!fs.existsSync(BIN)) {
     console.error(`No binary at ${BIN}. Build it with: make desktop`);
@@ -472,6 +851,13 @@ async function main() {
     "the close button fills its square in the danger colour on hover",
   );
   await buttonsPage.close();
+
+  console.log("tabs fit and scroll in the frameless and AppKit title bars");
+  await checkTabLayout(browser, shellURL, {});
+  await checkTabLayout(browser, shellURL, { frame: "system", left_inset: 88 });
+
+  console.log("a fresh chat opens with six replies in flight");
+  await checkChatWhileRepliesAreHeld(browser, shellURL);
 
   console.log("a remote server can allow exactly this desktop origin");
   const remotePort = await freePort();
@@ -588,10 +974,22 @@ async function main() {
     .locator("#strip .tab .label")
     .first()
     .textContent();
-  const listed = await getJSON(
-    `http://127.0.0.1:${port}/coddy/sessions?limit=200`,
+  const firstSessionID = await page.evaluate(
+    () => JSON.parse(localStorage.getItem("coddy.desktop.tabs.v1"))[0].session,
   );
-  const title = (listed.sessions || []).map((s) => s.title).find(Boolean);
+  // The frame can publish its title before the session list has saved it.
+  // The other chats on the stand can have the same model-generated title.
+  const titleDeadline = Date.now() + 10000;
+  let firstRow;
+  do {
+    const listed = await getJSON(
+      `http://127.0.0.1:${port}/coddy/sessions?limit=200`,
+    );
+    firstRow = listed.sessions.find((s) => s.id === firstSessionID);
+    if (firstRow?.title) break;
+    await sleep(100);
+  } while (Date.now() < titleDeadline);
+  const title = firstRow?.title;
   expect(
     Boolean(title) && tabLabel === title,
     `the tab is named after the chat behind it, from GET /coddy/sessions (it reads "${tabLabel}", the server says "${title}")`,
@@ -637,14 +1035,11 @@ async function main() {
   ok("and it goes back to the finished mark when the turn ends");
 
   console.log("middle clicks open Coddy routes in tabs of this window");
-  const firstSessionID = await page.evaluate(
-    () => JSON.parse(localStorage.getItem("coddy.desktop.tabs.v1"))[0].session,
-  );
   // The stand sets HOME to root, separately from --home and --cwd.
-  const firstFolder = fs.realpathSync(root);
+  const firstFolder = firstRow?.cwd;
   expect(
-    listed.sessions.find((s) => s.id === firstSessionID)?.cwd === firstFolder,
-    "the first chat starts in the desktop user's home directory",
+    firstFolder === root,
+    `the first chat starts in the desktop user's home directory (got ${firstFolder}, expected ${root})`,
   );
   const browserPages = context.pages().length;
   const activeHash = () =>
@@ -752,7 +1147,7 @@ async function main() {
   }
   await first
     .locator("[data-testid='nav-settings']")
-    .click({ modifiers: ["Control"] });
+    .click({ modifiers: [process.platform === "darwin" ? "Meta" : "Control"] });
   await page.waitForFunction(
     () => document.querySelectorAll("#strip .tab").length === 2,
   );
@@ -763,7 +1158,7 @@ async function main() {
     return frame?.contentWindow.location.hash === "#/settings";
   });
   await closeSecondTab();
-  ok("Ctrl+click opens the same routes in tabs too");
+  ok("Command-click or Ctrl+click opens the same routes in tabs too");
 
   console.log("a delayed folder answer does not steal the current tab");
   let releaseWorkspace;

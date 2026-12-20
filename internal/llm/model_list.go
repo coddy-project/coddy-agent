@@ -32,6 +32,12 @@ type ModelEntry struct {
 	// route; the session manager also reads it for models whose
 	// max_context_tokens is unset.
 	ContextWindow int `json:"context_window,omitempty"`
+	// Live OpenCode metadata. An explicit empty list suppresses id-based detection.
+	MaxOutputTokens  int           `json:"max_output_tokens,omitempty"`
+	MaxTokens        int           `json:"max_tokens,omitempty"`
+	ReasoningLevels  *[]string     `json:"reasoning_levels,omitempty"`
+	ReasoningDefault string        `json:"reasoning_default,omitempty"`
+	Price            *models.Price `json:"price,omitempty"`
 	// SupportedParameters is the listing's supported_parameters for the model:
 	// the request parameters it takes, as OpenRouter-style aggregators publish
 	// them. nil when the listing says nothing (or says it in another shape), an
@@ -224,6 +230,8 @@ func listHTTPModels(ctx context.Context, in ProviderInput, hc *http.Client) ([]M
 			// The context window, in the spellings OpenAI-compatible
 			// servers use. Raw, so a value in an unexpected shape is
 			// ignored instead of failing the whole listing.
+			Capabilities     json.RawMessage `json:"capabilities"`
+			Cost             json.RawMessage `json:"cost"`
 			Limit            json.RawMessage `json:"limit"`
 			ContextLength    json.RawMessage `json:"context_length"`
 			MaxModelLen      json.RawMessage `json:"max_model_len"`
@@ -260,14 +268,18 @@ func listHTTPModels(ctx context.Context, in ProviderInput, hc *http.Client) ([]M
 			value := false
 			textOutput = &value
 		}
-		out = append(out, ModelEntry{
+		entry := ModelEntry{
 			Multimodal: imageInput, ImageOutput: imageOutput, TextOutput: textOutput,
 			ID:                  id,
 			Name:                name,
 			ContextWindow:       reportedContextWindow(m.Limit, m.ContextLength, m.MaxModelLen, m.MaxContextLength, m.ContextWindow, m.MaxInputTokens, m.MaxContextTokens),
 			SupportedParameters: listedParameters(m.SupportedParameters),
 			Decisions:           decisions,
-		})
+		}
+		if in.Type == "opencode" {
+			entry.readOpenCodeMetadata(m.Limit, m.Capabilities, m.Cost)
+		}
+		out = append(out, entry)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	return out, nil

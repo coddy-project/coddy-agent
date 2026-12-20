@@ -280,14 +280,13 @@ func checkConfigBytes(data []byte, paths Paths) []Finding {
 	// (a model naming a provider that does not exist, a file sink without a
 	// path). Decoding errors repeat what the schema already said, so they are
 	// only reported when the schema had nothing to say.
-	var cfg Config
+	cfg := configWithDecodeDefaults(paths)
 	if err := yaml.Unmarshal([]byte(expanded), &cfg); err != nil {
 		if schemaErrors == 0 {
 			findings = append(findings, syntaxFindings(err, expanded)...)
 		}
 		return sortFindings(findings)
 	}
-	cfg.Paths = paths
 	applyDefaults(&cfg)
 	if err := validateSubconfigs(&cfg); err != nil {
 		f := loaderFinding(err, body, &cfg)

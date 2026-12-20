@@ -21,7 +21,7 @@ Feature: A model behind an OpenRouter-style aggregator shows its reasoning and w
   Scenario: A turn asks for reasoning the way the listing says and shows it with its cost
     When a coddy client streams a turn at reasoning level "high"
     Then the aggregator was asked for reasoning with effort "high" and without reasoning_effort
-    And the stream carries the reasoning "Weighing the request." as reasoning_content
+    And the stream carries "Weighing the request." as reasoning_content before the answer "Here it is."
     And the stream's token_usage reports 42 reasoning tokens
     And the session history keeps the reasoning "Weighing the request." with 42 reasoning tokens
 

@@ -18,26 +18,72 @@ import (
 	"github.com/EvilFreelancer/coddy-agent/internal/tools"
 )
 
-// Nested calls share the turn's policy, not its transcript row, attachments
-// or permission-resume state. Only the I/O runs concurrently: hook decisions
-// (including a stop for the whole turn) share mutable agent state.
+// Only an approved desktop call may attach a frame to the outer result.
+// I/O can run concurrently. Hook decisions share mutable agent state.
 type evalDispatch struct {
-	agent     *Agent
-	env       *tools.Env
-	mode      string
-	offered   map[string]bool
-	resources map[string]bool
-	changed   bool
-	turn      sync.RWMutex
-	mu        sync.Mutex
-	cancel    context.CancelFunc
+	agent            *Agent
+	env              *tools.Env
+	mode             string
+	offered          map[string]bool
+	resources        map[string]bool
+	changed          bool
+	desktopRemaining int
+	attachLastFrame  func() error
+	turn             sync.RWMutex
+	mu               sync.Mutex
+	cancel           context.CancelFunc
 }
 
 func (a *Agent) evalRunner(mode string, env *tools.Env) func(context.Context, string, int) (string, error) {
+	return a.evalRunnerWithDesktop(mode, env, 0)
+}
+
+func (a *Agent) desktopLimit(tc llm.ToolCall) int {
+	if tc.Name != tools.ToolRunEvals || !a.hasDesktopTool() {
+		return 0
+	}
+	if a.cfg == nil || !a.cfg.ComputerUse.Scripts.AllowScripts {
+		return 0
+	}
+	var args struct {
+		ComputerUse bool `json:"computer_use"`
+		MaxActions  *int `json:"max_actions"`
+	}
+	if json.Unmarshal([]byte(tc.InputJSON), &args) != nil || !args.ComputerUse {
+		return 0
+	}
+	if args.MaxActions == nil {
+		return a.cfg.ComputerUse.Scripts.DefaultActions
+	}
+	if *args.MaxActions < 1 || *args.MaxActions > a.cfg.ComputerUse.Scripts.MaxActions {
+		return 0
+	}
+	return *args.MaxActions
+}
+
+func (a *Agent) desktopEvalUnavailable(mode string, tc llm.ToolCall) bool {
+	if a.desktopLimit(tc) == 0 {
+		return false
+	}
+	if a.subagent != nil {
+		return true
+	}
+	return !slices.ContainsFunc(a.currentToolDefinitions(mode), func(def llm.ToolDefinition) bool {
+		return def.Name == tools.ToolComputerUse
+	})
+}
+
+// A namesake extension must not inherit the built-in's approval or image sink.
+func (a *Agent) hasDesktopTool() bool {
+	t, ok := a.registry.Get(tools.ToolComputerUse)
+	return tools.ComputerUseBuilt && ok && t.Source == ""
+}
+
+func (a *Agent) evalRunnerWithDesktop(mode string, env *tools.Env, limit int) func(context.Context, string, int) (string, error) {
 	return func(ctx context.Context, code string, timeout int) (string, error) {
 		ctx, cancel := context.WithCancel(ctx)
 		defer cancel()
-		d := evalDispatch{agent: a, mode: mode, env: env, cancel: cancel, offered: make(map[string]bool)}
+		d := evalDispatch{agent: a, mode: mode, env: env, cancel: cancel, offered: make(map[string]bool), desktopRemaining: limit}
 		for _, def := range a.availableToolDefinitions(mode) {
 			if def.Name != tools.ToolRunEvals {
 				d.offered[def.Name] = true
@@ -47,7 +93,21 @@ func (a *Agent) evalRunner(mode string, env *tools.Env) func(context.Context, st
 		for _, name := range a.evalResourceNames(mode) {
 			d.resources[name] = true
 		}
-		result, err := evalscript.RunWithLimits(ctx, code, d.call, evalscript.Limits{Timeout: time.Duration(timeout) * time.Second})
+		if limit > 0 {
+			if !d.offered[tools.ToolComputerUse] || a.subagent != nil {
+				return "", errors.New("computer_use is unavailable this turn")
+			}
+			leased, release, err := tools.AcquireDesktop(ctx)
+			if err != nil {
+				return "", err
+			}
+			defer release()
+			ctx = leased
+		}
+		result, err := evalscript.RunWithLimits(ctx, code, d.call, evalscript.Limits{Timeout: time.Duration(timeout) * time.Second, ComputerUse: limit > 0})
+		if err == nil && d.attachLastFrame != nil {
+			err = d.attachLastFrame()
+		}
 		return string(result), err
 	}
 }
@@ -137,6 +197,24 @@ func (d *evalDispatch) call(ctx context.Context, req evalscript.Request) (json.R
 	if err := d.checkTurn(tc); err != nil {
 		return nil, err
 	}
+	desktop := name == tools.ToolComputerUse && a.hasDesktopTool()
+	if desktop {
+		if d.agent.cfg == nil || !d.agent.cfg.ComputerUse.Scripts.AllowScripts {
+			return nil, errors.New("desktop scripting is disabled by computer_use.scripts.allow_scripts")
+		}
+		if d.desktopRemaining <= 0 || a.subagent != nil {
+			return nil, fmt.Errorf("desktop action unavailable: set computer_use:true and check max_actions (default %d, maximum %d)", a.cfg.ComputerUse.Scripts.DefaultActions, a.cfg.ComputerUse.Scripts.MaxActions)
+		}
+		d.desktopRemaining--
+		// A caught failure must not let a script continue typing or clicking
+		// after focus loss, a denied action or operator intervention.
+		defer func() {
+			if outcome != ToolOutcomeOK {
+				d.desktopRemaining = 0
+				d.attachLastFrame = nil
+			}
+		}()
+	}
 	if req.WithLinks && (client == nil || req.Resource) {
 		return nil, errors.New("callWithLinks requires an MCP tool")
 	}
@@ -145,6 +223,9 @@ func (d *evalDispatch) call(ctx context.Context, req evalscript.Request) (json.R
 		return nil, fmt.Errorf("%s blocked by hook: %s", name, pre.reason)
 	}
 	if tc.InputJSON != string(args) {
+		if desktop && !sameToolArgs(tc.InputJSON, string(args)) {
+			return nil, errors.New("hook changed the approved desktop action")
+		}
 		if err := d.checkTurn(tc); err != nil {
 			return nil, err
 		}
@@ -161,7 +242,9 @@ func (d *evalDispatch) call(ctx context.Context, req evalscript.Request) (json.R
 	if decision.blocked != "" {
 		return nil, fmt.Errorf("%s blocked by hook: %s", name, decision.blocked)
 	}
-	if decision.required && (decision.forced || env.PermissionMode != config.PermModeBypass) {
+	// The outer permission covers only the declared desktop budget. A hook's
+	// explicit ask still requires the operator to call the tool directly.
+	if decision.required && (decision.forced || (!desktop && env.PermissionMode != config.PermModeBypass)) {
 		return nil, fmt.Errorf("%s requires approval; call it directly", name)
 	}
 	if err := ctx.Err(); err != nil {
@@ -316,8 +399,18 @@ func (d *evalDispatch) invoke(ctx context.Context, tc llm.ToolCall, tool string,
 	}
 	env.ToolCallID = tc.ID
 	env.RunEvals = nil
-	env.AttachImage = nil
-	env.ImageRefusal = nil
+	if tool == tools.ToolComputerUse && d.agent.hasDesktopTool() && env.AttachImage != nil {
+		// Defer persistence until the script exits. Temporary frames never
+		// become session assets or accumulate in the model's context.
+		attach := env.AttachImage
+		env.AttachImage = func(name, mime string, data []byte) error {
+			d.attachLastFrame = func() error { return attach(name, mime, data) }
+			return nil
+		}
+	} else {
+		env.AttachImage = nil
+		env.ImageRefusal = nil
+	}
 	env.AttachResultDisplay = nil
 	env.RecordFileObservation = nil
 	env.EvalScript = true

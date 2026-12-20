@@ -137,5 +137,3 @@ coddy serve stop
 ## Как написать адаптер для другого мессенджера
 
 Используйте `sdk/messenger`. Реализуйте `Serve` и `Send`. Добавьте `SendFile`, `Webhook`, `Health`, `Edit`, `Typing`, `Ask` или `Measure` только если платформа их поддерживает. Для карточек включите в манифесте `features.cards: true` вместе с `permissions_surface: true` или `questions_surface: true`. SDK считает обычные ошибки адаптера постоянными, если `Failure` не содержит `Transient: true`; ошибку хоста `network_error` SDK считает временной. В SDK нет эндпоинтов платформ. Новый адаптер не требует изменений ядра. Поместите его рядом с манифестом v3 и соберите той же командой, что и примеры. Контракты пакетов и тесты в отдельном репозитории [`messenger-extensions`](https://github.com/coddy-project/coddy-extentions/tree/main/messenger-extensions) показывают опрос, подписанные обратные вызовы, обновление токена, загрузку в формате multipart, передачу файлов в JSON, идемпотентность и скачивание файлов.
-
-<!-- docsgen:source sha256=e2e469c718ba32ba -->

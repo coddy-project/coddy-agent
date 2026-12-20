@@ -982,6 +982,7 @@ type SessionInfoUpdate struct {
 // session's model: how much of each metered window is spent, when it resets,
 // the wallet balance for wallet keys, and whether a request would be refused
 // right now. Consumers branch on ProviderType for provider-specific fields.
+// A pi-acp row fills one month window from the Google AI Ultra allowance.
 // The update never carries a credential, a hub URL, or a dollar amount.
 //
 // Relative durations (ResetInSec, RetryInSec, Rate.ResetInSec) are corrected

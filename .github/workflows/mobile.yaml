@@ -1,0 +1,20 @@
+name: Build Coddy Mobile
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+    paths: [.github/workflows/mobile.yaml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  mobile:
+    if: github.repository == 'coddy-project/coddy-agent' && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main')
+    uses: coddy-project/coddy-mobile/.github/workflows/build.yaml@main
+    with:
+      # Exercise the integration on workflow PRs without staging unmerged code.
+      agent_sha: ${{ github.event.pull_request.base.sha || github.sha }}
