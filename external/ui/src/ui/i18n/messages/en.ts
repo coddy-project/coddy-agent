@@ -965,6 +965,10 @@ export const messagesEn: Record<string, string> = {
   "settings.schema.providers.usage_limits_panel.label": "Usage limits panel",
   "settings.schema.providers.usage_limits_panel.desc":
     "Show account limits in Statistics, the context popover, the console footer and /usage. Applies to NeuralDeep, Codex, Devin, OpenCode Go and OpenAI-compatible providers (GET {api_base}/limits). Turn off to stop checking this provider.",
+  "settings.schema.providers.enable.label": "Enabled",
+  "settings.schema.providers.enable.desc":
+    "Turn off to hide this provider's chat models without deleting its keys or models. Saved selections fall back to the first available chat model. Requests that explicitly name a disabled model fail. Usage checks have a separate switch.",
+  "settings.providers.offBadge": "Off",
 
   "settings.schema.providers.acp.label": "ACP agent",
   "settings.schema.providers.acp.desc":

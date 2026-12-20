@@ -1635,6 +1635,12 @@
             "title": "API key command",
             "type": "string"
           },
+          "enable": {
+            "default": true,
+            "description": "Turn off to hide this provider's chat models without deleting its keys or models. Saved selections fall back to the first available chat model. Requests that explicitly name a disabled model fail. Usage checks have a separate switch.",
+            "title": "Enabled",
+            "type": "boolean"
+          },
           "kimi_identity": {
             "description": "Stable random identity of this Kimi provider row.",
             "title": "Kimi identity",
@@ -1722,6 +1728,7 @@
         "x-coddy-property-order": [
           "name",
           "type",
+          "enable",
           "region",
           "mode",
           "kimi_identity",

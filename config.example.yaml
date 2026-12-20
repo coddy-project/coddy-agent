@@ -66,6 +66,12 @@ providers:
     # Optional bound on each LLM HTTP request, including the streamed body read.
     # 0 (default) sets no client timeout; raise it only if you want a hard cap.
     # timeout_ms: 300000
+    # Optional pause switch. false keeps this row, its credentials and its
+    # models[] entries in the file but hides the provider's models from every
+    # model picker (the web UI composer, the console, the Telegram and
+    # Pachca gateways, ACP) and refuses a turn naming one of them; true (or the
+    # key left out) offers them again.
+    # enable: false
 
   # Local Ollama or llama.cpp server (OpenAI-compatible)
   # - name: local

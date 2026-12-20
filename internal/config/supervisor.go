@@ -119,7 +119,7 @@ func (s Supervisor) Validate(cfg *Config) error {
 		}
 	}
 	if s.Model != "" {
-		if _, err := cfg.ResolveLLM(s.Model); err != nil {
+		if _, err := cfg.resolveLLM(s.Model, true); err != nil {
 			return fmt.Errorf("supervisor.model: %w", err)
 		}
 	}

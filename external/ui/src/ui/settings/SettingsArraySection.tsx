@@ -313,6 +313,13 @@ export function SettingsArraySection(props: {
                 onClick={() => setView({ mode: "edit", index: i })}
               >
                 {rowLabel(row, labelField, i)}
+                {i18nDomain === "providers" &&
+                row !== null &&
+                typeof row === "object" &&
+                "enable" in row &&
+                row.enable === false
+                  ? ` (${t("settings.providers.offBadge")})`
+                  : ""}
               </button>
               <button
                 type="button"
