@@ -37,10 +37,11 @@ func TestChatStreamReasoningOrder(t *testing.T) {
 		},
 		{
 			"separate deltas",
-			aggregatorChunk(`{"content":"An"}`) +
-				aggregatorChunk(`{"reasoning":"Think."}`) +
+			aggregatorChunk(`{"reasoning":"Think"}`) +
+				aggregatorChunk(`{"content":"An"}`) +
+				aggregatorChunk(`{"reasoning":"."}`) +
 				aggregatorChunk(`{"content":"swer"}`),
-			[]delta{{text: "An"}, {reasoning: "Think."}, {text: "swer"}},
+			[]delta{{reasoning: "Think"}, {text: "An"}, {reasoning: "."}, {text: "swer"}},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -63,6 +64,20 @@ func TestChatStreamReasoningOrder(t *testing.T) {
 						t.Errorf("answer = %q, want Answer", resp.Content)
 					}
 				})
+			}
+		})
+	}
+}
+
+func TestChatStreamTruncatedAfterMixedDelta(t *testing.T) {
+	sse := aggregatorChunk(`{"thinking":"Think"}`) + aggregatorChunk(`{"content":"An","thinking":"."}`)
+	openAI, done := streamStubProvider(t, sse)
+	defer done()
+	for name, p := range map[string]Provider{"openai": openAI, "kimi": kimiChatStreamFixture(t, sse)} {
+		t.Run(name, func(t *testing.T) {
+			resp, err := p.Stream(t.Context(), nil, nil, func(StreamChunk) {})
+			if !IsStreamTruncated(err) || resp == nil || resp.Content != "An" || resp.Reasoning != "Think." {
+				t.Fatalf("truncated response = %+v, err = %v", resp, err)
 			}
 		})
 	}

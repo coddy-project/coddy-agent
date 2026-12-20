@@ -262,13 +262,17 @@ func (s *aggregatorReasoningState) reasoningBeforeAnswer(wantReasoning, wantAnsw
 			continue
 		}
 		delta := gjson.Get(f.data, "choices.0.delta")
+		text := delta.Get("content").String()
 		if r := delta.Get("reasoning_content").String(); r != "" {
+			if text != "" {
+				return fmt.Errorf("reasoning %q and answer text %q arrived in the same frame", r, text)
+			}
 			if answer.Len() > 0 {
 				return fmt.Errorf("reasoning %q arrived after answer text %q", r, answer.String())
 			}
 			reasoning.WriteString(r)
 		}
-		answer.WriteString(delta.Get("content").String())
+		answer.WriteString(text)
 	}
 	if reasoning.String() != wantReasoning || answer.String() != wantAnswer {
 		return fmt.Errorf("streamed reasoning %q and answer %q, want %q and %q", reasoning.String(), answer.String(), wantReasoning, wantAnswer)

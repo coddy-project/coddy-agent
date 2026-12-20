@@ -162,6 +162,7 @@ func (p *kimiChatProvider) Stream(ctx context.Context, messages []Message, tools
 	}
 	defer func() { _ = resp.Body.Close() }()
 	result := &Response{UsageIncomplete: true}
+	var text chatStreamText
 	builders := map[int]*ToolCall{}
 	named := map[int]bool{}
 	idPresent := map[int]bool{}
@@ -223,16 +224,7 @@ func (p *kimiChatProvider) Stream(ctx context.Context, messages []Message, tools
 			result.StopReason = mapOpenAIStopReason(finishReason)
 			done = true
 		}
-		// As in openAIProvider.Stream, finish reasoning before starting
-		// the answer when both arrive in the same delta.
-		if reason := openAIReasoningText(c.Delta.RawJSON()); reason != "" {
-			result.Reasoning += reason
-			emit(StreamChunk{ReasoningDelta: reason})
-		}
-		if c.Delta.Content != "" {
-			result.Content += c.Delta.Content
-			emit(StreamChunk{TextDelta: c.Delta.Content})
-		}
+		text.appendDelta(&c.Delta, emit)
 		for _, tc := range c.Delta.ToolCalls {
 			i := int(tc.Index)
 			b := builders[i]
@@ -268,6 +260,8 @@ func (p *kimiChatProvider) Stream(ctx context.Context, messages []Message, tools
 			}
 		}
 	}
+	result.Content = text.content.String()
+	result.Reasoning = text.reasoning.String()
 	if err == nil && scanner.Err() != nil {
 		cause := scanner.Err()
 		if ctx.Err() != nil {
