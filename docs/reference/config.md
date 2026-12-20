@@ -61,7 +61,8 @@ API credentials and transport selection for upstream LLM vendors. When api_key i
 | `providers[].api_key_command` | string |  | Optional credential-helper command. When api_key is empty it runs via the detected host shell (pwsh, powershell, or cmd on Windows; bash or sh elsewhere) and the trimmed stdout is used as the key. On failure resolution falls back to NAME_API_KEY. For type "kimi", Platform can use this command; subscription rejects it. Never run for types "codex", "acp" and "cursor", which take no key. |
 | `providers[].proxy` | string | inherit | inherit (the default, the same as leaving the key out), none, or a proxy URL: http://, https://, socks5:// or socks5h://. inherit follows the proxy the environment of the Coddy process names - HTTPS_PROXY, HTTP_PROXY and NO_PROXY, never for a loopback address; ALL_PROXY is not read. none connects directly and ignores those variables. A proxy URL sends every request of this row through that proxy, NO_PROXY and loopback included; with SOCKS the proxy resolves host names. The setting covers every request of the provider: its completions, its model list, its account usage and its sign-in. For types "acp" and "cursor" the agent makes its own requests: inherit leaves the proxy variables of Coddy's environment as they are, ALL_PROXY included, a proxy URL is passed to it as HTTPS_PROXY and HTTP_PROXY, with NO_PROXY set to the loopback addresses and ALL_PROXY removed, none removes the proxy variables from its environment, and whether the agent honours them is up to the agent. |
 | `providers[].timeout_ms` | integer | 0 | Optional bound on each LLM HTTP request to this provider, including the streamed body read; for types "acp" and "cursor", on each prompt the agent answers. 0 (the default) sets no client timeout, so slow prompt processing on large contexts is never cut short. |
-| `providers[].usage_limits_panel` | boolean or null | true | Show this provider's account usage panel (the console footer line and /usage, the usage section and banner in the web UI) and read the provider's usage endpoint for it (GET /v1/limits for type neuraldeep, the Codex backend's usage endpoint for type codex, the seat-management status RPC for type devin, GET {api_base}/limits for type openai). For type opencode, only the Go gateway reports limits (GET /inference/go/v1/usage). For type kimi, subscription usage reads /usages and Platform has no usage source. Omit or true keeps the panel on; false hides it and stops those reads for this row. Only providers whose type has a usage source are affected. |
+| `providers[].usage_limits_panel` | boolean or null | true | Show this provider's account usage panel (the console footer line and /usage, the usage section and banner in the web UI) and read the provider's usage endpoint for it (GET /v1/limits for type neuraldeep, the Codex backend's usage endpoint for type codex, the seat-management status RPC for type devin, GET {api_base}/limits for type openai). For type kimi, subscription usage reads /usages and Platform has no usage source. For type opencode, only the Go gateway reports limits (GET /inference/go/v1/usage). An acp row whose command is pi-acp reads the Google AI Ultra monthly allowance (percent used is 100 minus remainingPercentage, plus resetTime) and drops that bearer; model calls stay on pi-acp. Omit or true keeps the panel on; false hides it and stops those reads for this row. Only providers whose type has a usage source are affected, plus that pi-acp command. |
+| `providers[].enable` | boolean or null | true | Enable chat models from this provider (default true). With false, Coddy keeps credentials and models, hides them from chat pickers and rejects explicit requests for these models. Saved selections fall back to the first available chat model. Usage checks are independent. |
 | `providers[].acp` | object or null |  | The agent a provider of type "acp" or "cursor" runs: a local program that speaks the Agent Client Protocol on stdio, started on the first call and kept for every session of the row (one per session with process: per_session, one per workspace when a value names ${CWD}), stopped after idle_timeout_ms without a call. A cursor row may omit this block and use Cursor defaults; see https://coddy.dev/docs/features/acp-provider. |
 | `providers[].acp.command` | string |  | The agent program (looked up on PATH), for example claude-agent-acp, codex-acp, opencode, pi-acp or coddy. Required for type acp; type cursor defaults to agent. |
 | `providers[].acp.args` | list of strings |  | Arguments after the command, for example [acp] for opencode and coddy. For type cursor, when command and args are empty, the default is [acp]. |
@@ -198,7 +199,7 @@ Filesystem and shell policy for built-in tools.
 | `tools.output_limits.default` | integer or null | 1000 | Applies to any tool not named above, including MCP tools. 0 means unlimited. |
 | `tools.background` | object |  | Commands the agent runs detached in the session task pool instead of blocking a turn. The pool dies with the coddy process; each task's metadata and captured output stay in the session bundle, and a task interrupted by a restart is reported as orphaned. |
 | `tools.background.enable` | boolean or null | true | Offer the background option on run_command and expose the background task tools. |
-| `tools.background.max_concurrent` | integer | 5 | How many background tasks one session may run at once. 0 uses the default. |
+| `tools.background.max_concurrent` | integer | 20 | How many background tasks one session may run at once. 0 uses the default. |
 | `tools.background.default_timeout_seconds` | integer | 900 | Hard limit for a task started without an explicit timeout and without a duration estimate. 0 uses the default. |
 | `tools.background.max_timeout_seconds` | integer | 3600 | Ceiling applied to any requested or estimate-derived timeout. 0 uses the default. |
 | `tools.background.output_buffer_bytes` | integer | 262144 | How much of each task's output stays in memory for the status ticker. The full log is still written to the session bundle. 0 uses the default. |
@@ -242,8 +243,8 @@ User-defined child agents the model can delegate to with spawn_agent. Definition
 | `subagents.enable` | boolean or null | true | Register the spawn_agent tool and list the subagent catalog in the system prompt. |
 | `subagents.dirs` | list of strings | [] | Extra definition directories, read after the four default folders and stronger than them. The defaults are always read, lowest priority first: ${HOME}/.agents/agents, the project's .agents/agents, ${CODDY_HOME}/agents, the project's .coddy/agents; then these entries in their order. A definition found in several directories is taken from the last one in this order, and a directory named twice is read at its last place. ${CODDY_HOME} expands when the file is loaded, ${HOME} and ~ to your home folder, ${CWD} and a relative path against the session's workspace. Directories inside the workspace are project scope and follow the trust policy. |
 | `subagents.project_trust` | string, one of `ask`, `allow`, `deny` | ask | Trust policy for definitions found inside the workspace, which travel with the checkout: "ask" loads them but refuses to spawn one until the operator approved that exact file for that workspace (the shield in Settings -> Subagents, coddy agents trust on the machine running coddy, or POST /coddy/subagents/{name}/trust with the session workspace as cwd); "allow" treats them like the operator's own files; "deny" never reads them. |
-| `subagents.max_concurrent` | integer | 4 | How many subagent runs the whole process may have in flight at once, whatever session started them. Starting past the limit is refused, not queued. 0 uses the default. |
-| `subagents.max_depth` | integer or null | 1 | How deep spawning may nest: 1 lets a session spawn subagents that cannot spawn further; 0 forbids spawning everywhere. Omit for the default. |
+| `subagents.max_concurrent` | integer | 10 | How many subagent runs the whole process may have in flight at once, whatever session started them. Starting past the limit is refused, not queued. 0 uses the default. |
+| `subagents.max_depth` | integer or null | 3 | How deep spawning may nest: 1 lets a session spawn subagents that cannot spawn further; 0 forbids spawning everywhere. Omit for the default. |
 | `subagents.default_timeout_seconds` | integer | 1800 | Hard limit for one run whose definition and call give no timeout. Capped by tools.background.max_timeout_seconds. 0 uses the default. |
 | `subagents.max_turns` | integer | 0 | ReAct rounds a child may take. 0 follows agent.max_turns. |
 
@@ -480,6 +481,39 @@ Coddy for Browser: the extension connects to the HTTP server, lets chats work in
 | `browser.serve_remote` | boolean | false | Let other Coddy processes drive the browsers connected here: a console or an editor on this machine, a node of the swarm. They call /coddy/browser/v1 with this server's API credential, and the extension asks the person before the first action of each such chat. Needs browser.token. |
 | `browser.remotes` | list of strings | [] | Coddy servers whose browsers the chats of this process may use, besides its own: a name of httpserver.remotes, or a server address such as a node mount of a swarm relay (https://relay:8443/swarm/nodes/home), whose token is found like --remote's. That server needs browser.serve_remote. |
 
+### `computer_use`
+
+Model-driven desktop control. It takes effect only in a binary built with the computeruse tag on a supported platform.
+
+| Key | Type | Default | Description |
+|-----|------|---------|-------------|
+| `computer_use.enable` | boolean | false | Send desktop screenshots to the model provider and let the model control keyboard and mouse input on this host. Enable only when you consent to both. |
+| `computer_use.backend` | string, one of `auto`, `xorg`, `wayland`, `native` | auto | Select a desktop backend. Use auto to detect the desktop, xorg or wayland for Linux, or native for Windows and macOS. |
+| `computer_use.screenshot` | object |  | Screenshot size, encoding and capture delay. |
+| `computer_use.screenshot.resolution` | string | source | Use source to capture at native dimensions as lossless PNG, or enter WIDTHxHEIGHT in ASCII with no leading zeros to capture a scaled JPEG. Each custom dimension must be 240-4096 pixels and the area must not exceed 4096 x 2160 pixels. |
+| `computer_use.screenshot.jpeg_quality` | integer | 88 | JPEG quality when the screenshot resolution is an explicit size. Does not apply to PNG screenshots captured in source mode. |
+| `computer_use.screenshot.settle_timeout_ms` | integer | 450 | Wait this long after a desktop action before taking a screenshot. Set 0 to skip the wait. |
+| `computer_use.input` | object |  | Desktop input the model may control. |
+| `computer_use.input.allow_mouse` | boolean | true | Let the model use the mouse. |
+| `computer_use.input.allow_keyboard` | boolean | true | Let the model use the keyboard. |
+| `computer_use.safety` | object |  | Limits for desktop actions. |
+| `computer_use.safety.action_timeout_seconds` | integer | 60 | Time limit in seconds for a desktop action. |
+| `computer_use.scripts` | object |  | Computer use script execution and action limits. |
+| `computer_use.scripts.allow_scripts` | boolean | true | Let the model run computer use scripts. |
+| `computer_use.scripts.max_actions` | integer | 10 | Maximum number of desktop actions per script. |
+| `computer_use.scripts.default_actions` | integer | 1 | Action budget when a script call leaves it unspecified. Cannot exceed scripts.max_actions. |
+
+### `dashboard`
+
+The session dashboard of the web UI: sessions grouped by what they are doing now.
+
+| Key | Type | Default | Description |
+|-----|------|---------|-------------|
+| `dashboard.enable` | boolean or null | true | Show the Dashboard screen in the web UI. The HTTP endpoint answers either way. |
+| `dashboard.show_provider_limits` | boolean or null | true | Show provider limits on the dashboard. Defaults to true. |
+| `dashboard.refresh_interval_seconds` | integer | 10 | Dashboard refresh interval in seconds. 0 means the default of 10 seconds. Allowed range: 5 to 3600 seconds. |
+| `dashboard.idle_window_hours` | integer | 24 | How long a finished session stays in the done column. 0 means the default of 24 hours. At most 8760 hours (one year). |
+
 ### `decisions`
 
 Ask the selected decisions model whether a shell command is safe before the permission gate decides: a safe command runs without a prompt, an unsafe one is asked about in every mode, bypass included, and rejected where nobody can answer. See https://coddy.dev/docs/features/decisions.
@@ -507,7 +541,7 @@ Operator-approved extension ZIP packages installed on startup. Coddy computes th
 | `extensions.packages` | list of objects |  | Extension ZIP paths, relative to the configuration file or absolute. Each package is enabled by default; set enabled to false to install without enabling. |
 | `extensions.packages[].path` | string |  | Extension ZIP path. |
 | `extensions.packages[].enabled` | boolean or null |  | Whether the package is enabled after installation; omitted means true. |
-| `extensions.channels` | map of objects |  | Host-side access policies for extension messenger channels, keyed by extension/channel id. Each policy supports admins, default_access, require_workspace and per-chat access, users, workspace and presentation overrides; presentation independently controls steps, narrative, cards and reasoning. |
+| `extensions.channels` | map of objects |  | Host access policies keyed by extension/channel id. Set admins, default_access and require_workspace here. Each group can override access, users, workspace and presentation. The resume_all list names administrators who can resume any server session in direct messages or, under chats, in that group. |
 
 ### `metrics`
 
@@ -725,7 +759,7 @@ Bounds for background execution (`config.ToolBackground`). A backgrounded `run_c
 
 ### `subagents`
 
-Subagents (`config.Subagents`, `internal/config/subagents.go`): child agents the model delegates to with the `spawn_agent` tool. A definition is a markdown file with YAML frontmatter (`name`, `description`, `model`, `reasoning`, `mode`, `tools`, `disallowed_tools`, `permission_mode`, `max_turns`, `timeout_seconds`, `background`, `hidden`) whose body is the child's role. Each run is a background task of the parent session with its own child session and transcript, so `background_list` / `background_output` / `background_wait` / `background_stop`, the Tasks panel and `GET /coddy/sessions/{id}/background-tasks` all see it. `0` on `max_concurrent`, `default_timeout_seconds` and `max_turns` means "use the default"; `max_depth` is the exception, omit it for the default `1`, because an explicit `0` forbids spawning everywhere. See `docs/features/subagents.md`.
+Subagents (`config.Subagents`, `internal/config/subagents.go`): child agents the model delegates to with the `spawn_agent` tool. A definition is a markdown file with YAML frontmatter (`name`, `description`, `model`, `reasoning`, `mode`, `tools`, `disallowed_tools`, `permission_mode`, `max_turns`, `timeout_seconds`, `background`, `hidden`) whose body is the child's role. Each run is a background task of the parent session with its own child session and transcript, so `background_list` / `background_output` / `background_wait` / `background_stop`, the Tasks panel and `GET /coddy/sessions/{id}/background-tasks` all see it. `0` on `max_concurrent`, `default_timeout_seconds` and `max_turns` means "use the default"; `max_depth` is the exception, omit it for the default `3`, because an explicit `0` forbids spawning everywhere. See `docs/features/subagents.md`.
 
 Approvals for project-scope definitions are recorded in `~/.coddy/subagents-trust.json`, keyed by the canonical workspace path (a linked git worktree uses its main checkout's), the definition name and a digest of the file, so editing an approved file asks again. `permission_mode`, `tools` and `disallowed_tools` in a definition can only narrow what the parent could do, in every scope.
 

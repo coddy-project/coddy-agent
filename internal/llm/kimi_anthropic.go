@@ -122,7 +122,7 @@ func (p *kimiAnthropicProvider) request(ctx context.Context, messages []Message,
 		case RoleSystem:
 			system = append(system, map[string]any{"type": "text", "text": m.Content})
 		case RoleUser:
-			msgs = append(msgs, map[string]any{"role": "user", "content": anthropicUserBlocks(m)})
+			msgs = append(msgs, map[string]any{"role": "user", "content": anthropicUserBlocks(m, false)})
 		case RoleAssistant:
 			blocks := kimiAnthropicAssistant(m, p.input.ReasoningEffort != "off")
 			msgs = append(msgs, map[string]any{"role": "assistant", "content": blocks})

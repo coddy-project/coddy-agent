@@ -23,6 +23,7 @@ export type CoddyEnv =
     };
 
 import { rememberRelayHome } from "./pageMemory";
+import { desktopStream } from "./desktopStream";
 
 const STORAGE_KEY = "coddy_env";
 
@@ -540,7 +541,9 @@ export function installRemoteFetchShim(): void {
       if (path == null || !isApiPath(path) || isAuthPath(path)) {
         return original(input, init);
       }
-      return original(input, init).then((res) => {
+      const stream =
+        typeof input === "string" ? desktopStream(path, init) : null;
+      return (stream ?? original(input, init)).then((res) => {
         if (res.status === 401) {
           notifyLocalApiUnauthorized();
         }

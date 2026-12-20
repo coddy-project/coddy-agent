@@ -39,18 +39,22 @@ description: |
   and reads project rules, skills, subagents and hooks from the repository it
   is working in.
 
-# tmux is suggested, not required: Coddy runs without it, and its console runs
-# well inside it, where a session outlives a closed terminal or a dropped SSH
-# connection. A suggestion is named and never installed: apt and zypper list it
-# during the install, and it stays in the package metadata for dnf
-# (rpm -q --suggests). The Homebrew cask says the same in its caveats.
 replaces:
   - coddy-desktop
 conflicts:
   - coddy-desktop
 
+# HTTPS uses the system trust store. Keep console and desktop extras opt-in.
+depends:
+  - ca-certificates
+
+recommends:
+  - git
+  - ripgrep
+
 suggests:
   - tmux
+  - chromium
 
 contents:
   - src: coddy

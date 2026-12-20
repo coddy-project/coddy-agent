@@ -21,7 +21,7 @@ func openAPISpec() map[string]interface{} {
 		"openapi": "3.0.3",
 		"info": map[string]interface{}{
 			"title": "Coddy HTTP API",
-			"description": "OpenAI-compatible endpoints backed by Coddy sessions and agents. **`GET /v1/models`** returns one list: **agent**, **plan**, and **ask** first (**`owned_by`**: **`coddy`**), then every chat-capable **`models[].model`** row (**`id`** is the YAML selector, **`owned_by`** is the provider prefix; a provider row named **`coddy`** gives its rows **`owned_by`** **`coddy`** too, a session profile carries **`profile: true`**). " +
+			"description": "OpenAI-compatible endpoints backed by Coddy sessions and agents. **`GET /v1/models`** returns one list: **agent**, **plan**, and **ask** first (**`owned_by`**: **`coddy`**), then every chat-capable **`models[].model`** row (**`id`** is the YAML selector, **`owned_by`** is the provider prefix; a provider row named **`coddy`** gives its rows **`owned_by`** **`coddy`** too, a session profile carries **`profile: true`**). **`providers[].enable: false`** hides the provider's chat models without removing them. An explicit **`model`** or **`metadata.model`** selecting one returns **400** (**`provider_disabled`**), as does a profile request with no remaining chat model after disabling providers. " +
 				"Classify POST **model** values: **agent** / **plan** / **ask** run the ReAct agent; a selector with **provider/rest** form (see config) that appears in **`models`** runs one provider call with the client's messages and function tools; Coddy does not execute those tools. " +
 				"**`metadata.model`** may appear only on agent/plan/ask requests to set the session **`SelectedModelID`**; it is **not** allowed on direct completion. " +
 				"**`metadata.reasoning`** (optional, agent/plan/ask only) sets the reasoning level; it must be one of the effective model's **`reasoning_levels`**, or **`off`** where the model's provider can turn thinking off (null/empty clears). **`metadata.toolset`** (optional, agent/plan/ask only) picks a **`toolsets[]`** preset for the session, or **`default`** for every tool of the mode; a name the configuration does not have is **400**. Levels map to provider controls (**`reasoning_effort`**; **`qwen3*`** models on OpenAI-compatible providers also pin **`chat_template_kwargs.enable_thinking`**, off included). " +
@@ -396,6 +396,89 @@ func openAPISpec() map[string]interface{} {
 							},
 						},
 						"503": errorResponseRef(),
+					},
+				},
+			},
+			"/coddy/dashboard": map[string]interface{}{
+				"get": map[string]interface{}{
+					"summary": "The session dashboard of this server",
+					"description": "One card per root conversation of this server, each with the status it is in: **waiting** (a permission or a question prompt holds it), **working** (its own turn runs), **background** (its own turn is not active and work it started is still in flight - a background process or a delegated subagent run, nested ones counted under the root - or a finished run's automatic continuation is on its way to resume the session), **error** (its latest outcome failed and nothing runs there now) or **idle** (finished). A waiting session wins over every other state its open turn or its work would give it, and a running turn stays in **working** even when background work also runs. " +
+						"Statuses come in that order, and inside one status rows are newest first by **updatedAt**; on the dashboard screen **working** and **background** share the Working column - the status says which of the two a card is in. Only the **idle** rows are cut, at **dashboard.idle_window_hours** of this server's configuration (default 24): a failure stays until a later successful turn clears it, as in History. " +
+						"Optional **all=true** (or **1**) returns every eligible row from one scan in a single answer, ignoring **limit** and **cursor**, with **nextCursor** null and **hasMore** false; the dashboard screen reads the board this way so its columns cannot shift under it while it reads. " +
+						"Without it rows are paged like **GET /coddy/sessions**: **limit** (capped at 100) and a numeric **cursor** offset, with **nextCursor** (null on the last page) and **hasMore** in the answer. The columns are sorted before paging, so every eligible session beyond the idle window stays reachable page by page rather than silently disappearing; offsets are not a snapshot when sessions change between requests. " +
+						"Like **GET /coddy/sessions**, only root conversations are listed - subagent children never become rows - and a conversation nobody wrote in is left out unless it is pinned, something runs there or a continuation is on its way to it. " +
+						"A row carries **gitBranch** when the session working directory is in a checkout with HEAD on a readable local branch. It is omitted outside Git, with detached HEAD, or when the branch cannot be read. " +
+						"A row carries **model** when the session overrode the default, **todoDone** / **todoTotal** when its todo checklist has entries, **workMs** for how long this session's own turns have run (the clocks they left, plus the turn this process is still running), **tasksRunning** / **tasksTotal** for background tasks as the session header counts them (this session's own, system tasks left out, finished ones in the total), **turnStartedAt** / **turnElapsedMs** while this process runs its turn, and **unread** when its activity is newer than the reader's cursor. " +
+						"**turnActive** describes only the session's own turn, and **backgroundRunning** only the tasks actually in flight - running background work, a child's included, folded into this root - so it reads zero while a finished run's result is being handed back to the session, the gap the **background** status still covers. " +
+						"The dashboard is per server: a client attached to another node reads that node's sessions, and nothing is aggregated across a swarm. Provider limits are not part of this answer; they are served by the providers usage route and read on demand.",
+					"parameters": []interface{}{
+						map[string]interface{}{
+							"name":        "limit",
+							"in":          "query",
+							"schema":      map[string]string{"type": "integer"},
+							"description": "How many rows the answer carries, capped at 100. The columns are sorted before the limit applies, so a smaller page keeps the sessions that need the reader most.",
+						},
+						map[string]interface{}{
+							"name":        "cursor",
+							"in":          "query",
+							"schema":      map[string]string{"type": "integer"},
+							"description": "Numeric offset from a previous answer's **nextCursor**, to read the next page of the sorted columns.",
+						},
+						map[string]interface{}{
+							"name":        "all",
+							"in":          "query",
+							"schema":      map[string]string{"type": "string"},
+							"description": "Return every eligible row in one answer (accepts **true** or **1**), ignoring **limit** and **cursor**; the dashboard board reads the whole snapshot this way. Paginated clients keep using **limit** and **cursor**.",
+						},
+					},
+					"responses": map[string]interface{}{
+						"200": map[string]interface{}{
+							"description": "The sessions of this server in their columns",
+							"content": map[string]interface{}{
+								"application/json": map[string]interface{}{
+									"schema": map[string]interface{}{
+										"type": "object",
+										"properties": map[string]interface{}{
+											"object":          map[string]string{"type": "string"},
+											"generatedAt":     map[string]string{"type": "string"},
+											"activeCount":     map[string]string{"type": "integer"},
+											"idleWindowHours": map[string]string{"type": "integer"},
+											"nextCursor":      map[string]interface{}{"type": "string", "nullable": true},
+											"hasMore":         map[string]string{"type": "boolean"},
+											"sessions": map[string]interface{}{
+												"type": "array",
+												"items": map[string]interface{}{
+													"type": "object",
+													"properties": map[string]interface{}{
+														"id":                map[string]string{"type": "string"},
+														"status":            map[string]interface{}{"type": "string", "enum": []string{"waiting", "working", "background", "error", "idle"}},
+														"title":             map[string]string{"type": "string"},
+														"model":             map[string]string{"type": "string"},
+														"cwd":               map[string]string{"type": "string"},
+														"repoRoot":          map[string]string{"type": "string"},
+														"gitBranch":         map[string]string{"type": "string"},
+														"updatedAt":         map[string]string{"type": "string"},
+														"turnStartedAt":     map[string]string{"type": "string"},
+														"turnElapsedMs":     map[string]string{"type": "integer"},
+														"workMs":            map[string]string{"type": "integer"},
+														"todoDone":          map[string]string{"type": "integer"},
+														"todoTotal":         map[string]string{"type": "integer"},
+														"tasksRunning":      map[string]string{"type": "integer"},
+														"tasksTotal":        map[string]string{"type": "integer"},
+														"unread":            map[string]string{"type": "boolean"},
+														"pinned":            map[string]string{"type": "boolean"},
+														"turnActive":        map[string]string{"type": "boolean"},
+														"backgroundRunning": map[string]string{"type": "integer"},
+														"permissionPending": map[string]string{"type": "boolean"},
+														"questionPending":   map[string]string{"type": "boolean"},
+													},
+												},
+											},
+										},
+									},
+								},
+							},
+						},
 					},
 				},
 			},
@@ -1241,7 +1324,7 @@ func openAPISpec() map[string]interface{} {
 			"/coddy/config/reasoning-levels": map[string]interface{}{
 				"get": map[string]interface{}{
 					"summary":     "Reasoning levels a model id offers (UI)",
-					"description": "Resolves the reasoning levels a logical model id would offer with **no** **`models[].reasoning_levels`** override configured, so the settings form can fill that field instead of relying on the operator knowing each family's tiers. Detection is model-id based (**`gpt-5*`** -> **`minimal,low,medium,high`**; OpenAI **`o`**-series, **`gpt-oss*`**, **`qwen3*`**, and Claude extended-thinking models -> **`low,medium,high`**). The provider type decides the Codex remap (**`minimal`** becomes **`none`**): **`provider_type`**, when sent, is the type currently chosen in the settings form and wins over the saved config, so an unsaved or just-retyped provider row is honoured; without it the **`model`** provider prefix is looked up in the active config. When the saved provider is **`acp`**, the gateway asks the agent instead of guessing from the id: the levels are the values of its **`thought_level`** option for the model the agent is currently on, without selecting another model; a different model is reported as not detected. A model id with no reasoning support is **not** an error: it answers **`{\"ok\":true,\"levels\":[],\"detected\":false}`**. When the form type is **`acp`** but no saved row carries the agent command, the answer is **`ok:false`** rather than id-name detection. A malformed id (the form is mid-edit) answers **200** with **`ok:false`** and an **`error`** for inline display; only a missing **`model`** parameter is **400**, reported as the flat **`{\"ok\":false,\"error\":...}`** the other **`/coddy/config`** routes use.",
+					"description": "Resolves the reasoning levels a logical model id would offer with **no** **`models[].reasoning_levels`** override configured, so the settings form can fill that field instead of relying on the operator knowing each family's tiers. For a saved OpenCode provider, the gateway reads effort tiers from its model listing unless the form selects another provider type. Without effort metadata, detection is model-id based (**`gpt-5*`** -> **`minimal,low,medium,high`**; OpenAI **`o`**-series, **`gpt-oss*`**, **`qwen3*`**, and Claude extended-thinking models -> **`low,medium,high`**). The provider type decides the Codex remap (**`minimal`** becomes **`none`**): **`provider_type`**, when sent, is the type currently chosen in the settings form and wins over the saved config, so an unsaved or just-retyped provider row is honoured; without it the **`model`** provider prefix is looked up in the active config. When the saved provider is **`acp`**, the gateway asks the agent instead of guessing from the id: the levels are the values of its **`thought_level`** option for the model the agent is currently on, without selecting another model; a different model is reported as not detected. A model id with no reasoning support is **not** an error: it answers **`{\"ok\":true,\"levels\":[],\"detected\":false}`**. When the form type is **`acp`** but no saved row carries the agent command, the answer is **`ok:false`** rather than id-name detection. A malformed id (the form is mid-edit) answers **200** with **`ok:false`** and an **`error`** for inline display; only a missing **`model`** parameter is **400**, reported as the flat **`{\"ok\":false,\"error\":...}`** the other **`/coddy/config`** routes use.",
 					"operationId": "coddyConfigReasoningLevelsGet",
 					"parameters": []interface{}{
 						map[string]interface{}{
@@ -2307,7 +2390,7 @@ func openAPISpec() map[string]interface{} {
 					"operationId": "browserConnect",
 					"security":    []interface{}{},
 					"parameters": []interface{}{
-						map[string]interface{}{"in": "header", "name": "Origin", "required": true, "schema": map[string]string{"type": "string"}, "description": "A chrome-extension:// or moz-extension:// origin."},
+						map[string]interface{}{"in": "header", "name": "Origin", "required": true, "schema": map[string]string{"type": "string"}, "description": "A chrome-extension://, moz-extension://, or safari-web-extension:// origin."},
 						map[string]interface{}{"in": "header", "name": "Connection", "required": true, "schema": map[string]string{"type": "string"}, "description": "Must include the Upgrade token."},
 						map[string]interface{}{"in": "header", "name": "Upgrade", "required": true, "schema": map[string]string{"type": "string", "example": "websocket"}},
 						map[string]interface{}{"in": "header", "name": "Sec-WebSocket-Key", "required": true, "schema": map[string]string{"type": "string"}},
@@ -3624,7 +3707,7 @@ func openAPISpec() map[string]interface{} {
 			"/coddy/providers/{name}/usage": map[string]interface{}{
 				"get": map[string]interface{}{
 					"summary":     "Get provider account usage",
-					"description": "Account usage behind a provider row, for the status bar of every surface. Sources include `opencode` on the Go gateway (GET /inference/go/v1/usage for the five-hour, weekly and monthly limits), `neuraldeep` (the hub's read-only `GET /v1/limits`), `codex` (the Codex backend's usage endpoint, read with the saved ChatGPT OAuth token) and `devin` (the seat-management status RPC of the Devin API server) - each read with the row's own credential and `proxy`. Answers `{ok:true, usage}` with the `provider_usage` snapshot (plan, metered windows as percent used with reset times, the live minute, the cooldown, the account's ruble wallet, the blocked state with its blockers and retry time, the models that bypass the windows - a source reports only the fields it has, so Codex and Devin carry windows and plan without wallet, rpm or cooldown); `{ok:false, unsupported:true}` for a provider type without a source, plus `disabled:true` when the row's usage limits panel is switched off (`providers[].usage_limits_panel: false`, nothing is read for that row); `{ok:false, error, usage}` when the read failed, with the previous snapshot marked `stale` so a client keeps the last numbers; 404 for an unknown provider. `refresh=1` asks for a fresh read: the manager serves its cache for 20 s, refreshes at once when the last read is 15 s or older, and otherwise defers the read to the end of that floor (`refreshPending`, `refreshInSec`). No dollar figure appears; the key never leaves the server.",
+					"description": "Account usage behind a provider row, for the status bar of every surface. Sources include `opencode` on the Go gateway (GET /inference/go/v1/usage for the five-hour, weekly and monthly limits), `neuraldeep` (the hub's read-only `GET /v1/limits`), `codex` (the Codex backend's usage endpoint, read with the saved ChatGPT OAuth token) and `devin` (the seat-management status RPC of the Devin API server) and an `acp` row whose command is `pi-acp` (one `month` window of the Google AI Ultra monthly allowance, separate from model-call limits; the bearer is dropped after the quota GET) - each read with the row's own credential and `proxy`. For Pi, `PI_ACP_PI_COMMAND` in `acp.env` or the inherited environment overrides the executable; without it Coddy tries `pi` beside the resolved `pi-acp` command and then the effective `PATH`. `acp.env` configures only the spawned Pi process, while the quota GET uses `providers[].proxy`. The account is provider-wide: rows whose `command`, `acp.cwd`, or `acp.env` contains `${CWD}` cannot select one shared Pi profile and get no quota read, regardless of `args`. For ACP rows, `providers[].usage_limits_panel: false` is available only in YAML. Answers `{ok:true, usage}` with the `provider_usage` snapshot (plan, metered windows as percent used with reset times, the live minute, the cooldown, the account's ruble wallet, the blocked state with its blockers and retry time, the models that bypass the windows - a source reports only the fields it has, so Codex and Devin carry windows and plan without wallet, rpm or cooldown); `{ok:false, unsupported:true}` for a provider type without a source, plus `disabled:true` when the row's usage limits panel is switched off (`providers[].usage_limits_panel: false`, nothing is read for that row); `{ok:false, error, usage}` when the read failed, with the previous snapshot marked `stale` so a client keeps the last numbers; 404 for an unknown provider. `refresh=1` asks for a fresh read: the manager serves its cache for 20 s, refreshes at once when the last read is 15 s or older, and otherwise defers the read to the end of that floor (`refreshPending`, `refreshInSec`). No dollar figure appears; the key never leaves the server.",
 					"operationId": "getProviderUsage",
 					"parameters": []interface{}{
 						codexProviderNameParameter(),
@@ -4699,14 +4782,27 @@ func openAPISpec() map[string]interface{} {
 						"models": map[string]interface{}{"type": "array", "items": map[string]interface{}{
 							"type": "object", "required": []string{"id"},
 							"properties": map[string]interface{}{
-								"id":             map[string]string{"type": "string"},
-								"name":           map[string]string{"type": "string"},
-								"context_window": map[string]string{"type": "integer"},
-								"catalog":        map[string]string{"type": "object"},
-								"multimodal":     map[string]string{"type": "boolean", "description": "The model accepts images as input."},
-								"image_output":   map[string]string{"type": "boolean", "description": "The model generates images."},
-								"text_output":    map[string]string{"type": "boolean", "description": "The model generates text."},
-								"decisions":      map[string]string{"$ref": "#/components/schemas/DecisionModelCapability"},
+								"id":                map[string]string{"type": "string"},
+								"name":              map[string]string{"type": "string"},
+								"context_window":    map[string]string{"type": "integer"},
+								"max_output_tokens": map[string]string{"type": "integer", "description": "Output ceiling reported by OpenCode."},
+								"max_tokens":        map[string]string{"type": "integer", "description": "Starting completion budget after reserving prompt space."},
+								"reasoning_levels":  map[string]any{"type": "array", "items": map[string]string{"type": "string"}, "description": "OpenCode effort tiers. An explicit empty list disables detection."},
+								"reasoning_default": map[string]string{"type": "string", "description": "Advertised default among the effort tiers."},
+								"price": map[string]any{
+									"type": "object", "description": "OpenCode base text prices in USD per million tokens.",
+									"required": []string{"input", "output"},
+									"properties": map[string]any{
+										"input":  map[string]string{"type": "number"},
+										"output": map[string]string{"type": "number"},
+										"cached": map[string]string{"type": "number"},
+									},
+								},
+								"catalog":      map[string]string{"type": "object"},
+								"multimodal":   map[string]string{"type": "boolean", "description": "The model accepts images as input."},
+								"image_output": map[string]string{"type": "boolean", "description": "The model generates images."},
+								"text_output":  map[string]string{"type": "boolean", "description": "The model generates text."},
+								"decisions":    map[string]string{"$ref": "#/components/schemas/DecisionModelCapability"},
 							},
 						}},
 					},

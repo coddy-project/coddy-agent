@@ -351,6 +351,65 @@ export const messagesEn: Record<string, string> = {
   "stats.clear.title": "Reset all statistics?",
   "stats.clear.message":
     "Every recorded counter is removed and counting starts from nothing. Chats stay as they are. This cannot be undone.",
+  "dashboard.title": "Dashboard",
+  "dashboard.close": "Close",
+  "dashboard.loading": "Loading sessions",
+  "dashboard.error.title": "The dashboard could not be loaded",
+  "dashboard.error.note": "Showing the last answer.",
+  "dashboard.deleteError": "Could not delete the chat: {error}",
+  "dashboard.archiveError":
+    "The chat stayed on the board: the server refused to archive it.",
+  "dashboard.archiveErrorSome":
+    "Some chats stayed on the board: the server refused to archive them.",
+  "dashboard.retry": "Retry",
+  "dashboard.disabled.title": "The dashboard is off",
+  "dashboard.disabled.text":
+    "It is switched off in the configuration. Turn it on in Settings to see the sessions here.",
+  "dashboard.disabled.action": "Open Settings",
+  "dashboard.column.working": "Working",
+  "dashboard.column.background": "Background",
+  "dashboard.column.waiting": "Waiting for you",
+  "dashboard.column.error": "Failed",
+  "dashboard.column.idle": "Finished",
+  "dashboard.column.empty": "Nothing here",
+  "dashboard.column.aria": "{column}: {count}",
+  "dashboard.column.idleWindow": "Last {hours} h",
+  "dashboard.card.open": "Open session {title}",
+  "dashboard.card.openUnread": "Open session {title}, unread",
+  "dashboard.card.menu": "Actions for {title}",
+  "dashboard.card.stop": "Stop",
+  "dashboard.card.pinned": "Pinned",
+  "dashboard.card.permission": "Permission pending",
+  "dashboard.card.question": "Question pending",
+  "dashboard.card.todos": "Todos {done}/{total}",
+  "dashboard.card.work": "Time worked: {time}",
+  "dashboard.card.changed": "Last change: {time}",
+  "dashboard.card.noTitle": "Untitled session",
+  "dashboard.help.open": "How the dashboard works",
+  "dashboard.providers.title": "Provider limits",
+  "dashboard.providers.refresh": "Refresh provider limits",
+  "dashboard.providers.loading": "Reading limits",
+  "dashboard.providers.error": "The limits could not be read",
+  "dashboard.providers.window": "{provider}, {window}",
+  "dashboard.providers.blocked": "Blocked",
+  "dashboard.providers.rate": "per minute",
+  "dashboard.providers.none": "No provider reports limits.",
+  "dashboard.selection.aria": "Actions for the selected chats",
+  "dashboard.selection.count.one": "{count} chat selected",
+  "dashboard.selection.count.other": "{count} chats selected",
+  "dashboard.selection.archive.title": "Archive the selected chats?",
+  "dashboard.selection.archive.message.one":
+    "{count} chat leaves the board and stays in History.",
+  "dashboard.selection.archive.message.other":
+    "{count} chats leave the board and stay in History.",
+  "dashboard.selection.delete.title": "Delete the selected chats?",
+  "dashboard.selection.delete.message.one":
+    "{count} chat and its messages are removed from this machine. This cannot be undone.",
+  "dashboard.selection.delete.message.other":
+    "{count} chats and their messages are removed from this machine. This cannot be undone.",
+  "dashboard.selection.cancel": "Cancel",
+  "dashboard.settings.label": "Dashboard",
+  "dashboard.settings.description": "Session board and limits",
   "appearance.themeLabel": "Theme",
   "appearance.themeGroupAria": "Theme",
   "appearance.simpleLabel": "Simplified mode",
@@ -474,6 +533,9 @@ export const messagesEn: Record<string, string> = {
   "confirm.session.deleteChat.title": "Delete chat?",
   "confirm.session.deleteChat.message":
     "This conversation will be permanently deleted.",
+  "confirm.session.archiveChat.title": "Archive chat?",
+  "confirm.session.archiveChat.message":
+    "This conversation will be put in the archive and leave the board.",
   "confirm.scheduler.deleteJob.title": 'Delete scheduler job "{id}"?',
   "confirm.scheduler.deleteJob.message":
     "This scheduled job will be permanently deleted.",
@@ -503,6 +565,8 @@ export const messagesEn: Record<string, string> = {
   "settings.error.schemaLoadFailed": "schema",
   "settings.error.configLoadFailed": "config",
   "settings.error.validationFailed": "validation failed",
+  "settings.error.incompleteModel":
+    "In Logical models, select a provider and enter a model id for row #{n}.",
   "settings.error.saveFailed": "save failed ({status})",
   "settings.error.requestFailed": "request failed",
   "settings.error.failedToLoad": "Failed to load: {error}",
@@ -671,6 +735,65 @@ export const messagesEn: Record<string, string> = {
   "settings.section.metrics.label": "Metrics",
   "settings.section.browser.label": "Browser",
   "settings.section.browser.desc": "Coddy for Browser, its key and who uses it",
+  "settings.section.computer_use.label": "Computer use",
+  "settings.section.computer_use.desc": "Model-driven desktop control",
+  "settings.schema.computer_use.enable.label": "Enable computer use",
+  "settings.group.computer_use.desktop": "Desktop",
+  "settings.group.computer_use.desktop.desc":
+    "Coddy uses the desktop on the machine where the agent runs.",
+  "settings.schema.computer_use.enable.desc":
+    "Enable only if you agree to send desktop screenshots to the model provider. By default, the model can also use the mouse and keyboard.",
+  "settings.schema.computer_use.backend.label": "Backend",
+  "settings.schema.computer_use.backend.desc":
+    "Leave auto to detect the desktop. On Linux, choose xorg or wayland to force a session type. Windows and macOS use native.",
+  "settings.schema.computer_use.screenshot.label": "Screenshots",
+  "settings.schema.computer_use.screenshot.desc":
+    "Smaller images take less time to send but can make text harder to read.",
+  "settings.computerUse.nativeSize": "Native size",
+  "settings.error.screenshotResolution":
+    "For screenshot scaling, choose Native size or enter width × height. Each side must be 240 to 4096 px, with at most 8,847,360 pixels in total.",
+  "settings.schema.computer_use.screenshot.resolution.label":
+    "Screenshot scaling",
+  "settings.schema.computer_use.screenshot.resolution.desc":
+    "Native size sends a full-size, lossless PNG to the model. Files are larger than JPEGs. Choose or edit a size to fit the image within those dimensions. Coddy preserves the aspect ratio without cropping or enlarging. JPEG quality applies only to explicit sizes.",
+  "settings.schema.computer_use.screenshot.jpeg_quality.label": "JPEG quality",
+  "settings.schema.computer_use.screenshot.jpeg_quality.desc":
+    "Choose a value from 1 to 100 for an explicit screenshot size. Native size uses PNG and ignores this setting.",
+  "settings.schema.computer_use.screenshot.settle_timeout_ms.label":
+    "Screen settling time (ms)",
+  "settings.schema.computer_use.screenshot.settle_timeout_ms.desc":
+    "Wait up to 5000 ms for the screen to stop changing after input. Set 0 to capture immediately.",
+  "settings.schema.computer_use.input.label": "Input",
+  "settings.schema.computer_use.input.desc":
+    "Turn both switches off to let the model observe the desktop without controlling it.",
+  "settings.schema.computer_use.input.allow_mouse.label": "Allow mouse input",
+  "settings.schema.computer_use.input.allow_mouse.desc":
+    "Let the model move the pointer, click, drag and scroll.",
+  "settings.schema.computer_use.input.allow_keyboard.label":
+    "Allow keyboard input",
+  "settings.schema.computer_use.input.allow_keyboard.desc":
+    "Let the model type text and use keyboard shortcuts.",
+  "settings.schema.computer_use.safety.label": "Safety",
+  "settings.schema.computer_use.safety.desc":
+    "Limit how long a single desktop action can run.",
+  "settings.schema.computer_use.safety.action_timeout_seconds.label":
+    "Action timeout (s)",
+  "settings.schema.computer_use.safety.action_timeout_seconds.desc":
+    "Coddy cancels the action when the time runs out. Choose 1 to 300 seconds.",
+  "settings.schema.computer_use.scripts.label": "Scripts",
+  "settings.schema.computer_use.scripts.desc":
+    "Set how many desktop actions a script can perform in one run_evals_tool call.",
+  "settings.schema.computer_use.scripts.allow_scripts.label":
+    "Allow desktop actions in scripts",
+  "settings.schema.computer_use.scripts.allow_scripts.desc":
+    "Let scripts call computer.*. Turn this off to keep desktop access limited to direct tool calls.",
+  "settings.schema.computer_use.scripts.max_actions.label": "Maximum actions",
+  "settings.schema.computer_use.scripts.max_actions.desc":
+    "A script can request up to this many actions. Choose a limit from 1 to 10.",
+  "settings.schema.computer_use.scripts.default_actions.label":
+    "Default action limit",
+  "settings.schema.computer_use.scripts.default_actions.desc":
+    "Use this limit when a script omits max_actions. It must be at least 1 and no higher than the maximum.",
   "browserSetup.step.install": "Install the extension",
   "browserSetup.step.key": "Take the address and the key",
   "browserSetup.step.paste":
@@ -759,6 +882,7 @@ export const messagesEn: Record<string, string> = {
     "Coddy asks for approval if the unsafe score reaches the threshold or the model cannot judge the entire command.",
   "settings.group.scheduler.jobs": "Jobs",
   "settings.group.logger.main": "Logger settings",
+  "settings.group.dashboard.main": "Dashboard settings",
   "settings.group.sessions.storage": "Storage",
   "settings.group.sessions.storageDesc":
     "Where session bundles are stored on the machine running coddy.",
@@ -900,6 +1024,10 @@ export const messagesEn: Record<string, string> = {
   "settings.schema.providers.usage_limits_panel.label": "Usage limits panel",
   "settings.schema.providers.usage_limits_panel.desc":
     "Show account limits in Statistics, the context popover, the console footer and /usage. Applies to NeuralDeep, Codex, Devin, OpenCode Go and OpenAI-compatible providers (GET {api_base}/limits). Turn off to stop checking this provider.",
+  "settings.schema.providers.enable.label": "Enabled",
+  "settings.schema.providers.enable.desc":
+    "Turn off to hide this provider's chat models without deleting its keys or models. Saved selections fall back to the first available chat model. Requests that explicitly name a disabled model fail. Usage checks have a separate switch.",
+  "settings.providers.offBadge": "Off",
 
   "settings.schema.providers.acp.label": "ACP agent",
   "settings.schema.providers.acp.desc":
@@ -1108,7 +1236,7 @@ export const messagesEn: Record<string, string> = {
     "Offer the background option on run_command and the background task tools (default true).",
   "settings.schema.tools.background.max_concurrent.label": "Max concurrent",
   "settings.schema.tools.background.max_concurrent.desc":
-    "How many background tasks one session may run at once (default 5).",
+    "How many background tasks one session may run at once (default 20).",
   "settings.schema.tools.background.default_timeout_seconds.label":
     "Default timeout (s)",
   "settings.schema.tools.background.default_timeout_seconds.desc":
@@ -1194,10 +1322,10 @@ export const messagesEn: Record<string, string> = {
     'Definitions found inside the workspace travel with the checkout. "ask": load them but refuse to spawn one until it is approved for this workspace (the shield of its row in Definitions, coddy agents trust on the machine running coddy, or POST /coddy/subagents/{name}/trust). "allow": treat them like your own files. "deny": never read them.',
   "settings.schema.subagents.max_concurrent.label": "Max concurrent",
   "settings.schema.subagents.max_concurrent.desc":
-    "How many subagent runs the whole process may have in flight at once (default 4). Extra spawns are refused, not queued.",
+    "How many subagent runs the whole process may have in flight at once (default 10). Extra spawns are refused, not queued.",
   "settings.schema.subagents.max_depth.label": "Max depth",
   "settings.schema.subagents.max_depth.desc":
-    "How deep spawning may nest: 1 lets a session spawn subagents that cannot spawn further (default), 0 forbids spawning everywhere.",
+    "Number of subagent levels below the root session (default 3). Set to 1 for direct children only or 0 to disable spawning.",
   "settings.schema.subagents.default_timeout_seconds.label":
     "Default timeout (s)",
   "settings.schema.subagents.default_timeout_seconds.desc":
@@ -1401,6 +1529,24 @@ export const messagesEn: Record<string, string> = {
   "settings.schema.sessions.dir.desc":
     "Override sessions root; empty resolves under CODDY_HOME.",
   "settings.schema.sessions.dir.ph": "${CODDY_HOME}/sessions",
+  "settings.schema.dashboard.label": "Dashboard",
+  "settings.schema.dashboard.desc":
+    "The session dashboard of the web UI: sessions grouped by what they are doing now.",
+  "settings.schema.dashboard.enable.label": "Show the dashboard",
+  "settings.schema.dashboard.enable.desc":
+    "Show the session board in the web navigation. When off, a direct link to the board opens a notice with a link back to Settings.",
+  "settings.schema.dashboard.idle_window_hours.label":
+    "Finished sessions (hours)",
+  "settings.schema.dashboard.idle_window_hours.desc":
+    "How long a session stays in Finished. Enter 0 to use the default of 24 hours.",
+  "settings.schema.dashboard.show_provider_limits.label":
+    "Show provider limits",
+  "settings.schema.dashboard.show_provider_limits.desc":
+    "Show provider limits on the session board. When off, the board does not request provider usage.",
+  "settings.schema.dashboard.refresh_interval_seconds.label":
+    "Refresh interval (seconds)",
+  "settings.schema.dashboard.refresh_interval_seconds.desc":
+    "How often the visible board refreshes the session list. Enter 5 to 3600 seconds, or 0 to use the default of 10 seconds.",
   "settings.schema.gateways.label": "Messenger gateways",
   "settings.schema.gateways.telegram.label": "Telegram",
   "settings.schema.gateways.telegram.desc": "Telegram bot adapter settings.",
@@ -1999,6 +2145,7 @@ export const messagesEn: Record<string, string> = {
   "nav.statistics": "Statistics",
   "nav.settings": "Settings",
   "nav.more": "More",
+  "nav.dashboard": "Dashboard",
 
   "sessions.history": "History",
   "sessions.closeHistory": "Close history",
@@ -2335,6 +2482,8 @@ export const messagesEn: Record<string, string> = {
   "usage.resuming": "Auto-resuming when the limit resets",
   "usage.keyRejected":
     "The {provider} key was rejected: sign in again (Settings, or coddy providers login {provider})",
+  "usage.acpKeyRejected":
+    "The {provider} login is not ready: run /login google-ai-ultra inside the Pi agent",
   "usage.unlimitedModel": "This model bypasses the session and week windows",
   "usage.rateLimited": "Rate limited, retry in {retry}",
   "usage.keyBlocked": "The key is blocked on the hub",
@@ -3144,6 +3293,7 @@ export const messagesEn: Record<string, string> = {
     "Open branch switches in a dedicated worktree",
   "workspace.folderPicker": "Choose folder",
   "workspace.branchPicker": "Choose branch",
+  "workspace.noFolderChosen": "Choose a folder first",
   "workspace.recent": "Recent",
   "workspace.filterRecent": "Filter recent folders",
   "workspace.filterBranches": "Filter branches",
@@ -3212,6 +3362,7 @@ export const messagesEn: Record<string, string> = {
   "tasks.header.aria": "Background tasks: {running} running, {total} in total",
   "tasks.header.ariaEmpty": "Background tasks: none yet",
 
+  "docs.panelHelp": "Open help for this panel",
   "docs.close": "Close the documentation (F1)",
   "docs.anchor.label": "Link to the section {heading}",
   "docs.site.label": "coddy.dev",
@@ -3400,6 +3551,8 @@ export const messagesEn: Record<string, string> = {
   "markdown.math.label": "Formula",
   "markdown.math.copySource": "Copy the formula source",
   "markdown.math.inlineTitle": "{source} (click to copy)",
+  "markdown.table.expand": "Expand table",
+  "markdown.table.collapse": "Collapse table",
   "goal.title": "Goal",
   "goal.close": "Close the goal",
   "goal.chipLabel": "Goal: {status}",

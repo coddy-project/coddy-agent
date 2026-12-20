@@ -27,12 +27,13 @@
         },
         "channels": {
           "type": "object",
-          "description": "Host-side access policies for extension messenger channels, keyed by extension/channel id. Each policy supports admins, default_access, require_workspace and per-chat access, users, workspace and presentation overrides; presentation independently controls steps, narrative, cards and reasoning.",
+          "description": "Host access policies keyed by extension/channel id. Set admins, default_access and require_workspace here. Each group can override access, users, workspace and presentation. The resume_all list names administrators who can resume any server session in direct messages or, under chats, in that group.",
           "additionalProperties": {
             "type": "object",
             "additionalProperties": false,
             "properties": {
               "admins": { "type": "array", "items": { "type": "string" }, "description": "Platform user ids allowed to administer the channel and answer permission cards." },
+              "resume_all": { "type": "array", "uniqueItems": true, "items": { "type": "string" }, "description": "Administrator ids allowed to list and resume all server sessions in direct messages. Empty limits each conversation to its own sessions." },
               "default_access": { "type": "string", "enum": ["allow", "deny", "admins"], "description": "allow lets everyone chat, deny requires an explicit chat entry, admins allows only listed administrators. Empty keeps allow for compatibility." },
               "require_workspace": { "type": "boolean", "description": "Refuse group chats without an effective workspace instead of using the daemon working directory." },
               "chats": {
@@ -44,6 +45,7 @@
                   "properties": {
                     "access": { "type": "string", "enum": ["allow", "deny", "admins"], "description": "allow permits participants, admins restricts the chat to administrators and users, deny refuses everyone; empty inherits the channel default." },
                     "users": { "type": "array", "items": { "type": "string" }, "description": "Additional allowed platform user ids. Narrows allow to this list plus administrators; non-administrators receive a workspace-read-only turn." },
+                    "resume_all": { "type": "array", "uniqueItems": true, "items": { "type": "string" }, "description": "Administrator ids allowed to list and resume all server sessions in this group. The group can see titles and replies. Empty keeps the group limited to its own sessions." },
                     "workspace": { "type": "string", "description": "Absolute workspace path for this group." },
                     "presentation": {
                       "type": "object",
@@ -158,7 +160,15 @@
               "boolean",
               "null"
             ],
-            "description": "Show this provider's account usage panel (the console footer line and /usage, the usage section and banner in the web UI) and read the provider's usage endpoint for it (GET /v1/limits for type neuraldeep, the Codex backend's usage endpoint for type codex, the seat-management status RPC for type devin, GET {api_base}/limits for type openai). For type opencode, only the Go gateway reports limits (GET /inference/go/v1/usage). For type kimi, subscription usage reads /usages and Platform has no usage source. Omit or true keeps the panel on; false hides it and stops those reads for this row. Only providers whose type has a usage source are affected.",
+            "description": "Show this provider's account usage panel (the console footer line and /usage, the usage section and banner in the web UI) and read the provider's usage endpoint for it (GET /v1/limits for type neuraldeep, the Codex backend's usage endpoint for type codex, the seat-management status RPC for type devin, GET {api_base}/limits for type openai). For type kimi, subscription usage reads /usages and Platform has no usage source. For type opencode, only the Go gateway reports limits (GET /inference/go/v1/usage). An acp row whose command is pi-acp reads the Google AI Ultra monthly allowance (percent used is 100 minus remainingPercentage, plus resetTime) and drops that bearer; model calls stay on pi-acp. Omit or true keeps the panel on; false hides it and stops those reads for this row. Only providers whose type has a usage source are affected, plus that pi-acp command.",
+            "default": true
+          },
+          "enable": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Enable chat models from this provider (default true). With false, Coddy keeps credentials and models, hides them from chat pickers and rejects explicit requests for these models. Saved selections fall back to the first available chat model. Usage checks are independent.",
             "default": true
           },
           "acp": {
@@ -797,7 +807,7 @@
             "max_concurrent": {
               "type": "integer",
               "description": "How many background tasks one session may run at once. 0 uses the default.",
-              "default": 5
+              "default": 20
             },
             "default_timeout_seconds": {
               "type": "integer",
@@ -1059,7 +1069,7 @@
         "max_concurrent": {
           "type": "integer",
           "description": "How many subagent runs the whole process may have in flight at once, whatever session started them. Starting past the limit is refused, not queued. 0 uses the default.",
-          "default": 4
+          "default": 10
         },
         "max_depth": {
           "type": [
@@ -1067,7 +1077,7 @@
             "null"
           ],
           "description": "How deep spawning may nest: 1 lets a session spawn subagents that cannot spawn further; 0 forbids spawning everywhere. Omit for the default.",
-          "default": 1
+          "default": 3
         },
         "default_timeout_seconds": {
           "type": "integer",
@@ -1242,6 +1252,39 @@
           "type": "string",
           "description": "Sessions root directory. Empty resolves to ${CODDY_HOME}/sessions. Supports ${CODDY_HOME} and ~.",
           "default": ""
+        }
+      }
+    },
+    "dashboard": {
+      "type": "object",
+      "title": "Session dashboard",
+      "description": "The session dashboard of the web UI: sessions grouped by what they are doing now.",
+      "additionalProperties": false,
+      "properties": {
+        "enable": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Show the Dashboard screen in the web UI. The HTTP endpoint answers either way."
+        },
+        "show_provider_limits": {
+          "type": ["boolean", "null"],
+          "description": "Show provider limits on the dashboard. Defaults to true.",
+          "default": true
+        },
+        "refresh_interval_seconds": {
+          "type": "integer",
+          "description": "Dashboard refresh interval in seconds. 0 means the default of 10 seconds. Allowed range: 5 to 3600 seconds.",
+          "default": 10,
+          "anyOf": [{"const": 0}, {"minimum": 5, "maximum": 3600}]
+        },
+        "idle_window_hours": {
+          "type": "integer",
+          "description": "How long a finished session stays in the done column. 0 means the default of 24 hours. At most 8760 hours (one year).",
+          "default": 24,
+          "minimum": 0,
+          "maximum": 8760
         }
       }
     },
@@ -1879,6 +1922,128 @@
           },
           "default": [],
           "description": "Coddy servers whose browsers the chats of this process may use, besides its own: a name of httpserver.remotes, or a server address such as a node mount of a swarm relay (https://relay:8443/swarm/nodes/home), whose token is found like --remote's. That server needs browser.serve_remote."
+        }
+      }
+    },
+    "computer_use": {
+      "type": "object",
+      "title": "Computer use",
+      "description": "Model-driven desktop control. It takes effect only in a binary built with the computeruse tag on a supported platform.",
+      "additionalProperties": false,
+      "properties": {
+        "enable": {
+          "type": "boolean",
+          "default": false,
+          "description": "Send desktop screenshots to the model provider and let the model control keyboard and mouse input on this host. Enable only when you consent to both."
+        },
+        "backend": {
+          "type": "string",
+          "title": "Desktop backend",
+          "description": "Select a desktop backend. Use auto to detect the desktop, xorg or wayland for Linux, or native for Windows and macOS.",
+          "default": "auto",
+          "enum": [
+            "auto",
+            "xorg",
+            "wayland",
+            "native"
+          ]
+        },
+        "screenshot": {
+          "type": "object",
+          "title": "Screenshots",
+          "description": "Screenshot size, encoding and capture delay.",
+          "additionalProperties": false,
+          "properties": {
+            "resolution": {
+              "type": "string",
+              "title": "Screenshot scaling",
+              "description": "Use source to capture at native dimensions as lossless PNG, or enter WIDTHxHEIGHT in ASCII with no leading zeros to capture a scaled JPEG. Each custom dimension must be 240-4096 pixels and the area must not exceed 4096 x 2160 pixels.",
+              "default": "source",
+              "pattern": "^(source|[1-9][0-9]{2,3}x[1-9][0-9]{2,3})$"
+            },
+            "jpeg_quality": {
+              "type": "integer",
+              "title": "JPEG quality",
+              "description": "JPEG quality when the screenshot resolution is an explicit size. Does not apply to PNG screenshots captured in source mode.",
+              "default": 88,
+              "minimum": 1,
+              "maximum": 100
+            },
+            "settle_timeout_ms": {
+              "type": "integer",
+              "title": "Screenshot delay (ms)",
+              "description": "Wait this long after a desktop action before taking a screenshot. Set 0 to skip the wait.",
+              "default": 450,
+              "minimum": 0,
+              "maximum": 5000
+            }
+          }
+        },
+        "input": {
+          "type": "object",
+          "title": "Input",
+          "description": "Desktop input the model may control.",
+          "additionalProperties": false,
+          "properties": {
+            "allow_mouse": {
+              "type": "boolean",
+              "title": "Allow mouse input",
+              "description": "Let the model use the mouse.",
+              "default": true
+            },
+            "allow_keyboard": {
+              "type": "boolean",
+              "title": "Allow keyboard input",
+              "description": "Let the model use the keyboard.",
+              "default": true
+            }
+          }
+        },
+        "safety": {
+          "type": "object",
+          "title": "Safety",
+          "description": "Limits for desktop actions.",
+          "additionalProperties": false,
+          "properties": {
+            "action_timeout_seconds": {
+              "type": "integer",
+              "title": "Action timeout (seconds)",
+              "description": "Time limit in seconds for a desktop action.",
+              "default": 60,
+              "minimum": 1,
+              "maximum": 300
+            }
+          }
+        },
+        "scripts": {
+          "type": "object",
+          "title": "Scripts",
+          "description": "Computer use script execution and action limits.",
+          "additionalProperties": false,
+          "properties": {
+            "allow_scripts": {
+              "type": "boolean",
+              "title": "Allow scripts",
+              "description": "Let the model run computer use scripts.",
+              "default": true
+            },
+            "max_actions": {
+              "type": "integer",
+              "title": "Maximum script actions",
+              "description": "Maximum number of desktop actions per script.",
+              "default": 10,
+              "minimum": 1,
+              "maximum": 10
+            },
+            "default_actions": {
+              "type": "integer",
+              "title": "Default script actions",
+              "description": "Action budget when a script call leaves it unspecified. Cannot exceed scripts.max_actions.",
+              "default": 1,
+              "minimum": 1,
+              "maximum": 10
+            }
+          }
         }
       }
     },

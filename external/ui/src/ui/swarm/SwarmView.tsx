@@ -11,6 +11,7 @@ import { topologySummary } from "./layout";
 import { readSwarmLayoutMode, writeSwarmLayoutMode } from "./layoutMode";
 import { TopologyGraph } from "./TopologyGraph";
 import { useT } from "../i18n/I18nProvider";
+import { PanelHelp } from "../PanelHelp";
 import { getEnv } from "../env/remoteEnv";
 import { rememberSwarmPicture, swarmPicture } from "../env/pageMemory";
 import type {
@@ -292,13 +293,18 @@ export function SwarmView(props: {
   // The relay and the layout are a new picture. A five-second poll is not.
   const graphResetKey = `${info?.uuid || relayBase || pictureKey(relayBase)}:${layoutMode}`;
 
+  const heading = (
+    <div className="panel-title-row">
+      <h1 className="swarm-title">{t("swarm.title")}</h1>
+      <PanelHelp page="operate/swarm#the-ui" />
+    </div>
+  );
+
   if (!info && !loading) {
     return (
       <section className="swarm-view" data-testid="swarm-view">
         <header className="swarm-header">
-          <div className="swarm-title-block">
-            <h1 className="swarm-title">{t("swarm.title")}</h1>
-          </div>
+          <div className="swarm-title-block">{heading}</div>
           <div className="swarm-search-box" />
           <div className="swarm-header-actions">
             {props.onClose ? (
@@ -324,7 +330,7 @@ export function SwarmView(props: {
     <section className="swarm-view" data-testid="swarm-view">
       <header className="swarm-header">
         <div className="swarm-title-block">
-          <h1 className="swarm-title">{t("swarm.title")}</h1>
+          {heading}
           <p className="swarm-subtitle">
             {summary
               ? `${tp("swarm.summary.relays", summary.relays)} · ${tp(

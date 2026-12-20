@@ -123,6 +123,7 @@ type ChannelWebhookManifest struct {
 // MAX, the first driver: 4000 units, 2 writes a second, 30 requests a
 // second, and 50 MiB, 250 MiB and 256 MiB.
 type ChannelLimits struct {
+	TypingIntervalMS  int     `json:"typing_interval_ms,omitempty"`
 	TextUnits         float64 `json:"text_units,omitempty"`
 	WritesPerSecond   float64 `json:"writes_per_second,omitempty"`
 	RequestsPerSecond float64 `json:"requests_per_second,omitempty"`

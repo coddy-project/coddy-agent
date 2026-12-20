@@ -414,5 +414,3 @@ ACP-клиенты получают `available_commands_update` после `sess
 - Справочник по конфигурации - [config.md](../getting-started/configuration.md) → `skills`;
 - Правила (отдельный механизм) - [rules.md](rules.md);
 - Веб-интерфейс - Настройки → Навыки (нужен `coddy serve`).
-
-<!-- docsgen:source sha256=07a99c49d3b6964f -->

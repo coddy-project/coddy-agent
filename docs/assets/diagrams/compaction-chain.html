@@ -54,8 +54,8 @@
   <body style="--width: 1280px">
     <h1>Compaction as a chain of summary blocks</h1>
     <p class="lead">
-      Each compaction appends one summary block after the blocks before it. Earlier blocks are never rewritten, so
-      every request keeps its cached prefix.
+      Each compaction appends one summary block after the blocks before it. An ordinary fold preserves the prefix.
+      A successful merge changes where the next request starts.
     </p>
 
     <div class="cols top">
@@ -146,12 +146,11 @@
 
     <div class="sep"></div>
 
-    <h2>4. Merge when the chain outgrows a third of the session model's window</h2>
+    <h2>4. Merge when the chain exceeds 33% of the session model's window</h2>
     <p class="note" style="margin: -4px 0 14px; font-size: 14px">
-      The earliest blocks are retold as one row M. M has no <code>compaction_block</code> flag, so the chain starts
-      anew at M, and it is inserted right after the last block it replaces. As many blocks go as bring the chain down
-      to half of that share, M counted as long as the longest row it retells. The gap between the two marks keeps
-      merges rare, because a merge does move the cached prefix.
+      Coddy plans for M to be as long as the longest selected block. The target for its text is half the chain share
+      minus B5, B6, the heading and any verbatim prompt. Only a shorter chain replaces the old one, even if it misses
+      the target. M starts the chain after B4, with no <code>compaction_block</code> flag.
     </p>
     <div class="merge">
       <div class="bracket over green" style="grid-column: 5 / span 4; grid-row: 1">
@@ -173,8 +172,7 @@
     <div class="footer">
       <p>
         The newest block is never merged. Blocks of the turn in progress go last, only when the earlier ones are not
-        enough; M then keeps the turn's prompt in front, so the prompt appears once. A failed merge leaves the chain as
-        it was.
+        enough; M then keeps the turn's prompt in front, so the prompt appears once. Cancellation or an output cut leaves all blocks in place.
       </p>
       <p>
         A session compacted before the chain existed has one plain summary row: it is read as the root of a chain, and

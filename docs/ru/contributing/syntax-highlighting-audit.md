@@ -116,5 +116,3 @@
 | monokai | ![monokai](../../assets/syntax-highlighting/after-monokai-1280.png) |
 | nord | ![nord](../../assets/syntax-highlighting/after-nord-1280.png) |
 | rose-pine | ![rose-pine](../../assets/syntax-highlighting/after-rose-pine-1280.png) |
-
-<!-- docsgen:source sha256=16d23e98b2fdf4c0 -->

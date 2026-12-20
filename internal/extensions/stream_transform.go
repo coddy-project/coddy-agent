@@ -46,7 +46,7 @@ func (r *Runtime) NewStreamTransformer(ctx context.Context, entry Entry) (*Strea
 	config := wazero.NewRuntimeConfig().WithCompilationCache(r.cache).WithCloseOnContextDone(true).WithMemoryLimitPages(wasmMemoryPages)
 	runtime := wazero.NewRuntimeWithConfig(ctx, config)
 	stream := &StreamTransformer{home: r.storeHome(), entry: entry, runtime: runtime}
-	stream.call = wasmCall{entry: entry, operation: "message.transform"}
+	stream.call = wasmCall{runtime: r, entry: entry, operation: "message.transform"}
 	if _, err := runtime.NewHostModuleBuilder("coddy").NewFunctionBuilder().WithFunc(stream.call.hostCall).Export("host_call").Instantiate(ctx); err != nil {
 		_ = runtime.Close(context.Background())
 		return nil, err

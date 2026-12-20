@@ -5,6 +5,7 @@ import {
   render,
   screen,
   within,
+  waitFor,
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { App } from "./App";
@@ -83,7 +84,12 @@ async function openSettings() {
       <App />
     </ConfirmProvider>,
   );
-  return (await screen.findByLabelText("Max turns")) as HTMLInputElement;
+  // The first visit also loads the Settings chunk.
+  return (await screen.findByLabelText(
+    "Max turns",
+    {},
+    { timeout: 5000 },
+  )) as HTMLInputElement;
 }
 
 const clickBackdrop = async () => {
@@ -111,4 +117,24 @@ test("a click on the backdrop beside Settings closes it at once with nothing uns
   await clickBackdrop();
   expect(screen.queryByTestId("settings-save")).toBeNull();
   expect(screen.queryByTestId("settings-close-dialog")).toBeNull();
+});
+
+test("environment help closes the selector in this tab and returns to the settings draft", async () => {
+  const input = await openSettings();
+  fireEvent.change(input, { target: { value: "41" } });
+  fireEvent.click(screen.getByTestId("nav-environment"));
+  const link = within(await screen.findByTestId("env-menu")).getByRole("link");
+  expect(link).not.toHaveAttribute("target");
+  fireEvent.click(link);
+  await screen.findByTestId("docs-view");
+  expect(window.location.hash).toBe(
+    "#/docs/surfaces/web-ui#environment-local--remote-server",
+  );
+  expect(screen.queryByTestId("env-menu")).toBeNull();
+  expect(input).not.toBeVisible();
+  fireEvent.keyDown(document.body, { key: "Escape" });
+  await waitFor(() => expect(window.location.hash).toBe("#/settings/agent"));
+  expect(await screen.findByLabelText("Max turns")).toBe(input);
+  expect(input.value).toBe("41");
+  expect(input).toBeVisible();
 });

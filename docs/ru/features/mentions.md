@@ -123,5 +123,3 @@ Workspace: /home/me/project
 - [Правила и инструкции](rules.md) - правила только по упоминанию и правила, которые активирует упомянутый путь;
 - [Очередь сообщений](message-queue.md) - упоминания уточнения разрешаются, когда агент его читает;
 - [Веб-интерфейс](../surfaces/web-ui.md), [Консоль](../surfaces/console.md), [HTTP API](../reference/http-api.md) - интерфейсы и `GET /coddy/mentions`.
-
-<!-- docsgen:source sha256=9ead31096e4df868 -->

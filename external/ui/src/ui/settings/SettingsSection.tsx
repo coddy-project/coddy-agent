@@ -32,6 +32,7 @@ import {
 } from "./applyModelsChange";
 import { BrowserSetupField } from "./BrowserSetupField";
 import { Combobox } from "./Combobox";
+import { computerUseFieldOverride } from "./ComputerUseField";
 import { CodexAuthField } from "./CodexAuthField";
 import { CursorAuthField } from "./CursorAuthField";
 import { DevinAuthField } from "./DevinAuthField";
@@ -135,9 +136,8 @@ const USAGE_PANEL_PROVIDER_TYPES = new Set([
  * seedLogicalModel builds a models[] row from the item schema's defaults,
  * carrying the given id and, when the provider's listing has them, its context
  * window, max_tokens and image support (the server fills in what the provider
- * leaves out from its models catalog). reasoning_levels is left out on purpose: an empty list would disable
- * the server-side detection, and a freshly added model has no such choice
- * yet. Both the Add button of Logical models and the provider form's model
+ * leaves out from its models catalog). Only explicit reasoning levels override
+ * detection. An empty list disables it. Both the Add button of Logical models and the provider form's model
  * list go through it, so a model added either way starts the same.
  */
 function seedLogicalModel(
@@ -185,16 +185,13 @@ function seedLogicalModel(
   } else if (listing?.kimi_source) {
     delete row.multimodal;
   }
-  if (
-    listing?.kimi_reasoning_levels !== undefined &&
-    itemSchema?.properties?.reasoning_levels
-  )
-    row.reasoning_levels = listing.kimi_reasoning_levels;
-  if (
-    listing?.kimi_default_reasoning &&
-    itemSchema?.properties?.reasoning_default
-  )
-    row.reasoning_default = listing.kimi_default_reasoning;
+  const levels = listing?.reasoning_levels ?? listing?.kimi_reasoning_levels;
+  const defaultLevel =
+    listing?.reasoning_default ?? listing?.kimi_default_reasoning;
+  if (levels !== undefined && itemSchema?.properties?.reasoning_levels)
+    row.reasoning_levels = levels;
+  if (defaultLevel && itemSchema?.properties?.reasoning_default)
+    row.reasoning_default = defaultLevel;
   return row;
 }
 
@@ -1404,7 +1401,9 @@ function BuiltinSettingsSection(props: {
                   )}
                 />
               ) : null
-          : undefined;
+          : key === "computer_use"
+            ? computerUseFieldOverride
+            : undefined;
   return (
     <SchemaForm
       schema={sub}
@@ -1525,6 +1524,15 @@ export function objectSectionGroups(
       },
     ];
   }
+  if (key === "computer_use") {
+    return [
+      {
+        id: "desktop",
+        legend: translate("settings.group.computer_use.desktop"),
+        description: translate("settings.group.computer_use.desktop.desc"),
+      },
+    ];
+  }
   if (key === "compaction") {
     // The section's own switch turns compaction off altogether; the automatic
     // one only the trigger, so it stands in a group with the threshold it
@@ -1609,6 +1617,21 @@ export function objectSectionGroups(
   }
   if (key === "logger") {
     return [{ id: "logger", legend: translate("settings.group.logger.main") }];
+  }
+  if (key === "dashboard") {
+    // Keep the board controls together in one fieldset.
+    return [
+      {
+        id: "dashboard",
+        legend: translate("settings.group.dashboard.main"),
+        paths: [
+          "enable",
+          "show_provider_limits",
+          "idle_window_hours",
+          "refresh_interval_seconds",
+        ],
+      },
+    ];
   }
   if (key === "hooks") {
     // The switch opens the tab and the files list stands as a block of its

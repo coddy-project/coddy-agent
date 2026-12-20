@@ -682,14 +682,7 @@ func (f *FileStore) readSnapshotAt(dir, sessionID string) (*LoadedSnapshot, erro
 		_ = json.Unmarshal(b, &history)
 	}
 
-	var uiEntries []UILogEntry
-	ulPath := filepath.Join(dir, uiLogFile)
-	if b, readErr := os.ReadFile(ulPath); readErr == nil {
-		var wrap uiLogFileData
-		if jsonErr := json.Unmarshal(b, &wrap); jsonErr == nil {
-			uiEntries = wrap.Entries
-		}
-	}
+	uiEntries := readUILog(dir)
 
 	var plan []acp.PlanEntry
 	activePath := ActiveTodoPath(dir)
@@ -829,6 +822,8 @@ type SessionListEntry struct {
 	ArchivedAt string
 	// Origin is the surface that started the session (see SessionMeta.Origin).
 	Origin string
+	// WebUI records the last HTTP rendering profile for rows with no explicit origin.
+	WebUI bool `json:"-"`
 	// Pinned keeps the row at the top of every listing; PinnedAt says when.
 	Pinned   bool
 	PinnedAt string
@@ -1012,6 +1007,7 @@ func (f *FileStore) appendBundleRow(out []SessionListEntry, dir, id, cwdFilter s
 		Archived:              meta.Archived,
 		ArchivedAt:            meta.ArchivedAt,
 		Origin:                meta.Origin,
+		WebUI:                 meta.HTTPWakeProfile.WebUI,
 		Pinned:                meta.Pinned,
 		PinnedAt:              meta.PinnedAt,
 		PinnedRank:            meta.PinnedRank,

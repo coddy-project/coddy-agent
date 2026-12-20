@@ -51,9 +51,19 @@ func (c *extensionMessengerConversation) binding(sessionID string) (messengerBin
 	if !ok || c.checkPeerAccess(binding.peer) != nil {
 		return messengerBinding{}, false
 	}
+	cwd, promised, err := c.workspaceFor(binding.peer)
+	if err != nil || promised && !session.SameWorkspacePath(binding.state.GetCWD(), cwd) {
+		return messengerBinding{}, false
+	}
 	if c.sessions != nil {
-		current, err := c.sessions.Current(binding.peer.Conversation())
-		if err != nil || current != sessionID {
+		current := c.selectedSession(binding.peer)
+		if current == "" {
+			current, _ = c.sessions.Current(binding.peer.Conversation())
+			if !c.ownsSession(binding.peer, current) {
+				return messengerBinding{}, false
+			}
+		}
+		if current != sessionID {
 			return messengerBinding{}, false
 		}
 	}
@@ -120,7 +130,7 @@ func (m *extensionMessengerMirror) MirrorTurn(sessionID string, primary acp.Upda
 				case <-timer.C:
 				}
 				current, ok := m.conversation.binding(sessionID)
-				if !ok {
+				if !ok || current != binding {
 					return
 				}
 				ctx, cancel := context.WithTimeout(base, 5*time.Minute)

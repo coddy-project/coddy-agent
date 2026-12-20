@@ -5,6 +5,24 @@ import (
 	"testing"
 )
 
+func TestConcurrencyDefaultsAndOverrides(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		bg   ToolBackground
+		sub  Subagents
+		want [3]int
+	}{
+		{"defaults", ToolBackground{}, Subagents{}, [3]int{20, 10, 3}},
+		{"explicit limits", ToolBackground{MaxConcurrent: 200}, Subagents{MaxConcurrent: 100, MaxDepth: intPtr(1)}, [3]int{200, 100, 1}},
+		{"no spawning", ToolBackground{}, Subagents{MaxDepth: intPtr(0)}, [3]int{20, 10, 0}},
+	} {
+		got := [3]int{tc.bg.Resolved().MaxConcurrent, tc.sub.EffectiveMaxConcurrent(), tc.sub.EffectiveMaxDepth()}
+		if got != tc.want {
+			t.Errorf("%s: background, subagents, depth = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
 func TestSubagentsDefaultsFillEveryUnsetKnob(t *testing.T) {
 	var s Subagents
 	s.ApplyDefaults(Paths{Home: "/home/dev/.coddy", CWD: "/work"})

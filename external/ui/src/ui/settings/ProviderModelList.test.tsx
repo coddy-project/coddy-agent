@@ -21,6 +21,8 @@ afterEach(() => {
 
 type StubModel = {
   id: string;
+  reasoning_levels?: string[];
+  max_tokens?: number;
   multimodal?: boolean;
   image_output?: boolean;
   text_output?: boolean;
@@ -537,6 +539,27 @@ test("a Kimi catalog row carries its protocol and identity when added", async ()
       kimi_source: expect.objectContaining({ identity: "" }),
     }),
   );
+});
+
+test("switching OpenCode gateways discards the previous model defaults until refresh", async () => {
+  const fetchMock = stubModels([
+    { id: "m1", max_tokens: 6400, reasoning_levels: ["high"] },
+  ]);
+  const add = vi.fn();
+  const list = (api_base: string) => (
+    <ProviderModelList
+      provider={{ name: "work", type: "opencode", api_base }}
+      existingModels={[]}
+      onAddModel={add}
+      onRemoveModel={noop}
+    />
+  );
+  const { rerender } = render(list("https://opencode.ai/inference/go/v1"));
+  await screen.findByTestId("provider-model-toggle-m1");
+  rerender(list("https://opencode.ai/inference/v1"));
+  fireEvent.click(toggle("m1"));
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+  expect(add).toHaveBeenCalledWith("work/m1", undefined, undefined, undefined);
 });
 
 test("Kimi catalog metadata is not reused after mode changes", async () => {

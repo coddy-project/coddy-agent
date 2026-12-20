@@ -29,6 +29,20 @@ export const SW_NOTIFY = "coddy-notify";
 export const SW_OPEN = "coddy-open";
 
 /**
+ * ATTENTION_EVENT is fired on the window when a notice is shown: a session
+ * changed state while the person was not looking, so a board that polls while
+ * visible can read again instead of waiting for its next tick.
+ */
+export const ATTENTION_EVENT = "coddy:attention";
+
+function dispatchAttention(): void {
+  if (typeof window === "undefined") {
+    return;
+  }
+  window.dispatchEvent(new Event(ATTENTION_EVENT));
+}
+
+/**
  * NotificationSupport is what this browser can do here: notifications exist
  * only in a secure context (https, localhost), and the permission is the
  * browser's ("denied" is changed in the browser's site settings only).
@@ -219,6 +233,7 @@ export function notifyAttention(notice: AttentionNotice): boolean {
       url: sessionAddress(notice.sessionId),
       lang,
     });
+    dispatchAttention();
     return true;
   }
   try {
@@ -237,6 +252,7 @@ export function notifyAttention(notice: AttentionNotice): boolean {
       emitOpen(notice.sessionId, env);
       shown.close();
     };
+    dispatchAttention();
     return true;
   } catch {
     // Chrome on Android constructs no notification without a service worker.

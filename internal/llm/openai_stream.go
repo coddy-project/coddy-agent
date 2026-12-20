@@ -464,6 +464,23 @@ func newStreamServerError(obj []byte, emitted bool) error {
 	return &streamServerError{code: code, msg: msg, emitted: emitted, retryAfter: retryAfter}
 }
 
+type chatStreamText struct {
+	reasoning, content strings.Builder
+}
+
+func (s *chatStreamText) appendDelta(delta *openai.ChatCompletionChunkChoiceDelta, emit func(StreamChunk)) {
+	// One delta can finish reasoning and start the answer. Sending text
+	// first would reopen the thinking row inside the first word.
+	if r := openAIReasoningText(delta.RawJSON()); r != "" {
+		s.reasoning.WriteString(r)
+		emit(StreamChunk{ReasoningDelta: r})
+	}
+	if delta.Content != "" {
+		s.content.WriteString(delta.Content)
+		emit(StreamChunk{TextDelta: delta.Content})
+	}
+}
+
 // Stream implements Provider.Stream over the lenient SSE path.
 func (p *openAIProvider) Stream(ctx context.Context, messages []Message, tools []ToolDefinition, onChunk func(StreamChunk)) (_ *Response, retErr error) {
 	if ImageGenerationEnabled(ctx) {
@@ -479,8 +496,7 @@ func (p *openAIProvider) Stream(ctx context.Context, messages []Message, tools [
 	}
 	defer func() { _ = raw.Body.Close() }()
 
-	var fullContent string
-	var reasoningBuf strings.Builder
+	var text chatStreamText
 	var toolCalls []ToolCall
 	var stopReason string
 	var inputTokens, outputTokens, cachedInputTokens, reasoningTokens int
@@ -604,19 +620,8 @@ func (p *openAIProvider) Stream(ctx context.Context, messages []Message, tools [
 			stopReason = mapOpenAIStopReason(string(choice.FinishReason))
 		}
 
-		delta := choice.Delta
-
-		if delta.Content != "" {
-			fullContent += delta.Content
-			emit(StreamChunk{TextDelta: delta.Content})
-		}
-
-		if r := openAIReasoningText(delta.RawJSON()); r != "" {
-			reasoningBuf.WriteString(r)
-			emit(StreamChunk{ReasoningDelta: r})
-		}
-
-		for _, tc := range delta.ToolCalls {
+		text.appendDelta(&choice.Delta, emit)
+		for _, tc := range choice.Delta.ToolCalls {
 			idx := int(tc.Index)
 			if _, ok := builders[idx]; !ok {
 				builders[idx] = &tcBuilder{}
@@ -653,6 +658,7 @@ func (p *openAIProvider) Stream(ctx context.Context, messages []Message, tools [
 		}
 	}
 
+	fullContent := text.content.String()
 	if streamErr == nil && !done {
 		// After [DONE] the response is complete whatever happens to the
 		// connection next; before it, a transport failure mid-read (reset,
@@ -681,11 +687,11 @@ func (p *openAIProvider) Stream(ctx context.Context, messages []Message, tools [
 			// replaying an invalid call is worse than losing it. A stall is
 			// a cut the guard made instead of the server, and keeps the same
 			// contract.
-			if strings.TrimSpace(fullContent) != "" || strings.TrimSpace(reasoningBuf.String()) != "" {
+			if strings.TrimSpace(fullContent) != "" || strings.TrimSpace(text.reasoning.String()) != "" {
 				return &Response{
 					ServiceTier:       serviceTier,
 					Content:           fullContent,
-					Reasoning:         reasoningBuf.String(),
+					Reasoning:         text.reasoning.String(),
 					UsageKnown:        usageKnown,
 					UsageIncomplete:   !usageKnown,
 					InputTokens:       inputTokens,

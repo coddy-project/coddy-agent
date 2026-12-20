@@ -6,7 +6,8 @@ Feature: A coordinator subagent delegates a bounded fan-out
   never spawn again.
 
   Scenario: A coordinator delegates one level past the depth cap
-    Given the user scope holds a subagent definition "reviewer"
+    Given the subagent depth limit is 1
+    And the user scope holds a subagent definition "reviewer"
     And the user scope holds a subagent definition "coordinator" that may spawn "reviewer"
     And a parent agent session in that workspace
     When the parent model spawns "coordinator" in the foreground and it delegates to "reviewer" before answering "REPORT: quorum merged"

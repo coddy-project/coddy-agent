@@ -393,6 +393,49 @@ describe("the widened extension API", () => {
     expect(runtime.settingsAlters.rows).toHaveLength(0);
   });
 
+  test("dashboard toolbar registrations follow the board lifetime", async () => {
+    setup();
+    const { api, runtime } = await activateOne(() => {});
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => Response.json({ version: "1.4.106" })),
+    );
+    expect((await api.host.info()).features).toContain("dashboard.toolbar");
+    const seen: (HTMLElement | null)[] = [];
+    api.ui.onAnchor("dashboard.toolbar", (el) => seen.push(el));
+    const box = document.createElement("div");
+    runtime.anchors.attach("dashboard.toolbar", box);
+    expect(api.ui.anchor("dashboard.toolbar")).toBe(box);
+    runtime.anchors.detach("dashboard.toolbar", box);
+    expect(seen).toEqual([box, null]);
+    runtime.stop();
+  });
+
+  test("renameRow accepts schema paths that are not contribution IDs", async () => {
+    setup();
+    const { api, runtime } = await activateOne(() => {});
+    const id = "refresh_interval_seconds";
+    const handle = api.settings.renameRow("dashboard", id, "Board refresh");
+    api.settings.renameRow("tools", "background.enable", "Background");
+    const row = {
+      section: "dashboard",
+      id,
+      path: id,
+      label: "Refresh",
+      kind: "field" as const,
+      type: "integer",
+    };
+    const [rename] = runtime.settingsRowAlters.rows;
+    expect(rename!.run([row], { section: "dashboard" })).toEqual([
+      { ...row, label: "Board refresh" },
+    ]);
+    expect(rename!.run([row], { section: "other" })).toEqual([row]);
+    handle.remove();
+    expect(runtime.settingsRowAlters.rows).toHaveLength(1);
+    runtime.stop();
+    expect(runtime.settingsRowAlters.rows).toHaveLength(0);
+  });
+
   test("alterRows needs the ui.alter scope and rewrites schema rows", async () => {
     setup();
     const plain = await activateOne(() => {});

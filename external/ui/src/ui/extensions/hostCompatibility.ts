@@ -1,5 +1,6 @@
 export const EXTENSION_FEATURES = Object.freeze([
   "ui.pages",
+  "dashboard.toolbar",
   "composer.controls",
   "composer.reset",
   "settings.fields",

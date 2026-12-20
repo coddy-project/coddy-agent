@@ -114,6 +114,14 @@ describe("the panel's launch", () => {
     expect(captureBrowserPanelLaunch(f.win)?.origin).toBe(firefox);
   });
 
+  it.each([
+    "safari-web-extension://0A1B2C3D-4E5F-4A6B-8C7D-9E0F1A2B3C4D",
+    "safari-web-extension://0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+  ])("preserves Safari's exact origin for postMessage: %s", (origin) => {
+    const f = fakeFrame(`?coddy_panel_origin=${encodeURIComponent(origin)}`);
+    expect(captureBrowserPanelLaunch(f.win)?.origin).toBe(origin);
+  });
+
   it("refuses an origin that is not an extension's", () => {
     const f = fakeFrame(
       `?coddy_panel=${TICKET}&coddy_panel_origin=${encodeURIComponent("https://evil.example")}`,

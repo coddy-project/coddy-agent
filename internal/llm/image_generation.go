@@ -95,5 +95,5 @@ func (p *openAIProvider) streamImageGeneration(ctx context.Context, messages []M
 	err := p.client.Post(ctx, "responses", params, &raw, option.WithJSONSet("stream", true), option.WithHeader("Accept", "text/event-stream"))
 	stream := ssestream.NewStream[responses.ResponseStreamEventUnion](newCodexEventDecoder(raw), err)
 	defer func() { _ = stream.Close() }()
-	return consumeResponsesStream(stream, onChunk, "openai", func([]json.RawMessage) string { return "" })
+	return consumeResponsesStream(ctx, stream, onChunk, "openai", func([]json.RawMessage) string { return "" })
 }

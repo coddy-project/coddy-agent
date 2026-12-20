@@ -8,6 +8,7 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from "react";
 import { useT } from "../i18n/I18nProvider";
+import { PanelHelp } from "../PanelHelp";
 import { ExtensionAnchor } from "../extensions/ExtensionAnchor";
 import {
   applyExtensionSessionFilters,
@@ -887,7 +888,10 @@ export function SessionsSidebar(props: {
       data-variant="drawer"
     >
       <div className="sessions-head">
-        <span>{t("sessions.history")}</span>
+        <div className="panel-title-row">
+          <span>{t("sessions.history")}</span>
+          <PanelHelp page="surfaces/web-ui#session-list" />
+        </div>
         <button
           type="button"
           className="sessions-close"

@@ -368,6 +368,9 @@ func (a *Agent) cachedFold(ctx context.Context, chain []compactionCandidate, spe
 		return "", "", false
 	}
 	resp, err := provider.Complete(ctx, req, send.Tools)
+	if chain[0].merge.record(ctx, resp) != nil {
+		return "", "", false
+	}
 	if err != nil {
 		if errors.Is(err, llm.ErrResponsesAuxiliaryIncompatible) {
 			return "", "", false

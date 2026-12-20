@@ -593,6 +593,12 @@ stay in the JSON body. If the tool declares an `outputSchema` and the result inc
 `structuredContent`, Coddy rejects the result if that content fails validation. An
 explicit `null` also fails unless the schema allows it.
 
+When loading `tools/list`, Coddy checks each `server__tool` against `^[A-Za-z][A-Za-z0-9_-]*$`
+so that providers such as Kimi accept the names. Coddy skips incompatible tools and logs
+`mcp skipped invalid tool definition` at `WARN` with `server`, `tool` and `reason`. If the
+server name fails the check, Coddy skips all its tools. Rename the server in `mcp.json`
+(for example, change `my.server` to `my-server`) or ask the maintainer to rename the tool.
+
 Coddy advertises no capabilities for handling server requests for input. It reports an
 `input_required` result as incomplete, with an error and no retry. Coddy rejects an invalid
 `resultType` and does not replay tool calls automatically, even after reconnecting or

@@ -7,7 +7,7 @@
 ## Экраны справки
 
 <!-- docsgen:cli:start -->
-Help screens of a binary built with `-tags=http,ui,scheduler,memory,cli,gateway,swarm,metrics,browser,desktop`, the set the release binaries carry.
+Help screens of a binary built with `-tags=http,ui,scheduler,memory,cli,gateway,swarm,metrics,browser,desktop,computeruse`, the set the release binaries carry.
 
 ### coddy
 
@@ -421,5 +421,3 @@ Usage of update:
 Downloads release assets from https://github.com/coddy-project/coddy-agent/releases
 ```
 <!-- docsgen:cli:end -->
-
-<!-- docsgen:source sha256=7e8da0d76416dc24 -->

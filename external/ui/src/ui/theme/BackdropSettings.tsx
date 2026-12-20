@@ -367,11 +367,13 @@ export function BackdropSettings() {
       data-settings-anchor={landmarkAnchor("appearance", "wallpaper")}
     >
       <p className="appearance-section-label appearance-wallpaper-heading">
-        {wallpaperLabel}
-        <FieldHint
-          text={t(SETTINGS_TEXTS.appearanceWallpaper.desc)}
-          label={wallpaperLabel}
-        />
+        <span>
+          {wallpaperLabel}
+          <FieldHint
+            text={t(SETTINGS_TEXTS.appearanceWallpaper.desc)}
+            label={wallpaperLabel}
+          />
+        </span>
       </p>
       <div className="appearance-wallpaper-actions">
         <button

@@ -14,6 +14,9 @@ export interface FetchedModel {
   multimodal?: boolean;
   image_output?: boolean;
   text_output?: boolean;
+  max_tokens?: number;
+  reasoning_levels?: string[];
+  reasoning_default?: string;
   kimi_protocol?: string;
   kimi_source?: {
     name: string;
@@ -120,6 +123,21 @@ export function providerModelsRequest(
   return out;
 }
 
+/** Keep an old list visible while editing the connection, but never import
+ * defaults from a different OpenCode gateway or account. */
+export function listingMatchesProvider(
+  model: FetchedModel,
+  row: ProviderRow,
+  listed?: ProviderRow,
+): boolean {
+  const type = str(row.type).trim();
+  if (type === "opencode" || str(listed?.type).trim() === "opencode")
+    return REQUEST_FIELDS.every((key) => str(row[key]) === str(listed?.[key]));
+  if (type === "kimi" || model.kimi_source)
+    return kimiSourceMatches(model, row);
+  return true;
+}
+
 /** Whether Kimi listing data belongs to this exact provider identity. */
 export function kimiSourceMatches(
   model: FetchedModel,
@@ -162,6 +180,9 @@ type ModelsResponse = {
     multimodal?: boolean;
     image_output?: boolean;
     text_output?: boolean;
+    max_tokens?: number;
+    reasoning_levels?: string[];
+    reasoning_default?: string;
     kimi_protocol?: string;
     kimi_image_input?: boolean;
     kimi_thinking_type?: string;
@@ -187,6 +208,7 @@ function tokens(v: unknown): number | undefined {
 
 function normalize(
   rows: ModelsResponse["models"],
+  providerType: string,
   source?: FetchedModel["kimi_source"],
 ): FetchedModel[] {
   const seen = new Set<string>();
@@ -202,6 +224,21 @@ function normalize(
     for (const key of ["multimodal", "image_output", "text_output"] as const) {
       const value = m[key];
       if (typeof value === "boolean") item[key] = value;
+    }
+    if (providerType === "opencode") {
+      const budget = tokens(m.max_tokens);
+      if (budget) item.max_tokens = budget;
+      if (
+        Array.isArray(m.reasoning_levels) &&
+        m.reasoning_levels.every((level) => typeof level === "string")
+      ) {
+        item.reasoning_levels = m.reasoning_levels;
+        if (
+          m.reasoning_default &&
+          m.reasoning_levels.includes(m.reasoning_default)
+        )
+          item.reasoning_default = m.reasoning_default;
+      }
     }
     if (source) {
       item.kimi_source = source;
@@ -327,7 +364,7 @@ export function useProviderModels() {
         if (!res.ok || !data.ok) {
           failure = data.error ?? `HTTP ${res.status}`;
         } else {
-          list = normalize(data.models, source);
+          list = normalize(data.models, str(row.type).trim(), source);
         }
       } catch (e) {
         failure = e instanceof Error ? e.message : String(e);

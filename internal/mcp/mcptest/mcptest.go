@@ -83,14 +83,13 @@ func Pictures(token string, n int) [][]byte {
 var largePictures sync.Map // token -> []byte
 
 // LargePicture is the PNG a call of ScreenshotTool with {"large": true}
-// returns: 1280x900 pixels of noise seeded by the token, about 3.3 MiB, under
-// the 3.75 MiB a model takes and over 4 MiB once base64 encoded - more than
-// one line of an event stream used to carry.
+// returns: 1600x1000 pixels of noise seeded by the token, over 3.75 MiB
+// and over 4 MiB once base64 encoded.
 func LargePicture(token string) []byte {
 	if data, ok := largePictures.Load(token); ok {
 		return data.([]byte)
 	}
-	img := image.NewNRGBA(image.Rect(0, 0, 1280, 900))
+	img := image.NewNRGBA(image.Rect(0, 0, 1600, 1000))
 	noise := noiseOf(token, len(img.Pix)/4*3)
 	for i, j := 0, 0; i < len(img.Pix); i, j = i+4, j+3 {
 		img.Pix[i], img.Pix[i+1], img.Pix[i+2], img.Pix[i+3] = noise[j], noise[j+1], noise[j+2], 255
@@ -161,7 +160,7 @@ func Main() {
 // it closes.
 func ServeStdio(in io.Reader, out io.Writer, token string) error {
 	scanner := bufio.NewScanner(in)
-	scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
+	scanner.Buffer(make([]byte, 0, 64*1024), 64<<20)
 	encoder := json.NewEncoder(out)
 	for scanner.Scan() {
 		msg, ok := answer(scanner.Bytes(), token, nil)

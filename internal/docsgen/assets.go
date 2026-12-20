@@ -250,11 +250,7 @@ func RenderAssetIndex(assets []Asset) string {
 	}
 	sort.Strings(dirs)
 	var b strings.Builder
-	var total int64
-	for _, a := range assets {
-		total += a.Size
-	}
-	fmt.Fprintf(&b, "%d files, %s in total.\n", len(assets), humanSize(total))
+	// A global count or byte total makes unrelated screenshot edits conflict.
 	for _, dir := range dirs {
 		title := "docs/assets"
 		if dir != "." {

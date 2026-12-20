@@ -130,6 +130,12 @@ pages:
     en:
       title: "Web UI"
       summary: "The embedded single-page app served by coddy serve, with sessions, the composer, modes and models, attachments, settings, themes and languages."
+  surfaces/dashboard.md:
+    title: "Дашборд сессий"
+    summary: "Как следить за статусом чатов, находить запросы, которые ждут ответа, и управлять несколькими чатами сразу."
+    en:
+      title: "Session dashboard"
+      summary: "Track chats by status, find pending requests and manage several chats at once."
   surfaces/desktop.md:
     title: "Окно на рабочем столе"
     summary: "coddy desktop, веб-интерфейс как окно приложения с чатами по вкладкам, запоминаемый порт, клавиши и что даёт окну каждая платформа."

@@ -15,7 +15,7 @@
 export type BrowserPanelLaunch = {
   /** The one-time sign-in ticket, "" once taken. */
   ticket: string;
-  /** The panel's origin: chrome-extension://<id> or moz-extension://<uuid>. */
+  /** The panel's origin: Chromium extension ID or Firefox/Safari UUID. */
   origin: string;
 };
 
@@ -25,10 +25,10 @@ export const PANEL_ORIGIN_PARAM = "coddy_panel_origin";
 
 /**
  * An extension's origin: a Chromium extension's id is 32 letters a to p, a
- * Firefox extension's is a UUID of this installation.
+ * Firefox or Safari extension's is a UUID of this installation.
  */
 const EXTENSION_ORIGIN =
-  /^(chrome-extension:\/\/[a-p]{32}|moz-extension:\/\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/;
+  /^(chrome-extension:\/\/[a-p]{32}|(?:moz-extension|safari-web-extension):\/\/[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12})$/;
 /** A ticket as the endpoint issues one: 64 hex digits. */
 const TICKET = /^[a-f0-9]{64}$/;
 

@@ -250,5 +250,3 @@ tools:
 [Безопасность и доверие](../operate/security.md#режимы-разрешений-и-запросы) - режимы разрешений и то, о чём спрашивает каждый из них;
 [Веб-поиск](web-search.md) - `websearch`, а также `webfetch` для чтения страницы;
 [Справочник config.yaml](../reference/config.md) - `tools.http_request.allowlist`, `tools.http_request.default_headers` и `tools.output_limits`.
-
-<!-- docsgen:source sha256=e6f18b0de3854a11 -->

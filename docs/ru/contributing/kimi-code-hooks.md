@@ -67,5 +67,3 @@ echo '{"hook_event_name":"PreToolUse","session_id":"kimi-edit-probe","tool_name"
 Разбор frontmatter, сопоставление с glob-шаблонами, блокировки и файлы состояния у этого скрипта общие с `.zcode/hooks/attach_rules.py`. Оба получают пути изменяемых файлов в полях JSON и не требуют заголовков Codex `apply_patch`. Доставка отличается, потому что Kimi Code не читает ни `additionalContext`, ни вывод `SessionStart`. Как и [плагин OpenCode](opencode-hooks.md), этот адаптер один раз отказывает в записи, чтобы передать правила с областью действия. При изменении адаптеров синхронизируйте общие части, а каждый изменённый адаптер проверяйте через `make test-agent-rules`.
 
 Ссылки на документацию Kimi Code: [хуки](https://www.kimi.com/code/docs/en/kimi-code-cli/customization/hooks.html) и [файлы конфигурации](https://www.kimi.com/code/docs/en/kimi-code-cli/configuration/config-files.html).
-
-<!-- docsgen:source sha256=165357bea49be016 -->

@@ -72,9 +72,19 @@ The `-` reads a key from a secret terminal prompt or a line on standard input. `
 
 An empty `api_base` means Go. A value that names neither gateway falls back to Go, so an OpenCode key is never sent to an arbitrary host. In the web UI's **Settings → LLM providers**, the row shows a gateway picker instead of a free-text base. `CODDY_OPENCODE_BASE_URL` moves the whole process to another address, for a stand or a test.
 
+## Model settings from the gateway
+
+When you add a model from the list or sign in with `coddy providers login`, Coddy reads its context window, image formats and reasoning levels from the selected gateway. A model that accepts `image/jpeg` or `image/png` supports image input. Coddy selects the advertised default effort only if it appears in the list of levels.
+
+For a shared window of 1,000,000 tokens and an output limit of 384,000, Coddy starts with `max_tokens: 50000`. This leaves 95% of the window for the prompt up to the default compaction threshold. A separate input limit below the context window lets Coddy use the full output limit.
+
+![Model settings after adding an OpenCode model](../assets/opencode/model-imported-dark-1280.png)
+
+Refreshing the list preserves saved model settings. To update the levels for an existing model, open **Settings → Logical models**, select the model and click **Fetch reasoning levels**. This button uses the saved gateway and connection settings. Save any changes to the connection before fetching levels.
+
 ## The wire protocol per model
 
-The OpenCode gateway serves different models over different protocols, and its `/models` list carries no hint of which - only ids. Coddy chooses from the model id:
+Coddy chooses the protocol by gateway and model id, even when the `/models` response includes a `recommended_api` field.
 
 | Protocol | Endpoint | Model families |
 |----------|----------|----------------|

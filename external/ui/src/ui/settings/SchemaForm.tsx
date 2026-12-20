@@ -1117,9 +1117,16 @@ export function CollapsibleFieldset(props: {
       data-settings-anchor={props.anchor}
     >
       <legend>
-        <span className="settings-legend-line">
+        <span
+          className={
+            props.description
+              ? "settings-legend-line settings-fold-hint"
+              : "settings-legend-line"
+          }
+        >
           <button
             type="button"
+            id={`${bodyId}-toggle`}
             className="settings-fieldset-toggle"
             aria-expanded={open}
             aria-controls={bodyId}
@@ -1127,10 +1134,13 @@ export function CollapsibleFieldset(props: {
             onClick={() => setOpen((o) => !o)}
           >
             <Chevron open={open} />
-            <span>{props.legend}</span>
+            {!props.description ? <span>{props.legend}</span> : null}
           </button>
           {props.description ? (
-            <FieldHint text={props.description} label={props.legend} />
+            <>
+              <label htmlFor={`${bodyId}-toggle`}>{props.legend}</label>
+              <FieldHint text={props.description} label={props.legend} />
+            </>
           ) : null}
         </span>
       </legend>

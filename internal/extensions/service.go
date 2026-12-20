@@ -97,8 +97,8 @@ func (s *Service) Run(ctx context.Context) (json.RawMessage, error) {
 		return nil, err
 	}
 	defer g.release()
-	host := s.runtime.store.liveHost(s.entry, s.options.Host, cancel)
-	in, err := g.newInstance(ctx, s.entry, "", newWasmCall(s.entry, s.options.Operation, s.request, ctx, host), s.options.Output)
+	host := s.runtime.liveHost(s.entry, s.options.Host, cancel)
+	in, err := g.newInstance(ctx, s.entry, "", s.runtime.newWasmCall(s.entry, s.options.Operation, s.request, ctx, host), s.options.Output)
 	if err != nil {
 		return nil, fmt.Errorf("instantiate extension %s: %w", s.entry.ID, err)
 	}

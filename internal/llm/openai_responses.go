@@ -99,7 +99,7 @@ func (p *apiResponsesProvider) Stream(ctx context.Context, messages []Message, t
 	reqErr := p.client.Post(ctx, "responses", params, &raw, option.WithJSONSet("stream", true), option.WithHeader("Accept", "text/event-stream"))
 	stream := ssestream.NewStream[responses.ResponseStreamEventUnion](newCodexEventDecoder(raw), reqErr)
 	defer func() { _ = stream.Close() }()
-	resp, err := consumeResponsesStream(stream, onChunk, "openai responses", nil, replay)
+	resp, err := consumeResponsesStream(ctx, stream, onChunk, "openai responses", nil, replay)
 	return resp, withToolSchemaRequest(redactResponsesError(err), params, false)
 }
 

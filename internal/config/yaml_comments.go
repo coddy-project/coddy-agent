@@ -951,14 +951,14 @@ func hasSchemaModeline(yamlBytes []byte) bool {
 // A nil result disables the baseline half of pruning: nulls and emptied mappings are
 // still dropped, and everything else is kept.
 func defaultsBaseline(cfg *Config) *yaml.Node {
-	def := &Config{Paths: cfg.Paths}
-	applyDefaults(def)
-	if err := validateSubconfigs(def); err != nil {
+	def := configWithDecodeDefaults(cfg.Paths)
+	applyDefaults(&def)
+	if err := validateSubconfigs(&def); err != nil {
 		// The empty config validates; a failure here means a global default is
 		// broken, and pruning against a guessed baseline is worse than none.
 		return nil
 	}
-	return savedForm(def)
+	return savedForm(&def)
 }
 
 // pruneUndocumentedDefaults removes from next every pair whose value says nothing:

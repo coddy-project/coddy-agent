@@ -356,6 +356,75 @@ export const messagesRu: Record<string, string> = {
   "stats.clear.title": "Сбросить всю статистику?",
   "stats.clear.message":
     "Все записанные счётчики будут удалены, счёт начнётся с нуля. Чаты останутся на месте. Отменить это нельзя.",
+  "dashboard.title": "Дашборд",
+  "dashboard.close": "Закрыть",
+  "dashboard.loading": "Загружаю сессии",
+  "dashboard.error.title": "Не удалось загрузить дашборд",
+  "dashboard.error.note": "Показан последний ответ.",
+  "dashboard.deleteError": "Не удалось удалить чат: {error}",
+  "dashboard.archiveError":
+    "Чат остался на доске: сервер отказался его архивировать.",
+  "dashboard.archiveErrorSome":
+    "Некоторые чаты остались на доске: сервер отказался их архивировать.",
+  "dashboard.retry": "Повторить",
+  "dashboard.disabled.title": "Дашборд выключен",
+  "dashboard.disabled.text":
+    "Он выключен в конфигурации. Включите его в настройках, чтобы видеть сессии здесь.",
+  "dashboard.disabled.action": "Открыть настройки",
+  "dashboard.column.working": "В работе",
+  "dashboard.column.background": "В фоне",
+  "dashboard.column.waiting": "Ждут реакции",
+  "dashboard.column.error": "Ошибка",
+  "dashboard.column.idle": "Закончено",
+  "dashboard.column.empty": "Здесь пусто",
+  "dashboard.column.aria": "{column}: {count}",
+  "dashboard.column.idleWindow": "Последние {hours} ч",
+  "dashboard.card.open": "Открыть сессию {title}",
+  "dashboard.card.openUnread": "Открыть сессию {title}, не прочитано",
+  "dashboard.card.menu": "Действия: {title}",
+  "dashboard.card.stop": "Остановить",
+  "dashboard.card.pinned": "Закреплено",
+  "dashboard.card.permission": "Ждёт разрешения",
+  "dashboard.card.question": "Ждёт ответа",
+  "dashboard.card.todos": "Задачи {done}/{total}",
+  "dashboard.card.work": "Время работы: {time}",
+  "dashboard.card.changed": "Последнее изменение: {time}",
+  "dashboard.card.noTitle": "Сессия без названия",
+  "dashboard.help.open": "Как устроен дашборд",
+  "dashboard.providers.title": "Лимиты провайдеров",
+  "dashboard.providers.refresh": "Обновить лимиты провайдеров",
+  "dashboard.providers.loading": "Читаю лимиты",
+  "dashboard.providers.error": "Не удалось прочитать лимиты",
+  "dashboard.providers.window": "{provider}, {window}",
+  "dashboard.providers.blocked": "Заблокировано",
+  "dashboard.providers.rate": "в минуту",
+  "dashboard.providers.none": "Ни один провайдер не сообщает лимиты.",
+  "dashboard.selection.aria": "Действия с выбранными чатами",
+  "dashboard.selection.count.one": "{count} чат выбран",
+  "dashboard.selection.count.few": "{count} чата выбрано",
+  "dashboard.selection.count.many": "{count} чатов выбрано",
+  "dashboard.selection.count.other": "{count} чата выбрано",
+  "dashboard.selection.archive.title": "Заархивировать выбранные чаты?",
+  "dashboard.selection.archive.message.one":
+    "{count} чат уйдёт с дашборда и останется в истории.",
+  "dashboard.selection.archive.message.few":
+    "{count} чата уйдут с дашборда и останутся в истории.",
+  "dashboard.selection.archive.message.many":
+    "{count} чатов уйдут с дашборда и останутся в истории.",
+  "dashboard.selection.archive.message.other":
+    "{count} чатов уйдут с дашборда и останутся в истории.",
+  "dashboard.selection.delete.title": "Удалить выбранные чаты?",
+  "dashboard.selection.delete.message.one":
+    "{count} чат будет удалён с этой машины вместе с сообщениями. Отменить это нельзя.",
+  "dashboard.selection.delete.message.few":
+    "{count} чата будут удалены с этой машины вместе с сообщениями. Отменить это нельзя.",
+  "dashboard.selection.delete.message.many":
+    "{count} чатов будут удалены с этой машины вместе с сообщениями. Отменить это нельзя.",
+  "dashboard.selection.delete.message.other":
+    "{count} чатов будут удалены с этой машины вместе с сообщениями. Отменить это нельзя.",
+  "dashboard.selection.cancel": "Отмена",
+  "dashboard.settings.label": "Дашборд",
+  "dashboard.settings.description": "Доска сессий и лимиты",
   "appearance.themeLabel": "Тема",
   "appearance.themeGroupAria": "Тема",
   "appearance.simpleLabel": "Упрощённый режим",
@@ -481,6 +550,9 @@ export const messagesRu: Record<string, string> = {
   "confirm.session.deleteChat.title": "Удалить чат?",
   "confirm.session.deleteChat.message":
     "Этот чат будет удален без возможности восстановления.",
+  "confirm.session.archiveChat.title": "Архивировать чат?",
+  "confirm.session.archiveChat.message":
+    "Чат уйдёт в архив и пропадёт с доски.",
   "confirm.scheduler.deleteJob.title": "Удалить задачу планировщика «{id}»?",
   "confirm.scheduler.deleteJob.message":
     "Эта запланированная задача будет удалена без возможности восстановления.",
@@ -511,6 +583,8 @@ export const messagesRu: Record<string, string> = {
   "settings.error.schemaLoadFailed": "схема",
   "settings.error.configLoadFailed": "конфиг",
   "settings.error.validationFailed": "ошибка валидации",
+  "settings.error.incompleteModel":
+    'В разделе "Логические модели" выберите провайдера и укажите идентификатор модели в строке № {n}.',
   "settings.error.saveFailed": "не удалось сохранить ({status})",
   "settings.error.requestFailed": "ошибка запроса",
   "settings.error.failedToLoad": "Не удалось загрузить: {error}",
@@ -686,6 +760,68 @@ export const messagesRu: Record<string, string> = {
   "settings.section.browser.label": "Браузер",
   "settings.section.browser.desc":
     "Coddy for Browser, ключ и кто им пользуется",
+  "settings.section.computer_use.label": "Управление компьютером",
+  "settings.section.computer_use.desc":
+    "Управление рабочим столом с помощью модели",
+  "settings.schema.computer_use.enable.label":
+    "Включить управление компьютером",
+  "settings.group.computer_use.desktop": "Рабочий стол",
+  "settings.group.computer_use.desktop.desc":
+    "Coddy работает с рабочим столом компьютера, на котором запущен агент.",
+  "settings.schema.computer_use.enable.desc":
+    "Включайте, только если согласны отправлять скриншоты рабочего стола провайдеру модели. По умолчанию модель также может управлять мышью и клавиатурой.",
+  "settings.schema.computer_use.backend.label": "Драйвер",
+  "settings.schema.computer_use.backend.desc":
+    "В режиме auto Coddy сам выберет драйвер. В Linux можно указать xorg или wayland. В Windows и macOS используйте native.",
+  "settings.schema.computer_use.screenshot.label": "Скриншоты",
+  "settings.schema.computer_use.screenshot.desc":
+    "Небольшие скриншоты быстрее передаются, но мелкий текст на них труднее прочитать.",
+  "settings.computerUse.nativeSize": "Исходный размер",
+  "settings.error.screenshotResolution":
+    'Выберите "Исходный размер" или укажите ширину и высоту скриншота через ×. Каждая сторона должна быть от 240 до 4096 пикселей, всего не более 8 847 360 пикселей.',
+  "settings.schema.computer_use.screenshot.resolution.label":
+    "Масштабирование скриншота",
+  "settings.schema.computer_use.screenshot.resolution.desc":
+    'В режиме "Исходный размер" Coddy отправляет модели полноразмерный PNG без потерь. Файл больше, чем JPEG. Выберите размер или введите свой. Coddy впишет снимок в эти границы без обрезки и увеличения, сохранив пропорции. Настройка качества JPEG действует только при заданном размере.',
+  "settings.schema.computer_use.screenshot.jpeg_quality.label": "Качество JPEG",
+  "settings.schema.computer_use.screenshot.jpeg_quality.desc":
+    'Укажите число от 1 до 100 для снимков заданного размера. В режиме "Исходный размер" Coddy отправляет PNG и не учитывает эту настройку.',
+  "settings.schema.computer_use.screenshot.settle_timeout_ms.label":
+    "Ожидание обновления экрана (мс)",
+  "settings.schema.computer_use.screenshot.settle_timeout_ms.desc":
+    "Сколько ждать после ввода, пока изображение перестанет меняться. Максимум 5000 мс. Укажите 0, чтобы сделать снимок сразу.",
+  "settings.schema.computer_use.input.label": "Ввод",
+  "settings.schema.computer_use.input.desc":
+    "Отключите оба переключателя, чтобы модель могла только наблюдать за рабочим столом.",
+  "settings.schema.computer_use.input.allow_mouse.label":
+    "Разрешить управление мышью",
+  "settings.schema.computer_use.input.allow_mouse.desc":
+    "Модель сможет перемещать указатель, нажимать кнопки мыши, перетаскивать объекты и прокручивать страницы.",
+  "settings.schema.computer_use.input.allow_keyboard.label":
+    "Разрешить ввод с клавиатуры",
+  "settings.schema.computer_use.input.allow_keyboard.desc":
+    "Модель сможет вводить текст и использовать сочетания клавиш.",
+  "settings.schema.computer_use.safety.label": "Безопасность",
+  "settings.schema.computer_use.safety.desc":
+    "Ограничьте время на одно действие с рабочим столом.",
+  "settings.schema.computer_use.safety.action_timeout_seconds.label":
+    "Тайм-аут действия (с)",
+  "settings.schema.computer_use.safety.action_timeout_seconds.desc":
+    "Укажите время от 1 до 300 секунд. Когда оно истечёт, Coddy отменит действие.",
+  "settings.schema.computer_use.scripts.label": "Скрипты",
+  "settings.schema.computer_use.scripts.desc":
+    "Задайте число действий с рабочим столом за один вызов run_evals_tool.",
+  "settings.schema.computer_use.scripts.allow_scripts.label":
+    "Разрешить действия в скриптах",
+  "settings.schema.computer_use.scripts.allow_scripts.desc":
+    "Разрешить скриптам вызывать computer.*. Если отключить, модель сможет работать с рабочим столом только через прямые вызовы инструмента.",
+  "settings.schema.computer_use.scripts.max_actions.label": "Максимум действий",
+  "settings.schema.computer_use.scripts.max_actions.desc":
+    "Сколько действий может запросить скрипт. Укажите число от 1 до 10.",
+  "settings.schema.computer_use.scripts.default_actions.label":
+    "Лимит по умолчанию",
+  "settings.schema.computer_use.scripts.default_actions.desc":
+    "Этот лимит действует, если скрипт не указал max_actions. Укажите число от 1 до заданного максимума.",
   "browserSetup.step.install": "Установите расширение",
   "browserSetup.step.key": "Возьмите адрес и ключ",
   "browserSetup.step.paste": "Откройте настройки расширения и вставьте их туда",
@@ -775,6 +911,7 @@ export const messagesRu: Record<string, string> = {
     "Coddy просит подтвердить запуск, если оценка опасности достигает порога или модель не может проверить команду целиком.",
   "settings.group.scheduler.jobs": "Задания",
   "settings.group.logger.main": "Настройки логирования",
+  "settings.group.dashboard.main": "Настройки дашборда",
   "settings.group.sessions.storage": "Хранилище",
   "settings.group.sessions.storageDesc":
     "Где на машине с coddy хранятся бандлы сессий.",
@@ -922,6 +1059,10 @@ export const messagesRu: Record<string, string> = {
   "settings.schema.providers.usage_limits_panel.label": "Панель лимитов",
   "settings.schema.providers.usage_limits_panel.desc":
     "Показывать лимиты аккаунта в статистике, во всплывающей панели контекста, внизу консоли и в /usage. Работает с NeuralDeep, Codex, Devin, OpenCode Go и OpenAI-совместимыми провайдерами (GET {api_base}/limits). Если выключить панель, Coddy перестанет запрашивать лимиты этого провайдера.",
+  "settings.schema.providers.enable.label": "Включён",
+  "settings.schema.providers.enable.desc":
+    "Выключите провайдера, чтобы скрыть его модели в чате. Ключи и модели сохранятся. Вместо сохранённой модели Coddy выберет первую доступную. Запросы с явным указанием отключённой модели вернут ошибку. Проверку лимитов можно выключить отдельно.",
+  "settings.providers.offBadge": "Выкл.",
 
   "settings.schema.providers.acp.label": "ACP-агент",
   "settings.schema.providers.acp.desc":
@@ -1136,7 +1277,7 @@ export const messagesRu: Record<string, string> = {
   "settings.schema.tools.background.max_concurrent.label":
     "Максимум одновременно",
   "settings.schema.tools.background.max_concurrent.desc":
-    "Сколько фоновых задач одна сессия может запускать одновременно (по умолчанию 5).",
+    "Сколько фоновых задач может одновременно выполняться в одной сессии (по умолчанию 20).",
   "settings.schema.tools.background.default_timeout_seconds.label":
     "Таймаут по умолчанию (с)",
   "settings.schema.tools.background.default_timeout_seconds.desc":
@@ -1225,10 +1366,10 @@ export const messagesRu: Record<string, string> = {
     'Определения, найденные внутри рабочего пространства, приходят вместе с чекаутом. Значение "ask" загружает их, но отказывает в запуске, пока определение не одобрено для этого рабочего пространства на машине, где запущен coddy (щитом в его строке в разделе "Определения", командой coddy agents trust на машине, где запущен coddy, или POST /coddy/subagents/{name}/trust). Значение "allow" считает их вашими собственными файлами. Значение "deny" никогда их не читает.',
   "settings.schema.subagents.max_concurrent.label": "Максимум одновременно",
   "settings.schema.subagents.max_concurrent.desc":
-    "Сколько запусков субагентов может одновременно выполняться во всём процессе (по умолчанию 4). Лишние запуски отклоняются, а не ставятся в очередь.",
+    "Сколько субагентов могут работать одновременно во всём процессе (по умолчанию 10). При достижении лимита Coddy отклоняет новые запуски без очереди.",
   "settings.schema.subagents.max_depth.label": "Максимальная глубина",
   "settings.schema.subagents.max_depth.desc":
-    "Насколько глубоко может вкладываться порождение субагентов. Значение 1 позволяет сессии запускать субагентов, которые сами не могут порождать дальше (по умолчанию), 0 запрещает порождение везде.",
+    "Число уровней субагентов под корневой сессией (по умолчанию 3). При значении 1 запускать субагентов может только корневая сессия, при 0 запуск запрещён.",
   "settings.schema.subagents.default_timeout_seconds.label":
     "Таймаут по умолчанию (с)",
   "settings.schema.subagents.default_timeout_seconds.desc":
@@ -1440,6 +1581,24 @@ export const messagesRu: Record<string, string> = {
   "settings.schema.sessions.dir.desc":
     "Переопределение корня сессий; пусто — внутри CODDY_HOME.",
   "settings.schema.sessions.dir.ph": "${CODDY_HOME}/sessions",
+  "settings.schema.dashboard.label": "Дашборд",
+  "settings.schema.dashboard.desc":
+    "Доска сессий в веб-интерфейсе. Сессии распределены по статусам.",
+  "settings.schema.dashboard.enable.label": "Показывать дашборд",
+  "settings.schema.dashboard.enable.desc":
+    "Показывать дашборд в навигации веб-интерфейса. Если он выключен, по прямой ссылке открывается сообщение с переходом в настройки.",
+  "settings.schema.dashboard.idle_window_hours.label":
+    "Завершённые сессии (часы)",
+  "settings.schema.dashboard.idle_window_hours.desc":
+    'Сколько времени сессия видна в колонке "Закончено". Укажите 0, чтобы использовать 24 часа по умолчанию.',
+  "settings.schema.dashboard.show_provider_limits.label":
+    "Показывать лимиты провайдеров",
+  "settings.schema.dashboard.show_provider_limits.desc":
+    "Показывать лимиты провайдеров на доске сессий. Если настройка выключена, дашборд не запрашивает данные о расходе.",
+  "settings.schema.dashboard.refresh_interval_seconds.label":
+    "Интервал обновления (секунды)",
+  "settings.schema.dashboard.refresh_interval_seconds.desc":
+    "Как часто открытый дашборд обновляет список сессий, пока вкладка видна. Укажите от 5 до 3600 секунд или 0, чтобы использовать 10 секунд по умолчанию.",
   "settings.schema.gateways.label": "Шлюзы мессенджеров",
   "settings.schema.gateways.telegram.label": "Telegram",
   "settings.schema.gateways.telegram.desc": "Настройки адаптера Telegram-бота.",
@@ -2064,6 +2223,7 @@ export const messagesRu: Record<string, string> = {
   "nav.statistics": "Статистика",
   "nav.settings": "Настройки",
   "nav.more": "Ещё",
+  "nav.dashboard": "Дашборд",
 
   "sessions.history": "История",
   "sessions.closeHistory": "Закрыть историю",
@@ -2403,6 +2563,8 @@ export const messagesRu: Record<string, string> = {
   "usage.resuming": "Продолжим автоматически после сброса лимита",
   "usage.keyRejected":
     "Ключ {provider} отклонён: войдите заново (Настройки или coddy providers login {provider})",
+  "usage.acpKeyRejected":
+    "Для входа в {provider} выполните /login google-ai-ultra в Pi",
   "usage.unlimitedModel": "Эта модель идёт мимо окон сессии и недели",
   "usage.rateLimited": "Лимит запросов, повтор через {retry}",
   "usage.keyBlocked": "Ключ заблокирован на хабе",
@@ -3246,6 +3408,7 @@ export const messagesRu: Record<string, string> = {
     "Переход на другую ветку откроется в отдельном worktree",
   "workspace.folderPicker": "Выбор папки",
   "workspace.branchPicker": "Выбор ветки",
+  "workspace.noFolderChosen": "Сначала выберите папку",
   "workspace.recent": "Недавние",
   "workspace.filterRecent": "Фильтровать недавние папки",
   "workspace.filterBranches": "Фильтровать ветки",
@@ -3324,6 +3487,7 @@ export const messagesRu: Record<string, string> = {
   "tasks.header.aria": "Фоновые задачи: выполняется {running}, всего {total}",
   "tasks.header.ariaEmpty": "Фоновые задачи: пока нет",
 
+  "docs.panelHelp": "Открыть справку об этом окне",
   "docs.close": "Закрыть документацию (F1)",
   "docs.anchor.label": "Ссылка на раздел {heading}",
   "docs.site.label": "coddy.dev",
@@ -3529,6 +3693,8 @@ export const messagesRu: Record<string, string> = {
   "markdown.math.label": "Формула",
   "markdown.math.copySource": "Скопировать исходник формулы",
   "markdown.math.inlineTitle": "{source} (нажмите, чтобы скопировать)",
+  "markdown.table.expand": "Развернуть таблицу",
+  "markdown.table.collapse": "Свернуть таблицу",
   "goal.title": "Цель",
   "goal.close": "Закрыть цель",
   "goal.chipLabel": "Цель: {status}",

@@ -34,6 +34,7 @@ export type ParsedAppHash =
   | { branch: "draft"; draftId: string; historyOpen: boolean }
   | { branch: "history" }
   | { branch: "statistics" }
+  | { branch: "dashboard" }
   | {
       branch: "scheduler";
       jobId: string | null;
@@ -140,6 +141,7 @@ export function parseAppHash(): ParsedAppHash {
     return { branch: "history" };
   }
   if (h === "statistics") return { branch: "statistics" };
+  if (h === "dashboard") return { branch: "dashboard" };
   if (h === "settings") {
     return {
       branch: "settings",
@@ -602,6 +604,10 @@ export function appNavHrefSettings(): string {
 
 export function appNavHrefStatistics(): string {
   return "#/statistics";
+}
+
+export function appNavHrefDashboard(): string {
+  return "#/dashboard";
 }
 
 /** The reader, one page of it, or one section of a page. */

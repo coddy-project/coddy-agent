@@ -133,7 +133,11 @@ func (c *Config) EffectiveDecisions(m *ModelEntry) *DecisionsModelOptions {
 	if c == nil || m == nil {
 		return nil
 	}
-	api, only := c.catalogDecisions(m)
+	return effectiveDecisions(m, c.FindProvider(m.ProviderName()))
+}
+
+func effectiveDecisions(m *ModelEntry, p *ProviderConfig) *DecisionsModelOptions {
+	api, only := catalogDecisions(m, p)
 	if opts := m.Decisions.clone(); opts != nil {
 		if opts.Detected {
 			return opts
@@ -150,8 +154,7 @@ func (c *Config) EffectiveDecisions(m *ModelEntry) *DecisionsModelOptions {
 	return &DecisionsModelOptions{Enable: api != "", API: api, Only: only}
 }
 
-func (c *Config) catalogDecisions(m *ModelEntry) (api string, only bool) {
-	p := c.FindProvider(m.ProviderName())
+func catalogDecisions(m *ModelEntry, p *ProviderConfig) (api string, only bool) {
 	if p == nil || ValidateDecisionsProvider(p) != nil {
 		return "", false
 	}
@@ -164,7 +167,7 @@ func (c *Config) DecisionsCatalogCapabilities() map[string]DecisionsModelOptions
 	var capabilities map[string]DecisionsModelOptions
 	for i := range c.Models {
 		m := &c.Models[i]
-		api, only := c.catalogDecisions(m)
+		api, only := catalogDecisions(m, c.FindProvider(m.ProviderName()))
 		if api == "" && !only {
 			continue
 		}
@@ -180,7 +183,11 @@ func (c *Config) decisionOnly(m *ModelEntry) bool {
 	if m == nil {
 		return false
 	}
-	opts := c.EffectiveDecisions(m)
+	return c.decisionOnlyFor(m, c.FindProvider(m.ProviderName()))
+}
+
+func (c *Config) decisionOnlyFor(m *ModelEntry, p *ProviderConfig) bool {
+	opts := effectiveDecisions(m, p)
 	if opts != nil {
 		return opts.Only
 	}

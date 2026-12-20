@@ -169,7 +169,7 @@ The bot and the web UI then share one session manager, so a Telegram conversatio
 
 Notes:
 
-- The **published GHCR image carries the `gateway` tag** (CI [`docker-build-push.yaml`](../../.github/workflows/docker-build-push.yaml) sets **`BUILD_TAGS=http,scheduler,ui,memory,cli,gateway,swarm,metrics,browser,desktop`**), so **`docker-compose.yml`** with **`CODDY_COMMAND=gateway`** runs on the stock image; no custom **`CODDY_IMAGE`** is needed.
+- The **published GHCR image carries the `gateway` tag** (CI [`docker-build-push.yaml`](../../.github/workflows/docker-build-push.yaml) sets **`BUILD_TAGS=http,scheduler,ui,memory,cli,gateway,swarm,metrics,browser,desktop,computeruse`**), so **`docker-compose.yml`** with **`CODDY_COMMAND=gateway`** runs on the stock image; no custom **`CODDY_IMAGE`** is needed.
 - The bot token is read from **`TELEGRAM_BOT_TOKEN`** (passed through by both compose files) or **`$CODDY_HOME/.env`**; keep it out of git.
 - If your **`gateways.telegram.proxy`** points at a host-local proxy (e.g. **`socks5://127.0.0.1:7890`**), it is unreachable from inside the container - use **`host.docker.internal`** or add **`network_mode: host`** in a **`docker-compose.override.yml`**.
 - Gateway mode uses no inbound port (Telegram long-polling); the mapped **`12345`** is simply unused.
@@ -262,7 +262,7 @@ For a local **`Dockerfile`** build, use **`docker-compose.dev.yml`** - see [Dock
 
 ## What the image contains by default
 
-**`Dockerfile`** **`ARG BUILD_TAGS`** defaults to **`http,scheduler,ui,memory,gateway,cli,swarm,metrics,browser,desktop`** (comma-separated, same meaning as **`go build -tags=`**), the same set the release binaries carry.
+**`Dockerfile`** **`ARG BUILD_TAGS`** defaults to **`http,scheduler,ui,memory,gateway,cli,swarm,metrics,browser,desktop,computeruse`** (comma-separated, same meaning as **`go build -tags=`**), the same set the release binaries carry.
 
 - **`http`** - **`coddy serve`** and REST gateway (see **[docs/reference/http-api.md](../reference/http-api.md)**).
 - **`ui`** - embedded SPA on **`/`** (needs **`http`**).
@@ -273,6 +273,7 @@ For a local **`Dockerfile`** build, use **`docker-compose.dev.yml`** - see [Dock
 - **`swarm`** - the relay that aggregates nodes (**[docs/operate/swarm.md](../operate/swarm.md)**), under **`swarm.enable`**.
 - **`metrics`** - the Prometheus exporter (**[docs/operate/monitoring.md](../operate/monitoring.md)**), off until **`metrics.enable`** is set. It listens on loopback, which a published container port cannot reach: to scrape it from outside the container, set **`metrics.host`** to **`0.0.0.0`** together with **`metrics.token`**, and publish **`metrics.port`** (12347 by default).
 - **`desktop`** - **`coddy desktop`**, the web interface as a window of this machine (**[docs/surfaces/desktop.md](../surfaces/desktop.md)**). Nothing in the image runs it: a container has no display, and the command would find no browser to open. It is built in so that the binary is the same wherever it came from.
+- **`computeruse`** - native computer-use tools, disabled by default under **`computer_use.enable`**. A container needs access to a supported display session to use them; Linux Wayland support depends on the desktop portal.
 - **`browser`** - the endpoint of the [Coddy for Browser](../features/browser.md) extension on the HTTP server and the `browser` tool, off until **`browser.enable`** is set with a **`browser.token`**. The extension connects to the published HTTP port, the address of the web UI; a browser outside the container's machine needs HTTPS in front of it, since the extension uses plain HTTP only for a server on its own machine.
 
 To build an image **without** memory or the embedded UI, override **`BUILD_TAGS`** (for example **`http,scheduler,ui`** or **`http,scheduler`**) via **`docker compose` `args`** or **`docker build --build-arg`**.

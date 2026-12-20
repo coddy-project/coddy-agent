@@ -1,5 +1,5 @@
 ---
-description: The Russian documentation tree (docs/ru), what moves with an English page, the stamp, and the writing rules for Russian and English documentation
+description: The Russian documentation tree (docs/ru), what moves with an English page, translation reporting in pull requests, and the writing rules for Russian and English documentation
 globs: docs/**, specs/**/*.md, internal/config/config.schema.json, internal/docs/**, internal/docsgen/**
 alwaysApply: false
 ---
@@ -18,11 +18,11 @@ locale), so a page that is current in one language and stale in the other is a b
 
 | You change | You also change |
 | --- | --- |
-| an English page | its Russian page, then restamp it (below) |
+| an English page | its Russian page |
 | a page added to `docs/nav.yaml` | the Russian page and its entry in `docs/ru/nav.yaml` |
 | a title or summary in `docs/nav.yaml` | the entry in `docs/ru/nav.yaml`: `title` and `summary` translated, `en:` set to the new English text |
 | a `description` in `internal/config/config.schema.json` | its entry in `docs/ru/config-descriptions.yaml`: `en` set to the new English text, `ru` translated |
-| the introduction of `docs/README.md` | the introduction of `docs/ru/README.md`, then restamp it |
+| the introduction of `docs/README.md` | the introduction of `docs/ru/README.md` |
 | a page removed from `docs/nav.yaml` or moved | its Russian page removed or moved to the same new path, and its entry in `docs/ru/nav.yaml` with it |
 
 Not translated: `docs/plans/` (design records), `docs/assets/` (shared: a Russian page embeds the same
@@ -52,24 +52,18 @@ files), and the pages the map lists from the repository root (`CONTRIBUTING.md`,
   are translated; the image file is the English one. A diagram (`docs/assets/diagrams/`) keeps its
   English labels, and the Russian page translates only its alt text and caption. `make docs-check`
   reports an alt text of more than one word with no Cyrillic letter in it.
-- **The stamp**: the last line, `<!-- docsgen:source sha256=<16 hex> -->`, is the digest of the
-  English page the translation follows. docsgen writes it; never edit it by hand.
 
 ## Commands
 
 ```bash
 make docs                                   # both hubs, generated blocks and the links of docs/ru
-make docs-check                             # what CI runs: both trees, the map, parity, stamps, links, typography
-make docs-stamp PAGES="docs/ru/features/mcp.md"   # after the Russian page says what the English one says
-make docs-stamp PAGES="..." UNCHANGED=1     # the English change needs no translation (a fixed typo)
+make docs-check                             # both trees, the map, headings, links and typography
 ```
 
-`make docs-check` reports a stale Russian page with the command that shows what changed in the
-English page since the translation was stamped. Restamp a page only after its translation says what
-the English page says and, for new or rewritten prose, has passed the cross-review below; a stamp
-over an untranslated change is a stale page CI cannot see, which is why the stamp refuses a page
-whose translation did not change since `HEAD` unless `UNCHANGED=1` says so.
-The pre-commit hook reports a stale stamp as a warning; CI fails on it.
+`make docs-check` cannot tell whether a paragraph still says what the English page says. Compare
+both versions of each changed passage. Under **Verification** in the pull request description,
+list the Russian pages you updated and explain any English changes that needed no translation
+(for example, a spelling correction). Keep this record out of the pages themselves.
 
 ## Writing Russian
 
@@ -143,13 +137,11 @@ A translation an agent drafted reads like one even when every check passes: the 
 kept, three clauses strung on participles and "а ещё", a hedge the English does not make, a term
 that drifts from the glossary. `make docs-check` sees dashes, quotes and banned words, and the prose
 skills are run by the agent that wrote the draft over its own sentences, so neither is a second
-reader. New or rewritten Russian prose is read by reviewers who did not write it before it is
-stamped.
+reader. Ask reviewers who did not write the new or rewritten Russian prose to check it.
 
 It applies to a pull request that adds a Russian page or adds or rewrites Russian prose: a section,
 a paragraph, a list item, a table cell that holds a sentence, a summary in `docs/ru/nav.yaml`, a
-description in `docs/ru/config-descriptions.yaml`. A fixed typo, a copied key or path and a restamp
-with `UNCHANGED=1` need no review.
+description in `docs/ru/config-descriptions.yaml`. Fixing a typo or copying a key or path needs no review.
 
 1. Write the brief into a file. For every changed passage it carries the English source and the
    Russian text side by side, inline, so a reviewer needs no checkout; then the rules the text is
@@ -168,11 +160,11 @@ with `UNCHANGED=1` need no review.
    that changes the meaning, a term or a label is rejected however many reviewers propose it, and a
    matter of taste is not a finding.
 4. Apply the confirmed rewrites and send the rewritten passages to a second round with a fresh brief,
-   never with the first round's answers. Stamp the page once a round confirms nothing about meaning,
+   never with the first round's answers. Finish once a round finds no issues with meaning,
    terms, labels or a sentence that reads as translated; otherwise review what changed once more,
    three rounds at most. A finding that undoes a rewrite an earlier round confirmed is rejected, and
-   after the third round whoever runs the review checks the last rewrites alone and stamps the page.
-5. The pull request description says the translation was cross-reviewed: the pages, the rounds, and
+   after the third round whoever runs the review checks the last rewrites alone.
+5. Under **Verification**, report the translation review: the pages, the rounds, and
    how many findings were confirmed and how many rejected.
 
 ## Writing English

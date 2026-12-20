@@ -196,31 +196,32 @@ func (s *Server) coddyProviderModelsPost(w http.ResponseWriter, r *http.Request)
 	s.writeProviderModels(w, r.Context(), c, &prov)
 }
 
+func listProviderModels(ctx context.Context, c *config.Config, prov *config.ProviderConfig) ([]llm.ModelEntry, error) {
+	if prov.Type == config.CursorProviderType {
+		return listCursorModels(ctx, *prov)
+	}
+	return llm.ListModels(ctx, llm.ProviderInput{
+		Name:         prov.Name,
+		Type:         prov.Type,
+		Mode:         prov.Mode,
+		Region:       prov.Region,
+		APIKey:       prov.EffectiveAPIKeyContext(ctx),
+		BaseURL:      prov.APIBase,
+		UserAgent:    prov.UserAgent,
+		ProxyURL:     prov.Proxy,
+		AuthPath:     config.ProviderConfigAuthPath(c.Paths.Home, *prov),
+		KimiIdentity: prov.KimiIdentity,
+		// An unsaved row counts toward the rows of its type too, so the
+		// preview uses the account a saved row would.
+		NoCLILogin: !c.ProviderMayUseCLILogin(prov.Name, prov.Type),
+		ACP:        prov.ACP,
+	})
+}
+
 // writeProviderModels lists the models a provider advertises and writes the
 // {"ok","models"} answer shared by the GET and POST routes.
 func (s *Server) writeProviderModels(w http.ResponseWriter, ctx context.Context, c *config.Config, prov *config.ProviderConfig) {
-	var models []llm.ModelEntry
-	var err error
-	if prov.Type == config.CursorProviderType {
-		models, err = listCursorModels(ctx, *prov)
-	} else {
-		models, err = llm.ListModels(ctx, llm.ProviderInput{
-			Name:         prov.Name,
-			Type:         prov.Type,
-			Mode:         prov.Mode,
-			Region:       prov.Region,
-			APIKey:       prov.EffectiveAPIKeyContext(ctx),
-			BaseURL:      prov.APIBase,
-			UserAgent:    prov.UserAgent,
-			ProxyURL:     prov.Proxy,
-			AuthPath:     config.ProviderConfigAuthPath(c.Paths.Home, *prov),
-			KimiIdentity: prov.KimiIdentity,
-			// An unsaved row counts toward the rows of its type too, so the
-			// preview uses the account a saved row would.
-			NoCLILogin: !c.ProviderMayUseCLILogin(prov.Name, prov.Type),
-			ACP:        prov.ACP,
-		})
-	}
+	models, err := listProviderModels(ctx, c, prov)
 	w.Header().Set("Content-Type", "application/json")
 	if err != nil {
 		_ = json.NewEncoder(w).Encode(map[string]interface{}{

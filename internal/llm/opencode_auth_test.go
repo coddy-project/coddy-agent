@@ -326,3 +326,36 @@ func TestOpenCodeLoginImportsModalitiesWithoutChangingExistingRows(t *testing.T)
 		}
 	}
 }
+
+func TestOpenCodeLoginImportsGatewayMetadata(t *testing.T) {
+	opencodeConfigTestCatalog(t, `{"data":[
+		{"id":"vision","modalities":{"input":["text","image/jpeg"]},
+		 "limit":{"context":1000000,"output":384000},
+		 "capabilities":{"reasoning":{"supported":true,"effort":["low","high","max"],"default":{"type":"effort","value":"max"}}}},
+		{"id":"dedicated","limit":{"context":400000,"input":272000,"output":128000}},
+		{"id":"gpt-5-custom","capabilities":{"reasoning":{"supported":false}}},
+		{"id":"manual","limit":{"context":100000,"output":9000},"capabilities":{"reasoning":{"effort":["low"]}}}
+	]}`)
+	cfg := opencodeConfigTestHome(t, "providers: [{name: oc, type: opencode}]\nmodels: [{model: oc/manual, max_tokens: 321, reasoning_levels: [high]}]\n")
+	if _, err := ApplyOpenCodeLoginToConfig(t.Context(), cfg, "oc", opencodeGoBaseURL, "oc-key", ""); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.LoadFromCLI(config.CLIPaths{Home: cfg.Paths.Home})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := cfg.FindModelEntry("oc/vision")
+	if m == nil || !m.Multimodal || m.MaxContextTokens != 1000000 || m.MaxTokens != 50000 ||
+		strings.Join(cfg.ReasoningChoicesFor(m), ",") != "low,high,max" || cfg.DefaultReasoningLevelFor(m) != "max" {
+		t.Errorf("imported vision model: %+v", m)
+	}
+	if m := cfg.FindModelEntry("oc/dedicated"); m == nil || m.MaxContextTokens != 272000 || m.MaxTokens != 128000 {
+		t.Errorf("separate input budget: %+v", m)
+	}
+	if m := cfg.FindModelEntry("oc/gpt-5-custom"); m == nil || m.ReasoningLevels == nil || len(cfg.ReasoningChoicesFor(m)) != 0 {
+		t.Errorf("explicitly unsupported reasoning: %+v", m)
+	}
+	if m := cfg.FindModelEntry("oc/manual"); m == nil || m.MaxTokens != 321 || strings.Join(cfg.ReasoningChoicesFor(m), ",") != "high" {
+		t.Errorf("manual settings changed: %+v", m)
+	}
+}

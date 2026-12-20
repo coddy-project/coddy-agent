@@ -5,7 +5,10 @@ package httpserver
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"net/http"
+
+	"github.com/EvilFreelancer/coddy-agent/internal/config"
 )
 
 // errorJSON is the body of an error answer, {"error":{"message":msg}}, with
@@ -31,4 +34,27 @@ func writeUnknownModelError(w http.ResponseWriter) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusNotFound)
 	_, _ = w.Write([]byte(`{"error":{"message":"unknown model","type":"invalid_request_error","code":"model_not_found","param":"model"}}` + "\n"))
+}
+
+func writeModelNotListedError(w http.ResponseWriter, cfg *config.Config, sel string) {
+	if name := cfg.DisabledProviderOf(sel); name != "" {
+		err := &config.DisabledProviderError{Name: name}
+		writeOpenAIValidationErrorCode(w, err.Error(), "model", "provider_disabled")
+		return
+	}
+	writeUnknownModelError(w)
+}
+
+func writeProfileSettingsError(w http.ResponseWriter, err error) {
+	var disabled *config.DisabledProviderError
+	switch {
+	case errors.Is(err, errNoEnabledModel):
+		writeOpenAIValidationErrorCode(w, err.Error(), "model", "provider_disabled")
+	case errors.As(err, &disabled):
+		writeOpenAIValidationErrorCode(w, disabled.Error(), "metadata.model", "provider_disabled")
+	case errors.Is(err, ErrInvalidMetadataModel), errors.Is(err, ErrUnknownMetadataModel):
+		http.Error(w, errorJSON(err.Error()), http.StatusBadRequest)
+	default:
+		writeOpenAIValidationError(w, "invalid metadata", "metadata")
+	}
 }

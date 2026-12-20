@@ -226,8 +226,11 @@ test("on the narrow shell the first open shows the requested section as a skelet
 
     expect(screen.getByTestId("settings-skeleton")).toBeTruthy();
     expect(screen.queryByTestId("settings-tile-grid")).toBeNull();
-    expect(container.querySelector(".settings-head-section")?.textContent).toBe(
-      "LLM providers",
+    const heading = container.querySelector(".settings-head-section");
+    expect(heading?.textContent).toBe("LLM providers");
+    expect(heading?.nextElementSibling).toHaveAttribute(
+      "href",
+      "#/docs/surfaces/web-ui#settings-provider-models",
     );
   } finally {
     window.matchMedia = original;
@@ -380,6 +383,30 @@ function RoutedSettings() {
   );
 }
 
+test("Settings help follows the active section, including Extensions", async () => {
+  stubServer();
+  window.location.hash = "#/settings/providers";
+  render(<RoutedSettings />);
+  await screen.findByTestId("settings-tab-models");
+  const heading = screen.getByText("Settings", {
+    selector: ".sessions-head span",
+  });
+  const help = heading.nextElementSibling;
+  expect(help).toHaveClass("panel-help");
+  expect(help).toHaveAttribute(
+    "href",
+    "#/docs/surfaces/web-ui#settings-provider-models",
+  );
+  const extensionTab = await screen.findByTestId("settings-tab-extensions");
+  fireEvent.click(extensionTab);
+  await waitFor(() =>
+    expect(help).toHaveAttribute(
+      "href",
+      "#/docs/features/extensions#install-and-enable",
+    ),
+  );
+});
+
 // Issue #359: with a provider open, going to Logical models opened the first
 // model instead of the list (00dbbee6 fixed the path through SettingsSection;
 // this holds the drawer with its address).
@@ -391,6 +418,9 @@ test("going to Logical models with a provider open shows the list of models", as
   await waitFor(() =>
     expect(window.location.hash).toBe("#/settings/providers?id=demo"),
   );
+  expect(
+    container.querySelector(".settings-head-section + a.panel-help"),
+  ).toHaveAttribute("target", "_blank");
 
   fireEvent.click(screen.getByTestId("settings-tab-models"));
 
@@ -1801,7 +1831,8 @@ describe("settings search", () => {
       drawn.indexOf("Proxy URL"),
     );
 
-    typeQuery("provider");
+    // A provider field per row can fill the result limit before the models.
+    typeQuery("model id provider");
     expect(title("models:model", "demo/qwen3-27b")).toBe("Model id · Provider");
   });
 

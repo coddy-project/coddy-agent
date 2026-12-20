@@ -29,21 +29,22 @@ func operationInUses(operation string, uses []string) bool {
 // v3HostOperations need an API 3 package: they are the capabilities that
 // version added, whatever scope they map to.
 var v3HostOperations = map[string]bool{
-	"time.now":        true,
-	"time.sleep":      true,
-	"blob.create":     true,
-	"blob.write":      true,
-	"blob.read":       true,
-	"blob.stat":       true,
-	"blob.release":    true,
-	"blob.publish":    true,
-	"channel.deliver": true,
-	"channel.answer":  true,
-	"channel.stop":    true,
-	"channel.command": true,
-	"channel.health":  true,
-	"channel.admins":  true,
-	"crypto.hmac":     true,
+	"time.now":         true,
+	"time.sleep":       true,
+	"blob.create":      true,
+	"blob.write":       true,
+	"blob.read":        true,
+	"blob.stat":        true,
+	"blob.release":     true,
+	"blob.publish":     true,
+	"channel.deliver":  true,
+	"channel.answer":   true,
+	"channel.stop":     true,
+	"channel.command":  true,
+	"channel.health":   true,
+	"channel.admins":   true,
+	"channel.admitted": true,
+	"crypto.hmac":      true,
 }
 
 var hostOperationScopes = map[string]string{
@@ -85,6 +86,7 @@ var hostOperationScopes = map[string]string{
 	"channel.command":       "channels.commands",
 	"channel.health":        "channels.serve",
 	"channel.admins":        "channels.serve",
+	"channel.admitted":      "channels.serve",
 	"crypto.hmac":           "crypto.hmac",
 }
 

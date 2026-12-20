@@ -106,5 +106,3 @@ codex execpolicy check --pretty --rules ~/.codex/rules/default.rules -- go test 
 | Codex | `AGENTS.md` и хук `SessionStart` | хук `PreToolUse`, эта страница |
 
 Документация Codex - [Hooks](https://developers.openai.com/codex/hooks) и [Custom instructions with AGENTS.md](https://developers.openai.com/codex/guides/agents-md).
-
-<!-- docsgen:source sha256=0978ba409a7d580e -->

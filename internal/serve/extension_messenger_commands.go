@@ -3,8 +3,8 @@ package serve
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -24,12 +24,20 @@ func (c *extensionMessengerConversation) commandDispatch(ctx context.Context, re
 		return channel.CommandResult{}, err
 	}
 	switch request.Message.Name {
+	case "help", "start":
+		help := c.reply("help_text", "/help, /start, /context, /goal, /stop\nAdmin commands: /clear, /resume, /history, /model, /mcp")
+		if request.Message.Name == "start" {
+			help = c.reply("start_text", help)
+		}
+		return channel.CommandResult{Kind: "answer", Text: help}, nil
 	case "clear":
 		return c.commandClear(request)
 	case "resume":
 		return c.commandResume(ctx, request)
+	case "history":
+		return c.commandHistory(ctx, request)
 	case "context":
-		return c.commandContext(request)
+		return c.commandContext(ctx, request)
 	case "model":
 		return c.commandModel(ctx, request)
 	case "mcp":
@@ -75,6 +83,21 @@ func (c *extensionMessengerConversation) restrictionFor(peer channel.Peer) *sess
 	return nil
 }
 
+func (c *extensionMessengerConversation) reply(key, fallback string, replacements ...string) string {
+	text := strings.TrimSpace(c.channel.Settings[key])
+	if text == "" {
+		text = fallback
+	}
+	if len(replacements) == 0 {
+		return text
+	}
+	return strings.NewReplacer(replacements...).Replace(text)
+}
+
+func (c *extensionMessengerConversation) Admitted(peer channel.Peer) bool {
+	return c.checkPeerAccess(peer) == nil
+}
+
 func (c *extensionMessengerConversation) checkPeerAccess(peer channel.Peer) error {
 	if c.runtime == nil || c.runtime.Mgr == nil || c.runtime.Mgr.Cfg() == nil {
 		return nil
@@ -96,18 +119,18 @@ func (c *extensionMessengerConversation) checkPeerAccess(peer channel.Peer) erro
 		}
 		switch access {
 		case "deny":
-			return &extensions.HostCallError{Code: "permission_denied", Message: "this chat is not allowed by the channel policy"}
+			return &extensions.HostCallError{Code: "permission_denied", Message: c.reply("chat_denied_text", "this chat is not allowed by the channel policy")}
 		case "admins":
 			if !admin && !listed {
-				return &extensions.HostCallError{Code: "permission_denied", Message: "this user is not allowed in the group by the channel policy"}
+				return &extensions.HostCallError{Code: "permission_denied", Message: c.reply("group_user_denied_text", "this user is not allowed in the group by the channel policy")}
 			}
 		default:
 			if len(chat.Users) > 0 && !admin && !listed {
-				return &extensions.HostCallError{Code: "permission_denied", Message: "this user is not allowed in the group by the channel policy"}
+				return &extensions.HostCallError{Code: "permission_denied", Message: c.reply("group_user_denied_text", "this user is not allowed in the group by the channel policy")}
 			}
 		}
 	} else if (policy.DefaultAccess == "deny" || policy.DefaultAccess == "admins") && !admin {
-		return &extensions.HostCallError{Code: "permission_denied", Message: "this user is not allowed by the channel policy"}
+		return &extensions.HostCallError{Code: "permission_denied", Message: c.reply("user_denied_text", "this user is not allowed by the channel policy")}
 	}
 	return nil
 }
@@ -116,26 +139,15 @@ func (c *extensionMessengerConversation) checkCommandAccess(name string, peer ch
 	if err := c.checkPeerAccess(peer); err != nil {
 		return err
 	}
-	cfg := c.runtime.Mgr.Cfg()
-	if cfg == nil {
-		return nil
-	}
-	admin := false
-	for _, id := range cfg.Extensions.Channels[c.entry.ID+"/"+c.channel.ID].Admins {
-		if id == peer.UserID {
-			admin = true
-			break
-		}
-	}
-	if commandNeedsAdmin(name) && !admin {
-		return &extensions.HostCallError{Code: "permission_denied", Message: "this command requires an administrator named by extensions.channels"}
+	if commandNeedsAdmin(name) && !c.channelAdmin(peer.UserID) {
+		return &extensions.HostCallError{Code: "permission_denied", Message: c.reply("admin_required_text", "this command requires an administrator named by extensions.channels")}
 	}
 	return nil
 }
 
 func commandNeedsAdmin(name string) bool {
 	switch name {
-	case "clear", "resume", "model", "mcp":
+	case "clear", "resume", "history", "model", "mcp":
 		return true
 	default:
 		return false
@@ -147,118 +159,178 @@ func (c *extensionMessengerConversation) commandClear(request channel.CommandReq
 	if err != nil {
 		return channel.CommandResult{}, err
 	}
-	return channel.CommandResult{Kind: "answer", Text: "Started a new session; the previous session is kept on disk.", SessionID: id}, nil
+	return channel.CommandResult{Kind: "answer", Text: c.reply("clear_text", "Started a new session. The previous session is kept on disk."), SessionID: id}, nil
 }
 
+const maxResumePageSize = 100
+
 func (c *extensionMessengerConversation) commandResume(ctx context.Context, request channel.CommandRequest) (channel.CommandResult, error) {
-	result, err := c.runtime.Mgr.HandleSessionList(ctx, acp.SessionListParams{})
+	page, size := request.Message.Page, request.Message.PageSize
+	if page < 0 || size < 0 || size > maxResumePageSize || (page != 0 && size == 0) {
+		return channel.CommandResult{}, &extensions.HostCallError{Code: "invalid_request", Message: "invalid resume page or page size"}
+	}
+	// Use the same snapshots as HandleSessionList, retaining the origin for labels.
+	cwd, promised, err := c.workspaceFor(request.Peer)
 	if err != nil {
 		return channel.CommandResult{}, err
 	}
-	if result == nil || len(result.Sessions) == 0 {
-		return channel.CommandResult{Kind: "answer", Text: "No sessions to resume yet."}, nil
+	if !promised {
+		cwd = ""
+	}
+	var rows []session.SessionListEntry
+	if store := c.runtime.Mgr.FileStore(); store != nil && store.Root != "" {
+		rows, err = store.ListSnapshots(cwd, false)
+		if err != nil {
+			return channel.CommandResult{}, err
+		}
+	}
+	peer := request.Peer
+	if !c.canBrowseSessions(peer) {
+		visible := rows[:0]
+		for _, row := range rows {
+			if c.ownsSession(peer, row.SessionID) {
+				visible = append(visible, row)
+			}
+		}
+		rows = visible
+	}
+	if len(rows) == 0 {
+		return channel.CommandResult{Kind: "answer", Text: c.reply("resume_empty_text", "No sessions to resume yet.")}, nil
+	}
+	// A title may be the first message. Hide it before matching, not just
+	// when rendering the menu, so a group cannot probe it through search.
+	if peer.IsGroup {
+		for i := range rows {
+			rows[i].Title = ""
+		}
 	}
 	query := strings.TrimSpace(request.Message.Arguments)
-	rows := make([]acp.SessionListInfo, 0, len(result.Sessions))
-	for _, row := range result.Sessions {
-		if c.ownsSession(request.Peer, row.SessionID) {
-			rows = append(rows, row)
-		}
-	}
-	if len(rows) == 0 {
-		return channel.CommandResult{Kind: "answer", Text: "No sessions to resume yet."}, nil
-	}
 	if query != "" {
 		rows = matchMessengerSessions(rows, query)
-	}
-	if len(rows) == 0 {
-		return channel.CommandResult{Kind: "answer", Text: "No session matches " + query}, nil
-	}
-	if query != "" && len(rows) == 1 {
-		return c.resumeOne(ctx, request, rows[0])
-	}
-	options := make([]channel.CommandOption, 0, min(len(rows), 32))
-	for _, row := range rows[:min(len(rows), 32)] {
-		label := row.SessionID
-		if row.Title != nil && strings.TrimSpace(*row.Title) != "" {
-			label = strings.TrimSpace(*row.Title)
+		if len(rows) == 0 {
+			return channel.CommandResult{Kind: "answer", Text: c.reply("resume_missing_template", "No session matches {query}", "{query}", query)}, nil
 		}
-		options = append(options, channel.CommandOption{ID: row.SessionID, Label: label})
+		if len(rows) == 1 {
+			row := rows[0]
+			if err := c.resumeSession(ctx, peer, row.SessionID); err != nil {
+				return channel.CommandResult{}, err
+			}
+			return channel.CommandResult{Kind: "answer", Text: c.reply("resumed_template", "Resumed {title}. Send a message to continue it.", "{title}", messengerSessionTitle(row)), SessionID: row.SessionID}, nil
+		}
 	}
-	return channel.CommandResult{Kind: "options", Name: "resume", Text: "Choose a session to resume", Options: options}, nil
+	if size == 0 {
+		return c.resumeMenu(peer, rows), nil
+	}
+	total := len(rows)
+	pages := (total-1)/size + 1
+	page = min(page, pages-1)
+	start := page * size
+	result := c.resumeMenu(peer, rows[start:min(start+size, total)])
+	result.Page, result.Pages, result.Total = page, pages, total
+	return result, nil
 }
 
-func matchMessengerSessions(rows []acp.SessionListInfo, query string) []acp.SessionListInfo {
+func (c *extensionMessengerConversation) resumeMenu(peer channel.Peer, rows []session.SessionListEntry) channel.CommandResult {
+	text := c.reply("resume_choose_text", "Choose a session to resume")
+	if len(rows) > maxResumePageSize {
+		rows = rows[:maxResumePageSize]
+		text += "\n" + c.reply("resume_limit_text", "Showing the first 100 matches. Use /resume with an id prefix to narrow the list.")
+	}
+	owners := c.sessions.Owners()
+	baseID := channel.SessionID(c.entry.ID, c.channel.ID, peer)
+	options := make([]channel.CommandOption, 0, len(rows))
+	for _, row := range rows {
+		source := row.Origin
+		switch owner := owners[row.SessionID]; {
+		case owner == peer.Conversation() || row.SessionID == baseID:
+			source = c.reply("resume_here_text", "this chat")
+		case owner != "":
+			source = owner
+		case source == "webui" || source == "web" || source == "" && row.WebUI:
+			source = c.reply("resume_web_text", "web")
+		case source == "":
+			source = c.reply("resume_local_text", "local")
+		}
+		label := c.reply("resume_label_template", "[{source}] {title}", "{source}", source, "{title}", messengerSessionTitle(row))
+		options = append(options, channel.CommandOption{ID: row.SessionID, Label: label})
+	}
+	return channel.CommandResult{Kind: "options", Name: "resume", Text: text, Options: options}
+}
+
+func messengerSessionTitle(row session.SessionListEntry) string {
+	if title := strings.TrimSpace(row.Title); title != "" {
+		return title
+	}
+	return row.SessionID
+}
+
+func matchMessengerSessions(rows []session.SessionListEntry, query string) []session.SessionListEntry {
 	for _, row := range rows {
 		if row.SessionID == query {
-			return []acp.SessionListInfo{row}
+			return []session.SessionListEntry{row}
 		}
 	}
-	query = strings.ToLower(strings.TrimSpace(query))
-	var out []acp.SessionListInfo
+	query = strings.ToLower(query)
+	var out []session.SessionListEntry
 	for _, row := range rows {
-		title := ""
-		if row.Title != nil {
-			title = *row.Title
-		}
-		if strings.HasPrefix(strings.ToLower(row.SessionID), query) || strings.Contains(strings.ToLower(title), query) {
+		if strings.HasPrefix(strings.ToLower(row.SessionID), query) || strings.Contains(strings.ToLower(row.Title), query) {
 			out = append(out, row)
 		}
 	}
 	return out
 }
 
-func (c *extensionMessengerConversation) resumeOne(ctx context.Context, request channel.CommandRequest, row acp.SessionListInfo) (channel.CommandResult, error) {
-	if err := c.resumeSession(request.Peer, row.SessionID); err != nil {
-		return channel.CommandResult{}, err
-	}
-	label := row.SessionID
-	if row.Title != nil && strings.TrimSpace(*row.Title) != "" {
-		label = strings.TrimSpace(*row.Title)
-	}
-	return channel.CommandResult{Kind: "answer", Text: "Resumed " + label + ". Send a message to continue it.", SessionID: row.SessionID}, nil
-}
-
-func (c *extensionMessengerConversation) commandContext(request channel.CommandRequest) (channel.CommandResult, error) {
+func (c *extensionMessengerConversation) commandContext(ctx context.Context, request channel.CommandRequest) (channel.CommandResult, error) {
 	id, err := c.sessionFor(request.Peer)
 	if err != nil {
 		return channel.CommandResult{}, err
 	}
-	cwd, _, err := c.workspaceFor(request.Peer)
+	state, err := c.messengerState(ctx, request.Peer, id, "")
 	if err != nil {
 		return channel.CommandResult{}, err
 	}
-	state, err := c.runtime.Mgr.EnsureHTTPSessionAs(context.Background(), id, cwd, "")
-	if err != nil {
-		return channel.CommandResult{}, err
+	title := id
+	if !request.Peer.IsGroup {
+		if name := state.ConversationTitle(); name != "" {
+			title = name
+		}
+	}
+	var text strings.Builder
+	text.WriteString(c.reply("context_header_template", "Context usage of {title}", "{title}", title))
+	cfg := c.runtime.Mgr.Cfg()
+	if model := state.EffectiveModelID(cfg); model != "" {
+		text.WriteString("\n" + c.reply("context_model_template", "Model: {model}", "{model}", model))
+		if window, _ := state.ContextWindowFor(cfg, model); window > 0 {
+			text.WriteString("\n" + c.reply("context_window_template", "Context window: {tokens} tokens", "{tokens}", strconv.Itoa(window)))
+		}
 	}
 	breakdown := state.GetLastContextBreakdown()
 	if breakdown == nil {
-		return channel.CommandResult{Kind: "answer", Text: "No context usage data yet; send a message first.", SessionID: id}, nil
+		text.WriteString("\n" + c.reply("context_empty_text", "No context usage data yet. Send a message first."))
+		return channel.CommandResult{Kind: "answer", Text: text.String(), SessionID: id}, nil
 	}
 	rows := []struct {
-		name  string
-		value int
+		key, name string
+		value     int
 	}{
-		{"Conversation", breakdown.Conversation}, {"System prompt", breakdown.SystemPrompt},
-		{"Tool definitions", breakdown.ToolDefinitions}, {"Rules", breakdown.Rules}, {"Skills", breakdown.Skills},
-		{"MCP", breakdown.MCP}, {"Subagents", breakdown.Subagents},
+		{"conversation", "Conversation", breakdown.Conversation}, {"system_prompt", "System prompt", breakdown.SystemPrompt},
+		{"tools", "Tool definitions", breakdown.ToolDefinitions}, {"rules", "Rules", breakdown.Rules}, {"skills", "Skills", breakdown.Skills},
+		{"mcp", "MCP", breakdown.MCP}, {"subagents", "Subagents", breakdown.Subagents},
 	}
-	var text strings.Builder
-	text.WriteString("Context usage of " + id)
 	for _, row := range rows {
 		if row.value > 0 {
-			fmt.Fprintf(&text, "\n- %s: %d tokens", row.name, row.value)
+			label := c.reply("context_"+row.key+"_text", row.name)
+			text.WriteString("\n" + c.reply("context_row_template", "- {label}: {tokens} tokens", "{label}", label, "{tokens}", strconv.Itoa(row.value)))
 		}
 	}
-	fmt.Fprintf(&text, "\n\nTotal: approximately %d tokens (runes / 4)", breakdown.EstimatedTotal)
+	text.WriteString("\n\n" + c.reply("context_total_template", "Total: approximately {tokens} tokens", "{tokens}", strconv.Itoa(breakdown.EstimatedTotal)))
 	return channel.CommandResult{Kind: "answer", Text: text.String(), SessionID: id}, nil
 }
 
 func (c *extensionMessengerConversation) commandModel(ctx context.Context, request channel.CommandRequest) (channel.CommandResult, error) {
-	cfg := c.runtime.Mgr.Cfg()
-	if cfg == nil || len(cfg.ChatModels()) == 0 {
-		return channel.CommandResult{}, errors.New("no models are configured")
+	models := c.runtime.Mgr.Cfg().ChatModels()
+	if len(models) == 0 {
+		return channel.CommandResult{}, &extensions.HostCallError{Code: "unavailable", Message: c.reply("model_empty_text", "No models are configured.")}
 	}
 	id, err := c.sessionFor(request.Peer)
 	if err != nil {
@@ -266,21 +338,17 @@ func (c *extensionMessengerConversation) commandModel(ctx context.Context, reque
 	}
 	value := strings.TrimSpace(request.Message.Arguments)
 	if value != "" {
-		cwd, _, err := c.workspaceFor(request.Peer)
-		if err != nil {
-			return channel.CommandResult{}, err
-		}
-		return c.applyModel(ctx, id, cwd, value)
+		return c.applyModel(ctx, request.Peer, id, value)
 	}
-	options := make([]channel.CommandOption, 0, len(cfg.ChatModels()))
-	for _, model := range cfg.ChatModels() {
+	options := make([]channel.CommandOption, 0, len(models))
+	for _, model := range models {
 		options = append(options, channel.CommandOption{ID: model.Model, Label: model.Model})
 	}
-	return channel.CommandResult{Kind: "options", Name: "model", Text: "Choose an LLM model", Options: options, SessionID: id}, nil
+	return channel.CommandResult{Kind: "options", Name: "model", Text: c.reply("model_choose_text", "Choose an LLM model"), Options: options, SessionID: id}, nil
 }
 
-func (c *extensionMessengerConversation) applyModel(ctx context.Context, id, cwd, value string) (channel.CommandResult, error) {
-	if _, err := c.runtime.Mgr.EnsureHTTPSessionAs(ctx, id, cwd, ""); err != nil {
+func (c *extensionMessengerConversation) applyModel(ctx context.Context, peer channel.Peer, id, value string) (channel.CommandResult, error) {
+	if _, err := c.messengerState(ctx, peer, id, ""); err != nil {
 		return channel.CommandResult{}, err
 	}
 	if _, err := c.runtime.Mgr.HandleSessionSetConfigOption(ctx, acp.SessionSetConfigOptionParams{
@@ -288,7 +356,7 @@ func (c *extensionMessengerConversation) applyModel(ctx context.Context, id, cwd
 	}); err != nil {
 		return channel.CommandResult{}, err
 	}
-	return channel.CommandResult{Kind: "answer", Text: "Model switched to " + value, SessionID: id}, nil
+	return channel.CommandResult{Kind: "answer", Text: c.reply("model_switched_template", "Model switched to {model}", "{model}", value), SessionID: id}, nil
 }
 
 func (c *extensionMessengerConversation) commandMCP(ctx context.Context, request channel.CommandRequest) (channel.CommandResult, error) {
@@ -303,26 +371,26 @@ func (c *extensionMessengerConversation) commandMCP(ctx context.Context, request
 	arguments := strings.Fields(strings.TrimSpace(request.Message.Arguments))
 	if len(arguments) == 0 {
 		var text strings.Builder
-		text.WriteString("MCP servers:")
+		text.WriteString(c.reply("mcp_header_text", "MCP servers:"))
 		for _, server := range servers {
-			fmt.Fprintf(&text, "\n- %s: %s", server.Name, serverStatus(server.Enabled))
+			fmt.Fprintf(&text, "\n- %s: %s", server.Name, c.serverStatus(server.Enabled))
 		}
 		return channel.CommandResult{Kind: "answer", Text: text.String()}, nil
 	}
 	if len(arguments) != 2 || arguments[1] != "on" && arguments[1] != "off" {
-		return channel.CommandResult{}, errors.New("usage: /mcp <name> on|off")
+		return channel.CommandResult{}, &extensions.HostCallError{Code: "invalid_request", Message: c.reply("mcp_usage_text", "usage: /mcp <name> on|off")}
 	}
 	if err := c.runtime.Mgr.SetMCPEnabled(ctx, cwd, arguments[0], "", arguments[1] == "on"); err != nil {
 		return channel.CommandResult{}, err
 	}
-	return channel.CommandResult{Kind: "answer", Text: "MCP server " + arguments[0] + " is now " + arguments[1]}, nil
+	return channel.CommandResult{Kind: "answer", Text: c.reply("mcp_switched_template", "MCP server {name} is now {status}", "{name}", arguments[0], "{status}", c.serverStatus(arguments[1] == "on"))}, nil
 }
 
-func serverStatus(connected bool) string {
+func (c *extensionMessengerConversation) serverStatus(connected bool) string {
 	if connected {
-		return "enabled"
+		return c.reply("mcp_enabled_text", "enabled")
 	}
-	return "disabled"
+	return c.reply("mcp_disabled_text", "disabled")
 }
 
 type contributedCommandResult struct {
@@ -367,7 +435,7 @@ func (c *extensionMessengerConversation) checkContributedCommandAccess(peer chan
 		return err
 	}
 	if !c.channelAdmin(peer.UserID) {
-		return &extensions.HostCallError{Code: "permission_denied", Message: "this command requires an administrator named by extensions.channels"}
+		return &extensions.HostCallError{Code: "permission_denied", Message: c.reply("admin_required_text", "this command requires an administrator named by extensions.channels")}
 	}
 	return nil
 }
@@ -386,11 +454,7 @@ func (c *extensionMessengerConversation) commandState(peer channel.Peer) (*sessi
 	if err != nil {
 		return nil, err
 	}
-	cwd, _, err := c.workspaceFor(peer)
-	if err != nil {
-		return nil, err
-	}
-	return c.runtime.Mgr.EnsureHTTPSessionAs(context.Background(), id, cwd, "")
+	return c.messengerState(context.Background(), peer, id, "")
 }
 
 func (c *extensionMessengerConversation) finishContributedCommand(ctx context.Context, request channel.CommandRequest, result contributedCommandResult, err error) (channel.CommandResult, error) {
@@ -398,17 +462,8 @@ func (c *extensionMessengerConversation) finishContributedCommand(ctx context.Co
 		return channel.CommandResult{}, err
 	}
 	if result.Mode != "" {
-		admin := false
-		if cfg := c.runtime.Mgr.Cfg(); cfg != nil {
-			for _, id := range cfg.Extensions.Channels[c.entry.ID+"/"+c.channel.ID].Admins {
-				if id == request.Peer.UserID {
-					admin = true
-					break
-				}
-			}
-		}
-		if !admin {
-			return channel.CommandResult{}, &extensions.HostCallError{Code: "permission_denied", Message: "changing the session mode requires an administrator named by extensions.channels"}
+		if !c.channelAdmin(request.Peer.UserID) {
+			return channel.CommandResult{}, &extensions.HostCallError{Code: "permission_denied", Message: c.reply("mode_admin_required_text", "changing the session mode requires an administrator named by extensions.channels")}
 		}
 		state, err := c.commandState(request.Peer)
 		if err != nil {

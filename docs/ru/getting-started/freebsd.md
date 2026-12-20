@@ -134,7 +134,7 @@ install -m 0644 coddy.1 ~/.local/share/man/man1/coddy.1
 
 ```sh
 pkg install -y go node npm gmake git
-gmake build TAGS="http ui scheduler memory cli gateway swarm metrics browser desktop"
+gmake build TAGS="http ui scheduler memory cli gateway swarm metrics browser desktop computeruse"
 ```
 
 **`gmake`** - это GNU make, который нужен **`Makefile`**; собственный **`make`** во FreeBSD его не
@@ -144,5 +144,3 @@ gmake build TAGS="http ui scheduler memory cli gateway swarm metrics browser des
 архитектур вместе с файлами тестов, а **`make lint-freebsd`** прогоняет по ней линтер. CI запускает
 обе команды на каждом пул-реквесте, а затем гоняет наборы тестов платформы на настоящей FreeBSD;
 смотрите [Сборка из исходников](../contributing/build.md#freebsd).
-
-<!-- docsgen:source sha256=27fae4fbc830c19a -->

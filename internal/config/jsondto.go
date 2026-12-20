@@ -27,6 +27,7 @@ type ConfigJSON struct {
 	Hooks           HooksJSON                 `json:"hooks,omitempty"`
 	Logger          LoggerJSON                `json:"logger,omitempty"`
 	Sessions        SessionsJSON              `json:"sessions,omitempty"`
+	Dashboard       DashboardJSON             `json:"dashboard,omitempty"`
 	Compaction      CompactionJSON            `json:"compaction,omitempty"`
 	Memory          MemoryJSON                `json:"memory,omitempty"`
 	Decisions       DecisionsJSON             `json:"decisions,omitempty"`
@@ -34,6 +35,7 @@ type ConfigJSON struct {
 	Swarm           SwarmJSON                 `json:"swarm,omitempty"`
 	Metrics         MetricsJSON               `json:"metrics,omitempty"`
 	Browser         BrowserJSON               `json:"browser,omitempty"`
+	ComputerUse     ComputerUseConfig         `json:"computer_use,omitzero"`
 	UI              UIJSON                    `json:"ui,omitempty"`
 	Scheduler       SchedulerJSON             `json:"scheduler,omitempty"`
 	Gateways        GatewaysJSON              `json:"gateways,omitempty"`
@@ -122,6 +124,10 @@ type ProviderJSON struct {
 	// UsageLimitsPanel keeps the three states of the YAML key: absent (on),
 	// true, false. omitempty leaves an unset switch out of the document.
 	UsageLimitsPanel *bool `json:"usage_limits_panel,omitempty"`
+	// Enable keeps the three states of the YAML key as well: absent (on),
+	// true, false. A switched-off row stays in the document with its key and
+	// its models, so Settings can turn it back on.
+	Enable *bool `json:"enable,omitempty"`
 	// ACP carries its own json tags (ACPProviderConfig), so the block keeps
 	// the YAML keys in the JSON document.
 	ACP *ACPProviderConfig `json:"acp,omitempty"`
@@ -331,6 +337,15 @@ type LoggerRotationJSON struct {
 // SessionsJSON mirrors Sessions.
 type SessionsJSON struct {
 	Dir string `json:"dir,omitempty"`
+}
+
+// DashboardJSON mirrors Dashboard. The pointer keeps the unset/explicit
+// distinction of enable, which defaults to true.
+type DashboardJSON struct {
+	ShowProviderLimits     *bool `json:"show_provider_limits,omitempty"`
+	RefreshIntervalSeconds int   `json:"refresh_interval_seconds,omitempty"`
+	Enable                 *bool `json:"enable,omitempty"`
+	IdleWindowHours        int   `json:"idle_window_hours,omitempty"`
 }
 
 // CompactionJSON mirrors Compaction. Pointer fields keep the unset/explicit
@@ -606,6 +621,7 @@ func ConfigToJSONDTO(c *Config) *ConfigJSON {
 		pj := ProviderJSON(p)
 		// Hand the DTO its own copy of the pointer field, as the models do.
 		pj.UsageLimitsPanel = cloneBoolPtr(p.UsageLimitsPanel)
+		pj.Enable = cloneBoolPtr(p.Enable)
 		out.Providers = append(out.Providers, pj)
 	}
 	for _, m := range c.Models {
@@ -712,6 +728,7 @@ func ConfigToJSONDTO(c *Config) *ConfigJSON {
 		out.Logger.Levels = append(out.Logger.Levels, LoggerComponentLevelJSON(lv))
 	}
 	out.Sessions = SessionsJSON{Dir: c.Sessions.Dir}
+	out.Dashboard = DashboardJSON{Enable: c.Dashboard.Enable, IdleWindowHours: c.Dashboard.IdleWindowHours, ShowProviderLimits: c.Dashboard.ShowProviderLimits, RefreshIntervalSeconds: c.Dashboard.RefreshIntervalSeconds}
 	out.Compaction = CompactionJSON{
 		Enabled:          cloneBoolPtr(c.Compaction.Enabled),
 		AutoEnabled:      cloneBoolPtr(c.Compaction.AutoEnabled),
@@ -821,6 +838,7 @@ func ConfigToJSONDTO(c *Config) *ConfigJSON {
 		Enable: c.Browser.Enable, TokenConfigured: c.Browser.Token != "",
 		ServeRemote: c.Browser.ServeRemote, Remotes: append([]string(nil), c.Browser.Remotes...),
 	}
+	out.ComputerUse = c.ComputerUse
 	out.Scheduler = SchedulerJSON{
 		Enabled: c.Scheduler.Enabled, MaxQueue: c.Scheduler.MaxQueue,
 		Timeout: c.Scheduler.Timeout, RetainSessions: c.Scheduler.RetainSessions,
@@ -886,6 +904,7 @@ func JSONDTOToConfig(j *ConfigJSON, paths Paths) *Config {
 	for _, p := range j.Providers {
 		pc := ProviderConfig(p)
 		pc.UsageLimitsPanel = cloneBoolPtr(p.UsageLimitsPanel)
+		pc.Enable = cloneBoolPtr(p.Enable)
 		// The settings form seeds every new row from the schema defaults, the
 		// acp block included: only an acp row keeps it.
 		if strings.TrimSpace(pc.Type) != "acp" && strings.TrimSpace(pc.Type) != CursorProviderType {
@@ -999,6 +1018,7 @@ func JSONDTOToConfig(j *ConfigJSON, paths Paths) *Config {
 		cfg.Logger.Levels = append(cfg.Logger.Levels, LoggerComponentLevel(lv))
 	}
 	cfg.Sessions = Sessions{Dir: j.Sessions.Dir}
+	cfg.Dashboard = Dashboard{Enable: j.Dashboard.Enable, IdleWindowHours: j.Dashboard.IdleWindowHours, ShowProviderLimits: j.Dashboard.ShowProviderLimits, RefreshIntervalSeconds: j.Dashboard.RefreshIntervalSeconds}
 	cfg.Compaction = Compaction{
 		Enabled:          cloneBoolPtr(j.Compaction.Enabled),
 		AutoEnabled:      cloneBoolPtr(j.Compaction.AutoEnabled),
@@ -1097,6 +1117,7 @@ func JSONDTOToConfig(j *ConfigJSON, paths Paths) *Config {
 		Enable: j.Browser.Enable, Token: j.Browser.Token,
 		ServeRemote: j.Browser.ServeRemote, Remotes: append([]string(nil), j.Browser.Remotes...),
 	}
+	cfg.ComputerUse = j.ComputerUse
 	cfg.Scheduler = SchedulerConfig{
 		Enabled: j.Scheduler.Enabled, MaxQueue: j.Scheduler.MaxQueue,
 		Timeout: j.Scheduler.Timeout, RetainSessions: j.Scheduler.RetainSessions,
@@ -1219,7 +1240,7 @@ func ParseAndValidateConfigJSON(data []byte, paths Paths) (*Config, error) {
 // httpserver auth tokens) from current into the incoming config when the payload omitted them.
 // This lets the UI save an edited, redacted config without wiping tokens it never received.
 func ParseConfigJSONPreservingSecrets(data []byte, paths Paths, current *Config) (*Config, error) {
-	var j ConfigJSON
+	j := ConfigJSON{ComputerUse: DefaultComputerUseConfig()}
 	// Shadow the read-only field so a client can echo it back without its
 	// contents becoming part of validation or the saved configuration.
 	input := struct {

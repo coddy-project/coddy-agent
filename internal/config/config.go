@@ -78,12 +78,12 @@ func readConfigFile(paths Paths, explicitFile bool) (*Config, error) {
 			if guardErr := checkAutomaticRecovery(paths.ConfigPath); guardErr != nil {
 				return nil, fmt.Errorf("read config %s: %w", paths.ConfigPath, errors.Join(err, guardErr))
 			}
-			cfg := &Config{Paths: paths}
-			applyDefaults(cfg)
-			if err := validateSubconfigs(cfg); err != nil {
+			cfg := configWithDecodeDefaults(paths)
+			applyDefaults(&cfg)
+			if err := validateSubconfigs(&cfg); err != nil {
 				return nil, err
 			}
-			return cfg, nil
+			return &cfg, nil
 		}
 		return nil, fmt.Errorf("read config %s: %w", paths.ConfigPath, err)
 	}
@@ -122,11 +122,19 @@ func readConfigFile(paths Paths, explicitFile bool) (*Config, error) {
 	return cfg, nil
 }
 
+// Seed value-typed defaults before decoding so explicit false and zero remain meaningful.
+func configWithDecodeDefaults(paths Paths) Config {
+	return Config{Paths: paths, ComputerUse: DefaultComputerUseConfig()}
+}
+
 func validateSubconfigs(cfg *Config) error {
 	if err := cfg.Extensions.Validate(); err != nil {
 		return err
 	}
 	if err := validateExtensionValues(cfg.ExtensionValues); err != nil {
+		return err
+	}
+	if err := cfg.ComputerUse.validate(); err != nil {
 		return err
 	}
 	if err := cfg.Browser.Validate(); err != nil {
@@ -175,6 +183,9 @@ func validateSubconfigs(cfg *Config) error {
 	}
 	if err := cfg.Sessions.Validate(); err != nil {
 		return fmt.Errorf("sessions: %w", err)
+	}
+	if err := cfg.Dashboard.Validate(); err != nil {
+		return fmt.Errorf("dashboard: %w", err)
 	}
 	if err := cfg.Compaction.Validate(); err != nil {
 		return fmt.Errorf("compaction: %w", err)
@@ -234,6 +245,8 @@ func applyDefaults(cfg *Config) {
 	} else {
 		cfg.Sessions.Dir = ""
 	}
+
+	cfg.Dashboard.ApplyDefaults()
 
 	cfg.Compaction.Normalize()
 	cfg.Compaction.ApplyDefaults()
