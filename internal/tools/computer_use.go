@@ -5,8 +5,8 @@ package tools
 import (
 	"context"
 
-	"github.com/EvilFreelancer/coddy-agent/internal/computeruse"
-	desktop "github.com/EvilFreelancer/coddy-agent/internal/computeruse/tool"
+	"github.com/EvilFreelancer/coddy-agent/external/computeruse"
+	desktop "github.com/EvilFreelancer/coddy-agent/external/computeruse/tool"
 	"github.com/EvilFreelancer/coddy-agent/internal/config"
 )
 

@@ -9,7 +9,7 @@ import (
 	"runtime"
 	"time"
 
-	"github.com/EvilFreelancer/coddy-agent/internal/computeruse"
+	"github.com/EvilFreelancer/coddy-agent/external/computeruse"
 	"github.com/EvilFreelancer/coddy-agent/internal/llm"
 	"github.com/EvilFreelancer/coddy-agent/internal/tooling"
 	toolfs "github.com/EvilFreelancer/coddy-agent/internal/tools/fs"
