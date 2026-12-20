@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+
+	"github.com/EvilFreelancer/coddy-agent/external/browser"
 )
 
 // DesktopOriginGuard protects a password-free desktop listener independently
@@ -46,14 +48,7 @@ func DesktopOriginGuard(next http.Handler) http.Handler {
 // The browser extension authenticates its own WebSocket and file tickets.
 // Keep its endpoint reachable without widening CORS for the rest of the API.
 func desktopBrowserExtension(path, origin string) bool {
-	if !strings.HasPrefix(path, browserEndpointPrefix) {
-		return false
-	}
-	u, err := url.Parse(origin)
-	if err != nil || u.User != nil || u.Host == "" || u.Path != "" || u.RawQuery != "" || u.Fragment != "" {
-		return false
-	}
-	return u.Scheme == "chrome-extension" || u.Scheme == "moz-extension"
+	return strings.HasPrefix(path, browserEndpointPrefix) && browser.ExtensionOrigin(origin)
 }
 
 func desktopLoopbackHost(host string) bool {
