@@ -108,5 +108,3 @@ jobs:
           git diff origin/main...HEAD | coddy -p "Review this change. Read the files it touches for context, report defects with path:line, and end with one line: VERDICT: ok or VERDICT: needs work." --mode ask | tee review.md
           grep -q 'VERDICT: ok' review.md
 ```
-
-<!-- docsgen:source sha256=da03904bafb15a25 -->

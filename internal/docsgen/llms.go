@@ -114,7 +114,7 @@ func RenderLLMSIndexLang(nav *Nav, tr *TranslatedNav, lang, hub, base string) st
 	local := tr.localize(nav)
 	var b strings.Builder
 	b.WriteString(text.title + "\n\n")
-	for _, l := range hubIntro(stampRE.ReplaceAllString(hub, "")) {
+	for _, l := range hubIntro(hub) {
 		fmt.Fprintf(&b, "> %s\n", l)
 	}
 	b.WriteString("\n" + text.note + "\n")
@@ -128,8 +128,8 @@ func RenderLLMSIndexLang(nav *Nav, tr *TranslatedNav, lang, hub, base string) st
 	return b.String()
 }
 
-// RenderLLMSFullLang concatenates the translated pages in map order, their
-// stamps removed; a page outside docs/ is left out, as it is not translated.
+// RenderLLMSFullLang concatenates the translated pages in map order.
+// Pages outside docs/ have no translation and are left out.
 func RenderLLMSFullLang(nav *Nav, tr *TranslatedNav, lang string, read func(rel string) (string, error), base string) (string, error) {
 	text := llmsTexts[lang]
 	local := tr.localize(nav)
@@ -149,7 +149,7 @@ func RenderLLMSFullLang(nav *Nav, tr *TranslatedNav, lang string, read func(rel 
 				return "", fmt.Errorf("%s: %w", path, err)
 			}
 			fmt.Fprintf(&b, "\n\n# %s / %s\n\n%s: %s\n\n", g.Title, p.Title, text.source, strings.TrimRight(base, "/")+"/"+path)
-			b.WriteString(strings.TrimRight(stampRE.ReplaceAllString(data, ""), "\n"))
+			b.WriteString(strings.TrimRight(data, "\n"))
 			b.WriteString("\n")
 		}
 	}

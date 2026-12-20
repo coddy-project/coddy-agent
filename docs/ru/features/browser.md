@@ -309,5 +309,3 @@ Chrome в Chromium, а пакет для Firefox в Firefox, в обоих сл�
 ```bash
 CODDY_FOR_BROWSER_DIR=../coddy-for-browser go test -tags=browser ./external/browser/... -run TestLiveExtension -v
 ```
-
-<!-- docsgen:source sha256=4d83e5a7657526e5 -->

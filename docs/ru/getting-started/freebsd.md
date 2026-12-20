@@ -144,5 +144,3 @@ gmake build TAGS="http ui scheduler memory cli gateway swarm metrics browser des
 архитектур вместе с файлами тестов, а **`make lint-freebsd`** прогоняет по ней линтер. CI запускает
 обе команды на каждом пул-реквесте, а затем гоняет наборы тестов платформы на настоящей FreeBSD;
 смотрите [Сборка из исходников](../contributing/build.md#freebsd).
-
-<!-- docsgen:source sha256=27fae4fbc830c19a -->

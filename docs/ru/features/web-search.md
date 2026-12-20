@@ -146,5 +146,3 @@ tools:
 [Конфигурация](../getting-started/configuration.md) - где лежит `config.yaml` и как его проверить;
 [Режимы работы](modes.md) - `websearch` и `webfetch` доступны в любом режиме, включая `ask`;
 [HTTP-запросы](http-requests.md) - `http_request`, curl агента, и клиент, на котором построен `webfetch`.
-
-<!-- docsgen:source sha256=08a403e52effc40b -->

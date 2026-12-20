@@ -90,21 +90,3 @@ Coddy записывает вызовы моделей во время рабо�
 `GET /coddy/statistics/export?format=csv|json` выгружает отчёт по фильтрам. `PUT /coddy/statistics/settings` принимает `enabled`, `timezone`, валюту отображения `currency` (`USD` или `RUB`, по умолчанию `USD`), положительный курс `usdToRub` (по умолчанию `90`) и карту `prices` с ключами в виде id модели или пары `provider/model`. У каждого тарифа есть ставки `input`, `output`, `cached` за миллион токенов и необязательное поле `currency` (`USD` или `RUB`, по умолчанию `USD`). Тарифы в RUB пересчитываются в канонический USD для учёта стоимости; в выбранную валюту переводится только отображаемая оценка. Поле, которого нет в теле запроса, сохраняет прежнее значение; пустой объект `prices` удаляет все пользовательские тарифы; тариф без поля `cached` считает кешированный ввод по ставке `input`, как это делает каталог. `POST /coddy/statistics/import` принимает `{"action":"start"}` или `{"action":"skip"}` и возвращает прогресс импорта со статусом 202. `DELETE /coddy/statistics?keep=none|day|week|month` очищает счётчики. Для этих маршрутов действуют обычные учётные данные HTTP.
 
 `GET /swarm/statistics` возвращает объединённый отчёт на релее с теми же фильтрами и необязательным идентификатором набора данных `node`. Параметр `raw=1` добавляет события без дубликатов для следующего релея. Недоступные узлы перечислены в `warnings`.
-
-<!-- docsgen:source sha256=8164e8c2170fa346 -->
-
-<!-- docsgen:source sha256=2df0a9275c802987 -->
-
-<!-- docsgen:source sha256=5e526e750bdb081c -->
-
-<!-- docsgen:source sha256=6691c3c5b87b2698 -->
-
-<!-- docsgen:source sha256=ec4d07977e0f4379 -->
-
-<!-- docsgen:source sha256=66570b11b20613db -->
-
-<!-- docsgen:source sha256=5aec8456c3f79fff -->
-
-<!-- docsgen:source sha256=3a620ca7da362a47 -->
-
-<!-- docsgen:source sha256=a5bc3386f33199e7 -->

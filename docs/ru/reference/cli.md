@@ -418,5 +418,3 @@ Usage of update:
 Downloads release assets from https://github.com/coddy-project/coddy-agent/releases
 ```
 <!-- docsgen:cli:end -->
-
-<!-- docsgen:source sha256=7e8da0d76416dc24 -->

@@ -138,7 +138,7 @@ pages:
     title: Ключи
     summary: Все ключи конфигурации.
 `)}
-	fsys["ru/guide/start.md"] = &fstest.MapFile{Data: []byte("# Как начать\n\nЗапустите `coddy` после [установки](../ref/keys.md#agentmax_turns).\n\n## Установка\n\nСкачайте архив. Смотрите [прокси](proxy.md) и [выше](#установка), а ещё [то же по-английски](#install).\n\n![снимок](../../assets/start.png)\n\nКод лежит в [proxy.go](../../../internal/llm/proxy.go).\n\n```bash\n# не заголовок\necho \"[x](proxy.md)\"\n```\n\n### Установка\n\nВторой заголовок установки.\n\n## Telegram-бот\n\nБот ходит в Telegram через прокси шлюза, а сессии ботов живут отдельно.\n\n<!-- docsgen:source sha256=0123456789abcdef -->\n")}
+	fsys["ru/guide/start.md"] = &fstest.MapFile{Data: []byte("# Как начать\n\nЗапустите `coddy` после [установки](../ref/keys.md#agentmax_turns).\n\n## Установка\n\nСкачайте архив. Смотрите [прокси](proxy.md) и [выше](#установка), а ещё [то же по-английски](#install).\n\n![снимок](../../assets/start.png)\n\nКод лежит в [proxy.go](../../../internal/llm/proxy.go).\n\n```bash\n# не заголовок\necho \"[x](proxy.md)\"\n```\n\n### Установка\n\nВторой заголовок установки.\n\n## Telegram-бот\n\nБот ходит в Telegram через прокси шлюза, а сессии ботов живут отдельно.\n")}
 	fsys["ru/ref/keys.md"] = &fstest.MapFile{Data: []byte("# Ключи\n\n## agent.max_turns\n\nПредел ходов ReAct, коротко max_turns.\n\n## gateways.telegram.proxy\n\nМаршрут Telegram-бота.\n")}
 	return fsys
 }
@@ -173,9 +173,6 @@ func TestLoadLangReadsTheTranslationWithTheMapOfTheSource(t *testing.T) {
 	}
 	if !strings.HasPrefix(start.Markdown, "# Как начать") {
 		t.Fatalf("start is not the Russian page:\n%s", start.Markdown)
-	}
-	if strings.Contains(start.Markdown, "docsgen:source") {
-		t.Fatalf("the stamp reached the reader:\n%s", start.Markdown)
 	}
 	if got := start.SiteURL(); got != "https://coddy.dev/ru/docs/guide/start" {
 		t.Fatalf("SiteURL = %q", got)
