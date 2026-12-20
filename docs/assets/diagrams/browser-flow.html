@@ -54,7 +54,7 @@
     <h1>Coddy for Browser: one socket, every chat</h1>
     <p class="lead">
       The extension dials out to the HTTP server of <code>coddy serve</code> on its own machine and keeps one WebSocket
-      open. Every action of every chat reaches the browser down that socket; the person at the browser approves
+      open while the extension background is running. Every action reaches the browser down that socket; the person at the browser approves
       websites and chats there.
     </p>
 
@@ -64,26 +64,25 @@
         <div class="panel" id="browser">
           <div class="title">Coddy for Browser</div>
           <div class="box core" id="panel">
-            Side panel
-            <span class="sub">the web UI of the home server in a frame; Chrome's side panel, Firefox's sidebar, a window in Yandex Browser</span>
+            Panel
+            <span class="sub">the home server's web UI in Chrome's side panel, Firefox's sidebar, a Yandex Browser window or a Safari tab</span>
           </div>
           <div class="box core b" id="ext">
             Background of the extension
-            <span class="sub">opens the socket and keeps it open; the tab groups, the approvals, the key in its storage</span>
+            <span class="sub">opens the socket; manages tab groups, approvals and the stored key. Safari can unload the background</span>
           </div>
           <div class="box amber" id="person">
             The person decides
-            <span class="sub">allow a website for this chat, always, or decline; allow a chat of another machine</span>
+            <span class="sub">approve websites and chats of another machine; Safari can open separate prompts in tabs</span>
           </div>
           <div class="box green" id="tabs">
             Tabs in the Coddy tab groups
-            <span class="sub">the shared <b>Coddy</b> group, one group per chat; nothing else is reached</span>
+            <span class="sub">the shared <b>Coddy</b> group and one group per chat; virtual groups in Safari</span>
           </div>
         </div>
         <p class="note" style="margin: 12px 0 0">
-          Clicks and keys go through the debugger in Chrome and Yandex Browser, so a page sees trusted input. Firefox has
-          no debugger for extensions: the events are dispatched in the page, and the result says
-          <code>trusted: false</code>.
+          The desktop Chrome package sends trusted clicks and keys through the debugger. Firefox and Safari dispatch
+          DOM events with <code>trusted: false</code>. Safari support is experimental and excludes screenshots.
         </p>
       </div>
 
@@ -93,7 +92,7 @@
           <div class="group">outside the API gate, opened by the extension's key</div>
           <div class="box blue b" id="ws">
             GET /browser/v1/connect
-            <span class="sub">WebSocket, JSON-RPC 2.0 both ways; <code>chrome-extension://</code> or <code>moz-extension://</code> origin, the key in <code>initialize</code></span>
+            <span class="sub">WebSocket, JSON-RPC 2.0 both ways; <code>chrome-extension://</code>, <code>moz-extension://</code> or <code>safari-web-extension://</code> origin; the key in <code>initialize</code></span>
           </div>
           <div class="box blue" id="files">
             /browser/v1/files/{ticket}

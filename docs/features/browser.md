@@ -1,10 +1,10 @@
 # Coddy for Browser
 
-Coddy for Browser lets the chats of your Coddy work in your own browser - Chrome, Yandex Browser or Firefox: open a
-tab, read a page, click, type, take a screenshot, move a file between the page and the workspace. The model runs on your server, and the
-[Coddy for Browser](https://github.com/coddy-project/coddy-for-browser) extension carries out its actions in the tabs
-you share. The extension's side panel shows the web UI of your Coddy next to the page you look at, and any other
-surface can drive the browser too: the web UI, the console, an editor, a Telegram chat, a scheduled job, a node of
+Coddy for Browser lets your chats open tabs, read pages, click, type and move files between pages and the workspace.
+The regular Chrome and Firefox builds support screenshots. Safari and mobile Chromium builds are experimental.
+The model runs on your server, and the [Coddy for Browser](https://github.com/coddy-project/coddy-for-browser)
+extension carries out its actions in the tabs you share. The panel shows the web UI of your Coddy. You can also
+work with the browser from the web UI, the console, an editor, a Telegram chat, a scheduled job or a node of
 your [swarm](../operate/swarm.md) on another machine.
 
 ## How it works
@@ -24,10 +24,12 @@ Coddy reaches only the tabs in its tab groups of the browser:
 - the shared **Coddy** group holds the tabs you share; any chat may take one;
 - every chat that works in the browser has a group of its own. A chat moves a shared tab into its group with its first
   action there, and a tab it opens starts there. Another chat cannot act in that group;
-- you take a tab back by dragging it out of a group.
+- you can take a tab back from the panel. In browsers with native grouping, you can drag it out of the group
+  instead.
 
-Every one of these groups is titled **Coddy** and coloured purple, so the tabs Coddy reaches stand out in the tab strip.
-The side panel names the chat that holds the tab in front of you.
+In browsers with native grouping, every one of these groups is titled **Coddy** and coloured purple. The Safari and
+mobile Chromium builds use virtual groups in the extension without changing the browser's own tab groups. The panel
+names the chat that holds the panel's target tab.
 
 Page contents travel to the model provider your Coddy uses, like any tool result.
 
@@ -96,6 +98,22 @@ your own:
 To build it from source instead, run `npm run build` in a checkout of the extension and load `dist/chrome` or
 `dist/firefox`. The README of the extension has the details for each browser.
 
+### Safari and mobile Chromium previews
+
+The Safari preview targets Safari 17 and later on macOS, iOS and iPadOS. Run `npm run build` in the `coddy-for-browser`
+checkout to prepare `dist/safari`. On a Mac with Xcode, run `npm run build:safari` in that checkout to generate an
+Xcode project for macOS and iOS/iPadOS. Build and run the target for your device in Xcode, then enable the extension
+in Safari. There is no App Store release.
+
+Grant the extension access in Safari to the Coddy server and to the sites you want it to work on. Safari's site
+permissions are separate from the website approvals the extension asks for.
+
+The Android preview targets mobile Chromium browsers that support MV3 extensions. Google Chrome for Android
+does not support these extensions. `npm run build` in the same checkout prepares `dist/chrome-mobile`; the ZIP
+package is `coddy-for-browser-chrome-mobile-<version>.zip`.
+
+If Coddy runs on another device, enter its reachable HTTPS address rather than `localhost`.
+
 ## Connect the browser
 
 **Settings → Browser** of the web UI walks the whole of it: the two stores, the address and the key, and what the
@@ -125,21 +143,24 @@ browser connected, it is used without asking.
 The toolbar button of the extension opens its side panel: the web UI of the home server, with everything the web UI
 has - the models, attachments, approval modes, history and the questions Coddy asks. Firefox shows it in its sidebar.
 Yandex Browser has no side panel for extensions, so there the button opens the same page in a window of its own at
-the right edge of the browser's window. The panel signs it in with a
-one-time ticket it gets over its socket, so no password is typed there.
+the right edge of the browser's window. The Safari and mobile Chromium previews open the panel and separate
+approval prompts in tabs. The panel signs in to the web UI with a one-time ticket it gets over its socket, so no
+password is needed there.
 
 *A recording of the side panel in Chrome: asked to search, a chat types into DuckDuckGo, opens the Go release history on go.dev and answers, and the extension asks before each new website. The file is in the repository as [browser-panel.mp4](../assets/video/browser-panel.mp4).*
 
-Before a message is sent, the web UI asks the panel for the tab you look at, and the panel moves that tab into the
-chat's tab group. A request about "this page" works on the page in front of you, and a `browser` call of the chat
-that names no tab acts on it.
+In Safari and the `chrome-mobile` build, the panel stays bound to the tab where you pressed the extension button.
+If you close that tab, the panel does not automatically pick another.
+
+Before a message is sent, the web UI asks for the panel's target tab, and the panel moves it into the chat's tab
+group. A request about "this page" and a `browser` call that names no tab use that target.
 
 ![Chrome with a chat of Coddy in the side panel, next to the page it worked on](../assets/browser/browser-panel-chrome-dark-1280.png)
 
 *The side panel in Chrome: the extension's strip shows the current tab and the chat that holds it, the web UI is under it. The tab sits in the purple Coddy group, and the extension's icon in the toolbar opens the panel.*
 
-The strip over the web UI is the extension's own. It names the current tab and whose it is, with **Share** and
-**Take back** and a button that opens the extension's settings, and it takes the theme of the web UI. The connection
+The strip over the web UI shows the panel's target tab and who holds it. It has a sharing control and a button
+that opens the extension's settings, and it takes the theme of the web UI. The connection
 is shown on the settings page; while there is none, the panel shows a card that leads there instead of the web UI. A
 chat of the panel is an ordinary Coddy session, listed in the web UI everywhere. A chat of another environment the web
 UI switches to gets no tab: the tab is in the browser of the panel's own server.
@@ -154,10 +175,13 @@ UI, and the chat stays in view around it.
 
 ## Share a tab
 
-A chat outside the panel reaches a tab you share. Press **Share** in the strip of the side panel, or drag the tab into
-the **Coddy** group; **Take back** ungroups it. **Disconnect** on the extension's settings page cancels every action
-and ungroups every tab; the tabs stay open. The Stop button on a page Coddy works in does the same and keeps the
-connection.
+A chat outside the panel can use a tab you share. Extension versions 0.1.9 and 0.2.0 use one lock button in the
+panel instead of **Share** and **Take back**. Press the open lock to share the tab or the closed lock to take it
+back. In browsers with native grouping, you can also drag a tab into or out of the **Coddy** group. In Safari
+and the `chrome-mobile` build, moving a tab between the browser's own groups does not change its virtual group.
+
+**Disconnect** on the extension's settings page cancels every action and ungroups every tab. The tabs stay open.
+The Stop button on a page Coddy works in does the same and keeps the connection.
 
 ## Work from a chat
 
@@ -172,17 +196,17 @@ release". The chat calls the [`browser`](../reference/tools.md) tool:
   visible part of the tab for a model that reads images;
 - `navigate`, `click`, `type`, `press`, `hover`, `scroll` and `drag` act on the page. In Chrome and Yandex Browser
   clicks and keys go through the browser's debugger, so a page receives them as trusted input, the same as from a
-  person. Firefox gives extensions no debugger, so there the extension dispatches the events in the page itself, and
-  the result of the call says `"trusted": false`;
+  person. The Firefox, Safari and mobile Chromium builds dispatch DOM events in the page, and the result of the
+  call says `"trusted": false`;
 - `upload_file` and `download_file` move files between the page and the workspace.
 
 A reference from `snapshot` lasts until the page changes, so the chat reads the page again after a navigation. The
 `browser` tool asks for permission like other tools with side effects: the chat confirms each call unless the session
 runs in the `bypass` permission mode.
 
-Before the first action on a website, the extension asks you in a window of its own, or in the side panel when it is
-open, whether to allow it for this chat, allow it always, or decline. The answer stays in the browser; a page cannot
-answer it, and neither can Coddy. The settings page lists the sites allowed always and revokes them.
+Before the first action on a website, the extension asks you whether to allow it for this chat, allow it always, or
+decline. The prompt appears in the panel when it is open, or in a separate window (a tab in the preview builds). The answer stays in the browser. Neither
+the page nor Coddy can answer for you. The settings page lists the sites allowed always and revokes them.
 
 The list of sites allowed always starts with this machine - `localhost`, `127.0.0.1` and `[::1]`, any port - so a
 chat works with a local dev server without a question; revoke an entry on the settings page like any other site.
@@ -269,11 +293,15 @@ server.
 ## Limits
 
 - Chrome, Yandex Browser and Firefox are tested. Other Chromium browsers load the Chrome package;
-- the top frame of a page only: elements inside frames are reached through a screenshot and coordinates;
+- the Safari and mobile Chromium builds are previews. They do not offer `screenshot`, and the browser can unload
+  the extension background and interrupt the WebSocket connection. Browser commands have not been verified in Safari;
+- the tool reads the top frame only. In browsers with screenshots, a chat can use a screenshot and coordinates
+  to reach elements inside frames;
 - Chrome and Yandex Browser show their "started debugging this browser" bar while the extension acts; it detaches
   20 s after the last action;
-- in Firefox a page can tell Coddy's input from a person's, and a site that checks for it (some editors and sign-in
-  forms) ignores it. A step back or forward there moves first, and the next action on the new website asks about it;
+- in the Firefox, Safari and mobile Chromium builds a page can tell Coddy's input from a person's. Some editors
+  and sign-in forms ignore that input. In Firefox, back or forward navigates first. The next action on the new
+  website asks for approval;
 - a closed browser, a restarted extension or a lost connection leaves the outcome of an action unknown. Coddy never
   repeats an action by itself; the chat inspects the page first;
 - one key for every browser of a server: a holder of the key could connect under the name of another browser;
