@@ -848,6 +848,38 @@ test("controls without system chrome leave the original root DOM unchanged", asy
 });
 
 
+test("a short movement on a tab still selects it during a session refresh", async () => {
+  const shell = makeShell({ storedTabs: [{ uid: "a" }, { uid: "b" }] });
+  await shell.settle();
+  const strip = shell.document.ids.get("strip");
+  const tab = strip.children[1];
+  const press = { ...pointer(tab, 50, 15), clientX: 50, clientY: 15 };
+  tab.dispatch("pointerdown", press);
+  await shell.api.refreshSessions();
+  const release = { ...press, clientX: 55, clientY: 17 };
+  tab.dispatch("pointermove", release);
+  tab.dispatch("pointerup", release);
+  if (strip.children.includes(tab)) tab.dispatch("click");
+  assert.equal(shell.api.frameOf.get("b").hidden, false);
+});
+
+for (const end of ["pointerup", "pointercancel", "lostpointercapture"]) {
+  test(`${end} after dragging without a click leaves the next press usable`, async () => {
+    const shell = makeShell({ storedTabs: [{ uid: "a" }, { uid: "b" }] });
+    await shell.settle();
+    const strip = shell.document.ids.get("strip");
+    const tab = strip.children[1];
+    const press = { ...pointer(tab, 50, 15), clientX: 50, clientY: 15 };
+    tab.dispatch("pointerdown", press);
+    const outside = { ...press, clientX: 180, clientY: 60 };
+    tab.dispatch("pointermove", outside);
+    tab.dispatch(end, outside);
+    assert.equal(shell.api.frameOf.get("b").hidden, true);
+    strip.children[1].dispatch("click");
+    assert.equal(shell.api.frameOf.get("b").hidden, false);
+  });
+}
+
 test("page actions follow the selected tab and its live route, not its initial src", async () => {
   const shell = makeShell({ storedTabs: [
     { uid: "a", route: "#/s/first" }, { uid: "b", route: "#/s/second" },

@@ -27,7 +27,7 @@ func requireShellSource(t *testing.T, source string, fragments ...string) {
 
 func TestTabsKeepTheirContourAndKeyboardFocus(t *testing.T) {
 	requireShellSource(t, shellSource(t, "shell.css"),
-		"border: 1px solid color-mix(in srgb, var(--text) 14%, transparent);",
+		"border: 1px solid color-mix(in srgb, var(--text) 9%, transparent);",
 		"border-color: color-mix(in srgb, var(--text) 22%, transparent);",
 		".tab:focus-visible {\n  outline: 2px solid var(--accent);",
 	)
@@ -120,7 +120,7 @@ func TestTabsReorderByPointerWithoutChangingClicks(t *testing.T) {
 		"function moveTab(tabUid, index)",
 		`button.addEventListener("pointerdown", (e) => dragTabFrom(e, tab, button));`,
 		"if (e.button !== 0 || e.target.closest",
-		"Math.abs(dx) < DRAG_THRESHOLD_PX",
+		"Math.abs(m.clientX - startX) < DRAG_THRESHOLD_PX",
 		"tabs.splice(from, 1)",
 		"tabs.splice(index, 0, tab)",
 		"save();",
@@ -160,21 +160,6 @@ func TestLocalBusyDiesWithoutASession(t *testing.T) {
 	requireShellSource(t, source, "if (!locallyBusy.has(tab.uid)) continue;")
 	if strings.Contains(source, `if (!locallyBusy.has(tab.uid) || !tab.session) continue;`) {
 		t.Fatal("a tab without a session keeps its busy mark forever")
-	}
-}
-
-func TestACancelledTabDragDoesNotSwallowClicks(t *testing.T) {
-	// The suppress flag exists to eat the click a finished drag produces; a
-	// cancelled drag produces none, so the flag must be spent there or the
-	// tab's next real click is ignored.
-	source := shellSource(t, "shell.js")
-	start := strings.Index(source, "const stop = (m, drop) => {")
-	if start < 0 {
-		t.Fatal("the drag's stop handler is not in the shell source")
-	}
-	body := source[start : start+900]
-	if !strings.Contains(body, "suppressTabClickUid = null") {
-		t.Fatal("a cancelled drag leaves suppressTabClickUid set, swallowing the next click")
 	}
 }
 

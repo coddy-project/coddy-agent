@@ -101,8 +101,6 @@ func TestPrepareImageForModelRefusesWhatReadRefuses(t *testing.T) {
 		want string
 	}{
 		"cut PNG":       {valid[:len(valid)-10], "ends before its image does"},
-		"oversized PNG": {append(append([]byte(nil), valid...), make([]byte, readImageMaxBytes)...), "more than the 3.8 MB one picture may take"},
-		"wide PNG":      {encodePNG(t, readImageMaxSide+1, 1), "larger than the 8000 pixels a side a model takes"},
 		"animated WebP": {webpFile(vp8xChunk(64, 48, true), webpChunk("ANIM", make([]byte, 6))), "animated WebP"},
 		"huge GIF":      {g.Bytes(), "more than the 16 megapixels"},
 	} {
@@ -224,11 +222,6 @@ func TestReadRefusesAPictureNoProviderWouldTake(t *testing.T) {
 	writeFile(t, env, "huge.png", huge)
 	if _, err := runRead(env, `{"path":"huge.png"}`); err == nil || !strings.Contains(err.Error(), "MB") {
 		t.Errorf("an oversized picture: err = %v, want the size limit named", err)
-	}
-
-	writeFile(t, env, "wide.png", encodePNG(t, readImageMaxSide+1, 1))
-	if _, err := runRead(env, `{"path":"wide.png"}`); err == nil || !strings.Contains(err.Error(), "8001x1") {
-		t.Errorf("a picture over the side limit: err = %v, want its size named", err)
 	}
 
 	writeFile(t, env, "broken.png", []byte("\x89PNG\r\n\x1a\nnot really"))
@@ -383,8 +376,8 @@ func TestReadHandsTheModelAWebPWithItsSize(t *testing.T) {
 		t.Fatalf("attached %+v, want two image/webp", *got)
 	}
 	writeFile(t, env, "wide.webp", webpFile(vp8lChunk(9000, 10)))
-	if _, err := runRead(env, `{"path":"wide.webp"}`); err == nil || !strings.Contains(err.Error(), "9000x10") {
-		t.Errorf("a WebP over the side limit: err = %v", err)
+	if out, err := runRead(env, `{"path":"wide.webp"}`); err != nil || !strings.Contains(out, "9000x10") {
+		t.Errorf("a wide WebP: output %q, err = %v", out, err)
 	}
 }
 
@@ -659,5 +652,23 @@ func TestReadTakesAJPEGWithStrayBytesBetweenSegments(t *testing.T) {
 	}
 	if len(*got) != 1 {
 		t.Fatalf("attached %d pictures, want the JPEG", len(*got))
+	}
+}
+
+func TestReadAndPrepareAcceptLargeAndWideImages(t *testing.T) {
+	env, got := imageEnv(t)
+	wide := encodePNG(t, 8001, 1)
+	large := append(append([]byte(nil), wide...), make([]byte, 4<<20)...)
+	for name, data := range map[string][]byte{"wide.png": wide, "large.png": large} {
+		if _, _, err := PrepareImageForModel(data); err != nil {
+			t.Fatalf("prepare %s: %v", name, err)
+		}
+		writeFile(t, env, name, data)
+		if _, err := runRead(env, `{"path":"`+name+`"}`); err != nil {
+			t.Fatalf("read %s: %v", name, err)
+		}
+	}
+	if len(*got) != 2 {
+		t.Fatalf("attached %d images", len(*got))
 	}
 }

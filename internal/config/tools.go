@@ -260,7 +260,7 @@ func checkSearXNGIP(ip net.IP) error {
 
 // Defaults for tools.background.
 const (
-	BackgroundDefaultMaxConcurrent     = 5
+	BackgroundDefaultMaxConcurrent     = 20
 	BackgroundDefaultTimeoutSeconds    = 900
 	BackgroundDefaultMaxTimeoutSeconds = 3600
 	BackgroundDefaultOutputBufferBytes = 262144

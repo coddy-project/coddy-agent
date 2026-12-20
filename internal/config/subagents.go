@@ -24,10 +24,9 @@ const (
 const (
 	// SubagentsDefaultMaxConcurrent bounds how many subagent runs the whole
 	// process may have in flight at once, whatever session started them.
-	SubagentsDefaultMaxConcurrent = 4
-	// SubagentsDefaultMaxDepth allows a session to spawn but keeps the child
-	// from spawning again.
-	SubagentsDefaultMaxDepth = 1
+	SubagentsDefaultMaxConcurrent = 10
+	// SubagentsDefaultMaxDepth counts generations below the root session.
+	SubagentsDefaultMaxDepth = 3
 	// SubagentsDefaultTimeoutSeconds is the hard limit for one run when neither
 	// the definition nor the call gives one.
 	SubagentsDefaultTimeoutSeconds = 1800

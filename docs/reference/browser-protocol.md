@@ -16,10 +16,12 @@ it has no route to. The endpoint answers while `browser.enable` is on with a `br
 | | |
 | --- | --- |
 | Address | `ws://<host>:<port>/browser/v1/connect` on the HTTP server, the address of the web UI; `wss://` behind an HTTPS proxy |
-| Origin | `chrome-extension://<id>` (Chrome, Yandex Browser) or `moz-extension://<uuid>` (Firefox); the server refuses the upgrade with any other `Origin` header, or none |
+| Origin | `chrome-extension://<id>` (Chrome, Yandex Browser), `moz-extension://<uuid>` (Firefox), or `safari-web-extension://<uuid>` (experimental Safari); the server refuses the upgrade with any other `Origin` header, or none |
 | Messages | One JSON-RPC 2.0 object per text frame, in both directions |
 | Size | 16 KiB until `initialize` is answered, 8 MiB after |
 | Liveness | The extension sends `$/ping` every 20 s; the server closes a socket silent for 60 s |
+
+Safari may unload the extension background and interrupt the socket even when the extension sends `$/ping`.
 
 The endpoint's routes are outside the HTTP API's own gate: the extension proves the key itself, in `initialize`
 and on every file transfer. A chat of another Coddy process never uses this socket; it reaches the browser through
@@ -51,7 +53,8 @@ headers on a WebSocket. The server answers anything else first with `-32600` and
 - `browser.id` is stable for one installation: 8 to 80 characters of letters, digits and `-`. A second connection
   with the same id replaces the first one, whose requests still waiting fail as an unknown outcome;
 - `browser.name` (1 to 100 characters) tells browsers apart when several are connected;
-- `actions` lists what the extension implements. Coddy sends no other action;
+- `actions` lists what the extension implements. Coddy sends no other action. The Safari and mobile Chromium previews do not list
+  `screenshot`;
 - `grant` names the extension's current selection, as `browser/tabs` does, so a command sent before the first tab
   list carries the right one.
 
@@ -158,9 +161,9 @@ before such a chat's first action and adds the node to the title of its tab grou
   working when the page changes;
 - every result but `open_tab`, `close_tab` and `release` also carries `tab`: the `id`, `url` and `title` of the tab
   after the action;
-- an extension without the browser's debugger (Firefox) dispatches the events of `click`, `type`, `press`, `hover`,
-  `scroll` and `drag` in the page itself and adds `trusted: false` to their result: a page can tell them from a
-  person's input;
+- Firefox, Safari and mobile Chromium dispatch DOM events for `click`, `type`, `press`, `hover`, `scroll` and
+  `drag` in the page itself and report `trusted: false`. A page can distinguish these events from a person's
+  input;
 - an action fails with an error answer, code `-32000`, a message the chat reads and a `data.reason` among
   `not_shared`, `other_chat`, `stopped`, `chat_declined`, `chat_prompt_timeout`, `site_declined`, `cross_origin_frame`,
   `site_prompt_timeout`, `page_changed`, `cancelled`, `unsupported`, `invalid_params`, `too_large`,
@@ -176,8 +179,9 @@ itself.
 
 ## Website approval
 
-Before the first action on a website (scheme, host and port), the extension asks the user in a window of its own, or
-in the side panel when it is open: allow for this chat, always allow, or decline. `open_tab`, `navigate` and
+Before the first action on a website (scheme, host and port), the extension asks the user in its own window (a tab
+in Safari), or in the panel if it is open. The user can allow the site for this chat, always allow it, or decline.
+`open_tab`, `navigate` and
 `download_file` ask about the site they go to. A question unanswered for 110 s fails the command with
 `site_prompt_timeout`, a refusal with `site_declined`. The question never reaches Coddy: the user's answer stays with
 the browser.
@@ -223,7 +227,8 @@ can be upgraded first within one protocol version.
 
 ## Side panel
 
-The extension's side panel shows the web UI of the home server in a frame. It asks for a ticket over the socket.
+The extension's panel shows the web UI of the home server in a frame and asks for a ticket over the socket.
+Safari and the mobile Chromium build (`chrome-mobile`) open the panel in a tab.
 
 ```json
 { "jsonrpc": "2.0", "id": 7, "method": "panel/open", "params": {} }
@@ -234,10 +239,10 @@ The extension's side panel shows the web UI of the home server in a frame. It as
 ```
 
 A ticket is good for one sign-in within a minute and is bound to the key it was issued for. The panel loads
-`<server>/?coddy_panel=<ticket>&coddy_panel_origin=<extension origin>` (`chrome-extension://<id>` or
-`moz-extension://<uuid>`); the web UI takes both out of the address
-and redeems the ticket at `POST /coddy/auth/browser` for a session cookie of its own, which ends when `browser.token`
-changes ([HTTP API](http-api.md#web-ui-sign-in-optional)).
+`<server>/?coddy_panel=<ticket>&coddy_panel_origin=<extension origin>` (`chrome-extension://<id>`,
+`moz-extension://<uuid>`, or `safari-web-extension://<uuid>`). The web UI removes both parameters from the address
+and redeems the ticket at `POST /coddy/auth/browser` for a session cookie of its own, which ends when
+`browser.token` changes ([HTTP API](http-api.md#web-ui-sign-in-optional)).
 
 The frame and the panel then talk by `postMessage`, each to the other's origin only, and each takes a message only from
 the other's window at that origin.

@@ -23,6 +23,8 @@ func TestDesktopOriginGuard(t *testing.T) {
 		{"other loopback origin", "127.0.0.1:49152", "http://127.0.0.1:49153", "same-site", "/v1/models", http.StatusForbidden},
 		{"foreign origin", "127.0.0.1:49152", "https://attacker.example", "cross-site", "/v1/models", http.StatusForbidden},
 		{"cross-site without origin", "127.0.0.1:49152", "", "cross-site", "/v1/models", http.StatusForbidden},
+		{"Safari extension", "127.0.0.1:49152", "safari-web-extension://0A1B2C3D-4E5F-4A6B-8C7D-9E0F1A2B3C4D", "cross-site", "/browser/v1/connect", http.StatusNoContent},
+		{"Safari outside browser routes", "127.0.0.1:49152", "safari-web-extension://0A1B2C3D-4E5F-4A6B-8C7D-9E0F1A2B3C4D", "cross-site", "/v1/models", http.StatusForbidden},
 		{"opaque API origin", "127.0.0.1:49152", "null", "cross-site", "/v1/models", http.StatusForbidden},
 		{"opaque canvas capability", "127.0.0.1:49152", "null", "cross-site", "/coddy/canvas/capability/index.html", http.StatusNoContent},
 	} {

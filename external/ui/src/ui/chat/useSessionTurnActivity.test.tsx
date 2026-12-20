@@ -58,3 +58,23 @@ test("a read that finds the session idle drops the turn's progress, even when it
   expect(seen.at(-1)).toBeNull();
   expect(onReconcile).not.toHaveBeenCalled();
 });
+
+test("hidden desktop frames pause automatic reconciliation and catch up when shown", async () => {
+  stubServer(() => ({ sessionId: "sess_a", turnActive: true }));
+  const fetchMock = vi.mocked(fetch);
+  const { rerender } = renderHook(
+    ({ visible }) =>
+      useSessionTurnActivity({
+        sessionId: "sess_a",
+        connected: true,
+        visible,
+        postPending: () => false,
+        onQueueRead: () => () => {},
+        onReconcile: () => {},
+      }),
+    { initialProps: { visible: false } },
+  );
+  expect(fetchMock).not.toHaveBeenCalled();
+  rerender({ visible: true });
+  await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+});

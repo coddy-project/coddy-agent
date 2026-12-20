@@ -128,6 +128,15 @@ jobs:
       - name: Drive the console's message queue through a real pty
         run: CODDY_BIN="$PWD/build/cli/coddy" .venv/bin/python examples/cli/cli_e2e_queue.py
 
+      - name: Check desktop input from the local console, remote console and a swarm tunnel
+        run: |
+          if ! command -v Xvfb || ! command -v xauth || ! command -v xev; then
+            sudo apt-get update
+            sudo apt-get install -y xvfb xauth x11-utils
+          fi
+          make build BUILD_DIR=build/computeruse TAGS="cli http swarm computeruse"
+          CODDY_BIN="$PWD/build/computeruse/coddy" .venv/bin/python examples/cli/cli_e2e_computer_use.py
+
       # A long conversation in the web UI (issue #338): the real binary with a
       # 3306-message session and a swarm relay in front of it, driven in
       # Chromium. It opens on the newest page, scrolls through the history
@@ -558,6 +567,9 @@ jobs:
       - name: Run platform tests
         run: go test ./internal/platform/... ./internal/bgtask/... ./internal/tools/shell/... ./internal/update/... ./internal/hooks/... ./internal/rules/...
 
+      - name: Test computer use without accessing the runner's desktop
+        run: CGO_ENABLED=0 go test -tags=computeruse ./external/computeruse/...
+
       # Exercise Kimi's credential store, sign-in, usage and proxy on macOS;
       # cross-compilation alone cannot verify the native file operations.
       - name: Run Kimi provider tests
@@ -639,7 +651,7 @@ jobs:
           cache: true
 
       - name: Build deb and rpm
-        run: make deb rpm PKG_TAGS="http scheduler memory cli gateway swarm metrics browser"
+        run: make deb rpm PKG_TAGS="http scheduler memory cli gateway swarm metrics browser desktop computeruse"
 
       # The unit is rendered by internal/serve and held to the source file by a
       # Go test; this checks that both package formats carry that file byte for

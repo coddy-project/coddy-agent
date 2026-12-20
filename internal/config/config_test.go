@@ -2057,6 +2057,163 @@ agent:
 	}
 }
 
+// TestProviderEnableYAMLDTOAndSchema pins providers[].enable: an omitted key
+// reads as on, an explicit false keeps the row, its credentials and its models
+// configured while they leave every chat model list, the Settings DTO keeps
+// the operator's choice without materialising the omitted key, and the UI
+// schema draws the switch on by default.
+func TestProviderEnableYAMLDTOAndSchema(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv(config.EnvCODDYHome, home)
+
+	content := `
+providers:
+  - name: nd
+    type: neuraldeep
+    api_key: "sk-test"
+  - name: nd-off
+    type: neuraldeep
+    api_key: "sk-test"
+    enable: false
+  - name: nd-on
+    type: neuraldeep
+    api_key: "sk-test"
+    enable: true
+
+models:
+  - model: "nd/qwen"
+    max_tokens: 1000
+  - model: "nd-off/qwen"
+    max_tokens: 1000
+  - model: "nd-on/qwen"
+    max_tokens: 1000
+
+agent:
+  model: "nd-off/qwen"
+`
+	path := filepath.Join(home, "config.yaml")
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+	cfg, err := config.LoadFromCLI(config.CLIPaths{Config: path})
+	if err != nil {
+		t.Fatalf("LoadFromCLI: %v", err)
+	}
+	for _, tc := range []struct {
+		name    string
+		wantOn  bool
+		wantSet bool
+	}{
+		{"nd", true, false},
+		{"nd-off", false, true},
+		{"nd-on", true, true},
+	} {
+		p := cfg.FindProvider(tc.name)
+		if p == nil {
+			t.Fatalf("provider %q missing from config", tc.name)
+		}
+		if got := p.EffectiveEnabled(); got != tc.wantOn {
+			t.Fatalf("%s: EffectiveEnabled() = %v, want %v", tc.name, got, tc.wantOn)
+		}
+		if (p.Enable != nil) != tc.wantSet {
+			t.Fatalf("%s: key set = %v, want %v", tc.name, p.Enable != nil, tc.wantSet)
+		}
+	}
+	var none *config.ProviderConfig
+	if !none.EffectiveEnabled() {
+		t.Fatal("a nil provider must read as on")
+	}
+	if !cfg.ProviderEnabled("no-such-row") {
+		t.Fatal("an unknown provider name must read as on")
+	}
+
+	// The row and its models stay configured; only the chat lists leave them.
+	if cfg.FindModelEntry("nd-off/qwen") == nil {
+		t.Fatal("a disabled row must keep its models[] entry configured")
+	}
+	if cfg.FindChatModel("nd-off/qwen") != nil {
+		t.Fatal("FindChatModel must not offer a model of a disabled row")
+	}
+	if got := cfg.DisabledProviderOf("nd-off/qwen"); got != "nd-off" {
+		t.Fatalf("DisabledProviderOf(nd-off/qwen) = %q, want nd-off", got)
+	}
+	if got := cfg.DisabledProviderOf("nd/qwen"); got != "" {
+		t.Fatalf("DisabledProviderOf(nd/qwen) = %q, want empty", got)
+	}
+	var listed []string
+	for _, m := range cfg.ChatModels() {
+		listed = append(listed, m.Model)
+	}
+	if strings.Join(listed, ",") != "nd/qwen,nd-on/qwen" {
+		t.Fatalf("ChatModels() = %v, want the enabled rows only", listed)
+	}
+
+	// Opening and saving Settings must not turn an omitted key into an
+	// explicit value, and must keep an explicit false.
+	dto := config.ConfigToJSONDTO(cfg)
+	raw, err := json.Marshal(dto)
+	if err != nil {
+		t.Fatalf("marshal DTO: %v", err)
+	}
+	providersRaw, err := json.Marshal(dto.Providers)
+	if err != nil {
+		t.Fatalf("marshal provider DTO: %v", err)
+	}
+	if got := strings.Count(string(providersRaw), `"enable"`); got != 2 {
+		t.Fatalf("the DTO carries the key %d times, want 2 (the two explicit rows): %s", got, providersRaw)
+	}
+	if dto.Providers[1].Enable == cfg.Providers[1].Enable {
+		t.Fatal("the DTO must own a copy of the pointer field, not alias the live config")
+	}
+	back, err := config.ParseAndValidateConfigJSON(raw, cfg.Paths)
+	if err != nil {
+		t.Fatalf("ParseAndValidateConfigJSON: %v", err)
+	}
+	if p := back.FindProvider("nd"); p == nil || p.Enable != nil {
+		t.Fatalf("round trip materialised the omitted key: %+v", p)
+	}
+	if p := back.FindProvider("nd-off"); p == nil || p.Enable == nil || *p.Enable || p.EffectiveEnabled() {
+		t.Fatalf("round trip lost enable: false: %+v", p)
+	}
+	if p := back.FindProvider("nd-on"); p == nil || p.Enable == nil || !*p.Enable {
+		t.Fatalf("round trip lost an explicit enable: true: %+v", p)
+	}
+	if p := back.FindProvider("nd-off"); p == nil || p.APIKey != "sk-test" {
+		t.Fatalf("round trip dropped the disabled row's credentials: %+v", p)
+	}
+
+	// The Settings form seeds new rows from the schema default and renders
+	// an unset switch from it, so the schema has to say the default is on.
+	schema := config.UISchemaMap()
+	providers, ok := schema["properties"].(map[string]interface{})["providers"].(map[string]interface{})
+	if !ok {
+		t.Fatal("providers section missing from the UI schema")
+	}
+	items := providers["items"].(map[string]interface{})
+	props := items["properties"].(map[string]interface{})
+	field, ok := props["enable"].(map[string]interface{})
+	if !ok {
+		t.Fatal("providers[].enable missing from the UI schema")
+	}
+	if field["type"] != "boolean" {
+		t.Fatalf("providers[].enable type = %v, want boolean", field["type"])
+	}
+	if def, ok := field["default"].(bool); !ok || !def {
+		t.Fatalf("providers[].enable default = %v, want true", field["default"])
+	}
+	order, _ := items["x-coddy-property-order"].([]interface{})
+	found := false
+	for _, name := range order {
+		if s, _ := name.(string); s == "enable" {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("enable missing from the providers field order: %v", order)
+	}
+}
+
 // TestInstructionsDefaultMatchesTheSchema is the guard against the drift this
 // test was written for: the loader, the UI defaults and the embedded schema all
 // have to name the same default, or a config.yaml validates against a default

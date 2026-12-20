@@ -72,6 +72,13 @@ type ProviderConfig struct {
 	// nothing is shown. Only rows whose type has a usage source are affected,
 	// plus an acp row whose command is pi-acp.
 	UsageLimitsPanel *bool `yaml:"usage_limits_panel,omitempty"`
+	// Enable switches the row off without deleting it: the row, its
+	// credentials and its models[] entries stay in the configuration, and
+	// Coddy stops offering the row's models in every model picker (GET
+	// /v1/models, the console, the gateways, ACP). A nil pointer (key
+	// omitted) means on. Only the pickers are affected: a request naming a
+	// model of a disabled row is refused with a message naming the key.
+	Enable *bool `yaml:"enable,omitempty"`
 	// ACP is the agent an acp row runs: a local program speaking the Agent
 	// Client Protocol on stdio, served as a model (internal/llm/acp*.go).
 	// Read only on a row of type acp.
@@ -223,6 +230,15 @@ func (p *ProviderConfig) EffectiveUsageLimitsPanel() bool {
 		return true
 	}
 	return *p.UsageLimitsPanel
+}
+
+// EffectiveEnabled reports whether the row is offered in model pickers. Only
+// an explicit enable: false turns it off; the row itself stays configured.
+func (p *ProviderConfig) EffectiveEnabled() bool {
+	if p == nil || p.Enable == nil {
+		return true
+	}
+	return *p.Enable
 }
 
 // ProviderAPIKeyEnvVarName returns the conventional environment variable name for this provider's

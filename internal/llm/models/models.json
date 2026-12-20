@@ -178,6 +178,7 @@
 "nemotron-3-super-free":[204800,10240,0,1],
 "nemotron-3-ultra-free":[1000000,50000,0,1],
 "nemotron-3.5-lightning-free":[262144,13107,0,1],
+"nemotron-3.5-super-vl":[262144,13107,1,1],
 "nemotron-3.5-super-vl-free":[1048576,52428,1,1],
 "north-mini-code-free":[256000,12800,0,1],
 "pulse-alpha-free":[1048576,52428,1,1],

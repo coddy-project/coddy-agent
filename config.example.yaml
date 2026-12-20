@@ -66,6 +66,12 @@ providers:
     # Optional bound on each LLM HTTP request, including the streamed body read.
     # 0 (default) sets no client timeout; raise it only if you want a hard cap.
     # timeout_ms: 300000
+    # Optional pause switch. false keeps this row, its credentials and its
+    # models[] entries in the file but hides the provider's models from every
+    # model picker (the web UI composer, the console, the Telegram and
+    # Pachca gateways, ACP) and refuses a turn naming one of them; true (or the
+    # key left out) offers them again.
+    # enable: false
 
   # Local Ollama or llama.cpp server (OpenAI-compatible)
   # - name: local
@@ -536,7 +542,7 @@ tools:
   # restart is reported as orphaned. 0 = use the built-in default.
   # background:
   #   enable: true
-  #   max_concurrent: 5             # concurrent background tasks per session
+  #   max_concurrent: 20            # concurrent background tasks per session
   #   default_timeout_seconds: 900  # hard limit without a timeout or an estimate
   #   max_timeout_seconds: 3600     # ceiling for any requested or estimated timeout
   #   output_buffer_bytes: 262144   # in-memory output window; full log goes to disk
@@ -642,9 +648,9 @@ tools:
 #   dirs:
 #     - "${CWD}/.claude/agents"      # project scope, Claude Code compatible
 #   project_trust: ask              # ask | allow | deny
-#   max_concurrent: 4               # subagent runs in flight across the whole process
-#   max_depth: 1                    # 1 = children cannot spawn further (a definition's
-                                   #   `spawns` allowlist excepted); 0 = nobody spawns
+#   max_concurrent: 10              # subagent runs in flight across the whole process
+#   max_depth: 3                    # maximum nesting depth; 0 = nobody spawns
+                                   #   (a definition's `spawns` allowlist may permit one extra level)
 #   default_timeout_seconds: 1800   # hard limit when the definition and the call give none
 #   max_turns: 0                    # 0 follows agent.max_turns
 
@@ -928,6 +934,28 @@ logger:
 #       dial:
 #         proxy: "socks5://127.0.0.1:1080"
 #         ca_file: "/etc/coddy/internal-ca.pem"
+
+# ----------------------------------------------------------------------------
+# computer_use - model-driven desktop control. Needs the computeruse build tag
+# and a supported platform. Enable only if you consent to sending screenshots
+# to the model provider and allowing the model to control desktop input.
+# ----------------------------------------------------------------------------
+# computer_use:
+#   enable: false                    # off by default
+#   backend: auto                    # auto, xorg, wayland, native (Windows and macOS)
+#   screenshot:
+#     resolution: "source"           # native-size PNG, or custom WIDTHxHEIGHT for scaled JPEG
+#     jpeg_quality: 88               # 1-100; only for an explicit resolution
+#     settle_timeout_ms: 450         # 0-5000; 0 skips the wait before a screenshot
+#   input:
+#     allow_mouse: true
+#     allow_keyboard: true
+#   safety:
+#     action_timeout_seconds: 60     # 1-300
+#   scripts:
+#     allow_scripts: true
+#     max_actions: 10                # 1-10
+#     default_actions: 1             # 1 to max_actions
 
 # ----------------------------------------------------------------------------
 # browser - Coddy for Browser, the extension that lets chats work in your
