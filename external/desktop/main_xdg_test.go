@@ -87,7 +87,10 @@ func TestDesktopTestsPreserveUserLauncher(t *testing.T) {
 				t.Fatal(err)
 			}
 			cmd := exec.CommandContext(t.Context(), os.Args[0], run, "--", probe)
-			cmd.Env = append(append(os.Environ(), "HOME="+home), env...)
+			// Godog runs "go env" before TestMain. Its telemetry process can
+			// outlive the probe and race cleanup of the disposable HOME.
+			// The probe needs no external commands.
+			cmd.Env = append(append(os.Environ(), "HOME="+home, "PATH="), env...)
 			platform.AdaptCommand(cmd)
 			if out, err := cmd.CombinedOutput(); err != nil || !strings.Contains(string(out), probe) {
 				t.Errorf("desktop probe: %v\n%s", err, out)
