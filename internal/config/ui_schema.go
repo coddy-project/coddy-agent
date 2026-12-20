@@ -958,6 +958,10 @@ func UISchemaMap() map[string]interface{} {
 					"items":       map[string]interface{}{"type": "string"},
 				},
 			}, []string{"enable", "token", "serve_remote", "remotes"}, nil),
+		"computer_use": objectSchema("Computer use", "Model-driven desktop control. It takes effect only in a binary built with the computeruse tag on a supported platform.",
+			map[string]interface{}{
+				"enable": boolPropDefault("Enable computer use", "Send desktop screenshots to the model provider and let the model control keyboard and mouse input on this host. Enable only when you consent to both.", false),
+			}, []string{"enable"}, nil),
 		"metrics": objectSchema("Metrics", "Prometheus exporter on a port of its own. It takes effect only in a binary built with the metrics tag.",
 			map[string]interface{}{
 				"enable": boolProp("Enabled", "Serve /metrics from this process."),
@@ -1097,7 +1101,7 @@ func UISchemaMap() map[string]interface{} {
 		"agent", "supervisor", "compaction", "memory", "decisions",
 		"tools", "skills", "subagents", "hooks",
 		"extensions", "scheduler", "gateways",
-		"logger", "metrics", "browser", "httpserver", "sessions", "dashboard", "prompts", "instructions",
+		"logger", "metrics", "browser", "computer_use", "httpserver", "sessions", "dashboard", "prompts", "instructions",
 	}
 
 	doc := map[string]interface{}{

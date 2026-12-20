@@ -260,6 +260,23 @@
         "result_eviction"
       ]
     },
+    "computer_use": {
+      "additionalProperties": false,
+      "description": "Model-driven desktop control. It takes effect only in a binary built with the computeruse tag on a supported platform.",
+      "properties": {
+        "enable": {
+          "default": false,
+          "description": "Send desktop screenshots to the model provider and let the model control keyboard and mouse input on this host. Enable only when you consent to both.",
+          "title": "Enable computer use",
+          "type": "boolean"
+        }
+      },
+      "title": "Computer use",
+      "type": "object",
+      "x-coddy-property-order": [
+        "enable"
+      ]
+    },
     "dashboard": {
       "additionalProperties": false,
       "description": "The session dashboard of the web UI: sessions grouped by what they are doing now.",
@@ -2399,6 +2416,7 @@
     "logger",
     "metrics",
     "browser",
+    "computer_use",
     "httpserver",
     "sessions",
     "dashboard",

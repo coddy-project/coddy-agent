@@ -2,7 +2,7 @@
 
 # ---- Build options (extend when you add optional Go build tags) ----
 #   TAGS   optional extra `go build -tags` values (space-separated).
-#     Recommended full binary: make build TAGS="http ui scheduler memory cli gateway swarm metrics browser desktop"
+#     Recommended full binary: make build TAGS="http ui scheduler memory cli gateway swarm metrics browser desktop computeruse"
 #     http     OpenAI-compatible gateway and web UI (coddy serve)
 #     ui       embedded SPA for GET / (combine with http); runs npm ui-build first
 #     scheduler       cron scheduler daemon and tools (see external/scheduler/)
@@ -14,13 +14,14 @@
 #     swarm    stateless relay that aggregates nodes (coddy serve; see external/swarm/)
 #     metrics  Prometheus exporter, off by default (coddy serve; see external/metrics/)
 #     desktop  `coddy desktop`, the web UI in a window of this machine (needs http and ui)
+#     computeruse  native computer-use tools (disabled by default)
 #   Examples: make build TAGS=http
 #             make build TAGS="http ui"
 #             make build TAGS="http scheduler"
 #             make build TAGS="http ui scheduler memory"
 #             make build TAGS="gateway.telegram"
 #             make build TAGS="gateway metrics"
-#             make build TAGS="http ui scheduler memory cli gateway swarm metrics browser desktop"
+#             make build TAGS="http ui scheduler memory cli gateway swarm metrics browser desktop computeruse"
 #   Omit memory (or other tags) for a slimmer binary; runtime memory.enable only applies when built with memory.
 #   VERSION / REVISION / LDFLAGS   embedded version string and commit (see print-version, print-revision).
 
@@ -55,7 +56,7 @@ comma := ,
 # everywhere: the release binaries, the packages, the Homebrew formula and the
 # container image (Dockerfile BUILD_TAGS) all build from it, so a `coddy` is
 # the same program wherever it came from.
-FULL_TAGS := http ui scheduler memory cli gateway swarm metrics browser desktop
+FULL_TAGS := http ui scheduler memory cli gateway swarm metrics browser desktop computeruse
 
 # Plain `make` must run `build`. Without this, the first rule would be `print-version`.
 .DEFAULT_GOAL := build
@@ -363,6 +364,7 @@ TEST_TAG_SETS := \
 	browser \
 	http,browser \
 	desktop \
+	computeruse \
 	http,desktop \
 	http,ui,desktop \
 	$(FULL_TAGS_CSV)
@@ -489,9 +491,10 @@ check-windows:
 	GOOS=windows go vet -tags=http,scheduler,memory,cli,gateway ./...
 	GOOS=windows go vet -tags=metrics ./...
 	GOOS=windows go vet -tags=browser ./...
+	GOOS=windows go vet -tags=computeruse ./...
 	GOOS=windows go vet -tags=desktop ./...
 	GOOS=windows go vet -tags=http,desktop ./...
-	GOOS=windows go vet -tags=http,scheduler,memory,cli,gateway,swarm,metrics,browser,desktop ./...
+	GOOS=windows go vet -tags=http,scheduler,memory,cli,gateway,swarm,metrics,browser,desktop,computeruse ./...
 
 # Type-check the FreeBSD build without a FreeBSD machine, test files included.
 #

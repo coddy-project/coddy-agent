@@ -10,7 +10,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/EvilFreelancer/coddy-agent/internal/computeruse"
 	"github.com/EvilFreelancer/coddy-agent/internal/config"
 	"github.com/EvilFreelancer/coddy-agent/internal/evalscript"
 	"github.com/EvilFreelancer/coddy-agent/internal/llm"
@@ -53,7 +52,7 @@ func (a *Agent) desktopLimit(tc llm.ToolCall) int {
 	if args.MaxActions == nil {
 		return 1
 	}
-	if *args.MaxActions < 1 || *args.MaxActions > computeruse.MaxActions {
+	if *args.MaxActions < 1 || *args.MaxActions > tools.MaxDesktopActions {
 		return 0
 	}
 	return *args.MaxActions
@@ -74,7 +73,7 @@ func (a *Agent) desktopEvalUnavailable(mode string, tc llm.ToolCall) bool {
 // A namesake extension must not inherit the built-in's approval or image sink.
 func (a *Agent) hasDesktopTool() bool {
 	t, ok := a.registry.Get(tools.ToolComputerUse)
-	return ok && t.Source == ""
+	return tools.ComputerUseBuilt && ok && t.Source == ""
 }
 
 func (a *Agent) evalRunnerWithDesktop(mode string, env *tools.Env, limit int) func(context.Context, string, int) (string, error) {
@@ -95,7 +94,7 @@ func (a *Agent) evalRunnerWithDesktop(mode string, env *tools.Env, limit int) fu
 			if !d.offered[tools.ToolComputerUse] || a.subagent != nil {
 				return "", errors.New("computer_use is unavailable this turn")
 			}
-			leased, release, err := computeruse.Acquire(ctx)
+			leased, release, err := tools.AcquireDesktop(ctx)
 			if err != nil {
 				return "", err
 			}

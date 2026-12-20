@@ -1917,6 +1917,19 @@
         }
       }
     },
+    "computer_use": {
+      "type": "object",
+      "title": "Computer use",
+      "description": "Model-driven desktop control. It takes effect only in a binary built with the computeruse tag on a supported platform.",
+      "additionalProperties": false,
+      "properties": {
+        "enable": {
+          "type": "boolean",
+          "default": false,
+          "description": "Send desktop screenshots to the model provider and let the model control keyboard and mouse input on this host. Enable only when you consent to both."
+        }
+      }
+    },
     "metrics": {
       "type": "object",
       "title": "Metrics",

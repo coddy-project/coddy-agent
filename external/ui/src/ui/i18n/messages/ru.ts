@@ -760,6 +760,13 @@ export const messagesRu: Record<string, string> = {
   "settings.section.browser.label": "Браузер",
   "settings.section.browser.desc":
     "Coddy for Browser, ключ и кто им пользуется",
+  "settings.section.computer_use.label": "Управление компьютером",
+  "settings.section.computer_use.desc":
+    "Управление рабочим столом с помощью модели",
+  "settings.schema.computer_use.enable.label":
+    "Включить управление компьютером",
+  "settings.schema.computer_use.enable.desc":
+    "Отправлять скриншоты рабочего стола провайдеру модели и разрешить модели управлять клавиатурой и мышью на этом хосте. Включайте, только если согласны на оба действия.",
   "browserSetup.step.install": "Установите расширение",
   "browserSetup.step.key": "Возьмите адрес и ключ",
   "browserSetup.step.paste": "Откройте настройки расширения и вставьте их туда",

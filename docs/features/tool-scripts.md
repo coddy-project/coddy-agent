@@ -20,13 +20,25 @@ Call a tool with `await tools.call(name, args)`. Pass the argument object itself
 
 ## Computer use
 
-The optional `computer_use` tool controls the desktop of the machine running Coddy. Use a dedicated interactive session. A screenshot can include other windows and notifications. It goes to the model provider and can remain in the session history. Check which window has focus before sending keys, especially after answering a permission prompt.
+The optional `computer_use` tool controls the desktop of the machine running Coddy. Use a separate graphical login session on the host. A screenshot can include other windows and notifications. It goes to the model provider and can remain in the session history. Check which window has focus before sending keys, especially after answering a permission prompt.
 
-Use Agent mode and a model with `multimodal: true`. Include both tools in a restricted toolset. Subagents cannot inherit desktop control. Enable one driver before starting Coddy:
+Desktop control is off by default. To enable it, add this top-level section to `config.yaml`:
 
-- On Windows, set `$env:CODDY_COMPUTER_USE = 'native'` in PowerShell. This driver uses Win32 directly. Hold Escape to stop the next input. If you move the pointer between actions, Coddy stops the batch.
-- For the portable driver, leave `CODDY_COMPUTER_USE` unset. Install PyAutoGUI and Pillow in a trusted Python 3 environment outside the workspace (`python -m pip install pyautogui pillow`). Set `CODDY_COMPUTER_USE_PYTHON` to its absolute interpreter path. Use the primary display on Windows or macOS, or an X11 session on Linux. On macOS grant screen recording and accessibility access. Move the pointer to a corner to trigger PyAutoGUI's fail-safe on the next input.
-- Set `CODDY_COMPUTER_USE=off` and restart to disable either driver.
+```yaml
+computer_use:
+  enable: true
+```
+
+![Computer use settings and screen access notice](../assets/tool-scripts/computer-use-settings-dark-1280.png)
+
+*Open Computer use in Settings. Builds without the `computeruse` tag hide this section.*
+
+The full build includes the `computeruse` build tag. For a web UI build with desktop control, use `make build TAGS="http ui computeruse"`. Use Agent mode and a model with `multimodal: true`. Include both tools in a restricted toolset. Subagents cannot inherit desktop control.
+
+- Windows uses Win32 on the primary display. Hold Escape to stop the next input. Moving the pointer between actions stops the batch;
+- macOS uses CoreGraphics on the primary display. Grant Screen Recording and Accessibility permissions;
+- Linux Xorg requires a local display with XTEST. Text input accepts printable ASCII and depends on the active layout;
+- Linux Wayland requires RemoteDesktop, ScreenCast and Screenshot portals and one unscaled monitor at origin `(0,0)`. Coddy requests keyboard, pointer and monitor consent for each script before input. The screenshot portal may ask separately for each capture and may leave a screenshot file. Coddy does not fall back to XWayland. The cursor position is unknown (`-1`); after input Coddy takes one snapshot instead of repeated polling.
 
 Start with a screenshot through `run_evals_tool`.
 
@@ -46,11 +58,11 @@ Set `max_actions` to the number of desktop calls needed (1-10, default 1). Await
 | --- | --- |
 | `move(x,y)`, `click(x,y)`, `doubleClick(x,y)`, `rightClick(x,y)` | Use the last frame's coordinates. After `move`, a click on the same object can reuse the point. |
 | `drag(x,y,toX,toY)`, `scroll(x,y,steps)` | Drag with the left button or scroll 1 to 20 steps. Negative values scroll down. |
-| `type(text)`, `press("ctrl+a")` | Type up to 256 characters or press a shortcut. Windows native supports Unicode. Python accepts printable ASCII and depends on the active layout. |
-| `waitForChange(ms)` | Watch for a new change for 1-5000 ms, default 1500. Input already waits up to 450 ms for a repaint. Check `changed` and the picture. |
+| `type(text)`, `press("ctrl+a")` | Type up to 256 characters or press a shortcut. Windows supports Unicode. Linux accepts printable ASCII. |
+| `waitForChange(ms)` | Compare for a new change over 1-5000 ms, default 1500. Except on Wayland, input already waits up to 450 ms for a repaint. Check `changed` and the picture. |
 | `zoom(x,y,width,height)`, `region(x,y,width,height)` | Zoom captures a crop specified in full-frame pixels. Repeat the same rectangle with `computer.region(...).click(x,y)` to use pixels from that crop. |
 
-With the native driver, call `return await computer.windows()` to list visible windows. Select an ID from that list or a unique exact title with `const app = computer.window(id)`. Call `await app.focus()` to request focus, then use `app.screenshot()`, `app.click(x,y)` or `app.type(text)`. A window must be in the foreground. Window coordinates include its frame. `app.controls()` lists up to 200 visible Win32 child controls. Use `app.click({ref})` with a current entry. Custom-drawn controls may appear only in the picture. Window targeting checks focus and pointer location but cannot isolate the desktop or prevent a shortcut from switching apps.
+On Windows, call `return await computer.windows()` to list visible windows. Select an ID from that list or a unique exact title with `const app = computer.window(id)`. Call `await app.focus()` to request focus, then use `app.screenshot()`, `app.click(x,y)` or `app.type(text)`. A window must be in the foreground. Window coordinates include its frame. `app.controls()` lists up to 200 visible Win32 child controls. Use `app.click({ref})` with a current entry. Custom-drawn controls may appear only in the picture. Window targeting checks focus and pointer location but cannot isolate the desktop or prevent a shortcut from switching apps.
 
 The same operations are available through `tools.call("computer_use", args)`. The wrapper parses the JSON string for you. For direct calls, use `action` with `screenshot`, `move`, `click`, `double_click`, `right_click`, `drag`, `scroll`, `type`, `key`, `wait` or, on native Windows, `windows`, `focus` and `controls`.
 

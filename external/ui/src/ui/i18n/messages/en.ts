@@ -735,6 +735,11 @@ export const messagesEn: Record<string, string> = {
   "settings.section.metrics.label": "Metrics",
   "settings.section.browser.label": "Browser",
   "settings.section.browser.desc": "Coddy for Browser, its key and who uses it",
+  "settings.section.computer_use.label": "Computer use",
+  "settings.section.computer_use.desc": "Model-driven desktop control",
+  "settings.schema.computer_use.enable.label": "Enable computer use",
+  "settings.schema.computer_use.enable.desc":
+    "Send desktop screenshots to the model provider and let the model control keyboard and mouse input on this host. Enable only when you consent to both.",
   "browserSetup.step.install": "Install the extension",
   "browserSetup.step.key": "Take the address and the key",
   "browserSetup.step.paste":

@@ -4,7 +4,6 @@ package evalscript
 import (
 	"bytes"
 	"context"
-	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -37,9 +36,6 @@ type Limits struct {
 	Timeout     time.Duration
 	ComputerUse bool
 }
-
-//go:embed computer.js
-var computerAPI string
 
 // Request identifies the operation independently of the server's tool names.
 type Request struct {

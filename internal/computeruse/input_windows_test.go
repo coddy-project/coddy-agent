@@ -1,3 +1,5 @@
+//go:build computeruse
+
 package computeruse
 
 import (
@@ -10,7 +12,7 @@ import (
 )
 
 func TestWindowsHiddenControl(t *testing.T) {
-	_, release, err := openNative()
+	_, release, err := openNative(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -40,7 +42,7 @@ func TestWindowsHiddenControl(t *testing.T) {
 // Exercise the real Windows capture path on an off-screen bitmap. This
 // test never samples the operator's screen or sends any input.
 func TestWindowsMemoryCapture(t *testing.T) {
-	_, release, err := openNative()
+	_, release, err := openNative(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}

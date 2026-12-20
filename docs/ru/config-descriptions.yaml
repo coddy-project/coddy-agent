@@ -2,6 +2,12 @@
 # rows of the configuration reference (docs/ru/reference/config.md). `en` is
 # the English description the entry translates; make docs-check reports an
 # entry whose English text has changed since, and a key without an entry.
+computer_use:
+  en: "Model-driven desktop control. It takes effect only in a binary built with the computeruse tag on a supported platform."
+  ru: "Управление рабочим столом с помощью модели. Работает только в сборке с тегом computeruse на поддерживаемой платформе."
+computer_use.enable:
+  en: "Send desktop screenshots to the model provider and let the model control keyboard and mouse input on this host. Enable only when you consent to both."
+  ru: "Отправлять скриншоты рабочего стола провайдеру модели и разрешить модели управлять клавиатурой и мышью на этом хосте. Включайте, только если согласны на оба действия."
 browser:
   en: "Coddy for Browser: the extension connects to the HTTP server, lets chats work in the user's browser through the browser tool and shows the web UI in its side panel; chats of other Coddy processes and of the swarm reach the browser through this server. Needs a binary built with the browser tag; off by default. See https://coddy.dev/docs/features/browser."
   ru: "Coddy for Browser - расширение подключается к HTTP-серверу, даёт чатам работать в браузере пользователя через инструмент browser и показывает веб-интерфейс в своей боковой панели. Чаты других процессов Coddy и узлов роя доходят до браузера через этот сервер. Нужен бинарник, собранный с тегом browser. По умолчанию выключено. См. https://coddy.dev/docs/features/browser."

@@ -480,6 +480,14 @@ Coddy for Browser: the extension connects to the HTTP server, lets chats work in
 | `browser.serve_remote` | boolean | false | Let other Coddy processes drive the browsers connected here: a console or an editor on this machine, a node of the swarm. They call /coddy/browser/v1 with this server's API credential, and the extension asks the person before the first action of each such chat. Needs browser.token. |
 | `browser.remotes` | list of strings | [] | Coddy servers whose browsers the chats of this process may use, besides its own: a name of httpserver.remotes, or a server address such as a node mount of a swarm relay (https://relay:8443/swarm/nodes/home), whose token is found like --remote's. That server needs browser.serve_remote. |
 
+### `computer_use`
+
+Model-driven desktop control. It takes effect only in a binary built with the computeruse tag on a supported platform.
+
+| Key | Type | Default | Description |
+|-----|------|---------|-------------|
+| `computer_use.enable` | boolean | false | Send desktop screenshots to the model provider and let the model control keyboard and mouse input on this host. Enable only when you consent to both. |
+
 ### `dashboard`
 
 The session dashboard of the web UI: sessions grouped by what they are doing now.

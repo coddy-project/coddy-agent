@@ -1,3 +1,5 @@
+//go:build computeruse
+
 // Package computeruse maps model-visible frames to desktop coordinates.
 package computeruse
 
@@ -18,8 +20,6 @@ import (
 	"golang.org/x/image/draw"
 )
 
-const MaxActions = 10
-
 // One lease spans the script, so another Coddy session cannot move the
 // pointer between a click and the text intended for the clicked control.
 var busy = make(chan struct{}, 1)
@@ -29,7 +29,9 @@ type leaseKey struct{}
 // Desktop calls are serialized by evalDispatch. Keep the last observed
 // pointer only for this batch, never across permission dialogs.
 type lease struct {
-	pointer *image.Point
+	pointer  *image.Point
+	platform driver
+	cleanup  func()
 }
 
 func Acquire(ctx context.Context) (context.Context, func(), error) {
@@ -38,7 +40,13 @@ func Acquire(ctx context.Context) (context.Context, func(), error) {
 	}
 	select {
 	case busy <- struct{}{}:
-		return context.WithValue(ctx, leaseKey{}, &lease{}), func() { <-busy }, nil
+		l := &lease{}
+		return context.WithValue(ctx, leaseKey{}, l), func() {
+			defer func() { <-busy }()
+			if l.platform != nil {
+				l.cleanup()
+			}
+		}, nil
 	default:
 		return ctx, nil, errors.New("another script controls the desktop")
 	}
@@ -154,12 +162,16 @@ func validate(a action, bounds image.Rectangle) (from, to image.Point, err error
 
 // RunNative returns metadata separately so JavaScript never sees pixel data.
 func RunNative(ctx context.Context, args string) (string, []byte, error) {
-	d, closeDriver, err := openNative()
+	a, err := parseAction(ctx, args)
+	if err != nil {
+		return "", nil, err
+	}
+	d, closeDriver, err := openNative(ctx)
 	if err != nil {
 		return "", nil, err
 	}
 	defer closeDriver()
-	return run(ctx, d, args)
+	return perform(ctx, d, a)
 }
 
 // Do not let a malformed scope silently turn into global input. JSON null
@@ -203,20 +215,35 @@ func checkFields(args string, a action) error {
 	return nil
 }
 
-func run(ctx context.Context, d driver, args string) (string, []byte, error) {
+func parseAction(ctx context.Context, args string) (action, error) {
 	var a action
 	dec := json.NewDecoder(strings.NewReader(args))
 	dec.DisallowUnknownFields()
 	if !json.Valid([]byte(args)) || dec.Decode(&a) != nil {
-		return "", nil, errors.New("invalid computer_use arguments")
+		return action{}, errors.New("invalid computer_use arguments")
 	}
 	if err := checkFields(args, a); err != nil {
-		return "", nil, err
+		return action{}, err
 	}
 	if err := ctx.Err(); err != nil {
-		return "", nil, err
+		return action{}, err
 	}
+	if a.Name != "windows" && a.Name != "focus" && a.Name != "controls" {
+		// No portal or OS consent prompt for an invalid action. Check the actual
+		// coordinates again once the selected display and crop are known.
+		if _, _, err := validate(a, image.Rect(0, 0, 1600, 1600)); err != nil {
+			return action{}, err
+		}
+	}
+	return a, nil
+}
+
+func perform(ctx context.Context, d driver, a action) (string, []byte, error) {
 	session, _ := ctx.Value(leaseKey{}).(*lease)
+	_, untracked := d.(interface{ untrackedPointer() })
+	if untracked {
+		session = nil
+	}
 	before, err := d.cursor()
 	if err != nil {
 		return "", nil, err
@@ -295,7 +322,11 @@ func run(ctx context.Context, d driver, args string) (string, []byte, error) {
 	if err := jpeg.Encode(&buf, img, &jpeg.Options{Quality: 88}); err != nil {
 		return "", nil, err
 	}
-	pos = framePoint(bounds, s, pos)
+	if untracked {
+		pos = image.Pt(-1, -1)
+	} else {
+		pos = framePoint(bounds, s, pos)
+	}
 	return metadata(frame{a.Name, s.X, s.Y, pos.X, pos.Y, changed}, buf.Bytes(), ctx.Err())
 }
 
@@ -310,13 +341,20 @@ func metadata(v any, data []byte, err error) (string, []byte, error) {
 // A change followed by a quiet sample usually means repainting has finished.
 // A static view or continuous animation still returns within the deadline.
 func waitForFrame(ctx context.Context, d driver, t target, bounds image.Rectangle, prev *image.RGBA, delay time.Duration) (*image.RGBA, bool, error) {
+	// Portals can ask for consent on each capture. Compare one final sample
+	// with the pre-input frame instead of repeatedly opening the dialog.
+	_, once := d.(interface{ singleCapture() })
 	deadline := time.Now().Add(delay)
+	interval := 80 * time.Millisecond
+	if once {
+		interval = delay
+	}
 	changed := false
 	for {
 		select {
 		case <-ctx.Done():
 			return nil, false, ctx.Err()
-		case <-time.After(min(80*time.Millisecond, time.Until(deadline))):
+		case <-time.After(min(interval, time.Until(deadline))):
 		}
 		next, err := d.capture(t, bounds)
 		if err != nil {
@@ -326,7 +364,7 @@ func waitForFrame(ctx context.Context, d driver, t target, bounds image.Rectangl
 		if !same {
 			changed = true
 		}
-		if changed && same || !time.Now().Before(deadline) {
+		if once || changed && same || !time.Now().Before(deadline) {
 			return next, changed, nil
 		}
 		prev = next

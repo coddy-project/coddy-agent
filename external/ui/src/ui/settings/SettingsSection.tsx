@@ -1521,6 +1521,15 @@ export function objectSectionGroups(
       },
     ];
   }
+  if (key === "computer_use") {
+    return [
+      {
+        id: "computer-use",
+        legend: translate("settings.section.computer_use.label"),
+        paths: ["enable"],
+      },
+    ];
+  }
   if (key === "compaction") {
     // The section's own switch turns compaction off altogether; the automatic
     // one only the trigger, so it stands in a group with the threshold it

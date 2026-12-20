@@ -1,3 +1,5 @@
+//go:build computeruse
+
 package computeruse
 
 import (

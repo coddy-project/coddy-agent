@@ -41,7 +41,7 @@ coddy desktop
 Из чекаута `make desktop` - это `make build` с релизным набором тегов.
 
 ```bash
-make desktop        # build/coddy with tags: http ui scheduler memory cli gateway swarm metrics browser desktop
+make desktop        # build/coddy with tags: http ui scheduler memory cli gateway swarm metrics browser desktop computeruse
 ./build/coddy desktop
 ```
 

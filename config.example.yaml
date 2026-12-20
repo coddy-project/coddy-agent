@@ -936,6 +936,9 @@ logger:
 # others refuse enable.
 # Guide: docs/features/browser.md
 # ----------------------------------------------------------------------------
+# computer_use:
+#   enable: false                    # off by default; requires the computeruse build tag and a supported platform
+#                                    # enabling consents to screenshots going to the model provider and host input control
 # browser:
 #   enable: false                    # off by default
 #   token: "${CODDY_BROWSER_KEY}"    # the key entered in the extension, 32+ characters

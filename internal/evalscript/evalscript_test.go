@@ -11,6 +11,9 @@ import (
 )
 
 func TestComputerAPI(t *testing.T) {
+	if computerAPI == "" {
+		t.Skip("built without computeruse")
+	}
 	const script = `
 const app = computer.window("Notes");
 await app.move(12, 14);

@@ -5,12 +5,15 @@ import (
 	"errors"
 	"strings"
 
-	"github.com/EvilFreelancer/coddy-agent/internal/computeruse"
 	"github.com/EvilFreelancer/coddy-agent/internal/llm"
 	"github.com/EvilFreelancer/coddy-agent/internal/tooling"
 )
 
-const ToolRunEvals = "run_evals_tool"
+const (
+	ToolRunEvals      = "run_evals_tool"
+	ToolComputerUse   = "computer_use"
+	MaxDesktopActions = 10
+)
 
 func runEvalsTool(desktop bool) *Tool {
 	properties := map[string]any{
@@ -19,7 +22,7 @@ func runEvalsTool(desktop bool) *Tool {
 	}
 	if desktop {
 		properties["computer_use"] = map[string]any{"type": "boolean", "description": "Request access to computer.*. Use return await computer.screenshot() first. Await actions sequentially. Only the last frame attaches."}
-		properties["max_actions"] = map[string]any{"type": "integer", "minimum": 1, "maximum": computeruse.MaxActions, "description": "Desktop actions allowed with computer_use:true (default 1)."}
+		properties["max_actions"] = map[string]any{"type": "integer", "minimum": 1, "maximum": MaxDesktopActions, "description": "Desktop actions allowed with computer_use:true (default 1)."}
 	}
 	return &Tool{
 		Definition: llm.ToolDefinition{
@@ -47,7 +50,10 @@ func runEvalsTool(desktop bool) *Tool {
 			if strings.TrimSpace(args.Code) == "" {
 				return "", errors.New("code is required")
 			}
-			if args.MaxActions != nil && (!args.ComputerUse || *args.MaxActions < 1 || *args.MaxActions > computeruse.MaxActions) {
+			if args.ComputerUse && !desktop {
+				return "", errors.New("computer_use is disabled or not built in")
+			}
+			if args.MaxActions != nil && (!args.ComputerUse || *args.MaxActions < 1 || *args.MaxActions > MaxDesktopActions) {
 				return "", errors.New("max_actions requires computer_use:true and must be 1..10")
 			}
 			timeout := 60

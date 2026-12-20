@@ -558,6 +558,9 @@ jobs:
       - name: Run platform tests
         run: go test ./internal/platform/... ./internal/bgtask/... ./internal/tools/shell/... ./internal/update/... ./internal/hooks/... ./internal/rules/...
 
+      - name: Test computer use without accessing the runner's desktop
+        run: CGO_ENABLED=0 go test -tags=computeruse ./internal/computeruse/...
+
       # Exercise Kimi's credential store, sign-in, usage and proxy on macOS;
       # cross-compilation alone cannot verify the native file operations.
       - name: Run Kimi provider tests
@@ -639,7 +642,7 @@ jobs:
           cache: true
 
       - name: Build deb and rpm
-        run: make deb rpm PKG_TAGS="http scheduler memory cli gateway swarm metrics browser"
+        run: make deb rpm PKG_TAGS="http scheduler memory cli gateway swarm metrics browser desktop computeruse"
 
       # The unit is rendered by internal/serve and held to the source file by a
       # Go test; this checks that both package formats carry that file byte for

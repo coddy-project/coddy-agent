@@ -1,3 +1,5 @@
+//go:build computeruse
+
 package computeruse
 
 import (
@@ -9,6 +11,14 @@ import (
 	"image/jpeg"
 	"testing"
 )
+
+func run(ctx context.Context, d driver, args string) (string, []byte, error) {
+	a, err := parseAction(ctx, args)
+	if err != nil {
+		return "", nil, err
+	}
+	return perform(ctx, d, a)
+}
 
 type fakeDesktop struct {
 	target       target
@@ -160,5 +170,42 @@ func TestFrameMetadataPixelCenterRoundTrip(t *testing.T) {
 				t.Fatalf("frame (%d,%d) failed round trip through %v: %v", x, y, p, err)
 			}
 		}
+	}
+}
+
+type consentDesktop struct{ fakeDesktop }
+
+func (*consentDesktop) singleCapture()    {}
+func (*consentDesktop) untrackedPointer() {}
+func TestConsentCaptureDoesNotPoll(t *testing.T) {
+	d := &consentDesktop{fakeDesktop{target: target{bounds: image.Rect(0, 0, 320, 200)}}}
+	header, _, err := run(t.Context(), d, `{"action":"click","x":3,"y":4}`)
+	var m frame
+	if err != nil || json.Unmarshal([]byte(header), &m) != nil || d.frames != 2 || !m.Changed || m.X != -1 || m.Y != -1 {
+		t.Fatalf("frames=%d header=%s err=%v", d.frames, header, err)
+	}
+}
+
+func TestNestedLeaseCleanup(t *testing.T) {
+	ctx, release, err := Acquire(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	l := ctx.Value(leaseKey{}).(*lease)
+	closed := 0
+	l.platform = &fakeDesktop{}
+	l.cleanup = func() { closed++ }
+	_, nestedRelease, err := Acquire(ctx)
+	if err != nil {
+		release()
+		t.Fatal(err)
+	}
+	nestedRelease()
+	if closed != 0 {
+		t.Error("nested action closed the shared connection")
+	}
+	release()
+	if closed != 1 {
+		t.Fatalf("connection closed %d times", closed)
 	}
 }

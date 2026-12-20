@@ -1,6 +1,9 @@
+//go:build computeruse
+
 package computeruse
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"image"
@@ -57,7 +60,7 @@ func configureDPIAwareness(set func(uintptr) (uintptr, error)) (uintptr, error) 
 	return old, nil
 }
 
-func openNative() (driver, func(), error) {
+func openNative(context.Context) (driver, func(), error) {
 	runtime.LockOSThread()
 	var setDPI func(uintptr) (uintptr, error)
 	if dpi.Find() == nil {

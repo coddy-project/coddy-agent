@@ -1,7 +1,7 @@
 ---
 name: run-evals
 metadata:
-  version: 1.6.0
+  version: 1.6.1
 description: "Use before writing a run_evals_tool script to automate tools offered on this turn, including webfetch, http_request, other built-ins, extensions, MCP tools and MCP resources. Batch or chain calls and summarize results without a model step per item. Use a direct tool for a single simple call."
 ---
 
@@ -40,7 +40,7 @@ Budget every desktop call with `max_actions` (1-10, default 1). Await each in se
 
 Use `computer.drag(x,y,toX,toY)`, `scroll(x,y,steps)`, `rightClick(x,y)`, `doubleClick(x,y)`, `type(text)`, `press("ctrl+a")` or `waitForChange(ms)` on the same object. After `computer.zoom(x,y,width,height)`, use `computer.region(x,y,width,height).click(localX,localY)` with the same crop in the next script.
 
-If the native Windows tool offers `windows`, prefer a specific target. Use `return await computer.windows()`, then `const app = computer.window(id)` with the returned ID. Use `await app.focus()` to bring it forward if requested. Use `app.screenshot()`, `app.controls()` and `app.click({ref})` for standard child controls or click by window-relative coordinates. The native driver accepts Unicode. The portable driver accepts printable ASCII only.
+If the native Windows tool offers `windows`, prefer a specific target. Use `return await computer.windows()`, then `const app = computer.window(id)` with the returned ID. Use `await app.focus()` to bring it forward if requested. Use `app.screenshot()`, `app.controls()` and `app.click({ref})` for standard child controls or click by window-relative coordinates. Windows accepts Unicode; Linux accepts printable ASCII. Window actions are Windows-only. On Wayland, portal consent is requested per script and screenshots can need separate approval. The cursor position is unknown (`-1`), and input takes one after-snapshot rather than repeated polls.
 
 ## Count lines in a text result
 

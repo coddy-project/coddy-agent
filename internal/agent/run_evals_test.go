@@ -21,6 +21,9 @@ import (
 )
 
 func TestEvalComputerUsePermission(t *testing.T) {
+	if !tools.ComputerUseBuilt {
+		t.Skip("built without desktop support")
+	}
 	st := &session.State{ID: "sess_eval", CWD: t.TempDir(), Mode: session.ModeAgent}
 	sender := &bddHTTPPermissionSender{answer: "reject"}
 	a := NewAgent(&config.Config{}, st, sender, nil)
@@ -68,6 +71,9 @@ func TestEvalComputerUsePermission(t *testing.T) {
 }
 
 func TestEvalUnavailableComputerUseRejectsBeforePermission(t *testing.T) {
+	if !tools.ComputerUseBuilt {
+		t.Skip("built without desktop support")
+	}
 	for _, tc := range []struct {
 		name     string
 		mode     session.Mode

@@ -187,7 +187,7 @@ With the `memory` tag and `memory.enable` on, the model delegates to the memory 
 | Tool | Purpose | Arguments (short) | Permission | Modes |
 |---|---|---|---|---|
 | `run_evals_tool` | Run JavaScript and return one JSON result. The script can call any tool offered this turn except `run_evals_tool` itself and read [MCP resources](../features/tool-scripts.md#mcp-resources) | `code`, `timeout_seconds`, `computer_use`, `max_actions` | Desktop scripts request permission for 1-10 calls. Toolsets, permissions and hooks apply | agent, plan, ask |
-| `computer_use` | [Capture a frame, inspect windows or use the mouse and keyboard](../features/tool-scripts.md#computer-use) | `action`, `window`, `region`, `ref`, `x`, `y`, `to_x`, `to_y`, `steps`, `key`, `text`, `timeout_ms` | Requires opt-in and permission | agent |
+| `computer_use` | [Capture a frame, inspect windows or use the mouse and keyboard](../features/tool-scripts.md#computer-use) | `action`, `window`, `region`, `ref`, `x`, `y`, `to_x`, `to_y`, `steps`, `key`, `text`, `timeout_ms` | Requires `computer_use.enable: true`, the `computeruse` build tag, a multimodal model and permission | agent |
 
 ## MCP tools
 

@@ -26,6 +26,7 @@ import (
 	"github.com/EvilFreelancer/coddy-agent/internal/llm"
 	"github.com/EvilFreelancer/coddy-agent/internal/logger"
 	"github.com/EvilFreelancer/coddy-agent/internal/serve"
+	"github.com/EvilFreelancer/coddy-agent/internal/tools"
 	"github.com/EvilFreelancer/coddy-agent/internal/tools/preview"
 	"github.com/EvilFreelancer/coddy-agent/internal/version"
 )
@@ -577,6 +578,9 @@ func unbuiltSections(deps subsystemDeps) []string {
 	}
 	if !browser.Available {
 		unbuilt = append(unbuilt, "browser")
+	}
+	if !tools.ComputerUseBuilt {
+		unbuilt = append(unbuilt, "computer_use")
 	}
 	return unbuilt
 }

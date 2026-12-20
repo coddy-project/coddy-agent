@@ -6,6 +6,7 @@ Feature: run_evals_tool evaluates JavaScript orchestration in one model tool cal
   again for the calls the script makes: only the eval's final return value, encoded
   as JSON, comes back as the tool result. A computer action can also attach a frame.
 
+  @computeruse
   Scenario: An approved sequence shows the model the final screen
     Given a multimodal agent with a simulated desktop
     And a scripted model that moves and clicks through an eval
