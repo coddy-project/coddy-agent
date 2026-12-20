@@ -93,5 +93,3 @@ Workflow запускается на пул-реквестах, пушах в `m
 2. `SEC_FAIL_TRIVY=HIGH`;
 3. `SEC_FAIL_SEMGREP=ERROR`, затем `WARNING`;
 4. включить в гейт `misconfig` и более широкие наборы semgrep (`p/bash`, `p/yaml`, `p/dockerfile`, `p/react`), когда их находки будут разобраны.
-
-<!-- docsgen:source sha256=5e3dfb258d227bc4 -->

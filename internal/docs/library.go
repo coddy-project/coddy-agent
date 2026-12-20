@@ -165,11 +165,11 @@ func LoadLang(fsys fs.FS, ver, lang string) (*Library, error) {
 			if t, ok := tr.Pages[clean]; ok {
 				page.Title, page.Summary = orElse(t.Title, p.Title), orElse(t.Summary, p.Summary)
 			}
-			text, file := stripStamp(string(source)), "docs/"+clean
+			text, file := string(source), "docs/"+clean
 			page.Headings = parseHeadings(strings.Split(text, "\n"))
 			if lang != English {
 				if body, err := fs.ReadFile(fsys, lang+"/"+clean); err == nil {
-					text, file, page.Lang = stripStamp(string(body)), "docs/"+lang+"/"+clean, lang
+					text, file, page.Lang = string(body), "docs/"+lang+"/"+clean, lang
 					local := parseHeadings(strings.Split(text, "\n"))
 					shareAnchors(local, page.Headings)
 					page.Headings = local
@@ -200,17 +200,6 @@ func orElse(s, fallback string) string {
 		return fallback
 	}
 	return s
-}
-
-// stampRE is the line docsgen writes at the end of a translated page: the
-// digest of the English page it translates. It is bookkeeping, not text.
-var stampRE = regexp.MustCompile(`(?m)^<!-- docsgen:source [^>]*-->[ \t]*\n?`)
-
-func stripStamp(s string) string {
-	if !strings.Contains(s, "<!-- docsgen:source") {
-		return s
-	}
-	return strings.TrimRight(stampRE.ReplaceAllString(s, ""), "\n") + "\n"
 }
 
 // shareAnchors gives each translated heading the anchor of the source heading

@@ -432,5 +432,3 @@ CODDY_DESKTOP_BROWSER="/Applications/Google Chrome.app/Contents/MacOS/Google Chr
 - [Веб-интерфейс](web-ui.md) - интерфейс, который показывает окно;
 - [coddy serve и демон](../operate/serve.md) - долгоживущий процесс для всего остального;
 - [Сборка из исходников](../contributing/build.md) - теги сборки и что несёт каждый.
-
-<!-- docsgen:source sha256=097a6b7fcbe3d1d1 -->

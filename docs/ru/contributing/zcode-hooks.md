@@ -84,5 +84,3 @@ rm -rf "${TMPDIR:-/tmp}"/zcode-attach-rules-*
 Этот скрипт и `.codex/hooks/attach_rules.py` решают одну задачу и делят большую часть логики (`parse_rule`, `glob_to_regex`, состояние на сессию, разделение `SessionStart`/`PreToolUse`, пропуск без блокировки при ошибке). Оба принимают известные структурированные поля с путями; вариант для Codex вдобавок разбирает заголовки `apply_patch`. Держите общую логику синхронной и проверяйте оба адаптера через `make test-agent-rules`.
 
 По документации ZCode, хуки и конфигурация лежат в `~/.zcode/cli/config.json` (пользовательская область) и `<repo>/.zcode/config.json` (область рабочей папки); поддерживаются события `SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PermissionRequest`, `PostToolUse`, `PostToolUseFailure` и `Stop`.
-
-<!-- docsgen:source sha256=9172be100b98e68f -->

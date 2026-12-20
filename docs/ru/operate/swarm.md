@@ -497,5 +497,3 @@ swarm:
 - `features/swarm_*.feature` - исполняемые спецификации;
 - `examples/swarm/` - живой стенд: релеи, агенты, кольцо и узел, который только сам подключается наружу;
 - руководства: [релей и его узлы в Docker](../tutorials/swarm-relay-and-nodes.md), [цепочка релеев](../tutorials/swarm-multi-hop.md), [работа с удалёнными узлами](../tutorials/swarm-remote-nodes.md).
-
-<!-- docsgen:source sha256=81036375a654724b -->

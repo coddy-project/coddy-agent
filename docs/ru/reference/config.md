@@ -821,5 +821,3 @@ coddy serve --log-level "info,gateway.telegram=debug"
 | `CODDY_SWARM_PAIRING_TOKEN` | `--swarm-pairing-token` | Учётные данные для регистрации в этом релее (см. [`swarm`](#swarm)). |
 | `NAME_API_KEY` | - | Запасной ключ API для отдельного провайдера (см. [`providers`](#providers)). |
 | `TELEGRAM_BOT_TOKEN` | - | Запасной токен бота Telegram (см. [`gateways.telegram`](#gatewaystelegram)). |
-
-<!-- docsgen:source sha256=2855212e6d60fc7e -->
