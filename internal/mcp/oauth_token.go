@@ -14,6 +14,8 @@ import (
 
 	"golang.org/x/net/http/httpguts"
 	"golang.org/x/oauth2"
+
+	"github.com/EvilFreelancer/coddy-agent/internal/platform"
 )
 
 // Pin refresh to the token endpoint used during interactive sign-in. A
@@ -32,7 +34,16 @@ func (a *oauthClient) save(cred oauthCredential) error {
 	if err != nil {
 		return err
 	}
-	return writeStateFile(a.path, data)
+	// On Windows a concurrent reader can briefly block replacement. Retry
+	// the rename, not the request that spent the single-use refresh token.
+	report, err := platform.WritePrivateFileReplacing(a.path, data)
+	if err != nil {
+		return err
+	}
+	if report.DirSyncErr != nil {
+		return fmt.Errorf("MCP OAuth credential: %w: %v", platform.ErrWriteNotDurable, report.DirSyncErr)
+	}
+	return nil
 }
 
 func (a *oauthClient) loginRequired() error {
