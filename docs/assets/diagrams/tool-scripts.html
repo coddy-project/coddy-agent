@@ -27,7 +27,7 @@
     <div class="cols flow">
       <div class="stage">
         <h2>1. Call from the model</h2>
-        <div class="box core" id="model-call"><code>run_evals_tool</code><br /><code>{ code, timeout_seconds? }</code></div>
+        <div class="box core" id="model-call"><code>run_evals_tool</code><br /><code>{ code, timeout_seconds?,<br />computer_use?, max_actions? }</code></div>
         <p class="note">Agent, Plan and Ask offer the tool unless the toolset removes it.</p>
       </div>
       <div class="stage">
@@ -41,8 +41,11 @@
       </div>
       <div class="stage">
         <h2>4. Return to the model</h2>
-        <div class="box green" id="model-result">One JSON tool result<br />Script <code>return</code> value</div>
-        <p class="note">Intermediate tool results stay in the script.</p>
+        <div class="box green" id="model-result">One JSON tool result<br />Script <code>return</code> value<br />Optional screenshot attachment</div>
+      </div>
+      <div class="stage" style="grid-area: 2 / 3">
+        <h2>Desktop control</h2>
+        <div class="box amber" id="desktop">1-10 calls to <code>computer.*</code><br />Metadata goes to JavaScript<br />The last frame goes to the model</div>
       </div>
     </div>
 
@@ -52,6 +55,8 @@
         { from: "#model-call", to: "#runtime", route: "straight" },
         { from: "#runtime", to: "#dispatch", fromSide: "bottom", toSide: "top", fromShift: 0.4, toShift: 0.4, both: true, route: "straight" },
         { from: "#runtime", to: "#model-result", route: "straight", color: "green" },
+        { from: "#dispatch", to: "#desktop", route: "straight" },
+        { from: "#desktop", to: "#model-result", fromSide: "top", toSide: "bottom", fromShift: 0.4, toShift: 0.4, route: "straight", color: "green" },
       ]);
     </script>
   </body>

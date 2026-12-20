@@ -35,6 +35,7 @@ type ConfigJSON struct {
 	Swarm           SwarmJSON                 `json:"swarm,omitempty"`
 	Metrics         MetricsJSON               `json:"metrics,omitempty"`
 	Browser         BrowserJSON               `json:"browser,omitempty"`
+	ComputerUse     ComputerUseConfig         `json:"computer_use,omitzero"`
 	UI              UIJSON                    `json:"ui,omitempty"`
 	Scheduler       SchedulerJSON             `json:"scheduler,omitempty"`
 	Gateways        GatewaysJSON              `json:"gateways,omitempty"`
@@ -837,6 +838,7 @@ func ConfigToJSONDTO(c *Config) *ConfigJSON {
 		Enable: c.Browser.Enable, TokenConfigured: c.Browser.Token != "",
 		ServeRemote: c.Browser.ServeRemote, Remotes: append([]string(nil), c.Browser.Remotes...),
 	}
+	out.ComputerUse = c.ComputerUse
 	out.Scheduler = SchedulerJSON{
 		Enabled: c.Scheduler.Enabled, MaxQueue: c.Scheduler.MaxQueue,
 		Timeout: c.Scheduler.Timeout, RetainSessions: c.Scheduler.RetainSessions,
@@ -1115,6 +1117,7 @@ func JSONDTOToConfig(j *ConfigJSON, paths Paths) *Config {
 		Enable: j.Browser.Enable, Token: j.Browser.Token,
 		ServeRemote: j.Browser.ServeRemote, Remotes: append([]string(nil), j.Browser.Remotes...),
 	}
+	cfg.ComputerUse = j.ComputerUse
 	cfg.Scheduler = SchedulerConfig{
 		Enabled: j.Scheduler.Enabled, MaxQueue: j.Scheduler.MaxQueue,
 		Timeout: j.Scheduler.Timeout, RetainSessions: j.Scheduler.RetainSessions,
@@ -1237,7 +1240,7 @@ func ParseAndValidateConfigJSON(data []byte, paths Paths) (*Config, error) {
 // httpserver auth tokens) from current into the incoming config when the payload omitted them.
 // This lets the UI save an edited, redacted config without wiping tokens it never received.
 func ParseConfigJSONPreservingSecrets(data []byte, paths Paths, current *Config) (*Config, error) {
-	var j ConfigJSON
+	j := ConfigJSON{ComputerUse: DefaultComputerUseConfig()}
 	// Shadow the read-only field so a client can echo it back without its
 	// contents becoming part of validation or the saved configuration.
 	input := struct {

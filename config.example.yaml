@@ -936,6 +936,28 @@ logger:
 #         ca_file: "/etc/coddy/internal-ca.pem"
 
 # ----------------------------------------------------------------------------
+# computer_use - model-driven desktop control. Needs the computeruse build tag
+# and a supported platform. Enable only if you consent to sending screenshots
+# to the model provider and allowing the model to control desktop input.
+# ----------------------------------------------------------------------------
+# computer_use:
+#   enable: false                    # off by default
+#   backend: auto                    # auto, xorg, wayland, native (Windows and macOS)
+#   screenshot:
+#     resolution: "source"           # native-size PNG, or custom WIDTHxHEIGHT for scaled JPEG
+#     jpeg_quality: 88               # 1-100; only for an explicit resolution
+#     settle_timeout_ms: 450         # 0-5000; 0 skips the wait before a screenshot
+#   input:
+#     allow_mouse: true
+#     allow_keyboard: true
+#   safety:
+#     action_timeout_seconds: 60     # 1-300
+#   scripts:
+#     allow_scripts: true
+#     max_actions: 10                # 1-10
+#     default_actions: 1             # 1 to max_actions
+
+# ----------------------------------------------------------------------------
 # browser - Coddy for Browser, the extension that lets chats work in your
 # browser (Chrome, Yandex Browser, Firefox) through the browser tool. It connects to the HTTP server and shows
 # the web UI in its side panel. Needs a binary built with -tags browser;

@@ -65,7 +65,14 @@ func NewRegistryForEnvironment(cfg *config.Config, environment platform.Environm
 	if cfg == nil || cfg.Tools.Canvas.ResolvedEnabled() {
 		toolcanvas.RegisterBuiltins(r.Register)
 	}
-	r.Register(RunEvalsTool())
+	desktopEnabled := registerComputerUse(r, cfg)
+	scriptsEnabled := false
+	var scriptLimits config.ComputerUseScriptsConfig
+	if cfg != nil {
+		scriptsEnabled = desktopEnabled && cfg.ComputerUse.Scripts.AllowScripts
+		scriptLimits = cfg.ComputerUse.Scripts
+	}
+	r.Register(runEvalsTool(scriptsEnabled, scriptLimits))
 	r.Register(QuestionTool())
 	r.Register(ConfigGetTool())
 	r.Register(ConfigSetTool())

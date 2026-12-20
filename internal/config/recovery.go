@@ -120,11 +120,10 @@ func AtomicWriteFile(path string, data []byte, perm fs.FileMode) error {
 
 // parseValidateYAMLBytes parses expanded YAML and validates (includes applyDefaults).
 func parseValidateYAMLBytes(expanded string, paths Paths) (*Config, error) {
-	var cfg Config
+	cfg := configWithDecodeDefaults(paths)
 	if err := yaml.Unmarshal([]byte(expanded), &cfg); err != nil {
 		return nil, relocateSyntaxError(err, expanded)
 	}
-	cfg.Paths = paths
 	applyDefaults(&cfg)
 	if err := validateSubconfigs(&cfg); err != nil {
 		return &cfg, err // YAML decoded; only semantic validation failed.

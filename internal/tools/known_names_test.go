@@ -37,6 +37,16 @@ func TestKnownToolNamesCoverTheBuiltIns(t *testing.T) {
 	}
 }
 
+func TestKnownToolNamesRegistryAllowsNilConfig(t *testing.T) {
+	r := NewRegistryFor(nil)
+	if r == nil {
+		t.Fatal("nil config returned no registry")
+	}
+	if _, ok := r.Get(ToolRunEvals); !ok {
+		t.Fatal("nil config omitted run_evals_tool")
+	}
+}
+
 // The config check learns the names from this package when cmd/coddy registers
 // them at start-up, so a toolset naming a tool that does not exist is
 // reported without config importing upward.

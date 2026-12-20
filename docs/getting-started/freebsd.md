@@ -132,7 +132,7 @@ A FreeBSD machine builds Coddy the way any other does, with Go and, for the embe
 
 ```sh
 pkg install -y go node npm gmake git
-gmake build TAGS="http ui scheduler memory cli gateway swarm metrics browser desktop"
+gmake build TAGS="http ui scheduler memory cli gateway swarm metrics browser desktop computeruse"
 ```
 
 **`gmake`** is GNU make, which the **`Makefile`** needs; FreeBSD's own **`make`** will not read it.

@@ -735,6 +735,65 @@ export const messagesEn: Record<string, string> = {
   "settings.section.metrics.label": "Metrics",
   "settings.section.browser.label": "Browser",
   "settings.section.browser.desc": "Coddy for Browser, its key and who uses it",
+  "settings.section.computer_use.label": "Computer use",
+  "settings.section.computer_use.desc": "Model-driven desktop control",
+  "settings.schema.computer_use.enable.label": "Enable computer use",
+  "settings.group.computer_use.desktop": "Desktop",
+  "settings.group.computer_use.desktop.desc":
+    "Coddy uses the desktop on the machine where the agent runs.",
+  "settings.schema.computer_use.enable.desc":
+    "Enable only if you agree to send desktop screenshots to the model provider. By default, the model can also use the mouse and keyboard.",
+  "settings.schema.computer_use.backend.label": "Backend",
+  "settings.schema.computer_use.backend.desc":
+    "Leave auto to detect the desktop. On Linux, choose xorg or wayland to force a session type. Windows and macOS use native.",
+  "settings.schema.computer_use.screenshot.label": "Screenshots",
+  "settings.schema.computer_use.screenshot.desc":
+    "Smaller images take less time to send but can make text harder to read.",
+  "settings.computerUse.nativeSize": "Native size",
+  "settings.error.screenshotResolution":
+    "For screenshot scaling, choose Native size or enter width × height. Each side must be 240 to 4096 px, with at most 8,847,360 pixels in total.",
+  "settings.schema.computer_use.screenshot.resolution.label":
+    "Screenshot scaling",
+  "settings.schema.computer_use.screenshot.resolution.desc":
+    "Native size sends a full-size, lossless PNG to the model. Files are larger than JPEGs. Choose or edit a size to fit the image within those dimensions. Coddy preserves the aspect ratio without cropping or enlarging. JPEG quality applies only to explicit sizes.",
+  "settings.schema.computer_use.screenshot.jpeg_quality.label": "JPEG quality",
+  "settings.schema.computer_use.screenshot.jpeg_quality.desc":
+    "Choose a value from 1 to 100 for an explicit screenshot size. Native size uses PNG and ignores this setting.",
+  "settings.schema.computer_use.screenshot.settle_timeout_ms.label":
+    "Screen settling time (ms)",
+  "settings.schema.computer_use.screenshot.settle_timeout_ms.desc":
+    "Wait up to 5000 ms for the screen to stop changing after input. Set 0 to capture immediately.",
+  "settings.schema.computer_use.input.label": "Input",
+  "settings.schema.computer_use.input.desc":
+    "Turn both switches off to let the model observe the desktop without controlling it.",
+  "settings.schema.computer_use.input.allow_mouse.label": "Allow mouse input",
+  "settings.schema.computer_use.input.allow_mouse.desc":
+    "Let the model move the pointer, click, drag and scroll.",
+  "settings.schema.computer_use.input.allow_keyboard.label":
+    "Allow keyboard input",
+  "settings.schema.computer_use.input.allow_keyboard.desc":
+    "Let the model type text and use keyboard shortcuts.",
+  "settings.schema.computer_use.safety.label": "Safety",
+  "settings.schema.computer_use.safety.desc":
+    "Limit how long a single desktop action can run.",
+  "settings.schema.computer_use.safety.action_timeout_seconds.label":
+    "Action timeout (s)",
+  "settings.schema.computer_use.safety.action_timeout_seconds.desc":
+    "Coddy cancels the action when the time runs out. Choose 1 to 300 seconds.",
+  "settings.schema.computer_use.scripts.label": "Scripts",
+  "settings.schema.computer_use.scripts.desc":
+    "Set how many desktop actions a script can perform in one run_evals_tool call.",
+  "settings.schema.computer_use.scripts.allow_scripts.label":
+    "Allow desktop actions in scripts",
+  "settings.schema.computer_use.scripts.allow_scripts.desc":
+    "Let scripts call computer.*. Turn this off to keep desktop access limited to direct tool calls.",
+  "settings.schema.computer_use.scripts.max_actions.label": "Maximum actions",
+  "settings.schema.computer_use.scripts.max_actions.desc":
+    "A script can request up to this many actions. Choose a limit from 1 to 10.",
+  "settings.schema.computer_use.scripts.default_actions.label":
+    "Default action limit",
+  "settings.schema.computer_use.scripts.default_actions.desc":
+    "Use this limit when a script omits max_actions. It must be at least 1 and no higher than the maximum.",
   "browserSetup.step.install": "Install the extension",
   "browserSetup.step.key": "Take the address and the key",
   "browserSetup.step.paste":

@@ -36,7 +36,7 @@ func ReadTool() *tooling.Tool {
 	return &tooling.Tool{
 		Definition: llm.ToolDefinition{
 			Name:        "read",
-			Description: "Read a file as text, or list a directory's entries. Text in another encoding (UTF-16, a legacy code page) is converted to UTF-8. A PNG, JPEG, GIF or WebP image (told by its content, not its name) is shown to you as a picture when your model accepts images: use it to look at a screenshot, a diagram or a rendered page instead of guessing from its name; up to 3.75 MB and 8000 pixels a side, a GIF as its first frame. Any other binary file (a PDF, an archive), and a picture your model cannot take, is refused with its type and size instead of its bytes. For files, optional offset and limit select a 1-based line range (offset defaults to 1). For directories, list immediate children or recurse with recursive. Output is capped by tools.output_limits.read; if it is truncated, page with offset/limit. Read results are ephemeral: once you move on, an unmarked page collapses to a placeholder and is dropped as stale after you write to that file. Set keep:true (or call keep_result) to pin a page whose contents you will need later.",
+			Description: "Read a file as text, or list a directory's entries. Text in another encoding (UTF-16, a legacy code page) is converted to UTF-8. A PNG, JPEG, GIF or WebP image (told by its content, not its name) is shown to you as a picture when your model accepts images: use it to look at a screenshot, a diagram or a rendered page instead of guessing from its name; local image files up to 32 MiB, a GIF as its first frame. Any other binary file (a PDF, an archive), and a picture your model cannot take, is refused with its type and size instead of its bytes. For files, optional offset and limit select a 1-based line range (offset defaults to 1). For directories, list immediate children or recurse with recursive. Output is capped by tools.output_limits.read; if it is truncated, page with offset/limit. Read results are ephemeral: once you move on, an unmarked page collapses to a placeholder and is dropped as stale after you write to that file. Set keep:true (or call keep_result) to pin a page whose contents you will need later.",
 			InputSchema: map[string]interface{}{
 				"type": "object",
 				"properties": map[string]interface{}{
@@ -121,7 +121,23 @@ func executeRead(ctx context.Context, argsJSON string, env *tooling.Env) (string
 			return "", oversizedImage(args.Path, kind, st.Size(), env)
 		}
 	}
-	data, err := os.ReadFile(path)
+	var data []byte
+	if kind := sniffFileHead(path); readImageFormats[kind] != "" {
+		f, openErr := os.Open(path)
+		if openErr != nil {
+			return "", fmt.Errorf("read: %w", openErr)
+		}
+		data, err = io.ReadAll(io.LimitReader(f, readImageMaxBytes+1))
+		closeErr := f.Close()
+		if err == nil {
+			err = closeErr
+		}
+		if err == nil && len(data) > readImageMaxBytes {
+			return "", oversizedImage(args.Path, kind, int64(len(data)), env)
+		}
+	} else {
+		data, err = os.ReadFile(path)
+	}
 	if err != nil {
 		return "", fmt.Errorf("read: %w", err)
 	}

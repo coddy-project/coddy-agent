@@ -29,7 +29,7 @@ The browser tool is offered in Agent mode when `browser.enable` is true, in a bi
 
 | Tool | Purpose | Arguments (short) | Permission | Modes |
 |---|---|---|---|---|
-| `read` | Read a file as text with an optional 1-based line range, or list a directory; text in another encoding (UTF-16, a legacy code page) is converted to UTF-8. A PNG, JPEG, GIF or WebP file (told by its content) is shown to a model with `models[].multimodal: true` as a picture, up to 3.75 MB and 8000 pixels a side and only a file whole to its end, a GIF as its first frame, and the web UI and a Telegram chat show it too ([Images](../features/images.md)); any other binary file (a PDF, an archive), and a picture for a model without `multimodal`, is refused with its type and size | `path`, `offset`, `limit`, `recursive`, `show_hidden`, `keep` | none | agent, plan, ask |
+| `read` | Read a file as text with an optional 1-based line range, or list a directory; text in another encoding (UTF-16, a legacy code page) is converted to UTF-8. For a model with `models[].multimodal: true`, a PNG, JPEG, GIF or WebP file (told by its content) is accepted as a picture when it is valid and within the 32 MiB local image-file limit, a GIF as its first frame with a canvas of at most 16 megapixels; the request-wide picture window and provider wire projections decide what is sent, and the web UI and a Telegram chat show the kept copy too ([Images](../features/images.md)). Any other binary file (a PDF, an archive), and a picture for a model without `multimodal`, is refused with its type and size | `path`, `offset`, `limit`, `recursive`, `show_hidden`, `keep` | none | agent, plan, ask |
 | `keep_result` | Mark a page already read or a grep result as useful so result eviction keeps it ([Context compaction](../features/compaction.md#result-eviction)) | `path`, `offset`, `limit`, `pattern` | none | agent, plan, ask |
 | `glob` | Find files by glob pattern, newest first, at most 100 paths | `pattern`, `path` | none | agent, plan, ask |
 | `grep` | Regular-expression search over file contents | `pattern`, `path`, `glob`, `case_sensitive`, `max_results`, `keep` | none | agent, plan, ask |
@@ -186,7 +186,8 @@ With the `memory` tag and `memory.enable` on, the model delegates to the memory 
 
 | Tool | Purpose | Arguments (short) | Permission | Modes |
 |---|---|---|---|---|
-| `run_evals_tool` | Run JavaScript and return one JSON result. The script can call any tool offered this turn except `run_evals_tool` itself and read MCP resources through the connected server ([MCP resources](../features/tool-scripts.md#mcp-resources)) | `code`, `timeout_seconds` | none; toolset restrictions, permissions and hooks apply. Call the tool directly if it needs approval | agent, plan, ask |
+| `run_evals_tool` | Run JavaScript and return one JSON result. The script can call any tool offered this turn except `run_evals_tool` itself and read [MCP resources](../features/tool-scripts.md#mcp-resources) | `code`, `timeout_seconds`, `computer_use`, `max_actions` | Desktop scripts request permission for 1-10 calls. Toolsets, permissions and hooks apply | agent, plan, ask |
+| `computer_use` | [Capture a frame, inspect windows or use the mouse and keyboard](../features/tool-scripts.md#computer-use) | `action`, `window`, `region`, `ref`, `x`, `y`, `to_x`, `to_y`, `steps`, `key`, `text`, `timeout_ms` | Requires `computer_use.enable: true`, the `computeruse` build tag, a multimodal model and permission | agent |
 
 ## MCP tools
 

@@ -28,14 +28,8 @@ var readImageFormats = map[string]string{
 }
 
 const (
-	// readImageMaxBytes bounds one picture: 3.75 MiB is 5 MiB once base64
-	// encoded, the most the Anthropic API takes per image. The picture stays
-	// in the history the session replays to whichever provider it switches to,
-	// so the strictest provider's limit is the one that holds.
-	readImageMaxBytes = 3*1024*1024 + 768*1024
-	// readImageMaxSide is the widest and tallest picture a provider takes:
-	// the Anthropic API refuses one over 8000 pixels a side.
-	readImageMaxSide = 8000
+	// readImageMaxBytes bounds a local image file read into memory.
+	readImageMaxBytes = 32 << 20
 	// gifFrameMaxPixels bounds the first frame of a GIF read decodes to send
 	// it as a PNG: 16 megapixels, 16 MB as a palette image.
 	gifFrameMaxPixels = 16_000_000
@@ -47,45 +41,35 @@ const (
 type pictureFault int
 
 const (
-	faultTooLarge         pictureFault = iota + 1 // more bytes than readImageMaxBytes
-	faultStructure                                // not all there: err is a structure sentinel
+	faultStructure        pictureFault = iota + 1 // not all there: err is a structure sentinel
 	faultUndecodable                              // the decoder's err
-	faultTooWide                                  // a side over readImageMaxSide
 	faultGIFTooLarge                              // a GIF canvas over gifFrameMaxPixels
 	faultFrameUndecodable                         // the first frame of a GIF: the decoder's err
-	faultFrameTooLarge                            // that frame, as a PNG, over readImageMaxBytes
 )
 
-// pictureError is a picture no provider would take. Error words it for a
+// pictureError describes an invalid or unsafe picture. Error words it for a
 // picture that is no file (an MCP image block); read words it itself
 // (readImageRefusal).
 type pictureError struct {
 	fault  pictureFault
 	format string // PNG, JPEG, GIF or WebP
 	w, h   int
-	size   int // the picture's bytes, or the frame's for faultFrameTooLarge
 	err    error
 }
 
 func (e *pictureError) Error() string {
 	switch e.fault {
-	case faultTooLarge:
-		return fmt.Sprintf("a %s image of %s, more than the %s one picture may take", e.format, formatBytes(e.size), formatBytes(readImageMaxBytes))
 	case faultStructure:
 		return "the picture " + e.err.Error()
-	case faultTooWide:
-		return fmt.Sprintf("a %s image of %dx%d, larger than the %d pixels a side a model takes", e.format, e.w, e.h, readImageMaxSide)
 	case faultGIFTooLarge:
 		return fmt.Sprintf("a GIF image of %dx%d, more than the %d megapixels a frame is decoded of", e.w, e.h, gifFrameMaxPixels/1_000_000)
-	case faultFrameTooLarge:
-		return fmt.Sprintf("the first frame of a GIF image is %s as a PNG, more than the %s one picture may take", formatBytes(e.size), formatBytes(readImageMaxBytes))
 	}
 	return fmt.Sprintf("looks like a %s image but cannot be decoded: %v", e.format, e.err)
 }
 
 func (e *pictureError) Unwrap() error { return e.err }
 
-// preparedPicture is a picture every provider takes: what the model is sent
+// preparedPicture is a validated picture: what the model is sent
 // (a GIF as its first frame, as a PNG), its type, and the size of the
 // original in pixels.
 type preparedPicture struct {
@@ -94,17 +78,9 @@ type preparedPicture struct {
 	w, h     int
 }
 
-// preparePicture checks a picture of kind (one of readImageFormats, told by
-// its content) against what every provider Coddy talks to takes, in the
-// order read always checked a file: its bytes, that it is all there, its
-// size in pixels, then the first frame of a GIF. A picture the history kept
-// although a provider refuses it would fail every later request of the
-// session, so a refusal comes before the picture is handed over.
+// preparePicture validates image structure and converts the first GIF frame.
 func preparePicture(data []byte, kind string) (preparedPicture, error) {
 	format := readImageFormats[kind]
-	if len(data) > readImageMaxBytes {
-		return preparedPicture{}, &pictureError{fault: faultTooLarge, format: format, size: len(data)}
-	}
 	w, h, err := imageSize(data, kind)
 	if err == nil {
 		err = imageComplete(data, kind)
@@ -114,9 +90,6 @@ func preparePicture(data []byte, kind string) (preparedPicture, error) {
 	}
 	if err != nil {
 		return preparedPicture{}, &pictureError{fault: faultUndecodable, format: format, err: err}
-	}
-	if w > readImageMaxSide || h > readImageMaxSide {
-		return preparedPicture{}, &pictureError{fault: faultTooWide, format: format, w: w, h: h}
 	}
 	if kind != "image/gif" {
 		return preparedPicture{data: data, mimeType: kind, w: w, h: h}, nil
@@ -134,16 +107,13 @@ func preparePicture(data []byte, kind string) (preparedPicture, error) {
 	if err != nil {
 		return preparedPicture{}, &pictureError{fault: faultFrameUndecodable, format: format, err: err}
 	}
-	if len(frame) > readImageMaxBytes {
-		return preparedPicture{}, &pictureError{fault: faultFrameTooLarge, format: format, size: len(frame)}
-	}
 	return preparedPicture{data: frame, mimeType: "image/png", w: w, h: h}, nil
 }
 
 // PrepareImageForModel checks a picture a tool returned in memory - an image
 // block of an MCP tool result - the way read checks an image file: the
 // content tells the type, never the type the tool declared, and the same
-// limits hold. It returns what the model is sent, the picture itself or the
+// structure checks hold. It returns the picture itself or the
 // first frame of a GIF as a PNG, with its type.
 func PrepareImageForModel(data []byte) ([]byte, string, error) {
 	kind := sniffKind(data)
@@ -159,8 +129,7 @@ func PrepareImageForModel(data []byte) ([]byte, string, error) {
 
 // readImage answers read for a file whose content sniffs as a picture: it
 // hands the picture to the model through env.AttachImage and says what it is.
-// A picture no provider would take is refused before it reaches the history,
-// where a rejected image would fail every later request of the session. With
+// Invalid image data is refused before it reaches the history. With
 // no agent to take the picture the file is refused as binary, as read always
 // refused it.
 func readImage(argPath, path string, data []byte, kind string, env *tooling.Env) (string, error) {
@@ -173,7 +142,7 @@ func readImage(argPath, path string, data []byte, kind string, env *tooling.Env)
 	format := readImageFormats[kind]
 	pic, err := preparePicture(data, kind)
 	if err != nil {
-		return "", readImageRefusal(argPath, kind, len(data), err, env)
+		return "", readImageRefusal(argPath, err)
 	}
 	note := ""
 	if kind == "image/gif" {
@@ -189,27 +158,19 @@ func readImage(argPath, path string, data []byte, kind string, env *tooling.Env)
 // readImageRefusal words a picture preparePicture refused for read: it names
 // the file and says what the agent can do about it - save a smaller copy, or
 // read again a file still being written.
-func readImageRefusal(argPath, kind string, size int, err error, env *tooling.Env) error {
+func readImageRefusal(argPath string, err error) error {
 	var pe *pictureError
 	if !errors.As(err, &pe) {
 		return fmt.Errorf("read: %s: %w", argPath, err)
 	}
 	switch pe.fault {
-	case faultTooLarge:
-		return oversizedImage(argPath, kind, int64(size), env)
 	case faultStructure:
 		return fmt.Errorf("read: %s %w%s", argPath, pe.err, structureAdvice(pe.err))
-	case faultTooWide:
-		return fmt.Errorf("read: %s is a %s image of %dx%d, larger than the %d pixels a side a model takes; save a scaled-down copy and read that",
-			argPath, pe.format, pe.w, pe.h, readImageMaxSide)
 	case faultGIFTooLarge:
 		return fmt.Errorf("read: %s is a GIF image of %dx%d, more than the %d megapixels read decodes a frame of; save a smaller copy and read that",
 			argPath, pe.w, pe.h, gifFrameMaxPixels/1_000_000)
 	case faultFrameUndecodable:
 		return fmt.Errorf("read: %s looks like a GIF image but cannot be decoded: %v", argPath, pe.err)
-	case faultFrameTooLarge:
-		return fmt.Errorf("read: the first frame of %s is %s as a PNG, more than the %s one picture may take; save a scaled-down copy and read that",
-			argPath, formatBytes(pe.size), formatBytes(readImageMaxBytes))
 	}
 	return fmt.Errorf("read: %s looks like a %s image but cannot be decoded: %v", argPath, pe.format, pe.err)
 }
@@ -248,7 +209,7 @@ func oversizedImage(argPath, kind string, size int64, env *tooling.Env) error {
 	if err := imageRefused(argPath, env); err != nil {
 		return err
 	}
-	return fmt.Errorf("read: %s is a %s image of %s, more than the %s one picture may take; save a scaled-down copy and read that",
+	return fmt.Errorf("read: %s is a %s image of %s, more than the %s local image file limit; save a smaller copy and read that",
 		argPath, readImageFormats[kind], formatBytes(int(size)), formatBytes(readImageMaxBytes))
 }
 

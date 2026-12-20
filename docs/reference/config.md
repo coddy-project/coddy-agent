@@ -481,6 +481,28 @@ Coddy for Browser: the extension connects to the HTTP server, lets chats work in
 | `browser.serve_remote` | boolean | false | Let other Coddy processes drive the browsers connected here: a console or an editor on this machine, a node of the swarm. They call /coddy/browser/v1 with this server's API credential, and the extension asks the person before the first action of each such chat. Needs browser.token. |
 | `browser.remotes` | list of strings | [] | Coddy servers whose browsers the chats of this process may use, besides its own: a name of httpserver.remotes, or a server address such as a node mount of a swarm relay (https://relay:8443/swarm/nodes/home), whose token is found like --remote's. That server needs browser.serve_remote. |
 
+### `computer_use`
+
+Model-driven desktop control. It takes effect only in a binary built with the computeruse tag on a supported platform.
+
+| Key | Type | Default | Description |
+|-----|------|---------|-------------|
+| `computer_use.enable` | boolean | false | Send desktop screenshots to the model provider and let the model control keyboard and mouse input on this host. Enable only when you consent to both. |
+| `computer_use.backend` | string, one of `auto`, `xorg`, `wayland`, `native` | auto | Select a desktop backend. Use auto to detect the desktop, xorg or wayland for Linux, or native for Windows and macOS. |
+| `computer_use.screenshot` | object |  | Screenshot size, encoding and capture delay. |
+| `computer_use.screenshot.resolution` | string | source | Use source to capture at native dimensions as lossless PNG, or enter WIDTHxHEIGHT in ASCII with no leading zeros to capture a scaled JPEG. Each custom dimension must be 240-4096 pixels and the area must not exceed 4096 x 2160 pixels. |
+| `computer_use.screenshot.jpeg_quality` | integer | 88 | JPEG quality when the screenshot resolution is an explicit size. Does not apply to PNG screenshots captured in source mode. |
+| `computer_use.screenshot.settle_timeout_ms` | integer | 450 | Wait this long after a desktop action before taking a screenshot. Set 0 to skip the wait. |
+| `computer_use.input` | object |  | Desktop input the model may control. |
+| `computer_use.input.allow_mouse` | boolean | true | Let the model use the mouse. |
+| `computer_use.input.allow_keyboard` | boolean | true | Let the model use the keyboard. |
+| `computer_use.safety` | object |  | Limits for desktop actions. |
+| `computer_use.safety.action_timeout_seconds` | integer | 60 | Time limit in seconds for a desktop action. |
+| `computer_use.scripts` | object |  | Computer use script execution and action limits. |
+| `computer_use.scripts.allow_scripts` | boolean | true | Let the model run computer use scripts. |
+| `computer_use.scripts.max_actions` | integer | 10 | Maximum number of desktop actions per script. |
+| `computer_use.scripts.default_actions` | integer | 1 | Action budget when a script call leaves it unspecified. Cannot exceed scripts.max_actions. |
+
 ### `dashboard`
 
 The session dashboard of the web UI: sessions grouped by what they are doing now.

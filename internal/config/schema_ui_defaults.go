@@ -15,6 +15,7 @@ func intPtr(v int) *int { return &v }
 // which would not send it (see the reasoning branch in internal/llm/openai.go).
 func SchemaExampleConfigJSON() *ConfigJSON {
 	return &ConfigJSON{
+		ComputerUse: DefaultComputerUseConfig(),
 		Providers: []ProviderJSON{
 			{Name: "openai", Type: "openai", APIBase: "", APIKey: ""},
 		},

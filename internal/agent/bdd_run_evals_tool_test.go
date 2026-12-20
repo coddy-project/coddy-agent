@@ -21,6 +21,7 @@ import (
 	"github.com/EvilFreelancer/coddy-agent/internal/mcp"
 	"github.com/EvilFreelancer/coddy-agent/internal/session"
 	"github.com/EvilFreelancer/coddy-agent/internal/subagents"
+	"github.com/EvilFreelancer/coddy-agent/internal/tools"
 )
 
 const evalWorkflow = `
@@ -130,17 +131,64 @@ func (s *evalScenario) server(name string, names ...string) *httptest.Server {
 }
 
 func TestRunEvalsToolFeature(t *testing.T) {
-	suite := godog.TestSuite{Name: "run_evals_tool", Options: &godog.Options{Format: "pretty", Paths: []string{"../../features/run_evals_tool.feature"}, TestingT: t}, ScenarioInitializer: func(sc *godog.ScenarioContext) {
+	tags := ""
+	if !tools.ComputerUseBuilt {
+		tags = "~@computeruse"
+	}
+	suite := godog.TestSuite{Name: "run_evals_tool", Options: &godog.Options{Tags: tags, Format: "pretty", Paths: []string{"../../features/run_evals_tool.feature"}, TestingT: t}, ScenarioInitializer: func(sc *godog.ScenarioContext) {
 		s := &evalScenario{calls: make(map[string][]map[string]string), pair: make(chan struct{})}
 		var a *Agent
 		var origin string
 		workflow := evalWorkflow
 		wantResult := `eval:{"score":91,"labels":["echo:east","echo:west","echo:south"]}`
-		prepare := func(st *session.State) {
-			cfg := &config.Config{Paths: config.Paths{Home: t.TempDir(), CWD: st.CWD}, Providers: []config.ProviderConfig{{Name: "fake", Type: "openai", APIKey: "test"}}, Models: []config.ModelEntry{{Model: "fake/model", MaxTokens: 200}}, Agent: config.Agent{Model: "fake/model"}}
+		prepare := func(st *session.State, desktop bool) {
+			cfg := &config.Config{Paths: config.Paths{Home: t.TempDir(), CWD: st.CWD}, Providers: []config.ProviderConfig{{Name: "fake", Type: "openai", APIKey: "test"}}, Models: []config.ModelEntry{{Model: "fake/model", MaxTokens: 200}}, Agent: config.Agent{Model: "fake/model"}, ComputerUse: config.DefaultComputerUseConfig()}
+			cfg.ComputerUse.Enable = desktop
+			cfg.Models[0].Multimodal = desktop
 			a = NewAgent(cfg, st, resumePermissionSender{}, nil)
 			a.SetProviderFactory(func(llm.ProviderInput) (llm.Provider, error) { return &s.provider, nil })
 		}
+		sc.Step(`^a multimodal agent with a simulated desktop$`, func() {
+			prepare(&session.State{ID: "sess_eval", CWD: t.TempDir(), Mode: session.ModeAgent}, true)
+			a.registry.Register(&tools.Tool{
+				Definition: llm.ToolDefinition{Name: "computer_use"}, RequiresPermission: true,
+				Execute: func(_ context.Context, args string, env *tools.Env) (string, error) {
+					if env.EvalScript && env.AttachImage != nil && sameToolArgs(args, `{"action":"move","x":25,"y":50}`) {
+						return `{"action":"move"}`, env.AttachImage("before.jpg", "image/jpeg", []byte("before"))
+					}
+					if !env.EvalScript || env.AttachImage == nil || !sameToolArgs(args, `{"action":"click","x":25,"y":50}`) {
+						return "", fmt.Errorf("unexpected click: %s", args)
+					}
+					return `{"x":25,"y":50}`, env.AttachImage("screen.jpg", "image/jpeg", []byte("frame"))
+				},
+			})
+		})
+		sc.Step(`^a scripted model that moves and clicks through an eval$`, func() {
+			s.provider.steps = []scriptStep{toolStep(llm.ToolCall{ID: "eval", Name: "run_evals_tool",
+				InputJSON: `{"computer_use":true,"max_actions":2,"code":"const move = await computer.move(25,50); if(move.action !== 'move') throw Error('move'); return await computer.click()"}`}), answerStep("done")}
+		})
+		sc.Step(`^the next model request contains the screen and the eval coordinates$`, func() error {
+			if len(s.provider.requests) != 2 {
+				return fmt.Errorf("got %d requests", len(s.provider.requests))
+			}
+			var coordinates bool
+			frames := 0
+			for _, m := range s.provider.requests[1] {
+				if m.Role == llm.RoleTool && m.ToolCallID == "eval" && m.Content == `{"x":25,"y":50}` {
+					coordinates = true
+				}
+				for _, image := range m.ImageParts {
+					frames++
+					if image.Name != "screen.jpg" || image.DataURL != "data:image/jpeg;base64,ZnJhbWU=" {
+						return fmt.Errorf("unexpected screenshot %q", image.Name)
+					}
+				}
+			}
+			if !coordinates || frames != 1 {
+				return fmt.Errorf("coordinates=%t screenshots=%d, want exactly one", coordinates, frames)
+			}
+			return nil
+		})
 		sc.Step(`^a session in "(agent|plan|ask)" mode with an approved HTTP origin$`, func(mode string) {
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if _, err := fmt.Fprint(w, "report-42"); err != nil {
@@ -152,7 +200,7 @@ func TestRunEvalsToolFeature(t *testing.T) {
 			st := &session.State{ID: "sess_eval", CWD: t.TempDir(), Mode: session.Mode(mode)}
 			st.SetPermissionMode(config.PermModeAcceptEdits)
 			st.AddHTTPGrantIfNew("origin|" + origin)
-			prepare(st)
+			prepare(st, false)
 		})
 		sc.Step(`^a session in "(agent|plan|ask|explore)" with eval MCP servers "alpha" and "beta"$`, func(mode string) error {
 			explore := mode == "explore"
@@ -183,7 +231,7 @@ func TestRunEvalsToolFeature(t *testing.T) {
 				names := subagents.EffectiveTools(parent.parentToolNames(mode), nil, def, subagentMandatoryExclusions)
 				st.SetSubagentMeta(session.SubagentMeta{Name: def.Name, Builtin: def.Builtin, ParentSessionID: "sess_parent", Depth: 1, Tools: names})
 			}
-			prepare(st)
+			prepare(st, false)
 			return nil
 		})
 		sc.Step(`^a scripted model that (runs the two-server eval workflow and then answers|reads a linked resource and looks up its plan in one eval|fetches a report in one eval|fetches, saves and reads a report in one eval)$`, func(action string) error {

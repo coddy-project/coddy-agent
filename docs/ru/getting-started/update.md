@@ -28,7 +28,7 @@
 
 В архивах для Linux, FreeBSD, Android и macOS рядом с бинарником лежат man-страница и автодополнения для bash и zsh; пакеты ставят те же файлы туда, где их ждёт система, - см. [Установка](install.md#пакеты-для-linux-deb-rpm). Каждый релиз также публикует **`coddy.rb`** - Homebrew cask для двух архивов macOS этого тега - и коммитит тот же файл в тап [coddy-project/homebrew-coddy-agent](https://github.com/coddy-project/homebrew-coddy-agent), откуда его читают **`brew install coddy-project/coddy-agent/coddy`** и **`brew upgrade`**.
 
-Каждый бинарник собран со всем набором тегов - **`http`**, **`ui`**, **`scheduler`**, **`memory`**, **`cli`**, **`gateway`**, **`swarm`**, **`metrics`**, **`browser`** и **`desktop`**, - так же, как при **`make build TAGS="http ui scheduler memory cli gateway swarm metrics browser desktop"`** и в Docker-образе по умолчанию. Пайплайн релиза описан в разделе [Сборка из исходников](../contributing/build.md#релизные-бинарники-ci).
+Каждый бинарник собран со всем набором тегов - **`http`**, **`ui`**, **`scheduler`**, **`memory`**, **`cli`**, **`gateway`**, **`swarm`**, **`metrics`**, **`browser`**, **`desktop`** и **`computeruse`**, - так же, как при **`make build TAGS="http ui scheduler memory cli gateway swarm metrics browser desktop computeruse"`** и в Docker-образе по умолчанию. Пайплайн релиза описан в разделе [Сборка из исходников](../contributing/build.md#релизные-бинарники-ci).
 
 ## Какой файл заменяется
 

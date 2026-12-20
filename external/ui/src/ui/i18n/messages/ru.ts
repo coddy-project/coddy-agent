@@ -760,6 +760,68 @@ export const messagesRu: Record<string, string> = {
   "settings.section.browser.label": "Браузер",
   "settings.section.browser.desc":
     "Coddy for Browser, ключ и кто им пользуется",
+  "settings.section.computer_use.label": "Управление компьютером",
+  "settings.section.computer_use.desc":
+    "Управление рабочим столом с помощью модели",
+  "settings.schema.computer_use.enable.label":
+    "Включить управление компьютером",
+  "settings.group.computer_use.desktop": "Рабочий стол",
+  "settings.group.computer_use.desktop.desc":
+    "Coddy работает с рабочим столом компьютера, на котором запущен агент.",
+  "settings.schema.computer_use.enable.desc":
+    "Включайте, только если согласны отправлять скриншоты рабочего стола провайдеру модели. По умолчанию модель также может управлять мышью и клавиатурой.",
+  "settings.schema.computer_use.backend.label": "Драйвер",
+  "settings.schema.computer_use.backend.desc":
+    "В режиме auto Coddy сам выберет драйвер. В Linux можно указать xorg или wayland. В Windows и macOS используйте native.",
+  "settings.schema.computer_use.screenshot.label": "Скриншоты",
+  "settings.schema.computer_use.screenshot.desc":
+    "Небольшие скриншоты быстрее передаются, но мелкий текст на них труднее прочитать.",
+  "settings.computerUse.nativeSize": "Исходный размер",
+  "settings.error.screenshotResolution":
+    'Выберите "Исходный размер" или укажите ширину и высоту скриншота через ×. Каждая сторона должна быть от 240 до 4096 пикселей, всего не более 8 847 360 пикселей.',
+  "settings.schema.computer_use.screenshot.resolution.label":
+    "Масштабирование скриншота",
+  "settings.schema.computer_use.screenshot.resolution.desc":
+    'В режиме "Исходный размер" Coddy отправляет модели полноразмерный PNG без потерь. Файл больше, чем JPEG. Выберите размер или введите свой. Coddy впишет снимок в эти границы без обрезки и увеличения, сохранив пропорции. Настройка качества JPEG действует только при заданном размере.',
+  "settings.schema.computer_use.screenshot.jpeg_quality.label": "Качество JPEG",
+  "settings.schema.computer_use.screenshot.jpeg_quality.desc":
+    'Укажите число от 1 до 100 для снимков заданного размера. В режиме "Исходный размер" Coddy отправляет PNG и не учитывает эту настройку.',
+  "settings.schema.computer_use.screenshot.settle_timeout_ms.label":
+    "Ожидание обновления экрана (мс)",
+  "settings.schema.computer_use.screenshot.settle_timeout_ms.desc":
+    "Сколько ждать после ввода, пока изображение перестанет меняться. Максимум 5000 мс. Укажите 0, чтобы сделать снимок сразу.",
+  "settings.schema.computer_use.input.label": "Ввод",
+  "settings.schema.computer_use.input.desc":
+    "Отключите оба переключателя, чтобы модель могла только наблюдать за рабочим столом.",
+  "settings.schema.computer_use.input.allow_mouse.label":
+    "Разрешить управление мышью",
+  "settings.schema.computer_use.input.allow_mouse.desc":
+    "Модель сможет перемещать указатель, нажимать кнопки мыши, перетаскивать объекты и прокручивать страницы.",
+  "settings.schema.computer_use.input.allow_keyboard.label":
+    "Разрешить ввод с клавиатуры",
+  "settings.schema.computer_use.input.allow_keyboard.desc":
+    "Модель сможет вводить текст и использовать сочетания клавиш.",
+  "settings.schema.computer_use.safety.label": "Безопасность",
+  "settings.schema.computer_use.safety.desc":
+    "Ограничьте время на одно действие с рабочим столом.",
+  "settings.schema.computer_use.safety.action_timeout_seconds.label":
+    "Тайм-аут действия (с)",
+  "settings.schema.computer_use.safety.action_timeout_seconds.desc":
+    "Укажите время от 1 до 300 секунд. Когда оно истечёт, Coddy отменит действие.",
+  "settings.schema.computer_use.scripts.label": "Скрипты",
+  "settings.schema.computer_use.scripts.desc":
+    "Задайте число действий с рабочим столом за один вызов run_evals_tool.",
+  "settings.schema.computer_use.scripts.allow_scripts.label":
+    "Разрешить действия в скриптах",
+  "settings.schema.computer_use.scripts.allow_scripts.desc":
+    "Разрешить скриптам вызывать computer.*. Если отключить, модель сможет работать с рабочим столом только через прямые вызовы инструмента.",
+  "settings.schema.computer_use.scripts.max_actions.label": "Максимум действий",
+  "settings.schema.computer_use.scripts.max_actions.desc":
+    "Сколько действий может запросить скрипт. Укажите число от 1 до 10.",
+  "settings.schema.computer_use.scripts.default_actions.label":
+    "Лимит по умолчанию",
+  "settings.schema.computer_use.scripts.default_actions.desc":
+    "Этот лимит действует, если скрипт не указал max_actions. Укажите число от 1 до заданного максимума.",
   "browserSetup.step.install": "Установите расширение",
   "browserSetup.step.key": "Возьмите адрес и ключ",
   "browserSetup.step.paste": "Откройте настройки расширения и вставьте их туда",

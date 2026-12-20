@@ -20,6 +20,168 @@ import (
 	"github.com/EvilFreelancer/coddy-agent/internal/tools"
 )
 
+func TestEvalComputerUsePermission(t *testing.T) {
+	if !tools.ComputerUseBuilt {
+		t.Skip("built without desktop support")
+	}
+	st := &session.State{ID: "sess_eval", CWD: t.TempDir(), Mode: session.ModeAgent}
+	sender := &bddHTTPPermissionSender{answer: "reject"}
+	a := NewAgent(&config.Config{ComputerUse: config.DefaultComputerUseConfig()}, st, sender, nil)
+	calls := 0
+	a.registry.Register(&tools.Tool{Definition: llm.ToolDefinition{Name: tools.ToolComputerUse}, RequiresPermission: true,
+		Execute: func(context.Context, string, *tools.Env) (string, error) { calls++; return "frame", nil }})
+	const step = `await tools.call("computer_use",{action:"screenshot"});`
+	env := a.buildToolEnv("agent", "")
+	tc := llm.ToolCall{ID: "test", Name: tools.ToolRunEvals, InputJSON: `{"computer_use":true,"code":"return await tools.call('computer_use',{action:'screenshot'})"}`}
+	if _, err := a.executeToolCall(t.Context(), tc, env, "agent", st.ID, false); err != nil || len(sender.requests) != 1 || calls != 0 {
+		t.Fatalf("denied script: prompts=%d calls=%d err=%v", len(sender.requests), calls, err)
+	}
+	st.SetPermissionMode(config.PermModeBypass)
+	for _, mode := range []string{"ask", "plan", "agent"} {
+		limit := 1
+		if mode == "agent" {
+			limit = 0
+		}
+		if _, err := a.evalRunnerWithDesktop(mode, env, limit)(t.Context(), step, 10); err == nil || calls != 0 {
+			t.Fatalf("unapproved access in %s: %v", mode, err)
+		}
+	}
+	st.SetTurnRestriction(&session.TurnRestriction{AllowedTools: []string{tools.ToolRunEvals}})
+	if _, err := a.evalRunnerWithDesktop("agent", env, 1)(t.Context(), step, 10); err == nil || calls != 0 {
+		t.Fatal("escaped restricted turn")
+	}
+	st.SetTurnRestriction(nil)
+	if _, err := a.evalRunnerWithDesktop("agent", env, 1)(t.Context(), step+step, 10); err == nil || calls != 1 {
+		t.Fatalf("expected one action, got %d: %v", calls, err)
+	}
+	st.SetPermissionMode(config.PermModeAsk)
+	extension, _ := a.registry.Get(tools.ToolComputerUse)
+	extension.Execute = func(context.Context, string, *tools.Env) (string, error) {
+		calls++
+		return "", errors.New("lost focus")
+	}
+	const retry = `try {await computer.screenshot()} catch {} return await computer.click(2,3)`
+	if _, err := a.evalRunnerWithDesktop("agent", env, 2)(t.Context(), retry, 10); err == nil || calls != 2 {
+		t.Fatalf("continued after focus loss: calls=%d, %v", calls, err)
+	}
+	extension.Source = "custom"
+	if _, err := a.evalRunnerWithDesktop("agent", env, 1)(t.Context(), step, 10); err == nil || calls != 2 || a.desktopLimit(tc) > 0 {
+		t.Fatal("an extension inherited the desktop permission")
+	}
+}
+
+func TestEvalComputerUseScriptsDisabledRejectToolsCall(t *testing.T) {
+	if !tools.ComputerUseBuilt {
+		t.Skip("built without desktop support")
+	}
+	cfg := &config.Config{ComputerUse: config.DefaultComputerUseConfig()}
+	cfg.ComputerUse.Scripts.AllowScripts = false
+	st := &session.State{ID: "sess_eval_scripts_disabled", CWD: t.TempDir(), Mode: session.ModeAgent}
+	st.SetPermissionMode(config.PermModeBypass)
+	sender := &bddHTTPPermissionSender{answer: "allow"}
+	a := NewAgent(cfg, st, sender, nil)
+	calls := 0
+	a.registry.Register(&tools.Tool{Definition: llm.ToolDefinition{Name: tools.ToolComputerUse}, RequiresPermission: true,
+		Execute: func(context.Context, string, *tools.Env) (string, error) { calls++; return "frame", nil }})
+	const script = `return await tools.call("computer_use",{action:"screenshot"})`
+	if _, err := a.evalRunner("agent", a.buildToolEnv("agent", ""))(t.Context(), script, 10); err == nil {
+		t.Fatal("raw tools.call bypassed disabled scripts")
+	}
+	if calls != 0 || len(sender.requests) != 0 {
+		t.Fatalf("disabled scripts prompted or executed: calls=%d prompts=%d", calls, len(sender.requests))
+	}
+}
+
+func TestEvalComputerUseConfiguredDefaultBudgetAndPermission(t *testing.T) {
+	if !tools.ComputerUseBuilt {
+		t.Skip("built without desktop support")
+	}
+	cfg := &config.Config{ComputerUse: config.DefaultComputerUseConfig()}
+	cfg.ComputerUse.Scripts.MaxActions = 4
+	cfg.ComputerUse.Scripts.DefaultActions = 3
+	st := &session.State{ID: "sess_eval_budget", CWD: t.TempDir(), Mode: session.ModeAgent}
+	sender := &bddHTTPPermissionSender{answer: "reject"}
+	a := NewAgent(cfg, st, sender, nil)
+	a.registry.Register(&tools.Tool{Definition: llm.ToolDefinition{Name: tools.ToolComputerUse}, RequiresPermission: true,
+		Execute: func(context.Context, string, *tools.Env) (string, error) {
+			t.Fatal("rejected script executed")
+			return "", nil
+		}})
+	call := llm.ToolCall{ID: "eval", Name: tools.ToolRunEvals,
+		InputJSON: `{"computer_use":true,"code":"return await computer.screenshot()"}`}
+	if got := a.desktopLimit(call); got != 3 {
+		t.Fatalf("default budget=%d, want 3", got)
+	}
+	call.InputJSON = `{"computer_use":true,"max_actions":4,"code":"return await computer.screenshot()"}`
+	if got := a.desktopLimit(call); got != 4 {
+		t.Fatalf("explicit budget=%d, want 4", got)
+	}
+	call.InputJSON = `{"computer_use":true,"max_actions":5,"code":"return await computer.screenshot()"}`
+	if got := a.desktopLimit(call); got != 0 {
+		t.Fatalf("over-budget call accepted with %d actions", got)
+	}
+	call.InputJSON = `{"computer_use":true,"code":"return await computer.screenshot()"}`
+	if _, err := a.executeToolCall(t.Context(), call, a.buildToolEnv("agent", ""), "agent", st.ID, false); err != nil {
+		t.Fatalf("rejected permission returned an execution error: %v", err)
+	}
+	if len(sender.requests) != 1 {
+		t.Fatalf("permission prompts=%d, want 1", len(sender.requests))
+	}
+	prompt := sender.requests[0].ToolCall.Content[0].Content.Text
+	if !strings.Contains(prompt, "Allow up to 3 desktop calls") {
+		t.Fatalf("permission prompt %q does not use configured default budget", prompt)
+	}
+}
+
+func TestEvalUnavailableComputerUseRejectsBeforePermission(t *testing.T) {
+	if !tools.ComputerUseBuilt {
+		t.Skip("built without desktop support")
+	}
+	for _, tc := range []struct {
+		name     string
+		mode     session.Mode
+		toolset  bool
+		subagent bool
+	}{
+		{name: "toolset", mode: session.ModeAgent, toolset: true},
+		{name: "plan", mode: session.ModePlan},
+		{name: "ask", mode: session.ModeAsk},
+		{name: "subagent", mode: session.ModeAgent, subagent: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st := &session.State{ID: "sess_eval_" + tc.name, CWD: t.TempDir(), Mode: tc.mode}
+			// Availability is decided before approval, even in the strongest bypass mode.
+			st.SetPermissionMode(config.PermModeBypass)
+			cfg := &config.Config{ComputerUse: config.DefaultComputerUseConfig()}
+			cfg.ComputerUse.Enable = true
+			if tc.toolset {
+				st.SetSelectedToolset("no-desktop")
+				cfg.Toolsets = []config.Toolset{{Name: "no-desktop", Tools: []string{tools.ToolRunEvals}}}
+			}
+			if tc.subagent {
+				st.SetSubagentMeta(session.SubagentMeta{Tools: []string{tools.ToolRunEvals}})
+			}
+			sender := &bddHTTPPermissionSender{answer: "allow"}
+			a := NewAgent(cfg, st, sender, nil)
+			calls := 0
+			a.registry.Register(&tools.Tool{Definition: llm.ToolDefinition{Name: tools.ToolComputerUse}, RequiresPermission: true,
+				Execute: func(context.Context, string, *tools.Env) (string, error) { calls++; return "frame", nil }})
+			call := llm.ToolCall{ID: "eval", Name: tools.ToolRunEvals,
+				InputJSON: `{"computer_use":true,"code":"return await tools.call('computer_use',{action:'screenshot'})"}`}
+			result, err := a.executeToolCall(t.Context(), call, a.buildToolEnv(string(tc.mode), ""), string(tc.mode), st.ID, false)
+			if err == nil || !strings.Contains(err.Error(), "unavailable") {
+				t.Fatalf("expected unavailable desktop refusal, got %q, %v", result, err)
+			}
+			if len(sender.requests) != 0 {
+				t.Fatalf("permission prompts = %d, want none before availability refusal", len(sender.requests))
+			}
+			if calls != 0 {
+				t.Fatalf("approval bypassed desktop availability: %d calls", calls)
+			}
+		})
+	}
+}
+
 func TestEvalToolAccess(t *testing.T) {
 	st := &session.State{ID: "sess_eval", CWD: t.TempDir(), Mode: session.ModeAgent}
 	if err := os.WriteFile(filepath.Join(st.CWD, "note.txt"), []byte("private text"), 0600); err != nil {

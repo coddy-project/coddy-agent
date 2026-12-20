@@ -437,7 +437,7 @@ func (p *anthropicProvider) splitMessages(messages []Message) (string, []anthrop
 
 		switch m.Role {
 		case RoleUser:
-			result = append(result, anthropic.NewUserMessage(anthropicUserBlocks(m)...))
+			result = append(result, anthropic.NewUserMessage(anthropicUserBlocks(m, !p.openCodeMessages)...))
 			skippedTrailingAssistant = false
 
 		case RoleAssistant:
@@ -476,13 +476,20 @@ func (p *anthropicProvider) splitMessages(messages []Message) (string, []anthrop
 // block the way the other providers carry it, then the pictures as image
 // blocks - base64 data from a data URL, an https address as it is. A message
 // of pictures alone sends no empty text block, which the API refuses.
-func anthropicUserBlocks(m Message) []anthropic.ContentBlockParamUnion {
+// Only Anthropic requests replace oversized inline pictures with text.
+func anthropicUserBlocks(m Message, limitInlineImages bool) []anthropic.ContentBlockParamUnion {
 	text := m.Content
 	var images []anthropic.ContentBlockParamUnion
 	for _, ip := range m.ImageParts {
 		kind, mime, payload := sortAttachment(ip)
 		switch {
 		case kind == attachedPicture && payload != "":
+			if limitInlineImages {
+				if omission := anthropicImageOmission(ip.Name, payload); omission != "" {
+					text += "\n\n" + omission
+					continue
+				}
+			}
 			images = append(images, anthropic.NewImageBlockBase64(mime, payload))
 		case kind == attachedPicture:
 			images = append(images, anthropic.NewImageBlock(anthropic.URLImageSourceParam{URL: ip.DataURL}))

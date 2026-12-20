@@ -134,7 +134,7 @@ install -m 0644 coddy.1 ~/.local/share/man/man1/coddy.1
 
 ```sh
 pkg install -y go node npm gmake git
-gmake build TAGS="http ui scheduler memory cli gateway swarm metrics browser desktop"
+gmake build TAGS="http ui scheduler memory cli gateway swarm metrics browser desktop computeruse"
 ```
 
 **`gmake`** - это GNU make, который нужен **`Makefile`**; собственный **`make`** во FreeBSD его не

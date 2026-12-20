@@ -41,7 +41,7 @@ coddy desktop
 From a checkout, `make desktop` is `make build` with the shipped tag set:
 
 ```bash
-make desktop        # build/coddy with tags: http ui scheduler memory cli gateway swarm metrics browser desktop
+make desktop        # build/coddy with tags: http ui scheduler memory cli gateway swarm metrics browser desktop computeruse
 ./build/coddy desktop
 ```
 

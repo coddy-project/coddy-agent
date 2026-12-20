@@ -2,6 +2,54 @@
 # rows of the configuration reference (docs/ru/reference/config.md). `en` is
 # the English description the entry translates; make docs-check reports an
 # entry whose English text has changed since, and a key without an entry.
+computer_use:
+  en: "Model-driven desktop control. It takes effect only in a binary built with the computeruse tag on a supported platform."
+  ru: "Управление рабочим столом с помощью модели. Работает только в сборке с тегом computeruse на поддерживаемой платформе."
+computer_use.enable:
+  en: "Send desktop screenshots to the model provider and let the model control keyboard and mouse input on this host. Enable only when you consent to both."
+  ru: "Отправлять скриншоты рабочего стола провайдеру модели и разрешить модели управлять клавиатурой и мышью на этом хосте. Включайте, только если согласны на оба действия."
+computer_use.backend:
+  en: "Select a desktop backend. Use auto to detect the desktop, xorg or wayland for Linux, or native for Windows and macOS."
+  ru: "Выбор бэкенда рабочего стола. Укажите auto для автоопределения, xorg или wayland для Linux, native для Windows и macOS."
+computer_use.screenshot:
+  en: "Screenshot size, encoding and capture delay."
+  ru: "Размер, кодирование и задержка захвата скриншотов."
+computer_use.screenshot.resolution:
+  en: "Use source to capture at native dimensions as lossless PNG, or enter WIDTHxHEIGHT in ASCII with no leading zeros to capture a scaled JPEG. Each custom dimension must be 240-4096 pixels and the area must not exceed 4096 x 2160 pixels."
+  ru: "Масштабирование скриншота. Укажите source, чтобы сохранить исходный размер и получить PNG без потерь. Для JPEG с масштабированием задайте размер в формате WIDTHxHEIGHT символами ASCII без ведущих нулей. Длина каждой стороны должна быть в пределах 240-4096 пикселей, а площадь не должна превышать 4096 × 2160 пикселей."
+computer_use.screenshot.jpeg_quality:
+  en: "JPEG quality when the screenshot resolution is an explicit size. Does not apply to PNG screenshots captured in source mode."
+  ru: "Качество JPEG для скриншотов с явно заданным размером. Не применяется к PNG в режиме source."
+computer_use.screenshot.settle_timeout_ms:
+  en: "Wait this long after a desktop action before taking a screenshot. Set 0 to skip the wait."
+  ru: "Задержка перед скриншотом после действия на рабочем столе. Чтобы сделать снимок без ожидания, укажите 0."
+computer_use.input:
+  en: "Desktop input the model may control."
+  ru: "Устройства ввода, которыми может управлять модель."
+computer_use.input.allow_mouse:
+  en: "Let the model use the mouse."
+  ru: "Разрешить модели управлять мышью."
+computer_use.input.allow_keyboard:
+  en: "Let the model use the keyboard."
+  ru: "Разрешить модели ввод с клавиатуры."
+computer_use.safety:
+  en: "Limits for desktop actions."
+  ru: "Ограничения действий на рабочем столе."
+computer_use.safety.action_timeout_seconds:
+  en: "Time limit in seconds for a desktop action."
+  ru: "Лимит времени на действие на рабочем столе в секундах."
+computer_use.scripts:
+  en: "Computer use script execution and action limits."
+  ru: "Запуск скриптов управления рабочим столом и лимиты действий."
+computer_use.scripts.allow_scripts:
+  en: "Let the model run computer use scripts."
+  ru: "Разрешить модели запуск скриптов управления рабочим столом."
+computer_use.scripts.max_actions:
+  en: "Maximum number of desktop actions per script."
+  ru: "Максимальное число действий на рабочем столе за один скрипт."
+computer_use.scripts.default_actions:
+  en: "Action budget when a script call leaves it unspecified. Cannot exceed scripts.max_actions."
+  ru: "Лимит действий, если вызов скрипта не задаёт его. Не может превышать scripts.max_actions."
 browser:
   en: "Coddy for Browser: the extension connects to the HTTP server, lets chats work in the user's browser through the browser tool and shows the web UI in its side panel; chats of other Coddy processes and of the swarm reach the browser through this server. Needs a binary built with the browser tag; off by default. See https://coddy.dev/docs/features/browser."
   ru: "Coddy for Browser - расширение подключается к HTTP-серверу, даёт чатам работать в браузере пользователя через инструмент browser и показывает веб-интерфейс в своей боковой панели. Чаты других процессов Coddy и узлов роя доходят до браузера через этот сервер. Нужен бинарник, собранный с тегом browser. По умолчанию выключено. См. https://coddy.dev/docs/features/browser."
