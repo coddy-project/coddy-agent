@@ -1024,6 +1024,10 @@ export const messagesEn: Record<string, string> = {
   "settings.schema.providers.usage_limits_panel.label": "Usage limits panel",
   "settings.schema.providers.usage_limits_panel.desc":
     "Show account limits in Statistics, the context popover, the console footer and /usage. Applies to NeuralDeep, Codex, Devin, OpenCode Go and OpenAI-compatible providers (GET {api_base}/limits). Turn off to stop checking this provider.",
+  "settings.schema.providers.enable.label": "Enabled",
+  "settings.schema.providers.enable.desc":
+    "Turn off to hide this provider's chat models without deleting its keys or models. Saved selections fall back to the first available chat model. Requests that explicitly name a disabled model fail. Usage checks have a separate switch.",
+  "settings.providers.offBadge": "Off",
 
   "settings.schema.providers.acp.label": "ACP agent",
   "settings.schema.providers.acp.desc":
@@ -1232,7 +1236,7 @@ export const messagesEn: Record<string, string> = {
     "Offer the background option on run_command and the background task tools (default true).",
   "settings.schema.tools.background.max_concurrent.label": "Max concurrent",
   "settings.schema.tools.background.max_concurrent.desc":
-    "How many background tasks one session may run at once (default 5).",
+    "How many background tasks one session may run at once (default 20).",
   "settings.schema.tools.background.default_timeout_seconds.label":
     "Default timeout (s)",
   "settings.schema.tools.background.default_timeout_seconds.desc":
@@ -1318,10 +1322,10 @@ export const messagesEn: Record<string, string> = {
     'Definitions found inside the workspace travel with the checkout. "ask": load them but refuse to spawn one until it is approved for this workspace (the shield of its row in Definitions, coddy agents trust on the machine running coddy, or POST /coddy/subagents/{name}/trust). "allow": treat them like your own files. "deny": never read them.',
   "settings.schema.subagents.max_concurrent.label": "Max concurrent",
   "settings.schema.subagents.max_concurrent.desc":
-    "How many subagent runs the whole process may have in flight at once (default 4). Extra spawns are refused, not queued.",
+    "How many subagent runs the whole process may have in flight at once (default 10). Extra spawns are refused, not queued.",
   "settings.schema.subagents.max_depth.label": "Max depth",
   "settings.schema.subagents.max_depth.desc":
-    "How deep spawning may nest: 1 lets a session spawn subagents that cannot spawn further (default), 0 forbids spawning everywhere.",
+    "Number of subagent levels below the root session (default 3). Set to 1 for direct children only or 0 to disable spawning.",
   "settings.schema.subagents.default_timeout_seconds.label":
     "Default timeout (s)",
   "settings.schema.subagents.default_timeout_seconds.desc":

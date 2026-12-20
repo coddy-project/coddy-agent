@@ -56,6 +56,17 @@ func TestBrowserConnectFeature(t *testing.T) {
 				status, err = browserConnectStatus(ts, "chrome-extension://coddyfortestsonly", "gzip")
 				return err
 			})
+			sc.Step(`^a Safari web extension requests a WebSocket upgrade$`, func() error {
+				var err error
+				status, err = browserConnectStatus(ts, "safari-web-extension://0A1B2C3D-4E5F-4A6B-8C7D-9E0F1A2B3C4D", "identity", "Upgrade")
+				return err
+			})
+			sc.Step(`^the server switches to WebSocket$`, func() error {
+				if status != http.StatusSwitchingProtocols {
+					return fmt.Errorf("got HTTP %d, want 101", status)
+				}
+				return nil
+			})
 			sc.Step(`^the server answers HTTP 400 Bad Request$`, func() error {
 				if status != http.StatusBadRequest {
 					return fmt.Errorf("got HTTP %d, want 400", status)
@@ -79,6 +90,9 @@ func TestBrowserConnectOriginAndUpgrade(t *testing.T) {
 		want                   int
 	}{
 		{"missing origin", "", "gzip", nil, http.StatusForbidden},
+		{"Safari website", "safari-web-extension://example.org", "identity", nil, http.StatusForbidden},
+		{"Safari path", "safari-web-extension://0A1B2C3D-4E5F-4A6B-8C7D-9E0F1A2B3C4D/panel.html", "identity", nil, http.StatusForbidden},
+		{"Safari port", "safari-web-extension://0A1B2C3D-4E5F-4A6B-8C7D-9E0F1A2B3C4D:12345", "identity", nil, http.StatusForbidden},
 		{"web origin", "https://example.org", "gzip", nil, http.StatusForbidden},
 		{"plain HTTP", origin, "identity", nil, http.StatusBadRequest},
 		{"Firefox", "moz-extension://coddyfortestsonly", "gzip", nil, http.StatusBadRequest},

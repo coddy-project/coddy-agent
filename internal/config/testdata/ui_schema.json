@@ -1783,6 +1783,12 @@
             "title": "API key command",
             "type": "string"
           },
+          "enable": {
+            "default": true,
+            "description": "Turn off to hide this provider's chat models without deleting its keys or models. Saved selections fall back to the first available chat model. Requests that explicitly name a disabled model fail. Usage checks have a separate switch.",
+            "title": "Enabled",
+            "type": "boolean"
+          },
           "kimi_identity": {
             "description": "Stable random identity of this Kimi provider row.",
             "title": "Kimi identity",
@@ -1870,6 +1876,7 @@
         "x-coddy-property-order": [
           "name",
           "type",
+          "enable",
           "region",
           "mode",
           "kimi_identity",
@@ -2014,14 +2021,14 @@
           "type": "boolean"
         },
         "max_concurrent": {
-          "default": 4,
-          "description": "How many subagent runs the whole process may have in flight at once (default 4). Extra spawns are refused, not queued.",
+          "default": 10,
+          "description": "How many subagent runs the whole process may have in flight at once (default 10). Extra spawns are refused, not queued.",
           "title": "Max concurrent",
           "type": "integer"
         },
         "max_depth": {
-          "default": 1,
-          "description": "How deep spawning may nest: 1 lets a session spawn subagents that cannot spawn further (default), 0 forbids spawning everywhere.",
+          "default": 3,
+          "description": "Number of subagent levels below the root session (default 3). Set to 1 for direct children only or 0 to disable spawning.",
           "title": "Max depth",
           "type": "integer"
         },
@@ -2144,7 +2151,8 @@
               "type": "boolean"
             },
             "max_concurrent": {
-              "description": "How many background tasks one session may run at once (default 5).",
+              "default": 20,
+              "description": "How many background tasks one session may run at once (default 20).",
               "title": "Max concurrent",
               "type": "integer"
             },

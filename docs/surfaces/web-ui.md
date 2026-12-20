@@ -183,8 +183,11 @@ In **Settings → LLM providers**, select **Kimi Code** and use **Sign in with K
 *A toolset: the allowlist of the tools a small local model needs, and a denylist applied after it.*
 
 - The **Usage limits panel** switch (`providers[].usage_limits_panel`) appears for `neuraldeep`, `codex`, `devin`, `openai` and `opencode` on the Go gateway.
+- Turn off **Enabled** (`providers[].enable`, on by default) to hide a provider's models from chat pickers. The provider list marks the row **Off**. Coddy keeps the credentials and model settings. A session that used this provider falls back to the first available chat model. An explicit request for a disabled model fails. The **Usage limits panel** switch works independently.
 - The Settings drawer is 680px wide on a desktop: enough for three theme cards a row on **Appearance** and a readable measure for the forms.
 - Automated checks: **`ProviderModelList.test.tsx`** (the fetch with the row as the form holds it and without the command, the refetch for a new id or type only, add and remove, the stale row, the error line, the context badge, the filter, the containment rules), **`ModelField.test.tsx`**, **`ContextWindowField.test.tsx`** (the reported window as the placeholder, the explicit fetch writing it, a late answer for a changed id dropped), **`SettingsArraySection.test.tsx`** (the address in both directions, the back link), **`SettingsSection.test.tsx`**, **`SettingsSection.providers.test.tsx`** and **`applyProvidersChange.test.ts`** (the form blocks, provider and model cascades through every selector and fallback chain, the Toolsets tab, the reported window and the usage switch), **`features/provider_models_web_ui.feature`** (**`external/ui/bdd_provider_models_ui_test.go`**), **`features/toolsets_web_ui.feature`** (**`external/ui/bdd_toolsets_ui_test.go`**), and on the API side **`features/provider_models_fetch.feature`** with **`external/httpserver/providers_models_http_test.go`**. Live check at **390px**: the provider form scrolls vertically only (`.settings-scroll` has `scrollWidth` equal to `clientWidth`), long ids ellipsize.
+
+![The lab provider is off and its model is still configured](../assets/web-ui/provider-enable-off-dark-1280.png)
 
 ## Settings: tabs and form layout
 

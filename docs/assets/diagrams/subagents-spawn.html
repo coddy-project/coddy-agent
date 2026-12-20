@@ -181,7 +181,7 @@
           <div class="no">refused by a hook; or its context is put in front of the task</div>
           <div class="box purple">
             <span class="num">9</span><code>Limiter</code>: <code>subagents.max_concurrent</code>
-            <small style="padding-left: 24px">process-wide, default 4, re-read on every spawn</small>
+            <small style="padding-left: 24px">process-wide, default 10, re-read on every spawn</small>
           </div>
           <div class="no">refused, never queued: wait with background_wait</div>
           <div class="box blue"><span class="num">10</span>a worktree, for <code>isolation: worktree</code></div>
@@ -227,7 +227,7 @@
             <b>Mode</b>: a plan parent forces plan; an agent parent lets the definition pick
           </div>
           <div class="box">
-            <b>Depth</b>: at <code>max_depth: 1</code> children cannot spawn
+            <b>Depth</b>: <code>max_depth: 3</code> by default, root at 0
             <small><code>spawns</code> (builtin, user scope) adds one level for the names it lists:
               <code>crossreview</code> spawns <code>explore</code></small>
           </div>

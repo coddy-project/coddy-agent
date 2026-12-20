@@ -163,6 +163,14 @@
             "description": "Show this provider's account usage panel (the console footer line and /usage, the usage section and banner in the web UI) and read the provider's usage endpoint for it (GET /v1/limits for type neuraldeep, the Codex backend's usage endpoint for type codex, the seat-management status RPC for type devin, GET {api_base}/limits for type openai). For type kimi, subscription usage reads /usages and Platform has no usage source. For type opencode, only the Go gateway reports limits (GET /inference/go/v1/usage). An acp row whose command is pi-acp reads the Google AI Ultra monthly allowance (percent used is 100 minus remainingPercentage, plus resetTime) and drops that bearer; model calls stay on pi-acp. Omit or true keeps the panel on; false hides it and stops those reads for this row. Only providers whose type has a usage source are affected, plus that pi-acp command.",
             "default": true
           },
+          "enable": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Enable chat models from this provider (default true). With false, Coddy keeps credentials and models, hides them from chat pickers and rejects explicit requests for these models. Saved selections fall back to the first available chat model. Usage checks are independent.",
+            "default": true
+          },
           "acp": {
             "type": [
               "object",
@@ -799,7 +807,7 @@
             "max_concurrent": {
               "type": "integer",
               "description": "How many background tasks one session may run at once. 0 uses the default.",
-              "default": 5
+              "default": 20
             },
             "default_timeout_seconds": {
               "type": "integer",
@@ -1061,7 +1069,7 @@
         "max_concurrent": {
           "type": "integer",
           "description": "How many subagent runs the whole process may have in flight at once, whatever session started them. Starting past the limit is refused, not queued. 0 uses the default.",
-          "default": 4
+          "default": 10
         },
         "max_depth": {
           "type": [
@@ -1069,7 +1077,7 @@
             "null"
           ],
           "description": "How deep spawning may nest: 1 lets a session spawn subagents that cannot spawn further; 0 forbids spawning everywhere. Omit for the default.",
-          "default": 1
+          "default": 3
         },
         "default_timeout_seconds": {
           "type": "integer",

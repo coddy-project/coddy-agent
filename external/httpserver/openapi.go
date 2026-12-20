@@ -21,7 +21,7 @@ func openAPISpec() map[string]interface{} {
 		"openapi": "3.0.3",
 		"info": map[string]interface{}{
 			"title": "Coddy HTTP API",
-			"description": "OpenAI-compatible endpoints backed by Coddy sessions and agents. **`GET /v1/models`** returns one list: **agent**, **plan**, and **ask** first (**`owned_by`**: **`coddy`**), then every chat-capable **`models[].model`** row (**`id`** is the YAML selector, **`owned_by`** is the provider prefix; a provider row named **`coddy`** gives its rows **`owned_by`** **`coddy`** too, a session profile carries **`profile: true`**). " +
+			"description": "OpenAI-compatible endpoints backed by Coddy sessions and agents. **`GET /v1/models`** returns one list: **agent**, **plan**, and **ask** first (**`owned_by`**: **`coddy`**), then every chat-capable **`models[].model`** row (**`id`** is the YAML selector, **`owned_by`** is the provider prefix; a provider row named **`coddy`** gives its rows **`owned_by`** **`coddy`** too, a session profile carries **`profile: true`**). **`providers[].enable: false`** hides the provider's chat models without removing them. An explicit **`model`** or **`metadata.model`** selecting one returns **400** (**`provider_disabled`**), as does a profile request with no remaining chat model after disabling providers. " +
 				"Classify POST **model** values: **agent** / **plan** / **ask** run the ReAct agent; a selector with **provider/rest** form (see config) that appears in **`models`** runs one provider call with the client's messages and function tools; Coddy does not execute those tools. " +
 				"**`metadata.model`** may appear only on agent/plan/ask requests to set the session **`SelectedModelID`**; it is **not** allowed on direct completion. " +
 				"**`metadata.reasoning`** (optional, agent/plan/ask only) sets the reasoning level; it must be one of the effective model's **`reasoning_levels`**, or **`off`** where the model's provider can turn thinking off (null/empty clears). **`metadata.toolset`** (optional, agent/plan/ask only) picks a **`toolsets[]`** preset for the session, or **`default`** for every tool of the mode; a name the configuration does not have is **400**. Levels map to provider controls (**`reasoning_effort`**; **`qwen3*`** models on OpenAI-compatible providers also pin **`chat_template_kwargs.enable_thinking`**, off included). " +
@@ -2390,7 +2390,7 @@ func openAPISpec() map[string]interface{} {
 					"operationId": "browserConnect",
 					"security":    []interface{}{},
 					"parameters": []interface{}{
-						map[string]interface{}{"in": "header", "name": "Origin", "required": true, "schema": map[string]string{"type": "string"}, "description": "A chrome-extension:// or moz-extension:// origin."},
+						map[string]interface{}{"in": "header", "name": "Origin", "required": true, "schema": map[string]string{"type": "string"}, "description": "A chrome-extension://, moz-extension://, or safari-web-extension:// origin."},
 						map[string]interface{}{"in": "header", "name": "Connection", "required": true, "schema": map[string]string{"type": "string"}, "description": "Must include the Upgrade token."},
 						map[string]interface{}{"in": "header", "name": "Upgrade", "required": true, "schema": map[string]string{"type": "string", "example": "websocket"}},
 						map[string]interface{}{"in": "header", "name": "Sec-WebSocket-Key", "required": true, "schema": map[string]string{"type": "string"}},

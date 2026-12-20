@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"log/slog"
 	"net/http"
-	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -53,16 +52,6 @@ func NewServer(hub *Hub, key func() string, log *slog.Logger) *Server {
 	return &Server{Hub: hub, Key: key, Log: log, sockets: make(map[*websocket.Conn]struct{})}
 }
 
-// extensionOrigin accepts the origin of an extension page or worker - a
-// Chromium extension's (Chrome, Yandex Browser) or a Firefox one's - and
-// nothing else, so a web page the user visits cannot open the socket, even to
-// a server on localhost.
-func extensionOrigin(origin string) bool {
-	u, err := url.Parse(origin)
-	return err == nil && (u.Scheme == "chrome-extension" || u.Scheme == "moz-extension") && u.Host != "" && u.Path == "" &&
-		u.User == nil && u.RawQuery == "" && u.Fragment == ""
-}
-
 func (s *Server) key() string {
 	if s.Key == nil {
 		return ""
@@ -83,7 +72,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	origin := r.Header.Get("Origin")
-	if origin != "" && !extensionOrigin(origin) {
+	if origin != "" && !ExtensionOrigin(origin) {
 		http.Error(w, "extension origin required", http.StatusForbidden)
 		return
 	}
@@ -100,7 +89,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	switch {
 	case r.URL.Path == pathConnect:
-		if !extensionOrigin(origin) {
+		if !ExtensionOrigin(origin) {
 			http.Error(w, "extension origin required", http.StatusForbidden)
 			return
 		}

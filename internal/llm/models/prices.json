@@ -882,6 +882,11 @@
     "output": 0,
     "cached": 0
   },
+  "nemotron-3.5-super-vl": {
+    "input": 0.15,
+    "output": 0.5,
+    "cached": 0.02
+  },
   "nemotron-3.5-super-vl-free": {
     "input": 0,
     "output": 0,

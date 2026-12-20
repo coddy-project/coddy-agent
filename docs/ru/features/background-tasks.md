@@ -250,7 +250,7 @@ SPA **опрашивает** эти эндпоинты, а не слушает S
 tools:
   background:
     enable: true
-    max_concurrent: 5
+    max_concurrent: 20
     default_timeout_seconds: 900
     max_timeout_seconds: 3600
     output_buffer_bytes: 262144

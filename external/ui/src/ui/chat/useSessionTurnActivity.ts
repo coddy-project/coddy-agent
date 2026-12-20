@@ -9,6 +9,7 @@ type Activity = { active: boolean; revision: number; generation: number };
 type Options = {
   sessionId: string;
   connected: boolean;
+  visible?: boolean;
   postPending: (sid: string) => boolean;
   onQueueRead: (sid: string) => (queue: QueuedMessageEvent) => void;
   onReconcile: (sid: string, active: boolean, wasActive: boolean) => void;
@@ -157,7 +158,7 @@ export function useSessionTurnActivity(options: Options) {
 
   useEffect(() => {
     const sid = options.sessionId.trim();
-    if (!sid) return;
+    if (!sid || options.visible === false) return;
     void refresh(sid);
     const timer = window.setInterval(() => {
       // Even with events connected, reconcile an active turn: a relay can fail
@@ -166,7 +167,7 @@ export function useSessionTurnActivity(options: Options) {
         void refresh(sid, true, false);
     }, RECONCILE_MS);
     return () => window.clearInterval(timer);
-  }, [options.sessionId, get, refresh]);
+  }, [options.sessionId, options.visible, get, refresh]);
 
   const ready = useCallback(() => {
     const ids = new Set([callbacks.current.sessionId.trim()]);

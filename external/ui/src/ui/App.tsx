@@ -1,3 +1,8 @@
+import { desktopFrame, useDesktopFrameVisible } from "./useDesktopFrameVisible";
+import {
+  createDesktopEventRefresh,
+  createDesktopSnapshotGate,
+} from "./desktopEventRefresh";
 import {
   pickServiceTier,
   readServiceTierCookie,
@@ -572,6 +577,7 @@ function isStackedShell(): boolean {
 }
 
 export function App() {
+  const desktopFrameVisible = useDesktopFrameVisible();
   const extensions = useExtensions();
   const { t, locale } = useT();
   const confirm = useConfirm();
@@ -1263,6 +1269,7 @@ export function App() {
   const turnActivity = useSessionTurnActivity({
     sessionId,
     connected: serverEventsConnected,
+    visible: desktopFrameVisible,
     onTurnProgress: (sid, progress) =>
       progress
         ? applyTurnProgress(sid, progress, "activity")
@@ -1415,7 +1422,7 @@ export function App() {
 
   useEffect(() => {
     const sid = sessionId.trim();
-    if (!sid || !generating) {
+    if (!sid || !generating || !desktopFrameVisible) {
       return;
     }
     void refreshSessionStats(sid);
@@ -1423,7 +1430,7 @@ export function App() {
       void refreshSessionStats(sid);
     }, 800);
     return () => window.clearInterval(timer);
-  }, [sessionId, generating, refreshSessionStats]);
+  }, [sessionId, generating, refreshSessionStats, desktopFrameVisible]);
 
   const sidebarActiveId = sessionId.trim() || activeDraftId.trim();
   // Read by the stable Settings callback below, which must see the session on
@@ -3503,11 +3510,12 @@ export function App() {
       setBackgroundRunning(0);
       return;
     }
-    void refreshBackgroundTasks({ silent: !tasksOpen });
-  }, [sessionId, tasksOpen, refreshBackgroundTasks]);
+    if (desktopFrameVisible)
+      void refreshBackgroundTasks({ silent: !tasksOpen });
+  }, [sessionId, tasksOpen, refreshBackgroundTasks, desktopFrameVisible]);
 
   useEffect(() => {
-    if (!sessionId.trim()) {
+    if (!sessionId.trim() || !desktopFrameVisible) {
       return;
     }
     // A background subagent waiting for a permission answer is still a running
@@ -3517,44 +3525,67 @@ export function App() {
       void refreshBackgroundTasks({ silent: true });
     }, tasksPollIntervalMs(backgroundRunning));
     return () => window.clearInterval(id);
-  }, [sessionId, backgroundRunning, refreshBackgroundTasks]);
+  }, [
+    sessionId,
+    backgroundRunning,
+    refreshBackgroundTasks,
+    desktopFrameVisible,
+  ]);
 
   // Elapsed labels must advance between polls, so the clock ticks on its own
   // while something is actually running.
   useEffect(() => {
-    if (backgroundRunning <= 0) {
+    if (backgroundRunning <= 0 || !desktopFrameVisible) {
       return;
     }
     const id = window.setInterval(() => setBackgroundNowMs(Date.now()), 1000);
     return () => window.clearInterval(id);
-  }, [backgroundRunning]);
+  }, [backgroundRunning, desktopFrameVisible]);
 
   useEffect(() => {
-    if (!schedulerOpen || schedulerHttpLinked === false) {
+    if (
+      !desktopFrameVisible ||
+      !schedulerOpen ||
+      schedulerHttpLinked === false
+    ) {
       return;
     }
     void refreshSchedulerJobs();
-  }, [schedulerOpen, schedulerHttpLinked, refreshSchedulerJobs]);
+  }, [
+    schedulerOpen,
+    schedulerHttpLinked,
+    refreshSchedulerJobs,
+    desktopFrameVisible,
+  ]);
 
   // The rail counts the scheduler's running jobs from the start, not from the
   // first time the Scheduler is opened; the turn events keep the count.
   const refreshSchedulerJobsRef = useRef(refreshSchedulerJobs);
   refreshSchedulerJobsRef.current = refreshSchedulerJobs;
   useEffect(() => {
-    if (schedulerHttpLinked === true) {
+    if (desktopFrameVisible && schedulerHttpLinked === true) {
       void refreshSchedulerJobsRef.current({ silent: true });
     }
-  }, [schedulerHttpLinked]);
+  }, [schedulerHttpLinked, desktopFrameVisible]);
 
   useEffect(() => {
-    if (!schedulerOpen || schedulerHttpLinked !== true) {
+    if (
+      !desktopFrameVisible ||
+      !schedulerOpen ||
+      schedulerHttpLinked !== true
+    ) {
       return;
     }
     const id = window.setInterval(() => {
       void refreshSchedulerJobs({ silent: true });
     }, SCHEDULER_JOBS_POLL_MS);
     return () => window.clearInterval(id);
-  }, [schedulerOpen, schedulerHttpLinked, refreshSchedulerJobs]);
+  }, [
+    schedulerOpen,
+    schedulerHttpLinked,
+    refreshSchedulerJobs,
+    desktopFrameVisible,
+  ]);
 
   const schedulerRunsJobId =
     schedulerEditor?.mode === "runs" ? schedulerEditor.jobId : "";
@@ -3639,11 +3670,20 @@ export function App() {
       setSchedulerRunsError(null);
       return;
     }
-    void refreshSchedulerRuns();
-  }, [schedulerRunsJobId, schedulerRunsSessionId, refreshSchedulerRuns]);
+    if (desktopFrameVisible) void refreshSchedulerRuns();
+  }, [
+    schedulerRunsJobId,
+    schedulerRunsSessionId,
+    refreshSchedulerRuns,
+    desktopFrameVisible,
+  ]);
 
   useEffect(() => {
-    if (!schedulerRunsJobId || !schedulerRunsSessionId) {
+    if (
+      !desktopFrameVisible ||
+      !schedulerRunsJobId ||
+      !schedulerRunsSessionId
+    ) {
       return;
     }
     const id = window.setInterval(() => {
@@ -3651,6 +3691,7 @@ export function App() {
     }, tasksPollIntervalMs(schedulerRunsRunning));
     return () => window.clearInterval(id);
   }, [
+    desktopFrameVisible,
     schedulerRunsJobId,
     schedulerRunsSessionId,
     schedulerRunsRunning,
@@ -3659,12 +3700,12 @@ export function App() {
 
   // A running run keeps the panel's clock ticking like the chat's panel does.
   useEffect(() => {
-    if (schedulerRunsRunning <= 0) {
+    if (schedulerRunsRunning <= 0 || !desktopFrameVisible) {
       return;
     }
     const id = window.setInterval(() => setBackgroundNowMs(Date.now()), 1000);
     return () => window.clearInterval(id);
-  }, [schedulerRunsRunning]);
+  }, [schedulerRunsRunning, desktopFrameVisible]);
 
   useEffect(() => {
     void (async () => {
@@ -3964,7 +4005,7 @@ export function App() {
       activityOnly: boolean = false,
       poll: boolean = false,
     ): Promise<SessionRow[] | null> => {
-      if (!sessionsListMountedRef.current) return null;
+      if (!sessionsListMountedRef.current || !desktopFrameVisible) return null;
       const reads = [...sessionsKeywordReadsRef.current.values()];
       const recovery =
         poll && reset && reads.some((read) => read.kind === "rows");
@@ -4225,6 +4266,7 @@ export function App() {
   }, [sessions, items, sessionId]);
 
   useEffect(() => {
+    if (!desktopFrameVisible) return;
     const hasBackgroundTurn = sessions.some(
       (s) => !!s.turnActive && s.id !== sessionId,
     );
@@ -4250,6 +4292,7 @@ export function App() {
     }, 2000);
     return () => window.clearInterval(timer);
   }, [
+    desktopFrameVisible,
     composerActivityEpoch,
     sessions,
     sessionId,
@@ -4258,13 +4301,41 @@ export function App() {
     historyActiveCount,
   ]);
 
+  const desktopSnapshotGate = useMemo(() => createDesktopSnapshotGate(), []);
+  const refreshEventLists = useStableHandler(() => {
+    void loadSessionsList(true);
+  });
+  const refreshEventScheduler = useStableHandler(() => {
+    if (desktopFrameVisible && schedulerHttpLinked === true)
+      void refreshSchedulerJobs({ silent: true });
+  });
+  const eventListRefresh = useMemo(
+    () => createDesktopEventRefresh(refreshEventLists),
+    [refreshEventLists],
+  );
+  const eventSchedulerRefresh = useMemo(
+    () => createDesktopEventRefresh(refreshEventScheduler),
+    [refreshEventScheduler],
+  );
+  useEffect(
+    () => () => {
+      eventListRefresh.cancel();
+      eventSchedulerRefresh.cancel();
+    },
+    [eventListRefresh, eventSchedulerRefresh],
+  );
+  const noteEventList = () => {
+    if (!desktopFrameVisible) return;
+    if (desktopFrame()) eventListRefresh.schedule();
+    else refreshEventLists();
+  };
   // The Scheduler's rail count is the scheduler's runs_active, read with the
   // job list. A run is a turn like any other, so every turn edge reads it
   // again, whether or not the Scheduler is open.
   const noteSchedulerTurn = () => {
-    if (schedulerHttpLinked === true) {
-      void refreshSchedulerJobs({ silent: true });
-    }
+    if (!desktopFrameVisible || schedulerHttpLinked !== true) return;
+    if (desktopFrame()) eventSchedulerRefresh.schedule();
+    else refreshEventScheduler();
   };
 
   // Handlers are read through a ref so the subscription below can mount once: it must
@@ -4276,8 +4347,10 @@ export function App() {
     // supervisor shows here too, not only in the tab reading the turn.
     sessionGoal: (update: SessionGoalUpdate) => applySessionGoal(update),
     turnStarted: (sid: string) => {
-      void loadSessionsList(true);
-      noteSchedulerTurn();
+      if (!desktopFrame() || desktopSnapshotGate.live()) {
+        noteEventList();
+        noteSchedulerTurn();
+      }
       const key = sid.trim();
       attention.turnStarted(key);
       if (key === viewedSessionIdRef.current.trim()) retirePromptSuggestion();
@@ -4303,7 +4376,7 @@ export function App() {
       if (sid.trim() && sid.trim() === viewedSessionIdRef.current.trim()) {
         void refreshWorkspaceContext(sid.trim());
       }
-      void loadSessionsList(true);
+      noteEventList();
       noteSchedulerTurn();
       const key = sid.trim();
       if (!key) return;
@@ -4315,7 +4388,7 @@ export function App() {
         return;
       // The event has no turn identity: an owned or observed successor may
       // already be active. Keep polling until REST confirms admission is idle.
-      void turnActivity.refresh(key);
+      if (desktopFrameVisible) void turnActivity.refresh(key);
     },
     providerUsage: providerUsageState.applyPushed,
     // The configuration swapped: every config-derived list reads again, and
@@ -4339,14 +4412,17 @@ export function App() {
       prompt: SubagentPermissionEvent,
     ) => {
       attention.subagentPermission(parentSid, prompt);
-      if (parentSid.trim() === viewedSessionIdRef.current.trim()) {
+      if (
+        desktopFrameVisible &&
+        parentSid.trim() === viewedSessionIdRef.current.trim()
+      ) {
         void refreshBackgroundTasks({ silent: true });
       }
     },
     // The question itself stays on the composer stream. The global event only
     // tells every History view to re-read the row's questionPending flag.
     questionPending: () => {
-      void loadSessionsList(true);
+      noteEventList();
     },
     // A canvas of the chat changed: the open boards read again. A page the
     // agent put on a .canvas file, or a file it opened, opens in the Files
@@ -4398,7 +4474,9 @@ export function App() {
       void loadMessages(key, { freshLoad: true });
     },
     ready: () => {
-      void loadSessionsList(true);
+      desktopSnapshotGate.ready();
+      noteEventList();
+      if (desktopFrame()) noteSchedulerTurn();
       // A config_reloaded may have been missed while the stream was down: the
       // Settings copy is read again if the drawer ever held one, and so is the
       // permission mode a new chat starts under.
@@ -4412,7 +4490,7 @@ export function App() {
       }
       for (const request of stopPendingBySidRef.current.values())
         request.superseded = true;
-      turnActivity.ready();
+      if (desktopFrameVisible) turnActivity.ready();
       attention.setLive(true);
     },
   };
@@ -4457,7 +4535,10 @@ export function App() {
         serverEventHandlersRef.current.sessionRewound(sid),
       onConnectedChange: (connected) => {
         // Until `ready` the stream replays what was already there.
-        if (!connected) attentionRef.current?.setLive(false);
+        if (!connected) {
+          desktopSnapshotGate.disconnect();
+          attentionRef.current?.setLive(false);
+        }
         setServerEventsConnected(connected);
       },
       onReady: () => serverEventHandlersRef.current.ready(),
@@ -4465,6 +4546,13 @@ export function App() {
     });
     return () => ctl.abort();
   }, []);
+
+  const wasDesktopFrameVisible = useRef(desktopFrameVisible);
+  useEffect(() => {
+    if (desktopFrameVisible && !wasDesktopFrameVisible.current)
+      void loadSessionsList(true);
+    wasDesktopFrameVisible.current = desktopFrameVisible;
+  }, [desktopFrameVisible, loadSessionsList]);
 
   useEffect(() => {
     if (!sessionsOpen) {

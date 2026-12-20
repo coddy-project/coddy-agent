@@ -1059,6 +1059,10 @@ export const messagesRu: Record<string, string> = {
   "settings.schema.providers.usage_limits_panel.label": "Панель лимитов",
   "settings.schema.providers.usage_limits_panel.desc":
     "Показывать лимиты аккаунта в статистике, во всплывающей панели контекста, внизу консоли и в /usage. Работает с NeuralDeep, Codex, Devin, OpenCode Go и OpenAI-совместимыми провайдерами (GET {api_base}/limits). Если выключить панель, Coddy перестанет запрашивать лимиты этого провайдера.",
+  "settings.schema.providers.enable.label": "Включён",
+  "settings.schema.providers.enable.desc":
+    "Выключите провайдера, чтобы скрыть его модели в чате. Ключи и модели сохранятся. Вместо сохранённой модели Coddy выберет первую доступную. Запросы с явным указанием отключённой модели вернут ошибку. Проверку лимитов можно выключить отдельно.",
+  "settings.providers.offBadge": "Выкл.",
 
   "settings.schema.providers.acp.label": "ACP-агент",
   "settings.schema.providers.acp.desc":
@@ -1273,7 +1277,7 @@ export const messagesRu: Record<string, string> = {
   "settings.schema.tools.background.max_concurrent.label":
     "Максимум одновременно",
   "settings.schema.tools.background.max_concurrent.desc":
-    "Сколько фоновых задач одна сессия может запускать одновременно (по умолчанию 5).",
+    "Сколько фоновых задач может одновременно выполняться в одной сессии (по умолчанию 20).",
   "settings.schema.tools.background.default_timeout_seconds.label":
     "Таймаут по умолчанию (с)",
   "settings.schema.tools.background.default_timeout_seconds.desc":
@@ -1362,10 +1366,10 @@ export const messagesRu: Record<string, string> = {
     'Определения, найденные внутри рабочего пространства, приходят вместе с чекаутом. Значение "ask" загружает их, но отказывает в запуске, пока определение не одобрено для этого рабочего пространства на машине, где запущен coddy (щитом в его строке в разделе "Определения", командой coddy agents trust на машине, где запущен coddy, или POST /coddy/subagents/{name}/trust). Значение "allow" считает их вашими собственными файлами. Значение "deny" никогда их не читает.',
   "settings.schema.subagents.max_concurrent.label": "Максимум одновременно",
   "settings.schema.subagents.max_concurrent.desc":
-    "Сколько запусков субагентов может одновременно выполняться во всём процессе (по умолчанию 4). Лишние запуски отклоняются, а не ставятся в очередь.",
+    "Сколько субагентов могут работать одновременно во всём процессе (по умолчанию 10). При достижении лимита Coddy отклоняет новые запуски без очереди.",
   "settings.schema.subagents.max_depth.label": "Максимальная глубина",
   "settings.schema.subagents.max_depth.desc":
-    "Насколько глубоко может вкладываться порождение субагентов. Значение 1 позволяет сессии запускать субагентов, которые сами не могут порождать дальше (по умолчанию), 0 запрещает порождение везде.",
+    "Число уровней субагентов под корневой сессией (по умолчанию 3). При значении 1 запускать субагентов может только корневая сессия, при 0 запуск запрещён.",
   "settings.schema.subagents.default_timeout_seconds.label":
     "Таймаут по умолчанию (с)",
   "settings.schema.subagents.default_timeout_seconds.desc":

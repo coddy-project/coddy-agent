@@ -15,7 +15,7 @@ func TestTitleBarButtonSizes(t *testing.T) {
 .page-actions .bar-btn`: {"width: 34px;", "height: 33px;"},
 		`.menu-btn svg,
 .page-actions .bar-btn svg`: {"width: 20px;", "height: 20px;"},
-		`.tab`:                    {"height: 33px;", "flex: 0 1 var(--tab-width);", "max-width: var(--tab-width);"},
+		`.tab`:                    {"height: 33px;", "flex: 0 1 auto;", "width: 224px;", "min-width: 80px;"},
 		`.window-btns`:            {"align-items: stretch;", "gap: 0;", "margin-top: -5px;", "margin-right: -8px;"},
 		`.window-btns .win`:       {"width: 38px;", "height: 38px;", "border-radius: 0;"},
 		`.window-btns .win:hover`: {"color-mix(in srgb, var(--text) 14%, transparent)", "color: var(--text);"},
@@ -47,7 +47,7 @@ func TestSystemWindowChrome(t *testing.T) {
 		`:root[data-frame="system"] .window-btns,
 :root[data-frame="system"] #resize-edges`: {"display: none;"},
 		`:root[data-frame="system"] body`:                 {"--window-radius: 0;"},
-		`:root[data-frame="system"][data-framed="false"]`: {"--strip-start: max(0px, calc(var(--window-left-inset, 0px) - 7px));"},
+		`:root[data-frame="system"][data-framed="false"]`: {"--strip-start: max(0px, calc(var(--window-left-inset, 0px) - var(--menu-icon-inset, 7px)));"},
 		`.tabs`: {"padding: 5px 8px 0 var(--strip-start, 8px);"},
 		`.menu`: {"left: var(--strip-start, 8px);"},
 	} {

@@ -1820,8 +1820,8 @@ func TestSpawnSubagentWithoutAWakerDoesNotPromiseAWake(t *testing.T) {
 	}
 }
 
-func TestSpawnSubagentDefaultDepthLeavesChildWithoutSpawn(t *testing.T) {
-	rig := newSubagentRig(t, nil) // max_depth 1: the parent sits at max_depth-1
+func TestSpawnSubagentDepthOneLeavesChildWithoutSpawn(t *testing.T) {
+	rig := newSubagentRig(t, func(cfg *config.Config) { cfg.Subagents.MaxDepth = new(1) })
 	rig.approvedDefinition("reviewer", "")
 	rig.setChildProvider(func(*session.State) llm.Provider { return scripted(answerStep("REPORT: leaf")) })
 
@@ -1920,7 +1920,7 @@ func (p *scriptedProvider) toolResultFor(callID string) (string, bool) {
 // subagents.max_depth, only to the names on the list, and the deeper
 // children never get spawn_agent.
 func TestSpawnAllowlistExtendsOneLevelPastTheDepthCap(t *testing.T) {
-	rig := newSubagentRig(t, nil) // max_depth 1: the coordinator sits at the cap
+	rig := newSubagentRig(t, func(cfg *config.Config) { cfg.Subagents.MaxDepth = new(1) })
 	rig.userDefinition("coordinator", "spawns: [reviewer]\n")
 	rig.userDefinition("reviewer", "")
 	rig.userDefinition("other", "")
@@ -1982,7 +1982,7 @@ func TestSpawnAllowlistExtendsOneLevelPastTheDepthCap(t *testing.T) {
 // A project-scope spawns declaration is parsed and shown in the catalog but
 // must not widen the depth guard.
 func TestSpawnsOnAProjectDefinitionIsIgnored(t *testing.T) {
-	rig := newSubagentRig(t, nil) // max_depth 1
+	rig := newSubagentRig(t, func(cfg *config.Config) { cfg.Subagents.MaxDepth = new(1) })
 	rig.approvedDefinition("coordinator", "spawns: [reviewer]\n")
 	rig.approvedDefinition("reviewer", "")
 	rig.setChildProvider(func(*session.State) llm.Provider { return scripted(answerStep("REPORT: done")) })

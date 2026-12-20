@@ -718,6 +718,8 @@ test("a field of a provider or model row is indexed once per row, under that row
     "codex",
     "devin",
   ]);
+  // the pause switch belongs to every provider row
+  expect(rowsOf("providers:enable")).toEqual(PROVIDER_ROWS);
   // the Models block of the provider form is a landmark of every row
   expect(rowsOf("landmark:providers:models")).toEqual(PROVIDER_ROWS);
   // the rows are the form's own: a type edited in the document is the type
