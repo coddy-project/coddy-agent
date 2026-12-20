@@ -198,11 +198,28 @@ detaches from the terminal just as it does with `--daemon`. Your shell window
 stays open.
 
 Windows can show a console before the standard binary reads its arguments.
-To prevent even a brief flash, run `make windows-gui` from the repository root.
-Use the resulting `build/windows-gui/coddy.exe` on its own. For example, set
-the target of a Windows shortcut to `"C:\Coddy\coddy.exe" serve --hide-terminal`
-after copying the file there. Interactive shells can return the prompt before
-this build finishes. Keep the standard binary for interactive CLI work.
+PowerShell can start that binary already hidden, without a special build.
+
+```powershell
+Start-Process -FilePath coddy.exe -ArgumentList 'serve','--hide-terminal' -WindowStyle Hidden
+```
+
+When a shortcut starts Coddy directly, PowerShell is not involved, so the
+console binary can still flash. For this noninteractive `serve` startup alone,
+run `make windows-gui` from the repository root. Copy the resulting
+`build/windows-gui/coddy.exe`, for example to `C:\Coddy`, and set the shortcut
+target to `"C:\Coddy\coddy.exe" serve --hide-terminal`. Do not use this build as
+a general CLI. Interactive shells can print the next prompt before this build
+finishes, so keep it for the noninteractive `serve` shortcut alone. Check the
+installation with the standard binary first.
+
+```bash
+coddy serve --dry-run
+```
+
+`coddy update` installs release binaries, so it can replace this hand-built GUI
+executable with the standard CLI build. After such an update, run
+`make windows-gui` again and copy the result back.
 
 The command detaches and returns. What it leaves behind is a **dispatcher**: a process
 that runs the subsystems in a **worker** process and starts a new worker whenever that

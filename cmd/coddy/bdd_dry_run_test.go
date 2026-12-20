@@ -9,6 +9,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -23,6 +24,7 @@ import (
 	"github.com/cucumber/godog"
 
 	"github.com/EvilFreelancer/coddy-agent/internal/config"
+	"github.com/EvilFreelancer/coddy-agent/internal/serve"
 )
 
 type dryRunState struct {
@@ -356,6 +358,15 @@ func initializeDryRunScenario(sc *godog.ScenarioContext) {
 	sc.Step(`^I run coddy acp with --dry-run --test-config$`, s.runACPDryVerbose)
 	sc.Step(`^I run coddy serve with --dry-run$`, s.runServeDry)
 	sc.Step(`^I run coddy serve with --dry-run --test-config$`, s.runServeDryVerbose)
+	sc.Step(`^I run coddy serve with --hide-terminal --dry-run --test-config$`, func() error {
+		return s.run(runServe, "--hide-terminal", "--dry-run", "--test-config")
+	})
+	sc.Step(`^no dispatcher is recorded$`, func() error {
+		if _, err := serve.ReadRecord(s.home); !errors.Is(err, serve.ErrNoDispatcher) {
+			return fmt.Errorf("expected no dispatcher after dry run, got %v", err)
+		}
+		return nil
+	})
 	sc.Step(`^the report says the config is valid$`, s.reportSaysValid)
 	sc.Step(`^the report is a single status line starting with "([^"]*)"$`, s.singleStatusLine)
 	sc.Step(`^the command succeeds$`, s.commandSucceeds)

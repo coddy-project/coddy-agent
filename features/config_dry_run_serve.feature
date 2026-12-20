@@ -10,6 +10,13 @@ Feature: coddy serve --dry-run checks the addresses it would bind
     Then the command succeeds
     And the report marks httpserver as ok mentioning "free"
 
+  Scenario: a hidden launch can be checked without starting the dispatcher
+    Given a config.yaml with the HTTP API on a free port and a provider that answers
+    When I run coddy serve with --hide-terminal --dry-run --test-config
+    Then the command succeeds
+    And the report marks httpserver as ok mentioning "free"
+    And no dispatcher is recorded
+
   Scenario: a port another process holds is reported at httpserver.port
     Given a config.yaml with the HTTP API on a port another process holds
     When I run coddy serve with --dry-run

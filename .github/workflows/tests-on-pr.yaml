@@ -513,11 +513,9 @@ jobs:
           go build -tags='http' -o build/coddy.exe ./cmd/coddy
           python examples/cli/cli_e2e_windows_service.py --binary build/coddy.exe
 
-      - name: Check windowless Windows startup
+      - name: Exercise the standard binary without a console
         shell: pwsh
-        run: |
-          go build -tags='http,windowsgui' -ldflags='-H=windowsgui' -o build/windows-gui/coddy.exe ./cmd/coddy
-          python examples/cli/cli_e2e_windows_service.py --windowless --binary build/windows-gui/coddy.exe
+        run: python examples/cli/cli_e2e_windows_service.py --windowless --binary build/coddy.exe
 
       - name: Test the repository rule adapters
         shell: bash
@@ -532,6 +530,12 @@ jobs:
           npm ci --no-fund --no-audit
           npm run build:go
           npm test
+
+      - name: Build and exercise the GUI binary without a console
+        shell: bash
+        run: |
+          make -o ui-build windows-gui
+          python examples/cli/cli_e2e_windows_service.py --windowless --gui --binary build/windows-gui/coddy.exe
 
       - name: Check native Windows fixture regressions
         run: >-

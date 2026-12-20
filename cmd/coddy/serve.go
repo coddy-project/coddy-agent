@@ -141,12 +141,6 @@ func runServeContext(ctx context.Context, args []string, ready func()) error {
 	if *testConfig && !*dryRun {
 		return runConfigTest(cli)
 	}
-	// The dispatcher keeps --hide-terminal for worker replacements and restart.
-	// Only the original command should launch a daemon.
-	if *hideTerminal && !*dryRun && serve.Role() == "" {
-		platform.HideOwnConsole()
-		*daemon = true
-	}
 
 	// applyProcessOverrides re-applies everything the operator decided outside
 	// config.yaml: the flags they typed and the credentials they kept in the
@@ -210,6 +204,12 @@ func runServeContext(ctx context.Context, args []string, ready func()) error {
 		return runServeDryRun(cli, *testConfig, applyProcessOverrides, httpListenAddr, swarmListenAddr,
 			len(outOfBandTokens(*authToken, httpserver.TokenEnvVar)) > 0)
 	}
+	// Both the dispatcher and its worker replay the flag. Keep their console
+	// helpers windowless too, without changing unrelated CLI invocations.
+	role := serve.Role()
+	if *hideTerminal && (role == serve.RoleDispatcher || role == serve.RoleWorker) {
+		platform.UseWindowlessCommands()
+	}
 	paths, err := config.Resolve(cli)
 	if err != nil {
 		return err
@@ -264,18 +264,18 @@ func runServeContext(ctx context.Context, args []string, ready func()) error {
 	// configuration this binary cannot honour is refused in the terminal that
 	// typed the command, not in a log file nobody is tailing yet.
 	daemonOpts := serve.DaemonOptions{
-		Home:         paths.Home,
-		Config:       paths.ConfigPath,
-		Args:         typedServeFlags(fs),
-		HideTerminal: *hideTerminal,
-		Log:          log,
+		Home:   paths.Home,
+		Config: paths.ConfigPath,
+		Args:   typedServeFlags(fs),
+		Log:    log,
 	}
 	switch {
-	case serve.Role() == serve.RoleDispatcher:
+	case role == serve.RoleDispatcher:
 		ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 		defer stop()
 		return serve.RunDispatcher(ctx, daemonOpts)
-	case *daemon:
+	// Workers replay --hide-terminal but must never spawn a second dispatcher.
+	case *daemon || (*hideTerminal && role == ""):
 		if hint, active := serviceHint(); hint != "" {
 			// Over the same agent home both would bind the same listeners,
 			// and the worker that loses would be restarted forever. Another
@@ -284,6 +284,9 @@ func runServeContext(ctx context.Context, args []string, ready func()) error {
 				return fmt.Errorf("%s; it serves %s already, so a daemon there would only fight it for the port", hint, paths.Home)
 			}
 			fmt.Fprintf(os.Stderr, "warning: %s\n", hint)
+		}
+		if *hideTerminal {
+			platform.HideOwnConsole()
 		}
 		rec, err := serve.StartDetached(daemonOpts)
 		if err != nil {

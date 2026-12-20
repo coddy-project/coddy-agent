@@ -106,7 +106,7 @@ build:
 .PHONY: windows-gui
 windows-gui: ui-build
 	@mkdir -p $(BUILD_DIR)/windows-gui
-	GOOS=windows CGO_ENABLED=0 go build -tags "$(FULL_TAGS) windowsgui" -ldflags "$(LDFLAGS) -H=windowsgui" -o $(BUILD_DIR)/windows-gui/coddy.exe ./cmd/coddy/
+	GOOS=windows CGO_ENABLED=0 go build -tags "$(FULL_TAGS)" -ldflags "$(LDFLAGS) -H=windowsgui" -o $(BUILD_DIR)/windows-gui/coddy.exe ./cmd/coddy/
 
 # ---- Android (Termux) ----
 #

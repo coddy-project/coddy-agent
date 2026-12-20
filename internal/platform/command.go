@@ -7,8 +7,8 @@ import (
 
 // AdaptCommand fits cmd to the way this host starts programs. Every place that
 // builds an exec.Cmd calls it once Path, Args, Dir and Env are final and
-// before Start. The Windows GUI build suppresses console windows for helpers
-// that would otherwise open one when the parent has no console.
+// before Start. On Windows, a windowless daemon keeps its helpers from
+// opening a new console.
 //
 // On Android it does what termux-exec does for Termux's own programs:
 //   - a program or a script interpreter named by its Linux path, /bin/... or

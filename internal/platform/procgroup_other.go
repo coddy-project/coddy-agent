@@ -217,9 +217,7 @@ func DetachFromTerminal(cmd *exec.Cmd) {
 	cmd.SysProcAttr.Setsid = true
 }
 
-// HideCommandWindow is unnecessary on Unix. The worker inherits the
-// dispatcher's detached session and starting it opens no terminal.
-func HideCommandWindow(*exec.Cmd) {}
-
-// HideOwnConsole leaves the terminal emulator under the caller's control.
-func HideOwnConsole() {}
+// A detached Unix session needs no special handling for console windows.
+func UseWindowlessCommands()       {}
+func adaptConsoleWindow(*exec.Cmd) {}
+func HideOwnConsole()              {}

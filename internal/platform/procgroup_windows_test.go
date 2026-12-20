@@ -41,7 +41,12 @@ func TestHiddenWorkerWindow(t *testing.T) {
 	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestHiddenWorkerWindow$")
 	cmd.Env = append(os.Environ(), child+"=1")
 	DetachProcessGroup(cmd)
-	HideCommandWindow(cmd)
+	AdaptCommand(cmd)
+	if cmd.SysProcAttr.CreationFlags&windows.CREATE_NO_WINDOW != 0 {
+		t.Fatal("ordinary commands must keep their console")
+	}
+	UseWindowlessCommands()
+	t.Cleanup(func() { windowlessCommands.Store(false) })
 	AdaptCommand(cmd)
 	const want = windows.CREATE_NEW_PROCESS_GROUP | windows.CREATE_NO_WINDOW
 	if flags := cmd.SysProcAttr.CreationFlags; flags&want != want || flags&(windows.DETACHED_PROCESS|windows.CREATE_NEW_CONSOLE) != 0 {

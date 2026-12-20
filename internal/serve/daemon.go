@@ -80,8 +80,6 @@ type DaemonOptions struct {
 	// Args are the `coddy serve` arguments to bring the daemon back with,
 	// already stripped of the ones that only make sense once (--daemon).
 	Args []string
-	// HideTerminal keeps each Windows worker from opening a console window.
-	HideTerminal bool
 	// Policy paces worker restarts. The zero value is the default pacing.
 	Policy RestartPolicy
 	// Log is the dispatcher's own logger.
@@ -295,9 +293,6 @@ func runWorkerProcess(ctx context.Context, opts DaemonOptions, onStart func(pid 
 	// Its own group, so stopping the worker reaches whatever it started - a
 	// background shell task, an MCP server - rather than orphaning it.
 	platform.DetachProcessGroup(cmd)
-	if opts.HideTerminal {
-		platform.HideCommandWindow(cmd)
-	}
 	platform.AdaptCommand(cmd)
 	if err := cmd.Start(); err != nil {
 		return 1, fmt.Errorf("start the worker: %w", err)
