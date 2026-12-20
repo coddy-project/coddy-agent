@@ -69,7 +69,6 @@
   const frameLoadTimers = new Map();
   const frameLoadAttempts = new Map();
   let draggedTabUid = null;
-  let suppressTabClickUid = null;
   let revealPending = false;
   let revealedWidth = 0;
   /** The rows of GET /coddy/sessions, by tab: session ids are per environment. */
@@ -1008,7 +1007,7 @@
   function dragTabFrom(e, tab, button) {
     if (e.button !== 0 || e.target.closest(".close") || draggedTabUid) return;
     const startX = e.clientX;
-    const startY = e.clientY;
+    const bounds = button.getBoundingClientRect();
     let didDrag = false;
     let ended = false;
     try {
@@ -1021,17 +1020,14 @@
     draggedTabUid = tab.uid;
 
     const onMove = (m) => {
-      const dx = m.clientX - startX;
-      const dy = m.clientY - startY;
       if (!didDrag) {
+        // A tab cannot change places while the pointer is still over it.
+        // In particular, vertical jitter on a trackpad is not a reorder.
         if (
-          Math.abs(dx) < DRAG_THRESHOLD_PX &&
-          Math.abs(dy) < DRAG_THRESHOLD_PX
-        ) {
-          return;
-        }
+          Math.abs(m.clientX - startX) < DRAG_THRESHOLD_PX ||
+          (m.clientX >= bounds.left && m.clientX <= bounds.right)
+        ) return;
         didDrag = true;
-        suppressTabClickUid = tab.uid;
         button.classList.add("is-dragging");
       }
       showTabDropIndex(tabDropIndex(m.clientX, m.clientY));
@@ -1055,11 +1051,6 @@
         return;
       }
       const index = drop ? tabDropIndex(m.clientX, m.clientY) : -1;
-      if (!drop) {
-        // A cancelled drag fires no click for the flag to be spent by; left
-        // standing it would eat the tab's next real click.
-        suppressTabClickUid = null;
-      }
       if (index >= 0) moveTab(tab.uid, index);
       else renderStrip();
     };
@@ -1105,11 +1096,9 @@
 
       button.addEventListener("pointerdown", (e) => dragTabFrom(e, tab, button));
       button.addEventListener("click", () => {
-        if (suppressTabClickUid === tab.uid) {
-          suppressTabClickUid = null;
-          return;
-        }
-        activate(tab.uid);
+        // A drop rebuilds the strip. Only the old button's trailing click
+        // belongs to the drag; some engines never emit that click at all.
+        if (button.parentElement === strip) activate(tab.uid);
       });
       button.addEventListener("auxclick", (e) => {
         if (e.button === 1) closeTab(tab.uid);

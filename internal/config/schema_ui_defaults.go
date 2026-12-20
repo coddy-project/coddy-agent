@@ -67,6 +67,7 @@ func SchemaExampleConfigJSON() *ConfigJSON {
 		MCP: MCPJSON{ProjectTrust: ProjectTrustAsk, IdleTimeoutSeconds: intPtr(MCPDefaultIdleTimeoutSeconds)},
 		Tools: ToolsJSON{
 			CommandAllowlist: nil,
+			Background:       ToolBackgroundJSON{MaxConcurrent: BackgroundDefaultMaxConcurrent},
 		},
 		Logger: LoggerJSON{
 			Level:    LogLevelInfo,

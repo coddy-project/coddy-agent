@@ -309,7 +309,9 @@ over one **`<iframe>`** per chat, each frame the web UI of this same server.
   capability; controls without it keep the ordinary **`supported`** answer. A tab is a button carrying the
   state dot of its chat, its label and a **`×`**; the one in front is marked by
   **`aria-selected`**, a lighter ground and a stronger contour. Inactive tabs retain a quiet contour,
-  and an inset accent outline marks keyboard focus without moving a tab. Dragging the empty
+  and an inset accent outline marks keyboard focus without moving a tab. A press that moves within
+  a tab still selects it. A reorder starts only after the pointer crosses a side edge. Dropping or
+  cancelling a drag must not consume the next click. Dragging the empty
   space moves the window (on native macOS its padding does too) and a double click maximises or restores it, which is what a title bar
   does; a new chat is only the **`+`** or the chord.
 - **A tab's name** is the title of the chat behind it, read from the frame's session-tagged chat header title, or from **`GET /coddy/sessions`** until the frame supplies it. The frame publishes title changes as the chat loads or is renamed, and the strip checks them on its route polling beat. A title from a previous session is ignored. The label is written with **`textContent`**, never **`innerHTML`**: it is operator and model text drawn into a credentialed same-origin document. A chat that has not started is **`New chat`**. The list is read every 2s while visible and every 15s while hidden, and once more 1.5s after a frame first reports a session, because a chat is named after its first message and that message is still being saved as the page learns the session exists.
@@ -321,7 +323,7 @@ over one **`<iframe>`** per chat, each frame the web UI of this same server.
   relevant data on return; active response streams continue. For local desktop, each streaming
   **`POST /v1/responses`** or composer-stream relay uses its own **`/desktop/stream`** WebSocket.
   Ordinary web and remote environments retain their existing transport. The process-wide
-  **`subagents.max_concurrent`** defaults to **4**; running 100 children concurrently requires an
+  **`subagents.max_concurrent`** defaults to **10**; running 100 children concurrently requires an
   explicitly sized limit and suitable host and provider capacity. The per-session background task
   limit also applies; see [Subagents](../../docs/features/subagents.md).
 - **The chords are `Ctrl`**, with `Alt` beside every one of them: `Ctrl+T` opens a chat, `Ctrl+W`

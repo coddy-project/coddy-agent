@@ -807,7 +807,7 @@
             "max_concurrent": {
               "type": "integer",
               "description": "How many background tasks one session may run at once. 0 uses the default.",
-              "default": 5
+              "default": 20
             },
             "default_timeout_seconds": {
               "type": "integer",
@@ -1069,7 +1069,7 @@
         "max_concurrent": {
           "type": "integer",
           "description": "How many subagent runs the whole process may have in flight at once, whatever session started them. Starting past the limit is refused, not queued. 0 uses the default.",
-          "default": 4
+          "default": 10
         },
         "max_depth": {
           "type": [
@@ -1077,7 +1077,7 @@
             "null"
           ],
           "description": "How deep spawning may nest: 1 lets a session spawn subagents that cannot spawn further; 0 forbids spawning everywhere. Omit for the default.",
-          "default": 1
+          "default": 3
         },
         "default_timeout_seconds": {
           "type": "integer",

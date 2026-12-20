@@ -1215,7 +1215,7 @@ export const messagesRu: Record<string, string> = {
   "settings.schema.tools.background.max_concurrent.label":
     "Максимум одновременно",
   "settings.schema.tools.background.max_concurrent.desc":
-    "Сколько фоновых задач одна сессия может запускать одновременно (по умолчанию 5).",
+    "Сколько фоновых задач может одновременно выполняться в одной сессии (по умолчанию 20).",
   "settings.schema.tools.background.default_timeout_seconds.label":
     "Таймаут по умолчанию (с)",
   "settings.schema.tools.background.default_timeout_seconds.desc":
@@ -1304,10 +1304,10 @@ export const messagesRu: Record<string, string> = {
     'Определения, найденные внутри рабочего пространства, приходят вместе с чекаутом. Значение "ask" загружает их, но отказывает в запуске, пока определение не одобрено для этого рабочего пространства на машине, где запущен coddy (щитом в его строке в разделе "Определения", командой coddy agents trust на машине, где запущен coddy, или POST /coddy/subagents/{name}/trust). Значение "allow" считает их вашими собственными файлами. Значение "deny" никогда их не читает.',
   "settings.schema.subagents.max_concurrent.label": "Максимум одновременно",
   "settings.schema.subagents.max_concurrent.desc":
-    "Сколько запусков субагентов может одновременно выполняться во всём процессе (по умолчанию 4). Лишние запуски отклоняются, а не ставятся в очередь.",
+    "Сколько субагентов могут работать одновременно во всём процессе (по умолчанию 10). При достижении лимита Coddy отклоняет новые запуски без очереди.",
   "settings.schema.subagents.max_depth.label": "Максимальная глубина",
   "settings.schema.subagents.max_depth.desc":
-    "Насколько глубоко может вкладываться порождение субагентов. Значение 1 позволяет сессии запускать субагентов, которые сами не могут порождать дальше (по умолчанию), 0 запрещает порождение везде.",
+    "Число уровней субагентов под корневой сессией (по умолчанию 3). При значении 1 запускать субагентов может только корневая сессия, при 0 запуск запрещён.",
   "settings.schema.subagents.default_timeout_seconds.label":
     "Таймаут по умолчанию (с)",
   "settings.schema.subagents.default_timeout_seconds.desc":
