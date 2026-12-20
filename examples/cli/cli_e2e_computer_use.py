@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Linux: drive a real computer_use click from the TUI, --remote and a swarm tunnel.
+"""Linux: drive direct and scripted desktop clicks from the TUI, --remote and a swarm tunnel.
 
 Build with TAGS="cli http swarm computeruse". Requires Xvfb, xauth, xev and the
 usual CLI test requirements. No user desktop, API key or external model.
@@ -38,13 +38,21 @@ class DesktopModel(Model):
         if not body.get('tools') or not any(PROMPT in texts_of(m) for m in messages if m['role'] == 'user'):
             return self.answer('Ready.', stream)
         names = {t['function']['name'] for t in body['tools']}
-        if 'computer_use' not in names:
+        tool = self.server.tool
+        if not {'computer_use', tool} <= names:
             return self.answer('DESKTOP_MISSING', stream)
-        result = tool_results(body).get('computer_use')
+        result = tool_results(body).get(tool)
         if result is None:
-            click = {'action': 'click', 'x': 90, 'y': 80}
+            args = {'action': 'click', 'x': 90, 'y': 80}
+            if tool == 'run_evals_tool':
+                # A different first frame makes forwarding the wrong JPEG observable.
+                args = {'computer_use': True, 'max_actions': 2, 'code': (
+                    'const crop = await computer.zoom(0, 0, 120, 100); '
+                    'if (crop.width !== 120 || crop.height !== 100) throw Error("bad crop"); '
+                    'return await computer.click(90, 80);')}
+
             call = {'index': 0, 'id': 'click1', 'type': 'function',
-                    'function': {'name': 'computer_use', 'arguments': json.dumps(click)}}
+                    'function': {'name': tool, 'arguments': json.dumps(args)}}
             data = (self.chunk({'role': 'assistant', 'tool_calls': [call]}, None)
                     + self.chunk({}, 'tool_calls') + 'data: [DONE]\n\n')
             return self.reply(200, 'text/event-stream', data.encode())
@@ -111,12 +119,13 @@ def desktop(stack, root, name, width):
     return env
 
 
-def run(route):
+def run(route, tool):
     with tempfile.TemporaryDirectory() as tmp, ExitStack() as stack:
         root = Path(tmp)
         model = serve(DesktopModel)
         stack.callback(model.server_close)
         stack.callback(model.shutdown)
+        model.tool = tool
         model.result = None
         config = f'''providers:
   - name: stub
@@ -203,9 +212,10 @@ computer_use:
         assert (width, height) == (widths[target], 480), (width, height)
         metadata = json.loads(result)
         assert (metadata['action'], metadata['x'], metadata['y']) == ('click', 90, 80), result
-        print(f'{route}: approved click on {target}, model received {width}x{height}', flush=True)
+        print(f'{route} {tool}: approved click on {target}, model received {width}x{height}', flush=True)
 
 
 if __name__ == '__main__':
     for case in ('local', 'remote', 'swarm'):
-        run(case)
+        for method in ('computer_use', 'run_evals_tool'):
+            run(case, method)
