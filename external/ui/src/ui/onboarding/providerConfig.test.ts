@@ -249,6 +249,44 @@ describe("buildOnboardingConfig", () => {
     expect(provider.acp).toEqual({ command: "gemini", args: ["--acp"] });
   });
 
+  it("imports OpenCode budgets and an explicit lack of effort tiers without resetting existing models", () => {
+    const input = {
+      preset: preset("opencode"),
+      apiKey: "key",
+      apiBase: "https://opencode.ai/inference/go/v1",
+      proxy: "",
+      modelId: "vision",
+      catalog: [
+        {
+          id: "vision",
+          max_tokens: 1234,
+          context_window: 90000,
+          reasoning_levels: [],
+          multimodal: true,
+        },
+      ],
+      managedLogin: false,
+    };
+    expect(buildOnboardingConfig({ ...input, baseDoc: {} }).models).toEqual([
+      expect.objectContaining({
+        model: "opencode/vision",
+        max_tokens: 1234,
+        max_context_tokens: 90000,
+        reasoning_levels: [],
+        multimodal: true,
+      }),
+    ]);
+    const existing = {
+      model: "opencode/vision",
+      max_tokens: 777,
+      reasoning_levels: ["high"],
+    };
+    expect(
+      buildOnboardingConfig({ ...input, baseDoc: { models: [existing] } })
+        .models,
+    ).toEqual([existing]);
+  });
+
   it("uses catalog limits and image support for the picked model", () => {
     const doc = buildOnboardingConfig({
       preset: preset("opencode"),

@@ -15,7 +15,7 @@ The shell has four tiers, chosen by the viewport's width. Every width query of t
 | Scroll | the document; a nonempty chat outside the Mini App scrolls inside **`#messages`** | the document | one inner scrollport, **`#messages`** | as desktop |
 | Composer | in normal flow at the foot of a nonempty chat outside the Mini App, otherwise docked to the viewport's bottom edge; the selector chips are one strip that scrolls sideways; the plate's picks are 36px tall, git's count slim with a 40px hit area | docked; the same plate on a touch screen | docked inside the chat column | as desktop |
 | Menus and pickers | bottom sheets over a scrim | bottom sheets over a scrim | anchored dropdowns | as desktop |
-| Transcript | one column, nothing wider than it | as phone | a centred **920px** stripe | as desktop |
+| Transcript | one column, nothing wider than it (a Markdown table the reader expands into the free room beside the column is bounded by the chat scrollport, never the viewport) | as phone | a centred **920px** stripe; a table wider than it expands into the free room beside the stripe | as desktop |
 | Settings | the drawer, **2**-wide section tiles whose names wrap to two lines, one section at a time behind **Back** | the drawer, section tiles, one section at a time | the section rail beside the form | as desktop |
 | Drawers and panels | Dashboard, History, Scheduler, Tasks, Docs and Swarm take the screen between the insets | as phone | docked beside the rail | as desktop |
 | Text fields | at least **16px** | at least **16px** on a touch-only device | as designed | as designed |

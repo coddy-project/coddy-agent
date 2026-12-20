@@ -38,7 +38,7 @@ export type ProviderLimitRow = {
  */
 export function providerLimitRows(u: ProviderUsage): ProviderLimitRow[] {
   const rows: ProviderLimitRow[] = (u.windows ?? []).map((w) => {
-    const labelKey = usageWindowLabelKey(w, u.providerType);
+    const labelKey = usageWindowLabelKey(w);
     return {
       id: w.id,
       label: w.label || w.id,

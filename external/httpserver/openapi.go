@@ -1324,7 +1324,7 @@ func openAPISpec() map[string]interface{} {
 			"/coddy/config/reasoning-levels": map[string]interface{}{
 				"get": map[string]interface{}{
 					"summary":     "Reasoning levels a model id offers (UI)",
-					"description": "Resolves the reasoning levels a logical model id would offer with **no** **`models[].reasoning_levels`** override configured, so the settings form can fill that field instead of relying on the operator knowing each family's tiers. Detection is model-id based (**`gpt-5*`** -> **`minimal,low,medium,high`**; OpenAI **`o`**-series, **`gpt-oss*`**, **`qwen3*`**, and Claude extended-thinking models -> **`low,medium,high`**). The provider type decides the Codex remap (**`minimal`** becomes **`none`**): **`provider_type`**, when sent, is the type currently chosen in the settings form and wins over the saved config, so an unsaved or just-retyped provider row is honoured; without it the **`model`** provider prefix is looked up in the active config. When the saved provider is **`acp`**, the gateway asks the agent instead of guessing from the id: the levels are the values of its **`thought_level`** option for the model the agent is currently on, without selecting another model; a different model is reported as not detected. A model id with no reasoning support is **not** an error: it answers **`{\"ok\":true,\"levels\":[],\"detected\":false}`**. When the form type is **`acp`** but no saved row carries the agent command, the answer is **`ok:false`** rather than id-name detection. A malformed id (the form is mid-edit) answers **200** with **`ok:false`** and an **`error`** for inline display; only a missing **`model`** parameter is **400**, reported as the flat **`{\"ok\":false,\"error\":...}`** the other **`/coddy/config`** routes use.",
+					"description": "Resolves the reasoning levels a logical model id would offer with **no** **`models[].reasoning_levels`** override configured, so the settings form can fill that field instead of relying on the operator knowing each family's tiers. For a saved OpenCode provider, the gateway reads effort tiers from its model listing unless the form selects another provider type. Without effort metadata, detection is model-id based (**`gpt-5*`** -> **`minimal,low,medium,high`**; OpenAI **`o`**-series, **`gpt-oss*`**, **`qwen3*`**, and Claude extended-thinking models -> **`low,medium,high`**). The provider type decides the Codex remap (**`minimal`** becomes **`none`**): **`provider_type`**, when sent, is the type currently chosen in the settings form and wins over the saved config, so an unsaved or just-retyped provider row is honoured; without it the **`model`** provider prefix is looked up in the active config. When the saved provider is **`acp`**, the gateway asks the agent instead of guessing from the id: the levels are the values of its **`thought_level`** option for the model the agent is currently on, without selecting another model; a different model is reported as not detected. A model id with no reasoning support is **not** an error: it answers **`{\"ok\":true,\"levels\":[],\"detected\":false}`**. When the form type is **`acp`** but no saved row carries the agent command, the answer is **`ok:false`** rather than id-name detection. A malformed id (the form is mid-edit) answers **200** with **`ok:false`** and an **`error`** for inline display; only a missing **`model`** parameter is **400**, reported as the flat **`{\"ok\":false,\"error\":...}`** the other **`/coddy/config`** routes use.",
 					"operationId": "coddyConfigReasoningLevelsGet",
 					"parameters": []interface{}{
 						map[string]interface{}{
@@ -3707,7 +3707,7 @@ func openAPISpec() map[string]interface{} {
 			"/coddy/providers/{name}/usage": map[string]interface{}{
 				"get": map[string]interface{}{
 					"summary":     "Get provider account usage",
-					"description": "Account usage behind a provider row, for the status bar of every surface. Sources include `opencode` on the Go gateway (GET /inference/go/v1/usage for the five-hour, weekly and monthly limits), `neuraldeep` (the hub's read-only `GET /v1/limits`), `codex` (the Codex backend's usage endpoint, read with the saved ChatGPT OAuth token) and `devin` (the seat-management status RPC of the Devin API server) - each read with the row's own credential and `proxy`. Answers `{ok:true, usage}` with the `provider_usage` snapshot (plan, metered windows as percent used with reset times, the live minute, the cooldown, the account's ruble wallet, the blocked state with its blockers and retry time, the models that bypass the windows - a source reports only the fields it has, so Codex and Devin carry windows and plan without wallet, rpm or cooldown); `{ok:false, unsupported:true}` for a provider type without a source, plus `disabled:true` when the row's usage limits panel is switched off (`providers[].usage_limits_panel: false`, nothing is read for that row); `{ok:false, error, usage}` when the read failed, with the previous snapshot marked `stale` so a client keeps the last numbers; 404 for an unknown provider. `refresh=1` asks for a fresh read: the manager serves its cache for 20 s, refreshes at once when the last read is 15 s or older, and otherwise defers the read to the end of that floor (`refreshPending`, `refreshInSec`). No dollar figure appears; the key never leaves the server.",
+					"description": "Account usage behind a provider row, for the status bar of every surface. Sources include `opencode` on the Go gateway (GET /inference/go/v1/usage for the five-hour, weekly and monthly limits), `neuraldeep` (the hub's read-only `GET /v1/limits`), `codex` (the Codex backend's usage endpoint, read with the saved ChatGPT OAuth token) and `devin` (the seat-management status RPC of the Devin API server) and an `acp` row whose command is `pi-acp` (one `month` window of the Google AI Ultra monthly allowance, separate from model-call limits; the bearer is dropped after the quota GET) - each read with the row's own credential and `proxy`. For Pi, `PI_ACP_PI_COMMAND` in `acp.env` or the inherited environment overrides the executable; without it Coddy tries `pi` beside the resolved `pi-acp` command and then the effective `PATH`. `acp.env` configures only the spawned Pi process, while the quota GET uses `providers[].proxy`. The account is provider-wide: rows whose `command`, `acp.cwd`, or `acp.env` contains `${CWD}` cannot select one shared Pi profile and get no quota read, regardless of `args`. For ACP rows, `providers[].usage_limits_panel: false` is available only in YAML. Answers `{ok:true, usage}` with the `provider_usage` snapshot (plan, metered windows as percent used with reset times, the live minute, the cooldown, the account's ruble wallet, the blocked state with its blockers and retry time, the models that bypass the windows - a source reports only the fields it has, so Codex and Devin carry windows and plan without wallet, rpm or cooldown); `{ok:false, unsupported:true}` for a provider type without a source, plus `disabled:true` when the row's usage limits panel is switched off (`providers[].usage_limits_panel: false`, nothing is read for that row); `{ok:false, error, usage}` when the read failed, with the previous snapshot marked `stale` so a client keeps the last numbers; 404 for an unknown provider. `refresh=1` asks for a fresh read: the manager serves its cache for 20 s, refreshes at once when the last read is 15 s or older, and otherwise defers the read to the end of that floor (`refreshPending`, `refreshInSec`). No dollar figure appears; the key never leaves the server.",
 					"operationId": "getProviderUsage",
 					"parameters": []interface{}{
 						codexProviderNameParameter(),
@@ -4782,14 +4782,27 @@ func openAPISpec() map[string]interface{} {
 						"models": map[string]interface{}{"type": "array", "items": map[string]interface{}{
 							"type": "object", "required": []string{"id"},
 							"properties": map[string]interface{}{
-								"id":             map[string]string{"type": "string"},
-								"name":           map[string]string{"type": "string"},
-								"context_window": map[string]string{"type": "integer"},
-								"catalog":        map[string]string{"type": "object"},
-								"multimodal":     map[string]string{"type": "boolean", "description": "The model accepts images as input."},
-								"image_output":   map[string]string{"type": "boolean", "description": "The model generates images."},
-								"text_output":    map[string]string{"type": "boolean", "description": "The model generates text."},
-								"decisions":      map[string]string{"$ref": "#/components/schemas/DecisionModelCapability"},
+								"id":                map[string]string{"type": "string"},
+								"name":              map[string]string{"type": "string"},
+								"context_window":    map[string]string{"type": "integer"},
+								"max_output_tokens": map[string]string{"type": "integer", "description": "Output ceiling reported by OpenCode."},
+								"max_tokens":        map[string]string{"type": "integer", "description": "Starting completion budget after reserving prompt space."},
+								"reasoning_levels":  map[string]any{"type": "array", "items": map[string]string{"type": "string"}, "description": "OpenCode effort tiers. An explicit empty list disables detection."},
+								"reasoning_default": map[string]string{"type": "string", "description": "Advertised default among the effort tiers."},
+								"price": map[string]any{
+									"type": "object", "description": "OpenCode base text prices in USD per million tokens.",
+									"required": []string{"input", "output"},
+									"properties": map[string]any{
+										"input":  map[string]string{"type": "number"},
+										"output": map[string]string{"type": "number"},
+										"cached": map[string]string{"type": "number"},
+									},
+								},
+								"catalog":      map[string]string{"type": "object"},
+								"multimodal":   map[string]string{"type": "boolean", "description": "The model accepts images as input."},
+								"image_output": map[string]string{"type": "boolean", "description": "The model generates images."},
+								"text_output":  map[string]string{"type": "boolean", "description": "The model generates text."},
+								"decisions":    map[string]string{"$ref": "#/components/schemas/DecisionModelCapability"},
 							},
 						}},
 					},

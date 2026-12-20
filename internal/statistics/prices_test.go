@@ -60,3 +60,61 @@ func TestRUBCustomTariffIsConvertedToUSDCost(t *testing.T) {
 		t.Fatalf("RUB tariff cost = %v USD, want 2", event.CostUSD)
 	}
 }
+
+func TestLifetimeReportReusesEquivalentCatalogPrices(t *testing.T) {
+	s := New(t.TempDir())
+	e := Event{ID: "cached", At: time.Now(), Kind: "call", Provider: "oc", Model: "vision", Input: Int(1000000), Cached: Int(1000000), Output: Int(0)}
+	if err := s.Append(e); err != nil {
+		t.Fatal(err)
+	}
+	page := func(cached *float64) *float64 {
+		t.Helper()
+		s.CatalogPrices = func() map[string]Price { return map[string]Price{"oc/vision": {Input: 2, Cached: cached}} }
+		_, lifetime, err := s.Page(Filter{})
+		if err != nil || lifetime.Totals.CostUSD == nil {
+			t.Fatalf("lifetime totals: %+v, %v", lifetime.Totals, err)
+		}
+		return lifetime.Totals.CostUSD
+	}
+	first := page(new(float64))
+	if *first != 0 || page(new(float64)) != first {
+		t.Error("an unchanged free cache rate rebuilt the lifetime report")
+	}
+	if got := *page(nil); got != 2 {
+		t.Errorf("missing cache rate: got %v, want the input rate 2", got)
+	}
+}
+
+func TestLivePriceOnlyAppliesToItsProvider(t *testing.T) {
+	store := New(t.TempDir())
+	store.CatalogPrices = func() map[string]Price { return map[string]Price{"oc/vision": {Input: 2, Output: 4}} }
+	for _, e := range []Event{
+		{ID: "first", Provider: "oc", Model: "vision"},
+		{ID: "other", Provider: "other", Model: "oc/vision"},
+	} {
+		e.Kind, e.At, e.Input, e.Output = "call", time.Now(), Int(1000000), Int(500000)
+		if err := store.Append(e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	report, err := store.Query(Filter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.Totals.UnpricedCalls != 1 || report.Totals.CostUSD == nil || *report.Totals.CostUSD != 4 {
+		t.Errorf("a namespaced model picked up another provider's price: %+v", report.Totals)
+	}
+	for _, p := range []string{"oc/vision", "vision"} {
+		if err := store.UpdateSettings(func(st *Settings) error {
+			st.Prices = map[string]Price{p: {Input: 3, Output: 2, Currency: CurrencyRUB}}
+			st.USDToRub = 100
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		got, err := store.Query(Filter{Provider: "oc"})
+		if err != nil || got.Totals.CostUSD == nil || *got.Totals.CostUSD != 0.04 {
+			t.Errorf("custom tariff %q: %+v, %v", p, got.Totals, err)
+		}
+	}
+}

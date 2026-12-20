@@ -2,6 +2,7 @@ package statistics
 
 import (
 	"fmt"
+	"maps"
 	"sort"
 	"time"
 
@@ -86,12 +87,21 @@ func ApplyPrice(e *Event, prices map[string]Price) {
 
 // ApplyPriceWithRate fills a missing USD estimate from custom USD or RUB rates.
 func ApplyPriceWithRate(e *Event, prices map[string]Price, usdToRub float64) {
+	applyPrice(e, prices, nil, usdToRub)
+}
+
+func applyPrice(e *Event, prices, listed map[string]Price, usdToRub float64) {
 	if e.CostUSD != nil || e.Input == nil || e.Output == nil {
 		return
 	}
 	p, ok := prices[e.Provider+"/"+e.Model]
 	if !ok {
 		p, ok = prices[e.Model]
+	}
+	// A namespaced model id can look like another provider's qualified
+	// selector. Only custom tariffs may match an unqualified id.
+	if !ok && len(listed) > 0 {
+		p, ok = listed[e.Provider+"/"+e.Model]
 	}
 	if !ok {
 		catalog, found := models.LookupPrice(e.Model)
@@ -146,10 +156,18 @@ func (s *Store) Query(f Filter) (Report, error) {
 	return out[0], nil
 }
 
+func (s *Store) catalogPrices() map[string]Price {
+	if s.CatalogPrices == nil {
+		return nil
+	}
+	return s.CatalogPrices()
+}
+
 // Reports answers several filters from one read of the journals, reading only
 // the journals their periods can touch.
 func (s *Store) Reports(filters ...Filter) ([]Report, error) {
 	var out []Report
+	prices := s.catalogPrices()
 	err := s.locked(func() error {
 		st, err := s.settings()
 		if err != nil {
@@ -160,7 +178,7 @@ func (s *Store) Reports(filters ...Filter) ([]Report, error) {
 		if err != nil {
 			return err
 		}
-		out, err = summarizeEach(events, filters, st, time.Now())
+		out, err = summarizeEach(events, filters, st, prices, time.Now())
 		return err
 	})
 	return out, err
@@ -193,7 +211,7 @@ func unionWindow(filters []Filter) (string, string) {
 // summarizeEach applies the store's own settings to every filter: the saved
 // zone is what a request naming none is laid out in, and the dataset is what
 // a relay tells this machine's contribution apart by.
-func summarizeEach(events []Event, filters []Filter, st Settings, now time.Time) ([]Report, error) {
+func summarizeEach(events []Event, filters []Filter, st Settings, listed map[string]Price, now time.Time) ([]Report, error) {
 	out := make([]Report, 0, len(filters))
 	for _, f := range filters {
 		// A request that names a zone wins: a relay has to lay every node of a
@@ -202,7 +220,7 @@ func summarizeEach(events []Event, filters []Filter, st Settings, now time.Time)
 		if f.Timezone == "" {
 			f.Timezone = st.Timezone
 		}
-		r, err := SummarizeWithRate(events, f, st.Prices, st.USDToRub, now)
+		r, err := summarize(events, f, st.Prices, listed, st.USDToRub, now)
 		if err != nil {
 			return nil, err
 		}
@@ -212,12 +230,18 @@ func summarizeEach(events []Event, filters []Filter, st Settings, now time.Time)
 	return out, nil
 }
 
+// A refreshed listing gives identical cache rates new pointer addresses.
+func samePrice(a, b Price) bool {
+	return a.Input == b.Input && a.Output == b.Output && a.Currency == b.Currency &&
+		(a.Cached == b.Cached || a.Cached != nil && b.Cached != nil && *a.Cached == *b.Cached)
+}
+
 // Page answers the filtered report a screen draws and the lifetime summary it
 // shows beside it. The lifetime one covers everything and so reads every
-// journal; it is kept until a journal or the settings move, which leaves the
-// usual read of an open screen the period alone.
+// journal; it is kept until a journal, settings or catalog prices change.
 func (s *Store) Page(f Filter) (Report, Report, error) {
 	var report, lifetime Report
+	prices := s.catalogPrices()
 	err := s.locked(func() error {
 		st, err := s.settings()
 		if err != nil {
@@ -237,13 +261,13 @@ func (s *Store) Page(f Filter) (Report, Report, error) {
 			return err
 		}
 		key := stamp + "|" + g.stamp + "|" + zone
-		if g.lifetimeKey == key {
+		if g.lifetimeKey == key && maps.EqualFunc(g.lifetimePrices, prices, samePrice) {
 			lower, upper := f.window()
 			events, err := s.events(st.Cutoff, lower, upper)
 			if err != nil {
 				return err
 			}
-			out, err := summarizeEach(events, []Filter{f}, st, time.Now())
+			out, err := summarizeEach(events, []Filter{f}, st, prices, time.Now())
 			if err != nil {
 				return err
 			}
@@ -257,12 +281,12 @@ func (s *Store) Page(f Filter) (Report, Report, error) {
 		// The journals outside the period hold no day it covers, so the two
 		// reports come from this one read and the narrowed read above answers
 		// the period alike.
-		out, err := summarizeEach(events, []Filter{f, lifetimeFilter}, st, time.Now())
+		out, err := summarizeEach(events, []Filter{f, lifetimeFilter}, st, prices, time.Now())
 		if err != nil {
 			return err
 		}
 		report, lifetime = out[0], out[1]
-		g.lifetime, g.lifetimeKey = lifetime, key
+		g.lifetime, g.lifetimeKey, g.lifetimePrices = lifetime, key, prices
 		return nil
 	})
 	return report, lifetime, err
@@ -276,6 +300,10 @@ func Summarize(events []Event, f Filter, prices map[string]Price, now time.Time)
 
 // SummarizeWithRate computes canonical USD costs from tariffs in either currency.
 func SummarizeWithRate(events []Event, f Filter, prices map[string]Price, usdToRub float64, now time.Time) (Report, error) {
+	return summarize(events, f, prices, nil, usdToRub, now)
+}
+
+func summarize(events []Event, f Filter, prices, listed map[string]Price, usdToRub float64, now time.Time) (Report, error) {
 	r := Report{Days: []Day{}, Models: []Breakdown{}, Providers: []Breakdown{}, Projects: []Breakdown{}, Sources: []Breakdown{}, Reasoning: []Breakdown{}, Skills: []Breakdown{}}
 	if err := f.Validate(); err != nil {
 		return r, err
@@ -346,7 +374,7 @@ func SummarizeWithRate(events []Event, f Filter, prices map[string]Price, usdToR
 			if tokens == nil {
 				r.Totals.UnknownUsage++
 			}
-			ApplyPriceWithRate(&e, prices, usdToRub)
+			applyPrice(&e, prices, listed, usdToRub)
 			cost := e.CostUSD
 			if cost == nil {
 				r.Totals.UnpricedCalls++

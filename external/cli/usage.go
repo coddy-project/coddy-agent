@@ -342,7 +342,7 @@ func usageFooterSegments(u *acp.ProviderUsageUpdate, modelID string, now time.Ti
 	if u.Error == "unauthorized" {
 		// A rejected key outranks whatever numbers were read with it.
 		provider := tui.SanitizeText(u.Provider)
-		return []usageSegment{{text: provider + ": key rejected, /login " + provider, role: roleWarning}}
+		return []usageSegment{{text: provider + ": key rejected, " + reloginHint(u), role: roleWarning}}
 	}
 	// A missing ProviderType is the legacy NeuralDeep shape; only the
 	// subscription sources get the new presentation.
@@ -495,8 +495,7 @@ func usageReportLines(u *acp.ProviderUsageUpdate, modelID string, now time.Time)
 	}
 	lines := []string{head}
 	if u.Error == "unauthorized" {
-		provider := tui.SanitizeText(u.Provider)
-		return append(lines, "  key rejected, /login "+provider)
+		return append(lines, "  key rejected, "+reloginHint(u))
 	}
 	if modelUnlimited(u, modelID) {
 		lines = append(lines, "  volume        ∞ (this model bypasses the session and week windows)")
@@ -721,6 +720,17 @@ func blockedNotice(segment string) string {
 	}
 	first, size := utf8.DecodeRuneInString(segment)
 	return string(unicode.ToUpper(first)) + segment[size:]
+}
+
+// reloginHint words how the operator re-signs in after a rejected key. A
+// pi-acp row holds no credential of Coddy's own: its Google AI Ultra sign-in
+// lives inside Pi, so the hint must not send the operator to Coddy's /login
+// with the row name. Every other source names the row for /login.
+func reloginHint(u *acp.ProviderUsageUpdate) string {
+	if strings.EqualFold(strings.TrimSpace(u.ProviderType), "acp") {
+		return "run /login google-ai-ultra inside Pi"
+	}
+	return "/login " + tui.SanitizeText(u.Provider)
 }
 
 // armUsageTimer schedules the refresh for the first reset in the update,
