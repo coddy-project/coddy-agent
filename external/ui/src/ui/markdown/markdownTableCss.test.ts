@@ -15,10 +15,9 @@ const css = stylesSource().replace(/\/\*[\s\S]*?\*\//g, "");
 
 /** Declarations of every rule whose selector list names the selector. */
 function blocks(selector: string): string[] {
-  const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const out: string[] = [];
   for (const m of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
-    if (new RegExp(`(?:^|[,\\s])${escaped}(?:$|[,\\s:])`).test(m[1]!)) {
+    if (m[1]!.split(",").some((part) => part.trim() === selector)) {
       out.push(m[2]!);
     }
   }
@@ -34,41 +33,29 @@ function decl(body: string, prop: string): string | undefined {
 
 describe("a Markdown table keeps its frame and scrolls inside it", () => {
   test("the collapsed frame holds the column and scrolls sideways", () => {
-    // The collapsed rule alone, not the expanded one that overrides its caps.
-    const frame = css.match(/(?:^|\})\s*\.md-table-scroll\s*\{([^}]*)\}/)![1]!;
+    const frame = blocks(".md-table-scroll").join(";");
     expect(decl(frame, "max-width")).toBe("100%");
     expect(decl(frame, "overflow-x")).toBe("auto");
     expect(decl(frame, "overflow-y")).toBe("hidden");
   });
 
   test("the table is as wide as its content and at least the frame", () => {
-    // The collapsed rule alone, not the expanded one that overrides its width.
-    const table = css.match(
-      /(?:^|\})\s*\.md-table-scroll\s+table\s*\{([^}]*)\}/,
-    )![1]!;
+    const table = blocks(".md-table-scroll table").join(";");
     expect(decl(table, "width")).toBe("max-content");
     expect(decl(table, "min-width")).toBe("100%");
   });
 
-  test("an expanded table reads at the frame's width so its long cells wrap", () => {
-    // max-content held a table with a long cell wider than the expanded frame,
-    // and the text ran off the frame's right edge (a two-column table of
-    // sentences stayed 1293px wide inside a 1168px frame at 1280px).
-    const expanded = css.match(
-      /\.md-table\.is-expanded\s+\.md-table-scroll\s+table\s*\{([^}]*)\}/,
+  test("long cell text wraps to fit the expanded frame", () => {
+    const table = blocks(".md-table.is-expanded .md-table-scroll table").join(
+      ";",
     );
-    expect(expanded).not.toBeNull();
-    expect(decl(expanded![1]!, "width")).toBe("100%");
+    expect(decl(table, "width")).toBe("100%");
   });
 });
 
 describe("an expanded table widens into the measured room", () => {
   test("the frame takes the room on both sides symmetrically", () => {
-    const expanded = css.match(
-      /\.md-table\.is-expanded\s+\.md-table-scroll\s*\{([^}]*)\}/,
-    );
-    expect(expanded).not.toBeNull();
-    const body = expanded![1]!;
+    const body = blocks(".md-table.is-expanded .md-table-scroll").join(";");
     expect(decl(body, "width")).toBe(
       "calc(100% + 2 * var(--md-table-room, 0px))",
     );
