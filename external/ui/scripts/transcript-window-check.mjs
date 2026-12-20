@@ -483,7 +483,8 @@ writeSession(
       content: [
         "Scores by model:",
         "",
-        // Indented and wider than every test viewport, even after expansion.
+        // Indented and wider than the column at every test viewport; expanded,
+        // its long cells wrap at the width the frame gained.
         "- Results",
         "",
         `  |${" Evaluation benchmark results (extended) |".repeat(10)}`,
@@ -1156,6 +1157,7 @@ async function scenarioTable() {
           prose: el.closest(".md").querySelector("p").clientWidth,
           scroll: el.scrollWidth - el.clientWidth,
           page: doc.scrollWidth - doc.clientWidth,
+          tableHeight: el.querySelector("table").getBoundingClientRect().height,
         };
       });
     for (const width of [1200, 1280, 1920]) {
@@ -1206,12 +1208,18 @@ async function scenarioTable() {
         JSON.stringify(open),
       );
       check(
-        `${at}: only the table scrolls sideways`,
-        open.scroll > 0 &&
-          open.scroll < before.scroll &&
+        `${at}: the expanded table fits the frame instead of scrolling`,
+        open.scroll === 0 &&
+          before.scroll > 0 &&
           before.page === 0 &&
           open.page === 0 &&
           open.prose === before.prose,
+        `scroll ${before.scroll}px -> ${open.scroll}px`,
+      );
+      check(
+        `${at}: the expanded table wraps its cells at the width it gained`,
+        open.tableHeight > before.tableHeight,
+        `${Math.round(before.tableHeight)}px -> ${Math.round(open.tableHeight)}px`,
       );
       await page.keyboard.press("Space");
       check(

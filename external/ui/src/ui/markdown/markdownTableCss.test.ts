@@ -42,9 +42,23 @@ describe("a Markdown table keeps its frame and scrolls inside it", () => {
   });
 
   test("the table is as wide as its content and at least the frame", () => {
-    const table = blocks(".md-table-scroll table").join(";");
+    // The collapsed rule alone, not the expanded one that overrides its width.
+    const table = css.match(
+      /(?:^|\})\s*\.md-table-scroll\s+table\s*\{([^}]*)\}/,
+    )![1]!;
     expect(decl(table, "width")).toBe("max-content");
     expect(decl(table, "min-width")).toBe("100%");
+  });
+
+  test("an expanded table reads at the frame's width so its long cells wrap", () => {
+    // max-content held a table with a long cell wider than the expanded frame,
+    // and the text ran off the frame's right edge (a two-column table of
+    // sentences stayed 1293px wide inside a 1168px frame at 1280px).
+    const expanded = css.match(
+      /\.md-table\.is-expanded\s+\.md-table-scroll\s+table\s*\{([^}]*)\}/,
+    );
+    expect(expanded).not.toBeNull();
+    expect(decl(expanded![1]!, "width")).toBe("100%");
   });
 });
 

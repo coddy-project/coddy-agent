@@ -118,6 +118,14 @@
   background: transparent;
 }
 
+/* Expanded, the reader asked for the whole table: it reads at the frame's
+   width and its long cells wrap, instead of holding the table at its
+   max-content width and running off the frame's edge. A column whose own
+   content cannot shrink that far keeps the inner horizontal scroll. */
+.md-table.is-expanded .md-table-scroll table {
+  width: 100%;
+}
+
 .md-table-scroll :where(th, td),
 .md :where(th, td) {
   padding: 10px 12px;
