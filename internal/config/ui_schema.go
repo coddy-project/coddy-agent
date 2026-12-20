@@ -958,10 +958,32 @@ func UISchemaMap() map[string]interface{} {
 					"items":       map[string]interface{}{"type": "string"},
 				},
 			}, []string{"enable", "token", "serve_remote", "remotes"}, nil),
-		"computer_use": objectSchema("Computer use", "Model-driven desktop control. It takes effect only in a binary built with the computeruse tag on a supported platform.",
-			map[string]interface{}{
-				"enable": boolPropDefault("Enable computer use", "Send desktop screenshots to the model provider and let the model control keyboard and mouse input on this host. Enable only when you consent to both.", false),
-			}, []string{"enable"}, nil),
+		"computer_use": objectSchema("Computer use", "Model-driven desktop control. It takes effect only in a binary built with the computeruse tag on a supported platform.", map[string]interface{}{
+			"enable":  boolPropDefault("Enable computer use", "Send desktop screenshots to the model provider and let the model control keyboard and mouse input on this host. Enable only when you consent to both.", false),
+			"backend": map[string]interface{}{"type": "string", "title": "Desktop backend", "description": "Select a desktop backend. Use auto to detect the desktop, xorg or wayland for Linux, or native for Windows and macOS.", "enum": []string{"auto", "xorg", "wayland", "native"}},
+			"screenshot": objectSchema("Screenshots", "Screenshot size, encoding and capture delay.", map[string]interface{}{
+				"resolution": map[string]interface{}{
+					"type":        "string",
+					"title":       "Screenshot scaling",
+					"description": "Use source to capture at native dimensions as lossless PNG, or enter WIDTHxHEIGHT in ASCII with no leading zeros to capture a scaled JPEG. Each custom dimension must be 240-4096 pixels and the area must not exceed 4096 x 2160 pixels.",
+					"pattern":     computerUseResolutionPattern,
+				},
+				"jpeg_quality":      withNumberBounds(intProp("JPEG quality", "JPEG quality when the screenshot resolution is an explicit size. Does not apply to PNG screenshots captured in source mode."), 1, 100),
+				"settle_timeout_ms": withNumberBounds(intProp("Screenshot delay (ms)", "Wait this long after a desktop action before taking a screenshot. Set 0 to skip the wait."), 0, 5000),
+			}, []string{"resolution", "jpeg_quality", "settle_timeout_ms"}, nil),
+			"input": objectSchema("Input", "Desktop input the model may control.", map[string]interface{}{
+				"allow_mouse":    boolPropDefault("Allow mouse input", "Let the model use the mouse.", true),
+				"allow_keyboard": boolPropDefault("Allow keyboard input", "Let the model use the keyboard.", true),
+			}, []string{"allow_mouse", "allow_keyboard"}, nil),
+			"safety": objectSchema("Safety", "Limits for desktop actions.", map[string]interface{}{
+				"action_timeout_seconds": withNumberBounds(intProp("Action timeout (seconds)", "Time limit in seconds for a desktop action."), 1, 300),
+			}, []string{"action_timeout_seconds"}, nil),
+			"scripts": objectSchema("Scripts", "Computer use script execution and action limits.", map[string]interface{}{
+				"allow_scripts":   boolPropDefault("Allow scripts", "Let the model run computer use scripts.", true),
+				"max_actions":     withNumberBounds(intProp("Maximum script actions", "Maximum number of desktop actions per script."), 1, 10),
+				"default_actions": withNumberBounds(intProp("Default script actions", "Action budget when a script call leaves it unspecified. Cannot exceed scripts.max_actions."), 1, 10),
+			}, []string{"allow_scripts", "max_actions", "default_actions"}, nil),
+		}, []string{"enable", "backend", "screenshot", "input", "safety", "scripts"}, nil),
 		"metrics": objectSchema("Metrics", "Prometheus exporter on a port of its own. It takes effect only in a binary built with the metrics tag.",
 			map[string]interface{}{
 				"enable": boolProp("Enabled", "Serve /metrics from this process."),

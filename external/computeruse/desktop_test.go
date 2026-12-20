@@ -8,7 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"image"
-	"image/jpeg"
+	"image/png"
 	"testing"
 )
 
@@ -59,12 +59,12 @@ func (d *fakeDesktop) capture(_ target, r image.Rectangle) (*image.RGBA, error) 
 
 func TestDesktopFrame(t *testing.T) {
 	d := &fakeDesktop{target: target{bounds: image.Rect(-1920, 40, 1920, 2200)}}
-	header, data, err := run(t.Context(), d, `{"action":"drag","window":"Notes","region":{"x":800,"y":450,"width":200,"height":100},"x":0,"y":0,"to_x":479,"to_y":239}`)
+	header, data, err := run(t.Context(), d, `{"action":"drag","window":"Notes","region":{"x":1920,"y":1080,"width":480,"height":240},"x":0,"y":0,"to_x":479,"to_y":239}`)
 	var m frame
 	if err != nil || json.Unmarshal([]byte(header), &m) != nil || !m.Changed || d.frames != 3 || d.from != image.Pt(0, 1120) || d.to != image.Pt(479, 1359) {
 		t.Fatalf("%v %s %+v", err, header, d)
 	}
-	c, err := jpeg.DecodeConfig(bytes.NewReader(data))
+	c, err := png.DecodeConfig(bytes.NewReader(data))
 	if err != nil || c.Width != 480 || c.Height != 240 {
 		t.Fatal(c, err)
 	}

@@ -142,7 +142,7 @@ func TestRunEvalsToolFeature(t *testing.T) {
 		workflow := evalWorkflow
 		wantResult := `eval:{"score":91,"labels":["echo:east","echo:west","echo:south"]}`
 		prepare := func(st *session.State, desktop bool) {
-			cfg := &config.Config{Paths: config.Paths{Home: t.TempDir(), CWD: st.CWD}, Providers: []config.ProviderConfig{{Name: "fake", Type: "openai", APIKey: "test"}}, Models: []config.ModelEntry{{Model: "fake/model", MaxTokens: 200}}, Agent: config.Agent{Model: "fake/model"}}
+			cfg := &config.Config{Paths: config.Paths{Home: t.TempDir(), CWD: st.CWD}, Providers: []config.ProviderConfig{{Name: "fake", Type: "openai", APIKey: "test"}}, Models: []config.ModelEntry{{Model: "fake/model", MaxTokens: 200}}, Agent: config.Agent{Model: "fake/model"}, ComputerUse: config.DefaultComputerUseConfig()}
 			cfg.ComputerUse.Enable = desktop
 			cfg.Models[0].Multimodal = desktop
 			a = NewAgent(cfg, st, resumePermissionSender{}, nil)

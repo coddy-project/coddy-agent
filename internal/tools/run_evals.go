@@ -3,26 +3,27 @@ package tools
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 
+	"github.com/EvilFreelancer/coddy-agent/internal/config"
 	"github.com/EvilFreelancer/coddy-agent/internal/llm"
 	"github.com/EvilFreelancer/coddy-agent/internal/tooling"
 )
 
 const (
-	ToolRunEvals      = "run_evals_tool"
-	ToolComputerUse   = "computer_use"
-	MaxDesktopActions = 10
+	ToolRunEvals    = "run_evals_tool"
+	ToolComputerUse = "computer_use"
 )
 
-func runEvalsTool(desktop bool) *Tool {
+func runEvalsTool(desktop bool, scripts config.ComputerUseScriptsConfig) *Tool {
 	properties := map[string]any{
 		"code":            map[string]any{"type": "string", "description": `Example: const rows = await tools.call("crm__list", {}); return rows.filter(r => r.balance > 0).length;`},
 		"timeout_seconds": map[string]any{"type": "integer", "minimum": 1, "maximum": 3600, "description": "Time limit in seconds (default 60, maximum 3600)."},
 	}
 	if desktop {
 		properties["computer_use"] = map[string]any{"type": "boolean", "description": "Request access to computer.*. Use return await computer.screenshot() first. Await actions sequentially. Only the last frame attaches."}
-		properties["max_actions"] = map[string]any{"type": "integer", "minimum": 1, "maximum": MaxDesktopActions, "description": "Desktop actions allowed with computer_use:true (default 1)."}
+		properties["max_actions"] = map[string]any{"type": "integer", "minimum": 1, "maximum": scripts.MaxActions, "description": fmt.Sprintf("Desktop actions allowed with computer_use:true (default %d, maximum %d).", scripts.DefaultActions, scripts.MaxActions)}
 	}
 	return &Tool{
 		Definition: llm.ToolDefinition{
@@ -53,8 +54,8 @@ func runEvalsTool(desktop bool) *Tool {
 			if args.ComputerUse && !desktop {
 				return "", errors.New("computer_use is disabled or not built in")
 			}
-			if args.MaxActions != nil && (!args.ComputerUse || *args.MaxActions < 1 || *args.MaxActions > MaxDesktopActions) {
-				return "", errors.New("max_actions requires computer_use:true and must be 1..10")
+			if args.MaxActions != nil && (!args.ComputerUse || *args.MaxActions < 1 || *args.MaxActions > scripts.MaxActions) {
+				return "", fmt.Errorf("max_actions requires computer_use:true and must be 1..%d", scripts.MaxActions)
 			}
 			timeout := 60
 			if args.Timeout != nil {

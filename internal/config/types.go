@@ -33,7 +33,7 @@ type Config struct {
 	Swarm       SwarmConfig       `yaml:"swarm"`
 	Metrics     MetricsConfig     `yaml:"metrics"`
 	Browser     BrowserConfig     `yaml:"browser"`
-	ComputerUse ComputerUseConfig `yaml:"computer_use"`
+	ComputerUse ComputerUseConfig `yaml:"computer_use,omitempty"`
 	UI          UIConfig          `yaml:"ui"`
 	Scheduler   SchedulerConfig   `yaml:"scheduler"`
 	Gateways    GatewayConfig     `yaml:"gateways"`

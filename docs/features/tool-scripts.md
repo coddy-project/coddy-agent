@@ -29,6 +29,27 @@ computer_use:
   enable: true
 ```
 
+The section also carries optional settings, shown with their defaults:
+
+```yaml
+computer_use:
+  enable: false
+  backend: auto        # auto, xorg, wayland or native (native is Windows and macOS)
+  screenshot:
+    resolution: source    # frame size: source, a preset or custom WIDTHxHEIGHT
+    jpeg_quality: 88      # 1-100, scaled frames only
+    settle_timeout_ms: 450 # 0-5000, the repaint wait after input
+  input:
+    allow_mouse: true
+    allow_keyboard: true  # both off means observation only
+  safety:
+    action_timeout_seconds: 60 # 1-300, the deadline of one desktop call
+  scripts:
+    allow_scripts: true   # false keeps direct computer_use calls only
+    max_actions: 10       # 1-10, the upper bound of a script's max_actions
+    default_actions: 1    # 1 up to max_actions
+```
+
 ![Computer use settings and screen access notice](../assets/tool-scripts/computer-use-settings-dark-1280.png)
 
 *Open Computer use in Settings. Builds without the `computeruse` tag hide this section.*
@@ -37,8 +58,8 @@ The full build includes the `computeruse` build tag. For a web UI build with des
 
 - Windows uses Win32 on the primary display. Hold Escape to stop the next input. Moving the pointer between actions stops the batch;
 - macOS uses CoreGraphics on the primary display. Grant Screen Recording and Accessibility permissions;
-- Linux Xorg requires a local display with XTEST. Text input accepts printable ASCII and depends on the active layout;
-- Linux Wayland requires RemoteDesktop, ScreenCast and Screenshot portals and one unscaled monitor at origin `(0,0)`. Coddy requests keyboard, pointer and monitor consent for each script before input. The screenshot portal may ask separately for each capture and may leave a screenshot file. Coddy does not fall back to XWayland. The cursor position is unknown (`-1`); after input Coddy takes one snapshot instead of repeated polling.
+- Linux Xorg requires a local display with XTEST. Printable ASCII goes in as keystrokes resolved against the primary keyboard layout. Text with other characters, and any typing while a non-primary layout group is active, is inserted through AT-SPI at the caret of the focused editable control in the active window. The insertion needs an accessibility-enabled application, refuses to run while the control holds a text selection and fails with an error rather than typing wrong characters, so Unicode input is not guaranteed;
+- Linux Wayland requires RemoteDesktop, ScreenCast and Screenshot portals and one unscaled monitor at origin `(0,0)`. Coddy requests keyboard, pointer and monitor consent for each script before input. The screenshot portal may ask separately for each capture and may leave a screenshot file. Coddy does not fall back to XWayland. The cursor position is unknown (`-1`); after input Coddy takes one snapshot instead of repeated polling. Printable ASCII goes in as keysyms, and how a keysym is interpreted depends on the compositor and the active layout. Ctrl+A, Ctrl+C and Ctrl+V go in as physical key codes, so toolkits match them even when the active layout does not map the Latin letters. Text with other characters is inserted through AT-SPI, and only after Coddy confirms the keyboard permission of the portal session is still active and finds exactly one active window with a focused editable control. The insertion refuses a text selection and fails with an error rather than typing wrong characters, so Unicode input is not guaranteed. Check the typed result on the frame that follows.
 
 Start with a screenshot through `run_evals_tool`.
 
@@ -46,20 +67,20 @@ Start with a screenshot through `run_evals_tool`.
 {"computer_use":true,"code":"return await computer.screenshot()"}
 ```
 
-JavaScript receives metadata. The model sees the last JPEG with the script result. Use pixels from the top left of that image. Coddy limits the longer side to 1600 pixels. If a button is at (420, 260), send a new script.
+JavaScript receives metadata. The model sees the last frame with the script result. Use pixels from the top left of that image. `screenshot.resolution` controls the frame size. The default `source` sends the frame as captured, without resizing and as a lossless PNG, so `screenshot.jpeg_quality` does not apply. A custom WIDTHxHEIGHT value is a bounding box the frame is scaled down to fit, keeping the aspect ratio without upscaling, cropping or changing the OS resolution, so a 4:3 desktop in a "1280x720" box comes out as 960x720; a scaled frame is encoded as JPEG at `screenshot.jpeg_quality`. Each side must be between 240 and 4096 pixels and the area no larger than 4096x2160. In Settings the "Screenshot scaling" field is editable and offers presets, "Native size" among them. Pick one and adjust its numbers or type a custom size; clearing the field restores `source`. If a button is at (420, 260), send a new script.
 
 ```json
 {"computer_use":true,"max_actions":2,"code":"await computer.move(420,260); return await computer.click()"}
 ```
 
-Set `max_actions` to the number of desktop calls needed (1-10, default 1). Await each call in order. The usual permission modes and hooks apply. A nested hook that requires a prompt blocks the call. A failed action stops further desktop input in that script. Check a fresh screenshot before retrying. An earlier action can already have taken effect.
+Set `max_actions` to the number of desktop calls needed. Its default comes from `scripts.default_actions` (1 out of the box) and its upper bound from `scripts.max_actions` (10 out of the box, at most 10). With `scripts.allow_scripts: false` desktop scripting is unavailable and only direct `computer_use` calls remain. Await each call in order. The usual permission modes and hooks apply. A nested hook that requires a prompt blocks the call. A failed action stops further desktop input in that script. Check a fresh screenshot before retrying. An earlier action can already have taken effect.
 
 | JavaScript | Effect |
 | --- | --- |
 | `move(x,y)`, `click(x,y)`, `doubleClick(x,y)`, `rightClick(x,y)` | Use the last frame's coordinates. After `move`, a click on the same object can reuse the point. |
 | `drag(x,y,toX,toY)`, `scroll(x,y,steps)` | Drag with the left button or scroll 1 to 20 steps. Negative values scroll down. |
-| `type(text)`, `press("ctrl+a")` | Type up to 256 characters or press a shortcut. Windows supports Unicode. Linux accepts printable ASCII. |
-| `waitForChange(ms)` | Compare for a new change over 1-5000 ms, default 1500. Except on Wayland, input already waits up to 450 ms for a repaint. Check `changed` and the picture. |
+| `type(text)`, `press("ctrl+a")` | Type up to 256 characters or press a shortcut. Windows supports Unicode. On Linux, printable ASCII goes in as keystrokes and text with other characters is inserted through AT-SPI where the application allows it, failing with an error rather than typing wrong characters. Check the typed result on the frame. |
+| `waitForChange(ms)` | Compare for a new change over 1-5000 ms, default 1500. Except on Wayland, input already waits for a repaint up to `screenshot.settle_timeout_ms` (450 ms by default). Check `changed` and the picture. |
 | `zoom(x,y,width,height)`, `region(x,y,width,height)` | Zoom captures a crop specified in full-frame pixels. Repeat the same rectangle with `computer.region(...).click(x,y)` to use pixels from that crop. |
 
 On Windows, call `return await computer.windows()` to list visible windows. Select an ID from that list or a unique exact title with `const app = computer.window(id)`. Call `await app.focus()` to request focus, then use `app.screenshot()`, `app.click(x,y)` or `app.type(text)`. A window must be in the foreground. Window coordinates include its frame. `app.controls()` lists up to 200 visible Win32 child controls. Use `app.click({ref})` with a current entry. Custom-drawn controls may appear only in the picture. Window targeting checks focus and pointer location but cannot isolate the desktop or prevent a shortcut from switching apps.

@@ -142,3 +142,10 @@ func TestDPISetupFailure(t *testing.T) {
 		}
 	}
 }
+
+func TestControlPositionUsesResolution(t *testing.T) {
+	bounds := image.Rect(100, 50, 2660, 1970)
+	if got := controlPosition(bounds, image.Pt(1380, 1010), image.Pt(1280, 720)); got != image.Pt(480, 360) {
+		t.Fatalf("position = %v", got)
+	}
+}

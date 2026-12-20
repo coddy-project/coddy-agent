@@ -42,6 +42,16 @@ return await app.region(10,20,30,40).screenshot();`
 	}
 }
 
+func TestComputerAPIHiddenUnlessEnabled(t *testing.T) {
+	result, err := RunWithLimits(t.Context(), `return typeof computer`, func(context.Context, Request) (json.RawMessage, error) {
+		t.Fatal("unexpected host call")
+		return nil, nil
+	}, Limits{})
+	if err != nil || string(result) != `"undefined"` {
+		t.Fatalf("computer API without opt-in: %s, %v", result, err)
+	}
+}
+
 func TestRunCallsTool(t *testing.T) {
 	got, err := Run(context.Background(), `const x = await tools.call('srv__tool', {n: 2}); return {value: x.n + 1};`, func(_ context.Context, name string, args json.RawMessage) (json.RawMessage, error) {
 		if name != "srv__tool" || string(args) != `{"n":2}` {

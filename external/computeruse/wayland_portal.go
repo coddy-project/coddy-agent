@@ -33,11 +33,12 @@ type waylandPortal interface {
 }
 
 type portalBus struct {
-	conn    *dbus.Conn
-	signals chan *dbus.Signal
-	owner   string
-	session dbus.ObjectPath
-	closed  bool
+	conn            *dbus.Conn
+	signals         chan *dbus.Signal
+	owner           string
+	session         dbus.ObjectPath
+	closed          bool
+	keyboardGranted bool
 }
 
 func connectPortal(ctx context.Context) (*portalBus, error) {
@@ -63,6 +64,7 @@ func connectPortal(ctx context.Context) (*portalBus, error) {
 }
 
 func (b *portalBus) close() {
+	b.keyboardGranted = false
 	if b.session != "" && !b.closed {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 		defer cancel()
@@ -140,6 +142,10 @@ func (b *portalBus) request(ctx context.Context, method string, opts portalOptio
 					b.session = path
 				}
 			}
+			if method == remoteDesktop+"Start" {
+				devices, _ := result["devices"].Value().(uint32)
+				b.keyboardGranted = err == nil && devices&1 != 0
+			}
 			return result, err
 		}
 	}
@@ -163,4 +169,28 @@ func (b *portalBus) notify(ctx context.Context, session dbus.ObjectPath, method 
 	}
 	params := append([]any{session, portalOptions{}}, args...)
 	return b.conn.Object(b.owner, portalPath).CallWithContext(ctx, remoteDesktop+method, 0, params...).Err
+}
+
+// Probe the lease's session object at the pinned portal owner. A successful
+// Start alone does not establish that the object is still live.
+func (b *portalBus) keyboardSessionActive(ctx context.Context, session dbus.ObjectPath) error {
+	if err := b.checkSession(); err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if !b.keyboardGranted || session == "" || session != b.session || b.owner == "" {
+		return errors.New("keyboard permission is not active for this Wayland session")
+	}
+	var reply dbus.Variant
+	if err := b.conn.Object(b.owner, session).CallWithContext(ctx, "org.freedesktop.DBus.Properties.Get", 0, "org.freedesktop.portal.Session", "version").Store(&reply); err != nil {
+		return fmt.Errorf("cannot confirm live Wayland keyboard session: %w", err)
+	}
+	// Some portal versions leave the property at its default of zero. It
+	// is the reply from the still-exported session object that matters.
+	if _, ok := reply.Value().(uint32); !ok {
+		return errors.New("invalid Wayland session property")
+	}
+	return b.checkSession()
 }

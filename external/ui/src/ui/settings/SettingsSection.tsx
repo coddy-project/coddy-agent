@@ -32,6 +32,7 @@ import {
 } from "./applyModelsChange";
 import { BrowserSetupField } from "./BrowserSetupField";
 import { Combobox } from "./Combobox";
+import { computerUseFieldOverride } from "./ComputerUseField";
 import { CodexAuthField } from "./CodexAuthField";
 import { CursorAuthField } from "./CursorAuthField";
 import { DevinAuthField } from "./DevinAuthField";
@@ -1400,7 +1401,9 @@ function BuiltinSettingsSection(props: {
                   )}
                 />
               ) : null
-          : undefined;
+          : key === "computer_use"
+            ? computerUseFieldOverride
+            : undefined;
   return (
     <SchemaForm
       schema={sub}
@@ -1524,9 +1527,9 @@ export function objectSectionGroups(
   if (key === "computer_use") {
     return [
       {
-        id: "computer-use",
-        legend: translate("settings.section.computer_use.label"),
-        paths: ["enable"],
+        id: "desktop",
+        legend: translate("settings.group.computer_use.desktop"),
+        description: translate("settings.group.computer_use.desktop.desc"),
       },
     ];
   }

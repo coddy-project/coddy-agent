@@ -35,7 +35,7 @@ type ConfigJSON struct {
 	Swarm           SwarmJSON                 `json:"swarm,omitempty"`
 	Metrics         MetricsJSON               `json:"metrics,omitempty"`
 	Browser         BrowserJSON               `json:"browser,omitempty"`
-	ComputerUse     ComputerUseConfig         `json:"computer_use,omitempty"`
+	ComputerUse     ComputerUseConfig         `json:"computer_use,omitzero"`
 	UI              UIJSON                    `json:"ui,omitempty"`
 	Scheduler       SchedulerJSON             `json:"scheduler,omitempty"`
 	Gateways        GatewaysJSON              `json:"gateways,omitempty"`
@@ -1234,7 +1234,7 @@ func ParseAndValidateConfigJSON(data []byte, paths Paths) (*Config, error) {
 // httpserver auth tokens) from current into the incoming config when the payload omitted them.
 // This lets the UI save an edited, redacted config without wiping tokens it never received.
 func ParseConfigJSONPreservingSecrets(data []byte, paths Paths, current *Config) (*Config, error) {
-	var j ConfigJSON
+	j := ConfigJSON{ComputerUse: DefaultComputerUseConfig()}
 	// Shadow the read-only field so a client can echo it back without its
 	// contents becoming part of validation or the saved configuration.
 	input := struct {

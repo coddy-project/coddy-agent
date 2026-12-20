@@ -45,7 +45,7 @@ class DesktopModel(Model):
         if result is None:
             args = {'action': 'click', 'x': 90, 'y': 80}
             if tool == 'run_evals_tool':
-                # A different first frame makes forwarding the wrong JPEG observable.
+                # A different first frame makes forwarding the wrong image observable.
                 args = {'computer_use': True, 'max_actions': 2, 'code': (
                     'const crop = await computer.zoom(0, 0, 120, 100); '
                     'if (crop.width !== 120 || crop.height !== 100) throw Error("bad crop"); '
@@ -119,7 +119,7 @@ def desktop(stack, root, name, width):
     return env
 
 
-def run(route, tool):
+def run(route, tool, scaled=False):
     with tempfile.TemporaryDirectory() as tmp, ExitStack() as stack:
         root = Path(tmp)
         model = serve(DesktopModel)
@@ -141,7 +141,10 @@ agent:
 computer_use:
   enable: true
 '''
-        widths = {'client': 640, 'node': 800, 'relay': 960}
+        if scaled:
+            config += '  screenshot:\n    resolution: 320x240\n'
+        # The node exceeds the former 1600 px cap: original must not shrink it.
+        widths = {'client': 640, 'node': 1920, 'relay': 960}
         hosts = ['client'] if route == 'local' else ['client', 'node']
         if route == 'swarm':
             hosts.append('relay')
@@ -201,21 +204,28 @@ computer_use:
             for kind in ('ButtonPress', 'ButtonRelease'):
                 assert events.count(kind + ' event') == int(host == target), (host, events)
             if host == target:
-                assert events.count('root:(90,80)') == 2, events
+                point = 'root:(181,161)' if scaled else 'root:(90,80)'
+                assert events.count(point) == 2, events
         result, images = model.result
-        assert len(images) == 1 and images[0].startswith('data:image/jpeg;base64,'), result
-        jpeg = base64.b64decode(images[0].split(',', 1)[1], validate=True)
-        # The Go encoder emits a baseline JPEG. Check the actual SOF dimensions,
-        # independently of the metadata the agent reports to the model.
-        assert jpeg.startswith(b'\xff\xd8') and jpeg.endswith(b'\xff\xd9')
-        height, width = struct.unpack_from('>HH', jpeg, jpeg.index(b'\xff\xc0') + 5)
-        assert (width, height) == (widths[target], 480), (width, height)
+        kind = 'jpeg' if scaled else 'png'
+        assert len(images) == 1 and images[0].startswith(f'data:image/{kind};base64,'), result
+        data = base64.b64decode(images[0].split(',', 1)[1], validate=True)
+        # Inspect the actual attachment independently of the reported metadata.
+        if scaled:
+            assert data.startswith(b'\xff\xd8') and data.endswith(b'\xff\xd9')
+            height, width = struct.unpack_from('>HH', data, data.index(b'\xff\xc0') + 5)
+            assert (width, height) == (320, 240), (width, height)
+        else:
+            assert data.startswith(b'\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR')
+            width, height = struct.unpack_from('>II', data, 16)
+            assert (width, height) == (widths[target], 480), (width, height)
         metadata = json.loads(result)
         assert (metadata['action'], metadata['x'], metadata['y']) == ('click', 90, 80), result
-        print(f'{route} {tool}: approved click on {target}, model received {width}x{height}', flush=True)
+        print(f'{route} {tool}: approved click on {target}, model received {kind} {width}x{height}', flush=True)
 
 
 if __name__ == '__main__':
     for case in ('local', 'remote', 'swarm'):
         for method in ('computer_use', 'run_evals_tool'):
             run(case, method)
+    run('local', 'computer_use', scaled=True)

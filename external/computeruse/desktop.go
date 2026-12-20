@@ -11,7 +11,10 @@ import (
 	"fmt"
 	"image"
 	"image/jpeg"
+	"image/png"
 	"math"
+	"os"
+	"runtime"
 	"strings"
 	"time"
 	"unicode"
@@ -92,16 +95,21 @@ type frame struct {
 	Changed bool   `json:"changed"`
 }
 
-func size(r image.Rectangle) image.Point {
-	scale := min(1.0, 1600/float64(max(r.Dx(), r.Dy())))
+func size(r image.Rectangle) image.Point { return sizeFor(r, DefaultOptions().Resolution) }
+
+func sizeFor(r image.Rectangle, resolution image.Point) image.Point {
+	if resolution == (image.Point{}) {
+		return r.Size()
+	}
+	scale := min(1.0, float64(resolution.X)/float64(r.Dx()), float64(resolution.Y)/float64(r.Dy()))
 	return image.Pt(max(1, int(math.Round(float64(r.Dx())*scale))), max(1, int(math.Round(float64(r.Dy())*scale))))
 }
 
-func crop(bounds image.Rectangle, r *region) (image.Rectangle, error) {
+func cropFor(bounds image.Rectangle, r *region, resolution image.Point) (image.Rectangle, error) {
 	if r == nil {
 		return bounds, nil
 	}
-	s := size(bounds)
+	s := sizeFor(bounds, resolution)
 	if r.X == nil || r.Y == nil || *r.X < 0 || *r.Y < 0 || r.Width < 1 || r.Height < 1 || *r.X > s.X-r.Width || *r.Y > s.Y-r.Height {
 		return image.Rectangle{}, errors.New("region must be inside the full frame")
 	}
@@ -110,7 +118,11 @@ func crop(bounds image.Rectangle, r *region) (image.Rectangle, error) {
 }
 
 func point(bounds image.Rectangle, x, y *int) (image.Point, error) {
-	s := size(bounds)
+	return pointFor(bounds, x, y, DefaultOptions().Resolution)
+}
+
+func pointFor(bounds image.Rectangle, x, y *int, resolution image.Point) (image.Point, error) {
+	s := sizeFor(bounds, resolution)
 	if x == nil || y == nil || *x < 0 || *x >= s.X || *y < 0 || *y >= s.Y {
 		return image.Point{}, fmt.Errorf("x,y must be inside the %dx%d frame", s.X, s.Y)
 	}
@@ -125,7 +137,7 @@ func framePoint(bounds image.Rectangle, s image.Point, p image.Point) image.Poin
 	return image.Pt((2*p.X+1)*s.X/(2*bounds.Dx()), (2*p.Y+1)*s.Y/(2*bounds.Dy()))
 }
 
-func validate(a action, bounds image.Rectangle) (from, to image.Point, err error) {
+func validateFor(a action, bounds image.Rectangle, resolution image.Point) (from, to image.Point, err error) {
 	switch a.Name {
 	case "screenshot", "controls", "focus":
 	case "wait":
@@ -147,9 +159,15 @@ func validate(a action, bounds image.Rectangle) (from, to image.Point, err error
 			}
 			return
 		}
-		from, err = point(bounds, a.X, a.Y)
-		if err == nil && a.Name == "drag" {
-			to, err = point(bounds, a.ToX, a.ToY)
+		if bounds.Empty() {
+			if a.X == nil || a.Y == nil || *a.X < 0 || *a.Y < 0 || a.Name == "drag" && (a.ToX == nil || a.ToY == nil || *a.ToX < 0 || *a.ToY < 0) {
+				err = errors.New("coordinates must be non-negative")
+			}
+		} else {
+			from, err = pointFor(bounds, a.X, a.Y, resolution)
+			if err == nil && a.Name == "drag" {
+				to, err = pointFor(bounds, a.ToX, a.ToY, resolution)
+			}
 		}
 		if a.Name == "scroll" && (a.Steps == 0 || a.Steps < -20 || a.Steps > 20) {
 			err = errors.New("scroll requires 1..20 signed steps")
@@ -162,8 +180,21 @@ func validate(a action, bounds image.Rectangle) (from, to image.Point, err error
 
 // RunNative returns metadata separately so JavaScript never sees pixel data.
 func RunNative(ctx context.Context, args string) (string, []byte, error) {
+	return RunConfigured(ctx, args, DefaultOptions())
+}
+
+func RunConfigured(ctx context.Context, args string, opts Options) (string, []byte, error) {
+	if err := opts.validate(); err != nil {
+		return "", nil, err
+	}
 	a, err := parseAction(ctx, args)
 	if err != nil {
+		return "", nil, err
+	}
+	if err := opts.checkAction(a); err != nil {
+		return "", nil, err
+	}
+	if err := checkBackend(opts.Backend); err != nil {
 		return "", nil, err
 	}
 	d, closeDriver, err := openNative(ctx)
@@ -171,7 +202,10 @@ func RunNative(ctx context.Context, args string) (string, []byte, error) {
 		return "", nil, err
 	}
 	defer closeDriver()
-	return perform(ctx, d, a)
+	if !backendMatches(opts.Backend, d) {
+		return "", nil, errors.New("desktop backend changed during selection")
+	}
+	return performConfigured(ctx, d, a, opts)
 }
 
 // Do not let a malformed scope silently turn into global input. JSON null
@@ -231,7 +265,7 @@ func parseAction(ctx context.Context, args string) (action, error) {
 	if a.Name != "windows" && a.Name != "focus" && a.Name != "controls" {
 		// No portal or OS consent prompt for an invalid action. Check the actual
 		// coordinates again once the selected display and crop are known.
-		if _, _, err := validate(a, image.Rect(0, 0, 1600, 1600)); err != nil {
+		if _, _, err := validateFor(a, image.Rectangle{}, image.Point{}); err != nil {
 			return action{}, err
 		}
 	}
@@ -239,6 +273,16 @@ func parseAction(ctx context.Context, args string) (action, error) {
 }
 
 func perform(ctx context.Context, d driver, a action) (string, []byte, error) {
+	return performConfigured(ctx, d, a, DefaultOptions())
+}
+
+func performConfigured(ctx context.Context, d driver, a action, opts Options) (string, []byte, error) {
+	if err := opts.validate(); err != nil {
+		return "", nil, err
+	}
+	if err := opts.checkAction(a); err != nil {
+		return "", nil, err
+	}
 	session, _ := ctx.Value(leaseKey{}).(*lease)
 	_, untracked := d.(interface{ untrackedPointer() })
 	if untracked {
@@ -269,14 +313,20 @@ func perform(ctx context.Context, d driver, a action) (string, []byte, error) {
 		return "", nil, err
 	}
 	if a.Name == "controls" {
+		if configured, ok := d.(interface {
+			configuredControls(target, image.Point) (any, error)
+		}); ok {
+			list, err := configured.configuredControls(t, opts.Resolution)
+			return metadata(list, nil, err)
+		}
 		list, err := d.controls(t)
 		return metadata(list, nil, err)
 	}
-	bounds, err := crop(t.bounds, a.Region)
+	bounds, err := cropFor(t.bounds, a.Region, opts.Resolution)
 	if err != nil {
 		return "", nil, err
 	}
-	from, to, err := validate(a, bounds)
+	from, to, err := validateFor(a, bounds, opts.Resolution)
 	if err != nil {
 		return "", nil, err
 	}
@@ -301,7 +351,7 @@ func perform(ctx context.Context, d driver, a action) (string, []byte, error) {
 			if session != nil && (a.X != nil || a.Ref != "") {
 				session.pointer = &endpoint
 			}
-			delay = 450 * time.Millisecond
+			delay = time.Duration(opts.SettleTimeoutMS) * time.Millisecond
 		}
 		img, changed, err = waitForFrame(ctx, d, t, bounds, img, delay)
 		if err != nil {
@@ -312,14 +362,14 @@ func perform(ctx context.Context, d driver, a action) (string, []byte, error) {
 	if err != nil {
 		return "", nil, err
 	}
-	s := size(bounds)
+	s := sizeFor(bounds, opts.Resolution)
 	if img.Bounds().Size() != s {
 		small := image.NewRGBA(image.Rectangle{Max: s})
 		draw.ApproxBiLinear.Scale(small, small.Bounds(), img, img.Bounds(), draw.Src, nil)
 		img = small
 	}
-	var buf bytes.Buffer
-	if err := jpeg.Encode(&buf, img, &jpeg.Options{Quality: 88}); err != nil {
+	picture, err := encodeFrame(img, opts.JPEGQuality, opts.Resolution == (image.Point{}))
+	if err != nil {
 		return "", nil, err
 	}
 	if untracked {
@@ -327,7 +377,21 @@ func perform(ctx context.Context, d driver, a action) (string, []byte, error) {
 	} else {
 		pos = framePoint(bounds, s, pos)
 	}
-	return metadata(frame{a.Name, s.X, s.Y, pos.X, pos.Y, changed}, buf.Bytes(), ctx.Err())
+	return metadata(frame{a.Name, s.X, s.Y, pos.X, pos.Y, changed}, picture, ctx.Err())
+}
+
+func encodeFrame(img image.Image, quality int, source bool) ([]byte, error) {
+	var buf bytes.Buffer
+	var err error
+	if source {
+		err = png.Encode(&buf, img)
+	} else {
+		err = jpeg.Encode(&buf, img, &jpeg.Options{Quality: quality})
+	}
+	if err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
 }
 
 func metadata(v any, data []byte, err error) (string, []byte, error) {
@@ -369,4 +433,62 @@ func waitForFrame(ctx context.Context, d driver, t target, bounds image.Rectangl
 		}
 		prev = next
 	}
+}
+
+// Options is a per-tool snapshot; it contains no shared mutable state.
+type Options struct {
+	Backend                      string
+	Resolution                   image.Point
+	JPEGQuality, SettleTimeoutMS int
+	AllowMouse, AllowKeyboard    bool
+}
+
+func DefaultOptions() Options {
+	return Options{Backend: "auto", JPEGQuality: 88, SettleTimeoutMS: 450, AllowMouse: true, AllowKeyboard: true}
+}
+func (o Options) validate() error {
+	if o.Backend != "auto" && o.Backend != "xorg" && o.Backend != "wayland" && o.Backend != "native" {
+		return errors.New("invalid desktop backend")
+	}
+	if o.Resolution != (image.Point{}) && (o.Resolution.X < 240 || o.Resolution.Y < 240 || o.Resolution.X > 4096 || o.Resolution.Y > 4096 || int64(o.Resolution.X)*int64(o.Resolution.Y) > 4096*2160) || o.JPEGQuality < 1 || o.JPEGQuality > 100 || o.SettleTimeoutMS < 0 || o.SettleTimeoutMS > 5000 {
+		return errors.New("invalid screenshot settings")
+	}
+	return nil
+}
+func (o Options) checkAction(a action) error {
+	switch a.Name {
+	case "move", "click", "double_click", "right_click", "scroll", "drag":
+		if !o.AllowMouse {
+			return errors.New("mouse input disabled")
+		}
+	case "type", "key":
+		if !o.AllowKeyboard {
+			return errors.New("keyboard input disabled")
+		}
+	case "focus":
+		if !o.AllowMouse && !o.AllowKeyboard {
+			return errors.New("focus disabled in observation-only mode")
+		}
+	}
+	return nil
+}
+func checkBackend(backend string) error {
+	wayland := strings.EqualFold(os.Getenv("XDG_SESSION_TYPE"), "wayland") || os.Getenv("WAYLAND_DISPLAY") != ""
+	switch backend {
+	case "auto":
+		return nil
+	case "xorg":
+		if runtime.GOOS == "linux" && !wayland && os.Getenv("DISPLAY") != "" {
+			return nil
+		}
+	case "wayland":
+		if runtime.GOOS == "linux" && wayland {
+			return nil
+		}
+	case "native":
+		if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
+			return nil
+		}
+	}
+	return fmt.Errorf("desktop backend %q is unavailable for this session", backend)
 }

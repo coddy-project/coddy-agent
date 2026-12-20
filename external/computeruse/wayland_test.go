@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/godbus/dbus/v5"
@@ -51,7 +52,7 @@ func (f *fakeWayland) request(_ context.Context, method string, opts portalOptio
 }
 
 func (f *fakeWayland) notify(_ context.Context, session dbus.ObjectPath, method string, args ...any) error {
-	want := map[string]string{"NotifyPointerMotionAbsolute": "oa{sv}udd", "NotifyPointerButton": "oa{sv}iu", "NotifyKeyboardKeysym": "oa{sv}iu", "NotifyPointerAxisDiscrete": "oa{sv}ui"}
+	want := map[string]string{"NotifyPointerMotionAbsolute": "oa{sv}udd", "NotifyPointerButton": "oa{sv}iu", "NotifyKeyboardKeysym": "oa{sv}iu", "NotifyKeyboardKeycode": "oa{sv}iu", "NotifyPointerAxisDiscrete": "oa{sv}ui"}
 	if dbus.SignatureOf(append([]any{session, portalOptions{}}, args...)...).String() != want[method] {
 		return errors.New("incorrect input signature")
 	}
@@ -158,8 +159,28 @@ func TestWaylandFrameAndInput(t *testing.T) {
 		}
 	}
 	f.failAt = 2
-	if _, err := d.input(t.Context(), window, action{Name: "key", Key: "Ctrl+a"}, image.Point{}, image.Point{}); err == nil || len(f.events) < 3 || !reflect.DeepEqual(f.events[len(f.events)-1], []any{"NotifyKeyboardKeysym", int32(0xffe3), uint32(0)}) {
+	if _, err := d.input(t.Context(), window, action{Name: "key", Key: "Ctrl+a"}, image.Point{}, image.Point{}); err == nil || len(f.events) < 3 || !reflect.DeepEqual(f.events[len(f.events)-1], []any{"NotifyKeyboardKeycode", int32(29), uint32(0)}) {
 		t.Fatalf("modifier cleanup: %v %v", f.events, err)
+	}
+}
+
+func TestWaylandEditingShortcutsUsePhysicalKeys(t *testing.T) {
+	f := &fakeWayland{result: waylandGrant(t, 0, 1)}
+	d, err := startWayland(t.Context(), f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, chord := range []struct {
+		name string
+		code int32
+	}{{"Ctrl+a", 30}, {"Control+C", 46}, {"Ctrl+v", 47}} {
+		f.events = nil
+		_, err := d.input(t.Context(), target{}, action{Name: "key", Key: chord.name}, image.Point{}, image.Point{})
+		const method = "NotifyKeyboardKeycode"
+		want := [][]any{{method, int32(29), uint32(1)}, {method, chord.code, uint32(1)}, {method, chord.code, uint32(0)}, {method, int32(29), uint32(0)}}
+		if err != nil || !reflect.DeepEqual(f.events, want) {
+			t.Errorf("%s: %v, %v", chord.name, f.events, err)
+		}
 	}
 }
 
@@ -259,5 +280,37 @@ func TestWaylandOptionalPosition(t *testing.T) {
 	props["position"] = dbus.MakeVariant("invalid")
 	if _, err := startWayland(t.Context(), f); err == nil {
 		t.Fatal("accepted malformed position")
+	}
+}
+
+func TestWaylandPortableText(t *testing.T) {
+	f := &fakeWayland{result: waylandGrant(t, 0, 1)}
+	d, err := startWayland(t.Context(), f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	send := func(text string) error {
+		_, err := d.input(t.Context(), target{}, action{Name: "type", Text: text}, image.Point{}, image.Point{})
+		return err
+	}
+	for _, text := range []string{"", "а\n", "\x80", "字\u0085", strings.Repeat("字", 257)} {
+		if send(text) == nil || len(f.events) != 0 {
+			t.Fatalf("invalid input %q sent events", text)
+		}
+	}
+	if err := send("Az!"); err != nil {
+		t.Fatal(err)
+	}
+	var want [][]any
+	for _, sym := range []int32{65, 122, 33} {
+		for _, state := range []uint32{1, 0} {
+			want = append(want, []any{"NotifyKeyboardKeysym", sym, state})
+		}
+	}
+	if !reflect.DeepEqual(f.events, want) {
+		t.Fatalf("key events: %v", f.events)
+	}
+	if err := send(strings.Repeat("a", 256)); err != nil {
+		t.Fatal(err)
 	}
 }

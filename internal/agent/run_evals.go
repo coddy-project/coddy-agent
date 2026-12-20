@@ -42,6 +42,9 @@ func (a *Agent) desktopLimit(tc llm.ToolCall) int {
 	if tc.Name != tools.ToolRunEvals || !a.hasDesktopTool() {
 		return 0
 	}
+	if a.cfg == nil || !a.cfg.ComputerUse.Scripts.AllowScripts {
+		return 0
+	}
 	var args struct {
 		ComputerUse bool `json:"computer_use"`
 		MaxActions  *int `json:"max_actions"`
@@ -50,9 +53,9 @@ func (a *Agent) desktopLimit(tc llm.ToolCall) int {
 		return 0
 	}
 	if args.MaxActions == nil {
-		return 1
+		return a.cfg.ComputerUse.Scripts.DefaultActions
 	}
-	if *args.MaxActions < 1 || *args.MaxActions > tools.MaxDesktopActions {
+	if *args.MaxActions < 1 || *args.MaxActions > a.cfg.ComputerUse.Scripts.MaxActions {
 		return 0
 	}
 	return *args.MaxActions
@@ -196,8 +199,11 @@ func (d *evalDispatch) call(ctx context.Context, req evalscript.Request) (json.R
 	}
 	desktop := name == tools.ToolComputerUse && a.hasDesktopTool()
 	if desktop {
+		if d.agent.cfg == nil || !d.agent.cfg.ComputerUse.Scripts.AllowScripts {
+			return nil, errors.New("desktop scripting is disabled by computer_use.scripts.allow_scripts")
+		}
 		if d.desktopRemaining <= 0 || a.subagent != nil {
-			return nil, errors.New("desktop action unavailable: set computer_use:true and check max_actions (default 1, maximum 10)")
+			return nil, fmt.Errorf("desktop action unavailable: set computer_use:true and check max_actions (default %d, maximum %d)", a.cfg.ComputerUse.Scripts.DefaultActions, a.cfg.ComputerUse.Scripts.MaxActions)
 		}
 		d.desktopRemaining--
 		// A caught failure must not let a script continue typing or clicking

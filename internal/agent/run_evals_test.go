@@ -26,7 +26,7 @@ func TestEvalComputerUsePermission(t *testing.T) {
 	}
 	st := &session.State{ID: "sess_eval", CWD: t.TempDir(), Mode: session.ModeAgent}
 	sender := &bddHTTPPermissionSender{answer: "reject"}
-	a := NewAgent(&config.Config{}, st, sender, nil)
+	a := NewAgent(&config.Config{ComputerUse: config.DefaultComputerUseConfig()}, st, sender, nil)
 	calls := 0
 	a.registry.Register(&tools.Tool{Definition: llm.ToolDefinition{Name: tools.ToolComputerUse}, RequiresPermission: true,
 		Execute: func(context.Context, string, *tools.Env) (string, error) { calls++; return "frame", nil }})
@@ -70,6 +70,69 @@ func TestEvalComputerUsePermission(t *testing.T) {
 	}
 }
 
+func TestEvalComputerUseScriptsDisabledRejectToolsCall(t *testing.T) {
+	if !tools.ComputerUseBuilt {
+		t.Skip("built without desktop support")
+	}
+	cfg := &config.Config{ComputerUse: config.DefaultComputerUseConfig()}
+	cfg.ComputerUse.Scripts.AllowScripts = false
+	st := &session.State{ID: "sess_eval_scripts_disabled", CWD: t.TempDir(), Mode: session.ModeAgent}
+	st.SetPermissionMode(config.PermModeBypass)
+	sender := &bddHTTPPermissionSender{answer: "allow"}
+	a := NewAgent(cfg, st, sender, nil)
+	calls := 0
+	a.registry.Register(&tools.Tool{Definition: llm.ToolDefinition{Name: tools.ToolComputerUse}, RequiresPermission: true,
+		Execute: func(context.Context, string, *tools.Env) (string, error) { calls++; return "frame", nil }})
+	const script = `return await tools.call("computer_use",{action:"screenshot"})`
+	if _, err := a.evalRunner("agent", a.buildToolEnv("agent", ""))(t.Context(), script, 10); err == nil {
+		t.Fatal("raw tools.call bypassed disabled scripts")
+	}
+	if calls != 0 || len(sender.requests) != 0 {
+		t.Fatalf("disabled scripts prompted or executed: calls=%d prompts=%d", calls, len(sender.requests))
+	}
+}
+
+func TestEvalComputerUseConfiguredDefaultBudgetAndPermission(t *testing.T) {
+	if !tools.ComputerUseBuilt {
+		t.Skip("built without desktop support")
+	}
+	cfg := &config.Config{ComputerUse: config.DefaultComputerUseConfig()}
+	cfg.ComputerUse.Scripts.MaxActions = 4
+	cfg.ComputerUse.Scripts.DefaultActions = 3
+	st := &session.State{ID: "sess_eval_budget", CWD: t.TempDir(), Mode: session.ModeAgent}
+	sender := &bddHTTPPermissionSender{answer: "reject"}
+	a := NewAgent(cfg, st, sender, nil)
+	a.registry.Register(&tools.Tool{Definition: llm.ToolDefinition{Name: tools.ToolComputerUse}, RequiresPermission: true,
+		Execute: func(context.Context, string, *tools.Env) (string, error) {
+			t.Fatal("rejected script executed")
+			return "", nil
+		}})
+	call := llm.ToolCall{ID: "eval", Name: tools.ToolRunEvals,
+		InputJSON: `{"computer_use":true,"code":"return await computer.screenshot()"}`}
+	if got := a.desktopLimit(call); got != 3 {
+		t.Fatalf("default budget=%d, want 3", got)
+	}
+	call.InputJSON = `{"computer_use":true,"max_actions":4,"code":"return await computer.screenshot()"}`
+	if got := a.desktopLimit(call); got != 4 {
+		t.Fatalf("explicit budget=%d, want 4", got)
+	}
+	call.InputJSON = `{"computer_use":true,"max_actions":5,"code":"return await computer.screenshot()"}`
+	if got := a.desktopLimit(call); got != 0 {
+		t.Fatalf("over-budget call accepted with %d actions", got)
+	}
+	call.InputJSON = `{"computer_use":true,"code":"return await computer.screenshot()"}`
+	if _, err := a.executeToolCall(t.Context(), call, a.buildToolEnv("agent", ""), "agent", st.ID, false); err != nil {
+		t.Fatalf("rejected permission returned an execution error: %v", err)
+	}
+	if len(sender.requests) != 1 {
+		t.Fatalf("permission prompts=%d, want 1", len(sender.requests))
+	}
+	prompt := sender.requests[0].ToolCall.Content[0].Content.Text
+	if !strings.Contains(prompt, "Allow up to 3 desktop calls") {
+		t.Fatalf("permission prompt %q does not use configured default budget", prompt)
+	}
+}
+
 func TestEvalUnavailableComputerUseRejectsBeforePermission(t *testing.T) {
 	if !tools.ComputerUseBuilt {
 		t.Skip("built without desktop support")
@@ -89,7 +152,8 @@ func TestEvalUnavailableComputerUseRejectsBeforePermission(t *testing.T) {
 			st := &session.State{ID: "sess_eval_" + tc.name, CWD: t.TempDir(), Mode: tc.mode}
 			// Availability is decided before approval, even in the strongest bypass mode.
 			st.SetPermissionMode(config.PermModeBypass)
-			cfg := &config.Config{}
+			cfg := &config.Config{ComputerUse: config.DefaultComputerUseConfig()}
+			cfg.ComputerUse.Enable = true
 			if tc.toolset {
 				st.SetSelectedToolset("no-desktop")
 				cfg.Toolsets = []config.Toolset{{Name: "no-desktop", Tools: []string{tools.ToolRunEvals}}}

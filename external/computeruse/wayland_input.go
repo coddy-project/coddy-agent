@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 func (d *waylandDriver) input(ctx context.Context, _ target, a action, from, to image.Point) (image.Point, error) {
@@ -20,6 +21,9 @@ func (d *waylandDriver) input(ctx context.Context, _ target, a action, from, to 
 	case "type":
 		if err := portableText(a.Text); err != nil {
 			return d.pointer, err
+		}
+		if len(a.Text) != utf8.RuneCountInString(a.Text) {
+			return d.pointer, d.insertWaylandText(ctx, a.Text)
 		}
 		for _, r := range a.Text {
 			if err := d.press(ctx, "NotifyKeyboardKeysym", []int32{r}, nil); err != nil {
@@ -42,6 +46,22 @@ func (d *waylandDriver) input(ctx context.Context, _ target, a action, from, to 
 				return d.pointer, fmt.Errorf("duplicate key %q", part)
 			}
 			keys = append(keys, int32(key))
+		}
+		if len(keys) == 2 && keys[0] == 0xffe3 { // Control_L
+			// GTK matches editing accelerators by physical key even when
+			// the active layout cannot map the corresponding Latin keysym.
+			var code int32
+			switch keys[1] {
+			case 'a':
+				code = 30
+			case 'c':
+				code = 46
+			case 'v':
+				code = 47
+			}
+			if code != 0 {
+				return d.pointer, d.press(ctx, "NotifyKeyboardKeycode", []int32{29, code}, nil)
+			}
 		}
 		return d.pointer, d.press(ctx, "NotifyKeyboardKeysym", keys, nil)
 	case "click", "double_click", "right_click", "drag", "move", "scroll":

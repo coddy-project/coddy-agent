@@ -195,8 +195,9 @@ func checkTarget(t target) error {
 }
 
 type controlList struct {
-	t     target
-	items []control
+	t          target
+	items      []control
+	resolution image.Point
 }
 
 var messageTimeout = user.NewProc("SendMessageTimeoutW")
@@ -228,21 +229,29 @@ var visitControl = windows.NewCallback(func(h uintptr, list *controlList) uintpt
 		return 1
 	}
 	p := r.Min.Add(r.Size().Div(2))
-	offset := p.Sub(list.t.bounds.Min)
-	s := size(list.t.bounds)
+	position := controlPosition(list.t.bounds, p, list.resolution)
 	kind := readName(class, h)
 	label := controlLabel(h, kind)
 	ref := fmt.Sprintf("%s:%x", id(list.t), h)
-	list.items = append(list.items, control{ref, kind, label, offset.X * s.X / list.t.bounds.Dx(), offset.Y * s.Y / list.t.bounds.Dy(), p, h})
+	list.items = append(list.items, control{ref, kind, label, position.X, position.Y, p, h})
 	return 1
 })
 
-func controls(t target) []control {
-	list := controlList{t, []control{}}
+func controlPosition(bounds image.Rectangle, p, resolution image.Point) image.Point {
+	return framePoint(bounds, sizeFor(bounds, resolution), p)
+}
+
+func controls(t target) []control { return controlsFor(t, DefaultOptions().Resolution) }
+
+func controlsFor(t target, resolution image.Point) []control {
+	list := controlList{t: t, items: []control{}, resolution: resolution}
 	windows.EnumChildWindows(windows.HWND(t.handle), visitControl, unsafe.Pointer(&list)) //nolint:gosec // G103: callback parameter lives through enumeration.
 	return list.items
 }
 func (winDesktop) controls(t target) (any, error) { return controls(t), checkTarget(t) }
+func (winDesktop) configuredControls(t target, resolution image.Point) (any, error) {
+	return controlsFor(t, resolution), checkTarget(t)
+}
 
 func (winDesktop) cursor() (image.Point, error) {
 	var p [2]int32

@@ -76,6 +76,19 @@ func TestXorgKeyboardMapping(t *testing.T) {
 	}
 }
 
+func TestXorgTextChords(t *testing.T) {
+	m := xorgKeymap{min: 8, stride: 2, syms: []xproto.Keysym{'a', 'A', 0xffe1, 0}}
+	chords := m.textChords("aA")
+	if len(chords) != 2 || !slices.Equal(chords[0], []byte{8}) || !slices.Equal(chords[1], []byte{9, 8}) {
+		t.Fatalf("ASCII chords = %v", chords)
+	}
+	for _, text := range []string{"a世界", "a🙂", "aЯ", "ab"} {
+		if got := m.textChords(text); got != nil {
+			t.Errorf("textChords(%q) = %v; want fallback for the entire string", text, got)
+		}
+	}
+}
+
 func startXorgTestDisplay(t *testing.T) string {
 	t.Helper()
 	bin, err := exec.LookPath("Xvfb")

@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/jezek/xgb"
 	"github.com/jezek/xgb/xproto"
@@ -65,22 +66,23 @@ func (m xorgKeymap) stroke(sym xproto.Keysym) ([]byte, error) {
 	return []byte{shift, code}, nil
 }
 
-func (m xorgKeymap) chords(a action) ([][]byte, error) {
-	if a.Name == "type" {
-		if err := portableText(a.Text); err != nil {
-			return nil, err
+func (m xorgKeymap) textChords(text string) [][]byte {
+	chords := make([][]byte, 0, len(text))
+	for _, r := range text {
+		if r > '~' {
+			return nil
 		}
-		chords := make([][]byte, 0, len(a.Text))
-		for i := range len(a.Text) {
-			stroke, err := m.stroke(xproto.Keysym(a.Text[i]))
-			if err != nil {
-				return nil, err
-			}
-			chords = append(chords, stroke)
+		stroke, err := m.stroke(xproto.Keysym(r)) //nolint:gosec // G115: validated printable ASCII.
+		if err != nil {
+			return nil
 		}
-		return chords, nil
+		chords = append(chords, stroke)
 	}
-	parts := strings.Split(strings.ToLower(a.Key), "+")
+	return chords
+}
+
+func (m xorgKeymap) keyChord(key string) ([][]byte, error) {
+	parts := strings.Split(strings.ToLower(key), "+")
 	if len(parts) > 4 {
 		return nil, errors.New("use at most four keys")
 	}
@@ -117,42 +119,50 @@ func (d *xorgDesktop) keysDown() ([]byte, error) {
 	return r.Keys, nil
 }
 
-// XKB GetState is needed to distinguish the active layout from the primary
-// layout described by the core mapping. xgb does not generate XKB bindings.
-func (d *xorgDesktop) keyboardState(m xorgKeymap) error {
+// xgb does not generate XKB bindings.
+func (d *xorgDesktop) xkbOpcode() (byte, error) {
 	ext, err := xproto.QueryExtension(d.conn, uint16(len("XKEYBOARD")), "XKEYBOARD").Reply()
 	if err != nil {
-		return fmt.Errorf("query Xorg keyboard extension: %w", err)
+		return 0, fmt.Errorf("query Xorg keyboard extension: %w", err)
 	}
 	if ext == nil || !ext.Present {
-		return errors.New("xorg: keyboard input requires XKB")
+		return 0, errors.New("xorg: keyboard input requires XKB")
 	}
-	request := func(op byte, arg uint16) ([]byte, error) {
-		var req [8]byte
-		req[0], req[1] = ext.MajorOpcode, op
-		xgb.Put16(req[2:], 2)
-		xgb.Put16(req[4:], arg)
-		cookie := d.conn.NewCookie(true, true)
-		d.conn.NewRequest(req[:], cookie)
-		return cookie.Reply()
-	}
-	r, err := request(0, 1) // XkbUseExtension, version 1.0
+	r, err := d.xkbReply([]byte{ext.MajorOpcode, 0, 2, 0, 1, 0, 0, 0}) // XkbUseExtension, version 1.0
 	if err != nil {
-		return fmt.Errorf("enable Xorg keyboard extension: %w", err)
+		return 0, fmt.Errorf("enable Xorg keyboard extension: %w", err)
 	}
 	if len(r) < 32 || r[1] == 0 {
-		return errors.New("xorg: keyboard input requires XKB 1.0")
+		return 0, errors.New("xorg: keyboard input requires XKB 1.0")
 	}
-	r, err = request(4, 0x100) // XkbGetState, XkbUseCoreKbd
+	return ext.MajorOpcode, nil
+}
+
+func (d *xorgDesktop) xkbReply(req []byte) ([]byte, error) {
+	cookie := d.conn.NewCookie(true, true)
+	d.conn.NewRequest(req, cookie)
+	return cookie.Reply()
+}
+
+func (d *xorgDesktop) keyboardState(m xorgKeymap) (byte, error) {
+	opcode, err := d.xkbOpcode()
 	if err != nil {
-		return fmt.Errorf("read Xorg keyboard state: %w", err)
+		return 0, err
 	}
-	if len(r) < 32 || r[12] != 0 {
-		return errors.New("xorg: keyboard input requires the primary layout")
+	return d.xkbState(opcode, m)
+}
+
+func (d *xorgDesktop) xkbState(opcode byte, m xorgKeymap) (byte, error) {
+	r, err := d.xkbReply([]byte{opcode, 4, 2, 0, 0, 1, 0, 0}) // XkbGetState, XkbUseCoreKbd
+	if err != nil {
+		return 0, fmt.Errorf("read Xorg keyboard state: %w", err)
 	}
-	mods := r[8]
+	if len(r) < 32 {
+		return 0, errors.New("invalid Xorg keyboard state")
+	}
+	mods, group := r[8], r[12]
 	if mods == 0 {
-		return nil
+		return group, nil
 	}
 	// Num Lock does not change ordinary letters, punctuation or named keys.
 	// Permit it only if its modifier slot does not also carry another key.
@@ -160,45 +170,146 @@ func (d *xorgDesktop) keyboardState(m xorgKeymap) error {
 	if numLock != 0 {
 		mapping, err := xproto.GetModifierMapping(d.conn).Reply()
 		if err != nil {
-			return fmt.Errorf("read Xorg modifier mapping: %w", err)
+			return 0, fmt.Errorf("read Xorg modifier mapping: %w", err)
 		}
 		if mapping != nil && len(mapping.Keycodes) == 8*int(mapping.KeycodesPerModifier) {
 			width := int(mapping.KeycodesPerModifier)
 			for i := range 8 {
 				row := mapping.Keycodes[i*width : (i+1)*width]
 				if mods == 1<<i && slices.Contains(row, xproto.Keycode(numLock)) && !slices.ContainsFunc(row, func(code xproto.Keycode) bool { return code != 0 && code != xproto.Keycode(numLock) }) {
-					return nil
+					return group, nil
 				}
 			}
 		}
 	}
-	return errors.New("xorg: keyboard modifiers are active; release them before input")
+	return 0, errors.New("xorg: keyboard modifiers are active; release them before input")
 }
 
-func (d *xorgDesktop) keyInput(ctx context.Context, a action, m xorgKeymap) error {
-	chords, err := m.chords(a)
+func (d *xorgDesktop) checkNoKeysDown() error {
+	down, err := d.keysDown()
 	if err != nil {
 		return err
 	}
-	if err := d.keyboardState(m); err != nil {
+	if slices.ContainsFunc(down, func(b byte) bool { return b != 0 }) {
+		return errors.New("xorg: keyboard input stopped: a key is held")
+	}
+	return nil
+}
+
+func (d *xorgDesktop) keyInput(ctx context.Context, a action, m xorgKeymap) error {
+	opcode, err := d.xkbOpcode()
+	if err != nil {
 		return err
 	}
+	group, err := d.xkbState(opcode, m)
+	if err != nil {
+		return err
+	}
+	var chords [][]byte
+	if a.Name == "type" {
+		if err := portableText(a.Text); err != nil {
+			return err
+		}
+		if group == 0 {
+			chords = m.textChords(a.Text)
+		}
+		if chords == nil {
+			if err := d.checkNoKeysDown(); err != nil {
+				return err
+			}
+			return d.insertText(ctx, m, a.Text)
+		}
+	} else {
+		chords, err = m.keyChord(a.Key)
+		if err != nil {
+			return err
+		}
+		if group != 0 {
+			for i, code := range chords[0] {
+				editing := i == 1 && len(chords[0]) == 2 && xorgEditingShortcut(a.Key)
+				if err := d.checkShortcutGroup(opcode, code, group, editing); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	firstBatch := true
 	for batch := range slices.Chunk(chords, 16) {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		down, err := d.keysDown()
-		if err != nil {
-			return err
+		if !firstBatch {
+			active, err := d.xkbState(opcode, m)
+			if err != nil {
+				return err
+			}
+			if active != group {
+				return errors.New("xorg: keyboard input stopped: the active layout changed")
+			}
 		}
-		if slices.ContainsFunc(down, func(b byte) bool { return b != 0 }) {
-			return errors.New("xorg: keyboard input stopped: a key is held")
+		firstBatch = false
+		if err := d.checkNoKeysDown(); err != nil {
+			return err
 		}
 		if err := d.sendKeyBatch(batch); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+func xorgEditingShortcut(key string) bool {
+	switch strings.ToLower(key) {
+	case "ctrl+a", "ctrl+c", "ctrl+v", "control+a", "control+c", "control+v":
+		// Toolkits such as GTK can use the primary group's physical key for
+		// standard shortcuts when the active group is non-Latin.
+		return true
+	default:
+		return false
+	}
+}
+
+func (d *xorgDesktop) checkShortcutGroup(opcode, code, group byte, editing bool) error {
+	// XkbGetMap: request the symbols for exactly one core keyboard key.
+	const keySymsMask = 1 << 1
+	var req [28]byte
+	req[0], req[1], req[2], req[5] = opcode, 8, 7, 1
+	req[8], req[12], req[13] = keySymsMask, code, 1
+	r, err := d.xkbReply(req[:])
+	if err != nil {
+		return fmt.Errorf("read Xorg shortcut key groups: %w", err)
+	}
+	const symbols = 48 // 40-byte GetMap reply header, then 8-byte key descriptor.
+	if len(r) < symbols || xgb.Get16(r[12:]) != keySymsMask || r[17] != code || r[20] != 1 {
+		return errors.New("invalid Xorg shortcut key map")
+	}
+	groups, width, count := r[44]&0x0f, int(r[45]), int(xgb.Get16(r[46:]))
+	if groups == 0 || width == 0 || count != width*int(groups) || len(r) < symbols+4*count {
+		return errors.New("invalid Xorg shortcut key group")
+	}
+	// Single-group keys (Backspace, modifiers) do not depend on the layout.
+	if groups == 1 {
+		return nil
+	}
+	if group >= groups {
+		return errors.New("xorg: ambiguous shortcut key group")
+	}
+	for i := range min(width, 2) {
+		sym := xgb.Get32(r[symbols+4*(int(group)*width+i):])
+		if sym == xgb.Get32(r[symbols+4*i:]) {
+			continue
+		}
+		if !editing || !xorgCyrillicKeysym(sym) {
+			return errors.New("xorg: key meaning differs in the active layout")
+		}
+	}
+	return nil
+}
+
+func xorgCyrillicKeysym(sym uint32) bool {
+	const unicodeKeysym = 0x01000000
+	return sym >= 0x06a1 && sym <= 0x06ff || sym >= unicodeKeysym && sym <= unicodeKeysym+unicode.MaxRune &&
+		unicode.Is(unicode.Cyrillic, rune(sym-unicodeKeysym))
 }
 
 func (d *xorgDesktop) sendKeyBatch(chords [][]byte) error {

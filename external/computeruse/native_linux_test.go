@@ -4,7 +4,7 @@ package computeruse
 
 import (
 	"bytes"
-	"image/jpeg"
+	"image/png"
 	"testing"
 )
 
@@ -41,7 +41,7 @@ func TestLinuxDesktopLease(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg, err := jpeg.DecodeConfig(bytes.NewReader(data))
+	cfg, err := png.DecodeConfig(bytes.NewReader(data))
 	if err != nil || cfg.Width != 80 || cfg.Height != 60 {
 		t.Fatalf("cropped screenshot: %+v, %v", cfg, err)
 	}

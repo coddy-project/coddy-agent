@@ -7,6 +7,8 @@ import (
 	"errors"
 	"os"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 const NativeAvailable = true
@@ -54,8 +56,8 @@ func portableKey(name string) (uint32, bool) {
 }
 
 func portableText(text string) error {
-	if len(text) == 0 || len(text) > 256 || strings.IndexFunc(text, func(r rune) bool { return r < 32 || r > 126 }) >= 0 {
-		return errors.New("type requires 1..256 printable ASCII characters on Linux")
+	if text == "" || !utf8.ValidString(text) || utf8.RuneCountInString(text) > 256 || strings.IndexFunc(text, unicode.IsControl) >= 0 {
+		return errors.New("type requires 1..256 Unicode characters without control codes")
 	}
 	return nil
 }

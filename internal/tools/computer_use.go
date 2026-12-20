@@ -16,7 +16,7 @@ func registerComputerUse(r *Registry, cfg *config.Config) bool {
 	if !ComputerUseBuilt || cfg == nil || !cfg.ComputerUse.Enable {
 		return false
 	}
-	r.Register(desktop.New())
+	r.Register(desktop.New(cfg.ComputerUse))
 	return true
 }
 
