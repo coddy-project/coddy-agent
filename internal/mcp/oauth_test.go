@@ -133,6 +133,25 @@ func TestOAuthRefreshRotation(t *testing.T) {
 	}
 }
 
+func TestOAuthSaveReportsCommittedTokenOnSyncFailure(t *testing.T) {
+	cfg, srv := oauthFixture(t, "https://example.test/mcp")
+	a := storeOAuthFixture(t, srv, cfg.Paths.Home, oauth2.Token{AccessToken: "old"})
+	cred, err := a.load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cred.Token.AccessToken = "next"
+	restore := platform.InjectDirSyncFault()
+	err = a.save(cred)
+	restore()
+	if !errors.Is(err, platform.ErrWriteNotDurable) {
+		t.Fatalf("expected a committed write with a sync error, got %v", err)
+	}
+	if token, err := a.accessToken(t.Context()); err != nil || token != "next" {
+		t.Fatalf("new token not available after replacement: %v", err)
+	}
+}
+
 func TestOAuthRejectsForeignEndpointAndSanitizesErrors(t *testing.T) {
 	var reached atomic.Bool
 	foreign := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { reached.Store(true) }))

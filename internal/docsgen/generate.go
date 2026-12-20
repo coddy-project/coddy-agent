@@ -19,10 +19,6 @@ type Options struct {
 	RawBase string // base URL of the Markdown twins for llms.txt
 	SkipCLI bool   // leave the CLI reference as it is (no binary needed)
 	SiteDir string // checkout of coddy-project.github.io; renders its docs layer when set
-	// StaleTranslationsWarn reports a translation behind its English page as
-	// a warning instead of a problem: the pre-commit hook lets a commit of an
-	// English page through and CI holds the pull request.
-	StaleTranslationsWarn bool
 }
 
 // Result holds the generated files (repository-relative path to content),
@@ -32,7 +28,6 @@ type Result struct {
 	Files     map[string]string
 	SiteFiles map[string]string
 	Problems  []Problem
-	Warnings  []Problem
 }
 
 // Generated files that carry a spliced block.
@@ -210,13 +205,7 @@ func Generate(o Options) (*Result, error) {
 
 	res.Problems = append(res.Problems, CheckNav(o.Root, nav)...)
 	for _, lang := range Translations {
-		for _, p := range CheckTranslation(o.Root, nav, lang, read) {
-			if o.StaleTranslationsWarn && IsStaleTranslation(p) {
-				res.Warnings = append(res.Warnings, p)
-				continue
-			}
-			res.Problems = append(res.Problems, p)
-		}
+		res.Problems = append(res.Problems, CheckTranslation(o.Root, nav, lang, read)...)
 		res.Problems = append(res.Problems, CheckConfigDescriptions(o.Root, lang, config.ConfigSchemaJSON())...)
 	}
 	res.Problems = append(res.Problems, CheckAssets(assets)...)

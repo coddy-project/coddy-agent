@@ -163,5 +163,3 @@ GOWORK=$PWD/../coddy-tgfake.work go test -tags gateway ./external/gateway/telegr
 Скрипт, собранный через `go build`, подхватывает локальное дерево так же. Файл
 рабочего пространства никогда не коммитится - CI и все остальные чекауты
 используют зафиксированный релиз.
-
-<!-- docsgen:source sha256=deeadd8a7385b471 -->

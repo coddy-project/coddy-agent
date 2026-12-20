@@ -94,7 +94,12 @@ type Settings struct {
 	Cutoff   time.Time        `json:"cutoff"`
 }
 
-type Store struct{ Dir string }
+type Store struct {
+	Dir string
+	// CatalogPrices returns a snapshot keyed by provider/model, for reports
+	// only. These estimates never become custom tariffs or journal costs.
+	CatalogPrices func() map[string]Price
+}
 
 // guard is one directory's lock and its memory of settings.json. Every append
 // needs the dataset id and the cutoff, and re-reading and re-parsing that file
@@ -107,8 +112,9 @@ type guard struct {
 	known  bool
 	// The lifetime summary a screen asks for beside every filtered report,
 	// and the state of the journals and settings it was read from.
-	lifetime    Report
-	lifetimeKey string
+	lifetime       Report
+	lifetimeKey    string
+	lifetimePrices map[string]Price
 }
 
 var locks sync.Map

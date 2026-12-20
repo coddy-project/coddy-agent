@@ -305,5 +305,3 @@ make check-image IMAGE_PLATFORMS=linux/arm64
 ```
 
 Скрипт создаёт временный **`config.yaml`**, поднимает **`coddy`** через **`docker-compose.dev.yml`**, ждёт **`/v1/models`** и запускает **`examples/httpserver/http_smoke_gateway.py`**.
-
-<!-- docsgen:source sha256=e16f8ed4a005c7e7 -->

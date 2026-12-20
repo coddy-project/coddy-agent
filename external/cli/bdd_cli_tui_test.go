@@ -1501,7 +1501,11 @@ func (s *cliTUIState) stubObservesPermissionOutcome(outcome, option string) erro
 }
 
 // stubBlockTakeTimeout bounds the wait for a turn to take the block directive.
-var stubBlockTakeTimeout = 5 * time.Second
+// The take reaches the test only after the turn reaches the stub, so the bound
+// is the one stubTurnReach gives every other step: on the Windows runner a
+// turn trails the keys that started it by seconds, and 5s failed there under
+// load. A unit test shortens it to keep the negative case fast.
+var stubBlockTakeTimeout = stubTurnReach
 
 // stubBlocksUntilCancelled parks the running turn inside the stub until
 // something cancels it.

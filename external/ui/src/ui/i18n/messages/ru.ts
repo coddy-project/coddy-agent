@@ -583,6 +583,8 @@ export const messagesRu: Record<string, string> = {
   "settings.error.schemaLoadFailed": "схема",
   "settings.error.configLoadFailed": "конфиг",
   "settings.error.validationFailed": "ошибка валидации",
+  "settings.error.incompleteModel":
+    'В разделе "Логические модели" выберите провайдера и укажите идентификатор модели в строке № {n}.',
   "settings.error.saveFailed": "не удалось сохранить ({status})",
   "settings.error.requestFailed": "ошибка запроса",
   "settings.error.failedToLoad": "Не удалось загрузить: {error}",
@@ -2499,6 +2501,8 @@ export const messagesRu: Record<string, string> = {
   "usage.resuming": "Продолжим автоматически после сброса лимита",
   "usage.keyRejected":
     "Ключ {provider} отклонён: войдите заново (Настройки или coddy providers login {provider})",
+  "usage.acpKeyRejected":
+    "Для входа в {provider} выполните /login google-ai-ultra в Pi",
   "usage.unlimitedModel": "Эта модель идёт мимо окон сессии и недели",
   "usage.rateLimited": "Лимит запросов, повтор через {retry}",
   "usage.keyBlocked": "Ключ заблокирован на хабе",
@@ -3627,6 +3631,8 @@ export const messagesRu: Record<string, string> = {
   "markdown.math.label": "Формула",
   "markdown.math.copySource": "Скопировать исходник формулы",
   "markdown.math.inlineTitle": "{source} (нажмите, чтобы скопировать)",
+  "markdown.table.expand": "Развернуть таблицу",
+  "markdown.table.collapse": "Свернуть таблицу",
   "goal.title": "Цель",
   "goal.close": "Закрыть цель",
   "goal.chipLabel": "Цель: {status}",

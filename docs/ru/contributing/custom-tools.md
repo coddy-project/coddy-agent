@@ -433,5 +433,3 @@ r.Register(gitLogTool())
 
 Инструменты MCP регистрируются во время работы с префиксом `serverName__toolName` и подчиняются
 той же модели `RequiresPermission` и списка разрешённых для плана, что и встроенные инструменты.
-
-<!-- docsgen:source sha256=1e71adba55831182 -->

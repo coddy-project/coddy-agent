@@ -69,7 +69,8 @@ type ProviderConfig struct {
 	// and the reads behind them (GET /v1/limits for a neuraldeep row). A nil
 	// pointer (key omitted) means on. An explicit false makes Coddy treat the
 	// row like a provider without a usage source: nothing is fetched and
-	// nothing is shown. Only rows whose type has a usage source are affected.
+	// nothing is shown. Only rows whose type has a usage source are affected,
+	// plus an acp row whose command is pi-acp.
 	UsageLimitsPanel *bool `yaml:"usage_limits_panel,omitempty"`
 	// Enable switches the row off without deleting it: the row, its
 	// credentials and its models[] entries stay in the configuration, and

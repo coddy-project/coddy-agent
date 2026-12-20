@@ -1,4 +1,4 @@
-.PHONY: build build-acp desktop android check-android ui-deps ui-build ui-test ui-typecheck ui-format-check fmt-check test test-matrix test-race test-cache test-perf bench-cli-startup bench-cli-startup-real print-test-tag-sets print-full-tags print-lint-tags-no-ui test-agent-rules test-opencode-rules check-windows check-freebsd lint lint-windows lint-freebsd clean install print-version print-revision hooks deb rpm print-desktop-tags brew brew-cask-check brew-publish brew-formula brew-check check-image site-schema site-schema-check models-catalog models-catalog-check docs docs-check diagrams docs-stamp docs-fast site-docs site-docs-check skills-vendor skills-vendor-check security sec-trivy sec-semgrep sec-govulncheck sec-report
+.PHONY: build build-acp desktop android check-android ui-deps ui-build ui-test ui-typecheck ui-format-check fmt-check test test-matrix test-race test-cache test-perf bench-cli-startup bench-cli-startup-real print-test-tag-sets print-full-tags print-lint-tags-no-ui test-agent-rules test-opencode-rules check-windows check-freebsd lint lint-windows lint-freebsd clean install print-version print-revision hooks deb rpm print-desktop-tags brew brew-cask-check brew-publish brew-formula brew-check check-image site-schema site-schema-check models-catalog models-catalog-check docs docs-check diagrams docs-fast site-docs site-docs-check skills-vendor skills-vendor-check security sec-trivy sec-semgrep sec-govulncheck sec-report
 
 # ---- Build options (extend when you add optional Go build tags) ----
 #   TAGS   optional extra `go build -tags` values (space-separated).
@@ -300,13 +300,6 @@ site-docs:
 
 site-docs-check:
 	CHECK=1 scripts/sync-site-docs.sh
-
-# docs-stamp records that the translations named in PAGES follow their English
-# pages as they are now (docs/contributing/documentation.md, Translations). It
-# refuses a page whose translation did not change since HEAD; UNCHANGED=1
-# accepts one when the English change needs no translation.
-docs-stamp:
-	go run ./cmd/docsgen -stamp $(if $(filter 1 true yes,$(UNCHANGED)),-unchanged) $(PAGES)
 
 # The skills Coddy carries inside its binary (internal/skills/bundled). Those
 # that live in their own repositories are vendored rather than fetched at

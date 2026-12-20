@@ -434,5 +434,3 @@ coddy acp --log-level debug
 ```
 
 Те же настройки можно сохранить в разделе `logger` файла `config.yaml` (`level`, `levels`, `outputs`, `file`, `format`). Справка - [Конфигурация](configuration.md), [`logger`](../reference/config.md#logger).
-
-<!-- docsgen:source sha256=a15831244178deea -->

@@ -32,6 +32,7 @@ import {
 } from "./FileReference";
 import { localLinkReference, parseFileReference } from "./fileReferences";
 import { MathBlock, MathInline } from "./MathFormula";
+import { MarkdownTable } from "./MarkdownTable";
 import { normalizeMathDelimiters } from "./mathDelimiters";
 import { REMARK_PLUGINS, REMARK_PLUGINS_WITH_BREAKS } from "./remarkPlugins";
 import { FILE_LINK_SCHEME } from "./remarkFilePaths";
@@ -350,11 +351,7 @@ export const Markdown = memo(function Markdown(props: {
       code: MarkdownCode,
       pre: MarkdownPre,
       ol: OrderedList,
-      table: ({ children }: { children?: ReactNode }) => (
-        <div className="md-table-scroll">
-          <table>{children}</table>
-        </div>
-      ),
+      table: MarkdownTable,
       a: (p: AProps) => (
         <InsideLinkContext.Provider value={true}>
           <MarkdownLink {...p} />

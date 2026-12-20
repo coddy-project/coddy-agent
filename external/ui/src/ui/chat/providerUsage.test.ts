@@ -215,6 +215,7 @@ describe("providerUsage helpers", () => {
     ).toBe(true);
     expect(usageWindowLabelKey({ id: "week" })).toBe("usage.window.week");
     expect(usageWindowLabelKey({ id: "day" })).toBe("usage.window.day");
+    expect(usageWindowLabelKey({ id: "month" })).toBe("usage.window.month");
     expect(usageWindowLabelKey({ id: "session" })).toBe("");
   });
 

@@ -196,7 +196,9 @@ something needs the user.
   and, when there is one, a **note** on the right (**`.context-usage-note`**):
   `Usage limit reached · resets 20:59` or the cause of a block no clock lifts
   (**error** tone), `Auto-resuming at 20:59` while the agent waits for the
-  reset and the key-rejected hint (**warn** tone), the unlimited-option note
+  reset and the key-rejected hint (**warn** tone; an `acp` row signs in
+  inside its own agent, so its hint names `/login google-ai-ultra` in Pi
+  rather than Settings or `coddy providers login`), the unlimited-option note
   for a model that bypasses the windows, the stale note when the latest read
   failed, `Quota data unavailable` for a source that reported a plan or a
   failed read but no meter (warn when the read failed). Below it one **meter

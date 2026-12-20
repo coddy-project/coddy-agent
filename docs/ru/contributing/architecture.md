@@ -304,5 +304,3 @@ Coddy - **ACP-харнес, удобный для distroless**, написанн
 ```
 
 Необязательные слои **`external/httpserver`**, **`external/ui`**, **`external/scheduler`** и **`external/memory`** не попадают в бинарник, если не передать соответствующие **теги сборки Go**; см. **`docs/contributing/build.md`** и **`README.md`**. Долговременная память включается во время работы ключом **`memory.enable`**, если бинарник собран с **`memory`**.
-
-<!-- docsgen:source sha256=0e27b2ccd1caa480 -->

@@ -150,5 +150,3 @@ Claude Opus 5.5, Sonnet 5.5 и модели Fable рассуждают всег�
 ## Связанные страницы
 
 [Режимы работы](modes.md), [Безопасность и доверие](../operate/security.md#режимы-разрешений-и-запросы), [Слэш-команды](../reference/slash-commands.md), [Инструменты](../reference/tools.md), [Очередь сообщений](message-queue.md).
-
-<!-- docsgen:source sha256=58152e9870d929f5 -->

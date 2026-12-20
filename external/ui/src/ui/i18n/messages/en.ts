@@ -565,6 +565,8 @@ export const messagesEn: Record<string, string> = {
   "settings.error.schemaLoadFailed": "schema",
   "settings.error.configLoadFailed": "config",
   "settings.error.validationFailed": "validation failed",
+  "settings.error.incompleteModel":
+    "In Logical models, select a provider and enter a model id for row #{n}.",
   "settings.error.saveFailed": "save failed ({status})",
   "settings.error.requestFailed": "request failed",
   "settings.error.failedToLoad": "Failed to load: {error}",
@@ -2421,6 +2423,8 @@ export const messagesEn: Record<string, string> = {
   "usage.resuming": "Auto-resuming when the limit resets",
   "usage.keyRejected":
     "The {provider} key was rejected: sign in again (Settings, or coddy providers login {provider})",
+  "usage.acpKeyRejected":
+    "The {provider} login is not ready: run /login google-ai-ultra inside the Pi agent",
   "usage.unlimitedModel": "This model bypasses the session and week windows",
   "usage.rateLimited": "Rate limited, retry in {retry}",
   "usage.keyBlocked": "The key is blocked on the hub",
@@ -3488,6 +3492,8 @@ export const messagesEn: Record<string, string> = {
   "markdown.math.label": "Formula",
   "markdown.math.copySource": "Copy the formula source",
   "markdown.math.inlineTitle": "{source} (click to copy)",
+  "markdown.table.expand": "Expand table",
+  "markdown.table.collapse": "Collapse table",
   "goal.title": "Goal",
   "goal.close": "Close the goal",
   "goal.chipLabel": "Goal: {status}",
