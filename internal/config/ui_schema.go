@@ -344,7 +344,7 @@ func UISchemaMap() map[string]interface{} {
 			"Show account limits in Statistics, the context popover, the console footer and /usage. Applies to NeuralDeep, Codex, Devin, OpenCode Go and OpenAI-compatible providers (GET {api_base}/limits). Turn off to stop checking this provider.",
 			true),
 		"enable": boolPropDefault("Enabled",
-			"Offer this provider's models in the model pickers of the web UI, the console, the Telegram and Pachca gateways and ACP. Off keeps the row, its credentials and its models[] entries in the configuration but hides the models from every picker and refuses turns on them; turn the row back on to use the provider again.",
+			"Turn off to hide this provider's chat models without deleting its keys or models. Saved selections fall back to the first available chat model. Requests that explicitly name a disabled model fail. Usage checks have a separate switch.",
 			true),
 		"acp": acpProviderSchema(),
 	}

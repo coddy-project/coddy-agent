@@ -88,6 +88,7 @@ func profileModelForImageCheck(cfg *config.Config, st *session.State, raw json.R
 // it yet, and its values would undo that change: they are ignored and the
 // session's own settings stand. An empty mode leaves the mode alone.
 func applyProfileSettings(ctx context.Context, mgr *session.Manager, st *session.State, sessionID, mode string, raw json.RawMessage) error {
+	cfg := mgr.Cfg()
 	var m map[string]json.RawMessage
 	if len(raw) > 0 {
 		if err := json.Unmarshal(raw, &m); err != nil {
@@ -107,10 +108,9 @@ func applyProfileSettings(ctx context.Context, mgr *session.Manager, st *session
 			}
 		}
 		if version > 0 && version < st.PublishedSettingsVersion() {
-			return nil
+			return checkProfileModel(cfg, st.SessionModelID(cfg))
 		}
 	}
-	cfg := mgr.Cfg()
 	ch := session.SettingsChange{Source: "web"}
 	if mode = strings.TrimSpace(mode); mode != "" && mode != st.GetMode() {
 		ch.Mode = &mode
@@ -129,12 +129,18 @@ func applyProfileSettings(ctx context.Context, mgr *session.Manager, st *session
 			return ErrInvalidMetadataModel
 		}
 		if cfg == nil || cfg.FindChatModel(id) == nil {
+			if name := cfg.DisabledProviderOf(id); name != "" {
+				return &config.DisabledProviderError{Name: name}
+			}
 			return ErrUnknownMetadataModel
 		}
 		if id != strings.TrimSpace(st.GetSelectedModelID()) {
 			ch.Model = &id
 		}
 		model = id
+	}
+	if err := checkProfileModel(cfg, model); err != nil {
+		return err
 	}
 	// Reasoning is resolved after any model change so it validates against the new model.
 	if v, ok := m["reasoning"]; ok {
@@ -179,6 +185,16 @@ func applyProfileSettings(ctx context.Context, mgr *session.Manager, st *session
 	}
 	_, err := mgr.ApplySessionSettings(ctx, sessionID, ch)
 	return err
+}
+
+var errNoEnabledModel = errors.New("no chat model is available; set providers[].enable: true for a chat provider")
+
+// A saved selection can fall back to another provider, unless the last one was paused.
+func checkProfileModel(cfg *config.Config, model string) error {
+	if model == "" && cfg.AllChatModelsDisabled() {
+		return errNoEnabledModel
+	}
+	return nil
 }
 
 // applySessionReasoning checks a reasoning level for a PATCH before it goes

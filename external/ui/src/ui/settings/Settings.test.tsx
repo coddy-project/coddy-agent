@@ -1831,7 +1831,8 @@ describe("settings search", () => {
       drawn.indexOf("Proxy URL"),
     );
 
-    typeQuery("provider");
+    // A provider field per row can fill the result limit before the models.
+    typeQuery("model id provider");
     expect(title("models:model", "demo/qwen3-27b")).toBe("Model id · Provider");
   });
 

@@ -1637,7 +1637,7 @@
           },
           "enable": {
             "default": true,
-            "description": "Offer this provider's models in the model pickers of the web UI, the console, the Telegram and Pachca gateways and ACP. Off keeps the row, its credentials and its models[] entries in the configuration but hides the models from every picker and refuses turns on them; turn the row back on to use the provider again.",
+            "description": "Turn off to hide this provider's chat models without deleting its keys or models. Saved selections fall back to the first available chat model. Requests that explicitly name a disabled model fail. Usage checks have a separate switch.",
             "title": "Enabled",
             "type": "boolean"
           },

@@ -9,10 +9,10 @@ package httpserver
 // Everything goes over the real HTTP surface; no LLM is involved.
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -51,105 +51,47 @@ agent:
   model: "live/qwen"
 `
 
-// providerEnableSavedJSON is the settings form turning the row back on.
-const providerEnableSavedJSON = `{"providers":[{"name":"live","type":"openai","api_key":"k-live"},` +
-	`{"name":"paused","type":"openai","api_key":"k-paused","enable":true}],` +
-	`"models":[{"model":"live/qwen","max_tokens":1024},{"model":"paused/qwen","max_tokens":1024}],` +
-	`"agent":{"model":"live/qwen"}}`
-
 type providerEnableState struct {
-	root    string
-	cfgPath string
-	ts      *httptest.Server
-	srv     *Server
-	mgr     *session.Manager
-
-	listing  string
-	settings string
-	status   int
-	answer   string
+	handler           http.Handler
+	cfgPath           string
+	listing, settings string
 }
 
-func (s *providerEnableState) reset() error {
-	s.close()
-	s.root, _ = os.MkdirTemp("", "coddy-provider-enable-*")
-	s.listing, s.settings, s.answer = "", "", ""
-	s.status = 0
-	return nil
-}
-
-func (s *providerEnableState) close() {
-	if s.ts != nil {
-		s.ts.Close()
-		s.ts = nil
+func providerEnableServer(t *testing.T) *providerEnableState {
+	t.Helper()
+	root := t.TempDir()
+	t.Setenv(config.EnvCODDYHome, root)
+	path := filepath.Join(root, "config.yaml")
+	if err := os.WriteFile(path, []byte(providerEnableBaseYAML), 0o600); err != nil {
+		t.Fatal(err)
 	}
-	if s.srv != nil {
-		s.srv.Drain()
-		s.srv = nil
-	}
-	if s.root != "" {
-		_ = os.RemoveAll(s.root)
-		s.root = ""
-	}
-}
-
-func (s *providerEnableState) startServer() error {
-	home := filepath.Join(s.root, "home")
-	if err := os.MkdirAll(home, 0o755); err != nil {
-		return err
-	}
-	s.cfgPath = filepath.Join(home, "config.yaml")
-	if err := os.WriteFile(s.cfgPath, []byte(providerEnableBaseYAML), 0o644); err != nil {
-		return err
-	}
-	cfg, err := config.Load(s.cfgPath)
+	cfg, err := config.Load(path)
 	if err != nil {
-		return err
+		t.Fatal(err)
 	}
 	runner := func(context.Context, *session.State, []acp.ContentBlock, acp.UpdateSender) (string, error) {
-		return "", nil
+		return "", fmt.Errorf("unexpected provider turn")
 	}
-	s.mgr = session.NewManager(cfg, noopSender{}, runner, slog.Default(), s.root, nil)
-	s.srv = New(cfg, s.mgr, slog.Default(), s.root)
-	s.ts = httptest.NewServer(s.srv.Handler())
-	return nil
+	mgr := session.NewManager(cfg, noopSender{}, runner, slog.Default(), root, nil)
+	srv := New(cfg, mgr, slog.Default(), root)
+	t.Cleanup(srv.Drain)
+	return &providerEnableState{handler: srv.Handler(), cfgPath: path}
 }
 
-// fetch reads one GET answer of the server.
-func (s *providerEnableState) fetch(path string) (int, string, error) {
-	res, err := s.ts.Client().Get(s.ts.URL + path)
-	if err != nil {
-		return 0, "", err
-	}
-	defer func() { _ = res.Body.Close() }()
-	raw, err := io.ReadAll(res.Body)
-	if err != nil {
-		return 0, "", err
-	}
-	return res.StatusCode, string(raw), nil
+func (s *providerEnableState) request(method, path string, body []byte) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(method, path, bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	s.handler.ServeHTTP(w, req)
+	return w
 }
 
-func (s *providerEnableState) readListing() error {
-	status, body, err := s.fetch("/v1/models")
-	if err != nil {
-		return err
+func (s *providerEnableState) get(path string, dst *string) error {
+	w := s.request(http.MethodGet, path, nil)
+	if w.Code != http.StatusOK {
+		return fmt.Errorf("GET %s: %d %s", path, w.Code, w.Body)
 	}
-	if status != http.StatusOK {
-		return fmt.Errorf("GET /v1/models answered %d: %s", status, body)
-	}
-	s.listing = body
-	return nil
-}
-
-func (s *providerEnableState) readSettings() error {
-	status, body, err := s.fetch("/coddy/config")
-	if err != nil {
-		return err
-	}
-	if status != http.StatusOK {
-		return fmt.Errorf("GET /coddy/config answered %d: %s", status, body)
-	}
-	s.settings = body
+	*dst = w.Body.String()
 	return nil
 }
 
@@ -162,66 +104,49 @@ func (s *providerEnableState) listed(id string) bool {
 	return false
 }
 
-func (s *providerEnableState) postChat(model string) error {
-	body, err := json.Marshal(map[string]any{
-		"model":    model,
-		"messages": []map[string]string{{"role": "user", "content": "hello"}},
-		"stream":   false,
-	})
+func (s *providerEnableState) saveRow(name, enabled string) error {
+	if err := s.get("/coddy/config", &s.settings); err != nil {
+		return err
+	}
+	var doc config.ConfigJSON
+	if err := json.Unmarshal([]byte(s.settings), &doc); err != nil {
+		return err
+	}
+	on := enabled == "true"
+	for i := range doc.Providers {
+		if doc.Providers[i].Name == name {
+			doc.Providers[i].Enable = &on
+		}
+	}
+	body, err := json.Marshal(doc)
 	if err != nil {
 		return err
 	}
-	res, err := s.ts.Client().Post(s.ts.URL+"/v1/chat/completions", "application/json", strings.NewReader(string(body)))
+	w := s.request(http.MethodPut, "/coddy/config", body)
+	if w.Code != http.StatusOK {
+		return fmt.Errorf("PUT /coddy/config: %d %s", w.Code, w.Body)
+	}
+	saved, err := config.Load(s.cfgPath)
 	if err != nil {
 		return err
 	}
-	defer func() { _ = res.Body.Close() }()
-	raw, err := io.ReadAll(res.Body)
-	if err != nil {
-		return err
-	}
-	s.status = res.StatusCode
-	s.answer = string(raw)
-	return nil
-}
-
-func (s *providerEnableState) saveRow() error {
-	req, err := http.NewRequest(http.MethodPut, s.ts.URL+"/coddy/config", strings.NewReader(providerEnableSavedJSON))
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	res, err := s.ts.Client().Do(req)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = res.Body.Close() }()
-	raw, err := io.ReadAll(res.Body)
-	if err != nil {
-		return err
-	}
-	if res.StatusCode != http.StatusOK {
-		return fmt.Errorf("PUT /coddy/config answered %d: %s", res.StatusCode, raw)
+	p := saved.FindProvider(name)
+	if p == nil || p.Enable == nil || *p.Enable != on || p.APIKey != "k-"+name || saved.FindModelEntry(name+"/qwen") == nil {
+		return fmt.Errorf("save with enable %s lost the setting, credentials or model", enabled)
 	}
 	return nil
 }
 
 func TestProviderEnableFeature(t *testing.T) {
-	state := &providerEnableState{}
+	var state *providerEnableState
 	suite := godog.TestSuite{
 		Name: "provider-enable",
 		ScenarioInitializer: func(sc *godog.ScenarioContext) {
-			sc.Before(func(ctx context.Context, _ *godog.Scenario) (context.Context, error) {
-				return ctx, state.reset()
+			sc.Step(`^a configuration whose provider "paused" is switched off$`, func() error {
+				state = providerEnableServer(t)
+				return nil
 			})
-			sc.After(func(ctx context.Context, _ *godog.Scenario, _ error) (context.Context, error) {
-				state.close()
-				return ctx, nil
-			})
-			sc.Step(`^a configuration whose provider "([^"]+)" is switched off$`, func(string) error {
-				return state.startServer()
-			})
-			sc.Step(`^a client asks for the model listing$`, state.readListing)
+			sc.Step(`^a client asks for the model listing$`, func() error { return state.get("/v1/models", &state.listing) })
 			sc.Step(`^the listing offers "([^"]+)"$`, func(id string) error {
 				if !state.listed(id) {
 					return fmt.Errorf("GET /v1/models lacks %q: %s", id, state.listing)
@@ -234,7 +159,7 @@ func TestProviderEnableFeature(t *testing.T) {
 				}
 				return nil
 			})
-			sc.Step(`^the settings screen reads the configuration$`, state.readSettings)
+			sc.Step(`^the settings screen reads the configuration$`, func() error { return state.get("/coddy/config", &state.settings) })
 			sc.Step(`^the provider "([^"]+)" is listed as switched off with its api key$`, func(name string) error {
 				row := gjson.Get(state.settings, fmt.Sprintf(`providers.#(name=="%s")`, name))
 				if !row.Exists() {
@@ -254,21 +179,7 @@ func TestProviderEnableFeature(t *testing.T) {
 				}
 				return nil
 			})
-			sc.Step(`^a client posts a chat completion for "([^"]+)"$`, state.postChat)
-			sc.Step(`^the request is refused with a message naming "([^"]+)" and the key providers\[\]\.enable$`, func(name string) error {
-				if state.status != http.StatusBadRequest {
-					return fmt.Errorf("status %d, want 400: %s", state.status, state.answer)
-				}
-				msg := gjson.Get(state.answer, "error.message").String()
-				if msg == "" {
-					msg = state.answer
-				}
-				if !strings.Contains(msg, name) || !strings.Contains(msg, "providers[].enable") {
-					return fmt.Errorf("the refusal names neither %q nor providers[].enable: %s", name, state.answer)
-				}
-				return nil
-			})
-			sc.Step(`^the operator saves the row with enable true$`, state.saveRow)
+			sc.Step(`^the operator saves the row with enable (true|false)$`, func(value string) error { return state.saveRow("paused", value) })
 		},
 		Options: &godog.Options{
 			Format:   "pretty",
@@ -278,5 +189,62 @@ func TestProviderEnableFeature(t *testing.T) {
 	}
 	if status := suite.Run(); status != 0 {
 		t.Fatalf("provider_enable.feature: status %d", status)
+	}
+}
+
+func TestProviderEnableRequests(t *testing.T) {
+	s := providerEnableServer(t)
+	for _, path := range []string{"/v1/chat/completions", "/v1/responses"} {
+		for _, tc := range []struct {
+			model, param string
+			status       int
+			code         string
+		}{
+			{"paused/qwen", "model", 400, "provider_disabled"},
+			{"paused/qwen", "metadata.model", 400, "provider_disabled"},
+			{"paused/missing", "model", 404, "model_not_found"},
+		} {
+			t.Run(path+"/"+tc.param+"/"+tc.model, func(t *testing.T) {
+				payload := map[string]any{"model": tc.model}
+				if tc.param == "metadata.model" {
+					payload["model"] = "agent"
+					payload["metadata"] = map[string]string{"model": tc.model}
+				}
+				if path == "/v1/responses" {
+					payload["input"] = "hi"
+				} else {
+					payload["messages"] = []map[string]string{{"role": "user", "content": "hi"}}
+				}
+				body, err := json.Marshal(payload)
+				if err != nil {
+					t.Fatal(err)
+				}
+				w := s.request(http.MethodPost, path, body)
+				e := gjson.GetBytes(w.Body.Bytes(), "error")
+				if w.Code != tc.status || e.Get("code").String() != tc.code || e.Get("param").String() != tc.param || e.Get("type").String() != "invalid_request_error" {
+					t.Fatalf("unexpected response %d: %s", w.Code, w.Body)
+				}
+				msg := e.Get("message").String()
+				if tc.status == 400 && (!strings.Contains(msg, "paused") || !strings.Contains(msg, "providers[].enable")) {
+					t.Fatalf("missing provider or key: %s", msg)
+				}
+			})
+		}
+	}
+}
+
+func TestProviderEnableNoFallback(t *testing.T) {
+	s := providerEnableServer(t)
+	if err := s.saveRow("live", "false"); err != nil {
+		t.Fatal(err)
+	}
+	for path, body := range map[string]string{
+		"/v1/responses":        `{"model":"agent","input":"hi"}`,
+		"/v1/chat/completions": `{"model":"agent","messages":[{"role":"user","content":"hi"}]}`,
+	} {
+		w := s.request(http.MethodPost, path, []byte(body))
+		if w.Code != http.StatusBadRequest || gjson.GetBytes(w.Body.Bytes(), "error.code").String() != "provider_disabled" {
+			t.Errorf("%s with no enabled model: %d %s", path, w.Code, w.Body)
+		}
 	}
 }

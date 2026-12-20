@@ -168,7 +168,7 @@
               "boolean",
               "null"
             ],
-            "description": "Offer this provider's models in the model pickers - the web UI composer, the console, the Telegram and Pachca gateways and ACP - and accept turns on them. Omit or true keeps the row on; false keeps the row, its credentials and its models[] entries in the configuration but hides the models from every picker and refuses a turn naming them with a message naming this key. Set it back to true to use the provider again.",
+            "description": "Enable chat models from this provider (default true). With false, Coddy keeps credentials and models, hides them from chat pickers and rejects explicit requests for these models. Saved selections fall back to the first available chat model. Usage checks are independent.",
             "default": true
           },
           "acp": {

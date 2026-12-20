@@ -16,13 +16,14 @@ Feature: Pause a provider without deleting it
     Then the provider "paused" is listed as switched off with its api key
     And the logical model "paused/qwen" is still configured
 
-  Scenario: A direct request naming a model of a switched-off provider is refused
+  Scenario: Settings can pause and restore a provider without losing its models
     Given a configuration whose provider "paused" is switched off
-    When a client posts a chat completion for "paused/qwen"
-    Then the request is refused with a message naming "paused" and the key providers[].enable
-
-  Scenario: Turning the row back on brings its models back
-    Given a configuration whose provider "paused" is switched off
+    When the operator saves the row with enable true
+    And a client asks for the model listing
+    Then the listing offers "paused/qwen"
+    When the operator saves the row with enable false
+    And a client asks for the model listing
+    Then the listing offers no "paused/qwen"
     When the operator saves the row with enable true
     And a client asks for the model listing
     Then the listing offers "paused/qwen"

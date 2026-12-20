@@ -72,10 +72,14 @@ func (c *Config) ProviderEnabled(name string) bool {
 	if c == nil {
 		return true
 	}
-	if prov := c.FindProvider(name); prov != nil {
-		return prov.EffectiveEnabled()
-	}
-	return true
+	return c.FindProvider(name).EffectiveEnabled()
+}
+
+// DisabledProviderError distinguishes a paused chat provider from an unknown model.
+type DisabledProviderError struct{ Name string }
+
+func (e *DisabledProviderError) Error() string {
+	return fmt.Sprintf("provider %q is disabled (providers[].enable: false)", e.Name)
 }
 
 // DisabledProviderOf names the switched-off provider row that owns modelRef,
@@ -87,7 +91,7 @@ func (c *Config) DisabledProviderOf(modelRef string) string {
 		return ""
 	}
 	entry := c.FindModelEntry(modelRef)
-	if entry == nil {
+	if entry == nil || c.decisionOnly(entry) {
 		return ""
 	}
 	if name := entry.ProviderName(); !c.ProviderEnabled(name) {
@@ -159,31 +163,51 @@ func (c *Config) ChatModels() []ModelEntry {
 	}
 	var models []ModelEntry
 	for i := range c.Models {
-		// A switched-off provider keeps its models[] entries in the
-		// configuration (providers[].enable: false) and offers none of them:
-		// every model picker of every surface reads this list, so the row
-		// leaves GET /v1/models, the console, the gateways and ACP together.
-		if !c.ProviderEnabled(c.Models[i].ProviderName()) {
-			continue
-		}
-		if !c.decisionOnly(&c.Models[i]) {
+		if c.chatModel(&c.Models[i]) {
+			if models == nil {
+				models = make([]ModelEntry, 0, len(c.Models)-i)
+			}
 			models = append(models, c.Models[i])
 		}
 	}
 	return models
 }
 
-// FindChatModel returns the configured model for ref unless it is decision-only.
+func (c *Config) chatModel(m *ModelEntry) bool {
+	if m == nil {
+		return false
+	}
+	p := c.FindProvider(m.ProviderName())
+	return p.EffectiveEnabled() && !c.decisionOnlyFor(m, p)
+}
+
+// AllChatModelsDisabled distinguishes a paused catalog from an empty one.
+func (c *Config) AllChatModelsDisabled() bool {
+	if c == nil {
+		return false
+	}
+	paused := false
+	for i := range c.Models {
+		m := &c.Models[i]
+		p := c.FindProvider(m.ProviderName())
+		if c.decisionOnlyFor(m, p) {
+			continue
+		}
+		if p.EffectiveEnabled() {
+			return false
+		}
+		paused = true
+	}
+	return paused
+}
+
+// FindChatModel excludes decision-only models and paused providers.
 func (c *Config) FindChatModel(ref string) *ModelEntry {
 	if c == nil {
 		return nil
 	}
 	m := c.FindModelEntry(ref)
-	if m != nil && !c.ProviderEnabled(m.ProviderName()) {
-		// A model of a switched-off provider is configured but not offered.
-		return nil
-	}
-	if c.decisionOnly(m) {
+	if !c.chatModel(m) {
 		return nil
 	}
 	return m
@@ -239,6 +263,9 @@ func (c *Config) MatchModelID(want string) (string, error) {
 	if entry := c.FindChatModel(w); entry != nil {
 		return entry.Model, nil
 	}
+	if name := c.DisabledProviderOf(w); name != "" {
+		return "", &DisabledProviderError{Name: name}
+	}
 	if c.decisionOnly(c.FindModelEntry(w)) {
 		return "", fmt.Errorf("model %q is decision-only", w)
 	}
@@ -290,6 +317,11 @@ func (c *Config) MatchModelID(want string) (string, error) {
 
 // ResolveLLM merges provider and model configuration for use with internal/llm.
 func (c *Config) ResolveLLM(modelRef string) (*ResolvedLLM, error) {
+	return c.resolveLLM(modelRef, false)
+}
+
+// Validation must accept saved references to paused providers and must not run credential helpers.
+func (c *Config) resolveLLM(modelRef string, validateOnly bool) (*ResolvedLLM, error) {
 	ref := strings.TrimSpace(modelRef)
 	if ref == "" {
 		return nil, fmt.Errorf("model is empty")
@@ -305,6 +337,9 @@ func (c *Config) ResolveLLM(modelRef string) (*ResolvedLLM, error) {
 	prov := c.FindProvider(provName)
 	if prov == nil {
 		return nil, fmt.Errorf("model %q: provider %q not found", ref, provName)
+	}
+	if !validateOnly && !prov.EffectiveEnabled() {
+		return nil, &DisabledProviderError{Name: provName}
 	}
 	if err := entry.validateResponsesProvider(prov.Type); err != nil {
 		return nil, err
@@ -328,6 +363,9 @@ func (c *Config) ResolveLLM(modelRef string) (*ResolvedLLM, error) {
 				return nil, fmt.Errorf("model %q: unsupported Kimi protocol %q", ref, meta.Protocol)
 			}
 		}
+	}
+	if validateOnly {
+		return nil, nil
 	}
 	var responses ResponsesModelOptions
 	if opts := entry.Responses.clone(); opts != nil {

@@ -239,3 +239,26 @@ test("switching rows through the address mounts a fresh form", () => {
   expect(second.value).toBe("hub");
   expect(second).not.toBe(first);
 });
+
+test("only a provider with an explicit false gets the Off label", () => {
+  render(
+    <SettingsArraySection
+      schema={arraySchema}
+      value={[
+        { name: "lab", enable: false },
+        { name: "default" },
+        { name: "live", enable: true },
+      ]}
+      onChange={() => {}}
+      labelField="name"
+      i18nDomain="providers"
+    />,
+  );
+  expect(screen.getByTestId("settings-master-item-0").textContent).toBe(
+    "lab (Off)",
+  );
+  expect(screen.getByTestId("settings-master-item-1").textContent).toBe(
+    "default",
+  );
+  expect(screen.getByTestId("settings-master-item-2").textContent).toBe("live");
+});
