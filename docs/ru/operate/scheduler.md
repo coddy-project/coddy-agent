@@ -228,5 +228,3 @@ Review yesterday's commits and write the findings to docs/audit/<date>.md.
 ```
 
 См. также **`docs/reference/http-api.md`** (таблица планировщика), **`docs/getting-started/configuration.md`** (ключ **`scheduler`**), **`docs/plans/scheduler-runs.md`** (запись о проектном решении) и **`examples/README.md`** (Python-харнесы **`http_e2e_scheduler_api`**, **`http_e2e_scheduler_agent`**, **`acp_e2e_scheduler_agent`**).
-
-<!-- docsgen:source sha256=926824767f7b656f -->

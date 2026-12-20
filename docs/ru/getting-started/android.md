@@ -125,5 +125,3 @@ Android останавливает процессы приложения, кот
 с **`TAGS`**, как у **`make build`**, а **`make check-android`** проверяет типы в сборке для Android.
 Обеим командам нужен Android NDK, который компонует бинарники с Bionic; см.
 [Сборка из исходников](../contributing/build.md#android-termux).
-
-<!-- docsgen:source sha256=a6179313a35653f6 -->

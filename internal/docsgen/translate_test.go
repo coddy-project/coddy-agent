@@ -20,9 +20,9 @@ func translatedTree(t *testing.T) string {
 	write(t, root, "docs/g/start.md", "# Start\n\nRun [it](#install).\n\n## Install\n\nDownload.\n\n### Details\n\nMore.\n")
 	write(t, root, "docs/ru/nav.yaml", "groups:\n  g:\n    title: Руководство\n    summary: Руководство.\n    en:\n      title: Guide\n      summary: The guide.\npages:\n  g/start.md:\n    title: Начало\n    summary: Запустите.\n    en:\n      title: Start\n      summary: Run it.\n  ../CONTRIBUTING.md:\n    title: Участие\n    summary: Вне дерева.\n    en:\n      title: Contributing\n      summary: Outside.\n")
 	ruStart := "# Начало\n\nЗапустите [это](#установка).\n\n## Установка\n\nСкачайте.\n\n### Подробности\n\nЕщё.\n"
-	write(t, root, "docs/ru/g/start.md", ruStart+"\n"+StampLine(SourceDigest(readFile(t, root, "docs/g/start.md")))+"\n")
+	write(t, root, "docs/ru/g/start.md", ruStart)
 	ruHub := "# Документация Coddy\n\nОдин бинарник.\n\n<!-- docsgen:nav:start -->\n<!-- docsgen:nav:end -->\n"
-	write(t, root, "docs/ru/README.md", ruHub+"\n"+StampLine(SourceDigest(readFile(t, root, HubFile)))+"\n")
+	write(t, root, "docs/ru/README.md", ruHub)
 	return root
 }
 
@@ -69,43 +69,6 @@ func TestACurrentTranslationPasses(t *testing.T) {
 	}
 }
 
-// The digest follows what the English page says, not what docsgen generates
-// into it or how the checkout ends its lines.
-func TestSourceDigestIgnoresGeneratedBlocksAndLineEndings(t *testing.T) {
-	a := SourceDigest("# Page\n\nText.\n\n<!-- docsgen:config:start -->\n| old table |\n<!-- docsgen:config:end -->\n")
-	b := SourceDigest("# Page\r\n\r\nText.  \r\n\r\n<!-- docsgen:config:start -->\r\n| new table |\r\n| row |\r\n<!-- docsgen:config:end -->\r\n\r\n")
-	if a != b {
-		t.Fatalf("digest changed with the generated block or the line endings: %s %s", a, b)
-	}
-	if c := SourceDigest("# Page\n\nOther text.\n"); c == a {
-		t.Fatal("digest did not change with the text")
-	}
-	if len(a) != 16 {
-		t.Fatalf("digest %q is not 16 hex characters", a)
-	}
-	if got := StampLine("0123456789abcdef"); got != "<!-- docsgen:source sha256=0123456789abcdef -->" {
-		t.Fatalf("StampLine = %q", got)
-	}
-	if d, ok := ReadStamp("# P\n\ntext\n\n<!-- docsgen:source sha256=0123456789abcdef -->\n"); !ok || d != "0123456789abcdef" {
-		t.Fatalf("ReadStamp = %q %v", d, ok)
-	}
-}
-
-func TestAnEnglishChangeMakesItsTranslationStale(t *testing.T) {
-	root := translatedTree(t)
-	write(t, root, "docs/g/start.md", "# Start\n\nRun [it](#install) twice.\n\n## Install\n\nDownload.\n\n### Details\n\nMore.\n")
-	problems := checkRussian(t, root)
-	wantProblem(t, problems, "docs/ru/g/start.md", "translates an older docs/g/start.md")
-	for _, p := range problems {
-		if strings.Contains(p.Message, "docs-stamp") {
-			t.Fatalf("the report offers the restamp as the next step: %v", p)
-		}
-	}
-	// The hub's introduction is translated too.
-	write(t, root, HubFile, "# Coddy documentation\n\nOne static binary.\n\n<!-- docsgen:nav:start -->\n<!-- docsgen:nav:end -->\n")
-	wantProblem(t, checkRussian(t, root), "docs/ru/README.md", "translates an older docs/README.md")
-}
-
 func TestATranslationMustExistAndStartWithItsTitle(t *testing.T) {
 	root := translatedTree(t)
 	if err := os.Remove(filepath.Join(root, "docs/ru/g/start.md")); err != nil {
@@ -123,10 +86,6 @@ func TestATranslationMustExistAndStartWithItsTitle(t *testing.T) {
 	problems := checkRussian(t, root)
 	wantProblem(t, problems, "docs/ru/g/orphan.md", "no English page")
 	wantProblem(t, problems, "docs/ru/notes.txt", "does not belong")
-
-	root = translatedTree(t)
-	write(t, root, "docs/ru/g/start.md", strings.TrimSuffix(strings.SplitAfter(readFile(t, root, "docs/ru/g/start.md"), "Ещё.\n")[0], ""))
-	wantProblem(t, checkRussian(t, root), "docs/ru/g/start.md", "no stamp")
 }
 
 func TestTheRussianMapFollowsTheEnglishOne(t *testing.T) {
@@ -251,44 +210,6 @@ func TestRussianHubLinksRootPagesFromItsFolder(t *testing.T) {
 	}
 }
 
-// A stamp is written only over a page whose translation moved since HEAD,
-// unless the caller says the English change needs no Russian one.
-func TestStampRefusesAnUnchangedTranslation(t *testing.T) {
-	root := translatedTree(t)
-	gitInit(t, root)
-	gitCommitAll(t, root)
-	write(t, root, "docs/g/start.md", "# Start\n\nRun [it](#install) now.\n\n## Install\n\nDownload.\n\n### Details\n\nMore.\n")
-	if _, err := Stamp(root, []string{"docs/ru/g/start.md"}, false); err == nil || !strings.Contains(err.Error(), "-unchanged") {
-		t.Fatalf("an unchanged translation was stamped: %v", err)
-	}
-	if _, err := Stamp(root, []string{"docs/ru/g/start.md"}, true); err != nil {
-		t.Fatalf("-unchanged: %v", err)
-	}
-	if problems := checkRussian(t, root); len(problems) != 0 {
-		t.Fatalf("after the stamp: %v", problems)
-	}
-	write(t, root, "docs/g/start.md", "# Start\n\nRun [it](#install) at once.\n\n## Install\n\nDownload.\n\n### Details\n\nMore.\n")
-	write(t, root, "docs/ru/g/start.md", strings.Replace(readFile(t, root, "docs/ru/g/start.md"), "Запустите", "Сразу запустите", 1))
-	if _, err := Stamp(root, []string{"docs/ru/g/start.md"}, false); err != nil {
-		t.Fatalf("a changed translation was refused: %v", err)
-	}
-	if _, err := Stamp(root, []string{"docs/g/start.md"}, false); err == nil {
-		t.Fatal("an English page was stamped")
-	}
-}
-
-func gitCommitAll(t *testing.T, root string) {
-	t.Helper()
-	for _, args := range [][]string{
-		{"-c", "user.email=t@example.com", "-c", "user.name=t", "add", "-A"},
-		{"-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "-q", "-m", "tree"},
-	} {
-		if out, err := gitCmd(root, args...); err != nil {
-			t.Fatalf("git %v: %v\n%s", args, err, out)
-		}
-	}
-}
-
 func TestSiteRendersTheRussianLayer(t *testing.T) {
 	root := translatedTree(t)
 	nav, err := LoadNav(root)
@@ -318,7 +239,7 @@ func TestSiteRendersTheRussianLayer(t *testing.T) {
 		t.Fatalf("ru/llms.txt:\n%s", idx)
 	}
 	full := files["ru/llms-full.txt"]
-	if !strings.Contains(full, "Скачайте.") || strings.Contains(full, "docsgen:source") {
+	if !strings.Contains(full, "Скачайте.") {
 		t.Fatalf("ru/llms-full.txt:\n%s", full)
 	}
 }

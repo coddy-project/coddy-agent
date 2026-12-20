@@ -437,5 +437,3 @@ subagents:
 ![Дочерняя сессия, открытая из строки задачи](../../assets/subagents/child-transcript-readonly-dark.png)
 
 *Дочерняя сессия, открытая из строки задачи*
-
-<!-- docsgen:source sha256=09d6b95eb3fa9a96 -->
