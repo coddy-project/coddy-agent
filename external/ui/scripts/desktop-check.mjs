@@ -453,6 +453,33 @@ async function checkChatWhileRepliesAreHeld(browser, shellURL) {
         (await freshComposer.inputValue()) === "",
       "a seventh chat opens to its composer while six replies are still held",
     );
+    // A small motion while pressing a tab must not become a failed reorder.
+    // Repaint during the press as a background session can finish at any time.
+    const tab = page.locator("#strip .tab").first();
+    const box = await tab.evaluate((el) => el.getBoundingClientRect().toJSON());
+    const x = box.x + box.width / 2;
+    const y = box.y + box.height / 2;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.evaluate(() => {
+      document
+        .querySelector(".frames iframe")
+        .contentWindow.dispatchEvent(new Event("hashchange"));
+    });
+    await page.mouse.move(x + 5, y + 2);
+    await page.mouse.up();
+    expect(
+      (await tab.getAttribute("aria-selected")) === "true" &&
+        (await page.locator(".frames iframe").first().isVisible()),
+      "one press with slight pointer movement selects the first streaming chat",
+    );
+    await page.locator("#strip .tab").nth(1).click();
+    await tab.click();
+    expect(
+      (await tab.getAttribute("aria-selected")) === "true" &&
+        (await page.locator(".frames iframe").first().isVisible()),
+      "the next click on the same tab still works",
+    );
     releaseHeldReplies();
     const originalFrames = page.frameLocator(".frames iframe");
     for (let i = 1; i <= 6; i++) {

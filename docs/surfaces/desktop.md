@@ -123,7 +123,7 @@ log; the window and the rest keep running. The configuration on disk is not rewr
 | Close a tab | its `×`, a middle click on it, or `Ctrl`+`W` for the one in front |
 | Switch | click a tab, or `Ctrl`+`1` ... `Ctrl`+`9` |
 | Next, previous | `Ctrl`+`Tab` and `Ctrl`+`Shift`+`Tab`, which wrap at both ends |
-| Reorder | drag a tab to its new place in the row |
+| Reorder | drag a tab past its left or right edge to a new position. A small movement within the tab still counts as a click |
 | Reload the active tab | `Ctrl`+`R` or the reload button in the strip, which reloads that tab and leaves the others alone |
 | Copy the active tab address | the link button next to reload copies the live same-origin HTTP(S) URL, preserving its route but omitting `desktop_workspace`, `desktop_workspace_pending` and userinfo, and answers **Link copied** |
 | Walk a long row | the two arrows after the empty part of the strip, which appear once the tabs are wider than the bar |
