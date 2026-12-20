@@ -4,6 +4,9 @@ Feature: Spawn agent tool card
   Scenario: Inspect a completed agent invocation
     Then the spawn agent card shows its identity, description, multiline prompt, timeout and result
 
+  Scenario: Distinguish a continuation from a new delegation without expanding the card
+    Then the tool header identifies a resume in English and Russian
+
   Scenario: The card offers what its prompt needs and leaves the transcript to the task
     Then a prompt that fits has no More control
     And the More control follows the prompt's overflow as the card resizes

@@ -994,11 +994,11 @@ export const messagesRu: Record<string, string> = {
   "settings.providerModels.contextWindow.other":
     "Окно контекста {tokens} токена",
   "settings.reasoning.levelsFallback": "Уровни рассуждений",
-  "settings.reasoning.fetch": "Получить уровни ризонинга",
-  "settings.reasoning.fetching": "Получение уровней ризонинга…",
+  "settings.reasoning.fetch": "Получить уровни рассуждений",
+  "settings.reasoning.fetching": "Получение уровней рассуждений…",
   "settings.reasoning.useAuto": "Использовать автоопределение",
   "settings.reasoning.autoDetected":
-    "Определяются автоматически по идентификатору модели. Нажмите «Получить уровни ризонинга», чтобы посмотреть или переопределить их.",
+    'Определяются автоматически по идентификатору модели. Нажмите "Получить уровни рассуждений", чтобы посмотреть или переопределить их.',
   "settings.reasoning.overridden":
     "Для этой модели предлагаются именно эти уровни вместо автоопределённых.",
   "settings.reasoning.hidden":
@@ -1006,7 +1006,7 @@ export const messagesRu: Record<string, string> = {
   "settings.reasoning.noneDetected":
     "Для этого идентификатора уровни не определяются. Добавьте вручную, если провайдер их поддерживает.",
   "settings.reasoning.fetchError":
-    "Не удалось получить уровни ризонинга: {error}. Добавьте их вручную ниже.",
+    "Не удалось получить уровни рассуждений. {error}. Добавьте их вручную ниже.",
 
   "settings.field.apiKeyPlaceholder":
     "Если пусто, читается из {env} во время выполнения, либо укажите ключ явно (в YAML можно использовать {varToken} при загрузке)",
@@ -1943,6 +1943,9 @@ export const messagesRu: Record<string, string> = {
     "Запись изменилась в файле после открытия редактора. Закройте его и откройте запись снова, чтобы увидеть, что в ней сейчас.",
   "mcp.error.load": "Не удалось загрузить серверы MCP: {message}",
   "mcp.error.request": "Ошибка запроса MCP: {message}",
+  "mcp.idleTimeout.label": "Таймаут простоя (секунды)",
+  "mcp.idleTimeout.description":
+    'Сколько времени сервер MCP работает после отключения последней сессии. По умолчанию 300 секунд. Укажите 0, чтобы остановить сервер сразу, или очистите поле, чтобы вернуть значение по умолчанию. Нажмите "Сохранить все разделы".',
   "mcp.discovery.legend": "Обнаружение MCP",
   "mcp.discovery.projectServersLabel": "Проектные серверы",
   "mcp.servers.legend": "Серверы MCP",
@@ -3180,6 +3183,7 @@ export const messagesRu: Record<string, string> = {
   "tool.name.rm": "удаляю",
   "tool.name.rmdir": "удаляю каталог",
   "tool.name.load_skill": "загружаю скил",
+  "tool.name.spawn_agent_resume": "продолжаю работу субагента",
   "tool.name.spawn_agent": "запускаю субагента",
   "tool.name.switch_model": "переключаю модель",
   "tool.name.question": "задаю вопрос",

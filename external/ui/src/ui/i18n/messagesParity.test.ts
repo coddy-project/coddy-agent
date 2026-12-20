@@ -96,8 +96,14 @@ test("Russian reasoning actions use the requested explicit labels", () => {
     "Использовать автоопределение",
   );
   expect(messagesRu["settings.reasoning.fetch"]).toBe(
-    "Получить уровни ризонинга",
+    "Получить уровни рассуждений",
   );
+});
+
+test("Russian reasoning hints and feedback use the same term", () => {
+  for (const key of ["fetching", "autoDetected", "fetchError"]) {
+    expect(messagesRu[`settings.reasoning.${key}`]).toContain("рассуждений");
+  }
 });
 
 test("English reasoning fetch action uses sentence case", () => {

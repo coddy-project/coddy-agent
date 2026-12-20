@@ -665,6 +665,33 @@ func TestToolBoxReportsAMissingResultOnlyOnceTheCallIsOver(t *testing.T) {
 	}
 }
 
+func TestSpawnAgentToolBoxResumeIndicator(t *testing.T) {
+	for _, tc := range []struct{ name, args, want string }{
+		{"resume", `{"agent":"general","resume":" secret-id ","description":"review"}`, "spawn_agent general · resume · review"},
+		{"fresh", `{"agent":"general"}`, "spawn_agent general"},
+		{"empty", `{"agent":"general","resume":""}`, "spawn_agent general"},
+		{"whitespace", `{"agent":"general","resume":" \t\n"}`, "spawn_agent general"},
+		{"wrong type", `{"agent":"general","resume":123}`, "spawn_agent general"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tb := newToolBox(newTheme("dark"), "call-resume", "spawn_agent", "other", nil)
+			tb.SetArgs(tc.args)
+			tb.SetStatus("in_progress", "", 0, 0)
+			if title := tui.StripTerminalSequences(tb.title()); title != tc.want {
+				t.Fatalf("title = %q, want %q", title, tc.want)
+			}
+		})
+	}
+	t.Run("failed request", func(t *testing.T) {
+		tb := newToolBox(newTheme("dark"), "call-resume", "spawn_agent", "other", nil)
+		tb.SetArgs(`{"agent":"general","resume":"secret-id"}`)
+		tb.SetStatus("failed", "session not found", 0, 0)
+		if title := tui.StripTerminalSequences(tb.title()); title != "spawn_agent general · resume" {
+			t.Fatalf("title = %q", title)
+		}
+	})
+}
+
 // A background run returns a task id at once instead of the report, which is
 // the one thing about a delegation the prompt itself does not say.
 func TestSpawnAgentToolBoxNamesABackgroundRun(t *testing.T) {

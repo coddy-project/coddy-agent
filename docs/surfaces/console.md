@@ -280,7 +280,7 @@ Top to bottom:
   (pending → success green tint / error red tint) with a bold title naming
   what the call acts on (`read <path>`, `$ command`, `load_skill <skill>`,
   `Searching the docs <query>`, `Reading the docs <page>`,
-  `spawn_agent <subagent> · <task> · background · timeout 300s`, where each
+  `spawn_agent <subagent> · resume · <task> · background · timeout 300s`, where each
   part after the subagent appears only when the call passed it), preview
   capped at 10 lines, and `... (ctrl+o to expand)` reading the full result
   from `sessions/<id>/tool_calls/`. A `spawn_agent` box also carries the
@@ -1013,6 +1013,10 @@ and the command says so. `untrust` withdraws a receipt. `--cwd` defaults to the
 process working directory, resolved like `coddy mcp`. Under
 `subagents.project_trust: deny` project files are not listed at all, and under
 `allow` they need no receipt.
+
+A request to continue a run adds `resume` after the name, as in `spawn_agent explore · resume`. The result below tells you whether the request succeeded.
+
+![A resume request for a missing child session](../assets/cli-tui/subagent-resume-dark-1280.png)
 
 In the console a `spawn_agent` call shows as a tool box whose title names the
 subagent that took the task (`spawn_agent explore · find every caller`), with
