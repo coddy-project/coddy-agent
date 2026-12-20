@@ -23,6 +23,8 @@ func providerUsageFingerprint(provider config.ProviderConfig, authPath string, c
 	switch strings.ToLower(strings.TrimSpace(provider.Type)) {
 	case "neuraldeep":
 		return llm.NeuralDeepUsageFingerprint(provider, authPath)
+	case "opencode":
+		return llm.OpenCodeUsageFingerprint(provider, authPath)
 	case "codex":
 		return llm.CodexUsageFingerprint(provider, authPath, cliLogin)
 	case "devin":
@@ -45,6 +47,11 @@ func providerUsageFingerprint(provider config.ProviderConfig, authPath string, c
 		return fmt.Sprintf("%x", sum)
 	case "openai":
 		return llm.OpenAIUsageFingerprint(provider)
+	case "acp":
+		if llm.PiACPUsageSource(provider) {
+			return llm.PiACPUsageFingerprint(provider)
+		}
+		return ""
 	default:
 		// No usage source, no cache key: a caller that skipped the
 		// providerUsageSource gate must not get NeuralDeep's fingerprint
@@ -56,11 +63,11 @@ func providerUsageFingerprint(provider config.ProviderConfig, authPath string, c
 // fetchProviderUsage keeps transport payloads below the session layer while
 // every source shares the manager's scheduling and surface-facing snapshot.
 func (m *Manager) fetchProviderUsage(ctx context.Context, provider config.ProviderConfig, authPath string, cliLogin bool) (acp.ProviderUsageUpdate, error) {
-	u, _, err := m.fetchProviderUsageBound(ctx, provider, authPath, cliLogin)
+	u, _, err := m.fetchProviderUsageBound(ctx, provider, authPath, cliLogin, nil)
 	return u, err
 }
 
-func (m *Manager) fetchProviderUsageBound(ctx context.Context, provider config.ProviderConfig, authPath string, cliLogin bool) (acp.ProviderUsageUpdate, string, error) {
+func (m *Manager) fetchProviderUsageBound(ctx context.Context, provider config.ProviderConfig, authPath string, cliLogin bool, attempt *llm.OpenCodeUsageAttempt) (acp.ProviderUsageUpdate, string, error) {
 	switch strings.ToLower(strings.TrimSpace(provider.Type)) {
 	case "neuraldeep":
 		u, err := llm.NeuralDeepUsageForProvider(ctx, provider, authPath)
@@ -68,6 +75,12 @@ func (m *Manager) fetchProviderUsageBound(ctx context.Context, provider config.P
 			return acp.ProviderUsageUpdate{}, "", err
 		}
 		return mapNeuralDeepUsage(u, provider.Name, m.usageNow()), "", nil
+	case "opencode":
+		u, fingerprint, err := llm.OpenCodeUsageForProvider(ctx, provider, authPath, attempt)
+		if err != nil {
+			return acp.ProviderUsageUpdate{}, fingerprint, err
+		}
+		return mapOpenCodeUsage(u, provider.Name, m.usageNow()), fingerprint, nil
 	case "codex":
 		u, err := llm.CodexUsageForProvider(ctx, provider, authPath, cliLogin)
 		if err != nil {
@@ -172,8 +185,40 @@ func (m *Manager) fetchProviderUsageBound(ctx context.Context, provider config.P
 			return mapNeuralDeepUsage(payload.Neural, provider.Name, m.usageNow()), "", nil
 		}
 		return acp.ProviderUsageUpdate{}, "", &llm.ProviderUsageError{Kind: llm.ProviderUsageInvalid, Detail: "the limits answer carries no usable usage"}
+	case "acp":
+		if !llm.PiACPUsageSource(provider) {
+			return acp.ProviderUsageUpdate{}, "", fmt.Errorf("provider usage: unsupported source")
+		}
+		u, err := llm.GoogleAIUltraUsageForProvider(ctx, provider)
+		if err != nil {
+			return acp.ProviderUsageUpdate{}, "", err
+		}
+		return mapPiUltraUsage(u, provider.Name, m.usageNow()), "", nil
 	default:
 		return acp.ProviderUsageUpdate{}, "", fmt.Errorf("provider usage: unsupported source")
+	}
+}
+
+func mapPiUltraUsage(u *llm.GoogleAIUltraUsage, provider string, now time.Time) acp.ProviderUsageUpdate {
+	w := acp.UsageWindow{
+		ID:          "month",
+		Label:       "month",
+		UsedPercent: clampPercent(100 - u.RemainingPercent),
+		Exhausted:   u.RemainingPercent <= 0,
+	}
+	if !u.ResetAt.IsZero() {
+		w.ResetsAt = u.ResetAt.UTC().Format(time.RFC3339)
+		if seconds := int(u.ResetAt.Sub(now).Seconds()); seconds > 0 {
+			w.ResetInSec = seconds
+		}
+	}
+	return acp.ProviderUsageUpdate{
+		SessionUpdate: acp.UpdateTypeProviderUsage,
+		Provider:      provider,
+		ProviderType:  "acp",
+		Plan:          "Google AI Ultra",
+		FetchedAt:     now.UTC().Format(time.RFC3339),
+		Windows:       []acp.UsageWindow{w},
 	}
 }
 
@@ -217,6 +262,31 @@ func providerUsageFailure(err error) (string, time.Duration) {
 		return nd.Kind, nd.RetryAfter
 	}
 	return ProviderUsageErrorUnavailable, 0
+}
+
+// A Go window can run out while requests continue against the Console
+// balance. Only the window is exhausted, not necessarily the account.
+func mapOpenCodeUsage(u *llm.OpenCodeUsage, provider string, now time.Time) acp.ProviderUsageUpdate {
+	out := acp.ProviderUsageUpdate{
+		SessionUpdate: acp.UpdateTypeProviderUsage, Provider: provider, ProviderType: "opencode",
+		FetchedAt: now.UTC().Format(time.RFC3339),
+	}
+	if u.Unsupported {
+		out.Unsupported = true
+		return out
+	}
+	out.Windows = make([]acp.UsageWindow, 0, 3)
+	for _, item := range []struct {
+		id, label string
+		window    llm.OpenCodeUsageWindow
+	}{{"session", "5h", u.Rolling}, {"week", "week", u.Weekly}, {"month", "month", u.Monthly}} {
+		w := item.window
+		out.Windows = append(out.Windows, acp.UsageWindow{
+			ID: item.id, Label: item.label, UsedPercent: float64(*w.Percent), Exhausted: w.Status == "rate-limited",
+			ResetsAt: w.ResetsAt.UTC().Format(time.RFC3339), ResetInSec: max(0, int(w.ResetsAt.Sub(now).Seconds())),
+		})
+	}
+	return out
 }
 
 func mapCodexUsage(u *llm.CodexUsage, provider string, fetchedAt time.Time) acp.ProviderUsageUpdate {

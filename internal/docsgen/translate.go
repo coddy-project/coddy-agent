@@ -1,12 +1,9 @@
 package docsgen
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -21,10 +18,7 @@ import (
 // translation of docs/<path>, for every page of the map under docs/ and for
 // the hub; docs/<lang>/nav.yaml carries the translated titles and summaries,
 // docs/<lang>/config-descriptions.yaml the translated descriptions of the
-// configuration schema. The English page is the source: a translation records
-// the digest of the English page it follows (its stamp), and a change to the
-// English page makes the translation stale until it is translated and
-// restamped (docs/contributing/documentation.md, Translations).
+// configuration schema.
 
 // Translations lists every language the documentation is translated into.
 var Translations = docs.Languages[1:]
@@ -120,48 +114,6 @@ func RenderHubLang(nav *Nav, tr *TranslatedNav) string {
 	return RenderHub(local)
 }
 
-var (
-	stampRE          = regexp.MustCompile(`(?m)^<!-- docsgen:source sha256=([0-9a-f]+) -->[ \t]*$`)
-	generatedBlockRE = regexp.MustCompile(`(?s)<!-- docsgen:([a-z]+):start -->.*?<!-- docsgen:[a-z]+:end -->`)
-	trailingBlankRE  = regexp.MustCompile(`(?m)[ \t]+$`)
-)
-
-// normalizeSource is a page as a translation follows it: LF line ends, the
-// stamp and the bodies of generated blocks removed, trailing blanks trimmed.
-func normalizeSource(text string) string {
-	s := strings.ReplaceAll(text, "\r\n", "\n")
-	s = stampRE.ReplaceAllString(s, "")
-	s = generatedBlockRE.ReplaceAllString(s, "<!-- docsgen:$1 -->")
-	s = trailingBlankRE.ReplaceAllString(s, "")
-	return strings.TrimRight(s, "\n")
-}
-
-// SourceDigest is the digest of an English page a translation records in its
-// stamp: 16 hex characters of the SHA-256 of the normalised page, so a
-// regenerated table or a CRLF checkout does not age a translation.
-func SourceDigest(text string) string {
-	sum := sha256.Sum256([]byte(normalizeSource(text)))
-	return hex.EncodeToString(sum[:])[:16]
-}
-
-// StampLine is the last line of a translated page.
-func StampLine(digest string) string { return "<!-- docsgen:source sha256=" + digest + " -->" }
-
-// ReadStamp returns the digest a translated page records.
-func ReadStamp(text string) (string, bool) {
-	m := stampRE.FindStringSubmatch(strings.ReplaceAll(text, "\r\n", "\n"))
-	if m == nil {
-		return "", false
-	}
-	return m[1], true
-}
-
-// SetStamp replaces the stamp of a translated page, or adds it as the last line.
-func SetStamp(text, digest string) string {
-	s := stampRE.ReplaceAllString(strings.ReplaceAll(text, "\r\n", "\n"), "")
-	return strings.TrimRight(s, "\n") + "\n\n" + StampLine(digest) + "\n"
-}
-
 // sourceOf is the English file a translated file follows, "" for a file that
 // is not a translation.
 func sourceOf(rel string) (lang, source string) {
@@ -172,78 +124,6 @@ func sourceOf(rel string) (lang, source string) {
 		}
 	}
 	return "", ""
-}
-
-// gitCmd runs git in root and returns what it printed on stdout: a warning
-// on stderr must not become part of a file git shows.
-func gitCmd(root string, args ...string) (string, error) {
-	cmd := exec.Command("git", append([]string{"-C", root}, args...)...)
-	out, err := cmd.Output()
-	return string(out), err
-}
-
-// sourceCommit is the newest commit whose version of an English page has the
-// digest a stamp records: where a translation last caught up. Empty when
-// git, the history (a shallow clone) or such a version is missing.
-func sourceCommit(root, source, digest string) string {
-	out, err := gitCmd(root, "log", "--format=%H", "-n", "200", "--", source)
-	if err != nil {
-		return ""
-	}
-	for _, c := range strings.Fields(out) {
-		text, err := gitCmd(root, "show", c+":"+source)
-		if err == nil && SourceDigest(text) == digest {
-			return c
-		}
-	}
-	return ""
-}
-
-// Stamp writes the stamp of each translated page: the digest of its English
-// page as it is now. It refuses a page whose translation (stamp and generated
-// blocks aside) is what HEAD has, since an English change then went
-// untranslated, unless unchanged says the English change needs no
-// translation. It returns a line per page for the person running it.
-func Stamp(root string, files []string, unchanged bool) ([]string, error) {
-	var report []string
-	for _, f := range files {
-		rel := filepath.ToSlash(filepath.Clean(f))
-		lang, source := sourceOf(rel)
-		if lang == "" {
-			return report, fmt.Errorf("%s is not a page of a translation (docs/<lang>/...)", f)
-		}
-		ru, err := os.ReadFile(filepath.Join(root, rel))
-		if err != nil {
-			return report, err
-		}
-		en, err := os.ReadFile(filepath.Join(root, source))
-		if err != nil {
-			return report, fmt.Errorf("%s: no English page %s", rel, source)
-		}
-		digest := SourceDigest(string(en))
-		if old, ok := ReadStamp(string(ru)); ok && old == digest {
-			report = append(report, rel+": already current")
-			continue
-		}
-		if head, err := gitCmd(root, "show", "HEAD:"+rel); err == nil && normalizeSource(head) == normalizeSource(string(ru)) {
-			if !unchanged {
-				return report, fmt.Errorf("%s: the translation is the same as at HEAD while %s changed; translate the change first, or pass -unchanged when the English change needs no translation", rel, source)
-			}
-			line := rel + ": stamped unchanged"
-			if old, ok := ReadStamp(string(ru)); ok {
-				if c := sourceCommit(root, source, old); c != "" {
-					line += "; the English change it accepts: git diff " + c[:12] + " -- " + source
-				}
-			}
-			report = append(report, line)
-		} else {
-			report = append(report, rel+": stamped")
-		}
-		if err := os.WriteFile(filepath.Join(root, rel), []byte(SetStamp(string(ru), digest)), 0o644); err != nil {
-			return report, err
-		}
-	}
-	return report, nil
 }
 
 // translatedPages lists the files of a translation in map order: the hub,
@@ -258,19 +138,11 @@ func translatedPages(nav *Nav, lang string) []string {
 	return out
 }
 
-// staleMarker starts the message of a translation whose English page moved;
-// the pre-commit hook reports these as warnings.
-const staleMarker = "translates an older "
-
-// IsStaleTranslation reports a problem that only says a translation is behind.
-func IsStaleTranslation(p Problem) bool { return strings.Contains(p.Message, staleMarker) }
-
 // CheckTranslation checks the translation of the documentation into lang
 // against the English tree: every page and the hub translated, nothing else
 // in the folder, the translated map in step with the English one, the same
-// headings at the same levels, the stamp current, and the typography of the
-// language. read returns a file as it will be after this run (generated
-// content included); nil reads the disk.
+// headings at the same levels, and the typography of the language. The read
+// function returns the file with generated content; nil reads the disk.
 func CheckTranslation(root string, nav *Nav, lang string, read func(rel string) (string, error)) []Problem {
 	if read == nil {
 		read = func(rel string) (string, error) {
@@ -329,15 +201,6 @@ func CheckTranslation(root string, nav *Nav, lang string, read func(rel string) 
 			problems = append(problems, Problem{rel, "must start with an H1 title"})
 		}
 		problems = append(problems, checkHeadings(rel, source, text, en)...)
-		if stamp, ok := ReadStamp(text); !ok {
-			problems = append(problems, Problem{rel, "no stamp: translate " + source + ", then stamp the page with make docs-stamp"})
-		} else if digest := SourceDigest(en); stamp != digest {
-			hint := " (the version it follows is not in the local history)"
-			if c := sourceCommit(root, source, stamp); c != "" {
-				hint = " (what changed since: git diff " + c[:12] + " -- " + source + ")"
-			}
-			problems = append(problems, Problem{rel, staleMarker + source + ": translate what changed in it" + hint})
-		}
 		problems = append(problems, lintTranslation(rel, lang, text)...)
 	}
 
@@ -432,6 +295,7 @@ func checkHeadings(rel, source, text, en string) []Problem {
 }
 
 var (
+	generatedBlockRE = regexp.MustCompile(`(?s)<!-- docsgen:[a-z]+:start -->.*?<!-- docsgen:[a-z]+:end -->`)
 	// russianForbiddenRE are the words the Russian wording rule forbids
 	// (.claude/rules/russian-wording.md).
 	russianForbiddenRE = regexp.MustCompile(`(?i)агентск\p{L}*|сабагент\p{L}*|рабоч\p{L}* дерев\p{L}*`)

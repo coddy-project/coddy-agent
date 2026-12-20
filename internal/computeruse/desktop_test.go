@@ -11,10 +11,12 @@ import (
 )
 
 type fakeDesktop struct {
-	target     target
-	frames     int
-	inputCount int
-	from, to   image.Point
+	target       target
+	frames       int
+	inputCount   int
+	from, to     image.Point
+	controlPoint image.Point
+	interfere    *image.Point
 }
 
 func (d *fakeDesktop) windows() (any, error)        { return []string{"Notes"}, nil }
@@ -26,12 +28,19 @@ func (d *fakeDesktop) resolve(selector string, focus bool) (target, error) {
 	return d.target, nil
 }
 func (d *fakeDesktop) cursor() (image.Point, error) { return d.from, nil }
-func (d *fakeDesktop) input(_ context.Context, _ target, _ action, p, q image.Point) error {
+func (d *fakeDesktop) input(_ context.Context, _ target, a action, p, q image.Point) (image.Point, error) {
 	d.inputCount++
+	if a.Ref != "" {
+		p = d.controlPoint
+	}
 	d.from, d.to = p, q
-	return nil
+	return p, nil
 }
 func (d *fakeDesktop) capture(_ target, r image.Rectangle) (*image.RGBA, error) {
+	if d.inputCount > 0 && d.interfere != nil {
+		d.from = *d.interfere
+		d.interfere = nil
+	}
 	img := image.NewRGBA(image.Rectangle{Max: r.Size()})
 	img.Pix[0] = byte(d.inputCount)
 	d.frames++
@@ -97,5 +106,59 @@ func TestExclusiveLease(t *testing.T) {
 	d.from = image.Pt(4, 5)
 	if _, _, err := run(ctx, d, `{"action":"click","x":2,"y":3}`); err == nil || d.inputCount != 0 {
 		t.Fatal("input continued after pointer takeover")
+	}
+}
+
+func TestLeaseBaselineStartsWithWindowInspection(t *testing.T) {
+	ctx, release, err := Acquire(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	d := &fakeDesktop{target: target{bounds: image.Rect(0, 0, 320, 200)}}
+	if _, _, err := run(ctx, d, `{"action":"windows"}`); err != nil {
+		t.Fatal(err)
+	}
+	d.from = image.Pt(9, 8)
+	if _, _, err := run(ctx, d, `{"action":"click","x":2,"y":3}`); err == nil || d.inputCount != 0 {
+		t.Fatal("input continued after pointer takeover following window inspection")
+	}
+}
+
+func TestRefClickLeaseKeepsResolvedPoint(t *testing.T) {
+	ctx, release, err := Acquire(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	d := &fakeDesktop{target: target{bounds: image.Rect(0, 0, 320, 200)}, controlPoint: image.Pt(10, 11)}
+	if _, _, err := run(ctx, d, `{"action":"screenshot"}`); err != nil {
+		t.Fatal(err)
+	}
+	interference := image.Pt(30, 31)
+	d.interfere = &interference
+	if _, _, err := run(ctx, d, `{"action":"click","window":"Notes","ref":"save"}`); err != nil {
+		t.Fatal(err)
+	}
+	inputs := d.inputCount
+	if _, _, err := run(ctx, d, `{"action":"click","x":2,"y":3}`); err == nil || d.inputCount != inputs {
+		t.Fatal("ref click accepted pointer interference during the frame wait")
+	}
+	d.from = d.controlPoint
+	if _, _, err := run(ctx, d, `{"action":"screenshot"}`); err != nil {
+		t.Fatalf("resolved control position rejected: %v", err)
+	}
+}
+
+func TestFrameMetadataPixelCenterRoundTrip(t *testing.T) {
+	for _, bounds := range []image.Rectangle{image.Rect(0, 0, 1920, 1080), image.Rect(-800, 40, 900, 1740)} {
+		s := size(bounds)
+		for x := range s.X {
+			y := x % s.Y
+			p, err := point(bounds, &x, &y)
+			if err != nil || framePoint(bounds, s, p) != image.Pt(x, y) {
+				t.Fatalf("frame (%d,%d) failed round trip through %v: %v", x, y, p, err)
+			}
+		}
 	}
 }

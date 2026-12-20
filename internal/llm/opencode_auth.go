@@ -34,6 +34,17 @@ type opencodeAuthFile struct {
 	OrgID        string `json:"org_id,omitempty"`
 	OrgName      string `json:"org_name,omitempty"`
 	Email        string `json:"email,omitempty"`
+	// Only logins without an original sign-in time need a separate id.
+	LoginID string `json:"login_id,omitempty"`
+}
+
+// Keep the identity of an imported login across token rotations, even if
+// it has no email, organization or sign-in timestamp.
+func (f *opencodeAuthFile) loginID() string {
+	if f.LoginID != "" {
+		return f.LoginID
+	}
+	return hashSecret([]byte("opencode-login\x00" + f.RefreshToken))
 }
 
 // opencodeAuthMu serializes credential file access process-wide, mirroring
@@ -157,12 +168,12 @@ func RedactOpenCodeSecrets(s string) string {
 
 // ApplyOpenCodeLoginToConfig writes the provider row and the gateway's models
 // into config.yaml after an account or service account login, mirroring
-// ApplyNeuralDeepLoginToConfig: it only ever adds, never rewrites a row or a
-// model the operator already configured, and stages every change as a UCI
+// ApplyNeuralDeepLoginToConfig. It refreshes cached decisions metadata but
+// keeps manual overrides, and stages each change as a UCI
 // command committed under the config file lock. proxySetting is the row's
 // providers[].proxy, which the model list resolves its own client from (the
 // gateway is reached through CODDY_OPENCODE_BASE_URL in tests). It returns what
-// it added.
+// it changed.
 func ApplyOpenCodeLoginToConfig(ctx context.Context, cfg *config.Config, name, apiBase, key, proxySetting string) ([]string, error) {
 	models, err := ListModels(ctx, ProviderInput{
 		Name:     name,
@@ -204,29 +215,39 @@ func ApplyOpenCodeLoginToConfig(ctx context.Context, cfg *config.Config, name, a
 			}
 		}
 	}
-	// The first id that survives the check below is the default: the catalog is
-	// already sorted by id, so this is the first model the operator can pick.
+	// The catalog is already sorted by id. Pick the first chat-capable model.
 	var defaultRef string
 	for _, m := range models {
 		id := strings.TrimSpace(m.ID)
-		if !catalogModelIDRe.MatchString(id) {
+		if !validLoginModelID(id, m.Decisions) {
 			// The id feeds a config path; the gateway (or a stand-in) must not
 			// be able to smuggle path syntax into the staged commands.
 			continue
 		}
 		ref := name + "/" + id
-		if defaultRef == "" {
+		existing := cfg.FindModelEntry(ref)
+		cached := loginDecisionOptions(m.Decisions, existing)
+		if defaultRef == "" && loginChatModel(cfg, existing, m.Decisions, cached) {
 			defaultRef = ref
 		}
-		if cfg.FindModelEntry(ref) != nil {
+		if existing != nil {
+			if cmd, ok := stageLoginDecisionRefresh(ref, existing, cached); ok {
+				cmds = append(cmds, cmd)
+				added = append(added, "model "+ref+" decisions")
+			}
 			continue
 		}
 		entry := map[string]any{"model": ref}
+		addLoginModelModalities(entry, m)
+		m.AddOpenCodeDefaults(entry)
+		if cached != nil {
+			entry["decisions"] = cached
+		}
 		if m.ContextWindow > 0 {
 			entry["max_context_tokens"] = m.ContextWindow
 		}
 		entryJSON, _ := json.Marshal(entry)
-		cmds = append(cmds, config.UCICommand{Op: config.UCIOpSet, Path: fmt.Sprintf("models[model=%s]", ref), Value: string(entryJSON)})
+		cmds = append(cmds, config.SetLoginModelIfAbsent(ref, string(entryJSON)))
 		added = append(added, "model "+ref)
 	}
 	if strings.TrimSpace(cfg.Agent.Model) == "" && defaultRef != "" {

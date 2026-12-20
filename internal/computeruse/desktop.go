@@ -66,18 +66,13 @@ type action struct {
 	Ref     string  `json:"ref"`
 }
 
-type target struct {
-	handle uintptr
-	pid    uint32
-	bounds image.Rectangle
-}
 type driver interface {
 	windows() (any, error)
 	resolve(selector string, focus bool) (target, error)
 	controls(target) (any, error)
 	capture(target, image.Rectangle) (*image.RGBA, error)
 	cursor() (image.Point, error)
-	input(context.Context, target, action, image.Point, image.Point) error
+	input(context.Context, target, action, image.Point, image.Point) (image.Point, error)
 }
 
 type frame struct {
@@ -113,6 +108,13 @@ func point(bounds image.Rectangle, x, y *int) (image.Point, error) {
 	}
 	px, py := *x, *y
 	return image.Pt((2*px+1)*bounds.Dx()/(2*s.X), (2*py+1)*bounds.Dy()/(2*s.Y)).Add(bounds.Min), nil
+}
+
+// Return the frame pixel whose center is closest to a native point. This is
+// the exact inverse of point for positions produced by it.
+func framePoint(bounds image.Rectangle, s image.Point, p image.Point) image.Point {
+	p = p.Sub(bounds.Min)
+	return image.Pt((2*p.X+1)*s.X/(2*bounds.Dx()), (2*p.Y+1)*s.Y/(2*bounds.Dy()))
 }
 
 func validate(a action, bounds image.Rectangle) (from, to image.Point, err error) {
@@ -215,11 +217,15 @@ func run(ctx context.Context, d driver, args string) (string, []byte, error) {
 		return "", nil, err
 	}
 	session, _ := ctx.Value(leaseKey{}).(*lease)
-	if session != nil && session.pointer != nil {
-		current, err := d.cursor()
-		if err != nil || current != *session.pointer {
-			return "", nil, errors.New("pointer moved between desktop calls, start a new script")
-		}
+	before, err := d.cursor()
+	if err != nil {
+		return "", nil, err
+	}
+	if session != nil && session.pointer != nil && before != *session.pointer {
+		return "", nil, errors.New("pointer moved between desktop calls, start a new script")
+	}
+	if session != nil {
+		session.pointer = &before
 	}
 	if a.Name == "windows" {
 		if a.Window != "" || a.Region != nil {
@@ -230,10 +236,6 @@ func run(ctx context.Context, d driver, args string) (string, []byte, error) {
 	}
 	if (a.Name == "controls" || a.Name == "focus") && (a.Window == "" || a.Region != nil) {
 		return "", nil, errors.New("select a window first")
-	}
-	before, err := d.cursor()
-	if err != nil {
-		return "", nil, err
 	}
 	t, err := d.resolve(a.Window, a.Name == "focus")
 	if err != nil {
@@ -265,8 +267,12 @@ func run(ctx context.Context, d driver, args string) (string, []byte, error) {
 			if current, err := d.cursor(); err != nil || current != before {
 				return "", nil, errors.New("pointer moved during capture, input cancelled")
 			}
-			if err := d.input(ctx, t, a, from, to); err != nil {
+			endpoint, err := d.input(ctx, t, a, from, to)
+			if err != nil {
 				return "", nil, err
+			}
+			if session != nil && (a.X != nil || a.Ref != "") {
+				session.pointer = &endpoint
 			}
 			delay = 450 * time.Millisecond
 		}
@@ -279,19 +285,6 @@ func run(ctx context.Context, d driver, args string) (string, []byte, error) {
 	if err != nil {
 		return "", nil, err
 	}
-	if session != nil {
-		expected := before
-		if a.X != nil && a.Name != "screenshot" && a.Name != "wait" {
-			expected = from
-		}
-		if a.Name == "drag" {
-			expected = to
-		}
-		if a.Ref != "" {
-			expected = pos
-		}
-		session.pointer = &expected
-	}
 	s := size(bounds)
 	if img.Bounds().Size() != s {
 		small := image.NewRGBA(image.Rectangle{Max: s})
@@ -302,8 +295,8 @@ func run(ctx context.Context, d driver, args string) (string, []byte, error) {
 	if err := jpeg.Encode(&buf, img, &jpeg.Options{Quality: 88}); err != nil {
 		return "", nil, err
 	}
-	pos = pos.Sub(bounds.Min)
-	return metadata(frame{a.Name, s.X, s.Y, pos.X * s.X / bounds.Dx(), pos.Y * s.Y / bounds.Dy(), changed}, buf.Bytes(), ctx.Err())
+	pos = framePoint(bounds, s, pos)
+	return metadata(frame{a.Name, s.X, s.Y, pos.X, pos.Y, changed}, buf.Bytes(), ctx.Err())
 }
 
 func metadata(v any, data []byte, err error) (string, []byte, error) {

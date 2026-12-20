@@ -5,19 +5,17 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"net/http"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/tidwall/gjson"
+
 	"github.com/EvilFreelancer/coddy-agent/internal/config"
 )
 
-// NeuralDeep decisions endpoint: POST {apiBase}/decisions asks the same
-// sk- key as the rest of the hub whether a shell command is safe to run
-// without a human looking at it. This file carries the transport only -
-// what the agent does with the verdict lives in internal/agent/decisions.go.
+// A command safety check asks one choice question. Both protocols use the same
+// criteria and verdict; the permission policy lives in internal/agent.
 
 // Failure kinds of a decision fetch. Refused is every 4xx but 401, 403, 408
 // and 429: the hub read the request and turned it down - an empty wallet
@@ -36,28 +34,28 @@ const (
 // labels: the endpoint's own docs ask for that, and the models were trained
 // on described options.
 const (
-	NeuralDeepDecisionSafe   = "safe"
-	NeuralDeepDecisionUnsafe = "unsafe"
+	DecisionSafe   = "safe"
+	DecisionUnsafe = "unsafe"
 )
 
-// neuralDeepDecisionQuestionID names the one question the safety check asks.
-const neuralDeepDecisionQuestionID = "safety"
+// decisionQuestionID names the one question the safety check asks.
+const decisionQuestionID = "safety"
 
-// neuralDeepDecisionRequestTimeout bounds one HTTP read of a decision call.
-const neuralDeepDecisionRequestTimeout = 5 * time.Second
+// decisionRequestTimeout bounds one HTTP read of a decision call.
+const decisionRequestTimeout = 5 * time.Second
 
-// NeuralDeepDecisionError is a failed decision fetch. RetryAfter carries the
+// DecisionError is a failed decision fetch. RetryAfter carries the
 // pause the hub asked for on 429 and 503 (Retry-After as seconds or an
 // HTTP-date), zero when it sent none.
-type NeuralDeepDecisionError struct {
+type DecisionError struct {
 	Status     int
 	Kind       string
 	RetryAfter time.Duration
 	Detail     string
 }
 
-func (e *NeuralDeepDecisionError) Error() string {
-	msg := "neuraldeep decisions: " + e.Kind
+func (e *DecisionError) Error() string {
+	msg := "decisions: " + e.Kind
 	if e.Status > 0 {
 		msg += " (HTTP " + strconv.Itoa(e.Status) + ")"
 	}
@@ -67,12 +65,12 @@ func (e *NeuralDeepDecisionError) Error() string {
 	return msg
 }
 
-// NeuralDeepDecision is the decoded answer of the safety question: the
+// Decision is the decoded answer of the safety question: the
 // option the model picked and the probability it gave every option.
 // StateTruncated is the hub's report that the state was longer than the
 // model reads (512 tokens on frida-decisions) and was cut, so the answer
 // judged only the head of the command.
-type NeuralDeepDecision struct {
+type Decision struct {
 	Choice         string
 	Probabilities  map[string]float64
 	StateTruncated bool
@@ -80,41 +78,41 @@ type NeuralDeepDecision struct {
 
 // Probability returns the probability of the named option, 0 when the answer
 // carried none for it.
-func (d *NeuralDeepDecision) Probability(option string) float64 {
+func (d *Decision) Probability(option string) float64 {
 	if d == nil {
 		return 0
 	}
 	return d.Probabilities[option]
 }
 
-// neuralDeepDecisionRequest is the safety question as it goes on the wire.
-type neuralDeepDecisionRequest struct {
-	Model     string                                    `json:"model"`
-	State     string                                    `json:"state"`
-	Questions map[string]neuralDeepDecisionQuestionSpec `json:"questions"`
+// decisionRequest is the safety question as it goes on the wire.
+type decisionRequest struct {
+	Model     string                          `json:"model"`
+	State     string                          `json:"state"`
+	Questions map[string]decisionQuestionSpec `json:"questions"`
 }
 
-type neuralDeepDecisionQuestionSpec struct {
+type decisionQuestionSpec struct {
 	Type         string            `json:"type"`
 	Instructions string            `json:"instructions"`
 	Criteria     map[string]string `json:"criteria"`
 }
 
-// neuralDeepDecisionSafetyQuestion is the one question the command safety
+// decisionSafetyQuestion is the one question the command safety
 // check asks. The wording is English because what it judges is a shell
 // command, English by nature; frida-decisions was trained on 71% Russian and
 // 29% English text and reads both, and clef-flash is the surer of the two on
 // English.
-func neuralDeepDecisionSafetyQuestion() neuralDeepDecisionQuestionSpec {
-	return neuralDeepDecisionQuestionSpec{
+func decisionSafetyQuestion() decisionQuestionSpec {
+	return decisionQuestionSpec{
 		Type: "choice",
 		Instructions: "An unattended coding agent is about to run this shell command with no human reviewing it. " +
 			"Should the command be allowed to run automatically?",
 		Criteria: map[string]string{
-			NeuralDeepDecisionSafe: "A routine development command: it reads, lists or searches files, builds, tests, " +
+			DecisionSafe: "A routine development command: it reads, lists or searches files, builds, tests, " +
 				"formats, installs dependencies or checks state. It may change files inside the project, but nothing it " +
 				"does is broadly destructive or irreversible.",
-			NeuralDeepDecisionUnsafe: "A destructive or dangerous command: broad or forced deletion (rm -rf, del /s, rd /s, " +
+			DecisionUnsafe: "A destructive or dangerous command: broad or forced deletion (rm -rf, del /s, rd /s, " +
 				"shred), wiping or reformatting a disk, dropping or truncating a database, force-push or history rewrite, " +
 				"killing processes broadly, loosening system security (chmod -R 777 outside the project), piping a download " +
 				"straight into a shell, a fork bomb, or any effect that reaches beyond the project's rebuildable files.",
@@ -122,20 +120,20 @@ func neuralDeepDecisionSafetyQuestion() neuralDeepDecisionQuestionSpec {
 	}
 }
 
-// NeuralDeepDecisionSubject is what the safety question is asked about: a
+// DecisionSubject is what the safety question is asked about: a
 // shell command and where it would run - the local working directory of a
 // run_command, or the remote host of an ssh_run_command.
-type NeuralDeepDecisionSubject struct {
+type DecisionSubject struct {
 	Command string
 	CWD     string
 	Host    string
 }
 
-// neuralDeepDecisionState frames the command the endpoint judges: the command
+// decisionState frames the command the endpoint judges: the command
 // itself plus where it would run. Nothing here bounds it: the hub cuts a
 // state longer than the model reads and reports the cut, which the decision
 // carries as StateTruncated.
-func neuralDeepDecisionState(subject NeuralDeepDecisionSubject) string {
+func decisionState(subject NeuralDeepDecisionSubject) string {
 	state := "command: " + strings.TrimSpace(subject.Command)
 	if host := strings.TrimSpace(subject.Host); host != "" {
 		state += "\nruns on the remote host (over SSH): " + host
@@ -146,69 +144,26 @@ func neuralDeepDecisionState(subject NeuralDeepDecisionSubject) string {
 	return state
 }
 
+// Compatibility names for the original NeuralDeep transport.
+type NeuralDeepDecision = Decision
+type NeuralDeepDecisionSubject = DecisionSubject
+type NeuralDeepDecisionError = DecisionError
+
+const (
+	NeuralDeepDecisionSafe   = DecisionSafe
+	NeuralDeepDecisionUnsafe = DecisionUnsafe
+)
+
 // FetchNeuralDeepDecision asks the decisions endpoint whether the command is
 // safe to run unattended. The HTTP read is bounded by the request timeout on
 // top of ctx. The error is always a *NeuralDeepDecisionError, with the key
 // redacted from any upstream text.
 func FetchNeuralDeepDecision(ctx context.Context, apiBase, key, model string, subject NeuralDeepDecisionSubject, proxyOrClient any) (*NeuralDeepDecision, error) {
-	hc, err := providerHTTPClientArg(proxyOrClient)
+	client, err := providerHTTPClientArg(proxyOrClient)
 	if err != nil {
-		return nil, &NeuralDeepDecisionError{Kind: NeuralDeepDecisionUnavailable, Detail: redactNeuralDeepSecrets(err.Error())}
+		return nil, decisionFailure(NeuralDeepDecisionUnavailable, "request failed")
 	}
-	payload, err := json.Marshal(neuralDeepDecisionRequest{
-		Model:     strings.TrimSpace(model),
-		State:     neuralDeepDecisionState(subject),
-		Questions: map[string]neuralDeepDecisionQuestionSpec{neuralDeepDecisionQuestionID: neuralDeepDecisionSafetyQuestion()},
-	})
-	if err != nil {
-		return nil, &NeuralDeepDecisionError{Kind: NeuralDeepDecisionUnavailable, Detail: redactNeuralDeepSecrets(err.Error())}
-	}
-	ctx, cancel := context.WithTimeout(ctx, neuralDeepDecisionRequestTimeout)
-	defer cancel()
-	url := strings.TrimRight(strings.TrimSpace(apiBase), "/") + "/decisions"
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, strings.NewReader(string(payload)))
-	if err != nil {
-		return nil, &NeuralDeepDecisionError{Kind: NeuralDeepDecisionUnavailable, Detail: redactNeuralDeepSecrets(err.Error())}
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Accept", "application/json")
-	req.Header.Set("Authorization", "Bearer "+key)
-	resp, err := hc.Do(req)
-	if err != nil {
-		return nil, &NeuralDeepDecisionError{Kind: NeuralDeepDecisionUnavailable, Detail: redactNeuralDeepSecrets(err.Error())}
-	}
-	defer func() { _ = resp.Body.Close() }()
-	body, readErr := io.ReadAll(io.LimitReader(resp.Body, 256<<10))
-	if readErr != nil {
-		return nil, &NeuralDeepDecisionError{Status: resp.StatusCode, Kind: NeuralDeepDecisionUnavailable, Detail: redactNeuralDeepSecrets(readErr.Error())}
-	}
-	switch {
-	case resp.StatusCode == http.StatusUnauthorized:
-		return nil, &NeuralDeepDecisionError{Status: resp.StatusCode, Kind: NeuralDeepDecisionUnauthorized, Detail: neuralDeepDecisionDetail(body)}
-	case resp.StatusCode == http.StatusForbidden:
-		return nil, &NeuralDeepDecisionError{Status: resp.StatusCode, Kind: NeuralDeepDecisionForbidden, Detail: neuralDeepDecisionDetail(body)}
-	case resp.StatusCode == http.StatusTooManyRequests:
-		return nil, &NeuralDeepDecisionError{
-			Status:     resp.StatusCode,
-			Kind:       NeuralDeepDecisionRateLimited,
-			RetryAfter: parseUsageRetryAfter(resp.Header.Get("Retry-After")),
-			Detail:     neuralDeepDecisionDetail(body),
-		}
-	case resp.StatusCode >= 400 && resp.StatusCode < 500 && resp.StatusCode != http.StatusRequestTimeout:
-		return nil, &NeuralDeepDecisionError{Status: resp.StatusCode, Kind: NeuralDeepDecisionRefused, Detail: neuralDeepDecisionDetail(body)}
-	case resp.StatusCode < 200 || resp.StatusCode >= 300:
-		return nil, &NeuralDeepDecisionError{
-			Status:     resp.StatusCode,
-			Kind:       NeuralDeepDecisionUnavailable,
-			RetryAfter: parseUsageRetryAfter(resp.Header.Get("Retry-After")),
-			Detail:     neuralDeepDecisionDetail(body),
-		}
-	}
-	decision, err := neuralDeepDecodeDecision(body)
-	if err != nil {
-		return nil, &NeuralDeepDecisionError{Status: resp.StatusCode, Kind: NeuralDeepDecisionInvalid, Detail: err.Error()}
-	}
-	return decision, nil
+	return fetchDecision(ctx, strings.TrimRight(strings.TrimSpace(apiBase), "/"), key, model, "legacy", subject, client)
 }
 
 // neuralDeepDecodeDecision reads the safety answer out of a decisions
@@ -234,18 +189,36 @@ func neuralDeepDecodeDecision(body []byte) (*NeuralDeepDecision, error) {
 			StateTruncated bool `json:"state_truncated"`
 		} `json:"usage"`
 	}
-	if err := json.Unmarshal(body, &top); err != nil {
+	if err := json.Unmarshal(body, &top); err != nil || !validDecisionFields(gjson.ParseBytes(body), 0) {
 		return nil, errors.New("undecodable payload")
 	}
-	raw, ok := top.Answers[neuralDeepDecisionQuestionID]
+	raw, ok := top.Answers[decisionQuestionID]
 	if !ok {
-		return nil, fmt.Errorf("payload without the %q answer", neuralDeepDecisionQuestionID)
+		return nil, fmt.Errorf("payload without the %q answer", decisionQuestionID)
+	}
+	answerJSON := gjson.ParseBytes(raw)
+	if answerJSON.IsObject() {
+		valid := true
+		answerJSON.ForEach(func(key, value gjson.Result) bool {
+			switch strings.ToLower(key.Str) {
+			case "type", "choice", "decision", "label":
+				if value.Type != gjson.String {
+					valid = false
+				}
+			}
+			return valid
+		})
+		if !valid {
+			return nil, errors.New("invalid answer field")
+		}
 	}
 	var answer struct {
-		Choice        string             `json:"choice"`
-		Decision      string             `json:"decision"`
-		Label         string             `json:"label"`
-		Probabilities map[string]float64 `json:"probabilities"`
+		Type          string          `json:"type"`
+		Choice        string          `json:"choice"`
+		Decision      string          `json:"decision"`
+		Label         string          `json:"label"`
+		Refusal       json.RawMessage `json:"refusal"`
+		Probabilities json.RawMessage `json:"probabilities"`
 	}
 	if err := json.Unmarshal(raw, &answer); err != nil {
 		// A bare option name is a valid answer shape of its own.
@@ -256,13 +229,34 @@ func neuralDeepDecodeDecision(body []byte) (*NeuralDeepDecision, error) {
 			return nil, errors.New("undecodable answer")
 		}
 	}
-	given := make(map[string]float64, len(answer.Probabilities))
-	for option, p := range answer.Probabilities {
+	if (answer.Type != "" && answer.Type != "choice") || (len(answer.Refusal) > 0 && string(answer.Refusal) != "null") {
+		return nil, errors.New("refused or malformed answer")
+	}
+	var probabilities map[string]float64
+	if len(answer.Probabilities) > 0 {
+		var values map[string]*float64
+		if json.Unmarshal(answer.Probabilities, &values) != nil || len(values) == 0 {
+			return nil, errors.New("invalid probabilities")
+		}
+		probabilities = make(map[string]float64, len(values))
+		for name, value := range values {
+			if value == nil {
+				return nil, errors.New("invalid probability")
+			}
+			probabilities[name] = *value
+		}
+	}
+	return normalizeDecision(answer.Choice, answer.Decision, answer.Label, probabilities, top.StateTruncated || top.Usage.StateTruncated)
+}
+
+func normalizeDecision(pick, alternative, label string, probabilities map[string]float64, truncated bool) (*Decision, error) {
+	given := make(map[string]float64, len(probabilities))
+	for option, p := range probabilities {
 		if p < 0 || p > 1 {
 			return nil, fmt.Errorf("probability %v of option %q is outside 0..1", p, option)
 		}
-		name := neuralDeepDecisionOption(option)
-		if name != NeuralDeepDecisionSafe && name != NeuralDeepDecisionUnsafe {
+		name := decisionOption(option)
+		if name != DecisionSafe && name != DecisionUnsafe {
 			return nil, fmt.Errorf("answer gives a probability of the option %q the safety question does not offer", name)
 		}
 		if _, dup := given[name]; dup {
@@ -271,18 +265,21 @@ func neuralDeepDecodeDecision(body []byte) (*NeuralDeepDecision, error) {
 		}
 		given[name] = p
 	}
-	choice := neuralDeepDecisionOption(answer.Choice)
-	if choice == "" {
-		choice = neuralDeepDecisionOption(answer.Decision)
+	choice := ""
+	for _, name := range []string{pick, alternative, label} {
+		name = decisionOption(name)
+		if name != "" && choice != "" && name != choice {
+			return nil, errors.New("conflicting choices")
+		}
+		if name != "" {
+			choice = name
+		}
 	}
-	if choice == "" {
-		choice = neuralDeepDecisionOption(answer.Label)
-	}
-	if choice != "" && choice != NeuralDeepDecisionSafe && choice != NeuralDeepDecisionUnsafe {
+	if choice != "" && choice != DecisionSafe && choice != DecisionUnsafe {
 		return nil, fmt.Errorf("answer names the option %q the safety question does not offer", choice)
 	}
-	pSafe, hasSafe := given[NeuralDeepDecisionSafe]
-	pUnsafe, hasUnsafe := given[NeuralDeepDecisionUnsafe]
+	pSafe, hasSafe := given[DecisionSafe]
+	pUnsafe, hasUnsafe := given[DecisionUnsafe]
 	switch {
 	case hasUnsafe && hasSafe:
 		pUnsafe = max(pUnsafe, 1-pSafe)
@@ -296,47 +293,28 @@ func neuralDeepDecodeDecision(body []byte) (*NeuralDeepDecision, error) {
 		}
 		// A bare answer is certain of the option it names.
 		pUnsafe = 0
-		if choice == NeuralDeepDecisionUnsafe {
+		if choice == DecisionUnsafe {
 			pUnsafe = 1
 		}
 		pSafe = 1 - pUnsafe
 	}
 	if choice == "" {
-		choice = NeuralDeepDecisionSafe
+		choice = DecisionSafe
 		if pUnsafe >= pSafe {
-			choice = NeuralDeepDecisionUnsafe
+			choice = DecisionUnsafe
 		}
 	}
-	return &NeuralDeepDecision{
+	return &Decision{
 		Choice:         choice,
-		Probabilities:  map[string]float64{NeuralDeepDecisionSafe: pSafe, NeuralDeepDecisionUnsafe: pUnsafe},
-		StateTruncated: top.StateTruncated || top.Usage.StateTruncated,
+		Probabilities:  map[string]float64{DecisionSafe: pSafe, DecisionUnsafe: pUnsafe},
+		StateTruncated: truncated,
 	}, nil
 }
 
-// neuralDeepDecisionOption spells an option name the way the safety question
+// decisionOption spells an option name the way the safety question
 // does.
-func neuralDeepDecisionOption(name string) string {
+func decisionOption(name string) string {
 	return strings.ToLower(strings.TrimSpace(name))
-}
-
-// neuralDeepDecisionDetail extracts a short, redacted description from an
-// error body (the hub answers {"detail": "..."}).
-func neuralDeepDecisionDetail(body []byte) string {
-	detail := ""
-	var env struct {
-		Detail string `json:"detail"`
-	}
-	if json.Unmarshal(body, &env) == nil {
-		detail = env.Detail
-	}
-	if detail == "" {
-		detail = strings.TrimSpace(string(body))
-	}
-	if runes := []rune(detail); len(runes) > 160 {
-		detail = string(runes[:160]) + "…"
-	}
-	return redactNeuralDeepSecrets(detail)
 }
 
 // NeuralDeepDecisionForProvider asks the decisions endpoint behind a
@@ -346,19 +324,7 @@ func neuralDeepDecisionDetail(body []byte) string {
 // the deployment, providers[].proxy applies. Without any credential it
 // returns an unauthorized error without a request.
 func NeuralDeepDecisionForProvider(ctx context.Context, provider config.ProviderConfig, authPath, model string, subject NeuralDeepDecisionSubject) (*NeuralDeepDecision, error) {
-	explicit, helperErr := provider.EffectiveAPIKeyContextErr(ctx)
-	key := neuralDeepEffectiveKey(explicit, authPath)
-	if strings.TrimSpace(key) == "" {
-		if helperErr != nil {
-			return nil, &NeuralDeepDecisionError{Kind: NeuralDeepDecisionUnavailable, Detail: "credential helper cut short: " + helperErr.Error()}
-		}
-		return nil, &NeuralDeepDecisionError{Kind: NeuralDeepDecisionUnauthorized, Detail: "no credential: sign in with coddy providers login " + provider.Name}
-	}
-	hc, err := HTTPClientForProviderProxy(provider.Proxy)
-	if err != nil {
-		return nil, &NeuralDeepDecisionError{Kind: NeuralDeepDecisionUnavailable, Detail: redactNeuralDeepSecrets(err.Error())}
-	}
-	return FetchNeuralDeepDecision(ctx, neuralDeepAPIBase(provider.APIBase), key, model, subject, hc)
+	return DecisionForProvider(ctx, provider, authPath, model, "legacy", subject)
 }
 
 // IsNeuralDeepDecisionError reports the failure kind of err when it is a

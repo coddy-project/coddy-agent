@@ -18,7 +18,7 @@ In the console, `/login opencode` runs the same sign-in and writes the provider 
 
 The login stores access and refresh tokens at `$CODDY_HOME/providers/opencode/opencode-auth.json` with mode `0600`. Unless `--no-config` is given, it also adds the provider row, the gateway's models and an `agent.model` to `config.yaml`, the last one when it is empty or runs on a provider that cannot answer. Use `--type opencode` to sign in another named profile, or `--api-base https://opencode.ai/inference/v1` to write Console into the row instead of Go. With `--no-config` the row stays as it is, so `--api-base` is refused there.
 
-Before each catalog or inference request, Coddy refreshes a token that expires within 60 seconds and saves rotated tokens atomically. Requests carry the selected organization in `x-org-id`. A revoked refresh token requires a new login. `coddy providers list` shows the account organization without exposing tokens. The stored credential works on every Coddy surface. A running server reads it for an already loaded provider row; restart the server after adding a new row.
+Before each catalog, usage or inference request, Coddy refreshes a token that expires within 60 seconds and saves rotated tokens atomically. Requests carry the selected organization in `x-org-id`. A revoked refresh token requires a new login. `coddy providers list` shows the account organization without exposing tokens. The stored credential works on every Coddy surface. A running server reads it for an already loaded provider row; restart the server after adding a new row.
 
 An explicit `api_key`, `api_key_command` or the row's `NAME_API_KEY` still wins over the stored login. `coddy providers logout opencode` deletes the local file. Revoke the account session or service account key in the Console to end it on the server.
 
@@ -72,9 +72,19 @@ The `-` reads a key from a secret terminal prompt or a line on standard input. `
 
 An empty `api_base` means Go. A value that names neither gateway falls back to Go, so an OpenCode key is never sent to an arbitrary host. In the web UI's **Settings → LLM providers**, the row shows a gateway picker instead of a free-text base. `CODDY_OPENCODE_BASE_URL` moves the whole process to another address, for a stand or a test.
 
+## Model settings from the gateway
+
+When you add a model from the list or sign in with `coddy providers login`, Coddy reads its context window, image formats and reasoning levels from the selected gateway. A model that accepts `image/jpeg` or `image/png` supports image input. Coddy selects the advertised default effort only if it appears in the list of levels.
+
+For a shared window of 1,000,000 tokens and an output limit of 384,000, Coddy starts with `max_tokens: 50000`. This leaves 95% of the window for the prompt up to the default compaction threshold. A separate input limit below the context window lets Coddy use the full output limit.
+
+![Model settings after adding an OpenCode model](../assets/opencode/model-imported-dark-1280.png)
+
+Refreshing the list preserves saved model settings. To update the levels for an existing model, open **Settings → Logical models**, select the model and click **Fetch reasoning levels**. This button uses the saved gateway and connection settings. Save any changes to the connection before fetching levels.
+
 ## The wire protocol per model
 
-The OpenCode gateway serves different models over different protocols, and its `/models` list carries no hint of which - only ids. Coddy chooses from the model id:
+Coddy chooses the protocol by gateway and model id, even when the `/models` response includes a `recommended_api` field.
 
 | Protocol | Endpoint | Model families |
 |----------|----------|----------------|
@@ -102,16 +112,29 @@ Only this row's OpenCode credential is sent. SDK defaults such as `OPENAI_API_KE
 
 ## Proxy
 
-`providers[].proxy` routes every OpenCode request - device authorization, account and organization discovery, token refresh, completions on all four protocols and the model list - exactly as it does for any other provider: `inherit` follows the environment's proxy, `none` connects directly, and a URL goes through that proxy. See [Provider proxy](../getting-started/configuration.md#provider-proxy).
+`providers[].proxy` routes every OpenCode request - device authorization, account and organization discovery, token refresh, Go usage, completions on all four protocols and the model list - exactly as it does for any other provider: `inherit` follows the environment's proxy, `none` connects directly, and a URL goes through that proxy. See [Provider proxy](../getting-started/configuration.md#provider-proxy).
 
 ## Usage limits
 
-OpenCode meters each model against a monthly dollar budget (with 5-hour and weekly sub-limits), and you can watch it in the [console](https://opencode.ai/console). Coddy has no OpenCode account usage reader, so it shows no usage panel for an `opencode` row. A model's context window uses `max_context_tokens`, then catalog metadata when available, then 128000.
+Open **Statistics → Limits** to see how much of your five-hour, weekly and monthly [OpenCode Go allowance](https://opencode.ai/docs/console/go/#usage) you have used and when each limit resets. The context popover and the console's `/usage` command show the same percentages. Before the five-hour window starts, OpenCode reports a reset five hours from now.
+
+![OpenCode Go limits in Statistics](../assets/opencode/opencode-limits-dark-1280.png)
+
+*Each bar shows the percentage used for one period. The reset time appears below it.*
+
+Coddy calls `GET /inference/go/v1/usage` with the Go provider's login or API key. A key needs permission to read usage. If you have enabled **Use balance** in OpenCode, requests can continue against your balance after you reach a limit. Coddy marks that period as exhausted and leaves the account available.
+
+If Go rejects the access token from a device login (HTTP 401), Coddy hides the previous usage figures. At the next automatic check, at least a minute later, Coddy requests a new token unless another process has already saved one. If Go rejects the new token too, sign in again.
+
+If the limits endpoint returns HTTP 404 or 405, Coddy stops polling it. Click **Refresh** to check again.
+
+Set `usage_limits_panel: false` on the provider to stop these requests. The pay-as-you-go Console gateway has no Go limits panel.
 
 ## Testing
 
 - Unit tests: `internal/llm/opencode_test.go` checks exact inference paths for both gateways, headers, credential isolation, redirect refusal and stored credentials. `opencode_google_test.go` covers Gemini tool conversations, signed parts, usage and truncated streams.
-- `features/provider_proxy.feature` covers all four API families, model discovery, account login, token refresh and login config updates through each proxy setting. `opencode_oauth_test.go` verifies HTTPS CONNECT routing, token rotation, concurrent refresh and failed authorization; `cmd/coddy/opencode_test.go` checks the terminal flow.
+- `features/provider_proxy.feature` covers all four API families, model discovery, account login, token refresh, Go usage and login config updates through each proxy setting. `opencode_oauth_test.go` verifies HTTPS CONNECT routing, token rotation, concurrent refresh and failed authorization; `cmd/coddy/opencode_test.go` checks the terminal flow.
+- `features/subscription_usage.feature` checks that Coddy requests all three Go limits once and uses the cached response for both Statistics and the selected model.
 - The Responses transport is shared with the Codex backend (`internal/llm/responses_stream.go`); `internal/llm/codex_test.go` covers it.
 
 ### Settings screenshots

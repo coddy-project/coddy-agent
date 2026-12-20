@@ -154,3 +154,15 @@ test("the tip is fixed, layered over every panel and never takes the pointer", (
     .filter((n) => n !== 1000);
   expect(Math.max(...others)).toBeLessThan(1000);
 });
+
+test("the hint stays with the last word of a wrapping field or legend", () => {
+  render(
+    <FieldLabel label="A long field name" description="More information" />,
+  );
+  expect(hint().parentElement).toHaveClass("field-hint-anchor");
+  const css = stylesSource();
+  expect(css).toMatch(/\.field-hint-anchor\s*\{[^}]*white-space:\s*nowrap/);
+  expect(css).toMatch(
+    /\.field-hint-anchor::before\s*\{[^}]*content:\s*"\\00a0"/i,
+  );
+});

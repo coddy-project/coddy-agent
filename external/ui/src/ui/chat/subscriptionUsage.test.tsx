@@ -43,6 +43,7 @@ test.each([
   ["neuraldeep", "NeuralDeep", "NeuralDeep · work"],
   ["codex", "Codex", "Codex · work"],
   ["devin", "Devin", "Devin · work"],
+  ["opencode", "OpenCode Go", "OpenCode Go · work"],
   ["custom", "work", "work"],
 ])(
   "aliased %s rows use the provider brand and name the row in the heading",
@@ -224,6 +225,22 @@ test("authorization failure keeps the rejected-key hint rather than the unavaila
   expect(container.querySelector(".context-usage-track")).toBeNull();
 });
 
+test.each(["en", "ru"])(
+  "an acp row points at the agent's own sign-in, not coddy providers login (%s)",
+  (locale) => {
+    setLocale(locale);
+    const { container } = render(
+      <UsageSection
+        usage={snapshot({ providerType: "acp", error: "unauthorized" })}
+        modelId={modelId}
+      />,
+    );
+    const note = container.querySelector(".context-usage-note")?.textContent;
+    expect(note).toContain("/login google-ai-ultra");
+    expect(note).not.toContain("coddy providers login");
+  },
+);
+
 test("only explicit unlimited flags or lists grant unlimited status", () => {
   expect(
     summarizeUsage(snapshot({ windows: [], unlimited: true }), modelId).kind,
@@ -235,6 +252,26 @@ test("only explicit unlimited flags or lists grant unlimited status", () => {
     ).kind,
   ).toBe("unlimited");
   expect(modelUnlimited(snapshot({ windows: [] }), modelId)).toBe(false);
+});
+
+test("OpenCode Go translates the monthly limit in the context panel and banner", () => {
+  setLocale("ru");
+  const usage = snapshot({
+    providerType: "opencode",
+    windows: [{ id: "month", label: "month", usedPercent: 85 }],
+  });
+  const { container } = render(
+    <>
+      <UsageSection usage={usage} modelId={modelId} />
+      <UsageBanner usage={usage} modelId={modelId} />
+    </>,
+  );
+  expect(container.querySelector(".context-usage-label")?.textContent).toBe(
+    "месяц",
+  );
+  expect(container.querySelector(".usage-banner-text")?.textContent).toContain(
+    "OpenCode Go (месяц)",
+  );
 });
 
 test("plain labels translate independently of IDs while scoped labels remain intact", () => {
@@ -280,7 +317,7 @@ test("both settings dictionaries name every supported usage source", () => {
   for (const dictionary of [messagesEn, messagesRu]) {
     const description =
       dictionary["settings.schema.providers.usage_limits_panel.desc"];
-    for (const brand of ["NeuralDeep", "Codex", "Devin"])
+    for (const brand of ["NeuralDeep", "Codex", "Devin", "OpenCode Go"])
       expect(description).toContain(brand);
   }
 });

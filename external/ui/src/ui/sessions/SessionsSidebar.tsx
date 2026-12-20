@@ -8,6 +8,7 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from "react";
 import { useT } from "../i18n/I18nProvider";
+import { PanelHelp } from "../PanelHelp";
 import { ExtensionAnchor } from "../extensions/ExtensionAnchor";
 import {
   applyExtensionSessionFilters,
@@ -202,6 +203,8 @@ export function SessionsSidebar(props: {
   const listRef = useRef<HTMLDivElement>(null);
   const sentinelRef = useRef<HTMLDivElement>(null);
   const isOpen = !!props.open;
+  const searchRef = useRef<HTMLInputElement>(null);
+  const [searchFocused, setSearchFocused] = useState(false);
   const permissionPending =
     props.permissionPendingSessionIds ?? new Set<string>();
   const questionPending = props.questionPendingSessionIds ?? new Set<string>();
@@ -240,6 +243,40 @@ export function SessionsSidebar(props: {
   const draggedRef = useRef(false);
   const pinnedListRef = useRef<HTMLDivElement>(null);
   const [filtersOpen, setFiltersOpen] = useState(false);
+  useEffect(() => {
+    if (!isOpen || filtersOpen || rowMenu || tagEditor || renaming) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (
+        event.key !== "/" ||
+        event.defaultPrevented ||
+        event.ctrlKey ||
+        event.metaKey ||
+        event.altKey ||
+        event.isComposing ||
+        event.keyCode === 229
+      ) {
+        return;
+      }
+      const active = document.activeElement;
+      if (
+        active?.closest("input, textarea, select, [role='textbox']") ||
+        (active instanceof HTMLElement && active.isContentEditable) ||
+        document.querySelector(
+          '[aria-modal="true"], [role="menu"], dialog[open]',
+        )
+      ) {
+        return;
+      }
+      const input = searchRef.current;
+      if (input) {
+        event.preventDefault();
+        input.focus();
+      }
+    };
+    // Let controls and document-level shortcuts claim the key first.
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [isOpen, filtersOpen, rowMenu, tagEditor, renaming]);
   // The menu is portaled out of the drawer (which clips what overflows it), so
   // it is placed from the trigger's rectangle rather than by being inside it.
   const [filtersAnchor, setFiltersAnchor] = useState<DOMRect | null>(null);
@@ -851,7 +888,10 @@ export function SessionsSidebar(props: {
       data-variant="drawer"
     >
       <div className="sessions-head">
-        <span>{t("sessions.history")}</span>
+        <div className="panel-title-row">
+          <span>{t("sessions.history")}</span>
+          <PanelHelp page="surfaces/web-ui#session-list" />
+        </div>
         <button
           type="button"
           className="sessions-close"
@@ -864,26 +904,45 @@ export function SessionsSidebar(props: {
       </div>
 
       <div className="sessions-search-row">
-        <input
-          type="search"
-          className="sessions-search-input"
-          placeholder={t("sessions.searchPlaceholder")}
-          value={props.searchDraft}
-          onChange={(ev) => props.onSearchDraftChange(ev.target.value)}
-          aria-label={t("sessions.searchAriaLabel")}
-          data-testid="sessions-search"
-        />
-        {props.searchDraft.trim() ? (
-          <button
-            type="button"
-            className="sessions-search-clear"
-            aria-label={t("sessions.clearSearch")}
-            data-testid="sessions-search-clear"
-            onClick={props.onSearchClear}
-          >
-            ×
-          </button>
-        ) : null}
+        <div className="history-search-field">
+          <input
+            ref={searchRef}
+            type="search"
+            className="sessions-search-input"
+            placeholder={t("sessions.searchPlaceholder")}
+            value={props.searchDraft}
+            onChange={(ev) => props.onSearchDraftChange(ev.target.value)}
+            onFocus={() => setSearchFocused(true)}
+            onBlur={() => setSearchFocused(false)}
+            aria-label={t("sessions.searchAriaLabel")}
+            aria-keyshortcuts="/"
+            data-testid="sessions-search"
+          />
+          {props.searchDraft !== "" ? (
+            <button
+              type="button"
+              className="history-search-action"
+              aria-label={t("sessions.clearSearch")}
+              data-testid="sessions-search-clear"
+              onClick={() => {
+                searchRef.current?.focus();
+                props.onSearchClear();
+              }}
+            >
+              ×
+            </button>
+          ) : !searchFocused ? (
+            <button
+              type="button"
+              className="history-search-action"
+              aria-label={t("sessions.focusSearch")}
+              data-testid="sessions-search-shortcut"
+              onClick={() => searchRef.current?.focus()}
+            >
+              <kbd aria-hidden="true">/</kbd>
+            </button>
+          ) : null}
+        </div>
         {/* The filters sit with the search, not up in the head beside the
             close button: both narrow the list below, and the close button
             does something else entirely. */}
@@ -949,6 +1008,9 @@ export function SessionsSidebar(props: {
         {groupMode === "none" && !visibleSessions.some((s) => s.pinned)
           ? visibleSessions.map((row) => renderRow(row))
           : groups.map((group) => {
+              // Older rows can lack a path. Keep them accessible without a fictitious folder.
+              if (group.key === "unfiled")
+                return group.rows.map((row) => renderRow(row));
               const isCollapsed = collapsed.has(group.key);
               const label = groupLabel(group);
               return (

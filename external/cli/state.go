@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -137,6 +138,9 @@ func (a *App) applyInitialModel(ctx context.Context, res *acp.SessionNewResult) 
 		return nil
 	}
 	offered, current := modelOptionValues(res.ConfigOptions)
+	offered = slices.DeleteFunc(offered, func(id string) bool {
+		return a.config().FindModelEntry(id) != nil && a.config().FindChatModel(id) == nil
+	})
 	initial := pickInitialModel(loadConsoleState(a.config().Paths.Home).LastModel, offered)
 	if initial == "" || initial == current {
 		return nil

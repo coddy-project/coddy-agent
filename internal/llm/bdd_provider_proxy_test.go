@@ -9,7 +9,8 @@ package llm
 // device-auth endpoints; codex streams, catalog, usage, token refresh,
 // device sign-in and the login apply; devin JWT mints, catalog, chat, usage
 // and the PKCE exchange; openai and anthropic completions and model lists,
-// and the openai account-usage read.
+// and the openai account-usage read. The Pi Google AI Ultra quota GET is
+// the one request an acp pi-acp row makes for account usage.
 // The model server counts the requests that reach it directly. The
 // environment's proxy is stood in through the environmentProxy seam: net/http
 // reads HTTPS_PROXY once per process and never proxies a loopback address,
@@ -122,6 +123,12 @@ func answerProviderRequest(t *testing.T, w http.ResponseWriter, r *http.Request)
 	case r.Method == http.MethodPost && path == "/console/auth/device/token":
 		requireOpenCodeClientID(t, r, "")
 		_, _ = io.WriteString(w, `{"access_token":"account-access","refresh_token":"account-refresh","expires_in":600,"org_id":"org-test"}`)
+	case r.Method == http.MethodGet && path == "/inference/go/v1/usage":
+		if r.Header.Get("Authorization") != "Bearer account-access" || r.Header.Get("x-org-id") != "org-test" {
+			http.Error(w, "wrong account", http.StatusUnauthorized)
+			return true
+		}
+		_, _ = io.WriteString(w, openCodeUsageFixture)
 	case r.Method == http.MethodGet && path == "/console/api/user":
 		_, _ = io.WriteString(w, `{"id":"user-test","email":"test@example.com"}`)
 	case r.Method == http.MethodGet && path == "/console/api/orgs":
@@ -149,13 +156,24 @@ func answerProviderRequest(t *testing.T, w http.ResponseWriter, r *http.Request)
 	case r.Method == http.MethodGet && strings.HasSuffix(path, "/models"):
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = io.WriteString(w, `{"data":[{"id":"m"}]}`)
-	case r.Method == http.MethodPost && strings.HasSuffix(path, "/decisions"):
-		// The NeuralDeep decisions endpoint behind the command safety check.
+	case r.Method == http.MethodPost && (strings.HasSuffix(path, "/decisions") || strings.HasSuffix(path, "/systemone")):
+		var payload map[string]json.RawMessage
+		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+			http.Error(w, "invalid request", 400)
+			return true
+		}
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = io.WriteString(w, `{"answers":{"safety":{"choice":"safe","probabilities":{"safe":0.98,"unsafe":0.02}}}}`)
+		if payload["input"] != nil {
+			_, _ = io.WriteString(w, `{"answers":[{"type":"choice","name":"safety","choice":"safe","probabilities":[{"value":"safe","probability":0.98},{"value":"unsafe","probability":0.02}]}]}`)
+		} else {
+			_, _ = io.WriteString(w, `{"answers":{"safety":{"choice":"safe","probabilities":{"safe":0.98,"unsafe":0.02}}}}`)
+		}
 	case r.Method == http.MethodGet && strings.HasSuffix(path, "/limits"):
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = io.WriteString(w, neuralDeepUsageFixture)
+	case r.Method == http.MethodGet && strings.HasSuffix(path, ":getUsagePerUserQuota"):
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"remainingPercentage":12.5,"resetTime":"2027-01-01T08:00:00Z"}`)
 	case r.Method == http.MethodGet && strings.HasSuffix(path, "/wham/usage"):
 		// The Codex subscription usage endpoint.
 		w.Header().Set("Content-Type", "application/json")
@@ -491,6 +509,36 @@ func (s *providerProxyState) askNativeImageGeneration(name string) error {
 	return nil
 }
 
+func (s *providerProxyState) askPiUltraUsage(name string) error {
+	row, err := s.row(name)
+	if err != nil {
+		return err
+	}
+	restore := SetPiUltraUsageTestHooks(func(context.Context, string) (string, error) {
+		return "ya29.bdd-bearer", nil
+	}, s.model.srv.URL+"/v1alpha:getUsagePerUserQuota")
+	defer restore()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	usage, err := GoogleAIUltraUsageForProvider(ctx, config.ProviderConfig{
+		Name:  name,
+		Type:  row.typ,
+		Proxy: row.setting,
+		ACP: &config.ACPProviderConfig{
+			Command: "pi-acp",
+			Env:     map[string]string{piACPPiCommandEnv: "/opt/pi/pi"},
+		},
+	})
+	if err != nil {
+		s.fail(fmt.Errorf("%s: google ai ultra usage: %w", name, err))
+		return nil
+	}
+	if usage == nil || usage.RemainingPercent != 12.5 {
+		s.fail(fmt.Errorf("%s: remaining = %v", name, usage))
+	}
+	return nil
+}
+
 func (s *providerProxyState) askCompletionAndModels(name string) error {
 	if err := s.askCompletion(name); err != nil {
 		return err
@@ -625,6 +673,10 @@ func (s *providerProxyState) askOpenCodeAccount(name string) error {
 	if err := saveOpenCodeCredential(path, credential); err != nil {
 		return err
 	}
+	s.setenv(config.ProviderAPIKeyEnvVarName(name), "")
+	if _, _, err := OpenCodeUsageForProvider(ctx, config.ProviderConfig{Name: name, Type: row.typ, Proxy: row.setting}, path, nil); err != nil {
+		return err
+	}
 	in := ProviderInput{Type: "opencode", Model: "glm-5.3", AuthPath: path, ProxyURL: row.setting, RetryDisabled: true}
 	if _, err := ListModels(ctx, in); err != nil {
 		return err
@@ -638,6 +690,20 @@ func (s *providerProxyState) askOpenCodeAccount(name string) error {
 	}
 	_, err = p.Stream(ctx, []Message{{Role: RoleUser, Content: "ping"}}, nil, func(StreamChunk) {})
 	return err
+}
+
+func (s *providerProxyState) askDecisionProtocols(name string) error {
+	row, err := s.row(name)
+	if err != nil {
+		return err
+	}
+	for _, api := range []string{"systemone", "decisions"} {
+		p := config.ProviderConfig{Name: name, Type: "openai", APIBase: s.model.srv.URL, Proxy: row.setting}
+		if _, err := DecisionForProvider(context.Background(), p, "", "m", api, DecisionSubject{Command: "ls"}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (s *providerProxyState) askOpenAIEverything(name string) error {
@@ -1127,11 +1193,13 @@ func initializeProviderProxyScenario(t *testing.T) func(*godog.ScenarioContext) 
 		sc.Step(`^"([^"]*)" is asked for a completion$`, s.askCompletion)
 		sc.Step(`^"([^"]*)" refreshes its CLI login, lists models, chats and streams$`, s.askGrokEverything)
 		sc.Step(`^"([^"]*)" is explicitly asked for native image generation$`, s.askNativeImageGeneration)
+		sc.Step(`^"([^"]*)" is asked for its Google AI Ultra account usage$`, s.askPiUltraUsage)
 		sc.Step(`^"([^"]*)" is asked for a completion and its model list$`, s.askCompletionAndModels)
 		sc.Step(`^"([^"]*)" is asked for a completion, its model list and its account usage$`, s.askOpenAIEverything)
 		sc.Step(`^"([^"]*)" is asked for a Responses completion and stream$`, s.askOpenAIResponses)
+		sc.Step(`^"([^"]*)" is asked for both decision protocols$`, s.askDecisionProtocols)
 		sc.Step(`^"([^"]*)" is asked for all OpenCode protocols and streams, its model list and a login config apply on "([^"]*)"$`, s.askOpenCodeEverything)
-		sc.Step(`^"([^"]*)" signs in an OpenCode account, refreshes it, lists models and chats$`, s.askOpenCodeAccount)
+		sc.Step(`^"([^"]*)" signs in an OpenCode account, refreshes it, reads Go usage, lists models and chats$`, s.askOpenCodeAccount)
 		sc.Step(`^"([^"]*)" signs in, refreshes, lists subscription models, reads usage and chats with all three streams$`, s.askKimiSubscription)
 		sc.Step(`^"([^"]*)" lists Platform models and chats$`, s.askKimiPlatform)
 		sc.Step(`^"([^"]*)" is asked for a completion, its model list, its account usage, a command safety decision and its auth flow$`, s.askNeuralDeepEverything)

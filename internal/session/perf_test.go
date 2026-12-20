@@ -1,6 +1,9 @@
 package session
 
 import (
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/EvilFreelancer/coddy-agent/internal/llm"
@@ -34,5 +37,49 @@ func BenchmarkMarkTurnMessageStart(b *testing.B) {
 	b.ReportAllocs()
 	for b.Loop() {
 		state.markTurnMessageStart()
+	}
+}
+
+func BenchmarkHistorySearch(b *testing.B) {
+	root := b.TempDir()
+	messages := buildHistory(300)
+	for i := range messages {
+		if messages[i].Role == llm.RoleTool {
+			messages[i].Content = strings.Repeat("tool output\n", 1024)
+		}
+	}
+	data, _, err := encodeMessagesFile(messages, nil, "")
+	if err != nil {
+		b.Fatal(err)
+	}
+	path := filepath.Join(root, messagesFile)
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		b.Fatal(err)
+	}
+	rows := []SessionListEntry{{bundleDir: root}}
+	for _, name := range []string{"rebuild", "disk", "cached"} {
+		b.Run(name, func(b *testing.B) {
+			fs := &FileStore{Root: root}
+			b.ReportAllocs()
+			if name == "rebuild" {
+				b.SetBytes(int64(len(data)))
+			}
+			if _, err := fs.FilterSnapshotListForSearch(rows, "repository 298"); err != nil {
+				b.Fatal(err)
+			}
+			for b.Loop() {
+				if name == "rebuild" {
+					if err := os.Remove(filepath.Join(root, searchSidecar)); err != nil {
+						b.Fatal(err)
+					}
+				}
+				if name != "cached" {
+					fs = &FileStore{Root: root}
+				}
+				if got, err := fs.FilterSnapshotListForSearch(rows, "repository 298"); err != nil || len(got) != 1 {
+					b.Fatalf("%v: %v", got, err)
+				}
+			}
+		})
 	}
 }

@@ -41,7 +41,7 @@ func replayFixtureChunks(t *testing.T, request responsesReplayRequest, onChunk f
 			t.Error(err)
 		}
 	})
-	return consumeResponsesStream(stream, onChunk, "fixture", func([]json.RawMessage) string { return "legacy-carrier" }, request)
+	return consumeResponsesStream(t.Context(), stream, onChunk, "fixture", func([]json.RawMessage) string { return "legacy-carrier" }, request)
 }
 
 func replayDone(index int, item string) string {

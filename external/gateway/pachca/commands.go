@@ -86,14 +86,14 @@ func (b *Bot) handleModelCommand(ctx context.Context, c *Client, target Target, 
 		return
 	}
 	cfg := b.runner.Cfg()
-	if len(cfg.Models) == 0 {
+	if len(cfg.ChatModels()) == 0 {
 		b.reply(ctx, c, target, parent, "No models are configured.")
 		return
 	}
 	current := st.EffectiveModelID(cfg)
 	b.log.Debug("pachca: model menu", "session", st.GetID(), "current", current)
 	m, err := c.SendMessage(ctx, OutgoingMessage{
-		Target: target, Content: modelMenuText(current), Buttons: modelButtons(cfg.Models, current), ParentID: parent,
+		Target: target, Content: modelMenuText(current), Buttons: modelButtons(cfg.ChatModels(), current), ParentID: parent,
 	})
 	if err != nil {
 		b.log.Warn("pachca: send model menu", "err", err)
@@ -194,7 +194,7 @@ func (b *Bot) handleButton(ctx context.Context, c *Client, p buttonPayload) bool
 
 func (b *Bot) applyModelClick(ctx context.Context, c *Client, p buttonPayload, value, key string) {
 	cfg := b.runner.Cfg()
-	model, ok := resolveModelValue(cfg.Models, value)
+	model, ok := resolveModelValue(cfg.ChatModels(), value)
 	if !ok {
 		b.log.Debug("pachca: button ignored", "reason", "unknown model")
 		return
@@ -218,7 +218,7 @@ func (b *Bot) applyModelClick(ctx context.Context, c *Client, p buttonPayload, v
 	if b.cfg.IsAdmin(p.UserID) {
 		b.store.SetLastModel(model)
 	}
-	if err := c.EditMessage(ctx, p.MessageID, modelMenuText(model), modelButtons(cfg.Models, model)); err != nil {
+	if err := c.EditMessage(ctx, p.MessageID, modelMenuText(model), modelButtons(cfg.ChatModels(), model)); err != nil {
 		b.log.Debug("pachca: edit model menu", "err", err)
 	}
 }

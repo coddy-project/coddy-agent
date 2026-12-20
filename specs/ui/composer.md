@@ -78,7 +78,7 @@ The composer card has no chip row: before the chat starts, the folder, the branc
   - **Scroll** — the folder and branch menus keep the **`mode-menu-scroll`** cap (**175px**) and, inside **`.workspace-menu`**, take the folder browser list's thin scrollbar (**`scrollbar-width: thin`**, a **6px** WebKit thumb at **20%** of the text colour, **34%** on hover, no track) and **`overscroll-behavior: contain`**: with the remote group the branch list scrolls in most repositories, and the platform's arrows read as a foreign control.
 - **Worktree checkbox** (**`composer-worktree-chip`** label + real **`input[type=checkbox]`** **`composer-worktree-checkbox`**, the browser's own checkbox in the theme's accent) — the **open-branch-switches-in-a-worktree** preference, only when **`is_git_repo`**. It is one choice for every folder in this browser (cookie **`coddy_worktree`**): ticked once, it stays ticked in any folder with git, across chats and reloads. When the session already runs inside a worktree it is **checked and disabled** (state, not a choice). Branches already checked out in another worktree jump there regardless of the checkbox.
 - **Chosen once** — folder, branch, and worktree are fixed at session start. As soon as the conversation has messages (**`workspaceLocked`**) the picks give way to the plate of a running chat, which names where the chat works without offering a choice (**Bar over the composer**, below); the server enforces the same rule with **409** on **`POST .../workspace`**.
-- **Pre-session (draft/home)** — the start screen opens on the folder last picked in this browser (cookie **`coddy_workspace_dir`**, one per environment, written whenever a folder is picked there or from a History heading; **`chat/workspaceCookies.ts`**), else on the server's default; a folder that is gone is forgotten and the default shown. If the remembered folder, server default or Desktop handoff is in a linked worktree, a new chat opens the main checkout at its current branch without switching it. A worktree you explicitly pick for this chat stays selected when you return to the tab. A chat left for the start screen hands it nothing of its own workspace, a linked worktree included. The branch is the one the folder is on now: the start screen reads its folder again on arrival and when the page gets the focus back, so a **`git switch`** in a terminal shows; a branch picked there is that new chat's choice. Choices are kept client-side (**pending**) and previewed via **`GET /coddy/workspace/context?path=`**; the first send applies them to the fresh session id (**`POST .../workspace`**, whose answer becomes the chips' context) before **`POST /v1/responses`**. Navigating to another session drops pending choices.
+- **Pre-session (draft/home)** — the start screen opens on the folder last picked in this browser (cookie **`coddy_workspace_dir`**, one per environment, written whenever a folder is picked there or from a History heading; **`chat/workspaceCookies.ts`**), else on the server user's home directory (**`GET /coddy/workspace/context?home=true`**). A missing folder is forgotten and home is shown. If the remembered folder, home directory or Desktop handoff is in a linked worktree, a new chat opens the main checkout at its current branch without switching it. A worktree you explicitly pick for this chat stays selected when you return to the tab. A chat left for the start screen hands it nothing of its own workspace, a linked worktree included. The branch is the one the folder is on now: the start screen reads its folder again on arrival and when the page gets the focus back, so a **`git switch`** in a terminal shows; a branch picked there is that new chat's choice. Choices are kept client-side (**pending**) and previewed via **`GET /coddy/workspace/context?path=`**; the first send applies them to the fresh session id (**`POST .../workspace`**, whose answer becomes the chips' context) before **`POST /v1/responses`**. Navigating to another session drops pending choices.
 - **What a new chat lists follows its folder** — the picked folder is the scope of everything the composer lists while you type: the **`/`** menu, **`@`** (files, rules, **`@agent:`** subagents), the mention highlight and the file a line range previews all carry **`cwd=<folder>`** next to the session header (**`chat/workspaceScope.ts`**). The known skill names that chip a **`/name`** in the composer and the transcript belong to the chat's folder and session: another pick or another session drops them at once and asks again, a late answer is discarded, and the first send of a new chat keeps them because its folder does not change.
 - Menus follow the **`Mode`**/**`Model`** conventions: anchored to the pick, **`mode-menu--portal`** (**`opens-down`** on the start screen, **`opens-up`** when docked) on desktop, full-width bottom sheet (**`mode-menu--sheet`**) on narrow shells.
 
@@ -179,8 +179,8 @@ See the paired UI rule ([Cursor](../../.cursor/rules/ui-spa.mdc), [Claude Code](
 ### Context popover usage section and usage banner
 
 The account quota behind the selected model's provider (today: `neuraldeep`,
-`codex` and `devin`; the hub's `GET /v1/limits`, the Codex backend's usage
-endpoint and the Devin seat-management status RPC, read by the server, see
+`codex`, `devin` and `opencode` on Go; the hub's `GET /v1/limits`, the Codex backend's usage
+endpoint, the Devin seat-management status RPC and OpenCode Go usage, read by the server, see
 `docs/plans/neuraldeep-usage.md`).
 The composer carries no extra control for it: account usage lives under the
 context window in the context popover, and a banner speaks up only when
@@ -196,13 +196,15 @@ something needs the user.
   and, when there is one, a **note** on the right (**`.context-usage-note`**):
   `Usage limit reached · resets 20:59` or the cause of a block no clock lifts
   (**error** tone), `Auto-resuming at 20:59` while the agent waits for the
-  reset and the key-rejected hint (**warn** tone), the unlimited-option note
+  reset and the key-rejected hint (**warn** tone; an `acp` row signs in
+  inside its own agent, so its hint names `/login google-ai-ultra` in Pi
+  rather than Settings or `coddy providers login`), the unlimited-option note
   for a model that bypasses the windows, the stale note when the latest read
   failed, `Quota data unavailable` for a source that reported a plan or a
   failed read but no meter (warn when the read failed). Below it one **meter
   per metered window** the source reports (NeuralDeep's session, week and
   day - the day only when it is above zero; Codex's duration-labelled
-  windows and feature-scoped entries; Devin's day/week quota or `ACU`), each a label in the reader's language
+  windows and feature-scoped entries; Devin's day/week quota or `ACU`, OpenCode Go's `5h`, `week` and `month`), each a label in the reader's language
   (`week` / `неделя`; a duration the hub chose, `3h`, stands as is), the
   reset time in the reader's clock and the percent **used** on the right,
   and a 6 px track (**`.context-usage-track`** / **`.context-usage-fill`**,

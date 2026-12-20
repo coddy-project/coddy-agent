@@ -9,6 +9,8 @@ import (
 )
 
 type CommandMessage struct {
+	Page      int    `json:"page,omitempty"`
+	PageSize  int    `json:"page_size,omitempty"`
 	Key       string `json:"key"`
 	Name      string `json:"name"`
 	Arguments string `json:"arguments,omitempty"`
@@ -25,7 +27,28 @@ type CommandOption struct {
 	Label string `json:"label"`
 }
 
+type HistoryLine struct {
+	Role string `json:"role"`
+	At   string `json:"at,omitempty"`
+	Text string `json:"text"`
+}
+
+// HistoryPage holds either the latest lines or one zero-based transcript page.
+type HistoryPage struct {
+	Title   string        `json:"title,omitempty"`
+	Total   int           `json:"total"`
+	Lines   []HistoryLine `json:"lines,omitempty"`
+	Page    int           `json:"page"`
+	Pages   int           `json:"pages,omitempty"`
+	Text    string        `json:"text,omitempty"`
+	HasMore bool          `json:"has_more,omitempty"`
+}
+
 type CommandResult struct {
+	Page      int             `json:"page,omitempty"`
+	Pages     int             `json:"pages,omitempty"`
+	Total     int             `json:"total,omitempty"`
+	History   *HistoryPage    `json:"history,omitempty"`
 	OK        bool            `json:"ok"`
 	Kind      string          `json:"kind,omitempty"`
 	Name      string          `json:"name,omitempty"`
@@ -74,7 +97,7 @@ func (r *Runner) Command(ctx context.Context, request CommandRequest) (CommandRe
 		}
 	}
 	if err != nil {
-		text := "The command could not be completed."
+		text := r.setting("command_error_text", "The command could not be completed.")
 		var callError *extensions.HostCallError
 		if errors.As(err, &callError) {
 			text = callError.Message

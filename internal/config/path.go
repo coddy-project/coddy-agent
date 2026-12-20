@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -580,9 +581,8 @@ func redactConfigNode(node *yaml.Node, path []string) bool {
 }
 
 func appendPath(path []string, key string) []string {
-	out := make([]string, len(path), len(path)+1)
-	copy(out, path)
-	return append(out, key)
+	// Give each sibling its own path even when the parent has spare capacity.
+	return append(slices.Clip(path), key)
 }
 
 func configSecretPath(path []string) bool {

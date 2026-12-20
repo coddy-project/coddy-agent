@@ -981,9 +981,8 @@ type SessionInfoUpdate struct {
 // ProviderUsageUpdate reports the provider-side account quota behind the
 // session's model: how much of each metered window is spent, when it resets,
 // the wallet balance for wallet keys, and whether a request would be refused
-// right now. The provider types that fill it today are neuraldeep (GET
-// /v1/limits on the hub), codex (the Codex backend's usage endpoint) and
-// devin (the seat-management status RPC); consumers branch on ProviderType.
+// right now. Consumers branch on ProviderType for provider-specific fields.
+// A pi-acp row fills one month window from the Google AI Ultra allowance.
 // The update never carries a credential, a hub URL, or a dollar amount.
 //
 // Relative durations (ResetInSec, RetryInSec, Rate.ResetInSec) are corrected
@@ -1004,7 +1003,7 @@ type ProviderUsageUpdate struct {
 	// key on the hub (never its value).
 	Plan    string `json:"plan,omitempty"`
 	KeyName string `json:"keyName,omitempty"`
-	// Windows are the metered volumes: session, week, day.
+	// Windows are the quota periods reported by the provider.
 	Windows []UsageWindow `json:"windows,omitempty"`
 	// Rate is the live requests-per-minute window of the current minute.
 	Rate *UsageRate `json:"rate,omitempty"`
@@ -1065,8 +1064,8 @@ type ProviderUsageUpdate struct {
 // UsageWindow is one metered volume window of a ProviderUsageUpdate. The
 // counters are optional: a percent-only window (day) omits them.
 type UsageWindow struct {
-	// ID is "session", "week", or "day"; Label is the display label the
-	// provider uses for it ("3h", "week", "day").
+	// ID identifies the window, e.g. "session", "week", "month" or "day".
+	// Label gives its display name or duration.
 	ID          string  `json:"id"`
 	Label       string  `json:"label"`
 	Used        *int    `json:"used,omitempty"`

@@ -1052,15 +1052,15 @@ func (a *Agent) spawnSubagentInMode(ctx context.Context, req tooling.SpawnReques
 	case req.Model != "":
 		// The model chose the child's model itself: an id the configuration
 		// does not know is its mistake to correct, not a silent fallback.
-		if cfg.FindModelEntry(req.Model) == nil {
+		if cfg.FindChatModel(req.Model) == nil {
 			return "", fmt.Errorf("spawn_agent: unknown model %q (configured: %s)", req.Model, strings.Join(configuredModels(cfg), ", "))
 		}
 		model = req.Model
-	case resumed != nil && resumed.model != "" && cfg.FindModelEntry(resumed.model) != nil:
+	case resumed != nil && resumed.model != "" && cfg.FindChatModel(resumed.model) != nil:
 		// A resumed child goes on with the model that wrote its transcript.
 		model = resumed.model
 	case def.Model != "":
-		if cfg.FindModelEntry(def.Model) != nil {
+		if cfg.FindChatModel(def.Model) != nil {
 			model = def.Model
 		} else {
 			unknownModel = def.Model
@@ -1071,7 +1071,7 @@ func (a *Agent) spawnSubagentInMode(ctx context.Context, req tooling.SpawnReques
 	// its model's default. The call's must be one the model offers; the
 	// definition's is dropped with a warning when it is not.
 	reasoning := ""
-	choices := cfg.ReasoningChoicesFor(cfg.FindModelEntry(model))
+	choices := cfg.ReasoningChoicesFor(cfg.FindChatModel(model))
 	switch {
 	case req.Reasoning != "":
 		if req.Reasoning != config.ReasoningDefault {
@@ -1236,7 +1236,7 @@ func (a *Agent) spawnSubagentInMode(ctx context.Context, req tooling.SpawnReques
 		}
 		modelNote += worktreeNote
 	}
-	if resumed != nil && req.Model == "" && resumed.model != "" && cfg.FindModelEntry(resumed.model) == nil {
+	if resumed != nil && req.Model == "" && resumed.model != "" && cfg.FindChatModel(resumed.model) == nil {
 		// The model that wrote the transcript was removed from the
 		// configuration since: the run goes on with another, and says so.
 		note := fmt.Sprintf("model %q the child ran on is not configured any more; the resumed run uses %q", resumed.model, model)
@@ -1954,8 +1954,8 @@ func humanSecondsAgent(seconds int) string {
 // configuredModels lists the models[].model ids of the configuration.
 func configuredModels(cfg *config.Config) []string {
 	out := make([]string, 0, len(cfg.Models))
-	for i := range cfg.Models {
-		out = append(out, cfg.Models[i].Model)
+	for _, model := range cfg.ChatModels() {
+		out = append(out, model.Model)
 	}
 	return out
 }

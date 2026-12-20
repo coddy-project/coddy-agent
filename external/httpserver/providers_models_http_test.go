@@ -678,3 +678,23 @@ func TestProviderModelsKimiProxyAndPlatformCredentials(t *testing.T) {
 		})
 	}
 }
+
+func TestProviderModelCatalogDoesNotOverrideProviderModalities(t *testing.T) {
+	no := false
+	rows := withCatalogLimits([]llm.ModelEntry{{ID: "gpt-4o", Multimodal: &no, ImageOutput: &no}})
+	raw, err := json.Marshal(rows[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var row map[string]any
+	if err := json.Unmarshal(raw, &row); err != nil {
+		t.Fatal(err)
+	}
+	if row["multimodal"] != false || row["image_output"] != false {
+		t.Fatalf("provider values lost: %s", raw)
+	}
+	catalog, ok := row["catalog"].(map[string]any)
+	if !ok || catalog["multimodal"] != true {
+		t.Fatalf("catalog was overridden: %s", raw)
+	}
+}

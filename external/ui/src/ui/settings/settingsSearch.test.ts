@@ -971,6 +971,63 @@ test("the Metrics tab and each of its four fields are found by name, by config k
   setLocale("en");
 });
 
+const DASHBOARD_FIELDS = [
+  "enable",
+  "show_provider_limits",
+  "idle_window_hours",
+  "refresh_interval_seconds",
+] as const;
+
+test("all Dashboard controls are indexed under one fieldset in both languages", () => {
+  for (const locale of ["en", "ru"] as const) {
+    setLocale(locale);
+    const index = indexOf(AGENT_SCHEMA);
+    const tab = inTab(index, "dashboard");
+    const sections = index.filter((entry) => entry.kind === "section");
+    const sessionsAt = sections.findIndex(
+      (entry) => entry.section === "sessions_manager",
+    );
+    expect(sections[sessionsAt + 1]?.section).toBe("dashboard");
+    const tabLabel = translate("dashboard.settings.label");
+    const legend = translate("settings.group.dashboard.main");
+    const names = DASHBOARD_FIELDS.map((key) =>
+      translate(`settings.schema.dashboard.${key}.label`),
+    );
+    expect(
+      tab.map((e) => e.kind),
+      locale,
+    ).toEqual(["section", "group", ...DASHBOARD_FIELDS.map(() => "field")]);
+    expect(
+      tab.map((e) => e.names[0]),
+      locale,
+    ).toEqual([tabLabel, legend, ...names]);
+    expect(tab.slice(2).map((e) => e.keyPath)).toEqual(
+      DASHBOARD_FIELDS.map((key) => `dashboard.${key}`),
+    );
+    expect(tab.slice(2).map((e) => e.anchor)).toEqual(
+      DASHBOARD_FIELDS.map((key) => fieldAnchor("dashboard", key)),
+    );
+    expect(tab[1]!.anchor).toBe(groupAnchor("dashboard", "dashboard"));
+    expect(
+      tab
+        .slice(2)
+        .every((e) => e.where.join(" / ") === `${tabLabel} / ${legend}`),
+    ).toBe(true);
+    if (locale === "ru") {
+      expect(legend).toBe("Настройки дашборда");
+      expect(names[0]).toBe("Показывать дашборд");
+      expect(names[1]).toBe("Показывать лимиты провайдеров");
+      expect(names[2]).toBe("Завершённые сессии (часы)");
+    }
+    for (const key of DASHBOARD_FIELDS) {
+      expect(
+        searchSettings(index, `dashboard.${key}`).hits[0]?.entry.keyPath,
+      ).toBe(`dashboard.${key}`);
+    }
+  }
+  setLocale("en");
+});
+
 // ---- the System tab: a display page, found by its name and by its four blocks
 
 const SYSTEM_BLOCKS = [
@@ -1012,9 +1069,9 @@ test("the System tab and its four blocks are found by name and by blurb, in Engl
       SYSTEM_BLOCKS.map(([id]) => landmarkAnchor("status", id)),
     );
     expect(tab.slice(1).every((e) => e.where.join() === tabLabel)).toBe(true);
-    // the tab is where the rail puts it: right after Sessions
+    // System stays in the head group, after Dashboard.
     const order = deriveSettingsSections(AGENT_SCHEMA).map((s) => s.id);
-    expect(order.indexOf("status")).toBe(order.indexOf("sessions_manager") + 1);
+    expect(order.indexOf("status")).toBe(order.indexOf("dashboard") + 1);
 
     const [tabEntry, ...blocks] = tab;
     expect(idsFound(index, tabLabel), locale).toContain(tabEntry!.id);

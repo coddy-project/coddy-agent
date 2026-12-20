@@ -218,6 +218,7 @@ export const messagesEn: Record<string, string> = {
     "This provider does not expose account limits to Coddy.",
   "stats.limitsUnauthorized": "Sign in to this provider to read its limits.",
   "stats.unlimited": "No volume quota",
+  "stats.limitExhausted": "Limit reached",
   "stats.limitPercent": "{percent}% used",
   "stats.limitUsed": "Used",
   "stats.limitTotal": "Limit",
@@ -350,6 +351,65 @@ export const messagesEn: Record<string, string> = {
   "stats.clear.title": "Reset all statistics?",
   "stats.clear.message":
     "Every recorded counter is removed and counting starts from nothing. Chats stay as they are. This cannot be undone.",
+  "dashboard.title": "Dashboard",
+  "dashboard.close": "Close",
+  "dashboard.loading": "Loading sessions",
+  "dashboard.error.title": "The dashboard could not be loaded",
+  "dashboard.error.note": "Showing the last answer.",
+  "dashboard.deleteError": "Could not delete the chat: {error}",
+  "dashboard.archiveError":
+    "The chat stayed on the board: the server refused to archive it.",
+  "dashboard.archiveErrorSome":
+    "Some chats stayed on the board: the server refused to archive them.",
+  "dashboard.retry": "Retry",
+  "dashboard.disabled.title": "The dashboard is off",
+  "dashboard.disabled.text":
+    "It is switched off in the configuration. Turn it on in Settings to see the sessions here.",
+  "dashboard.disabled.action": "Open Settings",
+  "dashboard.column.working": "Working",
+  "dashboard.column.background": "Background",
+  "dashboard.column.waiting": "Waiting for you",
+  "dashboard.column.error": "Failed",
+  "dashboard.column.idle": "Finished",
+  "dashboard.column.empty": "Nothing here",
+  "dashboard.column.aria": "{column}: {count}",
+  "dashboard.column.idleWindow": "Last {hours} h",
+  "dashboard.card.open": "Open session {title}",
+  "dashboard.card.openUnread": "Open session {title}, unread",
+  "dashboard.card.menu": "Actions for {title}",
+  "dashboard.card.stop": "Stop",
+  "dashboard.card.pinned": "Pinned",
+  "dashboard.card.permission": "Permission pending",
+  "dashboard.card.question": "Question pending",
+  "dashboard.card.todos": "Todos {done}/{total}",
+  "dashboard.card.work": "Time worked: {time}",
+  "dashboard.card.changed": "Last change: {time}",
+  "dashboard.card.noTitle": "Untitled session",
+  "dashboard.help.open": "How the dashboard works",
+  "dashboard.providers.title": "Provider limits",
+  "dashboard.providers.refresh": "Refresh provider limits",
+  "dashboard.providers.loading": "Reading limits",
+  "dashboard.providers.error": "The limits could not be read",
+  "dashboard.providers.window": "{provider}, {window}",
+  "dashboard.providers.blocked": "Blocked",
+  "dashboard.providers.rate": "per minute",
+  "dashboard.providers.none": "No provider reports limits.",
+  "dashboard.selection.aria": "Actions for the selected chats",
+  "dashboard.selection.count.one": "{count} chat selected",
+  "dashboard.selection.count.other": "{count} chats selected",
+  "dashboard.selection.archive.title": "Archive the selected chats?",
+  "dashboard.selection.archive.message.one":
+    "{count} chat leaves the board and stays in History.",
+  "dashboard.selection.archive.message.other":
+    "{count} chats leave the board and stay in History.",
+  "dashboard.selection.delete.title": "Delete the selected chats?",
+  "dashboard.selection.delete.message.one":
+    "{count} chat and its messages are removed from this machine. This cannot be undone.",
+  "dashboard.selection.delete.message.other":
+    "{count} chats and their messages are removed from this machine. This cannot be undone.",
+  "dashboard.selection.cancel": "Cancel",
+  "dashboard.settings.label": "Dashboard",
+  "dashboard.settings.description": "Session board and limits",
   "appearance.themeLabel": "Theme",
   "appearance.themeGroupAria": "Theme",
   "appearance.simpleLabel": "Simplified mode",
@@ -473,6 +533,9 @@ export const messagesEn: Record<string, string> = {
   "confirm.session.deleteChat.title": "Delete chat?",
   "confirm.session.deleteChat.message":
     "This conversation will be permanently deleted.",
+  "confirm.session.archiveChat.title": "Archive chat?",
+  "confirm.session.archiveChat.message":
+    "This conversation will be put in the archive and leave the board.",
   "confirm.scheduler.deleteJob.title": 'Delete scheduler job "{id}"?',
   "confirm.scheduler.deleteJob.message":
     "This scheduled job will be permanently deleted.",
@@ -502,6 +565,8 @@ export const messagesEn: Record<string, string> = {
   "settings.error.schemaLoadFailed": "schema",
   "settings.error.configLoadFailed": "config",
   "settings.error.validationFailed": "validation failed",
+  "settings.error.incompleteModel":
+    "In Logical models, select a provider and enter a model id for row #{n}.",
   "settings.error.saveFailed": "save failed ({status})",
   "settings.error.requestFailed": "request failed",
   "settings.error.failedToLoad": "Failed to load: {error}",
@@ -732,11 +797,33 @@ export const messagesEn: Record<string, string> = {
   "settings.group.memory.runs": "Runs",
   "settings.group.memory.limits": "Limits",
   "settings.group.memory.instructions": "Instructions",
+  "settings.decisions.group": "Decisions API",
+  "settings.decisions.capability": "Supports decisions",
+  "settings.decisions.capabilityDesc":
+    "Use this model to check shell commands.",
+  "settings.decisions.select": "Choose a model",
+  "settings.decisions.empty": "Add a decision model in Logical models",
+  "settings.modelIcons.text": "Text output",
+  "settings.modelIcons.imageInput": "Reads images",
+  "settings.modelIcons.imageOutput": "Generates images",
+  "settings.modelIcons.imageBoth": "Reads and generates images",
+  "settings.modelIcons.decisions": "Supports decisions",
+  "settings.modelIcons.decisionsOnly": "Decisions only",
+  "settings.decisions.protocol": "Decisions protocol",
+  "settings.decisions.protocol.auto": "Automatic",
+  "settings.decisions.protocol.systemone": "System One",
+  "settings.decisions.protocol.decisions": "OpenAI Decisions",
+  "settings.decisions.only": "Decisions only",
+  "settings.decisions.unconfirmedModel":
+    "This model is configured for command safety. Its decisions support has not been detected.",
+  "settings.decisions.invalidModel":
+    "This model is missing or does not support decisions. Select another model to repair the reference.",
   "settings.group.decisions.verdict": "Model and threshold",
   "settings.group.decisions.verdictDesc":
-    "The decisions model is asked about every shell command, local or over SSH, that you did not allow explicitly, and the command counts as unsafe once the probability of the unsafe option reaches the threshold. A command longer than the model reads counts as unsafe too: frida-decisions reads 512 tokens, clef-flash 8192. The check needs a NeuralDeep credential on the neuraldeep provider row.",
+    "Coddy asks for approval if the unsafe score reaches the threshold or the model cannot judge the entire command.",
   "settings.group.scheduler.jobs": "Jobs",
   "settings.group.logger.main": "Logger settings",
+  "settings.group.dashboard.main": "Dashboard settings",
   "settings.group.sessions.storage": "Storage",
   "settings.group.sessions.storageDesc":
     "Where session bundles are stored on the machine running coddy.",
@@ -877,7 +964,7 @@ export const messagesEn: Record<string, string> = {
     "Optional bound on each LLM HTTP request to this provider, including the streamed body read. 0 (the default) sets no client timeout.",
   "settings.schema.providers.usage_limits_panel.label": "Usage limits panel",
   "settings.schema.providers.usage_limits_panel.desc":
-    "Show the account usage of this NeuralDeep, Codex, Devin or OpenAI-compatible provider here, in the console footer and in /usage, reading its usage endpoint (GET {api_base}/limits for OpenAI-compatible rows). Off hides the panel and stops those reads for this row.",
+    "Show account limits in Statistics, the context popover, the console footer and /usage. Applies to NeuralDeep, Codex, Devin, OpenCode Go and OpenAI-compatible providers (GET {api_base}/limits). Turn off to stop checking this provider.",
 
   "settings.schema.providers.acp.label": "ACP agent",
   "settings.schema.providers.acp.desc":
@@ -1225,7 +1312,7 @@ export const messagesEn: Record<string, string> = {
     "Ask the NeuralDeep decisions API whether a shell command, local or over SSH, is safe before the permission gate decides. A safe command runs without a prompt; an unsafe one is asked about in every mode, bypass included, and rejected where nobody can answer, the rejection landing in the chat as the command's result. The command allowlist, a session grant of exactly that command, a hook's allow and commands you approved in a prompt are not checked.",
   "settings.schema.decisions.model.label": "Decisions model",
   "settings.schema.decisions.model.desc":
-    "frida-decisions: encoder pass, up to 512 tokens of command text, ~20 ms per request, 1 quota unit. clef-flash: up to 8192 tokens, ~150 ms, 4 quota units.",
+    "Select a logical model with decisions support, or use one of the built-in NeuralDeep choices.",
   "settings.schema.decisions.threshold.label": "Unsafe threshold",
   "settings.schema.decisions.threshold.desc":
     "The probability of the unsafe option at or above which a command counts as unsafe. 0 uses the default (0.5); lower is stricter, higher lets borderline commands through.",
@@ -1379,6 +1466,24 @@ export const messagesEn: Record<string, string> = {
   "settings.schema.sessions.dir.desc":
     "Override sessions root; empty resolves under CODDY_HOME.",
   "settings.schema.sessions.dir.ph": "${CODDY_HOME}/sessions",
+  "settings.schema.dashboard.label": "Dashboard",
+  "settings.schema.dashboard.desc":
+    "The session dashboard of the web UI: sessions grouped by what they are doing now.",
+  "settings.schema.dashboard.enable.label": "Show the dashboard",
+  "settings.schema.dashboard.enable.desc":
+    "Show the session board in the web navigation. When off, a direct link to the board opens a notice with a link back to Settings.",
+  "settings.schema.dashboard.idle_window_hours.label":
+    "Finished sessions (hours)",
+  "settings.schema.dashboard.idle_window_hours.desc":
+    "How long a session stays in Finished. Enter 0 to use the default of 24 hours.",
+  "settings.schema.dashboard.show_provider_limits.label":
+    "Show provider limits",
+  "settings.schema.dashboard.show_provider_limits.desc":
+    "Show provider limits on the session board. When off, the board does not request provider usage.",
+  "settings.schema.dashboard.refresh_interval_seconds.label":
+    "Refresh interval (seconds)",
+  "settings.schema.dashboard.refresh_interval_seconds.desc":
+    "How often the visible board refreshes the session list. Enter 5 to 3600 seconds, or 0 to use the default of 10 seconds.",
   "settings.schema.gateways.label": "Messenger gateways",
   "settings.schema.gateways.telegram.label": "Telegram",
   "settings.schema.gateways.telegram.desc": "Telegram bot adapter settings.",
@@ -1549,6 +1654,8 @@ export const messagesEn: Record<string, string> = {
   "onboarding.proxy": "Proxy URL",
   "onboarding.proxyHint":
     "Model discovery, sign-in and chat requests use this route.",
+  "onboarding.noChatModels":
+    "No chat models are available. Choose a different provider.",
   "onboarding.validationFailed": "The configuration is invalid.",
   "onboarding.saveFailed": "Could not save the configuration ({status}).",
   "onboarding.saveFailedGeneric": "Could not save the configuration.",
@@ -1975,11 +2082,14 @@ export const messagesEn: Record<string, string> = {
   "nav.statistics": "Statistics",
   "nav.settings": "Settings",
   "nav.more": "More",
+  "nav.dashboard": "Dashboard",
 
   "sessions.history": "History",
   "sessions.closeHistory": "Close history",
-  "sessions.searchPlaceholder": "Search by title or first message",
-  "sessions.searchAriaLabel": "Search history by title or first user message",
+  "sessions.searchPlaceholder": "Titles, tags, folders, messages",
+  "sessions.searchAriaLabel":
+    "Search chat history by keywords in titles, tags, workspace paths, or any user or assistant message",
+  "sessions.focusSearch": "Focus history search",
   "sessions.clearSearch": "Clear search",
   "sessions.empty": "No history yet",
   "sessions.permissionRequired": "Permission required",
@@ -2082,7 +2192,6 @@ export const messagesEn: Record<string, string> = {
   "sessions.group.month": "Previous 30 days",
   "sessions.group.older": "Older",
   "sessions.group.undated": "No date",
-  "sessions.group.noWorkspace": "No workspace",
   "sessions.group.untagged": "No tags",
   "sessions.group.collapse": "Collapse {group}",
   "sessions.group.expand": "Expand {group}",
@@ -2310,6 +2419,8 @@ export const messagesEn: Record<string, string> = {
   "usage.resuming": "Auto-resuming when the limit resets",
   "usage.keyRejected":
     "The {provider} key was rejected: sign in again (Settings, or coddy providers login {provider})",
+  "usage.acpKeyRejected":
+    "The {provider} login is not ready: run /login google-ai-ultra inside the Pi agent",
   "usage.unlimitedModel": "This model bypasses the session and week windows",
   "usage.rateLimited": "Rate limited, retry in {retry}",
   "usage.keyBlocked": "The key is blocked on the hub",
@@ -2324,6 +2435,7 @@ export const messagesEn: Record<string, string> = {
   "usage.bannerLimitReached": "Usage limit reached",
   "usage.bannerLimitReachedResets": "Usage limit reached · Resets {time}",
   "usage.bannerDismiss": "Dismiss",
+  "usage.window.month": "month",
   "usage.window.week": "week",
   "usage.window.day": "day",
   "usage.bannerRateLimited": "Rate limited · retry in {retry}",
@@ -3118,6 +3230,7 @@ export const messagesEn: Record<string, string> = {
     "Open branch switches in a dedicated worktree",
   "workspace.folderPicker": "Choose folder",
   "workspace.branchPicker": "Choose branch",
+  "workspace.noFolderChosen": "Choose a folder first",
   "workspace.recent": "Recent",
   "workspace.filterRecent": "Filter recent folders",
   "workspace.filterBranches": "Filter branches",
@@ -3186,6 +3299,7 @@ export const messagesEn: Record<string, string> = {
   "tasks.header.aria": "Background tasks: {running} running, {total} in total",
   "tasks.header.ariaEmpty": "Background tasks: none yet",
 
+  "docs.panelHelp": "Open help for this panel",
   "docs.close": "Close the documentation (F1)",
   "docs.anchor.label": "Link to the section {heading}",
   "docs.site.label": "coddy.dev",
@@ -3261,7 +3375,9 @@ export const messagesEn: Record<string, string> = {
   "swarm.state.dialsOut": "dials out",
   "swarm.state.offline": "offline",
   "swarm.state.noRoute": "no route",
-  "swarm.search.placeholder": "Search by task, folder, node or address",
+  "swarm.search.placeholder": "Search chats, messages, nodes",
+  "swarm.search.ariaLabel":
+    "Search titles, tags, workspace paths, any user or assistant message, node names, or node addresses",
   "swarm.results.label": "Search results",
   "swarm.results.nodes": "Nodes",
   "swarm.results.sessions": "Sessions",
@@ -3372,6 +3488,8 @@ export const messagesEn: Record<string, string> = {
   "markdown.math.label": "Formula",
   "markdown.math.copySource": "Copy the formula source",
   "markdown.math.inlineTitle": "{source} (click to copy)",
+  "markdown.table.expand": "Expand table",
+  "markdown.table.collapse": "Collapse table",
   "goal.title": "Goal",
   "goal.close": "Close the goal",
   "goal.chipLabel": "Goal: {status}",

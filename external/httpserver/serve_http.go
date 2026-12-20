@@ -95,6 +95,16 @@ func Serve(ctx context.Context, opts Options) error {
 	if err != nil {
 		return err
 	}
+	warmCtx, stopWarm := context.WithCancel(ctx)
+	warmDone := make(chan struct{})
+	go func() {
+		defer close(warmDone)
+		opts.Mgr.FileStore().WarmSearchSidecars(warmCtx, s.log)
+	}()
+	defer func() {
+		stopWarm()
+		<-warmDone
+	}()
 	errs := make(chan error, 1)
 	go func() {
 		s.log.Info("listening", "addr", opts.ListenAddr, "auth", authOn)

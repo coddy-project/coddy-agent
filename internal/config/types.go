@@ -25,6 +25,7 @@ type Config struct {
 	Hooks      Hooks            `yaml:"hooks"`
 	Logger     Logger           `yaml:"logger"`
 	Sessions   Sessions         `yaml:"sessions"`
+	Dashboard  Dashboard        `yaml:"dashboard"`
 	Compaction Compaction       `yaml:"compaction"`
 	Memory     MemoryConfig     `yaml:"memory"`
 	Decisions  DecisionsConfig  `yaml:"decisions"`

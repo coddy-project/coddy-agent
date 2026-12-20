@@ -123,10 +123,8 @@
     min-width: 0;
     width: auto;
   }
-  /* The top bar reads History, Scheduler, the environment, the swarm, then
-     More (DESIGN.md, Layout - the top bar). The environment stands before the
-     swarm here although the rail keeps it at its foot, so the row is ordered
-     rather than mirrored in markup. */
+  /* The environment precedes the swarm in the top bar, although the rail
+     keeps it at its foot. */
   .rail-middle > .rail-env-host {
     order: 3;
   }

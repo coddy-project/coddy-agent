@@ -1,8 +1,22 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  decisionsCapability,
+  isDecisionOnly,
+  observeDecisionsListing,
+  supportsDecisions,
+  type DecisionsCapability,
+} from "./decisionsModels";
 
 /** One model entry as the provider lists it. */
 export interface FetchedModel {
   id: string;
+  decisions?: DecisionsCapability;
+  multimodal?: boolean;
+  image_output?: boolean;
+  text_output?: boolean;
+  max_tokens?: number;
+  reasoning_levels?: string[];
+  reasoning_default?: string;
   kimi_protocol?: string;
   kimi_source?: {
     name: string;
@@ -22,9 +36,34 @@ export interface FetchedModel {
   catalog?: {
     context_window?: number;
     max_tokens?: number;
-    multimodal?: true;
+    multimodal?: boolean;
     image_output?: boolean;
   };
+}
+
+/** Values from the listing that can be saved on a new models[] row. */
+export function modelConfigFromListing(model?: FetchedModel): {
+  multimodal?: boolean;
+  image_generation?: boolean;
+  decisions?: DecisionsCapability;
+} {
+  const multimodal =
+    model?.multimodal ?? model?.kimi_image_input ?? model?.catalog?.multimodal;
+  const imageGeneration = model?.image_output ?? model?.catalog?.image_output;
+  return {
+    ...(multimodal === undefined ? {} : { multimodal }),
+    ...(imageGeneration === undefined
+      ? {}
+      : { image_generation: imageGeneration }),
+    ...(model?.decisions
+      ? { decisions: { ...model.decisions, detected: true } }
+      : {}),
+  };
+}
+
+/** A plain chat listing often has no modality metadata at all. */
+export function providerModelSupportsText(model: FetchedModel): boolean {
+  return !isDecisionOnly(model.decisions) && model.text_output !== false;
 }
 
 /** A providers[] row as the settings form holds it. */
@@ -84,6 +123,21 @@ export function providerModelsRequest(
   return out;
 }
 
+/** Keep an old list visible while editing the connection, but never import
+ * defaults from a different OpenCode gateway or account. */
+export function listingMatchesProvider(
+  model: FetchedModel,
+  row: ProviderRow,
+  listed?: ProviderRow,
+): boolean {
+  const type = str(row.type).trim();
+  if (type === "opencode" || str(listed?.type).trim() === "opencode")
+    return REQUEST_FIELDS.every((key) => str(row[key]) === str(listed?.[key]));
+  if (type === "kimi" || model.kimi_source)
+    return kimiSourceMatches(model, row);
+  return true;
+}
+
 /** Whether Kimi listing data belongs to this exact provider identity. */
 export function kimiSourceMatches(
   model: FetchedModel,
@@ -122,6 +176,13 @@ type ModelsResponse = {
   error?: string;
   models?: {
     id?: string;
+    decisions?: unknown;
+    multimodal?: boolean;
+    image_output?: boolean;
+    text_output?: boolean;
+    max_tokens?: number;
+    reasoning_levels?: string[];
+    reasoning_default?: string;
     kimi_protocol?: string;
     kimi_image_input?: boolean;
     kimi_thinking_type?: string;
@@ -147,6 +208,7 @@ function tokens(v: unknown): number | undefined {
 
 function normalize(
   rows: ModelsResponse["models"],
+  providerType: string,
   source?: FetchedModel["kimi_source"],
 ): FetchedModel[] {
   const seen = new Set<string>();
@@ -157,6 +219,27 @@ function normalize(
     }
     seen.add(m.id);
     const item: FetchedModel = { id: m.id };
+    const decisions = decisionsCapability(m.decisions);
+    if (decisions) item.decisions = decisions;
+    for (const key of ["multimodal", "image_output", "text_output"] as const) {
+      const value = m[key];
+      if (typeof value === "boolean") item[key] = value;
+    }
+    if (providerType === "opencode") {
+      const budget = tokens(m.max_tokens);
+      if (budget) item.max_tokens = budget;
+      if (
+        Array.isArray(m.reasoning_levels) &&
+        m.reasoning_levels.every((level) => typeof level === "string")
+      ) {
+        item.reasoning_levels = m.reasoning_levels;
+        if (
+          m.reasoning_default &&
+          m.reasoning_levels.includes(m.reasoning_default)
+        )
+          item.reasoning_default = m.reasoning_default;
+      }
+    }
     if (source) {
       item.kimi_source = source;
       if (m.kimi_protocol) item.kimi_protocol = m.kimi_protocol;
@@ -181,7 +264,7 @@ function normalize(
     const catalogWindow = tokens(m.catalog?.context_window);
     if (
       catalogWindow ||
-      m.catalog?.multimodal === true ||
+      typeof m.catalog?.multimodal === "boolean" ||
       typeof m.catalog?.image_output === "boolean"
     ) {
       item.catalog = {};
@@ -193,8 +276,8 @@ function normalize(
       if (typeof m.catalog?.image_output === "boolean") {
         item.catalog.image_output = m.catalog.image_output;
       }
-      if (m.catalog?.multimodal === true) {
-        item.catalog.multimodal = true;
+      if (typeof m.catalog?.multimodal === "boolean") {
+        item.catalog.multimodal = m.catalog.multimodal;
       }
     }
     list.push(item);
@@ -217,6 +300,7 @@ function normalize(
  */
 export function useProviderModels() {
   const [loading, setLoading] = useState(false);
+  const [listedProvider, setListedProvider] = useState<ProviderRow>();
   const [models, setModels] = useState<FetchedModel[]>([]);
   const [error, setError] = useState("");
   const [fetched, setFetched] = useState(false);
@@ -234,6 +318,7 @@ export function useProviderModels() {
   const reset = useCallback(() => {
     ticket.current++;
     setLoading(false);
+    setListedProvider(undefined);
     setModels([]);
     setError("");
     setFetched(false);
@@ -279,7 +364,7 @@ export function useProviderModels() {
         if (!res.ok || !data.ok) {
           failure = data.error ?? `HTTP ${res.status}`;
         } else {
-          list = normalize(data.models, source);
+          list = normalize(data.models, str(row.type).trim(), source);
         }
       } catch (e) {
         failure = e instanceof Error ? e.message : String(e);
@@ -287,6 +372,9 @@ export function useProviderModels() {
       if (!live()) {
         return null;
       }
+      if (!failure && supportsDecisions(row))
+        observeDecisionsListing(row, list);
+      setListedProvider(failure ? undefined : row);
       setModels(list);
       setError(failure);
       setLoading(false);
@@ -296,7 +384,15 @@ export function useProviderModels() {
     [],
   );
 
-  return { loading, models, error, fetched, fetchModels, reset };
+  return {
+    loading,
+    models,
+    error,
+    fetched,
+    fetchModels,
+    reset,
+    listedProvider,
+  };
 }
 
 /**

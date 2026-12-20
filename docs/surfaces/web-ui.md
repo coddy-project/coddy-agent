@@ -162,12 +162,16 @@ In **Settings → LLM providers**, select **Kimi Code** and use **Sign in with K
 - Renaming a provider id rewrites its logical model ids and updates `agent.model`, `memory.model`, `compaction.model`, `supervisor.model` and both fallback chains. Renaming a logical model id updates the same references. Deleting a provider removes its logical models, clears selectors that referenced them and drops their ids from `memory.fallback_models` and `compaction.fallback_models`. Models and references of other providers stay unchanged.
 - **Models** lists what the provider advertises, fetched through **`POST /coddy/providers/models`** with the row exactly as the form holds it, so an unsaved row, a sign-in that exists only on disk and a provider the document does not have yet all list their models the way a saved row does (issue #335). The list is fetched when the form opens and again when the row becomes another provider, once its id or type has stopped changing; an edit to the endpoint, the key or the proxy waits for the refresh icon beside the **Models** title, which fetches at once with the row as it now stands. An automatic fetch never sends the credential command, so a command is not run half-typed: the refresh icon is the only fetch that runs it.
 - Each row is the model id, its context window right of it (**`131k`**, the exact count in its tooltip), and a toggle. The window is the one the provider reports; for a model it reports no window for, it is the one Coddy's models catalog (below) has for the id. A plus adds **`provider/id`** to **Logical models** in the same unsaved document and writes that window into the new model's **Context window**; when the catalog has the same window for the id, its number for **Max tokens** comes with it, and **Multimodal** switched on for a model that reads images. A check says the model is there, and clicking it takes the model out again. Nothing reaches `config.yaml` until **Save all**. An id Logical models lists under this provider that the provider no longer advertises shows in amber, checked, the reason in its tooltip. A line under the title appears only when there is nothing to list: while fetching, on an error, for an empty answer, or for a row without an id and a type. Past eight models a filter field narrows the list.
+- For [OpenCode](../features/opencode.md), the gateway's image support and starting output budget take priority over the embedded catalog. Coddy also fills in the advertised reasoning levels and default when you add a model.
 - The models catalog is a table of the models of OpenAI, Anthropic and OpenCode, with its available context window, starting max tokens, and known image input and output modalities. It is built from [models.dev](https://models.dev) and embedded into the binary, so nothing is downloaded for it while Coddy runs, and a model newer than the build has no numbers until a later release. The list reads the modality metadata independently of the window. It takes the context and max-token numbers together only when the provider reports no window or the same window as the catalog, because the max tokens was worked out for the catalog's own window. For a model whose prompt and answer share the window it is at most 5% of the window, the space left above the default 95% compaction threshold, since a provider refuses a request whose prompt and max tokens do not fit the window together. A model with an input budget of its own gets its whole output limit. A session never reads the catalog: a model added with its numbers keeps them as its own settings, and the **Context window** field of a logical model shows what the provider reports.
 - The open row is part of the address: **`#/settings/providers?id=demo`**, **`#/settings/models?id=demo%2Fqwen3.8-27b`**. Opening a row writes it, going back removes it, renaming the row rewrites it, and editing the address opens the row it names. The search adds `&field=<anchor>` for the setting it took you to ([Settings: search](#settings-search)). An address naming a row that does not exist shows the list and drops the name. While a row is open, the drawer's head reads **Provider settings** (or **Model settings**) behind a back arrow that returns to the list, on a desktop and on a phone alike.
+- **Settings → Logical models → Add** opens a new model form. Coddy adds a row when you first edit a field. If you leave without changing anything, the list stays as it was. If you leave the provider or model id blank in an edited row, Coddy shows the row number when you click **Save**.
 - **Settings → Logical models → row** is four blocks: **Model** (the provider, the model id, the context window, multimodal input), **Generation** (max tokens, temperature, streamed responses), **Reasoning** (the levels and the default) and **Tools** (the toolset a session on this model is offered its tools by). **Provider** is a combobox over the document's `providers[].name` rows (a name not listed yet can still be typed) and **Model id** a plain field; the two compose into `provider/id` on the first slash. Picking an id out of what the provider advertises happens in the provider's own form.
 - **Context window (tokens)** asks the provider too. Left at 0, the model measures against the window the provider's listing reports (else 128000), so the field shows that number as its placeholder, for example **`131072, reported by demo`**, and writes nothing. The refresh icon beside it asks again and writes the number into `max_context_tokens`, which pins it; a note under the field says when the provider reports no window for the id or the request failed.
 
 ![The logical-model form: a plain model id and the context window the provider reports](../assets/settings-model-form-context-window-dark-1280.png)
+
+![Logical models - #2](../assets/web-ui/logical-model-incomplete-dark-1280.png)
 
 *A logical model is a provider plus the id its API expects; the context window comes from the provider.*
 
@@ -178,7 +182,7 @@ In **Settings → LLM providers**, select **Kimi Code** and use **Sign in with K
 
 *A toolset: the allowlist of the tools a small local model needs, and a denylist applied after it.*
 
-- The **Usage limits panel** switch (`providers[].usage_limits_panel`) renders only for provider types with a usage source (`neuraldeep`, `codex`, `devin`, `openai`); for the others it would change nothing.
+- The **Usage limits panel** switch (`providers[].usage_limits_panel`) appears for `neuraldeep`, `codex`, `devin`, `openai` and `opencode` on the Go gateway.
 - The Settings drawer is 680px wide on a desktop: enough for three theme cards a row on **Appearance** and a readable measure for the forms.
 - Automated checks: **`ProviderModelList.test.tsx`** (the fetch with the row as the form holds it and without the command, the refetch for a new id or type only, add and remove, the stale row, the error line, the context badge, the filter, the containment rules), **`ModelField.test.tsx`**, **`ContextWindowField.test.tsx`** (the reported window as the placeholder, the explicit fetch writing it, a late answer for a changed id dropped), **`SettingsArraySection.test.tsx`** (the address in both directions, the back link), **`SettingsSection.test.tsx`**, **`SettingsSection.providers.test.tsx`** and **`applyProvidersChange.test.ts`** (the form blocks, provider and model cascades through every selector and fallback chain, the Toolsets tab, the reported window and the usage switch), **`features/provider_models_web_ui.feature`** (**`external/ui/bdd_provider_models_ui_test.go`**), **`features/toolsets_web_ui.feature`** (**`external/ui/bdd_toolsets_ui_test.go`**), and on the API side **`features/provider_models_fetch.feature`** with **`external/httpserver/providers_models_http_test.go`**. Live check at **390px**: the provider form scrolls vertically only (`.settings-scroll` has `scrollWidth` equal to `clientWidth`), long ids ellipsize.
 
@@ -260,7 +264,7 @@ Open **Settings → Logical models**, select a model, and find **Responses API**
 
 *Hovering the (i) beside a field's name shows what the field means, above it and over the page.*
 
-- A settings form shows the names of its fields and the controls, nothing else. What a field means is behind the **(i)** right after its name: hover it (or reach it with Tab) and the description appears above it; on a touch screen tap it. Moving away, Escape, a tap elsewhere or scrolling the form closes it. Fieldsets (the provider **Models** list, the Skills **Marketplaces**, **MCP discovery**, the Subagents **Definitions**, the object and list blocks of the generated forms) carry their description the same way, beside the legend.
+- A settings form shows the names of its fields and the controls, nothing else. What a field means is behind the **(i)** right after its name. If the name wraps, the icon follows the last word on the last line. Hover it (or reach it with Tab) and the description appears above it; on a touch screen tap it. Moving away, Escape, a tap elsewhere or scrolling the form closes it. Fieldsets (the provider **Models** list, the Skills **Marketplaces**, **MCP discovery**, the Subagents **Definitions**, the object and list blocks of the generated forms) carry their description the same way, beside the legend.
 - The tip is drawn over the whole page, not inside the settings panel, so it is never clipped by the panel and never adds a scrollbar to it. Text that reports a state (a fetch result, a sign-in code, a warning about a stored value) stays in the form under its control.
 - Automated checks: **`FieldHint.test.tsx`**. Live check: hover an (i) at **1280px** and tap one at **390px**; the tip is a child of `<body>`, sits 8px above the (i) and centred on it, and `.settings-scroll` keeps `scrollWidth` equal to `clientWidth`.
 
@@ -296,7 +300,7 @@ The change applies without restarting Coddy.
 - Every on/off option in the settings forms renders through the shared **`SwitchField`** (**`external/ui/src/ui/settings/SwitchField.tsx`**): the **`Switch`** control and a label cell on one two-column grid (**`.settings-switch-field`**). This covers the schema-driven booleans of **`SchemaForm`** (for example **Logical models → Multimodal** and **Stream responses**, **Tools and permissions → Background tasks → Enabled**, the **Gateways → Telegram** flags) and the **Skills → Skill auto-discovery** row.
 - The label sits level with the switch (vertical centres match within 1px, 8px gap), and the field's description is the (i) right after the label, as on every other field.
 - The label is a real **`<label for>`**: clicking the text toggles the switch; clicking the (i) only opens the description. The switch is named by that label (**`aria-labelledby`**); when the visible text is state copy (**Enabled** / **Disabled**) the row passes an explicit **`ariaLabel`**, which takes precedence.
-- Automated checks: **`SwitchField.test.tsx`** (structure and CSS rules), **`SchemaForm.switch.test.tsx`**, **`SkillsSection.autoDiscovery.test.tsx`**. Live check: open a model form at **1280px** and **390px**, and for each **`[role=switch]`** compare **`getBoundingClientRect()`** of the switch, **`.settings-switch-field-label`** and its **`.field-hint`** (centre delta ≤ 1px).
+- Automated checks: **`SwitchField.test.tsx`** (structure and CSS rules), **`SchemaForm.switch.test.tsx`**, **`SkillsSection.autoDiscovery.test.tsx`**. Live check: open a model form at **1280px** and **390px**, and check that the switch is centred on the label block. The **(i)** sits 6px after the last word, even if the label wraps.
 
 ## Live configuration reloads
 
@@ -498,7 +502,7 @@ The shell has four tiers by the width of the window: a **phone** up to **599px**
 
 *A chat at 375 px: the MCP tool row wraps its label and moves its target and duration under it, and the long link in the answer breaks instead of widening the page.*
 
-- **Top bar.** The brand takes two lines, **Coddy** over **agent**, with the plus of a new chat after it, the icons are **40px** with a **4px** gap and keep to the right edge. The bar is a fixed row and never measures: **History**, the **Scheduler**, the environment and, on a relay, the **Swarm**, then a **More** button (three dots) as the last control. Everything else stands in the menu under it - **Extensions**, **Docs**, **Statistics**, **Settings** and, under a separator, **Sign out** - because it belongs to the installation, not to the conversation in front of the reader, and whether the window has room to spare changes nothing. A pick, **Escape** or a press outside closes it; the button is highlighted while a folded panel is open. The split is **`nav/navOverflow.ts`**, measured by **`NavRail`** on the stacked shell only.
+- **Top bar.** The new chat button sits beside the Coddy logo. On the right are **History**, the environment switcher, **Swarm** on a relay, then **More** (three dots). Icons are **40px** with a **4px** gap. **More** lists **Dashboard**, **Scheduler**, **Docs**, **Statistics**, **Extensions**, **Settings** and, below a separator, **Sign out**. Available items depend on the server configuration. Pick an item, press **Escape** or click outside to close the menu. **More** stays highlighted while a panel from the menu is open. **`nav/navOverflow.ts`** sets the order.
 - **Composer, plate.** The composer card has no chip row: the workspace is on the plate over it, one line whose folder and branch shrink with an ellipsis. On a phone and on any touch screen the plate's picks and the worktree checkbox are **36px** tall, and git's count keeps its slim framed look with an invisible **40px** hit area over it, so a finger can hit them; the improve-prompt wand stands in the field's top right corner.
 - **Composer, selector chips.** The attach button of a multimodal model, then mode, model, reasoning and permission (this order on every width) form one strip that scrolls sideways under a fade at its right edge; the context ring and **Send** never shrink, so no chip is ever drawn under them. A long model name ends in an ellipsis.
 - **Start screen.** The hero is one grid track that cannot grow past its container (**`grid-template-columns: minmax(0, 1fr)`**), so the page never scrolls sideways and the title stays centred.
@@ -555,12 +559,13 @@ Closing a screen with Escape
 - Session id is generated client side only after the first message is sent from a new chat.
 - Session id is persisted in the URL fragment.
   - Recommended format `#/s/<sessionId>`
-- The browser tab shows **chat title · project**. It uses the same title as the chat header, including when you open an archived chat from a direct link. For a Git project, the tab names the main checkout even when the chat runs in a linked worktree. Outside Git, it uses the workspace folder name.
+- The browser tab shows **chat title · project**. On the dashboard it shows the board's card counts instead, one number per column in the board's order (**1/2/3/4** for four columns), and **Dashboard** alone until the board has an answer; leaving the board restores the chat title. It uses the same title as the chat header, including when you open an archived chat from a direct link. For a Git project, the tab names the main checkout even when the chat runs in a linked worktree. Outside Git, it uses the workspace folder name.
   ![The browser tab shows chat title and project.](../assets/web-ui/browser-tab-session-title-dark-1280.png)
   *The browser tab shows chat title · project.*
-- Unsent composer text may be kept as a client-only draft session.
-  - Draft sessions use `#/draft/<draftId>` and are stored in `localStorage` under `coddy_draft_sessions_v1`.
-  - History rows show a `Draft:` title prefix.
+- If you start a chat with **+** next to a folder and switch to another chat, click the same **+** to get your text and attachments back. This works even if you attached a file without typing anything. You can also open the **Draft** row in History (`#/draft/<draftId>`). Sending the first message removes the row.
+  ![A draft in the home folder](../assets/web-ui/chat-drafts-history-dark-1280.png)
+  ![Text and an attachment in the home folder](../assets/web-ui/chat-drafts-composer-dark-1280.png)
+- Each existing chat keeps its own unsent reply. Return to that chat to resume typing with its files attached. Replies in existing chats and all unsent attachments stay in memory until you reload or close the tab. When you leave a new chat, the browser saves its text and folder path in `localStorage` (`coddy_draft_sessions_v1`, scoped to the environment).
 - Session id is sent in the `X-Coddy-Session-ID` header for chat transport.
 - Session id validation matches `internal/session/ValidateFolderSessionID`.
 - Session persisted files live under the session directory and are deleted together when the session is deleted.
@@ -662,8 +667,8 @@ Functional checklist for **Settings -> Logical models -> Reasoning levels**
 
 - Before the first message the folder, the branch and the worktree are **picks on the plate over the composer** (**`WorkspaceChips.tsx`** inside the plate's pick mode, helpers in **`chat/workspaceContext.ts`**): the **folder** (main project basename and path for a worktree, otherwise the current folder), the **branch** (current git branch) and a **worktree checkbox**, the last two only when the workspace is a git repository. The composer card itself has no chip row, so the field starts at its top. The session cwd remains inside its worktree.
 - **One line**: the picks are the plate's own items; the folder and the branch shrink with an ellipsis, a lighter ground marks a pick on hover and while its menu is open, and there is no git count before a session. On a phone and on a touch screen the picks and the checkbox are **36px** tall, and git's count keeps its slim look with an invisible **40px** hit area over it, so a finger can hit them.
-- Context loads from **`GET /coddy/workspace/context`** with **`X-Coddy-Session-ID`** whenever the viewed session changes; without a session the server default cwd is shown.
-- **What the start screen remembers**: the folder last picked for a new chat, in this browser (cookie **`coddy_workspace_dir`**, one per environment), else the server's default folder, and the worktree checkbox (cookie **`coddy_worktree`**), one choice for every folder with git. If the remembered folder, server default or Desktop handoff is in a linked worktree, a new chat opens the main checkout at its current branch without switching it. A worktree you explicitly pick for this chat stays selected when you return to the tab. A chat left for the start screen hands it nothing of its own: not its folder, not its linked worktree, not its branch. The branch shown is the one the folder is on now, read again when the start screen opens and when the page gets the focus back, so a `git switch` in a terminal shows; it can be changed there for the new chat.
+- Opening a chat reads its folder with **`GET /coddy/workspace/context`** and the **`X-Coddy-Session-ID`** header.
+- **New chat folder**. On first use, Coddy opens the home directory (`~`) of the user running the server. Click the folder name above the composer to pick another folder. The browser remembers the last pick for each environment (`coddy_workspace_dir`). If that folder no longer exists, Coddy opens the home directory again. Drafts and folder buttons in History use their own paths. A remembered folder or Desktop handoff in a linked worktree opens the main checkout. A worktree you pick explicitly stays selected. The browser remembers the worktree checkbox across folders (`coddy_worktree`). Coddy checks the current branch again when the tab regains focus.
 - **A new chat follows the folder it picked**: before the first message there is no session, and the pick is kept in **`App.tsx`** (**`pendingWorkspaceRef`**, mirrored in the **`pendingWorkspacePath`** state) and applied on the first send. Everything the composer lists while you type is asked for that folder: every cwd-scoped request (**`/coddy/slash-commands`**, **`/coddy/mentions`**, **`POST /coddy/mentions/check`**, **`/coddy/workspace/file`**) carries **`cwd=<folder>`** next to **`X-Coddy-Session-ID`** (helper **`chat/workspaceScope.ts`**), so the **`/`** menu lists that folder's **`.coddy/skills`**, **`@agent:`** its subagents and **`@`** its files. The known skill names that mark a **`/name`** as a skill in the composer and in the transcript follow the same folder: another pick drops them at once and asks again, and an answer for a folder left since is discarded; a slower preview of an earlier pick never paints over a later one. Settings → Skills and Subagents list the same folder.
 - **The first message shows at once** (issue #357): the chat opens on it in the frame it is sent, with the live line under it reading `Preparing the session…`, while the folder and the branch picked on the start screen are applied and the server brings in the session's MCP servers. A folder or a branch that cannot be applied is not given up on silently: nothing is sent into another workspace, the start screen comes back as the message was sent from it - the picks, the text and the files in place - and says why under the composer (`The workspace could not be prepared: … The message was not sent.`), so sending again applies the picks again. The text waits on the start screen even when you went to another chat while the picks were being applied, and the chat that was never started does not stay in History.
 - **Chosen once**: folder + branch + worktree are set before the conversation starts. Once the transcript has messages (**`workspaceLocked`**) the picks give way to [the plate of a running chat](#the-plate-over-the-composer), which names where the chat works; the server answers **409** to **`POST .../workspace`**, and a turn already in flight answers **409** as well. A running chat still moves through a turn: the agent's `worktree_open` and `worktree_exit`, and the `/worktree` command, including `/worktree exit` to return to the main checkout ([Git worktrees](../features/worktrees.md)).
@@ -736,6 +741,10 @@ Run `npm run check:git` in `external/ui` after building with `http,ui`. The chec
 
 *The labels of one conversation: a cross on each chip, a box that offers the words this history already files under, and the folded spelling the typed one will be stored as*
 
+![History search by reply text](../assets/web-ui/history-search-late-message-dark-1280.png)
+
+*Searching for `lavender` finds a chat where the word first appears in the assistant's second reply.*
+
 ![The History filter menu](../assets/sessions-history-filters-dark-1280.png)
 
 *Each row names its question and the answer in force; only a value moved off its default is coloured, and the choices open beside the row. Here **CLI runs** is chosen, and the list holds only the runs scripts started with `coddy -p`*
@@ -750,7 +759,8 @@ Run `npm run check:git` in `external/ui` after building with `http,ui`. The chec
 
 - **History** panel lists sessions via `GET /coddy/sessions` (still a **drawer**, not a persistent second column).
 - Pagination uses `limit` and `cursor`, with **infinite scroll** for older rows.
-- Optional **`q`** query string (**title, workspace path, a tag, or the first **`user`** message content**, case insensitive substring; **not** full-chat search). Search input updates use client debouncing.
+- Press `/` to focus History search. When the field is empty and unfocused, you can also click the `/` button inside it. Once you type, the × button inside the field clears the query and keeps focus there.
+- **History** searches without a model call. Enter words separated by spaces in any order. Each must occur somewhere in the same session. Coddy matches case-insensitive substrings in the ID, title, workspace path, tags and saved user and assistant messages. It skips automatic notices, compaction summaries, system messages, tool output, reasoning and attachment bodies. After a short pause, the browser sends **`q`** and gets session rows without message text. To search the archive, choose **Archived** or **All** under **Status**.
 - **Projects** lists **All projects** first. Choose a project name to see only chats started in that project. Adding a folder to the group later does not bring its standalone chats into the project. Extensions can narrow the list further with `coddy.ui.registerSessionFilter` ([JavaScript extensions](../features/extensions.md)).
 - **Everything that decides what the list shows is one control**: the sliders button at the right end of the search row opens a menu of filter rows (**`SessionsFilterMenu.tsx`**). It sits with the search because both narrow the list below; the drawer head keeps only its close button. Each row names its question and the answer in force, and its choices open beside it - hover a row with the mouse, or click or tap it, and the one before it folds; clicking the row the mouse has just opened keeps it open. The menu is rendered into the document rather than into the drawer, which clips what overflows it, so a submenu reaches past the drawer's edge. A list opens on whichever side has its whole width, the right first and the left near the window's edge; on a phone, where neither side has it, the choices fold out under their row inside the menu, and a tap on a row opens or folds it. The menu is never wider than the room left of its control, and with a list folded in it scrolls rather than run off the bottom of the screen.
   - **Projects** - **All projects** (the default), then the names of saved projects and projects from loaded chats. The filter does not select a project for new chats.
@@ -760,12 +770,10 @@ Run `npm run check:git` in `external/ui` after building with `http,ui`. The chec
   - **Sort by** - **Last activity** (the default), **Date created**, **Name**: the **`sort`** parameter, each with the direction that reads naturally for its kind of value.
 
   A rule separates the rows that decide *what is listed* from the two that decide *how it is arranged*. A row's value is drawn in the **accent** colour only when it is **not** the default - a menu where every row is coloured says nothing about what has been narrowed - and every one of the five is remembered across reloads in its own cookie (**`coddy_sessions_project`**, **`_group`**, **`_status`**, **`_origin`**, **`_sort`**): a filter the next page load forgets is not a setting.
-- **Grouping** is a client concern - the server answers a flat ordered page and the drawer decides where the headings fall - so switching costs no request and never reorders what the server sorted inside a group. A heading is the bucket's own name with a caret after it, and folding it is what clicking the name does; a bucket nothing falls into is not drawn, and a session with three tags is listed under all three.
+- **Grouping** is a client concern - the server answers a flat ordered page and the drawer decides where the headings fall - so switching costs no request and never reorders what the server sorted inside a group. A heading is the bucket's own name with a caret after it, and folding it is what clicking the name does; empty groups disappear, and a session with three tags is listed under all three.
   - **Projects** puts chats started without a workspace group under **No project**. Pinned chats stay at the top.
   - **Date** buckets by local calendar day: **Today**, **Yesterday**, **Previous 7 days**, **Previous 30 days**, **Older**, and **No date** last for a bundle with no timestamp.
-  Only a **Folder** heading carries the **+**; a date or a tag is not a place to put a session.
-
-  - **Folder** keys on the full path and shows the folder name, so two checkouts called `one` stay apart - and when a name really is carried by more than one heading, each of them spells out its full path underneath, because the name alone cannot tell them apart. Sessions with no workspace go last. A folder heading also carries a **+** that starts a new chat already pointed at that workspace - the pick goes through the same pre-session path as the composer's folder chip, so the server resolves the folder's current git branch for the new conversation.
+  - **Folder** groups chats by full path. When folder names match, each heading shows its path underneath. Click **+** next to a folder to resume its latest draft or start a new chat there.
   - **Tag** puts untagged sessions last.
 - **What can be done to one conversation is behind its ⋮**: **Pin to the top**, **Rename** and **Tags** - the three that change where the row sits or what it says about itself - then below a rule **Archive** and **Delete**, the two that take the conversation out of the list, with delete in the destructive colour. An icon per action cost the title a button's width each and put a delete one mis-click away; inside the menu the actions have room for their words. One menu is open at a time, **Escape** closes it, and it is portaled out of the drawer so it is not cut off at the edge (it flips above the row near the foot of the window).
 - **Pinned conversations are one group at the top**, headed **Pinned** and set apart by a rule, in every grouping mode: they are a single list the operator keeps by hand, not a stripe running through every group - the same conversation at the top *and* inside its folder would raise the question of which one dragging moves.
@@ -802,6 +810,12 @@ Session delete UX
 - If the deleted session **is** the one currently shown, navigate to **new chat** (empty start screen, session hash cleared), **close** the History drawer, and clear composer-related state as for a normal home transition.
 - Deleting more than one conversation at a time, and reading what each one cost, is **Settings -> Sessions** (below). History stays the place to *open* a session.
 
+## Session dashboard
+
+Open [Dashboard](dashboard.md) in the sidebar or at `#/dashboard`. The window over the chat groups the current server's sessions into four categories. When a turn ends but a subagent or background command is still running, the chat stays in **Working** with a **Background** label. On a phone, choose **More** > **Dashboard** and swipe sideways between columns.
+
+Click a card to open the chat or right-click for actions. Hold Ctrl (Cmd on a Mac) to select several chats or Shift to select a range. Escape clears the selection or closes the window if nothing is selected.
+
 ## Settings: session management
 
 ![The session management table with the open conversation protected](../assets/sessions-management-table-dark-1280.png)
@@ -811,7 +825,7 @@ Session delete UX
 **Settings -> Sessions** (**`#/settings/sessions_manager`**, **`SessionsManager.tsx`**, pure helpers in **`sessions/sessionManagerRows.ts`**) is the stored history as a table rather than a list to scroll, in a **Session management** fieldset whose (i) says what the table is for. It is a client-side tab like Appearance: the table reads and removes session bundles over **`/coddy/sessions`**, so it renders before the config schema has loaded. Its id is **`sessions_manager`** because **`sessions`** is already a config key - the storage directory, which this tab edits above the table (**Storage**) once the schema is in, saved with **Save all**.
 
 - **Rows** come from **`GET /coddy/sessions?include_stats=true&include_print=true`**, 50 at a time with a **Load more** button. Each one shows the title with its **workspace** underneath, the **model** the session overrode (**`default`** when it never did, meaning whatever **`agent.model`** was at the time), the **message count**, the **total tokens** (input and output in the cell tooltip), and **created** / **updated** dates (the exact instant in the tooltip). A bundle stored before Coddy recorded a creation stamp shows **—** rather than a date invented from a later save.
-- **Search** is the same **`q`** filter the History drawer uses - title, workspace, a tag or the first user message, case insensitive - debounced as you type.
+- **Search** uses the History drawer's **`q`** filter, including multi-term matching across metadata and saved messages. The archive selector applies here too, and search input is debounced as you type.
 - **Sorting** is the column headers: **Conversation** (title), **Msgs**, **Tokens**, **Created** and **Updated** are buttons, the sorted one carries a caret and an **`aria-sort`**. Clicking the column that is already sorted flips it; a different one starts where its kind of value reads naturally, a date or a count at its largest and a title at its first letter. The order goes to the server (**`sort`** and **`order`**) and applies to the **whole filtered listing before paging**, so **Load more** continues the sorted result rather than re-sorting a page.
 - **The archive** is a select beside the search: **Working list** (the default), **Archive**, **Everything**. An archived row carries a neutral **archived** badge whose tooltip says when it was put aside. Conversations are archived from **History**, not here; this tab is where you look at what the archive holds and empty it.
 - **The source** is a second select: **All sources** (the default), **Local**, **Gateway**, **CLI runs** (**`origin`**). Unlike History, the table lists the runs of one-shot print mode (**`coddy -p`**) with the rest, because this is where they are cleaned up, and such a row leads its title with a terminal sign whose tooltip reads **CLI run** ([Sessions](../features/sessions.md#tags-and-the-archive)). Both delete scopes reach print runs too.
@@ -903,11 +917,13 @@ SSE payloads
   - `usage_update` (`used` / `size` for the current model context; emitted again after compaction)
   - Default (no `event:`): chat completion chunk deltas, including `delta.content` and optional `delta.reasoning_content`, which carries the model's reasoning whichever field the provider sent it in (`reasoning_content`, `reasoning` or `thinking`)
 
-Reasoning that arrives after answer text moves its **Thinking** disclosure above the existing answer instead of splitting the answer's Markdown into separate bubbles. Reasoning after a tool call stays in stream order, and the next text opens a new bubble. A pending tool update replayed from the stream's tail buffer does not reset the row's start time.
+When a Chat Completions provider sends the end of its reasoning and the start of its answer in one delta, Coddy shows the reasoning first. The first word of the answer stays together even if it spans two deltas.
+
+If the answer starts before the first reasoning delta, Coddy puts **Thinking** above the answer and keeps the text in one bubble. If the model reasons first, starts its answer and then resumes reasoning in a separate delta, the live answer can still split into two bubbles (issue #889). Reasoning after a tool call stays in stream order, and the next text opens a new bubble. A pending tool update replayed from the stream's tail buffer does not reset the row's start time.
 
 ![Late reasoning above one complete answer](../assets/web-ui/late-reasoning-after-dark-1280.png)
 
-*Late reasoning stays with one complete answer while the stream is still open. Dark theme, 1280 px.*
+*The first reasoning delta arrived after the answer started. Coddy shows it above a single answer bubble. Dark theme, 1280 px.*
 
 ## Long sessions
 
@@ -1971,8 +1987,7 @@ Automated checks:
 
 *The Devin usage section as a bottom sheet on a phone*
 
-- When the selected model's provider reports account usage (today
-  `neuraldeep`, `codex`, `devin` and `openai`), the **context popover** (the context ring next to Send)
+- When the selected model's provider reports account usage, the **context popover** (the context ring next to Send)
   ends with a **usage section**, the way Claude Desktop lists its plan
   limits under the context window: the provider and plan (with the row
   next to the brand, **`Codex · codex-work · Plus`**, unless the row is
@@ -1986,7 +2001,7 @@ Automated checks:
   shown are the ones the source reports: NeuralDeep's session/week/day,
   Codex's duration-labelled windows (`5h`, `week`, and feature-scoped
   entries such as `Fast model · week`), Devin's `day`/`week` quota meters
-  or its `ACU` meter; a source with no quota to report shows the plan with
+  or its `ACU` meter, and the five-hour, weekly and monthly limits of OpenCode Go. A source with no quota to report shows the plan with
   a `quota unavailable` note, never an invented meter. Only NeuralDeep
   hides a day meter at zero and reports a wallet. At 80 % the
   meter turns amber and a **banner** above the composer says `You've used
@@ -2025,6 +2040,10 @@ Automated checks:
 - Label fences with the language (for example `js`, `css`, `html`, `json`, `ts`, `python`, or `go`) to enable highlighting. Unlabelled or unsupported languages stay plain text. Highlighting also works while an answer is streaming.
 - Code colors follow all eight appearance themes immediately when switching themes. Each theme defines the shared `--syntax-*` palette in its file under `external/ui/src/styles/themes/`; no separate syntax-theme setting is needed.
 - Each code block has a copy button that copies only that block content.
+- **Wide tables.** If a Markdown table scrolls horizontally, click the arrow icon beside the header to see more columns without widening the surrounding text. Hover over the icon or focus it with the keyboard to see **Expand table** or **Collapse table**. The button appears when the chat has at least 48px to spare on each side of the reading column after a 16px inset. **Collapse table** restores the original width. If you narrow the window or open a panel that takes up that space, the table collapses and the button disappears. You can still scroll inside the table if it does not fit.
+
+![Expanded Markdown table with the Collapse table tooltip beside the header](../assets/web-ui/table-expand-dark-1280.png)
+*A table wider than the transcript column, expanded into the free room beside it.*
 - Mermaid and SVG fences are drawn as pictures and LaTeX as formulas: see [Diagrams and formulas](#diagrams-and-formulas).
 - A picture or a video from another site (`![](https://...)`) is not fetched when the message renders: it shows as a button with its alt text and the host, **Load the picture from <host>**, and a click loads it. Rendering it at once would make the browser send the address, with whatever its path or query carries, as soon as the answer appears, and an answer can follow instructions from a README, a web page or a tool result. A picture of this server, a relative one and a `data:` picture load at once. The same holds for canvas cards; the documentation reader, which ships with Coddy, loads its screenshots and videos at once. A Mermaid block whose text holds shape data (`A@{ img: "https://..." }`) can fetch an address as it is drawn, so it shows its source and **Draw the diagram**; every other diagram is drawn at once, and a reply's directive or front matter cannot set a font, a theme, a stylesheet or HTML labels.
 
@@ -2375,6 +2394,10 @@ Guide: `docs/operate/swarm.md`. Visual contract: `DESIGN.md` (**Swarm screen**).
 
 Guide: `docs/features/built-in-docs.md`. Visual contract: `DESIGN.md` (**Documentation screen**).
 
+- Click **?** beside a window title to open its guide. For example, **?** in
+  [Dashboard](dashboard.md) opens the guide to session statuses. Press **Escape**
+  to return to the dashboard. If you have unsaved changes in Settings, the guide
+  opens in a new tab so you can keep editing.
 - **Docs** in the rail (above Settings), **F1** anywhere in the app, or an address
   **`#/docs/<page>#<section>`** opens the reader (**`ui/docs/DocsView.tsx`**) in the
   same glass dock the swarm screen uses, one width for both (**`--coddy-dock-width`**).
@@ -2804,7 +2827,7 @@ These scenarios are intended to be automated via Playwright against the Vite dev
   - Then `document.documentElement.scrollWidth` equals `clientWidth`
   - And the `#btn-send` rect intersects no visible part of a `.composer-tab`
   - And the `.rail-brand` rect intersects no top bar icon
-  - And every top bar icon lies inside the pill; below about 270px the bar shows History, Settings and More, and More lists Docs and Scheduler
+  - And every top bar icon lies inside the pill; More lists Dashboard, Scheduler and Docs when available
   - And `textarea#composer` computes to 16px
   - When the viewport is 768 or 1280px
   - Then the composer rows wrap and the top bar looks as before the phone block

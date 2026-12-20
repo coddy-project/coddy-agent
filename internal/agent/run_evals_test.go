@@ -67,6 +67,51 @@ func TestEvalComputerUsePermission(t *testing.T) {
 	}
 }
 
+func TestEvalUnavailableComputerUseRejectsBeforePermission(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		mode     session.Mode
+		toolset  bool
+		subagent bool
+	}{
+		{name: "toolset", mode: session.ModeAgent, toolset: true},
+		{name: "plan", mode: session.ModePlan},
+		{name: "ask", mode: session.ModeAsk},
+		{name: "subagent", mode: session.ModeAgent, subagent: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st := &session.State{ID: "sess_eval_" + tc.name, CWD: t.TempDir(), Mode: tc.mode}
+			// Availability is decided before approval, even in the strongest bypass mode.
+			st.SetPermissionMode(config.PermModeBypass)
+			cfg := &config.Config{}
+			if tc.toolset {
+				st.SetSelectedToolset("no-desktop")
+				cfg.Toolsets = []config.Toolset{{Name: "no-desktop", Tools: []string{tools.ToolRunEvals}}}
+			}
+			if tc.subagent {
+				st.SetSubagentMeta(session.SubagentMeta{Tools: []string{tools.ToolRunEvals}})
+			}
+			sender := &bddHTTPPermissionSender{answer: "allow"}
+			a := NewAgent(cfg, st, sender, nil)
+			calls := 0
+			a.registry.Register(&tools.Tool{Definition: llm.ToolDefinition{Name: tools.ToolComputerUse}, RequiresPermission: true,
+				Execute: func(context.Context, string, *tools.Env) (string, error) { calls++; return "frame", nil }})
+			call := llm.ToolCall{ID: "eval", Name: tools.ToolRunEvals,
+				InputJSON: `{"computer_use":true,"code":"return await tools.call('computer_use',{action:'screenshot'})"}`}
+			result, err := a.executeToolCall(t.Context(), call, a.buildToolEnv(string(tc.mode), ""), string(tc.mode), st.ID, false)
+			if err == nil || !strings.Contains(err.Error(), "unavailable") {
+				t.Fatalf("expected unavailable desktop refusal, got %q, %v", result, err)
+			}
+			if len(sender.requests) != 0 {
+				t.Fatalf("permission prompts = %d, want none before availability refusal", len(sender.requests))
+			}
+			if calls != 0 {
+				t.Fatalf("approval bypassed desktop availability: %d calls", calls)
+			}
+		})
+	}
+}
+
 func TestEvalToolAccess(t *testing.T) {
 	st := &session.State{ID: "sess_eval", CWD: t.TempDir(), Mode: session.ModeAgent}
 	if err := os.WriteFile(filepath.Join(st.CWD, "note.txt"), []byte("private text"), 0600); err != nil {

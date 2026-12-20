@@ -27,12 +27,13 @@
         },
         "channels": {
           "type": "object",
-          "description": "Host-side access policies for extension messenger channels, keyed by extension/channel id. Each policy supports admins, default_access, require_workspace and per-chat access, users, workspace and presentation overrides; presentation independently controls steps, narrative, cards and reasoning.",
+          "description": "Host access policies keyed by extension/channel id. Set admins, default_access and require_workspace here. Each group can override access, users, workspace and presentation. The resume_all list names administrators who can resume any server session in direct messages or, under chats, in that group.",
           "additionalProperties": {
             "type": "object",
             "additionalProperties": false,
             "properties": {
               "admins": { "type": "array", "items": { "type": "string" }, "description": "Platform user ids allowed to administer the channel and answer permission cards." },
+              "resume_all": { "type": "array", "uniqueItems": true, "items": { "type": "string" }, "description": "Administrator ids allowed to list and resume all server sessions in direct messages. Empty limits each conversation to its own sessions." },
               "default_access": { "type": "string", "enum": ["allow", "deny", "admins"], "description": "allow lets everyone chat, deny requires an explicit chat entry, admins allows only listed administrators. Empty keeps allow for compatibility." },
               "require_workspace": { "type": "boolean", "description": "Refuse group chats without an effective workspace instead of using the daemon working directory." },
               "chats": {
@@ -44,6 +45,7 @@
                   "properties": {
                     "access": { "type": "string", "enum": ["allow", "deny", "admins"], "description": "allow permits participants, admins restricts the chat to administrators and users, deny refuses everyone; empty inherits the channel default." },
                     "users": { "type": "array", "items": { "type": "string" }, "description": "Additional allowed platform user ids. Narrows allow to this list plus administrators; non-administrators receive a workspace-read-only turn." },
+                    "resume_all": { "type": "array", "uniqueItems": true, "items": { "type": "string" }, "description": "Administrator ids allowed to list and resume all server sessions in this group. The group can see titles and replies. Empty keeps the group limited to its own sessions." },
                     "workspace": { "type": "string", "description": "Absolute workspace path for this group." },
                     "presentation": {
                       "type": "object",
@@ -158,7 +160,7 @@
               "boolean",
               "null"
             ],
-            "description": "Show this provider's account usage panel (the console footer line and /usage, the usage section and banner in the web UI) and read the provider's usage endpoint for it (GET /v1/limits for type neuraldeep, the Codex backend's usage endpoint for type codex, the seat-management status RPC for type devin, GET {api_base}/limits for type openai). For type kimi, subscription usage reads /usages and Platform has no usage source. Omit or true keeps the panel on; false hides it and stops those reads for this row. Only providers whose type has a usage source are affected.",
+            "description": "Show this provider's account usage panel (the console footer line and /usage, the usage section and banner in the web UI) and read the provider's usage endpoint for it (GET /v1/limits for type neuraldeep, the Codex backend's usage endpoint for type codex, the seat-management status RPC for type devin, GET {api_base}/limits for type openai). For type kimi, subscription usage reads /usages and Platform has no usage source. For type opencode, only the Go gateway reports limits (GET /inference/go/v1/usage). An acp row whose command is pi-acp reads the Google AI Ultra monthly allowance (percent used is 100 minus remainingPercentage, plus resetTime) and drops that bearer; model calls stay on pi-acp. Omit or true keeps the panel on; false hides it and stops those reads for this row. Only providers whose type has a usage source are affected, plus that pi-acp command.",
             "default": true
           },
           "acp": {
@@ -346,6 +348,31 @@
               "lossless_replay": {
                 "type": ["boolean", "null"],
                 "description": "Override support for replaying ordered Responses items independently of dynamic_instructions. Omit to use the default for the model and endpoint. Explicit false disables the capability. Applies only to Responses requests."
+              }
+            }
+          },
+          "decisions": {
+            "type": ["object", "null"],
+            "description": "Manual decisions settings or cached discovery for this model. Omit the block to use automatic detection.",
+            "additionalProperties": false,
+            "required": ["enable"],
+            "properties": {
+              "enable": {
+                "type": "boolean",
+                "description": "Required for a decisions block. True allows selecting the model for command safety decisions; false disables decisions for the model."
+              },
+              "api": {
+                "type": "string",
+                "enum": ["", "systemone", "decisions"],
+                "description": "Protocol for this model. Empty uses the catalog or lets the selected provider advertise the protocol."
+              },
+              "only": {
+                "type": "boolean",
+                "description": "Hide this model from chat and utility roles, even when decisions are disabled. Models known to support only decisions remain excluded."
+              },
+              "detected": {
+                "type": "boolean",
+                "description": "Marks cached capability from model discovery rather than a manual override. Login may refresh a detected block. Omit this key or set it to false in a manual block."
               }
             }
           }
@@ -1220,6 +1247,39 @@
         }
       }
     },
+    "dashboard": {
+      "type": "object",
+      "title": "Session dashboard",
+      "description": "The session dashboard of the web UI: sessions grouped by what they are doing now.",
+      "additionalProperties": false,
+      "properties": {
+        "enable": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Show the Dashboard screen in the web UI. The HTTP endpoint answers either way."
+        },
+        "show_provider_limits": {
+          "type": ["boolean", "null"],
+          "description": "Show provider limits on the dashboard. Defaults to true.",
+          "default": true
+        },
+        "refresh_interval_seconds": {
+          "type": "integer",
+          "description": "Dashboard refresh interval in seconds. 0 means the default of 10 seconds. Allowed range: 5 to 3600 seconds.",
+          "default": 10,
+          "anyOf": [{"const": 0}, {"minimum": 5, "maximum": 3600}]
+        },
+        "idle_window_hours": {
+          "type": "integer",
+          "description": "How long a finished session stays in the done column. 0 means the default of 24 hours. At most 8760 hours (one year).",
+          "default": 24,
+          "minimum": 0,
+          "maximum": 8760
+        }
+      }
+    },
     "compaction": {
       "type": "object",
       "title": "Context compaction",
@@ -1393,22 +1453,17 @@
     "decisions": {
       "type": "object",
       "title": "Command safety decisions",
-      "description": "Ask the NeuralDeep decisions API whether a shell command is safe before the permission gate decides: a safe command runs without a prompt, an unsafe one is asked about in every mode, bypass included, and rejected where nobody can answer. See https://coddy.dev/docs/features/decisions.",
+      "description": "Ask the selected decisions model whether a shell command is safe before the permission gate decides: a safe command runs without a prompt, an unsafe one is asked about in every mode, bypass included, and rejected where nobody can answer. See https://coddy.dev/docs/features/decisions.",
       "additionalProperties": false,
       "properties": {
         "enable": {
           "type": "boolean",
-          "description": "Check run_command and ssh_run_command calls the operator did not allow explicitly against the decisions endpoint before the permission gate decides. A safe command runs without a prompt; an unsafe one, or one the check gave no verdict on, is asked about in every mode, bypass included, with the verdict in a prompt no mode or surface answers by itself, and where nobody can answer it is rejected, the rejection returned as the tool result so the session records it. Commands the allowlist, a session grant of exactly that command or a hook's allow approves are not checked, and neither are commands the operator approved in a prompt; a program-wide or prefix grant does not exempt a command from the check. Needs a NeuralDeep credential on the first provider row of type neuraldeep: its api_key or api_key_command, its NAME_API_KEY environment variable (NEURALDEEP_API_KEY for a row named neuraldeep or when there is no row) or its stored hub sign-in.",
+          "description": "Check run_command and ssh_run_command calls the operator did not allow explicitly against the decisions endpoint before the permission gate decides. A safe command runs without a prompt; an unsafe one, or one the check gave no verdict on, is asked about in every mode, bypass included, with the verdict in a prompt no mode or surface answers by itself, and where nobody can answer it is rejected, the rejection returned as the tool result so the session records it. Commands the allowlist, a session grant of exactly that command or a hook's allow approves are not checked, and neither are commands the operator approved in a prompt; a program-wide or prefix grant does not exempt a command from the check. A qualified model uses its configured provider. Legacy bare IDs use the first NeuralDeep provider or the default NeuralDeep connection when none is configured.",
           "default": false
         },
         "model": {
           "type": "string",
-          "description": "Decisions model to ask: frida-decisions (encoder pass, up to 512 tokens of command text, ~20 ms per request) or clef-flash (up to 8192 tokens, ~150 ms).",
-          "enum": [
-            "frida-decisions",
-            "clef-flash"
-          ],
-          "default": "frida-decisions"
+          "description": "Required when decisions.enable is true. Choose a configured provider/model reference on a neuraldeep, opencode, or openai provider. For an OpenAI-compatible provider other than openai, set api_base explicitly. Existing bare IDs frida-decisions and clef-flash still use the legacy NeuralDeep route. There is no default model."
         },
         "threshold": {
           "type": "number",

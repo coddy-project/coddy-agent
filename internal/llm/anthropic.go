@@ -24,8 +24,9 @@ type anthropicProvider struct {
 	maxTokens int
 	temp      float64
 	// tempSet sends temp even at zero: the caller asked for that value.
-	tempSet         bool
-	reasoningEffort string
+	tempSet          bool
+	reasoningEffort  string
+	openCodeMessages bool
 	// blocking is set for a model configured with stream: false: Complete
 	// then sends one non-streaming request instead of reading a stream.
 	blocking bool
@@ -69,6 +70,24 @@ func newAnthropicProvider(model, apiKey, baseURL string, httpClient *http.Client
 // anthropicMinThinkingBudget is the smallest budget the Anthropic API accepts for extended thinking.
 const anthropicMinThinkingBudget int64 = 1024
 
+// OpenCode also advertises xhigh and max on budget-based Messages
+// models. Continue the high tier's 3/4 split by halving the remaining
+// answer space per tier. Adaptive Claude models send the effort directly.
+func (p *anthropicProvider) thinkingBudget() int64 {
+	if p.openCodeMessages && (p.reasoningEffort == "xhigh" || p.reasoningEffort == "max") {
+		tokens := p.maxTokens
+		if tokens <= 0 {
+			tokens = 8192
+		}
+		divisor := 8
+		if p.reasoningEffort == "max" {
+			divisor = 16
+		}
+		return max(anthropicMinThinkingBudget, int64(tokens-max(1, tokens/divisor)))
+	}
+	return anthropicThinkingBudget(p.reasoningEffort, p.maxTokens)
+}
+
 // thinkingEnabled reports whether the model thinks on this request, so its
 // signed thinking has to be replayed in front of the tool calls it made.
 func (p *anthropicProvider) thinkingEnabled() bool {
@@ -81,7 +100,7 @@ func (p *anthropicProvider) thinkingEnabled() bool {
 		}
 		return true
 	}
-	return anthropicThinkingBudget(p.reasoningEffort, p.maxTokens) >= anthropicMinThinkingBudget
+	return p.thinkingBudget() >= anthropicMinThinkingBudget
 }
 
 // validateAnthropicReasoningEffort refuses a level the model cannot run before
@@ -492,7 +511,7 @@ func (p *anthropicProvider) buildParams(system string, messages []anthropic.Mess
 		params.System = []anthropic.TextBlockParam{{Type: "text", Text: system, CacheControl: anthropic.NewCacheControlEphemeralParam()}}
 	}
 
-	budget := anthropicThinkingBudget(p.reasoningEffort, p.maxTokens)
+	budget := p.thinkingBudget()
 	if thinking := config.ClaudeThinkingFor(p.model); thinking.Adaptive {
 		// These models refuse a thinking budget: the level is the output
 		// effort, and no level keeps the model's own default (thinking on or

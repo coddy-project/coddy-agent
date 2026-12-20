@@ -37,16 +37,42 @@ var (
 
 type winDesktop struct{}
 
+type target struct {
+	handle uintptr
+	pid    uint32
+	bounds image.Rectangle
+}
+
+func configureDPIAwareness(set func(uintptr) (uintptr, error)) (uintptr, error) {
+	if set == nil {
+		return 0, errors.New("thread DPI awareness control is unavailable")
+	}
+	old, err := set(^uintptr(3)) // DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2
+	if old == 0 {
+		if err == nil {
+			err = errors.New("the system rejected per-monitor DPI awareness")
+		}
+		return 0, fmt.Errorf("configure desktop DPI awareness: %w", err)
+	}
+	return old, nil
+}
+
 func openNative() (driver, func(), error) {
 	runtime.LockOSThread()
-	var old uintptr
+	var setDPI func(uintptr) (uintptr, error)
 	if dpi.Find() == nil {
-		old, _, _ = dpi.Call(^uintptr(3))
-	} // DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2
-	return winDesktop{}, func() {
-		if old != 0 {
-			_, _, _ = dpi.Call(old)
+		setDPI = func(context uintptr) (uintptr, error) {
+			old, _, err := dpi.Call(context)
+			return old, err
 		}
+	}
+	old, err := configureDPIAwareness(setDPI)
+	if err != nil {
+		runtime.UnlockOSThread()
+		return nil, nil, err
+	}
+	return winDesktop{}, func() {
+		_, _, _ = dpi.Call(old)
 		runtime.UnlockOSThread()
 	}, nil
 }

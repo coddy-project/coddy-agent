@@ -340,7 +340,7 @@ func (a *Agent) CompactSession(ctx context.Context, opts CompactOptions) (*Compa
 	// The chain grows by a row per compaction; one that outgrew its share of the
 	// window has its earliest rows retold as one. A merge that fails leaves the
 	// chain as it was and the compaction done.
-	merged, mergeErr := a.mergeChain(ctx, chain, mergeInstructions, reasoning, row.step)
+	merged, mergeErr := a.mergeChain(ctx, chain, mergeInstructions, reasoning, row)
 	if mergeErr != nil {
 		a.log.Warn("compaction could not merge the earliest summaries; the chain stays as it is", "error", mergeErr)
 	}
@@ -392,7 +392,7 @@ func compactionOutcomeText(res *CompactionResult) string {
 		text += fmt.Sprintf(" The history did not fit one summarization request, so it was folded in %d passes.", res.Steps)
 	}
 	if res.MergedSummaries > 0 {
-		text += fmt.Sprintf(" The %d earliest summaries were merged into one to keep them within their share of the context window.", res.MergedSummaries)
+		text += fmt.Sprintf(" The %d earliest summaries were merged into one.", res.MergedSummaries)
 	}
 	if res.MergeError != "" {
 		text += " The earliest summaries could not be merged and stay as they are: " + res.MergeError
@@ -735,6 +735,7 @@ func (a *Agent) maybeAutoCompactRoute(ctx context.Context, model string, used in
 type compactionCandidate struct {
 	provider llm.Provider
 	modelID  string
+	merge    *mergeRun // shared across passes and fallback models of a merge only
 }
 
 // compactionChain is the summarizers a compaction tries, in order: the model

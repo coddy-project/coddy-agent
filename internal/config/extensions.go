@@ -15,6 +15,7 @@ type ExtensionsConfig struct {
 }
 
 type ExtensionChannelPolicy struct {
+	ResumeAll        []string                              `yaml:"resume_all,omitempty" json:"resume_all,omitempty"`
 	Admins           []string                              `yaml:"admins,omitempty" json:"admins,omitempty"`
 	DefaultAccess    string                                `yaml:"default_access,omitempty" json:"default_access,omitempty"`
 	RequireWorkspace bool                                  `yaml:"require_workspace,omitempty" json:"require_workspace,omitempty"`
@@ -22,6 +23,7 @@ type ExtensionChannelPolicy struct {
 }
 
 type ExtensionChannelChatPolicy struct {
+	ResumeAll    []string                      `yaml:"resume_all,omitempty" json:"resume_all,omitempty"`
 	Access       string                        `yaml:"access,omitempty" json:"access,omitempty"`
 	Users        []string                      `yaml:"users,omitempty" json:"users,omitempty"`
 	Workspace    string                        `yaml:"workspace,omitempty" json:"workspace,omitempty"`
@@ -52,7 +54,13 @@ func (e ExtensionsConfig) Validate() error {
 			}
 			seen[admin] = true
 		}
+		if err := validateResumeAll(policy.ResumeAll, seen); err != nil {
+			return fmt.Errorf("extensions.channels.%s.resume_all: %w", id, err)
+		}
 		for chatID, chat := range policy.Chats {
+			if err := validateResumeAll(chat.ResumeAll, seen); err != nil {
+				return fmt.Errorf("extensions.channels.%s.chats.%s.resume_all: %w", id, chatID, err)
+			}
 			if strings.TrimSpace(chatID) == "" {
 				return fmt.Errorf("extensions.channels.%s.chats: chat id must not be empty", id)
 			}
@@ -74,6 +82,17 @@ func (e ExtensionsConfig) Validate() error {
 	return nil
 }
 
+func validateResumeAll(ids []string, admins map[string]bool) error {
+	seen := map[string]bool{}
+	for _, id := range ids {
+		if !admins[id] || seen[id] {
+			return fmt.Errorf("expected unique user ids from admins, got %q", id)
+		}
+		seen[id] = true
+	}
+	return nil
+}
+
 func validateExtensionAccess(access string) error {
 	switch access {
 	case "", "allow", "deny", "admins":
@@ -89,10 +108,12 @@ func cloneExtensionChannels(channels map[string]ExtensionChannelPolicy) map[stri
 	}
 	out := make(map[string]ExtensionChannelPolicy, len(channels))
 	for id, policy := range channels {
+		policy.ResumeAll = append([]string(nil), policy.ResumeAll...)
 		policy.Admins = append([]string(nil), policy.Admins...)
 		if policy.Chats != nil {
 			chats := make(map[string]ExtensionChannelChatPolicy, len(policy.Chats))
 			for chatID, chat := range policy.Chats {
+				chat.ResumeAll = append([]string(nil), chat.ResumeAll...)
 				chat.Users = append([]string(nil), chat.Users...)
 				if chat.Presentation != nil {
 					presentation := *chat.Presentation

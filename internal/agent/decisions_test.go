@@ -99,11 +99,16 @@ func newDecisionsAgent(t *testing.T, enabled bool) (*Agent, *session.State, stri
 		Mode:       session.ModeAgent,
 		SessionDir: dir,
 	}
+	model := ""
+	if enabled {
+		model = config.DecisionsModelFRIDA
+	}
 	cfg := &config.Config{
 		Paths: config.Paths{Home: t.TempDir()},
 		Tools: config.Tools{PermissionMode: config.PermModeBypass},
 		Decisions: config.DecisionsConfig{
 			Enabled: enabled,
+			Model:   model,
 		},
 		Providers: []config.ProviderConfig{{Name: "neuraldeep", Type: "neuraldeep", APIKey: "sk-stand-key-0123456789abcd"}},
 	}
@@ -239,6 +244,19 @@ func TestDecisionsGateAllowsSafeCommand(t *testing.T) {
 	meta, err := session.ReadToolCallMeta(dir, "call_decisions_1")
 	if err != nil || meta.Status != "completed" {
 		t.Fatalf("meta = %+v err = %v, want status completed", meta, err)
+	}
+}
+
+func TestDecisionsGateWithNoModelNeverContactsProvider(t *testing.T) {
+	stand := newDecisionsStand(t)
+	ag, st, dir := newDecisionsAgent(t, true)
+	ag.cfg.Decisions.Model = ""
+	res := runCommandToolCall(t, ag, st, dir, "echo coddy-shell-ok", false)
+	if !strings.HasPrefix(res, commandNotExecutedPrefix) || !strings.Contains(res, "decisions.model") || strings.Contains(res, "coddy-shell-ok") {
+		t.Errorf("result = %q, want a refusal naming the missing model", res)
+	}
+	if n := stand.calls.Load(); n != 0 {
+		t.Errorf("requests = %d, want no request without a selected model", n)
 	}
 }
 
@@ -440,8 +458,10 @@ func TestDecisionsGateAsksTheEndpointOnce(t *testing.T) {
 			stand := newDecisionsStand(t, decisionResponse{status: tc.status, body: `{"detail":` + quoteJSON(tc.detail) + `}`})
 			ag, st, dir := newDecisionsAgent(t, true)
 			res := runCommandToolCall(t, ag, st, dir, "echo coddy-shell-ok", false)
-			if !strings.HasPrefix(res, commandNotExecutedPrefix) || !strings.Contains(res, tc.detail) {
-				t.Fatalf("result = %q, want the not-executed refusal with the hub's reason", res)
+			// The tool result goes back to the chat model. A server may echo
+			// sensitive input in its diagnostic, so report the status only.
+			if !strings.HasPrefix(res, commandNotExecutedPrefix) || !strings.Contains(res, fmt.Sprintf("HTTP %d", tc.status)) || strings.Contains(res, tc.detail) {
+				t.Fatalf("result = %q, want the HTTP status without the upstream body", res)
 			}
 			if n := stand.calls.Load(); n != 1 {
 				t.Fatalf("calls = %d, want one request and no retries", n)
@@ -489,8 +509,8 @@ func TestDecisionsGateStopsACommandTheModelReadOnlyInPart(t *testing.T) {
 	if !strings.HasPrefix(res, commandNotExecutedPrefix) {
 		t.Fatalf("result = %q, want the not-executed refusal", res)
 	}
-	if !strings.Contains(res, "too long") || !strings.Contains(res, "clef-flash") {
-		t.Fatalf("result = %q, want the length reason and the model that reads more", res)
+	if !strings.Contains(res, "too long") || !strings.Contains(res, "split it into shorter commands") || strings.Contains(res, "clef-flash") {
+		t.Fatalf("result = %q, want the length reason without suggesting a different model", res)
 	}
 	if strings.Contains(res, "coddy-shell-ok") {
 		t.Fatalf("the command ran anyway: %q", res)
@@ -499,7 +519,7 @@ func TestDecisionsGateStopsACommandTheModelReadOnlyInPart(t *testing.T) {
 		t.Fatalf("calls = %d, want one decision request", stand.calls.Load())
 	}
 
-	// clef-flash is offered only when it is not the model that failed.
+	// The length refusal is also generic when a different model is selected.
 	newDecisionsStand(t, decisionResponse{status: http.StatusOK,
 		body: `{"answers":{"safety":{"choice":"safe"}},"usage":{"state_truncated":true}}`})
 	ag2, st2, dir2 := newDecisionsAgent(t, true)

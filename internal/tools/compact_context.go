@@ -25,8 +25,8 @@ func CompactContextTool(cfg *config.Config) *tooling.Tool {
 	description := "Summarize the older part of this conversation so the session keeps fitting the model's context window. The most recent turns stay verbatim; everything before them becomes one summary. Call it when the context is close to full and the older history is no longer needed verbatim, or when the user asks for a compaction. When the user names the model that should write the summary, pass it as model; otherwise leave model out."
 	var models []string
 	if cfg != nil {
-		for i := range cfg.Models {
-			if id := cfg.Models[i].Model; id != "" {
+		for _, model := range cfg.ChatModels() {
+			if id := model.Model; id != "" {
 				models = append(models, "- "+id)
 			}
 		}

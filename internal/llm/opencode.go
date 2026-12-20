@@ -25,9 +25,8 @@ import (
 // MiniMax on Go, the Google API for Gemini, and an OpenAI-compatible API
 // (/chat/completions) for the rest. Console's Qwen3.8 Max and MiniMax use chat.
 // Inference paths include /openai, /anthropic or /google before the API version.
-// The gateway's /models list carries no protocol hint - only ids - so the protocol
-// is chosen from the model id (opencodeProtocolFor) and an unknown id falls back
-// to /chat/completions, the most common shape.
+// Routing uses the saved gateway and model id, independently of discovery.
+// An unknown id falls back to /chat/completions.
 //
 // The gateway is abuse-monitored and asks every client to identify itself with
 // its own User-Agent (not a generic SDK name) and to carry a stable per-
@@ -114,9 +113,8 @@ const (
 	opencodeGoogle                            // /models/<id>:generateContent (Google)
 )
 
-// opencodeProtocolFor picks the wire protocol from the model id. The gateway
-// publishes no machine-readable mapping, so this mirrors the catalog in the
-// OpenCode Go docs: Grok, GPT and Muse on Responses; Claude, Qwen and MiniMax M3
+// opencodeProtocolFor picks the wire protocol from the model id, following
+// the OpenCode Go docs: Grok, GPT and Muse on Responses; Claude, Qwen and MiniMax M3
 // on Anthropic; Gemini on Google; everything else (GLM, Kimi, DeepSeek, LongCat,
 // MiMo, Hy, Space Bunny, Step, Cat Jam, Omen and the free models) on the
 // OpenAI-compatible API, which is also the fallback for an id this does not
@@ -287,6 +285,7 @@ func newOpenCodeProvider(p ProviderInput, hc *http.Client) (Provider, error) {
 		return &opencodeGoogleProvider{input: p, client: client, base: strings.TrimSuffix(base, "/v1") + "/google/v1beta"}, nil
 	case opencodeMessages:
 		ap := newAnthropicProvider(p.Model, key, opencodeAnthropicBase(base), client, p.MaxTokens, p.Temperature, p.ReasoningEffort, "")
+		ap.openCodeMessages = true
 		ap.tempSet = p.TemperatureSet
 		ap.blocking = p.DisableStream
 		return ap, nil
@@ -377,7 +376,7 @@ func (p *opencodeResponsesProvider) Stream(ctx context.Context, messages []Messa
 	stream := ssestream.NewStream[responses.ResponseStreamEventUnion](newCodexEventDecoder(raw), reqErr)
 	defer func() { _ = stream.Close() }()
 
-	response, streamErr := consumeResponsesStream(stream, onChunk, "opencode", func(items []json.RawMessage) string {
+	response, streamErr := consumeResponsesStream(ctx, stream, onChunk, "opencode", func(items []json.RawMessage) string {
 		return p.encodeReasoningItems(items, scope)
 	}, replay)
 	if replay.opaqueInput || p.capabilities.losslessReplay || p.capabilities.dynamicInstructions {

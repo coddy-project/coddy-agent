@@ -18,6 +18,8 @@ func TestWebUISettingsUnsavedFeature(t *testing.T) {
 			"an edit makes Save stand out and says it is not saved until Save is pressed"},
 		{`^an edit put back as it was leaves Save as it was$`,
 			"an edit put back as it was leaves Save as it was"},
+		{`^only the models picked from the provider list are added after leaving an untouched model form$`,
+			"leaving an untouched model form saves only the models picked from the provider list"},
 		{`^closing the drawer over unsaved edits asks to save them or keep editing$`,
 			"closing Settings with unsaved edits asks to save them or keep editing"},
 		{`^Escape over unsaved edits asks first$`,

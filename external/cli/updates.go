@@ -124,7 +124,7 @@ func (a *App) applyLoopMessage(msg updateMsg) {
 			// A session that had no model to run on (a fresh install signing
 			// in) runs on the default the new configuration names.
 			a.modelID = a.config().Agent.Model
-			if a.modelID == "" {
+			if a.modelID == "" || (a.config().FindModelEntry(a.modelID) != nil && a.config().FindChatModel(a.modelID) == nil) {
 				a.modelID = a.config().FirstModelID()
 			}
 		}

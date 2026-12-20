@@ -176,6 +176,9 @@ func validateSubconfigs(cfg *Config) error {
 	if err := cfg.Sessions.Validate(); err != nil {
 		return fmt.Errorf("sessions: %w", err)
 	}
+	if err := cfg.Dashboard.Validate(); err != nil {
+		return fmt.Errorf("dashboard: %w", err)
+	}
 	if err := cfg.Compaction.Validate(); err != nil {
 		return fmt.Errorf("compaction: %w", err)
 	}
@@ -235,6 +238,8 @@ func applyDefaults(cfg *Config) {
 		cfg.Sessions.Dir = ""
 	}
 
+	cfg.Dashboard.ApplyDefaults()
+
 	cfg.Compaction.Normalize()
 	cfg.Compaction.ApplyDefaults()
 
@@ -249,7 +254,6 @@ func applyDefaults(cfg *Config) {
 	cfg.Memory.ApplyDefaults()
 
 	cfg.Decisions.Normalize()
-	cfg.Decisions.ApplyDefaults()
 
 	cfg.Scheduler.Normalize(p)
 	cfg.Scheduler.ApplyDefaults(p)

@@ -123,7 +123,7 @@ export function FieldHint(props: {
     : t("settings.fieldHint.ariaGeneric");
 
   return (
-    <>
+    <span className="field-hint-anchor">
       <button
         ref={buttonRef}
         type="button"
@@ -196,7 +196,7 @@ export function FieldHint(props: {
           </div>
         </PanePortal>
       ) : null}
-    </>
+    </span>
   );
 }
 

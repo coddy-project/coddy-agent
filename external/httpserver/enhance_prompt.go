@@ -55,11 +55,11 @@ func (s *Server) enhanceProvider(r *http.Request) (llm.Provider, error) {
 			}
 		}
 	}
-	if modelID == "" {
-		modelID = strings.TrimSpace(cfg.Agent.Model)
+	if cfg.FindChatModel(modelID) == nil {
+		modelID = session.ResolveModelID(cfg, "")
 	}
-	if modelID == "" && len(cfg.Models) > 0 {
-		modelID = cfg.Models[0].Model
+	if chatModels := cfg.ChatModels(); modelID == "" && len(chatModels) > 0 {
+		modelID = chatModels[0].Model
 	}
 	if cfg.ModelRunsACPAgent(modelID) {
 		// A local ACP agent answers inside a session only and would take the

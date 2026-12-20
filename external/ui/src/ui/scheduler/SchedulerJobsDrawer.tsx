@@ -8,6 +8,7 @@ import {
 } from "./hashRoute";
 import { sameTabInAppNavClick } from "../nav/sameTabInAppNav";
 import { useT } from "../i18n/I18nProvider";
+import { PanelHelp } from "../PanelHelp";
 import { taskTone } from "../tasks/taskStatus";
 import type { BackgroundTaskStatus } from "../tasks/types";
 
@@ -219,7 +220,10 @@ export function SchedulerJobsDrawer(props: {
       data-variant="drawer"
     >
       <div className="sessions-head">
-        <span>{t("scheduler.title")}</span>
+        <div className="panel-title-row">
+          <span>{t("scheduler.title")}</span>
+          <PanelHelp page="operate/scheduler" />
+        </div>
         <button
           type="button"
           className="sessions-close"

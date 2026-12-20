@@ -2,6 +2,7 @@ package llm
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -222,5 +223,139 @@ func TestOpenCodeLoginServesTheGatewayOfTheRow(t *testing.T) {
 		if _, err := labelled.Complete(context.Background(), nil, nil); err == nil || !strings.Contains(err.Error(), "("+tc.label+")") {
 			t.Errorf("api_base %q: label %v, want %s", tc.apiBase, err, tc.label)
 		}
+	}
+}
+
+func TestOpenCodeLoginImportsDecisionCapabilitiesWithoutPickingDecisionOnly(t *testing.T) {
+	opencodeConfigTestCatalog(t, `{"data":[{"id":"a-only","type":"decision","api":{"systemone":{}}},{"id":"b-chat","type":"chat","api":{"decisions":{},"responses":{}}}]}`)
+	cfg := opencodeConfigTestHome(t, "providers: []\nmodels: []\n")
+	if _, err := ApplyOpenCodeLoginToConfig(context.Background(), cfg, "opencode", "", "oc-key", ""); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := config.LoadFromCLI(config.CLIPaths{Home: cfg.Paths.Home})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loaded.Agent.Model != "opencode/b-chat" {
+		t.Errorf("agent.model = %q", loaded.Agent.Model)
+	}
+	for id, api := range map[string]string{"a-only": "systemone", "b-chat": "decisions"} {
+		m := loaded.FindModelEntry("opencode/" + id)
+		if m == nil || m.Decisions == nil || !m.Decisions.Enable || m.Decisions.API != api || m.Decisions.Only != (id == "a-only") || !m.Decisions.Detected {
+			t.Errorf("%s: imported %+v", id, m)
+		}
+	}
+}
+
+func TestOpenCodeLoginRefreshesCachedDecisionOptions(t *testing.T) {
+	opencodeConfigTestCatalog(t, `{"data":[{"id":"vendor/cached","type":"chat","api":{"decisions":{},"responses":{}}},{"id":"vendor/manual","type":"decision","api":{"systemone":{}}},{"id":"vendor/unset","type":"decision","api":{"systemone":{}}}]}`)
+	cfg := opencodeConfigTestHome(t, `providers: [{name: opencode, type: opencode}]
+models:
+  - model: opencode/vendor/cached
+    max_tokens: 123
+    decisions: {enable: false, only: true, detected: true}
+  - model: opencode/vendor/manual
+    decisions: {enable: false}
+  - model: opencode/vendor/unset
+`)
+	if _, err := ApplyOpenCodeLoginToConfig(context.Background(), cfg, "opencode", "", "oc-key", ""); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := config.LoadFromCLI(config.CLIPaths{Home: cfg.Paths.Home})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for ref, want := range map[string]string{
+		"opencode/vendor/cached": `{"enable":true,"api":"decisions","detected":true}`,
+		"opencode/vendor/manual": `{"enable":false}`,
+		"opencode/vendor/unset":  `{"enable":true,"api":"systemone","only":true,"detected":true}`,
+	} {
+		m := loaded.FindModelEntry(ref)
+		got, err := json.Marshal(m.Decisions)
+		if err != nil || string(got) != want {
+			t.Errorf("%s: options = %s (%v), want %s", ref, got, err, want)
+		}
+	}
+	if loaded.Agent.Model != "opencode/vendor/cached" || loaded.FindModelEntry("opencode/vendor/cached").MaxTokens != 123 {
+		t.Fatalf("login did not preserve the model row or choose the refreshed chat model: %+v", loaded.Models)
+	}
+}
+
+func TestOpenCodeLoginDoesNotReplaceNewerManualDecisionOptions(t *testing.T) {
+	opencodeConfigTestCatalog(t, `{"data":[{"id":"vendor/classifier","type":"decision","api":{"systemone":{}}}]}`)
+	const source = `providers: [{name: opencode, type: opencode}]
+models:
+  - model: opencode/vendor/classifier
+    decisions: {enable: false, only: true, detected: true}
+`
+	cfg := opencodeConfigTestHome(t, source)
+	manual := strings.Replace(source, ", detected: true", "", 1)
+	if err := os.WriteFile(cfg.Paths.ConfigPath, []byte(manual), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ApplyOpenCodeLoginToConfig(context.Background(), cfg, "opencode", "", "oc-key", ""); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := config.LoadFromCLI(config.CLIPaths{Home: cfg.Paths.Home})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m := loaded.FindModelEntry("opencode/vendor/classifier"); m == nil || m.Decisions == nil || *m.Decisions != (config.DecisionsModelOptions{Only: true}) {
+		t.Fatalf("login replaced a newer manual override: %+v", m)
+	}
+}
+
+func TestOpenCodeLoginImportsModalitiesWithoutChangingExistingRows(t *testing.T) {
+	opencodeConfigTestCatalog(t, `{"data":[{"id":"fresh","modalities":{"input":["text","image"],"output":["text","image"]}},{"id":"gpt-4o","modalities":{"input":["text"],"output":["text"]}},{"id":"existing","modalities":{"input":["image"],"output":["image"]}}]}`)
+	cfg := opencodeConfigTestHome(t, "providers:\n  - name: opencode\n    type: opencode\nmodels:\n  - model: opencode/existing\n    multimodal: false\n    image_generation: false\n")
+	if _, err := ApplyOpenCodeLoginToConfig(context.Background(), cfg, "opencode", "", "oc-key", ""); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := config.LoadFromCLI(config.CLIPaths{Home: cfg.Paths.Home})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fresh := loaded.FindModelEntry("opencode/fresh")
+	if fresh == nil || !fresh.Multimodal || !fresh.ImageGeneration {
+		t.Fatalf("fresh: %+v", fresh)
+	}
+	for _, id := range []string{"existing", "gpt-4o"} {
+		m := loaded.FindModelEntry("opencode/" + id)
+		if m == nil || m.Multimodal || m.ImageGeneration {
+			t.Errorf("%s: %+v", id, m)
+		}
+	}
+}
+
+func TestOpenCodeLoginImportsGatewayMetadata(t *testing.T) {
+	opencodeConfigTestCatalog(t, `{"data":[
+		{"id":"vision","modalities":{"input":["text","image/jpeg"]},
+		 "limit":{"context":1000000,"output":384000},
+		 "capabilities":{"reasoning":{"supported":true,"effort":["low","high","max"],"default":{"type":"effort","value":"max"}}}},
+		{"id":"dedicated","limit":{"context":400000,"input":272000,"output":128000}},
+		{"id":"gpt-5-custom","capabilities":{"reasoning":{"supported":false}}},
+		{"id":"manual","limit":{"context":100000,"output":9000},"capabilities":{"reasoning":{"effort":["low"]}}}
+	]}`)
+	cfg := opencodeConfigTestHome(t, "providers: [{name: oc, type: opencode}]\nmodels: [{model: oc/manual, max_tokens: 321, reasoning_levels: [high]}]\n")
+	if _, err := ApplyOpenCodeLoginToConfig(t.Context(), cfg, "oc", opencodeGoBaseURL, "oc-key", ""); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.LoadFromCLI(config.CLIPaths{Home: cfg.Paths.Home})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := cfg.FindModelEntry("oc/vision")
+	if m == nil || !m.Multimodal || m.MaxContextTokens != 1000000 || m.MaxTokens != 50000 ||
+		strings.Join(cfg.ReasoningChoicesFor(m), ",") != "low,high,max" || cfg.DefaultReasoningLevelFor(m) != "max" {
+		t.Errorf("imported vision model: %+v", m)
+	}
+	if m := cfg.FindModelEntry("oc/dedicated"); m == nil || m.MaxContextTokens != 272000 || m.MaxTokens != 128000 {
+		t.Errorf("separate input budget: %+v", m)
+	}
+	if m := cfg.FindModelEntry("oc/gpt-5-custom"); m == nil || m.ReasoningLevels == nil || len(cfg.ReasoningChoicesFor(m)) != 0 {
+		t.Errorf("explicitly unsupported reasoning: %+v", m)
+	}
+	if m := cfg.FindModelEntry("oc/manual"); m == nil || m.MaxTokens != 321 || strings.Join(cfg.ReasoningChoicesFor(m), ",") != "high" {
+		t.Errorf("manual settings changed: %+v", m)
 	}
 }

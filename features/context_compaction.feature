@@ -108,5 +108,6 @@ Feature: Context compaction
     When the session is compacted 6 times, with 2 exchanges added before each compaction after the first
     Then a compaction merged the earliest summaries into one row that starts the chain
     And every fold and merge request carries the standing guidance once
+    And the client sees the merge start and finish on the same compaction row
     And the transcript still contains every summary row that was written
     And the next LLM request carries less than a third of the window in summaries

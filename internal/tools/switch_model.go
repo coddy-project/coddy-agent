@@ -19,10 +19,9 @@ const ToolSwitchModel = "switch_model"
 func SwitchModelTool(cfg *config.Config) *tooling.Tool {
 	var models []string
 	if cfg != nil {
-		for i := range cfg.Models {
-			ent := &cfg.Models[i]
+		for _, ent := range cfg.ChatModels() {
 			line := "- " + ent.Model
-			if levels := cfg.ReasoningChoicesFor(ent); len(levels) > 0 {
+			if levels := cfg.ReasoningChoicesFor(&ent); len(levels) > 0 {
 				line += " (reasoning: " + strings.Join(levels, ", ") + ")"
 			}
 			models = append(models, line)

@@ -2,13 +2,16 @@ import { useMemo, useState } from "react";
 
 import { formatTurnTokens } from "../chat/turnProgress";
 import { useT } from "../i18n/I18nProvider";
+import { ProviderModelCapabilities } from "./ProviderModelCapabilities";
 import { IconCheck, IconPlus, IconSync } from "./icons";
 import { SETTINGS_TEXTS, landmarkAnchor } from "./settingsSections";
 import { SpecialRows, useSpecialRowLabel } from "./SettingsSpecialRows";
 import type { Owned, SettingsBlock } from "../extensions/contributions";
 import {
   modelDisplayName,
+  modelConfigFromListing,
   kimiSourceMatches,
+  listingMatchesProvider,
   providerRowFetchable,
   useAutoProviderModels,
   type FetchedModel,
@@ -84,7 +87,7 @@ export function ProviderModelList(props: {
 }) {
   const { provider, existingModels, onAddModel, onRemoveModel } = props;
   const { t, tp, locale } = useT();
-  const { loading, models, error, fetched, fetchModels } =
+  const { loading, models, error, fetched, fetchModels, listedProvider } =
     useAutoProviderModels(provider);
   const [filter, setFilter] = useState("");
 
@@ -162,18 +165,15 @@ export function ProviderModelList(props: {
             return;
           }
           const validModel =
-            model &&
-            (str(provider.type).trim() === "kimi" || model.kimi_source) &&
-            !kimiSourceMatches(model, provider)
-              ? undefined
-              : model;
+            model && listingMatchesProvider(model, provider, listedProvider)
+              ? model
+              : undefined;
+          const flags = modelConfigFromListing(validModel);
           const args = [
             full,
             validModel?.context_window || validModel?.catalog?.context_window,
-            catalogFor(validModel)?.max_tokens,
-            validModel?.kimi_source
-              ? validModel.kimi_image_input
-              : catalogFor(validModel)?.multimodal,
+            validModel?.max_tokens ?? catalogFor(validModel)?.max_tokens,
+            flags.multimodal,
           ] as const;
           const source = validModel?.kimi_source;
           if (
@@ -188,14 +188,30 @@ export function ProviderModelList(props: {
               region: source.region,
             };
             onAddModel(...args, metadata, validModel);
-          } else if (
-            source &&
-            validModel &&
-            kimiSourceMatches(validModel, provider)
-          ) {
+          } else if (source && validModel) {
             onAddModel(...args, undefined, validModel);
           } else {
-            onAddModel(...args);
+            // A decisions detection belongs to the provider that answered.
+            const { decisions, ...listing } = validModel ?? {};
+            const currentDecisions =
+              listedProvider === provider ? decisions : undefined;
+            if (
+              validModel &&
+              (currentDecisions ||
+                validModel.reasoning_levels !== undefined ||
+                flags.image_generation !== undefined ||
+                validModel.text_output !== undefined)
+            ) {
+              onAddModel(
+                ...args,
+                undefined,
+                currentDecisions
+                  ? validModel
+                  : { ...listing, id: validModel.id },
+              );
+            } else {
+              onAddModel(...args);
+            }
           }
         }}
       >
@@ -271,6 +287,10 @@ export function ProviderModelList(props: {
                   title={modelDisplayName(m)}
                 >
                   <span className="provider-models-item-id">{m.id}</span>
+                  <ProviderModelCapabilities
+                    model={m}
+                    showDecisions={listedProvider === provider}
+                  />
                   {contextWindow ? (
                     <span
                       className="provider-models-item-ctx"

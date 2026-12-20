@@ -1,6 +1,7 @@
 package computeruse
 
 import (
+	"errors"
 	"image"
 	"testing"
 	"unsafe"
@@ -86,5 +87,56 @@ func TestWindowsInputLayout(t *testing.T) {
 	}
 	if _, err := chord("ctrl+invalid"); err == nil {
 		t.Fatal("invalid key accepted")
+	}
+}
+
+func TestSendInputShortWriteReleasesAcceptedPresses(t *testing.T) {
+	events, err := chord("ctrl+shift+a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := 0
+	err = sendWith(func(batch []packet) (int, error) {
+		calls++
+		if calls == 1 {
+			return 2, errors.New("input busy")
+		}
+		if len(batch) != 2 || batch[0].payload.keyScan != 16 || batch[0].payload.keyFlags&2 == 0 || batch[1].payload.keyScan != 17 || batch[1].payload.keyFlags&2 == 0 {
+			t.Errorf("incorrect recovery batch: %#v", batch)
+		}
+		return len(batch), nil
+	}, events...)
+	if err == nil || calls != 2 {
+		t.Fatalf("err=%v calls=%d", err, calls)
+	}
+}
+
+func TestSendInputShortWriteReleasesMouseButton(t *testing.T) {
+	calls := 0
+	err := sendWith(func(batch []packet) (int, error) {
+		calls++
+		if calls == 1 {
+			return 1, errors.New("input busy")
+		}
+		if len(batch) != 1 || batch[0].payload.mouseFlags != 4 {
+			t.Errorf("incorrect mouse recovery: %#v", batch)
+		}
+		return len(batch), nil
+	}, mouse(2, 0), mouse(4, 0))
+	if err == nil || calls != 2 {
+		t.Fatalf("err=%v calls=%d", err, calls)
+	}
+}
+
+func TestDPISetupFailure(t *testing.T) {
+	for name, call := range map[string]func(uintptr) (uintptr, error){
+		"missing": nil,
+		"failed": func(uintptr) (uintptr, error) {
+			return 0, errors.New("denied")
+		},
+	} {
+		if _, err := configureDPIAwareness(call); err == nil {
+			t.Errorf("%s DPI setup accepted", name)
+		}
 	}
 }

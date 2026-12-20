@@ -1,6 +1,8 @@
 import { neuralDeepRegions } from "../settings/neuralDeepRegions";
 import {
   kimiSourceMatches,
+  modelConfigFromListing,
+  providerModelSupportsText,
   type FetchedModel,
 } from "../settings/useProviderModels";
 
@@ -213,6 +215,7 @@ export function startingModelId(
   preset: ProviderPreset,
   catalog: FetchedModel[],
 ): string {
+  catalog = catalog.filter(providerModelSupportsText);
   if (catalog.length === 0) return "";
   const prefix = `${preset.providerName}/`;
   const bare = preset.defaultModel.startsWith(prefix)
@@ -349,28 +352,28 @@ export function buildOnboardingConfig(input: {
       ? undefined
       : candidate;
   const models = rows(baseDoc.models);
-  const existingModel = models.find((row) => String(row.model || "") === model);
-  if (!existingModel) {
-    const modelRow: Record<string, unknown> = { model };
+  const existingModelIds = new Set(
+    models.map((row) => String(row.model || "")),
+  );
+  const addModel = (model: string, listed?: FetchedModel) => {
+    if (existingModelIds.has(model)) return;
+    existingModelIds.add(model);
+    const capability = modelConfigFromListing(listed);
+    const modelRow: Record<string, unknown> = { model, ...capability };
     const catalog =
       listed?.catalog &&
       (!listed.context_window ||
         listed.context_window === listed.catalog.context_window)
         ? listed.catalog
         : undefined;
-    modelRow.max_tokens = catalog?.max_tokens ?? 8192;
+    modelRow.max_tokens = listed?.max_tokens ?? catalog?.max_tokens ?? 8192;
     const contextWindow =
       listed?.context_window ||
       listed?.catalog?.context_window ||
       preset.maxContextTokens;
     if (contextWindow) modelRow.max_context_tokens = contextWindow;
-    if (
-      preset.providerType !== "kimi" ||
-      listed?.kimi_image_input !== undefined
-    ) {
-      modelRow.multimodal =
-        listed?.kimi_image_input ??
-        (catalog ? catalog.multimodal === true : preset.multimodal);
+    if (capability.multimodal === undefined && preset.providerType !== "kimi") {
+      modelRow.multimodal = catalog ? false : preset.multimodal;
     }
     if (listed?.kimi_protocol && listed.kimi_source)
       modelRow.kimi_metadata = {
@@ -379,14 +382,21 @@ export function buildOnboardingConfig(input: {
         mode: listed.kimi_source.mode,
         region: listed.kimi_source.region,
       };
-    if (listed?.kimi_reasoning_levels)
-      modelRow.reasoning_levels = listed.kimi_reasoning_levels;
-    if (listed?.kimi_default_reasoning)
-      modelRow.reasoning_default = listed.kimi_default_reasoning;
+    const levels = listed?.reasoning_levels ?? listed?.kimi_reasoning_levels;
+    const defaultLevel =
+      listed?.reasoning_default ?? listed?.kimi_default_reasoning;
+    if (levels !== undefined) modelRow.reasoning_levels = levels;
+    if (defaultLevel) modelRow.reasoning_default = defaultLevel;
     if (["openai", "codex", "devin"].includes(preset.id))
       modelRow.reasoning_default ??= "medium";
     else modelRow.temperature = 0.2;
     models.push(modelRow);
+  };
+  addModel(model, listed);
+  for (const candidate of input.catalog) {
+    if (candidate.decisions?.enable) {
+      addModel(providerModelRef(preset, candidate.id), candidate);
+    }
   }
 
   return {

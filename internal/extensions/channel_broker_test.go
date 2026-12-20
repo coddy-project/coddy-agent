@@ -43,6 +43,9 @@ func TestBrokerAndLocalHostFollowLiveChannelRegistration(t *testing.T) {
 	if raw, err := hostCall(t, host, entry, "channel.admins", request); err != nil || string(raw) != `{"admins":["admin"]}` {
 		t.Errorf("channel.admins: %s %v", raw, err)
 	}
+	if raw, err := hostCall(t, host, entry, "channel.admitted", request); err != nil || string(raw) != `{"admins":["admin"]}` {
+		t.Errorf("channel.admitted: %s %v", raw, err)
+	}
 	store := NewStore(home)
 	for _, enabled := range []bool{false, true} {
 		if _, err := store.SetEnabled(entry.ID, entry.SHA256, enabled); err != nil {

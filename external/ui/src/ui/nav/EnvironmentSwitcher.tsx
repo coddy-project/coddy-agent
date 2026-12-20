@@ -1,3 +1,4 @@
+import { PanelHelp } from "../PanelHelp";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { useT } from "../i18n/I18nProvider";
@@ -430,8 +431,14 @@ export function EnvironmentSwitcher(props: {
                         }
                 }
               >
-                <div className="mode-menu-group-label">
-                  {t("env.groupEnvironment")}
+                <div className="panel-title-row">
+                  <div className="mode-menu-group-label">
+                    {t("env.groupEnvironment")}
+                  </div>
+                  <PanelHelp
+                    page="surfaces/web-ui#environment-local--remote-server"
+                    onNavigate={closeMenu}
+                  />
                 </div>
                 <button
                   type="button"

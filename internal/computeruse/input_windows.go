@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"image"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf16"
@@ -42,15 +43,57 @@ func key(code, flags uint32) packet {
 	return p
 }
 
+type inputSender func([]packet) (int, error)
+
+func sendInputBatch(events []packet) (int, error) {
+	n, _, err := sendInput.Call(uintptr(len(events)), uintptr(unsafe.Pointer(&events[0])), unsafe.Sizeof(events[0])) //nolint:gosec // G103: SendInput takes the array, count and native element size.
+	return int(n), err
+}
+
 func send(events ...packet) error {
+	return sendWith(sendInputBatch, events...)
+}
+
+func sendWith(sender inputSender, events ...packet) error {
 	if len(events) == 0 {
 		return errors.New("empty input")
 	}
-	n, _, err := sendInput.Call(uintptr(len(events)), uintptr(unsafe.Pointer(&events[0])), unsafe.Sizeof(events[0])) //nolint:gosec // G103: SendInput takes the array, count and native element size.
-	if n != uintptr(len(events)) {
-		return fmt.Errorf("desktop accepted %d of %d input events: %w", n, len(events), err)
+	n, err := sender(events)
+	if n == len(events) {
+		return nil
 	}
-	return nil
+	if err == nil {
+		err = errors.New("the system input queue is unavailable")
+	}
+	err = fmt.Errorf("desktop accepted %d of %d input events: %w", n, len(events), err)
+	if n > 0 && n < len(events) {
+		ups := recoveryUps(events[:n])
+		if len(ups) > 0 {
+			if released, _ := sender(ups); released != len(ups) {
+				return fmt.Errorf("%w; released only %d of %d inputs", err, released, len(ups))
+			}
+		}
+	}
+	return err
+}
+
+// Chords release in reverse order. Unicode and mouse clicks are adjacent
+// down/up pairs. Only unwind the accepted prefix, never replay the suffix.
+func recoveryUps(events []packet) []packet {
+	var ups []packet
+	for _, e := range events {
+		switch {
+		case e.kind == 1 && e.payload.keyFlags&2 == 0:
+			e.payload.keyFlags |= 2
+			ups = append(ups, e)
+		case e.kind == 0 && (e.payload.mouseFlags == 2 || e.payload.mouseFlags == 8):
+			ups = append(ups, mouse(e.payload.mouseFlags<<1, 0))
+		case len(ups) > 0 && ups[len(ups)-1] == e:
+			ups = ups[:len(ups)-1]
+		}
+	}
+	slices.Reverse(ups)
+	return ups
 }
 
 var keys = map[string]uint32{
@@ -183,19 +226,19 @@ func drag(ctx context.Context, t target, from, to image.Point) (err error) {
 	return nil
 }
 
-func (winDesktop) input(ctx context.Context, t target, a action, from, to image.Point) error {
+func (winDesktop) input(ctx context.Context, t target, a action, from, to image.Point) (image.Point, error) {
 	if err := checkInput(ctx, t); err != nil {
-		return err
+		return image.Point{}, err
 	}
 	switch a.Name {
 	case "type":
-		return send(unicodeInput(a.Text)...)
+		return image.Point{}, send(unicodeInput(a.Text)...)
 	case "key":
 		events, err := chord(a.Key)
 		if err != nil {
-			return err
+			return image.Point{}, err
 		}
-		return send(events...)
+		return image.Point{}, send(events...)
 	}
 	var selected uintptr
 	if a.Ref != "" {
@@ -209,28 +252,28 @@ func (winDesktop) input(ctx context.Context, t target, a action, from, to image.
 			}
 		}
 		if !found {
-			return errors.New("control unavailable, inspect controls again")
+			return image.Point{}, errors.New("control unavailable, inspect controls again")
 		}
 	}
 	if err := move(ctx, t, from); err != nil {
-		return err
+		return image.Point{}, err
 	}
 	if selected != 0 && windowAt(from) != selected {
-		return errors.New("control is disabled or covered, inspect controls again")
+		return image.Point{}, errors.New("control is disabled or covered, inspect controls again")
 	}
 	switch a.Name {
 	case "move":
-		return nil
+		return from, nil
 	case "click":
-		return send(mouse(2, 0), mouse(4, 0))
+		return from, send(mouse(2, 0), mouse(4, 0))
 	case "double_click":
-		return send(mouse(2, 0), mouse(4, 0), mouse(2, 0), mouse(4, 0))
+		return from, send(mouse(2, 0), mouse(4, 0), mouse(2, 0), mouse(4, 0))
 	case "right_click":
-		return send(mouse(8, 0), mouse(16, 0))
+		return from, send(mouse(8, 0), mouse(16, 0))
 	case "scroll":
-		return send(mouse(0x800, uint32(a.Steps*120))) //nolint:gosec // G115: wheel delta is a signed value stored in a DWORD.
+		return from, send(mouse(0x800, uint32(a.Steps*120))) //nolint:gosec // G115: wheel delta is a signed value stored in a DWORD.
 	case "drag":
-		return drag(ctx, t, from, to)
+		return to, drag(ctx, t, from, to)
 	}
-	return errors.New("unsupported input action")
+	return image.Point{}, errors.New("unsupported input action")
 }

@@ -1,0 +1,800 @@
+{
+  "alibaba": {
+    "decision-model": {
+      "api": "systemone",
+      "only": true
+    }
+  },
+  "alibaba-cn": {
+    "decision-model": {
+      "api": "systemone",
+      "only": true
+    }
+  },
+  "alibaba-token-plan": {
+    "decision-model": {
+      "api": "systemone",
+      "only": true
+    }
+  },
+  "alibaba-token-plan-cn": {
+    "decision-model": {
+      "api": "systemone",
+      "only": true
+    }
+  },
+  "amd": {
+    "Clef": {
+      "api": "systemone",
+      "only": true
+    },
+    "d3": {
+      "api": "systemone",
+      "only": true
+    },
+    "d3-flash": {
+      "api": "systemone",
+      "only": true
+    }
+  },
+  "azure": {
+    "gpt-6-luna": {
+      "api": "decisions"
+    },
+    "microsoft-decision-1.1": {
+      "api": "systemone",
+      "only": true
+    }
+  },
+  "baseten": {
+    "decision-models/baseten-bison-latest": {
+      "api": "systemone",
+      "only": true
+    },
+    "decision-models/baseten-elephant-9b-latest": {
+      "api": "systemone",
+      "only": true
+    },
+    "decision-models/baseten-groundhog-latest": {
+      "api": "systemone",
+      "only": true
+    },
+    "decision-models/baseten-joey-2b-latest": {
+      "api": "systemone",
+      "only": true
+    },
+    "decision-models/baseten-mammoth-27b-latest": {
+      "api": "systemone",
+      "only": true
+    }
+  },
+  "butler": {
+    "cicero": {
+      "api": "systemone",
+      "only": true
+    }
+  },
+  "cloudflare-ai-gateway": {
+    "google/gemini-decision-1": {
+      "only": true
+    },
+    "typesafe/jev": {
+      "only": true
+    },
+    "typesafe/jev-1.14.0": {
+      "only": true
+    }
+  },
+  "cloudflare-workers-ai": {
+    "@cf/cloudflare/clef": {
+      "only": true
+    },
+    "@cf/cloudflare/clef-2": {
+      "only": true
+    },
+    "@cf/cloudflare/clef-flash": {
+      "only": true
+    },
+    "@cf/cloudflare/clef-omni": {
+      "only": true
+    }
+  },
+  "concentrate": {
+    "clef": {
+      "api": "systemone",
+      "only": true
+    },
+    "clef-2": {
+      "api": "systemone",
+      "only": true
+    },
+    "clef-flash": {
+      "api": "systemone",
+      "only": true
+    },
+    "elephant-1": {
+      "api": "systemone",
+      "only": true
+    },
+    "gemini-decision-1": {
+      "api": "systemone",
+      "only": true
+    },
+    "gpt-6-luna-decisions": {
+      "api": "systemone",
+      "only": true
+    },
+    "jev-1.13.0": {
+      "api": "systemone",
+      "only": true
+    },
+    "jev-1.14.0": {
+      "api": "systemone",
+      "only": true
+    },
+    "jev-1.16.0": {
+      "api": "systemone",
+      "only": true
+    },
+    "mammoth-1": {
+      "api": "systemone",
+      "only": true
+    },
+    "mercury-decide": {
+      "api": "systemone",
+      "only": true
+    }
+  },
+  "decisionmodels": {
+    "reax-1": {
+      "api": "systemone",
+      "only": true
+    },
+    "reax-1.3": {
+      "api": "systemone",
+      "only": true
+    },
+    "reax-1.5": {
+      "api": "systemone",
+      "only": true
+    },
+    "s1-fast": {
+      "api": "systemone",
+      "only": true
+    },
+    "s1-pro": {
+      "api": "systemone",
+      "only": true
+    },
+    "s1-vision": {
+      "api": "systemone",
+      "only": true
+    }
+  },
+  "deepinfra": {
+    "Cloudflare/clef": {
+      "api": "systemone",
+      "only": true
+    },
+    "Cloudflare/clef-flash": {
+      "api": "systemone",
+      "only": true
+    },
+    "nace-ai/drex-max": {
+      "api": "systemone",
+      "only": true
+    },
+    "nace-ai/drex-max-finance": {
+      "api": "systemone",
+      "only": true
+    },
+    "nace-ai/drex-max-v2": {
+      "api": "systemone",
+      "only": true
+    },
+    "nace-ai/drex-v1.5": {
+      "api": "systemone",
+      "only": true
+    },
+    "nace-ai/drex-v2.0": {
+      "api": "systemone",
+      "only": true
+    },
+    "nvidia/NVIDIA-Nemotron-3.5-Decision-8B-NVFP4": {
+      "api": "systemone",
+      "only": true
+    }
+  },
+  "digitalocean": {
+    "typesafe-jev-1.13.0": {
+      "api": "systemone",
+      "only": true
+    }
+  },
+  "fireworks-ai": {
+    "accounts/fireworks/models/rune": {
+      "api": "systemone",
+      "only": true
+    },
+    "accounts/fireworks/routers/rune": {
+      "api": "systemone",
+      "only": true
+    }
+  },
+  "google": {
+    "gemini-decision-1": {
+      "only": true
+    },
+    "gemini-decision-2": {
+      "only": true
+    }
+  },
+  "google-vertex": {
+    "gemini-decision-2": {
+      "only": true
+    }
+  },
+  "greenpt": {
+    "metis": {
+      "api": "systemone",
+      "only": true
+    }
+  },
+  "inception": {
+    "mercury-decide": {
+      "api": "systemone",
+      "only": true
+    }
+  },
+  "melious": {
+    "clef": {
+      "api": "systemone",
+      "only": true
+    },
+    "clef-flash": {
+      "api": "systemone",
+      "only": true
+    }
+  },
+  "meragpt": {
+    "decider-1": {
+      "api": "systemone",
+      "only": true
+    }
+  },
+  "morph": {
+    "prism-text": {
+      "api": "systemone",
+      "only": true
+    },
+    "reflex": {
+      "api": "systemone",
+      "only": true
+    }
+  },
+  "nearai": {
+    "levanto/sage-2": {
+      "api": "systemone",
+      "only": true
+    },
+    "levanto/sage2": {
+      "api": "systemone",
+      "only": true
+    },
+    "typesafe/jev-1.13": {
+      "api": "systemone",
+      "only": true
+    }
+  },
+  "nvidia": {
+    "nvidia/nemotron-3.5-decision-8b": {
+      "api": "systemone",
+      "only": true
+    },
+    "perplexity-ai/pplx-decider-v1.3": {
+      "api": "systemone",
+      "only": true
+    }
+  },
+  "ollama-cloud": {
+    "clef-2:35b-a3b": {
+      "api": "systemone",
+      "only": true
+    },
+    "clef:27b": {
+      "api": "systemone",
+      "only": true
+    }
+  },
+  "openai": {
+    "gpt-6-luna": {
+      "api": "decisions"
+    }
+  },
+  "opencode": {
+    "gemini-decision-1": {
+      "api": "systemone",
+      "only": true
+    },
+    "gemini-decision-2": {
+      "api": "systemone",
+      "only": true
+    },
+    "gpt-6-luna-decision": {
+      "api": "systemone",
+      "only": true
+    },
+    "jev-1.13": {
+      "api": "systemone",
+      "only": true
+    },
+    "jev-1.13-free": {
+      "api": "systemone",
+      "only": true
+    },
+    "jev-1.14": {
+      "api": "systemone",
+      "only": true
+    },
+    "jev-1.16": {
+      "api": "systemone",
+      "only": true
+    }
+  },
+  "opencode-go": {
+    "gemini-decision-1": {
+      "api": "systemone",
+      "only": true
+    },
+    "gemini-decision-2": {
+      "api": "systemone",
+      "only": true
+    },
+    "gpt-6-luna-decision": {
+      "api": "systemone",
+      "only": true
+    },
+    "jev-1.14": {
+      "api": "systemone",
+      "only": true
+    },
+    "jev-1.16": {
+      "api": "systemone",
+      "only": true
+    }
+  },
+  "openrouter": {
+    "antdigital/lingdt-decision-fast-1.0:free": {
+      "api": "systemone",
+      "only": true
+    },
+    "baseten/bison-1": {
+      "api": "systemone",
+      "only": true
+    },
+    "baseten/elephant-1": {
+      "api": "systemone",
+      "only": true
+    },
+    "baseten/groundhog-1": {
+      "api": "systemone",
+      "only": true
+    },
+    "baseten/joey-1": {
+      "api": "systemone",
+      "only": true
+    },
+    "baseten/mammoth-1": {
+      "api": "systemone",
+      "only": true
+    },
+    "celeris/celeris-1.1-decision": {
+      "api": "systemone",
+      "only": true
+    },
+    "cloudflare/clairic": {
+      "api": "systemone",
+      "only": true
+    },
+    "cloudflare/clef": {
+      "api": "systemone",
+      "only": true
+    },
+    "cloudflare/clef-2": {
+      "api": "systemone",
+      "only": true
+    },
+    "cloudflare/clef-flash": {
+      "api": "systemone",
+      "only": true
+    },
+    "cloudflare/clef-omni": {
+      "api": "systemone",
+      "only": true
+    },
+    "google/gemini-decision-1": {
+      "api": "systemone",
+      "only": true
+    },
+    "google/gemini-decision-2": {
+      "api": "systemone",
+      "only": true
+    },
+    "heygen/heygen-decision-1": {
+      "api": "systemone",
+      "only": true
+    },
+    "heygen/heygen-decision-1-turbo": {
+      "api": "systemone",
+      "only": true
+    },
+    "jaredpalmer/kev-4b": {
+      "api": "systemone",
+      "only": true
+    },
+    "langchain/raven-1:free": {
+      "api": "systemone",
+      "only": true
+    },
+    "levanto/sage2": {
+      "api": "systemone",
+      "only": true
+    },
+    "liquid/d1-ultra": {
+      "api": "systemone",
+      "only": true
+    },
+    "liquid/d1.2": {
+      "api": "systemone",
+      "only": true
+    },
+    "liquid/d1.3": {
+      "api": "systemone",
+      "only": true
+    },
+    "liquid/d1.3-ultra": {
+      "api": "systemone",
+      "only": true
+    },
+    "microsoft/microsoft-decision-1": {
+      "api": "systemone",
+      "only": true
+    },
+    "microsoft/microsoft-decision-1.1": {
+      "api": "systemone",
+      "only": true
+    },
+    "morph/prism": {
+      "api": "systemone",
+      "only": true
+    },
+    "morph/reflex": {
+      "api": "systemone",
+      "only": true
+    },
+    "nace-ai/drex-max-v2": {
+      "api": "systemone",
+      "only": true
+    },
+    "nvidia/nemotron-3.5-decision-8b": {
+      "api": "systemone",
+      "only": true
+    },
+    "nvidia/nemotron-3.5-decision-8b:free": {
+      "api": "systemone",
+      "only": true
+    },
+    "openai/gpt-6-luna-decisions": {
+      "api": "systemone",
+      "only": true
+    },
+    "parallel/decisions-fast": {
+      "api": "systemone",
+      "only": true
+    },
+    "perplexity/guardian-1-decider": {
+      "api": "systemone",
+      "only": true
+    },
+    "perplexity/pplx-decider-flash-v1.2": {
+      "api": "systemone",
+      "only": true
+    },
+    "perplexity/pplx-decider-flash-v1.3:free": {
+      "api": "systemone",
+      "only": true
+    },
+    "perplexity/pplx-decider-v1.2": {
+      "api": "systemone",
+      "only": true
+    },
+    "perplexity/pplx-decider-v1.3:free": {
+      "api": "systemone",
+      "only": true
+    },
+    "respan/span-01": {
+      "api": "systemone",
+      "only": true
+    },
+    "respan/span-01-lite": {
+      "api": "systemone",
+      "only": true
+    },
+    "respan/span-01-lite:free": {
+      "api": "systemone",
+      "only": true
+    },
+    "respan/span-02": {
+      "api": "systemone",
+      "only": true
+    },
+    "scaledown/classify-1": {
+      "api": "systemone",
+      "only": true
+    },
+    "togethercomputer/tev1-4b-experimental": {
+      "api": "systemone",
+      "only": true
+    },
+    "typesafe/jev-1.13": {
+      "api": "systemone",
+      "only": true
+    },
+    "typesafe/jev-1.14": {
+      "api": "systemone",
+      "only": true
+    },
+    "typesafe/jev-1.16": {
+      "api": "systemone",
+      "only": true
+    },
+    "upstage/solar-decide": {
+      "api": "systemone",
+      "only": true
+    },
+    "upstage/solar-decide-flash": {
+      "api": "systemone",
+      "only": true
+    },
+    "~google/gemini-decision-latest": {
+      "api": "systemone",
+      "only": true
+    },
+    "~liquid/d1-latest": {
+      "api": "systemone",
+      "only": true
+    },
+    "~liquid/d1-ultra-latest": {
+      "api": "systemone",
+      "only": true
+    },
+    "~perplexity/guardian-decider-latest": {
+      "api": "systemone",
+      "only": true
+    },
+    "~perplexity/pplx-decider-flash-latest": {
+      "api": "systemone",
+      "only": true
+    },
+    "~perplexity/pplx-decider-latest": {
+      "api": "systemone",
+      "only": true
+    },
+    "~typesafe/jev-latest": {
+      "api": "systemone",
+      "only": true
+    }
+  },
+  "perplexity-agent": {
+    "pplx-decider-flash-v1.2": {
+      "api": "systemone",
+      "only": true
+    },
+    "pplx-decider-v1.2": {
+      "api": "systemone",
+      "only": true
+    }
+  },
+  "phala": {
+    "jaredpalmer/kev-4b": {
+      "api": "systemone",
+      "only": true
+    }
+  },
+  "sarvam": {
+    "clef": {
+      "api": "systemone",
+      "only": true
+    },
+    "sarvam-prism": {
+      "api": "systemone",
+      "only": true
+    }
+  },
+  "subq": {
+    "subq-snap-1.3": {
+      "api": "systemone",
+      "only": true
+    }
+  },
+  "tinfoil": {
+    "decision-large": {
+      "api": "decisions",
+      "only": true
+    },
+    "decision-medium": {
+      "api": "decisions",
+      "only": true
+    },
+    "decision-small": {
+      "api": "decisions",
+      "only": true
+    }
+  },
+  "tokenrouter": {
+    "typesafe/jev-1.13": {
+      "api": "systemone",
+      "only": true
+    },
+    "typesafe/jev-1.14": {
+      "api": "systemone",
+      "only": true
+    }
+  },
+  "turion": {
+    "turion-jev-31b": {
+      "api": "systemone",
+      "only": true
+    }
+  },
+  "typesafe": {
+    "jev-1.13.0": {
+      "api": "systemone",
+      "only": true
+    },
+    "jev-1.14.0": {
+      "api": "systemone",
+      "only": true
+    },
+    "jev-1.16.0": {
+      "api": "systemone",
+      "only": true
+    },
+    "jev-latest": {
+      "api": "systemone",
+      "only": true
+    },
+    "jev-preview": {
+      "api": "systemone",
+      "only": true
+    }
+  },
+  "vercel": {
+    "baseten/bison-1": {
+      "api": "decisions",
+      "only": true
+    },
+    "baseten/elephant-1": {
+      "api": "decisions",
+      "only": true
+    },
+    "baseten/groundhog-1": {
+      "api": "decisions",
+      "only": true
+    },
+    "baseten/joey-1": {
+      "api": "decisions",
+      "only": true
+    },
+    "baseten/mammoth-1": {
+      "api": "decisions",
+      "only": true
+    },
+    "convaiinnovations/laya": {
+      "api": "decisions",
+      "only": true
+    },
+    "google/gemini-decision-1": {
+      "api": "decisions",
+      "only": true
+    },
+    "google/gemini-decision-2": {
+      "api": "decisions",
+      "only": true
+    },
+    "heygen/heygen-decision-1": {
+      "api": "decisions",
+      "only": true
+    },
+    "heygen/heygen-decision-1-turbo": {
+      "api": "decisions",
+      "only": true
+    },
+    "langchain/raven-1": {
+      "api": "decisions",
+      "only": true
+    },
+    "liquid/d1.2": {
+      "api": "decisions",
+      "only": true
+    },
+    "liquid/d1.2-ultra": {
+      "api": "decisions",
+      "only": true
+    },
+    "liquid/d1.3-ultra": {
+      "api": "decisions",
+      "only": true
+    },
+    "microsoft/decision-1.1": {
+      "api": "decisions",
+      "only": true
+    },
+    "microsoft/microsoft-decision-1": {
+      "api": "decisions",
+      "only": true
+    },
+    "modaic/mo": {
+      "api": "decisions",
+      "only": true
+    },
+    "nace-ai/drex-max-v2": {
+      "api": "decisions",
+      "only": true
+    },
+    "openai/gpt-6-luna-decisions": {
+      "api": "decisions",
+      "only": true
+    },
+    "parallel/parallel-decisions-fast": {
+      "api": "decisions",
+      "only": true
+    },
+    "perplexity/pplx-decider-flash-v1.2": {
+      "api": "decisions",
+      "only": true
+    },
+    "perplexity/pplx-decider-flash-v1.3": {
+      "api": "decisions",
+      "only": true
+    },
+    "perplexity/pplx-decider-v1.2": {
+      "api": "decisions",
+      "only": true
+    },
+    "perplexity/pplx-decider-v1.3": {
+      "api": "decisions",
+      "only": true
+    },
+    "scaledown/scaledown-classify-1": {
+      "api": "decisions",
+      "only": true
+    },
+    "subquadratic/subq-snap-1.3": {
+      "api": "decisions",
+      "only": true
+    },
+    "typesafe-ai/jev": {
+      "api": "decisions",
+      "only": true
+    },
+    "typesafe-ai/jev-1.13.0": {
+      "api": "decisions",
+      "only": true
+    },
+    "typesafe-ai/jev-1.14.0": {
+      "api": "decisions",
+      "only": true
+    },
+    "typesafe-ai/jev-1.16.0": {
+      "api": "decisions",
+      "only": true
+    }
+  },
+  "vivgrid": {
+    "jev": {
+      "api": "systemone",
+      "only": true
+    }
+  }
+}

@@ -194,6 +194,9 @@ type Runner struct {
 
 	sendMu sync.Mutex
 
+	typingMu sync.Mutex
+	typing   map[string]*chatTyping
+
 	healthMu       sync.Mutex
 	lastDeliveryAt *time.Time
 	errors         uint64
@@ -214,6 +217,12 @@ type Runner struct {
 type queuedDelivery struct {
 	delivery Delivery
 	key      string
+}
+
+type chatTyping struct {
+	active int
+	cancel context.CancelFunc
+	done   chan struct{}
 }
 
 type deliveryCall struct {
@@ -363,6 +372,25 @@ func (r *Runner) host() extensions.Host {
 			return json.Marshal(result)
 		case "channel.health":
 			return json.Marshal(r.Health())
+		case "channel.admitted":
+			var target struct {
+				Channel string `json:"channel"`
+				Peer    Peer   `json:"peer"`
+			}
+			if !r.entry.AllowsHostOperation(request.Operation) {
+				return nil, &extensions.HostCallError{Code: "permission_denied", Message: "host operation is not granted: channel.admitted"}
+			}
+			if json.Unmarshal(request.Data, &target) != nil || target.Channel != r.name {
+				return nil, &extensions.HostCallError{Code: "invalid_request", Message: "channel.admitted needs its channel and peer"}
+			}
+			if err := r.validatePeer(target.Peer); err != nil {
+				return nil, err
+			}
+			policy, ok := r.conversation.(interface{ Admitted(Peer) bool })
+			if !ok {
+				return nil, &extensions.HostCallError{Code: "unavailable", Message: "channel policy is unavailable"}
+			}
+			return json.Marshal(map[string]bool{"ok": true, "admitted": policy.Admitted(target.Peer)})
 		case OpAdmins:
 			admins := []string{}
 			if r.admins != nil {
@@ -545,22 +573,12 @@ func (r *Runner) deliver(ctx context.Context, delivery Delivery, fromQueue bool)
 	r.inflight[dedupKey] = active
 	r.deliveryMu.Unlock()
 
-	if r.sender.features.Typing {
-		if err := r.sender.Typing(ctx, delivery.Peer.Conversation(), true); err != nil {
-			r.log.Debug("extension channel typing indicator failed", "channel", r.name, "err", err)
-		}
-	}
-	answer, err := r.conversation.Deliver(ctx, delivery)
-	if r.sender.features.Typing {
-		stopCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		_ = r.sender.Typing(stopCtx, delivery.Peer.Conversation(), false)
-		cancel()
-	}
+	answer, err := r.deliverWithTyping(ctx, delivery)
 	active.result = DeliveryResult{OK: err == nil, TurnID: delivery.TurnID, SessionID: answer.SessionID}
 	active.err = err
 	if err != nil && ctx.Err() == nil {
 		r.log.Warn("extension channel turn failed", "channel", r.name, "peer", delivery.Peer.Conversation(), "msg", delivery.Message.Key, "err", err)
-		text := "The message could not be processed."
+		text := r.setting("message_error_text", "The message could not be processed.")
 		var callError *extensions.HostCallError
 		if errors.As(err, &callError) {
 			text = callError.Message
@@ -950,4 +968,85 @@ func Serve(ctx context.Context, runners []*Runner, log *slog.Logger) error {
 	}
 	group.Wait()
 	return nil
+}
+
+func (r *Runner) deliverWithTyping(ctx context.Context, delivery Delivery) (Answer, error) {
+	if r.sender.features.Typing {
+		if typing := r.startTyping(ctx, delivery.Peer.Conversation()); typing != nil {
+			defer r.stopTyping(typing)
+		}
+	}
+	return r.conversation.Deliver(ctx, delivery)
+}
+
+func (r *Runner) startTyping(ctx context.Context, chat string) *chatTyping {
+	for ctx.Err() == nil {
+		r.typingMu.Lock()
+		typing := r.typing[chat]
+		if typing == nil {
+			// The refresh loop belongs to all active deliveries, not the first one.
+			refreshCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+			typing = &chatTyping{active: 1, cancel: cancel, done: make(chan struct{})}
+			if r.typing == nil {
+				r.typing = make(map[string]*chatTyping)
+			}
+			r.typing[chat] = typing
+			r.typingMu.Unlock()
+			r.refreshTyping(ctx, chat)
+			go r.runTyping(refreshCtx, chat, typing.done)
+			return typing
+		}
+		if typing.active > 0 {
+			typing.active++
+			r.typingMu.Unlock()
+			return typing
+		}
+		r.typingMu.Unlock()
+		// Do not send a new on until the preceding off has finished.
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-typing.done:
+		}
+	}
+	return nil
+}
+
+func (r *Runner) stopTyping(typing *chatTyping) {
+	r.typingMu.Lock()
+	typing.active--
+	last := typing.active == 0
+	r.typingMu.Unlock()
+	if last {
+		typing.cancel()
+		<-typing.done
+	}
+}
+
+func (r *Runner) refreshTyping(ctx context.Context, chat string) {
+	if err := r.sender.Typing(ctx, chat, true); err != nil && ctx.Err() == nil {
+		r.log.Debug("extension channel typing indicator failed", "channel", r.name, "err", err)
+	}
+}
+
+func (r *Runner) runTyping(ctx context.Context, chat string, done chan struct{}) {
+	defer func() {
+		stopCtx, stop := context.WithTimeout(context.Background(), 5*time.Second)
+		defer stop()
+		_ = r.sender.Typing(stopCtx, chat, false)
+		r.typingMu.Lock()
+		delete(r.typing, chat)
+		close(done)
+		r.typingMu.Unlock()
+	}()
+	ticker := time.NewTicker(time.Duration(r.sender.limits.TypingIntervalMS) * time.Millisecond)
+	defer ticker.Stop()
+	for ctx.Err() == nil {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			r.refreshTyping(ctx, chat)
+		}
+	}
 }

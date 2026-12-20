@@ -519,7 +519,7 @@ func (a *App) saveProviderSetup(run *providerSetupRun, modelID string, listed *l
 	}
 	// The operator picked this model: the session runs on it, whatever the
 	// one it started on was.
-	if a.modelID != ref {
+	if a.config().FindChatModel(ref) != nil && a.modelID != ref {
 		a.modelID = ref
 		a.refreshFooterModel()
 		a.setModel(ref)
@@ -637,6 +637,11 @@ func providerSetupCommands(cfg *config.Config, run *providerSetupRun, ref string
 	}
 	if cfg.FindModelEntry(ref) == nil {
 		entry := map[string]any{"model": ref}
+		if listed != nil && listed.Decisions != nil {
+			detected := *listed.Decisions
+			detected.Detected = true
+			entry["decisions"] = detected
+		}
 		switch {
 		case listed != nil && listed.ContextWindow > 0:
 			entry["max_context_tokens"] = listed.ContextWindow
@@ -664,8 +669,28 @@ func providerSetupCommands(cfg *config.Config, run *providerSetupRun, ref string
 			if listed.KimiDefaultReasoning != "" {
 				entry["reasoning_default"] = listed.KimiDefaultReasoning
 			}
-		} else if run.preset.ProviderType != "kimi" && presetModelMultimodal(run.preset, ref) {
-			entry["multimodal"] = true
+		} else if run.preset.ProviderType != "kimi" {
+			_, id, _ := config.SplitModelRef(ref)
+			model := llm.ModelEntry{ID: id}
+			if listed != nil {
+				model = *listed
+				if model.ID == "" {
+					model.ID = id
+				}
+			}
+			if run.preset.ProviderType == "opencode" {
+				model.AddOpenCodeDefaults(entry)
+			}
+			input, output := llm.ModelImportModalities(model)
+			if listed == nil {
+				input = presetModelMultimodal(run.preset, ref)
+			}
+			if input {
+				entry["multimodal"] = true
+			}
+			if output {
+				entry["image_generation"] = true
+			}
 		}
 		entryJSON, _ := json.Marshal(entry)
 		cmds = append(cmds, config.UCICommand{Op: config.UCIOpSet, Path: fmt.Sprintf("models[model=%s]", ref), Value: string(entryJSON)})
@@ -680,7 +705,18 @@ func providerSetupCommands(cfg *config.Config, run *providerSetupRun, ref string
 	current := strings.TrimSpace(cfg.Agent.Model)
 	owner, _, _ := config.SplitModelRef(current)
 	stale := owner != name && !providerlogin.ProviderReady(cfg, owner)
-	if current == "" || stale || cfg.FindModelEntry(current) == nil {
+	selectionCfg := *cfg
+	if cfg.FindModelEntry(ref) == nil {
+		entry := config.ModelEntry{Model: ref}
+		if listed != nil {
+			entry.Decisions = listed.Decisions
+		}
+		selectionCfg.Models = append(slices.Clone(cfg.Models), entry)
+		if cfg.FindProvider(name) == nil {
+			selectionCfg.Providers = append(slices.Clone(cfg.Providers), config.ProviderConfig{Name: name, Type: run.preset.ProviderType, APIBase: base})
+		}
+	}
+	if selectionCfg.FindChatModel(ref) != nil && (current == "" || stale || cfg.FindChatModel(current) == nil) {
 		cmds = append(cmds, config.UCICommand{Op: config.UCIOpSet, Path: "agent.model", Value: ref})
 		added = append(added, "agent.model "+ref)
 	}

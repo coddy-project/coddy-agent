@@ -133,5 +133,3 @@ coddy docs show features/mentions --lang ru  # the same page in Russian
 - [Инструменты](../reference/tools.md) - все инструменты, которые может вызвать модель;
 - [Веб-интерфейс](../surfaces/web-ui.md) и [Консоль](../surfaces/console.md) - интерфейсы, где работают окно документации и справка;
 - [Как писать документацию](../contributing/documentation.md) - как пишутся, переводятся и проверяются страницы.
-
-<!-- docsgen:source sha256=38469ed830d3850e -->

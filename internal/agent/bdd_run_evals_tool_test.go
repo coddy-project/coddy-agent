@@ -166,17 +166,21 @@ func TestRunEvalsToolFeature(t *testing.T) {
 			if len(s.provider.requests) != 2 {
 				return fmt.Errorf("got %d requests", len(s.provider.requests))
 			}
-			var coordinates, frame bool
+			var coordinates bool
+			frames := 0
 			for _, m := range s.provider.requests[1] {
 				if m.Role == llm.RoleTool && m.ToolCallID == "eval" && m.Content == `{"x":25,"y":50}` {
 					coordinates = true
 				}
-				if len(m.ImageParts) == 1 && m.ImageParts[0].Name == "screen.jpg" && m.ImageParts[0].DataURL == "data:image/jpeg;base64,ZnJhbWU=" {
-					frame = true
+				for _, image := range m.ImageParts {
+					frames++
+					if image.Name != "screen.jpg" || image.DataURL != "data:image/jpeg;base64,ZnJhbWU=" {
+						return fmt.Errorf("unexpected screenshot %q", image.Name)
+					}
 				}
 			}
-			if !coordinates || !frame {
-				return fmt.Errorf("coordinates=%t frame=%t", coordinates, frame)
+			if !coordinates || frames != 1 {
+				return fmt.Errorf("coordinates=%t screenshots=%d, want exactly one", coordinates, frames)
 			}
 			return nil
 		})

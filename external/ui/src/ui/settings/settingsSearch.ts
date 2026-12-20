@@ -411,8 +411,9 @@ function walkField(frame: FieldFrame): void {
     primaryDesc: schemaFieldDesc(form.domain, path, schema.description),
   };
   const primary = settingsRowLabel(walk.rowPlan, path, texts.primary);
-  const names =
-    texts.second === undefined ? [primary] : [primary, texts.second];
+  const names = [primary, texts.second, texts.third].filter(
+    (name): name is string => name !== undefined,
+  );
   const anchor = fieldAnchor(form.domain, path);
   const passwordHint =
     form.domain === "httpserver.login" && path === "password"

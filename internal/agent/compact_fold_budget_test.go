@@ -91,7 +91,7 @@ func TestFoldBlankConfiguredInstructionsKeepsLegacyRequests(t *testing.T) {
 func TestFoldMergeInstructionsCountTowardMinimum(t *testing.T) {
 	p := &compactCannedProvider{t: t, summary: "SUMMARY"}
 	ag := compactTestAgent(t, seededCompactState(t, 2), config.Compaction{Instructions: "keep paths"}, p)
-	instructions := withChainMergeInstructions("keep paths")
+	instructions := withChainMergeInstructions("keep paths", 500)
 	minimum := estimateMessagesTokens(compactionRequest("", "", "", instructions))
 	ag.cfg.Models[0].MaxContextTokens = minimum + ag.cfg.Models[0].MaxTokens - 1
 	chain := []compactionCandidate{{provider: p, modelID: "fake/model"}}

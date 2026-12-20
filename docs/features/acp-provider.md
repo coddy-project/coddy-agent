@@ -63,7 +63,7 @@ On the provider row, `proxy` reaches the agent as its environment: `inherit` (th
 
 ## Pi
 
-Sign in to Google AI Ultra inside Pi with `/login google-ai-ultra`. Coddy connects to Pi through `pi-acp` and does not read Pi's token. Put `pi-acp` on `PATH`. If `pi` is not on `PATH`, set `PI_ACP_PI_COMMAND` to the path to `pi`.
+Sign in to Google AI Ultra inside Pi with `/login google-ai-ultra`. Coddy connects to Pi through `pi-acp`. Model calls do not use Pi's Google token. Put `pi-acp` on `PATH`. If `pi` is not on `PATH`, set `PI_ACP_PI_COMMAND` to the path to `pi`.
 
 ```yaml
 providers:
@@ -80,6 +80,22 @@ models:
 `pi/default` uses the model Pi starts with. To select another model, use an id Pi offers, as described in [Settings and the dry run](#settings-and-the-dry-run).
 
 Pi runs its own tools. `permissions: ask` applies only to permission requests Pi sends to Coddy; Coddy cannot intercept actions Pi performs without asking. Pi's session options are thinking levels, not read-only modes, so leave `modes` unset. Coddy refuses plan and ask turns when their mode mapping is unset.
+
+## Pi and Google AI Ultra
+
+A row whose command is `pi-acp` (a path such as `/usr/local/bin/pi-acp` counts, and so do `pi-acp.exe` and `pi-acp.cmd`) shows the Google AI Ultra monthly allowance in the usage panel: the console footer, `/usage`, the web UI and `GET /coddy/providers/{name}/usage`. Coddy runs `pi auth print-bearer-token --provider google-ai-ultra`, then reads `remainingPercentage` and `resetTime` from `https://generativelanguage.googleapis.com/v1alpha:getUsagePerUserQuota`. The bearer is used for that one GET. It is not logged, it is not put in the usage snapshot, and model calls stay on unmodified `pi-acp`. Coddy does not sign in to Google.
+
+`PI_ACP_PI_COMMAND` in the row's `acp.env` or the inherited environment overrides the `pi` executable. Without it, Coddy uses the `pi` program next to `pi-acp` when the command is a path, otherwise `pi` on the effective `PATH`. Sign in inside Pi with `/login google-ai-ultra`, not through Coddy's `/login`.
+
+The panel is one window, `month`. Percent used is 100 minus `remainingPercentage`. This is the monthly subscription allowance, separately from model-call limits. Per-model `usedPercentage` values are shares of that same pool, not separate caps, so they are not shown. A missing `remainingPercentage` is a failed read. Other ACP commands are not read. Set `providers[].usage_limits_panel: false` in YAML to stop the read. The Settings switch stays hidden for type `acp`, because that switch is chosen by provider type and this source is the `pi-acp` command only.
+
+![Pi usage panel with 40% remaining and 60% of the monthly allowance used](../assets/acp-provider/pi-usage-month-dark-1280.png)
+
+*An example Google AI Ultra monthly allowance with 40% remaining and 60% used.*
+
+The account is provider-wide. Rows whose `command`, `acp.cwd`, or `acp.env` contains `${CWD}` cannot select one shared Pi profile, so Coddy does not read their quota. Arguments in `args` do not affect this check.
+
+`acp.env` configures only the spawned Pi process. The quota GET uses `providers[].proxy`, never `acp.env`. Coddy expands a leading `~` in the Pi process environment as it does for ACP.
 
 ## A session on an agent
 

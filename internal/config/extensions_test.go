@@ -13,8 +13,8 @@ func TestExtensionChannelPolicyValidationAndRoundTrip(t *testing.T) {
 	disabled := false
 	cfg.Extensions.Channels = map[string]config.ExtensionChannelPolicy{
 		"max/prod": {
-			Admins: []string{"u1"}, DefaultAccess: "deny", RequireWorkspace: true,
-			Chats: map[string]config.ExtensionChannelChatPolicy{"g1": {Access: "allow", Users: []string{"u2"}, Workspace: workspace, Presentation: &config.ExtensionChannelPresentation{Steps: &disabled, Reasoning: &disabled}}},
+			Admins: []string{"u1"}, ResumeAll: []string{"u1"}, DefaultAccess: "deny", RequireWorkspace: true,
+			Chats: map[string]config.ExtensionChannelChatPolicy{"g1": {Access: "allow", Users: []string{"u2"}, ResumeAll: []string{"u1"}, Workspace: workspace, Presentation: &config.ExtensionChannelPresentation{Steps: &disabled, Reasoning: &disabled}}},
 		},
 	}
 	if err := cfg.Extensions.Validate(); err != nil {
@@ -27,6 +27,11 @@ func TestExtensionChannelPolicyValidationAndRoundTrip(t *testing.T) {
 	}
 	if users := policy.Chats["g1"].Users; len(users) != 1 || users[0] != "u2" {
 		t.Fatalf("users after round trip %v", users)
+	}
+	cfg.Extensions.Channels["max/prod"].ResumeAll[0] = "changed"
+	cfg.Extensions.Channels["max/prod"].Chats["g1"].ResumeAll[0] = "changed"
+	if len(policy.ResumeAll) != 1 || policy.ResumeAll[0] != "u1" || len(policy.Chats["g1"].ResumeAll) != 1 || policy.Chats["g1"].ResumeAll[0] != "u1" {
+		t.Fatalf("resume_all after round trip %+v", policy)
 	}
 	presentation := policy.Chats["g1"].Presentation
 	if presentation == nil || presentation.Steps == nil || *presentation.Steps || presentation.Reasoning == nil || *presentation.Reasoning {
@@ -72,5 +77,17 @@ func TestJSONDTOToConfigNil(t *testing.T) {
 	cfg := config.JSONDTOToConfig(nil, config.Paths{Home: "home"})
 	if cfg == nil || cfg.Paths.Home != "home" {
 		t.Fatalf("nil DTO config = %+v", cfg)
+	}
+}
+
+func TestResumeAllRequiresUniqueChannelAdmins(t *testing.T) {
+	for _, p := range []config.ExtensionChannelPolicy{
+		{Admins: []string{"a"}, ResumeAll: []string{"a", "a"}},
+		{Admins: []string{"a"}, Chats: map[string]config.ExtensionChannelChatPolicy{"g": {ResumeAll: []string{"b"}}}},
+	} {
+		cfg := config.ExtensionsConfig{Channels: map[string]config.ExtensionChannelPolicy{"max/prod": p}}
+		if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "resume_all") {
+			t.Fatalf("bad resume_all accepted: %v", err)
+		}
 	}
 }

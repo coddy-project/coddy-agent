@@ -252,6 +252,11 @@
     "output": 15,
     "cached": 0.15
   },
+  "gemini-helium": {
+    "input": 1.5,
+    "output": 7.5,
+    "cached": 0.075
+  },
   "glm-4.6": {
     "input": 0.6,
     "output": 2.2,
@@ -291,6 +296,11 @@
     "input": 0.56,
     "output": 1.76,
     "cached": 0.104
+  },
+  "glm-5.3-fast": {
+    "input": 2.8,
+    "output": 8.8,
+    "cached": 0.52
   },
   "glm-5.3-flash": {
     "input": 0.15,
@@ -644,6 +654,11 @@
     "output": 10,
     "cached": 0.2
   },
+  "kimi-k3.1-pro-fast": {
+    "input": 4,
+    "output": 20,
+    "cached": 0.4
+  },
   "laguna-s-2.1-free": {
     "input": 0,
     "output": 0,
@@ -806,6 +821,11 @@
     "input": 0.1,
     "output": 0.5,
     "cached": 0.004
+  },
+  "muse-ember-1.1": {
+    "input": 0.07,
+    "output": 0.35,
+    "cached": 0.002
   },
   "muse-ember-1.1-free": {
     "input": 0,

@@ -46,7 +46,13 @@ export function UsageSection(props: {
       noteTone = summary.failed ? "warn" : "";
       break;
     case "unauthorized":
-      note = t("usage.keyRejected", { provider: summary.provider });
+      // An acp row is a local agent that signs in on its own (Pi:
+      // `/login google-ai-ultra`); `coddy providers login` has nothing to
+      // store for it.
+      note =
+        u.providerType === "acp"
+          ? t("usage.acpKeyRejected", { provider: summary.provider })
+          : t("usage.keyRejected", { provider: summary.provider });
       noteTone = "warn";
       break;
     case "unlimited":

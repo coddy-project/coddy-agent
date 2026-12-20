@@ -8,11 +8,13 @@ import {
 } from "@testing-library/react";
 import { afterEach, expect, onTestFinished, test, vi } from "vitest";
 import { setEnv } from "../env/remoteEnv";
+import { initLocale } from "../i18n/i18n";
 import { SessionsSidebar } from "./SessionsSidebar";
 import type { SessionRow } from "./types";
 
 afterEach(() => {
   cleanup();
+  initLocale("en");
   setEnv({ mode: "local" });
   window.localStorage.clear();
 });
@@ -368,10 +370,152 @@ function renderDrawer(
   );
 }
 
+test("puts the History help link next to its title", () => {
+  renderDrawer();
+  const heading = screen.getByText("History", {
+    selector: ".sessions-head span",
+  });
+  expect(heading.nextElementSibling).toHaveClass("panel-help");
+  expect(heading.nextElementSibling).toHaveAttribute(
+    "href",
+    "#/docs/surfaces/web-ui#session-list",
+  );
+});
+
 const dated = (id: string, title: string, updatedAt: string): SessionRow => ({
   id,
   title,
   updatedAt,
+});
+
+test.each([
+  {
+    locale: "en" as const,
+    placeholder: "Titles, tags, folders, messages",
+    label:
+      "Search chat history by keywords in titles, tags, workspace paths, or any user or assistant message",
+  },
+  {
+    locale: "ru" as const,
+    placeholder: "Заголовки, теги, папки, текст",
+    label:
+      "Поиск по ключевым словам в заголовках, тегах, путях к рабочим папкам и любых сообщениях пользователя или ассистента",
+  },
+])("advertises the full keyword search scope in $locale", (entry) => {
+  initLocale(entry.locale);
+  renderDrawer();
+  expect(screen.getByRole("searchbox", { name: entry.label })).toHaveAttribute(
+    "placeholder",
+    entry.placeholder,
+  );
+});
+
+test("the inline slash button focuses an empty search and hides until it blurs", () => {
+  renderDrawer();
+  const search = screen.getByRole("searchbox");
+  const shortcut = () =>
+    screen.queryByRole("button", { name: "Focus history search" });
+  const button = shortcut();
+  expect(button).toHaveTextContent("/");
+  expect(button?.parentElement).toBe(search.parentElement);
+  fireEvent.click(button!);
+  expect(search).toHaveFocus();
+  expect(shortcut()).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Clear search" })).toBeNull();
+  act(() => search.blur());
+  expect(shortcut()).toBeInTheDocument();
+});
+
+test.each(["lavender", "   "])(
+  "the inline clear button resets %j and refocuses search",
+  (initial) => {
+    const cleared = vi.fn();
+    function SearchFixture() {
+      const [draft, setDraft] = React.useState(initial);
+      return (
+        <SessionsSidebar
+          open
+          sessionId="current"
+          sessions={[]}
+          onPick={() => {}}
+          onDelete={() => {}}
+          searchDraft={draft}
+          onSearchDraftChange={setDraft}
+          onSearchClear={() => {
+            cleared();
+            setDraft("");
+          }}
+          hasMore={false}
+          loadingMore={false}
+          onLoadMore={() => {}}
+        />
+      );
+    }
+    render(<SearchFixture />);
+    const search = screen.getByRole("searchbox");
+    const clear = screen.getByRole("button", { name: "Clear search" });
+    expect(clear.parentElement).toBe(search.parentElement);
+    expect(
+      screen.queryByRole("button", { name: "Focus history search" }),
+    ).toBeNull();
+    fireEvent.click(clear);
+    expect(cleared).toHaveBeenCalledOnce();
+    expect(search).toHaveFocus();
+    expect(search).toHaveValue("");
+    expect(clear).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Focus history search" }),
+    ).toBeNull();
+  },
+);
+
+test("slash focuses search only while History is open", () => {
+  const closed = renderDrawer({ open: false });
+  expect(fireEvent.keyDown(document.body, { key: "/" })).toBe(true);
+  expect(screen.queryByRole("searchbox")).not.toBeInTheDocument();
+  closed.unmount();
+
+  renderDrawer();
+  expect(fireEvent.keyDown(document.body, { key: "/" })).toBe(false);
+  const search = screen.getByRole("searchbox");
+  expect(search).toHaveFocus();
+  expect(fireEvent.keyDown(search, { key: "/" })).toBe(true);
+});
+
+test("slash leaves typing, modified or claimed keys, and overlays alone", () => {
+  renderDrawer({ sessions: [row("a", "A")] });
+  const search = screen.getByRole("searchbox");
+  const slash = { key: "/", bubbles: true, cancelable: true };
+  const other = render(
+    <>
+      <textarea aria-label="Another editor" />
+      <button onKeyDown={(event) => event.preventDefault()}>Claims keys</button>
+    </>,
+  );
+  const editor = screen.getByRole("textbox", { name: "Another editor" });
+  editor.focus();
+  expect(fireEvent.keyDown(editor, slash)).toBe(true);
+  expect(fireEvent.keyDown(document.body, slash)).toBe(true);
+  expect(editor).toHaveFocus();
+  editor.blur();
+  expect(fireEvent.keyDown(document.body, { ...slash, altKey: true })).toBe(
+    true,
+  );
+  expect(
+    fireEvent.keyDown(document.body, { ...slash, isComposing: true }),
+  ).toBe(true);
+  fireEvent.keyDown(screen.getByRole("button", { name: "Claims keys" }), slash);
+  expect(search).not.toHaveFocus();
+  other.rerender(<div role="dialog" aria-modal="true" />);
+  expect(fireEvent.keyDown(document.body, slash)).toBe(true);
+  other.unmount();
+
+  fireEvent.click(screen.getByTestId("sessions-filter-trigger"));
+  expect(fireEvent.keyDown(document.body, slash)).toBe(true);
+  fireEvent.keyDown(window, { key: "Escape" });
+  fireEvent.click(screen.getByTestId("session-menu-a"));
+  expect(fireEvent.keyDown(document.body, slash)).toBe(true);
+  expect(search).not.toHaveFocus();
 });
 
 test("without grouping the list is flat and carries no headings", () => {

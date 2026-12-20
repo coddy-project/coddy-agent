@@ -2,7 +2,14 @@
 
 package computeruse
 
-import "errors"
+import (
+	"errors"
+	"image"
+)
+
+type target struct {
+	bounds image.Rectangle
+}
 
 const NativeAvailable = false
 

@@ -101,6 +101,22 @@ func responsesModelSchema() map[string]interface{} {
 	return out
 }
 
+func decisionsModelSchema() map[string]interface{} {
+	detected := boolProp("Detected", "Cached capability from model discovery, not a manual override.")
+	detected["readOnly"] = true
+	return objectSchema("Decisions", "Manual decisions settings or cached discovery for this model. Omit the block to use automatic detection.", map[string]interface{}{
+		"enable": boolProp("Enable decisions", "Allow the command safety check to select this model. Explicit false disables decisions for this model."),
+		"api": map[string]interface{}{
+			"type":        "string",
+			"title":       "Decisions API",
+			"description": "Use SystemOne or Decisions. Empty detects the protocol automatically.",
+			"enum":        []string{"", "systemone", "decisions"},
+		},
+		"only":     boolProp("Decision-only", "Hide this model from chat and utility roles, even when decisions are disabled."),
+		"detected": detected,
+	}, []string{"enable", "api", "only", "detected"}, []string{"enable"})
+}
+
 func objectSchema(title, description string, props map[string]interface{}, order []string, required []string) map[string]interface{} {
 	out := map[string]interface{}{
 		"type":                 "object",
@@ -325,7 +341,7 @@ func UISchemaMap() map[string]interface{} {
 		// form seeds new rows from schema defaults and renders an unset switch
 		// from them.
 		"usage_limits_panel": boolPropDefault("Usage limits panel",
-			"Show the account usage of this NeuralDeep, Codex, Devin or OpenAI-compatible provider here, in the console footer and in /usage, reading its usage endpoint (GET {api_base}/limits for OpenAI-compatible rows). Off hides the panel and stops those reads for this row.",
+			"Show account limits in Statistics, the context popover, the console footer and /usage. Applies to NeuralDeep, Codex, Devin, OpenCode Go and OpenAI-compatible providers (GET {api_base}/limits). Turn off to stop checking this provider.",
 			true),
 		"acp": acpProviderSchema(),
 	}
@@ -367,6 +383,7 @@ func UISchemaMap() map[string]interface{} {
 		"toolset": strProp("Toolset",
 			"The toolset a session on this model is offered its tools by, unless the session picks another. Empty offers every tool the mode would. Spares a small-context local model the schemas of tools it never calls."),
 		"responses": responsesModelSchema(),
+		"decisions": decisionsModelSchema(),
 	}
 	toolsetProps := map[string]interface{}{
 		"name": strProp("Name", "What models and the /toolset command call it: letters, digits, '.', '_' and '-'. default is reserved: it means every tool the mode offers."),
@@ -518,7 +535,7 @@ func UISchemaMap() map[string]interface{} {
 			"title":       "Logical models",
 			"description": "Named model entries the agent and UI can select; ids reference provider prefixes.",
 			"items": objectSchema("", "", modelProps,
-				[]string{"model", "kimi_metadata", "max_tokens", "temperature", "max_context_tokens", "multimodal", "image_generation", "stream", "reasoning_levels", "reasoning_default", "allow_reasoning_off", "toolset", "responses"},
+				[]string{"model", "kimi_metadata", "max_tokens", "temperature", "max_context_tokens", "multimodal", "image_generation", "stream", "reasoning_levels", "reasoning_default", "allow_reasoning_off", "toolset", "responses", "decisions"},
 				[]string{"model"}),
 		},
 		"toolsets": map[string]interface{}{
@@ -829,15 +846,10 @@ func UISchemaMap() map[string]interface{} {
 			},
 			[]string{"enable", "model", "dir", "fallback_models", "additional_prompt", "additional_prompt_max_chars", "recall_max_turns", "persist_max_turns", "copilot_max_tokens", "max_search_hits", "max_note_chars"},
 			nil),
-		"decisions": objectSchema("Command safety (decisions)", "Ask the NeuralDeep decisions API whether a shell command is safe before the permission gate decides: a safe command runs without a prompt, an unsafe one is asked about in every mode, bypass included, and rejected where nobody can answer.",
+		"decisions": objectSchema("Command safety (decisions)", "Ask the selected decisions model whether a shell command is safe before the permission gate decides: a safe command runs without a prompt, an unsafe one is asked about in every mode, bypass included, and rejected where nobody can answer.",
 			map[string]interface{}{
 				"enable": boolProp("Enabled", "Check run_command and ssh_run_command calls you did not allow explicitly before the permission gate decides: a safe command runs without a prompt, an unsafe one is asked about in every mode, bypass included, and rejected where nobody can answer. The allowlist, a session grant of exactly that command, a hook's allow and commands you approved in a prompt are not checked."),
-				"model": map[string]interface{}{
-					"type":        "string",
-					"title":       "Decisions model",
-					"description": "frida-decisions: encoder pass, up to 512 tokens of command text, ~20 ms per request. clef-flash: up to 8192 tokens, ~150 ms.",
-					"enum":        []string{DecisionsModelFRIDA, DecisionsModelClef},
-				},
+				"model":  strProp("Decisions model", "Choose a configured provider/model reference before enabling the check. No model is selected by default."),
 				"threshold": withNumberBounds(numProp("Unsafe threshold",
 					"The probability of the unsafe option at or above which a command counts as unsafe. 0 uses the default (0.5); lower is stricter, higher lets borderline commands through."), 0, 1),
 			},
@@ -962,6 +974,15 @@ func UISchemaMap() map[string]interface{} {
 			},
 			[]string{"dir"},
 			nil),
+		"dashboard": objectSchema("Dashboard", "The session dashboard of the web UI: sessions grouped by what they are doing now.",
+			map[string]interface{}{
+				"enable":                   boolPropDefault("Show the dashboard", "Show the Dashboard screen in the web UI. The HTTP endpoint answers either way.", true),
+				"idle_window_hours":        intProp("Idle window (hours)", "How long a finished session stays in the done column. 0 means the default of 24 hours."),
+				"show_provider_limits":     boolPropDefault("Show provider limits", "Show provider limits on the dashboard. Defaults to true.", true),
+				"refresh_interval_seconds": map[string]interface{}{"type": "integer", "title": "Refresh interval (seconds)", "description": "Dashboard refresh interval in seconds. 0 means the default of 10 seconds. Allowed range: 5 to 3600 seconds.", "default": 10},
+			},
+			[]string{"enable", "show_provider_limits", "idle_window_hours", "refresh_interval_seconds"},
+			nil),
 		"compaction": objectSchema("Context compaction", "Summarize older conversation history so long sessions keep fitting the model context window.",
 			map[string]interface{}{
 				"enable":            boolProp("Enabled", "Master switch for compaction (manual command and automatic trigger). Defaults to true."),
@@ -1002,23 +1023,25 @@ func UISchemaMap() map[string]interface{} {
 					"type": "object", "title": "Channel policies", "description": "Host-side access and presentation policies, keyed by extension/channel id.",
 					"additionalProperties": objectSchema("Channel policy", "Administrators and per-chat access.", map[string]interface{}{
 						"admins":            map[string]interface{}{"type": "array", "title": "Administrators", "description": "Platform user ids allowed to administer the channel and answer permission cards.", "items": map[string]interface{}{"type": "string"}},
+						"resume_all":        map[string]interface{}{"type": "array", "title": "Resume all sessions", "description": "Administrator ids allowed to list and resume all server sessions in direct messages. Empty limits each conversation to its own sessions.", "items": map[string]interface{}{"type": "string"}},
 						"default_access":    map[string]interface{}{"type": "string", "title": "Default access", "description": "allow lets everyone chat, deny requires an explicit chat entry, admins allows only listed administrators. Empty keeps allow for compatibility.", "enum": []string{"allow", "deny", "admins"}},
 						"require_workspace": map[string]interface{}{"type": "boolean", "title": "Require workspace", "description": "Refuse groups without an effective workspace instead of using the daemon working directory."},
 						"chats": map[string]interface{}{
 							"type": "object", "title": "Chat overrides", "description": "Access and workspace for a specific group chat id.",
 							"additionalProperties": objectSchema("Chat policy", "Per-chat access, workspace and presentation.", map[string]interface{}{
-								"access":    map[string]interface{}{"type": "string", "title": "Access", "description": "allow, deny or admins; empty inherits the channel default.", "enum": []string{"allow", "deny", "admins"}},
-								"users":     map[string]interface{}{"type": "array", "title": "Allowed users", "description": "Additional user ids allowed in this group; non-administrators receive a workspace-read-only turn.", "items": map[string]interface{}{"type": "string"}},
-								"workspace": strProp("Workspace", "Absolute workspace path for this group."),
+								"access":     map[string]interface{}{"type": "string", "title": "Access", "description": "allow, deny or admins; empty inherits the channel default.", "enum": []string{"allow", "deny", "admins"}},
+								"users":      map[string]interface{}{"type": "array", "title": "Allowed users", "description": "Additional user ids allowed in this group; non-administrators receive a workspace-read-only turn.", "items": map[string]interface{}{"type": "string"}},
+								"resume_all": map[string]interface{}{"type": "array", "title": "Resume all sessions", "description": "Administrator ids allowed to list and resume all server sessions in this group. The group can see titles and replies. Empty keeps the group limited to its own sessions.", "items": map[string]interface{}{"type": "string"}},
+								"workspace":  strProp("Workspace", "Absolute workspace path for this group."),
 								"presentation": objectSchema("Presentation", "Optional output controls; omitted fields keep the channel behavior.", map[string]interface{}{
 									"steps":     map[string]interface{}{"type": "boolean", "title": "Tool steps", "description": "Show tool-call cards and command/path details."},
 									"narrative": map[string]interface{}{"type": "boolean", "title": "Intermediate text", "description": "Show intermediate assistant text."},
 									"cards":     map[string]interface{}{"type": "boolean", "title": "Interactive cards", "description": "Show structured-question cards in this chat. Group permission cards go to administrators directly."},
 									"reasoning": map[string]interface{}{"type": "boolean", "title": "Reasoning", "description": "Show reasoning when the channel supports it."},
 								}, []string{"steps", "narrative", "cards", "reasoning"}, nil),
-							}, []string{"access", "users", "workspace", "presentation"}, nil),
+							}, []string{"access", "users", "resume_all", "workspace", "presentation"}, nil),
 						},
-					}, []string{"admins", "default_access", "require_workspace", "chats"}, nil),
+					}, []string{"admins", "resume_all", "default_access", "require_workspace", "chats"}, nil),
 				},
 			},
 			[]string{"packages", "channels"}, nil),
@@ -1074,7 +1097,7 @@ func UISchemaMap() map[string]interface{} {
 		"agent", "supervisor", "compaction", "memory", "decisions",
 		"tools", "skills", "subagents", "hooks",
 		"extensions", "scheduler", "gateways",
-		"logger", "metrics", "browser", "httpserver", "sessions", "prompts", "instructions",
+		"logger", "metrics", "browser", "httpserver", "sessions", "dashboard", "prompts", "instructions",
 	}
 
 	doc := map[string]interface{}{
@@ -1100,8 +1123,8 @@ func toIfaceOrder(keys []string) []interface{} {
 }
 
 // uiHiddenConfigKeys are ConfigJSON keys the Settings form must not render as
-// sections of its own. They still round-trip through GET/PUT /coddy/config,
-// so hiding one here never drops it from the saved document.
+// sections of its own. Settings still round-trip through GET/PUT /coddy/config;
+// computed metadata is not saved.
 //
 //	extension_values - SDK-owned variables rendered by registered fields inside existing sections.
 //	mcp        - project_trust is edited in the MCP servers tab (POST
@@ -1117,13 +1140,15 @@ func toIfaceOrder(keys []string) []interface{} {
 //	             page cannot switch itself off.
 //	revision   - not a setting: it names the configuration a GET document was
 //	             read from (ConfigJSON.Revision) and travels back with the PUT.
+//	decisions_model_capabilities - catalog metadata served on GET and ignored on PUT.
 var uiHiddenConfigKeys = map[string]struct{}{
-	"extension_values": {},
-	"mcp":              {},
-	"swarm":            {},
-	"rules":            {},
-	"ui":               {},
-	"revision":         {},
+	"extension_values":             {},
+	"mcp":                          {},
+	"swarm":                        {},
+	"rules":                        {},
+	"ui":                           {},
+	"revision":                     {},
+	"decisions_model_capabilities": {},
 }
 
 // UISchemaCoversConfigJSONFields checks that UI schema properties match ConfigJSON

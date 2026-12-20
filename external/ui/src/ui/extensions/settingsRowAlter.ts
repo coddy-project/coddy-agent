@@ -48,6 +48,10 @@ export type SettingsRowTextResolver = (
       secondDesc?: string | undefined;
     };
 
+// Schema paths can contain dots and underscores. They identify the target,
+// not the registration, whose id follows the contribution grammar.
+let renameSequence = 0;
+
 export function renameSettingsRow(
   section: string,
   id: string,
@@ -57,7 +61,7 @@ export function renameSettingsRow(
     throw new Error("A settings rename needs section, row id and label");
   }
   return {
-    id: `rename-${section}-${id}`,
+    id: `rename-${++renameSequence}`,
     run: (rows, context) =>
       context.section === section
         ? rows.map((row) => (row.id === id ? { ...row, label } : row))

@@ -21,7 +21,7 @@ func BenchmarkResponsesStreamDeltas(b *testing.B) {
 	for b.Loop() {
 		decoder := ssestream.NewDecoder(&http.Response{Body: io.NopCloser(strings.NewReader(body))})
 		stream := ssestream.NewStream[responses.ResponseStreamEventUnion](decoder, nil)
-		resp, err := consumeResponsesStream(stream, nil, "fixture", nil)
+		resp, err := consumeResponsesStream(b.Context(), stream, nil, "fixture", nil)
 		if closeErr := stream.Close(); closeErr != nil {
 			b.Fatal(closeErr)
 		}

@@ -948,6 +948,7 @@ func (a *Agent) runReActLoop(
 	imageGeneration bool,
 	cacheDiag *llm.CodexCacheDiagnostics,
 ) (string, error) {
+	runID := reactRunSequence.Add(1)
 	previousEvictionTransport := a.evictionTransport
 	a.evictionTransport = &transport
 	defer func() { a.evictionTransport = previousEvictionTransport }()
@@ -1898,17 +1899,32 @@ func (a *Agent) runReActLoop(
 				// This recovery consumes both retry allowance and a ReAct iteration.
 				// Native generation may already be paid for remotely even when
 				// no event reached us. Keep the timeout, never replay that request.
+				if callID == 0 {
+					// Warn-only runs have neither a latency nor a cache collector.
+					callID = requestCallSequence.Add(1)
+				}
+				warn := func(message, recovery string) {
+					limit := maxTurns
+					if limit == math.MaxInt {
+						limit = 0
+					}
+					a.log.WarnContext(ctx, message, "session", sessionID, "run_id", runID,
+						"call_id", callID, "step", turn+1, "max_turns", limit,
+						"reason", "first_token_timeout", "call_reason", callReason,
+						"timeout", firstTokenTimeout, "recovery", recovery,
+						"retries_remaining", retryAllowance.Snapshot().Remaining)
+				}
 				if !imageGeneration && firstTokenRetries < maxFirstTokenRetries && retryAllowance.TakeRetry() {
 					if turn+1 >= maxTurns {
+						warn("no first token from the model; step limit prevents retry", string(acp.StopReasonMaxTurns))
 						return string(acp.StopReasonMaxTurns), nil
 					}
 					firstTokenRetries++
 					nextCallReason = "first_token_retry"
-					a.log.Warn("no first token from the model; re-issuing the same request",
-						"timeout", firstTokenTimeout, "recovery", nextCallReason,
-						"retries_remaining", retryAllowance.Snapshot().Remaining)
+					warn("no first token from the model; re-issuing the same request", nextCallReason)
 					continue
 				}
+				warn("no first token from the model; ending the run", "refused")
 				return string(acp.StopReasonRefused), fmt.Errorf("model did not respond (no output within %v)", firstTokenTimeout)
 			}
 		}
@@ -2956,6 +2972,11 @@ func (a *Agent) executeToolCall(ctx context.Context, tc llm.ToolCall, env *tools
 	if refusal, refused := a.toolCallRefused(mode, tc.Name); refused {
 		a.finishToolCall(sessionDir, sessionID, tc, refusal, nil, "cancelled")
 		return refusal, nil
+	}
+	if a.desktopEvalUnavailable(mode, tc) {
+		err := errors.New("computer_use is unavailable this turn")
+		a.finishToolCall(sessionDir, sessionID, tc, err.Error(), err, "failed")
+		return "", err
 	}
 
 	// Operator hooks see the call before the permission gate, whatever the

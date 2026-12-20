@@ -356,19 +356,17 @@
   align-items: center;
 }
 
-/* The label cell: the <label> and, when the field has a description, its
-   (i) (FieldHint), centred on each other and on the switch. */
+/* Centre the complete block on the switch, but lay out the hint as text
+   so it follows the last line instead of the block's right edge. */
 .settings-switch-field-label-cell {
-  display: flex;
-  align-items: center;
-  gap: 6px;
+  display: block;
   min-width: 0;
+  font-size: 0.9rem;
+  line-height: 1.3;
 }
 
 /* A real <label for>: clicking the text toggles the switch. */
 .settings-switch-field-label {
-  font-size: 0.9rem;
-  line-height: 1.3;
   color: var(--text);
   overflow-wrap: anywhere;
   cursor: pointer;
@@ -379,25 +377,58 @@
   cursor: default;
 }
 
-/* A settings field's name with the (i) that carries its description
-   (FieldLabel, LegendWithHint): the two centred on one line, the (i) right
-   after the text. */
 .settings-label-with-hint,
 .settings-legend-line {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
+  display: inline-block;
   max-width: 100%;
+  overflow-wrap: anywhere;
 }
 
 .settings-label-with-hint {
   align-self: flex-start;
 }
 
+.settings-legend-line > .settings-legend-action {
+  margin-inline-start: 6px;
+  vertical-align: middle;
+}
+
+/* The button cannot wrap inline with a sibling hint. Its associated label
+   can, leaving the chevron alongside the first line. */
+.settings-fold-hint {
+  position: relative;
+  box-sizing: border-box;
+  padding-inline-start: 18px;
+}
+
+.settings-fold-hint > .settings-fieldset-toggle {
+  position: absolute;
+  inset-inline-start: 0;
+  inset-block-start: 0;
+  width: 18px;
+}
+
+.settings-fold-hint > label {
+  cursor: pointer;
+}
+
+/* Keep the button with the final word even when only the icon would wrap.
+   The nonbreaking space has no width; the button supplies the 6px gap. */
+.field-hint-anchor {
+  white-space: nowrap;
+}
+
+.field-hint-anchor::before {
+  content: "\00a0";
+  font-size: 0;
+}
+
 /* The (i): a quiet glyph at the name's size that lights up while its tip is
    open. */
 .field-hint {
-  flex: 0 0 auto;
+  margin-inline-start: 6px;
+  vertical-align: calc(0.5ex - 5.5px);
+  font-size: inherit;
   display: inline-grid;
   place-items: center;
   width: 18px;

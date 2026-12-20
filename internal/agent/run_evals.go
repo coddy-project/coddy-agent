@@ -59,6 +59,18 @@ func (a *Agent) desktopLimit(tc llm.ToolCall) int {
 	return *args.MaxActions
 }
 
+func (a *Agent) desktopEvalUnavailable(mode string, tc llm.ToolCall) bool {
+	if a.desktopLimit(tc) == 0 {
+		return false
+	}
+	if a.subagent != nil {
+		return true
+	}
+	return !slices.ContainsFunc(a.currentToolDefinitions(mode), func(def llm.ToolDefinition) bool {
+		return def.Name == tools.ToolComputerUse
+	})
+}
+
 // A namesake extension must not inherit the built-in's approval or image sink.
 func (a *Agent) hasDesktopTool() bool {
 	t, ok := a.registry.Get(tools.ToolComputerUse)

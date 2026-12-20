@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"regexp"
 )
 
 // The connection's list and the schema used to mirror arguments must describe
@@ -35,12 +36,20 @@ type toolPage struct {
 	NextCursor *string `json:"nextCursor"`
 }
 
+// The shared catalog must work after a model switch. Kimi requires a leading
+// letter on server__tool, not on the part after the separator.
+var (
+	modelServerName = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_-]*$`)
+	modelToolName   = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
+)
+
 func (c *conn) readToolCatalog(ctx context.Context) ([]ToolInfo, map[string]*toolSchema, error) {
 	if c.noTools {
 		return nil, nil, nil
 	}
 	_, httpTransport := c.tr.(*streamableHTTPTransport)
 	modernHTTP := httpTransport && c.protocol == perRequestVersion
+	validServer := modelServerName.MatchString(c.name)
 	var tools []ToolInfo
 	schemas := make(map[string]*toolSchema)
 	seen := make(map[string]bool)
@@ -72,26 +81,36 @@ func (c *conn) readToolCatalog(ctx context.Context) ([]ToolInfo, map[string]*too
 				return nil, nil, err
 			}
 			schema, err := validateToolSchema(tool.InputSchema, tool.OutputSchema, modernHTTP)
-			if err != nil || tool.Name == "" {
+			// Direct RPC calls still need header mapping and output validation
+			// even if the name cannot be advertised to a model.
+			if err == nil && tool.Name != "" {
+				if _, exists := schemas[tool.Name]; exists {
+					return nil, nil, fmt.Errorf("mcp: duplicate tool %q", tool.Name)
+				}
+				schemas[tool.Name] = schema
+			}
+			// Validator errors may quote untrusted schema contents or reference URLs.
+			var reason string
+			switch {
+			case tool.Name == "":
+				reason = "missing tool name"
+			case !validServer:
+				reason = "invalid server name: expected " + modelServerName.String()
+			case !modelToolName.MatchString(tool.Name):
+				reason = "invalid tool name: expected " + modelToolName.String()
+			case errors.Is(err, errInputSchema):
+				reason = errInputSchema.Error()
+			case errors.Is(err, errOutputSchema):
+				reason = errOutputSchema.Error()
+			case err != nil:
+				reason = "invalid x-mcp-header"
+			}
+			if reason != "" {
 				if c.log != nil {
-					// Validator errors may quote untrusted schema contents or reference URLs.
-					reason := "invalid x-mcp-header"
-					switch {
-					case tool.Name == "":
-						reason = "missing tool name"
-					case errors.Is(err, errInputSchema):
-						reason = errInputSchema.Error()
-					case errors.Is(err, errOutputSchema):
-						reason = errOutputSchema.Error()
-					}
 					c.log.Warn("mcp skipped invalid tool definition", "server", c.name, "tool", tool.Name, "reason", reason)
 				}
 				continue
 			}
-			if _, exists := schemas[tool.Name]; exists {
-				return nil, nil, fmt.Errorf("mcp: duplicate tool %q", tool.Name)
-			}
-			schemas[tool.Name] = schema
 			tools = append(tools, ToolInfo{Name: tool.Name, Description: tool.Description, InputSchema: tool.InputSchema})
 		}
 		if page.NextCursor == nil {

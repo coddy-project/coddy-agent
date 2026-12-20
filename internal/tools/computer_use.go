@@ -76,28 +76,59 @@ func computerUseTool(python string) *Tool {
 				}
 				return attachJPEG(env, header, picture)
 			}
-			// Only the operator selects the interpreter. No workspace imports,
-			// shell interpolation, model arguments on the command line or temp files.
-			cmd := exec.CommandContext(ctx, python, "-I", "-c", desktopDriver)
-			cmd.Dir = filepath.Dir(python)
-			cmd.Stdin = bytes.NewBufferString(args)
-			cmd.WaitDelay = time.Second
-			platform.AdaptCommand(cmd)
-			platform.DetachFromTerminal(cmd)
-			out, err := cmd.Output()
-			if ctx.Err() != nil {
-				return "", ctx.Err()
-			}
+			out, err := runDesktopDriver(ctx, python, desktopDriver, args)
 			if err != nil {
-				var exit *exec.ExitError
-				if errors.As(err, &exit) && len(exit.Stderr) > 0 {
-					return "", fmt.Errorf("computer_use: %s", bytes.TrimSpace(exit.Stderr))
-				}
-				return "", fmt.Errorf("computer_use: %w", err)
+				return "", err
 			}
 			return attachDesktopFrame(env, out)
 		},
 	}
+}
+
+func runDesktopDriver(ctx context.Context, python, script, args string) ([]byte, error) {
+	var request, out, stderr bytes.Buffer
+	if err := json.Compact(&request, []byte(args)); err != nil {
+		return nil, fmt.Errorf("computer_use: %w", err)
+	}
+	request.WriteByte('\n')
+
+	// Only the operator selects the interpreter. No workspace imports,
+	// shell interpolation, model arguments on the command line or temp files.
+	cmd := exec.CommandContext(ctx, python, "-I", "-c", script)
+	cmd.Dir = filepath.Dir(python)
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		return nil, fmt.Errorf("computer_use: %w", err)
+	}
+	defer func() { _ = stdin.Close() }()
+	// EOF tells Python to stop issuing input and unwind held keys/buttons.
+	// WaitDelay still kills the process if a desktop call does not return.
+	cmd.Cancel = stdin.Close
+	cmd.WaitDelay = time.Second
+	cmd.Stdout, cmd.Stderr = &out, &stderr
+	platform.AdaptCommand(cmd)
+	platform.DetachFromTerminal(cmd)
+	if err := cmd.Start(); err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, fmt.Errorf("computer_use: %w", err)
+	}
+	_, writeErr := request.WriteTo(stdin)
+	waitErr := cmd.Wait()
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	if waitErr != nil {
+		if stderr.Len() > 0 {
+			return nil, fmt.Errorf("computer_use: %s", bytes.TrimSpace(stderr.Bytes()))
+		}
+		return nil, fmt.Errorf("computer_use: %w", waitErr)
+	}
+	if writeErr != nil {
+		return nil, fmt.Errorf("computer_use: %w", writeErr)
+	}
+	return out.Bytes(), nil
 }
 
 func attachDesktopFrame(env *Env, out []byte) (string, error) {

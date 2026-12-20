@@ -193,7 +193,13 @@ func (w *BackgroundWaker) OnSnapshot(snap bgtask.Snapshot) {
 func (w *BackgroundWaker) drain(sessionID string) {
 	defer func() {
 		w.mu.Lock()
-		delete(w.draining, sessionID)
+		// A completion can arrive after the last batch was taken but before
+		// this drain retires. Do not leave it waiting for another task.
+		if len(w.pending[sessionID]) > 0 {
+			go w.drain(sessionID)
+		} else {
+			delete(w.draining, sessionID)
+		}
 		w.mu.Unlock()
 	}()
 
@@ -209,6 +215,9 @@ func (w *BackgroundWaker) drain(sessionID string) {
 		}
 		if w.wakes[sessionID] >= maxWakesPerSession {
 			w.mu.Unlock()
+			if w.pool != nil {
+				w.pool.FinishWake(batch)
+			}
 			w.log.Warn("background_wake_capped",
 				"session_id", sessionID,
 				"limit", maxWakesPerSession,
@@ -236,6 +245,10 @@ func (w *BackgroundWaker) drain(sessionID string) {
 // Anything else is the turn's own failure, not contention, and retrying it
 // would spin: the batch is dropped and the reason logged, as before.
 func (w *BackgroundWaker) startTurn(sessionID string, batch []bgtask.Snapshot) bool {
+	if w.pool != nil {
+		// Retry may absorb more completions, so release the final batch.
+		defer func() { w.pool.FinishWake(batch) }()
+	}
 	deadline := time.Now().Add(w.busyGiveUpAfter)
 	delay := w.busyRetryFirst
 
