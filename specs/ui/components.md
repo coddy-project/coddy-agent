@@ -321,7 +321,7 @@ over one **`<iframe>`** per chat, each frame the web UI of this same server.
   relevant data on return; active response streams continue. For local desktop, each streaming
   **`POST /v1/responses`** or composer-stream relay uses its own **`/desktop/stream`** WebSocket.
   Ordinary web and remote environments retain their existing transport. The process-wide
-  **`subagents.max_concurrent`** defaults to **4**; running 100 children concurrently requires an
+  **`subagents.max_concurrent`** defaults to **10**; running 100 children concurrently requires an
   explicitly sized limit and suitable host and provider capacity. The per-session background task
   limit also applies; see [Subagents](../../docs/features/subagents.md).
 - **The chords are `Ctrl`**, with `Alt` beside every one of them: `Ctrl+T` opens a chat, `Ctrl+W`

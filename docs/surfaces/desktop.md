@@ -192,7 +192,7 @@ For a local desktop session, each streaming `POST /v1/responses` or composer-str
 own WebSocket at `/desktop/stream`, leaving the browser's HTTP connections free for other requests.
 The ordinary web interface and remote environments keep their existing transport.
 
-Opening more tabs does not raise the subagent limit. `subagents.max_concurrent` defaults to 4 child
+Opening more tabs does not raise the subagent limit. `subagents.max_concurrent` defaults to 10 child
 runs across the process; if you intend to run 100 children at once, set it explicitly and size the
 host and provider capacity for that workload. The separate per-session background task limit also
 applies. See [Subagents](../features/subagents.md) for both limits.

@@ -379,6 +379,7 @@ type subagentsFeatureState struct {
 
 	trustPolicy   string
 	maxConcurrent int
+	maxDepth      *int
 	permMode      string
 	mcpServers    []acp.MCPServer
 
@@ -430,6 +431,7 @@ func (s *subagentsFeatureState) reset() error {
 	}
 	s.trustPolicy = "ask"
 	s.maxConcurrent = 0
+	s.maxDepth = nil
 	s.permMode = ""
 	s.mcpServers = nil
 	s.parentProvider = nil
@@ -532,6 +534,7 @@ func (s *subagentsFeatureState) buildConfig() *config.Config {
 	cfg.Tools.PermissionMode = config.PermModeAsk
 	cfg.Subagents.ProjectTrust = s.trustPolicy
 	cfg.Subagents.MaxConcurrent = s.maxConcurrent
+	cfg.Subagents.MaxDepth = s.maxDepth
 	cfg.Subagents.ApplyDefaults(cfg.Paths)
 	cfg.Hooks.ApplyDefaults(cfg.Paths)
 	cfg.Prompts.ApplyDefaults()
@@ -764,6 +767,21 @@ func (s *subagentsFeatureState) spawnWith(agent string, background bool) error {
 	s.spawnResults = append(s.spawnResults, res)
 	s.noteLastAgentTask()
 	return nil
+}
+
+func (s *subagentsFeatureState) spawnThreeLevels(first, second, third string) error {
+	s.mu.Lock()
+	s.childStepsByName = map[string]func() []scriptStep{
+		first: func() []scriptStep {
+			return []scriptStep{toolStep(spawnCall("second", second, false)), answerStep("done")}
+		},
+		second: func() []scriptStep {
+			return []scriptStep{toolStep(spawnCall("third", third, false)), answerStep("done")}
+		},
+		third: func() []scriptStep { return []scriptStep{answerStep("done")} },
+	}
+	s.mu.Unlock()
+	return s.spawnWith(first, false)
 }
 
 // spawnDelegating scripts the named child to spawn a grandchild before it
@@ -1701,6 +1719,8 @@ func initializeSubagentsScenario(sc *godog.ScenarioContext) {
 	sc.Step(`^a workspace with a subagent definition "([^"]*)" allowed everything$`, s.builtinAllowedEverything)
 	sc.Step(`^the subagents project trust policy is "([^"]*)"$`, s.trustPolicyIs)
 	sc.Step(`^the subagents concurrency limit is (\d+)$`, s.concurrencyLimitIs)
+	sc.Step(`^the subagent depth limit is (\d+)$`, func(n int) error { s.maxDepth = &n; return nil })
+	sc.Step(`^the parent delegates to "([^"]*)" which delegates to "([^"]*)" which delegates to "([^"]*)"$`, s.spawnThreeLevels)
 	sc.Step(`^a parent agent session in that workspace$`, s.parentSession)
 	sc.Step(`^a parent agent session in that workspace with permission mode "([^"]*)"$`, s.parentSessionWithPermission)
 	sc.Step(`^a parent agent session in that workspace with a client-supplied stdio MCP server "([^"]*)"$`, s.parentSessionWithMCP)

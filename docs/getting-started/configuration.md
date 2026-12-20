@@ -382,8 +382,8 @@ rules:
 #   dirs: []                      # extra folders after ~/.agents/agents, .agents/agents,
 #                                 # ${CODDY_HOME}/agents and .coddy/agents, which are always read
 #   project_trust: ask            # ask (approve project files once per project) | allow | deny
-#   max_concurrent: 4             # subagent runs in flight across the whole process
-#   max_depth: 1                  # 1 = children cannot spawn further; 0 = nobody spawns
+#   max_concurrent: 10            # subagent runs in flight across the whole process
+#   max_depth: 3                  # nesting depth; 0 = nobody spawns
 #   default_timeout_seconds: 1800 # hard limit when the definition and the call give none
 #   max_turns: 0                  # 0 follows agent.max_turns
 

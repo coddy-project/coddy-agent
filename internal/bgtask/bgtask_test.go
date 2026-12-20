@@ -281,6 +281,12 @@ func TestPoolTimeoutTerminatesTask(t *testing.T) {
 	}
 }
 
+func TestPoolDefaultConcurrency(t *testing.T) {
+	if got := (Config{}).normalised().MaxConcurrent; got != 20 {
+		t.Fatalf("default background tasks per session = %d, want 20", got)
+	}
+}
+
 func TestPoolRejectsWorkOverTheConcurrencyLimit(t *testing.T) {
 	runner := &stubRunner{}
 	p := newTestPool(t, runner, Config{MaxConcurrent: 2})
