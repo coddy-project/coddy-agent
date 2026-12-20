@@ -176,27 +176,7 @@
       "api": "systemone",
       "only": true
     },
-    "Cloudflare/clef-flash": {
-      "api": "systemone",
-      "only": true
-    },
-    "nace-ai/drex-max": {
-      "api": "systemone",
-      "only": true
-    },
-    "nace-ai/drex-max-finance": {
-      "api": "systemone",
-      "only": true
-    },
     "nace-ai/drex-max-v2": {
-      "api": "systemone",
-      "only": true
-    },
-    "nace-ai/drex-v1.5": {
-      "api": "systemone",
-      "only": true
-    },
-    "nace-ai/drex-v2.0": {
       "api": "systemone",
       "only": true
     },
