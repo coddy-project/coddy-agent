@@ -78,7 +78,6 @@ func TestHelperBrowser(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	os.Exit(0)
 }
 
 // helperBrowser is the command that re-executes this binary as the window.
