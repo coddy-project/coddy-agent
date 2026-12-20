@@ -128,6 +128,15 @@ jobs:
       - name: Drive the console's message queue through a real pty
         run: CODDY_BIN="$PWD/build/cli/coddy" .venv/bin/python examples/cli/cli_e2e_queue.py
 
+      - name: Check desktop input from the local console, remote console and a swarm tunnel
+        run: |
+          if ! command -v Xvfb || ! command -v xauth || ! command -v xev; then
+            sudo apt-get update
+            sudo apt-get install -y xvfb xauth x11-utils
+          fi
+          make build BUILD_DIR=build/computeruse TAGS="cli http swarm computeruse"
+          CODDY_BIN="$PWD/build/computeruse/coddy" .venv/bin/python examples/cli/cli_e2e_computer_use.py
+
       # A long conversation in the web UI (issue #338): the real binary with a
       # 3306-message session and a swarm relay in front of it, driven in
       # Chromium. It opens on the newest page, scrolls through the history
