@@ -70,6 +70,8 @@
   const frameLoadAttempts = new Map();
   let draggedTabUid = null;
   let suppressTabClickUid = null;
+  let revealPending = false;
+  let revealedWidth = 0;
   /** The rows of GET /coddy/sessions, by tab: session ids are per environment. */
   const rows = new Map();
   /** One session-list read in flight per environment and credential scope. */
@@ -369,10 +371,16 @@
   // system frame, and a strip that drew all three beside the manager's own
   // would be two sets of the same buttons.
   function syncWindowButtons() {
+    const buttonsWereHidden = windowButtons.hidden;
+    const wasFramed = root.dataset.framed;
     if (systemFrame) root.dataset.framed = String(settings.framed);
     else delete root.dataset.framed;
     windowButtons.hidden = !windowDriven || settings.framed || systemFrame;
     syncResizeEdges();
+    if (buttonsWereHidden !== windowButtons.hidden || wasFramed !== root.dataset.framed) {
+      layoutStrip();
+      revealActiveTab();
+    }
   }
 
   function syncResizeEdges() {
@@ -986,6 +994,7 @@
   function moveTab(tabUid, index) {
     const from = tabs.findIndex((t) => t.uid === tabUid);
     if (from < 0) return;
+    const keepActiveInView = tabUid === activeUid || activeTabOffset() === 0;
     const tab = tabs[from];
     tabs.splice(from, 1);
     if (from < index) index--;
@@ -993,10 +1002,11 @@
     tabs.splice(index, 0, tab);
     save();
     renderStrip();
+    if (keepActiveInView) revealActiveTab();
   }
 
   function dragTabFrom(e, tab, button) {
-    if (e.button !== 0 || e.target.closest(".close")) return;
+    if (e.button !== 0 || e.target.closest(".close") || draggedTabUid) return;
     const startX = e.clientX;
     const startY = e.clientY;
     let didDrag = false;
@@ -1004,8 +1014,11 @@
     try {
       button.setPointerCapture(e.pointerId);
     } catch {
-      /* without capture the button still receives an ordinary click */
+      return; // An ordinary click still works without capture.
     }
+    // A status update between the press and the first move must not replace
+    // the button that owns pointer capture.
+    draggedTabUid = tab.uid;
 
     const onMove = (m) => {
       const dx = m.clientX - startX;
@@ -1018,7 +1031,6 @@
           return;
         }
         didDrag = true;
-        draggedTabUid = tab.uid;
         suppressTabClickUid = tab.uid;
         button.classList.add("is-dragging");
       }
@@ -1031,14 +1043,18 @@
       button.removeEventListener("pointermove", onMove);
       button.removeEventListener("pointerup", onUp);
       button.removeEventListener("pointercancel", onCancel);
+      button.removeEventListener("lostpointercapture", onCancel);
       try {
         button.releasePointerCapture(e.pointerId);
       } catch {
         /* the capture may already be gone */
       }
-      if (!didDrag) return;
-      const index = drop ? tabDropIndex(m.clientX, m.clientY) : -1;
       draggedTabUid = null;
+      if (!didDrag) {
+        requestAnimationFrame(renderStrip);
+        return;
+      }
+      const index = drop ? tabDropIndex(m.clientX, m.clientY) : -1;
       if (!drop) {
         // A cancelled drag fires no click for the flag to be spent by; left
         // standing it would eat the tab's next real click.
@@ -1052,6 +1068,7 @@
     button.addEventListener("pointermove", onMove);
     button.addEventListener("pointerup", onUp);
     button.addEventListener("pointercancel", onCancel);
+    button.addEventListener("lostpointercapture", onCancel);
   }
 
   function renderStrip() {
@@ -1147,17 +1164,45 @@
     });
   }
 
-  // The tab in front is brought into sight, which is what makes Ctrl+Tab
-  // usable once the row is longer than the bar.
-  function revealActiveTab() {
-    const tab = strip.querySelector('.tab[aria-selected="true"]');
-    if (tab && typeof tab.scrollIntoView === "function") {
-      tab.scrollIntoView({
-        block: "nearest",
-        inline: "nearest",
-        behavior: "smooth",
-      });
+  // Measure without the arrows on a layout change. Otherwise the arrows can
+  // hold the strip in overflow even after closing enough tabs to fit them all.
+  function layoutStrip() {
+    const left = strip.scrollLeft;
+    scrollButtons.hidden = true;
+    syncScrollButtons();
+    if (!scrollButtons.hidden && strip.scrollLeft !== left) {
+      strip.scrollLeft = left;
+      syncScrollButtons();
     }
+  }
+
+  function activeTabOffset() {
+    const tab = strip.querySelector('.tab[aria-selected="true"]');
+    if (!tab) return 0;
+    const viewport = strip.getBoundingClientRect();
+    const bounds = tab.getBoundingClientRect();
+    if (bounds.left < viewport.left || bounds.width > viewport.width)
+      return bounds.left - viewport.left;
+    return Math.max(0, bounds.right - viewport.right);
+  }
+
+  // Move just the strip and finish before a subsequent click or resize. A
+  // status repaint or a scroll event must not pull the reader back here.
+  function revealActiveTab() {
+    const offset = activeTabOffset();
+    if (offset) strip.scrollLeft += offset;
+    syncScrollButtons();
+    revealedWidth = strip.clientWidth;
+    // A close can land between two resizes the browser coalesces into one.
+    // Recheck the layout used for the reveal, not the last resize notification.
+    if (revealPending) return;
+    revealPending = true;
+    requestAnimationFrame(() => {
+      revealPending = false;
+      if (strip.clientWidth === revealedWidth) return;
+      layoutStrip();
+      revealActiveTab();
+    });
   }
 
   // --- actions ------------------------------------------------------------
@@ -1213,6 +1258,7 @@
     activeUid = tab.uid;
     save();
     render();
+    revealActiveTab();
     return tab;
   }
 
@@ -1396,6 +1442,7 @@
   function closeTab(tabUid) {
     const index = tabs.findIndex((t) => t.uid === tabUid);
     if (index < 0) return;
+    const keepActiveInView = tabUid === activeUid || activeTabOffset() === 0;
     rows.delete(tabUid);
     locallyBusy.delete(tabUid);
     tabs.splice(index, 1);
@@ -1409,6 +1456,8 @@
     }
     save();
     render();
+    layoutStrip();
+    if (keepActiveInView) revealActiveTab();
   }
 
   // --- titles -------------------------------------------------------------
@@ -1870,9 +1919,12 @@
 
   // --- start --------------------------------------------------------------
 
+  // The selected chat, not a saved scroll offset, places the restored strip.
+  if (window.history) window.history.scrollRestoration = "manual";
   applyThemeFallback();
   load();
   render();
+  revealActiveTab();
   for (const tab of tabs) {
     if (tab.workspacePending) resolveWorkspace(tab);
   }
@@ -1935,7 +1987,21 @@
   scrollLeft.addEventListener("click", () => scrollStrip(-1));
   scrollRight.addEventListener("click", () => scrollStrip(1));
   strip.addEventListener("scroll", syncScrollButtons, { passive: true });
-  window.addEventListener("resize", syncScrollButtons);
+  let titleBarWidth = titleBar.getBoundingClientRect().width;
+  const resizeStrip = () => {
+    const width = titleBar.getBoundingClientRect().width;
+    if (titleBarWidth === width) return;
+    titleBarWidth = width;
+    layoutStrip();
+    revealActiveTab();
+  };
+  // Reveal against the new layout, not a window resize event that can arrive
+  // before the strip and its scroll limits have settled.
+  if (typeof ResizeObserver === "function") {
+    new ResizeObserver(resizeStrip).observe(titleBar);
+  } else {
+    window.addEventListener("resize", resizeStrip);
+  }
   window.addEventListener("resize", syncWindowShape);
   document.addEventListener("keydown", onKeyDown);
 

@@ -154,8 +154,8 @@ stays the browser's, and `Ctrl` or `Alt` do the same there. `Alt`+`Tab` and
 `Cmd`+`Tab` always belong to the window manager and never switch these tabs. A chord is read off the physical
 key, so a Russian or any other layout answers the same keys as a US one.
 
-A row longer than the bar scrolls, and the tab you switch to is always brought into sight, so the
-chords stay usable however many chats are open.
+Tabs prefer an equal width of 224 pixels and shrink together to 80 pixels as the row fills (72 pixels when the window is 480 pixels wide or less). Beyond
+that, the row scrolls. The active tab is brought into view, and `+` follows the tabs.
 
 A tab follows the conversation header's title, including later changes. While the title loads, the
 session list supplies it when available. A chat that has not started yet is `New chat`.
@@ -184,8 +184,25 @@ icon** off from the tray's own menu restores a minimised window before removing 
 restore path is not lost with it.
 
 Each tab is a full instance of the web interface, so memory grows with the number of tabs about as
-it would with that many browser tabs. The event streams do not multiply: every instance of one
-origin shares a single connection.
+it would with that many browser tabs. Hidden tabs stay mounted and their response streams continue.
+They pause repeated requests for session statistics, background tasks and other screen data, then
+refresh the relevant data when you return. The instances share the origin's event channel.
+
+For a local desktop session, each streaming `POST /v1/responses` or composer-stream relay uses its
+own WebSocket at `/desktop/stream`, leaving the browser's HTTP connections free for other requests.
+The ordinary web interface and remote environments keep their existing transport.
+
+Opening more tabs does not raise the subagent limit. `subagents.max_concurrent` defaults to 4 child
+runs across the process; if you intend to run 100 children at once, set it explicitly and size the
+host and provider capacity for that workload. The separate per-session background task limit also
+applies. See [Subagents](../features/subagents.md) for both limits.
+
+The resource-intensive test below exercises 100 sessions with a stub provider and an explicitly raised
+limit. Its result is not a speed guarantee for a real provider or host.
+
+```bash
+CODDY_STRESS_100=1 go test -tags=http ./external/httpserver -run '^TestHundredSessionsWithSubagents$' -count=1 -v -timeout=5m
+```
 
 ## The window itself
 

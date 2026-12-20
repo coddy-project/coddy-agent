@@ -39,6 +39,10 @@ func DesktopOriginGuard(next http.Handler) http.Handler {
 			http.Error(w, "cross-origin requests to the desktop are refused", http.StatusForbidden)
 			return
 		}
+		if r.URL.Path == "/desktop/stream" {
+			serveDesktopStream(w, r, next)
+			return
+		}
 		next.ServeHTTP(w, r)
 	})
 }
