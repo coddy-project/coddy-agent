@@ -95,9 +95,13 @@ func startWayland(ctx context.Context, p waylandPortal) (*waylandDriver, error) 
 	}
 	node, _ := streams[0][0].(uint32)
 	props, _ := streams[0][1].(portalOptions)
+	// KDE can omit position. Absolute input is stream-relative, and capture
+	// verifies that the entire screenshot matches the sole stream before input.
 	var pos, dim struct{ X, Y int32 }
+	if origin, ok := props["position"]; ok && (origin.Signature().String() != "(ii)" || origin.Store(&pos) != nil || pos.X != 0 || pos.Y != 0) {
+		return nil, errors.New("using Wayland requires a monitor at (0,0)")
+	}
 	if node == 0 || props["source_type"].Value() != uint32(1) ||
-		props["position"].Signature().String() != "(ii)" || props["position"].Store(&pos) != nil || pos.X != 0 || pos.Y != 0 ||
 		props["size"].Signature().String() != "(ii)" || props["size"].Store(&dim) != nil ||
 		dim.X <= 0 || dim.Y <= 0 || int64(dim.X)*int64(dim.Y) > 32<<20 {
 		return nil, errors.New("using Wayland requires a monitor at (0,0) with a known size up to 32 megapixels")

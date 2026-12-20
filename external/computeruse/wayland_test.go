@@ -247,3 +247,17 @@ func TestWaylandLeaseAndCaptureFailure(t *testing.T) {
 		t.Fatalf("cancel: %v", err)
 	}
 }
+
+func TestWaylandOptionalPosition(t *testing.T) {
+	grant := waylandGrant(t, 0, 1)
+	props := grant["streams"].Value().([][]any)[0][1].(portalOptions)
+	delete(props, "position")
+	f := &fakeWayland{result: grant}
+	if _, err := startWayland(t.Context(), f); err != nil {
+		t.Fatalf("KDE omitted position: %v", err)
+	}
+	props["position"] = dbus.MakeVariant("invalid")
+	if _, err := startWayland(t.Context(), f); err == nil {
+		t.Fatal("accepted malformed position")
+	}
+}
