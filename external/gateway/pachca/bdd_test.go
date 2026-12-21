@@ -741,6 +741,16 @@ func initializePachcaScenario(sc *godog.ScenarioContext) {
 	sc.Given(`^a fake Pachca workspace whose bot is "([^"]*)"$`, w.fakeWorkspace)
 	sc.Given(`^a pachca gateway over a scripted agent pointed at it$`, w.gatewayPointedAtIt)
 	sc.Given(`^the environment names the fake as the Pachca API base$`, w.originFromEnvironment)
+	sc.Step(`^the agent answers with (\d+) copies of "([^"]*)"$`, func(n int, text string) error {
+		return w.agentAnswers(strings.Repeat(text, n))
+	})
+	sc.Step(`^the direct chat with "([^"]*)" shows the whole answer in one message$`, func(name string) error {
+		chat := w.fake.PersonalChat(w.person(name))
+		return waitUntil(func() bool {
+			ms := w.botMessages(chat)
+			return len(ms) == 1 && ms[0].Content == w.runner.answer
+		}, "the complete answer in a single message")
+	})
 	sc.Step(`^the agent answers with "([^"]*)"$`, w.agentAnswers)
 	sc.Step(`^the bot is started$`, w.start)
 	sc.Step(`^the bot is stopped$`, w.stop)

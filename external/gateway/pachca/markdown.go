@@ -157,55 +157,77 @@ func plainPreview(text string, limit int) string {
 	return "…" + string(r[len(r)-limit:])
 }
 
-// splitMessage cuts text into chunks of at most limit runes, preferring a
-// paragraph break, then a line break, then a space. A fenced block cut in two
-// is closed at the end of one chunk and opened again, with its language, at
-// the start of the next, so both halves still render as code.
+// splitMessage counts UTF-8 bytes, including any fences inserted across a cut.
 func splitMessage(text string, limit int) []string {
-	if limit < minChunkRunes {
-		limit = minChunkRunes
-	}
+	text = strings.ToValidUTF8(text, "\uFFFD")
+	limit = max(limit, minChunkBytes)
+	const closeFence = "\n```"
 	var chunks []string
-	rest := text
-	for utf8.RuneCountInString(rest) > limit {
-		r := []rune(rest)
-		// Leave room for the fence that may have to close this chunk.
-		budget := limit - 8
-		cut := lastBreak(r[:budget])
-		head := strings.TrimRight(string(r[:cut]), " \n")
-		tail := strings.TrimLeft(string(r[cut:]), "\n")
-		if lang, open := openFence(head); open {
-			head += "\n```"
-			tail = "```" + lang + "\n" + tail
+	prefix := ""
+	for len(prefix)+len(text) > limit {
+		budget := limit - len(prefix)
+		if prefix != "" || strings.Contains(text[:budget], "```") {
+			budget -= len(closeFence)
 		}
-		chunks = append(chunks, head)
-		rest = tail
+		cut := lastBreak(text[:budget])
+		for !utf8.RuneStart(text[cut]) {
+			cut--
+		}
+		// A hard cut must not turn inline backticks into a line-leading fence.
+		line, _, _ := strings.Cut(text[cut:min(len(text), cut+limit)], "\n")
+		if isFence(line) {
+			before := strings.TrimRight(text[:cut], " \t")
+			if len(before) > budget/2 && !strings.HasSuffix(before, "\n") {
+				_, size := utf8.DecodeLastRuneInString(before)
+				cut = len(before) - size
+			}
+		}
+		head := prefix + text[:cut]
+		text = text[cut:]
+		prefix = ""
+		if lang, open := openFence(head); open {
+			// Never copy an arbitrarily long opening line into every chunk.
+			if len(lang) > limit/4 {
+				lang = ""
+			}
+			head += closeFence
+			prefix = "```" + lang + "\n"
+			text = strings.TrimPrefix(text, "\n")
+		} else {
+			head = strings.TrimRight(head, " \n")
+			text = strings.TrimLeft(text, "\n")
+		}
+		if head != "" {
+			chunks = append(chunks, head)
+		}
 	}
-	if strings.TrimSpace(rest) != "" || len(chunks) == 0 {
-		chunks = append(chunks, rest)
+	if strings.TrimSpace(text) != "" || len(chunks) == 0 {
+		chunks = append(chunks, prefix+text)
 	}
 	return chunks
 }
 
-// minChunkRunes is the smallest piece a too-long refusal may split a text into.
-const minChunkRunes = 200
+// minChunkBytes bounds retries when the server keeps returning too_long.
+const minChunkBytes = 200
 
-func lastBreak(r []rune) int {
-	s := string(r)
+func lastBreak(s string) int {
 	for _, sep := range []string{"\n\n", "\n", " "} {
 		if i := strings.LastIndex(s, sep); i > len(s)/2 {
-			return utf8.RuneCountInString(s[:i])
+			return i
 		}
 	}
-	return len(r)
+	return len(s)
 }
 
 // openFence reports whether text ends inside a fenced block, and that block's
 // language.
 func openFence(text string) (string, bool) {
+	if !strings.Contains(text, "```") {
+		return "", false
+	}
 	open := false
 	lang := ""
-	for _, line := range strings.Split(text, "\n") {
+	for line := range strings.SplitSeq(text, "\n") {
 		t := strings.TrimSpace(line)
 		if !strings.HasPrefix(t, "```") {
 			continue

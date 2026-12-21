@@ -23,9 +23,8 @@ const (
 	editInterval = 2 * time.Second
 	// previewRunes is how much of the tail the live message shows.
 	previewRunes = 1500
-	// messageRunes is the budget of one message. Pachca documents no limit;
-	// a refusal as too long splits the piece further.
-	messageRunes = 8000
+	// Pachca limits content to 40,000 UTF-8 bytes on both POST and PUT.
+	messageBytes = 40_000
 	// previewTimeout bounds one live edit: a slow API delays the preview,
 	// never the agent.
 	previewTimeout = 5 * time.Second
@@ -214,7 +213,7 @@ func (s *Sender) Flush() {
 		return
 	}
 	rendered := renderMarkdown(text)
-	for i, chunk := range splitMessage(rendered, messageRunes) {
+	for i, chunk := range splitMessage(rendered, messageBytes) {
 		editID := int64(0)
 		if i == 0 {
 			editID = liveID
@@ -241,10 +240,11 @@ func (s *Sender) deliver(ctx context.Context, text string, editID int64) {
 		return
 	}
 	if IsTooLong(err) {
-		n := len([]rune(text))
-		if n > minChunkRunes {
+		n := len(text)
+		if n > minChunkBytes {
 			parts := splitMessage(text, n/2)
-			if len(parts) > 1 {
+			// Trimming a whitespace-only tail can leave one shorter part.
+			if len(parts) > 1 || (len(parts[0]) > 0 && len(parts[0]) < n) {
 				for i, p := range parts {
 					id := int64(0)
 					if i == 0 {

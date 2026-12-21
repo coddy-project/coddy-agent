@@ -27,6 +27,12 @@ Feature: The Pachca bot reads its events history and answers in the chat
     And the agent was asked "hello"
     And the events history no longer holds that message
 
+  Scenario: A 40000-byte answer fits in one message
+    Given the agent answers with 20000 copies of "я"
+    When the bot is started
+    And the person "anna" writes "long answer" in a direct chat
+    Then the direct chat with "anna" shows the whole answer in one message
+
   Scenario: A mention in a group chat is answered as a reply
     Given the agent answers with "group answer"
     When the bot is started
