@@ -63,7 +63,7 @@ A phone gives the shell 360 to 430 CSS px. Everything below lives in one **`@med
 - **One control, not a row of them.** A sliders button (**`.sessions-filter-trigger`**) sits at the right
   end of the **search row**, and everything that decides what the list shows lives in the menu it opens
   (**`.sessions-filter-menu`**): Projects, Status, Environment, Group by and Sort by.
-  **Projects** starts with **All projects** and lists saved groups and groups of loaded chats.
+  **Projects** starts with **All projects** and lists saved groups and groups of matching chats.
   Both the filter and **Group by → Projects** use the ID captured at chat creation, never a path.
   Standalone chats stay under **No project**, even if their folder joins a project later.
   It belongs with the search because both
@@ -125,6 +125,8 @@ A phone gives the shell 360 to 430 CSS px. Everything below lives in one **`@med
   to keep the tail moves the leading slash to the other side, and a path that reads as ending in
   **`/`** is a worse lie than a truncated one. **`SessionGroup.subLabel`** carries it, set by
   **`groupSessions`** only for the names that repeat.
+- **Folder, project, date and tag headings** include unpinned matches on later pages (`groupHints`), subject to the project filter. A heading without loaded rows starts folded. Opening it advances the list up to three pages per click, stopping at the first match. Date headings refresh at local midnight without resetting the cursor. With an extension predicate, only rows it has checked contribute headings.
+- **Load more** reveals ten more loaded rows in just that group, starting at ten. Its chevron occupies the row marker column, its label the title column. While any group has hidden rows, **Load next page** replaces infinite scroll. Pins and ungrouped rows have no limit.
 - **Empty groups** disappear. Older rows without a folder appear without a heading. The drawer remembers which groups the user collapsed by group key.
 - **The folder `+`** (**`.session-group-new`**) resumes the latest new-chat draft for that full path or opens a blank chat. Other grouping modes omit the path and the button.
 - **Drafts** keep text and files together across switches. The browser stores new-chat text and paths by environment. Only this tab holds the files and the unsent replies keyed by session id. Opening History alone does not switch drafts.

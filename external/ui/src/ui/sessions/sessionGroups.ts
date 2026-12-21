@@ -120,6 +120,13 @@ function ageBuckets(now: number): AgeBucket[] {
   ];
 }
 
+/** Send local calendar boundaries, not the browser's current UTC offset. */
+export function sessionGroupBoundaries(now = Date.now()): number[] {
+  return ageBuckets(now)
+    .filter((b) => Number.isFinite(b.from))
+    .map((b) => b.from / 1000);
+}
+
 /** Trailing path segment of a workspace, the name a heading shows. */
 function workspaceName(cwd: string): string {
   const trimmed = cwd.replace(/[\\/]+$/, "");
@@ -302,13 +309,23 @@ export function groupSessions(
   mode: SessionGroupMode,
   now: number = Date.now(),
   projects?: readonly HistoryProject[],
+  hints: readonly SessionRow[] = [],
 ): SessionGroup[] {
   const pinned = rows.filter((row) => row.pinned);
   const rest = rows.filter((row) => !row.pinned);
+  if (mode !== "none") {
+    for (const hint of hints) rest.push(hint);
+  }
   const groups =
     mode === "project"
-      ? groupByProject(rest, projects ?? historyProjects(rows))
+      ? groupByProject(rest, projects ?? historyProjects(rest))
       : groupTheRest(rest, mode, now);
+  // Hints only establish headings. Never render one or count it as a loaded chat.
+  if (hints.length && mode !== "none") {
+    const offPage = new Set(hints);
+    for (const group of groups)
+      group.rows = group.rows.filter((row) => !offPage.has(row));
+  }
   if (pinned.length === 0) {
     return groups;
   }

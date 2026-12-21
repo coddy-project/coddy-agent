@@ -17,9 +17,15 @@ func TestWorkspaceGroupFeature(t *testing.T) {
 	suite := godog.TestSuite{
 		Name: "web_ui_workspace_group",
 		ScenarioInitializer: func(sc *godog.ScenarioContext) {
-			sc.Step(`^History filters and groups chats by the project selected at creation$`, func() error {
-				return runVitestScenario("src/ui/sessions/projectHistory.test.tsx", "History filters and groups chats by the project selected at creation")
-			})
+			for _, name := range []string{
+				"History filters and groups chats by the project selected at creation",
+				"History reveals ten more chats in just the chosen group",
+				"Folder shows off-page paths before scrolling and opens them on demand",
+			} {
+				sc.Step("^"+regexp.QuoteMeta(name)+"$", func() error {
+					return runVitestScenario("src/ui/sessions/projectHistory.test.tsx", name)
+				})
+			}
 			for _, name := range steps {
 				sc.Step("^"+regexp.QuoteMeta(name)+"$", func() error {
 					return runVitestScenario(file, name)

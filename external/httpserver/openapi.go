@@ -346,6 +346,16 @@ func openAPISpec() map[string]interface{} {
 						"schema":      map[string]interface{}{"type": "string", "enum": []string{"desc", "asc"}},
 						"description": "Direction of **sort**; **`desc`** by default. An unknown value is a **400**.",
 					}, map[string]interface{}{
+						"name":        "include_groups",
+						"in":          "query",
+						"schema":      map[string]string{"type": "boolean"},
+						"description": "Include grouping fields for unpinned matches after this page without changing the order, limit or cursor.",
+					}, map[string]interface{}{
+						"name":        "group_since",
+						"in":          "query",
+						"schema":      map[string]interface{}{"type": "array", "maxItems": 4, "items": map[string]string{"type": "integer", "format": "int64"}},
+						"description": "With include_groups=true, repeat up to four times for date group boundaries in Unix seconds (inclusive).",
+					}, map[string]interface{}{
 						"name":   "include_activity",
 						"in":     "query",
 						"schema": map[string]string{"type": "boolean"},
@@ -388,6 +398,23 @@ func openAPISpec() map[string]interface{} {
 													},
 												},
 											}},
+											"groupHints": map[string]interface{}{
+												"type":        "array",
+												"description": "With include_groups=true and hasMore=true, grouping fields from the last unpinned match per folder, tag and date range within each project. One match can cover multiple groups.",
+												"items": map[string]interface{}{
+													"type":     "object",
+													"required": []string{"id"},
+													"properties": map[string]interface{}{
+														"id":                 map[string]string{"type": "string"},
+														"cwd":                map[string]string{"type": "string"},
+														"repoRoot":           map[string]string{"type": "string"},
+														"workspaceGroupId":   map[string]string{"type": "string"},
+														"workspaceGroupName": map[string]string{"type": "string"},
+														"updatedAt":          map[string]string{"type": "string"},
+														"tags":               map[string]interface{}{"type": "array", "items": map[string]string{"type": "string"}},
+													},
+												},
+											},
 											"nextCursor":   map[string]interface{}{"type": "string", "nullable": true},
 											"hasMore":      map[string]string{"type": "boolean"},
 											"active_count": map[string]string{"type": "integer", "minimum": "0", "description": "Eligible active parent conversations in the normal History scope, each counted once for its own active turn or any running background process or subagent, independent of pagination and filters."},
@@ -396,6 +423,7 @@ func openAPISpec() map[string]interface{} {
 								},
 							},
 						},
+						"400": errorResponseRef(),
 						"503": errorResponseRef(),
 					},
 				},

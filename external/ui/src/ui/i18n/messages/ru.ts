@@ -2252,6 +2252,8 @@ export const messagesRu: Record<string, string> = {
   "sessions.naming": "Придумываю название чата…",
   "sessions.deleteConversation": "Удалить диалог",
   "sessions.delete": "Удалить",
+  "sessions.retry": "Повторить",
+  "sessions.nextPage": "Загрузить следующую страницу",
   "sessions.loadingMore": "Загрузка…",
 
   "sessions.manage.legend": "Управление сессиями",

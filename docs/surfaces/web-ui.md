@@ -730,6 +730,14 @@ Run `npm run check:git` in `external/ui` after building with `http,ui`. The chec
 
 *Grouped by folder: the heading is the folder name, and the plus beside it starts a new chat in that workspace. The pinned row sits on top under Pinned*
 
+![Folders with chats on later pages](../assets/web-ui/history-folders-dark-1280.png)
+
+*The api folder appears before any of its chats have loaded.*
+
+![Group and list controls in History](../assets/web-ui/history-groups-dark-1280.png)
+
+*Load more reveals chats in this project. Load next page fetches the next part of History.*
+
 ![The pinned group, mid-drag by the row itself](../assets/sessions-history-pinned-dark-1280.png)
 
 *Pinned conversations lead every mode as one group, dragged into order by the row itself; the row being moved fades and the one it would land on is picked out*
@@ -768,14 +776,15 @@ Run `npm run check:git` in `external/ui` after building with `http,ui`. The chec
 - **History** searches without a model call. Enter words separated by spaces in any order. Each must occur somewhere in the same session. Coddy matches case-insensitive substrings in the ID, title, workspace path, tags and saved user and assistant messages. It skips automatic notices, compaction summaries, system messages, tool output, reasoning and attachment bodies. After a short pause, the browser sends **`q`** and gets session rows without message text. To search the archive, choose **Archived** or **All** under **Status**.
 - **Projects** lists **All projects** first. Choose a project name to see only chats started in that project. Adding a folder to the group later does not bring its standalone chats into the project. Extensions can narrow the list further with `coddy.ui.registerSessionFilter` ([JavaScript extensions](../features/extensions.md)).
 - **Everything that decides what the list shows is one control**: the sliders button at the right end of the search row opens a menu of filter rows (**`SessionsFilterMenu.tsx`**). It sits with the search because both narrow the list below; the drawer head keeps only its close button. Each row names its question and the answer in force, and its choices open beside it - hover a row with the mouse, or click or tap it, and the one before it folds; clicking the row the mouse has just opened keeps it open. The menu is rendered into the document rather than into the drawer, which clips what overflows it, so a submenu reaches past the drawer's edge. A list opens on whichever side has its whole width, the right first and the left near the window's edge; on a phone, where neither side has it, the choices fold out under their row inside the menu, and a tap on a row opens or folds it. The menu is never wider than the room left of its control, and with a list folded in it scrolls rather than run off the bottom of the screen.
-  - **Projects** - **All projects** (the default), then the names of saved projects and projects from loaded chats. The filter does not select a project for new chats.
+  - **Projects** - **All projects** (the default), then the names of saved projects and projects from matching chats. The filter does not select a project for new chats.
   - **Status** - **Active** (the default), **Archived**, **All**: the **`archived`** query parameter.
   - **Environment** - **All**, **Local**, **Gateway**, **CLI runs**, then one row per configured remote. The first four narrow the listing of whichever server is being read (**`origin`**): every conversation, the ones opened on this host, the chats a messenger gateway is holding, or the runs of one-shot print mode (**`coddy -p`**), which every other row leaves out ([Sessions](../features/sessions.md#tags-and-the-archive)). They are a **filter**, so they reload nothing. A remote row is a **switch**: it points the whole app at that server, the same one the environment menu of the rail makes, and that does reload - the origin filter goes with everything else. The section is left out entirely when there is only one row to choose from.
   - **Group by** - **None**, **Date**, **Folder** (the default), **Projects**, **Tag**.
   - **Sort by** - **Last activity** (the default), **Date created**, **Name**: the **`sort`** parameter, each with the direction that reads naturally for its kind of value.
 
   A rule separates the rows that decide *what is listed* from the two that decide *how it is arranged*. A row's value is drawn in the **accent** colour only when it is **not** the default - a menu where every row is coloured says nothing about what has been narrowed - and every one of the five is remembered across reloads in its own cookie (**`coddy_sessions_project`**, **`_group`**, **`_status`**, **`_origin`**, **`_sort`**): a filter the next page load forgets is not a setting.
-- **Grouping** is a client concern - the server answers a flat ordered page and the drawer decides where the headings fall - so switching costs no request and never reorders what the server sorted inside a group. A heading is the bucket's own name with a caret after it, and folding it is what clicking the name does; empty groups disappear, and a session with three tags is listed under all three.
+- **Grouping** preserves chat order within each group. History shows all headings with matching unpinned chats. If a group has no loaded chats yet, click its heading to load up to three pages, stopping at the first match. If it stays folded, click again to continue. If an extension filters individual chats, only chats it has checked contribute headings.
+  - Each group initially shows up to ten chats. **Load more** reveals the next ten already loaded for that group. While any group has more rows to reveal, **Load next page** at the bottom of the list replaces automatic loading on scroll. Pinned chats and the ungrouped list have no such limit.
   - **Projects** puts chats started without a workspace group under **No project**. Pinned chats stay at the top.
   - **Date** buckets by local calendar day: **Today**, **Yesterday**, **Previous 7 days**, **Previous 30 days**, **Older**, and **No date** last for a bundle with no timestamp.
   - **Folder** groups chats by full path. When folder names match, each heading shows its path underneath. Click **+** next to a folder to resume its latest draft or start a new chat there.

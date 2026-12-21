@@ -2174,6 +2174,8 @@ export const messagesEn: Record<string, string> = {
   "sessions.naming": "Naming the chat…",
   "sessions.deleteConversation": "Delete conversation",
   "sessions.delete": "Delete",
+  "sessions.retry": "Retry",
+  "sessions.nextPage": "Load next page",
   "sessions.loadingMore": "Loading...",
 
   "sessions.manage.legend": "Session management",

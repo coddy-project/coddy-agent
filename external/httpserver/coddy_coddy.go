@@ -3,6 +3,7 @@
 package httpserver
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -1034,6 +1035,19 @@ func (s *Server) coddySessionsList(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, `{"error":{"message":"order must be \"asc\" or \"desc\""}}`, http.StatusBadRequest)
 		return
 	}
+	query := r.URL.Query()
+	includeGroups := strings.EqualFold(query.Get("include_groups"), "true")
+	var boundaries []int64
+	if includeGroups {
+		for _, raw := range query["group_since"] {
+			sec, err := strconv.ParseInt(raw, 10, 64)
+			if err != nil || len(boundaries) >= 4 {
+				http.Error(w, `{"error":{"message":"group_since accepts up to four Unix timestamps in seconds"}}`, http.StatusBadRequest)
+				return
+			}
+			boundaries = append(boundaries, sec)
+		}
+	}
 	listOpts := session.ListOptions{
 		CWD:                  strings.TrimSpace(r.URL.Query().Get("cwd")),
 		IncludeSchedulerRuns: includeScheduler,
@@ -1223,8 +1237,78 @@ func (s *Server) coddySessionsList(w http.ResponseWriter, r *http.Request) {
 		"hasMore":      end < len(rows),
 		"active_count": activeCount,
 	}
+	if end < len(rows) && includeGroups {
+		out["groupHints"] = sessionGroupHints(r.Context(), rows[end:], repoRoots, boundaries)
+		if r.Context().Err() != nil {
+			return
+		}
+	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(out)
+}
+
+type sessionGroupHint struct {
+	ID                 string   `json:"id"`
+	CWD                string   `json:"cwd,omitempty"`
+	RepoRoot           string   `json:"repoRoot,omitempty"`
+	WorkspaceGroupID   string   `json:"workspaceGroupId,omitempty"`
+	WorkspaceGroupName string   `json:"workspaceGroupName,omitempty"`
+	Tags               []string `json:"tags,omitempty"`
+	UpdatedAt          string   `json:"updatedAt,omitempty"`
+}
+
+// Keep only the last match per heading, so the client can retire each hint
+// when its row arrives. Project filtering happens in the browser, as does
+// choosing local midnights (the server may live in another time zone).
+func sessionGroupHints(ctx context.Context, rows []session.SessionListEntry, roots map[string]string, boundaries []int64) []sessionGroupHint {
+	type heading struct{ project, kind, value string }
+	seen := make(map[heading]bool)
+	hints := []sessionGroupHint{}
+	for i := len(rows) - 1; i >= 0; i-- {
+		if ctx.Err() != nil {
+			return nil
+		}
+		row := &rows[i]
+		if row.Pinned {
+			continue
+		}
+		root, ok := roots[row.CWD]
+		if !ok && row.CWD != "" {
+			// Avoid spawning git for every distinct cwd outside the page.
+			root, _ = gitws.CheckoutHead(row.CWD)
+			roots[row.CWD] = root
+		}
+		folder := root
+		if folder == "" {
+			folder = row.CWD
+		}
+		before := len(seen)
+		project := row.WorkspaceGroupID
+		if folder != "" {
+			seen[heading{project, "folder", folder}] = true
+		}
+		if len(row.Tags) == 0 {
+			seen[heading{project, "tag", ""}] = true
+		}
+		for _, tag := range row.Tags {
+			seen[heading{project, "tag", tag}] = true
+		}
+		bucket := -1
+		if updated, err := time.Parse(time.RFC3339, row.UpdatedAt); err == nil {
+			bucket = 0
+			for _, since := range boundaries {
+				if updated.Unix() >= since {
+					bucket++
+				}
+			}
+		}
+		seen[heading{project, "date", strconv.Itoa(bucket)}] = true
+		if len(seen) > before {
+			hints = append(hints, sessionGroupHint{ID: row.SessionID, CWD: row.CWD, RepoRoot: root,
+				WorkspaceGroupID: project, WorkspaceGroupName: row.WorkspaceGroupName, Tags: row.Tags, UpdatedAt: row.UpdatedAt})
+		}
+	}
+	return hints
 }
 
 func listSessionRows(scan func(session.ListOptions) ([]session.SessionListEntry, error), listOpts session.ListOptions) ([]session.SessionListEntry, []session.SessionListEntry, error) {
