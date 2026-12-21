@@ -68,7 +68,6 @@ Feature: The views of a chat
 
   Scenario: Return to the current canvas without asking the agent
     Then the canvas command opens the current board without sending a message
-    And the Files menu opens the current canvas without a selected file
 
   Scenario: The files open in a window over the chat
     Then the files open in a window over the chat, not in the dock

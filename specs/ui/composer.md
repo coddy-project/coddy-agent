@@ -4,7 +4,7 @@
 
 ### Chat canvas command
 
-In an existing parent chat, the local `/canvas` command opens the current board in Files and appears in slash autocomplete. Only the bare command after trimming, without attachments, is intercepted; added words or attachments go as an ordinary message. It creates no board or frame. **Files → More → Open chat canvas** opens the same board.
+In an existing parent chat, the local `/canvas` command opens the current board in Files and appears in slash autocomplete. Only the bare command after trimming, without attachments, is intercepted; added words or attachments go as an ordinary message. It creates no board or frame.
 
 ### Follow-up suggestion
 

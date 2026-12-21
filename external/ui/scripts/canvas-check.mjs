@@ -924,18 +924,11 @@ try {
   await page.getByTestId("command-row-canvas").click({ timeout: 5000 });
   await composer(page).press("Enter");
   await page.getByTestId("canvas-view").waitFor();
-  await page
-    .getByRole("button", { name: "Close site.canvas", exact: true })
-    .click();
-  await page.getByTestId("canvas-view").waitFor({ state: "detached" });
-  await page.getByTestId("files-more").click();
-  await page.getByRole("menuitem", { name: "Open chat canvas" }).click();
-  await page.getByTestId("canvas-view").waitFor();
   await until("the reopened board's two frames", async () =>
     (await page.locator("iframe.canvas-frame-page").count()) === 2 ? 2 : 0,
   );
   check(
-    "/canvas and Files reopen the same board without changing its file",
+    "/canvas reopens the same board without changing its file",
     (await page.evaluate(() => location.hash)).includes(
       `/s/${sid}/files?path=canvas%2Fsite.canvas`,
     ) && fs.readFileSync(boardFile, "utf8") === boardBefore,
