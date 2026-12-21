@@ -231,6 +231,7 @@
    divider spans the panel and the title and the close control keep the meter's
    edges. */
 .context-breakdown-head {
+  gap: 6px;
   margin: 0 -12px;
   padding: 0 12px;
 }
@@ -353,6 +354,7 @@ html:not([data-theme="light"]) .context-breakdown-error {
 }
 
 .context-breakdown-close {
+  margin-inline-start: auto;
   flex: 0 0 auto;
 }
 

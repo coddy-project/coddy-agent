@@ -10012,6 +10012,7 @@ export function App() {
             heroComposerFocusEpoch={heroHomeGeneration}
             onTitleSave={(t: string) => void saveSessionTitle(sessionId, t)}
             items={fadingRows ?? transcriptItems}
+            transcriptGeneration={viewedLiveWindow?.seq ?? 0}
             userMsgIndexBase={transcriptTopWindow?.turnsBefore ?? 0}
             transcriptHasOlder={(transcriptTopWindow?.offset ?? 0) > 0}
             olderTranscriptLoad={olderTranscriptLoad}

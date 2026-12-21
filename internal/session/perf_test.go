@@ -40,6 +40,28 @@ func BenchmarkMarkTurnMessageStart(b *testing.B) {
 	}
 }
 
+func BenchmarkPromptHistory(b *testing.B) {
+	msgs := buildHistory(3000)
+	toolResult := strings.Repeat("tool output\n", 4096)
+	for i := range msgs {
+		switch msgs[i].Role {
+		case llm.RoleUser:
+			msgs[i].Content = "Review the **API** in `app.go`"
+		case llm.RoleTool:
+			msgs[i].Content = toolResult
+		}
+	}
+	state := &State{ID: "sess_benchmark", Messages: msgs}
+	mgr := &Manager{sessions: map[string]*State{state.ID: state}}
+	b.ReportAllocs()
+	for b.Loop() {
+		prompts, err := mgr.PromptHistory(state.ID)
+		if err != nil || len(prompts) != 1000 {
+			b.Fatalf("got %d prompts: %v", len(prompts), err)
+		}
+	}
+}
+
 func BenchmarkHistorySearch(b *testing.B) {
 	root := b.TempDir()
 	messages := buildHistory(300)

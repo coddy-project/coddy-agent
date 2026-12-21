@@ -3180,7 +3180,8 @@ func openAPISpec() map[string]interface{} {
 				"get": map[string]interface{}{
 					"summary": "Read conversation transcript",
 					"description": "An unknown session returns **404**. A transcript that cannot be loaded from storage returns **503** without filesystem or decode details; retry after the bundle is repaired. " +
-						"Every successful response carries a top-level **title** string: the pinned conversation title, or the title derived from the full transcript if none is pinned. It is empty if the conversation has no title. The value is independent of paging and is returned for archived sessions and sessions not in the History list. " +
+						"With **`prompts=1`**, only the chronological **prompts** array is returned. Each preview is the first nonempty line of a human prompt after removing internal attachments and context, with literal markup preserved and a limit of 160 characters. **turn** is the 0-based rewind index; generated wakes, goal turns, interruption markers and Stop hook follow-ups count toward it but are not listed. Compaction summaries do not count. This mode ignores **limit** and cannot be combined with **before**, **from** or **activate_mcp**. " +
+						"Otherwise, every successful response carries a top-level **title** string: the pinned conversation title, or the title derived from the full transcript if none is pinned. It is empty if the conversation has no title. The value is independent of paging and is returned for archived sessions and sessions not in the History list. " +
 						"Top-level **model** is the effective YAML backend for this session (**`selectedModelId`** when set, else configured **`agent.model`**). **selectedModelId** echoes the stored session override (may be empty). **mode** reports the session profile (`agent`, `plan`, or `ask`) so remote clients restore it on load. **settings** is the whole settings snapshot of the session (**model**, **reasoning**, **reasoningChoices**, **serviceTier**, **serviceTierChoices**, **toolset** and **toolsetChoices** (only while the configuration has **`toolsets`**), **mode**, **permissionMode**, **configuredPermissionMode**, **overrides**, **version**), the same one **event: session_settings** carries: a composer mirrors it and names its **version** as **`metadata.settingsVersion`** when it sends. **uiLog** holds a **notice** row for a settings change the agent made itself (the model's **switch_model**, a skill's frontmatter); a change the user made - a command, **PATCH**, the permission dialog - leaves none, and the rows a session saved by an earlier version holds for such changes are not returned. Assistant rows in **messages** may include **`model`** (YAML selector used for that reply). User rows with uploaded files include **`files`** metadata, and a tool row carries in **`files`** the pictures its call showed the model (**`read`** on an image file); persisted images carry a session-scoped **`preview_url`** (the bounded thumbnail) and, while the asset is still in the bundle, **`url`** for the original bytes a preview card opens enlarged. " +
 						"**user** and **assistant** rows may include **created_at** (RFC3339 UTC) when the server appended that message to history. " +
 						"A **user** row that opened a turn nobody typed - finished background tasks the model started woke the agent (**notify_on_finish**, on by default) - carries **`background_wake`** **`{tasks: [{id, kind, label, agent, status, exit_code, duration_ms, error}]}`**; its **content** is the instruction the model read, and a UI does not render the row as a message from the user (the bundled UI shows nothing for it: the turn reads as the agent carrying on). A **user** row the session supervisor opened a goal turn with carries **`goal_turn`** **`{kind, index, limit, objective, reason, remaining}`**; a UI shows it as a one-line goal row, not as a message from the user. The answer also carries **goal**, the session goal in the shape of **GET /coddy/sessions/{id}/goal**, and, while the session keeps a todo checklist, **todoPlan** **`[{content, status, priority}]`**, the list **GET /coddy/sessions/{id}/plan** returns, in its order (the bundled UI shows it under the newest message; a session without a list carries no key). " +
@@ -3191,17 +3192,26 @@ func openAPISpec() map[string]interface{} {
 						"Immediately after **POST /coddy/sessions/{id}/cancel**, the returned **messages** list can briefly omit or shorten the in-progress **assistant** row compared to what was already streamed; UIs that keep a local shadow should merge when the server snapshot is a strict prefix of on-screen rows. " +
 						"For a child session spawned by **spawn_agent** the payload also carries **readOnly** **true** and **subagent** **`{parentSessionId, name, taskId}`**: the transcript is served from the live child while it runs and from its bundle afterwards, and generic prompt routes still refuse it (**409**). The subagent block also carries boolean **directMessage**: when true the dedicated **subagent-message** route offers steering for the current local run at any depth, or resume for a finished native child with a promptable immediate parent. Admission is checked again on send. " +
 						"**Paged reads.** Without **limit**, **before** or **from** the whole history is returned. **`?limit=N`** returns a page of about **N** messages ending at **before** (default: the end of the history); **`?limit=N&before=K`** is the page before a window that starts at message **K**; **`?from=K`** re-reads a window from message **K** to **before** or the end (it cannot be combined with **limit**); **before** alone is refused, since it would read the whole prefix. A page never splits a tool step - a start or an end that falls on a tool result moves back to the assistant message that issued the call - and with **limit** it starts at the prompt of its turn when one lies within half a page, so consecutive pages join without a gap or an overlap. Positions past the history are clamped; a value that is not a non-negative integer, or a **limit** outside 1..1000, is **400**. " +
-						"Every read carries **window** **`{offset, total, turnsBefore, userRowsBefore}`**: **offset** is the index of the first returned message and **total** the length of the history; **turnsBefore** counts the user messages before the page that are not compaction summaries (a prompt's **userMessageIndex** for **POST /coddy/sessions/{id}/rewind** is **turnsBefore** plus its position among the page's prompts) and **userRowsBefore** counts every user-role message before it (the numbering of **uiLog** **userTurnIndex**). **uiLog** holds only the rows of the page: a row stamped with turn **t** sits before the **t**-th user-role message (0-based), or at the end of the history, and a row on the boundary between two pages opens the newer one, so the newest page still shows what ended the turn before it. " +
+						"Every transcript read carries **window** **`{offset, total, turnsBefore, userRowsBefore}`**: **offset** is the index of the first returned message and **total** the length of the history; **turnsBefore** counts the user messages before the page that are not compaction summaries (a prompt's **userMessageIndex** for **POST /coddy/sessions/{id}/rewind** is **turnsBefore** plus its position among the page's prompts) and **userRowsBefore** counts every user-role message before it (the numbering of **uiLog** **userTurnIndex**). **uiLog** holds only the rows of the page: a row stamped with turn **t** sits before the **t**-th user-role message (0-based), or at the end of the history, and a row on the boundary between two pages opens the newer one, so the newest page still shows what ended the turn before it. " +
 						"**rewindUndo** **`{userMessageIndex}`** is present while the last rewind can be taken back with **POST /coddy/sessions/{id}/rewind/undo**; **userMessageIndex** names the prompt that was edited.",
 					"parameters": []interface{}{
 						map[string]interface{}{"name": "id", "in": "path", "required": true, "schema": map[string]string{"type": "string"}},
+						map[string]interface{}{"name": "prompts", "in": "query", "required": false, "description": "Set to `1` for the whole prompt history without loading the session or activating MCP. `limit` is ignored in this mode; `limit=1` lets older servers return just a small transcript page.", "schema": map[string]interface{}{"type": "string", "enum": []string{"1"}}},
 						map[string]interface{}{"name": "activate_mcp", "in": "query", "required": false, "description": "Set to `1` only on the SPA's initial, unpaged selected-session read with a matching `X-Coddy-Session-ID` header. It starts that restored ordinary session's deferred configured MCP connections in the background; all other reads remain passive.", "schema": map[string]interface{}{"type": "string", "enum": []string{"1"}}},
-						map[string]interface{}{"name": "limit", "in": "query", "required": false, "description": "Read a page of about this many messages ending at **before** (1..1000).", "schema": map[string]interface{}{"type": "integer", "minimum": 1, "maximum": 1000}},
+						map[string]interface{}{"name": "limit", "in": "query", "required": false, "description": "Read a page of about this many messages ending at **before** (1..1000). Ignored with **`prompts=1`**.", "schema": map[string]interface{}{"type": "integer", "minimum": 1, "maximum": 1000}},
 						map[string]interface{}{"name": "before", "in": "query", "required": false, "description": "Message index the page ends at, exclusive (default: the end of the history).", "schema": map[string]interface{}{"type": "integer", "minimum": 0}},
 						map[string]interface{}{"name": "from", "in": "query", "required": false, "description": "Message index a window starts at, read to **before** or the end; not with **limit**.", "schema": map[string]interface{}{"type": "integer", "minimum": 0}},
 					},
 					"responses": map[string]interface{}{
-						"200": map[string]interface{}{"description": "OpenAI-shaped messages payload with its **title** and **window**"},
+						"200": map[string]interface{}{
+							"description": "OpenAI-shaped transcript with its **title** and **window**, or prompt previews when **`prompts=1`**.",
+							"content": map[string]interface{}{"application/json": map[string]interface{}{
+								"schema": map[string]interface{}{"oneOf": []interface{}{
+									map[string]interface{}{"type": "object", "required": []string{"messages", "title", "window"}},
+									map[string]interface{}{"$ref": "#/components/schemas/SessionPromptHistory"},
+								}},
+							}},
+						},
 						"400": errorResponseRef(),
 						"404": errorResponseRef(),
 						"503": errorResponseRef(),
@@ -4509,6 +4519,22 @@ func openAPISpec() map[string]interface{} {
 				},
 			},
 			"schemas": map[string]interface{}{
+				"SessionPromptHistory": map[string]interface{}{
+					"type": "object", "required": []string{"prompts"}, "additionalProperties": false,
+					"properties": map[string]interface{}{
+						"prompts": map[string]interface{}{
+							"type": "array",
+							"items": map[string]interface{}{
+								"type": "object", "required": []string{"turn", "text"}, "additionalProperties": false,
+								"properties": map[string]interface{}{
+									"turn":           map[string]interface{}{"type": "integer", "minimum": 0},
+									"text":           map[string]interface{}{"type": "string", "maxLength": 160},
+									"created_at_utc": map[string]interface{}{"type": "string", "format": "date-time", "description": "The message's stored UTC timestamp; omitted when unavailable in older conversations."},
+								},
+							},
+						},
+					},
+				},
 				"SubagentCatalogEntry": map[string]interface{}{
 					"type":        "object",
 					"description": "One subagent definition as the catalog shows it, with the trust decision for the requested workspace.",

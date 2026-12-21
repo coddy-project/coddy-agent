@@ -959,6 +959,24 @@ A session can grow to thousands of messages, and the web UI used to read, map an
 
 On the same 3306-message session at CPU x6 in a phone viewport, the newest message is now on screen in 2.8 s, page load included, the longest task takes 0.9 s, and the page holds about 600 elements and 6 MB of heap; flicking up through the whole history keeps half the frames under 50 ms. **`npm run check:transcript`** measures it (see **Checking a long transcript** below).
 
+## Prompt history
+
+While a chat loads, placeholders mark the conversation and the composer. The strip stays hidden until the prompt index is ready. If there are no prompts, the strip does not appear. If the list empties while open, it reads "No prompts yet."
+
+The strip on the right below the chat title shows up to five prompts in chat order. The thicker line marks the current prompt. Swipe over the strip to scroll the chat. Select the strip to open **Prompt history**. The dialog lists your prompts in chat order, oldest first, and skips service turns. Each entry keeps its turn number, so the list can have gaps.
+
+With more than eight prompts, type part of a preview or a turn number such as `#12` in the search field. Press `/` to focus the field. The × inside it clears the search. **Enter** jumps to the first match. **Escape** clears the search before it closes the window.
+
+The tab remembers a separate filter for each chat. Search checks the first nonempty line of each prompt, up to 160 characters. The list shows at most two lines. If the message is taller than the chat viewport, the jump shows its beginning.
+
+Local send times and smooth scrolling for nearby jumps are on by default. Hover over a time to see the date, seconds and time zone. Turn either option off in **Settings** below the close button. Messages without timestamps show no time. Jumps that replace the visible window are instant, as are all jumps when reduced motion is on.
+
+The dialog highlights and focuses the visible prompt nearest the center of the chat. The help icon beside the title opens this guide. If only a reply is visible, it selects the prompt that started it. Use the arrow keys to browse or Home and End to reach the oldest and newest prompts. Choose an entry with a click or **Enter** to jump to that exact message. Coddy loads older transcript pages if needed, then focuses the message and highlights its text bubble. On desktop, the window stays open for repeated jumps. Drag the title bar to move it. The browser remembers its position. As you scroll the chat, the list moves just enough to keep the highlighted prompt in view. The title stays above the list. At the top or bottom of a long chat, the strip marks the first or last prompt. On phones and tablets, choosing a prompt closes the dialog. Press **Escape** while the list has focus to dismiss it.
+
+![Prompt history dialog over a chat in the Dark theme](../assets/web-ui/prompt-history-open-dark-1280.png)
+
+*Prompt history in an open chat, with the newest prompt at the bottom.*
+
 ## Transcript scroll-to-bottom
 
 ![The scroll-to-bottom button above the composer, dark theme at 1280 px](../assets/scroll-to-bottom-visible-dark-1280.png)
@@ -1010,7 +1028,13 @@ Select text anywhere in the transcript - an answer, a prompt, a tool card - and 
 
 *The improve-prompt wand in the field's top right corner, lit while the draft has text*
 
-Context ring and breakdown popover
+### Context ring and breakdown
+
+Select the question mark next to **Context** to open this section in the same tab.
+
+![Help beside the Context title.](../assets/web-ui/context-help-dark-1280.png)
+
+*Help beside the Context title.*
 
 - **Hover** on **`.composer-context-tip-host`** shows the percentage and tokens in the current window, followed by its maximum. When the server reports neither a breakdown nor a percentage, the tooltip says the context usage is unavailable; it never substitutes cumulative session tokens.
 - **Click** opens **`ContextBreakdownPopover`** beside the ring on wide viewports (**`context-breakdown-menu--portal`**); on stacked shell (**`max-width: 1199px`**) it uses the same bottom sheet as the slash / **`@`** pickers, over a dimming scrim of its own (**`context-breakdown-menu--sheet`**, **`slash-sheet-backdrop`**; the pickers' backdrop is transparent). **Escape** or **Close** dismisses; hover tooltip returns when closed.

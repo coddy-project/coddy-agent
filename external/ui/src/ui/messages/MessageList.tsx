@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { Fragment, useMemo, type ReactNode } from "react";
 
 import { permissionPendingToolCallIds } from "../chat/permissionPendingToolCalls";
 import { deriveLiveStatus, withPreparingPhase } from "../chat/liveStatus";
@@ -64,6 +64,9 @@ export function MessageList(props: {
    *  much of the transcript is rendered (issue #338). */
   renderStart?: number;
   renderEnd?: number;
+  /** Rows outside the slice that must keep their existing keyed instances. */
+  renderPinnedIndices?: readonly number[];
+  renderWindowEdge?: ReactNode;
   /** Prompts before `items[0]` in the history, compaction summaries excluded:
    *  the server's index of the first prompt here, which an edit rewinds by. */
   userMsgIndexBase?: number;
@@ -185,10 +188,16 @@ export function MessageList(props: {
     props.items.length,
     props.renderEnd ?? props.items.length,
   );
-  const rendered =
-    renderStart === 0 && renderEnd === props.items.length
-      ? props.items
-      : props.items.slice(renderStart, renderEnd);
+  const rendered: (number | null)[] = [];
+  const pinned = props.renderPinnedIndices ?? [];
+  for (const idx of pinned) {
+    if (idx < renderStart) rendered.push(idx);
+  }
+  for (let idx = renderStart; idx < renderEnd; idx++) rendered.push(idx);
+  if (props.renderWindowEdge) rendered.push(null);
+  for (const idx of pinned) {
+    if (idx >= renderEnd) rendered.push(idx);
+  }
   const inlineArtifactIds = useMemo(() => {
     const ids = new Set<string>();
     props.items.forEach((item, index) => {
@@ -205,8 +214,15 @@ export function MessageList(props: {
 
   return (
     <>
-      {rendered.map((it, sliceIdx) => {
-        const idx = renderStart + sliceIdx;
+      {rendered.map((idx) => {
+        if (idx === null) {
+          return (
+            <Fragment key="transcript-window-edge">
+              {props.renderWindowEdge}
+            </Fragment>
+          );
+        }
+        const it = props.items[idx]!;
         if (it.type === "user_message") {
           const myIdx = userMsgIndexById.get(it.id);
           // A missing index must not fall back to 0: a rewind names the first

@@ -25,6 +25,7 @@ import type { QuestionResolvedState } from "./questionTypes";
 import type { TokenUsage, TranscriptItem } from "./types";
 import { UsageBanner } from "./UsageBanner";
 import type { ProviderUsage } from "./providerUsage";
+import { PromptHistory } from "./PromptHistory";
 import { ChatHeader } from "./ChatHeader";
 import { Composer } from "./Composer";
 import type { QueuedMessage, QueueMode } from "./Composer";
@@ -107,6 +108,7 @@ export function ChatScreen(props: {
   /** Prompts before `items[0]` in the history (the server's index of the
    *  first prompt here), when the client holds only the end of a long one. */
   userMsgIndexBase?: number;
+  transcriptGeneration?: number;
   /** The server holds history above `items[0]` (issue #338). */
   transcriptHasOlder?: boolean;
   /** The read of the page above `items[0]`. */
@@ -1265,6 +1267,7 @@ export function ChatScreen(props: {
               />
             </div>
           </div>
+          <div className="chat-skeleton-bar chat-skeleton-composer" />
         </div>
       ) : isEmpty ? (
         <div className="hero" id="hero">
@@ -1500,6 +1503,23 @@ export function ChatScreen(props: {
                       }
                     : {})}
                 />
+                {props.sessionId && !childChat ? (
+                  <PromptHistory
+                    key={`${props.sessionId}:${props.transcriptGeneration ?? 0}`}
+                    scroller={messagesRef}
+                    sessionId={props.sessionId}
+                    items={props.items}
+                    base={props.userMsgIndexBase ?? 0}
+                    olderLoad={props.olderTranscriptLoad ?? "idle"}
+                    loadOlder={() => props.onLoadOlderTranscript?.()}
+                    jump={(id, smooth) => {
+                      cancelTranscriptJump();
+                      return (
+                        transcriptRef.current?.jumpToRow(id, smooth) ?? false
+                      );
+                    }}
+                  />
+                ) : null}
                 {slots.region("chat.header")}
               </div>
             </div>
