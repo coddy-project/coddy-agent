@@ -1657,6 +1657,8 @@ chat whose terminal was opened once does not keep a process for the life of the 
 
 ## Canvas
 
+The slash menu in an existing chat offers `/canvas`. Send it on its own to open the current board in Files. With extra words or attachments, the draft goes to the agent as a message.
+
 A `.canvas` file of the workspace opens in the Files window as a board, in its own
 tab: live frames, each a page of the workspace running in a sandbox, the file's cards,
 groups and edges, and a prompt bar under the board, with the permission and question

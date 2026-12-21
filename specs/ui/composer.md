@@ -2,6 +2,10 @@
 
 [Design index](../../DESIGN.md)
 
+### Chat canvas command
+
+In an existing parent chat, the local `/canvas` command opens the current board in Files and appears in slash autocomplete. Only the bare command after trimming, without attachments, is intercepted; added words or attachments go as an ordinary message. It creates no board or frame.
+
 ### Follow-up suggestion
 
 The finished turn's suggestion appears as the empty composer's placeholder. Tab, Right, a double-click or a double-tap copies it into the draft without sending it. A gesture never replaces a draft or accepts a suggestion while a turn is generating.

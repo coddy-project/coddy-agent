@@ -66,6 +66,9 @@ Feature: The views of a chat
     And on a desktop the window is placed, dragged by its head and remembered
     And a desktop window goes full screen and back, and is still full screen next time
 
+  Scenario: Return to the current canvas without asking the agent
+    Then the canvas command opens the current board without sending a message
+
   Scenario: The files open in a window over the chat
     Then the files open in a window over the chat, not in the dock
     And the window shows the workspace tree beside an empty preview
