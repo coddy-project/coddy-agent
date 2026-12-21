@@ -13,4 +13,4 @@ Feature: The composer's mode, model and level belong to the session on screen
     And a mode picked on the start page creates the chat in that mode
     And a prompt sent while the opened session's settings are read carries nothing of the previous session
     And a mode picked in a session is sent with its next prompt, and stays in that session
-    And coming back to a chat whose turn this tab runs shows that chat's own settings
+    And picking a running chat in History keeps its messages and restores its settings

@@ -640,12 +640,25 @@ export function App() {
   sessionLoadingRef.current = sessionLoading;
   /**
    * The status of a session's last transcript read that failed, 0 when it got
-   * no answer: for the read that opens the session, a 404 says the server has
-   * no such session and anything else is read again.
+   * no answer. Only a repeated 404 settles the visit as missing.
    */
   const failedReadStatusRef = useRef(new Map<string, number>());
-  const [sessionFadingOut, setSessionFadingOut] = useState(false);
-  const fadeOutTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [reopenAttempt, setReopenAttempt] = useState(0);
+  // Outgoing rows are for the transition only. They must never seed the next
+  // session's merges, and the timer must never clear incoming rows.
+  const [fade, setFade] = useState<{
+    to: string;
+    rows: TranscriptItem[];
+  } | null>(null);
+  useEffect(() => {
+    if (!fade) return;
+    const timer = setTimeout(() => setFade(null), 110);
+    return () => clearTimeout(timer);
+  }, [fade]);
+  const fadingRows =
+    fade?.to === sessionId && sessionLoading && !items.length
+      ? fade.rows
+      : null;
   const itemsRef = useRef<TranscriptItem[]>([]);
   itemsRef.current = items;
   const [editingUserMsgIdx, setEditingUserMsgIdx] = useState<number | null>(
@@ -4836,7 +4849,12 @@ export function App() {
       rewindUndo?: { userMessageIndex?: number } | null;
       messagesRev?: number;
       uiLog?: RawUiLogRow[];
-    }>(sid, activationQuery);
+    }>(sid, activationQuery).catch((error: unknown) => {
+      if (activateMCP) activatedMCPSelectionsRef.current.delete(sid);
+      throw error;
+    });
+    // The server activates deferred MCP only after loading the session.
+    if (activateMCP && !res.ok) activatedMCPSelectionsRef.current.delete(sid);
     if (!isCurrentWindowRead()) return null;
     // Re-read the viewed session after the await: the viewer may have moved
     // on while the request was in flight, and a stale response must neither
@@ -4850,6 +4868,31 @@ export function App() {
           setItems([]);
         }
       }
+      return null;
+    }
+    const pageMessages = res.data.messages || [];
+    const pageWindow = parseTranscriptWindow(
+      res.data.window,
+      pageMessages.length,
+    );
+    // A window re-read that finds nothing where the held one starts: the
+    // history was cut there (a rewind from another surface) or shortened
+    // under it. What the client holds no longer lines up with the server, so
+    // it starts over from the newest page.
+    if (
+      request.kind === "from" &&
+      (pageWindow.total < request.offset ||
+        (pageMessages.length === 0 &&
+          (pageWindow.total > 0 ||
+            (viewingNow === sid && itemsRef.current.length > 0) ||
+            (streamShadowBySidRef.current.get(sid)?.length ?? 0) > 0)))
+    ) {
+      return loadMessages(sid, { ...opts, freshLoad: true });
+    }
+    // An empty tail contradicts a positive total. Let the opening read
+    // retry with backoff rather than recursing or settling on an empty chat.
+    if (!pageMessages.length && pageWindow.total > 0) {
+      failedReadStatusRef.current.set(sid, res.status);
       return null;
     }
     // Every read brings the checklist as it is now; no key, no list.
@@ -4888,24 +4931,6 @@ export function App() {
       // A banner put away belongs to that undo only: once it is gone, the
       // next edit of the same prompt announces itself again.
       if (!offered) setRewindUndoDismissed("");
-    }
-    const pageMessages = res.data.messages || [];
-    const pageWindow = parseTranscriptWindow(
-      res.data.window,
-      pageMessages.length,
-    );
-    // A window re-read that finds nothing where the held one starts: the
-    // history was cut there (a rewind from another surface) or shortened
-    // under it. What the client holds no longer lines up with the server, so
-    // it starts over from the newest page.
-    if (
-      request.kind === "from" &&
-      (pageWindow.total < request.offset ||
-        (pageMessages.length === 0 &&
-          ((viewingNow === sid && itemsRef.current.length > 0) ||
-            (streamShadowBySidRef.current.get(sid)?.length ?? 0) > 0)))
-    ) {
-      return loadMessages(sid, { ...opts, freshLoad: true });
     }
     const mapped = transcriptItemsFromMessages({
       messages: pageMessages,
@@ -4969,7 +4994,7 @@ export function App() {
             sid,
             viewingSid: viewingNow,
             prevShadow,
-            prevItems: itemsRef.current,
+            prevItems: localForMerge ?? [],
           }) ?? merged)
         : merged;
     const withStableIds = preserveTranscriptItemIds(
@@ -5045,11 +5070,6 @@ export function App() {
     if (viewedSessionIdRef.current.trim() !== sid) {
       return finalItems;
     }
-    if (fadeOutTimerRef.current !== null) {
-      clearTimeout(fadeOutTimerRef.current);
-      fadeOutTimerRef.current = null;
-    }
-    setSessionFadingOut(false);
     setItems(finalItems);
     setSessionLoading(false);
     return finalItems;
@@ -5211,16 +5231,19 @@ export function App() {
       // card did nothing the second time.
       if (parseAppHash().branch === "dashboard") {
         setSessionHashInLocation(id.trim());
+      } else if (
+        !sessionLoading &&
+        !transcriptItems.length &&
+        !subagentTranscript
+      ) {
+        setSessionLoading(true);
+        setReopenAttempt((attempt) => attempt + 1);
       }
       return;
     }
     reasoningDurationMsByContentRef.current = new Map();
-    if (fadeOutTimerRef.current !== null) {
-      clearTimeout(fadeOutTimerRef.current);
-      fadeOutTimerRef.current = null;
-    }
     if (isClientDraftSessionId(id)) {
-      setSessionFadingOut(false);
+      setFade(null);
       setItems([]);
       setActiveDraftId(id);
       setSessionId("");
@@ -5239,16 +5262,8 @@ export function App() {
       historySidebar: sessionsOpen,
       tasksOpen: keepTasksOpen,
     });
-    if (itemsRef.current.length > 0) {
-      setSessionFadingOut(true);
-      fadeOutTimerRef.current = setTimeout(() => {
-        fadeOutTimerRef.current = null;
-        setSessionFadingOut(false);
-        setItems([]);
-      }, 110);
-    } else {
-      setItems([]);
-    }
+    setFade(items.length ? { to: id, rows: items } : null);
+    setItems([]);
     streamShadowBySidRef.current.touch(id);
     evictStaleSessionCaches(id);
   }
@@ -5323,15 +5338,11 @@ export function App() {
     setSchedulerOpen(false);
     setSchedulerEditor(null);
     setTasksOpen(false);
-    if (fadeOutTimerRef.current !== null) {
-      clearTimeout(fadeOutTimerRef.current);
-      fadeOutTimerRef.current = null;
-    }
     clearSessionRoute();
     setHeroHomeGeneration((g) => g + 1);
     setItems([]);
     setSessionLoading(false);
-    setSessionFadingOut(false);
+    setFade(null);
     composerDrafts.show(resume);
     if (resume) {
       setActiveDraftId(resume.localId);
@@ -6003,8 +6014,8 @@ export function App() {
         relayLastEventIdBySidRef.current.delete(sessionId);
       }
     };
-    // Intentionally sessionId only for loadMessages coalescing; rejoin runs detached.
-  }, [sessionId]);
+    // Only a new visit or an explicit retry of an empty chat starts a read.
+  }, [sessionId, reopenAttempt]);
 
   function upsertToolCall(
     update: Partial<Extract<TranscriptItem, { type: "tool_call" }>> & {
@@ -9698,11 +9709,11 @@ export function App() {
               })
             }
             sessionLoading={sessionLoading}
-            sessionFadingOut={sessionFadingOut}
+            sessionFadingOut={!!fadingRows}
             heroAccentVerb={heroAccentVerb}
             heroComposerFocusEpoch={heroHomeGeneration}
             onTitleSave={(t: string) => void saveSessionTitle(sessionId, t)}
-            items={transcriptItems}
+            items={fadingRows ?? transcriptItems}
             userMsgIndexBase={transcriptTopWindow?.turnsBefore ?? 0}
             transcriptHasOlder={(transcriptTopWindow?.offset ?? 0) > 0}
             olderTranscriptLoad={olderTranscriptLoad}

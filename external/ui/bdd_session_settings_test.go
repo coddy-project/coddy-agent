@@ -22,7 +22,7 @@ func TestWebUISessionSettingsFeature(t *testing.T) {
 		"a mode picked on the start page creates the chat in that mode",
 		"a prompt sent while the opened session's settings are read carries nothing of the previous session",
 		"a mode picked in a session is sent with its next prompt, and stays in that session",
-		"coming back to a chat whose turn this tab runs shows that chat's own settings",
+		"picking a running chat in History keeps its messages and restores its settings",
 	}
 	suite := godog.TestSuite{
 		Name: "web_ui_session_settings",

@@ -1830,8 +1830,26 @@ func (s *Server) coddySessionMessagesGet(w http.ResponseWriter, r *http.Request)
 		writePageQueryError(w, err)
 		return
 	}
-	st := s.coddyEnsureLoaded(w, r, id)
+	if s.coddyRequireStore(w) == nil {
+		return
+	}
+	if err := session.ValidateFolderSessionID(id); err != nil {
+		http.Error(w, errorJSON(err.Error()), http.StatusBadRequest)
+		return
+	}
+	st, err := s.mgr.LoadHTTPSession(r.Context(), id)
+	if err != nil {
+		var readErr *session.SnapshotReadError
+		if errors.As(err, &readErr) {
+			s.log.Warn("could not load session transcript", "session", id, "error", readErr.Error())
+		} else {
+			s.log.Warn("could not initialize session for transcript read", "session", id)
+		}
+		http.Error(w, errorJSON("could not load session transcript"), http.StatusServiceUnavailable)
+		return
+	}
 	if st == nil {
+		http.Error(w, errorJSON("session not found"), http.StatusNotFound)
 		return
 	}
 	if activateMCP {

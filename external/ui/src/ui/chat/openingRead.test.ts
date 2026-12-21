@@ -24,8 +24,16 @@ test("a read that fails is run again until one says something", async () => {
   expect(read).toHaveBeenCalledTimes(3);
 });
 
-test("a 404 is final: the session is not there", async () => {
-  const read = reads("missing");
+test("a failed read between two 404s breaks confirmation", async () => {
+  const read = reads("missing", "failed", "missing", "read");
+  expect(
+    await readOpening(read, () => true, new AbortController().signal, DELAYS),
+  ).toBe("read");
+  expect(read).toHaveBeenCalledTimes(4);
+});
+
+test("a persistent 404 gets only one retry", async () => {
+  const read = reads("missing", "missing", "read");
   const outcome = await readOpening(
     read,
     () => true,
@@ -33,7 +41,7 @@ test("a 404 is final: the session is not there", async () => {
     DELAYS,
   );
   expect(outcome).toBe("missing");
-  expect(read).toHaveBeenCalledTimes(1);
+  expect(read).toHaveBeenCalledTimes(2);
 });
 
 // An outage longer than the first tries still ends: the read keeps running,

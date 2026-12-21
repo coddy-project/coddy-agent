@@ -844,30 +844,24 @@ func (m *Manager) newSession(ctx context.Context, params acp.SessionNewParams, p
 	}
 
 	// CLI --session-id with an existing snapshot is treated as reopening disk state.
-	if m.store != nil && preferredConsumed != "" {
-		if _, err := m.store.ReadSnapshot(id); err == nil {
-			// The request replaces the stored roots only when it sends a
-			// list: this path is an operator's --session-id carry, not an
-			// editor restating the scope, so a request that omits the field
-			// keeps the roots the bundle recorded. A request that does send
-			// the list - empty included - is the complete one, as everywhere.
-			loadResult, err := m.loadSessionFromDisk(ctx, acp.SessionLoadParams{
-				SessionID:             id,
-				CWD:                   params.CWD,
-				AdditionalDirectories: params.AdditionalDirectories,
-				MCPServers:            params.MCPServers,
-				SystemPrompt:          params.SystemPrompt,
-			}, openOptions{replay: true, deferPublish: true, setExtraRoots: params.AdditionalDirectories != nil})
-			if err != nil {
-				return nil, fmt.Errorf("session/new: reopen persisted session %s: %w", id, err)
-			}
-			_ = loadResult
-			st := m.getSession(id)
+	if m.store != nil && m.store.Root != "" && preferredConsumed != "" {
+		// A request that omits the additional roots keeps the stored list.
+		load, err := m.loadSessionFromDisk(ctx, acp.SessionLoadParams{
+			SessionID:             id,
+			CWD:                   params.CWD,
+			AdditionalDirectories: params.AdditionalDirectories,
+			MCPServers:            params.MCPServers,
+			SystemPrompt:          params.SystemPrompt,
+		}, openOptions{replay: true, deferPublish: true, setExtraRoots: params.AdditionalDirectories != nil})
+		if err == nil {
 			return &acp.SessionNewResult{
 				SessionID:     id,
-				ConfigOptions: BuildACPConfigOptions(m.activeCfg(), st),
-				Modes:         m.sessionResultModes(st),
+				ConfigOptions: load.ConfigOptions,
+				Modes:         load.Modes,
 			}, nil
+		}
+		if !isSessionLoadNotFound(err) {
+			return nil, fmt.Errorf("session/new: reopen persisted session %s: %w", id, err)
 		}
 	}
 
@@ -886,7 +880,7 @@ func (m *Manager) newSession(ctx context.Context, params acp.SessionNewParams, p
 	deferBundle := m.store != nil && m.deferNewBundle.Load()
 	var sessionDir string
 	if m.store != nil && !deferBundle {
-		sessionDir, err = m.store.EnsureLayout(id)
+		sessionDir, err = m.store.ensureLayout(id, true)
 		if err != nil {
 			return nil, fmt.Errorf("session/new: layout: %w", err)
 		}
@@ -1070,14 +1064,17 @@ func (m *Manager) loadSessionFromDisk(ctx context.Context, params acp.SessionLoa
 		}, nil
 	}
 
-	if !m.store.HasPersistedSnapshot(params.SessionID) {
+	if m.store.Root == "" {
 		return nil, acp.SessionNotFound(params.SessionID)
 	}
 	// Stat before the read: a write racing it still looks changed at the next
 	// turn instead of being stamped as already seen.
 	diskDir := m.store.SessionPath(params.SessionID)
 	diskFile, metaFile := statMessages(diskDir), statMeta(diskDir)
-	snap, err := m.store.ReadSnapshot(params.SessionID)
+	snap, err := m.store.readSnapshotAt(diskDir, params.SessionID)
+	if errors.Is(err, errSnapshotFileMissing) {
+		return nil, acp.SessionNotFound(params.SessionID)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -1370,7 +1367,13 @@ func (m *Manager) EnsureHTTPSessionAs(ctx context.Context, sessionID, defaultCWD
 	return st, nil
 }
 
-// LoadHTTPSession returns a live or stored session without creating one.
+func isSessionLoadNotFound(err error) bool {
+	var coded *acp.CodedError
+	return errors.As(err, &coded) && coded.Code == acp.ErrResourceNotFound
+}
+
+// LoadHTTPSession returns a live or stored session without creating one. It
+// returns nil, nil only when there is no session to load.
 func (m *Manager) LoadHTTPSession(ctx context.Context, sessionID string) (*State, error) {
 	if strings.TrimSpace(sessionID) == "" {
 		return nil, fmt.Errorf("empty session id")
@@ -1381,7 +1384,7 @@ func (m *Manager) LoadHTTPSession(ctx context.Context, sessionID string) (*State
 	if existing := m.getSession(sessionID); existing != nil {
 		return existing, nil
 	}
-	if m.store != nil && m.store.HasPersistedSnapshot(sessionID) {
+	if m.store != nil && m.store.Root != "" {
 		// No cwd is handed to the load. A stored session belongs to the folder
 		// it was started in, and params.CWD outranks that - which is right for
 		// an editor saying which checkout a session is for, and wrong here,
@@ -1396,6 +1399,9 @@ func (m *Manager) LoadHTTPSession(ctx context.Context, sessionID string) (*State
 		if _, err := m.loadSessionFromDisk(ctx, acp.SessionLoadParams{
 			SessionID: sessionID,
 		}, openOptions{replay: true}); err != nil {
+			if isSessionLoadNotFound(err) {
+				return nil, nil
+			}
 			return nil, err
 		}
 		st := m.getSession(sessionID)
@@ -1419,10 +1425,13 @@ func (m *Manager) PreviewHTTPSession(sessionID string) (*State, error) {
 	if existing := m.getSession(sessionID); existing != nil {
 		return existing, nil
 	}
-	if m.store == nil || !m.store.HasPersistedSnapshot(sessionID) {
+	if m.store == nil || m.store.Root == "" {
 		return nil, nil
 	}
 	snap, err := m.store.ReadSnapshot(sessionID)
+	if errors.Is(err, errSnapshotFileMissing) {
+		return nil, nil
+	}
 	if err != nil {
 		return nil, err
 	}
