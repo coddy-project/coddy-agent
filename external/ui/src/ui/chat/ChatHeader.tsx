@@ -1,4 +1,7 @@
 import { useEffect, useRef, useState } from "react";
+import { isCanvasFile, readBoard } from "../canvas/api";
+import { openCanvas } from "../canvas/canvasBus";
+import { snapshotEnv } from "../env/remoteEnv";
 import { ExtensionAnchor } from "../extensions/ExtensionAnchor";
 import { useT } from "../i18n/I18nProvider";
 import { countTasks } from "../tasks/taskStatus";
@@ -7,6 +10,7 @@ import { filesShortcutLabel } from "../files/filesHotkey";
 
 export function ChatHeader(props: {
   title: string;
+  sessionId?: string;
   displayTitle?: string;
   subagentName?: string;
   /**
@@ -114,6 +118,7 @@ export function ChatHeader(props: {
       </div>
       {props.onOpenTasks ? (
         <HeaderViews
+          sessionId={props.sessionId}
           tasks={props.tasks ?? []}
           onOpenTasks={props.onOpenTasks}
           tasksOpen={props.tasksOpen === true}
@@ -146,6 +151,7 @@ type ViewId = "tasks" | "files" | "terminal";
  * control always marked its open panel).
  */
 function HeaderViews(props: {
+  sessionId: string | undefined;
   tasks: BackgroundTask[];
   onOpenTasks: () => void;
   tasksOpen: boolean;
@@ -199,6 +205,9 @@ function HeaderViews(props: {
       data-testid="chat-views"
     >
       <ExtensionAnchor name="chat.header" />
+      {props.sessionId && props.onOpenFiles ? (
+        <CanvasShortcut key={props.sessionId} sessionId={props.sessionId} />
+      ) : null}
       {views.map((view) => (
         <span key={view.id} className="chat-view-tip-host">
           <button
@@ -289,5 +298,94 @@ function TerminalIcon() {
       <rect x="1.75" y="2.25" width="12.5" height="11.5" rx="1.5" />
       <path d="m4.25 5 2.25 2-2.25 2M8 10h3.25" />
     </svg>
+  );
+}
+
+/** The current board can change in another tab without a new tool card. */
+function CanvasShortcut({ sessionId }: { sessionId: string }) {
+  const { t } = useT();
+  const [notice, setNotice] = useState("");
+  const [busy, setBusy] = useState(false);
+  const request = useRef<AbortController | null>(null);
+  useEffect(() => () => request.current?.abort(), []);
+  useEffect(() => {
+    if (!notice) return;
+    const timer = window.setTimeout(() => setNotice(""), 4000);
+    return () => window.clearTimeout(timer);
+  }, [notice]);
+
+  async function show() {
+    if (busy) return;
+    const controller = new AbortController();
+    // Files can open and close while the read is in flight, returning to the same hash.
+    const cancel = () => controller.abort();
+    const env = snapshotEnv();
+    window.addEventListener("hashchange", cancel);
+    const hash = window.location.hash;
+    const stillHere = () =>
+      !controller.signal.aborted &&
+      env === snapshotEnv() &&
+      hash === window.location.hash;
+    request.current = controller;
+    setBusy(true);
+    setNotice("");
+    try {
+      const board = await readBoard(sessionId, "", controller.signal);
+      if (!stillHere()) return;
+      if (
+        board.session_id !== sessionId ||
+        (board.file && !isCanvasFile(board.file))
+      ) {
+        setNotice(t("canvas.unavailable"));
+      } else if (!board.file) {
+        setNotice(t("canvas.none"));
+      } else {
+        openCanvas(board.file);
+      }
+    } catch {
+      if (stillHere()) setNotice(t("canvas.unavailable"));
+    } finally {
+      window.removeEventListener("hashchange", cancel);
+      request.current = null;
+      setBusy(false);
+    }
+  }
+
+  const label = t("canvas.openCurrent");
+  return (
+    <span className="chat-view-tip-host">
+      <button
+        type="button"
+        className="chat-view-btn chat-view-btn--icon"
+        data-testid="chat-views-canvas"
+        aria-label={label}
+        aria-busy={busy}
+        aria-disabled={busy}
+        onClick={show}
+      >
+        <svg
+          className="chat-view-icon"
+          width="18"
+          height="18"
+          viewBox="0 0 16 16"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.3"
+          aria-hidden
+        >
+          <rect x="1.5" y="2" width="5.5" height="5" rx="1" />
+          <rect x="9" y="9" width="5.5" height="5" rx="1" />
+          <path d="M7 4.5h3a2 2 0 0 1 2 2V9" />
+        </svg>
+      </button>
+      <span
+        className="chat-view-tip chat-view-tip--canvas"
+        aria-live="polite"
+        aria-atomic="true"
+        role={notice ? "status" : "tooltip"}
+      >
+        {notice || label}
+      </span>
+    </span>
   );
 }

@@ -1690,11 +1690,14 @@ export function App() {
   // A .canvas file is a tab of the Files window: the frame the agent's last
   // show points at, with a counter that asks for it again, and canvasEpoch,
   // which moves whenever a board of the chat may have changed.
-  const [canvasFocus, setCanvasFocus] = useState<CanvasFocus>({
-    file: "",
-    frame: "",
-    seq: 0,
-  });
+  const [canvasFocus, setCanvasFocus] = useState<CanvasFocus | undefined>();
+  const canvasFocusSeq = useRef(0);
+  useEffect(() => {
+    setCanvasFocus(undefined);
+  }, [filesWindowKey]);
+  useEffect(() => {
+    if (!filesOpen) setCanvasFocus(undefined);
+  }, [filesOpen]);
   const [canvasEpoch, setCanvasEpoch] = useState(0);
   // A card the shell asks the Tasks panel to open from a task-targeted link. Which
   // cards are open otherwise is the panel's own business and is not part of the address.
@@ -3308,6 +3311,9 @@ export function App() {
             wasOpen),
       );
       if (p.filesOpen) {
+        setCanvasFocus((focus) =>
+          focus?.file === p.filePath ? focus : undefined,
+        );
         setFilesOpen(true);
         setFilePath(p.filePath || "");
         setFileLine(p.fileLine || 1);
@@ -8304,9 +8310,14 @@ export function App() {
   /** Opens the Files window over the chat. Without a path it opens on the
    *  files it had open; with one, on that file and line. */
   const openFilesWindow = useCallback(
-    (path?: string, line?: number) => {
+    (path?: string, line?: number, canvasFrame?: string) => {
       const sid = sessionId.trim();
       if (!sid) return;
+      setCanvasFocus(
+        canvasFrame !== undefined && path
+          ? { file: path, frame: canvasFrame, seq: ++canvasFocusSeq.current }
+          : undefined,
+      );
       setSessionsOpen(false);
       setSchedulerOpen(false);
       setSchedulerEditor(null);
@@ -8339,8 +8350,7 @@ export function App() {
   const openCanvasFileWindow = useCallback(
     (file: string, frame?: string) => {
       if (!file) return;
-      setCanvasFocus((f) => ({ file, frame: frame || "", seq: f.seq + 1 }));
-      openFilesWindow(file);
+      openFilesWindow(file, 1, frame || "");
     },
     [openFilesWindow],
   );
@@ -9843,7 +9853,7 @@ export function App() {
               setSessionFilesHash(sessionId, path, line)
             }
             onClose={closeFilesWindow}
-            canvasFocus={canvasFocus}
+            {...(canvasFocus ? { canvasFocus } : {})}
             canvas={{
               epoch: canvasEpoch + finishedToolCalls(transcriptItems),
               busy: !!(

@@ -195,6 +195,20 @@ export function FilesView(props: {
   // Whether an SVG and an HTML file show what they draw or their source,
   // remembered in this browser for every file of the kind.
   const [previewPrefs, setPreviewPrefs] = useState(readPreviewPrefs);
+  const [canvasOverrides, setCanvasOverrides] = useState<Set<string>>(() =>
+    props.canvasFocus?.file === props.initialPath && props.initialPath
+      ? new Set([props.initialPath])
+      : new Set(),
+  );
+  const lastOpenSeq = useRef(props.openSeq);
+  const clearCanvasOverride = (path: string) => {
+    setCanvasOverrides((prev) => {
+      if (!prev.has(path)) return prev;
+      const next = new Set(prev);
+      next.delete(path);
+      return next;
+    });
+  };
   const [epoch, setEpoch] = useState(0);
   const [menuOpen, setMenuOpen] = useState(false);
   const [notice, setNotice] = useState("");
@@ -205,7 +219,10 @@ export function FilesView(props: {
   );
   const askedFocus = props.canvasFocus;
   useEffect(() => {
-    if (askedFocus) setFocus(askedFocus);
+    if (askedFocus) {
+      setFocus(askedFocus);
+      setCanvasOverrides((prev) => new Set(prev).add(askedFocus.file));
+    }
   }, [askedFocus]);
 
   const filterRef = useRef<HTMLInputElement | null>(null);
@@ -231,11 +248,15 @@ export function FilesView(props: {
   const askedLine = props.initialLine || 1;
   useEffect(() => {
     if (!askedPath) return;
+    if (lastOpenSeq.current !== props.openSeq) {
+      lastOpenSeq.current = props.openSeq;
+      if (props.canvasFocus?.file !== askedPath) clearCanvasOverride(askedPath);
+    }
     setTabs((prev) => (prev.includes(askedPath) ? prev : [...prev, askedPath]));
     setActive(askedPath);
     if (onPhone()) setTreeOpen(false);
     setLines((prev) => ({ ...prev, [askedPath]: askedLine }));
-  }, [askedPath, askedLine, props.openSeq]);
+  }, [askedPath, askedLine, props.openSeq, props.canvasFocus]);
 
   // The filter takes the focus as the window opens, unless that would open an
   // on-screen keyboard; closing gives the focus back to whatever opened it.
@@ -263,6 +284,7 @@ export function FilesView(props: {
   const lineOf = (path: string) => lines[path] || 1;
 
   const open = (path: string, line = 1) => {
+    clearCanvasOverride(path);
     setTabs((prev) => (prev.includes(path) ? prev : [...prev, path]));
     setActive(path);
     setSelectedEntry({ path, kind: "file" });
@@ -278,6 +300,7 @@ export function FilesView(props: {
   };
 
   const closeTab = (path: string) => {
+    clearCanvasOverride(path);
     const at = tabs.indexOf(path);
     const rest = tabs.filter((p) => p !== path);
     setTabs(rest);
@@ -447,9 +470,14 @@ export function FilesView(props: {
 
   const workspaceName = workspacePath ? folderName(workspacePath) : "";
   const activeKind = active ? previewKindOf(active) : null;
+  const showingPreview = activeKind
+    ? previewPrefs[activeKind] ||
+      (activeKind === "canvas" && canvasOverrides.has(active))
+    : false;
   const togglePreview = () => {
     if (!activeKind) return;
-    const next = { ...previewPrefs, [activeKind]: !previewPrefs[activeKind] };
+    const next = { ...previewPrefs, [activeKind]: !showingPreview };
+    clearCanvasOverride(active);
     setPreviewPrefs(next);
     writePreviewPrefs(next);
   };
@@ -659,7 +687,7 @@ export function FilesView(props: {
                     <button
                       type="button"
                       role="menuitemcheckbox"
-                      aria-checked={previewPrefs[activeKind]}
+                      aria-checked={showingPreview}
                       className="mode-item files-menu-item"
                       data-testid="files-preview"
                       onClick={() => {
@@ -668,7 +696,7 @@ export function FilesView(props: {
                       }}
                     >
                       <span className="files-menu-check" aria-hidden>
-                        {previewPrefs[activeKind] ? "✓" : ""}
+                        {showingPreview ? "✓" : ""}
                       </span>
                       {t("files.preview")}
                     </button>
@@ -728,6 +756,9 @@ export function FilesView(props: {
                             void addFrame(sessionId, "", { path: active }).then(
                               (res) => {
                                 open(res.file);
+                                setCanvasOverrides((prev) =>
+                                  new Set(prev).add(res.file),
+                                );
                                 setFocus((f) => ({
                                   file: res.file,
                                   frame: res.frame.id,
@@ -846,7 +877,7 @@ export function FilesView(props: {
               })}
             </TabStrip>
           ) : null}
-          {active && isCanvasFile(active) && previewPrefs.canvas ? (
+          {active && isCanvasFile(active) && showingPreview ? (
             <Suspense fallback={null}>
               <CanvasBoard
                 key={active}

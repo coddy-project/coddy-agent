@@ -14,6 +14,12 @@ The agent writes the page with the file tools, in a folder of its own, and calls
 
 *One page at two sizes: each frame runs the page's own files.*
 
+To return to the last board you opened or added a page to, click **Open chat canvas** next to **Files** in the parent chat header. If the chat has no canvas yet, you'll see a message. The button never creates a board or adds a frame.
+
+![Chat header with the canvas shortcut before Files](../assets/canvas/canvas-session-dark-1280.png)
+
+*You can reopen the board even if the tool card has scrolled out of view.*
+
 ## Putting a page on the canvas
 
 A frame is an HTML page of the session's workspace (`.html` or `.htm`, outside dot-named folders, at most 10 MB; data inlined past that belongs in files of its folder), and a file node of the `.canvas` file. It is put there two ways:

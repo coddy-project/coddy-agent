@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, test, vi, type Mock } from "vitest";
+import { StrictMode, useState } from "react";
 import {
   act,
   cleanup,
@@ -1298,6 +1299,56 @@ test("a .canvas file opens as its board in a tab, the prompt bar under it", asyn
   expect(item.getAttribute("aria-checked")).toBe("true");
 });
 
+test("an explicit canvas open survives StrictMode effects", async () => {
+  document.cookie = "coddy_files_preview=svg%2C!canvas; Path=/";
+  render(
+    <StrictMode>
+      {view({
+        initialPath: "design/flow.canvas",
+        canvasFocus: { file: "design/flow.canvas", frame: "", seq: 1 },
+      })}
+    </StrictMode>,
+  );
+  await screen.findByTestId("canvas-view", {}, { timeout: 3500 });
+  expect(document.cookie).toContain("!canvas");
+});
+
+test("an explicit canvas open shows the board without changing the saved JSON preference", async () => {
+  document.cookie = "coddy_files_preview=svg%2C!canvas; Path=/";
+  contents["design/flow.canvas"] = '{"nodes":[]}';
+  const focus = { file: "design/flow.canvas", frame: "", seq: 1 };
+  const { rerender } = render(
+    view({ initialPath: focus.file, openSeq: 1, canvasFocus: focus }),
+  );
+  await screen.findByTestId("canvas-view", {}, { timeout: 8000 });
+  expect(document.cookie).toContain("!canvas");
+  rerender(view({ initialPath: focus.file, openSeq: 2 }));
+  await line(1, '{"nodes":[]}');
+  rerender(
+    view({
+      initialPath: focus.file,
+      openSeq: 3,
+      canvasFocus: { ...focus, seq: 2 },
+    }),
+  );
+  await screen.findByTestId("canvas-view", {}, { timeout: 8000 });
+  const item = await previewItem();
+  expect(item).toHaveAttribute("aria-checked", "true");
+  fireEvent.click(item);
+  await line(1, '{"nodes":[]}');
+  expect(document.cookie).toContain("!canvas");
+
+  rerender(
+    view({
+      initialPath: focus.file,
+      openSeq: 4,
+      canvasFocus: { ...focus, seq: 3 },
+    }),
+  );
+  await screen.findByTestId("canvas-view", {}, { timeout: 8000 });
+  expect(document.cookie).toContain("!canvas");
+});
+
 test("Open on canvas puts an HTML page on the chat's canvas and opens that file on it", async () => {
   contents["site/index.html"] = "<h1>Hello</h1>";
   render(view({ initialPath: "site/index.html" }));
@@ -1316,6 +1367,54 @@ test("Open on canvas puts an HTML page on the chat's canvas and opens that file 
   expect(JSON.parse(String((add![1] as RequestInit).body))).toEqual({
     path: "site/index.html",
   });
+});
+
+test("canvas opened from HTML survives the address echo", async () => {
+  document.cookie = "coddy_files_preview=svg%2C!canvas; Path=/";
+  contents["site/index.html"] = "<h1>Hello</h1>";
+  function Echo() {
+    const [path, setPath] = useState("site/index.html");
+    return view({ initialPath: path, openSeq: 1, onNavigate: setPath });
+  }
+  render(<Echo />);
+  fireEvent.click(await screen.findByTestId("files-more"));
+  fireEvent.click(screen.getByTestId("files-open-on-canvas"));
+  await screen.findByTestId("canvas-view", {}, { timeout: 3500 });
+  expect(document.cookie).toContain("!canvas");
+});
+
+test("canvas board stays selected when switching tabs", async () => {
+  document.cookie = "coddy_files_preview=svg%2C!canvas; Path=/";
+  render(
+    view({
+      initialPath: "design/flow.canvas",
+      canvasFocus: { file: "design/flow.canvas", frame: "", seq: 1 },
+    }),
+  );
+  await screen.findByTestId("canvas-view", {}, { timeout: 3500 });
+  fireEvent.click(await screen.findByText("notes.txt"));
+  await screen.findByText("second note");
+  fireEvent.click(screen.getByRole("tab", { name: "flow.canvas" }));
+  await screen.findByTestId("canvas-view", {}, { timeout: 3500 });
+});
+
+test("an initial canvas focus does not read source metadata", async () => {
+  document.cookie = "coddy_files_preview=svg%2C!canvas; Path=/";
+  render(
+    view({
+      initialPath: "design/flow.canvas",
+      canvasFocus: { file: "design/flow.canvas", frame: "", seq: 1 },
+    }),
+  );
+  await screen.findByTestId("canvas-view", {}, { timeout: 3500 });
+  expect(
+    fetcher.mock.calls.some(
+      ([url, init]) =>
+        String(url).includes("/workspace/raw") &&
+        query(String(url), "path_rel") === "design/flow.canvas" &&
+        init?.method === "HEAD",
+    ),
+  ).toBe(false);
 });
 
 /** Types text into the open file editor, once it is on screen. */

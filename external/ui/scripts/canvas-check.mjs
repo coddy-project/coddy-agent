@@ -376,11 +376,18 @@ function startModel(port) {
 const procs = [];
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "coddy-canvas-check-"));
 
-function start(args, name) {
+function start(args, name, home) {
   const log = fs.openSync(path.join(scratch, `${name}.log`), "w");
   const proc = spawn(BIN, args, {
     stdio: ["ignore", log, log],
     detached: false,
+    env: {
+      PATH: process.env.PATH,
+      HOME: home,
+      ...(process.platform === "win32"
+        ? { USERPROFILE: home, SystemRoot: process.env.SystemRoot }
+        : {}),
+    },
   });
   procs.push(proc);
   return proc;
@@ -475,6 +482,7 @@ const serveNode = (name, port, cwd, extra = []) =>
       ...extra,
     ],
     name,
+    cwd,
   );
 const serveRelay = (name, port, extra = []) =>
   start(
@@ -493,6 +501,7 @@ const serveRelay = (name, port, extra = []) =>
       ...extra,
     ],
     name,
+    workspace,
   );
 serveNode("node", NODE_PORT, workspace, ["--auth-token", NODE_TOKEN]);
 serveRelay("relay", RELAY_PORT, ["--swarm-auth-token", RELAY_TOKEN]);
@@ -766,11 +775,6 @@ try {
       );
     }),
   );
-  check(
-    "the chat header has no canvas button of its own",
-    (await page.getByTestId("chat-views-canvas").count()) === 0,
-  );
-
   const shop = await frameFor(page, "Shop");
   const before = await shop.evaluate(
     () => document.getElementById("count").textContent,
@@ -907,6 +911,21 @@ try {
   await showCanvas(page, sid);
   await until("two frames", async () =>
     (await page.locator("iframe.canvas-frame-page").count()) === 2 ? 2 : 0,
+  );
+  const boardFile = path.join(workspace, "canvas", "site.canvas");
+  const boardBefore = fs.readFileSync(boardFile, "utf8");
+  await page.getByTestId("canvas-chat").click();
+  await page.getByTestId("files-view").waitFor({ state: "detached" });
+  await page.getByTestId("chat-views-canvas").click({ timeout: 5000 });
+  await page.getByTestId("canvas-view").waitFor();
+  await until("the reopened board's two frames", async () =>
+    (await page.locator("iframe.canvas-frame-page").count()) === 2 ? 2 : 0,
+  );
+  check(
+    "the header reopens the same board without changing its file",
+    (await page.evaluate(() => location.hash)).includes(
+      `/s/${sid}/files?path=canvas%2Fsite.canvas`,
+    ) && fs.readFileSync(boardFile, "utf8") === boardBefore,
   );
   // A frame's load is named by its stamp and its load counter, not by its
   // address: two reads of the board in one second sign the same address.
@@ -1580,6 +1599,7 @@ try {
       `${RELAY}/?lang=en#/s/${sid}/files?path=focus%2Ffocus.canvas`,
     );
     await fo.page.getByTestId("canvas-view").waitFor();
+    await trustHeldBoard(fo.page);
     await frameFor(fo.page, "a.html");
     const bFrame = await frameFor(fo.page, "b.html");
     // Zoom in at A until it fills the board, so B is off screen.

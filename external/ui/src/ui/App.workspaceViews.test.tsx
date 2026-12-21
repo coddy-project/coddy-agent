@@ -17,6 +17,11 @@ import { resetSettingsConfigForTests } from "./settings/settingsConfigStore";
 import { shellStackMaxWidthMediaQuery } from "./shellBreakpoint";
 import { clearFileEditingSessions } from "./files/fileEditing";
 import { forgetOpenFiles } from "./files/FilesView";
+import { openCanvas } from "./canvas/canvasBus";
+
+vi.mock("./canvas/CanvasBoard", () => ({
+  default: () => <div data-testid="canvas-view" />,
+}));
 
 /**
  * The views of a session are buttons of the chat header: its background tasks
@@ -187,6 +192,7 @@ afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
   history.replaceState(null, "", "/");
+  document.cookie = "coddy_files_preview=; Path=/; Max-Age=0";
 });
 
 function mountAt(hash: string) {
@@ -201,6 +207,22 @@ function mountAt(hash: string) {
 const pressEscape = (
   target: Element = document.activeElement ?? document.body,
 ) => fireEvent.keyDown(target, { key: "Escape" });
+
+test("a normal file address after closing a canvas open respects the saved JSON preference", async () => {
+  document.cookie = "coddy_files_preview=svg%2C!canvas; Path=/";
+  mountAt(`#/s/${SID}`);
+  await screen.findByTestId("chat-screen-stub");
+  act(() => openCanvas("design/flow.canvas"));
+  await screen.findByTestId("canvas-view");
+  fireEvent.click(screen.getByTestId("files-close"));
+  await waitFor(() => expect(screen.queryByTestId("files-view")).toBeNull());
+  await act(async () => {
+    window.location.hash = `#/s/${SID}/files?path=design%2Fflow.canvas`;
+  });
+  await screen.findByTestId("files-view");
+  await waitFor(() => expect(screen.queryByTestId("canvas-view")).toBeNull());
+  expect(document.cookie).toContain("!canvas");
+});
 
 test("the edits open in their window, and the address names them", async () => {
   mountAt(`#/s/${SID}`);
