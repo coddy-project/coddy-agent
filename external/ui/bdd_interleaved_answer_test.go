@@ -16,7 +16,8 @@ func TestInterleavedAnswerFeature(t *testing.T) {
 	const stream = "src/ui/chat/consumeComposerSse.order.test.ts"
 	const probe = "src/ui/chat/streamSyncLocalAssistant.test.ts"
 	steps := map[string][2]string{
-		"a turn whose text and reasoning interleave records every segment of its answer":    {stream, "a turn whose text and reasoning interleave records every segment of its answer"},
+		"reasoning that resumes mid-word keeps one answer and one token count":              {stream, "reasoning that resumes mid-word keeps one answer and one token count"},
+		"a tool between answer parts preserves both segment ids":                            {stream, "a tool between answer parts preserves both segment ids"},
 		"a turn whose merged answer carries the id of its first segment counts as answered": {probe, "the end of a turn whose answer came in segments a turn whose merged answer carries the id of its first segment counts as answered"},
 	}
 	suite := godog.TestSuite{

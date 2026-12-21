@@ -933,7 +933,7 @@ SSE payloads
 
 When a Chat Completions provider sends the end of its reasoning and the start of its answer in one delta, Coddy shows the reasoning first. The first word of the answer stays together even if it spans two deltas.
 
-If the answer starts before the first reasoning delta, Coddy puts **Thinking** above the answer and keeps the text in one bubble. If the model reasons first, starts its answer and then resumes reasoning in a separate delta, the live answer can still split into two bubbles (issue #889). Reasoning after a tool call stays in stream order, and the next text opens a new bubble. A pending tool update replayed from the stream's tail buffer does not reset the row's start time.
+When the model alternates between reasoning and answer text in one call, Coddy shows one **Thinking** row above the answer. The text stays in one bubble even if reasoning arrives in the middle of a word. The row shows the reasoning token count when the provider reports it. A tool call still separates the answer into parts. Reasoning and text that follow the tool appear below it. A pending tool update replayed from the stream's tail buffer does not reset the row's start time.
 
 ![Late reasoning above one complete answer](../assets/web-ui/late-reasoning-after-dark-1280.png)
 
