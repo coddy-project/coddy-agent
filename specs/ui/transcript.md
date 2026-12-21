@@ -197,7 +197,7 @@ Ordering rules:
 
 The strip below the title and the history list follow chat order. Both render a bounded slice. The strip marks the visible prompt closest to the center between the header and composer, or the owner of the center row when no prompt is visible. While the chat loads, the skeleton includes the composer. The strip waits for the prompt index behind its own placeholder and disappears when there are no prompts.
 
-Show up to five right-aligned marks on the right. Swiping the strip scrolls the transcript, not the marks. Keep filters per session in tab storage. The browser remembers the optional local timestamps and smooth scrolling preferences. Tall messages align to the top. Never animate a jump that replaces the window or overrides reduced motion.
+Show up to five right-aligned marks on the right. Swiping the strip scrolls the transcript, not the marks. Keep filters per session in tab storage. Show local times with the same full timestamp tooltip as the chat. Default both timestamps and smooth scrolling to on and remember opt-outs in the browser. Tall messages align to the top. Never animate a jump that replaces the window or overrides reduced motion.
 
 Above eight prompts, filter the same sanitized previews or match an exact `#turn`. Keep the original turn numbers. `/` focuses search outside editable fields. The inline clear button keeps focus in the field. Search does not load transcript pages until a result is selected.
 

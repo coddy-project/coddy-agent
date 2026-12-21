@@ -68,6 +68,10 @@ export function jumpScrollDelta(
   return (rect.top + rect.bottom - top - bottom) / 2;
 }
 
+function preloadMargin(top: number, bottom: number) {
+  return Math.max(400, bottom - top);
+}
+
 /**
  * Keeps a bounded slice of a transcript in the DOM (issue #338).
  *
@@ -265,7 +269,7 @@ export function useTranscriptWindow(p: {
     const list = cur.p.listRef.current;
     if (!list) return;
     const { top: vTop, bottom: vBottom } = viewport();
-    const margin = Math.max(400, vBottom - vTop);
+    const margin = preloadMargin(vTop, vBottom);
     const len = cur.items.length;
     let range = cur.range;
     let next: RenderWindow | null = null;
@@ -498,7 +502,7 @@ export function useTranscriptWindow(p: {
       // is only for a close jump that left the window where it was; a jump
       // that replaced the window, and every jump under reduced motion, lands
       // in one step, before the next trim.
-      const behavior: ScrollBehavior =
+      let behavior: ScrollBehavior =
         smooth && !replaced && !reduced ? "smooth" : "instant";
       const root = cur.p.scrollerRef.current;
       const header = root?.querySelector(".chat-header");
@@ -511,6 +515,16 @@ export function useTranscriptWindow(p: {
         );
         const rect = (bubble ?? article).getBoundingClientRect();
         const delta = jumpScrollDelta(rect, top, bottom);
+        // Prepending rows restores the scroll anchor and cancels native motion.
+        const edge = topSentinelRef.current;
+        if (behavior === "smooth" && edge && delta < 0) {
+          const view = viewport();
+          if (
+            edge.getBoundingClientRect().bottom - delta >
+            view.top - preloadMargin(view.top, view.bottom)
+          )
+            behavior = "instant";
+        }
         if (cur.p.docScroll) window.scrollBy({ top: delta, behavior });
         else if (typeof root.scrollBy === "function")
           root.scrollBy({ top: delta, behavior });
@@ -535,7 +549,7 @@ export function useTranscriptWindow(p: {
       }
       return true;
     },
-    [focusedRowId],
+    [focusedRowId, viewport],
   );
 
   return {

@@ -15,6 +15,10 @@ import {
 } from "../shellBreakpoint";
 import { PanelHelp } from "../PanelHelp";
 import { useT } from "../i18n/I18nProvider";
+import {
+  formatUtcToLocalFullDetail,
+  formatUtcToLocalHM,
+} from "../messages/formatMessageTime";
 import { userMsgIndices } from "../messages/userMsgIndices";
 import { promptLabel } from "./promptLabel";
 import type { TranscriptItem } from "./types";
@@ -181,13 +185,14 @@ export function PromptHistory(props: HistoryProps) {
 
 function useHistoryValue(
   key: string,
-  scope: "sessionStorage" | "localStorage" = "localStorage",
+  scope: "sessionStorage" | "localStorage",
+  fallback = "",
 ) {
   const [value, setValue] = useState(() => {
     try {
-      return window[scope].getItem(key) ?? "";
+      return window[scope].getItem(key) ?? fallback;
     } catch {
-      return "";
+      return fallback;
     }
   });
   return [
@@ -203,11 +208,6 @@ function useHistoryValue(
     },
   ] as const;
 }
-const clock = new Intl.DateTimeFormat(undefined, {
-  hour: "2-digit",
-  minute: "2-digit",
-  hourCycle: "h23",
-});
 function HistoryDialog({
   sessionId,
   entries: all,
@@ -259,8 +259,16 @@ function HistoryDialog({
     "sessionStorage",
   );
 
-  const [time, setTime] = useHistoryValue("coddy.promptHistory.time");
-  const [smooth, setSmooth] = useHistoryValue("coddy.promptHistory.smooth");
+  const [time, setTime] = useHistoryValue(
+    "coddy.promptHistory.time",
+    "localStorage",
+    "1",
+  );
+  const [smooth, setSmooth] = useHistoryValue(
+    "coddy.promptHistory.smooth",
+    "localStorage",
+    "1",
+  );
   const searchable = all.length > 8;
   const searchRef = useRef<HTMLInputElement>(null);
   const [searchFocused, setSearchFocused] = useState(false);
@@ -619,8 +627,11 @@ function HistoryDialog({
               {time === "1" &&
                 created_at_utc &&
                 Number.isFinite(Date.parse(created_at_utc)) && (
-                  <time dateTime={created_at_utc}>
-                    {clock.format(Date.parse(created_at_utc))}
+                  <time
+                    dateTime={created_at_utc}
+                    title={formatUtcToLocalFullDetail(created_at_utc)}
+                  >
+                    {formatUtcToLocalHM(created_at_utc)}
                   </time>
                 )}
             </button>
@@ -872,7 +883,7 @@ function PromptOptions({
               role="menuitemcheckbox"
               aria-checked={value === "1"}
               className="sessions-filter-row"
-              onClick={() => set(value === "1" ? "" : "1")}
+              onClick={() => set(value === "1" ? "0" : "1")}
             >
               <span className="sessions-filter-label">{label}</span>
               {value === "1" && (

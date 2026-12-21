@@ -109,10 +109,10 @@ describe("the drawers of the stacked shell", () => {
   // keeps the same four insets as every other drawer, it read as one that did
   // not open all the way. The head's close control and Escape are the ways
   // back from all of them alike.
-  test("History, the Scheduler and Settings share one band", () => {
+  test("History, Prompt history, the Scheduler and Settings share one band", () => {
     const css = stylesSource().replace(/\s+/g, " ");
     expect(css).toContain(
-      ".sessions.drawer, .scheduler-jobs.drawer, .settings.drawer { left: max(10px, env(safe-area-inset-left, 0px)); right: max(10px, env(safe-area-inset-right, 0px)); width: auto; top: calc(var(--coddy-mobile-top-inset) + 6px); bottom: max(14px, env(safe-area-inset-bottom, 0px)); }",
+      ".sessions.drawer, .scheduler-jobs.drawer, .settings.drawer, .prompt-history { left: max(10px, env(safe-area-inset-left, 0px)); right: max(10px, env(safe-area-inset-right, 0px)); width: auto; top: calc(var(--coddy-mobile-top-inset) + 6px); bottom: max(14px, env(safe-area-inset-bottom, 0px)); }",
     );
     expect(css).not.toContain("bottom: 30dvh");
     // The Scheduler's dock, which the band is measured against.

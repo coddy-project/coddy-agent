@@ -7,6 +7,10 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
+import {
+  formatUtcToLocalFullDetail,
+  formatUtcToLocalHM,
+} from "../messages/formatMessageTime";
 import { PromptHistory } from "./PromptHistory";
 import { PanelHelpContext } from "../PanelHelp";
 import { ChatScreen } from "./ChatScreen";
@@ -476,7 +480,7 @@ test("the prompt nearest the visible center wins over a later visible prompt", a
 test.each([false, true])(
   "a selected prompt stays current until manual scrolling (smooth=%s)",
   async (smooth) => {
-    if (smooth) localStorage.setItem("coddy.promptHistory.smooth", "1");
+    if (!smooth) localStorage.setItem("coddy.promptHistory.smooth", "0");
     vi.stubGlobal("matchMedia", (media: string) => ({
       media,
       matches: media.includes("min-width"),
@@ -687,7 +691,7 @@ test("long histories filter safe previews, retain duplicate targets and accept t
   query("#81");
   expect(rows()).toHaveLength(1);
   fireEvent.keyDown(input, { key: "Enter" });
-  await waitFor(() => expect(jump).toHaveBeenCalledWith("p80", false));
+  await waitFor(() => expect(jump).toHaveBeenCalledWith("p80", true));
 });
 test("short histories do not need a search field", () => {
   render(<ChatScreen {...common} items={items} />);
@@ -713,7 +717,7 @@ test("Enter in search selects the first match even after the list window moved",
   fireEvent.scroll(dialog.getByRole("list"), { target: { scrollTop: 3000 } });
   fireEvent.keyDown(input, { key: "Enter" });
   await waitFor(() => expect(jump).toHaveBeenCalled());
-  expect(jump).toHaveBeenCalledWith("p0", false);
+  expect(jump).toHaveBeenCalledWith("p0", true);
 });
 
 test("slash focuses history search without stealing typed slashes; clear stays inside the field", () => {
@@ -800,15 +804,22 @@ test("settings persist and time is optional even for a long prompt", async () =>
     />,
   );
   const d = open();
-  expect(rows()[0]?.textContent).toEqual("1" + "x".repeat(159) + "…");
+  expect(rows()[0]?.querySelector("bdi")?.textContent).toEqual(
+    "x".repeat(159) + "…",
+  );
+  const stamp = "2026-03-01T10:01:00Z";
+  const clock = rows()[0]?.querySelector("time");
+  expect(clock).toHaveAttribute("title", formatUtcToLocalFullDetail(stamp));
+  expect(clock?.textContent).toBe(formatUtcToLocalHM(stamp));
+  expect(rows()[1]?.querySelector("time")).toBeNull();
   fireEvent.click(d.getByRole("button", { name: "Settings" }));
   for (const name of ["Show time", "Smooth scrolling"])
     fireEvent.click(d.getByRole("menuitemcheckbox", { name }));
   fireEvent.click(d.getByRole("button", { name: "Close" }));
   open();
-  expect(document.querySelectorAll(".prompt-history time")).toHaveLength(1);
+  expect(document.querySelectorAll(".prompt-history time")).toHaveLength(0);
   fireEvent.click(within(rows()[0]!).getByRole("button"));
-  await waitFor(() => expect(jump).toHaveBeenCalledWith("long", true));
+  await waitFor(() => expect(jump).toHaveBeenCalledWith("long", false));
 });
 
 test("history settings open below Close and Escape dismisses only the menu", () => {

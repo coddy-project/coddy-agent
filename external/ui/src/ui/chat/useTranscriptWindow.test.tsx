@@ -60,7 +60,7 @@ function Harness({ pinTail = false, waiting = false, near = false } = {}) {
           scrollerRef={scrollerRef}
           docScroll={false}
           stickToBottomRef={stick}
-          hasOlder={false}
+          hasOlder={near}
           olderLoad="idle"
           onLoadOlder={() => {}}
           handleRef={handle}
@@ -223,4 +223,34 @@ test("a smooth jump that replaces the window stays sharp", () => {
   expect(scroll).toHaveBeenCalledWith(
     expect.objectContaining({ behavior: "auto" }),
   );
+});
+
+test("a jump crossing the prepend threshold does not start a smooth scroll", () => {
+  setup();
+  const { container } = render(<Harness near />);
+  const root = container.querySelector(".messages-inner")!.parentElement!;
+  const header = document.createElement("div");
+  header.className = "chat-header";
+  root.prepend(header);
+  const dock = document.createElement("div");
+  dock.className = "chat-bottom";
+  container.append(dock);
+  const box = (el: Element, y: number, height: number) =>
+    vi
+      .spyOn(el, "getBoundingClientRect")
+      .mockReturnValue(new DOMRect(0, y, 390, height));
+  box(root, 0, 700);
+  box(dock, 700, 60);
+  box(container.querySelector(".transcript-earlier")!, -900, 40);
+  box(
+    screen.getByText("near-3").closest("article")!.querySelector(".msg-user")!,
+    30,
+    40,
+  );
+  root.scrollBy = vi.fn();
+  fireEvent.click(screen.getByText("near-jump-smooth"));
+  expect(root.scrollBy).toHaveBeenCalledWith({
+    top: -300,
+    behavior: "instant",
+  });
 });
