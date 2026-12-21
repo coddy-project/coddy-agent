@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from "react";
+import { useProviderCatalog } from "../extensions/useProviderCatalog";
+import { ordered } from "../extensions/providerCatalog";
 import { Chevron } from "../components/Chevron";
 import { resetProviderVisibility } from "./SecretInput";
 import {
@@ -86,6 +88,7 @@ export function SettingsArraySection(props: {
   const { schema, value, onChange, labelField, fieldOverride, i18nDomain } =
     props;
   const { t } = useT();
+  const catalog = useProviderCatalog();
   const itemSchema = schema.items;
   const rows = Array.isArray(value) ? value : [];
   const labelOf = (row: unknown): string => {
@@ -296,15 +299,33 @@ export function SettingsArraySection(props: {
     );
   }
 
+  // Keep the original indices for edits, deletes and model reference updates.
+  const entries = arr.map((row, i) => ({ row, i }));
+  const providers = i18nDomain === "providers";
+  const visible = providers
+    ? ordered(entries, (entry) => providerName(entry.row), catalog.list)
+    : entries;
+  const presets = providers
+    ? ordered(catalog.preset, (item) => item.value.id, catalog.list)
+    : [];
+  const append = (seed: unknown) => {
+    if (i18nDomain === "models") {
+      setView({ mode: "new", seed });
+      return;
+    }
+    if (providers) resetProviderVisibility(providerName(seed));
+    onChange([...arr, seed]);
+    setView({ mode: "edit", index: arr.length });
+  };
   const masterDesc = schemaFieldDesc(i18nDomain, "", schema.description);
   return (
     <div className="settings-master">
       {masterDesc ? <p className="settings-field-desc">{masterDesc}</p> : null}
-      {arr.length === 0 ? (
+      {visible.length === 0 ? (
         <p className="settings-muted">{t("settings.array.empty")}</p>
       ) : (
         <ul className="settings-master-list">
-          {arr.map((row, i) => (
+          {visible.map(({ row, i }) => (
             <li key={i} className="settings-master-row">
               <button
                 type="button"
@@ -344,21 +365,28 @@ export function SettingsArraySection(props: {
         type="button"
         className="settings-btn settings-master-add"
         data-testid="settings-master-add"
-        onClick={() => {
-          const seed = props.newItem?.() ?? defaultForSchema(itemSchema);
-          if (i18nDomain === "models") {
-            setView({ mode: "new", seed });
-            return;
-          }
-          if (i18nDomain === "providers")
-            resetProviderVisibility(providerName(seed));
-          const next = [...arr, seed];
-          onChange(next);
-          setView({ mode: "edit", index: next.length - 1 });
-        }}
+        onClick={() =>
+          append(props.newItem?.() ?? defaultForSchema(itemSchema))
+        }
       >
         {props.addLabel ?? t("settings.array.add")}
       </button>
+      {presets.map(({ value: p, owner }) =>
+        arr.some((row) => providerName(row) === p.id) ? null : (
+          <button
+            key={p.id}
+            type="button"
+            className="settings-btn settings-master-add"
+            data-testid={"provider-template-" + p.id}
+            title={owner + " · " + p.apiBase}
+            onClick={() =>
+              append({ name: p.id, type: p.type, api_base: p.apiBase })
+            }
+          >
+            {t("settings.array.add")} · {p.label}
+          </button>
+        ),
+      )}
     </div>
   );
 }

@@ -25,6 +25,8 @@ The prompt the check raises is one no sender answers by itself: `bypass` on any 
 
 On a surface where a person can answer - the web UI, the console, an editor - the check's prompt waits for the answer like any other prompt, so a turn running in `bypass`, a supervised goal included, stops at a flagged command until somebody answers or stops it.
 
+Trusted [permission handlers](extensions.md#permission-interception) can decide before the check or override its verdict. A `bypass` answer approves this call without a dialog even on `unsafe` or `unknown`. An `ask` answer requires a person even on `safe`.
+
 A few calls are left as they are:
 
 - a `PreToolUse` hook's `ask` keeps its prompt, and the command is not checked;

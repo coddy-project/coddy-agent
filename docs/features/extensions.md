@@ -2,7 +2,7 @@
 
 The web UI can load operator-installed JavaScript extensions. Open **Settings → Extensions** at any time to install a ZIP and switch extensions on or off; the **Extensions** entry appears in the navigation menu (under **More** on a narrow screen) only once at least one extension is enabled.
 
-An extension can add pages, panels and menu actions, process incoming turn data, observe lifecycle events and every stream frame, render tool calls and transcript rows, decorate permission prompts, paint with and override the app's theme colours, translate its own strings, add fields and sections to Settings and narrow the session list. The browser UI is available in both API versions. API v2 also runs WASM backends with agent tools, modes, commands, mentions and host capabilities. Native executables and marketplaces from the [extension issue](https://github.com/coddy-project/coddy-agent/issues/347) and [expanded specification](https://gist.github.com/hijera/95b016e1721608e8c3974fe3b80e29dc) are not implemented.
+An extension can add pages, panels and menu actions, process incoming turn data, observe lifecycle events and every stream frame, render tool calls and transcript rows, decorate permission prompts, paint with and override the app's theme colours, translate its own strings, add fields and sections to Settings and narrow the session list. The browser UI is available in all API versions. API v2 also runs WASM backends with agent tools, modes, commands, mentions and host capabilities. Native executables and marketplaces from the [extension issue](https://github.com/coddy-project/coddy-agent/issues/347) and [expanded specification](https://gist.github.com/hijera/95b016e1721608e8c3974fe3b80e29dc) are not implemented.
 
 Start with [Your first JavaScript extension](../tutorials/first-extension.md) for a short walkthrough, or use the [example index](https://github.com/coddy-project/coddy-extentions/blob/main/README.md).
 
@@ -52,7 +52,7 @@ The id uses lowercase ASCII letters, digits and hyphens, starts with a letter an
 
 Before the first app render, the browser fetches the enabled packages' `ui.styles` and the legacy engine's `ui.compat_styles` and installs them. Activation adopts the same nodes later, so nothing flashes or loads twice. This gate waits for CSS only, never for JavaScript evaluation or `activate()`; a stalled or broken asset gives up after five seconds and is reported on the extension card instead of holding the app off the screen.
 
-The optional top-level `permissions` lists the scopes the package declares: `ui.page`, `ui.alter`, `sessions.read`, `sessions.assets.write`, `sessions.title`, `sessions.prompt`, `workspace.switch`, `workspace.read`, `workspace.write`, `process.exec`, `net.fetch`, `events.publish`, `ide.actions`, `kv`, `config.read`, `config.write` and `llm.complete`. The vocabulary is closed - at most 32 dotted lowercase names, and an unknown one is refused at install. Enablement stays the authority gate for browser code; v2 backend host calls also check these scopes and the calling tool's `uses`.
+The optional top-level `permissions` lists the scopes the package declares: `ui.page`, `ui.alter`, `sessions.read`, `sessions.assets.write`, `sessions.title`, `sessions.prompt`, `workspace.switch`, `workspace.read`, `workspace.write`, `process.exec`, `net.fetch`, `events.publish`, `ide.actions`, `api.publish`, `hooks.run`, `permissions.decide`, `tools.execute`, `context.submit`, `context.manage`, `kv`, `config.read`, `config.write` and `llm.complete`. The vocabulary is closed - at most 32 dotted lowercase names, and an unknown one is refused at install. Enablement stays the authority gate for browser code; v2 backend host calls also check these scopes and the calling tool's `uses`.
 
 `required_features` names the API capabilities the package needs, such as `composer.controls`, `stream.text`, `providers.upsert` or `theme.color`. `engines.coddy` holds space-separated semver comparisons, for example `>=1.4.23 <2.0.0`. Coddy checks both before it reads or imports the module. A missing feature or an incompatible host leaves an actionable error in Settings and runs no package code.
 
@@ -570,7 +570,7 @@ python -m zipfile -c stream-tools.zip manifest.json main.js
 
 ## Extensions API v2
 
-API v2 adds server-side WASM backends, agent tools, custom modes, commands, mention providers and turn context. A package may be manifest-only, UI-only, backend-only or combine both sides. API 1 packages keep the existing browser behavior. A package on API 3 has all of this as well, plus what the next section adds; a package with `api` 4 or higher is refused at installation with an unsupported-version error.
+API v2 adds server-side WASM backends, agent tools, custom modes, commands, mention providers and turn context. A package may be manifest-only, UI-only, backend-only or combine both sides. API 1 packages keep the existing browser behavior. A package on API 3 has all of this as well, plus what the next section adds; a package with `api` 5 or higher is refused at installation with an unsupported-version error.
 
 ![Extensions v2 package, backend runtime and browser WebAssembly paths](../assets/diagrams/extensions-v2.png)
 
@@ -717,7 +717,7 @@ No manifest key is needed for a frontend `.wasm` file. The complete `wasm-ui` ex
 
 ## Extensions API v3
 
-API v3 is API v2 plus what a backend needs to carry a conversation between Coddy and a messenger: a backend that stays loaded while it is called many times a second, a network policy with host-side secret substitution, file bodies that stay outside the module's memory, and a clock. It is opt-in. A package asks for it with `"api": 3`, a package with `api` 4 or higher is refused at installation, and packages on API 1 and 2 run as before.
+API v3 is API v2 plus what a backend needs to carry a conversation between Coddy and a messenger: a backend that stays loaded while it is called many times a second, a network policy with host-side secret substitution, file bodies that stay outside the module's memory, and a clock. It is opt-in. A package asks for it with `"api": 3`, a package with `api` 5 or higher is refused at installation, and packages on API 1 and 2 run as before.
 
 ### A module built by a toolchain
 
@@ -977,6 +977,305 @@ The reusable Go SDK lives in `sdk/messenger`; independent example packages for M
 
 A package on API 1 or 2 that declares one of them is refused at installation, and a host call of API 3 is refused to a package on API 2 whatever scopes it holds. Every capability of API v2 - tools, modes, commands, mentions, events, schedules, prompt context and message transformation - works for a package on API 3 unchanged.
 
+## Extensions API v4
+
+Set `"api": 4` for synchronous WASM hooks, editor execution and context attached to one submission. API 1 through 3 packages continue to work. If `api` exceeds 4, installation reports the requested API and the supported range. The web client also checks the API before loading styles, themes or JavaScript from a newer server. The UI SDK keeps `coddy.api` at `1`. Use `required_features` to check specific capabilities.
+
+### Workspace and submission context
+
+- `await coddy.workspace.current()` returns the session's workspace context or the folder selected for a new chat. `listRecent()` returns this browser's recent folders. `lastSession()` returns the most recently updated unarchived root session in that exact folder or `null`.
+- `pickFolder()` opens the folder picker and returns the path or `null` on cancel. `open(path)` checks the folder and opens a new chat there. `bind(path)` pins new chats in this window to the folder until the extension unloads. A linked checkout keeps its own path. Existing sessions keep their own folders. A send from a bound window fails on a workspace mismatch. This preference does not sandbox the browser or restrict other API clients.
+- `relativize(paths)` returns slash-separated paths in the same order. All paths must exist inside the workspace after link resolution.
+
+The embedding editor supplies `window.myEditorAdapter` in this example. Bundle the adapter with your extension or provide it through the IDE's own bridge.
+
+```json
+{
+  "api": 4,
+  "id": "editor",
+  "name": "Editor",
+  "version": "1.0.0",
+  "ui": { "entry": "main.js" },
+  "permissions": ["context.submit", "tools.execute"],
+  "required_features": ["workspace.api", "composer.submit", "ide.editor"],
+  "contributes": {
+    "tool_executors": [
+      { "id": "native", "tools": ["write", "edit", "apply_patch"], "handler": "editor", "timeout_ms": 60000 }
+    ]
+  }
+}
+```
+
+```js
+export async function activate(coddy) {
+  const editor = window.myEditorAdapter
+  if (!editor) return
+  await coddy.workspace.bind(editor.workspace)
+  coddy.composer.beforeSubmit(async ({ workspace, signal, attachContext }) => {
+    if (workspace !== editor.workspace) return
+    const text = await editor.selection(signal)
+    if (text) attachContext(text)
+  })
+  const registration = coddy.ide.registerEditor("native", editor)
+  return () => registration.remove()
+}
+```
+
+`beforeSubmit` runs for the composer and `coddy.sessions.send`. It receives `sessionId`, `workspace`, `text`, `signal` and `attachContext`. A thrown error cancels submission. Context travels in the same request as the prompt, reaches the model in the ephemeral turn context and stays out of stored messages. Limit each contribution to 32 KiB and the combined encoded sections to 64 KiB. Only attach text the user intended to share with the provider.
+
+### Editor execution
+
+`registerEditor` accepts one adapter per window. Its `workspace` is the absolute session folder. The adapter implements these operations.
+
+- `readDocument(path)` returns `{text, version, dirty, exists}`, including for a new file. Coddy computes `preview.path`, `before`, `after` and a disk version using its file tools. Files over 1 MiB, binary files and paths that cannot be previewed stay with local tools.
+- `showDiff(edit)` opens native review and returns `"accept"` or `"reject"`. The SDK compares the document with the preview and rechecks the document version after review. Dirty or changed documents stop the edit.
+- `applyEdit(edit)` must check `expectedVersion`, the workspace, `signal` and `deadline` immediately before changing the document, then save `preview.after` in one native `undoGroup`. `registration.undo(group)` calls the adapter's `undo(group)`. The IDE owns its undo stack.
+- For a declared `read`, optional `read(call, signal)` returns the tool output from the editor, respecting the requested range. Without this method Coddy reads locally.
+
+Only the submitting client receives the call. A decline before execution permits local dispatch. Rejection, a conflict, a lost reply or an uncertain save ends the call without repeating it locally. Subagents do not use the editor.
+
+### WASM hooks
+
+Declare `hooks.run` and a backend. Add `{"event":"FirstPrompt","handler":"context.first","fail_closed":true,"timeout_seconds":5}` to `contributes.hooks`. The handler names the WASM operation. Its payload and JSON answer follow the [hook contract](hooks.md), including `matcher`, `updatedInput`, `additionalContext` and decision priority. The agent runs file hooks first and extension hooks in declaration order. The global hook switch applies.
+
+A WASM `PreToolUse` hook needs `permissions.decide` to approve a call. Without it, the hook can still deny the call or request a prompt. An approval does not carry over to arguments rewritten by a later hook.
+
+For `ToolExecute` also declare `tools.execute`. Alternatively, declare a `tool_executors` entry with a WASM operation as `handler` in place of `editor` and grant `tools.execute`. A handler can answer `{"hookSpecificOutput":{"hookEventName":"ToolExecute","handled":true,"toolResult":"done"}}` after the permission check. Return `{}` only if no action was taken. Executor failures block local execution. The ordinary post-call hooks and output limits apply.
+
+With `workspace.read`, a WASM `ToolExecute` handler also receives `preview` for supported file edits. An executor may use `{"status":"handled","output":"done"}`, `{"status":"declined"}`, `{"status":"error","error":"conflict"}` or `{"status":"unknown_outcome"}` instead of a hook answer. Only decline before taking any action.
+
+### Run the API 4 examples
+
+Follow the [setup instructions](https://github.com/coddy-project/coddy-extentions/blob/0b302e6fee1d79da31512de62b0ef78342d09281/api-v4/README.md) to check out `coddy-extentions` and the matching Coddy SDK side by side. From the root of `coddy-extentions`, run `python api-v4/build.py`. Unpack `build/coddy-v4-examples.zip`. Install an inner ZIP in Settings > Extensions or review the generated `product.json` and [install the profile](product-profiles.md). The profile enables Workbench, Code and Cowork, FoxxyCode API and Review Desk.
+
+In Review, click **Add #review** and send a message. The prefix adds a checklist to this request in the startup folder, even if another tab is active. When FoxxyCode API is enabled, Review Desk also passes the marked text to its WASM method and includes the SHA-256 digest. Send the next message without the prefix to skip both.
+
+![Review Desk with a marked request](../assets/extensions/review-desk-composer-dark-1280.png)
+
+The [example guide](https://github.com/coddy-project/coddy-extentions/blob/0b302e6fee1d79da31512de62b0ef78342d09281/api-v4/README.md) covers six separate packages under `optional/`. Provider Studio customizes the provider list and setup fields. Project Desk combines project navigation with Code and Chat. Policy Lab demonstrates permission overrides and a preview without saving. Test it in a disposable folder. Editor Review needs an IDE bridge for native review and undo. Notice Inbox stores notification text in local extension storage.
+
+### Provider catalog and onboarding
+
+[Provider Studio](https://github.com/coddy-project/coddy-extentions/blob/0b302e6fee1d79da31512de62b0ef78342d09281/api-v4/provider-studio/main.js) registers a gateway with a native OpenAI or Anthropic transport. Install `optional/provider-studio.zip` and restart onboarding from Settings > Appearance. Declare `providers.register.v1` and `onboarding.providers.v1` in `required_features`. The web and desktop UI share this catalog.
+
+```js
+const preset = coddy.providers.register({
+  id: "studio", label: "Studio Local", description: "Local inference server",
+  type: "openai", apiBase: "http://127.0.0.1:11434/v1", model: "qwen3:8b"
+})
+coddy.providers.configureList({ id: "priority", order: ["studio"] })
+coddy.onboarding.configure({
+  id: "setup", only: ["studio", "compatible"], order: ["studio"],
+  fields: { studio: { apiKey: { hidden: true }, model: { required: true } } }
+})
+coddy.onboarding.registerField({
+  id: "layout", provider: "studio", type: "select", label: "Starting view",
+  options: ["Code", "Chat"]
+})
+```
+
+- All four methods require API 4 and `ui.alter`. Registering a preset or extra field also requires `config.write`. Each returns a handle with `remove()`. Unloading removes the contributions. Saved connections stay in the configuration.
+- `providers.register` adds a template in Settings and a card in onboarding. Use a unique lowercase ID, `openai` or `anthropic`, an HTTP(S) endpoint without credentials, query or fragment, and a model ID relative to the provider. Optional `multimodal` and `maxContextTokens` supply model defaults. Coddy handles model discovery, proxy settings, keys and requests. A saved name with a different endpoint or protocol blocks setup. Use `providers.upsert` for a direct configuration write.
+- `providers.configureList` controls saved names and templates in Settings. `onboarding.configure` controls cards by preset ID. `only` limits the list, `hide` excludes entries and `order` moves names to the front. Other rows keep their relative order. If no cards remain, the picker falls back to the built-in catalog. The underlying configuration and `providers.list()` stay intact.
+- `fields` maps card IDs to `apiKey`, `apiBase`, `proxy` and `model` controls. Set `label` and `placeholder`, or `hidden` or `required` where applicable. A custom endpoint stays visible and fixed. The compatible card accepts a typed URL. Only OpenAI and Anthropic transports support hiding or requiring a key. The host keeps its sign-in flow for account providers. Hiding the proxy preserves a saved proxy.
+- `registerField` accepts `text`, `select` with string `options` or `boolean`. Use `default` for an initial value and `required` for nonempty text. Omit `provider` to show a field on every card. Save writes active fields into `extension_values.<owner>` in the same validated transaction. Use these fields for non-secret preferences only.
+
+![Provider Studio setup](../assets/extensions/provider-studio-setup-dark-1280.png)
+![Provider Studio on a phone](../assets/extensions/provider-studio-setup-dark-390.png)
+
+### Foxxy Context Optimizer
+
+Install [Foxxy Context Optimizer](https://github.com/coddy-project/coddy-extentions/blob/0b302e6fee1d79da31512de62b0ef78342d09281/api-v4/foxxy-context-optimizer/main.js) from `optional/foxxy-context-optimizer.zip` by itself or with Project Desk. The extension selects a short Agent prompt for Chat and `#chat`, a read-only profile for `#lookup` and lazy tool discovery for Code. Prefixes stay in the message. Disable the extension and reload to restore the default catalog and prompt.
+
+Declare `context.policy.v1` in `required_features` and grant `context.manage`. A composer callback also needs `context.submit` and `composer.submit`. This example sets defaults and narrows individual sends.
+
+```js
+coddy.tools.configureCatalog({
+  strategy: "lazy", alwaysInclude: ["read", "grep", "glob"], discoveryTool: "tool_search"
+})
+coddy.tools.describe("read", { description: "Read a file by path.", compactSchema: true })
+coddy.prompts.registerProfile({
+  id: "light-chat", inherit: false, system: "Answer without tools.",
+  includeSkills: false, includeToolInstructions: false
+})
+coddy.composer.beforeSubmit(ctx => {
+  if (ctx.workspaceTab === "project-desk/chat" || ctx.text.startsWith("#chat ")) {
+    ctx.tools.disableAll()
+    ctx.setPromptProfile("light-chat")
+  } else if (ctx.text.startsWith("#lookup ")) {
+    ctx.tools.allowOnly(["read", "grep", "glob"])
+  }
+})
+```
+
+Registrations return a handle with `remove()` and expire on unload. Use `ctx.tools.configureCatalog({strategy:"eager"})` to send all permitted schemas for one turn. In lazy mode the model can call `tool_search` with `{query:"print_tree"}` or a keyword. An exact name or up to five matches appear on the next step. This can add a model call and change cache reuse. If a real tool owns that name or the active policy excludes search, Coddy sends the permitted catalog immediately. Compact schemas omit annotations. Execution still uses the original definitions and permission checks.
+
+The built-in Agent template supports `inherit:false` to replace its working guidance. Project rules and host context remain. The other modes and operator templates keep their instructions. Coddy appends the profile's `system` text literally. The server checks each enabled extension's digest and intersects tool lists with mode, tab and workspace limits. Only one catalog, one profile and one description per tool can apply. Conflicts reject the send. Limits per request are 16 owners, 64 KiB of policies and 256 descriptions. Each list holds up to 256 tool names. Profile text can use 8192 bytes and each description 1024 bytes.
+
+Open **Context** after a reply. With `sessions.read`, await `coddy.context.breakdown()` for the latest context, `coddy.tools.estimateTokens()` for its tool and MCP estimate and `coddy.context.cacheStats()` for cumulative usage. Each accepts a session ID and returns `null` if no statistics are available. Providers may omit cached input. `await coddy.context.estimate(text)` uses Coddy's local estimate. The screenshot uses a local test provider.
+
+![Tool discovery and context estimates](../assets/extensions/foxxy-context-optimizer-dark-1280.png)
+
+### Project Desk
+
+Install [Project Desk](https://github.com/coddy-project/coddy-extentions/blob/0b302e6fee1d79da31512de62b0ef78342d09281/api-v4/project-desk/main.js) from `optional/project-desk.zip` on its own. Search by folder or chat title on the current page. Each page holds up to 80 conversations. The list also includes pinned chats and recent folders. Select **Code** or **Chat** and use **+** beside a folder to start a conversation there. Code inherits the host's tools. Chat offers the model no tools. On a fresh start, **Code** is selected. The project list replaces the desktop rail. At the end of Projects, **Settings** opens the host settings and **Show Coddy navigation** brings back the rail and product tab.
+
+The center keeps Coddy's chat and composer. Use **Hide details** or **Show details** on the left to toggle the right panel. Expand **Session info**, check background tasks or preview one of the first 100 changed files. **Review changes** opens the full list. On narrow screens, expand either panel above the chat.
+
+![Code with projects and session details](../assets/extensions/project-desk-code-dark-1280.png)
+![Searching the project list on a phone](../assets/extensions/project-desk-search-dark-390.png)
+
+### Workspace tabs
+
+An API 4 extension can add tabs above the chat. Each tab has a folder, a history filter and an optional list of agent tools. Declare `workspace.tabs.v1` in `required_features` and grant `ui.page`, `workspace.switch` and `sessions.read`. Pass absolute paths on the server. Use the paths from `coddy.workspace.pickFolder()` or `listRecent()`.
+
+```js
+const code = coddy.tabs.register({
+  id: "code",
+  title: "Code",
+  workspace: "/srv/studio",
+  tools: ["read", "edit", "write", "run_command"]
+})
+const cowork = coddy.tabs.register({
+  id: "cowork",
+  title: "Cowork",
+  workspace: "/srv/research",
+  tools: ["read", "glob", "grep", "websearch"]
+})
+
+await cowork.activate()
+const chats = await cowork.listSessions({ limit: 20 })
+if (chats.length) await cowork.openSession(chats[0].id)
+```
+
+With API 4, `ui.alter` and the `ui.navigation.v1` feature, an extension can hide either part of the native navigation. Both flags default to `false`.
+
+```js
+const navigation = coddy.ui.configureNavigation({
+  hideRail: true,
+  hideDefaultTab: true
+})
+function restoreNavigation() {
+  navigation.remove()
+}
+```
+
+`hideRail` hides the desktop side rail. The top bar on narrow screens and the swarm relay's navigation stay available. `hideDefaultTab` hides the product tab while the extension has at least one registered tab. The first matching tab in registration order becomes the default on a fresh start. Existing sessions and drafts retain their bindings. Each call replaces that extension's preferences. Removing the handle or unloading the extension releases only its own preferences. Other extensions can still request the same changes.
+
+The [Code and Cowork example](https://github.com/coddy-project/coddy-extentions/blob/0b302e6fee1d79da31512de62b0ef78342d09281/api-v4/workspace-tabs/main.js) starts with the current folder and another recent folder if available. Pick a folder for either tab in the Extensions menu. The example saves those choices in `extension_values.workspace-tabs`. A distribution can set `code` and `cowork` there in advance.
+
+![Cowork with the Research folder selected](../assets/extensions/workspace-tabs-cowork-dark-1280.png)
+![Code with the Studio folder on a phone](../assets/extensions/workspace-tabs-code-dark-390.png)
+
+- `activate()` returns to the last chat viewed in that tab. On first activation it opens the first row in History or an empty composer. `newSession()` opens a fresh composer. `createSession()` returns a server session ID without navigating. Pass it to `coddy.sessions.send` with `sessions.prompt`. Empty chats enter History on their first message.
+- `listSessions({ offset, limit, archive })` filters by folder and the key `extension-id/tab-id` before paging. `openSession(id)` checks both. Two tabs can share a folder while keeping their own chats and drafts. The product tab gives access to all history.
+- `coddy.tabs.list()` and `current()` return registered tabs and the current tab, respectively. `activate(key)` selects one, `activate(null)` returns to the product tab and `onDidChange(fn)` subscribes to switches. Use `remove()` on the subscription or registration to release it. Unloading the extension removes its tabs and leaves saved chats intact.
+- A session keeps the tab key and tool list it started with across restarts. Supply up to 256 exact names of built-in, extension or MCP tools. Omit `tools` to follow the host or pass `[]` to offer none. The server filters the model's tools and checks calls before execution. Mode, toolset, approvals and other restrictions still apply. Changes affect new chats. Tabs share the Coddy server, user credentials and OS permissions. A folder selects a working directory and does not sandbox commands or isolate secrets.
+
+### API namespaces
+
+An API 4 UI extension can publish a named group of methods in the current window. Add `api.namespaces.v1` to `required_features`. The registry leaves `window` and `coddy` intact. A package that only aliases SDK methods needs no backend.
+
+```js
+export function activate(coddy) {
+  const { api: foxxycode, remove } = coddy.namespaces.register("foxxycode", {
+    "workspace.current": { alias: "coddy.workspace.current" },
+    "projects.recent": { alias: "workspace.listRecent" },
+    "crypto.sha256": { wasm: "sha256" },
+  })
+  return remove
+}
+```
+
+An alias runs on the caller's SDK. It preserves arguments, return values and the caller's permissions. The `coddy.` prefix is optional. Use 1-128 methods per registration and up to eight segments per method. Start each name with a lowercase ASCII letter and use up to 64 letters, digits or underscores. Coddy rejects duplicate namespaces, conflicting paths such as `a` and `a.b`, prototype names, `then` and the namespace `coddy`.
+
+For WASM, also require `api.methods.v1`, declare a backend, add `api.publish` to `permissions` and set `"contributes": {"api_methods": [{"name": "sha256"}]}`. Declare up to 64 methods. The guest receives operation `api.call` with `payload` equal to `{"method":"sha256","args":["abc"]}` and returns one JSON value. A method can call the host only through its own `uses` list, a subset of the provider's permissions. An empty or omitted list grants no host calls. Validate all arguments in the guest. Anyone with access to the Coddy API can call a published method while the package is enabled, even after the UI removes a namespace.
+
+Another extension can wait for the provider during parallel activation. Pin the owner ID and optionally the package `sha256`. The default timeout is 3000 ms. Pass `timeoutMs` to set 1-60000 ms.
+
+```js
+const foxxycode = await coddy.namespaces.waitFor("foxxycode", {
+  owner: "foxxycode-api",
+})
+const workspace = await foxxycode.workspace.current()
+const digest = await foxxycode.crypto.sha256("abc")
+```
+
+`get(name, options)` returns immediately with the API or `undefined`. A pin mismatch fails both lookups. `list()` returns names, owners, digests and method paths. TypeScript infers the registered alias signatures. Consumers can supply their shared interface to `waitFor<T>` or `get<T>`. Calling `remove()` or unloading the provider invalidates existing references. Unloading either side aborts pending WASM requests.
+
+Build the [FoxxyCode example](https://github.com/coddy-project/coddy-extentions/blob/0b302e6fee1d79da31512de62b0ef78342d09281/api-v4/foxxycode-api/main.js) with its [Go backend](https://github.com/coddy-project/coddy-extentions/blob/0b302e6fee1d79da31512de62b0ef78342d09281/api-v4/foxxycode-api/main_wasip1.go), then install and enable the ZIP in Settings. It exposes six workspace methods and hashes UTF-8 text.
+
+```sh
+cd api-v4/foxxycode-api
+GOOS=wasip1 GOARCH=wasm CGO_ENABLED=0 go build -buildmode=c-shared -ldflags="-s -w" -o backend.wasm .
+zip foxxycode-api.zip manifest.json main.js backend.wasm
+```
+
+### Permission interception
+
+Both events require API 4, a WASM backend, `hooks.run` and `permissions.decide`. Register the handlers in `contributes.hooks` for the tools you need. Trusted hook files accept the same events.
+
+```json
+[
+  {"event":"PrePermissionDecision","matcher":"run_command|write","handler":"policy.before","fail_closed":true},
+  {"event":"PostPermissionDecision","matcher":"run_command","handler":"policy.after","fail_closed":true}
+]
+```
+
+The first event receives the arguments after `PreToolUse`, `permission_mode`, `requires_prompt` and `model_check`. A planned check also names `decision_model`. Return `{}` for the ordinary flow. An explicit decision settles this call before contacting the model. The second event runs only after a check was attempted. It also receives `verdict` (`safe`, `unsafe` or `unknown`) and `reason`.
+
+Return `{"decision":"ask"}` to require a person even in bypass mode. Returning `{"decision":"bypass"}` approves this operation without a dialog, even after an unsafe verdict or a failed check. Grant this authority only to trusted extensions. Within each phase `deny` takes priority over `ask`, then `bypass`. The existing `hookSpecificOutput.permissionDecision` works too. Neither event changes arguments or the session mode. Explicit `PreToolUse` decisions, previously approved calls on resume, mandatory file transfers and `AskAlways` turns skip these handlers.
+
+[Product profiles](product-profiles.md) bundle extensions and branding. Read the public profile from the optional `product` field of `await coddy.host.info()`.
+
+### Declarative UI slots
+
+For a searchable side panel, pass `search: { placeholder, empty }` to `registerSlot`. Coddy filters the loaded group titles and button labels locally. A group can expose a plus button with `create: { label, run }`. The label names the action for screen readers. Buttons and groups accept an optional `icon` from the [slot icon list](../../external/ui/src/ui/extensions/slots.ts).
+
+Add `ui.slots.v1` to `required_features` and request `ui.page`. The [Workbench example](https://github.com/coddy-project/coddy-extentions/blob/0b302e6fee1d79da31512de62b0ef78342d09281/api-v4/workbench/main.js) groups recent sessions by project, opens a changed file in a read-only tab and keeps the chat and permission prompts in Coddy. Zip `main.js` and `manifest.json` at the archive root to try it.
+
+```js
+const tools = coddy.ui.registerSlot({
+  id: "tools",
+  slot: "workspace.right",
+  title: "Tools",
+  view: ctx => [
+    { type: "text", text: ctx.title },
+    { type: "button", label: "Files", action: "files" },
+    { type: "button", label: "Tasks", detail: String(ctx.runningTasks), action: "tasks" }
+  ]
+})
+```
+
+`coddy.ui.slots` lists the available positions. Pick a name instead of looking up a DOM element. Coddy renders the controls and handles themes, resizing and narrow screens.
+
+- `workspace.left` and `workspace.right` group contributions into tabs. `width` suggests a desktop width from 180 to 900 pixels. Use `workspace.header` and `workspace.footer` for rows around the central column.
+- `chat.header`, `chat.after` and `composer.before` place controls above the transcript, below it and above the input.
+- `home.welcome` replaces the empty chat heading and requires `ui.alter`. Returning `[]` hides a contribution. If all welcome views fail or return nothing, the original heading stays.
+
+`view` runs synchronously with a read-only snapshot of the session, workspace, branch, generation state, running task count and changes. Request `workspace.read` for `changes` and `file` previews. Use a workspace-relative path in an active session. Return `text`, `button`, `group`, `progress`, `code` or `file` items. A button can call a function, open a session with `{session: id}`, select one of your tabs with `{tab: id}` or invoke `newChat`, `history`, `settings`, `files`, `terminal`, `tasks` or `edits`. Use `tools.update({view})` after an asynchronous read and `tools.remove()` to unregister. Coddy removes slots on unload.
+
+![Projects, chat and file preview](../assets/extensions/workbench-preview-dark-1280.png)
+![Collapsed panels on a phone](../assets/extensions/workbench-preview-dark-390.png)
+
+### Messenger notices
+
+An API 4 messenger can set `features.notice` to `true` in its `contributes.channels` entry and implement `channel.notice` alongside `channel.send`. Keep `channels.serve` and `channels.deliver`. Both sources are off by default. Configure each channel separately in `config.yaml`.
+
+```yaml
+extensions:
+  channels:
+    "example/prod":
+      background_notices: true
+      scheduler_notices:
+        - job: daily
+          user_id: "42"
+```
+
+A route without `workspace` matches a user job. For a project job supply its absolute `workspace`. Set `chat_id` for a group and `target_id` for a specific destination. Coddy checks access and workspace restrictions again before retrying. Background notifications go to the bound owner of the session and contain the task label and status. Scheduler reports use the final answer or the run status.
+
+`channel.notice` carries the usual message fields plus `kind` (`scheduler.report` or `background.completed`), `title`, `idempotency_key` and optional `attachments` with `key`, `name` and `mime`. With `features.files`, Coddy sends the bytes separately through `channel.file`. Ordinary rate limits, retries and the persistent outbox apply. Coddy remembers the last 4096 accepted or queued notices per channel. Each destination (`target_id`) in a conversation gets a separate notice ID. All pieces of the same report share that ID. Deduplicate each piece by `key` in the adapter too, since Coddy may restart between remote acceptance and recording the receipt.
+
 ## Gaps for alternative interfaces
 
 An alternative interface built as an extension - the `ok-coddy` panel after the coddy-duck-prototype - draws its own surfaces, reads the theme layer, observes the live stream, and reaches the network, the configuration and the hook slots. What the API still owes such an interface is listed below by area. Every item marks where the work lands: **frontend** is the SPA layer of the SDK (wrappers, placements and registries over routes the server already serves), and **host** is Go and server work. Most of the conversation surface is frontend: the endpoints exist and the SPA already calls them.
@@ -1028,7 +1327,7 @@ Reading, stopping and clearing tasks and answering permission prompts ship as `c
 Surface openings and closings, window focus, unloading and the configuration swap ship as the `surfaceChanged`, `overlaysChanged`, `focusChanged`, `beforeUnload` and `configReloaded` events. Backend session, turn, tool, permission and question events ship on the extension event stream, and assistant text has a synchronous transform path.
 
 - **The host event set** (`session.created`, `turn.started`, `tool.finished`, `question.asked`, ...) ships through backend subscriptions - host;
-- **Synchronous hooks with a decision**, the `handled` shape of the PreToolUse handlers - host;
+- **Synchronous hooks with a decision**, including `handled` on `ToolExecute`, ship in API 4;
 - **Surface events** - opened, closed, focus and beforeunload ship; `beforeUnload` is observational and cannot cancel the unload - frontend.
 
 ### Settings and configuration

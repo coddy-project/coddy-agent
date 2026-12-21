@@ -493,6 +493,11 @@
                 "title": "Administrators",
                 "type": "array"
               },
+              "background_notices": {
+                "description": "Deliver task completion notices to the owning messenger conversation.",
+                "title": "Background notices",
+                "type": "boolean"
+              },
               "chats": {
                 "additionalProperties": {
                   "additionalProperties": false,
@@ -600,11 +605,62 @@
                 },
                 "title": "Resume all sessions",
                 "type": "array"
+              },
+              "scheduler_notices": {
+                "description": "Deliver reports for specific scheduler jobs to these messenger recipients.",
+                "items": {
+                  "additionalProperties": false,
+                  "description": "Recipient for a scheduler job report.",
+                  "properties": {
+                    "chat_id": {
+                      "description": "Optional conversation id.",
+                      "title": "Chat ID",
+                      "type": "string"
+                    },
+                    "job": {
+                      "minLength": 1,
+                      "title": "Job",
+                      "type": "string"
+                    },
+                    "target_id": {
+                      "description": "Optional delivery target id.",
+                      "title": "Target ID",
+                      "type": "string"
+                    },
+                    "user_id": {
+                      "minLength": 1,
+                      "title": "User ID",
+                      "type": "string"
+                    },
+                    "workspace": {
+                      "description": "Absolute project workspace; omit for a user job.",
+                      "title": "Workspace",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "job",
+                    "user_id"
+                  ],
+                  "title": "Notice route",
+                  "type": "object",
+                  "x-coddy-property-order": [
+                    "job",
+                    "workspace",
+                    "user_id",
+                    "chat_id",
+                    "target_id"
+                  ]
+                },
+                "title": "Scheduler notices",
+                "type": "array"
               }
             },
             "title": "Channel policy",
             "type": "object",
             "x-coddy-property-order": [
+              "background_notices",
+              "scheduler_notices",
               "admins",
               "resume_all",
               "default_access",

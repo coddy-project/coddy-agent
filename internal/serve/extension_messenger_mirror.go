@@ -44,9 +44,17 @@ func (c *extensionMessengerConversation) leave(sessionID string) {
 }
 
 func (c *extensionMessengerConversation) binding(sessionID string) (messengerBinding, bool) {
+	return c.lookupBinding(sessionID, true)
+}
+
+func (c *extensionMessengerConversation) noticeBinding(sessionID string) (messengerBinding, bool) {
+	return c.lookupBinding(sessionID, false)
+}
+
+func (c *extensionMessengerConversation) lookupBinding(sessionID string, idleOnly bool) (messengerBinding, bool) {
 	c.bindingMu.RLock()
 	binding, ok := c.bindings[sessionID]
-	ok = ok && c.active[sessionID] == 0
+	ok = ok && (!idleOnly || c.active[sessionID] == 0)
 	c.bindingMu.RUnlock()
 	if !ok || c.checkPeerAccess(binding.peer) != nil {
 		return messengerBinding{}, false

@@ -76,6 +76,9 @@ func parseWorkspaceGroup(w http.ResponseWriter, r *http.Request, cwd string) (wo
 
 func addSessionWorkspaceGroup(payload map[string]interface{}, st *session.State) {
 	if st != nil {
+		if tab := st.WorkspaceTab(); tab != nil {
+			payload["workspaceTab"] = tab.Key
+		}
 		if group := st.WorkspaceGroup(); len(group.Folders) != 0 {
 			payload["group"] = group
 		}

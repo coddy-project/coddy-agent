@@ -301,7 +301,7 @@ func openAPISpec() map[string]interface{} {
 						"A **pinned** session leads the listing whatever **sort** says - a pin that worked in one order only would not be one - and the pins are ordered among themselves by **pinnedRank**, the order the operator dragged them into, newest pin first until one is dragged. " +
 						"A row inside a git checkout also carries **repoRoot**, the main checkout path shared by its worktrees, so clients can group conversations by project. " +
 						"**sort** and **order** replace the default ordering; they are applied to the whole filtered listing before paging, so page two of a sorted listing continues page one.",
-					"parameters": append(coddyPagingParams(), map[string]interface{}{
+					"parameters": append(coddyPagingParams(), map[string]any{"name": "workspace_tab", "in": "query", "schema": map[string]string{"type": "string"}, "description": "Filter by extension ID/tab ID before pagination."}, map[string]interface{}{
 						"name":   "cwd",
 						"in":     "query",
 						"schema": map[string]string{"type": "string"},
@@ -373,6 +373,7 @@ func openAPISpec() map[string]interface{} {
 											"sessions": map[string]interface{}{"type": "array", "items": map[string]interface{}{
 												"type": "object",
 												"properties": map[string]interface{}{
+													"workspaceTab":       map[string]string{"type": "string", "description": "Extension ID/tab ID."},
 													"workspaceGroupName": map[string]interface{}{"type": "string", "description": "Name of the session's workspace group snapshot, present only for a group with extra folders."},
 													"workspaceGroupId":   map[string]interface{}{"type": "string", "description": "Stable identity of the session's workspace group snapshot."},
 													"tokenUsage": map[string]interface{}{
@@ -1385,6 +1386,11 @@ func openAPISpec() map[string]interface{} {
 												"items":       map[string]string{"type": "string"},
 												"description": "The toolsets[] presets by name, in the order of the configuration; empty without one.",
 											},
+											"product": map[string]interface{}{"type": "object", "description": "Optional public product identity and defaults. Logo and icon are image data URLs.", "properties": map[string]interface{}{
+												"id": map[string]string{"type": "string"}, "name": map[string]string{"type": "string"},
+												"branding": map[string]interface{}{"type": "object", "additionalProperties": map[string]string{"type": "string"}},
+												"defaults": map[string]interface{}{"type": "object", "additionalProperties": map[string]string{"type": "string"}},
+											}},
 											"extension_features": map[string]interface{}{"type": "array", "items": map[string]string{"type": "string"}, "description": "Optional extension capabilities this server supports, including assets.bytes and backend.wazero."},
 											"ui": map[string]interface{}{
 												"type":        "object",
@@ -3106,11 +3112,12 @@ func openAPISpec() map[string]interface{} {
 								"schema": map[string]interface{}{
 									"type": "object",
 									"properties": map[string]interface{}{
-										"path":     map[string]string{"type": "string"},
-										"branch":   map[string]string{"type": "string"},
-										"worktree": map[string]string{"type": "boolean"},
-										"group":    map[string]string{"$ref": "#/components/schemas/CoddyWorkspaceGroup"},
-										"create":   map[string]interface{}{"type": "boolean", "description": "Create a new local branch at the current HEAD and switch immediately. Requires branch; cannot be combined with path or worktree:true. Existing branches are refused with 409. The conversation lock applies."},
+										"workspaceTab": map[string]any{"type": "object", "description": "Only with an absolute path on a new session. Omit tools for the ordinary set, use [] for none.", "required": []string{"owner", "sha256", "id"}, "properties": map[string]any{"owner": map[string]string{"type": "string"}, "sha256": map[string]string{"type": "string"}, "id": map[string]string{"type": "string"}, "tools": map[string]any{"type": "array", "maxItems": 256, "uniqueItems": true, "items": map[string]string{"type": "string"}}}},
+										"path":         map[string]string{"type": "string"},
+										"branch":       map[string]string{"type": "string"},
+										"worktree":     map[string]string{"type": "boolean"},
+										"group":        map[string]string{"$ref": "#/components/schemas/CoddyWorkspaceGroup"},
+										"create":       map[string]interface{}{"type": "boolean", "description": "Create a new local branch at the current HEAD and switch immediately. Requires branch; cannot be combined with path or worktree:true. Existing branches are refused with 409. The conversation lock applies."},
 									},
 								},
 							},
@@ -5750,12 +5757,13 @@ func openAPISpec() map[string]interface{} {
 				"CoddyWorkspaceContext": map[string]interface{}{
 					"type": "object",
 					"properties": map[string]interface{}{
-						"object":      map[string]string{"type": "string", "example": "coddy.workspace_context"},
-						"group":       map[string]string{"$ref": "#/components/schemas/CoddyWorkspaceGroup"},
-						"path":        map[string]string{"type": "string"},
-						"name":        map[string]string{"type": "string"},
-						"is_git_repo": map[string]string{"type": "boolean"},
-						"is_worktree": map[string]string{"type": "boolean"},
+						"workspaceTab": map[string]string{"type": "string", "description": "Extension ID/tab ID."},
+						"object":       map[string]string{"type": "string", "example": "coddy.workspace_context"},
+						"group":        map[string]string{"$ref": "#/components/schemas/CoddyWorkspaceGroup"},
+						"path":         map[string]string{"type": "string"},
+						"name":         map[string]string{"type": "string"},
+						"is_git_repo":  map[string]string{"type": "boolean"},
+						"is_worktree":  map[string]string{"type": "boolean"},
 						"shell": map[string]string{
 							"type":        "string",
 							"description": "Path of the interpreter run_command executes through on the server host.",

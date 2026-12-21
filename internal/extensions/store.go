@@ -41,6 +41,12 @@ var versionComparatorPattern = regexp.MustCompile(`^(>=|<=|>|<|=)?v?[0-9]+\.[0-9
 // package record beside ui. `ide.actions` is reserved for the IDE bridge that
 // answers host events with editor actions.
 var knownScopes = map[string]bool{
+	"hooks.run":             true,
+	"permissions.decide":    true,
+	"api.publish":           true,
+	"tools.execute":         true,
+	"context.submit":        true,
+	"context.manage":        true,
 	"ui.page":               true,
 	"ui.alter":              true,
 	"sessions.read":         true,
@@ -127,7 +133,28 @@ type bundle struct {
 	files map[string][]byte
 }
 
-type Store struct{ dir string }
+type Store struct {
+	home, dir string
+	product   *productStore
+}
+
+type productStore struct {
+	dir   string
+	pins  map[string]string
+	order []string
+	deps  map[string]map[string]string
+}
+
+var products sync.Map
+
+// BindProduct selects a verified generation for one process and home. Keep
+// channels, caches and session state in the stable home across upgrades.
+func BindProduct(home, generation string, pins map[string]string, order []string, deps map[string]map[string]string) func() {
+	key := filepath.Clean(home)
+	p := &productStore{filepath.Join(generation, "extensions"), pins, order, deps}
+	products.Store(key, p)
+	return func() { products.CompareAndDelete(key, p) }
+}
 
 type parsed struct {
 	digest string
@@ -141,7 +168,14 @@ type parsed struct {
 // unchanged record identity also avoids decoding the archive on host calls.
 var parsedBundles sync.Map // dir + "\x00" + id -> *parsed
 
-func NewStore(home string) *Store { return &Store{dir: filepath.Join(home, "extensions")} }
+func NewStore(home string) *Store {
+	s := &Store{home: home, dir: filepath.Join(home, "extensions")}
+	if v, ok := products.Load(filepath.Clean(home)); ok {
+		s.product = v.(*productStore)
+		s.dir = s.product.dir
+	}
+	return s
+}
 
 func digest(data []byte) string { sum := sha256.Sum256(data); return hex.EncodeToString(sum[:]) }
 func validID(id string) bool    { return len(id) <= 32 && idPattern.MatchString(id) }
@@ -194,12 +228,20 @@ func parse(data []byte) (*bundle, error) {
 		}
 		b.files[name] = body
 	}
+	// A future API may change the types of fields this host already knows.
+	// Identify it before trying to decode those fields with today's schema.
+	var header struct {
+		API int `json:"api"`
+	}
+	if err := json.Unmarshal(b.files["manifest.json"], &header); err != nil {
+		return bad("manifest.json is missing or invalid")
+	}
+	if header.API > LatestAPI {
+		return bad(fmt.Sprintf("extension api %d is not supported; this Coddy supports api 1 to %d", header.API, LatestAPI))
+	}
 	var m Manifest
 	if err := json.Unmarshal(b.files["manifest.json"], &m); err != nil {
 		return bad("manifest.json is missing or invalid")
-	}
-	if m.API > LatestAPI {
-		return bad(fmt.Sprintf("extension api %d is not supported; this Coddy supports api 1 to %d", m.API, LatestAPI))
 	}
 	if !supportedAPI(m.API) || !validID(m.ID) || strings.TrimSpace(m.Name) == "" || len(m.Name) > 120 || strings.TrimSpace(m.Version) == "" || len(m.Version) > 64 || len(m.Description) > 2000 {
 		return bad(fmt.Sprintf("expected api 1 to %d, an id (up to 32 lowercase letters, digits and hyphens), name and version", LatestAPI))
@@ -273,6 +315,9 @@ func parse(data []byte) (*bundle, error) {
 		}
 	}
 	b.entry.Manifest = m
+	if err := validateV4(m); err != nil {
+		return nil, err
+	}
 	if m.API >= 2 {
 		if err := validateV2(b); err != nil {
 			return nil, err
@@ -347,7 +392,7 @@ func (s *Store) read(root *os.Root, id string) (*bundle, error) {
 			return nil, err
 		}
 	}
-	if b.entry.ID != id || b.SHA256 != r.SHA256 {
+	if b.entry.ID != id || b.SHA256 != r.SHA256 || (s.product != nil && s.product.pins[id] != "" && s.product.pins[id] != r.SHA256) {
 		return nil, ErrUnavailable
 	}
 	out := *b
@@ -413,6 +458,18 @@ func (s *Store) List() ([]Entry, error) {
 		return nil, err
 	}
 	sort.Strings(names)
+	if s.product != nil {
+		ordered := make([]string, 0, len(names))
+		for _, id := range s.product.order {
+			ordered = append(ordered, id+".json")
+		}
+		for _, name := range names {
+			if s.product.pins[strings.TrimSuffix(name, ".json")] == "" {
+				ordered = append(ordered, name)
+			}
+		}
+		names = ordered
+	}
 	for _, name := range names {
 		if !strings.HasSuffix(name, ".json") {
 			continue
@@ -457,6 +514,22 @@ func (s *Store) SetEnabled(id, sha string, enabled bool) (Entry, error) {
 		if b.SHA256 != sha {
 			return ErrUnavailable
 		}
+		if s.product != nil && s.product.pins[id] != "" {
+			for owner, deps := range s.product.deps {
+				if enabled && owner == id {
+					for dep := range deps {
+						if _, err := s.readEnabled(root, dep, s.product.pins[dep]); err != nil {
+							return fmt.Errorf("%w: %s requires %s", ErrConflict, id, dep)
+						}
+					}
+				}
+				if _, uses := deps[id]; !enabled && uses {
+					if _, err := s.readEnabled(root, owner, s.product.pins[owner]); err == nil {
+						return fmt.Errorf("%w: disable %s before %s", ErrConflict, owner, id)
+					}
+				}
+			}
+		}
 		b.Enabled = enabled
 		b.entry.Enabled = enabled
 		out = b.entry
@@ -472,6 +545,9 @@ func (s *Store) SetEnabled(id, sha string, enabled bool) (Entry, error) {
 }
 
 func (s *Store) Remove(id string) error {
+	if s.product != nil && s.product.pins[id] != "" {
+		return fmt.Errorf("%w: disable a bundled extension or update the product", ErrConflict)
+	}
 	if !validID(id) {
 		return ErrInvalid
 	}
@@ -494,7 +570,7 @@ func (s *Store) revokeRunning(id string) {
 		value.(*atomic.Bool).Store(true)
 	}
 	s.stopServices(id)
-	if broker, ok := channelHostBrokers.Load(filepath.Dir(s.dir)); ok {
+	if broker, ok := channelHostBrokers.Load(s.home); ok {
 		broker.(*ChannelHostBroker).revoke(id)
 	}
 }

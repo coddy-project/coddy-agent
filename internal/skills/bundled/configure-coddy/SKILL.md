@@ -1,7 +1,7 @@
 ---
 name: configure-coddy
 metadata:
-  version: 1.2.15
+  version: 1.2.16
 description: "Change Coddy's own configuration when the user asks for it: edit settings, providers, models, logging, permissions, or find, install, update, and remove MCP servers and skills. Stages UCI-style commands for config.yaml and commits only after the user confirms saving; MCP servers are entries of the mcp.json files. Load when the user explicitly asks to change a Coddy setting, or when the request implies it (install an MCP server, add a skill, switch a model, roll back the config). Do not load for ordinary coding or unrelated tasks."
 ---
 
@@ -111,6 +111,8 @@ logged as needing a restart where it cannot (the HTTP and relay listeners).
 Fields behind a build tag are parsed and ignored by binaries built without it; process-level listener changes (HTTP port, gateway tokens) may still need the relevant command restarted. The hot reload is guaranteed for the current session's agent configuration, skills, rules, built-in tools, and the MCP trust policy.
 
 Maintenance contract: this catalog and the command examples must be updated in the same change as any `internal/config` schema edit, together with `internal/config/config.schema.json` (embedded into the binary; `coddy -t` checks a file against it) and https://coddy.dev/docs/reference/config (see the workflow rules).
+
+For API 4 messengers with `features.notice`, both notice sources default to off. Under `extensions.channels.<extension/channel>`, set `background_notices` to send task completions to the session owner. Each `scheduler_notices` route needs `job` and `user_id`. Include the absolute `workspace` for a project job, `chat_id` for a group and `target_id` for a specific destination. Confirm the recipient before staging a route: reports can include files. See https://coddy.dev/docs/features/extensions#messenger-notices.
 
 UI extensions store their scalar variables under `extension_values.<extension-id>.<field-id>` in config.yaml. For example, stage `set extension_values.workflow-tools.accent=blue` and use the ordinary config commit flow. Fields registered by enabled JavaScript extensions appear inside existing Settings sections and use the same save transaction. Values are ordinary readable configuration, with at most 128 fields per extension and 256 KiB in total. See https://coddy.dev/docs/features/extensions.
 

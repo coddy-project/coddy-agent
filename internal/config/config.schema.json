@@ -27,11 +27,26 @@
         },
         "channels": {
           "type": "object",
-          "description": "Host access policies keyed by extension/channel id. Set admins, default_access and require_workspace here. Each group can override access, users, workspace and presentation. The resume_all list names administrators who can resume any server session in direct messages or, under chats, in that group.",
+          "description": "Host access policies keyed by extension/channel id. Set admins, default_access and require_workspace here. Each group can override access, users, workspace and presentation. The resume_all list names administrators who can resume any server session in direct messages or, under chats, in that group. Set background_notices for task completion notices and scheduler_notices for scheduler job reports.",
           "additionalProperties": {
             "type": "object",
             "additionalProperties": false,
             "properties": {
+              "background_notices": { "type": "boolean", "description": "Deliver task completion notices to the owning messenger conversation." },
+              "scheduler_notices": {
+                "type": "array",
+                "description": "Deliver reports for specific scheduler jobs to these messenger recipients.",
+                "items": {
+                  "type": "object", "additionalProperties": false, "required": ["job", "user_id"],
+                  "properties": {
+                    "job": { "type": "string", "minLength": 1 },
+                    "workspace": { "type": "string" },
+                    "user_id": { "type": "string", "minLength": 1 },
+                    "chat_id": { "type": "string" },
+                    "target_id": { "type": "string" }
+                  }
+                }
+              },
               "admins": { "type": "array", "items": { "type": "string" }, "description": "Platform user ids allowed to administer the channel and answer permission cards." },
               "resume_all": { "type": "array", "uniqueItems": true, "items": { "type": "string" }, "description": "Administrator ids allowed to list and resume all server sessions in direct messages. Empty limits each conversation to its own sessions." },
               "default_access": { "type": "string", "enum": ["allow", "deny", "admins"], "description": "allow lets everyone chat, deny requires an explicit chat entry, admins allows only listed administrators. Empty keeps allow for compatibility." },

@@ -184,6 +184,8 @@ func runCommand(args []string) error {
 		return runWorkspace(args[1:])
 	case "skills":
 		return runSkills(args[1:])
+	case "product":
+		return runProduct(args[1:])
 	case "plugin":
 		return runPlugin(args[1:])
 	case "mcp":
@@ -261,6 +263,8 @@ func printUsage(w io.Writer) {
   %[1]s sessions delete <id> [--yes] [--sessions-dir DIR] [--format text|json]
   %[1]s sessions export <id> [--format md|html|json|jsonl] [--out PATH] [--no-tools] [--no-thinking]
   %[1]s workspace set --file FILE [--cwd DIR] [--home DIR] | show | forget
+  %[1]s product install /absolute/path/product.json | run ID serve|desktop [options]
+  %[1]s product rollback ID | export ID | import ID FILE
   %[1]s skills list
   %[1]s skills enable <name>
   %[1]s skills disable <name>

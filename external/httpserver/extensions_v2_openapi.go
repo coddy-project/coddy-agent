@@ -17,6 +17,14 @@ func mergeExtensionV2OpenAPI(paths map[string]interface{}, str map[string]any, r
 		"description": "Server-Sent Events with event extension_backend_event and a JSON {type, session_id, data} payload. The stream sends comment keepalives.",
 		"responses":   map[string]any{"200": map[string]any{"description": "Extension event stream", "content": map[string]any{"text/event-stream": map[string]any{"schema": str}}}},
 	}}
+	paths["/coddy/extensions/{id}/methods/call"] = map[string]any{"post": map[string]any{
+		"operationId": "callExtensionMethod", "summary": "Call a published API 4 WASM method", "parameters": params,
+		"description": "Requires the exact enabled digest and a method listed in contributes.api_methods. The backend receives api.call with method and positional args. Maximum request size 1 MiB.",
+		"requestBody": map[string]any{"required": true, "content": map[string]any{"application/json": map[string]any{"schema": map[string]any{
+			"type": "object", "required": []string{"sha256", "method", "args"}, "properties": map[string]any{"sha256": str, "method": str, "args": map[string]any{"type": "array", "items": map[string]any{}}},
+		}}}},
+		"responses": map[string]any{"200": response("Guest JSON result", object(map[string]any{"result": map[string]any{}})), "400": errResponse, "403": errResponse, "409": errResponse, "413": errResponse, "415": errResponse, "502": errResponse},
+	}}
 	operations := map[string]any{}
 	for _, method := range []string{"get", "post", "put", "patch", "delete"} {
 		operations[method] = map[string]any{

@@ -7,6 +7,7 @@ import (
 	"sync"
 
 	"github.com/EvilFreelancer/coddy-agent/external/desktop/shell"
+	"github.com/EvilFreelancer/coddy-agent/internal/product"
 )
 
 // desktopShellPrefix is where the tab shell of the desktop window answers.
@@ -40,6 +41,16 @@ func desktopShellHandler(s *Server) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		once.Do(func() {
 			ctl, _ := s.desktopWindow.(shell.WindowControl)
+			if cfg := s.activeCfg(); cfg != nil {
+				if p, ok := product.ForHome(cfg.Paths.Home); ok {
+					title := p.Branding.Title
+					if title == "" {
+						title = p.Name
+					}
+					inner = shell.BrandedHandler(ctl, title, p.Branding.Icon)
+					return
+				}
+			}
 			inner = shell.Handler(ctl)
 		})
 		inner.ServeHTTP(w, r)

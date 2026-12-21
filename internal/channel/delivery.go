@@ -24,6 +24,7 @@ import (
 const (
 	OpMeasure = "channel.measure"
 	OpSend    = "channel.send"
+	OpNotice  = "channel.notice"
 	OpFile    = "channel.file"
 	OpEdit    = "channel.edit"
 	OpTyping  = "channel.typing"
@@ -120,6 +121,7 @@ func realClock() clock {
 // SendRequest is what goes out to the backend with channel.send and
 // channel.edit.
 type SendRequest struct {
+	*NoticeHeader
 	Conversation string `json:"conversation"`
 	Peer         Peer   `json:"peer,omitempty"`
 	Key          string `json:"key"`
@@ -333,6 +335,10 @@ func normalizeFormat(format string) string {
 // send that failed partway neither sends an earlier piece twice nor moves the
 // later pieces to different keys.
 func (s *Sender) Send(ctx context.Context, conversation, key, text, format, replyTo string, peers ...Peer) (int, []OutboxEntry, error) {
+	return s.send(ctx, conversation, key, text, format, replyTo, nil, peers...)
+}
+
+func (s *Sender) send(ctx context.Context, conversation, key, text, format, replyTo string, notice *NoticeHeader, peers ...Peer) (int, []OutboxEntry, error) {
 	format = normalizeFormat(format)
 	var peer *Peer
 	if len(peers) > 0 {
@@ -341,7 +347,7 @@ func (s *Sender) Send(ctx context.Context, conversation, key, text, format, repl
 	pieces, err := s.Split(ctx, text, format)
 	if err != nil {
 		return 0, []OutboxEntry{{
-			Conversation: conversation, Peer: peer, Key: key, Text: text, Format: format, ReplyTo: replyTo, First: true, Last: true, NeedsSplit: true,
+			Notice: notice, Conversation: conversation, Peer: peer, Key: key, Text: text, Format: format, ReplyTo: replyTo, First: true, Last: true, NeedsSplit: true,
 		}}, err
 	}
 	for index, piece := range pieces {
@@ -349,7 +355,7 @@ func (s *Sender) Send(ctx context.Context, conversation, key, text, format, repl
 		if index > 0 {
 			messageKey = fmt.Sprintf("%s:%d", key, index+1)
 		}
-		err := s.SendPiece(ctx, conversation, messageKey, piece, format, replyTo, index == 0, index == len(pieces)-1, peers...)
+		err := s.sendPiece(ctx, conversation, messageKey, piece, format, replyTo, index == 0, index == len(pieces)-1, notice, peers...)
 		if err != nil {
 			pending := make([]OutboxEntry, 0, len(pieces)-index)
 			for rest, pendingText := range pieces[index:] {
@@ -358,7 +364,7 @@ func (s *Sender) Send(ctx context.Context, conversation, key, text, format, repl
 					pendingKey = fmt.Sprintf("%s:%d", key, index+rest+1)
 				}
 				pending = append(pending, OutboxEntry{
-					Conversation: conversation, Peer: peer, Key: pendingKey, Text: pendingText, Format: format, ReplyTo: replyTo,
+					Notice: notice, Conversation: conversation, Peer: peer, Key: pendingKey, Text: pendingText, Format: format, ReplyTo: replyTo,
 					First: index+rest == 0, Last: index+rest == len(pieces)-1,
 				})
 			}
@@ -436,14 +442,22 @@ func (s *Sender) SendPieceOnce(ctx context.Context, conversation, key, text, for
 // tries again: after the pause the platform names, or else after the ones the
 // channel declares.
 func (s *Sender) SendPiece(ctx context.Context, conversation, key, text, format, replyTo string, first, last bool, peers ...Peer) error {
+	return s.sendPiece(ctx, conversation, key, text, format, replyTo, first, last, nil, peers...)
+}
+
+func (s *Sender) sendPiece(ctx context.Context, conversation, key, text, format, replyTo string, first, last bool, notice *NoticeHeader, peers ...Peer) error {
 	format = normalizeFormat(format)
 	var peer Peer
 	if len(peers) > 0 {
 		peer = peers[0]
 	}
+	op := OpSend
+	if notice != nil {
+		op = OpNotice
+	}
 	pauses := s.retry.TextMS
 	for attempt := 0; ; attempt++ {
-		err := s.call(ctx, conversation, true, OpSend, SendRequest{
+		err := s.call(ctx, conversation, true, op, SendRequest{NoticeHeader: notice,
 			Conversation: conversation, Peer: peer, Key: key, Text: text, Format: format, ReplyTo: replyTo, First: first, Last: last,
 		}, nil)
 		if err == nil {

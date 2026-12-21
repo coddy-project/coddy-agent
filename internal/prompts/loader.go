@@ -44,6 +44,9 @@ const (
 
 // TemplateData holds values injected into prompt templates.
 type TemplateData struct {
+	// These switches apply only to a submitted profile on the built-in agent.
+	ReplaceAgent         bool
+	OmitToolInstructions bool
 	// RuntimeCWD omits the working-directory line in a bundled template.
 	RuntimeCWD bool
 	// CWD is the session working directory.

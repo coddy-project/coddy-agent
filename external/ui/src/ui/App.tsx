@@ -87,6 +87,15 @@ import {
   useExtensions,
   useExtensionShell,
 } from "./extensions/ExtensionsProvider";
+import { FolderIcon } from "./chat/workspaceIcons";
+import {
+  noTabs,
+  tabBinding,
+  type WorkspaceTab,
+} from "./extensions/workspaceTabs";
+import { prepareSubmission } from "./extensions/submission";
+import { attachWorkspace, boundWorkspace } from "./extensions/workspace";
+import { WorkspaceFolderModal } from "./chat/WorkspaceFolderModal";
 import { ExtensionShellHost } from "./extensions/ExtensionSurfaces";
 import { chatBridge, snapshotChatStatus } from "./extensions/chatBridge";
 import { selectMessageRenderer } from "./extensions/messageRenderers";
@@ -176,6 +185,11 @@ import {
 import { WorkspaceGroupControl } from "./chat/WorkspaceGroupControl";
 import type { WorkspaceGroup } from "./chat/workspaceGroup";
 import { setHostShell } from "./chat/hostShell";
+import { productOfInfo, type Product } from "./product";
+import { readUiLocaleCookie } from "./i18n/localeCookie";
+import { setLocale } from "./i18n/i18n";
+import { extensionThemeRegistry } from "./extensions/themeRegistry";
+import { readUiThemeCookie } from "./theme/themeCookie";
 import { NavRail } from "./nav/NavRail";
 const StatisticsView = lazy(() => import("./statistics/StatisticsView"));
 const DashboardView = lazy(() => import("./dashboard/DashboardView"));
@@ -576,9 +590,19 @@ function isStackedShell(): boolean {
   );
 }
 
+const idleTabs = () => () => {};
+const emptyTabs = () => noTabs;
 export function App() {
   const desktopFrameVisible = useDesktopFrameVisible();
   const extensions = useExtensions();
+  const tabs = extensions?.runtime?.tabs;
+  const tabState = useSyncExternalStore(
+    tabs?.subscribe ?? idleTabs,
+    tabs?.snapshot ?? emptyTabs,
+    emptyTabs,
+  );
+  const activeTab = tabState.current;
+  const [tabError, setTabError] = useState("");
   const { t, locale } = useT();
   const confirm = useConfirm();
   const [knownSkillNames, setKnownSkillNames] = useState<Set<string>>(
@@ -786,6 +810,7 @@ export function App() {
     activeDraftId,
     pendingWorkspacePath,
     editingPrevDraftRef.current,
+    activeTab?.key,
   );
   const {
     draft,
@@ -1452,7 +1477,12 @@ export function App() {
   sidebarActiveIdRef.current = sidebarActiveId;
 
   const sessionsForSidebar = useMemo(() => {
-    const rows = mergeSessionsWithDrafts(sessions, clientDraftSessions);
+    const rows = mergeSessionsWithDrafts(sessions, clientDraftSessions).filter(
+      (row) =>
+        !activeTab ||
+        (row.workspaceTab === activeTab.key &&
+          (!row.cwd || row.cwd === activeTab.workspace)),
+    );
     // The open conversation's row follows this tab's own view of its turn, not the
     // last listing: the listing is refreshed on a poll, and the activity dot must
     // not trail a turn the reader is watching start or end. Only turnActive is
@@ -1470,6 +1500,7 @@ export function App() {
   }, [
     sessions,
     clientDraftSessions,
+    activeTab,
     sessionId,
     generating,
     describePreviews,
@@ -1773,6 +1804,8 @@ export function App() {
   // the place you are. Shared with the rail's environment menu and read
   // again on every config reload (env/configuredRemotes.ts).
   const configuredRemotes = useConfiguredRemotes();
+  // An extension can register its home tab after the initial workspace probe.
+  const homeTabWorkspace = sessionId ? undefined : activeTab?.workspace;
   // A folder picked from a History heading, waiting for the conversation on
   // screen to be gone before it is applied (see newChatWorkspace.ts). The value
   // is a ref and the trigger a counter, so the one effect that owns "the
@@ -1829,6 +1862,24 @@ export function App() {
   const [viewportXL, setViewportXL] = useState(false);
   const [railLabelsWide, setRailLabelsWide] = useState(false);
   const [mode, setMode] = useState<string>(readChatModeCookie);
+  const [product, setProduct] = useState<Product>();
+  useEffect(() => {
+    if (!product) return;
+    if (product.defaults.language && !readUiLocaleCookie())
+      setLocale(product.defaults.language);
+    const theme = product.branding.default_theme;
+    if (!theme) return;
+    const select = () => {
+      if (readUiThemeCookie()) return;
+      const matches = extensionThemeRegistry
+        .list()
+        .filter((t) => t.id === theme || t.themeId === theme);
+      if (matches.length === 1)
+        void extensionThemeRegistry.apply(matches[0]!.id);
+    };
+    select();
+    return extensionThemeRegistry.subscribe(select);
+  }, [product]);
   /**
    * The viewed session's permission mode and the configuration's one, which
    * it follows until it is switched, the settings changed for the next turns, and the version of the
@@ -1947,6 +1998,12 @@ export function App() {
       .then((res) => (res.ok ? res.json() : null))
       .then((info: unknown) => {
         if (read === serverPermissionReadRef.current && isAppEnvironment()) {
+          const selected = productOfInfo(info);
+          setProduct((prev) =>
+            JSON.stringify(prev) === JSON.stringify(selected) ? prev : selected,
+          );
+          if (!sessionId && selected?.defaults.mode)
+            setMode(readChatModeCookie(selected.defaults.mode));
           setServerToolsets(toolsetsOfInfo(info));
           setServerCollectsStatistics(statisticsOfInfo(info));
         }
@@ -2336,9 +2393,11 @@ export function App() {
     // The board names the tab itself (DashboardView). Writing the chat title
     // here would leave the previous page's name in the tab.
     if (!dashboardRoute) {
-      document.title = project
-        ? `${currentTitle} · ${project}`
-        : namedTitle || "Coddy Agent";
+      const title = project ? `${currentTitle} · ${project}` : namedTitle;
+      const brand = product?.branding.window_title || product?.name;
+      document.title = brand
+        ? [title, brand].filter(Boolean).join(" · ")
+        : title || "Coddy Agent";
     }
     document.documentElement.dataset.coddyDesktopSession = sessionId;
     document.documentElement.dataset.coddyDesktopTitle = namedTitle
@@ -2350,6 +2409,7 @@ export function App() {
       : "";
   }, [
     dashboardRoute,
+    product,
     currentTitle,
     namedTitle,
     project,
@@ -2718,6 +2778,13 @@ export function App() {
     const wanted =
       newChatWorkspaceRef.current ??
       (activeDraft?.cwd ? { path: activeDraft.cwd } : null);
+    const locked = boundWorkspace() ?? homeTabWorkspace;
+    if (!sessionId && locked) {
+      newChatWorkspaceRef.current = null;
+      desktopWorkspaceHandoffAvailableRef.current = false;
+      void switchWorkspace({ path: locked });
+      return;
+    }
     if (newChatWorkspaceIsReady(wanted, sessionId)) {
       newChatWorkspaceRef.current = null;
       desktopWorkspaceHandoffAvailableRef.current = false;
@@ -2751,6 +2818,7 @@ export function App() {
     refreshWorkspaceContext,
     refreshHomeWorkspace,
     newChatWorkspaceEpoch,
+    homeTabWorkspace,
     activeDraftId,
     setPendingWorkspace,
     desktopWorkspaceHandoff,
@@ -2828,6 +2896,8 @@ export function App() {
     branch?: string;
     worktree?: boolean;
   }) {
+    if (!sessionId && boundWorkspace() && payload.path !== boundWorkspace())
+      throw new Error("Workspace locked");
     workspacePickRef.current += 1;
     // Remember the choice and preview the target context. A folder picked is
     // this browser's for the next start screen too.
@@ -2843,7 +2913,8 @@ export function App() {
         previous?.path === path ? previous : null,
       );
       homeLookupRef.current = null;
-      writeLastWorkspaceDir(payload.path);
+      if (!boundWorkspace() && !tabs?.snapshot().current)
+        writeLastWorkspaceDir(payload.path);
     }
     setPendingWorkspace(
       payload.path
@@ -2931,6 +3002,7 @@ export function App() {
     pick: typeof pendingWorkspaceRef.current,
     lookup: typeof homeLookupRef.current,
     group: WorkspaceGroup | undefined,
+    tab?: WorkspaceTab | null,
   ): Promise<string | null> {
     let pending = pick;
     if (lookup && !pick?.branch && lookup.path === (pick?.path ?? "")) {
@@ -2970,6 +3042,8 @@ export function App() {
             : remoteHttpErrorMessage(res.status, getEnv(), reason);
         }
         const ctx = (await res.json()) as WorkspaceContext;
+        if (tab && (ctx.workspaceTab !== tab.key || ctx.path !== tab.workspace))
+          return t("app.workspacePrepareFailedUnknown");
         if (viewedSessionIdRef.current.trim() === sid) {
           workspaceCtxGenRef.current += 1;
           setWorkspaceSnapshot({ sid, homePath: "", ctx });
@@ -2981,7 +3055,10 @@ export function App() {
           await fetch(`/coddy/sessions/${encodeURIComponent(sid)}/workspace`, {
             method: "POST",
             headers: base,
-            body: JSON.stringify({ path: pending.path }),
+            body: JSON.stringify({
+              path: pending.path,
+              ...(tab ? { workspaceTab: tabBinding(tab) } : {}),
+            }),
           }),
         );
         if (failed) return failed;
@@ -4004,6 +4081,7 @@ export function App() {
   }, [
     abortSessionsKeywordReads,
     sessionsOpen,
+    activeTab,
     sessionFilterQ,
     sessionsArchiveFilter,
     sessionsOrigin,
@@ -4046,6 +4124,10 @@ export function App() {
       }
       const ps = new URLSearchParams();
       ps.set("limit", "30");
+      if (activeTab) {
+        ps.set("workspace_tab", activeTab.key);
+        ps.set("cwd", activeTab.workspace);
+      }
       if (page) {
         // An archive still in flight may reach the server before this page
         // does and move every row after it up by one; starting a row earlier
@@ -4574,6 +4656,7 @@ export function App() {
     void loadSessionsList(true);
   }, [
     sessionsOpen,
+    activeTab,
     sessionFilterQ,
     sessionsArchiveFilter,
     sessionsOrigin,
@@ -5295,7 +5378,7 @@ export function App() {
     reasoningImpliedRef.current = false;
     // A new chat runs under the configured permission mode until it is changed.
     settingsVersionRef.current = { sid: "", version: 0 };
-    setMode(readChatModeCookie());
+    setMode(readChatModeCookie(product?.defaults.mode));
     // The start screen's chip names the configured mode again (or a mode
     // picked there): it is derived, so nothing of the session left is shown.
     setPendingPermissionMode("");
@@ -5322,7 +5405,9 @@ export function App() {
       }
     }
   }
-  function goHome(cwd?: string) {
+  function goHome(cwd?: string, fresh = false) {
+    const selected = tabs?.snapshot().current;
+    cwd = boundWorkspace() ?? selected?.workspace ?? cwd;
     const saved = composerDrafts.stash();
     // New chat can also be clicked on an unsent draft: no session id changes
     // in that case, but the previous pick still belongs to the old draft.
@@ -5331,9 +5416,12 @@ export function App() {
     setPendingWorkspace(null);
     setWorkspaceSnapshot(null);
     const resume =
-      cwd === undefined
+      fresh || cwd === undefined
         ? undefined
-        : saved.find((row) => (row.cwd ?? "") === cwd);
+        : saved.find(
+            (row) =>
+              (row.cwd ?? "") === cwd && row.workspaceTab === selected?.key,
+          );
     setSessionsOpen(false);
     setSchedulerOpen(false);
     setSchedulerEditor(null);
@@ -6524,8 +6612,11 @@ export function App() {
       : null;
 
     let sidEffective = "";
-    // Set once the POST has an answer: a failure before it means the server
-    // never admitted this send, and the prompt goes back to the composer.
+    const submission = new AbortController();
+    abortCtl.signal.addEventListener("abort", () => submission.abort(), {
+      once: true,
+    });
+    // A failure before a response restores the draft.
     let responded = false;
     // The server never took this send: the bubble drawn for it (once drawn)
     // leaves the transcript, and what the operator wrote returns to the
@@ -6638,13 +6729,18 @@ export function App() {
         await desktopWorkspaceWait.done;
       }
 
-      const firstPick = pendingWorkspaceRef.current;
-      const firstLookup = explicitWorkspaceRef.current
-        ? null
-        : homeLookupRef.current;
+      const firstPick = activeTab
+        ? { path: activeTab.workspace }
+        : pendingWorkspaceRef.current;
+      const firstLookup =
+        activeTab || explicitWorkspaceRef.current
+          ? null
+          : homeLookupRef.current;
 
       const firstGroup =
-        pendingGroup?.path === chatWorkspace ? pendingGroup.group : undefined;
+        !activeTab && pendingGroup?.path === chatWorkspace
+          ? pendingGroup.group
+          : undefined;
       const beginNaming = (): TitleSuggestHandle | null => {
         // A first send of attachments alone has no text to name the chat by.
         if (!isNewChatFirstSend || !sessionIdWhenKnown || !text.trim())
@@ -6661,6 +6757,7 @@ export function App() {
                   id: sid,
                   title: "",
                   ...(namingFolder ? { cwd: namingFolder } : {}),
+                  ...(activeTab ? { workspaceTab: activeTab.key } : {}),
                 },
                 ...prev,
               ],
@@ -6796,6 +6893,7 @@ export function App() {
           firstPick,
           firstLookup,
           firstGroup,
+          activeTab,
         );
         if (workspaceFailed) {
           // A retry from a chat created without its workspace would go into
@@ -6984,6 +7082,12 @@ export function App() {
       ) {
         reqBody.input = `/permissions ${pick.mode}\n${text}`;
       }
+      if (!ownsPost() || abortCtl.signal.aborted) return;
+      reqBody.extension_turn = await prepareSubmission(
+        sid.trim(),
+        text,
+        submission.signal,
+      );
       if (!ownsPost() || abortCtl.signal.aborted) return;
       const res = await fetch("/v1/responses", {
         method: "POST",
@@ -7403,6 +7507,7 @@ export function App() {
         completedNormally = true;
       }
     } finally {
+      submission.abort();
       releaseSessionId?.(sidEffective);
       if (pendingPostBySidRef.current.get(postSessionKey) === abortCtl) {
         pendingPostBySidRef.current.delete(postSessionKey);
@@ -9211,17 +9316,79 @@ export function App() {
       }),
     );
   });
-  // The shell takeover: an extension that takes the window draws it alone,
-  // while the app keeps its machinery running underneath.
+  useLayoutEffect(() => tabs?.attach({ home: goHome, open: pickSession }));
+  useLayoutEffect(() => {
+    if (!sessionId)
+      tabs?.observe(
+        "",
+        activeDraft?.workspaceTab ?? "",
+        activeDraft?.cwd ?? "",
+        !activeDraftId && !newChatWorkspaceRef.current,
+      );
+    else if (workspaceSnapshot?.sid === sessionId)
+      tabs?.observe(
+        sessionId,
+        workspaceSnapshot.ctx.workspaceTab ?? "",
+        workspaceSnapshot.ctx.path,
+      );
+  }, [
+    tabs,
+    sessionId,
+    workspaceSnapshot,
+    activeDraft,
+    activeDraftId,
+    tabState.homeTab,
+  ]);
+  const [extensionPicker, setExtensionPicker] = useState<{
+    path: string;
+    finish: (value: string | null) => void;
+  } | null>(null);
+  useLayoutEffect(() =>
+    attachWorkspace({
+      path: workspaceCtx?.path || pendingWorkspacePath,
+      session: sessionId,
+      open: goHome,
+      pick: (path, signal) =>
+        new Promise((resolve) => {
+          const cancel = () => finish(null);
+          const finish = (value: string | null) => {
+            signal.removeEventListener("abort", cancel);
+            setExtensionPicker((current) =>
+              current?.finish === finish ? null : current,
+            );
+            resolve(value);
+          };
+          signal.addEventListener("abort", cancel, { once: true });
+          setExtensionPicker({ path, finish });
+        }),
+    }),
+  );
+  useEffect(
+    () => () => {
+      extensionPicker?.finish(null);
+    },
+    [extensionPicker],
+  );
+  const folderDialog = extensionPicker ? (
+    <WorkspaceFolderModal
+      open
+      startPath={extensionPicker.path}
+      onClose={() => extensionPicker.finish(null)}
+      onPick={extensionPicker.finish}
+    />
+  ) : null;
   const extensionShell = useExtensionShell();
   if (extensionShell)
     return (
-      <ExtensionShellHost
-        shell={extensionShell}
-        onRelease={() =>
-          extensions?.runtime.closeSurface("shell", extensionShell.key)
-        }
-      />
+      <>
+        {folderDialog}
+        <ExtensionShellHost
+          shell={extensionShell}
+          onRelease={() =>
+            extensions?.runtime.closeSurface("shell", extensionShell.key)
+          }
+        />
+      </>
     );
 
   const shell = (
@@ -9229,12 +9396,18 @@ export function App() {
       className={[
         "shell",
         viewportXL && railLabelsWide ? "shell-rail-wide" : "",
+        tabState.hideRail && !atSwarmRoot ? "shell-hide-rail" : "",
       ]
         .filter(Boolean)
         .join(" ")}
     >
+      {folderDialog}
       <EnvHealthBanner />
+      {product?.branding.icon && (
+        <link rel="icon" href={product.branding.icon} />
+      )}
       <NavRail
+        product={product}
         localHost={localHost}
         {...(serverCollectsStatistics
           ? { onOpenStatistics: openStatistics }
@@ -9635,6 +9808,53 @@ export function App() {
         ) : null}
         {atSwarmRoot ? null : (
           <ChatScreen
+            workspaceTabs={
+              tabs && tabState.tabs.length > 0 ? (
+                <div className="ext-workspace-tabs">
+                  {(tabState.homeTab
+                    ? tabState.tabs
+                    : [null, ...tabState.tabs]
+                  ).map((tab) => (
+                    <button
+                      type="button"
+                      key={tab?.key ?? ""}
+                      aria-pressed={tab === activeTab}
+                      title={tab?.workspace}
+                      onClick={() => {
+                        if (tab === activeTab) return;
+                        setTabError("");
+                        void tabs
+                          .activate(tab?.key ?? null)
+                          .catch((e) => setTabError(errorDetail(e)));
+                      }}
+                    >
+                      {tab?.title ?? product?.name ?? "Coddy"}
+                    </button>
+                  ))}
+                  {tabError ? (
+                    <span role="alert">{tabError}</span>
+                  ) : (
+                    activeTab && (
+                      <span
+                        className="ext-tab-folder"
+                        title={activeTab.workspace}
+                      >
+                        <FolderIcon />
+                        <span>
+                          {pathBasename(activeTab.workspace) ||
+                            activeTab.workspace}
+                        </span>
+                      </span>
+                    )
+                  )}
+                </div>
+              ) : null
+            }
+            slotCommands={{
+              newChat: () => goHome(),
+              history: onOpenHistoryFromNav,
+              settings: openSettingsFromNav,
+            }}
             title={currentTitle}
             {...(childHeaderTitle !== undefined
               ? { headerTitle: childHeaderTitle }
@@ -9674,7 +9894,7 @@ export function App() {
             onCloseBackgroundTasks={closeTasksDrawer}
             workspaceCtx={workspaceCtx}
             workspaceGroupControl={
-              !sessionId && chatWorkspace && workspaceCtx ? (
+              !activeTab && !sessionId && chatWorkspace && workspaceCtx ? (
                 <WorkspaceGroupControl
                   key={chatWorkspace}
                   path={chatWorkspace}
@@ -9693,7 +9913,7 @@ export function App() {
             }
             chatWorkspacePath={chatWorkspace}
             worktreePref={worktreePref}
-            workspaceLocked={items.length > 0}
+            workspaceLocked={!!activeTab || items.length > 0}
             onWorkspacePickFolder={(p: string) =>
               void switchWorkspace({ path: p })
             }

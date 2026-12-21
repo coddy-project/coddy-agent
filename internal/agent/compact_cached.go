@@ -64,7 +64,7 @@ func (a *Agent) noteTurnSend(transport llmTransport, sendMessages []llm.Message,
 	var peerTools []string
 	if a.canUseSiblingTools() {
 		peerPolicy = a.cfg
-		for _, d := range a.currentToolDefinitions(mode) {
+		for _, d := range a.availableToolDefinitions(mode) {
 			peerTools = append(peerTools, d.Name)
 		}
 	}

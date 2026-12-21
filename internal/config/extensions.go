@@ -14,12 +14,24 @@ type ExtensionsConfig struct {
 	Channels map[string]ExtensionChannelPolicy `yaml:"channels,omitempty" json:"channels,omitempty"`
 }
 
+// SchedulerNoticeRoute is chosen by the operator. An empty workspace names
+// a user job, never a project with the same job ID.
+type SchedulerNoticeRoute struct {
+	Job       string `yaml:"job" json:"job"`
+	Workspace string `yaml:"workspace,omitempty" json:"workspace,omitempty"`
+	UserID    string `yaml:"user_id" json:"user_id"`
+	ChatID    string `yaml:"chat_id,omitempty" json:"chat_id,omitempty"`
+	TargetID  string `yaml:"target_id,omitempty" json:"target_id,omitempty"`
+}
+
 type ExtensionChannelPolicy struct {
-	ResumeAll        []string                              `yaml:"resume_all,omitempty" json:"resume_all,omitempty"`
-	Admins           []string                              `yaml:"admins,omitempty" json:"admins,omitempty"`
-	DefaultAccess    string                                `yaml:"default_access,omitempty" json:"default_access,omitempty"`
-	RequireWorkspace bool                                  `yaml:"require_workspace,omitempty" json:"require_workspace,omitempty"`
-	Chats            map[string]ExtensionChannelChatPolicy `yaml:"chats,omitempty" json:"chats,omitempty"`
+	SchedulerNotices  []SchedulerNoticeRoute                `yaml:"scheduler_notices,omitempty" json:"scheduler_notices,omitempty"`
+	BackgroundNotices bool                                  `yaml:"background_notices,omitempty" json:"background_notices,omitempty"`
+	ResumeAll         []string                              `yaml:"resume_all,omitempty" json:"resume_all,omitempty"`
+	Admins            []string                              `yaml:"admins,omitempty" json:"admins,omitempty"`
+	DefaultAccess     string                                `yaml:"default_access,omitempty" json:"default_access,omitempty"`
+	RequireWorkspace  bool                                  `yaml:"require_workspace,omitempty" json:"require_workspace,omitempty"`
+	Chats             map[string]ExtensionChannelChatPolicy `yaml:"chats,omitempty" json:"chats,omitempty"`
 }
 
 type ExtensionChannelChatPolicy struct {
@@ -46,6 +58,11 @@ func (e ExtensionsConfig) Validate() error {
 		}
 		if err := validateExtensionAccess(policy.DefaultAccess); err != nil {
 			return fmt.Errorf("extensions.channels.%s.default_access: %w", id, err)
+		}
+		for _, route := range policy.SchedulerNotices {
+			if strings.TrimSpace(route.Job) == "" || strings.TrimSpace(route.UserID) == "" || route.Workspace != "" && !filepath.IsAbs(route.Workspace) || route.ChatID != "" && strings.TrimSpace(route.ChatID) == "" {
+				return fmt.Errorf("extensions.channels.%s.scheduler_notices: expected job, user_id and an absolute project workspace if supplied", id)
+			}
 		}
 		seen := map[string]bool{}
 		for _, admin := range policy.Admins {
@@ -108,6 +125,7 @@ func cloneExtensionChannels(channels map[string]ExtensionChannelPolicy) map[stri
 	}
 	out := make(map[string]ExtensionChannelPolicy, len(channels))
 	for id, policy := range channels {
+		policy.SchedulerNotices = append([]SchedulerNoticeRoute(nil), policy.SchedulerNotices...)
 		policy.ResumeAll = append([]string(nil), policy.ResumeAll...)
 		policy.Admins = append([]string(nil), policy.Admins...)
 		if policy.Chats != nil {

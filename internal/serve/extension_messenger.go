@@ -57,7 +57,8 @@ func ServeExtensionMessengerChannels(ctx context.Context, runtime *Runtime, home
 		log := processLog.With("channel", entry.ID+"/"+manifest.ID)
 		var runner *channel.Runner
 		runner, err = channel.NewRunner(channel.RunnerOptions{
-			Entry: entry, Channel: manifest, Platform: platform, BaseHost: baseHost,
+			AllowNotice: conversation.allowNotice,
+			Entry:       entry, Channel: manifest, Platform: platform, BaseHost: baseHost,
 			Conversation: conversation, Admins: conversation.channelAdmins, Outbox: outbox, StepStore: stepStore, Blobs: extensions.BlobStoreForHome(home), Log: log,
 			NewService: func(host extensions.Host) (channel.LongService, error) {
 				return backendRuntime.NewService(entry, extensions.ServiceOptions{
@@ -75,6 +76,10 @@ func ServeExtensionMessengerChannels(ctx context.Context, runtime *Runtime, home
 			return err
 		}
 		conversation.runner = runner
+		if entry.API >= 4 && manifest.Features.Notice {
+			stopNotices := conversation.subscribeNotices(ctx, log)
+			defer stopNotices()
+		}
 		conversations = append(conversations, conversation)
 		withdrawMirror := runtime.AddTurnMirror(&extensionMessengerMirror{ctx: ctx, conversation: conversation, runner: runner})
 		defer withdrawMirror()

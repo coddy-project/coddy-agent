@@ -14,6 +14,7 @@ _coddy() {
         'sessions:manage stored sessions'
         'workspace:manage the saved workspace group'
         'skills:manage skills'
+        'product:manage product distributions'
         'plugin:manage plugins and marketplaces'
         'mcp:list and trust MCP servers'
         'providers:manage provider credentials'
@@ -79,6 +80,7 @@ _coddy() {
                     esac
                     ;;
                 skills)   _values 'subcommand' list enable disable add sync remove ;;
+                product) _values 'subcommand' install run rollback export import ;;
                 plugin)
                     if (( CURRENT == 3 )) && [[ $words[2] == marketplace ]]; then
                         _values 'marketplace subcommand' add list update remove trust untrust

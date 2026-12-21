@@ -1051,6 +1051,17 @@ func UISchemaMap() map[string]interface{} {
 				"channels": map[string]interface{}{
 					"type": "object", "title": "Channel policies", "description": "Host-side access and presentation policies, keyed by extension/channel id.",
 					"additionalProperties": objectSchema("Channel policy", "Administrators and per-chat access.", map[string]interface{}{
+						"background_notices": boolProp("Background notices", "Deliver task completion notices to the owning messenger conversation."),
+						"scheduler_notices": map[string]interface{}{
+							"type": "array", "title": "Scheduler notices", "description": "Deliver reports for specific scheduler jobs to these messenger recipients.",
+							"items": objectSchema("Notice route", "Recipient for a scheduler job report.", map[string]interface{}{
+								"job":       map[string]interface{}{"type": "string", "title": "Job", "minLength": 1},
+								"workspace": strProp("Workspace", "Absolute project workspace; omit for a user job."),
+								"user_id":   map[string]interface{}{"type": "string", "title": "User ID", "minLength": 1},
+								"chat_id":   strProp("Chat ID", "Optional conversation id."),
+								"target_id": strProp("Target ID", "Optional delivery target id."),
+							}, []string{"job", "workspace", "user_id", "chat_id", "target_id"}, []string{"job", "user_id"}),
+						},
 						"admins":            map[string]interface{}{"type": "array", "title": "Administrators", "description": "Platform user ids allowed to administer the channel and answer permission cards.", "items": map[string]interface{}{"type": "string"}},
 						"resume_all":        map[string]interface{}{"type": "array", "title": "Resume all sessions", "description": "Administrator ids allowed to list and resume all server sessions in direct messages. Empty limits each conversation to its own sessions.", "items": map[string]interface{}{"type": "string"}},
 						"default_access":    map[string]interface{}{"type": "string", "title": "Default access", "description": "allow lets everyone chat, deny requires an explicit chat entry, admins allows only listed administrators. Empty keeps allow for compatibility.", "enum": []string{"allow", "deny", "admins"}},
@@ -1070,7 +1081,7 @@ func UISchemaMap() map[string]interface{} {
 								}, []string{"steps", "narrative", "cards", "reasoning"}, nil),
 							}, []string{"access", "users", "resume_all", "workspace", "presentation"}, nil),
 						},
-					}, []string{"admins", "resume_all", "default_access", "require_workspace", "chats"}, nil),
+					}, []string{"background_notices", "scheduler_notices", "admins", "resume_all", "default_access", "require_workspace", "chats"}, nil),
 				},
 			},
 			[]string{"packages", "channels"}, nil),

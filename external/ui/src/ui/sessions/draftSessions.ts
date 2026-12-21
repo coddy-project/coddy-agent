@@ -14,6 +14,7 @@ export type ClientDraftSession = {
   localId: string;
   draftText: string;
   cwd?: string;
+  workspaceTab?: string;
   files?: File[];
   updatedAt: string;
 };
@@ -58,6 +59,9 @@ export function readClientDraftSessions(): ClientDraftSession[] {
       out.push({
         localId,
         draftText,
+        ...(typeof r.workspaceTab === "string"
+          ? { workspaceTab: r.workspaceTab }
+          : {}),
         ...(typeof r.cwd === "string" ? { cwd: r.cwd.trim() } : {}),
         updatedAt: updatedAt || new Date().toISOString(),
       });
@@ -74,7 +78,13 @@ export function writeClientDraftSessions(rows: ClientDraftSession[]): void {
     const stored = rows.filter((row) => row.draftText.trim());
     localStorage.setItem(
       storageKey(),
-      JSON.stringify(stored, ["localId", "draftText", "updatedAt", "cwd"]),
+      JSON.stringify(stored, [
+        "localId",
+        "draftText",
+        "updatedAt",
+        "cwd",
+        "workspaceTab",
+      ]),
     );
   } catch {
     // ignore quota
@@ -116,6 +126,7 @@ export function mergeSessionsWithDrafts(
     .map((d) => ({
       id: d.localId,
       title: draftSessionTitle(d.draftText || d.files?.[0]?.name || ""),
+      ...(d.workspaceTab ? { workspaceTab: d.workspaceTab } : {}),
       ...(d.cwd ? { cwd: d.cwd } : {}),
       updatedAt: d.updatedAt,
     }));

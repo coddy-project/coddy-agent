@@ -1,4 +1,5 @@
 import * as React from "react";
+import { ProviderCatalog, type ProviderUI } from "./providerCatalog";
 import { requireEnvironmentReload } from "../env/remoteEnv";
 import { extensionNetwork, type ExtensionNetwork } from "./network";
 import {
@@ -94,10 +95,21 @@ import { ExtensionStylePreloader } from "./stylePreloader";
 import { readAppliedUiLocale } from "../i18n/uiLocale";
 import {
   fetchExtensionHostInfo,
+  supportsExtensionAPI,
   validateExtensionCompatibility,
   type ExtensionHostInfo,
 } from "./hostCompatibility";
 
+import { slotNames, validateSlot, type SlotContribution } from "./slots";
+import {
+  NamespaceRegistry,
+  type NamespaceAPI,
+  type APIMethod,
+} from "./namespaces";
+import { WorkspaceTabs, type NavigationOptions } from "./workspaceTabs";
+import { contextPolicyAPI } from "./contextPolicy";
+import { submissionAPI } from "./submission";
+import { extensionWorkspace } from "./workspace";
 export type ExtensionEntry = {
   api: number;
   id: string;
@@ -111,6 +123,7 @@ export type ExtensionEntry = {
    * the declaration is the vocabulary a later phase enforces. */
   permissions?: readonly string[];
   required_features?: readonly string[];
+  contributes?: { api_methods?: readonly APIMethod[] };
   backend?: { type: string; entry: string; abi: number };
   engines?: { coddy?: string };
   ui: { entry: string; styles?: string[]; compat_styles?: string[] };
@@ -144,9 +157,14 @@ export type ExtensionAPI = {
   settings: ExtensionSettingsAPI;
   i18n: ExtensionI18nAPI;
   host: ExtensionHostAPI;
+  namespaces: NamespaceAPI;
+  tabs: ReturnType<WorkspaceTabs["bind"]>;
   config: ExtensionConfigAPI;
+  workspace: ReturnType<typeof extensionWorkspace>;
   sessions: ExtensionSessionsAPI;
-  tools: ExtensionToolsAPI;
+  tools: ExtensionToolsAPI & ReturnType<typeof contextPolicyAPI>["tools"];
+  prompts: ReturnType<typeof contextPolicyAPI>["prompts"];
+  context: ReturnType<typeof contextPolicyAPI>["context"];
   questions: ExtensionQuestionsAPI;
   /** Where the app is and where an extension may take it. */
   nav: ExtensionNavAPI;
@@ -169,9 +187,12 @@ export type ExtensionAPI = {
   /** The model catalog of the server the page talks to. */
   models: ExtensionModelsAPI;
   /** The configured providers and the models they advertise. */
-  providers: ExtensionProvidersAPI;
+  providers: ExtensionProvidersAPI & ProviderUI["providers"];
+  onboarding: ProviderUI["onboarding"];
   /** The composer's draft and picks: what an alternative input line drives. */
+  ide: Pick<ReturnType<typeof submissionAPI>, "registerEditor">;
   composer: {
+    beforeSubmit: ReturnType<typeof submissionAPI>["beforeSubmit"];
     getText: () => string;
     setText: (text: string) => void;
     /** Replaces the draft around the caret; falls back to appending. */
@@ -223,6 +244,11 @@ export type ExtensionAPI = {
     }) => FrameHandle;
   };
   ui: {
+    slots: typeof slotNames;
+    configureNavigation: (options: NavigationOptions) => { remove(): void };
+    registerSlot: (
+      row: SlotContribution,
+    ) => ContributionHandle<SlotContribution>;
     registerPage: (page: ExtensionPage) => Handle<ExtensionPage>;
     registerMenuItem: (item: MenuItem) => Handle<MenuItem>;
     openPage: (id: string) => void;
@@ -369,6 +395,7 @@ export class ExtensionRuntime {
       this.reportError(owner, String(error));
     },
   );
+  readonly providerCatalog = new ProviderCatalog(() => this.publish({}));
   readonly settingsAlters = new Contributions<SettingsSectionAlter>(() =>
     this.publish({}),
   );
@@ -398,6 +425,9 @@ export class ExtensionRuntime {
   readonly frames = new FrameObserver((owner, message) =>
     this.reportError(owner, message),
   );
+  readonly slots = new Contributions<SlotContribution & { readFiles: boolean }>(
+    () => this.publish({}),
+  );
   readonly anchors = new AnchorRegistry();
   readonly i18n = new ExtensionI18n(
     () => readAppliedUiLocale(),
@@ -423,6 +453,8 @@ export class ExtensionRuntime {
   private evaluatedDigests = new Map<string, string>();
   private failed = new Map<string, string>();
   private compatStyles = new Map<string, HTMLStyleElement[]>();
+  readonly tabs = new WorkspaceTabs();
+  private readonly namespaceRegistry = new NamespaceRegistry();
   private hostInfo: Promise<ExtensionHostInfo> | null = null;
   readonly incoming = new IncomingStream((owner, message) => {
     this.publish({ errors: { ...this.state.errors, [owner]: message } });
@@ -497,8 +529,7 @@ export class ExtensionRuntime {
   /** Checks declarations before any package CSS or JavaScript is loaded. */
   async preflight(entries: ExtensionEntry[]) {
     for (const entry of entries) {
-      if (!entry.enabled || this.failed.get(entry.id) === entry.sha256)
-        continue;
+      if (!entry.enabled || !this.canActivate(entry)) continue;
       if (!entry.required_features?.length && !entry.engines?.coddy) continue;
       try {
         validateExtensionCompatibility(entry, await this.hostInformation());
@@ -509,13 +540,18 @@ export class ExtensionRuntime {
     }
   }
   canActivate(entry: ExtensionEntry) {
-    return this.failed.get(entry.id) !== entry.sha256;
+    return (
+      supportsExtensionAPI(entry.api) &&
+      this.failed.get(entry.id) !== entry.sha256
+    );
   }
 
   /** Reconciles what is installed with what is running. retryFailed asks again
    * for the ones a previous attempt failed, which only an explicit user action
    * does - the list poll leaves a failed digest alone instead of hammering it. */
   async reconcile(entries: ExtensionEntry[], retryFailed = false) {
+    // Direct reconciliation and explicit retries can skip preflight.
+    entries = entries.filter((entry) => supportsExtensionAPI(entry.api));
     for (const [id, digest] of this.evaluatedDigests) {
       if (
         !entries.some((e) => e.id === id && e.enabled && e.sha256 === digest)
@@ -666,11 +702,22 @@ export class ExtensionRuntime {
         [list]: this.state[list].filter((r) => r.key !== key),
       } as Partial<RuntimeSnapshot>);
     };
+    const submission = submissionAPI(entry, controller.signal);
+    const providerUI = this.providerCatalog.bind(entry, controller.signal);
+    const policy = contextPolicyAPI(entry, controller.signal, () =>
+      api.sessions.current(),
+    );
     const api: ExtensionAPI = {
       api: 1,
       id: entry.id,
       signal: controller.signal,
       React,
+      tabs: this.tabs.bind(entry, controller.signal, () => api.sessions),
+      namespaces: this.namespaceRegistry.bind(
+        entry,
+        controller.signal,
+        () => api,
+      ),
       assets: { text: assetText, bytes: assetBytes },
       net: extensionNetwork(entry.id, entry.sha256, controller.signal),
       events: {
@@ -770,11 +817,14 @@ export class ExtensionRuntime {
       ),
       i18n: this.i18n.api(entry.id, controller.signal),
       config: extensionConfig(entry.id, entry.sha256, controller.signal),
+      workspace: extensionWorkspace(controller.signal),
       sessions: extensionSessions(controller.signal, {
         owner: entry.id,
         sha256: entry.sha256,
       }),
-      tools: actions.tools,
+      tools: { ...actions.tools, ...policy.tools },
+      prompts: policy.prompts,
+      context: policy.context,
       questions: actions.questions,
       nav: extensionNav(),
       chat: {
@@ -792,11 +842,17 @@ export class ExtensionRuntime {
       },
       tasks: extensionTasks(controller.signal),
       models: extensionModels(controller.signal),
-      providers: extensionProviders(controller.signal, {
-        owner: entry.id,
-        sha256: entry.sha256,
-      }),
+      providers: {
+        ...extensionProviders(controller.signal, {
+          owner: entry.id,
+          sha256: entry.sha256,
+        }),
+        ...providerUI.providers,
+      },
+      onboarding: providerUI.onboarding,
+      ide: { registerEditor: submission.registerEditor },
       composer: {
+        beforeSubmit: submission.beforeSubmit,
         getText: () => composerBridge.text(),
         setText: (text) => {
           if (!active()) throw new Error("Extension disposed");
@@ -912,6 +968,31 @@ export class ExtensionRuntime {
         },
       },
       ui: {
+        slots: slotNames,
+        configureNavigation: (options) =>
+          this.tabs.configureNavigation(entry, controller.signal, options),
+        registerSlot: (row) => {
+          if (entry.api < 4 || !entry.permissions?.includes("ui.page"))
+            throw new Error("UI slots require API 4 and ui.page");
+          const readFiles = entry.permissions.includes("workspace.read");
+          const handle = this.slots.register(
+            entry.id,
+            api,
+            { ...row, readFiles },
+            (value) => {
+              validateSlot(value);
+              if (
+                value.slot === "home.welcome" &&
+                !entry.permissions?.includes("ui.alter")
+              )
+                throw new Error("home.welcome requires ui.alter");
+            },
+          );
+          return {
+            remove: handle.remove,
+            update: (patch) => handle.update({ ...patch, readFiles }),
+          };
+        },
         registerToolRenderer: (renderer) =>
           this.renderers.register(entry.id, api, renderer, validateRenderer),
         registerMessageRenderer: (renderer) => {

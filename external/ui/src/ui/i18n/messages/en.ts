@@ -151,6 +151,8 @@ export const messagesEn: Record<string, string> = {
     "Enable extensions only when you trust them. JavaScript UI runs without sandboxing and can access chats, credentials and server APIs. A WASM backend runs on the Coddy server with the capabilities declared by the package.",
   "extensions.install": "Install ZIP",
   "extensions.refresh": "Refresh",
+  "extensions.unsupportedApi":
+    "This extension is unsupported. It requires API {requested}. This version of Coddy supports API 1 through {max}.",
   "extensions.tooLarge": "The ZIP must be no larger than 32 MiB.",
   "extensions.empty": "No extensions installed.",
   "extensions.enable": "Enable",
@@ -171,7 +173,7 @@ export const messagesEn: Record<string, string> = {
   "extensions.removeTitle": "Remove {name}?",
   "extensions.manage": "Manage extensions…",
   "extensions.format":
-    "ZIP format: manifest.json at the root with api 1, 2 or 3. API 1 uses a JavaScript ui.entry. API 2 may add backend.type wazero, a .wasm entry and static tools, modes, commands or mention providers. API 3 may add messenger channels. JavaScript loading requires HTTPS or localhost.",
+    "ZIP format: manifest.json at the root with api 1, 2, 3 or 4. API 1 uses a JavaScript ui.entry. API 2 may add backend.type wazero, a .wasm entry and static tools, modes, commands or mention providers. API 3 may add messenger channels. API 4 adds hooks, submission context and editor tools. JavaScript loading requires HTTPS or localhost.",
   "settings.schema.extensions.packages.label": "Packages",
   "settings.schema.extensions.packages.desc":
     "Extension ZIP paths, relative to the configuration file or absolute. Each is enabled by default; disable a package to install it without enabling it.",
@@ -1703,6 +1705,9 @@ export const messagesEn: Record<string, string> = {
   "onboarding.provider.opencode.description":
     "OpenCode Go or Console with account sign-in",
   "onboarding.provider.devin.description": "Devin models with browser sign-in",
+  "onboarding.providerConflict":
+    "This provider name already uses a different protocol or endpoint. Check it in Settings.",
+  "onboarding.modelId": "Model ID",
   "onboarding.apiKey": "API key",
   "onboarding.showKey": "Show",
   "onboarding.hideKey": "Hide",

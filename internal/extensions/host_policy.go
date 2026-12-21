@@ -2,6 +2,7 @@ package extensions
 
 import (
 	"context"
+	"os"
 	"strings"
 )
 
@@ -104,16 +105,19 @@ func (e Entry) AllowsHostOperation(operation string) bool {
 }
 
 func FindEnabledEntry(home, id string) (Entry, bool) {
-	entries, err := NewStore(home).List()
+	// A submission can name several owners. Verify each record without
+	// decoding every other installed archive for every owner.
+	store := NewStore(home)
+	root, err := os.OpenRoot(store.dir)
 	if err != nil {
 		return Entry{}, false
 	}
-	for _, entry := range entries {
-		if entry.ID == id && entry.Enabled {
-			return entry, true
-		}
+	defer func() { _ = root.Close() }()
+	b, err := store.read(root, id)
+	if err != nil || !b.entry.Enabled {
+		return Entry{}, false
 	}
-	return Entry{}, false
+	return b.entry, true
 }
 
 func (e Entry) AllowsTool(name string) bool {

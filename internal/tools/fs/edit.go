@@ -61,16 +61,35 @@ func executeEdit(_ context.Context, argsJSON string, env *tooling.Env) (string, 
 
 	path := ResolvePath(args.Path, env.CWD)
 
-	if args.OldString == args.NewString && args.OldString != "" {
-		return "", fmt.Errorf("edit: oldString and newString must differ")
-	}
-
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return "", fmt.Errorf("edit: read: %w", err)
 	}
 
 	content := string(data)
+	out, err := editText(content, args)
+	if err != nil {
+		return "", err
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return "", fmt.Errorf("edit mkdir: %w", err)
+	}
+	publishFileEdit(env, "file.edit_proposed", path, content, out)
+	report, err := platform.WriteFileReplacing(path, []byte(out), 0o644)
+	if err != nil {
+		return "", fmt.Errorf("edit: write: %w", err)
+	}
+
+	recordFileMutation(env, path, report.Target)
+	publishFileEdit(env, "file.edit_applied", path, content, out)
+	return withNote(fmt.Sprintf("edited %s (%d bytes written)", path, len(out)), report), nil
+}
+
+func editText(content string, args editArgs) (string, error) {
+	if args.OldString == args.NewString && args.OldString != "" {
+		return "", fmt.Errorf("edit: oldString and newString must differ")
+	}
+
 	old := args.OldString
 	replacement := args.NewString
 	if old != "" {
@@ -99,16 +118,5 @@ func executeEdit(_ context.Context, argsJSON string, env *tooling.Env) (string, 
 		out = content[:idx] + replacement + content[idx+len(old):]
 	}
 
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return "", fmt.Errorf("edit mkdir: %w", err)
-	}
-	publishFileEdit(env, "file.edit_proposed", path, content, out)
-	report, err := platform.WriteFileReplacing(path, []byte(out), 0o644)
-	if err != nil {
-		return "", fmt.Errorf("edit: write: %w", err)
-	}
-
-	recordFileMutation(env, path, report.Target)
-	publishFileEdit(env, "file.edit_applied", path, content, out)
-	return withNote(fmt.Sprintf("edited %s (%d bytes written)", path, len(out)), report), nil
+	return out, nil
 }

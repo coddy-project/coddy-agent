@@ -3,6 +3,7 @@ export type SessionRow = {
   title?: string;
   updatedAt?: string;
   cwd?: string;
+  workspaceTab?: string;
   /** The project chosen when the chat started, independent of cwd and repoRoot. */
   workspaceGroupId?: string;
   workspaceGroupName?: string;

@@ -84,7 +84,7 @@ func (a *Agent) evalRunnerWithDesktop(mode string, env *tools.Env, limit int) fu
 		ctx, cancel := context.WithCancel(ctx)
 		defer cancel()
 		d := evalDispatch{agent: a, mode: mode, env: env, cancel: cancel, offered: make(map[string]bool), desktopRemaining: limit}
-		for _, def := range a.currentToolDefinitions(mode) {
+		for _, def := range a.availableToolDefinitions(mode) {
 			if def.Name != tools.ToolRunEvals {
 				d.offered[def.Name] = true
 			}
@@ -238,7 +238,10 @@ func (d *evalDispatch) call(ctx context.Context, req evalscript.Request) (json.R
 	if err := a.checkReadOnlyHTTP(d.mode, tc, &env); err != nil {
 		return nil, err
 	}
-	decision := a.toolPermission(ctx, tc, &env, pre, false)
+	decision := a.toolPermission(ctx, tc, &env, d.mode, pre, false)
+	if decision.blocked != "" {
+		return nil, fmt.Errorf("%s blocked by hook: %s", name, decision.blocked)
+	}
 	// The outer permission covers only the declared desktop budget. A hook's
 	// explicit ask still requires the operator to call the tool directly.
 	if decision.required && (decision.forced || (!desktop && env.PermissionMode != config.PermModeBypass)) {

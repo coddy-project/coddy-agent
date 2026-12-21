@@ -12,13 +12,15 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/EvilFreelancer/coddy-agent/internal/config"
 	"github.com/EvilFreelancer/coddy-agent/internal/extensions"
 )
 
-func TestWASMExtensionHTTPAPI(t *testing.T) {
+func installWASMForHTTP(t *testing.T, manifest string) (*Server, extensions.Entry, func(string, string, []byte) *httptest.ResponseRecorder) {
+	t.Helper()
 	cfg := &config.Config{}
 	cfg.Paths.Home = t.TempDir()
 	server := &Server{mux: http.NewServeMux()}
@@ -30,7 +32,6 @@ func TestWASMExtensionHTTPAPI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	manifest := `{"api":2,"id":"demo","name":"Demo","version":"1","backend":{"type":"wazero","entry":"backend.wasm","abi":1},"contributes":{"modes":[{"id":"demo/review","base":"ask"}]}}`
 	for name, body := range map[string]string{"manifest.json": manifest, "backend.wasm": string(wasm)} {
 		file, err := writer.Create(name)
 		if err != nil {
@@ -61,7 +62,13 @@ func TestWASMExtensionHTTPAPI(t *testing.T) {
 	if response.Code != 200 {
 		t.Fatalf("enable: %d %s", response.Code, response.Body)
 	}
-	response = request("GET", "/coddy/modes", nil)
+	return server, entry, request
+}
+
+func TestWASMExtensionHTTPAPI(t *testing.T) {
+	manifest := `{"api":2,"id":"demo","name":"Demo","version":"1","backend":{"type":"wazero","entry":"backend.wasm","abi":1},"contributes":{"modes":[{"id":"demo/review","base":"ask"}]}}`
+	_, entry, request := installWASMForHTTP(t, manifest)
+	response := request("GET", "/coddy/modes", nil)
 	if response.Code != 200 || !bytes.Contains(response.Body.Bytes(), []byte(`"id":"demo/review"`)) {
 		t.Fatalf("modes: %d %s", response.Code, response.Body)
 	}
@@ -228,4 +235,37 @@ func TestExtensionAPIResultRejectsInvalidBinaryContent(t *testing.T) {
 	if recorder.Body.Len() != 0 || len(recorder.Header()) != 0 {
 		t.Fatalf("wrote a partial response: header=%v body=%q", recorder.Header(), recorder.Body.String())
 	}
+}
+
+func TestExtensionNamespaceMethod(t *testing.T) {
+	const manifest = `{"api":4,"id":"demo","name":"Demo","version":"1","permissions":["api.publish"],"backend":{"type":"wazero","entry":"backend.wasm","abi":1},"contributes":{"api_methods":[{"name":"demo.echo"}]}}`
+	s, entry, request := installWASMForHTTP(t, manifest)
+	const path = "/coddy/extensions/demo/methods/call"
+	body := `{"sha256":"` + entry.SHA256 + `","method":"demo.echo","args":[{"id":42}]}`
+	call := func(raw string, want int) string {
+		t.Helper()
+		r := httptest.NewRequest("POST", path, bytes.NewBufferString(raw))
+		r.Header.Set("Content-Type", "application/json; charset=utf-8")
+		w := httptest.NewRecorder()
+		s.authGate(s.mux).ServeHTTP(w, r)
+		if w.Code != want {
+			t.Fatalf("expected %d, got %d: %s", want, w.Code, w.Body)
+		}
+		return w.Body.String()
+	}
+	if result := call(body, 200); !strings.Contains(result, `"result":{"content":"hello from wasm"`) {
+		t.Fatal(result)
+	}
+	call(strings.Replace(body, entry.SHA256, "old", 1), 409)
+	call(strings.Replace(body, "demo.echo", "host.request", 1), 403)
+	call(strings.Replace(body, `[{"id":42}]`, "null", 1), 400)
+	call(body+"{}", 400)
+	call(strings.Repeat("x", 1<<20+1), 413)
+	if response := request("POST", path, []byte(body)); response.Code != 415 {
+		t.Fatal(response.Code)
+	}
+	if _, err := extensions.NewStore(s.activeCfg().Paths.Home).SetEnabled(entry.ID, entry.SHA256, false); err != nil {
+		t.Fatal(err)
+	}
+	call(body, 409)
 }

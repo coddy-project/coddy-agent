@@ -52,6 +52,17 @@ func mergeResponsesOpenAPI(doc map[string]interface{}) {
 	schemas["OpenAIResponsesCreateRequest"] = directRequest
 	profileRequest := schemas["ResponsesCreateRequest"].(map[string]interface{})
 	profileRequest["properties"].(map[string]interface{})["model"] = enum("agent", "plan", "ask")
+	profileRequest["properties"].(map[string]any)["extension_turn"] = obj(map[string]any{
+		"workspace": str(), "session_id": str(),
+		"policies": array(obj(map[string]any{
+			"id": str(), "sha256": str(), "allowOnly": array(str()),
+			"catalog":      obj(map[string]any{"strategy": enum("lazy", "eager"), "alwaysInclude": array(str()), "discoveryTool": enum("tool_search")}, "strategy"),
+			"descriptions": map[string]any{"type": "object", "additionalProperties": obj(map[string]any{"description": str(), "compactSchema": map[string]any{"type": "boolean"}})},
+			"profile":      obj(map[string]any{"id": str(), "system": str(), "inherit": map[string]any{"type": "boolean"}, "includeSkills": map[string]any{"type": "boolean"}, "includeToolInstructions": map[string]any{"type": "boolean"}}, "id", "system"),
+		}, "id", "sha256")),
+		"contexts": array(obj(map[string]any{"id": str(), "sha256": str(), "text": str()}, "id", "sha256", "text")),
+		"editor":   obj(map[string]any{"id": str(), "sha256": str(), "key": str(), "executor": str()}, "id", "sha256", "key", "executor"),
+	}, "workspace", "session_id")
 	schemas["CoddyResponsesCreateRequest"] = profileRequest
 	schemas["ResponsesCreateRequest"] = union(ref("OpenAIResponsesCreateRequest"), ref("CoddyResponsesCreateRequest"))
 

@@ -10,6 +10,7 @@ export type WorkspaceWorktree = {
 };
 
 export type WorkspaceContext = {
+  workspaceTab?: string;
   path: string;
   name: string;
   is_git_repo: boolean;

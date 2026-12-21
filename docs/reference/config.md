@@ -541,7 +541,7 @@ Operator-approved extension ZIP packages installed on startup. Coddy computes th
 | `extensions.packages` | list of objects |  | Extension ZIP paths, relative to the configuration file or absolute. Each package is enabled by default; set enabled to false to install without enabling. |
 | `extensions.packages[].path` | string |  | Extension ZIP path. |
 | `extensions.packages[].enabled` | boolean or null |  | Whether the package is enabled after installation; omitted means true. |
-| `extensions.channels` | map of objects |  | Host access policies keyed by extension/channel id. Set admins, default_access and require_workspace here. Each group can override access, users, workspace and presentation. The resume_all list names administrators who can resume any server session in direct messages or, under chats, in that group. |
+| `extensions.channels` | map of objects |  | Host access policies keyed by extension/channel id. Set admins, default_access and require_workspace here. Each group can override access, users, workspace and presentation. The resume_all list names administrators who can resume any server session in direct messages or, under chats, in that group. Set background_notices for task completion notices and scheduler_notices for scheduler job reports. |
 
 ### `metrics`
 

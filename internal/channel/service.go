@@ -158,6 +158,7 @@ type LongService interface {
 
 // RunnerOptions builds one messenger channel.
 type RunnerOptions struct {
+	AllowNotice  func(Peer, NoticeScope) bool
 	Entry        extensions.Entry
 	Channel      extensions.ChannelManifest
 	Platform     Platform
@@ -173,6 +174,9 @@ type RunnerOptions struct {
 
 // Runner owns the live service and the host calls of one messenger channel.
 type Runner struct {
+	allowNotice    func(Peer, NoticeScope) bool
+	noticeReceipts []string
+	noticeDirty    bool
 	name           string
 	entry          extensions.Entry
 	platform       Platform
@@ -260,9 +264,10 @@ func NewRunner(options RunnerOptions) (*Runner, error) {
 		options.Log = slog.Default()
 	}
 	return &Runner{
-		name:     options.Entry.ID + "/" + options.Channel.ID,
-		entry:    options.Entry,
-		platform: options.Platform, baseHost: options.BaseHost, conversation: options.Conversation,
+		allowNotice: options.AllowNotice,
+		name:        options.Entry.ID + "/" + options.Channel.ID,
+		entry:       options.Entry,
+		platform:    options.Platform, baseHost: options.BaseHost, conversation: options.Conversation,
 		admins: options.Admins,
 		outbox: options.Outbox, steps: options.StepStore, blobs: options.Blobs, fileErrorText: options.Channel.Settings["file_error_template"], settings: options.Channel.Settings, newService: options.NewService, log: options.Log,
 		sender: NewSender(options.Platform, options.Channel), channelTimeout: options.Channel.AskTimeoutMS,
@@ -729,6 +734,12 @@ func (r *Runner) Publish(ctx context.Context, peer Peer, answer Answer) (Deliver
 }
 
 func (r *Runner) sendAnswer(ctx context.Context, delivery Delivery, answer Answer) (DeliveryResult, error) {
+	r.sendMu.Lock()
+	defer r.sendMu.Unlock()
+	return r.sendAnswerLocked(ctx, delivery, answer, nil)
+}
+
+func (r *Runner) sendAnswerLocked(ctx context.Context, delivery Delivery, answer Answer, notice *NoticeHeader) (DeliveryResult, error) {
 	result := DeliveryResult{OK: true, TurnID: delivery.TurnID, SessionID: answer.SessionID}
 	answer.Text = session.StripArtifactMarkers(answer.Text)
 	if answer.Text == "" && len(answer.Attachments) == 0 {
@@ -744,11 +755,9 @@ func (r *Runner) sendAnswer(ctx context.Context, delivery Delivery, answer Answe
 	if delivery.Message.ReplyTo != nil {
 		replyTo = delivery.Message.ReplyTo.Key
 	}
-	r.sendMu.Lock()
-	defer r.sendMu.Unlock()
 	var textErr error
 	if answer.Text != "" {
-		_, pending, err := r.sender.Send(ctx, delivery.Peer.Conversation(), delivery.TurnID, answer.Text, format, replyTo, delivery.Peer)
+		_, pending, err := r.sender.send(ctx, delivery.Peer.Conversation(), delivery.TurnID, answer.Text, format, replyTo, notice, delivery.Peer)
 		switch {
 		case err == nil:
 			r.recordDelivery()
@@ -758,6 +767,9 @@ func (r *Runner) sendAnswer(ctx context.Context, delivery Delivery, answer Answe
 			}
 			r.recordError()
 			for _, entry := range pending {
+				if notice != nil {
+					entry.NoticeScope = notice.scope
+				}
 				if parkErr := r.outbox.Park(entry); parkErr != nil {
 					return result, parkErr
 				}
@@ -768,7 +780,7 @@ func (r *Runner) sendAnswer(ctx context.Context, delivery Delivery, answer Answe
 			textErr = err
 		}
 	}
-	if r.sendAttachmentsLocked(ctx, delivery, answer, replyTo) {
+	if r.sendAttachmentsLocked(ctx, delivery, answer, replyTo, notice) {
 		result.Queued = true
 	}
 	if textErr != nil {
@@ -792,6 +804,15 @@ func (r *Runner) flush(ctx context.Context) {
 		}
 		var err error
 		var stepResponse StepResponse
+		if entry.Notice != nil || entry.NoticeScope != nil {
+			if entry.Peer == nil || !r.sender.features.Notice || r.entry.API < 4 ||
+				(r.allowNotice != nil && (entry.NoticeScope == nil || !r.allowNotice(*entry.Peer, *entry.NoticeScope))) {
+				if dropErr := r.outbox.Sent(entry); dropErr != nil {
+					r.log.Warn("cannot discard revoked notice", "err", dropErr)
+				}
+				continue
+			}
+		}
 		if entry.NeedsSplit {
 			pieces, splitErr := r.sender.Split(ctx, entry.Text, entry.Format)
 			if splitErr == nil {
@@ -807,6 +828,10 @@ func (r *Runner) flush(ctx context.Context) {
 				stepResponse, err = r.sender.StepOnce(ctx, *entry.StepRequest)
 			} else if entry.Attachment != nil {
 				err = r.sendOutboxAttachment(ctx, entry)
+			} else if entry.Notice != nil {
+				err = r.sender.call(ctx, entry.Conversation, true, OpNotice, SendRequest{
+					NoticeHeader: entry.Notice, Conversation: entry.Conversation, Peer: *entry.Peer, Key: entry.Key, Text: entry.Text, Format: entry.Format, First: entry.First, Last: entry.Last,
+				}, nil)
 			} else if entry.Peer != nil {
 				err = r.sender.SendPieceOnce(ctx, entry.Conversation, entry.Key, entry.Text, entry.Format, entry.ReplyTo, entry.First, entry.Last, *entry.Peer)
 			} else {

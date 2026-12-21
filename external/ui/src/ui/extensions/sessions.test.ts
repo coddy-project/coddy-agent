@@ -63,17 +63,19 @@ describe("the sessions API", () => {
       calls.push(url);
       return new Response(
         JSON.stringify({
-          items: [{ id: "s1", title: "Chat", cwd: "H:/w", turnActive: true }],
+          sessions: [
+            { id: "s1", title: "Chat", cwd: "H:/w", turnActive: true },
+          ],
           messages: [{ id: "m1", role: "user", content: "hi" }],
         }),
         { headers: { "Content-Type": "application/json" } },
       );
     });
     const api = extensionSessions(new AbortController().signal, { request });
-    const rows = await api.list({ archive: "exclude", limit: 10 });
+    const rows = await api.list({ archive: "exclude", limit: 10, offset: 2 });
     expect(rows[0]).toMatchObject({ id: "s1", turnActive: true });
     expect(Object.isFrozen(rows[0])).toBe(true);
-    expect(calls[0]).toBe("/coddy/sessions?archive=exclude&limit=10");
+    expect(calls[0]).toBe("/coddy/sessions?archived=exclude&limit=10&cursor=2");
     const state = await api.state("s1");
     expect(state?.title).toBe("Chat");
     const messages = await api.messages("s1", { limit: 5 });

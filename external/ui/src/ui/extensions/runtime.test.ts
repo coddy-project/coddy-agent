@@ -41,7 +41,224 @@ function setup() {
   URL.createObjectURL = vi.fn(() => "blob:demo");
   URL.revokeObjectURL = vi.fn();
 }
+test.each([5, 40])(
+  "API %i is rejected before assets, imports and retries",
+  async (api) => {
+    setup();
+    const load = vi.fn();
+    const runtime = new ExtensionRuntime(vi.fn(), load);
+    const future = { ...entry, api };
+    await runtime.preflight([future]);
+    expect(runtime.canActivate(future)).toBe(false);
+    await runtime.reconcile([future]);
+    await runtime.reconcile([future], true);
+    expect(fetch).not.toHaveBeenCalled();
+    expect(load).not.toHaveBeenCalled();
+    expect(runtime.canActivate({ ...entry, api: 4, version: "5.0.0" })).toBe(
+      true,
+    );
+  },
+);
+
+describe("API namespaces", () => {
+  async function pair() {
+    setup();
+    const apis = new Map<string, ExtensionAPI>();
+    const runtime = new ExtensionRuntime(
+      vi.fn(),
+      async () => ({
+        activate(value) {
+          apis.set(value.id, value);
+        },
+      }),
+      vi.fn(),
+    );
+    const provider = {
+      ...entry,
+      api: 4,
+      permissions: ["api.publish"],
+      contributes: { api_methods: [{ name: "hash" }] },
+      backend: { type: "wazero", entry: "main.wasm", abi: 1 },
+    };
+    const consumer = { ...entry, id: "client", api: 4, sha256: "caller" };
+    await runtime.reconcile([consumer, provider]);
+    return {
+      runtime,
+      provider,
+      consumer,
+      publish: apis.get("demo")!.namespaces,
+      client: apis.get("client")!.namespaces,
+    };
+  }
+  test("binds SDK aliases to the consumer and WASM calls to the pinned provider", async () => {
+    const { runtime, consumer, publish, client } = await pair();
+    const ready = client.waitFor<{
+      project: { read(path: string): Promise<string> };
+      crypto: { hash(text: string): Promise<unknown> };
+    }>("foxxycode", { owner: "demo", sha256: "package" });
+    const bindings = {
+      "project.read": { alias: "coddy.assets.text" },
+      "crypto.hash": { wasm: "hash" },
+      status: { alias: "chat.status" },
+    } as const;
+    const { api } = publish.register("foxxycode", bindings);
+    const foxxycode = await ready;
+    expect(Object.isFrozen(foxxycode.project)).toBe(true);
+    expect(api.status()).toBeNull();
+    await api.project.read("a");
+    expect(fetch).toHaveBeenLastCalledWith(
+      "/coddy/extensions/demo/assets/a?sha256=package",
+      expect.anything(),
+    );
+    await foxxycode.project.read("b");
+    expect(fetch).toHaveBeenLastCalledWith(
+      "/coddy/extensions/client/assets/b?sha256=caller",
+      expect.anything(),
+    );
+    expect(client.list()).toEqual([
+      {
+        name: "foxxycode",
+        owner: "demo",
+        sha256: "package",
+        methods: Object.keys(bindings),
+      },
+    ]);
+    expect(() => client.get("foxxycode", { owner: "imposter" })).toThrow(
+      /provider/,
+    );
+    await expect(
+      client.waitFor("foxxycode", { sha256: "stale" }),
+    ).rejects.toThrow(/provider/);
+    const post = vi
+      .fn()
+      .mockResolvedValueOnce(Response.json({ result: "digest" }))
+      .mockResolvedValueOnce(new Response("", { status: 409 }));
+    vi.stubGlobal("fetch", post);
+    expect(await foxxycode.crypto.hash("abc")).toBe("digest");
+    expect(post).toHaveBeenCalledWith(
+      "/coddy/extensions/demo/methods/call",
+      expect.objectContaining({
+        body: JSON.stringify({
+          sha256: "package",
+          method: "hash",
+          args: ["abc"],
+        }),
+      }),
+    );
+    await expect(api.crypto.hash("abc")).rejects.toThrow(/409/);
+    await runtime.reconcile([consumer]);
+    expect(client.get("foxxycode")).toBeUndefined();
+    expect(() => foxxycode.project.read("b")).toThrow(/disposed/);
+    runtime.stop();
+  });
+  test("rejects unsafe and colliding paths atomically and invalidates stale handles", async () => {
+    const { runtime, publish, client } = await pair();
+    const row = { alias: "chat.status" };
+    for (const name of [
+      "coddy",
+      "__proto__",
+      "constructor",
+      "then",
+      "bad.name",
+    ])
+      expect(() => publish.register(name, { status: row })).toThrow();
+    for (const path of [
+      "assets.constructor",
+      "signal.abort",
+      "namespaces.register",
+      "React.createElement",
+      "workspace",
+      "chat.status.call",
+      "unknown.method",
+    ])
+      expect(() =>
+        publish.register("demo", { read: { alias: path } }),
+      ).toThrow();
+    for (const methods of [
+      { a: row, "a.b": row },
+      { "a.b": row, a: row },
+      { "__proto__.polluted": row },
+      { then: row },
+      { fn: { wasm: "host.request" } },
+    ])
+      expect(() => publish.register("demo", methods)).toThrow();
+    expect(client.list()).toEqual([]);
+    const first = publish.register("demo", { status: row });
+    expect(() => client.register("demo", { status: row })).toThrow(/Duplicate/);
+    first.remove();
+    const second = client.register("demo", { status: row });
+    first.remove();
+    expect(() => first.api.status()).toThrow(/disposed/);
+    expect(second.api.status()).toBeNull();
+    await expect(publish.waitFor("missing", { timeoutMs: 1 })).rejects.toThrow(
+      /Timed out/,
+    );
+    const waiting = publish.waitFor("pending");
+    runtime.stop();
+    await expect(waiting).rejects.toThrow(/disposed/);
+  });
+  test.each(["client", "demo"])(
+    "aborts pending WASM calls when %s unloads",
+    async (id) => {
+      const { runtime, provider, consumer, publish, client } = await pair();
+      const handle = publish.register("demo", { hash: { wasm: "hash" } });
+      const api = client.get<typeof handle.api>("demo")!;
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(
+          (_url: string, options: RequestInit) =>
+            new Promise<Response>((_, reject) =>
+              options.signal!.addEventListener("abort", () =>
+                reject(new Error("cancelled")),
+              ),
+            ),
+        ),
+      );
+      const pending = expect(api.hash("x")).rejects.toThrow(/cancelled/);
+      await runtime.reconcile([id === "client" ? provider : consumer]);
+      await pending;
+      expect(() => api.hash("x")).toThrow(/disposed/);
+      runtime.stop();
+    },
+  );
+});
+
 describe("extension lifetime", () => {
+  test("slots are versioned, scoped and removed on disable", async () => {
+    setup();
+    let api!: ExtensionAPI;
+    const runtime = new ExtensionRuntime(
+      vi.fn(),
+      async () => ({
+        activate(value) {
+          api = value;
+        },
+      }),
+      vi.fn(),
+    );
+    const row = {
+      id: "files",
+      slot: "workspace.right" as const,
+      title: "Files",
+      view: () => [],
+    };
+    await runtime.reconcile([entry]);
+    expect(() => api.namespaces.list()).toThrow(/API 4/);
+    expect(() => api.ui.registerSlot(row)).toThrow(/API 4/);
+    await runtime.reconcile([]);
+    await runtime.reconcile([{ ...entry, api: 4, permissions: ["ui.page"] }]);
+    expect(api.ui.slots).toContain("workspace.right");
+    const handle = api.ui.registerSlot(row);
+    expect(() => handle.update({ slot: "home.welcome" })).toThrow(/ui.alter/);
+    expect(() => handle.update({ width: 10000 })).toThrow();
+    handle.update({ title: "Review" });
+    expect(runtime.slots.rows[0]?.title).toBe("Review");
+    expect(() => api.ui.registerSlot(row)).toThrow(/Duplicate/);
+    await runtime.reconcile([]);
+    expect(runtime.slots.rows).toHaveLength(0);
+    expect(() => handle.update({ title: "Stale" })).toThrow();
+    runtime.stop();
+  });
   test("disabled packages never fetch or execute code", async () => {
     setup();
     const load = vi.fn();

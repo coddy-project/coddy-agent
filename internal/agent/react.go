@@ -96,6 +96,7 @@ type SessionState interface {
 
 // Agent runs the ReAct loop for a single session turn.
 type Agent struct {
+	catalog             *turnCatalog
 	cfg                 *config.Config
 	state               SessionState
 	server              acp.UpdateSender
@@ -273,6 +274,8 @@ func (a *Agent) wireWorkspaceTool(env *tools.Env) {
 
 // Run executes the ReAct loop and returns the stop reason.
 func (a *Agent) Run(ctx context.Context, prompt []acp.ContentBlock) (turnStop string, turnErr error) {
+	a.startCatalog(ctx)
+	defer func() { a.catalog = nil }()
 	imageGeneration := llm.ImageGenerationEnabled(ctx)
 	if scoped, ok := a.state.(interface{ GetTurnImageGeneration() bool }); ok {
 		imageGeneration = imageGeneration || scoped.GetTurnImageGeneration()
@@ -2597,6 +2600,15 @@ func (a *Agent) runReActLoop(
 				return string(acp.StopReasonRefused), fmt.Errorf("stopped by hook: %s", reason)
 			}
 		}
+		if a.catalog != nil && a.catalog.changed {
+			a.catalog.changed = false
+			clear(canonicalUsage)
+			toolDefs = a.currentToolDefinitions(mode)
+			sys = a.buildSystemPromptParts(mode, activeSkills, toolDefs)
+			if len(messages) > 0 && messages[0].Role == llm.RoleSystem {
+				messages[0] = sys.message()
+			}
+		}
 		// The model folded its own history: the transcript the loop replays is
 		// shorter now, so the outgoing slice is rebuilt from it before the next
 		// call, the way an automatic compaction between steps rebuilds it. Done
@@ -2895,6 +2907,7 @@ func (a *Agent) executeToolCall(ctx context.Context, tc llm.ToolCall, env *tools
 	env.Confined = false
 	env.ReadPathAllowed = nil
 	env.Lang = ""
+	discovery := a.catalog.discovery(tc.Name)
 	if st := sessionStatePtr(a.state); st != nil {
 		env.Lang = st.GetTurnLang()
 		if r := st.GetTurnRestriction(); r != nil {
@@ -2969,6 +2982,11 @@ func (a *Agent) executeToolCall(ctx context.Context, tc llm.ToolCall, env *tools
 	// call replayed from history can still name a hidden tool; refuse it here so
 	// the mode boundary holds at execution time too. The session's toolset is
 	// checked right after the mode, before any hook or permission prompt.
+	if a.catalog != nil && offersTool(a.catalog.deferred, tc.Name) {
+		reason := "Discover this tool with " + a.catalog.discoveryName() + " before calling it."
+		a.finishToolCall(sessionDir, sessionID, tc, reason, nil, "cancelled")
+		return reason, nil
+	}
 	if refusal, refused := a.toolCallRefused(mode, tc.Name); refused {
 		a.finishToolCall(sessionDir, sessionID, tc, refusal, nil, "cancelled")
 		return refusal, nil
@@ -3030,12 +3048,37 @@ func (a *Agent) executeToolCall(ctx context.Context, tc llm.ToolCall, env *tools
 		}
 	}
 
+	if discovery {
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
+		result, err := a.catalog.search(tc.InputJSON)
+		outcome = ToolOutcomeOK
+		if err != nil {
+			outcome = ToolOutcomeError
+		}
+		return a.completeToolCall(ctx, sessionDir, sessionID, tc, hookRes, mode, result, err, 0)
+	}
 	if err := a.checkReadOnlyHTTP(mode, tc, env); err != nil {
 		a.finishToolCall(sessionDir, sessionID, tc, err.Error(), nil, "cancelled")
 		return err.Error(), nil
 	}
 
-	decision := a.toolPermission(ctx, tc, env, hookRes, skipPermission)
+	decision := a.toolPermission(ctx, tc, env, mode, hookRes, skipPermission)
+	// Use the same cancellation signal as the external executor. Once the
+	// executor returns a handled result, that result takes precedence below.
+	select {
+	case <-ctx.Done():
+		result := session.ToolResultCancelledBeforeRun
+		a.finishToolCall(sessionDir, sessionID, tc, result, nil, "cancelled")
+		return result, nil
+	default:
+	}
+	if decision.blocked != "" {
+		result := session.ToolResultHookBlockedPrefix + decision.blocked
+		a.finishToolCall(sessionDir, sessionID, tc, result, nil, "cancelled")
+		return result, nil
+	}
 	requiresPerm, forced, transferFiles := decision.required, decision.forced, decision.transferFiles
 	safetyNote, safetyRefusal := decision.safetyNote, decision.safetyRefusal
 
@@ -3177,6 +3220,17 @@ func (a *Agent) executeToolCall(ctx context.Context, tc llm.ToolCall, env *tools
 		}
 	}
 
+	if handled, output, editorErr := a.executeEditor(ctx, tc); handled {
+		ranFor = time.Since(started)
+		outcome = ToolOutcomeOK
+		if editorErr != nil {
+			outcome = ToolOutcomeError
+			execErr = tools.ApplyOutputLimitError(editorErr, tc.Name, env)
+		} else {
+			result = tools.ApplyOutputLimit(output, tc.Name, env)
+		}
+		return a.completeToolCall(ctx, sessionDir, sessionID, tc, hookRes, mode, result, execErr, ranFor)
+	}
 	// Check if it's an MCP tool (name contains __).
 	if idx := strings.Index(tc.Name, "__"); idx >= 0 {
 		serverName := tc.Name[:idx]
@@ -3246,11 +3300,11 @@ func (a *Agent) recordFileMutation(paths ...string) {
 }
 
 type toolPermissionDecision struct {
-	required, forced, transferFiles bool
-	safetyNote, safetyRefusal       string
+	required, forced, transferFiles    bool
+	safetyNote, safetyRefusal, blocked string
 }
 
-func (a *Agent) toolPermission(ctx context.Context, tc llm.ToolCall, env *tools.Env, hookRes preToolUseOutcome, skipPermission bool) toolPermissionDecision {
+func (a *Agent) toolPermission(ctx context.Context, tc llm.ToolCall, env *tools.Env, mode string, hookRes preToolUseOutcome, skipPermission bool) toolPermissionDecision {
 	// Check if tool requires permission.
 	tool, ok := a.registry.Get(tc.Name)
 	requiresPerm := (ok && tool.RequiresPermission) || a.desktopLimit(tc) > 0
@@ -3258,7 +3312,8 @@ func (a *Agent) toolPermission(ctx context.Context, tc llm.ToolCall, env *tools.
 	var sessCmdGrants, sessWriteGrants, sessHTTPGrants []string
 	// A restricted turn is not the turn of whoever granted "always allow":
 	// the grants of the session stay with the people who gave them.
-	if st := sessionStatePtr(a.state); st != nil && (st.GetTurnRestriction() == nil || !st.GetTurnRestriction().AskAlways) {
+	askAlways := askAlwaysTurn(a.state)
+	if st := sessionStatePtr(a.state); st != nil && !askAlways {
 		sessCmdGrants = st.GetPermissionCommandGrants()
 		sessWriteGrants = st.GetPermissionWriteGrants()
 		sessHTTPGrants = st.GetPermissionHTTPGrants()
@@ -3323,7 +3378,7 @@ func (a *Agent) toolPermission(ctx context.Context, tc llm.ToolCall, env *tools.
 
 	// A hook's allow skips the prompt; its ask forces one even in a mode that
 	// would auto-approve.
-	if hookRes.allow {
+	if hookRes.allow && !askAlways {
 		requiresPerm = false
 	}
 	if hookRes.ask {
@@ -3334,35 +3389,28 @@ func (a *Agent) toolPermission(ctx context.Context, tc llm.ToolCall, env *tools.
 		requiresPerm = true
 	}
 
-	// The decisions safety check stands in for the prompt of a shell command
-	// nobody allowed explicitly (decisions.go): safe runs without a prompt,
-	// anything else is asked about in every mode, bypass included, and is
-	// rejected where nobody answers. A command the allowlist, a session grant
-	// or a hook's allow approves is trusted and not checked, a hook's ask
-	// keeps its prompt, a restricted turn keeps every prompt for its surface
-	// to refuse, and a call the operator already approved (skipPermission) is
-	// not checked again.
-	safetyNote, safetyRefusal := "", ""
-	if a.cfg.Decisions.Enabled && !skipPermission && !hookRes.allow && !hookRes.ask && !askAlwaysTurn(a.state) {
-		if subject, ok := commandSafetySubject(tc.Name, tc.InputJSON, env); ok && !commandAllowlisted(tc, env, sessCmdGrants) {
-			verdict := a.classifyCommand(ctx, subject)
-			if verdict.safe {
-				requiresPerm = false
-			} else {
-				requiresPerm = true
-				safetyNote = "Safety check: " + verdict.reason + "."
-				safetyRefusal = verdict.refusal()
-			}
-		}
+	d := toolPermissionDecision{required: requiresPerm, forced: hookRes.ask || transferFiles, transferFiles: transferFiles}
+	if skipPermission || hookRes.allow || hookRes.ask || transferFiles || askAlways {
+		return d
 	}
-	// A hook's ask and the check's prompt are for a person: no mode and no
-	// surface answers them by itself.
-	forced := hookRes.ask || safetyNote != "" || transferFiles
-
-	return toolPermissionDecision{
-		required: requiresPerm, forced: forced, transferFiles: transferFiles,
-		safetyNote: safetyNote, safetyRefusal: safetyRefusal,
+	subject, command := commandSafetySubject(tc.Name, tc.InputJSON, env)
+	check := a.cfg.Decisions.Enabled && command && !commandAllowlisted(tc, env, sessCmdGrants)
+	if !check && !requiresPerm && (!ok || !tool.RequiresPermission) {
+		return d
 	}
+	if a.interceptPermission(ctx, mode, env.PermissionMode, tc, &d, check, nil) || !check || ctx.Err() != nil {
+		return d
+	}
+	verdict := a.classifyCommand(ctx, subject)
+	d.required, d.forced = !verdict.safe, !verdict.safe
+	if !verdict.safe {
+		d.safetyNote = "Safety check: " + verdict.reason + "."
+		d.safetyRefusal = verdict.refusal()
+	}
+	if ctx.Err() == nil {
+		a.interceptPermission(ctx, mode, env.PermissionMode, tc, &d, true, &verdict)
+	}
+	return d
 }
 
 // completeToolCall closes one tool call: PostToolUse feedback and the
@@ -3609,9 +3657,28 @@ func (a *Agent) callMCPTool(ctx context.Context, serverName, toolName, argsJSON 
 // session runs with (toolsets.go). It is resolved on every call, so a switch of
 // the model or of the toolset changes the set from the next request.
 func (a *Agent) currentToolDefinitions(mode string) []llm.ToolDefinition {
+	defs := a.availableToolDefinitions(mode)
+	if a.catalog == nil {
+		return defs
+	}
+	name := a.catalog.discoveryName()
+	allowed := false
+	if name != "" {
+		_, refused := a.toolCallRefused(mode, name)
+		allowed = !refused
+		if st := sessionStatePtr(a.state); st != nil {
+			allowed = allowed && st.GetTurnRestriction().Allows(name)
+		}
+	}
+	return a.catalog.project(defs, allowed)
+}
+
+// Internal dispatch and child agents need the actual tools, independent of
+// which descriptions the model has requested so far.
+func (a *Agent) availableToolDefinitions(mode string) []llm.ToolDefinition {
 	ts := a.activeToolset()
 	defs := filterToolDefsByToolset(a.sessionToolDefinitions(mode), ts)
-	if st := sessionStatePtr(a.state); st != nil && st.ReadOnlyWorkspaceGroup() {
+	if st := sessionStatePtr(a.state); st != nil && (a.catalog != nil || st.ReadOnlyWorkspaceGroup() || st.WorkspaceTab() != nil) {
 		restriction := st.GetTurnRestriction()
 		filtered := defs[:0]
 		for _, def := range defs {
@@ -3619,12 +3686,12 @@ func (a *Agent) currentToolDefinitions(mode string) []llm.ToolDefinition {
 				filtered = append(filtered, def)
 			}
 		}
-		return filtered
+		defs = filtered
 	}
-	if toolsetAllows(ts, session.SubagentPeersToolName) {
-		return defs
+	if !toolsetAllows(ts, session.SubagentPeersToolName) {
+		defs = withoutSiblingTools(defs)
 	}
-	return withoutSiblingTools(defs)
+	return defs
 }
 
 func withoutSiblingTools(defs []llm.ToolDefinition) []llm.ToolDefinition {
