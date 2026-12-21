@@ -57,6 +57,8 @@ import type { SessionRow } from "./types";
 const PIN_DRAG_SLOP_PX = 4;
 /** How long a finger holds a pinned row before it drags it rather than scrolls. */
 const PIN_HOLD_MS = 400;
+const GROUP_PAGE_SIZE = 10;
+const MAX_PAGES_PER_OPEN = 3;
 
 function pickFromSessionRowClick(
   ev: MouseEvent<HTMLDivElement>,
@@ -150,6 +152,7 @@ export function SessionsSidebar(props: {
   /** Session ids with an unresolved question_prompt in the composer. */
   questionPendingSessionIds?: ReadonlySet<string>;
   sessions: SessionRow[];
+  groupHints?: SessionRow[];
   error?: string | null;
   /**
    * What a refused change says, by the row it happened to. History is usually
@@ -311,13 +314,19 @@ export function SessionsSidebar(props: {
     void readProjects();
     return () => controller.abort();
   }, [isOpen, needsProjects]);
-  const projects = useMemo(
-    () => historyProjects(props.sessions, savedProjects),
-    [props.sessions, savedProjects],
-  );
-  // What the listing shows: the operator's project first, then every
-  // registered extension filter narrowing it further.
   const extensionFilters = useExtensionSessionFilters();
+  // An extension predicate needs the actual row, not just its grouping fields.
+  const hints = extensionFilters.some((f) => f.filter)
+    ? undefined
+    : props.groupHints;
+  const projects = useMemo(
+    () =>
+      historyProjects(
+        hints?.length ? props.sessions.concat(hints) : props.sessions,
+        savedProjects,
+      ),
+    [props.sessions, hints, savedProjects],
+  );
   const visibleSessions = useMemo(() => {
     const rows = applyProjectFilter(props.sessions, projectFilter);
     return applyExtensionSessionFilters(rows, extensionFilters);
@@ -330,9 +339,84 @@ export function SessionsSidebar(props: {
   );
 
   const groups = useMemo(
-    () => groupSessions(visibleSessions, groupMode, props.now, projects),
-    [visibleSessions, groupMode, props.now, projects],
+    () =>
+      groupSessions(
+        visibleSessions,
+        groupMode,
+        props.now,
+        projects,
+        hints && applyProjectFilter(hints, projectFilter),
+      ),
+    [visibleSessions, groupMode, props.now, projects, hints, projectFilter],
   );
+
+  const [limits, setLimits] = useState<ReadonlyMap<string, number>>(new Map());
+  useEffect(() => {
+    setLimits((prev) => (prev.size ? new Map() : prev));
+  }, [
+    groupMode,
+    projectFilter,
+    props.searchDraft,
+    archiveFilter,
+    sortKey,
+    isOpen,
+  ]);
+  function groupLimit(group: SessionGroup) {
+    if (
+      group.key === "pinned" ||
+      group.key === "unfiled" ||
+      groupMode === "none"
+    )
+      return group.rows.length;
+    return limits.get(group.key) ?? GROUP_PAGE_SIZE;
+  }
+  // A short list can leave the sentinel in view indefinitely. Keep the next
+  // server page reachable without expanding every long group first.
+  const manualPaging =
+    groups.some((g) => g.rows.length > groupLimit(g)) ||
+    (!!hints?.length &&
+      groupMode !== "none" &&
+      !groups.some((g) => g.rows.length && !collapsed.has(g.key)));
+
+  // Use the ordinary pager so the cursor and optimistic archive moves stay
+  // in step. Stop as soon as the requested group has a row or disappears.
+  // Another client can delete the hinted chat before its page arrives.
+  const pagesRequested = useRef(0);
+  const [opening, setOpening] = useState<{
+    key: string;
+    search: string;
+    project: SessionProjectFilter;
+  } | null>(null);
+  useEffect(() => {
+    if (!opening) return;
+    if (
+      !isOpen ||
+      !props.hasMore ||
+      (props.error && !props.loadingMore && pagesRequested.current > 0) ||
+      opening.project !== projectFilter ||
+      opening.search !== props.searchDraft ||
+      !groups.some((g) => g.key === opening.key && !g.rows.length)
+    ) {
+      setOpening(null);
+    } else if (!props.loadingMore) {
+      if (pagesRequested.current >= MAX_PAGES_PER_OPEN) {
+        setOpening(null);
+        return;
+      }
+      pagesRequested.current++;
+      props.onLoadMore();
+    }
+  }, [
+    opening,
+    projectFilter,
+    props.searchDraft,
+    groups,
+    isOpen,
+    props.hasMore,
+    props.loadingMore,
+    props.error,
+    props.onLoadMore,
+  ]);
 
   // What the label picker offers: the words this history already files under,
   // taken from the rows the drawer has loaded.
@@ -344,7 +428,16 @@ export function SessionsSidebar(props: {
   useEffect(() => {
     const root = listRef.current;
     const sent = sentinelRef.current;
-    if (!isOpen || !root || !sent || !props.hasMore || props.loadingMore) {
+    if (
+      !isOpen ||
+      !root ||
+      !sent ||
+      !props.hasMore ||
+      props.loadingMore ||
+      props.error ||
+      manualPaging ||
+      opening
+    ) {
       return;
     }
     const io = new IntersectionObserver(
@@ -362,6 +455,9 @@ export function SessionsSidebar(props: {
     isOpen,
     props.hasMore,
     props.loadingMore,
+    props.error,
+    manualPaging,
+    opening,
     props.sessions.length,
     props.onLoadMore,
   ]);
@@ -1011,7 +1107,10 @@ export function SessionsSidebar(props: {
               // Older rows can lack a path. Keep them accessible without a fictitious folder.
               if (group.key === "unfiled")
                 return group.rows.map((row) => renderRow(row));
-              const isCollapsed = collapsed.has(group.key);
+              const limit = groupLimit(group);
+              const pending = opening?.key === group.key;
+              const isCollapsed =
+                !pending && (!group.rows.length || collapsed.has(group.key));
               const label = groupLabel(group);
               return (
                 <div
@@ -1031,18 +1130,30 @@ export function SessionsSidebar(props: {
                           ? t("sessions.group.expand", { group: label })
                           : t("sessions.group.collapse", { group: label })
                       }
-                      onClick={() =>
+                      onClick={() => {
+                        if (!group.rows.length) {
+                          pagesRequested.current = 0;
+                          setOpening(
+                            pending
+                              ? null
+                              : {
+                                  key: group.key,
+                                  search: props.searchDraft,
+                                  project: projectFilter,
+                                },
+                          );
+                        }
                         setCollapsed((prev) => {
                           const next = new Set(prev);
-                          if (next.has(group.key)) {
+                          if (isCollapsed) {
                             next.delete(group.key);
                           } else {
                             next.add(group.key);
                           }
                           writeCollapsedSessionGroups(next);
                           return next;
-                        })
-                      }
+                        });
+                      }}
                     >
                       <span className="session-group-label">{label}</span>
                       <Chevron
@@ -1081,11 +1192,31 @@ export function SessionsSidebar(props: {
                       {group.subLabel}
                     </div>
                   ) : null}
+                  {pending && !group.rows.length ? (
+                    <div className="sessions-loading-more" role="status">
+                      {t("sessions.loadingMore")}
+                    </div>
+                  ) : null}
                   {isCollapsed
                     ? null
                     : group.key === "pinned"
                       ? group.rows.map((row, index) => renderRow(row, index))
-                      : group.rows.map((row) => renderRow(row))}
+                      : group.rows.slice(0, limit).map((row) => renderRow(row))}
+                  {!isCollapsed && group.rows.length > limit ? (
+                    <button
+                      type="button"
+                      className="session-group-more"
+                      aria-label={`${t("sessions.manage.loadMore")} · ${group.subLabel ?? label}`}
+                      onClick={() =>
+                        setLimits((prev) =>
+                          new Map(prev).set(group.key, limit + GROUP_PAGE_SIZE),
+                        )
+                      }
+                    >
+                      <Chevron pointing="down" />
+                      {t("sessions.manage.loadMore")}
+                    </button>
+                  ) : null}
                 </div>
               );
             })}
@@ -1094,7 +1225,17 @@ export function SessionsSidebar(props: {
           className="sessions-scroll-sentinel"
           aria-hidden
         />
-        {props.loadingMore ? (
+        {(props.error || (manualPaging && props.hasMore)) &&
+        !props.loadingMore ? (
+          <button
+            type="button"
+            className="sessions-page-more"
+            onClick={props.onLoadMore}
+          >
+            {t(props.error ? "sessions.retry" : "sessions.nextPage")}
+          </button>
+        ) : null}
+        {props.loadingMore && !opening ? (
           <div
             className="sessions-loading-more"
             data-testid="sessions-loading-more"

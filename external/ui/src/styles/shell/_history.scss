@@ -659,6 +659,40 @@
   margin-bottom: 4px;
 }
 
+.session-group-more,
+.sessions-page-more {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-height: 34px;
+  border: 0;
+  background: transparent;
+  color: mix-text(62%);
+  font: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+
+  &:hover,
+  &:focus-visible {
+    color: var(--text);
+    background: mix-text(5%);
+  }
+}
+
+/* Match the mark and title columns of the chats directly above. */
+.session-group-more {
+  padding: 4px 12px 4px 14px;
+  gap: 9px;
+  border-radius: 8px;
+}
+
+.sessions-page-more {
+  justify-content: center;
+  margin-top: 6px;
+  border-top: 1px solid mix-text(8%);
+  min-height: 40px;
+}
+
 /* The heading is the folder's own name with a caret after it. All of the row up to
    the plus is the fold target, without a band across the list. The name keeps the
    case the folder has - upper-casing a path is a small lie. */

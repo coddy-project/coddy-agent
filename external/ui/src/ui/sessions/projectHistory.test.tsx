@@ -14,6 +14,7 @@ import {
   isSessionProjectFilter,
   type SessionProjectFilter,
 } from "./projectFilter";
+import type { SessionRow } from "./types";
 import type { SessionGroupMode } from "./sessionGroups";
 import {
   readSessionPref,
@@ -44,11 +45,19 @@ const sessions = [
 ];
 function History({
   rows = sessions,
+  groupHints,
+  error = null,
+  loadingMore = false,
+  searchDraft = "",
   initialGroupMode = "none",
   hasMore = false,
   onLoadMore = () => {},
 }: {
-  rows?: typeof sessions;
+  rows?: SessionRow[];
+  groupHints?: SessionRow[];
+  error?: string | null;
+  loadingMore?: boolean;
+  searchDraft?: string;
   initialGroupMode?: SessionGroupMode;
   hasMore?: boolean;
   onLoadMore?: () => void;
@@ -64,6 +73,8 @@ function History({
       open
       sessionId=""
       sessions={rows}
+      {...(groupHints ? { groupHints } : {})}
+      error={error}
       projectFilter={projectFilter}
       onProjectFilterChange={(filter) => {
         setFilter(filter);
@@ -73,11 +84,11 @@ function History({
       onGroupModeChange={setMode}
       onDelete={vi.fn()}
       onPick={vi.fn()}
-      searchDraft=""
+      searchDraft={searchDraft}
       onSearchDraftChange={vi.fn()}
       onSearchClear={vi.fn()}
       hasMore={hasMore}
-      loadingMore={false}
+      loadingMore={loadingMore}
       onLoadMore={onLoadMore}
     />
   );
@@ -217,4 +228,310 @@ test("a project filter keeps paging when the first page contains no matches", ()
   expect(screen.queryByTestId("session-row-another")).toBeNull();
   expect(screen.queryByTestId("sessions-empty")).toBeNull();
   expect(disconnect).toHaveBeenCalledTimes(1);
+});
+
+function stubPaging() {
+  const observe = vi.fn();
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      observe = observe;
+      disconnect() {}
+    },
+  );
+  return observe;
+}
+
+test("Folder shows off-page paths before scrolling and opens them on demand", () => {
+  stubPaging();
+  writeSessionPref(SESSION_PREF_COOKIES.project, `project:${id}`);
+  const onLoadMore = vi.fn();
+  const folder = { id: "late", cwd: "/old/repo", workspaceGroupId: id };
+  const { rerender } = render(
+    <History
+      initialGroupMode="workspace"
+      hasMore
+      onLoadMore={onLoadMore}
+      groupHints={[
+        folder,
+        { id: "hidden", cwd: "/hidden", workspaceGroupId: other },
+        { id: "dup", cwd, workspaceGroupId: id },
+      ]}
+    />,
+  );
+  expect(screen.queryByText("hidden")).toBeNull();
+  expect(screen.getAllByText("repo")).toHaveLength(2);
+  expect(screen.getByText(folder.cwd)).toBeInTheDocument();
+  const heading = screen.getByTestId(`session-group-toggle-cwd:${folder.cwd}`);
+  expect(heading).toHaveAttribute("aria-expanded", "false");
+  expect(onLoadMore).not.toHaveBeenCalled();
+  fireEvent.click(heading);
+  expect(onLoadMore).toHaveBeenCalledTimes(1);
+  rerender(
+    <History
+      rows={[...sessions, { ...sessions[2]!, id: "old", cwd: folder.cwd }]}
+    />,
+  );
+  expect(screen.getAllByText("repo")).toHaveLength(2);
+  expect(heading).toHaveAttribute("aria-expanded", "true");
+  expect(screen.getByTestId("session-row-old")).toBeInTheDocument();
+});
+
+test("a failed folder page stops loading and the heading can retry", () => {
+  const observe = stubPaging();
+  const onLoadMore = vi.fn();
+  const view = (error: string | null, loadingMore = false, match = false) => (
+    <History
+      initialGroupMode="workspace"
+      hasMore
+      onLoadMore={onLoadMore}
+      groupHints={[{ id: "late", cwd: "/old" }]}
+      loadingMore={loadingMore}
+      error={error}
+      rows={match ? [...sessions, { id: "late", cwd: "/old" }] : sessions}
+    />
+  );
+  const { rerender } = render(view(null));
+  const heading = screen.getByTestId("session-group-toggle-cwd:/old");
+  fireEvent.click(heading);
+  rerender(view(null, true));
+  observe.mockClear();
+  rerender(view("offline"));
+  expect(observe).not.toHaveBeenCalled();
+  expect(heading).toHaveAttribute("aria-expanded", "false");
+  expect(onLoadMore).toHaveBeenCalledTimes(1);
+  fireEvent.click(heading);
+  expect(onLoadMore).toHaveBeenCalledTimes(2);
+  rerender(view("offline", true));
+  rerender(view(null));
+  expect(onLoadMore).toHaveBeenCalledTimes(3);
+  rerender(view(null, true));
+  rerender(view(null, false, true));
+  expect(heading).toHaveAttribute("aria-expanded", "true");
+  expect(screen.getByTestId("session-row-late")).toBeInTheDocument();
+});
+
+test("opening pages to the first match, but does not follow a changed search", () => {
+  stubPaging();
+  const onLoadMore = vi.fn();
+  const view = (loadingMore: boolean, searchDraft = "", match = false) => (
+    <History
+      initialGroupMode="workspace"
+      hasMore
+      onLoadMore={onLoadMore}
+      groupHints={[{ id: "late", cwd: "/old" }]}
+      searchDraft={searchDraft}
+      loadingMore={loadingMore}
+      rows={
+        match
+          ? [...sessions, { id: "old", title: "Old", cwd: "/old" }]
+          : sessions
+      }
+    />
+  );
+  const { rerender } = render(view(false));
+  const heading = screen.getByTestId("session-group-toggle-cwd:/old");
+  fireEvent.click(heading);
+  rerender(view(true));
+  expect(onLoadMore).toHaveBeenCalledTimes(1);
+  rerender(view(false));
+  expect(onLoadMore).toHaveBeenCalledTimes(2);
+  rerender(view(true));
+  rerender(view(false, "changed"));
+  expect(onLoadMore).toHaveBeenCalledTimes(2);
+  expect(heading).toHaveAttribute("aria-expanded", "false");
+  fireEvent.click(heading);
+  rerender(view(true, "changed"));
+  rerender(view(false, "changed", true));
+  expect(onLoadMore).toHaveBeenCalledTimes(3);
+  expect(screen.getByTestId("session-row-old")).toBeInTheDocument();
+});
+
+function chats(path: string, count: number) {
+  return Array.from({ length: count }, (_, i) => ({
+    id: `${path}-${i}`,
+    title: `Chat ${i}`,
+    cwd: path,
+    workspaceGroupId: id,
+    updatedAt: new Date().toISOString(),
+  }));
+}
+
+test("History reveals ten more chats in just the chosen group", () => {
+  render(
+    <History
+      initialGroupMode="workspace"
+      rows={[...chats("/one", 21), ...chats("/two", 11)]}
+    />,
+  );
+  const one = within(screen.getByTestId("session-group-cwd:/one"));
+  const two = within(screen.getByTestId("session-group-cwd:/two"));
+  expect(one.getAllByTestId(/^session-row-/)).toHaveLength(10);
+  const more = one.getByText("Load more");
+  fireEvent.click(more);
+  expect(one.getAllByTestId(/^session-row-/)).toHaveLength(20);
+  expect(two.getAllByTestId(/^session-row-/)).toHaveLength(10);
+  fireEvent.click(more);
+  expect(one.getByTestId("session-row-/one-20")).toBeInTheDocument();
+  expect(one.queryByText("Load more")).toBeNull();
+});
+
+test.each(["workspace", "project", "time", "tag"] as const)(
+  "%s waits for hidden rows before resuming infinite scroll",
+  (mode) => {
+    const observe = stubPaging();
+    const onLoadMore = vi.fn();
+    const view = (count: number) => (
+      <History
+        initialGroupMode={mode}
+        rows={chats("/one", count)}
+        hasMore
+        onLoadMore={onLoadMore}
+      />
+    );
+    const { rerender } = render(view(10));
+    expect(screen.queryByText("Load more")).toBeNull();
+    observe.mockClear();
+    rerender(view(11));
+    expect(observe).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("session-row-/one-10")).toBeNull();
+    expect(screen.getByText("Load next page")).toBeInTheDocument();
+    fireEvent.click(screen.getByText("Load more"));
+    expect(screen.getByTestId("session-row-/one-10")).toBeInTheDocument();
+    expect(onLoadMore).not.toHaveBeenCalled();
+    expect(observe).toHaveBeenCalledOnce();
+  },
+);
+
+test.each([
+  ["project", `project:${other}`],
+  ["project", "no-project"],
+  ["time", "older"],
+  ["tag", "tag:blue"],
+  ["tag", "tag:green"],
+  ["tag", "untagged"],
+] as const)(
+  "%s opens a later %s without rendering hints as chats",
+  (mode, key) => {
+    stubPaging();
+    const onLoadMore = vi.fn();
+    const groupHints = [
+      {
+        ...sessions[3]!,
+        updatedAt: "2001-01-01T00:00:00Z",
+        tags: ["blue", "green"],
+      },
+      sessions[0]!,
+    ];
+    const { rerender } = render(
+      <History
+        rows={[
+          {
+            ...sessions[2]!,
+            updatedAt: new Date().toISOString(),
+            tags: ["local"],
+          },
+        ]}
+        groupHints={groupHints}
+        initialGroupMode={mode}
+        hasMore
+        onLoadMore={onLoadMore}
+      />,
+    );
+    const button = screen.getByTestId(`session-group-toggle-${key}`);
+    expect(button).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getAllByTestId(/^session-row-/)).toHaveLength(1);
+    fireEvent.click(button);
+    expect(onLoadMore).toHaveBeenCalledOnce();
+    rerender(<History rows={groupHints} initialGroupMode={mode} />);
+    expect(button).toHaveAttribute("aria-expanded", "true");
+  },
+);
+
+test("flat history keeps all loaded rows and has no group controls", () => {
+  render(<History rows={chats("/one", 30)} />);
+  expect(screen.getAllByTestId(/^session-row-/)).toHaveLength(30);
+  expect(screen.queryByText("Load more")).toBeNull();
+});
+
+test("an off-page project alone waits for the reader, even with a visible sentinel", () => {
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      callback: IntersectionObserverCallback;
+      constructor(callback: IntersectionObserverCallback) {
+        this.callback = callback;
+      }
+      observe() {
+        this.callback(
+          [{ isIntersecting: true } as IntersectionObserverEntry],
+          this as unknown as IntersectionObserver,
+        );
+      }
+      disconnect() {}
+    },
+  );
+  writeSessionPref(SESSION_PREF_COOKIES.project, `project:${other}`);
+  const onLoadMore = vi.fn();
+  render(
+    <History
+      initialGroupMode="project"
+      rows={[sessions[2]!]}
+      groupHints={[sessions[3]!]}
+      hasMore
+      onLoadMore={onLoadMore}
+    />,
+  );
+  expect(onLoadMore).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByText("Billing"));
+  expect(onLoadMore).toHaveBeenCalledOnce();
+});
+
+test("retry is available even when a failed first page has no cursor", () => {
+  const onLoadMore = vi.fn();
+  render(<History error="offline" onLoadMore={onLoadMore} />);
+  fireEvent.click(screen.getByText("Retry"));
+  expect(onLoadMore).toHaveBeenCalledOnce();
+});
+
+test("a stale heading stops after three pages and can be opened again", () => {
+  stubPaging();
+  const onLoadMore = vi.fn();
+  const view = (count: number, loadingMore = false) => (
+    <History
+      rows={chats("/one", count)}
+      initialGroupMode="workspace"
+      hasMore
+      groupHints={[{ id: "gone", cwd: "/old" }]}
+      loadingMore={loadingMore}
+      onLoadMore={onLoadMore}
+    />
+  );
+  const { rerender } = render(view(30));
+  const heading = screen.getByTestId("session-group-toggle-cwd:/old");
+  fireEvent.click(heading);
+  for (const n of [30, 60, 90]) {
+    rerender(view(n, true));
+    rerender(view(n + 30));
+  }
+  expect(onLoadMore).toHaveBeenCalledTimes(3);
+  fireEvent.click(heading);
+  expect(onLoadMore).toHaveBeenCalledTimes(4);
+});
+
+test("pins stay in one draggable list above a limited tag group", () => {
+  const rows = chats("/repo", 24).map((r, i) => ({
+    ...r,
+    pinned: i < 12,
+    tags: ["work"],
+  }));
+  render(<History initialGroupMode="tag" rows={rows} />);
+  expect(
+    within(screen.getByTestId("session-group-pinned")).getAllByTestId(
+      /^session-row-/,
+    ),
+  ).toHaveLength(12);
+  const more = screen.getByRole("button", { name: "Load more · work" });
+  expect(more).not.toHaveClass("settings-btn");
+  expect(more.querySelector(".coddy-chevron--down")).not.toBeNull();
 });

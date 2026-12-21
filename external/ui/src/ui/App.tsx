@@ -258,6 +258,7 @@ import {
 import {
   DEFAULT_SESSION_GROUP_MODE,
   readSessionGroupCookie,
+  sessionGroupBoundaries,
   writeSessionGroupCookie,
   type SessionGroupMode,
 } from "./sessions/sessionGroups";
@@ -523,6 +524,7 @@ function randomSessionId(): string {
 
 /** One page of GET /coddy/sessions. */
 type SessionsPage = {
+  groupHints?: SessionRow[];
   sessions: SessionRow[];
   nextCursor?: string | null;
   hasMore?: boolean;
@@ -1809,6 +1811,9 @@ export function App() {
   // The same, for pinning.
   const pinningRef = useRef<Set<string>>(new Set());
   const [newChatWorkspaceEpoch, setNewChatWorkspaceEpoch] = useState(0);
+  const [groupHints, setGroupHints] = useState<SessionRow[]>([]);
+  const [groupDate, setGroupDate] = useState(Date.now);
+  const groupQuery = useRef<string>("");
   const [sessionsHasMore, setSessionsHasMore] = useState(false);
   const [sessionsLoadingMore, setSessionsLoadingMore] = useState(false);
   const sessionsHasMoreRef = useRef(false);
@@ -4058,6 +4063,12 @@ export function App() {
       ps.set("sort", sessionsSortKey);
       ps.set("order", defaultSortOrder(sessionsSortKey));
       ps.set("include_activity", "true");
+      const requestedAt = Date.now();
+      if (sessionsOpen && reset) {
+        ps.set("include_groups", "true");
+        for (const since of sessionGroupBoundaries(requestedAt))
+          ps.append("group_since", String(since));
+      }
       const seq = ++sessionsListSeqRef.current;
       if (reset) sessionsListResetSeqRef.current = seq;
       if (page) {
@@ -4125,6 +4136,10 @@ export function App() {
       }
       if (!res.ok || !res.data) {
         if (activityOnly) return null;
+        if (reset) {
+          setGroupHints([]);
+          setSessionsHasMore(false);
+        }
         setSessionsError(t("app.backendUnavailable", { status: res.status }));
         return null;
       }
@@ -4208,6 +4223,18 @@ export function App() {
       setSessionsCursor(nextCur);
       sessionsCursorRef.current = nextCur;
       const hm = !!res.data.hasMore;
+      if (reset) {
+        groupQuery.current = ps.toString();
+        setGroupDate(requestedAt);
+      }
+      if (reset || !hm) {
+        setGroupHints(res.data.groupHints ?? []);
+      } else {
+        // Drop the hint once the group's last row is in the loaded window.
+        // Archiving that row can then remove the heading without a reload.
+        const loaded = new Set(res.data.sessions.map((row) => row.id));
+        setGroupHints((prev) => prev.filter((f) => !loaded.has(f.id)));
+      }
       setSessionsHasMore(hm);
       sessionsHasMoreRef.current = hm;
       return next;
@@ -4558,6 +4585,7 @@ export function App() {
     if (!sessionsOpen) {
       return;
     }
+    setGroupHints([]);
     void loadSessionsList(true);
   }, [
     sessionsOpen,
@@ -4569,6 +4597,53 @@ export function App() {
     headers,
     t,
     loadSessionsList,
+  ]);
+
+  // At local midnight yesterday's last match may no longer cover today's
+  // buckets. Ask for the tail after the loaded window, keeping its cursor.
+  useEffect(() => {
+    if (!sessionsOpen || sessionGroupMode !== "time") return;
+    const controller = new AbortController();
+    const tomorrow = new Date(groupDate);
+    tomorrow.setHours(24, 0, 0, 0);
+    const timer = window.setTimeout(
+      async () => {
+        const now = Date.now();
+        if (sessionsCursor && groupHints.length) {
+          const ps = new URLSearchParams(groupQuery.current);
+          ps.set("limit", "1");
+          ps.set("cursor", String(Math.max(0, Number(sessionsCursor) - 1)));
+          ps.delete("include_activity");
+          ps.delete("group_since");
+          for (const since of sessionGroupBoundaries(now))
+            ps.append("group_since", String(since));
+          const res = await fetchJSON<SessionsPage>(`/coddy/sessions?${ps}`, {
+            headers,
+            signal: controller.signal,
+          }).catch(() => ({ ok: false, status: 0, data: undefined }));
+          if (controller.signal.aborted) return;
+          if (res.ok && res.data) setGroupHints(res.data.groupHints ?? []);
+          else
+            setSessionsError(
+              t("app.backendUnavailable", { status: res.status }),
+            );
+        }
+        setGroupDate(now);
+      },
+      Math.max(0, tomorrow.getTime() - Date.now()),
+    );
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [
+    sessionsOpen,
+    sessionGroupMode,
+    groupDate,
+    sessionsCursor,
+    groupHints,
+    headers,
+    t,
   ]);
 
   /**
@@ -8716,6 +8791,8 @@ export function App() {
     permissionPendingSessionIds: permissionPendingSids,
     questionPendingSessionIds: questionPendingSids,
     sessions: sessionsForSidebar,
+    groupHints,
+    now: groupDate,
     ...(sessionsError ? { error: sessionsError } : {}),
     rowErrors: sessionRowErrors,
     open: sessionsOpen,
@@ -8783,7 +8860,8 @@ export function App() {
     onSearchClear: () => setSessionFilterDraft(""),
     hasMore: sessionsHasMore,
     loadingMore: sessionsLoadingMore,
-    onLoadMore: () => void loadSessionsList(false),
+    onLoadMore: () =>
+      void loadSessionsList(!!sessionsError && sessionsCursor === null),
   };
 
   // Every screen of the rail, whether it is on screen and what Escape does to
