@@ -405,8 +405,14 @@ function SchemaField(props: {
   }
 
   if (t === "array" && schema.items) {
-    const arr = Array.isArray(value) ? [...value] : [];
     const itemSchema = schema.items;
+    // Enum lists such as search engines have real defaults. Object lists
+    // (providers, models) carry example rows, not configured entries.
+    const arr = Array.isArray(value)
+      ? value
+      : value == null && itemSchema.enum && Array.isArray(schema.default)
+        ? schema.default
+        : [];
     const scalarItems = isScalarItem(itemSchema);
     const setCount = schema.writeOnly ? configuredCount(schema, parentObj) : 0;
     return box(
