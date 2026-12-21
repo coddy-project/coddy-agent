@@ -331,10 +331,8 @@ export function deriveSettingsSections(
       kind: "object",
       schemaKey: key,
     });
-    // The MCP servers tab follows Tools. It edits no key of the settings
-    // document: the servers live in <home>/mcp.json and the project's
-    // .coddy/mcp.json and the tab drives /coddy/mcp*, so no schema property
-    // brings it in (the old mcp_servers key is gone from config.yaml).
+    // The MCP tab follows Tools. It combines the API-managed servers and
+    // trust policy with the config document's idle timeout.
     if (key === "tools") {
       out.push({
         id: MCP_SECTION_ID,
@@ -425,6 +423,10 @@ export const SETTINGS_TEXTS = {
   mcpDiscovery: {
     label: "mcp.discovery.legend",
     desc: "mcp.discovery.description",
+  },
+  mcpIdleTimeout: {
+    label: "mcp.idleTimeout.label",
+    desc: "mcp.idleTimeout.description",
   },
   mcpServers: {
     label: "mcp.servers.legend",

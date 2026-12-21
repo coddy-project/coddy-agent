@@ -99,6 +99,66 @@ test("spawn_agent displays identity and bottom model/reasoning/timeout metadata"
   );
 });
 
+test.each([
+  ["en", "bg_5", "resuming a subagent"],
+  ["ru", "sess_child", "продолжаю работу субагента"],
+] as const)("%s names a resume in the tool header", (locale, resume, label) => {
+  initLocale(locale);
+  render(
+    <ToolCallMessage
+      toolCallId="resume"
+      title="spawn_agent"
+      status="completed"
+      argsText={JSON.stringify({ ...JSON.parse(args), resume })}
+    />,
+  );
+  const row = screen.getByTestId("tool-details-resume");
+  expect(row.querySelector("summary")).toHaveTextContent(label);
+  expect(row).not.toHaveTextContent(resume);
+});
+
+test.each([
+  { files: undefined, prompt: undefined },
+  { files: ["notes.md"], prompt: undefined },
+  { files: ["notes.md"], prompt: "  " },
+])(
+  "a resume without prompt text keeps the ID out of the preview: %j",
+  ({ files, prompt }) => {
+    render(
+      <ToolCallMessage
+        toolCallId="no-prompt"
+        title="spawn_agent"
+        status={files ? "completed" : "failed"}
+        argsText={JSON.stringify({
+          agent: "explore",
+          resume: "sess_child",
+          prompt,
+          files,
+        })}
+      />,
+    );
+    const row = screen.getByTestId("tool-details-no-prompt");
+    expect(row.querySelector("summary")).toHaveTextContent(
+      "resuming a subagent",
+    );
+    expect(row).not.toHaveTextContent("sess_child");
+    expect(screen.queryByTestId("permission-preview-viewport")).toBeNull();
+    if (files) expect(row).toHaveTextContent("notes.md");
+  },
+);
+
+test.each([undefined, "  ", 42])("no resume for %s", (resume) => {
+  render(
+    <ToolCallMessage
+      toolCallId="fresh"
+      title="spawn_agent"
+      status="completed"
+      argsText={JSON.stringify({ ...JSON.parse(args), resume })}
+    />,
+  );
+  expect(screen.getByText("starting a subagent")).toBeInTheDocument();
+});
+
 test("spawn agent prompt expands through the shared localized overflow control", () => {
   promptHeights({ scrollHeight: 160, clientHeight: 60 });
   render(

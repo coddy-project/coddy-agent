@@ -1323,6 +1323,15 @@ func (s *cliTUIState) stubStartsSpawnAgent(agent, description, prompt string) er
 	return s.waitScreen("spawn_agent "+agent, stubTurnReach)
 }
 
+func (s *cliTUIState) stubResumesSpawnAgent(agent, id string) error {
+	args, err := json.Marshal(map[string]interface{}{"agent": agent, "resume": id})
+	if err != nil {
+		return err
+	}
+	s.directives <- stubDirective{kind: "tool_start", tool: "spawn_agent", argsJSON: string(args)}
+	return s.waitScreen("spawn_agent "+agent, stubTurnReach)
+}
+
 func (s *cliTUIState) transcriptShowsPendingToolBox(tool string) error {
 	return s.waitScreen(tool, 2*time.Second)
 }
@@ -2176,6 +2185,7 @@ func initializeCLITUIScenario(sc *godog.ScenarioContext, t testing.TB) {
 		return s.stubStartsToolCall(tool, "name", name)
 	})
 	sc.Step(`^the stub turn starts a spawn_agent call for "([^"]*)" described as "([^"]*)" with the prompt "([^"]*)"$`, s.stubStartsSpawnAgent)
+	sc.Step(`^the stub turn resumes spawn_agent "([^"]*)" with id "([^"]*)"$`, s.stubResumesSpawnAgent)
 	sc.Step(`^the stub turn starts a tool call named "([^"]*)" with argument command "([^"]*)"$`, func(tool, command string) error {
 		// A run_command box titles itself "$ <command>", not with the tool name,
 		// so readiness is the command string appearing on screen.

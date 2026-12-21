@@ -463,7 +463,7 @@ test("the project trust policy is edited in this tab, not in a separate section"
   );
 });
 
-test("discovery and servers are two fieldsets, discovery first", async () => {
+test("the idle timeout sits between discovery and the server list", async () => {
   stubFetch();
   const { container } = render(<MCPSection />);
   await waitFor(() => expect(screen.getByTestId("mcp-list")).toBeTruthy());
@@ -471,8 +471,12 @@ test("discovery and servers are two fieldsets, discovery first", async () => {
   const legends = [
     ...container.querySelectorAll(".settings-mcp-section legend"),
   ].map((e) => e.textContent);
-  expect(legends).toEqual(["MCP discovery", "MCP servers"]);
-  // The policy picker belongs to the first box, the list to the second.
+  expect(legends).toEqual([
+    "MCP discovery",
+    "Idle timeout (seconds)",
+    "MCP servers",
+  ]);
+  // The policy picker belongs to the first box, the list to the last.
   expect(
     screen.getByTestId("mcp-project-trust").closest("fieldset")?.className,
   ).toContain("mcp-discovery-box");

@@ -1893,6 +1893,9 @@ export const messagesEn: Record<string, string> = {
     "The entry changed in its file since this editor opened. Cancel and open it again to see what it holds now.",
   "mcp.error.load": "Could not load the MCP servers: {message}",
   "mcp.error.request": "MCP request failed: {message}",
+  "mcp.idleTimeout.label": "Idle timeout (seconds)",
+  "mcp.idleTimeout.description":
+    "How long to keep an MCP server running after the last session releases it. Leave blank for 300 seconds or enter 0 to stop it immediately. Click Save all sections to apply.",
   "mcp.discovery.legend": "MCP discovery",
   "mcp.discovery.projectServersLabel": "Project servers",
   "mcp.servers.legend": "MCP servers",
@@ -3080,6 +3083,7 @@ export const messagesEn: Record<string, string> = {
   "tool.name.rm": "removing a path",
   "tool.name.rmdir": "removing a directory",
   "tool.name.load_skill": "loading a skill",
+  "tool.name.spawn_agent_resume": "resuming a subagent",
   "tool.name.spawn_agent": "starting a subagent",
   "tool.name.switch_model": "switching the model",
   "tool.name.question": "asking a question",
