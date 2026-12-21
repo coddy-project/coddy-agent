@@ -269,11 +269,9 @@ function HistoryDialog({
     "localStorage",
     "1",
   );
-  const searchable = all.length > 8;
   const searchRef = useRef<HTMLInputElement>(null);
   const [searchFocused, setSearchFocused] = useState(false);
   useEffect(() => {
-    if (!searchable) return;
     function shortcut(e: KeyboardEvent) {
       if (
         e.key !== "/" ||
@@ -303,8 +301,8 @@ function HistoryDialog({
     }
     window.addEventListener("keydown", shortcut);
     return () => window.removeEventListener("keydown", shortcut);
-  }, [searchable]);
-  const needle = searchable ? query.trim().toLowerCase() : "";
+  }, []);
+  const needle = query.trim().toLowerCase();
   const entries = useMemo(() => {
     if (!needle) return all;
     if (/^#\d+$/.test(needle))
@@ -513,56 +511,54 @@ function HistoryDialog({
         </button>
       </header>
       <div className="sessions-search-row">
-        {searchable && (
-          <div className="history-search-field">
-            <input
-              type="search"
-              ref={searchRef}
-              onFocus={() => setSearchFocused(true)}
-              onBlur={() => setSearchFocused(false)}
-              className="sessions-search-input"
-              aria-keyshortcuts="/"
-              value={query}
-              aria-label={t("chat.prompts.find")}
-              placeholder={t("chat.prompts.find")}
-              onChange={(e) => setQuery(e.currentTarget.value)}
-              onKeyDown={(e) => {
-                if (e.nativeEvent.isComposing) return;
-                if (e.key === "Escape" && query) {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  setQuery("");
-                  return;
+        <div className="history-search-field">
+          <input
+            type="search"
+            ref={searchRef}
+            onFocus={() => setSearchFocused(true)}
+            onBlur={() => setSearchFocused(false)}
+            className="sessions-search-input"
+            aria-keyshortcuts="/"
+            value={query}
+            aria-label={t("chat.prompts.find")}
+            placeholder={t("chat.prompts.placeholder")}
+            onChange={(e) => setQuery(e.currentTarget.value)}
+            onKeyDown={(e) => {
+              if (e.nativeEvent.isComposing) return;
+              if (e.key === "Escape" && query) {
+                e.preventDefault();
+                e.stopPropagation();
+                setQuery("");
+                return;
+              }
+              if (e.key === "Enter" || e.key === "ArrowDown") {
+                e.preventDefault();
+                const first = entries[0];
+                if (!first) return;
+                if (e.key === "Enter") choose(first.turn);
+                else {
+                  flushSync(() => setOffset(0));
+                  historyList.current?.querySelector("button")?.focus();
                 }
-                if (e.key === "Enter" || e.key === "ArrowDown") {
-                  e.preventDefault();
-                  const first = entries[0];
-                  if (!first) return;
-                  if (e.key === "Enter") choose(first.turn);
-                  else {
-                    flushSync(() => setOffset(0));
-                    historyList.current?.querySelector("button")?.focus();
-                  }
-                }
+              }
+            }}
+          />
+          {(query || !searchFocused) && (
+            <button
+              type="button"
+              className="history-search-action"
+              aria-label={t(
+                query ? "sessions.clearSearch" : "sessions.focusSearch",
+              )}
+              onClick={() => {
+                searchRef.current?.focus();
+                setQuery("");
               }}
-            />
-            {(query || !searchFocused) && (
-              <button
-                type="button"
-                className="history-search-action"
-                aria-label={t(
-                  query ? "sessions.clearSearch" : "sessions.focusSearch",
-                )}
-                onClick={() => {
-                  searchRef.current?.focus();
-                  setQuery("");
-                }}
-              >
-                {query ? "×" : <kbd aria-hidden="true">/</kbd>}
-              </button>
-            )}
-          </div>
-        )}
+            >
+              {query ? "×" : <kbd aria-hidden="true">/</kbd>}
+            </button>
+          )}
+        </div>
         <PromptOptions
           time={time}
           setTime={setTime}
@@ -582,7 +578,9 @@ function HistoryDialog({
       ) : (target !== null && !targetId) || loading ? (
         <div role="status">{t("chat.transcriptEarlier.loading")}</div>
       ) : !entries.length ? (
-        <div>{t(needle ? "chat.prompts.noMatch" : "chat.prompts.empty")}</div>
+        <div>
+          {t(all.length ? "chat.prompts.noMatch" : "chat.prompts.empty")}
+        </div>
       ) : null}
       <ol
         ref={historyList}

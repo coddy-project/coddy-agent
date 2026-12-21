@@ -693,9 +693,17 @@ test("long histories filter safe previews, retain duplicate targets and accept t
   fireEvent.keyDown(input, { key: "Enter" });
   await waitFor(() => expect(jump).toHaveBeenCalledWith("p80", true));
 });
-test("short histories do not need a search field", () => {
-  render(<ChatScreen {...common} items={items} />);
-  expect(open().queryByRole("searchbox")).toBeNull();
+test("history search works from the first prompt", () => {
+  render(<ChatScreen {...common} items={[user("a", "first")]} />);
+  const dialog = open();
+  const input = dialog.getByRole("searchbox");
+  expect(input).toBeVisible();
+  fireEvent.keyDown(document.activeElement!, { key: "/" });
+  expect(input).toHaveFocus();
+  fireEvent.change(input, { target: { value: "missing" } });
+  expect(dialog.getByText("No matches.")).toBeVisible();
+  fireEvent.keyDown(input, { key: "Escape" });
+  expect(dialog.getByRole("listitem")).toHaveTextContent("first");
 });
 
 test("Enter in search selects the first match even after the list window moved", async () => {

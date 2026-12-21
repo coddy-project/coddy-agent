@@ -2422,6 +2422,7 @@ export const messagesRu: Record<string, string> = {
   "chat.prompts.time": "Показывать время",
   "chat.prompts.smooth": "Плавная прокрутка",
   "chat.prompts.find": "Найти промпт по тексту или #номеру",
+  "chat.prompts.placeholder": "Текст или #номер",
   "chat.prompts.noMatch": "Совпадений нет.",
   "chat.prompts.empty": "Промптов пока нет.",
   "chat.prompts.attachment": "Вложение",
