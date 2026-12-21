@@ -26,7 +26,11 @@ function textEvent(content: string): string {
   return `data: ${JSON.stringify({ choices: [{ delta: { content } }] })}\n\n`;
 }
 
-async function drive(sse: string): Promise<TranscriptItem[]> {
+async function drive(
+  sse: string,
+  resume?: string,
+  durations = new Map<string, number>(),
+): Promise<TranscriptItem[]> {
   // rAF-batched tool flushes are drained synchronously by the text handler; make
   // requestAnimationFrame a no-op so the test does not depend on frame timing.
   vi.stubGlobal("requestAnimationFrame", () => 0);
@@ -45,11 +49,28 @@ async function drive(sse: string): Promise<TranscriptItem[]> {
     setTokenUsage: () => {},
     setContextUsage: () => {},
     tokenBaselineRef: { current: { input: 0, output: 0, total: 0 } },
-    reasoningDurationMsByContentRef: { current: new Map() },
+    reasoningDurationMsByContentRef: { current: durations },
     newId: (p) => `${p}-${idc++}`,
   };
+  if (resume !== undefined) {
+    params.cursor = {
+      frames: 0,
+      assistantId: params.assistantId,
+      segmentDirty: false,
+      segmentHasText: false,
+    };
+    await consumeComposerSseReader(params);
+    params.cursor.flush?.();
+    expect(params.cursor.frames).toBe(sse.split("\n\n").length - 1);
+    params.reader = mockReader(resume);
+  }
   const res = await consumeComposerSseReader(params);
   res.flushToolQueue();
+  if (resume !== undefined) {
+    expect(res.assistantIds).toEqual(
+      items.filter((it) => it.type === "assistant_message").map((it) => it.id),
+    );
+  }
   return items;
 }
 
@@ -921,20 +942,177 @@ test("a call without reasoning text or a count touches no earlier row", async ()
   expect(rows[0]!.reasoningTokens).toBeUndefined();
 });
 
-test("a turn whose text and reasoning interleave records every segment of its answer", async () => {
-  // An ACP agent served as a model thinks between two parts of one answer:
-  // each part is a row of its own, and the stream reports both ids, so the
-  // end of the turn can find its answer under either of them.
+test("reasoning that resumes mid-word keeps one answer and one token count", async () => {
+  const items = await drive(
+    reasoningEvent("First.") +
+      textEvent("созда") +
+      reasoningEvent(" More.") +
+      textEvent("ю") +
+      tokenUsageEvent(2400, 2300),
+  );
+  expect(items).toMatchObject([
+    {
+      type: "thinking",
+      content: "First. More.",
+      status: "completed",
+      reasoningTokens: 2300,
+    },
+    { type: "assistant_message", content: "создаю" },
+  ]);
+});
+
+test("a resumed reader continues reasoning below the tool without a third bubble", async () => {
+  const items = await drive(
+    reasoningEvent("Plan.") +
+      textEvent("Before") +
+      `event: tool_call\ndata: {"toolCallId":"t1"}\n\n` +
+      reasoningEvent("Check") +
+      textEvent("Af"),
+    reasoningEvent(" again.") + textEvent("ter") + tokenUsageEvent(20, 10),
+  );
+  expect(items).toMatchObject([
+    { type: "thinking", content: "Plan." },
+    { type: "assistant_message", content: "Before" },
+    { type: "tool_call" },
+    { type: "thinking", content: "Check again.", reasoningTokens: 10 },
+    { type: "assistant_message", content: "After" },
+  ]);
+});
+
+test("token usage separates reasoning even when the first call only thought", async () => {
+  expect(
+    await drive(
+      reasoningEvent("A") +
+        tokenUsageEvent(1, 1) +
+        reasoningEvent("B") +
+        textEvent("Answer") +
+        tokenUsageEvent(2, 2),
+    ),
+  ).toMatchObject([
+    { type: "thinking", content: "A", reasoningTokens: 1 },
+    { type: "thinking", content: "B", reasoningTokens: 2 },
+    { type: "assistant_message", content: "Answer" },
+  ]);
+});
+
+test("late fragments keep the first timing and cache only the complete reasoning", async () => {
+  vi.spyOn(Date, "now").mockReturnValue(50000);
+  const durations = new Map<string, number>();
+  try {
+    const items = await drive(
+      `age: 32000\n` + reasoningEvent("A") + `age: 31000\n` + textEvent("x"),
+      `age: 1000\n` +
+        reasoningEvent("B") +
+        textEvent("y") +
+        tokenUsageEvent(4, 2),
+      durations,
+    );
+    expect([...durations]).toEqual([["AB", 1000]]);
+    expect(items[0]).toMatchObject({
+      startedAtMs: 18000,
+      durationMs: 1000,
+      content: "AB",
+    });
+  } finally {
+    vi.restoreAllMocks();
+  }
+});
+
+test.each(["", "\n", "Be"])(
+  "late reasoning stays with the next call after %j",
+  async (prefix) => {
+    const items = await drive(
+      textEvent("First") + tokenUsageEvent(1),
+      textEvent(prefix) +
+        reasoningEvent("Next") +
+        textEvent("fore") +
+        tokenUsageEvent(5, 2),
+    );
+    expect(items).toMatchObject([
+      { type: "assistant_message", content: "First" },
+      { type: "thinking", content: "Next", reasoningTokens: 2 },
+      { type: "assistant_message", content: prefix + "fore" },
+    ]);
+  },
+);
+
+test("plain text across calls stays in one bubble", async () => {
+  expect(
+    await drive(
+      textEvent("First") +
+        tokenUsageEvent(1) +
+        textEvent("\n") +
+        textEvent("Next"),
+    ),
+  ).toMatchObject([{ type: "assistant_message", content: "First\nNext" }]);
+});
+
+test("usage in the final unterminated frame reaches the reasoning row", async () => {
+  const items = await drive(
+    reasoningEvent("A") + textEvent("x") + tokenUsageEvent(3, 2).trimEnd(),
+  );
+  expect(items[0]).toMatchObject({ reasoningTokens: 2 });
+});
+
+test.each([
+  tokenUsageEvent(1),
+  `event: tool_call\ndata: {"toolCallId":"t1"}\n\n`,
+])(
+  "whitespace from a finished segment cannot indent the next answer (%#)",
+  async (boundary) => {
+    const items = await drive(
+      textEvent("First") +
+        tokenUsageEvent(1) +
+        textEvent("    ") +
+        boundary +
+        reasoningEvent("Next") +
+        textEvent("Answer"),
+    );
+    expect(items.at(-1)).toMatchObject({ content: "Answer" });
+  },
+);
+
+test.each([
+  [
+    `event: assistant_images\ndata: {"messageId":"msg_2","images":[{"name":"new.png","mime_type":"image/png","url":"/coddy/sessions/s/assets/new.png"}]}\n\n`,
+    "Before",
+  ],
+  [
+    `event: message_patch\ndata: {"messageId":"msg_2","revision":1,"patches":[{"op":"append","text":"!"}]}\n\n`,
+    "Be!fore",
+  ],
+])(
+  "a continuation keeps its own message metadata when reasoning arrives late (%#)",
+  async (frame, content) => {
+    const items = await drive(
+      textEvent("First") +
+        tokenUsageEvent(1) +
+        textEvent("Be") +
+        frame +
+        reasoningEvent("Next") +
+        textEvent("fore"),
+    );
+    expect(items).toMatchObject([
+      { type: "assistant_message", content: "First" },
+      { type: "thinking", content: "Next" },
+      { type: "assistant_message", messageId: "msg_2", content },
+    ]);
+    expect(items[0]).not.toHaveProperty("messageId");
+    if (frame.includes("assistant_images"))
+      expect(items[2]).toMatchObject({ files: [{ name: "new.png" }] });
+  },
+);
+
+test("a tool between answer parts preserves both segment ids", async () => {
   vi.stubGlobal("requestAnimationFrame", () => 0);
   const items: TranscriptItem[] = [];
   let idc = 0;
-  const reasoning = (r: string) =>
-    `data: ${JSON.stringify({ choices: [{ delta: { reasoning_content: r } }] })}\n\n`;
   const res = await consumeComposerSseReader({
     reader: mockReader(
-      reasoning("The user wants a helper.") +
+      reasoningEvent("The user wants a helper.") +
         textEvent("I'll create the file.") +
-        reasoning("[tool 1] Write src/hello.ts") +
+        `event: tool_call\ndata: {"toolCallId":"t1","title":"write"}\n\n` +
+        reasoningEvent("Verify the file.") +
         textEvent("Created src/hello.ts.") +
         "data: [DONE]\n\n",
     ),
