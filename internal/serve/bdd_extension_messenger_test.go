@@ -55,6 +55,8 @@ type messengerFeatureState struct {
 	lastSend            map[string]json.RawMessage
 	sessionIDs          []string
 	historyConversation *extensionMessengerConversation
+	beforeAnswer        func() error
+	platform            *messengerTestPlatform
 }
 
 func TestExtensionMessengerV3Feature(t *testing.T) {
@@ -93,6 +95,8 @@ func TestExtensionMessengerV3Feature(t *testing.T) {
 			sc.Step("^no messenger session or model turn exists$", state.noSession)
 			sc.Step("^an administrator resumes a web session, reads page 0 and continues the conversation$", state.resumeHistoryContinue)
 			sc.Step("^revoking resume_all blocks its history and stops using that session$", state.revokeHistory)
+			sc.Step("^the administrator resumes a web session before the messenger turn finishes$", state.resumeDuringTurn)
+			sc.Step("^the old answer stays out of the chat and the next message goes to the web session$", state.checkSwitchedChat)
 		},
 	}
 	if suite.Run() != 0 {
@@ -154,6 +158,11 @@ func (s *messengerFeatureState) givenManager(answer string) error {
 		}
 		s.sessionIDs = append(s.sessionIDs, state.GetID())
 		s.mu.Unlock()
+		if s.beforeAnswer != nil {
+			if err := s.beforeAnswer(); err != nil {
+				return "", err
+			}
+		}
 		if err := sender.SendSessionUpdate(state.GetID(), acp.MessageChunkUpdate{
 			SessionUpdate: acp.UpdateTypeAgentMessageChunk, MessageID: "msg_1", Content: acp.ContentBlock{Type: acp.ContentTypeText, Text: answer},
 		}); err != nil {
@@ -280,7 +289,7 @@ func (s *messengerFeatureState) noSession() error {
 	return nil
 }
 
-func (s *messengerFeatureState) resumeHistoryContinue() error {
+func (s *messengerFeatureState) setupHistory() error {
 	ctx := context.Background()
 	s.runtime.Mgr.Cfg().Extensions.Channels = map[string]config.ExtensionChannelPolicy{"max/prod": {Admins: []string{"alice"}, ResumeAll: []string{"alice"}}}
 	entry := extensions.Entry{Manifest: extensions.Manifest{ID: "max", API: 3, Permissions: []string{"channels.serve", "channels.commands"}}}
@@ -295,15 +304,63 @@ func (s *messengerFeatureState) resumeHistoryContinue() error {
 	}
 	c := &extensionMessengerConversation{runtime: s.runtime, entry: entry, channel: manifest, sessions: store}
 	s.historyConversation = c
-	runner, err := channel.NewRunner(channel.RunnerOptions{Entry: entry, Channel: manifest, Platform: &messengerTestPlatform{}, Conversation: c, Outbox: box, NewService: func(extensions.Host) (channel.LongService, error) { return nil, nil }})
+	s.platform = &messengerTestPlatform{}
+	runner, err := channel.NewRunner(channel.RunnerOptions{Entry: entry, Channel: manifest, Platform: s.platform, Conversation: c, Outbox: box, NewService: func(extensions.Host) (channel.LongService, error) { return nil, nil }})
 	if err != nil {
 		return err
 	}
+	c.runner = runner
 	web, err := s.runtime.Mgr.EnsureHTTPSessionAs(ctx, "sess_web", s.root, "web")
 	if err != nil {
 		return err
 	}
 	web.AddMessage(llm.Message{Role: llm.RoleUser, Content: "earlier question"})
+	return nil
+}
+
+func (s *messengerFeatureState) resumeDuringTurn() error {
+	if err := s.setupHistory(); err != nil {
+		return err
+	}
+	c := s.historyConversation
+	peer := channel.Peer{UserID: "alice"}
+	s.beforeAnswer = func() error {
+		result, err := c.Command(context.Background(), channel.CommandRequest{Peer: peer, Message: channel.CommandMessage{Name: "resume", Arguments: "sess_web"}})
+		if err != nil || result.SessionID != "sess_web" {
+			return fmt.Errorf("resume during turn: %+v, %v", result, err)
+		}
+		return nil
+	}
+	_, err := c.runner.Deliver(context.Background(), channel.Delivery{Channel: "max/prod", Peer: peer, Message: channel.IncomingMessage{Key: "first", Text: "start"}})
+	s.beforeAnswer = nil
+	return err
+}
+
+func (s *messengerFeatureState) checkSwitchedChat() error {
+	c := s.historyConversation
+	peer := channel.Peer{UserID: "alice"}
+	if s.platform.count(channel.OpSend) != 0 {
+		return errors.New("the old turn posted to the switched chat")
+	}
+	result, err := c.Command(context.Background(), channel.CommandRequest{Peer: peer, Message: channel.CommandMessage{Name: "context"}})
+	if err != nil || result.SessionID != "sess_web" {
+		return fmt.Errorf("context after switch: %+v, %v", result, err)
+	}
+	answer, err := c.runner.Deliver(context.Background(), channel.Delivery{Channel: "max/prod", Peer: peer, Message: channel.IncomingMessage{Key: "next", Text: "continue"}})
+	_, ids := s.conversationSnapshot()
+	if err != nil || answer.SessionID != "sess_web" || len(ids) != 2 || ids[0] == ids[1] || ids[1] != "sess_web" || s.platform.count(channel.OpSend) != 1 {
+		return fmt.Errorf("after switch: %+v, turns %v, %v", answer, ids, err)
+	}
+	return nil
+}
+
+func (s *messengerFeatureState) resumeHistoryContinue() error {
+	if err := s.setupHistory(); err != nil {
+		return err
+	}
+	ctx := context.Background()
+	c := s.historyConversation
+	runner := c.runner
 	peer := channel.Peer{UserID: "alice"}
 	command := func(name, args string) (json.RawMessage, error) {
 		body, err := json.Marshal(channel.CommandRequest{Channel: "max/prod", Peer: peer, Message: channel.CommandMessage{Key: name, Name: name, Arguments: args}})

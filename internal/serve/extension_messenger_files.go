@@ -252,6 +252,10 @@ type extensionMessengerSender struct {
 	failureSent  atomic.Bool
 }
 
+func (s *extensionMessengerSender) chatMoved() bool {
+	return s.delivery.SessionID != "" && !s.conversation.SessionCurrent(s.delivery.Peer, s.delivery.SessionID)
+}
+
 func (s *extensionMessengerSender) featureSet() extensions.ChannelFeatures {
 	if s.features != nil {
 		return *s.features
@@ -335,8 +339,11 @@ func (s *extensionMessengerSender) RequestPermission(ctx context.Context, params
 }
 
 func (s *extensionMessengerSender) publishNotice(ctx context.Context, kind, text string) {
+	if s.chatMoved() {
+		return
+	}
 	if _, err := s.conversation.runner.Publish(ctx, s.delivery.Peer, channel.Answer{
-		Text: text, Format: "plain", OriginID: s.delivery.TurnID + ":" + kind,
+		SessionID: s.delivery.SessionID, Text: text, Format: "plain", OriginID: s.delivery.TurnID + ":" + kind,
 	}); err != nil {
 		s.conversation.runtime.Log.Warn("extension channel notice failed", "channel", s.delivery.Channel, "notice", kind, "err", err)
 	}
@@ -431,6 +438,9 @@ func (s *extensionMessengerSender) RequestQuestion(ctx context.Context, params a
 }
 
 func (s *extensionMessengerSender) SendSessionUpdate(sessionID string, update interface{}) error {
+	if s.chatMoved() {
+		return nil
+	}
 	reasoning := false
 	switch chunk := update.(type) {
 	case acp.MessageChunkUpdate:

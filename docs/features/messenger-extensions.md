@@ -140,14 +140,16 @@ extensions:
 
 The menu labels each session by source. In direct chats, `/resume` shows titles in the menu and confirmation and accepts an id, id prefix or part of a title as a search query. In groups, it hides all titles, shows ids in the menu and confirmation, and searches only by id or id prefix. When `workspace` or `workspaces` promises a directory, the menu includes only sessions in that directory. The host searches the full accessible list. Without `message.page_size`, it returns at most 100 options; `resume_limit_text` asks the user to narrow a longer list.
 
-For paginated `/resume` calls, set `message.page_size` to 1-100 and `message.page` to a zero-based page number. The response includes `page` (0 when omitted), `pages` and `total`. If the requested page is no longer available, the host returns the last page. It checks access on every request. MAX shows up to 10 options per page without an overall 100-result limit. Search queries are not repeated across pages; when a search has more than 10 matches, refine it. The host saves the selection in `channel-<channel>-sessions.json` and checks access on each use. The host rechecks the current workspace promise whenever a command opens a saved selection or mirrors an answer. Other participants continue in the chat's own session. A workspace mismatch or an active turn in either session prevents switching. Admitted non-administrators can ask questions and read within the workspace.
+For paginated `/resume` calls, set `message.page_size` to 1-100 and `message.page` to a zero-based page number. The response includes `page` (0 when omitted), `pages` and `total`. If the requested page is no longer available, the host returns the last page. It checks access on every request. MAX shows up to 10 options per page without an overall 100-result limit. Search queries are not repeated across pages; when a search has more than 10 matches, refine it. The host saves the selection in `channel-<channel>-sessions.json` and checks access on each use. The host rechecks the current workspace promise whenever a command opens a saved selection or mirrors an answer. Other participants continue in the chat's own session. The host refuses to switch to a different session if a turn is running there or its workspace differs from the one configured for the channel or group. Admitted non-administrators can ask questions and read within the workspace.
+
+During a turn, you can start a new session with `/clear` or switch to another session with `/resume`. The turn continues in the previous session. Coddy stops sending its tool updates, streamed text, notices and final answer to the chat. If you send a message to a busy session, Coddy replies with `session_busy_text`.
 
 Set reply text in the channel's `settings` in `manifest.json`. For example, `"context_header_template": "Context for {title}"`. Blank values keep the English defaults. `/start` defaults to the `/help` text.
 
 | Reply | Keys and placeholders |
 | --- | --- |
 | `/help`, `/start` | `help_text`, `start_text` |
-| `/clear`, `/stop` | `clear_text`, `clear_busy_text`, `stop_text`, `stop_idle_text` |
+| `/clear`, `/stop` | `clear_text`, `stop_text`, `stop_idle_text` |
 | Tool failure and approval notices | `tool_failure_text`, `approval_requested_text` |
 | `/history` | `history_usage_text`, `history_unavailable_text`, `history_empty_text`, `history_user_text`, `history_assistant_text` |
 | `/resume` | `resume_choose_text`, `resume_empty_text`, `resume_limit_text`, `resume_busy_text`, `resume_denied_text`, `resume_missing_template` (`{query}`), `resumed_template` (`{title}`), `resume_workspace_template` (`{actual}`, `{expected}`) |
@@ -156,7 +158,7 @@ Set reply text in the channel's `settings` in `manifest.json`. For example, `"co
 | Rows | `context_conversation_text`, `context_system_prompt_text`, `context_tools_text`, `context_rules_text`, `context_skills_text`, `context_mcp_text`, `context_subagents_text` |
 | `/model` | `model_choose_text`, `model_empty_text`, `model_switched_template` (`{model}`) |
 | `/mcp` | `mcp_header_text`, `mcp_usage_text`, `mcp_enabled_text`, `mcp_disabled_text`, `mcp_switched_template` (`{name}`, `{status}`) |
-| Errors | `command_error_text`, `message_error_text`, `admin_required_text`, `mode_admin_required_text`, `chat_denied_text`, `user_denied_text`, `group_user_denied_text` |
+| Errors | `command_error_text`, `message_error_text`, `session_busy_text`, `admin_required_text`, `mode_admin_required_text`, `chat_denied_text`, `user_denied_text`, `group_user_denied_text` |
 
 All contributed commands require a host-policy administrator. Custom commands use `contributes.commands`: `message` answers locally, `prompt` uses the normal session turn and `mode` changes the session mode. MAX renders model and resume choices as inline buttons.
 

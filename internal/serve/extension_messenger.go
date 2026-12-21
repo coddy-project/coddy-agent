@@ -189,6 +189,7 @@ func (c *extensionMessengerConversation) Deliver(ctx context.Context, delivery c
 		return channel.Answer{}, err
 	}
 	defer c.leave(sessionID)
+	delivery.SessionID = sessionID
 	state, err := c.messengerState(ctx, delivery.Peer, sessionID, session.GatewayOrigin("extension-"+c.entry.ID))
 	if err != nil {
 		return channel.Answer{}, err
@@ -218,6 +219,13 @@ func (c *extensionMessengerConversation) Deliver(ctx context.Context, delivery c
 		Restriction:         c.restrictionFor(delivery.Peer),
 	})
 	sender.finish(ctx, state.IsUserCancelledTurn())
+	if sender.chatMoved() {
+		// Returning an error here would send the failure to the new session.
+		return channel.Answer{SessionID: sessionID}, nil
+	}
+	if errors.Is(err, session.ErrSessionTurnBusy) {
+		return channel.Answer{SessionID: sessionID}, &extensions.HostCallError{Code: "busy", Message: c.reply("session_busy_text", "A turn is already running in this session. Wait for it to finish or stop it.")}
+	}
 	answer := sender.remaining()
 	if result != nil && result.StopNotice != "" {
 		if answer != "" {

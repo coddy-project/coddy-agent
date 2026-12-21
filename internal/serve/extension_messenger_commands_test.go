@@ -143,7 +143,7 @@ func TestCommandResumeReturnsOptionsOrBindsOneSession(t *testing.T) {
 	}
 }
 
-func TestBindingStoreRejectsActiveClear(t *testing.T) {
+func TestBindingStoreClearsDuringAnActiveTurn(t *testing.T) {
 	conversation, _, _ := commandConversationForTest(t)
 	peer := channel.Peer{UserID: "u1"}
 	id, err := conversation.sessionFor(peer)
@@ -152,8 +152,37 @@ func TestBindingStoreRejectsActiveClear(t *testing.T) {
 	}
 	conversation.enter(id)
 	defer conversation.leave(id)
-	if _, err := conversation.clearSession(peer); err == nil {
-		t.Fatal("clear during an active turn was allowed")
+	fresh, err := conversation.clearSession(peer)
+	if err != nil || fresh == "" || fresh == id || !conversation.sessionBusy(id) {
+		t.Fatalf("clear during turn in %q returned %q, err %v", id, fresh, err)
+	}
+	if err := conversation.resumeSession(t.Context(), peer, id); err == nil {
+		t.Fatal("resumed the busy session")
+	}
+	if got, err := conversation.sessionFor(peer); err != nil || got != fresh {
+		t.Fatalf("current %q, want %q, err %v", got, fresh, err)
+	}
+}
+
+func TestMessengerBusyMessage(t *testing.T) {
+	c, _, _ := commandConversationForTest(t)
+	peer := channel.Peer{UserID: "u1"}
+	state, err := c.commandState(peer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unlock, err := c.runtime.Mgr.AcquireComposerTurnLock(state.GetID(), state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unlock()
+	if err := c.resumeSession(t.Context(), peer, state.GetID()); err != nil {
+		t.Errorf("reselecting the current session: %v", err)
+	}
+	c.channel.Settings = map[string]string{"session_busy_text": "Please wait"}
+	_, err = c.Deliver(t.Context(), channel.Delivery{Channel: "max/prod", Peer: peer, Message: channel.IncomingMessage{Key: "busy", Text: "hello"}})
+	if e, ok := err.(*extensions.HostCallError); !ok || e.Code != "busy" || e.Message != "Please wait" {
+		t.Fatalf("busy message: %v", err)
 	}
 }
 
@@ -509,6 +538,10 @@ func TestResumeAllPolicyAndSelection(t *testing.T) {
 	}
 	check(member, other.GetID())
 	check(group, web.GetID())
+	if !c.SessionCurrent(member, other.GetID()) || c.SessionCurrent(member, web.GetID()) ||
+		!c.SessionCurrent(group, web.GetID()) || c.SessionCurrent(group, other.GetID()) {
+		t.Fatal("outgoing group messages did not follow the original sender's session")
+	}
 	if _, err := c.Command(t.Context(), channel.CommandRequest{Peer: member, Message: channel.CommandMessage{Name: "resume"}}); err == nil {
 		t.Fatal("guest admin flag granted access")
 	}

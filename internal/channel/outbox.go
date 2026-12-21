@@ -52,6 +52,7 @@ type OutboxEntry struct {
 	NeedsSplit   bool          `json:"needs_split,omitempty"`
 	// SplitGroup ties the pieces of one resplit answer to its original slot.
 	SplitGroup  string            `json:"split_group,omitempty"`
+	SessionID   string            `json:"session_id,omitempty"`
 	Attachment  *OutboxAttachment `json:"attachment,omitempty"`
 	StepRequest *StepRequest      `json:"step_request,omitempty"`
 	CreatedAt   time.Time         `json:"created_at"`

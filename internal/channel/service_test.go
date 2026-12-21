@@ -44,6 +44,54 @@ func runnerForTest(t *testing.T, platform Platform, conversation Conversation, s
 
 var channelLimitsForTest = extensions.ChannelLimits{TextUnits: 4000, WritesPerSecond: 2, RequestsPerSecond: 30}
 
+type switchingConversation struct {
+	ConversationFunc
+	current string
+}
+
+func (c *switchingConversation) SessionCurrent(_ Peer, id string) bool { return id == c.current }
+
+func TestRunnerDropsOldSessionRetriesAfterSwitch(t *testing.T) {
+	c := &switchingConversation{current: "first"}
+	platform := &fakePlatform{answer: refuse(true, 0)}
+	r := runnerForTest(t, platform, c, func(extensions.Host) LongService { return nil })
+	r.sender.retry.TextMS = nil
+	r.sender.features.Steps = true
+	d := stepDelivery()
+	d.SessionID = c.current
+	if result, err := r.Publish(t.Context(), d.Peer, Answer{SessionID: c.current, Text: "old"}); err != nil || !result.Queued {
+		t.Fatalf("queued message: %+v, %v", result, err)
+	}
+	if result, err := r.Step(t.Context(), d, Step{ToolCallID: "one", Status: "pending", Seq: 1}); err != nil || !result.Queued {
+		t.Fatalf("queued step: %+v, %v", result, err)
+	}
+	box, err := OpenOutbox(r.outbox.path)
+	if err != nil || box.Len() != 2 {
+		t.Fatalf("reopen outbox: %v, %v", box, err)
+	}
+	r.outbox = box
+	c.current = "second"
+	platform.answer = nil
+	r.flush(t.Context())
+	if box.Len() != 0 || platform.count(OpStep) != 1 || platform.count(OpSend) != 1 {
+		t.Fatalf("stale entries retained or sent: %+v, %+v", box.PendingAll(), platform.calls)
+	}
+}
+
+func TestRunnerRechecksSessionBetweenPieces(t *testing.T) {
+	c := &switchingConversation{current: "first"}
+	platform := &fakePlatform{answer: func(call fakeCall) (json.RawMessage, error) {
+		c.current = "second"
+		return json.RawMessage(`{"ok":true}`), nil
+	}}
+	r := runnerForTest(t, platform, c, func(extensions.Host) LongService { return nil })
+	r.sender.limits.TextUnits = 5
+	result, err := r.Publish(t.Context(), stepDelivery().Peer, Answer{SessionID: c.current, Text: "first second"})
+	if err != nil || result.Failed || platform.count(OpSend) != 1 {
+		t.Fatalf("split message after switch: %+v, %v, %+v", result, err, platform.calls)
+	}
+}
+
 func sentRequests(platform *fakePlatform) []SendRequest {
 	platform.mu.Lock()
 	defer platform.mu.Unlock()

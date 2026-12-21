@@ -84,8 +84,9 @@ type Delivery struct {
 	Peer    Peer            `json:"peer"`
 	Message IncomingMessage `json:"message"`
 
-	TurnID string `json:"-"`
-	Async  bool   `json:"async,omitempty"`
+	TurnID    string `json:"-"`
+	SessionID string `json:"-"`
+	Async     bool   `json:"async,omitempty"`
 }
 
 // Answer is what running the incoming message as a Coddy turn produced.
@@ -100,6 +101,40 @@ type Answer struct {
 // Conversation runs one incoming message through the session it belongs to.
 type Conversation interface {
 	Deliver(context.Context, Delivery) (Answer, error)
+}
+
+// A session-backed conversation may change its binding during a turn.
+// Carry the check through rate limits, retries and split messages without
+// holding the binding lock across calls to the platform.
+type sessionChecker interface {
+	SessionCurrent(Peer, string) bool
+}
+
+type sessionCheckKey struct{}
+
+type sessionCheck struct {
+	checker sessionChecker
+	peer    Peer
+	id      string
+}
+
+var errSessionChanged = errors.New("the chat switched sessions")
+
+func (r *Runner) withSessionCheck(ctx context.Context, peer Peer, sessionID string) context.Context {
+	checker, ok := r.conversation.(sessionChecker)
+	if !ok || sessionID == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, sessionCheckKey{}, sessionCheck{checker, peer, sessionID})
+}
+
+func outputSession(ctx context.Context) sessionCheck {
+	check, _ := ctx.Value(sessionCheckKey{}).(sessionCheck)
+	return check
+}
+
+func (s sessionCheck) changed() bool {
+	return s.checker != nil && !s.checker.SessionCurrent(s.peer, s.id)
 }
 
 // ConversationFunc adapts a function to Conversation.
@@ -745,6 +780,7 @@ func (r *Runner) sendAnswerLocked(ctx context.Context, delivery Delivery, answer
 	if answer.Text == "" && len(answer.Attachments) == 0 {
 		return result, nil
 	}
+	ctx = r.withSessionCheck(ctx, delivery.Peer, answer.SessionID)
 	format := answer.Format
 	if format == "" {
 		format = "markdown"
@@ -759,6 +795,8 @@ func (r *Runner) sendAnswerLocked(ctx context.Context, delivery Delivery, answer
 	if answer.Text != "" {
 		_, pending, err := r.sender.send(ctx, delivery.Peer.Conversation(), delivery.TurnID, answer.Text, format, replyTo, notice, delivery.Peer)
 		switch {
+		case errors.Is(err, errSessionChanged):
+			return result, nil
 		case err == nil:
 			r.recordDelivery()
 		case TransientFailure(err):
@@ -770,6 +808,7 @@ func (r *Runner) sendAnswerLocked(ctx context.Context, delivery Delivery, answer
 				if notice != nil {
 					entry.NoticeScope = notice.scope
 				}
+				entry.SessionID = answer.SessionID
 				if parkErr := r.outbox.Park(entry); parkErr != nil {
 					return result, parkErr
 				}
@@ -795,12 +834,16 @@ func (r *Runner) sendAnswerLocked(ctx context.Context, delivery Delivery, answer
 	return result, nil
 }
 
-func (r *Runner) flush(ctx context.Context) {
+func (r *Runner) flush(base context.Context) {
 	r.sendMu.Lock()
 	defer r.sendMu.Unlock()
 	for _, entry := range r.outbox.PendingAll() {
+		ctx := base
 		if ctx.Err() != nil {
 			return
+		}
+		if entry.Peer != nil {
+			ctx = r.withSessionCheck(ctx, *entry.Peer, entry.SessionID)
 		}
 		var err error
 		var stepResponse StepResponse
@@ -813,7 +856,9 @@ func (r *Runner) flush(ctx context.Context) {
 				continue
 			}
 		}
-		if entry.NeedsSplit {
+		if outputSession(ctx).changed() {
+			err = errSessionChanged
+		} else if entry.NeedsSplit {
 			pieces, splitErr := r.sender.Split(ctx, entry.Text, entry.Format)
 			if splitErr == nil {
 				if err := r.outbox.Resplit(entry, pieces); err != nil {
@@ -837,6 +882,12 @@ func (r *Runner) flush(ctx context.Context) {
 			} else {
 				err = r.sender.SendPieceOnce(ctx, entry.Conversation, entry.Key, entry.Text, entry.Format, entry.ReplyTo, entry.First, entry.Last)
 			}
+		}
+		if errors.Is(err, errSessionChanged) {
+			if dropErr := r.outbox.Sent(entry); dropErr != nil {
+				r.log.Warn("extension channel outbox update failed", "channel", r.name, "err", dropErr)
+			}
+			continue
 		}
 		if err == nil {
 			if entry.StepRequest != nil {

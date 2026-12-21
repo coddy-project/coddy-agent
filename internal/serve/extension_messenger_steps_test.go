@@ -149,6 +149,7 @@ func TestMessengerMirrorAssignsTurnIDToSteps(t *testing.T) {
 	conversation, _, _ := commandConversationForTest(t)
 	conversation.channel.Driver = "messenger"
 	conversation.channel.Features.Steps = true
+	conversation.channel.Features.Stream = true
 	platform := &messengerTestPlatform{}
 	outbox, err := channel.OpenOutbox(filepath.Join(t.TempDir(), "outbox.json"))
 	if err != nil {
@@ -191,6 +192,19 @@ func TestMessengerMirrorAssignsTurnIDToSteps(t *testing.T) {
 	}
 	if sender.delivery.TurnID == "" || platform.calls[0].payload.(channel.StepRequest).TurnID == "" {
 		t.Fatalf("mirror delivery %+v, step %+v", sender.delivery, platform.calls[0].payload)
+	}
+	sender.recordMessageChunk(acp.MessageChunkUpdate{SessionUpdate: acp.UpdateTypeAgentMessageChunk, Content: acp.ContentBlock{Type: acp.ContentTypeText, Text: "buffered"}})
+	if _, err := conversation.clearSession(peer); err != nil {
+		t.Fatal(err)
+	}
+	sender.recordToolCall("late", "read", "read", "read", "pending", nil)
+	sender.publishNotice(t.Context(), "late", "old notice")
+	if err := sender.flushStream(t.Context(), "", "markdown"); err != nil {
+		t.Fatal(err)
+	}
+	sender.finish(t.Context(), true)
+	if platform.count(channel.OpStep) != 1 || platform.count(channel.OpSend) != 0 {
+		t.Fatalf("old turn posted after clear: %+v", platform.calls)
 	}
 	conversation.mirrorClosed.Store(true)
 	_, closedRelease := mirror.MirrorTurn(sessionID, commandNoopSender{})
