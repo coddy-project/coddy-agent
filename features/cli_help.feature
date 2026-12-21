@@ -15,6 +15,7 @@ Feature: Asking the binary what to type
     When the operator runs "coddy help serve"
     Then the command succeeds
     And the output mentions "daemon"
+    And the output mentions "hide-terminal"
 
   Scenario: every top-level command answers coddy help
     When the operator runs "coddy help" for every top-level command

@@ -216,3 +216,8 @@ func DetachFromTerminal(cmd *exec.Cmd) {
 	}
 	cmd.SysProcAttr.Setsid = true
 }
+
+// A detached Unix session needs no special handling for console windows.
+func UseWindowlessCommands()       {}
+func adaptConsoleWindow(*exec.Cmd) {}
+func HideOwnConsole()              {}

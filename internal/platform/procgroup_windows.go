@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 	"unsafe"
@@ -79,6 +80,8 @@ func TerminateProcessGroup(cmd *exec.Cmd, grace time.Duration) error {
 	pid := strconv.Itoa(cmd.Process.Pid)
 
 	kill := exec.Command("taskkill", "/T", "/F", "/PID", pid)
+	hideCommandWindow(kill)
+	AdaptCommand(kill)
 	if err := kill.Start(); err == nil {
 		done := make(chan error, 1)
 		go func() { done <- kill.Wait() }()
@@ -210,14 +213,28 @@ func processStartedAt(handle windows.Handle) (time.Time, error) {
 // Liveness is deliberately not required: a leader that has already exited can
 // still have running children, and those are exactly what reaping is for.
 func TerminateProcessGroupByPID(pid int, startedAt time.Time, grace time.Duration) error {
+	return terminateTree(pid, startedAt, grace, false)
+}
+
+// StopProcess waits for the dispatcher itself. A successful taskkill can
+// precede process exit, so restart must wait on the verified handle too.
+func StopProcess(pid int, startedAt time.Time, grace time.Duration) error {
+	return terminateTree(pid, startedAt, grace, true)
+}
+
+func terminateTree(pid int, startedAt time.Time, grace time.Duration, waitForExit bool) error {
 	if pid <= 0 {
 		return nil
 	}
-
-	// Query rights only. SYNCHRONIZE buys nothing here - nothing waits on the
-	// object - and every right asked for is one more the target may refuse.
-	handle, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, windowsPID(pid))
+	rights := uint32(windows.PROCESS_QUERY_LIMITED_INFORMATION)
+	if waitForExit {
+		rights |= windows.SYNCHRONIZE
+	}
+	handle, err := windows.OpenProcess(rights, false, windowsPID(pid))
 	if err != nil {
+		if waitForExit && !errors.Is(err, windows.ERROR_INVALID_PARAMETER) {
+			return fmt.Errorf("open dispatcher %d: %w", pid, err)
+		}
 		// Nothing answers to this pid any more, so there is nothing to kill and
 		// nothing was left running. Same outcome as ESRCH on unix.
 		return nil
@@ -229,6 +246,8 @@ func TerminateProcessGroupByPID(pid int, startedAt time.Time, grace time.Duratio
 	}
 
 	kill := exec.Command("taskkill", "/T", "/F", "/PID", strconv.Itoa(pid))
+	hideCommandWindow(kill)
+	AdaptCommand(kill)
 	if err := kill.Start(); err != nil {
 		return err
 	}
@@ -240,13 +259,24 @@ func TerminateProcessGroupByPID(pid int, startedAt time.Time, grace time.Duratio
 	if grace <= 0 {
 		grace = 5 * time.Second
 	}
+	deadline := time.Now().Add(grace)
 	select {
 	case <-done:
-		return nil
 	case <-time.After(grace):
 		_ = kill.Process.Kill()
+	}
+	if !waitForExit {
 		return nil
 	}
+	ms := min(max(time.Until(deadline).Milliseconds(), 0), windows.INFINITE-1)
+	event, err := windows.WaitForSingleObject(handle, uint32(ms))
+	if err != nil {
+		return fmt.Errorf("wait for dispatcher %d: %w", pid, err)
+	}
+	if event != windows.WAIT_OBJECT_0 {
+		return fmt.Errorf("pid %d is still running after %s", pid, grace)
+	}
+	return nil
 }
 
 // ProcessAlive reports whether one process is still running. A caller that only
@@ -263,13 +293,6 @@ func ProcessAlive(pid int, startedAt time.Time) bool {
 	return ProcessGroupAlive(pid, startedAt)
 }
 
-// StopProcess ends one process and the tree below it. Windows offers no
-// graceful signal a non-console process can be relied on to handle, so grace
-// only bounds how long taskkill is given; the process is gone either way.
-func StopProcess(pid int, startedAt time.Time, grace time.Duration) error {
-	return TerminateProcessGroupByPID(pid, startedAt, grace)
-}
-
 // DetachFromTerminal prepares a command that must outlive the console that
 // starts it: no console of its own, and its own process group, so a Ctrl-C in
 // the operator's window is not delivered to it.
@@ -282,6 +305,41 @@ func DetachFromTerminal(cmd *exec.Cmd) {
 	}
 	cmd.SysProcAttr.CreationFlags |= syscall.CREATE_NEW_PROCESS_GROUP | windows.DETACHED_PROCESS
 	cmd.SysProcAttr.HideWindow = true
+}
+
+var windowlessCommands atomic.Bool
+
+// UseWindowlessCommands applies to this process only, not its environment.
+func UseWindowlessCommands() { windowlessCommands.Store(true) }
+
+func adaptConsoleWindow(cmd *exec.Cmd) {
+	if windowlessCommands.Load() {
+		hideCommandWindow(cmd)
+	}
+}
+
+// hideCommandWindow prevents a console program started by a detached parent
+// from opening a new window. Keep the process group used for tree shutdown.
+func hideCommandWindow(cmd *exec.Cmd) {
+	if cmd.SysProcAttr == nil {
+		cmd.SysProcAttr = &syscall.SysProcAttr{}
+	}
+	cmd.SysProcAttr.CreationFlags |= windows.CREATE_NO_WINDOW
+}
+
+// HideOwnConsole hides a private launcher window. A shell sharing the console
+// must stay visible, even when the script redirects all three standard streams.
+func HideOwnConsole() {
+	kernel := windows.NewLazySystemDLL("kernel32.dll")
+	var pid uint32
+	count, _, _ := kernel.NewProc("GetConsoleProcessList").Call(uintptr(unsafe.Pointer(&pid)), 1) //nolint:gosec // G103: the API writes at most one DWORD into pid
+	if count != 1 || pid != windows.GetCurrentProcessId() {
+		return
+	}
+	hwnd, _, _ := kernel.NewProc("GetConsoleWindow").Call()
+	if hwnd != 0 {
+		_, _, _ = windows.NewLazySystemDLL("user32.dll").NewProc("ShowWindow").Call(hwnd, windows.SW_HIDE)
+	}
 }
 
 // windowsPID is a process id as the Windows API takes it, a DWORD:

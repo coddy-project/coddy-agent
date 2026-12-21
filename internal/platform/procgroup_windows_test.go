@@ -14,6 +14,49 @@ import (
 	"golang.org/x/sys/windows"
 )
 
+func TestStopProcessWaitsForDispatcherExit(t *testing.T) {
+	cmd, pid, started := startProbeHelper(t)
+	if err := StopProcess(pid, started, 5*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	if ProcessAlive(pid, started) {
+		t.Fatal("restart would still find the previous dispatcher")
+	}
+	_ = cmd.Wait()
+}
+
+func TestHiddenWorkerWindow(t *testing.T) {
+	const child = "CODDY_TEST_HIDDEN_WORKER"
+	if os.Getenv(child) == "1" {
+		hwnd, _, _ := windows.NewLazySystemDLL("kernel32.dll").NewProc("GetConsoleWindow").Call()
+		if hwnd != 0 {
+			visible, _, _ := windows.NewLazySystemDLL("user32.dll").NewProc("IsWindowVisible").Call(hwnd)
+			if visible != 0 {
+				t.Fatal("worker has a visible console window")
+			}
+		}
+		return
+	}
+
+	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestHiddenWorkerWindow$")
+	cmd.Env = append(os.Environ(), child+"=1")
+	DetachProcessGroup(cmd)
+	AdaptCommand(cmd)
+	if cmd.SysProcAttr.CreationFlags&windows.CREATE_NO_WINDOW != 0 {
+		t.Fatal("ordinary commands must keep their console")
+	}
+	UseWindowlessCommands()
+	t.Cleanup(func() { windowlessCommands.Store(false) })
+	AdaptCommand(cmd)
+	const want = windows.CREATE_NEW_PROCESS_GROUP | windows.CREATE_NO_WINDOW
+	if flags := cmd.SysProcAttr.CreationFlags; flags&want != want || flags&(windows.DETACHED_PROCESS|windows.CREATE_NEW_CONSOLE) != 0 {
+		t.Fatalf("unexpected worker creation flags: %#x", flags)
+	}
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("start hidden worker: %v\n%s", err, out)
+	}
+}
+
 // Windows keeps a process object alive for as long as anybody holds a handle to
 // it, so a pid stays openable after the process itself is gone. Asking whether
 // the pid can be opened therefore answers the wrong question: the survivor logic
