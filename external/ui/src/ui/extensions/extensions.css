@@ -539,7 +539,7 @@
   font: inherit;
   font-size: 13px;
   font-weight: 500;
-  color: var(--muted);
+  color: var(--coddy-chip-badge-fg);
   background: transparent;
   border: 1px solid transparent;
   border-radius: 9px;
@@ -594,7 +594,7 @@
   margin-inline-start: auto;
   align-items: center;
   gap: 6px;
-  color: var(--muted);
+  color: var(--coddy-chip-badge-fg);
   font-size: 12px;
   min-width: 64px;
   max-width: 40%;

@@ -176,6 +176,7 @@ type RunnerOptions struct {
 type Runner struct {
 	allowNotice    func(Peer, NoticeScope) bool
 	noticeReceipts []string
+	noticeDirty    bool
 	name           string
 	entry          extensions.Entry
 	platform       Platform

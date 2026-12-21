@@ -89,6 +89,18 @@ func TestExtensionSubmissionEditor(t *testing.T) {
 	}
 }
 
+func TestExtensionEditorRejectsOversizedDecodedOutput(t *testing.T) {
+	s := &Server{mux: http.NewServeMux()}
+	s.registerExtensionRoutes()
+	body := fmt.Sprintf(`{"key":%q,"nonce":"nonce","result":{"status":"handled","output":%q}}`, strings.Repeat("a", 64), strings.Repeat("x", (1<<20)+1))
+	r := httptest.NewRequest("POST", "/coddy/extensions/ide/editor", strings.NewReader(body))
+	w := httptest.NewRecorder()
+	s.mux.ServeHTTP(w, r)
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("oversized decoded output: got %d, want %d", w.Code, http.StatusBadRequest)
+	}
+}
+
 func installEditorFixture(t *testing.T, home string) extensions.Entry {
 	t.Helper()
 	return installSubmissionFixture(t, home, "ide", false)

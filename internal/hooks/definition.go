@@ -87,6 +87,8 @@ const HandlerCommand = "command"
 type Handler struct {
 	// Invoke is set only by the host for an installed extension. Files cannot supply it.
 	Invoke func(context.Context, []byte) ([]byte, error) `json:"-"`
+	// An extension may approve a PreToolUse call only with permissions.decide.
+	CanApprove bool `json:"-"`
 	// Type is the handler type; only HandlerCommand runs.
 	Type string
 	// Command is the command line (shell form) or the executable (exec form).

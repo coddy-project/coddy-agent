@@ -183,6 +183,68 @@ test("an older folder probe cannot win a tab switch", async () => {
   expect(tabs.current()?.key).toBe(b.key);
   expect(host.open).not.toHaveBeenCalled();
 });
+
+test.each([
+  { action: "a History pick in the same tab", next: "s2", opens: [] },
+  { action: "a return home", next: "", opens: [] },
+  { action: "an identical observation", next: "s1", opens: [["s1"]] },
+])("a pending activation respects $action", async ({ next, opens }) => {
+  const { registry, request, tabs, host } = setup();
+  const tab = tabs.register(code);
+  registry.observe("s1", tab.key, code.workspace);
+  let resume!: (r: Response) => void;
+  request.mockImplementationOnce(
+    () => new Promise<Response>((resolve) => (resume = resolve)),
+  );
+  const pending = tab.openSession("s1");
+  registry.observe(next, next ? tab.key : "", next ? code.workspace : "");
+  resume(Response.json({ path: code.workspace }));
+  await pending;
+  expect(host.open.mock.calls).toEqual(opens);
+  expect(host.home).not.toHaveBeenCalled();
+});
+
+test.each([
+  [" /project//child/.././ ", "/project"],
+  ["///", "/"],
+  ["/project\\name/", "/project\\name"],
+  ["C:/work//child/../", "C:\\work"],
+  ["C:/", "C:\\"],
+  ["\\\\server\\share/work/../src/", "\\\\server\\share\\src"],
+  ["\\\\server\\share\\", "\\\\server\\share\\"],
+])("uses the server path for workspace %j", async (input, path) => {
+  const { registry, request, tabs, host } = setup();
+  const key = "demo/code";
+  request.mockImplementation(async (url, init) => {
+    if (url.endsWith("/workspace"))
+      return Response.json({ id: url.split("/")[3], workspaceTab: key, path });
+    if (url === "/coddy/workspace/context" && init?.headers)
+      return Response.json({ workspaceTab: key, path });
+    return Response.json({ path, sessions: [] });
+  });
+  registry.observe("s1", key, path);
+  const tab = tabs.register({ ...code, workspace: input });
+  expect(tabs.current()?.key).toBe(key);
+  expect(tabs.list()[0]?.workspace).toBe(path);
+  await tab.activate();
+  expect(request.mock.calls[0]?.[0]).toBe(
+    "/coddy/workspace/context?path=" + encodeURIComponent(path),
+  );
+  expect(host.open).toHaveBeenCalledWith("s1");
+  await tab.createSession();
+  expect(JSON.parse(String(request.mock.calls.at(-1)?.[1]?.body)).path).toBe(
+    path,
+  );
+  await tab.listSessions();
+  const url = new URL(request.mock.calls.at(-1)![0], "https://example.test");
+  expect(url.searchParams.get("cwd")).toBe(path);
+  await tab.newSession();
+  expect(host.home).toHaveBeenCalledWith(path, true);
+  registry.observe("native", "", path);
+  registry.observe("s1", key, input.trim());
+  expect(tabs.current()?.key).toBe(key);
+});
+
 test("requires scopes, valid local names, exact tools and absolute folders", () => {
   expect(() => setup(3).tabs.register(code)).toThrow(/API 4/);
   expect(() => setup(4, ["ui.page"]).tabs.register(code)).toThrow(

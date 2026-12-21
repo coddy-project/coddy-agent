@@ -54,6 +54,10 @@ const captures = new Set<{
   signal: AbortSignal;
 }>();
 let editor: Editor | undefined;
+const maxEditorOutputBytes = 1 << 20;
+const maxEditorRequestBytes = 2 << 20;
+const editorEnvelopeReserveBytes = 512;
+
 export function submissionAPI(owner: Owner, signal: AbortSignal) {
   function requireScope(scope: string) {
     signal.throwIfAborted();
@@ -111,7 +115,18 @@ export async function executeEdit(
     if (call.tool === "read") {
       if (!adapter.read) return { status: "declined" };
       const output = await adapter.read(call, signal);
-      return { status: "handled", version: p.version, output };
+      if (new TextEncoder().encode(output).length > maxEditorOutputBytes)
+        throw new Error("Editor output exceeds 1 MiB");
+      const result = { status: "handled", version: p.version, output };
+      if (
+        new TextEncoder().encode(JSON.stringify(result)).length >
+        maxEditorRequestBytes - editorEnvelopeReserveBytes
+      )
+        return {
+          status: "error",
+          error: "Editor response exceeds 2 MiB JSON limit",
+        };
+      return result;
     }
     const initial = await adapter.readDocument(p.path);
     const normalize = (text: string) =>
@@ -197,8 +212,9 @@ export async function prepareSubmission(
 ) {
   const bound = boundWorkspace();
   const row = editor;
+  const pending = [...captures];
   const policies = snapshotPolicies();
-  if (!captures.size && !row && !bound && !policies.hasPolicies)
+  if (!pending.length && !row && !bound && !policies.hasPolicies)
     return undefined;
   const res = await fetch("/coddy/workspace/context", {
     headers: { "X-Coddy-Session-ID": sessionId },
@@ -212,7 +228,8 @@ export async function prepareSubmission(
   if (!workspace || (bound && workspace !== bound))
     throw new Error("Workspace mismatch");
   const contexts: { id: string; sha256: string; text: string }[] = [];
-  for (const item of [...captures]) {
+  for (const item of pending) {
+    if (!captures.has(item)) throw new Error("Submission handler revoked");
     const chunks: string[] = [];
     const combined = combineSignals(signal, item.signal);
     await item.fn({
@@ -232,6 +249,8 @@ export async function prepareSubmission(
         text: chunks.join("\n"),
       });
   }
+  for (const item of pending)
+    if (!captures.has(item)) throw new Error("Submission handler revoked");
   const selected = policies.finish();
   const turn = {
     session_id: sessionId,

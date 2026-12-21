@@ -343,12 +343,12 @@ in the workspace's
 .IR .coddy/marketplaces.json ;
 .B sync
 reads the marketplace lists and reports newer versions, as
+.B "plugin marketplace update"
+does, and installs nothing.
+.TP
 .B "product install /absolute/path/product.json | run ID serve|desktop | rollback ID | export ID | import ID FILE"
 Install or update a trusted distribution, run it with isolated state, restore the previous release or transfer public preferences.
 Installation approves the listed extensions and their permissions.
-.TP
-.B "plugin marketplace update"
-does, and installs nothing.
 .TP
 .B "plugin marketplace add | list | update | remove | trust | untrust"
 Manage skill marketplaces.

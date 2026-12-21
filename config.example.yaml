@@ -30,6 +30,13 @@
 #   channels:
 #     max/prod:
 #       admins: ["19527334"]
+#       background_notices: true     # task completion notices in the owning conversation
+#       scheduler_notices:          # optional recipients for scheduler job reports
+#         - job: daily-report       # required job id
+#           user_id: "19527334"     # required recipient id
+#           workspace: /srv/coddy/project # optional absolute path; omit for a user job
+#           chat_id: "-82335173335206"     # optional conversation id
+#           target_id: "topic-1"     # optional delivery target id
 #       default_access: allow        # allow | deny | admins
 #       require_workspace: true      # refuse groups without an effective workspace
 #       chats:

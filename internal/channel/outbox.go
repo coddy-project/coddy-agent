@@ -226,6 +226,20 @@ func (o *Outbox) Has(conversation, key string) bool {
 	return false
 }
 
+// hasNotice matches any pending text piece or attachment of a notice.
+func (o *Outbox) hasNotice(conversation, id string) bool {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.expireLocked()
+	for _, entry := range o.entries {
+		if entry.Conversation == conversation && (entry.Notice != nil || entry.NoticeScope != nil) &&
+			(entry.Key == id || strings.HasPrefix(entry.Key, id+":")) {
+			return true
+		}
+	}
+	return false
+}
+
 func (o *Outbox) Resplit(entry OutboxEntry, pieces []string) error {
 	o.mu.Lock()
 	defer o.mu.Unlock()
@@ -377,17 +391,24 @@ func (o *Outbox) saveLocked() error {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(o.path), 0o700); err != nil {
-		return err
-	}
-	temp := o.path + ".tmp"
-	if err := os.WriteFile(temp, data, 0o600); err != nil {
-		return err
-	}
-	if err := os.Rename(temp, o.path); err != nil {
-		_ = os.Remove(temp)
+	if err := atomicWrite(o.path, data); err != nil {
 		return err
 	}
 	o.commitMediaTrashLocked()
+	return nil
+}
+
+func atomicWrite(path string, data []byte) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	temp := path + ".tmp"
+	if err := os.WriteFile(temp, data, 0o600); err != nil {
+		return err
+	}
+	if err := os.Rename(temp, path); err != nil {
+		_ = os.Remove(temp)
+		return err
+	}
 	return nil
 }

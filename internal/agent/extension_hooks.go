@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -32,6 +33,7 @@ func (a *Agent) extensionHookSources(mode string) []*hooks.Source {
 				return
 			}
 			handler := hooks.Handler{FailClosed: h.FailClosed || h.Event == hooks.EventToolExecute, TimeoutSeconds: h.TimeoutSeconds}
+			handler.CanApprove = slices.Contains(entry.Permissions, "permissions.decide")
 			handler.Invoke = a.wasmHook(mode, entry, h, timeoutMS)
 			events[h.Event] = append(events[h.Event], hooks.Group{Matcher: h.Matcher, Handlers: []hooks.Handler{handler}})
 		}

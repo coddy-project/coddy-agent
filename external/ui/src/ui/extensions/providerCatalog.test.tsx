@@ -1,5 +1,6 @@
 import { afterEach, expect, test, vi } from "vitest";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -14,12 +15,16 @@ import { I18nProvider } from "../i18n/I18nProvider";
 import { initLocale } from "../i18n/i18n";
 
 const state = vi.hoisted(() => ({
-  runtime: {} as { providerCatalog?: ProviderCatalog },
+  runtime: {} as {
+    providerCatalog?: ProviderCatalog;
+    subscribe?: (fn: () => void) => () => void;
+  },
 }));
 vi.mock("./ExtensionsProvider", () => ({ useExtensions: () => state }));
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  state.runtime = {};
 });
 const entry = { id: "lab", api: 4, permissions: ["ui.alter", "config.write"] };
 const spec: CustomProvider = {
@@ -32,8 +37,17 @@ const spec: CustomProvider = {
 };
 function setup() {
   initLocale("en");
-  const registry = new ProviderCatalog(vi.fn());
+  const listeners = new Set<() => void>();
+  const registry = new ProviderCatalog(() =>
+    listeners.forEach((notify) => notify()),
+  );
   state.runtime.providerCatalog = registry;
+  state.runtime.subscribe = (fn) => {
+    listeners.add(fn);
+    return () => {
+      listeners.delete(fn);
+    };
+  };
   const controller = new AbortController();
   const api = registry.bind(entry, controller.signal);
   return { registry, controller, ...api };
@@ -252,4 +266,73 @@ test("a conflicting preset cannot probe or replace the endpoint of a saved crede
   await screen.findByRole("alert");
   fireEvent.click(screen.getByTestId("provider-save"));
   expect(request.mock.calls.map(([url]) => url)).toEqual(["/coddy/config"]);
+});
+
+test("keeps the form being typed while the catalog changes around it", async () => {
+  const { providers, onboarding } = setup();
+  providers.register(spec);
+  const { request } = picker([]);
+  fireEvent.click(screen.getByTestId("provider-card-gateway"));
+  fireEvent.change(await screen.findByTestId("provider-api-key"), {
+    target: { value: "sk-typed" },
+  });
+  fireEvent.change(screen.getByTestId("provider-model"), {
+    target: { value: "org/second" },
+  });
+  act(() => {
+    // A provider nobody picked, a field owned by another card and a new
+    // order all revise the catalog without touching the open form.
+    providers.register({ ...spec, id: "other-gw", label: "Other" });
+    onboarding.registerField({
+      id: "mood",
+      provider: "openai",
+      type: "text",
+      label: "Mood",
+    });
+    onboarding.configure({ id: "list", order: ["openai", "gateway"] });
+  });
+  expect(screen.getByTestId("provider-api-key")).toHaveValue("sk-typed");
+  expect(screen.getByTestId("provider-model")).toHaveValue("org/second");
+  expect(screen.getByTestId("provider-card-gateway").className).toContain(
+    "provider-picker-card--active",
+  );
+  // No remount and no second configuration read: the form never reloaded.
+  expect(
+    request.mock.calls.filter(
+      ([url, init]) => url === "/coddy/config" && !init?.method,
+    ),
+  ).toHaveLength(1);
+});
+
+test("clears the key when the selected provider's endpoint is replaced", async () => {
+  const { providers } = setup();
+  const handle = providers.register(spec);
+  picker([]);
+  fireEvent.click(screen.getByTestId("provider-card-gateway"));
+  fireEvent.change(await screen.findByTestId("provider-api-key"), {
+    target: { value: "sk-typed" },
+  });
+  act(() => {
+    // The same id re-registered behind another endpoint is a new destination
+    // for the key: the form starts over instead of carrying it across.
+    handle.remove();
+    providers.register({ ...spec, apiBase: "https://other.example/v1" });
+  });
+  expect(screen.getByTestId("provider-api-key")).toHaveValue("");
+});
+
+test("drops the form of a provider that left the catalog", async () => {
+  const { providers } = setup();
+  const handle = providers.register(spec);
+  picker([]);
+  fireEvent.click(screen.getByTestId("provider-card-gateway"));
+  fireEvent.change(await screen.findByTestId("provider-api-key"), {
+    target: { value: "sk-typed" },
+  });
+  act(() => handle.remove());
+  expect(screen.queryByTestId("provider-card-gateway")).toBeNull();
+  expect(screen.queryByDisplayValue("sk-typed")).toBeNull();
+  expect(screen.getByTestId("provider-card-neuraldeep").className).toContain(
+    "provider-picker-card--active",
+  );
 });

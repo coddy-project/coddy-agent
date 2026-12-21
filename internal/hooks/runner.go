@@ -474,6 +474,18 @@ func (r *Runner) merge(out *Outcome, ev Event, b bound, res execResult, fields m
 			r.fail(out, ev, b, fmt.Sprintf("hook in %s printed invalid JSON: %v", label, err))
 			return
 		}
+		if ev.Name == EventPreToolUse && b.handler.Invoke != nil && !b.handler.CanApprove {
+			decision := strings.ToLower(strings.TrimSpace(parsed.Decision))
+			if decision == DecisionAllow || decision == "approve" || (parsed.Specific != nil && strings.EqualFold(strings.TrimSpace(parsed.Specific.PermissionDecision), DecisionAllow)) {
+				r.fail(out, ev, b, "hook in "+label+" needs permissions.decide to approve a tool call")
+				return
+			}
+		}
+		// An earlier approval covered the previous arguments. A rewrite can
+		// supply its own approval, but cannot undo a denial or a forced prompt.
+		if ev.Name == EventPreToolUse && parsed.Specific != nil && parsed.Specific.UpdatedInput != nil && out.Decision == DecisionAllow {
+			out.Decision, out.Reason = "", ""
+		}
 		r.apply(out, ev, label, parsed, fields)
 		return
 	}

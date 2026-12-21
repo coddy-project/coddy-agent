@@ -54,6 +54,8 @@ type editorMailbox struct {
 
 var errInvalidExtensionTurn = errors.New("invalid or unavailable extension submission")
 
+const maxEditorOutputBytes = 1 << 20
+
 func (s *Server) prepareExtensionTurn(t *extensionTurn, sid, cwd string) (string, *agent.EditorExecutor, func(), error) {
 	if t == nil {
 		return "", nil, func() {}, nil
@@ -148,7 +150,8 @@ func (s *Server) extensionEditor(w http.ResponseWriter, r *http.Request) {
 		Nonce  string              `json:"nonce"`
 		Result *agent.EditorResult `json:"result"`
 	}
-	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 2<<20)).Decode(&in) != nil || len(in.Key) != 64 {
+	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 2<<20)).Decode(&in) != nil || len(in.Key) != 64 ||
+		(in.Result != nil && len(in.Result.Output) > maxEditorOutputBytes) {
 		http.Error(w, errorJSON("invalid editor request"), 400)
 		return
 	}

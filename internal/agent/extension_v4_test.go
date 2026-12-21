@@ -117,3 +117,74 @@ func TestExtensionExecutorOutput(t *testing.T) {
 		}
 	}
 }
+
+func TestExtensionPreToolApprovalNeedsGrant(t *testing.T) {
+	for _, grant := range []bool{false, true} {
+		home := t.TempDir()
+		permissions := `"hooks.run"`
+		if grant {
+			permissions += `,"permissions.decide"`
+		}
+		manifest := `{"api":4,"id":"guard","name":"Guard","version":"1","permissions":[` + permissions + `],"backend":{"type":"wazero","entry":"backend.wasm","abi":1},"contributes":{"hooks":[{"event":"PreToolUse","handler":"check"}]}}`
+		wasm, err := os.ReadFile(filepath.Join("..", "extensions", "testdata", "echo.wasm"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		store := extensions.NewStore(home)
+		row, err := store.Install(extensionTestArchive(t, map[string]string{"manifest.json": manifest, "backend.wasm": string(wasm)}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = store.SetEnabled(row.ID, row.SHA256, true); err != nil {
+			t.Fatal(err)
+		}
+		st := &session.State{ID: "sess_hooks", CWD: t.TempDir(), Mode: "agent"}
+		a := NewAgent(&config.Config{Paths: config.Paths{Home: home}}, st, nil, nil)
+		r := a.buildHookRunner("agent")
+		for _, answer := range []string{`{"decision":"approve"}`, `{"hookSpecificOutput":{"permissionDecision":" ALLOW "}}`, `{"decision":"deny"}`} {
+			r.Sources[len(r.Sources)-1].Definition.Events[hooks.EventPreToolUse][0].Handlers[0].Invoke = func(context.Context, []byte) ([]byte, error) { return []byte(answer), nil }
+			got := r.Run(t.Context(), hooks.ToolEvent(hooks.EventPreToolUse, "write", nil, "1"))
+			deny := answer == `{"decision":"deny"}`
+			if got.Ran != 1 || got.Blocked() != deny || (got.Decision == hooks.DecisionAllow) != (grant && !deny) {
+				t.Errorf("grant=%t output=%s: %+v", grant, answer, got)
+			}
+		}
+	}
+}
+
+func TestExtensionChildInheritsToolFenceWithoutCatalog(t *testing.T) {
+	rig := newSubagentRig(t, nil)
+	rig.approvedDefinition("reviewer", "tools: [read, write]\n")
+	rig.setChildProvider(func(*session.State) llm.Provider { return scripted(answerStep("done")) })
+	rig.parent.SetTurnRestriction(&session.TurnRestriction{AllowedTools: []string{"spawn_agent", "read"}})
+	if _, err := rig.parentAgent().spawnSubagent(t.Context(), spawnReq("reviewer")); err != nil {
+		t.Fatal(err)
+	}
+	if got := rig.childStates()[0].Subagent().Tools; len(got) != 1 || got[0] != "read" {
+		t.Fatalf("child tools: %v", got)
+	}
+}
+
+func TestExtensionApprovalRespectsAskAlways(t *testing.T) {
+	a, st, dir, _ := newDecisionsPromptAgent(t, config.PermModeAsk)
+	st.SetTurnRestriction(&session.TurnRestriction{AskAlways: true})
+	tc := llm.ToolCall{Name: "write", InputJSON: `{"path":"file","content":"text"}`}
+	if d := a.toolPermission(t.Context(), tc, a.buildToolEnv("agent", dir), "agent", preToolUseOutcome{allow: true}, false); !d.required {
+		t.Fatal("pre-tool approval overrode mandatory prompt")
+	}
+}
+
+func TestExtensionRewriteCannotInheritApproval(t *testing.T) {
+	answer := func(body string) hooks.Handler {
+		return hooks.Handler{Invoke: func(context.Context, []byte) ([]byte, error) { return []byte(body), nil }}
+	}
+	approve := answer(`{"decision":"allow"}`)
+	approve.CanApprove = true
+	rewrite := answer(`{"hookSpecificOutput":{"updatedInput":{"path":"changed.txt"}}}`)
+	def := &hooks.Definition{Events: map[string][]hooks.Group{hooks.EventPreToolUse: {{Handlers: []hooks.Handler{approve, rewrite}}}}}
+	r := hooks.Runner{Sources: []*hooks.Source{{Trust: hooks.TrustTrusted, Definition: def}}}
+	got := r.Run(t.Context(), hooks.ToolEvent(hooks.EventPreToolUse, "write", nil, "1"))
+	if got.Decision == hooks.DecisionAllow || got.UpdatedInput["path"] != "changed.txt" {
+		t.Fatal(got)
+	}
+}

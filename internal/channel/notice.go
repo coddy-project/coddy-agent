@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 )
@@ -50,6 +49,9 @@ func (r *Runner) PublishNotice(ctx context.Context, peer Peer, n Notice) (Delive
 		return DeliveryResult{}, errors.New("invalid or unsupported channel notice")
 	}
 	id := turnID(r.name, peer.Conversation(), "notice:"+n.Kind+"\x00"+n.Key)
+	if peer.TargetID != "" {
+		id = turnID(r.name, id, peer.TargetID)
+	}
 	r.sendMu.Lock()
 	defer r.sendMu.Unlock()
 	if err := ctx.Err(); err != nil {
@@ -72,8 +74,18 @@ func (r *Runner) PublishNotice(ctx context.Context, peer Peer, n Notice) (Delive
 		}
 		r.noticeReceipts = append([]string{}, receipts...)
 	}
+	if r.noticeDirty {
+		if err := r.saveNoticeReceipts(path); err != nil {
+			return DeliveryResult{}, err
+		}
+	}
+	queued := r.outbox.hasNotice(peer.Conversation(), id)
 	if slices.Contains(r.noticeReceipts, id) {
-		return DeliveryResult{OK: true, TurnID: id, Queued: r.outbox.Has(peer.Conversation(), id)}, nil
+		return DeliveryResult{OK: true, TurnID: id, Queued: queued}, nil
+	}
+	if queued {
+		r.rememberNotice(id)
+		return DeliveryResult{OK: true, TurnID: id, Queued: true}, r.saveNoticeReceipts(path)
 	}
 	header := &NoticeHeader{scope: &n.Scope, Kind: n.Kind, Title: n.Title, IdempotencyKey: id}
 	for i, file := range n.Attachments {
@@ -86,20 +98,27 @@ func (r *Runner) PublishNotice(ctx context.Context, peer Peer, n Notice) (Delive
 	if err != nil || result.Failed {
 		return result, err
 	}
+	r.rememberNotice(id)
+	return result, r.saveNoticeReceipts(path)
+}
+
+func (r *Runner) rememberNotice(id string) {
 	r.noticeReceipts = append(r.noticeReceipts, id)
+	r.noticeDirty = true
 	const limit = 4096
 	if len(r.noticeReceipts) > limit {
 		r.noticeReceipts = r.noticeReceipts[len(r.noticeReceipts)-limit:]
 	}
+}
+
+func (r *Runner) saveNoticeReceipts(path string) error {
 	data, err := json.Marshal(r.noticeReceipts)
 	if err != nil {
-		return result, err
+		return err
 	}
-	if err = os.MkdirAll(filepath.Dir(path), 0700); err != nil {
-		return result, err
+	if err := atomicWrite(path, data); err != nil {
+		return err
 	}
-	if err = os.WriteFile(path+".tmp", data, 0600); err != nil {
-		return result, err
-	}
-	return result, os.Rename(path+".tmp", path)
+	r.noticeDirty = false
+	return nil
 }

@@ -1030,7 +1030,7 @@ func (a *Agent) spawnSubagentInMode(ctx context.Context, req tooling.SpawnReques
 			}
 			parentNames = append(parentNames, projectMCPTools...)
 		}
-		if st := sessionStatePtr(a.state); st != nil && a.catalog != nil {
+		if st := sessionStatePtr(a.state); st != nil {
 			if r := st.GetTurnRestriction(); r != nil {
 				filtered := parentNames[:0]
 				for _, name := range parentNames {

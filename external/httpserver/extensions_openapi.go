@@ -27,6 +27,7 @@ func mergeExtensionsOpenAPI(doc map[string]interface{}) {
 	mergeExtensionV2OpenAPI(paths, str, response, errResponse, params)
 	paths["/coddy/extensions/{id}/editor"] = map[string]any{"post": map[string]any{
 		"operationId": "extensionEditor", "summary": "Poll or answer one private editor call", "parameters": params,
+		"description": "The JSON request must fit in 2 MiB. The decoded result.output must fit in 1 MiB of UTF-8. Exceeding either limit returns HTTP 400.",
 		"requestBody": map[string]any{"required": true, "content": map[string]any{"application/json": map[string]any{"schema": object(map[string]any{"key": str, "nonce": str, "result": object(map[string]any{"status": str, "output": str, "error": str, "version": str})})}}},
 		"responses":   map[string]any{"200": response("Editor call", object(map[string]any{"nonce": str, "call": object(map[string]any{"workspace": str, "session_id": str, "tool_call_id": str, "tool": str, "arguments": map[string]any{}, "deadline": map[string]any{"type": "integer"}, "preview": object(map[string]any{"path": str, "before": str, "after": str, "version": str})})})), "204": map[string]any{"description": "Poll timeout or answer received"}, "400": errResponse, "404": errResponse, "409": errResponse, "410": errResponse}}}
 	paths["/coddy/extensions"] = map[string]any{

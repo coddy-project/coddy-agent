@@ -1038,6 +1038,8 @@ Only the submitting client receives the call. A decline before execution permits
 
 Declare `hooks.run` and a backend. Add `{"event":"FirstPrompt","handler":"context.first","fail_closed":true,"timeout_seconds":5}` to `contributes.hooks`. The handler names the WASM operation. Its payload and JSON answer follow the [hook contract](hooks.md), including `matcher`, `updatedInput`, `additionalContext` and decision priority. The agent runs file hooks first and extension hooks in declaration order. The global hook switch applies.
 
+A WASM `PreToolUse` hook needs `permissions.decide` to approve a call. Without it, the hook can still deny the call or request a prompt. An approval does not carry over to arguments rewritten by a later hook.
+
 For `ToolExecute` also declare `tools.execute`. Alternatively, declare a `tool_executors` entry with a WASM operation as `handler` in place of `editor` and grant `tools.execute`. A handler can answer `{"hookSpecificOutput":{"hookEventName":"ToolExecute","handled":true,"toolResult":"done"}}` after the permission check. Return `{}` only if no action was taken. Executor failures block local execution. The ordinary post-call hooks and output limits apply.
 
 With `workspace.read`, a WASM `ToolExecute` handler also receives `preview` for supported file edits. An executor may use `{"status":"handled","output":"done"}`, `{"status":"declined"}`, `{"status":"error","error":"conflict"}` or `{"status":"unknown_outcome"}` instead of a hook answer. Only decline before taking any action.
@@ -1272,7 +1274,7 @@ extensions:
 
 A route without `workspace` matches a user job. For a project job supply its absolute `workspace`. Set `chat_id` for a group and `target_id` for a specific destination. Coddy checks access and workspace restrictions again before retrying. Background notifications go to the bound owner of the session and contain the task label and status. Scheduler reports use the final answer or the run status.
 
-`channel.notice` carries the usual message fields plus `kind` (`scheduler.report` or `background.completed`), `title`, `idempotency_key` and optional `attachments` with `key`, `name` and `mime`. With `features.files`, Coddy sends the bytes separately through `channel.file`. Ordinary rate limits, retries and the persistent outbox apply. Coddy remembers the last 4096 accepted or queued notices per channel. The notice ID groups all pieces of a run or task for a conversation. Deduplicate each piece by `key` in the adapter too, since Coddy may restart between remote acceptance and recording the receipt.
+`channel.notice` carries the usual message fields plus `kind` (`scheduler.report` or `background.completed`), `title`, `idempotency_key` and optional `attachments` with `key`, `name` and `mime`. With `features.files`, Coddy sends the bytes separately through `channel.file`. Ordinary rate limits, retries and the persistent outbox apply. Coddy remembers the last 4096 accepted or queued notices per channel. Each destination (`target_id`) in a conversation gets a separate notice ID. All pieces of the same report share that ID. Deduplicate each piece by `key` in the adapter too, since Coddy may restart between remote acceptance and recording the receipt.
 
 ## Gaps for alternative interfaces
 

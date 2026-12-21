@@ -53,6 +53,29 @@ export const noTabs: Snapshot = {
   homeTab: null,
 };
 
+// Match the server's lexical path cleanup without using the browser's OS.
+function cleanWorkspacePath(path: string) {
+  path = path.trim();
+  let volume = "";
+  let separator = "/";
+  if (!path.startsWith("/")) {
+    if (!/^(?:[a-zA-Z]:[\\/]|\\\\)/.test(path)) return path;
+    path = path.replaceAll("/", "\\");
+    volume =
+      path.match(
+        /^(?:[a-zA-Z]:|\\\\(?:[?.]\\UNC\\)?[^\\]+\\[^\\]+)(?=\\|$)/i,
+      )?.[0] ?? "";
+    if (!volume || volume === path) return path;
+    separator = "\\";
+  }
+  const parts: string[] = [];
+  for (const part of path.slice(volume.length).split(separator)) {
+    if (part === "..") parts.pop();
+    else if (part && part !== ".") parts.push(part);
+  }
+  return volume + separator + parts.join(separator);
+}
+
 export class WorkspaceTabs {
   private rows = new Map<string, Row>();
   private navigation = new Map<
@@ -64,7 +87,9 @@ export class WorkspaceTabs {
   private listeners = new Set<() => void>();
   private generation = 0;
   private defaultSession = "";
-  private viewed: { sid: string; key: string; path: string } | undefined;
+  private viewed:
+    | { sid: string; key: string; path: string; freshHome: boolean }
+    | undefined;
 
   snapshot = () => this.state;
   subscribe = (notify: () => void) => {
@@ -130,9 +155,19 @@ export class WorkspaceTabs {
     for (const fn of this.listeners) fn();
   }
   // A deep link, a history pick and a browser back action all restore the
-  // server's tab. Ignore snapshots that belong to an earlier navigation.
+  // server's tab and supersede any pending tab switch.
   observe(sid: string, key: string, path: string, freshHome = false) {
-    this.viewed = sid || key ? { sid, key, path } : undefined;
+    path = cleanWorkspacePath(path);
+    const previous = this.viewed;
+    if (
+      previous?.sid !== sid ||
+      previous.key !== key ||
+      previous.path !== path ||
+      previous.freshHome !== freshHome
+    ) {
+      this.generation++;
+      this.viewed = { sid, key, path, freshHome };
+    }
     if (!sid && !key) {
       const { homeTab } = this.state;
       if (
@@ -152,10 +187,8 @@ export class WorkspaceTabs {
     const row = this.rows.get(key);
     const next = row && row.tab.workspace === path ? row : undefined;
     if (next) next.last = sid;
-    if (this.state.current !== (next?.tab ?? null)) {
-      this.generation++;
+    if (this.state.current !== (next?.tab ?? null))
       this.publish(next?.tab ?? null);
-    }
   }
   async activate(key: string | null) {
     if (!key) {
@@ -212,10 +245,7 @@ export class WorkspaceTabs {
         key,
         id,
         title: title.trim(),
-        workspace: workspace.trim().startsWith("/")
-          ? workspace.trim()
-          : workspace.trim().replaceAll("/", "\\"),
-
+        workspace: cleanWorkspacePath(workspace),
         owner: entry.id,
         sha256: entry.sha256,
         ...(tools ? { tools: Object.freeze([...tools]) } : {}),
@@ -326,7 +356,12 @@ export class WorkspaceTabs {
       signal.addEventListener("abort", remove, { once: true });
       this.publish(this.state.current);
       if (this.viewed?.key === key)
-        this.observe(this.viewed.sid, key, this.viewed.path);
+        this.observe(
+          this.viewed.sid,
+          key,
+          this.viewed.path,
+          this.viewed.freshHome,
+        );
       return handle;
     };
     return {

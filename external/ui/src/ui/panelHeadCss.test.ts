@@ -83,3 +83,14 @@ test("the first row of the documentation's two-row head is an ordinary head", ()
   expect(stacked).toContain("padding: 0 var(--coddy-panel-head-inline) 10px");
   expect(stacked).toContain("row-gap: 0");
 });
+
+test("inactive workspace tabs and the folder use a legible theme foreground", () => {
+  const styles = readFileSync(
+    join(import.meta.dirname, "extensions/extensions.css"),
+    "utf8",
+  );
+  for (const selector of [".ext-workspace-tabs button", ".ext-tab-folder"]) {
+    const rule = styles.split(`\n${selector} {`)[1]?.split("}")[0];
+    expect(rule).toContain("color: var(--coddy-chip-badge-fg)");
+  }
+});

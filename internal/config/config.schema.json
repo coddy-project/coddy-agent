@@ -27,7 +27,7 @@
         },
         "channels": {
           "type": "object",
-          "description": "Host access policies keyed by extension/channel id. Set admins, default_access and require_workspace here. Each group can override access, users, workspace and presentation. The resume_all list names administrators who can resume any server session in direct messages or, under chats, in that group.",
+          "description": "Host access policies keyed by extension/channel id. Set admins, default_access and require_workspace here. Each group can override access, users, workspace and presentation. The resume_all list names administrators who can resume any server session in direct messages or, under chats, in that group. Set background_notices for task completion notices and scheduler_notices for scheduler job reports.",
           "additionalProperties": {
             "type": "object",
             "additionalProperties": false,

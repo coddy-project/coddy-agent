@@ -69,7 +69,8 @@ func (r Release) writeValues(root *yaml.Node, v values) error {
 			found = true
 		}
 	}
-	if !found && len(v) != 0 {
+	// The config watcher rejects an empty document on first launch.
+	if !found && (len(doc.Content) == 0 || len(v) != 0) {
 		doc.Content = append(doc.Content, &yaml.Node{Kind: yaml.ScalarNode, Value: "extension_values"}, node)
 	}
 	data, err := yaml.Marshal(root)

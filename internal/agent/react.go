@@ -3312,7 +3312,8 @@ func (a *Agent) toolPermission(ctx context.Context, tc llm.ToolCall, env *tools.
 	var sessCmdGrants, sessWriteGrants, sessHTTPGrants []string
 	// A restricted turn is not the turn of whoever granted "always allow":
 	// the grants of the session stay with the people who gave them.
-	if st := sessionStatePtr(a.state); st != nil && (st.GetTurnRestriction() == nil || !st.GetTurnRestriction().AskAlways) {
+	askAlways := askAlwaysTurn(a.state)
+	if st := sessionStatePtr(a.state); st != nil && !askAlways {
 		sessCmdGrants = st.GetPermissionCommandGrants()
 		sessWriteGrants = st.GetPermissionWriteGrants()
 		sessHTTPGrants = st.GetPermissionHTTPGrants()
@@ -3377,7 +3378,7 @@ func (a *Agent) toolPermission(ctx context.Context, tc llm.ToolCall, env *tools.
 
 	// A hook's allow skips the prompt; its ask forces one even in a mode that
 	// would auto-approve.
-	if hookRes.allow {
+	if hookRes.allow && !askAlways {
 		requiresPerm = false
 	}
 	if hookRes.ask {
@@ -3389,7 +3390,7 @@ func (a *Agent) toolPermission(ctx context.Context, tc llm.ToolCall, env *tools.
 	}
 
 	d := toolPermissionDecision{required: requiresPerm, forced: hookRes.ask || transferFiles, transferFiles: transferFiles}
-	if skipPermission || hookRes.allow || hookRes.ask || transferFiles || askAlwaysTurn(a.state) {
+	if skipPermission || hookRes.allow || hookRes.ask || transferFiles || askAlways {
 		return d
 	}
 	subject, command := commandSafetySubject(tc.Name, tc.InputJSON, env)

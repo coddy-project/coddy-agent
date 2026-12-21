@@ -62,6 +62,10 @@ func TestProductUpdate(t *testing.T) {
 	var first, home string
 	current(func(r Release) {
 		first, home = r.Dir, r.Home
+		root, _, err := readValues(r.ConfigPath())
+		if err != nil || root == nil || len(root.Content[0].Content) == 0 {
+			t.Fatalf("initial configuration must be a non-empty mapping for hot reload: %v", err)
+		}
 		stop := r.Bind()
 		defer stop()
 		list, err := extensions.NewStore(home).List()

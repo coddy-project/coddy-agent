@@ -63,10 +63,9 @@ function EyeIcon({ off }: { off: boolean }) {
 export function ProviderPickerDialog(
   props: Parameters<typeof ScopedProviderPickerDialog>[0],
 ) {
-  const catalog = useProviderCatalog();
   return (
     <NeuralDeepCleanupScope>
-      <ScopedProviderPickerDialog key={catalog.revision} {...props} />
+      <ScopedProviderPickerDialog {...props} />
     </NeuralDeepCleanupScope>
   );
 }
@@ -81,9 +80,18 @@ function ScopedProviderPickerDialog(props: {
   const cards = useMemo(() => providerCards(catalog), [catalog]);
   const [selected, setSelected] = useState(cards[0]!.id);
   const preset = cards.find((card) => card.id === selected) ?? cards[0]!;
+  // The selected card can leave the catalog under an open dialog - its
+  // extension unloaded or a list policy hid it. The form then belongs to the
+  // first card, and the scope reset below clears what was typed for the old
+  // one.
+  if (preset.id !== selected) setSelected(preset.id);
   const fields = fieldOptions(catalog, selected);
   const [answers, setAnswers] = useState<Answers>({});
-  const [modelInput, setModelInput] = useState("");
+  const [modelInput, setModelInput] = useState(() =>
+    preset.extension
+      ? preset.defaultModel.slice(preset.providerName.length + 1)
+      : "",
+  );
   const showModel =
     !preset.commandTyped &&
     !fields.model?.hidden &&
@@ -95,8 +103,8 @@ function ScopedProviderPickerDialog(props: {
   const [kimiIdentity, setKimiIdentity] = useState("");
   const [kimiRegion, setKimiRegion] = useState<"global" | "china">("global");
   const [apiKey, setApiKey] = useState("");
-  const [apiBase, setApiBase] = useState("");
-  const [command, setCommand] = useState("");
+  const [apiBase, setApiBase] = useState(() => preset.apiBase || "");
+  const [command, setCommand] = useState(() => preset.commandDefault || "");
   const [proxyInput, setProxy] = useState<string>();
   const [showKey, setShowKey] = useState(false);
   // What the provider's own sign-in would do, published by its field. A modal
@@ -150,8 +158,8 @@ function ScopedProviderPickerDialog(props: {
   });
   const currentForm = useRef(formFingerprint);
   currentForm.current = formFingerprint;
-  // A changed or unloaded extension remounts this form. Invalidate an old
-  // pending discovery or validation before it can commit stale settings.
+  // A change to what the form commits to clears a pending discovery or
+  // validation before it can commit stale settings.
   useEffect(() => {
     currentForm.current = formFingerprint;
     return () => {
@@ -336,7 +344,23 @@ function ScopedProviderPickerDialog(props: {
       });
   }, [props.open, loadBaseDoc, acceptBaseDoc]);
 
-  useEffect(() => {
+  // What the open form commits to: the preset behind the selected card - for
+  // a contributed one its owner and endpoint included - the field overrides
+  // drawn for it and the contributed fields it renders. A catalog change
+  // anywhere else - another preset, a field of a provider nobody picked, a
+  // reorder - leaves what is being typed alone; a change here can move the
+  // destination of the key and the answers, so the form starts over instead
+  // of carrying them across.
+  const formScope = JSON.stringify({
+    preset,
+    fields,
+    extra: catalog.field
+      .filter(({ value }) => !value.provider || value.provider === preset.id)
+      .map(({ owner, value }) => [owner, value]),
+  });
+  const [scopeStamp, setScopeStamp] = useState(formScope);
+  if (scopeStamp !== formScope) {
+    setScopeStamp(formScope);
     if (!baseLoadFailed) setError(null);
     setManagedLogin(false);
     setApiBase(preset.apiBase || "");
@@ -351,11 +375,10 @@ function ScopedProviderPickerDialog(props: {
     setAnswers({});
     // Known ACP agents (Cursor) open with their command already filled in.
     setCommand(preset.commandDefault || "");
-    // The sign-in action is not reset here: a child effect runs before its
-    // parent's, so this would wipe what the provider's field just published.
-    // The field's own cleanup clears it when it unmounts.
+    // The sign-in action is not reset here: a field's own cleanup clears what
+    // it published when it unmounts.
     resetModels();
-  }, [preset, resetModels]);
+  }
 
   useEffect(() => {
     if (!props.open || !managedLogin || apiKey.trim()) return;
