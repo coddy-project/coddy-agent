@@ -2340,6 +2340,7 @@ export const messagesEn: Record<string, string> = {
   "chat.prompts.time": "Show time",
   "chat.prompts.smooth": "Smooth scrolling",
   "chat.prompts.find": "Find a prompt by text or #number",
+  "chat.prompts.placeholder": "Text or #number",
   "chat.prompts.noMatch": "No matches.",
   "chat.prompts.empty": "No prompts yet.",
   "chat.prompts.attachment": "Attachment",

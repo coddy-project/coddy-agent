@@ -965,7 +965,7 @@ While a chat loads, placeholders mark the conversation and the composer. The str
 
 The strip on the right below the chat title shows up to five prompts in chat order. The thicker line marks the current prompt. Swipe over the strip to scroll the chat. Select the strip to open **Prompt history**. The dialog lists your prompts in chat order, oldest first, and skips service turns. Each entry keeps its turn number, so the list can have gaps.
 
-With more than eight prompts, type part of a preview or a turn number such as `#12` in the search field. Press `/` to focus the field. The × inside it clears the search. **Enter** jumps to the first match. **Escape** clears the search before it closes the window.
+Type part of a preview or a turn number such as `#12` in the search field. Press `/` to focus the field. The × inside it clears the search. **Enter** jumps to the first match. **Escape** clears the search before it closes the window.
 
 The tab remembers a separate filter for each chat. Search checks the first nonempty line of each prompt, up to 160 characters. The list shows at most two lines. If the message is taller than the chat viewport, the jump shows its beginning.
 
