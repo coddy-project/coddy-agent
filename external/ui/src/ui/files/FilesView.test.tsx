@@ -10,6 +10,7 @@ import {
   within,
 } from "@testing-library/react";
 import { pageWithoutClipboardApi, selectedOnce } from "../clipboardTestKit";
+import { onOpenCanvas } from "../canvas/canvasBus";
 import { FilesView, forgetOpenFiles } from "./FilesView";
 import { clearFileEditingSessions } from "./fileEditing";
 import { t } from "../i18n/i18n";
@@ -1277,6 +1278,39 @@ test("Reload reads a picture and a PDF again after a read that failed", async ()
   await waitFor(() =>
     expect(document.querySelector("iframe.files-pdf")).not.toBeNull(),
   );
+});
+
+test("the Files menu opens the current canvas without a selected file", async () => {
+  const opened = vi.fn();
+  const off = onOpenCanvas(opened);
+  try {
+    render(view());
+    await screen.findByText("README.md");
+    fireEvent.click(screen.getByTestId("files-more"));
+    const item = screen.getByRole("menuitem", { name: "Open chat canvas" });
+    vi.mocked(fetch).mockResolvedValueOnce(
+      Response.json({ session_id: "s1", file: "design/flow.canvas" }),
+    );
+    fireEvent.click(item);
+    expect(screen.queryByRole("menu")).toBeNull();
+    await waitFor(() =>
+      expect(opened).toHaveBeenCalledWith("design/flow.canvas", ""),
+    );
+    expect(fetch).not.toHaveBeenCalledWith(
+      expect.stringContaining("/canvas/frames"),
+      expect.anything(),
+    );
+  } finally {
+    off();
+  }
+});
+
+test("the Files menu reports an empty canvas without creating a board", async () => {
+  render(view());
+  fireEvent.click(screen.getByTestId("files-more"));
+  fireEvent.click(screen.getByRole("menuitem", { name: "Open chat canvas" }));
+  expect(await screen.findByText("No canvas in this chat yet")).toBeVisible();
+  expect(screen.queryByTestId("canvas-view")).toBeNull();
 });
 
 // A .canvas file is a tab of the window like any other file: its board, with

@@ -1594,14 +1594,13 @@ A held project hooks file surfaces in the transcript as a **notice-level system 
 ## Views of a chat
 
 A chat has four views beside the conversation: its **files**, its **terminal**, its
-**background tasks** and its **edits**. In the parent chat header, the **Open chat canvas**
-action sits next to **Files**, ahead of the Files, Terminal and Tasks view buttons,
-with Tasks at the right edge. They are icons at every
+**background tasks** and its **edits**. Files, Terminal and Tasks are a row of buttons
+at the top of the chat, with Tasks at the right edge. They are icons at every
 width, as a phone always showed them: Files and Terminal are their icons alone, each in
 a square the size of the top bar's buttons. Tasks is a dot in the same square until the chat has tasks; then
 the button widens and shows how many run out of how many there are next to the dot,
 which is lit while work is in flight. Every button has
-its full name in a tooltip, the Files one with its key. A view
+its full name in a tooltip, the Files one with its key. A
 button opens its view, and pressed again puts it away; the button of the view on show brightens, its
 text, border and ground, the way a pointed-at one does, and the accent is kept for
 tasks that run. The background tasks open in the dock beside the chat, the files in a
@@ -1658,7 +1657,7 @@ chat whose terminal was opened once does not keep a process for the life of the 
 
 ## Canvas
 
-In a parent chat, **Open chat canvas** next to **Files** in the header opens the current canvas without sending a new prompt.
+The slash menu in an existing chat offers `/canvas`. Send it on its own to open the current board in Files. With extra words or attachments, the draft goes to the agent as a message. **Files → More → Open chat canvas** opens the same board. **Open on canvas** adds the selected HTML page to it instead.
 
 A `.canvas` file of the workspace opens in the Files window as a board, in its own
 tab: live frames, each a page of the workspace running in a sandbox, the file's cards,

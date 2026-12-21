@@ -1,22 +1,11 @@
 import React from "react";
 import { afterEach, expect, test, vi } from "vitest";
-import {
-  act,
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-} from "@testing-library/react";
-import { onOpenCanvas } from "../canvas/canvasBus";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { ChatHeader } from "./ChatHeader";
 import type { BackgroundTask } from "../tasks/types";
 import { OpenRailScreen } from "../nav/railEscape.fakes";
 
-afterEach(() => {
-  cleanup();
-  vi.unstubAllGlobals();
-});
+afterEach(() => cleanup());
 
 test("edit mode shows full-width title input class", () => {
   render(<ChatHeader title="Hello" editable onTitleSave={() => {}} />);
@@ -275,88 +264,3 @@ test("the delegated badge shows only the role and the task stays editable", () =
   rerender(<ChatHeader title="Audit" />);
   expect(document.querySelector(".chat-child-badge")).toBeNull();
 });
-
-function canvasHeader(sessionId = "sess_a") {
-  return viewsHeader({ sessionId });
-}
-
-test("the chat header opens the current canvas without adding a frame", async () => {
-  const file = "design/shop & cart.canvas";
-  const request = vi
-    .fn()
-    .mockResolvedValue(Response.json({ session_id: "sess_a", file }));
-  vi.stubGlobal("fetch", request);
-  const opened = vi.fn();
-  const off = onOpenCanvas(opened);
-  try {
-    render(canvasHeader());
-    expect(request).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "Open chat canvas" }));
-    await waitFor(() => expect(opened).toHaveBeenCalledWith(file, ""));
-    expect(request).toHaveBeenCalledTimes(1);
-    const [url, init] = request.mock.calls[0]!;
-    expect(url).toBe("/coddy/sessions/sess_a/canvas");
-    expect(init.method ?? "GET").toBe("GET");
-  } finally {
-    off();
-  }
-});
-
-test.each([
-  [200, "sess_a", "", "No canvas in this chat yet"],
-  [404, "sess_a", "", "Canvas unavailable"],
-  [200, "sess_b", "other.canvas", "Canvas unavailable"],
-  [200, "sess_a", "other.html", "Canvas unavailable"],
-])(
-  "the canvas shortcut handles %i for %s / %s",
-  async (status, session_id, file, message) => {
-    vi.stubGlobal(
-      "fetch",
-      vi
-        .fn()
-        .mockResolvedValue(Response.json({ session_id, file }, { status })),
-    );
-    const opened = vi.fn();
-    const off = onOpenCanvas(opened);
-    try {
-      render(canvasHeader());
-      fireEvent.click(screen.getByTestId("chat-views-canvas"));
-      expect(await screen.findByRole("status")).toHaveTextContent(message);
-      expect(opened).not.toHaveBeenCalled();
-    } finally {
-      off();
-    }
-  },
-);
-
-test.each(["chat", "file", "round trip"])(
-  "a late canvas lookup is ignored after navigation: %s",
-  async (target) => {
-    let finish!: (response: Response) => void;
-    const pending = new Promise<Response>((resolve) => {
-      finish = resolve;
-    });
-    vi.stubGlobal("fetch", vi.fn().mockReturnValue(pending));
-    const opened = vi.fn();
-    const off = onOpenCanvas(opened);
-    try {
-      const { rerender } = render(canvasHeader());
-      fireEvent.click(screen.getByTestId("chat-views-canvas"));
-      if (target === "chat") rerender(canvasHeader("sess_b"));
-      else {
-        window.history.replaceState(null, "", "#/s/sess_a/files?path=note.md");
-        if (target === "round trip") {
-          window.dispatchEvent(new HashChangeEvent("hashchange"));
-          window.history.replaceState(null, "", "/");
-        }
-      }
-      await act(async () =>
-        finish(Response.json({ session_id: "sess_a", file: "old.canvas" })),
-      );
-      expect(opened).not.toHaveBeenCalled();
-    } finally {
-      window.history.replaceState(null, "", "/");
-      off();
-    }
-  },
-);

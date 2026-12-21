@@ -221,12 +221,10 @@ test("a subagent transcript replaces the docked composer with a read-only notice
       onSend={() => {}}
       subagentTranscript={childTranscript}
       onOpenSession={onOpenSession}
-      onOpenBackgroundTasks={() => {}}
     />,
   );
 
   expect(container.querySelector(".composer-card")).toBeNull();
-  expect(screen.queryByTestId("chat-views-canvas")).toBeNull();
   expect(screen.getByTestId("subagent-readonly-notice")).toHaveTextContent(
     "Read-only transcript of subagent explore",
   );
@@ -1449,7 +1447,6 @@ test("the transcript ends with the conversation: the way to the tasks is the hea
   render(turnLineScreen({ generating: false }));
   expect(screen.queryByTestId("bgtask-chip")).toBeNull();
   expect(screen.getByTestId("chat-views-tasks")).toBeInTheDocument();
-  expect(screen.getByTestId("chat-views-canvas")).toBeVisible();
 });
 
 test("the Tasks button opens the Tasks panel and puts it away again", () => {

@@ -14,11 +14,13 @@ The agent writes the page with the file tools, in a folder of its own, and calls
 
 *One page at two sizes: each frame runs the page's own files.*
 
-To return to the last board you opened or added a page to, click **Open chat canvas** next to **Files** in the parent chat header. If the chat has no canvas yet, you'll see a message. The button never creates a board or adds a frame.
+To return to the current board, enter `/canvas` in the chat or choose **Files → More → Open chat canvas**. Neither action asks the agent, creates a board or adds a frame. If the chat has no board, you get a notice. Send `/canvas` on its own. Extra words or attachments turn it into a regular message.
 
-![Chat header with the canvas shortcut before Files](../assets/canvas/canvas-session-dark-1280.png)
+Both shortcuts show the board even if you normally view `.canvas` files as JSON. They leave your saved preview setting unchanged.
 
-*You can reopen the board even if the tool card has scrolled out of view.*
+![The slash menu offering the canvas command](../assets/canvas/canvas-session-dark-1280.png)
+
+*Select `/canvas` from the suggestions, then press Enter.*
 
 ## Putting a page on the canvas
 

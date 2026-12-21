@@ -1469,7 +1469,6 @@ export function ChatScreen(props: {
               <div className="chat-title-column" ref={titleColumnRef}>
                 <ChatHeader
                   {...(childChat ? { subagentName: childChat.name } : {})}
-                  {...(!childChat ? { sessionId: props.sessionId } : {})}
                   title={props.title}
                   {...(props.headerTitle !== undefined
                     ? { displayTitle: props.headerTitle }

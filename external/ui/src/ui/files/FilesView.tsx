@@ -17,6 +17,7 @@ import {
   useState,
 } from "react";
 import { addFrame, isCanvasFile, isCanvasPage } from "../canvas/api";
+import { useCurrentCanvas } from "../canvas/useCurrentCanvas";
 import type { CanvasChatProps } from "../canvas/CanvasBoard";
 import { copyText } from "../clipboard";
 import { useT } from "../i18n/I18nProvider";
@@ -211,6 +212,7 @@ export function FilesView(props: {
   };
   const [epoch, setEpoch] = useState(0);
   const [menuOpen, setMenuOpen] = useState(false);
+  const currentCanvas = useCurrentCanvas(sessionId);
   const [notice, setNotice] = useState("");
   // The frame a board opens on: the agent's last show, or a page this window
   // just put on a canvas.
@@ -248,7 +250,12 @@ export function FilesView(props: {
   const askedLine = props.initialLine || 1;
   useEffect(() => {
     if (!askedPath) return;
-    if (lastOpenSeq.current !== props.openSeq) {
+    // A tab switch already selected its file before the address caught up.
+    // A link to a different file is a fresh open, even without a new sequence.
+    if (
+      lastOpenSeq.current !== props.openSeq ||
+      currentFiles.current.active !== askedPath
+    ) {
       lastOpenSeq.current = props.openSeq;
       if (props.canvasFocus?.file !== askedPath) clearCanvasOverride(askedPath);
     }
@@ -553,6 +560,21 @@ export function FilesView(props: {
                     type="button"
                     role="menuitem"
                     className="mode-item files-menu-item"
+                    data-testid="files-open-current-canvas"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      moreRef.current?.focus({ preventScroll: true });
+                      void currentCanvas.show();
+                    }}
+                  >
+                    <span className="files-menu-check" aria-hidden />
+                    {t("canvas.openCurrent")}
+                  </button>
+                  <div className="files-menu-sep" role="separator" />
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="mode-item files-menu-item"
                     data-testid="files-new-file"
                     onClick={() => {
                       setEntryError("");
@@ -806,6 +828,11 @@ export function FilesView(props: {
           </button>
         </div>
       </div>
+      {currentCanvas.notice ? (
+        <p role="status" className="files-note">
+          {currentCanvas.notice}
+        </p>
+      ) : null}
       <div
         className={
           "files-layout" +

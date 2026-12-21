@@ -450,3 +450,24 @@ test("the chat's folder arriving after a files address does not open the window 
   expect(screen.getByTestId("files-view")).toBe(win);
   expect(textReads()).toBe(2);
 });
+
+test("an open canvas tab keeps its board on a tab switch but a direct address opens JSON", async () => {
+  document.cookie = "coddy_files_preview=svg%2C!canvas; Path=/";
+  mountAt(`#/s/${SID}`);
+  await screen.findByTestId("chat-screen-stub");
+  act(() => openCanvas("design/flow.canvas"));
+  await screen.findByTestId("canvas-view");
+  const address = window.location.hash;
+  fireEvent.click(await screen.findByText("notes.txt"));
+  await screen.findByRole("tab", { name: "notes.txt", selected: true });
+  fireEvent.click(screen.getByRole("tab", { name: "flow.canvas" }));
+  await screen.findByTestId("canvas-view");
+  fireEvent.click(screen.getByRole("tab", { name: "notes.txt" }));
+  await screen.findByRole("tab", { name: "notes.txt", selected: true });
+  await act(async () => {
+    window.location.hash = address;
+  });
+  await screen.findByRole("tab", { name: "flow.canvas", selected: true });
+  expect(screen.queryByTestId("canvas-view")).toBeNull();
+  expect(document.cookie).toContain("!canvas");
+});

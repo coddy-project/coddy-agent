@@ -67,7 +67,8 @@ Feature: The views of a chat
     And a desktop window goes full screen and back, and is still full screen next time
 
   Scenario: Return to the current canvas without asking the agent
-    Then the chat header opens the current canvas without adding a frame
+    Then the canvas command opens the current board without sending a message
+    And the Files menu opens the current canvas without a selected file
 
   Scenario: The files open in a window over the chat
     Then the files open in a window over the chat, not in the dock

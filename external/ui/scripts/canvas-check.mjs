@@ -916,13 +916,26 @@ try {
   const boardBefore = fs.readFileSync(boardFile, "utf8");
   await page.getByTestId("canvas-chat").click();
   await page.getByTestId("files-view").waitFor({ state: "detached" });
-  await page.getByTestId("chat-views-canvas").click({ timeout: 5000 });
+  check(
+    "the header has no canvas button",
+    (await page.getByTestId("chat-views-canvas").count()) === 0,
+  );
+  await composer(page).fill("/canv");
+  await page.getByTestId("command-row-canvas").click({ timeout: 5000 });
+  await composer(page).press("Enter");
+  await page.getByTestId("canvas-view").waitFor();
+  await page
+    .getByRole("button", { name: "Close site.canvas", exact: true })
+    .click();
+  await page.getByTestId("canvas-view").waitFor({ state: "detached" });
+  await page.getByTestId("files-more").click();
+  await page.getByRole("menuitem", { name: "Open chat canvas" }).click();
   await page.getByTestId("canvas-view").waitFor();
   await until("the reopened board's two frames", async () =>
     (await page.locator("iframe.canvas-frame-page").count()) === 2 ? 2 : 0,
   );
   check(
-    "the header reopens the same board without changing its file",
+    "/canvas and Files reopen the same board without changing its file",
     (await page.evaluate(() => location.hash)).includes(
       `/s/${sid}/files?path=canvas%2Fsite.canvas`,
     ) && fs.readFileSync(boardFile, "utf8") === boardBefore,

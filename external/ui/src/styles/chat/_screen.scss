@@ -200,8 +200,9 @@
   white-space: nowrap;
 }
 
-/* The views of a chat at the right of the sticky header: Canvas, Files,
-   Terminal and Background tasks, in that order. Files is the icon alone, the size of
+/* The views of a chat at the right of the sticky header: a row of buttons -
+   Files, and Background tasks at the right edge - that are icons at every
+   width, as a phone always showed them. Files is the icon alone, the size of
    the rail's, in a square; Background tasks are the dot and the running /
    total count the header always had, and the word only while there are no
    counts yet. The full name and the view's key are in a tooltip everywhere.
@@ -329,15 +330,6 @@
   transition: opacity 140ms ease;
   z-index: 80;
   box-shadow: var(--coddy-tip-shadow);
-}
-
-.chat-view-tip--canvas {
-  right: 50%;
-  transform: translateX(50%);
-}
-
-.chat-view-tip--canvas[role="status"] {
-  opacity: 1;
 }
 
 /* Only where there is a real pointer: a touch leaves :hover behind (see
