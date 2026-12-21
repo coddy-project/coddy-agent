@@ -26,10 +26,15 @@ type HistoryProps = {
   base: number;
   olderLoad: "idle" | "loading" | "error";
   loadOlder: () => void;
-  jump: (id: string) => boolean;
+  jump: (id: string, smooth?: boolean) => boolean;
 };
-type Entry = { turn: number; text: string; id?: string };
-const STEP = 7;
+type Entry = {
+  turn: number;
+  text: string;
+  id?: string;
+  created_at_utc?: string | undefined;
+};
+const MARKS = 5;
 const POSITION_KEY = "coddy.promptHistory.position";
 function placeHistory(el: HTMLDialogElement, x: number, y: number) {
   el.style.setProperty("--history-x", `${x}px`);
@@ -99,6 +104,7 @@ export function PromptHistory(props: HistoryProps) {
       result.push({
         turn: turns.get(row.id)!,
         id: row.id,
+        created_at_utc: row.createdAtUtc,
         text: row.content || row.files?.[0]?.name || "",
       });
     }
@@ -106,13 +112,10 @@ export function PromptHistory(props: HistoryProps) {
   }, [items, base, index]);
   const { active, select } = useActivePrompt(scroller, entries, items);
   const pending = needsIndex && !index && !failed;
-  const [start, setStart] = useState(0);
-  useLayoutEffect(() => {
-    const el = button.current;
-    if (!el) return;
-    el.scrollTop = Math.max(0, active * STEP - el.clientHeight / 2 + STEP / 2);
-    setStart(Math.max(0, Math.floor(el.scrollTop / STEP) - 4));
-  }, [active, entries.length, pending]);
+  const start = Math.max(
+    0,
+    Math.min(active - Math.floor(MARKS / 2), entries.length - MARKS),
+  );
   if (pending && !open)
     return (
       <div
@@ -132,31 +135,19 @@ export function PromptHistory(props: HistoryProps) {
           aria-haspopup="dialog"
           aria-expanded={open}
           ref={button}
-          onScroll={(event) =>
-            setStart(
-              Math.max(0, Math.floor(event.currentTarget.scrollTop / STEP) - 4),
-            )
-          }
           onClick={() => setOpen(!open)}
         >
-          <span
-            aria-hidden="true"
-            className="prompt-rail-track"
-            style={{ height: Math.max(1, entries.length) * STEP }}
-          >
-            {entries.slice(start, start + 40).map(({ turn, text }, i) => (
-              <span
-                key={turn}
-                aria-hidden="true"
-                data-prompt-turn={turn}
-                className={turn === entries[active]?.turn ? "is-current" : ""}
-                style={{
-                  top: (start + i) * STEP,
-                  width: `${7 + Math.min(14, Math.round(text.length / 3))}px`,
-                }}
-              />
-            ))}
-          </span>
+          {entries.slice(start, start + MARKS).map(({ turn, text }) => (
+            <span
+              key={turn}
+              aria-hidden="true"
+              data-prompt-turn={turn}
+              className={turn === entries[active]?.turn ? "is-current" : ""}
+              style={{
+                width: `${6 + Math.min(11, Math.round(text.length / 4))}px`,
+              }}
+            />
+          ))}
         </button>
       ) : failed ? (
         <button type="button" onClick={() => retry((n) => n + 1)}>
@@ -167,9 +158,9 @@ export function PromptHistory(props: HistoryProps) {
         createPortal(
           <HistoryDialog
             {...props}
-            jump={(id) => {
-              if (!props.jump(id)) return false;
-              select(id);
+            jump={(id, smooth) => {
+              if (!props.jump(id, smooth)) return false;
+              select(id, smooth);
               return true;
             }}
             entries={entries}
@@ -188,7 +179,37 @@ export function PromptHistory(props: HistoryProps) {
   );
 }
 
+function useHistoryValue(
+  key: string,
+  scope: "sessionStorage" | "localStorage" = "localStorage",
+) {
+  const [value, setValue] = useState(() => {
+    try {
+      return window[scope].getItem(key) ?? "";
+    } catch {
+      return "";
+    }
+  });
+  return [
+    value,
+    (next: string) => {
+      setValue(next);
+      try {
+        if (next) window[scope].setItem(key, next);
+        else window[scope].removeItem(key);
+      } catch {
+        // Storage may be disabled; keep the current dialog usable.
+      }
+    },
+  ] as const;
+}
+const clock = new Intl.DateTimeFormat(undefined, {
+  hour: "2-digit",
+  minute: "2-digit",
+  hourCycle: "h23",
+});
 function HistoryDialog({
+  sessionId,
   entries: all,
   current,
   retry,
@@ -233,7 +254,13 @@ function HistoryDialog({
     else el.open = true;
     return () => el.close?.();
   }, [stacked]);
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useHistoryValue(
+    `coddy.promptHistory.filter.${sessionId}`,
+    "sessionStorage",
+  );
+
+  const [time, setTime] = useHistoryValue("coddy.promptHistory.time");
+  const [smooth, setSmooth] = useHistoryValue("coddy.promptHistory.smooth");
   const searchable = all.length > 8;
   const searchRef = useRef<HTMLInputElement>(null);
   const [searchFocused, setSearchFocused] = useState(false);
@@ -285,10 +312,13 @@ function HistoryDialog({
   const start = Math.min(offset, Math.max(0, entries.length - WINDOW_ROWS));
   const previews = useMemo(
     () =>
-      entries.slice(start, start + WINDOW_ROWS).map(({ turn, id, text }) => ({
-        turn,
-        text: id ? promptLabel(text) : text,
-      })),
+      entries
+        .slice(start, start + WINDOW_ROWS)
+        .map(({ turn, id, text, created_at_utc }) => ({
+          turn,
+          created_at_utc,
+          text: id ? promptLabel(text) : text,
+        })),
     [entries, start],
   );
   const historyList = useRef<HTMLOListElement>(null);
@@ -324,7 +354,7 @@ function HistoryDialog({
     const el = dialog.current!;
     if (focused.current) return;
     if (!entries.length) {
-      el.querySelector("button")?.focus();
+      (searchRef.current ?? el.querySelector("button"))?.focus();
       return;
     }
     if (
@@ -356,7 +386,7 @@ function HistoryDialog({
         const el = dialog.current;
         if (stacked) el?.close?.();
         setTarget(null);
-        if (jump(targetId)) {
+        if (jump(targetId, smooth === "1")) {
           if (stacked) close(false);
         } else {
           setJumpFailed(true);
@@ -366,7 +396,17 @@ function HistoryDialog({
       return () => cancelAnimationFrame(frame);
     }
     if (olderLoad === "idle") loadOlder();
-  }, [target, targetId, missing, olderLoad, loadOlder, close, jump, stacked]);
+  }, [
+    target,
+    targetId,
+    missing,
+    olderLoad,
+    loadOlder,
+    close,
+    jump,
+    stacked,
+    smooth,
+  ]);
   const error =
     jumpFailed ||
     missing ||
@@ -464,8 +504,8 @@ function HistoryDialog({
           ×
         </button>
       </header>
-      {searchable && (
-        <div className="sessions-search-row">
+      <div className="sessions-search-row">
+        {searchable && (
           <div className="history-search-field">
             <input
               type="search"
@@ -514,8 +554,14 @@ function HistoryDialog({
               </button>
             )}
           </div>
-        </div>
-      )}
+        )}
+        <PromptOptions
+          time={time}
+          setTime={setTime}
+          smooth={smooth}
+          setSmooth={setSmooth}
+        />
+      </div>
       {error ? (
         <div role="alert">
           {t("chat.transcriptEarlier.failed")}{" "}
@@ -549,7 +595,7 @@ function HistoryDialog({
           } else setOffset(next);
         }}
       >
-        {previews.map(({ turn, text }, i) => (
+        {previews.map(({ turn, text, created_at_utc }, i) => (
           <li
             key={turn}
             style={{
@@ -570,6 +616,13 @@ function HistoryDialog({
             >
               <span>{turn + 1}</span>
               <bdi>{text || t("chat.prompts.attachment")}</bdi>
+              {time === "1" &&
+                created_at_utc &&
+                Number.isFinite(Date.parse(created_at_utc)) && (
+                  <time dateTime={created_at_utc}>
+                    {clock.format(Date.parse(created_at_utc))}
+                  </time>
+                )}
             </button>
           </li>
         ))}
@@ -589,7 +642,11 @@ function useActivePrompt(
   // At either end there may not be enough content to center the selection.
   const selectedAt = useRef<number | null>(null);
   const position = () => window.scrollY + (scroller.current?.scrollTop ?? 0);
-  function select(id: string) {
+  // Keep the requested turn through intermediate frames of a smooth jump.
+  // Expire after a gap too: a no-op scroll never emits scrollend.
+  const movingUntil = useRef(0);
+  function select(id: string, smooth = false) {
+    movingUntil.current = smooth ? performance.now() + 150 : 0;
     selectedAt.current = position();
     setTurn(entries.find((entry) => entry.id === id)?.turn);
   }
@@ -610,6 +667,11 @@ function useActivePrompt(
     const measure = () => {
       frame = 0;
       if (selectedAt.current === position()) return;
+      if (performance.now() < movingUntil.current) {
+        movingUntil.current = performance.now() + 150;
+        selectedAt.current = position();
+        return;
+      }
       selectedAt.current = null;
       // A slice edge is not a conversation edge while its sentinel is mounted.
       const viewport =
@@ -673,6 +735,19 @@ function useActivePrompt(
       if (!frame) frame = requestAnimationFrame(measure);
     };
     schedule();
+    const interrupt = () => {
+      movingUntil.current = 0;
+    };
+    const finish = () => {
+      if (movingUntil.current > performance.now())
+        selectedAt.current = position();
+      interrupt();
+    };
+    const inputs = ["wheel", "touchstart", "pointerdown", "keydown"];
+    for (const event of inputs)
+      root.addEventListener(event, interrupt, { passive: true });
+    root.addEventListener("scrollend", finish);
+    window.addEventListener("scrollend", finish);
     root.addEventListener("scroll", schedule);
     window.addEventListener("scroll", schedule);
     window.addEventListener("resize", schedule);
@@ -681,6 +756,9 @@ function useActivePrompt(
     return () => {
       observer.disconnect();
       cancelAnimationFrame(frame);
+      for (const event of inputs) root.removeEventListener(event, interrupt);
+      root.removeEventListener("scrollend", finish);
+      window.removeEventListener("scrollend", finish);
       root.removeEventListener("scroll", schedule);
       window.removeEventListener("scroll", schedule);
       window.removeEventListener("resize", schedule);
@@ -688,4 +766,124 @@ function useActivePrompt(
   }, [entries, scroller, items]);
   const pos = entries.findIndex((entry) => entry.turn === turn);
   return { active: pos < 0 ? entries.length - 1 : pos, select };
+}
+
+function PromptOptions({
+  time,
+  setTime,
+  smooth,
+  setSmooth,
+}: {
+  time: string;
+  setTime: (value: string) => void;
+  smooth: string;
+  setSmooth: (value: string) => void;
+}) {
+  const { t } = useT();
+  const [open, setOpen] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const menu = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (!open) return;
+    const panel = menu.current!;
+    const button = trigger.current!;
+    // Use the top layer so even an empty filtered list cannot clip the menu.
+    panel.showPopover?.();
+    const r = button.getBoundingClientRect();
+    panel.style.left = `${Math.max(8, r.right - panel.offsetWidth)}px`;
+    panel.style.top = `${r.bottom + 6 + panel.offsetHeight > window.innerHeight - 8 ? Math.max(8, r.top - panel.offsetHeight - 6) : r.bottom + 6}px`;
+    panel.querySelector("button")?.focus({ preventScroll: true });
+    function dismiss(e: Event) {
+      if (
+        !panel.contains(e.target as Node) &&
+        !button.contains(e.target as Node)
+      )
+        setOpen(false);
+    }
+    const reset = () => setOpen(false);
+    document.addEventListener("pointerdown", dismiss, true);
+    document.addEventListener("focusin", dismiss, true);
+    window.addEventListener("resize", reset);
+    return () => {
+      document.removeEventListener("pointerdown", dismiss, true);
+      document.removeEventListener("focusin", dismiss, true);
+      window.removeEventListener("resize", reset);
+      panel.hidePopover?.();
+    };
+  }, [open]);
+  return (
+    <>
+      <button
+        type="button"
+        className={`sessions-filter-trigger prompt-settings${open ? " is-open" : ""}`}
+        ref={trigger}
+        title={t("settings.title")}
+        aria-label={t("settings.title")}
+        aria-expanded={open}
+        aria-haspopup="menu"
+        onClick={() => setOpen(!open)}
+      >
+        <svg
+          width="16"
+          height="16"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.9"
+          strokeLinecap="round"
+          aria-hidden
+        >
+          <path d="M4 7h10M18 7h2M4 17h4M12 17h8" />
+          <circle cx="16" cy="7" r="2" />
+          <circle cx="10" cy="17" r="2" />
+        </svg>
+      </button>
+      {open && (
+        <div
+          ref={menu}
+          className="sessions-filter-menu prompt-options"
+          popover="manual"
+          role="menu"
+          aria-label={t("settings.title")}
+          onKeyDown={(e) => {
+            if (e.key === "Escape") {
+              e.preventDefault();
+              e.stopPropagation();
+              setOpen(false);
+              trigger.current?.focus();
+            }
+            if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+              e.preventDefault();
+              e.currentTarget
+                .querySelector<HTMLButtonElement>("button:not(:focus)")
+                ?.focus();
+            }
+          }}
+        >
+          {(
+            [
+              [t("chat.prompts.time"), time, setTime],
+              [t("chat.prompts.smooth"), smooth, setSmooth],
+            ] as const
+          ).map(([label, value, set]) => (
+            <button
+              key={label}
+              type="button"
+              role="menuitemcheckbox"
+              aria-checked={value === "1"}
+              className="sessions-filter-row"
+              onClick={() => set(value === "1" ? "" : "1")}
+            >
+              <span className="sessions-filter-label">{label}</span>
+              {value === "1" && (
+                <span className="sessions-filter-check" aria-hidden>
+                  ✓
+                </span>
+              )}
+            </button>
+          ))}
+        </div>
+      )}
+    </>
+  );
 }

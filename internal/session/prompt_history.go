@@ -11,8 +11,9 @@ import (
 // PromptPreview is a human message's position in the transcript's prompt
 // numbering and a short, plain-text label for it.
 type PromptPreview struct {
-	Turn int    `json:"turn"`
-	Text string `json:"text"`
+	Turn         int    `json:"turn"`
+	Text         string `json:"text"`
+	CreatedAtUTC string `json:"created_at_utc,omitempty"`
 }
 
 // PromptHistory reads the live conversation or its stored snapshot without
@@ -52,7 +53,7 @@ func collectPrompts(msgs []llm.Message) []PromptPreview {
 		}
 		// A stored Stop hook follow-up has no marker beyond its reserved prefix.
 		if m.BackgroundWake == nil && m.GoalTurn == nil && !m.InterruptedTurn && !strings.HasPrefix(m.Content, StopHookPrefix) {
-			prompts = append(prompts, PromptPreview{Turn: turn, Text: m.Content})
+			prompts = append(prompts, PromptPreview{Turn: turn, Text: m.Content, CreatedAtUTC: m.CreatedAt})
 		}
 		turn++
 	}

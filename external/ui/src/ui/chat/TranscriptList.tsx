@@ -20,7 +20,7 @@ import {
 export type TranscriptListHandle = {
   /** The window reaches the newest row. */
   attached: boolean;
-  jumpToRow: (id: string) => boolean;
+  jumpToRow: (id: string, smooth?: boolean) => boolean;
   /** Puts the window back on the newest rows; `then` runs once it is. */
   attachToTail: (then?: () => void) => void;
 };

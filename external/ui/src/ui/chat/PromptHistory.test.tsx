@@ -44,6 +44,8 @@ function open() {
 const rows = () => within(screen.getByRole("dialog")).getAllByRole("listitem");
 afterEach(() => {
   cleanup();
+  sessionStorage.clear();
+  localStorage.clear();
   vi.unstubAllGlobals();
 });
 
@@ -164,7 +166,7 @@ test("empty conversations do not expose an invisible trigger", () => {
   expect(screen.queryByRole("button", { name: "Prompt history" })).toBeNull();
 });
 
-test("a long rail reserves scroll space for every prompt, but mounts only a slice", async () => {
+test("a long rail shows five prompts including the current one without a scroll track", () => {
   render(
     <ChatScreen
       {...common}
@@ -174,12 +176,12 @@ test("a long rail reserves scroll space for every prompt, but mounts only a slic
     />,
   );
   const button = screen.getByRole("button", { name: "Prompt history" });
-  expect(
-    button.querySelector<HTMLElement>(".prompt-rail-track")?.style.height,
-  ).toBe("840px");
-  expect(button.querySelectorAll("[data-prompt-turn]").length).toBeLessThan(50);
-  fireEvent.scroll(button, { target: { scrollTop: 350 } });
-  expect(button.querySelector('[data-prompt-turn="50"]')).not.toBeNull();
+  expect(button.querySelectorAll("[data-prompt-turn]")).toHaveLength(5);
+  expect(button.querySelector(".is-current")).toHaveAttribute(
+    "data-prompt-turn",
+    "119",
+  );
+  expect(button.querySelector(".prompt-rail-track")).toBeNull();
 });
 
 test("retry after an index error and discard stale previews on rebase", async () => {
@@ -313,9 +315,7 @@ test("a thousand prompts keep a bounded list and keyboard navigation across its 
     />,
   );
   await waitFor(() =>
-    expect(document.querySelector(".prompt-rail-track")).toHaveStyle({
-      height: "7000px",
-    }),
+    expect(document.querySelectorAll("[data-prompt-turn]")).toHaveLength(5),
   );
   open();
   expect(rows().length).toBeLessThan(50);
@@ -473,48 +473,62 @@ test("the prompt nearest the visible center wins over a later visible prompt", a
   );
 });
 
-test("a selected edge prompt stays current until the reader scrolls away", async () => {
-  vi.stubGlobal("matchMedia", (media: string) => ({
-    media,
-    matches: media.includes("min-width"),
-    addEventListener: vi.fn(),
-    removeEventListener: vi.fn(),
-  }));
-  const { container } = render(<ChatScreen {...common} items={items} />);
-  for (const [id, y] of [
-    ["a", 90],
-    ["b", 360],
-    ["c", 490],
-  ] as const)
-    vi.spyOn(
-      container.querySelector(`[data-row-id="${id}"]`)!,
-      "getBoundingClientRect",
-    ).mockReturnValue(new DOMRect(10, y, 150, 44));
-  const root = container.querySelector("#messages")!;
-  fireEvent.scroll(root);
-  await waitFor(() =>
-    expect(
-      container.querySelector(".is-current[data-prompt-turn]"),
-    ).toHaveAttribute("data-prompt-turn", "2"),
-  );
-  const dialog = open();
-  fireEvent.click(within(rows()[2]!).getByRole("button"));
-  await waitFor(() =>
-    expect(document.activeElement?.closest("[data-row-id]")).toHaveAttribute(
-      "data-row-id",
-      "c",
-    ),
-  );
-  expect(dialog.getByRole("button", { current: true })).toHaveTextContent(
-    "4same",
-  );
-  fireEvent.scroll(root, { target: { scrollTop: 300 } });
-  await waitFor(() =>
+test.each([false, true])(
+  "a selected prompt stays current until manual scrolling (smooth=%s)",
+  async (smooth) => {
+    if (smooth) localStorage.setItem("coddy.promptHistory.smooth", "1");
+    vi.stubGlobal("matchMedia", (media: string) => ({
+      media,
+      matches: media.includes("min-width"),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }));
+    const { container } = render(<ChatScreen {...common} items={items} />);
+    for (const [id, y] of [
+      ["a", 90],
+      ["b", 360],
+      ["c", 490],
+    ] as const)
+      vi.spyOn(
+        container.querySelector(`[data-row-id="${id}"]`)!,
+        "getBoundingClientRect",
+      ).mockReturnValue(new DOMRect(10, y, 150, 44));
+    const root = container.querySelector("#messages")!;
+    fireEvent.scroll(root);
+    await waitFor(() =>
+      expect(
+        container.querySelector(".is-current[data-prompt-turn]"),
+      ).toHaveAttribute("data-prompt-turn", "2"),
+    );
+    const dialog = open();
+    fireEvent.click(within(rows()[2]!).getByRole("button"));
+    await waitFor(() =>
+      expect(document.activeElement?.closest("[data-row-id]")).toHaveAttribute(
+        "data-row-id",
+        "c",
+      ),
+    );
     expect(dialog.getByRole("button", { current: true })).toHaveTextContent(
-      "second",
-    ),
-  );
-});
+      "4same",
+    );
+    if (smooth) {
+      fireEvent.scroll(root, { target: { scrollTop: 10 } });
+      await new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+      );
+      expect(dialog.getByRole("button", { current: true })).toHaveTextContent(
+        "4same",
+      );
+      fireEvent.wheel(root, { deltaY: 10 });
+    }
+    fireEvent.scroll(root, { target: { scrollTop: 300 } });
+    await waitFor(() =>
+      expect(dialog.getByRole("button", { current: true })).toHaveTextContent(
+        "second",
+      ),
+    );
+  },
+);
 
 test("history help opens the built-in reader in this tab and dismisses the dialog", () => {
   const show = vi.fn();
@@ -673,7 +687,7 @@ test("long histories filter safe previews, retain duplicate targets and accept t
   query("#81");
   expect(rows()).toHaveLength(1);
   fireEvent.keyDown(input, { key: "Enter" });
-  await waitFor(() => expect(jump).toHaveBeenCalledWith("p80"));
+  await waitFor(() => expect(jump).toHaveBeenCalledWith("p80", false));
 });
 test("short histories do not need a search field", () => {
   render(<ChatScreen {...common} items={items} />);
@@ -699,7 +713,7 @@ test("Enter in search selects the first match even after the list window moved",
   fireEvent.scroll(dialog.getByRole("list"), { target: { scrollTop: 3000 } });
   fireEvent.keyDown(input, { key: "Enter" });
   await waitFor(() => expect(jump).toHaveBeenCalled());
-  expect(jump).toHaveBeenCalledWith("p0");
+  expect(jump).toHaveBeenCalledWith("p0", false);
 });
 
 test("slash focuses history search without stealing typed slashes; clear stays inside the field", () => {
@@ -735,4 +749,80 @@ test("slash focuses history search without stealing typed slashes; clear stays i
   expect(fireEvent.keyDown(other, { key: "/" })).toBe(true);
   expect(other).toHaveFocus();
   other.remove();
+});
+
+test("closing history preserves a filter only in its chat until cleared", () => {
+  const chat = (sessionId: string) => (
+    <ChatScreen
+      {...common}
+      sessionId={sessionId}
+      items={Array.from({ length: 10 }, (_, i) => user(`p${i}`, `line ${i}`))}
+    />
+  );
+  const { rerender } = render(chat("first"));
+  const dismiss = () =>
+    fireEvent.click(
+      within(screen.getByRole("dialog")).getByRole("button", { name: "Close" }),
+    );
+  fireEvent.change(open().getByRole("searchbox"), { target: { value: "#3" } });
+  dismiss();
+  expect(open().getByRole("searchbox")).toHaveValue("#3");
+  dismiss();
+  rerender(chat("second"));
+  expect(open().getAllByRole("listitem")).toHaveLength(10);
+  dismiss();
+  rerender(chat("first"));
+  const d = open();
+  expect(rows().map((r) => r.textContent)).toEqual(["3line 2"]);
+  fireEvent.click(d.getByRole("button", { name: "Clear search" }));
+  dismiss();
+  expect(open().getAllByRole("listitem")).toHaveLength(10);
+});
+test("settings persist and time is optional even for a long prompt", async () => {
+  const jump = vi.fn(() => true);
+  render(
+    <PromptHistory
+      scroller={{ current: null }}
+      sessionId="time"
+      items={[
+        {
+          type: "user_message",
+          id: "long",
+          content: "x".repeat(50000),
+          createdAtUtc: "2026-03-01T10:01:00Z",
+        },
+        user("other", "other"),
+      ]}
+      base={0}
+      olderLoad="idle"
+      loadOlder={vi.fn()}
+      jump={jump}
+    />,
+  );
+  const d = open();
+  expect(rows()[0]?.textContent).toEqual("1" + "x".repeat(159) + "…");
+  fireEvent.click(d.getByRole("button", { name: "Settings" }));
+  for (const name of ["Show time", "Smooth scrolling"])
+    fireEvent.click(d.getByRole("menuitemcheckbox", { name }));
+  fireEvent.click(d.getByRole("button", { name: "Close" }));
+  open();
+  expect(document.querySelectorAll(".prompt-history time")).toHaveLength(1);
+  fireEvent.click(within(rows()[0]!).getByRole("button"));
+  await waitFor(() => expect(jump).toHaveBeenCalledWith("long", true));
+});
+
+test("history settings open below Close and Escape dismisses only the menu", () => {
+  render(<ChatScreen {...common} items={items} />);
+  const d = open();
+  const trigger = d.getByRole("button", { name: "Settings" });
+  expect(trigger.closest(".sessions-search-row")).not.toBeNull();
+  fireEvent.click(trigger);
+  const menu = d.getByRole("menu");
+  expect(within(menu).getAllByRole("menuitemcheckbox")).toHaveLength(2);
+  fireEvent.keyDown(menu, { key: "Escape" });
+  expect(d.queryByRole("menu")).toBeNull();
+  expect(trigger).toHaveFocus();
+  fireEvent.click(trigger);
+  fireEvent.pointerDown(rows()[0]!);
+  expect(d.queryByRole("menu")).toBeNull();
 });

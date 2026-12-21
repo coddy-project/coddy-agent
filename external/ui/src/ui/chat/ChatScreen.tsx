@@ -1512,9 +1512,11 @@ export function ChatScreen(props: {
                     base={props.userMsgIndexBase ?? 0}
                     olderLoad={props.olderTranscriptLoad ?? "idle"}
                     loadOlder={() => props.onLoadOlderTranscript?.()}
-                    jump={(id) => {
+                    jump={(id, smooth) => {
                       cancelTranscriptJump();
-                      return transcriptRef.current?.jumpToRow(id) ?? false;
+                      return (
+                        transcriptRef.current?.jumpToRow(id, smooth) ?? false
+                      );
                     }}
                   />
                 ) : null}

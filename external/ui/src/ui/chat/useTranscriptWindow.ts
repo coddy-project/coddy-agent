@@ -53,6 +53,22 @@ function rowSelector(id: string): string {
 }
 
 /**
+ * How far a jump scrolls so the bubble lands in the visible band between the
+ * header and the dock. A bubble that fits in the band is centered in it; one
+ * taller than the band is aligned by its top edge, so a jump to a message
+ * above the viewport starts the reader at its first line instead of a
+ * cropped middle.
+ */
+export function jumpScrollDelta(
+  rect: { top: number; bottom: number },
+  top: number,
+  bottom: number,
+): number {
+  if (rect.bottom - rect.top >= bottom - top) return rect.top - top;
+  return (rect.top + rect.bottom - top - bottom) / 2;
+}
+
+/**
  * Keeps a bounded slice of a transcript in the DOM (issue #338).
  *
  * The window opens on the last rows and grows by a chunk per frame toward the
@@ -100,7 +116,7 @@ export function useTranscriptWindow(p: {
   /** Puts the window back on the newest rows; `then` runs once it is. */
   attachToTail: (then?: () => void) => void;
   /** Mounts and reveals a loaded row; false when it has no rendered article. */
-  jumpToRow: (id: string) => boolean;
+  jumpToRow: (id: string, smooth?: boolean) => boolean;
 } {
   const { items, enabled } = p;
   const [win, setWin] = useState<RenderWindow>(OPENING_RENDER_WINDOW);
@@ -429,7 +445,7 @@ export function useTranscriptWindow(p: {
   }, []);
 
   const jumpToRow = useCallback(
-    (id: string): boolean => {
+    (id: string, smooth = false): boolean => {
       const cur = latest.current;
       const target = cur.index.get(id);
       if (target === undefined || !cur.p.listRef.current) return false;
@@ -437,7 +453,9 @@ export function useTranscriptWindow(p: {
       // scroll clamped at the slice edge becomes the next prepend's anchor.
       const start = Math.max(0, target - 2 * INITIAL_ROWS);
       const end = Math.min(cur.items.length, target + 2 * INITIAL_ROWS + 1);
+      let replaced = false;
       if (cur.p.enabled && (start < cur.range.start || end > cur.range.end)) {
+        replaced = true;
         const focused = focusedRowId();
         anchorRef.current = null;
         afterAttachRef.current = null;
@@ -476,8 +494,12 @@ export function useTranscriptWindow(p: {
         bubble.classList.add("prompt-target");
         window.setTimeout(() => bubble.classList.remove("prompt-target"), 1600);
       }
-      // A smooth scroll can be interrupted when the window trims rows. Place
-      // the bubble in the unobscured area in one step, before the next trim.
+      // A smooth scroll can be interrupted when the window trims rows, so it
+      // is only for a close jump that left the window where it was; a jump
+      // that replaced the window, and every jump under reduced motion, lands
+      // in one step, before the next trim.
+      const behavior: ScrollBehavior =
+        smooth && !replaced && !reduced ? "smooth" : "instant";
       const root = cur.p.scrollerRef.current;
       const header = root?.querySelector(".chat-header");
       const dock = root?.parentElement?.querySelector(".chat-bottom");
@@ -488,15 +510,16 @@ export function useTranscriptWindow(p: {
           dock.getBoundingClientRect().top,
         );
         const rect = (bubble ?? article).getBoundingClientRect();
-        const delta = (rect.top + rect.bottom - top - bottom) / 2;
-        if (cur.p.docScroll)
-          window.scrollBy({ top: delta, behavior: "instant" });
+        const delta = jumpScrollDelta(rect, top, bottom);
+        if (cur.p.docScroll) window.scrollBy({ top: delta, behavior });
+        else if (typeof root.scrollBy === "function")
+          root.scrollBy({ top: delta, behavior });
         else root.scrollTop += delta;
       } else
         article.scrollIntoView?.({
           block: "center",
           inline: "nearest",
-          behavior: "auto",
+          behavior: behavior === "smooth" ? "smooth" : "auto",
         });
       if (!reduced && bubble && typeof bubble.animate === "function") {
         bubble.animate(

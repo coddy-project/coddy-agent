@@ -4527,8 +4527,9 @@ func openAPISpec() map[string]interface{} {
 							"items": map[string]interface{}{
 								"type": "object", "required": []string{"turn", "text"}, "additionalProperties": false,
 								"properties": map[string]interface{}{
-									"turn": map[string]interface{}{"type": "integer", "minimum": 0},
-									"text": map[string]interface{}{"type": "string", "maxLength": 160},
+									"turn":           map[string]interface{}{"type": "integer", "minimum": 0},
+									"text":           map[string]interface{}{"type": "string", "maxLength": 160},
+									"created_at_utc": map[string]interface{}{"type": "string", "format": "date-time", "description": "The message's stored UTC timestamp; omitted when unavailable in older conversations."},
 								},
 							},
 						},

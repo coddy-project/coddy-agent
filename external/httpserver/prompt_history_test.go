@@ -72,6 +72,25 @@ func TestSessionPromptHistoryPreview(t *testing.T) {
 	}
 }
 
+func TestSessionPromptHistoryCreatedAt(t *testing.T) {
+	srv, sid := pagedSessionOf(t, 1, func(st *session.State, _ int) bool {
+		st.AddMessage(llm.Message{Role: llm.RoleUser, Content: "dated", CreatedAt: "2024-06-01T12:34:56.123Z"})
+		st.AddMessage(llm.Message{Role: llm.RoleUser, Content: "legacy"})
+		return true
+	})
+	for _, cold := range []bool{false, true} {
+		if cold {
+			srv.mgr.ForgetLiveSession(sid)
+		}
+		rec := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/coddy/sessions/"+sid+"/messages?prompts=1", nil))
+		want := `{"prompts":[{"turn":0,"text":"dated","created_at_utc":"2024-06-01T12:34:56.123Z"},{"turn":1,"text":"legacy"}]}`
+		if rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != want {
+			t.Errorf("cold=%t: status %d, body %s", cold, rec.Code, rec.Body)
+		}
+	}
+}
+
 func TestSessionPromptHistoryAccess(t *testing.T) {
 	srv, sid := pagedSession(t, 0)
 	srv.ReplaceConfig(cfgWithAuth("fixture-token"))
