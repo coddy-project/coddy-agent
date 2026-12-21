@@ -74,6 +74,12 @@ Feature: Interactive console TUI
     And the tool box shows "review the diff"
     And the tool box shows "Read react.go and report what changed"
 
+  Scenario: A requested subagent continuation is identified in its tool box
+    When the console app starts
+    And the operator submits the prompt "continue the review"
+    And the stub turn resumes spawn_agent "general" with id "private-session-id"
+    Then the tool box shows "spawn_agent general · resume"
+
   Scenario: A skill load names the skill it pulled in
     When the console app starts
     And the operator submits the prompt "follow the review skill"

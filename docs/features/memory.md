@@ -177,9 +177,9 @@ memory:
 
 The field table is in the [config.yaml reference](../reference/config.md#memory); `config.example.yaml` carries the same block with comments. The web UI edits the same keys under **Settings → Memory**, grouped into **Model and storage**, the **Fallback memory models** list under it, **Instructions** and **Limits**.
 
-![Settings → Memory: the model, the fallback models, the instructions and the limits](../assets/memory/memory-settings-dark-1280.png)
+Use **Additional instructions** (`memory.additional_prompt`) for multiline text. Saving preserves blank lines. Set the character limit separately with `memory.additional_prompt_max_chars`.
 
-*Settings → Memory: the model and the fallback models, the operator's additional instructions with their cap, and the turn and token limits with the note size cap*
+![Multiline instructions and the character limit in Settings → Memory](../assets/memory/memory-settings-dark-1280.png)
 
 ## Cost and latency
 

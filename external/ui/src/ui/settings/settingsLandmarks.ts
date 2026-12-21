@@ -98,6 +98,9 @@ export const SETTINGS_LANDMARKS: readonly SettingsLandmark[] = [
   landmark(MCP_SECTION_ID, "discovery", "mcpDiscovery", "before", {
     keyPath: "mcp.project_trust",
   }),
+  landmark(MCP_SECTION_ID, "idleTimeout", "mcpIdleTimeout", "before", {
+    keyPath: "mcp.idle_timeout_seconds",
+  }),
   landmark(MCP_SECTION_ID, "servers", "mcpServers", "before"),
   landmark("skills", "auto_discovery", "skillsAutoDiscovery", "before", {
     keyPath: "skills.auto_discovery",

@@ -424,7 +424,7 @@ The Subagents tab is shown under [Scopes and project trust](#scopes-and-project-
 
 ![The spawn_agent tool card in the transcript](../assets/subagents/spawn-agent-card-dark-1280.png)
 
-*The spawn_agent tool card in the transcript*
+*A `spawn_agent` request to resume a run. The header identifies the request without displaying the previous run ID.*
 
 ![The Tasks panel with a subagent run in progress](../assets/subagents/tasks-panel-agent-running-dark.png)
 

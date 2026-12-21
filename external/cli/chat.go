@@ -325,6 +325,7 @@ type spawnAgentDetails struct {
 	agent       string
 	description string
 	prompt      string
+	resume      bool
 	background  bool
 	timeout     int
 }
@@ -349,6 +350,7 @@ func parseSpawnAgentArgs(argsJSON string) (spawnAgentDetails, bool) {
 		agent:       titleField(agent),
 		description: titleField(stringArg(args, "description")),
 		prompt:      tui.SanitizeText(strings.TrimRight(stringArg(args, "prompt"), "\n")),
+		resume:      strings.TrimSpace(stringArg(args, "resume")) != "",
 	}
 	if background, ok := args["background"].(bool); ok {
 		details.background = background
@@ -359,12 +361,15 @@ func parseSpawnAgentArgs(argsJSON string) (spawnAgentDetails, bool) {
 	return details, true
 }
 
-// titleTail is what follows the subagent on the title row: the call's own task
-// label, then the options the run was launched with, each behind the same
+// titleTail is what follows the subagent on the title row: the requested
+// resume indicator, task label, then other options, each behind the same
 // separator. A foreground run on the configured timeout with no description
 // sets none of them and the row ends at the agent.
 func (d spawnAgentDetails) titleTail() string {
 	var parts []string
+	if d.resume {
+		parts = append(parts, "resume")
+	}
 	if d.description != "" {
 		parts = append(parts, d.description)
 	}

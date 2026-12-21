@@ -424,7 +424,7 @@ subagents:
 
 ![Карточка инструмента spawn_agent в транскрипте](../../assets/subagents/spawn-agent-card-dark-1280.png)
 
-*Карточка инструмента spawn_agent в транскрипте*
+*Запрос на продолжение в карточке `spawn_agent`. Заголовок меняется, идентификатор предыдущего запуска в нём не показывается.*
 
 ![Панель задач с идущим запуском субагента](../../assets/subagents/tasks-panel-agent-running-dark.png)
 

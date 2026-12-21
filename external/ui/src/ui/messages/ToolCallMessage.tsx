@@ -428,7 +428,9 @@ const BuiltinToolCallMessage = memo(function BuiltinToolCallMessage(props: {
         rawNameLower === "run_command" || rawNameLower === "ssh_run_command";
       return `${t(command ? "status.preparingCommand" : "status.preparingTool")}${t("messages.toolPendingSuffix")}`;
     }
-    const label = toolDisplayName(rawName, props.argsText);
+    const label = spawnAgent?.resume
+      ? t("tool.name.spawn_agent_resume")
+      : toolDisplayName(rawName, props.argsText);
     return pendingLike ? `${label}${t("messages.toolPendingSuffix")}` : label;
   }, [
     isQuestionTool,
@@ -437,6 +439,7 @@ const BuiltinToolCallMessage = memo(function BuiltinToolCallMessage(props: {
     props.argsText,
     rawName,
     rawNameLower,
+    spawnAgent,
     status,
     t,
   ]);

@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -320,5 +321,45 @@ func TestUpsertProvider(t *testing.T) {
 	}
 	if !bytes.Contains(written, []byte("# preserved")) {
 		t.Fatalf("comment lost: %s", written)
+	}
+}
+
+// The MCP tab saves project trust immediately, but the timeout goes through
+// Save all with the revision from before the trust change.
+func TestMCPTimeoutSaveKeepsNewerProjectTrust(t *testing.T) {
+	home := t.TempDir()
+	paths := config.Paths{Home: home, ConfigPath: filepath.Join(home, "config.yaml")}
+	if err := os.WriteFile(paths.ConfigPath, []byte("mcp:\n  project_trust: allow\n  idle_timeout_seconds: 45\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.LoadWithPaths(paths)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := Backend{
+		Live:      func() *config.Config { return cfg },
+		Install:   func(next *config.Config) error { cfg = next; return nil },
+		Revisions: NewRevisions(),
+	}
+	doc := config.ConfigToJSONDTO(cfg)
+	doc.Revision = b.Revisions.Revision(cfg)
+	if err := b.ApplyPath("mcp.project_trust", json.RawMessage(`"deny"`)); err != nil {
+		t.Fatal(err)
+	}
+	for _, timeout := range []*int{new(int), nil} {
+		doc.MCP.IdleTimeoutSeconds = timeout
+		raw, err := json.Marshal(doc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rr := httptest.NewRecorder()
+		b.configPut(rr, httptest.NewRequest(http.MethodPut, "/coddy/config", bytes.NewReader(raw)))
+		if rr.Code != http.StatusOK {
+			t.Fatalf("PUT = %d: %s", rr.Code, rr.Body)
+		}
+		want := config.MCP{ProjectTrust: config.ProjectTrustDeny, IdleTimeoutSeconds: timeout}
+		if !reflect.DeepEqual(cfg.MCP, want) {
+			t.Fatalf("MCP = %+v, want %+v", cfg.MCP, want)
+		}
 	}
 }

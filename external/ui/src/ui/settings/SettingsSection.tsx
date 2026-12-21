@@ -978,11 +978,19 @@ function BuiltinSettingsSection(props: {
     );
   }
 
-  // The MCP tab is API-driven (/coddy/mcp*): servers and their switches live
-  // in the two mcp.json files (project switches in mcp-overrides.json) and
-  // apply at once, so it does not edit the settings document at all.
+  // Only the idle timeout goes through Save all. Server and trust changes
+  // take effect immediately through /coddy/mcp*.
   if (section.kind === "mcp") {
-    return <MCPSection {...(activeSessionId ? { activeSessionId } : {})} />;
+    const mcp = asObject(doc.mcp);
+    return (
+      <MCPSection
+        {...(activeSessionId ? { activeSessionId } : {})}
+        idleTimeout={mcp.idle_timeout_seconds}
+        onIdleTimeoutChange={(seconds) =>
+          setKey("mcp", { ...mcp, idle_timeout_seconds: seconds })
+        }
+      />
+    );
   }
 
   // Subagents edits its config section like any object tab, and additionally
@@ -1354,7 +1362,8 @@ function BuiltinSettingsSection(props: {
             key === "compaction" ||
             key === "supervisor"
           ? (ctx) =>
-              key === "compaction" && ctx.path === "instructions" ? (
+              (key === "compaction" && ctx.path === "instructions") ||
+              (key === "memory" && ctx.path === "additional_prompt") ? (
                 <div className="settings-row">
                   <FieldLabel
                     label={schemaFieldLabel(

@@ -14,6 +14,7 @@ export function SpawnAgentCard(props: { details: SpawnAgentDetails }) {
   const [promptOverflows, setPromptOverflows] = useState(false);
   const promptRef = useRef<HTMLDivElement | null>(null);
   const promptId = useId();
+  const body = props.details.prompt || props.details.files;
 
   useLayoutEffect(() => {
     const el = promptRef.current;
@@ -24,7 +25,7 @@ export function SpawnAgentCard(props: { details: SpawnAgentDetails }) {
     const observer = new ResizeObserver(measure);
     observer.observe(el);
     return () => observer.disconnect();
-  }, [props.details.prompt, promptExpanded]);
+  }, [body, promptExpanded]);
 
   const collapsePrompt = () => {
     if (promptRef.current) {
@@ -62,21 +63,25 @@ export function SpawnAgentCard(props: { details: SpawnAgentDetails }) {
           ) : null}
         </div>
       </div>
-      <div
-        ref={promptRef}
-        id={promptId}
-        className={[
-          "spawn-agent-prompt",
-          promptExpanded
-            ? "spawn-agent-prompt--scroll"
-            : "spawn-agent-prompt--collapsed",
-        ].join(" ")}
-        aria-label={t("messages.spawnAgentPrompt")}
-        aria-expanded={promptExpanded}
-      >
-        {props.details.prompt}
-      </div>
-      {promptOverflows || promptExpanded ? (
+      {body ? (
+        <div
+          ref={promptRef}
+          id={promptId}
+          className={[
+            "spawn-agent-prompt",
+            promptExpanded
+              ? "spawn-agent-prompt--scroll"
+              : "spawn-agent-prompt--collapsed",
+          ].join(" ")}
+          aria-label={t(
+            props.details.prompt ? "messages.spawnAgentPrompt" : "files.title",
+          )}
+          aria-expanded={promptExpanded}
+        >
+          {body}
+        </div>
+      ) : null}
+      {body && (promptOverflows || promptExpanded) ? (
         <button
           type="button"
           className="tool-overflow-toggle spawn-agent-prompt-toggle"

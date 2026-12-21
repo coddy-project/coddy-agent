@@ -179,10 +179,14 @@ type EditorState = {
  * the Cursor style — status dot, scope badge, server switch, expandable
  * per-tool switches, and a JSON editor for mcp.json entries of either scope.
  * The list never carries an env or header value, only "<redacted>" in its
- * place, which a save sends back to keep the stored value. All actions talk
- * to /coddy/mcp* directly; nothing here touches the settings document.
+ * place, which a save sends back to keep the stored value. Only the idle
+ * timeout goes through Save all; the other actions use /coddy/mcp* directly.
  */
-export function MCPSection(props: { activeSessionId?: string }) {
+export function MCPSection(props: {
+  activeSessionId?: string;
+  idleTimeout?: unknown;
+  onIdleTimeoutChange?: (seconds: number | undefined) => void;
+}) {
   const { t } = useT();
   const activeSessionId = props.activeSessionId ?? "";
   const [servers, setServers] = useState<MCPServerRow[]>([]);
@@ -424,6 +428,10 @@ export function MCPSection(props: { activeSessionId?: string }) {
     "discovery",
     t(SETTINGS_TEXTS.mcpDiscovery.label),
   );
+  const idleHeading = useSpecialRowLabel(
+    "idleTimeout",
+    t(SETTINGS_TEXTS.mcpIdleTimeout.label),
+  );
   const serversHeading = useSpecialRowLabel(
     "servers",
     t(SETTINGS_TEXTS.mcpServers.label),
@@ -461,6 +469,31 @@ export function MCPSection(props: { activeSessionId?: string }) {
             </option>
           ))}
         </select>
+      </fieldset>
+    ),
+    idleTimeout: (
+      <fieldset
+        className="settings-fieldset"
+        data-settings-anchor={landmarkAnchor(MCP_SECTION_ID, "idleTimeout")}
+      >
+        <LegendWithHint
+          label={idleHeading}
+          description={t(SETTINGS_TEXTS.mcpIdleTimeout.desc)}
+        />
+        <input
+          className="settings-input"
+          type="number"
+          min={0}
+          aria-label={idleHeading}
+          placeholder="300"
+          value={typeof props.idleTimeout === "number" ? props.idleTimeout : ""}
+          onChange={(e) => {
+            const seconds = e.currentTarget.valueAsNumber;
+            props.onIdleTimeoutChange?.(
+              Number.isFinite(seconds) ? seconds : undefined,
+            );
+          }}
+        />
       </fieldset>
     ),
     servers: (

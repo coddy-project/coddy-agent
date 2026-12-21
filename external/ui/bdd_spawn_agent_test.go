@@ -18,6 +18,14 @@ func TestSpawnAgentCardFeature(t *testing.T) {
 				return runVitestScenario("src/ui/messages/SpawnAgentCard.test.tsx",
 					"spawn_agent displays identity and bottom model/reasoning/timeout metadata")
 			})
+			sc.Step(`^the tool header identifies a resume in English and Russian$`, func() error {
+				for _, locale := range []string{"en", "ru"} {
+					if err := runVitestScenario("src/ui/messages/SpawnAgentCard.test.tsx", locale+" names a resume in the tool header"); err != nil {
+						return err
+					}
+				}
+				return nil
+			})
 			sc.Step(`^a prompt that fits has no More control$`, func() error {
 				return runVitestScenario("src/ui/messages/SpawnAgentCard.test.tsx",
 					"a prompt that fits has no More control")
