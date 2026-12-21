@@ -6,7 +6,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -71,26 +70,6 @@ func Executable() (string, error) {
 		return androidSelf, nil
 	}
 	return os.Executable()
-}
-
-// AdaptCommand fits cmd to the way this host starts programs. Every place that
-// builds an exec.Cmd calls it once Path, Args, Dir and Env are final and
-// before Start. It does nothing anywhere but Android.
-//
-// On Android it does what termux-exec does for Termux's own programs:
-//   - a program or a script interpreter named by its Linux path, /bin/... or
-//     /usr/bin/..., is taken from the Termux prefix, so a script starting
-//     with #!/usr/bin/env runs;
-//   - when this process was started through the system linker, a program in
-//     the app data directory is started that way too, and a script there
-//     through its interpreter, because Android refuses to execute either
-//     directly for this app. The child finds its own path in
-//     TERMUX_EXEC__PROC_SELF_EXE.
-func AdaptCommand(cmd *exec.Cmd) {
-	if runtime.GOOS != "android" || cmd == nil {
-		return
-	}
-	currentAndroidHost().adapt(cmd)
 }
 
 // androidHost is what AdaptCommand needs to know about the device.

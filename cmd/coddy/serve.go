@@ -25,6 +25,7 @@ import (
 	"github.com/EvilFreelancer/coddy-agent/internal/extensions"
 	"github.com/EvilFreelancer/coddy-agent/internal/llm"
 	"github.com/EvilFreelancer/coddy-agent/internal/logger"
+	"github.com/EvilFreelancer/coddy-agent/internal/platform"
 	"github.com/EvilFreelancer/coddy-agent/internal/serve"
 	"github.com/EvilFreelancer/coddy-agent/internal/tools"
 	"github.com/EvilFreelancer/coddy-agent/internal/tools/preview"
@@ -98,6 +99,7 @@ func runServeContext(ctx context.Context, args []string, ready func()) error {
 
 	daemon := fs.Bool("daemon", false, "run in the background under a dispatcher that restarts the process if it dies (see `coddy serve status|stop|restart`)")
 	fs.BoolVar(daemon, "d", false, "alias of --daemon")
+	hideTerminal := fs.Bool("hide-terminal", false, "start the dispatcher in the background without a terminal window (implies --daemon)")
 
 	// Extension packages an embedding ships beside the binary, installed and
 	// enabled before any surface serves (serve_extensions.go).
@@ -202,6 +204,12 @@ func runServeContext(ctx context.Context, args []string, ready func()) error {
 		return runServeDryRun(cli, *testConfig, applyProcessOverrides, httpListenAddr, swarmListenAddr,
 			len(outOfBandTokens(*authToken, httpserver.TokenEnvVar)) > 0)
 	}
+	// Both the dispatcher and its worker replay the flag. Keep their console
+	// helpers windowless too, without changing unrelated CLI invocations.
+	role := serve.Role()
+	if *hideTerminal && (role == serve.RoleDispatcher || role == serve.RoleWorker) {
+		platform.UseWindowlessCommands()
+	}
 	paths, err := config.Resolve(cli)
 	if err != nil {
 		return err
@@ -262,11 +270,12 @@ func runServeContext(ctx context.Context, args []string, ready func()) error {
 		Log:    log,
 	}
 	switch {
-	case serve.Role() == serve.RoleDispatcher:
+	case role == serve.RoleDispatcher:
 		ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 		defer stop()
 		return serve.RunDispatcher(ctx, daemonOpts)
-	case *daemon:
+	// Workers replay --hide-terminal but must never spawn a second dispatcher.
+	case *daemon || (*hideTerminal && role == ""):
 		if hint, active := serviceHint(); hint != "" {
 			// Over the same agent home both would bind the same listeners,
 			// and the worker that loses would be restarted forever. Another
@@ -275,6 +284,9 @@ func runServeContext(ctx context.Context, args []string, ready func()) error {
 				return fmt.Errorf("%s; it serves %s already, so a daemon there would only fight it for the port", hint, paths.Home)
 			}
 			fmt.Fprintf(os.Stderr, "warning: %s\n", hint)
+		}
+		if *hideTerminal {
+			platform.HideOwnConsole()
 		}
 		rec, err := serve.StartDetached(daemonOpts)
 		if err != nil {

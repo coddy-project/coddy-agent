@@ -117,6 +117,13 @@ once a worker has stayed up. The dispatcher records itself in
 and writes to
 .IR ~/.coddy/logs/serve.log .
 .TP
+.B "serve \-\-hide\-terminal"
+Implies
+.BR \-\-daemon .
+On Windows, hide Coddy's own console and start each worker without a window.
+On Unix, detach from the terminal as usual.
+The calling shell stays visible.
+.TP
 .BI "serve \-\-add\-extension " ZIP
 Install and enable an extension package before the server serves, with no
 prompt: naming the file on the command line is the operator's approval of

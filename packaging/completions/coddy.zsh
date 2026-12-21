@@ -173,6 +173,7 @@ _coddy() {
                         '1: :((install\:"run coddy serve as a Windows service or systemd user service" uninstall\:"stop and remove the Windows service or systemd user service" status\:"report the background dispatcher" stop\:"stop the background dispatcher" restart\:"restart the background dispatcher" set-password\:"write the web UI sign-in account into config.yaml"))' \
                         '--user[account name for the web UI sign-in form (set-password)]:user:' \
                         '(-d --daemon)'{-d,--daemon}'[run in the background under a dispatcher]' \
+                        '--hide-terminal[start the dispatcher without a terminal window]' \
                         '(-t --test-config)'{-t,--test-config}'[check config.yaml against the schema and exit]' \
                         '--dry-run[check config.yaml, then probe the paths, servers and credentials it names, and exit]' \
                         '--config[path to config.yaml]:file:_files' \

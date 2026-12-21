@@ -134,6 +134,9 @@ func TestPackagingFilesTrackTheServeVerbs(t *testing.T) {
 		if !strings.Contains(body, "daemon") {
 			t.Errorf("%s does not mention `serve --daemon`", name)
 		}
+		if !strings.Contains(strings.ReplaceAll(body, `\-`, "-"), "--hide-terminal") {
+			t.Errorf("%s does not mention `serve --hide-terminal`", name)
+		}
 	}
 }
 

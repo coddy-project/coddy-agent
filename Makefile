@@ -101,6 +101,13 @@ build:
 	@mkdir -p $(BUILD_DIR)
 	go build $(GO_TAGS_FLAG) -ldflags "$(LDFLAGS)" -o $(BINARY) ./cmd/coddy/
 
+# The GUI subsystem prevents Windows from opening a console before main.
+# Keep the ordinary CLI separate: interactive shells wait for console binaries.
+.PHONY: windows-gui
+windows-gui: ui-build
+	@mkdir -p $(BUILD_DIR)/windows-gui
+	GOOS=windows CGO_ENABLED=0 go build -tags "$(FULL_TAGS)" -ldflags "$(LDFLAGS) -H=windowsgui" -o $(BUILD_DIR)/windows-gui/coddy.exe ./cmd/coddy/
+
 # ---- Android (Termux) ----
 #
 # The Android build is linked with cgo by the NDK against Bionic, for arm64 and

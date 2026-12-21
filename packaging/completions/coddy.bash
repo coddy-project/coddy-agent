@@ -134,7 +134,7 @@ _coddy() {
             COMPREPLY=($(compgen -W "--window --browser --frame --auth --new-chat --install-shortcut -t --test-config --config --home --cwd --log-level" -- "${cur}"))
             ;;
         serve)
-            COMPREPLY=($(compgen -W "install uninstall status stop restart set-password --user -d --daemon -t --test-config --dry-run --config --home --cwd --sessions-dir --session-id --add-extension --log-level --log-output --log-file --log-format -H --host -P --port --auth-token --http --gateway --swarm --scheduler --swarm-host --swarm-port --swarm-auth-token --swarm-pairing-token --swarm-allow-insecure" -- "${cur}"))
+            COMPREPLY=($(compgen -W "install uninstall status stop restart set-password --user -d --daemon --hide-terminal -t --test-config --dry-run --config --home --cwd --sessions-dir --session-id --add-extension --log-level --log-output --log-file --log-format -H --host -P --port --auth-token --http --gateway --swarm --scheduler --swarm-host --swarm-port --swarm-auth-token --swarm-pairing-token --swarm-allow-insecure" -- "${cur}"))
             ;;
     esac
 }

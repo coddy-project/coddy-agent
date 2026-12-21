@@ -11,9 +11,11 @@ import argparse
 import ctypes
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import socket
+import struct
 import subprocess
 import sys
 import tempfile
@@ -94,12 +96,99 @@ def write_config(path: Path, home: Path, port: int) -> None:
     )
 
 
+def visible_console() -> bool:
+    if os.name != "nt":
+        return False
+    kernel = ctypes.windll.kernel32
+    kernel.GetConsoleWindow.restype = ctypes.c_void_p
+    hwnd = kernel.GetConsoleWindow()
+    return bool(hwnd and ctypes.windll.user32.IsWindowVisible(ctypes.c_void_p(hwnd)))
+
+
+def check_console(pid: int) -> None:
+    # Run in a separate process so the runner keeps its own console.
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.FreeConsole()
+    if not kernel.AttachConsole(pid):
+        if ctypes.get_last_error() == 6:  # ERROR_INVALID_HANDLE: no console
+            return
+        raise ctypes.WinError(ctypes.get_last_error())
+    if visible_console():
+        raise AssertionError(f"process {pid} has a visible console")
+
+
+def check_windowless(binary: Path, gui: bool) -> None:
+    if os.name == "nt":
+        # Windows chooses the initial console before the launcher reads argv.
+        with binary.open("rb") as stream:
+            stream.seek(0x3C)
+            pe_offset, = struct.unpack("<I", stream.read(4))
+            stream.seek(pe_offset + 24 + 68)
+            subsystem, = struct.unpack("<H", stream.read(2))
+        if subsystem != (2 if gui else 3):  # WINDOWS_GUI / WINDOWS_CUI
+            raise AssertionError(f"unexpected PE subsystem {subsystem}")
+
+    coddy = str(binary)
+    if "hide-terminal" not in run(coddy, "serve", "--help").stderr:
+        raise AssertionError("the windowless binary lost redirected stderr")
+    with tempfile.TemporaryDirectory(prefix="coddy-windowless-") as directory:
+        home = Path(directory)
+        config = home / "config.yaml"
+        port = free_port()
+        control = ("--home", directory)
+        start = [coddy, "serve", "--hide-terminal", *control, "--config", str(config)]
+
+        def running() -> tuple[int, int]:
+            status = run(coddy, "serve", "status", *control).stdout
+            ids = dict(re.findall(r"^  (pid|worker) +([0-9]+)$", status, re.MULTILINE))
+            if "-hide-terminal=true" not in status or len(ids) != 2:
+                raise AssertionError(f"unexpected windowless status: {status}")
+            if os.name == "nt":
+                for pid in ids.values():
+                    run(sys.executable, __file__, "--check-console", pid)
+            return int(ids["pid"]), int(ids["worker"])
+
+        try:
+            shared = visible_console()
+            config.write_text("providers: [", encoding="utf-8")
+            invalid = run(*start, check=False)
+            if invalid.returncode == 0 or not invalid.stderr.strip():
+                raise AssertionError("invalid config did not produce a startup error")
+            write_config(config, home, port)
+            if gui:
+                subprocess.run(start, creationflags=subprocess.DETACHED_PROCESS, timeout=60, check=True)
+            else:
+                run(*start)
+            if shared and not visible_console():
+                raise AssertionError("launcher hid the calling shell")
+            wait_for("windowless start", lambda: http_ready(port))
+            before = running()
+            run(coddy, "serve", "restart", *control)
+            wait_for("windowless restart", lambda: http_ready(port))
+            after = running()
+            if before[0] == after[0] or before[1] == after[1]:
+                raise AssertionError(f"restart did not replace both processes: {before} -> {after}")
+        finally:
+            run(coddy, "serve", "stop", *control)
+            wait_for("windowless stop", lambda: port_closed(port))
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--binary", default="build/coddy.exe")
+    parser.add_argument("--windowless", action="store_true", help="test the dispatcher without installing a service")
+    parser.add_argument("--gui", action="store_true", help="expect a Windows GUI binary")
+    parser.add_argument("--check-console", type=int, help=argparse.SUPPRESS)
     args = parser.parse_args()
-    if os.name != "nt":
+    if os.name != "nt" and (not args.windowless or args.gui):
         raise SystemExit("this e2e requires native Windows")
+    if args.check_console:
+        check_console(args.check_console)
+        return 0
+    if args.windowless:
+        check_windowless(Path(args.binary).resolve(strict=True), args.gui)
+        print("PASS windowless dispatcher")
+        return 0
     if not ctypes.windll.shell32.IsUserAnAdmin():
         raise SystemExit("run this e2e from an elevated Windows console")
     binary_source = Path(args.binary).resolve()
