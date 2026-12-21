@@ -931,6 +931,7 @@
               "description": "Open this web UI as the bot's Telegram Mini App: the menu button and /app open it on the chat's own conversation. Telegram opens Mini Apps over https only: publish the web UI behind a TLS proxy and keep sign-in on.",
               "properties": {
                 "menu_button": {
+                  "default": true,
                   "description": "Make the bot's menu button open the web UI. Turned off, with the address emptied or while the web UI asks for no sign-in, the bot puts back the button it replaced, as long as that button still opens the address the bot set.",
                   "title": "Menu button",
                   "type": "boolean"
@@ -2197,11 +2198,13 @@
           "description": "Commands the agent runs detached in the session task pool instead of blocking a turn.",
           "properties": {
             "default_timeout_seconds": {
+              "default": 900,
               "description": "Hard limit for a task started without a timeout or a duration estimate (default 900).",
               "title": "Default timeout (s)",
               "type": "integer"
             },
             "enable": {
+              "default": true,
               "description": "Offer the background option on run_command and the background task tools (default true).",
               "title": "Enabled",
               "type": "boolean"
@@ -2213,11 +2216,13 @@
               "type": "integer"
             },
             "max_timeout_seconds": {
+              "default": 3600,
               "description": "Ceiling applied to any requested or estimated timeout (default 3600).",
               "title": "Max timeout (s)",
               "type": "integer"
             },
             "output_buffer_bytes": {
+              "default": 262144,
               "description": "How much of each task's output stays in memory for the ticker; the full log still goes to the session bundle (default 262144).",
               "title": "Output buffer (bytes)",
               "type": "integer"
@@ -2238,6 +2243,7 @@
           "description": "The canvas of the web UI: a .canvas file of the workspace shown in the Files window as a board of live frames, each a page of the workspace running in a sandbox.",
           "properties": {
             "allow_cdn": {
+              "default": true,
               "description": "Let a frame load libraries, styles and fonts from jsDelivr, unpkg, cdnjs, the Tailwind CDN and Google Fonts (default true).",
               "title": "Allow common CDNs",
               "type": "boolean"
@@ -2252,11 +2258,13 @@
               "type": "array"
             },
             "enable": {
+              "default": true,
               "description": "Offer the canvas_show and canvas_inspect tools and show the canvas (default true).",
               "title": "Enabled",
               "type": "boolean"
             },
             "project_trust": {
+              "default": "ask",
               "description": "A .canvas file travels with the checkout, and its pages read every file under their root. \"ask\": run the pages Coddy put on a board and hold the rest until the person trusts the board. \"allow\": run every page. \"deny\": run only the pages Coddy put.",
               "enum": [
                 "ask",
@@ -2319,46 +2327,55 @@
           "description": "Maximum lines each tool result or error may return into the LLM context. Enabled limits also apply a 64 KiB per-call byte safety ceiling. 0 disables both limits; unset uses the built-in default.",
           "properties": {
             "default": {
+              "default": 1000,
               "description": "Applies to any unlisted tool, including MCP (default 1000; 0 = unlimited).",
               "title": "default",
               "type": "integer"
             },
             "glob": {
+              "default": 300,
               "description": "Max paths from glob (default 300).",
               "title": "glob",
               "type": "integer"
             },
             "grep": {
+              "default": 200,
               "description": "Max path:line:content records from grep (default 200).",
               "title": "grep",
               "type": "integer"
             },
             "print_tree": {
+              "default": 400,
               "description": "Max lines of a directory tree (default 400).",
               "title": "print_tree",
               "type": "integer"
             },
             "read": {
+              "default": 1000,
               "description": "Max lines for a read file page or directory listing (default 1000).",
               "title": "read",
               "type": "integer"
             },
             "run_command": {
+              "default": 500,
               "description": "Max stdout+stderr lines of a shell command (default 500).",
               "title": "run_command",
               "type": "integer"
             },
             "ssh_run_command": {
+              "default": 500,
               "description": "Max stdout+stderr lines of a remote SSH command (default 500).",
               "title": "ssh_run_command",
               "type": "integer"
             },
             "webfetch": {
+              "default": 800,
               "description": "Max lines of fetched page markdown (default 800).",
               "title": "webfetch",
               "type": "integer"
             },
             "websearch": {
+              "default": 200,
               "description": "Max lines of search results (default 200).",
               "title": "websearch",
               "type": "integer"
@@ -2388,16 +2405,19 @@
               "type": "boolean"
             },
             "host": {
+              "default": "127.0.0.1",
               "description": "Address the origin binds (default 127.0.0.1). Anything that is not loopback serves every published preview to whoever can reach that address.",
               "title": "Bind host",
               "type": "string"
             },
             "max_bytes": {
+              "default": 104857600,
               "description": "Largest one published preview may be (default 104857600). A publish over it is refused whole.",
               "title": "Max size (bytes)",
               "type": "integer"
             },
             "port": {
+              "default": 8081,
               "description": "Fixed port the origin binds, so a reverse proxy has an upstream that does not move (default 8081).",
               "title": "Port",
               "type": "integer"
@@ -2413,6 +2433,7 @@
               "type": "string"
             },
             "ttl_seconds": {
+              "default": 86400,
               "description": "How long a published preview stays up before it is removed (default 86400). A call may ask for its own lifetime, or for none.",
               "title": "Lifetime (s)",
               "type": "integer"
@@ -2435,11 +2456,13 @@
           "description": "The preview_server tool: a static file server the agent starts over a project directory, on a free port, so you can open the work in a browser.",
           "properties": {
             "enable": {
+              "default": true,
               "description": "Offer the preview_server tool (default true). Turning background tasks off turns it off as well.",
               "title": "Enabled",
               "type": "boolean"
             },
             "host": {
+              "default": "127.0.0.1",
               "description": "Address the server binds, without a port (default 127.0.0.1). Anything that is not loopback exposes the served directory.",
               "title": "Bind host",
               "type": "string"
@@ -2468,6 +2491,7 @@
               "type": "string"
             },
             "cache_ttl_seconds": {
+              "default": 300,
               "description": "Seconds one engine answer is reused before the engine is asked again (default 300; negative turns caching off).",
               "title": "Cache TTL (s)",
               "type": "integer"
@@ -2478,12 +2502,16 @@
               "type": "string"
             },
             "engine_timeout_seconds": {
+              "default": 8,
               "description": "Seconds one engine may take before it is reported as unavailable (default 8).",
               "title": "Engine timeout (s)",
               "type": "integer"
             },
             "engines": {
-              "default": [],
+              "default": [
+                "brave",
+                "bing"
+              ],
               "description": "Search engines to ask, in merge order (default: brave, bing). \"ddg\" and \"google\" are not asked by default: from a server DuckDuckGo answers with an anti-bot page and Google renders its results in the browser. \"searxng\" needs the address below.",
               "items": {
                 "enum": [
@@ -2500,6 +2528,7 @@
               "type": "array"
             },
             "max_concurrent_engines": {
+              "default": 4,
               "description": "How many engines are asked at once (default 4).",
               "title": "Max concurrent engines",
               "type": "integer"
@@ -2510,11 +2539,13 @@
               "type": "string"
             },
             "snippet_chars": {
+              "default": 320,
               "description": "Maximum characters of one result description (default 320).",
               "title": "Snippet length",
               "type": "integer"
             },
             "total_timeout_seconds": {
+              "default": 20,
               "description": "Seconds the whole search may take, however many engines it asks (default 20).",
               "title": "Total timeout (s)",
               "type": "integer"

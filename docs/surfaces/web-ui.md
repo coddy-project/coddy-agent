@@ -200,6 +200,12 @@ In **Settings → LLM providers**, select **Kimi Code** and use **Sign in with K
 - Empty path fields show where the default leads (`${CODDY_HOME}/sessions`, `${CODDY_HOME}/memory`) or an example of what to write.
 - Automated checks: **`SchemaForm.groups.test.tsx`** (the switch first, the catch-all group, a group placed at its first field, a later key kept, the lists), **`SchemaForm.map.test.tsx`** (a map's rows in the document's order, an edit in place, a row without a name, two rows with one name, a document replaced from outside), **`settingsSections.test.ts`** (the order, Prompts last, the Logger, Gateways and Scheduler tabs, the Sessions tab owning `sessions`), **`TestUISchemaRootPropertyOrder`** (`internal/config/jsondto_schema_test.go`), **`settingsDrawerRhythmCss.test.ts`** (a list row as tall as its input).
 
+If `config.yaml` has no `tools` section, **Tools and permissions** shows the built-in defaults. **Background tasks** is on, the default timeout is 900 seconds, and **Web search** lists `brave` and `bing`. Saving another field leaves these defaults out of the file. An explicit `false` keeps a switch off, and `0` in `tools.output_limits` removes the corresponding limit.
+
+![Background tasks in Tools and permissions](../assets/web-ui/tools-defaults-dark-1280.png)
+
+*Background tasks with no `tools` section in `config.yaml`.*
+
 ## Settings: Responses capabilities
 
 ![Responses API model settings with Dynamic instructions set to Off and Lossless replay set to Inherit](../assets/web-ui/settings-responses-capabilities-dark-1280.png)
