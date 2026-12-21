@@ -7,12 +7,15 @@ import {
   useState,
   type RefObject,
 } from "react";
+import { motionIsReduced } from "../theme/uiSimple";
 import { flushSync } from "react-dom";
 
+import { opensTurn } from "./backgroundWake";
 import {
   CHUNK_ROWS,
   growRenderWindowDown,
   growRenderWindowUp,
+  INITIAL_ROWS,
   MAX_ROWS,
   OPENING_RENDER_WINDOW,
   resolveRenderWindow,
@@ -82,13 +85,13 @@ export function useTranscriptWindow(p: {
   /** The reader follows the newest message: a change above keeps the bottom
    *  in place rather than the first visible row. */
   stickToBottomRef: RefObject<boolean>;
-  /** Something at the tail waits for the reader - a permission or a question
-   *  prompt with its choices and typed text: the window never drops the
-   *  bottom, so it stays mounted however far up the reader goes. */
+  /** Something at the tail waits for the reader. Keep the newest rows mounted
+   *  separately when the window moves away from the tail. */
   pinTail?: boolean;
 }): {
   start: number;
   end: number;
+  pinnedIndices: readonly number[];
   attached: boolean;
   topSentinelRef: RefObject<HTMLDivElement | null>;
   bottomSentinelRef: RefObject<HTMLDivElement | null>;
@@ -96,13 +99,17 @@ export function useTranscriptWindow(p: {
   showEarlier: () => void;
   /** Puts the window back on the newest rows; `then` runs once it is. */
   attachToTail: (then?: () => void) => void;
+  /** Mounts and reveals a loaded row; false when it has no rendered article. */
+  jumpToRow: (id: string) => boolean;
 } {
   const { items, enabled } = p;
   const [win, setWin] = useState<RenderWindow>(OPENING_RENDER_WINDOW);
+  const [jumpPinnedId, setJumpPinnedId] = useState<string | null>(null);
   const [lastKey, setLastKey] = useState(p.resetKey);
   if (lastKey !== p.resetKey) {
     setLastKey(p.resetKey);
     setWin(OPENING_RENDER_WINDOW);
+    setJumpPinnedId(null);
   }
   const index = useMemo(() => rowIndexById(items), [items]);
   const range = useMemo(
@@ -113,6 +120,40 @@ export function useTranscriptWindow(p: {
     [enabled, items, index, win],
   );
   const attached = !enabled || win.endId === null;
+  const waitingIndices = useMemo(() => {
+    const waiting: number[] = [];
+    for (let i = items.length - 1; i >= 0; i--) {
+      const item = items[i]!;
+      if (opensTurn(item)) break;
+      if (
+        (item.type === "question_prompt" ||
+          item.type === "permission_prompt") &&
+        !item.resolved
+      ) {
+        waiting.push(i);
+      }
+    }
+    return waiting;
+  }, [items]);
+  const pinnedIndices = useMemo(() => {
+    const pinned = new Set<number>();
+    const pin = (i: number) => {
+      if (i < range.start || i >= range.end) pinned.add(i);
+    };
+    waitingIndices.forEach(pin);
+    if (p.pinTail || waitingIndices.length > 0) {
+      for (
+        let i = Math.max(range.end, items.length - INITIAL_ROWS);
+        i < items.length;
+        i++
+      ) {
+        pin(i);
+      }
+    }
+    const focused = jumpPinnedId === null ? undefined : index.get(jumpPinnedId);
+    if (focused !== undefined) pin(focused);
+    return [...pinned].sort((a, b) => a - b);
+  }, [index, items.length, jumpPinnedId, p.pinTail, range, waitingIndices]);
 
   const topSentinelRef = useRef<HTMLDivElement | null>(null);
   const bottomSentinelRef = useRef<HTMLDivElement | null>(null);
@@ -240,7 +281,10 @@ export function useTranscriptWindow(p: {
       }
     }
     if (range.end - range.start > MAX_ROWS + TRIM_SLACK_ROWS) {
-      const rows = measureRows();
+      const rows = measureRows().filter(({ id }) => {
+        const i = cur.index.get(id);
+        return i !== undefined && i >= cur.range.start && i < cur.range.end;
+      });
       const focused = focusedRowId();
       const attached = next ? next.endId === null : cur.attached;
       const newStart = grewUp
@@ -249,7 +293,7 @@ export function useTranscriptWindow(p: {
       if (newStart > range.start) {
         next = trimRenderWindowTop(cur.items, range, attached, newStart);
         above = true;
-      } else if (!cur.p.pinTail) {
+      } else {
         const newEnd = trimBottomTo(
           rows,
           cur.index,
@@ -380,16 +424,106 @@ export function useTranscriptWindow(p: {
       return;
     }
     afterAttachRef.current = then ?? null;
+    setJumpPinnedId(null);
     setWin(tailRenderWindow(cur.items));
   }, []);
+
+  const jumpToRow = useCallback(
+    (id: string): boolean => {
+      const cur = latest.current;
+      const target = cur.index.get(id);
+      if (target === undefined || !cur.p.listRef.current) return false;
+      // Give the target room on both sides before centering. Otherwise a
+      // scroll clamped at the slice edge becomes the next prepend's anchor.
+      const start = Math.max(0, target - 2 * INITIAL_ROWS);
+      const end = Math.min(cur.items.length, target + 2 * INITIAL_ROWS + 1);
+      if (cur.p.enabled && (start < cur.range.start || end > cur.range.end)) {
+        const focused = focusedRowId();
+        anchorRef.current = null;
+        afterAttachRef.current = null;
+        flushSync(() => {
+          setJumpPinnedId(focused);
+          setWin({
+            startId: cur.items[start]?.id ?? null,
+            endId:
+              end === cur.items.length
+                ? null
+                : (cur.items[end - 1]?.id ?? null),
+            start,
+            end,
+          });
+        });
+      }
+      const row = cur.p.listRef.current?.querySelector(rowSelector(id));
+      const article =
+        row?.tagName === "ARTICLE" ? row : row?.querySelector("article");
+      if (!(article instanceof HTMLElement)) return false;
+      cur.p.stickToBottomRef.current = false;
+      if (!article.hasAttribute("tabindex"))
+        article.setAttribute("tabindex", "-1");
+      const bubble = article.querySelector<HTMLElement>(":scope > .msg-user");
+      if (bubble && !article.classList.contains("prompt-jump-focus")) {
+        article.classList.add("prompt-jump-focus");
+        article.addEventListener(
+          "blur",
+          () => article.classList.remove("prompt-jump-focus"),
+          { once: true },
+        );
+      }
+      article.focus({ preventScroll: true });
+      const reduced = motionIsReduced();
+      if (reduced && bubble) {
+        bubble.classList.add("prompt-target");
+        window.setTimeout(() => bubble.classList.remove("prompt-target"), 1600);
+      }
+      // A smooth scroll can be interrupted when the window trims rows. Place
+      // the bubble in the unobscured area in one step, before the next trim.
+      const root = cur.p.scrollerRef.current;
+      const header = root?.querySelector(".chat-header");
+      const dock = root?.parentElement?.querySelector(".chat-bottom");
+      if (root && header && dock) {
+        const top = header.getBoundingClientRect().bottom;
+        const bottom = Math.min(
+          window.innerHeight,
+          dock.getBoundingClientRect().top,
+        );
+        const rect = (bubble ?? article).getBoundingClientRect();
+        const delta = (rect.top + rect.bottom - top - bottom) / 2;
+        if (cur.p.docScroll)
+          window.scrollBy({ top: delta, behavior: "instant" });
+        else root.scrollTop += delta;
+      } else
+        article.scrollIntoView?.({
+          block: "center",
+          inline: "nearest",
+          behavior: "auto",
+        });
+      if (!reduced && bubble && typeof bubble.animate === "function") {
+        bubble.animate(
+          [
+            {
+              backgroundColor:
+                "color-mix(in srgb, var(--accent) 25%, transparent)",
+            },
+            { backgroundColor: getComputedStyle(bubble).backgroundColor },
+          ],
+          { duration: 1600, easing: "ease-out" },
+        );
+      }
+      return true;
+    },
+    [focusedRowId],
+  );
 
   return {
     start: range.start,
     end: range.end,
+    pinnedIndices,
     attached,
     topSentinelRef,
     bottomSentinelRef,
     showEarlier,
     attachToTail,
+    jumpToRow,
   };
 }

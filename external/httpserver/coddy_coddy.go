@@ -1891,8 +1891,7 @@ func writePageQueryError(w http.ResponseWriter, err error) {
 // SPA uses when it selects a session. Activation is deliberately unavailable
 // to older or rebased history reads and requires the session header to bind the request
 // to the selected chat rather than merely its URL path.
-func messageMCPActivationRequested(r *http.Request, id string) (bool, error) {
-	q := r.URL.Query()
+func messageMCPActivationRequested(r *http.Request, q url.Values, id string) (bool, error) {
 	raw, present := q["activate_mcp"]
 	if !present {
 		return false, nil
@@ -1917,7 +1916,12 @@ func (s *Server) coddySessionMessagesGet(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	id := strings.TrimSpace(r.PathValue("id"))
-	activateMCP, err := messageMCPActivationRequested(r, id)
+	params := r.URL.Query()
+	if params.Has("prompts") {
+		s.coddySessionPromptHistory(w, params, id)
+		return
+	}
+	activateMCP, err := messageMCPActivationRequested(r, params, id)
 	if err != nil {
 		writePageQueryError(w, err)
 		return

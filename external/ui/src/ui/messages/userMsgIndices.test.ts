@@ -1,3 +1,4 @@
+import { stableInterruptedTurnItemId } from "../chat/transcriptItemIds";
 import { expect, test } from "vitest";
 
 import type { TranscriptItem } from "../chat/types";
@@ -55,4 +56,21 @@ test("a goal turn takes an index of its own too, and none of its rows is an edit
   expect(m.has("g1")).toBe(false);
   expect(m.has("g3")).toBe(false);
   expect(m.size).toBe(2);
+});
+
+test("only interrupted user turns count among system notices, matching turnsBefore", () => {
+  const notice = {
+    type: "system_notice" as const,
+    level: "notice" as const,
+    message: "notice",
+  };
+  const ids = userMsgIndices(
+    [
+      { ...notice, id: "ordinary" },
+      { ...notice, id: stableInterruptedTurnItemId(2) },
+      user("next"),
+    ],
+    4,
+  );
+  expect(ids.get("next")).toBe(5);
 });

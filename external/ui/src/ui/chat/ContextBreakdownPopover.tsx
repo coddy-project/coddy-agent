@@ -7,6 +7,7 @@ import {
   type RefObject,
 } from "react";
 import { createPortal } from "react-dom";
+import { PanelHelp } from "../PanelHelp";
 import { useT } from "../i18n/I18nProvider";
 import { DEFAULT_COMPACT_THRESHOLD_PERCENT } from "./compactionSettings";
 import { UsageSection } from "./UsageSection";
@@ -338,6 +339,10 @@ export function ContextBreakdownPopover(props: {
         <span className="context-breakdown-title">
           {t("chat.contextTitle")}
         </span>
+        <PanelHelp
+          page="surfaces/web-ui#context-ring-and-breakdown"
+          onNavigate={props.onClose}
+        />
         <button
           type="button"
           className="sessions-close context-breakdown-close"

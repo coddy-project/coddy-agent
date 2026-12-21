@@ -102,6 +102,8 @@ Browsers and consoles connected through `--remote` to the same server can stop a
 
 Listings sort by `updatedAt`, newest first; the stamp moves when something is persisted - a turn, a pinned title - and not when a bundle is merely loaded to serve a read. Reopening a session runs the `SessionStart` hooks again with `source: resume` ([Hooks](hooks.md#events)).
 
+After reopening a chat in the web UI, use [Prompt history](../surfaces/web-ui.md#prompt-history) below the chat title to return to a prompt in that session. You can jump to a message even if its transcript page has not loaded yet.
+
 ## Rewind on message edit
 
 Editing a message you already sent rewrites the conversation in place. The edit control under a user bubble in the web UI loads that message back into the composer; sending it calls `POST /coddy/sessions/{id}/rewind` with the 0-based index of the user message, and the server truncates the transcript at that point - the messages after it and the UI log rows they produced leave the transcript, their tool call records move into the undo snapshot, and a pending permission prompt of a removed call is dropped - and sends the edited text as the next turn of the same session. There is no sibling conversation and nothing to navigate: what was answered after the edit point leaves the transcript, which is what a correction means, and only the last edit can be taken back (below).

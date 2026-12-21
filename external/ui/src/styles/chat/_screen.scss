@@ -49,7 +49,15 @@
   padding-bottom: 4px;
 }
 
+.chat-skeleton-composer {
+  margin-top: auto;
+  height: clamp(72px, 15dvh, 136px);
+  border-radius: 18px;
+}
+
 .chat-skeleton-messages {
+  min-height: 0;
+  overflow: hidden;
   display: flex;
   flex-direction: column;
   gap: 28px;

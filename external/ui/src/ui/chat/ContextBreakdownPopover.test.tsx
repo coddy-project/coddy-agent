@@ -12,6 +12,7 @@ import {
   formatContextTokens,
 } from "./ContextBreakdownPopover";
 import { OpenRailScreen } from "../nav/railEscape.fakes";
+import { PanelHelpContext } from "../PanelHelp";
 
 const breakdown = {
   systemPrompt: 100,
@@ -376,4 +377,30 @@ test("no totals block without token usage", () => {
     />,
   );
   expect(screen.queryByTestId("context-breakdown-token-totals")).toBeNull();
+});
+
+test("Context help follows the title and opens its guide in this tab", () => {
+  const show = vi.fn(),
+    close = vi.fn();
+  render(
+    <PanelHelpContext.Provider value={show}>
+      <ContextBreakdownPopover
+        open
+        onClose={close}
+        maxContextTokens={1000}
+        breakdown={breakdown}
+      />
+    </PanelHelpContext.Provider>,
+  );
+  const link = screen
+    .getByTestId("context-breakdown-head")
+    .querySelector(".context-breakdown-title + a.panel-help");
+  expect(link).not.toBeNull();
+  expect(link).not.toHaveAttribute("target");
+  fireEvent.click(link!);
+  expect(close).toHaveBeenCalledOnce();
+  expect(show).toHaveBeenCalledWith(
+    "surfaces/web-ui",
+    "context-ring-and-breakdown",
+  );
 });
