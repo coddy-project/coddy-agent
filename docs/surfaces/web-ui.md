@@ -965,6 +965,8 @@ While a chat loads, placeholders mark the conversation and the composer. The str
 
 Each line below the chat title on the left marks one prompt. As you scroll, the line for the current prompt grows thicker. In long chats, scroll the lines independently with the wheel or a swipe. Select the strip to open **Prompt history**. The dialog lists your prompts in chat order, oldest first, and skips service turns. Each entry keeps its turn number, so the list can have gaps.
 
+With more than eight prompts, type part of a preview or a turn number such as `#12` in the search field. Press `/` to focus the field. The × inside it clears the search. **Enter** jumps to the first match. **Escape** clears the search before it closes the window.
+
 The dialog highlights and focuses the visible prompt nearest the center of the chat. The help icon beside the title opens this guide. If only a reply is visible, it selects the prompt that started it. Use the arrow keys to browse or Home and End to reach the oldest and newest prompts. Choose an entry with a click or **Enter** to jump to that exact message. Coddy loads older transcript pages if needed, then focuses the message and highlights its text bubble. On desktop, the window stays open for repeated jumps. Drag the title bar to move it. The browser remembers its position. As you scroll the chat, the list moves just enough to keep the highlighted prompt in view. The title stays above the list. At the top or bottom of a long chat, the strip marks the first or last prompt. On phones and tablets, choosing a prompt closes the dialog. Press **Escape** while the list has focus to dismiss it.
 
 ![Prompt history dialog over a chat in the Dark theme](../assets/web-ui/prompt-history-open-dark-1280.png)

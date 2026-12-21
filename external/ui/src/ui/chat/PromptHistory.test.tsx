@@ -639,3 +639,100 @@ test("history follows the chat only past the top and bottom of the visible list"
     expect(root).toHaveFocus();
   }
 });
+
+test("long histories filter safe previews, retain duplicate targets and accept turn numbers", async () => {
+  const jump = vi.fn(() => true);
+  render(
+    <PromptHistory
+      scroller={{ current: null }}
+      sessionId="s"
+      items={Array.from({ length: 100 }, (_, i) =>
+        user(
+          `p${i}`,
+          i === 2 || i === 80
+            ? "Обзор"
+            : `text ${i} <coddy_attachment>hidden</coddy_attachment>`,
+        ),
+      )}
+      base={0}
+      olderLoad="idle"
+      loadOlder={vi.fn()}
+      jump={jump}
+    />,
+  );
+  const dialog = open();
+  const input = dialog.getByRole("searchbox");
+  const query = (value: string) =>
+    fireEvent.change(input, { target: { value } });
+  query("hidden");
+  expect(dialog.queryAllByRole("listitem")).toHaveLength(0);
+  expect(dialog.getByText("No matches.")).toBeVisible();
+  query(" ОБЗОР ");
+  expect(rows().map((r) => r.textContent)).toEqual(["3Обзор", "81Обзор"]);
+  expect(dialog.queryByText("2 / 100")).toBeNull();
+  query("#81");
+  expect(rows()).toHaveLength(1);
+  fireEvent.keyDown(input, { key: "Enter" });
+  await waitFor(() => expect(jump).toHaveBeenCalledWith("p80"));
+});
+test("short histories do not need a search field", () => {
+  render(<ChatScreen {...common} items={items} />);
+  expect(open().queryByRole("searchbox")).toBeNull();
+});
+
+test("Enter in search selects the first match even after the list window moved", async () => {
+  const jump = vi.fn(() => true);
+  render(
+    <PromptHistory
+      scroller={{ current: null }}
+      sessionId="s"
+      items={Array.from({ length: 100 }, (_, i) => user(`p${i}`, `line ${i}`))}
+      base={0}
+      olderLoad="idle"
+      loadOlder={vi.fn()}
+      jump={jump}
+    />,
+  );
+  const dialog = open();
+  const input = dialog.getByRole("searchbox");
+  fireEvent.change(input, { target: { value: "line" } });
+  fireEvent.scroll(dialog.getByRole("list"), { target: { scrollTop: 3000 } });
+  fireEvent.keyDown(input, { key: "Enter" });
+  await waitFor(() => expect(jump).toHaveBeenCalled());
+  expect(jump).toHaveBeenCalledWith("p0");
+});
+
+test("slash focuses history search without stealing typed slashes; clear stays inside the field", () => {
+  render(
+    <ChatScreen
+      {...common}
+      items={Array.from({ length: 12 }, (_, i) => user(`p${i}`, `line ${i}`))}
+    />,
+  );
+  const dialog = open();
+  const input = dialog.getByRole("searchbox");
+  expect(
+    input.closest(".sessions-search-row > .history-search-field"),
+  ).not.toBeNull();
+  const clear = () => dialog.queryByRole("button", { name: "Clear search" });
+  expect(clear()).toBeNull();
+  expect(dialog.getByText("/")).toBeVisible();
+  expect(fireEvent.keyDown(document.activeElement!, { key: "/" })).toBe(false);
+  expect(input).toHaveFocus();
+  expect(dialog.queryByText("/")).toBeNull();
+  expect(fireEvent.keyDown(input, { key: "/" })).toBe(true);
+  fireEvent.change(input, { target: { value: "line 1" } });
+  expect(dialog.queryByText("/")).toBeNull();
+  expect(clear()?.parentElement).toBe(input.parentElement);
+  fireEvent.click(clear()!);
+  expect(input).toHaveValue("");
+  expect(input).toHaveFocus();
+  expect(clear()).toBeNull();
+  expect(rows()).toHaveLength(12);
+  const other = document.createElement("textarea");
+  document.body.append(other);
+  other.focus();
+  expect(fireEvent.keyDown(other, { key: "/" })).toBe(true);
+  expect(other).toHaveFocus();
+  other.remove();
+});

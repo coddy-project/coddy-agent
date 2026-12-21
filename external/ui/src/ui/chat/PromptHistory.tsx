@@ -189,7 +189,7 @@ export function PromptHistory(props: HistoryProps) {
 }
 
 function HistoryDialog({
-  entries,
+  entries: all,
   current,
   retry,
   failed,
@@ -233,6 +233,51 @@ function HistoryDialog({
     else el.open = true;
     return () => el.close?.();
   }, [stacked]);
+  const [query, setQuery] = useState("");
+  const searchable = all.length > 8;
+  const searchRef = useRef<HTMLInputElement>(null);
+  const [searchFocused, setSearchFocused] = useState(false);
+  useEffect(() => {
+    if (!searchable) return;
+    function shortcut(e: KeyboardEvent) {
+      if (
+        e.key !== "/" ||
+        e.defaultPrevented ||
+        e.metaKey ||
+        e.ctrlKey ||
+        e.altKey ||
+        e.isComposing ||
+        e.keyCode === 229
+      )
+        return;
+      const active = document.activeElement;
+      if (
+        active?.closest('input,textarea,select,[role="textbox"]') ||
+        (active instanceof HTMLElement && active.isContentEditable)
+      )
+        return;
+      if (
+        !dialog.current?.contains(active) &&
+        document.querySelector(
+          '[aria-modal="true"],[role="menu"],dialog[open]:not(.prompt-history)',
+        )
+      )
+        return;
+      e.preventDefault();
+      searchRef.current?.focus();
+    }
+    window.addEventListener("keydown", shortcut);
+    return () => window.removeEventListener("keydown", shortcut);
+  }, [searchable]);
+  const needle = searchable ? query.trim().toLowerCase() : "";
+  const entries = useMemo(() => {
+    if (!needle) return all;
+    if (/^#\d+$/.test(needle))
+      return all.filter((entry) => entry.turn + 1 === Number(needle.slice(1)));
+    return all.filter(({ id, text }) =>
+      (id ? promptLabel(text) : text).toLowerCase().includes(needle),
+    );
+  }, [all, needle]);
   const selected = entries.findIndex((entry) => entry.turn === current);
   const [offset, setOffset] = useState(() =>
     windowStart(selected, entries.length),
@@ -248,11 +293,22 @@ function HistoryDialog({
   );
   const historyList = useRef<HTMLOListElement>(null);
   const focused = useRef(false);
+  useLayoutEffect(() => {
+    if (!needle) return;
+    setOffset(0);
+    if (historyList.current) historyList.current.scrollTop = 0;
+  }, [needle]);
   // Only a change of active prompt follows the transcript. Browsing history
   // itself must not scroll it back to the selection or steal chat focus.
   useLayoutEffect(() => {
     const list = historyList.current;
-    if (stacked || !focused.current || selected < 0 || !list?.clientHeight)
+    if (
+      needle ||
+      stacked ||
+      !focused.current ||
+      selected < 0 ||
+      !list?.clientHeight
+    )
       return;
     const top = selected * ROW_HEIGHT;
     const bottom = top + ROW_HEIGHT + 12;
@@ -263,7 +319,7 @@ function HistoryDialog({
     if (next === list.scrollTop) return;
     list.scrollTop = next;
     setOffset(windowStart(Math.floor(next / ROW_HEIGHT), entries.length));
-  }, [selected, stacked, entries.length]);
+  }, [selected, stacked, entries.length, needle]);
   useLayoutEffect(() => {
     const el = dialog.current!;
     if (focused.current) return;
@@ -285,7 +341,12 @@ function HistoryDialog({
     row?.scrollIntoView?.({ block: "center" });
     focused.current = !loading;
   }, [selected, start, entries.length, loading]);
-  const targetId = entries.find((e) => e.turn === target)?.id;
+  function choose(turn: number) {
+    setJumpFailed(false);
+    setTarget(turn);
+    if (turn < base && olderLoad === "error") loadOlder();
+  }
+  const targetId = all.find((e) => e.turn === target)?.id;
   const missing = target !== null && target >= base && !targetId;
   useEffect(() => {
     if (target === null || missing) return;
@@ -403,6 +464,58 @@ function HistoryDialog({
           ×
         </button>
       </header>
+      {searchable && (
+        <div className="sessions-search-row">
+          <div className="history-search-field">
+            <input
+              type="search"
+              ref={searchRef}
+              onFocus={() => setSearchFocused(true)}
+              onBlur={() => setSearchFocused(false)}
+              className="sessions-search-input"
+              aria-keyshortcuts="/"
+              value={query}
+              aria-label={t("chat.prompts.find")}
+              placeholder={t("chat.prompts.find")}
+              onChange={(e) => setQuery(e.currentTarget.value)}
+              onKeyDown={(e) => {
+                if (e.nativeEvent.isComposing) return;
+                if (e.key === "Escape" && query) {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setQuery("");
+                  return;
+                }
+                if (e.key === "Enter" || e.key === "ArrowDown") {
+                  e.preventDefault();
+                  const first = entries[0];
+                  if (!first) return;
+                  if (e.key === "Enter") choose(first.turn);
+                  else {
+                    flushSync(() => setOffset(0));
+                    historyList.current?.querySelector("button")?.focus();
+                  }
+                }
+              }}
+            />
+            {(query || !searchFocused) && (
+              <button
+                type="button"
+                className="history-search-action"
+                aria-label={t(
+                  query ? "sessions.clearSearch" : "sessions.focusSearch",
+                )}
+                onClick={() => {
+                  searchRef.current?.focus();
+                  setQuery("");
+                }}
+              >
+                {query ? "×" : <kbd aria-hidden="true">/</kbd>}
+              </button>
+            )}
+          </div>
+        </div>
+      )}
       {error ? (
         <div role="alert">
           {t("chat.transcriptEarlier.failed")}{" "}
@@ -415,7 +528,7 @@ function HistoryDialog({
       ) : (target !== null && !targetId) || loading ? (
         <div role="status">{t("chat.transcriptEarlier.loading")}</div>
       ) : !entries.length ? (
-        <div>{t("chat.prompts.empty")}</div>
+        <div>{t(needle ? "chat.prompts.noMatch" : "chat.prompts.empty")}</div>
       ) : null}
       <ol
         ref={historyList}
@@ -453,11 +566,7 @@ function HistoryDialog({
             <button
               type="button"
               aria-current={turn === current ? "true" : undefined}
-              onClick={() => {
-                setJumpFailed(false);
-                setTarget(turn);
-                if (turn < base && olderLoad === "error") loadOlder();
-              }}
+              onClick={() => choose(turn)}
             >
               <span>{turn + 1}</span>
               <bdi>{text || t("chat.prompts.attachment")}</bdi>

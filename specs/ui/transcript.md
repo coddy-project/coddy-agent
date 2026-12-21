@@ -197,6 +197,8 @@ Ordering rules:
 
 The strip below the title and the history list follow chat order. Both render a bounded slice. The strip marks the visible prompt closest to the center between the header and composer, or the owner of the center row when no prompt is visible. While the chat loads, the skeleton includes the composer. The strip waits for the prompt index behind its own placeholder and disappears when there are no prompts.
 
+Above eight prompts, filter the same sanitized previews or match an exact `#turn`. Keep the original turn numbers. `/` focuses search outside editable fields. The inline clear button keeps focus in the field. Search does not load transcript pages until a result is selected.
+
 On desktop, drag the non-modal window by its title. Keep its position in local storage and clamp it to the viewport. Only the list scrolls. Follow the active row at either edge without taking focus from the chat. The true top and bottom select the first and last prompts, unlike the edges of a virtual slice. Selecting a prompt leaves the window open. On the stacked shell, selection dismisses the modal. Escape returns focus to the strip. A successful jump focuses the article but highlights only its message bubble. Resolve a turn against the current transcript generation, loading older pages as needed. Never identify a prompt by its text.
 
 ### Message editing (history rewind)

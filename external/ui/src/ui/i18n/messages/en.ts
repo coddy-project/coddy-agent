@@ -2337,6 +2337,8 @@ export const messagesEn: Record<string, string> = {
   "chat.quoteSelection": "Quote",
   "chat.quoteSelectionTitle": "Quote the selected text in your message",
   "chat.prompts.title": "Prompt history",
+  "chat.prompts.find": "Find a prompt by text or #number",
+  "chat.prompts.noMatch": "No matches.",
   "chat.prompts.empty": "No prompts yet.",
   "chat.prompts.attachment": "Attachment",
   "chat.transcriptEarlier.show": "Show earlier messages",

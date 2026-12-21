@@ -40,7 +40,7 @@
       margin-left: auto;
     }
   }
-  div {
+  > div:not(.sessions-search-row) {
     padding: 10px 18px;
     color: var(--muted);
   }

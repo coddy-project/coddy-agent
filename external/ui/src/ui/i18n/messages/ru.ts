@@ -2419,6 +2419,8 @@ export const messagesRu: Record<string, string> = {
   "chat.quoteSelection": "Цитировать",
   "chat.quoteSelectionTitle": "Процитировать выделенный текст в сообщении",
   "chat.prompts.title": "История промптов",
+  "chat.prompts.find": "Найти промпт по тексту или #номеру",
+  "chat.prompts.noMatch": "Совпадений нет.",
   "chat.prompts.empty": "Промптов пока нет.",
   "chat.prompts.attachment": "Вложение",
   "chat.transcriptEarlier.show": "Показать более ранние сообщения",
