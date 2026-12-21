@@ -511,10 +511,9 @@ test("a mode picked in a session is sent with its next prompt, and stays in that
 test("a session the server does not know opens a chat that can be written to", async () => {
   await mountSession(S_PLAN);
   await goTo(`/#/s/${S_UNKNOWN}`);
-  await settle();
-  // Nothing to wait for: the read said there is no such session. The chat
-  // starts on a new chat's settings, not on the plan chat's.
-  expect(modePill()).toHaveTextContent("Agent");
+  await waitFor(() => expect(modePill()).toHaveTextContent("Agent"), {
+    timeout: 3000,
+  });
   expect(modelChip()).toHaveTextContent("alpha-model");
   type("first words");
   expect(sendButton()).toBeEnabled();
@@ -524,7 +523,7 @@ test("a session the server does not know opens a chat that can be written to", a
   expect(prompt.metadata.model).toBe(ALPHA);
 });
 
-test("coming back to a chat whose turn this tab runs shows that chat's own settings", async () => {
+test("picking a running chat in History keeps its messages and restores its settings", async () => {
   await mountSession(S_PLAN);
   holdTurn = true;
   await send("a long task");
@@ -534,8 +533,20 @@ test("coming back to a chat whose turn this tab runs shows that chat's own setti
 
   // The way back keeps the rows from the turn's shadow and reads no
   // transcript: the settings are read on their own.
-  await goTo(`/#/s/${S_PLAN}`);
-  await waitFor(() => expect(modePill()).toHaveTextContent("Plan"));
+  await goTo(`/#/s/${S_ASK}?history=1`);
+  const row = await screen.findByTestId(`session-row-${S_PLAN}`);
+  vi.useFakeTimers();
+  try {
+    await act(async () => {
+      fireEvent.click(row);
+    });
+    expect(modePill()).toHaveTextContent("Plan");
+    expect(screen.getByText("a long task")).toBeInTheDocument();
+    await act(() => vi.advanceTimersByTimeAsync(150));
+    expect(screen.queryByText("a long task")).toBeInTheDocument();
+  } finally {
+    vi.useRealTimers();
+  }
   expect(modelChip()).toHaveTextContent("beta-model");
   expect(reasoningChip()).toHaveTextContent("High");
   await endTurn();
@@ -659,8 +670,9 @@ test("a session History still lists but the server no longer has opens a new cha
   await mountSession(S_PLAN);
   listedGone.push(S_UNKNOWN);
   await goTo(`/#/s/${S_UNKNOWN}`);
-  await settle();
-  expect(modePill()).toHaveTextContent("Agent");
+  await waitFor(() => expect(modePill()).toHaveTextContent("Agent"), {
+    timeout: 3000,
+  });
   type("first words");
   expect(sendButton()).toBeEnabled();
 });

@@ -260,6 +260,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   setEnv({ mode: "local" });
   vi.unstubAllGlobals();
   history.replaceState(null, "", "/");
@@ -287,6 +288,78 @@ test("picking another session refreshes an already open History drawer", async (
     ]),
   );
   expect(historyReadCount()).toBe(2);
+});
+
+test.each([
+  ["a transient 404", () => json({}, 404)],
+  ["a transient 503", () => json({}, 503)],
+  [
+    "an empty page of a nonempty history",
+    () => json({ messages: [], window: { offset: 0, total: 1 } }),
+  ],
+] as const)("opening retries %s without a second pick", async (_, first) => {
+  holdParentMessages = true;
+  history.replaceState(null, "", `/#/s/${PARENT}`);
+  mount();
+  await waitFor(() => expect(parentMessageReads).toHaveLength(1));
+  vi.useFakeTimers();
+  const response = first();
+  await act(async () => parentMessageReads[0]!.resolve(response));
+  expect(chat.sessionLoading).toBe(true);
+  await act(() => vi.advanceTimersByTimeAsync(1000));
+  expect(parentMessageReads).toHaveLength(2);
+  if (!response.ok) {
+    const activations = fetchMock.mock.calls.filter(([url]) =>
+      String(url).includes("activate_mcp=1"),
+    );
+    expect(activations).toHaveLength(2);
+  }
+  await act(async () => parentMessageReads[1]!.resolve(messagesFor(PARENT)));
+  expect(chat.sessionLoading).toBe(false);
+  expect(screen.getByTestId("transcript").textContent).toBe(
+    `message in ${PARENT}`,
+  );
+});
+
+const emptySession = () =>
+  json({ messages: [], window: { offset: 0, total: 0 } });
+
+test.each(["History", "link"])(
+  "a fast empty session never inherits the previous messages via %s",
+  async (via) => {
+    history.replaceState(null, "", `/#/s/${NEW_SESSION}?history=1`);
+    mount();
+    await waitFor(() => expect(chat.sessionLoading).toBe(false));
+    expect(chat.items).toHaveLength(1);
+    holdParentMessages = true;
+    vi.useFakeTimers();
+    if (via === "History") await act(async () => sidebarOnPick?.(PARENT));
+    else await toggleHistory(true);
+    await act(async () => parentMessageReads[0]!.resolve(emptySession()));
+    expect(chat.sessionLoading).toBe(false);
+    expect(chat.items).toHaveLength(0);
+    expect(parentMessageReads).toHaveLength(1);
+  },
+);
+
+test("only a settled empty chat reopens on a second History pick", async () => {
+  holdParentMessages = true;
+  history.replaceState(null, "", `/#/s/${PARENT}?history=1`);
+  mount();
+  await waitFor(() => expect(parentMessageReads).toHaveLength(1));
+  await act(async () => sidebarOnPick?.(PARENT));
+  expect(parentMessageReads).toHaveLength(1);
+  await act(async () => parentMessageReads[0]!.resolve(emptySession()));
+  expect(chat.sessionLoading).toBe(false);
+  expect(chat.items).toHaveLength(0);
+  await act(async () => sidebarOnPick?.(PARENT));
+  expect(parentMessageReads).toHaveLength(2);
+  expect(chat.sessionLoading).toBe(true);
+  await act(async () => parentMessageReads[1]!.resolve(messagesFor(PARENT)));
+  expect(chat.sessionLoading).toBe(false);
+  expect(chat.items).toHaveLength(1);
+  await act(async () => sidebarOnPick?.(PARENT));
+  expect(parentMessageReads).toHaveLength(2);
 });
 
 test.each([CHILD, GRANDCHILD])(

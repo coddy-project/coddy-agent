@@ -689,11 +689,13 @@ For `agent`, `plan` and `ask` turns, the remote interactive console sends `metad
 
 1. Active in-memory bundle wins.
 2. Otherwise load from disk when **`session.json`** exists.
-3. Otherwise pin **`session/new`** with the supplied identifier (fresh empty bundle folders).
+3. If neither **`session.json`** nor **`messages.json`** exists, use **`session/new`** with the supplied identifier. If only **`messages.json`** remains, Coddy returns an error rather than overwriting the transcript.
 
 Malformed ids (**HTTP 400**). Dedicated **`/coddy/*`** helpers return **503** if persistence is unavailable (`Manager` lacked a **`FileStore`**, primarily in tests).
 
 **`GET /coddy/sessions/{id}/messages`** includes a **`title`** string. It holds the session's saved title or, when none is set, the title Coddy derives from the conversation. The string is empty if the session has no title. It does not depend on the requested message page or on whether History lists the session.
+
+An unknown session returns **404**. If Coddy cannot load a stored transcript, it returns **503** with a generic error. The response includes no filesystem paths or file contents. Retry after the bundle is repaired. A missing optional `messages.json` still means the session has no messages.
 
 ### Per-session model (bundled UI)
 

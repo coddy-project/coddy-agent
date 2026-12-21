@@ -32,11 +32,9 @@ const maxChildNesting = 128
 // tree once per request.
 const childRescanInterval = 2 * time.Second
 
-// lookupChildDir returns the indexed directory of a child session, and only
-// while a bundle is still there. An entry the index kept after the bundle was
-// removed - by a delete this process raced, or by another process entirely -
-// is dropped rather than answered with, so a path never outlives what it
-// pointed at.
+// lookupChildDir returns the indexed directory of a child session, and drops
+// the entry when its bundle files are gone. A damaged or inaccessible bundle still
+// resolves here so a load can report the failure.
 func (f *FileStore) lookupChildDir(sessionID string) (string, bool) {
 	if f == nil {
 		return "", false
@@ -47,7 +45,7 @@ func (f *FileStore) lookupChildDir(sessionID string) (string, bool) {
 	if !ok {
 		return "", false
 	}
-	if isBundleDir(dir) {
+	if hasSnapshotCandidate(dir) {
 		return dir, true
 	}
 	f.ForgetChildDir(sessionID)

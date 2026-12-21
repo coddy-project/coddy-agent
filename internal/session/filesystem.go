@@ -238,7 +238,7 @@ func (f *FileStore) sessionPath(sessionID string, forceScan bool) string {
 		return dir
 	}
 	top := filepath.Join(f.Root, sessionID)
-	if isBundleDir(top) {
+	if hasSnapshotCandidate(top) {
 		return top
 	}
 	if dir, ok := f.resolveChildDir(sessionID, forceScan); ok {
@@ -252,6 +252,17 @@ func (f *FileStore) sessionPath(sessionID string, forceScan bool) string {
 func isBundleDir(dir string) bool {
 	fi, err := os.Stat(filepath.Join(dir, sessionMetaFile))
 	return err == nil && !fi.IsDir()
+}
+
+// Keep damaged or incomplete bundles in the lookup rather than treating
+// their ids as free for a new session.
+func hasSnapshotCandidate(dir string) bool {
+	return snapshotFileMayExist(filepath.Join(dir, sessionMetaFile)) || snapshotFileMayExist(filepath.Join(dir, messagesFile))
+}
+
+func snapshotFileMayExist(path string) bool {
+	_, err := os.Lstat(path)
+	return !errors.Is(err, os.ErrNotExist)
 }
 
 // HasPersistedSnapshot reports whether session.json exists for the id under Root.
@@ -348,6 +359,10 @@ func ThumbnailPathInAssets(assetsDir, assetName string) string {
 
 // EnsureLayout creates session.json (if missing), messages.json, assets/, todos/, todos/archive/.
 func (f *FileStore) EnsureLayout(sessionID string) (dir string, err error) {
+	return f.ensureLayout(sessionID, false)
+}
+
+func (f *FileStore) ensureLayout(sessionID string, fresh bool) (dir string, err error) {
 	// A fresh walk, not the rate-limited one: this call is about to write a
 	// bundle, and answering from a stale index would put a second bundle in
 	// the sessions root for an id another process has already stored inside a
@@ -361,6 +376,11 @@ func (f *FileStore) EnsureLayout(sessionID string) (dir string, err error) {
 		return dir, err
 	}
 	defer unlock()
+	// A previous lookup may have missed a child another process just wrote.
+	// Never initialize fresh state over the bundle the forced scan found.
+	if fresh && hasSnapshotCandidate(dir) {
+		return dir, fmt.Errorf("session %s already exists: %w", sessionID, os.ErrExist)
+	}
 	return dir, f.ensureLayoutAt(sessionID, dir)
 }
 
@@ -535,10 +555,26 @@ type bundleMessage struct {
 	Replay *llm.ResponsesReplay `json:"responses_replay,omitempty"`
 }
 
+// json.Unmarshal normally accepts duplicate keys and keeps the last value.
+// A second messages field must not silently replace the first transcript.
+type bundleRows []bundleMessage
+
+func (rows *bundleRows) UnmarshalJSON(data []byte) error {
+	if *rows != nil {
+		return errors.New("duplicate messages field")
+	}
+	// An explicit null is a valid empty transcript, unlike an absent key.
+	if bytes.Equal(data, []byte("null")) {
+		*rows = bundleRows{}
+		return nil
+	}
+	return json.Unmarshal(data, (*[]bundleMessage)(rows))
+}
+
 type bundleMessages struct {
-	Version   int             `json:"version"`
-	RewriteID string          `json:"rewriteId,omitempty"`
-	Messages  []bundleMessage `json:"messages"`
+	Version   int        `json:"version"`
+	RewriteID string     `json:"rewriteId,omitempty"`
+	Messages  bundleRows `json:"messages"`
 }
 
 func (m messagesFileData) MarshalJSON() ([]byte, error) {
@@ -557,13 +593,14 @@ func (m *messagesFileData) UnmarshalJSON(data []byte) error {
 	if err := json.Unmarshal(data, &wire); err != nil {
 		return err
 	}
-	m.Version, m.RewriteID, m.Messages = wire.Version, wire.RewriteID, nil
-	if wire.Messages != nil {
-		m.Messages = make([]llm.Message, len(wire.Messages))
-		for i, row := range wire.Messages {
-			m.Messages[i] = row.Message
-			m.Messages[i].ResponsesReplay = row.Replay
-		}
+	if wire.Messages == nil {
+		return errors.New("missing messages field")
+	}
+	m.Version, m.RewriteID = wire.Version, wire.RewriteID
+	m.Messages = make([]llm.Message, len(wire.Messages))
+	for i, row := range wire.Messages {
+		m.Messages[i] = row.Message
+		m.Messages[i].ResponsesReplay = row.Replay
 	}
 	return nil
 }
@@ -628,6 +665,42 @@ func (f *FileStore) ReadSnapshot(sessionID string) (*LoadedSnapshot, error) {
 	return f.readSnapshotAt(f.SessionPath(sessionID), sessionID)
 }
 
+var errSnapshotFileMissing = errors.New("session snapshot file missing")
+
+// SnapshotReadError identifies a storage failure without exposing file paths
+// or JSON contents in its diagnostic.
+type SnapshotReadError struct {
+	file, operation string
+	cause           error
+}
+
+func (e *SnapshotReadError) Error() string { return e.file + ": " + e.operation + " failed" }
+func (e *SnapshotReadError) Unwrap() error { return e.cause }
+
+func readSnapshotJSON(path string, dst any) error {
+	b, err := readFileWithRetry(path)
+	if err != nil {
+		// A dangling link is an unreadable file, not an absent one.
+		if errors.Is(err, os.ErrNotExist) && !snapshotFileMayExist(path) {
+			return errSnapshotFileMissing
+		}
+		return &SnapshotReadError{file: filepath.Base(path), operation: "read", cause: err}
+	}
+	if history, ok := dst.(*messagesFileData); ok {
+		// This decoder calls json.Unmarshal itself. Avoid an extra validation
+		// pass over the entire transcript before entering it.
+		err = history.UnmarshalJSON(b)
+	} else if bytes.Equal(bytes.TrimSpace(b), []byte("null")) {
+		err = errors.New("expected a JSON object")
+	} else {
+		err = json.Unmarshal(b, dst)
+	}
+	if err != nil {
+		return &SnapshotReadError{file: filepath.Base(path), operation: "decode", cause: err}
+	}
+	return nil
+}
+
 // ReadMeta reads a bundle's session.json alone, for a caller that wants what
 // the session is - a child's parent and origin, a job's marker - without
 // paying for its transcript. The layout rule ReadSnapshot applies to a nested
@@ -664,22 +737,19 @@ func (f *FileStore) ReadMeta(sessionID string) (SessionMeta, error) {
 // died between the layout and the save - would read back as an ordinary,
 // writable session hidden inside its parent.
 func (f *FileStore) readSnapshotAt(dir, sessionID string) (*LoadedSnapshot, error) {
-	metaPath := filepath.Join(dir, sessionMetaFile)
-	metaBytes, err := readFileWithRetry(metaPath)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return nil, fmt.Errorf("session not found on disk: %s", sessionID)
+	var meta SessionMeta
+	if err := readSnapshotJSON(filepath.Join(dir, sessionMetaFile), &meta); err != nil {
+		if errors.Is(err, errSnapshotFileMissing) {
+			if snapshotFileMayExist(filepath.Join(dir, messagesFile)) {
+				return nil, &SnapshotReadError{file: sessionMetaFile, operation: "read", cause: os.ErrNotExist}
+			}
+			return nil, fmt.Errorf("session not found on disk: %s: %w", sessionID, err)
 		}
 		return nil, err
 	}
-	var meta SessionMeta
-	if err := json.Unmarshal(metaBytes, &meta); err != nil {
-		return nil, fmt.Errorf("session.json: %w", err)
-	}
 	var history messagesFileData
-	msgPath := filepath.Join(dir, messagesFile)
-	if b, readErr := readFileWithRetry(msgPath); readErr == nil {
-		_ = json.Unmarshal(b, &history)
+	if err := readSnapshotJSON(filepath.Join(dir, messagesFile), &history); err != nil && !errors.Is(err, errSnapshotFileMissing) {
+		return nil, err
 	}
 
 	uiEntries := readUILog(dir)
@@ -1125,7 +1195,7 @@ func transcriptHoldsNoMessage(dir string) bool {
 		return false
 	}
 	var wrap messagesFileData
-	if err := json.Unmarshal(b, &wrap); err != nil {
+	if err := wrap.UnmarshalJSON(b); err != nil {
 		return false
 	}
 	return len(wrap.Messages) == 0
@@ -1139,7 +1209,7 @@ func (f *FileStore) messageCountAt(dir string) int {
 		return 0
 	}
 	var wrap messagesFileData
-	if err := json.Unmarshal(b, &wrap); err != nil {
+	if err := wrap.UnmarshalJSON(b); err != nil {
 		return 0
 	}
 	return len(wrap.Messages)
@@ -1652,7 +1722,7 @@ func sameTranscript(onDisk, encoded []byte, msgs []llm.Message, rewriteID string
 		return true
 	}
 	var stored messagesFileData
-	if err := json.Unmarshal(onDisk, &stored); err != nil {
+	if err := stored.UnmarshalJSON(onDisk); err != nil {
 		return false
 	}
 	return stored.RewriteID == rewriteID && reflect.DeepEqual(stored.Messages, msgs)
