@@ -118,6 +118,11 @@
   background: transparent;
 }
 
+/* Wrap long text on expansion. The frame still scrolls if the columns cannot fit. */
+.md-table.is-expanded .md-table-scroll table {
+  width: 100%;
+}
+
 .md-table-scroll :where(th, td),
 .md :where(th, td) {
   padding: 10px 12px;

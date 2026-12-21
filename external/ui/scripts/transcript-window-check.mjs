@@ -483,16 +483,29 @@ writeSession(
       content: [
         "Scores by model:",
         "",
-        // Indented and wider than every test viewport, even after expansion.
+        // Keep the list indentation to exercise asymmetric margins.
         "- Results",
         "",
-        `  |${" Evaluation benchmark results (extended) |".repeat(10)}`,
-        `  |${"---|".repeat(10)}`,
-        `  |${" 94.2 |".repeat(10)}`,
+        "  | Model | Result |",
+        "  |---|---|",
+        `  | A | ${"The model passed every benchmark in this evaluation. ".repeat(7)}|`,
       ].join("\n"),
     },
   ],
   "Wide table",
+);
+// The cell padding alone exceeds the widest frame.
+const MANY_COLUMNS = "sess_many_columns";
+writeSession(
+  nodeHome,
+  MANY_COLUMNS,
+  [
+    {
+      role: "assistant",
+      content: `Scores:\n\n|${"A|".repeat(80)}\n|${"---|".repeat(80)}\n|${"1|".repeat(80)}`,
+    },
+  ],
+  "Many columns",
 );
 console.log(
   `stand in ${scratch}: ${LONG} holds ${longHistory.length} messages, ${(longBytes / 1e6).toFixed(1)} MB`,
@@ -1156,6 +1169,8 @@ async function scenarioTable() {
           prose: el.closest(".md").querySelector("p").clientWidth,
           scroll: el.scrollWidth - el.clientWidth,
           page: doc.scrollWidth - doc.clientWidth,
+          rowHeight: el.querySelector("tbody tr").getBoundingClientRect()
+            .height,
         };
       });
     for (const width of [1200, 1280, 1920]) {
@@ -1206,12 +1221,18 @@ async function scenarioTable() {
         JSON.stringify(open),
       );
       check(
-        `${at}: only the table scrolls sideways`,
-        open.scroll > 0 &&
-          open.scroll < before.scroll &&
+        `${at}: the expanded table fits the frame instead of scrolling`,
+        open.scroll === 0 &&
+          before.scroll > 0 &&
           before.page === 0 &&
           open.page === 0 &&
           open.prose === before.prose,
+        `scroll ${before.scroll}px -> ${open.scroll}px`,
+      );
+      check(
+        `${at}: the expanded table wraps its cells at the width it gained`,
+        open.rowHeight > before.rowHeight,
+        `${Math.round(before.rowHeight)}px -> ${Math.round(open.rowHeight)}px`,
       );
       await page.keyboard.press("Space");
       check(
@@ -1265,6 +1286,25 @@ async function scenarioTable() {
         narrow.width <= narrow.prose && narrow.scroll > 0 && narrow.page === 0,
       );
     }
+    await page.setViewportSize({ width: 1920, height: 900 });
+    await page.goto(`${NODE}/?lang=${lang}#/s/${MANY_COLUMNS}`);
+    await page.locator(".md-table th").nth(79).waitFor();
+    const before = await measure();
+    await button.click();
+    const open = await measure();
+    const scrolled = await frame.evaluate((el) => {
+      el.scrollLeft = 100;
+      return el.scrollLeft > 0;
+    });
+    check(
+      `table ${lang}: many columns still scroll inside the expanded frame`,
+      open.width > before.width &&
+        open.scroll > 0 &&
+        scrolled &&
+        open.page === 0 &&
+        open.prose === before.prose,
+      JSON.stringify(open),
+    );
     await context.close();
   }
 }
