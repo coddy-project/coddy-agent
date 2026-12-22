@@ -9,6 +9,7 @@ Read the relevant SPA contract below before changing layout, styles, interaction
 - Show a fact or action once, in the surface that owns it. Keep accessible names where needed.
 - Use shared tokens and component primitives. Put shared sizes, layers and typography in `_tokens.scss`, palettes in `themes/`, and component styles in their surface partial. Keep `styles.scss` as the cascade entry, with simplified mode last.
 - Use theme tokens for accents and foreground contrast. Do not hardcode the dark palette in shared styles.
+- Modal windows use the theme panel background at every width unless the user explicitly requests another background. Keep the scrim separate.
 - Respect the responsive grid. Check browser geometry in a real browser when jsdom cannot measure it.
 - Update every supported locale when changing user-facing copy. External products are references, not the contract.
 

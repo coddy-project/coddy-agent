@@ -1,3 +1,5 @@
+@use "abstracts" as *;
+
 .provider-picker-host {
   position: fixed;
   inset: 0;
@@ -29,7 +31,7 @@
   overflow: auto;
   border-radius: var(--coddy-glass-panel-radius, 18px);
   box-shadow: var(--coddy-glass-panel-shadow);
-  background: var(--coddy-tip-bg);
+  @include modal-panel;
   border: 1px solid color-mix(in srgb, var(--text) 10%, var(--coddy-blend-base));
   padding: 24px;
   // One rhythm, set in one place: every block of the dialog stands this far
@@ -378,7 +380,7 @@
   max-width: calc(100vw - 24px);
   border-radius: var(--coddy-glass-panel-radius, 18px);
   box-shadow: var(--coddy-glass-panel-shadow);
-  background: var(--coddy-tip-bg);
+  @include modal-panel;
   border: 1px solid color-mix(in srgb, var(--text) 10%, var(--coddy-blend-base));
   padding: 16px;
   pointer-events: auto;

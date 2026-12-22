@@ -2863,8 +2863,7 @@ export const messagesEn: Record<string, string> = {
   "workspaceGroup.invalidNames":
     "Name the project and add at least one folder.",
   "workspaceGroup.duplicatePath": "This folder is already in the project.",
-  "workspaceGroup.use": "Use project",
-  "workspaceGroup.clear": "Continue without a project",
+  "workspaceGroup.apply": "Apply",
   "workspaceGroup.load": "Load saved project",
   "workspaceGroup.save": "Save project",
   "workspaceGroup.forget": "Forget saved project",

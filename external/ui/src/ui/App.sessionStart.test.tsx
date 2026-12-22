@@ -752,7 +752,7 @@ async function loadProjectGroup() {
   ).toBe(false);
   fireEvent.click(screen.getByRole("button", { name: "Load saved project" }));
   await screen.findByDisplayValue("Product");
-  fireEvent.click(screen.getByRole("button", { name: "Use project" }));
+  fireEvent.click(screen.getByRole("button", { name: "Apply" }));
 }
 
 test("an explicitly loaded group is applied after the folder and branch and before the first prompt", async () => {

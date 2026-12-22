@@ -121,10 +121,17 @@ test("a phone opens the folder modal where History opens", () => {
   expect(rule).toMatch(
     /right:\s*max\(10px, env\(safe-area-inset-right, 0px\)\)/,
   );
-  expect(rule).toMatch(/background:\s*var\(--coddy-glass-panel-bg\)/);
-  expect(rule).toMatch(/border-radius:\s*var\(--coddy-glass-panel-radius\)/);
+  expect(block(".workspace-modal")).toMatch(
+    /border-radius:\s*var\(--coddy-glass-panel-radius\)/,
+  );
   expect(css).not.toMatch(
     /@media \(max-width: 1199px\)\s*\{\s*\.workspace-modal\s*\{/,
+  );
+});
+
+test("the project editor keeps the folder dialog surface at every width", () => {
+  expect(block(".workspace-group-modal")).not.toMatch(
+    /background|backdrop-filter/,
   );
 });
 

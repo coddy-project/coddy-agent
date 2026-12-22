@@ -15,6 +15,13 @@ $coddy-mono:
   @return color-mix(in srgb, var(--text) $pct, var(--coddy-blend-base));
 }
 
+// Apply to the visible dialog, never the scrim behind it.
+@mixin modal-panel {
+  background: var(--coddy-glass-panel-bg);
+  backdrop-filter: var(--coddy-glass-panel-backdrop);
+  -webkit-backdrop-filter: var(--coddy-glass-panel-backdrop);
+}
+
 // The interface sans stack: the body and the form fields share it.
 $coddy-sans:
   system-ui,

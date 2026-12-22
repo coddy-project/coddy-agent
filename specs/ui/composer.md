@@ -86,8 +86,9 @@ The composer card has no chip row: before the chat starts, the folder, the branc
 - **What a new chat lists follows its folder** — the picked folder is the scope of everything the composer lists while you type: the **`/`** menu, **`@`** (files, rules, **`@agent:`** subagents), the mention highlight and the file a line range previews all carry **`cwd=<folder>`** next to the session header (**`chat/workspaceScope.ts`**). The known skill names that chip a **`/name`** in the composer and the transcript belong to the chat's folder and session: another pick or another session drops them at once and asks again, a late answer is discarded, and the first send of a new chat keeps them because its folder does not change.
 - Menus follow the **`Mode`**/**`Model`** conventions: anchored to the pick, **`mode-menu--portal`** (**`opens-down`** on the start screen, **`opens-up`** when docked) on desktop, full-width bottom sheet (**`mode-menu--sheet`**) on narrow shells.
 
-**Project** - the Project pick opens an editor for a new chat. The primary
-folder comes first. Dependency picks show actual folder names, or paths
+**Project** - the Project pick opens an editor for a new chat. The question mark
+beside the title opens `features/workspace-groups` in a new tab so the draft
+stays open. The primary folder comes first. Dependency picks show actual folder names, or paths
 for duplicate names. Every folder has a collapsed Advanced settings section for dependencies.
 Extra folders also offer access, instruction loading, branch and MCP tools. The read-only
 session warning stays visible. The three storage icons sit at the start
@@ -102,12 +103,14 @@ whole chat to read-only tools, without shell commands or delegation.
 
 Load saved project reads the preset for the primary folder into the editor.
 Save project and Forget saved project update that preset, not the current
-chat. Use project selects the draft for the first send; no preset loads by
+chat. Apply selects the draft for the first send; no preset loads by
 itself. The first send applies it after the pending path and branch, before
 the prompt. An error leaves the prompt unsent. Once the chat starts, the
 plate shows the project's name and additional folder count in place of its
-editor. The editor uses the workspace dialog layout and stacks its fields
-in one scrollable column on a phone.
+editor. The editor uses the shared glass panel tokens at every width and
+stacks its fields in one scrollable column on a phone. At every width the three storage
+icons and **Apply** share one row. The header close button and Escape
+dismiss the editor without applying the draft.
 
 ### Branch creation and commit history
 

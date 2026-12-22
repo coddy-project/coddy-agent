@@ -99,6 +99,73 @@ async function probe(page) {
   });
 }
 
+// A selected group used to push the primary action onto a third row.
+async function projectScenario(browser) {
+  for (const lang of ["ru", "en"]) {
+    const page = await browser.newPage({
+      viewport: { width: 428, height: 740 },
+    });
+    await page.addInitScript(() =>
+      localStorage.setItem("coddy_onboarding_tour_done", "1"),
+    );
+    await page.route("**/coddy/workspace/group?*", (route) =>
+      route.fulfill({
+        json: {
+          name: "Storefront",
+          folders: [
+            {
+              name: "api",
+              path: "/projects/api",
+              access: "workspace",
+              instructions: "off",
+            },
+          ],
+        },
+      }),
+    );
+    await page.goto(`${URL_BASE}/?lang=${lang}`);
+    const open = page.getByTestId("workspace-group-control");
+    const footer = page.locator(".workspace-group-actions");
+    await open.click();
+    await footer.locator(".workspace-group-storage button").first().click();
+    await footer
+      .getByRole("button", {
+        name: lang === "ru" ? "Применить" : "Apply",
+      })
+      .click();
+    await open.click();
+    for (const width of [428, 390, 320, 600, 820, 1280]) {
+      await page.setViewportSize({ width, height: 740 });
+      const fits = await footer.evaluate((bar) => {
+        const buttons = [...bar.querySelectorAll("button")];
+        if (buttons.length !== 4) return false;
+        const bounds = bar.getBoundingClientRect();
+        const style = getComputedStyle(bar);
+        const left = bounds.left + parseFloat(style.paddingLeft);
+        const right = bounds.right - parseFloat(style.paddingRight);
+        const rects = buttons.map((b) => b.getBoundingClientRect());
+        const label = document.createRange();
+        label.selectNodeContents(buttons.at(-1));
+        return (
+          Math.abs(rects[0].left - left) <= 1 &&
+          Math.abs(rects.at(-1).right - right) <= 1 &&
+          rects.every((r) => Math.abs(r.top - rects[0].top) <= 1) &&
+          bar.scrollWidth <= bar.clientWidth &&
+          label.getClientRects().length === 1 &&
+          buttons.every(
+            (b) => b.scrollWidth <= b.clientWidth && b.offsetHeight >= 36,
+          )
+        );
+      });
+      check(
+        `${ENGINE} ${lang} ${width}px project actions fit in one row`,
+        fits,
+      );
+    }
+    await page.close();
+  }
+}
+
 // ------------------------------------------------------------------ System
 
 const PANE = '.settings-scroll[data-settings-tab="status"]';
@@ -885,6 +952,7 @@ try {
     await checkStatus("new folder modal open");
     await page.close();
   }
+  await projectScenario(browser);
   await systemScenario(browser);
   await wallpaperScenario(browser);
 } finally {

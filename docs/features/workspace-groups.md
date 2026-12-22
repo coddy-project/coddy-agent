@@ -12,7 +12,11 @@ Coddy resolves the paths when you apply the project. When you delegate a task, C
 
 ## Save and use a project
 
-In a new chat, select the primary folder, open **Project** and add folders. Hover over a button at the bottom left or focus it to see its action. Choose **Save project** to reuse it in other chats. **Load saved project** opens it in the editor. Choose **Use project** to apply the selection before the first message.
+In a new chat, select the primary folder, open **Project** and add folders. The question mark next to **Project** opens this guide in a new tab without closing the editor. Hover over a button at the bottom left or focus it to see its action. Choose **Save project** to reuse it in other chats. **Load saved project** opens it in the editor. Choose **Apply** to use the project in this chat before the first message.
+
+![Project editor on a phone with the storage icons and Apply in one row](../assets/workspace-groups/workspace-groups-editor-dark-390.png)
+
+*On a phone, tap the floppy disk to save the project for later or **Apply** to use it in this chat. To close the editor without applying changes, tap the cross or press Escape.*
 
 The [example definition](../../examples/workspace/group.json) assumes sibling directories `storefront`, `catalog-api` and `handbook`. Adjust the paths and branch to match your machine. From the repository containing the example, run:
 

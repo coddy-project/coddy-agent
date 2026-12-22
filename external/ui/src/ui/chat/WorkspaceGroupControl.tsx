@@ -8,6 +8,7 @@ import {
 import { createPortal } from "react-dom";
 import { useEscapeCloses } from "../components/useEscapeCloses";
 import { useT } from "../i18n/I18nProvider";
+import { PanelHelp } from "../PanelHelp";
 import { WorkspaceFolderModal } from "./WorkspaceFolderModal";
 import { pathBasename, pathParent } from "./workspaceContext";
 import {
@@ -513,7 +514,7 @@ function GroupEditor(props: Props & { onClose: () => void }) {
         onKeyDown={(e) => {
           if (e.key !== "Tab") return;
           const stops = e.currentTarget.querySelectorAll<HTMLElement>(
-            "button:enabled, input:enabled, select:enabled",
+            "a[href], button:enabled, input:enabled, select:enabled",
           );
           const focused = document.activeElement;
           if (
@@ -527,11 +528,14 @@ function GroupEditor(props: Props & { onClose: () => void }) {
         }}
       >
         <header className="sessions-head workspace-modal-head">
-          <span>{t("workspaceGroup.title")}</span>
+          <div className="panel-title-row">
+            <span>{t("workspaceGroup.title")}</span>
+            <PanelHelp page="features/workspace-groups" newTab />
+          </div>
           <button
             type="button"
             className="sessions-close"
-            aria-label={t("composer.folderModal.close")}
+            aria-label={t("common.close")}
             onClick={props.onClose}
           >
             ×
@@ -663,26 +667,6 @@ function GroupEditor(props: Props & { onClose: () => void }) {
               </span>
             ))}
           </div>
-          {props.group ? (
-            <button
-              type="button"
-              className="workspace-modal-btn"
-              disabled={busy}
-              onClick={() => {
-                props.onChange(null);
-                props.onClose();
-              }}
-            >
-              {t("workspaceGroup.clear")}
-            </button>
-          ) : null}
-          <button
-            type="button"
-            className="workspace-modal-btn"
-            onClick={props.onClose}
-          >
-            {t("common.cancel")}
-          </button>
           <button
             type="button"
             className="workspace-modal-btn workspace-modal-btn--primary"
@@ -692,7 +676,7 @@ function GroupEditor(props: Props & { onClose: () => void }) {
               props.onClose();
             }}
           >
-            {t("workspaceGroup.use")}
+            {t("workspaceGroup.apply")}
           </button>
         </footer>
       </div>

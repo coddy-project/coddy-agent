@@ -2964,8 +2964,7 @@ export const messagesRu: Record<string, string> = {
   "workspaceGroup.invalidNames":
     "Укажите название проекта и добавьте хотя бы одну папку.",
   "workspaceGroup.duplicatePath": "Эта папка уже в проекте.",
-  "workspaceGroup.use": "Использовать проект",
-  "workspaceGroup.clear": "Продолжить без проекта",
+  "workspaceGroup.apply": "Применить",
   "workspaceGroup.load": "Загрузить сохранённый проект",
   "workspaceGroup.save": "Сохранить проект",
   "workspaceGroup.forget": "Удалить сохранённый проект",

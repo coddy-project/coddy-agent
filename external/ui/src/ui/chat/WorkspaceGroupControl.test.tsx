@@ -6,6 +6,8 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
+import { getLocale, initLocale } from "../i18n/i18n";
+import type { WorkspaceGroup } from "./workspaceGroup";
 import { WorkspaceGroupControl } from "./WorkspaceGroupControl";
 import { WorkspaceBar } from "./WorkspaceBar";
 
@@ -15,6 +17,75 @@ const extra = "/projects/api";
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+});
+
+test("the editor offers three storage icons and Apply for the current chat", ({
+  onTestFinished,
+}) => {
+  const locale = getLocale();
+  onTestFinished(() => initLocale(locale));
+  initLocale("ru");
+  const group: WorkspaceGroup = {
+    name: "Product",
+    folders: [
+      { name: "api", path: extra, access: "workspace", instructions: "off" },
+    ],
+  };
+  const onChange = vi.fn();
+  render(
+    <WorkspaceGroupControl path={path} group={group} onChange={onChange} />,
+  );
+  const open = screen.getByTestId("workspace-group-control");
+  const fetchGroup = vi.fn();
+  vi.stubGlobal("fetch", fetchGroup);
+  fireEvent.click(open);
+  const footer = screen
+    .getByRole("button", { name: "Сохранить проект" })
+    .closest("footer")!;
+  expect(footer.querySelectorAll("button")).toHaveLength(4);
+  expect(footer.querySelectorAll("svg")).toHaveLength(3);
+  for (const button of footer.querySelectorAll(
+    ".workspace-group-storage button",
+  )) {
+    expect(button.querySelector("svg")).not.toBeNull();
+    expect(button).toHaveAccessibleName();
+    expect(button.textContent).toBe("");
+  }
+  fireEvent.change(screen.getByDisplayValue("Product"), {
+    target: { value: "Draft" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Закрыть" }));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  fireEvent.click(open);
+  fireEvent.keyDown(document, { key: "Escape" });
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(onChange).not.toHaveBeenCalled();
+  fireEvent.click(open);
+  fireEvent.change(screen.getByDisplayValue("Product"), {
+    target: { value: "Release" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Применить" }));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(onChange).toHaveBeenCalledWith({ ...group, name: "Release" });
+  expect(fetchGroup).not.toHaveBeenCalled();
+});
+
+test("the project title links to the project guide without leaving the editor", () => {
+  render(<WorkspaceGroupControl path={path} group={null} onChange={vi.fn()} />);
+  fireEvent.click(screen.getByTestId("workspace-group-control"));
+  const help = screen.getByRole("link", { name: "Open help for this panel" });
+  expect(help.closest("header")).toHaveTextContent("Project");
+  expect(help).toHaveAttribute("href", "#/docs/features/workspace-groups");
+  expect(help).toHaveAttribute("target", "_blank");
+  const name = screen.getByLabelText("Project name");
+  fireEvent.change(name, { target: { value: "Unsaved draft" } });
+  fireEvent.click(help);
+  expect(screen.getByRole("dialog")).toBeVisible();
+  expect(name).toHaveValue("Unsaved draft");
+  const forget = screen.getByRole("button", { name: "Forget saved project" });
+  forget.focus();
+  fireEvent.keyDown(forget, { key: "Tab" });
+  expect(help).toHaveFocus();
 });
 
 test("folder browsing starts with safe defaults and storage does not select a group", async () => {
@@ -112,7 +183,7 @@ test("folder browsing starts with safe defaults and storage does not select a gr
     { method: "DELETE" },
   );
   expect(onChange).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByRole("button", { name: "Use project" }));
+  fireEvent.click(screen.getByRole("button", { name: "Apply" }));
   expect(onChange).toHaveBeenCalledWith(group);
 });
 
@@ -193,7 +264,7 @@ test("workspace MCP tools survive other edits and save as a list of qualified na
   fireEvent.change(tools, {
     target: { value: "catalog__lookup, unqualified" },
   });
-  expect(screen.getByRole("button", { name: "Use project" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Apply" })).toBeDisabled();
   fireEvent.change(tools, {
     target: { value: "catalog__lookup,  catalog__describe,  " },
   });
@@ -212,7 +283,7 @@ test("workspace MCP tools survive other edits and save as a list of qualified na
   expect(JSON.parse(String(fetchGroup.mock.lastCall?.[1]?.body))).toEqual(
     expected,
   );
-  fireEvent.click(screen.getByRole("button", { name: "Use project" }));
+  fireEvent.click(screen.getByRole("button", { name: "Apply" }));
   expect(onChange).toHaveBeenCalledWith(expected);
 });
 
@@ -235,7 +306,7 @@ test.each(["instructions", "read_only"])(
     fireEvent.change(screen.getByLabelText("Folder access"), {
       target: { value: access },
     });
-    fireEvent.click(screen.getByRole("button", { name: "Use project" }));
+    fireEvent.click(screen.getByRole("button", { name: "Apply" }));
     const folder = onChange.mock.lastCall?.[0]?.folders[0];
     expect(folder).toMatchObject({ access });
     expect(folder).not.toHaveProperty("mcpTools");
@@ -267,7 +338,7 @@ test("loaded dependencies match folder names regardless of case", () => {
     screen.getAllByRole("button", { name: "Advanced settings" })[0]!,
   );
   expect(screen.getByRole("checkbox", { name: "api" })).toBeChecked();
-  fireEvent.click(screen.getByRole("button", { name: "Use project" }));
+  fireEvent.click(screen.getByRole("button", { name: "Apply" }));
   expect(onChange.mock.lastCall?.[0].dependsOn).toEqual(["api"]);
 });
 
@@ -277,5 +348,5 @@ test("a saved draft without folders keeps its name and cannot be applied yet", a
   fireEvent.click(screen.getByTestId("workspace-group-control"));
   fireEvent.click(screen.getByRole("button", { name: "Load saved project" }));
   await screen.findByDisplayValue("Next release");
-  expect(screen.getByRole("button", { name: "Use project" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Apply" })).toBeDisabled();
 });

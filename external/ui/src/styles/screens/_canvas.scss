@@ -339,8 +339,11 @@
   transform: translate(-50%, -50%);
   border-radius: 12px;
   border: 1px solid var(--coddy-glass-panel-border);
-  /* Opaque, like the popover: the board must not show through. */
-  background: color-mix(in srgb, var(--text) 5%, var(--bg));
+  /* Fully opaque, so nothing of the untrusted board shows through; --bg is the fallback for browsers without relative colour syntax. */
+  background: var(--bg);
+  @supports (background: rgb(from red r g b / 1)) {
+    background: rgb(from var(--coddy-glass-panel-bg) r g b / 1);
+  }
   box-shadow: var(--coddy-glass-panel-shadow);
   color: var(--text);
   font-size: 13px;
