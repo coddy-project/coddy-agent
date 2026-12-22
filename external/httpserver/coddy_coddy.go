@@ -66,6 +66,7 @@ func jsonTagList(tags []string) []string {
 
 func (s *Server) registerCoddyRoutes() {
 	s.mux.HandleFunc("GET /coddy/info", s.coddyInfoGet)
+	s.registerUpdateRoutes()
 	s.mux.HandleFunc("GET /coddy/workspace/files", s.coddyWorkspaceFilesGet)
 	s.mux.HandleFunc("POST /coddy/workspace/relativize", s.workspaceRelativize)
 	s.mux.HandleFunc("GET /coddy/workspace/context", s.coddyWorkspaceContextGet)

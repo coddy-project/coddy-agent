@@ -10,6 +10,7 @@ import { nodeActivity, routeLabel, sessionKey } from "./routes";
 import { topologySummary } from "./layout";
 import { readSwarmLayoutMode, writeSwarmLayoutMode } from "./layoutMode";
 import { TopologyGraph } from "./TopologyGraph";
+import { useSwarmUpdates } from "./SwarmUpdates";
 import { useT } from "../i18n/I18nProvider";
 import { PanelHelp } from "../PanelHelp";
 import { getEnv } from "../env/remoteEnv";
@@ -168,6 +169,20 @@ export function SwarmView(props: {
   );
 
   const refreshMapRef = useRef<(() => void) | null>(null);
+  const refreshMap = useCallback(() => refreshMapRef.current?.(), []);
+  const updateRelay = useMemo(() => {
+    if (relay) return relay;
+    const env = getEnv();
+    return env.mode === "remote"
+      ? { baseUrl: env.baseUrl, token: env.token }
+      : { baseUrl: "", token: "" };
+  }, [relay]);
+  const updates = useSwarmUpdates(
+    error ? null : topology,
+    !!relay,
+    updateRelay,
+    refreshMap,
+  );
   useEffect(() => {
     const ac = new AbortController();
     let inFlight = false;
@@ -503,11 +518,15 @@ export function SwarmView(props: {
         </p>
       ) : null}
 
+      {updates.controls}
+      {updates.dialog}
       {topology ? (
         <TopologyGraph
           topology={topology}
           currentNode={current}
           activity={activity}
+          updateMarks={updates.marks}
+          reconnecting={updates.reconnecting}
           layoutMode={layoutMode}
           onLayoutModeChange={setLayout}
           resetKey={graphResetKey}

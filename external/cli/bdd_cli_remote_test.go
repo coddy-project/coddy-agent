@@ -64,6 +64,10 @@ type fakeRemoteServer struct {
 	// woken holds the frames of the turn the server woke on its own, served
 	// on the composer relay of the session it woke.
 	woken string
+
+	updateStatus    remote.UpdateStatus
+	updateInstalled []string
+	updateRestarted []string
 }
 
 type fakeRemotePermission struct {
@@ -104,6 +108,41 @@ func newFakeRemoteServer(answer string) *fakeRemoteServer {
 				return
 			}
 		}
+	}))
+	mux.HandleFunc("GET /coddy/update", f.withAuth(func(w http.ResponseWriter, _ *http.Request) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(f.updateStatus)
+	}))
+	mux.HandleFunc("POST /coddy/update/check", f.withAuth(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusAccepted)
+		_, _ = w.Write([]byte(`{"accepted":true}`))
+	}))
+	mux.HandleFunc("POST /coddy/update", f.withAuth(func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			Version string `json:"version"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&in)
+		f.mu.Lock()
+		f.updateInstalled = append(f.updateInstalled, in.Version)
+		f.updateStatus.Phase = "installed"
+		f.updateStatus.Percent = 100
+		f.updateStatus.Available = false
+		f.mu.Unlock()
+		w.WriteHeader(http.StatusAccepted)
+		_, _ = w.Write([]byte(`{"accepted":true}`))
+	}))
+	mux.HandleFunc("POST /coddy/update/restart", f.withAuth(func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			Version string `json:"version"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&in)
+		f.mu.Lock()
+		f.updateRestarted = append(f.updateRestarted, in.Version)
+		f.mu.Unlock()
+		w.WriteHeader(http.StatusAccepted)
+		_, _ = w.Write([]byte(`{"accepted":true}`))
 	}))
 	mux.HandleFunc("POST /coddy/sessions/{id}/permission", f.withAuth(func(w http.ResponseWriter, r *http.Request) {
 		var in struct {
@@ -319,6 +358,8 @@ func (s *cliRemoteState) consoleConnectedToRemote() error {
 	// The local config deliberately has no models: everything model-shaped
 	// must come from the remote catalog.
 	cfg := &config.Config{}
+	noCheck := false
+	cfg.Update.Check = &noCheck
 	cfg.Paths.CWD = "."
 	term := &bddTerminal{cols: 100, rows: 35}
 	app, err := buildRemoteApp(cfg, &remote.Options{

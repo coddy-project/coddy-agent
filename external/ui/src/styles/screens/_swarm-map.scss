@@ -656,3 +656,21 @@
     --swarm-inline: 12px;
   }
 }
+
+.swarm-update-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-block-size: 22vh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+
+.swarm-update-mark {
+  fill: var(--accent);
+  font-size: 13px;
+  font-weight: 700;
+}

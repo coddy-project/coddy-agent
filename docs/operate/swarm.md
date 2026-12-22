@@ -252,6 +252,12 @@ the rail - on a plain agent it is not there at all.
 The Swarm screen shows the topology and a search box that goes to the relay. It opens in a dock as
 wide as the documentation reader's, and the map fills it.
 
+**Updating nodes.** The map shows the version reported by each reachable node. An arrow marks a node with a known update. Choose the node's update button above the map to open the release notes without switching environments. You can install and restart one node at a time through the relay, including nodes that connect by tunnel. The map shows **Reconnecting…** while it waits for the restarted node. Its version comes from the topology when the node registers again. To update the relay itself or check for a release by hand, open **Update available** or **Coddy updates** in its navigation rail.
+
+![Swarm map showing node versions and a node update button](../assets/swarm/swarm-update-map-dark-1280.png)
+
+*The map shows an available update for one node.*
+
 **Choose a layout, then explore the map.** The map starts in **Tree layout**, the rooted view
 that shows hop tiers. The **Graph layout** is a deterministic rooted graph for inspecting rings and
 cross-links: the relay is its root, or the local computer is the root when the map shows the machine

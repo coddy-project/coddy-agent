@@ -57,7 +57,15 @@ func verifyAssetChecksum(ctx context.Context, client *http.Client, repo string, 
 	if err := verifyChecksumSignature(ctx, client, repo, rel, body, out); err != nil {
 		return err
 	}
-	want, err := findChecksum(string(body), assetName)
+	if err := verifyAssetDigest(body, assetName, data); err != nil {
+		return err
+	}
+	_, _ = fmt.Fprintf(out, "Verified %s against %s.\n", assetName, checksumAssetName)
+	return nil
+}
+
+func verifyAssetDigest(list []byte, assetName string, data []byte) error {
+	want, err := findChecksum(string(list), assetName)
 	if err != nil {
 		return err
 	}
@@ -66,7 +74,6 @@ func verifyAssetChecksum(ctx context.Context, client *http.Client, repo string, 
 	if got != want {
 		return fmt.Errorf("checksum mismatch for %s: got %s, %s lists %s", assetName, got, checksumAssetName, want)
 	}
-	_, _ = fmt.Fprintf(out, "Verified %s against %s.\n", assetName, checksumAssetName)
 	return nil
 }
 

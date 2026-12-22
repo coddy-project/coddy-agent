@@ -107,6 +107,15 @@ func (a *App) applyLoopMessage(msg updateMsg) {
 	case taskStopped:
 		a.applyTaskStopped(u)
 		return
+	case updateCheckDone:
+		a.applyUpdateCheck(u)
+		return
+	case updateInstallDone:
+		a.applyUpdateInstall(u)
+		return
+	case updateRestartDone:
+		a.applyUpdateRestart(u)
+		return
 	case configReloaded:
 		a.clearSuggestion()
 		// The process configuration changed for every session, so the header

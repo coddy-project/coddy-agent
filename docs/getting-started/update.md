@@ -6,6 +6,45 @@ On Windows, Coddy starts a short-lived helper from the system temporary director
 
 Every download is checked against the `SHA256SUMS` asset the release publishes before anything is unpacked or installed, and that list against its signature, `SHA256SUMS.minisig`, by a public key the binary carries, so whoever can upload release assets cannot upload a matching list too. A release from 1.3.68 on that misses either file, whose signature does not verify or that is signed for another tag is refused. An older release without them is reported and installed anyway, and so is a release of a fork named with `--repo`, which has keys of its own. The signature is minisign's, so `minisign -Vm SHA256SUMS -P <public key>` checks it by hand.
 
+## Release checks and update surfaces
+
+Coddy checks GitHub Releases when the console or a server starts and then once every 24 hours. The result is cached in `$CODDY_HOME/update-release.json` for 24 hours, so several surfaces do not repeat the same request. `coddy update --check` remains the manual shell check.
+
+Automatic checks are on by default. To stop them, for example on an air-gapped host, set this in `config.yaml`.
+
+```yaml
+update:
+  check: false
+```
+
+With `check: false` Coddy makes no automatic release requests. Manual checks and installs you start yourself still work. The cache records release information only. Before installing through an interactive surface, Coddy fetches the latest stable release again and checks that its version matches the one you confirmed. Installation requires a valid signature on the checksum list.
+
+Every surface names the installation route before anything is written: archive replacement, the Windows helper, a system package, Homebrew, a container image, a development build or a manual installation. A route Coddy cannot perform shows the command to run instead. Docker and Kubernetes installations are never updated in place, because a replaced binary inside a container is lost when the container is recreated.
+
+![The shared release check, the install step and the separately confirmed restart](../assets/diagrams/update-flow.png)
+
+*The shared release check, the install step and the separately confirmed restart*
+
+### Console
+
+When a newer release is known, the console hints `update X.Y.Z available, /update`. `/update` shows the current and latest versions, the release notes and the installation route, and asks for confirmation before installing. The console does not exit or restart itself. After a local install, exit and start `coddy` again by hand.
+
+In remote mode `/update` updates the local console. `/update server` updates the attached server, including a node reached through a swarm relay. Confirm installation and restart separately. Before restarting, the console shows how many sessions will pause and how many background tasks will stop. Resume each session by hand.
+
+### Web UI and server
+
+The web UI shows **Update available** in the navigation rail and an update control in **Settings** next to the version. The dialog shows the current and latest versions, the installation route and the release notes. **Update** installs the release with progress. After installation on Unix, the dialog offers **Restart now**, with the same warning about paused sessions and stopped background tasks. After the restart the page reconnects, reads the server version and reports either the new version or why it did not change.
+
+For an archive update on Unix, Coddy keeps the previous server executable. Once you confirm restart, the replacement has 45 seconds to verify its version, read the configuration, check the required modules and bind the configured TCP ports without accepting traffic. If validation fails, Coddy tries to restore the previous executable. The replacement then has another 45 seconds after acquiring the runtime lock to report startup readiness. Only then does Coddy discard the backup. On startup error or timeout, Coddy restores the executable and restarts the previous version once shutdown completes. The guard cannot recover from a forced kill, a failure before acquiring the lock or a later outage of an external service. Use the package manager to roll back a system package.
+
+On Windows, exit Coddy and let the helper finish replacing the file before starting Coddy manually. Registered services follow the rules above.
+
+The update actions have the same rights as the web UI itself. On a server without a password, anyone who can open the web UI can update and restart it; on a server with a password, the signed-in user can. There is no separate administrator role for updates.
+
+The built-in `http_request` tool can read update status but refuses a `POST` to `/coddy/update` or `/coddy/update/restart`, including relay mounts and redirects that preserve the method. This restriction does not cover shell commands or other HTTP clients.
+
+Telegram has its own administrator-only `/update` flow, described with the [Telegram gateway](../surfaces/gateway.md).
+
 ## What gets installed
 
 CI publishes one archive per platform on each SemVer tag **`X.Y.Z`**, plus Linux distribution packages:

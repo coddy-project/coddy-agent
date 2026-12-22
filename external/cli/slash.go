@@ -49,6 +49,9 @@ func (a *App) dispatchSlash(text string) bool {
 	case "usage":
 		a.showUsage()
 		return true
+	case "update":
+		a.dispatchUpdate(fields[1:])
+		return true
 	case "tasks":
 		a.openTasksOverlay()
 		return true

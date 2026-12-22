@@ -30,6 +30,7 @@ import {
   subscribeShellStack,
 } from "../shellBreakpoint";
 import { splitNavItems, type NavItemId } from "./navOverflow";
+import { useUpdateControls } from "../update/UpdateProvider";
 import { EnvironmentSwitcher } from "./EnvironmentSwitcher";
 import { ExtensionMenu } from "../extensions/ExtensionMenu";
 import { ExtensionAnchor } from "../extensions/ExtensionAnchor";
@@ -288,6 +289,25 @@ function IconMore(props: { className?: string }) {
   );
 }
 
+function IconUpdate(props: { className?: string }) {
+  return (
+    <svg
+      className={props.className}
+      width="18"
+      height="18"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.7"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M12 16V4m-5 5 5-5 5 5M5 15v4a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-4" />
+    </svg>
+  );
+}
+
 export function NavRail(props: {
   product?: import("../product").Product | undefined;
   /** The host name of the page's own server, for the environment item. */
@@ -311,6 +331,8 @@ export function NavRail(props: {
   schedulerOpen: boolean;
   /** Currently active scheduler runs from the scheduler jobs aggregate. */
   schedulerActiveCount?: number;
+  /** A relay has no System tab from which to open a manual update check. */
+  showUpdateFallback?: boolean;
   /** When false, hide Swarm (the environment is not a relay). */
   showSwarm?: boolean;
   onOpenSwarm?: () => void;
@@ -326,6 +348,10 @@ export function NavRail(props: {
 }) {
   const { t, tp } = useT();
   const extensions = useExtensions();
+  const update = useUpdateControls();
+  const updateLabel =
+    update?.label ||
+    (props.showUpdateFallback && update?.supported ? t("update.title") : "");
   const brand = props.product;
   const brandMark = brand?.branding.logo ? (
     <img
@@ -403,6 +429,7 @@ export function NavRail(props: {
   if (props.onOpenDashboard) present.push("dashboard");
   present.push("settings");
   present.push("environment");
+  if (updateLabel) present.push("update");
   if (signedIn) present.push("signOut");
   // The desktop rail never folds: it is a column with room for every item.
   const { bar, menu } = stacked
@@ -795,6 +822,28 @@ export function NavRail(props: {
             </div>
           ) : null}
 
+          {inBar("update") && update && updateLabel ? (
+            <div className="rail-tip-host">
+              <button
+                type="button"
+                className={`${navBtnCls} rail-update`}
+                aria-label={updateLabel}
+                data-testid="nav-update"
+                onClick={update.open}
+              >
+                <IconUpdate className="rail-svg rail-nav-hit-svg" />
+                {pillWide ? (
+                  <span className="rail-nav-label">{updateLabel}</span>
+                ) : null}
+              </button>
+              {!pillWide ? (
+                <span role="tooltip" className="rail-tip">
+                  {updateLabel}
+                </span>
+              ) : null}
+            </div>
+          ) : null}
+
           {/* The environment the page drives, at the foot of the rail and
               above the way out: never folded behind More. */}
           {inBar("environment") ? (
@@ -970,6 +1019,23 @@ export function NavRail(props: {
                           <IconSettings className="rail-svg" />
                           <span>{t("nav.settings")}</span>
                         </a>
+                      );
+                    }
+                    if (id === "update" && update && updateLabel) {
+                      return (
+                        <button
+                          key={id}
+                          type="button"
+                          role="menuitem"
+                          className="rail-more-item rail-update"
+                          onClick={() => {
+                            setMoreOpen(false);
+                            update.open();
+                          }}
+                        >
+                          <IconUpdate className="rail-svg rail-nav-hit-svg" />
+                          {updateLabel}
+                        </button>
                       );
                     }
                     if (id === "signOut") {

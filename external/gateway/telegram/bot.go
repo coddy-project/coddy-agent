@@ -52,12 +52,15 @@ type workerJob struct {
 
 // Bot is the Telegram gateway adapter.
 type Bot struct {
-	cfg     *config.TelegramGatewayConfig
-	runner  SessionRunner
-	cwd     string
-	log     *slog.Logger
-	store   *sessionstore.Store
-	botName string // @username of the bot (set after connect)
+	updates       UpdateService
+	restartUpdate func() error
+	updateMarker  string
+	cfg           *config.TelegramGatewayConfig
+	runner        SessionRunner
+	cwd           string
+	log           *slog.Logger
+	store         *sessionstore.Store
+	botName       string // @username of the bot (set after connect)
 
 	// apiBase is the Bot API origin Start connects to; empty means the
 	// CODDY_TELEGRAM_API_BASE environment variable, and failing that
@@ -168,6 +171,7 @@ func (b *Bot) Start(ctx context.Context) error {
 		b.log.Warn("telegram: set commands", "err", err)
 	}
 	b.syncMenuButton(bot)
+	b.reportUpdateRestart(bot)
 
 	u := tgbotapi.NewUpdate(0)
 	u.Timeout = 30
@@ -219,6 +223,7 @@ func botCommands(cfg *config.TelegramGatewayConfig) []tgbotapi.BotCommand {
 		{Command: "context", Description: "Show context window usage"},
 		{Command: "goal", Description: "Work on a goal until it is checked done"},
 		{Command: "resume", Description: "Continue another session (pick from the list or name it)"},
+		{Command: "update", Description: "Update Coddy (admins only)"},
 	}
 	if cfg.MiniApp.URL != "" {
 		cmds = append(cmds, tgbotapi.BotCommand{Command: "app", Description: "Open this conversation in the web UI"})
@@ -243,6 +248,7 @@ func helpText(cfg *config.TelegramGatewayConfig, botName string) string {
 		"/context — show context window usage\n" +
 		"/goal <objective> — work on a goal until a second model confirms it; /goal shows it, /goal pause, /goal resume, /goal clear\n" +
 		"/resume [id or title] — continue another session\n" +
+		"/update — update Coddy (admins only)\n" +
 		app +
 		"/clear — start a new session (forgets previous context)\n" +
 		"/help — show this message\n\n" +
@@ -461,7 +467,7 @@ func (b *Bot) processTurn(ctx context.Context, bot *tgbotapi.BotAPI, msg *tgbota
 	// does not mark as a command: the words after the mention count too.
 	leading := leadingCommand(stripMention(text, b.botName), b.botName)
 	textChangesSettings := changesSettings(msg) || commandChangesSettings(leading)
-	if ((isGroupChat(msg.Chat) && textChangesSettings) || isCommand(msg, "resume") || leading == "resume") && !b.cfg.IsAdmin(userID) {
+	if ((isGroupChat(msg.Chat) && textChangesSettings) || isCommand(msg, "resume") || leading == "resume" || isCommand(msg, "update") || leading == "update") && !b.cfg.IsAdmin(userID) {
 		b.log.Debug("telegram: update refused", "reason", "admin-only command", "user", userID, "chat", chatID)
 		b.reply(bot, chatID, msg.MessageID, adminOnlyNote)
 		return
@@ -497,6 +503,10 @@ func (b *Bot) processTurn(ctx context.Context, bot *tgbotapi.BotAPI, msg *tgbota
 	}
 	if isCommand(msg, "resume") {
 		b.handleResumeCommand(ctx, bot, msg, key)
+		return
+	}
+	if isCommand(msg, "update") {
+		b.handleUpdateCommand(ctx, bot, msg)
 		return
 	}
 	if isCommand(msg, "app") {

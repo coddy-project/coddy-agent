@@ -18,6 +18,7 @@ export type NavItemId =
   | "settings"
   | "extensions"
   | "environment"
+  | "update"
   | "signOut";
 
 export const NAV_BAR: readonly NavItemId[] = [
@@ -33,6 +34,7 @@ export const NAV_MENU_ORDER: readonly NavItemId[] = [
   "statistics",
   "extensions",
   "settings",
+  "update",
   "signOut",
 ];
 

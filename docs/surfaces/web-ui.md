@@ -859,9 +859,27 @@ Click a card to open the chat or right-click for actions. Hold Ctrl (Cmd on a Ma
 - The list **re-reads after every delete**; nothing is reloaded. If the conversation on screen behind the panel was one of the deleted ones, the chat resets to a new one and Settings stays open on this tab.
 - The table is the one horizontally scrollable element of the tab, so a narrow shell scrolls the columns instead of the page.
 
+## Updating Coddy
+
+In the web UI or desktop app, open **Update available** from the navigation rail. On a phone it is under **More**. On a server with a **System** tab, **Settings → System** also puts the update control next to the version. Open **Coddy updates** there to use **Check for updates** when automatic checks are off.
+
+![Update available in the navigation rail](../assets/web-ui/update-rail-dark-1280.png)
+
+*The arrow in the navigation rail opens the update dialog.*
+
+The dialog shows the running version, the new release, its notes and the installation method. If Coddy cannot install the release in place, the dialog explains why and shows a command when one is available. The command is for you to run on the server. On a server without a password, anyone who can open the web UI can update it. When sign-in is configured, you must sign in first.
+
+![The Coddy update dialog showing the versions, installation method and release notes](../assets/web-ui/update-dialog-dark-1280.png)
+
+*Check the release notes and installation method before installing.*
+
+Choose **Update** to start installation. If the server can restart from the web UI, review the counts of running sessions and background tasks before choosing **Restart now**. The restart pauses running sessions and keeps their partial answers. Continue them by hand once the server is back. Background tasks and preview servers stop. The page reconnects and reads the running version before it reports success.
+
+On Windows or when the server requires a manual restart, the dialog reports that the update is staged. Exit Coddy and start it again manually. The dialog offers neither **Restart now** nor **Check for updates** while the update is staged.
+
 ## System (Settings tab)
 
-**Settings → System** (**`#/settings/status`**, **`SystemSection.tsx`**) is a read-only page about the installation the web UI is talking to: what it is, how it was started, what runs, how much room the sessions disk has and what needs attention. It is a client-side tab in the head group, after **Sessions**, drawn before the schema loads and present in every `http ui` build; a relay's own home has none. It reads **`GET /coddy/status`** ([HTTP API](../reference/http-api.md#system-status)), so a node reached through a relay and a remote environment show that server, not the one that served the page. Nothing on it edits a setting or marks Settings unsaved. It loads as a chunk of its own when the tab first opens.
+**Settings → System** (**`#/settings/status`**, **`SystemSection.tsx`**) shows the state of the installation the web UI is talking to: what it is, how it was started, what runs, how much room the sessions disk has and what needs attention. It is a client-side tab in the head group, after **Sessions**, drawn before the schema loads and present in every `http ui` build; a relay's own home has none. It reads **`GET /coddy/status`** ([HTTP API](../reference/http-api.md#system-status)), so a node reached through a relay and a remote environment show that server, not the one that served the page. The version row opens the [update dialog](#updating-coddy). Update actions do not edit the configuration or mark Settings unsaved. It loads as a chunk of its own when the tab first opens.
 
 ![Settings → System at 1280 px: a band saying 3 need attention, Restart pending, Metrics exporter stopped and Relay unreachable, the note that the saved address applies after Coddy restarts, four charts of the last hour, then the installation, subsystems with a line about the relay, disk, activity and model providers](../assets/web-ui/system-attention-dark-1280.png)
 

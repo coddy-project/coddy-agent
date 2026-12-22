@@ -38,6 +38,7 @@ type swarmStatisticsNode struct {
 	name    string
 	mgr     *session.Manager
 	server  *httptest.Server
+	http    *Server
 	token   string
 	mu      sync.Mutex
 	asked   []string
@@ -97,6 +98,7 @@ func (s *swarmStatisticsState) newNode(name string) (*swarmStatisticsNode, error
 	}, log, workspace, store)
 	node := &swarmStatisticsNode{name: name, mgr: mgr, token: cfg.HTTPServer.AuthToken}
 	inner := New(cfg, mgr, log, workspace)
+	node.http = inner
 	node.server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(r.URL.Path, "/coddy/statistics") {
 			node.mu.Lock()

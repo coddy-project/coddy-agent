@@ -2619,6 +2619,23 @@
       },
       "title": "Toolsets",
       "type": "array"
+    },
+    "update": {
+      "additionalProperties": false,
+      "description": "Self-update of the Coddy binary.",
+      "properties": {
+        "check": {
+          "default": true,
+          "description": "Ask GitHub Releases for a newer version at start and then periodically. Off makes no automatic release requests, which an air-gapped host needs; coddy update keeps working by hand. Defaults to true.",
+          "title": "Check for new releases",
+          "type": "boolean"
+        }
+      },
+      "title": "Update",
+      "type": "object",
+      "x-coddy-property-order": [
+        "check"
+      ]
     }
   },
   "title": "Coddy config",
@@ -2641,6 +2658,7 @@
     "gateways",
     "logger",
     "metrics",
+    "update",
     "browser",
     "computer_use",
     "httpserver",

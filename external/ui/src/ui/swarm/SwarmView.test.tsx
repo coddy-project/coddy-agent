@@ -11,6 +11,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { SwarmView } from "./SwarmView";
+import { NODE_METRICS } from "./layout";
 import { stylesPartial, stylesSource } from "../../stylesSource";
 
 const info = {
@@ -248,6 +249,43 @@ afterEach(() => {
 });
 
 describe("SwarmView", () => {
+  it("shows node versions and opens updates through a nested mount without switching environments", async () => {
+    const onOpenNode = vi.fn();
+    const fallback = stubFetch({
+      topology: () => ({
+        ...topology,
+        nodes: topology.nodes.map((n) =>
+          n.name === "hidden" ? { ...n, version: "1.1.0" } : n,
+        ),
+      }),
+    });
+    const mount = "/swarm/nodes/middle/swarm/nodes/hidden/coddy/update";
+    const request = vi.fn(async (path: RequestInfo | URL) =>
+      String(path) === mount
+        ? Response.json({
+            current: "1.1.0",
+            latest: "1.2.0",
+            available: true,
+            phase: "idle",
+            install: { route: "archive", can_install: true },
+          })
+        : fallback(path),
+    );
+    vi.stubGlobal("fetch", request);
+    render(<SwarmView onOpenNode={onOpenNode} />);
+    await drawn();
+    expect(drawnWords(mapNode("hidden"))).toContain("1.1.0");
+    fireEvent.click(
+      await screen.findByRole("button", { name: /hidden.*1.2.0/ }),
+    );
+    const dialog = await screen.findByRole("dialog", {
+      name: "Coddy updates on hidden",
+    });
+    await waitFor(() => expect(dialog).toHaveTextContent("1.1.0 → 1.2.0"));
+    expect(request).toHaveBeenCalledWith(mount, expect.any(Object));
+    expect(onOpenNode).not.toHaveBeenCalled();
+  });
+
   it("puts the Swarm help link next to its title", async () => {
     render(<SwarmView />);
     await drawn();
@@ -897,7 +935,7 @@ describe("SwarmView", () => {
     expect(nas.querySelector("title")?.textContent).toContain("dials out");
     const work = nas.querySelector(".swarm-node-work text");
     expect(work?.textContent).toContain("running");
-    expect(work?.getAttribute("y")).toBe("62");
+    expect(work?.getAttribute("y")).toBe(String(NODE_METRICS.agentMetaDrop));
     // A plain agent says nothing about being one either.
     expect(meta(mapNode("hidden"))).toBe("");
   });

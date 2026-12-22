@@ -40,6 +40,37 @@ const chain: SwarmTopology = {
   warnings: [],
 };
 
+describe("node label spacing", () => {
+  it("keeps version and activity lines clear of the chip, canvas and next tier", () => {
+    const layout = layoutTopology(chain, { client: { name: "Local" } });
+    const lines = [
+      {
+        chip: NODE_METRICS.chipDrop,
+        meta: NODE_METRICS.agentMetaDrop,
+        activity: NODE_METRICS.agentActivityDrop,
+      },
+      {
+        chip: NODE_METRICS.relayChipDrop,
+        meta: NODE_METRICS.relayMetaDrop,
+        activity: NODE_METRICS.relayActivityDrop,
+      },
+    ];
+    for (const { chip, meta, activity } of lines) {
+      const chipBottom = chip + NODE_METRICS.chipHeight / 2;
+      // A 10px version glyph rises about 8px above its SVG baseline.
+      expect(meta - chipBottom).toBe(14);
+      expect(activity - meta).toBe(14);
+      // Allow 3px for descenders below the activity baseline.
+      expect(layout.height - placed(layout, "agent7").y).toBeGreaterThanOrEqual(
+        activity + 3,
+      );
+      expect(
+        layout.tiers[1]!.y - layout.tiers[0]!.y - NODE_METRICS.relayRadius,
+      ).toBeGreaterThanOrEqual(activity + 3 + 10);
+    }
+  });
+});
+
 describe("layoutTopology", () => {
   it("puts the relay at the top and each hop a tier lower", () => {
     const layout = layoutTopology(chain);
