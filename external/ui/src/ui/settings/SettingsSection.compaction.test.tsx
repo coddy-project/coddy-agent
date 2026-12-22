@@ -38,9 +38,11 @@ test("compaction shows the runtime defaults for omitted settings", () => {
   const { auto, eviction } = renderCompaction({ result_eviction: {} });
   expect(auto.getByRole("switch").getAttribute("aria-checked")).toBe("true");
   expect(auto.getByRole<HTMLInputElement>("spinbutton").value).toBe("95");
-  expect(eviction.getByRole("switch").getAttribute("aria-checked")).toBe(
-    "true",
-  );
+  expect(
+    eviction
+      .getByRole("switch", { name: "Enabled" })
+      .getAttribute("aria-checked"),
+  ).toBe("true");
   for (const [name, value] of Object.entries({
     "Keep recent results": "2",
     "Min result bytes": "2000",
@@ -60,13 +62,24 @@ test("compaction respects explicit false and zero settings", () => {
   });
   expect(auto.getByRole("switch").getAttribute("aria-checked")).toBe("false");
   expect(auto.getByRole<HTMLInputElement>("spinbutton").value).toBe("80");
-  expect(eviction.getByRole("switch").getAttribute("aria-checked")).toBe(
-    "false",
-  );
+  expect(
+    eviction
+      .getByRole("switch", { name: "Enabled" })
+      .getAttribute("aria-checked"),
+  ).toBe("false");
   expect(
     eviction.getByRole<HTMLInputElement>("spinbutton", { name: "Start at (%)" })
       .value,
   ).toBe("0");
+});
+
+test("command output preview is off by default", () => {
+  const { eviction } = renderCompaction({ result_eviction: {} });
+  expect(
+    eviction
+      .getByRole("switch", { name: "Preview command output" })
+      .getAttribute("aria-checked"),
+  ).toBe("false");
 });
 
 function Harness() {

@@ -186,10 +186,15 @@ so eviction cannot push it below the threshold.
 
 A built-in filesystem change can make affected `read` and `grep` results stale even below
 the threshold, provided both the result and the change have recorded paths. Listings still
-use the ordinary resolved context window. Eligible text-only `run_command` results use the
-same threshold and a separate window protecting the two newest eligible steps. Coddy
-evicts them only when `keep_result` is offered in the request being built; it restores
-and pins a result by reference without rerunning the command. If the
+use the ordinary resolved context window. With `result_eviction.enable` and the opt-in
+`command_preview` enabled, Coddy previews new text-only `run_command` results when the
+request offers `keep_result`. The original output must be at least 8192 bytes and exceed
+`min_result_bytes`. Results with appended hook feedback stay whole. The first request
+and every replay show up to 1024 bytes from each end at UTF-8 boundaries and an opaque
+identifier. Age, `start_percent` and later settings changes do not alter this choice. A direct `keep_result` call
+with only `command_id` returns the retained original as a new tool result without rerunning
+the command or rewriting the preview. The reference lasts in the session until compaction
+removes the original; bytes already truncated cannot be recovered. If the
 provider refuses a request as too large, Coddy bypasses the threshold for the rest of the
 turn (**`Agent.evictionForced`**). The summary row from a fold inside a turn
 (**`compact_in_turn.go`**) starts with that turn's prompt.

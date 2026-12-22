@@ -43,6 +43,23 @@ test("image generation settings are localized in both languages", () => {
   }
 });
 
+test.each([
+  ["en", "Preview command output"],
+  ["ru", "Сокращать вывод команд"],
+] as const)(
+  "command output preview has a localized label and hint in %s",
+  (locale, label) => {
+    setLocale(locale);
+    const path = "result_eviction.command_preview";
+    expect(
+      schemaFieldLabel("compaction", path, "fallback", "command_preview"),
+    ).toBe(label);
+    expect(schemaFieldDesc("compaction", path, "fallback")).not.toBe(
+      "fallback",
+    );
+  },
+);
+
 test("schemaFieldLabel resolves nested paths like output_limits.read", () => {
   setLocale("ru");
   expect(

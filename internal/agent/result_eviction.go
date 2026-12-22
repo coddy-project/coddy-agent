@@ -2,7 +2,7 @@ package agent
 
 // Context overflow protection: prune superseded tool results from the LLM
 // projection. This is a projection over the message slice sent to the model -
-// the persisted session transcript is never rewritten. Three families go through
+// the persisted session transcript is never rewritten. Two families go through
 // it:
 //
 //   - read pages and grep results survive only while they are "fresh" (inside the
@@ -14,8 +14,7 @@ package agent
 //     assistant message that issued a batch of calls with every result of that
 //     batch, so a fan-out of ten parallel calls is one step - and, for glob and
 //     print_tree, until a write lands under the folder they listed. They have no
-//     pins;
-//   - large command outputs can be restored by reference, never by rerunning.
+//     pins.
 //
 // Everything else collapses to a short placeholder that keeps the
 // tool_call/tool_result pairing valid for the provider: role, tool call id and
@@ -28,6 +27,7 @@ import (
 	"regexp"
 	"runtime"
 	"slices"
+	"sort"
 	"strings"
 
 	"github.com/EvilFreelancer/coddy-agent/internal/llm"
@@ -47,11 +47,6 @@ var listingTools = map[string]bool{"glob": true, "print_tree": true, "websearch"
 // result keep all of those results intact. Counting steps rather than results
 // keeps one fan-out of parallel calls from filling the window by itself.
 const listingKeepRecentSteps = 3
-
-const (
-	commandMinBytes  = 8 << 10
-	commandKeepSteps = 2
-)
 
 // resultEvictionBatch is how many results leave the working window at once.
 // Collapsing one result per step rewrites the replayed history at every step,
@@ -86,7 +81,6 @@ type resultEvictionOptions struct {
 	// recorded paths for both the observation and the write. It does not
 	// change the separate listing policy.
 	StaleReadGrepOnly bool
-	commandRecovery   bool
 	deferFirstBatch   bool
 	counts            *evictionCounts
 }
@@ -114,6 +108,7 @@ func (a *Agent) prunedForLLM(msgs []llm.Message) []llm.Message {
 }
 
 func (a *Agent) projectToolResults(msgs []llm.Message, diag *evictionProjection, replay *session.TurnSend) []llm.Message {
+	msgs = projectCommandPreviews(msgs)
 	opt := a.evictionOptions()
 	if !opt.Enabled {
 		if diag != nil {
@@ -137,10 +132,6 @@ func (a *Agent) projectToolResults(msgs []llm.Message, diag *evictionProjection,
 	}
 	if !a.listingEvictionGate(msgs, listing) {
 		opt.ListingTools = nil
-	} else if replay != nil {
-		opt.commandRecovery = offersTool(replay.Tools, "keep_result")
-	} else if t := a.evictionTransport; t != nil {
-		opt.commandRecovery = t.commandRecovery
 	}
 	return pruneToolResults(msgs, opt)
 }
@@ -320,37 +311,7 @@ type evWrite struct {
 // path group tolerates Windows drive letters ("C:\x:12:content").
 var grepLineRe = regexp.MustCompile(`(?m)^(.+?):(\d+):`)
 
-// pinCommandResult only records a pin for an active, previously produced row.
-// A pin never fetches a transcript by ID, reads a file or executes a command.
-func (a *Agent) pinCommandResult(id string) error {
-	if id == "" {
-		return fmt.Errorf("keep_result: missing command_id")
-	}
-	msgs := a.state.GetMessages()
-	_, tail := session.LLMWindow(msgs)
-	// A previous pin can itself survive the fold that removed its target.
-	// Only accept a result paired with an earlier run_command call.
-	pending := make(map[string]bool)
-	for i := tail; i < len(msgs); i++ {
-		m := &msgs[i]
-		if m.Role == llm.RoleAssistant {
-			for _, tc := range m.ToolCalls {
-				pending[tc.ID] = tc.Name == "run_command"
-			}
-		}
-		if m.Role != llm.RoleTool {
-			continue
-		}
-		if pending[m.ToolCallID] && m.CommandResultID == id && len(m.Content) >= commandMinBytes && len(m.ImageParts) == 0 {
-			a.callCommandPin = id
-			return nil
-		}
-		delete(pending, m.ToolCallID)
-	}
-	return fmt.Errorf("keep_result: unknown or expired command_id in this session")
-}
-
-// pruneToolResults returns history with superseded tool results
+// pruneToolResults returns history with superseded read, grep and listing results
 // collapsed to placeholders. It never mutates the input slice (copy-on-write) and
 // returns it unchanged when eviction is disabled or nothing qualifies.
 func pruneToolResults(history []llm.Message, opt resultEvictionOptions) []llm.Message {
@@ -361,9 +322,6 @@ func pruneToolResults(history []llm.Message, opt resultEvictionOptions) []llm.Me
 	var reads []evReadResult
 	var greps []evGrepResult
 	var listings []evListing
-	type commandResult struct{ msgIdx, step int }
-	var commands []commandResult
-	commandPins := make(map[string]int)
 	var readPins []evReadPin
 	var grepPins []evGrepPin
 	var writes []evWrite
@@ -404,11 +362,6 @@ func pruneToolResults(history []llm.Message, opt resultEvictionOptions) []llm.Me
 				}
 			}
 		}
-		if opt.commandRecovery && call.Name == "keep_result" && m.CommandResultID != "" {
-			// Only a successful tool result carries the validated pin. A refused
-			// call or a hook replacement is not evidence that the tool ran.
-			commandPins[m.CommandResultID] = pending.step
-		}
 		// Skip tiny results: not worth a placeholder, and they do not consume the
 		// working-window budget. A picture a read showed counts with its bytes:
 		// its text is one line, and the picture is what fills the context.
@@ -416,10 +369,6 @@ func pruneToolResults(history []llm.Message, opt resultEvictionOptions) []llm.Me
 			continue
 		}
 		switch call.Name {
-		case "run_command":
-			if opt.commandRecovery && m.CommandResultID != "" && len(m.Content) >= commandMinBytes && len(m.ImageParts) == 0 {
-				commands = append(commands, commandResult{msgIdx: i, step: pending.step})
-			}
 		case "read":
 			r := parseReadResult(i, call.InputJSON, opt.CWD)
 			r.observedPaths = m.FileObservationPaths
@@ -434,7 +383,7 @@ func pruneToolResults(history []llm.Message, opt resultEvictionOptions) []llm.Me
 		}
 	}
 
-	if len(reads) == 0 && len(greps) == 0 && len(listings) == 0 && len(commands) == 0 {
+	if len(reads) == 0 && len(greps) == 0 && len(listings) == 0 {
 		return history
 	}
 
@@ -450,7 +399,7 @@ func pruneToolResults(history []llm.Message, opt resultEvictionOptions) []llm.Me
 		}
 		windowIdx = recentCandidateWindow(reads, greps, keep, opt.Batch)
 	}
-	listingStart := resultStepStart(listings, func(l evListing) int { return l.step }, opt.KeepRecentSteps, opt.Batch)
+	stepWindow := listingStepWindow(listings, max(opt.KeepRecentSteps, 1), opt.Batch)
 
 	out := history
 	cloned := false
@@ -508,18 +457,10 @@ func pruneToolResults(history []llm.Message, opt resultEvictionOptions) []llm.Me
 			evict(l.msgIdx, listingStalePlaceholder(l, w, opt.CWD), listingStale)
 			continue
 		}
-		if l.step >= listingStart {
+		if _, ok := stepWindow[l.step]; ok {
 			continue
 		}
 		evict(l.msgIdx, listingEvictedPlaceholder(l, opt.CWD), listingAge)
-	}
-	commandStart := resultStepStart(commands, func(c commandResult) int { return c.step }, commandKeepSteps, opt.Batch)
-	for _, c := range commands {
-		m := &history[c.msgIdx]
-		if c.step >= commandStart || commandPins[m.CommandResultID] > c.msgIdx {
-			continue
-		}
-		evict(c.msgIdx, fmt.Sprintf(`[evicted: run_command (%d bytes); restore without rerunning: keep_result {"command_id":%q}]`, len(m.Content), m.CommandResultID), commandAge)
 	}
 
 	return out
@@ -655,19 +596,32 @@ func countLines(s string) int {
 	return strings.Count(s, "\n") + 1
 }
 
-// resultStepStart is the first protected assistant step. Parallel calls take
-// one place, regardless of result order. Never collapse the latest step.
-func resultStepStart[T any](results []T, step func(T) int, keep, batch int) int {
-	if len(results) <= max(keep, 1) {
-		return 0
+// listingStepWindow returns the steps whose listings stay intact: the last
+// keepSteps distinct steps that hold a listing candidate. A step is the
+// assistant message that issued the call, so a batch of parallel calls takes one
+// place however many results it brings.
+func listingStepWindow(listings []evListing, keepSteps, batch int) map[int]struct{} {
+	window := make(map[int]struct{})
+	if keepSteps <= 0 || len(listings) == 0 {
+		return window
 	}
-	steps := make([]int, len(results))
-	for i, r := range results {
-		steps[i] = step(r)
+	seen := make(map[int]struct{}, len(listings))
+	steps := make([]int, 0, len(listings))
+	for _, l := range listings {
+		if _, ok := seen[l.step]; ok {
+			continue
+		}
+		seen[l.step] = struct{}{}
+		steps = append(steps, l.step)
 	}
-	slices.Sort(steps)
-	steps = slices.Compact(steps)
-	return steps[evictionWindowStart(len(steps), max(keep, 1), batch)]
+	sort.Ints(steps)
+	// Steps leave the window in batches for the same reason results do
+	// (evictionWindowStart): a step whose listings collapse rewrites the history
+	// from there on, and a fan-out of listings is the step that costs most.
+	for _, step := range steps[evictionWindowStart(len(steps), keepSteps, batch):] {
+		window[step] = struct{}{}
+	}
+	return window
 }
 
 // grepOutputPaths extracts the absolute file paths appearing as the path:line:

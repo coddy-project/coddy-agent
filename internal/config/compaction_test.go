@@ -146,6 +146,46 @@ func TestResultEvictionDefaults(t *testing.T) {
 	}
 }
 
+func TestCommandPreviewConfiguration(t *testing.T) {
+	for name, root := range describedSchemas(t) {
+		t.Run(name, func(t *testing.T) {
+			field := descendant(t, root, "compaction", "result_eviction", "command_preview")
+			if field["default"] != false {
+				t.Errorf("default = %v, want false", field["default"])
+			}
+		})
+	}
+	for _, value := range []string{"true", "false"} {
+		t.Run("yaml_"+value, func(t *testing.T) {
+			cfg, err := parseValidateYAMLBytes("compaction:\n  result_eviction:\n    command_preview: "+value+"\n", Paths{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw, err := json.Marshal(ConfigToJSONDTO(cfg))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Contains(raw, []byte(`"command_preview":`+value)) {
+				t.Errorf("settings JSON does not retain command_preview=%s", value)
+			}
+			var dto ConfigJSON
+			if err := json.Unmarshal(raw, &dto); err != nil {
+				t.Fatal(err)
+			}
+			if got := JSONDTOToConfig(&dto, Paths{}).Compaction.ResultEviction.CommandPreview; got != (value == "true") {
+				t.Errorf("settings round trip command_preview = %v, want %s", got, value)
+			}
+		})
+	}
+	cfg, err := parseValidateYAMLBytes("", Paths{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Compaction.ResultEviction.CommandPreview {
+		t.Error("command_preview must default to false")
+	}
+}
+
 func TestResultEvictionExplicitValues(t *testing.T) {
 	off := false
 	zero := 0

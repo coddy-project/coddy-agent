@@ -141,7 +141,7 @@ type Agent struct {
 	callData             json.RawMessage
 	callMutationPaths    []string
 	callObservationPaths []string
-	callCommandPin       string
+	callHasHookText      bool
 	// evictionTransport is the accepted transport of the live turn.
 	evictionTransport *llmTransport
 	// offer is what the tools of the request being worked on were offered
@@ -1252,7 +1252,7 @@ func (a *Agent) runReActLoop(
 			}
 			return estimate.EstimatedTokens()
 		}
-		transport.commandRecovery = offersTool(toolDefs, "keep_result")
+		transport.commandRecovery = a.cfg.Compaction.ResultEviction.CommandPreview && offersTool(toolDefs, "keep_result")
 		prepareEstimate()
 		rebuildAfterFold := func() int {
 			clear(canonicalUsage)
@@ -2934,7 +2934,7 @@ func (a *Agent) executeToolCall(ctx context.Context, tc llm.ToolCall, env *tools
 	a.callImages = nil
 	a.callMutationPaths = nil
 	a.callObservationPaths = nil
-	a.callCommandPin = ""
+	a.callHasHookText = false
 	a.callDisplay = nil
 	a.callData = nil
 	defer func() {
@@ -3273,14 +3273,17 @@ func (a *Agent) executeToolCall(ctx context.Context, tc llm.ToolCall, env *tools
 			}
 			defer func() { env.RecordFileObservation = previous }()
 		}
+		var restored string
 		if tc.Name == "keep_result" {
-			// Command recovery is evidence of the session's own transcript.
-			// Neither an eval script nor an extension may use its delegated
-			// execution to mark that evidence.
+			// Delegated calls must not retrieve output from the host session.
 			if stack, _ := ctx.Value(extensionToolCallStackKey{}).([]string); len(stack) == 0 {
-				previous := env.PinCommandResult
-				env.PinCommandResult = a.pinCommandResult
-				defer func() { env.PinCommandResult = previous }()
+				previous := env.RestoreCommandResult
+				env.RestoreCommandResult = func(id string) error {
+					var err error
+					restored, err = a.commandResult(id)
+					return err
+				}
+				defer func() { env.RestoreCommandResult = previous }()
 			}
 		}
 		if tc.Name == tools.ToolRunEvals {
@@ -3291,6 +3294,11 @@ func (a *Agent) executeToolCall(ctx context.Context, tc llm.ToolCall, env *tools
 			}
 		}
 		result, execErr = a.registry.Execute(ctx, tc.Name, tc.InputJSON, env)
+		if execErr == nil && restored != "" {
+			// The original run_command limits already applied. Do not truncate
+			// the retained output again with the generic keep_result limit.
+			result = restored
+		}
 		answered()
 		if tc.Name == "question" {
 			a.publishExtensionEvent("question.answered", map[string]any{"session_id": sessionID, "call_id": tc.ID, "answered": execErr == nil})
@@ -3433,7 +3441,9 @@ func (a *Agent) completeToolCall(ctx context.Context, sessionDir, sessionID stri
 	// PostToolUse (or PostToolUseFailure) feedback and the PreToolUse
 	// context travel with the result, so the model reads them next to the
 	// output they refer to.
-	if feedback := a.runPostToolUseHooks(ctx, tc, result, execErr, ranFor, mode); feedback != "" {
+	feedback := a.runPostToolUseHooks(ctx, tc, result, execErr, ranFor, mode)
+	a.callHasHookText = feedback != "" || len(hookRes.context) > 0
+	if feedback != "" {
 		if execErr != nil {
 			execErr = fmt.Errorf("%w\n\n%s", execErr, feedback)
 		} else {
@@ -4078,7 +4088,7 @@ type llmTransport struct {
 	fallbackInputs map[string]llm.ProviderInput
 	// Only the accepted, explicitly configured model can establish a budget.
 	evictionWindow int
-	// commandRecovery says the request's real tool offer includes keep_result.
+	// commandRecovery enables previews when the request offers keep_result.
 	commandRecovery bool
 }
 

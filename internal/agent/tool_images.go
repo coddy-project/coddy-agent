@@ -1,7 +1,6 @@
 package agent
 
 import (
-	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -185,18 +184,9 @@ func (a *Agent) callResultMessage(tc llm.ToolCall, result string, execErr error,
 	if execErr == nil && len(images) > 0 {
 		msg.ImageParts = images
 	}
-	switch tc.Name {
-	case "run_command":
-		if len(msg.Content) >= commandMinBytes && len(msg.ImageParts) == 0 {
-			// Provider call IDs can repeat, even for identical commands.
-			msg.CommandResultID = rand.Text()
-		}
-	case "keep_result":
-		if execErr == nil {
-			msg.CommandResultID = a.callCommandPin
-		}
+	if tc.Name == "run_command" {
+		a.markCommandPreview(&msg)
 	}
-	a.callCommandPin = ""
 	return msg
 }
 

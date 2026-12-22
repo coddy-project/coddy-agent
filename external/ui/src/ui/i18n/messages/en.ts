@@ -1478,10 +1478,14 @@ export const messagesEn: Record<string, string> = {
     "Optional models[].model for the summarization call; empty uses the session model.",
   "settings.schema.compaction.result_eviction.label": "Tool result eviction",
   "settings.schema.compaction.result_eviction.desc":
-    "Collapse superseded tool results (read pages, grep dumps, and the listings of glob, print_tree, websearch and webfetch) to placeholders when building the LLM request; the persisted transcript is untouched. Read and grep results survive when marked (keep_result / keep:true) or among the most recent, unless a recorded filesystem mutation makes them stale; listings survive within the latest three steps. Eligible text-only run_command results use a separate two-step window when keep_result is offered in the request; keep_result restores and pins them.",
+    "Collapse superseded tool results (read pages, grep dumps, and the listings of glob, print_tree, websearch and webfetch) to placeholders when building the LLM request; the persisted transcript is untouched. Read and grep results survive when marked (keep_result / keep:true) or among the most recent, unless a recorded filesystem mutation makes them stale; listings survive within the latest three steps.",
   "settings.schema.compaction.result_eviction.enable.label": "Enabled",
   "settings.schema.compaction.result_eviction.enable.desc":
     "Master switch for tool result eviction. Defaults to true.",
+  "settings.schema.compaction.result_eviction.command_preview.label":
+    "Preview command output",
+  "settings.schema.compaction.result_eviction.command_preview.desc":
+    "With eviction enabled and keep_result offered to the model, preview new text-only run_command results of at least 8192 bytes and above Min result bytes. From the first send, the model gets up to 1024 bytes from each end at UTF-8 boundaries and a command_id, regardless of context usage or age. keep_result(command_id) returns the retained output as a new result without changing the preview.",
   "settings.schema.compaction.result_eviction.keep_recent.label":
     "Keep recent results",
   "settings.schema.compaction.result_eviction.keep_recent.desc":
@@ -1489,7 +1493,7 @@ export const messagesEn: Record<string, string> = {
   "settings.schema.compaction.result_eviction.min_result_bytes.label":
     "Min result bytes",
   "settings.schema.compaction.result_eviction.min_result_bytes.desc":
-    "Results at or below this size are never evicted (default 2000; 0 removes this size threshold). run_command results must also be at least 8192 bytes.",
+    "Results at or below this size are never evicted (default 2000; 0 removes this size threshold).",
   "settings.schema.compaction.fallback_models.label":
     "Fallback summarizer models",
   "settings.schema.compaction.fallback_models.desc":
@@ -1497,7 +1501,7 @@ export const messagesEn: Record<string, string> = {
   "settings.schema.compaction.result_eviction.start_percent.label":
     "Start at (%)",
   "settings.schema.compaction.result_eviction.start_percent.desc":
-    "Start age-based read and grep eviction at this percent of the sending transport's configured max_context_tokens (default 50; 0 removes the threshold). Age eviction does not wait when that transport has no configured limit or can fall back to another model. Below the threshold, an eligible result collapses after a matching recorded built-in filesystem mutation only when both the observation and the mutation have recorded paths. Listings and eligible commands use the threshold with the ordinary resolved context window.",
+    "Start age-based read and grep eviction at this percent of the sending transport's configured max_context_tokens (default 50; 0 removes the threshold). Age eviction does not wait when that transport has no configured limit or can fall back to another model. Below the threshold, an eligible result collapses after a matching recorded built-in filesystem mutation only when both the observation and the mutation have recorded paths.",
 
   "settings.schema.scheduler.label": "Scheduler",
   "settings.schema.scheduler.enable.label": "Enabled",

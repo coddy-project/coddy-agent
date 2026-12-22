@@ -10,7 +10,7 @@ import (
 )
 
 // KeepResultTool returns the keep_result built-in: a lightweight marker that pins
-// a previous result in the LLM context without repeating the original call.
+// a file result or returns recorded command output without repeating the call.
 func KeepResultTool() *tooling.Tool {
 	return &tooling.Tool{
 		Definition: llm.ToolDefinition{
@@ -20,13 +20,13 @@ func KeepResultTool() *tooling.Tool {
 				"happens; this only pins what you already saw. Pass path (optionally with offset/limit) to pin a " +
 				"read page, or pattern (optionally with path) to pin a grep result. The pin lasts until you write " +
 				"to the file. Alternatively, set keep:true on the original read/grep call. " +
-				"For evicted run_command output, call this tool directly with command_id alone to restore it without executing anything.",
+				"For a run_command preview, call this tool directly with command_id alone to get the retained output as a new result without rerunning the command.",
 			InputSchema: map[string]interface{}{
 				"type": "object",
 				"properties": map[string]interface{}{
 					"command_id": map[string]interface{}{
 						"type":        "string",
-						"description": "Reference from a run_command placeholder in this session. Expires when the result leaves the active context.",
+						"description": "Reference from a run_command preview in this session. Expires when the result leaves the active context.",
 					},
 					"path": map[string]interface{}{
 						"type":        "string",
@@ -68,13 +68,10 @@ func executeKeepResult(_ context.Context, argsJSON string, env *tooling.Env) (st
 		if args.Path != "" || args.Pattern != "" || args.Offset != 0 || args.Limit != 0 {
 			return "", fmt.Errorf("keep_result: use command_id alone")
 		}
-		if env == nil || env.PinCommandResult == nil {
+		if env == nil || env.RestoreCommandResult == nil {
 			return "", fmt.Errorf("keep_result: command recovery unavailable; call keep_result directly in the original session")
 		}
-		if err := env.PinCommandResult(*args.CommandID); err != nil {
-			return "", err
-		}
-		return "Pinned the earlier command output in context without running the command again.", nil
+		return "", env.RestoreCommandResult(*args.CommandID)
 	}
 	path := strings.TrimSpace(args.Path)
 	pattern := strings.TrimSpace(args.Pattern)

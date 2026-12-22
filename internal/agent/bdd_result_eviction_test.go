@@ -573,36 +573,39 @@ func initializeResultEvictionScenario(sc *godog.ScenarioContext) {
 	sc.Step(`^the persisted transcript still contains every listing in full$`, s.transcriptHasEveryListing)
 
 	var executions int
-	sc.Step(`^six large command results in separate steps$`, func() error {
+	var preview string
+	output := "first line\n" + strings.Repeat("some output that the agent might need later\n", 260) + "last line"
+	sc.Step(`^command previews are enabled and a command produces a large result$`, func() error {
+		s.startPercent = 100
+		defaultLimit, commandLimit := 10, 300
+		s.outputLimits = config.ToolOutputLimits{Default: &defaultLimit, RunCommand: &commandLimit}
 		s.buildAgent()
+		s.ag.cfg.Compaction.ResultEviction.CommandPreview = true
 		executions = 0
 		command, _ := s.ag.registry.Get("run_command")
 		command.Execute = func(context.Context, string, *tools.Env) (string, error) {
 			executions++
-			return strings.Repeat(fmt.Sprint(executions), 9000), nil
+			return output, nil
 		}
-		for i := range 6 {
-			tc := llm.ToolCall{ID: fmt.Sprintf("cmd%d", i), Name: "run_command", InputJSON: fmt.Sprintf(`{"command":"echo %d"}`, i)}
-			s.provider.steps = append(s.provider.steps, evStep{calls: []llm.ToolCall{tc}})
-		}
+		s.provider.steps = []evStep{{calls: []llm.ToolCall{{ID: "cmd", Name: "run_command", InputJSON: `{"command":"echo test"}`}}}}
 		return s.run()
 	})
-	sc.Step(`^the model pins the first result using the reference in its placeholder$`, func() error {
-		body := requestToolContent(s.lastRequest(), "cmd0")
-		_, rest, found := strings.Cut(body, `"command_id":"`)
+	sc.Step(`^the model requests the retained output using the first preview$`, func() error {
+		preview = requestToolContent(s.lastRequest(), "cmd")
+		_, rest, found := strings.Cut(preview, `"command_id":"`)
 		ref, _, closed := strings.Cut(rest, `"`)
-		if !found || !closed || ref == "" {
-			return fmt.Errorf("missing command reference in %.120q", body)
+		if !found || !closed || ref == "" || len(preview) >= len(output) || !strings.Contains(preview, "first line") || !strings.Contains(preview, "last line") {
+			return fmt.Errorf("missing first-send preview with head, tail and reference in %.120q", preview)
 		}
-		pin := llm.ToolCall{ID: "pin", Name: "keep_result", InputJSON: fmt.Sprintf(`{"command_id":%q}`, ref)}
-		s.provider.steps = []evStep{{calls: []llm.ToolCall{pin}}}
+		recoverCall := llm.ToolCall{ID: "recover", Name: "keep_result", InputJSON: fmt.Sprintf(`{"command_id":%q}`, ref)}
+		s.provider.steps = []evStep{{calls: []llm.ToolCall{recoverCall}}}
 		s.provider.i = 0
 		return s.run()
 	})
-	sc.Step(`^the next request restores only that result without another execution$`, func() error {
-		if executions != 6 || requestToolContent(s.lastRequest(), "cmd0") != strings.Repeat("1", 9000) ||
-			!evicted(requestToolContent(s.lastRequest(), "cmd1")) || requestToolContent(s.st.GetMessages(), "cmd1") != strings.Repeat("2", 9000) {
-			return fmt.Errorf("wrong command restored or transcript changed (%d executions)", executions)
+	sc.Step(`^keep_result appends the output without changing the preview or rerunning the command$`, func() error {
+		if executions != 1 || requestToolContent(s.lastRequest(), "cmd") != preview ||
+			requestToolContent(s.lastRequest(), "recover") != output || requestToolContent(s.st.GetMessages(), "cmd") != output {
+			return fmt.Errorf("wrong command result or changed preview (%d executions)", executions)
 		}
 		return nil
 	})

@@ -205,8 +205,14 @@
         },
         "result_eviction": {
           "additionalProperties": false,
-          "description": "Collapse superseded tool results (read pages, grep dumps, and the listings of glob, print_tree, websearch and webfetch) to placeholders when building the LLM request; the persisted transcript is untouched. Read and grep results survive when marked (keep_result / keep:true) or among the most recent, unless a recorded filesystem mutation makes them stale; listings survive within the latest three steps. Eligible text-only run_command results use a separate two-step window when keep_result is offered in the request being projected; keep_result restores and pins them.",
+          "description": "Collapse superseded tool results (read pages, grep dumps, and the listings of glob, print_tree, websearch and webfetch) to placeholders when building the LLM request; the persisted transcript is untouched. Read and grep results survive when marked (keep_result / keep:true) or among the most recent, unless a recorded filesystem mutation makes them stale; listings survive within the latest three steps. Optional command previews apply to new results only.",
           "properties": {
+            "command_preview": {
+              "default": false,
+              "description": "Preview new large command output when keep_result is available.",
+              "title": "Preview command output",
+              "type": "boolean"
+            },
             "enable": {
               "default": true,
               "description": "Master switch for tool result eviction. Defaults to true.",
@@ -227,7 +233,7 @@
             },
             "start_percent": {
               "default": 50,
-              "description": "Start age-based read and grep eviction at this percent of the sending transport's configured max_context_tokens (default 50; 0 removes the threshold). Age eviction does not wait when that transport has no configured limit or can fall back to another model. Below the threshold, an eligible result collapses after a matching recorded built-in filesystem mutation only when both the observation and the mutation have recorded paths. Listings and eligible commands use the threshold with the ordinary resolved context window.",
+              "description": "Start age-based read and grep eviction at this percent of the sending transport's configured max_context_tokens (default 50; 0 removes the threshold). Age eviction does not wait when that transport has no configured limit or can fall back to another model. Below the threshold, an eligible result collapses after a matching recorded built-in filesystem mutation only when both the observation and the mutation have recorded paths. Listings use the ordinary resolved context window; command previews do not use this threshold.",
               "title": "Start at (%)",
               "type": "integer"
             }
@@ -236,6 +242,7 @@
           "type": "object",
           "x-coddy-property-order": [
             "enable",
+            "command_preview",
             "keep_recent",
             "min_result_bytes",
             "start_percent"
