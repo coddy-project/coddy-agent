@@ -60,6 +60,23 @@ test.each([
   },
 );
 
+test.each([
+  ["en", "Restore command output during compaction"],
+  ["ru", "Восстанавливать вывод команд при сжатии"],
+] as const)(
+  "command output restoration has a localized label and hint in %s",
+  (locale, label) => {
+    setLocale(locale);
+    const path = "result_eviction.restore_on_compaction";
+    expect(
+      schemaFieldLabel("compaction", path, "fallback", "restore_on_compaction"),
+    ).toBe(label);
+    expect(schemaFieldDesc("compaction", path, "fallback")).not.toBe(
+      "fallback",
+    );
+  },
+);
+
 test("schemaFieldLabel resolves nested paths like output_limits.read", () => {
   setLocale("ru");
   expect(

@@ -274,7 +274,7 @@ func freshRules(delivered map[string]string, cwd, home string, candidates []*rul
 func withToolRules(msgs []llm.Message) []llm.Message {
 	var out []llm.Message
 	for i, m := range msgs {
-		if m.Rules == "" && m.FileMutationPaths == nil && m.FileObservationPaths == nil && m.CommandPreviewID == "" {
+		if m.Rules == "" && m.FileMutationPaths == nil && m.FileObservationPaths == nil && m.CommandPreviewID == "" && m.RestoredCommandID == "" {
 			continue
 		}
 		if out == nil {
@@ -287,6 +287,7 @@ func withToolRules(msgs []llm.Message) []llm.Message {
 		out[i].FileMutationPaths = nil
 		out[i].FileObservationPaths = nil
 		out[i].CommandPreviewID = ""
+		out[i].RestoredCommandID = ""
 	}
 	if out == nil {
 		return msgs

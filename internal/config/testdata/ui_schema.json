@@ -231,6 +231,12 @@
               "title": "Min result bytes",
               "type": "integer"
             },
+            "restore_on_compaction": {
+              "default": false,
+              "description": "Off by default. Requires result eviction and command_preview to be enabled and keep_result to be available. When summarizing with the session's own cached request, adds omitted text from previewed commands to the summary request only, newest first within the available budget, skipping results already recovered. Does not rerun commands or rewrite cached messages. Recovery is not guaranteed for every result or with other models. The budget is not configurable.",
+              "title": "Restore command output during compaction",
+              "type": "boolean"
+            },
             "start_percent": {
               "default": 50,
               "description": "Start age-based read and grep eviction at this percent of the sending transport's configured max_context_tokens (default 50; 0 removes the threshold). Age eviction does not wait when that transport has no configured limit or can fall back to another model. Below the threshold, an eligible result collapses after a matching recorded built-in filesystem mutation only when both the observation and the mutation have recorded paths. Listings use the ordinary resolved context window; command previews do not use this threshold.",
@@ -243,6 +249,7 @@
           "x-coddy-property-order": [
             "enable",
             "command_preview",
+            "restore_on_compaction",
             "keep_recent",
             "min_result_bytes",
             "start_percent"

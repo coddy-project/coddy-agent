@@ -79,6 +79,8 @@ type ResultEviction struct {
 	Enabled *bool `yaml:"enable"`
 	// CommandPreview opts new eligible command output into a recoverable preview.
 	CommandPreview bool `yaml:"command_preview"`
+	// RestoreOnCompaction opts into recovery in eligible summarization requests.
+	RestoreOnCompaction bool `yaml:"restore_on_compaction"`
 	// KeepRecent is how many most recent evictable read and grep results stay
 	// intact as a working window. A nil pointer means the default (2); 0 keeps
 	// none. Listings and command results do not count toward it.

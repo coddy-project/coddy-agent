@@ -136,12 +136,13 @@ type Agent struct {
 	currentToolCallID string
 	// callImages are the pictures the running tool call handed the model
 	// (Env.AttachImage, tool_images.go); they ride on that call's result.
-	callImages           []llm.ImagePart
-	callDisplay          json.RawMessage
-	callData             json.RawMessage
-	callMutationPaths    []string
-	callObservationPaths []string
-	callHasHookText      bool
+	callImages            []llm.ImagePart
+	callDisplay           json.RawMessage
+	callData              json.RawMessage
+	callMutationPaths     []string
+	callObservationPaths  []string
+	callHasHookText       bool
+	callRestoredCommandID string
 	// evictionTransport is the accepted transport of the live turn.
 	evictionTransport *llmTransport
 	// offer is what the tools of the request being worked on were offered
@@ -2937,6 +2938,7 @@ func (a *Agent) executeToolCall(ctx context.Context, tc llm.ToolCall, env *tools
 	a.callMutationPaths = nil
 	a.callObservationPaths = nil
 	a.callHasHookText = false
+	a.callRestoredCommandID = ""
 	a.callDisplay = nil
 	a.callData = nil
 	defer func() {
@@ -3275,7 +3277,7 @@ func (a *Agent) executeToolCall(ctx context.Context, tc llm.ToolCall, env *tools
 			}
 			defer func() { env.RecordFileObservation = previous }()
 		}
-		var restored string
+		var restored, restoredID string
 		if tc.Name == "keep_result" {
 			// Delegated calls must not retrieve output from the host session.
 			if stack, _ := ctx.Value(extensionToolCallStackKey{}).([]string); len(stack) == 0 {
@@ -3283,6 +3285,7 @@ func (a *Agent) executeToolCall(ctx context.Context, tc llm.ToolCall, env *tools
 				env.RestoreCommandResult = func(id string) error {
 					var err error
 					restored, err = a.commandResult(id)
+					restoredID = id
 					return err
 				}
 				defer func() { env.RestoreCommandResult = previous }()
@@ -3300,6 +3303,7 @@ func (a *Agent) executeToolCall(ctx context.Context, tc llm.ToolCall, env *tools
 			// The original run_command limits already applied. Do not truncate
 			// the retained output again with the generic keep_result limit.
 			result = restored
+			a.callRestoredCommandID = restoredID
 		}
 		answered()
 		if tc.Name == "question" {

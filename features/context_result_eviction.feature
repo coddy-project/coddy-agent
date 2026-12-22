@@ -48,6 +48,11 @@ Feature: Context protection for tool results
     Then keep_result appends the output without changing the preview or rerunning the command
     And the next LLM request has one tool result per tool call
 
+  Scenario: Compaction reads a missing command detail without changing the cached prefix
+    Given command previews are enabled and a command produces a large result
+    When Coddy summarizes the turn with command restoration enabled
+    Then only the summary instruction includes the missing command detail
+
   Scenario: A wide grep result is capped by the tool output limit
     Given a workspace file "dups.txt" with 300 lines matching "dup"
     And the grep output limit is 5 lines

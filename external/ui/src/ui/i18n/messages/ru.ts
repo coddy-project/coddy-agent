@@ -1547,7 +1547,11 @@ export const messagesRu: Record<string, string> = {
   "settings.schema.compaction.result_eviction.command_preview.label":
     "Сокращать вывод команд",
   "settings.schema.compaction.result_eviction.command_preview.desc":
-    "Если вытеснение включено и модели доступен keep_result, Coddy сокращает новые текстовые результаты run_command размером от 8192 байт и выше заданного минимума. С первой отправки модель получает до 1024 байт с каждого края без разрыва символов UTF-8 и command_id независимо от заполненности контекста и давности результата. keep_result(command_id) возвращает сохранённый вывод как новый результат, не меняя сокращённый вывод.",
+    "Требует вытеснения и доступа к keep_result. С первой отправки Coddy показывает начало и конец подходящего вывода новых команд. Модель может вернуть сохранённый вывод через keep_result по command_id.",
+  "settings.schema.compaction.result_eviction.restore_on_compaction.label":
+    "Восстанавливать вывод команд при сжатии",
+  "settings.schema.compaction.result_eviction.restore_on_compaction.desc":
+    "Требует вытеснения, сокращения вывода, доступа к keep_result и резюмирования с кешем на модели сессии. Coddy добавляет только пропущенный вывод, который ещё не восстановили, начиная с последних команд, пока есть место. Команды не запускаются заново, сокращённый вывод не меняется.",
   "settings.schema.compaction.result_eviction.keep_recent.label":
     "Сохранять последние результаты",
   "settings.schema.compaction.result_eviction.keep_recent.desc":

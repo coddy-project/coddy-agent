@@ -1383,6 +1383,11 @@
               "description": "Off by default. With eviction enabled and keep_result offered at execution, new text-only run_command output of at least 8192 bytes and larger than min_result_bytes is shown as its first and last 1024 bytes at UTF-8 boundaries. The preview carries an opaque command_id from the first send; keep_result returns retained output as a new tool result without changing the preview. Neither age nor start_percent applies. Config changes affect new results only.",
               "default": false
             },
+            "restore_on_compaction": {
+              "type": "boolean",
+              "description": "Off by default. Requires result eviction and command_preview to be enabled and keep_result to be available. When summarizing with the session's own cached request, adds omitted text from previewed commands to the summary request only, newest first within the available budget, skipping results already recovered. Does not rerun commands or rewrite cached messages. Recovery is not guaranteed for every result or with other models. The budget is not configurable.",
+              "default": false
+            },
             "keep_recent": {
               "type": [
                 "integer",

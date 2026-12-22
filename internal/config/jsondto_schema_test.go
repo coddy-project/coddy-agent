@@ -334,7 +334,7 @@ func TestUISchemaCompactionOffersNoInTurnSection(t *testing.T) {
 
 	re := props["result_eviction"].(map[string]interface{})
 	reFields := re["properties"].(map[string]interface{})
-	want := []string{"enable", "command_preview", "keep_recent", "min_result_bytes", "start_percent"}
+	want := []string{"enable", "command_preview", "restore_on_compaction", "keep_recent", "min_result_bytes", "start_percent"}
 	if got := order(re); !reflect.DeepEqual(got, want) || len(reFields) != len(want) {
 		t.Fatalf("result_eviction fields %v (order %v), want %v", reFields, got, want)
 	}

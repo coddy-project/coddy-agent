@@ -202,7 +202,7 @@ turn (**`Agent.evictionForced`**). The summary row from a fold inside a turn
 When the summarizer is the session's model, **`compact_cached.go`** builds the request from
 the turn's conversation up to the compaction boundary and appends the summary brief as a
 request-only message. The provider can reuse the matching prefix if it is still cached.
-See [compaction.md](../features/compaction.md).
+With `command_preview` and `restore_on_compaction` both enabled at fold time, and `result_eviction.enable` on, the same-model cached-prefix request can append omitted command output within spare input budget, newest first, if `keep_result` is offered and permitted. It skips already recovered results, never reruns commands and adds no passes. Other-model or flattened fallbacks and ACP-native compaction do not get this extra text. Old previews stay unchanged. The suffix can send sensitive omitted output to the session provider and increase uncached input and latency; a summary remains lossy. A high cache hit does not prove recall, and the same cached prefix with a new suffix can have a lower hit percentage. Both switches default to false. See [compaction.md](../features/compaction.md) for the combinations and practical trade-offs.
 
 ### Reading the cache hit
 

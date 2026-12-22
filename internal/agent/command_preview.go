@@ -40,6 +40,17 @@ func (a *Agent) markCommandPreview(m *llm.Message) {
 	}
 }
 
+func commandEdges(text string) (int, int) {
+	head, tail := commandEdgeBytes, len(text)-commandEdgeBytes
+	for head > 0 && !utf8.RuneStart(text[head]) {
+		head--
+	}
+	for tail < len(text) && !utf8.RuneStart(text[tail]) {
+		tail++
+	}
+	return head, tail
+}
+
 // Only the provider sees the preview. The persisted tool result and the
 // output of a later keep_result call both contain the retained text.
 func projectCommandPreviews(msgs []llm.Message) []llm.Message {
@@ -52,13 +63,7 @@ func projectCommandPreviews(msgs []llm.Message) []llm.Message {
 		if out == nil {
 			out = slices.Clone(msgs)
 		}
-		head, tail := commandEdgeBytes, len(m.Content)-commandEdgeBytes
-		for head > 0 && !utf8.RuneStart(m.Content[head]) {
-			head--
-		}
-		for tail < len(m.Content) && !utf8.RuneStart(m.Content[tail]) {
-			tail++
-		}
+		head, tail := commandEdges(m.Content)
 		out[i].Content = fmt.Sprintf("[run_command preview, %d bytes; get retained output without rerunning: keep_result {\"command_id\":%q}]\n%s\n[...]\n%s", len(m.Content), m.CommandPreviewID, m.Content[:head], m.Content[tail:])
 		out[i].CommandPreviewID = ""
 	}

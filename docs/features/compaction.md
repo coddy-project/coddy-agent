@@ -238,13 +238,44 @@ A `read` or `grep` result survives when it is inside the working window - the `k
 
 A listing is cheap to ask for again, so it has no marks, and its window counts steps. A step is one assistant message with the results of every call it made: ten parallel `glob` and `print_tree` calls are one step. The results of the three most recent steps that hold a listing stay whole, and up to three more while the next batch fills; those of older steps collapse to a placeholder that repeats the pattern, query or URL and says how many lines the result had. The latest step that holds a listing always keeps its results, so a listing the model has just asked for reaches it instead of being collapsed in the next request and asked for again. The two windows are independent: a listing takes no place in the `keep_recent` window of reads and greps, and a read does not push a listing out of the step window. A `glob` or `print_tree` result also goes stale, and then collapses with a "stale after" placeholder even inside the window, because the list may no longer match the disk. Any successful write below the folder a `glob` or `print_tree` listed, to the folder itself or to a folder around it (a file written, edited, created or removed below it, the folder moved or removed) makes the listing stale. A search or a page describes the web, not the workspace, and no write makes it stale. Results at or below `min_result_bytes` are not candidates here either. Staleness compares paths case-sensitively except on Windows, so on a case-insensitive macOS volume a write spelled with different case does not make an earlier read, grep or listing stale.
 
-Turn on **Settings > Context compaction > Tool result eviction > Preview command output** or set `compaction.result_eviction.command_preview: true`. Leave `result_eviction.enable: true` (the default). When the request offers `keep_result`, Coddy shows the model both ends of a new text-only `run_command` result (up to 1024 bytes each, cut at UTF-8 boundaries) and an opaque identifier from the first send. The original text must be at least 8192 bytes and exceed `min_result_bytes`. Results with images or appended hook feedback stay whole. MCP results are unaffected.
+**Choosing how models see command output**
 
-![Preview command output in Settings](../assets/compaction/command-preview-enabled-dark-1280.png)
+Under **Settings > Context compaction > Tool result eviction**, **Preview command output** (`command_preview`) and **Restore command output during compaction** (`restore_on_compaction`) both default to off. These settings apply across models using Coddy's command results, not just to the selected model. Both require `compaction.result_eviction.enable: true` (the default).
 
-*The switch is off by default and affects only new command results.*
+![Command output settings](../assets/compaction/command-preview-enabled-dark-1280.png)
 
-Neither `start_percent`, age nor a settings change alters an earlier command result. Calling `keep_result` directly with only `{"command_id":"..."}` returns the retained output as a new tool result, without rerunning the command or changing the earlier preview. The identifier works only in the same session until compaction removes the original from the active history. It cannot recover bytes already lost to output limits.
+*The second switch changes what the summarizer can read, not what the model sees during an ordinary turn.*
+
+The table assumes settings stay the same from the command to the fold. Turning previews off before compaction leaves earlier previews intact and disables automatic restoration.
+
+| `command_preview` | `restore_on_compaction` | Available immediately | Available for the summary |
+| --- | --- | --- | --- |
+| `false` | `false` | Full retained output | The same output |
+| `false` | `true` | Full retained output | Nothing to restore |
+| `true` | `false` | Both ends, the rest on demand | Previews and results retrieved with `keep_result` |
+| `true` | `true` | Both ends, the rest on demand | Also omitted sections, subject to permissions and space |
+
+Suppose a deployment log contains a rollback ID halfway through. Leave previews off if the model needs that ID to decide what to do now. Otherwise the model must ask for the full result to see it. Some models do this more readily than others. Restoration at compaction cannot help a decision made before the fold.
+
+For long, repetitive logs, enable previews to leave room for other work. Enable restoration as well if details may matter after compaction. This can send previously hidden output, including sensitive data, to the session provider even when the model did not ask for it. A summary can still omit facts.
+
+**What happens on send and at compaction**
+
+![Retained command output, the stable preview on ordinary turns and the optional suffix in the summary request](../assets/diagrams/command-preview.png)
+
+*Restoration changes only the temporary instruction at the end of the summary request. The earlier preview stays in place.*
+
+When `keep_result` is available, Coddy previews new text-only `run_command` results from the first send. The original must be at least 8192 bytes and exceed `min_result_bytes`. The model sees up to 1024 bytes from each end at UTF-8 boundaries and an opaque identifier. Results with images or appended hook feedback stay whole. MCP results are unaffected.
+
+Calling `keep_result` directly with only `{"command_id":"..."}` appends the retained text as a new tool result without rerunning the command. Neither `start_percent`, age nor a settings change alters an earlier preview. The identifier works only in the same session until compaction removes the original from the active history. It cannot recover bytes already lost to output limits.
+
+With both switches on and `keep_result` offered and permitted, Coddy can append omitted text after the existing prefix in a summary request to the session model. It considers the newest commands in the part being folded first, skips output already recovered and includes only sections that fit in full. After reserving room for the answer, Coddy allows at most 32 KiB including escaping. The supplement can be smaller or empty when space is tight. It adds no model calls. Another summarizer model, a standalone fallback request without the prefix and ACP-native compaction do not receive this supplement.
+
+A permission decision hook, `PreToolUse` or `ToolExecute` matching `keep_result` disables automatic restoration. The model can still request the result through a normal `keep_result` call subject to those checks.
+
+A high cache-hit rate does not mean the model remembers hidden facts. Extra text at the end preserves the prefix but needs processing. The cached percentage can fall even if the cached token count stays the same. A larger request can take longer and cost more.
+
+In a synthetic experiment we checked 20 values from messages and four logs. Two logs were recovered with `keep_result` before compaction. After compaction both models returned 20/20 values with full output and 18/20 with previews. Adding the missing sections of the other two logs at fold time brought recall back to 20/20. Cached token counts stayed the same as with previews, with about 7,400 more uncached tokens. This illustrates one run per condition on two models at 74,000-82,000 input tokens, not a guarantee of accuracy or savings.
 
 The listing tool set and its three-step floor are fixed. `result_eviction.enable` enables listing eviction, and `start_percent` gates it by age and staleness.
 
@@ -264,6 +295,7 @@ compaction:
   result_eviction:
     enable: true           # read, grep and listings; required for command previews
     command_preview: false # opt in to previews of eligible run_command output
+    restore_on_compaction: false # add omitted output to eligible cached-prefix summaries
     keep_recent: 2         # fewest recent read/grep results kept intact; they leave the window four at a time
     min_result_bytes: 2000 # results at or below this size are never evicted
     start_percent: 50      # wait for this share of the window before age-based eviction
@@ -280,6 +312,7 @@ compaction:
 | `fallback_models` | `[]` | the summarisers tried, in order, when the one before them fails; the session's model is always in the chain, last unless it already has an earlier place in it ([A history larger than one summarization request](#a-history-larger-than-one-summarization-request)) |
 | `result_eviction.enable` | `true` | collapse superseded `read`, `grep` and listing results; required for command previews |
 | `result_eviction.command_preview` | `false` | show eligible new command output as a stable preview from its first send |
+| `result_eviction.restore_on_compaction` | `false` | add omitted preview text within spare input budget on eligible same-model cached-prefix folds |
 | `result_eviction.keep_recent` | `2` | the fewest most recent `read` and `grep` results kept as the working window; above zero, ordinary batching keeps up to three more. With both eviction settings omitted, the [first batch can be deferred](#result-eviction) |
 | `result_eviction.min_result_bytes` | `2000` | results at or below this size are left alone |
 | `result_eviction.start_percent` | `50` | for `read` and `grep`, delays age eviction only if the sending transport has an explicitly configured `max_context_tokens` and cannot fall back to another model; for listings, gates both age and staleness using the ordinary window; `0` removes the threshold |

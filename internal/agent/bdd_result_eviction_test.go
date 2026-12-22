@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -32,12 +33,14 @@ type evStep struct {
 }
 
 type evScriptProvider struct {
-	steps      []evStep
-	i          int
-	streamSeen [][]llm.Message
+	steps          []evStep
+	i              int
+	streamSeen     [][]llm.Message
+	summaryRequest []llm.Message
 }
 
-func (p *evScriptProvider) Complete(_ context.Context, _ []llm.Message, _ []llm.ToolDefinition) (*llm.Response, error) {
+func (p *evScriptProvider) Complete(_ context.Context, m []llm.Message, _ []llm.ToolDefinition) (*llm.Response, error) {
+	p.summaryRequest = m
 	return &llm.Response{Content: "summary", StopReason: "end_turn"}, nil
 }
 
@@ -574,7 +577,7 @@ func initializeResultEvictionScenario(sc *godog.ScenarioContext) {
 
 	var executions int
 	var preview string
-	output := "first line\n" + strings.Repeat("some output that the agent might need later\n", 260) + "last line"
+	output := "first line\n" + strings.Repeat("some output that the agent might need later\n", 130) + "rollback-7bd2\n" + strings.Repeat("more output that the agent might need later\n", 130) + "last line"
 	sc.Step(`^command previews are enabled and a command produces a large result$`, func() error {
 		s.startPercent = 100
 		defaultLimit, commandLimit := 10, 300
@@ -589,6 +592,31 @@ func initializeResultEvictionScenario(sc *godog.ScenarioContext) {
 		}
 		s.provider.steps = []evStep{{calls: []llm.ToolCall{{ID: "cmd", Name: "run_command", InputJSON: `{"command":"echo test"}`}}}}
 		return s.run()
+	})
+	sc.Step(`^Coddy summarizes the turn with command restoration enabled$`, func() error {
+		keep := 1
+		s.ag.cfg.Compaction.KeepRecentTurns = &keep
+		s.ag.cfg.Compaction.ResultEviction.RestoreOnCompaction = true
+		// Send once with both settings active and fold the earlier turn.
+		if err := s.run(); err != nil {
+			return err
+		}
+		_, err := s.ag.CompactSession(context.Background(), CompactOptions{Force: true})
+		return err
+	})
+	sc.Step(`^only the summary instruction includes the missing command detail$`, func() error {
+		req := s.provider.summaryRequest
+		if len(req) < 2 || len(req) > len(s.lastRequest()) || !reflect.DeepEqual(req[:len(req)-1], s.lastRequest()[:len(req)-1]) {
+			return fmt.Errorf("summary changed the earlier request prefix (%d vs %d)", len(req), len(s.lastRequest()))
+		}
+		last := req[len(req)-1]
+		if !last.Ephemeral || strings.Count(last.Content, "rollback-7bd2") != 1 || strings.Contains(last.Content, "first line") || strings.Contains(last.Content, "last line") {
+			return fmt.Errorf("expected only the omitted middle in the ephemeral summary instruction")
+		}
+		if executions != 1 || strings.Contains(joinMessages(s.lastRequest()), "rollback-7bd2") || strings.Count(joinMessages(s.st.GetMessages()), "rollback-7bd2") != 1 {
+			return fmt.Errorf("command reran or output leaked into ordinary history")
+		}
+		return nil
 	})
 	sc.Step(`^the model requests the retained output using the first preview$`, func() error {
 		preview = requestToolContent(s.lastRequest(), "cmd")

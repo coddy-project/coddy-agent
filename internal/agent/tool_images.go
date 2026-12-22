@@ -186,7 +186,10 @@ func (a *Agent) callResultMessage(tc llm.ToolCall, result string, execErr error,
 	}
 	if tc.Name == "run_command" {
 		a.markCommandPreview(&msg)
+	} else if tc.Name == "keep_result" && execErr == nil {
+		msg.RestoredCommandID = a.callRestoredCommandID
 	}
+	a.callRestoredCommandID = ""
 	return msg
 }
 

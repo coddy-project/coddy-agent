@@ -148,41 +148,69 @@ func TestResultEvictionDefaults(t *testing.T) {
 
 func TestCommandPreviewConfiguration(t *testing.T) {
 	for name, root := range describedSchemas(t) {
-		t.Run(name, func(t *testing.T) {
-			field := descendant(t, root, "compaction", "result_eviction", "command_preview")
-			if field["default"] != false {
-				t.Errorf("default = %v, want false", field["default"])
-			}
-		})
-	}
-	for _, value := range []string{"true", "false"} {
-		t.Run("yaml_"+value, func(t *testing.T) {
-			cfg, err := parseValidateYAMLBytes("compaction:\n  result_eviction:\n    command_preview: "+value+"\n", Paths{})
-			if err != nil {
-				t.Fatal(err)
-			}
-			raw, err := json.Marshal(ConfigToJSONDTO(cfg))
-			if err != nil {
-				t.Fatal(err)
-			}
-			if !bytes.Contains(raw, []byte(`"command_preview":`+value)) {
-				t.Errorf("settings JSON does not retain command_preview=%s", value)
-			}
-			var dto ConfigJSON
-			if err := json.Unmarshal(raw, &dto); err != nil {
-				t.Fatal(err)
-			}
-			if got := JSONDTOToConfig(&dto, Paths{}).Compaction.ResultEviction.CommandPreview; got != (value == "true") {
-				t.Errorf("settings round trip command_preview = %v, want %s", got, value)
-			}
-		})
+		for _, key := range []string{"command_preview", "restore_on_compaction"} {
+			t.Run(name+"/"+key, func(t *testing.T) {
+				field := descendant(t, root, "compaction", "result_eviction", key)
+				if field["default"] != false {
+					t.Errorf("default = %v, want false", field["default"])
+				}
+			})
+		}
 	}
 	cfg, err := parseValidateYAMLBytes("", Paths{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Compaction.ResultEviction.CommandPreview {
-		t.Error("command_preview must default to false")
+	raw, err := json.Marshal(ConfigToJSONDTO(cfg))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"command_preview", "restore_on_compaction"} {
+		if !bytes.Contains(raw, []byte(`"`+key+`":false`)) {
+			t.Errorf("%s must default to false: %s", key, raw)
+		}
+	}
+	for _, preview := range []string{"false", "true"} {
+		for _, restore := range []string{"false", "true"} {
+			t.Run("preview_"+preview+"_restore_"+restore, func(t *testing.T) {
+				yaml := "compaction:\n  result_eviction:\n    command_preview: " + preview + "\n    restore_on_compaction: " + restore + "\n"
+				cfg, err := parseValidateYAMLBytes(yaml, Paths{})
+				if err != nil {
+					t.Fatal(err)
+				}
+				raw, err := json.Marshal(ConfigToJSONDTO(cfg))
+				if err != nil {
+					t.Fatal(err)
+				}
+				for key, value := range map[string]string{"command_preview": preview, "restore_on_compaction": restore} {
+					if !bytes.Contains(raw, []byte(`"`+key+`":`+value)) {
+						t.Errorf("JSON missing %s=%s", key, value)
+					}
+				}
+				var dto ConfigJSON
+				if err := json.Unmarshal(raw, &dto); err != nil {
+					t.Fatal(err)
+				}
+				cfg = JSONDTOToConfig(&dto, Paths{})
+				saved, err := MarshalConfigYAMLForFile(cfg, filepath.Join(t.TempDir(), "config.yaml"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				reloaded, err := parseValidateYAMLBytes(string(saved), Paths{})
+				if err != nil {
+					t.Fatal(err)
+				}
+				roundtrip, err := json.Marshal(ConfigToJSONDTO(reloaded))
+				if err != nil {
+					t.Fatal(err)
+				}
+				for key, value := range map[string]string{"command_preview": preview, "restore_on_compaction": restore} {
+					if !bytes.Contains(roundtrip, []byte(`"`+key+`":`+value)) {
+						t.Errorf("YAML round trip lost %s=%s", key, value)
+					}
+				}
+			})
+		}
 	}
 }
 

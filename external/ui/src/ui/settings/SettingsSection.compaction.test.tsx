@@ -13,19 +13,28 @@ import { AGENT_SCHEMA } from "./settingsServer.fakes";
 afterEach(cleanup);
 
 function renderCompaction(compaction: Record<string, unknown>) {
-  render(
-    <SettingsSection
-      section={{
-        id: "compaction",
-        label: "Context compaction",
-        kind: "object",
-        schemaKey: "compaction",
-      }}
-      schema={AGENT_SCHEMA}
-      doc={{ compaction }}
-      setDoc={() => {}}
-    />,
-  );
+  function CompactionForm() {
+    const [doc, setDoc] = React.useState<Record<string, unknown>>({
+      compaction,
+    });
+    return (
+      <>
+        <SettingsSection
+          section={{
+            id: "compaction",
+            label: "Context compaction",
+            kind: "object",
+            schemaKey: "compaction",
+          }}
+          schema={AGENT_SCHEMA}
+          doc={doc}
+          setDoc={setDoc}
+        />
+        <output data-testid="doc">{JSON.stringify(doc)}</output>
+      </>
+    );
+  }
+  render(<CompactionForm />);
   return {
     auto: within(screen.getByRole("group", { name: "Automatic compaction" })),
     eviction: within(
@@ -73,13 +82,42 @@ test("compaction respects explicit false and zero settings", () => {
   ).toBe("0");
 });
 
-test("command output preview is off by default", () => {
+test("command output preview and restoration are off by default", () => {
   const { eviction } = renderCompaction({ result_eviction: {} });
+  for (const name of [
+    "Preview command output",
+    "Restore command output during compaction",
+  ]) {
+    expect(
+      eviction.getByRole("switch", { name }).getAttribute("aria-checked"),
+    ).toBe("false");
+  }
+});
+
+test("command output preview and restoration can be edited independently", () => {
+  const { eviction } = renderCompaction({ result_eviction: { enable: false } });
+  const preview = eviction.getByRole("switch", {
+    name: "Preview command output",
+  });
+  const restore = eviction.getByRole("switch", {
+    name: "Restore command output during compaction",
+  });
+  fireEvent.click(restore);
+  expect(preview.getAttribute("aria-checked")).toBe("false");
+  expect(restore.getAttribute("aria-checked")).toBe("true");
+
+  fireEvent.click(preview);
+  fireEvent.click(restore);
+  expect(preview.getAttribute("aria-checked")).toBe("true");
+  expect(restore.getAttribute("aria-checked")).toBe("false");
   expect(
-    eviction
-      .getByRole("switch", { name: "Preview command output" })
-      .getAttribute("aria-checked"),
-  ).toBe("false");
+    JSON.parse(screen.getByTestId("doc").textContent!).compaction
+      .result_eviction,
+  ).toEqual({
+    enable: false,
+    command_preview: true,
+    restore_on_compaction: false,
+  });
 });
 
 function Harness() {

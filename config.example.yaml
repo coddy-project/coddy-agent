@@ -395,6 +395,7 @@ sessions:
 #   result_eviction:
 #     enable: true           # master switch
 #     command_preview: false # opt in to recoverable previews of large command output
+#     restore_on_compaction: false # optionally restore omitted command output in eligible summary requests
 #     keep_recent: 2         # most recent evictable read/grep results kept as a working window; 0 keeps none
 #     min_result_bytes: 2000 # results this size or smaller are never evicted
 #     start_percent: 50      # age eviction threshold; 0 removes it. For read/grep, this uses
