@@ -18,6 +18,8 @@ package llm
 import (
 	"encoding/json"
 
+	"github.com/EvilFreelancer/coddy-agent/internal/acp"
+
 	acpsdk "github.com/coder/acp-go-sdk"
 )
 
@@ -41,6 +43,7 @@ type acpRPCError struct {
 // acpSessionState is what session/new returns and the agent's later
 // notifications keep current: the modes, the models and the config options.
 type acpSessionState struct {
+	compact       acpCompactState
 	SessionID     string            `json:"sessionId"`
 	Modes         *acpModeState     `json:"modes,omitempty"`
 	Models        *acpModelState    `json:"models,omitempty"`
@@ -162,6 +165,7 @@ type acpSessionNotification struct {
 // acpSessionUpdate is a session/update payload, decoded as far as the
 // provider reads it.
 type acpSessionUpdate struct {
+	Entries       []acp.PlanEntry `json:"entries,omitempty"`
 	SessionUpdate string          `json:"sessionUpdate"`
 	Content       json.RawMessage `json:"content,omitempty"`
 	ToolCallID    string          `json:"toolCallId,omitempty"`
@@ -176,6 +180,11 @@ type acpSessionUpdate struct {
 	ConfigOptions []acpConfigOption `json:"configOptions,omitempty"`
 	RawInput      json.RawMessage   `json:"rawInput,omitempty"`
 	Locations     []acpToolLocation `json:"locations,omitempty"`
+	// Used and Size carry a usage_update: the agent's own report of how much
+	// of its context window it occupies.
+	AvailableCommands json.RawMessage `json:"availableCommands,omitempty"`
+	Used              *int            `json:"used,omitempty"`
+	Size              int             `json:"size,omitempty"`
 }
 
 // acpToolLocation is a file a tool call works on.
@@ -205,6 +214,12 @@ type acpPermissionRequest struct {
 }
 
 type acpPermissionToolCall struct {
+	Name string `json:"name,omitempty"`
+	Meta struct {
+		ClaudeCode struct {
+			ToolName string `json:"toolName"`
+		} `json:"claudeCode"`
+	} `json:"_meta,omitempty"`
 	ToolCallID string            `json:"toolCallId"`
 	Title      string            `json:"title,omitempty"`
 	Kind       string            `json:"kind,omitempty"`

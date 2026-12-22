@@ -26,11 +26,38 @@ type ContextBreakdown struct {
 	ProviderInputTokens    int    `json:"providerInputTokens,omitempty"`
 	ProviderEstimateTokens int    `json:"providerEstimateTokens,omitempty"`
 	ProviderModel          string `json:"providerModel,omitempty"`
+	// AgentUsage is the context fill an agent provider reported of itself
+	// (the ACP usage_update). The agent measures its own context, which the
+	// transcript estimate does not cover; for the model it was reported under
+	// it wins the ring over WindowUsage's estimate.
+	AgentUsage *AgentContextUsage `json:"agentUsage,omitempty"`
+}
+
+// AgentContextUsage is a provider agent's own report of its context fill.
+type AgentContextUsage struct {
+	// Model is the session model the report belongs to; a report from a
+	// model the session no longer runs on must not serve the ring.
+	Model string `json:"model,omitempty"`
+	Used  int    `json:"used"`
+	Size  int    `json:"size"`
+}
+
+// ReportedUsage is the context fill the agent itself measured: it only
+// answers for the model the report belongs to, so a stale report from a
+// model the session no longer runs on serves neither Used nor Size.
+func (b *ContextBreakdown) ReportedUsage(model string) *AgentContextUsage {
+	if b.AgentUsage == nil || model == "" || b.AgentUsage.Model != model {
+		return nil
+	}
+	return b.AgentUsage
 }
 
 // WindowUsage uses a measurement only for the same model and canonical input.
 // Append-only Responses requests already have a separate wire projection.
 func (b *ContextBreakdown) WindowUsage(model string) int {
+	if u := b.ReportedUsage(model); u != nil {
+		return u.Used
+	}
 	if b.ResponsesEstimate || b.ProviderModel == "" || b.ProviderModel != model {
 		return b.EstimatedTotal
 	}

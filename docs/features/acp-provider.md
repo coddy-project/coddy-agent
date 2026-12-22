@@ -2,7 +2,7 @@
 
 A `type: acp` provider runs a local program that speaks the [Agent Client Protocol](https://agentclientprotocol.com) on stdio - `claude-agent-acp`, `codex-acp`, `opencode acp`, `zcode-acp-server`, `pi-acp`, another `coddy acp` - and serves it as a model. You pick it in the model selector like any other model, and every surface shows its answer as it streams: the console, the web UI, ACP editors, the Telegram gateway.
 
-The agent behind the model is a whole agent. It brings its own system prompt, its own tools and whatever sandbox it has, and it runs them in the session's workspace. Coddy sends it the conversation, shows what it reports, and asks you when it asks for permission. Coddy's own tools, rules and skills stay out of it: the agent never calls a Coddy tool, so a turn on such a model is one request and one answer.
+The agent behind the model is a whole agent. It brings its own system prompt, its own tools and whatever sandbox it has, and it runs them in the session's workspace. Coddy sends it the conversation, shows what it reports, and asks you when it asks for permission. Coddy does not forward its MCP servers, rules or skills to the agent: the agent never calls a Coddy tool, so a turn on such a model is one request and one answer.
 
 ## Configure
 
@@ -57,6 +57,7 @@ The other keys of the `acp` block:
 - `permissions` - `ask` (default), `allow` or `deny`, see [Permissions](#permissions).
 - `modes` - the agent's own mode for each Coddy mode, see [Plan and ask mode](#plan-and-ask-mode).
 - `process` - `shared` (default) or `per_session`, see [The agent process](#the-agent-process).
+- `system_prompt` - optional literal text appended to the agent's system instructions, subject to ACP v1 capability support, as described below.
 - `idle_timeout_ms` - how long the agent stays up after its last call; 0 means sixty minutes.
 
 On the provider row, `proxy` reaches the agent as its environment: `inherit` (the default) leaves Coddy's proxy variables as they are, `ALL_PROXY` included, `none` removes them, and a proxy URL sets `HTTPS_PROXY` and `HTTP_PROXY`, sets `NO_PROXY` to the loopback addresses and removes `ALL_PROXY`, so the agent's own local traffic stays direct. Whether the agent honours them is up to the agent. `timeout_ms`, when positive, bounds each prompt. `api_base`, `api_key` and `api_key_command` are not read.
@@ -99,23 +100,29 @@ The account is provider-wide. Rows whose `command`, `acp.cwd`, or `acp.env` cont
 
 ## A session on an agent
 
-A Coddy session is bound to one ACP session of the agent. The first turn opens it and sends the conversation so far; every later turn sends only the new message, and the agent keeps its own history, tool results included. Coddy's system prompt is not sent: the agent has its own, and Coddy's describes tools the agent cannot call. The runtime block Coddy adds to every turn (the time, the todo checklist) is sent after the message.
+A Coddy session is bound to one ACP session of the agent. The first turn opens it and sends the conversation so far; every later turn sends only the new message, and the agent keeps its own history, tool results included. Coddy's own system prompt is not sent: the agent has its own, and Coddy's describes tools the agent cannot call. To opt in to additional system-level instructions, set `providers[].acp.system_prompt` to literal text. Coddy sends only that text as `systemPrompt` with `mode: append` on `session/new`, `session/load` and `session/resume`, only when the agent advertises ACP v1 `sessionCapabilities.systemPrompt`. A configured prompt with no support fails session setup; Coddy never sends it as user text. Coddy does not implicitly include its own prompt, secrets or rules. The config loader expands `$VAR` and `${VAR}` in raw YAML as it does for other settings; write `$$` for a literal dollar sign. ACP performs no further interpolation. Do not put secrets in this text. The agent determines how to apply the appended instructions. The runtime block Coddy adds to every turn (the time, the todo checklist) is sent after the message.
 
-The conversation starts over in a new ACP session, with the whole history in its first prompt, when the history no longer continues what the agent holds: after a rewind, an edited message, a compaction, a change of workspace, or when the agent process was restarted. Asking the same thing again after a completed answer (a regenerate) also opens a new session.
+![ACP provider settings with an example system prompt](../assets/acp-provider/acp-provider-system-prompt-dark-1280.png)
+
+*The optional system prompt field in ACP provider settings.*
+
+After a process restart, Coddy uses a durable journal to restore a compatible agent session when the agent supports it and the recorded history and defaults make restoration safe. Otherwise, when safe, it opens a new ACP session and replays the conversation. A rewind, edited message, compaction, workspace change or regenerate can also require a new session. A prompt with an uncertain outcome is not sent again, even after a restart.
 
 What the agent reports while it works:
 
 - its text streams as the answer and its reasoning as reasoning;
-- each of its tool calls is a tool row like those of Coddy's own tools, titled by what it works on (`Read README.md`, `read notes.txt`), with what it was given and what it produced. A call the agent announces by the tool's name alone is titled by the programmatic tool name when the agent reports one (`fs_read_file README.md`), which is what tells the same kind of call apart on an agent whose titles are that bare; without it the row appears once the agent names the file or the command it works on, or when the call ends. The rows are the agent's own tools: Coddy runs none of them and sends them to no model;
+- each of its tool calls is a tool row like those of Coddy's own tools, titled by what it works on (`Read README.md`, `read notes.txt`), with what it was given and what it produced. A call the agent announces by the tool's name alone is titled by the programmatic tool name when the agent reports one (`fs_read_file README.md`), which is what tells the same kind of call apart on an agent whose titles are that bare; without it the row appears once the agent names the file or the command it works on, or when the call ends. These are the agent's own tools; Coddy does not run them;
 - an answer the agent ends without any text reads `(the agent finished without a message)`, and one it stops short of an ordinary end says why, for example `(the agent stopped: it reached its output limit)`.
 
 ![The agent's answer under its two tool calls, the test run open with its command and its output](../assets/acp-provider/acp-provider-answer-dark-1280.png)
 
 *An answer of an agent: its tool calls are rows of their own, the test run open with its command and its output.*
 
-The answer keeps the first lines of each call's output, and the session keeps the whole of it, as it does for Coddy's own tools: the rows come back after a reload, in the console and in an editor that loads the session, and a row's full output is a click away.
+The transcript keeps a bounded preview of each call, and the session stores its full output separately: the rows come back after a reload, in the console and in an editor that loads the session, and a row's full output is a click away.
 
 An agent writes a line, runs a tool, writes the next line, and all of it is one answer. The rows stand where that happened: the transcript records how much of the answer stood written when each call was announced and cuts the answer there, so a turn read back after a reload looks as it did while it ran. A session written by an older Coddy has no such marks, and its calls stand before the whole answer, as they did then.
+
+When the agent later supplies a more specific title, Coddy stores it. Standard ACP plan entries update the session checklist. The supervisor, compaction summary, conversation replay and export use bounded excerpts of stored agent reports; Coddy does not verify the reported actions. **Run plan** sends the selected saved plan document to the agent.
 
 The line a finished turn leaves under its answer - how long it ran and how much it wrote - carries no generation speed here. An agent streams its answer around waits of its own, so what it writes per second says nothing about a model.
 
@@ -129,40 +136,43 @@ Stop cancels the agent's prompt the way the protocol asks. The agent's work so f
 
 In plan and ask mode a session promises not to write. The agent's tools are not Coddy's, so Coddy keeps that promise by putting the agent into one of its own read-only modes: `acp.modes.plan` and `acp.modes.ask` name it (the table above has the mode of each agent). If the key for the session's mode is not set, the turn is refused with a message naming the key, and `coddy --dry-run` warns about it.
 
-On top of that, every permission request the agent sends in plan or ask mode is refused, whatever `acp.permissions` says. An agent that writes without asking (Claude's `bypassPermissions`, ZCode's `yolo`, or a tool you allowed always earlier) is held only by the mode.
+On top of that, every permission request the agent sends in plan or ask mode is refused, including `switch_mode`, whatever `acp.permissions` says. If an agent supplies plan text with a refused mode switch and then cancels its prompt, Coddy returns that text; in plan mode it also saves a plan document and reports an error if saving fails. An agent that writes without asking (Claude's `bypassPermissions`, ZCode's `yolo`, or a tool you allowed always earlier) is held only by the mode.
 
 ## Permissions
 
-When the agent asks before it runs one of its tools, `acp.permissions` decides the answer:
+Coddy applies `PreToolUse` hooks to permission requests the agent sends and, when enabled, checks execute requests with the decision system. A hook can deny a request or force a prompt; a decision check can also force a prompt, even under automatic approval. If the session is in plan or ask mode, or if `acp.permissions` is `deny`, Coddy refuses the request before running `PreToolUse` or checking the command. If a hook returns `allow` or the decision system finds the command safe, Coddy can approve the call once without prompting, even under `acp.permissions: ask`. This never applies to a mode switch or a request that requires explicit confirmation. Forced prompts do not offer allow always. A hook cannot rewrite an agent-side call; a requested rewrite is refused. These checks cannot block actions the agent takes without asking. `PostToolUse` observes bounded output when the agent reports a completed call; it cannot change the call.
 
-- `ask` - you answer, in the same prompt Coddy's own tools use, on whatever surface holds the session. The prompt stands under the row of the agent's call (the console and an editor title it `Agent:` and the call's title), shows what the agent said about the call, and offers three choices - allow, allow always when the agent offers it, and reject. The web UI labels them Allow, Allow always and Reject; the other surfaces show the names the agent gives them. Under the `bypass` permission mode the request is allowed without asking, and under `accept_edits` an edit is;
-- `allow` - every request is allowed once;
+`acp.permissions` sets the default for requests that pass those checks:
+
+- `ask` - you answer, in the same prompt Coddy's own tools use, on whatever surface holds the session. The prompt stands under the row of the agent's call (the console and an editor title it `Agent:` and the call's title), shows what the agent said about the call, and offers three choices - allow, allow always when the agent offers it, and reject. The web UI labels them Allow, Allow always and Reject; the other surfaces show the names the agent gives them. Under the `bypass` permission mode the request is allowed without asking, and under `accept_edits` an edit is, unless a check forces a prompt or refuses it;
+- `allow` - requests are allowed once unless a check forces a prompt or refuses them;
 - `deny` - every request is refused.
 
 ![The permission prompt of an agent's write request in the web UI, with its Allow, Allow always and Reject choices](../assets/acp-provider/acp-provider-permission-dark-1280.png)
 
 *The agent asks to write a file: the prompt stands under the call's row, as it does for Coddy's own tools.*
 
-A request nobody answers is refused, not cancelled, so the agent goes on with its turn. Allow always is the agent's own "always": the agent keeps it on its own side. Coddy keeps an ACP-only, in-memory session grant when an unambiguous execute request with an exact command is explicitly allowed always. The prompt names the local provider row, session directory, process directory and exact command; only the same row, process configuration, directories and exact command can reuse it. Coddy tool grants are separate, and ask-every-time turns do not use or create these grants. Automatic approval requires an allow-once option; an allow-always option requires an explicit choice.
+A `switch_mode` request in agent mode requires an explicit one-time approval, even under automatic approval. A request nobody answers is refused, not cancelled, so the agent goes on with its turn. Allow always is the agent's own "always": the agent keeps it on its own side. Coddy keeps an ACP-only, in-memory session grant when an unambiguous execute request with an exact command is explicitly allowed always. The prompt names the local provider row, session directory, process directory and exact command; only the same row, process configuration, directories and exact command can reuse it. Coddy tool grants are separate, and ask-every-time turns do not use or create these grants. Automatic approval requires an allow-once option; an allow-always option requires an explicit choice.
 
 The Telegram bot approves the tool calls of its chat agent without asking, since the admin who set the bot up decided that. An agent's request is not one of them, so the bot asks in the chat with buttons, as it does for a subagent, and the tap decides.
 
 ## What an agent does not do
 
-An agent answers inside a session only. The calls that are not a session's turn never reach it:
+An agent answers inside a session. Coddy can also send its advertised `/compact` command as maintenance, as described in [Context compaction](compaction.md#agent-side-compaction). Other calls outside a session's turn do not reach it:
 
-- compaction skips an `acp` model in its chain and needs `compaction.model` set to another model; automatic compaction does not run on an `acp` model at all, since the agent keeps and compacts its own context;
+- local compaction skips an `acp` model in its summarizer chain and needs another configured summarizer; agent-side compaction is separate;
 - titles and tags of a new chat use `agent.model` (or, when it is not set, the first configured model); when that is an `acp` model, they use the first model in alphabetical order that is not;
 - the goal check needs `supervisor.model` set to another model, and the memory subagent `memory.model`: a delegation to the memory subagent does not run on an agent otherwise;
 - Improve prompt in the web UI's composer uses the first model in alphabetical order that is not an agent;
 - `/v1/chat/completions` and `/v1/responses` with an `acp` model as a direct model answer 400; the agent profiles (`agent`, `plan`, `ask`) work with it;
+- a restricted subagent cannot use an ACP-backed model, even with a mode mapping, because Coddy cannot enforce its tool policy;
 - a turn a messenger restricts (a sender who is not an admin of the bot) is refused: the restriction holds Coddy's tools, not the agent's.
 
-The token counts the agent reports are kept for accounting; the context ring of a session on an agent does not measure the agent's context.
+When the agent sends `usage_update`, the context ring shows the tokens in use (`used`) and the window size (`size`) for that model only. Coddy tracks token consumption separately.
 
 ## The agent process
 
-One agent process serves every session of a provider row (one per workspace when a value of the block names `${CWD}`), each session in an ACP session of its own. It starts on the first call, stays up for `idle_timeout_ms` after the last one, and stops with Coddy (`coddy serve`, `coddy acp`, the console). A process that dies is started again on the next call, and its sessions start over from the transcript.
+One agent process serves every session of a provider row (one per workspace when a value of the block names `${CWD}`), each session in an ACP session of its own. It starts on the first call, stays up for `idle_timeout_ms` after the last one, and stops with Coddy (`coddy serve`, `coddy acp`, the console). A process that dies is started again on the next call; Coddy restores a compatible safe session when possible, otherwise it replays the transcript in a new session when safe.
 
 `process: per_session` gives every Coddy session a process of its own. `zcode-acp-server` needs it for two sessions to answer at once: it runs one prompt at a time per process.
 

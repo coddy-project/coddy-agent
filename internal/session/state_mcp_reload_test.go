@@ -491,6 +491,8 @@ func TestDeferredMCPDialCutShortIsRetriedByTheNextTurn(t *testing.T) {
 		t.Fatal("the server the first turn could not reach was dropped instead of parked")
 	}
 
+	// The retry tests recovery, not how quickly the healthy process starts.
+	mcpStartTimeout = previous
 	// The server answers now; the next turn connects it before it runs.
 	writeHomeMCP(t, mgr.activeCfg().Paths.Home, reloadHelperServer("slow"))
 	var seenByTurn []string

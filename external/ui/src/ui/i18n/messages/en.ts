@@ -1096,6 +1096,9 @@ export const messagesEn: Record<string, string> = {
   "settings.schema.providers.acp.auth_method.ph": "api-key",
   "settings.schema.providers.acp.auth_method.desc":
     "The authentication method Coddy passes to the ACP authenticate call after start, for an agent that refuses sessions until a client authenticates it (codex-acp: api-key). Empty: the agent's own sign-in.",
+  "settings.schema.providers.acp.system_prompt.label": "System prompt",
+  "settings.schema.providers.acp.system_prompt.desc":
+    "Optional text appended to the agent's own instructions when opening or restoring a conversation. A nonempty prompt requires ACP sessionCapabilities.systemPrompt. Do not put secrets here. Settings saves text literally; in raw YAML, variables expand and $$ produces a literal $.",
   "settings.schema.providers.acp.permissions.label":
     "Agent permission requests",
   "settings.schema.providers.acp.permissions.desc":

@@ -185,6 +185,7 @@ providers:
   #     modes: {plan: plan, ask: plan}    # read-only modes for plan and ask (codex-acp: read-only)
   #     # auth_method: api-key            # codex-acp with OPENAI_API_KEY in env
   #     # env: {OPENAI_API_KEY: "${OPENAI_API_KEY}"}
+  #     # system_prompt: "Show costs in $$USD."  # $$ writes a literal dollar; requires ACP systemPrompt
   #     # process: per_session            # zcode-acp-server: one prompt at a time per process
 
   # Pi keeps the Google AI Ultra login. Coddy only speaks ACP to pi-acp.

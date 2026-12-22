@@ -829,6 +829,21 @@ func (a *Agent) parentToolNames(mode string) []string {
 	return names
 }
 
+type subagentACPPolicyKey struct{}
+
+type subagentACPPolicy struct {
+	childID    string
+	restricted bool
+}
+
+// Recheck at provider admission: the child runner can pick up a newer config
+// than the one the parent used to admit it. Scope the policy to that child so
+// another run inheriting its context does not inherit the check.
+func (a *Agent) subagentACPRestricted(ctx context.Context) bool {
+	policy, ok := ctx.Value(subagentACPPolicyKey{}).(subagentACPPolicy)
+	return ok && policy.childID == a.state.GetID() && (policy.restricted || a.activeToolset() != nil)
+}
+
 // spawnSubagent is the Env.SpawnAgent hook. See docs/plans/subagents.md 3.3
 // for the order of decisions; every refusal names the knob that applies.
 func (a *Agent) spawnSubagent(ctx context.Context, req tooling.SpawnRequest) (string, error) {
@@ -1010,6 +1025,9 @@ func (a *Agent) spawnSubagentInMode(ctx context.Context, req tooling.SpawnReques
 	// to (via SubagentMeta.Spawns below) and whether it gets spawn_agent at
 	// the boundary depth at all.
 	childSpawns := def.EffectiveSpawns()
+	_, restrictedMode := modePolicies[childMode]
+	restrictedChild := restrictedMode || len(def.Tools) > 0 || len(def.DisallowedTools) > 0 || len(childSpawns) > 0 ||
+		(def.PermissionMode != "" && def.PermissionMode != config.PermModeBypass) || a.subagent != nil || a.activeToolset() != nil
 
 	exclusions := append([]string(nil), subagentMandatoryExclusions...)
 	if childDepth > maxDepth || (childDepth == maxDepth && len(childSpawns) == 0) {
@@ -1032,6 +1050,7 @@ func (a *Agent) spawnSubagentInMode(ctx context.Context, req tooling.SpawnReques
 		}
 		if st := sessionStatePtr(a.state); st != nil {
 			if r := st.GetTurnRestriction(); r != nil {
+				restrictedChild = restrictedChild || r.AllowedTools != nil || r.AskAlways || r.ConfineToWorkspace
 				filtered := parentNames[:0]
 				for _, name := range parentNames {
 					if r.Allows(name) {
@@ -1077,6 +1096,20 @@ func (a *Agent) spawnSubagentInMode(ctx context.Context, req tooling.SpawnReques
 			unknownModel = def.Model
 			a.log.Warn("subagent definition names an unknown model; the parent's model is used", "agent", def.Name, "model", def.Model, "using", model)
 		}
+	}
+	selectedModel := model
+	if memChild {
+		if m := strings.TrimSpace(cfg.Memory.Model); m != "" && cfg.FindModelEntry(m) != nil {
+			selectedModel = m
+		}
+		if cfg.ModelRunsACPAgent(selectedModel) {
+			return "", memoryACPModelError(selectedModel)
+		}
+	}
+	restrictedChild = restrictedChild || cfg.ResolveToolset(model, "") != nil
+	// An external agent can run tools without asking Coddy, even with a mode mapping.
+	if !memChild && restrictedChild && cfg.ModelRunsACPAgent(model) {
+		return "", fmt.Errorf("cannot run restricted subagent %q on model %q: ACP-backed providers cannot enforce its tool policy; choose a non-ACP model", def.Name, model)
 	}
 	// The child's reasoning level: the call's, then the definition's, then
 	// its model's default. The call's must be one the model offers; the
@@ -1265,7 +1298,7 @@ func (a *Agent) spawnSubagentInMode(ctx context.Context, req tooling.SpawnReques
 		CWD:                 childCWD,
 		Mode:                childMode,
 		PermissionMode:      childPerm,
-		SelectedModelID:     model,
+		SelectedModelID:     selectedModel,
 		SelectedReasoning:   reasoning,
 		SelectedServiceTier: session.InheritedServiceTier(cfg, a.state.EffectiveModelID(cfg), model, a.serviceTier()),
 		Title:               label,
@@ -1284,6 +1317,10 @@ func (a *Agent) spawnSubagentInMode(ctx context.Context, req tooling.SpawnReques
 		// subagent: its own tool set, prompt template, model and the
 		// guides of the memory roots ahead of the task.
 		a.memorySpawnSpec(cfg, &spec, &prompt, parentMode, a.state.EffectiveModelID(cfg))
+	} else {
+		ctx = context.WithValue(ctx, subagentACPPolicyKey{}, subagentACPPolicy{
+			childID: childID, restricted: restrictedChild || operator != nil || len(parts) > 0,
+		})
 	}
 	resumeLockTransferred = true // launchChildRun also cleans up on pool refusal.
 	snap, run, err := a.launchChildRun(ctx, rt, childLaunch{
