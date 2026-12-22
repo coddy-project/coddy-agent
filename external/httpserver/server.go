@@ -52,6 +52,10 @@ type Server struct {
 	log               *slog.Logger
 	defaultCWD        string
 	mux               *http.ServeMux
+
+	updates              func() updateService
+	requestUpdateRestart func() error
+	updateRestartRoute   func() string
 	// revealFile asks the host desktop to show a verified artifact path
 	// (platform.RevealFile). Tests replace it: the real one starts the
 	// desktop's opener, which outlives the test and its temporary folder.

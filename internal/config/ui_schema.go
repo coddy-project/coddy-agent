@@ -997,6 +997,12 @@ func UISchemaMap() map[string]interface{} {
 			},
 			[]string{"enable", "host", "port", "token"},
 			nil),
+		"update": objectSchema("Update", "Self-update of the Coddy binary.",
+			map[string]interface{}{
+				"check": boolPropDefault("Check for new releases", "Ask GitHub Releases for a newer version at start and then periodically. Off makes no automatic release requests, which an air-gapped host needs; coddy update keeps working by hand. Defaults to true.", true),
+			},
+			[]string{"check"},
+			nil),
 		"sessions": objectSchema("Sessions", "Where persisted chat bundles are stored.",
 			map[string]interface{}{
 				"dir": strProp("Sessions directory", "Override sessions root; empty resolves under CODDY_HOME."),
@@ -1137,7 +1143,7 @@ func UISchemaMap() map[string]interface{} {
 		"agent", "supervisor", "compaction", "memory", "decisions",
 		"tools", "skills", "subagents", "hooks",
 		"extensions", "scheduler", "gateways",
-		"logger", "metrics", "browser", "computer_use", "httpserver", "sessions", "dashboard", "prompts", "instructions",
+		"logger", "metrics", "update", "browser", "computer_use", "httpserver", "sessions", "dashboard", "prompts", "instructions",
 	}
 
 	doc := map[string]interface{}{

@@ -191,6 +191,7 @@ import { setLocale } from "./i18n/i18n";
 import { extensionThemeRegistry } from "./extensions/themeRegistry";
 import { readUiThemeCookie } from "./theme/themeCookie";
 import { NavRail } from "./nav/NavRail";
+import { UpdateProvider } from "./update/UpdateProvider";
 const StatisticsView = lazy(() => import("./statistics/StatisticsView"));
 const DashboardView = lazy(() => import("./dashboard/DashboardView"));
 import { refreshDashboardConfig, useDashboardConfig } from "./dashboard/config";
@@ -9517,6 +9518,7 @@ export function App() {
         schedulerOpen={schedulerOpen}
         schedulerActiveCount={schedulerInfo?.runs_active ?? 0}
         showSwarm={isSwarmEnv}
+        showUpdateFallback={atSwarmRoot}
         onOpenSwarm={openSwarmFromNav}
         // On a relay the map is the home screen, so its entry stays lit while
         // the map is what is on screen, whichever address shows it.
@@ -10300,7 +10302,7 @@ export function App() {
   );
   return (
     <PanelHelpContext.Provider value={localDocs && openDocsAt}>
-      {shell}
+      <UpdateProvider>{shell}</UpdateProvider>
     </PanelHelpContext.Provider>
   );
 }

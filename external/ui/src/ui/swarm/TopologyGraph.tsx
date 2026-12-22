@@ -52,6 +52,8 @@ export function TopologyGraph(props: {
   rootCurrent?: boolean;
   /** Work per node, keyed by joined route. */
   activity?: Record<string, NodeActivity>;
+  updateMarks?: Record<string, boolean>;
+  reconnecting?: string;
   onEnterNode?: (node: PlacedNode) => void;
   /**
    * The relay the map is drawn for can be entered: the map is open over a node
@@ -177,10 +179,11 @@ export function TopologyGraph(props: {
     if (n.depth > 0 && n.path.length === 0) {
       return t("swarm.state.noRoute");
     }
+    if (props.reconnecting === n.uuid) return t("update.reconnecting");
     if (!n.online) {
       return t("swarm.state.offline");
     }
-    return "";
+    return n.version ?? "";
   };
 
   // What the drawing says, in words, for the tooltip a hover shows.
@@ -379,6 +382,9 @@ export function TopologyGraph(props: {
                     key={n.uuid}
                     node={n}
                     meta={metaOf(n)}
+                    {...(props.updateMarks?.[n.uuid]
+                      ? { update: t("update.available") }
+                      : {})}
                     kind={kindOf(n)}
                     work={workLine(work)}
                     state={stateOf(work)}
@@ -564,6 +570,7 @@ function Node(props: {
   node: PlacedNode;
   /** The line under the name; empty when the drawing already says it all. */
   meta: string;
+  update?: string;
   /** What the drawing says, in words: for the tooltip only. */
   kind: string;
   /** Empty when nothing is running there and nothing is parked there. */
@@ -592,7 +599,15 @@ function Node(props: {
   ]
     .filter(Boolean)
     .join(" ");
-  const title = [n.name, props.kind, props.meta, props.work, props.enterLabel]
+  const title = [
+    n.name,
+    props.kind,
+    n.version === props.meta ? "" : n.version,
+    props.meta,
+    props.update,
+    props.work,
+    props.enterLabel,
+  ]
     .filter(Boolean)
     .join(" · ");
   return (
@@ -608,7 +623,13 @@ function Node(props: {
       }
       role={enter ? "button" : undefined}
       tabIndex={enter ? 0 : undefined}
-      aria-label={enter ? props.enterLabel : undefined}
+      aria-label={
+        enter
+          ? [props.enterLabel, n.version, props.update]
+              .filter(Boolean)
+              .join(" · ")
+          : undefined
+      }
       onMouseEnter={() => props.onPreview(route)}
       onMouseLeave={() => props.onPreview("")}
       onFocus={() => props.onPreview(route)}
@@ -635,6 +656,11 @@ function Node(props: {
           glyph={n.kind === "client" ? "screen" : "prompt"}
         />
       )}
+      {props.update ? (
+        <text className="swarm-update-mark" x={-34} y={-19} aria-hidden="true">
+          ↑
+        </text>
+      ) : null}
       {props.work ? (
         <WorkLine
           text={props.work}

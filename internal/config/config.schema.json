@@ -2381,6 +2381,19 @@
           }
         }
       }
+    },
+    "update": {
+      "type": "object",
+      "title": "Update",
+      "description": "Self-update of the Coddy binary. The background release check asks GitHub Releases for a newer version at start and then periodically. Set update.check to false so the process makes no automatic release requests, which an air-gapped host needs; `coddy update` and `coddy update --check` keep working by hand. See https://coddy.dev/docs/getting-started/update.",
+      "additionalProperties": false,
+      "properties": {
+        "check": {
+          "type": ["boolean", "null"],
+          "default": true,
+          "description": "Run the background release check: ask GitHub Releases for a newer version at start and then periodically. Set false to stop every automatic release request; manual checks and installs keep working."
+        }
+      }
     }
   }
 }

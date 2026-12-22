@@ -1083,3 +1083,9 @@ httpserver.login.oidc.redirect_url:
 httpserver.login.oidc.required_role:
   en: "Exact role required in the ID token roles array."
   ru: "Значение, с которым должна точно совпадать одна из ролей в массиве roles ID-токена."
+update:
+  en: "Self-update of the Coddy binary. The background release check asks GitHub Releases for a newer version at start and then periodically. Set update.check to false so the process makes no automatic release requests, which an air-gapped host needs; `coddy update` and `coddy update --check` keep working by hand. See https://coddy.dev/docs/getting-started/update."
+  ru: "Самообновление бинарника Coddy. Фоновая проверка обращается к GitHub Releases за новой версией при запуске и далее периодически. Установите update.check в false, чтобы процесс не делал автоматических запросов о релизах - это нужно хосту без выхода в интернет; `coddy update` и `coddy update --check` продолжают работать вручную. См. https://coddy.dev/docs/getting-started/update."
+update.check:
+  en: "Run the background release check: ask GitHub Releases for a newer version at start and then periodically. Set false to stop every automatic release request; manual checks and installs keep working."
+  ru: "Запускать фоновую проверку релизов: обращаться к GitHub Releases за новой версией при запуске и далее периодически. Установите false, чтобы прекратить все автоматические запросы о релизах; ручные проверки и установки продолжают работать."

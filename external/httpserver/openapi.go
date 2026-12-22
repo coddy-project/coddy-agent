@@ -9,6 +9,7 @@ import (
 	"strconv"
 
 	"github.com/EvilFreelancer/coddy-agent/internal/session"
+	"github.com/EvilFreelancer/coddy-agent/internal/update"
 	"github.com/EvilFreelancer/coddy-agent/internal/version"
 	"gopkg.in/yaml.v3"
 )
@@ -1434,6 +1435,43 @@ func openAPISpec() map[string]interface{} {
 							},
 						},
 						"401": errorResponseRef(),
+					},
+				},
+			},
+			"/coddy/update": map[string]interface{}{
+				"get": map[string]interface{}{
+					"tags": []string{"coddy"}, "summary": "Read the cached update status", "operationId": "coddyUpdateGet",
+					"responses": map[string]interface{}{
+						"200": map[string]interface{}{"description": "The in-memory update state and the sessions and background tasks a restart would interrupt.", "content": jsonContentRef("#/components/schemas/UpdateStatus")},
+						"503": errorResponseRef(),
+					},
+				},
+				"post": map[string]interface{}{
+					"tags": []string{"coddy"}, "summary": "Install a confirmed release", "operationId": "coddyUpdateInstall",
+					"requestBody": map[string]interface{}{"required": true, "content": jsonContentRef("#/components/schemas/UpdateVersionRequest")},
+					"responses": map[string]interface{}{
+						"202": map[string]interface{}{"description": "The install is running in the background; update_progress events report its phases."},
+						"400": errorResponseRef(), "403": errorResponseRef(), "409": errorResponseRef(), "415": errorResponseRef(), "503": errorResponseRef(),
+					},
+				},
+			},
+			"/coddy/update/check": map[string]interface{}{
+				"post": map[string]interface{}{
+					"tags": []string{"coddy"}, "summary": "Refresh the cached release check", "operationId": "coddyUpdateCheck",
+					"requestBody": map[string]interface{}{"required": true, "content": map[string]interface{}{"application/json": map[string]interface{}{"schema": map[string]interface{}{"type": "object", "additionalProperties": false}}}},
+					"responses": map[string]interface{}{
+						"202": map[string]interface{}{"description": "The release check completed and the cached status is current."},
+						"400": errorResponseRef(), "403": errorResponseRef(), "409": errorResponseRef(), "415": errorResponseRef(), "502": errorResponseRef(), "503": errorResponseRef(),
+					},
+				},
+			},
+			"/coddy/update/restart": map[string]interface{}{
+				"post": map[string]interface{}{
+					"tags": []string{"coddy"}, "summary": "Restart into an installed release", "operationId": "coddyUpdateRestart",
+					"requestBody": map[string]interface{}{"required": true, "content": jsonContentRef("#/components/schemas/UpdateVersionRequest")},
+					"responses": map[string]interface{}{
+						"202": map[string]interface{}{"description": "The server accepted the restart request."},
+						"400": errorResponseRef(), "403": errorResponseRef(), "409": errorResponseRef(), "415": errorResponseRef(), "500": errorResponseRef(), "503": errorResponseRef(),
 					},
 				},
 			},
@@ -4519,6 +4557,39 @@ func openAPISpec() map[string]interface{} {
 				},
 			},
 			"schemas": map[string]interface{}{
+				"UpdateInstall": map[string]interface{}{
+					"type": "object", "additionalProperties": false,
+					"required": []string{"route", "can_install", "reason", "command"},
+					"properties": map[string]interface{}{
+						"route":       map[string]interface{}{"type": "string", "enum": []string{update.RouteArchive, update.RouteWindows, update.RoutePackage, update.RouteHomebrew, update.RouteContainer, update.RouteDev, update.RouteManual}},
+						"can_install": map[string]interface{}{"type": "boolean"},
+						"reason":      map[string]interface{}{"type": "string"},
+						"command":     map[string]interface{}{"type": "string"},
+					},
+				},
+				"UpdateRestart": map[string]interface{}{
+					"type": "object", "additionalProperties": false, "required": []string{"route"},
+					"properties": map[string]interface{}{"route": map[string]interface{}{"type": "string", "enum": []string{"dispatcher", "systemd", "foreground", "manual"}}},
+				},
+				"UpdateStatus": map[string]interface{}{
+					"type": "object", "additionalProperties": false,
+					"required": []string{"current", "latest", "notes", "phase", "error", "available", "percent", "install", "restart", "active_sessions", "background_tasks"},
+					"properties": map[string]interface{}{
+						"current": map[string]interface{}{"type": "string"}, "latest": map[string]interface{}{"type": "string"},
+						"notes": map[string]interface{}{"type": "string"},
+						"phase": map[string]interface{}{"type": "string", "enum": []string{update.PhaseIdle, update.PhaseChecking, update.PhaseInstalling, update.PhaseInstalled, update.PhaseFailed}},
+						"error": map[string]interface{}{"type": "string"}, "available": map[string]interface{}{"type": "boolean"},
+						"percent":          map[string]interface{}{"type": "integer", "minimum": 0, "maximum": 100},
+						"install":          map[string]interface{}{"$ref": "#/components/schemas/UpdateInstall"},
+						"restart":          map[string]interface{}{"$ref": "#/components/schemas/UpdateRestart"},
+						"active_sessions":  map[string]interface{}{"type": "integer", "minimum": 0},
+						"background_tasks": map[string]interface{}{"type": "integer", "minimum": 0},
+					},
+				},
+				"UpdateVersionRequest": map[string]interface{}{
+					"type": "object", "additionalProperties": false, "required": []string{"version"},
+					"properties": map[string]interface{}{"version": map[string]interface{}{"type": "string", "minLength": 1}},
+				},
 				"SessionPromptHistory": map[string]interface{}{
 					"type": "object", "required": []string{"prompts"}, "additionalProperties": false,
 					"properties": map[string]interface{}{
@@ -5986,6 +6057,14 @@ func backgroundTaskResponse(list bool) map[string]interface{} {
 		"content": map[string]interface{}{"application/json": map[string]interface{}{
 			"schema": map[string]interface{}{"type": "object", "properties": properties},
 		}},
+	}
+}
+
+func jsonContentRef(ref string) map[string]interface{} {
+	return map[string]interface{}{
+		"application/json": map[string]interface{}{
+			"schema": map[string]interface{}{"$ref": ref},
+		},
 	}
 }
 

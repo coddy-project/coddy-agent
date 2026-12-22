@@ -436,6 +436,10 @@
   shape-rendering: geometricPrecision;
 }
 
+.rail-update .rail-svg {
+  color: var(--accent);
+}
+
 .rail-link {
   color: inherit;
 }

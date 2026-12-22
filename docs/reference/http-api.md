@@ -274,6 +274,32 @@ subscription routes - **`GET /coddy/sessions/{id}/composer-stream`** and **`GET 
 also accept the token as a `?access_token=` query parameter. No other route does; prefer the
 header where the client can set one, since a query token reaches proxy access logs.
 
+## Server updates
+
+These routes use ordinary Web UI access: anyone on a server without a password, or the signed-in user on a server with one. Every mutation requires `Content-Type: application/json` and an allowed origin. A cross-site `Origin` receives **403** even with `httpserver.auth_token` or `httpserver.allow_insecure`. A relay mount under `/swarm/nodes/<node>` forwards the same routes to the node.
+
+### `GET /coddy/update`
+
+Returns the in-memory state without refreshing the release cache:
+
+```json
+{"current":"1.2.2","latest":"1.2.3","notes":"Release notes","phase":"idle","error":"","available":true,"percent":0,"install":{"route":"archive","can_install":true,"reason":"","command":""},"restart":{"route":"systemd"},"active_sessions":2,"background_tasks":1}
+```
+
+`phase` is `idle`, `checking`, `installing`, `installed`, or `failed`. The install object names the local route, whether Coddy can install it, the refusal reason, and any manual command. `restart.route` is `dispatcher`, `systemd`, `foreground`, or `manual`. The two counts feed the restart warning and cover active sessions plus unfinished background tasks and preview servers. **503** means that no update service is registered.
+
+### `POST /coddy/update/check`
+
+An empty JSON object refreshes the state through the daily cache, including when automatic checks are disabled. It returns **202** after the check. **409** reports a conflicting operation, **502** a failed release check, and **503** an unavailable service.
+
+### `POST /coddy/update`
+
+`{"version":"1.2.3"}` starts installation in a background server job and returns **202** only after the shared update service reserves the install. The required version must equal `latest`. A missing or stale version receives **400**; a route that cannot install or a conflicting operation receives **409**. The job has a 30-minute bound. `GET /coddy/events` carries `update_progress` frames with `current`, `latest`, `phase`, `percent`, and `error`; phases include `downloading`, `verifying`, `installing`, `installed`, and `failed`. On Windows, installation stages the verified binary for process exit. The running server is not restarted automatically.
+
+### `POST /coddy/update/restart`
+
+The same `{"version":"1.2.3"}` confirmation requests a restart after installation and returns **202**. Installation never restarts automatically. A request before installation receives **409**, and a restart callback failure receives **500**. Active turns, background tasks, and preview servers do not survive; interrupted sessions must be continued manually.
+
 ## Embedded web UI (**`-tags=http,ui`**)
 
 - **`GET /`** serves **`index.html`**, **`styles.css`**, **`app.js`** and **`events-worker.js`** (the SharedWorker the tabs of one environment share **`GET /coddy/events`** through) from **`external/ui/`** (`go:embed`) when **`ui`** is set at link time with **`http`**, and with them what makes the web UI an installable app: the web app manifest **`/manifest.webmanifest`** (served as **`application/manifest+json`**), its icons **`/icon-192.png`**, **`/icon-512.png`** and **`/icon-maskable-512.png`**, and the service worker **`/sw.js`**, which caches nothing and shows the web UI's notifications ([Installing the web UI as an app](../surfaces/web-ui.md#installing-the-web-ui-as-an-app)). Like the rest of the shell they are public behind **`httpserver.auth_token`** and the sign-in form, because a browser asks for them before anyone signs in. Responses for **`/`**, **`/index.html`**, **`/app.js`**, **`/events-worker.js`**, **`/styles.css`** and these files include **`Cache-Control: no-cache`** so a normal reload picks up assets after you rebuild the binary (fixed URLs, no fingerprint). The renderers the page loads on demand (Mermaid, KaTeX and its fonts) are served from **`/chunks/`** under content-hashed names with **`Cache-Control: public, max-age=31536000, immutable`**. Every file carries an **`ETag`** of its content, so a revalidation answers **`304`** without the body, and a text file (JavaScript, CSS, HTML, JSON, SVG, the manifest) goes out with **`Content-Encoding: gzip`** and **`Vary: Accept-Encoding`** to a client that accepts it; a range request is answered over the encoding it accepts.

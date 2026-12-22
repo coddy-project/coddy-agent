@@ -459,7 +459,7 @@ Slash commands: the settings commands `/model`, `/reasoning` (`/effort`),
 `/think`, `/nothink`, `/toolset`, `/agent`, `/plan`, `/ask` and `/permissions`, each with
 `--once` or `--count=N` for the next turns only
 ([Session settings](../features/session-settings.md)); client-side `/resume`,
-`/new`, `/login`, `/theme`, `/hotkeys`, `/queue`, `/usage`, `/tasks`, `/mcp`, `/docs`, `/quit` (`/exit`), and a bare `/goal`, which opens
+`/new`, `/login`, `/theme`, `/hotkeys`, `/queue`, `/usage`, `/update`, `/tasks`, `/mcp`, `/docs`, `/quit` (`/exit`), and a bare `/goal`, which opens
 the goal menu; server-driven `/compact`, `/goal <objective>` and its `pause`, `resume` and `clear` forms, `/export`,
 `/plugin`, `/worktree`, and every loaded skill (from the ACP available-commands catalog).
 A bare `/model`, `/reasoning`, `/toolset` or `/permissions` opens its picker; with a value
@@ -503,6 +503,14 @@ cooldown or a wallet, and a source with nothing to report prints `quota
 unavailable` rather than inventing numbers. Under `--remote` the
 server's own key is read, so a `key rejected` line there is informational
 (sign in on the server).
+
+`/update` checks for a release even when automatic checks are off, shows `current -> latest`, the installation route and the release notes, and asks for confirmation before installing. It prints download, verification and installation progress, then asks you to exit and start Coddy again; the console never restarts itself. When the installation belongs to a package manager, Homebrew or a container, the command prints the reason and the command to run instead of trying `sudo` or replacing the binary. With `update.check` enabled, the header announces a known release as `update X.Y.Z available, /update`.
+
+![Console update confirmation](../assets/console/update-confirmation-dark-1280.png)
+
+*The console shows the release notes and installation route before confirmation.*
+
+Under `--remote`, `/update` still updates the local console binary. `/update server` checks and updates the attached server through `POST /coddy/update`, then asks separately before `POST /coddy/update/restart`. The restart confirmation warns how many active sessions will be paused and how many background tasks will end; every session must be continued by hand. A server reached through a swarm relay mount uses the same command and routes. The header shows `server update X.Y.Z available, /update server` when the attached server knows a newer release.
 
 `/mcp` opens a server list with scope, status and tool count, and `off` beside
 a switched-off server whose status is a trust verdict. Enter opens a server's
