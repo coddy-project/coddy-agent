@@ -1,3 +1,4 @@
+import { IconActions } from "../components/ImageMenuTrigger";
 import {
   useEffect,
   useLayoutEffect,
@@ -20,6 +21,7 @@ import {
 } from "../files/workspaceEntries";
 import { fileTypeIcon } from "./fileTypeIcon";
 import { copyText } from "../clipboard";
+import { useImageAppearance } from "../theme/ImageAppearance";
 import { useT } from "../i18n/I18nProvider";
 import {
   serverSnapshotShellStack,
@@ -108,23 +110,6 @@ export function placeArtifactSubmenu(
     ),
   );
   return { left, top };
-}
-
-/** The trigger's three dots, centred in their viewBox so the box alone places them. */
-function IconActions() {
-  return (
-    <svg
-      width="15"
-      height="15"
-      viewBox="0 0 24 24"
-      fill="currentColor"
-      aria-hidden="true"
-    >
-      <circle cx="12" cy="5" r="1.7" />
-      <circle cx="12" cy="12" r="1.7" />
-      <circle cx="12" cy="19" r="1.7" />
-    </svg>
-  );
 }
 
 /**
@@ -238,6 +223,7 @@ export function ArtifactCard(props: {
   const flat = stacked || touchOnly;
   const artifact = props.artifact;
   const image = isImage(artifact);
+  const appearance = useImageAppearance();
   const unavailable = !artifact.url || failed;
   // The card opens the file it was copied from in the Files window, never the
   // copy: an older server says nothing of the source, and the window then
@@ -557,6 +543,7 @@ export function ArtifactCard(props: {
                 : `${typeLabel} · ${formatBytes(artifact.size)}`}
         </span>
       </span>
+      {appearance.dialogs}
       <button
         ref={triggerRef}
         type="button"
@@ -656,6 +643,11 @@ export function ArtifactCard(props: {
                   ? t("messages.artifactDownloading")
                   : t("messages.downloadArtifactButton")}
               </button>
+              {artifact.previewUrl &&
+                appearance.items(artifact.previewUrl, artifact.name, () => {
+                  setMenu(false);
+                  triggerRef.current?.focus({ preventScroll: true });
+                })}
             </div>,
             document.body,
           )

@@ -116,6 +116,7 @@ let state: BackdropState = {
   wallpaper: null,
   dim: readDim(),
 };
+let dimRevision = 0;
 const listeners = new Set<() => void>();
 
 function publish(next: BackdropState): void {
@@ -134,6 +135,7 @@ export function backdropSnapshot(): BackdropState {
 }
 
 export function setWallpaperDim(dim: number): void {
+  dimRevision++;
   const v = Number.isFinite(dim)
     ? Math.min(90, Math.max(0, Math.round(dim)))
     : WALLPAPER_DIM_DEFAULT;
@@ -194,7 +196,7 @@ async function dbRequest<T>(
         );
       };
       tx.onerror = () => {
-        failure = tx.error ?? new Error("Wallpaper transaction failed");
+        failure ??= tx.error ?? new Error("Wallpaper transaction failed");
       };
       const req = run(tx.objectStore(DB_STORE));
       req.onerror = () => {
@@ -217,11 +219,13 @@ async function dbRequest<T>(
 
 // Store the built-in id, not a build-specific URL or another copy of the image.
 type Wallpaper = Blob | SceneId;
+let displayedPicture: Wallpaper | null = null;
 
 function showWallpaper(
   picture: Wallpaper | null,
   gallery?: GalleryIdentity,
 ): void {
+  displayedPicture = picture;
   if (state.wallpaper?.startsWith("blob:"))
     URL.revokeObjectURL(state.wallpaper);
   if (isScene(picture)) {
@@ -238,10 +242,86 @@ function showWallpaper(
 
 let generation = 0;
 let committedRevision = 0;
+const choiceListeners = new Set<() => void>();
+
+export function subscribeWallpaperChoice(listener: () => void): () => void {
+  choiceListeners.add(listener);
+  return () => {
+    choiceListeners.delete(listener);
+  };
+}
+
+function notifyWallpaperChoice(): void {
+  for (const listener of [...choiceListeners]) listener();
+}
+
+export interface BackdropChoice {
+  picture: Wallpaper | null;
+  serverDefault: string | null;
+  clearedDefault: string | null;
+  gallery?: GalleryIdentity;
+  dim: number;
+  generation: number;
+  dimRevision: number;
+}
+
+/** A blob remains usable after its displayed object URL is revoked. */
+export function captureBackdropChoice(): BackdropChoice {
+  return {
+    picture: displayedPicture,
+    serverDefault: appliedServerDefault,
+    clearedDefault,
+    ...(state.gallery ? { gallery: state.gallery } : {}),
+    dim: state.dim,
+    generation,
+    dimRevision,
+  };
+}
+
+/** Restore only while both wallpaper and dimming still belong to the caller. */
+export async function restoreBackdropChoice(
+  before: BackdropChoice,
+  guard: BackdropChoice,
+  signal?: AbortSignal,
+): Promise<"restored" | "stale" | "failed"> {
+  if (
+    signal?.aborted ||
+    generation !== guard.generation ||
+    dimRevision !== guard.dimRevision
+  )
+    return "stale";
+  const abort = new AbortController();
+  const cancel = () => abort.abort();
+  signal?.addEventListener("abort", cancel, { once: true });
+  const stop = subscribeBackdrop(() => {
+    if (dimRevision !== guard.dimRevision) abort.abort();
+  });
+  const mutation = beginMutation(abort.signal);
+  try {
+    // These are the already displayed bytes, not a new untrusted selection.
+    const result = await persistWallpaper(
+      before.picture,
+      mutation,
+      before.gallery,
+      before.serverDefault,
+      before.clearedDefault,
+    );
+    if (!mutation.current()) return "stale";
+    if (result.refusal) return "failed";
+    stop();
+    setWallpaperDim(before.dim);
+    return "restored";
+  } finally {
+    mutation.finish();
+    signal?.removeEventListener("abort", cancel);
+    stop();
+  }
+}
 
 /** Mark the beginning of an explicit selection, including its download. */
 export function beginWallpaperChoice(): void {
   ++generation;
+  notifyWallpaperChoice();
   activeMutation?.abort();
 }
 /** Capture the current choice intent before a confirmed server deletion. */
@@ -270,6 +350,7 @@ let writes: Promise<WallpaperResult> = Promise.resolve({ refusal: null });
 /** The name of the deployment wallpaper currently shown, if it is the
  * server default rather than a pick of the person's own. */
 let appliedServerDefault: string | null = null;
+let clearedDefault: string | null = null;
 
 interface StoredClear {
   clearedDefault: string;
@@ -285,6 +366,7 @@ function isStoredClear(v: unknown): v is StoredClear {
 
 function beginMutation(signal?: AbortSignal) {
   const ownGeneration = ++generation;
+  notifyWallpaperChoice();
   activeMutation?.abort();
   const controller = new AbortController();
   activeMutation = controller;
@@ -313,17 +395,46 @@ function persistWallpaper(
   picture: Wallpaper | null,
   mutation: ReturnType<typeof beginMutation>,
   gallery?: GalleryIdentity,
+  serverDefault: string | null = null,
+  blocked: string | null = null,
 ) {
   writes = writes.then(async () => {
     if (!mutation.current()) return { refusal: null };
     try {
-      if (picture) {
-        await dbRequest(
-          "readwrite",
-          (store) =>
-            store.put(gallery ? { blob: picture, gallery } : picture, DB_KEY),
-          mutation.signal,
-        );
+      // A server default is displayed, never pinned. A clear only blocks the
+      // named default and must survive an intervening choice followed by Undo.
+      const stored =
+        picture && !serverDefault
+          ? gallery
+            ? { blob: picture, gallery }
+            : picture
+          : blocked
+            ? { clearedDefault: blocked }
+            : null;
+      if (stored) {
+        const put = (value: unknown) =>
+          dbRequest(
+            "readwrite",
+            (store) => store.put(value, DB_KEY),
+            mutation.signal,
+          );
+        try {
+          await put(stored);
+        } catch (error) {
+          // Private WebKit can store bytes but refuses a Blob in IndexedDB.
+          if (
+            !(error instanceof DOMException) ||
+            error.name !== "UnknownError" ||
+            !(picture instanceof Blob) ||
+            !mutation.current()
+          )
+            throw error;
+          await put({
+            bytes: await picture.arrayBuffer(),
+            type: picture.type,
+            gallery,
+          });
+        }
       } else {
         await dbRequest(
           "readwrite",
@@ -333,39 +444,13 @@ function persistWallpaper(
       }
       if (mutation.current()) {
         committedRevision++;
+        appliedServerDefault = serverDefault;
+        clearedDefault = blocked;
         showWallpaper(picture, gallery);
       }
       return { refusal: null };
     } catch (error) {
       // Cancellation is intentional; a real failure remains visible and retryable.
-      return mutation.current() ? storageFailure(error) : { refusal: null };
-    }
-  });
-  return writes;
-}
-
-/** Writes a tombstone for a cleared server default instead of deleting the
- * row: the reload keeps the plain theme background, while a renamed
- * CODDY_UI_WALLPAPER still reaches the browser (the marker names only the
- * default it cleared). */
-function persistMarker(
-  marker: StoredClear,
-  mutation: ReturnType<typeof beginMutation>,
-) {
-  writes = writes.then(async () => {
-    if (!mutation.current()) return { refusal: null };
-    try {
-      await dbRequest(
-        "readwrite",
-        (store) => store.put(marker, DB_KEY),
-        mutation.signal,
-      );
-      if (mutation.current()) {
-        committedRevision++;
-        showWallpaper(null);
-      }
-      return { refusal: null };
-    } catch (error) {
       return mutation.current() ? storageFailure(error) : { refusal: null };
     }
   });
@@ -440,7 +525,6 @@ export async function setWallpaper(
 ): Promise<WallpaperResult> {
   const gallery = galleryIdentity(source);
   const mutation = beginMutation(signal);
-  appliedServerDefault = null;
   try {
     if (!mutation.current()) return { refusal: null };
     if (isScene(file)) return await persistWallpaper(file, mutation);
@@ -458,17 +542,14 @@ export async function clearWallpaper(
   signal?: AbortSignal,
 ): Promise<WallpaperResult> {
   const mutation = beginMutation(signal);
-  const clearedDefault = appliedServerDefault;
-  appliedServerDefault = null;
   try {
-    // A cleared deployment default is kept as a tombstone so the reload keeps
-    // the plain theme background instead of re-applying it; a changed
-    // CODDY_UI_WALLPAPER still supersedes it, because the marker names the
-    // default it clears.
-    if (clearedDefault) {
-      return await persistMarker({ clearedDefault }, mutation);
-    }
-    return await persistWallpaper(null, mutation);
+    return await persistWallpaper(
+      null,
+      mutation,
+      undefined,
+      null,
+      appliedServerDefault ?? clearedDefault,
+    );
   } finally {
     mutation.finish();
   }
@@ -499,16 +580,22 @@ async function restoreWallpaper(): Promise<void> {
       // No pick of the person's own (or a tombstone of a cleared default):
       // the deployment's default gallery file (CODDY_UI_WALLPAPER, off
       // GET /coddy/info) applies if it names one the clear does not block.
-      const blocked = isStoredClear(stored) ? stored.clearedDefault : null;
-      await restoreServerDefaultWallpaper(ownRevision, blocked);
+      clearedDefault = isStoredClear(stored) ? stored.clearedDefault : null;
+      await restoreServerDefaultWallpaper(ownRevision, clearedDefault);
       return;
     }
     const blob =
-      stored instanceof Blob
-        ? stored
-        : typeof stored === "object" && "blob" in stored
-          ? stored.blob
-          : null;
+      typeof stored === "object" &&
+      "bytes" in stored &&
+      stored.bytes instanceof ArrayBuffer &&
+      "type" in stored &&
+      typeof stored.type === "string"
+        ? new Blob([stored.bytes], { type: stored.type })
+        : stored instanceof Blob
+          ? stored
+          : typeof stored === "object" && "blob" in stored
+            ? stored.blob
+            : null;
     const gallery =
       typeof stored === "object" && "gallery" in stored
         ? galleryIdentity(stored.gallery)

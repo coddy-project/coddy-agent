@@ -1,4 +1,5 @@
 import { memo, useId, useState } from "react";
+import { ImageMenuTrigger } from "../components/ImageMenuTrigger";
 import { ApiImage, ApiImageLightbox } from "../components/ApiImage";
 import { useT } from "../i18n/I18nProvider";
 import type { TranscriptFile } from "../chat/types";
@@ -73,27 +74,34 @@ export const AssistantMessage = memo(function AssistantMessage(props: {
           ) : null,
         )}
         {images.map((file, index) => (
-          <button
+          <div
+            className="msg-generated-picture"
             key={`${index}:${file.url || file.previewUrl}`}
-            type="button"
-            className="msg-generated-image"
-            aria-label={t("messages.openGeneratedImage", {
-              fileName: file.name,
-            })}
-            onClick={() => setOpen(file)}
           >
-            <ApiImage
-              className="msg-generated-image-content"
-              src={(file.url || file.previewUrl)!}
-              alt={file.name}
-              data-testid="generated-image"
-            />
-          </button>
+            <button
+              type="button"
+              className="msg-generated-image"
+              aria-label={t("messages.openGeneratedImage", {
+                fileName: file.name,
+              })}
+              onClick={() => setOpen(file)}
+            >
+              <ApiImage
+                className="msg-generated-image-content"
+                src={(file.url || file.previewUrl)!}
+                alt={file.name}
+                data-testid="generated-image"
+                wallpaperSource={file.url}
+              />
+            </button>
+            <ImageMenuTrigger name={file.name} />
+          </div>
         ))}
         {open ? (
           <ApiImageLightbox
             src={(open.url || open.previewUrl)!}
             alt={open.name}
+            wallpaperSource={open.url}
             onClose={() => setOpen(null)}
           />
         ) : null}

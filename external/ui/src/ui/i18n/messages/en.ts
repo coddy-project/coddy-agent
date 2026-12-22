@@ -490,6 +490,26 @@ export const messagesEn: Record<string, string> = {
   "appearance.notifications.unsupported":
     "This browser shows no notifications from web pages.",
   "appearance.wallpaper.orbit": "Orbit",
+  "appearance.image.action": "Use {name} as wallpaper",
+  "appearance.image.actionShort": "Use as wallpaper",
+  "appearance.image.title": "Wallpaper preview",
+  "appearance.image.cancel": "Cancel",
+  "appearance.image.suggestion": "Suggested theme",
+  "appearance.image.optional": "Select the tile to change the theme too.",
+  "appearance.image.sample": "Preview text",
+  "appearance.image.galleryNotice":
+    "Applying adds this picture to the server gallery.",
+  "appearance.image.dim": "Dimming",
+  "appearance.image.bright":
+    "This picture is bright. More dimming can improve readability.",
+  "appearance.image.error":
+    "Could not prepare or apply this picture. Try again.",
+  "appearance.image.apply": "Apply wallpaper",
+  "appearance.image.undo": "Undo wallpaper",
+  "appearance.image.undoFailed":
+    "Could not restore the wallpaper. Try Undo again.",
+  "appearance.image.themeUnavailable":
+    "The wallpaper and dimming were restored. The previous theme is unavailable.",
   "appearance.wallpaper.spaceport": "Spaceport",
   "appearance.wallpaper.upload": "Upload picture",
   "appearance.wallpaper.clear": "Clear background",

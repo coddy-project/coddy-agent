@@ -439,6 +439,16 @@ The code is `external/ui/src/ui/pwa/` (`notifications.ts` shows a notice, `atten
 
 In **Settings → Appearance → Wallpaper**, choose **Orbit** or **Spaceport** with any theme. Both scenes are built into the web UI and remain available even if the server gallery is empty. Neither is selected automatically. The gallery shows small previews. The browser loads the full 3840 × 2160 image only for the selected scene. The image zooms out slightly as it appears unless simplified mode or reduced motion is on. Use **Upload picture** to add your own picture to the selected server. **Clear background** restores the theme background without deleting files. Each browser remembers its own choice and dimming.
 
+Ask the agent to "Set hills.png as my wallpaper" or "Use the last picture you generated as my background". The `wallpaper_set` tool opens a preview in the chat that sent the request. Reopening history does not show it again. After you apply the wallpaper, you can undo the change at the top of the chat.
+
+To choose a wallpaper in chat, ask the agent to draw a background or share a project image with `share_file`. Right-click the generated picture in chat or in the full-screen viewer. On a phone or tablet, tap the three dots on the picture or in the viewer toolbar. Choose **Use as wallpaper** next to **Save image**. For a shared project file, use the file card's menu. The preview keeps your current theme. Select the suggested theme tile to try it with the picture. Select the tile again to keep your theme. For a bright picture it suggests 65% dimming. The slider changes only the preview.
+
+![Wallpaper preview with an optional Monokai tile and a dimming slider](../assets/web-ui/wallpaper-preview-dark-1280.png)
+
+*The picture stays out of the gallery until you confirm.*
+
+**Apply wallpaper** adds the original to the selected server's shared gallery and changes the background and dimming in this browser. It changes the theme only if you selected the tile. **Undo wallpaper** in the same menu restores the previous appearance unless you have since changed it or switched environments. If the previous extension theme is unavailable, Coddy shows a warning. Undo leaves the gallery file in place. For a custom palette, see [extension themes](../features/extensions.md).
+
 - **Upload:** the server compares the file's bytes by SHA-256. If those bytes already exist, it returns that file's name, even when the chosen file has another name. Otherwise it adds a new picture to the sorted gallery. A name collision with different bytes gets a new name without replacing the existing file. An upload leaves an already selected background and its dimming unchanged. With no background selected, it selects the uploaded picture. A picture saved privately in this browser is not uploaded when the page opens; only choosing a file through the upload control sends it to the server.
 - **Selection and deletion:** click a thumbnail to use that picture as the background. The gallery has three columns on the desktop shell and two on narrower widths and shows a scene name or filename under each thumbnail. Its active border marks the selection, without a separate duplicate preview. Thumbnails load as they approach the viewport, or immediately if the browser lacks `IntersectionObserver`. Each server-picture thumbnail has an unframed delete cross at the top right, in a 30px control with a 40px hit area, without a background or border. It appears on tile hover or when the cross itself has keyboard focus, and it stays visible on screens without hover. It opens **Delete "filename"?** with **Yes** and **No**; **Yes** receives the initial focus. The server file is deleted only after confirmation. Deleting the selected picture also clears this browser's background. Deleting another picture leaves the current background unchanged.
 - **Display and dimming:** the picture lies on a fixed layer behind the page. CSS `cover` fills the viewport without stretching the image. Uploaded pictures stay centred. Each built-in scene has its own focal point for narrow screens. The conversation scrolls over the picture and does not move it. It covers the viewport and not the page, so a long conversation on a phone does not stretch it. The dimming slider lays the theme's canvas colour over it, from 0 to 90 % (40 % by default, cookie `coddy_ui_wallpaper_dim`). Simplified mode keeps the picture and dimming; glass, shadows and interface animation stay disabled.
@@ -1124,13 +1134,15 @@ Functional regression checklist:
 
 *The Image generation switch under Multimodal in the Model group*
 
-![A generated image in a chat with the Images toggle enabled](../assets/web-ui/chat-image-generation-dark-1280.png)
+![Context menu of a generated image with Use as wallpaper next to Save image](../assets/web-ui/chat-image-generation-dark-1280.png)
 
-*An image in a chat with the Images toggle enabled*
+*Open the [wallpaper preview](#wallpaper) from the picture menu.*
 
-In **Settings → Logical models**, select a model. In the **Model** group, **Image generation** sits directly below **Multimodal**. The switches work independently. **Multimodal** lets you attach images, and **Image generation** lets the model use the provider's image tool in chat.
+In **Settings → Logical models**, select a model. In the **Model** group, enable **Image generation**. The **Multimodal** switch controls attachments independently.
 
-The chat path supports `openai` API-key and `codex` providers when the model is explicitly enabled and the provider supports the Responses image generation tool. Codex has been tested against a fake backend; live account entitlement has not been verified. Coddy refuses image generation on direct model requests. Coddy sends the native tool with the conversation and saves returned images as session assets on the assistant message. Images appear in the answer and remain available after reloading the chat. Provider support and account access are required; enabling the setting alone does not guarantee an image. A generated assistant image is not automatically included as visual context in later prompts. To ask for an edit, download the image and reattach it as input with a multimodal model.
+For `openai` with an API key and `codex`, chat automatically includes the Responses image generation tool on each turn with that model. Access depends on the model and account. For other providers, including Kimi and Devin, chat sends ordinary turns without this tool. Coddy rejects direct model requests with an explicit image generation flag.
+
+Images are saved in the session and stay in the answer after a reload. The model does not automatically see them in later turns. To request an edit, download the picture and reattach it as input to a multimodal model.
 
 ## Composer file attachments (multimodal)
 
@@ -1765,7 +1777,7 @@ Use **New file** or **New folder** in the `⋯` menu to create an entry in the s
 
 *Editing source text on a phone with changed-line marks*
 
-A right click on a picture (a long press on a touch screen) opens a menu with **Copy
+A right click on a picture opens a menu with **Copy
 image** and **Save image**, here and everywhere else the web UI shows a picture: an
 attachment or a tool's picture in the chat, a diagram, the documentation and the
 full-screen viewer. **Copy image** puts the picture on the clipboard as a PNG, an SVG

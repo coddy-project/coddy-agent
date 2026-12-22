@@ -1,6 +1,7 @@
 import { useCallback, useState, useSyncExternalStore } from "react";
 import { useT } from "../i18n/I18nProvider";
-import { themeLabel, setLocale } from "../i18n/i18n";
+import { BuiltInThemeSwatch, ThemeSwatch } from "./ThemeSwatch";
+import { setLocale } from "../i18n/i18n";
 import {
   readUiLocaleCookie,
   writeUiLocaleCookie,
@@ -10,12 +11,7 @@ import {
   type UiLocale,
 } from "../i18n/localeCookie";
 import { isUiLocale, UI_LOCALES, UI_LOCALE_IDS } from "../i18n/locales";
-import {
-  UI_THEME_IDS,
-  LIGHT_THEMES,
-  type BuiltInUiThemeMode,
-  type UiThemeMode,
-} from "./themeCookie";
+import { UI_THEME_IDS, type UiThemeMode } from "./themeCookie";
 import {
   readAppliedUiTheme,
   subscribeAppliedUiTheme,
@@ -31,79 +27,6 @@ import {
   useSpecialRowLabel,
 } from "../settings/SettingsSpecialRows";
 import type { Owned, SettingsBlock } from "../extensions/contributions";
-
-/** Accent colours shown in each built-in theme's swatch. */
-const SWATCH_COLORS: Record<
-  BuiltInUiThemeMode,
-  { bg: string; accent: string; text: string }
-> = {
-  "coddy-system": { bg: "#09091c", accent: "#ffba83", text: "#faf9ff" },
-  dark: { bg: "#121212", accent: "#9333ea", text: "#ffffff" },
-  light: { bg: "#f8f8fa", accent: "#7c3aed", text: "#18181b" },
-  midnight: { bg: "#0d1117", accent: "#5865f2", text: "#e6edf3" },
-  "solarized-dark": { bg: "#002b36", accent: "#268bd2", text: "#839496" },
-  monokai: { bg: "#272822", accent: "#fd971f", text: "#f8f8f2" },
-  nord: { bg: "#2e3440", accent: "#88c0d0", text: "#eceff4" },
-  "rose-pine": { bg: "#191724", accent: "#c4a7e7", text: "#e0def4" },
-  neuraldeep: { bg: "#08090c", accent: "#00ff88", text: "#f8fafc" },
-};
-
-function ThemeSwatch(props: {
-  id: UiThemeMode;
-  label: string;
-  colors: { bg: string; accent: string; text: string };
-  mode: "light" | "dark";
-  active: boolean;
-  onClick: () => void;
-}) {
-  const { id, label, colors, mode, active, onClick } = props;
-
-  return (
-    <button
-      type="button"
-      className={`appearance-swatch${active ? " is-active" : ""}`}
-      aria-pressed={active}
-      aria-label={label}
-      data-testid={`theme-swatch-${id}`}
-      onClick={onClick}
-    >
-      <span
-        className="appearance-swatch-preview"
-        style={{ background: colors.bg }}
-        aria-hidden
-      >
-        <span
-          className="appearance-swatch-bar"
-          style={{
-            background:
-              mode === "light" ? "rgba(0,0,0,0.06)" : "rgba(255,255,255,0.06)",
-          }}
-        />
-        <span
-          className="appearance-swatch-dot"
-          style={{ background: colors.accent }}
-        />
-        <span className="appearance-swatch-lines" aria-hidden>
-          <span
-            style={{ background: colors.text, opacity: 0.45, width: "60%" }}
-          />
-          <span
-            style={{ background: colors.text, opacity: 0.25, width: "40%" }}
-          />
-          <span
-            style={{ background: colors.accent, opacity: 0.55, width: "50%" }}
-          />
-        </span>
-      </span>
-      <span
-        className="appearance-swatch-label"
-        style={{ color: colors.text, background: colors.bg }}
-      >
-        {label}
-      </span>
-    </button>
-  );
-}
 
 type LocaleChoice = "auto" | UiLocale;
 
@@ -225,12 +148,9 @@ export function AppearanceThemePicker(props: {
           aria-label={t("appearance.themeGroupAria")}
         >
           {UI_THEME_IDS.map((id) => (
-            <ThemeSwatch
+            <BuiltInThemeSwatch
               key={id}
               id={id}
-              label={themeLabel(id)}
-              colors={SWATCH_COLORS[id]}
-              mode={LIGHT_THEMES.has(id) ? "light" : "dark"}
               active={current === id}
               onClick={() => pick(id)}
             />

@@ -1,6 +1,5 @@
 import React from "react";
 import {
-  act,
   cleanup,
   fireEvent,
   render,
@@ -8,6 +7,7 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
+import { ImageMenuHost } from "../components/ImageMenu";
 import { AssistantMessage } from "./AssistantMessage";
 import { formatUtcToLocalFullDetail } from "./formatMessageTime";
 
@@ -135,3 +135,83 @@ test("opens a generated image in the lightbox", () => {
   );
   expect(screen.getByRole("dialog")).toHaveTextContent("result.png");
 });
+
+function generatedPicture() {
+  render(
+    <>
+      <ImageMenuHost />
+      <AssistantMessage
+        content=""
+        files={[
+          {
+            name: "result.png",
+            mimeType: "image/png",
+            url: "/coddy/sessions/s/assets/result.png",
+          },
+        ]}
+      />
+    </>,
+  );
+  return screen.getByTestId("generated-image");
+}
+
+test("offers a wallpaper preview for a generated image", () => {
+  const img = generatedPicture();
+  expect(screen.queryByRole("button", { name: /as wallpaper/ })).toBeNull();
+  fireEvent.contextMenu(img);
+  const menu = within(screen.getByRole("menu"));
+  expect(menu.getByRole("menuitem", { name: "Save image" })).toBeVisible();
+  expect(
+    menu.getByRole("menuitem", { name: "Use result.png as wallpaper" }),
+  ).toBeVisible();
+});
+
+test("a generated picture keeps its wallpaper menu in the viewer", () => {
+  fireEvent.click(generatedPicture());
+  fireEvent.contextMenu(within(screen.getByRole("dialog")).getByRole("img"));
+  expect(
+    screen.getByRole("menuitem", { name: "Use result.png as wallpaper" }),
+  ).toBeVisible();
+});
+
+test("the keyboard context menu on the image button includes wallpaper", () => {
+  const button = generatedPicture().closest("button")!;
+  button.focus();
+  fireEvent.contextMenu(button);
+  expect(
+    screen.getByRole("menuitem", { name: "Use result.png as wallpaper" }),
+  ).toBeVisible();
+  fireEvent.keyDown(document, { key: "Escape" });
+  expect(button).toHaveFocus();
+});
+
+test("the viewer picture can take keyboard focus and recovers it after Escape", () => {
+  fireEvent.click(generatedPicture());
+  const image = within(screen.getByRole("dialog")).getByRole("img");
+  expect(image.tabIndex).toBe(0);
+  image.focus();
+  fireEvent.contextMenu(image);
+  expect(screen.getAllByRole("menuitem")[0]).toHaveFocus();
+  fireEvent.keyDown(document, { key: "Escape" });
+  expect(image).toHaveFocus();
+});
+
+test.each([false, true])(
+  "tapping the picture actions opens Save and wallpaper without zooming (viewer: %s)",
+  (viewer) => {
+    const img = generatedPicture();
+    if (viewer) fireEvent.click(img);
+    const host = viewer ? within(screen.getByRole("dialog")) : screen;
+    const trigger = host.getByRole("button", {
+      name: "Actions for result.png",
+    });
+    fireEvent.click(trigger);
+    expect(screen.getByRole("menuitem", { name: "Save image" })).toBeVisible();
+    expect(
+      screen.getByRole("menuitem", { name: "Use result.png as wallpaper" }),
+    ).toBeVisible();
+    expect(screen.queryAllByRole("dialog")).toHaveLength(viewer ? 1 : 0);
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(trigger).toHaveFocus();
+  },
+);

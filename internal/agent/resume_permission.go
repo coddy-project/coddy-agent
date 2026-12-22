@@ -391,6 +391,8 @@ func (a *Agent) buildToolEnv(mode, sessionDir string) *tools.Env {
 		WebSearch:           webSearchSettings(a.cfg),
 		CanvasProjectTrust:  a.cfg.Tools.Canvas.ResolvedProjectTrust(),
 		AttachImage:         a.attachToolImage,
+		GeneratedWallpaper:  a.generatedWallpaper,
+		ProposeWallpaper:    func(p tools.WallpaperProposal) { a.callWallpaper = &p },
 		AttachResultDisplay: a.attachToolDisplay,
 		PublishFileEdit:     a.publishFileEdit,
 		ImageRefusal:        a.toolImageRefusal,

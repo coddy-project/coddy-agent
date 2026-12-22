@@ -137,6 +137,7 @@ type Agent struct {
 	// callImages are the pictures the running tool call handed the model
 	// (Env.AttachImage, tool_images.go); they ride on that call's result.
 	callImages            []llm.ImagePart
+	callWallpaper         *tools.WallpaperProposal
 	callDisplay           json.RawMessage
 	callData              json.RawMessage
 	callMutationPaths     []string
@@ -564,6 +565,8 @@ func (a *Agent) Run(ctx context.Context, prompt []acp.ContentBlock) (turnStop st
 		PreviewPublish:      previewPublishSettings(a.cfg),
 		CanvasProjectTrust:  a.cfg.Tools.Canvas.ResolvedProjectTrust(),
 		AttachImage:         a.attachToolImage,
+		GeneratedWallpaper:  a.generatedWallpaper,
+		ProposeWallpaper:    func(p tools.WallpaperProposal) { a.callWallpaper = &p },
 		AttachResultDisplay: a.attachToolDisplay,
 		PublishFileEdit:     a.publishFileEdit,
 		ImageRefusal:        a.toolImageRefusal,
@@ -2935,6 +2938,7 @@ func (a *Agent) executeToolCall(ctx context.Context, tc llm.ToolCall, env *tools
 	env.ToolCallID = strings.TrimSpace(tc.ID)
 	a.currentToolCallID = env.ToolCallID
 	a.callImages = nil
+	a.callWallpaper = nil
 	a.callMutationPaths = nil
 	a.callObservationPaths = nil
 	a.callHasHookText = false
@@ -3504,6 +3508,7 @@ func (a *Agent) finishDiscardedToolCall(sessionDir, sessionID string, tc llm.Too
 }
 
 func (a *Agent) finishToolCallWithDisplay(sessionDir, sessionID string, tc llm.ToolCall, result string, execErr error, status string, display, data json.RawMessage) {
+	defer func() { a.callWallpaper = nil }()
 	var todoPlanSnapshot []acp.PlanEntry
 	if status == "completed" {
 		todoPlanSnapshot = todoPlanSnapshotAfterToolCall(tc.Name, a.state, execErr)
@@ -3549,6 +3554,9 @@ func (a *Agent) finishToolCallWithDisplay(sessionDir, sessionID string, tc llm.T
 		coddyMeta["todoPlan"] = todoPlanSnapshot
 	}
 	if status == "completed" && execErr == nil {
+		if tc.Name == tools.WallpaperSetToolName && a.callWallpaper != nil {
+			previewMeta = wallpaperProposalMeta(previewMeta, *a.callWallpaper)
+		}
 		if tc.Name == tools.ShareFileToolName {
 			if artifact, ok := sharedArtifact(sessionDir, result); ok {
 				previewMeta = sharedArtifactMeta(previewMeta, sessionID, artifact)
@@ -3786,7 +3794,7 @@ func (a *Agent) inheritableToolDefinitions(mode string) []llm.ToolDefinition {
 	if a.subagent != nil {
 		filtered := defs[:0]
 		for _, def := range defs {
-			if def.Name != tools.ShareFileToolName {
+			if def.Name != tools.ShareFileToolName && def.Name != tools.WallpaperSetToolName {
 				filtered = append(filtered, def)
 			}
 		}

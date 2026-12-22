@@ -514,6 +514,26 @@ export const messagesRu: Record<string, string> = {
   "appearance.notifications.unsupported":
     "Этот браузер не показывает уведомления веб-страниц.",
   "appearance.wallpaper.orbit": "Орбита",
+  "appearance.image.action": "Использовать {name} как обои",
+  "appearance.image.actionShort": "Использовать как обои",
+  "appearance.image.title": "Предпросмотр обоев",
+  "appearance.image.cancel": "Отмена",
+  "appearance.image.suggestion": "Рекомендуемая тема",
+  "appearance.image.optional": "Чтобы сменить и тему, нажмите на плитку.",
+  "appearance.image.sample": "Пример текста",
+  "appearance.image.galleryNotice":
+    "При применении картинка добавится в галерею на сервере.",
+  "appearance.image.dim": "Затемнение",
+  "appearance.image.bright":
+    "Картинка яркая. Усильте затемнение, чтобы текст было легче читать.",
+  "appearance.image.error":
+    "Не удалось подготовить или применить картинку. Попробуйте ещё раз.",
+  "appearance.image.apply": "Применить обои",
+  "appearance.image.undo": "Отменить выбор обоев",
+  "appearance.image.undoFailed":
+    "Не удалось восстановить обои. Повторите отмену.",
+  "appearance.image.themeUnavailable":
+    "Обои и затемнение восстановлены. Прежняя тема недоступна.",
   "appearance.wallpaper.spaceport": "Космодром",
   "appearance.wallpaper.upload": "Загрузить картинку",
   "appearance.wallpaper.clear": "Убрать фон",
