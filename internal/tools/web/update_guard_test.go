@@ -43,3 +43,11 @@ func TestHTTPRequestCannotInstallOrRestartCoddy(t *testing.T) {
 		})
 	}
 }
+
+func TestUpdateGuardRootsRelativePath(t *testing.T) {
+	req := httptest.NewRequest(http.MethodPost, "/", nil)
+	req.URL.Path = "node/../coddy/update"
+	if guardUpdateRequest(req) == nil {
+		t.Fatal("relative update path was not blocked")
+	}
+}

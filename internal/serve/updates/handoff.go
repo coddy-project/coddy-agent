@@ -53,7 +53,7 @@ func (h *Handoff) Request(exe string, status update.Status, stop func()) error {
 	default:
 		return fmt.Errorf("automatic restart is unavailable for update route %q", status.Install.Route)
 	}
-	if len(h.args) < 2 || exe == "" || status.Latest == "" || stop == nil {
+	if len(h.args) < 2 || !filepath.IsAbs(exe) || status.Latest == "" || stop == nil {
 		return errUpdateRestartUnavailable
 	}
 	if fi, err := os.Stat(exe); err != nil || !fi.Mode().IsRegular() || fi.Mode().Perm()&0o111 == 0 {

@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -85,7 +86,12 @@ func (h *Handoff) Restart() error {
 }
 
 func execReplacement(exe string, args, env []string) error {
-	cmd := &exec.Cmd{Path: exe, Args: args, Env: env}
+	if !filepath.IsAbs(exe) {
+		return errors.New("restart requires an absolute executable path")
+	}
+	// Use the installation path, never argv[0] or a PATH lookup, for exec.
+	cmd := exec.Command(exe)
+	cmd.Args, cmd.Env = args, env
 	platform.AdaptCommand(cmd)
 	return syscall.Exec(cmd.Path, cmd.Args, cmd.Env)
 }

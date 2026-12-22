@@ -186,3 +186,24 @@ test.each([
     );
   },
 );
+
+test("hides server updates when the embedded mobile API denies the route", async () => {
+  const request = vi.fn(
+    async (_path: string, _init?: RequestInit) =>
+      new Response("Unavailable on mobile", { status: 403 }),
+  );
+  request.mockResolvedValueOnce(Response.json(status));
+  render(
+    <UpdateProvider request={request}>
+      <UpdateSettingsButton />
+    </UpdateProvider>,
+  );
+  const button = await screen.findByRole("button", {
+    name: "Update available",
+  });
+  fireEvent(document, new Event("visibilitychange"));
+  await waitFor(() => expect(button).not.toBeInTheDocument());
+  expect(request.mock.calls.some(([, init]) => init?.method === "POST")).toBe(
+    false,
+  );
+});

@@ -145,7 +145,7 @@ func transportFor(decompress bool, r route) http.RoundTripper {
 // Check the decoded path at every hop, including redirects that preserve POST.
 func guardUpdateRequest(req *http.Request) error {
 	if req.Method == http.MethodPost {
-		p := path.Clean(req.URL.Path)
+		p := path.Clean("/" + strings.Trim(req.URL.Path, "/"))
 		if strings.HasSuffix(p, "/coddy/update") || strings.HasSuffix(p, "/coddy/update/restart") {
 			return errors.New("confirm the Coddy update or restart in the user interface")
 		}

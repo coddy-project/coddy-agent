@@ -56,20 +56,6 @@ export function applyMeasureProbeStyles(
   return lineHeightPxFromComputed(cs);
 }
 
-export function measureLineVisualRows(
-  line: string,
-  textWidthPx: number,
-  lineHeightPx: number,
-  probe: HTMLElement,
-): number {
-  if (textWidthPx <= 0 || lineHeightPx <= 0) {
-    return 1;
-  }
-  probe.textContent = line.length > 0 ? line : "\u00a0";
-  const h = probe.offsetHeight;
-  return Math.max(1, Math.ceil((h - 1) / lineHeightPx));
-}
-
 export function measureAllVisualRows(
   lines: string[],
   textWidthPx: number,
@@ -77,17 +63,41 @@ export function measureAllVisualRows(
   probe: HTMLElement,
   cache?: Map<string, number>,
 ): number[] {
-  return lines.map((line) => {
-    const key = `${textWidthPx}:${lineHeightPx}:${line}`;
-    const cached = cache?.get(key);
-    if (cached !== undefined) return cached;
-    const rows = measureLineVisualRows(line, textWidthPx, lineHeightPx, probe);
-    if (cache) {
-      if (cache.size >= 50_000) cache.clear();
-      cache.set(key, rows);
+  if (textWidthPx <= 0 || lineHeightPx <= 0) return lines.map(() => 1);
+
+  const prefix = `${textWidthPx}:${lineHeightPx}:`;
+  const known = new Map<string, number>();
+  const pending = new Map<string, HTMLElement>();
+  const fragment = probe.ownerDocument.createDocumentFragment();
+  for (const line of lines) {
+    const cached = cache?.get(prefix + line);
+    if (cached !== undefined) known.set(line, cached);
+    else if (!pending.has(line)) {
+      const row = probe.ownerDocument.createElement("div");
+      row.style.cssText = "position:absolute;inset:0 0 auto";
+      row.textContent = line || "\u00a0";
+      pending.set(line, row);
+      fragment.append(row);
     }
-    return rows;
-  });
+  }
+
+  if (pending.size) {
+    // Measure after one DOM write, without forcing a new layout per line.
+    probe.replaceChildren(fragment);
+    for (const [line, row] of pending) {
+      const rows = Math.max(
+        1,
+        Math.ceil((row.offsetHeight - 1) / lineHeightPx),
+      );
+      known.set(line, rows);
+      if (cache) {
+        if (cache.size >= 50_000) cache.clear();
+        cache.set(prefix + line, rows);
+      }
+    }
+    probe.replaceChildren();
+  }
+  return lines.map((line) => known.get(line)!);
 }
 
 export function cursorLineIndex(text: string, selectionStart: number): number {

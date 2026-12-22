@@ -176,3 +176,15 @@ func TestFailedHealthRestoresArchiveEvenWhenCleanupFails(t *testing.T) {
 	}
 
 }
+
+func TestHandoffRejectsRelativeExecutable(t *testing.T) {
+	t.Chdir(t.TempDir())
+	if err := os.WriteFile("coddy", []byte("#!/bin/sh\nexit 0\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	h := NewHandoff([]string{"coddy", "serve"}, nil, nil)
+	status := update.Status{Latest: "999.0.0", Install: update.InstallInfo{Route: update.RoutePackage}}
+	if err := h.Request("coddy", status, func() { t.Fatal("stopped for a relative executable") }); err == nil || h.Pending() {
+		t.Fatal("accepted relative executable")
+	}
+}
