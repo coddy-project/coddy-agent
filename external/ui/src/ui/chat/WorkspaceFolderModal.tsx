@@ -7,6 +7,7 @@ import React, {
 } from "react";
 import { useT } from "../i18n/I18nProvider";
 import { useEscapeCloses } from "../components/useEscapeCloses";
+import { PanelHelp } from "../PanelHelp";
 import { GitDialog } from "./GitDialog";
 import { Switch } from "../settings/Switch";
 import { createPortal } from "react-dom";
@@ -176,7 +177,7 @@ function FolderBrowser(props: Props) {
           if (event.key !== "Tab") return;
           const dialog = event.currentTarget;
           const stops = dialog.querySelectorAll<HTMLElement>(
-            'button:not(:disabled), input:not(:disabled):not([tabindex="-1"])',
+            'a[href], button:not(:disabled), input:not(:disabled):not([tabindex="-1"])',
           );
           const first = stops[0];
           const last = stops[stops.length - 1];
@@ -191,9 +192,15 @@ function FolderBrowser(props: Props) {
         }}
       >
         <div className="sessions-head workspace-modal-head">
-          <span className="workspace-modal-title">
-            {t("composer.folderModal.title")}
-          </span>
+          <div className="panel-title-row">
+            <span className="workspace-modal-title">
+              {t("composer.folderModal.title")}
+            </span>
+            <PanelHelp
+              page="surfaces/web-ui#per-session-workspace-folder--branch--worktree"
+              newTab
+            />
+          </div>
           <button
             type="button"
             className="sessions-close"

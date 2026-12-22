@@ -3,6 +3,22 @@
 
 @use "../abstracts" as *;
 
+[data-theme="light"] .sessions-filter-trigger,
+[data-theme="light"] .sessions-close {
+  background: var(--coddy-surface-muted);
+}
+
+[data-theme="light"] .sessions-filter-trigger:hover,
+[data-theme="light"] .sessions-filter-trigger:focus-visible,
+[data-theme="light"] .sessions-filter-trigger.is-open,
+[data-theme="light"] .sessions-close:hover,
+[data-theme="light"] .sessions-close:focus-visible,
+[data-theme="light"]
+  .statistics-view
+  .statistics-filter-trigger[aria-expanded="true"] {
+  background: mix-text(10%);
+}
+
 [data-theme="light"] .settings-error {
   color: #b91c1c;
 }
