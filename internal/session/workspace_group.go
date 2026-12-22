@@ -15,18 +15,18 @@ import (
 )
 
 // UseSavedWorkspaceGroup opts new local sessions into the operator's saved
-// definition. Reopening a chat always uses that chat's materialized snapshot.
+// definition.
 func (m *Manager) UseSavedWorkspaceGroup(on bool) { m.useSavedGroup.Store(on) }
 
 func (m *Manager) newWorkspaceGroup(cwd string) (*workspace.Group, error) {
 	if !m.useSavedGroup.Load() {
 		return nil, nil
 	}
-	g, err := workspace.Load(m.activeCfg().Paths.Home, cwd)
+	g, err := workspace.LoadForEdit(m.activeCfg().Paths.Home, cwd)
 	if err != nil {
 		return nil, err
 	}
-	if len(g.Folders) == 0 {
+	if g.Revision == "" {
 		return nil, fmt.Errorf("no saved workspace group for %s", cwd)
 	}
 	resolved, err := workspace.Resolve(cwd, g)
@@ -34,7 +34,7 @@ func (m *Manager) newWorkspaceGroup(cwd string) (*workspace.Group, error) {
 		return nil, err
 	}
 	resolved.Name = workspaceGroupName(cwd, resolved.Name)
-	resolved.ID = workspace.Identity(cwd, resolved.Name)
+	resolved.ID = workspace.ProjectID(cwd, g)
 	return &resolved, nil
 }
 
@@ -54,14 +54,31 @@ func (m *Manager) ApplyWorkspaceGroup(ctx context.Context, st *State, g workspac
 	}
 	old := st.groupSnapshot()
 	var next *workspace.Group
-	if len(g.Folders) > 0 {
+	if g.Revision != "" {
+		if g.ID == "" {
+			return fmt.Errorf("linked workspace group requires an ID")
+		}
+		id := g.ID
+		g, err = workspace.LoadForEdit(m.activeCfg().Paths.Home, st.GetCWD())
+		if err != nil {
+			return err
+		}
+		if g.ID != id {
+			return fmt.Errorf("saved workspace group not found")
+		}
+	}
+	if len(g.Folders) > 0 || g.Name != "" || g.Revision != "" {
 		resolved, err := workspace.Resolve(st.GetCWD(), g)
 		if err != nil {
 			return err
 		}
 		cwd := st.GetCWD()
 		resolved.Name = workspaceGroupName(cwd, resolved.Name)
-		resolved.ID = workspace.Identity(cwd, resolved.Name)
+		if g.Revision != "" {
+			resolved.ID = workspace.ProjectID(cwd, g)
+		} else {
+			resolved.ID = workspace.Identity(cwd, resolved.Name)
+		}
 		next = &resolved
 	}
 	if err = ctx.Err(); err != nil {
@@ -70,6 +87,42 @@ func (m *Manager) ApplyWorkspaceGroup(ctx context.Context, st *State, g workspac
 	st.setGroupSnapshot(next)
 	if m.store != nil && !st.bundleDeferred.Load() {
 		if err = m.store.Save(st); err != nil {
+			st.setGroupSnapshot(old)
+			return fmt.Errorf("save workspace group: %w", err)
+		}
+	}
+	return nil
+}
+
+// refreshWorkspaceGroup runs under the session turn lock before prompt setup.
+func (m *Manager) refreshWorkspaceGroup(st *State) error {
+	old := st.groupSnapshot()
+	if old == nil || st.Subagent() != nil {
+		return nil
+	}
+	if old.ID == "" && old.Name == "" && len(old.Folders) == 0 {
+		return nil
+	}
+	cwd := st.GetCWD()
+	id := workspace.ProjectID(cwd, *old)
+	g, found, err := workspace.LoadShared(m.activeCfg().Paths.Home, cwd, id)
+	if err != nil {
+		return fmt.Errorf("load saved workspace group: %w", err)
+	}
+	// Forgetting or replacing a project leaves the last effective snapshot
+	// attached to the chat. A different ID must never grant it new access.
+	if !found || g.Revision == old.Revision {
+		return nil
+	}
+	resolved, err := workspace.Resolve(cwd, g)
+	if err != nil {
+		return fmt.Errorf("resolve saved workspace group: %w", err)
+	}
+	resolved.Name = workspaceGroupName(cwd, resolved.Name)
+	resolved.ID = workspace.ProjectID(cwd, g)
+	st.setGroupSnapshot(&resolved)
+	if m.store != nil && !st.bundleDeferred.Load() {
+		if err := m.store.Save(st); err != nil {
 			st.setGroupSnapshot(old)
 			return fmt.Errorf("save workspace group: %w", err)
 		}

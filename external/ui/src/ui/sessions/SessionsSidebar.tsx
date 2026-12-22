@@ -8,6 +8,7 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from "react";
 import { useT } from "../i18n/I18nProvider";
+import { savedProjectsChanged } from "../chat/workspaceGroup";
 import { PanelHelp } from "../PanelHelp";
 import { ExtensionAnchor } from "../extensions/ExtensionAnchor";
 import {
@@ -296,8 +297,11 @@ export function SessionsSidebar(props: {
     groupMode === "project" || (filtersOpen && !!props.onProjectFilterChange);
   useEffect(() => {
     if (!isOpen || !needsProjects) return;
-    const controller = new AbortController();
+    let pending: AbortController | undefined;
     async function readProjects() {
+      pending?.abort();
+      const controller = new AbortController();
+      pending = controller;
       try {
         const response = await fetch("/coddy/workspace/groups", {
           signal: controller.signal,
@@ -314,7 +318,11 @@ export function SessionsSidebar(props: {
       }
     }
     void readProjects();
-    return () => controller.abort();
+    window.addEventListener(savedProjectsChanged, readProjects);
+    return () => {
+      pending?.abort();
+      window.removeEventListener(savedProjectsChanged, readProjects);
+    };
   }, [isOpen, needsProjects]);
   const extensionFilters = useExtensionSessionFilters();
   // An extension predicate needs the actual row, not just its grouping fields.

@@ -1836,6 +1836,16 @@ func (m *Manager) beginTurn(ctx context.Context, sessionID string, state *State,
 			return nil, nil, err
 		}
 	}
+	if !adm.noQueue {
+		if err := m.refreshWorkspaceGroup(state); err != nil {
+			unlock()
+			clearActive()
+			if !m.SessionTurnActiveInProcess(sessionID) {
+				state.EndTurnProgress(turnStartedAt)
+			}
+			return nil, nil, err
+		}
+	}
 	// From here the session is running a turn, so a follow-up written while it
 	// works has somewhere to go (turn_queue.go), and the clients watching this
 	// turn are told when it changes. The notifier is installed before the queue

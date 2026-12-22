@@ -101,11 +101,16 @@ project after trust approval. Changing to another access clears the list.
 Read-only session access limits the
 whole chat to read-only tools, without shell commands or delegation.
 
-Load saved project reads the preset for the primary folder into the editor.
-Save project and Forget saved project update that preset, not the current
-chat. Apply selects the draft for the first send; no preset loads by
-itself. The first send applies it after the pending path and branch, before
-the prompt. An error leaves the prompt unsent. Once the chat starts, the
+Load saved project reads the primary folder's saved definition. Save project
+and Apply both persist edits to a loaded project under its existing ID, even
+on rename. Each chat, including earlier snapshots with that ID, picks up the
+changes before its next prompt. Forgetting or replacing a project leaves old
+chats with their last applied settings. A running turn never changes roots.
+
+Apply selects the project for this chat. For an unsaved draft the first send
+saves it after selecting the folder and branch but before describing or sending
+the prompt. Confirm before replacing another saved project. A refusal or a
+workspace error keeps the draft and sends no prompt. Once the chat starts, the
 plate shows the project's name and additional folder count in place of its
 editor. The editor uses the shared glass panel tokens at every width and
 stacks its fields in one scrollable column on a phone. At every width the three storage

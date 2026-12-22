@@ -1,6 +1,7 @@
 package workspace
 
 import (
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -11,19 +12,42 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/EvilFreelancer/coddy-agent/internal/gitws"
 	"github.com/EvilFreelancer/coddy-agent/internal/mcp"
+	"github.com/EvilFreelancer/coddy-agent/internal/platform"
 )
 
 const maxDefinitionBytes = 1 << 20
 
 var ErrDefinitionTooLarge = errors.New("saved workspace project exceeds 1 MiB")
 
+var groupWriteFallback sync.Mutex
+
 type GroupIdentity struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
 }
+
+type GroupVersion struct {
+	GroupIdentity
+	Revision string `json:"revision"`
+}
+
+// RevisionConflict reports the current version, or nil if no record exists.
+type RevisionConflict struct {
+	Current *GroupVersion
+}
+
+func (*RevisionConflict) Error() string { return "saved workspace project has changed" }
+
+// InvalidDefinition reports a group that could not be validated before saving.
+type InvalidDefinition struct{ Err error }
+
+func (e *InvalidDefinition) Error() string { return e.Err.Error() }
+
+func (e *InvalidDefinition) Unwrap() error { return e.Err }
 
 func identityFromKey(key, name string) string {
 	sum := sha256.Sum256([]byte(key + "\x00" + name))
@@ -34,6 +58,18 @@ func identityFromKey(key, name string) string {
 func Identity(cwd, name string) string {
 	sum := sha256.Sum256([]byte(mcp.TrustWorkspace(cwd)))
 	return identityFromKey(hex.EncodeToString(sum[:]), name)
+}
+
+// ProjectID returns the shared ID, or the identity of a legacy named snapshot.
+func ProjectID(cwd string, g Group) string {
+	if g.ID != "" {
+		return g.ID
+	}
+	name := g.Name
+	if name == "" && cwd != "" {
+		name = filepath.Base(filepath.Clean(cwd))
+	}
+	return Identity(cwd, name)
 }
 
 // ListGroups reads only managed definitions, without inspecting their folders.
@@ -111,7 +147,11 @@ func ListGroups(home string) ([]GroupIdentity, error) {
 			return nil, fmt.Errorf("workspace group %s: %w", name, err)
 		}
 		if group.Name != "" {
-			groups = append(groups, GroupIdentity{ID: identityFromKey(key, group.Name), Name: group.Name})
+			id := identityFromKey(key, group.Name)
+			if group.Revision != "" && group.ID != "" {
+				id = group.ID
+			}
+			groups = append(groups, GroupIdentity{ID: id, Name: group.Name})
 		}
 	}
 	sort.Slice(groups, func(i, j int) bool {
@@ -134,7 +174,7 @@ func groupPath(home, cwd string) (string, error) {
 
 // Save stores validated source paths without materializing branch worktrees.
 func Save(home, cwd string, g Group) error {
-	g.ID = ""
+	g.ID, g.Revision = "", ""
 	g, err := Validate(cwd, g)
 	if err != nil {
 		return err
@@ -143,15 +183,89 @@ func Save(home, cwd string, g Group) error {
 	if err != nil {
 		return err
 	}
+	return withGroupWriteLock(path, func() error { return writeGroup(path, g) })
+}
+
+// SaveGuarded compares the revision and writes under the same project lock.
+// An empty expected revision allows creation only; replacing always requires
+// the current revision when a record already exists.
+func SaveGuarded(home, cwd string, g Group, expectedRevision string, replace bool) (Group, error) {
+	path, err := groupPath(home, cwd)
+	if err != nil {
+		return Group{}, err
+	}
+	var saved Group
+	err = withGroupWriteLock(path, func() error {
+		current, data, err := readGroup(path)
+		if err != nil {
+			return err
+		}
+		if data == nil && expectedRevision != "" {
+			return &RevisionConflict{}
+		}
+		if data != nil {
+			current = groupForEdit(cwd, current, data)
+			if current.Revision != expectedRevision {
+				return &RevisionConflict{Current: &GroupVersion{
+					GroupIdentity: GroupIdentity{ID: current.ID, Name: current.Name},
+					Revision:      current.Revision,
+				}}
+			}
+		}
+		g.ID, g.Revision = "", ""
+		g, err = Validate(cwd, g)
+		if err != nil {
+			return &InvalidDefinition{Err: err}
+		}
+		g.ID = ProjectID(cwd, g)
+		if data != nil {
+			if !replace {
+				g.ID = current.ID
+			} else if g.ID == current.ID {
+				g.ID = Identity(cwd, rand.Text())
+			}
+		}
+		g.Revision = rand.Text()
+		if err := writeGroup(path, g); err != nil {
+			return err
+		}
+		saved = g
+		return nil
+	})
+	return saved, err
+}
+
+func withGroupWriteLock(path string, write func() error) error {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return err
+	}
+	info, err := os.Lstat(dir)
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("workspace group store is not a directory")
+	}
+	if !platform.FileLockingAvailable {
+		groupWriteFallback.Lock()
+		defer groupWriteFallback.Unlock()
+	}
+	unlock, err := platform.LockFile(path + ".lock")
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	return write()
+}
+
+func writeGroup(path string, g Group) error {
 	data, err := json.MarshalIndent(g, "", "  ")
 	if err != nil {
 		return err
 	}
 	if len(data)+1 > maxDefinitionBytes {
 		return ErrDefinitionTooLarge
-	}
-	if err = os.MkdirAll(filepath.Dir(path), 0700); err != nil {
-		return err
 	}
 	tmp, err := os.CreateTemp(filepath.Dir(path), ".group-*")
 	if err != nil {
@@ -170,31 +284,110 @@ func Save(home, cwd string, g Group) error {
 
 // Load reads only the operator's saved definition; an absent definition is empty.
 func Load(home, cwd string) (Group, error) {
+	return loadSavedGroup(home, cwd, false)
+}
+
+// LoadForEdit adds the current ID and revision to the saved definition. Legacy
+// definitions receive a deterministic revision in this read view only.
+func LoadForEdit(home, cwd string) (Group, error) {
+	return loadSavedGroup(home, cwd, true)
+}
+
+func loadSavedGroup(home, cwd string, edit bool) (Group, error) {
 	path, err := groupPath(home, cwd)
 	if err != nil {
 		return Group{}, err
 	}
-	data, err := os.ReadFile(path)
+	g, data, err := readGroup(path)
+	if err != nil || data == nil {
+		return Group{}, err
+	}
+	if err := validateSavedPaths(g); err != nil {
+		return Group{}, err
+	}
+	if edit {
+		g = groupForEdit(cwd, g, data)
+	}
+	return g, nil
+}
+
+// LoadShared reads a current shared definition only for the supplied project
+// ID; legacy or unrelated records do not trigger folder validation.
+func LoadShared(home, cwd, id string) (Group, bool, error) {
+	if id == "" {
+		return Group{}, false, nil
+	}
+	path, err := groupPath(home, cwd)
+	if err != nil {
+		return Group{}, false, err
+	}
+	g, _, err := readGroup(path)
+	if err != nil || g.Revision == "" || g.ID != id {
+		return Group{}, false, err
+	}
+	if _, err := directory(cwd); err != nil {
+		return Group{}, false, err
+	}
+	if err := validateSavedPaths(g); err != nil {
+		return Group{}, false, err
+	}
+	return g, true, nil
+}
+
+func groupForEdit(cwd string, g Group, data []byte) Group {
+	g.ID = ProjectID(cwd, g)
+	if g.Revision == "" {
+		sum := sha256.Sum256(data)
+		g.Revision = hex.EncodeToString(sum[:])
+	}
+	return g
+}
+
+func readGroup(path string) (Group, []byte, error) {
+	root, err := os.OpenRoot(filepath.Dir(path))
 	if os.IsNotExist(err) {
-		return Group{}, nil
+		return Group{}, nil, nil
 	}
 	if err != nil {
-		return Group{}, err
+		return Group{}, nil, err
+	}
+	defer func() { _ = root.Close() }()
+	f, err := gitws.OpenRegularIn(root, filepath.Base(path))
+	if os.IsNotExist(err) {
+		return Group{}, nil, nil
+	}
+	if err != nil {
+		return Group{}, nil, err
+	}
+	defer func() { _ = f.Close() }()
+	data, err := io.ReadAll(io.LimitReader(f, maxDefinitionBytes+1))
+	if err != nil {
+		return Group{}, nil, err
+	}
+	if len(data) > maxDefinitionBytes {
+		return Group{}, nil, ErrDefinitionTooLarge
 	}
 	var g Group
 	if err = json.Unmarshal(data, &g); err != nil {
-		return Group{}, err
+		return Group{}, nil, err
 	}
+	if g.Revision == "" {
+		g.ID = ""
+	}
+	return g, data, nil
+}
+
+func validateSavedPaths(g Group) error {
 	for _, folder := range g.Folders {
 		resolved, err := directory(folder.Path)
 		if err != nil {
-			return Group{}, fmt.Errorf("saved folder %q: %w", folder.Name, err)
+			return fmt.Errorf("saved folder %q: %w", folder.Name, err)
 		}
 		if !filepath.IsAbs(folder.Path) || filepath.Clean(folder.Path) != resolved {
-			return Group{}, fmt.Errorf("saved folder %q no longer resolves to its saved path %q", folder.Name, folder.Path)
+			return fmt.Errorf("saved folder %q no longer resolves to its saved path %q", folder.Name, folder.Path)
 		}
 	}
-	return g, nil
+	return nil
 }
 
 // Delete removes the saved definition, if any.
@@ -203,9 +396,14 @@ func Delete(home, cwd string) error {
 	if err != nil {
 		return err
 	}
-	err = os.Remove(path)
-	if os.IsNotExist(err) {
+	if _, err := os.Lstat(filepath.Dir(path)); os.IsNotExist(err) {
 		return nil
 	}
-	return err
+	return withGroupWriteLock(path, func() error {
+		err := os.Remove(path)
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
+	})
 }

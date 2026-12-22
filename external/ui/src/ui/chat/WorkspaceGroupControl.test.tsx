@@ -1,11 +1,12 @@
 import {
   cleanup,
   fireEvent,
-  render,
+  render as renderUI,
   screen,
   waitFor,
 } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
+import { ConfirmProvider } from "../components/useConfirm";
 import { getLocale, initLocale } from "../i18n/i18n";
 import type { WorkspaceGroup } from "./workspaceGroup";
 import { WorkspaceGroupControl } from "./WorkspaceGroupControl";
@@ -13,6 +14,9 @@ import { WorkspaceBar } from "./WorkspaceBar";
 
 const path = "/projects/Store.Front";
 const extra = "/projects/api";
+const endpoint = `/coddy/workspace/group?path=${encodeURIComponent(path)}`;
+const render = (ui: React.ReactElement) =>
+  renderUI(ui, { wrapper: ConfirmProvider });
 
 afterEach(() => {
   cleanup();
@@ -94,7 +98,11 @@ test("folder browsing starts with safe defaults and storage does not select a gr
       return Response.json({ path: extra, parent: "/projects", folders: [] });
     }
     if (init?.method === "PUT")
-      return Response.json(JSON.parse(String(init.body)));
+      return Response.json({
+        ...JSON.parse(String(init.body)),
+        id: "p1",
+        revision: "r1",
+      });
     return Response.json({ folders: [] });
   });
   vi.stubGlobal("fetch", fetchGroup);
@@ -157,7 +165,7 @@ test("folder browsing starts with safe defaults and storage does not select a gr
   fireEvent.click(screen.getByRole("button", { name: "Save project" }));
   await screen.findByText("Project saved for this folder.");
   expect(fetchGroup).toHaveBeenLastCalledWith(
-    `/coddy/workspace/group?path=${encodeURIComponent(path)}`,
+    `${endpoint}&expectedRevision=`,
     expect.objectContaining({ method: "PUT" }),
   );
   const group = {
@@ -216,6 +224,8 @@ test("the locked workspace plate summarizes the group without an edit button", (
 });
 
 const groupWithMcpTools = {
+  id: "p1",
+  revision: "r1",
   name: "Product",
   folders: [
     {
@@ -232,7 +242,7 @@ async function loadGroupWithMcpTools() {
   const fetchGroup = vi.fn(async (_url: string, init?: RequestInit) =>
     Response.json(
       init?.method === "PUT"
-        ? JSON.parse(String(init.body))
+        ? { ...JSON.parse(String(init.body)), revision: "r2" }
         : groupWithMcpTools,
     ),
   );
@@ -284,7 +294,13 @@ test("workspace MCP tools survive other edits and save as a list of qualified na
     expected,
   );
   fireEvent.click(screen.getByRole("button", { name: "Apply" }));
-  expect(onChange).toHaveBeenCalledWith(expected);
+  await waitFor(() =>
+    expect(onChange).toHaveBeenCalledWith({ ...expected, revision: "r2" }),
+  );
+  expect(fetchGroup.mock.calls.map(([url]) => url)).toEqual([
+    endpoint,
+    `${endpoint}&expectedRevision=r1`,
+  ]);
 });
 
 test.each(["instructions", "read_only"])(
@@ -307,6 +323,7 @@ test.each(["instructions", "read_only"])(
       target: { value: access },
     });
     fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+    await waitFor(() => expect(onChange).toHaveBeenCalledOnce());
     const folder = onChange.mock.lastCall?.[0]?.folders[0];
     expect(folder).toMatchObject({ access });
     expect(folder).not.toHaveProperty("mcpTools");
@@ -343,10 +360,134 @@ test("loaded dependencies match folder names regardless of case", () => {
 });
 
 test("a saved draft without folders keeps its name and cannot be applied yet", async () => {
-  vi.stubGlobal("fetch", async () => Response.json({ name: "Next release" }));
+  vi.stubGlobal("fetch", async () =>
+    Response.json({ id: "p1", revision: "r1", name: "Next release" }),
+  );
   render(<WorkspaceGroupControl path={path} group={null} onChange={vi.fn()} />);
   fireEvent.click(screen.getByTestId("workspace-group-control"));
   fireEvent.click(screen.getByRole("button", { name: "Load saved project" }));
   await screen.findByDisplayValue("Next release");
   expect(screen.getByRole("button", { name: "Apply" })).toBeDisabled();
+});
+
+const loadedGroup: WorkspaceGroup = {
+  id: "p1",
+  revision: "r1",
+  name: "Product",
+  folders: [
+    { name: "api", path: extra, access: "workspace", instructions: "off" },
+  ],
+};
+
+test("Apply saves a renamed project from props before selecting the server result", async () => {
+  const group = loadedGroup;
+  const saved = { ...group, name: "Release", revision: "r2" };
+  const fetchGroup = vi.fn(async () => Response.json(saved));
+  vi.stubGlobal("fetch", fetchGroup);
+  const onChange = vi.fn();
+  render(
+    <WorkspaceGroupControl path={path} group={group} onChange={onChange} />,
+  );
+  fireEvent.click(screen.getByTestId("workspace-group-control"));
+  fireEvent.change(screen.getByLabelText("Project name"), {
+    target: { value: " Release " },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+  expect(onChange).not.toHaveBeenCalled();
+  expect(screen.getByRole("button", { name: "Apply" })).toBeDisabled();
+  await waitFor(() => expect(onChange).toHaveBeenCalledWith(saved));
+  expect(fetchGroup).toHaveBeenCalledWith(
+    `${endpoint}&expectedRevision=r1`,
+    expect.objectContaining({
+      method: "PUT",
+      body: JSON.stringify({ ...group, name: "Release" }),
+    }),
+  );
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+test("refusing to replace another project leaves the draft in the editor", async () => {
+  const fetchGroup = vi.fn(async () =>
+    Response.json(
+      {
+        error: { message: "conflict" },
+        current: { id: "p1", revision: "r1", name: "Other" },
+      },
+      { status: 409 },
+    ),
+  );
+  fetchGroup.mockResolvedValueOnce(Response.json({ folders: [] }));
+  vi.stubGlobal("fetch", fetchGroup);
+  const onChange = vi.fn();
+  render(
+    <WorkspaceGroupControl
+      path={path}
+      group={{
+        name: "New",
+        folders: [
+          {
+            name: "api",
+            path: extra,
+            access: "workspace",
+            instructions: "off",
+          },
+        ],
+      }}
+      onChange={onChange}
+    />,
+  );
+  fireEvent.click(screen.getByTestId("workspace-group-control"));
+  fireEvent.click(screen.getByRole("button", { name: "Save project" }));
+  expect(await screen.findByText('Replace project "Other"?')).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  await waitFor(() =>
+    expect(screen.getByRole("button", { name: "Apply" })).toBeEnabled(),
+  );
+  expect(screen.getByDisplayValue("New")).toBeVisible();
+  expect(fetchGroup).toHaveBeenCalledTimes(2);
+  expect(onChange).not.toHaveBeenCalled();
+});
+
+test("Save refreshes the pending project and Apply reuses that revision without writing twice", async () => {
+  const group = loadedGroup;
+  const saved = { ...group, name: "Release", revision: "r2" };
+  const fetchGroup = vi.fn(async () => Response.json(saved));
+  vi.stubGlobal("fetch", fetchGroup);
+  const onChange = vi.fn();
+  render(
+    <WorkspaceGroupControl path={path} group={group} onChange={onChange} />,
+  );
+  fireEvent.click(screen.getByTestId("workspace-group-control"));
+  fireEvent.change(screen.getByLabelText("Project name"), {
+    target: { value: "Release" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Save project" }));
+  await screen.findByText("Project saved for this folder.");
+  expect(onChange).toHaveBeenCalledWith(saved);
+  fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(fetchGroup).toHaveBeenCalledOnce();
+  expect(onChange).toHaveBeenLastCalledWith(saved);
+});
+
+test("a failed Apply keeps the edited project available for retry", async () => {
+  vi.stubGlobal("fetch", async () =>
+    Response.json({ error: { message: "Write failed" } }, { status: 500 }),
+  );
+  const onChange = vi.fn();
+  render(
+    <WorkspaceGroupControl
+      path={path}
+      group={loadedGroup}
+      onChange={onChange}
+    />,
+  );
+  fireEvent.click(screen.getByTestId("workspace-group-control"));
+  fireEvent.change(screen.getByLabelText("Project name"), {
+    target: { value: "Release" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Write failed");
+  expect(screen.getByDisplayValue("Release")).toBeEnabled();
+  expect(onChange).not.toHaveBeenCalled();
 });

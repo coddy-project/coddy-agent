@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 
 	"github.com/EvilFreelancer/coddy-agent/internal/mcp"
@@ -34,14 +35,43 @@ func (s *Server) coddyWorkspaceGroup(w http.ResponseWriter, r *http.Request) {
 	var err error
 	switch r.Method {
 	case http.MethodGet, http.MethodHead:
-		group, err = workspace.Load(home, cwd)
+		group, err = workspace.LoadForEdit(home, cwd)
 	case http.MethodPut:
-		group, ok = parseWorkspaceGroup(w, r, cwd)
+		query, queryErr := url.ParseQuery(r.URL.RawQuery)
+		if queryErr != nil {
+			http.Error(w, errorJSON("invalid workspace group query"), http.StatusBadRequest)
+			return
+		}
+		group, ok = parseWorkspaceGroup(w, r)
 		if !ok {
 			return
 		}
-		err = workspace.Save(home, cwd, group)
-		if errors.Is(err, workspace.ErrDefinitionTooLarge) {
+		if expected, guarded := query["expectedRevision"]; guarded {
+			replace := query["replace"]
+			if len(expected) != 1 || len(replace) > 1 || (len(replace) == 1 && replace[0] != "true" && replace[0] != "false") {
+				http.Error(w, errorJSON("invalid workspace group revision guard"), http.StatusBadRequest)
+				return
+			}
+			group, err = workspace.SaveGuarded(home, cwd, group, expected[0], query.Get("replace") == "true")
+			var conflict *workspace.RevisionConflict
+			if errors.As(err, &conflict) {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusConflict)
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"error": map[string]string{"message": conflict.Error()}, "current": conflict.Current,
+				})
+				return
+			}
+		} else {
+			group, err = workspace.Validate(cwd, group)
+			if err != nil {
+				http.Error(w, errorJSON(err.Error()), http.StatusBadRequest)
+				return
+			}
+			err = workspace.Save(home, cwd, group)
+		}
+		var invalid *workspace.InvalidDefinition
+		if errors.Is(err, workspace.ErrDefinitionTooLarge) || errors.As(err, &invalid) {
 			http.Error(w, errorJSON(err.Error()), http.StatusBadRequest)
 			return
 		}
@@ -54,7 +84,7 @@ func (s *Server) coddyWorkspaceGroup(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.Method == http.MethodGet || r.Method == http.MethodHead {
 		if ids, present := r.URL.Query()["projectId"]; present {
-			if len(ids) != 1 || group.Name == "" || workspace.Identity(cwd, group.Name) != ids[0] {
+			if len(ids) != 1 || group.ID == "" || group.ID != ids[0] {
 				http.Error(w, errorJSON("workspace project not found"), http.StatusNotFound)
 				return
 			}
@@ -64,26 +94,22 @@ func (s *Server) coddyWorkspaceGroup(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	w.Header().Set("Content-Type", "application/json")
-	if group.Name == "" && group.Description == "" && len(group.DependsOn) == 0 && len(group.Folders) == 0 {
+	if group.ID == "" && group.Name == "" && group.Description == "" && len(group.DependsOn) == 0 && len(group.Folders) == 0 {
 		_ = json.NewEncoder(w).Encode(map[string][]workspace.Folder{"folders": {}})
 		return
 	}
 	_ = json.NewEncoder(w).Encode(group)
 }
 
-func parseWorkspaceGroup(w http.ResponseWriter, r *http.Request, cwd string) (workspace.Group, bool) {
+func parseWorkspaceGroup(w http.ResponseWriter, r *http.Request) (workspace.Group, bool) {
 	var group *workspace.Group
 	dec := json.NewDecoder(r.Body)
 	if err := dec.Decode(&group); err != nil || group == nil || dec.Decode(new(json.RawMessage)) != io.EOF {
 		http.Error(w, errorJSON("invalid workspace group JSON"), http.StatusBadRequest)
 		return workspace.Group{}, false
 	}
-	validated, err := workspace.Validate(cwd, *group)
-	if err != nil {
-		http.Error(w, errorJSON(err.Error()), http.StatusBadRequest)
-		return workspace.Group{}, false
-	}
-	return validated, true
+	group.ID, group.Revision = "", ""
+	return *group, true
 }
 
 func addSessionWorkspaceGroup(payload map[string]interface{}, st *session.State) {

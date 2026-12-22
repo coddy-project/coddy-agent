@@ -1,6 +1,6 @@
 # Multi-folder projects
 
-A project brings several folders into one chat. Choose the primary folder and add the others. Coddy records the paths and settings for that session. Editing or deleting the saved project leaves existing chats unchanged.
+A project brings several folders together. All its chats share the same settings. If you rename the project, old and new chats stay under one heading in History.
 
 ![Project editor with catalog-api and handbook folders](../assets/workspace-groups/workspace-groups-editor-dark-1280.png)
 
@@ -8,15 +8,21 @@ The primary folder comes first. Open **Advanced settings** for any folder and se
 
 ![Workspace group from saved definition to session and delegated project](../assets/diagrams/workspace-groups.png)
 
-Coddy resolves the paths when you apply the project. When you delegate a task, Coddy checks trust in the target project and enforces the parent session’s limits.
+Each chat picks up changes before its next prompt. A running task keeps the settings it started with. If a saved folder is missing or its path now points elsewhere, Coddy blocks the request. When you delegate a task, Coddy checks trust in the target project and enforces the parent session’s limits.
 
 ## Save and use a project
 
-In a new chat, select the primary folder, open **Project** and add folders. The question mark next to **Project** opens this guide in a new tab without closing the editor. Hover over a button at the bottom left or focus it to see its action. Choose **Save project** to reuse it in other chats. **Load saved project** opens it in the editor. Choose **Apply** to use the project in this chat before the first message.
+In a new chat, select the primary folder, open **Project** and add folders. The question mark next to **Project** opens this guide in a new tab without closing the editor. Hover over a button at the bottom left or focus it to see its action.
+
+Choose **Apply** to select a project for this chat. Coddy saves a new project automatically when you send the first message. If the folder already has a saved project, Coddy asks before replacing it. Cancel to keep your message as a draft. To save before sending a message, click the floppy disk (**Save project**).
+
+To edit a project, choose **Load saved project**, make your changes and choose **Save project** or **Apply**. Both update the settings for all chats in the project. **Apply** also selects the project for this chat.
 
 ![Project editor on a phone with the storage icons and Apply in one row](../assets/workspace-groups/workspace-groups-editor-dark-390.png)
 
 *On a phone, tap the floppy disk to save the project for later or **Apply** to use it in this chat. To close the editor without applying changes, tap the cross or press Escape.*
+
+![Coddy asks before replacing a saved project](../assets/workspace-groups/workspace-groups-replace-dark-1280.png)
 
 The [example definition](../../examples/workspace/group.json) assumes sibling directories `storefront`, `catalog-api` and `handbook`. Adjust the paths and branch to match your machine. From the repository containing the example, run:
 
@@ -26,9 +32,9 @@ coddy workspace show --cwd /projects/commerce/storefront
 coddy acp --cwd /projects/commerce/storefront --workspace-group
 ```
 
-Coddy stores one project per primary folder under `${CODDY_HOME}/workspace-groups`. Linked worktrees share that project. Use `--workspace-group` for new local console or ACP sessions. Reopening a session restores its own settings. The editor still supplies ACP `additionalDirectories` separately. Run `coddy workspace forget --cwd /projects/commerce/storefront` to remove the saved project without deleting project files or changing existing sessions.
+Coddy stores one project per primary folder under `${CODDY_HOME}/workspace-groups`. Linked worktrees share that project. Use `--workspace-group` for new local console or ACP sessions. The editor still supplies ACP `additionalDirectories` separately. Run `coddy workspace forget --cwd /projects/commerce/storefront` to remove the saved project without deleting its files. If you forget a project or replace it with a different one, existing chats keep their last applied settings.
 
-In the API, `group` describes the project’s folders. `GET /coddy/workspace/group?path=<cwd>` reads the saved definition, `PUT` saves a Group JSON body and `DELETE` forgets it. An absent definition returns `{"folders":[]}`. Before the first prompt, `POST /coddy/sessions/{id}/workspace` with `{"group": ...}` applies a group to a root session. Send it separately from path and branch changes. `GET /coddy/workspace/context` may include the group of an existing session. See the [HTTP API](../reference/http-api.md).
+The API calls the set of project folders a `group`. `GET /coddy/workspace/group?path=<cwd>` returns the saved project or `{"folders":[]}` if none exists. On `PUT`, pass the last `revision` as `expectedRevision` to keep the project ID and avoid overwriting a newer edit. `DELETE` forgets the project. Before the first prompt, send `POST /coddy/sessions/{id}/workspace` with `{"group": ...}` for a root session, separately from path and branch changes. `GET /coddy/workspace/context` may include the group of an existing session. See the [HTTP API](../reference/http-api.md).
 
 When you group History by project, you can press **+** next to a project name as soon as the heading appears. Coddy looks up the project by ID and starts a chat with its current saved settings. If the project was deleted, the button disappears once the list loads. The heading stays in place. **No project** has no **+** button.
 

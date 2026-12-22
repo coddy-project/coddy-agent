@@ -1,6 +1,7 @@
 import { expect, test } from "vitest";
 import {
   applyProjectFilter,
+  historyProjects,
   isSessionProjectFilter,
   DEFAULT_PROJECT_FILTER,
 } from "./projectFilter";
@@ -18,4 +19,17 @@ test("identically named projects never merge and the old path filter is retired"
   expect(isSessionProjectFilter("project:")).toBe(false);
   expect(applyProjectFilter(rows, `project:${id}`)).toEqual([rows[0]]);
   expect(groupSessions(rows, "project")).toHaveLength(2);
+});
+
+test("a renamed project has one current heading for old and new chats", () => {
+  const id = "a".repeat(64);
+  const rows = [
+    { id: "new", workspaceGroupId: id, workspaceGroupName: "New name" },
+    { id: "old", workspaceGroupId: id, workspaceGroupName: "Old name" },
+  ];
+  const projects = historyProjects(rows, [{ id, name: "New name" }]);
+  expect(projects).toEqual([{ id, name: "New name" }]);
+  expect(groupSessions(rows, "project", undefined, projects)).toMatchObject([
+    { label: "New name", rows },
+  ]);
 });

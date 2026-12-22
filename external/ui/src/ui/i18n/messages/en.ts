@@ -2870,6 +2870,14 @@ export const messagesEn: Record<string, string> = {
   "workspaceGroup.noSaved": "No project is saved for this folder.",
   "workspaceGroup.saved": "Project saved for this folder.",
   "workspaceGroup.forgotten": "Saved project removed.",
+  "workspaceGroup.replaceTitle": 'Replace project "{name}"?',
+  "workspaceGroup.replaceMessage":
+    "This folder already has a saved project. Replacing it overwrites the version on the server, including any changes you haven't loaded.",
+  "workspaceGroup.replace": "Replace",
+  "workspaceGroup.conflict":
+    "The saved project changed or was removed. Reload it before saving.",
+  "workspaceGroup.versionError":
+    "The server did not return a valid project ID and revision. Check the server version and reload the project.",
   "workspaceGroup.storageError": "Could not access the saved project.",
   "workspaceBar.label": "Where this chat works",
   "workspaceBar.branchTitle": "Branch {branch}",

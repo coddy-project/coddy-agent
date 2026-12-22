@@ -111,6 +111,8 @@ async function projectScenario(browser) {
     await page.route("**/coddy/workspace/group?*", (route) =>
       route.fulfill({
         json: {
+          id: "a".repeat(64),
+          revision: "v1",
           name: "Storefront",
           folders: [
             {

@@ -12,6 +12,7 @@ import (
 func TestWorkspaceGroupFeature(t *testing.T) {
 	const file = "src/ui/App.sessionStart.test.tsx"
 	steps := []string{
+		"the first chat saves a new project and appears under its ID in History",
 		"an explicitly loaded group is applied after the folder and branch and before the first prompt",
 	}
 	suite := godog.TestSuite{

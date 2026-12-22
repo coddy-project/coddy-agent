@@ -9,6 +9,7 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
+import { persistWorkspaceGroup } from "../chat/workspaceGroup";
 import { SessionsSidebar } from "./SessionsSidebar";
 import {
   DEFAULT_PROJECT_FILTER,
@@ -162,6 +163,33 @@ test("History shows the new chat button before the saved projects arrive", async
   expect(deleted.nextElementSibling).toHaveClass("session-group-new-space");
   expect(deleted.nextElementSibling).toHaveAttribute("aria-hidden", "true");
   expect(screen.queryByTestId(`session-group-new-project:${other}`)).toBeNull();
+});
+
+test("an open History offers the first project chat without reopening the panel", async () => {
+  const project = { id, name: "Renamed", revision: "v1", folders: [] };
+  let saved = false;
+  vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+    if (url === "/coddy/workspace/groups")
+      return Response.json({ groups: saved ? [project] : [] });
+    if (init?.method === "PUT") {
+      saved = true;
+      return Response.json(project);
+    }
+    return Response.json({ folders: [] });
+  });
+  render(<History initialGroupMode="project" />);
+  const button = `session-group-new-project:${id}`;
+  await waitFor(() => expect(screen.queryByTestId(button)).toBeNull());
+  await act(async () => {
+    await persistWorkspaceGroup(
+      cwd,
+      { name: "Renamed", folders: [] },
+      async () => false,
+    );
+  });
+  expect(await screen.findByTestId(button)).toHaveAccessibleName(
+    "New chat · Renamed",
+  );
 });
 
 test("History starts a new chat only from a saved project heading", async () => {

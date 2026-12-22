@@ -185,6 +185,8 @@ const SAVED_PROJECT = {
   projectId: PROJECT_ID,
   path: "/projects/product/packages/app",
   group: {
+    id: PROJECT_ID,
+    revision: "v1",
     name: "Current product settings",
     folders: [
       {
@@ -550,7 +552,7 @@ test("History prefers the matching project in the main checkout to its old workt
       return json({
         projectId: PROJECT_ID,
         path: MAIN_CHECKOUT,
-        group: { name: "Main project" },
+        group: { id: PROJECT_ID, revision: "v1", name: "Main project" },
       });
     return passthrough(input, init);
   });

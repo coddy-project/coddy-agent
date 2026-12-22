@@ -8,15 +8,15 @@
 </head>
 <body style="--width: 1280px">
   <h1>Workspace group lifecycle</h1>
-  <p class="lead">An operator selects extra folders; each session keeps its resolved snapshot.</p>
+  <p class="lead">Each chat picks up saved changes before its next prompt. Running tasks keep their original settings.</p>
   <div class="cols flow">
     <div><h2>1. Saved definition</h2><div class="stack">
-      <div class="box core" id="saved">storefront <small>primary project and named folders</small></div>
+      <div class="box core" id="saved">storefront <small>primary project and named folders, one stable ID</small></div>
       <div class="box">catalog-api <small>workspace access, startup instructions, branch</small></div>
       <div class="box">handbook <small>instructions on demand</small></div>
     </div></div>
-    <div><h2>2. Session snapshot</h2><div class="stack">
-      <div class="box blue" id="snapshot">Validate and resolve <small>paths and optional branch worktrees</small></div>
+    <div><h2>2. Before the next prompt</h2><div class="stack">
+      <div class="box blue" id="snapshot">Validate and resolve <small>check paths and resolve branch worktrees</small></div>
       <div class="box amber">Parent instructions <small>project-scoped startup or on-demand rules</small></div>
       <div class="box red">read_only folder <small>whole parent session restricted to file reads</small></div>
     </div></div>
