@@ -22,12 +22,16 @@ const (
 // interactive Bash session configuration. It falls back to the process
 // environment when Bash is unavailable or its startup files fail.
 func UserEnvironment(parent context.Context, dir string) []string {
+	return userEnvironmentWithTimeout(parent, dir, userEnvironmentTimeout)
+}
+
+func userEnvironmentWithTimeout(parent context.Context, dir string, timeout time.Duration) []string {
 	fallback := os.Environ()
 	shell := CurrentShell()
 	if shell.Kind != ShellBash {
 		return fallback
 	}
-	ctx, cancel := context.WithTimeout(parent, userEnvironmentTimeout)
+	ctx, cancel := context.WithTimeout(parent, timeout)
 	defer cancel()
 
 	// A random boundary keeps startup output, including NUL-delimited text,
