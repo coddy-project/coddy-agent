@@ -1385,6 +1385,11 @@ func escapeYAMLSecrets(cfg *Config) *Config {
 		for i := range out.Providers {
 			out.Providers[i].APIKey = escapeYAMLDollar(out.Providers[i].APIKey)
 			out.Providers[i].Proxy = escapeYAMLDollar(out.Providers[i].Proxy)
+			if block := out.Providers[i].ACP; block != nil && strings.ContainsRune(block.SystemPrompt, '$') {
+				acp := *block
+				acp.SystemPrompt = escapeYAMLDollar(acp.SystemPrompt)
+				out.Providers[i].ACP = &acp
+			}
 		}
 	}
 	out.Gateways.Telegram.Token = escapeYAMLDollar(cfg.Gateways.Telegram.Token)

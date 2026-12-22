@@ -50,3 +50,19 @@ Feature: An ACP agent as a model behind the web UI's API
     Then the stream carries the answer "Rename notes.txt"
     And the stream asked about nothing
     And the chat runs the saved plan "Rename notes.txt" in the same ACP session
+
+  Scenario: Coddy asks the agent to compact before sending the next question
+    Given an ACP agent offering compact with 950 of 1000 tokens in use
+    When a chat on "alpha/default" asks "first"
+    And the same chat asks "second"
+    Then the agent received a standalone compact between questions in one session
+    And the stream carries the answer "echo: second"
+
+  Scenario: The operator can compact the agent below the automatic threshold
+    Given an ACP agent offering compact with 100 of 1000 tokens in use
+    When a chat on "alpha/default" asks "first"
+    And the same chat asks "/compact --agent"
+    Then the stream carries the answer "agent compacted"
+    When the same chat asks "second"
+    Then the agent received a standalone compact between questions in one session
+    And the stream carries the answer "echo: second"

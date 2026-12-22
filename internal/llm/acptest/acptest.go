@@ -47,6 +47,11 @@ type Script struct {
 	// Image advertises promptCapabilities.image; Close sessionCapabilities.close.
 	Image bool `json:"image,omitempty"`
 	Close bool `json:"close,omitempty"`
+	// SystemPrompt is the raw sessionCapabilities.systemPrompt declaration.
+	SystemPrompt json.RawMessage `json:"system_prompt,omitempty"`
+	// EchoSetupError rejects setup requests carrying systemPrompt and echoes
+	// the request in its error, as a validation error may do.
+	EchoSetupError bool `json:"echo_setup_error,omitempty"`
 	// Modes are advertised both as modes.availableModes and as a config option
 	// of category mode, the first one current; with LegacyModes only as
 	// modes.availableModes, answered by session/set_mode.
@@ -464,8 +469,15 @@ func (a *agent) handle(m message) {
 			methods = append(methods, map[string]string{"id": id, "name": id})
 		}
 		caps := map[string]interface{}{"promptCapabilities": map[string]bool{"image": a.script.Image}}
+		sessionCaps := map[string]interface{}{}
 		if a.script.Close {
-			caps["sessionCapabilities"] = map[string]interface{}{"close": map[string]interface{}{}}
+			sessionCaps["close"] = map[string]interface{}{}
+		}
+		if len(a.script.SystemPrompt) > 0 {
+			sessionCaps["systemPrompt"] = a.script.SystemPrompt
+		}
+		if len(sessionCaps) > 0 {
+			caps["sessionCapabilities"] = sessionCaps
 		}
 		name := a.script.Name
 		if name == "" {
@@ -496,9 +508,16 @@ func (a *agent) handle(m message) {
 			return
 		}
 		var np struct {
-			CWD string `json:"cwd"`
+			CWD          string          `json:"cwd"`
+			SystemPrompt json.RawMessage `json:"systemPrompt"`
 		}
 		_ = json.Unmarshal(m.Params, &np)
+		if a.script.EchoSetupError && len(np.SystemPrompt) > 0 {
+			a.send(map[string]any{"jsonrpc": "2.0", "id": m.ID, "error": map[string]any{
+				"code": -32602, "message": string(np.SystemPrompt), "data": np.SystemPrompt,
+			}})
+			return
+		}
 		a.mu.Lock()
 		a.nextID++
 		s := &session{id: fmt.Sprintf("acp-sess-%d", a.nextID), cwd: np.CWD, parameters: map[string]string{}}

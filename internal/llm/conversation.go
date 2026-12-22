@@ -33,6 +33,12 @@ type Conversation struct {
 	AskEveryTime bool
 	// PlanContext is the saved document selected by Run plan for this turn.
 	PlanContext string
+	// CompactAgent requests a standalone /compact instead of a chat prompt.
+	CompactAgent bool
+	// AutoCompactPercent is zero when automatic compaction is disabled.
+	AutoCompactPercent int
+	BeforeCompact      func(ctx context.Context, manual bool) error
+	AfterCompact       func(ctx context.Context, manual bool, response string)
 	// UpdatePlan replaces the provider's checklist, independently of design documents.
 	UpdatePlan func([]acp.PlanEntry)
 	// UsageUpdate reports the context fill the provider's own agent measured

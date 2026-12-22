@@ -285,7 +285,11 @@ func (s *acpWebState) askIn(sid, model, question string, onPermission func(sid s
 	}
 	defer cancel()
 	defer func() { _ = res.Body.Close() }()
-	chat := &acpChat{sid: res.Header.Get("X-Coddy-Session-ID"), question: question, model: model, rows: map[string]*webToolRow{}}
+	// The server returns the header only when creating the chat.
+	if sid == "" {
+		sid = res.Header.Get("X-Coddy-Session-ID")
+	}
+	chat := &acpChat{sid: sid, question: question, model: model, rows: map[string]*webToolRow{}}
 	var all strings.Builder
 	sc := bufio.NewScanner(res.Body)
 	sc.Buffer(make([]byte, 1<<20), 16<<20)
@@ -623,6 +627,33 @@ func (s *acpWebState) subagentReportHolds(want string) error {
 	return nil
 }
 
+func (s *acpWebState) compactAgent(used int) error {
+	s.row("alpha", acptest.Script{Turns: []acptest.Turn{
+		{Echo: true, Updates: []map[string]any{
+			{"sessionUpdate": "available_commands_update", "availableCommands": []any{map[string]string{"name": "compact", "description": "Summarize earlier turns"}}},
+			{"sessionUpdate": "usage_update", "used": used, "size": 1000},
+		}},
+		{Text: []string{"agent compacted"}, Updates: []map[string]any{{"sessionUpdate": "usage_update", "used": 25, "size": 1000}}},
+		{Echo: true},
+	}}, "alpha/default")
+	return nil
+}
+
+func (s *acpWebState) compactOrder() error {
+	calls := acptest.Methods(acptest.ReadLog(s.t, s.logs["alpha"]), "session/prompt")
+	if len(calls) != 3 {
+		return fmt.Errorf("got %d prompts, want first, /compact, second", len(calls))
+	}
+	id := gjson.GetBytes(calls[0].Params, "sessionId").String()
+	for i, want := range []string{"first", "/compact", "second"} {
+		p := gjson.ParseBytes(calls[i].Params)
+		if id == "" || p.Get("sessionId").String() != id || p.Get("prompt.0.text").String() != want || (i == 1 && p.Get("prompt.#").Int() != 1) {
+			return fmt.Errorf("expected %q in session %q, got %s", want, id, calls[i].Params)
+		}
+	}
+	return nil
+}
+
 func (s *acpWebState) planExit(plan string) error {
 	s.profile = "plan"
 	s.row("alpha", acptest.Script{Modes: []string{"default", "read"}, Turns: []acptest.Turn{{
@@ -730,6 +761,8 @@ func TestACPProviderWebFeature(t *testing.T) {
 			sc.Step(`^(\d+) chats on "([^"]*)" and (\d+) on "([^"]*)" ask at once$`, s.chatsAtOnce)
 			sc.Step(`^the model list offers "([^"]*)"$`, s.modelListOffers)
 			sc.Step(`^the models route lists "([^"]*)" for the row "([^"]*)"$`, s.modelsRouteLists)
+			sc.Step(`^an ACP agent offering compact with (\d+) of 1000 tokens in use$`, s.compactAgent)
+			sc.Step(`^the agent received a standalone compact between questions in one session$`, s.compactOrder)
 			sc.Step(`^an ACP agent that asks to leave plan mode with "([^"]*)"$`, s.planExit)
 			sc.Step(`^the chat runs the saved plan "([^"]*)" in the same ACP session$`, s.runSavedPlan)
 			sc.Step(`^the stream carries the answer "([^"]*)"$`, s.streamCarries)

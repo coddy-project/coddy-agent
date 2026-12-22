@@ -43,6 +43,7 @@ type acpRPCError struct {
 // acpSessionState is what session/new returns and the agent's later
 // notifications keep current: the modes, the models and the config options.
 type acpSessionState struct {
+	compact       acpCompactState
 	SessionID     string            `json:"sessionId"`
 	Modes         *acpModeState     `json:"modes,omitempty"`
 	Models        *acpModelState    `json:"models,omitempty"`
@@ -181,8 +182,9 @@ type acpSessionUpdate struct {
 	Locations     []acpToolLocation `json:"locations,omitempty"`
 	// Used and Size carry a usage_update: the agent's own report of how much
 	// of its context window it occupies.
-	Used int `json:"used,omitempty"`
-	Size int `json:"size,omitempty"`
+	AvailableCommands json.RawMessage `json:"availableCommands,omitempty"`
+	Used              *int            `json:"used,omitempty"`
+	Size              int             `json:"size,omitempty"`
 }
 
 // acpToolLocation is a file a tool call works on.

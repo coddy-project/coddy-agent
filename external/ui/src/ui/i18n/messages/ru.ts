@@ -1086,6 +1086,9 @@ export const messagesRu: Record<string, string> = {
   "settings.schema.providers.acp.auth_method.ph": "api-key",
   "settings.schema.providers.acp.auth_method.desc":
     "Способ аутентификации, который Coddy передаёт в вызов ACP authenticate после запуска. Он нужен агенту, который без этого не открывает сессии (для codex-acp - api-key). Пусто - агент входит сам.",
+  "settings.schema.providers.acp.system_prompt.label": "Системный промпт",
+  "settings.schema.providers.acp.system_prompt.desc":
+    "Необязательный текст, который добавляется к собственным инструкциям агента при открытии или восстановлении диалога. Для непустого промпта агент должен поддерживать ACP sessionCapabilities.systemPrompt. Не указывайте здесь секреты. Настройки сохраняют текст буквально; в YAML переменные раскрываются, а $$ обозначает буквальный $.",
   "settings.schema.providers.acp.permissions.label":
     "Запросы разрешений агента",
   "settings.schema.providers.acp.permissions.desc":

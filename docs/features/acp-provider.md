@@ -57,6 +57,7 @@ The other keys of the `acp` block:
 - `permissions` - `ask` (default), `allow` or `deny`, see [Permissions](#permissions).
 - `modes` - the agent's own mode for each Coddy mode, see [Plan and ask mode](#plan-and-ask-mode).
 - `process` - `shared` (default) or `per_session`, see [The agent process](#the-agent-process).
+- `system_prompt` - optional literal text appended to the agent's system instructions, subject to ACP v1 capability support, as described below.
 - `idle_timeout_ms` - how long the agent stays up after its last call; 0 means sixty minutes.
 
 On the provider row, `proxy` reaches the agent as its environment: `inherit` (the default) leaves Coddy's proxy variables as they are, `ALL_PROXY` included, `none` removes them, and a proxy URL sets `HTTPS_PROXY` and `HTTP_PROXY`, sets `NO_PROXY` to the loopback addresses and removes `ALL_PROXY`, so the agent's own local traffic stays direct. Whether the agent honours them is up to the agent. `timeout_ms`, when positive, bounds each prompt. `api_base`, `api_key` and `api_key_command` are not read.
@@ -99,7 +100,11 @@ The account is provider-wide. Rows whose `command`, `acp.cwd`, or `acp.env` cont
 
 ## A session on an agent
 
-A Coddy session is bound to one ACP session of the agent. The first turn opens it and sends the conversation so far; every later turn sends only the new message, and the agent keeps its own history, tool results included. Coddy's system prompt is not sent: the agent has its own, and Coddy's describes tools the agent cannot call. The runtime block Coddy adds to every turn (the time, the todo checklist) is sent after the message.
+A Coddy session is bound to one ACP session of the agent. The first turn opens it and sends the conversation so far; every later turn sends only the new message, and the agent keeps its own history, tool results included. Coddy's own system prompt is not sent: the agent has its own, and Coddy's describes tools the agent cannot call. To opt in to additional system-level instructions, set `providers[].acp.system_prompt` to literal text. Coddy sends only that text as `systemPrompt` with `mode: append` on `session/new`, `session/load` and `session/resume`, only when the agent advertises ACP v1 `sessionCapabilities.systemPrompt`. A configured prompt with no support fails session setup; Coddy never sends it as user text. Coddy does not implicitly include its own prompt, secrets or rules. The config loader expands `$VAR` and `${VAR}` in raw YAML as it does for other settings; write `$$` for a literal dollar sign. ACP performs no further interpolation. Do not put secrets in this text. The agent determines how to apply the appended instructions. The runtime block Coddy adds to every turn (the time, the todo checklist) is sent after the message.
+
+![ACP provider settings with an example system prompt](../assets/acp-provider/acp-provider-system-prompt-dark-1280.png)
+
+*The optional system prompt field in ACP provider settings.*
 
 After a process restart, Coddy uses a durable journal to restore a compatible agent session when the agent supports it and the recorded history and defaults make restoration safe. Otherwise, when safe, it opens a new ACP session and replays the conversation. A rewind, edited message, compaction, workspace change or regenerate can also require a new session. A prompt with an uncertain outcome is not sent again, even after a restart.
 
@@ -153,9 +158,9 @@ The Telegram bot approves the tool calls of its chat agent without asking, since
 
 ## What an agent does not do
 
-An agent answers inside a session only. The calls that are not a session's turn never reach it:
+An agent answers inside a session. Coddy can also send its advertised `/compact` command as maintenance, as described in [Context compaction](compaction.md#agent-side-compaction). Other calls outside a session's turn do not reach it:
 
-- compaction skips an `acp` model in its chain and needs `compaction.model` set to another model; automatic compaction does not run on an `acp` model at all, since the agent keeps and compacts its own context;
+- local compaction skips an `acp` model in its summarizer chain and needs another configured summarizer; agent-side compaction is separate;
 - titles and tags of a new chat use `agent.model` (or, when it is not set, the first configured model); when that is an `acp` model, they use the first model in alphabetical order that is not;
 - the goal check needs `supervisor.model` set to another model, and the memory subagent `memory.model`: a delegation to the memory subagent does not run on an agent otherwise;
 - Improve prompt in the web UI's composer uses the first model in alphabetical order that is not an agent;

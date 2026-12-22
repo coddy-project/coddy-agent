@@ -428,12 +428,13 @@ const CompactCommandName = "compact"
 const CompactCommandDescription = "Summarize older conversation history to free context; recent turns stay verbatim"
 
 // compactUsage closes every reply that could not run the command as typed.
-const compactUsage = "Usage: /compact [-m|--model <id>] [-r|--reasoning <level>] [instructions]. --model names the summarizer " +
+const compactUsage = "Usage: /compact --agent or /compact [-m|--model <id>] [-r|--reasoning <level>] [instructions]. --model names the summarizer " +
 	"for this one compaction: a configured models[].model, or a part of one that matches exactly one model; --reasoning " +
 	"the reasoning level it runs at, one its model offers (default for its own)."
 
 // compactCommandArgs is the parsed form of one /compact invocation.
 type compactCommandArgs struct {
+	Agent bool
 	// Model is the value of --model (-m), as typed.
 	Model string
 	// Reasoning is the value of --reasoning (-r), as typed.
@@ -472,6 +473,10 @@ func parseCompactCommand(text string) (compactCommandArgs, bool) {
 			word, rest = cutCompactWord(rest)
 			name, value, inline := strings.Cut(word, "=")
 			name = commandOptionName(name)
+			if name == "--agent" && !inline && !args.Agent {
+				args.Agent = true
+				continue
+			}
 			if name != "--model" && name != "--reasoning" {
 				args.UnknownOptions = append(args.UnknownOptions, word)
 				continue
@@ -538,12 +543,18 @@ func (a *Agent) runCompactCommand(ctx context.Context, args compactCommandArgs, 
 	var res *CompactionResult
 	var err error
 	usageErr := compactArgsProblem(args)
-	if usageErr == "" {
+	var text string
+	if usageErr == "" && args.Agent {
+		text, err = a.compactACPAgent(ctx, rawCommand)
+		if err != nil && !errors.Is(err, ErrCompactionDisabled) {
+			return string(acp.StopReasonRefused), err
+		}
+	} else if usageErr == "" {
 		res, err = a.CompactSession(ctx, CompactOptions{Instructions: args.Instructions, Model: args.Model, Reasoning: args.Reasoning, Force: true})
 	}
-	// Show the command in the transcript, regardless of the outcome.
+	// An unavailable native command returned above: adding it would change
+	// the history the still-live ACP session must match.
 	a.addUserCommandMessage(rawCommand)
-	var text string
 	switch {
 	case usageErr != "":
 		text = usageErr + " " + compactUsage
@@ -557,7 +568,7 @@ func (a *Agent) runCompactCommand(ctx context.Context, args compactCommandArgs, 
 		text = "Compaction is disabled in the configuration (compaction.enable: false)."
 	case err != nil:
 		return string(acp.StopReasonRefused), err
-	default:
+	case !args.Agent:
 		text = compactionOutcomeText(res)
 	}
 	_ = a.server.SendSessionUpdate(a.state.GetID(), acp.MessageChunkUpdate{
@@ -570,14 +581,43 @@ func (a *Agent) runCompactCommand(ctx context.Context, args compactCommandArgs, 
 		Model:     a.state.EffectiveModelID(a.cfg),
 		CreatedAt: time.Now().UTC().Format(time.RFC3339),
 	})
-	a.refreshConversationContextUsage(true)
+	if !args.Agent {
+		a.refreshConversationContextUsage(true)
+	}
 	return string(acp.StopReasonEndTurn), nil
+}
+
+// compactACPAgent uses the normal ACP session and journal. No fallback
+// provider or local summarizer should interpret the command as a task.
+func (a *Agent) compactACPAgent(ctx context.Context, rawCommand string) (string, error) {
+	if !a.cfg.Compaction.IsEnabled() {
+		return "", ErrCompactionDisabled
+	}
+	mode := a.state.EffectiveMode()
+	transport, err := a.getProvider(mode)
+	if err != nil {
+		return "", err
+	}
+	if !transport.agent || transport.mayFallback {
+		return "", fmt.Errorf("/compact --agent requires an ACP model without fallback")
+	}
+	conv := a.providerConversation(mode, nil)
+	conv.CompactAgent = true
+	messages := append(a.buildMessages(""), llm.Message{Role: llm.RoleUser, Content: rawCommand})
+	result, err := transport.provider.Complete(llm.WithConversation(ctx, conv), messages, nil)
+	if err != nil {
+		return "", err
+	}
+	return result.Content, nil
 }
 
 // compactArgsProblem is what is wrong with the options of a /compact as typed,
 // or the empty string.
 func compactArgsProblem(args compactCommandArgs) string {
 	var problems []string
+	if args.Agent && (args.Model != "" || args.Reasoning != "" || args.Instructions != "") {
+		problems = append(problems, "--agent takes no other options or instructions.")
+	}
 	if len(args.UnknownOptions) > 0 {
 		problems = append(problems, "Unknown option: "+strings.Join(args.UnknownOptions, ", ")+".")
 	}
@@ -650,7 +690,7 @@ func routeContextTokens(b *session.ContextBreakdown, model string) int {
 
 func (a *Agent) autoCompactLimit(model string) (window int, source string, limit int) {
 	if !a.cfg.Compaction.IsAutoEnabled() || a.cfg.ModelRunsACPAgent(model) {
-		return 0, "", 0 // An ACP agent manages its own context.
+		return 0, "", 0 // ACP uses usage_update, not the local context estimate.
 	}
 	window, source = a.contextWindowFor(model)
 	return window, source, (window*a.cfg.Compaction.EffectiveThresholdPercent() + 99) / 100

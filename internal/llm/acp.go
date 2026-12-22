@@ -111,6 +111,10 @@ func (p *acpProvider) Stream(ctx context.Context, messages []Message, _ []ToolDe
 		}
 	}()
 
+	systemPrompt := p.in.ACP.SystemPrompt
+	if systemPrompt != "" && !proc.systemPrompt {
+		return nil, &ACPError{Kind: ACPErrorConfig, Agent: spec.label(), Message: "acp.system_prompt requires the agent to advertise sessionCapabilities.systemPrompt"}
+	}
 	journalPath, unlockJournal, err := openACPJournal(conv.SessionDir)
 	if err != nil {
 		return nil, acpJournalError(spec, err)
@@ -125,6 +129,12 @@ func (p *acpProvider) Stream(ctx context.Context, messages []Message, _ []ToolDe
 		return nil, acpJournalError(spec, err)
 	}
 	permissionPolicy := p.acpLivePermissionPolicy(conv)
+	// The on-disk binding already hashes the provider config. A live
+	// binding also needs to distinguish prompt changes, even without a journal.
+	livePolicy := permissionPolicy
+	if systemPrompt != "" {
+		livePolicy = acpPersistDigest([]string{permissionPolicy, systemPrompt})
+	}
 	var owner, binding, coddyID, transport string
 	var identity acpHistoryIdentity
 	if journalPath != "" {
@@ -146,9 +156,9 @@ func (p *acpProvider) Stream(ctx context.Context, messages []Message, _ []ToolDe
 
 	staleJournal := c.journaled && (journal == nil || journal.Transport != transport || journal.SessionID != c.sessionID ||
 		journal.Generation == "" || journal.Generation != c.journalGeneration)
-	if c.sessionID != "" && (c.permissionPolicy != permissionPolicy || staleJournal) {
-		// Another holder advanced the journal, or agent-side grants from the
-		// old permission policy no longer apply. Don't close a shared ID.
+	if c.sessionID != "" && (c.permissionPolicy != livePolicy || staleJournal) {
+		// Another holder advanced the journal, or the permission policy or
+		// system prompt changed. Don't close a shared ID.
 		proc.retireACPBinding(c.sessionID, c.journaled)
 		c.reset()
 	}
@@ -196,7 +206,7 @@ func (p *acpProvider) Stream(ctx context.Context, messages []Message, _ []ToolDe
 			binding != "" && journal.Binding == binding {
 			held := journal.HistoryLen + 1
 			if len(history) == held+1 && history[held].Role == RoleUser {
-				restored, err := proc.restoreSession(ctx, sessionCWD, journal)
+				restored, err := proc.restoreSession(ctx, sessionCWD, systemPrompt, journal)
 				if err != nil && !acpSessionReplacementAllowed(err) {
 					return nil, err
 				}
@@ -228,12 +238,15 @@ func (p *acpProvider) Stream(ctx context.Context, messages []Message, _ []ToolDe
 			ok = false
 		}
 	}
+	if conv.CompactAgent && (!ok || c.uncertain || len(plan.send) != 1 || plan.send[0].Role != RoleUser) {
+		return nil, errACPCompactSession
+	}
 	if !ok {
 		if c.sessionID != "" {
 			proc.retireACPBinding(c.sessionID, journalPath != "")
 		}
 		c.reset()
-		sessionID, err = proc.newSession(ctx, sessionCWD)
+		sessionID, err = proc.newSessionWithSystemPrompt(ctx, sessionCWD, systemPrompt)
 		if err != nil {
 			return nil, err
 		}
@@ -245,7 +258,7 @@ func (p *acpProvider) Stream(ctx context.Context, messages []Message, _ []ToolDe
 	}
 	c.sessionID = sessionID
 	c.journaled = journalPath != ""
-	c.permissionPolicy = permissionPolicy
+	c.permissionPolicy = livePolicy
 
 	if conv.PlanContext != "" {
 		ephemeral = append(ephemeral, Message{Role: RoleUser, Content: conv.PlanContext, Ephemeral: true})
@@ -257,7 +270,56 @@ func (p *acpProvider) Stream(ctx context.Context, messages []Message, _ []ToolDe
 		}
 		wirePlan = journal.omitUncertainHistory(wirePlan)
 	}
-	blocks := acpPromptBlocks(wirePlan, ephemeral, proc.init.AgentCapabilities.PromptCapabilities.Image)
+	abandon := func(out acpPromptOutcome) {
+		unlock = false
+		go func() {
+			defer unlockJournal()
+			defer func() {
+				c.lastUsed = time.Now()
+				c.unlock()
+			}()
+			select {
+			case <-out.response:
+			case <-proc.done:
+			case <-time.After(acpAbandonWait):
+				proc.log.Warn("acp agent did not end a cancelled prompt; stopping it", "agent", spec.label(), "provider", spec.name)
+				acpAgents.kill(entry)
+			}
+		}()
+	}
+	var blocks []acpContentBlock
+	if !plan.fresh && !c.uncertain && len(plan.send) > 0 {
+		compact, err := proc.prepareCompact(ctx, sessionID, conv)
+		if err != nil {
+			return nil, err
+		}
+		if compact {
+			blocks = []acpContentBlock{{Type: "text", Text: "/compact"}}
+			if !conv.CompactAgent {
+				// The question is still unsent. Neither its dispatch callback nor
+				// its durable in-flight marker belongs to this maintenance prompt.
+				maintenance := Conversation{CompactAgent: true, UsageUpdate: conv.UsageUpdate}
+				result := p.runPrompt(withoutModelRequestDispatch(ctx), proc, sessionID, blocks, &maintenance, nil)
+				if result.abandoned {
+					proc.retireACPBinding(sessionID, journalPath != "")
+					c.reset()
+					abandon(result)
+				}
+				if result.err != nil {
+					return nil, fmt.Errorf("ACP auto-compaction before sending the message: %w", result.err)
+				}
+				if conv.AfterCompact != nil {
+					conv.AfterCompact(ctx, false, result.resp.Content)
+				}
+				if err := p.applySelection(ctx, proc, sessionID, conv); err != nil {
+					return nil, err
+				}
+			}
+		}
+	}
+	if !conv.CompactAgent {
+		blocks = acpPromptBlocks(wirePlan, ephemeral, proc.init.AgentCapabilities.PromptCapabilities.Image)
+	}
 	if journalPath != "" {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -281,6 +343,9 @@ func (p *acpProvider) Stream(ctx context.Context, messages []Message, _ []ToolDe
 	out := p.runPrompt(ctx, proc, sessionID, blocks, conv, onChunk)
 	switch {
 	case out.err == nil:
+		if conv.CompactAgent && conv.AfterCompact != nil {
+			conv.AfterCompact(ctx, true, out.resp.Content)
+		}
 		c.commit(plan, true)
 		acpAgents.clearUncertain(lostKey)
 		if journal != nil && out.resp != nil {
@@ -298,21 +363,7 @@ func (p *acpProvider) Stream(ctx context.Context, messages []Message, _ []ToolDe
 		proc.retireACPBinding(sessionID, journalPath != "")
 		c.reset()
 		acpAgents.markUncertain(lostKey, history)
-		unlock = false
-		go func() {
-			defer unlockJournal()
-			defer func() {
-				c.lastUsed = time.Now()
-				c.unlock()
-			}()
-			select {
-			case <-out.response:
-			case <-proc.done:
-			case <-time.After(acpAbandonWait):
-				proc.log.Warn("acp agent did not end a cancelled prompt; stopping it", "agent", spec.label(), "provider", spec.name)
-				acpAgents.kill(entry)
-			}
-		}()
+		abandon(out)
 	case out.updated:
 		// The agent reported something before the prompt failed: it may
 		// have acted on the message. It is recorded, never sent again.
@@ -425,7 +476,7 @@ func (p *acpProvider) runPrompt(ctx context.Context, proc *acpProcess, sessionID
 		// already reported for the prompt says whether it acted on it.
 		updated := false
 		for _, ev := range sink.drain() {
-			if ev.actedOn() {
+			if ev.actedOn(conv.CompactAgent) {
 				updated = true
 			}
 			ev.refuse()
@@ -467,17 +518,21 @@ func (p *acpProvider) runPrompt(ctx context.Context, proc *acpProcess, sessionID
 	var exitPlan string
 	handle := func(events []acpEvent) {
 		for _, ev := range events {
-			if ev.actedOn() {
+			if conv.CompactAgent && (ev.permission != nil || ev.cursor != nil) {
+				ev.refuse()
+				continue
+			}
+			if ev.actedOn(conv.CompactAgent) {
 				st.updated = true
 			}
 			switch {
 			case ev.update != nil:
 				st.update(*ev.update)
-				if u := ev.update; u.SessionUpdate == "plan" && u.Entries != nil && conv.UpdatePlan != nil && ctx.Err() == nil {
+				if u := ev.update; u.SessionUpdate == "plan" && !conv.CompactAgent && u.Entries != nil && conv.UpdatePlan != nil && ctx.Err() == nil {
 					conv.UpdatePlan(u.Entries)
 				}
-				if u := ev.update; u.SessionUpdate == "usage_update" && conv.UsageUpdate != nil && ctx.Err() == nil {
-					conv.UsageUpdate(AgentUsageUpdate{Used: u.Used, Size: u.Size})
+				if u := ev.update; u.SessionUpdate == "usage_update" && u.Used != nil && conv.UsageUpdate != nil && ctx.Err() == nil {
+					conv.UsageUpdate(AgentUsageUpdate{Used: *u.Used, Size: u.Size})
 				}
 			case ev.permission != nil:
 				req := st.mergedPermission(*ev.permission)
@@ -568,6 +623,9 @@ func (p *acpProvider) runPrompt(ctx context.Context, proc *acpProcess, sessionID
 				return fail(err)
 			}
 		}
+		if conv.CompactAgent && res.StopReason != acpsdk.StopReasonEndTurn {
+			return fail(fmt.Errorf("ACP /compact stopped with %q", res.StopReason))
+		}
 		return done(res)
 	}
 	var cancelErr error
@@ -641,7 +699,7 @@ func (p *acpProvider) runPrompt(ctx context.Context, proc *acpProcess, sessionID
 	// say about the prompt counts.
 	settle := func() {
 		for _, ev := range sink.drain() {
-			if ev.actedOn() {
+			if ev.actedOn(conv.CompactAgent) {
 				st.updated = true
 			}
 			ev.refuse()
@@ -1550,10 +1608,15 @@ func (p *acpProcess) canClose() bool {
 	return p.init.AgentCapabilities.SessionCapabilities.Close != nil
 }
 
-// newSession opens an ACP session in cwd and keeps its state and defaults.
+// newSession opens an ACP discovery session without operator instructions.
 func (p *acpProcess) newSession(ctx context.Context, cwd string) (string, error) {
+	return p.newSessionWithSystemPrompt(ctx, cwd, "")
+}
+
+func (p *acpProcess) newSessionWithSystemPrompt(ctx context.Context, cwd, prompt string) (string, error) {
+	defer p.beginSetup("")()
 	var st acpSessionState
-	if err := p.call(ctx, "session/new", acpsdk.NewSessionRequest{Cwd: cwd, McpServers: []acpsdk.McpServer{}}, &st); err != nil {
+	if err := p.callSessionSetup(ctx, "session/new", cwd, "", prompt, &st); err != nil {
 		return "", err
 	}
 	if st.SessionID == "" {
@@ -1572,6 +1635,11 @@ func (p *acpProcess) rememberSession(st acpSessionState) bool {
 		return false
 	}
 	p.opened.Add(1)
+	if early := p.opening[st.SessionID]; early != nil {
+		st.compact = *early
+		st.compact.model = acpDefaults(st).model
+		delete(p.opening, st.SessionID)
+	}
 	p.states[st.SessionID] = &st
 	p.defaults[st.SessionID] = acpDefaults(st)
 	return true

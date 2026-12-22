@@ -55,8 +55,15 @@ func TestACPRestorePeer(t *testing.T) {
 		switch req.Method {
 		case "initialize":
 			caps := map[string]any{"loadSession": method != "none", "promptCapabilities": map[string]bool{"image": true}}
+			sessionCaps := map[string]any{}
 			if method == "resume" || method == "reasoning" {
-				caps["sessionCapabilities"] = map[string]any{"resume": map[string]any{}}
+				sessionCaps["resume"] = map[string]any{}
+			}
+			if os.Getenv("CODDY_TEST_ACP_RESTORE_SYSTEM_PROMPT") == "1" {
+				sessionCaps["systemPrompt"] = map[string]any{}
+			}
+			if len(sessionCaps) > 0 {
+				caps["sessionCapabilities"] = sessionCaps
 			}
 			result = map[string]any{"protocolVersion": 1, "agentCapabilities": caps}
 		case "session/new":
@@ -65,6 +72,10 @@ func TestACPRestorePeer(t *testing.T) {
 				result = map[string]any{"sessionId": sid, "configOptions": thought("low")}
 			}
 		case "session/load":
+			if method == "old-usage" {
+				update(map[string]any{"sessionUpdate": "available_commands_update", "availableCommands": []any{map[string]string{"name": "compact"}}})
+				update(map[string]any{"sessionUpdate": "usage_update", "used": 98, "size": 100})
+			}
 			update(map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": "discarded replay"}})
 		case "session/resume", "session/set_config_option":
 			if method == "reasoning" {
@@ -100,7 +111,6 @@ func TestACPRestorePeer(t *testing.T) {
 
 func acpRestoreFixture(t *testing.T, method string) (ProviderInput, context.Context, string) {
 	t.Helper()
-	t.Cleanup(StopACPAgents)
 	t.Setenv(ACPDepthEnv, "")
 	log := filepath.Join(t.TempDir(), "wire.jsonl")
 	exe, err := os.Executable()
@@ -111,6 +121,8 @@ func acpRestoreFixture(t *testing.T, method string) (ProviderInput, context.Cont
 	ctx := conversation(t, "sess_restore", func(c *Conversation) {
 		c.SessionDir = bundle
 	})
+	// Cleanup runs in reverse order. Stop the peer before removing its open log on Windows.
+	t.Cleanup(StopACPAgents)
 	return ProviderInput{Name: "fixture", Type: "acp", Model: "default", RetryDisabled: true, ACP: &config.ACPProviderConfig{
 		Command: exe, Args: []string{"-test.run=^TestACPRestorePeer$"}, Env: map[string]string{"CODDY_TEST_ACP_RESTORE": "1", "CODDY_TEST_ACP_RESTORE_LOG": log, "CODDY_TEST_ACP_RESTORE_METHOD": method},
 	}}, ctx, log

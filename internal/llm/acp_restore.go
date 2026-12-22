@@ -336,10 +336,46 @@ func acpUncertainPrompt(spec acpSpec) error {
 	return &ACPError{Kind: ACPErrorStalled, Agent: spec.label(), Message: "the agent's last prompt in this conversation ended without a clear outcome and may have run; it is not sent again. Send a new message to go on"}
 }
 
+type acpSystemPrompt struct {
+	Mode    string                `json:"mode"`
+	Content []acpsdk.ContentBlock `json:"content"`
+}
+
+// callSessionSetup sends the common v1 lifecycle fields. The SDK does not yet
+// declare systemPrompt on its request types.
+func (p *acpProcess) callSessionSetup(ctx context.Context, method, cwd, sessionID, prompt string, out any) error {
+	req := struct {
+		CWD          string             `json:"cwd"`
+		SessionID    string             `json:"sessionId,omitempty"`
+		McpServers   []acpsdk.McpServer `json:"mcpServers"`
+		SystemPrompt *acpSystemPrompt   `json:"systemPrompt,omitempty"`
+	}{CWD: cwd, SessionID: sessionID, McpServers: []acpsdk.McpServer{}}
+	if prompt != "" {
+		req.SystemPrompt = &acpSystemPrompt{Mode: "append", Content: []acpsdk.ContentBlock{acpsdk.TextBlock(prompt)}}
+	}
+	err := p.call(ctx, method, req, out)
+	switch {
+	case err == nil || prompt == "":
+		return err
+	case errors.Is(err, context.Canceled):
+		return context.Canceled
+	case errors.Is(err, context.DeadlineExceeded):
+		return context.DeadlineExceeded
+	}
+	// Agent diagnostics may echo the request in its message, data or stderr.
+	// Keep the classification and code, but do not return any of that text.
+	safe := &ACPError{Kind: ACPErrorRPC, Agent: p.spec.label(), Method: method, Message: "could not set up the session with acp.system_prompt (systemPrompt)"}
+	var agentErr *ACPError
+	if errors.As(err, &agentErr) {
+		safe.Kind, safe.Code = agentErr.Kind, agentErr.Code
+	}
+	return safe
+}
+
 // restoreSession uses an advertised lifecycle method only, with no MCP
 // forwarding. Replay notifications go to no prompt sink; permission requests
 // in replay are cancelled by the unbound handler.
-func (p *acpProcess) restoreSession(ctx context.Context, cwd string, j *acpJournal) (bool, error) {
+func (p *acpProcess) restoreSession(ctx context.Context, cwd, prompt string, j *acpJournal) (bool, error) {
 	caps := p.init.AgentCapabilities
 	method := "session/load"
 	switch {
@@ -352,14 +388,17 @@ func (p *acpProcess) restoreSession(ctx context.Context, cwd string, j *acpJourn
 	if j.SessionID == "" || j.ThoughtSet || p.hasSession(j.SessionID) {
 		return false, nil
 	}
+	// Resume has no replay. For load, start accepting notifications only
+	// when the router sees the reply that ends the history replay.
+	resuming := ""
+	if method == "session/resume" {
+		resuming = j.SessionID
+	}
+	defer p.beginSetup(resuming)()
 	ctx, cancel := context.WithTimeout(ctx, acpSessionNewTimeout)
 	defer cancel()
 	var st *acpSessionState
-	// The load and resume request fields are the same here. Using the load
-	// shape also sends an explicit empty mcpServers array to either method.
-	if err := p.call(ctx, method, acpsdk.LoadSessionRequest{
-		Cwd: cwd, SessionId: acpsdk.SessionId(j.SessionID), McpServers: []acpsdk.McpServer{},
-	}, &st); err != nil {
+	if err := p.callSessionSetup(ctx, method, cwd, j.SessionID, prompt, &st); err != nil {
 		return false, err
 	}
 	if st == nil || (st.SessionID != "" && st.SessionID != j.SessionID) {

@@ -95,6 +95,7 @@ export type JsonSchema = {
   "x-coddy-provider-api-key-env-placeholder"?: boolean;
   /** An optional boolean whose absence inherits a runtime default. */
   "x-coddy-inheritable-boolean"?: boolean;
+  "x-coddy-multiline"?: boolean;
   /**
    * A credential the configuration document serves empty (a relay's tokens):
    * drawn as a password field, kept on save when left empty, replaced when
@@ -639,6 +640,22 @@ function SchemaField(props: {
           pattern={schema.pattern}
           aria-label={label}
           onChange={(e) => onChange(e.target.value)}
+        />
+      </div>,
+    );
+  }
+  if (schema["x-coddy-multiline"] === true) {
+    return box(
+      <div className="settings-row">
+        <FieldLabel label={label} description={desc} />
+        <textarea
+          className="settings-input"
+          value={s}
+          placeholder={ph}
+          aria-label={label}
+          onChange={(e: ChangeEvent<HTMLTextAreaElement>) =>
+            onChange(e.target.value)
+          }
         />
       </div>,
     );

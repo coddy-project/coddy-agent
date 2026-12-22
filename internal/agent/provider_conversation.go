@@ -46,7 +46,29 @@ func (a *Agent) providerConversation(mode string, env *tools.Env) llm.Conversati
 			restricted = true
 		}
 	}
+	percent := 0
+	if a.cfg.Compaction.IsAutoEnabled() {
+		percent = a.cfg.Compaction.EffectiveThresholdPercent()
+	}
 	return llm.Conversation{
+		AutoCompactPercent: percent,
+		BeforeCompact: func(ctx context.Context, manual bool) error {
+			trigger := compactTriggerAuto
+			if manual {
+				trigger = compactTriggerManual
+			}
+			if reason, veto := a.runPreCompactHooks(ctx, mode, trigger, ""); veto {
+				return fmt.Errorf("%w: %s", ErrCompactionBlocked, reason)
+			}
+			return nil
+		},
+		AfterCompact: func(ctx context.Context, manual bool, response string) {
+			trigger := compactTriggerAuto
+			if manual {
+				trigger = compactTriggerManual
+			}
+			a.runPostCompactHooks(ctx, mode, trigger, response)
+		},
 		SessionID:      a.state.GetID(),
 		PlanContext:    planContext,
 		SessionDir:     sessionDir,
