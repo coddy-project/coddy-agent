@@ -97,6 +97,8 @@ Tool events compare the matcher with the tool name. Coddy's own names are the on
 | `Question` | when the local question tool is about to ask its questions; not emitted for a refused, stopped or externally handled call | `question` | no |
 | `TurnEnd` | when the turn finished and the agent waits for the user's next message | - | no |
 
+For an ACP-backed model, `PreToolUse` hooks and, when enabled, command decision checks cover only permission requests the agent sends. A hook can deny or force a prompt; a decision check can force a prompt even under automatic approval. If the session is in plan or ask mode, or if `acp.permissions` is `deny`, Coddy refuses the request before running `PreToolUse` or checking the command. If a hook returns `allow` or the decision system finds the command safe, Coddy can approve the call once without prompting, even under `acp.permissions: ask`. This never applies to a mode switch or a request that requires explicit confirmation. Forced prompts do not offer allow always. A requested input rewrite is refused because Coddy cannot change the agent-side call. `PostToolUse` observes bounded output on a completion reported by the agent; it does not run the tool or alter its result. These checks cannot block calls made without a permission request.
+
 Every event also fires inside a child session for the child's own turn (tool calls, prompt, stop, compaction), with the `subagent` block in the payload naming the child; `SubagentStart` and `SubagentStop` fire in the parent's session.
 
 ## What a hook receives

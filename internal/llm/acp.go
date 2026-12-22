@@ -94,6 +94,9 @@ func (p *acpProvider) Stream(ctx context.Context, messages []Message, _ []ToolDe
 	history, ephemeral := acpHistory(messages)
 
 	convKey := conv.SessionID + "\x00" + sessionCWD
+	if conv.SessionDir != "" {
+		convKey += "\x00" + filepath.Clean(conv.SessionDir)
+	}
 	entry, release, c, err := p.lockConversation(ctx, spec, convKey)
 	if err != nil {
 		return nil, err
@@ -108,12 +111,61 @@ func (p *acpProvider) Stream(ctx context.Context, messages []Message, _ []ToolDe
 		}
 	}()
 
+	journalPath, unlockJournal, err := openACPJournal(conv.SessionDir)
+	if err != nil {
+		return nil, acpJournalError(spec, err)
+	}
+	defer func() {
+		if unlock {
+			unlockJournal()
+		}
+	}()
+	journal, err := readACPJournal(journalPath)
+	if err != nil {
+		return nil, acpJournalError(spec, err)
+	}
+	permissionPolicy := p.acpLivePermissionPolicy(conv)
+	var owner, binding, coddyID, transport string
+	var identity acpHistoryIdentity
+	if journalPath != "" {
+		owner = acpJournalOwner(conv)
+		coddyID = acpPersistDigest(conv.SessionID)
+		transport = acpPersistDigest([]string{spec.key, p.in.Type})
+		binding = p.acpJournalBinding(spec, conv, sessionCWD, permissionPolicy)
+		prefixLen := -1
+		if journal != nil && journal.CoddyID == coddyID {
+			prefixLen = journal.HistoryLen
+		} else {
+			journal = nil // a copied bundle with a different Coddy session id
+		}
+		identity, err = identifyACPHistory(history, prefixLen)
+		if err != nil {
+			return nil, acpJournalError(spec, err)
+		}
+	}
+
+	staleJournal := c.journaled && (journal == nil || journal.Transport != transport || journal.SessionID != c.sessionID ||
+		journal.Generation == "" || journal.Generation != c.journalGeneration)
+	if c.sessionID != "" && (c.permissionPolicy != permissionPolicy || staleJournal) {
+		// Another holder advanced the journal, or agent-side grants from the
+		// old permission policy no longer apply. Don't close a shared ID.
+		proc.retireACPBinding(c.sessionID, c.journaled)
+		c.reset()
+	}
+	// The exact disk record is restored only on a proven pre-action refusal.
+	previousJournal := journal
+	if journal != nil {
+		working := *journal
+		working.Omissions = append([]string(nil), journal.Omissions...)
+		journal = &working
+	}
+
 	// A prompt whose outcome is unknown and whose session is gone with it (an
 	// abandoned prompt, a process that died after the agent acted) is still
 	// never sent again, though no binding remembers it.
 	lostKey := spec.name + "\x00" + convKey
 	if c.sessionID == "" && acpAgents.lostUncertain(lostKey, history) {
-		return nil, &ACPError{Kind: ACPErrorStalled, Agent: spec.label(), Message: "the agent's last prompt in this conversation ended without a clear outcome and may have run; it is not sent again. Send a new message to go on"}
+		return nil, acpUncertainPrompt(spec)
 	}
 
 	plan, ok, err := c.planPrompt(history)
@@ -124,6 +176,45 @@ func (p *acpProvider) Stream(ctx context.Context, messages []Message, _ []ToolDe
 		ok = false
 	}
 	sessionID := c.sessionID
+	uncertainPrior := false
+	if journal != nil {
+		replyInHistory := journal.replyIn(history, identity)
+		// The live session can still receive a recovery nudge after Stop;
+		// this is not a replay of any message the stopped prompt carried.
+		liveNudge := ok && c.uncertain && sessionID == journal.SessionID &&
+			binding != "" && journal.Binding == binding && len(plan.send) == 0 && len(ephemeral) > 0
+		// Allow a live regenerate after this process saw the terminal answer.
+		// After restart the same transcript could be a crash before saving.
+		liveCompleted := journal.Reply != "" && !c.uncertain && sessionID != "" &&
+			sessionID == journal.SessionID && journal.Owner == owner &&
+			(identity.full == journal.History || identity.prefix == journal.History)
+		uncertainPrior = !replyInHistory && !liveCompleted
+		if !liveCompleted && journal.mayRepeat(history, identity, uncertainPrior) && !liveNudge {
+			return nil, acpUncertainPrompt(spec)
+		}
+		if !ok && sessionID == "" && replyInHistory && journal.Owner == owner &&
+			binding != "" && journal.Binding == binding {
+			held := journal.HistoryLen + 1
+			if len(history) == held+1 && history[held].Role == RoleUser {
+				restored, err := proc.restoreSession(ctx, sessionCWD, journal)
+				if err != nil && !acpSessionReplacementAllowed(err) {
+					return nil, err
+				}
+				if restored {
+					sessionID = journal.SessionID
+					c.record = make([]acpRecordEntry, 0, held)
+					for _, m := range history[:journal.HistoryLen] {
+						c.record = append(c.record, acpRecordEntry{digest: acpMessageDigest(m)})
+					}
+					c.record = append(c.record, acpRecordEntry{ownReply: true})
+					c.sessionID = sessionID
+					plan, ok = acpPromptPlan{send: history[held:]}, true
+				} else if err != nil {
+					proc.log.Debug("acp session could not be restored; starting a new one", "agent", spec.label())
+				}
+			}
+		}
+	}
 	if ok {
 		if err := p.applySelection(ctx, proc, sessionID, conv); err != nil {
 			var acpErr *ACPError
@@ -139,7 +230,7 @@ func (p *acpProvider) Stream(ctx context.Context, messages []Message, _ []ToolDe
 	}
 	if !ok {
 		if c.sessionID != "" {
-			proc.closeSession(c.sessionID)
+			proc.retireACPBinding(c.sessionID, journalPath != "")
 		}
 		c.reset()
 		sessionID, err = proc.newSession(ctx, sessionCWD)
@@ -148,27 +239,68 @@ func (p *acpProvider) Stream(ctx context.Context, messages []Message, _ []ToolDe
 		}
 		plan = acpPromptPlan{send: history, fresh: true}
 		if err := p.applySelection(ctx, proc, sessionID, conv); err != nil {
-			proc.closeSession(sessionID)
+			proc.retireACPBinding(sessionID, journalPath != "")
 			return nil, err
 		}
 	}
 	c.sessionID = sessionID
+	c.journaled = journalPath != ""
+	c.permissionPolicy = permissionPolicy
 
-	blocks := acpPromptBlocks(plan, ephemeral, proc.init.AgentCapabilities.PromptCapabilities.Image)
+	if conv.PlanContext != "" {
+		ephemeral = append(ephemeral, Message{Role: RoleUser, Content: conv.PlanContext, Ephemeral: true})
+	}
+	wirePlan := plan
+	if journal != nil {
+		if uncertainPrior {
+			journal.rememberOmissions()
+		}
+		wirePlan = journal.omitUncertainHistory(wirePlan)
+	}
+	blocks := acpPromptBlocks(wirePlan, ephemeral, proc.init.AgentCapabilities.PromptCapabilities.Image)
+	if journalPath != "" {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		next := &acpJournal{
+			Version: acpJournalVersion, Owner: owner, CoddyID: coddyID, Binding: binding, Transport: transport, SessionID: sessionID,
+			Defaults: acpJournalDefaults(proc.defaultsOf(sessionID)), HistoryLen: len(history), History: identity.full,
+			UserCount: identity.userCount, LastUser: identity.lastUser,
+		}
+		if journal != nil {
+			next.Omissions, next.OmitAll = journal.Omissions, journal.OmitAll
+		}
+		next.Thought, next.ThoughtSet = proc.checkpointACPThought(sessionID)
+		next.beginPrompt(wirePlan)
+		journal = next
+		if err := writeACPJournal(journalPath, journal); err != nil {
+			return nil, acpJournalError(spec, err)
+		}
+		c.journalGeneration = journal.Generation
+	}
 	out := p.runPrompt(ctx, proc, sessionID, blocks, conv, onChunk)
 	switch {
 	case out.err == nil:
 		c.commit(plan, true)
 		acpAgents.clearUncertain(lostKey)
+		if journal != nil && out.resp != nil {
+			journal.Reply = acpJournalReply(out.resp.Content)
+			if err := writeACPJournal(journalPath, journal); err != nil {
+				// Return the completed result. The pre-dispatch record, or
+				// the completed record if only directory sync failed, stays.
+				proc.log.Warn("could not record completed ACP prompt", "agent", spec.label(), "error", err)
+			}
+		}
 	case out.abandoned:
 		// The agent did not confirm the cancellation: the session is given
 		// up, and the conversation stays locked until the prompt ends or
 		// its process is killed.
-		proc.closeSession(sessionID)
+		proc.retireACPBinding(sessionID, journalPath != "")
 		c.reset()
 		acpAgents.markUncertain(lostKey, history)
 		unlock = false
 		go func() {
+			defer unlockJournal()
 			defer func() {
 				c.lastUsed = time.Now()
 				c.unlock()
@@ -194,9 +326,14 @@ func (p *acpProvider) Stream(ctx context.Context, messages []Message, _ []ToolDe
 		// remembers.
 		acpAgents.markUncertain(lostKey, history)
 	default:
-		// Refused before the agent did anything: a new session starts next
-		// time.
-		proc.closeSession(sessionID)
+		// Only a protocol-level refusal proves the request did not execute.
+		// Missing updates are not evidence after a write or transport failure.
+		if journal != nil && acpPromptRefusedBeforeAction(out) {
+			if err := rollbackACPJournal(journalPath, previousJournal); err != nil {
+				proc.log.Warn("could not restore ACP journal after refusal", "agent", spec.label(), "error", err)
+			}
+		}
+		proc.retireACPBinding(sessionID, journalPath != "")
 		c.reset()
 	}
 	return out.resp, out.err
@@ -298,6 +435,9 @@ func (p *acpProvider) runPrompt(ctx context.Context, proc *acpProcess, sessionID
 
 	st := newACPStreamState(onChunk)
 	st.cwd = conv.CWD
+	if conv.ToolCompleted != nil {
+		st.completed = func(call AgentToolCall) { conv.ToolCompleted(ctx, call) }
+	}
 	perms := newACPPermissions(proc)
 	defer perms.cancelAll()
 	var cursor *cursorRequests
@@ -324,6 +464,7 @@ func (p *acpProvider) runPrompt(ctx context.Context, proc *acpProcess, sessionID
 		cursorSettled = cursor.settled
 		defer cursor.cancelAll()
 	}
+	var exitPlan string
 	handle := func(events []acpEvent) {
 		for _, ev := range events {
 			if ev.actedOn() {
@@ -332,8 +473,27 @@ func (p *acpProvider) runPrompt(ctx context.Context, proc *acpProcess, sessionID
 			switch {
 			case ev.update != nil:
 				st.update(*ev.update)
+				if u := ev.update; u.SessionUpdate == "plan" && u.Entries != nil && conv.UpdatePlan != nil && ctx.Err() == nil {
+					conv.UpdatePlan(u.Entries)
+				}
+				if u := ev.update; u.SessionUpdate == "usage_update" && conv.UsageUpdate != nil && ctx.Err() == nil {
+					conv.UsageUpdate(AgentUsageUpdate{Used: u.Used, Size: u.Size})
+				}
 			case ev.permission != nil:
 				req := st.mergedPermission(*ev.permission)
+				if conv.Mode == "plan" || conv.Mode == "ask" {
+					// These modes always refuse. Only a valid refusal carrying a
+					// plan can explain the agent's subsequent cancellation.
+					out := p.decidePermission(ctx, conv, req)
+					answer(ev.reply, out)
+					if req.ToolCall.Kind == "switch_mode" {
+						exitPlan = ""
+						if out.Outcome == "selected" && req.ToolCall.ToolCallID != "" {
+							exitPlan = acpSwitchPlan(req.ToolCall)
+						}
+					}
+					continue
+				}
 				perms.handle(ctx, ev.reply, func(pctx context.Context) acpPermissionOutcome {
 					return p.decidePermission(pctx, conv, req)
 				})
@@ -374,28 +534,52 @@ func (p *acpProvider) runPrompt(ctx context.Context, proc *acpProcess, sessionID
 		}
 		silence.Reset(acpSilence)
 	}
+	// The agent may exit immediately after replying. Interpret the reply
+	// identically whether it came from the SDK or the router's saved copy.
+	answered := func(m acpMessage) acpPromptOutcome {
+		if m.Error != nil {
+			return fail(proc.rpcError("session/prompt", m.Error))
+		}
+		var res acpsdk.PromptResponse
+		if err := json.Unmarshal(m.Result, &res); err != nil {
+			return fail(fmt.Errorf("decode ACP prompt response: %w", err))
+		}
+		if res.StopReason == acpsdk.StopReasonCancelled {
+			if err := ctx.Err(); err != nil {
+				return fail(err)
+			}
+			if exitPlan == "" {
+				return fail(&ACPError{Kind: ACPErrorCancelled, Agent: proc.spec.label()})
+			}
+			// Some agents send the plan only with the request to leave read-only
+			// mode and cancel when refused. Never approve the switch to get it.
+			if !strings.HasSuffix(strings.TrimSpace(st.text.String()), exitPlan) {
+				st.textBroken = true
+				st.addText(exitPlan)
+			}
+			if conv.Mode == "plan" && conv.Cursor.ApplyPlan != nil && ctx.Err() == nil {
+				result, err := conv.Cursor.ApplyPlan(ctx, acpcursor.PlanApplyRequest{Plan: exitPlan})
+				if err != nil || result.Outcome != "accepted" {
+					proc.log.Warn("could not save ACP plan document", "error", err, "reason", result.Reason)
+					st.addText("\n\n(The plan document could not be saved.)")
+				}
+			}
+			if err := ctx.Err(); err != nil {
+				return fail(err)
+			}
+		}
+		return done(res)
+	}
 	var cancelErr error
 	for cancelErr == nil {
 		select {
 		case m, ok := <-respCh:
-			// Everything the agent sent before its response is queued by now:
-			// the reader routes in order.
+			// Everything the agent sent before its response is queued by now.
 			handle(sink.drain())
 			if !ok {
 				return fail(proc.exitError())
 			}
-			if m.Error != nil {
-				return fail(proc.rpcError("session/prompt", m.Error))
-			}
-			var res acpsdk.PromptResponse
-			_ = json.Unmarshal(m.Result, &res)
-			if res.StopReason == acpsdk.StopReasonCancelled {
-				if err := ctx.Err(); err != nil {
-					return fail(err)
-				}
-				return fail(&ACPError{Kind: ACPErrorCancelled, Agent: proc.spec.label()})
-			}
-			return done(res)
+			return answered(m)
 		case <-sink.signal:
 			handle(sink.drain())
 			quiet()
@@ -406,24 +590,12 @@ func (p *acpProvider) runPrompt(ctx context.Context, proc *acpProcess, sessionID
 			quiet()
 		case <-proc.done:
 			handle(sink.drain())
-			// The agent answered and then exited: the answer stands.
-			answeredThenExited := func(m acpMessage) acpPromptOutcome {
-				if m.Error != nil {
-					return fail(proc.rpcError("session/prompt", m.Error))
-				}
-				var res acpsdk.PromptResponse
-				_ = json.Unmarshal(m.Result, &res)
-				if res.StopReason == acpsdk.StopReasonCancelled {
-					return fail(&ACPError{Kind: ACPErrorCancelled, Agent: proc.spec.label()})
-				}
-				return done(res)
-			}
 			// The router read every line of the agent's before the
 			// connection ended: an answer it kept stands at once, whether
 			// or not startPrompt's goroutine is through the SDK yet (on a
 			// loaded machine it may not be for a while).
 			if m, ok := proc.keptAnswer(sessionID); ok {
-				return answeredThenExited(m)
+				return answered(m)
 			}
 			// Else startPrompt's goroutine has its outcome, or is about to:
 			// the SDK's answer, else a closed channel. It is waited for,
@@ -433,7 +605,7 @@ func (p *acpProvider) runPrompt(ctx context.Context, proc *acpProcess, sessionID
 			select {
 			case m, ok := <-respCh:
 				if ok {
-					return answeredThenExited(m)
+					return answered(m)
 				}
 			case <-wait.C:
 			}
@@ -524,7 +696,8 @@ type acpToolState struct {
 
 // acpStreamState gathers the answer of one prompt.
 type acpStreamState struct {
-	onChunk func(StreamChunk)
+	completed func(AgentToolCall)
+	onChunk   func(StreamChunk)
 	// cwd is the session's workspace: a tool line names a file in it by
 	// its path there.
 	cwd       string
@@ -615,8 +788,14 @@ func (s *acpStreamState) update(u acpSessionUpdate) {
 func (s *acpStreamState) tool(u acpSessionUpdate) {
 	s.textBroken = true
 	t := s.toolOf(u.ToolCallID)
+	wasEnded := acpToolEnded(t.status)
 	if v := strings.TrimSpace(u.Title); v != "" {
 		t.title = v
+		// OpenCode can send just the path at completion. Retain the
+		// action and workspace-relative subject in that case.
+		if t.shown != "" && strings.Contains(v, " ") && !acpBareToolName(v, u.Kind) {
+			t.shown = v
+		}
 	}
 	if v := strings.TrimSpace(u.Name); v != "" {
 		t.name = v
@@ -637,6 +816,9 @@ func (s *acpStreamState) tool(u acpSessionUpdate) {
 		t.locations = u.Locations
 	}
 	s.report(t, false)
+	if !wasEnded && u.Status == "completed" && t.id != "" && s.completed != nil {
+		s.completed(t.sent)
+	}
 }
 
 // toolOf returns the state of the call id, creating it.
@@ -867,6 +1049,9 @@ func (s *acpStreamState) mergedPermission(req acpPermissionRequest) acpPermissio
 		t.locations = req.ToolCall.Locations
 	}
 	s.report(t, true)
+	if req.ToolCall.Name == "" {
+		req.ToolCall.Name = t.name
+	}
 	if strings.TrimSpace(req.ToolCall.Title) == "" {
 		req.ToolCall.Title = t.title
 	}
@@ -1022,51 +1207,59 @@ func (p *acpProvider) decidePermission(ctx context.Context, conv *Conversation, 
 		}
 		seen[option.OptionID] = true
 	}
-	if conv.Mode == "plan" || conv.Mode == "ask" {
-		// Those modes promise no writes; the agent asking is a write. The
-		// mode mapped in acp.modes is the guarantee, this the second layer.
+	policy := p.in.ACP.EffectivePermissions()
+	if conv.Mode == "plan" || conv.Mode == "ask" || policy == config.ACPPermissionsDeny {
 		return acpAnswer(req.Options, "reject_once", "reject_always")
 	}
-	switch p.in.ACP.EffectivePermissions() {
-	case config.ACPPermissionsAllow:
-		if !conv.AskEveryTime {
-			return acpAnswer(req.Options, "allow_once")
+	tc := req.ToolCall
+	name := tc.Name
+	if name == "" {
+		name = tc.Meta.ClaudeCode.ToolName
+	}
+	prompt := PermissionRequest{
+		ToolCallID: tc.ToolCallID, Title: tc.Title, Kind: tc.Kind, ToolName: name,
+		InputJSON: string(tc.RawInput), Command: acpPermissionCommand(tc),
+	}
+	var guard PermissionGuard
+	if conv.GuardPermission != nil {
+		var err error
+		guard, err = conv.GuardPermission(ctx, prompt)
+		if err != nil || guard.Decision == "deny" {
+			return acpAnswer(req.Options, "reject_once", "reject_always")
 		}
-	case config.ACPPermissionsDeny:
-		return acpAnswer(req.Options, "reject_once", "reject_always")
 	}
-	switch {
-	case !conv.AskEveryTime && conv.PermissionMode == config.PermModeBypass:
-		return acpAnswer(req.Options, "allow_once")
-	case !conv.AskEveryTime && conv.PermissionMode == config.PermModeAcceptEdits && req.ToolCall.Kind == "edit":
+	if ctx.Err() != nil {
+		return acpPermissionOutcome{Outcome: "cancelled"}
+	}
+	// An agent's permanent mode choice can discard history or authorize
+	// future calls without consulting Coddy. Require a one-time decision.
+	prompt.Forced = guard.Decision == "ask" || tc.Kind == "switch_mode"
+	auto := guard.Decision == "allow" || policy == config.ACPPermissionsAllow ||
+		conv.PermissionMode == config.PermModeBypass || (conv.PermissionMode == config.PermModeAcceptEdits && tc.Kind == "edit")
+	if !conv.AskEveryTime && !prompt.Forced && auto {
 		return acpAnswer(req.Options, "allow_once")
 	}
 	if conv.AskPermission == nil {
 		return acpAnswer(req.Options, "reject_once", "reject_always")
 	}
+	prompt.Body = acpPermissionBody(tc)
+	if guard.Reason != "" {
+		prompt.Body = guard.Reason + "\n\n" + prompt.Body
+	}
+	prompt.GrantScope, prompt.GrantDescription = p.acpGrantScope(conv, prompt.Command)
 	options, back := acpPromptOptions(req.Options)
-	command := acpPermissionCommand(req.ToolCall)
-	scope, description := p.acpGrantScope(conv, command)
-	if req.ToolCall.Kind == "execute" && scope == "" {
+	if prompt.Forced || (tc.Kind == "execute" && prompt.GrantScope == "") {
 		filtered := options[:0]
-		for _, option := range options {
-			if option.Kind != "allow_always" {
-				filtered = append(filtered, option)
+		for _, opt := range options {
+			if opt.Kind != "allow_always" {
+				filtered = append(filtered, opt)
 			}
 		}
 		options = filtered
 		delete(back, coddyOptionAllowAlways)
 	}
-	answer, err := conv.AskPermission(ctx, PermissionRequest{
-		ToolCallID:       req.ToolCall.ToolCallID,
-		Title:            req.ToolCall.Title,
-		Kind:             req.ToolCall.Kind,
-		Body:             acpPermissionBody(req.ToolCall),
-		Command:          command,
-		GrantScope:       scope,
-		GrantDescription: description,
-		Options:          options,
-	})
+	prompt.Options = options
+	answer, err := conv.AskPermission(ctx, prompt)
 	if ctx.Err() != nil {
 		// The prompt was cancelled while the person decided.
 		return acpPermissionOutcome{Outcome: "cancelled"}
@@ -1203,8 +1396,36 @@ func (p *acpProvider) acpGrantScope(conv *Conversation, command string) (string,
 	return fmt.Sprintf("%x", sha256.Sum256(key)), "ACP row " + strconv.Quote(p.in.Name) + "; session directory " + strconv.Quote(cwd) + "; process directory " + strconv.Quote(processDir) + "; exact command " + strconv.Quote(command) + ". The ACP agent may separately remember its own always option."
 }
 
+// acpSwitchPlan accepts only plan text, never an edit, resource link or
+// arbitrary raw permission payload.
+func acpSwitchPlan(tc acpPermissionToolCall) string {
+	if tc.Kind != "switch_mode" {
+		return ""
+	}
+	var input struct {
+		Plan string `json:"plan"`
+	}
+	if json.Unmarshal(tc.RawInput, &input) == nil && strings.TrimSpace(input.Plan) != "" {
+		return strings.TrimSpace(input.Plan)
+	}
+	var text []string
+	for _, raw := range tc.Content {
+		var item struct {
+			Type    string
+			Content struct{ Type, Text string }
+		}
+		if json.Unmarshal(raw, &item) == nil && item.Type == "content" && item.Content.Type == "text" {
+			text = append(text, item.Content.Text)
+		}
+	}
+	return strings.TrimSpace(strings.Join(text, "\n\n"))
+}
+
 // acpPermissionBody renders a tool call's content for the permission prompt.
 func acpPermissionBody(tc acpPermissionToolCall) string {
+	if plan := acpSwitchPlan(tc); plan != "" {
+		return plan
+	}
 	parts := acpToolContentParts(tc.Content)
 	if len(parts) == 0 && len(tc.RawInput) > 0 && string(tc.RawInput) != "null" {
 		parts = append(parts, truncateForLog(string(tc.RawInput), 4000))
@@ -1338,7 +1559,25 @@ func (p *acpProcess) newSession(ctx context.Context, cwd string) (string, error)
 	if st.SessionID == "" {
 		return "", &ACPError{Kind: ACPErrorRPC, Agent: p.spec.label(), Method: "session/new", Message: "no sessionId in the result"}
 	}
+	if !p.rememberSession(st) {
+		return "", &ACPError{Kind: ACPErrorRPC, Agent: p.spec.label(), Method: "session/new", Message: "sessionId is already in use"}
+	}
+	return st.SessionID, nil
+}
+
+func (p *acpProcess) rememberSession(st acpSessionState) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.states[st.SessionID] != nil {
+		return false
+	}
 	p.opened.Add(1)
+	p.states[st.SessionID] = &st
+	p.defaults[st.SessionID] = acpDefaults(st)
+	return true
+}
+
+func acpDefaults(st acpSessionState) acpSessionDefaults {
 	var def acpSessionDefaults
 	if opt, ok := optionOf(st.ConfigOptions, "model"); ok {
 		def.model = opt.current()
@@ -1350,11 +1589,7 @@ func (p *acpProcess) newSession(ctx context.Context, cwd string) (string, error)
 	} else if st.Modes != nil {
 		def.mode = st.Modes.CurrentModeID
 	}
-	p.mu.Lock()
-	p.states[st.SessionID] = &st
-	p.defaults[st.SessionID] = def
-	p.mu.Unlock()
-	return st.SessionID, nil
+	return def
 }
 
 // hasSession reports whether this process opened the session and did not
@@ -1375,6 +1610,11 @@ func (p *acpProcess) defaultsOf(id string) acpSessionDefaults {
 // closeSession forgets a session and, when the agent supports it, closes it
 // in the background.
 func (p *acpProcess) closeSession(id string) {
+	p.retireACPBinding(id, false)
+}
+
+// An ID in a journal may already be in use by another process.
+func (p *acpProcess) retireACPBinding(id string, journaled bool) {
 	if id == "" {
 		return
 	}
@@ -1383,7 +1623,8 @@ func (p *acpProcess) closeSession(id string) {
 	delete(p.defaults, id)
 	delete(p.thoughtSet, id)
 	p.mu.Unlock()
-	if !p.canClose() || !p.alive() {
+	caps := p.init.AgentCapabilities
+	if !p.canClose() || !p.alive() || (journaled && (caps.LoadSession || caps.SessionCapabilities.Resume != nil)) {
 		return
 	}
 	go func() {
@@ -1750,7 +1991,17 @@ func (p *acpProcess) selectMode(ctx context.Context, sessionID, mode string) err
 				if opt.current() == mode {
 					return nil
 				}
-				return p.setOption(ctx, sessionID, opt.ID, mode)
+				echo, err := p.setOptionEcho(ctx, sessionID, opt.ID, mode)
+				if err != nil {
+					return err
+				}
+				if echo {
+					selected, ok := configOptionByID(p.stateOf(sessionID).ConfigOptions, opt.ID)
+					if !ok || selected.current() != mode {
+						return &ACPError{Kind: ACPErrorSelect, Agent: p.spec.label(), Message: fmt.Sprintf("the agent did not select mode %q", mode)}
+					}
+				}
+				return nil
 			}
 		}
 		return p.notOffered("mode", mode, valueIDs(values))

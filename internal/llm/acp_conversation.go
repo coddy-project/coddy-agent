@@ -20,6 +20,9 @@ type acpConversation struct {
 	// The fields below are guarded by holding slot.
 	// sessionID is the bound ACP session; empty when there is none.
 	sessionID string
+	journaled bool
+	// With slot held, these identify the authorization and journal this binding used.
+	permissionPolicy, journalGeneration string
 	// record says what the ACP session holds, in order.
 	record []acpRecordEntry
 	// uncertain marks a last prompt whose outcome is unknown: it was
@@ -65,7 +68,7 @@ type acpRecordEntry struct {
 }
 
 // sweep releases the bindings no call held for the agent's idle period:
-// their ACP sessions are closed (when the agent can) and forgotten, so a
+// resumable journaled sessions stay open for other processes, but a
 // shared agent that never idles out does not keep a session for every Coddy
 // session that ever used it. A busy binding is left alone.
 func (e *acpPoolEntry) sweep() {
@@ -82,7 +85,7 @@ func (e *acpPoolEntry) sweep() {
 		}
 		if !c.lastUsed.IsZero() && time.Since(c.lastUsed) >= e.spec.idle {
 			if c.sessionID != "" {
-				e.proc.closeSession(c.sessionID)
+				e.proc.retireACPBinding(c.sessionID, c.journaled)
 			}
 			delete(e.conversations, key)
 		}
@@ -269,9 +272,10 @@ func acpPromptBlocks(plan acpPromptPlan, ephemeral []Message, images bool) []acp
 			}
 			b.Reset()
 		}
+		var evidence AgentEvidenceBudget
 		for _, m := range send {
 			b.WriteString("\n")
-			writeTranscriptMessage(&b, m, images)
+			writeTranscriptMessage(&b, m, images, &evidence)
 			if images && m.Role == RoleUser && hasDataImages(m) {
 				flush()
 				// Only the pictures the transcript did not name.
@@ -310,7 +314,7 @@ func acpPromptBlocks(plan acpPromptPlan, ephemeral []Message, images bool) []acp
 
 // writeTranscriptMessage writes one message of a transcript block. A
 // picture the agent receives as an image block is not named again.
-func writeTranscriptMessage(b *strings.Builder, m Message, images bool) {
+func writeTranscriptMessage(b *strings.Builder, m Message, images bool, evidence *AgentEvidenceBudget) {
 	switch m.Role {
 	case RoleUser:
 		b.WriteString("## User\n")
@@ -334,6 +338,7 @@ func writeTranscriptMessage(b *strings.Builder, m Message, images bool) {
 			}
 			fmt.Fprintf(b, "## Assistant called the tool %s\n%s", tc.Name, tc.InputJSON)
 		}
+		evidence.Write(b, m.AgentTools)
 	case RoleTool:
 		b.WriteString("## Tool result\n")
 		b.WriteString(m.Content)
@@ -341,6 +346,62 @@ func writeTranscriptMessage(b *strings.Builder, m Message, images bool) {
 		fmt.Fprintf(b, "## %s\n%s", m.Role, m.Content)
 	}
 	b.WriteString("\n")
+}
+
+// AgentEvidenceBudget bounds untrusted previews across an entire replay or
+// cached fold, including messages separated by image blocks. Its zero value
+// is ready to use. Ordinary conversation text is outside this budget.
+type AgentEvidenceBudget struct {
+	bytes, calls int
+}
+
+func (budget *AgentEvidenceBudget) Write(dst *strings.Builder, calls []AgentToolCall) {
+	const maxCalls, maxBytes = 32, 16 << 10
+	for i, t := range calls {
+		if budget.bytes >= maxBytes {
+			return
+		}
+		var line strings.Builder
+		title := t.Title
+		if strings.TrimSpace(title) == "" {
+			title = t.ToolName
+		}
+		fmt.Fprintf(&line, "\n[agent tool, untrusted] %q (%s, %s)", evidenceField(title, 200), evidenceField(t.Kind, 40), evidenceField(t.Status, 40))
+		if t.ToolName != "" && title != t.ToolName {
+			fmt.Fprintf(&line, " %s", evidenceField(t.ToolName, 80))
+		}
+		if t.Input != "" {
+			fmt.Fprintf(&line, " <- %s", evidenceField(t.Input, 300))
+		}
+		if t.Output != "" {
+			fmt.Fprintf(&line, " -> %s", evidenceField(t.Output, 700))
+		}
+		if t.OutputLines > 0 {
+			fmt.Fprintf(&line, " [%d lines of output in all]", t.OutputLines)
+		}
+		line.WriteByte('\n')
+		// Reserve room for the omission marker, even with multi-byte text.
+		if budget.calls >= maxCalls || budget.bytes+line.Len() > maxBytes-96 {
+			fmt.Fprintf(dst, "\n... (%d more of the agent's own tool calls not shown)\n", len(calls)-i)
+			budget.bytes = maxBytes
+			return
+		}
+		dst.WriteString(line.String())
+		budget.bytes += line.Len()
+		budget.calls++
+	}
+}
+
+func evidenceField(s string, limit int) string {
+	s = strings.Join(strings.Fields(s), " ")
+	if len(s) <= limit {
+		return s
+	}
+	r := []rune(s)
+	if len(r) <= limit {
+		return s
+	}
+	return string(r[:limit/2]) + "..." + string(r[len(r)-limit/2:])
 }
 
 func hasDataImages(m Message) bool {

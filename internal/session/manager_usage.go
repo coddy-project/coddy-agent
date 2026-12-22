@@ -31,13 +31,17 @@ func (m *Manager) sendContextUsageUpdate(sessionID string, st *State) {
 	if cfg == nil {
 		return
 	}
+	model := st.EffectiveModelID(cfg)
 	size, _ := st.ContextWindow(cfg)
+	if u := b.ReportedUsage(model); u != nil && u.Size > 0 {
+		size = u.Size
+	}
 	if size <= 0 {
 		return
 	}
 	_ = m.server.SendSessionUpdate(sessionID, acp.UsageUpdate{
 		SessionUpdate: acp.UpdateTypeUsage,
-		Used:          b.WindowUsage(st.EffectiveModelID(cfg)),
+		Used:          b.WindowUsage(model),
 		Size:          size,
 	})
 }

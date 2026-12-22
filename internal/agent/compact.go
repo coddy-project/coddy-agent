@@ -824,8 +824,8 @@ func lastToolCallMessageIndex(msgs []llm.Message) int {
 // Tool calls are rendered as labeled lines so it sees what happened without
 // replaying structured calls. The empty string is an entry that carries
 // nothing to summarize.
-func renderCompactionMessage(m llm.Message) string {
-	if m.PlanDocument != nil && strings.TrimSpace(m.Content) == "" && len(m.ToolCalls) == 0 {
+func renderCompactionMessage(m llm.Message, evidence *llm.AgentEvidenceBudget) string {
+	if m.PlanDocument != nil && strings.TrimSpace(m.Content) == "" && len(m.ToolCalls) == 0 && len(m.AgentTools) == 0 {
 		return ""
 	}
 	var b strings.Builder
@@ -841,6 +841,7 @@ func renderCompactionMessage(m llm.Message) string {
 	for _, tc := range m.ToolCalls {
 		fmt.Fprintf(&b, "[tool call] %s %s\n", tc.Name, tc.InputJSON)
 	}
+	evidence.Write(&b, m.AgentTools)
 	b.WriteString("\n")
 	return b.String()
 }
@@ -888,8 +889,9 @@ func renderEarlierSummaries(rows []llm.Message, maxTokens int) string {
 // in one call.
 func renderCompactionTranscript(msgs []llm.Message) string {
 	var b strings.Builder
+	var evidence llm.AgentEvidenceBudget
 	for _, m := range msgs {
-		b.WriteString(renderCompactionMessage(m))
+		b.WriteString(renderCompactionMessage(m, &evidence))
 	}
 	return b.String()
 }

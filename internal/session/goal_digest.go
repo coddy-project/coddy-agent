@@ -20,6 +20,7 @@ const (
 	// steps go first when the goal's turns produced more.
 	goalDigestBudget = 24000
 	goalDigestArgs   = 300
+	goalDigestTag    = 40
 	goalDigestResult = 700
 	goalDigestText   = 1500
 	goalDigestClaims = 4000
@@ -92,6 +93,9 @@ func buildGoalDigest(msgs []llm.Message, goal GoalState, implicit bool, files go
 			results := callResults(msgs, i)
 			for _, call := range m.ToolCalls {
 				steps = append(steps, toolStep(call, results[call.ID]))
+			}
+			for _, call := range m.AgentTools {
+				steps = append(steps, agentToolStep(call))
 			}
 		}
 	}
@@ -183,6 +187,42 @@ func toolStep(call llm.ToolCall, result string) string {
 	return line + "\n  -> " + strings.ReplaceAll(headTail(result, goalDigestResult), "\n", "\n     ")
 }
 
+// agentToolStep is one call the agent behind an acp model ran on its own
+// side (llm.AgentToolCall), as the check reads it. Coddy did not run these
+// calls and cannot vouch for them: the line says whose account it is, so a
+// check weighs them as the agent's own report rather than verified evidence.
+// Only the fields the transcript stored are read: Output holds the first
+// lines of what the call produced and OutputLines counts them when there
+// were more; the whole of an output lives in the session's tool_calls
+// folder and is never read here.
+func agentToolStep(call llm.AgentToolCall) string {
+	title := clipRunes(compactSpace(call.Title), goalDigestArgs)
+	name := digestTag(call.ToolName)
+	if title == "" {
+		title = name
+	}
+	line := "[agent tool] " + title
+	if name != "" && name != title {
+		line += " (" + name + ")"
+	}
+	if status := digestTag(call.Status); status != "" {
+		line += " [" + status + "]"
+	}
+	if input := clipRunes(compactSpace(call.Input), goalDigestArgs); input != "" {
+		line += " " + input
+	}
+	more := ""
+	if call.OutputLines > 0 {
+		more = fmt.Sprintf(" (%d lines in all; the transcript keeps the first ones)", call.OutputLines)
+	}
+	out := strings.TrimSpace(call.Output)
+	if out == "" {
+		return line + "\n  -> (the agent's own report, not verified by Coddy; no output recorded)" + more
+	}
+	return line + "\n  -> (the agent's own report, not verified by Coddy) " +
+		strings.ReplaceAll(headTail(out, goalDigestResult), "\n", "\n     ") + more
+}
+
 func headTail(s string, maxRunes int) string {
 	if utf8.RuneCountInString(s) <= maxRunes {
 		return s
@@ -201,6 +241,14 @@ func clipRunes(s string, maxRunes int) string {
 
 func compactSpace(s string) string {
 	return strings.Join(strings.Fields(s), " ")
+}
+
+// digestTag renders one short untrusted label of an agent's own report (its
+// tool name, its status) as a bounded single-line token: flattened, clipped,
+// and with leading '#' dropped, so a field the agent chose cannot open a
+// section of the digest or crowd the other steps out of the budget.
+func digestTag(s string) string {
+	return clipRunes(strings.TrimSpace(strings.TrimLeft(compactSpace(s), "#")), goalDigestTag)
 }
 
 // callPaths pulls the file paths out of a write tool's arguments; mv names

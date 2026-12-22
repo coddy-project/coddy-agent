@@ -75,6 +75,7 @@ func (a *Agent) memorySpawnVisible(cfg *config.Config) bool {
 // context included, quoted under the guides. The child always runs in agent
 // mode: its allowlist is the fixed memory set, and a plan or ask parent's
 // tool policy would empty it; the recall-only set covers the read-only case.
+// The caller has already selected and checked the primary model.
 func (a *Agent) memorySpawnSpec(cfg *config.Config, spec *session.SubagentSpec, prompt *string, parentMode, sessionModel string) {
 	base := extensions.BaseMode(a.extensionHome(), parentMode)
 	readOnly := base == string(session.ModePlan) || base == string(session.ModeAsk) || base == "empty"
@@ -90,9 +91,6 @@ func (a *Agent) memorySpawnSpec(cfg *config.Config, spec *session.SubagentSpec, 
 	spec.Role = addendum
 	spec.MaxTokens = cfg.Memory.CopilotMaxTokens
 	spec.MaxTurns = cfg.Memory.EffectiveMaxTurns()
-	if m := strings.TrimSpace(cfg.Memory.Model); m != "" && cfg.FindModelEntry(m) != nil {
-		spec.SelectedModelID = m
-	}
 	spec.FallbackModels = memoryFallbackModels(cfg, cfg.Memory.FallbackModels, sessionModel)
 	guides, err := memory.Guides(cfg, spec.CWD)
 	if err != nil {

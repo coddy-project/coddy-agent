@@ -43,3 +43,10 @@ Feature: An ACP agent as a model behind the web UI's API
     And the chat's own model hands "check the repo" to a subagent on "alpha/default"
     When a chat on "stub/coddy-demo" asks "check the repo"
     Then the subagent's report holds "echo: child task"
+
+  Scenario: A plan survives the agent cancelling after a refused mode switch
+    Given an ACP agent that asks to leave plan mode with "Rename notes.txt"
+    When a chat on "alpha/default" asks "prepare a plan"
+    Then the stream carries the answer "Rename notes.txt"
+    And the stream asked about nothing
+    And the chat runs the saved plan "Rename notes.txt" in the same ACP session

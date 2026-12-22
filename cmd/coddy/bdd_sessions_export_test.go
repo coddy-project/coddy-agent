@@ -87,6 +87,11 @@ func (s *sessionsExportFeatureState) storedSessionAlsoHoldsToolCall(tool, result
 	return s.store.Save(s.state)
 }
 
+func (s *sessionsExportFeatureState) storedAgentToolCall() error {
+	s.state.AddMessage(llm.Message{Role: llm.RoleAssistant, AgentTools: []llm.AgentToolCall{{ID: "acp_bdd", Title: "Read notes.txt", Input: `{"path":"separate-input.txt"}`, Output: "NOTES BODY", Status: "completed"}}})
+	return s.store.Save(s.state)
+}
+
 func (s *sessionsExportFeatureState) emptyOutputDir() error {
 	s.cwd = filepath.Join(s.root, "shell")
 	return os.MkdirAll(s.cwd, 0o755)
@@ -201,6 +206,7 @@ func initializeSessionsExportScenario(sc *godog.ScenarioContext) {
 
 	sc.Step(`^a sessions root holding the session "([^"]*)" with (\d+) completed exchanges$`, s.storedSession)
 	sc.Step(`^the stored session also holds a "([^"]*)" tool call returning "([^"]*)" after reasoning "([^"]*)"$`, s.storedSessionAlsoHoldsToolCall)
+	sc.Step(`^the stored session also holds an agent tool call$`, s.storedAgentToolCall)
 	sc.Step(`^the shell runs in an empty output directory$`, s.emptyOutputDir)
 	sc.Step(`^I run coddy sessions export "([^"]*)"$`, s.runExport)
 	sc.Step(`^the command prints "([^"]*)"$`, s.commandPrints)

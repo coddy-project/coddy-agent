@@ -34,21 +34,42 @@ func (a *Agent) providerConversation(mode string, env *tools.Env) llm.Conversati
 	if env != nil && env.PermissionMode != "" {
 		permMode = env.PermissionMode
 	}
+	planContext := ""
+	if mode == "agent" {
+		planContext = a.state.PendingPlanContext()
+	}
 	restricted := false
+	sessionDir := ""
 	if st := sessionStatePtr(a.state); st != nil {
+		sessionDir = st.GetPersistedSessionDir()
 		if r := st.GetTurnRestriction(); r != nil && r.AllowedTools != nil {
 			restricted = true
 		}
 	}
 	return llm.Conversation{
 		SessionID:      a.state.GetID(),
+		PlanContext:    planContext,
+		SessionDir:     sessionDir,
 		CWD:            a.state.GetCWD(),
 		Mode:           mode,
 		PermissionMode: permMode,
 		Restricted:     restricted,
 		AskEveryTime:   askAlwaysTurn(a.state),
+		ToolCompleted:  func(ctx context.Context, call llm.AgentToolCall) { a.observeProviderToolCall(ctx, call, mode) },
+		GuardPermission: func(ctx context.Context, req llm.PermissionRequest) (llm.PermissionGuard, error) {
+			return a.guardProviderPermission(ctx, req, mode)
+		},
 		AskPermission: func(ctx context.Context, req llm.PermissionRequest) (llm.PermissionAnswer, error) {
 			return a.askProviderPermission(ctx, mode, permMode, req)
+		},
+		UpdatePlan: func(entries []acp.PlanEntry) {
+			a.state.SetPlan(entries)
+			if a.server != nil {
+				_ = a.server.SendSessionUpdate(a.state.GetID(), acp.PlanUpdate{SessionUpdate: acp.UpdateTypePlan, Entries: entries})
+			}
+		},
+		UsageUpdate: func(u llm.AgentUsageUpdate) {
+			a.noteAgentContextUsage(u)
 		},
 		Cursor: acpcursor.Session{
 			AskQuestion: func(ctx context.Context, req acpcursor.QuestionRequest) (acpcursor.QuestionAnswer, error) {
@@ -76,6 +97,9 @@ const providerToolPrefix = "Agent: "
 // stamped with the session's permission mode, so every surface relays it
 // live and none stores it as a Coddy tool call to resume after a restart.
 func (a *Agent) askProviderPermission(ctx context.Context, mode, permMode string, req llm.PermissionRequest) (llm.PermissionAnswer, error) {
+	if a.server == nil {
+		return llm.PermissionAnswer{Cancelled: true}, nil
+	}
 	sessionID := a.state.GetID()
 	title := strings.TrimSpace(req.Title)
 	if title == "" {
@@ -97,7 +121,7 @@ func (a *Agent) askProviderPermission(ctx context.Context, mode, permMode string
 	}
 	toolCallID := session.AgentToolID(req.ToolCallID)
 	st := sessionStatePtr(a.state)
-	grantable := req.GrantScope != "" && req.GrantDescription != "" && req.Command != "" && req.Kind == "execute"
+	grantable := !req.Forced && req.GrantScope != "" && req.GrantDescription != "" && req.Command != "" && req.Kind == "execute"
 	once, always := false, false
 	for _, o := range req.Options {
 		if o.ID == "allow" && o.Kind == "allow_once" {
@@ -133,7 +157,7 @@ func (a *Agent) askProviderPermission(ctx context.Context, mode, permMode string
 			},
 		},
 		Options:                 options,
-		Forced:                  askAlwaysTurn(a.state),
+		Forced:                  req.Forced || askAlwaysTurn(a.state),
 		EffectivePermissionMode: permMode,
 		SessionPermissionMode:   permMode,
 	})

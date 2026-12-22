@@ -68,18 +68,19 @@ type webToolRow struct {
 }
 
 type acpWebState struct {
-	t      *testing.T
-	root   string
-	cwd    string
-	rows   []config.ProviderConfig
-	models []config.ModelEntry
-	logs   map[string]string
-	rules  []llmstub.Rule
-	stub   *httptest.Server
-	srv    *Server
-	ts     *httptest.Server
-	chat   *acpChat
-	chats  []*acpChat
+	profile string
+	t       *testing.T
+	root    string
+	cwd     string
+	rows    []config.ProviderConfig
+	models  []config.ModelEntry
+	logs    map[string]string
+	rules   []llmstub.Rule
+	stub    *httptest.Server
+	srv     *Server
+	ts      *httptest.Server
+	chat    *acpChat
+	chats   []*acpChat
 	// toolID is the id of the agent's tool row the stored answer names.
 	toolID  string
 	prevEnv *string
@@ -91,7 +92,7 @@ func (s *acpWebState) reset() error {
 	if err != nil {
 		return err
 	}
-	*s = acpWebState{t: s.t, root: root, cwd: filepath.Join(root, "work"), logs: map[string]string{}}
+	*s = acpWebState{t: s.t, profile: "agent", root: root, cwd: filepath.Join(root, "work"), logs: map[string]string{}}
 	if prev, had := os.LookupEnv(llm.ACPDepthEnv); had {
 		s.prevEnv = &prev
 	}
@@ -238,7 +239,7 @@ func (s *acpWebState) ask(model, question string, onPermission func(sid string, 
 // harness's own race - so the post waits out a held lock and posts again
 // while its deadline holds.
 func (s *acpWebState) postTurn(sid, model, question string) (*http.Response, context.CancelFunc, error) {
-	body, _ := json.Marshal(map[string]any{"model": "agent", "stream": true, "input": question, "metadata": map[string]any{"model": model}})
+	body, _ := json.Marshal(map[string]any{"model": s.profile, "stream": true, "input": question, "metadata": map[string]any{"model": model}})
 	deadline := time.Now().Add(30 * time.Second)
 	for {
 		ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
@@ -622,6 +623,89 @@ func (s *acpWebState) subagentReportHolds(want string) error {
 	return nil
 }
 
+func (s *acpWebState) planExit(plan string) error {
+	s.profile = "plan"
+	s.row("alpha", acptest.Script{Modes: []string{"default", "read"}, Turns: []acptest.Turn{{
+		Permission: &acptest.Permission{Title: "ExitPlanMode", Kind: "switch_mode", Content: plan, Options: []acptest.Option{
+			{ID: "yes", Kind: "allow_once"}, {ID: "no", Kind: "reject_once"},
+		}}, Quiet: true, StopReason: "cancelled",
+	}, {Echo: true}}}, "alpha/default")
+	return nil
+}
+
+func (s *acpWebState) runSavedPlan(want string) error {
+	before := acptest.ReadLog(s.t, s.logs["alpha"])
+	firstModes := acptest.Methods(before, "session/set_config_option")
+	if len(firstModes) != 1 || gjson.GetBytes(firstModes[0].Params, "configId").String() != "mode" || gjson.GetBytes(firstModes[0].Params, "value").String() != "read" {
+		return fmt.Errorf("expected read mode before Run plan: %v", before)
+	}
+	var rejected bool
+	for _, entry := range before {
+		if gjson.GetBytes(entry.Result, "outcome.outcome").String() == "selected" && gjson.GetBytes(entry.Result, "outcome.optionId").String() == "no" {
+			rejected = true
+		}
+	}
+	if !rejected {
+		return fmt.Errorf("plan exit was not rejected before Run plan: %v", before)
+	}
+	path := "/coddy/sessions/" + s.chat.sid + "/plans/plan"
+	raw, err := s.get(path)
+	if err != nil {
+		return err
+	}
+	if !strings.Contains(string(raw), want) {
+		return fmt.Errorf("missing plan in %s", raw)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancel()
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		req, err := http.NewRequestWithContext(ctx, http.MethodPatch, s.ts.URL+path, strings.NewReader(`{"runPlan":true}`))
+		if err != nil {
+			return err
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-Coddy-Session-ID", s.chat.sid)
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			return err
+		}
+		body, readErr := io.ReadAll(res.Body)
+		_ = res.Body.Close()
+		if readErr != nil {
+			return readErr
+		}
+		if res.StatusCode == http.StatusOK {
+			break
+		}
+		if res.StatusCode != http.StatusConflict || !strings.Contains(string(body), "session busy") || time.Now().After(deadline) {
+			return fmt.Errorf("run plan: %s %s", res.Status, body)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	log := acptest.ReadLog(s.t, s.logs["alpha"])
+	calls := acptest.Methods(log, "session/prompt")
+	modes := acptest.Methods(log, "session/set_config_option")
+	if len(calls) != 2 || len(acptest.Methods(log, "session/new")) != 1 || len(modes) != 2 || gjson.GetBytes(modes[1].Params, "configId").String() != "mode" || gjson.GetBytes(modes[1].Params, "value").String() != "default" {
+		return fmt.Errorf("expected one session and two prompts in read then default mode: %v", log)
+	}
+	var order []string
+	for _, entry := range log {
+		if entry.Method == "session/prompt" {
+			order = append(order, "prompt")
+		} else if entry.Method == "session/set_config_option" && gjson.GetBytes(entry.Params, "configId").String() == "mode" {
+			order = append(order, gjson.GetBytes(entry.Params, "value").String())
+		}
+	}
+	if strings.Join(order, ",") != "read,prompt,default,prompt" {
+		return fmt.Errorf("mode and prompt order = %v", order)
+	}
+	if !strings.Contains(gjson.GetBytes(calls[1].Params, "prompt.#.text").String(), want) {
+		return fmt.Errorf("Run plan did not send the saved document: %s", calls[1].Params)
+	}
+	return nil
+}
+
 func TestACPProviderWebFeature(t *testing.T) {
 	suite := godog.TestSuite{
 		Name: "acp_provider_web",
@@ -646,6 +730,8 @@ func TestACPProviderWebFeature(t *testing.T) {
 			sc.Step(`^(\d+) chats on "([^"]*)" and (\d+) on "([^"]*)" ask at once$`, s.chatsAtOnce)
 			sc.Step(`^the model list offers "([^"]*)"$`, s.modelListOffers)
 			sc.Step(`^the models route lists "([^"]*)" for the row "([^"]*)"$`, s.modelsRouteLists)
+			sc.Step(`^an ACP agent that asks to leave plan mode with "([^"]*)"$`, s.planExit)
+			sc.Step(`^the chat runs the saved plan "([^"]*)" in the same ACP session$`, s.runSavedPlan)
 			sc.Step(`^the stream carries the answer "([^"]*)"$`, s.streamCarries)
 			sc.Step(`^the stream draws the agent's tool "([^"]*)" as a row with the output "([^"]*)"$`, s.streamDrawsTool)
 			sc.Step(`^the reloaded chat draws the agent's tool "([^"]*)" with the output "([^"]*)" cut short$`, s.reloadedDrawsTool)

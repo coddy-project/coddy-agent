@@ -1333,7 +1333,9 @@ func (a *Agent) runReActLoop(
 		callReason := nextCallReason
 		nextCallReason = "step"
 		// The conversation goes on this call's context only (providerConversation).
-		streamCtx, streamCancel := context.WithCancel(llm.WithConversation(llm.WithRetryAllowance(ctx, retryAllowance), a.providerConversation(mode, toolEnv)))
+		conversation := a.providerConversation(mode, toolEnv)
+		conversation.Restricted = conversation.Restricted || a.subagentACPRestricted(ctx)
+		streamCtx, streamCancel := context.WithCancel(llm.WithConversation(llm.WithRetryAllowance(ctx, retryAllowance), conversation))
 		var firstTokenTimedOut atomic.Bool
 		var firstTokenTimer *time.Timer
 		firstTokenRemaining := firstTokenTimeout
@@ -4077,12 +4079,23 @@ func (t llmTransport) forCandidate(cand llm.FallbackCandidate) llmTransport {
 	return t
 }
 
+func memoryACPModelError(model string) error {
+	return fmt.Errorf("the memory subagent cannot use ACP-backed model %q; set memory.model to a non-ACP model", model)
+}
+
+func (a *Agent) memoryUsesACPModel(model string) bool {
+	return a.subagent != nil && a.subagent.Kind == session.SubagentKindMemory && a.cfg.ModelRunsACPAgent(model)
+}
+
 // getProvider creates the LLM provider for the given mode.
 func (a *Agent) getProvider(mode string) (llmTransport, error) {
 	rev := a.state.SettingsRevision()
 	modelID := a.state.EffectiveModelID(a.cfg)
 	if modelID == "" {
 		return llmTransport{}, fmt.Errorf("no model configured: set agent.model in config.yaml or pass a model explicitly")
+	}
+	if a.memoryUsesACPModel(modelID) {
+		return llmTransport{}, memoryACPModelError(modelID)
 	}
 
 	rm, err := a.cfg.ResolveLLM(modelID)
@@ -4290,6 +4303,11 @@ func (a *Agent) withChildFallbacks(primary llm.Provider, modelID string, mk func
 			continue
 		}
 		seen[ref] = true
+		// A provider row may have changed since the parent built the chain.
+		if a.memoryUsesACPModel(ref) {
+			a.log.Warn("fallback model unavailable; skipped", "model", ref, "error", memoryACPModelError(ref))
+			continue
+		}
 		rm, err := a.cfg.ResolveLLM(ref)
 		if err != nil {
 			a.log.Warn("fallback model unavailable; skipped", "model", ref, "error", err)

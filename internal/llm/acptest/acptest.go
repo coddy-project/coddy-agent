@@ -106,7 +106,8 @@ type Parameter struct {
 
 // Turn is the answer to one session/prompt.
 type Turn struct {
-	Thoughts []string `json:"thoughts,omitempty"`
+	Updates  []map[string]any `json:"updates,omitempty"`
+	Thoughts []string         `json:"thoughts,omitempty"`
 	// Status sends status updates of the agent's own (its commands, its
 	// usage) before anything else: they say nothing about the prompt.
 	Status bool `json:"status,omitempty"`
@@ -825,6 +826,9 @@ func (a *agent) prompt(m message, t Turn, cancelled <-chan struct{}) {
 		s.parameters = parameters
 		a.mu.Unlock()
 		a.update(s.id, map[string]interface{}{"sessionUpdate": "config_option_update", "configOptions": options})
+	}
+	for _, update := range t.Updates {
+		a.update(s.id, update)
 	}
 	if t.Status {
 		a.update(s.id, map[string]interface{}{"sessionUpdate": "available_commands_update", "availableCommands": []interface{}{}})
