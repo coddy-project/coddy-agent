@@ -40,6 +40,9 @@ type Options struct {
 	// packageEnv replaces the package database, the package manager, and the
 	// effective user id in deterministic tests.
 	packageEnv *packageEnv
+
+	// isContainer replaces the container check in deterministic tests.
+	isContainer func() bool
 }
 
 // Run checks GitHub releases and optionally installs a newer binary.

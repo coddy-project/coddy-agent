@@ -52,6 +52,8 @@ type packageEnv struct {
 	// Query runs a package database lookup and returns its stdout. A non-zero
 	// exit means the file is not owned, which is an answer, not a failure.
 	Query func(ctx context.Context, name string, args ...string) (string, error)
+	// Probe keeps exit diagnostics for the stricter in-product updater.
+	Probe func(ctx context.Context, executable string, args ...string) packageProbeResult
 	// Install hands a package file to the package manager, streaming its
 	// output to the caller's writer.
 	Install func(ctx context.Context, out io.Writer, name string, args ...string) error
@@ -63,6 +65,7 @@ func defaultPackageEnv() packageEnv {
 		GOOS:     runtime.GOOS,
 		Geteuid:  os.Geteuid,
 		LookPath: exec.LookPath,
+		Probe:    runPackageProbe,
 		Query: func(ctx context.Context, name string, args ...string) (string, error) {
 			out, err := exec.CommandContext(ctx, name, args...).Output()
 			return string(out), err

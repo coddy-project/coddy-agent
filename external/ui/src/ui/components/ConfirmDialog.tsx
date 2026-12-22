@@ -16,6 +16,8 @@ export type ConfirmDialogProps = {
   cancelLabel?: string | undefined;
   /** danger = red destructive action; primary = accent-coloured action. */
   variant?: ConfirmDialogVariant | undefined;
+  /** No affirmative action is available in this state. */
+  hideConfirm?: boolean;
   /** Used for aria-label on the dialog itself. */
   ariaLabel: string;
   onConfirm: () => void;
@@ -254,15 +256,17 @@ export function ConfirmDialog(props: ConfirmDialogProps) {
               {props.secondary.label}
             </button>
           ) : null}
-          <button
-            ref={confirmRef}
-            type="button"
-            className={confirmClass}
-            onClick={onConfirm}
-            disabled={confirming}
-          >
-            {confirmLabel}
-          </button>
+          {props.hideConfirm ? null : (
+            <button
+              ref={confirmRef}
+              type="button"
+              className={confirmClass}
+              onClick={onConfirm}
+              disabled={confirming}
+            >
+              {confirmLabel}
+            </button>
+          )}
         </div>
       </div>
     </div>,

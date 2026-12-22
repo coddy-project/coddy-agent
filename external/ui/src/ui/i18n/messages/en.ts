@@ -2,6 +2,51 @@
  *  English values are kept byte-identical to the former hardcoded literals so
  *  existing English-asserting tests keep passing when strings move behind t(). */
 export const messagesEn: Record<string, string> = {
+  "update.title": "Coddy updates",
+  "update.targetTitle": "Coddy updates on {target}",
+  "update.available": "Update available",
+  "update.availableVersion": "Update to {version}",
+  "update.install": "Update",
+  "update.check": "Check for updates",
+  "update.close": "Close",
+  "update.restart": "Restart now",
+  "update.notes": "Release notes",
+  "update.installRoute": "Installation method: {route}",
+  "update.restartRoute": "Restart method: {route}",
+  "update.route.archive": "Binary replacement",
+  "update.route.windows": "Windows update helper",
+  "update.route.package": "System package manager",
+  "update.route.homebrew": "Homebrew",
+  "update.route.docker": "Container image",
+  "update.route.dev": "Development build",
+  "update.route.manual": "Manual update",
+  "update.route.dispatcher": "Coddy daemon",
+  "update.route.systemd": "systemd service",
+  "update.route.foreground": "Restart the current process",
+  "update.reconnecting": "Reconnecting…",
+  "update.checking": "Checking for releases…",
+  "update.installing": "Installing update…",
+  "update.installed": "Installed. Restart to use the new version.",
+  "update.staged": "Update staged",
+  "update.manualRestartInstructions":
+    "The update is staged. Exit Coddy, then start it again manually.",
+  "update.none": "No update found.",
+  "update.sessions.one":
+    "Restart pauses {count} running session. Continue it manually afterward.",
+  "update.sessions.other":
+    "Restart pauses {count} running sessions. Continue them manually afterward.",
+  "update.tasks.one":
+    "It stops {count} background task, including any running preview server.",
+  "update.tasks.other":
+    "It stops {count} background tasks, including any running preview servers.",
+  "update.verified": "Updated to {version}",
+  "update.wrongVersion":
+    "The server is running {version}, not the requested version.",
+  "update.reconnectFailed":
+    "The server did not come back in time to verify the update.",
+  "update.statusUnavailable": "Could not read the update status.",
+  "update.requestFailed": "The update request failed.",
+
   "cursorAuth.fieldLabel": "Cursor account",
   "cursorAuth.description":
     "Cursor CLI shares this account across provider rows. Signing out also signs out the CLI.",

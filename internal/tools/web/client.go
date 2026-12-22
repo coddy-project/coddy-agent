@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"path"
 	"strings"
 	"sync"
 	"time"
@@ -140,9 +141,24 @@ func transportFor(decompress bool, r route) http.RoundTripper {
 	return t
 }
 
+// A relay or reverse proxy may mount the server below an arbitrary prefix.
+// Check the decoded path at every hop, including redirects that preserve POST.
+func guardUpdateRequest(req *http.Request) error {
+	if req.Method == http.MethodPost {
+		p := path.Clean(req.URL.Path)
+		if strings.HasSuffix(p, "/coddy/update") || strings.HasSuffix(p, "/coddy/update/restart") {
+			return errors.New("confirm the Coddy update or restart in the user interface")
+		}
+	}
+	return nil
+}
+
 // send carries out one exchange under the policy. The caller reads the body
 // and closes the transfer.
 func send(ctx context.Context, req *http.Request, p transferPolicy) (*transfer, error) {
+	if err := guardUpdateRequest(req); err != nil {
+		return nil, err
+	}
 	if p.guard != nil {
 		if err := p.guard(ctx, req.URL); err != nil {
 			return nil, err
@@ -166,6 +182,9 @@ func send(ctx context.Context, req *http.Request, p transferPolicy) (*transfer, 
 			if p.sameOriginOnly && !sameOriginOrUpgrade(origin, next.URL) {
 				tr.held = next.URL
 				return http.ErrUseLastResponse
+			}
+			if err := guardUpdateRequest(next); err != nil {
+				return err
 			}
 			if len(via) >= maxRedirects {
 				return fmt.Errorf("stopped after %d redirects", maxRedirects)

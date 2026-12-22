@@ -255,6 +255,10 @@ func (s *updateFeatureState) releaseIsAvailable(goos, goarch string) error {
 // newerSignedReleaseIsAvailable is a release signed the way CI signs one, for a
 // build that carries the key.
 func (s *updateFeatureState) newerSignedReleaseIsAvailable() error {
+	return s.signedReleaseIsAvailable("linux", "amd64")
+}
+
+func (s *updateFeatureState) signedReleaseIsAvailable(goos, goarch string) error {
 	secret, pub, err := minisig.GenerateKey()
 	if err != nil {
 		return err
@@ -263,7 +267,7 @@ func (s *updateFeatureState) newerSignedReleaseIsAvailable() error {
 	keys := releaseSigningKeys
 	s.restoreKeys = func() { releaseSigningKeys = keys }
 	releaseSigningKeys = []string{pub.String()}
-	return s.newerReleaseIsAvailable()
+	return s.releaseIsAvailable(goos, goarch)
 }
 
 func (s *updateFeatureState) reportsAVerifiedSignature() error {

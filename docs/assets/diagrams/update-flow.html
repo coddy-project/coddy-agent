@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>How a Coddy update is checked, installed and restarted</title>
+    <link rel="stylesheet" href="diagram.css" />
+    <style>
+      .grid {
+        grid-template-columns: 330px 330px 330px 330px;
+        gap: 34px;
+      }
+      .panel {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+      .panel .box {
+        padding: 7px 12px;
+      }
+      .routes {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 6px;
+      }
+      .routes .box {
+        padding: 5px 8px;
+        font-size: 13px;
+      }
+      .note-list {
+        margin: 5px 0 0;
+        padding-left: 17px;
+        font-size: 13px;
+        color: var(--ink-2);
+      }
+      .note-list li {
+        margin: 3px 0;
+      }
+      .fine {
+        font-size: 12.5px;
+        color: var(--muted);
+        margin: 2px 0 0;
+      }
+    </style>
+  </head>
+  <body style="--width: 1480px">
+    <h1>Updating Coddy: one service, separate install and restart confirmations</h1>
+    <p class="lead">
+      Coddy caches the latest release announcement for 24 hours. When you confirm installation, Coddy checks the version again and verifies the signed checksums before replacing any files.
+    </p>
+
+    <div class="cols grid">
+      <div>
+        <h2>1. Discover the release</h2>
+        <div class="panel">
+          <div class="box amber" id="cfg">
+            <code>update.check</code>
+            <span class="sub">on by default; <code>false</code> on an air-gapped host</span>
+          </div>
+          <div class="box red" id="off">
+            automatic checks off
+            <span class="sub">no release request is made; manual checks still work</span>
+          </div>
+          <div class="box core b" id="svc">
+            <code>internal/update.Service</code>
+            <span class="sub">at start, then every 24 hours while the process runs</span>
+          </div>
+          <div class="box gray" id="cache">
+            <code>$CODDY_HOME/update-release.json</code>
+            <span class="sub">release metadata reused for up to 24 hours</span>
+          </div>
+          <div class="box amber" id="github">
+            GitHub Releases
+            <span class="sub">the latest stable tag and its notes, only when the cache is stale</span>
+          </div>
+        </div>
+      </div>
+
+      <div>
+        <h2>2. Show the route and ask</h2>
+        <div class="panel">
+          <div class="box blue b" id="route">
+            local installation route
+            <span class="sub">recomputed from the running executable every time</span>
+          </div>
+          <div class="routes" id="routes">
+            <div class="box green">archive replacement</div>
+            <div class="box green">Windows helper</div>
+            <div class="box green">system package as root</div>
+            <div class="box amber">Homebrew command</div>
+            <div class="box amber">container image command</div>
+            <div class="box red">development or manual build</div>
+          </div>
+          <div class="box amber" id="surfaces">
+            confirm the version
+            <span class="sub">console <code>/update</code> or <code>/update server</code>; web UI dialog; Telegram administrators</span>
+          </div>
+          <div class="box red" id="guard">
+            agent HTTP guard
+            <span class="sub"><code>POST /coddy/update</code> and <code>/restart</code> refused, relay paths and redirects included</span>
+          </div>
+        </div>
+      </div>
+
+      <div>
+        <h2>3. Install the confirmed release</h2>
+        <div class="panel">
+          <div class="box core" id="install">
+            <code>Service.Install</code>
+            <span class="sub">one install in the process; the confirmed version must still be latest</span>
+          </div>
+          <div class="box blue" id="verify">
+            download, authenticate, verify
+            <span class="sub"><code>SHA256SUMS.minisig</code>, the signed checksum list, then the asset digest</span>
+          </div>
+          <div class="box blue" id="write">
+            install the verified file
+            <span class="sub">archive backup, Windows helper handoff or system package as root</span>
+          </div>
+          <div class="box green b" id="installed">
+            phase <code>installed</code>
+            <span class="sub">the running process is still the old version; nothing restarts here</span>
+          </div>
+          <p class="fine">A refused route never falls back to <code>sudo</code> or a package-manager command of its own.</p>
+        </div>
+      </div>
+
+      <div>
+        <h2>4. Restart only after confirmation</h2>
+        <div class="panel">
+          <div class="box amber" id="confirm">
+            <b>Restart now</b>
+            <span class="sub">the warning counts running sessions and background tasks, preview servers included</span>
+          </div>
+          <div class="box core" id="restart">
+            <code>POST /coddy/update/restart</code>
+            <span class="sub">accepted only after <code>installed</code>; console <code>/update server</code> uses the same server operation</span>
+          </div>
+          <div class="box purple" id="mechanism">
+            server restart requested
+            <span class="sub">the running sessions are paused, intake stops and the replacement starts through the server's restart route</span>
+          </div>
+          <div class="box green" id="back">
+            reconnect and verify
+            <span class="sub">the web UI reads the new version; the console is restarted by hand; paused sessions continue manually</span>
+          </div>
+          <ul class="note-list">
+            <li>Unix archive: restore the previous executable if preflight fails;</li>
+            <li>Windows: exit and let the helper finish before starting Coddy;</li>
+            <li>containers: pull the image and recreate the container.</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+
+    <div class="footer">
+      <p>
+        Anyone with access to the web UI can update and restart its server. Telegram restricts these actions to bot administrators.
+      </p>
+    </div>
+
+    <script src="diagram.js"></script>
+    <script>
+      wires([
+        { from: "#svc", to: "#cache", fromSide: "bottom", toSide: "top", color: "blue" },
+        { from: "#cache", to: "#github", fromSide: "bottom", toSide: "top", color: "amber", dash: true },
+        { from: "#install", to: "#verify", fromSide: "bottom", toSide: "top", color: "blue" },
+        { from: "#verify", to: "#write", fromSide: "bottom", toSide: "top", color: "blue" },
+        { from: "#write", to: "#installed", fromSide: "bottom", toSide: "top", color: "green" },
+        { from: "#confirm", to: "#restart", fromSide: "bottom", toSide: "top", color: "amber" },
+        { from: "#restart", to: "#mechanism", fromSide: "bottom", toSide: "top", color: "purple" },
+        { from: "#mechanism", to: "#back", fromSide: "bottom", toSide: "top", color: "green" },
+      ]);
+    </script>
+  </body>
+</html>

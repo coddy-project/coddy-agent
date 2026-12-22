@@ -29,7 +29,7 @@ import type { NavItemId } from "./navOverflow";
  */
 export type RailScreenId = Exclude<
   NavItemId,
-  "signOut" | "environment" | "extensions"
+  "signOut" | "environment" | "extensions" | "update"
 >;
 
 /** Whether a screen is on screen, and what Escape does to it. */

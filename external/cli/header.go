@@ -24,7 +24,9 @@ type header struct {
 	rulesCount   int
 	mcpNames     []string
 	// loginHint shows the /login pointer while no provider can answer.
-	loginHint bool
+	loginHint  bool
+	updateHint string
+	serverHint string
 }
 
 func newHeader(theme *tui.Theme) *header {
@@ -52,6 +54,15 @@ func (h *header) SetLoginHint(show bool) {
 		return
 	}
 	h.loginHint = show
+	h.rebuild()
+}
+
+// SetUpdateHints keeps local and attached-server releases distinguishable.
+func (h *header) SetUpdateHints(local, server string) {
+	if h.updateHint == local && h.serverHint == server {
+		return
+	}
+	h.updateHint, h.serverHint = local, server
 	h.rebuild()
 }
 
@@ -104,6 +115,12 @@ func (h *header) rebuild() {
 	if h.loginHint {
 		h.AddChild(tui.NewSpacer(1))
 		h.AddChild(tui.NewText(th.Fg(roleWarning, loginHint), 1, 0, nil))
+	}
+	for _, hint := range []string{h.updateHint, h.serverHint} {
+		if hint != "" {
+			h.AddChild(tui.NewSpacer(1))
+			h.AddChild(tui.NewText(th.Fg(roleWarning, hint), 1, 0, nil))
+		}
 	}
 
 	if len(h.contextFiles) > 0 || len(h.unreadFiles) > 0 {

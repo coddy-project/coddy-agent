@@ -387,6 +387,7 @@ func buildApp(cfg *config.Config, store *session.FileStore, log *slog.Logger, te
 	mgr.SetGoalVerifier(agent.NewGoalVerifier(mgr, log))
 	wireLocalManager(mgr)
 	app = newApp(cfg, mgr, log, term, themeName, plain)
+	app.updates = newConsoleUpdateService(cfg.Paths.Home)
 	app.installConfig = mgr.InstallConfig
 	lateSender.inner = app.Sender()
 	// A task the model started with notify_on_finish begins its own turn in
@@ -461,6 +462,8 @@ func buildRemoteApp(cfg *config.Config, ropts *remote.Options, log *slog.Logger,
 		return nil, err
 	}
 	app := newApp(cfg, h, log, term, themeName, plain)
+	app.updates = newConsoleUpdateService(cfg.Paths.Home)
+	app.serverUpdates = h
 	if mode, err := h.QueueModePreference(); err == nil && session.ValidQueueMode(mode) {
 		app.queuePreference = mode
 	}

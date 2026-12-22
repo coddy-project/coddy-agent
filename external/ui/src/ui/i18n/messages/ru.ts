@@ -1,5 +1,59 @@
 /** Russian UI strings for the Coddy SPA. Key set mirrors messages/en.ts. */
 export const messagesRu: Record<string, string> = {
+  "update.title": "Обновления Coddy",
+  "update.targetTitle": "Обновления Coddy на узле {target}",
+  "update.available": "Доступно обновление",
+  "update.availableVersion": "Обновление до {version}",
+  "update.install": "Обновить",
+  "update.check": "Проверить обновления",
+  "update.close": "Закрыть",
+  "update.restart": "Перезапустить сейчас",
+  "update.notes": "Что нового",
+  "update.installRoute": "Способ установки - {route}",
+  "update.restartRoute": "Способ перезапуска - {route}",
+  "update.route.archive": "Замена бинарного файла",
+  "update.route.windows": "Утилита обновления Windows",
+  "update.route.package": "Системный пакетный менеджер",
+  "update.route.homebrew": "Homebrew",
+  "update.route.docker": "Образ контейнера",
+  "update.route.dev": "Сборка для разработки",
+  "update.route.manual": "Ручное обновление",
+  "update.route.dispatcher": "Демон Coddy",
+  "update.route.systemd": "Служба systemd",
+  "update.route.foreground": "Перезапуск текущего процесса",
+  "update.reconnecting": "Восстанавливаем соединение…",
+  "update.checking": "Проверяем обновления…",
+  "update.installing": "Устанавливаем обновление…",
+  "update.installed":
+    "Обновление установлено. Новая версия заработает после перезапуска.",
+  "update.staged": "Обновление подготовлено",
+  "update.manualRestartInstructions":
+    "Обновление подготовлено. Завершите работу Coddy и запустите его снова вручную.",
+  "update.none": "Обновлений не найдено.",
+  "update.sessions.one":
+    "Перезапуск приостановит {count} активную сессию. Её можно продолжить вручную.",
+  "update.sessions.few":
+    "Перезапуск приостановит {count} активные сессии. Их можно продолжить вручную.",
+  "update.sessions.many":
+    "Перезапуск приостановит {count} активных сессий. Их можно продолжить вручную.",
+  "update.sessions.other":
+    "Перезапуск приостановит {count} активной сессии. Её можно продолжить вручную.",
+  "update.tasks.one":
+    "Остановится {count} фоновая задача. Серверы предпросмотра тоже остановятся.",
+  "update.tasks.few":
+    "Остановятся {count} фоновые задачи. Серверы предпросмотра тоже остановятся.",
+  "update.tasks.many":
+    "Остановится {count} фоновых задач. Серверы предпросмотра тоже остановятся.",
+  "update.tasks.other":
+    "Остановится {count} фоновой задачи. Серверы предпросмотра тоже остановятся.",
+  "update.verified": "Обновлено до {version}",
+  "update.wrongVersion":
+    "Сервер работает на версии {version}, а не на запрошенной.",
+  "update.reconnectFailed":
+    "Сервер не ответил вовремя. Проверить его версию не удалось.",
+  "update.statusUnavailable": "Не удалось получить состояние обновления.",
+  "update.requestFailed": "Не удалось выполнить запрос на обновление.",
+
   "cursorAuth.fieldLabel": "Аккаунт Cursor",
   "cursorAuth.description":
     "Cursor CLI использует один аккаунт для всех строк провайдеров. Выход также завершает сессию CLI.",

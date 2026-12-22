@@ -39,6 +39,7 @@ type ConfigJSON struct {
 	UI              UIJSON                    `json:"ui,omitempty"`
 	Scheduler       SchedulerJSON             `json:"scheduler,omitempty"`
 	Gateways        GatewaysJSON              `json:"gateways,omitempty"`
+	Update          UpdateJSON                `json:"update,omitempty"`
 	// Revision names the configuration a GET /coddy/config document was read from.
 	// It is no setting: a client sends the document back with it unchanged, so a PUT
 	// can tell the values the client changed from the ones it only read, even when
@@ -540,6 +541,12 @@ type BrowserJSON struct {
 	Remotes         []string `json:"remotes,omitempty"`
 }
 
+// UpdateJSON mirrors UpdateConfig. The pointer keeps the unset/explicit
+// distinction of check, which defaults to true.
+type UpdateJSON struct {
+	Check *bool `json:"check,omitempty"`
+}
+
 // SwarmTLSJSON mirrors SwarmTLSConfig.
 type SwarmTLSJSON struct {
 	CertFile string `json:"cert_file,omitempty"`
@@ -889,6 +896,7 @@ func ConfigToJSONDTO(c *Config) *ConfigJSON {
 		Chats:            chatsToJSON(pc.Chats),
 	}
 	out.Gateways = GatewaysJSON{Telegram: tgJSON, Pachca: pcJSON}
+	out.Update = UpdateJSON{Check: cloneBoolPtr(c.Update.Check)}
 	return out
 }
 
@@ -1168,6 +1176,7 @@ func JSONDTOToConfig(j *ConfigJSON, paths Paths) *Config {
 		Chats:            chatsFromJSON(jp.Chats),
 	}
 	cfg.Gateways = GatewayConfig{Telegram: tg, Pachca: pc}
+	cfg.Update = UpdateConfig{Check: cloneBoolPtr(j.Update.Check)}
 	return cfg
 }
 

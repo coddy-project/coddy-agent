@@ -62,11 +62,11 @@ export const NODE_METRICS = {
   relayChipDrop: 51,
   chipHeight: 20,
   /** Baseline of the meta line under a name. */
-  agentMetaDrop: 62,
-  relayMetaDrop: 68,
+  agentMetaDrop: 69,
+  relayMetaDrop: 75,
   /** Baseline of the work line, which hangs below each shape's furniture. */
-  agentActivityDrop: 76,
-  relayActivityDrop: 82,
+  agentActivityDrop: 83,
+  relayActivityDrop: 89,
 } as const;
 
 /* Tall enough that a hop's label lands clear of both the corner it turns and
@@ -87,8 +87,8 @@ const MARGIN_RIGHT = 28;
 /** How far outside the widest card a row-skipping link runs. */
 const LANE_GAP = 34;
 const MARGIN_TOP = 48;
-/** Room under the deepest row for an agent's name chip and meta line. */
-const BOTTOM_PAD = 82;
+/** Room under the deepest row for the relay's activity line and descenders. */
+const BOTTOM_PAD = 102;
 
 /** The uuid of the local machine the map draws above the relay. */
 export const CLIENT_UUID = "__coddy_client__";
