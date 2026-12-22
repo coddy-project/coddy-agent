@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/EvilFreelancer/coddy-agent/internal/acp"
+	"github.com/EvilFreelancer/coddy-agent/internal/session"
 	"github.com/EvilFreelancer/coddy-agent/internal/workspace"
 )
 
@@ -50,7 +51,7 @@ func TestWorkspaceGroupLinkedSelectionUsesServerRecord(t *testing.T) {
 	if err := l.mgr.ApplyWorkspaceGroup(t.Context(), st, client); err != nil {
 		t.Fatal(err)
 	}
-	if got := st.WorkspaceGroup(); got.Name != "server" || got.Folders[0].Path != serverFolder || got.Revision != saved.Revision {
+	if got := st.WorkspaceGroup(); got.Name != "server" || !session.SameWorkspacePath(got.Folders[0].Path, serverFolder) || got.Revision != saved.Revision {
 		t.Fatalf("selection did not use latest saved group: %+v", got)
 	}
 }
@@ -98,7 +99,7 @@ func TestWorkspaceGroupRefreshAtTurnAdmission(t *testing.T) {
 		finish()
 		t.Fatal(err)
 	}
-	if got := st.WorkspaceGroup().Folders[0].Path; got != first {
+	if got := st.WorkspaceGroup().Folders[0].Path; !session.SameWorkspacePath(got, first) {
 		finish()
 		t.Fatalf("running turn changed group: %s", got)
 	}
@@ -108,14 +109,14 @@ func TestWorkspaceGroupRefreshAtTurnAdmission(t *testing.T) {
 		t.Fatal(err)
 	}
 	finish()
-	if got := st.WorkspaceGroup().Folders[0].Path; got != second {
+	if got := st.WorkspaceGroup().Folders[0].Path; !session.SameWorkspacePath(got, second) {
 		t.Fatalf("next turn did not refresh: %s", got)
 	}
 	l.mgr.ForgetLiveSession(st.ID)
 	if _, err := l.mgr.HandleSessionLoad(t.Context(), acp.SessionLoadParams{SessionID: st.ID, CWD: l.root}); err != nil {
 		t.Fatal(err)
 	}
-	if got := l.mgr.SessionByID(st.ID).WorkspaceGroup().Folders[0].Path; got != second {
+	if got := l.mgr.SessionByID(st.ID).WorkspaceGroup().Folders[0].Path; !session.SameWorkspacePath(got, second) {
 		t.Fatalf("refreshed group not persisted: %s", got)
 	}
 }
