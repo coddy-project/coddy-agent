@@ -389,7 +389,9 @@ sessions:
 #   # persisted transcript stays complete). read/grep results survive while marked
 #   # or recent; glob, print_tree, websearch and webfetch results survive in the
 #   # latest three steps that hold one and, for glob and print_tree, until a write
-#   # lands under the folder they listed.
+#   # lands under the folder they listed. Eligible text-only run_command results use
+#   # a separate two-step window and can be restored with keep_result when offered
+#   # in the request being projected.
 #   result_eviction:
 #     enable: true           # master switch
 #     keep_recent: 2         # most recent evictable read/grep results kept as a working window; 0 keeps none
@@ -398,7 +400,8 @@ sessions:
 #                            # max_context_tokens captured on the sending transport; without
 #                            # a configured limit, or if the transport can fall back, age
 #                            # eviction does not wait. Recorded built-in changes can make
-#                            # results stale below the threshold. Listings use the ordinary window.
+#                            # results stale below the threshold. Listings and eligible commands
+#                            # use the ordinary window.
 
 prompts:
   # Directory containing prompt templates (Go text/template).

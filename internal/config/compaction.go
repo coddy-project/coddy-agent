@@ -63,9 +63,8 @@ type Compaction struct {
 	// it; the session's own model is always the last resort, whether or not it
 	// is listed here (issue #247).
 	FallbackModels []string `yaml:"fallback_models"`
-	// ResultEviction controls pruning of superseded tool results (read pages,
-	// grep dumps, and the listings of glob, print_tree, websearch and webfetch)
-	// from the LLM projection (the persisted transcript is never rewritten).
+	// ResultEviction prunes old tool results from the LLM projection only.
+	// The persisted transcript is never rewritten.
 	ResultEviction ResultEviction `yaml:"result_eviction"`
 }
 
@@ -73,24 +72,25 @@ type Compaction struct {
 // superseded tool results to short placeholders when building the LLM request,
 // so paging a large file, a wide search or a fan-out of directory listings cannot
 // pin dead lines in every later turn. Unmarked read and grep results go by a
-// window of results (KeepRecent); the listings of glob, print_tree, websearch and
-// webfetch go by a fixed window of whole steps (internal/agent).
+// window of results (KeepRecent); listings and large run_command results use
+// separate fixed windows of whole steps (internal/agent).
 type ResultEviction struct {
 	// Enabled toggles the projection. A nil pointer means the default (true).
 	Enabled *bool `yaml:"enable"`
 	// KeepRecent is how many most recent evictable read and grep results stay
 	// intact as a working window. A nil pointer means the default (2); 0 keeps
-	// none. Listing results do not count toward it.
+	// none. Listings and command results do not count toward it.
 	KeepRecent *int `yaml:"keep_recent"`
 	// MinResultBytes is the size at or below which a result is never evicted.
-	// A nil pointer means the default (2000); 0 makes every result a candidate.
+	// A nil pointer means the default (2000); 0 removes this threshold, but
+	// run_command results still have a separate 8192-byte minimum.
 	MinResultBytes *int `yaml:"min_result_bytes"`
 	// StartPercent gates age eviction (default 50, valid 0..100; 0 disables
 	// the gate). Reads and greps use the sending transport's configured window,
 	// or evict eagerly when it is unknown or the transport can fall back.
 	// Below the threshold, a matching recorded mutation collapses an eligible
-	// result only when both sides have recorded paths. Listings use the ordinary
-	// resolved window, including the default.
+	// result only when both sides have recorded paths. Listings and commands
+	// use the ordinary resolved window, including the default.
 	StartPercent *int `yaml:"start_percent"`
 }
 

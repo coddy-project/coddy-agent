@@ -17,6 +17,7 @@ const (
 	grepStale
 	listingAge
 	listingStale
+	commandAge
 	evictionKindCount
 )
 
@@ -75,5 +76,6 @@ func (p evictionProjection) log(ctx context.Context, log *slog.Logger, callID ui
 		"listing_window_tokens", p.listing.window, "listing_window_source", p.listing.source, "listing_gate", p.listing.reason,
 		"read_age", p.counts[readAge], "read_stale", p.counts[readStale],
 		"grep_age", p.counts[grepAge], "grep_stale", p.counts[grepStale],
-		"listing_age", p.counts[listingAge], "listing_stale", p.counts[listingStale])
+		"listing_age", p.counts[listingAge], "listing_stale", p.counts[listingStale],
+		"command_age", p.counts[commandAge])
 }

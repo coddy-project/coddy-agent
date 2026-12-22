@@ -1362,7 +1362,7 @@
         "result_eviction": {
           "type": "object",
           "title": "Tool result eviction",
-          "description": "Replaces tool results evicted by age or after changes with short placeholders in the LLM request; the saved transcript stays intact. Read and grep results can be pinned with keep_result or keep:true; recent results also stay. Listings from glob, print_tree, websearch and webfetch keep the latest three steps that contain a listing, plus up to three while the next batch fills. A step is one assistant message and all its tool results. Detected filesystem changes can mark earlier reads, greps and file listings stale.",
+          "description": "Replaces tool results evicted by age or after changes with short placeholders in the LLM request; the saved transcript stays intact. Read and grep results can be pinned with keep_result or keep:true; recent results also stay. Listings from glob, print_tree, websearch and webfetch keep the latest three steps that contain a listing, plus up to three while the next batch fills. A step is one assistant message and all its tool results. Eligible text-only run_command results use a separate two-step window when keep_result is offered in the request being projected; keep_result restores and pins them. Detected filesystem changes can mark earlier reads, greps and file listings stale.",
           "additionalProperties": false,
           "properties": {
             "enable": {
@@ -1370,7 +1370,7 @@
                 "boolean",
                 "null"
               ],
-              "description": "Master switch for tool result eviction (read, grep and the listing tools). Defaults to true.",
+              "description": "Master switch for tool result eviction (read, grep, listing tools and eligible run_command results). Defaults to true.",
               "default": true
             },
             "keep_recent": {
@@ -1387,7 +1387,7 @@
                 "integer",
                 "null"
               ],
-              "description": "Results at or below this size are never evicted (too small to be worth a placeholder). 0 makes every result a candidate.",
+              "description": "Results at or below this size are never evicted (too small to be worth a placeholder). 0 removes this size threshold; run_command still requires at least 8192 bytes.",
               "default": 2000,
               "minimum": 0
             },
@@ -1396,7 +1396,7 @@
                 "integer",
                 "null"
               ],
-              "description": "Delay age-based eviction of read and grep until context reaches this percentage of the max_context_tokens captured on the sending transport. With no configured limit or a transport that can fall back to another model, age-based eviction does not wait. A matching built-in filesystem change can make eligible results stale below the threshold if both the result and the change have recorded paths. For listings, the threshold applies to both age and staleness and uses the ordinary context window, with a fallback of 128000. 0 removes the threshold.",
+              "description": "Delay age-based eviction of read and grep until context reaches this percentage of the max_context_tokens captured on the sending transport. With no configured limit or a transport that can fall back to another model, age-based eviction does not wait. A matching built-in filesystem change can make eligible results stale below the threshold if both the result and the change have recorded paths. For listings, the threshold applies to both age and staleness and uses the ordinary context window, with a fallback of 128000. Eligible run_command results use the same threshold. 0 removes the threshold.",
               "default": 50,
               "minimum": 0,
               "maximum": 100

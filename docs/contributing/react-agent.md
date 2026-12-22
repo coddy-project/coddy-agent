@@ -186,7 +186,10 @@ so eviction cannot push it below the threshold.
 
 A built-in filesystem change can make affected `read` and `grep` results stale even below
 the threshold, provided both the result and the change have recorded paths. Listings still
-use the ordinary resolved context window. If the
+use the ordinary resolved context window. Eligible text-only `run_command` results use the
+same threshold and a separate window protecting the two newest eligible steps. Coddy
+evicts them only when `keep_result` is offered in the request being built; it restores
+and pins a result by reference without rerunning the command. If the
 provider refuses a request as too large, Coddy bypasses the threshold for the rest of the
 turn (**`Agent.evictionForced`**). The summary row from a fold inside a turn
 (**`compact_in_turn.go`**) starts with that turn's prompt.

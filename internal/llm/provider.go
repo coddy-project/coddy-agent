@@ -87,6 +87,9 @@ type Message struct {
 	// provider is sent; written once with the result, they replay byte for
 	// byte on every later request.
 	Rules string `json:"rules,omitempty"`
+	// CommandResultID links a large run_command result to its successful
+	// keep_result pins. Local replay metadata, never a provider call ID.
+	CommandResultID string `json:"command_result_id,omitempty"`
 	// FileMutationPaths is local replay evidence, not provider prompt content.
 	// Nil means no execution evidence (including older transcripts); a non-nil
 	// empty slice records no observed built-in filesystem mutation.

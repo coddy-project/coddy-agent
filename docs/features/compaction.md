@@ -207,7 +207,7 @@ In the web UI the summary is a foldout row labelled **context compacted**, style
 
 ## Result eviction
 
-Paging a large file, running a wide search or listing a dozen folders would otherwise pin every result in the context for the rest of the session. Result eviction collapses the results the model has moved past to short placeholders when the request is built, so the tool call and its result stay paired for the provider while the bulk is gone. Two groups of tools go through it, each with a window of its own: `read` and `grep`, and the listing tools `glob`, `print_tree`, `websearch` and `webfetch`:
+Paging a large file, running a wide search or listing a dozen folders would otherwise pin every result in the context for the rest of the session. Result eviction collapses the results the model has moved past to short placeholders when the request is built, so the tool call and its result stay paired for the provider while the bulk is gone. Three groups have independent windows: `read` and `grep`; the listing tools `glob`, `print_tree`, `websearch` and `webfetch`; and eligible `run_command` results:
 
 ```text
 [evicted: internal/agent/react.go lines 1-200, not marked as useful; re-read if this range is needed again]
@@ -230,7 +230,11 @@ A `read` or `grep` result survives when it is inside the working window - the `k
 
 A listing is cheap to ask for again, so it has no marks, and its window counts steps. A step is one assistant message with the results of every call it made: ten parallel `glob` and `print_tree` calls are one step. The results of the three most recent steps that hold a listing stay whole, and up to three more while the next batch fills; those of older steps collapse to a placeholder that repeats the pattern, query or URL and says how many lines the result had. The latest step that holds a listing always keeps its results, so a listing the model has just asked for reaches it instead of being collapsed in the next request and asked for again. The two windows are independent: a listing takes no place in the `keep_recent` window of reads and greps, and a read does not push a listing out of the step window. A `glob` or `print_tree` result also goes stale, and then collapses with a "stale after" placeholder even inside the window, because the list may no longer match the disk. Any successful write below the folder a `glob` or `print_tree` listed, to the folder itself or to a folder around it (a file written, edited, created or removed below it, the folder moved or removed) makes the listing stale. A search or a page describes the web, not the workspace, and no write makes it stale. Results at or below `min_result_bytes` are not candidates here either. Staleness compares paths case-sensitively except on Windows, so on a case-insensitive macOS volume a write spelled with different case does not make an earlier read, grep or listing stale.
 
-`run_command` and MCP results are never evicted: a command or a remote server may answer differently the second time, or may have changed something by running, so a placeholder could hide what a repeated call cannot bring back. The set of listing tools and the floor of three steps are fixed. `result_eviction.enable` enables eviction of their results. For listings, `start_percent` gates eviction by age and staleness.
+Coddy evicts a `run_command` result only when `result_eviction.enable` is on and `keep_result` is offered in the request being projected. The result must contain only text, be at least 8192 bytes and exceed `min_result_bytes`. Commands use the same resolved `start_percent` gate as listings. Older session rows without the new reference stay unchanged; MCP results are unaffected.
+
+The independent command window protects the two newest eligible steps. Up to three older steps wait for a batch of four whole steps; parallel calls in one assistant message count as one step. The placeholder omits output and command arguments and shows `keep_result {"command_id":"..."}`. Call `keep_result` directly with that opaque reference, without page or search selectors, to restore and pin the result in place without rerunning the command. References are unique even when call IDs are reused, work only in the active session and expire when compaction removes the row. They cannot recover output already truncated by output limits.
+
+Evicting a batch or restoring a result changes the history prefix from that point, potentially requiring the provider to process it again instead of using its prompt cache. Batching reduces how often eviction causes this; restoring the output costs another prefix rewrite. The listing tool set and its three-step floor are fixed. `result_eviction.enable` enables listing eviction, and `start_percent` gates it by age and staleness.
 
 Eviction is the second projection over the same history: the persisted transcript keeps every result in full, and `GET /coddy/sessions/{id}/tool-calls/{toolCallId}` serves it. It complements `tools.output_limits`, the per-tool line caps that bound a result when it is produced ([config.yaml reference](../reference/config.md#toolsoutput_limits)).
 
@@ -246,7 +250,7 @@ compaction:
   instructions: ""         # standing guidance for every summary request
   fallback_models: []      # summarisers tried in order when the one before fails; the session's model is always in the chain
   result_eviction:
-    enable: true           # read, grep and the listings of glob, print_tree, websearch and webfetch
+    enable: true           # read, grep, listings and eligible run_command results
     keep_recent: 2         # fewest recent read/grep results kept intact; they leave the window four at a time
     min_result_bytes: 2000 # results at or below this size are never evicted
     start_percent: 50      # wait for this share of the window before age-based eviction
@@ -261,10 +265,10 @@ compaction:
 | `model` | `""` | a `models[].model` for the summariser when the session's model should not summarise its own history |
 | `instructions` | `""` | what to preserve on every compaction; up to 1024 Unicode code points |
 | `fallback_models` | `[]` | the summarisers tried, in order, when the one before them fails; the session's model is always in the chain, last unless it already has an earlier place in it ([A history larger than one summarization request](#a-history-larger-than-one-summarization-request)) |
-| `result_eviction.enable` | `true` | collapse superseded `read`, `grep` and listing results |
+| `result_eviction.enable` | `true` | collapse superseded `read`, `grep`, listing and eligible command results |
 | `result_eviction.keep_recent` | `2` | the fewest most recent `read` and `grep` results kept as the working window; above zero, ordinary batching keeps up to three more. With both eviction settings omitted, the [first batch can be deferred](#result-eviction) |
 | `result_eviction.min_result_bytes` | `2000` | results at or below this size are left alone |
-| `result_eviction.start_percent` | `50` | for `read` and `grep`, delays age eviction only if the sending transport has an explicitly configured `max_context_tokens` and cannot fall back to another model; for listings, gates both age and staleness using the ordinary window; `0` removes the threshold |
+| `result_eviction.start_percent` | `50` | for `read` and `grep`, delays age eviction only if the sending transport has an explicitly configured `max_context_tokens` and cannot fall back to another model; for listings, gates both age and staleness using the ordinary window, and uses that same gate for commands; `0` removes the threshold |
 
 To ask the summarizer to keep the source of each quote, add a standing instruction to `config.yaml`:
 

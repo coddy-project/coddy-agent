@@ -41,6 +41,12 @@ Feature: Context overflow protection for read, grep and listing results
     And the next LLM request has one tool result per tool call
     And the persisted transcript still contains every listing in full
 
+  Scenario: The model recovers an old command result without running the command again
+    Given six large command results in separate steps
+    When the model pins the first result using the reference in its placeholder
+    Then the next request restores only that result without another execution
+    And the next LLM request has one tool result per tool call
+
   Scenario: A wide grep result is capped by the tool output limit
     Given a workspace file "dups.txt" with 300 lines matching "dup"
     And the grep output limit is 5 lines

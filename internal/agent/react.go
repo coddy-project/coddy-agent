@@ -141,6 +141,7 @@ type Agent struct {
 	callData             json.RawMessage
 	callMutationPaths    []string
 	callObservationPaths []string
+	callCommandPin       string
 	// evictionTransport is the accepted transport of the live turn.
 	evictionTransport *llmTransport
 	// offer is what the tools of the request being worked on were offered
@@ -1251,6 +1252,7 @@ func (a *Agent) runReActLoop(
 			}
 			return estimate.EstimatedTokens()
 		}
+		transport.commandRecovery = offersTool(toolDefs, "keep_result")
 		prepareEstimate()
 		rebuildAfterFold := func() int {
 			clear(canonicalUsage)
@@ -2932,6 +2934,7 @@ func (a *Agent) executeToolCall(ctx context.Context, tc llm.ToolCall, env *tools
 	a.callImages = nil
 	a.callMutationPaths = nil
 	a.callObservationPaths = nil
+	a.callCommandPin = ""
 	a.callDisplay = nil
 	a.callData = nil
 	defer func() {
@@ -3269,6 +3272,16 @@ func (a *Agent) executeToolCall(ctx context.Context, tc llm.ToolCall, env *tools
 				a.callObservationPaths = append(a.callObservationPaths, paths...)
 			}
 			defer func() { env.RecordFileObservation = previous }()
+		}
+		if tc.Name == "keep_result" {
+			// Command recovery is evidence of the session's own transcript.
+			// Neither an eval script nor an extension may use its delegated
+			// execution to mark that evidence.
+			if stack, _ := ctx.Value(extensionToolCallStackKey{}).([]string); len(stack) == 0 {
+				previous := env.PinCommandResult
+				env.PinCommandResult = a.pinCommandResult
+				defer func() { env.PinCommandResult = previous }()
+			}
 		}
 		if tc.Name == tools.ToolRunEvals {
 			// Extension grants do not delegate the session's tool set.
@@ -4065,6 +4078,8 @@ type llmTransport struct {
 	fallbackInputs map[string]llm.ProviderInput
 	// Only the accepted, explicitly configured model can establish a budget.
 	evictionWindow int
+	// commandRecovery says the request's real tool offer includes keep_result.
+	commandRecovery bool
 }
 
 func (t llmTransport) forCandidate(cand llm.FallbackCandidate) llmTransport {

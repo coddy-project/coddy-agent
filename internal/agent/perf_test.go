@@ -655,3 +655,15 @@ func sameSentMessage(a, b llm.Message) bool {
 	}
 	return true
 }
+
+func BenchmarkCommandProjection(b *testing.B) {
+	for _, window := range []int{40000, 1000000} {
+		b.Run(fmt.Sprint(window), func(b *testing.B) {
+			a, history := commandFixture(window)
+			b.ReportAllocs()
+			for b.Loop() {
+				a.prunedForLLM(history)
+			}
+		})
+	}
+}

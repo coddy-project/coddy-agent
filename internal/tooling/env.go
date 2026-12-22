@@ -16,6 +16,10 @@ type Env struct {
 	// CWD is the session working directory.
 	CWD string
 
+	// PinCommandResult validates a reference against this session's active
+	// transcript. Only wired for a direct keep_result call.
+	PinCommandResult func(string) error
+
 	// RecordFileMutation observes completed built-in filesystem operations.
 	// The paths come from the tool actually run, not the original call.
 	RecordFileMutation func(paths ...string)

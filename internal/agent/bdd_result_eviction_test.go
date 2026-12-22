@@ -21,6 +21,7 @@ import (
 	"github.com/EvilFreelancer/coddy-agent/internal/config"
 	"github.com/EvilFreelancer/coddy-agent/internal/llm"
 	"github.com/EvilFreelancer/coddy-agent/internal/session"
+	"github.com/EvilFreelancer/coddy-agent/internal/tools"
 )
 
 // evStep is one scripted assistant turn: either tool calls to execute, or a final
@@ -570,6 +571,41 @@ func initializeResultEvictionScenario(sc *godog.ScenarioContext) {
 	sc.Step(`^the next LLM request replaces the listings of the first (\d+) steps with placeholders$`, s.requestEvictsFirstStepListings)
 	sc.Step(`^the next LLM request keeps the listings of the last (\d+) steps verbatim$`, s.requestKeepsLastStepListings)
 	sc.Step(`^the persisted transcript still contains every listing in full$`, s.transcriptHasEveryListing)
+
+	var executions int
+	sc.Step(`^six large command results in separate steps$`, func() error {
+		s.buildAgent()
+		executions = 0
+		command, _ := s.ag.registry.Get("run_command")
+		command.Execute = func(context.Context, string, *tools.Env) (string, error) {
+			executions++
+			return strings.Repeat(fmt.Sprint(executions), 9000), nil
+		}
+		for i := range 6 {
+			tc := llm.ToolCall{ID: fmt.Sprintf("cmd%d", i), Name: "run_command", InputJSON: fmt.Sprintf(`{"command":"echo %d"}`, i)}
+			s.provider.steps = append(s.provider.steps, evStep{calls: []llm.ToolCall{tc}})
+		}
+		return s.run()
+	})
+	sc.Step(`^the model pins the first result using the reference in its placeholder$`, func() error {
+		body := requestToolContent(s.lastRequest(), "cmd0")
+		_, rest, found := strings.Cut(body, `"command_id":"`)
+		ref, _, closed := strings.Cut(rest, `"`)
+		if !found || !closed || ref == "" {
+			return fmt.Errorf("missing command reference in %.120q", body)
+		}
+		pin := llm.ToolCall{ID: "pin", Name: "keep_result", InputJSON: fmt.Sprintf(`{"command_id":%q}`, ref)}
+		s.provider.steps = []evStep{{calls: []llm.ToolCall{pin}}}
+		s.provider.i = 0
+		return s.run()
+	})
+	sc.Step(`^the next request restores only that result without another execution$`, func() error {
+		if executions != 6 || requestToolContent(s.lastRequest(), "cmd0") != strings.Repeat("1", 9000) ||
+			!evicted(requestToolContent(s.lastRequest(), "cmd1")) || requestToolContent(s.st.GetMessages(), "cmd1") != strings.Repeat("2", 9000) {
+			return fmt.Errorf("wrong command restored or transcript changed (%d executions)", executions)
+		}
+		return nil
+	})
 
 	sc.Step(`^a workspace file "([^"]*)" with (\d+) lines matching "dup"$`, func(name string, n int) error {
 		return s.fileWithNMatchingLines(name, n)
