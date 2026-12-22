@@ -1,6 +1,6 @@
 import React from "react";
 import { createRoot } from "react-dom/client";
-import { afterEach, expect, test } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 import { setLocale } from "../i18n/i18n";
 import { objectSectionGroups } from "./SettingsSection";
 import {
@@ -23,6 +23,41 @@ import { modelFormGroups } from "./SettingsSection";
 import { AGENT_SCHEMA } from "./settingsServer.fakes";
 
 afterEach(cleanup);
+
+test("schema multiline fields retain line breaks and literal dollar signs when edited", () => {
+  const schema = {
+    type: "object",
+    properties: {
+      system_prompt: {
+        type: "string",
+        title: "System prompt",
+        "x-coddy-multiline": true,
+      },
+    },
+  } as JsonSchema;
+  const onChange = vi.fn();
+  const { rerender } = render(
+    <SchemaForm
+      schema={schema}
+      value={{ system_prompt: "First\nSecond" }}
+      onChange={onChange}
+    />,
+  );
+  const field = screen.getByRole("textbox", { name: "System prompt" });
+  expect(field.tagName).toBe("TEXTAREA");
+  expect(field).toHaveValue("First\nSecond");
+  const edited = "Keep $NAME\n\nKeep $$ literal";
+  fireEvent.change(field, { target: { value: edited } });
+  expect(onChange).toHaveBeenLastCalledWith({ system_prompt: edited });
+  rerender(
+    <SchemaForm
+      schema={schema}
+      value={{ system_prompt: edited }}
+      onChange={onChange}
+    />,
+  );
+  expect(field).toHaveValue(edited);
+});
 
 // The layout rules of a settings form (DESIGN.md "Section form layout"): a
 // section's own switch opens the form outside every fieldset, the fields sit

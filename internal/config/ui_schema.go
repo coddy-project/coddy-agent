@@ -279,6 +279,8 @@ func acpProviderSchema() map[string]interface{} {
 		},
 		[]string{"agent", "plan", "ask"},
 		nil)
+	systemPrompt := strProp("System prompt", "Text to append to the ACP agent's own instructions when opening or restoring a conversation. In YAML, write $$ for a literal dollar sign, as in other settings. Empty (the default) sends nothing. A nonempty prompt requires the agent to advertise sessionCapabilities.systemPrompt.")
+	systemPrompt["x-coddy-multiline"] = true
 	return objectSchema("ACP agent",
 		"The local program this provider runs: an agent that speaks the Agent Client Protocol on stdio, such as claude-agent-acp, codex-acp, opencode acp or coddy acp. It brings its own tools and works in the session's workspace.",
 		map[string]interface{}{
@@ -289,13 +291,14 @@ func acpProviderSchema() map[string]interface{} {
 				"A fixed folder for the agent and every session it opens. Empty opens each session in the workspace of the Coddy session it serves."),
 			"auth_method": strProp("Authentication method",
 				"The ACP authenticate method to call after start, for an agent that refuses sessions until a client does (codex-acp: api-key). Empty: the agent's own sign-in."),
-			"permissions": permissions,
-			"modes":       modes,
+			"system_prompt": systemPrompt,
+			"permissions":   permissions,
+			"modes":         modes,
 			"idle_timeout_ms": intProp("Idle stop (ms)",
 				"Stop the agent this long after its last call; the next call starts it again and replays the conversation into a new session. 0 means sixty minutes."),
 			"process": process,
 		},
-		[]string{"command", "args", "env", "cwd", "auth_method", "permissions", "modes", "process", "idle_timeout_ms"},
+		[]string{"command", "args", "env", "cwd", "auth_method", "system_prompt", "permissions", "modes", "process", "idle_timeout_ms"},
 		[]string{"command"})
 }
 

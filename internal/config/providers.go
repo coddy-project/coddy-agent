@@ -111,6 +111,8 @@ type ACPProviderConfig struct {
 	// AuthMethod is the ACP authenticate methodId called after initialize
 	// (codex-acp: api-key); empty calls none.
 	AuthMethod string `yaml:"auth_method,omitempty" json:"auth_method,omitempty"`
+	// SystemPrompt is optional literal text appended to the agent's own instructions.
+	SystemPrompt string `yaml:"system_prompt,omitempty" json:"system_prompt,omitempty"`
 	// Permissions is ask (default), allow or deny.
 	Permissions string `yaml:"permissions,omitempty" json:"permissions,omitempty"`
 	// Modes picks the agent's ACP mode for each Coddy session mode; an empty

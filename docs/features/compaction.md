@@ -3,7 +3,7 @@
 A model reads a bounded context window, and a working session outgrows it: every exchange, every tool result and every file page stays in the transcript. Compaction keeps long sessions inside the window without losing the record. Older history is folded into a generated summary that the model reads in place of the original rows, the most recent turns stay verbatim, and a second, cheaper mechanism collapses the file pages and search results the model has moved past. Both are projections built when a request goes to the model: the transcript on disk keeps every original message and every full result.
 
 ![How one compaction runs: what starts it, the steps of CompactSession, where the cut goes, what the summarizer reads, the summarizer chain and its passes, and what follows](../assets/diagrams/compaction-flow.png)
-*Every trigger ends in `CompactSession`: it cuts at a boundary, lets the `PreCompact` hooks veto, asks the session's own model to summarize the conversation it has just read - or folds a flattened head through the chain of summarizers in passes - and inserts one summary row there. The chain of rows and its merge are drawn in [Summaries form a chain](#summaries-form-a-chain).*
+*Every local compaction trigger ends in `CompactSession`: it cuts at a boundary, lets the `PreCompact` hooks veto, asks the session's own model to summarize the conversation it has just read - or folds a flattened head through the chain of summarizers in passes - and inserts one summary row there. The chain of rows and its merge are drawn in [Summaries form a chain](#summaries-form-a-chain).*
 
 ## The /compact command
 
@@ -26,9 +26,17 @@ Compaction is disabled in the configuration (compaction.enable: false).
 
 Over HTTP the same action is `POST /coddy/sessions/{id}/compact` with an optional body `{"instructions": "...", "model": "...", "reasoning": "..."}` (`model` is the command's `--model`, `reasoning` its `--reasoning`); it answers with the summary, the message counts and the `model` that wrote it, `400` when compaction is disabled, `model` names no single configured model or `reasoning` is a level the summariser does not offer, `409` while a turn holds the session, while it is being deleted and for a read-only child session ([HTTP API](../reference/http-api.md)). It runs as a turn of the session, so `GET /coddy/events` announces its start and end and a browser tab viewing the session reloads what changed.
 
+## Agent-side compaction
+
+`/compact --agent` asks the matching live ACP or Cursor session to compact its own context. It accepts no other options or instructions. The session must explicitly advertise the exact command `compact` in its latest `available_commands_update`; Coddy sends a standalone `/compact` prompt to that same session, not the local history. This is an ACP v1 advertised slash command, not ACP v2 compaction. Ordinary `/compact` remains local and uses a non-ACP summarizer.
+
+When `compaction.enable` and `compaction.auto_enable` permit automatic compaction, Coddy sends that command before the next user question if the same live session's latest valid reading satisfies `100 * used / size >= compaction.threshold_percent`, with `size > 0`. For example, 950 used out of 1000 is 95%, the default threshold. A repeat requires a new reading below the threshold before usage reaches it again. Coddy never uses historical `session/load` replay, a new session or a stopped prompt for this trigger. Missing or invalid usage, a revoked command or an uncertain session also skips it; Coddy does not estimate agent usage from the transcript.
+
+`PreCompact` can veto the operation, and `PostCompact` receives the command response. No tools are automatically approved for these maintenance prompts. An agent's response does not guarantee that its context actually shrank.
+
 ## Automatic compaction
 
-The agent compares context usage with the session model's window. For a canonical request, Coddy pairs the provider's positive `input_tokens` count (including cached input) with its own positive estimate of that same request at send time. For the same model, Coddy adds any growth over the send-time estimate to the measured count. If the send-time estimate was too high, Coddy adds a 10% margin on that growth, rounded up to a whole token and capped at the original overestimate. If the measured count equals or exceeds the send-time estimate, Coddy adds no margin. If the estimate shrinks, Coddy keeps the measured count until a fresh measurement. If the next response omits `input_tokens`, Coddy keeps the last valid pair. Coddy clears the pair after compaction or a history rewind or undo.
+For local compaction, the agent compares context usage with the session model's window. For a canonical request, Coddy pairs the provider's positive `input_tokens` count (including cached input) with its own positive estimate of that same request at send time. For the same model, Coddy adds any growth over the send-time estimate to the measured count. If the send-time estimate was too high, Coddy adds a 10% margin on that growth, rounded up to a whole token and capped at the original overestimate. If the measured count equals or exceeds the send-time estimate, Coddy adds no margin. If the estimate shrinks, Coddy keeps the measured count until a fresh measurement. If the next response omits `input_tokens`, Coddy keeps the last valid pair. Coddy clears the pair after compaction or a history rewind or undo.
 
 If the model is unknown or has no matching pair, Coddy uses the raw estimate. It includes the system prompt, tool definitions and schemas, rules, skills, MCP, message text, tool arguments, reasoning and images. The `used` field of ACP `usage_update` and the web context ring show projected window usage. The raw estimates by category and billing are unchanged.
 
@@ -123,7 +131,7 @@ Such a history is now folded in passes. Each pass carries the summary of everyth
 
 ## What the session shows while it runs
 
-Every compaction, whichever way it started, draws the row a tool call draws: announced as `compact_context` when it begins, updated with the pass it is on while a multi-pass fold runs (`compacting context: pass 3 of 7`), and closed with what it folded. Before this the session simply went quiet for as long as the summariser took, which a fold of several calls over a large history makes hard to sit through.
+Every local compaction, whichever way it started, draws the row a tool call draws: announced as `compact_context` when it begins, updated with the pass it is on while a multi-pass fold runs (`compacting context: pass 3 of 7`), and closed with what it folded. Before this the session simply went quiet for as long as the summariser took, which a fold of several calls over a large history makes hard to sit through.
 
 Before a merge, the same ACP row shows `merging earlier summaries`, with the pass number for a multi-pass merge. The `compaction summary merge` log entry records how many rows Coddy selected, the estimated chain size before and after, the target for the summary text, elapsed time and provider calls. The count excludes retries inside the provider client. This entry contains no conversation text, summaries or instructions.
 
@@ -265,7 +273,7 @@ compaction:
 |---|---|---|
 | `enable` | `true` | compaction at all: the command, the REST route and the automatic trigger |
 | `auto_enable` | `true` | automatic compaction: the threshold trigger, the fold of a long turn's earlier steps and the compaction and retry after a request the provider refused as too large; manual actions remain available when false |
-| `threshold_percent` | `95` | the automatic trigger, as a percent of the model's [context window](#the-context-window) |
+| `threshold_percent` | `95` | the automatic trigger, as a percent of the model's [context window](#the-context-window) for local compaction, or `100 * used / size` from the live agent's `usage_update` with `size > 0` for [agent-side compaction](#agent-side-compaction) |
 | `keep_recent_turns` | `2` | user turns (with the activity after each) that stay verbatim |
 | `model` | `""` | a `models[].model` for the summariser when the session's model should not summarise its own history |
 | `instructions` | `""` | what to preserve on every compaction; up to 1024 Unicode code points |

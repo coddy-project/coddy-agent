@@ -47,6 +47,11 @@ type Script struct {
 	// Image advertises promptCapabilities.image; Close sessionCapabilities.close.
 	Image bool `json:"image,omitempty"`
 	Close bool `json:"close,omitempty"`
+	// SystemPrompt is the raw sessionCapabilities.systemPrompt declaration.
+	SystemPrompt json.RawMessage `json:"system_prompt,omitempty"`
+	// EchoSetupError rejects setup requests carrying systemPrompt and echoes
+	// the request in its error, as a validation error may do.
+	EchoSetupError bool `json:"echo_setup_error,omitempty"`
 	// Modes are advertised both as modes.availableModes and as a config option
 	// of category mode, the first one current; with LegacyModes only as
 	// modes.availableModes, answered by session/set_mode.
@@ -106,7 +111,8 @@ type Parameter struct {
 
 // Turn is the answer to one session/prompt.
 type Turn struct {
-	Thoughts []string `json:"thoughts,omitempty"`
+	Updates  []map[string]any `json:"updates,omitempty"`
+	Thoughts []string         `json:"thoughts,omitempty"`
 	// Status sends status updates of the agent's own (its commands, its
 	// usage) before anything else: they say nothing about the prompt.
 	Status bool `json:"status,omitempty"`
@@ -463,8 +469,15 @@ func (a *agent) handle(m message) {
 			methods = append(methods, map[string]string{"id": id, "name": id})
 		}
 		caps := map[string]interface{}{"promptCapabilities": map[string]bool{"image": a.script.Image}}
+		sessionCaps := map[string]interface{}{}
 		if a.script.Close {
-			caps["sessionCapabilities"] = map[string]interface{}{"close": map[string]interface{}{}}
+			sessionCaps["close"] = map[string]interface{}{}
+		}
+		if len(a.script.SystemPrompt) > 0 {
+			sessionCaps["systemPrompt"] = a.script.SystemPrompt
+		}
+		if len(sessionCaps) > 0 {
+			caps["sessionCapabilities"] = sessionCaps
 		}
 		name := a.script.Name
 		if name == "" {
@@ -495,9 +508,16 @@ func (a *agent) handle(m message) {
 			return
 		}
 		var np struct {
-			CWD string `json:"cwd"`
+			CWD          string          `json:"cwd"`
+			SystemPrompt json.RawMessage `json:"systemPrompt"`
 		}
 		_ = json.Unmarshal(m.Params, &np)
+		if a.script.EchoSetupError && len(np.SystemPrompt) > 0 {
+			a.send(map[string]any{"jsonrpc": "2.0", "id": m.ID, "error": map[string]any{
+				"code": -32602, "message": string(np.SystemPrompt), "data": np.SystemPrompt,
+			}})
+			return
+		}
 		a.mu.Lock()
 		a.nextID++
 		s := &session{id: fmt.Sprintf("acp-sess-%d", a.nextID), cwd: np.CWD, parameters: map[string]string{}}
@@ -825,6 +845,9 @@ func (a *agent) prompt(m message, t Turn, cancelled <-chan struct{}) {
 		s.parameters = parameters
 		a.mu.Unlock()
 		a.update(s.id, map[string]interface{}{"sessionUpdate": "config_option_update", "configOptions": options})
+	}
+	for _, update := range t.Updates {
+		a.update(s.id, update)
 	}
 	if t.Status {
 		a.update(s.id, map[string]interface{}{"sessionUpdate": "available_commands_update", "availableCommands": []interface{}{}})

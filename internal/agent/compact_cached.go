@@ -199,6 +199,14 @@ func cachedCompactionInstruction(spec cachedFoldSpec) string {
 5. Unresolved questions and concrete next steps.
 `)
 	}
+	// Provider adapters omit AgentTools. Keep the cached prefix untouched
+	// and add reports only for messages that will be folded.
+	var evidence llm.AgentEvidenceBudget
+	for _, m := range spec.Window[:spec.Cut] {
+		if m.Role == llm.RoleAssistant && len(m.AgentTools) > 0 {
+			evidence.Write(&b, m.AgentTools)
+		}
+	}
 	b.WriteString("\nAnswer with the summary itself: plain markdown, no preamble, no closing remarks, and no tool call. Do not invent facts the conversation does not carry.")
 	if s := strings.TrimSpace(spec.Instructions); s != "" {
 		b.WriteString("\n\nAdditional instructions for this summary:\n")

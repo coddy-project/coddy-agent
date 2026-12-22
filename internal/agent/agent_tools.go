@@ -8,7 +8,7 @@ package agent
 // read), and the assistant message keeps a preview of each
 // (llm.Message.AgentTools), from which a reload and a session/load replay
 // draw the rows again. None of it is a tool call of Coddy's: nothing runs
-// it, and no model is sent it.
+// it. A bounded account of it can accompany a summary, goal check or replay.
 
 import (
 	"strings"
@@ -58,20 +58,28 @@ func (r *agentToolRows) report(c llm.AgentToolCall, answered int) {
 		row = &agentToolRow{textOffset: max(0, answered)}
 		r.rows[c.ID] = row
 		r.order = append(r.order, c.ID)
-		r.send(acp.ToolCallUpdate{
-			SessionUpdate: acp.UpdateTypeToolCall,
-			ToolCallID:    c.ID,
-			Title:         c.Title,
-			Kind:          session.AgentToolKind(c.Kind),
-			Status:        "pending",
-			Meta:          session.AgentToolMeta(),
-		})
 		if r.dir != "" {
 			_ = session.MarkToolCallStarted(r.dir, c.ID, c.Title, session.AgentToolKind(c.Kind), "pending")
 		}
 	}
 	if row.ended {
 		return
+	}
+	// Only ToolCallUpdate carries a title. Refresh the same ID on a
+	// refinement without resetting progress already shown for its input.
+	if row.call.ID == "" || row.call.Title != c.Title {
+		status := "pending"
+		if row.call.ID != "" && (row.inputSent != "" || row.call.Status == "in_progress" || c.Status == "in_progress") {
+			status = "in_progress"
+		}
+		r.send(acp.ToolCallUpdate{
+			SessionUpdate: acp.UpdateTypeToolCall,
+			ToolCallID:    c.ID,
+			Title:         c.Title,
+			Kind:          session.AgentToolKind(c.Kind),
+			Status:        status,
+			Meta:          session.AgentToolMeta(),
+		})
 	}
 	row.call = c
 	if c.Input != "" && c.Input != row.inputSent {

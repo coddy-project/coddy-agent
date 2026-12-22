@@ -8,6 +8,7 @@ import (
 
 	"github.com/EvilFreelancer/coddy-agent/internal/acp"
 	"github.com/EvilFreelancer/coddy-agent/internal/config"
+	"github.com/EvilFreelancer/coddy-agent/internal/llm"
 	"github.com/EvilFreelancer/coddy-agent/internal/session"
 )
 
@@ -63,14 +64,42 @@ func (a *Agent) setContextBreakdown(b *session.ContextBreakdown, persist bool) {
 		return
 	}
 	size, _ := a.contextWindow()
+	model := a.state.EffectiveModelID(a.cfg)
+	if u := cp.ReportedUsage(model); u != nil && u.Size > 0 {
+		size = u.Size
+	}
 	if size <= 0 {
 		return
 	}
 	_ = a.server.SendSessionUpdate(a.state.GetID(), acp.UsageUpdate{
 		SessionUpdate: acp.UpdateTypeUsage,
-		Used:          cp.WindowUsage(a.state.EffectiveModelID(a.cfg)),
+		Used:          cp.WindowUsage(model),
 		Size:          size,
 	})
+}
+
+// noteAgentContextUsage keeps the context fill the provider's agent reported
+// of itself (the acp provider's usage_update) as the session's ring value:
+// the agent measures its own context, which Coddy's transcript estimate
+// does not. It publishes and persists like any other breakdown change.
+func (a *Agent) noteAgentContextUsage(u llm.AgentUsageUpdate) {
+	if a == nil || a.cfg == nil || u.Used < 0 || u.Size <= 0 {
+		return
+	}
+	rs, ok := a.state.(rulesState)
+	if !ok {
+		return
+	}
+	b := rs.GetLastContextBreakdown()
+	if b == nil {
+		b = &session.ContextBreakdown{}
+	}
+	b.AgentUsage = &session.AgentContextUsage{
+		Model: a.state.EffectiveModelID(a.cfg),
+		Used:  u.Used,
+		Size:  u.Size,
+	}
+	a.setContextBreakdown(b, true)
 }
 
 // The on-disk breakdown loses projection provenance. Keep the display estimate,

@@ -432,7 +432,7 @@ func BuiltinCommandRows(cfg *config.Config, st *State, actions []CommandRow) []C
 // actionHints are the argument hints of the deterministic actions that take
 // options, keyed by command name.
 var actionHints = map[string]string{
-	"compact":  "[-m|--model <id>] [-r|--reasoning <level>] [instructions]",
+	"compact":  "[-m|--model <id>] [-r|--reasoning <level>] [instructions] | --agent",
 	"goal":     "[-m|--model <id>] [-r|--reasoning <level>] [--then-file <path>] [<objective>|pause|resume|clear]",
 	"worktree": "[<branch> [--from-head] | exit [--keep | --remove [--force]]]",
 }

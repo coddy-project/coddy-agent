@@ -637,6 +637,77 @@ func TestBuildExportDocumentHonorsOptions(t *testing.T) {
 	}
 }
 
+func TestExportAgentToolEvidence(t *testing.T) {
+	in := ExportInput{Messages: []llm.Message{{Role: llm.RoleAssistant, AgentTools: []llm.AgentToolCall{{
+		ID: "acp_1", Title: "Read <script>notes</script>", Input: `{"path":"notes.txt"}`,
+		Output: "HEAD" + strings.Repeat("x", 3000) + "TAIL", OutputLines: 50, Status: "completed",
+	}}}}}
+	doc := BuildExportDocument(in)
+	if len(doc.Entries) != 1 || len(doc.Entries[0].ToolCalls) != 1 {
+		t.Fatalf("agent evidence missing: %+v", doc.Entries)
+	}
+	call := doc.Entries[0].ToolCalls[0]
+	if call.Result == nil || *call.Result != "HEAD"+strings.Repeat("x", 3000)+"TAIL" || call.Status != "completed" || !json.Valid(call.Input) {
+		t.Fatalf("stored evidence must be preserved: %+v", call)
+	}
+	for _, format := range ExportFormats() {
+		out, err := RenderExport(doc, format)
+		if err != nil || !strings.Contains(string(out), "notes.txt") || !strings.Contains(string(out), "HEAD") || !strings.Contains(string(out), "TAIL") {
+			t.Errorf("format %s: %v\n%s", format, err, out)
+		}
+		if format == ExportFormatHTML && strings.Contains(string(out), "<script>") {
+			t.Errorf("format %s contains executable markup", format)
+		}
+		if format == ExportFormatMarkdown && !strings.Contains(string(out), "```\nAgent: Read <script>notes</script>\n```") {
+			t.Errorf("markdown title is not protected as a code block: %s", out)
+		}
+	}
+	in.Options.NoTools = true
+	if got := BuildExportDocument(in); len(got.Entries) != 0 {
+		t.Fatalf("no-tools retained agent evidence: %+v", got.Entries)
+	}
+}
+
+func TestExportAgentToolsPreservesAllAndQuotesMarkdown(t *testing.T) {
+	calls := make([]llm.AgentToolCall, 25)
+	for i := range calls {
+		calls[i] = llm.AgentToolCall{Title: "```\n<script>bad</script> " + strings.Repeat("z", 2000), Input: `{"large":"` + strings.Repeat("a", 500) + `"}`, Output: "```\noutput\n```", Status: "pending"}
+	}
+	doc := BuildExportDocument(ExportInput{Messages: []llm.Message{{Role: llm.RoleAssistant, AgentTools: calls}}})
+	if len(doc.Entries) != 1 || len(doc.Entries[0].ToolCalls) != len(calls) {
+		t.Fatalf("lost agent calls: %+v", doc.Entries)
+	}
+	if got := doc.Entries[0].ToolCalls[0]; string(got.Input) != calls[0].Input || got.Status != "pending" || got.Result == nil || *got.Result != calls[0].Output {
+		t.Fatalf("lost input or status: %+v", got)
+	}
+	if title := doc.Entries[0].ToolCalls[0].Name; strings.ContainsAny(title, "\r\n") || len([]rune(title)) > 300 {
+		t.Errorf("agent title not flattened and bounded (length %d)", len([]rune(title)))
+	}
+	out, err := RenderExport(doc, ExportFormatMarkdown)
+	if err != nil || !strings.Contains(string(out), "````\n```\noutput\n```\n````") {
+		t.Fatalf("unsafe markdown title: %v\n%s", err, out)
+	}
+	htmlOut, err := RenderExport(doc, ExportFormatHTML)
+	if err != nil || !strings.Contains(string(htmlOut), "<summary>Agent tool call:") || strings.Contains(string(htmlOut), "<script>bad</script>") {
+		t.Fatalf("agent HTML heading or escaping: %v\n%s", err, htmlOut)
+	}
+	for _, format := range []ExportFormat{ExportFormatJSON, ExportFormatJSONL} {
+		out, err := RenderExport(doc, format)
+		if err != nil || !strings.Contains(string(out), `"agent": true`) && !strings.Contains(string(out), `"agent":true`) {
+			t.Errorf("format %s lacks agent provenance: %v\n%s", format, err, out)
+		}
+	}
+	jsonOut, err := RenderExport(doc, ExportFormatJSON)
+	var restored ExportDocument
+	if err != nil || json.Unmarshal(jsonOut, &restored) != nil || !restored.Entries[0].ToolCalls[0].Agent {
+		t.Fatal("agent provenance did not survive JSON round-trip")
+	}
+	ordinary, err := json.Marshal(ExportToolCall{Name: "read"})
+	if err != nil || strings.Contains(string(ordinary), `"agent"`) {
+		t.Fatalf("ordinary call has agent provenance: %s (%v)", ordinary, err)
+	}
+}
+
 func TestRenderExportMarkdown(t *testing.T) {
 	doc := BuildExportDocument(exportFixture("/ws"))
 	out, err := RenderExport(doc, ExportFormatMarkdown)

@@ -1812,6 +1812,12 @@
                 ],
                 "title": "Agent process",
                 "type": "string"
+              },
+              "system_prompt": {
+                "description": "Text to append to the ACP agent's own instructions when opening or restoring a conversation. In YAML, write $$ for a literal dollar sign, as in other settings. Empty (the default) sends nothing. A nonempty prompt requires the agent to advertise sessionCapabilities.systemPrompt.",
+                "title": "System prompt",
+                "type": "string",
+                "x-coddy-multiline": true
               }
             },
             "required": [
@@ -1825,6 +1831,7 @@
               "env",
               "cwd",
               "auth_method",
+              "system_prompt",
               "permissions",
               "modes",
               "process",

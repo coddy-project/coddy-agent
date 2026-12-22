@@ -535,8 +535,13 @@ type ExportAttachment struct {
 
 // ExportToolCall is a tool call together with the result it produced.
 type ExportToolCall struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Status      string `json:"status,omitempty"`
+	ToolName    string `json:"tool_name,omitempty"`
+	Kind        string `json:"kind,omitempty"`
+	Agent       bool   `json:"agent,omitempty"`
+	OutputLines int    `json:"output_lines,omitempty"`
 	// Input holds the call arguments as JSON, or a JSON string when the model
 	// produced arguments that are not valid JSON.
 	Input json.RawMessage `json:"input,omitempty"`
@@ -821,12 +826,22 @@ func BuildExportDocument(in ExportInput) ExportDocument {
 			if in.Options.NoTools {
 				calls = nil
 			}
-			if e.Text == "" && e.Reasoning == "" && len(calls) == 0 {
+			if e.Text == "" && e.Reasoning == "" && len(calls) == 0 && (in.Options.NoTools || len(m.AgentTools) == 0) {
 				continue
 			}
 			for i, tc := range calls {
 				e.ToolCalls = append(e.ToolCalls, ExportToolCall{ID: tc.ID, Name: tc.Name, Input: toolInputJSON(tc.InputJSON)})
 				pending[tc.ID] = callRef{entry: len(entries), call: i}
+			}
+			if !in.Options.NoTools {
+				for _, tc := range m.AgentTools {
+					call := ExportToolCall{ID: tc.ID, Name: "Agent: " + clipRunes(compactSpace(tc.Title), 200), Status: tc.Status, ToolName: tc.ToolName, Kind: tc.Kind, Input: toolInputJSON(tc.Input), Agent: true, OutputLines: tc.OutputLines}
+					if tc.Output != "" || tc.Status == "completed" || tc.Status == "failed" {
+						result := tc.Output
+						call.Result = &result
+					}
+					e.ToolCalls = append(e.ToolCalls, call)
+				}
 			}
 			entries = append(entries, e)
 		case m.Role == llm.RoleTool:
@@ -1039,9 +1054,20 @@ func renderExportMarkdown(doc ExportDocument) []byte {
 			}
 			writeMarkdownText(&b, e.Text)
 			for _, tc := range e.ToolCalls {
-				b.WriteString("### Tool call: ")
-				b.WriteString(tc.Name)
-				b.WriteString("\n\n")
+				if tc.Agent {
+					b.WriteString("### Agent tool call\n\n")
+					writeMarkdownCode(&b, "", tc.Name)
+					b.WriteByte('\n')
+				} else {
+					b.WriteString("### Tool call: ")
+					b.WriteString(tc.Name)
+					b.WriteString("\n\n")
+				}
+				if tc.Status != "" {
+					b.WriteString("Status:\n\n")
+					writeMarkdownCode(&b, "", tc.Status)
+					b.WriteByte('\n')
+				}
 				writeMarkdownToolInput(&b, tc.Input)
 				if tc.Result != nil {
 					b.WriteString("Result:\n\n")
@@ -1051,6 +1077,9 @@ func renderExportMarkdown(doc ExportDocument) []byte {
 						writeMarkdownCode(&b, "", *tc.Result)
 						b.WriteByte('\n')
 					}
+				}
+				if tc.OutputLines > 0 {
+					fmt.Fprintf(&b, "Stored output preview; %d total lines.\n\n", tc.OutputLines)
 				}
 				if len(tc.Pictures) > 0 {
 					labels := exportAttachmentLabels(tc.Pictures)
@@ -1206,7 +1235,15 @@ func renderExportHTML(doc ExportDocument) []byte {
 			}
 			writeHTMLPre(&b, "text", e.Text)
 			for _, tc := range e.ToolCalls {
-				b.WriteString("<details class=\"tool\">\n<summary>Tool call: " + html.EscapeString(tc.Name) + "</summary>\n")
+				label := "Tool call"
+				if tc.Agent {
+					label = "Agent tool call"
+				}
+				b.WriteString("<details class=\"tool\">\n<summary>" + label + ": " + html.EscapeString(tc.Name) + "</summary>\n")
+				if tc.Status != "" {
+					b.WriteString("<h3>Status</h3>\n")
+					writeHTMLPre(&b, "", tc.Status)
+				}
 				if len(tc.Input) > 0 {
 					b.WriteString("<h3>Input</h3>\n")
 					var literal string
@@ -1223,6 +1260,9 @@ func renderExportHTML(doc ExportDocument) []byte {
 					} else {
 						writeHTMLPre(&b, "", *tc.Result)
 					}
+				}
+				if tc.OutputLines > 0 {
+					fmt.Fprintf(&b, "<p>Stored output preview; %d total lines.</p>\n", tc.OutputLines)
 				}
 				if len(tc.Pictures) > 0 {
 					b.WriteString(`<p class="attachments">Pictures: `)
