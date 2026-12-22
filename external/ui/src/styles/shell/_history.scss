@@ -630,12 +630,16 @@
   padding-right: 4px;
 }
 
-/* In the column the rows' own control sits in, and visible at rest: a way to
-   start work in this folder is worth a glance, not a hunt with the pointer. */
+/* A deleted project loses its action when the catalog arrives. Keep the
+   same box so the chevron and the rows below it stay in place. */
+.session-group-new-space,
 .session-group-new {
   flex: 0 0 auto;
   width: 34px;
   height: 32px;
+}
+
+.session-group-new {
   display: grid;
   place-items: center;
   border: 0;

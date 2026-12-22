@@ -290,7 +290,7 @@ export function SessionsSidebar(props: {
   const sortKey: SessionSortKey = props.sortKey ?? "updated";
   const projectFilter: SessionProjectFilter =
     props.projectFilter ?? DEFAULT_PROJECT_FILTER;
-  const [savedProjects, setSavedProjects] = useState<HistoryProject[]>([]);
+  const [savedProjects, setSavedProjects] = useState<HistoryProject[]>();
   const [projectsFailed, setProjectsFailed] = useState(false);
   const needsProjects =
     groupMode === "project" || (filtersOpen && !!props.onProjectFilterChange);
@@ -329,10 +329,12 @@ export function SessionsSidebar(props: {
       ),
     [props.sessions, hints, savedProjects],
   );
-  // Historical headings survive deletion, but only saved projects can start chats.
-  const savedProjectIds = useMemo(
-    () => new Map(savedProjects.map(({ id }) => [`project:${id}`, id])),
-    [savedProjects],
+  // Show the action on the first paint. Starting a chat independently checks
+  // the saved project by ID, even if the catalog has not arrived yet.
+  const chatProjects = savedProjects ?? projects;
+  const chatProjectIds = useMemo(
+    () => new Map(chatProjects.map(({ id }) => [`project:${id}`, id])),
+    [chatProjects],
   );
   const visibleSessions = useMemo(() => {
     const rows = applyProjectFilter(props.sessions, projectFilter);
@@ -634,7 +636,7 @@ export function SessionsSidebar(props: {
         start: () => onNewChatInWorkspace(workspacePath),
       };
     }
-    const projectId = savedProjectIds.get(group.key);
+    const projectId = chatProjectIds.get(group.key);
     const { onNewChatInProject } = props;
     if (projectId && onNewChatInProject && !projectsFailed) {
       return {
@@ -1198,6 +1200,12 @@ export function SessionsSidebar(props: {
                       >
                         <SchedulerIconPlus />
                       </button>
+                    ) : props.onNewChatInProject &&
+                      group.key.startsWith("project:") ? (
+                      <span
+                        className="session-group-new-space"
+                        aria-hidden="true"
+                      />
                     ) : null}
                   </div>
                   {props.projectStartError &&
