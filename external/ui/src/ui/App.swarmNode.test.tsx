@@ -1,5 +1,6 @@
 import React from "react";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -7,6 +8,13 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { EnvScope } from "./env/EnvScope";
+import {
+  SESSION_PREF_COOKIES,
+  writeSessionPref,
+  readSessionPref,
+} from "./sessions/sessionPrefs";
+import { isSessionOriginFilter } from "./sessions/sessionQuery";
 import { App } from "./App";
 import { ConfirmProvider } from "./components/useConfirm";
 import { initLocale } from "./i18n/i18n";
@@ -28,6 +36,7 @@ vi.mock("./chat/ChatScreen", () => ({
 }));
 
 const RELAY = "http://relay.test";
+const PROJECT_ID = "a".repeat(64);
 const NODE_MOUNT = RELAY + "/swarm/nodes/worker-a";
 
 const json = (body: unknown, status = 200) =>
@@ -116,6 +125,8 @@ const nodeFetch = vi.fn(
     const path = requested.startsWith(NODE_MOUNT)
       ? requested.slice(NODE_MOUNT.length)
       : requested;
+    if (path === "/coddy/workspace/groups")
+      return json({ groups: [{ id: PROJECT_ID, name: "Storefront" }] });
     if (path === "/coddy/events") return heldStream();
     if (path === "/coddy/config") {
       return json({ httpserver: { remotes: pageRemotes } });
@@ -178,6 +189,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
   history.replaceState(null, "", "/");
   localStorage.clear();
+  document.cookie = "coddy_sessions_project=; Path=/; Max-Age=0";
   document.cookie = "coddy_sessions_origin=; Path=/; Max-Age=0; SameSite=Lax";
   delete (window as Window & { __coddyFetchShimmed?: boolean })
     .__coddyFetchShimmed;
@@ -200,7 +212,7 @@ async function openHistoryEnvironmentFilter(): Promise<void> {
 }
 
 test("History origin filters the active swarm node without switching environments", async () => {
-  document.cookie = "coddy_sessions_origin=local; Path=/; SameSite=Lax";
+  writeSessionPref(SESSION_PREF_COOKIES.origin, "local");
   pageRemotes = [{ name: "input-relay", url: RELAY }];
   const activeRemote = localStorage.getItem("coddy_env");
 
@@ -252,7 +264,9 @@ test("History origin filters the active swarm node without switching environment
       ),
     ).toBe(true),
   );
-  expect(document.cookie).toContain("coddy_sessions_origin=gateway");
+  expect(
+    readSessionPref(SESSION_PREF_COOKIES.origin, isSessionOriginFilter),
+  ).toBe("gateway");
   expect(localStorage.getItem("coddy_env")).toBe(activeRemote);
 
   nodeFetch.mockClear();
@@ -280,13 +294,15 @@ test("History origin filters the active swarm node without switching environment
       ),
     ).toBe(true),
   );
-  expect(document.cookie).not.toContain("coddy_sessions_origin=gateway");
+  expect(
+    readSessionPref(SESSION_PREF_COOKIES.origin, isSessionOriginFilter),
+  ).toBe("");
   expect(switched).not.toHaveBeenCalled();
   expect(localStorage.getItem("coddy_env")).toBe(activeRemote);
 });
 
 test("History environment selects the exact mounted remote over its parent", async () => {
-  document.cookie = "coddy_sessions_origin=gateway; Path=/; SameSite=Lax";
+  writeSessionPref(SESSION_PREF_COOKIES.origin, "gateway");
   pageRemotes = [
     { name: "office", url: RELAY },
     { name: "worker-a", url: NODE_MOUNT },
@@ -557,4 +573,59 @@ test("a late 404 from the scheduler leaves the address the reader moved to", asy
   for (const answer of pending) answer();
   await new Promise((r) => setTimeout(r, 50));
   expect(window.location.hash).toBe("#/s/sess_elsewhere");
+});
+
+test("History remembers separate grouping choices for remotes and swarm nodes", async () => {
+  document.cookie = `coddy_sessions_project=project:${"b".repeat(64)}; Path=/`;
+  history.replaceState(null, "", "/#/?history=1");
+  render(
+    <EnvScope>
+      <ConfirmProvider>
+        <App />
+      </ConfirmProvider>
+    </EnvScope>,
+  );
+  async function checkHistory(mode: string, pick?: string) {
+    const custom = mode === "time";
+    const choices = [
+      ["project", "project", "all", `project:${PROJECT_ID}`],
+      ["status", "status", "exclude", "only"],
+      ["environment", "env", "all", "gateway"],
+      ["sort", "sort", "updated", "title"],
+    ] as const;
+    fireEvent.click(await screen.findByTestId("sessions-filter-trigger"));
+    for (const [section, prefix, initial, chosen] of choices) {
+      fireEvent.click(screen.getByTestId(`sessions-filter-section-${section}`));
+      const option = (value: string) =>
+        screen.findByTestId(`sessions-filter-${prefix}-${value}`);
+      expect(await option(custom ? chosen : initial)).toHaveAttribute(
+        "aria-checked",
+        "true",
+      );
+      if (pick === "time") {
+        fireEvent.click(await option(chosen));
+        fireEvent.click(screen.getByTestId("sessions-filter-trigger"));
+      }
+    }
+    fireEvent.click(screen.getByTestId("sessions-filter-section-group"));
+    expect(screen.getByTestId(`sessions-filter-group-${mode}`)).toHaveAttribute(
+      "aria-checked",
+      "true",
+    );
+    if (pick)
+      fireEvent.click(screen.getByTestId(`sessions-filter-group-${pick}`));
+  }
+  function visit(baseUrl: string) {
+    act(() => setEnv({ mode: "remote", baseUrl, token: "client" }));
+  }
+  const second = RELAY + "/swarm/nodes/worker-b";
+  await checkHistory("workspace", "time");
+  visit(second);
+  await checkHistory("workspace", "project");
+  visit("https://other.test");
+  await checkHistory("workspace");
+  visit(NODE_MOUNT);
+  await checkHistory("time");
+  visit(second);
+  await checkHistory("project");
 });

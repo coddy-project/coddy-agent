@@ -27,6 +27,7 @@ func TestWorkspaceGroupFeature(t *testing.T) {
 			}
 			for _, name := range []string{
 				"History filters and groups chats by the project selected at creation",
+				"History starts a new chat only from a saved project heading",
 				"History reveals ten more chats in just the chosen group",
 				"Folder shows off-page paths before scrolling and opens them on demand",
 			} {

@@ -183,7 +183,12 @@ import {
   type WorkspaceContext,
 } from "./chat/workspaceContext";
 import { WorkspaceGroupControl } from "./chat/WorkspaceGroupControl";
-import type { WorkspaceGroup } from "./chat/workspaceGroup";
+import { managedWorktreeMainPath } from "./chat/managedWorktreeMainPath";
+import {
+  resolveSavedProject,
+  type SavedProjectStart,
+  type WorkspaceGroup,
+} from "./chat/workspaceGroup";
 import { setHostShell } from "./chat/hostShell";
 import { productOfInfo, type Product } from "./product";
 import { readUiLocaleCookie } from "./i18n/localeCookie";
@@ -769,6 +774,7 @@ export function App() {
   // the pick at once, never a preview answer that may still be in flight.
   const [pendingWorkspacePath, setPendingWorkspacePath] = useState("");
   const [pendingGroup, setPendingGroup] = useState<{
+    draftId: string;
     path: string;
     group: WorkspaceGroup;
   } | null>(null);
@@ -808,6 +814,11 @@ export function App() {
   const [activeDraftId, setActiveDraftId] = useState(() =>
     initialRoute.branch === "draft" ? initialRoute.draftId.trim() : "",
   );
+  const pendingGroupForDraft =
+    pendingGroup?.draftId === activeDraftId &&
+    pendingGroup.path === chatWorkspace
+      ? pendingGroup.group
+      : null;
   const composerDrafts = useComposerDrafts(
     sessionId,
     activeDraftId,
@@ -1818,6 +1829,16 @@ export function App() {
   // session changed" applies it - two effects racing to set the workspace
   // context would be decided by whichever fetch answered last.
   const newChatWorkspaceRef = useRef<PendingNewChatWorkspace>(null);
+  const newChatProjectRef = useRef<SavedProjectStart | null>(null);
+  const projectReadRef = useRef<AbortController | null>(null);
+  const [projectStartError, setProjectStartError] = useState<{
+    id: string;
+    message: string;
+  } | null>(null);
+  useLayoutEffect(() => {
+    setProjectStartError(null);
+    return () => projectReadRef.current?.abort();
+  }, [sessionsOpen, sidebarActiveId]);
   // Sessions with an archive change in flight; see archiveSession.
   const archivingRef = useRef<Set<string>>(new Set());
   // History moves a row the moment it is archived, so a listing issued before
@@ -5487,13 +5508,14 @@ export function App() {
       }
     }
   }
-  function goHome(cwd?: string, fresh = false) {
+  function goHome(cwd?: string, fresh = false, project?: SavedProjectStart) {
     const selected = tabs?.snapshot().current;
     cwd = boundWorkspace() ?? selected?.workspace ?? cwd;
     const saved = composerDrafts.stash();
     // New chat can also be clicked on an unsent draft: no session id changes
     // in that case, but the previous pick still belongs to the old draft.
     newChatWorkspaceRef.current = cwd ? { path: cwd } : null;
+    newChatProjectRef.current = project ?? null;
     setNewChatWorkspaceEpoch((n) => n + 1);
     setPendingWorkspace(null);
     setWorkspaceSnapshot(null);
@@ -5527,6 +5549,54 @@ export function App() {
     // that session is read afresh, whatever version a restarted server gives.
     goalVersionRef.current = { sid: "", version: 0 };
     setViewedGoal({ sid: "", goal: null });
+  }
+
+  const startSavedProject = useStableHandler((project: SavedProjectStart) => {
+    if (!boundWorkspace() && !tabs?.snapshot().current) {
+      goHome(project.path, true, project);
+    }
+  });
+
+  async function newChatInProject(id: string) {
+    projectReadRef.current?.abort();
+    const request = new AbortController();
+    projectReadRef.current = request;
+    const route = window.location.href;
+    const environment = switchGeneration();
+    const stillCurrent = () =>
+      !request.signal.aborted &&
+      route === window.location.href &&
+      environment === switchGeneration() &&
+      isAppEnvironment();
+    setProjectStartError(null);
+    const paths = new Set<string>();
+    for (const row of [...sessions, ...groupHints]) {
+      if (row.workspaceGroupId !== id) continue;
+      // These paths only locate the saved group; the server supplies its
+      // primary folder, which may be a subdirectory of the main checkout.
+      if (row.repoRoot?.trim()) paths.add(row.repoRoot);
+      if (row.cwd?.trim()) {
+        paths.add(row.cwd);
+        const main = managedWorktreeMainPath(row.cwd);
+        if (main) paths.add(main);
+      }
+    }
+    try {
+      const project = await resolveSavedProject(id, paths, request.signal);
+      if (!stillCurrent()) return;
+      if (project) startSavedProject(project);
+      else
+        setProjectStartError({ id, message: t("workspaceGroup.storageError") });
+    } catch (reason) {
+      if (stillCurrent()) {
+        setProjectStartError({
+          id,
+          message: errorDetail(reason) || t("workspaceGroup.storageError"),
+        });
+      }
+    } finally {
+      if (projectReadRef.current === request) projectReadRef.current = null;
+    }
   }
 
   async function deleteSession(
@@ -6187,6 +6257,14 @@ export function App() {
     // Only a new visit or an explicit retry of an empty chat starts a read.
   }, [sessionId, reopenAttempt]);
 
+  useEffect(() => {
+    if (sessionId || !newChatProjectRef.current) return;
+    // The session-change effect resets group settings from the previous chat.
+    // Apply this explicit pick after that reset, including on an already-open home.
+    setPendingGroup({ ...newChatProjectRef.current, draftId: "" });
+    newChatProjectRef.current = null;
+  }, [sessionId, newChatWorkspaceEpoch]);
+
   function upsertToolCall(
     update: Partial<Extract<TranscriptItem, { type: "tool_call" }>> & {
       toolCallId: string;
@@ -6819,10 +6897,9 @@ export function App() {
           ? null
           : homeLookupRef.current;
 
-      const firstGroup =
-        !activeTab && pendingGroup?.path === chatWorkspace
-          ? pendingGroup.group
-          : undefined;
+      const firstGroup = activeTab
+        ? undefined
+        : (pendingGroupForDraft ?? undefined);
       const beginNaming = (): TitleSuggestHandle | null => {
         // A first send of attachments alone has no text to name the chat by.
         if (!isNewChatFirstSend || !sessionIdWhenKnown || !text.trim())
@@ -8921,6 +8998,7 @@ export function App() {
     groupHints,
     now: groupDate,
     ...(sessionsError ? { error: sessionsError } : {}),
+    ...(projectStartError ? { projectStartError } : {}),
     rowErrors: sessionRowErrors,
     open: sessionsOpen,
     onClose: () => {
@@ -8982,6 +9060,9 @@ export function App() {
       writeSessionPref(SESSION_PREF_COOKIES.sort, key);
     },
     onNewChatInWorkspace: goHome,
+    ...(!activeTab && !boundWorkspace()
+      ? { onNewChatInProject: (id: string) => void newChatInProject(id) }
+      : {}),
     searchDraft: sessionFilterDraft,
     onSearchDraftChange: setSessionFilterDraft,
     onSearchClear: () => setSessionFilterDraft(""),
@@ -9988,14 +10069,12 @@ export function App() {
                 <WorkspaceGroupControl
                   key={chatWorkspace}
                   path={chatWorkspace}
-                  group={
-                    pendingGroup?.path === chatWorkspace
-                      ? pendingGroup.group
-                      : null
-                  }
+                  group={pendingGroupForDraft}
                   onChange={(group) =>
                     setPendingGroup(
-                      group ? { path: chatWorkspace, group } : null,
+                      group
+                        ? { draftId: activeDraftId, path: chatWorkspace, group }
+                        : null,
                     )
                   }
                 />

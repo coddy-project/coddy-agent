@@ -12,6 +12,9 @@ Feature: Project groups in new chats and History
   Scenario: Chats in the same folder can belong to different projects
     Then History filters and groups chats by the project selected at creation
 
+  Scenario: Start a new chat from a project
+    Then History starts a new chat only from a saved project heading
+
   Scenario: Browse long groups without expanding the whole history
     Then History reveals ten more chats in just the chosen group
     And Folder shows off-page paths before scrolling and opens them on demand
