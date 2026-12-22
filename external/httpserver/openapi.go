@@ -6439,8 +6439,27 @@ func workspaceGroupPathSpec() map[string]interface{} {
 	}
 	put := operation("coddyWorkspaceGroupPut", "Save the workspace group for a folder", "Saved group with normalized folder paths and defaults")
 	put["requestBody"] = map[string]interface{}{"required": true, "content": groupContent}
+	get := operation("coddyWorkspaceGroupGet", "Read the saved workspace group for a folder", "Saved group, or the confirmed project identity, primary path and group when projectId is supplied")
+	get["parameters"] = append(get["parameters"].([]interface{}), map[string]interface{}{
+		"name": "projectId", "in": "query", "required": false,
+		"schema":      map[string]string{"type": "string"},
+		"description": "When present exactly once, the saved group must have a name and this project identity. Empty, repeated or mismatched values return 404.",
+	})
+	get["responses"].(map[string]interface{})["200"] = map[string]interface{}{
+		"description": "Group without projectId, or confirmed project identity, primary path and group with projectId",
+		"content": map[string]interface{}{"application/json": map[string]interface{}{"schema": map[string]interface{}{
+			"anyOf": []interface{}{
+				map[string]string{"$ref": "#/components/schemas/CoddyWorkspaceGroup"},
+				map[string]interface{}{"type": "object", "required": []string{"projectId", "path", "group"}, "properties": map[string]interface{}{
+					"projectId": map[string]string{"type": "string", "description": "Confirmed project identity"},
+					"path":      map[string]string{"type": "string", "description": "Primary workspace path, including the corresponding subfolder for a linked worktree"},
+					"group":     map[string]string{"$ref": "#/components/schemas/CoddyWorkspaceGroup"},
+				}},
+			},
+		}}},
+	}
 	return map[string]interface{}{
-		"get":    operation("coddyWorkspaceGroupGet", "Read the saved workspace group for a folder", "Saved group or `{\"folders\":[]}` when none is saved"),
+		"get":    get,
 		"put":    put,
 		"delete": operation("coddyWorkspaceGroupDelete", "Forget the saved workspace group for a folder", "Empty group (`{\"folders\":[]}`); existing sessions are unchanged"),
 	}

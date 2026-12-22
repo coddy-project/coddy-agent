@@ -26,6 +26,8 @@ Coddy stores one project per primary folder under `${CODDY_HOME}/workspace-group
 
 In the API, `group` describes the project’s folders. `GET /coddy/workspace/group?path=<cwd>` reads the saved definition, `PUT` saves a Group JSON body and `DELETE` forgets it. An absent definition returns `{"folders":[]}`. Before the first prompt, `POST /coddy/sessions/{id}/workspace` with `{"group": ...}` applies a group to a root session. Send it separately from path and branch changes. `GET /coddy/workspace/context` may include the group of an existing session. See the [HTTP API](../reference/http-api.md).
 
+When History is grouped by project, the heading of a saved project carries **+**. The button starts a chat with the project's current saved settings, selected by ID. **No project** and the heading of a deleted project have no button.
+
 ![History grouped by project](../assets/workspace-groups/workspace-groups-history-dark-1280.png)
 
 *History grouped by project. A chat started without a project stays under **No project** even if you add its folder to a project later.*

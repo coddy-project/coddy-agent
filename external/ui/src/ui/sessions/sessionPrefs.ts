@@ -1,12 +1,12 @@
-/**
- * What the operator chose in the History filter menu, kept across reloads.
- *
- * One cookie per setting, the way the theme, the language and the nav rail are
- * kept: a choice that is forgotten by the next page load is not a setting, it
- * is a gesture. Each read validates what it finds, so a hand-edited or
- * outdated cookie falls back to the default instead of putting the drawer into
- * a state the code no longer has.
- */
+import { envStorageSuffix } from "../env/remoteEnv";
+
+// Keep existing cookies for Local. A remote's full base URL includes the
+// relay mount path, so sibling nodes never share a project or filter.
+function remoteKey(cookie: SessionPrefCookie): string | null {
+  const scope = envStorageSuffix();
+  return scope === "local" ? null : `${cookie}::${scope}`;
+}
+
 const MAX_AGE_SECONDS = 365 * 24 * 60 * 60;
 
 export const SESSION_PREF_COOKIES = {
@@ -28,6 +28,16 @@ export function readSessionPref<T extends string>(
   if (typeof document === "undefined") {
     return null;
   }
+  const key = remoteKey(cookie);
+  if (key) {
+    let raw: string | null;
+    try {
+      raw = localStorage.getItem(key);
+    } catch {
+      return null;
+    }
+    return raw !== null && isValid(raw) ? raw : null;
+  }
   for (const part of document.cookie.split(";")) {
     const s = part.trim();
     if (!s.startsWith(`${cookie}=`)) {
@@ -44,6 +54,15 @@ export function writeSessionPref(
   value: string,
 ): void {
   if (typeof document === "undefined") {
+    return;
+  }
+  const key = remoteKey(cookie);
+  if (key) {
+    try {
+      localStorage.setItem(key, value);
+    } catch {
+      // The active drawer keeps its choice in memory if persistence is blocked.
+    }
     return;
   }
   const secure =

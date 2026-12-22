@@ -193,6 +193,8 @@ export function SessionsSidebar(props: {
   environments?: SessionsEnvironmentOption[];
   /** Starts a new chat already pointed at a folder, from its group heading. */
   onNewChatInWorkspace?: (cwd: string) => void;
+  onNewChatInProject?: (id: string) => void;
+  projectStartError?: { id: string; message: string };
   searchDraft: string;
   onSearchDraftChange: (v: string) => void;
   onSearchClear: () => void;
@@ -326,6 +328,11 @@ export function SessionsSidebar(props: {
         savedProjects,
       ),
     [props.sessions, hints, savedProjects],
+  );
+  // Historical headings survive deletion, but only saved projects can start chats.
+  const savedProjectIds = useMemo(
+    () => new Map(savedProjects.map(({ id }) => [`project:${id}`, id])),
+    [savedProjects],
   );
   const visibleSessions = useMemo(() => {
     const rows = applyProjectFilter(props.sessions, projectFilter);
@@ -618,6 +625,24 @@ export function SessionsSidebar(props: {
 
   const groupLabel = (group: SessionGroup): string =>
     group.labelKey ? t(group.labelKey) : String(group.label ?? "");
+
+  function newChatAction(group: SessionGroup, label: string) {
+    const { workspacePath } = group;
+    if (workspacePath && onNewChatInWorkspace) {
+      return {
+        title: t("sessions.group.newChatHere", { folder: label }),
+        start: () => onNewChatInWorkspace(workspacePath),
+      };
+    }
+    const projectId = savedProjectIds.get(group.key);
+    const { onNewChatInProject } = props;
+    if (projectId && onNewChatInProject && !projectsFailed) {
+      return {
+        title: `${t("chat.newChat")} · ${label}`,
+        start: () => onNewChatInProject(projectId),
+      };
+    }
+  }
 
   const renderRow = (s: SessionRow, pinnedIndex = -1) => {
     const naming = props.namingSessionIds?.has(s.id) === true;
@@ -1112,6 +1137,7 @@ export function SessionsSidebar(props: {
               const isCollapsed =
                 !pending && (!group.rows.length || collapsed.has(group.key));
               const label = groupLabel(group);
+              const newChat = newChatAction(group, label);
               return (
                 <div
                   className={`session-group${group.key === "pinned" ? " is-pinned" : ""}`}
@@ -1161,28 +1187,25 @@ export function SessionsSidebar(props: {
                         className="session-group-caret"
                       />
                     </button>
-                    {/* A folder heading is also where a conversation about that
-                      folder starts: the plus opens a new chat already pointed
-                      at the workspace, which resolves its own git branch. */}
-                    {group.workspacePath && onNewChatInWorkspace ? (
+                    {newChat ? (
                       <button
                         type="button"
                         className="session-group-new"
                         data-testid={`session-group-new-${group.key}`}
-                        title={t("sessions.group.newChatHere", {
-                          folder: label,
-                        })}
-                        aria-label={t("sessions.group.newChatHere", {
-                          folder: label,
-                        })}
-                        onClick={() =>
-                          onNewChatInWorkspace(String(group.workspacePath))
-                        }
+                        title={newChat.title}
+                        aria-label={newChat.title}
+                        onClick={newChat.start}
                       >
                         <SchedulerIconPlus />
                       </button>
                     ) : null}
                   </div>
+                  {props.projectStartError &&
+                  group.key === `project:${props.projectStartError.id}` ? (
+                    <div className="session-row-error" role="alert">
+                      {props.projectStartError.message}
+                    </div>
+                  ) : null}
                   {group.subLabel ? (
                     <div
                       className="session-group-path"
