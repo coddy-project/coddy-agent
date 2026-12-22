@@ -183,9 +183,13 @@ import {
   type WorkspaceBranchFetch,
   type WorkspaceContext,
 } from "./chat/workspaceContext";
-import { WorkspaceGroupControl } from "./chat/WorkspaceGroupControl";
+import {
+  useConfirmProjectReplacement,
+  WorkspaceGroupControl,
+} from "./chat/WorkspaceGroupControl";
 import { managedWorktreeMainPath } from "./chat/managedWorktreeMainPath";
 import {
+  persistWorkspaceGroup,
   resolveSavedProject,
   type SavedProjectStart,
   type WorkspaceGroup,
@@ -615,6 +619,7 @@ export function App() {
   const [tabError, setTabError] = useState("");
   const { t, locale } = useT();
   const confirm = useConfirm();
+  const confirmProjectReplacement = useConfirmProjectReplacement();
   const [knownSkillNames, setKnownSkillNames] = useState<Set<string>>(
     () => new Set(),
   );
@@ -779,6 +784,7 @@ export function App() {
     draftId: string;
     path: string;
     group: WorkspaceGroup;
+    createOnSend?: boolean;
   } | null>(null);
   const explicitWorkspaceRef = useRef(false);
   const setPendingWorkspace = useCallback(
@@ -3036,7 +3042,7 @@ export function App() {
     sid: string,
     pick: typeof pendingWorkspaceRef.current,
     lookup: typeof homeLookupRef.current,
-    group: WorkspaceGroup | undefined,
+    prepareGroup: (() => Promise<WorkspaceGroup | null>) | undefined,
     tab?: WorkspaceTab | null,
   ): Promise<string | null> {
     let pending = pick;
@@ -3051,7 +3057,7 @@ export function App() {
         return errorDetail(err) || t("app.workspacePrepareFailedUnknown");
       }
     }
-    if (!group && !pending?.path && !pending?.branch) {
+    if (!prepareGroup && !pending?.path && !pending?.branch) {
       if (pendingWorkspaceRef.current === pick) setPendingWorkspace(null);
       return null;
     }
@@ -3111,7 +3117,9 @@ export function App() {
         );
         if (failed) return failed;
       }
-      if (group) {
+      if (prepareGroup) {
+        const group = await prepareGroup();
+        if (!group) return t("toolAction.cancelled");
         const failed = await applied(
           await fetch(`/coddy/sessions/${encodeURIComponent(sid)}/workspace`, {
             method: "POST",
@@ -6902,15 +6910,38 @@ export function App() {
           ? null
           : homeLookupRef.current;
 
-      const firstGroup = activeTab
+      let firstGroup = activeTab
         ? undefined
         : (pendingGroupForDraft ?? undefined);
+      const projectEnvironment = switchGeneration();
+      const prepareFirstGroup = async () => {
+        if (!firstGroup || !pendingGroup?.createOnSend)
+          return firstGroup ?? null;
+        const current = () =>
+          !abortCtl.signal.aborted &&
+          ownsPost() &&
+          projectEnvironment === switchGeneration();
+        if (!current()) return null;
+        const saved = await persistWorkspaceGroup(
+          pendingGroup.path,
+          firstGroup,
+          async (name) =>
+            current() && (await confirmProjectReplacement(name)) && current(),
+        );
+        if (!saved || !current()) return null;
+        firstGroup = saved;
+        // If binding the workspace fails, a retry must reuse this save.
+        setPendingGroup((draft) =>
+          draft === pendingGroup
+            ? { ...draft, group: saved, createOnSend: false }
+            : draft,
+        );
+        return saved;
+      };
       const beginNaming = (): TitleSuggestHandle | null => {
-        // A first send of attachments alone has no text to name the chat by.
-        if (!isNewChatFirstSend || !sessionIdWhenKnown || !text.trim())
-          return null;
+        if (!isNewChatFirstSend || !sessionIdWhenKnown) return null;
+        if (!text.trim() && !firstGroup) return null;
         const namingFolder = chatWorkspace;
-        setNamingSessionIds((prev) => new Set(prev).add(sid));
         // The chat is in History from its first send, under a placeholder
         // for the name describe is working out.
         setSessions((prev) =>
@@ -6921,11 +6952,20 @@ export function App() {
                   id: sid,
                   title: "",
                   ...(namingFolder ? { cwd: namingFolder } : {}),
+                  ...(firstGroup?.id
+                    ? {
+                        workspaceGroupId: firstGroup.id,
+                        workspaceGroupName: firstGroup.name,
+                      }
+                    : {}),
                   ...(activeTab ? { workspaceTab: activeTab.key } : {}),
                 },
                 ...prev,
               ],
         );
+        // A project chat also needs its heading for a first send of files alone.
+        if (!text.trim()) return null;
+        setNamingSessionIds((prev) => new Set(prev).add(sid));
         const suggestionOrder = ++titleOrderRef.current;
         return startSuggestSessionTitle({
           userText: text,
@@ -7056,7 +7096,7 @@ export function App() {
           sid,
           firstPick,
           firstLookup,
-          firstGroup,
+          firstGroup ? prepareFirstGroup : undefined,
           activeTab,
         );
         if (workspaceFailed) {
@@ -7102,7 +7142,9 @@ export function App() {
         }
         if (firstGroup) beginNaming();
         setPendingGroup((current) =>
-          current === pendingGroup ? null : current,
+          current === pendingGroup || (current && current.group === firstGroup)
+            ? null
+            : current,
         );
       }
 
@@ -10089,7 +10131,12 @@ export function App() {
                   onChange={(group) =>
                     setPendingGroup(
                       group
-                        ? { draftId: activeDraftId, path: chatWorkspace, group }
+                        ? {
+                            draftId: activeDraftId,
+                            path: chatWorkspace,
+                            group,
+                            createOnSend: !group.id && !group.revision,
+                          }
                         : null,
                     )
                   }

@@ -2984,14 +2984,21 @@ export const messagesRu: Record<string, string> = {
   "workspaceGroup.invalidNames":
     "Укажите название проекта и добавьте хотя бы одну папку.",
   "workspaceGroup.duplicatePath": "Эта папка уже в проекте.",
-  "workspaceGroup.use": "Использовать проект",
-  "workspaceGroup.clear": "Продолжить без проекта",
+  "workspaceGroup.apply": "Применить",
   "workspaceGroup.load": "Загрузить сохранённый проект",
   "workspaceGroup.save": "Сохранить проект",
   "workspaceGroup.forget": "Удалить сохранённый проект",
   "workspaceGroup.noSaved": "Для этой папки нет сохранённого проекта.",
   "workspaceGroup.saved": "Проект сохранён для этой папки.",
   "workspaceGroup.forgotten": "Сохранённый проект удалён.",
+  "workspaceGroup.replaceTitle": 'Заменить проект "{name}"?',
+  "workspaceGroup.replaceMessage":
+    "Для этой папки уже сохранён проект. При замене Вы перезапишете версию на сервере и потеряете изменения, которые ещё не загрузили.",
+  "workspaceGroup.replace": "Заменить",
+  "workspaceGroup.conflict":
+    "Проект на сервере изменили или удалили. Загрузите его заново перед сохранением.",
+  "workspaceGroup.versionError":
+    "Сервер не вернул идентификатор или версию проекта. Проверьте версию сервера и загрузите проект заново.",
   "workspaceGroup.storageError":
     "Не удалось получить доступ к сохранённому проекту.",
   "workspaceBar.label": "Где работает этот чат",

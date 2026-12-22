@@ -10,15 +10,15 @@ export function isSessionProjectFilter(
   return value === "all" || /^project:[a-f0-9]{64}$/.test(value);
 }
 
-// A saved group can predate its first conversation. A conversation also
-// keeps its original project after that definition is renamed or forgotten.
+// A saved name wins over snapshots from before a rename. Forgotten projects
+// still have a heading from their chats.
 export function historyProjects(
   rows: readonly SessionRow[],
   saved: readonly HistoryProject[] = [],
 ): HistoryProject[] {
   const names = new Map(saved.map(({ id, name }) => [id, name]));
   for (const { workspaceGroupId: id, workspaceGroupName: name } of rows) {
-    if (id && name) names.set(id, name);
+    if (id && name && !names.has(id)) names.set(id, name);
   }
   const seen = new Set<string>();
   const duplicates = new Set<string>();

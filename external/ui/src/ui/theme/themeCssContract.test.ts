@@ -150,3 +150,24 @@ test("a manifest theme switches the accent and syntax palette together", async (
     registry.clear();
   }
 });
+
+test("light panel buttons use a faint tint and darken slightly on interaction", () => {
+  const css = cssText().replace(/\s+/g, " ");
+  expect(css).toContain(
+    '[data-theme="light"] .sessions-filter-trigger, [data-theme="light"] .sessions-close { background: var(--coddy-surface-muted);',
+  );
+  for (const state of [
+    ".sessions-filter-trigger:hover",
+    ".sessions-filter-trigger:focus-visible",
+    ".sessions-filter-trigger.is-open",
+    ".sessions-close:hover",
+    ".sessions-close:focus-visible",
+    '.statistics-view .statistics-filter-trigger[aria-expanded="true"]',
+  ]) {
+    const start = css.indexOf(`[data-theme="light"] ${state}`);
+    expect(start, state).toBeGreaterThanOrEqual(0);
+    expect(css.slice(start, css.indexOf("}", start))).toContain(
+      "background: mix-text(10%);",
+    );
+  }
+});

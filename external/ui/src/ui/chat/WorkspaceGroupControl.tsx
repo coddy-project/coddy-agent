@@ -1,16 +1,20 @@
 import {
   type ReactNode,
+  useCallback,
   useId,
   useLayoutEffect,
   useRef,
   useState,
 } from "react";
 import { createPortal } from "react-dom";
+import { useConfirm } from "../components/useConfirm";
 import { useEscapeCloses } from "../components/useEscapeCloses";
 import { useT } from "../i18n/I18nProvider";
+import { PanelHelp } from "../PanelHelp";
 import { WorkspaceFolderModal } from "./WorkspaceFolderModal";
 import { pathBasename, pathParent } from "./workspaceContext";
 import {
+  persistWorkspaceGroup,
   savedWorkspaceGroup,
   type FolderAccess,
   type FolderInstructions,
@@ -360,17 +364,34 @@ function FolderFields(props: {
   );
 }
 
+export function useConfirmProjectReplacement() {
+  const confirm = useConfirm();
+  const { t } = useT();
+  return useCallback(
+    (name: string) =>
+      confirm({
+        title: t("workspaceGroup.replaceTitle", { name }),
+        message: t("workspaceGroup.replaceMessage"),
+        confirmLabel: t("workspaceGroup.replace"),
+        variant: "danger",
+      }),
+    [confirm, t],
+  );
+}
+
 function GroupEditor(props: Props & { onClose: () => void }) {
   const { t } = useT();
   const [draft, setDraft] = useState<GroupDraft>(() =>
     props.group ? groupDraft(props.group) : { name: "", folders: [] },
   );
+  const confirmReplace = useConfirmProjectReplacement();
+  const savedDraft = useRef(draft);
   const [browsing, setBrowsing] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [status, setStatus] = useState("");
   const dialog = useRef<HTMLDivElement>(null);
-  useEscapeCloses(!browsing, props.onClose);
+  useEscapeCloses(!browsing && !busy, props.onClose);
   useLayoutEffect(() => {
     if (!browsing) dialog.current?.focus();
   }, [browsing]);
@@ -423,33 +444,50 @@ function GroupEditor(props: Props & { onClose: () => void }) {
       }),
     });
   };
-  const store = async (method: "GET" | "PUT" | "DELETE") => {
+  const load = (group: WorkspaceGroup) => {
+    savedDraft.current = groupDraft(group);
+    setDraft(savedDraft.current);
+  };
+  const store = async (method: "GET" | "PUT" | "DELETE" | "APPLY") => {
     setBusy(true);
     setError("");
     setStatus("");
     try {
-      const stored = await savedWorkspaceGroup(
-        props.path,
-        method,
-        method === "PUT" ? normalized() : undefined,
-      );
       if (method === "GET") {
+        const stored = await savedWorkspaceGroup(props.path, method);
         if (stored)
-          setDraft(
-            groupDraft({
-              ...stored,
-              name: stored.name || pathBasename(props.path),
-            }),
-          );
+          load({ ...stored, name: stored.name || pathBasename(props.path) });
         else setStatus(t("workspaceGroup.noSaved"));
+      } else if (method === "DELETE") {
+        await savedWorkspaceGroup(props.path, method);
+        const { id, revision, ...unsaved } = draft;
+        setDraft(unsaved);
+        if (props.group?.id) props.onChange(null);
+        setStatus(t("workspaceGroup.forgotten"));
       } else {
-        setStatus(
-          t(
-            method === "PUT"
-              ? "workspaceGroup.saved"
-              : "workspaceGroup.forgotten",
-          ),
-        );
+        let group = normalized();
+        const loaded = group.id !== undefined || group.revision !== undefined;
+        if (
+          method === "PUT" ||
+          (loaded &&
+            (draft !== savedDraft.current || !group.id || !group.revision))
+        ) {
+          const saved = await persistWorkspaceGroup(
+            props.path,
+            group,
+            confirmReplace,
+          );
+          if (!saved) return;
+          group = saved;
+        }
+        if (method === "APPLY") {
+          props.onChange(group);
+          props.onClose();
+        } else {
+          load(group);
+          if (props.group) props.onChange(group);
+          setStatus(t("workspaceGroup.saved"));
+        }
       }
     } catch (reason) {
       setError(
@@ -500,7 +538,7 @@ function GroupEditor(props: Props & { onClose: () => void }) {
     <div
       className="workspace-modal-backdrop"
       onMouseDown={(e) => {
-        if (e.target === e.currentTarget) props.onClose();
+        if (!busy && e.target === e.currentTarget) props.onClose();
       }}
     >
       <div
@@ -513,7 +551,7 @@ function GroupEditor(props: Props & { onClose: () => void }) {
         onKeyDown={(e) => {
           if (e.key !== "Tab") return;
           const stops = e.currentTarget.querySelectorAll<HTMLElement>(
-            "button:enabled, input:enabled, select:enabled",
+            "a[href], button:enabled, input:enabled, select:enabled",
           );
           const focused = document.activeElement;
           if (
@@ -527,11 +565,15 @@ function GroupEditor(props: Props & { onClose: () => void }) {
         }}
       >
         <header className="sessions-head workspace-modal-head">
-          <span>{t("workspaceGroup.title")}</span>
+          <div className="panel-title-row">
+            <span>{t("workspaceGroup.title")}</span>
+            <PanelHelp page="features/workspace-groups" newTab />
+          </div>
           <button
             type="button"
             className="sessions-close"
-            aria-label={t("composer.folderModal.close")}
+            aria-label={t("common.close")}
+            disabled={busy}
             onClick={props.onClose}
           >
             ×
@@ -663,36 +705,13 @@ function GroupEditor(props: Props & { onClose: () => void }) {
               </span>
             ))}
           </div>
-          {props.group ? (
-            <button
-              type="button"
-              className="workspace-modal-btn"
-              disabled={busy}
-              onClick={() => {
-                props.onChange(null);
-                props.onClose();
-              }}
-            >
-              {t("workspaceGroup.clear")}
-            </button>
-          ) : null}
-          <button
-            type="button"
-            className="workspace-modal-btn"
-            onClick={props.onClose}
-          >
-            {t("common.cancel")}
-          </button>
           <button
             type="button"
             className="workspace-modal-btn workspace-modal-btn--primary"
             disabled={busy || !valid}
-            onClick={() => {
-              props.onChange(normalized());
-              props.onClose();
-            }}
+            onClick={() => void store("APPLY")}
           >
-            {t("workspaceGroup.use")}
+            {t("workspaceGroup.apply")}
           </button>
         </footer>
       </div>

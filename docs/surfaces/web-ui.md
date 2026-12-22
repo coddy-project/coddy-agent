@@ -1,6 +1,6 @@
 # Coddy embedded UI specification
 
-Choose [Project](../features/workspace-groups.md) to work with multiple folders in a new chat. The session keeps its own snapshot with the resolved folder paths.
+Choose [Project](../features/workspace-groups.md) to work with multiple folders in a new chat. After you edit a project, each of its chats picks up the changes before its next prompt.
 
 This page captures the original UI requirements and the intended end state. It is a functional spec and a design contract, with a screenshot of each surface next to the section that specifies it. The visual tokens and component contracts are in [DESIGN.md](../../DESIGN.md).
 

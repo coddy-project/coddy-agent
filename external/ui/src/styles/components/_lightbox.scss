@@ -15,8 +15,7 @@
   z-index: 400;
   display: flex;
   flex-direction: column;
-  background: color-mix(in srgb, var(--bg) 90%, transparent);
-  backdrop-filter: blur(8px);
+  @include modal-panel;
   color: var(--text);
   outline: none;
 }
@@ -207,8 +206,7 @@
   z-index: 400;
   display: flex;
   flex-direction: column;
-  background: color-mix(in srgb, var(--bg) 88%, transparent);
-  backdrop-filter: blur(8px);
+  @include modal-panel;
 }
 
 .docs-lightbox-bar {

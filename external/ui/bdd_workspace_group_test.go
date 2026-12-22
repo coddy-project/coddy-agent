@@ -12,13 +12,23 @@ import (
 func TestWorkspaceGroupFeature(t *testing.T) {
 	const file = "src/ui/App.sessionStart.test.tsx"
 	steps := []string{
+		"the first chat saves a new project and appears under its ID in History",
 		"an explicitly loaded group is applied after the folder and branch and before the first prompt",
 	}
 	suite := godog.TestSuite{
 		Name: "web_ui_workspace_group",
 		ScenarioInitializer: func(sc *godog.ScenarioContext) {
 			for _, name := range []string{
+				"the editor offers three storage icons and Apply for the current chat",
+				"the project title links to the project guide without leaving the editor",
+			} {
+				sc.Step("^"+regexp.QuoteMeta(name)+"$", func() error {
+					return runVitestScenario("src/ui/chat/WorkspaceGroupControl.test.tsx", name)
+				})
+			}
+			for _, name := range []string{
 				"History filters and groups chats by the project selected at creation",
+				"History shows the new chat button before the saved projects arrive",
 				"History starts a new chat only from a saved project heading",
 				"History reveals ten more chats in just the chosen group",
 				"Folder shows off-page paths before scrolling and opens them on demand",

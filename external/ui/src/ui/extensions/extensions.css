@@ -66,7 +66,9 @@
   max-height: calc(100dvh - 32px);
   box-sizing: border-box;
   color: var(--text);
-  background: var(--bg);
+  background: var(--coddy-glass-panel-bg);
+  backdrop-filter: var(--coddy-glass-panel-backdrop);
+  -webkit-backdrop-filter: var(--coddy-glass-panel-backdrop);
   border: 1px solid var(--coddy-glass-panel-border);
   border-radius: 14px;
   padding: 20px;
@@ -155,8 +157,7 @@
   min-width: 0;
   min-height: 0;
   padding: 12px;
-  /* Solid: the glass token is translucent, and a panel over the chat would
-     let the composer read through its own body. */
+  /* Only the full placement is modal. The docked variants stay solid. */
   background: var(--bg);
   border: 1px solid var(--coddy-glass-panel-border);
   color: var(--text);
@@ -184,6 +185,9 @@
   justify-content: stretch;
 }
 .extension-panel--full .extension-panel-box {
+  background: var(--coddy-glass-panel-bg);
+  backdrop-filter: var(--coddy-glass-panel-backdrop);
+  -webkit-backdrop-filter: var(--coddy-glass-panel-backdrop);
   flex: 1 1 auto;
   min-width: 0;
   margin: 24px;

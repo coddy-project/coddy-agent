@@ -6443,14 +6443,41 @@ func workspaceGroupPathSpec() map[string]interface{} {
 	}
 	put := operation("coddyWorkspaceGroupPut", "Save the workspace group for a folder", "Saved group with normalized folder paths and defaults")
 	put["requestBody"] = map[string]interface{}{"required": true, "content": groupContent}
+	put["parameters"] = append(put["parameters"].([]interface{}),
+		map[string]interface{}{
+			"name": "expectedRevision", "in": "query", "required": false, "allowEmptyValue": true,
+			"schema":      map[string]string{"type": "string"},
+			"description": "Omit for a legacy save. When present, an empty value creates only if no record exists; otherwise it must match the current revision. A guarded save returns the stable ID and a new revision.",
+		},
+		map[string]interface{}{
+			"name": "replace", "in": "query", "required": false,
+			"schema":      map[string]interface{}{"type": "boolean", "default": false},
+			"description": "With expectedRevision, replace the current project instead of preserving its ID. The revision must still match.",
+		},
+	)
+	put["responses"].(map[string]interface{})["409"] = map[string]interface{}{
+		"description": "The revision did not match; the saved project was not changed.",
+		"content": map[string]interface{}{"application/json": map[string]interface{}{"schema": map[string]interface{}{
+			"type": "object", "required": []string{"error", "current"}, "properties": map[string]interface{}{
+				"error": map[string]interface{}{"type": "object", "required": []string{"message"}, "properties": map[string]interface{}{
+					"message": map[string]string{"type": "string"},
+				}},
+				"current": map[string]interface{}{"type": "object", "nullable": true, "required": []string{"id", "name", "revision"}, "properties": map[string]interface{}{
+					"id":       map[string]string{"type": "string"},
+					"name":     map[string]string{"type": "string"},
+					"revision": map[string]string{"type": "string"},
+				}},
+			},
+		}}},
+	}
 	get := operation("coddyWorkspaceGroupGet", "Read the saved workspace group for a folder", "Saved group, or the confirmed project identity, primary path and group when projectId is supplied")
 	get["parameters"] = append(get["parameters"].([]interface{}), map[string]interface{}{
 		"name": "projectId", "in": "query", "required": false,
 		"schema":      map[string]string{"type": "string"},
-		"description": "When present exactly once, the saved group must have a name and this project identity. Empty, repeated or mismatched values return 404.",
+		"description": "When present exactly once, the saved group must have this project identity. Empty, repeated or mismatched values return 404.",
 	})
 	get["responses"].(map[string]interface{})["200"] = map[string]interface{}{
-		"description": "Group without projectId, or confirmed project identity, primary path and group with projectId",
+		"description": "Saved group with ID and revision, or the confirmed project identity, primary path and group when projectId is supplied. No saved group returns an empty group without projectId.",
 		"content": map[string]interface{}{"application/json": map[string]interface{}{"schema": map[string]interface{}{
 			"anyOf": []interface{}{
 				map[string]string{"$ref": "#/components/schemas/CoddyWorkspaceGroup"},
@@ -6474,7 +6501,8 @@ func workspaceGroupSchema() map[string]interface{} {
 	return map[string]interface{}{
 		"type": "object",
 		"properties": map[string]interface{}{
-			"id":          map[string]interface{}{"type": "string", "readOnly": true, "description": "Stable identity frozen in a session snapshot."},
+			"id":          map[string]interface{}{"type": "string", "readOnly": true, "description": "Stable project identity. Guarded edits retain it, including on rename."},
+			"revision":    map[string]interface{}{"type": "string", "readOnly": true, "description": "Current version for guarded saves. Legacy definitions receive a revision in saved-group responses without changing the saved file."},
 			"name":        map[string]string{"type": "string"},
 			"description": map[string]string{"type": "string"},
 			"dependsOn":   stringsSchema,

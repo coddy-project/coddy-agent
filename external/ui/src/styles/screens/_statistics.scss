@@ -524,7 +524,7 @@
   flex-direction: column;
   min-height: 0;
   color: var(--text);
-  background: var(--coddy-simple-surface, var(--bg));
+  @include modal-panel;
   border: 1px solid var(--coddy-glass-panel-border);
   border-radius: 16px;
   outline: none;

@@ -5,9 +5,11 @@ import {
   fireEvent,
   render,
   screen,
+  waitFor,
   within,
 } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
+import { persistWorkspaceGroup } from "../chat/workspaceGroup";
 import { SessionsSidebar } from "./SessionsSidebar";
 import {
   DEFAULT_PROJECT_FILTER,
@@ -138,6 +140,58 @@ test("History filters and groups chats by the project selected at creation", asy
   expect(ungrouped).not.toHaveTextContent("Selected");
 });
 
+test("History shows the new chat button before the saved projects arrive", async () => {
+  let finish!: (response: Response) => void;
+  const pending = new Promise<Response>((resolve) => {
+    finish = resolve;
+  });
+  vi.stubGlobal("fetch", () => pending);
+  const start = vi.fn();
+  render(<History initialGroupMode="project" onNewChatInProject={start} />);
+  const button = screen.getByTestId(`session-group-new-project:${id}`);
+  button.focus();
+  fireEvent.click(button);
+  expect(start).toHaveBeenCalledExactlyOnceWith(id);
+  expect(screen.queryByTestId("session-group-new-no-project")).toBeNull();
+
+  await act(async () => {
+    finish(Response.json({ groups: [{ id, name: "Storefront" }] }));
+  });
+  expect(screen.getByTestId(`session-group-new-project:${id}`)).toBe(button);
+  expect(button).toHaveFocus();
+  const deleted = screen.getByTestId(`session-group-toggle-project:${other}`);
+  expect(deleted.nextElementSibling).toHaveClass("session-group-new-space");
+  expect(deleted.nextElementSibling).toHaveAttribute("aria-hidden", "true");
+  expect(screen.queryByTestId(`session-group-new-project:${other}`)).toBeNull();
+});
+
+test("an open History offers the first project chat without reopening the panel", async () => {
+  const project = { id, name: "Renamed", revision: "v1", folders: [] };
+  let saved = false;
+  vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+    if (url === "/coddy/workspace/groups")
+      return Response.json({ groups: saved ? [project] : [] });
+    if (init?.method === "PUT") {
+      saved = true;
+      return Response.json(project);
+    }
+    return Response.json({ folders: [] });
+  });
+  render(<History initialGroupMode="project" />);
+  const button = `session-group-new-project:${id}`;
+  await waitFor(() => expect(screen.queryByTestId(button)).toBeNull());
+  await act(async () => {
+    await persistWorkspaceGroup(
+      cwd,
+      { name: "Renamed", folders: [] },
+      async () => false,
+    );
+  });
+  expect(await screen.findByTestId(button)).toHaveAccessibleName(
+    "New chat · Renamed",
+  );
+});
+
 test("History starts a new chat only from a saved project heading", async () => {
   vi.stubGlobal("fetch", async () =>
     Response.json({ groups: [{ id, name: "Storefront" }] }),
@@ -146,7 +200,9 @@ test("History starts a new chat only from a saved project heading", async () => 
   render(<History initialGroupMode="project" onNewChatInProject={start} />);
   const button = await screen.findByTestId(`session-group-new-project:${id}`);
   expect(button).toHaveAccessibleName("New chat · Storefront");
-  expect(screen.getAllByTestId(/^session-group-new-/)).toEqual([button]);
+  await waitFor(() =>
+    expect(screen.getAllByTestId(/^session-group-new-/)).toEqual([button]),
+  );
   fireEvent.click(button);
   expect(start).toHaveBeenCalledExactlyOnceWith(id);
   expect(screen.getByText("Selected")).toBeInTheDocument();

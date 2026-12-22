@@ -101,7 +101,12 @@ vi.mock("./sessions/SessionsSidebar", () => ({
   SessionsSidebar: (props: { sessions: SessionRow[] }) => (
     <ul data-testid="history">
       {props.sessions.map((s) => (
-        <li key={s.id} data-testid={`row-${s.id}`}>
+        <li
+          key={s.id}
+          data-testid={`row-${s.id}`}
+          data-project-id={s.workspaceGroupId}
+          data-project-name={s.workspaceGroupName}
+        >
           {s.title ?? ""}
         </li>
       ))}
@@ -158,7 +163,22 @@ const fetchMock = vi.fn(
         })),
       });
     }
-    if (url.pathname === "/coddy/workspace/group") return json(savedGroup);
+    if (url.pathname === "/coddy/workspace/folders") {
+      return json({ path: "/projects/docs", parent: "/projects", folders: [] });
+    }
+    if (url.pathname === "/coddy/workspace/group") {
+      if (
+        init?.method === "PUT" &&
+        url.searchParams.get("expectedRevision") === "" &&
+        conflict
+      ) {
+        return json(
+          { error: { message: "Project exists" }, current: savedGroup },
+          409,
+        );
+      }
+      return json(savedGroup);
+    }
     if (url.pathname === "/coddy/workspace/context") {
       // The session does not exist until the first workspace write.
       if (new Headers(init?.headers).has("X-Coddy-Session-ID"))
@@ -224,6 +244,7 @@ beforeEach(() => {
   history.replaceState(null, "", "/");
   answerWorkspace = () => {};
   responsesPosted = 0;
+  conflict = false;
   holdDescribe = false;
   holdTitlePatch = false;
   answerTitlePatch = null;
@@ -731,7 +752,10 @@ test("overlapping suggestions keep separate History previews across navigation a
   expect(screen.getByTestId(`row-${responseSessionId}`).textContent).toBe("");
 });
 
+let conflict = false;
 const savedGroup = {
+  id: "a".repeat(64),
+  revision: "b".repeat(64),
   name: "Product",
   folders: [
     {
@@ -752,8 +776,87 @@ async function loadProjectGroup() {
   ).toBe(false);
   fireEvent.click(screen.getByRole("button", { name: "Load saved project" }));
   await screen.findByDisplayValue("Product");
-  fireEvent.click(screen.getByRole("button", { name: "Use project" }));
+  fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 }
+
+const projectWrites = () =>
+  fetchMock.mock.calls.filter(
+    ([url, init]) =>
+      String(url).startsWith("/coddy/workspace/group?") &&
+      init?.method === "PUT",
+  );
+
+async function draftProject() {
+  await startOnPickedFolder();
+  fireEvent.click(await screen.findByTestId("workspace-group-control"));
+  fireEvent.click(screen.getByRole("button", { name: "Add folder" }));
+  const open = await screen.findByTestId("workspace-modal-open");
+  await waitFor(() => expect(open).not.toBeDisabled());
+  fireEvent.click(open);
+  fireEvent.change(screen.getByLabelText("Project name"), {
+    target: { value: "Product" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(projectWrites()).toHaveLength(0);
+}
+
+test("the first chat saves a new project and appears under its ID in History", async () => {
+  holdDescribe = true;
+  await draftProject();
+  const sid = await sendFirstMessage();
+  await waitFor(() => expect(workspacePosts()).toHaveLength(1));
+  answerWorkspace(ctx(DATA_WORKSPACE));
+  await waitFor(() => expect(workspacePosts()).toHaveLength(2));
+  expect(projectWrites()).toHaveLength(1);
+  const request = new URL(String(projectWrites()[0]![0]), "http://coddy.test");
+  expect(request.searchParams.get("expectedRevision")).toBe("");
+  expect(request.searchParams.get("path")).toBe(DATA_WORKSPACE);
+  expect(JSON.parse(String(workspacePosts()[1]![1]?.body))).toEqual({
+    group: savedGroup,
+  });
+  expect(responsesPosted).toBe(0);
+  answerWorkspace(json({ path: DATA_WORKSPACE, group: savedGroup }));
+  await waitFor(() => expect(responsesPosted).toBe(1));
+  // Observe the optimistic heading before the first list refresh answers.
+  const passthrough = fetchMock.getMockImplementation()!;
+  fetchMock.mockImplementation(async (input, init) =>
+    String(input).startsWith("/coddy/sessions?")
+      ? heldStream()
+      : passthrough(input, init),
+  );
+  try {
+    goTo(`#/s/${sid}?history=1`);
+    const row = await screen.findByTestId(`row-${sid}`);
+    expect(row).toHaveAttribute("data-project-id", savedGroup.id);
+    expect(row).toHaveAttribute("data-project-name", "Product");
+  } finally {
+    fetchMock.mockImplementation(passthrough);
+  }
+});
+
+test("declining a project replacement restores the draft without sending or describing it", async () => {
+  conflict = true;
+  await draftProject();
+  await sendFirstMessage();
+  await waitFor(() => expect(workspacePosts()).toHaveLength(1));
+  answerWorkspace(ctx(DATA_WORKSPACE));
+  fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
+  await waitFor(() =>
+    expect(screen.getByTestId("session")).toHaveTextContent("home"),
+  );
+  expect(screen.getByTestId("draft")).toHaveTextContent("hello there");
+  expect(
+    await screen.findByTestId("workspace-group-control"),
+  ).toHaveTextContent("Product");
+  expect(workspacePosts()).toHaveLength(1);
+  expect(projectWrites()).toHaveLength(1);
+  expect(responsesPosted).toBe(0);
+  expect(fetchMock.mock.calls.some(([url]) => url === "/coddy/describe")).toBe(
+    false,
+  );
+});
 
 test("an explicitly loaded group is applied after the folder and branch and before the first prompt", async () => {
   await startOnPickedFolder();

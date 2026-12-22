@@ -133,9 +133,12 @@ describe("the heading of a group in History", () => {
     const head = rule(".session-group-head");
     expect(head).toContain("flex: 1 1 auto");
     expect(head).not.toContain("margin-right: auto");
-    const plus = rule(".session-group-new");
-    expect(plus).toContain("width: 34px");
-    expect(plus).toContain("height: 32px");
+    for (const selector of [".session-group-new", ".session-group-new-space"]) {
+      const slot = declarations(topLevel, selector);
+      expectDecl(slot, "flex", /^0 0 auto$/);
+      expectDecl(slot, "width", /^34px$/);
+      expectDecl(slot, "height", /^32px$/);
+    }
   });
 
   test("a session's title reads a little stronger than the text around it", () => {
