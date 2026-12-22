@@ -45,6 +45,12 @@ func artifactManifestPath(d string) string { return filepath.Join(ArtifactsPath(
 // CaptureArtifact takes a single descriptor snapshot. The source is never followed through
 // symlinks, must remain the file Lstat inspected, and must live below the real workspace.
 func CaptureArtifact(sessionDir, cwd, requested string) (Artifact, error) {
+	return CaptureCheckedArtifact(sessionDir, cwd, requested, nil)
+}
+
+// CaptureCheckedArtifact validates the snapshot before it can consume quota or
+// become downloadable. The callback sees only the first 512 bytes.
+func CaptureCheckedArtifact(sessionDir, cwd, requested string, check func([]byte) bool) (Artifact, error) {
 	root, err := canonicalDir(cwd)
 	if err != nil {
 		return Artifact{}, fmt.Errorf("workspace: %w", err)
@@ -52,6 +58,13 @@ func CaptureArtifact(sessionDir, cwd, requested string) (Artifact, error) {
 	sd, err := canonicalSessionDir(sessionDir)
 	if err != nil {
 		return Artifact{}, err
+	}
+	// Do not let path cleaning erase a directory component before the
+	// symlink checks. The OS may traverse that component when opening it.
+	for _, part := range strings.Split(filepath.ToSlash(requested), "/") {
+		if part == ".." {
+			return Artifact{}, errors.New("shared path contains a parent directory")
+		}
 	}
 	candidate := requested
 	if !filepath.IsAbs(candidate) {
@@ -100,6 +113,13 @@ func CaptureArtifact(sessionDir, cwd, requested string) (Artifact, error) {
 		defer func() { _ = os.Remove(tmpName) }()
 		h := sha256.New()
 		n, err := io.Copy(io.MultiWriter(tmp, h), io.LimitReader(f, ArtifactMaxBytes+1))
+		if err == nil && check != nil {
+			header, readErr := io.ReadAll(io.NewSectionReader(tmp, 0, 512))
+			if readErr != nil || !check(header) {
+				_ = tmp.Close()
+				return Artifact{}, errors.New("unsupported shared file content")
+			}
+		}
 		if closeErr := tmp.Close(); err == nil {
 			err = closeErr
 		}

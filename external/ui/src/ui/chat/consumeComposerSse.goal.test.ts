@@ -144,3 +144,56 @@ test("a goal frame that is not one adds nothing", async () => {
   expect(items).toEqual([]);
   expect(goals).toEqual([]);
 });
+
+test("only a completed wallpaper_set from this session proposes a preview once", async () => {
+  const onWallpaper = vi.fn();
+  const name = "generated-1-1234567890abcdef.png";
+  const original = {
+    kind: "generated",
+    name,
+    url: `/coddy/sessions/s/assets/${name}`,
+  };
+  const call = (toolCallId: string, title = "wallpaper_set") =>
+    frame("tool_call", { toolCallId, title });
+  const update = (
+    toolCallId: string,
+    wallpaper: unknown = original,
+    status = "completed",
+  ) =>
+    frame("tool_call_update", {
+      toolCallId,
+      status,
+      _meta: { coddy: { wallpaper } },
+    });
+  const sse =
+    call("1", "read") +
+    update("1") +
+    call("2") +
+    update("2", original, "failed") +
+    call("3") +
+    update("3", { ...original, url: `/coddy/sessions/other/assets/${name}` }) +
+    call("4") +
+    update("4", { ...original, url: "https://example.test/sky" }) +
+    call("5") +
+    update("5") +
+    update("5") +
+    call("6") +
+    update("6", {
+      kind: "artifact",
+      name: "sky.png",
+      id: "abc",
+      url: "/coddy/sessions/s/artifacts/abc/preview",
+    });
+  await drive([], sse, { sessionId: "s", onWallpaper });
+  expect(onWallpaper.mock.calls).toEqual([
+    [{ name, src: original.url }],
+    [{ name: "sky.png", src: "/coddy/sessions/s/artifacts/abc/preview" }],
+  ]);
+  onWallpaper.mockClear();
+  await drive([], sse, {
+    sessionId: "s",
+    onWallpaper,
+    incoming: { sessionId: "s", transport: "relay", process: (f) => f.data },
+  });
+  expect(onWallpaper).not.toHaveBeenCalled();
+});

@@ -15,7 +15,7 @@
     <div class="cols flow">
       <section>
         <h2>1. Opt in</h2>
-        <div class="box amber" id="optin"><code>models[].image_generation</code><span class="sub">Enable the model in settings, then turn on Images in the composer. The enabled send carries <code>metadata.image_generation</code>.</span></div>
+        <div class="box amber" id="optin"><code>models[].image_generation</code><span class="sub">Enable generation for an OpenAI or Codex model. The web UI sends each turn with <code>metadata.image_generation</code>.</span></div>
       </section>
       <section>
         <h2>2. Request</h2>
@@ -30,7 +30,7 @@
         <div class="box blue" id="chat">Live and after reload<span class="sub"><code>assistant_images</code> delivers the live update over SSE. Reload reads the assistant message and its asset URLs from the session.</span></div>
       </section>
     </div>
-    <p class="footer">Generated images are not automatically replayed as visual context in later prompts. For an edit, download and reattach the image with a multimodal model. Live Codex entitlement remains unverified.</p>
+    <p class="footer">Generated images are not automatically replayed as visual context in later prompts. For an edit, download and reattach the image with a multimodal model. The model and account must support image generation.</p>
     <script src="diagram.js"></script>
     <script>
       wires([

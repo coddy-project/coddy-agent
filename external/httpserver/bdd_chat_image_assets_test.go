@@ -242,7 +242,7 @@ func TestNativeImageProviderOptIn(t *testing.T) {
 }
 
 func TestNativeImagesRefuseUnsupportedAndDirectProviders(t *testing.T) {
-	for _, providerType := range []string{"anthropic", "opencode", "neuraldeep"} {
+	for _, providerType := range []string{"anthropic", "opencode", "neuraldeep", "kimi", "devin"} {
 		t.Run(providerType, func(t *testing.T) {
 			cfg := &config.Config{Providers: []config.ProviderConfig{{Name: "test", Type: providerType}}, Models: []config.ModelEntry{{Model: "test/model", ImageGeneration: true}}, Agent: config.Agent{Model: "test/model"}}
 			if err := nativeImageProviderError(cfg, &session.State{}, json.RawMessage(`{"image_generation":true}`)); err == nil {

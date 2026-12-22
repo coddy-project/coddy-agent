@@ -2,6 +2,8 @@ import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test } from "vitest";
+import { ExtensionThemeRegistry } from "../extensions/themeRegistry";
+import { readAppliedUiTheme } from "./uiTheme";
 import { UI_THEME_IDS } from "./themeCookie";
 import { stylesSource } from "../../stylesSource";
 
@@ -100,4 +102,51 @@ test("language select fills narrow settings without overflow", () => {
   expect(rule).toMatch(/width:\s*100%/);
   expect(rule).toMatch(/min-width:\s*0/);
   expect(rule).toMatch(/min-height:\s*40px/);
+});
+
+test("built-in syntax palettes cover every registered theme", () => {
+  const css = cssText();
+  for (const id of UI_THEME_IDS) {
+    const palette = css.match(
+      new RegExp(`\\[data-theme="${id}"\\]\\s*\\{[^}]+`),
+    )?.[0];
+    for (const role of [
+      "comment",
+      "keyword",
+      "string",
+      "number",
+      "title",
+      "attribute",
+      "type",
+      "meta",
+      "deletion",
+    ]) {
+      expect(palette, id).toContain(`--syntax-${role}:`);
+    }
+  }
+});
+
+test("a manifest theme switches the accent and syntax palette together", async () => {
+  const registry = new ExtensionThemeRegistry();
+  const previous = readAppliedUiTheme();
+  const root = document.documentElement;
+  const theme = "ext:sample/dunes";
+  try {
+    await registry.prepare(
+      [{ id: "sample", enabled: true, sha256: "test" }],
+      async (_, path) =>
+        path === "manifest.json"
+          ? JSON.stringify({
+              themes: [{ id: "dunes", name: "Dunes", styles: ["dunes.css"] }],
+            })
+          : `[data-theme="${theme}"] { --accent: #c4a7e7; --syntax-keyword: #ffc022; }`,
+    );
+    await registry.apply(theme);
+    const style = getComputedStyle(root);
+    expect(style.getPropertyValue("--accent").trim()).toBe("#c4a7e7");
+    expect(style.getPropertyValue("--syntax-keyword").trim()).toBe("#ffc022");
+  } finally {
+    await registry.apply(previous);
+    registry.clear();
+  }
 });

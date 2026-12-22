@@ -71,6 +71,42 @@ type ToolCallUpdate = {
   _meta?: { coddy?: { agentTool?: boolean } };
 };
 
+export interface WallpaperRequest {
+  src: string;
+  name: string;
+}
+
+function wallpaperRequest(raw: unknown, sid: string): WallpaperRequest | null {
+  if (!raw || typeof raw !== "object" || !/^[a-zA-Z0-9_-]+$/.test(sid))
+    return null;
+  const { kind, id, url, name } = raw as Record<string, unknown>;
+  if (
+    typeof name !== "string" ||
+    !name ||
+    /[\\/\x00-\x1f]/.test(name) ||
+    name === "." ||
+    name === ".."
+  )
+    return null;
+  const root = `/coddy/sessions/${sid}`;
+  if (
+    kind === "artifact" &&
+    Object.keys(raw).length === 4 &&
+    typeof id === "string" &&
+    /^[a-zA-Z0-9_-]+$/.test(id) &&
+    url === `${root}/artifacts/${id}/preview`
+  )
+    return { src: url, name };
+  if (
+    kind === "generated" &&
+    Object.keys(raw).length === 3 &&
+    /^generated-[a-zA-Z0-9_.-]+$/.test(name) &&
+    url === `${root}/assets/${name}`
+  )
+    return { src: url, name };
+  return null;
+}
+
 type ToolCallStatusUpdate = {
   toolCallId: string;
   status?: string;
@@ -84,6 +120,7 @@ type ToolCallStatusUpdate = {
       images?: unknown;
       /** Downloadable files a share_file tool call deliberately shared. */
       artifacts?: unknown;
+      wallpaper?: unknown;
       display?: unknown;
       data?: unknown;
     };
@@ -231,6 +268,7 @@ export type ConsumeComposerSseParams = {
   /** Coddy extension. The session's goal changed during this turn - set,
    *  checked, continued, paused, cleared (`event: session_goal`). */
   onSessionGoal?: (update: SessionGoalUpdate) => void;
+  onWallpaper?: (request: WallpaperRequest) => void;
   /** Coddy extension. The running turn's clock and generated tokens (`event: turn_progress`). */
   onTurnProgress?: (progress: TurnProgress) => void;
   /** The session's todo checklist after a change the turn made (`event: plan`);
@@ -872,6 +910,9 @@ export async function consumeComposerSseReader(
   // The two frame loops below share this preamble: run the extension
   // processors, count the frame and publish it for observation. Keeping it in
   // one place is what stops the tail loop from drifting off the main one.
+  // Only original events of the initiating POST can request a preview. Neither
+  // extension rewrites nor replayed tool rows carry that authority.
+  const wallpaperCalls = new Set<string>();
   const dispatch = (raw: ReturnType<typeof parseSSEBlocks>[number]) => {
     const ev = transformIncoming(raw);
     countFrame(ev.id);
@@ -1261,6 +1302,16 @@ export async function consumeComposerSseReader(
             status: (t.status as any) || "pending",
             startedAtMs: now,
           };
+          if (
+            p.onWallpaper &&
+            !resuming &&
+            p.incoming?.transport !== "relay" &&
+            raw.data === ev.data &&
+            t.title === "wallpaper_set" &&
+            t.toolCallId &&
+            !t._meta?.coddy?.agentTool
+          )
+            wallpaperCalls.add(t.toolCallId);
           if (t.title !== undefined) patch.title = t.title;
           if (t.kind !== undefined) patch.kind = t.kind;
           if (t._meta?.coddy?.agentTool === true) patch.agentTool = true;
@@ -1276,6 +1327,20 @@ export async function consumeComposerSseReader(
         try {
           const u = JSON.parse(ev.data) as ToolCallStatusUpdate;
           const status = (u.status as any) || "in_progress";
+          if (
+            status !== "pending" &&
+            status !== "in_progress" &&
+            wallpaperCalls.delete(u.toolCallId) &&
+            status === "completed" &&
+            raw.data === ev.data &&
+            p.sessionId
+          ) {
+            const proposal = wallpaperRequest(
+              u._meta?.coddy?.wallpaper,
+              p.sessionId,
+            );
+            if (proposal) p.onWallpaper?.(proposal);
+          }
           const text0 = u.content?.[0]?.content?.text || "";
           const now = eventNow();
           if (status === "in_progress" && text0) {

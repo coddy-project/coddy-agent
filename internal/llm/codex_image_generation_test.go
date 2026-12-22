@@ -124,3 +124,56 @@ func TestCodexNativeImageGeneration(t *testing.T) {
 		})
 	}
 }
+
+func imageToolCodexStream(t *testing.T, events ...string) *codexProvider {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		for _, event := range events {
+			_, _ = fmt.Fprintf(w, "data: %s\n\n", event)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	p := newCodexTestProvider(t, srv.URL)
+	p.capabilities.losslessReplay = true
+	return p
+}
+
+func TestCodexImageToolTerminalOutput(t *testing.T) {
+	empty := replayCompleted(`,"output":[ ]`)
+	text := replayDone(0, replayTextItem)
+	call := replayDone(0, replayCallItem)
+	for _, tc := range []struct {
+		name             string
+		events           []string
+		disabled, reject bool
+		text             string
+		calls            int
+	}{
+		{name: "text only", events: []string{replayTextDelta, text, empty}, text: "Checking"},
+		{name: "completed call", events: []string{call, empty}, calls: 1},
+		{name: "no image tool", events: []string{call, empty}, disabled: true, reject: true},
+		{name: "unfinished call", events: []string{strings.Replace(call, "item.done", "item.added", 1), empty}, reject: true},
+		{name: "delta only", events: []string{replayTextDelta, empty}, reject: true},
+		{name: "mismatched delta", events: []string{strings.Replace(replayTextDelta, "Checking", "Other", 1), text, empty}, reject: true},
+		{name: "contradictory output", events: []string{call, replayCompleted(`,"output":[` + replayTextItem + `]`)}, reject: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := imageToolCodexStream(t, tc.events...)
+			ctx := t.Context()
+			if !tc.disabled {
+				ctx = WithImageGeneration(ctx)
+			}
+			r, err := p.Complete(ctx, []Message{{Role: RoleUser, Content: "test"}}, nil)
+			if tc.reject {
+				if !IsResponsesProtocolError(err) || r != nil && len(r.ToolCalls) > 0 {
+					t.Fatalf("expected protocol error without executable calls, got %+v, %v", r, err)
+				}
+				return
+			}
+			if err != nil || r == nil || r.Content != tc.text || len(r.ToolCalls) != tc.calls {
+				t.Fatalf("result = %+v, %v", r, err)
+			}
+		})
+	}
+}
