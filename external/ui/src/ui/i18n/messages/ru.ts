@@ -1544,6 +1544,14 @@ export const messagesRu: Record<string, string> = {
   "settings.schema.compaction.result_eviction.enable.label": "Включено",
   "settings.schema.compaction.result_eviction.enable.desc":
     "Главный выключатель вытеснения результатов инструментов. По умолчанию включено.",
+  "settings.schema.compaction.result_eviction.command_preview.label":
+    "Сокращать вывод команд",
+  "settings.schema.compaction.result_eviction.command_preview.desc":
+    "Требует вытеснения и доступа к keep_result. С первой отправки Coddy показывает начало и конец подходящего вывода новых команд. Модель может вернуть сохранённый вывод через keep_result по command_id.",
+  "settings.schema.compaction.result_eviction.restore_on_compaction.label":
+    "Восстанавливать вывод команд при сжатии",
+  "settings.schema.compaction.result_eviction.restore_on_compaction.desc":
+    "Требует вытеснения, сокращения вывода, доступа к keep_result и резюмирования с кешем на модели сессии. Coddy добавляет только пропущенный вывод, который ещё не восстановили, начиная с последних команд, пока есть место. Команды не запускаются заново, сокращённый вывод не меняется.",
   "settings.schema.compaction.result_eviction.keep_recent.label":
     "Сохранять последние результаты",
   "settings.schema.compaction.result_eviction.keep_recent.desc":
@@ -1551,7 +1559,7 @@ export const messagesRu: Record<string, string> = {
   "settings.schema.compaction.result_eviction.min_result_bytes.label":
     "Мин. размер результата, байт",
   "settings.schema.compaction.result_eviction.min_result_bytes.desc":
-    "Результаты этого размера и меньше никогда не вытесняются (по умолчанию 2000; 0 - кандидат любой результат).",
+    "Результаты этого размера и меньше никогда не вытесняются (по умолчанию 2000; 0 отключает этот порог размера).",
   "settings.schema.compaction.fallback_models.label":
     "Резервные модели суммаризации",
   "settings.schema.compaction.fallback_models.desc":

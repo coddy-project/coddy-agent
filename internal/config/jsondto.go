@@ -365,10 +365,12 @@ type CompactionJSON struct {
 // ResultEvictionJSON mirrors ResultEviction. Pointer fields keep the
 // unset/explicit distinction (enabled defaults to true, keep_recent to 2).
 type ResultEvictionJSON struct {
-	Enabled        *bool `json:"enable,omitempty"`
-	KeepRecent     *int  `json:"keep_recent,omitempty"`
-	MinResultBytes *int  `json:"min_result_bytes,omitempty"`
-	StartPercent   *int  `json:"start_percent,omitempty"`
+	Enabled             *bool `json:"enable,omitempty"`
+	CommandPreview      bool  `json:"command_preview"`
+	RestoreOnCompaction bool  `json:"restore_on_compaction"`
+	KeepRecent          *int  `json:"keep_recent,omitempty"`
+	MinResultBytes      *int  `json:"min_result_bytes,omitempty"`
+	StartPercent        *int  `json:"start_percent,omitempty"`
 }
 
 // MemoryJSON mirrors MemoryConfig.
@@ -745,10 +747,12 @@ func ConfigToJSONDTO(c *Config) *ConfigJSON {
 		Instructions:     c.Compaction.Instructions,
 		FallbackModels:   append([]string(nil), c.Compaction.FallbackModels...),
 		ResultEviction: ResultEvictionJSON{
-			Enabled:        cloneBoolPtr(c.Compaction.ResultEviction.Enabled),
-			KeepRecent:     cloneIntPtr(c.Compaction.ResultEviction.KeepRecent),
-			MinResultBytes: cloneIntPtr(c.Compaction.ResultEviction.MinResultBytes),
-			StartPercent:   cloneIntPtr(c.Compaction.ResultEviction.StartPercent),
+			Enabled:             cloneBoolPtr(c.Compaction.ResultEviction.Enabled),
+			CommandPreview:      c.Compaction.ResultEviction.CommandPreview,
+			RestoreOnCompaction: c.Compaction.ResultEviction.RestoreOnCompaction,
+			KeepRecent:          cloneIntPtr(c.Compaction.ResultEviction.KeepRecent),
+			MinResultBytes:      cloneIntPtr(c.Compaction.ResultEviction.MinResultBytes),
+			StartPercent:        cloneIntPtr(c.Compaction.ResultEviction.StartPercent),
 		},
 	}
 	out.Memory = MemoryJSON{
@@ -1036,10 +1040,12 @@ func JSONDTOToConfig(j *ConfigJSON, paths Paths) *Config {
 		Instructions:     j.Compaction.Instructions,
 		FallbackModels:   append([]string(nil), j.Compaction.FallbackModels...),
 		ResultEviction: ResultEviction{
-			Enabled:        cloneBoolPtr(j.Compaction.ResultEviction.Enabled),
-			KeepRecent:     cloneIntPtr(j.Compaction.ResultEviction.KeepRecent),
-			MinResultBytes: cloneIntPtr(j.Compaction.ResultEviction.MinResultBytes),
-			StartPercent:   cloneIntPtr(j.Compaction.ResultEviction.StartPercent),
+			Enabled:             cloneBoolPtr(j.Compaction.ResultEviction.Enabled),
+			CommandPreview:      j.Compaction.ResultEviction.CommandPreview,
+			RestoreOnCompaction: j.Compaction.ResultEviction.RestoreOnCompaction,
+			KeepRecent:          cloneIntPtr(j.Compaction.ResultEviction.KeepRecent),
+			MinResultBytes:      cloneIntPtr(j.Compaction.ResultEviction.MinResultBytes),
+			StartPercent:        cloneIntPtr(j.Compaction.ResultEviction.StartPercent),
 		},
 	}
 	cfg.Memory = MemoryConfig{

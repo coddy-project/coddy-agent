@@ -87,6 +87,12 @@ type Message struct {
 	// provider is sent; written once with the result, they replay byte for
 	// byte on every later request.
 	Rules string `json:"rules,omitempty"`
+	// CommandPreviewID records the decision to preview this result from its
+	// first send. Content retains the original output for direct recovery.
+	CommandPreviewID string `json:"command_preview_id,omitempty"`
+	// RestoredCommandID links a successful direct recovery to the original
+	// result, even if a hook changed the arguments or appended feedback.
+	RestoredCommandID string `json:"restored_command_id,omitempty"`
 	// FileMutationPaths is local replay evidence, not provider prompt content.
 	// Nil means no execution evidence (including older transcripts); a non-nil
 	// empty slice records no observed built-in filesystem mutation.

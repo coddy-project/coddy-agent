@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -21,6 +22,7 @@ import (
 	"github.com/EvilFreelancer/coddy-agent/internal/config"
 	"github.com/EvilFreelancer/coddy-agent/internal/llm"
 	"github.com/EvilFreelancer/coddy-agent/internal/session"
+	"github.com/EvilFreelancer/coddy-agent/internal/tools"
 )
 
 // evStep is one scripted assistant turn: either tool calls to execute, or a final
@@ -31,12 +33,14 @@ type evStep struct {
 }
 
 type evScriptProvider struct {
-	steps      []evStep
-	i          int
-	streamSeen [][]llm.Message
+	steps          []evStep
+	i              int
+	streamSeen     [][]llm.Message
+	summaryRequest []llm.Message
 }
 
-func (p *evScriptProvider) Complete(_ context.Context, _ []llm.Message, _ []llm.ToolDefinition) (*llm.Response, error) {
+func (p *evScriptProvider) Complete(_ context.Context, m []llm.Message, _ []llm.ToolDefinition) (*llm.Response, error) {
+	p.summaryRequest = m
 	return &llm.Response{Content: "summary", StopReason: "end_turn"}, nil
 }
 
@@ -570,6 +574,69 @@ func initializeResultEvictionScenario(sc *godog.ScenarioContext) {
 	sc.Step(`^the next LLM request replaces the listings of the first (\d+) steps with placeholders$`, s.requestEvictsFirstStepListings)
 	sc.Step(`^the next LLM request keeps the listings of the last (\d+) steps verbatim$`, s.requestKeepsLastStepListings)
 	sc.Step(`^the persisted transcript still contains every listing in full$`, s.transcriptHasEveryListing)
+
+	var executions int
+	var preview string
+	output := "first line\n" + strings.Repeat("some output that the agent might need later\n", 130) + "rollback-7bd2\n" + strings.Repeat("more output that the agent might need later\n", 130) + "last line"
+	sc.Step(`^command previews are enabled and a command produces a large result$`, func() error {
+		s.startPercent = 100
+		defaultLimit, commandLimit := 10, 300
+		s.outputLimits = config.ToolOutputLimits{Default: &defaultLimit, RunCommand: &commandLimit}
+		s.buildAgent()
+		s.ag.cfg.Compaction.ResultEviction.CommandPreview = true
+		executions = 0
+		command, _ := s.ag.registry.Get("run_command")
+		command.Execute = func(context.Context, string, *tools.Env) (string, error) {
+			executions++
+			return output, nil
+		}
+		s.provider.steps = []evStep{{calls: []llm.ToolCall{{ID: "cmd", Name: "run_command", InputJSON: `{"command":"echo test"}`}}}}
+		return s.run()
+	})
+	sc.Step(`^Coddy summarizes the turn with command restoration enabled$`, func() error {
+		keep := 1
+		s.ag.cfg.Compaction.KeepRecentTurns = &keep
+		s.ag.cfg.Compaction.ResultEviction.RestoreOnCompaction = true
+		// Send once with both settings active and fold the earlier turn.
+		if err := s.run(); err != nil {
+			return err
+		}
+		_, err := s.ag.CompactSession(context.Background(), CompactOptions{Force: true})
+		return err
+	})
+	sc.Step(`^only the summary instruction includes the missing command detail$`, func() error {
+		req := s.provider.summaryRequest
+		if len(req) < 2 || len(req) > len(s.lastRequest()) || !reflect.DeepEqual(req[:len(req)-1], s.lastRequest()[:len(req)-1]) {
+			return fmt.Errorf("summary changed the earlier request prefix (%d vs %d)", len(req), len(s.lastRequest()))
+		}
+		last := req[len(req)-1]
+		if !last.Ephemeral || strings.Count(last.Content, "rollback-7bd2") != 1 || strings.Contains(last.Content, "first line") || strings.Contains(last.Content, "last line") {
+			return fmt.Errorf("expected only the omitted middle in the ephemeral summary instruction")
+		}
+		if executions != 1 || strings.Contains(joinMessages(s.lastRequest()), "rollback-7bd2") || strings.Count(joinMessages(s.st.GetMessages()), "rollback-7bd2") != 1 {
+			return fmt.Errorf("command reran or output leaked into ordinary history")
+		}
+		return nil
+	})
+	sc.Step(`^the model requests the retained output using the first preview$`, func() error {
+		preview = requestToolContent(s.lastRequest(), "cmd")
+		_, rest, found := strings.Cut(preview, `"command_id":"`)
+		ref, _, closed := strings.Cut(rest, `"`)
+		if !found || !closed || ref == "" || len(preview) >= len(output) || !strings.Contains(preview, "first line") || !strings.Contains(preview, "last line") {
+			return fmt.Errorf("missing first-send preview with head, tail and reference in %.120q", preview)
+		}
+		recoverCall := llm.ToolCall{ID: "recover", Name: "keep_result", InputJSON: fmt.Sprintf(`{"command_id":%q}`, ref)}
+		s.provider.steps = []evStep{{calls: []llm.ToolCall{recoverCall}}}
+		s.provider.i = 0
+		return s.run()
+	})
+	sc.Step(`^keep_result appends the output without changing the preview or rerunning the command$`, func() error {
+		if executions != 1 || requestToolContent(s.lastRequest(), "cmd") != preview ||
+			requestToolContent(s.lastRequest(), "recover") != output || requestToolContent(s.st.GetMessages(), "cmd") != output {
+			return fmt.Errorf("wrong command result or changed preview (%d executions)", executions)
+		}
+		return nil
+	})
 
 	sc.Step(`^a workspace file "([^"]*)" with (\d+) lines matching "dup"$`, func(name string, n int) error {
 		return s.fileWithNMatchingLines(name, n)

@@ -78,6 +78,9 @@
     "google/gemini-decision-1": {
       "only": true
     },
+    "google/gemini-decision-2": {
+      "only": true
+    },
     "typesafe/jev": {
       "only": true
     },

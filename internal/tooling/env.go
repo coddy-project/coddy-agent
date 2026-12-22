@@ -16,6 +16,10 @@ type Env struct {
 	// CWD is the session working directory.
 	CWD string
 
+	// RestoreCommandResult selects an already limited result from the active
+	// transcript. Only wired for a direct keep_result call.
+	RestoreCommandResult func(string) error
+
 	// RecordFileMutation observes completed built-in filesystem operations.
 	// The paths come from the tool actually run, not the original call.
 	RecordFileMutation func(paths ...string)

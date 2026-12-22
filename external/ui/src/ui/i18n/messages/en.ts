@@ -1485,6 +1485,14 @@ export const messagesEn: Record<string, string> = {
   "settings.schema.compaction.result_eviction.enable.label": "Enabled",
   "settings.schema.compaction.result_eviction.enable.desc":
     "Master switch for tool result eviction. Defaults to true.",
+  "settings.schema.compaction.result_eviction.command_preview.label":
+    "Preview command output",
+  "settings.schema.compaction.result_eviction.command_preview.desc":
+    "Requires eviction and keep_result. Shows both ends of eligible new command output from the first send. The model can recover retained output with keep_result and the preview's command_id.",
+  "settings.schema.compaction.result_eviction.restore_on_compaction.label":
+    "Restore command output during compaction",
+  "settings.schema.compaction.result_eviction.restore_on_compaction.desc":
+    "Requires eviction, previews, keep_result and cached summarization on the session model. Adds only omitted output not yet recovered, newest first as space permits, without rerunning commands or changing previews.",
   "settings.schema.compaction.result_eviction.keep_recent.label":
     "Keep recent results",
   "settings.schema.compaction.result_eviction.keep_recent.desc":
@@ -1492,7 +1500,7 @@ export const messagesEn: Record<string, string> = {
   "settings.schema.compaction.result_eviction.min_result_bytes.label":
     "Min result bytes",
   "settings.schema.compaction.result_eviction.min_result_bytes.desc":
-    "Results at or below this size are never evicted (default 2000; 0 makes every result a candidate).",
+    "Results at or below this size are never evicted (default 2000; 0 removes this size threshold).",
   "settings.schema.compaction.fallback_models.label":
     "Fallback summarizer models",
   "settings.schema.compaction.fallback_models.desc":

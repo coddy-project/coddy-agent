@@ -136,11 +136,13 @@ type Agent struct {
 	currentToolCallID string
 	// callImages are the pictures the running tool call handed the model
 	// (Env.AttachImage, tool_images.go); they ride on that call's result.
-	callImages           []llm.ImagePart
-	callDisplay          json.RawMessage
-	callData             json.RawMessage
-	callMutationPaths    []string
-	callObservationPaths []string
+	callImages            []llm.ImagePart
+	callDisplay           json.RawMessage
+	callData              json.RawMessage
+	callMutationPaths     []string
+	callObservationPaths  []string
+	callHasHookText       bool
+	callRestoredCommandID string
 	// evictionTransport is the accepted transport of the live turn.
 	evictionTransport *llmTransport
 	// offer is what the tools of the request being worked on were offered
@@ -1251,6 +1253,7 @@ func (a *Agent) runReActLoop(
 			}
 			return estimate.EstimatedTokens()
 		}
+		transport.commandRecovery = a.cfg.Compaction.ResultEviction.CommandPreview && offersTool(toolDefs, "keep_result")
 		prepareEstimate()
 		rebuildAfterFold := func() int {
 			clear(canonicalUsage)
@@ -2934,6 +2937,8 @@ func (a *Agent) executeToolCall(ctx context.Context, tc llm.ToolCall, env *tools
 	a.callImages = nil
 	a.callMutationPaths = nil
 	a.callObservationPaths = nil
+	a.callHasHookText = false
+	a.callRestoredCommandID = ""
 	a.callDisplay = nil
 	a.callData = nil
 	defer func() {
@@ -3272,6 +3277,20 @@ func (a *Agent) executeToolCall(ctx context.Context, tc llm.ToolCall, env *tools
 			}
 			defer func() { env.RecordFileObservation = previous }()
 		}
+		var restored, restoredID string
+		if tc.Name == "keep_result" {
+			// Delegated calls must not retrieve output from the host session.
+			if stack, _ := ctx.Value(extensionToolCallStackKey{}).([]string); len(stack) == 0 {
+				previous := env.RestoreCommandResult
+				env.RestoreCommandResult = func(id string) error {
+					var err error
+					restored, err = a.commandResult(id)
+					restoredID = id
+					return err
+				}
+				defer func() { env.RestoreCommandResult = previous }()
+			}
+		}
 		if tc.Name == tools.ToolRunEvals {
 			// Extension grants do not delegate the session's tool set.
 			if stack, _ := ctx.Value(extensionToolCallStackKey{}).([]string); len(stack) == 0 {
@@ -3280,6 +3299,12 @@ func (a *Agent) executeToolCall(ctx context.Context, tc llm.ToolCall, env *tools
 			}
 		}
 		result, execErr = a.registry.Execute(ctx, tc.Name, tc.InputJSON, env)
+		if execErr == nil && restored != "" {
+			// The original run_command limits already applied. Do not truncate
+			// the retained output again with the generic keep_result limit.
+			result = restored
+			a.callRestoredCommandID = restoredID
+		}
 		answered()
 		if tc.Name == "question" {
 			a.publishExtensionEvent("question.answered", map[string]any{"session_id": sessionID, "call_id": tc.ID, "answered": execErr == nil})
@@ -3422,7 +3447,9 @@ func (a *Agent) completeToolCall(ctx context.Context, sessionDir, sessionID stri
 	// PostToolUse (or PostToolUseFailure) feedback and the PreToolUse
 	// context travel with the result, so the model reads them next to the
 	// output they refer to.
-	if feedback := a.runPostToolUseHooks(ctx, tc, result, execErr, ranFor, mode); feedback != "" {
+	feedback := a.runPostToolUseHooks(ctx, tc, result, execErr, ranFor, mode)
+	a.callHasHookText = feedback != "" || len(hookRes.context) > 0
+	if feedback != "" {
 		if execErr != nil {
 			execErr = fmt.Errorf("%w\n\n%s", execErr, feedback)
 		} else {
@@ -4067,6 +4094,8 @@ type llmTransport struct {
 	fallbackInputs map[string]llm.ProviderInput
 	// Only the accepted, explicitly configured model can establish a budget.
 	evictionWindow int
+	// commandRecovery enables previews when the request offers keep_result.
+	commandRecovery bool
 }
 
 func (t llmTransport) forCandidate(cand llm.FallbackCandidate) llmTransport {
