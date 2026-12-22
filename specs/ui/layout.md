@@ -99,10 +99,12 @@ A phone gives the shell 360 to 430 CSS px. Everything below lives in one **`@med
   **`features/web_ui_menus.feature`**.
 - **Only a value moved off its default is coloured.** The answer on a row is the accent colour when it
   differs from the default (**All projects**, **Active**, the first environment, **Folder**, **Last activity**) and a
-  muted 42% text otherwise (**`.sessions-filter-value.is-default`**): a menu where every row is accented
-  says nothing about what has been narrowed. Each choice is remembered in its own cookie
-  (**`sessionPrefs.ts`**), and every read validates what it finds, so a cookie from an older build
-  cannot put the drawer into a state the code no longer has.
+  muted 42% text otherwise (**`.sessions-filter-value.is-default`**). All five choices are remembered
+  independently for Local, each remote and each swarm node. Local retains its existing cookies; remote
+  choices use **`localStorage`** under keys of the form **`${cookie}::${envStorageSuffix()}`**. The suffix includes the full base URL and its
+  path, without the name or token. A previously unused remote URL uses defaults and does not inherit Local's project
+  filter. Returning to an environment restores its settings.
+  Reads validate stored values (**`sessionPrefs.ts`**).
 - **The menu is opaque.** It uses the **tooltip** surface (**`--coddy-tip-bg`** / **`--coddy-tip-shadow`**),
   not the glass panel: it sits directly over the list it filters, and a translucent panel there is read
   through. Both panels use it, so the row and its choices read as one surface.
@@ -127,7 +129,7 @@ A phone gives the shell 360 to 430 CSS px. Everything below lives in one **`@med
   **`groupSessions`** only for the names that repeat.
 - **Folder, project, date and tag headings** include unpinned matches on later pages (`groupHints`), subject to the project filter. A heading without loaded rows starts folded. Opening it advances the list up to three pages per click, stopping at the first match. Date headings refresh at local midnight without resetting the cursor. With an extension predicate, only rows it has checked contribute headings.
 - **Load more** reveals ten more loaded rows in just that group, starting at ten. Its chevron occupies the row marker column, its label the title column. While any group has hidden rows, **Load next page** replaces infinite scroll. Pins and ungrouped rows have no limit.
-- **Empty groups** disappear. Older rows without a folder appear without a heading. The drawer remembers which groups the user collapsed by group key.
+- **Empty groups** disappear. Older rows without a folder appear without a heading. The drawer remembers which groups the user collapsed by group key, separately per environment.
 - **The folder `+`** (**`.session-group-new`**) resumes the latest new-chat draft for that full path or opens a blank chat. Under **Group by → Projects**, the button appears only on the heading of a project still present in the saved-project catalog: it starts a chat with the current saved settings of that project, selected by ID. **No project**, a heading left behind by a deleted project, and the date and tag modes omit the button.
 - **Drafts** keep text and files together across switches. The browser stores new-chat text and paths by environment. Only this tab holds the files and the unsent replies keyed by session id. Opening History alone does not switch drafts.
 - **The pinned group** (**`.session-group.is-pinned`**) leads every mode, headed *Pinned* and closed by a

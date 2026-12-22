@@ -14,6 +14,10 @@ func TestSwarmWebUIFeature(t *testing.T) {
 	suite := godog.TestSuite{
 		Name: "swarm_web_ui",
 		ScenarioInitializer: func(sc *godog.ScenarioContext) {
+			sc.Step(`^History remembers separate grouping choices for remotes and swarm nodes$`, func() error {
+				return runVitestScenario("src/ui/App.swarmNode.test.tsx",
+					"History remembers separate grouping choices for remotes and swarm nodes")
+			})
 			sc.Step(`^the swarm dock sits above the shell's backdrop and below the top bar on a narrow shell$`, func() error {
 				return runVitestScenario("src/ui/swarm/SwarmView.test.tsx",
 					"SwarmView takes taps on a phone: the dock sits above the backdrop and below the top bar")

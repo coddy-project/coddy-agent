@@ -13,3 +13,6 @@ Feature: The swarm screen in the web UI
 
   Scenario: The swarm canvas remembers a selected layout
     Then the swarm canvas starts as a tree and remembers the graph layout in this browser
+
+  Scenario: Switch machines without carrying History settings over
+    Then History remembers separate grouping choices for remotes and swarm nodes
