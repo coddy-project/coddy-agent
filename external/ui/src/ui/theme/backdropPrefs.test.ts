@@ -8,6 +8,8 @@ import {
   setWallpaperDim,
   WALLPAPER_DIM_COOKIE,
   WALLPAPER_DIM_DEFAULT,
+  captureBackdropChoice,
+  restoreBackdropChoice,
 } from "./backdropPrefs";
 
 afterEach(async () => {
@@ -118,6 +120,20 @@ test("non-finite dimming uses the default instead of writing NaN", () => {
   expect(document.cookie).toContain(
     `${WALLPAPER_DIM_COOKIE}=${WALLPAPER_DIM_DEFAULT}`,
   );
+});
+
+test("a guarded restore keeps the original scene and refuses later choices", async () => {
+  await setWallpaper("orbit");
+  const before = captureBackdropChoice();
+  await setWallpaper("spaceport");
+  const guard = captureBackdropChoice();
+  expect(await restoreBackdropChoice(before, guard)).toBe("restored");
+  expect(backdropSnapshot().scene).toBe("orbit");
+  await setWallpaper("spaceport");
+  const stale = captureBackdropChoice();
+  setWallpaperDim(backdropSnapshot().dim);
+  expect(await restoreBackdropChoice(before, stale)).toBe("stale");
+  expect(backdropSnapshot().scene).toBe("spaceport");
 });
 
 test("high-resolution pictures are accepted and the validation bitmap is closed", async () => {

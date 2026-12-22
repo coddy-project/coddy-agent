@@ -31,6 +31,7 @@ export type ConfirmDialogProps = {
   initialFocus?: "cancel" | "confirm" | undefined;
   /** When true, action buttons are disabled (e.g. while a DELETE is in flight). */
   confirming?: boolean | undefined;
+  confirmDisabled?: boolean | undefined;
   dataTestId?: string | undefined;
   /**
    * A second action between Cancel and the affirmative one, for a question
@@ -49,6 +50,8 @@ export type ConfirmDialogProps = {
   children?: React.ReactNode;
   /** A wider card, for three actions with longer labels on one line. */
   wide?: boolean | undefined;
+  /** Full-width scrollable form between a standard panel head and fixed actions. */
+  panel?: boolean;
 };
 
 // ConfirmDialog is the shared presentational confirmation popup used by every
@@ -129,7 +132,9 @@ export function ConfirmDialog(props: ConfirmDialogProps) {
         return;
       }
       const nodes = Array.from(
-        card.querySelectorAll<HTMLElement>("button:not([disabled])"),
+        card.querySelectorAll<HTMLElement>(
+          "button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href]",
+        ),
       );
       const first = nodes[0];
       const last = nodes[nodes.length - 1];
@@ -173,64 +178,86 @@ export function ConfirmDialog(props: ConfirmDialogProps) {
       <div
         ref={dialogRef}
         className={
-          props.wide ? "confirm-dialog confirm-dialog--wide" : "confirm-dialog"
+          props.panel
+            ? "confirm-dialog confirm-dialog--panel"
+            : props.wide
+              ? "confirm-dialog confirm-dialog--wide"
+              : "confirm-dialog"
         }
         role="dialog"
         aria-modal="true"
         aria-label={ariaLabel}
         data-testid={dataTestId}
       >
-        <div className="confirm-dialog-body">
-          <span
-            className={
-              variant === "danger"
-                ? "confirm-dialog-icon confirm-dialog-icon--danger"
-                : "confirm-dialog-icon confirm-dialog-icon--primary"
-            }
-            aria-hidden="true"
-          >
-            {variant === "danger" ? (
-              <svg
-                viewBox="0 0 24 24"
-                width="22"
-                height="22"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
+        {props.panel ? (
+          <>
+            <header className="sessions-head">
+              <span>{title}</span>
+              <button
+                type="button"
+                className="sessions-close"
+                aria-label={t("common.close")}
+                disabled={confirming}
+                onClick={onCancel}
               >
-                <path d="M3 6h18" />
-                <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
-                <path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
-                <path d="M10 11v6" />
-                <path d="M14 11v6" />
-              </svg>
-            ) : (
-              <svg
-                viewBox="0 0 24 24"
-                width="22"
-                height="22"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              >
-                <circle cx="12" cy="12" r="10" />
-                <path d="M12 16v-4" />
-                <path d="M12 8h.01" />
-              </svg>
-            )}
-          </span>
-          <div className="confirm-dialog-text">
-            <h2 className="confirm-dialog-title">{title}</h2>
-            {message ? (
-              <p className="confirm-dialog-message">{message}</p>
-            ) : null}
-            {props.children}
+                ×
+              </button>
+            </header>
+            <div className="confirm-dialog-content">{props.children}</div>
+          </>
+        ) : (
+          <div className="confirm-dialog-body">
+            <span
+              className={
+                variant === "danger"
+                  ? "confirm-dialog-icon confirm-dialog-icon--danger"
+                  : "confirm-dialog-icon confirm-dialog-icon--primary"
+              }
+              aria-hidden="true"
+            >
+              {variant === "danger" ? (
+                <svg
+                  viewBox="0 0 24 24"
+                  width="22"
+                  height="22"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
+                  <path d="M3 6h18" />
+                  <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
+                  <path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
+                  <path d="M10 11v6" />
+                  <path d="M14 11v6" />
+                </svg>
+              ) : (
+                <svg
+                  viewBox="0 0 24 24"
+                  width="22"
+                  height="22"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
+                  <circle cx="12" cy="12" r="10" />
+                  <path d="M12 16v-4" />
+                  <path d="M12 8h.01" />
+                </svg>
+              )}
+            </span>
+            <div className="confirm-dialog-text">
+              <h2 className="confirm-dialog-title">{title}</h2>
+              {message ? (
+                <p className="confirm-dialog-message">{message}</p>
+              ) : null}
+              {props.children}
+            </div>
           </div>
-        </div>
+        )}
         <div className="confirm-dialog-actions">
           <button
             ref={cancelRef}
@@ -262,7 +289,7 @@ export function ConfirmDialog(props: ConfirmDialogProps) {
               type="button"
               className={confirmClass}
               onClick={onConfirm}
-              disabled={confirming}
+              disabled={confirming || props.confirmDisabled}
             >
               {confirmLabel}
             </button>

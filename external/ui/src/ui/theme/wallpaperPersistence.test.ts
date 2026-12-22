@@ -485,3 +485,74 @@ test.each(["before", "during"])(
     expect(prefs.backdropSnapshot().wallpaper).not.toBeNull();
   },
 );
+
+test.each([false, true])(
+  "undo preserves deployment wallpaper policy on reload (cleared: %s)",
+  async (cleared) => {
+    const db = controlledDb();
+    let name = "sky.png";
+    vi.stubGlobal("fetch", async (path: string) =>
+      path === "/coddy/info"
+        ? Response.json({ ui: { wallpaper: name } })
+        : new Response("bytes", { headers: { "Content-Type": "image/png" } }),
+    );
+    async function commit<T>(promise: Promise<T>) {
+      await waitFor(() => expect(db.operations).toHaveLength(1));
+      db.commit(db.operations.shift()!, db.stored());
+      return promise;
+    }
+    const prefs = await import("./backdropPrefs");
+    await commit(prefs.loadWallpaper());
+    expect(prefs.backdropSnapshot().gallery?.name).toBe(name);
+    if (cleared) await commit(prefs.clearWallpaper());
+    const before = prefs.captureBackdropChoice();
+    await commit(prefs.setWallpaper("orbit"));
+    await commit(
+      prefs.restoreBackdropChoice(before, prefs.captureBackdropChoice()),
+    );
+    if (!cleared) name = "new.png";
+    vi.resetModules();
+    const reloaded = await import("./backdropPrefs");
+    await commit(reloaded.loadWallpaper());
+    expect(reloaded.backdropSnapshot().gallery?.name).toBe(
+      cleared ? undefined : name,
+    );
+  },
+);
+
+test("private WebKit can persist a gallery image when IndexedDB rejects blobs", async () => {
+  const db = controlledDb();
+  const prefs = await import("./backdropPrefs");
+  const gallery = { scope: "https://example.test", name: "dune.png" };
+  const image = picture("dunes");
+  // jsdom's Blob lacks arrayBuffer().
+  image.arrayBuffer = async () =>
+    Uint8Array.from([100, 117, 110, 101, 115]).buffer;
+  const saving = prefs.setWallpaper(image, undefined, gallery);
+  await waitFor(() => expect(db.operations).toHaveLength(1));
+  const first = db.operations[0]!;
+  Object.assign(first.request, {
+    error: new DOMException(
+      "Error preparing Blob/File data to be stored in object store",
+      "UnknownError",
+    ),
+  });
+  first.request.onerror?.();
+  first.transaction.onerror?.();
+  first.transaction.onabort?.();
+  await waitFor(() => expect(db.operations).toHaveLength(2));
+  db.commit(db.operations[1]!);
+  expect((await saving).refusal).toBeNull();
+  vi.resetModules();
+  const restored = await import("./backdropPrefs");
+  const loading = restored.loadWallpaper();
+  await waitFor(() => expect(db.operations).toHaveLength(3));
+  db.commit(db.operations[2]!, db.stored());
+  await loading;
+  expect(restored.backdropSnapshot().gallery).toEqual(gallery);
+  const blob = restored.captureBackdropChoice().picture as Blob;
+  expect(blob.type).toBe(image.type);
+  const reader = new FileReader();
+  reader.readAsText(blob);
+  await waitFor(() => expect(reader.result).toBe("dunes"));
+});

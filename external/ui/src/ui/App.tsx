@@ -130,6 +130,7 @@ import { parseSSEBlocks } from "./chat/sse";
 import {
   consumeComposerSseReader,
   type ComposerStreamCursor,
+  type WallpaperRequest,
   type ContextUsageUpdate,
 } from "./chat/consumeComposerSse";
 import {
@@ -198,6 +199,7 @@ import { productOfInfo, type Product } from "./product";
 import { readUiLocaleCookie } from "./i18n/localeCookie";
 import { setLocale } from "./i18n/i18n";
 import { extensionThemeRegistry } from "./extensions/themeRegistry";
+import { AgentWallpaper } from "./theme/ImageAppearance";
 import { readUiThemeCookie } from "./theme/themeCookie";
 import { NavRail } from "./nav/NavRail";
 import { UpdateProvider } from "./update/UpdateProvider";
@@ -1072,6 +1074,9 @@ export function App() {
   const activeComposerSidRef = useRef<Set<string>>(new Set());
   const [composerActivityEpoch, setComposerActivityEpoch] = useState(0);
   /** Session id currently shown in the transcript (updated synchronously on navigation). */
+  const proposeWallpaper = useRef<((request: WallpaperRequest) => void) | null>(
+    null,
+  );
   const viewedSessionIdRef = useRef(
     initialRoute.branch === "session" ? initialRoute.sessionId.trim() : "",
   );
@@ -7503,6 +7508,14 @@ export function App() {
         },
         onSessionSettings: (e) => applySessionSettings(e.settings),
         onSessionGoal: (u) => applySessionGoal(u),
+        onWallpaper: (request) => {
+          if (
+            ownsPost() &&
+            !abortCtl.signal.aborted &&
+            viewedSessionIdRef.current.trim() === streamKey
+          )
+            proposeWallpaper.current?.(request);
+        },
         onTurnProgress: (progress) => {
           if (ownsPost() && !abortCtl.signal.aborted) {
             applyTurnProgress(streamKey, progress, "stream");
@@ -10019,6 +10032,9 @@ export function App() {
             }}
           />
         ) : null}
+        {!atSwarmRoot && (
+          <AgentWallpaper key={sessionId} ref={proposeWallpaper} />
+        )}
         {atSwarmRoot ? null : (
           <ChatScreen
             workspaceTabs={

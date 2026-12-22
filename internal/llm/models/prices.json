@@ -669,6 +669,11 @@
     "output": 20,
     "cached": 0.4
   },
+  "kimi-k3.2-flash": {
+    "input": 0.3,
+    "output": 1.2,
+    "cached": 0.006
+  },
   "laguna-s-2.1-free": {
     "input": 0,
     "output": 0,

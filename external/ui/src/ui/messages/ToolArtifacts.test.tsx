@@ -30,6 +30,24 @@ const artifact = {
 };
 const unavailableArtifact = (({ url: _url, ...rest }) => rest)(artifact);
 
+test("offers wallpaper for the verified image preview, not the download", () => {
+  render(
+    <ArtifactCard
+      artifact={{
+        ...artifact,
+        name: "picture.png",
+        previewUrl: "/coddy/sessions/s1/artifacts/artifact-1/preview",
+      }}
+    />,
+  );
+  fireEvent.click(
+    screen.getByRole("button", { name: "Actions for picture.png" }),
+  );
+  expect(
+    screen.getByRole("menuitem", { name: "Use picture.png as wallpaper" }),
+  ).toBeVisible();
+});
+
 // The card reads the width and the input device (a phone folds its menu), and
 // restoreAllMocks below would take the setup's matchMedia stub away with it.
 function stubMatchMedia(matches: (query: string) => boolean) {

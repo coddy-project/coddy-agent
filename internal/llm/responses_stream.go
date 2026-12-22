@@ -545,6 +545,14 @@ func consumeResponsesStream(ctx context.Context, stream *ssestream.Stream[respon
 			}
 		case "response.completed":
 			terminal = ev.Type
+			// With the image tool enabled Codex sends output: [] even for
+			// text and function calls. Reconcile the completed items exactly
+			// as for an omitted recap. Never replace a nonempty terminal array.
+			if label == "codex" && ImageGenerationEnabled(ctx) && (captured.sawDone || len(captured.legacyCalls) > 0) {
+				if raw := captured.output; len(raw) >= 2 && strings.TrimSpace(raw[1:len(raw)-1]) == "" {
+					captured.output = ""
+				}
+			}
 			if request.terminal != nil {
 				request.terminal(captured.terminalRaw)
 			}

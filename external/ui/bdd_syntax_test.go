@@ -31,24 +31,16 @@ func TestSyntaxThemesFeature(t *testing.T) {
 		t.Fatal(err)
 	}
 	css := all.String()
-	var theme string
+	const contract = "src/ui/theme/themeCssContract.test.ts"
 	roles := []string{"comment", "keyword", "string", "number", "title", "attribute", "type", "meta", "deletion"}
 	suite := godog.TestSuite{
 		Name: "ui-syntax-themes",
 		ScenarioInitializer: func(ctx *godog.ScenarioContext) {
-			ctx.Step(`^the UI theme is "([^"]+)"$`, func(value string) { theme = value })
-			ctx.Step(`^code syntax colors are supplied by that theme$`, func() error {
-				palette, err := os.ReadFile(filepath.Join("src", "styles", "themes", "_"+theme+".scss"))
-				if err != nil {
-					return fmt.Errorf("theme %s has no palette file: %w", theme, err)
-				}
-				// A theme file holds one rule, its palette (stylesModules.test.ts).
-				for _, role := range roles {
-					if !strings.Contains(string(palette), "--syntax-"+role+":") {
-						return fmt.Errorf("theme %s is missing syntax color %s", theme, role)
-					}
-				}
-				return nil
+			ctx.Step(`^the built-in themes supply all syntax colors$`, func() error {
+				return runVitestScenario(contract, "built-in syntax palettes cover every registered theme")
+			})
+			ctx.Step(`^a manifest theme switches the accent and syntax palette together$`, func() error {
+				return runVitestScenario(contract, "a manifest theme switches the accent and syntax palette together")
 			})
 			ctx.Step(`^code token styles use the theme palette$`, func() error {
 				for _, role := range roles {

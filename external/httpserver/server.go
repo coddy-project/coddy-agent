@@ -718,15 +718,17 @@ func (s *Server) directRow(cfg *config.Config, ent *config.ModelEntry, mid strin
 		maxOutput = 0
 	}
 	return modelObj{
-		ID:                  mid,
-		Object:              "model",
-		Created:             0,
-		OwnedBy:             ent.ProviderName(),
-		MaxContextTokens:    window,
-		ContextLength:       window,
-		MaxOutputTokens:     maxOutput,
-		Multimodal:          ent.Multimodal,
-		ImageGeneration:     ent.ImageGeneration,
+		ID:               mid,
+		Object:           "model",
+		Created:          0,
+		OwnedBy:          ent.ProviderName(),
+		MaxContextTokens: window,
+		ContextLength:    window,
+		MaxOutputTokens:  maxOutput,
+		Multimodal:       ent.Multimodal,
+		// Advertised only where admission would accept the metadata, so a
+		// client following the listing never sends a refused flag (issue #700).
+		ImageGeneration:     ent.ImageGeneration && session.NativeImageGenerationProviderSupported(providerTypeOf(cfg, ent)),
 		SupportedParameters: supportedParametersFor(cfg, ent),
 		ReasoningLevels:     cfg.ReasoningChoicesFor(ent),
 		ServiceTierChoices:  llm.ModelServiceTierChoices(cfg, ent.Model),

@@ -254,3 +254,127 @@
 .system-kv dd:has(> .update-settings) {
   align-self: baseline;
 }
+
+.confirm-dialog--panel {
+  width: min(460px, 100%);
+  max-height: 100%;
+  max-height: min(100%, calc(100dvh - 32px));
+  padding: 0;
+  gap: 0;
+  overflow: hidden;
+
+  .sessions-head,
+  .confirm-dialog-actions {
+    flex: none;
+  }
+  .confirm-dialog-actions {
+    padding: 12px var(--coddy-panel-head-inline);
+    border-top: 1px solid mix-text(8%);
+  }
+  .confirm-dialog-btn {
+    min-height: 38px;
+    padding-inline: clamp(10px, 3vw, 16px);
+  }
+}
+
+.confirm-dialog-content {
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: var(--coddy-panel-head-inline);
+  display: grid;
+  gap: 12px;
+  font-size: 13px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+
+  p {
+    margin: 0;
+    color: var(--muted);
+  }
+  p[role="alert"] {
+    color: var(--coddy-danger);
+  }
+}
+
+.wallpaper-preview {
+  display: grid;
+  place-items: center;
+  min-height: clamp(92px, 22dvh, 180px);
+  border-radius: 10px;
+  background: var(--bg) center / cover;
+  color: var(--text);
+
+  span {
+    background: var(--coddy-glass-panel-bg);
+    border: 1px solid var(--coddy-glass-panel-border);
+    border-radius: 10px;
+    padding: 10px 18px;
+  }
+}
+
+.wallpaper-preview-dim {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) 4ch;
+  align-items: center;
+  gap: 10px;
+  font-variant-numeric: tabular-nums;
+  input {
+    width: 100%;
+    min-width: 0;
+    margin: 0;
+    height: 28px;
+    accent-color: var(--accent);
+  }
+  span {
+    text-align: right;
+  }
+}
+
+.wallpaper-theme-choice {
+  display: grid;
+  grid-template-columns: clamp(90px, 27vw, 120px) minmax(0, 1fr);
+  gap: 14px;
+  align-items: center;
+  min-height: 104px;
+  > div {
+    grid-column: 2;
+  }
+  p {
+    margin-top: 4px;
+  }
+  .appearance-swatch {
+    position: relative;
+  }
+  .appearance-swatch.is-active::after {
+    content: "";
+    position: absolute;
+    right: 12px;
+    bottom: 11px;
+    width: 5px;
+    height: 9px;
+    border: solid var(--accent);
+    border-width: 0 2px 2px 0;
+    transform: rotate(45deg);
+  }
+}
+
+@media (min-width: 600px) and (max-height: 480px) {
+  .confirm-dialog--panel:has(.wallpaper-preview) {
+    width: min(660px, 100%);
+    .confirm-dialog-content {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 6px 18px;
+      padding-block: 8px;
+    }
+    .wallpaper-theme-choice {
+      grid-area: 1 / 2;
+      grid-template-columns: 96px minmax(0, 1fr);
+    }
+    .wallpaper-preview-dim {
+      grid-area: 2 / 1;
+    }
+    .confirm-dialog-content > p:last-of-type {
+      grid-column: 2;
+    }
+  }
+}
