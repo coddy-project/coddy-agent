@@ -45,6 +45,7 @@ const sessions = [
 ];
 function History({
   rows = sessions,
+  onNewChatInProject = vi.fn(),
   groupHints,
   error = null,
   loadingMore = false,
@@ -54,6 +55,7 @@ function History({
   onLoadMore = () => {},
 }: {
   rows?: SessionRow[];
+  onNewChatInProject?: (id: string) => void;
   groupHints?: SessionRow[];
   error?: string | null;
   loadingMore?: boolean;
@@ -73,6 +75,7 @@ function History({
       open
       sessionId=""
       sessions={rows}
+      onNewChatInProject={onNewChatInProject}
       {...(groupHints ? { groupHints } : {})}
       error={error}
       projectFilter={projectFilter}
@@ -133,6 +136,45 @@ test("History filters and groups chats by the project selected at creation", asy
   expect(ungrouped).toHaveTextContent("Standalone");
   expect(ungrouped).toHaveTextContent("Linked");
   expect(ungrouped).not.toHaveTextContent("Selected");
+});
+
+test("History starts a new chat only from a saved project heading", async () => {
+  vi.stubGlobal("fetch", async () =>
+    Response.json({ groups: [{ id, name: "Storefront" }] }),
+  );
+  const start = vi.fn();
+  render(<History initialGroupMode="project" onNewChatInProject={start} />);
+  const button = await screen.findByTestId(`session-group-new-project:${id}`);
+  expect(button).toHaveAccessibleName("New chat · Storefront");
+  expect(screen.getAllByTestId(/^session-group-new-/)).toEqual([button]);
+  fireEvent.click(button);
+  expect(start).toHaveBeenCalledExactlyOnceWith(id);
+  expect(screen.getByText("Selected")).toBeInTheDocument();
+});
+
+test("starting a chat from an off-page project leaves its heading folded", async () => {
+  stubPaging();
+  vi.stubGlobal("fetch", async () =>
+    Response.json({ groups: [{ id, name: "Storefront" }] }),
+  );
+  const start = vi.fn();
+  const loadMore = vi.fn();
+  render(
+    <History
+      initialGroupMode="project"
+      rows={[]}
+      groupHints={[sessions[2]!]}
+      hasMore
+      onLoadMore={loadMore}
+      onNewChatInProject={start}
+    />,
+  );
+  fireEvent.click(await screen.findByTestId(`session-group-new-project:${id}`));
+  expect(start).toHaveBeenCalledExactlyOnceWith(id);
+  expect(loadMore).not.toHaveBeenCalled();
+  expect(
+    screen.getByTestId(`session-group-toggle-project:${id}`),
+  ).toHaveAttribute("aria-expanded", "false");
 });
 
 test.each(["hidden rows", "saved projects"])(

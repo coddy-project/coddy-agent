@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/EvilFreelancer/coddy-agent/internal/mcp"
 	"github.com/EvilFreelancer/coddy-agent/internal/session"
 	"github.com/EvilFreelancer/coddy-agent/internal/workspace"
 )
@@ -50,6 +51,17 @@ func (s *Server) coddyWorkspaceGroup(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		http.Error(w, errorJSON(err.Error()), http.StatusInternalServerError)
 		return
+	}
+	if r.Method == http.MethodGet || r.Method == http.MethodHead {
+		if ids, present := r.URL.Query()["projectId"]; present {
+			if len(ids) != 1 || group.Name == "" || workspace.Identity(cwd, group.Name) != ids[0] {
+				http.Error(w, errorJSON("workspace project not found"), http.StatusNotFound)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]interface{}{"projectId": ids[0], "path": mcp.TrustWorkspace(cwd), "group": group})
+			return
+		}
 	}
 	w.Header().Set("Content-Type", "application/json")
 	if group.Name == "" && group.Description == "" && len(group.DependsOn) == 0 && len(group.Folders) == 0 {

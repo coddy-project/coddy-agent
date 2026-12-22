@@ -115,8 +115,8 @@ A phone gives the shell 360 to 430 CSS px. Everything below lives in one **`@med
   *No tags*) and is the operator's own text for a folder name or a tag.
 - **The end of the bar is the `+`** (**`.session-group-new`**), an **18px** icon in a **34x32px** box whose
   centre stands in the **same column as the rows' own ⋮**. It is **visible at
-  rest**, not revealed on hover: a way to start work in this folder is worth a glance, not a hunt with
-  the pointer. There is no row count - the rows are right there to be looked at.
+  rest**, not revealed on hover: a way to start work in this folder or project is worth a glance,
+  not a hunt with the pointer. There is no row count - the rows are right there to be looked at.
 - **Hover brightens text, never a plate.** Both the heading and the **`+`** transition their **colour**
   only (140ms): a band appearing under the pointer makes a heading read like a row that can be opened.
 - **A folder name more than one heading carries** gets the full path under it
@@ -128,7 +128,7 @@ A phone gives the shell 360 to 430 CSS px. Everything below lives in one **`@med
 - **Folder, project, date and tag headings** include unpinned matches on later pages (`groupHints`), subject to the project filter. A heading without loaded rows starts folded. Opening it advances the list up to three pages per click, stopping at the first match. Date headings refresh at local midnight without resetting the cursor. With an extension predicate, only rows it has checked contribute headings.
 - **Load more** reveals ten more loaded rows in just that group, starting at ten. Its chevron occupies the row marker column, its label the title column. While any group has hidden rows, **Load next page** replaces infinite scroll. Pins and ungrouped rows have no limit.
 - **Empty groups** disappear. Older rows without a folder appear without a heading. The drawer remembers which groups the user collapsed by group key.
-- **The folder `+`** (**`.session-group-new`**) resumes the latest new-chat draft for that full path or opens a blank chat. Other grouping modes omit the path and the button.
+- **The folder `+`** (**`.session-group-new`**) resumes the latest new-chat draft for that full path or opens a blank chat. Under **Group by → Projects**, the button appears only on the heading of a project still present in the saved-project catalog: it starts a chat with the current saved settings of that project, selected by ID. **No project**, a heading left behind by a deleted project, and the date and tag modes omit the button.
 - **Drafts** keep text and files together across switches. The browser stores new-chat text and paths by environment. Only this tab holds the files and the unsent replies keyed by session id. Opening History alone does not switch drafts.
 - **The pinned group** (**`.session-group.is-pinned`**) leads every mode, headed *Pinned* and closed by a
   hairline: the pins are one list kept by hand, and the groups below are the ones the machine made.

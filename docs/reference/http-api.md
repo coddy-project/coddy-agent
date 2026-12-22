@@ -4,6 +4,8 @@ To start a chat in a [workspace tab](../features/extensions.md#workspace-tabs), 
 
 For [workspace groups](../features/workspace-groups.md), `GET /coddy/workspace/group?path=<cwd>` returns the saved group or `{"folders":[]}`; `PUT` at the same URL saves a Group body and `DELETE` forgets it. Before the first prompt, `POST /coddy/sessions/{id}/workspace` with `{"group": Group}` applies a group to a root session. Send it separately from path and branch changes. `GET /coddy/workspace/context` can include the group of an existing session.
 
+The optional `projectId` query parameter on `GET /coddy/workspace/group` checks that the saved group has a name and its project identity matches the supplied value. On success, the response is `{"projectId":"...","path":"...","group":{...}}`, with the confirmed ID, the primary workspace path and the saved group. For a linked worktree, `path` is the corresponding folder in the main checkout, including any nested subfolder. A missing group, a mismatch, an explicitly empty value or a repeated `projectId` returns `404`. Without the parameter, the existing response is unchanged.
+
 `GET /coddy/workspace/groups` lists saved projects as `{"groups":[{"id":"…","name":"…"}]}` without folder paths. In `GET /coddy/sessions`, only chats started with a workspace group have `workspaceGroupId` and `workspaceGroupName`. History matches chats by project ID, not by folder path.
 
 The HTTP surface ships only when the binary is built with **`go build -tags=http`** (`make build TAGS=http`). It exposes OpenAI-shaped routes plus **`/coddy/*`** helpers, backed by the same session manager and ReAct agent as **`coddy acp`**.
