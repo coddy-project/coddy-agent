@@ -1,20 +1,64 @@
-name: Build Coddy Mobile
+name: Publish mobile tag
 
 on:
-  push:
-    branches: [main]
   pull_request:
-    branches: [main]
-    paths: [.github/workflows/mobile.yaml]
+    paths:
+      - .github/workflows/mobile.yaml
+      - .github/workflows/release-binaries.yaml
+      - scripts/*mobile*.sh
+  workflow_call:
+    inputs:
+      tag:
+        type: string
+        required: true
+    secrets:
+      MOBILE_DEPLOY_KEY:
+        required: true
   workflow_dispatch:
+    inputs:
+      tag:
+        description: Published Coddy Agent release (X.Y.Z)
+        type: string
+        required: true
 
 permissions:
   contents: read
 
 jobs:
-  mobile:
-    if: github.repository == 'coddy-project/coddy-agent' && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main')
-    uses: coddy-project/coddy-mobile/.github/workflows/build.yaml@main
-    with:
-      # Exercise the integration on workflow PRs without staging unmerged code.
-      agent_sha: ${{ github.event.pull_request.base.sha || github.sha }}
+  test:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - run: scripts/test-mobile-release.sh
+
+  publish:
+    if: github.repository == 'coddy-project/coddy-agent' && github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/'))
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ inputs.tag }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Require a published, signed release from main
+        id: source
+        shell: bash
+        run: |
+          [[ $TAG =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          sha=$(git rev-parse --verify "refs/tags/$TAG^{commit}")
+          git merge-base --is-ancestor "$sha" HEAD
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" | jq -e --arg tag "$TAG" '
+            .tag_name == $tag and (.draft or .prerelease | not) and
+            ([.assets[].name] | contains(["SHA256SUMS", "SHA256SUMS.minisig"]))'
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+      - name: Trigger the mobile release by pushing its tag
+        env:
+          MOBILE_DEPLOY_KEY: ${{ secrets.MOBILE_DEPLOY_KEY }}
+          AGENT_SHA: ${{ steps.source.outputs.sha }}
+        run: scripts/publish-mobile-tag.sh "$TAG" "$AGENT_SHA"
