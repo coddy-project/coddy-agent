@@ -1,5 +1,10 @@
 /** Russian UI strings for the Coddy SPA. Key set mirrors messages/en.ts. */
 export const messagesRu: Record<string, string> = {
+  "settings.privacyPolicy": "Политика конфиденциальности",
+  "responseReport.title": "Пожаловаться на ответ",
+  "responseReport.notice":
+    "Задачи в GitHub Issues видны всем. Чтобы создать задачу, нужен аккаунт GitHub. Не указывайте пароли, ключи API или персональные данные. Coddy не подставляет текст ответа и другие данные.",
+  "responseReport.openGitHub": "Открыть GitHub",
   "update.title": "Обновления Coddy",
   "update.targetTitle": "Обновления Coddy на узле {target}",
   "update.available": "Доступно обновление",

@@ -20,7 +20,6 @@ export type ConfirmDialogProps = {
   hideConfirm?: boolean;
   /** Used for aria-label on the dialog itself. */
   ariaLabel: string;
-  onConfirm: () => void;
   onCancel: () => void;
   /**
    * Which button holds the focus when the dialog opens. Cancel by default, so
@@ -52,7 +51,15 @@ export type ConfirmDialogProps = {
   wide?: boolean | undefined;
   /** Full-width scrollable form between a standard panel head and fixed actions. */
   panel?: boolean;
-};
+  /** Keep the panel opaque over the content behind it. */
+  opaque?: boolean;
+} & (
+  | { onConfirm: () => void; confirmLink?: never }
+  | {
+      onConfirm?: never;
+      confirmLink: { href: string; target?: "_blank"; rel?: string };
+    }
+);
 
 // ConfirmDialog is the shared presentational confirmation popup used by every
 // destructive action (delete session, delete scheduler job, ...). It mirrors the
@@ -69,6 +76,7 @@ export function ConfirmDialog(props: ConfirmDialogProps) {
     variant = "primary",
     ariaLabel,
     onConfirm,
+    confirmLink,
     onCancel,
     initialFocus = "cancel",
     confirming = false,
@@ -80,6 +88,7 @@ export function ConfirmDialog(props: ConfirmDialogProps) {
   // confirm a delete. Kept as a ref so we can move focus without re-render loops.
   const cancelRef = useRef<HTMLButtonElement | null>(null);
   const confirmRef = useRef<HTMLButtonElement | null>(null);
+  const confirmLinkRef = useRef<HTMLAnchorElement | null>(null);
   const dialogRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -93,7 +102,7 @@ export function ConfirmDialog(props: ConfirmDialogProps) {
     // Escape and Enter both dismiss).
     const id = window.setTimeout(() => {
       if (initialFocus === "confirm") {
-        confirmRef.current?.focus();
+        (confirmRef.current ?? confirmLinkRef.current)?.focus();
       } else {
         cancelRef.current?.focus();
       }
@@ -139,6 +148,8 @@ export function ConfirmDialog(props: ConfirmDialogProps) {
       const first = nodes[0];
       const last = nodes[nodes.length - 1];
       if (!first || !last) {
+        e.preventDefault();
+        e.stopPropagation();
         return;
       }
       const active = document.activeElement as HTMLElement | null;
@@ -177,13 +188,17 @@ export function ConfirmDialog(props: ConfirmDialogProps) {
     >
       <div
         ref={dialogRef}
-        className={
+        className={[
+          "confirm-dialog",
           props.panel
-            ? "confirm-dialog confirm-dialog--panel"
+            ? "confirm-dialog--panel"
             : props.wide
-              ? "confirm-dialog confirm-dialog--wide"
-              : "confirm-dialog"
-        }
+              ? "confirm-dialog--wide"
+              : "",
+          props.opaque ? "confirm-dialog--opaque" : "",
+        ]
+          .filter(Boolean)
+          .join(" ")}
         role="dialog"
         aria-modal="true"
         aria-label={ariaLabel}
@@ -283,7 +298,19 @@ export function ConfirmDialog(props: ConfirmDialogProps) {
               {props.secondary.label}
             </button>
           ) : null}
-          {props.hideConfirm ? null : (
+          {props.hideConfirm ? null : confirmLink ? (
+            confirming || props.confirmDisabled ? null : (
+              <a
+                ref={confirmLinkRef}
+                className={confirmClass}
+                {...confirmLink}
+                // Keep the anchor mounted until the host receives the navigation.
+                onClick={() => window.setTimeout(onCancel, 0)}
+              >
+                {confirmLabel}
+              </a>
+            )
+          ) : (
             <button
               ref={confirmRef}
               type="button"

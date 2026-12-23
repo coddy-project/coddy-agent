@@ -1,0 +1,108 @@
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import { afterEach, expect, test, vi } from "vitest";
+import { AssistantMessage } from "./AssistantMessage";
+import { PrivacyPolicyLink } from "../settings/PrivacyPolicyLink";
+
+const reportName = "Report response";
+
+function openReport() {
+  const trigger = screen.getByRole("button", { name: reportName });
+  trigger.focus();
+  fireEvent.click(trigger);
+  return within(screen.getByRole("dialog", { name: reportName }));
+}
+
+afterEach(() => {
+  cleanup();
+  delete document.documentElement.dataset.coddyMobile;
+  vi.unstubAllGlobals();
+});
+
+test("shows a safe policy link or dispatches the native mobile privacy event", () => {
+  const { rerender } = render(<PrivacyPolicyLink />);
+  const link = screen.getByRole("link", { name: "Privacy policy" });
+  expect(link).toHaveAttribute("href", "https://coddy.dev/privacy/agent/");
+  expect(link).toHaveAttribute("target", "_blank");
+  expect(link).toHaveAttribute("rel", "noopener noreferrer");
+
+  document.documentElement.dataset.coddyMobile = "true";
+  const event = vi.fn();
+  window.addEventListener("coddy:mobile-privacy", event, { once: true });
+  rerender(<PrivacyPolicyLink />);
+  fireEvent.click(screen.getByRole("button", { name: "Privacy policy" }));
+  expect(event).toHaveBeenCalledOnce();
+});
+
+test("opens a blank public GitHub issue from a finished response", () => {
+  const fetch = vi.fn();
+  vi.stubGlobal("fetch", fetch);
+  render(<AssistantMessage content="Private transcript excerpt" />);
+  const dialog = openReport();
+  expect(dialog.getByText(/issues are public/i)).toHaveTextContent(
+    /GitHub account.*API keys.*personal data.*does not fill in/i,
+  );
+  expect(
+    dialog.queryByText(/private transcript excerpt/i),
+  ).not.toBeInTheDocument();
+  expect(dialog.queryByRole("textbox")).not.toBeInTheDocument();
+  const link = dialog.getByRole("link", { name: "Open GitHub" });
+  expect(link).toHaveAttribute(
+    "href",
+    "https://github.com/coddy-project/coddy-agent/issues/new",
+  );
+  expect(link).toHaveAttribute("target", "_blank");
+  expect(link).toHaveAttribute("rel", "noopener noreferrer");
+  expect(link).not.toHaveAttribute("download");
+  expect(fireEvent.click(link)).toBe(true);
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+test("opens the native mobile report destination with an ordinary link", async () => {
+  document.documentElement.dataset.coddyMobile = "true";
+  const fetch = vi.fn();
+  vi.stubGlobal("fetch", fetch);
+  render(<AssistantMessage content="Private transcript excerpt" />);
+  const dialog = openReport();
+  const link = dialog.getByRole("link", { name: "Open GitHub" });
+  expect(link.tagName).toBe("A");
+  expect(link).toHaveAttribute("href", "/coddy/mobile/open-report");
+  expect(link).not.toHaveAttribute("target");
+  expect(link).not.toHaveAttribute("download");
+  // Stand in for the native host so jsdom does not attempt to load the page.
+  const navigate = vi.fn((event: Event) => {
+    expect(event.defaultPrevented).toBe(false);
+    event.preventDefault();
+  });
+  window.addEventListener("click", navigate, { once: true });
+  fireEvent.click(link);
+  expect(navigate).toHaveBeenCalledOnce();
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(screen.getByRole("button", { name: reportName })).toHaveFocus();
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+test("restores focus on cancel and hides the flag on streaming responses", () => {
+  const { rerender } = render(<AssistantMessage content="Answer" />);
+  const dialog = openReport();
+  fireEvent.click(dialog.getByRole("button", { name: "Cancel" }));
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: reportName })).toHaveFocus();
+  const slot = screen.getByRole("button", { name: reportName }).className;
+  rerender(<AssistantMessage content="Answer" streaming />);
+  expect(
+    screen.queryByRole("button", { name: reportName }),
+  ).not.toBeInTheDocument();
+  const placeholder = document.querySelector(
+    ".msg-assistant-stack",
+  )?.lastElementChild;
+  expect(placeholder).toHaveClass(slot);
+  expect(placeholder).toHaveAttribute("aria-hidden", "true");
+  expect(placeholder).not.toBeVisible();
+});
