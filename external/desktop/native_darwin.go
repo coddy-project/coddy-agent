@@ -51,8 +51,7 @@ const (
 	nativeResizeSE
 )
 
-// The one window of this process. NSApplication is a singleton with one main
-// loop, so there is one window to find, and every delegate reaches it here.
+// The launcher window owns this run's application loop and popup registry.
 var (
 	currentMu sync.Mutex
 	current   *nativeWindow
@@ -109,23 +108,26 @@ func openNativeWindow(ctx context.Context, opts Options, url string) error {
 		opts.Handle.Attach(w)
 		defer opts.Handle.Attach(nil)
 	}
+	w.show()
+	nsApp().Send(sel("activateIgnoringOtherApps:"), true)
+	request := class("NSURLRequest").Send(sel("requestWithURL:"), class("NSURL").Send(sel("URLWithString:"), nsString(url)))
+	w.webview.Send(sel("loadRequest:"), request)
+	if opts.StartMinimised {
+		w.window.Send(sel("miniaturize:"), objc.ID(0))
+	}
+	w.refreshFrame()
 	done, watcherDone := make(chan struct{}), make(chan struct{})
 	go func() {
 		defer close(watcherDone)
 		select {
 		case <-ctx.Done():
-			_ = w.Close()
+			enqueueOnMain(w.closeAll)
 		case <-done:
 		}
 	}()
 	w.run()
-	w.mu.Lock()
-	w.object = 0
-	w.mu.Unlock()
 	close(done)
 	<-watcherDone
-	// Closing marks the window closed on the main thread. Work the delegates
-	// queued still finds the window, and skips on the closed flag.
 	w.release()
 	return nil
 }
@@ -149,6 +151,35 @@ func createNativeWindow(opts Options, url, identifier string) (w *nativeWindow, 
 	if controller == 0 {
 		return nil, errors.New("desktop: the window delegate could not be created")
 	}
+	defer func() {
+		if w == nil {
+			controller.Send(sel("release"))
+		}
+	}()
+
+	configuration := class("WKWebViewConfiguration").Send(sel("alloc")).Send(sel("init"))
+	defer configuration.Send(sel("release"))
+	uuid := class("NSUUID").Send(sel("alloc")).Send(sel("initWithUUIDString:"), nsString(identifier))
+	if uuid == 0 {
+		return nil, errors.New("desktop: the WebKit store identifier was refused")
+	}
+	defer uuid.Send(sel("release"))
+	configuration.Send(sel("setWebsiteDataStore:"), class("WKWebsiteDataStore").Send(sel("dataStoreForIdentifier:"), uuid))
+
+	w, err = createWebWindow(controller, configuration)
+	if err != nil {
+		return nil, err
+	}
+	w.object, w.shellURL, w.log = controller, url, opts.Log
+	w.downloads = map[objc.ID]string{}
+	w.windows = map[objc.ID]*nativeWindow{w.webview: w}
+	w.decorate(opts.Framed)
+	application.Send(sel("setDelegate:"), controller)
+	installMenu(controller)
+	return w, nil
+}
+
+func createWebWindow(controller, configuration objc.ID) (*nativeWindow, error) {
 	window := class("NSWindow").Send(sel("alloc")).Send(
 		sel("initWithContentRect:styleMask:backing:defer:"),
 		nsRect{Size: nsSize{Width: 1280, Height: 800}},
@@ -160,58 +191,47 @@ func createNativeWindow(opts Options, url, identifier string) (w *nativeWindow, 
 	window.Send(sel("setReleasedWhenClosed:"), false)
 	window.Send(sel("setTitle:"), nsString("Coddy"))
 	window.Send(sel("setMinSize:"), nsSize{Width: float64(minWindowWidth), Height: float64(minWindowHeight)})
-	window.Send(sel("setDelegate:"), controller)
-	w = &nativeWindow{
-		object: controller, window: window,
-		originalCollectionBehavior: objc.Send[uint64](window, sel("collectionBehavior")),
-		downloads:                  map[objc.ID]string{}, log: opts.Log,
-	}
-	w.decorate(opts.Framed)
-
-	configuration := class("WKWebViewConfiguration").Send(sel("alloc")).Send(sel("init"))
-	uuid := class("NSUUID").Send(sel("alloc")).Send(sel("initWithUUIDString:"), nsString(identifier))
-	if uuid == 0 {
-		window.Send(sel("close"))
-		return nil, errors.New("desktop: the WebKit store identifier was refused")
-	}
-	configuration.Send(sel("setWebsiteDataStore:"), class("WKWebsiteDataStore").Send(sel("dataStoreForIdentifier:"), uuid))
 
 	contentView := window.Send(sel("contentView"))
 	webview := class("WKWebView").Send(sel("alloc")).Send(sel("initWithFrame:configuration:"),
 		objc.Send[nsRect](contentView, sel("bounds")), configuration)
 	if webview == 0 {
-		window.Send(sel("close"))
+		window.Send(sel("release"))
 		return nil, errors.New("desktop: creating the WKWebView failed")
 	}
 	webview.Send(sel("setAutoresizingMask:"), nsViewWidthSizable|nsViewHeightSizable)
 	webview.Send(sel("setUIDelegate:"), controller)
 	webview.Send(sel("setNavigationDelegate:"), controller)
 	window.Send(sel("setContentView:"), webview)
-	application.Send(sel("setDelegate:"), controller)
-	installMenu(controller)
-	window.Send(sel("center"))
-	window.Send(sel("makeKeyAndOrderFront:"), objc.ID(0))
-	application.Send(sel("activateIgnoringOtherApps:"), true)
-	request := class("NSURLRequest").Send(sel("requestWithURL:"), class("NSURL").Send(sel("URLWithString:"), nsString(url)))
-	webview.Send(sel("loadRequest:"), request)
-	if opts.StartMinimised {
-		window.Send(sel("miniaturize:"), objc.ID(0))
-	}
-	w.webview = webview
-	w.refreshFrame()
-	return w, nil
+	window.Send(sel("setDelegate:"), controller)
+	return &nativeWindow{window: window, webview: webview,
+		originalCollectionBehavior: objc.Send[uint64](window, sel("collectionBehavior"))}, nil
+}
+
+func (w *nativeWindow) show() {
+	w.window.Send(sel("center"))
+	w.window.Send(sel("makeKeyAndOrderFront:"), objc.ID(0))
 }
 
 // All Cocoa messages are queued onto the main thread. Returning from a shell
 // request means the operation was accepted; close never blocks an HTTP handler
 // waiting on an application loop that has already stopped.
 type nativeWindow struct {
-	mu      sync.Mutex // guards the fields below against Run invalidating them
-	object  objc.ID    // the delegate; zero once the run that owned it is over
-	window  objc.ID
-	webview objc.ID
-	closed  bool
-	chrome  shell.WindowFrame
+	mu     sync.Mutex // guards the launcher control's state
+	closed bool
+	chrome shell.WindowFrame
+	// AppKit state is confined to the main thread. The registry and shared
+	// delegate belong to the launcher, even after its actual NSWindow closes.
+	object         objc.ID
+	window         objc.ID
+	webview        objc.ID
+	panel          objc.ID
+	shellResponse  bool
+	shellCommitted bool
+	shellURL       string
+	windows        map[objc.ID]*nativeWindow
+	retired        []*nativeWindow
+	quitting       bool
 	// Captured once, before the first decoration change.
 	originalCollectionBehavior uint64
 	// What each unfinished download was promised, so two of them in flight
@@ -228,9 +248,7 @@ var _ WindowControl = (*nativeWindow)(nil)
 var _ windowActivator = (*nativeWindow)(nil)
 
 func (w *nativeWindow) Supported() bool {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	return w.object != 0
+	return !w.isClosed()
 }
 
 func (w *nativeWindow) isClosed() bool {
@@ -245,41 +263,54 @@ func (w *nativeWindow) setClosed() {
 	w.closed = true
 }
 
-// run gives Cocoa the thread until the window closes.
+// run gives Cocoa the thread until the last window closes.
 func (w *nativeWindow) run() {
 	if !w.isClosed() {
 		onMainThread("the application loop", func() { nsApp().Send(sel("run")) })
 	}
-	w.setClosed()
 }
 
-// release takes the window apart on the thread that built it.
+// closeAll is shared by Quit and cancellation, not the launcher close action.
+func (w *nativeWindow) closeAll() {
+	w.quitting = true
+	for _, window := range w.windows {
+		window.window.Send(sel("close"))
+	}
+}
+
+func (w *nativeWindow) releaseRetired() {
+	retired := w.retired
+	w.retired = nil
+	for _, window := range retired {
+		window.webview.Send(sel("stopLoading"))
+		window.webview.Send(sel("setUIDelegate:"), objc.ID(0))
+		window.webview.Send(sel("setNavigationDelegate:"), objc.ID(0))
+		window.window.Send(sel("setDelegate:"), objc.ID(0))
+		window.window.Send(sel("release"))
+		window.webview.Send(sel("release"))
+		window.window, window.webview = 0, 0
+	}
+}
+
+// release tears down NSApplication's delegate only when the whole run ends.
 func (w *nativeWindow) release() {
-	onMainThread("releasing the window", func() {
+	onMainThread("releasing the application", func() {
+		w.closeAll()
+		w.releaseRetired()
 		class("NSAppleEventManager").Send(sel("sharedAppleEventManager")).Send(
 			sel("removeEventHandlerForEventClass:andEventID:"), kCoreEventClass, kAEQuitApplication)
-		if w.webview != 0 {
-			w.webview.Send(sel("stopLoading"))
-			w.webview.Send(sel("setUIDelegate:"), objc.ID(0))
-			w.webview.Send(sel("setNavigationDelegate:"), objc.ID(0))
-		}
-		if w.window != 0 {
-			w.window.Send(sel("setContentView:"), objc.ID(0))
-			w.window.Send(sel("setDelegate:"), objc.ID(0))
-		}
 		application := nsApp()
-		if application.Send(sel("delegate")) == w.object {
-			application.Send(sel("setDelegate:"), objc.ID(0))
-		}
+		application.Send(sel("setDelegate:"), objc.ID(0))
 		application.Send(sel("setMainMenu:"), objc.ID(0))
-		w.webview, w.window = 0, 0
+		w.object.Send(sel("release"))
+		w.object = 0
 	})
 }
 
 func (w *nativeWindow) action(action, x, y int) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if w.object == 0 {
+	if w.closed {
 		return errors.New("desktop: the native window is closed")
 	}
 	enqueueOnMain(func() { w.perform(action, x, y) })
@@ -565,24 +596,43 @@ func inDelegate(what string, fn func()) {
 	fn()
 }
 
-// The delegate methods of CoddyNativeWindow. Each one is called by AppKit or
-// WebKit on the main thread, with the window's own object as the receiver.
+// AppKit and WebKit call the shared delegate on the main thread.
 
-func windowWillClose(_ objc.ID, _ objc.SEL, _ objc.ID) {
+func windowWillClose(_ objc.ID, _ objc.SEL, notification objc.ID) {
 	inDelegate("closing the window", func() {
-		if w := activeWindow(); w != nil {
-			w.setClosed()
+		root := activeWindow()
+		if root == nil {
+			return
 		}
-		nsApp().Send(sel("stop:"), objc.ID(0))
-		wakeApplicationLoop()
+		closed := notification.Send(sel("object"))
+		for view, window := range root.windows {
+			if window.window != closed {
+				continue
+			}
+			window.setClosed()
+			delete(root.windows, view)
+			if window.panel != 0 {
+				window.panel.Send(sel("cancel:"), objc.ID(0))
+			}
+			// AppKit is still closing the window. Release our ownership
+			// on the next loop turn or when run returns.
+			root.retired = append(root.retired, window)
+			if len(root.windows) == 0 {
+				nsApp().Send(sel("stop:"), objc.ID(0))
+				wakeApplicationLoop()
+			} else {
+				enqueueOnMain(root.releaseRetired)
+			}
+			return
+		}
 	})
 }
 
 // AppKit relays out its title bar on resizing and zooming; restore the
 // unified alignment after each layout, including a decoration roundtrip.
-func windowDidResize(_ objc.ID, _ objc.SEL, _ objc.ID) {
+func windowDidResize(_ objc.ID, _ objc.SEL, notification objc.ID) {
 	inDelegate("laying out the title bar", func() {
-		if w := activeWindow(); w != nil && !w.isClosed() && w.webview != 0 {
+		if w := activeWindow(); w != nil && !w.isClosed() && notification.Send(sel("object")) == w.window {
 			w.refreshFrame()
 		}
 	})
@@ -590,8 +640,8 @@ func windowDidResize(_ objc.ID, _ objc.SEL, _ objc.ID) {
 
 func quitAction(_ objc.ID, _ objc.SEL, _ objc.ID) {
 	inDelegate("the quit request", func() {
-		if w := activeWindow(); w != nil && w.window != 0 {
-			w.window.Send(sel("close"))
+		if w := activeWindow(); w != nil {
+			w.closeAll()
 		}
 	})
 }
@@ -624,19 +674,50 @@ func decideNavigationAction(_ objc.ID, _ objc.SEL, _, action objc.ID, handler *n
 	handler.call(uintptr(policy))
 }
 
-func decideNavigationResponse(_ objc.ID, _ objc.SEL, _, response objc.ID, handler *nativeBlock) {
+func decideNavigationResponse(_ objc.ID, _ objc.SEL, view, response objc.ID, handler *nativeBlock) {
 	policy := wkNavigationResponsePolicyAllow
 	inDelegate("deciding a response", func() {
-		disposition := ""
-		if answer := response.Send(sel("response")); answer != 0 &&
-			objc.Send[bool](answer, sel("isKindOfClass:"), objc.GetClass("NSHTTPURLResponse")) {
+		answer := response.Send(sel("response"))
+		isHTTP := objc.Send[bool](answer, sel("isKindOfClass:"), objc.GetClass("NSHTTPURLResponse"))
+		var disposition string
+		if isHTTP {
 			disposition = goString(answer.Send(sel("valueForHTTPHeaderField:"), nsString("Content-Disposition")))
 		}
 		if !boolOf(response, "canShowMIMEType") || strings.HasPrefix(strings.ToLower(disposition), "attachment") {
 			policy = wkNavigationResponsePolicyDownload
+			return
+		}
+		if root := activeWindow(); root != nil && boolOf(response, "isForMainFrame") {
+			if window := root.windows[view]; window != nil {
+				url := absoluteURL(answer.Send(sel("URL")))
+				window.shellResponse = isHTTP && (url == root.shellURL || url == root.shellURL+"#detached") &&
+					objc.Send[int](answer, sel("statusCode")) == 200 &&
+					goString(answer.Send(sel("valueForHTTPHeaderField:"), nsString(shell.MarkerHeader))) == "1"
+			}
 		}
 	})
 	handler.call(uintptr(policy))
+}
+
+func didStartNavigation(_ objc.ID, _ objc.SEL, view, _ objc.ID) {
+	inDelegate("starting a navigation", func() {
+		if root := activeWindow(); root != nil {
+			if window := root.windows[view]; window != nil {
+				window.shellResponse = false
+			}
+		}
+	})
+}
+
+func didCommitNavigation(_ objc.ID, _ objc.SEL, view, _ objc.ID) {
+	inDelegate("recording the committed page", func() {
+		if root := activeWindow(); root != nil {
+			if window := root.windows[view]; window != nil {
+				window.shellCommitted = window.shellResponse
+				window.shellResponse = false
+			}
+		}
+	})
 }
 
 func actionBecameDownload(self objc.ID, _ objc.SEL, _, _, download objc.ID) {
@@ -681,11 +762,15 @@ func downloadFailed(_ objc.ID, _ objc.SEL, download, _, _ objc.ID) {
 
 // runOpenPanel answers a page's file input with the system's own picker, as a
 // sheet of the window it was asked from.
-func runOpenPanel(_ objc.ID, _ objc.SEL, _, parameters, _ objc.ID, handler *nativeBlock) {
+func runOpenPanel(_ objc.ID, _ objc.SEL, view, parameters, _ objc.ID, handler *nativeBlock) {
 	asked := false
 	inDelegate("opening the file picker", func() {
-		w := activeWindow()
-		if w == nil || w.window == 0 {
+		root := activeWindow()
+		if root == nil || root.quitting {
+			return
+		}
+		w := root.windows[view]
+		if w == nil || w.panel != 0 {
 			return
 		}
 		panel := class("NSOpenPanel").Send(sel("openPanel"))
@@ -701,11 +786,13 @@ func runOpenPanel(_ objc.ID, _ objc.SEL, _, parameters, _ objc.ID, handler *nati
 		completion := objc.NewBlock(func(_ objc.Block, response int) {
 			defer answer.release()
 			var urls objc.ID
-			if response == nsModalResponseOK {
+			w.panel = 0
+			if response == nsModalResponseOK && !w.isClosed() {
 				urls = panel.Send(sel("URLs"))
 			}
 			answer.call(uintptr(urls))
 		})
+		w.panel = panel
 		panel.Send(sel("beginSheetModalForWindow:completionHandler:"), w.window, completion)
 		// The sheet copied the block; this run's own reference is finished.
 		completion.Release()
@@ -716,16 +803,50 @@ func runOpenPanel(_ objc.ID, _ objc.SEL, _, parameters, _ objc.ID, handler *nati
 	}
 }
 
-// createWebView is where a page asks for a window Coddy does not give it. The
-// address goes to the operator's browser when it is one a page may open, and
-// nowhere otherwise.
-func createWebView(_ objc.ID, _ objc.SEL, _, _, action, _ objc.ID) objc.ID {
-	inDelegate("opening a link outside Coddy", func() {
-		if url, ok := externalURL(action); ok {
-			class("NSWorkspace").Send(sel("sharedWorkspace")).Send(sel("openURL:"), url)
+func createWebView(_ objc.ID, _ objc.SEL, view, configuration, action, _ objc.ID) (popup objc.ID) {
+	inDelegate("opening a new window", func() {
+		url, ok := externalURL(action)
+		if !ok {
+			return
+		}
+		root := activeWindow()
+		target := absoluteURL(url)
+		if root != nil && target == root.shellURL+"#detached" {
+			source := action.Send(sel("sourceFrame"))
+			window := root.windows[view]
+			if root.quitting || window == nil || !window.shellCommitted || !nativeDetachAllowed(root.shellURL,
+				absoluteURL(source.Send(sel("request")).Send(sel("URL"))), absoluteURL(view.Send(sel("URL"))),
+				target, boolOf(source, "isMainFrame")) {
+				return
+			}
+			child, err := createWebWindow(root.object, configuration)
+			if err != nil {
+				nativeWarn("opening a detached window failed", err)
+				return
+			}
+			root.windows[child.webview] = child
+			child.window.Send(sel("setTabbingMode:"), nsWindowTabbingModeDisallowed)
+			child.show()
+			// Returning this view lets WebKit load the requested page with
+			// its opener intact. Loading it ourselves would break that link.
+			popup = child.webview
+			return
+		}
+		class("NSWorkspace").Send(sel("sharedWorkspace")).Send(sel("openURL:"), url)
+	})
+	return popup
+}
+
+func absoluteURL(url objc.ID) string { return goString(url.Send(sel("absoluteString"))) }
+
+func webViewDidClose(_ objc.ID, _ objc.SEL, view objc.ID) {
+	inDelegate("closing a detached window", func() {
+		if root := activeWindow(); root != nil {
+			if child := root.windows[view]; child != nil && child != root {
+				child.window.Send(sel("close"))
+			}
 		}
 	})
-	return 0
 }
 
 func nativeStoreID(dir string, log *slog.Logger) (string, error) {

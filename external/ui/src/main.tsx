@@ -40,6 +40,9 @@ installRemoteFetchShim();
 // The desktop shell reads no session state before the environment-aware fetch
 // and its live credential scope are both available on the iframe window.
 installSessionScopeBridge();
+// A detached frame starts without a session or workspace. Its same-origin
+// strip can now set the route synchronously, before React reads the URL.
+window.frameElement?.dispatchEvent(new Event("coddy:session-scope-ready"));
 // Begin probing the active environment's reachability (issue #60) so a dead remote is visible.
 startActiveHealthMonitor();
 bootstrapUiThemeFromCookie();

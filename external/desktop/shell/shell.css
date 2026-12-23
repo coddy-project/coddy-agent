@@ -264,16 +264,17 @@ body {
 }
 
 .tab.is-dragging {
-  opacity: 0.55;
+  position: relative;
+  z-index: 1;
   cursor: grabbing;
+  background: color-mix(in srgb, var(--text) 10%, var(--bg));
+  box-shadow: 0 2px 6px rgb(0 0 0 / 22%);
 }
 
-.tab.is-drop-before {
-  box-shadow: inset 2px 0 0 var(--accent);
-}
-
-.tab.is-drop-after {
-  box-shadow: inset -2px 0 0 var(--accent);
+@media (prefers-reduced-motion: no-preference) {
+  .strip:has(.is-dragging) .tab:not(.is-dragging) {
+    transition: transform 140ms ease-out;
+  }
 }
 
 @keyframes dot-pulse {

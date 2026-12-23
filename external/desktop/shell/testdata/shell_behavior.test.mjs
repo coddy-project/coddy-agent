@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
+import { webcrypto } from "node:crypto";
 
 const shellSource = readFileSync(new URL("../shell.js", import.meta.url), "utf8");
 
@@ -78,6 +79,13 @@ class FakeElement {
     this.children.push(child);
     return child;
   }
+  insertBefore(child, reference) {
+    child.remove();
+    if (!reference) return this.appendChild(child);
+    child.parentElement = this;
+    this.children.splice(this.children.indexOf(reference), 0, child);
+    return child;
+  }
   remove() {
     if (!this.parentElement) return;
     this.parentElement.children = this.parentElement.children.filter((child) => child !== this);
@@ -112,6 +120,8 @@ class FakeElement {
     for (const listener of [...(this.listeners.get(type) || [])]) listener.call(this, event);
   }
   matches(selector) {
+    if (selector === ".files-edit-state.is-dirty") return this.classList.contains("files-edit-state") && this.classList.contains("is-dirty");
+    if (selector === "[data-testid]") return this.hasAttribute("data-testid");
     if (selector === '[data-testid="nav-new-chat"]') {
       return this.getAttribute("data-testid") === "nav-new-chat";
     }
@@ -146,6 +156,12 @@ class FakeElement {
   }
   getBoundingClientRect() {
     return { left: 0, right: 100, top: 0, bottom: 30, width: 100, height: 30 };
+  }
+  cloneNode() {
+    const clone = this.ownerDocument.createElement(this.tagName);
+    clone.className = this.className;
+    clone.style.visibility = this.style.visibility;
+    return clone;
   }
   scrollIntoView() {}
   scrollBy() {}
@@ -232,7 +248,7 @@ function response(body = {}) {
   return { ok: true, json: async () => body, text: async () => "" };
 }
 
-function makeShell({ storedTabs, windowFetch } = {}) {
+function makeShell({ storedTabs, windowFetch, popup, channels, local = new Map(), session = new Map() } = {}) {
   const document = new FakeDocument();
   const ids = [
     "coddy-desktop-tabs", "menu-btn", "strip", "coddy-desktop-frames", "new-tab", "drag", "menu",
@@ -258,8 +274,12 @@ function makeShell({ storedTabs, windowFetch } = {}) {
   const raf = new Map();
   const timers = new Map();
   let nextId = 1;
-  const storage = new Map();
-  if (storedTabs) storage.set("coddy.desktop.tabs.v1", JSON.stringify(storedTabs));
+  if (storedTabs) local.set("coddy.desktop.tabs.v1", JSON.stringify(storedTabs));
+  const storage = (map) => ({
+    getItem: (key) => map.get(key) || null,
+    setItem: (key, value) => map.set(key, value),
+    removeItem: (key) => map.delete(key),
+  });
   const defaultFetch = async (input, init = {}) => {
     const url = new URL(typeof input === "string" ? input : input.url, "http://desktop.test/");
     if (url.pathname === "/desktop/keys") return new Promise(() => {});
@@ -267,24 +287,40 @@ function makeShell({ storedTabs, windowFetch } = {}) {
       return response({ supported: true });
     }
     if (url.pathname === "/coddy/sessions") return response({ sessions: [] });
-    if (url.pathname === "/desktop/menu") return response({ items: [] });
+    if (url.pathname === "/desktop/menu") return response({ items: [
+      { kind: "action", id: "new-chat", label: "New chat" },
+      { kind: "switch", id: "framed", label: "Show the system frame" },
+    ] });
     return response({});
   };
   const fetch = windowFetch || defaultFetch;
   document.defaultFetch = fetch;
-  const window = new FakeElement("window", document);
+  const window = popup || new FakeElement("window", document);
+  window.document = document;
+  document.title = "Coddy";
+  window.history ||= { state: null, replaceState(value) { this.state = value; } };
+  window.location ||= new URL("http://desktop.test/desktop/");
+  window.close = () => { window.closed = true; };
+  window.screenX = popup ? 1200 : 0;
+  window.screenY = 0;
+  window.innerWidth = 1000;
+  window.innerHeight = 800;
   window.outerWidth = 1000;
   window.outerHeight = 800;
   const context = vm.createContext({
     console,
+    crypto: webcrypto,
+    BroadcastChannel: channels || class {
+      constructor(name) { if (name === "coddy.desktop.strips") window.stripChannel = this; }
+      postMessage() {}
+    },
+    getComputedStyle: () => ({ columnGap: "2px" }),
     document,
     window,
-    location: new URL("http://desktop.test/desktop/"),
+    location: window.location,
     screen: { availWidth: 1920, availHeight: 1080 },
-    localStorage: {
-      getItem: (key) => storage.get(key) || null,
-      setItem: (key, value) => storage.set(key, value),
-    },
+    localStorage: storage(local),
+    sessionStorage: storage(session),
     fetch,
     Element: FakeElement,
     URL,
@@ -313,6 +349,7 @@ function makeShell({ storedTabs, windowFetch } = {}) {
       setSetting,
       resizeWindowFrom,
       syncFrameSessions,
+      syncTheme,
       refreshSessions,
       labelOf,
       stateOf,
@@ -328,6 +365,7 @@ function makeShell({ storedTabs, windowFetch } = {}) {
   vm.runInContext(instrumented, context, { filename: "shell.js" });
   return {
     context,
+    local, session, timers,
     document,
     api: context.__shellTest,
     flushFrame: () => {
@@ -914,4 +952,746 @@ test("copy reports failure without substituting the shell URL or overwriting the
     assert.equal(shell.document.ids.get("copy-status").textContent, "Could not copy link");
   }
   assert.deepEqual(writes, ["http://desktop.test/#/settings"]);
+});
+
+function mountChat(shell, id, scope = "local") {
+  const frame = shell.api.frameOf.get(id);
+  frame.contentWindow.__coddyFetchShimmed = true;
+  frame.contentWindow.__coddySessionScope = () => scope;
+  frame.contentWindow.history = {
+    replaceState: (_state, _title, url) => { frame.contentWindow.location.href = url; },
+  };
+  frame.dispatch("coddy:session-scope-ready");
+  const doc = frame.contentDocument;
+  doc.getElementById("root").appendChild(doc.createElement("main"));
+  frame.dispatch("load");
+  return frame;
+}
+
+function dragAway(shell, index = 0, end = "pointerup", y = 110) {
+  const tab = shell.document.ids.get("strip").children[index];
+  const down = { ...pointer(tab, 40, 15), target: tab, clientX: 40, clientY: 15 };
+  const outside = { ...down, clientY: y, screenY: y };
+  tab.dispatch("pointerdown", down);
+  tab.dispatch("pointermove", outside);
+  tab.dispatch(end, outside);
+}
+
+function capturePopup(shell) {
+  const children = [];
+  shell.context.window.open = (url, target, features) => {
+    assert.equal(url, "/desktop/#detached");
+    assert.equal(target, "_blank");
+    assert.match(features, /popup/);
+    const popup = new FakeElement("window", null);
+    popup.location = new URL(url, shell.context.location);
+    popup.opener = shell.context.window;
+    children.push(popup);
+    return popup;
+  };
+  return children;
+}
+
+test("dragging a tab keeps its chosen workspace without a menu command", async () => {
+  const shell = makeShell({ storedTabs: [{ uid: "a", route: "#/" }, { uid: "b", route: "#/" }] });
+  const frame = mountChat(shell, "b");
+  const chip = frame.contentDocument.createElement("button");
+  chip.setAttribute("data-testid", "composer-workspace-chip");
+  chip.setAttribute("title", "/chosen");
+  frame.contentDocument.body.appendChild(chip);
+  const children = capturePopup(shell);
+  await shell.settle();
+  shell.document.ids.get("strip").children[1].dispatch("click");
+  shell.document.ids.get("menu-btn").dispatch("click");
+  assert.deepEqual(shell.document.ids.get("menu").children.map(row => row.children[1].textContent),
+    ["New chat", "Show the system frame"]);
+  dragAway(shell, 1);
+  const child = makeShell({ popup: children[0], local: shell.local });
+  assert.equal(child.api.frameOf.get("b").src, "/");
+  assert.equal(child.document.body.inert, true);
+  assert.equal(mountChat(child, "b").contentWindow.location.search, "?desktop_workspace=%2Fchosen");
+  assert.equal(child.document.body.inert, false);
+  assert.deepEqual([...shell.api.frameOf.keys()], ["a"]);
+});
+
+test("drag a chat away and each window keeps its own tabs", async () => {
+  const source = makeShell({ storedTabs: [
+    { uid: "a", route: "#/" }, { uid: "b", route: "#/s/old", workspace: "/project" },
+  ] });
+  const chat = mountChat(source, "b");
+  chat.contentWindow.location.hash = "#/s/live?view=files";
+  const children = capturePopup(source);
+  dragAway(source, 1);
+  assert.equal(children.length, 1, "vertical drop opens a window");
+  assert.equal(source.api.frameOf.get("b"), chat, "not removed before the destination is ready");
+  const requests = [];
+  const child = makeShell({ popup: children[0], local: source.local, windowFetch: async (url) => {
+    requests.push(url);
+    return response({ supported: false });
+  } });
+  assert.equal(child.api.tabs().length, 1);
+  assert.equal(child.api.frameOf.get("b").src, "/");
+  child.api.syncFrameSessions();
+  assert.equal(source.api.tabs().length, 2);
+  const moved = mountChat(child, "b");
+  assert.equal(moved.contentWindow.location.href, "http://desktop.test/?desktop_workspace=%2Fproject#/s/live?view=files");
+  await child.settle();
+  assert.equal(source.api.tabs().length, 1);
+  assert.equal(source.api.frameOf.has("b"), false);
+  assert.equal(source.api.frameOf.get("a").hidden, false);
+  child.document.ids.get("new-tab").dispatch("click");
+  assert.equal(child.api.tabs().length, 2);
+  assert.equal(source.api.tabs().length, 1);
+  assert.equal(requests.includes("/desktop/keys"), false);
+  assert.equal(requests.includes("/desktop/window"), false, "popup must not probe the main window");
+  assert.equal(child.document.ids.get("window-btns").hidden, true);
+  const restored = makeShell({ local: source.local });
+  assert.deepEqual([...restored.api.frameOf.keys()], ["a"]);
+  const reload = new FakeElement("window", null);
+  reload.location = children[0].location;
+  const reopened = makeShell({ popup: reload, local: source.local, session: child.session });
+  assert.deepEqual([...reopened.api.frameOf.keys()], [...child.api.frameOf.keys()]);
+  const nested = capturePopup(child);
+  dragAway(child);
+  const third = makeShell({ popup: nested[0], local: source.local, session: new Map(child.session) });
+  assert.deepEqual([...third.api.frameOf.keys()], ["b"]);
+  mountChat(third, "b");
+  assert.equal(child.api.tabs().length, 1);
+  assert.equal(child.api.frameOf.has("b"), false);
+});
+
+test("closing a popup before it loads allows immediate retry, and a timeout keeps the tab", () => {
+  const shell = makeShell({ storedTabs: [{ uid: "a", route: "#/" }] });
+  const frame = mountChat(shell, "a");
+  const children = capturePopup(shell);
+  dragAway(shell);
+  const first = makeShell({ popup: children[0], local: shell.local });
+  first.context.window.close();
+  dragAway(shell);
+  assert.equal(children.length, 2);
+  const second = makeShell({ popup: children[1], local: shell.local });
+  mountChat(first, "a");
+  assert.equal(shell.api.frameOf.get("a"), frame);
+  for (const id of [...shell.timers.keys()]) shell.fireTimer(id);
+  assert.ok(second.context.window.closed);
+  assert.equal(shell.api.frameOf.get("a"), frame);
+});
+
+test("editing a file during a move keeps the original tab", () => {
+  const shell = makeShell({ storedTabs: [{ uid: "a", route: "#/" }] });
+  const frame = mountChat(shell, "a");
+  const children = capturePopup(shell);
+  dragAway(shell);
+  const child = makeShell({ popup: children[0], local: shell.local });
+  const notice = frame.contentDocument.createElement("span");
+  notice.classList.add("files-edit-state", "is-dirty");
+  frame.contentDocument.body.appendChild(notice);
+  mountChat(child, "a");
+  assert.ok(children[0].closed);
+  assert.equal(shell.api.frameOf.get("a"), frame);
+});
+
+test("an unsent composer draft stays in the source tab", () => {
+  const shell = makeShell({ storedTabs: [{ uid: "a", route: "#/" }] });
+  const frame = mountChat(shell, "a");
+  const composer = frame.contentDocument.createElement("textarea");
+  composer.setAttribute("id", "composer");
+  composer.value = "unfinished";
+  frame.contentDocument.body.appendChild(composer);
+  const children = capturePopup(shell);
+  dragAway(shell);
+  assert.equal(children.length, 0);
+  assert.equal(shell.api.frameOf.get("a"), frame);
+});
+
+test("cancel, small vertical drift, and a blocked popup never remove a tab", () => {
+  const shell = makeShell({ storedTabs: [{ uid: "a", route: "#/" }] });
+  mountChat(shell, "a");
+  let attempts = 0;
+  shell.context.window.open = () => { attempts++; return null; };
+  dragAway(shell, 0, "pointercancel");
+  dragAway(shell, 0, "lostpointercapture");
+  dragAway(shell, 0, "pointerup", 35);
+  assert.equal(attempts, 0);
+  dragAway(shell);
+  assert.equal(attempts, 1);
+  assert.ok(shell.document.ids.get("copy-status").textContent);
+  assert.ok(shell.api.frameOf.has("a"));
+});
+
+test("the wrong environment never receives a session route or workspace", () => {
+  const source = makeShell({ storedTabs: [{ uid: "a", route: "#/s/private", workspace: "/secret" }] });
+  mountChat(source, "a");
+  const children = capturePopup(source);
+  dragAway(source);
+  const child = makeShell({ popup: children[0], local: source.local });
+  const dest = mountChat(child, "a", "remote");
+  assert.deepEqual(dest.srcHistory, ["/"]);
+  assert.equal(dest.contentWindow.location.href, "http://desktop.test/");
+  assert.ok(children[0].closed);
+  assert.ok(source.api.frameOf.has("a"));
+});
+
+test("a failed sessionStorage write cancels the transfer", () => {
+  const source = makeShell({ storedTabs: [{ uid: "a", route: "#/s/chat" }] });
+  mountChat(source, "a");
+  const children = capturePopup(source);
+  dragAway(source);
+  const session = new Map();
+  session.set = () => { throw new Error("quota exceeded"); };
+  const child = makeShell({ popup: children[0], local: source.local, session });
+  mountChat(child, "a");
+  assert.ok(children[0].closed);
+  assert.ok(source.api.frameOf.has("a"));
+});
+
+for (const reason of ["environment", "navigation", "last tab"]) {
+  test(`detach handles ${reason} at handoff`, () => {
+    const shell = makeShell({ storedTabs: [{ uid: "a", route: "#/s/chat" }] });
+    const frame = mountChat(shell, "a");
+    const children = capturePopup(shell);
+    dragAway(shell);
+    dragAway(shell);
+    assert.equal(children.length, 1);
+    const child = makeShell({ popup: children[0], local: shell.local });
+    if (reason === "navigation") frame.contentWindow.location.hash = "#/settings";
+    mountChat(child, "a", reason === "environment" ? "remote" : "local");
+    assert.equal(shell.api.tabs().length, 1);
+    if (reason === "last tab") {
+      assert.equal(shell.api.tabs()[0].route, "#/");
+      assert.equal(shell.api.frameOf.has("a"), false);
+    } else {
+      assert.ok(children[0].closed);
+      assert.equal(shell.api.frameOf.get("a"), frame);
+    }
+  });
+}
+
+function startDrag(shell, index) {
+  const strip = shell.document.ids.get("strip");
+  for (const [i, tab] of strip.children.entries()) {
+    tab.getBoundingClientRect = () => ({ left: i * 102, right: i * 102 + 100, top: 0, bottom: 30, width: 100 });
+  }
+  const tab = strip.children[index];
+  const send = (type, x, y = 15) => tab.dispatch(type, {
+    ...pointer(tab, shell.context.window.screenX + x, y), clientX: x, clientY: y, target: tab,
+  });
+  send("pointerdown", index * 102 + 20);
+  return send;
+}
+
+test("the tab follows the grab point and neighbours slide before release", () => {
+  const shell = makeShell({ storedTabs: [{ uid: "a" }, { uid: "b" }, { uid: "c" }] });
+  const [a, b] = shell.document.ids.get("strip").children;
+  const send = startDrag(shell, 0);
+  send("pointermove", 50);
+  assert.equal(a.style.transform, "translateX(30px)");
+  send("pointermove", 90);
+  assert.equal(b.style.transform, "translateX(-102px)");
+  assert.equal(shell.api.tabs()[0].uid, "a");
+  send("pointerup", 90);
+  assert.deepEqual(Array.from(shell.api.tabs(), t => t.uid), ["b", "a", "c"]);
+  const cancel = startDrag(shell, 2);
+  cancel("pointermove", 5);
+  cancel("pointercancel", 5);
+  assert.deepEqual(Array.from(shell.api.tabs(), t => t.uid), ["b", "a", "c"]);
+});
+
+function splitWindows() {
+  const main = makeShell({ storedTabs: [{ uid: "a" }, { uid: "b", route: "#/s/chat", workspace: "/work" }, { uid: "c" }] });
+  for (const id of ["a", "b", "c"]) mountChat(main, id);
+  const children = capturePopup(main);
+  dragAway(main, 1);
+  const other = makeShell({ popup: children[0], local: main.local });
+  mountChat(other, "b");
+  return { main, other, children };
+}
+
+test("move between open strips back to the original window", () => {
+  const { main, other } = splitWindows();
+  const children = capturePopup(other);
+  const before = main.api.frameOf.get("a");
+  const drag = startDrag(other, 0);
+  drag("pointermove", 95 - 1200);
+  assert.equal(main.document.ids.get("strip").children.length, 3, "preview opens a slot");
+  drag("pointerup", 95 - 1200);
+  assert.equal(children.length, 0);
+  assert.ok(other.api.frameOf.has("b"));
+  const moved = mountChat(main, "b");
+  assert.equal(moved.contentWindow.location.href, "http://desktop.test/?desktop_workspace=%2Fwork#/s/chat");
+  assert.equal(moved.hidden, false);
+  assert.equal(main.api.frameOf.get("a"), before);
+  assert.deepEqual(Array.from(main.api.tabs(), t => t.uid), ["a", "b", "c"]);
+  assert.equal(other.context.window.closed, true);
+});
+
+test("drag between sibling windows after their opener closes", () => {
+  const { main, other, children } = splitWindows();
+  dragAway(main, 1);
+  const third = makeShell({ popup: children[1], local: main.local });
+  third.context.window.screenX = 2300;
+  mountChat(third, "c");
+  const hover = startDrag(other, 0);
+  hover("pointermove", -1190);
+  hover("pointermove", 1110);
+  assert.equal(main.document.ids.get("strip").children.length, 1);
+  const preview = third.document.ids.get("strip").children.at(-1);
+  assert.notEqual(preview.style.visibility, "hidden");
+  other.document.dispatch("keydown", { key: "Escape" });
+  assert.equal(third.document.ids.get("strip").children.length, 1);
+  main.context.window.close();
+  other.document.ids.get("new-tab").dispatch("click");
+  const drag = startDrag(other, 0);
+  drag("pointermove", 1110);
+  drag("pointerup", 1110);
+  mountChat(third, "b");
+  assert.deepEqual(Array.from(third.api.tabs(), t => t.uid), ["b", "c"]);
+  assert.equal(other.api.tabs().length, 1);
+  assert.equal(other.api.frameOf.has("b"), false);
+});
+
+for (const reason of ["cancel", "environment", "storage", "timeout", "navigation"]) {
+  test(`dropping onto an existing strip preserves both windows on ${reason}`, () => {
+    const { main, other } = splitWindows();
+    const original = other.api.frameOf.get("b");
+    const drag = startDrag(other, 0);
+    drag("pointermove", -1190);
+    drag(reason === "cancel" ? "pointercancel" : "pointerup", -1190);
+    if (reason === "storage") main.local.set = () => { throw new Error("quota exceeded"); };
+    if (reason === "navigation") original.contentWindow.location.hash = "#/settings";
+    if (reason === "timeout") {
+      for (const id of [...other.timers.keys()]) other.fireTimer(id);
+    } else if (reason !== "cancel") {
+      mountChat(main, "b", reason === "environment" ? "other" : "local");
+    }
+    assert.equal(main.document.ids.get("strip").children.length, 2);
+    assert.deepEqual([...main.api.frameOf.keys()], ["a", "c"]);
+    assert.equal(main.api.frameOf.get("a").hidden, false);
+    assert.equal(other.api.frameOf.get("b"), original);
+    assert.ok(!main.context.window.closed && !other.context.window.closed);
+    assert.deepEqual(JSON.parse(main.local.get("coddy.desktop.tabs.v1")).map(t => t.uid), ["a", "c"]);
+  });
+}
+
+test("reloading a sibling after the main window closes reconnects both live strips", () => {
+  const { main, other, children } = splitWindows();
+  dragAway(main, 1);
+  const sibling = makeShell({ popup: children[1], local: main.local });
+  mountChat(sibling, "c");
+  main.context.window.close();
+  delete main.context.window.__coddyStrip;
+  const reloaded = makeShell({ popup: children[1], local: main.local, session: sibling.session });
+  other.context.window.stripChannel.onmessage();
+  assert.ok(reloaded.context.window.__coddyStrip.peers.has(other.context.window));
+  assert.ok(other.context.window.__coddyStrip.peers.has(reloaded.context.window));
+  assert.ok(!other.context.window.__coddyStrip.peers.has(main.context.window));
+});
+
+test("detached X11 windows follow the frame setting and address only their own controls", async () => {
+  const shell = makeShell({ storedTabs: [{ uid: "a" }, { uid: "b" }] });
+  mountChat(shell, "a");
+  const children = capturePopup(shell);
+  dragAway(shell);
+  const [popup] = children;
+  const targets = new Set();
+  const actions = [];
+  let framed = false;
+  const windowFetch = async (input, init = {}) => {
+    const url = new URL(input, popup.location);
+    if (url.pathname === "/desktop/settings") {
+      if (init.body) framed = JSON.parse(init.body).framed;
+      return response({ framed });
+    }
+    if (url.pathname === "/desktop/menu") return response({ items: [
+      { kind: "switch", id: "framed", label: "Show the system frame", checked: framed },
+    ] });
+    if (url.pathname === "/desktop/window") {
+      const token = url.searchParams.get("window");
+      targets.add(token);
+      if (init.body) actions.push(JSON.parse(init.body).action);
+      else actions.push(popup.document.title === `Coddy-${token}` ? "bind" : "wrong title");
+      return response({ supported: true });
+    }
+    return response({});
+  };
+  const child = makeShell({ popup, windowFetch });
+  mountChat(child, "a");
+  await new Promise(setImmediate);
+  assert.deepEqual(actions, ["bind", "undecorate"]);
+  assert.equal(child.document.title, "Coddy");
+  assert.equal(child.document.ids.get("window-btns").hidden, false);
+  child.document.ids.get("menu-btn").dispatch("click");
+  assert.equal(child.document.ids.get("menu").children[0].children[1].textContent, "Show the system frame");
+  await child.api.setSetting("framed", true);
+  assert.equal(child.document.ids.get("window-btns").hidden, true);
+  await child.api.setSetting("framed", false);
+  child.document.ids.get("win-max").dispatch("click");
+  assert.deepEqual(actions.slice(-3), ["decorate", "undecorate", "maximise"]);
+  const reloaded = makeShell({ popup, windowFetch, session: child.session });
+  await new Promise(setImmediate);
+  assert.equal(reloaded.document.ids.get("window-btns").hidden, false);
+  assert.equal(targets.size, 1);
+  assert.match([...targets][0], /^[a-f0-9]{32}$/);
+});
+
+test("a detached strip can bind before the launcher has populated the menu", async () => {
+  const source = makeShell({ storedTabs: [{ uid: "a" }, { uid: "b" }] });
+  mountChat(source, "a");
+  const children = capturePopup(source);
+  dragAway(source);
+  let probes = 0;
+  const child = makeShell({ popup: children[0], windowFetch: async (url, init = {}) => {
+    if (url.startsWith("/desktop/window?window=") && !init.method) {
+      return response({ supported: ++probes > 1 });
+    }
+    if (url === "/desktop/menu") return response({ items: [] });
+    return response({});
+  } });
+  mountChat(child, "a");
+  await new Promise(setImmediate);
+  assert.equal(probes, 1);
+  for (const id of [...child.timers.keys()]) child.fireTimer(id);
+  await new Promise(setImmediate);
+  assert.equal(probes, 2);
+  assert.equal(child.document.ids.get("window-btns").hidden, false);
+});
+
+function finalMainTab() {
+  const { main, other, children } = splitWindows();
+  main.document.ids.get("strip").children[1].children[2].dispatch("click", { stopPropagation() {} });
+  assert.equal(main.api.tabs().length, 1);
+  return { main, other, children };
+}
+
+test("moving the last main tab closes its window and preserves the destination on restart", () => {
+  const { main, other } = finalMainTab();
+  const drag = startDrag(main, 0);
+  drag("pointermove", 1250);
+  drag("pointerup", 1250);
+  assert.ok(!main.context.window.closed, "source must wait for the other SPA");
+  const moved = mountChat(other, "a");
+  assert.equal(moved.hidden, false);
+  assert.equal(main.context.window.closed, true);
+  assert.ok(![...main.api.frameOf.keys()].some(uid => uid !== "a"), "no replacement chat");
+  assert.equal(other.api.tabs().length, 2);
+  other.document.ids.get("new-tab").dispatch("click");
+  const restart = makeShell({ local: main.local });
+  assert.deepEqual(Array.from(restart.api.tabs(), t => t.uid), Array.from(other.api.tabs(), t => t.uid));
+});
+
+test("a failed main window handoff does not abandon the source", () => {
+  const { main, other } = finalMainTab();
+  const before = main.api.frameOf.get("a");
+  main.local.set = () => { throw new Error("quota exceeded"); };
+  const drag = startDrag(main, 0);
+  drag("pointermove", 1250);
+  drag("pointerup", 1250);
+  mountChat(other, "a");
+  assert.ok(!main.context.window.closed);
+  assert.equal(main.api.frameOf.get("a"), before);
+  assert.deepEqual([...other.api.frameOf.keys()], ["b"]);
+});
+
+test("missing the destination strip with the only tab does not spawn a third window", () => {
+  const { main, children } = finalMainTab();
+  const drag = startDrag(main, 0);
+  drag("pointermove", 1250, 100);
+  drag("pointerup", 1250, 100);
+  assert.equal(children.length, 1);
+  assert.ok(main.api.frameOf.has("a"));
+});
+
+test("preserve existing buttons on polling and do not flash another chat during a transfer", async () => {
+  const { main, other } = splitWindows();
+  const strip = main.document.ids.get("strip");
+  const first = strip.children[0];
+  await main.api.refreshSessions();
+  assert.ok(strip.children[0] === first, "poll rebuilt the strip");
+  const drag = startDrag(main, 1);
+  drag("pointermove", 1250);
+  assert.equal(main.api.frameOf.get("a").hidden, false, "the dragged background page flashed");
+  drag("pointerup", 1250);
+  assert.equal(other.document.ids.get("strip").children.length, 2, "keep the preview until commit");
+  mountChat(other, "c");
+  assert.equal(other.document.ids.get("strip").children.length, 2);
+  assert.ok(strip.children[0] === first);
+});
+
+test("a refused launcher promotion rolls the move back without retiring the source", async () => {
+  const main = makeShell({ storedTabs: [{ uid: "a" }, { uid: "b" }] });
+  mountChat(main, "a");
+  mountChat(main, "b");
+  const children = capturePopup(main);
+  dragAway(main, 1);
+  const other = makeShell({ popup: children[0], local: main.local, windowFetch: async (url, init = {}) => {
+    if (url.startsWith("/desktop/window?window=")) {
+      if (init.body && JSON.parse(init.body).action === "promote") return { ok: false };
+      return response({ supported: true });
+    }
+    return response({});
+  } });
+  mountChat(other, "b");
+  await new Promise(setImmediate);
+  const drag = startDrag(main, 0);
+  drag("pointermove", 1250);
+  drag("pointerup", 1250);
+  mountChat(other, "a");
+  await new Promise(setImmediate);
+  assert.deepEqual([...other.api.frameOf.keys()], ["b"]);
+  assert.deepEqual([...makeShell({ local: main.local }).api.frameOf.keys()], ["a"]);
+  main.document.ids.get("new-tab").dispatch("click");
+  assert.equal(main.document.ids.get("strip").children.length, 2);
+});
+
+test("one quick drop over another strip is sufficient even with coalesced motion", () => {
+  const { main, other } = splitWindows();
+  const drag = startDrag(other, 0);
+  drag("pointerup", 95 - 1200);
+  assert.ok(main.api.frameOf.has("b"));
+});
+
+function middleClickTab(shell, index = 0) {
+  shell.document.ids.get("strip").children[index].dispatch("auxclick", { button: 1, preventDefault() {} });
+}
+
+test("middle-clicking the only secondary tab closes only its window without a replacement chat", () => {
+  const { main, other } = splitWindows();
+  middleClickTab(other);
+  assert.ok(other.context.window.closed);
+  assert.ok(!main.context.window.closed);
+  assert.deepEqual([...other.api.frameOf.keys()], ["b"]);
+  assert.deepEqual([...main.api.frameOf.keys()], ["a", "c"]);
+});
+
+test("middle-clicking tabs closes a single tab first and then the main window, even with a tray", async () => {
+  const actions = [];
+  const shell = makeShell({ storedTabs: [{ uid: "a" }, { uid: "b" }], windowFetch: async (url, init) => {
+    if (url === "/desktop/keys") return new Promise(() => {});
+    if (init?.body && url === "/desktop/window") actions.push(JSON.parse(init.body).action);
+    return response({ supported: true, tray: true });
+  } });
+  await shell.settle();
+  middleClickTab(shell, 1);
+  assert.deepEqual([...shell.api.frameOf.keys()], ["a"]);
+  assert.deepEqual(actions, []);
+  middleClickTab(shell);
+  await shell.settle();
+  assert.deepEqual(actions, ["close-empty"]);
+  assert.deepEqual([...shell.api.frameOf.keys()], ["a"]);
+  assert.deepEqual(JSON.parse(shell.local.get("coddy.desktop.tabs.v1")), []);
+});
+
+test("middle-clicking the only main tab promotes the other window without moving the closed chat", async () => {
+  const { main, other } = finalMainTab();
+  await new Promise(setImmediate);
+  middleClickTab(main);
+  await new Promise(setImmediate);
+  assert.deepEqual([...main.api.frameOf.keys()], ["a"]);
+  assert.deepEqual([...other.api.frameOf.keys()], ["b"]);
+  assert.deepEqual([...makeShell({ local: main.local }).api.frameOf.keys()], ["b"]);
+});
+
+
+// Two --app launches share an origin, not WindowProxy references.
+function separateWindows(onPromote) {
+  const ports = new Set();
+  class Channel {
+    constructor(name) { this.name = name; ports.add(this); }
+    postMessage(data) {
+      for (const port of ports) {
+        if (port !== this && port.name === this.name) {
+          const copy = structuredClone(data);
+          queueMicrotask(() => port.onmessage?.({ data: copy }));
+        }
+      }
+    }
+    close() { ports.delete(this); }
+  }
+  const main = makeShell({ channels: Channel, storedTabs: [{ uid: "a", route: "#/s/chat" }] });
+  const popup = new FakeElement("window", null);
+  popup.location = new URL("http://desktop.test/desktop/#detached");
+  const session = new Map([["coddy.desktop.tabs.v1", JSON.stringify([{ uid: "b", route: "#/s/other" }])]]);
+  const windowFetch = onPromote && (async (url, init) => {
+    if (url === "/desktop/keys") return new Promise(() => {});
+    if (init?.body && JSON.parse(init.body).action === "promote" && (await onPromote(main)) === false) return { ok: false };
+    return response({ supported: true });
+  });
+  const other = makeShell({ popup, channels: Channel, local: main.local, session, windowFetch });
+  mountChat(main, "a");
+  mountChat(other, "b");
+  return { main, other };
+}
+
+for (const primary of [true, false]) {
+  test(`move between separately launched strips from the ${primary ? "main" : "secondary"} window`, async () => {
+    const { main, other } = separateWindows();
+    const [src, dst] = primary ? [main, other] : [other, main];
+    const id = primary ? "a" : "b";
+    await new Promise(setImmediate);
+    const drag = startDrag(src, 0);
+    const x = primary ? 1250 : -1150;
+    drag("pointermove", x);
+    await new Promise(setImmediate);
+    assert.equal(dst.document.ids.get("strip").children.length, 2);
+    drag("pointerup", x);
+    await new Promise(setImmediate);
+    assert.ok(dst.api.frameOf.has(id));
+    assert.ok(!src.context.window.closed);
+    mountChat(dst, id);
+    await new Promise(setImmediate);
+    assert.equal(dst.api.tabs().length, 2);
+    assert.equal(dst.api.frameOf.get(id).hidden, false);
+    assert.deepEqual(JSON.parse(main.local.get("coddy.desktop.tabs.v1")).map(t => t.uid).sort(), ["a", "b"]);
+  });
+}
+
+test("refuse a cross-environment drop from a separate launch", async () => {
+  const { main, other } = separateWindows();
+  await new Promise(setImmediate);
+  const drag = startDrag(other, 0);
+  drag("pointermove", -1150);
+  drag("pointerup", -1150);
+  await new Promise(setImmediate);
+  assert.ok(main.api.frameOf.has("b"));
+  mountChat(main, "b", "remote");
+  await new Promise(setImmediate);
+  assert.deepEqual([...main.api.frameOf.keys()], ["a"]);
+  assert.deepEqual([...other.api.frameOf.keys()], ["b"]);
+  assert.ok(!other.context.window.closed);
+});
+
+
+test("the launcher closing the main window before replying does not cancel the accepted tab", async () => {
+  const { main, other } = separateWindows(async source => {
+    source.context.window.dispatch("pagehide");
+    source.context.window.close();
+    await new Promise(setImmediate);
+  });
+  await new Promise(setImmediate);
+  const drag = startDrag(main, 0);
+  drag("pointermove", 1250);
+  drag("pointerup", 1250);
+  await new Promise(setImmediate);
+  mountChat(other, "a");
+  await new Promise(setImmediate);
+  await new Promise(setImmediate);
+  assert.ok(main.context.window.closed);
+  assert.deepEqual(Array.from(other.api.tabs(), t => t.uid).sort(), ["a", "b"]);
+  assert.equal(other.api.frameOf.get("a").hidden, false);
+});
+
+test("frameless strips convert desktop coordinates to zoomed CSS pixels", async () => {
+  const shell = makeShell();
+  await shell.settle();
+  const win = shell.context.window;
+  win.innerWidth = 800;
+  win.innerHeight = 640;
+  assert.equal(win.__coddyStrip.hitStrip({ screenX: 100, screenY: 28 }), 80);
+});
+
+
+test("a separate window closing mid-load frees its source for another drag", async () => {
+  const { main, other } = separateWindows();
+  await new Promise(setImmediate);
+  const drag = startDrag(main, 0);
+  drag("pointermove", 1250);
+  drag("pointerup", 1250);
+  await new Promise(setImmediate);
+  assert.ok(other.api.frameOf.has("a"));
+  other.context.window.dispatch("pagehide");
+  other.context.window.close();
+  await new Promise(setImmediate);
+  assert.ok(!main.document.body.inert);
+  assert.deepEqual([...main.api.frameOf.keys()], ["a"]);
+  middleClickTab(main);
+  await new Promise(setImmediate);
+  assert.deepEqual(JSON.parse(main.local.get("coddy.desktop.tabs.v1")), []);
+});
+
+test("a failed promotion between independent windows rolls both strips back", async () => {
+  const { main, other } = separateWindows(() => false);
+  await new Promise(setImmediate);
+  const drag = startDrag(main, 0);
+  drag("pointermove", 1250);
+  drag("pointerup", 1250);
+  await new Promise(setImmediate);
+  mountChat(other, "a");
+  await new Promise(setImmediate);
+  assert.ok(!main.document.body.inert && !other.document.body.inert);
+  assert.deepEqual([...other.api.frameOf.keys()], ["b"]);
+  assert.deepEqual([...main.api.frameOf.keys()], ["a"]);
+  assert.deepEqual([...makeShell({ local: main.local }).api.frameOf.keys()], ["a"]);
+});
+
+test("a visibility change after pagehide must not resurrect a closed neighbour", async () => {
+  const { main, other } = separateWindows();
+  await new Promise(setImmediate);
+  other.context.window.dispatch("pagehide");
+  other.document.visibilityState = "hidden";
+  other.document.dispatch("visibilitychange");
+  other.context.window.close();
+  await new Promise(setImmediate);
+  middleClickTab(main);
+  await new Promise(setImmediate);
+  assert.deepEqual(JSON.parse(main.local.get("coddy.desktop.tabs.v1")), []);
+});
+
+test("a native edge resize takes over even when the pointer moved before the reply", async () => {
+  const actions = [];
+  const gate = deferred();
+  const shell = makeShell({ windowFetch: async (url, init) => {
+    if (url === "/desktop/keys") return new Promise(() => {});
+    if (url === "/desktop/window" && init?.body) {
+      actions.push(JSON.parse(init.body));
+      await gate.promise;
+      return { ok: true, headers: new Headers({ "X-Coddy-Resize": "native" }) };
+    }
+    return response({ supported: true });
+  } });
+  await shell.settle();
+  const edge = shell.document.ids.get("resize-edges").children[7];
+  shell.api.resizeWindowFrom(pointer(edge, 100, 100));
+  edge.dispatch("pointermove", pointer(edge, 110, 108));
+  shell.flushFrame();
+  gate.resolve();
+  await shell.settle();
+  edge.dispatch("pointermove", pointer(edge, 120, 115));
+  shell.flushFrame();
+  edge.dispatch("pointerup", pointer(edge, 120, 115));
+  await shell.settle();
+  assert.deepEqual(actions, [{ action: "resize-begin", direction: edge.dataset.direction }]);
+});
+
+test("X11 pre-fills expansion with the active canvas once per theme", async () => {
+  for (const enabled of [true, false]) {
+    const colors = [];
+    const first = deferred();
+    const shell = makeShell({
+      windowFetch: async (url, init) => {
+        if (url === "/desktop/keys") return new Promise(() => {});
+        if (url === "/desktop/window" && init?.body) {
+          const body = JSON.parse(init.body);
+          if (body.action === "canvas-background") {
+            colors.push(body.color);
+            if (colors.length === 1) await first.promise;
+          }
+        }
+        return response({ supported: true, canvas_background: enabled });
+      },
+    });
+    await shell.settle();
+    const frame = shell.api.frameOf.values().next().value;
+    const palette = { "--text": "#ffffff", "--bg": "#121212", "--coddy-canvas-gradient-bottom": "#0b0b0c" };
+    frame.contentWindow.getComputedStyle = () => ({ getPropertyValue: (key) => palette[key] || "" });
+    shell.api.syncTheme();
+    shell.api.syncTheme();
+    palette["--coddy-canvas-gradient-bottom"] = "#f4f4f5";
+    shell.api.syncTheme();
+    first.resolve();
+    await shell.settle();
+    assert.deepEqual(colors, enabled ? ["#0b0b0c", "#f4f4f5"] : []);
+    shell.api.syncTheme();
+    await shell.settle();
+    assert.deepEqual(colors, enabled ? ["#0b0b0c", "#f4f4f5"] : []);
+  }
 });

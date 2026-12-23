@@ -119,12 +119,17 @@ func Run(ctx context.Context, opts Options) error {
 
 	if addr, ok := runningDesktop(runCtx, opts.Home); ok {
 		if opts.NewChat {
-			if err := askForTab(runCtx, addr, opts.CWD); err != nil {
+			if err := askForTab(runCtx, addr, opts.CWD); err == nil {
+				return nil
+			} else {
 				log.Warn("the desktop already running would not open a chat", "addr", addr, "error", err)
 			}
 		}
+		// A second --app launch has no opener. It must not restore or
+		// overwrite the first window's row, or consume its keyboard queue.
+		url := shellURL(addr) + "#detached"
 		log.Info("a Coddy desktop is already serving here, opening a window on it", "addr", addr)
-		return finishWindow(opts, openWindow(runCtx, opts, shellURL(addr)), shellURL(addr), nil, runCtx)
+		return finishWindow(opts, openWindow(runCtx, opts, url), url, nil, runCtx)
 	}
 
 	if opts.Serve == nil {

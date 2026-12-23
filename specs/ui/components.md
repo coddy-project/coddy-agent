@@ -310,8 +310,16 @@ over one **`<iframe>`** per chat, each frame the web UI of this same server.
   state dot of its chat, its label and a **`×`**; the one in front is marked by
   **`aria-selected`**, a lighter ground and a stronger contour. Inactive tabs retain a quiet contour,
   and an inset accent outline marks keyboard focus without moving a tab. A press that moves within
-  a tab still selects it. A reorder starts only after the pointer crosses a side edge. Dropping or
-  cancelling a drag must not consume the next click. Dragging the empty
+  a tab still selects it. After a small movement threshold the tab follows the pointer along the strip;
+  neighbours shift when the pointer crosses their midpoint. The live chat stays visible during
+  the gesture; only a committed reorder selects the dragged tab. Activity polls update the label
+  and dot in place without rebuilding the buttons. `Escape` cancels the drag. Dropping or
+  cancelling a drag must not consume the next click. Dragging a tab more than **32px** outside it
+  vertically, or more than **32px** past either edge of the viewport horizontally, arms a move instead of a reorder:
+  the status line reads **Release to move tab to new window**, and letting go there detaches the
+  tab into a new window unless another window is the target. With other strips open, a lone
+  tab dropped outside them stays put. A visible strip in another window of
+  the same browser profile previews the tab at the drop position. Dragging the empty
   space moves the window (on native macOS its padding does too) and a double click maximises or restores it, which is what a title bar
   does; a new chat is only the **`+`** or the chord.
 - **A tab's name** is the title of the chat behind it, read from the frame's session-tagged chat header title, or from **`GET /coddy/sessions`** until the frame supplies it. The frame publishes title changes as the chat loads or is renamed, and the strip checks them on its route polling beat. A title from a previous session is ignored. The label is written with **`textContent`**, never **`innerHTML`**: it is operator and model text drawn into a credentialed same-origin document. A chat that has not started is **`New chat`**. The list is read every 2s while visible and every 15s while hidden, and once more 1.5s after a frame first reports a session, because a chat is named after its first message and that message is still being saved as the page learns the session exists.
@@ -326,9 +334,49 @@ over one **`<iframe>`** per chat, each frame the web UI of this same server.
   **`subagents.max_concurrent`** defaults to **10**; running 100 children concurrently requires an
   explicitly sized limit and suitable host and provider capacity. The per-session background task
   limit also applies; see [Subagents](../../docs/features/subagents.md).
-- **The chords are `Ctrl`**, with `Alt` beside every one of them: `Ctrl+T` opens a chat, `Ctrl+W`
+- **Moving a tab between windows** reloads its live route rather than transplanting the frame. A drag
+  outside the strip opens **`/desktop/#detached`** in a popup; a drop on another visible strip of the
+  same desktop and browser profile transfers to that existing window, original or secondary.
+  Related strips exchange `WindowProxy` references through **`__coddyStrip`**. Independent
+  `--app` launches have no opener. They discover each other through a same-origin
+  **`BroadcastChannel`** carrying window geometry, and use per-document channels for preview,
+  the tab descriptor and the commit handshake. They do not copy transcript messages.
+  The source confirms its live route and scope before the receiving strip commits the tab.
+  When X11 closes the old main window during promotion, its `pagehide` cannot cancel the handoff.
+  The receiving window loads the tab in a hidden iframe before confirming the transfer and activates
+  it after success. The move is refused while the frame is loading, its workspace is unsettled, a
+  draft or attachment waits in the composer, or a dirty file editor (`.files-edit-state.is-dirty`)
+  or Settings draft would be lost, and the status line says which. The fresh SPA starts at bare
+  **`/`** without route or workspace. **`coddy:session-scope-ready`** lets the strip set them with
+  **`replaceState`** only when the destination scope matches the source. Completion also requires
+  the destination SPA to mount, storage to succeed, and the source route, scope and snapshot to stay
+  unchanged. Failure leaves the source tab intact and never closes an already existing window; a
+  newly opened popup is closed. An unclaimed transfer expires after the frame-load timeout budget.
+  A successful transfer of the last tab to another existing window closes the source without
+  creating a blank chat. The receiver takes over persistence when the source was the main window.
+  On X11 the launcher also redirects the tray and shortcut grabs to that receiver.
+
+- **What the window remembers** is the list of its tabs (route, session, workspace): in
+  **`localStorage`** for the original window, so its tabs come back across a restart, and in
+  **`sessionStorage`** for a detached one, which a restart does not restore. A popup never restores
+  the copy of its opener's `sessionStorage` it starts with. A second launch starts with its own
+  empty chat, unless `--new-chat` asks the existing main window for a tab. The X11 chord
+  queue (**`/desktop/keys`**) is polled only by the main window. On X11 each secondary popup is
+  associated with its own window through **`GET /desktop/window?window=<32 hex>`**, using the
+  temporary title **`Coddy-<token>`**, PID and XID. Each popup sends every action to its own
+  **`POST /desktop/window?window=...`**; a failed lookup never falls back to the main window.
+  Secondary X11 windows use the shared **Show the system frame** setting exposed in every window
+  menu. By default they have no system frame and provide their own window buttons, empty-strip
+  dragging and edge resizing. Closing a secondary window closes it even with the tray visible,
+  without hiding the main window. Secondary windows on other platforms keep the system frame.
+  When Desktop connects to an existing **`coddy serve`**, the initial HTML and API come from the
+  service, while JavaScript, CSS and chunks come from the Desktop build.
+
+- **The chords are `Ctrl`**, with `Alt` beside the letter and digit ones as a fallback for a
+  browser that keeps a `Ctrl` key to itself (and `Cmd` on a Mac): `Ctrl+T` opens a chat, `Ctrl+W`
   closes the one in front, `Ctrl+1`..`Ctrl+9` switch, and `Ctrl+Tab` / `Ctrl+Shift+Tab` walk the row
-  and wrap at both ends, bringing the tab they reach into sight. Three of the keys never arrive as
+  and wrap at both ends, bringing the tab they reach into sight. Tab cycling takes `Ctrl` alone,
+  because `Alt+Tab` and `Cmd+Tab` belong to the window manager. Three of the keys never arrive as
   key events at all. A Chromium window opened with **`--app`** answers `Ctrl+T`, `Ctrl+W` and
   `Ctrl+Tab` itself - a new browser window, closing the application, and walking its own tabs - and
   a page cannot cancel any of them, so the launcher takes them
@@ -342,10 +390,11 @@ over one **`<iframe>`** per chat, each frame the web UI of this same server.
   frame is same-origin, and not cooperation from the SPA, which is unchanged.
 - **The menu** (**`#menu`**) hangs under the button at the left edge and holds the window's own
   switches: **New chat**, **Open at login**, **Show the tray icon**, **Start minimised** and, while
-  the window can be driven, **Show the system frame**. **The page draws no list of its own**: the
+  the window can be driven, **Show the system frame**. The
   rows come from **`GET /desktop/menu`**, decided by **`shell.MenuRows`** in Go, which is also what
-  the tray icon's `com.canonical.dbusmenu` menu is built from - one list, two menus, and a row added
-  to one appears on the other. The tray's carries two rows the bar's cannot, above a separator:
+  the tray icon's `com.canonical.dbusmenu` menu is built from, so a row added to the server list
+  appears in both. Tab transfers use a drag gesture, not a menu entry. The tray carries two rows the
+  bar cannot, above a separator:
   **Show the window** and **Hide the window**. They are the launcher's, not the page's
   (**`GET`** / **`POST /desktop/settings`**, kept in **`<home>/desktop/settings.json`**), so a tick
   moves only once the launcher says the machine moved with it, and a switch that failed keeps its
@@ -366,8 +415,20 @@ over one **`<iframe>`** per chat, each frame the web UI of this same server.
   square corners looks like a bug beside every other window. The page follows the same shape
   through **`data-window="floating" | "maximised"`** on **`<html>`**, read off the window's own
   size, so it never paints into a corner that was cut away.
-- **The window always keeps a tab**: closing the last one opens an empty chat, since closing the
-  window is what ends the application.
+- **Closing the last tab** with `×` or `Ctrl+W` opens an empty chat. A middle click on the
+  only tab closes the window directly without creating a replacement chat or hiding it in the tray.
+  When the main window closes this way, another open strip takes over without the closed tab.
+- **Double-clicking the empty strip on X11** clears any old bounding shape before requesting
+  maximisation. The shape watcher waits for the state change before restoring rounded corners.
+  The strip also sends the active canvas's bottom colour to X11 when the palette changes.
+  Newly exposed pixels use that opaque background until Chromium paints the larger frame.
+  Setting the background leaves the current frame intact.
+- **KWin on X11** handles interactive moves from the empty strip, including its edge preview,
+  tiling and restoring from a tile. On a frameless edge or corner drag the shell includes the
+  direction in `resize-begin`. `X-Coddy-Resize: native` hands the gesture to KWin instead of
+  sending `resize-by` for each frame. The launcher relays pointer motion and release, respects
+  the 320 × 200 minimum and removes the fixed X Shape mask until the new size settles. Other
+  X11 window managers keep the direct move and resize path.
 - **The theme** is read off the chat in front, which is same-origin: **`--text`**, **`--bg`**,
   **`--accent`**, **`--coddy-danger`** and the four tokens of the canvas the SPA actually paints its
   page with - **`--coddy-canvas-gradient-top`** / **`-bottom`** and the two glows. **The bar is

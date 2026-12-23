@@ -24,6 +24,7 @@ import (
 // cornerRadius is the radius of the window's corners, in pixels. It matches
 // the radius the page rounds its own top corners by.
 const cornerRadius = 10
+const shapeWatchInterval = 120 * time.Millisecond
 
 // roundCorners cuts the corners out of the window, or takes the shape off
 // again when the window should have none.
@@ -37,12 +38,46 @@ const cornerRadius = 10
 // that blinked for as long as the frame was on. A window with no corners to
 // cut is left with no shape at all.
 func (c *x11Control) roundCorners() {
+	c.shapeMu.Lock()
+	defer c.shapeMu.Unlock()
+	c.roundCornersLocked()
+}
+
+// The bounding region has a fixed size. Replacing it on every motion clips
+// the browser's previous buffer while KWin waits for the next one.
+func (c *x11Control) pauseResizeShape(move *kwinMove) {
+	c.shapeMu.Lock()
+	defer c.shapeMu.Unlock()
+	c.resizeOwner = move
+	if win, err := c.window(); err == nil && !c.framed() {
+		c.clearShape(win)
+	}
+}
+
+func (c *x11Control) resumeResizeShape(move *kwinMove) {
+	c.shapeMu.Lock()
+	defer c.shapeMu.Unlock()
+	if c.resizeOwner != move {
+		return
+	}
+	c.resizeOwner = nil
+	c.roundCornersLocked()
+}
+
+func (c *x11Control) roundCornersLocked() {
+	if c.resizeOwner != nil {
+		return
+	}
 	win, err := c.window()
 	if err != nil {
 		return
 	}
 	if c.maximised() || c.framed() {
+		c.shapePausedUntil = time.Time{}
 		c.clearShape(win)
+		return
+	}
+	if time.Now().Before(c.shapePausedUntil) {
 		return
 	}
 	geom, err := xproto.GetGeometry(c.conn, xproto.Drawable(win)).Reply()
@@ -53,20 +88,21 @@ func (c *x11Control) roundCorners() {
 }
 
 // clearShape takes any shape off the window, which is what a framed or
-// maximised one wants.
-func (c *x11Control) clearShape(win xproto.Window) {
-	if !c.shapeReady() {
-		return
-	}
-	if err := shape.MaskChecked(c.conn, shape.SoSet, shape.SkBounding, win, 0, 0, xproto.PixmapNone).Check(); err != nil {
-		logger(c.log).Debug("the window's shape could not be taken off", "error", err)
-	}
-	c.mu.Lock()
+// maximised one wants. c.shapeMu is held.
+func (c *x11Control) clearShape(win xproto.Window) bool {
 	// A window with no corners to keep has nothing for a drag to lay again.
 	c.shapeRects = nil
-	c.mu.Unlock()
+	if c.windowBoundingShaped(win) {
+		if err := shape.MaskChecked(c.conn, shape.SoSet, shape.SkBounding, win, 0, 0, xproto.PixmapNone).Check(); err != nil {
+			logger(c.log).Debug("the window's shape could not be taken off", "error", err)
+			return false
+		}
+		return true
+	}
+	return false
 }
 
+// applyShape sets the bounding region and remembers it for a drag. c.shapeMu is held.
 func (c *x11Control) applyShape(win xproto.Window, rects []xproto.Rectangle) {
 	if !c.shapeReady() {
 		return
@@ -77,11 +113,7 @@ func (c *x11Control) applyShape(win xproto.Window, rects []xproto.Rectangle) {
 		logger(c.log).Debug("the window's corners could not be cut", "error", err)
 		return
 	}
-	// Kept for the drag below, which lays the same shape again without asking
-	// the server anything about the window first.
-	c.mu.Lock()
 	c.shapeRects = rects
-	c.mu.Unlock()
 }
 
 // reapplyShape lays the shape the window already had, again.
@@ -95,9 +127,9 @@ func (c *x11Control) applyShape(win xproto.Window, rects []xproto.Rectangle) {
 // rectangles are the ones already computed, and the request is sent without
 // waiting for an answer: a round trip per frame is what a drag cannot afford.
 func (c *x11Control) reapplyShape() {
-	c.mu.Lock()
+	c.shapeMu.Lock()
+	defer c.shapeMu.Unlock()
 	rects := c.shapeRects
-	c.mu.Unlock()
 	if len(rects) == 0 || !c.shapeReady() {
 		return
 	}
@@ -121,6 +153,11 @@ func resizeShape(rect windowRect) []xproto.Rectangle {
 // reshapeAfterResize puts the corners back before watchShape's next tick.
 // Unlike reapplyShape it cannot reuse shapeRects: their size is the old one.
 func (c *x11Control) reshapeAfterResize(rect windowRect) {
+	c.shapeMu.Lock()
+	defer c.shapeMu.Unlock()
+	if c.resizeOwner != nil || time.Now().Before(c.shapePausedUntil) {
+		return
+	}
 	win, err := c.window()
 	if err != nil {
 		return
@@ -131,7 +168,7 @@ func (c *x11Control) reshapeAfterResize(rect windowRect) {
 	}
 	rects := resizeShape(rect)
 	if len(rects) == 0 {
-		c.roundCorners()
+		c.roundCornersLocked()
 		return
 	}
 	c.applyShape(win, rects)
@@ -210,7 +247,11 @@ func roundedRectangles(w, h uint16, radius int) []xproto.Rectangle {
 // moment later, with nothing in this process having asked for it.
 func (c *x11Control) boundingShaped() bool {
 	win, err := c.window()
-	if err != nil || !c.shapeReady() {
+	return err == nil && c.windowBoundingShaped(win)
+}
+
+func (c *x11Control) windowBoundingShaped(win xproto.Window) bool {
+	if !c.shapeReady() {
 		return false
 	}
 	ext, err := shape.QueryExtents(c.conn, win).Reply()
@@ -232,7 +273,7 @@ func (c *x11Control) watchShape(stop <-chan struct{}) {
 		max    bool
 		framed bool
 	}{}
-	tick := time.NewTicker(120 * time.Millisecond)
+	tick := time.NewTicker(shapeWatchInterval)
 	defer tick.Stop()
 	for {
 		select {

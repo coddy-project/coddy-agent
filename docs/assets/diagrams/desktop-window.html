@@ -2,7 +2,7 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <title>coddy-desktop: one process, one window, a frame per chat</title>
+    <title>coddy desktop: one server, a tab strip per window</title>
     <link rel="stylesheet" href="diagram.css" />
     <style>
       .top {
@@ -42,11 +42,10 @@
     </style>
   </head>
   <body style="--width: 1400px">
-    <h1>coddy-desktop: one process, one window, a frame per chat</h1>
+    <h1>coddy desktop: one server, a tab strip per window</h1>
     <p class="lead">
-      <code>coddy-desktop</code> is one binary: it serves the web interface on a loopback port it remembers and opens a
-      browser window on it in application mode. The page in that window is not the web interface - it is a tab strip
-      over one frame per chat, and the strip drives the window itself.
+      <code>coddy desktop</code> serves the web interface on a remembered loopback port.
+      Each window opens the tab shell on that port. A drag moves a tab to a new or existing window on the same session manager.
     </p>
 
     <div class="cols top">
@@ -62,11 +61,10 @@
             >
           </div>
           <div class="box blue b" id="serve">
-            The HTTP subsystem, and only it
+            The desktop HTTP server
             <span class="sub"
-              >one <code>serve.Supervisor</code> over the shared session manager; the scheduler, the bots, the relay are
-              named in the log and left to <code>coddy serve</code>. No credential is asked: loopback, opened by the
-              person who started it</span
+              >connect to an existing service for this home or start the configured subsystems locally.
+              The desktop listener asks for credentials only with <code>--auth</code></span
             >
           </div>
           <div class="box green b" id="browser">
@@ -77,9 +75,9 @@
             >
           </div>
           <div class="box purple b" id="x11">
-            The window, over X11
+            Windows on X11
             <span class="sub"
-              >the system frame taken off, move and resize by EWMH, rounded corners by Shape, and a passive grab on
+              >a shared frame setting, KWin edge tiling, rounded corners by Shape; the main window has a passive grab on
               <code>Ctrl+T</code> / <code>Ctrl+W</code> / <code>Ctrl+Tab</code>, which an application window would
               otherwise answer itself</span
             >
@@ -102,14 +100,13 @@
           <div class="box blue b" id="page">
             <code>GET /desktop/</code>
             <span class="sub"
-              >one HTML file, one stylesheet, one script. A route of its own would sit behind the sign-in gate, which
-              has no form to answer in an application window</span
+              >when connected to a service, HTML and API come from it; JavaScript, CSS and chunks come from the Desktop build</span
             >
           </div>
-          <div class="group">what the strip asks of the window around it</div>
+          <div class="group">per-window controls on X11; shortcut polling only in the main window</div>
           <div class="box purple" id="window">
-            <code>POST /desktop/window</code>
-            <span class="sub">minimise, maximise, close, move-begin, move-by, decorate, undecorate</span>
+            <code>GET /desktop/window?window=&lt;32 hex&gt;</code>
+            <span class="sub">bind a popup by temporary title, PID and XID; per-window POST controls move, resize and window actions without fallback</span>
           </div>
           <div class="box purple" id="keys">
             <code>GET /desktop/keys</code>
@@ -118,8 +115,7 @@
           <div class="box amber" id="menu">
             <code>GET /desktop/menu</code>
             <span class="sub"
-              >the rows are decided in Go (<code>shell.MenuRows</code>), so the strip's menu and the tray's are one
-              list</span
+              >the launcher supplies the rows shared by the strip and the tray</span
             >
           </div>
           <div class="box amber" id="settings">
@@ -130,10 +126,10 @@
             >
           </div>
           <div class="box core b" id="strip" style="margin-top: 14px">
-            The strip
+            One strip per window
             <span class="sub"
-              >menu, tabs, <code>+</code>, the empty space that drags the window, the arrows for a row too long, and the
-              window buttons. It wears the theme of the chat in front</span
+              >the main window restores its tabs from <code>localStorage</code>.
+              Secondary strips use <code>sessionStorage</code>. Separate launches find each other via <code>BroadcastChannel</code></span
             >
           </div>
         </div>
@@ -202,9 +198,9 @@
 
     <div class="footer">
       <p>
-        Closing the window ends the process, and the server with it. The window is a Linux port: elsewhere the binary
-        builds and serves, and <code>CODDY_DESKTOP_BROWSER</code> still opens a window, but nothing drives it, so the
-        system frame stays and the strip draws no buttons of its own.
+        Drag a tab onto another window's visible strip or away to open <code>/desktop/#detached</code>.
+        The receiving window loads the route in a hidden frame before confirming the transfer; the source keeps its tab until success.
+        Moving the last tab to another open window closes the source. If it was the main window, the receiver takes over.
       </p>
     </div>
 

@@ -32,6 +32,13 @@ import (
 // testing runs tests on goroutines. Re-exec into TestMain to reserve the initial
 // Cocoa thread for Run, exactly as the desktop command does in the real binary.
 func TestMain(m *testing.M) {
+	if os.Getenv("CODDY_NATIVE_DETACH_HELPER") == "1" {
+		if err := nativeDetachIntegration(); err != nil {
+			_, _ = fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
 	if os.Getenv("CODDY_NATIVE_WINDOW_HELPER") == "1" {
 		if err := nativeWindowIntegration(); err != nil {
 			_, _ = fmt.Fprintln(os.Stderr, err)
@@ -108,16 +115,16 @@ func testNativeWindowIntegration(t *testing.T, mode string) {
 				t.Fatalf("native helper exited before it was ready for termination: %v\n%s", err, output.String())
 			case <-ctx.Done():
 				_ = cmd.Process.Kill()
-				<-done
-				t.Fatalf("native helper never became ready for termination: %v\n%s", ctx.Err(), output.String())
+				waitErr := <-done
+				t.Fatalf("native helper never became ready for termination: %v (helper exit: %v)\n%s", ctx.Err(), waitErr, output.String())
 			case <-ticker.C:
 			}
 		}
 		quit := nativeTestCommand(ctx, probe, fmt.Sprint(cmd.Process.Pid), "terminate")
 		if out, err := quit.CombinedOutput(); err != nil || string(out) != "1" {
 			_ = cmd.Process.Kill()
-			<-done
-			t.Fatalf("request native termination: %v: %s\n%s", err, out, output.String())
+			waitErr := <-done
+			t.Fatalf("request native termination: %v: %s (helper exit: %v)\n%s", err, out, waitErr, output.String())
 		}
 	}
 	if err := <-done; err != nil {
