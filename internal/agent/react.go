@@ -4416,7 +4416,7 @@ func (a *Agent) llmProviderInput(rm *config.ResolvedLLM) llm.ProviderInput {
 		DisableStream: !rm.Stream,
 		Timeout:       time.Duration(rm.TimeoutMS) * time.Millisecond,
 		ACP:           rm.ACP,
-		// OpenCode and Codex use this to keep a stable conversation identity.
+		// OpenCode, Codex and OpenAI Responses use this for a stable conversation identity.
 		SessionID: a.state.GetID(),
 	}
 	if st := sessionStatePtr(a.state); st != nil {

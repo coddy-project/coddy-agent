@@ -700,7 +700,7 @@ models:
       lossless_replay: true
 ```
 
-- `use_api` selects `/responses` for an `openai` provider row. Leave it out to keep Chat Completions. This switch is not needed for Codex or a model OpenCode already serves through Responses. For this OpenAI transport, `stream: false` uses a blocking Responses request unless the turn requests native image generation.
+- `use_api` selects `/responses` for an `openai` provider row. Leave it out to keep Chat Completions. This switch is not needed for Codex or a model OpenCode already serves through Responses. For this OpenAI transport, `stream: false` uses a blocking Responses request unless the turn requests native image generation. Responses requests carry a `prompt_cache_key` derived from the conversation id, so a provider can route the turns of one conversation to the same prompt cache; a call with no conversation id omits the field.
 - `dynamic_instructions` puts the standing prompt in the first `developer` item and sends current Coddy state in top-level `instructions`. On compatible models, that field sits outside the cacheable prefix. Coddy refreshes the clock, validated Git metadata, checklist count and active task IDs without keeping old snapshots. The model can ask `coddy_todo_plan_read` or `background_list` for details. Coddy sends free-form extension, hook and browser text in the `user` role. Moving such text in `input` can still break replay.
 - `lossless_replay` retains the completed response's original assistant text, reasoning and function calls in their original order, with their original fields. Coddy replays those items only when the projected prefix before the assistant row, that row and provider scope match. Historical calls are sent as input, never executed again.
 

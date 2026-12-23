@@ -440,8 +440,8 @@ type ProviderInput struct {
 	StreamIdleTimeout time.Duration
 	// SessionID identifies the conversation whose prefix this call continues.
 	// OpenCode uses it in x-opencode-session; Codex derives an opaque
-	// session_id scoped to its route and credential identity. Empty keeps the
-	// transport's per-instance random ID for standalone calls.
+	// session_id scoped to its route and credential identity; OpenAI Responses
+	// derives prompt_cache_key from it. Standalone calls leave it empty.
 	SessionID string
 }
 
