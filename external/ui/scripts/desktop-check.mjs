@@ -559,8 +559,8 @@ async function checkTabLayout(browser, shellURL, frame) {
     )
     .waitFor({ state: "attached" });
   const strip = page.locator("#strip");
-  const resize = async (width) => {
-    await page.setViewportSize({ width, height: 800 });
+  const resize = async (width, height = 800) => {
+    await page.setViewportSize({ width, height });
     await page.waitForFunction((expected) => innerWidth === expected, width);
     // Let this viewport reach the browser's layout and ResizeObserver phase
     // before another input or viewport change can overtake it.
@@ -610,14 +610,41 @@ async function checkTabLayout(browser, shellURL, frame) {
       `the first icon respects the AppKit inset (${single.inset}px)`,
     );
   }
+  const chatSize = () =>
+    page.locator(".frames iframe:not([hidden])").evaluate((frame) => ({
+      width: frame.contentWindow.innerWidth,
+      height: frame.contentWindow.innerHeight,
+    }));
+  const checkChatSize = async (hiddenSize) => {
+    expect(
+      await page.evaluate((expected) => {
+        const active = document.querySelector(".frames iframe:not([hidden])");
+        const hidden = document.querySelector(".frames iframe[hidden]");
+        return (
+          hidden.contentWindow.innerWidth === expected.width &&
+          hidden.contentWindow.innerHeight === expected.height &&
+          active.contentWindow.innerWidth === innerWidth &&
+          active.getBoundingClientRect().bottom === innerHeight &&
+          document.querySelector(".tabs").clientWidth === innerWidth &&
+          document.documentElement.scrollWidth === innerWidth
+        );
+      }, hiddenSize),
+      `the strip and active chat fill the window; the hidden chat stays ${hiddenSize.width}x${hiddenSize.height}`,
+    );
+  };
+  const wideChat = await chatSize();
   await addTabs(1);
-  await resize(390);
+  await resize(390, 680);
+  await checkChatSize(wideChat);
   const pair = await measure();
   expect(
     pair.overflow <= 1 && pair.widths.length === 2,
     `two tabs fit without arrows in a narrow title bar (${JSON.stringify(pair)})`,
   );
+  const narrowChat = await chatSize();
+  await strip.locator(".tab").first().click();
   await resize(1280);
+  await checkChatSize(narrowChat);
   await addTabs(7);
   const fitted = await measure();
   expect(

@@ -12,6 +12,10 @@ Feature: Separate desktop windows
     When I drag the last main tab to another open strip
     Then the source closes without a blank chat and the destination keeps the full row on restart
 
+  Scenario: Resize a detached window with two chats
+    When I resize a detached window and switch back to its first chat
+    Then only the visible chat follows the window and neither chat reloads
+
   Scenario: Close an emptying window with the middle button
     When I middle-click the only tab of a secondary window
     Then the window closes without creating a replacement chat
