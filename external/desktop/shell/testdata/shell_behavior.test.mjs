@@ -1695,3 +1695,23 @@ test("X11 pre-fills expansion with the active canvas once per theme", async () =
     assert.deepEqual(colors, enabled ? ["#0b0b0c", "#f4f4f5"] : []);
   }
 });
+
+test("frame retries keep the shell origin even if a transferred route is not a hash", () => {
+  const shell = makeShell();
+  const tab = shell.api.tabs()[0];
+  const frame = shell.api.frameOf.get(tab.uid);
+  tab.route = "/other.invalid/";
+  shell.fireTimer(shell.api.frameLoadTimers.get(tab.uid));
+  assert.equal(frame.contentWindow.location.href, "http://desktop.test/#/");
+});
+
+test("frame navigation keeps workspace text and route parameters in separate URL components", () => {
+  const workspace = "/work/A & B#one?two";
+  const route = "#/docs/desktop?section=one%20two&mode=read";
+  const shell = makeShell({ storedTabs: [{ uid: "docs", workspace, route }] });
+  const url = shell.api.frameOf.get("docs").contentWindow.location;
+  assert.equal(url.origin, "http://desktop.test");
+  assert.equal(url.pathname, "/");
+  assert.deepEqual([...url.searchParams], [["desktop_workspace", workspace]]);
+  assert.equal(url.hash, route);
+});

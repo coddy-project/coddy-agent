@@ -577,8 +577,7 @@
     if (incoming?.tab !== tab) return;
     const scope = sessionScope(frame);
     if (scope?.scope !== incoming.scope) return rejectTab();
-    const url = new URL(addressOf(tab), location.origin);
-    scope.win.history.replaceState(null, "", url.href);
+    scope.win.history.replaceState(null, "", addressOf(tab));
     incoming.prepared = true;
   }
 
@@ -1061,16 +1060,14 @@
   }
 
   const addressOf = (tab) => {
-    const query = [];
-    if (tab.workspace) {
-      query.push("desktop_workspace=" + encodeURIComponent(tab.workspace));
-    }
-    if (tab.workspacePending) query.push("desktop_workspace_pending=1");
-    return (
-      "/" +
-      (query.length ? "?" + query.join("&") : "") +
-      (tab.route || (tab.session ? "#/s/" + tab.session : "#/"))
-    );
+    // Neither a transferred route nor a workspace may supply the frame's origin.
+    const url = new URL("/", location.origin);
+    if (tab.workspace) url.searchParams.set("desktop_workspace", tab.workspace);
+    if (tab.workspacePending) url.searchParams.set("desktop_workspace_pending", "1");
+    url.hash = typeof tab.route === "string" && tab.route.startsWith("#/")
+      ? tab.route
+      : tab.session ? "#/s/" + tab.session : "#/";
+    return url.href;
   };
 
   function routeOfFrame(frame) {

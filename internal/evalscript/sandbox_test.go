@@ -97,28 +97,27 @@ func TestSandboxGuestExitDoesNotExitHost(t *testing.T) {
 func TestSandboxSleepIsBounded(t *testing.T) {
 	const childEnv = "EVALSCRIPT_SLEEP_TEST_CHILD"
 	if os.Getenv(childEnv) == "1" {
-		if _, err := Run(t.Context(), `return null`, sandboxCallback); err != nil {
-			t.Fatal(err)
-		}
-		ctx, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
+		// Even a warm WASM module can take more than 500 ms to instantiate
+		// under -race. Start the sleep budget at the guest's marker instead.
+		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
-		called := make(chan struct{}, 1)
+		called := make(chan *time.Timer, 1)
 		_, err := Run(ctx, `const os = await import('qjs:os'); await tools.call('mark', {}); os.sleep(3600000); return null`, func(context.Context, string, json.RawMessage) (json.RawMessage, error) {
-			called <- struct{}{}
+			called <- time.AfterFunc(500*time.Millisecond, cancel)
 			return json.RawMessage(`null`), nil
 		})
 		select {
-		case <-called:
+		case timer := <-called:
+			timer.Stop()
 		default:
 			t.Fatalf("sleep probe did not reach its call: %v", err)
 		}
-		if err != nil && !errors.Is(err, context.DeadlineExceeded) {
+		if err != nil && !errors.Is(err, context.Canceled) {
 			t.Fatalf("sleep probe: %v", err)
 		}
 		return
 	}
-	// Allow for a cold WASM compile in the race-instrumented child. The
-	// guest deadline above starts only after warmup.
+	// Bound the entire child, including cold compilation and initialization.
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestSandboxSleepIsBounded$", "-test.v")
