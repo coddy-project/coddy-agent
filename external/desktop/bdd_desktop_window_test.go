@@ -1075,7 +1075,7 @@ func (s *windowState) secondRunOpenedTheRunningDesktop() error {
 	s.mu.Lock()
 	addr := s.servedAddr
 	s.mu.Unlock()
-	want := "--app=http://" + addr + shell.Prefix
+	want := "--app=http://" + addr + shell.Prefix + "#detached"
 	for _, a := range argv {
 		if a == want {
 			return nil

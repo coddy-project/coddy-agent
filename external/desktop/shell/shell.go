@@ -26,9 +26,11 @@ import (
 	"fmt"
 	"html"
 	"net/http"
+	"net/url"
 	"os"
 	"path"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -76,8 +78,14 @@ const FrameSystem FrameKind = "system"
 // WindowFrame describes native chrome the shell must leave clear.
 // A zero value keeps the strip's existing window controls.
 type WindowFrame struct {
-	Kind      FrameKind `json:"frame,omitempty"`
-	LeftInset int       `json:"left_inset,omitempty"`
+	CanvasBackground bool      `json:"canvas_background,omitempty"`
+	Kind             FrameKind `json:"frame,omitempty"`
+	LeftInset        int       `json:"left_inset,omitempty"`
+}
+
+// CanvasWindow fills newly exposed pixels before the browser repaints.
+type CanvasWindow interface {
+	SetCanvasBackground(rgb uint32) error
 }
 
 // FrameSource optionally reports system chrome and its measured space to the strip.
@@ -155,8 +163,7 @@ func Handler(ctl WindowControl) http.Handler { return BrandedHandler(ctl, "", ""
 
 // BrandedHandler inserts only the operator's public title and image.
 func BrandedHandler(ctl WindowControl, title, icon string) http.Handler {
-	// One window, one drag at a time, so the gesture's state belongs to the
-	// handler rather than to a request.
+	// Each bound popup has its own gesture. This one belongs to the main strip.
 	drag := &dragGesture{}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch strings.TrimPrefix(r.URL.Path, Prefix) {
@@ -452,7 +459,44 @@ func (g *dragGesture) under() bool {
 	return g.open
 }
 
+// WindowTarget keeps an independent gesture for the life of one popup.
+type WindowTarget struct {
+	WindowControl
+	Promote func() error
+	drag    dragGesture
+}
+
+// NativeResizer lets the window manager own the complete pointer gesture.
+// A false answer leaves the ordinary resize-begin/resize-by path in charge.
+type NativeResizer interface {
+	TryNativeResize(direction string) bool
+}
+
+type windowResolver interface {
+	TargetWindow(id string, bind bool) *WindowTarget
+}
+
 func serveWindowAction(w http.ResponseWriter, r *http.Request, ctl WindowControl, drag *dragGesture) {
+	var promote func() error
+	if r.URL.RawQuery != "" {
+		if !sameOrigin(r) {
+			http.Error(w, "the window is driven by its own page only", http.StatusForbidden)
+			return
+		}
+		q, err := url.ParseQuery(r.URL.RawQuery)
+		if err != nil || len(q["window"]) != 1 || q.Get("window") == "" {
+			http.Error(w, "expected one window identifier", http.StatusBadRequest)
+			return
+		}
+		// Never fall back to the main window, even while the popup is mapping.
+		resolver, _ := ctl.(windowResolver)
+		ctl = nil
+		if resolver != nil {
+			if target := resolver.TargetWindow(q.Get("window"), r.Method == http.MethodGet); target != nil {
+				ctl, drag, promote = target.WindowControl, &target.drag, target.Promote
+			}
+		}
+	}
 	if r.Method == http.MethodGet {
 		// What the page asks before it draws: a strip that drew a close
 		// button nothing answers would be worse than a system frame.
@@ -482,6 +526,7 @@ func serveWindowAction(w http.ResponseWriter, r *http.Request, ctl WindowControl
 		return
 	}
 	var body struct {
+		Color     string `json:"color"`
 		Action    string `json:"action"`
 		Direction string `json:"direction"`
 		X         int    `json:"x"`
@@ -502,6 +547,28 @@ func serveWindowAction(w http.ResponseWriter, r *http.Request, ctl WindowControl
 		err = ctl.Minimise()
 	case "maximise":
 		err = ctl.ToggleMaximise()
+	case "canvas-background":
+		canvas, ok := ctl.(CanvasWindow)
+		if !ok {
+			http.Error(w, "this window has no canvas background", http.StatusNotImplemented)
+			return
+		}
+		hex, prefixed := strings.CutPrefix(body.Color, "#")
+		rgb, parseErr := strconv.ParseUint(hex, 16, 24)
+		if !prefixed || len(hex) != 6 || parseErr != nil {
+			http.Error(w, "expected a #rrggbb color", http.StatusBadRequest)
+			return
+		}
+		err = canvas.SetCanvasBackground(uint32(rgb))
+	case "promote":
+		if promote == nil {
+			http.Error(w, "no such secondary window", http.StatusConflict)
+			return
+		}
+		err = promote()
+	case "close-empty":
+		// A move leaves nothing to put in the tray.
+		err = ctl.Close()
 	case "close":
 		// The launcher can give closing a different meaning when a tray is
 		// present. Other window controls keep their ordinary close behavior.
@@ -521,6 +588,11 @@ func serveWindowAction(w http.ResponseWriter, r *http.Request, ctl WindowControl
 		}
 		err = ctl.MoveBy(body.X, body.Y)
 	case "resize-begin":
+		if native, ok := ctl.(NativeResizer); ok && native.TryNativeResize(body.Direction) {
+			drag.end()
+			w.Header().Set("X-Coddy-Resize", "native")
+			break
+		}
 		if err = ctl.BeginResize(); err == nil {
 			drag.begin()
 		}

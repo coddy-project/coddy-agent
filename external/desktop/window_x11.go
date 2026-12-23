@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/EvilFreelancer/coddy-agent/external/desktop/shell"
 	"github.com/jezek/xgb"
 	"github.com/jezek/xgb/xproto"
 )
@@ -36,9 +37,15 @@ type x11Control struct {
 	log *slog.Logger
 	pid int
 
-	conn *xgb.Conn
-	root xproto.Window
-	win  xproto.Window
+	conn      *xgb.Conn
+	root      xproto.Window
+	win       xproto.Window
+	winMu     sync.Mutex
+	claimed   bool
+	targetID  string
+	targetsMu sync.Mutex
+	targets   map[string]*x11Control
+	binding   *shell.WindowTarget
 
 	// shapeOnce loads the Shape extension on first use; shaped says whether
 	// this server has it (window_shape_x11.go).
@@ -54,12 +61,16 @@ type x11Control struct {
 	// shapeRects is the shape the window has now, kept so a drag can lay it
 	// again per frame without asking the server about the window first
 	// (window_shape_x11.go). Nil while the window has no corners to keep.
-	shapeRects []xproto.Rectangle
+	shapeMu          sync.Mutex
+	shapeRects       []xproto.Rectangle
+	shapePausedUntil time.Time
+	resizeOwner      *kwinMove
 
 	// mu guards where a drag started from, which the page sets once and then
 	// measures every move against.
 	mu                                 sync.Mutex
 	originX, originY, originW, originH int
+	kwinMove                           *kwinMove
 }
 
 // newWindowControl answers the control for this session. A session that is not
@@ -80,6 +91,22 @@ func newWindowControl(log *slog.Logger, pid int) WindowControl {
 }
 
 func (c *x11Control) Supported() bool { return c != nil && c.conn != nil }
+
+func (c *x11Control) Frame() shell.WindowFrame {
+	return shell.WindowFrame{CanvasBackground: true}
+}
+
+// X11 exposes the enlarged surface before Chromium submits a frame at its
+// new size. Set the background pixel ahead of time, without clearing the
+// current frame. The high byte keeps a 32-bit ARGB window opaque and is
+// ignored for a 24-bit RGB window.
+func (c *x11Control) SetCanvasBackground(rgb uint32) error {
+	win, err := c.window()
+	if err != nil {
+		return err
+	}
+	return xproto.ChangeWindowAttributesChecked(c.conn, win, xproto.CwBackPixel, []uint32{0xff000000 | rgb}).Check()
+}
 
 // atom interns a name once per call; the X server caches them, and a desktop
 // asks for a handful of them over its lifetime.
@@ -124,11 +151,18 @@ func (c *x11Control) ours(pid int) bool {
 
 // window finds the browser window of this run and remembers it.
 func (c *x11Control) window() (xproto.Window, error) {
+	c.winMu.Lock()
+	defer c.winMu.Unlock()
 	if c.win != 0 {
 		if _, err := xproto.GetWindowAttributes(c.conn, c.win).Reply(); err == nil {
-			return c.win, nil
+			if c.targetID == "" || c.targetMarker(c.win) == c.targetID {
+				return c.win, nil
+			}
 		}
 		c.win = 0
+	}
+	if c.claimed {
+		return 0, errors.New("desktop: window has closed")
 	}
 	list, err := c.atom("_NET_CLIENT_LIST")
 	if err != nil {
@@ -148,8 +182,14 @@ func (c *x11Control) window() (xproto.Window, error) {
 		if err != nil || len(p.Value) < 4 {
 			continue
 		}
-		if c.ours(int(xgb.Get32(p.Value))) {
+		if c.ours(int(xgb.Get32(p.Value))) && !c.hasTargetMarker(w) {
+			id, err := c.markWindow(w)
+			if err != nil {
+				continue
+			}
 			c.win = w
+			c.targetID = id
+			c.claimed = true
 			return w, nil
 		}
 	}
@@ -211,6 +251,13 @@ func (c *x11Control) setMotif(decorations bool) error {
 	xgb.Put32(data[0:], 2)
 	if decorations {
 		xgb.Put32(data[8:], 1)
+	}
+	// A reload rebinds the strip, not the native window. Reapplying the
+	// same hint would flash the entire window and could unminimise it.
+	current, err := xproto.GetProperty(c.conn, false, win, hints, hints, 0, 5).Reply()
+	if err == nil && len(current.Value) >= 12 && xgb.Get32(current.Value)&2 != 0 &&
+		xgb.Get32(current.Value[8:]) == xgb.Get32(data[8:]) && c.framed() == decorations {
+		return nil
 	}
 	// The order is the whole trick, and it is not the obvious one.
 	//
@@ -361,6 +408,18 @@ func (c *x11Control) ToggleMaximise() error {
 	if err != nil {
 		return err
 	}
+	c.shapeMu.Lock()
+	defer c.shapeMu.Unlock()
+	win, err := c.window()
+	if err != nil {
+		return err
+	}
+	// An explicit bounding shape keeps its old dimensions when KWin
+	// enlarges the window. Remove it before the state message, and keep
+	// the watcher from restoring it while the old state is still visible.
+	if !c.framed() && c.clearShape(win) {
+		c.shapePausedUntil = time.Now().Add(shapeWatchInterval)
+	}
 	// 2 = toggle, and the last word is the source indication: 1, a normal
 	// application, which is what the window manager's focus-stealing rules
 	// expect from a window asking about itself.
@@ -372,26 +431,19 @@ func (c *x11Control) ToggleMaximise() error {
 // system close button, so nothing of the session is lost.
 func (c *x11Control) Close() error { return c.message("_NET_CLOSE_WINDOW", 0, 1) }
 
-// BeginMove and MoveBy move the window from the page, rather than handing it
-// to the window manager's own move loop.
-//
-// The obvious implementation is _NET_WM_MOVERESIZE, which is what a title bar
-// sends, and it is wrong here: the move loop ends when the window manager sees
-// the mouse button released, and the button was pressed inside the browser's
-// window, so the release goes to the browser and never to the manager. The
-// window then follows the pointer after the button is up, until something else
-// takes the grab - exactly as if a drag had got stuck. The page holds the
-// pointer for the whole gesture (it captured it), so the page is what has to
-// drive the move and end it.
-//
-// What is lost is the manager's own snapping and edge tiling during the drag.
-// What is gained is a drag that stops when the button does.
-// BeginMove takes note of where the window stands, and lets it loose when the
-// window manager has it pinned - maximised, or quick-tiled against an edge.
-// pointerX and pointerY are where the pointer took hold, in root coordinates,
-// so a window that gets its own size back can be put back under it
-// (planDragStart, drag.go).
+// BeginMove gives KWin its own interactive move for snapping and edge tiling.
+// Elsewhere the browser captures the pointer for the whole gesture and places
+// the window itself, so no window manager grab can outlive the button release.
 func (c *x11Control) BeginMove(pointerX, pointerY int) error {
+	c.mu.Lock()
+	c.cancelKWinMove()
+	c.kwinMove = nil
+	native := c.tryKWinMove(kwinMoveWindow, "")
+	c.mu.Unlock()
+	if native {
+		return nil
+	}
+
 	cur, err := c.rect()
 	if err != nil {
 		return err
@@ -418,6 +470,10 @@ func (c *x11Control) BeginMove(pointerX, pointerY int) error {
 
 func (c *x11Control) MoveBy(dx, dy int) error {
 	c.mu.Lock()
+	if c.kwinMove != nil {
+		c.mu.Unlock()
+		return nil
+	}
 	x, y := c.originX+dx, c.originY+dy
 	c.mu.Unlock()
 	x, y = clampMove(x, y)
@@ -439,6 +495,8 @@ func (c *x11Control) BeginResize() error {
 		return err
 	}
 	c.mu.Lock()
+	c.cancelKWinMove()
+	c.kwinMove = nil
 	c.originX, c.originY, c.originW, c.originH = cur.X, cur.Y, cur.W, cur.H
 	c.mu.Unlock()
 	return nil

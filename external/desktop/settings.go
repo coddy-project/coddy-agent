@@ -273,10 +273,18 @@ func (s *SettingsStore) applyFrame(framed bool) error {
 		// next launch opens the window that way from the start.
 		return nil
 	}
+	var err error
 	if framed {
-		return win.Decorate()
+		err = win.Decorate()
+	} else {
+		err = win.Undecorate()
 	}
-	return win.Undecorate()
+	if err != nil {
+		if c, ok := win.current().(interface{ closed() bool }); ok && c.closed() {
+			return nil
+		}
+	}
+	return err
 }
 
 func (s *SettingsStore) applyTray(show bool) error {

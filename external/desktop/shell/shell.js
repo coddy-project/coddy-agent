@@ -23,6 +23,11 @@
   "use strict";
 
   const STORE_KEY = "coddy.desktop.tabs.v1";
+  let detached = location.hash === "#detached";
+  const openedByScript = !!window.opener;
+  let retiring = false;
+  const transfers = new Map();
+  let incoming = null;
   // How often the strip asks what its chats are doing. The dot on a tab is
   // only as live as this, so a window someone is looking at asks every couple
   // of seconds; one nobody is looking at asks rarely, since the answer is only
@@ -42,6 +47,8 @@
   // spin on a request that will keep failing.
   const CHORD_RETRY_MS = 2000;
   const DRAG_THRESHOLD_PX = 4;
+  const TAB_DRAG_THRESHOLD_PX = 8;
+  const DETACH_GAP_PX = 32;
   const FRAME_LOAD_TIMEOUT_MS = 10000;
   const FRAME_LOAD_RETRIES = 2;
 
@@ -152,6 +159,28 @@
     root.dataset.theme = /light/i.test(theme) ? "light" : "dark";
   }
 
+  // A maximised X11 surface may be visible before the browser even emits
+  // resize. Prime its background on theme changes, not on the click path.
+  let canvasSupported = false;
+  let canvasColor = "";
+  let canvasPending = false;
+  async function syncCanvasBackground() {
+    if (!canvasSupported || canvasPending) return;
+    canvasPending = true;
+    try {
+      // A theme switch can overtake the response. Read the latest palette
+      // after each write and leave any failed request for the next sync.
+      while (canvasSupported) {
+        const color = root.style.getPropertyValue("--canvas-bottom") || root.style.getPropertyValue("--bg");
+        if (color === canvasColor || !/^#[0-9a-f]{6}$/i.test(color)) return;
+        if (!(await askWindow("canvas-background", { color }))) return;
+        canvasColor = color;
+      }
+    } finally {
+      canvasPending = false;
+    }
+  }
+
   // The real colours, taken off the chat in front: the frames are same-origin,
   // so their computed style is readable, and the SPA needs no change to be
   // read. A frame still loading answers empty strings and is left alone.
@@ -167,8 +196,11 @@
       );
       if (!values[0] || !values[1]) return;
       values.forEach((value, i) => {
-        if (value) root.style.setProperty(THEME_TARGETS[i], value);
+        if (value && root.style.getPropertyValue(THEME_TARGETS[i]) !== value) {
+          root.style.setProperty(THEME_TARGETS[i], value);
+        }
       });
+      syncCanvasBackground();
     } catch {
       /* a frame that cannot be read keeps the fallback palette */
     }
@@ -276,7 +308,15 @@
 
   function load() {
     try {
-      const raw = localStorage.getItem(STORE_KEY);
+      // A popup starts with a copy of its opener's sessionStorage. Never
+      // restore that copy, even when detaching from another popup.
+      if (detached && window.opener) {
+        incoming = window.opener.__coddyTakeTab(window);
+        if (!incoming) throw new Error("Expired tab transfer");
+        document.body.inert = true;
+      }
+      const raw = incoming ? incoming.snapshot :
+        (detached ? sessionStorage : localStorage).getItem(STORE_KEY);
       const parsed = raw ? JSON.parse(raw) : null;
       if (Array.isArray(parsed) && parsed.length) {
         tabs = parsed
@@ -299,35 +339,354 @@
           }));
       }
     } catch {
+      if (detached && window.opener) window.close();
       tabs = [];
     }
     if (!tabs.length) {
       tabs = [{ uid: uid(), session: null, route: "#/", workspace: "" }];
     }
     activeUid = tabs[0].uid;
+    if (incoming) incoming.tab = tabs[0];
   }
 
-  function save() {
+  function save(list = tabs, primary = !detached) {
+    if (retiring) return false;
     try {
-      localStorage.setItem(STORE_KEY, JSON.stringify(tabs));
+      (primary ? localStorage : sessionStorage).setItem(STORE_KEY, JSON.stringify(list));
+      return true;
     } catch {
-      /* a window that cannot remember its tabs still works */
+      return false; // Ordinary tabs still work, but a transfer must not commit.
+    }
+  }
+
+  // --- moving a tab between windows --------------------------------------
+
+  function showStatus(message, duration = 3000) {
+    clearTimeout(copyStatusTimer);
+    if (copyStatus.textContent !== message) copyStatus.textContent = message;
+    if (duration) copyStatusTimer = setTimeout(() => { copyStatus.textContent = ""; }, duration);
+  }
+
+  // Moving an iframe to another document would unload it. Reopen its live
+  // route instead, but keep the original until the new SPA has mounted.
+  function canMove(tab, frame) {
+    if (!frame || !spaReady(frame) || tab.workspacePending || !sessionScope(frame)) {
+      showStatus("Wait for the tab to finish loading");
+      return false;
+    }
+    const doc = frame.contentDocument;
+    if (doc.getElementById("composer")?.value || doc.querySelector('[data-testid="composer-attachment-chip"]')) {
+      showStatus("Send or clear the draft first");
+      return false;
+    }
+    if (doc.querySelector(".files-edit-state.is-dirty") || doc.querySelector('[data-testid="settings-save"].is-dirty')) {
+      showStatus("Save your changes first");
+      return false;
+    }
+    return true;
+  }
+
+  // Keep WindowProxies, not callbacks into the document that opened us.
+  // Siblings can then exchange tabs even after that document closes.
+  const peers = new Set();
+  function* liveStrips() {
+    for (const peer of peers) {
+      if (peer.closed) {
+        peers.delete(peer);
+        continue;
+      }
+      let other;
+      try {
+        other = peer.__coddyStrip;
+      } catch {
+        peers.delete(peer); // No longer the same origin.
+      }
+      if (other) yield { peer, strip: other };
+    }
+  }
+
+  function linkWindows(child) {
+    const neighbours = child.__coddyStrip.peers;
+    for (const { peer, strip } of liveStrips()) {
+      strip.peers.add(child);
+      neighbours.add(peer);
+    }
+    peers.add(child);
+    neighbours.add(window);
+  }
+
+  function openDetached(point) {
+    const position = `,left=${point.screenX - 100},top=${point.screenY - 20}`;
+    try {
+      return window.open("/desktop/#detached", "_blank", `popup,width=1100,height=760${position}`);
+    } catch {
+      return null; // Some engines throw for a blocked popup.
+    }
+  }
+
+  function detachTab(tab, point, target) {
+    if (incoming || retiring || !tabs.includes(tab)) return;
+    if (!target && tabs.length === 1 && !allStrips().next().done) {
+      showStatus("Drop the tab on the other window's tab strip");
+      return;
+    }
+    const pending = transfers.get(tab.uid);
+    if (pending && !pending.child.closed) return;
+    pending?.cancel();
+    const frame = frameOf.get(tab.uid);
+    if (!canMove(tab, frame)) return;
+    syncFrameSessions();
+    const snapshot = () => JSON.stringify([{
+      ...tab, workspace: workspaceInSourceFrame(tab) || tab.workspace,
+    }]);
+    const initial = snapshot();
+    const scope = sessionScope(frame).scope;
+    const child = target ? target.peer : openDetached(point);
+    if (!child) {
+      showStatus("Could not open a new window");
+      return;
+    }
+    const valid = (route, destinationScope) => !child.closed && tabs.includes(tab) && canMove(tab, frame) &&
+      scope === destinationScope && sessionScope(frame).scope === scope &&
+      routeOfFrame(frame) === route && snapshot() === initial;
+    const finish = (route, destinationScope, takeOver) => {
+      if (transfers.get(tab.uid)?.finish !== finish) return false;
+      clearTimeout(timer);
+      transfers.delete(tab.uid);
+      if (transfer.checked) {
+        document.body.inert = false;
+        if (transfer.promoting) {
+          retiring = false;
+          save();
+        }
+      }
+      if (!valid(route, destinationScope)) {
+        showStatus("Could not move tab");
+        return false;
+      }
+      if (!target) linkWindows(child);
+      if (target && tabs.length === 1) {
+        // closeTab would create a new chat, navigate it and overwrite the
+        // row the receiving window just saved for the next launch.
+        const restore = () => {
+          retiring = false;
+          document.body.inert = false;
+          save();
+          showStatus("Could not transfer the window");
+        };
+        if (!detached && !takeOver?.(windowDriven && !systemFrame, restore)) {
+          showStatus("Could not transfer the window");
+          return false;
+        }
+        retiring = true;
+        document.body.inert = true;
+        if (detached || !windowDriven) closeSecondary();
+        else if (systemFrame) askWindow("close-empty");
+      } else {
+        closeTab(tab.uid);
+      }
+      return true;
+    };
+    const cancel = () => {
+      finish(null, null);
+      if (child.closed) return;
+      if (target) target.strip.cancel(finish, key);
+      else child.close();
+    };
+    const timer = setTimeout(cancel, FRAME_LOAD_TIMEOUT_MS * (FRAME_LOAD_RETRIES + 1));
+    const key = crypto.randomUUID();
+    const offer = { snapshot: initial, scope, finish, key };
+    const transfer = { child, key, finish, cancel, popup: target ? null : offer };
+    if (target?.strip.send) {
+      // A separate launch cannot call finish synchronously. Validate the
+      // source first and hold it intact until the destination commits.
+      transfer.check = (route, destinationScope) => {
+        if (retiring || transfer.checked || !valid(route, destinationScope)) return null;
+        transfer.checked = true;
+        transfer.promoting = !detached && tabs.length === 1;
+        if (transfer.promoting) retiring = true;
+        document.body.inert = true;
+        return { promote: transfer.promoting, native: windowDriven && !systemFrame };
+      };
+      transfer.complete = ok => {
+        document.body.inert = false;
+        if (!ok || !transfer.checked) return finish(null, null);
+        clearTimeout(timer);
+        transfers.delete(tab.uid);
+        if (tabs.length > 1) closeTab(tab.uid);
+        else if (detached || !windowDriven) closeSecondary();
+        else if (systemFrame) askWindow("close-empty");
+      };
+      Object.assign(target.index, { screenX: point.screenX, screenY: point.screenY });
+    }
+    transfers.set(tab.uid, transfer);
+    if (target && !target.strip.receive(offer, target.index)) {
+      target.strip.clearPreview();
+      cancel();
+    }
+  }
+
+  window.addEventListener("pagehide", () => {
+    for (const transfer of transfers.values()) {
+      // KWin may deliver pagehide before the promote HTTP response reaches
+      // the successor. Its prepared frame now owns the handoff.
+      if (!transfer.promoting) transfer.cancel();
+    }
+    if (incoming && !incoming.popup) rejectTab();
+  });
+
+  window.__coddyTakeTab = (child) => {
+    for (const transfer of transfers.values()) {
+      if (transfer.child === child && transfer.popup) {
+        return { ...transfer.popup, popup: true };
+      }
+    }
+    return null;
+  };
+
+  // Stage a frame outside the saved list. Other tabs remain usable while it
+  // loads, and cancellation must never close an existing destination window.
+  function receiveTab(offer, index) {
+    if (incoming || retiring || draggedTabUid) return false;
+    const [tab] = JSON.parse(offer.snapshot);
+    if (frameOf.has(tab.uid)) return false;
+    incoming = { ...offer, tab, before: tabs[index] };
+    ensureFrame(tab).hidden = true;
+    return true;
+  }
+
+  function rejectTab() {
+    const transfer = incoming;
+    incoming = null;
+    if (transfer.remote) {
+      clearTimeout(transfer.timer);
+      document.body.inert = false;
+      save();
+    }
+    transfer.finish(null, null);
+    if (transfer.popup) window.close();
+    else {
+      clearPreview();
+      renderFrames();
+    }
+  }
+
+  // The new SPA may have read a different environment from localStorage.
+  // Do not expose the session id or workspace to it before the scope check.
+  function prepareTab(tab, frame) {
+    if (incoming?.tab !== tab) return;
+    const scope = sessionScope(frame);
+    if (scope?.scope !== incoming.scope) return rejectTab();
+    scope.win.history.replaceState(null, "", addressOf(tab));
+    incoming.prepared = true;
+  }
+
+  function acceptTab() {
+    if (!incoming?.prepared) return;
+    const { tab, before, popup, finish } = incoming;
+    const frame = frameOf.get(tab.uid);
+    const scope = sessionScope(frame);
+    if (!scope || !spaReady(frame)) return;
+    const next = tabs.slice();
+    const index = tabs.indexOf(before);
+    if (!popup) next.splice(index < 0 ? next.length : index, 0, tab);
+    if (!save(next)) return rejectTab();
+    if (incoming.remote) return acceptRemote(incoming, next, routeOfFrame(frame), scope.scope);
+    let promotion;
+    const takeOver = (nativeHandoff, restore) => {
+      if (nativeHandoff && !windowDriven) return false;
+      if (!save(next, true)) return false;
+      if (nativeHandoff) {
+        // Issue the close from the surviving window, not the one about to
+        // unload. X11 moves the launcher's grabs and tray target with it.
+        promotion = { result: askWindow("promote"), restore };
+      } else {
+        becomeMain();
+      }
+      return true;
+    };
+    if (!finish(routeOfFrame(frame), scope.scope, takeOver)) {
+      if (!popup) save();
+      return rejectTab();
+    }
+    if (promotion) {
+      const transfer = incoming;
+      transfer.prepared = false;
+      document.body.inert = true;
+      promotion.result.then(ok => {
+        if (incoming !== transfer) return;
+        document.body.inert = false;
+        if (!ok) {
+          promotion.restore();
+          save();
+          return rejectTab();
+        }
+        becomeMain();
+        commitTab(next);
+      });
+      return;
+    }
+    commitTab(next);
+  }
+
+  function commitTab(next) {
+    const { tab, popup } = incoming;
+    clearTimeout(incoming.timer);
+    incoming = null;
+    if (popup) {
+      window.opener = null;
+      document.body.inert = false;
+    } else {
+      tabs = next;
+      clearPreview();
+      activate(tab.uid);
+      window.focus();
     }
   }
 
   // --- the window --------------------------------------------------------
 
+  // A popup must never send a window action to the launcher's main window.
+  // history.state survives reload, unlike the script, and unlike sessionStorage
+  // is not copied from the window that detached this tab.
+  let windowURL = "/desktop/window";
+  const shellTitle = document.title;
+  let appliedFrame;
+  let frameChange = Promise.resolve();
+
+  function becomeMain() {
+    detached = false;
+    windowURL = "/desktop/window";
+    window.history.replaceState(null, "", "/desktop/");
+    watchChords();
+  }
+
+  function bindDetachedWindow() {
+    const previous = window.history.state?.desktopWindow;
+    const token = /^[a-f0-9]{32}$/.test(previous) ? previous : crypto.randomUUID().replaceAll("-", "");
+    window.history.replaceState({ desktopWindow: token }, "");
+    windowURL += "?window=" + token;
+    // X11 sees the browser PID for every window. The temporary title lets
+    // the launcher identify this one, then it pins the XID for later calls.
+    document.title = "Coddy-" + token;
+    readWindowSupport();
+  }
+
   async function askWindow(action, extra) {
+    return (await postWindow(action, extra))?.ok === true;
+  }
+
+  async function postWindow(action, extra) {
+    if (detached && !windowDriven) return null;
     try {
-      const res = await fetch("/desktop/window", {
+      return await fetch(windowURL, {
         method: "POST",
         credentials: "same-origin",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action, ...(extra || {}) }),
       });
-      return res.ok;
     } catch {
-      return false;
+      return null;
     }
   }
 
@@ -336,13 +695,14 @@
   // "no". It is asked again until there is a window, and then left alone.
   async function readWindowSupport(attempt = 0) {
     try {
-      const res = await fetch("/desktop/window", {
+      const res = await fetch(windowURL, {
         credentials: "same-origin",
         headers: { Accept: "application/json" },
       });
       if (res.ok) {
         const body = await res.json();
         windowDriven = body && body.supported === true;
+        canvasSupported = windowDriven && body.canvas_background === true;
         systemFrame = windowDriven && body.frame === "system";
         if (systemFrame) root.dataset.frame = "system";
         else delete root.dataset.frame;
@@ -356,13 +716,34 @@
     } catch {
       windowDriven = false;
     }
+    if (detached && (windowDriven || attempt >= 5)) document.title = shellTitle;
+    if (detached && windowDriven) await applyDetachedFrame();
     syncWindowButtons();
     if (windowDriven) {
+      if (canvasSupported) syncTheme();
       if (!menu.hidden) renderMenu();
       syncWindowShape();
       return;
     }
-    if (attempt < 40) setTimeout(() => readWindowSupport(attempt + 1), 500);
+    if (attempt < (detached ? 5 : 40)) {
+      setTimeout(() => readWindowSupport(attempt + 1), detached ? 200 : 500);
+    }
+  }
+
+  function applyDetachedFrame() {
+    if (!detached || !windowDriven) return;
+    frameChange = frameChange.then(async () => {
+      const framed = settings.framed;
+      if (appliedFrame === framed) return;
+      if (await askWindow(framed ? "decorate" : "undecorate")) {
+        appliedFrame = framed;
+        delete settingsError.framed;
+      } else {
+        settingsError.framed = "Could not change the system frame";
+        showStatus(settingsError.framed);
+      }
+    });
+    return frameChange;
   }
 
   // Minimise, maximise and close belong to the bar only while the bar is the
@@ -403,19 +784,13 @@
     const filled =
       Math.abs(window.outerWidth - screen.availWidth) <= 2 &&
       Math.abs(window.outerHeight - screen.availHeight) <= 2;
-  document.documentElement.dataset.window = filled ? "maximised" : "floating";
+    const state = filled ? "maximised" : "floating";
+    if (root.dataset.window !== state) root.dataset.window = state;
     syncResizeEdges();
   }
 
-  // Dragging the bar moves the window, and the page drives the move from the
-  // first pixel to the button coming up.
-  //
-  // The obvious way - handing the window to the window manager's own move loop
-  // with _NET_WM_MOVERESIZE, the way a title bar does - leaves the window
-  // stuck to the pointer: the button was pressed inside this page, so the
-  // release is delivered here and the manager's loop never sees it end. The
-  // page captures the pointer instead and asks for one move per frame, which
-  // stops exactly when the gesture does.
+  // The launcher lets KWin drive the interactive move for edge tiling. Other
+  // backends use the captured pointer deltas until the button comes up.
   function dragWindowFrom(e) {
     if (!windowDriven || e.button !== 0) return;
     const zone = e.currentTarget;
@@ -483,6 +858,7 @@
         begun
           .then(() => send())
           .then(() => askWindow("move-end"))
+          .then(() => announce())
           .catch(() => {
             /* the window is gone, and so is the drag */
           });
@@ -539,23 +915,30 @@
       });
       return draining;
     };
-    const begun = askWindow("resize-begin").then((ok) => {
-      began = ok;
-      if (ok && pending && !frame) frame = requestAnimationFrame(send);
-      return ok;
+    const begun = postWindow("resize-begin", { direction }).then((res) => {
+      // KWin follows the physical button all the way to release. Do not
+      // race its synchronized resize with queued browser geometry requests.
+      if (!res?.ok || res.headers?.get("X-Coddy-Resize") === "native") {
+        cleanup();
+        return false;
+      }
+      began = true;
+      if (pending && !frame) frame = requestAnimationFrame(send);
+      return true;
     });
     const onMove = (m) => {
       pending = [m.screenX - startX, m.screenY - startY];
       if (!frame) frame = requestAnimationFrame(send);
     };
-    const stop = () => {
+    const stop = async () => {
+      cleanup();
+      if (await begun) {
+        await send();
+        await askWindow("move-end");
+      }
+    };
+    const cleanup = () => {
       if (frame) cancelAnimationFrame(frame);
-      begun
-        .then(() => send())
-        .then(() => askWindow("move-end"))
-        .catch(() => {
-          /* the window is gone, and so is the drag */
-        });
       zone.removeEventListener("pointermove", onMove);
       zone.removeEventListener("pointerup", stop);
       zone.removeEventListener("pointercancel", stop);
@@ -677,16 +1060,14 @@
   }
 
   const addressOf = (tab) => {
-    const query = [];
-    if (tab.workspace) {
-      query.push("desktop_workspace=" + encodeURIComponent(tab.workspace));
-    }
-    if (tab.workspacePending) query.push("desktop_workspace_pending=1");
-    return (
-      "/" +
-      (query.length ? "?" + query.join("&") : "") +
-      (tab.route || (tab.session ? "#/s/" + tab.session : "#/"))
-    );
+    // Neither a transferred route nor a workspace may supply the frame's origin.
+    const url = new URL("/", location.origin);
+    if (tab.workspace) url.searchParams.set("desktop_workspace", tab.workspace);
+    if (tab.workspacePending) url.searchParams.set("desktop_workspace_pending", "1");
+    url.hash = typeof tab.route === "string" && tab.route.startsWith("#/")
+      ? tab.route
+      : tab.session ? "#/s/" + tab.session : "#/";
+    return url.href;
   };
 
   function routeOfFrame(frame) {
@@ -706,6 +1087,9 @@
     if (frame) return frame;
     frame = document.createElement("iframe");
     frame.title = "Chat";
+    if (incoming?.tab === tab) {
+      frame.addEventListener("coddy:session-scope-ready", () => prepareTab(tab, frame));
+    }
     frame.addEventListener("load", () => {
       try {
         if (frame.contentWindow.location.href === "about:blank") return;
@@ -733,7 +1117,9 @@
 
   function navigateFrame(tab, frame) {
     clearFrameLoadTimer(tab.uid);
-    frame.src = addressOf(tab);
+    const staging = incoming?.tab === tab;
+    if (staging) incoming.prepared = false;
+    frame.src = staging ? "/" : addressOf(tab);
     frameLoadTimers.set(
       tab.uid,
       setTimeout(() => retryFrame(tab.uid, frame), FRAME_LOAD_TIMEOUT_MS),
@@ -742,7 +1128,7 @@
 
   function retryFrame(tabUid, frame) {
     clearFrameLoadTimer(tabUid);
-    const tab = tabs.find((t) => t.uid === tabUid);
+    const tab = incoming?.tab.uid === tabUid ? incoming.tab : tabs.find((t) => t.uid === tabUid);
     if (!tab || frameOf.get(tabUid) !== frame) return;
     if (spaReady(frame)) {
       frameLoadAttempts.set(tabUid, 0);
@@ -794,6 +1180,8 @@
   // navigating, event or no event.
   const frameLabels = new WeakMap();
   function syncFrameSessions() {
+    acceptTab();
+    if (incoming?.popup) return false;
     let moved = false;
     let titleChanged = false;
     for (const tab of tabs) {
@@ -866,6 +1254,7 @@
 
   function onFrameLoad(tabUid, frame) {
     const sync = () => {
+      if (incoming?.tab.uid === tabUid) acceptTab();
       if (!tabs.some((t) => t.uid === tabUid)) return;
       if (!syncFrameSessions()) renderStrip();
     };
@@ -949,45 +1338,285 @@
     return "idle";
   }
 
-  function stateDot(tab) {
+  function stateDot(tab, span) {
     const state = stateOf(tab);
-    const span = document.createElement("span");
+    if (span.className === "dot is-" + state) return;
     span.className = "dot is-" + state;
     span.setAttribute("role", "img");
     span.setAttribute("aria-label", STATES[state]);
     span.title = STATES[state];
     if (state === "permission" || state === "question") {
       span.textContent = "?";
-    }
-    return span;
-  }
-
-  function clearTabDropIndicator() {
-    for (const button of strip.querySelectorAll(".tab")) {
-      button.classList.remove("is-drop-before", "is-drop-after");
-    }
-  }
-
-  function tabDropIndex(x, y) {
-    const bounds = strip.getBoundingClientRect();
-    if (y < bounds.top || y > bounds.bottom) return -1;
-    const buttons = [...strip.querySelectorAll(".tab")];
-    for (let i = 0; i < buttons.length; i++) {
-      const rect = buttons[i].getBoundingClientRect();
-      if (x < rect.left + rect.width / 2) return i;
-    }
-    return buttons.length;
-  }
-
-  function showTabDropIndex(index) {
-    clearTabDropIndicator();
-    const buttons = strip.querySelectorAll(".tab");
-    if (index < 0) return;
-    if (index >= buttons.length) {
-      buttons[buttons.length - 1]?.classList.add("is-drop-after");
     } else {
-      buttons[index]?.classList.add("is-drop-before");
+      span.textContent = "";
     }
+  }
+
+  // Transform the buttons, not the DOM order. The captured button stays
+  // attached and the untransformed slots remain stable throughout the drag.
+  function slideTab(button, x, grab) {
+    const buttons = [...strip.children];
+    const from = buttons.indexOf(button);
+    const width = button.getBoundingClientRect().width;
+    const pitch = width + (parseFloat(getComputedStyle(strip).columnGap) || 0);
+    const start = strip.getBoundingClientRect().left - strip.scrollLeft;
+    const left = Math.max(0, Math.min(x - start - grab * width, (buttons.length - 1) * pitch));
+    const to = Math.round(left / pitch);
+    buttons.forEach((item, i) => {
+      let shift = 0;
+      if (i === from) shift = left - from * pitch;
+      else if (i >= to && i < from) shift = pitch;
+      else if (i <= to && i > from) shift = -pitch;
+      const transform = shift ? `translateX(${shift}px)` : "";
+      if (item.style.transform !== transform) item.style.transform = transform;
+    });
+    return to;
+  }
+
+  let preview = null;
+  function clearPreview() {
+    if (!preview) return;
+    preview.remove();
+    preview = null;
+    renderStrip();
+  }
+
+  function previewTab(button, x, grab) {
+    if (!preview) {
+      preview = button.cloneNode(true);
+      preview.style.visibility = "";
+      preview.setAttribute("aria-hidden", "true");
+      preview.inert = true;
+      strip.appendChild(preview);
+    }
+    return slideTab(preview, x, grab);
+  }
+
+  // Browser screen coordinates use desktop pixels. Page zoom changes the
+  // viewport, not outerWidth, so convert a hit back to the strip's CSS pixels.
+  function stripBounds() {
+    if (document.visibilityState === "hidden") return null;
+    const bar = titleBar.getBoundingClientRect();
+    const scale = windowDriven && !systemFrame && !settings.framed ? window.outerWidth / window.innerWidth : 1;
+    const side = (window.outerWidth - window.innerWidth * scale) / 2;
+    return { left: window.screenX + side + bar.left * scale,
+      top: window.screenY + window.outerHeight - window.innerHeight * scale - side + bar.top * scale,
+      width: bar.width * scale, height: bar.height * scale, scale };
+  }
+
+  function stripX(bounds, point) {
+    if (!bounds) return null;
+    const x = point.screenX - bounds.left;
+    const y = point.screenY - bounds.top;
+    return x >= 0 && x < bounds.width && y >= -3 && y <= bounds.height + 8 ? x / bounds.scale : null;
+  }
+
+  function hitStrip(point) {
+    if (incoming || retiring || draggedTabUid) return null;
+    return stripX(stripBounds(), point);
+  }
+
+  const desktopStrip = window.__coddyStrip = {
+    id: crypto.randomUUID(), peers, hitStrip, previewTab, clearPreview, receive: receiveTab, readSettings, adoptWindow,
+    cancel(finish) { if (incoming?.finish === finish) rejectTab(); },
+    focused: Date.now(),
+  };
+  window.addEventListener("focus", () => { desktopStrip.focused = Date.now(); });
+  // Separate --app launches have no opener and Chromium puts them in
+  // different browsing context groups. Discovery carries only geometry.
+  // Each document has a fresh inbox for directed drag and transfer messages.
+  const neighbours = new Map();
+  const pendingReplies = new Map();
+  const bus = typeof BroadcastChannel === "function" ? new BroadcastChannel("coddy.desktop.strips") : null;
+  const inbox = bus && new BroadcastChannel("coddy.desktop.strip." + desktopStrip.id);
+
+  function* allStrips() {
+    const direct = new Set();
+    for (const entry of liveStrips()) {
+      direct.add(entry.strip.id);
+      yield entry;
+    }
+    for (const [id, entry] of neighbours) {
+      if (!direct.has(id)) yield entry;
+    }
+  }
+
+  let stripOnline = true;
+  function announce(kind = "position") {
+    if (!bus || !stripOnline) return;
+    bus.postMessage({ kind, id: desktopStrip.id, focused: desktopStrip.focused, bounds: stripBounds() });
+  }
+
+  function askStrip(remote, kind, payload) {
+    return new Promise(resolve => {
+      const token = crypto.randomUUID();
+      const timer = setTimeout(() => {
+        pendingReplies.delete(token);
+        resolve(null);
+      }, 4000);
+      pendingReplies.set(token, { remote, reply(value) {
+        clearTimeout(timer);
+        pendingReplies.delete(token);
+        resolve(value);
+      } });
+      remote.send(kind, { ...payload, token });
+    });
+  }
+
+  function remoteStrip(id) {
+    const port = new BroadcastChannel("coddy.desktop.strip." + id);
+    const peer = { closed: false };
+    const remote = {
+      id, peer, port,
+      send(kind, data = {}) {
+        if (!peer.closed) port.postMessage({ ...data, kind, from: desktopStrip.id });
+      },
+      hitStrip(point) { return stripX(remote.bounds, point); },
+      previewTab(button, x, grab) {
+        remote.send("preview", { label: button.children[1].textContent, x, grab });
+        return { x, grab };
+      },
+      clearPreview() { remote.send("clear"); },
+      readSettings() { remote.send("settings"); },
+      adoptWindow(native) { return askStrip(remote, "adopt", { native }); },
+      receive(offer, point) {
+        remote.send("offer", { key: offer.key, scope: offer.scope, snapshot: offer.snapshot, point });
+        return true;
+      },
+      cancel(_, key) { remote.send("cancel", { key }); },
+    };
+    return { peer, strip: remote };
+  }
+
+  function answerStrip({ data: msg }) {
+    const remote = neighbours.get(msg.from)?.strip;
+    if (!remote) return;
+    const reply = value => remote.send("reply", { token: msg.token, value });
+    switch (msg.kind) {
+      case "reply": {
+        const pending = pendingReplies.get(msg.token);
+        if (pending?.remote === remote) pending.reply(msg.value);
+        break;
+      }
+      case "settings": readSettings(); break;
+      case "adopt": adoptWindow(msg.native).then(reply); break;
+      case "preview": {
+        if (incoming || draggedTabUid || retiring) return;
+        if (!preview) {
+          const view = createTabButton({});
+          view.label.textContent = msg.label;
+          view.button.classList.add("is-dragging");
+          view.button.inert = true;
+          view.button.setAttribute("aria-hidden", "true");
+          preview = view.button;
+          strip.appendChild(preview);
+        }
+        preview.dataset.sender = msg.from;
+        slideTab(preview, msg.x, msg.grab);
+        break;
+      }
+      case "clear":
+        if (!incoming && preview?.dataset.sender === msg.from) clearPreview();
+        break;
+      case "offer": {
+        const x = hitStrip(msg.point);
+        const index = x != null && preview?.dataset.sender === msg.from ? slideTab(preview, x, msg.point.grab) : -1;
+        const finish = ok => remote.send("done", { key: msg.key, ok: !!ok });
+        if (index < 0 || !receiveTab({ ...msg, remote, finish }, index)) {
+          if (!incoming) clearPreview();
+          finish(false);
+        } else {
+          const transfer = incoming;
+          transfer.timer = setTimeout(() => {
+            if (incoming === transfer) rejectTab();
+          }, FRAME_LOAD_TIMEOUT_MS * (FRAME_LOAD_RETRIES + 1));
+        }
+        break;
+      }
+      case "cancel":
+        if (incoming?.remote === remote && incoming.key === msg.key) rejectTab();
+        break;
+      case "check":
+      case "done": {
+        const transfer = [...transfers.values()].find(t => t.key === msg.key && t.child === remote.peer);
+        if (msg.kind === "check") reply(transfer?.check(msg.route, msg.scope));
+        else transfer?.complete(msg.ok);
+        break;
+      }
+    }
+  }
+
+  async function acceptRemote(transfer, next, route, scope) {
+    transfer.prepared = false;
+    document.body.inert = true;
+    const result = await askStrip(transfer.remote, "check", { key: transfer.key, route, scope });
+    if (transfer !== incoming) return;
+    let ok = !!result;
+    if (ok && result.promote) {
+      ok = (!result.native || windowDriven) && save(next, true);
+      if (ok && result.native) ok = await askWindow("promote");
+      if (incoming !== transfer) return;
+      if (ok) becomeMain();
+    }
+    document.body.inert = false;
+    if (!ok) return rejectTab();
+    commitTab(next);
+    transfer.finish(true);
+  }
+
+  if (bus) {
+    inbox.onmessage = answerStrip;
+    bus.onmessage = event => {
+      const msg = event?.data;
+      // A reload replaces this script but preserves the WindowProxy.
+      if (!msg || msg.kind === "hello") {
+        for (const { strip } of liveStrips()) strip.peers.add(window);
+      }
+      if (!msg?.id || msg.id === desktopStrip.id) return;
+      if (msg.kind === "bye") {
+        const entry = neighbours.get(msg.id);
+        if (entry) {
+          entry.peer.closed = true;
+          entry.strip.port.close();
+          neighbours.delete(msg.id);
+          if (preview?.dataset.sender === msg.id && !incoming) clearPreview();
+        }
+        return;
+      }
+      if (!neighbours.has(msg.id)) neighbours.set(msg.id, remoteStrip(msg.id));
+      const remote = neighbours.get(msg.id).strip;
+      remote.bounds = msg.bounds;
+      remote.focused = msg.focused;
+      if (msg.kind === "hello" || msg.kind === "locate") announce();
+    };
+    window.addEventListener("pagehide", () => {
+      // Chromium can fire visibilitychange after pagehide. A late position
+      // would register this closed window again as a possible successor.
+      announce("bye");
+      stripOnline = false;
+    });
+    window.addEventListener("pageshow", () => {
+      if (stripOnline) return;
+      stripOnline = true;
+      announce("hello");
+    });
+    window.addEventListener("resize", () => announce());
+    window.addEventListener("focus", () => announce());
+    document.addEventListener("visibilitychange", () => announce());
+    announce("hello");
+  }
+
+  function otherStrip(point) {
+    if (point.clientX >= 0 && point.clientX < window.innerWidth &&
+        point.clientY >= 0 && point.clientY < window.innerHeight) return null;
+    let target = null;
+    for (const { peer, strip } of allStrips()) {
+      const x = strip.hitStrip(point);
+      if (x != null && (!target || strip.focused > target.strip.focused)) {
+        target = { peer, strip, x };
+      }
+    }
+    return target;
   }
 
   function moveTab(tabUid, index) {
@@ -996,7 +1625,6 @@
     const keepActiveInView = tabUid === activeUid || activeTabOffset() === 0;
     const tab = tabs[from];
     tabs.splice(from, 1);
-    if (from < index) index--;
     index = Math.max(0, Math.min(index, tabs.length));
     tabs.splice(index, 0, tab);
     save();
@@ -1005,41 +1633,52 @@
   }
 
   function dragTabFrom(e, tab, button) {
-    if (e.button !== 0 || e.target.closest(".close") || draggedTabUid) return;
+    if (e.button !== 0 || e.target.closest(".close") || draggedTabUid || preview) return;
+    trailingClick = null;
     const startX = e.clientX;
     const bounds = button.getBoundingClientRect();
+    const grab = (startX - bounds.left) / bounds.width;
+    const outside = (m) => m.clientY < bounds.top - DETACH_GAP_PX ||
+      m.clientY > bounds.bottom + DETACH_GAP_PX ||
+      m.clientX < -DETACH_GAP_PX || m.clientX > window.innerWidth + DETACH_GAP_PX;
     let didDrag = false;
-    let ended = false;
+    let target = null;
+    let index = -1;
     try {
       button.setPointerCapture(e.pointerId);
     } catch {
-      return; // An ordinary click still works without capture.
+      return;
     }
-    // A status update between the press and the first move must not replace
-    // the button that owns pointer capture.
     draggedTabUid = tab.uid;
+    announce("locate");
 
     const onMove = (m) => {
+      const next = otherStrip(m);
       if (!didDrag) {
-        // A tab cannot change places while the pointer is still over it.
-        // In particular, vertical jitter on a trackpad is not a reorder.
-        if (
-          Math.abs(m.clientX - startX) < DRAG_THRESHOLD_PX ||
-          (m.clientX >= bounds.left && m.clientX <= bounds.right)
-        ) return;
+        if (!next && !outside(m) && Math.abs(m.clientX - startX) < TAB_DRAG_THRESHOLD_PX) return;
         didDrag = true;
+        // Drag the tab, not its iframe. A background chat should not flash
+        // into view only to disappear again on cancellation or handoff.
         button.classList.add("is-dragging");
       }
-      showTabDropIndex(tabDropIndex(m.clientX, m.clientY));
+      if (target && target.strip !== next?.strip) target.strip.clearPreview();
+      target = next;
+      if (target) target.index = target.strip.previewTab(button, target.x, grab);
+      const away = target || outside(m);
+      button.style.visibility = target ? "hidden" : "";
+      index = slideTab(button, m.clientX, grab);
+      showStatus(away && !target ? "Release to move tab to new window" : "", 0);
     };
 
     const stop = (m, drop) => {
-      if (ended) return;
-      ended = true;
+      // A quick cross-window drop can arrive before the first pointermove.
+      if (drop && (didDrag || otherStrip(m))) onMove(m);
       button.removeEventListener("pointermove", onMove);
       button.removeEventListener("pointerup", onUp);
       button.removeEventListener("pointercancel", onCancel);
       button.removeEventListener("lostpointercapture", onCancel);
+      window.removeEventListener("pagehide", onCancel);
+      document.removeEventListener("keydown", onEscape);
       try {
         button.releasePointerCapture(e.pointerId);
       } catch {
@@ -1050,61 +1689,98 @@
         requestAnimationFrame(renderStrip);
         return;
       }
-      const index = drop ? tabDropIndex(m.clientX, m.clientY) : -1;
-      if (index >= 0) moveTab(tab.uid, index);
-      else renderStrip();
+      button.classList.remove("is-dragging");
+      button.style.visibility = "";
+      if (drop) trailingClick = button;
+      if (!drop) target?.strip.clearPreview();
+      showStatus("", 0);
+      if (drop && !target && !outside(m) && m.clientY >= bounds.top && m.clientY <= bounds.bottom) {
+        activeUid = tab.uid;
+        moveTab(tab.uid, index);
+        renderFrames();
+        return;
+      }
+      renderStrip();
+      if (drop && (target || outside(m))) {
+        detachTab(tab, m, target);
+        if (!transfers.has(tab.uid)) target?.strip.clearPreview();
+      }
     };
     const onUp = (m) => stop(m, true);
     const onCancel = (m) => stop(m, false);
+    const onEscape = (key) => { if (key.key === "Escape") onCancel(key); };
     button.addEventListener("pointermove", onMove);
     button.addEventListener("pointerup", onUp);
     button.addEventListener("pointercancel", onCancel);
     button.addEventListener("lostpointercapture", onCancel);
+    document.addEventListener("keydown", onEscape);
+    window.addEventListener("pagehide", onCancel);
+  }
+
+  const tabButtons = new WeakMap();
+  let trailingClick = null;
+
+  function createTabButton(tab) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.classList.add("tab");
+    button.setAttribute("role", "tab");
+    const dot = document.createElement("span");
+    button.appendChild(dot);
+    const label = document.createElement("span");
+    label.className = "label";
+    button.appendChild(label);
+    const close = document.createElement("button");
+    close.type = "button";
+    close.className = "close";
+    close.textContent = "×";
+    close.title = "Close this chat (Ctrl+W)";
+    close.setAttribute("aria-label", "Close tab");
+    close.addEventListener("click", (e) => {
+      e.stopPropagation();
+      closeTab(tab.uid);
+    });
+    button.appendChild(close);
+
+    button.addEventListener("pointerdown", (e) => dragTabFrom(e, tab, button));
+    button.addEventListener("click", (event) => {
+      // Some engines send a pointer click immediately after a drop.
+      // A fresh press or keyboard activation must still work.
+      if (trailingClick === button && event.detail) {
+        trailingClick = null;
+        return;
+      }
+      if (button.parentElement === strip) activate(tab.uid);
+    });
+    button.addEventListener("auxclick", (e) => {
+      if (e.button !== 1) return;
+      e.preventDefault();
+      if (tabs.length > 1) closeTab(tab.uid);
+      else if (tabs[0] === tab) closeLastWindow();
+    });
+    const view = { button, dot, label };
+    tabButtons.set(tab, view);
+    return view;
   }
 
   function renderStrip() {
-    if (draggedTabUid) return;
-    strip.textContent = "";
+    if (draggedTabUid || preview || retiring) return;
+    // Polling for activity must not replace the row, restart animations,
+    // lose focus or invalidate the button under a pressed pointer.
     tabs.forEach((tab, index) => {
-      const button = document.createElement("button");
-      button.type = "button";
-      button.className = "tab";
-      button.setAttribute("role", "tab");
-      button.setAttribute("aria-selected", String(tab.uid === activeUid));
-      button.appendChild(stateDot(tab));
-
-      const label = document.createElement("span");
-      label.className = "label";
-      // A title is operator and model text drawn into a credentialed
-      // same-origin document: it is written, never parsed.
-      label.textContent = labelOf(tab);
-      button.title =
-        label.textContent + (index < 9 ? ` (Ctrl+${index + 1})` : "");
-      button.appendChild(label);
-
-      const close = document.createElement("button");
-      close.type = "button";
-      close.className = "close";
-      close.textContent = "×";
-      close.title = "Close this chat (Ctrl+W)";
-      close.setAttribute("aria-label", "Close tab");
-      close.addEventListener("click", (e) => {
-        e.stopPropagation();
-        closeTab(tab.uid);
-      });
-      button.appendChild(close);
-
-      button.addEventListener("pointerdown", (e) => dragTabFrom(e, tab, button));
-      button.addEventListener("click", () => {
-        // A drop rebuilds the strip. Only the old button's trailing click
-        // belongs to the drag; some engines never emit that click at all.
-        if (button.parentElement === strip) activate(tab.uid);
-      });
-      button.addEventListener("auxclick", (e) => {
-        if (e.button === 1) closeTab(tab.uid);
-      });
-      strip.appendChild(button);
+      const { button, dot, label } = tabButtons.get(tab) || createTabButton(tab);
+      const selected = String(tab.uid === activeUid);
+      if (button.getAttribute("aria-selected") !== selected) button.setAttribute("aria-selected", selected);
+      if (button.style.transform) button.style.transform = "";
+      stateDot(tab, dot);
+      const text = labelOf(tab);
+      if (label.textContent !== text) label.textContent = text;
+      const title = text + (index < 9 ? ` (Ctrl+${index + 1})` : "");
+      if (button.title !== title) button.title = title;
+      const current = strip.children[index];
+      if (current !== button) strip.insertBefore(button, current || null);
     });
+    while (strip.children.length > tabs.length) strip.children[tabs.length].remove();
     syncScrollButtons();
   }
 
@@ -1112,10 +1788,11 @@
     tabs.forEach((tab) => {
       const frame = ensureFrame(tab);
       if (!frame) return;
-      frame.hidden = tab.uid !== activeUid;
+      const hidden = tab.uid !== activeUid;
+      if (frame.hidden !== hidden) frame.hidden = hidden;
     });
     for (const [tabUid, frame] of frameOf) {
-      if (!tabs.some((t) => t.uid === tabUid)) {
+      if (incoming?.tab.uid !== tabUid && !tabs.some((t) => t.uid === tabUid)) {
         clearFrameLoadTimer(tabUid);
         frameLoadAttempts.delete(tabUid);
         frame.remove();
@@ -1137,7 +1814,7 @@
   // disappearing, so the buttons next to it do not move under the pointer.
   function syncScrollButtons() {
     const over = strip.scrollWidth - strip.clientWidth;
-    scrollButtons.hidden = over <= 1;
+    if (scrollButtons.hidden !== (over <= 1)) scrollButtons.hidden = over <= 1;
     if (scrollButtons.hidden) return;
     const at = strip.scrollLeft;
     scrollLeft.disabled = at <= 1;
@@ -1428,6 +2105,54 @@
     return null;
   }
 
+  // A middle click on the only tab closes the whole window. Unlike a move,
+  // the receiving strip takes over the launcher but not the closed chat.
+  async function adoptWindow(nativeHandoff) {
+    if (!detached || retiring || incoming || draggedTabUid || (nativeHandoff && !windowDriven)) return false;
+    if (!save(tabs, true)) return false;
+    if (nativeHandoff && !(await askWindow("promote"))) return false;
+    becomeMain();
+    window.focus();
+    return true;
+  }
+
+  function closeSecondary() {
+    if (windowDriven && !openedByScript) {
+      askWindow("close-empty").then(ok => { if (!ok) window.close(); });
+    } else {
+      window.close();
+    }
+  }
+
+  async function closeLastWindow() {
+    if (retiring || incoming || transfers.size) return;
+    if (detached) {
+      closeSecondary();
+      return;
+    }
+    const [next] = [...allStrips()].sort((a, b) => b.strip.focused - a.strip.focused);
+    if (!next && !save([])) {
+      showStatus("Could not save tabs");
+      return;
+    }
+    retiring = true;
+    const nativeHandoff = windowDriven && !systemFrame;
+    if (next && await next.strip.adoptWindow(nativeHandoff)) {
+      if (nativeHandoff) return;
+    } else if (next) {
+      retiring = false;
+      save();
+      showStatus("Could not transfer the window");
+      return;
+    }
+    if (!windowDriven) window.close();
+    else if (!(await askWindow("close-empty"))) {
+      retiring = false;
+      save();
+      showStatus("Could not close the window");
+    }
+  }
+
   function closeTab(tabUid) {
     const index = tabs.findIndex((t) => t.uid === tabUid);
     if (index < 0) return;
@@ -1435,8 +2160,7 @@
     rows.delete(tabUid);
     locallyBusy.delete(tabUid);
     tabs.splice(index, 1);
-    // The window keeps a tab: closing the last chat would leave a blank frame
-    // with no way back. Closing a tab never closes the window around it.
+    // The close button and Ctrl+W keep an empty chat in the open window.
     if (!tabs.length) {
       tabs.push({ uid: uid(), session: null, route: "#/", workspace: "" });
     }
@@ -1575,6 +2299,7 @@
     } catch {
       /* the menu then draws the defaults, and a switch will say why */
     }
+    if (detached) await applyDetachedFrame();
     syncWindowButtons();
     // The rows carry the ticks, so they are read again with the settings: the
     // launcher says a switch moved when it was the tray icon's menu that
@@ -1605,8 +2330,14 @@
     } catch {
       settingsError[key] = "the window did not answer";
     }
+    if (detached) await applyDetachedFrame();
     syncWindowButtons();
     await refreshMenu();
+    refreshOtherWindows();
+  }
+
+  function refreshOtherWindows() {
+    for (const { strip } of allStrips()) strip.readSettings();
   }
 
   // --- the chords the browser answers itself -------------------------------
@@ -1641,7 +2372,10 @@
       else if (chord === "next-tab") step(1);
       else if (chord === "prev-tab") step(-1);
       else if (chord === "reload-tab") reloadActiveFrame();
-      else if (chord === "settings-moved") readSettings();
+      else if (chord === "settings-moved") {
+        readSettings();
+        refreshOtherWindows();
+      }
     }
   }
 
@@ -1690,9 +2424,7 @@
     } catch {
       // A frame in transit can be unreadable, and clipboard access can be denied.
     }
-    copyStatus.textContent = message;
-    clearTimeout(copyStatusTimer);
-    copyStatusTimer = setTimeout(() => { copyStatus.textContent = ""; }, 2000);
+    showStatus(message, 2000);
   }
 
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -1750,15 +2482,11 @@
     return line;
   }
 
-  // What an action row does. The bar's menu has one, New chat; the tray's menu
-  // has the two that show and hide the window, which only it can offer.
   function pickMenuAction(id) {
     if (id === "new-chat") openTab();
   }
 
-  // The rows come from the launcher rather than from a list written here,
-  // because the tray icon draws the same rows from the same function on the Go
-  // side, and the two menus have to offer the same thing.
+  // The launcher shares these rows with the tray.
   async function readMenuRows() {
     try {
       const res = await fetch("/desktop/menu", {
@@ -1777,6 +2505,7 @@
     menu.textContent = "";
     for (const row of menuRows) {
       if (!row || typeof row.id !== "string") continue;
+      if (detached && !windowDriven && row.id === "framed") continue;
       if (row.kind === "separator") {
         menu.appendChild(menuSeparator());
       } else if (row.kind === "switch") {
@@ -1918,10 +2647,17 @@
     if (tab.workspacePending) resolveWorkspace(tab);
   }
   refreshSessions();
-  readWindowSupport();
-  readSettings();
+  // Only the original strip consumes the launcher's keyboard queue.
+  if (detached) {
+    readSettings().then(() => {
+      if (detached && !/Mac|Win/.test(window.navigator?.platform)) bindDetachedWindow();
+    });
+  } else {
+    readWindowSupport();
+    watchChords();
+    readSettings();
+  }
   readMenuRows();
-  watchChords();
   let lastSessions = Date.now();
   setInterval(() => {
     // A hidden window draws nothing, so it asks about its chats at a trickle
@@ -1947,6 +2683,7 @@
   // focus with it, closes the menu as well.
   window.addEventListener("blur", closeMenu);
   window.addEventListener("message", (e) => {
+    if (incoming?.popup && !incoming.prepared) return;
     if (e.origin !== location.origin) return;
     const data = e.data;
     if (!data || data.channel !== "coddy.desktop") return;

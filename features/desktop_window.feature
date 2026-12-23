@@ -34,7 +34,7 @@ Feature: Opening Coddy as a desktop window
     When the window closes
     Then the run ends and the HTTP surface stops with it
 
-  Scenario: Opening the desktop again returns to the window already open
+  Scenario: Opening the desktop again starts an independent strip on the running desktop
     Given a desktop window open on its own Coddy
     When the operator opens the desktop again
     Then the second run serves nothing of its own

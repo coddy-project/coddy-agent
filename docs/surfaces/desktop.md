@@ -18,7 +18,7 @@ client of an ordinary HTTP surface, started on a loopback port of this machine.
 What the window adds over opening a browser:
 
 - it starts as a program, from a launcher or a terminal, with no address to type;
-- it holds several conversations side by side as tabs, and comes back to them after a restart;
+- you can group chats into windows and restore the main window's tabs on restart;
 - it is a window of its own, with no address bar, bookmarks or other tabs around the chat;
 - it keeps the agent's session cookie out of the browser you read mail in.
 
@@ -26,9 +26,7 @@ How the parts fit together, from the launch to the chat in the frame:
 
 ![How the desktop window works: the launcher, the page in the window and the chats in its frames](../assets/diagrams/desktop-window.png)
 
-*One process serves the web interface on a remembered loopback port and opens a browser window on
-it; the page in that window is a tab strip over one frame per chat, and it drives the window
-through routes of its own.*
+*All windows use the same loopback server. Each has a tab strip and one frame per chat.*
 
 ## Getting it
 
@@ -106,7 +104,9 @@ coddy desktop [--window auto|browser|native] [--browser PATH] [--frame] [--auth]
 The desktop runs the same site `coddy serve` runs. If a service for the same agent home is already
 running, the window connects to that process over a Unix socket or Windows named pipe and starts no second
 session manager, scheduler or gateway. The service keeps running when the window closes. This also
-works when the public HTTP listener is disabled. If the service predates this support, update its binary and restart it.
+works when the public HTTP listener is disabled. If the service predates this connection support,
+update its binary and restart it. If Desktop already connects to the service, you can update Desktop
+for tab dragging without restarting the service.
 On Windows, rerun `coddy serve install` with the same home and config from an elevated shell
 as the user who will open the window. This grants that user access to the pipe.
 
@@ -123,10 +123,16 @@ log; the window and the rest keep running. The configuration on disk is not rewr
 | Close a tab | its `×`, a middle click on it, or `Ctrl`+`W` for the one in front |
 | Switch | click a tab, or `Ctrl`+`1` ... `Ctrl`+`9` |
 | Next, previous | `Ctrl`+`Tab` and `Ctrl`+`Shift`+`Tab`, which wrap at both ends |
-| Reorder | drag a tab past its left or right edge to a new position. A small movement within the tab still counts as a click |
+| Reorder | drag a tab along the strip. The tab follows the pointer once you move it 8 pixels horizontally. When the dragged tab crosses the midpoint of a neighbouring tab, that neighbour shifts aside. Press `Escape` to cancel |
+| Move a tab between windows | drag it onto the visible strip of another window in the same Coddy instance and release at the previewed position |
+| Move a tab to a new window | drag the tab until the pointer is more than 32 pixels past the top or bottom of the tab or past the left or right edge of the window. Release the mouse button when **Release to move tab to new window** appears |
 | Reload the active tab | `Ctrl`+`R` or the reload button in the strip, which reloads that tab and leaves the others alone |
 | Copy the active tab address | the link button next to reload copies the live same-origin HTTP(S) URL, preserving its route but omitting `desktop_workspace`, `desktop_workspace_pending` and userinfo, and answers **Link copied** |
 | Walk a long row | the two arrows after the empty part of the strip, which appear once the tabs are wider than the bar |
+
+![A tab being dragged along the strip while its neighbour shifts](../assets/desktop/desktop-tab-drag-dark-1280.png)
+
+*A tab follows the pointer while its neighbour moves aside.*
 
 ![The strip's page buttons with the "Link copied" answer under them](../assets/desktop/desktop-copy-link-dark-1280.png)
 
@@ -136,9 +142,32 @@ A middle click on **New chat**, a conversation in **History**, or a rail item su
 **Scheduler**, **Docs** or **Swarm** opens that route in a new tab of this window instead of another
 browser window. `Ctrl`+click and `Cmd`+click do the same. A new chat opened this way starts in the
 folder of the chat you were reading; before a chat has started, it uses the folder picked on the
-start screen. The route of every tab is restored after a restart, including an open rail screen.
+start screen. On restart Coddy restores the main window's tabs, including open rail screens.
 A new tab shows its start screen immediately while that folder is resolved. If a chat does not
 finish loading, the window tries its address again twice before leaving it for `Ctrl`+`R`.
+
+Each window has its own tabs. On X11, drag the empty part of the strip. If the window has a
+system title bar, drag that instead. You can put windows side by side, move one to another monitor
+or virtual desktop, and detach another tab from any window.
+Reloading a detached window keeps its tabs. Coddy does not reopen that window on restart.
+On X11 the launcher intercepts browser shortcuts only in the main window. In a detached browser
+window use `Alt`+`T`, `Alt`+`W` and `Alt`+`R` for new, close and reload.
+
+Moving a tab reloads its page. Send or clear a draft and save edits first. Drag the pointer onto
+the visible strip of another window in the same Coddy instance. You can return the tab to the window
+from which you detached it, or move it to any other window in that instance, including the main
+window. The strip previews the tab at the drop position. On release the receiving window loads the
+page in a hidden frame before confirming the transfer; the tab becomes active after success. The
+source keeps its tab until the transfer succeeds. If a transfer fails or the browser blocks a new
+window, the tab stays where it was and already open windows are not closed.
+
+When you move the last tab to another open window, the empty window closes. If it was the main
+window, Coddy restores the receiving window's tabs on the next launch. If you miss the other strip,
+the last tab stays put. Closing a tab with `×` is different: closing the last one opens a new chat.
+
+![Two Coddy windows side by side with separate tab strips](../assets/desktop/desktop-detached-dark-1280.png)
+
+*A new chat on the left and the documentation in a separate window on the right.*
 
 The chords work while you are typing in a chat, and some of them take a detour to get there. A
 browser window in application mode answers `Ctrl`+`T`, `Ctrl`+`W`, `Ctrl`+`R` and `Ctrl`+`Tab`
@@ -174,11 +203,15 @@ Ahead of the name each tab carries the state of its chat, the same mark the Hist
 A turn sent in any tab marks that tab as working immediately; the ordinary session-list poll
 then takes over and clears the mark when the work finishes.
 
-The window keeps a tab: closing the last one opens an empty chat instead of leaving the window
-blank. The strip's close button minimises the window when **Show the tray icon** is enabled and
+Middle-click the only tab to close its window, even when the tray icon is on. If other tabs remain,
+a middle click closes just that tab. On the last tab, `×` and `Ctrl`+`W` open a new chat instead.
+
+The main window's strip close button minimises it when **Show the tray icon** is enabled and
 the icon is present: the application and the surface behind it keep running, and clicking the icon
 or picking **Show the window** brings the window back. With the tray off, or when the icon could
-not be shown, the same button closes the application and stops the surface. **Quit Coddy** in the
+not be shown, the same button closes the main window. On X11 the close button of a detached window
+closes that window even when the tray is visible; it does not hide the main window. Detached windows
+keep running until you close them. Closing the last window stops the desktop server. **Quit Coddy** in the
 tray's menu always ends the application, whichever state the switch is in. Turning **Show the tray
 icon** off from the tray's own menu restores a minimised window before removing the icon, so the
 restore path is not lost with it.
@@ -206,8 +239,12 @@ CODDY_STRESS_100=1 go test -tags=http ./external/httpserver -run '^TestHundredSe
 
 ## The window itself
 
-On X11 and native macOS the tab strip is the title bar by default. Browser windows on macOS,
-Windows and Wayland keep the system frame. The strip starts with the desktop menu, reload and copy link, followed by the tabs and `+`. Drag the empty space to move the window. If the tabs overflow, arrows appear on the right.
+On X11 every window uses its tab strip as the title bar by default, including detached windows.
+Drag the empty space to move a window, or an edge or corner to resize it. The shared **Show the system
+frame** setting is available in every window's menu. On native macOS the main window also uses its
+strip as the title bar by default. Detached windows on other platforms and browser windows on macOS,
+Windows and Wayland keep the system frame. The strip starts with the desktop menu, reload and copy link, followed by the tabs
+and `+`. If the tabs overflow, arrows appear on the right.
 
 On native macOS the red, yellow and green window buttons sit just before the menu in the unified
 strip. They move slightly inward as a group without moving the menu. The menu opens directly
@@ -225,6 +262,17 @@ screen.
 | Maximise or restore | double-click the empty part of the strip; on macOS use the green system button, on X11 the middle button at the right |
 | Minimise, close | macOS: yellow and red system buttons at the left; X11: the buttons at the right edge |
 | The desktop menu | the menu button before the tabs, after the system buttons on native macOS |
+
+In KDE Plasma on X11, drag the empty part of the strip to the left or right edge of the screen.
+When KWin shows the outline, release the mouse button to fill that half of the screen. Drag the
+strip away from the edge to restore the previous window size.
+
+When you drag an edge or corner of a frameless window, KWin handles the resize. The corners
+stay square while you drag and round again after you release the mouse button.
+
+![Moving a tab between two windows in KDE Plasma](../assets/desktop/desktop-tiled-handoff-dark-1280.png)
+
+*The last tab of the left window appears on the right strip before you release the mouse button.*
 
 A window the window manager has pinned - maximised, or tiled against an edge with `Meta`+`Left` -
 is let loose when you start dragging the strip, and put back under the pointer, the way dragging a
@@ -291,21 +339,15 @@ take another port.
 | **Open at login** | Linux and FreeBSD: write `coddy-desktop.desktop` into this user's autostart folder (`$XDG_CONFIG_HOME/autostart`, else `~/.config/autostart`). macOS: a launch agent, `~/Library/LaunchAgents/dev.coddy.desktop.plist`. Windows: a value under this user's `Run` key. Nothing is installed system-wide and nothing needs administrator rights |
 | **Show the tray icon** | publishes Coddy's mark in the system tray as a StatusNotifierItem on the session bus. A click on it brings the window back from behind another window or from the taskbar |
 | **Start minimised** | the next launch opens the window minimised, which is usually what a window opened at login wants |
-| **Show the system frame** | gives the window back the title bar and borders your desktop draws. On X11 the strip then stops drawing minimise, maximise and close. Native macOS keeps its system buttons in either mode and restores macOS's original full-screen behavior with a separate frame. On X11 and native macOS; other browser windows always keep their frame |
+| **Show the system frame** | restores the system title bar and borders. On X11 this shared setting is available in every window's menu; the strips stop drawing minimise, maximise and close. Native macOS keeps its system buttons in either mode and restores its original full-screen behavior with a separate frame. Other browser windows keep their system frame |
 
 A switch moves only once the launcher has done the thing: a tray this session has no tray for, or
 an autostart folder that cannot be written, leaves the switch where it was and says why on the row.
 
-The tray icon carries the same menu. A right click on it opens the rows above, with two more on
+The tray menu shares **New chat** and the settings with the main window. It adds two actions on
 top - **Show the window**, which brings it back from behind another window or from the taskbar, and
 **Hide the window**, which puts it away again - and **Quit Coddy** at the bottom, behind a line of
-its own: with the window hidden in the tray, the icon is the only way out of the application. The
-menu in the strip has no such row, because the window's own close button is an arm's length from
-it. The two menus are drawn from one list on the Go side
-(`shell.MenuRows`), so a row added to the strip's menu appears on the icon as well; the icon speaks
-`com.canonical.dbusmenu`, which is the menu protocol a StatusNotifierItem names and every current
-tray draws. **New chat** picked from the icon brings the window back first, since a chat opened
-behind a hidden window is one nobody asked for.
+its own. **New chat** in the tray brings the main window back first.
 
 Where a window cannot be driven at all - a Wayland session, where a program may not move or
 undecorate a window it does not own - the window keeps the system frame and the strip draws no
@@ -354,10 +396,9 @@ Two consequences:
 - starting the application while a window is already open does not serve a second time. The second
   launch sees the desktop already running and asks it for a window.
 
-A second browser launch hands its tabs to the existing window.
-A second native launch opens another window on the running server. Its shell window controls
-still address the original window; use that original window for move, resize and close controls.
-Closing the second window ends only that launch.
+Run `coddy desktop` again to open a separate window with a new chat. In the same browser profile,
+you can drag a tab onto the other window's strip in either direction. Each window has its own tabs.
+Use `coddy desktop --new-chat` to add a tab to the main window instead.
 
 The native macOS window keeps its WebKit store identifier in `<home>/desktop/webkit/id`. WebKit
 stores cookies and localStorage in its system-managed data location, separately for each identifier.
@@ -425,7 +466,7 @@ CODDY_DESKTOP_BROWSER="/Applications/Google Chrome.app/Contents/MacOS/Google Chr
 
 The macOS native backend uses Cocoa and WebKit from the system, with a standard file picker for
 file inputs and the system browser for HTTP(S) links opened in a new window. The Edit menu supplies
-`Cmd`+`C`, `Cmd`+`V`, `Cmd`+`X`, `Cmd`+`A` and `Cmd`+`Z`; `Cmd`+`Q` closes the window and ends the
+`Cmd`+`C`, `Cmd`+`V`, `Cmd`+`X`, `Cmd`+`A` and `Cmd`+`Z`; `Cmd`+`Q` closes all windows and ends the
 run. Downloads from an HTML `download` link or an attachment response go to the standard Downloads
 folder. A duplicate name receives a numeric suffix, so an existing file is kept.
 Every macOS release archive carries this backend, and no build tag selects it: a macOS build

@@ -123,6 +123,10 @@
       "api": "systemone",
       "only": true
     },
+    "gemini-decision-2": {
+      "api": "systemone",
+      "only": true
+    },
     "gpt-6-luna-decisions": {
       "api": "systemone",
       "only": true
@@ -520,10 +524,6 @@
       "only": true
     },
     "subquadratic/subq-snap-1.3": {
-      "api": "systemone",
-      "only": true
-    },
-    "togethercomputer/tev1-4b-experimental": {
       "api": "systemone",
       "only": true
     },
