@@ -9,6 +9,91 @@ describe("normalizeMathDelimiters", () => {
   const blocks = (text: string) =>
     parser.parse(normalizeMathDelimiters(text)).children;
 
+  it("keeps a standalone equals sign inside a boxed display", () => {
+    const tex = String.raw`\boxed{
+\sum_i x_i
+=
+S
+}`;
+    for (const display of [`$$\n${tex}\n$$`, `$$${tex}$$`]) {
+      expect(blocks(`${display}\nNext.`)).toMatchObject([
+        { type: "math", value: tex },
+        { type: "paragraph", children: [{ value: "Next." }] },
+      ]);
+    }
+  });
+
+  it("keeps a split equation without a TeX command", () => {
+    expect(blocks("$$\na + b\n = \nc\n$$")).toMatchObject([
+      { type: "math", value: "a + b\n = \nc" },
+    ]);
+  });
+
+  it("allows a blank line just before the closing dollars", () => {
+    expect(blocks("$$\na + b\n=\nc\n\n$$\nAfter.")).toMatchObject([
+      { type: "math", value: "a + b\n=\nc\n" },
+      { type: "paragraph", children: [{ value: "After." }] },
+    ]);
+  });
+
+  it("keeps adjacent complete displays separate", () => {
+    expect(blocks("$$\na\n=\nb\n$$\n$$\ny\n$$")).toMatchObject([
+      { type: "math", value: "a\n=\nb" },
+      { type: "math", value: "y" },
+    ]);
+  });
+
+  it("keeps prose between two complete displays", () => {
+    expect(blocks("$$\na\n=\nb\n$$\nNext.\n$$\ny\n$$")).toMatchObject([
+      { type: "math", value: "a\n=\nb" },
+      { type: "paragraph", children: [{ value: "Next." }] },
+      { type: "math", value: "y" },
+    ]);
+  });
+
+  it("keeps a boxed display when the next display is still streaming", () => {
+    const tex = "\\boxed{\nAB\n=\nCD\n}";
+    expect(blocks(`$$\n${tex}\n$$\nNext.\n$$`)).toMatchObject([
+      { type: "math", value: tex },
+      { type: "paragraph", children: [{ value: "Next.\n$$" }] },
+    ]);
+  });
+
+  it.each(["", "\nx"])(
+    "keeps a closed equation before unfinished math %j",
+    (tail) => {
+      expect(blocks(`$$\nAB\n=\nCD\n$$\nNext.\n$$${tail}`)).toMatchObject([
+        { type: "math", value: "AB\n=\nCD" },
+        { type: "paragraph", children: [{ value: `Next.\n$$${tail}` }] },
+      ]);
+    },
+  );
+
+  it.each([
+    ["$$\nx", "Title", "\n"],
+    ["$$\nx", "Title", "\n\n"],
+    ["$$\nx", "A", "\n"],
+    ["$$\nx", "2024 results", "\n"],
+    ["$$\nx", "**Title**", "\n"],
+    ["$$x", "Title", "\n"],
+  ])(
+    "recovers a heading after %j before the next display: %j, gap %j",
+    (prefix, title, gap) => {
+      const heading =
+        title === "**Title**"
+          ? { type: "strong", children: [{ value: "Title" }] }
+          : { value: title };
+      expect(
+        blocks(`${prefix}\n${title}\n=\nBody${gap}$$\ny\n$$`),
+      ).toMatchObject([
+        { type: "paragraph", children: [{ value: prefix }] },
+        { type: "heading", children: [heading] },
+        { type: "paragraph", children: [{ value: "Body" }] },
+        { type: "math", value: "y" },
+      ]);
+    },
+  );
+
   it("keeps prose, a table and the next display outside an attached closer", () => {
     expect(
       blocks(String.raw`$$

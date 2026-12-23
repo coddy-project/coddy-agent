@@ -89,7 +89,7 @@ function displayBoundary(line: string, next: string): boolean {
     /^ {0,3}(?:#{1,6}\s|(?:>|[-+*]|\d+[.)])\s+[\p{L}]{2,}|<\w+\b[^>]*>|(?:\*{3,}|_{3,}|-{3,})\s*$)/u.test(
       line,
     ) ||
-    /^ {0,3}(?:=+|-+)\s*$/.test(next) ||
+    /^ {0,3}(?:={2,}|-+)\s*$/.test(next) ||
     (line.includes("|") && /^\s*\|?\s*:?-+:?\s*(?:\||$)/.test(next))
   );
 }
@@ -107,11 +107,30 @@ function normalizeDisplays(lines: string[]): string {
   };
   let offset = 0;
   let start = -1;
+  let possibleHeading = -1;
+  let recovery:
+    | { opener: number; first: string; heading: number; close: number }
+    | undefined;
   const abandon = () => {
+    // Three fences can mean an unfinished display followed by a heading
+    // and a complete display. Prefer that reading only for an orphan closer.
+    if (
+      recovery &&
+      start > recovery.close + 1 &&
+      lines[start]!.trim() === "$$"
+    ) {
+      start = recovery.opener;
+      lines[start] = recovery.first;
+      possibleHeading = recovery.heading;
+    }
+    recovery = undefined;
     // An unfinished flow fence would consume every following Markdown block.
     if (start >= 0 && lines[start]!.startsWith("$$"))
       lines[start] = "\\$\\$" + lines[start]!.slice(2);
+    if (possibleHeading >= 0)
+      lines[possibleHeading] = "\n" + lines[possibleHeading];
     start = -1;
+    possibleHeading = -1;
   };
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]!;
@@ -120,6 +139,13 @@ function normalizeDisplays(lines: string[]): string {
     const open = /^\$\$(?!\$)/.test(line) && !inCode(pos);
     const standalone =
       /^ {0,3}\$\$[ \t\r]*$/.test(line) && !inCode(pos + line.indexOf("$$"));
+    if (
+      recovery &&
+      start < 0 &&
+      !standalone &&
+      (open || BLANK.test(line) || displayBoundary(line, lines[i + 1] ?? ""))
+    )
+      recovery = undefined;
     if (start >= 0 && !standalone) {
       const next = lines[i + 1] ?? "";
       if (BLANK.test(line)) {
@@ -129,6 +155,10 @@ function normalizeDisplays(lines: string[]): string {
       if (open || displayBoundary(line, next)) {
         abandon();
         if (!open) lines[i] = "\n" + line;
+      } else if (possibleHeading < 0 && /^ {0,3}=\s*$/.test(next)) {
+        // A lone '=' is an operator in a closed display. Restore the Setext
+        // heading only if the display ends without a matching delimiter.
+        possibleHeading = i;
       }
     }
     if (start < 0) {
@@ -149,14 +179,24 @@ function normalizeDisplays(lines: string[]): string {
         continue;
       }
       if (!lines[start]!.startsWith("$$")) {
-        start = -1;
+        abandon();
         continue;
       }
       lines[i] = line.slice(0, close) + "\n$$" + (tail ? "\n" + tail : "");
     }
     const first = lines[start]!;
+    // A heading needs its own line after some unfinished TeX. Never take
+    // the left side of an equation or the start of a group for a heading.
+    recovery =
+      standalone &&
+      first.startsWith("$$") &&
+      possibleHeading > start + (first.trim() === "$$" ? 1 : 0) &&
+      !lines[possibleHeading - 1]!.trimEnd().endsWith("{")
+        ? { opener: start, first, heading: possibleHeading, close: i }
+        : undefined;
     if (first.trim() !== "$$") lines[start] = "$$\n" + first.slice(2);
     start = -1;
+    possibleHeading = -1;
   }
   abandon();
   return lines.join("\n");
