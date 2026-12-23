@@ -206,6 +206,26 @@ If `config.yaml` has no `tools` section, **Tools and permissions** shows the bui
 
 *Background tasks with no `tools` section in `config.yaml`.*
 
+## Privacy policy and response reports
+
+Open **Privacy policy** in the footer of Settings. The web UI opens the [Coddy Agent privacy policy](https://coddy.dev/privacy/agent/) in a new tab. The Coddy mobile app shows it without leaving the app.
+
+![Privacy policy link in the Settings footer](../assets/web-ui/settings-privacy-policy-dark-1280.png)
+
+*The policy link stays in the Settings footer as you move between tabs.*
+
+Use the flag under a finished assistant response to open **Report response**. Choose a category, then press **Send report**. The excerpt is empty by default. You can type an excerpt or use **Insert response text** to add up to 2,000 characters from the answer, then review and edit it. Remove passwords, access tokens and other private details before sending.
+
+Coddy Project receives the category and only the text you explicitly add, in a private GitHub issue. Coddy does not attach the rest of the conversation, files or session identifiers. The Coddy server sees the connection IP address but does not pass it on to the issue. A successful submission shows a receipt. If delivery cannot be confirmed, Coddy does not retry automatically: sending another report yourself may create a duplicate.
+
+![Private report dialog with an empty excerpt](../assets/web-ui/response-report-open-dark-1280.png)
+
+*Nothing is sent until you select a category and press Send report.*
+
+![Private report dialog on a phone](../assets/web-ui/response-report-open-dark-390.png)
+
+*The same controls on a phone.*
+
 ## Settings: Responses capabilities
 
 ![Responses API model settings with Dynamic instructions set to Off and Lossless replay set to Inherit](../assets/web-ui/settings-responses-capabilities-dark-1280.png)

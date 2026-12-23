@@ -139,6 +139,8 @@ export function ConfirmDialog(props: ConfirmDialogProps) {
       const first = nodes[0];
       const last = nodes[nodes.length - 1];
       if (!first || !last) {
+        e.preventDefault();
+        e.stopPropagation();
         return;
       }
       const active = document.activeElement as HTMLElement | null;

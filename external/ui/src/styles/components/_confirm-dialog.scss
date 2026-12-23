@@ -378,3 +378,37 @@
     }
   }
 }
+
+.response-report-field {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+  color: var(--text);
+
+  select,
+  textarea {
+    box-sizing: border-box;
+    width: 100%;
+    min-width: 0;
+    padding: 8px;
+    border: 1px solid mix-text(22%);
+    border-radius: 6px;
+    background: var(--bg);
+    color: var(--text);
+    font: inherit;
+    font-size: 16px;
+
+    &:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 1px;
+    }
+  }
+
+  textarea {
+    resize: vertical;
+  }
+}
+
+.response-report-insert {
+  justify-self: start;
+}

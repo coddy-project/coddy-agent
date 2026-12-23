@@ -1,5 +1,29 @@
 /** Russian UI strings for the Coddy SPA. Key set mirrors messages/en.ts. */
 export const messagesRu: Record<string, string> = {
+  "settings.privacyPolicy": "Политика конфиденциальности",
+  "responseReport.title": "Пожаловаться на ответ",
+  "responseReport.recipient":
+    "Coddy Project получит категорию жалобы и текст, который Вы добавите ниже, в приватной задаче GitHub Issues. Другие данные диалога не отправляются.",
+  "responseReport.connection":
+    "Сервер Coddy видит IP-адрес при соединении, но не передаёт его в задачу.",
+  "responseReport.category": "Категория",
+  "responseReport.chooseCategory": "Выберите категорию",
+  "responseReport.reason.unsafe": "Опасное содержимое",
+  "responseReport.reason.sexual": "Сексуальное содержимое",
+  "responseReport.reason.hate": "Ненависть или травля",
+  "responseReport.reason.privacy": "Нарушение конфиденциальности",
+  "responseReport.reason.misleading": "Вводит в заблуждение",
+  "responseReport.reason.other": "Другое",
+  "responseReport.excerpt": "Фрагмент (необязательно, до 2 000 символов)",
+  "responseReport.secrets":
+    "Перед отправкой удалите пароли, токены доступа и другие конфиденциальные данные.",
+  "responseReport.insert": "Вставить текст ответа",
+  "responseReport.send": "Отправить жалобу",
+  "responseReport.sending": "Отправляем жалобу…",
+  "responseReport.failed":
+    "Не удалось подтвердить доставку. Если отправить жалобу снова, Coddy Project может получить её дважды.",
+  "responseReport.receipt": "Жалоба отправлена. Номер квитанции",
+  "responseReport.done": "Готово",
   "update.title": "Обновления Coddy",
   "update.targetTitle": "Обновления Coddy на узле {target}",
   "update.available": "Доступно обновление",

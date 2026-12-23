@@ -18,6 +18,7 @@ import {
   type SectionDescriptor,
 } from "./settingsSections";
 import { SettingsNav } from "./SettingsNav";
+import { PrivacyPolicyLink } from "./PrivacyPolicyLink";
 import { ExtensionAnchor } from "../extensions/ExtensionAnchor";
 import {
   extensionSectionId,
@@ -1189,6 +1190,7 @@ export function Settings(props: {
 
           <div className="scheduler-drawer-footer settings-footer-actions">
             <ExtensionAnchor name="settings.footer" />
+            <PrivacyPolicyLink />
             <span
               className="settings-save-status"
               data-testid="settings-save-status"
