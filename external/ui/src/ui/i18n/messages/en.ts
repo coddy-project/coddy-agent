@@ -4,28 +4,9 @@
 export const messagesEn: Record<string, string> = {
   "settings.privacyPolicy": "Privacy policy",
   "responseReport.title": "Report response",
-  "responseReport.recipient":
-    "Coddy Project receives the category and any text you add below in a private GitHub issue. No other conversation data is sent.",
-  "responseReport.connection":
-    "The Coddy server sees the connection IP address but does not include it in the issue.",
-  "responseReport.category": "Category",
-  "responseReport.chooseCategory": "Choose a category",
-  "responseReport.reason.unsafe": "Unsafe content",
-  "responseReport.reason.sexual": "Sexual content",
-  "responseReport.reason.hate": "Hate or harassment",
-  "responseReport.reason.privacy": "Privacy concern",
-  "responseReport.reason.misleading": "Misleading content",
-  "responseReport.reason.other": "Other",
-  "responseReport.excerpt": "Excerpt (optional, up to 2,000 characters)",
-  "responseReport.secrets":
-    "Remove passwords, access tokens and other private details before sending.",
-  "responseReport.insert": "Insert response text",
-  "responseReport.send": "Send report",
-  "responseReport.sending": "Sending report…",
-  "responseReport.failed":
-    "Could not confirm delivery. If you send again, Coddy Project may receive a duplicate.",
-  "responseReport.receipt": "Report sent. Receipt:",
-  "responseReport.done": "Done",
+  "responseReport.notice":
+    "GitHub issues are public. You need a GitHub account to post. Do not include passwords, API keys, or personal data. Coddy does not fill in the response text or any other data.",
+  "responseReport.openGitHub": "Open GitHub",
   "update.title": "Coddy updates",
   "update.targetTitle": "Coddy updates on {target}",
   "update.available": "Update available",

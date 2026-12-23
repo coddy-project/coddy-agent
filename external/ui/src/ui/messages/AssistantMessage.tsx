@@ -107,7 +107,7 @@ export const AssistantMessage = memo(function AssistantMessage(props: {
           />
         ) : null}
       </div>
-      {!props.streaming ? <ResponseReport content={props.content} /> : null}
+      {!props.streaming ? <ResponseReport /> : null}
     </article>
   );
 });

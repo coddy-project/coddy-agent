@@ -10,9 +10,9 @@ import (
 
 func TestWebUIResponseReportsFeature(t *testing.T) {
 	steps := map[string]string{
-		`^the policy opens safely in the browser or in the mobile app$`:             "shows a safe policy link or dispatches the native mobile privacy event",
-		`^an explicit report sends only a category by default and shows a receipt$`: "reports a finished response without including its text by default",
-		`^a mobile report can include a manually edited excerpt$`:                   "lets the user insert and edit an excerpt before sending through the mobile relay",
+		`^the policy opens safely in the browser or in the mobile app$`: "shows a safe policy link or dispatches the native mobile privacy event",
+		`^the confirmation opens a blank public GitHub issue$`:          "opens a blank public GitHub issue from a finished response",
+		`^the confirmation uses the native mobile destination$`:         "opens the native mobile report destination with an ordinary link",
 	}
 	suite := godog.TestSuite{
 		Name: "web_ui_response_reports",

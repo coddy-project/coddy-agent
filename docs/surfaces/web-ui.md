@@ -214,17 +214,17 @@ Open **Privacy policy** in the footer of Settings. The web UI opens the [Coddy A
 
 *The policy link stays in the Settings footer as you move between tabs.*
 
-Use the flag under a finished assistant response to open **Report response**. Choose a category, then press **Send report**. The excerpt is empty by default. You can type an excerpt or use **Insert response text** to add up to 2,000 characters from the answer, then review and edit it. Remove passwords, access tokens and other private details before sending.
+Select the flag under a finished assistant response, then choose **Open GitHub**. On the web and desktop this opens the new-issue page in a new tab. On mobile it opens GitHub in a separate view inside the app.
 
-Coddy Project receives the category and only the text you explicitly add, in a private GitHub issue. Coddy does not attach the rest of the conversation, files or session identifiers. The Coddy server sees the connection IP address but does not pass it on to the issue. A successful submission shows a receipt. If delivery cannot be confirmed, Coddy does not retry automatically: sending another report yourself may create a duplicate.
+GitHub issues are public, and you need a GitHub account to post. Do not include passwords, API keys or personal data. Coddy opens the page without submitting a report or filling in the response text or any other data.
 
-![Private report dialog with an empty excerpt](../assets/web-ui/response-report-open-dark-1280.png)
+![Report response confirmation warning that GitHub issues are public](../assets/web-ui/response-report-open-dark-1280.png)
 
-*Nothing is sent until you select a category and press Send report.*
+*Coddy shows the warning before opening GitHub.*
 
-![Private report dialog on a phone](../assets/web-ui/response-report-open-dark-390.png)
+![Report response confirmation on a phone](../assets/web-ui/response-report-open-dark-390.png)
 
-*The same controls on a phone.*
+*On a phone, the link opens GitHub inside the app.*
 
 ## Settings: Responses capabilities
 
