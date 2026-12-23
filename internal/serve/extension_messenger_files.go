@@ -252,6 +252,10 @@ type extensionMessengerSender struct {
 	failureSent  atomic.Bool
 }
 
+func (s *extensionMessengerSender) chatMoved() bool {
+	return s.delivery.SessionID != "" && !s.conversation.SessionCurrent(s.delivery.Peer, s.delivery.SessionID)
+}
+
 func (s *extensionMessengerSender) featureSet() extensions.ChannelFeatures {
 	if s.features != nil {
 		return *s.features
@@ -327,7 +331,7 @@ func (s *extensionMessengerSender) RequestPermission(ctx context.Context, params
 	}
 	request.Conversation = s.delivery.Peer.Conversation()
 	request.UserID = s.delivery.Peer.UserID
-	answer, err := s.conversation.runner.Ask(ctx, request)
+	answer, err := s.conversation.runner.AskForDelivery(ctx, s.delivery, request)
 	if err != nil || answer.Cancelled {
 		return &acp.PermissionResult{Outcome: "cancelled", OptionID: "reject", Reason: "the messenger permission card was not answered"}, nil
 	}
@@ -335,8 +339,11 @@ func (s *extensionMessengerSender) RequestPermission(ctx context.Context, params
 }
 
 func (s *extensionMessengerSender) publishNotice(ctx context.Context, kind, text string) {
+	if s.chatMoved() {
+		return
+	}
 	if _, err := s.conversation.runner.Publish(ctx, s.delivery.Peer, channel.Answer{
-		Text: text, Format: "plain", OriginID: s.delivery.TurnID + ":" + kind,
+		SessionID: s.delivery.SessionID, Text: text, Format: "plain", OriginID: s.delivery.TurnID + ":" + kind,
 	}); err != nil {
 		s.conversation.runtime.Log.Warn("extension channel notice failed", "channel", s.delivery.Channel, "notice", kind, "err", err)
 	}
@@ -361,7 +368,7 @@ func (s *extensionMessengerSender) requestGroupPermission(ctx context.Context, r
 		request.UserID = adminID
 		request.Text = fmt.Sprintf("Conversation %s, user %s requested permission:\n%s", s.delivery.Peer.Conversation(), s.delivery.Peer.UserID, request.Text)
 		go func() {
-			answer, err := s.conversation.runner.Ask(ctx, request)
+			answer, err := s.conversation.runner.AskForDelivery(ctx, s.delivery, request)
 			results <- outcome{answer: answer, err: err}
 		}()
 	}
@@ -404,7 +411,7 @@ func (s *extensionMessengerSender) RequestQuestion(ctx context.Context, params a
 				text.WriteString(" - " + option.Description)
 			}
 		}
-		answer, err := s.conversation.runner.Ask(ctx, channel.AskRequest{
+		answer, err := s.conversation.runner.AskForDelivery(ctx, s.delivery, channel.AskRequest{
 			Channel: s.delivery.Channel, Conversation: s.delivery.Peer.Conversation(), UserID: s.delivery.Peer.UserID,
 			Kind: "question", Text: text.String(), Options: options, Custom: question.Custom, Multiple: question.Multiple,
 		})
@@ -431,6 +438,9 @@ func (s *extensionMessengerSender) RequestQuestion(ctx context.Context, params a
 }
 
 func (s *extensionMessengerSender) SendSessionUpdate(sessionID string, update interface{}) error {
+	if s.chatMoved() {
+		return nil
+	}
 	reasoning := false
 	switch chunk := update.(type) {
 	case acp.MessageChunkUpdate:

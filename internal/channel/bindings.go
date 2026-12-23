@@ -66,6 +66,22 @@ func (s *BindingStore) Current(conversation string) (string, error) {
 	return s.sessions[conversation], nil
 }
 
+// BoundSession reads the privileged selection and the chat's own binding
+// under one lock. A legacy binding may refer to the default session without
+// a separate ownership record.
+func (s *BindingStore) BoundSession(conversation, defaultID string, allowSelection bool) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if selected := s.selected[conversation]; allowSelection && selected != "" {
+		return selected
+	}
+	id := s.sessions[conversation]
+	if id == defaultID || s.owned[conversation][id] {
+		return id
+	}
+	return ""
+}
+
 func (s *BindingStore) Owns(conversation, sessionID string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()

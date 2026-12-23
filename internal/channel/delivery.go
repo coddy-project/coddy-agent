@@ -171,6 +171,10 @@ func (s *Sender) Features() extensions.ChannelFeatures { return s.features }
 // channel takes a slot so many to the second, and a write to a conversation
 // one of its own.
 func (s *Sender) call(ctx context.Context, conversation string, write bool, operation string, payload, into any) error {
+	session := outputSession(ctx)
+	if session.changed() {
+		return errSessionChanged
+	}
 	s.mu.Lock()
 	now := s.clock.now()
 	slot := now
@@ -190,6 +194,9 @@ func (s *Sender) call(ctx context.Context, conversation string, write bool, oper
 		if err := s.clock.wait(ctx, wait); err != nil {
 			return err
 		}
+	}
+	if session.changed() {
+		return errSessionChanged
 	}
 	return call(ctx, s.platform, operation, payload, into)
 }

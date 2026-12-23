@@ -13,6 +13,13 @@ import (
 	"time"
 )
 
+// A cold Bash launch on macOS CI can outlast the one-second production
+// timeout. Give tests of startup file contents room to launch the shell.
+func readBashEnvironment(t *testing.T, home string) []string {
+	t.Helper()
+	return userEnvironmentWithTimeout(t.Context(), home, 5*time.Second)
+}
+
 func TestUserEnvironmentReadsChangedBashrc(t *testing.T) {
 	requireBash(t)
 	home := t.TempDir()
@@ -27,13 +34,13 @@ func TestUserEnvironmentReadsChangedBashrc(t *testing.T) {
 	}
 
 	write("/first/bin")
-	first := environmentValue(UserEnvironment(context.Background(), home), "PATH")
+	first := environmentValue(readBashEnvironment(t, home), "PATH")
 	if !strings.HasPrefix(first, "/first/bin:") {
 		t.Fatalf("first PATH = %q, want the path exported by .bashrc", first)
 	}
 
 	write("/second/bin")
-	second := environmentValue(UserEnvironment(context.Background(), home), "PATH")
+	second := environmentValue(readBashEnvironment(t, home), "PATH")
 	if !strings.HasPrefix(second, "/second/bin:") {
 		t.Fatalf("second PATH = %q, want the updated path exported by .bashrc", second)
 	}
@@ -50,7 +57,7 @@ func TestUserEnvironmentDoesNotNeedExternalEnv(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	env := UserEnvironment(context.Background(), home)
+	env := readBashEnvironment(t, home)
 	if got := environmentValue(env, "PATH"); got != "/definitely-no-env" {
 		t.Fatalf("PATH = %q, want the value exported by .bashrc", got)
 	}
@@ -87,7 +94,7 @@ func TestUserEnvironmentIgnoresStartupOutputBeforeBoundary(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	env := UserEnvironment(context.Background(), home)
+	env := readBashEnvironment(t, home)
 	if got := environmentValue(env, "FAKE"); got != "" {
 		t.Fatalf("FAKE = %q, want startup output to be ignored", got)
 	}
@@ -102,7 +109,7 @@ func TestUserEnvironmentPreservesInheritedNonIdentifierEntries(t *testing.T) {
 	t.Setenv("HOME", home)
 	t.Setenv("foo.bar", "kept")
 
-	env := UserEnvironment(context.Background(), home)
+	env := readBashEnvironment(t, home)
 	if got := environmentValue(env, "foo.bar"); got != "kept" {
 		t.Fatalf("foo.bar = %q, want the inherited value", got)
 	}

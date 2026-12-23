@@ -167,18 +167,21 @@ func (r *Runner) step(ctx context.Context, delivery Delivery, step Step) (StepRe
 		Channel: r.name, Conversation: delivery.Peer.Conversation(), Peer: delivery.Peer,
 		TurnID: delivery.TurnID, Key: key, MessageKey: previous.MessageKey, Step: step,
 	}
+	entry := OutboxEntry{Conversation: request.Conversation, SessionID: delivery.SessionID, Peer: &delivery.Peer, Key: key, StepRequest: &request}
 	if r.outbox.Has(request.Conversation, key) {
-		entry := OutboxEntry{Conversation: request.Conversation, Peer: &delivery.Peer, Key: key, StepRequest: &request}
 		if err := r.outbox.Park(entry); err != nil {
 			return StepResponse{}, err
 		}
 		return StepResponse{OK: true, MessageKey: previous.MessageKey, Queued: true}, nil
 	}
+	ctx = r.withSessionCheck(ctx, delivery.Peer, delivery.SessionID)
 	response, err := r.sender.Step(ctx, request)
+	if errors.Is(err, errSessionChanged) {
+		return StepResponse{OK: true}, nil
+	}
 	if err != nil {
 		r.recordError()
 		if TransientFailure(err) {
-			entry := OutboxEntry{Conversation: request.Conversation, Peer: &delivery.Peer, Key: key, StepRequest: &request}
 			if parkErr := r.outbox.Park(entry); parkErr != nil {
 				return StepResponse{}, parkErr
 			}

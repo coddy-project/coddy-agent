@@ -68,7 +68,7 @@ func (s *extensionMessengerSender) recordSessionUpdate(update interface{}) {
 }
 
 func (s *extensionMessengerSender) recordToolCall(id, name, kind, title, status string, content []acp.ToolCallResultItem) {
-	if id == "" || s.cancelled.Load() || s.conversation.runner == nil {
+	if id == "" || s.cancelled.Load() || s.conversation.runner == nil || s.chatMoved() {
 		return
 	}
 	ctx := s.turnCtx
@@ -199,13 +199,13 @@ func (s *extensionMessengerSender) streamState(id string) *messengerStreamState 
 }
 
 func (s *extensionMessengerSender) flushStream(ctx context.Context, id, format string) error {
-	if s.cancelled.Load() {
-		return nil
-	}
 	if id == "" {
 		id = messengerStreamKey(id, format)
 	}
 	for {
+		if s.cancelled.Load() || s.chatMoved() {
+			return nil
+		}
 		s.stepMu.Lock()
 		state := s.streamState(id)
 		if state.flushing {
@@ -232,7 +232,7 @@ func (s *extensionMessengerSender) flushStream(ctx context.Context, id, format s
 		delivery := s.delivery
 		delivery.TurnID += fmt.Sprintf(":stream:%s:%d", id, sequence)
 		result, err := s.conversation.runner.Publish(ctx, delivery.Peer, channel.Answer{
-			Text: text, Format: format, OriginID: delivery.TurnID,
+			SessionID: delivery.SessionID, Text: text, Format: format, OriginID: delivery.TurnID,
 		})
 		if err == nil && result.Failed {
 			err = errors.New("the streamed answer was not delivered")
@@ -284,6 +284,9 @@ func (s *extensionMessengerSender) finish(ctx context.Context, cancelled bool) {
 	}
 	s.stepMu.Unlock()
 	for _, step := range steps {
+		if s.chatMoved() {
+			return
+		}
 		if _, err := s.conversation.runner.Step(ctx, s.delivery, step); err != nil {
 			s.conversation.runtime.Log.Warn("extension channel step cancellation failed", "channel", s.delivery.Channel, "tool_call", step.ToolCallID, "err", err)
 		}

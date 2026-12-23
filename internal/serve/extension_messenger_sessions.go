@@ -12,25 +12,18 @@ import (
 )
 
 func (c *extensionMessengerConversation) sessionFor(peer channel.Peer) (string, error) {
+	defaultID := channel.SessionID(c.entry.ID, c.channel.ID, peer)
 	if c.sessions == nil {
-		return channel.SessionID(c.entry.ID, c.channel.ID, peer), nil
+		return defaultID, nil
 	}
 	conversation := peer.Conversation()
-	if selected := c.selectedSession(peer); selected != "" {
-		return selected, nil
-	}
-	current, err := c.sessions.Current(conversation)
-	if err != nil {
-		return "", err
-	}
-	if current != "" && c.ownsSession(peer, current) {
+	if current := c.sessions.BoundSession(conversation, defaultID, c.canBrowseSessions(peer)); current != "" {
 		return current, nil
 	}
-	current = channel.SessionID(c.entry.ID, c.channel.ID, peer)
-	if err := c.sessions.Bind(conversation, current); err != nil {
+	if err := c.sessions.Bind(conversation, defaultID); err != nil {
 		return "", err
 	}
-	return current, nil
+	return defaultID, nil
 }
 
 func (c *extensionMessengerConversation) sessionBusy(sessionID string) bool {
@@ -60,13 +53,35 @@ func (c *extensionMessengerConversation) canBrowseSessions(peer channel.Peer) bo
 	return slices.Contains(policy.Admins, peer.UserID) && slices.Contains(ids, peer.UserID)
 }
 
-// Keep the ordinary group session available to everyone else, including
-// after the operator withdraws an administrator's grant.
-func (c *extensionMessengerConversation) selectedSession(peer channel.Peer) string {
-	if c.canBrowseSessions(peer) {
-		return c.sessions.Selected(peer.Conversation())
+// SessionCurrent checks the original sender's view of the chat without
+// creating a binding or granting other group members an admin's selection.
+func (c *extensionMessengerConversation) SessionCurrent(peer channel.Peer, sessionID string) bool {
+	defaultID := channel.SessionID(c.entry.ID, c.channel.ID, peer)
+	if c.sessions == nil {
+		return sessionID == defaultID
 	}
-	return ""
+	return c.sessions.BoundSession(peer.Conversation(), defaultID, c.canBrowseSessions(peer)) == sessionID
+}
+
+// AllowSessionReplay checks policy that may have changed while the channel
+// was offline. Never open or create a session to retry an outgoing message.
+func (c *extensionMessengerConversation) AllowSessionReplay(peer channel.Peer, id string) bool {
+	if c.checkPeerAccess(peer) != nil {
+		return false
+	}
+	cwd, promised, err := c.workspaceFor(peer)
+	if err != nil || !promised {
+		return err == nil
+	}
+	if state := c.runtime.Mgr.SessionByID(id); state != nil {
+		return session.SameWorkspacePath(state.GetCWD(), cwd)
+	}
+	store := c.runtime.Mgr.FileStore()
+	if store == nil || store.Root == "" {
+		return false
+	}
+	meta, err := store.ReadMeta(id)
+	return err == nil && !meta.IsSubagentRun() && session.SameWorkspacePath(meta.CWD, cwd)
 }
 
 func (c *extensionMessengerConversation) ownsSession(peer channel.Peer, sessionID string) bool {
@@ -79,12 +94,8 @@ func (c *extensionMessengerConversation) ownsSession(peer channel.Peer, sessionI
 func (c *extensionMessengerConversation) clearSession(peer channel.Peer) (string, error) {
 	c.rebindMu.Lock()
 	defer c.rebindMu.Unlock()
-	current, err := c.sessionFor(peer)
-	if err != nil {
+	if _, err := c.sessionFor(peer); err != nil {
 		return "", err
-	}
-	if c.sessionBusy(current) {
-		return "", &extensions.HostCallError{Code: "busy", Message: c.reply("clear_busy_text", "Stop the active turn before starting a new session.")}
 	}
 	fresh := channel.FreshSessionID(c.entry.ID, c.channel.ID, peer, fmt.Sprintf("%d", time.Now().UnixNano()))
 	if err := c.sessions.Bind(peer.Conversation(), fresh); err != nil {
@@ -104,8 +115,9 @@ func (c *extensionMessengerConversation) resumeSession(ctx context.Context, peer
 	if err != nil {
 		return err
 	}
-	if c.sessionBusy(current) || c.sessionBusy(sessionID) {
-		return &extensions.HostCallError{Code: "busy", Message: c.reply("resume_busy_text", "Stop the active turn before resuming another session.")}
+	// Moving the chat leaves the original turn running in its own session.
+	if sessionID != current && c.sessionBusy(sessionID) {
+		return &extensions.HostCallError{Code: "busy", Message: c.reply("resume_busy_text", "A turn is already running in the selected session. Wait for it to finish before resuming.")}
 	}
 	if _, err := c.messengerState(ctx, peer, sessionID, ""); err != nil {
 		return err

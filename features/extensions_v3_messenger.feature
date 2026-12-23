@@ -19,3 +19,8 @@ Feature: API 3 messenger extension channel
     Given a session manager whose agent answers "continued"
     When an administrator resumes a web session, reads page 0 and continues the conversation
     Then revoking resume_all blocks its history and stops using that session
+
+  Scenario: An administrator switches sessions during a messenger turn
+    Given a session manager whose agent answers "finished"
+    When the administrator resumes a web session before the messenger turn finishes
+    Then the old answer stays out of the chat and the next message goes to the web session

@@ -20,6 +20,9 @@ func (r *Runner) sendAttachmentsLocked(ctx context.Context, delivery Delivery, a
 			r.recordDelivery()
 			continue
 		}
+		if errors.Is(err, errSessionChanged) {
+			break
+		}
 		r.recordError()
 		var parked *attachmentParked
 		if errors.As(err, &parked) {
@@ -66,7 +69,7 @@ func (r *Runner) sendAttachmentLocked(ctx context.Context, conversation string, 
 	var failure *Failure
 	if TransientFailure(err) && errors.As(err, &failure) && failure.Replayable {
 		entry := OutboxEntry{
-			Conversation: conversation, Peer: &peer, Key: key, ReplyTo: replyTo,
+			Conversation: conversation, SessionID: outputSession(ctx).id, Peer: &peer, Key: key, ReplyTo: replyTo,
 			Attachment: &OutboxAttachment{Name: blob.Name, MIME: blob.MIME, Kind: attachment.Kind, Size: blob.Size(), Caption: caption},
 		}
 		if notice != nil {

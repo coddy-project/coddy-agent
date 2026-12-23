@@ -63,17 +63,8 @@ func (c *extensionMessengerConversation) lookupBinding(sessionID string, idleOnl
 	if err != nil || promised && !session.SameWorkspacePath(binding.state.GetCWD(), cwd) {
 		return messengerBinding{}, false
 	}
-	if c.sessions != nil {
-		current := c.selectedSession(binding.peer)
-		if current == "" {
-			current, _ = c.sessions.Current(binding.peer.Conversation())
-			if !c.ownsSession(binding.peer, current) {
-				return messengerBinding{}, false
-			}
-		}
-		if current != sessionID {
-			return messengerBinding{}, false
-		}
+	if !c.SessionCurrent(binding.peer, sessionID) {
+		return messengerBinding{}, false
 	}
 	return binding, true
 }
@@ -110,7 +101,7 @@ func (m *extensionMessengerMirror) MirrorTurn(sessionID string, primary acp.Upda
 		primary: primary,
 		extensionMessengerSender: extensionMessengerSender{
 			extensionChannelSender: extensionChannelSender{}, sessionDir: binding.state.GetPersistedSessionDir(),
-			conversation: m.conversation, delivery: channel.Delivery{Channel: m.runner.Name(), Peer: binding.peer, TurnID: m.runner.TurnID(binding.peer, "mirror:"+origin)}, turnCtx: m.ctx, features: &features,
+			conversation: m.conversation, delivery: channel.Delivery{Channel: m.runner.Name(), Peer: binding.peer, SessionID: sessionID, TurnID: m.runner.TurnID(binding.peer, "mirror:"+origin)}, turnCtx: m.ctx, features: &features,
 		},
 	}
 	var releaseOnce sync.Once
@@ -118,6 +109,10 @@ func (m *extensionMessengerMirror) MirrorTurn(sessionID string, primary acp.Upda
 		releaseOnce.Do(func() {
 			cancelled := binding.state.IsUserCancelledTurn()
 			sender.finish(m.ctx, cancelled)
+			if sender.chatMoved() {
+				m.conversation.mirrorWG.Done()
+				return
+			}
 			text := sender.remaining()
 			answer := channel.Answer{
 				SessionID: sessionID, Text: text, Format: "markdown",
