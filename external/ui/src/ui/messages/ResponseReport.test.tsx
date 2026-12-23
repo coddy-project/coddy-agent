@@ -94,8 +94,15 @@ test("restores focus on cancel and hides the flag on streaming responses", () =>
   fireEvent.click(dialog.getByRole("button", { name: "Cancel" }));
   expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   expect(screen.getByRole("button", { name: reportName })).toHaveFocus();
+  const slot = screen.getByRole("button", { name: reportName }).className;
   rerender(<AssistantMessage content="Answer" streaming />);
   expect(
     screen.queryByRole("button", { name: reportName }),
   ).not.toBeInTheDocument();
+  const placeholder = document.querySelector(
+    ".msg-assistant-stack",
+  )?.lastElementChild;
+  expect(placeholder).toHaveClass(slot);
+  expect(placeholder).toHaveAttribute("aria-hidden", "true");
+  expect(placeholder).not.toBeVisible();
 });
