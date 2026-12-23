@@ -548,6 +548,8 @@ body {
   position: relative;
   flex: 1 1 auto;
   min-height: 0;
+  /* A hidden frame can be larger than the window after a shrink. */
+  overflow: clip;
 }
 
 .frames iframe {

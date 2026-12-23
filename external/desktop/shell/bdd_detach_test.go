@@ -45,6 +45,12 @@ func TestDetachFeature(t *testing.T) {
 			sc.Step(`^the source closes without a blank chat and the destination keeps the full row on restart$`, func() error {
 				return result
 			})
+			sc.Step(`^I resize a detached window and switch back to its first chat$`, func() {
+				result = run("resizing a detached window")
+			})
+			sc.Step(`^only the visible chat follows the window and neither chat reloads$`, func() error {
+				return result
+			})
 			sc.Step(`^I middle-click the only tab of a secondary window$`, func() {
 				result = run("middle-clicking the only secondary tab")
 			})

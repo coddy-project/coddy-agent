@@ -551,7 +551,7 @@
     const [tab] = JSON.parse(offer.snapshot);
     if (frameOf.has(tab.uid)) return false;
     incoming = { ...offer, tab, before: tabs[index] };
-    ensureFrame(tab).hidden = true;
+    setFrameHidden(ensureFrame(tab), true);
     return true;
   }
 
@@ -1784,12 +1784,22 @@
     syncScrollButtons();
   }
 
+  // Keep the live document and its scroll position, but don't reflow every
+  // background chat on each step of a window resize. CSS sizes the active one.
+  function setFrameHidden(frame, hidden) {
+    if (frame.hidden === hidden) return;
+    const width = hidden ? `${frames.clientWidth}px` : "";
+    const height = hidden ? `${frames.clientHeight}px` : "";
+    frame.style.width = width;
+    frame.style.height = height;
+    frame.hidden = hidden;
+  }
+
   function renderFrames() {
     tabs.forEach((tab) => {
       const frame = ensureFrame(tab);
       if (!frame) return;
-      const hidden = tab.uid !== activeUid;
-      if (frame.hidden !== hidden) frame.hidden = hidden;
+      setFrameHidden(frame, tab.uid !== activeUid);
     });
     for (const [tabUid, frame] of frameOf) {
       if (incoming?.tab.uid !== tabUid && !tabs.some((t) => t.uid === tabUid)) {

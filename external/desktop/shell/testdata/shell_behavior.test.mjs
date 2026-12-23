@@ -1207,6 +1207,50 @@ function splitWindows() {
   return { main, other, children };
 }
 
+test("resizing a detached window only resizes the visible chat", () => {
+  const { other } = splitWindows();
+  const container = other.document.ids.get("coddy-desktop-frames");
+  // Model the shell's 100% iframe dimensions unless the frame has a fixed size.
+  const size = (frame) => [
+    frame.style.width || `${container.clientWidth}px`,
+    frame.style.height || `${container.clientHeight}px`,
+  ];
+  container.clientWidth = 905;
+  container.clientHeight = 722;
+  const first = other.api.frameOf.get("b");
+  const original = first.contentDocument;
+  other.document.ids.get("new-tab").dispatch("click");
+  const second = other.api.frameOf.get(other.api.tabs()[1].uid);
+  const secondDoc = second.contentDocument;
+  for (const [width, height] of [[1064, 800], [730, 540]]) {
+    container.clientWidth = width;
+    container.clientHeight = height;
+    other.context.window.dispatch("resize");
+    assert.deepEqual(size(first), ["905px", "722px"]);
+    assert.deepEqual(size(second), [`${width}px`, `${height}px`]);
+  }
+  other.document.ids.get("strip").children[0].dispatch("click");
+  container.clientWidth = 1280;
+  container.clientHeight = 762;
+  assert.deepEqual(size(first), ["1280px", "762px"]);
+  assert.deepEqual(size(second), ["730px", "540px"]);
+  assert.equal(other.api.frameOf.get("b").contentDocument, original);
+  assert.equal(container.children[1].contentDocument, secondDoc);
+});
+
+test("a chat hidden at zero height stays fixed until selected", () => {
+  const { other } = splitWindows();
+  const container = other.document.ids.get("coddy-desktop-frames");
+  const first = other.api.frameOf.get("b");
+  container.clientHeight = 0;
+  other.document.ids.get("new-tab").dispatch("click");
+  container.clientHeight = 700;
+  other.context.window.dispatch("resize");
+  assert.equal(first.style.height, "0px");
+  other.document.ids.get("strip").children[0].dispatch("click");
+  assert.equal(first.style.height, "");
+});
+
 test("move between open strips back to the original window", () => {
   const { main, other } = splitWindows();
   const children = capturePopup(other);
