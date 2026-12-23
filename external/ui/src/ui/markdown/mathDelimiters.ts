@@ -10,6 +10,7 @@
 import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
+import { standaloneSvg } from "./pictureRender";
 
 /** A fence opener after any quote markers and any indentation (a list nests it deeper). */
 const FENCE_OPEN = /^((?:[ \t]*>)*[ \t]*)(`{3,}|~{3,})/;
@@ -18,7 +19,45 @@ const BLANK = /^[ \t\r]*$/;
 /** Indented code: four spaces or a tab, after a blank line. */
 const INDENTED = /^(?: {4}|\t)/;
 
+// A model may finish the XML but omit the Markdown closer before continuing
+// its answer. Restore that boundary before protecting code from math rewrites.
+function closeUnfinishedSvgFence(text: string): string {
+  const boundary = /<\/svg>[ \t]*(?=\r?\n\s*[^\s<`~])/i;
+  if (!boundary.test(text)) return text;
+  const last = plainParser.parse(text).children.at(-1);
+  if (
+    last?.type !== "code" ||
+    last.lang?.toLowerCase() !== "svg" ||
+    !last.position
+  )
+    return text;
+  const { start, end } = last.position;
+  const lines = text.split("\n");
+  const marker = lines[start.line - 1]?.match(FENCE_OPEN)?.[2];
+  if (!marker) return text;
+  const finalLine = lines[end.line - 1] ?? "";
+  if (/^ {0,3}(`+|~+)[ \t\r]*$/.exec(finalLine)?.[1]?.startsWith(marker))
+    return text;
+
+  // Use Markdown's de-indented value for XML, but splice the original lines.
+  // A comment can contain a false closer. Bound retries on malformed input.
+  let attempts = 0;
+  for (const match of last.value.matchAll(new RegExp(boundary, "gi"))) {
+    if (++attempts > 4) break;
+    const xml = last.value.slice(0, match.index + match[0].length);
+    try {
+      standaloneSvg(xml);
+    } catch {
+      continue;
+    }
+    lines.splice(start.line + xml.split("\n").length, 0, marker);
+    return lines.join("\n");
+  }
+  return text;
+}
+
 export function normalizeMathDelimiters(text: string): string {
+  text = closeUnfinishedSvgFence(text);
   if (!text.includes("\\(") && !text.includes("\\[") && !text.includes("$"))
     return text;
   const lines = text.split("\n");
