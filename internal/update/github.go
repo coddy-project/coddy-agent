@@ -79,10 +79,11 @@ func pickAsset(rel *ghRelease, assetName string) (*releaseAsset, error) {
 }
 
 func downloadURL(ctx context.Context, client *http.Client, url string, reporter downloadReporter) ([]byte, error) {
-	const (
-		maxAttempts = 3
-		maxBytes    = 256 << 20
-	)
+	return downloadURLLimited(ctx, client, url, reporter, 256<<20)
+}
+
+func downloadURLLimited(ctx context.Context, client *http.Client, url string, reporter downloadReporter, maxBytes int64) ([]byte, error) {
+	const maxAttempts = 3
 
 	var (
 		data    []byte
@@ -141,7 +142,7 @@ func downloadURL(ctx context.Context, client *http.Client, url string, reporter 
 		}
 		if resp.ContentLength >= 0 && int64(len(data))+resp.ContentLength > maxBytes {
 			_ = resp.Body.Close()
-			return nil, fmt.Errorf("download exceeds %d MiB limit", maxBytes>>20)
+			return nil, downloadLimitError(maxBytes)
 		}
 
 		total := int64(-1)
@@ -193,7 +194,7 @@ func appendResponse(data *[]byte, body io.Reader, maxBytes, total int64, reporte
 		n, err := body.Read(buf)
 		if n > 0 {
 			if int64(len(*data)+n) > maxBytes {
-				return fmt.Errorf("download exceeds %d MiB limit", maxBytes>>20)
+				return downloadLimitError(maxBytes)
 			}
 			*data = append(*data, buf[:n]...)
 			if reporter != nil {
@@ -207,6 +208,13 @@ func appendResponse(data *[]byte, body io.Reader, maxBytes, total int64, reporte
 			return err
 		}
 	}
+}
+
+func downloadLimitError(maxBytes int64) error {
+	if maxBytes >= 1<<20 {
+		return fmt.Errorf("download exceeds %d MiB limit", maxBytes>>20)
+	}
+	return fmt.Errorf("download exceeds %d byte limit", maxBytes)
 }
 
 func waitForDownloadRetry(ctx context.Context, delay time.Duration) error {

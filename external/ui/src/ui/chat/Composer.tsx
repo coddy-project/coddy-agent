@@ -124,6 +124,7 @@ import {
 import { formatTurnTokens } from "./turnProgress";
 import { composerEnterAction, insertNewline } from "./composerEnter";
 import { contextUsagePercent, contextUsedTokens } from "./contextUsage";
+import { useCurrentCanvas } from "../canvas/useCurrentCanvas";
 import { parseDocsCommand } from "../docs/docsCommand";
 import {
   filterLlmModels,
@@ -431,24 +432,9 @@ const MODE_TAB_CLASS: Record<string, string> = {
   ask: "mode-ask",
 };
 
-/**
- * The command group of the / menu: the server's rows, plus the commands this
- * composer runs itself - /docs where it can open the reader, /mcp where it can
- * open Settings (each label is that row's description, null where the composer
- * cannot run it) - in name order.
- */
-function commandGroup(
-  rows: SlashRow[],
-  docsLabel: string | null,
-  mcpLabel: string | null,
-): SlashRow[] {
-  const extra: SlashRow[] = [];
-  if (docsLabel !== null && !rows.some((r) => r.name === "docs")) {
-    extra.push({ name: "docs", description: docsLabel });
-  }
-  if (mcpLabel !== null && !rows.some((r) => r.name === "mcp")) {
-    extra.push({ name: "mcp", description: mcpLabel });
-  }
+/** Merge browser commands with the server catalog, once per name. */
+function commandGroup(rows: SlashRow[], local: SlashRow[]): SlashRow[] {
+  const extra = local.filter((row) => !rows.some((r) => r.name === row.name));
   return [...rows, ...extra].sort((a, b) => a.name.localeCompare(b.name));
 }
 
@@ -916,9 +902,10 @@ export function Composer(props: {
   const goalLength =
     goalObjective === null ? null : objectiveLength(goalObjective);
   const goalTooLong = goalLength !== null && goalLength > GOAL_OBJECTIVE_MAX;
+  const currentCanvas = useCurrentCanvas(props.sessionId);
   /**
    * Runs a draft that is a command of this composer - `/docs [words]` opens
-   * the reader, `/mcp` opens Settings -> MCP servers, a bare `/goal` opens
+   * the reader, `/canvas` reopens the board, `/mcp` opens MCP settings, `/goal` opens
    * the goal popover - in the browser; false when the draft is anything else.
    * Like the console, `/mcp` ignores what follows it rather than send it to
    * the model; `/goal` with anything after it (an objective, pause, resume,
@@ -930,6 +917,16 @@ export function Composer(props: {
   const runLocalCommandFromDraft = (): boolean => {
     if (props.textOnly) return false;
     if (goalTooLong) return true;
+    if (
+      attachedFiles.length === 0 &&
+      !props.editingFiles?.length &&
+      props.value.trim() === "/canvas"
+    ) {
+      setAttachHint(null);
+      props.onChange("");
+      void currentCanvas.show();
+      return true;
+    }
     if (
       props.goalActions &&
       sendableAttachedFiles.length === 0 &&
@@ -1022,22 +1019,27 @@ export function Composer(props: {
   /** Built-in deterministic commands (/compact, /plugin) shown as a separate group. */
   const [commandItems, setCommandItems] = useState<SlashRow[]>([]);
   const commandsFetchedRef = useRef(false);
-  // /docs runs in the browser, so the server's catalog does not carry it: it
-  // joins the group only where this composer can open the reader.
   const docsLabel = props.onDocsCommand ? t("composer.docsCommand") : null;
   const mcpLabel = props.onMCPCommand ? t("composer.mcpCommand") : null;
+  const canvasLabel =
+    props.sessionId && !props.textOnly ? t("canvas.openCurrent") : null;
+  const localCommands = useMemo(() => {
+    const rows: SlashRow[] = [];
+    if (docsLabel) rows.push({ name: "docs", description: docsLabel });
+    if (mcpLabel) rows.push({ name: "mcp", description: mcpLabel });
+    if (canvasLabel) rows.push({ name: "canvas", description: canvasLabel });
+    return rows;
+  }, [docsLabel, mcpLabel, canvasLabel]);
   const allCommandItems = useMemo(
-    () => commandGroup(commandItems, docsLabel, mcpLabel),
-    [commandItems, docsLabel, mcpLabel],
+    () => commandGroup(commandItems, localCommands),
+    [commandItems, localCommands],
   );
   // The server's rows as soon as they arrive, before the render that shows
   // them: a skills answer landing in between must still see the commands, or
   // the skills-zero auto-close shuts a menu that has a command to offer.
   const commandItemsRef = useRef<SlashRow[]>([]);
-  const docsLabelRef = useRef(docsLabel);
-  docsLabelRef.current = docsLabel;
-  const mcpLabelRef = useRef(mcpLabel);
-  mcpLabelRef.current = mcpLabel;
+  const localCommandsRef = useRef(localCommands);
+  localCommandsRef.current = localCommands;
   const [slashOpen, setSlashOpen] = useState(false);
   const [slashPrefix, setSlashPrefix] = useState("");
   const [slashLoading, setSlashLoading] = useState(false);
@@ -1766,11 +1768,7 @@ export function Composer(props: {
           if (rows.length === 0) {
             // No skills match — but keep the menu open if a built-in command does.
             const cmdMatches = filterCommandRows(
-              commandGroup(
-                commandItemsRef.current,
-                docsLabelRef.current,
-                mcpLabelRef.current,
-              ),
+              commandGroup(commandItemsRef.current, localCommandsRef.current),
               after.prefix,
             );
             if (cmdMatches.length === 0) {
@@ -3973,13 +3971,13 @@ export function Composer(props: {
                 />
               </Suspense>
             ) : null}
-            {attachHint ? (
+            {attachHint || currentCanvas.notice ? (
               <div
                 className="composer-attach-hint"
                 role="status"
                 data-testid="composer-attach-hint"
               >
-                {attachHint}
+                {attachHint || currentCanvas.notice}
               </div>
             ) : null}
             <div className="composer-field-wrap" ref={composerFieldWrapRef}>

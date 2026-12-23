@@ -99,6 +99,11 @@
     "output": 20,
     "cached": 0.2
   },
+  "claude-opus-5-6": {
+    "input": 4,
+    "output": 20,
+    "cached": 0.2
+  },
   "claude-sonnet-4": {
     "input": 3,
     "output": 15,
@@ -120,6 +125,11 @@
     "cached": 0.2
   },
   "claude-sonnet-5-5": {
+    "input": 2,
+    "output": 10,
+    "cached": 0.1
+  },
+  "claude-sonnet-5-6": {
     "input": 2,
     "output": 10,
     "cached": 0.1
@@ -658,6 +668,11 @@
     "input": 4,
     "output": 20,
     "cached": 0.4
+  },
+  "kimi-k3.2-flash": {
+    "input": 0.3,
+    "output": 1.2,
+    "cached": 0.006
   },
   "laguna-s-2.1-free": {
     "input": 0,

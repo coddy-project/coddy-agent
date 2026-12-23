@@ -3,6 +3,7 @@ import { PaneHidden } from "../components/PanePortal";
 import { readServerVersion, releaseNotesUrl } from "../chat/HeroFooter";
 import { copyText } from "../clipboard";
 import { useT } from "../i18n/I18nProvider";
+import { UpdateSettingsButton } from "../update/UpdateProvider";
 import { appNavHrefDocs } from "../scheduler/hashRoute";
 import { RestartNotice } from "./RestartNotice";
 import {
@@ -285,6 +286,7 @@ export default function SystemSection() {
           </section>
         ) : null}
 
+        {!build || empty ? <UpdateSettingsButton /> : null}
         <SpecialRowsView
           plan={specialPlan}
           nodes={{
@@ -316,6 +318,7 @@ export default function SystemSection() {
                           </span>
                         </>
                       ) : null}
+                      <UpdateSettingsButton />
                     </Row>
                     {build.tags?.length ? (
                       <Row label={t("system.tags")}>

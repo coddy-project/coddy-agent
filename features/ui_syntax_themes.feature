@@ -1,18 +1,9 @@
 Feature: Code highlighting follows the UI theme
   Assistant code blocks use the declared language and the active theme palette.
 
-  Scenario Outline: Each appearance provides a complete syntax palette
-    Given the UI theme is "<theme>"
-    Then code syntax colors are supplied by that theme
+  Scenario: Every registered built-in theme provides a complete syntax palette
+    Then the built-in themes supply all syntax colors
     And code token styles use the theme palette
 
-    Examples:
-      | theme          |
-      | coddy-system   |
-      | dark           |
-      | light          |
-      | midnight       |
-      | solarized-dark |
-      | monokai        |
-      | nord           |
-      | rose-pine      |
+  Scenario: Switching to an extension theme loads its syntax palette
+    Then a manifest theme switches the accent and syntax palette together

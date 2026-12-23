@@ -87,6 +87,12 @@ type Message struct {
 	// provider is sent; written once with the result, they replay byte for
 	// byte on every later request.
 	Rules string `json:"rules,omitempty"`
+	// CommandPreviewID records the decision to preview this result from its
+	// first send. Content retains the original output for direct recovery.
+	CommandPreviewID string `json:"command_preview_id,omitempty"`
+	// RestoredCommandID links a successful direct recovery to the original
+	// result, even if a hook changed the arguments or appended feedback.
+	RestoredCommandID string `json:"restored_command_id,omitempty"`
 	// FileMutationPaths is local replay evidence, not provider prompt content.
 	// Nil means no execution evidence (including older transcripts); a non-nil
 	// empty slice records no observed built-in filesystem mutation.
@@ -159,9 +165,10 @@ type Message struct {
 	// AgentTools, on an assistant message, are the tool calls the agent
 	// behind an acp model ran on its own side while it wrote this answer,
 	// in the order it announced them: shown as tool rows on every surface,
-	// never sent to a model, never a call Coddy runs. Output holds the
-	// first lines of each call's output; the session's tool_calls folder
-	// keeps the whole of it.
+	// never a call Coddy runs. Bounded untrusted previews reach the supervisor,
+	// compaction summarizer and ACP text replay, never as executable calls.
+	// Output holds the first lines of each call's output; the session's
+	// tool_calls folder keeps the whole.
 	AgentTools []AgentToolCall `json:"agent_tools,omitempty"`
 }
 

@@ -178,6 +178,29 @@ describe("WorkspaceFolderModal", () => {
     );
   });
 
+  it("opens the workspace guide without losing the folder filter", async () => {
+    const props = renderFilterModal();
+    await screen.findByTestId("workspace-modal-row-other");
+    const filter = openFilter();
+    fireEvent.change(filter, { target: { value: "comfy" } });
+    const help = screen.getByRole("link", { name: "Open help for this panel" });
+    expect(help.closest(".workspace-modal-head")).toHaveTextContent(
+      "Open folder",
+    );
+    expect(help).toHaveAttribute(
+      "href",
+      "#/docs/surfaces/web-ui#per-session-workspace-folder--branch--worktree",
+    );
+    expect(help).toHaveAttribute("target", "_blank");
+    fireEvent.click(help);
+    expect(filter).toHaveValue("comfy");
+    expect(screen.getByTestId("workspace-modal-path")).toHaveValue(
+      "/workspace",
+    );
+    expect(props.onClose).not.toHaveBeenCalled();
+    expect(props.onPick).not.toHaveBeenCalled();
+  });
+
   it("toggles the folder filter next to the path", async () => {
     renderFilterModal();
     await screen.findByTestId("workspace-modal-row-other");

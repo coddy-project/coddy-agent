@@ -1039,14 +1039,21 @@ describe("WorkspaceChips", () => {
     );
     const dialog = screen.getByRole("dialog", { name: "Open folder" });
     expect(dialog).toBe(screen.getByTestId("workspace-folder-modal"));
-    const close = dialog.querySelector<HTMLButtonElement>(".sessions-close")!;
+    const help = dialog.querySelector<HTMLAnchorElement>(
+      ".workspace-modal-head a",
+    )!;
+    expect(help).toHaveAttribute(
+      "href",
+      "#/docs/surfaces/web-ui#per-session-workspace-folder--branch--worktree",
+    );
+    expect(help).toHaveAttribute("target", "_blank");
     const open = screen.getByTestId("workspace-modal-open");
     await waitFor(() => expect(open).toBeEnabled());
     fireEvent.keyDown(dialog, { key: "Tab", shiftKey: true });
     expect(open).toHaveFocus();
     fireEvent.keyDown(open, { key: "Tab" });
-    expect(close).toHaveFocus();
-    fireEvent.keyDown(close, { key: "Tab", shiftKey: true });
+    expect(help).toHaveFocus();
+    fireEvent.keyDown(help, { key: "Tab", shiftKey: true });
     expect(open).toHaveFocus();
     fireEvent.click(screen.getByTestId("workspace-modal-cancel"));
     expect(screen.queryByTestId("workspace-folder-modal")).toBeNull();

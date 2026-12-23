@@ -11,10 +11,22 @@ import (
 	"github.com/EvilFreelancer/coddy-agent/internal/platform"
 )
 
+// WallpaperProposal points to an original image in the current session.
+type WallpaperProposal struct {
+	Kind string `json:"kind"`
+	Name string `json:"name"`
+	ID   string `json:"id,omitempty"`
+	URL  string `json:"url"`
+}
+
 // Env provides environmental context to tool execution.
 type Env struct {
 	// CWD is the session working directory.
 	CWD string
+
+	// RestoreCommandResult selects an already limited result from the active
+	// transcript. Only wired for a direct keep_result call.
+	RestoreCommandResult func(string) error
 
 	// RecordFileMutation observes completed built-in filesystem operations.
 	// The paths come from the tool actually run, not the original call.
@@ -219,6 +231,11 @@ type Env struct {
 
 	// PublishFileEdit reports a proposed or applied edit to extension subscribers.
 	PublishFileEdit func(event, path, before, after string)
+
+	// GeneratedWallpaper resolves a generated image in the current session.
+	GeneratedWallpaper func(name string) (string, []byte, error)
+	// ProposeWallpaper records a proposal from a real built-in execution.
+	ProposeWallpaper func(WallpaperProposal)
 
 	// AttachImage hands the model a picture together with the result of the
 	// running tool call: read calls it for a PNG, JPEG, GIF or WebP file. The

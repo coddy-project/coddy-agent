@@ -3803,11 +3803,7 @@ function systemMismatches(tab, doc, port) {
       );
   };
   const inst = tab.installation;
-  want(
-    "version",
-    (inst["Version"]?.text ?? "").replace(/ \([0-9a-f]{8}\)$/, ""),
-    doc.build.version,
-  );
+  want("version", inst["Version"]?.code, doc.build.version);
   want(
     "build tags",
     inst["Built with"]?.text,
@@ -4003,10 +3999,8 @@ async function scenarioSystemRemote() {
     );
     check(
       "the version on screen is the remote's version",
-      (tab.installation["Version"]?.text ?? "").startsWith(
-        nodeDoc.build.version,
-      ),
-      `${tab.installation["Version"]?.text} against ${nodeDoc.build.version}`,
+      tab.installation["Version"]?.code === nodeDoc.build.version,
+      `${tab.installation["Version"]?.code} against ${nodeDoc.build.version}`,
     );
     check(
       "the rail's number and the summary are the remote's restart pending, not the page server's nothing",

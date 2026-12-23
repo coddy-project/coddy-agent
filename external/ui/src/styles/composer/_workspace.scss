@@ -418,10 +418,10 @@ html:not([data-theme="light"]) .workspace-branch-warning {
   min-height: min(520px, 80dvh);
   max-height: min(80vh, 760px);
   max-height: min(80dvh, 760px);
-  border-radius: 14px;
-  border: 1px solid color-mix(in srgb, var(--muted) 25%, transparent);
-  background: var(--bg);
-  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.4);
+  @include modal-panel;
+  border-radius: var(--coddy-glass-panel-radius);
+  border: 1px solid var(--coddy-glass-panel-border);
+  box-shadow: var(--coddy-glass-panel-shadow);
   overflow: hidden;
 }
 
@@ -721,12 +721,6 @@ html:not([data-theme="light"]) .workspace-branch-warning {
     height: auto;
     min-height: 0;
     max-height: none;
-    border-radius: var(--coddy-glass-panel-radius);
-    border: 1px solid var(--coddy-glass-panel-border);
-    background: var(--coddy-glass-panel-bg);
-    backdrop-filter: var(--coddy-glass-panel-backdrop);
-    -webkit-backdrop-filter: var(--coddy-glass-panel-backdrop);
-    box-shadow: var(--coddy-glass-panel-shadow);
   }
 
   .workspace-modal-path-row .sessions-filter-trigger {
@@ -933,10 +927,6 @@ html:not([data-theme="light"]) .workspace-branch-warning {
 
   .workspace-group-grid {
     grid-template-columns: minmax(0, 1fr);
-  }
-
-  .workspace-group-storage {
-    flex-basis: 100%;
   }
 
   .workspace-group-actions button {

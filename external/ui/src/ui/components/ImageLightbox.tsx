@@ -15,6 +15,7 @@ import {
   WHEEL_PAGE_PX,
   wheelPixels,
 } from "./zoom";
+import { ImageMenuTrigger } from "./ImageMenuTrigger";
 import { ZoomControls } from "./ZoomControls";
 
 /** How large the image is drawn: fitted to the window, or a scale of its own size. */
@@ -249,6 +250,7 @@ export function ImageLightbox(props: {
   src: string;
   alt: string;
   onClose: () => void;
+  imageRef?: ((img: HTMLImageElement) => void) | undefined;
 }) {
   const { t } = useT();
   const [zoom, setZoom] = useState<Zoom>("fit");
@@ -554,6 +556,7 @@ export function ImageLightbox(props: {
     >
       <div className="docs-lightbox-bar">
         <span className="docs-lightbox-caption">{props.alt}</span>
+        {props.imageRef && <ImageMenuTrigger name={props.alt} />}
         <ZoomControls
           inline
           testId="docs-lightbox"
@@ -601,7 +604,11 @@ export function ImageLightbox(props: {
         }}
       >
         <img
-          ref={imgRef}
+          tabIndex={props.imageRef ? 0 : undefined}
+          ref={(img) => {
+            imgRef.current = img;
+            if (img) props.imageRef?.(img);
+          }}
           src={props.src}
           alt={props.alt}
           draggable={false}

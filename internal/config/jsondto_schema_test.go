@@ -70,7 +70,7 @@ func TestUISchemaRootPropertyOrder(t *testing.T) {
 		"agent", "supervisor", "compaction", "memory", "decisions",
 		"tools", "skills", "subagents", "hooks",
 		"extensions", "scheduler", "gateways",
-		"logger", "metrics", "browser", "computer_use", "httpserver", "sessions", "dashboard", "prompts", "instructions",
+		"logger", "metrics", "update", "browser", "computer_use", "httpserver", "sessions", "dashboard", "prompts", "instructions",
 	}
 	if !reflect.DeepEqual(ord, want) {
 		t.Fatalf("root order:\n got %v\nwant %v", ord, want)
@@ -310,8 +310,7 @@ func TestRulesUIAndFallbackModelsSurviveTheJSONDTO(t *testing.T) {
 
 // The Settings form is drawn from UISchemaMap: compaction has no in_turn
 // section (the fold of the turn and the recovery are part of auto_enable), and
-// result_eviction offers only the read/grep knobs (the listing tools and their
-// step window are fixed in the agent, so the form has no control for them).
+// result_eviction offers the command preview switch alongside the eviction knobs.
 func TestUISchemaCompactionOffersNoInTurnSection(t *testing.T) {
 	doc := config.UISchemaMap()
 	compaction := doc["properties"].(map[string]interface{})["compaction"].(map[string]interface{})
@@ -335,7 +334,7 @@ func TestUISchemaCompactionOffersNoInTurnSection(t *testing.T) {
 
 	re := props["result_eviction"].(map[string]interface{})
 	reFields := re["properties"].(map[string]interface{})
-	want := []string{"enable", "keep_recent", "min_result_bytes", "start_percent"}
+	want := []string{"enable", "command_preview", "restore_on_compaction", "keep_recent", "min_result_bytes", "start_percent"}
 	if got := order(re); !reflect.DeepEqual(got, want) || len(reFields) != len(want) {
 		t.Fatalf("result_eviction fields %v (order %v), want %v", reFields, got, want)
 	}

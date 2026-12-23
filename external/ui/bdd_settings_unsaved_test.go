@@ -14,6 +14,8 @@ import (
 func TestWebUISettingsUnsavedFeature(t *testing.T) {
 	const file = "src/ui/settings/Settings.unsaved.test.tsx"
 	steps := []struct{ step, name string }{
+		{`^Settings shows tool defaults and saves only the edited timeout$`,
+			"Settings shows tool defaults and saves only the edited timeout"},
 		{`^an edit highlights Save and says it is not saved until Save is pressed$`,
 			"an edit makes Save stand out and says it is not saved until Save is pressed"},
 		{`^an edit put back as it was leaves Save as it was$`,

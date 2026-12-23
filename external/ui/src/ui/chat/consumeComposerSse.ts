@@ -71,6 +71,42 @@ type ToolCallUpdate = {
   _meta?: { coddy?: { agentTool?: boolean } };
 };
 
+export interface WallpaperRequest {
+  src: string;
+  name: string;
+}
+
+function wallpaperRequest(raw: unknown, sid: string): WallpaperRequest | null {
+  if (!raw || typeof raw !== "object" || !/^[a-zA-Z0-9_-]+$/.test(sid))
+    return null;
+  const { kind, id, url, name } = raw as Record<string, unknown>;
+  if (
+    typeof name !== "string" ||
+    !name ||
+    /[\\/\x00-\x1f]/.test(name) ||
+    name === "." ||
+    name === ".."
+  )
+    return null;
+  const root = `/coddy/sessions/${sid}`;
+  if (
+    kind === "artifact" &&
+    Object.keys(raw).length === 4 &&
+    typeof id === "string" &&
+    /^[a-zA-Z0-9_-]+$/.test(id) &&
+    url === `${root}/artifacts/${id}/preview`
+  )
+    return { src: url, name };
+  if (
+    kind === "generated" &&
+    Object.keys(raw).length === 3 &&
+    /^generated-[a-zA-Z0-9_.-]+$/.test(name) &&
+    url === `${root}/assets/${name}`
+  )
+    return { src: url, name };
+  return null;
+}
+
 type ToolCallStatusUpdate = {
   toolCallId: string;
   status?: string;
@@ -84,6 +120,7 @@ type ToolCallStatusUpdate = {
       images?: unknown;
       /** Downloadable files a share_file tool call deliberately shared. */
       artifacts?: unknown;
+      wallpaper?: unknown;
       display?: unknown;
       data?: unknown;
     };
@@ -164,6 +201,13 @@ export type ComposerStreamCursor = {
   /** A tool call or reasoning row closed that segment: text opens a new one. */
   segmentDirty: boolean;
   segmentHasText: boolean;
+  assistantIds?: ReadonlySet<string>;
+  pendingWhitespace?: string;
+  /** The call can report usage after a tool has closed its reasoning row. */
+  callThinkingId?: string | null;
+  thinking?: { id: string; startedAt: number; active: boolean } | null;
+  /** Text appended to the previous call's bubble until this call reasons. */
+  continuationChars?: number | null;
   /** Lands rows the reader still holds back (the batched tool rows). */
   flush?: () => void;
 };
@@ -224,6 +268,7 @@ export type ConsumeComposerSseParams = {
   /** Coddy extension. The session's goal changed during this turn - set,
    *  checked, continued, paused, cleared (`event: session_goal`). */
   onSessionGoal?: (update: SessionGoalUpdate) => void;
+  onWallpaper?: (request: WallpaperRequest) => void;
   /** Coddy extension. The running turn's clock and generated tokens (`event: turn_progress`). */
   onTurnProgress?: (progress: TurnProgress) => void;
   /** The session's todo checklist after a change the turn made (`event: plan`);
@@ -321,19 +366,16 @@ export async function consumeComposerSseReader(
         }
       : raw;
 
-  // Streaming assistant segmentation. Text before any tool/thinking stays in
-  // one bubble; when text resumes AFTER a tool call or thinking row we open a
-  // NEW assistant bubble, so the live transcript interleaves in arrival order
-  // (matching the chronological order loadMessages later applies from the
-  // server). `currentAssistantId` points at the open text segment;
-  // `assistantSegmentDirty` means the next text delta must start a fresh one.
+  // Tools separate answer segments. Reasoning within a segment belongs above
+  // its text, even when the provider interleaves the two streams mid-word.
   const resuming = !!cursor && cursor.frames > 0;
   let currentAssistantId = resuming ? cursor.assistantId : assistantId;
-  // Every row this stream wrote its answer into: an answer whose text and
-  // reasoning interleave (an ACP agent thinking between two parts of one
-  // answer) is a row per part. Once the persisted message replaces them it
+  // Every row this stream wrote its answer into, including parts split by
+  // an ACP tool call. Once the persisted message replaces them it
   // carries the id of one of them, which the end of the turn looks for.
-  const assistantIds = new Set<string>();
+  const assistantIds = new Set<string>(
+    resuming ? cursor.assistantIds : undefined,
+  );
 
   // The checklist a plan frame carries; a design plan's frame, or one that
   // does not read as a checklist, is dropped.
@@ -363,6 +405,7 @@ export async function consumeComposerSseReader(
       flushTimer = 0;
     }
     if (toolQueue.length === 0) return;
+    let added = false;
     const pending = toolQueue.splice(0, toolQueue.length);
     applyStreamItems((prev) => {
       let next = prev;
@@ -403,7 +446,7 @@ export async function consumeComposerSseReader(
           const arr = next === prev ? [...next] : next;
           arr.push(it);
           next = arr;
-          assistantSegmentDirty = true;
+          added = true;
           continue;
         }
         const arr = next === prev ? [...next] : next;
@@ -444,6 +487,7 @@ export async function consumeComposerSseReader(
       }
       return next;
     });
+    if (added) closeSegment();
   };
   // A frame batches a burst of tool updates into one render. A tab that gets no
   // frames - hidden, or a window the browser treats as occluded - would hold the
@@ -489,75 +533,103 @@ export async function consumeComposerSseReader(
   let frameAt: number | null = null;
   const eventNow = () => frameAt ?? Date.now();
 
-  let activeThinkingId: string | null = null;
-  let activeThinkingStarted = 0;
-  // The reasoning row the model call in flight wrote, if any: the call's
-  // token_usage, which follows it, puts what its reasoning cost there.
-  let callThinkingId: string | null = null;
-  // Rows inserted above text already on screen are not the start of a new
-  // reasoning part. A later independent row still parts an ACP agent's answer.
-  const thinkingAttachedLate = new Set<string>();
-  const appendThinking = (delta: string) => {
-    const freezeAt = eventNow();
-    if (!activeThinkingId) {
-      activeThinkingId = newId("r");
-      activeThinkingStarted = freezeAt;
-      callThinkingId = activeThinkingId;
+  let thinking = resuming ? cursor.thinking : null;
+  let callThinkingId = resuming ? cursor.callThinkingId : null;
+  let continuationChars = resuming ? (cursor.continuationChars ?? null) : null;
+  // Text-only continuations share a bubble. A disclosure or a new message id
+  // identifies a distinct answer, so move just that call's text into its row.
+  const separateContinuation = (messageId?: string) => {
+    const chars = continuationChars;
+    if (chars === null) return;
+    if (!chars && !messageId) {
+      assistantSegmentDirty = true;
+      continuationChars = null;
+      return;
     }
-    const id = activeThinkingId;
-    // Queued tool rows came first in the stream; they land before a new
-    // reasoning row does, not after it.
-    flushToolQueue();
     applyStreamItems((prev) => {
-      const known = prev.some((it) => it.type === "thinking" && it.id === id);
-      const newRow: Extract<TranscriptItem, { type: "thinking" }> = {
-        id,
-        type: "thinking",
-        status: "in_progress",
-        content: "",
-        startedAtMs: freezeAt,
-      };
-      let next: TranscriptItem[];
-      if (known) {
-        next = prev;
-      } else if (!assistantSegmentDirty) {
-        // Reasoning that arrives after answer text belongs to that answer. Put
-        // its disclosure above the existing bubble and keep subsequent deltas
-        // in the same Markdown document instead of rotating the bubble.
-        const answerIdx = prev.findIndex(
-          (it) =>
-            it.type === "assistant_message" && it.id === currentAssistantId,
-        );
-        next = [...prev];
-        const hasIndependentThinking = prev
-          .slice(0, Math.max(0, answerIdx))
-          .some(
-            (it) => it.type === "thinking" && !thinkingAttachedLate.has(it.id),
-          );
-        if (answerIdx >= 0 && !hasIndependentThinking) {
-          next.splice(answerIdx, 0, newRow);
-          thinkingAttachedLate.add(id);
-        } else {
-          next.push(newRow);
-          assistantSegmentDirty = true;
-        }
-      } else {
-        // A tool call or another chronological row already closed the answer:
-        // reasoning lands below it and the next text still opens a new bubble.
-        next = [...prev, newRow];
-      }
-      next = next.map((it) =>
-        it.type === "thinking" && it.id === id
-          ? { ...it, content: it.content + delta }
-          : it,
+      if (
+        messageId &&
+        prev.some(
+          (it) => it.type === "assistant_message" && it.messageId === messageId,
+        )
+      )
+        return prev;
+      continuationChars = null;
+      const idx = prev.findIndex(
+        (it) => it.type === "assistant_message" && it.id === currentAssistantId,
       );
+      const answer = prev[idx];
+      if (
+        !chars ||
+        answer?.type !== "assistant_message" ||
+        chars >= answer.content.length
+      ) {
+        assistantSegmentDirty = true;
+        return prev;
+      }
+      currentAssistantId = newId("a");
+      assistantIds.add(currentAssistantId);
+      const next = [...prev];
+      next[idx] = {
+        ...answer,
+        content: answer.content.slice(0, -chars),
+        streaming: false,
+      };
+      next.push({
+        type: "assistant_message",
+        id: currentAssistantId,
+        content: answer.content.slice(-chars),
+        streaming: true,
+      });
       return next;
     });
   };
-  const finishThinking = () => {
-    if (!activeThinkingId) return;
-    const id = activeThinkingId;
-    const dur = Math.max(0, eventNow() - activeThinkingStarted);
+  const appendThinking = (delta: string) => {
+    flushToolQueue();
+    separateContinuation();
+    if (!thinking) {
+      thinking = { id: newId("r"), startedAt: eventNow(), active: true };
+      callThinkingId = thinking.id;
+    }
+    const { id, startedAt } = thinking;
+    applyStreamItems((prev) => {
+      const idx = prev.findIndex(
+        (it) => it.type === "thinking" && it.id === id,
+      );
+      const row = prev[idx];
+      const next = [...prev];
+      if (row?.type === "thinking") {
+        // A late fragment extends the disclosure, not the clock: the server
+        // measures only up to the first non-blank answer or tool call.
+        next[idx] = { ...row, content: row.content + delta };
+      } else {
+        const answerIdx = assistantSegmentDirty
+          ? -1
+          : prev.findIndex(
+              (it) =>
+                it.type === "assistant_message" && it.id === currentAssistantId,
+            );
+        const item: Extract<TranscriptItem, { type: "thinking" }> = {
+          id,
+          type: "thinking",
+          status: "in_progress",
+          content: delta,
+          startedAtMs: startedAt,
+        };
+        if (answerIdx >= 0) next.splice(answerIdx, 0, item);
+        else {
+          next.push(item);
+          assistantSegmentDirty = true;
+        }
+      }
+      return next;
+    });
+  };
+  const finishThinking = (final = false) => {
+    if (!thinking || (!thinking.active && !final)) return;
+    const { id, startedAt, active } = thinking;
+    thinking = final ? null : { ...thinking, active: false };
+    const dur = Math.max(0, eventNow() - startedAt);
     // A model configured with stream: false delivers its reasoning and its answer
     // in the same flush, so this clock measures the gap between two frames rather
     // than how long the model thought. Below the floor there is nothing to report:
@@ -568,26 +640,35 @@ export async function consumeComposerSseReader(
         if (it.type !== "thinking" || it.id !== id) {
           return it;
         }
-        const nextIt = {
-          ...it,
-          status: "completed" as const,
-          ...(measured ? { durationMs: dur } : {}),
-        };
-        const dk = reasoningDurationCacheKey(nextIt.content);
-        if (measured && dk.length > 0) {
-          reasoningDurationMsByContentRef.current.set(dk, dur);
+        const nextIt = active
+          ? {
+              ...it,
+              status: "completed" as const,
+              ...(measured ? { durationMs: dur } : {}),
+            }
+          : it;
+        // Cache only the complete row, never every growing prefix.
+        if (final && nextIt.durationMs !== undefined) {
+          const dk = reasoningDurationCacheKey(nextIt.content);
+          if (dk)
+            reasoningDurationMsByContentRef.current.set(dk, nextIt.durationMs);
         }
         return nextIt;
       }),
     );
-    activeThinkingId = null;
+  };
+  const closeSegment = () => {
+    finishThinking(true);
+    pendingWhitespace = "";
+    continuationChars = null;
+    assistantSegmentDirty = true;
   };
 
   // Whitespace that would be the first thing in a segment is held back until
   // text follows it. A model calling several tools in one answer puts "\n\n"
   // between the calls, and opening a segment for that alone left an empty,
   // zero-height row between the tool rows that still took the column's gap.
-  let pendingWhitespace = "";
+  let pendingWhitespace = resuming ? (cursor.pendingWhitespace ?? "") : "";
   let currentSegmentHasText = resuming ? cursor.segmentHasText : false;
   // A relay frame names its sequence; a POST frame is counted.
   let currentFrames = cursor?.frames ?? 0;
@@ -605,8 +686,13 @@ export async function consumeComposerSseReader(
   const syncCursor = () => {
     if (!cursor) return;
     cursor.assistantId = currentAssistantId;
+    cursor.assistantIds = assistantIds;
     cursor.segmentDirty = assistantSegmentDirty;
     cursor.segmentHasText = currentSegmentHasText;
+    cursor.pendingWhitespace = pendingWhitespace;
+    cursor.thinking = thinking ?? null;
+    cursor.callThinkingId = callThinkingId ?? null;
+    cursor.continuationChars = continuationChars;
   };
   const appendText = (c: string) => {
     // Land any queued tool rows first, then open a new assistant
@@ -614,7 +700,12 @@ export async function consumeComposerSseReader(
     // interleaves with tools in arrival order.
     flushToolQueue();
     const blank = !/\S/.test(c);
-    if (blank && (assistantSegmentDirty || !currentSegmentHasText)) {
+    if (
+      blank &&
+      (assistantSegmentDirty ||
+        !currentSegmentHasText ||
+        continuationChars === 0)
+    ) {
       pendingWhitespace += c;
       return;
     }
@@ -622,6 +713,7 @@ export async function consumeComposerSseReader(
       finishThinking();
     }
     const text = pendingWhitespace + c;
+    if (continuationChars !== null) continuationChars += text.length;
     pendingWhitespace = "";
     if (assistantSegmentDirty) {
       currentAssistantId = newId("a");
@@ -662,6 +754,7 @@ export async function consumeComposerSseReader(
     )
       return;
     flushToolQueue();
+    separateContinuation(messageId);
     if (assistantSegmentDirty) {
       currentAssistantId = newId("a");
       assistantSegmentDirty = false;
@@ -749,6 +842,7 @@ export async function consumeComposerSseReader(
     if (!images.length) return;
     flushToolQueue();
     finishThinking();
+    separateContinuation(raw.messageId);
     if (assistantSegmentDirty) {
       currentAssistantId = newId("a");
       assistantSegmentDirty = false;
@@ -816,6 +910,9 @@ export async function consumeComposerSseReader(
   // The two frame loops below share this preamble: run the extension
   // processors, count the frame and publish it for observation. Keeping it in
   // one place is what stops the tail loop from drifting off the main one.
+  // Only original events of the initiating POST can request a preview. Neither
+  // extension rewrites nor replayed tool rows carry that authority.
+  const wallpaperCalls = new Set<string>();
   const dispatch = (raw: ReturnType<typeof parseSSEBlocks>[number]) => {
     const ev = transformIncoming(raw);
     countFrame(ev.id);
@@ -847,11 +944,10 @@ export async function consumeComposerSseReader(
   };
   while (true) {
     const step = await reader.read();
-    if (step.done) {
-      break;
-    }
+    // Dispatch a final frame without a blank line through the same handlers.
+    if (step.done && !carry.buf.trim()) break;
     const events = parseSSEBlocks(
-      dec.decode(step.value, { stream: true }),
+      step.done ? "\n\n" : dec.decode(step.value, { stream: true }),
       carry,
     );
     for (const raw of events) {
@@ -925,6 +1021,10 @@ export async function consumeComposerSseReader(
       if (ev.event === "token_usage") {
         // Sent once a model call is over: what its reasoning cost belongs to
         // the reasoning row that call wrote, and the next call starts afresh.
+        finishThinking(true);
+        pendingWhitespace = "";
+        continuationChars =
+          !assistantSegmentDirty && currentSegmentHasText ? 0 : null;
         const thinkingId = callThinkingId;
         callThinkingId = null;
         try {
@@ -1091,7 +1191,7 @@ export async function consumeComposerSseReader(
         const wake = backgroundWakeItem(ev.data, newId("wake"));
         if (wake) {
           applyStreamItems((prev) => [...prev, wake]);
-          assistantSegmentDirty = true;
+          closeSegment();
         }
         continue;
       }
@@ -1103,9 +1203,8 @@ export async function consumeComposerSseReader(
         const goalRow = goalTurnItem(ev.data, newId("goal"));
         if (goalRow) {
           flushToolQueue();
-          finishThinking();
           applyStreamItems((prev) => applyGoalTurnToItems(prev, goalRow));
-          assistantSegmentDirty = true;
+          closeSegment();
         }
         continue;
       }
@@ -1122,7 +1221,7 @@ export async function consumeComposerSseReader(
         );
         if (item) {
           applyStreamItems((prev) => [...prev, item]);
-          assistantSegmentDirty = true;
+          closeSegment();
         }
         continue;
       }
@@ -1203,6 +1302,16 @@ export async function consumeComposerSseReader(
             status: (t.status as any) || "pending",
             startedAtMs: now,
           };
+          if (
+            p.onWallpaper &&
+            !resuming &&
+            p.incoming?.transport !== "relay" &&
+            raw.data === ev.data &&
+            t.title === "wallpaper_set" &&
+            t.toolCallId &&
+            !t._meta?.coddy?.agentTool
+          )
+            wallpaperCalls.add(t.toolCallId);
           if (t.title !== undefined) patch.title = t.title;
           if (t.kind !== undefined) patch.kind = t.kind;
           if (t._meta?.coddy?.agentTool === true) patch.agentTool = true;
@@ -1218,6 +1327,20 @@ export async function consumeComposerSseReader(
         try {
           const u = JSON.parse(ev.data) as ToolCallStatusUpdate;
           const status = (u.status as any) || "in_progress";
+          if (
+            status !== "pending" &&
+            status !== "in_progress" &&
+            wallpaperCalls.delete(u.toolCallId) &&
+            status === "completed" &&
+            raw.data === ev.data &&
+            p.sessionId
+          ) {
+            const proposal = wallpaperRequest(
+              u._meta?.coddy?.wallpaper,
+              p.sessionId,
+            );
+            if (proposal) p.onWallpaper?.(proposal);
+          }
           const text0 = u.content?.[0]?.content?.text || "";
           const now = eventNow();
           if (status === "in_progress" && text0) {
@@ -1298,7 +1421,7 @@ export async function consumeComposerSseReader(
       }
     }
     syncCursor();
-    if (streamHalted) {
+    if (step.done || streamHalted) {
       break;
     }
     if (sawDone) {
@@ -1314,284 +1437,13 @@ export async function consumeComposerSseReader(
     }
   }
 
-  if (carry.buf.trim()) {
-    const tailEvents = parseSSEBlocks("\n\n", carry);
-    for (const raw of tailEvents) {
-      const ev = dispatch(raw);
-      if (ev.data === "[DONE]") continue;
-      if (ev.event === "desync") {
-        desynced = true;
-        continue;
-      }
-      if (ev.event === "error") {
-        let parsed: unknown;
-        try {
-          parsed = JSON.parse(ev.data);
-        } catch {
-          continue;
-        }
-        streamErrorMessage =
-          namedErrorEventMessage(parsed) ?? t("messages.streamEnded");
-        streamErrorCode = openAIStreamErrorCode(parsed);
-        break;
-      }
-      if (!ev.event) {
-        let delta: unknown;
-        try {
-          delta = JSON.parse(ev.data);
-        } catch {
-          continue;
-        }
-        const sseErr = openAIStreamErrorMessage(delta);
-        if (sseErr) {
-          streamErrorMessage = sseErr;
-          streamErrorCode = openAIStreamErrorCode(delta);
-          break;
-        }
-        const d = delta as {
-          choices?: Array<{
-            delta?: { content?: unknown; reasoning_content?: unknown };
-          }>;
-        };
-        try {
-          applyChoiceDelta(d.choices?.[0]?.delta);
-        } catch {
-          // ignore
-        }
-        continue;
-      }
-      if (ev.event === "message_patch") {
-        applyMessagePatchFrame(ev.data);
-        continue;
-      }
-
-      if (ev.event === "assistant_images") {
-        applyAssistantImages(ev.data);
-        continue;
-      }
-
-      if (ev.event === "plan") {
-        deliverTodoPlan(ev.data);
-        continue;
-      }
-      // A turn nobody typed opens with the wake: an item that shows
-      // nothing but opens the turn where the user's message would stand,
-      // before anything the turn says.
-      if (ev.event === "background_wake") {
-        const wake = backgroundWakeItem(ev.data, newId("wake"));
-        if (wake) {
-          applyStreamItems((prev) => [...prev, wake]);
-          assistantSegmentDirty = true;
-        }
-        continue;
-      }
-
-      // A turn the session supervisor started for the goal opens with its
-      // row: where the turn begins, before anything the turn says, and in
-      // place of the `/goal` prompt this tab sent for a kickoff or a resume.
-      if (ev.event === "goal_turn") {
-        const goalRow = goalTurnItem(ev.data, newId("goal"));
-        if (goalRow) {
-          flushToolQueue();
-          finishThinking();
-          applyStreamItems((prev) => applyGoalTurnToItems(prev, goalRow));
-          assistantSegmentDirty = true;
-        }
-        continue;
-      }
-
-      // A queued follow-up the agent has just read enters the conversation
-      // here, where it was read - not at the end, where a transcript reload
-      // would otherwise be the first place it appears.
-      if (ev.event === "user_message") {
-        const item = queuedUserMessageItem(
-          ev.data,
-          newId("u"),
-          new Date().toISOString(),
-          sessionId,
-        );
-        if (item) {
-          applyStreamItems((prev) => [...prev, item]);
-          assistantSegmentDirty = true;
-        }
-        continue;
-      }
-
-      if (ev.event === "session_settings") {
-        const parsed = sessionSettingsEventOf(ev.data);
-        if (parsed) {
-          onSessionSettings?.(parsed);
-        }
-        continue;
-      }
-
-      if (ev.event === "session_goal") {
-        const parsed = sessionGoalEventOf(ev.data);
-        if (parsed) {
-          onSessionGoal?.(parsed);
-        }
-        continue;
-      }
-
-      if (ev.event === "message_queue") {
-        try {
-          const raw = JSON.parse(ev.data) as {
-            messages?: unknown;
-            version?: unknown;
-          };
-          const rows = Array.isArray(raw.messages) ? raw.messages : [];
-          onMessageQueue?.({
-            messages: rows
-              .map((r) => r as QueuedMessageEvt)
-              .filter(
-                (r) =>
-                  r && typeof r.id === "string" && typeof r.text === "string",
-              ),
-            version: typeof raw.version === "number" ? raw.version : 0,
-          });
-        } catch {
-          // ignore
-        }
-        continue;
-      }
-
-      if (ev.event === "permission") {
-        try {
-          // The gate row is applied straight away, outside the rAF-batched
-          // tool queue, so the row that raised it has to land first or the
-          // card renders above its own tool call.
-          flushToolQueue();
-          const raw = JSON.parse(ev.data) as Record<string, unknown>;
-          onPermission?.(raw);
-        } catch {
-          // ignore
-        }
-        continue;
-      }
-      if (ev.event === "question") {
-        try {
-          // Same ordering rule as the permission gate above.
-          flushToolQueue();
-          const raw = JSON.parse(ev.data) as Record<string, unknown>;
-          onQuestion?.(raw);
-        } catch {
-          // ignore
-        }
-        continue;
-      }
-      if (ev.event === "tool_call") {
-        try {
-          finishThinking();
-          const t = JSON.parse(ev.data) as ToolCallUpdate;
-          const now = eventNow();
-          const patch: Partial<
-            Extract<TranscriptItem, { type: "tool_call" }>
-          > & { toolCallId: string } = {
-            toolCallId: t.toolCallId,
-            status: (t.status as any) || "pending",
-            startedAtMs: now,
-          };
-          if (t.title !== undefined) patch.title = t.title;
-          if (t.kind !== undefined) patch.kind = t.kind;
-          if (t._meta?.coddy?.agentTool === true) patch.agentTool = true;
-          toolQueue.push(patch);
-          scheduleToolFlush();
-        } catch {
-          // ignore
-        }
-        continue;
-      }
-      if (ev.event === "tool_call_update") {
-        try {
-          const u = JSON.parse(ev.data) as ToolCallStatusUpdate;
-          const status = (u.status as any) || "in_progress";
-          const text0 = u.content?.[0]?.content?.text || "";
-          const now = eventNow();
-          if (status === "in_progress" && text0) {
-            toolQueue.push({
-              toolCallId: u.toolCallId,
-              status,
-              argsText: text0,
-              startedAtMs: now,
-            });
-            scheduleToolFlush();
-          } else if (
-            (status === "completed" ||
-              status === "failed" ||
-              status === "cancelled") &&
-            text0
-          ) {
-            const trunc = toolSseShowsTruncatedPreview(u);
-            const todoPlan = todoPlanFromToolStatus(u);
-            const images = imagesFromToolStatus(u);
-            const artifacts = artifactsFromToolStatus(u);
-            toolQueue.push({
-              toolCallId: u.toolCallId,
-              status,
-              resultText: text0,
-              finishedAtMs: now,
-              ...(trunc ? { resultWasTruncated: true as const } : {}),
-              ...(todoPlan !== undefined ? { todoPlan } : {}),
-              ...(images !== undefined ? { images } : {}),
-              ...(artifacts !== undefined ? { artifacts } : {}),
-              ...structuredResultFromToolStatus(u),
-            });
-            scheduleToolFlush();
-          } else {
-            if (
-              status === "completed" ||
-              status === "failed" ||
-              status === "cancelled"
-            ) {
-              const images = imagesFromToolStatus(u);
-              const artifacts = artifactsFromToolStatus(u);
-              toolQueue.push({
-                toolCallId: u.toolCallId,
-                status,
-                finishedAtMs: now,
-                ...(images !== undefined ? { images } : {}),
-                ...(artifacts !== undefined ? { artifacts } : {}),
-                ...structuredResultFromToolStatus(u),
-              });
-            } else if (status === "pending") {
-              // A pending update replayed from the tail is a progress ping,
-              // not a new start: keep the start time of the existing row.
-              toolQueue.push({
-                toolCallId: u.toolCallId,
-                status,
-                ...(typeof u._meta?.coddy?.toolInputProgress?.input_preview ===
-                "string"
-                  ? {
-                      inputPreview:
-                        u._meta.coddy.toolInputProgress.input_preview,
-                    }
-                  : {}),
-              });
-            } else {
-              toolQueue.push({
-                toolCallId: u.toolCallId,
-                status,
-                startedAtMs: now,
-              });
-            }
-            scheduleToolFlush();
-          }
-        } catch {
-          // ignore
-        }
-        continue;
-      }
-    }
-  }
-
-  frameAt = null;
   return {
     streamErrorMessage,
     streamErrorCode,
     lastEventId,
     desynced,
     flushToolQueue,
-    finishThinking,
+    finishThinking: () => finishThinking(true),
     ensureAssistant,
     get lastAssistantId() {
       return currentAssistantId;

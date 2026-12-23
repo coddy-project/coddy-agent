@@ -3,6 +3,7 @@ package workspace
 // Group describes a primary project and its additional folders.
 type Group struct {
 	ID          string   `json:"id,omitempty" yaml:"-"`
+	Revision    string   `json:"revision,omitempty" yaml:"-"`
 	Name        string   `json:"name" yaml:"name"`
 	Description string   `json:"description,omitempty" yaml:"description,omitempty"`
 	DependsOn   []string `json:"dependsOn,omitempty" yaml:"dependsOn,omitempty"`

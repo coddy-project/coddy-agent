@@ -70,7 +70,10 @@ beforeEach(() => {
         json: async () => structuredClone(body),
       });
       if (path === "/coddy/config/schema")
-        return reply(200, config.models ? AGENT_SCHEMA : schema);
+        return reply(
+          200,
+          config.models || config.tools ? AGENT_SCHEMA : schema,
+        );
       if (path === "/coddy/providers/models")
         return reply(200, {
           ok: true,
@@ -585,4 +588,51 @@ test("Kimi login puts its generated identity in the saved provider row", async (
         ),
     ).toBe(true),
   );
+});
+
+test("Settings shows tool defaults and saves only the edited timeout", async () => {
+  const tools = {
+    background: {},
+    preview_server: {},
+    preview_publish: {},
+    canvas: {},
+    websearch: {},
+    output_limits: { grep: 0 },
+  };
+  config.tools = tools;
+  render(<Settings onClose={() => {}} initialSection="tools" />);
+  const timeout = await screen.findByLabelText("Default timeout (s)");
+  expect(timeout).toHaveValue(900);
+  for (const name of ["Background tasks", "Preview server", "Canvas"]) {
+    const group = within(screen.getByRole("group", { name }));
+    expect(group.getByRole("switch", { name: "Enabled" })).toHaveAttribute(
+      "aria-checked",
+      "true",
+    );
+  }
+  expect(screen.getByLabelText("read")).toHaveValue(1000);
+  expect(screen.getByLabelText("grep")).toHaveValue(0);
+  expect(screen.getByLabelText("Engines 1")).toHaveValue("brave");
+  expect(screen.getByLabelText("Engines 2")).toHaveValue("bing");
+  expect(status()).toBe("");
+  fireEvent.change(timeout, { target: { value: "60" } });
+  fireEvent.click(saveButton());
+  await waitFor(() => expect(puts).toHaveLength(1));
+  expect(puts[0]!.tools).toEqual({
+    ...tools,
+    background: { default_timeout_seconds: 60 },
+  });
+});
+
+test("explicit tool settings override the schema defaults", async () => {
+  config.tools = {
+    canvas: { allow_cdn: false },
+    websearch: { engines: ["ddg"] },
+  };
+  render(<Settings onClose={() => {}} initialSection="tools" />);
+  expect(
+    await screen.findByRole("switch", { name: "Allow common CDNs" }),
+  ).toHaveAttribute("aria-checked", "false");
+  expect(screen.getByLabelText("Engines 1")).toHaveValue("ddg");
+  expect(screen.queryByLabelText("Engines 2")).toBeNull();
 });

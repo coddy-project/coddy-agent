@@ -35,6 +35,7 @@ func ServeTelegram(ctx context.Context, opts Options) error {
 	storePath := filepath.Join(opts.Cfg.ResolvedSessionsRoot(), "gateway_sessions.json")
 	bot := telegram.New(tg, opts.Mgr, opts.DefaultCWD,
 		logger.Component(opts.Log, logger.ComponentGatewayTelegram), storePath, opts.Mirror)
+	bot.SetUpdates(opts.Updates, opts.RequestUpdateRestart, filepath.Join(opts.Cfg.ResolvedSessionsRoot(), "telegram_update_restart.json"))
 	if opts.Prompts != nil {
 		bot.SetPromptSurfaces(opts.Prompts)
 	}

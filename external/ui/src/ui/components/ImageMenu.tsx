@@ -1,6 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useT } from "../i18n/I18nProvider";
+import { originalForMenu } from "./ApiImage";
+import { useImageAppearance } from "../theme/ImageAppearance";
 import { objectUrlBlob } from "../files/objectUrl";
 
 /**
@@ -28,6 +30,7 @@ interface OpenMenu {
   x: number;
   y: number;
   img: HTMLImageElement;
+  trigger: HTMLElement;
 }
 
 interface Notice {
@@ -130,6 +133,7 @@ async function saveImage(img: HTMLImageElement): Promise<void> {
 
 export function ImageMenuHost() {
   const { t } = useT();
+  const appearance = useImageAppearance();
   const [menu, setMenu] = useState<OpenMenu | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
   const [place, setPlace] = useState<{ left: number; top: number } | null>(
@@ -143,12 +147,25 @@ export function ImageMenuHost() {
       // card) keeps that menu.
       if (e.defaultPrevented) return;
       const target = e.target instanceof Element ? e.target : null;
-      const img = target?.closest("img");
+      const img =
+        target?.closest("img") ??
+        target?.closest(".msg-generated-image")?.querySelector("img");
       if (!img || !isOwnImage(img)) return;
       e.preventDefault();
+      const trigger =
+        e.relatedTarget instanceof HTMLButtonElement &&
+        e.relatedTarget.classList.contains("image-menu-trigger")
+          ? e.relatedTarget
+          : (img.closest("button") ?? img);
       setNotice(null);
       setPlace(null);
-      setMenu({ x: e.clientX, y: e.clientY, img });
+      const box = img.getBoundingClientRect();
+      setMenu({
+        x: e.clientX || box.left,
+        y: e.clientY || box.top,
+        img,
+        trigger,
+      });
     };
     document.addEventListener("contextmenu", onContextMenu);
     return () => document.removeEventListener("contextmenu", onContextMenu);
@@ -169,10 +186,14 @@ export function ImageMenuHost() {
         ? Math.max(margin, menu.y - box.height)
         : menu.y;
     setPlace({ left, top });
-    menuRef.current.querySelector<HTMLElement>('[role="menuitem"]')?.focus({
+  }, [menu]);
+
+  useLayoutEffect(() => {
+    if (!place) return;
+    menuRef.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus({
       preventScroll: true,
     });
-  }, [menu]);
+  }, [place]);
 
   // A press beside it, a scroll, a resize, the page losing focus or Escape
   // put it away. Escape is heard on the window before anything on the
@@ -189,6 +210,7 @@ export function ImageMenuHost() {
       e.preventDefault();
       e.stopPropagation();
       close();
+      menu.trigger.focus({ preventScroll: true });
     };
     document.addEventListener("pointerdown", onPointerDown, true);
     window.addEventListener("keydown", onKey, true);
@@ -235,8 +257,10 @@ export function ImageMenuHost() {
     saveImage(at.img).catch(() => say(at, t("image.saveFailed")));
   };
 
+  const original = menu && originalForMenu(menu.img);
   return (
     <>
+      {appearance.dialogs}
       {menu
         ? createPortal(
             <div
@@ -268,6 +292,17 @@ export function ImageMenuHost() {
               >
                 {t("image.save")}
               </button>
+              {original &&
+                appearance.items(
+                  original.src,
+                  menu.img.alt,
+                  () => {
+                    setMenu(null);
+                    menu.trigger.focus({ preventScroll: true });
+                    original.close?.();
+                  },
+                  "mode-item image-menu-item",
+                )}
             </div>,
             document.body,
           )

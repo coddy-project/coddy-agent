@@ -220,6 +220,11 @@
                 "type": "string",
                 "description": "The id of the authentication method Coddy passes to the ACP authenticate call after initialize, for an agent that refuses a session until a client authenticates it (codex-acp: api-key, with OPENAI_API_KEY in env). For type acp, empty calls none and the agent uses its own sign-in. For type cursor, empty defaults to cursor_login."
               },
+              "system_prompt": {
+                "type": "string",
+                "description": "Text to append to the ACP agent's own instructions when opening or restoring a conversation. In YAML, write $$ for a literal dollar sign, as in other settings. Empty (the default) sends nothing. A nonempty prompt requires the agent to advertise sessionCapabilities.systemPrompt.",
+                "default": ""
+              },
               "permissions": {
                 "type": "string",
                 "description": "What Coddy answers when the agent asks permission to run one of its tools: ask forwards the request to the person through the session's permission prompt (allowed without asking in a session whose permission mode is bypass, and an edit under accept_edits), allow approves it once, deny refuses it. In the plan and ask modes every request is refused.",
@@ -310,7 +315,7 @@
           },
           "max_context_tokens": {
             "type": "integer",
-            "description": "Context window of the model in tokens: what the web UI context ring, the console context percentage and the automatic compaction trigger measure against. 0 reads it from the provider's model listing when the provider reports one (the NeuralDeep hub, Anthropic, the Codex and Devin catalogs, vLLM, OpenRouter, LM Studio), else 128000.",
+            "description": "Context window of the model in tokens for local context usage and automatic compaction. 0 reads it from the provider's model listing when available, else 128000. A live ACP or Cursor agent can report its own usage_update size for its context ring and agent-side automatic compaction.",
             "default": 0
           },
           "multimodal": {
@@ -1327,7 +1332,7 @@
         },
         "threshold_percent": {
           "type": "integer",
-          "description": "Auto-compaction fires when the estimated context usage reaches this percent of the effective model's context window (1..100): its max_context_tokens, else the window its provider's model listing reports, else 128000 - the window the web UI context ring shows.",
+          "description": "Auto-compaction threshold (1..100). For a live ACP or Cursor session with an advertised compact command, Coddy uses 100 * used / size from a valid agent usage_update with size > 0, not a local estimate. At or above the threshold it sends /compact before the next user question. A repeat requires a new reading below the threshold before it is reached again. Historical session/load replay, new sessions and stopped prompts are not used. For other providers, Coddy compares its estimate with the model's max_context_tokens, the window reported in the provider's model listing, or 128000, in that order.",
           "default": 95,
           "minimum": 1,
           "maximum": 100
@@ -1362,7 +1367,7 @@
         "result_eviction": {
           "type": "object",
           "title": "Tool result eviction",
-          "description": "Replaces tool results evicted by age or after changes with short placeholders in the LLM request; the saved transcript stays intact. Read and grep results can be pinned with keep_result or keep:true; recent results also stay. Listings from glob, print_tree, websearch and webfetch keep the latest three steps that contain a listing, plus up to three while the next batch fills. A step is one assistant message and all its tool results. Detected filesystem changes can mark earlier reads, greps and file listings stale.",
+          "description": "Replaces tool results evicted by age or after changes with short placeholders in the LLM request; the saved transcript stays intact. Read and grep results can be pinned with keep_result or keep:true; recent results also stay. Listings from glob, print_tree, websearch and webfetch keep the latest three steps that contain a listing, plus up to three while the next batch fills. A step is one assistant message and all its tool results. Optional command previews apply only to new results. Detected filesystem changes can mark earlier reads, greps and file listings stale.",
           "additionalProperties": false,
           "properties": {
             "enable": {
@@ -1370,8 +1375,18 @@
                 "boolean",
                 "null"
               ],
-              "description": "Master switch for tool result eviction (read, grep and the listing tools). Defaults to true.",
+              "description": "Master switch for tool result eviction (read, grep, listing tools and eligible run_command results). Defaults to true.",
               "default": true
+            },
+            "command_preview": {
+              "type": "boolean",
+              "description": "Off by default. With eviction enabled and keep_result offered at execution, new text-only run_command output of at least 8192 bytes and larger than min_result_bytes is shown as its first and last 1024 bytes at UTF-8 boundaries. The preview carries an opaque command_id from the first send; keep_result returns retained output as a new tool result without changing the preview. Neither age nor start_percent applies. Config changes affect new results only.",
+              "default": false
+            },
+            "restore_on_compaction": {
+              "type": "boolean",
+              "description": "Off by default. Requires result eviction and command_preview to be enabled and keep_result to be available. When summarizing with the session's own cached request, adds omitted text from previewed commands to the summary request only, newest first within the available budget, skipping results already recovered. Does not rerun commands or rewrite cached messages. Recovery is not guaranteed for every result or with other models. The budget is not configurable.",
+              "default": false
             },
             "keep_recent": {
               "type": [
@@ -1387,7 +1402,7 @@
                 "integer",
                 "null"
               ],
-              "description": "Results at or below this size are never evicted (too small to be worth a placeholder). 0 makes every result a candidate.",
+              "description": "Results at or below this size are never evicted (too small to be worth a placeholder). 0 removes this size threshold; run_command still requires at least 8192 bytes.",
               "default": 2000,
               "minimum": 0
             },
@@ -1396,7 +1411,7 @@
                 "integer",
                 "null"
               ],
-              "description": "Delay age-based eviction of read and grep until context reaches this percentage of the max_context_tokens captured on the sending transport. With no configured limit or a transport that can fall back to another model, age-based eviction does not wait. A matching built-in filesystem change can make eligible results stale below the threshold if both the result and the change have recorded paths. For listings, the threshold applies to both age and staleness and uses the ordinary context window, with a fallback of 128000. 0 removes the threshold.",
+              "description": "Delay age-based eviction of read and grep until context reaches this percentage of the max_context_tokens captured on the sending transport. With no configured limit or a transport that can fall back to another model, age-based eviction does not wait. A matching built-in filesystem change can make eligible results stale below the threshold if both the result and the change have recorded paths. For listings, the threshold applies to both age and staleness and uses the ordinary context window, with a fallback of 128000. Command previews do not use this threshold. 0 removes the threshold.",
               "default": 50,
               "minimum": 0,
               "maximum": 100
@@ -2379,6 +2394,19 @@
               }
             }
           }
+        }
+      }
+    },
+    "update": {
+      "type": "object",
+      "title": "Update",
+      "description": "Self-update of the Coddy binary. The background release check asks GitHub Releases for a newer version at start and then periodically. Set update.check to false so the process makes no automatic release requests, which an air-gapped host needs; `coddy update` and `coddy update --check` keep working by hand. See https://coddy.dev/docs/getting-started/update.",
+      "additionalProperties": false,
+      "properties": {
+        "check": {
+          "type": ["boolean", "null"],
+          "default": true,
+          "description": "Run the background release check: ask GitHub Releases for a newer version at start and then periodically. Set false to stop every automatic release request; manual checks and installs keep working."
         }
       }
     }

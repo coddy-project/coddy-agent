@@ -39,6 +39,7 @@ type ConfigJSON struct {
 	UI              UIJSON                    `json:"ui,omitempty"`
 	Scheduler       SchedulerJSON             `json:"scheduler,omitempty"`
 	Gateways        GatewaysJSON              `json:"gateways,omitempty"`
+	Update          UpdateJSON                `json:"update,omitempty"`
 	// Revision names the configuration a GET /coddy/config document was read from.
 	// It is no setting: a client sends the document back with it unchanged, so a PUT
 	// can tell the values the client changed from the ones it only read, even when
@@ -364,10 +365,12 @@ type CompactionJSON struct {
 // ResultEvictionJSON mirrors ResultEviction. Pointer fields keep the
 // unset/explicit distinction (enabled defaults to true, keep_recent to 2).
 type ResultEvictionJSON struct {
-	Enabled        *bool `json:"enable,omitempty"`
-	KeepRecent     *int  `json:"keep_recent,omitempty"`
-	MinResultBytes *int  `json:"min_result_bytes,omitempty"`
-	StartPercent   *int  `json:"start_percent,omitempty"`
+	Enabled             *bool `json:"enable,omitempty"`
+	CommandPreview      bool  `json:"command_preview"`
+	RestoreOnCompaction bool  `json:"restore_on_compaction"`
+	KeepRecent          *int  `json:"keep_recent,omitempty"`
+	MinResultBytes      *int  `json:"min_result_bytes,omitempty"`
+	StartPercent        *int  `json:"start_percent,omitempty"`
 }
 
 // MemoryJSON mirrors MemoryConfig.
@@ -538,6 +541,12 @@ type BrowserJSON struct {
 	TokenConfigured bool     `json:"token_configured,omitempty"`
 	ServeRemote     bool     `json:"serve_remote,omitempty"`
 	Remotes         []string `json:"remotes,omitempty"`
+}
+
+// UpdateJSON mirrors UpdateConfig. The pointer keeps the unset/explicit
+// distinction of check, which defaults to true.
+type UpdateJSON struct {
+	Check *bool `json:"check,omitempty"`
 }
 
 // SwarmTLSJSON mirrors SwarmTLSConfig.
@@ -738,10 +747,12 @@ func ConfigToJSONDTO(c *Config) *ConfigJSON {
 		Instructions:     c.Compaction.Instructions,
 		FallbackModels:   append([]string(nil), c.Compaction.FallbackModels...),
 		ResultEviction: ResultEvictionJSON{
-			Enabled:        cloneBoolPtr(c.Compaction.ResultEviction.Enabled),
-			KeepRecent:     cloneIntPtr(c.Compaction.ResultEviction.KeepRecent),
-			MinResultBytes: cloneIntPtr(c.Compaction.ResultEviction.MinResultBytes),
-			StartPercent:   cloneIntPtr(c.Compaction.ResultEviction.StartPercent),
+			Enabled:             cloneBoolPtr(c.Compaction.ResultEviction.Enabled),
+			CommandPreview:      c.Compaction.ResultEviction.CommandPreview,
+			RestoreOnCompaction: c.Compaction.ResultEviction.RestoreOnCompaction,
+			KeepRecent:          cloneIntPtr(c.Compaction.ResultEviction.KeepRecent),
+			MinResultBytes:      cloneIntPtr(c.Compaction.ResultEviction.MinResultBytes),
+			StartPercent:        cloneIntPtr(c.Compaction.ResultEviction.StartPercent),
 		},
 	}
 	out.Memory = MemoryJSON{
@@ -889,6 +900,7 @@ func ConfigToJSONDTO(c *Config) *ConfigJSON {
 		Chats:            chatsToJSON(pc.Chats),
 	}
 	out.Gateways = GatewaysJSON{Telegram: tgJSON, Pachca: pcJSON}
+	out.Update = UpdateJSON{Check: cloneBoolPtr(c.Update.Check)}
 	return out
 }
 
@@ -1028,10 +1040,12 @@ func JSONDTOToConfig(j *ConfigJSON, paths Paths) *Config {
 		Instructions:     j.Compaction.Instructions,
 		FallbackModels:   append([]string(nil), j.Compaction.FallbackModels...),
 		ResultEviction: ResultEviction{
-			Enabled:        cloneBoolPtr(j.Compaction.ResultEviction.Enabled),
-			KeepRecent:     cloneIntPtr(j.Compaction.ResultEviction.KeepRecent),
-			MinResultBytes: cloneIntPtr(j.Compaction.ResultEviction.MinResultBytes),
-			StartPercent:   cloneIntPtr(j.Compaction.ResultEviction.StartPercent),
+			Enabled:             cloneBoolPtr(j.Compaction.ResultEviction.Enabled),
+			CommandPreview:      j.Compaction.ResultEviction.CommandPreview,
+			RestoreOnCompaction: j.Compaction.ResultEviction.RestoreOnCompaction,
+			KeepRecent:          cloneIntPtr(j.Compaction.ResultEviction.KeepRecent),
+			MinResultBytes:      cloneIntPtr(j.Compaction.ResultEviction.MinResultBytes),
+			StartPercent:        cloneIntPtr(j.Compaction.ResultEviction.StartPercent),
 		},
 	}
 	cfg.Memory = MemoryConfig{
@@ -1168,6 +1182,7 @@ func JSONDTOToConfig(j *ConfigJSON, paths Paths) *Config {
 		Chats:            chatsFromJSON(jp.Chats),
 	}
 	cfg.Gateways = GatewayConfig{Telegram: tg, Pachca: pc}
+	cfg.Update = UpdateConfig{Check: cloneBoolPtr(j.Update.Check)}
 	return cfg
 }
 
@@ -1385,6 +1400,11 @@ func escapeYAMLSecrets(cfg *Config) *Config {
 		for i := range out.Providers {
 			out.Providers[i].APIKey = escapeYAMLDollar(out.Providers[i].APIKey)
 			out.Providers[i].Proxy = escapeYAMLDollar(out.Providers[i].Proxy)
+			if block := out.Providers[i].ACP; block != nil && strings.ContainsRune(block.SystemPrompt, '$') {
+				acp := *block
+				acp.SystemPrompt = escapeYAMLDollar(acp.SystemPrompt)
+				out.Providers[i].ACP = &acp
+			}
 		}
 	}
 	out.Gateways.Telegram.Token = escapeYAMLDollar(cfg.Gateways.Telegram.Token)

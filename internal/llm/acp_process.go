@@ -95,8 +95,10 @@ type acpProcess struct {
 	// states keeps the modes, models and config options of each ACP session
 	// as the agent last reported them; defaults what session/new reported,
 	// the values a call that names none goes back to.
-	states   map[string]*acpSessionState
-	defaults map[string]acpSessionDefaults
+	states       map[string]*acpSessionState
+	opening      map[string]*acpCompactState
+	openingCalls int
+	defaults     map[string]acpSessionDefaults
 	// thoughtSet is the reasoning override a call set on a session: the
 	// option it wrote, the value it wrote and the baseline of that same
 	// option a later call that names none goes back to.
@@ -117,7 +119,8 @@ type acpProcess struct {
 	reqSeq     uint64
 	lateErrors []acpLateError
 
-	init acpsdk.InitializeResponse
+	init         acpsdk.InitializeResponse
+	systemPrompt bool
 
 	// done is closed when the connection ended and the agent is reaped (or
 	// given up on). exitErr says why.
@@ -209,6 +212,7 @@ func startACPProcess(ctx context.Context, spec acpSpec, log *slog.Logger) (*acpP
 		},
 	}, &initRaw)
 	if err == nil {
+		p.systemPrompt = acpInitializeSupportsSystemPrompt(initRaw)
 		if p.init, err = decodeACPInitialize(initRaw); err != nil {
 			err = &ACPError{Kind: ACPErrorStart, Agent: spec.label(), Method: "initialize", Message: "undecodable result: " + err.Error()}
 		}
@@ -483,6 +487,20 @@ func (p *acpProcess) noteAnswer(id json.RawMessage, m acpMessage) {
 	}
 	if req, ok := p.sent[key]; ok {
 		delete(p.sent, key)
+		if req.method == "session/load" && m.Error == nil {
+			// Only notifications after the response are live, not replay.
+			if st := p.opening[req.loadID]; st != nil && st.loading == req.seq {
+				st.loading = 0
+			}
+		}
+		if req.method == "session/new" && m.Error == nil {
+			var result struct {
+				ID string `json:"sessionId"`
+			}
+			if json.Unmarshal(m.Result, &result) == nil {
+				p.expectCompactStateLocked(result.ID)
+			}
+		}
 		if m.Error != nil {
 			p.lateErrors = append(p.lateErrors, acpLateError{method: req.method, seq: req.seq, err: m.Error})
 			if n := len(p.lateErrors); n > acpLateErrorsKept {
@@ -530,6 +548,7 @@ func (p *acpProcess) keptAnswer(sessionID string) (acpMessage, bool) {
 // acpSentRequest is a request Coddy wrote: its method and its place in the
 // order requests went out.
 type acpSentRequest struct {
+	loadID string
 	method string
 	seq    uint64
 }
@@ -566,7 +585,22 @@ func (p *acpProcess) noteRequest(b []byte) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.reqSeq++
-	p.sent[id] = acpSentRequest{method: m.Method, seq: p.reqSeq}
+	req := acpSentRequest{method: m.Method, seq: p.reqSeq}
+	if m.Method == "session/load" {
+		var load struct {
+			Params struct {
+				SessionID string `json:"sessionId"`
+			} `json:"params"`
+		}
+		if json.Unmarshal(b, &load) == nil {
+			req.loadID = load.Params.SessionID
+			p.expectCompactStateLocked(req.loadID)
+			if st := p.opening[req.loadID]; st != nil {
+				st.loading = req.seq
+			}
+		}
+	}
+	p.sent[id] = req
 }
 
 // requestSeq is the number of the last request that went out: a call takes
@@ -656,12 +690,21 @@ func answer(reply chan<- acpPermissionOutcome, o acpPermissionOutcome) {
 
 // noteState keeps the session state current with the agent's notifications.
 func (p *acpProcess) noteState(sessionID string, u acpSessionUpdate) {
-	if u.SessionUpdate != "current_mode_update" && u.SessionUpdate != "config_option_update" {
+	compact := u.SessionUpdate == "available_commands_update" || u.SessionUpdate == "usage_update"
+	if !compact && u.SessionUpdate != "current_mode_update" && u.SessionUpdate != "config_option_update" {
 		return
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	st := p.states[sessionID]
+	if compact {
+		if st != nil {
+			st.compact.update(u, acpDefaults(*st).model)
+		} else if s := p.opening[sessionID]; s != nil {
+			s.update(u, "")
+		}
+		return
+	}
 	if st == nil {
 		return
 	}
@@ -1121,6 +1164,21 @@ func decodeACPInitialize(raw json.RawMessage) (acpsdk.InitializeResponse, error)
 	return out, nil
 }
 
+// acpInitializeSupportsSystemPrompt reads the stable v1 capability, which
+// is not yet in the SDK. Only a JSON object advertises append support.
+func acpInitializeSupportsSystemPrompt(raw json.RawMessage) bool {
+	// Struct decoding also matches keys case-insensitively. A near match
+	// must not authorize sending operator instructions.
+	for _, key := range []string{"agentCapabilities", "sessionCapabilities", "systemPrompt"} {
+		var fields map[string]json.RawMessage
+		if json.Unmarshal(raw, &fields) != nil {
+			return false
+		}
+		raw = fields[key]
+	}
+	return len(raw) > 0 && raw[0] == '{'
+}
+
 // acpAuthMethodID is the id of an authentication method, whichever kind.
 func acpAuthMethodID(m acpsdk.AuthMethod) string {
 	switch {
@@ -1205,9 +1263,10 @@ type acpEvent struct {
 // A status the agent sends on its own (its commands, its usage, its title,
 // its mode) does not, so a prompt that failed after one alone is still safe
 // to send again.
-func (e acpEvent) actedOn() bool {
+func (e acpEvent) actedOn(compacting bool) bool {
 	if e.permission != nil || e.cursor != nil {
-		return true
+		// Maintenance refuses all requests, including during cancellation.
+		return !compacting
 	}
 	if e.update == nil {
 		return false

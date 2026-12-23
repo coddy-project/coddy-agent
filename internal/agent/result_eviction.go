@@ -108,6 +108,7 @@ func (a *Agent) prunedForLLM(msgs []llm.Message) []llm.Message {
 }
 
 func (a *Agent) projectToolResults(msgs []llm.Message, diag *evictionProjection, replay *session.TurnSend) []llm.Message {
+	msgs = projectCommandPreviews(msgs)
 	opt := a.evictionOptions()
 	if !opt.Enabled {
 		if diag != nil {
@@ -643,12 +644,15 @@ func grepOutputPaths(content, searchPath string) map[string]struct{} {
 // addKeepResultPin routes a keep_result call to the read or grep pin list.
 func addKeepResultPin(msgIdx int, argsJSON, cwd string, readPins *[]evReadPin, grepPins *[]evGrepPin) {
 	var a struct {
-		Path    string `json:"path"`
-		Offset  int    `json:"offset"`
-		Limit   int    `json:"limit"`
-		Pattern string `json:"pattern"`
+		Path      string  `json:"path"`
+		Offset    int     `json:"offset"`
+		Limit     int     `json:"limit"`
+		Pattern   string  `json:"pattern"`
+		CommandID *string `json:"command_id"`
 	}
-	_ = json.Unmarshal([]byte(argsJSON), &a)
+	if json.Unmarshal([]byte(argsJSON), &a) != nil || a.CommandID != nil {
+		return
+	}
 	if strings.TrimSpace(a.Pattern) != "" {
 		sp := ""
 		if strings.TrimSpace(a.Path) != "" {

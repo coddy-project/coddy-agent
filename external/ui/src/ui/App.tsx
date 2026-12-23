@@ -130,6 +130,7 @@ import { parseSSEBlocks } from "./chat/sse";
 import {
   consumeComposerSseReader,
   type ComposerStreamCursor,
+  type WallpaperRequest,
   type ContextUsageUpdate,
 } from "./chat/consumeComposerSse";
 import {
@@ -182,15 +183,26 @@ import {
   type WorkspaceBranchFetch,
   type WorkspaceContext,
 } from "./chat/workspaceContext";
-import { WorkspaceGroupControl } from "./chat/WorkspaceGroupControl";
-import type { WorkspaceGroup } from "./chat/workspaceGroup";
+import {
+  useConfirmProjectReplacement,
+  WorkspaceGroupControl,
+} from "./chat/WorkspaceGroupControl";
+import { managedWorktreeMainPath } from "./chat/managedWorktreeMainPath";
+import {
+  persistWorkspaceGroup,
+  resolveSavedProject,
+  type SavedProjectStart,
+  type WorkspaceGroup,
+} from "./chat/workspaceGroup";
 import { setHostShell } from "./chat/hostShell";
 import { productOfInfo, type Product } from "./product";
 import { readUiLocaleCookie } from "./i18n/localeCookie";
 import { setLocale } from "./i18n/i18n";
 import { extensionThemeRegistry } from "./extensions/themeRegistry";
+import { AgentWallpaper } from "./theme/ImageAppearance";
 import { readUiThemeCookie } from "./theme/themeCookie";
 import { NavRail } from "./nav/NavRail";
+import { UpdateProvider } from "./update/UpdateProvider";
 const StatisticsView = lazy(() => import("./statistics/StatisticsView"));
 const DashboardView = lazy(() => import("./dashboard/DashboardView"));
 import { refreshDashboardConfig, useDashboardConfig } from "./dashboard/config";
@@ -607,6 +619,7 @@ export function App() {
   const [tabError, setTabError] = useState("");
   const { t, locale } = useT();
   const confirm = useConfirm();
+  const confirmProjectReplacement = useConfirmProjectReplacement();
   const [knownSkillNames, setKnownSkillNames] = useState<Set<string>>(
     () => new Set(),
   );
@@ -768,8 +781,10 @@ export function App() {
   // the pick at once, never a preview answer that may still be in flight.
   const [pendingWorkspacePath, setPendingWorkspacePath] = useState("");
   const [pendingGroup, setPendingGroup] = useState<{
+    draftId: string;
     path: string;
     group: WorkspaceGroup;
+    createOnSend?: boolean;
   } | null>(null);
   const explicitWorkspaceRef = useRef(false);
   const setPendingWorkspace = useCallback(
@@ -807,6 +822,11 @@ export function App() {
   const [activeDraftId, setActiveDraftId] = useState(() =>
     initialRoute.branch === "draft" ? initialRoute.draftId.trim() : "",
   );
+  const pendingGroupForDraft =
+    pendingGroup?.draftId === activeDraftId &&
+    pendingGroup.path === chatWorkspace
+      ? pendingGroup.group
+      : null;
   const composerDrafts = useComposerDrafts(
     sessionId,
     activeDraftId,
@@ -1054,6 +1074,9 @@ export function App() {
   const activeComposerSidRef = useRef<Set<string>>(new Set());
   const [composerActivityEpoch, setComposerActivityEpoch] = useState(0);
   /** Session id currently shown in the transcript (updated synchronously on navigation). */
+  const proposeWallpaper = useRef<((request: WallpaperRequest) => void) | null>(
+    null,
+  );
   const viewedSessionIdRef = useRef(
     initialRoute.branch === "session" ? initialRoute.sessionId.trim() : "",
   );
@@ -1690,11 +1713,14 @@ export function App() {
   // A .canvas file is a tab of the Files window: the frame the agent's last
   // show points at, with a counter that asks for it again, and canvasEpoch,
   // which moves whenever a board of the chat may have changed.
-  const [canvasFocus, setCanvasFocus] = useState<CanvasFocus>({
-    file: "",
-    frame: "",
-    seq: 0,
-  });
+  const [canvasFocus, setCanvasFocus] = useState<CanvasFocus | undefined>();
+  const canvasFocusSeq = useRef(0);
+  useEffect(() => {
+    setCanvasFocus(undefined);
+  }, [filesWindowKey]);
+  useEffect(() => {
+    if (!filesOpen) setCanvasFocus(undefined);
+  }, [filesOpen]);
   const [canvasEpoch, setCanvasEpoch] = useState(0);
   // A card the shell asks the Tasks panel to open from a task-targeted link. Which
   // cards are open otherwise is the panel's own business and is not part of the address.
@@ -1814,6 +1840,16 @@ export function App() {
   // session changed" applies it - two effects racing to set the workspace
   // context would be decided by whichever fetch answered last.
   const newChatWorkspaceRef = useRef<PendingNewChatWorkspace>(null);
+  const newChatProjectRef = useRef<SavedProjectStart | null>(null);
+  const projectReadRef = useRef<AbortController | null>(null);
+  const [projectStartError, setProjectStartError] = useState<{
+    id: string;
+    message: string;
+  } | null>(null);
+  useLayoutEffect(() => {
+    setProjectStartError(null);
+    return () => projectReadRef.current?.abort();
+  }, [sessionsOpen, sidebarActiveId]);
   // Sessions with an archive change in flight; see archiveSession.
   const archivingRef = useRef<Set<string>>(new Set());
   // History moves a row the moment it is archived, so a listing issued before
@@ -3006,7 +3042,7 @@ export function App() {
     sid: string,
     pick: typeof pendingWorkspaceRef.current,
     lookup: typeof homeLookupRef.current,
-    group: WorkspaceGroup | undefined,
+    prepareGroup: (() => Promise<WorkspaceGroup | null>) | undefined,
     tab?: WorkspaceTab | null,
   ): Promise<string | null> {
     let pending = pick;
@@ -3021,7 +3057,7 @@ export function App() {
         return errorDetail(err) || t("app.workspacePrepareFailedUnknown");
       }
     }
-    if (!group && !pending?.path && !pending?.branch) {
+    if (!prepareGroup && !pending?.path && !pending?.branch) {
       if (pendingWorkspaceRef.current === pick) setPendingWorkspace(null);
       return null;
     }
@@ -3081,7 +3117,9 @@ export function App() {
         );
         if (failed) return failed;
       }
-      if (group) {
+      if (prepareGroup) {
+        const group = await prepareGroup();
+        if (!group) return t("toolAction.cancelled");
         const failed = await applied(
           await fetch(`/coddy/sessions/${encodeURIComponent(sid)}/workspace`, {
             method: "POST",
@@ -3308,6 +3346,9 @@ export function App() {
             wasOpen),
       );
       if (p.filesOpen) {
+        setCanvasFocus((focus) =>
+          focus?.file === p.filePath ? focus : undefined,
+        );
         setFilesOpen(true);
         setFilePath(p.filePath || "");
         setFileLine(p.fileLine || 1);
@@ -5480,13 +5521,14 @@ export function App() {
       }
     }
   }
-  function goHome(cwd?: string, fresh = false) {
+  function goHome(cwd?: string, fresh = false, project?: SavedProjectStart) {
     const selected = tabs?.snapshot().current;
     cwd = boundWorkspace() ?? selected?.workspace ?? cwd;
     const saved = composerDrafts.stash();
     // New chat can also be clicked on an unsent draft: no session id changes
     // in that case, but the previous pick still belongs to the old draft.
     newChatWorkspaceRef.current = cwd ? { path: cwd } : null;
+    newChatProjectRef.current = project ?? null;
     setNewChatWorkspaceEpoch((n) => n + 1);
     setPendingWorkspace(null);
     setWorkspaceSnapshot(null);
@@ -5520,6 +5562,54 @@ export function App() {
     // that session is read afresh, whatever version a restarted server gives.
     goalVersionRef.current = { sid: "", version: 0 };
     setViewedGoal({ sid: "", goal: null });
+  }
+
+  const startSavedProject = useStableHandler((project: SavedProjectStart) => {
+    if (!boundWorkspace() && !tabs?.snapshot().current) {
+      goHome(project.path, true, project);
+    }
+  });
+
+  async function newChatInProject(id: string) {
+    projectReadRef.current?.abort();
+    const request = new AbortController();
+    projectReadRef.current = request;
+    const route = window.location.href;
+    const environment = switchGeneration();
+    const stillCurrent = () =>
+      !request.signal.aborted &&
+      route === window.location.href &&
+      environment === switchGeneration() &&
+      isAppEnvironment();
+    setProjectStartError(null);
+    const paths = new Set<string>();
+    for (const row of [...sessions, ...groupHints]) {
+      if (row.workspaceGroupId !== id) continue;
+      // These paths only locate the saved group; the server supplies its
+      // primary folder, which may be a subdirectory of the main checkout.
+      if (row.repoRoot?.trim()) paths.add(row.repoRoot);
+      if (row.cwd?.trim()) {
+        paths.add(row.cwd);
+        const main = managedWorktreeMainPath(row.cwd);
+        if (main) paths.add(main);
+      }
+    }
+    try {
+      const project = await resolveSavedProject(id, paths, request.signal);
+      if (!stillCurrent()) return;
+      if (project) startSavedProject(project);
+      else
+        setProjectStartError({ id, message: t("workspaceGroup.storageError") });
+    } catch (reason) {
+      if (stillCurrent()) {
+        setProjectStartError({
+          id,
+          message: errorDetail(reason) || t("workspaceGroup.storageError"),
+        });
+      }
+    } finally {
+      if (projectReadRef.current === request) projectReadRef.current = null;
+    }
   }
 
   async function deleteSession(
@@ -6180,6 +6270,14 @@ export function App() {
     // Only a new visit or an explicit retry of an empty chat starts a read.
   }, [sessionId, reopenAttempt]);
 
+  useEffect(() => {
+    if (sessionId || !newChatProjectRef.current) return;
+    // The session-change effect resets group settings from the previous chat.
+    // Apply this explicit pick after that reset, including on an already-open home.
+    setPendingGroup({ ...newChatProjectRef.current, draftId: "" });
+    newChatProjectRef.current = null;
+  }, [sessionId, newChatWorkspaceEpoch]);
+
   function upsertToolCall(
     update: Partial<Extract<TranscriptItem, { type: "tool_call" }>> & {
       toolCallId: string;
@@ -6812,16 +6910,38 @@ export function App() {
           ? null
           : homeLookupRef.current;
 
-      const firstGroup =
-        !activeTab && pendingGroup?.path === chatWorkspace
-          ? pendingGroup.group
-          : undefined;
+      let firstGroup = activeTab
+        ? undefined
+        : (pendingGroupForDraft ?? undefined);
+      const projectEnvironment = switchGeneration();
+      const prepareFirstGroup = async () => {
+        if (!firstGroup || !pendingGroup?.createOnSend)
+          return firstGroup ?? null;
+        const current = () =>
+          !abortCtl.signal.aborted &&
+          ownsPost() &&
+          projectEnvironment === switchGeneration();
+        if (!current()) return null;
+        const saved = await persistWorkspaceGroup(
+          pendingGroup.path,
+          firstGroup,
+          async (name) =>
+            current() && (await confirmProjectReplacement(name)) && current(),
+        );
+        if (!saved || !current()) return null;
+        firstGroup = saved;
+        // If binding the workspace fails, a retry must reuse this save.
+        setPendingGroup((draft) =>
+          draft === pendingGroup
+            ? { ...draft, group: saved, createOnSend: false }
+            : draft,
+        );
+        return saved;
+      };
       const beginNaming = (): TitleSuggestHandle | null => {
-        // A first send of attachments alone has no text to name the chat by.
-        if (!isNewChatFirstSend || !sessionIdWhenKnown || !text.trim())
-          return null;
+        if (!isNewChatFirstSend || !sessionIdWhenKnown) return null;
+        if (!text.trim() && !firstGroup) return null;
         const namingFolder = chatWorkspace;
-        setNamingSessionIds((prev) => new Set(prev).add(sid));
         // The chat is in History from its first send, under a placeholder
         // for the name describe is working out.
         setSessions((prev) =>
@@ -6832,11 +6952,20 @@ export function App() {
                   id: sid,
                   title: "",
                   ...(namingFolder ? { cwd: namingFolder } : {}),
+                  ...(firstGroup?.id
+                    ? {
+                        workspaceGroupId: firstGroup.id,
+                        workspaceGroupName: firstGroup.name,
+                      }
+                    : {}),
                   ...(activeTab ? { workspaceTab: activeTab.key } : {}),
                 },
                 ...prev,
               ],
         );
+        // A project chat also needs its heading for a first send of files alone.
+        if (!text.trim()) return null;
+        setNamingSessionIds((prev) => new Set(prev).add(sid));
         const suggestionOrder = ++titleOrderRef.current;
         return startSuggestSessionTitle({
           userText: text,
@@ -6967,7 +7096,7 @@ export function App() {
           sid,
           firstPick,
           firstLookup,
-          firstGroup,
+          firstGroup ? prepareFirstGroup : undefined,
           activeTab,
         );
         if (workspaceFailed) {
@@ -7013,7 +7142,9 @@ export function App() {
         }
         if (firstGroup) beginNaming();
         setPendingGroup((current) =>
-          current === pendingGroup ? null : current,
+          current === pendingGroup || (current && current.group === firstGroup)
+            ? null
+            : current,
         );
       }
 
@@ -7377,6 +7508,14 @@ export function App() {
         },
         onSessionSettings: (e) => applySessionSettings(e.settings),
         onSessionGoal: (u) => applySessionGoal(u),
+        onWallpaper: (request) => {
+          if (
+            ownsPost() &&
+            !abortCtl.signal.aborted &&
+            viewedSessionIdRef.current.trim() === streamKey
+          )
+            proposeWallpaper.current?.(request);
+        },
         onTurnProgress: (progress) => {
           if (ownsPost() && !abortCtl.signal.aborted) {
             applyTurnProgress(streamKey, progress, "stream");
@@ -8304,9 +8443,14 @@ export function App() {
   /** Opens the Files window over the chat. Without a path it opens on the
    *  files it had open; with one, on that file and line. */
   const openFilesWindow = useCallback(
-    (path?: string, line?: number) => {
+    (path?: string, line?: number, canvasFrame?: string) => {
       const sid = sessionId.trim();
       if (!sid) return;
+      setCanvasFocus(
+        canvasFrame !== undefined && path
+          ? { file: path, frame: canvasFrame, seq: ++canvasFocusSeq.current }
+          : undefined,
+      );
       setSessionsOpen(false);
       setSchedulerOpen(false);
       setSchedulerEditor(null);
@@ -8339,8 +8483,7 @@ export function App() {
   const openCanvasFileWindow = useCallback(
     (file: string, frame?: string) => {
       if (!file) return;
-      setCanvasFocus((f) => ({ file, frame: frame || "", seq: f.seq + 1 }));
-      openFilesWindow(file);
+      openFilesWindow(file, 1, frame || "");
     },
     [openFilesWindow],
   );
@@ -8910,6 +9053,7 @@ export function App() {
     groupHints,
     now: groupDate,
     ...(sessionsError ? { error: sessionsError } : {}),
+    ...(projectStartError ? { projectStartError } : {}),
     rowErrors: sessionRowErrors,
     open: sessionsOpen,
     onClose: () => {
@@ -8971,6 +9115,9 @@ export function App() {
       writeSessionPref(SESSION_PREF_COOKIES.sort, key);
     },
     onNewChatInWorkspace: goHome,
+    ...(!activeTab && !boundWorkspace()
+      ? { onNewChatInProject: (id: string) => void newChatInProject(id) }
+      : {}),
     searchDraft: sessionFilterDraft,
     onSearchDraftChange: setSessionFilterDraft,
     onSearchClear: () => setSessionFilterDraft(""),
@@ -9507,6 +9654,7 @@ export function App() {
         schedulerOpen={schedulerOpen}
         schedulerActiveCount={schedulerInfo?.runs_active ?? 0}
         showSwarm={isSwarmEnv}
+        showUpdateFallback={atSwarmRoot}
         onOpenSwarm={openSwarmFromNav}
         // On a relay the map is the home screen, so its entry stays lit while
         // the map is what is on screen, whichever address shows it.
@@ -9843,7 +9991,7 @@ export function App() {
               setSessionFilesHash(sessionId, path, line)
             }
             onClose={closeFilesWindow}
-            canvasFocus={canvasFocus}
+            {...(canvasFocus ? { canvasFocus } : {})}
             canvas={{
               epoch: canvasEpoch + finishedToolCalls(transcriptItems),
               busy: !!(
@@ -9884,6 +10032,9 @@ export function App() {
             }}
           />
         ) : null}
+        {!atSwarmRoot && (
+          <AgentWallpaper key={sessionId} ref={proposeWallpaper} />
+        )}
         {atSwarmRoot ? null : (
           <ChatScreen
             workspaceTabs={
@@ -9976,14 +10127,17 @@ export function App() {
                 <WorkspaceGroupControl
                   key={chatWorkspace}
                   path={chatWorkspace}
-                  group={
-                    pendingGroup?.path === chatWorkspace
-                      ? pendingGroup.group
-                      : null
-                  }
+                  group={pendingGroupForDraft}
                   onChange={(group) =>
                     setPendingGroup(
-                      group ? { path: chatWorkspace, group } : null,
+                      group
+                        ? {
+                            draftId: activeDraftId,
+                            path: chatWorkspace,
+                            group,
+                            createOnSend: !group.id && !group.revision,
+                          }
+                        : null,
                     )
                   }
                 />
@@ -10012,6 +10166,7 @@ export function App() {
             heroComposerFocusEpoch={heroHomeGeneration}
             onTitleSave={(t: string) => void saveSessionTitle(sessionId, t)}
             items={fadingRows ?? transcriptItems}
+            transcriptGeneration={viewedLiveWindow?.seq ?? 0}
             userMsgIndexBase={transcriptTopWindow?.turnsBefore ?? 0}
             transcriptHasOlder={(transcriptTopWindow?.offset ?? 0) > 0}
             olderTranscriptLoad={olderTranscriptLoad}
@@ -10289,7 +10444,7 @@ export function App() {
   );
   return (
     <PanelHelpContext.Provider value={localDocs && openDocsAt}>
-      {shell}
+      <UpdateProvider>{shell}</UpdateProvider>
     </PanelHelpContext.Provider>
   );
 }

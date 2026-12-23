@@ -34,12 +34,12 @@ func imageEvent(result string) string {
 }
 
 func TestChatImageGenerationFeature(t *testing.T) {
-	var srv *httptest.Server
+	var provider Provider
 	var request map[string]any
 	var result *Response
 	suite := godog.TestSuite{Name: "chat_image_generation", Options: &godog.Options{Format: "pretty", Paths: []string{"../../features/chat_image_generation.feature"}, TestingT: t}, ScenarioInitializer: func(sc *godog.ScenarioContext) {
 		sc.Step(`^an OpenAI Responses endpoint returning a generated PNG$`, func() {
-			srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.URL.Path != "/responses" {
 					t.Errorf("path = %s", r.URL.Path)
 				}
@@ -50,11 +50,21 @@ func TestChatImageGenerationFeature(t *testing.T) {
 				_, _ = fmt.Fprint(w, imageEvent(generatedPNG(t))+"data: {\"type\":\"response.completed\",\"response\":{\"usage\":{\"input_tokens\":1,\"output_tokens\":1}}}\n\n")
 			}))
 			t.Cleanup(srv.Close)
+			provider = newOpenAIProvider("gpt-test", "key", srv.URL, srv.Client(), 100, 0, "", "coddy")
+		})
+		sc.Step(`^a Codex stream with completed text and an image but an empty final output array$`, func() {
+			provider = imageToolCodexStream(t, replayTextDelta, replayDone(0, replayTextItem),
+				replayDone(1, `{"type":"image_generation_call","id":"ig_1","status":"completed","result":"`+generatedPNG(t)+`"}`), replayCompleted(`,"output":[]`))
+		})
+		sc.Step(`^the answer contains the text and one image without a protocol error$`, func() error {
+			if result == nil || result.Content != "Checking" || len(result.GeneratedImages) != 1 || result.ResponsesReplay != nil {
+				return fmt.Errorf("expected completed text and one non-replayable image")
+			}
+			return nil
 		})
 		sc.Step(`^the caller explicitly enables native image generation$`, func() error {
-			p := newOpenAIProvider("gpt-test", "key", srv.URL, srv.Client(), 100, 0, "", "coddy")
 			var err error
-			result, err = p.Complete(WithImageGeneration(context.Background()), []Message{{Role: RoleUser, Content: "draw a square"}}, nil)
+			result, err = provider.Complete(WithImageGeneration(t.Context()), []Message{{Role: RoleUser, Content: "draw a square"}}, nil)
 			return err
 		})
 		sc.Step(`^the request includes the native image generation tool$`, func() error {

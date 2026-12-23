@@ -10,9 +10,7 @@ import (
 )
 
 // KeepResultTool returns the keep_result built-in: a lightweight marker that pins
-// an already-produced read page or grep result in the LLM context so the context
-// eviction pass does not collapse it. It performs no filesystem access — the call
-// itself, recorded in history, is the pin (see internal/agent result eviction).
+// a file result or returns recorded command output without repeating the call.
 func KeepResultTool() *tooling.Tool {
 	return &tooling.Tool{
 		Definition: llm.ToolDefinition{
@@ -21,10 +19,15 @@ func KeepResultTool() *tooling.Tool {
 				"(unmarked read/grep results collapse to placeholders once you move on). No re-read or re-search " +
 				"happens; this only pins what you already saw. Pass path (optionally with offset/limit) to pin a " +
 				"read page, or pattern (optionally with path) to pin a grep result. The pin lasts until you write " +
-				"to the file. Alternatively, set keep:true on the original read/grep call.",
+				"to the file. Alternatively, set keep:true on the original read/grep call. " +
+				"For a run_command preview, call this tool directly with command_id alone to get the retained output as a new result without rerunning the command.",
 			InputSchema: map[string]interface{}{
 				"type": "object",
 				"properties": map[string]interface{}{
+					"command_id": map[string]interface{}{
+						"type":        "string",
+						"description": "Reference from a run_command preview in this session. Expires when the result leaves the active context.",
+					},
 					"path": map[string]interface{}{
 						"type":        "string",
 						"description": "For a read page: the file path (absolute or relative to the working directory). For a grep result: optional search path to disambiguate.",
@@ -49,21 +52,31 @@ func KeepResultTool() *tooling.Tool {
 }
 
 type keepResultArgs struct {
-	Path    string `json:"path"`
-	Offset  int    `json:"offset"`
-	Limit   int    `json:"limit"`
-	Pattern string `json:"pattern"`
+	CommandID *string `json:"command_id"`
+	Path      string  `json:"path"`
+	Offset    int     `json:"offset"`
+	Limit     int     `json:"limit"`
+	Pattern   string  `json:"pattern"`
 }
 
-func executeKeepResult(_ context.Context, argsJSON string, _ *tooling.Env) (string, error) {
+func executeKeepResult(_ context.Context, argsJSON string, env *tooling.Env) (string, error) {
 	args, err := tooling.ParseArgs[keepResultArgs](argsJSON)
 	if err != nil {
 		return "", err
 	}
+	if args.CommandID != nil {
+		if args.Path != "" || args.Pattern != "" || args.Offset != 0 || args.Limit != 0 {
+			return "", fmt.Errorf("keep_result: use command_id alone")
+		}
+		if env == nil || env.RestoreCommandResult == nil {
+			return "", fmt.Errorf("keep_result: command recovery unavailable; call keep_result directly in the original session")
+		}
+		return "", env.RestoreCommandResult(*args.CommandID)
+	}
 	path := strings.TrimSpace(args.Path)
 	pattern := strings.TrimSpace(args.Pattern)
 	if path == "" && pattern == "" {
-		return "", fmt.Errorf("keep_result: provide path (read page) or pattern (grep result)")
+		return "", fmt.Errorf("keep_result: provide path (read page), pattern (grep result) or command_id")
 	}
 
 	if pattern != "" {

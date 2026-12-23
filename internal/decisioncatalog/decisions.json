@@ -78,6 +78,9 @@
     "google/gemini-decision-1": {
       "only": true
     },
+    "google/gemini-decision-2": {
+      "only": true
+    },
     "typesafe/jev": {
       "only": true
     },
@@ -513,6 +516,10 @@
       "only": true
     },
     "scaledown/classify-1": {
+      "api": "systemone",
+      "only": true
+    },
+    "subquadratic/subq-snap-1.3": {
       "api": "systemone",
       "only": true
     },

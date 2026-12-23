@@ -79,10 +79,10 @@ The banner names the bot (`gateway     pachca`), and the log says `pachca bot co
 
 ## How the bot behaves
 
-- **Direct chat**: every message is for the bot, with or without a mention or a reply.
+- **Direct chat**: every message is for the bot, with or without a mention or a reply. The bot recognises a direct message by `entity_type: user` in the `message_new` payload. For other values it checks the chat’s `personal` flag.
 - **Group chat or channel**: a group is where many people talk, so the bot answers only a message that mentions it (`@nickname`, or `<@id>`) or replies to one of its messages. A command needs the mention too, and so does a message in a thread opened under the bot's message. Everything else is left to the people in the chat.
 - **Replies**: a person who replies to a message asks about it. The agent receives the replied-to message quoted in front of what the person wrote, the first line naming its author (`> Anna:`), in a direct chat and in a group alike, for the bot's own answer and for a colleague's message. A mention alone under a reply asks the agent to deal with the quoted message. The quote stays in the session's transcript; a settings command is never quoted. Naming the author needs the `users:read` scope; without it the quote has no author line.
-- **Order and catch-up**: the bot reads the events history every `poll_interval_seconds`, newest first, down to the last event it handled, and hands the new ones over oldest first. The position is kept in `<sessions>/gateway_pachca_state.json`, so a restart answers what was written while the bot was down. The very first start begins after the newest event in the history and leaves older ones alone.
+- **Order and catch-up**: the bot reads the events history every `poll_interval_seconds`, newest first, down to the last event it handled, and hands the new ones over oldest first. If a poll cannot finish the history, the next poll resumes from the `next_page` cursor. The cursor stays in memory. The position of the last handled event is kept in `<sessions>/gateway_pachca_state.json`, so a restart answers what was written while the bot was down. The very first start begins after the newest event in the history and leaves older ones alone.
 - **One turn at a time per session**: messages of one conversation queue up behind the running turn, and a stop or a restart waits up to 20 seconds for the running turn and the queued ones before the bot goes. A message that finds the queue full (32 waiting) is not taken, and the chat is told to send it again.
 - **A passing failure loses nothing**: when Pachca does not answer a lookup the bot needs (whether a chat is a group, who wrote the message a reply answers), the event stays in the history and is read again on the next poll.
 - The chat-to-session map lives in `<sessions>/gateway_pachca_sessions.json`, apart from the Telegram one.
@@ -106,7 +106,9 @@ The bot sees who wrote every message. Its admins (`admins`) can do everything; a
 
 ## Answers, limits and formatting
 
-The answer is posted as one message at its first words and edited in place at most every two seconds while it is written, with the running tool's name under it; at the end the message is replaced by the full answer. Edits do not count against Pachca's limit of messages per chat. An answer longer than one message continues in further messages, and a piece Pachca refuses as too long is split again.
+The bot posts the first words of the answer and edits the message at most once every two seconds. While a tool runs, its name appears below the text. When the answer is ready, the bot replaces the preview with the full answer or its first part. Edits do not count against the per-chat message limit.
+
+Pachca accepts up to 40,000 UTF-8 bytes in `content` on both sends and edits. Coddy splits longer answers at character boundaries and counts the markup it adds to close and reopen code blocks across messages. If Pachca returns `too_long`, Coddy splits that piece again.
 
 Pachca renders bold, italic, strikethrough, links, inline code and fenced code blocks, and shows a `#` heading as a bold line. It does not render lists or tables. The bot tells the model so for each turn, and on the way out turns a Markdown table into a fenced text block and puts a bar in front of a quote, whose `>` Pachca would drop.
 

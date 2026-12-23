@@ -2,6 +2,51 @@
  *  English values are kept byte-identical to the former hardcoded literals so
  *  existing English-asserting tests keep passing when strings move behind t(). */
 export const messagesEn: Record<string, string> = {
+  "update.title": "Coddy updates",
+  "update.targetTitle": "Coddy updates on {target}",
+  "update.available": "Update available",
+  "update.availableVersion": "Update to {version}",
+  "update.install": "Update",
+  "update.check": "Check for updates",
+  "update.close": "Close",
+  "update.restart": "Restart now",
+  "update.notes": "Release notes",
+  "update.installRoute": "Installation method: {route}",
+  "update.restartRoute": "Restart method: {route}",
+  "update.route.archive": "Binary replacement",
+  "update.route.windows": "Windows update helper",
+  "update.route.package": "System package manager",
+  "update.route.homebrew": "Homebrew",
+  "update.route.docker": "Container image",
+  "update.route.dev": "Development build",
+  "update.route.manual": "Manual update",
+  "update.route.dispatcher": "Coddy daemon",
+  "update.route.systemd": "systemd service",
+  "update.route.foreground": "Restart the current process",
+  "update.reconnecting": "Reconnecting…",
+  "update.checking": "Checking for releases…",
+  "update.installing": "Installing update…",
+  "update.installed": "Installed. Restart to use the new version.",
+  "update.staged": "Update staged",
+  "update.manualRestartInstructions":
+    "The update is staged. Exit Coddy, then start it again manually.",
+  "update.none": "No update found.",
+  "update.sessions.one":
+    "Restart pauses {count} running session. Continue it manually afterward.",
+  "update.sessions.other":
+    "Restart pauses {count} running sessions. Continue them manually afterward.",
+  "update.tasks.one":
+    "It stops {count} background task, including any running preview server.",
+  "update.tasks.other":
+    "It stops {count} background tasks, including any running preview servers.",
+  "update.verified": "Updated to {version}",
+  "update.wrongVersion":
+    "The server is running {version}, not the requested version.",
+  "update.reconnectFailed":
+    "The server did not come back in time to verify the update.",
+  "update.statusUnavailable": "Could not read the update status.",
+  "update.requestFailed": "The update request failed.",
+
   "cursorAuth.fieldLabel": "Cursor account",
   "cursorAuth.description":
     "Cursor CLI shares this account across provider rows. Signing out also signs out the CLI.",
@@ -445,6 +490,26 @@ export const messagesEn: Record<string, string> = {
   "appearance.notifications.unsupported":
     "This browser shows no notifications from web pages.",
   "appearance.wallpaper.orbit": "Orbit",
+  "appearance.image.action": "Use {name} as wallpaper",
+  "appearance.image.actionShort": "Use as wallpaper",
+  "appearance.image.title": "Wallpaper preview",
+  "appearance.image.cancel": "Cancel",
+  "appearance.image.suggestion": "Suggested theme",
+  "appearance.image.optional": "Select the tile to change the theme too.",
+  "appearance.image.sample": "Preview text",
+  "appearance.image.galleryNotice":
+    "Applying adds this picture to the server gallery.",
+  "appearance.image.dim": "Dimming",
+  "appearance.image.bright":
+    "This picture is bright. More dimming can improve readability.",
+  "appearance.image.error":
+    "Could not prepare or apply this picture. Try again.",
+  "appearance.image.apply": "Apply wallpaper",
+  "appearance.image.undo": "Undo wallpaper",
+  "appearance.image.undoFailed":
+    "Could not restore the wallpaper. Try Undo again.",
+  "appearance.image.themeUnavailable":
+    "The wallpaper and dimming were restored. The previous theme is unavailable.",
   "appearance.wallpaper.spaceport": "Spaceport",
   "appearance.wallpaper.upload": "Upload picture",
   "appearance.wallpaper.clear": "Clear background",
@@ -1051,6 +1116,9 @@ export const messagesEn: Record<string, string> = {
   "settings.schema.providers.acp.auth_method.ph": "api-key",
   "settings.schema.providers.acp.auth_method.desc":
     "The authentication method Coddy passes to the ACP authenticate call after start, for an agent that refuses sessions until a client authenticates it (codex-acp: api-key). Empty: the agent's own sign-in.",
+  "settings.schema.providers.acp.system_prompt.label": "System prompt",
+  "settings.schema.providers.acp.system_prompt.desc":
+    "Optional text appended to the agent's own instructions when opening or restoring a conversation. A nonempty prompt requires ACP sessionCapabilities.systemPrompt. Do not put secrets here. Settings saves text literally; in raw YAML, variables expand and $$ produces a literal $.",
   "settings.schema.providers.acp.permissions.label":
     "Agent permission requests",
   "settings.schema.providers.acp.permissions.desc":
@@ -1437,6 +1505,14 @@ export const messagesEn: Record<string, string> = {
   "settings.schema.compaction.result_eviction.enable.label": "Enabled",
   "settings.schema.compaction.result_eviction.enable.desc":
     "Master switch for tool result eviction. Defaults to true.",
+  "settings.schema.compaction.result_eviction.command_preview.label":
+    "Preview command output",
+  "settings.schema.compaction.result_eviction.command_preview.desc":
+    "Requires eviction and keep_result. Shows both ends of eligible new command output from the first send. The model can recover retained output with keep_result and the preview's command_id.",
+  "settings.schema.compaction.result_eviction.restore_on_compaction.label":
+    "Restore command output during compaction",
+  "settings.schema.compaction.result_eviction.restore_on_compaction.desc":
+    "Requires eviction, previews, keep_result and cached summarization on the session model. Adds only omitted output not yet recovered, newest first as space permits, without rerunning commands or changing previews.",
   "settings.schema.compaction.result_eviction.keep_recent.label":
     "Keep recent results",
   "settings.schema.compaction.result_eviction.keep_recent.desc":
@@ -1444,7 +1520,7 @@ export const messagesEn: Record<string, string> = {
   "settings.schema.compaction.result_eviction.min_result_bytes.label":
     "Min result bytes",
   "settings.schema.compaction.result_eviction.min_result_bytes.desc":
-    "Results at or below this size are never evicted (default 2000; 0 makes every result a candidate).",
+    "Results at or below this size are never evicted (default 2000; 0 removes this size threshold).",
   "settings.schema.compaction.fallback_models.label":
     "Fallback summarizer models",
   "settings.schema.compaction.fallback_models.desc":
@@ -2336,6 +2412,14 @@ export const messagesEn: Record<string, string> = {
   "chat.scrollToBottom": "Scroll to the latest message",
   "chat.quoteSelection": "Quote",
   "chat.quoteSelectionTitle": "Quote the selected text in your message",
+  "chat.prompts.title": "Prompt history",
+  "chat.prompts.time": "Show time",
+  "chat.prompts.smooth": "Smooth scrolling",
+  "chat.prompts.find": "Find a prompt by text or #number",
+  "chat.prompts.placeholder": "Text or #number",
+  "chat.prompts.noMatch": "No matches.",
+  "chat.prompts.empty": "No prompts yet.",
+  "chat.prompts.attachment": "Attachment",
   "chat.transcriptEarlier.show": "Show earlier messages",
   "chat.transcriptEarlier.loading": "Loading earlier messages…",
   "chat.transcriptEarlier.failed": "Earlier messages did not load.",
@@ -2799,14 +2883,21 @@ export const messagesEn: Record<string, string> = {
   "workspaceGroup.invalidNames":
     "Name the project and add at least one folder.",
   "workspaceGroup.duplicatePath": "This folder is already in the project.",
-  "workspaceGroup.use": "Use project",
-  "workspaceGroup.clear": "Continue without a project",
+  "workspaceGroup.apply": "Apply",
   "workspaceGroup.load": "Load saved project",
   "workspaceGroup.save": "Save project",
   "workspaceGroup.forget": "Forget saved project",
   "workspaceGroup.noSaved": "No project is saved for this folder.",
   "workspaceGroup.saved": "Project saved for this folder.",
   "workspaceGroup.forgotten": "Saved project removed.",
+  "workspaceGroup.replaceTitle": 'Replace project "{name}"?',
+  "workspaceGroup.replaceMessage":
+    "This folder already has a saved project. Replacing it overwrites the version on the server, including any changes you haven't loaded.",
+  "workspaceGroup.replace": "Replace",
+  "workspaceGroup.conflict":
+    "The saved project changed or was removed. Reload it before saving.",
+  "workspaceGroup.versionError":
+    "The server did not return a valid project ID and revision. Check the server version and reload the project.",
   "workspaceGroup.storageError": "Could not access the saved project.",
   "workspaceBar.label": "Where this chat works",
   "workspaceBar.branchTitle": "Branch {branch}",
@@ -3627,6 +3718,9 @@ export const messagesEn: Record<string, string> = {
   "goal.turn.remaining.one": "{count} item left",
   "goal.turn.remaining.other": "{count} items left",
   "canvas.title": "Canvas",
+  "canvas.openCurrent": "Open chat canvas",
+  "canvas.none": "No canvas in this chat yet",
+  "canvas.unavailable": "Canvas unavailable",
   "canvas.mode": "What a click does",
   "canvas.interact": "Interact",
   "canvas.interactTitle": "Clicks go to the pages",

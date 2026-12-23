@@ -1,5 +1,59 @@
 /** Russian UI strings for the Coddy SPA. Key set mirrors messages/en.ts. */
 export const messagesRu: Record<string, string> = {
+  "update.title": "Обновления Coddy",
+  "update.targetTitle": "Обновления Coddy на узле {target}",
+  "update.available": "Доступно обновление",
+  "update.availableVersion": "Обновление до {version}",
+  "update.install": "Обновить",
+  "update.check": "Проверить обновления",
+  "update.close": "Закрыть",
+  "update.restart": "Перезапустить сейчас",
+  "update.notes": "Что нового",
+  "update.installRoute": "Способ установки - {route}",
+  "update.restartRoute": "Способ перезапуска - {route}",
+  "update.route.archive": "Замена бинарного файла",
+  "update.route.windows": "Утилита обновления Windows",
+  "update.route.package": "Системный пакетный менеджер",
+  "update.route.homebrew": "Homebrew",
+  "update.route.docker": "Образ контейнера",
+  "update.route.dev": "Сборка для разработки",
+  "update.route.manual": "Ручное обновление",
+  "update.route.dispatcher": "Демон Coddy",
+  "update.route.systemd": "Служба systemd",
+  "update.route.foreground": "Перезапуск текущего процесса",
+  "update.reconnecting": "Восстанавливаем соединение…",
+  "update.checking": "Проверяем обновления…",
+  "update.installing": "Устанавливаем обновление…",
+  "update.installed":
+    "Обновление установлено. Новая версия заработает после перезапуска.",
+  "update.staged": "Обновление подготовлено",
+  "update.manualRestartInstructions":
+    "Обновление подготовлено. Завершите работу Coddy и запустите его снова вручную.",
+  "update.none": "Обновлений не найдено.",
+  "update.sessions.one":
+    "Перезапуск приостановит {count} активную сессию. Её можно продолжить вручную.",
+  "update.sessions.few":
+    "Перезапуск приостановит {count} активные сессии. Их можно продолжить вручную.",
+  "update.sessions.many":
+    "Перезапуск приостановит {count} активных сессий. Их можно продолжить вручную.",
+  "update.sessions.other":
+    "Перезапуск приостановит {count} активной сессии. Её можно продолжить вручную.",
+  "update.tasks.one":
+    "Остановится {count} фоновая задача. Серверы предпросмотра тоже остановятся.",
+  "update.tasks.few":
+    "Остановятся {count} фоновые задачи. Серверы предпросмотра тоже остановятся.",
+  "update.tasks.many":
+    "Остановится {count} фоновых задач. Серверы предпросмотра тоже остановятся.",
+  "update.tasks.other":
+    "Остановится {count} фоновой задачи. Серверы предпросмотра тоже остановятся.",
+  "update.verified": "Обновлено до {version}",
+  "update.wrongVersion":
+    "Сервер работает на версии {version}, а не на запрошенной.",
+  "update.reconnectFailed":
+    "Сервер не ответил вовремя. Проверить его версию не удалось.",
+  "update.statusUnavailable": "Не удалось получить состояние обновления.",
+  "update.requestFailed": "Не удалось выполнить запрос на обновление.",
+
   "cursorAuth.fieldLabel": "Аккаунт Cursor",
   "cursorAuth.description":
     "Cursor CLI использует один аккаунт для всех строк провайдеров. Выход также завершает сессию CLI.",
@@ -460,6 +514,26 @@ export const messagesRu: Record<string, string> = {
   "appearance.notifications.unsupported":
     "Этот браузер не показывает уведомления веб-страниц.",
   "appearance.wallpaper.orbit": "Орбита",
+  "appearance.image.action": "Использовать {name} как обои",
+  "appearance.image.actionShort": "Использовать как обои",
+  "appearance.image.title": "Предпросмотр обоев",
+  "appearance.image.cancel": "Отмена",
+  "appearance.image.suggestion": "Рекомендуемая тема",
+  "appearance.image.optional": "Чтобы сменить и тему, нажмите на плитку.",
+  "appearance.image.sample": "Пример текста",
+  "appearance.image.galleryNotice":
+    "При применении картинка добавится в галерею на сервере.",
+  "appearance.image.dim": "Затемнение",
+  "appearance.image.bright":
+    "Картинка яркая. Усильте затемнение, чтобы текст было легче читать.",
+  "appearance.image.error":
+    "Не удалось подготовить или применить картинку. Попробуйте ещё раз.",
+  "appearance.image.apply": "Применить обои",
+  "appearance.image.undo": "Отменить выбор обоев",
+  "appearance.image.undoFailed":
+    "Не удалось восстановить обои. Повторите отмену.",
+  "appearance.image.themeUnavailable":
+    "Обои и затемнение восстановлены. Прежняя тема недоступна.",
   "appearance.wallpaper.spaceport": "Космодром",
   "appearance.wallpaper.upload": "Загрузить картинку",
   "appearance.wallpaper.clear": "Убрать фон",
@@ -1086,6 +1160,9 @@ export const messagesRu: Record<string, string> = {
   "settings.schema.providers.acp.auth_method.ph": "api-key",
   "settings.schema.providers.acp.auth_method.desc":
     "Способ аутентификации, который Coddy передаёт в вызов ACP authenticate после запуска. Он нужен агенту, который без этого не открывает сессии (для codex-acp - api-key). Пусто - агент входит сам.",
+  "settings.schema.providers.acp.system_prompt.label": "Системный промпт",
+  "settings.schema.providers.acp.system_prompt.desc":
+    "Необязательный текст, который добавляется к собственным инструкциям агента при открытии или восстановлении диалога. Для непустого промпта агент должен поддерживать ACP sessionCapabilities.systemPrompt. Не указывайте здесь секреты. Настройки сохраняют текст буквально; в YAML переменные раскрываются, а $$ обозначает буквальный $.",
   "settings.schema.providers.acp.permissions.label":
     "Запросы разрешений агента",
   "settings.schema.providers.acp.permissions.desc":
@@ -1487,6 +1564,14 @@ export const messagesRu: Record<string, string> = {
   "settings.schema.compaction.result_eviction.enable.label": "Включено",
   "settings.schema.compaction.result_eviction.enable.desc":
     "Главный выключатель вытеснения результатов инструментов. По умолчанию включено.",
+  "settings.schema.compaction.result_eviction.command_preview.label":
+    "Сокращать вывод команд",
+  "settings.schema.compaction.result_eviction.command_preview.desc":
+    "Требует вытеснения и доступа к keep_result. С первой отправки Coddy показывает начало и конец подходящего вывода новых команд. Модель может вернуть сохранённый вывод через keep_result по command_id.",
+  "settings.schema.compaction.result_eviction.restore_on_compaction.label":
+    "Восстанавливать вывод команд при сжатии",
+  "settings.schema.compaction.result_eviction.restore_on_compaction.desc":
+    "Требует вытеснения, сокращения вывода, доступа к keep_result и резюмирования с кешем на модели сессии. Coddy добавляет только пропущенный вывод, который ещё не восстановили, начиная с последних команд, пока есть место. Команды не запускаются заново, сокращённый вывод не меняется.",
   "settings.schema.compaction.result_eviction.keep_recent.label":
     "Сохранять последние результаты",
   "settings.schema.compaction.result_eviction.keep_recent.desc":
@@ -1494,7 +1579,7 @@ export const messagesRu: Record<string, string> = {
   "settings.schema.compaction.result_eviction.min_result_bytes.label":
     "Мин. размер результата, байт",
   "settings.schema.compaction.result_eviction.min_result_bytes.desc":
-    "Результаты этого размера и меньше никогда не вытесняются (по умолчанию 2000; 0 - кандидат любой результат).",
+    "Результаты этого размера и меньше никогда не вытесняются (по умолчанию 2000; 0 отключает этот порог размера).",
   "settings.schema.compaction.fallback_models.label":
     "Резервные модели суммаризации",
   "settings.schema.compaction.fallback_models.desc":
@@ -2418,6 +2503,14 @@ export const messagesRu: Record<string, string> = {
   "chat.scrollToBottom": "Перейти к последнему сообщению",
   "chat.quoteSelection": "Цитировать",
   "chat.quoteSelectionTitle": "Процитировать выделенный текст в сообщении",
+  "chat.prompts.title": "История промптов",
+  "chat.prompts.time": "Показывать время",
+  "chat.prompts.smooth": "Плавная прокрутка",
+  "chat.prompts.find": "Найти промпт по тексту или #номеру",
+  "chat.prompts.placeholder": "Текст или #номер",
+  "chat.prompts.noMatch": "Совпадений нет.",
+  "chat.prompts.empty": "Промптов пока нет.",
+  "chat.prompts.attachment": "Вложение",
   "chat.transcriptEarlier.show": "Показать более ранние сообщения",
   "chat.transcriptEarlier.loading": "Загружаю более ранние сообщения…",
   "chat.transcriptEarlier.failed": "Более ранние сообщения не загрузились.",
@@ -2891,14 +2984,21 @@ export const messagesRu: Record<string, string> = {
   "workspaceGroup.invalidNames":
     "Укажите название проекта и добавьте хотя бы одну папку.",
   "workspaceGroup.duplicatePath": "Эта папка уже в проекте.",
-  "workspaceGroup.use": "Использовать проект",
-  "workspaceGroup.clear": "Продолжить без проекта",
+  "workspaceGroup.apply": "Применить",
   "workspaceGroup.load": "Загрузить сохранённый проект",
   "workspaceGroup.save": "Сохранить проект",
   "workspaceGroup.forget": "Удалить сохранённый проект",
   "workspaceGroup.noSaved": "Для этой папки нет сохранённого проекта.",
   "workspaceGroup.saved": "Проект сохранён для этой папки.",
   "workspaceGroup.forgotten": "Сохранённый проект удалён.",
+  "workspaceGroup.replaceTitle": 'Заменить проект "{name}"?',
+  "workspaceGroup.replaceMessage":
+    "Для этой папки уже сохранён проект. При замене Вы перезапишете версию на сервере и потеряете изменения, которые ещё не загрузили.",
+  "workspaceGroup.replace": "Заменить",
+  "workspaceGroup.conflict":
+    "Проект на сервере изменили или удалили. Загрузите его заново перед сохранением.",
+  "workspaceGroup.versionError":
+    "Сервер не вернул идентификатор или версию проекта. Проверьте версию сервера и загрузите проект заново.",
   "workspaceGroup.storageError":
     "Не удалось получить доступ к сохранённому проекту.",
   "workspaceBar.label": "Где работает этот чат",
@@ -3772,6 +3872,9 @@ export const messagesRu: Record<string, string> = {
   "goal.turn.remaining.many": "осталось {count} пунктов",
   "goal.turn.remaining.other": "осталось {count} пункта",
   "canvas.title": "Холст",
+  "canvas.openCurrent": "Открыть холст чата",
+  "canvas.none": "В чате пока нет холста",
+  "canvas.unavailable": "Холст недоступен",
   "canvas.mode": "Что делает клик",
   "canvas.interact": "Страница",
   "canvas.interactTitle": "Клики уходят страницам",

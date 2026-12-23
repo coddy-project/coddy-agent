@@ -34,3 +34,11 @@ Feature: Export a stored session from the command line
     And the exported file contains "canned answer 1"
     And the exported file does not contain "README BODY"
     And the exported file does not contain "private thoughts"
+
+  Scenario: Export includes the agent's recorded tool evidence
+    Given the stored session also holds an agent tool call
+    When I run coddy sessions export "sess_export_demo --out agent.md"
+    Then the file "agent.md" exists in the output directory
+    And the exported file contains "Read notes.txt"
+    And the exported file contains "separate-input.txt"
+    And the exported file contains "NOTES BODY"

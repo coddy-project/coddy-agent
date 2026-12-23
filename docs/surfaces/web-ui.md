@@ -1,6 +1,6 @@
 # Coddy embedded UI specification
 
-Choose [Project](../features/workspace-groups.md) to work with multiple folders in a new chat. The session keeps its own snapshot with the resolved folder paths.
+Choose [Project](../features/workspace-groups.md) to work with multiple folders in a new chat. After you edit a project, each of its chats picks up the changes before its next prompt.
 
 This page captures the original UI requirements and the intended end state. It is a functional spec and a design contract, with a screenshot of each surface next to the section that specifies it. The visual tokens and component contracts are in [DESIGN.md](../../DESIGN.md).
 
@@ -199,6 +199,12 @@ In **Settings → LLM providers**, select **Kimi Code** and use **Sign in with K
 - A map of values, such as the **Default headers** of **HTTP requests** (`tools.http_request.default_headers`), is a row per entry: the name and the value side by side, a trash button, and **Add** under the rows. A row without a name stays on screen and out of the saved configuration; an empty value is saved, and for a header it means "leave this header out".
 - Empty path fields show where the default leads (`${CODDY_HOME}/sessions`, `${CODDY_HOME}/memory`) or an example of what to write.
 - Automated checks: **`SchemaForm.groups.test.tsx`** (the switch first, the catch-all group, a group placed at its first field, a later key kept, the lists), **`SchemaForm.map.test.tsx`** (a map's rows in the document's order, an edit in place, a row without a name, two rows with one name, a document replaced from outside), **`settingsSections.test.ts`** (the order, Prompts last, the Logger, Gateways and Scheduler tabs, the Sessions tab owning `sessions`), **`TestUISchemaRootPropertyOrder`** (`internal/config/jsondto_schema_test.go`), **`settingsDrawerRhythmCss.test.ts`** (a list row as tall as its input).
+
+If `config.yaml` has no `tools` section, **Tools and permissions** shows the built-in defaults. **Background tasks** is on, the default timeout is 900 seconds, and **Web search** lists `brave` and `bing`. Saving another field leaves these defaults out of the file. An explicit `false` keeps a switch off, and `0` in `tools.output_limits` removes the corresponding limit.
+
+![Background tasks in Tools and permissions](../assets/web-ui/tools-defaults-dark-1280.png)
+
+*Background tasks with no `tools` section in `config.yaml`.*
 
 ## Settings: Responses capabilities
 
@@ -432,6 +438,16 @@ The code is `external/ui/src/ui/pwa/` (`notifications.ts` shows a notice, `atten
 *Orbit and Spaceport come first, followed by pictures from the server. The slider adjusts dimming.*
 
 In **Settings → Appearance → Wallpaper**, choose **Orbit** or **Spaceport** with any theme. Both scenes are built into the web UI and remain available even if the server gallery is empty. Neither is selected automatically. The gallery shows small previews. The browser loads the full 3840 × 2160 image only for the selected scene. The image zooms out slightly as it appears unless simplified mode or reduced motion is on. Use **Upload picture** to add your own picture to the selected server. **Clear background** restores the theme background without deleting files. Each browser remembers its own choice and dimming.
+
+Ask the agent to "Set hills.png as my wallpaper" or "Use the last picture you generated as my background". The `wallpaper_set` tool opens a preview in the chat that sent the request. Reopening history does not show it again. After you apply the wallpaper, you can undo the change at the top of the chat.
+
+To choose a wallpaper in chat, ask the agent to draw a background or share a project image with `share_file`. Right-click the generated picture in chat or in the full-screen viewer. On a phone or tablet, tap the three dots on the picture or in the viewer toolbar. Choose **Use as wallpaper** next to **Save image**. For a shared project file, use the file card's menu. The preview keeps your current theme. Select the suggested theme tile to try it with the picture. Select the tile again to keep your theme. For a bright picture it suggests 65% dimming. The slider changes only the preview.
+
+![Wallpaper preview with an optional Monokai tile and a dimming slider](../assets/web-ui/wallpaper-preview-dark-1280.png)
+
+*The picture stays out of the gallery until you confirm.*
+
+**Apply wallpaper** adds the original to the selected server's shared gallery and changes the background and dimming in this browser. It changes the theme only if you selected the tile. **Undo wallpaper** in the same menu restores the previous appearance unless you have since changed it or switched environments. If the previous extension theme is unavailable, Coddy shows a warning. Undo leaves the gallery file in place. For a custom palette, see [extension themes](../features/extensions.md).
 
 - **Upload:** the server compares the file's bytes by SHA-256. If those bytes already exist, it returns that file's name, even when the chosen file has another name. Otherwise it adds a new picture to the sorted gallery. A name collision with different bytes gets a new name without replacing the existing file. An upload leaves an already selected background and its dimming unchanged. With no background selected, it selects the uploaded picture. A picture saved privately in this browser is not uploaded when the page opens; only choosing a file through the upload control sends it to the server.
 - **Selection and deletion:** click a thumbnail to use that picture as the background. The gallery has three columns on the desktop shell and two on narrower widths and shows a scene name or filename under each thumbnail. Its active border marks the selection, without a separate duplicate preview. Thumbnails load as they approach the viewport, or immediately if the browser lacks `IntersectionObserver`. Each server-picture thumbnail has an unframed delete cross at the top right, in a 30px control with a 40px hit area, without a background or border. It appears on tile hover or when the cross itself has keyboard focus, and it stays visible on screens without hover. It opens **Delete "filename"?** with **Yes** and **No**; **Yes** receives the initial focus. The server file is deleted only after confirmation. Deleting the selected picture also clears this browser's background. Deleting another picture leaves the current background unchanged.
@@ -778,11 +794,11 @@ Run `npm run check:git` in `external/ui` after building with `http,ui`. The chec
 - **Everything that decides what the list shows is one control**: the sliders button at the right end of the search row opens a menu of filter rows (**`SessionsFilterMenu.tsx`**). It sits with the search because both narrow the list below; the drawer head keeps only its close button. Each row names its question and the answer in force, and its choices open beside it - hover a row with the mouse, or click or tap it, and the one before it folds; clicking the row the mouse has just opened keeps it open. The menu is rendered into the document rather than into the drawer, which clips what overflows it, so a submenu reaches past the drawer's edge. A list opens on whichever side has its whole width, the right first and the left near the window's edge; on a phone, where neither side has it, the choices fold out under their row inside the menu, and a tap on a row opens or folds it. The menu is never wider than the room left of its control, and with a list folded in it scrolls rather than run off the bottom of the screen.
   - **Projects** - **All projects** (the default), then the names of saved projects and projects from matching chats. The filter does not select a project for new chats.
   - **Status** - **Active** (the default), **Archived**, **All**: the **`archived`** query parameter.
-  - **Environment** - **All**, **Local**, **Gateway**, **CLI runs**, then one row per configured remote. The first four narrow the listing of whichever server is being read (**`origin`**): every conversation, the ones opened on this host, the chats a messenger gateway is holding, or the runs of one-shot print mode (**`coddy -p`**), which every other row leaves out ([Sessions](../features/sessions.md#tags-and-the-archive)). They are a **filter**, so they reload nothing. A remote row is a **switch**: it points the whole app at that server, the same one the environment menu of the rail makes, and that does reload - the origin filter goes with everything else. The section is left out entirely when there is only one row to choose from.
+  - **Environment** - **All**, **Local**, **Gateway**, **CLI runs**, then one row per configured remote. The first four narrow the listing of whichever server is being read (**`origin`**): every conversation, the ones opened on this host, the chats a messenger gateway is holding, or the runs of one-shot print mode (**`coddy -p`**), which every other row leaves out ([Sessions](../features/sessions.md#tags-and-the-archive)). They are a **filter**, so they reload nothing. A remote row is a **switch**: it points the whole app at that server, the same one the environment menu of the rail makes, and restores that environment's History preferences. Switching between remotes keeps the page open unless a JavaScript extension has loaded. Switching to or from Local reloads the page. The section is left out entirely when there is only one row to choose from.
   - **Group by** - **None**, **Date**, **Folder** (the default), **Projects**, **Tag**.
   - **Sort by** - **Last activity** (the default), **Date created**, **Name**: the **`sort`** parameter, each with the direction that reads naturally for its kind of value.
 
-  A rule separates the rows that decide *what is listed* from the two that decide *how it is arranged*. A row's value is drawn in the **accent** colour only when it is **not** the default - a menu where every row is coloured says nothing about what has been narrowed - and every one of the five is remembered across reloads in its own cookie (**`coddy_sessions_project`**, **`_group`**, **`_status`**, **`_origin`**, **`_sort`**): a filter the next page load forgets is not a setting.
+  A rule separates the rows that decide *what is listed* from the two that decide *how it is arranged*. A row's value is drawn in the **accent** colour only when it differs from the default. History remembers all five choices independently for Local, each remote and each swarm node. Local keeps its existing cookies (**`coddy_sessions_project`**, **`_group`**, **`_status`**, **`_origin`**, **`_sort`**). Remote choices live in **`localStorage`**, under keys of the form **`${cookie}::${envStorageSuffix()}`**. The suffix includes the full base URL and its path, without the environment name or token. A previously unused remote URL starts with the defaults and does not inherit Local's project filter. Returning to an environment restores its settings. Collapsed groups are stored separately per environment.
 - **Grouping** preserves chat order within each group. History shows all headings with matching unpinned chats. If a group has no loaded chats yet, click its heading to load up to three pages, stopping at the first match. If it stays folded, click again to continue. If an extension filters individual chats, only chats it has checked contribute headings.
   - Each group initially shows up to ten chats. **Load more** reveals the next ten already loaded for that group. While any group has more rows to reveal, **Load next page** at the bottom of the list replaces automatic loading on scroll. Pinned chats and the ungrouped list have no such limit.
   - **Projects** puts chats started without a workspace group under **No project**. Pinned chats stay at the top.
@@ -853,9 +869,27 @@ Click a card to open the chat or right-click for actions. Hold Ctrl (Cmd on a Ma
 - The list **re-reads after every delete**; nothing is reloaded. If the conversation on screen behind the panel was one of the deleted ones, the chat resets to a new one and Settings stays open on this tab.
 - The table is the one horizontally scrollable element of the tab, so a narrow shell scrolls the columns instead of the page.
 
+## Updating Coddy
+
+In the web UI or desktop app, open **Update available** from the navigation rail. On a phone it is under **More**. On a server with a **System** tab, **Settings → System** also puts the update control next to the version. Open **Coddy updates** there to use **Check for updates** when automatic checks are off.
+
+![Update available in the navigation rail](../assets/web-ui/update-rail-dark-1280.png)
+
+*The arrow in the navigation rail opens the update dialog.*
+
+The dialog shows the running version, the new release, its notes and the installation method. If Coddy cannot install the release in place, the dialog explains why and shows a command when one is available. The command is for you to run on the server. On a server without a password, anyone who can open the web UI can update it. When sign-in is configured, you must sign in first.
+
+![The Coddy update dialog showing the versions, installation method and release notes](../assets/web-ui/update-dialog-dark-1280.png)
+
+*Check the release notes and installation method before installing.*
+
+Choose **Update** to start installation. If the server can restart from the web UI, review the counts of running sessions and background tasks before choosing **Restart now**. The restart pauses running sessions and keeps their partial answers. Continue them by hand once the server is back. Background tasks and preview servers stop. The page reconnects and reads the running version before it reports success.
+
+On Windows or when the server requires a manual restart, the dialog reports that the update is staged. Exit Coddy and start it again manually. The dialog offers neither **Restart now** nor **Check for updates** while the update is staged.
+
 ## System (Settings tab)
 
-**Settings → System** (**`#/settings/status`**, **`SystemSection.tsx`**) is a read-only page about the installation the web UI is talking to: what it is, how it was started, what runs, how much room the sessions disk has and what needs attention. It is a client-side tab in the head group, after **Sessions**, drawn before the schema loads and present in every `http ui` build; a relay's own home has none. It reads **`GET /coddy/status`** ([HTTP API](../reference/http-api.md#system-status)), so a node reached through a relay and a remote environment show that server, not the one that served the page. Nothing on it edits a setting or marks Settings unsaved. It loads as a chunk of its own when the tab first opens.
+**Settings → System** (**`#/settings/status`**, **`SystemSection.tsx`**) shows the state of the installation the web UI is talking to: what it is, how it was started, what runs, how much room the sessions disk has and what needs attention. It is a client-side tab in the head group, after **Sessions**, drawn before the schema loads and present in every `http ui` build; a relay's own home has none. It reads **`GET /coddy/status`** ([HTTP API](../reference/http-api.md#system-status)), so a node reached through a relay and a remote environment show that server, not the one that served the page. The version row opens the [update dialog](#updating-coddy). Update actions do not edit the configuration or mark Settings unsaved. It loads as a chunk of its own when the tab first opens.
 
 ![Settings → System at 1280 px: a band saying 3 need attention, Restart pending, Metrics exporter stopped and Relay unreachable, the note that the saved address applies after Coddy restarts, four charts of the last hour, then the installation, subsystems with a line about the relay, disk, activity and model providers](../assets/web-ui/system-attention-dark-1280.png)
 
@@ -933,7 +967,7 @@ SSE payloads
 
 When a Chat Completions provider sends the end of its reasoning and the start of its answer in one delta, Coddy shows the reasoning first. The first word of the answer stays together even if it spans two deltas.
 
-If the answer starts before the first reasoning delta, Coddy puts **Thinking** above the answer and keeps the text in one bubble. If the model reasons first, starts its answer and then resumes reasoning in a separate delta, the live answer can still split into two bubbles (issue #889). Reasoning after a tool call stays in stream order, and the next text opens a new bubble. A pending tool update replayed from the stream's tail buffer does not reset the row's start time.
+When the model alternates between reasoning and answer text in one call, Coddy shows one **Thinking** row above the answer. The text stays in one bubble even if reasoning arrives in the middle of a word. The row shows the reasoning token count when the provider reports it. A tool call still separates the answer into parts. Reasoning and text that follow the tool appear below it. A pending tool update replayed from the stream's tail buffer does not reset the row's start time.
 
 ![Late reasoning above one complete answer](../assets/web-ui/late-reasoning-after-dark-1280.png)
 
@@ -958,6 +992,24 @@ A session can grow to thousands of messages, and the web UI used to read, map an
 - **What it costs.** Find in page sees only the rendered rows. A tool card opened and then scrolled far out of the window is closed when it comes back into it (a plan document keeps its state). A server that predates paged reads answers with the whole history, which the web UI then holds as one page.
 
 On the same 3306-message session at CPU x6 in a phone viewport, the newest message is now on screen in 2.8 s, page load included, the longest task takes 0.9 s, and the page holds about 600 elements and 6 MB of heap; flicking up through the whole history keeps half the frames under 50 ms. **`npm run check:transcript`** measures it (see **Checking a long transcript** below).
+
+## Prompt history
+
+While a chat loads, placeholders mark the conversation and the composer. The strip stays hidden until the prompt index is ready. If there are no prompts, the strip does not appear. If the list empties while open, it reads "No prompts yet."
+
+The strip on the right below the chat title shows up to five prompts in chat order. The thicker line marks the current prompt. Swipe over the strip to scroll the chat. Select the strip to open **Prompt history**. The dialog lists your prompts in chat order, oldest first, and skips service turns. Each entry keeps its turn number, so the list can have gaps.
+
+Type part of a preview or a turn number such as `#12` in the search field. Press `/` to focus the field. The × inside it clears the search. **Enter** jumps to the first match. **Escape** clears the search before it closes the window.
+
+The tab remembers a separate filter for each chat. Search checks the first nonempty line of each prompt, up to 160 characters. The list shows at most two lines. If the message is taller than the chat viewport, the jump shows its beginning.
+
+Local send times and smooth scrolling for nearby jumps are on by default. Hover over a time to see the date, seconds and time zone. Turn either option off in **Settings** below the close button. Messages without timestamps show no time. Jumps that replace the visible window are instant, as are all jumps when reduced motion is on.
+
+The dialog highlights and focuses the visible prompt nearest the center of the chat. The help icon beside the title opens this guide. If only a reply is visible, it selects the prompt that started it. Use the arrow keys to browse or Home and End to reach the oldest and newest prompts. Choose an entry with a click or **Enter** to jump to that exact message. Coddy loads older transcript pages if needed, then focuses the message and highlights its text bubble. On desktop, the window stays open for repeated jumps. Drag the title bar to move it. The browser remembers its position. As you scroll the chat, the list moves just enough to keep the highlighted prompt in view. The title stays above the list. At the top or bottom of a long chat, the strip marks the first or last prompt. On phones and tablets, choosing a prompt closes the dialog. Press **Escape** while the list has focus to dismiss it.
+
+![Prompt history dialog over a chat in the Dark theme](../assets/web-ui/prompt-history-open-dark-1280.png)
+
+*Prompt history in an open chat, with the newest prompt at the bottom.*
 
 ## Transcript scroll-to-bottom
 
@@ -1010,7 +1062,13 @@ Select text anywhere in the transcript - an answer, a prompt, a tool card - and 
 
 *The improve-prompt wand in the field's top right corner, lit while the draft has text*
 
-Context ring and breakdown popover
+### Context ring and breakdown
+
+Select the question mark next to **Context** to open this section in the same tab.
+
+![Help beside the Context title.](../assets/web-ui/context-help-dark-1280.png)
+
+*Help beside the Context title.*
 
 - **Hover** on **`.composer-context-tip-host`** shows the percentage and tokens in the current window, followed by its maximum. When the server reports neither a breakdown nor a percentage, the tooltip says the context usage is unavailable; it never substitutes cumulative session tokens.
 - **Click** opens **`ContextBreakdownPopover`** beside the ring on wide viewports (**`context-breakdown-menu--portal`**); on stacked shell (**`max-width: 1199px`**) it uses the same bottom sheet as the slash / **`@`** pickers, over a dimming scrim of its own (**`context-breakdown-menu--sheet`**, **`slash-sheet-backdrop`**; the pickers' backdrop is transparent). **Escape** or **Close** dismisses; hover tooltip returns when closed.
@@ -1076,13 +1134,15 @@ Functional regression checklist:
 
 *The Image generation switch under Multimodal in the Model group*
 
-![A generated image in a chat with the Images toggle enabled](../assets/web-ui/chat-image-generation-dark-1280.png)
+![Context menu of a generated image with Use as wallpaper next to Save image](../assets/web-ui/chat-image-generation-dark-1280.png)
 
-*An image in a chat with the Images toggle enabled*
+*Open the [wallpaper preview](#wallpaper) from the picture menu.*
 
-In **Settings → Logical models**, select a model. In the **Model** group, **Image generation** sits directly below **Multimodal**. The switches work independently. **Multimodal** lets you attach images, and **Image generation** lets the model use the provider's image tool in chat.
+In **Settings → Logical models**, select a model. In the **Model** group, enable **Image generation**. The **Multimodal** switch controls attachments independently.
 
-The chat path supports `openai` API-key and `codex` providers when the model is explicitly enabled and the provider supports the Responses image generation tool. Codex has been tested against a fake backend; live account entitlement has not been verified. Coddy refuses image generation on direct model requests. Coddy sends the native tool with the conversation and saves returned images as session assets on the assistant message. Images appear in the answer and remain available after reloading the chat. Provider support and account access are required; enabling the setting alone does not guarantee an image. A generated assistant image is not automatically included as visual context in later prompts. To ask for an edit, download the image and reattach it as input with a multimodal model.
+For `openai` with an API key and `codex`, chat automatically includes the Responses image generation tool on each turn with that model. Access depends on the model and account. For other providers, including Kimi and Devin, chat sends ordinary turns without this tool. Coddy rejects direct model requests with an explicit image generation flag.
+
+Images are saved in the session and stay in the answer after a reload. The model does not automatically see them in later turns. To request an edit, download the picture and reattach it as input to a multimodal model.
 
 ## Composer file attachments (multimodal)
 
@@ -1633,6 +1693,8 @@ chat whose terminal was opened once does not keep a process for the life of the 
 
 ## Canvas
 
+The slash menu in an existing chat offers `/canvas`. Send it on its own to open the current board in Files. With extra words or attachments, the draft goes to the agent as a message.
+
 A `.canvas` file of the workspace opens in the Files window as a board, in its own
 tab: live frames, each a page of the workspace running in a sandbox, the file's cards,
 groups and edges, and a prompt bar under the board, with the permission and question
@@ -1715,7 +1777,7 @@ Use **New file** or **New folder** in the `⋯` menu to create an entry in the s
 
 *Editing source text on a phone with changed-line marks*
 
-A right click on a picture (a long press on a touch screen) opens a menu with **Copy
+A right click on a picture opens a menu with **Copy
 image** and **Save image**, here and everywhere else the web UI shows a picture: an
 attachment or a tool's picture in the chat, a diagram, the documentation and the
 full-screen viewer. **Copy image** puts the picture on the clipboard as a PNG, an SVG

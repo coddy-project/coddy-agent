@@ -6,7 +6,8 @@
 #   1. coddy -p in agent mode: the agent must answer "pong";
 #   2. coddy -c -p, the next turn of the same conversation: the agent must
 #      recall the word it was given in the first turn;
-#   3. coddy -p in ask mode: the row maps ask to a read-only mode of the agent.
+#   3. coddy -p in ask mode: the row maps ask to a read-only mode of the agent;
+#   4. coddy -p in plan mode: a proposed rename must reach the answer.
 #
 # The agents run one after another. A check passes when coddy exits 0 and its
 # standard output (the answer, never the log) holds the expected word.
@@ -128,5 +129,6 @@ for agent in "${tried[@]}"; do
   check "$agent" "answers in agent mode" "pong" --model "$agent/default" -p "Remember the word kiwi. Reply with exactly: pong"
   check "$agent" "continues the conversation" "kiwi" -c --model "$agent/default" -p "Which word did I ask you to remember? Reply with that word only."
   check "$agent" "answers in ask mode" "pong" --model "$agent/default" --mode ask -p "Reply with exactly: pong"
+  check "$agent" "returns a plan" "proposed.txt" --model "$agent/default" --mode plan -p "Plan how to rename notes.txt to proposed.txt. Include the target filename in the plan. Do not make any changes."
 done
 exit "$fail"

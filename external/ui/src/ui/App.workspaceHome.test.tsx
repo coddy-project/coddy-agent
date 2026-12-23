@@ -11,6 +11,8 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { App } from "./App";
 import { ConfirmProvider } from "./components/useConfirm";
 import { initLocale } from "./i18n/i18n";
+import { isClientDraftSessionId } from "./sessions/draftSessions";
+import type { SessionRow } from "./sessions/types";
 import {
   CODDY_WORKSPACE_DIR_COOKIE,
   CODDY_WORKTREE_COOKIE,
@@ -27,9 +29,45 @@ vi.mock("./nav/NavRail", () => ({
   ),
 }));
 
+vi.mock("./sessions/SessionsSidebar", () => ({
+  SessionsSidebar: (props: {
+    sessions: SessionRow[];
+    projectStartError?: { id: string; message: string };
+    onPick: (id: string) => void;
+    onNewChatInProject?: (id: string) => void;
+  }) => (
+    <>
+      <button onClick={() => props.onNewChatInProject?.(PROJECT_ID)}>
+        Open project chat
+      </button>
+      <button onClick={() => props.onPick("sess_wt")}>Open other chat</button>
+      {props.sessions
+        .filter((row) => isClientDraftSessionId(row.id))
+        .map((row) => (
+          <button
+            key={row.id}
+            type="button"
+            onClick={() => props.onPick(row.id)}
+          >
+            Restore draft
+          </button>
+        ))}
+      {props.projectStartError?.id === PROJECT_ID && (
+        <div role="alert">{props.projectStartError.message}</div>
+      )}
+    </>
+  ),
+}));
+
 vi.mock("./chat/ChatScreen", () => ({
   ChatScreen: (props: {
     sessionId?: string;
+    draft?: string;
+    onDraftChange?: (text: string) => void;
+    onSend?: (text: string) => void;
+    attachedFiles?: File[];
+    onAttachedFilesChange?: (files: File[]) => void;
+    workspaceGroupControl?: React.ReactNode;
     workspaceCtx?: { path?: string; branch?: string } | null;
     worktreePref?: boolean;
     onWorktreeToggle?: () => void;
@@ -50,6 +88,28 @@ vi.mock("./chat/ChatScreen", () => ({
       >
         {props.sessionId || "home"}:{props.workspaceCtx?.path || ""}
       </output>
+      <textarea
+        aria-label="Draft"
+        value={props.draft ?? ""}
+        onChange={(event) => props.onDraftChange?.(event.target.value)}
+      />
+      <button
+        type="button"
+        onClick={() =>
+          props.onAttachedFilesChange?.([
+            new File(["draft attachment"], "notes.txt", { type: "text/plain" }),
+          ])
+        }
+      >
+        Attach notes
+      </button>
+      <output data-testid="attachments">
+        {props.attachedFiles?.map((file) => file.name).join(", ")}
+      </output>
+      {props.workspaceGroupControl}
+      <button type="button" onClick={() => props.onSend?.("First prompt")}>
+        Send prompt
+      </button>
       <button
         type="button"
         data-testid="toggle-worktree"
@@ -120,13 +180,57 @@ const MAIN_CHECKOUT = "/projects/main";
 /** The branch the folder is on right now, as git would say; a test switches it. */
 let headBranch = "main";
 const LINKED_WORKTREE = "/projects/main/.coddy/worktrees/feat-x";
+const PROJECT_ID = "a".repeat(64);
+const SAVED_PROJECT = {
+  projectId: PROJECT_ID,
+  path: "/projects/product/packages/app",
+  group: {
+    id: PROJECT_ID,
+    revision: "v1",
+    name: "Current product settings",
+    folders: [
+      {
+        name: "docs",
+        path: "/projects/docs",
+        access: "instructions",
+        instructions: "on_demand",
+      },
+    ],
+  },
+};
+
+const PROJECT_ROOT = "/projects/product";
+const projectUrl = (path: string) =>
+  `/coddy/workspace/group?path=${encodeURIComponent(path)}&projectId=${PROJECT_ID}`;
+const PROJECT_URL = projectUrl(SAVED_PROJECT.path);
 
 const fetchMock = vi.fn(
   async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input);
     if (path === "/coddy/events") return heldStream();
     if (path === "/v1/models") return json({ data: [] });
-    if (path.startsWith("/coddy/sessions?")) return json({ sessions: [] });
+    if (path === "/v1/responses") return heldStream();
+    if (path.endsWith("/workspace") && init?.method === "POST") {
+      return json({
+        path: SAVED_PROJECT.path,
+        ...JSON.parse(String(init.body)),
+      });
+    }
+    if (path === PROJECT_URL) return json(SAVED_PROJECT);
+    if (path === projectUrl(PROJECT_ROOT)) return json({}, 404);
+    if (path.startsWith("/coddy/sessions?")) {
+      return json({
+        sessions: [],
+        groupHints: [
+          {
+            id: "sess_off_page",
+            cwd: SAVED_PROJECT.path,
+            repoRoot: PROJECT_ROOT,
+            workspaceGroupId: PROJECT_ID,
+          },
+        ],
+      });
+    }
     if (path.startsWith("/coddy/sessions/sess_wt/messages")) {
       return json({
         session_id: "sess_wt",
@@ -241,6 +345,259 @@ function mountApp() {
 }
 
 const state = () => screen.getByTestId("workspace-state");
+
+async function openProjectFromHistory() {
+  history.replaceState(null, "", "/#/s/sess_active?history=1");
+  mountApp();
+  await waitFor(() =>
+    expect(state().textContent).toBe(`sess_active:${ACTIVE_WORKSPACE}`),
+  );
+  const draft = screen.getByRole("textbox", { name: "Draft" });
+  fireEvent.change(draft, { target: { value: "Unsent reply" } });
+  await waitFor(() =>
+    expect(
+      fetchMock.mock.calls.some(([url]) =>
+        String(url).startsWith("/coddy/sessions?"),
+      ),
+    ).toBe(true),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Open project chat" }));
+  return draft;
+}
+
+test("History opens a fresh chat using the saved project by id and keeps the previous reply", async () => {
+  writeLastWorkspaceDir(PICKED);
+  const draft = await openProjectFromHistory();
+  await waitFor(() =>
+    expect(state().textContent).toBe(`home:${SAVED_PROJECT.path}`),
+  );
+  expect(screen.getByTestId("workspace-group-control")).toHaveTextContent(
+    SAVED_PROJECT.group.name,
+  );
+  expect(draft).toHaveValue("");
+  expect(fetchMock.mock.calls.some(([url]) => url === PROJECT_URL)).toBe(true);
+  expect(
+    fetchMock.mock.calls.some(
+      ([url, init]) =>
+        String(url).endsWith("/workspace") && init?.method === "POST",
+    ),
+  ).toBe(false);
+
+  fireEvent.click(screen.getByRole("button", { name: "Send prompt" }));
+  await waitFor(() =>
+    expect(fetchMock.mock.calls.some(([url]) => url === "/v1/responses")).toBe(
+      true,
+    ),
+  );
+  const writes = fetchMock.mock.calls.filter(
+    ([url, init]) =>
+      init?.method === "POST" &&
+      (String(url).endsWith("/workspace") || url === "/v1/responses"),
+  );
+  expect(writes).toHaveLength(3);
+  expect(writes[0]?.[0]).not.toBe("/coddy/sessions/sess_active/workspace");
+  expect(writes[1]?.[0]).toBe(writes[0]?.[0]);
+  expect(JSON.parse(String(writes[0]?.[1]?.body))).toEqual({
+    path: SAVED_PROJECT.path,
+  });
+  expect(JSON.parse(String(writes[1]?.[1]?.body))).toEqual({
+    group: SAVED_PROJECT.group,
+  });
+  expect(writes[2]?.[0]).toBe("/v1/responses");
+
+  await act(async () => {
+    history.replaceState(null, "", "/#/s/sess_active");
+    window.dispatchEvent(new HashChangeEvent("hashchange"));
+  });
+  await waitFor(() => expect(draft).toHaveValue("Unsent reply"));
+});
+
+test("a failed project lookup keeps History and the current chat in place", async () => {
+  const passthrough = fetchMock.getMockImplementation()!;
+  fetchMock.mockImplementation((input, init) =>
+    String(input) === PROJECT_URL
+      ? Promise.resolve(json({ error: { message: "Project removed" } }, 404))
+      : passthrough(input, init),
+  );
+  try {
+    const draft = await openProjectFromHistory();
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Project removed",
+    );
+    expect(state().textContent).toBe(`sess_active:${ACTIVE_WORKSPACE}`);
+    expect(draft).toHaveValue("Unsent reply");
+  } finally {
+    fetchMock.mockImplementation(passthrough);
+  }
+});
+
+test.each([
+  ["flat response from an old server", SAVED_PROJECT.group],
+  [
+    "response for another project",
+    { ...SAVED_PROJECT, projectId: "b".repeat(64) },
+  ],
+])("History rejects a %s", async (_label, body) => {
+  const passthrough = fetchMock.getMockImplementation()!;
+  fetchMock.mockImplementation(async (input, init) =>
+    String(input) === PROJECT_URL ? json(body) : passthrough(input, init),
+  );
+  try {
+    const draft = await openProjectFromHistory();
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Could not access the saved project.",
+    );
+    expect(state().textContent).toBe(`sess_active:${ACTIVE_WORKSPACE}`);
+    expect(draft).toHaveValue("Unsent reply");
+  } finally {
+    fetchMock.mockImplementation(passthrough);
+  }
+});
+
+test("History uses the server's primary folder for a project found in a nested worktree", async () => {
+  const path = `${MAIN_CHECKOUT}/packages/app`;
+  const worktreeFolder = `${LINKED_WORKTREE}/packages/app`;
+  const passthrough = fetchMock.getMockImplementation()!;
+  fetchMock.mockImplementation(async (input, init) => {
+    const url = String(input);
+    if (url.startsWith("/coddy/sessions?")) {
+      return json({
+        sessions: [
+          {
+            id: "sess_wt",
+            cwd: worktreeFolder,
+            repoRoot: MAIN_CHECKOUT,
+            workspaceGroupId: PROJECT_ID,
+          },
+        ],
+      });
+    }
+    if (url === projectUrl(worktreeFolder))
+      return json({ ...SAVED_PROJECT, path });
+    return passthrough(input, init);
+  });
+  try {
+    await openProjectFromHistory();
+    await waitFor(() => expect(state().textContent).toBe(`home:${path}`));
+    expect(screen.getByTestId("workspace-group-control")).toHaveTextContent(
+      SAVED_PROJECT.group.name,
+    );
+    expect(
+      fetchMock.mock.calls.some(([url]) => url === projectUrl(worktreeFolder)),
+    ).toBe(true);
+    expect(
+      fetchMock.mock.calls.some(
+        ([url]) =>
+          url ===
+          `/coddy/workspace/context?path=${encodeURIComponent(worktreeFolder)}`,
+      ),
+    ).toBe(false);
+  } finally {
+    fetchMock.mockImplementation(passthrough);
+  }
+});
+
+test("a project chat opens blank and preserves a new-chat draft in the same folder", async () => {
+  writeLastWorkspaceDir(SAVED_PROJECT.path);
+  history.replaceState(null, "", "/#/history");
+  mountApp();
+  await waitFor(() =>
+    expect(state().textContent).toBe(`home:${SAVED_PROJECT.path}`),
+  );
+  const draft = screen.getByRole("textbox", { name: "Draft" });
+  const attachments = screen.getByTestId("attachments");
+  fireEvent.change(draft, { target: { value: "Unsent new chat" } });
+  fireEvent.click(screen.getByRole("button", { name: "Attach notes" }));
+  expect(attachments).toHaveTextContent("notes.txt");
+
+  fireEvent.click(screen.getByRole("button", { name: "Open project chat" }));
+  await waitFor(() =>
+    expect(screen.getByTestId("workspace-group-control")).toHaveTextContent(
+      SAVED_PROJECT.group.name,
+    ),
+  );
+  expect(draft).toHaveValue("");
+  expect(attachments).toBeEmptyDOMElement();
+
+  await act(async () => {
+    history.replaceState(null, "", "/#/history");
+    window.dispatchEvent(new HashChangeEvent("hashchange"));
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Restore draft" }));
+  await waitFor(() => expect(draft).toHaveValue("Unsent new chat"));
+  expect(attachments).toHaveTextContent("notes.txt");
+  expect(state().textContent).toBe(`home:${SAVED_PROJECT.path}`);
+  expect(screen.getByTestId("workspace-group-control")).not.toHaveTextContent(
+    SAVED_PROJECT.group.name,
+  );
+});
+
+test("History prefers the matching project in the main checkout to its old worktree", async () => {
+  const passthrough = fetchMock.getMockImplementation()!;
+  fetchMock.mockImplementation(async (input, init) => {
+    const url = String(input);
+    if (url.startsWith("/coddy/sessions?")) {
+      return json({
+        sessions: [
+          {
+            id: "sess_wt",
+            cwd: LINKED_WORKTREE,
+            repoRoot: MAIN_CHECKOUT,
+            workspaceGroupId: PROJECT_ID,
+          },
+        ],
+      });
+    }
+    if (url === projectUrl(MAIN_CHECKOUT))
+      return json({
+        projectId: PROJECT_ID,
+        path: MAIN_CHECKOUT,
+        group: { id: PROJECT_ID, revision: "v1", name: "Main project" },
+      });
+    return passthrough(input, init);
+  });
+  try {
+    await openProjectFromHistory();
+    await waitFor(() =>
+      expect(state().textContent).toBe(`home:${MAIN_CHECKOUT}`),
+    );
+    expect(screen.getByTestId("workspace-group-control")).toHaveTextContent(
+      "Main project",
+    );
+    expect(
+      fetchMock.mock.calls.some(([url]) => url === projectUrl(LINKED_WORKTREE)),
+    ).toBe(false);
+  } finally {
+    fetchMock.mockImplementation(passthrough);
+  }
+});
+
+test("a project lookup cannot replace another chat picked while it is pending", async () => {
+  const passthrough = fetchMock.getMockImplementation()!;
+  let release!: (response: Response) => void;
+  const pending = new Promise<Response>((resolve) => {
+    release = resolve;
+  });
+  fetchMock.mockImplementation((input, init) =>
+    String(input) === PROJECT_URL ? pending : passthrough(input, init),
+  );
+  try {
+    await openProjectFromHistory();
+    await waitFor(() =>
+      expect(fetchMock.mock.calls.some(([url]) => url === PROJECT_URL)).toBe(
+        true,
+      ),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Open other chat" }));
+    await waitFor(() =>
+      expect(state().textContent).toBe(`sess_wt:${LINKED_WORKTREE}`),
+    );
+    await act(async () => release(json(SAVED_PROJECT)));
+    expect(state().textContent).toBe(`sess_wt:${LINKED_WORKTREE}`);
+  } finally {
+    fetchMock.mockImplementation(passthrough);
+  }
+});
 
 test("creating a branch on home switches immediately in the selected folder", async () => {
   history.replaceState(null, "", "/#/");

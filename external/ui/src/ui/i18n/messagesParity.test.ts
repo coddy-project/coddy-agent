@@ -109,3 +109,16 @@ test("Russian reasoning hints and feedback use the same term", () => {
 test("English reasoning fetch action uses sentence case", () => {
   expect(messagesEn["settings.reasoning.fetch"]).toBe("Fetch reasoning levels");
 });
+
+test("ACP system prompt has a localized label and usage guidance", () => {
+  for (const locale of UI_LOCALE_IDS) {
+    const messages = UI_LOCALES[locale].messages;
+    expect(
+      messages["settings.schema.providers.acp.system_prompt.label"],
+    ).toBeTruthy();
+    const description =
+      messages["settings.schema.providers.acp.system_prompt.desc"];
+    expect(description).toContain("sessionCapabilities.systemPrompt");
+    expect(description).toContain("$$");
+  }
+});

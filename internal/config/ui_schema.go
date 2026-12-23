@@ -279,6 +279,8 @@ func acpProviderSchema() map[string]interface{} {
 		},
 		[]string{"agent", "plan", "ask"},
 		nil)
+	systemPrompt := strProp("System prompt", "Text to append to the ACP agent's own instructions when opening or restoring a conversation. In YAML, write $$ for a literal dollar sign, as in other settings. Empty (the default) sends nothing. A nonempty prompt requires the agent to advertise sessionCapabilities.systemPrompt.")
+	systemPrompt["x-coddy-multiline"] = true
 	return objectSchema("ACP agent",
 		"The local program this provider runs: an agent that speaks the Agent Client Protocol on stdio, such as claude-agent-acp, codex-acp, opencode acp or coddy acp. It brings its own tools and works in the session's workspace.",
 		map[string]interface{}{
@@ -289,13 +291,14 @@ func acpProviderSchema() map[string]interface{} {
 				"A fixed folder for the agent and every session it opens. Empty opens each session in the workspace of the Coddy session it serves."),
 			"auth_method": strProp("Authentication method",
 				"The ACP authenticate method to call after start, for an agent that refuses sessions until a client does (codex-acp: api-key). Empty: the agent's own sign-in."),
-			"permissions": permissions,
-			"modes":       modes,
+			"system_prompt": systemPrompt,
+			"permissions":   permissions,
+			"modes":         modes,
 			"idle_timeout_ms": intProp("Idle stop (ms)",
 				"Stop the agent this long after its last call; the next call starts it again and replays the conversation into a new session. 0 means sixty minutes."),
 			"process": process,
 		},
-		[]string{"command", "args", "env", "cwd", "auth_method", "permissions", "modes", "process", "idle_timeout_ms"},
+		[]string{"command", "args", "env", "cwd", "auth_method", "system_prompt", "permissions", "modes", "process", "idle_timeout_ms"},
 		[]string{"command"})
 }
 
@@ -997,6 +1000,12 @@ func UISchemaMap() map[string]interface{} {
 			},
 			[]string{"enable", "host", "port", "token"},
 			nil),
+		"update": objectSchema("Update", "Self-update of the Coddy binary.",
+			map[string]interface{}{
+				"check": boolPropDefault("Check for new releases", "Ask GitHub Releases for a newer version at start and then periodically. Off makes no automatic release requests, which an air-gapped host needs; coddy update keeps working by hand. Defaults to true.", true),
+			},
+			[]string{"check"},
+			nil),
 		"sessions": objectSchema("Sessions", "Where persisted chat bundles are stored.",
 			map[string]interface{}{
 				"dir": strProp("Sessions directory", "Override sessions root; empty resolves under CODDY_HOME."),
@@ -1027,14 +1036,16 @@ func UISchemaMap() map[string]interface{} {
 					"description": "Summarizer models tried in order when the one before them fails. The session's own model is the last resort whether or not it is listed here.",
 				},
 				"result_eviction": objectSchema("Tool result eviction",
-					"Collapse superseded tool results (read pages, grep dumps, and the listings of glob, print_tree, websearch and webfetch) to placeholders when building the LLM request; the persisted transcript is untouched. Read and grep results survive when marked (keep_result / keep:true) or among the most recent, unless a recorded filesystem mutation makes them stale; listings survive within the latest three steps.",
+					"Collapse superseded tool results (read pages, grep dumps, and the listings of glob, print_tree, websearch and webfetch) to placeholders when building the LLM request; the persisted transcript is untouched. Read and grep results survive when marked (keep_result / keep:true) or among the most recent, unless a recorded filesystem mutation makes them stale; listings survive within the latest three steps. Optional command previews apply to new results only.",
 					map[string]interface{}{
-						"enable":           boolProp("Enabled", "Master switch for tool result eviction. Defaults to true."),
-						"keep_recent":      intProp("Keep recent results", "How many most recent read and grep results stay intact as a working window (default 2 - enough to hold a read and a grep at once; 0 keeps none)."),
-						"min_result_bytes": intProp("Min result bytes", "Results at or below this size are never evicted (default 2000; 0 makes every result a candidate)."),
-						"start_percent":    intProp("Start at (%)", "Start age-based read and grep eviction at this percent of the sending transport's configured max_context_tokens (default 50; 0 removes the threshold). Age eviction does not wait when that transport has no configured limit or can fall back to another model. Below the threshold, an eligible result collapses after a matching recorded built-in filesystem mutation only when both the observation and the mutation have recorded paths."),
+						"enable":                boolProp("Enabled", "Master switch for tool result eviction. Defaults to true."),
+						"command_preview":       boolPropDefault("Preview command output", "Preview new large command output when keep_result is available.", false),
+						"restore_on_compaction": boolPropDefault("Restore command output during compaction", "Off by default. Requires result eviction and command_preview to be enabled and keep_result to be available. When summarizing with the session's own cached request, adds omitted text from previewed commands to the summary request only, newest first within the available budget, skipping results already recovered. Does not rerun commands or rewrite cached messages. Recovery is not guaranteed for every result or with other models. The budget is not configurable.", false),
+						"keep_recent":           intProp("Keep recent results", "How many most recent read and grep results stay intact as a working window (default 2 - enough to hold a read and a grep at once; 0 keeps none)."),
+						"min_result_bytes":      intProp("Min result bytes", "Results at or below this size are never evicted (default 2000; 0 removes this size threshold). run_command results must still be at least 8192 bytes."),
+						"start_percent":         intProp("Start at (%)", "Start age-based read and grep eviction at this percent of the sending transport's configured max_context_tokens (default 50; 0 removes the threshold). Age eviction does not wait when that transport has no configured limit or can fall back to another model. Below the threshold, an eligible result collapses after a matching recorded built-in filesystem mutation only when both the observation and the mutation have recorded paths. Listings use the ordinary resolved context window; command previews do not use this threshold."),
 					},
-					[]string{"enable", "keep_recent", "min_result_bytes", "start_percent"},
+					[]string{"enable", "command_preview", "restore_on_compaction", "keep_recent", "min_result_bytes", "start_percent"},
 					nil),
 			},
 			[]string{"enable", "auto_enable", "threshold_percent", "keep_recent_turns", "instructions", "model", "result_eviction"},
@@ -1137,7 +1148,7 @@ func UISchemaMap() map[string]interface{} {
 		"agent", "supervisor", "compaction", "memory", "decisions",
 		"tools", "skills", "subagents", "hooks",
 		"extensions", "scheduler", "gateways",
-		"logger", "metrics", "browser", "computer_use", "httpserver", "sessions", "dashboard", "prompts", "instructions",
+		"logger", "metrics", "update", "browser", "computer_use", "httpserver", "sessions", "dashboard", "prompts", "instructions",
 	}
 
 	doc := map[string]interface{}{

@@ -3,7 +3,7 @@
 A model reads a bounded context window, and a working session outgrows it: every exchange, every tool result and every file page stays in the transcript. Compaction keeps long sessions inside the window without losing the record. Older history is folded into a generated summary that the model reads in place of the original rows, the most recent turns stay verbatim, and a second, cheaper mechanism collapses the file pages and search results the model has moved past. Both are projections built when a request goes to the model: the transcript on disk keeps every original message and every full result.
 
 ![How one compaction runs: what starts it, the steps of CompactSession, where the cut goes, what the summarizer reads, the summarizer chain and its passes, and what follows](../assets/diagrams/compaction-flow.png)
-*Every trigger ends in `CompactSession`: it cuts at a boundary, lets the `PreCompact` hooks veto, asks the session's own model to summarize the conversation it has just read - or folds a flattened head through the chain of summarizers in passes - and inserts one summary row there. The chain of rows and its merge are drawn in [Summaries form a chain](#summaries-form-a-chain).*
+*Every local compaction trigger ends in `CompactSession`: it cuts at a boundary, lets the `PreCompact` hooks veto, asks the session's own model to summarize the conversation it has just read - or folds a flattened head through the chain of summarizers in passes - and inserts one summary row there. The chain of rows and its merge are drawn in [Summaries form a chain](#summaries-form-a-chain).*
 
 ## The /compact command
 
@@ -26,9 +26,17 @@ Compaction is disabled in the configuration (compaction.enable: false).
 
 Over HTTP the same action is `POST /coddy/sessions/{id}/compact` with an optional body `{"instructions": "...", "model": "...", "reasoning": "..."}` (`model` is the command's `--model`, `reasoning` its `--reasoning`); it answers with the summary, the message counts and the `model` that wrote it, `400` when compaction is disabled, `model` names no single configured model or `reasoning` is a level the summariser does not offer, `409` while a turn holds the session, while it is being deleted and for a read-only child session ([HTTP API](../reference/http-api.md)). It runs as a turn of the session, so `GET /coddy/events` announces its start and end and a browser tab viewing the session reloads what changed.
 
+## Agent-side compaction
+
+`/compact --agent` asks the matching live ACP or Cursor session to compact its own context. It accepts no other options or instructions. The session must explicitly advertise the exact command `compact` in its latest `available_commands_update`; Coddy sends a standalone `/compact` prompt to that same session, not the local history. This is an ACP v1 advertised slash command, not ACP v2 compaction. Ordinary `/compact` remains local and uses a non-ACP summarizer.
+
+When `compaction.enable` and `compaction.auto_enable` permit automatic compaction, Coddy sends that command before the next user question if the same live session's latest valid reading satisfies `100 * used / size >= compaction.threshold_percent`, with `size > 0`. For example, 950 used out of 1000 is 95%, the default threshold. A repeat requires a new reading below the threshold before usage reaches it again. Coddy never uses historical `session/load` replay, a new session or a stopped prompt for this trigger. Missing or invalid usage, a revoked command or an uncertain session also skips it; Coddy does not estimate agent usage from the transcript.
+
+`PreCompact` can veto the operation, and `PostCompact` receives the command response. No tools are automatically approved for these maintenance prompts. An agent's response does not guarantee that its context actually shrank.
+
 ## Automatic compaction
 
-The agent compares context usage with the session model's window. For a canonical request, Coddy pairs the provider's positive `input_tokens` count (including cached input) with its own positive estimate of that same request at send time. For the same model, Coddy adds any growth over the send-time estimate to the measured count. If the send-time estimate was too high, Coddy adds a 10% margin on that growth, rounded up to a whole token and capped at the original overestimate. If the measured count equals or exceeds the send-time estimate, Coddy adds no margin. If the estimate shrinks, Coddy keeps the measured count until a fresh measurement. If the next response omits `input_tokens`, Coddy keeps the last valid pair. Coddy clears the pair after compaction or a history rewind or undo.
+For local compaction, the agent compares context usage with the session model's window. For a canonical request, Coddy pairs the provider's positive `input_tokens` count (including cached input) with its own positive estimate of that same request at send time. For the same model, Coddy adds any growth over the send-time estimate to the measured count. If the send-time estimate was too high, Coddy adds a 10% margin on that growth, rounded up to a whole token and capped at the original overestimate. If the measured count equals or exceeds the send-time estimate, Coddy adds no margin. If the estimate shrinks, Coddy keeps the measured count until a fresh measurement. If the next response omits `input_tokens`, Coddy keeps the last valid pair. Coddy clears the pair after compaction or a history rewind or undo.
 
 If the model is unknown or has no matching pair, Coddy uses the raw estimate. It includes the system prompt, tool definitions and schemas, rules, skills, MCP, message text, tool arguments, reasoning and images. The `used` field of ACP `usage_update` and the web context ring show projected window usage. The raw estimates by category and billing are unchanged.
 
@@ -123,7 +131,7 @@ Such a history is now folded in passes. Each pass carries the summary of everyth
 
 ## What the session shows while it runs
 
-Every compaction, whichever way it started, draws the row a tool call draws: announced as `compact_context` when it begins, updated with the pass it is on while a multi-pass fold runs (`compacting context: pass 3 of 7`), and closed with what it folded. Before this the session simply went quiet for as long as the summariser took, which a fold of several calls over a large history makes hard to sit through.
+Every local compaction, whichever way it started, draws the row a tool call draws: announced as `compact_context` when it begins, updated with the pass it is on while a multi-pass fold runs (`compacting context: pass 3 of 7`), and closed with what it folded. Before this the session simply went quiet for as long as the summariser took, which a fold of several calls over a large history makes hard to sit through.
 
 Before a merge, the same ACP row shows `merging earlier summaries`, with the pass number for a multi-pass merge. The `compaction summary merge` log entry records how many rows Coddy selected, the estimated chain size before and after, the target for the summary text, elapsed time and provider calls. The count excludes retries inside the provider client. This entry contains no conversation text, summaries or instructions.
 
@@ -207,7 +215,7 @@ In the web UI the summary is a foldout row labelled **context compacted**, style
 
 ## Result eviction
 
-Paging a large file, running a wide search or listing a dozen folders would otherwise pin every result in the context for the rest of the session. Result eviction collapses the results the model has moved past to short placeholders when the request is built, so the tool call and its result stay paired for the provider while the bulk is gone. Two groups of tools go through it, each with a window of its own: `read` and `grep`, and the listing tools `glob`, `print_tree`, `websearch` and `webfetch`:
+Paging a large file, running a wide search or listing a dozen folders would otherwise pin every result in the context for the rest of the session. Result eviction collapses the results the model has moved past to short placeholders when the request is built, so the tool call and its result stay paired for the provider while the bulk is gone. Two groups have independent windows: `read` and `grep`; and the listing tools `glob`, `print_tree`, `websearch` and `webfetch`:
 
 ```text
 [evicted: internal/agent/react.go lines 1-200, not marked as useful; re-read if this range is needed again]
@@ -226,11 +234,50 @@ Coddy can defer the first batch of age-based `read` and `grep` eviction to prese
 
 With the default `keep_recent` of 2, the deferral keeps up to nine eligible results instead of five. When the tenth arrives, the ordinary rule evicts both batches at once. If Coddy has already sent a request with age-based eviction, a later measurement does not restore the evicted results. The deferral leaves staleness after file changes, pins, listings, explicit settings and forced eviction after context overflow unchanged. Keeping more results in the prefix can increase billable cache reads, so the deferral does not guarantee savings.
 
-A `read` or `grep` result survives when it is inside the working window - the `keep_recent` most recent candidates (2 by default, so a read and a grep can be compared, plus any results retained by batching) - or when the model marked it useful: `keep: true` on the `read` or `grep` call itself, or a later `keep_result` call naming the page (`path`, optionally `offset` and `limit`) or the search (`pattern`, optionally `path`). `keep_result` reads nothing; the call recorded in the history is the pin. When a built-in filesystem tool records a completed mutation, eligible earlier reads and searches covering the actual targets become stale, even if pinned. Coddy records resolved read paths and grep roots when the tools run, so a later write through a different path can still invalidate a result. Writes through a symlink can also invalidate observations of its resolved target. Moving or removing a symlink affects the link, not its target. If a cross-device move copies the source to the destination but cannot remove the source, only the destination is recorded as changed. Denied calls, hook-supplied results and synthetic replies are not proof of a mutation. Detection is best effort: external writes, partial failures and alias targets outside the recorded grep roots may go unnoticed. Results at or below `min_result_bytes` (2000) are never candidates. The descriptions of `read`, `grep` and `keep_result` tell the model that an unmarked result collapses to a placeholder and goes stale after a write, and how to pin one; the prompt of each mode says the same and adds that a collapsed result comes back by repeating the call. `keep_result` is offered in every mode, ask mode included. The listing tool descriptions do not mention eviction. The placeholder itself names the call to repeat.
+A `read` or `grep` result survives when it is inside the working window - the `keep_recent` most recent candidates (2 by default, so a read and a grep can be compared, plus any results retained by batching) - or when the model marked it useful: `keep: true` on the `read` or `grep` call itself, or a later `keep_result` call naming the page (`path`, optionally `offset` and `limit`) or the search (`pattern`, optionally `path`). For a page or search, `keep_result` reads nothing; the call recorded in the history is the pin. When a built-in filesystem tool records a completed mutation, eligible earlier reads and searches covering the actual targets become stale, even if pinned. Coddy records resolved read paths and grep roots when the tools run, so a later write through a different path can still invalidate a result. Writes through a symlink can also invalidate observations of its resolved target. Moving or removing a symlink affects the link, not its target. If a cross-device move copies the source to the destination but cannot remove the source, only the destination is recorded as changed. Denied calls, hook-supplied results and synthetic replies are not proof of a mutation. Detection is best effort: external writes, partial failures and alias targets outside the recorded grep roots may go unnoticed. Results at or below `min_result_bytes` (2000) are never candidates. The descriptions of `read`, `grep` and `keep_result` tell the model that an unmarked result collapses to a placeholder and goes stale after a write, and how to pin one; the prompt of each mode says the same and adds that a collapsed result comes back by repeating the call. `keep_result` is offered in every mode, ask mode included. The listing tool descriptions do not mention eviction. The placeholder itself names the call to repeat.
 
 A listing is cheap to ask for again, so it has no marks, and its window counts steps. A step is one assistant message with the results of every call it made: ten parallel `glob` and `print_tree` calls are one step. The results of the three most recent steps that hold a listing stay whole, and up to three more while the next batch fills; those of older steps collapse to a placeholder that repeats the pattern, query or URL and says how many lines the result had. The latest step that holds a listing always keeps its results, so a listing the model has just asked for reaches it instead of being collapsed in the next request and asked for again. The two windows are independent: a listing takes no place in the `keep_recent` window of reads and greps, and a read does not push a listing out of the step window. A `glob` or `print_tree` result also goes stale, and then collapses with a "stale after" placeholder even inside the window, because the list may no longer match the disk. Any successful write below the folder a `glob` or `print_tree` listed, to the folder itself or to a folder around it (a file written, edited, created or removed below it, the folder moved or removed) makes the listing stale. A search or a page describes the web, not the workspace, and no write makes it stale. Results at or below `min_result_bytes` are not candidates here either. Staleness compares paths case-sensitively except on Windows, so on a case-insensitive macOS volume a write spelled with different case does not make an earlier read, grep or listing stale.
 
-`run_command` and MCP results are never evicted: a command or a remote server may answer differently the second time, or may have changed something by running, so a placeholder could hide what a repeated call cannot bring back. The set of listing tools and the floor of three steps are fixed. `result_eviction.enable` enables eviction of their results. For listings, `start_percent` gates eviction by age and staleness.
+**Choosing how models see command output**
+
+Under **Settings > Context compaction > Tool result eviction**, **Preview command output** (`command_preview`) and **Restore command output during compaction** (`restore_on_compaction`) both default to off. These settings apply across models using Coddy's command results, not just to the selected model. Both require `compaction.result_eviction.enable: true` (the default).
+
+![Command output settings](../assets/compaction/command-preview-enabled-dark-1280.png)
+
+*The second switch changes what the summarizer can read, not what the model sees during an ordinary turn.*
+
+The table assumes settings stay the same from the command to the fold. Turning previews off before compaction leaves earlier previews intact and disables automatic restoration.
+
+| `command_preview` | `restore_on_compaction` | Available immediately | Available for the summary |
+| --- | --- | --- | --- |
+| `false` | `false` | Full retained output | The same output |
+| `false` | `true` | Full retained output | Nothing to restore |
+| `true` | `false` | Both ends, the rest on demand | Previews and results retrieved with `keep_result` |
+| `true` | `true` | Both ends, the rest on demand | Also omitted sections, subject to permissions and space |
+
+Suppose a deployment log contains a rollback ID halfway through. Leave previews off if the model needs that ID to decide what to do now. Otherwise the model must ask for the full result to see it. Some models do this more readily than others. Restoration at compaction cannot help a decision made before the fold.
+
+For long, repetitive logs, enable previews to leave room for other work. Enable restoration as well if details may matter after compaction. This can send previously hidden output, including sensitive data, to the session provider even when the model did not ask for it. A summary can still omit facts.
+
+**What happens on send and at compaction**
+
+![Retained command output, the stable preview on ordinary turns and the optional suffix in the summary request](../assets/diagrams/command-preview.png)
+
+*Restoration changes only the temporary instruction at the end of the summary request. The earlier preview stays in place.*
+
+When `keep_result` is available, Coddy previews new text-only `run_command` results from the first send. The original must be at least 8192 bytes and exceed `min_result_bytes`. The model sees up to 1024 bytes from each end at UTF-8 boundaries and an opaque identifier. Results with images or appended hook feedback stay whole. MCP results are unaffected.
+
+Calling `keep_result` directly with only `{"command_id":"..."}` appends the retained text as a new tool result without rerunning the command. Neither `start_percent`, age nor a settings change alters an earlier preview. The identifier works only in the same session until compaction removes the original from the active history. It cannot recover bytes already lost to output limits.
+
+With both switches on and `keep_result` offered and permitted, Coddy can append omitted text after the existing prefix in a summary request to the session model. It considers the newest commands in the part being folded first, skips output already recovered and includes only sections that fit in full. After reserving room for the answer, Coddy allows at most 32 KiB including escaping. The supplement can be smaller or empty when space is tight. It adds no model calls. Another summarizer model, a standalone fallback request without the prefix and ACP-native compaction do not receive this supplement.
+
+A permission decision hook, `PreToolUse` or `ToolExecute` matching `keep_result` disables automatic restoration. The model can still request the result through a normal `keep_result` call subject to those checks.
+
+A high cache-hit rate does not mean the model remembers hidden facts. Extra text at the end preserves the prefix but needs processing. The cached percentage can fall even if the cached token count stays the same. A larger request can take longer and cost more.
+
+In a synthetic experiment we checked 20 values from messages and four logs. Two logs were recovered with `keep_result` before compaction. After compaction both models returned 20/20 values with full output and 18/20 with previews. Adding the missing sections of the other two logs at fold time brought recall back to 20/20. Cached token counts stayed the same as with previews, with about 7,400 more uncached tokens. This illustrates one run per condition on two models at 74,000-82,000 input tokens, not a guarantee of accuracy or savings.
+
+The listing tool set and its three-step floor are fixed. `result_eviction.enable` enables listing eviction, and `start_percent` gates it by age and staleness.
 
 Eviction is the second projection over the same history: the persisted transcript keeps every result in full, and `GET /coddy/sessions/{id}/tool-calls/{toolCallId}` serves it. It complements `tools.output_limits`, the per-tool line caps that bound a result when it is produced ([config.yaml reference](../reference/config.md#toolsoutput_limits)).
 
@@ -246,7 +293,9 @@ compaction:
   instructions: ""         # standing guidance for every summary request
   fallback_models: []      # summarisers tried in order when the one before fails; the session's model is always in the chain
   result_eviction:
-    enable: true           # read, grep and the listings of glob, print_tree, websearch and webfetch
+    enable: true           # read, grep and listings; required for command previews
+    command_preview: false # opt in to previews of eligible run_command output
+    restore_on_compaction: false # add omitted output to eligible cached-prefix summaries
     keep_recent: 2         # fewest recent read/grep results kept intact; they leave the window four at a time
     min_result_bytes: 2000 # results at or below this size are never evicted
     start_percent: 50      # wait for this share of the window before age-based eviction
@@ -256,12 +305,14 @@ compaction:
 |---|---|---|
 | `enable` | `true` | compaction at all: the command, the REST route and the automatic trigger |
 | `auto_enable` | `true` | automatic compaction: the threshold trigger, the fold of a long turn's earlier steps and the compaction and retry after a request the provider refused as too large; manual actions remain available when false |
-| `threshold_percent` | `95` | the automatic trigger, as a percent of the model's [context window](#the-context-window) |
+| `threshold_percent` | `95` | the automatic trigger, as a percent of the model's [context window](#the-context-window) for local compaction, or `100 * used / size` from the live agent's `usage_update` with `size > 0` for [agent-side compaction](#agent-side-compaction) |
 | `keep_recent_turns` | `2` | user turns (with the activity after each) that stay verbatim |
 | `model` | `""` | a `models[].model` for the summariser when the session's model should not summarise its own history |
 | `instructions` | `""` | what to preserve on every compaction; up to 1024 Unicode code points |
 | `fallback_models` | `[]` | the summarisers tried, in order, when the one before them fails; the session's model is always in the chain, last unless it already has an earlier place in it ([A history larger than one summarization request](#a-history-larger-than-one-summarization-request)) |
-| `result_eviction.enable` | `true` | collapse superseded `read`, `grep` and listing results |
+| `result_eviction.enable` | `true` | collapse superseded `read`, `grep` and listing results; required for command previews |
+| `result_eviction.command_preview` | `false` | show eligible new command output as a stable preview from its first send |
+| `result_eviction.restore_on_compaction` | `false` | add omitted preview text within spare input budget on eligible same-model cached-prefix folds |
 | `result_eviction.keep_recent` | `2` | the fewest most recent `read` and `grep` results kept as the working window; above zero, ordinary batching keeps up to three more. With both eviction settings omitted, the [first batch can be deferred](#result-eviction) |
 | `result_eviction.min_result_bytes` | `2000` | results at or below this size are left alone |
 | `result_eviction.start_percent` | `50` | for `read` and `grep`, delays age eviction only if the sending transport has an explicitly configured `max_context_tokens` and cannot fall back to another model; for listings, gates both age and staleness using the ordinary window; `0` removes the threshold |

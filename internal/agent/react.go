@@ -136,11 +136,14 @@ type Agent struct {
 	currentToolCallID string
 	// callImages are the pictures the running tool call handed the model
 	// (Env.AttachImage, tool_images.go); they ride on that call's result.
-	callImages           []llm.ImagePart
-	callDisplay          json.RawMessage
-	callData             json.RawMessage
-	callMutationPaths    []string
-	callObservationPaths []string
+	callImages            []llm.ImagePart
+	callWallpaper         *tools.WallpaperProposal
+	callDisplay           json.RawMessage
+	callData              json.RawMessage
+	callMutationPaths     []string
+	callObservationPaths  []string
+	callHasHookText       bool
+	callRestoredCommandID string
 	// evictionTransport is the accepted transport of the live turn.
 	evictionTransport *llmTransport
 	// offer is what the tools of the request being worked on were offered
@@ -562,6 +565,8 @@ func (a *Agent) Run(ctx context.Context, prompt []acp.ContentBlock) (turnStop st
 		PreviewPublish:      previewPublishSettings(a.cfg),
 		CanvasProjectTrust:  a.cfg.Tools.Canvas.ResolvedProjectTrust(),
 		AttachImage:         a.attachToolImage,
+		GeneratedWallpaper:  a.generatedWallpaper,
+		ProposeWallpaper:    func(p tools.WallpaperProposal) { a.callWallpaper = &p },
 		AttachResultDisplay: a.attachToolDisplay,
 		PublishFileEdit:     a.publishFileEdit,
 		ImageRefusal:        a.toolImageRefusal,
@@ -1251,6 +1256,7 @@ func (a *Agent) runReActLoop(
 			}
 			return estimate.EstimatedTokens()
 		}
+		transport.commandRecovery = a.cfg.Compaction.ResultEviction.CommandPreview && offersTool(toolDefs, "keep_result")
 		prepareEstimate()
 		rebuildAfterFold := func() int {
 			clear(canonicalUsage)
@@ -1333,7 +1339,9 @@ func (a *Agent) runReActLoop(
 		callReason := nextCallReason
 		nextCallReason = "step"
 		// The conversation goes on this call's context only (providerConversation).
-		streamCtx, streamCancel := context.WithCancel(llm.WithConversation(llm.WithRetryAllowance(ctx, retryAllowance), a.providerConversation(mode, toolEnv)))
+		conversation := a.providerConversation(mode, toolEnv)
+		conversation.Restricted = conversation.Restricted || a.subagentACPRestricted(ctx)
+		streamCtx, streamCancel := context.WithCancel(llm.WithConversation(llm.WithRetryAllowance(ctx, retryAllowance), conversation))
 		var firstTokenTimedOut atomic.Bool
 		var firstTokenTimer *time.Timer
 		firstTokenRemaining := firstTokenTimeout
@@ -2930,8 +2938,11 @@ func (a *Agent) executeToolCall(ctx context.Context, tc llm.ToolCall, env *tools
 	env.ToolCallID = strings.TrimSpace(tc.ID)
 	a.currentToolCallID = env.ToolCallID
 	a.callImages = nil
+	a.callWallpaper = nil
 	a.callMutationPaths = nil
 	a.callObservationPaths = nil
+	a.callHasHookText = false
+	a.callRestoredCommandID = ""
 	a.callDisplay = nil
 	a.callData = nil
 	defer func() {
@@ -3270,6 +3281,20 @@ func (a *Agent) executeToolCall(ctx context.Context, tc llm.ToolCall, env *tools
 			}
 			defer func() { env.RecordFileObservation = previous }()
 		}
+		var restored, restoredID string
+		if tc.Name == "keep_result" {
+			// Delegated calls must not retrieve output from the host session.
+			if stack, _ := ctx.Value(extensionToolCallStackKey{}).([]string); len(stack) == 0 {
+				previous := env.RestoreCommandResult
+				env.RestoreCommandResult = func(id string) error {
+					var err error
+					restored, err = a.commandResult(id)
+					restoredID = id
+					return err
+				}
+				defer func() { env.RestoreCommandResult = previous }()
+			}
+		}
 		if tc.Name == tools.ToolRunEvals {
 			// Extension grants do not delegate the session's tool set.
 			if stack, _ := ctx.Value(extensionToolCallStackKey{}).([]string); len(stack) == 0 {
@@ -3278,6 +3303,12 @@ func (a *Agent) executeToolCall(ctx context.Context, tc llm.ToolCall, env *tools
 			}
 		}
 		result, execErr = a.registry.Execute(ctx, tc.Name, tc.InputJSON, env)
+		if execErr == nil && restored != "" {
+			// The original run_command limits already applied. Do not truncate
+			// the retained output again with the generic keep_result limit.
+			result = restored
+			a.callRestoredCommandID = restoredID
+		}
 		answered()
 		if tc.Name == "question" {
 			a.publishExtensionEvent("question.answered", map[string]any{"session_id": sessionID, "call_id": tc.ID, "answered": execErr == nil})
@@ -3420,7 +3451,9 @@ func (a *Agent) completeToolCall(ctx context.Context, sessionDir, sessionID stri
 	// PostToolUse (or PostToolUseFailure) feedback and the PreToolUse
 	// context travel with the result, so the model reads them next to the
 	// output they refer to.
-	if feedback := a.runPostToolUseHooks(ctx, tc, result, execErr, ranFor, mode); feedback != "" {
+	feedback := a.runPostToolUseHooks(ctx, tc, result, execErr, ranFor, mode)
+	a.callHasHookText = feedback != "" || len(hookRes.context) > 0
+	if feedback != "" {
 		if execErr != nil {
 			execErr = fmt.Errorf("%w\n\n%s", execErr, feedback)
 		} else {
@@ -3475,6 +3508,7 @@ func (a *Agent) finishDiscardedToolCall(sessionDir, sessionID string, tc llm.Too
 }
 
 func (a *Agent) finishToolCallWithDisplay(sessionDir, sessionID string, tc llm.ToolCall, result string, execErr error, status string, display, data json.RawMessage) {
+	defer func() { a.callWallpaper = nil }()
 	var todoPlanSnapshot []acp.PlanEntry
 	if status == "completed" {
 		todoPlanSnapshot = todoPlanSnapshotAfterToolCall(tc.Name, a.state, execErr)
@@ -3520,6 +3554,9 @@ func (a *Agent) finishToolCallWithDisplay(sessionDir, sessionID string, tc llm.T
 		coddyMeta["todoPlan"] = todoPlanSnapshot
 	}
 	if status == "completed" && execErr == nil {
+		if tc.Name == tools.WallpaperSetToolName && a.callWallpaper != nil {
+			previewMeta = wallpaperProposalMeta(previewMeta, *a.callWallpaper)
+		}
 		if tc.Name == tools.ShareFileToolName {
 			if artifact, ok := sharedArtifact(sessionDir, result); ok {
 				previewMeta = sharedArtifactMeta(previewMeta, sessionID, artifact)
@@ -3757,7 +3794,7 @@ func (a *Agent) inheritableToolDefinitions(mode string) []llm.ToolDefinition {
 	if a.subagent != nil {
 		filtered := defs[:0]
 		for _, def := range defs {
-			if def.Name != tools.ShareFileToolName {
+			if def.Name != tools.ShareFileToolName && def.Name != tools.WallpaperSetToolName {
 				filtered = append(filtered, def)
 			}
 		}
@@ -4065,6 +4102,8 @@ type llmTransport struct {
 	fallbackInputs map[string]llm.ProviderInput
 	// Only the accepted, explicitly configured model can establish a budget.
 	evictionWindow int
+	// commandRecovery enables previews when the request offers keep_result.
+	commandRecovery bool
 }
 
 func (t llmTransport) forCandidate(cand llm.FallbackCandidate) llmTransport {
@@ -4077,12 +4116,23 @@ func (t llmTransport) forCandidate(cand llm.FallbackCandidate) llmTransport {
 	return t
 }
 
+func memoryACPModelError(model string) error {
+	return fmt.Errorf("the memory subagent cannot use ACP-backed model %q; set memory.model to a non-ACP model", model)
+}
+
+func (a *Agent) memoryUsesACPModel(model string) bool {
+	return a.subagent != nil && a.subagent.Kind == session.SubagentKindMemory && a.cfg.ModelRunsACPAgent(model)
+}
+
 // getProvider creates the LLM provider for the given mode.
 func (a *Agent) getProvider(mode string) (llmTransport, error) {
 	rev := a.state.SettingsRevision()
 	modelID := a.state.EffectiveModelID(a.cfg)
 	if modelID == "" {
 		return llmTransport{}, fmt.Errorf("no model configured: set agent.model in config.yaml or pass a model explicitly")
+	}
+	if a.memoryUsesACPModel(modelID) {
+		return llmTransport{}, memoryACPModelError(modelID)
 	}
 
 	rm, err := a.cfg.ResolveLLM(modelID)
@@ -4290,6 +4340,11 @@ func (a *Agent) withChildFallbacks(primary llm.Provider, modelID string, mk func
 			continue
 		}
 		seen[ref] = true
+		// A provider row may have changed since the parent built the chain.
+		if a.memoryUsesACPModel(ref) {
+			a.log.Warn("fallback model unavailable; skipped", "model", ref, "error", memoryACPModelError(ref))
+			continue
+		}
 		rm, err := a.cfg.ResolveLLM(ref)
 		if err != nil {
 			a.log.Warn("fallback model unavailable; skipped", "model", ref, "error", err)

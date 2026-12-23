@@ -23,3 +23,6 @@ Feature: Settings say when a change is not saved yet
 
   Scenario: Leaving the page over unsaved edits asks the browser
     Then leaving the page over unsaved edits asks the browser, and nothing is saved into another server
+
+  Scenario: Showing tool defaults does not turn them into edits
+    Then Settings shows tool defaults and saves only the edited timeout

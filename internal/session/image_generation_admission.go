@@ -9,6 +9,13 @@ import (
 	"github.com/EvilFreelancer/coddy-agent/internal/config"
 )
 
+// NativeImageGenerationProviderSupported reports whether a provider type can
+// run a native image generation turn. Pure: no resolution, no credential
+// command, so the model listing can share it with turn admission.
+func NativeImageGenerationProviderSupported(providerType string) bool {
+	return providerType == "openai" || providerType == "codex"
+}
+
 // NativeImageGenerationError checks the operator's model opt-in and provider.
 func NativeImageGenerationError(cfg *config.Config, modelID string) error {
 	if cfg == nil || cfg.FindModelEntry(modelID) == nil || !cfg.FindModelEntry(modelID).ImageGeneration {
@@ -18,7 +25,7 @@ func NativeImageGenerationError(cfg *config.Config, modelID string) error {
 	if err != nil {
 		return err
 	}
-	if resolved.ProviderType != "openai" && resolved.ProviderType != "codex" {
+	if !NativeImageGenerationProviderSupported(resolved.ProviderType) {
 		return fmt.Errorf("native image generation requires an openai API-key or codex provider; %s is not enabled", resolved.ProviderType)
 	}
 	return nil

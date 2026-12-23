@@ -7,6 +7,24 @@ import {
 } from "./themeCookie";
 
 export const UI_THEME_DEFAULT: UiThemeMode = "coddy-system";
+let themeRevision = 0;
+const choiceListeners = new Set<() => void>();
+
+export function subscribeUiThemeChoice(listener: () => void): () => void {
+  choiceListeners.add(listener);
+  return () => {
+    choiceListeners.delete(listener);
+  };
+}
+
+export function beginUiThemeChoice(): void {
+  themeRevision++;
+  for (const listener of [...choiceListeners]) listener();
+}
+
+export function uiThemeRevision(): number {
+  return themeRevision;
+}
 
 export function resolveUiThemeMode(stored: UiThemeMode | null): UiThemeMode {
   return stored !== null && isUiThemeId(stored) ? stored : UI_THEME_DEFAULT;
@@ -38,6 +56,7 @@ export function bootstrapUiThemeFromCookie(): UiThemeMode {
 }
 
 export function setUiTheme(mode: UiThemeMode): void {
+  beginUiThemeChoice();
   const resolved = resolveUiThemeMode(mode);
   writeUiThemeCookie(resolved);
   applyUiTheme(resolved);

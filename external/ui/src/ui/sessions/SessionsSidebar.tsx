@@ -8,6 +8,7 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from "react";
 import { useT } from "../i18n/I18nProvider";
+import { savedProjectsChanged } from "../chat/workspaceGroup";
 import { PanelHelp } from "../PanelHelp";
 import { ExtensionAnchor } from "../extensions/ExtensionAnchor";
 import {
@@ -193,6 +194,8 @@ export function SessionsSidebar(props: {
   environments?: SessionsEnvironmentOption[];
   /** Starts a new chat already pointed at a folder, from its group heading. */
   onNewChatInWorkspace?: (cwd: string) => void;
+  onNewChatInProject?: (id: string) => void;
+  projectStartError?: { id: string; message: string };
   searchDraft: string;
   onSearchDraftChange: (v: string) => void;
   onSearchClear: () => void;
@@ -288,14 +291,17 @@ export function SessionsSidebar(props: {
   const sortKey: SessionSortKey = props.sortKey ?? "updated";
   const projectFilter: SessionProjectFilter =
     props.projectFilter ?? DEFAULT_PROJECT_FILTER;
-  const [savedProjects, setSavedProjects] = useState<HistoryProject[]>([]);
+  const [savedProjects, setSavedProjects] = useState<HistoryProject[]>();
   const [projectsFailed, setProjectsFailed] = useState(false);
   const needsProjects =
     groupMode === "project" || (filtersOpen && !!props.onProjectFilterChange);
   useEffect(() => {
     if (!isOpen || !needsProjects) return;
-    const controller = new AbortController();
+    let pending: AbortController | undefined;
     async function readProjects() {
+      pending?.abort();
+      const controller = new AbortController();
+      pending = controller;
       try {
         const response = await fetch("/coddy/workspace/groups", {
           signal: controller.signal,
@@ -312,7 +318,11 @@ export function SessionsSidebar(props: {
       }
     }
     void readProjects();
-    return () => controller.abort();
+    window.addEventListener(savedProjectsChanged, readProjects);
+    return () => {
+      pending?.abort();
+      window.removeEventListener(savedProjectsChanged, readProjects);
+    };
   }, [isOpen, needsProjects]);
   const extensionFilters = useExtensionSessionFilters();
   // An extension predicate needs the actual row, not just its grouping fields.
@@ -326,6 +336,13 @@ export function SessionsSidebar(props: {
         savedProjects,
       ),
     [props.sessions, hints, savedProjects],
+  );
+  // Show the action on the first paint. Starting a chat independently checks
+  // the saved project by ID, even if the catalog has not arrived yet.
+  const chatProjects = savedProjects ?? projects;
+  const chatProjectIds = useMemo(
+    () => new Map(chatProjects.map(({ id }) => [`project:${id}`, id])),
+    [chatProjects],
   );
   const visibleSessions = useMemo(() => {
     const rows = applyProjectFilter(props.sessions, projectFilter);
@@ -618,6 +635,24 @@ export function SessionsSidebar(props: {
 
   const groupLabel = (group: SessionGroup): string =>
     group.labelKey ? t(group.labelKey) : String(group.label ?? "");
+
+  function newChatAction(group: SessionGroup, label: string) {
+    const { workspacePath } = group;
+    if (workspacePath && onNewChatInWorkspace) {
+      return {
+        title: t("sessions.group.newChatHere", { folder: label }),
+        start: () => onNewChatInWorkspace(workspacePath),
+      };
+    }
+    const projectId = chatProjectIds.get(group.key);
+    const { onNewChatInProject } = props;
+    if (projectId && onNewChatInProject && !projectsFailed) {
+      return {
+        title: `${t("chat.newChat")} · ${label}`,
+        start: () => onNewChatInProject(projectId),
+      };
+    }
+  }
 
   const renderRow = (s: SessionRow, pinnedIndex = -1) => {
     const naming = props.namingSessionIds?.has(s.id) === true;
@@ -1112,6 +1147,7 @@ export function SessionsSidebar(props: {
               const isCollapsed =
                 !pending && (!group.rows.length || collapsed.has(group.key));
               const label = groupLabel(group);
+              const newChat = newChatAction(group, label);
               return (
                 <div
                   className={`session-group${group.key === "pinned" ? " is-pinned" : ""}`}
@@ -1161,28 +1197,31 @@ export function SessionsSidebar(props: {
                         className="session-group-caret"
                       />
                     </button>
-                    {/* A folder heading is also where a conversation about that
-                      folder starts: the plus opens a new chat already pointed
-                      at the workspace, which resolves its own git branch. */}
-                    {group.workspacePath && onNewChatInWorkspace ? (
+                    {newChat ? (
                       <button
                         type="button"
                         className="session-group-new"
                         data-testid={`session-group-new-${group.key}`}
-                        title={t("sessions.group.newChatHere", {
-                          folder: label,
-                        })}
-                        aria-label={t("sessions.group.newChatHere", {
-                          folder: label,
-                        })}
-                        onClick={() =>
-                          onNewChatInWorkspace(String(group.workspacePath))
-                        }
+                        title={newChat.title}
+                        aria-label={newChat.title}
+                        onClick={newChat.start}
                       >
                         <SchedulerIconPlus />
                       </button>
+                    ) : props.onNewChatInProject &&
+                      group.key.startsWith("project:") ? (
+                      <span
+                        className="session-group-new-space"
+                        aria-hidden="true"
+                      />
                     ) : null}
                   </div>
+                  {props.projectStartError &&
+                  group.key === `project:${props.projectStartError.id}` ? (
+                    <div className="session-row-error" role="alert">
+                      {props.projectStartError.message}
+                    </div>
+                  ) : null}
                   {group.subLabel ? (
                     <div
                       className="session-group-path"

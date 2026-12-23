@@ -319,7 +319,8 @@
      control and Escape are the ways back from all of them alike. */
   .sessions.drawer,
   .scheduler-jobs.drawer,
-  .settings.drawer {
+  .settings.drawer,
+  .prompt-history {
     left: max(10px, env(safe-area-inset-left, 0px));
     right: max(10px, env(safe-area-inset-right, 0px));
     width: auto;

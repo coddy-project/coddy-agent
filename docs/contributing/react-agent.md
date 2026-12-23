@@ -186,7 +186,15 @@ so eviction cannot push it below the threshold.
 
 A built-in filesystem change can make affected `read` and `grep` results stale even below
 the threshold, provided both the result and the change have recorded paths. Listings still
-use the ordinary resolved context window. If the
+use the ordinary resolved context window. With `result_eviction.enable` and the opt-in
+`command_preview` enabled, Coddy previews new text-only `run_command` results when the
+request offers `keep_result`. The original output must be at least 8192 bytes and exceed
+`min_result_bytes`. Results with appended hook feedback stay whole. The first request
+and every replay show up to 1024 bytes from each end at UTF-8 boundaries and an opaque
+identifier. Age, `start_percent` and later settings changes do not alter this choice. A direct `keep_result` call
+with only `command_id` returns the retained original as a new tool result without rerunning
+the command or rewriting the preview. The reference lasts in the session until compaction
+removes the original; bytes already truncated cannot be recovered. If the
 provider refuses a request as too large, Coddy bypasses the threshold for the rest of the
 turn (**`Agent.evictionForced`**). The summary row from a fold inside a turn
 (**`compact_in_turn.go`**) starts with that turn's prompt.
@@ -194,7 +202,7 @@ turn (**`Agent.evictionForced`**). The summary row from a fold inside a turn
 When the summarizer is the session's model, **`compact_cached.go`** builds the request from
 the turn's conversation up to the compaction boundary and appends the summary brief as a
 request-only message. The provider can reuse the matching prefix if it is still cached.
-See [compaction.md](../features/compaction.md).
+With `command_preview` and `restore_on_compaction` both enabled at fold time, and `result_eviction.enable` on, the same-model cached-prefix request can append omitted command output within spare input budget, newest first, if `keep_result` is offered and permitted. It skips already recovered results, never reruns commands and adds no passes. Other-model or flattened fallbacks and ACP-native compaction do not get this extra text. Old previews stay unchanged. The suffix can send sensitive omitted output to the session provider and increase uncached input and latency; a summary remains lossy. A high cache hit does not prove recall, and the same cached prefix with a new suffix can have a lower hit percentage. Both switches default to false. See [compaction.md](../features/compaction.md) for the combinations and practical trade-offs.
 
 ### Reading the cache hit
 

@@ -10,6 +10,7 @@ import (
 	"net"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -27,8 +28,10 @@ import (
 	"github.com/EvilFreelancer/coddy-agent/internal/logger"
 	"github.com/EvilFreelancer/coddy-agent/internal/platform"
 	"github.com/EvilFreelancer/coddy-agent/internal/serve"
+	serveupdates "github.com/EvilFreelancer/coddy-agent/internal/serve/updates"
 	"github.com/EvilFreelancer/coddy-agent/internal/tools"
 	"github.com/EvilFreelancer/coddy-agent/internal/tools/preview"
+	"github.com/EvilFreelancer/coddy-agent/internal/update"
 	"github.com/EvilFreelancer/coddy-agent/internal/version"
 )
 
@@ -48,10 +51,72 @@ func runServe(args []string) error {
 	return runServeContext(context.Background(), args, nil)
 }
 
+func startUpdateService(ctx context.Context, rt *serve.Runtime, home string, handoff *serveupdates.Handoff, stop func()) func() {
+	exe, err := platform.Executable()
+	if err != nil {
+		rt.Log.Error("update service disabled: locate executable", "error", err)
+		return func() {}
+	}
+	exe, err = filepath.Abs(exe)
+	if err != nil {
+		rt.Log.Error("update service disabled: resolve executable", "error", err)
+		return func() {}
+	}
+	if resolved, err := filepath.EvalSymlinks(exe); err == nil {
+		exe = resolved
+	}
+	updateCtx, cancel := context.WithCancel(ctx)
+	service := update.NewService(update.Options{}, home)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		service.Run(updateCtx, func() bool { return rt.Cfg().UpdateChecksEnabled() })
+	}()
+	var restart func() error
+	if handoff != nil {
+		restart = func() error {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			return handoff.Request(exe, service.Status(), stop)
+		}
+	}
+	withdraw := serveupdates.RegisterUpdates(service, restart)
+	return func() {
+		withdraw()
+		cancel()
+		<-done
+	}
+}
+
 func runServeContext(ctx context.Context, args []string, ready func()) error {
+	if report, validating := serveupdates.TakeReadiness(); validating {
+		if err := validateServeUpdate(args); err != nil {
+			return err
+		}
+		return report()
+	}
+	return runServeMode(ctx, args, ready, false)
+}
+
+func validateServeUpdate(args []string) error {
+	return runServeMode(context.Background(), args, nil, true)
+}
+
+func runServeMode(ctx context.Context, args []string, ready func(), validating bool) (retErr error) {
+	var handoff *serveupdates.Handoff
+	var startup *serveupdates.StartupGuard
+	// This defer runs after the other process resources have been released.
+	defer func() {
+		if handoff != nil && handoff.Pending() {
+			retErr = handoff.Restart()
+		} else if startup != nil {
+			retErr = startup.Finish(retErr)
+		}
+	}()
 	// The control verbs come before the flag set, because they are about a
 	// daemon that is already running and share none of its options.
-	if len(args) > 0 {
+	if !validating && len(args) > 0 {
 		switch args[0] {
 		case "install":
 			return runServeInstallCommand(args[1:])
@@ -115,7 +180,7 @@ func runServeContext(ctx context.Context, args []string, ready func()) error {
 		fs.PrintDefaults()
 	}
 	if err := fs.Parse(args); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
+		if !validating && errors.Is(err, flag.ErrHelp) {
 			return nil
 		}
 		return err
@@ -138,6 +203,9 @@ func runServeContext(ctx context.Context, args []string, ready func()) error {
 	// A config check reports on the file and leaves: nothing is created under
 	// the home and no subsystem starts. Next to --dry-run it asks for the full
 	// report instead of the problems-only one.
+	if validating && (*testConfig || *dryRun) {
+		return errors.New("update validation requires serving arguments")
+	}
 	if *testConfig && !*dryRun {
 		return runConfigTest(cli)
 	}
@@ -207,17 +275,22 @@ func runServeContext(ctx context.Context, args []string, ready func()) error {
 	// Both the dispatcher and its worker replay the flag. Keep their console
 	// helpers windowless too, without changing unrelated CLI invocations.
 	role := serve.Role()
-	if *hideTerminal && (role == serve.RoleDispatcher || role == serve.RoleWorker) {
+	if !validating && *hideTerminal && (role == serve.RoleDispatcher || role == serve.RoleWorker) {
 		platform.UseWindowlessCommands()
 	}
 	paths, err := config.Resolve(cli)
 	if err != nil {
 		return err
 	}
-	if err := serve.EnsureHomeLayout(paths.Home); err != nil {
-		return err
+	var cfg *config.Config
+	if validating {
+		cfg, err = loadUpdateValidationConfig(cli, paths)
+	} else {
+		if err := serve.EnsureHomeLayout(paths.Home); err != nil {
+			return err
+		}
+		cfg, err = loadRunConfig(cli)
 	}
-	cfg, err := loadRunConfig(cli)
 	if err != nil {
 		return fmt.Errorf("load config: %w", err)
 	}
@@ -225,12 +298,6 @@ func runServeContext(ctx context.Context, args []string, ready func()) error {
 	if err := applyProcessOverrides(cfg); err != nil {
 		return err
 	}
-
-	log, logCloser, err := logger.New(cfg.Logger)
-	if err != nil {
-		return fmt.Errorf("log: %w", err)
-	}
-	defer func() { _ = logCloser.Close() }()
 
 	httpAddr := httpListenAddr(cfg)
 	swarmAddr := swarmListenAddr(cfg)
@@ -241,8 +308,10 @@ func runServeContext(ctx context.Context, args []string, ready func()) error {
 	wiring := newMetricsWiring(rt)
 	// Package installation and approval precede Resolve, so an extension channel
 	// named by --add-extension is part of the very first supervisor set.
-	installConfiguredExtensions(extensions.NewStore(cfg.Paths.Home), cfg, os.Stderr)
-	installStartupExtensions(extensions.NewStore(cfg.Paths.Home), *addExt, os.Stderr)
+	if !validating {
+		installConfiguredExtensions(extensions.NewStore(cfg.Paths.Home), cfg, os.Stderr)
+		installStartupExtensions(extensions.NewStore(cfg.Paths.Home), *addExt, os.Stderr)
+	}
 	all := subsystems(rt, subsystemDeps{
 		httpListenAddr:  httpListenAddr,
 		swarmListenAddr: swarmListenAddr,
@@ -259,6 +328,15 @@ func runServeContext(ctx context.Context, args []string, ready func()) error {
 	if err != nil {
 		return err
 	}
+
+	if validating {
+		return validateUpdateListeners(cfg, enabled)
+	}
+	log, logCloser, err := logger.New(cfg.Logger)
+	if err != nil {
+		return fmt.Errorf("log: %w", err)
+	}
+	defer func() { _ = logCloser.Close() }()
 
 	// Resolve doubles as the pre-flight for the background forms below: a
 	// configuration this binary cannot honour is refused in the terminal that
@@ -319,6 +397,30 @@ func runServeContext(ctx context.Context, args []string, ready func()) error {
 		}()
 	}
 
+	var restartExit error
+	if serve.Supervised() {
+		restartExit = serve.ExitCodeError{Code: serve.ExitRestart, Err: errUpdateRestart}
+	}
+	handoff = serveupdates.NewHandoff(append([]string{os.Args[0], "serve"}, args...), os.Environ(), restartExit)
+	if runtimeOwner != nil {
+		handoff.WithHome(paths.Home)
+		startup, err = handoff.GuardStartup(ctx)
+		if err != nil {
+			return err
+		}
+		if startup != nil {
+			ctx = startup.Context()
+			defer func() { startup.SettleOnReturn(retErr) }()
+			previousReady := ready
+			ready = func() {
+				startup.Ready()
+				if previousReady != nil {
+					previousReady()
+				}
+			}
+		}
+	}
+
 	if err := rt.Init(serve.Options{
 		CLI:                cli,
 		AdjustConfig:       applyProcessOverrides,
@@ -330,6 +432,12 @@ func runServeContext(ctx context.Context, args []string, ready func()) error {
 	}); err != nil {
 		return err
 	}
+	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	stopForUpdate, drainUpdate := updateShutdown(rt, stop)
+	defer drainUpdate()
+	defer startUpdateService(ctx, rt, paths.Home, handoff, stopForUpdate)()
 	all = runtimeIPCSubsystems(all, rt, subsystemDeps{
 		httpListenAddr:  httpListenAddr,
 		swarmListenAddr: swarmListenAddr,
@@ -403,8 +511,6 @@ func runServeContext(ctx context.Context, args []string, ready func()) error {
 	// agent starts from a tool call must not believe a dispatcher or systemd
 	// will bring it back.
 	_ = os.Unsetenv(serve.EnvRole)
-	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
-	defer stop()
 	if ready != nil {
 		err = sup.Run(ctx, cfg, reloads, ready)
 	} else {
@@ -661,13 +767,18 @@ func subsystems(rt *serve.Runtime, deps subsystemDeps) []serve.Subsystem {
 			// takes effect without anyone reaching the machine.
 			Fingerprint: gateway.Fingerprint,
 			Run: func(ctx context.Context, cfg *config.Config) error {
-				return gateway.ServeTelegram(ctx, gateway.Options{
-					Cfg: cfg, Mgr: rt.Mgr, Log: rt.Log,
+				opts := gateway.Options{
+					RequestUpdateRestart: serveupdates.RequestUpdateRestart,
+					Cfg:                  cfg, Mgr: rt.Mgr, Log: rt.Log,
 					DefaultCWD: rt.Paths.CWD, Mirror: rt, Prompts: rt, Wakes: rt,
 					WebUI: func(c *config.Config) gateway.WebUIAccess {
 						return webUIAccess(c, len(deps.httpAuthTokens) > 0, deps.httpLogin.IsSet())
 					},
-				})
+				}
+				if service := serveupdates.Updates(); service != nil {
+					opts.Updates = service
+				}
+				return gateway.ServeTelegram(ctx, opts)
 			},
 		},
 		{

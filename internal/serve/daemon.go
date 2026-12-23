@@ -177,6 +177,16 @@ func StartDetached(opts DaemonOptions) (Record, error) {
 // running, and cleans up after itself when it is told to stop.
 func RunDispatcher(ctx context.Context, opts DaemonOptions) error {
 	log := opts.logger()
+	// An archive update replaces the dispatcher and worker's on-disk binary.
+	// Resolving our process image afterward can return an unlinked inode
+	// (on Linux /proc/self/exe ends in " (deleted)"). Reopen its launch path.
+	exe, err := platform.Executable()
+	if err != nil {
+		return fmt.Errorf("locate the coddy binary: %w", err)
+	}
+	if resolved, err := filepath.EvalSymlinks(exe); err == nil {
+		exe = resolved
+	}
 	reapAbandonedWorker(opts.Home, log)
 	self := Record{
 		PID:       os.Getpid(),
@@ -216,7 +226,7 @@ func RunDispatcher(ctx context.Context, opts DaemonOptions) error {
 	}
 	d := &Dispatcher{
 		Worker: func(ctx context.Context) (int, error) {
-			code, err := runWorkerProcess(ctx, opts, func(pid int) {
+			code, err := runWorkerProcess(ctx, exe, opts, func(pid int) {
 				note(func(r *Record) {
 					r.WorkerPID = pid
 					r.WorkerIdentity = platform.ProcessStartedAt(pid)
@@ -237,7 +247,7 @@ func RunDispatcher(ctx context.Context, opts DaemonOptions) error {
 		Policy: opts.Policy,
 		Log:    log,
 	}
-	err := d.Run(ctx)
+	err = d.Run(ctx)
 	log.Info("dispatcher stopped")
 	return err
 }
@@ -279,11 +289,7 @@ func reapAbandonedWorker(home string, log *slog.Logger) {
 // worker comes back built from the configuration on disk and from the binary on
 // disk, so a panic that escaped a surface, an OOM kill, or a `coddy update` that
 // replaced the executable are all recovered by the same mechanism.
-func runWorkerProcess(ctx context.Context, opts DaemonOptions, onStart func(pid int)) (int, error) {
-	exe, err := platform.Executable()
-	if err != nil {
-		return 1, fmt.Errorf("locate the coddy binary: %w", err)
-	}
+func runWorkerProcess(ctx context.Context, exe string, opts DaemonOptions, onStart func(pid int)) (int, error) {
 	cmd := exec.Command(exe, append([]string{"serve"}, opts.Args...)...)
 	cmd.Env = append(os.Environ(), EnvRole+"="+RoleWorker)
 	// The dispatcher's own output is already the log file, so the worker writing

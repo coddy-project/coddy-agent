@@ -1,4 +1,4 @@
-Feature: Context overflow protection for read, grep and listing results
+Feature: Context protection for tool results
   Paging a large file, running wide searches or listing folders would otherwise
   pin every result in the LLM context forever. Unmarked read/grep results are
   collapsed to short placeholders when building the request, while the model keeps
@@ -7,9 +7,10 @@ Feature: Context overflow protection for read, grep and listing results
   collapsed. Tool output is also capped by a per-tool line limit. The persisted
   transcript always keeps every result in full.
 
-  It holds off until the conversation actually needs the room: a placeholder that
+  Age eviction waits until the conversation needs the room: a placeholder that
   appears mid-history invalidates every token the provider cached behind it, so a
-  short session is sent untouched.
+  short session keeps its read, grep and listing results. Optional command
+  previews are fixed from the first request that carries the result.
 
   Scenario: A short conversation reaches the model with every result intact
     Given a workspace file "big.go" with 30 numbered lines
@@ -40,6 +41,17 @@ Feature: Context overflow protection for read, grep and listing results
     And the next LLM request keeps the listings of the last 3 steps verbatim
     And the next LLM request has one tool result per tool call
     And the persisted transcript still contains every listing in full
+
+  Scenario: Command recovery appends a result without rewriting the preview
+    Given command previews are enabled and a command produces a large result
+    When the model requests the retained output using the first preview
+    Then keep_result appends the output without changing the preview or rerunning the command
+    And the next LLM request has one tool result per tool call
+
+  Scenario: Compaction reads a missing command detail without changing the cached prefix
+    Given command previews are enabled and a command produces a large result
+    When Coddy summarizes the turn with command restoration enabled
+    Then only the summary instruction includes the missing command detail
 
   Scenario: A wide grep result is capped by the tool output limit
     Given a workspace file "dups.txt" with 300 lines matching "dup"

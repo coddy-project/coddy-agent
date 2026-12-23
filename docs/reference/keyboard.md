@@ -97,6 +97,7 @@ The composer is a plain `textarea`; keys not listed here keep their browser mean
 
 | Key | Where | Action |
 |---|---|---|
+| `/` | [Prompt history](../surfaces/web-ui.md#prompt-history), outside text fields | focus the search field |
 | Enter | composer, any device with a keyboard, a narrow window included | send when idle; while a turn runs, queue text and attachments in the configured `agent.queue_mode` (first use asks which mode to prefer) |
 | Tab | composer while a turn runs, with a draft and no picker open | queue text and attachments in the mode opposite to the Enter preference |
 | Shift+Enter | composer | newline (browser default, not intercepted) |

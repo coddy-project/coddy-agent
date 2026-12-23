@@ -115,6 +115,9 @@ func (a *Agent) previousPrefixMeasurement(model string, window int) *session.Con
 }
 
 func (a *Agent) captureAuxiliary(transport llmTransport, guarded bool) session.AuxiliaryProvenance {
+	// A command supplement can disclose output absent from the original
+	// request. Bind it to the same policy even for non-Responses clients.
+	guarded = guarded || a.restoreCommandsOnFold()
 	p := sessionStatePtr(a.state).CaptureAuxiliaryProvenance(transport.config, guarded && transport.config == a.cfg)
 	if live, ok := a.subagentRuntime.(interface{ Cfg() *config.Config }); ok {
 		p = p.WithLiveConfig(live.Cfg)
@@ -198,6 +201,14 @@ func cachedCompactionInstruction(spec cachedFoldSpec) string {
 4. Exact file paths, function/type names, commands, and configuration values that matter for continuing.
 5. Unresolved questions and concrete next steps.
 `)
+	}
+	// Provider adapters omit AgentTools. Keep the cached prefix untouched
+	// and add reports only for messages that will be folded.
+	var evidence llm.AgentEvidenceBudget
+	for _, m := range spec.Window[:spec.Cut] {
+		if m.Role == llm.RoleAssistant && len(m.AgentTools) > 0 {
+			evidence.Write(&b, m.AgentTools)
+		}
 	}
 	b.WriteString("\nAnswer with the summary itself: plain markdown, no preamble, no closing remarks, and no tool call. Do not invent facts the conversation does not carry.")
 	if s := strings.TrimSpace(spec.Instructions); s != "" {
@@ -367,6 +378,8 @@ func (a *Agent) cachedFold(ctx context.Context, chain []compactionCandidate, spe
 	if !compatible() {
 		return "", "", false
 	}
+	// Resolve the provider before checking whether it may receive extra output.
+	a.appendCommandSupplement(req, send, spec)
 	resp, err := provider.Complete(ctx, req, send.Tools)
 	if chain[0].merge.record(ctx, resp) != nil {
 		return "", "", false

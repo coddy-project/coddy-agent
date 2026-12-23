@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>What the model sees of command output</title>
+    <link rel="stylesheet" href="diagram.css" />
+    <style>
+      .flow {
+        grid-template-columns: 280px 360px 1fr;
+        gap: 36px;
+      }
+      .entry {
+        min-height: 73px;
+      }
+      .compare {
+        border-collapse: collapse;
+        width: 100%;
+      }
+      .compare th,
+      .compare td {
+        padding: 8px 13px;
+        text-align: left;
+        border-bottom: 1px solid var(--rule);
+      }
+      .compare thead {
+        background: var(--panel);
+      }
+      .compare tbody th {
+        font-weight: 600;
+      }
+      .outcome {
+        margin: 16px 0 0;
+      }
+    </style>
+  </head>
+  <body style="--width: 1280px">
+    <h1>What the model sees of command output</h1>
+    <p class="lead">Previews shrink ordinary requests. Restoration gives the summarizer more evidence without changing the request prefix.</p>
+
+    <div class="cols flow">
+      <section>
+        <h2>1. Retained result</h2>
+        <div class="box green b entry" id="retained">
+          <code>run_command</code> result in history
+          <small>Beginning + middle + end</small>
+        </div>
+        <p class="note">Coddy keeps the original text within the command's output limits.</p>
+        <p class="note">Both options require <code>result_eviction.enable</code> and <code>keep_result</code> to be offered.</p>
+      </section>
+
+      <section>
+        <h2>2. Ordinary turn</h2>
+        <div class="stack">
+          <div class="box blue b entry" id="preview">
+            Stable preview from the first send
+            <small>Beginning + […] + end, with an opaque <code>command_id</code></small>
+          </div>
+          <div class="box green">
+            <code>keep_result</code> with <code>command_id</code>
+            <small>Appends the retained text as a separate tool result. No rerun or rewrite of the preview.</small>
+          </div>
+        </div>
+        <p class="note"><code>command_preview</code> applies to eligible new results. Changing the setting doesn't rewrite earlier previews.</p>
+        <p class="note">The model can request the original while it remains in active history.</p>
+      </section>
+
+      <section>
+        <h2>3. Eligible same-model fold</h2>
+        <div class="stack">
+          <div class="box green b entry" id="prefix">
+            Cacheable prefix stays unchanged
+            <small>Turn's system message, tools and history up to the cut, including previews as sent</small>
+          </div>
+          <div class="box blue">
+            Final ephemeral suffix: summary instruction
+            <small>With <code>restore_on_compaction</code>, add only unrecovered middles from the fold, newest first. Include whole sections that fit, up to 32 KiB including escaping.</small>
+          </div>
+        </div>
+        <p class="note">A hook that can gate <code>keep_result</code> disables automatic restoration. No extra pass. Other-model, standalone fallback and ACP-native folds get no supplement.</p>
+      </section>
+    </div>
+
+    <div class="sep"></div>
+
+    <section>
+      <h2>4. Which output reaches the model?</h2>
+      <table class="compare">
+        <thead>
+          <tr>
+            <th scope="col">Settings kept through the fold</th>
+            <th scope="col">Ordinary turn</th>
+            <th scope="col">Summary request for the folded history</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <th scope="row">Both off (default)</th>
+            <td>Full retained output</td>
+            <td>Full retained output; nothing to restore</td>
+          </tr>
+          <tr>
+            <th scope="row">Previews only</th>
+            <td>Both ends; full output on request</td>
+            <td>Previews and previously recovered results</td>
+          </tr>
+          <tr>
+            <th scope="row">Both on</th>
+            <td>Both ends; full output on request</td>
+            <td>Also omitted middles, if eligible and space allows</td>
+          </tr>
+        </tbody>
+      </table>
+      <p class="note outcome">
+        <strong>After the fold:</strong> The model can use what the summary carried forward and what stayed in active history.
+        More input can help the summary retain details, but neither recall nor a provider cache hit is guaranteed.
+      </p>
+    </section>
+
+    <script src="diagram.js"></script>
+    <script>
+      wires([
+        { from: "#retained", to: "#preview", route: "straight" },
+        { from: "#preview", to: "#prefix", route: "straight", color: "green" },
+      ]);
+    </script>
+  </body>
+</html>

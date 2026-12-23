@@ -207,7 +207,7 @@ func (b *Bot) handleCallback(ctx context.Context, bot *tgbotapi.BotAPI, cbq *tgb
 
 	// The MCP switches change the whole agent's configuration, and in a
 	// group the model and the session are everybody's: both are the admins'.
-	if (action == callbackActionMCP || action == callbackActionResume || (isGroup && action == callbackActionModel)) && !b.cfg.IsAdmin(userID) {
+	if (action == callbackActionMCP || action == callbackActionResume || action == callbackActionUpdate || (isGroup && action == callbackActionModel)) && !b.cfg.IsAdmin(userID) {
 		b.log.Debug("telegram: callback refused", "reason", "admin-only", "action", action, "user", userID, "chat", chatID)
 		b.replyToTap(bot, cbq, adminOnlyNote)
 		return
@@ -225,6 +225,10 @@ func (b *Bot) handleCallback(ctx context.Context, bot *tgbotapi.BotAPI, cbq *tgb
 	}
 	if action == callbackActionMCP {
 		b.handleMCPCallback(ctx, bot, cbq, payload)
+		return
+	}
+	if action == callbackActionUpdate {
+		b.handleUpdateCallback(ctx, bot, cbq, payload)
 		return
 	}
 
@@ -275,7 +279,7 @@ func (b *Bot) replyToTap(bot *tgbotapi.BotAPI, cbq *tgbotapi.CallbackQuery, text
 // knownCallbackAction reports whether action names a keyboard this bot sends.
 func knownCallbackAction(action string) bool {
 	switch action {
-	case callbackActionModel, callbackActionResume, callbackActionMCP:
+	case callbackActionModel, callbackActionResume, callbackActionMCP, callbackActionUpdate:
 		return true
 	}
 	return false

@@ -11,6 +11,15 @@ import (
 // The server gallery is read by the browser tests, with authenticated API bytes stubbed.
 func TestWebUIWallpaperGalleryFeature(t *testing.T) {
 	steps := []struct{ step, file, name string }{
+		{`^a generated image offers a wallpaper preview$`,
+			"src/ui/messages/AssistantMessage.test.tsx",
+			"offers a wallpaper preview for a generated image"},
+		{`^applying a wallpaper keeps the current theme by default$`,
+			"src/ui/theme/ImageAppearance.test.tsx",
+			"applying just the wallpaper keeps the active extension theme and cookie through undo"},
+		{`^only confirmation uploads the picture and applies the selected theme and background$`,
+			"src/ui/theme/ImageAppearance.test.tsx",
+			"previews without uploading, then applies the combined choice and undoes it"},
 		{`^Coddy System opens without a picture and Orbit works across themes$`,
 			"src/ui/theme/BackdropSettings.test.tsx",
 			"Settings → Appearance → Wallpaper Coddy System opens without a picture and Orbit works across themes"},

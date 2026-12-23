@@ -203,6 +203,14 @@ type App struct {
 
 	slashServer []tui.AutocompleteItem
 
+	// updates owns the local binary; serverUpdates is set for --remote and
+	// attached local runtimes. Their snapshots feed the header hints.
+	updates       consoleUpdateService
+	serverUpdates serverUpdateClient
+	localUpdate   consoleUpdateStatus
+	serverUpdate  consoleUpdateStatus
+	updateBusy    bool
+
 	updatesCh chan updateMsg
 	permCh    chan permRequest
 	questCh   chan questRequest
@@ -645,6 +653,8 @@ func (a *App) Run(ctx context.Context) error {
 	// puts it away and the header keeps pointing at /login.
 	a.maybeOpenProviderPicker()
 	render.now()
+	// Release requests begin only once the operator can see and use the console.
+	a.startUpdateChecks()
 	for {
 		select {
 		case <-ctx.Done():
@@ -1635,6 +1645,7 @@ func (a *App) slashCatalog() []tui.AutocompleteItem {
 		tui.AutocompleteItem{Value: "hotkeys", Label: "hotkeys", Description: "Show keyboard shortcuts"},
 		tui.AutocompleteItem{Value: "queue", Label: "queue", Description: "List, drop or clear the messages queued for the running turn"},
 		tui.AutocompleteItem{Value: "usage", Label: "usage", Description: "Show the provider's account usage and limits"},
+		tui.AutocompleteItem{Value: "update", Label: "update", Description: "Install a newer Coddy release; /update server updates an attached server"},
 		tui.AutocompleteItem{Value: "tasks", Label: "tasks", Description: "List the session's background tasks, read their output, stop one"},
 		tui.AutocompleteItem{Value: "mcp", Label: "mcp", Description: "Manage MCP servers, tools and workspace trust"},
 		tui.AutocompleteItem{Value: "goal", Label: "goal", Description: "Show and manage the session goal; /goal <objective> sets one and starts work"},

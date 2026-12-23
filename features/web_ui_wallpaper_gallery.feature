@@ -10,6 +10,11 @@ Feature: Manage the selected server's wallpaper gallery
     Then Appearance offers a compact always-visible gallery
     And a selected thumbnail is marked without a duplicate preview
 
+  Scenario: Choose a background from chat
+    Then a generated image offers a wallpaper preview
+    And applying a wallpaper keeps the current theme by default
+    And only confirmation uploads the picture and applies the selected theme and background
+
   Scenario: Upload while keeping a background
     Then upload preserves an existing private background exactly and never uploads it automatically
 

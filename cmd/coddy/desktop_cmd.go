@@ -49,6 +49,7 @@ import (
 	"github.com/EvilFreelancer/coddy-agent/internal/localipc"
 	"github.com/EvilFreelancer/coddy-agent/internal/logger"
 	"github.com/EvilFreelancer/coddy-agent/internal/serve"
+	serveupdates "github.com/EvilFreelancer/coddy-agent/internal/serve/updates"
 	"github.com/EvilFreelancer/coddy-agent/internal/skills"
 	"github.com/EvilFreelancer/coddy-agent/internal/version"
 )
@@ -65,7 +66,17 @@ func runDesktop(args []string) error {
 	return nil
 }
 
-func runDesktopWindow(args []string) error {
+func runDesktopWindow(args []string) (retErr error) {
+	probeReady, validating := serveupdates.TakeReadiness()
+	var handoff *serveupdates.Handoff
+	var startup *serveupdates.StartupGuard
+	defer func() {
+		if handoff != nil && handoff.Pending() {
+			retErr = handoff.Restart()
+		} else if startup != nil {
+			retErr = startup.Finish(retErr)
+		}
+	}()
 	fs := flag.NewFlagSet("coddy desktop", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
 	cfgPath := fs.String("config", "", "path to config.yaml (CODDY_CONFIG, else <home>/config.yaml)")
@@ -85,13 +96,16 @@ func runDesktopWindow(args []string) error {
 		fs.PrintDefaults()
 	}
 	if err := fs.Parse(args); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
+		if !validating && errors.Is(err, flag.ErrHelp) {
 			return nil
 		}
 		return err
 	}
 	if fs.NArg() > 0 {
 		return fmt.Errorf("unknown argument %q: coddy desktop takes flags only", fs.Arg(0))
+	}
+	if validating && (*installShortcut || *testConfig) {
+		return errors.New("update validation requires desktop launch arguments")
 	}
 	if *installShortcut {
 		if *testConfig {
@@ -113,6 +127,28 @@ func runDesktopWindow(args []string) error {
 	paths, err := config.Resolve(cli)
 	if err != nil {
 		return err
+	}
+	if validating {
+		cfg, err := loadUpdateValidationConfig(cli, paths)
+		if err != nil {
+			return err
+		}
+		if err := desktopConfigAdjust(strings.TrimSpace(*logLevel))(cfg); err != nil {
+			return err
+		}
+		rt := &serve.Runtime{}
+		// The actual launcher can fall back to a free port, so only require a
+		// free loopback socket. Public listeners retain their configured addresses.
+		deps := desktopSubsystemDeps(paths.Home, newMetricsWiring(rt), strings.TrimSpace(*logLevel))
+		all := desktopSubsystems(rt, deps, "127.0.0.1:0", !*keepAuth, nil)
+		enabled, err := serve.Resolve(cfg, all)
+		if err != nil {
+			return err
+		}
+		if err := validateUpdateListeners(cfg, enabled); err != nil {
+			return err
+		}
+		return probeReady()
 	}
 	if err := serve.EnsureHomeLayout(paths.Home); err != nil {
 		return err
@@ -188,6 +224,16 @@ func runDesktopWindow(args []string) error {
 		}
 	}()
 
+	handoff = serveupdates.NewHandoff(append([]string{os.Args[0], "desktop"}, args...), os.Environ(), nil).WithHome(paths.Home)
+	startup, err = handoff.GuardStartup(ctx)
+	if err != nil {
+		return err
+	}
+	if startup != nil {
+		ctx = startup.Context()
+		defer func() { startup.SettleOnReturn(retErr) }()
+	}
+
 	rt := &serve.Runtime{}
 	if err := rt.Init(serve.Options{
 		CLI:           cli,
@@ -214,6 +260,8 @@ func runDesktopWindow(args []string) error {
 	// page is served the moment the surface is up and the browser window
 	// appears a second later; the launcher attaches the window to it then.
 	windowHandle := desktop.NewWindowHandle()
+	stopForUpdate, drainUpdate := updateShutdown(rt, stop)
+	defer drainUpdate()
 	return desktop.Run(ctx, desktop.Options{
 		Home:          paths.Home,
 		Window:        strings.TrimSpace(*window),
@@ -224,7 +272,7 @@ func runDesktopWindow(args []string) error {
 		NewChat:       *newChat,
 		CWD:           paths.CWD,
 		RecentFolders: recentWorkspaces(rt, log),
-		Serve:         serveHTTPWithOwner(rt, paths.Home, !*keepAuth, windowHandle, wiring, strings.TrimSpace(*logLevel), runtimeOwner),
+		Serve:         serveHTTPWithOwner(rt, paths.Home, !*keepAuth, windowHandle, wiring, strings.TrimSpace(*logLevel), runtimeOwner, desktopUpdate{handoff, stopForUpdate, startup}),
 	})
 }
 
@@ -273,25 +321,19 @@ func recentWorkspaces(rt *serve.Runtime, log *slog.Logger) []string {
 // bound by a `coddy serve` of the same home, a token a gateway refuses -
 // stops alone instead of taking the window down with it.
 func serveHTTP(rt *serve.Runtime, home string, noAuth bool, window *desktop.WindowHandle, wiring metricsWiring, logLevel string) func(context.Context, string) error {
-	return serveHTTPWithOwner(rt, home, noAuth, window, wiring, logLevel, nil)
+	return serveHTTPWithOwner(rt, home, noAuth, window, wiring, logLevel, nil, desktopUpdate{})
 }
 
-func serveHTTPWithOwner(rt *serve.Runtime, home string, noAuth bool, window *desktop.WindowHandle, wiring metricsWiring, logLevel string, runtimeOwner *localipc.Owner) func(context.Context, string) error {
+type desktopUpdate struct {
+	handoff *serveupdates.Handoff
+	stop    func()
+	startup *serveupdates.StartupGuard
+}
+
+func serveHTTPWithOwner(rt *serve.Runtime, home string, noAuth bool, window *desktop.WindowHandle, wiring metricsWiring, logLevel string, runtimeOwner *localipc.Owner, updates desktopUpdate) func(context.Context, string) error {
 	return func(ctx context.Context, addr string) error {
-		deps := subsystemDeps{
-			httpListenAddr: func(c *config.Config) string {
-				return net.JoinHostPort(c.HTTPServer.DefaultListenHost(), c.HTTPServer.DefaultListenPortString())
-			},
-			swarmListenAddr: func(c *config.Config) string {
-				return net.JoinHostPort(c.Swarm.Host, strconv.Itoa(c.Swarm.EffectivePort()))
-			},
-			home:            home,
-			httpAuthTokens:  outOfBandTokens("", httpserver.TokenEnvVar),
-			httpLogin:       outOfBandLogin(),
-			swarmAuthTokens: outOfBandTokens("", swarm.TokenEnvVar),
-			adjust:          desktopConfigAdjust(logLevel),
-			metrics:         wiring,
-		}
+		defer startUpdateService(ctx, rt, home, updates.handoff, updates.stop)()
+		deps := desktopSubsystemDeps(home, wiring, logLevel)
 		all := desktopSubsystems(rt, deps, addr, noAuth, window)
 		all = runtimeIPCSubsystems(all, rt, deps, runtimeOwner)
 		cfg := rt.Cfg()
@@ -306,7 +348,28 @@ func serveHTTPWithOwner(rt *serve.Runtime, home string, noAuth bool, window *des
 		// start it again, so a change this process cannot adopt is a warning
 		// in the log, not an exit.
 		sup.Restartable = false
+
+		if updates.startup != nil {
+			return sup.Run(ctx, cfg, reloads, updates.startup.Ready)
+		}
 		return sup.Run(ctx, cfg, reloads)
+	}
+}
+
+func desktopSubsystemDeps(home string, wiring metricsWiring, logLevel string) subsystemDeps {
+	return subsystemDeps{
+		httpListenAddr: func(c *config.Config) string {
+			return net.JoinHostPort(c.HTTPServer.DefaultListenHost(), c.HTTPServer.DefaultListenPortString())
+		},
+		swarmListenAddr: func(c *config.Config) string {
+			return net.JoinHostPort(c.Swarm.Host, strconv.Itoa(c.Swarm.EffectivePort()))
+		},
+		home:            home,
+		httpAuthTokens:  outOfBandTokens("", httpserver.TokenEnvVar),
+		httpLogin:       outOfBandLogin(),
+		swarmAuthTokens: outOfBandTokens("", swarm.TokenEnvVar),
+		adjust:          desktopConfigAdjust(logLevel),
+		metrics:         wiring,
 	}
 }
 
@@ -350,6 +413,7 @@ func desktopWindowSubsystem(rt *serve.Runtime, deps subsystemDeps, addr string, 
 		ConfigKey:     "coddy desktop",
 		BuildTag:      "desktop",
 		Available:     httpserver.Available,
+		ManualReady:   true,
 		NeedsSessions: true,
 		// The window is this surface, so the key that decides whether a server
 		// runs it does not speak for it: `httpserver.enable: false`, set for a

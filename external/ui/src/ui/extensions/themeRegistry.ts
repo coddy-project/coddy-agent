@@ -8,6 +8,7 @@ import {
 } from "../theme/themeCookie";
 import {
   applyUiTheme,
+  beginUiThemeChoice,
   readAppliedUiTheme,
   setUiTheme,
   UI_THEME_DEFAULT,
@@ -239,7 +240,8 @@ export class ExtensionThemeRegistry {
 
   /** Applies a built-in immediately, or fetches and installs a dynamic layer
    * before its id becomes active. Failure and an unknown id both select dark. */
-  async apply(mode: UiThemeMode): Promise<UiThemeMode> {
+  async apply(mode: UiThemeMode, signal?: AbortSignal): Promise<UiThemeMode> {
+    if (signal?.aborted) return readAppliedUiTheme();
     const operation = ++this.operation;
     if (isBuiltInUiThemeMode(mode)) {
       this.removeActiveStyles();
@@ -255,7 +257,16 @@ export class ExtensionThemeRegistry {
       this.fallback();
       return UI_THEME_DEFAULT;
     }
-    return this.load(row, operation);
+    beginUiThemeChoice();
+    const cancel = () => {
+      if (this.operation === operation) ++this.operation;
+    };
+    signal?.addEventListener("abort", cancel, { once: true });
+    try {
+      return await this.load(row, operation);
+    } finally {
+      signal?.removeEventListener("abort", cancel);
+    }
   }
 
   private async load(

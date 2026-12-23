@@ -7,6 +7,7 @@
 package gateway
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -16,6 +17,7 @@ import (
 	"github.com/EvilFreelancer/coddy-agent/internal/agent"
 	"github.com/EvilFreelancer/coddy-agent/internal/config"
 	"github.com/EvilFreelancer/coddy-agent/internal/session"
+	"github.com/EvilFreelancer/coddy-agent/internal/update"
 )
 
 // PromptSurfaces is where an adapter offers to show the permission prompt of a
@@ -27,6 +29,8 @@ type PromptSurfaces interface {
 
 // Options are what one gateway hub is built from.
 type Options struct {
+	Updates              UpdateService
+	RequestUpdateRestart func() error
 	// Cfg is the configuration the adapters start with.
 	Cfg *config.Config
 	// Mgr owns the sessions the chats talk to.
@@ -51,6 +55,13 @@ type Options struct {
 	// said otherwise: the menu button is shown to everybody who opens the bot.
 	// Nil reads as WebUIElsewhere.
 	WebUI func(*config.Config) WebUIAccess
+}
+
+// UpdateService is the server update service exposed to the gateway.
+type UpdateService interface {
+	Status() update.Status
+	Check(context.Context) (update.Status, error)
+	Install(context.Context, string) error
 }
 
 // WebUIAccess is what the web UI a bot would advertise asks of a visitor.

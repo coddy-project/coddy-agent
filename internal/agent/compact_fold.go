@@ -107,8 +107,9 @@ func nextCompactionChunk(msgs []llm.Message, room int) compactionChunk {
 	}
 	var b strings.Builder
 	used := 0
+	var evidence llm.AgentEvidenceBudget
 	for i, m := range msgs {
-		text := renderCompactionMessage(m)
+		text := renderCompactionMessage(m, &evidence)
 		n := session.EstimateContextTokens(text)
 		if i > 0 && used+n > room {
 			return compactionChunk{count: i, body: b.String()}
@@ -391,8 +392,9 @@ func plannedCompactionSteps(head []llm.Message, budget int) int {
 		return 1
 	}
 	total := 0
+	var evidence llm.AgentEvidenceBudget
 	for _, m := range head {
-		total += session.EstimateContextTokens(renderCompactionMessage(m))
+		total += session.EstimateContextTokens(renderCompactionMessage(m, &evidence))
 	}
 	steps := (total + budget - 1) / budget
 	if steps < 1 {

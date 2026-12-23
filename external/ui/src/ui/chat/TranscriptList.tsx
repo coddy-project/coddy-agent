@@ -1,7 +1,6 @@
 import {
   useEffect,
   useLayoutEffect,
-  useMemo,
   useRef,
   useState,
   type MutableRefObject,
@@ -11,7 +10,6 @@ import {
 
 import { MessageList, type MessageListProps } from "../messages/MessageList";
 import { TranscriptEarlierControl } from "./TranscriptEarlierControl";
-import { promptWaitsInLastTurn } from "./transcriptRenderWindow";
 import type { TranscriptItem } from "./types";
 import {
   transcriptWindowSupported,
@@ -22,6 +20,7 @@ import {
 export type TranscriptListHandle = {
   /** The window reaches the newest row. */
   attached: boolean;
+  jumpToRow: (id: string, smooth?: boolean) => boolean;
   /** Puts the window back on the newest rows; `then` runs once it is. */
   attachToTail: (then?: () => void) => void;
 };
@@ -47,20 +46,21 @@ export function TranscriptList(props: {
   handleRef: MutableRefObject<TranscriptListHandle | null>;
   /** Called after the window reached or left the newest row. */
   onAttachedChange: (attached: boolean) => void;
-  messageList: Omit<MessageListProps, "items" | "renderStart" | "renderEnd">;
-  /** Shown after the newest row, and only while it is rendered. */
+  messageList: Omit<
+    MessageListProps,
+    | "items"
+    | "renderStart"
+    | "renderEnd"
+    | "renderPinnedIndices"
+    | "renderWindowEdge"
+  >;
+  /** Shown after the newest row; a waiting card also stays mounted while detached. */
   tail?: ReactNode;
   /** The tail holds a prompt the reader has to answer (a background
    *  subagent's permission card). */
   tailWaits?: boolean;
 }) {
   const listRef = useRef<HTMLDivElement | null>(null);
-  // A prompt still waiting for its answer keeps its row, its choices and its
-  // typed text: the window does not drop the bottom while one is there.
-  const promptWaits = useMemo(
-    () => promptWaitsInLastTurn(props.items),
-    [props.items],
-  );
   const [enabled] = useState(transcriptWindowSupported);
   const onLoadOlderRef = useRef(props.onLoadOlder);
   onLoadOlderRef.current = props.onLoadOlder;
@@ -76,12 +76,13 @@ export function TranscriptList(props: {
     olderFailed: props.olderLoad === "error",
     onLoadOlder: () => onLoadOlderRef.current(),
     stickToBottomRef: props.stickToBottomRef,
-    pinTail: promptWaits || props.tailWaits === true,
+    pinTail: props.tailWaits === true,
   });
 
   useLayoutEffect(() => {
     props.handleRef.current = {
       attached: win.attached,
+      jumpToRow: win.jumpToRow,
       attachToTail: win.attachToTail,
     };
   });
@@ -108,16 +109,18 @@ export function TranscriptList(props: {
         items={props.items}
         renderStart={win.start}
         renderEnd={win.end}
+        renderPinnedIndices={win.pinnedIndices}
+        renderWindowEdge={
+          !win.attached ? (
+            <div
+              ref={win.bottomSentinelRef}
+              className="transcript-window-edge"
+              aria-hidden
+            />
+          ) : null
+        }
       />
-      {win.attached ? (
-        props.tail
-      ) : (
-        <div
-          ref={win.bottomSentinelRef}
-          className="transcript-window-edge"
-          aria-hidden
-        />
-      )}
+      {win.attached || props.tailWaits ? props.tail : null}
     </div>
   );
 }
