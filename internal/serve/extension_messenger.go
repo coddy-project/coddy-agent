@@ -192,12 +192,12 @@ func (c *extensionMessengerConversation) Deliver(ctx context.Context, delivery c
 	delivery.SessionID = sessionID
 	state, err := c.messengerState(ctx, delivery.Peer, sessionID, session.GatewayOrigin("extension-"+c.entry.ID))
 	if err != nil {
-		return channel.Answer{}, err
+		return channel.Answer{SessionID: sessionID}, err
 	}
 	beforeMessages := state.MessageCount()
 	attachmentBlocks, imageParts, err := c.prepareAttachments(state, delivery)
 	if err != nil {
-		return channel.Answer{}, err
+		return channel.Answer{SessionID: sessionID}, err
 	}
 	prompt := []acp.ContentBlock{{Type: acp.ContentTypeText, Text: delivery.Message.Text}}
 	prompt = append(prompt, attachmentBlocks...)

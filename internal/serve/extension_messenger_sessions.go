@@ -63,6 +63,27 @@ func (c *extensionMessengerConversation) SessionCurrent(peer channel.Peer, sessi
 	return c.sessions.BoundSession(peer.Conversation(), defaultID, c.canBrowseSessions(peer)) == sessionID
 }
 
+// AllowSessionReplay checks policy that may have changed while the channel
+// was offline. Never open or create a session to retry an outgoing message.
+func (c *extensionMessengerConversation) AllowSessionReplay(peer channel.Peer, id string) bool {
+	if c.checkPeerAccess(peer) != nil {
+		return false
+	}
+	cwd, promised, err := c.workspaceFor(peer)
+	if err != nil || !promised {
+		return err == nil
+	}
+	if state := c.runtime.Mgr.SessionByID(id); state != nil {
+		return session.SameWorkspacePath(state.GetCWD(), cwd)
+	}
+	store := c.runtime.Mgr.FileStore()
+	if store == nil || store.Root == "" {
+		return false
+	}
+	meta, err := store.ReadMeta(id)
+	return err == nil && !meta.IsSubagentRun() && session.SameWorkspacePath(meta.CWD, cwd)
+}
+
 func (c *extensionMessengerConversation) ownsSession(peer channel.Peer, sessionID string) bool {
 	if sessionID == channel.SessionID(c.entry.ID, c.channel.ID, peer) {
 		return true

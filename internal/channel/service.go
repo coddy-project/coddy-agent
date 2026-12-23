@@ -110,6 +110,10 @@ type sessionChecker interface {
 	SessionCurrent(Peer, string) bool
 }
 
+type sessionReplayChecker interface {
+	AllowSessionReplay(Peer, string) bool
+}
+
 type sessionCheckKey struct{}
 
 type sessionCheck struct {
@@ -126,6 +130,12 @@ func (r *Runner) withSessionCheck(ctx context.Context, peer Peer, sessionID stri
 		return ctx
 	}
 	return context.WithValue(ctx, sessionCheckKey{}, sessionCheck{checker, peer, sessionID})
+}
+
+// AskForDelivery guards the original chat even when a group permission
+// request is sent to an administrator in a separate conversation.
+func (r *Runner) AskForDelivery(ctx context.Context, delivery Delivery, request AskRequest) (AskResult, error) {
+	return r.Ask(r.withSessionCheck(ctx, delivery.Peer, delivery.SessionID), request)
 }
 
 func outputSession(ctx context.Context) sessionCheck {
@@ -856,7 +866,9 @@ func (r *Runner) flush(base context.Context) {
 				continue
 			}
 		}
-		if outputSession(ctx).changed() {
+		check := outputSession(ctx)
+		policy, guarded := check.checker.(sessionReplayChecker)
+		if check.changed() || guarded && !policy.AllowSessionReplay(check.peer, check.id) {
 			err = errSessionChanged
 		} else if entry.NeedsSplit {
 			pieces, splitErr := r.sender.Split(ctx, entry.Text, entry.Format)

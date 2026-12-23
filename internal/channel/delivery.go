@@ -194,9 +194,9 @@ func (s *Sender) call(ctx context.Context, conversation string, write bool, oper
 		if err := s.clock.wait(ctx, wait); err != nil {
 			return err
 		}
-		if session.changed() {
-			return errSessionChanged
-		}
+	}
+	if session.changed() {
+		return errSessionChanged
 	}
 	return call(ctx, s.platform, operation, payload, into)
 }
