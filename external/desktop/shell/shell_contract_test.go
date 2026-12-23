@@ -95,7 +95,7 @@ func TestFramelessWindowEdgesResizeByPointer(t *testing.T) {
 	script := shellSource(t, "shell.js")
 	requireShellSource(t, script,
 		"function resizeWindowFrom(e)",
-		`askWindow("resize-begin")`,
+		`postWindow("resize-begin", { direction })`,
 		`askWindow("resize-by", { direction, x: dx, y: dy })`,
 		`askWindow("move-end")`,
 	)
@@ -120,7 +120,7 @@ func TestTabsReorderByPointerWithoutChangingClicks(t *testing.T) {
 		"function moveTab(tabUid, index)",
 		`button.addEventListener("pointerdown", (e) => dragTabFrom(e, tab, button));`,
 		"if (e.button !== 0 || e.target.closest",
-		"Math.abs(m.clientX - startX) < DRAG_THRESHOLD_PX",
+		"Math.abs(m.clientX - startX) < TAB_DRAG_THRESHOLD_PX",
 		"tabs.splice(from, 1)",
 		"tabs.splice(index, 0, tab)",
 		"save();",

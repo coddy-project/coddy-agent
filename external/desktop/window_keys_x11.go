@@ -66,6 +66,12 @@ func (c *x11Control) grabChords(deliver func(string)) {
 		logger(c.log).Debug("this keyboard map names no key the chords could be taken by")
 		return
 	}
+	c.bindChords(win, codes)
+	go c.readChords(codes)
+}
+
+// A new main window needs the same passive grabs, not a second event reader.
+func (c *x11Control) bindChords(win xproto.Window, codes map[chordCode]string) {
 	for key, chord := range codes {
 		base := uint16(xproto.ModMaskControl)
 		if key.shift {
@@ -89,7 +95,6 @@ func (c *x11Control) grabChords(deliver func(string)) {
 		xproto.CwEventMask, []uint32{uint32(xproto.EventMaskPropertyChange)}).Check(); err != nil {
 		logger(c.log).Debug("the window's properties could not be watched", "error", err)
 	}
-	go c.readChords(codes)
 }
 
 // chordCode is one taken key as the event loop sees it: which key, and whether

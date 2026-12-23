@@ -160,7 +160,17 @@ func (h *WindowHandle) OpenTab(cwd string) error {
 	return nil
 }
 
-func (h *WindowHandle) Supported() bool          { return h.current().Supported() }
+func (h *WindowHandle) Supported() bool { return h.current().Supported() }
+
+func (h *WindowHandle) TargetWindow(id string, bind bool) *shell.WindowTarget {
+	if c, ok := h.current().(interface {
+		TargetWindow(string, bool) *shell.WindowTarget
+	}); ok {
+		return c.TargetWindow(id, bind)
+	}
+	return nil
+}
+
 func (h *WindowHandle) Undecorate() error        { return h.current().Undecorate() }
 func (h *WindowHandle) Decorate() error          { return h.current().Decorate() }
 func (h *WindowHandle) Minimise() error          { return h.current().Minimise() }
@@ -169,10 +179,24 @@ func (h *WindowHandle) Close() error             { return h.current().Close() }
 func (h *WindowHandle) BeginMove(x, y int) error { return h.current().BeginMove(x, y) }
 func (h *WindowHandle) MoveBy(dx, dy int) error  { return h.current().MoveBy(dx, dy) }
 func (h *WindowHandle) BeginResize() error       { return h.current().BeginResize() }
+
+func (h *WindowHandle) TryNativeResize(direction string) bool {
+	native, ok := h.current().(shell.NativeResizer)
+	return ok && native.TryNativeResize(direction)
+}
+
 func (h *WindowHandle) ResizeBy(direction string, dx, dy int) error {
 	return h.current().ResizeBy(direction, dx, dy)
 }
 func (h *WindowHandle) WaitForWindow(b time.Duration) bool { return h.current().WaitForWindow(b) }
+
+func (h *WindowHandle) SetCanvasBackground(rgb uint32) error {
+	canvas, ok := h.current().(shell.CanvasWindow)
+	if !ok {
+		return errWindowUnsupported
+	}
+	return canvas.SetCanvasBackground(rgb)
+}
 
 // Frame forwards optional system chrome information without widening WindowControl.
 func (h *WindowHandle) Frame() shell.WindowFrame {

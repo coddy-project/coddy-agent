@@ -33,7 +33,8 @@ const (
 	nsWindowStyleMaskResizable           = 1 << 3
 	nsWindowStyleMaskFullSizeContentView = 1 << 15
 
-	nsBackingStoreBuffered = 2
+	nsBackingStoreBuffered        = 2
+	nsWindowTabbingModeDisallowed = 2
 
 	nsWindowTitleVisible = 0
 	nsWindowTitleHidden  = 1
@@ -100,7 +101,7 @@ func (b *nativeBlock) call(args ...uintptr) {
 	if b == nil || b.invoke == 0 {
 		return
 	}
-	purego.SyscallN(b.invoke, append([]uintptr{uintptr(unsafe.Pointer(b))}, args...)...)
+	purego.SyscallN(b.invoke, append([]uintptr{uintptr(unsafe.Pointer(b))}, args...)...) //nolint:gosec // G103: The block ABI passes the native block pointer as its first argument.
 }
 
 // retain copies a block onto the heap, which is what keeps a completion
@@ -110,12 +111,12 @@ func (b *nativeBlock) retain() *nativeBlock {
 	if b == nil {
 		return nil
 	}
-	return blockCopy(uintptr(unsafe.Pointer(b)))
+	return blockCopy(uintptr(unsafe.Pointer(b))) //nolint:gosec // G103: Pass the native block pointer to _Block_copy through purego.
 }
 
 func (b *nativeBlock) release() {
 	if b != nil {
-		blockRelease(uintptr(unsafe.Pointer(b)))
+		blockRelease(uintptr(unsafe.Pointer(b))) //nolint:gosec // G103: Pass the native block pointer to _Block_release through purego.
 	}
 }
 
@@ -249,12 +250,15 @@ func registerControllerClass() error {
 		{Cmd: sel("webView:runOpenPanelWithParameters:initiatedByFrame:completionHandler:"), Fn: runOpenPanel},
 		{Cmd: sel("webView:decidePolicyForNavigationAction:decisionHandler:"), Fn: decideNavigationAction},
 		{Cmd: sel("webView:decidePolicyForNavigationResponse:decisionHandler:"), Fn: decideNavigationResponse},
+		{Cmd: sel("webView:didStartProvisionalNavigation:"), Fn: didStartNavigation},
+		{Cmd: sel("webView:didCommitNavigation:"), Fn: didCommitNavigation},
 		{Cmd: sel("webView:navigationAction:didBecomeDownload:"), Fn: actionBecameDownload},
 		{Cmd: sel("webView:navigationResponse:didBecomeDownload:"), Fn: responseBecameDownload},
 		{Cmd: sel("download:decideDestinationUsingResponse:suggestedFilename:completionHandler:"), Fn: decideDownloadDestination},
 		{Cmd: sel("downloadDidFinish:"), Fn: downloadFinished},
 		{Cmd: sel("download:didFailWithError:resumeData:"), Fn: downloadFailed},
 		{Cmd: sel("webView:createWebViewWithConfiguration:forNavigationAction:windowFeatures:"), Fn: createWebView},
+		{Cmd: sel("webViewDidClose:"), Fn: webViewDidClose},
 	}
 	// The protocols are declared where the runtime carries them, so that
 	// -conformsToProtocol: answers for this class as it did for the compiled
@@ -376,7 +380,7 @@ func onCocoaMainThread() bool {
 func desktopTop() float64 {
 	top := 0.0
 	screens := class("NSScreen").Send(sel("screens"))
-	for i, n := 0, int(objc.Send[uint64](screens, sel("count"))); i < n; i++ {
+	for i, n := uint64(0), objc.Send[uint64](screens, sel("count")); i < n; i++ {
 		frame := objc.Send[nsRect](screens.Send(sel("objectAtIndex:"), i), sel("visibleFrame"))
 		if maxY := frame.Origin.Y + frame.Size.Height; maxY > top {
 			top = maxY
