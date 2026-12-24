@@ -51,7 +51,7 @@ type ScheduledRunSpec struct {
 	CWD string
 	// Mode is agent, plan or ask; anything else is agent.
 	Mode string
-	// Model is the job's model override; empty follows the definition, then
+	// Model overrides the run model. Empty or unavailable follows the definition, then
 	// the configuration. The reasoning level is the definition's, when the
 	// run's model offers it.
 	Model string
@@ -135,26 +135,25 @@ func RunScheduledJob(ctx context.Context, cfg *config.Config, rt SubagentRuntime
 	connectMCP := scheduledRunDialsMCP(mode, def, spec.MCPServerNames, cfg)
 
 	model := strings.TrimSpace(spec.Model)
-	unknownModelNotes := make([]string, 0, 2)
+	var unavailableJob, unavailableDef string
 	if model != "" && cfg.FindChatModel(model) == nil {
-		unknownModelNotes = append(unknownModelNotes, fmt.Sprintf("model %q is not configured; using the definition or configured model\n", model))
-		log.Warn("scheduled run: the job names an unknown model; the definition or configured model is used", "job_id", jobID, "model", model)
-		model = ""
+		unavailableJob, model = model, ""
+		log.Warn("scheduled run: job model is unavailable", "job_id", jobID, "model", unavailableJob)
 	}
 	if model == "" && def != nil && def.Model != "" {
 		if cfg.FindChatModel(def.Model) != nil {
 			model = def.Model
 		} else {
-			unknownModelNotes = append(unknownModelNotes, fmt.Sprintf("definition model %q is not configured; using the configured model\n", def.Model))
-			log.Warn("scheduled run: the definition names an unknown model; the configured model is used", "job_id", jobID, "agent", def.Name, "model", def.Model)
+			unavailableDef = def.Model
+			log.Warn("scheduled run: definition model is unavailable", "job_id", jobID, "agent", def.Name, "model", def.Model)
 		}
 	}
+	runModel := session.ResolveModelID(cfg, model)
 	// The definition's reasoning level, applied as a spawn applies it: a
 	// level the run's model offers, dropped with a warning otherwise, and
 	// "default" meaning the model's own. A job has no level of its own.
 	reasoning := ""
 	if def != nil && def.Reasoning != "" && def.Reasoning != config.ReasoningDefault {
-		runModel := session.ResolveModelID(cfg, model)
 		if containsString(cfg.ReasoningChoicesFor(cfg.FindChatModel(runModel)), def.Reasoning) {
 			reasoning = def.Reasoning
 		} else {
@@ -167,7 +166,7 @@ func RunScheduledJob(ctx context.Context, cfg *config.Config, rt SubagentRuntime
 	// like a spawned child's (toolsets.go); a toolset that leaves the run
 	// nothing is refused here, as a definition that does is.
 	registryNames := registryToolNamesForMode(cfg, mode)
-	runToolset := cfg.ResolveToolset(session.ResolveModelID(cfg, model), "")
+	runToolset := cfg.ResolveToolset(runModel, "")
 	resolve := func(mcpTools []string) []string {
 		all := append(append([]string(nil), registryNames...), mcpTools...)
 		allowed := append([]string(nil), registryNames...)
@@ -220,7 +219,7 @@ func RunScheduledJob(ctx context.Context, cfg *config.Config, rt SubagentRuntime
 		Agent: &bgtask.AgentInfo{
 			Name:      name,
 			SessionID: runID,
-			Model:     session.ResolveModelID(cfg, model),
+			Model:     runModel,
 			Reasoning: session.ResolveReasoningLevel(cfg, model, reasoning),
 		},
 	}
@@ -233,8 +232,11 @@ func RunScheduledJob(ctx context.Context, cfg *config.Config, rt SubagentRuntime
 			pool.SetAgentUsageStatus(jobSessionID, taskID, in, outTokens, incomplete)
 		}
 		_, _ = fmt.Fprintf(out, "scheduled run of job %s (%s, task %s, session %s) starting\n", jobID, spec.Trigger, taskID, runID)
-		for _, note := range unknownModelNotes {
-			_, _ = io.WriteString(out, note)
+		if unavailableJob != "" {
+			_, _ = fmt.Fprintf(out, "job model %q is unavailable; skipping override\n", unavailableJob)
+		}
+		if unavailableDef != "" {
+			_, _ = fmt.Fprintf(out, "definition model %q is unavailable; using the configured default\n", unavailableDef)
 		}
 		childSpec := session.SubagentSpec{
 			ID:              runID,

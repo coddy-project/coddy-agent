@@ -2804,7 +2804,7 @@ export const messagesEn: Record<string, string> = {
   "scheduler.mode.plan": "plan",
   "scheduler.field.model": "model",
   "scheduler.field.modelHelp":
-    "By default, uses the agent definition's model, otherwise agent.model from config.",
+    "If the job model is unset or unavailable, Coddy tries the subagent's model, then agent.model.",
   "scheduler.model.default": "Default (not set)",
   "scheduler.model.unavailable": "{model} (unavailable)",
   "scheduler.field.body": "body (markdown)",

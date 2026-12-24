@@ -69,6 +69,12 @@ REST routes under **`/coddy/scheduler`** require **`-tags=http,scheduler`**; see
 
 *The job editor: the cron hint, the mode, the model, the subagent and the permission mode of a run, the markdown body, and Runs, Pause and Delete at the foot*
 
+The **model** field in a new job starts with **Default (not set)**, regardless of the model in the current chat. If a saved model disappears from the list, the editor marks it **(unavailable)**. Editing other fields keeps that model. Select **Default (not set)** to remove the override.
+
+![An unavailable model in the job editor](../assets/scheduler/model-unavailable-dark-1280.png)
+
+*The job still names `removed/model`. The scheduler skips that override when it runs the job.*
+
 Jobs are **`*.md`** files **directly** in one of two folders; nested subdirectories are not used for discovery. Neither folder is configurable.
 
 - **User jobs** live in **`${CODDY_HOME}/scheduler`**. They are yours and always trusted.
@@ -124,7 +130,7 @@ Frontmatter fields:
 - **`description`** (string) - short human summary
 - **`schedule`** (string) - five-field crontab, UTC
 - **`cwd`** (string, optional) - for a user job, empty means the Coddy process cwd and relative paths resolve against it at run time; for a project job, empty means its workspace and only a path inside the workspace is accepted, relative or absolute
-- **`model`** (string, optional) - session model override for the run. Empty uses the agent definition's model when set, otherwise **`agent.model`** from config; a model missing from **`models[]`** logs a warning and falls back the same way
+- **`model`** (string, optional) - the model for this job. If it is unset or unavailable for chat, Coddy checks the subagent definition. If its model is also unset or unavailable, Coddy uses **`agent.model`**. Coddy logs a warning for each unavailable job or definition model. Models on paused providers and decision-only models are unavailable for chat
 - **`mode`** (string, optional) - **`agent`**, **`plan`**, or **`ask`** (default **`agent`**)
 - **`agent`** (string, optional) - a subagent definition name (**`subagents.dirs`**, see [Subagents](../features/subagents.md)): the run is made under its role, tool allowlist, model, reasoning level and permission narrowing. The definition's `reasoning` applies when the run's model (the job's `model`, else the definition's, else the configured one) offers that level, as for a spawn; a level it does not offer is dropped with a warning in the agent log, and `reasoning: default` keeps the model's own level. A project-scope definition needs its trust receipt like any spawn; a job naming one that is not approved does not start, and a manual run says so. The definition's `isolation` does not apply: a job runs in its `cwd`. Empty runs a general agent with the full tool set of the mode.
 - **`permission_mode`** (string, optional) - **`ask`**, **`accept_edits`** or **`bypass`**: what the run may do without asking. Empty is **`bypass`**, the unattended default and what the scheduler always did; a definition named in **`agent`** can only narrow it. Nobody answers a prompt in a scheduled run, so under **`ask`** or **`accept_edits`** a gated call is **denied**, never waited on; the refusal tells the run that nobody could be asked, so it reports what it could not do instead of claiming the operator refused ([Subagents](../features/subagents.md), Detached runs).

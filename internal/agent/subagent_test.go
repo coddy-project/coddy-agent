@@ -2541,35 +2541,35 @@ func TestScheduledRunTakesTheDefinitionsReasoningLevel(t *testing.T) {
 	}
 }
 
-// A job's model that the configuration does not know is treated like an empty
-// one: the definition's configured model first, then agent.model - not the
-// first chat model in models[].
+// A configured job model wins. An unknown one falls back to the definition's
+// configured model, then agent.model, not the first chat model in models[].
 func TestScheduledRunUnknownJobModelFallsBackToDefinitionThenAgentModel(t *testing.T) {
-	rig := newSubagentRig(t, func(cfg *config.Config) {
-		cfg.Models = []config.ModelEntry{
-			{Model: "fake/first", MaxTokens: 100},
-			{Model: "fake/def", MaxTokens: 100},
-			{Model: "fake/agent", MaxTokens: 100},
-		}
-		cfg.Agent.Model = "fake/agent"
-	})
-	rig.setChildProvider(func(*session.State) llm.Provider { return scripted(answerStep("REPORT: done")) })
+	const jobWarning = `model "ghost/job" is unavailable`
+	const defWarning = `definition model "ghost/def" is unavailable`
 	for _, tc := range []struct {
-		name, definition, wantModel string
-		wantLogged                  []string
+		name, jobModel, defModel, wantModel, wantSelection string
+		wantWarnings                                       []string
 	}{
-		{"definition model wins over agent.model", "---\ndescription: nightly check\nmodel: fake/def\n---\nCheck.\n", "fake/def", []string{`model "ghost/job" is not configured`}},
-		{"unknown definition model falls back to agent.model", "---\ndescription: nightly check\nmodel: ghost/def\n---\nCheck.\n", "fake/agent", []string{`model "ghost/job" is not configured`, `definition model "ghost/def" is not configured`}},
-		{"no definition falls back to agent.model", "", "fake/agent", []string{`model "ghost/job" is not configured`}},
+		{"empty job inherits the definition", "", "fake/def", "fake/def", "fake/def", nil},
+		{"explicit job model wins", "fake/job", "fake/def", "fake/job", "fake/job", nil},
+		{"definition model wins over agent.model", "ghost/job", "fake/def", "fake/def", "fake/def", []string{jobWarning}},
+		{"unknown definition model falls back to agent.model", "ghost/job", "ghost/def", "fake/agent", "", []string{jobWarning, defWarning}},
+		{"no definition falls back to agent.model", "ghost/job", "", "fake/agent", "", []string{jobWarning}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			var def *subagents.Definition
-			if tc.definition != "" {
-				parsed, err := subagents.Parse("nightly.md", []byte(tc.definition))
-				if err != nil {
-					t.Fatal(err)
+			rig := newSubagentRig(t, func(cfg *config.Config) {
+				cfg.Models = []config.ModelEntry{
+					{Model: "fake/first", MaxTokens: 100},
+					{Model: "fake/job", MaxTokens: 100},
+					{Model: "fake/def", MaxTokens: 100},
+					{Model: "fake/agent", MaxTokens: 100},
 				}
-				def = parsed
+				cfg.Agent.Model = "fake/agent"
+			})
+			rig.setChildProvider(func(*session.State) llm.Provider { return scripted(answerStep("REPORT: done")) })
+			var def *subagents.Definition
+			if tc.defModel != "" {
+				def = &subagents.Definition{Name: "nightly", Model: tc.defModel}
 			}
 			runID := session.NewSessionID()
 			snap, err := RunScheduledJob(context.Background(), rig.cfg, rig.mgr, bgtask.Default(), slog.Default(), ScheduledRunSpec{
@@ -2581,25 +2581,36 @@ func TestScheduledRunUnknownJobModelFallsBackToDefinitionThenAgentModel(t *testi
 				Trigger:       "manual",
 				CWD:           rig.cwd,
 				Mode:          "agent",
-				Model:         "ghost/job",
+				Model:         tc.jobModel,
 				Instruction:   "Check the build and report.",
 				Definition:    def,
 			})
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := bgtask.Default().Wait(context.Background(), rig.parent.ID, snap.ID, 10*time.Second); err != nil {
-				t.Fatal(err)
+			task := rig.waitTask(snap.ID)
+			if task.Status != bgtask.StatusSucceeded {
+				t.Fatalf("scheduled run ended %s: %s", task.Status, task.Error)
 			}
-			task := rig.lastAgentTask()
-			if task.Agent == nil || task.Agent.Model != tc.wantModel {
+			if task.Agent == nil || task.Agent.SessionID != runID || task.Agent.Model != tc.wantModel {
 				t.Fatalf("scheduled run model = %+v, want %q", task.Agent, tc.wantModel)
 			}
+			run, err := rig.store.ReadSnapshot(runID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			// An empty persisted selection follows the config rather than pinning agent.model.
+			if got := run.Meta.SelectedModelID; got != tc.wantSelection {
+				t.Fatalf("persisted model selection = %q, want %q", got, tc.wantSelection)
+			}
 			log := rig.taskOutput(task.ID)
-			for _, want := range tc.wantLogged {
+			for _, want := range tc.wantWarnings {
 				if !strings.Contains(log, want) {
-					t.Fatalf("task log missing %q:\n%s", want, log)
+					t.Errorf("task log missing %q:\n%s", want, log)
 				}
+			}
+			if got := strings.Count(log, `is unavailable`); got != len(tc.wantWarnings) {
+				t.Errorf("task log contains %d model warnings, want %d:\n%s", got, len(tc.wantWarnings), log)
 			}
 		})
 	}

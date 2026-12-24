@@ -54,7 +54,6 @@ test("edit mode can rename job_id via PATCH", async () => {
         mode="edit"
         jobId="old-id"
         availableModels={[]}
-        defaultModel=""
         currentCwd="/tmp"
         onClose={() => {}}
         onSaved={onSaved}

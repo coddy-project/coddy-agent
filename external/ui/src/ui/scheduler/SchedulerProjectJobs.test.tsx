@@ -164,7 +164,6 @@ test("the approval block shows the raw file and approves the digest it showed", 
         mode="edit"
         jobId="/srv/app/lint"
         availableModels={["m"]}
-        defaultModel="m"
         currentCwd="/srv/app"
         projectTrust="ask"
         onClose={() => {}}
@@ -200,7 +199,6 @@ test("a project job is created in the chat's workspace with the session header",
         mode="create"
         jobId={null}
         availableModels={["m"]}
-        defaultModel="m"
         currentCwd="/srv/app"
         sessionHeaders={{ "X-Coddy-Session-ID": "sess_1" }}
         workspacePath="/srv/app"
@@ -238,7 +236,6 @@ test("without a session the project scope is offered but disabled", () => {
         mode="create"
         jobId={null}
         availableModels={["m"]}
-        defaultModel="m"
         currentCwd="/srv/app"
         workspacePath=""
         onClose={() => {}}
@@ -307,7 +304,6 @@ test("an edit of a project job reads the approval block again without resetting 
         mode="edit"
         jobId="/srv/app/lint"
         availableModels={["m"]}
-        defaultModel="m"
         currentCwd="/srv/app"
         projectTrust="ask"
         onClose={() => {}}

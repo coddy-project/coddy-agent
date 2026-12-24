@@ -1,5 +1,6 @@
 import React from "react";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -7,6 +8,7 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
+import { schedulerCreateJob, schedulerGetJob, schedulerPatchJob } from "./api";
 import { ConfirmProvider } from "../components/useConfirm";
 import { SchedulerJobEditorSheet } from "./SchedulerJobEditorSheet";
 
@@ -34,7 +36,11 @@ vi.mock("./api", () => ({
   schedulerResumeJob: vi.fn(() => Promise.resolve({ ok: true })),
 }));
 
-afterEach(() => cleanup());
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+  vi.clearAllMocks();
+});
 
 test("body markdown wrap keeps editor spacing hook class for layout CSS", async () => {
   render(
@@ -44,7 +50,6 @@ test("body markdown wrap keeps editor spacing hook class for layout CSS", async 
         mode="edit"
         jobId="demo"
         availableModels={["m"]}
-        defaultModel="m"
         currentCwd="/tmp"
         onClose={() => {}}
         onSaved={() => {}}
@@ -85,7 +90,6 @@ test("edit form keeps a job's ask mode instead of collapsing it to agent", async
         mode="edit"
         jobId="demo"
         availableModels={["m"]}
-        defaultModel="m"
         currentCwd="/tmp"
         onClose={() => {}}
         onSaved={() => {}}
@@ -105,30 +109,31 @@ test("edit form keeps a job's ask mode instead of collapsing it to agent", async
   ]);
 });
 
-test("an empty job model selects the explicit default option instead of the first model", async () => {
-  const api = await import("./api");
-  vi.mocked(api.schedulerGetJob).mockResolvedValueOnce({
-    ok: true,
-    data: {
-      job_id: "demo",
-      description: "",
-      schedule: "0 * * * *",
-      body: "hello",
-      cwd: "",
-      model: "",
-      mode: "agent",
-      paused: false,
-      running: false,
-    },
-  } as never);
+function renderModelEditor(
+  saved?: string,
+  availableModels = ["first/model", "other/model"],
+) {
+  if (saved !== undefined) {
+    vi.mocked(schedulerGetJob).mockResolvedValueOnce({
+      ok: true,
+      data: {
+        job_id: "demo",
+        description: "Daily check",
+        schedule: "0 * * * *",
+        body: "Check the build",
+        model: saved,
+        paused: false,
+        running: false,
+      },
+    });
+  }
   render(
     <ConfirmProvider>
       <SchedulerJobEditorSheet
         open
-        mode="edit"
-        jobId="demo"
-        availableModels={["first/model", "bitrix/bitrixgpt-5.5"]}
-        defaultModel="first/model"
+        mode={saved === undefined ? "create" : "edit"}
+        jobId={saved === undefined ? null : "demo"}
+        availableModels={availableModels}
         currentCwd="/tmp"
         onClose={() => {}}
         onSaved={() => {}}
@@ -136,209 +141,83 @@ test("an empty job model selects the explicit default option instead of the firs
       />
     </ConfirmProvider>,
   );
-  await waitFor(() => {
-    expect(screen.queryByText("Loading…")).not.toBeInTheDocument();
+}
+
+async function flushAutosave() {
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(1000);
   });
-  const select = screen.getByLabelText(/^model/) as HTMLSelectElement;
-  expect(select.value).toBe("");
-  expect(select.selectedOptions[0]?.textContent).toBe("Default (not set)");
-  expect(Array.from(select.options).map((o) => o.value)).toEqual([
+}
+
+test.each([
+  ["", "Default (not set)"],
+  ["removed/model", "removed/model (unavailable)"],
+  ["other/model", "other/model"],
+])("editing the description preserves model '%s'", async (model, label) => {
+  renderModelEditor(model);
+  const select = await screen.findByLabelText<HTMLSelectElement>(/^model/);
+  expect(select).toHaveValue(model);
+  expect(select.selectedOptions[0]?.textContent).toBe(label);
+  expect(schedulerPatchJob).not.toHaveBeenCalled();
+  vi.useFakeTimers();
+  fireEvent.change(screen.getByLabelText("description"), {
+    target: { value: "New description" },
+  });
+  await flushAutosave();
+  expect(schedulerPatchJob).toHaveBeenCalledWith(
+    "demo",
+    expect.objectContaining({ model, description: "New description" }),
+  );
+});
+
+test.each([
+  ["", "other/model"],
+  ["removed/model", ""],
+  ["other/model", ""],
+])("changing model '%s' to '%s' saves the selection", async (saved, model) => {
+  renderModelEditor(saved);
+  const select = await screen.findByLabelText<HTMLSelectElement>(/^model/);
+  expect(select).toHaveAccessibleName("model");
+  expect(select).toHaveAccessibleDescription(/agent\.model/);
+  vi.useFakeTimers();
+  fireEvent.change(select, { target: { value: model } });
+  expect(select).toHaveValue(model);
+  expect(Array.from(select.options, (o) => o.value)).toEqual([
     "",
     "first/model",
-    "bitrix/bitrixgpt-5.5",
+    "other/model",
   ]);
-});
-
-test("choosing an available model from the default saves it via PATCH", async () => {
-  const api = await import("./api");
-  const patch = vi.mocked(api.schedulerPatchJob);
-  patch.mockClear();
-  vi.mocked(api.schedulerGetJob).mockResolvedValueOnce({
-    ok: true,
-    data: {
-      job_id: "demo",
-      description: "Desc",
-      schedule: "0 * * * *",
-      body: "hello",
-      cwd: "",
-      model: "",
-      mode: "agent",
-      paused: false,
-      running: false,
-    },
-  } as never);
-  render(
-    <ConfirmProvider>
-      <SchedulerJobEditorSheet
-        open
-        mode="edit"
-        jobId="demo"
-        availableModels={["first/model", "bitrix/bitrixgpt-5.5"]}
-        defaultModel="first/model"
-        currentCwd="/tmp"
-        onClose={() => {}}
-        onSaved={() => {}}
-        onDeleted={() => {}}
-      />
-    </ConfirmProvider>,
-  );
-  await waitFor(() => {
-    expect(screen.queryByText("Loading…")).not.toBeInTheDocument();
-  });
-  const select = screen.getByLabelText(/^model/) as HTMLSelectElement;
-  fireEvent.change(select, { target: { value: "bitrix/bitrixgpt-5.5" } });
-  expect(select.value).toBe("bitrix/bitrixgpt-5.5");
-  await waitFor(
-    () => {
-      expect(patch).toHaveBeenCalled();
-    },
-    { timeout: 2000 },
-  );
-  const [, patchBody] = patch.mock.calls.at(-1) ?? [];
-  expect(patchBody).toMatchObject({ model: "bitrix/bitrixgpt-5.5" });
-});
-
-test("a job model missing from availableModels is shown as unavailable", async () => {
-  const api = await import("./api");
-  vi.mocked(api.schedulerGetJob).mockResolvedValueOnce({
-    ok: true,
-    data: {
-      job_id: "demo",
-      description: "",
-      schedule: "0 * * * *",
-      body: "hello",
-      cwd: "",
-      model: "removed/model",
-      mode: "agent",
-      paused: false,
-      running: false,
-    },
-  } as never);
-  render(
-    <ConfirmProvider>
-      <SchedulerJobEditorSheet
-        open
-        mode="edit"
-        jobId="demo"
-        availableModels={["first/model", "bitrix/bitrixgpt-5.5"]}
-        defaultModel="first/model"
-        currentCwd="/tmp"
-        onClose={() => {}}
-        onSaved={() => {}}
-        onDeleted={() => {}}
-      />
-    </ConfirmProvider>,
-  );
-  await waitFor(() => {
-    expect(screen.queryByText("Loading…")).not.toBeInTheDocument();
-  });
-  const select = screen.getByLabelText(/^model/) as HTMLSelectElement;
-  expect(select.value).toBe("removed/model");
-  expect(select.selectedOptions[0]?.textContent).toBe(
-    "removed/model (unavailable)",
+  await flushAutosave();
+  expect(schedulerPatchJob).toHaveBeenCalledWith(
+    "demo",
+    expect.objectContaining({ model }),
   );
 });
-test("create mode defaults model to empty instead of pre-filling defaultModel", async () => {
-  const api = await import("./api");
-  const create = vi.mocked(api.schedulerCreateJob);
-  create.mockClear();
-  render(
-    <ConfirmProvider>
-      <SchedulerJobEditorSheet
-        open
-        mode="create"
-        jobId={null}
-        availableModels={["first/model", "bitrix/bitrixgpt-5.5"]}
-        defaultModel="first/model"
-        currentCwd="/tmp"
-        onClose={() => {}}
-        onSaved={() => {}}
-        onDeleted={() => {}}
-      />
-    </ConfirmProvider>,
-  );
-  const select = screen.getByLabelText(/^model/) as HTMLSelectElement;
-  expect(select.value).toBe("");
-  expect(select.selectedOptions[0]?.textContent).toBe("Default (not set)");
 
+test("new jobs omit the model override", async () => {
+  vi.useFakeTimers();
+  renderModelEditor();
+  expect(screen.getByLabelText(/^model/)).toHaveValue("");
   fireEvent.change(screen.getByLabelText(/^job_id/), {
     target: { value: "fresh-job" },
   });
-  fireEvent.change(screen.getByLabelText(/^description/), {
+  fireEvent.change(screen.getByLabelText("description"), {
     target: { value: "Fresh job" },
   });
   fireEvent.change(screen.getByRole("textbox", { name: "Job body markdown" }), {
     target: { value: "Run check" },
   });
-
-  await waitFor(
-    () => {
-      expect(create).toHaveBeenCalled();
-    },
-    { timeout: 3000 },
-  );
-  const [payload] = create.mock.calls.at(-1) ?? [];
-  expect(payload).toMatchObject({
-    job_id: "fresh-job",
-    body: "Run check",
-  });
+  await flushAutosave();
+  expect(schedulerCreateJob).toHaveBeenCalledOnce();
+  const payload = vi.mocked(schedulerCreateJob).mock.calls[0]?.[0];
+  expect(payload).toMatchObject({ job_id: "fresh-job", body: "Run check" });
   expect(payload).not.toHaveProperty("model");
 });
 
-test("clearing an unavailable model back to default saves empty model via PATCH", async () => {
-  const api = await import("./api");
-  const patch = vi.mocked(api.schedulerPatchJob);
-  patch.mockClear();
-  vi.mocked(api.schedulerGetJob).mockResolvedValueOnce({
-    ok: true,
-    data: {
-      job_id: "demo",
-      description: "Desc",
-      schedule: "0 * * * *",
-      body: "hello",
-      cwd: "",
-      model: "removed/model",
-      mode: "agent",
-      paused: false,
-      running: false,
-    },
-  } as never);
-  render(
-    <ConfirmProvider>
-      <SchedulerJobEditorSheet
-        open
-        mode="edit"
-        jobId="demo"
-        availableModels={["first/model", "bitrix/bitrixgpt-5.5"]}
-        defaultModel="first/model"
-        currentCwd="/tmp"
-        onClose={() => {}}
-        onSaved={() => {}}
-        onDeleted={() => {}}
-      />
-    </ConfirmProvider>,
-  );
-  await waitFor(() => {
-    expect(screen.queryByText("Loading…")).not.toBeInTheDocument();
-  });
-  const select = screen.getByLabelText(/^model/) as HTMLSelectElement;
-  expect(select.value).toBe("removed/model");
-
-  fireEvent.change(select, { target: { value: "" } });
-  expect(select.value).toBe("");
-  expect(select.selectedOptions[0]?.textContent).toBe("Default (not set)");
-  expect(Array.from(select.options).map((o) => o.value)).toEqual([
-    "",
-    "first/model",
-    "bitrix/bitrixgpt-5.5",
-  ]);
-
-  await waitFor(
-    () => {
-      expect(patch).toHaveBeenCalled();
-    },
-    { timeout: 2000 },
-  );
-  const [, patchBody] = patch.mock.calls.at(-1) ?? [];
-  expect(patchBody).toMatchObject({ model: "" });
+test("the free-text fallback does not suggest the chat model", () => {
+  renderModelEditor(undefined, []);
+  const input = screen.getByLabelText(/^model/);
+  expect(input).toHaveAttribute("placeholder", "Default (not set)");
+  expect(input).toHaveAccessibleName("model");
+  expect(input).toHaveAccessibleDescription(/agent\.model/);
 });
