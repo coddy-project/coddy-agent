@@ -4,7 +4,9 @@ Use **∞ Persistent** to let Codex work through a long task, report progress an
 
 ## Choose Persistent
 
-Sign in with ChatGPT on a `codex` provider. Choose **∞ Persistent** in the composer's reasoning menu. In the console, open `/reasoning` or type `/reasoning persistent`. Add `--once` to use it for the next turn only. Choose another level to switch back.
+Sign in with ChatGPT on a `codex` provider. Choose **∞ Persistent** in the composer's reasoning menu. In the console, open `/reasoning` or type `/reasoning persistent`. Choose another level to switch back.
+
+Use `/reasoning persistent --once` for a single turn or `/reasoning persistent --count=3` for the next three. The Web UI and console show **∞ Persistent** with the turns it applies to. The session then returns to its previous level.
 
 ![The Web UI reasoning menu with Persistent](../assets/codex-persistent/persistent-menu-dark-1280.png)
 

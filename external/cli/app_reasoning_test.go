@@ -547,4 +547,14 @@ func TestPersistentReasoningLabelKeepsValue(t *testing.T) {
 	if got := a.foot.modelSegment(); !strings.Contains(got, "∞ Persistent") {
 		t.Fatalf("footer=%q", got)
 	}
+	a.foot.SetSettings("", []acp.TurnOverride{
+		{Setting: "reasoning", Value: choice.Value, TurnsLeft: 1},
+		{Setting: "toolset", Value: choice.Value, Active: true},
+	})
+	if got := a.foot.overridesText(); got != "next turn: reasoning ∞ Persistent • this turn: toolset persistent" {
+		t.Fatalf("overrides=%q", got)
+	}
+	if a.foot.overrides[0].Value != "persistent" {
+		t.Fatal("formatting the next turn changed its reasoning level")
+	}
 }

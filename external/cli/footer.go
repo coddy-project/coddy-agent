@@ -240,7 +240,11 @@ func (f *footer) overridesText() string {
 		case !o.Active:
 			scope = "next " + itoa(o.TurnsLeft) + " turns"
 		}
-		parts = append(parts, scope+": "+label+" "+tui.SanitizeText(o.Value))
+		value := o.Value
+		if o.Setting == "reasoning" {
+			value = config.ReasoningLabel(value)
+		}
+		parts = append(parts, scope+": "+label+" "+tui.SanitizeText(value))
 	}
 	return strings.Join(parts, " • ")
 }
