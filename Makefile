@@ -79,7 +79,7 @@ ui-deps:
 ui-build: ui-deps
 	cd external/ui && npm run build:go
 
-# The SPA's own vitest suite, part of `make test`.
+# The standalone SPA Vitest suite. `make test` also requests its JSON report.
 # Clear CODDY_CONFIG at the test commands, not at shared build prerequisites.
 ui-test: ui-deps
 	cd external/ui && CODDY_CONFIG= npm test
@@ -376,10 +376,16 @@ TEST_TAG_SETS := \
 	http,ui,desktop \
 	$(FULL_TAGS_CSV)
 
-# Express run: the SPA suite, then the whole Go tree once with every optional
-# module compiled in.
-test: test-agent-rules ui-build ui-test
-	CODDY_CONFIG= go test -tags=$(FULL_TAGS_CSV) ./...
+# Express run: give the Go suite the report from this invocation's SPA suite.
+GO_TEST_FLAGS ?=
+test: test-agent-rules ui-build
+	@set -e; \
+	report_dir=$$(mktemp -d "$${TMPDIR:-/tmp}/coddy-vitest.XXXXXXXX"); \
+	trap 'rm -rf -- "$$report_dir"' EXIT; \
+	trap 'exit 1' HUP INT TERM; \
+	report="$$(CDPATH= cd "$$report_dir" && pwd -P)/vitest.json"; \
+	(cd external/ui && CODDY_CONFIG= npm test -- --reporter=default --reporter=json --outputFile.json="$$report"); \
+	CODDY_CONFIG= CODDY_TEST_VITEST_REPORT="$$report" go test -tags=$(FULL_TAGS_CSV) $(GO_TEST_FLAGS) ./...
 
 # Optional exhaustive local run: every combination in TEST_TAG_SETS, in sequence.
 # CI runs the shipped tag set once through `make test` instead.

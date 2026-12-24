@@ -789,6 +789,17 @@ func TestProviderRecoveryBeforeAnyOutput(t *testing.T) {
 	}
 }
 
+// Interrupt only after the agent has received the provider error and announced
+// the retry. Starting a timer before Run would also time the first HTTP call.
+type recoveryPauseSender struct {
+	noopSender
+	interrupt func()
+}
+
+func (s recoveryPauseSender) ProviderRecovery(error, time.Duration, int, int) {
+	s.interrupt()
+}
+
 // TestProviderRecoveryPauseHonoursStop: a Stop during the pause ends the turn
 // as a stop, not as the provider's error.
 func TestProviderRecoveryPauseHonoursStop(t *testing.T) {
@@ -805,17 +816,16 @@ func TestProviderRecoveryPauseHonoursStop(t *testing.T) {
 	defer cancel()
 	st.SetCancel(cancel)
 	// What a Stop does (Manager.HandleSessionCancel): mark it, then cancel.
-	time.AfterFunc(200*time.Millisecond, func() {
+	sender := recoveryPauseSender{interrupt: func() {
 		st.SetUserCancelledTurn()
 		st.Cancel()
-	})
-	start := time.Now()
-	stop, err := agent.NewAgent(s.cfg, st, noopSender{}, slog.Default()).Run(ctx, []acp.ContentBlock{{Type: "text", Text: "go"}})
+	}}
+	stop, err := agent.NewAgent(s.cfg, st, sender, slog.Default()).Run(ctx, []acp.ContentBlock{{Type: "text", Text: "go"}})
 	if err != nil || stop != string(acp.StopReasonCancelled) {
 		t.Fatalf("Run = %q, %v; want cancelled", stop, err)
 	}
-	if time.Since(start) > 10*time.Second {
-		t.Fatalf("the pause did not end on Stop (%s)", time.Since(start))
+	if err := s.modelCalledTimes(1); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -837,6 +847,12 @@ func TestProviderRecoveryNoticeNamesThePause(t *testing.T) {
 	}
 }
 
+// WithCancelCause closes Done on demand but normally returns Canceled from
+// Err. Expose DeadlineExceeded there just as a timer-driven deadline would.
+type recoveryDeadline struct{ context.Context }
+
+func (c recoveryDeadline) Err() error { return context.Cause(c.Context) }
+
 // TestProviderRecoveryPauseCutByADeadline: a deadline (not the user) that
 // ends the pause ends the turn with the provider's failure, not as a Stop.
 func TestProviderRecoveryPauseCutByADeadline(t *testing.T) {
@@ -849,11 +865,15 @@ func TestProviderRecoveryPauseCutByADeadline(t *testing.T) {
 	_ = s.agentWithoutLimit()
 	s.cfg.Agent.LLMRetryBaseMS = 60000
 	st := &session.State{ID: "sess_turn_end_deadline", CWD: s.cwd, Mode: session.ModeAgent, SessionDir: filepath.Join(s.root, "bundle")}
-	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
-	defer cancel()
-	stop, err := agent.NewAgent(s.cfg, st, noopSender{}, slog.Default()).Run(ctx, []acp.ContentBlock{{Type: "text", Text: "go"}})
-	if stop == string(acp.StopReasonCancelled) || err == nil || !strings.Contains(err.Error(), "server error 500") {
+	ctx, cancel := context.WithCancelCause(context.Background())
+	defer cancel(nil)
+	sender := recoveryPauseSender{interrupt: func() { cancel(context.DeadlineExceeded) }}
+	stop, err := agent.NewAgent(s.cfg, st, sender, slog.Default()).Run(recoveryDeadline{ctx}, []acp.ContentBlock{{Type: "text", Text: "go"}})
+	if context.Cause(ctx) != context.DeadlineExceeded || stop != string(acp.StopReasonRefused) || err == nil || !strings.Contains(err.Error(), "server error 500") {
 		t.Fatalf("Run = %q, %v; want the provider's failure", stop, err)
+	}
+	if err := s.modelCalledTimes(1); err != nil {
+		t.Fatal(err)
 	}
 }
 

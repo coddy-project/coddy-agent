@@ -233,7 +233,7 @@ func TestTheNativeWindowFollowsMacOS(t *testing.T) {
 	} {
 		name := build.goos + "-" + build.arch + "-cgo" + build.cgo
 		t.Run(name, func(t *testing.T) {
-			output, err := goCommand(t, build.goos, build.arch, build.cgo, "list", "-json", "-tags", "desktop", ".").Output()
+			output, err := goCommand(t, build.goos, build.arch, build.cgo, "list", "-json=GoFiles,CgoFiles", "-tags", "desktop", ".").Output()
 			if err != nil {
 				t.Fatalf("go list for %s: %v", name, err)
 			}
@@ -261,11 +261,13 @@ func TestTheNativeWindowFollowsMacOS(t *testing.T) {
 	// here, the macOS one for the two architectures the release publishes, so
 	// the host that builds a release proves the window compiles for a Mac
 	// before the release does.
-	for _, build := range []struct{ goos, arch string }{
-		{runtime.GOOS, runtime.GOARCH},
-		{"darwin", "arm64"},
-		{"darwin", "amd64"},
-	} {
+	type target struct{ goos, arch string }
+	targets := []target{{"darwin", "arm64"}, {"darwin", "amd64"}}
+	host := target{runtime.GOOS, runtime.GOARCH}
+	if !slices.Contains(targets, host) {
+		targets = append(targets, host)
+	}
+	for _, build := range targets {
 		name := build.goos + "-" + build.arch
 		if out, err := goCommand(t, build.goos, build.arch, "0", "build", "-o", os.DevNull, "-tags", "desktop", ".").CombinedOutput(); err != nil {
 			t.Errorf("the package does not cross-compile for %s without cgo: %v\n%s", name, err, out)
@@ -307,7 +309,7 @@ func TestTheEntryWriterFollowsTheDesktopTag(t *testing.T) {
 // constraints exclude the whole package.
 func packageFiles(t *testing.T, goos, arch, tags string) []string {
 	t.Helper()
-	output, err := goCommand(t, goos, arch, "0", "list", "-json", "-tags", tags, ".").Output()
+	output, err := goCommand(t, goos, arch, "0", "list", "-json=GoFiles,TestGoFiles,XTestGoFiles", "-tags", tags, ".").Output()
 	if err != nil {
 		var exit *exec.ExitError
 		if errors.As(err, &exit) && strings.Contains(string(exit.Stderr), "build constraints exclude all Go files") {

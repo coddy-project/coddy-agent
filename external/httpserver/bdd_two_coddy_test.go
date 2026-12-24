@@ -13,8 +13,9 @@
 // answers direct /v1/chat/completions and /v1/responses calls, which the
 // #580 contract tests drive separately; A never uses the Responses API.
 //
-// The binary is built once (tags=http) into a temp path and cached; every
-// stand runs as a real `coddy serve` process with an isolated HOME,
+// The binary is built once (tags=http) into a temp path unless
+// CODDY_TEST_HTTP_BINARY names a prebuilt binary. Every stand runs as a
+// real `coddy serve` process with an isolated HOME,
 // CODDY_HOME, workspace and config. Children are killed and waited on
 // cleanup, and every wait is bounded.
 package httpserver
@@ -45,7 +46,7 @@ import (
 )
 
 // ---------------------------------------------------------------------------
-// Binary build (once per test binary, cached).
+// Binary selection (once per suite, cached).
 // ---------------------------------------------------------------------------
 
 var (
@@ -54,13 +55,31 @@ var (
 	tcBinErr  error
 )
 
-// tcBinary builds the http-tagged coddy binary once into a temp dir owned by
-// the calling test. TestTwoCoddy calls it once at the top level, so the
-// parent test's t.TempDir keeps the binary alive for every subtest and
-// removes it when the whole suite is done.
+// tcBinary uses an explicitly supplied http-tagged coddy binary or builds
+// one in the calling test's temp dir. TestTwoCoddy calls it at the top level
+// so the selected binary can be shared by every subtest.
 func tcBinary(t *testing.T) string {
 	t.Helper()
 	tcBinOnce.Do(func() {
+		const env = "CODDY_TEST_HTTP_BINARY"
+		if bin, ok := os.LookupEnv(env); ok {
+			if !filepath.IsAbs(bin) {
+				tcBinErr = fmt.Errorf("%s must be an absolute path, got %q", env, bin)
+				return
+			}
+			info, err := os.Stat(bin)
+			if err != nil {
+				tcBinErr = fmt.Errorf("%s: %w", env, err)
+				return
+			}
+			if !info.Mode().IsRegular() {
+				tcBinErr = fmt.Errorf("%s must name a regular file, got %q", env, bin)
+				return
+			}
+			tcBinPath = bin
+			return
+		}
+
 		root, err := tcRepoRoot()
 		if err != nil {
 			tcBinErr = err
@@ -84,7 +103,7 @@ func tcBinary(t *testing.T) string {
 		tcBinPath = bin
 	})
 	if tcBinErr != nil {
-		t.Fatalf("build shared coddy binary: %v", tcBinErr)
+		t.Fatalf("resolve shared coddy binary: %v", tcBinErr)
 	}
 	return tcBinPath
 }
@@ -992,15 +1011,14 @@ func truncate(s string, n int) string {
 }
 
 // ---------------------------------------------------------------------------
-// Top-level suite: one shared binary build, one parent TempDir.
+// Top-level suite: one shared binary, isolated stands.
 // ---------------------------------------------------------------------------
 
 // TestTwoCoddy is the single top-level entry for the two-process suite. The
-// binary is built once into this test's TempDir, which stays alive for every
-// subtest and is removed when the suite ends; every stand gets its own
+// selected binary is shared by all subtests; every stand gets its own
 // t.TempDir under its subtest.
 func TestTwoCoddy(t *testing.T) {
-	tcBinary(t) // build once; fails fast here on a build error
+	tcBinary(t) // resolve once; fail before running any subtests
 	t.Cleanup(func() { tcBinOnce = sync.Once{}; tcBinPath = ""; tcBinErr = nil })
 	t.Run("chain_matrix", testTCChainMatrix)
 	t.Run("feature", testTCFeature)

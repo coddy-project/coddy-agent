@@ -122,11 +122,8 @@ func TestPiBinaryUsesEffectiveEnvironment(t *testing.T) {
 }
 
 func TestReadPiUltraBearerRejectsTruncation(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("cmd.exe limits the length of an echo command")
-	}
 	for _, n := range []int{piBearerOutputCap, piBearerOutputCap + 1} {
-		got, err := readPiUltraBearer(t.Context(), writePiStub(t, strings.Repeat("x", n), 0), acpSpec{})
+		got, err := readPiUltraBearer(t.Context(), writePiOutput(t, strings.Repeat("x", n)+"\r\n"), acpSpec{})
 		if n == piBearerOutputCap && (err != nil || len(got) != n) {
 			t.Fatalf("complete line: %d bytes, %v", len(got), err)
 		}
@@ -220,8 +217,7 @@ func TestReadPiUltraBearerRejectsDirtyOutput(t *testing.T) {
 	if piBearerRejected("ya29.ready-bearer") {
 		t.Fatal("clean token rejected")
 	}
-	scriptName, scriptBody := dirtyPiBearerScript()
-	dirty := writePiScript(t, scriptName, scriptBody)
+	dirty := writePiOutput(t, "Refreshing...\rnot-ready\n")
 	_, err = readPiUltraBearer(context.Background(), dirty, acpSpec{})
 	if err == nil || !strings.Contains(err.Error(), ProviderUsageUnauthorized) || strings.Contains(err.Error(), "not-ready") || strings.Contains(err.Error(), "Refreshing") {
 		t.Fatalf("internal cr: %v", err)
@@ -235,16 +231,18 @@ func TestReadPiUltraBearerRejectsDirtyOutput(t *testing.T) {
 	}
 }
 
-func dirtyPiBearerScript() (name, body string) {
-	if runtime.GOOS == "windows" {
-		return "pi.cmd", "@echo off\r\npowershell -NoProfile -Command \"[Console]::Out.Write(('Refreshing...' + [char]13 + 'not-ready' + [char]10))\"\r\n"
-	}
-	return "pi", "#!/bin/sh\nprintf 'Refreshing...\\rnot-ready\\n'\n"
-}
-
-func writePiScript(t *testing.T, name, body string) string {
+// Keep the bytes out of the command line: cmd.exe limits echo to less
+// than the output cap, and an embedded CR must reach the pipe unchanged.
+func writePiOutput(t *testing.T, output string) string {
 	t.Helper()
+	name, body := "pi", "#!/bin/sh\ncat \"$0.out\"\n"
+	if runtime.GOOS == "windows" {
+		name, body = "pi.cmd", "@echo off\r\ntype \"%~f0.out\"\r\n"
+	}
 	path := filepath.Join(t.TempDir(), name)
+	if err := os.WriteFile(path+".out", []byte(output), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(path, []byte(body), 0o755); err != nil {
 		t.Fatal(err)
 	}
