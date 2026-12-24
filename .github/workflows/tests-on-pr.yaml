@@ -535,22 +535,15 @@ jobs:
 
       # The full run includes the gitws and httpserver fixture tests. Bounded package
       # concurrency leaves time for the child MCP and PowerShell processes.
-      # external/httpserver and internal/agent take 6 to 8 minutes here, so
-      # go test's default of 10 minutes per package failed both on a runner
-      # half again slower than usual; a hang still ends the run.
+      # On Windows, validating test inputs can take minutes on large suites.
+      # -count=1 skips the result cache but keeps compiled packages cached.
+      # Slow runners can exceed the default ten-minute package deadline.
       - name: Run the complete Go suite
         env:
           CODDY_TEST_HTTP_BINARY: ${{ github.workspace }}\build\coddy.exe
           CODDY_TEST_VITEST_REPORT: ${{ runner.temp }}\vitest.json
         run: |
-          go test "-debug-actiongraph=$RUNNER_TEMP/actions.json" -count=1 -p=4 -timeout=30m -tags='http,ui,scheduler,memory,cli,gateway,swarm,metrics,browser' ./...
-
-      - name: Summarize Windows Go actions
-        if: always()
-        run: |
-          if [[ -f "$RUNNER_TEMP/actions.json" ]]; then
-            jq -c '.[] | select(.TimeStart and .TimeDone) | [.Mode,.Package,.TimeStart,.TimeDone,.CmdUser,.CmdSys]' "$RUNNER_TEMP/actions.json"
-          fi
+          go test -count=1 -p=4 -timeout=30m -tags='http,ui,scheduler,memory,cli,gateway,swarm,metrics,browser' ./...
 
   # The console is a raw-mode terminal program, and nothing above runs it on
   # macOS, where bare `coddy` opens on a Terminal.app pty. A hang there was
