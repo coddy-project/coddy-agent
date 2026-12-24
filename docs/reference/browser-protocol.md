@@ -167,7 +167,7 @@ before such a chat's first action and adds the node to the title of its tab grou
 - an action fails with an error answer, code `-32000`, a message the chat reads and a `data.reason` among
   `not_shared`, `other_chat`, `stopped`, `chat_declined`, `chat_prompt_timeout`, `site_declined`, `cross_origin_frame`,
   `site_prompt_timeout`, `page_changed`, `cancelled`, `unsupported`, `invalid_params`, `too_large`,
-  `transfer_failed`, `download_failed`.
+  `transfer_failed`, `download_failed`, `browser_restricted`, `host_permission_required`, `page_access_unknown`.
 
 Coddy waits 2 minutes for an answer, 10 for `download_file`. When a chat's turn is cancelled or the wait runs out,
 Coddy sends `$/cancelRequest` and reports to the chat that the outcome is unknown; it never repeats an action by
