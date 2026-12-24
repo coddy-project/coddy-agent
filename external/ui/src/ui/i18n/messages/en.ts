@@ -2804,7 +2804,7 @@ export const messagesEn: Record<string, string> = {
   "scheduler.mode.plan": "plan",
   "scheduler.field.model": "model",
   "scheduler.field.modelHelp":
-    "By default — the agent definition's model, otherwise agent.model from config.",
+    "By default, uses the agent definition's model, otherwise agent.model from config.",
   "scheduler.model.default": "Default (not set)",
   "scheduler.model.unavailable": "{model} (unavailable)",
   "scheduler.field.body": "body (markdown)",

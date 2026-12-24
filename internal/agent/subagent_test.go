@@ -2556,10 +2556,11 @@ func TestScheduledRunUnknownJobModelFallsBackToDefinitionThenAgentModel(t *testi
 	rig.setChildProvider(func(*session.State) llm.Provider { return scripted(answerStep("REPORT: done")) })
 	for _, tc := range []struct {
 		name, definition, wantModel string
+		wantLogged                  []string
 	}{
-		{"definition model wins over agent.model", "---\ndescription: nightly check\nmodel: fake/def\n---\nCheck.\n", "fake/def"},
-		{"unknown definition model falls back to agent.model", "---\ndescription: nightly check\nmodel: ghost/def\n---\nCheck.\n", "fake/agent"},
-		{"no definition falls back to agent.model", "", "fake/agent"},
+		{"definition model wins over agent.model", "---\ndescription: nightly check\nmodel: fake/def\n---\nCheck.\n", "fake/def", []string{`model "ghost/job" is not configured`}},
+		{"unknown definition model falls back to agent.model", "---\ndescription: nightly check\nmodel: ghost/def\n---\nCheck.\n", "fake/agent", []string{`model "ghost/job" is not configured`, `definition model "ghost/def" is not configured`}},
+		{"no definition falls back to agent.model", "", "fake/agent", []string{`model "ghost/job" is not configured`}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var def *subagents.Definition
@@ -2594,8 +2595,11 @@ func TestScheduledRunUnknownJobModelFallsBackToDefinitionThenAgentModel(t *testi
 			if task.Agent == nil || task.Agent.Model != tc.wantModel {
 				t.Fatalf("scheduled run model = %+v, want %q", task.Agent, tc.wantModel)
 			}
-			if log := rig.taskOutput(task.ID); !strings.Contains(log, `model "ghost/job" is not configured`) {
-				t.Fatalf("task log does not name the unknown job model:\n%s", log)
+			log := rig.taskOutput(task.ID)
+			for _, want := range tc.wantLogged {
+				if !strings.Contains(log, want) {
+					t.Fatalf("task log missing %q:\n%s", want, log)
+				}
 			}
 		})
 	}

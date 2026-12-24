@@ -2901,7 +2901,7 @@ export const messagesRu: Record<string, string> = {
   "scheduler.mode.plan": "plan",
   "scheduler.field.model": "model",
   "scheduler.field.modelHelp":
-    "По умолчанию — модель из определения агента, иначе agent.model из конфига.",
+    "По умолчанию используется модель из определения агента, иначе agent.model из конфига.",
   "scheduler.model.default": "По умолчанию (не задано)",
   "scheduler.model.unavailable": "{model} (недоступна)",
   "scheduler.field.body": "body (markdown)",

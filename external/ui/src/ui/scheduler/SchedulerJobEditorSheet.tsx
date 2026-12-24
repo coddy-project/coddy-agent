@@ -436,7 +436,7 @@ export function SchedulerJobEditorSheet(props: {
     setDescription("");
     setSchedule("0 * * * *");
     setCwd(props.currentCwd || "");
-    setModel(props.defaultModel || "");
+    setModel("");
     setModeField("agent");
     setAgent("");
     setPermissionMode("");

@@ -112,3 +112,10 @@ Feature: Scheduled jobs run as background subagent tasks
     Then the job "brittle" has 2 runs
     And the run of "brittle" is recorded as "succeeded"
     And the run's transcript ends with "second time"
+
+  Scenario: A job naming an unknown model falls back to agent.model instead of the first model
+    Given the configured models are "fake/first, fake/agent" with agent.model "fake/agent"
+    And a scheduler with a job "stale" naming the model "ghost/model"
+    When the job "stale" is run by hand and the model answers "fallback ok"
+    Then the run's task of "stale" names the model "fake/agent"
+    And the run's output log notes that model "ghost/model" is not configured

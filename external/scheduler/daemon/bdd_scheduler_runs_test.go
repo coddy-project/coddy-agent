@@ -125,6 +125,8 @@ type schedulerRunsState struct {
 	projectTrust string
 	projectJobs  map[string]bool
 	levels       []string
+	models       []string
+	agentModel   string
 	agentName    string
 	lastErr      error
 	refs         []schedservice.RunRef
@@ -152,6 +154,8 @@ func (s *schedulerRunsState) reset() error {
 	s.projectTrust = ""
 	s.projectJobs = map[string]bool{}
 	s.levels = nil
+	s.models = nil
+	s.agentModel = ""
 	s.agentName = ""
 	s.lastErr = nil
 	s.refs = nil
@@ -198,6 +202,15 @@ func (s *schedulerRunsState) buildConfig() *config.Config {
 		Agent:     config.Agent{Model: "fake/model", MaxTurns: 8},
 		Sessions:  config.Sessions{Dir: filepath.Join(s.root, "sessions")},
 		Scheduler: config.SchedulerConfig{Enabled: true, Timeout: "1m", RetainSessions: s.retain, MaxQueue: s.maxQueue, ProjectTrust: s.projectTrust},
+	}
+	if len(s.models) > 0 {
+		cfg.Models = make([]config.ModelEntry, 0, len(s.models))
+		for _, m := range s.models {
+			cfg.Models = append(cfg.Models, config.ModelEntry{Model: m, MaxTokens: 100})
+		}
+	}
+	if s.agentModel != "" {
+		cfg.Agent.Model = s.agentModel
 	}
 	if s.levels != nil {
 		levels := append([]string(nil), s.levels...)
@@ -288,6 +301,56 @@ func (s *schedulerRunsState) jobWithInstruction(jobID, body string) error {
 		return err
 	}
 	return s.writeJob(jobID, "0 3 * * *", body)
+}
+
+func (s *schedulerRunsState) configuredModelsWithAgentModel(list, agentModel string) error {
+	if s.mgr != nil {
+		return fmt.Errorf("the scheduler already started; configure models first")
+	}
+	s.models = nil
+	for _, m := range strings.Split(list, ",") {
+		if trimmed := strings.TrimSpace(m); trimmed != "" {
+			s.models = append(s.models, trimmed)
+		}
+	}
+	s.agentModel = strings.TrimSpace(agentModel)
+	return nil
+}
+
+func (s *schedulerRunsState) jobWithModel(jobID, model string) error {
+	if err := s.start(); err != nil {
+		return err
+	}
+	fm := &storage.JobFrontmatter{Description: "bdd " + jobID, Schedule: "0 3 * * *", Mode: "agent", Model: model}
+	if s.agentName != "" {
+		fm.Agent = s.agentName
+	}
+	data, err := storage.FormatJobMarkdown(fm, "Do the scheduled thing.")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(s.schedDir, jobID+".md"), data, 0o644)
+}
+
+func (s *schedulerRunsState) runTaskNamesModel(jobID, wantModel string) error {
+	run, err := s.lastRun(jobID)
+	if err != nil {
+		return err
+	}
+	for _, rec := range bgtask.LoadPersisted(s.store.SessionPath(run.JobSessionID)) {
+		if rec.ID != run.TaskID {
+			continue
+		}
+		if rec.Agent == nil || rec.Agent.Model != wantModel {
+			return fmt.Errorf("task record model = %+v, want %q", rec.Agent, wantModel)
+		}
+		return nil
+	}
+	return fmt.Errorf("task %s not recorded under the job session bundle", run.TaskID)
+}
+
+func (s *schedulerRunsState) outputLogNotesUnknownModel(model string) error {
+	return s.outputLogCarries(fmt.Sprintf("model %q is not configured", model))
 }
 
 func (s *schedulerRunsState) jobScheduled(jobID, schedule string) error {
@@ -918,6 +981,10 @@ func initializeSchedulerRunsSteps(sc *godog.ScenarioContext) *schedulerRunsState
 	sc.Step(`^a user-scope subagent definition "([^"]*)" that asks for reasoning "([^"]*)"$`, s.reasoningDefinition)
 	sc.Step(`^the run session of "([^"]*)" runs at reasoning "([^"]*)"$`, s.runRunsAtReasoning)
 	sc.Step(`^the run's task of "([^"]*)" names the model and the reasoning "([^"]*)"$`, s.runTaskNamesReasoning)
+	sc.Step(`^the configured models are "([^"]*)" with agent\.model "([^"]*)"$`, s.configuredModelsWithAgentModel)
+	sc.Step(`^a scheduler with a job "([^"]*)" naming the model "([^"]*)"$`, s.jobWithModel)
+	sc.Step(`^the run's task of "([^"]*)" names the model "([^"]*)"$`, s.runTaskNamesModel)
+	sc.Step(`^the run's output log notes that model "([^"]*)" is not configured$`, s.outputLogNotesUnknownModel)
 	sc.Step(`^the job "([^"]*)" is run by hand and the model answers "([^"]*)"$`, s.runByHand)
 	sc.Step(`^the job "([^"]*)" was run by hand and the model answered "([^"]*)"$`, s.runByHand)
 	sc.Step(`^the job "([^"]*)" is renamed to "([^"]*)"$`, s.renameJob)
