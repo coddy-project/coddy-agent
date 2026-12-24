@@ -496,7 +496,7 @@ messages: [
    calls including transport-layer retries), `transport_retries`, `call_reason`
    (one of `step`, `empty_reissue`, `empty_nudge`, `output_limit_nudge`,
    `first_token_retry`, `provider_recovery`, `loop_guard`, `quota_reset_wait`,
-   `stop_hook`, `queued_followup`, `context_compaction`, `responses_context_compaction`,
+   `stop_hook`, `queued_followup`, `codex_continue`, `context_compaction`, `responses_context_compaction`,
    `context_overflow_recovery`), and
    `retries_remaining` (budget slots left after this call). Completion and usage
    records also carry `session` and a process-monotonic `call_id`. With the agent
@@ -506,8 +506,9 @@ messages: [
    for the stage boundaries and the bounded synthetic comparison.
 
    Two guards bound a streamed call that stops answering. The first-token guard
-   (**`llm_first_token_timeout_ms`**, 90 s) cuts a call that produced nothing;
-   the stream idle guard (**`llm_stream_idle_timeout_ms`**, five minutes, in
+   (**`llm_first_token_timeout_ms`**) cuts a call that produced nothing.
+   It defaults to 90 seconds, or five minutes in Codex Persistent mode.
+   The stream idle guard (**`llm_stream_idle_timeout_ms`**, five minutes, in
    **`internal/llm/transport.go`**) cuts a response whose server sent nothing
    for that long after its first bytes. The text the user already watched
    stream in is persisted like a truncation, and the turn ends with the stall

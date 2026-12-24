@@ -1330,8 +1330,8 @@ func (a *Agent) runReActLoop(
 		callMessageID := acp.MessageID(len(a.state.GetMessages()))
 		a.publishExtensionEvent("step.started", map[string]any{"session_id": sessionID, "step": turn + 1, "message_id": callMessageID})
 
-		// Cancel the stream if no tokens arrive within the configured window
-		// (agent.llm_first_token_timeout_ms, default 90 s; the API hang guard). A model
+		// Cancel a silent stream after agent.llm_first_token_timeout_ms.
+		// The default is 90 s, or 5 min for Codex Persistent. A model
 		// configured with stream: false produces nothing until the whole completion is
 		// ready, so the guard would cut every slow blocking answer: it is not armed for
 		// that transport, and the turn context remains the bound. An explicit 0 disables
