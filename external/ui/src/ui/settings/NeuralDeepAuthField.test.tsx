@@ -18,7 +18,7 @@ const ruBase = "https://api.neuraldeep.ru/v1";
 const intlBase = "https://api.neuraldeep.tech/v1";
 const pending = {
   login_id: "attempt",
-  verification_url: "https://hub.neuraldeep.ru/app/device?code=TEST-CODE",
+  verification_url: "https://hub.neuraldeep.ru/device?code=TEST-CODE",
   user_code: "TEST-CODE",
   status: "pending",
 };
@@ -94,6 +94,10 @@ test.each([
     expect(await screen.findByDisplayValue("TEST-CODE")).toHaveAttribute(
       "readonly",
     );
+    expect(screen.getByRole("link", { name: open })).toHaveAttribute(
+      "href",
+      pending.verification_url,
+    );
     expect(screen.getAllByText(waiting)).toHaveLength(1);
     expect(screen.getByRole("link", { name: open })).toHaveAttribute(
       "title",
@@ -151,9 +155,10 @@ test.each([204, 404])(
 );
 
 test.each([
-  "https://hub.neuraldeep.tech/app/device?code=TEST-CODE",
+  "https://hub.neuraldeep.tech/device?code=TEST-CODE",
   "https://hub.neuraldeep.ru.example/app/device",
-  "http://hub.neuraldeep.ru/app/device",
+  "https://hub.neuraldeep.ru/device/",
+  "http://hub.neuraldeep.ru/device",
   "https://test@hub.neuraldeep.ru/app/device",
 ])(
   "rejects a verification URL outside the selected official hub (%s)",
