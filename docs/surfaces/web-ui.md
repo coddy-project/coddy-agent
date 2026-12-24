@@ -54,9 +54,9 @@ https://github.com/user-attachments/assets/604d01bb-b730-4ca5-9955-a7a593891054
 
 *The provider picker on a fresh Coddy home, with Cursor selected (Dark, 1280 px).*
 
-![The earlier picker on a phone, one card per row](../assets/web-ui/onboarding-provider-dark-390.png)
+![The provider picker on a phone with NeuralDeep selected](../assets/web-ui/onboarding-provider-dark-390.png)
 
-*The earlier picker on the phone tier (Dark, 390 px).*
+*The provider picker on the phone tier, NeuralDeep selected and the next row showing through the edge (Dark, 390 px).*
 
 - **When it opens.** `GET /coddy/onboarding/status` is read once per page load. The picker opens when config.yaml is absent, no providers or models are configured, no effective default model exists, or that model's provider has no usable credential source. The default is `agent.model`, or the alphabetically first `models[]` row when `agent.model` is empty. A keyless provider the agent does not use only appears in the informational `missing_api_keys` list and does not reopen the picker. A local OpenAI-compatible endpoint with its own `api_base` can be ready without a key. The status check never runs `api_key_command` or calls a provider.
 - **Cursor account.** Settings shows the email reported by `agent status --format json`, when available. **Check team spending** is an explicit action for a saved Cursor row with a separate `NAME_CURSOR_ADMIN_API_KEY`. It uses the saved proxy and refuses a changed draft proxy. The result is team spending, not personal CLI quota; missing limits are shown as not reported, never as unlimited. The Admin key stays on the server.

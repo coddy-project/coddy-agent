@@ -13,6 +13,7 @@
 
 .provider-picker-host .backdrop {
   z-index: 0;
+  border: none;
   background: var(--coddy-overlay-scrim-bg);
 }
 
@@ -32,7 +33,7 @@
   border-radius: var(--coddy-glass-panel-radius, 18px);
   box-shadow: var(--coddy-glass-panel-shadow);
   @include modal-panel;
-  border: 1px solid color-mix(in srgb, var(--text) 10%, var(--coddy-blend-base));
+  border: none;
   padding: 24px;
   // One rhythm, set in one place: every block of the dialog stands this far
   // from the next, and the form sets its own, closer, gap between fields.
@@ -447,12 +448,7 @@
   .provider-picker-grid {
     --onboarding-card-h: 78px;
     --onboarding-card-gap: 8px;
-    // Every card of the catalog stands open here: four rows is all of them,
-    // so there is nothing below to show through or to shade.
     --onboarding-card-rows: 4;
-    --onboarding-card-peek: 0px;
-    mask-image: none;
-    -webkit-mask-image: none;
   }
 
   .provider-picker-card {
