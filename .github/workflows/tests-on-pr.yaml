@@ -542,7 +542,31 @@ jobs:
         env:
           CODDY_TEST_HTTP_BINARY: ${{ github.workspace }}\build\coddy.exe
           CODDY_TEST_VITEST_REPORT: ${{ runner.temp }}\vitest.json
-        run: go test -p=4 -timeout=30m -tags='http,ui,scheduler,memory,cli,gateway,swarm,metrics,browser' ./...
+        run: |
+          $graph = Join-Path $env:RUNNER_TEMP actions.json
+          $events = Join-Path $env:RUNNER_TEMP tests.jsonl
+          $start = [DateTimeOffset]::UtcNow
+          go test -json "-debug-actiongraph=$graph" -p=4 -timeout=30m -tags='http,ui,scheduler,memory,cli,gateway,swarm,metrics,browser' ./... > $events
+          $rc = $LASTEXITCODE
+          $elapsed = ([DateTimeOffset]::UtcNow - $start).TotalSeconds
+          Write-Host "Go elapsed: $elapsed seconds; CPUs: $env:NUMBER_OF_PROCESSORS"
+          if ($rc -ne 0) {
+            jq -rs '[.[] | select(.Action == "fail" and .Test == null) | .Package] as $failed | .[] | select(.Action == "build-output" or (.Action == "output" and (.Package as $p | $failed | index($p)))) | .Output' $events
+            jq -c 'select(.Action == "fail")' $events
+          }
+          exit $rc
+
+      - name: Summarize Windows Go actions and slow tests
+        if: always()
+        run: |
+          $graph = Join-Path $env:RUNNER_TEMP actions.json
+          $events = Join-Path $env:RUNNER_TEMP tests.jsonl
+          if (Test-Path $graph) {
+            jq -c '.[] | select(.TimeStart and .TimeDone) | [.Mode,.Package,.TimeStart,.TimeDone,.CmdUser,.CmdSys]' $graph
+          }
+          if (Test-Path $events) {
+            jq -c 'select(.Elapsed >= 1 and (.Action == "pass" or .Action == "fail")) | [.Time,.Package,.Test,.Elapsed]' $events
+          }
 
   # The console is a raw-mode terminal program, and nothing above runs it on
   # macOS, where bare `coddy` opens on a Terminal.app pty. A hang there was
