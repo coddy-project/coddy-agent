@@ -654,6 +654,13 @@
   white-space: nowrap;
 }
 
+/* Before a tool or thinking row, keep the flag and its streaming placeholder
+   beside the update so neither adds a footer to every step. */
+.msg-assistant-stack:has(> .msg-report-btn):has(+ .thinking-row) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
 .msg-report-btn {
   display: grid;
   place-items: center;

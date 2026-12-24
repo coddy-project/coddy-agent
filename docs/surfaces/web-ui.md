@@ -214,7 +214,9 @@ Select **Privacy policy** in the Settings footer. The web UI opens the [Coddy Ag
 
 *The policy link stays in the Settings footer as you move between tabs.*
 
-Select the **Report response** flag under a finished assistant response, then choose **Open GitHub**. The web UI and the desktop app open the GitHub new-issue page in a new tab. The mobile app opens it on a separate screen inside the app.
+Select the **Report response** flag on a finished assistant response, then choose **Open GitHub**. Look to the right of the text if a tool call or reasoning step follows it, or below the final answer. The web UI and the desktop app open the GitHub new-issue page in a new tab. The mobile app opens it on a separate screen inside the app.
+
+![Report flags beside an update before a tool call and below the final answer](../assets/web-ui/response-report-placement-dark-1280.png)
 
 GitHub issues are public, and you need a GitHub account to post. Do not include passwords, API keys or personal data. Coddy opens the page without submitting a report or filling in the response text or any other data.
 

@@ -7,3 +7,6 @@ Feature: Report an assistant response in GitHub Issues
 
   Scenario: Report a completed assistant response on mobile
     Then the confirmation uses the native mobile destination
+
+  Scenario: An assistant update leads into a tool call
+    Then the report slot sits beside the update instead of adding a blank line
