@@ -7,7 +7,9 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
+import { stylesSource } from "../../stylesSource";
 import { AssistantMessage } from "./AssistantMessage";
+import { MessageList } from "./MessageList";
 import { PrivacyPolicyLink } from "../settings/PrivacyPolicyLink";
 
 const reportName = "Report response";
@@ -112,4 +114,44 @@ test("restores focus on cancel and hides the flag on streaming responses", () =>
   expect(placeholder).toHaveClass(slot);
   expect(placeholder).toHaveAttribute("aria-hidden", "true");
   expect(placeholder).not.toBeVisible();
+});
+
+test("keeps the report slot beside prose before tool and thinking rows", () => {
+  const selector =
+    ".msg-assistant-stack:has(> .msg-report-btn):has(+ .thinking-row)";
+  const list = (streaming: boolean) => (
+    <MessageList
+      items={[
+        { id: "a", type: "assistant_message", content: "Checking", streaming },
+        {
+          id: "call",
+          type: "tool_call",
+          toolCallId: "1",
+          title: "read",
+          status: "completed",
+        },
+        { id: "b", type: "assistant_message", content: "Comparing", streaming },
+        {
+          id: "think",
+          type: "thinking",
+          content: "Review",
+          status: "completed",
+        },
+        { id: "end", type: "assistant_message", content: "Done", streaming },
+      ]}
+    />
+  );
+  const { container, rerender } = render(list(true));
+  for (const streaming of [true, false]) {
+    rerender(list(streaming));
+    expect(
+      Array.from(container.querySelectorAll(selector), (row) =>
+        row.getAttribute("data-row-id"),
+      ),
+    ).toEqual(["a", "b"]);
+  }
+  const rule = stylesSource().split(`${selector} {`)[1]?.split("}")[0];
+  expect(rule).toBeDefined();
+  expect(rule).toContain("display: grid");
+  expect(rule).toContain("grid-template-columns: minmax(0, 1fr) auto");
 });
