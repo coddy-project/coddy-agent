@@ -3152,6 +3152,7 @@ export const messagesEn: Record<string, string> = {
   "messages.openAttachmentImage": "Open {fileName} enlarged",
   "messages.toolImages": "Pictures the call returned",
   "messages.openToolImage": "Open {fileName} enlarged",
+  "messages.turnStopped": "Turn stopped.",
   "messages.systemLabel": "System",
   "messages.refresh": "Refresh",
   "messages.retryLastMessage": "Retry the last message",

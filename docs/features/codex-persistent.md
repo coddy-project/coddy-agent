@@ -20,7 +20,7 @@ If your model supports Persistent and the menu omits it, add `persistent` to the
 
 The agent can post progress or ask a question while it continues independent work. To answer during the task, send a [steer message](message-queue.md). This wakes a waiting agent. A message queued for after the turn stays in the queue. A question grants no permission to run a tool.
 
-Use **Stop generation** in the Web UI or press Escape in the console to cancel the running turn. This also interrupts a wait. Work already completed stays in the session.
+Use **Stop generation** in the Web UI or press Escape in the console to cancel the running turn. This also interrupts a wait. The Web UI shows **Turn stopped.** in the transcript. Work already completed stays in the session.
 
 ## How a turn continues
 

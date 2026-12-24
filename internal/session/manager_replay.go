@@ -42,6 +42,11 @@ func (m *Manager) replayConversation(sessionID string, msgs []llm.Message, sessi
 		case llm.RoleUser:
 			flush()
 			turn++
+			// The cancellation marker is an instruction for the model. The
+			// console already showed the stop when the user interrupted the turn.
+			if msg.InterruptedTurn {
+				continue
+			}
 			// A woken turn's first message was not typed by anybody: it is
 			// replayed as the wake it stands for, so a client shows what it
 			// showed live - nothing, or a one-line note - instead of a

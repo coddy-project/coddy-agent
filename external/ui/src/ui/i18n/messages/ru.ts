@@ -3265,6 +3265,7 @@ export const messagesRu: Record<string, string> = {
   "messages.openAttachmentImage": "Открыть {fileName} крупнее",
   "messages.toolImages": "Картинки, которые вернул вызов",
   "messages.openToolImage": "Открыть {fileName} крупнее",
+  "messages.turnStopped": "Ход остановлен.",
   "messages.systemLabel": "Система",
   "messages.refresh": "Обновить",
   "messages.retryLastMessage": "Повторить последнее сообщение",

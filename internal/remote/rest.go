@@ -336,6 +336,7 @@ type messageRow struct {
 			Arguments string `json:"arguments"`
 		} `json:"function"`
 	} `json:"tool_calls,omitempty"`
+	InterruptedTurn   bool `json:"interrupted_turn,omitempty"`
 	CompactionSummary bool `json:"compaction_summary,omitempty"`
 	// BackgroundWake marks the first message of a turn a finished background
 	// task started; it is replayed as the wake, not as a user message.

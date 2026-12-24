@@ -95,6 +95,19 @@ func TestLlmMsgsToCoddyOpenAIForSessionGivesNoPreviewOfAMissingThumbnail(t *test
 	}
 }
 
+func TestSessionMessagesMarkInterruptedTurns(t *testing.T) {
+	rows := llmMsgsToCoddyOpenAI([]llm.Message{
+		{Role: llm.RoleUser, Content: "Wait"},
+		{Role: llm.RoleUser, Content: "Do not resume.", InterruptedTurn: true},
+	})
+	if len(rows) != 2 || rows[1]["interrupted_turn"] != true {
+		t.Fatalf("interruption lost on reload: %+v", rows)
+	}
+	if _, ok := rows[0]["interrupted_turn"]; ok {
+		t.Fatal("ordinary prompt acquired an interruption marker")
+	}
+}
+
 func TestSessionMessagesKeepDeliveredAgentUpdates(t *testing.T) {
 	rows := llmMsgsToCoddyOpenAIForSession("demo", "", "", []llm.Message{
 		{Role: llm.RoleTool, ToolCallID: "ask", Content: "Sent", AgentUpdate: "Which test?"},

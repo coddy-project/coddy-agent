@@ -5383,6 +5383,10 @@ func openAPISpec() map[string]interface{} {
 							"description": "Coddy transcript extension on a built-in filesystem tool row: lexical and resolved paths changed by the call, used to invalidate matching earlier observations. Empty records execution evidence with no observed mutation; omitted means no evidence, including on legacy rows. These paths are not sent as prompt content.",
 							"items":       map[string]string{"type": "string"},
 						},
+						"interrupted_turn": map[string]interface{}{
+							"type": "boolean", "readOnly": true,
+							"description": "A user-role row that records a cancellation. Display a stop notice in place of its instruction to the model.",
+						},
 						"compaction_summary": map[string]interface{}{
 							"type":        "boolean",
 							"description": "Coddy transcript extension: this row is a generated summary of earlier history (context compaction). The LLM reads the chain of summary rows (every summary row back to the last one without compaction_block, or back to the first one when they all carry it) and the messages after the last of them; the messages the rows cover stay in the transcript.",

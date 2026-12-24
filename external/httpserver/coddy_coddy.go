@@ -1598,6 +1598,9 @@ func llmMsgsToCoddyOpenAIForSession(sessionID, assetsDir, cwd string, msgs []llm
 		if cat := strings.TrimSpace(m.CreatedAt); cat != "" {
 			item["created_at"] = cat
 		}
+		if m.Role == llm.RoleUser && m.InterruptedTurn {
+			item["interrupted_turn"] = true
+		}
 		if m.CompactionSummary {
 			item["compaction_summary"] = true
 		}

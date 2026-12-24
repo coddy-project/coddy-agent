@@ -1508,7 +1508,8 @@ func TestRemotePersistentChoiceAndUpdateReplay(t *testing.T) {
 	if err := json.Unmarshal([]byte(`[
 		{"role":"tool","tool_call_id":"question","content":"Sent","agent_update":"Which test?"},
 		{"role":"tool","tool_call_id":"other","content":"Skipped"},
-		{"role":"assistant","content":"Ready"}
+		{"role":"assistant","content":"Ready"},
+		{"role":"user","content":"Do not resume.","interrupted_turn":true}
 	]`), &rows); err != nil {
 		t.Fatal(err)
 	}

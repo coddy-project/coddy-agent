@@ -1051,6 +1051,9 @@ func (h *Handler) replayMessages(sessionID string, rows []messageRow, logs []ses
 		case "user":
 			flush()
 			turn++
+			if row.InterruptedTurn {
+				continue
+			}
 			if row.BackgroundWake != nil {
 				_ = sender.SendSessionUpdate(sessionID, session.BackgroundWakeUpdate(row.BackgroundWake))
 				continue
