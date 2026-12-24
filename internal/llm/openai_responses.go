@@ -2,10 +2,13 @@ package llm
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 
@@ -21,10 +24,11 @@ import (
 // apiResponsesProvider is an explicit alternative to Chat Completions for an
 // openai model row, including third-party endpoints that require /responses.
 type apiResponsesProvider struct {
-	client       openai.Client
-	input        ProviderInput
-	capabilities responsesCapabilities
-	scope        string
+	client         openai.Client
+	input          ProviderInput
+	capabilities   responsesCapabilities
+	scope          string
+	promptCacheKey string
 }
 
 func newAPIResponsesProvider(in ProviderInput, hc *http.Client) (*apiResponsesProvider, error) {
@@ -60,7 +64,66 @@ func newAPIResponsesProvider(in ProviderInput, hc *http.Client) (*apiResponsesPr
 			scope = responsesScope("openai", base, route, in.Name, in.Model, in.SessionID, key, org, project)
 		}
 	}
-	return &apiResponsesProvider{client: openai.NewClient(opts...), input: in, capabilities: caps, scope: scope}, nil
+	return &apiResponsesProvider{
+		client:         openai.NewClient(opts...),
+		input:          in,
+		capabilities:   caps,
+		scope:          scope,
+		promptCacheKey: openAIResponsesPromptCacheKey(in, base, org, project),
+	}, nil
+}
+
+// openAIResponsesPromptCacheKey derives the prompt_cache_key an OpenAI
+// Responses request sends for a conversation. It names the conversation's
+// route, not its internal id, and stays stable across turns, provider rebuilds,
+// restarts and credential rotation. An empty result means the request carries
+// no prompt cache key.
+func openAIResponsesPromptCacheKey(in ProviderInput, base, org, project string) string {
+	if strings.TrimSpace(in.SessionID) == "" {
+		return ""
+	}
+	endpoint, ok := responsesPromptCacheEndpoint(base)
+	if !ok {
+		return ""
+	}
+	route, ok := codexSessionProxy(base, in.ProxyURL)
+	if !ok {
+		return ""
+	}
+	if route != "" {
+		u, err := url.Parse(route)
+		if err != nil || u.Host == "" {
+			return ""
+		}
+		route = u.Scheme + "://" + u.Host
+	}
+	h := sha256.New()
+	hashCodexField(h, "coddy/openai/responses/prompt-cache-key/v1")
+	for _, field := range []string{in.SessionID, in.Name, in.Model, endpoint, route, org, project} {
+		hashCodexField(h, field)
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+// responsesPromptCacheEndpoint normalises the destination the SDK resolves the
+// "responses" path against, so equivalent base URLs name the same cache key.
+// Credentials, queries and fragments are not part of the conversation identity.
+func responsesPromptCacheEndpoint(base string) (string, bool) {
+	u, err := url.Parse(base)
+	if err != nil || u.Host == "" {
+		return "", false
+	}
+	if u.Path != "" && !strings.HasSuffix(u.Path, "/") {
+		u.Path += "/"
+	}
+	target, err := u.Parse("responses")
+	if err != nil {
+		return "", false
+	}
+	target.User = nil
+	target.RawQuery = ""
+	target.Fragment = ""
+	return target.String(), true
 }
 
 func (p *apiResponsesProvider) request(ctx context.Context, messages []Message, tools []ToolDefinition) (responses.ResponseNewParams, responsesReplayRequest) {
@@ -83,7 +146,14 @@ func (p *apiResponsesProvider) request(ctx context.Context, messages []Message, 
 			addResponsesImageTool(params)
 		}
 	}
-	return buildResponsesRequest(p.input.Model, opencodeResponsesEffort(p.input.ReasoningEffort), nil, messages, tools, opts.withProjection(ctx, responsesProjectionRoute(p)))
+	params, replay := buildResponsesRequest(p.input.Model, opencodeResponsesEffort(p.input.ReasoningEffort), nil, messages, tools, opts.withProjection(ctx, responsesProjectionRoute(p)))
+	if p.promptCacheKey != "" {
+		// The key is a routing hint, not part of the model input. Setting it
+		// after buildResponsesRequest keeps the replay prefix digest and the
+		// token estimate unchanged, so older lossless replay receipts still match.
+		params.PromptCacheKey = openai.String(p.promptCacheKey)
+	}
+	return params, replay
 }
 
 func addResponsesImageTool(params *responses.ResponseNewParams) {

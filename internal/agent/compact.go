@@ -818,7 +818,7 @@ func (a *Agent) compactionChain(override, reasoning string) ([]compactionCandida
 		}
 		if err == nil {
 			in := a.llmProviderInput(rm)
-			if in.Type == "codex" {
+			if in.Type == "codex" || (in.Type == "openai" && in.Responses.UseAPI) {
 				// The flattened transcript is not a continuation of the turn.
 				// cachedFold instead rebuilds from the saved turn input.
 				in.SessionID = ""
