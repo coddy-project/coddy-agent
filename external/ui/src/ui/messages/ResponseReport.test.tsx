@@ -1,9 +1,9 @@
 import {
+  act,
   cleanup,
   fireEvent,
   render,
   screen,
-  waitFor,
   within,
 } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
@@ -21,6 +21,7 @@ function openReport() {
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   delete document.documentElement.dataset.coddyMobile;
   vi.unstubAllGlobals();
 });
@@ -64,7 +65,8 @@ test("opens a blank public GitHub issue from a finished response", () => {
   expect(fetch).not.toHaveBeenCalled();
 });
 
-test("opens the native mobile report destination with an ordinary link", async () => {
+test("opens the native mobile report destination with an ordinary link", () => {
+  vi.useFakeTimers();
   document.documentElement.dataset.coddyMobile = "true";
   const fetch = vi.fn();
   vi.stubGlobal("fetch", fetch);
@@ -77,13 +79,18 @@ test("opens the native mobile report destination with an ordinary link", async (
   expect(link).not.toHaveAttribute("download");
   // Stand in for the native host so jsdom does not attempt to load the page.
   const navigate = vi.fn((event: Event) => {
+    expect(link).toBeInTheDocument();
     expect(event.defaultPrevented).toBe(false);
     event.preventDefault();
   });
   window.addEventListener("click", navigate, { once: true });
   fireEvent.click(link);
   expect(navigate).toHaveBeenCalledOnce();
-  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  // Flush the deferred dismissal and React's focus restoration together.
+  act(() => {
+    vi.runOnlyPendingTimers();
+  });
+  expect(screen.queryByRole("dialog")).toBeNull();
   expect(screen.getByRole("button", { name: reportName })).toHaveFocus();
   expect(fetch).not.toHaveBeenCalled();
 });

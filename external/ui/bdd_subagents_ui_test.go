@@ -18,13 +18,27 @@ import (
 	"github.com/cucumber/godog"
 )
 
-// runVitestScenario fails unless the Vitest test called name, in file, ran
-// and passed; that is where the React component is actually rendered against
-// a stubbed API. The file runs once per test binary with Vitest's JSON report,
-// and every step naming one of its tests reads that report: a feature costs
-// one Vitest start per file it names, not one per test. The http,ui test
-// matrix installs the dependencies through make ui-build.
+// A full suite provides the JSON report from this invocation. Standalone Go
+// tests still run Vitest once per file, without consulting an old build.
 func runVitestScenario(file, name string) error {
+	if path := os.Getenv("CODDY_TEST_VITEST_REPORT"); path != "" {
+		load, _ := vitestSuites.LoadOrStore(path, sync.OnceValues(func() (map[string]vitestReport, error) {
+			data, err := os.ReadFile(path)
+			if err != nil {
+				return nil, err
+			}
+			return parseVitestReport(data)
+		}))
+		reports, err := load.(func() (map[string]vitestReport, error))()
+		if err != nil {
+			return fmt.Errorf("vitest suite report %s: %w", path, err)
+		}
+		abs, err := filepath.Abs(file)
+		if err != nil {
+			return err
+		}
+		return reports[abs].passed(file, name)
+	}
 	v, _ := vitestFileRuns.LoadOrStore(file, &vitestFileRun{})
 	run := v.(*vitestFileRun)
 	run.once.Do(func() { run.report, run.err = runVitestFile(file) })
@@ -43,6 +57,7 @@ type vitestFileRun struct {
 
 // vitestFileRuns holds a *vitestFileRun per test file.
 var vitestFileRuns sync.Map
+var vitestSuites sync.Map
 
 // vitestReport is what Vitest's JSON reporter says about one run: every test
 // by its full name (its describe blocks and its own name, joined by spaces,
@@ -81,9 +96,10 @@ func (r vitestReport) passed(file, name string) error {
 }
 
 // parseVitestReport reads the output of Vitest's JSON reporter.
-func parseVitestReport(data []byte) (vitestReport, error) {
+func parseVitestReport(data []byte) (map[string]vitestReport, error) {
 	var raw struct {
 		TestResults []struct {
+			Name             string `json:"name"`
 			Message          string `json:"message"`
 			AssertionResults []struct {
 				FullName string `json:"fullName"`
@@ -92,18 +108,24 @@ func parseVitestReport(data []byte) (vitestReport, error) {
 		} `json:"testResults"`
 	}
 	if err := json.Unmarshal(data, &raw); err != nil {
-		return vitestReport{}, err
+		return nil, err
 	}
-	r := vitestReport{tests: map[string][]vitestTestResult{}}
+	reports := make(map[string]vitestReport)
 	for _, f := range raw.TestResults {
+		key := filepath.FromSlash(f.Name)
+		r := reports[key]
+		if r.tests == nil {
+			r.tests = make(map[string][]vitestTestResult)
+		}
 		if f.Message != "" {
 			r.messages = append(r.messages, f.Message)
 		}
 		for _, a := range f.AssertionResults {
 			r.tests[a.FullName] = append(r.tests[a.FullName], a.vitestTestResult)
 		}
+		reports[key] = r
 	}
-	return r, nil
+	return reports, nil
 }
 
 // runVitestFile runs every test of file once, the JSON report written to a
@@ -125,11 +147,12 @@ func runVitestFile(file string) (vitestReport, error) {
 	if err != nil {
 		return vitestReport{}, fmt.Errorf("%s: vitest wrote no report (%v): %w\n%s", file, runErr, err, out)
 	}
-	report, err := parseVitestReport(data)
+	reports, err := parseVitestReport(data)
 	if err != nil {
 		return vitestReport{}, fmt.Errorf("%s: vitest report: %w\n%s", file, err, out)
 	}
-	return report, nil
+	abs, err := filepath.Abs(file)
+	return reports[abs], err
 }
 
 func TestParseVitestReport(t *testing.T) {
@@ -141,10 +164,11 @@ func TestParseVitestReport(t *testing.T) {
 	    {"fullName":"menu twice","status":"passed","failureMessages":[]},
 	    {"fullName":"menu twice","status":"failed","failureMessages":["the second one broke"]}]},
 	  {"message":"SyntaxError: Unexpected token","assertionResults":[]}]}`
-	report, err := parseVitestReport([]byte(data))
+	reports, err := parseVitestReport([]byte(data))
 	if err != nil {
 		t.Fatal(err)
 	}
+	report := reports[""]
 	cases := []struct {
 		name, want string // want: "" for a pass, else a fragment of the error
 	}{

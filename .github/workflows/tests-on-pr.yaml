@@ -148,16 +148,12 @@ jobs:
 
       # check:desktop walks the rail and drives the `coddy desktop` verb, which
       # the lean binary above carries neither of, so it gets one of its own
-      # under build/desktop. It is built here rather than beside its own step
-      # because `make build` with `ui` runs `npm install`, which puts the
-      # playwright of package-lock.json back over the one the next step
-      # installs with --no-save and leaves its browser undownloaded.
+      # under build/desktop with the same embedded UI assets.
       - name: Build the desktop binary for its browser check
-        run: make build BUILD_DIR=build/desktop TAGS="http ui swarm scheduler desktop"
+        run: make -o ui-build build BUILD_DIR=build/desktop TAGS="http ui swarm scheduler desktop"
 
       - name: Drive a long transcript in a browser
         run: |
-          npm --prefix external/ui i --no-save playwright
           # The runner image supplies the shared libraries; download only the
           # browser so a failing Ubuntu mirror cannot block the test.
           (cd external/ui && npx playwright install --only-shell chromium)
@@ -529,7 +525,7 @@ jobs:
           cd external/ui
           npm ci --no-fund --no-audit
           npm run build:go
-          npm test
+          npm test -- --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/vitest.json"
 
       - name: Build and exercise the GUI binary without a console
         shell: bash
@@ -537,19 +533,17 @@ jobs:
           make -o ui-build windows-gui
           python examples/cli/cli_e2e_windows_service.py --windowless --gui --binary build/windows-gui/coddy.exe
 
-      - name: Check native Windows fixture regressions
-        run: >-
-          go test -p=4 -tags='http,ui,scheduler,memory,cli,gateway,swarm,metrics,browser'
-          ./internal/gitws ./external/httpserver
-          -run '^(TestDescribeRepo|TestFileTransportHonorsWindowsDrive|TestSkillsMarketplaceFeature|TestWorkspaceFoldersListsOnlyDirectorySymlinksAndResolvesNavigation)$'
-
-      # Exercise the same shipped modules as make test. Bounded package
+      # The full run includes the gitws and httpserver fixture tests. Bounded package
       # concurrency leaves time for the child MCP and PowerShell processes.
-      # external/httpserver and internal/agent take 6 to 8 minutes here, so
-      # go test's default of 10 minutes per package failed both on a runner
-      # half again slower than usual; a hang still ends the run.
+      # On Windows, validating test inputs can take minutes on large suites.
+      # -count=1 skips the result cache but keeps compiled packages cached.
+      # Slow runners can exceed the default ten-minute package deadline.
       - name: Run the complete Go suite
-        run: go test -p=4 -timeout=30m -tags='http,ui,scheduler,memory,cli,gateway,swarm,metrics,browser' ./...
+        env:
+          CODDY_TEST_HTTP_BINARY: ${{ github.workspace }}\build\coddy.exe
+          CODDY_TEST_VITEST_REPORT: ${{ runner.temp }}\vitest.json
+        run: |
+          go test -count=1 -p=4 -timeout=30m -tags='http,ui,scheduler,memory,cli,gateway,swarm,metrics,browser' ./...
 
   # The console is a raw-mode terminal program, and nothing above runs it on
   # macOS, where bare `coddy` opens on a Terminal.app pty. A hang there was
@@ -885,7 +879,7 @@ jobs:
           args: --build-tags ${{ steps.tags.outputs.full }} ./...
 
       - name: Type-check the web UI
-        run: make ui-typecheck
+        run: make -o ui-deps ui-typecheck
 
       - name: Check the web UI's formatting
-        run: make ui-format-check
+        run: make -o ui-deps ui-format-check
