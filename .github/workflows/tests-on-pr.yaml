@@ -543,30 +543,25 @@ jobs:
           CODDY_TEST_HTTP_BINARY: ${{ github.workspace }}\build\coddy.exe
           CODDY_TEST_VITEST_REPORT: ${{ runner.temp }}\vitest.json
         run: |
-          $graph = Join-Path $env:RUNNER_TEMP actions.json
-          $events = Join-Path $env:RUNNER_TEMP tests.jsonl
-          $start = [DateTimeOffset]::UtcNow
-          go test -json "-debug-actiongraph=$graph" -p=4 -timeout=30m -tags='http,ui,scheduler,memory,cli,gateway,swarm,metrics,browser' ./... > $events
-          $rc = $LASTEXITCODE
-          $elapsed = ([DateTimeOffset]::UtcNow - $start).TotalSeconds
-          Write-Host "Go elapsed: $elapsed seconds; CPUs: $env:NUMBER_OF_PROCESSORS"
-          if ($rc -ne 0) {
-            jq -rs '[.[] | select(.Action == "fail" and .Test == null) | .Package] as $failed | .[] | select(.Action == "build-output" or (.Action == "output" and (.Package as $p | $failed | index($p)))) | .Output' $events
-            jq -c 'select(.Action == "fail")' $events
-          }
-          exit $rc
+          events="$RUNNER_TEMP/tests.jsonl"
+          rc=0
+          go test -json "-debug-actiongraph=$RUNNER_TEMP/actions.json" -p=4 -timeout=30m -tags='http,ui,scheduler,memory,cli,gateway,swarm,metrics,browser' ./... > "$events" || rc=$?
+          echo "Go elapsed: $SECONDS seconds; CPUs: $NUMBER_OF_PROCESSORS"
+          if (( rc )); then
+            jq -rs '[.[] | select(.Action == "fail" and .Test == null) | .Package] as $failed | .[] | select(.Action == "build-output" or (.Action == "output" and (.Package as $p | $failed | index($p)))) | .Output' "$events"
+            jq -c 'select(.Action == "fail")' "$events"
+          fi
+          exit "$rc"
 
       - name: Summarize Windows Go actions and slow tests
         if: always()
         run: |
-          $graph = Join-Path $env:RUNNER_TEMP actions.json
-          $events = Join-Path $env:RUNNER_TEMP tests.jsonl
-          if (Test-Path $graph) {
-            jq -c '.[] | select(.TimeStart and .TimeDone) | [.Mode,.Package,.TimeStart,.TimeDone,.CmdUser,.CmdSys]' $graph
-          }
-          if (Test-Path $events) {
-            jq -c 'select(.Elapsed >= 1 and (.Action == "pass" or .Action == "fail")) | [.Time,.Package,.Test,.Elapsed]' $events
-          }
+          if [[ -f "$RUNNER_TEMP/actions.json" ]]; then
+            jq -c '.[] | select(.TimeStart and .TimeDone) | [.Mode,.Package,.TimeStart,.TimeDone,.CmdUser,.CmdSys]' "$RUNNER_TEMP/actions.json"
+          fi
+          if [[ -f "$RUNNER_TEMP/tests.jsonl" ]]; then
+            jq -c 'select(.Elapsed >= 1 and (.Action == "pass" or .Action == "fail")) | [.Time,.Package,.Test,.Elapsed]' "$RUNNER_TEMP/tests.jsonl"
+          fi
 
   # The console is a raw-mode terminal program, and nothing above runs it on
   # macOS, where bare `coddy` opens on a Terminal.app pty. A hang there was
