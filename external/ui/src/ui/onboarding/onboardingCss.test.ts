@@ -22,6 +22,11 @@ function rule(selector: string): string {
 }
 
 describe("the provider picker's styles", () => {
+  it("keeps the viewport and picker free of a frame", () => {
+    expect(rule(".provider-picker-host .backdrop")).toContain("border: none");
+    expect(rule(".provider-picker-panel")).toContain("border: none");
+  });
+
   // The actions row wraps below 600px and Save goes to a line of its own,
   // where flex no longer stretches it to the height of Skip and Test. Both
   // kinds of button carry a 1px border, so the three are the same height
@@ -140,6 +145,9 @@ describe("the provider picker's styles", () => {
   it("shows the catalog through a window and the advanced fields in a fieldset", () => {
     const grid = rule(".provider-picker-grid");
     expect(grid).toContain("--onboarding-card-rows: 2");
+    expect(stylesPartial("onboarding")).not.toContain(
+      "--onboarding-card-peek: 0px",
+    );
     expect(grid).toMatch(/max-height: calc\(/);
     expect(grid).toContain("overscroll-behavior: contain");
     const css = stylesPartial("onboarding");
