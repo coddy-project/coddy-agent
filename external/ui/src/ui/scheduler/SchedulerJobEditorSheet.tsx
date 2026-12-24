@@ -887,12 +887,21 @@ export function SchedulerJobEditorSheet(props: {
                 <span className="scheduler-field-label">
                   {t("scheduler.field.model")}
                 </span>
+                <span className="scheduler-field-help">
+                  {t("scheduler.field.modelHelp")}
+                </span>
                 {props.availableModels.length > 0 ? (
                   <select
                     className="scheduler-field-input"
                     value={model}
                     onChange={(ev) => setModel(ev.target.value)}
                   >
+                    <option value="">{t("scheduler.model.default")}</option>
+                    {model && !props.availableModels.includes(model) ? (
+                      <option value={model}>
+                        {t("scheduler.model.unavailable", { model })}
+                      </option>
+                    ) : null}
                     {props.availableModels.map((m) => (
                       <option key={m} value={m}>
                         {m}

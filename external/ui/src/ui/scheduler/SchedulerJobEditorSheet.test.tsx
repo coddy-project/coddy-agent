@@ -1,5 +1,11 @@
 import React from "react";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { ConfirmProvider } from "../components/useConfirm";
 import { SchedulerJobEditorSheet } from "./SchedulerJobEditorSheet";
@@ -97,4 +103,138 @@ test("edit form keeps a job's ask mode instead of collapsing it to agent", async
     "plan",
     "ask",
   ]);
+});
+
+test("an empty job model selects the explicit default option instead of the first model", async () => {
+  const api = await import("./api");
+  vi.mocked(api.schedulerGetJob).mockResolvedValueOnce({
+    ok: true,
+    data: {
+      job_id: "demo",
+      description: "",
+      schedule: "0 * * * *",
+      body: "hello",
+      cwd: "",
+      model: "",
+      mode: "agent",
+      paused: false,
+      running: false,
+    },
+  } as never);
+  render(
+    <ConfirmProvider>
+      <SchedulerJobEditorSheet
+        open
+        mode="edit"
+        jobId="demo"
+        availableModels={["first/model", "bitrix/bitrixgpt-5.5"]}
+        defaultModel="first/model"
+        currentCwd="/tmp"
+        onClose={() => {}}
+        onSaved={() => {}}
+        onDeleted={() => {}}
+      />
+    </ConfirmProvider>,
+  );
+  await waitFor(() => {
+    expect(screen.queryByText("Loading…")).not.toBeInTheDocument();
+  });
+  const select = screen.getByLabelText(/^model/) as HTMLSelectElement;
+  expect(select.value).toBe("");
+  expect(select.selectedOptions[0]?.textContent).toBe("Default (not set)");
+  expect(Array.from(select.options).map((o) => o.value)).toEqual([
+    "",
+    "first/model",
+    "bitrix/bitrixgpt-5.5",
+  ]);
+});
+
+test("choosing an available model from the default saves it via PATCH", async () => {
+  const api = await import("./api");
+  const patch = vi.mocked(api.schedulerPatchJob);
+  patch.mockClear();
+  vi.mocked(api.schedulerGetJob).mockResolvedValueOnce({
+    ok: true,
+    data: {
+      job_id: "demo",
+      description: "Desc",
+      schedule: "0 * * * *",
+      body: "hello",
+      cwd: "",
+      model: "",
+      mode: "agent",
+      paused: false,
+      running: false,
+    },
+  } as never);
+  render(
+    <ConfirmProvider>
+      <SchedulerJobEditorSheet
+        open
+        mode="edit"
+        jobId="demo"
+        availableModels={["first/model", "bitrix/bitrixgpt-5.5"]}
+        defaultModel="first/model"
+        currentCwd="/tmp"
+        onClose={() => {}}
+        onSaved={() => {}}
+        onDeleted={() => {}}
+      />
+    </ConfirmProvider>,
+  );
+  await waitFor(() => {
+    expect(screen.queryByText("Loading…")).not.toBeInTheDocument();
+  });
+  const select = screen.getByLabelText(/^model/) as HTMLSelectElement;
+  fireEvent.change(select, { target: { value: "bitrix/bitrixgpt-5.5" } });
+  expect(select.value).toBe("bitrix/bitrixgpt-5.5");
+  await waitFor(
+    () => {
+      expect(patch).toHaveBeenCalled();
+    },
+    { timeout: 2000 },
+  );
+  const [, patchBody] = patch.mock.calls.at(-1) ?? [];
+  expect(patchBody).toMatchObject({ model: "bitrix/bitrixgpt-5.5" });
+});
+
+test("a job model missing from availableModels is shown as unavailable", async () => {
+  const api = await import("./api");
+  vi.mocked(api.schedulerGetJob).mockResolvedValueOnce({
+    ok: true,
+    data: {
+      job_id: "demo",
+      description: "",
+      schedule: "0 * * * *",
+      body: "hello",
+      cwd: "",
+      model: "removed/model",
+      mode: "agent",
+      paused: false,
+      running: false,
+    },
+  } as never);
+  render(
+    <ConfirmProvider>
+      <SchedulerJobEditorSheet
+        open
+        mode="edit"
+        jobId="demo"
+        availableModels={["first/model", "bitrix/bitrixgpt-5.5"]}
+        defaultModel="first/model"
+        currentCwd="/tmp"
+        onClose={() => {}}
+        onSaved={() => {}}
+        onDeleted={() => {}}
+      />
+    </ConfirmProvider>,
+  );
+  await waitFor(() => {
+    expect(screen.queryByText("Loading…")).not.toBeInTheDocument();
+  });
+  const select = screen.getByLabelText(/^model/) as HTMLSelectElement;
+  expect(select.value).toBe("removed/model");
+  expect(select.selectedOptions[0]?.textContent).toBe(
+    "removed/model (unavailable)",
+  );
 });
