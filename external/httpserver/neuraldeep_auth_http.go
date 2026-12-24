@@ -250,6 +250,11 @@ func (s *Server) coddyProviderNeuralDeepAuthDevicePost(w http.ResponseWriter, r 
 		return
 	}
 
+	// The mirror shares the backend's PUBLIC_URL. Keep the public device page
+	// on the selected portal and validate both resulting URLs before polling.
+	portal := llm.NeuralDeepOfficialHubFor(apiBase)
+	login.VerificationURI = regionalDeviceURL(login.VerificationURI, portal)
+	login.VerificationURIComplete = regionalDeviceURL(login.VerificationURIComplete, portal)
 	if !validNeuralDeepVerificationTargets(login, apiBase) {
 		cancel()
 		s.codexAuthMu.Lock()
@@ -369,6 +374,14 @@ func (s *Server) coddyProviderNeuralDeepAuthDeviceDelete(w http.ResponseWriter, 
 	w.WriteHeader(http.StatusNoContent)
 }
 
+func regionalDeviceURL(raw, portal string) string {
+	const canonical = llm.NeuralDeepHubURL + "/device"
+	if raw == canonical || strings.HasPrefix(raw, canonical+"?") {
+		return portal + strings.TrimPrefix(raw, llm.NeuralDeepHubURL)
+	}
+	return raw
+}
+
 // The issuer response is untrusted even when transport uses a stand-in hub.
 func validNeuralDeepVerificationTargets(login *llm.NeuralDeepDeviceLogin, apiBase string) bool {
 	expected, err := url.Parse(llm.NeuralDeepOfficialHubFor(apiBase))
@@ -380,7 +393,10 @@ func validNeuralDeepVerificationTargets(login *llm.NeuralDeepDeviceLogin, apiBas
 			continue
 		}
 		u, err := url.Parse(raw)
-		if err != nil || u.Scheme != "https" || u.User != nil || !strings.EqualFold(u.Hostname(), expected.Hostname()) || (u.Port() != "" && u.Port() != "443") || u.EscapedPath() != "/app/device" || u.Opaque != "" {
+		if err != nil || u.Scheme != "https" || u.User != nil || !strings.EqualFold(u.Hostname(), expected.Hostname()) || (u.Port() != "" && u.Port() != "443") || u.Opaque != "" {
+			return false
+		}
+		if path := u.EscapedPath(); path != "/device" && path != "/app/device" {
 			return false
 		}
 	}

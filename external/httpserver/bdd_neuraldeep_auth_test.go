@@ -112,10 +112,8 @@ func (s *neuralDeepBDDState) reset() error {
 // standInHub serves the hub endpoints the sign-in flows touch (browser
 // callback start page, device flow, whoami/status/revoke) and mints key.
 func standInHub(key string) *httptest.Server {
-	verificationHub := llm.NeuralDeepOfficialHubFor("")
-	if key == neuralDeepBDDMirrorKey {
-		verificationHub = llm.NeuralDeepOfficialHubFor(neuralDeepMirrorAPIBase)
-	}
+	// The shared backend builds both links from PUBLIC_URL, even on the mirror.
+	verificationHub := llm.NeuralDeepHubURL
 	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/api/cli/auth/start":
@@ -130,8 +128,8 @@ func standInHub(key string) *httptest.Server {
 		case "/api/cli/device/start":
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"device_code": "dev-bdd", "user_code": "BDDX-CODE",
-				"verification_uri":          verificationHub + "/app/device",
-				"verification_uri_complete": verificationHub + "/app/device?code=BDDX-CODE",
+				"verification_uri":          verificationHub + "/device",
+				"verification_uri_complete": verificationHub + "/device?code=BDDX-CODE",
 				"interval":                  0, "expires_in": 900,
 			})
 		case "/api/cli/device/token":
@@ -402,12 +400,12 @@ func (s *neuralDeepBDDState) signInThroughRESTDeviceFlow() error {
 	return s.signInThroughRESTDeviceFlowWith("")
 }
 
-// signInThroughRESTDeviceFlowWith runs the SPA's device sign-in; body is the
-// optional JSON the settings form sends (the endpoint picked, before save).
-func (s *neuralDeepBDDState) signInThroughRESTDeviceFlowWith(body string) error {
+// signInThroughRESTDeviceFlowWith runs the SPA's device sign-in; apiBase is the
+// optional endpoint picked in Settings before saving.
+func (s *neuralDeepBDDState) signInThroughRESTDeviceFlowWith(apiBase string) error {
 	var payload io.Reader
-	if body != "" {
-		payload = strings.NewReader(body)
+	if apiBase != "" {
+		payload = strings.NewReader(`{"api_base":"` + apiBase + `"}`)
 	}
 	res, err := http.Post(s.ts.URL+"/coddy/providers/"+s.provider+"/neuraldeep-auth/device", "application/json", payload)
 	if err != nil {
@@ -427,6 +425,10 @@ func (s *neuralDeepBDDState) signInThroughRESTDeviceFlowWith(body string) error 
 	}
 	if start.LoginID == "" || start.UserCode == "" || start.VerificationURL == "" {
 		return fmt.Errorf("incomplete device start: %+v", start)
+	}
+	wantHub := llm.NeuralDeepOfficialHubFor(apiBase)
+	if want := wantHub + "/device?code=BDDX-CODE"; start.VerificationURL != want {
+		return fmt.Errorf("verification URL = %q, want %q", start.VerificationURL, want)
 	}
 	s.loginID = start.LoginID
 
@@ -638,7 +640,7 @@ func (s *neuralDeepBDDState) startServerWithHubPerDeployment() error {
 func (s *neuralDeepBDDState) signInWithMirrorSelected() error {
 	// The saved row still points at the default deployment; only the form
 	// carries the pick, exactly like Settings before Save.
-	return s.signInThroughRESTDeviceFlowWith(`{"api_base":"` + neuralDeepMirrorAPIBase + `"}`)
+	return s.signInThroughRESTDeviceFlowWith(neuralDeepMirrorAPIBase)
 }
 
 func (s *neuralDeepBDDState) storedLoginIssuedByMirrorHub() error {

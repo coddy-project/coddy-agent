@@ -121,7 +121,7 @@ function safeVerificationURL(raw: string, hub: string): string | null {
     return url.origin === hub &&
       !url.username &&
       !url.password &&
-      url.pathname === "/app/device"
+      (url.pathname === "/device" || url.pathname === "/app/device")
       ? url.href
       : null;
   } catch {
