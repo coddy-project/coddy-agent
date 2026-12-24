@@ -157,12 +157,16 @@ func TestPromptCacheOpenAIResponsesKeyScope(t *testing.T) {
 		APIKey: "first-key", ProxyURL: "none",
 	}
 	key := func(in ProviderInput) string { return openAIResponsesPromptCacheKey(in, base, org, project) }
+	valid := regexp.MustCompile(`^[0-9a-f]{64}$`)
 	want := key(seed)
-	if !regexp.MustCompile(`^[0-9a-f]{64}$`).MatchString(want) {
+	if !valid.MatchString(want) {
 		t.Fatalf("key = %q, want 64 lower-case hex", want)
 	}
-	if want == seed.SessionID {
-		t.Fatal("key is the raw session id")
+	checkDistinct := func(name, got string) {
+		t.Helper()
+		if !valid.MatchString(got) || got == want {
+			t.Errorf("%s change produced %q, want a valid key distinct from %q", name, got, want)
+		}
 	}
 
 	for name, change := range map[string]func(*ProviderInput){
@@ -187,9 +191,10 @@ func TestPromptCacheOpenAIResponsesKeyScope(t *testing.T) {
 
 	proxied := seed
 	proxied.ProxyURL = "http://127.0.0.1:1080"
-	proxiedAuth := seed
-	proxiedAuth.ProxyURL = "http://user:secret@127.0.0.1:1080"
-	if key(proxiedAuth) != key(proxied) {
+	proxyKey := key(proxied)
+	checkDistinct("proxy", proxyKey)
+	proxied.ProxyURL = "http://user:secret@127.0.0.1:1080"
+	if key(proxied) != proxyKey {
 		t.Error("proxy credentials changed the key")
 	}
 
@@ -197,28 +202,19 @@ func TestPromptCacheOpenAIResponsesKeyScope(t *testing.T) {
 		"session":  func(in *ProviderInput) { in.SessionID = "sess_other" },
 		"provider": func(in *ProviderInput) { in.Name = "other-row" },
 		"model":    func(in *ProviderInput) { in.Model = "other-model" },
-		"proxy":    func(in *ProviderInput) { in.ProxyURL = "http://127.0.0.1:1080" },
 	} {
 		other := seed
 		mutate(&other)
-		if got := key(other); got == want {
-			t.Errorf("%s change kept the key %q", name, got)
-		}
+		checkDistinct(name, key(other))
 	}
 	for name, endpoint := range map[string]string{
 		"path": "https://api.openai.com/v2",
 		"host": "https://other.example.invalid/v1",
 	} {
-		if got := openAIResponsesPromptCacheKey(seed, endpoint, org, project); got == want {
-			t.Errorf("%s change kept the key %q", name, got)
-		}
+		checkDistinct(name, openAIResponsesPromptCacheKey(seed, endpoint, org, project))
 	}
-	if got := openAIResponsesPromptCacheKey(seed, base, "org-2", project); got == want {
-		t.Errorf("org change kept the key %q", got)
-	}
-	if got := openAIResponsesPromptCacheKey(seed, base, org, "project-2"); got == want {
-		t.Errorf("project change kept the key %q", got)
-	}
+	checkDistinct("org", openAIResponsesPromptCacheKey(seed, base, "org-2", project))
+	checkDistinct("project", openAIResponsesPromptCacheKey(seed, base, org, "project-2"))
 
 	for name, in := range map[string]ProviderInput{
 		"empty session":      func() ProviderInput { in := seed; in.SessionID = ""; return in }(),
