@@ -135,12 +135,17 @@ func RunScheduledJob(ctx context.Context, cfg *config.Config, rt SubagentRuntime
 	connectMCP := scheduledRunDialsMCP(mode, def, spec.MCPServerNames, cfg)
 
 	model := strings.TrimSpace(spec.Model)
-	unknownModel := ""
+	unknownModels := make([]string, 0, 2)
+	if model != "" && cfg.FindChatModel(model) == nil {
+		unknownModels = append(unknownModels, model)
+		log.Warn("scheduled run: the job names an unknown model; the definition or configured model is used", "job_id", jobID, "model", model)
+		model = ""
+	}
 	if model == "" && def != nil && def.Model != "" {
 		if cfg.FindChatModel(def.Model) != nil {
 			model = def.Model
 		} else {
-			unknownModel = def.Model
+			unknownModels = append(unknownModels, def.Model)
 			log.Warn("scheduled run: the definition names an unknown model; the configured model is used", "job_id", jobID, "agent", def.Name, "model", def.Model)
 		}
 	}
@@ -228,8 +233,8 @@ func RunScheduledJob(ctx context.Context, cfg *config.Config, rt SubagentRuntime
 			pool.SetAgentUsageStatus(jobSessionID, taskID, in, outTokens, incomplete)
 		}
 		_, _ = fmt.Fprintf(out, "scheduled run of job %s (%s, task %s, session %s) starting\n", jobID, spec.Trigger, taskID, runID)
-		if unknownModel != "" {
-			_, _ = fmt.Fprintf(out, "model %q is not configured; using the configured model\n", unknownModel)
+		for _, unknown := range unknownModels {
+			_, _ = fmt.Fprintf(out, "model %q is not configured; using the definition or configured model\n", unknown)
 		}
 		childSpec := session.SubagentSpec{
 			ID:              runID,

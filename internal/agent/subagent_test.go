@@ -2541,6 +2541,66 @@ func TestScheduledRunTakesTheDefinitionsReasoningLevel(t *testing.T) {
 	}
 }
 
+// A job's model that the configuration does not know is treated like an empty
+// one: the definition's configured model first, then agent.model - not the
+// first chat model in models[].
+func TestScheduledRunUnknownJobModelFallsBackToDefinitionThenAgentModel(t *testing.T) {
+	rig := newSubagentRig(t, func(cfg *config.Config) {
+		cfg.Models = []config.ModelEntry{
+			{Model: "fake/first", MaxTokens: 100},
+			{Model: "fake/def", MaxTokens: 100},
+			{Model: "fake/agent", MaxTokens: 100},
+		}
+		cfg.Agent.Model = "fake/agent"
+	})
+	rig.setChildProvider(func(*session.State) llm.Provider { return scripted(answerStep("REPORT: done")) })
+	for _, tc := range []struct {
+		name, definition, wantModel string
+	}{
+		{"definition model wins over agent.model", "---\ndescription: nightly check\nmodel: fake/def\n---\nCheck.\n", "fake/def"},
+		{"unknown definition model falls back to agent.model", "---\ndescription: nightly check\nmodel: ghost/def\n---\nCheck.\n", "fake/agent"},
+		{"no definition falls back to agent.model", "", "fake/agent"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var def *subagents.Definition
+			if tc.definition != "" {
+				parsed, err := subagents.Parse("nightly.md", []byte(tc.definition))
+				if err != nil {
+					t.Fatal(err)
+				}
+				def = parsed
+			}
+			runID := session.NewSessionID()
+			snap, err := RunScheduledJob(context.Background(), rig.cfg, rig.mgr, bgtask.Default(), slog.Default(), ScheduledRunSpec{
+				JobID:         "nightly",
+				JobSessionID:  rig.parent.ID,
+				JobSessionDir: rig.parent.GetPersistedSessionDir(),
+				RunSessionID:  runID,
+				Label:         "nightly (manual)",
+				Trigger:       "manual",
+				CWD:           rig.cwd,
+				Mode:          "agent",
+				Model:         "ghost/job",
+				Instruction:   "Check the build and report.",
+				Definition:    def,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := bgtask.Default().Wait(context.Background(), rig.parent.ID, snap.ID, 10*time.Second); err != nil {
+				t.Fatal(err)
+			}
+			task := rig.lastAgentTask()
+			if task.Agent == nil || task.Agent.Model != tc.wantModel {
+				t.Fatalf("scheduled run model = %+v, want %q", task.Agent, tc.wantModel)
+			}
+			if log := rig.taskOutput(task.ID); !strings.Contains(log, `model "ghost/job" is not configured`) {
+				t.Fatalf("task log does not name the unknown job model:\n%s", log)
+			}
+		})
+	}
+}
+
 func TestSpawnSubagentRefusesADefinitionWhoseToolSetIsEmpty(t *testing.T) {
 	rig := newSubagentRig(t, nil)
 	rig.approvedDefinition("toothless", "tools: no_such_tool_anywhere\n")
