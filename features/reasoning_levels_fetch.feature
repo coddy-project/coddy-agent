@@ -1,11 +1,8 @@
 Feature: Settings fetches the reasoning levels a model id offers
-  Reasoning levels are auto-detected from the API model id, so an operator adding a
-  logical model would otherwise have to know each family's tiers by heart. The
-  settings form asks the gateway instead: GET /coddy/config/reasoning-levels reports
-  the levels that model id offers when no reasoning_levels override is configured,
-  under the same provider-aware remap the composer and GET /v1/models apply. The
-  model id travels as a query parameter because the entry being edited has not been
-  saved yet.
+  The settings form asks GET /coddy/config/reasoning-levels which levels
+  the composer would offer without a reasoning_levels override. For a saved
+  Codex provider the gateway reads the account catalog, falling back to the
+  API model id when needed. The model being edited need not be saved yet.
 
   Scenario: A Qwen3 model id offers the standard reasoning tiers
     Given a coddy server with an "openai" provider named "valera"
