@@ -1,6 +1,7 @@
 import React from "react";
 import { afterEach, expect, test, vi } from "vitest";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -339,4 +340,42 @@ test("the Add button is a lone row action, not a full-width bar", () => {
   const add = screen.getByTestId("reasoning-levels-add");
   expect(add.classList.contains("settings-row-action")).toBe(true);
   expect(add.parentElement?.classList.contains("settings-row")).toBe(true);
+});
+
+test("Codex keeps the fetched catalog as suggestions while editing the list", async () => {
+  const levels = ["low", "xhigh", "max", "ultra", "future-effort"];
+  mockFetch({ ok: true, levels, detected: true });
+  render(<Harness providerType="codex" />);
+  fireEvent.click(screen.getByTestId("reasoning-levels-fetch"));
+  await waitFor(() => expect(savedModel()["reasoning_levels"]).toEqual(levels));
+  fireEvent.click(screen.getByTestId("reasoning-levels-remove-1"));
+  fireEvent.click(screen.getByTestId("reasoning-levels-add"));
+  fireEvent.focus(screen.getByTestId("reasoning-levels-item-4"));
+  expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual(
+    levels,
+  );
+  fireEvent.mouseDown(screen.getByRole("option", { name: "xhigh" }));
+  expect(savedModel()["reasoning_levels"]).toEqual([
+    "low",
+    "max",
+    "ultra",
+    "future-effort",
+    "xhigh",
+  ]);
+});
+
+test("changing provider type discards a pending Codex catalog for the same id", async () => {
+  const settle = deferredFetch({
+    ok: true,
+    levels: ["xhigh", "ultra"],
+    detected: true,
+  });
+  const { rerender } = render(<Harness providerType="codex" />);
+  fireEvent.click(screen.getByTestId("reasoning-levels-fetch"));
+  rerender(<Harness providerType="openai" />);
+  await act(async () => settle());
+  await waitFor(() =>
+    expect(screen.getByTestId("reasoning-levels-fetch")).toBeEnabled(),
+  );
+  expect(savedModel()).not.toHaveProperty("reasoning_levels");
 });

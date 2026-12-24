@@ -36,3 +36,10 @@ Feature: Settings fetches the reasoning levels a model id offers
     When the settings form fetches the reasoning levels for "cursor/grok-4.7"
     Then the gateway answers with the levels "low,medium,high"
     And the answer reports the levels as detected
+
+  Scenario: A saved Codex provider advertises levels for a new model family
+    Given a coddy server with a "codex" provider named "codex"
+    And its catalog offers "low,medium,high,xhigh,max,ultra" for "new-model"
+    When the settings form fetches the reasoning levels for "codex/new-model" of a "codex" provider
+    Then the gateway answers with the levels "low,medium,high,xhigh,max,ultra"
+    And the answer reports the levels as detected

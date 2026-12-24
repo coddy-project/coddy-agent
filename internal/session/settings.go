@@ -225,7 +225,7 @@ func (m *Manager) ApplySessionSettings(ctx context.Context, sessionID string, ch
 }
 
 // applySessionSettings is ApplySessionSettings returning the notice too.
-func (m *Manager) applySessionSettings(_ context.Context, sessionID string, ch SettingsChange) (acp.SessionSettings, string, error) {
+func (m *Manager) applySessionSettings(ctx context.Context, sessionID string, ch SettingsChange) (acp.SessionSettings, string, error) {
 	st := m.getSession(strings.TrimSpace(sessionID))
 	if st == nil {
 		return acp.SessionSettings{}, "", acp.SessionNotFound(sessionID)
@@ -237,6 +237,16 @@ func (m *Manager) applySessionSettings(_ context.Context, sessionID string, ch S
 	}
 	if ch.Empty() {
 		return m.settingsSnapshot(sessionID, st), "", nil
+	}
+	if ch.Model != nil || ch.Reasoning != nil {
+		cfg := m.activeCfg()
+		model := st.SessionModelID(cfg)
+		if ch.Model != nil {
+			model = ResolveModelID(cfg, *ch.Model)
+		} else if ch.Turns > 0 {
+			model = st.EffectiveModelID(cfg)
+		}
+		m.AwaitCodexReasoning(ctx, cfg, model)
 	}
 	st.settingsChangeMu.Lock()
 	defer st.settingsChangeMu.Unlock()

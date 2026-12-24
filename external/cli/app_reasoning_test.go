@@ -13,6 +13,7 @@ import (
 
 	"github.com/EvilFreelancer/coddy-agent/internal/acp"
 	"github.com/EvilFreelancer/coddy-agent/internal/config"
+	"github.com/EvilFreelancer/coddy-agent/internal/llm"
 	"github.com/EvilFreelancer/coddy-agent/internal/session"
 )
 
@@ -67,6 +68,11 @@ func newReasoningApp(t *testing.T) *App {
 // backend (the task list read), so swapping it afterwards races with them.
 func newReasoningAppOver(t *testing.T, wrap func(backend) backend) *App {
 	t.Helper()
+	return startReasoningApp(t, wrap, nil)
+}
+
+func startReasoningApp(t *testing.T, wrap func(backend) backend, setup func(*config.Config, *session.Manager)) *App {
+	t.Helper()
 	home := t.TempDir()
 	cfg := &config.Config{
 		Paths: config.Paths{Home: home, CWD: home},
@@ -82,6 +88,9 @@ func newReasoningAppOver(t *testing.T, wrap func(backend) backend) *App {
 	term := &bddTerminal{cols: 100, rows: 35}
 	late := &lateBoundSender{}
 	mgr := session.NewManager(cfg, late, nil, slog.New(slog.DiscardHandler), home, store)
+	if setup != nil {
+		setup(cfg, mgr)
+	}
 	var be backend = mgr
 	if wrap != nil {
 		be = wrap(mgr)
@@ -131,6 +140,25 @@ func waitForReasoning(t *testing.T, a *App, level string) {
 	// Both halves of the condition, so a failure says which one lagged.
 	t.Fatalf("selected reasoning = %q, footer option = %q, want %q for both",
 		got, reasoningOption(t, a).CurrentValue, level)
+}
+
+func TestCodexPickerUsesCatalogOnStartup(t *testing.T) {
+	a := startReasoningApp(t, nil, func(cfg *config.Config, mgr *session.Manager) {
+		cfg.Providers[0] = config.ProviderConfig{Name: "stub", Type: "codex"}
+		cfg.Models[0].Model = "stub/fixture"
+		cfg.Models[0].ReasoningDefault = ""
+		cfg.Agent.Model = cfg.Models[0].Model
+		mgr.SetContextWindowLister(func(context.Context, llm.ProviderInput) ([]llm.ModelEntry, error) {
+			levels := []string{"low", "xhigh", "max", "ultra"}
+			return []llm.ModelEntry{{ID: "fixture", ReasoningLevels: &levels, ReasoningDefault: "xhigh"}}, nil
+		}, nil)
+	})
+	opt := reasoningOption(t, a)
+	if opt.CurrentValue != "xhigh" || len(opt.Options) != 4 || opt.Options[3].Value != "ultra" {
+		t.Fatalf("reasoning option = %+v", opt)
+	}
+	a.setReasoning("ultra")
+	waitForReasoning(t, a, "ultra")
 }
 
 func TestReasoningSelectorPersistsAndRefreshesFooter(t *testing.T) {

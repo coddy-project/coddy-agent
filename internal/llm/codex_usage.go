@@ -121,6 +121,15 @@ func CodexUsageForProvider(ctx context.Context, provider config.ProviderConfig, 
 }
 
 func CodexUsageFingerprint(provider config.ProviderConfig, authPath string, cliLogin bool) string {
+	codexAuthMu.Lock()
+	defer codexAuthMu.Unlock()
+	return CodexCatalogFingerprint(provider, authPath, cliLogin)
+}
+
+// CodexCatalogFingerprint reads a file snapshot without waiting for an OAuth
+// refresh to finish over the network. A concurrent write can cause a cache
+// miss. The listing checks the fingerprint again before publishing its rows.
+func CodexCatalogFingerprint(provider config.ProviderConfig, authPath string, cliLogin bool) string {
 	h := sha256.New()
 	writeField := func(s string) {
 		_, _ = io.WriteString(h, s)
@@ -129,9 +138,7 @@ func CodexUsageFingerprint(provider config.ProviderConfig, authPath string, cliL
 	writeField("type:codex")
 	writeField("endpoint:" + codexUsageURL())
 	writeField("proxy:" + strings.TrimSpace(provider.Proxy))
-	codexAuthMu.Lock()
-	defer codexAuthMu.Unlock()
-	source, identity := codexUsageCredentialIdentityLocked(strings.TrimSpace(authPath), cliLogin)
+	source, identity := codexUsageCredentialIdentity(strings.TrimSpace(authPath), cliLogin)
 	writeField("credential-source:" + source)
 	writeField("credential:" + identity)
 	return hex.EncodeToString(h.Sum(nil))[:16]
@@ -273,7 +280,7 @@ func (p *codexUsageWindowPayload) toPublic(name string) (*CodexUsageWindow, erro
 	return out, nil
 }
 
-func codexUsageCredentialIdentityLocked(managedPath string, cliLogin bool) (string, string) {
+func codexUsageCredentialIdentity(managedPath string, cliLogin bool) (string, string) {
 	if managedPath == "" {
 		managedPath = codexAuthPath()
 	}

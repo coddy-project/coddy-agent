@@ -42,6 +42,24 @@ While a turn is running, a session-wide command applies at once and any text aft
 
 A model switched to has its context window read at once, the window its provider's model listing reports included, so the next request - the running turn's next step, or the first request of the next prompt - is measured against it. When the context crosses `compaction.threshold_percent` of the new window, it is compacted before that request ([Compaction](compaction.md#the-context-window)).
 
+## Codex reasoning levels
+
+For a Codex provider signed in with ChatGPT, open **Reasoning** in the composer or type `/reasoning` in the console. Both show the supported levels in catalog order unless you set `models[].reasoning_levels`. An explicit `[]` hides the selector. If the catalog is unavailable or lacks the field, Coddy falls back to the model ID. For example, a model can offer `xhigh`, `max` and `ultra` without offering `none`.
+
+Use `/effort ultra` to encourage the agent to delegate independent work when `spawn_agent` is available. The mode keeps your toolset and permissions. Coddy sends the model's `multi_agent_reasoning_effort` if the catalog lists that level. Otherwise it uses `max`, then the last ordinary level the model offers, then `medium`. The session keeps `ultra`.
+
+![Codex reasoning levels in the composer](../assets/session-settings/codex-reasoning-menu-dark-1280.png)
+
+*The picker follows the account's catalog for this model.*
+
+![Ultra selected in the console](../assets/session-settings/codex-reasoning-console-dark-1280.png)
+
+*Type `/reasoning`, choose `ultra` and press Enter.*
+
+![From a Codex model entry to a ChatGPT request](../assets/diagrams/codex-reasoning.png)
+
+*The session keeps the selected name even when Ultra uses a different effort for the request.*
+
 ## Thinking off
 
 `/nothink` and `/reasoning off` are offered only when the model entry explicitly sets `allow_reasoning_off: true`. The default is `false`: Coddy cannot infer that a provider/model deployment honours the request, so the operator enables the choice only after verifying that deployment.

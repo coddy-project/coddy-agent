@@ -1356,7 +1356,7 @@ func openAPISpec() map[string]interface{} {
 			"/coddy/config/reasoning-levels": map[string]interface{}{
 				"get": map[string]interface{}{
 					"summary":     "Reasoning levels a model id offers (UI)",
-					"description": "Resolves the reasoning levels a logical model id would offer with **no** **`models[].reasoning_levels`** override configured, so the settings form can fill that field instead of relying on the operator knowing each family's tiers. For a saved OpenCode provider, the gateway reads effort tiers from its model listing unless the form selects another provider type. Without effort metadata, detection is model-id based (**`gpt-5*`** -> **`minimal,low,medium,high`**; OpenAI **`o`**-series, **`gpt-oss*`**, **`qwen3*`**, and Claude extended-thinking models -> **`low,medium,high`**). The provider type decides the Codex remap (**`minimal`** becomes **`none`**): **`provider_type`**, when sent, is the type currently chosen in the settings form and wins over the saved config, so an unsaved or just-retyped provider row is honoured; without it the **`model`** provider prefix is looked up in the active config. When the saved provider is **`acp`**, the gateway asks the agent instead of guessing from the id: the levels are the values of its **`thought_level`** option for the model the agent is currently on, without selecting another model; a different model is reported as not detected. A model id with no reasoning support is **not** an error: it answers **`{\"ok\":true,\"levels\":[],\"detected\":false}`**. When the form type is **`acp`** but no saved row carries the agent command, the answer is **`ok:false`** rather than id-name detection. A malformed id (the form is mid-edit) answers **200** with **`ok:false`** and an **`error`** for inline display; only a missing **`model`** parameter is **400**, reported as the flat **`{\"ok\":false,\"error\":...}`** the other **`/coddy/config`** routes use.",
+					"description": "Resolves the reasoning levels a logical model id would offer with **no** **`models[].reasoning_levels`** override configured, so the settings form can fill that field instead of relying on the operator knowing each family's tiers. For saved Codex and OpenCode providers, the gateway reads effort tiers from the provider catalog unless the form selects another provider type. If the Codex catalog is unavailable, the gateway falls back to the model id. Without effort metadata, detection is model-id based (**`gpt-5*`** and **`gpt-6*`** -> **`minimal,low,medium,high`**; OpenAI **`o`**-series, **`gpt-oss*`**, **`qwen3*`**, and Claude extended-thinking models -> **`low,medium,high`**). The provider type decides the Codex remap (**`minimal`** becomes **`none`**): **`provider_type`**, when sent, is the type currently chosen in the settings form and wins over the saved config, so an unsaved or just-retyped provider row is honoured; without it the **`model`** provider prefix is looked up in the active config. When the saved provider is **`acp`**, the gateway asks the agent instead of guessing from the id: the levels are the values of its **`thought_level`** option for the model the agent is currently on, without selecting another model; a different model is reported as not detected. A model id with no reasoning support is **not** an error: it answers **`{\"ok\":true,\"levels\":[],\"detected\":false}`**. When the form type is **`acp`** but no saved row carries the agent command, the answer is **`ok:false`** rather than id-name detection. A malformed id (the form is mid-edit) answers **200** with **`ok:false`** and an **`error`** for inline display; only a missing **`model`** parameter is **400**, reported as the flat **`{\"ok\":false,\"error\":...}`** the other **`/coddy/config`** routes use.",
 					"operationId": "coddyConfigReasoningLevelsGet",
 					"parameters": []interface{}{
 						map[string]interface{}{
@@ -4942,7 +4942,7 @@ func openAPISpec() map[string]interface{} {
 								"context_window":    map[string]string{"type": "integer"},
 								"max_output_tokens": map[string]string{"type": "integer", "description": "Output ceiling reported by OpenCode."},
 								"max_tokens":        map[string]string{"type": "integer", "description": "Starting completion budget after reserving prompt space."},
-								"reasoning_levels":  map[string]any{"type": "array", "items": map[string]string{"type": "string"}, "description": "OpenCode effort tiers. An explicit empty list disables detection."},
+								"reasoning_levels":  map[string]any{"type": "array", "items": map[string]string{"type": "string"}, "description": "Codex or OpenCode effort tiers. An explicit empty list disables detection."},
 								"reasoning_default": map[string]string{"type": "string", "description": "Advertised default among the effort tiers."},
 								"price": map[string]any{
 									"type": "object", "description": "OpenCode base text prices in USD per million tokens.",
@@ -5266,11 +5266,11 @@ func openAPISpec() map[string]interface{} {
 						"reasoning_levels": map[string]interface{}{
 							"type":        "array",
 							"items":       map[string]string{"type": "string"},
-							"description": "Reasoning levels offered for this model (e.g. minimal, low, medium, high). Models served by a `type: codex` provider report `none` instead of `minimal`, which the Codex backend rejects. Omitted for non-reasoning models.",
+							"description": "Reasoning levels offered for this model, in picker order. Codex uses the account catalog unless the configuration overrides it and maps `minimal` to `none`. Omitted for non-reasoning models.",
 						},
 						"reasoning_default": map[string]string{
 							"type":        "string",
-							"description": "Reasoning level pre-selected for new chats with this model. Omitted when none is configured.",
+							"description": "Reasoning level pre-selected for new chats with this model. Codex can supply a catalog default. Omitted when no default applies.",
 						},
 						"toolset": map[string]string{
 							"type":        "string",
@@ -5500,7 +5500,7 @@ func openAPISpec() map[string]interface{} {
 						},
 						"reasoning_effort": map[string]interface{}{
 							"type":        "string",
-							"description": "Reasoning level of this request for a direct `models[].model` id: one of the `reasoning_levels` `GET /v1/models` lists for that id, else **400**. Omitted, `null` or empty, the model's `reasoning_default` applies, and a model without one gets no reasoning level at all (a Claude model that thinks by default still thinks, at its own default effort), which is not the same request as the level `none` a `codex` model offers. The level the provider was asked for is echoed as `metadata.reasoning_effort`. Mapped to OpenAI `reasoning_effort`, Anthropic extended thinking (a `max_tokens` of this request that leaves no room above the thinking budget is **400**), Anthropic `output_config.effort` for the Claude models with adaptive thinking, or Codex `reasoning.effort`. The agent/plan/ask profiles reject this field and take `metadata.reasoning` instead.",
+							"description": "Reasoning level of this request for a direct `models[].model` id: one of the `reasoning_levels` `GET /v1/models` lists for that id, else **400**. Omitted, `null` or empty, the model's `reasoning_default` applies, and a model without one gets no reasoning level at all (a Claude model that thinks by default still thinks, at its own default effort), which is not the same request as the level `none` a `codex` model offers. The level the provider was asked for is echoed as `metadata.reasoning_effort`. Mapped to OpenAI `reasoning_effort`, Anthropic extended thinking (a `max_tokens` of this request that leaves no room above the thinking budget is **400**), Anthropic `output_config.effort` for the Claude models with adaptive thinking, or Codex `reasoning.effort`. Codex `ultra` selects the advertised multi-agent effort, then max, the last ordinary tier or medium. The agent/plan/ask profiles reject this field and take `metadata.reasoning` instead.",
 						},
 						"metadata": map[string]interface{}{
 							"type":                 "object",

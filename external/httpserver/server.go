@@ -490,6 +490,7 @@ func defaultMakeLLMFromYAML(cfg *config.Config, yamlSel string, opts llm.Request
 	}
 	in := llm.ProviderInput{
 		Name:              rm.ProviderName,
+		CodexUltraEffort:  cfg.CodexUltraFor(rm.ProviderName, rm.Model),
 		Type:              rm.ProviderType,
 		Mode:              rm.Mode,
 		Region:            rm.Region,
@@ -1014,6 +1015,7 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 		}
 		// Refused here for the same reason: an option the provider cannot
 		// send as asked must not cost a session, nor reach the provider.
+		s.mgr.AwaitCodexReasoning(r.Context(), s.activeCfg(), model)
 		genOpts, err = directRequestOptions(s.activeCfg(), model, req, parsedOpts.TopP)
 		if err != nil {
 			if parsedOpts.TopP != nil && strings.HasPrefix(err.Error(), "top_p ") {

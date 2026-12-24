@@ -2125,6 +2125,7 @@ func (s *Server) coddySessionPatch(w http.ResponseWriter, r *http.Request) {
 	if body.SelectedReasoning != nil {
 		level := strings.TrimSpace(*body.SelectedReasoning)
 		if change.Model == nil {
+			s.mgr.AwaitCodexReasoning(r.Context(), s.activeCfg(), st.SessionModelID(s.activeCfg()))
 			if err := applySessionReasoning(s.activeCfg(), st, level); err != nil {
 				http.Error(w, errorJSON(err.Error()), http.StatusBadRequest)
 				return
