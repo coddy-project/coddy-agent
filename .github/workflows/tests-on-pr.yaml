@@ -543,24 +543,13 @@ jobs:
           CODDY_TEST_HTTP_BINARY: ${{ github.workspace }}\build\coddy.exe
           CODDY_TEST_VITEST_REPORT: ${{ runner.temp }}\vitest.json
         run: |
-          events="$RUNNER_TEMP/tests.jsonl"
-          rc=0
-          go test -json "-debug-actiongraph=$RUNNER_TEMP/actions.json" -p=4 -timeout=30m -tags='http,ui,scheduler,memory,cli,gateway,swarm,metrics,browser' ./... > "$events" || rc=$?
-          echo "Go elapsed: $SECONDS seconds; CPUs: $NUMBER_OF_PROCESSORS"
-          if (( rc )); then
-            jq -rs '[.[] | select(.Action == "fail" and .Test == null) | .Package] as $failed | .[] | select(.Action == "build-output" or (.Action == "output" and (.Package as $p | $failed | index($p)))) | .Output' "$events"
-            jq -c 'select(.Action == "fail")' "$events"
-          fi
-          exit "$rc"
+          go test "-debug-actiongraph=$RUNNER_TEMP/actions.json" -p=4 -timeout=30m -tags='http,ui,scheduler,memory,cli,gateway,swarm,metrics,browser' ./...
 
-      - name: Summarize Windows Go actions and slow tests
+      - name: Summarize Windows Go actions
         if: always()
         run: |
           if [[ -f "$RUNNER_TEMP/actions.json" ]]; then
             jq -c '.[] | select(.TimeStart and .TimeDone) | [.Mode,.Package,.TimeStart,.TimeDone,.CmdUser,.CmdSys]' "$RUNNER_TEMP/actions.json"
-          fi
-          if [[ -f "$RUNNER_TEMP/tests.jsonl" ]]; then
-            jq -c 'select(.Elapsed >= 1 and (.Action == "pass" or .Action == "fail")) | [.Time,.Package,.Test,.Elapsed]' "$RUNNER_TEMP/tests.jsonl"
           fi
 
   # The console is a raw-mode terminal program, and nothing above runs it on

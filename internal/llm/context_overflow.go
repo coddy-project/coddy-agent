@@ -157,7 +157,13 @@ func overflowText(err error) string {
 func clientText(err error) string {
 	var oai *openai.Error
 	if errors.As(err, &oai) {
-		return firstNonEmpty(oai.RawJSON(), oai.Message, keptBody(oai.Response), errorText(err))
+		// The SDK dereferences both fields in Error(). A Windows access
+		// violation can exhaust the goroutine stack before recover runs.
+		text := firstNonEmpty(oai.RawJSON(), oai.Message, keptBody(oai.Response))
+		if text != "" || oai.Request == nil || oai.Response == nil {
+			return text
+		}
+		return errorText(err)
 	}
 	var ant *anthropic.Error
 	if errors.As(err, &ant) {

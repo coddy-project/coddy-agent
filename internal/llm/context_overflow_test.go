@@ -488,7 +488,27 @@ func TestClassifyingOneErrorFromManyGoroutines(t *testing.T) {
 // An error built without the request its message reads is no overflow, and
 // asking is no panic.
 func TestClassifyingAClientErrorWithoutARequestDoesNotPanic(t *testing.T) {
-	if IsContextOverflow(fmt.Errorf("openai complete: %w", &openai.Error{StatusCode: 400})) {
+	if IsContextOverflow(&openai.Error{StatusCode: 400}) {
 		t.Fatal("an empty 400 is no overflow")
+	}
+}
+
+type incompleteClientError struct {
+	cause     *openai.Error
+	formatted bool
+}
+
+func (e *incompleteClientError) Unwrap() error { return e.cause }
+func (e *incompleteClientError) Error() string {
+	e.formatted = true
+	return ""
+}
+
+func TestIncompleteClientErrorDoesNotNeedFormatting(t *testing.T) {
+	for _, message := range []string{"", "maximum context length is 4096 tokens"} {
+		err := &incompleteClientError{cause: &openai.Error{StatusCode: 400, Message: message}}
+		if got := IsContextOverflow(err); got != (message != "") || err.formatted {
+			t.Errorf("message %q: overflow=%t, formatted=%t", message, got, err.formatted)
+		}
 	}
 }
