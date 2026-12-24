@@ -2900,6 +2900,10 @@ export const messagesRu: Record<string, string> = {
   "scheduler.mode.ask": "ask",
   "scheduler.mode.plan": "plan",
   "scheduler.field.model": "model",
+  "scheduler.field.modelHelp":
+    "Если модель задания не указана или недоступна, Coddy берёт модель субагента. Если и она не указана или недоступна, Coddy использует agent.model.",
+  "scheduler.model.default": "По умолчанию (не задано)",
+  "scheduler.model.unavailable": "{model} (недоступна)",
   "scheduler.field.body": "body (markdown)",
   "scheduler.bodyAriaLabel": "Тело задачи (markdown)",
   "scheduler.bodyPlaceholder": "Инструкция для запланированного запуска…",

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { useConfirm } from "../components/useConfirm";
 import { useT } from "../i18n/I18nProvider";
 import { t as translate } from "../i18n/i18n";
@@ -133,7 +133,6 @@ export function SchedulerJobEditorSheet(props: {
   mode: EditorMode;
   jobId: string | null;
   availableModels: string[];
-  defaultModel: string;
   currentCwd: string;
   onClose: () => void;
   onSaved: (createdJobId?: string) => void;
@@ -149,6 +148,7 @@ export function SchedulerJobEditorSheet(props: {
 }) {
   const { t } = useT();
   const confirm = useConfirm();
+  const modelId = useId();
   const [loadErr, setLoadErr] = useState<string | null>(null);
   const [saveErr, setSaveErr] = useState<string | null>(null);
   const [fieldErrs, setFieldErrs] = useState<FieldErrors>({});
@@ -311,7 +311,7 @@ export function SchedulerJobEditorSheet(props: {
         body: f.body,
         paused: f.paused,
         ...(f.cwd.trim() ? { cwd: f.cwd.trim() } : { cwd: "" }),
-        ...(f.model.trim() ? { model: f.model.trim() } : { model: "" }),
+        model: f.model.trim(),
         mode: f.modeField,
         agent: f.agent.trim(),
         permission_mode: f.permissionMode,
@@ -436,7 +436,7 @@ export function SchedulerJobEditorSheet(props: {
     setDescription("");
     setSchedule("0 * * * *");
     setCwd(props.currentCwd || "");
-    setModel(props.defaultModel || "");
+    setModel("");
     setModeField("agent");
     setAgent("");
     setPermissionMode("");
@@ -883,16 +883,27 @@ export function SchedulerJobEditorSheet(props: {
                   <option value="ask">{t("scheduler.mode.ask")}</option>
                 </select>
               </label>
-              <label className="scheduler-field">
-                <span className="scheduler-field-label">
+              <div className="scheduler-field">
+                <label className="scheduler-field-label" htmlFor={modelId}>
                   {t("scheduler.field.model")}
+                </label>
+                <span className="scheduler-field-help" id={`${modelId}-help`}>
+                  {t("scheduler.field.modelHelp")}
                 </span>
                 {props.availableModels.length > 0 ? (
                   <select
+                    id={modelId}
+                    aria-describedby={`${modelId}-help`}
                     className="scheduler-field-input"
                     value={model}
                     onChange={(ev) => setModel(ev.target.value)}
                   >
+                    <option value="">{t("scheduler.model.default")}</option>
+                    {model && !props.availableModels.includes(model) ? (
+                      <option value={model}>
+                        {t("scheduler.model.unavailable", { model })}
+                      </option>
+                    ) : null}
                     {props.availableModels.map((m) => (
                       <option key={m} value={m}>
                         {m}
@@ -901,14 +912,16 @@ export function SchedulerJobEditorSheet(props: {
                   </select>
                 ) : (
                   <input
+                    id={modelId}
+                    aria-describedby={`${modelId}-help`}
                     className="scheduler-field-input"
                     value={model}
                     onChange={(ev) => setModel(ev.target.value)}
                     spellCheck={false}
-                    placeholder={props.defaultModel || ""}
+                    placeholder={t("scheduler.model.default")}
                   />
                 )}
-              </label>
+              </div>
               <label className="scheduler-field">
                 <span className="scheduler-field-label">
                   {t("scheduler.field.agent")}

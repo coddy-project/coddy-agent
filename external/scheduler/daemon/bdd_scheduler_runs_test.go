@@ -125,6 +125,7 @@ type schedulerRunsState struct {
 	projectTrust string
 	projectJobs  map[string]bool
 	levels       []string
+	firstModel   string
 	agentName    string
 	lastErr      error
 	refs         []schedservice.RunRef
@@ -152,6 +153,7 @@ func (s *schedulerRunsState) reset() error {
 	s.projectTrust = ""
 	s.projectJobs = map[string]bool{}
 	s.levels = nil
+	s.firstModel = ""
 	s.agentName = ""
 	s.lastErr = nil
 	s.refs = nil
@@ -202,6 +204,9 @@ func (s *schedulerRunsState) buildConfig() *config.Config {
 	if s.levels != nil {
 		levels := append([]string(nil), s.levels...)
 		cfg.Models[0].ReasoningLevels = &levels
+	}
+	if s.firstModel != "" {
+		cfg.Models = append([]config.ModelEntry{{Model: s.firstModel, MaxTokens: 100}}, cfg.Models...)
 	}
 	cfg.Tools.PermissionMode = config.PermModeAsk
 	cfg.Subagents.Dirs = []string{filepath.Join(s.home, "agents")}
@@ -271,11 +276,8 @@ func (s *schedulerRunsState) jobAddr(jobID string) schedservice.JobAddr {
 	return schedservice.JobAddr{Scope: ref.Scope, Workspace: ref.Workspace, ID: jobID}
 }
 
-func (s *schedulerRunsState) writeJob(jobID, schedule, body string) error {
-	fm := &storage.JobFrontmatter{Description: "bdd " + jobID, Schedule: schedule, Mode: "agent"}
-	if s.agentName != "" {
-		fm.Agent = s.agentName
-	}
+func (s *schedulerRunsState) writeJob(jobID, schedule, body, model string) error {
+	fm := &storage.JobFrontmatter{Description: "bdd " + jobID, Schedule: schedule, Mode: "agent", Agent: s.agentName, Model: model}
 	data, err := storage.FormatJobMarkdown(fm, body)
 	if err != nil {
 		return err
@@ -287,14 +289,44 @@ func (s *schedulerRunsState) jobWithInstruction(jobID, body string) error {
 	if err := s.start(); err != nil {
 		return err
 	}
-	return s.writeJob(jobID, "0 3 * * *", body)
+	return s.writeJob(jobID, "0 3 * * *", body, "")
+}
+
+func (s *schedulerRunsState) modelBeforeDefault(first string) error {
+	if s.mgr != nil {
+		return fmt.Errorf("the scheduler already started; configure models first")
+	}
+	s.firstModel = first
+	return nil
+}
+
+func (s *schedulerRunsState) jobWithModel(jobID, model string) error {
+	if err := s.start(); err != nil {
+		return err
+	}
+	return s.writeJob(jobID, "0 3 * * *", "Do the scheduled thing.", model)
+}
+
+func (s *schedulerRunsState) runTaskNamesModel(jobID, want string) error {
+	agent, err := s.runTaskAgent(jobID)
+	if err != nil {
+		return err
+	}
+	if agent.Model != want {
+		return fmt.Errorf("task record model = %q, want %q", agent.Model, want)
+	}
+	return nil
+}
+
+func (s *schedulerRunsState) outputLogNotesUnknownModel(model string) error {
+	return s.outputLogCarries(fmt.Sprintf("model %q is unavailable", model))
 }
 
 func (s *schedulerRunsState) jobScheduled(jobID, schedule string) error {
 	if err := s.start(); err != nil {
 		return err
 	}
-	return s.writeJob(jobID, schedule, "Do the scheduled thing.")
+	return s.writeJob(jobID, schedule, "Do the scheduled thing.", "")
 }
 
 func (s *schedulerRunsState) jobRetaining(jobID string, keep int) error {
@@ -302,7 +334,7 @@ func (s *schedulerRunsState) jobRetaining(jobID string, keep int) error {
 	if err := s.start(); err != nil {
 		return err
 	}
-	return s.writeJob(jobID, "0 3 * * *", "Chatter.")
+	return s.writeJob(jobID, "0 3 * * *", "Chatter.", "")
 }
 
 func (s *schedulerRunsState) definition(name, tools, role string) error {
@@ -354,26 +386,32 @@ func (s *schedulerRunsState) runRunsAtReasoning(jobID, level string) error {
 	return nil
 }
 
-// runTaskNamesReasoning reads the run's task record: the card of a run says
-// the model and the reasoning level the run is on, both as resolved at launch.
-func (s *schedulerRunsState) runTaskNamesReasoning(jobID, level string) error {
+func (s *schedulerRunsState) runTaskAgent(jobID string) (*bgtask.AgentInfo, error) {
 	run, err := s.lastRun(jobID)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	for _, rec := range bgtask.LoadPersisted(s.store.SessionPath(run.JobSessionID)) {
 		if rec.ID != run.TaskID {
 			continue
 		}
 		if rec.Agent == nil || rec.Agent.Model == "" {
-			return fmt.Errorf("task record names no model: %+v", rec.Agent)
+			return nil, fmt.Errorf("task record names no model: %+v", rec.Agent)
 		}
-		if rec.Agent.Reasoning != level {
-			return fmt.Errorf("task record reasoning = %q, want %q", rec.Agent.Reasoning, level)
-		}
-		return nil
+		return rec.Agent, nil
 	}
-	return fmt.Errorf("task %s not recorded under the job session bundle", run.TaskID)
+	return nil, fmt.Errorf("task %s not recorded under the job session bundle", run.TaskID)
+}
+
+func (s *schedulerRunsState) runTaskNamesReasoning(jobID, level string) error {
+	agent, err := s.runTaskAgent(jobID)
+	if err != nil {
+		return err
+	}
+	if agent.Reasoning != level {
+		return fmt.Errorf("task record reasoning = %q, want %q", agent.Reasoning, level)
+	}
+	return nil
 }
 
 // projectDefinition writes a definition inside the job's workspace, where the
@@ -400,7 +438,7 @@ func (s *schedulerRunsState) jobsWithMaxQueue(maxQueue int, first, second string
 		return err
 	}
 	for _, id := range []string{first, second} {
-		if err := s.writeJob(id, "* * * * *", "Do the scheduled thing."); err != nil {
+		if err := s.writeJob(id, "* * * * *", "Do the scheduled thing.", ""); err != nil {
 			return err
 		}
 	}
@@ -412,7 +450,7 @@ func (s *schedulerRunsState) jobRunningAgent(jobID, agentName string) error {
 	if err := s.start(); err != nil {
 		return err
 	}
-	return s.writeJob(jobID, "0 3 * * *", "Audit the workspace.")
+	return s.writeJob(jobID, "0 3 * * *", "Audit the workspace.", "")
 }
 
 func (s *schedulerRunsState) setScript(answer string, release <-chan struct{}) {
@@ -918,6 +956,10 @@ func initializeSchedulerRunsSteps(sc *godog.ScenarioContext) *schedulerRunsState
 	sc.Step(`^a user-scope subagent definition "([^"]*)" that asks for reasoning "([^"]*)"$`, s.reasoningDefinition)
 	sc.Step(`^the run session of "([^"]*)" runs at reasoning "([^"]*)"$`, s.runRunsAtReasoning)
 	sc.Step(`^the run's task of "([^"]*)" names the model and the reasoning "([^"]*)"$`, s.runTaskNamesReasoning)
+	sc.Step(`^model "([^"]*)" precedes agent\.model in the catalog$`, s.modelBeforeDefault)
+	sc.Step(`^a scheduler with a job "([^"]*)" naming the model "([^"]*)"$`, s.jobWithModel)
+	sc.Step(`^the run's task of "([^"]*)" names the model "([^"]*)"$`, s.runTaskNamesModel)
+	sc.Step(`^the run's output log notes that model "([^"]*)" is unavailable$`, s.outputLogNotesUnknownModel)
 	sc.Step(`^the job "([^"]*)" is run by hand and the model answers "([^"]*)"$`, s.runByHand)
 	sc.Step(`^the job "([^"]*)" was run by hand and the model answered "([^"]*)"$`, s.runByHand)
 	sc.Step(`^the job "([^"]*)" is renamed to "([^"]*)"$`, s.renameJob)

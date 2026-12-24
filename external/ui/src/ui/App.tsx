@@ -9798,7 +9798,6 @@ export function App() {
                 schedulerEditor?.mode === "edit" ? schedulerEditor.jobId : null
               }
               availableModels={llmModelIds}
-              defaultModel={llmModel}
               currentCwd={currentSessionCwd}
               sessionHeaders={workspaceScope(sessionId, chatWorkspace).headers}
               workspacePath={sessionId.trim() ? chatWorkspace : ""}

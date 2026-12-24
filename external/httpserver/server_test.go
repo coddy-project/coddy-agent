@@ -482,7 +482,9 @@ func TestDirectCompletionsRejectConcurrentSessionTurn(t *testing.T) {
 
 			select {
 			case <-started:
-			case <-time.After(2 * time.Second):
+			case first := <-firstDone:
+				t.Fatalf("first request ended before reaching the provider: status %d, error %v, body %s", first.status, first.err, first.body)
+			case <-time.After(10 * time.Second):
 				t.Fatal("first direct request did not reach the provider")
 			}
 
