@@ -16,6 +16,8 @@ For the Last 7 days and Last 30 days presets, Days uses the full available width
 
 ### Settings drawer (tabbed master–detail)
 
+The Settings footer exposes **Privacy policy** on desktop and in the phone grid and section views. The web action is an external link to `https://coddy.dev/privacy/agent/` with `noopener noreferrer`. With `document.documentElement.dataset.coddyMobile` set to `true`, it is a button that dispatches `coddy:mobile-privacy` on `window` for the native document view.
+
 **ReAct loop → Prompt suggestions** is an enabled-by-default switch in **Model and turns**,
 backed by `agent.prompt_suggestions`. Saving it off stops the extra model calls in the web UI
 and local console. A suggestion appears only in the idle, empty composer; Tab or Right copies

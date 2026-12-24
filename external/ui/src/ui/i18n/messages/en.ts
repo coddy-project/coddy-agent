@@ -2,6 +2,11 @@
  *  English values are kept byte-identical to the former hardcoded literals so
  *  existing English-asserting tests keep passing when strings move behind t(). */
 export const messagesEn: Record<string, string> = {
+  "settings.privacyPolicy": "Privacy policy",
+  "responseReport.title": "Report response",
+  "responseReport.notice":
+    "GitHub issues are public. You need a GitHub account to post. Do not include passwords, API keys, or personal data. Coddy does not fill in the response text or any other data.",
+  "responseReport.openGitHub": "Open GitHub",
   "update.title": "Coddy updates",
   "update.targetTitle": "Coddy updates on {target}",
   "update.available": "Update available",

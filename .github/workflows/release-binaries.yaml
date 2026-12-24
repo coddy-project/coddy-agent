@@ -42,6 +42,7 @@ jobs:
     outputs:
       tag: ${{ steps.git_tag.outputs.tag }}
       skip: ${{ steps.gate.outputs.skip }}
+      published: ${{ steps.upload.outcome }}
 
     steps:
       - name: Checkout repository
@@ -225,6 +226,7 @@ jobs:
           fi
 
       - name: Upload assets to GitHub Release
+        id: upload
         if: steps.gate.outputs.skip != 'true'
         uses: softprops/action-gh-release@v3
         with:
@@ -266,3 +268,16 @@ jobs:
     uses: ./.github/workflows/homebrew.yaml
     with:
       version: ${{ needs.release-binaries.outputs.tag }}
+
+  # The tap and mobile distribution are independent after the signed assets land.
+  mobile:
+    name: Mobile release
+    needs: release-binaries
+    if: ${{ !cancelled() && needs.release-binaries.outputs.published == 'success' && github.repository == 'coddy-project/coddy-agent' }}
+    permissions:
+      contents: read
+    uses: ./.github/workflows/mobile.yaml
+    with:
+      tag: ${{ needs.release-binaries.outputs.tag }}
+    secrets:
+      MOBILE_DEPLOY_KEY: ${{ secrets.MOBILE_DEPLOY_KEY }}

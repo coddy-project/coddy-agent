@@ -325,7 +325,9 @@ over one **`<iframe>`** per chat, each frame the web UI of this same server.
 - **A tab's name** is the title of the chat behind it, read from the frame's session-tagged chat header title, or from **`GET /coddy/sessions`** until the frame supplies it. The frame publishes title changes as the chat loads or is renamed, and the strip checks them on its route polling beat. A title from a previous session is ignored. The label is written with **`textContent`**, never **`innerHTML`**: it is operator and model text drawn into a credentialed same-origin document. A chat that has not started is **`New chat`**. The list is read every 2s while visible and every 15s while hidden, and once more 1.5s after a frame first reports a session, because a chat is named after its first message and that message is still being saved as the page learns the session exists.
 - **A hidden tab is hidden, not unmounted** (**`visibility: hidden`**, **`z-index: -1`**, the frame
   kept in the DOM): the whole point of a tab is that the chat behind it keeps its transcript, its
-  scroll position and its stream. Memory therefore grows with the tabs; the event streams do not,
+  scroll position and its stream. Only the active frame follows the window during a resize.
+  Hidden frames keep their last dimensions until selected, then fill the space below the strip
+  without reloading. Memory grows with the tabs; the event streams do not,
   since every instance of one origin shares a single **`GET /coddy/events`**. Hidden desktop frames
   pause repeated session statistics, background task and other screen-data requests, and refresh
   relevant data on return; active response streams continue. For local desktop, each streaming
