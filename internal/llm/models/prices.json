@@ -999,10 +999,20 @@
     "output": 0,
     "cached": 0
   },
+  "subq-savant-1.4": {
+    "input": 0.1,
+    "output": 0.5,
+    "cached": 0.01
+  },
   "subq-savant-1.4-free": {
     "input": 0,
     "output": 0,
     "cached": 0
+  },
+  "subq-savant-1.5": {
+    "input": 0.1,
+    "output": 0.5,
+    "cached": 0.01
   },
   "text-embedding-3-large": {
     "input": 0.13,
