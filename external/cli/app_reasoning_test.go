@@ -502,6 +502,47 @@ type noLocalSessions struct{ backend }
 
 func (noLocalSessions) SessionByID(string) *session.State { return nil }
 
+func TestRemoteReasoningDoesNotUseLocalModelDefaults(t *testing.T) {
+	a := &App{mgr: noLocalSessions{}, foot: &footer{}, remoteURL: "http://127.0.0.1:1", modelID: "stub/gpt-5"}
+	a.cfgAt.Store(&config.Config{Models: []config.ModelEntry{{Model: a.modelID, ReasoningDefault: "medium"}}})
+	a.refreshFooterModel()
+	if got := a.reasoningLevels(); len(got) != 0 || a.foot.reasoning != "" {
+		t.Fatalf("server offered no levels, got %v and %q from the local model", got, a.foot.reasoning)
+	}
+}
+
+func TestRemoteConsoleReasoningFollowsSnapshot(t *testing.T) {
+	a := newReasoningAppOver(t, func(b backend) backend { return noLocalSessions{b} })
+	version := uint64(1 << 40)
+	update := func(v uint64, model, selected string, levels ...string) {
+		t.Helper()
+		a.applySettingsSnapshot(acp.SessionSettings{
+			SessionID: a.sessionID, Version: v, Model: model,
+			Reasoning: selected, ReasoningChoices: levels,
+		})
+	}
+	update(version, "codex/fixture", "max", "low", "max")
+	update(version-1, "codex/fixture", "low", "low")
+	if got := strings.Join(a.reasoningLevels(), ","); got != "low,max" {
+		t.Fatalf("choices = %q", got)
+	}
+	if a.currentReasoning() != "max" || !strings.Contains(a.foot.modelSegment(), "max") {
+		t.Fatalf("selection = %q, footer = %q", a.currentReasoning(), a.foot.modelSegment())
+	}
+	update(version+1, "codex/fixture", "low") // Older servers omit choices.
+	if a.currentReasoning() != "low" || len(a.reasoningLevels()) != 2 {
+		t.Fatalf("selection without choices = %+v", a.reasoningOption())
+	}
+	update(version+2, "codex/plain", "")
+	if a.reasoningOption() != nil || a.currentReasoning() != "" {
+		t.Fatal("old reasoning option survived a switch to a model without levels")
+	}
+	update(version+3, "codex/fixture", "high", "low", "high")
+	if a.currentReasoning() != "high" || strings.Join(a.reasoningLevels(), ",") != "low,high" {
+		t.Fatalf("restored option = %+v", a.reasoningOption())
+	}
+}
+
 // Over --remote the picker reads the toolset option, and the server's
 // settings snapshots keep it current: a preset a reload brings is offered, a
 // pick moves the current value, and the option goes with the last preset.
