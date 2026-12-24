@@ -543,7 +543,7 @@ jobs:
           CODDY_TEST_HTTP_BINARY: ${{ github.workspace }}\build\coddy.exe
           CODDY_TEST_VITEST_REPORT: ${{ runner.temp }}\vitest.json
         run: |
-          go test "-debug-actiongraph=$RUNNER_TEMP/actions.json" -p=4 -timeout=30m -tags='http,ui,scheduler,memory,cli,gateway,swarm,metrics,browser' ./...
+          go test "-debug-actiongraph=$RUNNER_TEMP/actions.json" -count=1 -p=4 -timeout=30m -tags='http,ui,scheduler,memory,cli,gateway,swarm,metrics,browser' ./...
 
       - name: Summarize Windows Go actions
         if: always()
