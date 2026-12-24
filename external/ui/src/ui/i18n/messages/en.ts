@@ -1263,7 +1263,7 @@ export const messagesEn: Record<string, string> = {
   "settings.schema.agent.llm_first_token_timeout_ms.label":
     "LLM first token timeout ms",
   "settings.schema.agent.llm_first_token_timeout_ms.desc":
-    "How long a streamed LLM call may stay silent before the turn cancels it (an explicit 0 disables the guard).",
+    "Time to wait for the first output of a streamed LLM call. The default is 90000 ms, or 300000 ms in Codex Persistent mode. An explicit 0 disables this check. It never applies to blocking calls (stream: false).",
   "settings.schema.agent.llm_stream_idle_timeout_ms.label":
     "LLM stream idle timeout ms",
   "settings.schema.agent.llm_stream_idle_timeout_ms.desc":

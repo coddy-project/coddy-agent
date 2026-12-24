@@ -9,7 +9,7 @@
       "properties": {
         "llm_first_token_timeout_ms": {
           "default": 90000,
-          "description": "How long a streamed LLM call may stay silent before the turn cancels it (an explicit 0 disables the guard).",
+          "description": "Time to wait for the first output of a streamed LLM call. The default is 90000 ms, or 300000 ms in Codex Persistent mode. An explicit 0 disables this check. It never applies to blocking calls (stream: false).",
           "title": "LLM first token timeout ms",
           "type": "integer"
         },

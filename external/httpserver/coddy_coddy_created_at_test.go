@@ -94,3 +94,16 @@ func TestLlmMsgsToCoddyOpenAIForSessionGivesNoPreviewOfAMissingThumbnail(t *test
 		t.Errorf("file = %#v, want the original's address and type", files[0])
 	}
 }
+
+func TestSessionMessagesKeepDeliveredAgentUpdates(t *testing.T) {
+	rows := llmMsgsToCoddyOpenAIForSession("demo", "", "", []llm.Message{
+		{Role: llm.RoleTool, ToolCallID: "ask", Content: "Sent", AgentUpdate: "Which test?"},
+		{Role: llm.RoleTool, ToolCallID: "read", Content: "done"},
+	})
+	if len(rows) != 2 || rows[0]["agent_update"] != "Which test?" || rows[0]["content"] != "Sent" {
+		t.Fatalf("messages = %+v", rows)
+	}
+	if _, ok := rows[1]["agent_update"]; ok {
+		t.Fatal("ordinary tool result acquired an update")
+	}
+}

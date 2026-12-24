@@ -1571,6 +1571,9 @@ func llmMsgsToCoddyOpenAIForSession(sessionID, assetsDir, cwd string, msgs []llm
 		}
 		if m.Role == llm.RoleTool && m.ToolCallID != "" {
 			item["tool_call_id"] = m.ToolCallID
+			if m.AgentUpdate != "" {
+				item["agent_update"] = m.AgentUpdate
+			}
 		}
 		if len(m.Artifacts) > 0 {
 			item["artifacts"] = artifactDTOs(sessionID, cwd, m.Artifacts)

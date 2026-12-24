@@ -1000,7 +1000,7 @@ func (h *Handler) modelConfigOptions(st *sessionState) []acp.ConfigOption {
 		}
 		reasoningValues := make([]acp.ConfigOptionValue, 0, len(levels))
 		for _, level := range levels {
-			reasoningValues = append(reasoningValues, acp.ConfigOptionValue{Value: level, Name: level})
+			reasoningValues = append(reasoningValues, acp.ConfigOptionValue{Value: level, Name: config.ReasoningLabel(level)})
 		}
 		out = append(out, acp.ConfigOption{
 			ID:           "reasoning",
@@ -1113,6 +1113,12 @@ func (h *Handler) replayMessages(sessionID string, rows []messageRow, logs []ses
 				Content:       content,
 				Meta:          meta,
 			})
+			if row.AgentUpdate != "" {
+				_ = sender.SendSessionUpdate(sessionID, acp.MessageChunkUpdate{
+					SessionUpdate: acp.UpdateTypeAgentMessageChunk,
+					Content:       acp.ContentBlock{Type: acp.ContentTypeText, Text: row.AgentUpdate},
+				})
+			}
 		}
 	}
 	flush()

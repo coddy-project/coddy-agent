@@ -36,6 +36,10 @@ var planToolNames = []string{
 	"background_wait",
 	"background_stop",
 	"question",
+	llm.CodexClockTime,
+	llm.CodexClockSleep,
+	persistentMessage,
+	persistentQuestion,
 	"config_get",
 	// Read-only view of staged config commands; staging and committing stay
 	// agent-mode-only.
@@ -81,6 +85,10 @@ var askToolNames = []string{
 	"http_request",
 	"run_evals_tool",
 	"question",
+	llm.CodexClockTime,
+	llm.CodexClockSleep,
+	persistentMessage,
+	persistentQuestion,
 	// Read-only: lets the assistant pull a catalogued skill's instructions when
 	// skills.auto_discovery is on (the tool is only registered when enabled).
 	"load_skill",
@@ -260,7 +268,8 @@ func FilterToolDefinitions(defs []llm.ToolDefinition, set ToolSet) []llm.ToolDef
 // batch changes how the rest of the batch is judged; both take effect from the
 // next request.
 type toolOffer struct {
-	model string
+	model      string
+	persistent bool
 	// toolset is a copy of the preset, nil when nothing restricts the set.
 	toolset *config.Toolset
 }
@@ -286,14 +295,15 @@ func (a *Agent) activeToolset() *config.Toolset {
 	return a.cfg.ResolveToolset(a.state.EffectiveModelID(a.cfg), a.state.EffectiveToolset())
 }
 
-// setOfferModel makes the offer the next requests of the turn are built and
+// setToolOffer makes the offer the next requests of the turn are built and
 // judged by: the preset the session's choice and model id resolve to in the
 // configuration now. "" ends the offer and hands the decision back to the
 // session's current settings.
-func (a *Agent) setOfferModel(id string) {
+func (a *Agent) setToolOffer(t llmTransport) {
+	id := t.model
 	var offer *toolOffer
 	if id != "" {
-		offer = &toolOffer{model: id}
+		offer = &toolOffer{model: id, persistent: a.subagent == nil && t.in.Type == "codex" && t.in.ReasoningEffort == config.ReasoningPersistent}
 		if ts := a.cfg.ResolveToolset(id, a.state.EffectiveToolset()); ts != nil {
 			offer.toolset = &config.Toolset{
 				Name:            ts.Name,
@@ -387,6 +397,9 @@ func (a *Agent) toolCallRefusedByToolset(name string) (string, bool) {
 // Both the first run of a call and its resume after a permission answer go
 // through it.
 func (a *Agent) toolCallRefused(mode, name string) (string, bool) {
+	if persistentTool(name) && !a.codexPersistent() {
+		return fmt.Sprintf("error: tool %q requires Codex Persistent mode", name), true
+	}
 	if isSiblingTool(name) && (!a.canUseSiblingTools() || !toolsetAllows(a.activeToolset(), session.SubagentPeersToolName)) {
 		return fmt.Sprintf(session.ToolResultSubagentToolFormat, name), true
 	}

@@ -49,6 +49,7 @@ type ModelEntry struct {
 	KimiThinkingType     string                        `json:"kimi_thinking_type,omitempty"`
 	KimiReasoningLevels  []string                      `json:"kimi_reasoning_levels,omitempty"`
 	KimiDefaultReasoning string                        `json:"kimi_default_reasoning,omitempty"`
+	PersistentBudget     CodexTurnBudget               `json:"-"`
 	Decisions            *config.DecisionsModelOptions `json:"decisions,omitempty"`
 }
 
@@ -499,6 +500,7 @@ type codexModelCacheEntry struct {
 	// only the ceiling Codex lets an operator raise it to. Raw, so a value in an unexpected shape reads
 	// as no window instead of failing the whole catalog.
 	ContextWindow json.RawMessage `json:"context_window"`
+	ModelMessages json.RawMessage `json:"model_messages"`
 }
 
 // codexVisibilityListed marks a catalog row Codex offers in its own picker;
@@ -550,6 +552,8 @@ func normalizeCodexModels(models []codexModelCacheEntry) []ModelEntry {
 			ID:            m.Slug,
 			Name:          strings.TrimSpace(m.DisplayName),
 			ContextWindow: positiveTokenCount(m.ContextWindow),
+
+			PersistentBudget: m.persistentBudget(),
 		})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })

@@ -435,16 +435,25 @@ export function transcriptItemsFromMessages(p: {
         };
         toolIdx.set(id, next.length);
         next.push(it);
-        return;
+      } else {
+        const cur = next[idx] as ToolCallItem;
+        next[idx] = {
+          ...cur,
+          status: "completed",
+          resultText: m.content || "",
+          ...(images.length > 0 ? { images } : {}),
+          ...(artifacts.length > 0 ? { artifacts } : {}),
+        };
       }
-      const cur = next[idx] as ToolCallItem;
-      next[idx] = {
-        ...cur,
-        status: "completed",
-        resultText: m.content || "",
-        ...(images.length > 0 ? { images } : {}),
-        ...(artifacts.length > 0 ? { artifacts } : {}),
-      };
+      // Only a delivered update gets a bubble. A blocked or cancelled
+      // question still has arguments in the tool row.
+      if (typeof m.agent_update === "string" && m.agent_update.trim()) {
+        next.push({
+          id: assistantId(abs),
+          type: "assistant_message",
+          content: m.agent_update,
+        });
+      }
     }
   });
   // Notices of the last turn, and any the history no longer reaches.

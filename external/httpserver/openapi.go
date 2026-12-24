@@ -5366,7 +5366,11 @@ func openAPISpec() map[string]interface{} {
 							"items":       map[string]interface{}{"$ref": "#/components/schemas/CoddyMessageFile"},
 						},
 						"tool_call_id": map[string]string{"type": "string"},
-						"name":         map[string]string{"type": "string"},
+						"agent_update": map[string]interface{}{
+							"type": "string", "readOnly": true,
+							"description": "Text delivered to the user by an asynchronous tool, shown after this tool row on replay.",
+						},
+						"name": map[string]string{"type": "string"},
 						"file_observation_paths": map[string]interface{}{
 							"type":        "array",
 							"readOnly":    true,

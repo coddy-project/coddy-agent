@@ -334,14 +334,15 @@ func (p *codexProvider) decodeReasoningCarrier(signature, scope string) ([]json.
 	return carrier.Items, ""
 }
 
-// codexReasoningEffort maps a coddy reasoning level onto a level the Codex
-// backend accepts. Its models advertise none/low/medium/high/xhigh and reject
-// the OpenAI "minimal" tier, which coddy offers for every gpt-5 model id, and
-// the "off" pseudo level, which the backend spells none.
+// codexReasoningEffort maps legacy values to the spelling the backend
+// accepts. Native effort names pass through unchanged.
 func codexReasoningEffort(level string) string {
 	// "off" turns thinking off; the backend's lowest tier is the closest it has.
 	if l := strings.ToLower(strings.TrimSpace(level)); l == "minimal" || l == reasoningOff {
 		return "none"
+	}
+	if level == config.ReasoningPersistent {
+		return "disabled"
 	}
 	return level
 }
@@ -420,9 +421,14 @@ func (p *codexProvider) buildRequest(ctx context.Context, messages []Message, to
 		opts.replayDiagnostic = codexReplayAttemptFrom(ctx)
 	}
 	opts.leadingDeveloper = strings.TrimRight(p.baseURL, "/") == codexDefaultBaseURL
+	opts.codex = true
+	opts.persistent = p.reasoningEffort == config.ReasoningPersistent
 	opts.configure = func(params *responses.ResponseNewParams) {
 		if p.serviceTier != nil {
 			params.SetExtraFields(map[string]any{"service_tier": *p.serviceTier})
+		}
+		if opts.persistent {
+			configureCodexPersistent(params)
 		}
 		if ImageGenerationEnabled(ctx) {
 			addResponsesImageTool(params)

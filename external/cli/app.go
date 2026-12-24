@@ -1329,7 +1329,7 @@ func (a *App) openReasoningSelector() {
 	current := a.currentReasoning()
 	selected := 0
 	for i, level := range levels {
-		items = append(items, tui.SelectItem{Value: level, Label: tui.SanitizeText(level)})
+		items = append(items, tui.SelectItem{Value: level, Label: tui.SanitizeText(config.ReasoningLabel(level))})
 		if level == current {
 			selected = i
 		}

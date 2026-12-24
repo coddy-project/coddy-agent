@@ -59,6 +59,7 @@ const (
 // takes (ModelParameters).
 type providerContextWindows interface {
 	reportedContextWindow(cfg *config.Config, ent *config.ModelEntry) (int, bool)
+	reportedCodexBudget(cfg *config.Config, ent *config.ModelEntry) llm.CodexTurnBudget
 	AwaitContextWindows(ctx context.Context, cfg *config.Config, modelRefs []string, maxWait time.Duration)
 	ModelParameters(cfg *config.Config, providerName, apiModel string) []string
 }
@@ -82,6 +83,7 @@ type contextWindowEntry struct {
 	// absent.
 	params    map[string][]string
 	prices    map[string]statistics.Price
+	budgets   map[string]llm.CodexTurnBudget
 	fetchedAt time.Time
 	failedAt  time.Time
 	// inflight is closed when the running fetch ends; nil while idle.
@@ -190,6 +192,31 @@ func (s *State) ModelParameters(cfg *config.Config, providerName, apiModel strin
 	return s.contextWindows.ModelParameters(cfg, providerName, apiModel)
 }
 
+// CodexTurnBudget reads the same snapshot used for context windows.
+func (s *State) CodexTurnBudget(cfg *config.Config, modelRef string) llm.CodexTurnBudget {
+	if s.contextWindows == nil || cfg == nil {
+		return llm.CodexTurnBudget{}
+	}
+	return s.contextWindows.reportedCodexBudget(cfg, cfg.FindModelEntry(modelRef))
+}
+
+func (m *Manager) reportedCodexBudget(cfg *config.Config, ent *config.ModelEntry) llm.CodexTurnBudget {
+	if ent == nil {
+		return llm.CodexTurnBudget{}
+	}
+	prov := cfg.FindProvider(ent.ProviderName())
+	if prov == nil || prov.Type != "codex" {
+		return llm.CodexTurnBudget{}
+	}
+	key := contextWindowCacheKey(cfg, prov)
+	m.windows.mu.Lock()
+	defer m.windows.mu.Unlock()
+	if e := m.windows.entries[key]; e != nil {
+		return e.budgets[ent.APIModel()]
+	}
+	return llm.CodexTurnBudget{}
+}
+
 // AwaitContextWindow makes sure the window of modelRef is read before a
 // request measures against it - the model a running turn just switched to -
 // waiting up to ContextWindowWait, or until ctx ends, for a provider listing
@@ -260,6 +287,9 @@ func (m *Manager) ModelParameters(cfg *config.Config, providerName, apiModel str
 func listingWanted(cfg *config.Config, ent *config.ModelEntry, prov *config.ProviderConfig) bool {
 	if ent.MaxContextTokens <= 0 {
 		return true
+	}
+	if prov.Type == "codex" && ent.ReasoningLevels != nil {
+		return slices.Contains(*ent.ReasoningLevels, config.ReasoningPersistent)
 	}
 	return strings.TrimSpace(prov.Type) == "openai" && len(cfg.ReasoningLevelsFor(ent)) > 0
 }
@@ -394,6 +424,7 @@ func (m *Manager) refreshContextWindows(cfg *config.Config, prov config.Provider
 				"provider", prov.Name, "error", err)
 			return
 		}
+		e.budgets = nil
 		windows := make(map[string]int, len(models))
 		params := make(map[string][]string)
 		var prices map[string]statistics.Price
@@ -406,6 +437,12 @@ func (m *Manager) refreshContextWindows(cfg *config.Config, prov config.Provider
 					prices = make(map[string]statistics.Price)
 				}
 				prices[model.ID] = statistics.Price{Input: p.Input, Output: p.Output, Cached: p.Cached, Currency: statistics.CurrencyUSD}
+			}
+			if model.PersistentBudget.Duration > 0 && prov.Type == "codex" {
+				if e.budgets == nil {
+					e.budgets = make(map[string]llm.CodexTurnBudget)
+				}
+				e.budgets[model.ID] = model.PersistentBudget
 			}
 			if model.SupportedParameters != nil {
 				params[model.ID] = model.SupportedParameters
@@ -455,6 +492,7 @@ func (m *Manager) ForgetContextWindows(providerName string) {
 			e.prices = nil
 			e.windows, e.params = nil, nil
 		}
+		e.budgets = nil
 		e.fetchedAt = time.Time{}
 		e.failedAt = time.Time{}
 		if e.inflight != nil {

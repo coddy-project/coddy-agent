@@ -9,6 +9,8 @@ const (
 	ReasoningLow     = "low"
 	ReasoningMedium  = "medium"
 	ReasoningHigh    = "high"
+	// ReasoningPersistent is the local name of the long-running Codex mode.
+	ReasoningPersistent = "persistent"
 	// ReasoningNone is the lowest tier of the Codex backend, which serves gpt-5*
 	// ids but rejects the "minimal" name for the same idea.
 	ReasoningNone = "none"
@@ -20,6 +22,14 @@ const (
 	// never stored, choosing it clears the session's own selection.
 	ReasoningDefault = "default"
 )
+
+// ReasoningLabel keeps the display symbol out of config and wire values.
+func ReasoningLabel(level string) string {
+	if level == ReasoningPersistent {
+		return "∞ Persistent"
+	}
+	return level
+}
 
 // reasoningWithMinimal is the level set for models that support a minimal tier
 // (the OpenAI gpt-5 and gpt-6 families).

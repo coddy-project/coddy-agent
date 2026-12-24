@@ -473,10 +473,10 @@ func (a *Agent) continueReAct(ctx context.Context, mode string, toolEnv *tools.E
 		return string(acp.StopReasonRefused), fmt.Errorf("no LLM configured: %w", err)
 	}
 	// Offered for the model of the transport built here, like a turn's.
-	a.setOfferModel(transport.model)
+	a.setToolOffer(transport)
 	a.evictionTransport = &transport
 	defer func() { a.evictionTransport = nil }()
-	defer a.setOfferModel("")
+	defer a.setToolOffer(llmTransport{})
 	toolDefs := a.currentToolDefinitions(mode)
 	sys := a.buildSystemPromptParts(mode, activeSkills, toolDefs)
 	messages := a.buildTurnMessages(sys)

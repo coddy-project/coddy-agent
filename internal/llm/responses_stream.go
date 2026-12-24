@@ -67,6 +67,10 @@ func buildResponsesRequest(model, effort string, decodeReasoning func(string) []
 			}
 		}
 	}
+	if opts.persistent {
+		instructions = append(instructions, codexPersistentInstructions)
+		appendOnlyInstructions = append(appendOnlyInstructions, codexPersistentInstructions)
+	}
 	params := responses.ResponseNewParams{Model: shared.ResponsesModel(model), Store: openai.Bool(false)}
 	if effort != "" {
 		// Summary auto enables reasoning summary deltas.
@@ -105,7 +109,7 @@ func buildResponsesRequest(model, effort string, decodeReasoning func(string) []
 	if opts.configure != nil {
 		opts.configure(&params)
 	}
-	request := responsesReplayRequest{enabled: opts.losslessReplay, validateTerminal: opts.validateTerminal || opts.losslessReplay, scope: opts.scope}
+	request := responsesReplayRequest{persistent: opts.persistent, enabled: opts.losslessReplay, validateTerminal: opts.validateTerminal || opts.losslessReplay, scope: opts.scope}
 	var prefix projectedResponsesPrefix
 	_, overridden := params.Overrides()
 	_, extraInput := params.ExtraFields()["input"]
@@ -181,6 +185,16 @@ func buildResponsesRequest(model, effort string, decodeReasoning func(string) []
 		appendProjected(param.Override[responses.ResponseInputItemUnionParam](raw), raw)
 	}
 
+	appendTime := func(t *CodexTime) {
+		if opts.persistent && t != nil {
+			item := responses.ResponseInputItemParamOfInputMessage(responses.ResponseInputMessageContentListParam{
+				responses.ResponseInputContentParamOfInputText(t.instruction()),
+			}, "developer")
+			item.OfInputMessage.Type = "message"
+			appendItem(item)
+		}
+	}
+
 	var dynamic string
 	var dynamicRuntime bool
 	var baseline *ResponsesRuntimeState
@@ -237,6 +251,7 @@ func buildResponsesRequest(model, effort string, decodeReasoning func(string) []
 							// encrypted item. Visible summary stays counted.
 							projection.inputTokens += min(m.ReasoningTokens, 2_000_000) - guess
 						}
+						appendTime(m.CodexTime)
 						continue
 					}
 					diagnostic.reject(rejection)
@@ -263,11 +278,12 @@ func buildResponsesRequest(model, effort string, decodeReasoning func(string) []
 				if strings.TrimSpace(args) == "" {
 					args = "{}"
 				}
-				appendItem(responses.ResponseInputItemParamOfFunctionCall(args, tc.ID, tc.Name))
+				appendItem(responsesFunctionCall(tc, args, opts.codex))
 			}
 		case RoleTool:
 			appendItem(responses.ResponseInputItemParamOfFunctionCallOutput(m.ToolCallID, m.Content))
 		}
+		appendTime(m.CodexTime)
 	}
 	if runtime != nil {
 		if raw, ok := runtimeUpdate(baseline, *runtime.AppendOnly).wire(); ok {
@@ -358,7 +374,7 @@ func consumeResponsesStream(ctx context.Context, stream *ssestream.Stream[respon
 	if len(replay) > 0 {
 		request = replay[0]
 	}
-	var captured responsesReplayStream
+	captured := responsesReplayStream{persistent: request.persistent}
 	var transformed, newSummaryPart bool
 	var contentBuf, reasoningBuf strings.Builder
 	var serviceTier string
@@ -487,16 +503,16 @@ func consumeResponsesStream(ctx context.Context, stream *ssestream.Stream[respon
 			// standing still with nothing but a Stop button on screen. Only a
 			// reconciled terminal response can commit the call.
 			if !captured.invalid && captured.currentCall != nil && ev.Item.Type == "function_call" &&
-				strings.TrimSpace(ev.Item.CallID) != "" && strings.TrimSpace(ev.Item.Name) != "" {
-				if len(streamingCalls) >= maxResponsesObservedItems || len(ev.Item.ID)+len(ev.Item.CallID)+len(ev.Item.Name) > 1024 {
+				strings.TrimSpace(ev.Item.CallID) != "" && strings.TrimSpace(captured.progressName) != "" {
+				if len(streamingCalls) >= maxResponsesObservedItems || len(ev.Item.ID)+len(ev.Item.CallID)+len(captured.progressName) > 1024 {
 					// These strings are only for progress. Terminal validation
 					// independently tracks fixed-size fingerprints.
 					continue
 				}
-				streamingCalls[captured.currentCall.firstAlias()] = ToolCall{ID: ev.Item.CallID, Name: ev.Item.Name}
+				streamingCalls[captured.currentCall.firstAlias()] = ToolCall{ID: ev.Item.CallID, Name: captured.progressName}
 				emit(StreamChunk{ToolCallNamed: &ToolCall{
 					ID:   ev.Item.CallID,
-					Name: ev.Item.Name,
+					Name: captured.progressName,
 				}})
 			}
 		case "response.function_call_arguments.delta":
@@ -508,8 +524,8 @@ func consumeResponsesStream(ctx context.Context, stream *ssestream.Stream[respon
 			// Some gateways omit added. Report progress but withhold the finished
 			// call until the terminal event agrees, even if the stream ends here.
 			key, _, named := progressCall()
-			if !captured.invalid && !named && !request.validateTerminal && ev.Item.Type == "function_call" && ev.Item.Name != "" {
-				emit(StreamChunk{ToolCallNamed: &ToolCall{ID: ev.Item.CallID, Name: ev.Item.Name}})
+			if !captured.invalid && !named && !request.validateTerminal && ev.Item.Type == "function_call" && captured.progressName != "" {
+				emit(StreamChunk{ToolCallNamed: &ToolCall{ID: ev.Item.CallID, Name: captured.progressName}})
 			}
 			delete(streamingCalls, key)
 			switch ev.Item.Type {
@@ -688,6 +704,9 @@ func consumeResponsesStream(ctx context.Context, stream *ssestream.Stream[respon
 
 	if stopReason == "" {
 		stopReason = codexStopReason(toolCalls)
+		if request.persistent && terminal == "response.completed" && captured.continueTurn && len(toolCalls) == 0 {
+			stopReason = "continue"
+		}
 	}
 	response := &Response{
 		ServiceTier:        serviceTier,

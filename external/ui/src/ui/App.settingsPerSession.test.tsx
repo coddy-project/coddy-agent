@@ -49,6 +49,7 @@ let posted: Array<{
 let heldReads: Record<string, Promise<void>>;
 /** When set, the answer to a prompt stays open, so the turn keeps running. */
 let holdTurn: boolean;
+let preparingWorkspace: ((sid: string) => Promise<void>) | undefined;
 let openTurns: Map<string, Set<ReadableStreamDefaultController<Uint8Array>>>;
 /** What the queue route was asked, and what it answers: no turn is running. */
 let queued: string[];
@@ -79,6 +80,7 @@ function resetServer() {
   posted = [];
   heldReads = {};
   holdTurn = false;
+  preparingWorkspace = undefined;
   openTurns = new Map();
   queued = [];
   failReads = {};
@@ -263,6 +265,9 @@ const fetchMock = vi.fn(
     if (match) {
       const sid = decodeURIComponent(match[1]!);
       const suffix = match[2]!.split("?")[0];
+      if (suffix === "/workspace" && init?.method === "POST") {
+        await preparingWorkspace?.(sid);
+      }
       if (suffix === "/messages") {
         await heldReads[sid];
         if ((failReads[sid] ?? 0) > 0) {
@@ -388,6 +393,28 @@ async function send(text: string) {
   else await waitFor(() => expect(sendButton()).toBeInTheDocument());
   return posted[0]!;
 }
+
+test("the first send keeps the chosen level when workspace setup publishes an empty session", async () => {
+  await mountHome();
+  fireEvent.click(reasoningChip());
+  fireEvent.click(await screen.findByRole("menuitemradio", { name: "High" }));
+  let preparing = "";
+  let release!: () => void;
+  preparingWorkspace = (sid) =>
+    new Promise<void>((resolve) => {
+      preparing = sid;
+      release = resolve;
+    });
+  type("check the build");
+  fireEvent.click(sendButton());
+  await waitFor(() => expect(preparing).not.toBe(""));
+  sessions[preparing] = { mode: "agent", model: ALPHA, reasoning: "" };
+  await pushEvent("session_settings", settingsEvent(preparing));
+  await act(async () => release());
+  await waitFor(() => expect(posted).toHaveLength(1));
+  const prompt = posted[0]!;
+  expect(prompt.metadata.reasoning).toBe("high");
+});
 
 test.each([
   ["Plan", "plan"],

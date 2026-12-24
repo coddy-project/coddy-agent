@@ -19,6 +19,15 @@ func (m *Manager) replayConversation(sessionID string, msgs []llm.Message, sessi
 			summaries = append(summaries, row)
 		}
 	}
+	replayAgentUpdate := func(row llm.Message, i int) {
+		if row.AgentUpdate != "" {
+			_ = m.server.SendSessionUpdate(sessionID, acp.MessageChunkUpdate{
+				SessionUpdate: acp.UpdateTypeAgentMessageChunk,
+				Content:       acp.ContentBlock{Type: acp.ContentTypeText, Text: row.AgentUpdate},
+				MessageID:     acp.MessageID(i),
+			})
+		}
+	}
 	turn := 0
 	flush := func() {
 		for len(summaries) > 0 && summaries[0].UserTurnIndex <= turn {
@@ -114,6 +123,7 @@ func (m *Manager) replayConversation(sessionID string, msgs []llm.Message, sessi
 					Content:       content,
 					Meta:          pmeta,
 				})
+				replayAgentUpdate(tm, i)
 			}
 
 		case llm.RoleTool:
@@ -137,6 +147,7 @@ func (m *Manager) replayConversation(sessionID string, msgs []llm.Message, sessi
 				Content:       content,
 				Meta:          pmeta,
 			})
+			replayAgentUpdate(msg, i)
 
 		default:
 			continue

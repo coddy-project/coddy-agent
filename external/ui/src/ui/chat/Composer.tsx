@@ -2597,8 +2597,12 @@ export function Composer(chatProps: {
     reasoningLevels.length > 0 &&
     (!!props.onLlmReasoningChange || !!props.textOnly);
   const reasoningVal = (props.llmReasoning || "").trim();
+  function displayReasoning(level: string): string {
+    if (level === "persistent") return "∞ Persistent";
+    return level.slice(0, 1).toUpperCase() + level.slice(1);
+  }
   const reasoningLabel = reasoningVal
-    ? reasoningVal.slice(0, 1).toUpperCase() + reasoningVal.slice(1)
+    ? displayReasoning(reasoningVal)
     : t("composer.reasoning");
 
   function displayMode(id: string): string {
@@ -2714,11 +2718,31 @@ export function Composer(chatProps: {
   const pct01 = contextIdle
     ? 0
     : clamp01(typeof pct === "number" ? pct / 100 : 0);
-  const modeMenuDirClass = props.isEmpty ? "opens-down" : "opens-up";
   // On narrow/mobile shells the mode/model/reasoning menus render as a
   // full-width bottom sheet (same family as the slash/at picker sheet) instead
   // of a cramped anchored dropdown.
   const menuUseSheet = isMobileShell;
+
+  // Catalog lists can extend past the bottom of the new-chat screen. Measure
+  // the actual rows before paint and scroll if neither side can fit them.
+  const reasoningAnchor =
+    !menuUseSheet && menuOpen === "reasoning" ? menuAnchorRect : undefined;
+  const [reasoningHeight, setReasoningHeight] = useState(0);
+  useLayoutEffect(() => {
+    const panel = menu.panel.current;
+    if (reasoningAnchor && panel) {
+      setReasoningHeight(
+        panel.scrollHeight + panel.offsetHeight - panel.clientHeight,
+      );
+    }
+  }, [menu.panel, reasoningAnchor, reasoningLevels.length]);
+  // Leave 8px by the trigger and another 8px at the viewport edge.
+  const above = reasoningAnchor ? reasoningAnchor.top - 16 : 0;
+  const below = reasoningAnchor
+    ? window.innerHeight - reasoningAnchor.bottom - 16
+    : 0;
+  const opensUp = !props.isEmpty || (above > below && reasoningHeight > below);
+  const modeMenuDirClass = opensUp ? "opens-up" : "opens-down";
 
   // Escape closes the slash, @, range and argument pickers wherever the focus
   // is: a tap on the sheet's title, or Telegram Web's Back, leaves it on body.
@@ -4853,15 +4877,19 @@ export function Composer(chatProps: {
                 style={
                   menuUseSheet || !menuAnchorRect
                     ? undefined
-                    : modeMenuDirClass === "opens-up"
-                      ? {
-                          left: menuAnchorRect.left,
-                          bottom: window.innerHeight - menuAnchorRect.top + 8,
-                        }
-                      : {
-                          left: menuAnchorRect.left,
-                          top: menuAnchorRect.bottom + 8,
-                        }
+                    : {
+                        left: menuAnchorRect.left,
+                        ...(opensUp
+                          ? {
+                              bottom:
+                                window.innerHeight - menuAnchorRect.top + 8,
+                            }
+                          : { top: menuAnchorRect.bottom + 8 }),
+                        ...(reasoningAnchor && {
+                          maxHeight: Math.max(0, opensUp ? above : below),
+                          overflowY: "auto",
+                        }),
+                      }
                 }
               >
                 {menuOpen === "mode"
@@ -5001,7 +5029,7 @@ export function Composer(chatProps: {
                           closeMenu();
                         }}
                       >
-                        {lv.slice(0, 1).toUpperCase() + lv.slice(1)}
+                        {displayReasoning(lv)}
                       </button>
                     ))
                   : null}

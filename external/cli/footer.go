@@ -332,7 +332,7 @@ func (f *footer) modelSegment() string {
 		right = "(" + tui.SanitizeText(f.provider) + ") " + right
 	}
 	if f.reasoning != "" {
-		right += " • " + tui.SanitizeText(f.reasoning)
+		right += " • " + tui.SanitizeText(config.ReasoningLabel(f.reasoning))
 	}
 	if f.serviceTier != "" {
 		right += " • " + tui.SanitizeText(f.serviceTier)

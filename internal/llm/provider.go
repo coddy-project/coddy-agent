@@ -80,6 +80,9 @@ type Message struct {
 	Truncated  bool       `json:"truncated,omitempty"`
 	ToolCalls  []ToolCall `json:"tool_calls,omitempty"`
 	ToolCallID string     `json:"tool_call_id,omitempty"` // for RoleTool messages
+	// AgentUpdate is the text an asynchronous tool delivered to the user.
+	// Replaying it for display must not add another row to the model input.
+	AgentUpdate string `json:"agent_update,omitempty"`
 	// Rules, on a RoleTool message, are the project rules the call brought
 	// into play for the first time, rendered as the model reads them after
 	// Content. They are kept apart from the output, which every surface shows
@@ -162,6 +165,9 @@ type Message struct {
 	// Runtime classifies an agent-generated ephemeral user tail. Content keeps
 	// the legacy rendition for adapters that do not support dynamic instructions.
 	Runtime *RuntimeContext `json:"-"`
+	// CodexTime stays on the turn's working copy so subsequent steps replay
+	// the same developer items without storing them as conversation text.
+	CodexTime *CodexTime `json:"-"`
 	// AgentTools, on an assistant message, are the tool calls the agent
 	// behind an acp model ran on its own side while it wrote this answer,
 	// in the order it announced them: shown as tool rows on every surface,

@@ -282,7 +282,7 @@ func TestEvalRespectsSelectedToolset(t *testing.T) {
 			st.SetSelectedToolset(preset.Name)
 			st.SetPermissionMode(config.PermModeBypass)
 			a := NewAgent(&config.Config{Toolsets: []config.Toolset{preset}}, st, resumePermissionSender{}, nil)
-			a.setOfferModel("fake/model")
+			a.setToolOffer(llmTransport{model: "fake/model"})
 			code := `
 await tools.call('touch', {path:'allowed.txt'});
 return await parallelMap(['write','demo__hidden'], 2, async name => {
