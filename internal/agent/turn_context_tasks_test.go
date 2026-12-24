@@ -2,8 +2,8 @@ package agent
 
 import (
 	"io"
-	"runtime"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/EvilFreelancer/coddy-agent/internal/bgtask"
@@ -11,11 +11,13 @@ import (
 	"github.com/EvilFreelancer/coddy-agent/internal/session"
 )
 
-// heldLaunch starts an agent-kind task that stays running until the test ends.
+// heldLaunch holds a task open until stopped or cleaned up.
 func heldLaunch(t *testing.T) bgtask.LaunchFunc {
 	t.Helper()
-	handle := &subagentHandle{cancel: func() {}, done: make(chan struct{})}
-	t.Cleanup(func() { close(handle.done) })
+	done := make(chan struct{})
+	stop := sync.OnceFunc(func() { close(done) })
+	handle := &subagentHandle{cancel: stop, done: done}
+	t.Cleanup(stop)
 	return func(string, io.Writer) (bgtask.Handle, error) { return handle, nil }
 }
 
@@ -33,9 +35,6 @@ func turnContextAgent(t *testing.T, sessionID string) *Agent {
 // that the task exists. The turn context says what still runs on every request, so
 // it does not take a background_list call to find out.
 func TestTurnContextListsTheRunningBackgroundTasksOfTheSession(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("the command below is a POSIX shell line")
-	}
 	const sessionID = "sess_turn_ctx_tasks"
 	a := turnContextAgent(t, sessionID)
 	pool := bgtask.Default()
@@ -49,9 +48,9 @@ func TestTurnContextListsTheRunningBackgroundTasksOfTheSession(t *testing.T) {
 		t.Fatalf("a session with nothing running names background tasks:\n%s", block)
 	}
 
-	running, err := pool.Start(bgtask.Spec{SessionID: sessionID, Command: "sleep 30", CWD: t.TempDir(), ExpectedSeconds: 60})
+	running, err := pool.Launch(bgtask.Spec{SessionID: sessionID, Command: "sleep 30", CWD: t.TempDir(), ExpectedSeconds: 60}, heldLaunch(t))
 	if err != nil {
-		t.Fatalf("Start(): %v", err)
+		t.Fatalf("Launch(): %v", err)
 	}
 	// The runtime's own errand is not the model's work.
 	if _, err := pool.Launch(bgtask.Spec{SessionID: sessionID, Kind: bgtask.KindAgent, Label: "memory: recall",
@@ -59,9 +58,9 @@ func TestTurnContextListsTheRunningBackgroundTasksOfTheSession(t *testing.T) {
 		t.Fatalf("Launch(): %v", err)
 	}
 	// Another session's task is not this session's business.
-	other, err := pool.Start(bgtask.Spec{SessionID: sessionID + "_other", Command: "sleep 30", CWD: t.TempDir()})
+	other, err := pool.Launch(bgtask.Spec{SessionID: sessionID + "_other", Command: "sleep 30", CWD: t.TempDir()}, heldLaunch(t))
 	if err != nil {
-		t.Fatalf("Start(other): %v", err)
+		t.Fatalf("Launch(other): %v", err)
 	}
 	t.Cleanup(func() {
 		pool.StopSession(other.SessionID)
@@ -96,9 +95,6 @@ func TestTurnContextListsTheRunningBackgroundTasksOfTheSession(t *testing.T) {
 }
 
 func TestTurnContextNamesNoTasksWhenBackgroundRunsAreSwitchedOff(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("the command below is a POSIX shell line")
-	}
 	const sessionID = "sess_turn_ctx_tasks_off"
 	a := turnContextAgent(t, sessionID)
 	off := false
@@ -108,8 +104,8 @@ func TestTurnContextNamesNoTasksWhenBackgroundRunsAreSwitchedOff(t *testing.T) {
 		pool.StopSession(sessionID)
 		pool.ReleaseSession(sessionID)
 	})
-	if _, err := pool.Start(bgtask.Spec{SessionID: sessionID, Command: "sleep 30", CWD: t.TempDir()}); err != nil {
-		t.Fatalf("Start(): %v", err)
+	if _, err := pool.Launch(bgtask.Spec{SessionID: sessionID, Command: "sleep 30", CWD: t.TempDir()}, heldLaunch(t)); err != nil {
+		t.Fatalf("Launch(): %v", err)
 	}
 	// With the tools gone the model has nothing to read or stop a task with.
 	sys := a.buildSystemPromptParts("agent", nil, nil)

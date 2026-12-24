@@ -106,16 +106,14 @@ func runFakeMCPServer() {
 			}
 			// big stays under the transport limit and over the eval one;
 			// huge is longer than one JSON-RPC message may be on the wire.
-			if params.Name == "big" {
-				respond(req.ID, map[string]interface{}{
-					"content": []map[string]interface{}{{"type": "text", "text": strings.Repeat("x", 5<<20)}},
-				})
-				continue
-			}
-			if params.Name == "huge" {
-				respond(req.ID, map[string]interface{}{
-					"content": []map[string]interface{}{{"type": "text", "text": strings.Repeat("x", transportMaxMessage+1)}},
-				})
+			if params.Name == "big" || params.Name == "huge" {
+				size := 5 << 20
+				if params.Name == "huge" {
+					size = transportMaxMessage + 1
+				}
+				if err := writeFakeTextResult(out, req.ID, size); err != nil {
+					return // the client may close the pipe after rejecting the line
+				}
 				continue
 			}
 			if params.Name == "reverse" {
@@ -132,6 +130,29 @@ func runFakeMCPServer() {
 			respond(req.ID, nil)
 		}
 	}
+}
+
+// Stream a single JSON-RPC line without allocating or escaping the whole text.
+func writeFakeTextResult(out *bufio.Writer, id any, size int) error {
+	rawID, err := json.Marshal(id)
+	if err != nil {
+		return err
+	}
+	if _, err := fmt.Fprintf(out, `{"jsonrpc":"2.0","id":%s,"result":{"content":[{"type":"text","text":"`, rawID); err != nil {
+		return err
+	}
+	chunk := strings.Repeat("x", 64<<10)
+	for size > 0 {
+		n := min(size, len(chunk))
+		if _, err := out.WriteString(chunk[:n]); err != nil {
+			return err
+		}
+		size -= n
+	}
+	if _, err := out.WriteString("\"}]}}\n"); err != nil {
+		return err
+	}
+	return out.Flush()
 }
 
 // fakeServerConfig returns an MCPServerConfig that re-executes this test
@@ -514,9 +535,20 @@ func TestCallToolFailsOnALineOverTheLimit(t *testing.T) {
 	}
 	defer func() { _ = client.Close() }()
 
-	_, err = client.CallTool(testCtx(t), "huge", `{}`)
-	if want := fmt.Sprintf("longer than %d MiB", transportMaxMessage>>20); err == nil || !strings.Contains(err.Error(), want) {
-		t.Fatalf("err = %v, want a message over the transport limit", err)
+	// Give the real pipe transfer the test runner's budget, leaving time to
+	// report a hung call before the runner panics. Also bound -timeout=0 runs.
+	deadline, ok := t.Deadline()
+	if ok {
+		deadline = deadline.Add(-time.Second)
+	} else {
+		deadline = time.Now().Add(time.Minute)
+	}
+	ctx, cancel := context.WithDeadline(t.Context(), deadline)
+	defer cancel()
+	_, err = client.CallTool(ctx, "huge", `{}`)
+	want := fmt.Sprintf("mcp %s: a line of the server output is longer than %d MiB", srv.Name, transportMaxMessage>>20)
+	if err == nil || err.Error() != want {
+		t.Fatalf("err = %v, want %q", err, want)
 	}
 }
 

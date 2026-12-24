@@ -116,14 +116,16 @@ func (f remoteControlTransport) RoundTrip(r *http.Request) (*http.Response, erro
 func TestRemoteControlsShutdownCancelsPendingQueueHTTP(t *testing.T) {
 	started, release := make(chan struct{}), make(chan struct{})
 	transport := remoteControlTransport(func(r *http.Request) (*http.Response, error) {
-		if strings.HasSuffix(r.URL.Path, "/queue") {
-			close(started)
+		if r.Method != http.MethodPost || r.URL.Path != "/coddy/sessions/"+sharedControlSession+"/queue" {
+			return nil, fmt.Errorf("request not stubbed: %s %s", r.Method, r.URL.Path)
 		}
+		close(started)
 		select {
 		case <-r.Context().Done():
+			return nil, r.Context().Err()
 		case <-release:
+			return nil, context.Canceled
 		}
-		return nil, context.Canceled
 	})
 	app, err := buildRemoteApp(&config.Config{}, &remote.Options{
 		BaseURL: "http://remote.invalid", HTTPClient: &http.Client{Transport: transport}, Log: slog.New(slog.DiscardHandler),
