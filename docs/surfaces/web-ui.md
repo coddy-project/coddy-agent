@@ -1215,6 +1215,12 @@ Wire and draft
 - **`textarea#composer`** holds **plain text** only. Invoked skills appear as **`/<name>`** tokens (space after picker selection). The UI **must not** persist **`[/<name>](coddy-skill:<name>)`** in the draft.
 - First user turn on **`POST /v1/responses`** carries the same plain slash tokens as the composer value (no client-side markdown injection for skills in the request body).
 
+Type any part of a name after `/`. The composer sends it as `q` to `GET /coddy/slash-commands` and searches built-in commands locally. In **Skills** and **Commands** separately, exact matches come first, then names starting with the query, then other matches. Case does not matter.
+
+![Skills matching /init](../assets/web-ui/slash-search-init-dark-1280.png)
+
+*`/init` and `/init-db` come before `/app-init`.*
+
 Picker and segmentation
 
 - **ArrowUp** and **ArrowDown** move through skills and commands. The list scrolls to keep the highlighted row in view, even when the pointer rests over another row. Focus stays in the composer.

@@ -455,6 +455,12 @@ use this feature.
 
 *The hint accepted with Tab into an editable draft, dark theme, 1280px. [Accepted with Right at 390px](../assets/cli-tui/remote-suggestion-accepted-dark-390.png).*
 
+Start the first line with `/` and type any part of a command or skill name. The console searches the combined list without regard to case, including in `--remote` mode.
+
+![Console suggestions for /init](../assets/cli-tui/slash-search-init-dark-1280.png)
+
+*The exact match `init` comes first, followed by `init-db` and names that contain `init` later.*
+
 Slash commands: the settings commands `/model`, `/reasoning` (`/effort`),
 `/think`, `/nothink`, `/toolset`, `/agent`, `/plan`, `/ask` and `/permissions`, each with
 `--once` or `--count=N` for the next turns only

@@ -1017,8 +1017,9 @@ export function Composer(props: {
   const [slashActive, setSlashActive] = useState(0);
   const slashScrollRef = useRef<HTMLDivElement>(null);
   /** Built-in deterministic commands (/compact, /plugin) shown as a separate group. */
-  const [commandItems, setCommandItems] = useState<SlashRow[]>([]);
-  const commandsFetchedRef = useRef(false);
+  const [commandItems, setCommandItems] = useState<
+    SlashRow[] | "failed" | null
+  >(null);
   const docsLabel = props.onDocsCommand ? t("composer.docsCommand") : null;
   const mcpLabel = props.onMCPCommand ? t("composer.mcpCommand") : null;
   const canvasLabel =
@@ -1031,15 +1032,13 @@ export function Composer(props: {
     return rows;
   }, [docsLabel, mcpLabel, canvasLabel]);
   const allCommandItems = useMemo(
-    () => commandGroup(commandItems, localCommands),
+    () =>
+      commandGroup(
+        Array.isArray(commandItems) ? commandItems : [],
+        localCommands,
+      ),
     [commandItems, localCommands],
   );
-  // The server's rows as soon as they arrive, before the render that shows
-  // them: a skills answer landing in between must still see the commands, or
-  // the skills-zero auto-close shuts a menu that has a command to offer.
-  const commandItemsRef = useRef<SlashRow[]>([]);
-  const localCommandsRef = useRef(localCommands);
-  localCommandsRef.current = localCommands;
   const [slashOpen, setSlashOpen] = useState(false);
   const [slashPrefix, setSlashPrefix] = useState("");
   const [slashLoading, setSlashLoading] = useState(false);
@@ -1479,13 +1478,13 @@ export function Composer(props: {
   }, [props.textOnly]);
 
   const fetchSlashPage = useCallback(
-    async (prefix: string, page: number) => {
+    async (query: string, page: number) => {
       const sp = new URLSearchParams({
         page: String(page),
         page_size: "30",
       });
-      if (prefix) {
-        sp.set("prefix", prefix);
+      if (query) {
+        sp.set("q", query);
       }
       const scope = workspaceScope(props.sessionId, props.workspacePath);
       applyWorkspaceQuery(sp, scope);
@@ -1504,46 +1503,33 @@ export function Composer(props: {
     [props.sessionId, props.workspacePath],
   );
 
-  // Built-in deterministic commands (/compact, /plugin) are static per config, so
-  // fetch them once the first time the slash menu opens and cache the result.
-  const fetchCommandsOnce = useCallback(async () => {
-    if (commandsFetchedRef.current) {
-      return;
-    }
-    commandsFetchedRef.current = true;
-    try {
-      const res = await fetch("/coddy/commands");
-      if (!res.ok) {
-        return;
-      }
-      const body = (await res.json()) as { items?: SlashRow[] };
-      const rows = body.items || [];
-      commandItemsRef.current = rows;
-      setCommandItems(rows);
-    } catch {
-      // Built-in commands are optional; ignore fetch errors.
-    }
-  }, []);
-
-  // Load the built-in commands once on mount so they are ready before the user
-  // narrows the slash prefix (avoids racing the skills-zero auto-close).
-  useEffect(() => {
-    if (!props.textOnly) void fetchCommandsOnce();
-  }, [fetchCommandsOnce, props.textOnly]);
-
-  // /toolset is a command only while the configuration has a preset: a
-  // reload that brings the first one, or takes the last away, reads the
-  // commands again.
+  // Reload the catalog if /toolset becomes available or disappears.
   const hasToolsets = props.toolsetControl !== undefined;
-  const toolsetsSeenRef = useRef(hasToolsets);
   useEffect(() => {
-    if (toolsetsSeenRef.current === hasToolsets) {
-      return;
-    }
-    toolsetsSeenRef.current = hasToolsets;
-    commandsFetchedRef.current = false;
-    if (!props.textOnly) void fetchCommandsOnce();
-  }, [hasToolsets, fetchCommandsOnce, props.textOnly]);
+    setCommandItems(null);
+    setSlashNoMatch(null);
+  }, [hasToolsets]);
+
+  useEffect(() => {
+    if (props.textOnly || commandItems !== null) return;
+    let current = true;
+    void (async () => {
+      let rows: SlashRow[] | "failed" = "failed";
+      try {
+        const res = await fetch("/coddy/commands");
+        if (res.ok) {
+          const body = (await res.json()) as { items?: SlashRow[] };
+          rows = body.items ?? [];
+        }
+      } catch {
+        // A server without a command catalog can still offer skills.
+      }
+      if (current) setCommandItems(rows);
+    })();
+    return () => {
+      current = false;
+    };
+  }, [commandItems, props.textOnly]);
 
   const fetchMentions = useCallback(
     async (query: string, refresh: boolean) => {
@@ -1717,6 +1703,11 @@ export function Composer(props: {
         setSlashLoading(false);
         return;
       }
+      if (!slashOpen && commandItems === "failed") setCommandItems(null);
+      if (!slashOpen || draft.prefix !== slashPrefix) {
+        setSlashItems([]);
+        setSlashHasMore(false);
+      }
       setSlashOpen(true);
       setSlashReplace({ from: draft.slashIdx, to: draft.caret });
       setSlashPrefix(draft.prefix);
@@ -1765,25 +1756,7 @@ export function Composer(props: {
           setSlashItems(rows);
           setSlashPage(1);
           setSlashHasMore(!!body.has_more);
-          if (rows.length === 0) {
-            // No skills match — but keep the menu open if a built-in command does.
-            const cmdMatches = filterCommandRows(
-              commandGroup(commandItemsRef.current, localCommandsRef.current),
-              after.prefix,
-            );
-            if (cmdMatches.length === 0) {
-              setSlashNoMatch({
-                slashIdx: after.slashIdx,
-                prefix: after.prefix,
-              });
-              setSlashOpen(false);
-              setSlashReplace(null);
-            } else {
-              setSlashNoMatch(null);
-            }
-          } else {
-            setSlashNoMatch(null);
-          }
+          setSlashNoMatch(null);
         } catch (e) {
           if (gen !== slashFetchGenRef.current) {
             return;
@@ -1801,7 +1774,7 @@ export function Composer(props: {
         }
       })();
     },
-    [fetchSlashPage, slashNoMatch, t],
+    [commandItems, fetchSlashPage, slashNoMatch, slashOpen, slashPrefix, t],
   );
 
   const updateAtMenu = useCallback(
@@ -2406,12 +2379,14 @@ export function Composer(props: {
     if (!slashOpen || slashLoading || !slashHasMore) {
       return;
     }
+    const gen = slashFetchGenRef.current;
     void (async () => {
       setSlashLoading(true);
       setSlashErr(null);
       try {
         const nextPage = slashPage + 1;
         const body = await fetchSlashPage(slashPrefix, nextPage);
+        if (gen !== slashFetchGenRef.current) return;
         const more = body.items || [];
         setSlashItems((prev) => [...prev, ...more]);
         if (more.length > 0) {
@@ -2420,11 +2395,12 @@ export function Composer(props: {
         setSlashPage(nextPage);
         setSlashHasMore(!!body.has_more);
       } catch (e) {
+        if (gen !== slashFetchGenRef.current) return;
         setSlashErr(
           e instanceof Error ? e.message : t("composer.requestFailed"),
         );
       } finally {
-        setSlashLoading(false);
+        if (gen === slashFetchGenRef.current) setSlashLoading(false);
       }
     })();
   };
@@ -2653,6 +2629,31 @@ export function Composer(props: {
     () => [...slashItems, ...commandMatches],
     [slashItems, commandMatches],
   );
+  // Only remember a miss once both catalogs have answered for this draft.
+  useEffect(() => {
+    if (
+      !slashOpen ||
+      !slashReplace ||
+      slashLoading ||
+      slashErr ||
+      commandItems === null ||
+      slashRows.length
+    )
+      return;
+    if (commandItems !== "failed") {
+      setSlashNoMatch({ slashIdx: slashReplace.from, prefix: slashPrefix });
+    }
+    setSlashOpen(false);
+    setSlashReplace(null);
+  }, [
+    slashOpen,
+    slashReplace,
+    slashLoading,
+    slashErr,
+    commandItems,
+    slashRows.length,
+    slashPrefix,
+  ]);
   const slashActiveIdx = slashRows.length
     ? Math.min(Math.max(slashActive, 0), slashRows.length - 1)
     : 0;

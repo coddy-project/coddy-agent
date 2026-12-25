@@ -26,6 +26,24 @@ test("a leading slash in the prefix is ignored", () => {
   ]);
 });
 
+test("a substring ranks after exact and prefix matches in catalog order", () => {
+  const commands = [
+    "z-init",
+    "init-z",
+    "init",
+    "a-init",
+    "init-a",
+    "other",
+  ].map((name) => ({ name, description: "Initialize" }));
+  expect(filterCommandRows(commands, " /INIT ").map((r) => r.name)).toEqual([
+    "init",
+    "init-z",
+    "init-a",
+    "z-init",
+    "a-init",
+  ]);
+});
+
 test("no match returns an empty list", () => {
   expect(filterCommandRows(rows, "xyz")).toEqual([]);
 });

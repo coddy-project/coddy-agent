@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { afterEach, vi } from "vitest";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -376,24 +377,25 @@ test("the slash menu lists /docs where the reader can open", async () => {
   vi.unstubAllGlobals();
 });
 
-test("Tab key selects first slash command from picker", async () => {
-  vi.stubGlobal("matchMedia", (query: string) => ({
-    matches: true,
-    media: query,
-    addEventListener: () => {},
-    removeEventListener: () => {},
-    addListener: () => {},
-    removeListener: () => {},
-    dispatchEvent: () => false,
-    onchange: null,
-  }));
-  const fetchMock = vi.fn().mockResolvedValue({
-    ok: true,
-    json: async () => ({
-      items: [{ name: "rpa-gen-rules", description: "Generate project rules" }],
-      has_more: false,
-      page: 1,
-    }),
+test("Tab inserts the first slash command found by substring", async () => {
+  stubShell(true);
+  const requests: URLSearchParams[] = [];
+  const fetchMock = vi.fn(async (input: string) => {
+    const url = new URL(input, "http://test");
+    if (url.pathname !== "/coddy/slash-commands") {
+      return { ok: true, json: async () => ({ items: [] }) };
+    }
+    requests.push(url.searchParams);
+    const page = Number(url.searchParams.get("page"));
+    const name = page === 1 ? "rpa-init" : "workspace-init";
+    return {
+      ok: true,
+      json: async () => ({
+        items: [{ name, description: "Initialize a project" }],
+        has_more: page === 1,
+        page,
+      }),
+    };
   });
   vi.stubGlobal("fetch", fetchMock);
 
@@ -419,16 +421,23 @@ test("Tab key selects first slash command from picker", async () => {
   render(<Harness />);
   const ta = screen.getByRole("textbox", { name: "Message" });
   fireEvent.change(ta, {
-    target: { value: "/gen", selectionStart: 4, selectionEnd: 4 },
+    target: { value: "/ini", selectionStart: 4, selectionEnd: 4 },
   });
 
   // The listbox mounts as soon as the picker opens, while its rows are still
   // loading: wait for the row itself, or the key lands before the items.
-  await screen.findByTestId("slash-command-row-rpa-gen-rules");
+  await screen.findByTestId("slash-command-row-rpa-init");
+  fireEvent.click(screen.getByTestId("slash-command-more"));
+  await screen.findByTestId("slash-command-row-workspace-init");
+  expect(requests.map((params) => params.get("page"))).toEqual(["1", "2"]);
+  for (const params of requests) {
+    expect(params.get("q")).toBe("ini");
+    expect(params.has("prefix")).toBe(false);
+  }
   fireEvent.keyDown(ta, { key: "Tab", code: "Tab" });
 
   await waitFor(() => {
-    expect(onChange).toHaveBeenCalledWith("/rpa-gen-rules ");
+    expect(onChange).toHaveBeenCalledWith("/rpa-init ");
   });
   expect(screen.queryByRole("listbox", { name: "Slash commands" })).toBeNull();
   vi.unstubAllGlobals();
@@ -3486,6 +3495,110 @@ describe("cwd-scoped requests follow the chat workspace", () => {
     fetchMock.mock.calls.find((c: unknown[]) =>
       String(c[0]).includes("/coddy/slash-commands"),
     );
+
+  test("a new slash query drops previous rows and ignores late pages", async () => {
+    stubShell(true);
+    let releasePage!: () => void;
+    let releaseNext!: () => void;
+    vi.stubGlobal("fetch", async (input: string) => {
+      const url = new URL(input, "http://test");
+      const page = Number(url.searchParams.get("page"));
+      const next = url.searchParams.get("q") === "db";
+      if (page === 2)
+        await new Promise<void>((done) => {
+          releasePage = done;
+        });
+      if (next)
+        await new Promise<void>((done) => {
+          releaseNext = done;
+        });
+      const name = next ? "db-check" : page === 2 ? "rpa-init" : "app-init";
+      return {
+        ok: true,
+        json: async () => ({
+          items: page ? [{ name }] : [],
+          has_more: page === 1 && !next,
+          page,
+        }),
+      };
+    });
+    try {
+      const Harness = slashHarness({});
+      render(<Harness />);
+      const ta = screen.getByRole("textbox", { name: "Message" });
+      typeDraft(ta, "/ini");
+      fireEvent.click(await screen.findByTestId("slash-command-more"));
+      typeDraft(ta, "/db");
+      expect
+        .soft(screen.queryByTestId("slash-command-row-app-init"))
+        .toBeNull();
+      await waitFor(() => expect(releaseNext).toBeDefined());
+      releaseNext();
+      await screen.findByTestId("slash-command-row-db-check");
+      await act(async () => releasePage());
+      expect(screen.queryByTestId("slash-command-row-rpa-init")).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  test("slash search retries an unavailable command catalog on reopening", async () => {
+    stubShell(true);
+    let attempts = 0;
+    vi.stubGlobal("fetch", async (input: string) => {
+      const commands = input === "/coddy/commands";
+      if (commands && ++attempts === 1) return { ok: false, status: 503 };
+      return {
+        ok: true,
+        json: async () => ({
+          items: commands ? [{ name: "plugin", description: "Plugins" }] : [],
+        }),
+      };
+    });
+    try {
+      const Harness = slashHarness({});
+      render(<Harness />);
+      const ta = screen.getByRole("textbox", { name: "Message" });
+      typeDraft(ta, "/lu");
+      await waitFor(() =>
+        expect(screen.queryByTestId("slash-command-menu")).toBeNull(),
+      );
+      typeDraft(ta, "/lug");
+      await screen.findByTestId("command-row-plugin");
+      expect(attempts).toBe(2);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  test("a late command catalog can match when no skills do", async () => {
+    stubShell(true);
+    let release!: () => void;
+    vi.stubGlobal("fetch", async (input: string) => {
+      const commands = input === "/coddy/commands";
+      if (commands)
+        await new Promise<void>((done) => {
+          release = done;
+        });
+      return {
+        ok: true,
+        json: async () => ({
+          items: commands ? [{ name: "plugin", description: "Plugins" }] : [],
+        }),
+      };
+    });
+    try {
+      const Harness = slashHarness({});
+      render(<Harness />);
+      await act(async () =>
+        typeDraft(screen.getByRole("textbox", { name: "Message" }), "/lug"),
+      );
+      await act(async () => release());
+      expect(screen.queryByTestId("command-row-plugin")).not.toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 
   test("a new chat lists the skills of the folder picked before the session exists", async () => {
     const fetchMock = stubFetch();

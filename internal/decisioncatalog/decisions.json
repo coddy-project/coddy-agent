@@ -161,6 +161,10 @@
       "api": "systemone",
       "only": true
     },
+    "s1-fast-tee": {
+      "api": "systemone",
+      "only": true
+    },
     "s1-pro": {
       "api": "systemone",
       "only": true
