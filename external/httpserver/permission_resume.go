@@ -115,7 +115,7 @@ func (s *Server) runPermissionResume(ctx context.Context, sessionID, toolCallID 
 	// an http_request whose default headers moved since its prompt asks again here.
 	rel := s.beginComposerRelay(sessionID)
 	defer s.endComposerRelay(sessionID, rel)
-	bridge := NewWakeRelaySender(s.activeCfg(), rel, st.GetMode())
+	bridge := s.configureSender(NewWakeRelaySender(s.activeCfg(), rel, st.GetMode()))
 	bridge.SetSessionDir(strings.TrimSpace(st.GetPersistedSessionDir()))
 	defer func() { _ = bridge.FinishStream() }()
 	ag := agent.NewAgent(s.activeCfg(), st, bridge, s.log)
@@ -144,7 +144,9 @@ func (s *Server) runPermissionResume(ctx context.Context, sessionID, toolCallID 
 	// docker step blocks the goal like one a supervised turn made.
 	gate := s.mgr.GateResumedTurn(st)
 	outcome := session.ActivityOutcomeSuccess
-	_, err = ag.ResumeAfterPermission(ctx, toolCallID, res)
+	s.mgr.Attention.BeginTurn()
+	stop, err := ag.ResumeAfterPermission(ctx, toolCallID, res)
+	s.mgr.Attention.EndTurn(err != nil || ctx.Err() != nil || stop == string(acp.StopReasonCancelled))
 	if gate != nil {
 		gate(ctx, err)
 	}

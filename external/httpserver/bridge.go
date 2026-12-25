@@ -45,6 +45,7 @@ type Sender struct {
 	created         int64
 	model           string
 	sessionDir      string
+	attention       *session.TurnAttention
 	questionPending func(sessionID string, pending bool)
 	// lastWrite stamps the most recent frame so the idle keepalive knows whether the
 	// stream has gone quiet. Guarded by mu, like every other write to w.
@@ -215,6 +216,9 @@ func wireBridgeSession(bridge *Sender, st *session.State) {
 func (s *Server) configureSender(bridge *Sender) *Sender {
 	if bridge != nil {
 		bridge.SetQuestionPendingCallback(s.publishQuestionPending)
+		if s.mgr != nil {
+			bridge.attention = &s.mgr.Attention
+		}
 	}
 	return bridge
 }
@@ -432,6 +436,9 @@ func (s *Sender) RequestPermission(ctx context.Context, params acp.PermissionReq
 	relayed := strings.TrimSpace(params.EffectivePermissionMode) != ""
 	ch := registerPermissionWait(sid, tcid, sd)
 	defer unregisterPermissionWait(sid, tcid, sd)
+	if s.attention != nil {
+		defer s.attention.WaitPermission()()
+	}
 	if sd != "" && !relayed {
 		_ = session.WritePendingPermission(sd, params, toolName, argsJSON)
 	}
@@ -485,6 +492,9 @@ func (s *Sender) RequestQuestion(ctx context.Context, params acp.QuestionRequest
 		return nil, fmt.Errorf("sessionId and requestId are required")
 	}
 	ch := registerQuestionWait(sid, rid)
+	if s.attention != nil {
+		defer s.attention.WaitQuestion()()
+	}
 	s.notifyQuestionPending(sid, true)
 	defer func() {
 		unregisterQuestionWait(sid, rid)

@@ -149,7 +149,7 @@ func (r *goalRun) update(notice string, fn func(*GoalState) bool) bool {
 // command is answered here, whichever surface or queue it came from; a turn
 // of a session with an active goal (or any turn, with supervisor.enable) is
 // checked when it ends, and unfinished work gets bounded continuation turns.
-func (m *Manager) runSupervisedTurn(ctx context.Context, st *State, prompt []acp.ContentBlock, sender acp.UpdateSender, opts *PromptRunOpts) (string, error) {
+func (m *Manager) runSupervisedTurn(ctx context.Context, st *State, prompt []acp.ContentBlock, sender acp.UpdateSender, opts *PromptRunOpts) (stop string, runErr error) {
 	topLevel := st.Subagent() == nil && (opts == nil || !opts.subagentTurn)
 	var first *llm.GoalTurn
 	var autonomousGoal bool
@@ -187,6 +187,10 @@ func (m *Manager) runSupervisedTurn(ctx context.Context, st *State, prompt []acp
 				defer finish()
 			}
 		}
+		m.Attention.BeginTurn()
+		defer func() {
+			m.Attention.EndTurn(runErr != nil || ctx.Err() != nil || stop == string(acp.StopReasonCancelled))
+		}()
 	}
 	agentCommand := isAgentCommandPrompt(prompt)
 	var profile *HTTPWakeProfile

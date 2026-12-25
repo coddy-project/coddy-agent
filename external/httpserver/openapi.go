@@ -3342,6 +3342,26 @@ func openAPISpec() map[string]interface{} {
 					},
 				},
 			},
+			"/coddy/attention": map[string]interface{}{
+				"get": map[string]interface{}{
+					"summary":     "Read the current server-wide turn indicator",
+					"description": "A content-free snapshot, not an event log. Revision changes with the visible state and resets on restart. Pending HTTP permissions take precedence over questions and running turns.",
+					"responses": map[string]interface{}{
+						"200": map[string]interface{}{
+							"description": "Current turn indicator",
+							"content": map[string]interface{}{"application/json": map[string]interface{}{"schema": map[string]interface{}{
+								"type": "object", "required": []string{"active", "revision", "event"},
+								"properties": map[string]interface{}{
+									"active":   map[string]interface{}{"type": "boolean"},
+									"revision": map[string]interface{}{"type": "integer", "minimum": 0},
+									"event":    map[string]interface{}{"type": "string", "enum": []string{"idle", "running", "permission", "question", "done", "error"}},
+								},
+							}}},
+						},
+						"401": errorResponseRef(),
+					},
+				},
+			},
 			"/coddy/events": map[string]interface{}{
 				"get": map[string]interface{}{
 					"summary":     "Subscribe to server-wide session events",

@@ -77,7 +77,7 @@ func (s *Server) RunBackgroundWake(ctx context.Context, wake agent.Wake) (bool, 
 	sessionDir := strings.TrimSpace(st.GetPersistedSessionDir())
 	rel := s.beginComposerRelay(sessionID)
 	defer s.endComposerRelay(sessionID, rel)
-	bridge := NewWakeRelaySender(cfg, rel, st.GetMode())
+	bridge := s.configureSender(NewWakeRelaySender(cfg, rel, st.GetMode()))
 	bridge.SetSessionDir(sessionDir)
 	defer func() { _ = bridge.FinishStream() }()
 	opts := wake.RunOpts()
