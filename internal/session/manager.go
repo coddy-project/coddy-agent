@@ -123,6 +123,8 @@ type Manager struct {
 	// tasks started, for a client that joins it after TurnPhaseWoken went out.
 	turnWakes map[string]*llm.BackgroundWake
 
+	Attention TurnAttention
+
 	// turnObservers receive the started/ended edges of activeTurns (see turn_events.go).
 	turnObserverMu  sync.Mutex
 	turnObservers   map[int]func(TurnEvent)

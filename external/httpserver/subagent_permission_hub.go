@@ -170,6 +170,9 @@ func (s *Server) RequestDetachedPermission(ctx context.Context, req agent.Detach
 	// instant a client sees it already has somewhere to land.
 	ch := registerPermissionWait(childID, toolCallID, "")
 	defer unregisterPermissionWait(childID, toolCallID, "")
+	if s.mgr != nil {
+		defer s.mgr.Attention.WaitPermission()()
+	}
 
 	params := req.Params
 	params.SessionID = childID

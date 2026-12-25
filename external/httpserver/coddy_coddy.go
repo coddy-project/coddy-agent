@@ -84,6 +84,10 @@ func (s *Server) registerCoddyRoutes() {
 	s.mux.HandleFunc("POST /coddy/mentions/check", s.coddyMentionsCheckPost)
 	s.mux.HandleFunc("GET /coddy/slash-commands", s.coddySlashCommandsGet)
 	s.mux.HandleFunc("GET /coddy/commands", s.coddyCommandsGet)
+	s.mux.HandleFunc("GET /coddy/attention", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		writeJSON(w, http.StatusOK, s.mgr.Attention.Snapshot())
+	})
 	s.mux.HandleFunc("GET /coddy/events", s.coddyEventsStream)
 	s.mux.HandleFunc("GET /coddy/sessions", s.coddySessionsList)
 	s.mux.HandleFunc("GET /coddy/dashboard", s.coddyDashboard)
