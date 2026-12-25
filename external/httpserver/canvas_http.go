@@ -231,6 +231,8 @@ func (s *Server) boardJSON(ctx context.Context, ref canvas.Ref, b canvas.Board) 
 		out.Frames = append(out.Frames, s.frameJSON(ctx, sid, b.File, f, now))
 	}
 	if b.File != "" && b.Error == "" {
+		// Receipts use the resolved board name, not a request alias or Windows separators.
+		ref.File = b.File
 		out.AgentUndo = canvas.AgentUndo(ref, out.Stamp)
 		out.Trust = &canvasTrustJSON{Policy: b.Policy(), Digest: canvas.PagesDigest(b.Pages()), Trusted: !b.Held()}
 	}

@@ -17,20 +17,20 @@ import (
 
 const ToolEdit = "canvas_edit"
 
-const sketchGuidance = "For sketches, use question unless the user names a result. In plan and ask mode reply in chat (Mermaid fence for diagrams). "
+const sketchGuidance = "Sketches: use question unless a result is specified. In plan and ask mode answer in chat (Mermaid fence). "
 
 // EditTool edits a board without replacing its source file through a file tool.
 func EditTool() *tooling.Tool {
 	return &tooling.Tool{
 		Definition: llm.ToolDefinition{
 			Name: ToolEdit,
-			Description: "Edit an existing .canvas in one write and undo step. Use canvas_show for pages; frame removal and its edges cannot be undone. " +
-				sketchGuidance + "Offer applying marks first if over nodes, else best fit (Mermaid card, movable nodes, page, picture). Keep the sketch. Link new results inside a group near it. " +
-				"Flat ops: add_node {type,x,y,width?,height?,text?,file?,url?,label?,local?} (group: near ID instead of x,y); add_edge {fromNode,fromSide,toNode,toSide,local?}; patch_node/patch_edge {id,expect,...changes}; clone {clone:[ids],dx,dy}; delete {nodes:[{id,edges:[ids]}],edges:[{id}],frames:[ids],stamp}. Use earlier local names as IDs. Supply original values in expect; report conflicts, never refresh stale marks.",
+			Description: "One .canvas edit and undo. Add pages via canvas_show. Removed frames and their edges stay deleted. " +
+				sketchGuidance + "Offer applying marks first over nodes, else Mermaid, nodes, page or picture. Keep the sketch; link it to a nearby result group. " +
+				"Flat ops: add_node {type,x,y,width?,height?,text?,file?,url?,label?,local?} (group: near ID instead of x,y); add_edge {fromNode,fromSide,toNode,toSide,local?}; patch_node/patch_edge {id,expect,...changes}; clone {clone:[ids],dx,dy}; delete {nodes:[{id,edges:[ids]}],edges:[{id}],frames:[ids],stamp}. Reuse local names as IDs. Set expect to original values; report conflicts without retrying.",
 			InputSchema: map[string]any{
 				"type": "object", "additionalProperties": false,
 				"properties": map[string]any{
-					"file": map[string]any{"type": "string", "description": "The existing .canvas file in the workspace."},
+					"file": map[string]any{"type": "string", "description": "Existing workspace .canvas."},
 					"ops":  map[string]any{"type": "array", "minItems": 1, "items": map[string]any{"type": "object", "required": []string{"op"}, "properties": map[string]any{"op": map[string]any{"type": "string", "enum": []string{"add_node", "add_edge", "patch_node", "patch_edge", "clone", "delete"}}}}},
 				},
 				"required": []string{"file", "ops"},
