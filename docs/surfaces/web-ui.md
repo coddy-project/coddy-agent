@@ -206,27 +206,27 @@ If `config.yaml` has no `tools` section, **Tools and permissions** shows the bui
 
 *Background tasks with no `tools` section in `config.yaml`.*
 
-## Privacy policy and response reports
+## Privacy policy and bug reports
 
-Select **Privacy policy** in the Settings footer. The web UI opens the [Coddy Agent privacy policy](https://coddy.dev/privacy/agent/) in a new tab. The Coddy mobile app shows its own privacy policy inside the app, even offline. You can also read the [Coddy Mobile privacy policy online](https://coddy.dev/privacy/mobile/).
+Open **Settings**. The bug and shield icons are at the bottom left. On a phone, go back to the section grid to see them.
 
-![Privacy policy link in the Settings footer](../assets/web-ui/settings-privacy-policy-dark-1280.png)
+![Report a bug and Privacy policy in Settings](../assets/web-ui/settings-privacy-policy-dark-1280.png)
 
-*The policy link stays in the Settings footer as you move between tabs.*
+*The bug icon opens the report dialog. The shield opens the privacy policy.*
 
-Select the **Report response** flag on a finished assistant response, then choose **Open GitHub**. Look to the right of the text if a tool call or reasoning step follows it, or below the final answer. The web UI and the desktop app open the GitHub new-issue page in a new tab. The mobile app opens it on a separate screen inside the app.
+Select the shield (**Privacy policy**) to open the [Coddy Agent privacy policy](https://coddy.dev/privacy/agent/) in a new tab. The mobile app shows its own policy even offline. You can also read the [Coddy Mobile privacy policy online](https://coddy.dev/privacy/mobile/).
 
-![Report flags beside an update before a tool call and below the final answer](../assets/web-ui/response-report-placement-dark-1280.png)
+Select the bug (**Report a bug**), then **Open GitHub**. The web UI and the desktop app open a blank issue form in a new tab. The mobile app opens it on a separate screen.
 
-GitHub issues are public, and you need a GitHub account to post. Do not include passwords, API keys or personal data. Coddy opens the page without submitting a report or filling in the response text or any other data.
+GitHub issues are public. You need a GitHub account to post. Do not include passwords, API keys or personal data. Coddy does not send the conversation to GitHub.
 
-![Report response confirmation warning that GitHub issues are public](../assets/web-ui/response-report-open-dark-1280.png)
+![Report a bug dialog in Settings](../assets/web-ui/response-report-open-dark-1280.png)
 
 *Coddy shows the warning before opening GitHub.*
 
-![Report response confirmation at a viewport width of 390 pixels](../assets/web-ui/response-report-open-dark-390.png)
+![Report a bug on a phone](../assets/web-ui/response-report-open-dark-390.png)
 
-*The confirmation at a viewport width of 390 pixels.*
+*The confirmation on a phone.*
 
 ## Settings: Responses capabilities
 
