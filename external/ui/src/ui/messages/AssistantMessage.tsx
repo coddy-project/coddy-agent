@@ -7,7 +7,6 @@ import type { TranscriptFile } from "../chat/types";
 import { Markdown } from "../markdown/Markdown";
 import { formatUtcToLocalFullDetail } from "./formatMessageTime";
 import { ToolArtifactCards } from "./ToolArtifactCards";
-import { ResponseReport } from "./ResponseReport";
 import {
   groupAssistantArtifactTokens,
   tokenizeAssistantArtifacts,
@@ -107,16 +106,6 @@ export const AssistantMessage = memo(function AssistantMessage(props: {
           />
         ) : null}
       </div>
-      {/* Keep the live line below the answer still when the flag appears. */}
-      {props.streaming ? (
-        <span
-          className="msg-report-btn"
-          aria-hidden="true"
-          style={{ visibility: "hidden" }}
-        />
-      ) : (
-        <ResponseReport />
-      )}
     </article>
   );
 });

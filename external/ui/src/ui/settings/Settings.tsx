@@ -18,6 +18,7 @@ import {
   type SectionDescriptor,
 } from "./settingsSections";
 import { SettingsNav } from "./SettingsNav";
+import { BugReport } from "./BugReport";
 import { PrivacyPolicyLink } from "./PrivacyPolicyLink";
 import { ExtensionAnchor } from "../extensions/ExtensionAnchor";
 import {
@@ -1190,7 +1191,12 @@ export function Settings(props: {
 
           <div className="scheduler-drawer-footer settings-footer-actions">
             <ExtensionAnchor name="settings.footer" />
-            <PrivacyPolicyLink />
+            {!isMobileShell || (!mobileSection && !mobilePending) ? (
+              <div className="settings-support-actions">
+                <BugReport />
+                <PrivacyPolicyLink />
+              </div>
+            ) : null}
             <span
               className="settings-save-status"
               data-testid="settings-save-status"

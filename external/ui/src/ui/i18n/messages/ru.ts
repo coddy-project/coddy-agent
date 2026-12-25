@@ -8,10 +8,10 @@ export const messagesRu: Record<string, string> = {
   ...canvasDraw,
   ...canvasAsk,
   "settings.privacyPolicy": "Политика конфиденциальности",
-  "responseReport.title": "Пожаловаться на ответ",
-  "responseReport.notice":
-    "Задачи в GitHub Issues видны всем. Чтобы создать задачу, нужен аккаунт GitHub. Не указывайте пароли, ключи API или персональные данные. Coddy не подставляет текст ответа и другие данные.",
-  "responseReport.openGitHub": "Открыть GitHub",
+  "bugReport.title": "Сообщить об ошибке",
+  "bugReport.notice":
+    "Задачи в GitHub Issues видны всем. Чтобы создать задачу, нужен аккаунт GitHub. Не указывайте пароли, ключи API или персональные данные. Coddy не заполняет поля формы.",
+  "bugReport.openGitHub": "Открыть GitHub",
   "update.title": "Обновления Coddy",
   "update.targetTitle": "Обновления Coddy на узле {target}",
   "update.available": "Доступно обновление",

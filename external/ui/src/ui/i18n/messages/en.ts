@@ -10,10 +10,10 @@ export const messagesEn: Record<string, string> = {
   ...canvasDraw,
   ...canvasAsk,
   "settings.privacyPolicy": "Privacy policy",
-  "responseReport.title": "Report response",
-  "responseReport.notice":
-    "GitHub issues are public. You need a GitHub account to post. Do not include passwords, API keys, or personal data. Coddy does not fill in the response text or any other data.",
-  "responseReport.openGitHub": "Open GitHub",
+  "bugReport.title": "Report a bug",
+  "bugReport.notice":
+    "GitHub issues are public. You need a GitHub account to post. Do not include passwords, API keys, or personal data. Coddy does not fill in any fields.",
+  "bugReport.openGitHub": "Open GitHub",
   "update.title": "Coddy updates",
   "update.targetTitle": "Coddy updates on {target}",
   "update.available": "Update available",

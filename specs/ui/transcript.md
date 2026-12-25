@@ -20,9 +20,7 @@ The heading is visually hidden but remains available to screen readers.
 It does not change message geometry or add a Tab stop or an application shortcut.
 Markdown headings in assistant content retain their original levels.
 
-Before a `.thinking-row`, the report flag sits to the right of the assistant text. Elsewhere it sits below the text. The flag on a finished response opens the localized **Report response** confirmation. Streaming rows reserve the same space with an invisible, non-interactive element. The transcript height and the turn clock stay put when the flag appears. The shared `ConfirmDialog` uses an opaque theme panel here so the transcript cannot show through. Cancel or Escape restores focus to the flag. The warning says issues are public, posting requires a GitHub account, and the user should not include keys or other private data.
-
-**Open GitHub** is an ordinary HTML anchor. Its click handler dismisses the confirmation after activation without canceling the navigation. Web and desktop link to `https://github.com/coddy-project/coddy-agent/issues/new` with `target="_blank" rel="noopener noreferrer"`. When `document.documentElement.dataset.coddyMobile === "true"`, the anchor has exactly `href="/coddy/mobile/open-report"` as its destination, with no target, query, fragment or download attribute. A direct user activation lets the native shell open GitHub in a separate WebView. Coddy neither prefills the issue nor submits any report data.
+Assistant articles end at the message body, including during streaming and before a tool or reasoning step. They reserve no space for actions. [Settings](settings.md) owns bug reports and the privacy policy.
 
 ### Repo links
 

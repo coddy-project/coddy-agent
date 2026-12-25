@@ -587,6 +587,19 @@ async function turnEndMovesNothing(page, width, prompt) {
       frames.some((f) => !f.stopped),
     `${heights.join(", ")} | ${clocks.join(" ")}`,
   );
+  const extra = await page
+    .locator("article.msg-assistant-stack")
+    .last()
+    .evaluate(
+      (answer) =>
+        answer.getBoundingClientRect().bottom -
+        answer.querySelector(".msg-assistant").getBoundingClientRect().bottom,
+    );
+  check(
+    `no empty report row after the answer at ${width}px`,
+    Math.abs(extra) <= 1,
+    `${extra}px`,
+  );
 }
 
 // ---------------------------------------------------------------- scenario

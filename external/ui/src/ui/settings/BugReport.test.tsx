@@ -7,12 +7,12 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
-import { stylesSource } from "../../stylesSource";
-import { AssistantMessage } from "./AssistantMessage";
-import { MessageList } from "./MessageList";
-import { PrivacyPolicyLink } from "../settings/PrivacyPolicyLink";
+import { openSettings, resetPage } from "./settingsServer.fakes";
+import { resetSettingsConfigForTests } from "./settingsConfigStore";
+import { MessageList } from "../messages/MessageList";
+import { PrivacyPolicyLink } from "./PrivacyPolicyLink";
 
-const reportName = "Report response";
+const reportName = "Report a bug";
 
 function openReport() {
   const trigger = screen.getByRole("button", { name: reportName });
@@ -23,6 +23,8 @@ function openReport() {
 
 afterEach(() => {
   cleanup();
+  resetSettingsConfigForTests();
+  resetPage();
   vi.useRealTimers();
   delete document.documentElement.dataset.coddyMobile;
   vi.unstubAllGlobals();
@@ -43,17 +45,13 @@ test("shows a safe policy link or dispatches the native mobile privacy event", (
   expect(event).toHaveBeenCalledOnce();
 });
 
-test("opens a blank public GitHub issue from a finished response", () => {
-  const fetch = vi.fn();
-  vi.stubGlobal("fetch", fetch);
-  render(<AssistantMessage content="Private transcript excerpt" />);
+test("opens a blank public GitHub issue from Settings", async () => {
+  const { fetch } = await openSettings();
+  fetch.mockClear();
   const dialog = openReport();
   expect(dialog.getByText(/issues are public/i)).toHaveTextContent(
     /GitHub account.*API keys.*personal data.*does not fill in/i,
   );
-  expect(
-    dialog.queryByText(/private transcript excerpt/i),
-  ).not.toBeInTheDocument();
   expect(dialog.queryByRole("textbox")).not.toBeInTheDocument();
   const link = dialog.getByRole("link", { name: "Open GitHub" });
   expect(link).toHaveAttribute(
@@ -67,12 +65,11 @@ test("opens a blank public GitHub issue from a finished response", () => {
   expect(fetch).not.toHaveBeenCalled();
 });
 
-test("opens the native mobile report destination with an ordinary link", () => {
-  vi.useFakeTimers();
+test("opens the native mobile report destination with an ordinary link", async () => {
   document.documentElement.dataset.coddyMobile = "true";
-  const fetch = vi.fn();
-  vi.stubGlobal("fetch", fetch);
-  render(<AssistantMessage content="Private transcript excerpt" />);
+  const { fetch } = await openSettings({ width: 390 });
+  vi.useFakeTimers();
+  fetch.mockClear();
   const dialog = openReport();
   const link = dialog.getByRole("link", { name: "Open GitHub" });
   expect(link.tagName).toBe("A");
@@ -97,28 +94,26 @@ test("opens the native mobile report destination with an ordinary link", () => {
   expect(fetch).not.toHaveBeenCalled();
 });
 
-test("restores focus on cancel and hides the flag on streaming responses", () => {
-  const { rerender } = render(<AssistantMessage content="Answer" />);
+test("places the bug button before the privacy policy in Settings", async () => {
+  await openSettings();
+  const trigger = screen.getByRole("button", { name: reportName });
+  const policy = screen.getByRole("link", { name: "Privacy policy" });
+  expect(trigger.nextElementSibling).toBe(policy);
+  expect(trigger).toHaveAttribute("title", reportName);
+  expect(policy).toHaveAttribute("title", "Privacy policy");
   const dialog = openReport();
   fireEvent.click(dialog.getByRole("button", { name: "Cancel" }));
-  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-  expect(screen.getByRole("button", { name: reportName })).toHaveFocus();
-  const slot = screen.getByRole("button", { name: reportName }).className;
-  rerender(<AssistantMessage content="Answer" streaming />);
-  expect(
-    screen.queryByRole("button", { name: reportName }),
-  ).not.toBeInTheDocument();
-  const placeholder = document.querySelector(
-    ".msg-assistant-stack",
-  )?.lastElementChild;
-  expect(placeholder).toHaveClass(slot);
-  expect(placeholder).toHaveAttribute("aria-hidden", "true");
-  expect(placeholder).not.toBeVisible();
+  expect(trigger).toHaveFocus();
 });
 
-test("keeps the report slot beside prose before tool and thinking rows", () => {
-  const selector =
-    ".msg-assistant-stack:has(> .msg-report-btn):has(+ .thinking-row)";
+test("keeps the phone section footer clear of support controls", async () => {
+  await openSettings({ width: 390, section: "appearance" });
+  expect(screen.getByTestId("settings-head-back")).toBeVisible();
+  expect(screen.queryByRole("button", { name: reportName })).toBeNull();
+  expect(screen.queryByRole("link", { name: "Privacy policy" })).toBeNull();
+});
+
+test("ends every assistant row at the message body", () => {
   const list = (streaming: boolean) => (
     <MessageList
       items={[
@@ -144,14 +139,10 @@ test("keeps the report slot beside prose before tool and thinking rows", () => {
   const { container, rerender } = render(list(true));
   for (const streaming of [true, false]) {
     rerender(list(streaming));
-    expect(
-      Array.from(container.querySelectorAll(selector), (row) =>
-        row.getAttribute("data-row-id"),
-      ),
-    ).toEqual(["a", "b"]);
+    const answers = container.querySelectorAll("article.msg-assistant-stack");
+    expect(answers).toHaveLength(3);
+    for (const answer of answers) {
+      expect(answer.lastElementChild).toHaveClass("msg-assistant");
+    }
   }
-  const rule = stylesSource().split(`${selector} {`)[1]?.split("}")[0];
-  expect(rule).toBeDefined();
-  expect(rule).toContain("display: grid");
-  expect(rule).toContain("grid-template-columns: minmax(0, 1fr) auto");
 });

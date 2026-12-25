@@ -16,7 +16,9 @@ For the Last 7 days and Last 30 days presets, Days uses the full available width
 
 ### Settings drawer (tabbed master–detail)
 
-The Settings footer exposes **Privacy policy** on desktop and in the phone grid and section views. The web action is an external link to `https://coddy.dev/privacy/agent/` with `noopener noreferrer`. With `document.documentElement.dataset.coddyMobile` set to `true`, it is a button that dispatches `coddy:mobile-privacy` on `window` for the native document view.
+The Settings footer shows two icon controls on the left, **Report a bug** (bug) and **Privacy policy** (shield). Both have localized titles and accessible names. The stacked layout shows them on the section grid, not inside a section. The web policy link opens `https://coddy.dev/privacy/agent/` with `noopener noreferrer`. With `document.documentElement.dataset.coddyMobile` set to `true`, it is a button that dispatches `coddy:mobile-privacy` on `window` for the native document view.
+
+**Report a bug** opens an opaque `ConfirmDialog` warning that issues are public, posting requires a GitHub account and reports must not contain secrets. Cancel or Escape restores focus to the bug button. **Open GitHub** is an ordinary anchor. Web and desktop link to `https://github.com/coddy-project/coddy-agent/issues/new` with `target="_blank"` and `rel="noopener noreferrer"`. The mobile app uses `/coddy/mobile/open-report` without a target, query, fragment or download attribute. Coddy neither prefills the issue nor submits any report data.
 
 **ReAct loop → Prompt suggestions** is an enabled-by-default switch in **Model and turns**,
 backed by `agent.prompt_suggestions`. Saving it off stops the extra model calls in the web UI
