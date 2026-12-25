@@ -1,0 +1,749 @@
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { extensionRequest, useExtensions } from "./ExtensionsProvider";
+import type { ExtensionEntry } from "./runtime";
+import type { SlotName } from "./slots";
+import { useT } from "../i18n/I18nProvider";
+
+type Target = {
+  id: string;
+  title: string;
+  surfaces: string[];
+  default_surfaces: string[];
+};
+export type PortableManifest = {
+  panels?: Target[];
+  recommendations?: Target[];
+};
+type VNode = {
+  draft?: boolean;
+  type: string;
+  key?: string;
+  text?: string;
+  label?: string;
+  action?: string;
+  value?: number;
+  values?: number[];
+  start?: number;
+  count?: number;
+  children?: VNode[];
+  height?: number;
+  commands?: { x: number; y: number; text: string }[];
+  regions?: {
+    id: string;
+    key?: string;
+    rect: [number, number, number, number];
+    label: string;
+  }[];
+};
+type Offer = {
+  description: string;
+  action: { type: string; label: string; target: string; command: string };
+};
+type Frame = {
+  key: string;
+  title: string;
+  placement: string;
+  revision: number;
+  view?: VNode;
+  error?: string;
+  offer?: Offer;
+  command?: string;
+};
+type Input = {
+  id: string;
+  rowKey?: string;
+  start?: number;
+  x?: number;
+  y?: number;
+  value?: string;
+};
+type Send = (action: Input) => void;
+const json = { "Content-Type": "application/json" };
+
+export function ViewPreferences({ entry }: { entry: ExtensionEntry }) {
+  const [prefs, setPrefs] = useState<Record<string, boolean>>({});
+  const [err, error] = useState("");
+  const { t } = useT();
+  useEffect(() => {
+    let stopped = false;
+    extensionRequest("/views/preferences")
+      .then((r) => r.json())
+      .then((p) => {
+        if (!stopped) setPrefs(p);
+      })
+      .catch((e) => error(String(e)));
+    return () => {
+      stopped = true;
+    };
+  }, [entry.sha256]);
+  const update = async (
+    contribution: string,
+    surface: string,
+    visible: boolean | null,
+  ) => {
+    try {
+      await extensionRequest("/views/preferences", {
+        method: "PUT",
+        headers: json,
+        body: JSON.stringify({
+          id: entry.id,
+          sha256: entry.sha256,
+          contribution,
+          surface,
+          visible,
+        }),
+      });
+      setPrefs((old) => {
+        const key = [entry.id, contribution, surface].join("/");
+        const next = { ...old };
+        if (visible === null) delete next[key];
+        else next[key] = visible;
+        return next;
+      });
+      error("");
+    } catch (e) {
+      error(String(e));
+    }
+  };
+  return (
+    <>
+      {err && <p role="alert">{err}</p>}
+      {[
+        ...(entry.views?.panels ?? []),
+        ...(entry.views?.recommendations ?? []),
+      ].map((p) => (
+        <div className="pv-settings" key={p.id}>
+          <strong>{p.title}</strong>
+          {["web", "cli"].map((surface) => {
+            const key = [entry.id, p.id, surface].join("/");
+            const checked = prefs[key] ?? p.default_surfaces.includes(surface);
+            return (
+              <span key={surface}>
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={checked}
+                    disabled={!p.surfaces.includes(surface)}
+                    onChange={() => void update(p.id, surface, !checked)}
+                  />
+                  {surface === "web" ? "Web UI" : "CLI"}
+                </label>
+                {key in prefs && (
+                  <button
+                    type="button"
+                    className="settings-btn"
+                    onClick={() => void update(p.id, surface, null)}
+                  >
+                    {t("extensions.viewReset")}
+                  </button>
+                )}
+              </span>
+            );
+          })}
+        </div>
+      ))}
+    </>
+  );
+}
+
+function SuggestedInstall({ target }: { target: string }) {
+  const context = useExtensions();
+  const { t } = useT();
+  const picker = useRef<HTMLInputElement>(null);
+  const [entry, review] = useState<ExtensionEntry | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState("");
+  async function perform(task: () => Promise<void>) {
+    setBusy(true);
+    setProblem("");
+    try {
+      await task();
+    } catch (e) {
+      setProblem(String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function install(file: File) {
+    if (file.size > 32 * 1024 * 1024) throw Error(t("extensions.tooLarge"));
+    const response = await extensionRequest(
+      "?expected_id=" + encodeURIComponent(target),
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/zip" },
+        body: file,
+      },
+    );
+    const selected: ExtensionEntry = await response.json();
+    if (
+      selected.id !== target ||
+      selected.api !== 5 ||
+      !selected.views ||
+      selected.enabled
+    )
+      throw Error(t("extensions.viewInstall", { name: target }));
+    review(selected);
+    await context?.refresh();
+  }
+  async function enable(selected: ExtensionEntry) {
+    if (selected.id !== target) return;
+    await extensionRequest("/" + target, {
+      method: "PUT",
+      headers: json,
+      body: JSON.stringify({
+        sha256: selected.sha256,
+        enabled: true,
+        accept_risk: true,
+      }),
+    });
+    await context?.refresh();
+  }
+  return (
+    <div>
+      {problem && <p role="alert">{problem}</p>}
+      {entry ? (
+        <div>
+          <strong>
+            {entry.id} v{entry.version}
+          </strong>
+          <div>SHA256 {entry.sha256}</div>
+          <div>
+            {t("extensions.permissions", {
+              list: entry.permissions?.join(", ") || "-",
+            })}
+          </div>
+          <p>{t("extensions.risk")}</p>
+          <button
+            type="button"
+            className="settings-btn"
+            disabled={busy}
+            onClick={() => void perform(() => enable(entry))}
+          >
+            {t("extensions.accept")}
+          </button>
+        </div>
+      ) : (
+        <>
+          <button
+            type="button"
+            className="pv-primary"
+            disabled={busy}
+            onClick={() => picker.current?.click()}
+          >
+            {t("extensions.install")}
+          </button>
+          <input
+            ref={picker}
+            type="file"
+            hidden
+            accept=".zip,application/zip"
+            aria-label={t("extensions.viewInstall", { name: target })}
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              e.target.value = "";
+              if (file) void perform(() => install(file));
+            }}
+          />
+        </>
+      )}
+    </div>
+  );
+}
+
+function canRecord() {
+  return (
+    typeof MediaRecorder !== "undefined" &&
+    typeof navigator.mediaDevices?.getDisplayMedia === "function"
+  );
+}
+function Capture({ label }: { label: string }) {
+  const { t } = useT();
+  const [phase, set] = useState<"idle" | "choosing" | "live" | "preview">(
+    "idle",
+  );
+  const [err, error] = useState("");
+  const [url, preview] = useState("");
+  const active = useRef<MediaRecorder | null>(null);
+  const timer = useRef<number | undefined>(undefined);
+  const generation = useRef(0);
+  useEffect(
+    () => () => {
+      generation.current++;
+      window.clearTimeout(timer.current);
+      const rec = active.current;
+      active.current = null;
+      rec?.stream.getTracks().forEach((track) => track.stop());
+    },
+    [],
+  );
+  useEffect(
+    () => () => {
+      if (url) URL.revokeObjectURL(url);
+    },
+    [url],
+  );
+  async function start() {
+    const g = ++generation.current;
+    const parts: Blob[] = [];
+    let stream: MediaStream | undefined;
+    set("choosing");
+    error("");
+    try {
+      stream = await navigator.mediaDevices.getDisplayMedia({
+        video: true,
+        audio: false,
+      });
+      if (g !== generation.current) {
+        stream.getTracks().forEach((t) => t.stop());
+        return;
+      }
+      const recorder = new MediaRecorder(stream);
+      active.current = recorder;
+      let size = 0;
+      recorder.ondataavailable = ({ data }) => {
+        if (g !== generation.current) return;
+        parts.push(data);
+        size += data.size;
+        if (size >= 100 * 1024 * 1024 && recorder.state !== "inactive")
+          recorder.stop();
+      };
+      const stop = () => {
+        if (recorder.state !== "inactive") recorder.stop();
+      };
+      stream.getVideoTracks()[0]?.addEventListener("ended", stop);
+      recorder.onstop = () => {
+        recorder.stream.getTracks().forEach((t) => t.stop());
+        if (g !== generation.current) return;
+        window.clearTimeout(timer.current);
+        active.current = null;
+        if (!size) {
+          set("idle");
+          return;
+        }
+        preview(
+          URL.createObjectURL(new Blob(parts, { type: recorder.mimeType })),
+        );
+        set("preview");
+      };
+      recorder.start(1000);
+      set("live");
+      timer.current = window.setTimeout(stop, 120000);
+    } catch (e) {
+      stream?.getTracks().forEach((t) => t.stop());
+      if (g === generation.current) {
+        error(String(e));
+        set("idle");
+      }
+    }
+  }
+  return (
+    <div>
+      {err && <span role="alert">{err}</span>}
+      {phase === "preview" ? (
+        <>
+          <video controls src={url} />
+          <a href={url} download="demo">
+            {t("extensions.viewSave")}
+          </a>
+          <button
+            type="button"
+            onClick={() => {
+              preview("");
+              set("idle");
+            }}
+          >
+            {t("extensions.viewDiscard")}
+          </button>
+        </>
+      ) : phase === "live" ? (
+        <button type="button" onClick={() => active.current?.stop()}>
+          ● {t("extensions.viewStop")}
+        </button>
+      ) : (
+        <button
+          className="pv-primary"
+          type="button"
+          disabled={phase !== "idle"}
+          onClick={() => void start()}
+        >
+          {label}
+        </button>
+      )}
+    </div>
+  );
+}
+
+function ViewNode({
+  node: n,
+  send,
+  rowKey = "",
+  draft,
+}: {
+  node: VNode;
+  send: Send;
+  rowKey?: string;
+  draft: (value: string) => void;
+}) {
+  const children = n.children?.map((node, i) => (
+    <ViewNode
+      key={node.key ?? i}
+      node={node}
+      send={send}
+      rowKey={node.key ?? rowKey}
+      draft={draft}
+    />
+  ));
+  switch (n.type) {
+    case "button":
+      return (
+        <button type="button" onClick={() => send({ id: n.action!, rowKey })}>
+          {n.label}
+        </button>
+      );
+    case "input":
+      return (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            const input = e.currentTarget.elements.namedItem(
+              "answer",
+            ) as HTMLInputElement;
+            if (input.value.trim()) {
+              if (n.draft) draft("Reply (" + n.label + "): " + input.value);
+              send({ id: n.action!, rowKey, value: input.value });
+              input.value = "";
+            }
+          }}
+        >
+          <input
+            aria-label={n.label}
+            name="answer"
+            maxLength={1024}
+            placeholder={n.label}
+          />
+          <button type="submit">↵</button>
+        </form>
+      );
+    case "sparkline":
+      return (
+        <span>
+          {n.values?.map(
+            (x) =>
+              "▁▂▃▄▅▆▇█"[Math.min(7, Math.max(0, Math.floor((x * 7) / 100)))],
+          )}
+        </span>
+      );
+    case "progress":
+      return <progress value={n.value} max="100" />;
+    case "list": {
+      const start = n.start ?? 0,
+        size = n.children?.length ?? 0,
+        count = n.count ?? 0;
+      const page = (d: number) =>
+        send({ id: "$scroll", start: Math.max(0, start + d * size) });
+      return (
+        <div
+          tabIndex={0}
+          onKeyDown={(e) => {
+            if (e.key === "PageDown" || e.key === "PageUp") {
+              e.preventDefault();
+              page(e.key === "PageDown" ? 1 : -1);
+            }
+          }}
+        >
+          {children}
+          {count > size && (
+            <div className="pv-row">
+              <button type="button" disabled={!start} onClick={() => page(-1)}>
+                ↑
+              </button>
+              {start + 1}–{start + size} / {count}
+              <button
+                type="button"
+                disabled={start + size >= count}
+                onClick={() => page(1)}
+              >
+                ↓
+              </button>
+            </div>
+          )}
+        </div>
+      );
+    }
+    case "draw":
+      return (
+        <div
+          className="pv-draw"
+          aria-label={n.label}
+          style={{ height: n.height! * 1.6 + "em" }}
+        >
+          {n.commands?.map((c, i) => (
+            <span key={i} style={{ left: c.x + "ch", top: c.y * 1.6 + "em" }}>
+              {c.text}
+            </span>
+          ))}
+          {n.regions?.map(({ rect: [x, y, w, h], id, label, key }) => (
+            <button
+              type="button"
+              key={id}
+              aria-label={label}
+              aria-keyshortcuts={key}
+              onKeyDown={(e) => {
+                if (key && key === e.key) {
+                  e.preventDefault();
+                  send({ id, rowKey, x, y });
+                }
+              }}
+              style={{
+                left: x + "ch",
+                top: y * 1.6 + "em",
+                width: w + "ch",
+                height: h * 1.6 + "em",
+              }}
+              onClick={(e) => {
+                const rect = e.currentTarget.getBoundingClientRect();
+                send({
+                  id,
+                  rowKey,
+                  x:
+                    x +
+                    (e.detail
+                      ? Math.min(
+                          w - 1,
+                          Math.max(
+                            0,
+                            Math.floor(
+                              ((e.clientX - rect.left) * w) / rect.width,
+                            ),
+                          ),
+                        )
+                      : 0),
+                  y:
+                    y +
+                    (e.detail
+                      ? Math.min(
+                          h - 1,
+                          Math.max(
+                            0,
+                            Math.floor(
+                              ((e.clientY - rect.top) * h) / rect.height,
+                            ),
+                          ),
+                        )
+                      : 0),
+                });
+              }}
+            />
+          ))}
+        </div>
+      );
+    case "diff":
+    case "code":
+      return <pre>{n.text}</pre>;
+    case "row":
+      return <div className="pv-row">{children}</div>;
+    case "box":
+    case "column":
+      return <div className="pv-column">{children}</div>;
+    default:
+      return <span>{n.text}</span>;
+  }
+}
+
+type PortableTab = {
+  row: { key: string; title: string; slot: SlotName; width?: number };
+  portable: ReactNode;
+};
+function slot(placement: string): SlotName {
+  switch (placement) {
+    case "left":
+      return "workspace.left";
+    case "right":
+      return "workspace.right";
+    case "afterTurn":
+    case "chat.after":
+      return "chat.after";
+    case "belowPrompt":
+    case "footer":
+      return "workspace.footer";
+    default:
+      return "composer.before";
+  }
+}
+
+export function usePortableViews(
+  session: string | null,
+  draft: (s: string) => void,
+  select: (slot: SlotName, key: string) => void,
+): PortableTab[] {
+  const context = useExtensions();
+  const enabled = context?.entries?.some(
+    (e) => e.api === 5 && e.enabled && e.views,
+  );
+  const [state, set] = useState<{ session: string; frames: Frame[] } | null>(
+    null,
+  );
+  const dispatch = useRef<(frame: Frame, input: Input) => void>(() => {});
+  const { t } = useT();
+  useEffect(() => {
+    set(null);
+    if (!session || !enabled) return;
+    let token = "",
+      dead = false,
+      running = false;
+    const queue: { frame: Frame; input: Input }[] = [];
+    const controller = new AbortController();
+    const poll = async () => {
+      if (running || dead) return;
+      running = true;
+      const job = queue.shift();
+      try {
+        const response = await extensionRequest("/views", {
+          method: "POST",
+          headers: json,
+          signal: controller.signal,
+          body: JSON.stringify({
+            session,
+            token,
+            width: 40,
+            height: 18,
+            browser: canRecord(),
+            input: job
+              ? {
+                  ...job.input,
+                  key: job.frame.key,
+                  revision: job.frame.revision,
+                }
+              : undefined,
+          }),
+        });
+        const data = await response.json();
+        if (!dead) {
+          token = data.token;
+          const frames: Frame[] = data.frames;
+          set((old) =>
+            old?.session === session &&
+            old.frames.length === frames.length &&
+            frames.every(
+              (frame, i) =>
+                frame.key === old.frames[i]?.key &&
+                frame.revision === old.frames[i]?.revision,
+            )
+              ? old
+              : { session, frames },
+          );
+        }
+      } catch {
+        token = "";
+        queue.length = 0;
+        if (!dead) set(null);
+      } finally {
+        running = false;
+        if (queue.length) void poll();
+      }
+    };
+    dispatch.current = (frame, input) => {
+      if (queue.length < 8) {
+        queue.push({ frame, input });
+        void poll();
+      }
+    };
+    void poll();
+    const timer = window.setInterval(() => void poll(), 1000);
+    return () => {
+      dead = true;
+      controller.abort();
+      window.clearInterval(timer);
+      if (token)
+        void extensionRequest("/views", {
+          method: "POST",
+          headers: json,
+          body: JSON.stringify({ session, token, close: true }),
+        }).catch(() => {});
+    };
+  }, [session, enabled]);
+  if (!enabled || !state || state.session !== session) return [];
+  return state.frames.map((frame) => {
+    const send = (input: Input) => dispatch.current(frame, input);
+    const offer = frame.offer;
+    const destination =
+      offer &&
+      state.frames.find(
+        (f) =>
+          f.key.split("/")[0] === offer.action.target &&
+          f.command === offer.action.command &&
+          !f.error,
+      );
+    const row = {
+      key: "views:" + frame.key,
+      title: frame.title,
+      slot: slot(frame.placement),
+    };
+    return {
+      row,
+      portable: (
+        <div className="pv-body">
+          {frame.error && <span role="alert">{frame.error}</span>}
+          {frame.view && (
+            <ViewNode node={frame.view} send={send} draft={draft} />
+          )}
+          {offer && (
+            <div className="pv-card">
+              <div>
+                <strong>{frame.title}</strong>
+                <div>{offer.description}</div>
+                <small>
+                  {frame.key.split("/")[0]} → {offer.action.target}
+                </small>
+              </div>
+              {offer.action.target === "capture" &&
+              context?.entries.some(
+                (e) =>
+                  e.id === "capture" &&
+                  e.enabled &&
+                  e.views?.recommendations?.some((r) => r.id === "record-demo"),
+              ) &&
+              offer.action.command === "record" &&
+              canRecord() ? (
+                <Capture label={offer.action.label} />
+              ) : destination ? (
+                <button
+                  type="button"
+                  className="pv-primary"
+                  onClick={() => {
+                    select(
+                      slot(destination.placement),
+                      "views:" + destination.key,
+                    );
+                    send({ id: "dismiss" });
+                  }}
+                >
+                  {offer.action.label}
+                </button>
+              ) : offer.action.type === "installAndRun" &&
+                !context?.entries.some(
+                  (e) => e.id === offer.action.target && e.enabled,
+                ) ? (
+                <SuggestedInstall
+                  target={offer.action.target}
+                  key={offer.action.target}
+                />
+              ) : (
+                <span>
+                  {t("extensions.viewInstall", { name: offer.action.target })}
+                </span>
+              )}
+              <button
+                type="button"
+                aria-label={t("extensions.viewDismiss")}
+                onClick={() => send({ id: "dismiss" })}
+              >
+                ×
+              </button>
+            </div>
+          )}
+        </div>
+      ),
+    };
+  });
+}

@@ -175,7 +175,8 @@ export class NamespaceRegistry {
     sdk: () => ExtensionAPI,
   ): NamespaceAPI {
     const check = () => {
-      if (entry.api !== 4) throw new Error("Namespaces require API 4");
+      if (![4, 5].includes(entry.api))
+        throw new Error("Namespaces require API 4");
       if (signal.aborted) throw new Error("Extension disposed");
     };
     const get = <T extends object>(

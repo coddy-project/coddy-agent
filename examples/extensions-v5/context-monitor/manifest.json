@@ -1,0 +1,36 @@
+{
+  "api": 5,
+  "id": "context-monitor",
+  "name": "Context Monitor",
+  "version": "1.0.0",
+  "permissions": [
+    "views.render",
+    "views.commands",
+    "usage.read"
+  ],
+  "views": {
+    "surfaces": [
+      "web",
+      "cli"
+    ],
+    "entry": "main.js",
+    "panels": [
+      {
+        "id": "main",
+        "title": "Context Monitor",
+        "placement": "abovePrompt",
+        "command": "context",
+        "events": [
+          "usage.changed"
+        ],
+        "renderer": {
+          "kind": "js",
+          "handler": "main",
+          "uses": [
+            "usage.read"
+          ]
+        }
+      }
+    ]
+  }
+}

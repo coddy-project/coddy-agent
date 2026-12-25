@@ -1,0 +1,50 @@
+{
+  "api": 5,
+  "id": "flightdeck",
+  "name": "Flightdeck",
+  "version": "1.0.0",
+  "permissions": [
+    "views.render",
+    "views.commands",
+    "activity.read",
+    "agents.read",
+    "usage.read"
+  ],
+  "views": {
+    "surfaces": [
+      "web",
+      "cli"
+    ],
+    "entry": "main.js",
+    "panels": [
+      {
+        "id": "main",
+        "title": "Flightdeck",
+        "placement": "right",
+        "command": "flightdeck",
+        "events": [
+          "turn.started",
+          "turn.completed",
+          "tool.started",
+          "tool.completed",
+          "tool.failed",
+          "agent.spawned",
+          "agent.completed",
+          "agent.failed",
+          "permission.requested",
+          "permission.resolved",
+          "usage.changed"
+        ],
+        "renderer": {
+          "kind": "js",
+          "handler": "main",
+          "uses": [
+            "activity.read",
+            "agents.read",
+            "usage.read"
+          ]
+        }
+      }
+    ]
+  }
+}

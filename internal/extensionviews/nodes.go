@@ -1,0 +1,234 @@
+package extensionviews
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"slices"
+	"strings"
+	"unicode"
+
+	"github.com/EvilFreelancer/coddy-agent/internal/extensions"
+)
+
+type Draw struct {
+	Op   string `json:"op"`
+	X    int    `json:"x"`
+	Y    int    `json:"y"`
+	Text string `json:"text"`
+	Role string `json:"role,omitempty"`
+}
+type Region struct {
+	ID    string `json:"id"`
+	Label string `json:"label"`
+	Key   string `json:"key,omitempty"`
+	Rect  [4]int `json:"rect"`
+}
+type Node struct {
+	Draft    bool      `json:"draft,omitempty"`
+	Surfaces []string  `json:"surfaces,omitempty"`
+	Type     string    `json:"type"`
+	ID       string    `json:"id,omitempty"`
+	Key      string    `json:"key,omitempty"`
+	Text     string    `json:"text,omitempty"`
+	Label    string    `json:"label,omitempty"`
+	Role     string    `json:"role,omitempty"`
+	Action   string    `json:"action,omitempty"`
+	Value    float64   `json:"value,omitempty"`
+	Values   []float64 `json:"values,omitempty"`
+	Children []Node    `json:"children,omitempty"`
+	Renderer string    `json:"renderer,omitempty"`
+	Count    int       `json:"count,omitempty"`
+	Start    int       `json:"start,omitempty"`
+	Height   int       `json:"height,omitempty"`
+	Commands []Draw    `json:"commands,omitempty"`
+	Regions  []Region  `json:"regions,omitempty"`
+}
+type Action struct {
+	ID     string `json:"id"`
+	RowKey string `json:"rowKey,omitempty"`
+}
+type Input struct {
+	Key      string `json:"key"`
+	Revision uint64 `json:"revision"`
+	Action
+	Value string `json:"value,omitempty"`
+	X     int    `json:"x,omitempty"`
+	Y     int    `json:"y,omitempty"`
+	Start int    `json:"start,omitempty"`
+}
+type Frame struct {
+	Key       string                     `json:"key"`
+	Title     string                     `json:"title"`
+	Placement string                     `json:"placement"`
+	Command   string                     `json:"command,omitempty"`
+	Revision  uint64                     `json:"revision"`
+	View      *Node                      `json:"view,omitempty"`
+	Error     string                     `json:"error,omitempty"`
+	Offer     *extensions.Recommendation `json:"offer,omitempty"`
+}
+
+func clean(s string) bool {
+	return len(s) <= 32768 && !strings.ContainsFunc(s, func(r rune) bool { return unicode.IsControl(r) && r != '\n' || unicode.In(r, unicode.Bidi_Control) })
+}
+func name(s string) bool { return s != "" && len(s) <= 256 && clean(s) && !strings.Contains(s, "\n") }
+
+var errTree = errors.New("invalid or oversized view")
+
+type builder struct {
+	ctx                   context.Context
+	m                     *mount
+	surface               string
+	width, height, budget int
+	actions               map[Action]*guest
+	list                  bool
+	nested                int
+}
+
+func (b *builder) add(id, row string, g *guest) error {
+	a := Action{id, row}
+	if strings.HasPrefix(id, "$") || !name(id) || b.actions[a] != nil || len(b.actions) >= 128 {
+		return errTree
+	}
+	b.actions[a] = g
+	return nil
+}
+func (b *builder) walk(n *Node, depth int, row string, g *guest) error {
+	b.budget -= 1 + len(n.Commands) + len(n.Regions)
+	if b.budget < 0 || depth > 24 || !clean(n.Text) || !clean(n.Label) || !clean(n.Role) || !clean(n.Key) || len(n.Values) > 256 {
+		return errTree
+	}
+	if n.Key != "" && n.Key != row {
+		return errTree
+	}
+	if n.Surfaces != nil && !slices.Contains(n.Surfaces, b.surface) {
+		*n = Node{Type: "text"}
+		return nil
+	}
+	if n.Renderer != "" {
+		if (n.Type != "list" && n.Type != "wasm") || g != &b.m.g || b.nested >= 8 {
+			return errTree
+		}
+		b.nested++
+		child := b.m.nested[n.Renderer]
+		if child == nil {
+			for _, h := range g.entry.Views.Renderers {
+				if h.Handler != n.Renderer || h.Surfaces != nil && !slices.Contains(h.Surfaces, b.surface) {
+					continue
+				}
+				child = &guest{home: g.home, entry: g.entry, h: h}
+				if _, err := child.invoke(b.ctx, "view.init", b.payload(child)); err != nil {
+					return err
+				}
+				b.m.nested[n.Renderer] = child
+				break
+			}
+		}
+		if child == nil {
+			return errTree
+		}
+		g = child
+	}
+	if n.Draft && (n.Type != "input" || !slices.Contains(g.h.Uses, "views.draft")) {
+		return errTree
+	}
+	if n.Type != "draw" && (len(n.Regions) > 0 || len(n.Commands) > 0) {
+		return errTree
+	}
+	switch n.Type {
+	case "wasm":
+		if n.Renderer == "" {
+			return errTree
+		}
+		result, err := g.invoke(b.ctx, "view.render", b.payload(g))
+		if err != nil {
+			return err
+		}
+		if result.View == nil {
+			return errTree
+		}
+		*n = *result.View
+		return b.walk(n, depth+1, row, g)
+	case "column", "row", "box":
+		for i := range n.Children {
+			if err := b.walk(&n.Children[i], depth+1, row, g); err != nil {
+				return err
+			}
+		}
+		return nil
+	case "list":
+		if b.list || !name(n.ID) || n.Count < 0 || n.Count > 10000000 {
+			return errTree
+		}
+		b.list = true
+		n.Start = min(max(0, b.m.start), max(0, n.Count-b.height))
+		end := min(n.Count, n.Start+b.height)
+		p := b.payload(g)
+		p["range"] = map[string]int{"start": n.Start, "end": end}
+		p["listId"] = n.ID
+		result, err := g.invoke(b.ctx, "view.range", p)
+		if err != nil {
+			return err
+		}
+		if len(result.Rows) != end-n.Start {
+			return errTree
+		}
+		keys := map[string]bool{}
+		n.Children = result.Rows
+		for i := range n.Children {
+			c := &n.Children[i]
+			if !name(c.Key) || keys[c.Key] {
+				return errTree
+			}
+			keys[c.Key] = true
+			if err = b.walk(c, depth+1, c.Key, g); err != nil {
+				return err
+			}
+		}
+		return nil
+	case "button", "input":
+		if !name(n.Label) {
+			return errTree
+		}
+		if err := b.add(n.Action, row, g); err != nil {
+			return err
+		}
+	case "draw":
+		if n.Height < 1 || n.Height > 64 || !name(n.Label) {
+			return errTree
+		}
+		for _, c := range n.Commands {
+			if c.Op != "text" || c.X < 0 || c.X >= b.width || c.Y < 0 || c.Y >= n.Height || !clean(c.Text) || strings.Contains(c.Text, "\n") || !clean(c.Role) {
+				return errTree
+			}
+		}
+		for _, r := range n.Regions {
+			x, y, w, h := r.Rect[0], r.Rect[1], r.Rect[2], r.Rect[3]
+			if x < 0 || y < 0 || w < 1 || h < 1 || x > b.width-w || y > n.Height-h || !name(r.Label) || !clean(r.Key) || len(r.Key) > 1 {
+				return errTree
+			}
+			if err := b.add(r.ID, row, g); err != nil {
+				return err
+			}
+		}
+	case "text", "badge", "sparkline", "progress", "diff", "code":
+	default:
+		return errTree
+	}
+	if len(n.Children) > 0 {
+		return errTree
+	}
+	return nil
+}
+func (b *builder) payload(g *guest) map[string]any {
+	p := map[string]any{"surface": b.surface, "revision": b.m.frame.Revision, "viewport": map[string]any{"unit": "cell", "width": b.width, "height": b.height}}
+	if slices.Contains(g.h.Uses, "workspace.read") && b.m.files != nil {
+		p["files"] = b.m.files
+		p["directory"] = b.m.dir
+		p["preview"] = b.m.preview
+	}
+	if slices.Contains(g.h.Uses, "kv") && b.m.kv != "" {
+		p["storage"] = json.RawMessage(b.m.kv)
+	}
+	return p
+}

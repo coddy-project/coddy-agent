@@ -8,6 +8,7 @@ import (
 
 	"github.com/EvilFreelancer/coddy-agent/internal/acp"
 	"github.com/EvilFreelancer/coddy-agent/internal/config"
+	"github.com/EvilFreelancer/coddy-agent/internal/extensionviews"
 	"github.com/EvilFreelancer/coddy-agent/internal/llm"
 	"github.com/EvilFreelancer/coddy-agent/internal/session"
 )
@@ -71,9 +72,11 @@ func (a *Agent) setContextBreakdown(b *session.ContextBreakdown, persist bool) {
 	if size <= 0 {
 		return
 	}
+	used := cp.WindowUsage(model)
+	extensionviews.Publish(a.extensionHome(), a.state.GetID(), "usage.changed", map[string]any{"used": used, "size": size})
 	_ = a.server.SendSessionUpdate(a.state.GetID(), acp.UsageUpdate{
 		SessionUpdate: acp.UpdateTypeUsage,
-		Used:          cp.WindowUsage(model),
+		Used:          used,
 		Size:          size,
 	})
 }

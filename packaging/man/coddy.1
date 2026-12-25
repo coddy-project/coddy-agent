@@ -350,6 +350,12 @@ does, and installs nothing.
 Install or update a trusted distribution, run it with isolated state, restore the previous release or transfer public preferences.
 Installation approves the listed extensions and their permissions.
 .TP
+.B "extensions list | validate ZIP | install ZIP | enable ID SHA256 | disable ID | remove ID"
+Inspect or install an extension archive. Installation leaves it disabled. Enable only a reviewed digest.
+.TP
+.B "extensions view ID PANEL web|cli on|off|reset"
+Choose where a portable panel or recommendation appears.
+.TP
 .B "plugin marketplace add | list | update | remove | trust | untrust"
 Manage skill marketplaces.
 .B add

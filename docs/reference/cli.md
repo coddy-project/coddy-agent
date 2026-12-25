@@ -74,6 +74,8 @@ Usage:
   coddy skills sync (read the marketplace lists and report newer versions,
         as plugin marketplace update does; installs nothing)
   coddy skills remove <name>
+  coddy extensions list | validate ZIP | install ZIP | enable ID SHA256 | disable ID | remove ID
+  coddy extensions view ID PANEL web|cli on|off|reset
   coddy plugin marketplace add <src> | list [marketplace] | update [marketplace] | remove <marketplace | src>
   coddy plugin marketplace trust <marketplace | src> | untrust <marketplace | src>
   coddy plugin install <plugin>@<marketplace> | <owner/repo | git-url | marketplace-url>

@@ -1,0 +1,38 @@
+{
+  "api": 5,
+  "id": "demo-suggestion",
+  "name": "Demo suggestion",
+  "version": "1.0.0",
+  "permissions": [
+    "views.recommend",
+    "changes.read"
+  ],
+  "views": {
+    "surfaces": [
+      "web"
+    ],
+    "recommendations": [
+      {
+        "id": "record-demo",
+        "title": "Show reviewers what changed",
+        "description": "Choose the Capture ZIP to install it, then record and preview your demo.",
+        "when": {
+          "event": "turn.completed",
+          "hasChanges": true
+        },
+        "predicate": {
+          "kind": "js",
+          "handler": "demo",
+          "entry": "predicate.js"
+        },
+        "action": {
+          "target": "capture",
+          "type": "installAndRun",
+          "command": "record",
+          "label": "Record demo"
+        },
+        "cooldown_seconds": 300
+      }
+    ]
+  }
+}

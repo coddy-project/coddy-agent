@@ -109,7 +109,7 @@ export class WorkspaceTabs {
     signal: AbortSignal,
     options: NavigationOptions,
   ) {
-    if (entry.api !== 4 || !entry.permissions?.includes("ui.alter"))
+    if (![4, 5].includes(entry.api) || !entry.permissions?.includes("ui.alter"))
       throw new Error("Navigation requires API 4 and ui.alter");
     if (signal.aborted) throw new Error("Extension disposed");
     if (
@@ -210,7 +210,8 @@ export class WorkspaceTabs {
     sessions: () => ExtensionSessionsAPI,
   ) {
     const alive = () => {
-      if (entry.api !== 4) throw new Error("Workspace tabs require API 4");
+      if (![4, 5].includes(entry.api))
+        throw new Error("Workspace tabs require API 4");
       if (signal.aborted) throw new Error("Extension disposed");
     };
     const register = (spec: WorkspaceTabSpec): WorkspaceTabHandle => {

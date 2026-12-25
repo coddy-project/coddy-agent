@@ -1200,6 +1200,8 @@ export function ChatScreen(props: {
         : {}),
     },
     finishedToolCalls(props.items),
+    (message) =>
+      props.onDraftChange([props.draft, message].filter(Boolean).join("\n")),
   );
   const mainClassName = [
     "main",

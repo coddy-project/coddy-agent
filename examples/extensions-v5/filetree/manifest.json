@@ -1,0 +1,38 @@
+{
+  "api": 5,
+  "id": "filetree",
+  "name": "FileTree",
+  "version": "1.0.0",
+  "permissions": [
+    "views.render",
+    "views.commands",
+    "workspace.read"
+  ],
+  "backend": {
+    "type": "wazero",
+    "abi": 1,
+    "entry": "main.wasm"
+  },
+  "views": {
+    "surfaces": [
+      "web",
+      "cli"
+    ],
+    "panels": [
+      {
+        "id": "main",
+        "title": "FileTree",
+        "placement": "left",
+        "command": "filetree",
+        "events": [],
+        "renderer": {
+          "kind": "wasm",
+          "handler": "main",
+          "uses": [
+            "workspace.read"
+          ]
+        }
+      }
+    ]
+  }
+}

@@ -206,6 +206,12 @@ export const messagesEn: Record<string, string> = {
     "Install a ZIP containing JavaScript UI, a WASM backend, or both. Packages are stored on this server. Installation leaves them disabled.",
   "extensions.risk":
     "Enable extensions only when you trust them. JavaScript UI runs without sandboxing and can access chats, credentials and server APIs. A WASM backend runs on the Coddy server with the capabilities declared by the package.",
+  "extensions.viewReset": "Reset",
+  "extensions.viewSave": "Save video",
+  "extensions.viewDiscard": "Discard",
+  "extensions.viewStop": "Stop recording",
+  "extensions.viewInstall": "Install {name} in Extensions",
+  "extensions.viewDismiss": "Dismiss",
   "extensions.install": "Install ZIP",
   "extensions.refresh": "Refresh",
   "extensions.unsupportedApi":

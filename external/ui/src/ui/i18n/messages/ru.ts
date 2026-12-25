@@ -219,6 +219,12 @@ export const messagesRu: Record<string, string> = {
     "Установите ZIP с интерфейсом на JavaScript, backend-модулем WASM или обеими частями. Пакеты хранятся на этом сервере. После установки расширение выключено.",
   "extensions.risk":
     "Включайте только расширения, которым доверяете. JavaScript-интерфейс работает без изоляции и получает доступ к чатам, учётным данным и API сервера. WASM-модуль работает на сервере Coddy и использует только возможности, объявленные в пакете.",
+  "extensions.viewReset": "Сбросить",
+  "extensions.viewSave": "Сохранить видео",
+  "extensions.viewDiscard": "Удалить запись",
+  "extensions.viewStop": "Остановить запись",
+  "extensions.viewInstall": "Установите {name} в расширениях",
+  "extensions.viewDismiss": "Скрыть",
   "extensions.install": "Установить ZIP",
   "extensions.refresh": "Обновить список",
   "extensions.unsupportedApi":

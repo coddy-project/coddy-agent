@@ -94,13 +94,14 @@ func knownScopeNames() string {
 var locks sync.Map
 
 type Manifest struct {
-	API              int      `json:"api"`
-	ID               string   `json:"id"`
-	Name             string   `json:"name"`
-	Version          string   `json:"version"`
-	Description      string   `json:"description,omitempty"`
-	Permissions      []string `json:"permissions,omitempty"`
-	RequiredFeatures []string `json:"required_features,omitempty"`
+	Views            *ViewsManifest `json:"views,omitempty"`
+	API              int            `json:"api"`
+	ID               string         `json:"id"`
+	Name             string         `json:"name"`
+	Version          string         `json:"version"`
+	Description      string         `json:"description,omitempty"`
+	Permissions      []string       `json:"permissions,omitempty"`
+	RequiredFeatures []string       `json:"required_features,omitempty"`
 	Engines          struct {
 		Coddy string `json:"coddy,omitempty"`
 	} `json:"engines,omitempty"`
@@ -277,6 +278,15 @@ func parse(data []byte) (*bundle, error) {
 	if err := json.Unmarshal(b.files["manifest.json"], &rawManifest); err != nil {
 		return bad("manifest.json is missing or invalid")
 	}
+	// Do not treat a misspelled surface restriction as an opt-in to both clients.
+	if raw, ok := rawManifest["views"]; ok {
+		decoder := json.NewDecoder(bytes.NewReader(raw))
+		decoder.DisallowUnknownFields()
+		var views *ViewsManifest
+		if err := decoder.Decode(&views); err != nil || views == nil {
+			return bad("invalid views manifest or unknown field")
+		}
+	}
 	if raw, ok := rawManifest["engines"]; ok {
 		var engines map[string]json.RawMessage
 		if err := json.Unmarshal(raw, &engines); err != nil {
@@ -315,6 +325,9 @@ func parse(data []byte) (*bundle, error) {
 		}
 	}
 	b.entry.Manifest = m
+	if err := validateV5(b); err != nil {
+		return nil, err
+	}
 	if err := validateV4(m); err != nil {
 		return nil, err
 	}
@@ -329,6 +342,9 @@ func parse(data []byte) (*bundle, error) {
 		}
 	}
 	entryBody := b.files[m.UI.Entry]
+	if len(entryBody) == 0 && m.Views != nil {
+		entryBody = b.files[m.Views.Entry]
+	}
 	if len(entryBody) == 0 && m.Backend.Entry != "" {
 		entryBody = b.files[m.Backend.Entry]
 	}
@@ -435,7 +451,13 @@ func write(root *os.Root, id string, r record) error {
 	return root.Rename(temp, id+".json")
 }
 
-func (s *Store) List() ([]Entry, error) {
+func (s *Store) List() ([]Entry, error) { return s.list(false) }
+
+// ViewEntries uses the same atomic record identity check as CheckEnabled.
+// Polling panels must not decode every installed ZIP on each refresh.
+func (s *Store) ViewEntries() ([]Entry, error) { return s.list(true) }
+
+func (s *Store) list(viewsOnly bool) ([]Entry, error) {
 	out := []Entry{}
 	// Listing is a read-only operation. Record writes replace complete JSON
 	// files atomically, so a reader needs neither a lock file nor a newly
@@ -477,6 +499,13 @@ func (s *Store) List() ([]Entry, error) {
 		// One unreadable record - a stray or hand-edited file in the operator's
 		// extension folder - must not take the whole catalog down: the bundles
 		// that still read stay listed, and Remove still reaches the bad file by id.
+		if viewsOnly {
+			e, err := s.verifiedEntry(strings.TrimSuffix(name, ".json"))
+			if err == nil {
+				out = append(out, e)
+			}
+			continue
+		}
 		b, err := s.read(root, strings.TrimSuffix(name, ".json"))
 		if err != nil {
 			continue

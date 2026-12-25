@@ -6,6 +6,12 @@ An extension can add pages, panels and menu actions, process incoming turn data,
 
 Start with [Your first JavaScript extension](../tutorials/first-extension.md) for a short walkthrough, or use the [example index](https://github.com/coddy-project/coddy-extentions/blob/main/README.md).
 
+## Portable views in API v5
+
+A package can provide a single view for the interactive console and Web UI. Use `views.surfaces` to allow `["web","cli"]` or one of them. A panel or recommendation can narrow that set and use `default_surfaces` to start on just one client. Operators can override the default per contribution in Settings or with `/extensions filetree/main web off`. Use `reset` to restore the manifest default. The preferences follow the installation.
+
+Run `coddy extensions validate ZIP` and `coddy extensions install ZIP`, review the digest and permissions, then use `coddy extensions enable ID SHA256`. In the console type `/extensions` to inspect visibility. The [seven example packages and API reference](https://github.com/coddy-project/coddy-agent/tree/main/examples/extensions-v5) cover JavaScript controllers, WASM drawing and virtual rows, interactive tasks, edit history and card predicates.
+
 ## Install and enable
 
 ![Extensions settings with an installed package](../assets/extensions/extensions-settings-dark-1280.png)

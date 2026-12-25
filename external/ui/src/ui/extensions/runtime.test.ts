@@ -41,7 +41,7 @@ function setup() {
   URL.createObjectURL = vi.fn(() => "blob:demo");
   URL.revokeObjectURL = vi.fn();
 }
-test.each([5, 40])(
+test.each([6, 40])(
   "API %i is rejected before assets, imports and retries",
   async (api) => {
     setup();
@@ -54,7 +54,7 @@ test.each([5, 40])(
     await runtime.reconcile([future], true);
     expect(fetch).not.toHaveBeenCalled();
     expect(load).not.toHaveBeenCalled();
-    expect(runtime.canActivate({ ...entry, api: 4, version: "5.0.0" })).toBe(
+    expect(runtime.canActivate({ ...entry, api: 5, version: "5.0.0" })).toBe(
       true,
     );
   },

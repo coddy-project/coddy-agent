@@ -15,6 +15,7 @@ _coddy() {
         'workspace:manage the saved workspace group'
         'skills:manage skills'
         'product:manage product distributions'
+        'extensions:manage extension ZIPs and views'
         'plugin:manage plugins and marketplaces'
         'mcp:list and trust MCP servers'
         'providers:manage provider credentials'
@@ -81,6 +82,7 @@ _coddy() {
                     ;;
                 skills)   _values 'subcommand' list enable disable add sync remove ;;
                 product) _values 'subcommand' install run rollback export import ;;
+                extensions) _values 'subcommand' list validate install enable disable remove view ;;
                 plugin)
                     if (( CURRENT == 3 )) && [[ $words[2] == marketplace ]]; then
                         _values 'marketplace subcommand' add list update remove trust untrust

@@ -69,6 +69,7 @@ func (b *extensionRequestBook) get(key string) *extensionRequest {
 }
 
 func (s *Server) registerExtensionRoutes() {
+	s.registerViewRoutes()
 	proxy := newExtensionProxy()
 	requests := &extensionRequestBook{rows: map[string]*extensionRequest{}}
 	store := func() *extensions.Store { return extensions.NewStore(s.activeCfg().Paths.Home) }
@@ -105,6 +106,19 @@ func (s *Server) registerExtensionRoutes() {
 		if err != nil {
 			http.Error(w, errorJSON("ZIP exceeds 32 MiB or cannot be read"), http.StatusRequestEntityTooLarge)
 			return
+		}
+		// A recommendation can name a package, never a download URL.
+		// Check the user-selected ZIP before writing even a disabled record.
+		if expected := r.URL.Query().Get("expected_id"); expected != "" {
+			candidate, err := extensions.ValidateArchive(data)
+			if err != nil {
+				fail(w, err)
+				return
+			}
+			if candidate.ID != expected || candidate.API != 5 || candidate.Views == nil {
+				http.Error(w, errorJSON("expected the requested API 5 view package"), http.StatusBadRequest)
+				return
+			}
 		}
 		row, err := store().Install(data)
 		if err != nil {

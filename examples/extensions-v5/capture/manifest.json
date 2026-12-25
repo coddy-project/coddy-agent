@@ -1,0 +1,38 @@
+{
+  "api": 5,
+  "id": "capture",
+  "name": "Capture",
+  "version": "1.0.0",
+  "permissions": [
+    "views.recommend",
+    "changes.read"
+  ],
+  "views": {
+    "surfaces": [
+      "web"
+    ],
+    "recommendations": [
+      {
+        "id": "record-demo",
+        "title": "Show reviewers what changed",
+        "description": "Record a browser demo and preview it before saving.",
+        "when": {
+          "event": "turn.completed",
+          "hasChanges": true
+        },
+        "predicate": {
+          "kind": "js",
+          "handler": "demo",
+          "entry": "predicate.js"
+        },
+        "action": {
+          "target": "capture",
+          "type": "run",
+          "command": "record",
+          "label": "Record demo"
+        },
+        "cooldown_seconds": 300
+      }
+    ]
+  }
+}

@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/EvilFreelancer/coddy-agent/internal/acp"
+	"github.com/EvilFreelancer/coddy-agent/internal/extensionviews"
 	"github.com/EvilFreelancer/coddy-agent/internal/hooks"
 	"github.com/EvilFreelancer/coddy-agent/internal/llm"
 	"github.com/EvilFreelancer/coddy-agent/internal/session"
@@ -485,6 +486,11 @@ const subagentReportMax = 4000
 // turn. A block refuses the spawn with its reason; context is returned for
 // the child's task prompt.
 func (a *Agent) runSubagentStartHooks(ctx context.Context, mode, name, childID, prompt string, background bool) (reason, contextText string, blocked bool) {
+	defer func() {
+		if !blocked && a.state != nil {
+			extensionviews.Publish(a.extensionHome(), a.state.GetID(), "agent.spawned", map[string]any{"agentId": childID, "name": name})
+		}
+	}()
 	r := a.hooksFor(mode)
 	if r == nil || !r.HasHandlers(hooks.EventSubagentStart) {
 		return "", "", false
@@ -506,6 +512,13 @@ func (a *Agent) runSubagentStartHooks(ctx context.Context, mode, name, childID, 
 // runSubagentStopHooks fires SubagentStop in the parent after a child's turn
 // ended; the outcome is observational.
 func (a *Agent) runSubagentStopHooks(ctx context.Context, mode, name, childID, taskID, status, report string, turns int) {
+	if a.state != nil {
+		kind := "agent.completed"
+		if status == "failed" {
+			kind = "agent.failed"
+		}
+		extensionviews.Publish(a.extensionHome(), a.state.GetID(), kind, map[string]any{"agentId": childID, "name": name, "status": status})
+	}
 	r := a.hooksFor(mode)
 	if r == nil || !r.HasHandlers(hooks.EventSubagentStop) {
 		return

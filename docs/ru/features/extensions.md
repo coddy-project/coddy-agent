@@ -6,6 +6,12 @@
 
 Начните с короткого руководства ["Ваше первое расширение на JavaScript"](../tutorials/first-extension.md) или откройте [указатель примеров](https://github.com/coddy-project/coddy-extentions/blob/main/README.md).
 
+## Панели для консоли и веб-интерфейса в API v5
+
+Расширение может использовать одну панель в обоих интерфейсах. В `views.surfaces` задайте `["web","cli"]` или оставьте один из вариантов. Для каждой панели и рекомендации можно сузить список и задать начальную видимость через `default_surfaces`. Например, `/extensions filetree/main web off` скрывает дерево файлов только в браузере. Замените `off` на `reset`, чтобы вернуться к значениям из манифеста. В настройках расширений есть отдельные переключатели для каждого интерфейса.
+
+Проверьте пакет командой `coddy extensions validate ZIP` и установите через `coddy extensions install ZIP`. Сверьте права и контрольную сумму, затем выполните `coddy extensions enable ID SHA256`. Текущие настройки показывает команда `/extensions`. В [семи примерах с описанием API](https://github.com/coddy-project/coddy-agent/tree/main/examples/extensions-v5) есть обработчики на JavaScript, отрисовка строк через WASM, задачи для пользователя, история правок и условная рекомендация записи демо.
+
 ## Установка и включение
 
 ![Настройки расширений с установленным пакетом](../../assets/extensions/extensions-settings-dark-1280.png)

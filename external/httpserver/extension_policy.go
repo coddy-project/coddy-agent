@@ -44,7 +44,7 @@ func (s *Server) extensionPolicy(t *extensionTurn) (*agent.ContextPolicy, *sessi
 	seen := map[string]bool{}
 	for _, p := range t.Policies {
 		e, ok := extensions.FindEnabledEntry(s.activeCfg().Paths.Home, p.ID)
-		if !ok || seen[p.ID] || e.API != 4 || e.SHA256 != p.SHA || !slices.Contains(e.Permissions, "context.manage") || !validPolicyNames(p.AllowOnly) {
+		if !ok || seen[p.ID] || e.API < 4 || e.SHA256 != p.SHA || !slices.Contains(e.Permissions, "context.manage") || !validPolicyNames(p.AllowOnly) {
 			return nil, nil, errInvalidExtensionTurn
 		}
 		seen[p.ID] = true
