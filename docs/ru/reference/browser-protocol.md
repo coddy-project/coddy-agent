@@ -167,7 +167,7 @@ Safari может выгрузить фоновую часть расширен�
 - неудачное действие возвращает ответ с ошибкой с кодом `-32000`, сообщением, которое читает чат, и `data.reason`
   из списка `not_shared`, `other_chat`, `stopped`, `chat_declined`, `chat_prompt_timeout`, `site_declined`, `cross_origin_frame`,
   `site_prompt_timeout`, `page_changed`, `cancelled`, `unsupported`, `invalid_params`, `too_large`,
-  `transfer_failed`, `download_failed`.
+  `transfer_failed`, `download_failed`, `browser_restricted`, `host_permission_required`, `page_access_unknown`.
 
 Coddy ждёт ответа 2 минуты, а `download_file` - 10 минут. Когда ход чата отменяют или ожидание истекает, Coddy
 отправляет `$/cancelRequest` и сообщает чату, что исход неизвестен, а сам действие никогда не повторяет.
