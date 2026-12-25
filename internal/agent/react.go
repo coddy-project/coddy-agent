@@ -33,6 +33,7 @@ import (
 	"github.com/EvilFreelancer/coddy-agent/internal/statistics"
 	"github.com/EvilFreelancer/coddy-agent/internal/tooling"
 	"github.com/EvilFreelancer/coddy-agent/internal/tools"
+	toolcanvas "github.com/EvilFreelancer/coddy-agent/internal/tools/canvas"
 	fstools "github.com/EvilFreelancer/coddy-agent/internal/tools/fs"
 	"github.com/EvilFreelancer/coddy-agent/internal/tools/todo"
 	toolweb "github.com/EvilFreelancer/coddy-agent/internal/tools/web"
@@ -277,6 +278,7 @@ func (a *Agent) wireWorkspaceTool(env *tools.Env) {
 
 // Run executes the ReAct loop and returns the stop reason.
 func (a *Agent) Run(ctx context.Context, prompt []acp.ContentBlock) (turnStop string, turnErr error) {
+	ctx = toolcanvas.WithEditTurn(ctx)
 	a.startCatalog(ctx)
 	defer func() { a.catalog = nil }()
 	imageGeneration := llm.ImageGenerationEnabled(ctx)
@@ -3076,6 +3078,11 @@ func (a *Agent) executeToolCall(ctx context.Context, tc llm.ToolCall, env *tools
 	}
 
 	decision := a.toolPermission(ctx, tc, env, mode, hookRes, skipPermission)
+	if decision.canvasError != nil {
+		result := decision.canvasError.Error()
+		a.finishDiscardedToolCall(sessionDir, sessionID, tc, result)
+		return result, nil
+	}
 	// Use the same cancellation signal as the external executor. Once the
 	// executor returns a handled result, that result takes precedence below.
 	select {
@@ -3095,6 +3102,10 @@ func (a *Agent) executeToolCall(ctx context.Context, tc llm.ToolCall, env *tools
 
 	if requiresPerm && !skipPermission {
 		promptBody := permission.PromptBody(tc.Name, tc.InputJSON)
+		if decision.canvasEdit != nil {
+			scope := decision.canvasEdit.Scope
+			promptBody = fmt.Sprintf("Canvas: %s in %s\n%s", scope.File, scope.Workspace, promptBody)
+		}
 		if n := a.desktopLimit(tc); n > 0 {
 			promptBody = fmt.Sprintf("Allow up to %d desktop calls in this script? It can read windows, send mouse and keyboard input, and share the last screenshot with the model and session.\n\n%s", n, tc.InputJSON)
 		} else if tc.Name == tools.ToolComputerUse && a.hasDesktopTool() {
@@ -3153,7 +3164,7 @@ func (a *Agent) executeToolCall(ctx context.Context, tc llm.ToolCall, env *tools
 					{Type: "content", Content: acp.ContentBlock{Type: "text", Text: promptBody}},
 				},
 			},
-			Options: permission.OptionsFor(tc.Name, tc.InputJSON, permission.OptionContext{
+			Options: toolPermissionOptions(tc, decision, permission.OptionContext{
 				Mode:           env.PermissionMode,
 				SessionSwitch:  a.subagent == nil && !hookRes.ask && !transferFiles,
 				ExactGrantOnly: safetyNote != "",
@@ -3190,10 +3201,19 @@ func (a *Agent) executeToolCall(ctx context.Context, tc llm.ToolCall, env *tools
 			})
 			return permissionDeniedResult(permResult), nil
 		}
-		if st := sessionStatePtr(a.state); st != nil {
-			permission.RecordAllowAlways(st, tc.Name, tc.InputJSON, env.CWD, permResult)
+		if decision.canvasEdit != nil {
+			if st := sessionStatePtr(a.state); st != nil && decision.canvasGrant != "" && permResult.OptionID == permission.OptionAllowAlways {
+				st.AddWriteGrantIfNew(decision.canvasGrant)
+			}
+		} else {
+			if st := sessionStatePtr(a.state); st != nil {
+				permission.RecordAllowAlways(st, tc.Name, tc.InputJSON, env.CWD, permResult)
+			}
+			a.switchPermissionModeFromDialog(ctx, env, permResult)
 		}
-		a.switchPermissionModeFromDialog(ctx, env, permResult)
+	}
+	if decision.canvasEdit != nil {
+		ctx = toolcanvas.AuthorizeEdit(ctx, decision.canvasEdit)
 	}
 
 	// Execute the tool.
@@ -3333,6 +3353,9 @@ func (a *Agent) recordFileMutation(paths ...string) {
 type toolPermissionDecision struct {
 	required, forced, transferFiles    bool
 	safetyNote, safetyRefusal, blocked string
+	canvasEdit                         *toolcanvas.PreparedEdit
+	canvasGrant                        string
+	canvasError                        error
 }
 
 func (a *Agent) toolPermission(ctx context.Context, tc llm.ToolCall, env *tools.Env, mode string, hookRes preToolUseOutcome, skipPermission bool) toolPermissionDecision {
@@ -3348,6 +3371,11 @@ func (a *Agent) toolPermission(ctx context.Context, tc llm.ToolCall, env *tools.
 		sessCmdGrants = st.GetPermissionCommandGrants()
 		sessWriteGrants = st.GetPermissionWriteGrants()
 		sessHTTPGrants = st.GetPermissionHTTPGrants()
+	}
+
+	if tc.Name == toolcanvas.ToolEdit {
+		d := canvasEditPermission(ctx, tc, env, hookRes, askAlways, skipPermission, sessWriteGrants)
+		return a.interceptCanvasEditPermission(ctx, mode, env.PermissionMode, tc, d, askAlways || hookRes.ask)
 	}
 
 	if tc.Name == "run_command" {
@@ -4505,7 +4533,7 @@ func isASCIILetter(c byte) bool {
 
 func filesystemWriteTool(name string) bool {
 	switch name {
-	case "write", "edit", "apply_patch", "mkdir", "rmdir", "touch", "rm", "mv":
+	case "write", "edit", "apply_patch", "mkdir", "rmdir", "touch", "rm", "mv", toolcanvas.ToolEdit:
 		return true
 	default:
 		return false

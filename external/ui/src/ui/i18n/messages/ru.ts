@@ -1,5 +1,12 @@
+import { ru as canvasEdit } from "./canvasEdit";
+import { ru as canvasDraw } from "./canvasDraw";
+import { ru as canvasAsk } from "./canvasAsk";
+
 /** Russian UI strings for the Coddy SPA. Key set mirrors messages/en.ts. */
 export const messagesRu: Record<string, string> = {
+  ...canvasEdit,
+  ...canvasDraw,
+  ...canvasAsk,
   "settings.privacyPolicy": "Политика конфиденциальности",
   "responseReport.title": "Пожаловаться на ответ",
   "responseReport.notice":
@@ -3952,6 +3959,7 @@ export const messagesRu: Record<string, string> = {
   "canvas.card.open": "Открыть на холсте",
   "tool.name.canvas_show": "кладу страницу на холст",
   "tool.name.canvas_inspect": "читаю отчёт холста",
+  "tool.name.canvas_edit": "редактирую холст",
   "system.attention.count.one": "{count} требует внимания",
   "system.attention.count.few": "{count} требуют внимания",
   "system.attention.count.many": "{count} требуют внимания",

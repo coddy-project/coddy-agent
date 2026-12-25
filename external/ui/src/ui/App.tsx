@@ -362,6 +362,7 @@ import { FilesView, type CanvasFocus } from "./files/FilesView";
 import { TerminalPanel } from "./terminal/TerminalPanel";
 import type { CanvasPrompt } from "./canvas/CanvasBoard";
 import { onOpenCanvas } from "./canvas/canvasBus";
+import { hasDrawGuard, leaveDraw } from "./canvas/drawGuard";
 import { useFilesWindowKey } from "./files/filesWindowKey";
 import { isFilesHotkey } from "./files/filesHotkey";
 import {
@@ -3280,6 +3281,48 @@ export function App() {
     [sessionId, chatWorkspace, t, isAppEnvironment],
   );
 
+  const pendingFilesLeave = useRef<{
+    resume: () => void;
+    keep: (() => void) | undefined;
+  } | null>(null);
+  const afterFilesDraw = useCallback(
+    (resume: () => void, keep?: () => void) => {
+      const pending = pendingFilesLeave.current;
+      if (pending) {
+        // The address may change again while the confirmation is open.
+        if (keep) Object.assign(pending, { resume, keep });
+        return;
+      }
+      if (!hasDrawGuard()) {
+        resume();
+        return;
+      }
+      const request = { resume, keep };
+      pendingFilesLeave.current = request;
+      const finish = (discard: boolean) => {
+        if (pendingFilesLeave.current !== request) return;
+        pendingFilesLeave.current = null;
+        if (discard) request.resume();
+        else request.keep?.();
+      };
+      void leaveDraw().then(finish, (error: unknown) => {
+        console.error("Could not leave Draw", error);
+        finish(false);
+      });
+    },
+    [],
+  );
+  useEffect(
+    () => () => {
+      pendingFilesLeave.current = null;
+    },
+    [],
+  );
+
+  const filesAddress = useRef({ path: filePath, line: fileLine });
+  if (!hasDrawGuard())
+    filesAddress.current = { path: filePath, line: fileLine };
+
   const applyLocationHash = useCallback(() => {
     const p = parseAppHash();
     setStatisticsRoute(p.branch === "statistics");
@@ -3453,34 +3496,67 @@ export function App() {
     setSessionsOpen(!!p.historyOpen);
   }, [refreshHomeWorkspace, schedulerHttpLinked]);
 
+  const syncLocationHash = useCallback(() => {
+    const sid = viewedSessionIdRef.current;
+    const route = parseAppHash();
+    // FilesView guards same-session file changes; this layer guards routes
+    // that would unmount the entire window or switch its session.
+    if (
+      route.branch === "session" &&
+      route.filesOpen &&
+      route.sessionId === sid
+    ) {
+      applyLocationHash();
+      return;
+    }
+    const hash = window.location.hash;
+    afterFilesDraw(
+      () => {
+        if (window.location.hash === hash) applyLocationHash();
+      },
+      () => {
+        if (window.location.hash === hash)
+          setSessionFilesHash(
+            sid,
+            filesAddress.current.path,
+            filesAddress.current.line,
+          );
+      },
+    );
+  }, [afterFilesDraw, applyLocationHash]);
+
   const openSessionFromRoute = useCallback(
     (id: string, opts?: { historySidebar?: boolean; tasksOpen?: boolean }) => {
-      setActiveDraftId("");
-      setSchedulerOpen(false);
-      setSchedulerEditor(null);
-      const keepTasksOpen = opts?.tasksOpen === true;
-      setTasksOpen(keepTasksOpen);
-      viewedSessionIdRef.current = id.trim();
-      if (keepTasksOpen) {
-        setSessionTasksHash(id, null, opts);
-      } else {
-        setSessionHashInLocation(id, opts);
-      }
-      setSessionId(id);
-      void markCoddySessionActivityRead(id);
+      afterFilesDraw(() => {
+        setActiveDraftId("");
+        setSchedulerOpen(false);
+        setSchedulerEditor(null);
+        const keepTasksOpen = opts?.tasksOpen === true;
+        setTasksOpen(keepTasksOpen);
+        viewedSessionIdRef.current = id.trim();
+        if (keepTasksOpen) {
+          setSessionTasksHash(id, null, opts);
+        } else {
+          setSessionHashInLocation(id, opts);
+        }
+        setSessionId(id);
+        void markCoddySessionActivityRead(id);
+      });
     },
-    [],
+    [afterFilesDraw],
   );
 
   const clearSessionRoute = useCallback(() => {
-    setSchedulerOpen(false);
-    setSchedulerEditor(null);
-    setTasksOpen(false);
-    viewedSessionIdRef.current = "";
-    setSessionHashInLocation("");
-    setSessionId("");
-    setActiveDraftId("");
-  }, []);
+    afterFilesDraw(() => {
+      setSchedulerOpen(false);
+      setSchedulerEditor(null);
+      setTasksOpen(false);
+      viewedSessionIdRef.current = "";
+      setSessionHashInLocation("");
+      setSessionId("");
+      setActiveDraftId("");
+    });
+  }, [afterFilesDraw]);
 
   const closeSchedulerDrawer = useCallback(() => {
     setSchedulerOpen(false);
@@ -3585,20 +3661,20 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    applyLocationHash();
-  }, [applyLocationHash]);
+    syncLocationHash();
+  }, [syncLocationHash]);
 
   useEffect(() => {
     // A switch to another remote writes the new environment's route while
     // this app may still be listening; the route is the next app's to apply.
     const onHash = () => {
       if (isAppEnvironment()) {
-        applyLocationHash();
+        syncLocationHash();
       }
     };
     window.addEventListener("hashchange", onHash);
     return () => window.removeEventListener("hashchange", onHash);
-  }, [applyLocationHash, isAppEnvironment]);
+  }, [syncLocationHash, isAppEnvironment]);
 
   // The known skill names describe the workspace of the chat: the session's
   // own, or before the first message the folder picked on the start screen.
@@ -5423,6 +5499,10 @@ export function App() {
   }
 
   function pickSession(id: string) {
+    afterFilesDraw(() => finishPickSession(id));
+  }
+
+  function finishPickSession(id: string) {
     if (isRedundantSessionPick(id, sessionId)) {
       // The board is a screen of its own: the chat it was opened from is not
       // on screen. A card for that chat is how you get back to it. Treating
@@ -5522,6 +5602,14 @@ export function App() {
     }
   }
   function goHome(cwd?: string, fresh = false, project?: SavedProjectStart) {
+    afterFilesDraw(() => finishGoHome(cwd, fresh, project));
+  }
+
+  function finishGoHome(
+    cwd?: string,
+    fresh = false,
+    project?: SavedProjectStart,
+  ) {
     const selected = tabs?.snapshot().current;
     cwd = boundWorkspace() ?? selected?.workspace ?? cwd;
     const saved = composerDrafts.stash();
@@ -8388,16 +8476,18 @@ export function App() {
     if (!sid) {
       return;
     }
-    setSessionsOpen(false);
-    setSchedulerOpen(false);
-    setSchedulerEditor(null);
-    setSettingsRoute(false);
-    setDocsRoute(null);
-    setSwarmRoute(false);
-    setFilesOpen(false);
-    setChangesViewerOpen(true);
-    setSessionChangesHash(sid);
-  }, [sessionId]);
+    afterFilesDraw(() => {
+      setSessionsOpen(false);
+      setSchedulerOpen(false);
+      setSchedulerEditor(null);
+      setSettingsRoute(false);
+      setDocsRoute(null);
+      setSwarmRoute(false);
+      setFilesOpen(false);
+      setChangesViewerOpen(true);
+      setSessionChangesHash(sid);
+    });
+  }, [afterFilesDraw, sessionId]);
 
   /** Puts the edits window away; the address goes back to the chat, or to the
    *  tasks when the dock under it shows them on the stacked shell. */
@@ -8470,13 +8560,17 @@ export function App() {
 
   /** Puts the Files window away. The address goes back to the chat, or to the
    *  tasks when the dock under it shows them on the stacked shell. */
-  const closeFilesWindow = useCallback(() => {
+  const finishCloseFiles = useCallback(() => {
     setFilesOpen(false);
     const sid = sessionId.trim();
     if (!sid) return;
     if (tasksOpen && isStackedShell()) setSessionTasksHash(sid);
     else setSessionHashInLocation(sid);
   }, [sessionId, tasksOpen]);
+  const closeFilesWindow = useCallback(
+    () => afterFilesDraw(finishCloseFiles),
+    [afterFilesDraw, finishCloseFiles],
+  );
 
   /** Opens a .canvas file of the chat in the Files window, on a frame when
    *  one is named. */
@@ -9698,11 +9792,13 @@ export function App() {
             // Over the chat a window is all the backdrop covers: closing it
             // gives the address back to what the dock under it shows.
             if (chatWindowOpen) {
-              if (filesOpen) closeFilesWindow();
-              else closeEditsWindow();
-              setSessionsOpen(false);
-              setSchedulerOpen(false);
-              setSchedulerEditor(null);
+              afterFilesDraw(() => {
+                if (filesOpen) finishCloseFiles();
+                else closeEditsWindow();
+                setSessionsOpen(false);
+                setSchedulerOpen(false);
+                setSchedulerEditor(null);
+              });
             } else {
               // Settings over unsaved edits asks first, as its close
               // button does.
@@ -9986,10 +10082,11 @@ export function App() {
             initialLine={fileLine}
             openSeq={fileOpenSeq}
             toolActivity={finishedToolCalls(transcriptItems)}
-            onNavigate={(path, line) =>
-              setSessionFilesHash(sessionId, path, line)
-            }
-            onClose={closeFilesWindow}
+            onNavigate={(path, line) => {
+              filesAddress.current = { path, line };
+              setSessionFilesHash(sessionId, path, line);
+            }}
+            onClose={finishCloseFiles}
             {...(canvasFocus ? { canvasFocus } : {})}
             canvas={{
               epoch: canvasEpoch + finishedToolCalls(transcriptItems),
@@ -9997,7 +10094,8 @@ export function App() {
                 turnActivity.get(sessionId) ??
                 activeComposerSidRef.current.has(sessionId.trim())
               ),
-              onSend: (text, giveBack) => {
+              multimodal: llmModelMultimodal,
+              onSend: (text, giveBack, files = []) => {
                 const sid = sessionId.trim();
                 if (!sid || subagentTranscript) {
                   giveBack();
@@ -10012,13 +10110,14 @@ export function App() {
                   handleQueueMessage(
                     text,
                     queueMode ?? "after_turn",
-                    [],
+                    files,
                     "canvas",
                     giveBack,
                   );
                   return;
                 }
                 void streamResponses(text, {
+                  files,
                   restoreOnRefusal: false,
                   onRefusal: giveBack,
                 });

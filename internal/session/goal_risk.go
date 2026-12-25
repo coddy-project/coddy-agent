@@ -360,7 +360,7 @@ func goalFindings(msgs []llm.Message, rows []int, goal GoalState, files goalFile
 			if !writeTools[call.Name] {
 				continue
 			}
-			for _, p := range callPaths(call.InputJSON) {
+			for _, p := range callPaths(call.Name, call.InputJSON) {
 				if !slices.Contains(changed, p) {
 					changed = append(changed, p)
 				}

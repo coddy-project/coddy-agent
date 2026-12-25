@@ -33,6 +33,7 @@ func TestWireToolKind(t *testing.T) {
 		{"write", "write", ToolKindEdit},
 		{"write", "edit", ToolKindEdit},
 		{"write", "apply_patch", ToolKindEdit},
+		{"write", "canvas_edit", ToolKindEdit},
 		{"write", "mkdir", ToolKindEdit},
 		{"write", "touch", ToolKindEdit},
 		{"write", "config_commit", ToolKindEdit},

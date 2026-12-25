@@ -1,8 +1,13 @@
 import { memo, useEffect, useState } from "react";
-import type { CSSProperties, PointerEvent as ReactPointerEvent } from "react";
+import type { CSSProperties } from "react";
 import { useT } from "../i18n/I18nProvider";
 import { Markdown } from "../markdown/Markdown";
-import { mediaUrl, readWholeText } from "../files/api";
+import { workspaceUrl, readWholeText } from "../files/api";
+import {
+  acquireObjectUrl,
+  objectUrlBlob,
+  RASTER_IMAGE_TYPE,
+} from "../files/objectUrl";
 import { openWorkspaceFile } from "../files/fileBus";
 import type { CanvasEdge, CanvasItem } from "./api";
 import type { Rect } from "./camera";
@@ -21,7 +26,6 @@ const MAX_NOTE_CHARS = 20000;
  *  file, for the life of the page: a board read every few seconds does not
  *  read every note again. */
 const noteCache = new Map<string, Promise<string>>();
-const imageCache = new Map<string, Promise<string>>();
 
 function cached(
   cache: Map<string, Promise<string>>,
@@ -41,7 +45,6 @@ function cached(
 /** Forgets the cached notes and pictures (tests only). */
 export function resetCanvasNodeCachesForTests(): void {
   noteCache.clear();
-  imageCache.clear();
 }
 
 /** How often a note card reads its file again while the board is open: the
@@ -76,18 +79,39 @@ function useFileResource(
   useEffect(() => {
     if (!path) return undefined;
     let live = true;
-    const p =
-      kind === "note"
-        ? cached(noteCache, key, () =>
-            readWholeText(sessionId, path, "", MAX_NOTE_CHARS),
+    const svg = /\.svg$/i.test(path);
+    const lease =
+      kind === "image"
+        ? acquireObjectUrl(
+            workspaceUrl(sessionId, "raw", path) +
+              "&v=" +
+              encodeURIComponent(version),
+            svg ? { as: "image/svg+xml" } : { accept: RASTER_IMAGE_TYPE },
           )
-        : cached(imageCache, key, () => mediaUrl(sessionId, path));
+        : null;
+    // As in FileImage, an SVG must never carry this origin if opened in a tab.
+    const p = lease
+      ? lease.promise.then((url) => {
+          if (!svg) return url;
+          const blob = objectUrlBlob(url);
+          if (!blob) throw new Error("Missing canvas image");
+          return new Promise<string>((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(String(reader.result));
+            reader.onerror = () => reject(reader.error);
+            reader.readAsDataURL(blob);
+          });
+        })
+      : cached(noteCache, key, () =>
+          readWholeText(sessionId, path, "", MAX_NOTE_CHARS),
+        );
     p.then(
       (value) => live && setState({ base, value, failed: false }),
       () => live && setState({ base, value: "", failed: true }),
     );
     return () => {
       live = false;
+      lease?.release();
     };
   }, [kind, sessionId, path, key, base]);
   // What the file said last stays on the card while it is read again.
@@ -114,9 +138,6 @@ export interface CanvasNodeProps {
   /** The file's stamp: a new one reads the pictures again. */
   version: string;
   dragging: boolean;
-  onPointerDown: (item: CanvasItem, e: ReactPointerEvent<HTMLElement>) => void;
-  onPointerMove: (e: ReactPointerEvent<HTMLElement>) => void;
-  onPointerUp: (e: ReactPointerEvent<HTMLElement>) => void;
 }
 
 /**
@@ -136,13 +157,6 @@ export const CanvasNode = memo(function CanvasNode(props: CanvasNodeProps) {
     height: item.height,
     ...(color ? { "--canvas-node-color": color } : {}),
   } as CSSProperties;
-  const handlers = {
-    onPointerDown: (e: ReactPointerEvent<HTMLElement>) =>
-      props.onPointerDown(item, e),
-    onPointerMove: props.onPointerMove,
-    onPointerUp: props.onPointerUp,
-    onPointerCancel: props.onPointerUp,
-  };
   if (item.type === "group") {
     return (
       <div
@@ -154,7 +168,7 @@ export const CanvasNode = memo(function CanvasNode(props: CanvasNodeProps) {
         style={style}
         data-testid="canvas-group"
         data-node-id={item.id}
-        {...handlers}
+        data-border={item.styleAttributes?.border}
       >
         {item.label ? (
           <span className="canvas-group-label">{item.label}</span>
@@ -173,7 +187,7 @@ export const CanvasNode = memo(function CanvasNode(props: CanvasNodeProps) {
       data-testid="canvas-node"
       data-node-id={item.id}
       data-node-type={item.type}
-      {...handlers}
+      data-border={item.styleAttributes?.border}
     >
       <div className="canvas-node-body">
         <NodeBody
@@ -321,6 +335,7 @@ function FileNode(props: {
 export const CanvasEdges = memo(function CanvasEdges(props: {
   edges: CanvasEdge[];
   rects: ReadonlyMap<string, Rect>;
+  selection: ReadonlySet<string>;
 }) {
   const shapes = props.edges.flatMap((edge) => {
     const shape = edgeShape(edge, props.rects, 1);
@@ -338,9 +353,16 @@ export const CanvasEdges = memo(function CanvasEdges(props: {
           <g
             key={edge.id}
             data-edge-id={edge.id}
+            data-active={
+              props.selection.has(edge.id) ||
+              props.selection.has(edge.fromNode) ||
+              props.selection.has(edge.toNode)
+            }
+            data-line={edge.styleAttributes?.path}
             style={color ? { color } : undefined}
             className={color ? "is-colored" : undefined}
           >
+            <path className="canvas-edge-hit" d={shape.d} />
             <path className="canvas-edge" d={shape.d} />
             {shape.arrows.map((points, i) => (
               <polygon key={i} className="canvas-edge-arrow" points={points} />
@@ -353,6 +375,7 @@ export const CanvasEdges = memo(function CanvasEdges(props: {
           <span
             key={edge.id}
             className="canvas-edge-label"
+            data-edge-id={edge.id}
             style={{ left: shape.mid.x, top: shape.mid.y }}
           >
             {edge.label}

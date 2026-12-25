@@ -28,6 +28,7 @@ func TestToolCallPaths(t *testing.T) {
 		{"print_tree", "print_tree", `{"path":"docs","depth":2}`, []string{abs("docs")}},
 		{"edit", "edit", `{"path":"a.go","oldString":"x","newString":"y"}`, []string{abs("a.go")}},
 		{"write", "write", `{"path":"a.go","content":"x"}`, []string{abs("a.go")}},
+		{"canvas edit", "canvas_edit", `{"file":"board.canvas","ops":[{"op":"add_node","file":"note.md"}]}`, []string{abs("board.canvas")}},
 		{"apply_patch", "apply_patch", `{"path":"a.go","patch":"..."}`, []string{abs("a.go")}},
 		{"mkdir", "mkdir", `{"path":"newdir"}`, []string{abs("newdir")}},
 		{"rmdir", "rmdir", `{"path":"olddir"}`, []string{abs("olddir")}},

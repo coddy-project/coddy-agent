@@ -49,6 +49,9 @@ export interface CanvasTrust {
 /** A node of a .canvas file that is not a live frame: a text card, a file
  *  the canvas does not run, a link or a group (JSON Canvas 1.0). */
 export interface CanvasItem {
+  sketch?: boolean;
+  truncated?: boolean;
+  styleAttributes?: Record<string, string>;
   id: string;
   type: "text" | "file" | "link" | "group";
   x: number;
@@ -69,6 +72,8 @@ export type CanvasSide = "top" | "right" | "bottom" | "left";
 
 /** A line between two nodes of the file. */
 export interface CanvasEdge {
+  truncated?: boolean;
+  styleAttributes?: Record<string, string>;
   id: string;
   fromNode: string;
   fromSide?: CanvasSide;
@@ -83,6 +88,8 @@ export interface CanvasEdge {
 /** A .canvas file of the workspace as the canvas shows it
  *  (GET /coddy/sessions/{id}/canvas?file=). */
 export interface CanvasBoard {
+  agentUndo?: string;
+  readOnly?: boolean;
   session_id: string;
   /** The file, relative to the workspace; "" while the chat has no canvas. */
   file: string;
@@ -198,6 +205,10 @@ export function normalizeBoard(
     session_id: typeof raw?.session_id === "string" ? raw.session_id : "",
     file: typeof raw?.file === "string" ? raw.file : "",
     current: raw?.current === true,
+    ...(typeof raw?.agentUndo === "string" && raw.agentUndo
+      ? { agentUndo: raw.agentUndo }
+      : {}),
+    ...(raw?.readOnly === true ? { readOnly: true } : {}),
     revision: typeof raw?.revision === "number" ? raw.revision : 0,
     stamp: typeof raw?.stamp === "string" ? raw.stamp : "",
     ...(typeof raw?.error === "string" && raw.error
@@ -256,21 +267,48 @@ export interface NodeChange {
   y?: number;
   width?: number;
   height?: number;
+  text?: string;
+  label?: string | null;
+  url?: string;
+  file?: string;
+  color?: string | null;
+  styleAttributes?: Record<string, string | null>;
+  expect?: Record<string, unknown>;
   device?: CanvasDevice;
 }
 
-/** Moves or resizes nodes of a board in one change (a group carries its
- *  nodes). */
+export interface CanvasEditResult {
+  id?: string;
+  ids?: Record<string, string>;
+  stamp: string;
+  revision: number;
+  undo?: string;
+  file?: string;
+  over?: string[];
+  skipped?: string[];
+  added?: string[];
+}
+
+export function canvasWrite(
+  sessionId: string,
+  file: string,
+  route: "nodes" | "edges" | "delete" | "restore" | "sketches" | "links",
+  body: unknown,
+  method: "POST" | "PATCH" = "POST",
+): Promise<CanvasEditResult> {
+  return readJson(`${boardPath(sessionId)}/${route}${fileQuery(file)}`, {
+    method,
+    headers: json,
+    body: JSON.stringify(body),
+  });
+}
+
 export function patchNodes(
   sessionId: string,
   file: string,
   nodes: NodeChange[],
-): Promise<{ revision: number }> {
-  return readJson(`${boardPath(sessionId)}/nodes${fileQuery(file)}`, {
-    method: "PATCH",
-    headers: json,
-    body: JSON.stringify({ nodes }),
-  });
+): Promise<CanvasEditResult> {
+  return canvasWrite(sessionId, file, "nodes", { nodes }, "PATCH");
 }
 
 /** A page the canvas runs, by its name: the extensions the server's

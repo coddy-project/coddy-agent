@@ -69,3 +69,7 @@ A picture attached with the paperclip, dropped onto the composer or pasted toget
 ## What is sent
 
 Done turns the picture as it stands into a PNG: the marks drawn into it, cropped and turned as you left it. A picture attached without the editor goes as it was copied, in its own format. Either way it is an ordinary attachment from there on: the session keeps it with its assets, and the limits of [Images](images.md#what-the-model-is-sent) apply.
+
+## Drawing on a canvas board
+
+To keep your marks on a board, open the workspace `.canvas` file in the web UI's Files window and switch to Draw. Draw on blank space or over existing cards and pictures. Use Move to reposition shapes and Eraser to remove whole shapes. **Done** saves the marks as a separate SVG on the board without changing the picture underneath. To ask Coddy about the sketch, choose **Send** in Draw to save it and add it to the board prompt. A model that reads images can also receive a PNG preview. See [Canvas](canvas.md).

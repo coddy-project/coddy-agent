@@ -52,3 +52,28 @@ Feature: The agent and the person work on a page on the canvas
     When the person trusts the pages of the board
     Then the canvas lists the shop page as a live frame
     And the frame's address serves the page with the bridge under a sandbox policy
+
+  Scenario: The person draws a card on the canvas, connects it, removes it and brings it back
+    Given a chat whose agent is a scripted model, in a workspace with a shop page in "site"
+    And the workspace has an Obsidian canvas "design/shop.canvas" with a note linked to the shop page
+    When the person asks "open the design board"
+    And the person trusts the pages of the board
+    And the canvas lists the shop page as a live frame
+    And the person adds a card "Watch the cart" to the canvas
+    Then "design/shop.canvas" holds the new card "Watch the cart"
+    When the person writes "Watch the cart total" in the new card
+    Then "design/shop.canvas" holds the card's new text whole
+    When the person connects the new card to the shop frame
+    Then "design/shop.canvas" holds an edge from the new card to the shop frame
+    When the person deletes the new card from the canvas
+    Then the canvas holds neither the new card nor its edge
+    When the person restores the deletion
+    Then "design/shop.canvas" holds the card "Watch the cart total" and its edge again
+
+  Scenario: The person sketches on the canvas
+    Given a chat whose agent is a scripted model, in a workspace with a shop page in "site"
+    And the workspace has an Obsidian canvas "design/shop.canvas" with a note linked to the shop page
+    When the person asks "open the design board"
+    And the person sketches a rectangle over the note
+    Then "design/shop.canvas" holds a picture node for the sketch
+    And the sketch's svg is in the workspace

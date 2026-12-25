@@ -151,6 +151,8 @@ type Board struct {
 	// nothing is written to it then.
 	Error string
 
+	stamp string
+	edit  *documentEdit
 	state State
 	inDoc map[string]bool
 	// read is each frame of the file as it was read, so a write touches only
@@ -260,6 +262,10 @@ func (st State) in(workspace string) State {
 
 // Load reads a board: its file, with the chat's generations and roots.
 func Load(ref Ref) (Board, error) {
+	return loadBoard(ref, nil)
+}
+
+func loadBoard(ref Ref, edit *documentEdit) (Board, error) {
 	rel, err := resolveCanvasFile(ref.Workspace, ref.File, true)
 	if err != nil {
 		return Board{}, err
@@ -268,8 +274,11 @@ func Load(ref Ref) (Board, error) {
 	if err != nil {
 		return Board{}, err
 	}
+	if edit != nil {
+		edit.remember(st)
+	}
 	st = st.in(ref.Workspace)
-	b := Board{File: rel, Workspace: ref.Workspace, Revision: st.Revision, state: st}
+	b := Board{File: rel, Workspace: ref.Workspace, Revision: st.Revision, state: st, edit: edit}
 	readBoardFile(&b)
 	applyTrust(&b, ref.Trust)
 	return b, nil
@@ -307,6 +316,8 @@ type ShowResult struct {
 	Reason string
 	// Created says the board's file was made for this page.
 	Created bool
+	// PriorStamp is the file snapshot read under the mutation's locks.
+	PriorStamp string
 }
 
 // Show puts a page on a board: a new frame, the frame already showing that
@@ -329,6 +340,7 @@ func Show(ref Ref, req ShowRequest) (ShowResult, error) {
 	}
 	title := strings.TrimSpace(req.Title)
 	err = mutate(ref, pick, func(b *Board) (string, error) {
+		res.PriorStamp = b.stamp
 		b.state.Current = b.File
 		if id := strings.TrimSpace(req.FrameID); id != "" {
 			i := indexOf(b.Frames, id)
@@ -741,7 +753,7 @@ func mutateFile(ref Ref, fn func(*Board) (string, error), reason func() string, 
 	fmu := fileLockFor(ref.Workspace, rel)
 	fmu.Lock()
 	defer fmu.Unlock()
-	b, err := Load(ref)
+	b, err := loadBoard(ref, out.edit)
 	if err != nil {
 		return err
 	}
@@ -749,6 +761,12 @@ func mutateFile(ref Ref, fn func(*Board) (string, error), reason func() string, 
 	if err != nil {
 		return err
 	}
+	if b.edit != nil {
+		if err := b.checkStamp(); err != nil {
+			return err
+		}
+	}
+	before := b.stamp
 	if b.dirty && !b.fileOK {
 		return fmt.Errorf("%s cannot be read: %s", b.File, b.Error)
 	}
@@ -807,6 +825,14 @@ func mutateFile(ref Ref, fn func(*Board) (string, error), reason func() string, 
 	st.Workspace = ref.Workspace
 	if err := writeState(ref.Bundle, *st); err != nil {
 		return err
+	}
+	if b.edit != nil {
+		if err := b.edit.commit(&b, ref); err != nil {
+			return errors.Join(err, writeState(ref.Bundle, b.edit.previous))
+		}
+	}
+	if b.removed && b.edit == nil {
+		history.forgetFrame(scope(ref, b.File), frameID, before, b.stamp)
 	}
 	b.Revision = st.Revision
 	*out = b

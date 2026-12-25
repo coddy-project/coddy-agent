@@ -18,9 +18,31 @@ import { shellStackMaxWidthMediaQuery } from "./shellBreakpoint";
 import { clearFileEditingSessions } from "./files/fileEditing";
 import { forgetOpenFiles } from "./files/FilesView";
 import { openCanvas } from "./canvas/canvasBus";
+import { registerDrawGuard } from "./canvas/drawGuard";
 
 vi.mock("./canvas/CanvasBoard", () => ({
-  default: () => <div data-testid="canvas-view" />,
+  default: (props: {
+    busy: boolean;
+    multimodal?: boolean;
+    onSend: (text: string, giveBack: () => void, files: File[]) => void;
+  }) => (
+    <div
+      data-testid="canvas-view"
+      data-busy={props.busy}
+      data-multimodal={props.multimodal}
+    >
+      <button
+        type="button"
+        onClick={() =>
+          props.onSend("Sketch prompt for plan and ask", () => {}, [
+            new File(["png bytes"], "flow-1.png", { type: "image/png" }),
+          ])
+        }
+      >
+        Send sketch fixture
+      </button>
+    </div>
+  ),
 }));
 
 /**
@@ -203,6 +225,152 @@ function mountAt(hash: string) {
     </ConfirmProvider>,
   );
 }
+
+const boardHash = `#/s/${SID}/files?path=flow.canvas`;
+const chatHash = `#/s/${SID}`;
+const editsHash = `${chatHash}/changes`;
+
+test.each([
+  ["header", chatHash],
+  ["backdrop", chatHash],
+  ["hotkey", chatHash],
+  ["edits", editsHash],
+  ["back", chatHash],
+  ["different file hash", `${chatHash}/files?path=notes.txt`],
+  ["other session hash", "#/s/sess_other/files?path=other.canvas"],
+])("dirty Draw protects App navigation through %s", async (action, next) => {
+  mountAt(boardHash);
+  const board = await screen.findByTestId("canvas-view");
+  let dirty = true;
+  let settle!: (discard: boolean) => void;
+  const ask = vi.fn(
+    () =>
+      new Promise<boolean>((resolve) => {
+        settle = (discard) => {
+          if (discard) dirty = false;
+          resolve(discard);
+        };
+      }),
+  );
+  const unregister = registerDrawGuard(ask, () => dirty);
+  const go = () => {
+    switch (action) {
+      case "header":
+        fireEvent.click(screen.getByTestId("open-files"));
+        break;
+      case "backdrop":
+        fireEvent.click(document.querySelector(".backdrop.is-open")!);
+        break;
+      case "hotkey":
+        fireEvent.keyDown(document, {
+          code: "KeyF",
+          ctrlKey: true,
+          shiftKey: true,
+        });
+        break;
+      case "edits":
+        fireEvent.click(screen.getByTestId("open-edits"));
+        break;
+      default:
+        history.replaceState(null, "", next);
+        fireEvent(window, new Event("hashchange"));
+    }
+  };
+  try {
+    go();
+    expect(ask).toHaveBeenCalledTimes(1);
+    go();
+    expect(ask).toHaveBeenCalledTimes(1);
+    expect(board).toBeInTheDocument();
+    await act(async () => settle(false));
+    expect(board).toBeInTheDocument();
+    expect(window.location.hash).toBe(boardHash);
+
+    go();
+    expect(ask).toHaveBeenCalledTimes(2);
+    await act(async () => settle(true));
+    await waitFor(() => expect(board).not.toBeInTheDocument());
+    expect(window.location.hash).toBe(next);
+    expect(ask).toHaveBeenCalledTimes(2);
+  } finally {
+    unregister();
+  }
+});
+
+test.each([
+  { mode: "plan", busy: false },
+  { mode: "ask", busy: false },
+  { mode: "ask", busy: true },
+])(
+  "Files sends the sketch PNG in $mode (queued: $busy)",
+  async ({ mode, busy }) => {
+    const submissions: { path: string; body: unknown }[] = [];
+    fetchMock.mockImplementation(async (input, init) => {
+      const path = String(input);
+      if (path === "/v1/models") {
+        return json({
+          data: [{ id: "vision", owned_by: "fake", multimodal: true }],
+        });
+      }
+      if (path.startsWith(`/coddy/sessions/${SID}/messages`)) {
+        return json({
+          session_id: SID,
+          selectedModelId: "vision",
+          settings: {
+            sessionId: SID,
+            version: 1,
+            mode,
+            model: "vision",
+            permissionMode: "ask",
+            configuredPermissionMode: "ask",
+          },
+          messages: [],
+        });
+      }
+      if (path === `/coddy/sessions/${SID}/activity`) {
+        return json({ sessionId: SID, turnActive: busy });
+      }
+      if (
+        path === "/v1/responses" ||
+        (path.endsWith("/queue") && init?.method === "POST")
+      ) {
+        submissions.push({ path, body: JSON.parse(String(init?.body)) });
+        return path.endsWith("/queue")
+          ? json({ messages: [], version: 1 })
+          : heldStream();
+      }
+      return baseFetch(input, init);
+    });
+    mountAt(`#/s/${SID}`);
+    await screen.findByTestId("chat-screen-stub");
+    act(() => openCanvas("design/flow.canvas"));
+    const board = await screen.findByTestId("canvas-view");
+    await waitFor(() => {
+      expect(board.dataset.busy).toBe(String(busy));
+      expect(board.dataset.multimodal).toBe("true");
+    });
+    fireEvent.click(
+      within(board).getByRole("button", { name: "Send sketch fixture" }),
+    );
+    await waitFor(() =>
+      expect(submissions).toEqual([
+        {
+          path: busy ? `/coddy/sessions/${SID}/queue` : "/v1/responses",
+          body: expect.objectContaining({
+            [busy ? "text" : "input"]: "Sketch prompt for plan and ask",
+            ...(!busy && { model: mode }),
+            inline_files: [
+              {
+                name: "flow-1.png",
+                data_url: "data:image/png;base64,cG5nIGJ5dGVz",
+              },
+            ],
+          }),
+        },
+      ]),
+    );
+  },
+);
 
 const pressEscape = (
   target: Element = document.activeElement ?? document.body,

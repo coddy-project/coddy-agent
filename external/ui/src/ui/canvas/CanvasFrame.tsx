@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useRef, useState } from "react";
-import type { CSSProperties, PointerEvent as ReactPointerEvent } from "react";
+import type { CSSProperties } from "react";
 import { useT } from "../i18n/I18nProvider";
 import {
   frameBase,
@@ -16,7 +16,6 @@ import {
   staysInFrame,
   type PickedElement,
 } from "./bridgeProtocol";
-import type { CameraStore } from "./cameraStore";
 
 /** How long a load of the iframe waits for the bridge before it counts as
  *  the page having left the canvas. */
@@ -64,16 +63,12 @@ interface Props {
   /** The board's .canvas file. */
   file: string;
   frame: Frame;
-  /** The board's camera: a drag of the title bar is measured with its scale. */
-  camera: CameraStore;
+  readOnly: boolean;
   mode: "interact" | "comment";
   focused: boolean;
   /** An element picked in the page, its rectangle in the page's pixels. */
   onPick: (frame: Frame, element: PickedElement) => void;
   onEscape: () => void;
-  onMove: (frame: Frame, x: number, y: number) => void;
-  /** A drag of the title bar in progress, in board units; 0, 0 when it ends. */
-  onDragging?: (frame: Frame, dx: number, dy: number) => void;
   onResize: (frame: Frame, device: CanvasDevice) => void;
   onRemove: (frame: Frame) => void;
   /** The page navigated away from the canvas: revoke its address. */
@@ -112,7 +107,6 @@ export const CanvasFrame = memo(function CanvasFrame(props: Props) {
   const [left, setLeft] = useState(false);
   const [errors, setErrors] = useState(0);
   const [menuOpen, setMenuOpen] = useState(false);
-  const [drag, setDrag] = useState<{ dx: number; dy: number } | null>(null);
 
   // Bridge bookkeeping, outside React state: messages come fast.
   const bridge = useRef({
@@ -370,45 +364,6 @@ export const CanvasFrame = memo(function CanvasFrame(props: Props) {
     setLeft(false);
   };
 
-  // Dragging the title bar moves the frame on the board, in board units: the
-  // pointer's travel over the camera's scale.
-  const dragStart = useRef<{ x: number; y: number; scale: number } | null>(
-    null,
-  );
-  const onBarDown = (e: ReactPointerEvent<HTMLDivElement>) => {
-    if (e.button !== 0 || (e.target as HTMLElement).closest("button")) return;
-    e.stopPropagation();
-    dragStart.current = {
-      x: e.clientX,
-      y: e.clientY,
-      scale: props.camera.get().scale,
-    };
-    (e.currentTarget as HTMLDivElement).setPointerCapture?.(e.pointerId);
-  };
-  const onBarMove = (e: ReactPointerEvent<HTMLDivElement>) => {
-    const s = dragStart.current;
-    if (!s) return;
-    const dx = (e.clientX - s.x) / s.scale;
-    const dy = (e.clientY - s.y) / s.scale;
-    setDrag({ dx, dy });
-    props.onDragging?.(frame, dx, dy);
-  };
-  const onBarUp = (e: ReactPointerEvent<HTMLDivElement>) => {
-    const s = dragStart.current;
-    dragStart.current = null;
-    if (!s) return;
-    const dx = (e.clientX - s.x) / s.scale;
-    const dy = (e.clientY - s.y) / s.scale;
-    setDrag(null);
-    props.onDragging?.(frame, 0, 0);
-    if (Math.abs(dx) + Math.abs(dy) >= 2) {
-      props.onMove(frame, Math.round(frame.x + dx), Math.round(frame.y + dy));
-    }
-  };
-
-  const dx = drag?.dx ?? 0;
-  const dy = drag?.dy ?? 0;
-
   return (
     <>
       <div
@@ -419,21 +374,13 @@ export const CanvasFrame = memo(function CanvasFrame(props: Props) {
         }
         style={
           {
-            left: frame.x + dx,
-            top: frame.y + dy,
+            left: frame.x,
+            top: frame.y,
             "--canvas-frame-width": frame.width,
           } as CSSProperties
         }
         data-testid="canvas-frame-bar"
         data-frame-id={frame.id}
-        onPointerDown={onBarDown}
-        onPointerMove={onBarMove}
-        onPointerUp={onBarUp}
-        onPointerCancel={() => {
-          dragStart.current = null;
-          setDrag(null);
-          props.onDragging?.(frame, 0, 0);
-        }}
       >
         <span className="canvas-frame-title" title={frame.path}>
           {frameTitle(frame)}
@@ -449,53 +396,55 @@ export const CanvasFrame = memo(function CanvasFrame(props: Props) {
           </span>
         ) : null}
         <span className="canvas-frame-actions">
-          <span className="canvas-frame-menu-host">
-            <button
-              type="button"
-              className="canvas-frame-btn"
-              aria-label={t("canvas.frame.size")}
-              title={t("canvas.frame.size")}
-              aria-haspopup="menu"
-              aria-expanded={menuOpen}
-              onClick={() => setMenuOpen((v) => !v)}
-            >
-              <IconDevices />
-            </button>
-            {menuOpen ? (
-              <>
-                <button
-                  type="button"
-                  className="mode-menu-backdrop"
-                  aria-hidden="true"
-                  tabIndex={-1}
-                  onMouseDown={(e) => {
-                    e.preventDefault();
-                    setMenuOpen(false);
-                  }}
-                />
-                <div className="mode-menu canvas-frame-menu" role="menu">
-                  {(["desktop", "tablet", "phone"] as const).map((d) => (
-                    <button
-                      key={d}
-                      type="button"
-                      role="menuitemradio"
-                      aria-checked={frame.device === d}
-                      className="mode-item files-menu-item"
-                      onClick={() => {
-                        setMenuOpen(false);
-                        props.onResize(frame, d);
-                      }}
-                    >
-                      <span className="files-menu-check" aria-hidden>
-                        {frame.device === d ? "✓" : ""}
-                      </span>
-                      {t(`canvas.device.${d}`)}
-                    </button>
-                  ))}
-                </div>
-              </>
-            ) : null}
-          </span>
+          {!props.readOnly ? (
+            <span className="canvas-frame-menu-host">
+              <button
+                type="button"
+                className="canvas-frame-btn"
+                aria-label={t("canvas.frame.size")}
+                title={t("canvas.frame.size")}
+                aria-haspopup="menu"
+                aria-expanded={menuOpen}
+                onClick={() => setMenuOpen((v) => !v)}
+              >
+                <IconDevices />
+              </button>
+              {menuOpen ? (
+                <>
+                  <button
+                    type="button"
+                    className="mode-menu-backdrop"
+                    aria-hidden="true"
+                    tabIndex={-1}
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      setMenuOpen(false);
+                    }}
+                  />
+                  <div className="mode-menu canvas-frame-menu" role="menu">
+                    {(["desktop", "tablet", "phone"] as const).map((d) => (
+                      <button
+                        key={d}
+                        type="button"
+                        role="menuitemradio"
+                        aria-checked={frame.device === d}
+                        className="mode-item files-menu-item"
+                        onClick={() => {
+                          setMenuOpen(false);
+                          props.onResize(frame, d);
+                        }}
+                      >
+                        <span className="files-menu-check" aria-hidden>
+                          {frame.device === d ? "✓" : ""}
+                        </span>
+                        {t(`canvas.device.${d}`)}
+                      </button>
+                    ))}
+                  </div>
+                </>
+              ) : null}
+            </span>
+          ) : null}
           <button
             type="button"
             className="canvas-frame-btn"
@@ -506,16 +455,18 @@ export const CanvasFrame = memo(function CanvasFrame(props: Props) {
           >
             <IconReload />
           </button>
-          <button
-            type="button"
-            className="canvas-frame-btn"
-            data-testid="canvas-frame-remove"
-            aria-label={t("canvas.frame.remove")}
-            title={t("canvas.frame.remove")}
-            onClick={() => props.onRemove(frame)}
-          >
-            ×
-          </button>
+          {!props.readOnly ? (
+            <button
+              type="button"
+              className="canvas-frame-btn"
+              data-testid="canvas-frame-remove"
+              aria-label={t("canvas.frame.remove")}
+              title={t("canvas.frame.remove")}
+              onClick={() => props.onRemove(frame)}
+            >
+              ×
+            </button>
+          ) : null}
         </span>
       </div>
       <div
@@ -525,8 +476,8 @@ export const CanvasFrame = memo(function CanvasFrame(props: Props) {
           (props.mode === "comment" ? " is-commenting" : "")
         }
         style={{
-          left: frame.x + dx,
-          top: frame.y + dy,
+          left: frame.x,
+          top: frame.y,
           width: frame.width,
           height: frame.height,
         }}

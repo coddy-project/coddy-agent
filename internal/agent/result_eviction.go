@@ -33,6 +33,8 @@ import (
 	"github.com/EvilFreelancer/coddy-agent/internal/llm"
 	"github.com/EvilFreelancer/coddy-agent/internal/session"
 	"github.com/EvilFreelancer/coddy-agent/internal/tools"
+	toolcanvas "github.com/EvilFreelancer/coddy-agent/internal/tools/canvas"
+	fstools "github.com/EvilFreelancer/coddy-agent/internal/tools/fs"
 )
 
 // listingTools are the read-only listing tools whose results are evicted
@@ -685,6 +687,8 @@ func addKeepResultPin(msgIdx int, argsJSON, cwd string, readPins *[]evReadPin, g
 // Arg shapes mirror internal/permission WriteGrantKeys.
 func writeTargets(toolName, argsJSON, cwd string) []string {
 	switch toolName {
+	case toolcanvas.ToolEdit:
+		return fstools.ToolCallPaths(toolName, argsJSON, cwd)
 	case "mv":
 		var a struct {
 			Src string `json:"src"`

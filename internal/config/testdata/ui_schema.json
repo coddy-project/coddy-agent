@@ -2280,7 +2280,7 @@
             },
             "enable": {
               "default": true,
-              "description": "Offer the canvas_show and canvas_inspect tools and show the canvas (default true).",
+              "description": "Offer the canvas_show, canvas_inspect and canvas_edit tools and show the canvas (default true).",
               "title": "Enabled",
               "type": "boolean"
             },

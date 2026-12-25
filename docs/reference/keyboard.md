@@ -139,6 +139,29 @@ The composer is a plain `textarea`; keys not listed here keep their browser mean
 
 Stopping a turn has no key: it is the Stop button in the composer bar. The `@` menu opens as you type an `@` ([Mentions](../features/mentions.md#in-the-web-ui)), and a `:` after a file turns it into the line-range picker; neither is a binding.
 
+### Canvas board
+
+On the [Canvas](../features/canvas.md), board shortcuts leave text fields alone. The table also lists shortcuts for editing cards, labels and URLs.
+
+| Key | Where | Action |
+|---|---|---|
+| `+` / `=` or `-` | board itself focused | zoom in or out |
+| `0` | board itself focused | fit the board in view |
+| F | board, where the browser supports full screen | toggle full screen |
+| Space + drag | board, including Draw | pan |
+| Shift+click | board item | add the item to the selection or remove it from the selection |
+| Shift+F10 / Context Menu | board | open the board or selection menu |
+| Delete / Backspace | board with a selection | remove the selected items |
+| Ctrl+Z / Cmd+Z | board, outside Draw | undo the last available board edit |
+| Alt + drag (macOS) / Ctrl + drag (Windows and Linux) | drag a board node | duplicate |
+| Ctrl + drag (macOS) / Alt + drag (Windows and Linux) | drag a board node | move without snapping to the grid |
+| Ctrl+Enter / Cmd+Enter | editing a card | save the card |
+| Enter | editing a single-line label or URL | save the value |
+| Escape | editing a card, label or URL | cancel the edit |
+| V / P / O / R / A / T / E | Draw | select Move, Pen, Ellipse, Rectangle, Arrow, Text or Eraser |
+| Ctrl+Z / Cmd+Z | Draw | undo the last drawing change |
+| Escape | Draw | cancel the current gesture or leave Draw; confirm before discarding unsaved changes |
+
 ### Composer and workspace pickers
 
 Mode, Model, Reasoning, Service tier, Permissions, Toolset, and the folder and branch pickers expose the current selection to assistive technology. Use the keys below while the chip or its picker has focus. There is no global shortcut for these pickers.

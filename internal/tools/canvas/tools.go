@@ -1,8 +1,7 @@
 // Package canvas holds the agent's tools for the canvas of the web UI:
 // canvas_show puts a page of the workspace on a board (a .canvas file of the
 // workspace) as a live frame, canvas_inspect reads what a browser that runs
-// the frame reported. The boards themselves are internal/canvas; the pages and
-// the boards are ordinary files the agent can also write with the file tools.
+// the frame reported, and canvas_edit edits a board atomically.
 package canvas
 
 import (
@@ -33,6 +32,7 @@ const maxWait = 15
 func RegisterBuiltins(add func(*tooling.Tool)) {
 	add(ShowTool())
 	add(InspectTool())
+	add(EditTool())
 }
 
 // ShowTool puts a page on the canvas.
@@ -47,7 +47,8 @@ func ShowTool() *tooling.Tool {
 				"nowhere. It reloads itself when its folder changes. Show the page again with another device for a responsive check. The page can " +
 				"read and send out every file under its root folder. After script edits, call " + ToolInspect + ". Without file the page goes on " +
 				"the canvas this chat used last, or on a new canvas/<page folder>.canvas. A .canvas file as path opens it as the chat's canvas. " +
-				"Not visible on the console or in an editor; use preview_server there.",
+				"Not visible on the console or in an editor; use preview_server there. " + sketchGuidance +
+				"For a sketch result that is a live page, show it here, then use canvas_edit to place the frame inside the result group.",
 			InputSchema: map[string]interface{}{
 				"type": "object",
 				"properties": map[string]interface{}{
@@ -103,7 +104,7 @@ type showArgs struct {
 	Frame  string `json:"frame"`
 }
 
-func executeShow(_ context.Context, argsJSON string, env *tooling.Env) (string, error) {
+func executeShow(ctx context.Context, argsJSON string, env *tooling.Env) (string, error) {
 	args, err := tooling.ParseArgs[showArgs](argsJSON)
 	if err != nil {
 		return "", err
@@ -143,6 +144,11 @@ func executeShow(_ context.Context, argsJSON string, env *tooling.Env) (string, 
 	})
 	if err != nil {
 		return "", err
+	}
+	if res.Reason == board.ReasonAdded {
+		ref.File = res.Board.File
+		ref.Workspace = session.CanonicalWorkspacePath(ref.Workspace)
+		rememberEdit(ctx, ref, res.PriorStamp, board.FileStamp(res.Board), []string{res.Frame.ID})
 	}
 	return describeShow(res), nil
 }
@@ -206,7 +212,7 @@ func heldNote(bd board.Board) string {
 func describeOpened(bd board.Board) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "The canvas of this chat is now %s: pages shown without a file go on it.\n", bd.File)
-	b.WriteString("Its file nodes that name HTML pages run as live frames; its other nodes and its edges are drawn as they are. Frames shown, moved or removed are written into the file, which keeps everything else it holds; edit the file itself for text cards, links, groups and edges.\n")
+	b.WriteString("Its file nodes that name HTML pages run as live frames; its other nodes and its edges are drawn as they are. Frames shown, moved or removed are written into the file, which keeps everything else it holds; use canvas_edit for text cards, links, groups and edges.\n")
 	notes := 0
 	for _, it := range bd.Items {
 		if it.Note != "" {

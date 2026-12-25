@@ -47,7 +47,8 @@ A frame loads the files under its **root**, by default the page's folder. A page
 The switch at the board's top left says what a click does:
 
 - **Interact** - clicks, keys and the wheel over a page go to the page;
-- **Comment** - a click on an element of a page picks it.
+- **Comment** - a click on an element of a page picks it;
+- **Draw** - strokes go over the board.
 
 The wheel over the board zooms it at the pointer, the way the picture viewer and the swarm map zoom: a turn of the same length doubles or halves what is under the pointer. Dragging the empty board pans it, two fingers pinch it. The zoom controls at the board's top right are the same as theirs: minus, the level (the percentage, or the fit glyph while the board is fitted; a click fits everything), plus; with the board focused, `+`, `-` and `0` do the same. A pan or a zoom moves the board as one layer and draws nothing on it again, so a board of many pages stays as smooth as an empty one. A frame's title bar moves it, and its buttons change its size, reload it and take it off the canvas (the files stay).
 
@@ -65,6 +66,38 @@ On a phone the Files window takes the screen below the top bar, the board takes 
 
 *On a phone: the same board, fitted to the screen.*
 
+## Editing cards and edges
+
+Double-click an empty spot to add a card. Double-click a card to edit its Markdown, or an edge to edit its label. Click outside to save or press Escape to cancel. If someone else changed the card, your draft stays open. Use **Copy** to take the draft elsewhere or **Keep mine** to replace the current text. A shortened preview cannot be edited in place.
+
+![Editing the Markdown source of a card on the board](../assets/canvas/canvas-source-editor-dark-1280.png)
+
+*Edit Markdown directly on the card. Press Escape to cancel.*
+
+Use the board menu to add a file, an HTTP or HTTPS link or a group. Drag from a side handle to another node to connect them. **Add connected card** makes a card and an edge together. **Duplicate** copies a group with its contents, except live pages. **Read-only view** turns off editing in this view only. It does not change anyone's permissions.
+
+On a Markdown note, **Pull outgoing links** adds notes it links to. **Pull backlinks** finds notes that link to it. Try a note containing `[Design](design.md)` and `[[Roadmap|Next steps]]`. Coddy adds up to 30 new notes per request, reuses existing cards and skips duplicate edges. It scans at most 5,000 Markdown files or 50 MB, skipping hidden paths, symbolic links and notes excluded by `.gitignore` or `.git/info/exclude`. Check the list of skipped links if a note is missing.
+
+## Drawing and asking for changes
+
+Choose **Draw** and mark a card or sketch in an empty spot. **Move** moves marks, not the cards underneath. The **Eraser** removes a whole shape. Use `Ctrl`+`Z` (`Cmd`+`Z` on Mac) to undo a stroke, move or erasure. If you leave with unsaved changes, **Keep** returns to the drawing without saving it.
+
+![A pen mark on the checkout card](../assets/canvas/canvas-draw-draft-dark-1280.png)
+
+*The mark becomes a separate drawing. The text underneath stays intact.*
+
+**Done** saves the sketch as a new SVG in `sketches/` next to the board. Double-click a stroke to edit it. Each save uses a new file, so an older SVG stays on disk. A sketch can contain up to 5,000 shapes and span up to 20,000 board units on each axis. The request must fit in 1 MiB and the SVG in 4,000,000 bytes. Split a large sketch into smaller drawings if it exceeds either limit.
+
+Select **Ask Coddy** on a saved sketch, or **Send** while drawing, then add your request in the prompt bar. For example, try "Turn this sketch into a Mermaid diagram beside it" or "Apply these marks to the existing cards". If you don’t specify a result, the agent can ask which one you want. Plan and Ask modes answer in chat without editing the board.
+
+The message identifies the sketch and includes excerpts from the cards and edges it marks. A model that reads images also gets a PNG preview up to 2,000 pixels on each side when the browser can draw it. A live page appears as a placeholder. The message does not include the SVG source.
+
+![How a sketch reaches the agent and a checked edit returns to the board](../assets/diagrams/canvas-edit.png)
+
+*The browser saves the sketch before asking for a change. The server checks the board version before applying the agent's edits.*
+
+Outside Draw, `Ctrl`+`Z` or `Cmd`+`Z` undoes a board edit, including a batch made with `canvas_edit`. Undo leaves sketch files on disk and does not restore removed pages. The server keeps a limited history in memory. An expired undo key, a restart or a conflicting change can prevent undo.
+
 ## What the agent sees
 
 The browser that shows a frame reports on it: whether it loaded, its title, the errors and warnings of its console and the exceptions nobody caught. `canvas_inspect` reads those reports, so the agent finds a broken script without asking you to open a console. After an edit it passes `wait_seconds` and gets the report for the new files, or says that none came. The console lines are the page's own output and are handed to the model as untrusted data, never as instructions. Reports exist only while someone has the canvas open; they are kept in memory, 20 lines per frame.
@@ -72,6 +105,7 @@ The browser that shows a frame reports on it: whether it loaded, its title, the 
 | Tool | Arguments | What it does |
 |---|---|---|
 | `canvas_show` | `path`, `file`, `title`, `device`, `width`, `height`, `root`, `frame` | Puts a page on the `.canvas` file `file` (made when missing), or on the chat's canvas, or points the frame `frame` at it; with a `.canvas` file as `path`, makes that file the chat's canvas |
+| `canvas_edit` | `file`, `ops` | Applies a batch of node and edge changes in one write. Agent mode only. See the [tool reference](../reference/tools.md) for permissions |
 | `canvas_inspect` | `file`, `frame`, `wait_seconds` | Reads the browser's reports of one frame or all of them, waiting up to 15 seconds for one on the current files |
 
 A subagent working in the chat's folder shows its pages on the chat's canvas, so three variants of a page from three subagents are compared side by side. A subagent in a [worktree](worktrees.md) of its own is refused: its pages are not files of the folder the chat's canvas is in.
@@ -97,7 +131,9 @@ What the canvas writes back to the file:
 
 - a frame shown, moved, resized or taken off the canvas; a new frame becomes a file node right of everything on the board, a removed one takes its edges along;
 - a card, a link or a group dragged on the board; a group carries the nodes inside it;
-- nothing else. Every other node, edge and key stays as it was, keys Coddy does not know included, and the file is written byte for byte the way Obsidian writes it: a node or an edge of plain values on one line, one holding an object (`styleAttributes`, the `coddy` key) one key a line, the keys of a node Coddy changed in the order Obsidian gives a node it changed, characters escaped as Obsidian escapes them, and the file ending at its closing brace. Saved in Obsidian 1.14.4, such a file changes only on the lines of the edit made there, and Coddy writing it while it is open in Obsidian changes only the lines Coddy moved: Obsidian reads the change and keeps it on its next save. Opening or reading a file writes nothing.
+- new and edited cards, files, links, groups and edges, including file nodes for saved SVG sketches.
+
+Coddy keeps unknown keys and formats the JSON as Obsidian does. Opening or reading a board does not change the file.
 
 Obsidian makes edits of its own as it draws a canvas: a picture node takes the picture's proportions, and an edge without sides gets the sides it is drawn with. They show in the file after Obsidian's next save, not after Coddy's.
 
@@ -105,7 +141,7 @@ Obsidian makes edits of its own as it draws a canvas: a picture node takes the p
 
 A frame's settings that JSON Canvas has no field for - a device its size does not say, a title - go under a `coddy` key of its node, which Obsidian keeps. A node Coddy did not move keeps its own numbers, even one smaller than a frame may be. A root wider than the page's folder, the generation behind a frame's address and which file is the chat's canvas stay with the session and never reach the file, so a `.canvas` file that arrives with a checkout cannot widen what its pages may read: a page reads its own folder unless `canvas_show` widened it in this chat. Its pages do not run until you let them, see [Pages that came with the checkout](#pages-that-came-with-the-checkout). Two chats with the same file open take turns writing it, and each writes only what it changed.
 
-The board reads the file again whenever it is read, so an edit in Obsidian, or one the agent makes with the file tools, shows on the open board within seconds. Text cards, edges and new links are edited that way, in the file: the canvas moves nodes, it does not write text.
+Edits in Obsidian appear on the open board within seconds. The agent should use `canvas_edit` rather than rewriting the JSON with file tools.
 
 Paths in a node are relative to the workspace, so the workspace is the Obsidian vault, or the file names its pages from the vault's root. The file must be a regular file of the workspace outside dot-named folders, at most 8 MB; one that does not parse says so on the board and is never written. A node whose id is not letters, digits, `-` and `_` (at most 64) is drawn as a card and does not run.
 

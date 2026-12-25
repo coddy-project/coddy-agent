@@ -36,6 +36,7 @@ var toolKindByName = map[string]string{
 	"write":             ToolKindEdit,
 	"edit":              ToolKindEdit,
 	"apply_patch":       ToolKindEdit,
+	"canvas_edit":       ToolKindEdit,
 	"mkdir":             ToolKindEdit,
 	"touch":             ToolKindEdit,
 	"config_commit":     ToolKindEdit,

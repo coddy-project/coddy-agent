@@ -9,6 +9,8 @@ interface Props {
   onText: (text: string) => void;
   picks: CanvasPick[];
   onRemovePick: (id: string) => void;
+  sketchName?: string;
+  onRemoveSketch?: () => void;
   /** The chat's turn is running: Send queues, Stop stops it. */
   busy: boolean;
   onSend: () => void;
@@ -25,7 +27,8 @@ interface Props {
 export function CanvasPromptBar(props: Props) {
   const { t } = useT();
   const fieldRef = useRef<HTMLTextAreaElement | null>(null);
-  const canSend = props.text.trim() !== "" || props.picks.length > 0;
+  const canSend =
+    props.text.trim() !== "" || props.picks.length > 0 || !!props.sketchName;
 
   useLayoutEffect(() => {
     const el = fieldRef.current;
@@ -41,8 +44,25 @@ export function CanvasPromptBar(props: Props) {
           {props.error}
         </div>
       ) : null}
-      {props.picks.length > 0 ? (
+      {props.picks.length > 0 || props.sketchName ? (
         <div className="canvas-picks" aria-label={t("canvas.picks")}>
+          {props.sketchName ? (
+            <span
+              className="canvas-pick canvas-pick--sketch"
+              title={props.sketchName}
+            >
+              <span className="canvas-pick-name">{props.sketchName}</span>
+              <button
+                type="button"
+                className="canvas-pick-remove"
+                aria-label={t("canvas.sketchRemove")}
+                data-testid="canvas-sketch-remove"
+                onClick={props.onRemoveSketch}
+              >
+                ×
+              </button>
+            </span>
+          ) : null}
           {props.picks.map((p) => (
             <span
               key={p.id}

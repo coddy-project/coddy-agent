@@ -18,6 +18,7 @@ import {
 } from "react";
 import { addFrame, isCanvasFile, isCanvasPage } from "../canvas/api";
 import type { CanvasChatProps } from "../canvas/CanvasBoard";
+import { hasDrawGuard, leaveDraw } from "../canvas/drawGuard";
 import { copyText } from "../clipboard";
 import { useT } from "../i18n/I18nProvider";
 import { Chevron } from "../components/Chevron";
@@ -190,25 +191,34 @@ export function FilesView(props: {
   const [deleteError, setDeleteError] = useState("");
   const currentFiles = useRef({ tabs, active, lines });
   currentFiles.current = { tabs, active, lines };
+  const { onClose, onNavigate } = props;
+  const navigateRef = useRef(onNavigate);
+  navigateRef.current = onNavigate;
+  const pendingLeave = useRef<{
+    proceed: () => void;
+    keep: (() => void) | undefined;
+  } | null>(null);
   const activeEditor = useFileEditing(sessionId, active);
   const [wrap, setWrap] = useState(true);
   // Whether an SVG and an HTML file show what they draw or their source,
   // remembered in this browser for every file of the kind.
   const [previewPrefs, setPreviewPrefs] = useState(readPreviewPrefs);
+  const canvasPreviewRef = useRef(previewPrefs.canvas);
+  canvasPreviewRef.current = previewPrefs.canvas;
   const [canvasOverrides, setCanvasOverrides] = useState<Set<string>>(() =>
     props.canvasFocus?.file === props.initialPath && props.initialPath
       ? new Set([props.initialPath])
       : new Set(),
   );
   const lastOpenSeq = useRef(props.openSeq);
-  const clearCanvasOverride = (path: string) => {
+  const clearCanvasOverride = useCallback((path: string) => {
     setCanvasOverrides((prev) => {
       if (!prev.has(path)) return prev;
       const next = new Set(prev);
       next.delete(path);
       return next;
     });
-  };
+  }, []);
   const [epoch, setEpoch] = useState(0);
   const [menuOpen, setMenuOpen] = useState(false);
   const [notice, setNotice] = useState("");
@@ -218,15 +228,43 @@ export function FilesView(props: {
     () => props.canvasFocus ?? { file: "", frame: "", seq: 0 },
   );
   const askedFocus = props.canvasFocus;
-  useEffect(() => {
-    if (askedFocus) {
-      setFocus(askedFocus);
-      setCanvasOverrides((prev) => new Set(prev).add(askedFocus.file));
-    }
-  }, [askedFocus]);
 
   const filterRef = useRef<HTMLInputElement | null>(null);
   const moreRef = useRef<HTMLButtonElement | null>(null);
+
+  useEffect(
+    () => () => {
+      pendingLeave.current = null;
+    },
+    [],
+  );
+
+  const afterDraw = useCallback((proceed: () => void, keep?: () => void) => {
+    const pending = pendingLeave.current;
+    if (pending) {
+      // The address can change while the dialog is up. Follow only the most
+      // recent external request, without asking again.
+      if (keep) Object.assign(pending, { proceed, keep });
+      return;
+    }
+    if (!hasDrawGuard()) {
+      proceed();
+      return;
+    }
+    const request = { proceed, keep };
+    pendingLeave.current = request;
+    const finish = (discard: boolean) => {
+      if (pendingLeave.current !== request) return;
+      pendingLeave.current = null;
+      if (discard) request.proceed();
+      else request.keep?.();
+    };
+    void leaveDraw().then(finish, (err: unknown) => {
+      if (pendingLeave.current !== request) return;
+      setNotice(err instanceof Error ? err.message : String(err));
+      finish(false);
+    });
+  }, []);
 
   useEffect(() => {
     const kept: Record<string, number> = {};
@@ -246,22 +284,45 @@ export function FilesView(props: {
   // A path clicked in the conversation while the window is open opens it here.
   const askedPath = props.initialPath || "";
   const askedLine = props.initialLine || 1;
+  const askedSeq = props.openSeq;
   useEffect(() => {
     if (!askedPath) return;
-    // A tab switch already selected its file before the address caught up.
-    // A link to a different file is a fresh open, even without a new sequence.
-    if (
-      lastOpenSeq.current !== props.openSeq ||
-      currentFiles.current.active !== askedPath
-    ) {
-      lastOpenSeq.current = props.openSeq;
-      if (props.canvasFocus?.file !== askedPath) clearCanvasOverride(askedPath);
+    const sameFile = currentFiles.current.active === askedPath;
+    const freshOpen = lastOpenSeq.current !== askedSeq || !sameFile;
+    lastOpenSeq.current = askedSeq;
+    const opensSource =
+      freshOpen && askedFocus?.file !== askedPath && !canvasPreviewRef.current;
+    const openAskedFile = () => {
+      // A tab switch already selected its file before the address caught up.
+      if (freshOpen && askedFocus?.file !== askedPath)
+        clearCanvasOverride(askedPath);
+      if (askedFocus) {
+        setFocus(askedFocus);
+        setCanvasOverrides((prev) => new Set(prev).add(askedFocus.file));
+      }
+      setTabs((prev) =>
+        prev.includes(askedPath) ? prev : [...prev, askedPath],
+      );
+      setActive(askedPath);
+      if (onPhone()) setTreeOpen(false);
+      setLines((prev) => ({ ...prev, [askedPath]: askedLine }));
+    };
+    if (sameFile && !opensSource && !pendingLeave.current?.keep) {
+      openAskedFile();
+    } else {
+      afterDraw(openAskedFile, () => {
+        const { active, lines } = currentFiles.current;
+        navigateRef.current?.(active, lines[active] || 1);
+      });
     }
-    setTabs((prev) => (prev.includes(askedPath) ? prev : [...prev, askedPath]));
-    setActive(askedPath);
-    if (onPhone()) setTreeOpen(false);
-    setLines((prev) => ({ ...prev, [askedPath]: askedLine }));
-  }, [askedPath, askedLine, props.openSeq, props.canvasFocus]);
+  }, [
+    askedPath,
+    askedLine,
+    askedSeq,
+    askedFocus,
+    afterDraw,
+    clearCanvasOverride,
+  ]);
 
   // The filter takes the focus as the window opens, unless that would open an
   // on-screen keyboard; closing gives the focus back to whatever opened it.
@@ -280,7 +341,11 @@ export function FilesView(props: {
 
   // Escape closes the window when nothing nearer took it: the filter clears
   // itself first, the menu closes itself first.
-  useRightDockEscape(true, props.onClose);
+  const closeWindow = useCallback(
+    () => afterDraw(onClose),
+    [afterDraw, onClose],
+  );
+  useRightDockEscape(true, closeWindow);
   useEscapeCloses(menuOpen, () => {
     setMenuOpen(false);
     moreRef.current?.focus({ preventScroll: true });
@@ -289,31 +354,44 @@ export function FilesView(props: {
   const lineOf = (path: string) => lines[path] || 1;
 
   const open = (path: string, line = 1) => {
-    clearCanvasOverride(path);
-    setTabs((prev) => (prev.includes(path) ? prev : [...prev, path]));
-    setActive(path);
-    setSelectedEntry({ path, kind: "file" });
-    if (onPhone()) setTreeOpen(false);
-    setLines((prev) => ({ ...prev, [path]: line }));
-    props.onNavigate?.(path, line);
+    const proceed = () => {
+      clearCanvasOverride(path);
+      setTabs((prev) => (prev.includes(path) ? prev : [...prev, path]));
+      setActive(path);
+      setSelectedEntry({ path, kind: "file" });
+      if (onPhone()) setTreeOpen(false);
+      setLines((prev) => ({ ...prev, [path]: line }));
+      navigateRef.current?.(path, line);
+    };
+    if (path === currentFiles.current.active && previewPrefs.canvas) proceed();
+    else afterDraw(proceed);
   };
 
   const show = (path: string) => {
-    setActive(path);
-    setSelectedEntry({ path, kind: "file" });
-    props.onNavigate?.(path, lineOf(path));
+    const proceed = () => {
+      setActive(path);
+      setSelectedEntry({ path, kind: "file" });
+      navigateRef.current?.(path, currentFiles.current.lines[path] || 1);
+    };
+    if (path === active) proceed();
+    else afterDraw(proceed);
   };
 
   const closeTab = (path: string) => {
-    clearCanvasOverride(path);
-    const at = tabs.indexOf(path);
-    const rest = tabs.filter((p) => p !== path);
-    setTabs(rest);
-    if (path === active) {
-      const next = rest[Math.min(at, rest.length - 1)] || "";
-      setActive(next);
-      props.onNavigate?.(next, next ? lineOf(next) : 1);
-    }
+    const proceed = () => {
+      clearCanvasOverride(path);
+      const { tabs, active, lines } = currentFiles.current;
+      const at = tabs.indexOf(path);
+      const rest = tabs.filter((p) => p !== path);
+      setTabs(rest);
+      if (path === active) {
+        const next = rest[Math.min(at, rest.length - 1)] || "";
+        setActive(next);
+        navigateRef.current?.(next, lines[next] || 1);
+      }
+    };
+    if (path === active) afterDraw(proceed);
+    else proceed();
   };
 
   const entryTarget =
@@ -481,10 +559,14 @@ export function FilesView(props: {
     : false;
   const togglePreview = () => {
     if (!activeKind) return;
-    const next = { ...previewPrefs, [activeKind]: !showingPreview };
-    clearCanvasOverride(active);
-    setPreviewPrefs(next);
-    writePreviewPrefs(next);
+    const proceed = () => {
+      const next = { ...previewPrefs, [activeKind]: !showingPreview };
+      clearCanvasOverride(active);
+      setPreviewPrefs(next);
+      writePreviewPrefs(next);
+    };
+    if (activeKind === "canvas" && showingPreview) afterDraw(proceed);
+    else proceed();
   };
 
   return (
@@ -805,7 +887,7 @@ export function FilesView(props: {
             className="sessions-close files-close"
             data-testid="files-close"
             aria-label={t("files.close")}
-            onClick={props.onClose}
+            onClick={closeWindow}
           >
             ×
           </button>
@@ -891,7 +973,8 @@ export function FilesView(props: {
                 focusFrameId={focus.file === active ? focus.frame : ""}
                 focusSeq={focus.file === active ? focus.seq : 0}
                 {...(props.canvas ?? idleCanvas)}
-                onClose={props.onClose}
+                onClose={closeWindow}
+                onOpenSource={togglePreview}
               />
             </Suspense>
           ) : active ? (
@@ -1274,9 +1357,10 @@ function FilesSidebar(props: {
           title={isLink ? t("files.link") : entry.path_rel}
           disabled={unopenable}
           onClick={() => {
-            props.onSelect(entry.path_rel, isDir ? "directory" : "file");
-            if (isDir) toggle(entry.path_rel);
-            else props.onOpen(entry.path_rel);
+            if (isDir) {
+              props.onSelect(entry.path_rel, "directory");
+              toggle(entry.path_rel);
+            } else props.onOpen(entry.path_rel);
           }}
         >
           <span className="files-tree-glyph" aria-hidden>

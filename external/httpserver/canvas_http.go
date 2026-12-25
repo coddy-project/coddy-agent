@@ -28,6 +28,9 @@ const canvasFilePrefix = "/coddy/canvas/"
 // maxCanvasReportBytes bounds a browser's report.
 const maxCanvasReportBytes = 64 << 10
 
+// maxCanvasEditBytes bounds a board write's body, as the tool's does.
+const maxCanvasEditBytes = 1 << 20
+
 func (s *Server) registerCanvasRoutes() {
 	s.mux.HandleFunc("GET /coddy/sessions/{id}/canvas", s.canvasBoard)
 	s.mux.HandleFunc("POST /coddy/sessions/{id}/canvas/open", s.canvasOpen)
@@ -35,7 +38,14 @@ func (s *Server) registerCanvasRoutes() {
 	s.mux.HandleFunc("DELETE /coddy/sessions/{id}/canvas/frames/{frame}", s.canvasRemoveFrame)
 	s.mux.HandleFunc("POST /coddy/sessions/{id}/canvas/frames/{frame}/rotate", s.canvasRotateFrame)
 	s.mux.HandleFunc("POST /coddy/sessions/{id}/canvas/frames/{frame}/report", s.canvasReport)
+	s.mux.HandleFunc("POST /coddy/sessions/{id}/canvas/nodes", s.canvasAddNode)
 	s.mux.HandleFunc("PATCH /coddy/sessions/{id}/canvas/nodes", s.canvasPatchNodes)
+	s.mux.HandleFunc("POST /coddy/sessions/{id}/canvas/edges", s.canvasAddEdge)
+	s.mux.HandleFunc("PATCH /coddy/sessions/{id}/canvas/edges", s.canvasPatchEdges)
+	s.mux.HandleFunc("POST /coddy/sessions/{id}/canvas/delete", s.canvasDelete)
+	s.mux.HandleFunc("POST /coddy/sessions/{id}/canvas/restore", s.canvasRestore)
+	s.mux.HandleFunc("POST /coddy/sessions/{id}/canvas/sketches", s.canvasSketch)
+	s.mux.HandleFunc("POST /coddy/sessions/{id}/canvas/links", s.canvasLinks)
 	s.mux.HandleFunc("POST /coddy/sessions/{id}/canvas/trust", s.canvasTrust)
 	s.mux.HandleFunc("POST /coddy/sessions/{id}/canvas/untrust", s.canvasUntrust)
 	s.mux.HandleFunc(canvasFilePattern, s.canvasFile)
@@ -155,6 +165,9 @@ type canvasBoardJSON struct {
 	Items    []canvas.Item     `json:"items"`
 	Edges    []canvas.Edge     `json:"edges"`
 	Trust    *canvasTrustJSON  `json:"trust,omitempty"`
+	// AgentUndo is the token POST .../canvas/restore takes to undo the agent's
+	// last write, while the file is still as that write left it.
+	AgentUndo string `json:"agentUndo,omitempty"`
 }
 
 // frameJSON is a frame as the web UI reads it: with its stamp, a fresh
@@ -218,6 +231,7 @@ func (s *Server) boardJSON(ctx context.Context, ref canvas.Ref, b canvas.Board) 
 		out.Frames = append(out.Frames, s.frameJSON(ctx, sid, b.File, f, now))
 	}
 	if b.File != "" && b.Error == "" {
+		out.AgentUndo = canvas.AgentUndo(ref, out.Stamp)
 		out.Trust = &canvasTrustJSON{Policy: b.Policy(), Digest: canvas.PagesDigest(b.Pages()), Trusted: !b.Held()}
 	}
 	return out
@@ -258,7 +272,7 @@ func writeCanvasError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, canvas.ErrFrameNotFound):
 		writeSubagentsError(w, http.StatusNotFound, err.Error())
-	case errors.Is(err, canvas.ErrTooManyFrames), errors.Is(err, canvas.ErrPagesMoved):
+	case errors.Is(err, canvas.ErrTooManyFrames), errors.Is(err, canvas.ErrPagesMoved), errors.Is(err, canvas.ErrEditConflict):
 		writeSubagentsError(w, http.StatusConflict, err.Error())
 	case errors.Is(err, canvas.ErrTrustDenied):
 		writeSubagentsError(w, http.StatusForbidden, err.Error())
@@ -348,35 +362,206 @@ func (s *Server) canvasRotateFrame(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"frame": s.frameJSON(r.Context(), canvas.SessionIDOfBundle(ref.Bundle), b.File, f, time.Now()), "revision": b.Revision})
 }
 
+// canvasEditAnswer runs one canvas write and answers what it did.
+func (s *Server) canvasEditAnswer(w http.ResponseWriter, ref canvas.Ref, ops []canvas.EditOp) {
+	res, err := canvas.Edit(ref, ops, false)
+	if err != nil {
+		writeCanvasError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+// canvasEditBody reads a canvas write's body whole. A stream decoder would
+// take a valid prefix and ignore what follows it, so the limit is enforced on
+// the whole body and the bytes are unmarshalled once.
+func canvasEditBody(r *http.Request) ([]byte, error) {
+	body, err := io.ReadAll(io.LimitReader(r.Body, maxCanvasEditBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(body)) > maxCanvasEditBytes {
+		return nil, errors.New("the request exceeds the size limit")
+	}
+	return body, nil
+}
+
+// canvasOp decodes one flat op's body and forces the kind its route answers:
+// an op the caller names is never trusted.
+func canvasOp(r *http.Request, kind string) (canvas.EditOp, error) {
+	body, err := canvasEditBody(r)
+	if err != nil {
+		return nil, err
+	}
+	var op canvas.EditOp
+	if err := json.Unmarshal(body, &op); err != nil || len(op) == 0 {
+		return nil, errors.New("expected one " + kind + " object")
+	}
+	op["op"] = kind
+	return op, nil
+}
+
+// canvasOps decodes a list of flat ops and forces the kind on each.
+func canvasOps(r *http.Request, key, kind string) ([]canvas.EditOp, error) {
+	body, err := canvasEditBody(r)
+	if err != nil {
+		return nil, err
+	}
+	var req map[string][]canvas.EditOp
+	if err := json.Unmarshal(body, &req); err != nil {
+		return nil, errors.New("expected a JSON object with " + key)
+	}
+	ops := req[key]
+	for _, op := range ops {
+		if len(op) == 0 {
+			return nil, errors.New("every " + key + " entry must be an object")
+		}
+		op["op"] = kind
+	}
+	return ops, nil
+}
+
+// canvasAddNode puts a node on the board, or clones with "clone":[ids].
+func (s *Server) canvasAddNode(w http.ResponseWriter, r *http.Request) {
+	ref, ok := s.canvasRef(w, r, true)
+	if !ok {
+		return
+	}
+	body, err := canvasEditBody(r)
+	var op canvas.EditOp
+	if err != nil || json.Unmarshal(body, &op) != nil || len(op) == 0 {
+		writeSubagentsError(w, http.StatusBadRequest, "invalid node request")
+		return
+	}
+	op["op"] = "add_node"
+	if _, clone := op["clone"]; clone {
+		op["op"] = "clone"
+	}
+	s.canvasEditAnswer(w, ref, []canvas.EditOp{op})
+}
+
+// canvasPatchNodes changes nodes: their places, as the drag has always sent
+// them, and the fields expect names, in one write.
 func (s *Server) canvasPatchNodes(w http.ResponseWriter, r *http.Request) {
 	ref, ok := s.canvasRef(w, r, true)
 	if !ok {
 		return
 	}
-	var req struct {
-		Nodes []struct {
-			ID     string  `json:"id"`
-			X      *int    `json:"x"`
-			Y      *int    `json:"y"`
-			Width  *int    `json:"width"`
-			Height *int    `json:"height"`
-			Device *string `json:"device"`
-		} `json:"nodes"`
-	}
-	if json.NewDecoder(io.LimitReader(r.Body, 128<<10)).Decode(&req) != nil {
-		writeSubagentsError(w, http.StatusBadRequest, "invalid node change")
+	ops, err := canvasOps(r, "nodes", "patch_node")
+	if err != nil {
+		writeSubagentsError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	changes := make([]canvas.NodeChange, 0, len(req.Nodes))
-	for _, n := range req.Nodes {
-		changes = append(changes, canvas.NodeChange{ID: n.ID, X: n.X, Y: n.Y, Width: n.Width, Height: n.Height, Device: n.Device})
+	s.canvasEditAnswer(w, ref, ops)
+}
+
+// canvasAddEdge draws an edge between two nodes.
+func (s *Server) canvasAddEdge(w http.ResponseWriter, r *http.Request) {
+	ref, ok := s.canvasRef(w, r, true)
+	if !ok {
+		return
 	}
-	b, err := canvas.UpdateNodes(ref, changes)
+	op, err := canvasOp(r, "add_edge")
+	if err != nil {
+		writeSubagentsError(w, http.StatusBadRequest, "invalid edge request")
+		return
+	}
+	s.canvasEditAnswer(w, ref, []canvas.EditOp{op})
+}
+
+// canvasPatchEdges changes edges in one write.
+func (s *Server) canvasPatchEdges(w http.ResponseWriter, r *http.Request) {
+	ref, ok := s.canvasRef(w, r, true)
+	if !ok {
+		return
+	}
+	ops, err := canvasOps(r, "edges", "patch_edge")
+	if err != nil {
+		writeSubagentsError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	s.canvasEditAnswer(w, ref, ops)
+}
+
+// canvasDelete removes nodes and edges as one undoable write.
+func (s *Server) canvasDelete(w http.ResponseWriter, r *http.Request) {
+	ref, ok := s.canvasRef(w, r, true)
+	if !ok {
+		return
+	}
+	op, err := canvasOp(r, "delete")
+	if err != nil {
+		writeSubagentsError(w, http.StatusBadRequest, "invalid delete request")
+		return
+	}
+	s.canvasEditAnswer(w, ref, []canvas.EditOp{op})
+}
+
+// canvasRestore puts back a write by the token its answer carried; the whole
+// answer may be posted back unchanged.
+func (s *Server) canvasRestore(w http.ResponseWriter, r *http.Request) {
+	ref, ok := s.canvasRef(w, r, true)
+	if !ok {
+		return
+	}
+	var req struct {
+		Undo string `json:"undo"`
+	}
+	body, err := canvasEditBody(r)
+	if err != nil || json.Unmarshal(body, &req) != nil || req.Undo == "" {
+		writeSubagentsError(w, http.StatusBadRequest, "expected the undo token of a canvas write")
+		return
+	}
+	res, err := canvas.Restore(ref, req.Undo)
 	if err != nil {
 		writeCanvasError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"revision": b.Revision})
+	writeJSON(w, http.StatusOK, res)
+}
+
+// canvasSketch saves the strokes the person drew as an SVG node.
+func (s *Server) canvasSketch(w http.ResponseWriter, r *http.Request) {
+	ref, ok := s.canvasRef(w, r, true)
+	if !ok {
+		return
+	}
+	var req canvas.SketchRequest
+	body, err := canvasEditBody(r)
+	if err != nil || json.Unmarshal(body, &req) != nil || len(req.Shapes) == 0 {
+		writeSubagentsError(w, http.StatusBadRequest, "invalid sketch request")
+		return
+	}
+	res, err := canvas.SaveSketch(ref, req)
+	if err != nil {
+		writeCanvasError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+// canvasLinks pulls the notes a note links to, or that link to it, onto the
+// board with their edges.
+func (s *Server) canvasLinks(w http.ResponseWriter, r *http.Request) {
+	ref, ok := s.canvasRef(w, r, true)
+	if !ok {
+		return
+	}
+	var req struct {
+		Node string `json:"node"`
+		Dir  string `json:"dir"`
+	}
+	body, err := canvasEditBody(r)
+	if err != nil || json.Unmarshal(body, &req) != nil || req.Node == "" || req.Dir == "" {
+		writeSubagentsError(w, http.StatusBadRequest, "invalid links request")
+		return
+	}
+	res, err := canvas.PullLinks(ref, req.Node, req.Dir)
+	if err != nil {
+		writeCanvasError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
 }
 
 // canvasTrust records the person's approval of the pages a board shows: the
