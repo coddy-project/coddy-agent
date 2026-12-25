@@ -97,6 +97,9 @@
 @use "styles/screens/terminal";
 @use "styles/screens/files";
 @use "styles/screens/canvas";
+@use "styles/canvas-edit";
+@use "styles/canvas-draw";
+@use "styles/canvas-ask";
 @use "styles/screens/files-narrow";
 @use "styles/screens/edits";
 

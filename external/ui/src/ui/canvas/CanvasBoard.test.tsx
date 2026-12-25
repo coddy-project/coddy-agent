@@ -599,7 +599,9 @@ test("a drag on a zoomed board moves the node by the board's distance", async ()
     nodes: { id: string; x: number }[];
   };
   // 40 screen pixels at 200% are 20 on the board.
-  expect(body.nodes).toEqual([{ id: "t1", x: -430, y: 0 }]);
+  expect(body.nodes).toEqual([
+    { id: "t1", x: -430, y: 0, expect: { x: -450, y: 0 } },
+  ]);
 });
 
 test("a frame's device menu resizes it through a change of the file's nodes", async () => {
@@ -608,7 +610,13 @@ test("a frame's device menu resizes it through a change of the file's nodes", as
   fireEvent.click(screen.getByRole("menuitemradio", { name: /Phone/ }));
   const patch = fetches.find((f) => f.url.includes("/canvas/nodes"));
   expect(JSON.parse(String(patch!.init!.body))).toEqual({
-    nodes: [{ id: "aaaaaaaaaaaaaaaa", device: "phone" }],
+    nodes: [
+      {
+        id: "aaaaaaaaaaaaaaaa",
+        device: "phone",
+        expect: { width: 1280, height: 800 },
+      },
+    ],
   });
 });
 

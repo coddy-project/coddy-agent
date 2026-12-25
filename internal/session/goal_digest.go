@@ -1,6 +1,7 @@
 package session
 
 import (
+	"encoding/json"
 	"fmt"
 	"regexp"
 	"strings"
@@ -27,7 +28,7 @@ const (
 )
 
 // writeTools change the workspace; their paths feed the red flags.
-var writeTools = map[string]bool{"write": true, "edit": true, "apply_patch": true, "rm": true, "mv": true, "rmdir": true}
+var writeTools = map[string]bool{"write": true, "edit": true, "apply_patch": true, "canvas_edit": true, "rm": true, "mv": true, "rmdir": true}
 
 // testPathPattern matches files a change that games a check tends to touch:
 // tests, test data and CI configuration.
@@ -253,7 +254,15 @@ func digestTag(s string) string {
 
 // callPaths pulls the file paths out of a write tool's arguments; mv names
 // its two files src and dst.
-func callPaths(input string) []string {
+func callPaths(tool, input string) []string {
+	if tool == "canvas_edit" {
+		var a map[string]json.RawMessage
+		var file string
+		if json.Unmarshal([]byte(input), &a) != nil || json.Unmarshal(a["file"], &file) != nil || file == "" {
+			return nil
+		}
+		return []string{file}
+	}
 	var out []string
 	for _, key := range []string{"path", "file_path", "src", "dst", "source", "destination", "target"} {
 		re := regexp.MustCompile(`"` + key + `"\s*:\s*"([^"]+)"`)

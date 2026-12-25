@@ -6,6 +6,9 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -304,6 +307,11 @@ func TestCanvasOpenAPIListsTheRoutes(t *testing.T) {
 		"/coddy/sessions/{id}/canvas",
 		"/coddy/sessions/{id}/canvas/open",
 		"/coddy/sessions/{id}/canvas/nodes",
+		"/coddy/sessions/{id}/canvas/edges",
+		"/coddy/sessions/{id}/canvas/delete",
+		"/coddy/sessions/{id}/canvas/restore",
+		"/coddy/sessions/{id}/canvas/sketches",
+		"/coddy/sessions/{id}/canvas/links",
 		"/coddy/sessions/{id}/canvas/frames",
 		"/coddy/sessions/{id}/canvas/frames/{frame}",
 		"/coddy/sessions/{id}/canvas/frames/{frame}/rotate",
@@ -315,6 +323,72 @@ func TestCanvasOpenAPIListsTheRoutes(t *testing.T) {
 		if _, ok := paths[p]; !ok {
 			t.Errorf("OpenAPI lacks %s", p)
 		}
+	}
+	nodes := paths["/coddy/sessions/{id}/canvas/nodes"].(map[string]interface{})
+	if _, ok := nodes["post"]; !ok {
+		t.Error("OpenAPI lacks POST /canvas/nodes")
+	}
+	edgePatch := paths["/coddy/sessions/{id}/canvas/edges"].(map[string]interface{})["patch"].(map[string]interface{})
+	edgeBody := edgePatch["requestBody"].(map[string]interface{})["content"].(map[string]interface{})["application/json"].(map[string]interface{})["schema"].(map[string]interface{})
+	edgeFields := edgeBody["properties"].(map[string]interface{})["edges"].(map[string]interface{})["items"].(map[string]interface{})["properties"].(map[string]interface{})
+	for _, field := range []string{"fromEnd", "toEnd"} {
+		if _, ok := edgeFields[field]; !ok {
+			t.Errorf("the edge patch schema lacks %s", field)
+		}
+	}
+	board := paths["/coddy/sessions/{id}/canvas"].(map[string]interface{})["get"].(map[string]interface{})
+	props := board["responses"].(map[string]interface{})["200"].(map[string]interface{})["content"].(map[string]interface{})["application/json"].(map[string]interface{})["schema"].(map[string]interface{})["properties"].(map[string]interface{})
+	if _, ok := props["agentUndo"]; !ok {
+		t.Error("the board schema lacks agentUndo")
+	}
+	items := props["items"].(map[string]interface{})["items"].(map[string]interface{})["properties"].(map[string]interface{})
+	for _, field := range []string{"truncated", "styleAttributes"} {
+		if _, ok := items[field]; !ok {
+			t.Errorf("the item schema lacks %s", field)
+		}
+	}
+	if sketch, ok := items["sketch"].(map[string]interface{}); !ok || sketch["type"] != "boolean" {
+		t.Error("the item schema lacks a boolean sketch marker")
+	}
+}
+
+func TestCanvasOpenAPIWriteContracts(t *testing.T) {
+	paths := openAPISpec()["paths"].(map[string]interface{})
+	op := func(route, method string) map[string]interface{} {
+		return paths["/coddy/sessions/{id}/canvas/"+route].(map[string]interface{})[method].(map[string]interface{})
+	}
+	schema := func(body map[string]interface{}) map[string]interface{} {
+		return body["content"].(map[string]interface{})["application/json"].(map[string]interface{})["schema"].(map[string]interface{})
+	}
+	checkRequired := func(where string, s map[string]interface{}, want ...string) {
+		t.Helper()
+		got, _ := s["required"].([]string)
+		if !slices.Equal(got, want) {
+			t.Errorf("%s requires %v, want %v", where, got, want)
+		}
+	}
+	for _, key := range []string{"nodes", "edges"} {
+		body := schema(op(key, "patch")["requestBody"].(map[string]interface{}))
+		checkRequired(key+" patch", body, key)
+		items := body["properties"].(map[string]interface{})[key].(map[string]interface{})["items"].(map[string]interface{})
+		checkRequired(key+" patch item", items, "id")
+	}
+	links := op("links", "post")
+	checkRequired("link pull", schema(links["requestBody"].(map[string]interface{})), "node", "dir")
+	description := links["description"].(string)
+	for _, text := range []string{"filesystem scan budget", "400", "no links were added", "partial", "in skipped"} {
+		if !strings.Contains(description, text) {
+			t.Errorf("link pull description lacks %q", text)
+		}
+	}
+	sketch := op("sketches", "post")
+	if !strings.Contains(sketch["description"].(string), "retains the existing node ID") {
+		t.Error("sketch description does not specify that replacement retains the node ID")
+	}
+	result := schema(sketch["responses"].(map[string]interface{})["200"].(map[string]interface{}))
+	added := result["properties"].(map[string]interface{})["added"].(map[string]interface{})["description"].(string)
+	if !strings.Contains(added, "edge") || !strings.Contains(added, "replacement") {
+		t.Errorf("added description does not cover edges and sketch replacement: %q", added)
 	}
 }
 
@@ -463,5 +537,432 @@ func TestCanvasTrustRoutes(t *testing.T) {
 	w = canvasRequest(e, "GET", sess+"?file=design/shop.canvas", "", nil)
 	if !strings.Contains(w.Body.String(), `"policy":"deny"`) || !strings.Contains(w.Body.String(), `"held":true`) {
 		t.Fatalf("the board under deny: %s", w.Body)
+	}
+}
+
+// openCanvasBoard opens a .canvas file and answers its board JSON.
+func openCanvasBoard(t *testing.T, e *changesEnv, file string) canvasBoardJSON {
+	t.Helper()
+	w := canvasRequest(e, "POST", "/coddy/sessions/"+e.id+"/canvas/open?file="+file, "", nil)
+	if w.Code != http.StatusOK {
+		t.Fatalf("open %s: %d %s", file, w.Code, w.Body)
+	}
+	var b canvasBoardJSON
+	if err := json.Unmarshal(w.Body.Bytes(), &b); err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+func TestCanvasNodeWriteRoutes(t *testing.T) {
+	e := newChangesEnv(t)
+	sitePage(t, e.cwd)
+	writeInWorkspace(t, e.cwd, "design/shop.canvas", obsidianShopCanvas)
+	sess := "/coddy/sessions/" + e.id + "/canvas"
+	openCanvasBoard(t, e, "design/shop.canvas")
+
+	// A card goes on through POST nodes and lands in the file; an op the
+	// caller names is never trusted.
+	w := canvasRequest(e, "POST", sess+"/nodes?file=design/shop.canvas",
+		`{"op":"delete","type":"text","text":"## Stock","x":-760,"y":200,"width":280,"height":120}`, nil)
+	if w.Code != http.StatusOK {
+		t.Fatalf("add card %d %s", w.Code, w.Body)
+	}
+	var res canvas.EditResult
+	if err := json.Unmarshal(w.Body.Bytes(), &res); err != nil || res.ID == "" || res.Stamp == "" || res.Undo == "" || res.Revision == 0 {
+		t.Fatalf("add card result %s", w.Body)
+	}
+	file := readInWorkspace(t, e.cwd, "design/shop.canvas")
+	if !strings.Contains(file, `"id":"`+res.ID+`"`) || !strings.Contains(file, `"text":"## Stock"`) {
+		t.Fatalf("the file after the add:\n%s", file)
+	}
+
+	// A page is refused and the answer names canvas_show.
+	w = canvasRequest(e, "POST", sess+"/nodes?file=design/shop.canvas",
+		`{"type":"file","file":"site/index.html","x":0,"y":0,"width":390,"height":844}`, nil)
+	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "canvas_show") {
+		t.Fatalf("a page node answered %d %s", w.Code, w.Body)
+	}
+
+	// Missing and malformed bodies are refused.
+	for _, body := range []string{
+		`{"text":"no type","x":0,"y":0}`,
+		`{"type":"link","x":0,"y":0}`,
+		``,
+		`"text"`,
+	} {
+		if w := canvasRequest(e, "POST", sess+"/nodes?file=design/shop.canvas", body, nil); w.Code != http.StatusBadRequest {
+			t.Errorf("add node %q answered %d", body, w.Code)
+		}
+	}
+	if w := canvasRequest(e, "POST", sess+"/nodes", `{"type":"text","x":0,"y":0}`, nil); w.Code != http.StatusBadRequest {
+		t.Errorf("add node naming no file answered %d", w.Code)
+	}
+
+	// Clone copies the card and answers the new id by the old one.
+	w = canvasRequest(e, "POST", sess+"/nodes?file=design/shop.canvas",
+		`{"clone":["`+res.ID+`"],"dx":40,"dy":60}`, nil)
+	var cl canvas.EditResult
+	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &cl) != nil || cl.IDs[res.ID] == "" || cl.IDs[res.ID] == res.ID {
+		t.Fatalf("clone %d %s", w.Code, w.Body)
+	}
+	if file = readInWorkspace(t, e.cwd, "design/shop.canvas"); !strings.Contains(file, `"id":"`+cl.IDs[res.ID]+`"`) {
+		t.Fatalf("the clone is not in the file:\n%s", file)
+	}
+}
+
+func TestCanvasPatchAndEdgeRoutes(t *testing.T) {
+	e := newChangesEnv(t)
+	sitePage(t, e.cwd)
+	writeInWorkspace(t, e.cwd, "design/shop.canvas", obsidianShopCanvas)
+	sess := "/coddy/sessions/" + e.id + "/canvas"
+	openCanvasBoard(t, e, "design/shop.canvas")
+	const note = "5c0b1f2e3d4a5b6c"
+
+	// The card's text changes through PATCH against the value it sent.
+	w := canvasRequest(e, "PATCH", sess+"/nodes?file=design/shop.canvas",
+		`{"nodes":[{"id":"`+note+`","text":"## Checkout, take two","expect":{"text":"## Checkout"}}]}`, nil)
+	if w.Code != http.StatusOK {
+		t.Fatalf("patch text %d %s", w.Code, w.Body)
+	}
+	var res canvas.EditResult
+	if err := json.Unmarshal(w.Body.Bytes(), &res); err != nil || res.Undo == "" || res.Revision == 0 {
+		t.Fatalf("patch result %s", w.Body)
+	}
+	if file := readInWorkspace(t, e.cwd, "design/shop.canvas"); !strings.Contains(file, `"text":"## Checkout, take two"`) {
+		t.Fatalf("the file after the patch:\n%s", file)
+	}
+
+	// A content field needs the value it was read with, in expect.
+	if w := canvasRequest(e, "PATCH", sess+"/nodes?file=design/shop.canvas",
+		`{"nodes":[{"id":"`+note+`","text":"x"}]}`, nil); w.Code != http.StatusBadRequest {
+		t.Fatalf("patch without expect answered %d %s", w.Code, w.Body)
+	}
+	if w := canvasRequest(e, "PATCH", sess+"/nodes?file=design/shop.canvas",
+		`{"nodes":[{"id":"`+note+`","text":"x","expect":{"text":"stale"}}]}`, nil); w.Code != http.StatusConflict {
+		t.Fatalf("patch with a stale expect answered %d %s", w.Code, w.Body)
+	}
+
+	// Geometry keeps working without expect, as the drag has always sent it.
+	if w := canvasRequest(e, "PATCH", sess+"/nodes?file=design/shop.canvas",
+		`{"nodes":[{"id":"`+note+`","x":-420}]}`, nil); w.Code != http.StatusOK {
+		t.Fatalf("geometry patch %d %s", w.Code, w.Body)
+	}
+
+	// An edge goes on through POST edges and is patched through PATCH edges.
+	w = canvasRequest(e, "POST", sess+"/edges?file=design/shop.canvas",
+		`{"fromNode":"`+note+`","fromSide":"right","toNode":"9a8b7c6d5e4f3a2b","toSide":"bottom","label":"review"}`, nil)
+	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &res) != nil || res.ID == "" {
+		t.Fatalf("add edge %d %s", w.Code, w.Body)
+	}
+	edge := res.ID
+	if file := readInWorkspace(t, e.cwd, "design/shop.canvas"); !strings.Contains(file, `"id":"`+edge+`"`) || !strings.Contains(file, `"fromNode":"`+note+`"`) {
+		t.Fatalf("the edge is not in the file:\n%s", file)
+	}
+	w = canvasRequest(e, "PATCH", sess+"/edges?file=design/shop.canvas",
+		`{"edges":[{"id":"`+edge+`","label":"reviewed","fromEnd":"arrow","toEnd":"none","expect":{"label":"review","fromEnd":null,"toEnd":null}}]}`, nil)
+	if w.Code != http.StatusOK {
+		t.Fatalf("patch edge %d %s", w.Code, w.Body)
+	}
+	if file := readInWorkspace(t, e.cwd, "design/shop.canvas"); !strings.Contains(file, `"label":"reviewed"`) || !strings.Contains(file, `"fromEnd":"arrow"`) || !strings.Contains(file, `"toEnd":"none"`) {
+		t.Fatalf("the file after the edge patch:\n%s", file)
+	}
+	if w := canvasRequest(e, "PATCH", sess+"/edges?file=design/shop.canvas",
+		`{"edges":[{"id":"`+edge+`","label":"x"}]}`, nil); w.Code != http.StatusBadRequest {
+		t.Fatalf("edge patch without expect answered %d", w.Code)
+	}
+	if w := canvasRequest(e, "PATCH", sess+"/edges?file=design/shop.canvas",
+		`{"edges":[{"id":"missing","label":"x","expect":{"label":""}}]}`, nil); w.Code != http.StatusConflict {
+		t.Fatalf("edge patch of a missing edge answered %d", w.Code)
+	}
+	for _, body := range []string{
+		`{"fromSide":"right","toNode":"9a8b7c6d5e4f3a2b","toSide":"left"}`,
+		`{"fromNode":"` + note + `","fromSide":"nowhere","toNode":"9a8b7c6d5e4f3a2b","toSide":"left"}`,
+		`{"fromNode":"` + note + `","fromSide":"right","toNode":"missing","toSide":"left"}`,
+		`{"fromNode":"` + note + `","fromSide":"right","toNode":null,"toSide":"left"}`,
+	} {
+		if w := canvasRequest(e, "POST", sess+"/edges?file=design/shop.canvas", body, nil); w.Code != http.StatusBadRequest {
+			t.Errorf("add edge %s answered %d", body, w.Code)
+		}
+	}
+}
+
+func TestCanvasDeleteAndRestore(t *testing.T) {
+	e := newChangesEnv(t)
+	sitePage(t, e.cwd)
+	writeInWorkspace(t, e.cwd, "design/shop.canvas", obsidianShopCanvas)
+	sess := "/coddy/sessions/" + e.id + "/canvas"
+	board := openCanvasBoard(t, e, "design/shop.canvas")
+	const note, edge = "5c0b1f2e3d4a5b6c", "0f1e2d3c4b5a6978"
+
+	// A removal is one write; the stamp names the file the person saw.
+	w := canvasRequest(e, "POST", sess+"/delete?file=design/shop.canvas",
+		`{"nodes":[{"id":"`+note+`","expect":{"type":"text","text":"## Checkout"},"edges":["`+edge+`"]}],"stamp":"`+board.Stamp+`"}`, nil)
+	if w.Code != http.StatusOK {
+		t.Fatalf("delete %d %s", w.Code, w.Body)
+	}
+	var res canvas.EditResult
+	deleted := w.Body.String()
+	if json.Unmarshal([]byte(deleted), &res) != nil || res.Undo == "" {
+		t.Fatalf("delete result %s", deleted)
+	}
+	if file := readInWorkspace(t, e.cwd, "design/shop.canvas"); strings.Contains(file, note) || strings.Contains(file, edge) {
+		t.Fatalf("the note and its edge are still in the file:\n%s", file)
+	}
+
+	// The answer restores it, whole, posted back unchanged.
+	w = canvasRequest(e, "POST", sess+"/restore?file=design/shop.canvas", deleted, nil)
+	if w.Code != http.StatusOK {
+		t.Fatalf("restore %d %s", w.Code, w.Body)
+	}
+	if file := readInWorkspace(t, e.cwd, "design/shop.canvas"); !strings.Contains(file, note) || !strings.Contains(file, edge) || !strings.Contains(file, `"text":"## Checkout"`) {
+		t.Fatalf("the file after the restore:\n%s", file)
+	}
+	// A used token does not apply twice.
+	if w := canvasRequest(e, "POST", sess+"/restore?file=design/shop.canvas", `{"undo":"`+res.Undo+`"}`, nil); w.Code != http.StatusConflict {
+		t.Fatalf("a used restore answered %d", w.Code)
+	}
+
+	// Missing and forged restores, a stale stamp and a page are refused.
+	if w := canvasRequest(e, "POST", sess+"/restore?file=design/shop.canvas", `{}`, nil); w.Code != http.StatusBadRequest {
+		t.Fatalf("restore without undo answered %d", w.Code)
+	}
+	if w := canvasRequest(e, "POST", sess+"/restore?file=design/shop.canvas", `{"undo":"bogus"}`, nil); w.Code != http.StatusConflict {
+		t.Fatalf("a forged restore answered %d", w.Code)
+	}
+	w = canvasRequest(e, "POST", sess+"/delete?file=design/shop.canvas",
+		`{"nodes":[{"id":"`+note+`","edges":["`+edge+`"]}],"stamp":"stale"}`, nil)
+	if w.Code != http.StatusConflict {
+		t.Fatalf("delete with a stale stamp answered %d %s", w.Code, w.Body)
+	}
+	board = openCanvasBoard(t, e, "design/shop.canvas")
+	w = canvasRequest(e, "POST", sess+"/delete?file=design/shop.canvas",
+		`{"nodes":[{"id":"9a8b7c6d5e4f3a2b","edges":[]}],"stamp":"`+board.Stamp+`"}`, nil)
+	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "frame") {
+		t.Fatalf("deleting a page node answered %d %s", w.Code, w.Body)
+	}
+}
+
+func TestCanvasDeleteIncidentEdgeExpectations(t *testing.T) {
+	e := newChangesEnv(t)
+	const file = "design/shop.canvas"
+	const source = `{"nodes":[{"id":"card","type":"text","text":"old","x":0,"y":0,"width":260,"height":140},{"id":"other","type":"text"}],"edges":[{"id":"line","fromNode":"card","toNode":"other","label":"new","plugin":42}]}`
+	const body = `{"nodes":[{"id":"card","expect":{"type":"text","text":"old","x":0,"y":0,"width":260,"height":140},"edges":["line"]}]`
+	writeInWorkspace(t, e.cwd, file, source)
+	openCanvasBoard(t, e, file)
+	target := "/coddy/sessions/" + e.id + "/canvas/delete?file=" + file
+	for _, tc := range []struct {
+		name, edges string
+		status      int
+	}{
+		{"incident ID alone", ``, http.StatusBadRequest},
+		{"missing extension expectation", `,"edges":[{"id":"line","expect":{"fromNode":"card","toNode":"other","label":"new"}}]`, http.StatusBadRequest},
+		{"changed label", `,"edges":[{"id":"line","expect":{"fromNode":"card","toNode":"other","label":"old","plugin":42}}]`, http.StatusConflict},
+		{"complete expectations", `,"edges":[{"id":"line","expect":{"fromNode":"card","toNode":"other","label":"new","plugin":42}}]`, http.StatusOK},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := canvasRequest(e, http.MethodPost, target, body+tc.edges+"}", nil)
+			if w.Code != tc.status {
+				t.Fatalf("delete answered %d, want %d: %s", w.Code, tc.status, w.Body)
+			}
+			got := readInWorkspace(t, e.cwd, file)
+			if tc.status != http.StatusOK {
+				if got != source {
+					t.Fatalf("a refused delete changed the board: %s", got)
+				}
+				return
+			}
+			if strings.Contains(got, `"id":"card"`) || strings.Contains(got, `"id":"line"`) || !strings.Contains(got, `"id":"other"`) {
+				t.Fatalf("the delete did not remove only the node and its edge: %s", got)
+			}
+		})
+	}
+}
+
+func TestCanvasSketchRoute(t *testing.T) {
+	e := newChangesEnv(t)
+	sitePage(t, e.cwd)
+	writeInWorkspace(t, e.cwd, "design/shop.canvas", obsidianShopCanvas)
+	sess := "/coddy/sessions/" + e.id + "/canvas"
+	board := openCanvasBoard(t, e, "design/shop.canvas")
+
+	w := canvasRequest(e, "POST", sess+"/sketches?file=design/shop.canvas",
+		`{"shapes":[{"kind":"rect","color":"#ff0000","width":4,"a":{"x":-390,"y":150},"b":{"x":-140,"y":240}}],"over":["5c0b1f2e3d4a5b6c"],"stamp":"`+board.Stamp+`"}`, nil)
+	if w.Code != http.StatusOK {
+		t.Fatalf("sketch %d %s", w.Code, w.Body)
+	}
+	var res canvas.EditResult
+	if err := json.Unmarshal(w.Body.Bytes(), &res); err != nil || res.ID == "" || !strings.HasSuffix(res.File, ".svg") || res.Undo == "" {
+		t.Fatalf("sketch result %s", w.Body)
+	}
+	if len(res.Over) != 1 || res.Over[0] != "5c0b1f2e3d4a5b6c" {
+		t.Fatalf("sketch over %+v", res.Over)
+	}
+	if _, err := os.Stat(filepath.Join(e.cwd, filepath.FromSlash(res.File))); err != nil {
+		t.Fatalf("the sketch's svg is missing: %v", err)
+	}
+	if file := readInWorkspace(t, e.cwd, "design/shop.canvas"); !strings.Contains(file, `"id":"`+res.ID+`"`) || !strings.Contains(file, res.File) {
+		t.Fatalf("the sketch node is not in the file:\n%s", file)
+	}
+	w = canvasRequest(e, "GET", sess+"?file=design/shop.canvas", "", nil)
+	var shown canvasBoardJSON
+	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &shown) != nil {
+		t.Fatalf("read sketch board %d %s", w.Code, w.Body)
+	}
+	marked := false
+	for _, item := range shown.Items {
+		if item.Sketch {
+			if item.ID != res.ID || item.Type != "file" || item.File != res.File {
+				t.Fatalf("unexpected sketch item: %+v", item)
+			}
+			marked = true
+		}
+	}
+	if !marked {
+		t.Fatalf("the board did not mark the sketch: %s", w.Body)
+	}
+
+	if w := canvasRequest(e, "POST", sess+"/sketches?file=design/shop.canvas",
+		`{"shapes":[{"kind":"rect","a":{"x":0,"y":0},"b":{"x":10,"y":10}}],"stamp":"stale"}`, nil); w.Code != http.StatusConflict {
+		t.Fatalf("sketch with a stale stamp answered %d", w.Code)
+	}
+	if w := canvasRequest(e, "POST", sess+"/sketches?file=design/shop.canvas",
+		`{"shapes":[],"replace":"`+res.ID+`"}`, nil); w.Code != http.StatusBadRequest {
+		t.Fatalf("replace without a stamp answered %d", w.Code)
+	}
+	if w := canvasRequest(e, "POST", sess+"/sketches?file=design/shop.canvas", `"shapes"`, nil); w.Code != http.StatusBadRequest {
+		t.Fatalf("a malformed sketch answered %d", w.Code)
+	}
+
+	w = canvasRequest(e, "POST", sess+"/sketches?file=design/shop.canvas",
+		`{"shapes":[{"kind":"rect","a":{"x":0,"y":0},"b":{"x":10,"y":10},"color":"#123456","width":2}],"replace":"`+res.ID+`","stamp":"`+res.Stamp+`"}`, nil)
+	var replaced canvas.EditResult
+	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &replaced) != nil || replaced.ID != res.ID || !slices.Equal(replaced.Added, []string{res.ID}) || replaced.File == "" || replaced.File == res.File {
+		t.Fatalf("replacement did not retain the node ID and write a new SVG: %d %s", w.Code, w.Body)
+	}
+}
+
+func TestCanvasLinksRoute(t *testing.T) {
+	e := newChangesEnv(t)
+	writeInWorkspace(t, e.cwd, "notes/a.md", "# A\n\nSee [[b]].\n")
+	writeInWorkspace(t, e.cwd, "notes/b.md", "# B\n")
+	writeInWorkspace(t, e.cwd, "notes/c.md", "# C\n\nBack to [[a]].\n")
+	writeInWorkspace(t, e.cwd, "design/notes.canvas", `{"nodes":[{"id":"aa","type":"file","file":"notes/a.md","x":0,"y":0,"width":400,"height":300}],"edges":[]}`)
+	sess := "/coddy/sessions/" + e.id + "/canvas"
+	openCanvasBoard(t, e, "design/notes.canvas")
+
+	w := canvasRequest(e, "POST", sess+"/links?file=design/notes.canvas", `{"node":"aa","dir":"out"}`, nil)
+	if w.Code != http.StatusOK {
+		t.Fatalf("links out %d %s", w.Code, w.Body)
+	}
+	var res canvas.EditResult
+	if err := json.Unmarshal(w.Body.Bytes(), &res); err != nil || len(res.Added) != 1 {
+		t.Fatalf("links out result %s", w.Body)
+	}
+	if file := readInWorkspace(t, e.cwd, "design/notes.canvas"); !strings.Contains(file, `"file":"notes/b.md"`) {
+		t.Fatalf("the linked note is not on the board:\n%s", file)
+	}
+	w = canvasRequest(e, "POST", sess+"/links?file=design/notes.canvas", `{"node":"aa","dir":"in"}`, nil)
+	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &res) != nil || len(res.Added) != 1 {
+		t.Fatalf("links in %d %s", w.Code, w.Body)
+	}
+	if file := readInWorkspace(t, e.cwd, "design/notes.canvas"); !strings.Contains(file, `"file":"notes/c.md"`) {
+		t.Fatalf("the linking note is not on the board:\n%s", file)
+	}
+	for _, body := range []string{
+		`{"node":"aa","dir":"sideways"}`, `{"node":"missing","dir":"out"}`, `{}`,
+	} {
+		if w := canvasRequest(e, "POST", sess+"/links?file=design/notes.canvas", body, nil); w.Code != http.StatusBadRequest {
+			t.Errorf("links %s answered %d", body, w.Code)
+		}
+	}
+}
+
+func TestCanvasBoardAgentUndo(t *testing.T) {
+	e := newChangesEnv(t)
+	writeInWorkspace(t, e.cwd, "design/shop.canvas", obsidianShopCanvas)
+	sess := "/coddy/sessions/" + e.id + "/canvas"
+	openCanvasBoard(t, e, "design/shop.canvas")
+
+	w := canvasRequest(e, "GET", sess+"?file=design/shop.canvas", "", nil)
+	if strings.Contains(w.Body.String(), "agentUndo") {
+		t.Fatalf("a board without an agent edit offers one: %s", w.Body)
+	}
+	st := e.srv.mgr.SessionByID(e.id)
+	if st == nil {
+		t.Fatal("no session")
+	}
+	ref := canvas.Ref{Bundle: canvas.BoardBundle(st.GetPersistedSessionDir()), Workspace: e.cwd, File: "design/shop.canvas"}
+	if _, err := canvas.Edit(ref, []canvas.EditOp{{"op": "add_node", "type": "text", "text": "from the agent", "x": -700, "y": 200, "width": 260, "height": 140}}, true); err != nil {
+		t.Fatalf("agent edit: %v", err)
+	}
+	var b canvasBoardJSON
+	w = canvasRequest(e, "GET", sess+"?file=design/shop.canvas", "", nil)
+	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &b) != nil || b.AgentUndo == "" {
+		t.Fatalf("the board does not offer the agent's edit: %d %s", w.Code, w.Body)
+	}
+	// The person's own write is not offered as the agent's.
+	w = canvasRequest(e, "PATCH", sess+"/nodes?file=design/shop.canvas", `{"nodes":[{"id":"5c0b1f2e3d4a5b6c","x":-500}]}`, nil)
+	if w.Code != http.StatusOK {
+		t.Fatalf("patch %d %s", w.Code, w.Body)
+	}
+	w = canvasRequest(e, "GET", sess+"?file=design/shop.canvas", "", nil)
+	b = canvasBoardJSON{}
+	if json.Unmarshal(w.Body.Bytes(), &b) == nil && b.AgentUndo != "" {
+		t.Fatalf("the board still offers the stale agent undo: %s", w.Body)
+	}
+}
+
+// A write's body must hold nothing past its JSON and stay under the limit: a
+// stream decoder would happily take a valid prefix.
+func TestCanvasEditBodyLimit(t *testing.T) {
+	e := newChangesEnv(t)
+	sitePage(t, e.cwd)
+	writeInWorkspace(t, e.cwd, "design/shop.canvas", obsidianShopCanvas)
+	sess := "/coddy/sessions/" + e.id + "/canvas"
+	openCanvasBoard(t, e, "design/shop.canvas")
+
+	for _, tc := range []struct{ target, body string }{
+		{"/nodes?file=design/shop.canvas", `{"type":"text","x":0,"y":0} {"type":"text"}`},
+		{"/nodes?file=design/shop.canvas", `{"type":"text","x":0,"y":0} trailing`},
+		{"/nodes?file=design/shop.canvas", `{"type":"text","x":0,"y":0,"text":"` + strings.Repeat("a", 1<<20) + `"}`},
+		{"/edges?file=design/shop.canvas", `{"fromNode":"a","toNode":"b"} extra`},
+		{"/nodes?file=design/shop.canvas", `{"nodes":[{"id":"5c0b1f2e3d4a5b6c","x":1}]} junk`},
+		{"/delete?file=design/shop.canvas", `{"nodes":[]} {"extra":true}`},
+		{"/restore?file=design/shop.canvas", `{"undo":"x"} {}`},
+		{"/sketches?file=design/shop.canvas", `{"shapes":[{"kind":"rect","width":2,"a":{"x":0,"y":0},"b":{"x":1,"y":1}}]} {}`},
+		{"/links?file=design/shop.canvas", `{"node":"a","dir":"out"} {}`},
+	} {
+		method := http.MethodPost
+		if strings.HasPrefix(tc.target, "/nodes") && strings.HasPrefix(tc.body, `{"nodes"`) {
+			method = http.MethodPatch
+		}
+		if w := canvasRequest(e, method, sess+tc.target, tc.body, nil); w.Code != http.StatusBadRequest {
+			t.Errorf("%s %s answered %d %s", method, tc.target, w.Code, w.Body)
+		}
+	}
+	// The file is untouched.
+	if file := readInWorkspace(t, e.cwd, "design/shop.canvas"); file != obsidianShopCanvas {
+		t.Fatalf("a refused write touched the file:\n%s", file[:300])
+	}
+}
+
+func TestCanvasBoardTruncatedFields(t *testing.T) {
+	e := newChangesEnv(t)
+	long := strings.Repeat("x", 21000)
+	writeInWorkspace(t, e.cwd, "design/big.canvas",
+		`{"nodes":[{"id":"n1","type":"text","text":"`+long+`","x":0,"y":0,"width":300,"height":120,"styleAttributes":{"textAlign":"center"}}],`+
+			`"edges":[{"id":"e1","fromNode":"n1","fromSide":"right","toNode":"n1","toSide":"left","label":"`+strings.Repeat("y", 400)+`"}]}`)
+	openCanvasBoard(t, e, "design/big.canvas")
+	w := canvasRequest(e, "GET", "/coddy/sessions/"+e.id+"/canvas?file=design/big.canvas", "", nil)
+	if w.Code != http.StatusOK {
+		t.Fatalf("board %d %s", w.Code, w.Body)
+	}
+	body := w.Body.String()
+	if strings.Count(body, `"truncated":true`) != 2 {
+		t.Fatalf("the board does not mark the long text and label: %s", body[:200])
+	}
+	if !strings.Contains(body, `"styleAttributes":{"textAlign":"center"}`) {
+		t.Fatalf("the board drops styleAttributes: %s", body[:200])
 	}
 }

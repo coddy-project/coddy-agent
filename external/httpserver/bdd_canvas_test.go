@@ -43,6 +43,12 @@ type canvasFeature struct {
 
 	frame canvasFrameJSON
 	file  string
+
+	nodeID     string
+	nodeText   string
+	edgeID     string
+	undoToken  string
+	sketchFile string
 }
 
 func (s *canvasFeature) reset() error {
@@ -487,6 +493,198 @@ func (s *canvasFeature) canvasListsShopPageLive() error {
 	return nil
 }
 
+// canvasPost runs a canvas write route and answers its EditResult body.
+func (s *canvasFeature) canvasPost(route, body string) (canvas.EditResult, error) {
+	var res canvas.EditResult
+	req, err := http.NewRequest(http.MethodPost, s.ts.URL+"/coddy/sessions/"+s.sid+"/canvas/"+route, strings.NewReader(body))
+	if err != nil {
+		return res, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	got, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return res, err
+	}
+	defer func() { _ = got.Body.Close() }()
+	raw, _ := io.ReadAll(got.Body)
+	if got.StatusCode != http.StatusOK {
+		return res, fmt.Errorf("%s: %s %s", route, got.Status, raw)
+	}
+	return res, json.Unmarshal(raw, &res)
+}
+
+func (s *canvasFeature) personAddsCard(text string) error {
+	b, err := s.readBoard()
+	if err != nil {
+		return err
+	}
+	body, _ := json.Marshal(map[string]any{"type": "text", "text": text, "x": -760, "y": 220, "width": 280, "height": 120})
+	res, err := s.canvasPost("nodes?file="+b.File, string(body))
+	if err != nil {
+		return err
+	}
+	if res.ID == "" || res.Stamp == "" || res.Undo == "" {
+		return fmt.Errorf("the add answered %+v", res)
+	}
+	s.nodeID, s.nodeText, s.file = res.ID, text, b.File
+	return nil
+}
+
+func (s *canvasFeature) fileHoldsNewCard(rel, text string) error {
+	raw, err := os.ReadFile(filepath.Join(s.cwd, filepath.FromSlash(rel)))
+	if err != nil {
+		return err
+	}
+	if !strings.Contains(string(raw), `"id":"`+s.nodeID+`"`) || !strings.Contains(string(raw), `"text":"`+text+`"`) {
+		return fmt.Errorf("%s does not hold the card %q (%s):\n%s", rel, s.nodeID, text, raw)
+	}
+	return nil
+}
+
+func (s *canvasFeature) personWritesInCard(text string) error {
+	body, _ := json.Marshal(map[string]any{"nodes": []map[string]any{{"id": s.nodeID, "text": text, "expect": map[string]any{"text": s.nodeText}}}})
+	req, err := http.NewRequest(http.MethodPatch, s.ts.URL+"/coddy/sessions/"+s.sid+"/canvas/nodes?file="+s.file, bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return err
+	}
+	_ = res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		return fmt.Errorf("write in the card: %s", res.Status)
+	}
+	s.nodeText = text
+	return nil
+}
+
+func (s *canvasFeature) fileHoldsCardText(rel string) error {
+	raw, err := os.ReadFile(filepath.Join(s.cwd, filepath.FromSlash(rel)))
+	if err != nil {
+		return err
+	}
+	if !strings.Contains(string(raw), `"text":"`+s.nodeText+`"`) {
+		return fmt.Errorf("%s does not hold the card's text %q whole:\n%s", rel, s.nodeText, raw)
+	}
+	return nil
+}
+
+func (s *canvasFeature) personConnectsCard() error {
+	body, _ := json.Marshal(map[string]any{"fromNode": s.nodeID, "fromSide": "right", "toNode": s.frame.ID, "toSide": "left"})
+	res, err := s.canvasPost("edges?file="+s.file, string(body))
+	if err != nil {
+		return err
+	}
+	if res.ID == "" {
+		return fmt.Errorf("the edge answered %+v", res)
+	}
+	s.edgeID = res.ID
+	return nil
+}
+
+func (s *canvasFeature) fileHoldsCardEdge(rel string) error {
+	raw, err := os.ReadFile(filepath.Join(s.cwd, filepath.FromSlash(rel)))
+	if err != nil {
+		return err
+	}
+	if !strings.Contains(string(raw), `"id":"`+s.edgeID+`"`) || !strings.Contains(string(raw), `"fromNode":"`+s.nodeID+`"`) || !strings.Contains(string(raw), `"toNode":"`+s.frame.ID+`"`) {
+		return fmt.Errorf("%s does not hold the edge %s from %s to %s:\n%s", rel, s.edgeID, s.nodeID, s.frame.ID, raw)
+	}
+	return nil
+}
+
+func (s *canvasFeature) personDeletesCard() error {
+	b, err := s.readBoard()
+	if err != nil {
+		return err
+	}
+	body, _ := json.Marshal(map[string]any{"nodes": []map[string]any{{"id": s.nodeID, "edges": []string{s.edgeID}}}, "stamp": b.Stamp})
+	res, err := s.canvasPost("delete?file="+s.file, string(body))
+	if err != nil {
+		return err
+	}
+	if res.Undo == "" {
+		return fmt.Errorf("the deletion carries no undo: %+v", res)
+	}
+	s.undoToken = res.Undo
+	return nil
+}
+
+func (s *canvasFeature) canvasWithoutCard() error {
+	b, err := s.readBoard()
+	if err != nil {
+		return err
+	}
+	for _, item := range b.Items {
+		if item.ID == s.nodeID {
+			return fmt.Errorf("the card %s is still on the board", s.nodeID)
+		}
+	}
+	for _, edge := range b.Edges {
+		if edge.ID == s.edgeID {
+			return fmt.Errorf("the edge %s is still on the board", s.edgeID)
+		}
+	}
+	return nil
+}
+
+func (s *canvasFeature) personRestoresDeletion() error {
+	body, _ := json.Marshal(map[string]any{"undo": s.undoToken})
+	_, err := s.canvasPost("restore?file="+s.file, string(body))
+	return err
+}
+
+func (s *canvasFeature) fileHoldsCardAndEdge(rel, text string) error {
+	raw, err := os.ReadFile(filepath.Join(s.cwd, filepath.FromSlash(rel)))
+	if err != nil {
+		return err
+	}
+	for _, part := range []string{`"id":"` + s.nodeID + `"`, `"id":"` + s.edgeID + `"`, `"text":"` + text + `"`} {
+		if !strings.Contains(string(raw), part) {
+			return fmt.Errorf("%s misses %s after the restore:\n%s", rel, part, raw)
+		}
+	}
+	return nil
+}
+
+func (s *canvasFeature) personSketches() error {
+	b, err := s.readBoard()
+	if err != nil {
+		return err
+	}
+	body := `{"shapes":[{"kind":"rect","color":"#ff0000","width":4,"a":{"x":-390,"y":150},"b":{"x":-140,"y":240}}],"over":["6e0d3c2b1a0f9e8d"],"stamp":"` + b.Stamp + `"}`
+	res, err := s.canvasPost("sketches?file="+b.File, body)
+	if err != nil {
+		return err
+	}
+	if res.ID == "" || !strings.HasSuffix(res.File, ".svg") {
+		return fmt.Errorf("the sketch answered %+v", res)
+	}
+	s.nodeID, s.sketchFile, s.file = res.ID, res.File, b.File
+	return nil
+}
+
+func (s *canvasFeature) fileHoldsSketchNode(rel string) error {
+	raw, err := os.ReadFile(filepath.Join(s.cwd, filepath.FromSlash(rel)))
+	if err != nil {
+		return err
+	}
+	if !strings.Contains(string(raw), `"id":"`+s.nodeID+`"`) || !strings.Contains(string(raw), `"file":"`+s.sketchFile+`"`) {
+		return fmt.Errorf("%s holds no picture node for the sketch %s:\n%s", rel, s.sketchFile, raw)
+	}
+	return nil
+}
+
+func (s *canvasFeature) sketchSVGInWorkspace() error {
+	if s.sketchFile == "" {
+		return fmt.Errorf("no sketch was saved")
+	}
+	_, err := os.Stat(filepath.Join(s.cwd, filepath.FromSlash(s.sketchFile)))
+	return err
+}
+
 func initializeCanvasScenario(sc *godog.ScenarioContext) {
 	s := &canvasFeature{}
 	sc.Before(func(ctx context.Context, _ *godog.Scenario) (context.Context, error) { return ctx, s.reset() })
@@ -514,6 +712,19 @@ func initializeCanvasScenario(sc *godog.ScenarioContext) {
 	sc.Step(`^the canvas lists the shop page as held, with no address$`, s.canvasListsShopPageHeld)
 	sc.Step(`^the canvas lists the shop page as a live frame$`, s.canvasListsShopPageLive)
 	sc.Step(`^"([^"]*)" holds the note at its new place and every key Coddy does not know$`, s.fileHoldsTheMovedNote)
+	sc.Step(`^the person adds a card "([^"]*)" to the canvas$`, s.personAddsCard)
+	sc.Step(`^"([^"]*)" holds the new card "([^"]*)"$`, s.fileHoldsNewCard)
+	sc.Step(`^the person writes "([^"]*)" in the new card$`, s.personWritesInCard)
+	sc.Step(`^"([^"]*)" holds the card's new text whole$`, s.fileHoldsCardText)
+	sc.Step(`^the person connects the new card to the shop frame$`, s.personConnectsCard)
+	sc.Step(`^"([^"]*)" holds an edge from the new card to the shop frame$`, s.fileHoldsCardEdge)
+	sc.Step(`^the person deletes the new card from the canvas$`, s.personDeletesCard)
+	sc.Step(`^the canvas holds neither the new card nor its edge$`, s.canvasWithoutCard)
+	sc.Step(`^the person restores the deletion$`, s.personRestoresDeletion)
+	sc.Step(`^"([^"]*)" holds the card "([^"]*)" and its edge again$`, s.fileHoldsCardAndEdge)
+	sc.Step(`^the person sketches a rectangle over the note$`, s.personSketches)
+	sc.Step(`^"([^"]*)" holds a picture node for the sketch$`, s.fileHoldsSketchNode)
+	sc.Step(`^the sketch's svg is in the workspace$`, s.sketchSVGInWorkspace)
 }
 
 func TestCanvasFeature(t *testing.T) {

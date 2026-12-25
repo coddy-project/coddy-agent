@@ -53,8 +53,7 @@ type Tools struct {
 	// private and serve under a stable prefix.
 	PreviewPublish ToolPreviewPublish `yaml:"preview_publish"`
 
-	// Canvas governs the canvas of the web UI: the canvas_show and
-	// canvas_inspect tools and what a frame's page may load.
+	// Canvas governs the web UI canvas, its tools and what a frame may load.
 	Canvas ToolCanvas `yaml:"canvas"`
 
 	// WebSearch picks the search engines the websearch tool asks, and bounds
@@ -573,7 +572,7 @@ var CanvasCDNSources = []string{
 // ToolCanvas is the YAML tools.canvas section: the canvas of the web UI, where
 // the agent puts pages of the workspace as live frames.
 type ToolCanvas struct {
-	// Enabled offers the canvas_show and canvas_inspect tools and serves
+	// Enabled offers canvas_show, canvas_inspect and canvas_edit, and serves
 	// frames. Unset means enabled.
 	Enabled *bool `yaml:"enable"`
 

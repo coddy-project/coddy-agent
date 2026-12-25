@@ -208,6 +208,10 @@ func ParseDocument(r io.Reader) (*Document, error) {
 	if len(raw) > maxDocumentBytes {
 		return nil, fmt.Errorf("the canvas file is over %d MB", maxDocumentBytes>>20)
 	}
+	return parseDocument(raw)
+}
+
+func parseDocument(raw []byte) (*Document, error) {
 	raw = bytes.TrimPrefix(raw, utf8BOM)
 	d := &Document{newlineAtEnd: bytes.HasSuffix(raw, []byte("\n"))}
 	if len(bytes.TrimSpace(raw)) == 0 {
@@ -288,32 +292,37 @@ func listJSON(list []object) json.RawMessage {
 // Item is a node of a board that is not a live frame: a text card, a
 // link, a group, a file the canvas does not run.
 type Item struct {
-	ID     string `json:"id"`
-	Type   string `json:"type"`
-	X      int    `json:"x"`
-	Y      int    `json:"y"`
-	Width  int    `json:"width"`
-	Height int    `json:"height"`
-	Color  string `json:"color,omitempty"`
-	Text   string `json:"text,omitempty"`
-	File   string `json:"file,omitempty"`
-	URL    string `json:"url,omitempty"`
-	Label  string `json:"label,omitempty"`
+	Truncated       bool              `json:"truncated,omitempty"`
+	Sketch          bool              `json:"sketch,omitempty"`
+	StyleAttributes map[string]string `json:"styleAttributes,omitempty"`
+	ID              string            `json:"id"`
+	Type            string            `json:"type"`
+	X               int               `json:"x"`
+	Y               int               `json:"y"`
+	Width           int               `json:"width"`
+	Height          int               `json:"height"`
+	Color           string            `json:"color,omitempty"`
+	Text            string            `json:"text,omitempty"`
+	File            string            `json:"file,omitempty"`
+	URL             string            `json:"url,omitempty"`
+	Label           string            `json:"label,omitempty"`
 	// Note says why a file node is not a live frame, when it looks like one.
 	Note string `json:"note,omitempty"`
 }
 
 // Edge is a line between two nodes of a board.
 type Edge struct {
-	ID       string `json:"id"`
-	FromNode string `json:"fromNode"`
-	FromSide string `json:"fromSide,omitempty"`
-	FromEnd  string `json:"fromEnd,omitempty"`
-	ToNode   string `json:"toNode"`
-	ToSide   string `json:"toSide,omitempty"`
-	ToEnd    string `json:"toEnd,omitempty"`
-	Color    string `json:"color,omitempty"`
-	Label    string `json:"label,omitempty"`
+	Truncated       bool              `json:"truncated,omitempty"`
+	StyleAttributes map[string]string `json:"styleAttributes,omitempty"`
+	ID              string            `json:"id"`
+	FromNode        string            `json:"fromNode"`
+	FromSide        string            `json:"fromSide,omitempty"`
+	FromEnd         string            `json:"fromEnd,omitempty"`
+	ToNode          string            `json:"toNode"`
+	ToSide          string            `json:"toSide,omitempty"`
+	ToEnd           string            `json:"toEnd,omitempty"`
+	Color           string            `json:"color,omitempty"`
+	Label           string            `json:"label,omitempty"`
 }
 
 // maxItemText bounds the text of a card the board hands the web UI.
@@ -322,6 +331,15 @@ const maxItemText = 20000
 func (d *Document) findNode(id string) int {
 	for i, n := range d.nodes {
 		if n.str("id") == id {
+			return i
+		}
+	}
+	return -1
+}
+
+func (d *Document) findEdge(id string) int {
+	for i, edge := range d.edges {
+		if edge.str("id") == id {
 			return i
 		}
 	}
@@ -345,13 +363,27 @@ func (d *Document) removeNode(id string) bool {
 	return true
 }
 
+func (o object) styles() map[string]string {
+	raw, ok := o.get("styleAttributes")
+	if !ok {
+		return nil
+	}
+	var styles map[string]string
+	if json.Unmarshal(raw, &styles) != nil {
+		return nil
+	}
+	return styles
+}
+
 func (d *Document) edgeList() []Edge {
 	var out []Edge
 	for _, e := range d.edges {
+		label := e.str("label")
 		edge := Edge{
+			Truncated: len(label) > maxReportText, StyleAttributes: e.styles(),
 			ID: e.str("id"), FromNode: e.str("fromNode"), FromSide: e.str("fromSide"), FromEnd: e.str("fromEnd"),
 			ToNode: e.str("toNode"), ToSide: e.str("toSide"), ToEnd: e.str("toEnd"),
-			Color: e.str("color"), Label: cut(e.str("label"), maxReportText),
+			Color: e.str("color"), Label: cut(label, maxReportText),
 		}
 		if edge.ID == "" || edge.FromNode == "" || edge.ToNode == "" {
 			continue
@@ -370,6 +402,7 @@ const coddyExt = "coddy"
 // from a file: never a root, which would widen what a page reads (the chat
 // keeps those, State.Roots).
 type frameExt struct {
+	Sketch  bool   `json:"sketch,omitempty"`
 	Device  string `json:"device,omitempty"`
 	Title   string `json:"title,omitempty"`
 	AddedBy string `json:"added_by,omitempty"`

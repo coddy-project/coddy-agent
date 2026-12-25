@@ -408,11 +408,11 @@ tools.background.output_buffer_bytes:
   en: "How much of each task's output stays in memory for the status ticker. The full log is still written to the session bundle. 0 uses the default."
   ru: "Какая часть вывода каждой задачи остаётся в памяти для тикера статуса. Полный лог всё равно записывается в бандл сессии. 0 берёт значение по умолчанию."
 tools.canvas:
-  en: "The canvas of the web UI: a .canvas file of the workspace shown in the Files window as a board of live frames, each a page of the workspace running in a sandbox, put there by the agent with canvas_show or by the person from the Files window; canvas_inspect reads what the browser saw. See https://coddy.dev/docs/features/canvas."
-  ru: "Холст веб-интерфейса - файл .canvas рабочей папки, который окно \"Файлы\" показывает доской живых фреймов. Каждый фрейм показывает страницу рабочей папки, которая работает в песочнице. На холст её кладёт агент через canvas_show или сам человек из окна \"Файлы\", а canvas_inspect читает, что увидел браузер. См. https://coddy.dev/docs/features/canvas."
+  en: "The web UI Files window opens workspace .canvas boards. Pages added with canvas_show or from the Files window run in sandboxed frames. Use canvas_inspect to read browser reports and canvas_edit to edit board nodes and edges. See https://coddy.dev/docs/features/canvas."
+  ru: "Доски .canvas из рабочей папки открываются в окне \"Файлы\" веб-интерфейса. Страницы, добавленные через canvas_show или из окна \"Файлы\", работают во фреймах с песочницей. Инструмент canvas_inspect читает отчёты браузера, а canvas_edit меняет узлы и связи на доске. См. https://coddy.dev/docs/features/canvas."
 tools.canvas.enable:
-  en: "Offer the canvas_show and canvas_inspect tools, serve frames and show the canvas in the web UI."
-  ru: "Предлагать инструменты canvas_show и canvas_inspect, отдавать фреймы и показывать холст в веб-интерфейсе."
+  en: "Offer the canvas_show, canvas_inspect and canvas_edit tools, serve frames and show the canvas in the web UI."
+  ru: "Предлагать инструменты canvas_show, canvas_inspect и canvas_edit, отдавать фреймы и показывать холст в веб-интерфейсе."
 tools.canvas.allow_cdn:
   en: "Let a frame load libraries, styles and fonts from the common CDNs: cdn.jsdelivr.net, unpkg.com, cdnjs.cloudflare.com, cdn.tailwindcss.com, fonts.googleapis.com and fonts.gstatic.com."
   ru: "Разрешить фрейму загружать библиотеки, стили и шрифты с распространённых CDN: cdn.jsdelivr.net, unpkg.com, cdnjs.cloudflare.com, cdn.tailwindcss.com, fonts.googleapis.com и fonts.gstatic.com."

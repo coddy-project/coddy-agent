@@ -16,6 +16,7 @@ import (
 	"github.com/EvilFreelancer/coddy-agent/internal/mcp"
 	"github.com/EvilFreelancer/coddy-agent/internal/session"
 	"github.com/EvilFreelancer/coddy-agent/internal/tools"
+	toolcanvas "github.com/EvilFreelancer/coddy-agent/internal/tools/canvas"
 )
 
 // Only an approved desktop call may attach a frame to the outer result.
@@ -85,7 +86,7 @@ func (a *Agent) evalRunnerWithDesktop(mode string, env *tools.Env, limit int) fu
 		defer cancel()
 		d := evalDispatch{agent: a, mode: mode, env: env, cancel: cancel, offered: make(map[string]bool), desktopRemaining: limit}
 		for _, def := range a.availableToolDefinitions(mode) {
-			if def.Name != tools.ToolRunEvals {
+			if def.Name != tools.ToolRunEvals && def.Name != toolcanvas.ToolEdit {
 				d.offered[def.Name] = true
 			}
 		}

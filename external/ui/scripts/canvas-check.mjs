@@ -37,7 +37,12 @@
  *     through the relay, its text card, note, link, group and edges are
  *     drawn, a dragged card and a frame resized from its menu move in the file
  *     with the keys Coddy does not know kept, an edit of the file elsewhere
- *     shows on the open board, and Preview shows the file's JSON.
+ *     shows on the open board, and Preview shows the file's JSON;
+ *   - double-click creates and edits a card, blur saves, and Undo restores
+ *     its Markdown; Draw saves a sketch that renders after reload at desktop
+ *     and phone widths, and two fingers pan without drawing (Chromium);
+ *   - Ask Coddy on a saved sketch submits a bounded PNG to a vision model,
+ *     and the scripted Mermaid answer renders as an image in the chat.
  *
  * With CODDY_SHOTS_DIR set, the documentation's screenshots are taken on a
  * plain node without a relay or a token.
@@ -52,6 +57,7 @@
  *   CODDY_BIN           the binary (default ../../build/coddy from external/ui)
  *   CODDY_ENGINE        chromium (default), webkit or firefox
  *   CODDY_BROWSER_PATH  an installed Chromium instead of Playwright's download
+ *   CODDY_CANVAS_CASE  ask to run only the saved-sketch prompt scenario
  *   CODDY_PORT_BASE     first of eight loopback ports (default 19930)
  *   CODDY_SHOTS_DIR     write the screenshots of the run there (docs and PR)
  *   CODDY_E2E_KEEP=1    leave the stand running after the checks, for a look
@@ -73,6 +79,7 @@ const ENGINE = process.env.CODDY_ENGINE || "chromium";
 const PORT_BASE = Number(process.env.CODDY_PORT_BASE || 19930);
 const SHOTS = process.env.CODDY_SHOTS_DIR || "";
 const KEEP = process.env.CODDY_E2E_KEEP === "1";
+const ASK_ONLY = process.env.CODDY_CANVAS_CASE === "ask";
 
 const failures = [];
 function check(label, ok, detail = "") {
@@ -102,7 +109,9 @@ const NODE_PORT = PORT_BASE + 1;
 const RELAY_PORT = PORT_BASE + 2;
 const OPEN_NODE_PORT = PORT_BASE + 3;
 const SHOTS_NODE_PORT = PORT_BASE + 5;
-const NOWHERE = `http://127.0.0.1:${PORT_BASE + 9}/left`;
+// A refused connection leaves WebKit on leave.html. Navigate to a real
+// document on a different origin so every engine commits the navigation.
+const OUTSIDE = `http://127.0.0.1:${MODEL_PORT}/left`;
 const NODE = `http://127.0.0.1:${NODE_PORT}`;
 const RELAY = `http://127.0.0.1:${RELAY_PORT}`;
 const OPEN_NODE = `http://127.0.0.1:${OPEN_NODE_PORT}`;
@@ -144,6 +153,65 @@ const OBSIDIAN_CANVAS = `{
 }
 `;
 
+const EDIT_CARD_ID = "c0ffee0000000606";
+const EDIT_CARD_TEXT = "## Checkout\nReview the order before paying.";
+const EDIT_BOARD = JSON.stringify({
+  nodes: [
+    {
+      id: EDIT_CARD_ID,
+      type: "text",
+      text: EDIT_CARD_TEXT,
+      x: 0,
+      y: 0,
+      width: 280,
+      height: 140,
+      color: "4",
+    },
+  ],
+  edges: [],
+});
+
+const ASK_BOARD = "design/ask.canvas";
+const ASK_SKETCH = {
+  id: "c0ffee0000000607",
+  type: "file",
+  file: "design/sketches/ask-1.svg",
+  x: 0,
+  y: 0,
+  width: 3200,
+  height: 1600,
+  coddy: { sketch: true },
+};
+const ASK_TEXT = "Make the sketched checkout into a Mermaid diagram";
+const ASK_MERMAID = "```mermaid\nflowchart LR\n  Cart --> Receipt\n```";
+const VISION_MODEL = "stub/coddy-demo-vision";
+
+// A persisted sketch in the saver’s on-disk format. Its board units force a
+// resize on send, regardless of the viewport or the current board zoom.
+function seedAskSketch(dir) {
+  const shapes = JSON.stringify([
+    {
+      kind: "pen",
+      color: "#ffffff",
+      width: 24,
+      points: [
+        { x: 120, y: 800 },
+        { x: 1600, y: 800 },
+        { x: 3080, y: 800 },
+      ],
+    },
+  ]);
+  fs.mkdirSync(path.join(dir, "design/sketches"), { recursive: true });
+  fs.writeFileSync(
+    path.join(dir, ASK_SKETCH.file),
+    `<svg xmlns="http://www.w3.org/2000/svg" width="3200" height="1600" viewBox="0 0 3200 1600" data-coddy-sketch="1" data-coddy-over="[]" data-coddy-shapes='${shapes}'><path d="M120 800 H3080" fill="none" stroke="#ffffff" stroke-width="24"/></svg>`,
+  );
+  fs.writeFileSync(
+    path.join(dir, ASK_BOARD),
+    JSON.stringify({ nodes: [ASK_SKETCH], edges: [] }),
+  );
+}
+
 function seedWorkspace(dir) {
   const files = {
     "site/index.html": `<!doctype html>
@@ -180,12 +248,15 @@ function seedWorkspace(dir) {
 </html>
 `,
     "site/app.js": APP_JS,
-    "site/leave.html": `<!doctype html><title>away</title><script>location.href = ${JSON.stringify(NOWHERE)};</script>`,
+    "site/leave.html": `<!doctype html><title>away</title><script>location.href = ${JSON.stringify(OUTSIDE)};</script>`,
     "site/.env": "SECRET=never-served\n",
     "other/index.html": `<!doctype html><html><head><title>Other</title><style>body{font-family:system-ui;margin:40px}</style></head><body><h1>Other page</h1></body></html>`,
     "notes/brief.md":
       "# Brief\n\nA shop for the workshop: **three** products, one checkout.\n",
     "design/shop.canvas": OBSIDIAN_CANVAS,
+    "design/edit.canvas": EDIT_BOARD,
+    "design/draw-1280.canvas": EDIT_BOARD,
+    "design/draw-390.canvas": EDIT_BOARD,
     // A board whose second page takes the focus while it is off screen
     // (issue #679); the check calls B's focus() itself, once A fills the board.
     "focus/a.html": `<!doctype html><title>A</title><style>body{margin:0;height:100vh;display:grid;place-items:center;background:#1e3a5f;color:#fff;font:600 64px system-ui}</style><p>Page A</p>`,
@@ -246,6 +317,11 @@ function currentTurn(messages) {
 
 function startModel(port) {
   const server = http.createServer((req, res) => {
+    if (req.url === "/left") {
+      res.writeHead(200, { "Content-Type": "text/html" });
+      res.end("<!doctype html><title>Outside the canvas</title>");
+      return;
+    }
     let body = "";
     req.on("data", (c) => (body += c));
     req.on("end", async () => {
@@ -257,7 +333,10 @@ function startModel(port) {
         res.end(
           JSON.stringify({
             object: "list",
-            data: [{ id: "coddy-demo", object: "model" }],
+            data: ["coddy-demo", "coddy-demo-vision"].map((id) => ({
+              id,
+              object: "model",
+            })),
           }),
         );
         return;
@@ -278,7 +357,9 @@ function startModel(port) {
       const results = turn.filter((m) => m.role === "tool").length;
       let tool = null;
       let answer = "Noted.";
-      if (/show the shop on the canvas/i.test(asked)) {
+      if (asked.includes(ASK_TEXT)) {
+        answer = ASK_MERMAID;
+      } else if (/show the shop on the canvas/i.test(asked)) {
         if (results === 0)
           tool = {
             name: "canvas_show",
@@ -441,6 +522,9 @@ const nodeConfig = `providers:
 models:
   - model: stub/coddy-demo
     max_context_tokens: 131072
+  - model: ${VISION_MODEL}
+    max_context_tokens: 131072
+    multimodal: true
 agent:
   model: stub/coddy-demo
 tools:
@@ -545,17 +629,29 @@ async function openPage({
   height = 820,
   theme = "dark",
   lang = "en",
+  hasTouch = false,
+  model,
 } = {}) {
   const context = await browser.newContext({
     viewport: { width, height },
     deviceScaleFactor: 1,
     colorScheme: theme === "light" ? "light" : "dark",
     locale: lang === "ru" ? "ru-RU" : "en-US",
+    hasTouch,
   });
   const origin = throughRelay ? RELAY : node;
   await context.addCookies([
     { name: "coddy_ui_theme", value: theme, url: origin },
     { name: "coddy_ui_lang", value: lang, url: origin },
+    ...(model
+      ? [
+          {
+            name: "coddy_llm_model",
+            value: encodeURIComponent(model),
+            url: origin,
+          },
+        ]
+      : []),
   ]);
   if (throughRelay) {
     // An init script runs in every frame, the canvas's sandboxed ones too,
@@ -594,14 +690,15 @@ async function until(what, fn, timeout = 15000) {
   throw new Error(`timed out: ${what}`);
 }
 
-async function shoot(page, name) {
+async function shoot(page, name, { blur = true } = {}) {
   if (!SHOTS) return;
   fs.mkdirSync(SHOTS, { recursive: true });
-  await page.evaluate(
-    () =>
-      document.activeElement instanceof HTMLElement &&
-      document.activeElement.blur(),
-  );
+  if (blur)
+    await page.evaluate(
+      () =>
+        document.activeElement instanceof HTMLElement &&
+        document.activeElement.blur(),
+    );
   await page.waitForTimeout(400);
   await page.screenshot({ path: path.join(SHOTS, `${name}.png`) });
   console.log(`     shot ${name}.png`);
@@ -743,6 +840,425 @@ const relayApi = (p, init = {}) =>
       ...(init.headers || {}),
     },
   });
+
+const writeTimeout = 5000;
+const fixtureCard = (page) => page.locator(`[data-node-id="${EDIT_CARD_ID}"]`);
+
+async function openEditingBoard(page, sid, file) {
+  await page.goto(
+    `${RELAY}/?lang=en#/s/${sid}/files?path=${encodeURIComponent(file)}`,
+  );
+  await fitEditingBoard(page);
+}
+
+async function fitEditingBoard(page) {
+  await fixtureCard(page).waitFor({ timeout: writeTimeout });
+  await boardInView(page);
+  await page.getByTestId("canvas-fit").click({ timeout: writeTimeout });
+}
+
+async function checkCardEditing(sid) {
+  const file = "design/edit.canvas";
+  const { page, context } = await openPage();
+  try {
+    await openEditingBoard(page, sid, file);
+    const board = page.getByTestId("canvas-board");
+    const empty = await board.evaluate((el) => {
+      const { x, y, width, height } = el.getBoundingClientRect();
+      // Below the fitted card and clear of the board's controls.
+      for (const fraction of [0.75, 0.85, 0.95]) {
+        const px = x + width * 0.25;
+        const py = y + height * fraction;
+        if (document.elementFromPoint(px, py) === el) return { x: px, y: py };
+      }
+      return null;
+    });
+    if (!empty) throw new Error("no empty board at the fixture's click points");
+    const editor = page.getByTestId("canvas-edit-source");
+    const field = page.getByTestId("canvas-bar-field");
+    const nodes = () =>
+      JSON.parse(fs.readFileSync(path.join(workspace, file), "utf8")).nodes;
+
+    await page.mouse.dblclick(empty.x, empty.y);
+    await editor.waitFor({ timeout: writeTimeout });
+    await editor.fill("## Receipt");
+    await field.click();
+    const created = await until(
+      "the new card saved on blur",
+      () =>
+        nodes().find((n) => n.text === "## Receipt" && n.id !== EDIT_CARD_ID),
+      writeTimeout,
+    );
+    check(
+      "a double-click on empty board adds a text card",
+      created.type === "text",
+    );
+
+    const card = fixtureCard(page);
+    await card.dblclick();
+    check(
+      "a double-click on the card opens its Markdown source",
+      (await editor.inputValue({ timeout: writeTimeout })) === EDIT_CARD_TEXT,
+    );
+    const updatedText =
+      "## Review the order\nCheck the items, then confirm payment.";
+    await editor.fill(updatedText);
+    await shoot(page, "canvas-card-edit-dark-1280", { blur: false });
+    await field.click();
+    await card
+      .getByRole("heading", { name: "Review the order" })
+      .waitFor({ timeout: writeTimeout });
+    check(
+      "blur saves the existing card's Markdown to disk",
+      nodes().find((n) => n.id === EDIT_CARD_ID)?.text === updatedText,
+    );
+
+    await page.getByTestId("canvas-edit-undo").click({ timeout: writeTimeout });
+    await card
+      .getByRole("heading", { name: "Checkout" })
+      .waitFor({ timeout: writeTimeout });
+    check(
+      "one Undo restores the card without undoing creation",
+      nodes().find((n) => n.id === EDIT_CARD_ID)?.text === EDIT_CARD_TEXT &&
+        nodes().some((n) => n.id === created.id && n.text === "## Receipt"),
+    );
+  } finally {
+    await context.close();
+  }
+}
+
+async function checkDraw(sid, width) {
+  const file = `design/draw-${width}.canvas`;
+  const phone = width === 390;
+  const touch = phone && ENGINE === "chromium";
+  const { page, context } = await openPage({
+    width,
+    height: phone ? 844 : 820,
+    hasTouch: touch,
+  });
+  try {
+    await openEditingBoard(page, sid, file);
+    await page.getByTestId("canvas-mode-draw").click({ timeout: writeTimeout });
+    const surface = page.locator(".canvas-draw-layer.is-active");
+    const toolbar = page.getByRole("toolbar", { name: "Draw tools" });
+    const done = toolbar.getByRole("button", { name: "Done", exact: true });
+    await toolbar.getByRole("button", { name: "Pen", exact: true }).click();
+    const r = await surface.boundingBox({ timeout: writeTimeout });
+    if (!r) throw new Error("Draw did not expose a visible pointer surface");
+    const x = Math.round(r.x + r.width / 2);
+    const y = Math.round(r.y + r.height / 2);
+    const cdp = touch ? await context.newCDPSession(page) : null;
+    const dispatchTouch = (type, points) =>
+      cdp.send("Input.dispatchTouchEvent", {
+        type,
+        touchPoints: points.map(([x, y], id) => ({ x, y, id })),
+      });
+
+    if (cdp) {
+      const world = page.getByTestId("canvas-world");
+      const camera = () =>
+        world.evaluate((el) => {
+          const m = new DOMMatrixReadOnly(getComputedStyle(el).transform);
+          return { x: m.e, y: m.f, scale: m.a };
+        });
+      const before = await camera();
+      await dispatchTouch("touchStart", [
+        [x - 55, y],
+        [x + 25, y],
+      ]);
+      for (let d = 8; d <= 48; d += 8) {
+        await dispatchTouch("touchMove", [
+          [x - 55 + d, y + d / 2],
+          [x + 25 + d, y + d / 2],
+        ]);
+      }
+      await dispatchTouch("touchEnd", []);
+      const after = await until(
+        "two fingers to pan the Draw camera",
+        async () => {
+          const m = await camera();
+          return m.x - before.x > 20 && m.y - before.y > 10 ? m : null;
+        },
+        writeTimeout,
+      ).catch(() => null);
+      check(
+        "two fingers pan Draw on the phone without leaving a stray stroke",
+        !!after &&
+          Math.abs(after.scale - before.scale) < 0.05 &&
+          (await done.isDisabled()),
+        JSON.stringify({ before, after }),
+      );
+    } else if (phone) {
+      console.log(
+        `skip two-finger pan: ${ENGINE} does not expose Chromium touch input`,
+      );
+    }
+
+    const stroke = [
+      [x - 85, y + 10],
+      [x - 56, y + 16],
+      [x - 20, y + 20],
+      [x + 13, y + 8],
+      [x + 55, y - 28],
+    ];
+    if (cdp) {
+      await dispatchTouch("touchStart", [stroke[0]]);
+      for (const p of stroke.slice(1)) await dispatchTouch("touchMove", [p]);
+      await dispatchTouch("touchEnd", []);
+    } else {
+      await page.mouse.move(...stroke[0]);
+      await page.mouse.down();
+      for (const p of stroke.slice(1))
+        await page.mouse.move(...p, { steps: 3 });
+      await page.mouse.up();
+    }
+    await until(
+      "the drawn stroke enables Done",
+      () => done.isEnabled(),
+      writeTimeout,
+    );
+    await shoot(page, `canvas-draw-dark-${width}`);
+    await done.click({ timeout: writeTimeout });
+    const sketch = await until(
+      "the saved sketch node",
+      () =>
+        JSON.parse(
+          fs.readFileSync(path.join(workspace, file), "utf8"),
+        ).nodes.find((n) => n.coddy?.sketch),
+      writeTimeout,
+    );
+    const svg = fs.readFileSync(path.join(workspace, sketch.file), "utf8");
+    const stored = await page.evaluate((source) => {
+      const root = new DOMParser().parseFromString(
+        source,
+        "image/svg+xml",
+      ).documentElement;
+      const shapes = JSON.parse(root.getAttribute("data-coddy-shapes") || "[]");
+      return {
+        kind: shapes[0]?.kind,
+        strokes: shapes.length,
+        points: shapes[0]?.points?.length,
+        marked:
+          root.localName === "svg" &&
+          root.getAttribute("data-coddy-sketch") === "1",
+      };
+    }, svg);
+    check(
+      `a pointer stroke at ${width}px saves as one vector sketch`,
+      stored.marked &&
+        stored.kind === "pen" &&
+        stored.strokes === 1 &&
+        stored.points >= 3,
+      JSON.stringify(stored),
+    );
+
+    await page.reload();
+    await fitEditingBoard(page);
+    const saved = page.locator(
+      `.canvas-draw-layer path[data-node-id="${sketch.id}"]`,
+    );
+    await saved.first().waitFor({ timeout: writeTimeout });
+    check(
+      `the SVG file round-trips into a visible stroke at ${width}px`,
+      await saved.evaluateAll((elements) =>
+        elements.some((el) => {
+          const r = el.getBoundingClientRect();
+          const layer = el.ownerSVGElement.getBoundingClientRect();
+          const style = getComputedStyle(el);
+          return (
+            el.getTotalLength() > 0 &&
+            r.right > layer.left &&
+            r.left < layer.right &&
+            r.bottom > layer.top &&
+            r.top < layer.bottom &&
+            style.visibility === "visible" &&
+            style.stroke !== "none" &&
+            parseFloat(style.strokeWidth) > 0 &&
+            Number(style.opacity) > 0
+          );
+        }),
+      ),
+    );
+    await shoot(page, `canvas-sketch-dark-${width}`);
+  } finally {
+    await context.close();
+  }
+}
+
+async function checkAskSketch() {
+  seedAskSketch(workspace);
+  const { page, context } = await openPage({ model: VISION_MODEL });
+  try {
+    await page.goto(`${RELAY}/?lang=en`);
+    await ask(page, "Use the saved sketch fixture", "Noted.");
+    const sid = await sessionIdOf(page);
+    await showCanvas(page, sid, ASK_BOARD);
+    const board = page.getByTestId("canvas-board");
+    await board.waitFor();
+    await page.getByTestId("canvas-fit").click();
+    const stroke = page.locator(
+      `.canvas-draw-layer path[data-node-id="${ASK_SKETCH.id}"]`,
+    );
+    await stroke.first().waitFor({ state: "attached", timeout: writeTimeout });
+    const { x, y } = await stroke.first().evaluate((el) => {
+      const p = el
+        .getPointAtLength(el.getTotalLength() / 2)
+        .matrixTransform(el.getScreenCTM());
+      return { x: p.x, y: p.y };
+    });
+    await page.mouse.click(x, y, { button: "right" });
+    await page
+      .getByRole("button", { name: "Ask Coddy", exact: true })
+      .click({ timeout: writeTimeout });
+    const bar = page.getByTestId("canvas-bar");
+    await bar
+      .getByText(ASK_SKETCH.file, { exact: true })
+      .waitFor({ timeout: writeTimeout });
+    await page.getByTestId("canvas-bar-field").fill(ASK_TEXT);
+    const firstProviderRequest = model.requests.length;
+    const [post] = await Promise.all([
+      page.waitForRequest(
+        (req) =>
+          req.method() === "POST" &&
+          new URL(req.url()).pathname.endsWith("/v1/responses"),
+        { timeout: 15000 },
+      ),
+      bar.getByTestId("canvas-send").click(),
+    ]);
+    const payload = post.postDataJSON();
+    const files = payload.inline_files ?? [];
+    const dataUrl = files[0]?.data_url ?? "";
+    check(
+      "Ask Coddy sends one PNG in inline_files",
+      files.length === 1 &&
+        files[0].name === "ask-1.png" &&
+        dataUrl.startsWith("data:image/png;base64,"),
+    );
+    check(
+      "the sketch prompt names its saved board, node and path without SVG source",
+      [ASK_BOARD, ASK_SKETCH.id, ASK_SKETCH.file].every((part) =>
+        payload.input.includes(part),
+      ) && !payload.input.includes("<svg"),
+    );
+
+    if (dataUrl.startsWith("data:image/png;base64,")) {
+      const png = Buffer.from(
+        dataUrl.slice("data:image/png;base64,".length),
+        "base64",
+      );
+      const header =
+        png.length >= 24 &&
+        png
+          .subarray(0, 8)
+          .equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])) &&
+        png.subarray(12, 16).toString() === "IHDR";
+      check(
+        "the sent PNG has a 2000 × 1000 IHDR, retaining the sketch proportions",
+        header &&
+          png.readUInt32BE(16) === 2000 &&
+          png.readUInt32BE(20) === 1000,
+      );
+      if (header) {
+        const pixels = await page.evaluate(async (src) => {
+          const image = new Image();
+          image.src = src;
+          await image.decode();
+          const c = document.createElement("canvas");
+          c.width = image.naturalWidth;
+          c.height = image.naturalHeight;
+          const ctx = c.getContext("2d");
+          ctx.drawImage(image, 0, 0);
+          return [
+            Array.from(ctx.getImageData(c.width / 2, c.height / 2, 1, 1).data),
+            Array.from(ctx.getImageData(0, 0, 1, 1).data),
+          ];
+        }, dataUrl);
+        check(
+          "the browser decodes black ink on an opaque white PNG background",
+          JSON.stringify(pixels) === "[[0,0,0,255],[255,255,255,255]]",
+          JSON.stringify(pixels),
+        );
+      }
+    }
+
+    const providerUser = await until(
+      "the scripted provider receives the sketch turn",
+      () =>
+        model.requests
+          .slice(firstProviderRequest)
+          .flatMap(currentTurn)
+          .find((m) => m.role === "user" && textOf(m).includes(ASK_TEXT)),
+    );
+    check(
+      "the vision provider receives the same inline PNG",
+      !!dataUrl &&
+        Array.isArray(providerUser.content) &&
+        providerUser.content.some(
+          (part) =>
+            part.type === "image_url" && part.image_url?.url === dataUrl,
+        ),
+    );
+
+    await bar.getByTestId("canvas-chat").click();
+    const rendered = page.getByTestId("md-figure-img");
+    await until(
+      "the scripted Mermaid answer becomes a visible SVG image",
+      async () =>
+        (await rendered.isVisible()) &&
+        (await rendered.evaluate(
+          (el) =>
+            el.complete &&
+            el.naturalWidth > 0 &&
+            el.getAttribute("src")?.startsWith("data:image/svg+xml"),
+        )),
+      30000,
+    );
+    check("the scripted Mermaid answer renders as a loaded SVG image", true);
+  } finally {
+    await context.close();
+  }
+}
+
+async function checkCanvasWrites() {
+  // Opening a .canvas sets the chat's current board. Keep the write fixtures
+  // in another chat so the earlier canvas_show fixture remains active.
+  const { page, context } = await openPage();
+  let sid;
+  try {
+    await page.goto(`${RELAY}/?lang=en`);
+    await ask(page, "Use the canvas editing fixture", "Noted.");
+    sid = await sessionIdOf(page);
+  } finally {
+    await context.close();
+  }
+
+  for (const [label, run] of [
+    ["canvas card editing", () => checkCardEditing(sid)],
+    ["canvas Draw at 1280px", () => checkDraw(sid, 1280)],
+    ["canvas Draw at 390px", () => checkDraw(sid, 390)],
+  ]) {
+    try {
+      await run();
+    } catch (err) {
+      check(label, false, err.message);
+    }
+  }
+}
+
+if (ASK_ONLY) {
+  try {
+    await checkAskSketch();
+  } catch (err) {
+    check(
+      "Ask Coddy on a saved sketch",
+      false,
+      err && err.stack ? err.stack : String(err),
+    );
+  } finally {
+    await browser.close();
+  }
+  process.exit(failures.length ? 1 : 0);
+}
 
 try {
   // ---------------------------------------------------------- the agent shows
@@ -1680,6 +2196,17 @@ try {
       JSON.stringify({ before, after }),
     );
     await fo.context.close();
+  }
+
+  await checkCanvasWrites();
+  try {
+    await checkAskSketch();
+  } catch (err) {
+    check(
+      "Ask Coddy on a saved sketch",
+      false,
+      err && err.stack ? err.stack : String(err),
+    );
   }
 
   // ------------------------------------------------------- documentation shots

@@ -1,6 +1,7 @@
 package canvas
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -65,4 +66,65 @@ func BenchmarkFrameOfAskParallel(b *testing.B) {
 			}
 		}
 	})
+}
+
+func BenchmarkBoardEdit(b *testing.B) {
+	ref, _ := benchBoard(b)
+	doc := &Document{}
+	for range 100 {
+		var n object
+		n.set("id", newNodeID())
+		n.set("type", NodeText)
+		n.set("text", "A card")
+		n.set("x", 0)
+		n.set("y", 0)
+		n.set("width", 260)
+		n.set("height", 140)
+		doc.nodes = append(doc.nodes, n)
+	}
+	if err := os.WriteFile(filepath.Join(ref.Workspace, ref.File), doc.Marshal(), 0600); err != nil {
+		b.Fatal(err)
+	}
+	b.Run("Load", func(b *testing.B) {
+		for b.Loop() {
+			board, err := Load(ref)
+			if err != nil || len(board.Items) != 100 {
+				b.Fatalf("load: %v", err)
+			}
+			_ = FileStamp(board)
+		}
+	})
+	b.Run("Move", func(b *testing.B) {
+		x := 0
+		changes := []NodeChange{{ID: doc.nodes[0].str("id"), X: &x}}
+		for b.Loop() {
+			x = 1 - x
+			if _, err := UpdateNodes(ref, changes); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
+	b.Run("MoveWithUndo", func(b *testing.B) {
+		changes := []EditOp{{"op": "patch_node", "id": doc.nodes[0].str("id")}}
+		x := 0
+		for b.Loop() {
+			x = 1 - x
+			changes[0]["x"] = x
+			if _, err := Edit(ref, changes, false); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
+}
+
+func BenchmarkLinkResolve(b *testing.B) {
+	files := make([]string, 5000)
+	for i := range files {
+		files[i] = fmt.Sprintf("notes/file%d.md", i)
+	}
+	idx := indexNotes(files)
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		idx.resolve("notes/source.md", "file4999", true)
+	}
 }

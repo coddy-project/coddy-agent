@@ -1,7 +1,14 @@
+import { en as canvasEdit } from "./canvasEdit";
+import { en as canvasDraw } from "./canvasDraw";
+import { en as canvasAsk } from "./canvasAsk";
+
 /** English UI strings for the Coddy SPA. Keys use dot notation grouped by area.
  *  English values are kept byte-identical to the former hardcoded literals so
  *  existing English-asserting tests keep passing when strings move behind t(). */
 export const messagesEn: Record<string, string> = {
+  ...canvasEdit,
+  ...canvasDraw,
+  ...canvasAsk,
   "settings.privacyPolicy": "Privacy policy",
   "responseReport.title": "Report response",
   "responseReport.notice":
@@ -3796,6 +3803,7 @@ export const messagesEn: Record<string, string> = {
   "canvas.card.open": "Open on canvas",
   "tool.name.canvas_show": "putting a page on the canvas",
   "tool.name.canvas_inspect": "reading the canvas report",
+  "tool.name.canvas_edit": "editing the canvas",
   "system.attention.count.one": "{count} needs attention",
   "system.attention.count.other": "{count} need attention",
   "system.partial": "Some data is not available:",

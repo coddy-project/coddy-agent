@@ -29,6 +29,13 @@ func ToolCallPaths(toolName, argsJSON, cwd string) []string {
 		// glob and grep declare path as optional; an empty value is skipped
 		// rather than defaulted to cwd.
 		return absPaths(cwd, a.Path)
+	case "canvas_edit":
+		var a map[string]json.RawMessage
+		var file string
+		if json.Unmarshal([]byte(argsJSON), &a) != nil || json.Unmarshal(a["file"], &file) != nil {
+			return nil
+		}
+		return absPaths(cwd, file)
 	case "mv":
 		var a struct {
 			Src string `json:"src"`

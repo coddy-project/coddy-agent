@@ -677,7 +677,7 @@ func UISchemaMap() map[string]interface{} {
 						"enable": map[string]interface{}{
 							"type":        "boolean",
 							"title":       "Enabled",
-							"description": "Offer the canvas_show and canvas_inspect tools and show the canvas (default true).",
+							"description": "Offer the canvas_show, canvas_inspect and canvas_edit tools and show the canvas (default true).",
 						},
 						"allow_cdn": map[string]interface{}{
 							"type":        "boolean",

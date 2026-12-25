@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>From a sketch to a board edit</title>
+    <link rel="stylesheet" href="diagram.css" />
+    <style>
+      .flow { grid-template-columns: repeat(4, 1fr); gap: 36px; }
+      .box { min-height: 190px; display: flex; flex-direction: column; justify-content: center; }
+    </style>
+  </head>
+  <body style="--width: 1200px">
+    <h1>From a sketch to a board edit</h1>
+    <p class="lead">The sketch stays in the workspace. The agent can edit the marked cards or add a result next to them.</p>
+    <div class="cols flow">
+      <section>
+        <h2>1. Draw</h2>
+        <div class="box amber" id="draw">Board coordinates<span class="sub">The browser keeps strokes in a draft. On <b>Done</b>, the server checks the shapes, writes a new SVG and adds a file node to the <code>.canvas</code> file.</span></div>
+      </section>
+      <section>
+        <h2>2. Ask Coddy</h2>
+        <div class="box core" id="ask">One chat message<span class="sub">The prompt identifies the sketch, cards and edges. For a model that reads images the browser draws a PNG. It never captures a live frame.</span></div>
+      </section>
+      <section>
+        <h2>3. Authorize</h2>
+        <div class="box green" id="edit"><code>canvas_edit</code><span class="sub">The agent proposes one batch of operations. The permission check applies to a particular board and version. A different version requires a fresh check.</span></div>
+      </section>
+      <section>
+        <h2>4. Save</h2>
+        <div class="box blue" id="save">One board write<span class="sub">Under the file lock, Coddy checks the expected values, applies the batch and replaces the file. The open board reads the result and an undo key.</span></div>
+      </section>
+    </div>
+    <p class="footer">Undo requires the matching board version. It never deletes a sketch file or brings back a removed page.</p>
+    <script src="diagram.js"></script>
+    <script>
+      wires([
+        { from: "#draw", to: "#ask", color: "amber" },
+        { from: "#ask", to: "#edit", color: "green" },
+        { from: "#edit", to: "#save", color: "blue" }
+      ]);
+    </script>
+  </body>
+</html>

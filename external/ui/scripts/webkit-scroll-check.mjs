@@ -104,6 +104,8 @@ async function projectScenario(browser) {
   for (const lang of ["ru", "en"]) {
     const page = await browser.newPage({
       viewport: { width: 428, height: 740 },
+      // Keep the project's mock response in Playwright's route handler.
+      serviceWorkers: "block",
     });
     await page.addInitScript(() =>
       localStorage.setItem("coddy_onboarding_tour_done", "1"),

@@ -68,6 +68,8 @@ export function facingSide(from: Rect, to: Rect): CanvasSide {
 }
 
 export interface EdgeShape {
+  /** Control points of the rendered cubic curve, in board units. */
+  controls: [Point, Point, Point, Point];
   /** The SVG path of the curve. */
   d: string;
   /** The arrowheads, as SVG polygon points, at the ends that have one. */
@@ -136,7 +138,7 @@ export function edgeShape(
   const n3 = NORMALS[toSide];
   const p1 = { x: p0.x + n0.x * bend, y: p0.y + n0.y * bend };
   const p2 = { x: p3.x + n3.x * bend, y: p3.y + n3.y * bend };
-  const pts = [p0, p1, p2, p3];
+  const pts: EdgeShape["controls"] = [p0, p1, p2, p3];
   const size = Math.min(16, Math.max(6, 14 * scale));
   const arrows: string[] = [];
   // JSON Canvas: an edge ends in an arrow unless it says none, and starts
@@ -146,6 +148,7 @@ export function edgeShape(
   const r = (p: Point) => `${round(p.x)} ${round(p.y)}`;
   return {
     d: `M ${r(p0)} C ${r(p1)}, ${r(p2)}, ${r(p3)}`,
+    controls: pts,
     arrows,
     mid: bezierAt(pts, 0.5),
   };

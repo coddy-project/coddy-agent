@@ -2,10 +2,10 @@ package canvas
 
 import (
 	"crypto/sha256"
-	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path"
 	"path/filepath"
@@ -39,16 +39,20 @@ func readBoardFile(b *Board) {
 	b.inDoc = map[string]bool{}
 	b.read = map[string]Frame{}
 	b.readItems = map[string]Item{}
-	f, err := os.Open(b.filePath())
+	raw, err := readBoardBytes(b)
 	if err != nil {
 		b.Error = err.Error()
 		return
 	}
-	doc, err := ParseDocument(f)
-	_ = f.Close()
+	b.stamp = contentStamp(raw)
+	doc, err := parseDocument(raw)
 	if err != nil {
 		b.Error = err.Error()
 		return
+	}
+	if b.edit != nil {
+		b.edit.before = raw
+		b.edit.doc = doc
 	}
 	b.fileOK = true
 	pages := 0
@@ -80,10 +84,13 @@ func readBoardFile(b *Board) {
 }
 
 func nodeItem(n object) Item {
+	text, label := n.str("text"), n.str("label")
 	return Item{
-		ID: n.str("id"), Type: n.str("type"), X: n.num("x"), Y: n.num("y"), Width: n.num("width"), Height: n.num("height"),
-		Color: n.str("color"), Text: cut(n.str("text"), maxItemText), File: n.str("file"),
-		URL: n.str("url"), Label: cut(n.str("label"), maxReportText),
+		Truncated: len(text) > maxItemText || len(label) > maxReportText, StyleAttributes: n.styles(),
+		Sketch: n.str("type") == NodeFile && strings.EqualFold(path.Ext(n.str("file")), ".svg") && n.ext().Sketch,
+		ID:     n.str("id"), Type: n.str("type"), X: n.num("x"), Y: n.num("y"), Width: n.num("width"), Height: n.num("height"),
+		Color: n.str("color"), Text: cut(text, maxItemText), File: n.str("file"),
+		URL: n.str("url"), Label: cut(label, maxReportText),
 	}
 }
 
@@ -213,15 +220,15 @@ func nextX(b *Board) int {
 // has it now, so an edit made since the board was read (Obsidian, the agent's
 // file tools) survives. The caller holds the file's lock.
 func writeBoardFile(b *Board) error {
-	f, err := os.Open(b.filePath())
+	raw, err := readBoardBytes(b)
 	if err != nil {
 		return fmt.Errorf("the canvas %s: %w", b.File, err)
 	}
-	doc, err := ParseDocument(f)
-	_ = f.Close()
+	doc, err := parseDocument(raw)
 	if err != nil {
 		return fmt.Errorf("the canvas %s: %w", b.File, err)
 	}
+	b.stamp = contentStamp(raw)
 	keep := map[string]bool{}
 	for _, fr := range b.Frames {
 		keep[fr.ID] = true
@@ -291,7 +298,7 @@ func writeBoardFile(b *Board) error {
 			node.obsidianOrder()
 		}
 	}
-	return writeFileAtomic(b.filePath(), doc.Marshal())
+	return replaceBoard(b, doc.Marshal())
 }
 
 // fileLocks serialise the read-modify-write of one board file in this process
@@ -320,32 +327,76 @@ func defaultRoot(p string) string {
 	return ""
 }
 
-// writeFileAtomic replaces a file of the workspace through a dot-named
-// temporary file beside it, keeping its mode.
-func writeFileAtomic(name string, data []byte) error {
-	mode := os.FileMode(0o644)
-	if info, err := os.Stat(name); err == nil {
-		mode = info.Mode().Perm()
+func readBoardBytes(b *Board) ([]byte, error) {
+	root, err := os.OpenRoot(b.Workspace)
+	if err != nil {
+		return nil, err
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(name), "."+filepath.Base(name)+".*.tmp")
+	defer func() { _ = root.Close() }()
+	f, _, err := openNoLinks(root, b.File)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }()
+	raw, err := io.ReadAll(io.LimitReader(f, maxDocumentBytes+1))
+	if len(raw) > maxDocumentBytes {
+		return nil, fmt.Errorf("the canvas file is over %d MB", maxDocumentBytes>>20)
+	}
+	return raw, err
+}
+
+func (b *Board) checkStamp() error {
+	current, err := readBoardBytes(b)
 	if err != nil {
 		return err
 	}
-	tmpName := tmp.Name()
-	if _, err := tmp.Write(data); err != nil {
-		_ = tmp.Close()
-		_ = os.Remove(tmpName)
+	if contentStamp(current) != b.stamp {
+		return ErrEditConflict
+	}
+	return nil
+}
+
+// replaceBoard keeps the temporary file in the board's directory. Even if
+// the directory is swapped for a link the rename cannot leave the workspace.
+func replaceBoard(b *Board, data []byte) error {
+	if len(data) > maxDocumentBytes {
+		return fmt.Errorf("the canvas file would exceed %d MB", maxDocumentBytes>>20)
+	}
+	root, err := os.OpenRoot(b.Workspace)
+	if err != nil {
 		return err
 	}
-	if err := tmp.Close(); err != nil {
-		_ = os.Remove(tmpName)
+	defer func() { _ = root.Close() }()
+	info, err := root.Lstat(b.File)
+	if err != nil {
 		return err
 	}
-	_ = os.Chmod(tmpName, mode)
-	if err := os.Rename(tmpName, name); err != nil {
-		_ = os.Remove(tmpName)
+	if !info.Mode().IsRegular() {
+		return ErrEditConflict
+	}
+	name := path.Join(path.Dir(b.File), ".canvas-"+newNodeID()+".tmp")
+	tmp, err := root.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
 		return err
 	}
+	defer func() { _ = root.Remove(name) }()
+	_, err = tmp.Write(data)
+	if err == nil {
+		err = tmp.Chmod(info.Mode().Perm())
+	}
+	if closeErr := tmp.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		return err
+	}
+	if err := b.checkStamp(); err != nil {
+		return err
+	}
+	if err := root.Rename(name, b.File); err != nil {
+		return err
+	}
+	b.stamp = contentStamp(data)
 	return nil
 }
 
@@ -390,6 +441,9 @@ func resolveCanvasFile(workspace, p string, exists bool) (string, error) {
 		rel, err := insideWorkspace(workspace, realWS, p)
 		if err != nil {
 			return "", err
+		}
+		if !IsCanvasFile(rel) {
+			return "", fmt.Errorf("%s does not point to a .canvas file", p)
 		}
 		info, err := os.Stat(filepath.Join(realWS, filepath.FromSlash(rel)))
 		if err != nil || !info.Mode().IsRegular() {
@@ -438,18 +492,18 @@ func resolveCanvasFile(workspace, p string, exists bool) (string, error) {
 	return rel, nil
 }
 
-// FileStamp digests the board file's size and time, so a reader of the board
-// sees that someone else (Obsidian, the agent's file tools) changed it.
+// FileStamp belongs to the bytes the viewer actually read. A stat at response
+// time could hand an old view the precondition of a newer, unseen board.
 func FileStamp(b Board) string {
-	info, err := os.Stat(b.filePath())
-	if err != nil {
+	if b.stamp == "" {
 		return "missing"
 	}
-	var buf [16]byte
-	binary.LittleEndian.PutUint64(buf[:8], uint64(max(info.Size(), 0)))
-	binary.LittleEndian.PutUint64(buf[8:], uint64(info.ModTime().UnixNano()))
-	sum := sha256.Sum256(buf[:])
-	return hex.EncodeToString(sum[:8])
+	return b.stamp
+}
+
+func contentStamp(raw []byte) string {
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:16])
 }
 
 // Ensure makes a board's file, empty, when it is not there yet.

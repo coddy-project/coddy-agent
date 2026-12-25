@@ -278,7 +278,7 @@ func ToolKind(name string) string {
 	switch name {
 	case "read", "keep_result", "glob", "grep", "print_tree", "websearch", "webfetch", "config_get", "config_changes", "coddy_docs_search", "coddy_docs_read":
 		return "read"
-	case "write", "edit", "apply_patch", "mkdir", "rmdir", "touch", "rm", "mv", "config_commit", "config_rollback":
+	case "write", "edit", "apply_patch", "mkdir", "rmdir", "touch", "rm", "mv", "config_commit", "config_rollback", "canvas_edit":
 		return "write"
 	case "run_command":
 		return "run_command"

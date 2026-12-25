@@ -191,6 +191,10 @@
     }
   },
   "fireworks-ai": {
+    "accounts/fireworks/models/drex": {
+      "api": "systemone",
+      "only": true
+    },
     "accounts/fireworks/models/rune": {
       "api": "systemone",
       "only": true

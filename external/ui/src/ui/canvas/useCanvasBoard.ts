@@ -28,6 +28,8 @@ export function boardFingerprint(b: CanvasBoard, now = Date.now()): string {
     b.current,
     b.revision,
     b.stamp,
+    b.agentUndo,
+    b.readOnly,
     b.error ?? "",
     b.frames.map((f) => {
       const { url: _url, expires_at: _exp, ...rest } = f;

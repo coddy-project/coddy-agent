@@ -30,6 +30,7 @@ func TestToolKind(t *testing.T) {
 		{"write", "write"},
 		{"edit", "write"},
 		{"apply_patch", "write"},
+		{"canvas_edit", "write"},
 		{"mkdir", "write"},
 		{"rmdir", "write"},
 		{"touch", "write"},

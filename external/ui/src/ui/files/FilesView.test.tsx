@@ -15,6 +15,15 @@ import { clearFileEditingSessions } from "./fileEditing";
 import { t } from "../i18n/i18n";
 import type { FileEntry } from "./api";
 
+const drawGuard = vi.hoisted(() => ({
+  hasDrawGuard: vi.fn(() => false),
+  leaveDraw: vi.fn<() => Promise<boolean>>(),
+}));
+vi.mock("../canvas/drawGuard", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../canvas/drawGuard")>()),
+  ...drawGuard,
+}));
+
 /**
  * The files of a session open in a window of their own, the way the
  * documentation does: the workspace tree on the left, the files opened from it
@@ -79,6 +88,8 @@ function query(url: string, name: string): string {
 }
 
 beforeEach(() => {
+  drawGuard.hasDrawGuard.mockReset().mockReturnValue(false);
+  drawGuard.leaveDraw.mockReset().mockResolvedValue(true);
   forgetOpenFiles();
   mediaTokens = 0;
   types = {};
@@ -432,6 +443,118 @@ function view(over: Partial<React.ComponentProps<typeof FilesView>> = {}) {
     />
   );
 }
+
+function holdDrawConfirmation() {
+  let settle!: (discard: boolean) => void;
+  drawGuard.hasDrawGuard.mockReturnValue(true);
+  drawGuard.leaveDraw.mockReturnValue(
+    new Promise((resolve) => {
+      settle = resolve;
+    }),
+  );
+  return async (discard: boolean) => {
+    if (discard) drawGuard.hasDrawGuard.mockReturnValue(false);
+    await act(async () => settle(discard));
+  };
+}
+
+test.each(["tab", "tree", "close tab", "close window", "Escape"])(
+  "leaving a dirty canvas by %s waits for one confirmation",
+  async (action) => {
+    const onClose = vi.fn();
+    const onNavigate = vi.fn();
+    const { rerender } = render(view({ initialPath: "notes.txt" }));
+    const file = "design/flow.canvas";
+    rerender(view({ initialPath: file, onClose, onNavigate }));
+    const canvasTab = await screen.findByRole("tab", {
+      name: "flow.canvas",
+      selected: true,
+    });
+    const go = () => {
+      switch (action) {
+        case "tab":
+          return screen.getByRole("tab", { name: "notes.txt" });
+        case "tree":
+          return screen.getByRole("treeitem", { name: "README.md" });
+        case "close tab":
+          return screen.getByRole("button", {
+            name: t("files.closeTab", { name: "flow.canvas" }),
+          });
+        case "close window":
+          return screen.getByTestId("files-close");
+        default:
+          return screen.getByRole("searchbox");
+      }
+    };
+    await screen.findByRole("treeitem", { name: "README.md" });
+    const target = go();
+    const navigate = () =>
+      action === "Escape"
+        ? fireEvent.keyDown(target, { key: "Escape" })
+        : fireEvent.click(target);
+    const keep = holdDrawConfirmation();
+    navigate();
+    navigate();
+    expect(drawGuard.leaveDraw).toHaveBeenCalledTimes(1);
+    expect(canvasTab).toHaveAttribute("aria-selected", "true");
+    expect(onClose).not.toHaveBeenCalled();
+    expect(onNavigate).not.toHaveBeenCalled();
+    await keep(false);
+    expect(canvasTab).toHaveAttribute("aria-selected", "true");
+    expect(onClose).not.toHaveBeenCalled();
+    expect(onNavigate).not.toHaveBeenCalled();
+
+    const discard = holdDrawConfirmation();
+    navigate();
+    await discard(true);
+    if (action === "close window" || action === "Escape") {
+      expect(onClose).toHaveBeenCalledTimes(1);
+    } else {
+      expect(onNavigate).toHaveBeenCalledTimes(1);
+      expect(onNavigate).toHaveBeenCalledWith(
+        action === "tree" ? "README.md" : "notes.txt",
+        1,
+      );
+      if (action === "close tab") expect(canvasTab).not.toBeInTheDocument();
+    }
+  },
+);
+
+test.each(["chat", "hash"])(
+  "a new file request from %s preserves the dirty canvas and address on Keep",
+  async (origin) => {
+    const file = "design/flow.canvas";
+    const onNavigate = vi.fn();
+    const { rerender } = render(view({ initialPath: file, onNavigate }));
+    const request = (path: string, line: number, seq: number) =>
+      rerender(
+        view({
+          initialPath: path,
+          initialLine: line,
+          ...(origin === "chat" ? { openSeq: seq } : {}),
+          onNavigate,
+        }),
+      );
+    const keep = holdDrawConfirmation();
+    request("notes.txt", 3, 1);
+    expect(drawGuard.leaveDraw).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("tab", { name: "notes.txt" })).toBeNull();
+    await keep(false);
+    expect(onNavigate).toHaveBeenCalledWith(file, 1);
+    expect(
+      screen.getByRole("tab", { name: "flow.canvas", selected: true }),
+    ).toBeTruthy();
+    request(file, 1, 1);
+    expect(drawGuard.leaveDraw).toHaveBeenCalledTimes(1);
+
+    const discard = holdDrawConfirmation();
+    request("notes.txt", 3, 2);
+    await discard(true);
+    expect(
+      screen.getByRole("tab", { name: "notes.txt", selected: true }),
+    ).toBeTruthy();
+  },
+);
 
 test("the files window shows the workspace tree beside an empty preview", async () => {
   render(view());

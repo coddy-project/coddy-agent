@@ -8,8 +8,12 @@ package httpserver
 func mergeCanvasOpenAPI(doc map[string]interface{}) {
 	paths := doc["paths"].(map[string]interface{})
 	prop := func(kind string) map[string]interface{} { return map[string]interface{}{"type": kind} }
-	object := func(props map[string]interface{}) map[string]interface{} {
-		return map[string]interface{}{"type": "object", "properties": props}
+	object := func(props map[string]interface{}, required ...string) map[string]interface{} {
+		schema := map[string]interface{}{"type": "object", "properties": props}
+		if len(required) > 0 {
+			schema["required"] = required
+		}
+		return schema
 	}
 	id := map[string]interface{}{"name": "id", "in": "path", "required": true, "schema": prop("string"), "description": "Session id; a subagent's id acts on the canvas of the top session of its spawn tree."}
 	frameParam := map[string]interface{}{"name": "frame", "in": "path", "required": true, "schema": prop("string"), "description": "The id of the frame's node in the file."}
@@ -19,6 +23,11 @@ func mergeCanvasOpenAPI(doc map[string]interface{}) {
 	theFile := fileParam(true, "The .canvas file, relative to the session's workspace, outside dot-named folders.")
 	jsonBody := func(schema map[string]interface{}) map[string]interface{} {
 		return map[string]interface{}{"required": true, "content": map[string]interface{}{"application/json": map[string]interface{}{"schema": schema}}}
+	}
+	editBody := func(schema map[string]interface{}) map[string]interface{} {
+		body := jsonBody(schema)
+		body["description"] = "Request body limited to 1 MiB. A board written by the request is limited to 8 MiB."
+		return body
 	}
 	ok := func(description string, schema map[string]interface{}) map[string]interface{} {
 		return map[string]interface{}{"description": description, "content": map[string]interface{}{"application/json": map[string]interface{}{"schema": schema}}}
@@ -44,12 +53,39 @@ func mergeCanvasOpenAPI(doc map[string]interface{}) {
 		"x": prop("integer"), "y": prop("integer"), "width": prop("integer"), "height": prop("integer"),
 		"color": map[string]interface{}{"type": "string", "description": "A preset \"1\" to \"6\" or a hex color, as JSON Canvas writes it."},
 		"text":  prop("string"), "file": prop("string"), "url": prop("string"), "label": prop("string"),
-		"note": map[string]interface{}{"type": "string", "description": "Why a file node naming a page is not a live frame."},
+		"note":            map[string]interface{}{"type": "string", "description": "Why a file node naming a page is not a live frame."},
+		"sketch":          map[string]interface{}{"type": "boolean", "description": "True for a file node that holds a saved Canvas sketch."},
+		"truncated":       map[string]interface{}{"type": "boolean", "description": "The node's text or label is longer than the board sends; the file holds it whole."},
+		"styleAttributes": map[string]interface{}{"type": "object", "additionalProperties": prop("string"), "description": "Advanced Canvas style attributes, as the file writes them."},
 	})
 	edge := object(map[string]interface{}{
 		"id": prop("string"), "fromNode": prop("string"), "fromSide": prop("string"), "fromEnd": prop("string"),
 		"toNode": prop("string"), "toSide": prop("string"), "toEnd": prop("string"), "color": prop("string"), "label": prop("string"),
+		"truncated":       map[string]interface{}{"type": "boolean", "description": "The label is longer than the board sends; the file holds it whole."},
+		"styleAttributes": map[string]interface{}{"type": "object", "additionalProperties": prop("string")},
 	})
+	strList := func(description string) map[string]interface{} {
+		return map[string]interface{}{"type": "array", "items": prop("string"), "description": description}
+	}
+	undo := map[string]interface{}{"type": "string", "description": "An opaque, server-held token for POST .../canvas/restore; it does not contain board data."}
+	editResult := object(map[string]interface{}{
+		"id":       prop("string"),
+		"ids":      map[string]interface{}{"type": "object", "additionalProperties": prop("string"), "description": "New IDs keyed by the original IDs for a clone, or by the supplied local ID for an add."},
+		"stamp":    map[string]interface{}{"type": "string", "description": "The file's stamp after the write."},
+		"revision": prop("integer"),
+		"undo":     undo,
+		"skipped":  strList("What the write left out, with the reason."),
+		"added":    strList("IDs recorded by the write: newly added nodes or edges, or the retained node ID for a sketch replacement. A link pull lists only newly added nodes."),
+		"over":     strList("The ids of the nodes a sketch covers."),
+		"x":        prop("integer"), "y": prop("integer"),
+		"file": map[string]interface{}{"type": "string", "description": "The file a write created, relative to the workspace."},
+	})
+	editResult["required"] = []string{"stamp", "revision"}
+	expect := map[string]interface{}{"type": "object", "additionalProperties": true, "description": "Expected current field values, or null for an absent optional field. Use styleAttributes.<key> or the whole styleAttributes object to check styles. A mismatch answers 409 without writing."}
+	side := map[string]interface{}{"type": "string", "enum": []string{"top", "right", "bottom", "left"}}
+	end := map[string]interface{}{"type": "string", "nullable": true, "enum": []interface{}{"none", "arrow", nil}}
+	optionalString := map[string]interface{}{"type": "string", "nullable": true}
+	stylePatch := map[string]interface{}{"type": "object", "nullable": true, "additionalProperties": optionalString}
 	board := object(map[string]interface{}{
 		"session_id": prop("string"),
 		"file":       map[string]interface{}{"type": "string", "description": "The board's .canvas file, relative to the workspace; empty while the chat has no canvas."},
@@ -57,6 +93,7 @@ func mergeCanvasOpenAPI(doc map[string]interface{}) {
 		"revision":   map[string]interface{}{"type": "integer", "description": "Moves with every change made through the canvas in any of the chat's files."},
 		"stamp":      map[string]interface{}{"type": "string", "description": "Moves when the file changes, by whoever changed it; \"missing\" when it is gone."},
 		"error":      map[string]interface{}{"type": "string", "description": "Why the file could not be read; nothing of it is shown or written then."},
+		"agentUndo":  map[string]interface{}{"type": "string", "description": "An opaque token for POST .../canvas/restore to undo the agent's last write, while the file is still as that write left it."},
 		"frames":     map[string]interface{}{"type": "array", "items": frame},
 		"items":      map[string]interface{}{"type": "array", "items": item, "description": "The file's nodes that are not live frames."},
 		"edges":      map[string]interface{}{"type": "array", "items": edge},
@@ -110,16 +147,128 @@ func mergeCanvasOpenAPI(doc map[string]interface{}) {
 		"parameters":  []interface{}{id, frameParam, theFile},
 		"responses":   with(errs("400", "404"), "200", ok("The frame with its new address", object(map[string]interface{}{"frame": frame, "revision": prop("integer")}))),
 	}}
-	paths["/coddy/sessions/{id}/canvas/nodes"] = map[string]interface{}{"patch": map[string]interface{}{
-		"operationId": "coddyCanvasNodesUpdate", "summary": "Move or resize nodes of a canvas",
-		"description": "Frames (by a size or a device), text cards, links and groups, in one change written to the file once (a group dragged with what it holds): all of them, or none and 404 when one names a node the file does not hold. Only the nodes named are rewritten, in the key order Obsidian writes. At most 500.",
-		"parameters":  []interface{}{id, theFile},
-		"requestBody": jsonBody(object(map[string]interface{}{"nodes": map[string]interface{}{"type": "array", "items": object(map[string]interface{}{
-			"id": prop("string"), "x": prop("integer"), "y": prop("integer"), "width": prop("integer"), "height": prop("integer"),
-			"device": map[string]interface{}{"type": "string", "enum": []string{"desktop", "tablet", "phone"}, "description": "A frame's size by name, instead of width and height."},
-		})}})),
-		"responses": with(errs("400", "404"), "200", ok("Changed", object(map[string]interface{}{"revision": prop("integer")}))),
-	}}
+	paths["/coddy/sessions/{id}/canvas/nodes"] = map[string]interface{}{
+		"post": map[string]interface{}{
+			"operationId": "coddyCanvasNodeAdd", "summary": "Put a node on a canvas",
+			"description": "Adds one node - a text card, a note file, a link or a group - in one write, or, when the body names clone, copies the listed ids (a group with what lies inside it, and the edges between them) shifted by dx,dy and answers the new ids by the old. A file naming an HTML page is refused: a page goes on through POST .../canvas/frames (canvas_show). The server decides the op; one the body names is ignored. 400 for missing or invalid fields, 409 when the file changed since it was read.",
+			"parameters":  []interface{}{id, theFile},
+			"requestBody": editBody(object(map[string]interface{}{
+				"type": map[string]interface{}{"type": "string", "enum": []string{"text", "file", "link", "group"}},
+				"text": prop("string"), "file": prop("string"), "url": prop("string"), "label": prop("string"), "color": prop("string"),
+				"x": prop("integer"), "y": prop("integer"), "width": prop("integer"), "height": prop("integer"),
+				"styleAttributes": map[string]interface{}{"type": "object", "additionalProperties": prop("string")},
+				"local":           prop("string"),
+				"near":            map[string]interface{}{"type": "string", "description": "A node to place a new group near. Requires width and height instead of x and y."},
+				"edge":            object(map[string]interface{}{"from": prop("string"), "fromSide": side}),
+				"clone":           map[string]interface{}{"type": "array", "items": prop("string"), "description": "The node ids to copy instead of adding a new node."},
+				"dx":              prop("integer"), "dy": prop("integer"),
+			})),
+			"responses": with(errs("400", "404", "409"), "200", ok("What the write did", editResult)),
+		},
+		"patch": map[string]interface{}{
+			"operationId": "coddyCanvasNodesUpdate", "summary": "Change nodes of a canvas",
+			"description": "Every element is one node's patch: id plus the keys to set - geometry (x, y, width, height, a frame's device) as the drag has always sent them, and content fields (text, file, url, label, color, styleAttributes) with expect naming each changed field's value as the board last sent it; a moved value answers 409 and changes nothing, and null removes an optional key (never a required one). All the elements, or none when one fails; the file is written once. At most 500.",
+			"parameters":  []interface{}{id, theFile},
+			"requestBody": editBody(object(map[string]interface{}{"nodes": map[string]interface{}{"type": "array", "minItems": 1, "maxItems": 500, "items": object(map[string]interface{}{
+				"id": prop("string"), "x": prop("integer"), "y": prop("integer"), "width": prop("integer"), "height": prop("integer"),
+				"device": map[string]interface{}{"type": "string", "enum": []string{"desktop", "tablet", "phone"}, "description": "A frame's size by name, instead of width and height."},
+				"text":   prop("string"), "file": prop("string"), "url": prop("string"), "label": optionalString, "color": optionalString,
+				"styleAttributes": stylePatch,
+				"expect":          expect,
+			}, "id")}}, "nodes")),
+			"responses": with(errs("400", "404", "409"), "200", ok("What the write did", editResult)),
+		},
+	}
+	paths["/coddy/sessions/{id}/canvas/edges"] = map[string]interface{}{
+		"post": map[string]interface{}{
+			"operationId": "coddyCanvasEdgeAdd", "summary": "Draw an edge on a canvas",
+			"description": "One edge between two nodes in one write; toNode may name a frame's node. 400 for a missing end or a side that is not top, right, bottom or left.",
+			"parameters":  []interface{}{id, theFile},
+			"requestBody": editBody(object(map[string]interface{}{
+				"fromNode": prop("string"), "fromSide": side,
+				"toNode": prop("string"), "toSide": side,
+				"fromEnd": end, "toEnd": end, "color": optionalString, "label": optionalString,
+				"local":           prop("string"),
+				"styleAttributes": map[string]interface{}{"type": "object", "additionalProperties": prop("string")},
+			})),
+			"responses": with(errs("400", "404", "409"), "200", ok("What the write did", editResult)),
+		},
+		"patch": map[string]interface{}{
+			"operationId": "coddyCanvasEdgesUpdate", "summary": "Change edges of a canvas",
+			"description": "Every element is one edge's patch: id plus the keys to set (fromEnd, toEnd, fromSide, toSide, color, label, styleAttributes) with expect for each changed field. Use null to remove optional fields. The connected nodes cannot be changed through this route. The batch is atomic.",
+			"parameters":  []interface{}{id, theFile},
+			"requestBody": editBody(object(map[string]interface{}{"edges": map[string]interface{}{"type": "array", "minItems": 1, "maxItems": 500, "items": object(map[string]interface{}{
+				"id": prop("string"), "fromSide": side, "toSide": side, "fromEnd": end, "toEnd": end,
+				"color": optionalString, "label": optionalString,
+				"styleAttributes": stylePatch,
+				"expect":          expect,
+			}, "id")}}, "edges")),
+			"responses": with(errs("400", "404", "409"), "200", ok("What the write did", editResult)),
+		},
+	}
+	paths["/coddy/sessions/{id}/canvas/delete"] = map[string]interface{}{
+		"post": map[string]interface{}{
+			"operationId": "coddyCanvasDelete", "summary": "Remove nodes and edges of a canvas",
+			"description": "Deletes the selected nodes and edges in one undoable write. Any supplied stamp must match the current board. Without a stamp, every deleted node and edge needs complete expect values, including fields not exposed by GET; list each incident edge in the top-level edges with its own complete expect. Use the stamp for truncated nodes or edges. Naming a frame in frames requires a stamp and checks that it exists; remove the frame itself separately with DELETE .../canvas/frames/{frame}. Incomplete preconditions answer 400; stale stamps, mismatched expectations and changed incident edge lists answer 409. No changes are committed on either error.",
+			"parameters":  []interface{}{id, theFile},
+			"requestBody": editBody(object(map[string]interface{}{
+				"nodes": map[string]interface{}{"type": "array", "items": object(map[string]interface{}{
+					"id": prop("string"), "expect": expect,
+					"edges": map[string]interface{}{"type": "array", "items": prop("string"), "description": "Incident edge IDs, excluding edges incident to frames selected in frames. Without a stamp these IDs also need entries with complete expect values in the top-level edges array."},
+				})},
+				"edges":  map[string]interface{}{"type": "array", "items": object(map[string]interface{}{"id": prop("string"), "expect": expect})},
+				"frames": map[string]interface{}{"type": "array", "items": prop("string")},
+				"stamp":  prop("string"),
+			})),
+			"responses": with(errs("400", "404", "409"), "200", ok("The removal, with its undo token", editResult)),
+		},
+	}
+	restore := object(map[string]interface{}{"undo": undo})
+	restore["required"] = []string{"undo"}
+	paths["/coddy/sessions/{id}/canvas/restore"] = map[string]interface{}{
+		"post": map[string]interface{}{
+			"operationId": "coddyCanvasRestore", "summary": "Undo a canvas write",
+			"description": "Restores a board using an opaque, server-held undo token scoped to the session, workspace and board. The full write response may be posted back unchanged. The token is single-use, may be evicted or lost on restart, and cannot overwrite a later edit. Unavailable, differently scoped, used or stale tokens answer 409. Restore does not restore deleted page frames or remove sketch files.",
+			"parameters":  []interface{}{id, theFile},
+			"requestBody": editBody(restore),
+			"responses":   with(errs("400", "404", "409"), "200", ok("What the restore did", editResult)),
+		},
+	}
+	point := object(map[string]interface{}{"x": prop("number"), "y": prop("number")})
+	point["required"] = []string{"x", "y"}
+	shape := object(map[string]interface{}{
+		"kind":  map[string]interface{}{"type": "string", "enum": []string{"pen", "rect", "ellipse", "arrow", "text"}},
+		"color": map[string]interface{}{"type": "string", "pattern": "^#[0-9a-fA-F]{6}$"},
+		"width": prop("number"), "size": prop("number"), "text": prop("string"),
+		"a": point, "b": point, "at": point,
+		"points": map[string]interface{}{"type": "array", "items": point}, "pressures": map[string]interface{}{"type": "array", "items": prop("number")},
+	})
+	shape["required"] = []string{"kind", "color"}
+	shape["description"] = "Board coordinates. Pen uses width, points and optional pressures; rect, ellipse and arrow use width, a and b; text uses size, at and text."
+	sketch := object(map[string]interface{}{
+		"shapes":  map[string]interface{}{"type": "array", "minItems": 1, "maxItems": 5000, "items": shape},
+		"over":    map[string]interface{}{"type": "array", "maxItems": 50, "items": prop("string")},
+		"replace": prop("string"), "stamp": prop("string"),
+	})
+	sketch["required"] = []string{"shapes"}
+	paths["/coddy/sessions/{id}/canvas/sketches"] = map[string]interface{}{
+		"post": map[string]interface{}{
+			"operationId": "coddyCanvasSketch", "summary": "Save a drawing as a node of a canvas",
+			"description": "Saves board-coordinate shapes as a new SVG under sketches/ beside the board. The generated SVG is limited to 4,000,000 bytes. over names the covered node IDs. To redraw an existing sketch node, send replace and the current board stamp; a stale stamp answers 409. Replacement retains the existing node ID, returned in id and added. The result names the new SVG in file and the retained covered IDs in over.",
+			"parameters":  []interface{}{id, theFile},
+			"requestBody": editBody(sketch),
+			"responses":   with(errs("400", "404", "409"), "200", ok("The sketch node and its file", editResult)),
+		},
+	}
+	paths["/coddy/sessions/{id}/canvas/links"] = map[string]interface{}{
+		"post": map[string]interface{}{
+			"operationId": "coddyCanvasLinks", "summary": "Pull a note's links onto a canvas",
+			"description": "Pulls links from accessible, non-ignored Markdown notes. dir out pulls the selected note's links; dir in pulls backlinks. Adds at most 30 nodes and avoids duplicate edges. added lists new nodes and skipped lists skipped targets. If the filesystem scan budget is exhausted, the request answers 400 with link scan limit reached; no links were added, and the board is unchanged. If link resolution later reaches its own limits, the request can succeed with partial results and link scan limit reached in skipped. An invalid note or direction also answers 400.",
+			"parameters":  []interface{}{id, theFile},
+			"requestBody": editBody(object(map[string]interface{}{"node": prop("string"), "dir": map[string]interface{}{"type": "string", "enum": []string{"in", "out"}}}, "node", "dir")),
+			"responses":   with(errs("400", "404", "409"), "200", ok("What the pull did", editResult)),
+		},
+	}
 	paths["/coddy/sessions/{id}/canvas/frames/{frame}/report"] = map[string]interface{}{"post": map[string]interface{}{
 		"operationId": "coddyCanvasFrameReport", "summary": "Report what the browser saw in a frame",
 		"description": "Kept in memory, the newest per frame, at most 20 console lines of at most 1,000 characters; canvas_inspect reads it. stamp names the files the frame was loaded for; closed says the frame was put away.",

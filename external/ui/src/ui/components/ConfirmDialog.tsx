@@ -53,6 +53,8 @@ export type ConfirmDialogProps = {
   panel?: boolean;
   /** Keep the panel opaque over the content behind it. */
   opaque?: boolean;
+  /** Optional portal host, for dialogs inside a fullscreen element. */
+  container?: Element | null;
 } & (
   | { onConfirm: () => void; confirmLink?: never }
   | {
@@ -324,6 +326,6 @@ export function ConfirmDialog(props: ConfirmDialogProps) {
         </div>
       </div>
     </div>,
-    document.body,
+    props.container ?? document.body,
   );
 }
