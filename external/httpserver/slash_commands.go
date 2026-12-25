@@ -216,6 +216,7 @@ func (s *Server) coddySlashCommandsGet(w http.ResponseWriter, r *http.Request) {
 	}
 	prefix := strings.TrimSpace(q.Get("prefix"))
 	filtered := skills.FilterSummariesByPrefix(sums, prefix)
+	filtered = skills.SearchSlashCommands(filtered, q.Get("q"), func(row skills.SkillSummary) string { return row.Name })
 	pageItems, total, hasMore := skills.PaginateSkillSummaries(filtered, page, pageSize)
 
 	w.Header().Set("Content-Type", "application/json")
@@ -246,7 +247,8 @@ func (s *Server) coddyCommandsGet(w http.ResponseWriter, r *http.Request) {
 		st = s.mgr.SessionByID(sid)
 	}
 	items := session.BuiltinCommandRows(cfg, st, session.ActionCommandRows(cfg))
-	if prefix := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(r.URL.Query().Get("prefix")), "/")); prefix != "" {
+	q := r.URL.Query()
+	if prefix := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(q.Get("prefix")), "/")); prefix != "" {
 		filtered := items[:0:0]
 		for _, it := range items {
 			if strings.HasPrefix(it.Name, prefix) {
@@ -255,6 +257,7 @@ func (s *Server) coddyCommandsGet(w http.ResponseWriter, r *http.Request) {
 		}
 		items = filtered
 	}
+	items = skills.SearchSlashCommands(items, q.Get("q"), func(row session.CommandRow) string { return row.Name })
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]interface{}{
 		"object": "coddy.commands",

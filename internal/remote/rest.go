@@ -418,7 +418,8 @@ func (h *Handler) ToolCallResult(sessionID, toolCallID string) (string, bool) {
 // ---- command catalogs ----
 
 type commandItemsResponse struct {
-	Items []struct {
+	HasMore bool `json:"has_more"`
+	Items   []struct {
 		Name        string `json:"name"`
 		Description string `json:"description,omitempty"`
 	} `json:"items"`
@@ -429,41 +430,57 @@ type commandItemsResponse struct {
 func (h *Handler) commandCatalog(ctx context.Context, sessionID string) []acp.AvailableCommand {
 	seen := map[string]bool{}
 	var out []acp.AvailableCommand
+	add := func(page commandItemsResponse) {
+		for _, it := range page.Items {
+			if it.Name == "" || seen[it.Name] {
+				continue
+			}
+			seen[it.Name] = true
+			out = append(out, acp.AvailableCommand{Name: it.Name, Description: it.Description})
+		}
+	}
 	var builtins commandItemsResponse
 	if err := h.getJSON(ctx, "/coddy/commands", &builtins); err != nil {
 		h.log.Warn("remote commands catalog", "error", err)
+	} else {
+		add(builtins)
 	}
-	for _, it := range builtins.Items {
-		if it.Name == "" || seen[it.Name] {
-			continue
+
+	// Share the original timeout and response budget across all skill pages.
+	ctx, cancel := context.WithTimeout(ctx, restTimeout)
+	defer cancel()
+	remaining := int64(4 << 20)
+	for page := 1; remaining > 0; page++ {
+		path := fmt.Sprintf("/coddy/slash-commands?page=%d&page_size=200", page)
+		req, err := h.newRequest(ctx, http.MethodGet, path, nil)
+		if err != nil {
+			h.log.Warn("remote slash-commands request", "error", err)
+			break
 		}
-		seen[it.Name] = true
-		out = append(out, acp.AvailableCommand{Name: it.Name, Description: it.Description})
-	}
-	q := url.Values{"page": {"1"}, "page_size": {"200"}}
-	req, err := h.newRequest(ctx, http.MethodGet, "/coddy/slash-commands?"+q.Encode(), nil)
-	if err == nil {
 		if sessionID != "" {
 			req.Header.Set("X-Coddy-Session-ID", sessionID)
 		}
-		rctx, cancel := context.WithTimeout(ctx, restTimeout)
-		defer cancel()
-		req = req.WithContext(rctx)
-		if res, derr := h.hc.Do(req); derr == nil {
-			body, _ := io.ReadAll(io.LimitReader(res.Body, 4<<20))
-			_ = res.Body.Close()
-			var skillsPage commandItemsResponse
-			if res.StatusCode == http.StatusOK && json.Unmarshal(body, &skillsPage) == nil {
-				for _, it := range skillsPage.Items {
-					if it.Name == "" || seen[it.Name] {
-						continue
-					}
-					seen[it.Name] = true
-					out = append(out, acp.AvailableCommand{Name: it.Name, Description: it.Description})
-				}
-			}
-		} else {
-			h.log.Warn("remote slash-commands catalog", "error", derr)
+		res, err := h.hc.Do(req)
+		if err != nil {
+			h.log.Warn("remote slash-commands catalog", "error", err)
+			break
+		}
+		body, err := io.ReadAll(io.LimitReader(res.Body, remaining))
+		_ = res.Body.Close()
+		if err != nil || res.StatusCode != http.StatusOK {
+			h.log.Warn("remote slash-commands response", "status", res.StatusCode, "error", err)
+			break
+		}
+		var skills commandItemsResponse
+		if err := json.Unmarshal(body, &skills); err != nil {
+			h.log.Warn("remote slash-commands page", "error", err)
+			break
+		}
+		remaining -= int64(len(body))
+		before := len(out)
+		add(skills)
+		if !skills.HasMore || len(skills.Items) == 0 || (page > 1 && len(out) == before) {
+			break
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })

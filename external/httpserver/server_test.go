@@ -2391,6 +2391,43 @@ func TestResponsesDirectPersistsAssistantModel(t *testing.T) {
 	}
 }
 
+func TestCoddySlashCommandsSubstringSearch(t *testing.T) {
+	var s skCWDFeatureState
+	if err := s.reset(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(s.close)
+	t.Setenv("HOME", s.home)
+	t.Setenv("USERPROFILE", s.home)
+	for _, name := range []string{"app-init", "init", "init-db", "rpa-init", "rpa-test"} {
+		if err := s.coddyHomeHasSkill(name, "Example"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.startServerNoSkillDirs(); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		query string
+		names []string
+		total float64
+		more  bool
+	}{
+		{"page=1&q=+%2FINIT+", []string{"init", "init-db"}, 4, true},
+		{"page=2&q=init", []string{"app-init", "rpa-init"}, 4, false},
+		{"page=1&prefix=init", []string{"init", "init-db"}, 2, false},
+		{"page=1&prefix=RPA&q=init", []string{"rpa-init"}, 1, false},
+		{"page=1&q=.*", nil, 0, false},
+	} {
+		if err := s.do(http.MethodGet, "/coddy/slash-commands?page_size=2&"+tc.query, nil, false); err != nil {
+			t.Fatal(err)
+		}
+		if s.status != http.StatusOK || !slices.Equal(s.itemNames(), tc.names) || s.body["total"] != tc.total || s.body["has_more"] != tc.more {
+			t.Errorf("%s: status %d, body %v; want %v total %v more %v", tc.query, s.status, s.body, tc.names, tc.total, tc.more)
+		}
+	}
+}
+
 func TestCoddySlashCommandsGetPagingAndPrefix(t *testing.T) {
 	root := t.TempDir()
 	// The default skill folders are read beside skills.dirs, ~/.agents/skills
@@ -2558,6 +2595,14 @@ func TestCoddyCommandsEndpoint(t *testing.T) {
 		}
 	}
 
+	_, _, matches := get("/coddy/commands?q=lug")
+	if len(matches) != 1 || matches[0]["name"] != "plugin" {
+		t.Errorf("q=lug: %v", matches)
+	}
+	_, _, none := get("/coddy/commands?q=lug&prefix=mo")
+	if none == nil || len(none) != 0 {
+		t.Errorf("expected an empty array, got %#v", none)
+	}
 	_, _, pl := get("/coddy/commands?prefix=plug")
 	if len(pl) != 1 || pl[0]["name"] != "plugin" {
 		t.Fatalf("prefix filter = %+v, want only plugin", pl)

@@ -768,8 +768,9 @@ func openAPISpec() map[string]interface{} {
 						map[string]interface{}{
 							"name": "prefix", "in": "query", "required": false,
 							"schema":      map[string]string{"type": "string"},
-							"description": "Case-insensitive filter on command name.",
+							"description": "Case-insensitive name prefix.",
 						},
+						slashSearchParam(),
 					},
 					"responses": map[string]interface{}{
 						"200": map[string]interface{}{
@@ -797,8 +798,9 @@ func openAPISpec() map[string]interface{} {
 						map[string]interface{}{
 							"name": "prefix", "in": "query", "required": false,
 							"schema":      map[string]string{"type": "string"},
-							"description": "Case-insensitive filter on command name.",
+							"description": "Case-insensitive name prefix.",
 						},
+						slashSearchParam(),
 					},
 					"responses": map[string]interface{}{
 						"200": map[string]interface{}{
@@ -6188,6 +6190,14 @@ func jsonSchemaResponse(description, ref string) map[string]interface{} {
 				"schema": map[string]interface{}{"$ref": ref},
 			},
 		},
+	}
+}
+
+func slashSearchParam() map[string]interface{} {
+	return map[string]interface{}{
+		"name": "q", "in": "query", "required": false,
+		"schema":      map[string]string{"type": "string"},
+		"description": "Case-insensitive name substring, applied together with prefix. Surrounding whitespace and one leading slash are ignored. An empty query has no effect. Exact names come first, then prefixes, then other matches, in catalog order within each group, before pagination.",
 	}
 }
 

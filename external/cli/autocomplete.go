@@ -13,6 +13,7 @@ import (
 	"github.com/EvilFreelancer/coddy-agent/external/cli/tui"
 	"github.com/EvilFreelancer/coddy-agent/internal/mention"
 	"github.com/EvilFreelancer/coddy-agent/internal/session"
+	"github.com/EvilFreelancer/coddy-agent/internal/skills"
 )
 
 // mentionListLimit is how many "@" candidates the list holds; the total the
@@ -104,22 +105,9 @@ func (p *completionProvider) Suggestions(lines []string, cursorLine, cursorCol i
 	before := line[:cursorCol]
 
 	// Slash commands: only on the first line, message starting with "/".
-	// An exact value match sorts first so enter picks it over longer
-	// prefix-sharing commands (pi behavior: an exact name wins over the longer
-	// names it prefixes).
 	if cursorLine == 0 && strings.HasPrefix(line, "/") && !strings.Contains(before, " ") {
 		p.closeToken()
-		prefix := strings.ToLower(strings.TrimPrefix(before, "/"))
-		var exact, rest []tui.AutocompleteItem
-		for _, item := range p.commands() {
-			lowered := strings.ToLower(item.Value)
-			if lowered == prefix {
-				exact = append(exact, item)
-			} else if strings.HasPrefix(lowered, prefix) {
-				rest = append(rest, item)
-			}
-		}
-		return append(exact, rest...)
+		return skills.SearchSlashCommands(p.commands(), before, func(item tui.AutocompleteItem) string { return item.Value })
 	}
 
 	if at, query, ok := mentionTokenAt(before); ok {
