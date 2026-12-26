@@ -16,3 +16,6 @@ Feature: Navigate a board and position cards
 
   Scenario: Refer to several page elements in one message
     Then the chat composer opens over the board with removable inline picks
+
+  Scenario: Undo a drawing step without leaving Draw
+    Then the undo arrow removes only the last mark and Exit asks before discarding the rest

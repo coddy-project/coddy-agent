@@ -167,7 +167,7 @@ On the [Canvas](../features/canvas.md), board shortcuts leave text fields alone.
 | Enter | editing a single-line label or URL | save the value |
 | Escape | editing a card, label or URL | cancel the edit |
 | V / P / O / R / A / T / E | Draw | select Move, Pen, Ellipse, Rectangle, Arrow, Text or Eraser |
-| Ctrl+Z / Cmd+Z | Draw | undo the last drawing change |
+| Ctrl+Z / Cmd+Z | Draw | undo the last drawing change, or a text edit while typing a label |
 | Escape | Draw | cancel the current gesture or leave Draw; confirm before discarding unsaved changes |
 
 ### Composer and workspace pickers

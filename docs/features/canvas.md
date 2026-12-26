@@ -120,7 +120,7 @@ On a Markdown note, **Pull outgoing links** adds notes it links to. **Pull backl
 
 ## Drawing and asking for changes
 
-Choose **Draw** and mark a card or sketch in an empty spot. **Move** moves marks, not the cards underneath. The **Eraser** removes a whole shape. Use `Ctrl`+`Z` (`Cmd`+`Z` on Mac) to undo a stroke, move or erasure. If you leave with unsaved changes, **Keep** returns to the drawing without saving it.
+Choose **Draw** and mark a card or sketch in an empty spot. **Move** moves marks, not the cards underneath. The **Eraser** removes a whole shape. The **Undo last action** arrow undoes one stroke, move or erasure. `Ctrl`+`Z` (`Cmd`+`Z` on Mac) does the same, even with a Russian keyboard layout. While you type a label, the shortcut undoes your last text edit instead. If you click **Exit** with unsaved changes, choose **Stay** to continue drawing or **Exit without saving** to discard them.
 
 ![A pen mark on the checkout card](../assets/canvas/canvas-draw-draft-dark-1280.png)
 

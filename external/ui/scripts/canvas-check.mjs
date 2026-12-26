@@ -1053,6 +1053,51 @@ async function checkDraw(sid, width) {
       () => done.isEnabled(),
       writeTimeout,
     );
+    if (!phone && ENGINE === "chromium") {
+      const strokes = surface.locator(":scope > g > g");
+      const firstStroke = await strokes.first().innerHTML();
+      const addStroke = async () => {
+        await page.mouse.move(stroke[0][0], stroke[0][1] + 30);
+        await page.mouse.down();
+        for (const [px, py] of stroke.slice(1))
+          await page.mouse.move(px, py + 30, { steps: 3 });
+        await page.mouse.up();
+        await until(
+          "a second draw stroke",
+          async () => (await strokes.count()) === 2,
+          writeTimeout,
+        );
+      };
+      const oneOriginal = async () =>
+        (await strokes.count()) === 1 &&
+        (await strokes.first().innerHTML()) === firstStroke;
+      const checkUndo = async (label, action) => {
+        await addStroke();
+        await action();
+        check(label, await until(label, oneOriginal, writeTimeout));
+      };
+      await checkUndo("the draw Undo button removes only the last stroke", () =>
+        toolbar.getByTestId("canvas-draw-undo").click(),
+      );
+      await checkUndo("Ctrl+Z removes only the last draw stroke", () =>
+        page.keyboard.press("Control+z"),
+      );
+      await checkUndo(
+        "Ctrl+я with KeyZ removes only the last draw stroke",
+        () =>
+          page.evaluate(() => {
+            document.activeElement.dispatchEvent(
+              new KeyboardEvent("keydown", {
+                key: "я",
+                code: "KeyZ",
+                ctrlKey: true,
+                bubbles: true,
+                cancelable: true,
+              }),
+            );
+          }),
+      );
+    }
     await shoot(page, `canvas-draw-dark-${width}`);
     await done.click({ timeout: writeTimeout });
     const sketch = await until(

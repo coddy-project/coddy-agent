@@ -19,7 +19,7 @@ function title(n: Entry) {
   if ("fromNode" in n) return n.label || n.id;
   return n.label || n.text || n.file || n.url || n.id;
 }
-export function letter(e: KeyboardEvent, key: string) {
+export function letter(e: Pick<KeyboardEvent, "key" | "code">, key: string) {
   return /^[a-z]$/i.test(e.key)
     ? e.key.toLowerCase() === key
     : e.code === `Key${key.toUpperCase()}`;
