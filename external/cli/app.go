@@ -11,6 +11,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/EvilFreelancer/coddy-agent/external/cli/tui"
 	"github.com/EvilFreelancer/coddy-agent/internal/acp"
@@ -491,9 +493,7 @@ func (a *App) ApplyStartupOptions(ctx context.Context, model, mode, permMode str
 func (a *App) adoptSession(id string, modes *acp.ModeState, opts []acp.ConfigOption) {
 	switched := id != a.sessionID
 	if switched {
-		a.panels.frames = nil
-		a.panels.focus = false
-		a.panels.active = ""
+		a.panels.reset()
 		a.remoteTurnActive, a.remoteActivityRevision = false, 0
 		a.queue.Reset()
 		a.resetGoal()
@@ -584,6 +584,9 @@ func (a *App) populateHeader() {
 	if st != nil {
 		cwd = st.GetCWD()
 		group = st.WorkspaceGroup()
+	}
+	if cwd != a.headerCWD {
+		a.panels.reset()
 	}
 	a.headerCWD = cwd
 	contextFiles, unreadFiles := standingContextFiles(cfg, cwd, group)
@@ -826,6 +829,13 @@ func (a *App) OnTerminalResize() {
 
 // handleGlobalKey processes app-level bindings before the focused component.
 func (a *App) handleGlobalKey(data []byte) bool {
+	// ParseKey normalizes ASCII and leaves multibyte text to the editor.
+	// A focused drawing can bind one literal printable character.
+	if a.modal == nil && a.panels.focus {
+		if r, size := utf8.DecodeRune(data); size == len(data) && r != utf8.RuneError && unicode.IsPrint(r) {
+			return a.panelKey(string(r))
+		}
+	}
 	key, ok := tui.ParseKey(data)
 	if !ok {
 		return false
@@ -1508,6 +1518,7 @@ func (a *App) pickSessionBlocking(ctx context.Context) error {
 // the background because replay is synchronous).
 func (a *App) loadSession(ctx context.Context, id string) error {
 	a.resetTranscript()
+	a.panels.reset()
 	a.sessionID = id
 	type loadResult struct {
 		err  error

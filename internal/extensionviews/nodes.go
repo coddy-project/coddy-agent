@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/EvilFreelancer/coddy-agent/internal/extensions"
 )
@@ -105,7 +106,7 @@ func staticLines(n *Node) int {
 
 type builder struct {
 	root                  *Node
-	lineLimit             int
+	lineLimit, pageEnd    int
 	ctx                   context.Context
 	m                     *mount
 	surface               string
@@ -197,6 +198,10 @@ func (b *builder) walk(n *Node, depth int, row string, g *guest) error {
 		}
 		n.Start = min(max(0, b.m.start), max(0, n.Count-page))
 		end := min(n.Count, n.Start+page)
+		if b.pageEnd > 0 {
+			end = min(b.pageEnd, n.Count)
+			n.Start = max(0, end-page)
+		}
 		p := b.payload(g)
 		p["range"] = map[string]int{"start": n.Start, "end": end}
 		p["listId"] = n.ID
@@ -219,6 +224,9 @@ func (b *builder) walk(n *Node, depth int, row string, g *guest) error {
 				return err
 			}
 		}
+		if b.surface == "cli" {
+			b.fitRows(n, page)
+		}
 		return nil
 	case "button", "input":
 		if !name(n.Label) {
@@ -238,8 +246,14 @@ func (b *builder) walk(n *Node, depth int, row string, g *guest) error {
 		}
 		for _, r := range n.Regions {
 			x, y, w, h := r.Rect[0], r.Rect[1], r.Rect[2], r.Rect[3]
-			if x < 0 || y < 0 || w < 1 || h < 1 || x > b.width-w || y > n.Height-h || !name(r.Label) || !clean(r.Key) || len(r.Key) > 1 {
+			if x < 0 || y < 0 || w < 1 || h < 1 || x > b.width-w || y > n.Height-h || !name(r.Label) {
 				return errTree
+			}
+			if r.Key != "" {
+				key, size := utf8.DecodeRuneInString(r.Key)
+				if size != len(r.Key) || key == utf8.RuneError || !unicode.IsPrint(key) {
+					return errTree
+				}
 			}
 			if err := b.add(r.ID, row, g); err != nil {
 				return err
@@ -265,4 +279,57 @@ func (b *builder) payload(g *guest) map[string]any {
 		p["storage"] = json.RawMessage(b.m.kv)
 	}
 	return p
+}
+
+// A range counts items, but a console page counts terminal lines. Page Up
+// packs from the old first item backwards so varying heights leave no gaps.
+func (b *builder) fitRows(n *Node, limit int) {
+	rows := n.Children
+	start, end := 0, len(rows)
+	if b.pageEnd > 0 {
+		start = end
+		for start > 0 {
+			size := max(1, staticLines(&rows[start-1]))
+			if size > limit && start < end {
+				break
+			}
+			limit -= size
+			start--
+		}
+	} else {
+		// A range near the end may have been aligned to the last full page.
+		// Keep the requested item reachable even if the earlier rows are tall.
+		if len(rows) > 0 && b.m.start > n.Start {
+			total := 0
+			for i := range rows {
+				total += max(1, staticLines(&rows[i]))
+			}
+			if total > limit {
+				start = min(len(rows)-1, b.m.start-n.Start)
+			}
+		}
+		end = start
+		for end < len(rows) {
+			size := max(1, staticLines(&rows[end]))
+			if size > limit && end > start {
+				break
+			}
+			limit -= size
+			end++
+		}
+	}
+	if start > 0 || end < len(rows) {
+		visible := map[string]bool{}
+		for _, row := range rows[start:end] {
+			visible[row.Key] = true
+		}
+		for action := range b.actions {
+			if action.RowKey != "" && !visible[action.RowKey] {
+				delete(b.actions, action)
+			}
+		}
+	}
+	n.Children = rows[start:end]
+	n.Start += start
+	b.m.start = n.Start
 }

@@ -35,6 +35,7 @@ func (s *Server) registerViewRoutes() {
 			return
 		}
 		delete(clients, key)
+		c.expires.Stop()
 		mu.Unlock()
 		c.mu.Lock()
 		defer c.mu.Unlock()
@@ -62,6 +63,29 @@ func (s *Server) registerViewRoutes() {
 		home := s.activeCfg().Paths.Home
 		auth := sha256.Sum256([]byte(r.Header.Get("Authorization") + "\x00" + r.Header.Get("Cookie")))
 		token := req.Token
+		opening := token == "" && !req.Close && req.Input == nil
+		var c *viewClient
+		if !opening {
+			mu.Lock()
+			c = clients[token]
+			mu.Unlock()
+			if c == nil || c.auth != auth || c.home != home || c.session != req.Session || c.surface != surface {
+				http.Error(w, errorJSON("view expired"), http.StatusConflict)
+				return
+			}
+			// An owner can release a lease even after the session moved or closed.
+			if req.Close {
+				drop(token, c)
+				w.WriteHeader(http.StatusNoContent)
+				return
+			}
+		}
+		published := false
+		defer func() {
+			if c != nil && (!published || r.Context().Err() != nil) {
+				drop(token, c)
+			}
+		}()
 		if s.mgr == nil {
 			http.Error(w, errorJSON("session unavailable"), http.StatusNotFound)
 			return
@@ -72,10 +96,8 @@ func (s *Server) registerViewRoutes() {
 			return
 		}
 		cwd := state.GetCWD()
-		mu.Lock()
-		c := clients[token]
-		opening := token == "" && !req.Close && req.Input == nil
 		if opening {
+			mu.Lock()
 			if len(clients) >= 32 {
 				mu.Unlock()
 				w.Header().Set("Retry-After", "5")
@@ -86,29 +108,21 @@ func (s *Server) registerViewRoutes() {
 			c = &viewClient{host: extensionviews.New(home, req.Session, cwd, surface), surface: surface, auth: auth, session: req.Session, home: home, cwd: cwd}
 			clients[token] = c
 			c.expires = time.AfterFunc(90*time.Second, func() { drop(token, c) })
-		}
-		mu.Unlock()
-		if c == nil || c.auth != auth || c.home != home || c.session != req.Session || c.cwd != cwd || c.surface != surface {
+			mu.Unlock()
+		} else if c.cwd != cwd {
 			http.Error(w, errorJSON("view expired"), http.StatusConflict)
 			return
 		}
-		if req.Close {
-			c.expires.Stop()
-			drop(token, c)
-			w.WriteHeader(http.StatusNoContent)
-			return
-		}
-		published := false
-		if opening {
-			defer func() {
-				if !published || r.Context().Err() != nil {
-					c.expires.Stop()
-					drop(token, c)
-				}
-			}()
-		}
 		c.mu.Lock()
 		defer c.mu.Unlock()
+		// Expiry or a concurrent close may have removed the host while we waited.
+		mu.Lock()
+		current := clients[token] == c
+		mu.Unlock()
+		if !current {
+			http.Error(w, errorJSON("view expired"), http.StatusConflict)
+			return
+		}
 		c.expires.Reset(90 * time.Second)
 		if r.Context().Err() != nil {
 			return

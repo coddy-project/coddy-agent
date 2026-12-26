@@ -303,3 +303,30 @@ test("clears a reply only after the server confirms the action", async () => {
   accept(Response.json({ ...lease, accepted: true }));
   await waitFor(() => expect(input.value).toBe(""));
 });
+
+test("releases the current lease after a failed panel request", async () => {
+  const calls: { token: string; close?: boolean }[] = [];
+  request.mockImplementation(async (_path: string, init: RequestInit) => {
+    const body = JSON.parse(String(init.body));
+    calls.push(body);
+    if (body.close) return new Response(null, { status: 204 });
+    if (body.token) throw new Error("offline");
+    return Response.json({
+      token: "lease",
+      frames: [
+        {
+          key: "demo/main",
+          title: "Panel",
+          placement: "abovePrompt",
+          revision: 1,
+          view: { type: "button", action: "test", label: "Refresh" },
+        },
+      ],
+    });
+  });
+  render(<Screen />);
+  fireEvent.click(await screen.findByText("Refresh"));
+  await waitFor(() =>
+    expect(calls).toContainEqual({ session: "s", token: "lease", close: true }),
+  );
+});

@@ -48,10 +48,10 @@ func (g *guest) close() {
 }
 func (g *guest) load(ctx context.Context, pred bool) error {
 	file := g.entry.Views.Entry
-	init := "setup(activate)"
+	init := `globalThis.__dispatch("activate", activate)`
 	if pred {
 		file = g.h.Entry
-		init = "registerRecommendations(register)"
+		init = `globalThis.__dispatch("register", registerRecommendations)`
 	}
 	src, err := extensions.NewStore(g.home).EnabledAsset(g.entry.ID, g.entry.SHA256, file)
 	if err != nil {
@@ -71,7 +71,10 @@ func (g *guest) load(ctx context.Context, pred bool) error {
 	// Keep the package's top-level JS on its original startup budget.
 	setup, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	return g.vm.Eval(setup, bridge+"\n"+string(src)+"\n;"+init, true)
+	if err := g.vm.Eval(setup, bridge, false); err != nil {
+		return err
+	}
+	return g.vm.Eval(setup, string(src)+"\n;"+init, true)
 }
 
 type reply struct {

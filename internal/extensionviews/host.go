@@ -368,6 +368,9 @@ func (m *mount) update(ctx context.Context, h *Host, w, height int, sidebar bool
 	if in != nil && in.Key == m.frame.Key && in.Revision == m.frame.Revision {
 		dirty = true
 		if in.ID == "$scroll" {
+			if h.surface == "cli" && in.Start < m.start {
+				b.pageEnd = m.start
+			}
 			m.start = min(max(0, in.Start), 10000000)
 			in.Handled = true
 		} else if target := m.actions[in.Action]; target != nil && len(in.Value) <= 4096 && clean(in.Value) {
@@ -424,7 +427,7 @@ func (m *mount) update(ctx context.Context, h *Host, w, height int, sidebar bool
 	if !dirty {
 		return nil
 	}
-	if slices.Contains(g.h.Uses, "workspace.read") && !m.canReadEdits() && h.cwd != "" && m.files == nil {
+	if slices.Contains(g.h.Uses, "workspace.read") && h.cwd != "" && m.files == nil {
 		files, err := directory(h.cwd, m.dir)
 		if err != nil {
 			return err

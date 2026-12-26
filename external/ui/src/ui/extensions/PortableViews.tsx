@@ -654,6 +654,15 @@ export function usePortableViews(
     }[] = [];
     let retryAfter = 0;
     const controller = new AbortController();
+    const release = () => {
+      if (token)
+        void extensionRequest("/views", {
+          method: "POST",
+          headers: json,
+          body: JSON.stringify({ session, token, close: true }),
+        }).catch(() => {});
+      token = "";
+    };
     const poll = async () => {
       if (running || dead || Date.now() < retryAfter) return;
       running = true;
@@ -680,12 +689,15 @@ export function usePortableViews(
         });
         const data = await response.json();
         job?.done?.(!dead && data.accepted === true);
-        if (!dead) {
-          token = data.token;
+        token = data.token;
+        if (dead) {
+          release();
+        } else {
+          const lease = token;
           const frames: Frame[] = data.frames;
           set((old) =>
             old?.session === session &&
-            old.token === token &&
+            old.token === lease &&
             old.frames.length === frames.length &&
             frames.every(
               (frame, i) =>
@@ -693,13 +705,13 @@ export function usePortableViews(
                 frame.revision === old.frames[i]?.revision,
             )
               ? old
-              : { session, token, frames },
+              : { session, token: lease, frames },
           );
         }
       } catch (err) {
         if (err instanceof Error && "status" in err && err.status === 503)
           retryAfter = Date.now() + 5000;
-        token = "";
+        release();
         job?.done?.(false);
         for (const item of queue.splice(0)) item.done?.(false);
         if (!dead) set(null);
@@ -721,12 +733,7 @@ export function usePortableViews(
       for (const item of queue.splice(0)) item.done?.(false);
       controller.abort();
       window.clearInterval(timer);
-      if (token)
-        void extensionRequest("/views", {
-          method: "POST",
-          headers: json,
-          body: JSON.stringify({ session, token, close: true }),
-        }).catch(() => {});
+      release();
     };
   }, [session, enabled]);
   if (!session) return [];

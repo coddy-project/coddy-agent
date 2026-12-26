@@ -3,6 +3,9 @@ package extensionviews
 import (
 	"archive/zip"
 	"bytes"
+	"os"
+	"path/filepath"
+	"strconv"
 	"testing"
 )
 
@@ -64,5 +67,93 @@ func TestVirtualWindowAndBadGuest(t *testing.T) {
 	check(t, err)
 	if len(next) != 4 || next[0].View == nil || next[0].View.Start != 99992 || next[0].View.Children[7].Key != "99999" {
 		t.Fatal(next)
+	}
+}
+
+func TestControllerModuleIsolationAndWorkspace(t *testing.T) {
+	home := t.TempDir()
+	var buf bytes.Buffer
+	archive := zip.NewWriter(&buf)
+	for name, src := range map[string]string{
+		"manifest.json": `{"api":5,"id":"combined","version":"1","name":"Combined",
+   "permissions":["views.render","workspace.read","changes.read"],
+   "views":{"entry":"main.js","panels":[{"id":"main","title":"Combined","placement":"right",
+    "events":["file.editApplied"],"renderer":{"kind":"js","handler":"main","uses":["workspace.read","changes.read"]}}]}}`,
+		"main.js": `let controller = null;
+    const handlers = {}, setup = true, ui = null;
+    export function activate({views,ui}) {
+      views.register("main",()=>({
+        onEvent({data}) { controller = data.patch },
+        render({files}) {
+          console.log("diagnostic");
+          return ui.Text(controller || files.join(","))
+        }
+      }))
+    }`,
+	} {
+		f, err := archive.Create(name)
+		check(t, err)
+		_, err = f.Write([]byte(src))
+		check(t, err)
+	}
+	check(t, archive.Close())
+	install(t, home, buf.Bytes())
+	wd := t.TempDir()
+	check(t, os.WriteFile(filepath.Join(wd, "example.txt"), nil, 0600))
+	h := New(home, "session", wd, "cli")
+	defer h.Close()
+	if got := frames(t, h, nil)[0].View.Text; got != "example.txt" {
+		t.Fatal(got)
+	}
+	Edit(home, "session", wd, "example.txt", "old", "new")
+	if got := frames(t, h, nil)[0].View.Text; got != "- old\n+ new\n" {
+		t.Fatal(got)
+	}
+}
+
+func TestRegionShortcut(t *testing.T) {
+	for _, tc := range []struct {
+		key string
+		ok  bool
+	}{{"", true}, {"я", true}, {"яа", false}, {"up", false}, {"\n", false}} {
+		b := builder{budget: 8, width: 40, actions: map[Action]*guest{}}
+		n := Node{Type: "draw", Label: "test", Height: 1, Regions: []Region{{ID: "open", Label: "Open", Key: tc.key, Rect: [4]int{0, 0, 1, 1}}}}
+		if err := b.walk(&n, 0, "", &guest{}); (err == nil) != tc.ok {
+			t.Errorf("%q: %v", tc.key, err)
+		}
+	}
+}
+
+func TestConsoleListPhysicalHeight(t *testing.T) {
+	m := &mount{}
+	for _, tc := range []struct{ requested, prev, first, count int }{
+		{0, 0, 0, 6}, {6, 0, 6, 6}, {12, 0, 12, 4}, {8, 12, 6, 6}, {0, 6, 0, 6},
+	} {
+		m.start = tc.requested
+		b := builder{m: m, pageEnd: tc.prev, actions: map[Action]*guest{}}
+		n := Node{Type: "list", Count: 16, Start: min(tc.requested, 4)}
+		end := n.Start + 12
+		if tc.prev > 0 {
+			end = tc.prev
+			n.Start = 0
+		}
+		for i := n.Start; i < end; i++ {
+			key := strconv.Itoa(i)
+			row := Node{Type: "draw", Height: 2, Key: key}
+			if i%2 == 1 {
+				row = Node{Type: "column", Key: key, Children: []Node{{Type: "text", Text: "line1\nline2"}}}
+			}
+			n.Children = append(n.Children, row)
+			b.actions[Action{ID: "open", RowKey: key}] = &guest{}
+		}
+		b.fitRows(&n, 12)
+		if n.Start != tc.first || len(n.Children) != tc.count || len(b.actions) != tc.count {
+			t.Fatalf("%+v: %d+%d, %d actions", tc, n.Start, len(n.Children), len(b.actions))
+		}
+		for _, row := range n.Children {
+			if b.actions[Action{ID: "open", RowKey: row.Key}] == nil {
+				t.Fatal(row.Key)
+			}
+		}
 	}
 }

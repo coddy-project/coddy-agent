@@ -8,14 +8,16 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
-	"github.com/EvilFreelancer/coddy-agent/internal/localipc"
 	"log/slog"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/EvilFreelancer/coddy-agent/internal/acp"
 	"github.com/EvilFreelancer/coddy-agent/internal/extensions"
 	"github.com/EvilFreelancer/coddy-agent/internal/extensionviews"
+	"github.com/EvilFreelancer/coddy-agent/internal/localipc"
 )
 
 func TestPortableViewLeaseAndPreferences(t *testing.T) {
@@ -180,5 +182,61 @@ func TestViewLeaseCapacity(t *testing.T) {
 		if w := post(token, false); w.Code != 204 {
 			t.Fatal(w.Code)
 		}
+	}
+}
+
+func TestViewLeaseReleasedOnRefreshFailure(t *testing.T) {
+	for _, mode := range []string{"close", "cwd", "step"} {
+		t.Run(mode, func(t *testing.T) {
+			mgr, s, _ := testHTTPServerPersist(t)
+			res, err := mgr.HandleSessionNew(t.Context(), acp.SessionNewParams{CWD: t.TempDir()})
+			if err != nil {
+				t.Fatal(err)
+			}
+			post := func(token string, cl bool, want int) string {
+				t.Helper()
+				data, _ := json.Marshal(map[string]any{"session": res.SessionID, "token": token, "close": cl})
+				r := httptest.NewRequest("POST", "/coddy/extensions/views", bytes.NewReader(data))
+				r.Header.Set("Content-Type", "application/json")
+				w := httptest.NewRecorder()
+				s.mux.ServeHTTP(w, r)
+				if w.Code != want {
+					t.Fatalf("wanted %d got %d: %s", want, w.Code, w.Body.String())
+				}
+				if want != 200 {
+					return ""
+				}
+				var b struct{ Token string }
+				if err := json.Unmarshal(w.Body.Bytes(), &b); err != nil || b.Token == "" {
+					t.Fatal(w.Body.String())
+				}
+				return b.Token
+			}
+			dir := filepath.Join(s.activeCfg().Paths.Home, "extensions")
+			if err := os.MkdirAll(dir, 0700); err != nil {
+				t.Fatal(err)
+			}
+			pref := func(data string) {
+				if err := os.WriteFile(filepath.Join(dir, ".view-preferences"), []byte(data), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for range 32 {
+				token := post("", false, 200)
+				if mode != "step" {
+					mgr.SessionByID(res.SessionID).SetCWD(t.TempDir())
+					if mode == "close" {
+						post(token, true, 204)
+					} else {
+						post(token, false, 409)
+					}
+				} else {
+					pref("{")
+					post(token, false, 409)
+					pref("{}")
+				}
+			}
+			post(post("", false, 200), true, 204)
+		})
 	}
 }

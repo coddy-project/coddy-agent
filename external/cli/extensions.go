@@ -18,7 +18,7 @@ type panelJob struct {
 	session, cwd  string
 	width, height int
 	input         *views.Input
-	reload        bool
+	generation    uint64
 }
 
 type panelHost interface {
@@ -56,13 +56,24 @@ func (p *attachedPanels) Close() {
 }
 
 type consolePanels struct {
-	unsent   map[string][]string
-	frames   []views.Frame
-	active   string
-	selected int
-	focus    bool
-	jobs     chan panelJob
-	hidden   map[string]bool
+	generation uint64
+	unsent     map[string][]string
+	frames     []views.Frame
+	active     string
+	selected   int
+	focus      bool
+	jobs       chan panelJob
+	hidden     map[string]bool
+}
+
+// Revisions are local to a host. Never reuse frames or input across mounts,
+// even when a session is reopened before the previous poll reaches the UI.
+func (p *consolePanels) reset() {
+	p.generation++
+	p.frames = nil
+	p.active = ""
+	p.focus = false
+	p.selected = 0
 }
 
 func (a *App) startPanels(ctx context.Context) {
@@ -95,7 +106,7 @@ func (a *App) startPanels(ctx context.Context) {
 			case <-a.closed:
 				return
 			case j := <-jobs:
-				if h == nil || j.session != prev.session || j.cwd != prev.cwd || j.reload {
+				if h == nil || j.session != prev.session || j.cwd != prev.cwd || j.generation != prev.generation {
 					if h != nil {
 						h.Close()
 					}
@@ -127,7 +138,7 @@ func (a *App) startPanels(ctx context.Context) {
 					if recoverText {
 						a.recoverPanelInput(j.session, j.input.Value)
 					}
-					if j.session != a.sessionID {
+					if j.session != a.sessionID || j.generation != a.panels.generation {
 						return
 					}
 					a.panels.frames = frames
@@ -186,7 +197,10 @@ func (a *App) showPanelRecovery() {
 }
 
 func (a *App) pollPanels(input *views.Input, reload bool) {
-	if a.panels.jobs == nil || a.sessionID == "" {
+	if reload {
+		a.panels.reset()
+	}
+	if a.panels.jobs == nil || a.sessionID == "" || (a.switching && input == nil) {
 		return
 	}
 	a.showPanelRecovery()
@@ -198,7 +212,7 @@ func (a *App) pollPanels(input *views.Input, reload bool) {
 	if a.term.Columns() < 100 {
 		height = min(8, height)
 	}
-	job := panelJob{a.sessionID, cwd, a.term.Columns(), height, input, reload}
+	job := panelJob{a.sessionID, cwd, a.term.Columns(), height, input, a.panels.generation}
 	select {
 	case a.panels.jobs <- job:
 	default:
@@ -224,7 +238,6 @@ func (a *App) panelCommand(fields []string) bool {
 			return true
 		}
 		if len(fields) == 2 && fields[1] == "reload" {
-			a.panels.frames = nil
 			a.pollPanels(nil, true)
 			return true
 		}
@@ -343,18 +356,18 @@ func controls(n *views.Node, row string, out *[]viewControl) {
 		controls(&n.Children[i], row, out)
 	}
 }
-func listWindow(n *views.Node) (int, int) {
+func listWindow(n *views.Node) *views.Node {
 	if n != nil {
 		if n.Type == "list" {
-			return n.Start, len(n.Children)
+			return n
 		}
 		for i := range n.Children {
-			if start, size := listWindow(&n.Children[i]); size > 0 {
-				return start, size
+			if list := listWindow(&n.Children[i]); list != nil {
+				return list
 			}
 		}
 	}
-	return 0, 0
+	return nil
 }
 func (a *App) panelKey(key string) bool {
 	p := &a.panels
@@ -373,12 +386,15 @@ func (a *App) panelKey(key string) bool {
 	case "shift+tab", "up", "left":
 		p.selected = (p.selected + max(1, len(choices)) - 1) % max(1, len(choices))
 	case "pgdown", "pagedown", "pgup", "pageup":
-		start, delta := listWindow(f.View)
-		if delta == 0 {
+		list := listWindow(f.View)
+		if list == nil || len(list.Children) == 0 {
 			return true
 		}
+		start, delta := list.Start, len(list.Children)
 		if strings.HasSuffix(key, "up") {
 			delta = -delta
+		} else if start+delta >= list.Count {
+			return true
 		}
 		in.ID = "$scroll"
 		in.Start = max(0, start+delta)
@@ -395,14 +411,14 @@ func (a *App) panelKey(key string) bool {
 		c := choices[p.selected]
 		if c.prompt != "" {
 			p.focus = false
-			session := a.sessionID
+			session, generation := a.sessionID, p.generation
 			modal := newValuePromptModal(a.theme, f.Title, c.prompt, "", a.screen.RequestRender)
 			modal.OnDone = func(text string, ok bool) {
 				a.closeModal()
 				if !ok || strings.TrimSpace(text) == "" {
 					return
 				}
-				if frame := p.current(); session != a.sessionID || frame == nil || frame.Revision != f.Revision || frame.Key != f.Key {
+				if frame := p.current(); a.switching || session != a.sessionID || generation != p.generation || frame == nil || frame.Revision != f.Revision || frame.Key != f.Key {
 					a.recoverPanelInput(session, text)
 					return
 				}
@@ -435,11 +451,12 @@ func (a *App) panelKey(key string) bool {
 	return true
 }
 
-func nodeLines(n views.Node, width int, selected int, index *int) []string {
+func nodeLines(n views.Node, selected int, index *int, line int, focus *int) []string {
 	mark := func() string {
 		yes := *index == selected
 		*index++
 		if yes {
+			*focus = line
 			return "> "
 		}
 		return ""
@@ -464,6 +481,7 @@ func nodeLines(n views.Node, width int, selected int, index *int) []string {
 		}
 		for _, r := range n.Regions {
 			if m := mark(); m != "" {
+				*focus += r.Rect[1]
 				lines[r.Rect[1]] = m + lines[r.Rect[1]]
 			}
 		}
@@ -471,16 +489,19 @@ func nodeLines(n views.Node, width int, selected int, index *int) []string {
 	case "row", "column", "box", "list":
 		var out []string
 		for _, c := range n.Children {
-			out = append(out, nodeLines(c, width, selected, index)...)
+			out = append(out, nodeLines(c, selected, index, line+len(out), focus)...)
 		}
 		if n.Type == "row" {
+			if *focus >= line {
+				*focus = line
+			}
 			return []string{strings.Join(out, "  ")}
 		}
 		return out
 	}
 	return strings.Split(n.Text, "\n")
 }
-func (p *consolePanels) lines(f views.Frame, width int) []string {
+func (p *consolePanels) lines(f views.Frame, width, limit int) []string {
 	if f.Error != "" {
 		return []string{tui.TruncateToWidth("Enter: retry · "+f.Title+" · "+f.Error, width, "…")}
 	}
@@ -501,7 +522,9 @@ func (p *consolePanels) lines(f views.Frame, width int) []string {
 	if p.focus && p.active == f.Key {
 		selected = p.selected
 	}
-	lines := nodeLines(*f.View, width, selected, &index)
+	focus := -1
+	lines := nodeLines(*f.View, selected, &index, 0, &focus)
+	body := len(lines)
 	if f.Warning != "" {
 		lines = append([]string{f.Warning}, lines...)
 	}
@@ -512,6 +535,10 @@ func (p *consolePanels) lines(f views.Frame, width int) []string {
 		}
 		lines = append([]string{title}, lines...)
 	}
+	if focus >= 0 {
+		focus += len(lines) - body
+	}
+	lines = fitPanel(lines, limit, focus)
 	for i, line := range lines {
 		lines[i] = tui.TruncateToWidth(line, width, "…")
 	}
@@ -519,9 +546,13 @@ func (p *consolePanels) lines(f views.Frame, width int) []string {
 }
 
 // Keep the last control row accessible below long previews.
-func fitPanel(body []string, limit int) []string {
+func fitPanel(body []string, limit, focus int) []string {
 	if len(body) <= limit {
 		return body
+	}
+	if focus >= limit-2 && focus < len(body)-1 {
+		start := min(focus-limit+3, len(body)-limit+1)
+		return append([]string{"…"}, body[start:start+limit-1]...)
 	}
 	return append(body[:limit-2], "…", body[len(body)-1])
 }
@@ -573,7 +604,7 @@ func (c *panelArea) Render(width int) []string {
 			side = &p.frames[i]
 			continue
 		}
-		lines = append(lines, fitPanel(p.lines(f, width), views.InlineLines)...)
+		lines = append(lines, p.lines(f, width, views.InlineLines)...)
 	}
 	if c.chat == nil {
 		return lines
@@ -584,8 +615,7 @@ func (c *panelArea) Render(width int) []string {
 	sw := min(width/3, 48)
 	cw := width - sw - 3
 	chat := c.chat.Render(cw)
-	sidebar := p.lines(*side, sw)
-	sidebar = fitPanel(sidebar, views.SidebarLines)
+	sidebar := p.lines(*side, sw, views.SidebarLines)
 	count := max(len(chat), len(sidebar))
 	out := make([]string, count)
 	for i := range count {

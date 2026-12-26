@@ -14,6 +14,8 @@ Run `coddy extensions validate ZIP` and `coddy extensions install ZIP`, review t
 
 When the console connects to a local `coddy serve`, the service runs its panels so they receive edits from the same session. With `--remote`, the console only receives turn, tool and usage updates. If a folder moves, refresh its parent. After a panel error, focus the panel and press Enter to retry or use Retry in the Web UI.
 
+In the console, Page Up and Page Down account for the height of each list item. After `/resume`, forms from the previous session close. A drawing region shortcut (`regions[].key`) takes a single Unicode code point, such as `я`. A panel with `workspace.read` receives the file list on its first render even when it subscribes to `file.editApplied`.
+
 For concurrent updates, send `versioned: true` with `kv.get`. Pass the returned `version` as `if_match` in `kv.put`. If another writer has changed the value, the host returns `{"ok":false,"conflict":true}` and leaves the stored value intact. Read it again before retrying.
 
 ## Install and enable

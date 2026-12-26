@@ -418,3 +418,32 @@ func TestCompiledExamplesTasks(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestCompiledExamplesReplayGap(t *testing.T) {
+	home := t.TempDir()
+	data, err := os.ReadFile(catalogZIP(t, "replay-theater"))
+	check(t, err)
+	install(t, home, data)
+	h := New(home, "session", home, "cli")
+	defer h.Close()
+	frames(t, h, nil)
+	turn := func(name string, n int) *Node {
+		Publish(home, "session", "turn.started", nil)
+		for range n {
+			Publish(home, "session", "tool.started", nil)
+		}
+		Edit(home, "session", home, name, "before", "after")
+		Publish(home, "session", "turn.ended", nil)
+		return frames(t, h, nil)[0].View
+	}
+	if v := turn("first.go", 0); len(v.Children) == 0 || !strings.Contains(v.Children[0].Text, "first.go") {
+		t.Fatal(v)
+	}
+	// Evict the second turn start while keeping the edit and completion.
+	if v := turn("second.go", 512); v.Type != "text" || !strings.Contains(v.Text, "incomplete") {
+		t.Fatal(v)
+	}
+	if v := turn("third.go", 0); len(v.Children) == 0 || v.Children[0].Text != "1 / 1  third.go" {
+		t.Fatal(v)
+	}
+}

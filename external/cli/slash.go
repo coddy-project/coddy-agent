@@ -439,6 +439,7 @@ func (a *App) resumeInto(id string) {
 
 func (a *App) startResumeWorker(old, id string) {
 	a.resetTranscript()
+	a.panels.reset()
 	a.sessionID = id
 	a.workers.Add(1)
 	go func() {
