@@ -49,6 +49,8 @@ type turnDone struct {
 // App is the interactive console application: one UI goroutine over a
 // session manager, rendering ACP updates into a component tree.
 type App struct {
+	panels      consolePanels
+	panelCancel context.CancelFunc
 	// cfgAt is the live process configuration. config_commit and
 	// config_rollback swap it from a turn worker (see replaceConfig) while
 	// the UI goroutine and other workers keep reading it, hence the atomic.
@@ -355,11 +357,13 @@ func (a *App) buildTree() {
 
 	root := a.screen.Root
 	root.AddChild(a.header)
-	root.AddChild(a.chat)
+	root.AddChild(&panelArea{p: &a.panels, chat: a.chat, position: "side"})
 	root.AddChild(a.status)
 	root.AddChild(a.plan)
 	root.AddChild(a.queue)
+	root.AddChild(&panelArea{p: &a.panels, position: "above"})
 	root.AddChild(a.editorWrap)
+	root.AddChild(&panelArea{p: &a.panels, position: "below"})
 	root.AddChild(a.foot)
 	a.screen.SetFocus(a.editor)
 
@@ -487,6 +491,9 @@ func (a *App) ApplyStartupOptions(ctx context.Context, model, mode, permMode str
 func (a *App) adoptSession(id string, modes *acp.ModeState, opts []acp.ConfigOption) {
 	switched := id != a.sessionID
 	if switched {
+		a.panels.frames = nil
+		a.panels.focus = false
+		a.panels.active = ""
 		a.remoteTurnActive, a.remoteActivityRevision = false, 0
 		a.queue.Reset()
 		a.resetGoal()
@@ -655,6 +662,12 @@ func (a *App) Run(ctx context.Context) error {
 	render.now()
 	// Release requests begin only once the operator can see and use the console.
 	a.startUpdateChecks()
+	a.startPanels(ctx)
+	if a.panelCancel != nil {
+		defer a.panelCancel()
+	}
+	poll := time.NewTicker(time.Second)
+	defer poll.Stop()
 	for {
 		select {
 		case <-ctx.Done():
@@ -663,6 +676,8 @@ func (a *App) Run(ctx context.Context) error {
 			// requestQuit closed the app: leave without waiting for the next
 			// event (double ctrl+c used to hang here until another key).
 			return a.quitErr
+		case <-poll.C:
+			a.pollPanels(nil, false)
 		case data, ok := <-a.inputCh:
 			if !ok {
 				return nil
@@ -689,6 +704,7 @@ func (a *App) Run(ctx context.Context) error {
 			a.openQuestionModal(req)
 			render.now()
 		case <-a.resizeCh:
+			a.pollPanels(nil, false)
 			a.fitModal(a.modal)
 			render.now()
 		case <-a.screen.RenderSignal():
@@ -817,6 +833,9 @@ func (a *App) handleGlobalKey(data []byte) bool {
 	// Modal open: esc handled by the modal itself; global keys suspended.
 	if a.modal != nil {
 		return false
+	}
+	if a.panels.focus && a.panelKey(key.String()) {
+		return true
 	}
 	if a.pendingQueueText != "" {
 		switch key.String() {
@@ -1072,6 +1091,7 @@ func (a *App) startTurnWorker(params acp.SessionPromptParams, opts *session.Prom
 	a.armTasksPoll()
 	sessionID := params.SessionID
 	a.turnSessionID = sessionID
+	a.remoteViewEvent("turn.started", nil)
 	woken := opts != nil && opts.BackgroundWake != nil
 	a.workers.Add(1)
 	go func() {
@@ -1638,6 +1658,7 @@ type sessionSwitched struct{ res *acp.SessionNewResult }
 func (a *App) slashCatalog() []tui.AutocompleteItem {
 	var items []tui.AutocompleteItem
 	items = append(items,
+		tui.AutocompleteItem{Value: "extensions", Label: "extensions", Description: "Manage extension panels"},
 		tui.AutocompleteItem{Value: "resume", Label: "resume", Description: "Resume another session"},
 		tui.AutocompleteItem{Value: "new", Label: "new", Description: "Start a new session"},
 		tui.AutocompleteItem{Value: "login", Label: "login", Description: "Pick a model provider and set it up; /login <name> goes straight to one"},
@@ -1673,6 +1694,16 @@ func (a *App) slashCatalog() []tui.AutocompleteItem {
 		if !seen[it.Value] {
 			items = append(items, it)
 			seen[it.Value] = true
+		}
+	}
+	for _, f := range a.panels.frames {
+		if f.Command != "" {
+			name := f.Command
+			if seen[name] {
+				name = strings.Split(f.Key, "/")[0] + ":" + name
+			}
+			items = append(items, tui.AutocompleteItem{Value: name, Label: name, Description: f.Title})
+			seen[name] = true
 		}
 	}
 	return items

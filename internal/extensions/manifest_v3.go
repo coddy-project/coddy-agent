@@ -14,7 +14,7 @@ import (
 
 // LatestAPI is the newest extension API this Coddy speaks. A package that asks
 // for a later one is refused at installation, before any code runs.
-const LatestAPI = 4
+const LatestAPI = 5
 
 // v3Scopes are the permissions API 3 added. Only an API 3 package may declare
 // one: an operator approved a package on API 1 or 2 under the rules of that

@@ -34,7 +34,7 @@ func validateV4(m Manifest) error {
 	c := m.Contributes
 	has := func(scope string) bool { return slices.Contains(m.Permissions, scope) }
 	if len(c.APIMethods) > 0 || has("api.publish") {
-		if m.API != 4 || m.Backend.Entry == "" || !has("api.publish") || len(c.APIMethods) == 0 || len(c.APIMethods) > 64 {
+		if m.API < 4 || m.Backend.Entry == "" || !has("api.publish") || len(c.APIMethods) == 0 || len(c.APIMethods) > 64 {
 			return fmt.Errorf("%w: publishing methods requires api 4, a backend, api.publish and 1-64 methods", ErrInvalid)
 		}
 		seen := map[string]bool{}

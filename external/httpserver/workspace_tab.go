@@ -32,7 +32,7 @@ func (t workspaceTabRequest) resolve(home string) *session.WorkspaceTab {
 		seen[name] = true
 	}
 	e, ok := extensions.FindEnabledEntry(home, t.Owner)
-	if !ok || e.API != 4 || e.SHA256 != t.SHA256 || e.UI.Entry == "" {
+	if !ok || e.API < 4 || e.SHA256 != t.SHA256 || e.UI.Entry == "" {
 		return nil
 	}
 	for _, scope := range []string{"ui.page", "workspace.switch", "sessions.read"} {

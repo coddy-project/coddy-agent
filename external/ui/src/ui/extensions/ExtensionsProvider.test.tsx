@@ -52,13 +52,13 @@ test("Settings explains unsupported local and remote APIs before enabling a pack
   initLocale("ru");
   const request = vi
     .spyOn(globalThis, "fetch")
-    .mockResolvedValueOnce(Response.json({ items: [{ ...installed, api: 5 }] }))
+    .mockResolvedValueOnce(Response.json({ items: [{ ...installed, api: 6 }] }))
     .mockResolvedValueOnce(
       Response.json(
         {
           error: {
             message:
-              "invalid extension: extension api 6 is not supported; this Coddy supports api 1 to 5",
+              "invalid extension: extension api 7 is not supported; this Coddy supports api 1 to 5",
           },
         },
         { status: 400 },
@@ -74,13 +74,13 @@ test("Settings explains unsupported local and remote APIs before enabling a pack
     </I18nProvider>,
   );
   expect((await screen.findByRole("alert")).textContent).toMatch(
-    /Расширение не поддерживается.*API 5.*от 1 до 4/,
+    /Расширение не поддерживается.*API 6.*от 1 до 5/,
   );
   expect((screen.getByRole("switch") as HTMLButtonElement).disabled).toBe(true);
   fireEvent.change(screen.getByLabelText("Установить ZIP"), {
     target: { files: [new File(["zip"], "future.zip")] },
   });
-  await screen.findByText(/Расширение не поддерживается.*API 6.*от 1 до 5/);
+  await screen.findByText(/Расширение не поддерживается.*API 7.*от 1 до 5/);
   expect(request).toHaveBeenCalledTimes(2);
   initLocale("en");
 });

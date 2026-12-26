@@ -39,7 +39,7 @@ export async function extensionRequest(path = "", init?: RequestInit) {
     } catch {
       /* Status is enough for non-JSON errors. */
     }
-    throw new Error(String(reason));
+    throw Object.assign(new Error(String(reason)), { status: response.status });
   }
   return response;
 }

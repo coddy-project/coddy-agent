@@ -11,6 +11,7 @@ import (
 	"github.com/EvilFreelancer/coddy-agent/internal/acp"
 	"github.com/EvilFreelancer/coddy-agent/internal/config"
 	"github.com/EvilFreelancer/coddy-agent/internal/extensions"
+	"github.com/EvilFreelancer/coddy-agent/internal/extensionviews"
 	"github.com/EvilFreelancer/coddy-agent/internal/llm"
 	"github.com/EvilFreelancer/coddy-agent/internal/session"
 )
@@ -29,10 +30,18 @@ func (a *Agent) publishExtensionEvent(eventType string, data any) {
 	if a.extensionHome() == "" {
 		return
 	}
+	if fields, ok := data.(map[string]any); ok {
+		if id, ok := fields["session_id"].(string); ok {
+			extensionviews.Publish(a.extensionHome(), id, eventType, fields)
+		}
+	}
 	extensions.EventBusForHome(a.extensionHome()).Publish(eventType, data)
 }
 
 func (a *Agent) publishFileEdit(event, path, before, after string) {
+	if event == "file.edit_applied" {
+		extensionviews.Edit(a.extensionHome(), a.state.GetID(), a.state.GetCWD(), path, before, after)
+	}
 	a.publishExtensionEvent(event, extensions.FileEditEventData(a.state.GetID(), "", path, int64(len([]byte(before))), int64(len([]byte(after)))))
 }
 

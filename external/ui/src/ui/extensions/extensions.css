@@ -616,3 +616,104 @@
     padding-inline: 9px;
   }
 }
+
+.pv-settings,
+.pv-row,
+.pv-card,
+.pv-body form {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.pv-settings {
+  margin-top: 8px;
+}
+.pv-body {
+  font-size: 13px;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.pv-body pre {
+  white-space: pre-wrap;
+  max-height: 40vh;
+}
+.pv-body input {
+  max-width: 100%;
+  background: transparent;
+  color: inherit;
+  border: 1px solid var(--coddy-glass-panel-border);
+  border-radius: 8px;
+  padding: 6px;
+}
+.pv-body {
+  overflow-x: auto;
+}
+.pv-draw {
+  min-width: 40ch;
+  position: relative;
+  font: 13px/1.6 monospace;
+  white-space: pre;
+  overflow: hidden;
+}
+.pv-body .pv-draw button,
+.pv-draw span {
+  font: inherit;
+  position: absolute;
+  padding: 0;
+  min-height: 0;
+}
+
+.pv-card {
+  border: 1px solid var(--coddy-glass-panel-border);
+  border-radius: 16px;
+  padding: 12px 16px;
+  margin: 6px auto;
+  max-width: 760px;
+  line-height: 1.55;
+}
+.pv-card > div:first-child {
+  flex: 1 1 240px;
+}
+.pv-card small {
+  opacity: 0.65;
+}
+.pv-card video {
+  display: block;
+  width: 100%;
+  max-height: 38vh;
+}
+.pv-body .pv-primary {
+  background: var(--accent);
+  color: var(--bg);
+  border-radius: 20px;
+  padding: 9px 16px;
+  font-weight: 600;
+}
+
+.pv-column {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.pv-body .pv-draw button {
+  background: transparent;
+  border: none;
+  border-radius: 4px;
+}
+.pv-body .pv-draw button:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: -2px;
+}
+.pv-body .pv-draw button:hover {
+  background: color-mix(in srgb, currentColor 12%, transparent);
+}
+.pv-card > button:last-child {
+  align-self: flex-start;
+  line-height: 1;
+  font-size: 18px;
+}
+.pv-body progress {
+  max-width: 100%;
+  accent-color: var(--accent);
+}

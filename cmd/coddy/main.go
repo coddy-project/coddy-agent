@@ -186,6 +186,8 @@ func runCommand(args []string) error {
 		return runSkills(args[1:])
 	case "product":
 		return runProduct(args[1:])
+	case "extensions":
+		return runExtensions(args[1:])
 	case "plugin":
 		return runPlugin(args[1:])
 	case "mcp":
@@ -272,6 +274,8 @@ func printUsage(w io.Writer) {
   %[1]s skills sync (read the marketplace lists and report newer versions,
         as plugin marketplace update does; installs nothing)
   %[1]s skills remove <name>
+  %[1]s extensions list | validate ZIP | install ZIP | enable ID SHA256 | disable ID | remove ID
+  %[1]s extensions view ID PANEL web|cli on|off|reset
   %[1]s plugin marketplace add <src> | list [marketplace] | update [marketplace] | remove <marketplace | src>
   %[1]s plugin marketplace trust <marketplace | src> | untrust <marketplace | src>
   %[1]s plugin install <plugin>@<marketplace> | <owner/repo | git-url | marketplace-url>

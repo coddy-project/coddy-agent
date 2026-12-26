@@ -16,6 +16,7 @@ import (
 	"github.com/EvilFreelancer/coddy-agent/internal/bgtask"
 	"github.com/EvilFreelancer/coddy-agent/internal/config"
 	"github.com/EvilFreelancer/coddy-agent/internal/extensions"
+	"github.com/EvilFreelancer/coddy-agent/internal/extensionviews"
 	"github.com/EvilFreelancer/coddy-agent/internal/llm"
 	"github.com/EvilFreelancer/coddy-agent/internal/session"
 	"github.com/EvilFreelancer/coddy-agent/internal/subagents"
@@ -1577,6 +1578,20 @@ func (a *Agent) launchChildRun(ctx context.Context, rt SubagentRuntime, l childL
 func (a *Agent) executeSubagentRun(ctx context.Context, rt SubagentRuntime, run *subagentRun, spec session.SubagentSpec, out io.Writer, finish func()) {
 	var onStop func(status, report string, turns int)
 	if !run.system {
+		// Only a launched pool task owns a lifecycle. Pair creation failures
+		// and recovered panics with a terminal event as well.
+		home, parent, name := a.extensionHome(), spec.ParentSessionID, run.displayName()
+		extensionviews.Publish(home, parent, "agent.spawned", map[string]any{"agentId": run.childID, "name": name})
+		defer func() {
+			run.mu.Lock()
+			status := run.status
+			run.mu.Unlock()
+			kind := "agent.completed"
+			if status == "failed" {
+				kind = "agent.failed"
+			}
+			extensionviews.Publish(home, parent, kind, map[string]any{"agentId": run.childID, "name": name, "status": status})
+		}()
 		operator, _ := ctx.Value(operatorSubagentResumeKey{}).(*operatorSubagentResume)
 		onStop = func(status, report string, turns int) {
 			if operator != nil && !operator.admitted() {

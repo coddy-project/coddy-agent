@@ -6,6 +6,7 @@ import {
   type CSSProperties,
   type ReactNode,
 } from "react";
+import { usePortableViews } from "./PortableViews";
 import { SlotGlyph } from "./SlotIcon";
 import { Chevron } from "../components/Chevron";
 import { FilePreview } from "../files/FilePreview";
@@ -37,6 +38,7 @@ export function useExtensionSlots(
   context: SlotContext,
   commands: Commands,
   activity: number,
+  draft: (s: string) => void = () => {},
 ) {
   const runtime = useExtensions()?.runtime;
   const rows = useSyncExternalStore(
@@ -103,13 +105,17 @@ export function useExtensionSlots(
     runningTasks,
     changes,
   ]);
-  const group = (slot: SlotName) => tabs.filter((tab) => tab.row.slot === slot);
+  const portable = usePortableViews(sessionId, draft, (slot, key) =>
+    setSelected((prev) => ({ ...prev, [slot]: key })),
+  );
+  const all = [...tabs, ...portable];
+  const group = (slot: SlotName) => all.filter((tab) => tab.row.slot === slot);
   const inputs: Inputs = {
     ctx: context,
     commands,
     activity,
     select: (key) => {
-      const slot = rows.find((row) => row.key === key)?.slot;
+      const slot = all.find((t) => t.row.key === key)?.row.slot;
       if (slot) setSelected((prev) => ({ ...prev, [slot]: key }));
     },
   };
@@ -133,7 +139,11 @@ export function useExtensionSlots(
       <div className="ext-region" data-slot={slot}>
         {entries.map((tab) => (
           <section aria-label={tab.row.title} key={tab.row.key}>
-            <Items tab={tab} inputs={inputs} />
+            {"portable" in tab ? (
+              tab.portable
+            ) : (
+              <Items tab={tab} inputs={inputs} />
+            )}
           </section>
         ))}
       </div>
@@ -149,8 +159,8 @@ function Side({
   inputs,
 }: {
   side: "left" | "right";
-  entries: Tab[];
-  active: Tab;
+  entries: (Tab | ReturnType<typeof usePortableViews>[number])[];
+  active: Tab | ReturnType<typeof usePortableViews>[number];
   inputs: Inputs;
 }) {
   const [width, resize] = useState<number>();
@@ -192,7 +202,13 @@ function Side({
           {mobile ? "−" : "+"}
         </button>
       </div>
-      <SideItems key={active.row.key} tab={active} inputs={inputs} />
+      {"portable" in active ? (
+        <div key={active.row.key} className="ext-side-content">
+          {active.portable}
+        </div>
+      ) : (
+        <SideItems key={active.row.key} tab={active} inputs={inputs} />
+      )}
       <div
         role="separator"
         aria-label={active.row.title}

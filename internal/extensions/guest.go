@@ -122,6 +122,15 @@ func (r *Runtime) acquireGuest(ctx context.Context, entry Entry) (*guest, error)
 	}
 }
 
+// PrepareView compiles a reviewed backend without starting an instance.
+func (r *Runtime) PrepareView(ctx context.Context, e Entry) error {
+	g, err := r.acquireGuest(ctx, e)
+	if err == nil {
+		g.release()
+	}
+	return err
+}
+
 func (r *Runtime) loadGuest(ctx context.Context, entry Entry) (*guest, error) {
 	wasm, err := r.store.EnabledAsset(entry.ID, entry.SHA256, entry.Backend.Entry)
 	if err != nil {

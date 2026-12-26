@@ -73,7 +73,7 @@ func (a *App) dispatchSlash(text string) bool {
 		a.requestQuit(nil)
 		return true
 	}
-	return false
+	return a.panelCommand(fields)
 }
 
 // dispatchSettings handles the settings commands (session.ParseSettingsCommands):
